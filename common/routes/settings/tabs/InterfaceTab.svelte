@@ -245,6 +245,12 @@
     </div>
   </SettingCard>
 {/if}
+<SettingCard title='Airing Time On One Line' description={'Keep episode airing countdowns on a single line (e.g. “Episode 3 in 2h 5m”) instead of wrapping onto a second line on narrow cards.'}>
+  <div class='custom-switch fit-content'>
+    <input type='checkbox' id='airing-time-one-line' bind:checked={settings.airingTimeOneLine} />
+    <label for='airing-time-one-line'>{settings.airingTimeOneLine ? 'On' : 'Off'}</label>
+  </div>
+</SettingCard>
 <SettingCard title='RSS Feeds' description={`RSS feeds to display on the home screen. This needs to be a CORS enabled URL to a RSS feed which contains either an "infoHash" or "enclosure" tag. This only shows the releases on the home screen, it doesn't automatically download the content.\n\nSince the feeds only provide the name of the file, Shiru might not always detect the anime correctly! Some presets for popular groups are already provided as an example, custom feeds require the FULL URL. Be aware that adding more than 5 RSS URLs could result in getting rate limited. These will always be resolved and handle notifications so not adding them as a home sections makes no difference.`}>
   <div>
     {#each settings.rssFeedsNew as _, i}

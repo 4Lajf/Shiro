@@ -8,8 +8,20 @@
   import { cache, caches } from '@/modules/cache.js'
   import Helper from '@/modules/providers/helper.js'
 
+  const SHOW_MY_STATUSES = ['CURRENT', 'COMPLETED', 'DROPPED', 'PAUSED', 'REPEATING']
+
+  /** Seed Schedule with Show My Anime when logged in and no list filter is cached yet. */
+  function initialScheduleSearch () {
+    const cached = cache.getEntry(caches.HISTORY, 'lastSchedule')
+    const base = cached || { scheduleList: true, format: ['TV'], format_not: [], genre: [], genre_not: [], tag: [], tag_not: [], status: [], status_not: [] }
+    if (Helper.isAuthorized() && !base.hideMyAnime && !base.showMyAnime) {
+      return { ...base, scheduleList: true, showMyAnime: true, showStatus: SHOW_MY_STATUSES }
+    }
+    return { ...base, scheduleList: true }
+  }
+
   const key = writable({})
-  const search = writable(cache.getEntry(caches.HISTORY, 'lastSchedule') || { scheduleList: true, format: ['TV'], format_not: [], genre: [], genre_not: [], tag: [], tag_not: [], status: [], status_not: [] })
+  const search = writable(initialScheduleSearch())
   search.subscribe(value => {
     const searched = { ...value }
     delete searched.load
@@ -24,12 +36,13 @@
         const media = variables.hideSubs ? entry.media?.media : entry
         return media?.id ? { id: media.id, idMal: media.idMal ?? null } : null
     }).filter(item => item != null)
-    // Hide My Anime / Show My Anime
+    // Hide / Show My Anime — driven by search state (3-mode cycle on Schedule)
     if ((variables.hideMyAnime || variables.showMyAnime) && Helper.isAuthorized()) {
+      const statusFilter = variables.hideMyAnime ? variables.hideStatus : (variables.showStatus?.length ? variables.showStatus : SHOW_MY_STATUSES)
       const userIds = await Helper.userLists(variables).then(res => {
         if (!res?.data && res?.errors) throw res.errors[0]
-        if (Helper.isAniAuth()) return Array.from(new Set(res.data.MediaListCollection.lists.filter(({ status }) => (variables.hideMyAnime ? variables.hideStatus : variables.showStatus).includes(status)).flatMap(list => list.entries.map(({ media }) => media.id))))
-        else return res.data.MediaList.filter(({ node }) => (variables.hideMyAnime ? variables.hideStatus : variables.showStatus).includes(Helper.statusMap(node.my_list_status.status))).map(({ node }) => node.id)
+        if (Helper.isAniAuth()) return Array.from(new Set(res.data.MediaListCollection.lists.filter(({ status }) => statusFilter.includes(status)).flatMap(list => list.entries.map(({ media }) => media.id))))
+        else return res.data.MediaList.filter(({ node }) => statusFilter.includes(Helper.statusMap(node.my_list_status.status))).map(({ node }) => node.id)
       })
       ids = ids.filter(({ id, idMal }) => Helper.isAniAuth() ? variables.hideMyAnime ? !userIds.includes(id) : userIds.includes(id) : variables.hideMyAnime ? !userIds.includes(idMal) : userIds.includes(idMal))
     }

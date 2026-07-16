@@ -1,7 +1,7 @@
 import { codes, DOMPARSER, getRandomInt, countdown, sleep, isValidNumber } from '@/modules/util.js'
 import { printError } from '@/modules/networking.js'
 import { anilistClient } from '@/modules/providers/anilist/anilist.js'
-import _anitomyscript from 'anitomyscript'
+import { anitomyscript as parseAnitomy } from '@/modules/anime/anitomyParse.js'
 import { toast } from 'svelte-sonner'
 import SectionsManager, { search, key } from '@/modules/sections.js'
 import { page, modal } from '@/modules/navigation.js'
@@ -207,54 +207,11 @@ export function getMediaMaxEp (media, playable) {
   else return Math.max(media.airingSchedule?.nodes?.[media.airingSchedule?.nodes?.length - 1]?.episode || 0, media.airingSchedule?.nodes?.length || 0, (!media.streamingEpisodes || (media.status === 'FINISHED' && media.episodes) ? 0 : media.streamingEpisodes?.filter((ep) => { const match = (/Episode (\d+(\.\d+)?) - /).exec(ep.title); return match ? Number.isInteger(parseFloat(match[1])) : false}).length), media.episodes || 0, media.nextAiringEpisode?.episode || 0) || (media.status === 'RELEASING' ? (media.mediaListEntry?.progress ?? 1) : 0)
 }
 
-// utility method for correcting anitomyscript woes for what's needed
+/** Shared WASM Anitomy + corrections (`anitomyParse.js`); keep debug here for torrent UI. */
 export async function anitomyscript (...args) {
-  // @ts-ignore
-  const res = await _anitomyscript(...args)
-  const parseObjs = Array.isArray(res) ? res : [res]
-  debug('AnitoMyScript found titles:', JSON.stringify(parseObjs))
-
-  for (const obj of parseObjs) {
-    obj.anime_title ??= ''
-    const seasonMatch = obj.anime_title.match(/S(\d{2})E(\d{2})|S(\d{2})|season-(\d+)/i)
-    if (seasonMatch) {
-      if (seasonMatch[1] && seasonMatch[2]) {
-        obj.anime_season = seasonMatch[1]
-        obj.episode_number = seasonMatch[2]
-        obj.anime_title = obj.anime_title.replace(/S(\d{2})E(\d{2})/, '')
-      } else if (seasonMatch[3]) {
-        obj.anime_season = Number(seasonMatch[3])
-        obj.anime_title = obj.anime_title.replace(/S\d{2}/, '')
-      } else if (seasonMatch[4]) {
-        obj.anime_season = seasonMatch[4]
-        obj.anime_title = obj.anime_title.replace(/season-\d+/i, '')
-      }
-    } else if (Array.isArray(obj.anime_season)) {
-      obj.anime_season = obj.anime_season[0]
-    }
-    const yearMatch = obj.anime_title.match(/ (19[5-9]\d|20\d{2})/)
-    if (yearMatch && Number(yearMatch[1]) <= (new Date().getUTCFullYear() + 1)) {
-      obj.anime_year = yearMatch[1]
-      obj.anime_title = obj.anime_title.replace(/ (19[5-9]\d|20\d{2})/, '')
-    }
-    obj.anime_title = obj.anime_title.replace(/(?<=\s)-\s*|\s*-(?=\s)/g, '')
-    if (Number(obj.anime_season) > 1) obj.anime_title += ' S' + Number(obj.anime_season)
-    if ((!obj.anime_type || ((Array.isArray(obj.anime_type) ? obj.anime_type[0] : obj.anime_type).toUpperCase()).includes('OAV')) && obj.anime_title.match(/\s*\(?oav\)?\s*$/i)) {
-      obj.anime_title = obj.anime_title.replace(/\s*\(?oav\)?\s*$/i, '')
-      addAnimeType(obj, 'OAV')
-    }
-    if (obj.file_name?.match(/(^|[\s()[\]\-_])NCED($|[\s()[\]\-_])/i)) addAnimeType(obj, 'NCED')
-    if (obj.file_name?.match(/(^|[\s()[\]\-_])NCOP($|[\s()[\]\-_])/i)) addAnimeType(obj, 'NCOP')
-    if (obj.file_name && /(^|\s|[[(-_])trailer(?=$|\s|[\]))-_])/i.test(obj.file_name)) addAnimeType(obj, 'Trailer')
-  }
+  const parseObjs = await parseAnitomy(...args)
   debug('AnitoMyScript corrected titles:', JSON.stringify(parseObjs))
   return parseObjs
-}
-
-function addAnimeType(obj, newType) {
-  if (!obj.anime_type) obj.anime_type = newType
-  else if (Array.isArray(obj.anime_type) && !obj.anime_type.some(type => type.toUpperCase() === newType.toUpperCase())) obj.anime_type.push(newType)
-  else if (typeof obj.anime_type === 'string' && obj.anime_type.toUpperCase() !== newType.toUpperCase()) obj.anime_type = [obj.anime_type, newType]
 }
 
 /**
@@ -851,6 +808,43 @@ export function getAiringInfo(airingAt) {
   return { time: countdown(airingIn), episode: airingAt.episode.replace('{suffix}', (airingIn <= 0 ? 'out for' : 'in')) }
 }
 
+/**
+ * Round AniList air times to the nearest 5 minutes (:00, :05, :10, …).
+ * @param {Date} date
+ * @returns {Date | null}
+ */
+export function roundAiringDate (date) {
+  if (!(date instanceof Date) || Number.isNaN(date.getTime())) return null
+  const rounded = new Date(date.getTime())
+  const minutes = rounded.getMinutes()
+  const seconds = rounded.getSeconds()
+  const ms = rounded.getMilliseconds()
+  // Round to nearest 5 min; :02/:03 → :00/:05, etc.
+  let nearest = Math.round((minutes + seconds / 60 + ms / 60000) / 5) * 5
+  rounded.setSeconds(0, 0)
+  if (nearest === 60) {
+    rounded.setMinutes(0)
+    rounded.setHours(rounded.getHours() + 1)
+  } else {
+    rounded.setMinutes(nearest)
+  }
+  return rounded
+}
+
+/** Short weekday for next air (e.g. "Fri"), local timezone. */
+export function formatAiringWeekday (date) {
+  const rounded = roundAiringDate(date)
+  if (!rounded) return null
+  return rounded.toLocaleDateString(undefined, { weekday: 'short' })
+}
+
+/** Local clock time for next air in 24h, minutes snapped to :00/:05 (e.g. "22:30"). */
+export function formatAiringClock (date) {
+  const rounded = roundAiringDate(date)
+  if (!rounded) return null
+  return rounded.toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit', hour12: false })
+}
+
 export function episode(media, variables) {
   const entry = variables?.hideSubs && animeSchedule.dubAiring.value?.find(entry => entry.media?.media?.id === media.id)
   const nodes = variables?.hideSubs ? entry?.media?.media?.airingSchedule?.nodes : media?.airingSchedule?.nodes
@@ -874,7 +868,9 @@ export function airingAt(media, variables) {
     return airingAt ? { time: new Date(airingAt), episode: episode(media, variables) } : null
   }
   const airingAt = nextAiring(media.airingSchedule?.nodes, variables)?.airingAt
-  return airingAt ? { time: new Date(airingAt * 1000), episode: episode(media, variables) } : null
+  if (!airingAt) return null
+  const raw = new Date(airingAt * 1000)
+  return { time: roundAiringDate(raw) || raw, episode: episode(media, variables) }
 }
 
 export function nextAiring(nodes, variables) {

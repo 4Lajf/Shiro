@@ -690,6 +690,7 @@ export const defaults = {
   toggleList: !SUPPORTS.isAndroid,
   titleLang: 'romaji',
   hideMyAnime: false,
+  airingTimeOneLine: true,
   toasts: 'All',
   closeAction: 'Prompt',
   offlineSync: true,

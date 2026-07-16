@@ -1,0 +1,194 @@
+import { lastAired, nextAiring, airingAt } from '@/modules/anime/anime.js'
+import { getAnimeProgress } from '@/modules/anime/animeprogress.js'
+import { cache, caches } from '@/modules/cache.js'
+import { getSeasonalListEntries } from './listTargets.js'
+import { collectScheduleEntries, startOfLocalDay } from './weekSchedule.js'
+
+const DAY_MS = 24 * 60 * 60 * 1000
+
+/**
+ * Best-effort last watch / list-update timestamp (ms).
+ * Prefers local playback history, then AniList/MAL list updatedAt.
+ * @param {import('@/modules/providers/anilist/al.d.ts').Media} media
+ * @returns {number}
+ */
+function resolveLastActivityMs (media) {
+  const id = media?.id
+  let local = 0
+  if (id != null) {
+    try {
+      const rows = cache.getEntry(caches.HISTORY, 'animeEpisodeProgress') || []
+      for (const row of rows) {
+        if (row?.mediaId === id && Number(row.updatedAt) > local) local = Number(row.updatedAt)
+      }
+      // Also check current episode progress record if present
+      const cur = getAnimeProgress({ mediaId: id, episode: media?.mediaListEntry?.progress })
+      if (cur?.updatedAt && Number(cur.updatedAt) > local) local = Number(cur.updatedAt)
+    } catch (_) {}
+  }
+
+  let listAt = Number(media?.mediaListEntry?.updatedAt) || 0
+  // AniList uses unix seconds; local history uses ms
+  if (listAt > 0 && listAt < 1e12) listAt *= 1000
+
+  // MAL sometimes exposes updated_at as ISO string on my_list_status
+  const malUpdated = media?.my_list_status?.updated_at
+  if (malUpdated) {
+    const t = Date.parse(malUpdated)
+    if (Number.isFinite(t) && t > listAt) listAt = t
+  }
+
+  return Math.max(local, listAt, 0)
+}
+
+/**
+ * @param {import('@/modules/providers/anilist/al.d.ts').Media} media
+ * @returns {boolean}
+ */
+export function isCurrentlyAiring (media) {
+  if (media?.status === 'RELEASING') return true
+  if (media?.nextAiringEpisode?.episode != null) return true
+  return !!nextAiring(media?.airingSchedule?.nodes)
+}
+
+/**
+ * Resolve how many episodes have already aired.
+ * Same source as stock: `airingSchedule.nodes` via lastAired, with FINISHED fallback.
+ * @param {import('@/modules/providers/anilist/al.d.ts').Media} media
+ */
+function resolveLatestAired (media) {
+  const last = lastAired(media?.airingSchedule?.nodes)
+  let aired = last?.episode ?? 0
+  if (!aired && media.nextAiringEpisode?.episode) {
+    aired = Math.max(0, media.nextAiringEpisode.episode - 1)
+  }
+  if (!aired && media.status === 'FINISHED' && media.episodes) {
+    aired = media.episodes
+  }
+  return aired
+}
+
+/**
+ * Next air timestamp using the same helper as SmallCard / Schedule.
+ * Sub schedule: AniList `airingSchedule.nodes[].airingAt` (unix seconds).
+ * @param {import('@/modules/providers/anilist/al.d.ts').Media} media
+ * @returns {{ time: Date, episode: string } | null}
+ */
+function resolveAiringAt (media) {
+  return airingAt(media, {}) || null
+}
+
+/**
+ * @param {import('@/modules/providers/anilist/al.d.ts').Media} media
+ * @param {number} progress
+ * @param {number} aired
+ * @returns {import('./types.js').MissedCard}
+ */
+function toCard (media, progress, aired) {
+  const airing = resolveAiringAt(media)
+  const nextNode = nextAiring(media?.airingSchedule?.nodes)
+  const playEpisode = progress < aired ? progress + 1 : (nextNode?.episode || progress + 1)
+
+  return {
+    media,
+    progress,
+    latestAired: aired,
+    nextEpisode: playEpisode,
+    /** Absolute ms of next air — from stock airingAt(); null if none */
+    airsAtMs: airing?.time ? airing.time.getTime() : null,
+    /** Raw stock airingAt() result for getAiringInfo() */
+    airingAtInfo: airing,
+    behind: Math.max(0, aired - progress),
+    currentlyAiring: isCurrentlyAiring(media),
+    /** Last local play or list update (ms) — Continue Watching sort */
+    lastActivityMs: resolveLastActivityMs(media)
+  }
+}
+
+function sortByAirThenBehind (a, b) {
+  const aT = a.airsAtMs ?? Number.MAX_SAFE_INTEGER
+  const bT = b.airsAtMs ?? Number.MAX_SAFE_INTEGER
+  if (aT !== bT) return aT - bT
+  return b.behind - a.behind
+}
+
+function sortByBehind (a, b) {
+  if (b.behind !== a.behind) return b.behind - a.behind
+  return (a.media?.title?.userPreferred || '').localeCompare(b.media?.title?.userPreferred || '')
+}
+
+/**
+ * Episodes from the user's list that air on the local calendar day of `dayAnchor`,
+ * as MissedCards sorted by release time.
+ * @param {Date | number} [dayAnchor]
+ * @returns {Promise<import('./types.js').MissedCard[]>}
+ */
+export async function buildDayCards (dayAnchor = Date.now()) {
+  const dayStart = startOfLocalDay(dayAnchor).getTime()
+  const dayEnd = dayStart + DAY_MS
+  const entries = await collectScheduleEntries(dayStart, dayEnd, { listOnly: true })
+
+  return entries
+    .map((entry) => {
+      const aired = resolveLatestAired(entry.media)
+      const airTime = new Date(entry.airsAtMs)
+      return {
+        media: entry.media,
+        progress: entry.progress,
+        latestAired: aired || entry.progress,
+        nextEpisode: entry.episode,
+        airsAtMs: entry.airsAtMs,
+        airingAtInfo: {
+          time: airTime,
+          episode: `Episode ${entry.episode} {suffix}`
+        },
+        behind: Math.max(0, (aired || 0) - entry.progress),
+        currentlyAiring: isCurrentlyAiring(entry.media)
+      }
+    })
+    .sort((a, b) => (a.airsAtMs ?? 0) - (b.airsAtMs ?? 0))
+}
+
+/**
+ * Build seasonal home sections:
+ * - airing: currently releasing shows on the user's list
+ * - catchUp: behind on shows that are no longer airing
+ * @returns {Promise<{ airing: import('./types.js').MissedCard[], catchUp: import('./types.js').MissedCard[] }>}
+ */
+export async function buildSeasonalHomeCards () {
+  const entries = await getSeasonalListEntries()
+  /** @type {import('./types.js').MissedCard[]} */
+  const airing = []
+  /** @type {import('./types.js').MissedCard[]} */
+  const catchUp = []
+
+  for (const { media, progress } of entries) {
+    if (media.format === 'MUSIC') continue
+
+    const aired = resolveLatestAired(media)
+    const currentlyAiring = isCurrentlyAiring(media)
+
+    if (currentlyAiring) {
+      airing.push(toCard(media, progress, aired || progress))
+      continue
+    }
+
+    if (aired && progress < aired) {
+      catchUp.push(toCard(media, progress, aired))
+    }
+  }
+
+  return {
+    airing: airing.sort(sortByAirThenBehind),
+    catchUp: catchUp.sort(sortByBehind)
+  }
+}
+
+/**
+ * @deprecated Prefer buildSeasonalHomeCards
+ * @returns {Promise<import('./types.js').MissedCard[]>}
+ */
+export async function buildMissedCards () {
+  const { airing, catchUp } = await buildSeasonalHomeCards()
+  return [...airing.filter((c) => c.behind > 0), ...catchUp]
+}

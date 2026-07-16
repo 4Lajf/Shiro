@@ -1,6 +1,6 @@
 <script>
   import { onMount, onDestroy } from 'svelte'
-  import { airingAt, getAiringInfo, formatMap, getMediaMaxEp, statusColorMap } from '@/modules/anime/anime.js'
+  import { airingAt, getAiringInfo, formatMap, getMediaMaxEp, statusColorMap, formatAiringWeekday, formatAiringClock } from '@/modules/anime/anime.js'
   import { click } from '@/modules/lib/click.js'
   import SmartImage from '@/components/visual/SmartImage.svelte'
   import AudioLabel from '@/components/AudioLabel.svelte'
@@ -38,6 +38,9 @@
   let airingInterval
   let _airingAt = null
   $: airingInfo = getAiringInfo(_airingAt)
+  $: airingDate = (_variables?.scheduleList && _airingAt?.time instanceof Date) ? _airingAt.time : null
+  $: airingWeekday = formatAiringWeekday(airingDate)
+  $: airingClock = formatAiringClock(airingDate)
   onMount(() => {
     _airingAt = media && _variables?.scheduleList && airingAt(media, _variables)
     if (_variables?.scheduleList) airingInterval = setInterval(() => airingInfo = getAiringInfo(_airingAt), 60_000)
@@ -64,8 +67,10 @@
             {anilistClient.title(media)}
           </h5>
           <div class='details text-muted m-0 pt-5 text-capitalize d-flex flex-wrap'>
-              <span class='badge pl-5 pr-5'>
-                {#if media.format}
+              <span class='badge pl-5 pr-5' style='text-transform: none'>
+                {#if airingClock}
+                  {airingClock}
+                {:else if media.format}
                   {formatMap[media.format]}
                 {/if}
               </span>
@@ -83,7 +88,11 @@
                   Rated 18+
                 </span>
             {/if}
-            {#if media.season || media.seasonYear || media.startDate?.year || media.status === 'RELEASING'}
+            {#if airingWeekday}
+              <span class='badge pl-5 pr-5 font-scale-14'>
+                {airingWeekday}
+              </span>
+            {:else if media.season || media.seasonYear || media.startDate?.year || media.status === 'RELEASING'}
               <span class='badge pl-5 pr-5 font-scale-14'>
                 {[media.season?.toLowerCase(), (media.seasonYear || media.startDate?.year || currentYear)].filter(s => s).join(' ')}
               </span>
@@ -102,11 +111,8 @@
             {/if}
           </div>
           {#if airingInfo}
-            <div class='d-flex align-items-center pt-5 text-white'>
-              {airingInfo.episode}&nbsp;
-              <span class='font-weight-bold {airingInfo.episode.match(/out for/i) ? `text-success` : `text-light`} d-inline'>
-                  {airingInfo.time}
-              </span>
+            <div class='d-flex align-items-center pt-5 text-white' class:text-nowrap={$settings.airingTimeOneLine}>
+              {airingInfo.episode}&nbsp;<span class='font-weight-bold {airingInfo.episode.match(/out for/i) ? `text-success` : `text-light`} d-inline'>{airingInfo.time}</span>
             </div>
           {/if}
         </div>

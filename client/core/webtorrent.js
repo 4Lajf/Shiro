@@ -250,7 +250,14 @@ export default class TorrentClient extends WebTorrent {
    * @param {boolean} [current=false] - Whether to set as the active torrent for playback.
    * @param {boolean} [rescan=false] - True if adding during a cache rescan.
    */
-  async addTorrent(id, cache, current = false, rescan = false) {
+  /**
+   * @param {string | Uint8Array} id
+   * @param {object | null} cache
+   * @param {boolean} [current=false]
+   * @param {boolean} [rescan=false]
+   * @param {string} [downloadPath] Per-add override; else settings.torrentPathNew
+   */
+  async addTorrent(id, cache, current = false, rescan = false, downloadPath) {
     if (this.destroyed || !id) return
     debug(`${current ? 'Adding' : 'Staging'} torrent: ${!cache ? JSON.stringify(id) : `${cache.infoHash}:${cache.name}`}`)
 
@@ -279,8 +286,11 @@ export default class TorrentClient extends WebTorrent {
       }
     }
 
+    const path = (typeof downloadPath === 'string' && downloadPath.trim())
+      ? downloadPath.trim()
+      : (this.settings.torrentPathNew || undefined)
     const torrent = await this.add(structuredClone(cache ?? id), {
-      path: this.settings.torrentPathNew || undefined,
+      path,
       announce: this.settings.trackers,
       bitfield: cache?._bitfield,
       deselect: this.settings.torrentStreamedDownload
@@ -289,6 +299,9 @@ export default class TorrentClient extends WebTorrent {
     torrent.staging = !current
     torrent.date = new Date(Date.now() - 1_000).toUTCString()
     this.bumpTorrent(torrent)
+    // Publish staging as soon as the torrent object exists — don't wait for metadata ready.
+    // Otherwise AutoGrab/UI never see the hash while magnets/HTTP resolve.
+    if (torrent.staging && torrent.infoHash) this.dispatch('staging', torrent.infoHash)
     const timeout = setTimeout(() => {
       const seeders = torrent?.wires?.filter(wire => wire.isSeeder)?.length
       if (!this.destroyed && !torrent.destroyed && torrent.current && !torrent.progress && !torrent.ready && torrent.numPeers === 0 && this.networking !== 'offline') this.dispatchError('No peers found, try using a different torrent.')
@@ -583,8 +596,13 @@ export default class TorrentClient extends WebTorrent {
       } case 'stage': {
         const hash = data.data && data.data.hash
         const torrentID = data.data && data.data.id
-        const cache = await this.torrentCache.get(hash || (await getInfoHash(torrentID)))
-        this.addTorrent(torrentID, cache)
+        const downloadPath = data.data && data.data.path
+        try {
+          const cache = await this.torrentCache.get(hash || (await getInfoHash(torrentID)))
+          await this.addTorrent(torrentID, cache, false, false, downloadPath)
+        } catch (e) {
+          this.dispatchError(e)
+        }
         break
       } case 'complete': {
         const cache = await this.torrentCache.get(data.data)

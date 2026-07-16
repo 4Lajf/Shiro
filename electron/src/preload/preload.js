@@ -2,6 +2,7 @@ import { contextBridge, ipcRenderer } from 'electron'
 
 const listeners = {}
 let _port = null
+let _portConnected = false
 let _resolvePort = null
 let _portReady = new Promise(resolve => { _resolvePort = resolve })
 
@@ -11,7 +12,10 @@ function addListener(type, callback) {
 }
 
 function send(type, data, transfer) {
-  _portReady.then(() => _port.postMessage({ type, data }, transfer))
+  _portReady.then(() => {
+    if (!_port) return
+    _port.postMessage({ type, data }, transfer)
+  })
 }
 
 function once(type, callback) {
@@ -21,6 +25,18 @@ function once(type, callback) {
   }
   if (!listeners[type]) listeners[type] = []
   listeners[type].push(wrapper)
+}
+
+function attachPort (port) {
+  _port = port
+  _portConnected = true
+  _port.addEventListener('message', ({ data }) => {
+    const cbs = listeners[data.type]
+    if (cbs) cbs.forEach(callback => callback(data.data))
+  })
+  _port.start()
+  _resolvePort?.()
+  _resolvePort = null
 }
 
 contextBridge.exposeInMainWorld('torrent', {
@@ -43,7 +59,7 @@ contextBridge.exposeInMainWorld('torrent', {
     send('scrape', { id, infoHashes })
   }),
   stream: (id, hash, magnet, base64) => send('torrent', { id, hash, magnet, base64 }),
-  stage: (id, hash) => send('stage', { id, hash }),
+  stage: (id, hash, path) => send('stage', { id, hash, path }),
   complete: (hash) => send('complete', hash),
   unload: (data) => send('unload', data),
   untrack: (hash) => send('untrack', hash),
@@ -90,19 +106,27 @@ contextBridge.exposeInMainWorld('torrent', {
     addListener('warn', (detail) => callback('warn', detail))
     addListener('error', (detail) => callback('error', detail))
   },
-  portRequest: (settings) => new Promise(resolve => {
-    ipcRenderer.once('electron:torrentPort', ({ ports }) => {
-      _port = ports[0]
-      _port.addEventListener('message', ({ data }) => {
-        const cbs = listeners[data.type]
-        if (cbs) cbs.forEach(callback => callback(data.data))
-      })
-      _port.start()
+  portRequest: (settings) => new Promise((resolve, reject) => {
+    const onPort = ({ ports }) => {
+      attachPort(ports[0])
       resolve()
-      _resolvePort()
+    }
+    ipcRenderer.once('electron:torrentPort', onPort)
+    ipcRenderer.invoke('torrent:portRequest', settings).catch((err) => {
+      ipcRenderer.removeListener('electron:torrentPort', onPort)
+      reject(err)
     })
-    ipcRenderer.invoke('torrent:portRequest', settings)
-  })
+  }),
+  isPortReady: () => _portConnected && !!_port,
+  whenPortReady: (timeoutMs = 8000) => {
+    if (_portConnected && _port) return Promise.resolve(true)
+    return Promise.race([
+      _portReady.then(() => true),
+      new Promise((_, reject) => {
+        setTimeout(() => reject(new Error('WebTorrent port not ready')), timeoutMs)
+      })
+    ])
+  }
 })
 
 contextBridge.exposeInMainWorld('common', {
@@ -157,4 +181,23 @@ contextBridge.exposeInMainWorld('electron', {
   setPresence: (activity) => ipcRenderer.send('electron:setPresence', activity),
   clearPresence: () => ipcRenderer.send('electron:clearPresence'),
   getYouTube: () => ipcRenderer.invoke('electron:getYouTube')
+})
+
+contextBridge.exposeInMainWorld('seasonal', {
+  getStatus: () => ipcRenderer.invoke('seasonal:getStatus'),
+  getQueue: () => ipcRenderer.invoke('seasonal:getQueue'),
+  getLedger: () => ipcRenderer.invoke('seasonal:getLedger'),
+  searchNyaa: (query, opts) => ipcRenderer.invoke('seasonal:searchNyaa', query, opts),
+  fetchNyaaRss: (opts) => ipcRenderer.invoke('seasonal:fetchNyaaRss', opts),
+  ledgerFlags: (opts) => ipcRenderer.invoke('seasonal:ledgerFlags', opts),
+  markSeen: (item) => ipcRenderer.invoke('seasonal:markSeen', item),
+  upsertGrab: (event) => ipcRenderer.invoke('seasonal:upsertGrab', event),
+  dismissGrab: (opts) => ipcRenderer.invoke('seasonal:dismissGrab', opts),
+  pruneByProgress: (map) => ipcRenderer.invoke('seasonal:pruneByProgress', map),
+  settingsUpdated: (settings) => ipcRenderer.send('seasonal:settingsUpdated', settings),
+  onQueueUpdated: (callback) => {
+    const handler = (_event, queue) => callback(queue)
+    ipcRenderer.on('seasonal:queueUpdated', handler)
+    return () => ipcRenderer.removeListener('seasonal:queueUpdated', handler)
+  }
 })

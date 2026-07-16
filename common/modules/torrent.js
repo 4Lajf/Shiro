@@ -44,7 +44,32 @@ if (!SUPPORTS.isAndroid) {
 }
 
 _settings = { userID: cache.cacheID, dht: !settings.value.torrentDHT, torrentUTP: !settings.value.torrentUTP, torrentPeX: !settings.value.torrentPeX, maxConns: settings.value.maxConns, downloadLimit: (settings.value.torrentSpeed * 1048576) || 0, uploadLimit: (settings.value.torrentSpeed * 1048576) || 0, torrentPort: settings.value.torrentPort || 0, dhtPort: settings.value.dhtPort || 0, torrentPersist: settings.value.torrentPersist, torrentStreamedDownload: settings.value.torrentStreamedDownload, torrentPathNew: settings.value.torrentPathNew, playerPath: settings.value.playerPath, seedingLimit: settings.value.seedingLimit, trackers: settings.value.trackers, debug: get(debugStore) }
-TORRENT.portRequest(_settings).then(() => {
+
+export const torrentPortReady = writable(false)
+
+async function connectTorrentPort (attempts = 8) {
+  let lastError = null
+  for (let i = 1; i <= attempts; i++) {
+    try {
+      await TORRENT.portRequest(_settings)
+      torrentPortReady.value = true
+      return true
+    } catch (e) {
+      lastError = e
+      debug(`torrent portRequest failed (attempt ${i}/${attempts})`, e)
+      await new Promise((r) => setTimeout(r, Math.min(3000, 400 * i)))
+    }
+  }
+  torrentPortReady.value = false
+  console.error('WebTorrent port failed to connect:', lastError)
+  toast.error('WebTorrent unavailable', {
+    description: 'Background torrent window failed to start. Restart the app after webpack finishes loading.',
+    duration: 12000
+  })
+  throw lastError || new Error('WebTorrent port failed')
+}
+
+connectTorrentPort().then(() => {
   setupTorrentClient()
   status.subscribe(value => TORRENT.updateNetwork(value))
   settings.subscribe(value => {
@@ -63,7 +88,8 @@ TORRENT.portRequest(_settings).then(() => {
       description: 'A crash has been detected... The process has automatically been restarted.',
       duration: 15000
     })
-    setupTorrentClient()
+    torrentPortReady.value = false
+    connectTorrentPort(5).then(() => setupTorrentClient()).catch(() => {})
   })
   TORRENT.onRequest(opts => {
     ELECTRON.showAndFocus()
@@ -128,7 +154,7 @@ TORRENT.portRequest(_settings).then(() => {
   })
 
   TORRENT.onNotify(notify)
-})
+}).catch(() => {})
 
 export async function add(torrentID, search, hash, magnet, base64 = false) {
   if (torrentID) {
@@ -141,11 +167,22 @@ export async function add(torrentID, search, hash, magnet, base64 = false) {
     TORRENT.stream(torrentID, (hash === torrentID && torrentID) || false, magnet, base64)
   }
 }
-export async function stage(torrentID, search, hash) {
+/**
+ * @param {string | Uint8Array} torrentID
+ * @param {{ media?: object, episode?: number } | null} [search]
+ * @param {string | false} [hash]
+ * @param {string} [downloadPath] Optional per-stage download folder (AutoGrab seasonal path).
+ */
+export async function stage(torrentID, search, hash, downloadPath) {
   if (torrentID) {
-    debug('Pre-Adding torrent', JSON.stringify({ torrentID, search, hash }))
+    const idKind = torrentID instanceof Uint8Array
+      ? `bytes:${torrentID.byteLength}`
+      : (typeof torrentID === 'string' ? torrentID.slice(0, 120) : typeof torrentID)
+    debug('Pre-Adding torrent', JSON.stringify({ idKind, search: !!search, hash, downloadPath: downloadPath || null }))
     if (hash && search) setHash(hash, { mediaId: search.media?.id, episode: search.episode, client: true })
-    TORRENT.stage(torrentID, (hash === torrentID && torrentID) || false)
+    // Pass known infoHash when available (URL/magnet ≠ hash). Old code only passed hash when
+    // torrentID === hash (session restore), so new stages never gave the worker the Nyaa hash.
+    TORRENT.stage(torrentID, hash || false, downloadPath || undefined)
     if (hash) {
       const existingTorrent = seedingTorrents.value.find(torrent => torrent.infoHash === hash) || completedTorrents.value.find(torrent => torrent.infoHash === hash)
       if (existingTorrent) {

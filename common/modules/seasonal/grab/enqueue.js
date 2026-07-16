@@ -1,0 +1,338 @@
+/**
+ * Enqueue AutoGrab candidates into Shiru's torrent stack (renderer-side).
+ * Uses stock `stage()` — never a second WebTorrent client.
+ * Torrent modules are imported lazily to avoid boot-time circular deps.
+ */
+import { cache, caches } from '@/modules/cache.js'
+import { settings } from '@/modules/settings.js'
+import { SEASONAL } from '@/modules/bridge.js'
+import { getSeasonalSettings } from '../settings.js'
+import { toast } from 'svelte-sonner'
+import Debug from 'debug'
+
+const debug = Debug('ui:seasonal:enqueue')
+
+const STAGE_WAIT_MS = 20_000
+const STAGE_POLL_MS = 350
+
+async function torrentApi () {
+  const [{ stage, stagingTorrents, seedingTorrents, completedTorrents, loadedTorrent }, { getHash }, { TORRENT }] = await Promise.all([
+    import('@/modules/torrent.js'),
+    import('@/modules/anime/animehash.js'),
+    import('@/modules/bridge.js')
+  ])
+  return { stage, stagingTorrents, seedingTorrents, completedTorrents, loadedTorrent, getHash, TORRENT }
+}
+
+/**
+ * @param {string} [hash]
+ * @param {Awaited<ReturnType<typeof torrentApi>>} api
+ */
+function findActiveTorrent (hash, api) {
+  if (!hash) return null
+  const h = String(hash).toLowerCase()
+  const pools = [
+    api.loadedTorrent.value,
+    ...(api.stagingTorrents.value || []),
+    ...(api.seedingTorrents.value || []),
+    ...(api.completedTorrents.value || [])
+  ]
+  return pools.find((t) => t?.infoHash && String(t.infoHash).toLowerCase() === h) || null
+}
+
+/**
+ * Stock onStage writes the hash into GENERAL cache immediately (before activity UI refresh).
+ * @param {string} hash
+ */
+function hashInTorrentCache (hash) {
+  const h = String(hash || '').toLowerCase()
+  if (!h) return false
+  try {
+    for (const key of ['stagingTorrents', 'seedingTorrents', 'completedTorrents']) {
+      const list = cache.getEntry(caches.GENERAL, key) || []
+      if (list.some((x) => String(x).toLowerCase() === h)) return true
+    }
+  } catch (_) {}
+  return false
+}
+
+/**
+ * True if Shiru already has this media+episode (or matching infoHash) locally / in queue.
+ * @param {number} anilistId
+ * @param {number} episode
+ * @param {string} [infoHash]
+ */
+export async function isAlreadyLocal (anilistId, episode, infoHash) {
+  try {
+    const api = await torrentApi()
+    if (infoHash && (findActiveTorrent(infoHash, api) || hashInTorrentCache(infoHash))) return true
+    return !!api.getHash(anilistId, { episode, client: true, batchGuess: true }, false, true)
+  } catch (e) {
+    debug('isAlreadyLocal failed', e)
+    return false
+  }
+}
+
+/**
+ * Prefer Nyaa HTTP .torrent URLs (same path as stock "Queue for Download").
+ * Magnets need peer metadata and often never appear in staging within STAGE_WAIT_MS.
+ * @param {import('./types.js').NyaaItem} item
+ * @param {string[]} [trackers]
+ */
+export function normalizeTorrentId (item, trackers = []) {
+  const link = String(item?.link || '').trim()
+  // Nyaa RSS link is typically https://nyaa.si/download/<id>.torrent
+  if (link && (/\.torrent(\?|#|$)/i.test(link) || /\/download\/\d+/i.test(link))) {
+    return link
+  }
+  const hash = String(item?.infoHash || '').trim()
+  if (hash) {
+    let magnet = `magnet:?xt=urn:btih:${hash}`
+    const name = String(item?.title || '').trim()
+    if (name) magnet += `&dn=${encodeURIComponent(name)}`
+    for (const tr of trackers) {
+      if (tr) magnet += `&tr=${encodeURIComponent(tr)}`
+    }
+    return magnet
+  }
+  if (link) return link
+  return ''
+}
+
+/**
+ * Fetch .torrent bytes in the main renderer (has working net).
+ * WebTorrent's background window often fails nyaa HTTP fetch, so stage never lands.
+ * @param {string} torrentID
+ * @returns {Promise<{ payload: string | Uint8Array, kind: string, bytes?: number, error?: string }>}
+ */
+async function resolveStagePayload (torrentID) {
+  const id = String(torrentID || '')
+  if (!id) return { payload: '', kind: 'empty', error: 'empty_id' }
+  if (!/^https?:\/\//i.test(id) || !(/\.torrent(\?|#|$)/i.test(id) || /\/download\/\d+/i.test(id))) {
+    return { payload: id, kind: id.startsWith('magnet:') ? 'magnet' : 'passthrough' }
+  }
+  try {
+    const res = await fetch(id, { redirect: 'follow' })
+    if (!res.ok) {
+      return { payload: id, kind: 'http_fallback', error: `HTTP ${res.status}`, bytes: 0 }
+    }
+    const buf = new Uint8Array(await res.arrayBuffer())
+    if (buf.byteLength < 16) {
+      return { payload: id, kind: 'http_fallback', error: 'torrent_too_small', bytes: buf.byteLength }
+    }
+    return { payload: buf, kind: 'torrent_bytes', bytes: buf.byteLength }
+  } catch (e) {
+    return { payload: id, kind: 'http_fallback', error: e?.message || String(e) }
+  }
+}
+
+/**
+ * @param {string} hash
+ * @param {Awaited<ReturnType<typeof torrentApi>>} api
+ * @param {number} [timeoutMs]
+ */
+async function waitUntilStaged (hash, api, timeoutMs = STAGE_WAIT_MS) {
+  const h = String(hash || '').toLowerCase()
+  if (!h) return false
+  const start = Date.now()
+  while (Date.now() - start < timeoutMs) {
+    if (findActiveTorrent(h, api) || hashInTorrentCache(h)) return true
+    await new Promise((r) => setTimeout(r, STAGE_POLL_MS))
+  }
+  return !!(findActiveTorrent(h, api) || hashInTorrentCache(h))
+}
+
+/**
+ * Stage a candidate into Shiru torrents and claim ledger on success.
+ * @param {{ item: import('./types.js').NyaaItem, target: import('./types.js').GrabTarget, event?: import('./types.js').GrabEvent }} opts
+ */
+export async function enqueueCandidate ({ item, target, event } = {}) {
+  if (!item || !target?.anilistId) {
+    const detail = {
+      cause: 'missing_candidate',
+      message: 'Enqueue called without a Nyaa item or AniList target.'
+    }
+    return { ok: false, reason: /** @type {const} */ ('enqueue_failed'), detail }
+  }
+
+  const hash = String(item.infoHash || '').toLowerCase() || null
+  const trackers = settings.value?.trackers || []
+  const torrentID = normalizeTorrentId(item, trackers)
+
+  if (!torrentID) {
+    const detail = {
+      cause: 'missing_torrent_id',
+      message: 'No magnet or torrent link on the Nyaa item (missing infoHash and link).',
+      hash: hash || undefined
+    }
+    await SEASONAL.upsertGrab({
+      ...(event || {}),
+      anilistId: target.anilistId,
+      episode: target.nextEpisode,
+      status: 'failed',
+      reason: 'enqueue_failed',
+      detail,
+      displayTitle: target.displayTitle,
+      cover: target.cover,
+      updatedAt: Date.now()
+    })
+    return { ok: false, reason: 'enqueue_failed', detail }
+  }
+
+  if (await isAlreadyLocal(target.anilistId, target.nextEpisode, hash)) {
+    const ready = {
+      anilistId: target.anilistId,
+      episode: target.nextEpisode,
+      status: /** @type {const} */ ('ready'),
+      reason: /** @type {const} */ ('already_local'),
+      group: event?.group,
+      hash: hash || undefined,
+      title: item.title,
+      link: torrentID,
+      displayTitle: target.displayTitle,
+      cover: target.cover,
+      updatedAt: Date.now()
+    }
+    await SEASONAL.upsertGrab(ready)
+    await SEASONAL.markSeen({ infoHash: hash, guid: item.guid })
+    debug(`already local ${target.anilistId}:${target.nextEpisode}`)
+    try {
+      const { notifyGrabReady } = await import('./notify.js')
+      await notifyGrabReady(ready, { force: true })
+    } catch (_) {}
+    return { ok: true, alreadyLocal: true, event: ready }
+  }
+
+  if (!settings.value.torrentPersist) {
+    settings.value = { ...settings.value, torrentPersist: true }
+    debug('enabled torrentPersist for AutoGrab enqueue')
+  }
+
+  let media = cache.getMedia(target.anilistId)
+  if (!media?.id) {
+    try {
+      media = await cache.requestMedia(target.anilistId)
+    } catch (e) {
+      debug('requestMedia failed', e)
+    }
+  }
+  if (!media?.id) {
+    media = { id: target.anilistId, title: { userPreferred: target.displayTitle }, coverImage: { large: target.cover } }
+  }
+
+  try {
+    const api = await torrentApi()
+    const TORRENT = api.TORRENT
+    // WebTorrent MessagePort must be up — otherwise stage() silently queues forever.
+    let portReady = false
+    try {
+      if (typeof TORRENT.whenPortReady === 'function') {
+        await TORRENT.whenPortReady(10_000)
+        portReady = true
+      } else if (typeof TORRENT.isPortReady === 'function') {
+        portReady = !!TORRENT.isPortReady()
+      } else {
+        portReady = true
+      }
+    } catch (_) {
+      portReady = false
+    }
+    if (!portReady) {
+      const detail = {
+        cause: 'webtorrent_unavailable',
+        message: 'WebTorrent background window is not connected. Torrents cannot be staged until it loads (often a dev-server race). Restart the app after webpack is ready.',
+        hash: hash || undefined
+      }
+      await SEASONAL.upsertGrab({
+        anilistId: target.anilistId,
+        episode: target.nextEpisode,
+        status: 'failed',
+        reason: 'enqueue_failed',
+        detail,
+        hash: hash || undefined,
+        title: item.title,
+        link: torrentID,
+        displayTitle: target.displayTitle,
+        cover: target.cover,
+        updatedAt: Date.now()
+      })
+      toast.error('AutoGrab enqueue failed', { description: detail.message })
+      return { ok: false, reason: 'enqueue_failed', detail }
+    }
+
+    const resolved = await resolveStagePayload(torrentID)
+    const stageId = resolved.payload
+    const seasonalPath = String(getSeasonalSettings().downloadPath || '').trim()
+    const downloadPath = seasonalPath || undefined
+    await api.stage(stageId, { media, episode: target.nextEpisode }, hash || undefined, downloadPath)
+
+    if (hash) {
+      const landed = await waitUntilStaged(hash, api, STAGE_WAIT_MS)
+      if (!landed) {
+        const detail = {
+          cause: 'stage_timeout',
+          message: `Torrent client did not list hash within ${STAGE_WAIT_MS / 1000}s after stage(). WebTorrent may be down, or the torrent never resolved.`,
+          hash,
+          magnetPreview: String(torrentID).slice(0, 140),
+          waitedMs: STAGE_WAIT_MS,
+          stageKind: resolved.kind
+        }
+        await SEASONAL.upsertGrab({
+          anilistId: target.anilistId,
+          episode: target.nextEpisode,
+          status: 'failed',
+          reason: 'enqueue_failed',
+          detail,
+          hash,
+          title: item.title,
+          link: torrentID,
+          displayTitle: target.displayTitle,
+          cover: target.cover,
+          updatedAt: Date.now()
+        })
+        toast.error('AutoGrab enqueue failed', { description: detail.message })
+        return { ok: false, reason: 'enqueue_failed', detail }
+      }
+    }
+
+    const queued = {
+      anilistId: target.anilistId,
+      episode: target.nextEpisode,
+      status: /** @type {const} */ ('queued'),
+      group: event?.group,
+      hash: hash || undefined,
+      title: item.title,
+      link: torrentID,
+      displayTitle: target.displayTitle,
+      cover: target.cover,
+      updatedAt: Date.now()
+    }
+    await SEASONAL.upsertGrab(queued)
+    debug(`queued ${target.displayTitle} ep${target.nextEpisode}`)
+    return { ok: true, event: queued }
+  } catch (e) {
+    const detail = {
+      cause: 'stage_exception',
+      message: e?.message || String(e),
+      error: e?.stack || e?.message || String(e),
+      hash: hash || undefined,
+      magnetPreview: torrentID?.slice?.(0, 140)
+    }
+    debug('stage failed', detail)
+    await SEASONAL.upsertGrab({
+      anilistId: target.anilistId,
+      episode: target.nextEpisode,
+      status: 'failed',
+      reason: 'enqueue_failed',
+      detail,
+      hash: hash || undefined,
+      title: item.title,
+      link: torrentID,
+      displayTitle: target.displayTitle,
+      cover: target.cover,
+      updatedAt: Date.now()
+    })
+    toast.error('AutoGrab enqueue failed', { description: detail.message })
+    return { ok: false, reason: 'enqueue_failed', detail, error: detail.message }
+  }
+}

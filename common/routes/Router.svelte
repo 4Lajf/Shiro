@@ -1,15 +1,18 @@
 <script>
   import HomePage from '@/routes/home/HomePage.svelte'
+  import SeasonalHomePage from '@/routes/seasonal/SeasonalHomePage.svelte'
   import MediaHandler, { nowPlaying as media } from '@/components/MediaHandler.svelte'
   import SettingsPage from '@/routes/settings/SettingsPage.svelte'
   import WatchTogetherPage from '@/routes/w2g/WatchTogetherPage.svelte'
   import SchedulePage from '@/routes/SchedulePage.svelte'
+  import WeekSchedulePage from '@/routes/seasonal/WeekSchedulePage.svelte'
   import TorrentPage from '@/routes/torrentManager/TorrentPage.svelte'
   import Miniplayer from '@/components/Miniplayer.svelte'
   import SearchPage from '@/routes/search/SearchPage.svelte'
   import { writable } from 'simple-store-svelte'
   import { search, key } from '@/modules/sections.js'
   import { page, modal, playPage } from '@/modules/navigation.js'
+  import { useSeasonalHome, useWeekSchedule } from '@/modules/seasonal/featureFlags.js'
 
   export let statusTransition = false
 
@@ -27,10 +30,14 @@
 
 {#if $page === page.SETTINGS}
   <SettingsPage bind:statusTransition/>
+{:else if $page === page.HOME && $useSeasonalHome}
+  <SeasonalHomePage />
 {:else if $page === page.HOME}
   <HomePage />
 {:else if $page === page.SEARCH}
   <SearchPage search={search} key={key}/>
+{:else if $page === page.SCHEDULE && $useWeekSchedule}
+  <WeekSchedulePage />
 {:else if $page === page.SCHEDULE}
   <SchedulePage />
 {:else if $page === page.WATCH_TOGETHER}

@@ -1,0 +1,150 @@
+import { app } from 'electron'
+import { join } from 'node:path'
+import { readFileSync, writeFileSync, mkdirSync, existsSync } from 'node:fs'
+import Debug from 'debug'
+const debug = Debug('ui:seasonal:ledger')
+
+const HASH_MAX_AGE_MS = 45 * 24 * 60 * 60 * 1000
+
+function ledgerPath () {
+  return join(app.getPath('userData'), 'seasonal', 'ledger.json')
+}
+
+function emptyLedger () {
+  return { seenHashes: {}, seenGuids: {}, grabs: {} }
+}
+
+/** @type {ReturnType<typeof emptyLedger>} */
+let cache = emptyLedger()
+let loaded = false
+
+export function loadLedger () {
+  if (loaded) return cache
+  loaded = true
+  try {
+    const path = ledgerPath()
+    if (existsSync(path)) {
+      cache = { ...emptyLedger(), ...JSON.parse(readFileSync(path, 'utf8')) }
+      cache.seenHashes ||= {}
+      cache.seenGuids ||= {}
+      cache.grabs ||= {}
+    }
+  } catch (e) {
+    debug('load failed', e)
+    cache = emptyLedger()
+  }
+  pruneLedger()
+  return cache
+}
+
+export function saveLedger () {
+  try {
+    const dir = join(app.getPath('userData'), 'seasonal')
+    mkdirSync(dir, { recursive: true })
+    writeFileSync(ledgerPath(), JSON.stringify(cache, null, 2), 'utf8')
+  } catch (e) {
+    debug('save failed', e)
+  }
+}
+
+export function pruneLedger (now = Date.now()) {
+  const hashes = cache.seenHashes || {}
+  for (const [h, ts] of Object.entries(hashes)) {
+    if (now - Number(ts) > HASH_MAX_AGE_MS) delete hashes[h]
+  }
+}
+
+/**
+ * Drop grab rows for episodes the user has already progressed past.
+ * @param {Record<number, number>} progressById anilistId → list progress
+ */
+export function pruneGrabsByProgress (progressById = {}) {
+  loadLedger()
+  let changed = false
+  for (const key of Object.keys(cache.grabs || {})) {
+    const [idStr, epStr] = key.split(':')
+    const id = Number(idStr)
+    const ep = Number(epStr)
+    const progress = progressById[id]
+    if (progress == null || !Number.isFinite(ep)) continue
+    if (ep <= progress) {
+      delete cache.grabs[key]
+      changed = true
+    }
+  }
+  if (changed) saveLedger()
+}
+
+export function isSeenHash (hash) {
+  if (!hash) return false
+  loadLedger()
+  return !!cache.seenHashes[hash]
+}
+
+export function isSeenGuid (guid) {
+  if (!guid) return false
+  loadLedger()
+  return !!cache.seenGuids[guid]
+}
+
+export function isClaimed (anilistId, episode) {
+  loadLedger()
+  const ev = cache.grabs[`${anilistId}:${episode}`]
+  // Claim only after torrent accepted — matched/failed/skipped stay retriable
+  return !!ev && ['queued', 'downloading', 'ready'].includes(ev.status)
+}
+
+export function getGrab (anilistId, episode) {
+  loadLedger()
+  return cache.grabs[`${anilistId}:${episode}`] || null
+}
+
+export function markSeen (item) {
+  loadLedger()
+  const now = Date.now()
+  if (item?.infoHash) cache.seenHashes[item.infoHash] = now
+  if (item?.guid) cache.seenGuids[item.guid] = now
+  saveLedger()
+}
+
+/**
+ * @param {import('../../../../common/modules/seasonal/grab/types.js').GrabEvent} event
+ */
+export function upsertGrab (event) {
+  loadLedger()
+  if (event.anilistId == null || event.episode == null) return
+  const key = `${event.anilistId}:${event.episode}`
+  cache.grabs[key] = { ...cache.grabs[key], ...event, updatedAt: Date.now() }
+  // Only burn hash after the torrent is actively downloading / ready — not on optimistic "queued".
+  if (event.hash && ['downloading', 'ready'].includes(event.status)) {
+    cache.seenHashes[event.hash] = Date.now()
+  }
+  // Allow retry after failed / skipped claims
+  if (event.hash && (event.status === 'failed' || event.status === 'skipped')) {
+    delete cache.seenHashes[event.hash]
+  }
+  saveLedger()
+}
+
+export function dismissGrab (anilistId, episode) {
+  loadLedger()
+  const key = `${anilistId}:${episode}`
+  if (cache.grabs[key]) {
+    delete cache.grabs[key]
+    saveLedger()
+  }
+}
+
+export function getGrabs () {
+  loadLedger()
+  return Object.values(cache.grabs).sort((a, b) => (b.updatedAt || 0) - (a.updatedAt || 0))
+}
+
+export function getLedgerSnapshot () {
+  loadLedger()
+  return {
+    seenHashes: { ...cache.seenHashes },
+    seenGuids: { ...cache.seenGuids },
+    grabs: { ...cache.grabs }
+  }
+}

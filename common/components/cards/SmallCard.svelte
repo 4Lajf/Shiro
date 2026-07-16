@@ -1,7 +1,7 @@
 <script>
   import { onMount, onDestroy } from 'svelte'
   import PreviewCard from '@/components/cards/PreviewCard.svelte'
-  import { airingAt, getAiringInfo, formatMap, statusColorMap } from '@/modules/anime/anime.js'
+  import { airingAt, getAiringInfo, formatMap, statusColorMap, formatAiringWeekday, formatAiringClock } from '@/modules/anime/anime.js'
   import { createListener, baseFontSize, resizeObserver } from '@/modules/util.js'
   import { hoverClick } from '@/modules/lib/click.js'
   import SmartImage from '@/components/visual/SmartImage.svelte'
@@ -10,7 +10,7 @@
   import { settings } from '@/modules/settings.js'
   import { mediaCache, fromCache } from '@/modules/cache.js'
   import { modal } from '@/modules/navigation.js'
-  import { CalendarDays, Tv, ThumbsUp, ThumbsDown } from 'lucide-svelte'
+  import { CalendarDays, Tv, Clock, ThumbsUp, ThumbsDown } from 'lucide-svelte'
 
   /** @type {import('@/modules/providers/anilist/al.d.ts').Media} */
   export let data
@@ -93,6 +93,9 @@
   let airingInterval
   let _airingAt = null
   $: airingInfo = getAiringInfo(_airingAt)
+  $: airingDate = (_variables?.scheduleList && _airingAt?.time instanceof Date) ? _airingAt.time : null
+  $: airingWeekday = formatAiringWeekday(airingDate)
+  $: airingClock = formatAiringClock(airingDate)
   onMount(() => {
     container.addEventListener('focusout', handleBlur)
     _airingAt = media && _variables?.scheduleList && airingAt(media, _variables)
@@ -115,11 +118,8 @@
   {/if}
   <div class='item load-in small-card d-flex flex-column pointer' class:airing={airingInfo?.episode.match(/out for/i)}>
     {#if airingInfo}
-      <div class='w-full text-center pb-10'>
-        {airingInfo.episode}&nbsp;
-        <span class='font-weight-bold {airingInfo.episode.match(/out for/i) ? `text-success` : `text-light`}'>
-            {airingInfo.time}
-        </span>
+      <div class='w-full text-center pb-10' class:text-nowrap={$settings.airingTimeOneLine}>
+        {airingInfo.episode}&nbsp;<span class='font-weight-bold {airingInfo.episode.match(/out for/i) ? `text-success` : `text-light`}'>{airingInfo.time}</span>
       </div>
     {/if}
     <div use:trackWidth class='d-inline-block position-relative mb-5'>
@@ -148,11 +148,16 @@
     <div class='d-flex flex-row mt-auto font-weight-medium justify-content-between w-full text-muted'>
       <div class='d-flex align-items-center pr-5'>
         <CalendarDays class='pr-5' size='2.6rem' />
-        <span class='line-height-1'>{media.seasonYear || media.startDate?.year || (media.status === 'NOT_YET_RELEASED' && 'TBA') || (media.status === 'RELEASING' && currentYear) || 'N/A'}</span>
+        <span class='line-height-1'>{airingWeekday || media.seasonYear || media.startDate?.year || (media.status === 'NOT_YET_RELEASED' && 'TBA') || (media.status === 'RELEASING' && currentYear) || 'N/A'}</span>
       </div>
       <div class='d-flex align-items-center text-nowrap text-right'>
-        <span class='line-height-1'>{formatMap[media.format]}</span>
-        <Tv class='pl-5' size='2.6rem' />
+        {#if airingClock}
+          <span class='line-height-1'>{airingClock}</span>
+          <Clock class='pl-5' size='2.6rem' />
+        {:else}
+          <span class='line-height-1'>{formatMap[media.format]}</span>
+          <Tv class='pl-5' size='2.6rem' />
+        {/if}
       </div>
     </div>
   </div>

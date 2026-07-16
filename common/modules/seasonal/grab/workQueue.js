@@ -1,0 +1,107 @@
+import { lastAired, nextAiring } from '@/modules/anime/anime.js'
+import { getSeasonalListEntries } from '../listTargets.js'
+import { getSeasonalSettings } from '../settings.js'
+import { anilistClient } from '@/modules/providers/anilist/anilist.js'
+import { collectTitleSources, expandTitleVariants } from './titleNormalize.js'
+
+/**
+ * @param {import('@/modules/providers/anilist/al.d.ts').Media} media
+ */
+function resolveLatestAired (media) {
+  const last = lastAired(media?.airingSchedule?.nodes)
+  let aired = last?.episode ?? 0
+  if (!aired && media.nextAiringEpisode?.episode) {
+    aired = Math.max(0, media.nextAiringEpisode.episode - 1)
+  }
+  if (!aired && media.status === 'FINISHED' && media.episodes) {
+    aired = media.episodes
+  }
+  return aired
+}
+
+/**
+ * Latin titles only (romaji → english → synonyms). Never native/CJK for Nyaa.
+ * @param {import('@/modules/providers/anilist/al.d.ts').Media} media
+ * @param {{ titleOverrides?: string[] }} [perShow]
+ */
+export function collectMediaTitles (media, perShow = {}) {
+  return collectTitleSources(media, perShow)
+}
+
+/**
+ * Build AutoGrab work queue.
+ * Default: one target per show at progress+1.
+ * With backfillMax>1: also queue subsequent missing aired eps (Phase E).
+ * @param {{ forceEpisode?: Record<number, number>, includeUpcoming?: boolean, backfillMax?: number }} [opts]
+ * @returns {Promise<import('./types.js').GrabTarget[]>}
+ */
+export async function buildGrabWorkQueue (opts = {}) {
+  const settings = getSeasonalSettings()
+  const entries = await getSeasonalListEntries()
+  const backfillMax = Math.max(1, Number(opts.backfillMax) || 1)
+  /** @type {import('./types.js').GrabTarget[]} */
+  const targets = []
+
+  for (const { media, progress } of entries) {
+    if (!media?.id || media.format === 'MUSIC') continue
+    const perShow = settings.perShow?.[media.id] || {}
+    if (perShow.enabled === false) continue
+
+    const latestAired = resolveLatestAired(media)
+    const forced = opts.forceEpisode?.[media.id]
+    const upcoming = nextAiring(media?.airingSchedule?.nodes)
+    const upcomingEp = upcoming?.episode
+
+    const { searchPriority, matchTitles } = collectMediaTitles(media, perShow)
+    const { titles, searchQueries } = expandTitleVariants(matchTitles, {
+      forSearch: searchPriority
+    })
+    const cover = media.coverImage?.extraLarge || media.coverImage?.large || ''
+    const displayTitle = anilistClient.title(media)
+      || media.title?.romaji
+      || media.title?.english
+      || media.title?.userPreferred
+      || searchPriority[0]
+      || String(media.id)
+    const behind = Math.max(0, latestAired - progress)
+
+    /** @type {number[]} */
+    const episodes = []
+    if (forced != null) {
+      episodes.push(forced)
+    } else {
+      for (let i = 0; i < backfillMax; i++) {
+        const ep = progress + 1 + i
+        if (ep < 1) continue
+        const neededAired = ep <= latestAired
+        const neededUpcoming = opts.includeUpcoming && upcomingEp != null && ep === upcomingEp
+        if (!neededAired && !neededUpcoming) break
+        episodes.push(ep)
+      }
+    }
+
+    for (const nextEpisode of episodes) {
+      targets.push({
+        anilistId: media.id,
+        idMal: media.idMal,
+        titles,
+        searchQueries,
+        progress,
+        nextEpisode,
+        latestAired,
+        behind,
+        preferredGroup: perShow.preferredGroup,
+        enabled: perShow.enabled !== false,
+        resolution: settings.resolution,
+        cover,
+        displayTitle
+      })
+    }
+  }
+
+  return targets.sort((a, b) => {
+    if (b.behind !== a.behind) return b.behind - a.behind
+    if (a.anilistId !== b.anilistId) return a.anilistId - b.anilistId
+    return a.nextEpisode - b.nextEpisode
+  })
+}

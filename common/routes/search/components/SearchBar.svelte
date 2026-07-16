@@ -19,7 +19,9 @@
   import { toast } from 'svelte-sonner'
   import Helper from '@/modules/providers/helper.js'
   import CustomDropdown from '@/components/CustomDropdown.svelte'
-  import { BookUser, Type, Leaf, CalendarRange, MonitorPlay, MonitorUp, MonitorX, Tv, ArrowDownWideNarrow, Filter, FilterX, X, Tags, Hash, SlidersHorizontal, EyeOff, Hourglass, Mic, ImageUp, Search, Grid3X3, Grid2X2 } from 'lucide-svelte'
+  import { BookUser, Type, Leaf, CalendarRange, MonitorPlay, MonitorUp, MonitorX, Tv, ArrowDownWideNarrow, Filter, FilterX, X, Tags, Hash, SlidersHorizontal, Eye, EyeOff, Hourglass, Mic, ImageUp, Search, Grid3X3, Grid2X2 } from 'lucide-svelte'
+
+  const MY_ANIME_STATUSES = ['CURRENT', 'COMPLETED', 'DROPPED', 'PAUSED', 'REPEATING']
 
   export let clearNow
   export let search
@@ -72,7 +74,10 @@
       status: [],
       status_not: [],
       ...(search.fileEdit ? { fileEdit: search.fileEdit } : {}),
-      ...(($page === page.SCHEDULE) ? { load: search.load } : { season: '', sort: ''})
+      ...(($page === page.SCHEDULE) ? { load: search.load } : { season: '', sort: ''}),
+      ...(($page === page.SCHEDULE) && Helper.isAuthorized()
+        ? { showMyAnime: true, showStatus: MY_ANIME_STATUSES }
+        : {})
     }
     searchTags.tags = []
     searchTags.tags_not = []
@@ -115,7 +120,7 @@
   function toggleHideMyAnime() {
     if (search.disableHide || search.disableSearch || !Helper.isAuthorized()) return
     search.hideMyAnime = !search.hideMyAnime
-    search.hideStatus = search.hideMyAnime ? ['CURRENT', 'COMPLETED', 'DROPPED', 'PAUSED', 'REPEATING'] : ''
+    search.hideStatus = search.hideMyAnime ? MY_ANIME_STATUSES : ''
     search.showMyAnime = false
     search.showStatus = ''
     form.dispatchEvent(new Event('input', { bubbles: true }))
@@ -124,11 +129,40 @@
   function toggleShowMyAnime() {
     if (search.disableHide || search.disableSearch || !Helper.isAuthorized()) return
     search.showMyAnime = !search.showMyAnime
-    search.showStatus = search.showMyAnime ? ['CURRENT', 'COMPLETED', 'DROPPED', 'PAUSED', 'REPEATING'] : ''
+    search.showStatus = search.showMyAnime ? MY_ANIME_STATUSES : ''
     search.hideMyAnime = false
     search.hideStatus = ''
     form.dispatchEvent(new Event('input', { bubbles: true }))
   }
+
+  /**
+   * Schedule list filter: cycle Show All → Hide My Anime → Show My Anime.
+   */
+  function cycleMyAnimeMode () {
+    if (search.disableHide || search.disableSearch || !Helper.isAuthorized()) return
+    if (!search.hideMyAnime && !search.showMyAnime) {
+      search.hideMyAnime = true
+      search.hideStatus = MY_ANIME_STATUSES
+      search.showMyAnime = false
+      search.showStatus = ''
+    } else if (search.hideMyAnime) {
+      search.hideMyAnime = false
+      search.hideStatus = ''
+      search.showMyAnime = true
+      search.showStatus = MY_ANIME_STATUSES
+    } else {
+      search.hideMyAnime = false
+      search.hideStatus = ''
+      search.showMyAnime = false
+      search.showStatus = ''
+    }
+    form.dispatchEvent(new Event('input', { bubbles: true }))
+  }
+
+  $: useMyAnimeCycle = !!search.scheduleList
+  $: myAnimeMode = search.showMyAnime ? 'show' : search.hideMyAnime ? 'hide' : 'all'
+  $: myAnimeTooltip = myAnimeMode === 'show' ? 'Show My Anime' : myAnimeMode === 'hide' ? 'Hide My Anime' : 'Show All'
+  $: myAnimeIcon = myAnimeMode === 'show' ? Hourglass : myAnimeMode === 'hide' ? EyeOff : Eye
 
   function toggleSubs() {
     search.hideSubs = !search.hideSubs
@@ -290,9 +324,22 @@
     {#if !search.fileEdit}
       <div class='col-auto p-10 d-flex'>
         <div class='align-self-end'>
-          <button class='btn btn-square bg-dark-light px-5 align-self-end border-0 z-1' type='button' data-toggle='tooltip' data-placement='bottom' data-target-breakpoint='md' data-title='{search.showMyAnime ? `Show My Anime` : `Hide My Anime`}' use:click={toggleHideMyAnime} on:contextmenu|preventDefault={toggleShowMyAnime} disabled={search.disableHide || search.disableSearch || !Helper.isAuthorized()} class:text-primary={search.hideMyAnime} class:text-octonary={search.showMyAnime}>
+          <button
+            class='btn btn-square bg-dark-light px-5 align-self-end border-0 z-1'
+            type='button'
+            data-toggle='tooltip'
+            data-placement='bottom'
+            data-target-breakpoint='md'
+            data-title={useMyAnimeCycle ? myAnimeTooltip : (search.showMyAnime ? 'Show My Anime' : 'Hide My Anime')}
+            use:click={useMyAnimeCycle ? cycleMyAnimeMode : toggleHideMyAnime}
+            on:contextmenu|preventDefault={useMyAnimeCycle ? cycleMyAnimeMode : toggleShowMyAnime}
+            disabled={search.disableHide || search.disableSearch || !Helper.isAuthorized()}
+            class:text-primary={search.hideMyAnime}
+            class:text-octonary={search.showMyAnime}
+            class:text-muted={useMyAnimeCycle && myAnimeMode === 'all'}
+          >
             <label for='hide-my-anime' class='pointer mb-0 d-flex align-items-center justify-content-center'>
-              <svelte:component this={search.showMyAnime ? badgeDisplayNames['showMyAnime'] : badgeDisplayNames['hideMyAnime']} size='1.625rem' />
+              <svelte:component this={useMyAnimeCycle ? myAnimeIcon : (search.showMyAnime ? badgeDisplayNames['showMyAnime'] : badgeDisplayNames['hideMyAnime'])} size='1.625rem' />
             </label>
           </button>
         </div>

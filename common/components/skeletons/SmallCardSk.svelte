@@ -1,4 +1,6 @@
 <script>
+  import { settings } from '@/modules/settings.js'
+
   export let variables = null
   let _variables = variables
 </script>
@@ -7,7 +9,9 @@
     {#if _variables?.scheduleList}
       <div class='d-flex flex-column align-items-center w-full pb-13'>
         <div class='skeloader rounded bg-ske h-15 w-100 mt-5'/>
-        <div class='skeloader rounded bg-ske h-15 w-100 mt-5'/>
+        {#if !$settings.airingTimeOneLine}
+          <div class='skeloader rounded bg-ske h-15 w-100 mt-5'/>
+        {/if}
       </div>
     {/if}
     <div class='img w-full rounded skeloader bg-ske'/>

@@ -40,7 +40,9 @@ const torrentDefaults = {
   updateNetwork: noopVoid,
   updateSettings: noopVoid,
   onNotify: noopVoid,
-  portRequest: noopAsyncVoid
+  portRequest: noopAsyncVoid,
+  isPortReady: () => false,
+  whenPortReady: async () => false
 }
 const commonDefaults = {
   getAppVersion: noopAsyncString,
@@ -100,8 +102,23 @@ const electronDefaults = {
   clearPresence: noopVoid,
   getYouTube: async () => 'https://www.youtube-nocookie.com'
 }
+const seasonalDefaults = {
+  getStatus: async () => ({ running: false, lastPollAt: null, nextPollAt: null, quiet: false, queueSize: 0 }),
+  getQueue: async () => [],
+  getLedger: async () => ({ seenHashes: {}, seenGuids: {}, grabs: {} }),
+  searchNyaa: async () => ({ ok: false, items: [], error: 'seasonal IPC unavailable' }),
+  fetchNyaaRss: async () => ({ ok: false, items: [], error: 'seasonal IPC unavailable' }),
+  ledgerFlags: async () => ({ seenHash: false, claimedEpisode: false, grabStatus: null }),
+  markSeen: noopAsyncVoid,
+  upsertGrab: noopAsyncVoid,
+  dismissGrab: noopAsyncVoid,
+  pruneByProgress: noopAsyncVoid,
+  settingsUpdated: noopVoid,
+  onQueueUpdated: () => noopVoid
+}
 
 export const TORRENT = window.torrent || torrentDefaults
 export const COMMON = window.common || commonDefaults
 export const ANDROID = window.android || androidDefaults
 export const ELECTRON = window.electron || electronDefaults
+export const SEASONAL = window.seasonal || seasonalDefaults

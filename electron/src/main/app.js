@@ -15,6 +15,7 @@ import Protocol from './protocol.js'
 import Updater from './updater.js'
 import Dialog from './dialog.js'
 import Debug from './debugger.js'
+import { attachSeasonal } from './seasonal/index.js'
 
 export default class App {
   icon = nativeImage.createFromPath(join(__dirname, process.platform === 'win32' ? '/icon_filled.ico' : '/icon_filled.png'))
@@ -131,6 +132,7 @@ export default class App {
     })
 
     this.createTray()
+    attachSeasonal(this)
 
     fs.rmSync(this.imageDir, { recursive: true, force: true })
     ipcMain.on('electron:setUnreadCount', async (e, notificationCount) => this.setTrayIcon(notificationCount))
@@ -192,9 +194,15 @@ export default class App {
 
     ipcMain.handle('torrent:portRequest', async (event, settings) => {
       const { port1, port2 } = new MessageChannelMain()
-      await this.torrentLoad
-      return new Promise(resolve => {
+      // Dev race: webpack may not be ready when background.html first loads.
+      await this.ensureWebTorrentLoaded()
+      return new Promise((resolve, reject) => {
+        const timeout = setTimeout(() => {
+          reject(new Error('WebTorrent heartbeat timeout — background window did not start'))
+        }, 20_000)
+        timeout.unref?.()
         ipcMain.once('webtorrent-heartbeat', () => {
+          clearTimeout(timeout)
           this.webtorrentWindow.webContents.postMessage('main-heartbeat', settings)
           ipcMain.once('torrentRequest', () => {
             this.webtorrentWindow.webContents.postMessage('torrent:port', null, [port1])
@@ -285,6 +293,37 @@ export default class App {
   }
 
   webTorrentCrashes = 0
+
+  webTorrentUrl () {
+    return development ? 'http://localhost:5000/background.html' : `file://${join(__dirname, '/background.html')}`
+  }
+
+  /**
+   * Load (or reload) the WebTorrent background window, retrying when webpack isn't up yet.
+   * @param {number} [maxAttempts]
+   */
+  async ensureWebTorrentLoaded (maxAttempts = 15) {
+    if (!this.webtorrentWindow || this.webtorrentWindow.isDestroyed()) {
+      this.webtorrentWindow = this.makeWebTorrentWindow()
+    }
+    const url = this.webTorrentUrl()
+    let lastError = null
+    for (let attempt = 1; attempt <= maxAttempts; attempt++) {
+      try {
+        this.torrentLoad = this.webtorrentWindow.loadURL(url)
+        await this.torrentLoad
+        return
+      } catch (e) {
+        lastError = e
+        const msg = e?.message || String(e)
+        // webpack-dev-server not ready yet in development
+        if (!/ERR_CONNECTION_REFUSED|ERR_FAILED|ERR_ABORTED/i.test(msg) && attempt > 3) break
+        await new Promise((r) => setTimeout(r, Math.min(2000, 250 * attempt)))
+      }
+    }
+    throw lastError || new Error('Failed to load WebTorrent background window')
+  }
+
   setWebTorrentWindow(crashed = false) {
     if (!crashed || ++this.webTorrentCrashes < 5) {
       if (crashed) {
@@ -302,7 +341,10 @@ export default class App {
         } catch {}
         this.webtorrentWindow = this.makeWebTorrentWindow()
       }
-      this.torrentLoad = this.webtorrentWindow.loadURL(development ? 'http://localhost:5000/background.html' : `file://${join(__dirname, '/background.html')}`)
+      this.torrentLoad = this.ensureWebTorrentLoaded().catch((e) => {
+        console.error('WebTorrent background load failed:', e)
+        throw e
+      })
       if (development) this.webtorrentWindow.webContents.openDevTools({ mode: 'detach' })
       if (crashed) this.mainWindow.webContents.send('torrent:onCrash')
       this.webtorrentWindow.on('closed', () => this.destroy())

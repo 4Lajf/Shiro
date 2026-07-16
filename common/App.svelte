@@ -43,6 +43,8 @@
     enableHistory()
     COMMON.windowReady()
     document.addEventListener('fullscreenchange', updateFullscreen)
+    // Seasonal feature pack (decoupled) — no-op until enabled in Settings
+    import('@/modules/seasonal').then(({ registerSeasonal }) => registerSeasonal())
   })
   onDestroy(() => {
     destroyHistory()
