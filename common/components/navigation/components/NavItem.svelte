@@ -1,8 +1,9 @@
 <script>
-  import { Home, Search, Users, Download, CalendarSearch, Settings, Bell, BellDot, ListVideo, LogIn, CloudDownload, Heart, TvMinimalPlay, History } from 'lucide-svelte'
+  import { Home, Search, Users, Library, CalendarSearch, Settings, Bell, BellDot, ListVideo, LogIn, CloudDownload, Heart, TvMinimalPlay, History } from 'lucide-svelte'
   import NavLink from '@/components/navigation/components/NavLink.svelte'
   import { page, modal, playPage } from '@/modules/navigation.js'
   import { unreadCount } from '@/modules/notification/manager.js'
+  import { stagingTorrents, loadedTorrent } from '@/modules/torrent.js'
   import { nowPlaying } from '@/components/MediaHandler.svelte'
   import { updateState } from '@/modals/UpdateModal.svelte'
   import Helper from '@/modules/providers/helper.js'
@@ -25,6 +26,15 @@
   $: iconCss = drawer ? '' : 'flex-shrink-0 p-5 m-5 rounded'
   /** @type {boolean} */
   $: expandableSidebar = sidebar && $settings.expandingSidebar
+
+  /** @param {any} torrent */
+  function isTorrentDownloading (torrent) {
+    if (!torrent?.infoHash || torrent.progress >= 1) return false
+    return !!(torrent.size && (torrent.downloadSpeed || torrent.uploadSpeed))
+  }
+
+  /** @type {boolean} */
+  $: downloadActive = $stagingTorrents.length > 0 || isTorrentDownloading($loadedTorrent)
 
   /**
    * Returns the click handler for a given nav item
@@ -95,8 +105,14 @@
     <Users class={iconCss} style='height: {size}; width: {size};' strokeWidth='2.5' />
   </NavLink>
 {:else if item === page.TORRENT_MANAGER}
-  <NavLink click={getClick(item)} page={page.TORRENT_MANAGER} text='Torrents' class={$$restProps.class} {drawer} {sidebar}>
-    <Download class={iconCss} style='height: {size}; width: {size};' strokeWidth='2.5' />
+  <NavLink click={getClick(item)} page={page.TORRENT_MANAGER} text='Library' class={$$restProps.class} {drawer} {sidebar} let:hovering let:active>
+    {#if downloadActive}
+      <div class='d-flex align-items-center noselect-transition' class:noselect={!active}>
+        <Library class='{iconCss} fill-1 library-active' strokeWidth='2.5' style='height: {size}; width: {size}; --fill-button-color: { hovering ? `var(--gray-color-very-dim)` : `var(--primary-color-light)` }' />
+      </div>
+    {:else}
+      <Library class={iconCss} style='height: {size}; width: {size};' strokeWidth='2.5' />
+    {/if}
   </NavLink>
 {:else if item === 'UPDATE_DOWNLOADING'}
   <NavLink click={getClick(item)} modal={modal.UPDATE_PROMPT} text='Updating' class={$$restProps.class} {drawer} {sidebar} let:hovering>
@@ -150,6 +166,14 @@
   :global(.notify) {
     will-change: drop-shadow;
     animation: purple_glow 1s ease-in-out infinite alternate, bell_shake 10s infinite;
+  }
+  :global(.library-active) {
+    will-change: drop-shadow;
+    animation: library_glow 1s ease-in-out infinite alternate;
+  }
+  @keyframes library_glow {
+    from { filter: drop-shadow(0 0 1.5rem var(--primary-color-light)); }
+    to { filter: drop-shadow(0 0 0.4rem var(--primary-color-light)); }
   }
   :global(.fill-1) {
     color: var(--fill-button-color);
