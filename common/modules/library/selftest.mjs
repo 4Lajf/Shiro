@@ -5,6 +5,7 @@ import assert from 'node:assert/strict'
 import { barWidths, resolveAiredCount, uniqueEpisodeCount } from './episodeMath.js'
 import { buildLibraryCard } from './aggregate.js'
 import { verifyMapEntries } from './diskMapVerify.js'
+import { flattenUserLists, STATUSES } from './lists.js'
 
 let passed = 0
 function ok (name, fn) {
@@ -78,6 +79,49 @@ ok('handles an empty map', () => {
   const { removed, kept } = verifyMapEntries({}, {})
   assert.deepEqual(removed, [])
   assert.deepEqual(kept, {})
+})
+
+console.log('lists (flattenUserLists)')
+ok('buckets every status, empty response', () => {
+  const buckets = flattenUserLists({})
+  assert.deepEqual(Object.keys(buckets), STATUSES)
+  for (const status of STATUSES) assert.deepEqual(buckets[status], [])
+})
+ok('AniList: keys by list.status, pushes entry.media', () => {
+  const buckets = flattenUserLists({
+    data: {
+      MediaListCollection: {
+        lists: [
+          { status: 'CURRENT', entries: [{ media: { id: 1 } }, { media: { id: 2 } }] },
+          { status: 'PLANNING', entries: [{ media: { id: 3 } }] },
+          { status: 'UNKNOWN_STATUS', entries: [{ media: { id: 99 } }] }
+        ]
+      }
+    }
+  })
+  assert.deepEqual(buckets.CURRENT.map(m => m.id), [1, 2])
+  assert.deepEqual(buckets.PLANNING.map(m => m.id), [3])
+  assert.deepEqual(buckets.COMPLETED, [])
+})
+ok('MAL: filters MediaList by my_list_status.status, pushes node', () => {
+  const buckets = flattenUserLists({
+    data: {
+      MediaList: [
+        { node: { id: 10, my_list_status: { status: 'watching' } } },
+        { node: { id: 11, my_list_status: { status: 'plan_to_watch' } } },
+        { node: { id: 12, my_list_status: { status: 'completed' } } }
+      ]
+    }
+  })
+  assert.deepEqual(buckets.PLANNING.map(n => n.id), [11])
+  assert.deepEqual(buckets.COMPLETED.map(n => n.id), [12])
+})
+ok('MAL: REPEATING mirrors CURRENT (no separate rewatch list on MAL)', () => {
+  const buckets = flattenUserLists({
+    data: { MediaList: [{ node: { id: 10, my_list_status: { status: 'watching' } } }] }
+  })
+  assert.deepEqual(buckets.CURRENT.map(n => n.id), [10])
+  assert.deepEqual(buckets.REPEATING.map(n => n.id), [10])
 })
 
 if (!process.exitCode) console.log(`\n${passed} passed`)
