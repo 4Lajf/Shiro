@@ -55,6 +55,9 @@ const commonDefaults = {
   openURI: noopAsyncVoid,
   pickFile: noopAsyncString,
   pickFolder: noopAsyncString,
+  listVideoFiles: async () => ({ files: [], errors: [] }),
+  deleteFiles: async () => ({ deleted: [], failed: [] }),
+  revealInFolder: noopAsyncVoid,
   linkAccount: noopAsyncVoid,
   handleProtocol: noopVoid,
   /** @param {'stable' | 'nightly'} channel */
