@@ -4,17 +4,42 @@ import { shell } from 'electron'
 
 const VIDEO_EXT = new Set(['.mkv', '.mp4', '.avi', '.mov', '.wmv', '.flv', '.webm', '.m4v', '.ts', '.m2ts'])
 
+// Main-owned allowlist. The renderer's `allowedRoots` argument to deleteFiles is NOT
+// trusted for authorization (a compromised/malicious renderer could pass e.g. 'C:\\');
+// only roots registered here via registerLibraryRoots/addLibraryRoots are honored.
+const registeredRoots = new Set()
+
 function isInsideRoot (filePath, root) {
   const resolved = path.resolve(filePath)
   const rootResolved = path.resolve(root)
   return resolved === rootResolved || resolved.startsWith(rootResolved + path.sep)
 }
 
-function assertAllowed (filePath, allowedRoots) {
-  if (!allowedRoots?.length) throw new Error('No allowed roots')
-  if (!allowedRoots.some(r => isInsideRoot(filePath, r))) {
-    throw new Error('Path not under an allowed library root')
+function assertAllowed (filePath) {
+  const roots = [...registeredRoots]
+  if (!roots.length) throw new Error('No library roots registered; refusing to delete')
+  if (!roots.some(r => isInsideRoot(filePath, r))) {
+    throw new Error('Path not under a registered library root')
   }
+}
+
+function resolveRoots (roots = []) {
+  return [...new Set((roots || []).filter(Boolean).map(r => path.resolve(r)))]
+}
+
+/** Replaces the registered root allowlist with the given roots (resolved, falsy filtered). */
+export function registerLibraryRoots (roots = []) {
+  registeredRoots.clear()
+  for (const r of resolveRoots(roots)) registeredRoots.add(r)
+}
+
+/** Merges the given roots into the existing allowlist without clearing it. */
+export function addLibraryRoots (roots = []) {
+  for (const r of resolveRoots(roots)) registeredRoots.add(r)
+}
+
+export function getRegisteredRoots () {
+  return [...registeredRoots]
 }
 
 async function walk (root, out, errors) {
@@ -42,17 +67,23 @@ async function walk (root, out, errors) {
 export async function listVideoFiles (roots = []) {
   const files = []
   const errors = []
-  const unique = [...new Set((roots || []).filter(Boolean).map(r => path.resolve(r)))]
+  const unique = resolveRoots(roots)
+  if (unique.length) registerLibraryRoots(unique)
   for (const root of unique) await walk(root, files, errors)
   return { files, errors }
 }
 
+/**
+ * `allowedRoots` is accepted for renderer API compatibility only and is NOT used for
+ * authorization — deletion is restricted to `registeredRoots` (set via
+ * registerLibraryRoots/addLibraryRoots), which only the main process controls.
+ */
 export async function deleteFiles (paths = [], allowedRoots = []) {
   const deleted = []
   const failed = []
   for (const p of paths) {
     try {
-      assertAllowed(p, allowedRoots)
+      assertAllowed(p)
       await fs.unlink(p)
       deleted.push(p)
     } catch (e) {

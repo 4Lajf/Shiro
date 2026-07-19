@@ -22,12 +22,16 @@ export default class Dialog {
             path += '/'
           }
         }
+        // Register the picked folder as an allowed library root so later deletes
+        // (which never trust renderer-supplied allowedRoots) can operate on it.
+        libraryFs.addLibraryRoots([path])
         return { path }
       }
     })
     ipcMain.handle('common:listVideoFiles', (_e, roots) => libraryFs.listVideoFiles(roots))
     ipcMain.handle('common:deleteFiles', (_e, paths, allowedRoots) => libraryFs.deleteFiles(paths, allowedRoots))
     ipcMain.handle('common:revealInFolder', (_e, filePath) => libraryFs.revealInFolder(filePath))
+    ipcMain.handle('common:registerLibraryRoots', (_e, roots) => libraryFs.registerLibraryRoots(roots))
     ipcMain.handle('common:exportLog', async () => {
       try {
         const log = await debug.getLogContents()
