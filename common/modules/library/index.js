@@ -6,49 +6,37 @@
  * Depends on browser-only modules (cache/torrent stores/animehash), so — like `scan.js` — this
  * is verified by code review rather than a plain-Node selftest.
  */
-import { getHash } from '@/modules/anime/animehash.js'
-import { cache } from '@/modules/cache.js'
-import { filesForMedia } from './diskMap.js'
+import { getId } from '@/modules/anime/animehash.js'
+import { loadedTorrent, stagingTorrents, seedingTorrents, completedTorrents } from '@/modules/torrent.js'
 import Debug from 'debug'
 const debug = Debug('ui:library:index')
 
-// Only used when the media's episode count isn't already cached locally (e.g. never opened this
-// session) — falls back to probing a generous range so newly-added shows still surface torrents.
-const DEFAULT_PROBE_EPISODES = 24
-// Upper bound on how many episodes a single lookup will probe, so a long-running/uncached show
-// can't turn this into an unbounded loop.
-const MAX_PROBE_EPISODES = 50
-
 /**
- * Episode numbers worth asking `getHash` about for this media: every episode already known to
- * be on disk, plus a 1..N range derived from the cached media's episode count (or a sane default
- * when that isn't cached).
+ * Every torrent hash the client currently knows about: the loaded torrent plus whatever's in
+ * the staging/seeding/completed lists. This is the live set `torrentInfoForMedia` resolves
+ * against — never an arbitrary probed range.
  *
- * @param {number} mediaId
- * @returns {Set<number>}
+ * @returns {string[]}
  */
-function candidateEpisodes (mediaId) {
-  const media = cache.getMedia(mediaId)
-  const maxEp = Number(media?.nextAiringEpisode?.episode ? media.nextAiringEpisode.episode - 1 : media?.episodes) || 0
-  const upper = Math.min(maxEp || DEFAULT_PROBE_EPISODES, MAX_PROBE_EPISODES)
-
-  const episodes = new Set()
-  for (let episode = 1; episode <= upper; episode++) episodes.add(episode)
-  for (const file of filesForMedia(mediaId)) {
-    if (Number.isFinite(file.episode) && file.episode > 0) episodes.add(file.episode)
-  }
-  return episodes
+function currentTorrentHashes () {
+  const hashes = new Set()
+  if (loadedTorrent.value?.infoHash) hashes.add(loadedTorrent.value.infoHash)
+  for (const torrent of stagingTorrents.value) if (torrent?.infoHash) hashes.add(torrent.infoHash)
+  for (const torrent of seedingTorrents.value) if (torrent?.infoHash) hashes.add(torrent.infoHash)
+  for (const torrent of completedTorrents.value) if (torrent?.infoHash) hashes.add(torrent.infoHash)
+  return [...hashes]
 }
 
 /**
  * Collects the episodes and torrent hashes currently relevant to a media, for building a
  * library card's `torrentEpisodes`/`torrentHashes` (see `aggregate.js#buildLibraryCard`).
  *
- * Delegates entirely to `getHash` from `animehash.js`, which already cross-references the live
- * torrent client state (`loadedTorrent`, `stagingTorrents`, `seedingTorrents`, `completedTorrents`)
- * internally — so a hash is only returned here if it both (a) was previously resolved to this
- * media/episode and (b) currently exists in one of those stores. `batchGuess: true` also picks up
- * whole-release/batch torrents that have no single episode number.
+ * Walks every torrent hash the client currently knows about (loaded/staging/seeding/completed —
+ * see `currentTorrentHashes`) and looks up its resolved anime-hash entry via `getId` from
+ * `animehash.js` to see whether it belongs to this media: either the entry's own top-level
+ * `mediaId`/`episode`, or — for batch releases recorded per-file — any `files[]` entry whose
+ * `mediaId` matches. This replaces probing episodes 1..N through `getHash`, which could report
+ * torrents for hashes no longer tracked by the client.
  *
  * @param {number} mediaId
  * @returns {{ episodes: number[], hashes: string[] }}
@@ -59,17 +47,22 @@ export function torrentInfoForMedia (mediaId) {
   const episodeSet = new Set()
   const hashSet = new Set()
 
-  for (const episode of candidateEpisodes(mediaId)) {
-    const hashes = getHash(mediaId, { episode, client: true, batchGuess: true }, false, false, true) || []
-    if (hashes.length) {
-      episodeSet.add(episode)
-      for (const hash of hashes) hashSet.add(hash)
+  for (const hash of currentTorrentHashes()) {
+    const item = getId(hash, {}, true)
+    if (!item) continue
+
+    if (Array.isArray(item.files) && item.files.length) {
+      const matches = item.files.filter(file => file.mediaId === mediaId)
+      if (!matches.length) continue
+      hashSet.add(hash)
+      for (const file of matches) {
+        if (Number.isFinite(file.episode) && file.episode > 0) episodeSet.add(file.episode)
+      }
+    } else if (item.mediaId === mediaId) {
+      hashSet.add(hash)
+      if (Number.isFinite(item.episode) && item.episode > 0) episodeSet.add(item.episode)
     }
   }
-
-  // No-episode pass: catches batch torrents recorded without a specific episode.
-  const batchHashes = getHash(mediaId, { client: true, batchGuess: true }, false, false, true) || []
-  for (const hash of batchHashes) hashSet.add(hash)
 
   debug(`Found ${hashSet.size} torrent hash(es) across ${episodeSet.size} episode(s) for media ${mediaId}`)
   return { episodes: [...episodeSet].sort((a, b) => a - b), hashes: [...hashSet] }

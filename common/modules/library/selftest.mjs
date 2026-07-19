@@ -2,7 +2,7 @@
  * Run: node --experimental-default-type=module common/modules/library/selftest.mjs
  */
 import assert from 'node:assert/strict'
-import { barWidths, resolveAiredCount, uniqueEpisodeCount } from './episodeMath.js'
+import { barWidths, resolveAiredCount, resolveScanMatch, uniqueEpisodeCount } from './episodeMath.js'
 import { buildLibraryCard } from './aggregate.js'
 import { verifyMapEntries } from './diskMapVerify.js'
 import { flattenUserLists, STATUSES } from './lists.js'
@@ -29,6 +29,21 @@ ok('aired from nextAiringEpisode', () => {
 })
 ok('unique episodes', () => {
   assert.equal(uniqueEpisodeCount([{ episode: 1 }, { episode: 1 }, { episode: 2 }]), 2)
+})
+ok('resolveScanMatch: file resolves fully -> matched as-is', () => {
+  assert.deepEqual(resolveScanMatch({ fileMediaId: 5, fileEpisode: 3 }), { mediaId: 5, episode: 3 })
+})
+ok('resolveScanMatch: folder identifies show but file has no episode -> unmatched (no synthetic episode 1)', () => {
+  assert.equal(resolveScanMatch({ fileMediaId: undefined, fileFailed: true, fileEpisode: undefined, folderMediaId: 5, folderFailed: false }), null)
+})
+ok('resolveScanMatch: folder identifies show, file supplies real episode -> matched', () => {
+  assert.deepEqual(resolveScanMatch({ fileMediaId: undefined, fileFailed: true, fileEpisode: 7, folderMediaId: 5, folderFailed: false }), { mediaId: 5, episode: 7 })
+})
+ok('resolveScanMatch: folder probe also fails -> unmatched', () => {
+  assert.equal(resolveScanMatch({ fileMediaId: undefined, fileFailed: true, fileEpisode: undefined, folderMediaId: undefined, folderFailed: true }), null)
+})
+ok('resolveScanMatch: no media at all -> unmatched', () => {
+  assert.equal(resolveScanMatch({}), null)
 })
 
 console.log('aggregate')

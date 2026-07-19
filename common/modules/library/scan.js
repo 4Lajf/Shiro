@@ -10,6 +10,7 @@ import { COMMON } from '@/modules/bridge.js'
 import { settings } from '@/modules/settings.js'
 import AnimeResolver from '@/modules/anime/animeresolver.js'
 import { upsertDiskEntries } from './diskMap.js'
+import { resolveScanMatch } from './episodeMath.js'
 import Debug from 'debug'
 const debug = Debug('ui:library:scan')
 
@@ -43,8 +44,9 @@ function parentFolderName (filePath) {
  * pair via Anitomy + AnimeResolver, and persists matches to the disk map in batches.
  *
  * Falls back to identifying the show from the parent folder name (Taiga-style, one-file-per-show
- * folder layouts) when the file name itself fails to resolve, while keeping the episode number
- * parsed from the file name whenever one was found.
+ * folder layouts) when the file name itself fails to resolve. Only the media identity comes from
+ * that folder probe — the episode number must still come from the file name itself, otherwise
+ * the file counts as unmatched even though the show was identified.
  *
  * @param {{ onProgress?: (progress: { current: number, total: number }) => void }} [opts]
  * @returns {Promise<{ matched: number, unmatched: number, errors: Array<{ root: string, message: string }> }>}
@@ -64,28 +66,31 @@ export async function scanLibraryFolders ({ onProgress } = {}) {
     onProgress?.({ current: i + 1, total: files.length })
 
     const fileResolved = (await AnimeResolver.resolveFileAnime(file.path))?.[0]
-    let media = fileResolved?.media
-    let episode = Number(fileResolved?.episode)
 
     const folder = parentFolderName(file.path)
-    if ((!media?.id || fileResolved?.failed) && folder) {
-      // Taiga-style layout: identify the show from the parent folder, keep the episode parsed
-      // from the file name (if any) rather than the synthetic "- 01" used just to resolve media.
-      const folderResolved = (await AnimeResolver.resolveFileAnime(`${folder} - 01.mkv`))?.[0]
-      if (folderResolved?.media?.id && !folderResolved.failed) {
-        media = folderResolved.media
-        if (!Number.isFinite(episode) || episode <= 0) episode = Number(folderResolved.episode)
-      }
+    let folderResolved
+    if ((!fileResolved?.media?.id || fileResolved?.failed) && folder) {
+      // Taiga-style layout: identify the show from the parent folder using a synthetic probe
+      // filename. This probe is ONLY for identifying the media — its "- 01" episode is fake and
+      // must never be persisted; if the real file name had no valid episode, this file stays
+      // unmatched even though the show was identified. See `resolveScanMatch`.
+      folderResolved = (await AnimeResolver.resolveFileAnime(`${folder} - 01.mkv`))?.[0]
     }
 
-    const mediaId = media?.id
-    if (!mediaId || !Number.isFinite(episode) || episode <= 0) {
+    const match = resolveScanMatch({
+      fileMediaId: fileResolved?.media?.id,
+      fileFailed: fileResolved?.failed,
+      fileEpisode: fileResolved?.episode,
+      folderMediaId: folderResolved?.media?.id,
+      folderFailed: folderResolved?.failed
+    })
+    if (!match) {
       unmatched++
       continue
     }
 
     matched++
-    batch.push({ path: file.path, mediaId, episode, mtime: file.mtime, size: file.size })
+    batch.push({ path: file.path, mediaId: match.mediaId, episode: match.episode, mtime: file.mtime, size: file.size })
     if (batch.length >= UPSERT_BATCH_SIZE) upsertDiskEntries(batch.splice(0, batch.length))
   }
   if (batch.length) upsertDiskEntries(batch)
