@@ -170,19 +170,6 @@ contextBridge.exposeInMainWorld('common', {
   onRequestPlay: (callback) => ipcRenderer.on('common:onRequestPlay', (event, opts) => callback(opts))
 })
 
-contextBridge.exposeInMainWorld('syncplay', {
-  connect: (opts) => ipcRenderer.invoke('syncplay:connect', opts),
-  disconnect: () => ipcRenderer.invoke('syncplay:disconnect'),
-  getState: () => ipcRenderer.invoke('syncplay:getState'),
-  setPlaystate: (state) => ipcRenderer.send('syncplay:setPlaystate', state),
-  setFile: (file) => ipcRenderer.send('syncplay:setFile', file),
-  onEvent: (callback) => {
-    const handler = (_event, data) => callback(data)
-    ipcRenderer.on('syncplay:event', handler)
-    return () => ipcRenderer.removeListener('syncplay:event', handler)
-  }
-})
-
 contextBridge.exposeInMainWorld('electron', {
   exit: () => ipcRenderer.send('electron:Exit'),
   setDoH: (url) => ipcRenderer.send('electron:setDoH', url),
