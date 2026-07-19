@@ -6,6 +6,7 @@
   import { matchPhrase } from '@/modules/util.js'
   import { status } from '@/modules/networking.js'
   import { isAuthorized } from '@/modules/settings.js'
+  import { SUPPORTS } from '@/modules/support.js'
   import { TORRENT, COMMON } from '@/modules/bridge.js'
   import { anilistClient } from '@/modules/providers/anilist/anilist.js'
   import { playAnime } from '@/modals/torrent/TorrentModal.svelte'
@@ -21,9 +22,11 @@
     libraryDiskMap,
     getLibraryRoots,
     removeDiskPaths,
+    verifyDiskMap,
     nextPlayEpisode,
     nextDownloadEpisode,
     diskPathsForCard,
+    availableEpisodes,
     isHashSafeToUntrack
   } from '@/modules/library/index.js'
   import StatusTabs from '@/routes/library/components/StatusTabs.svelte'
@@ -116,6 +119,11 @@
           duration: 5000
         })
       }
+      // Catches anything `scanLibraryFolders`' own same-walk pruning couldn't: files removed
+      // between this scan and now, or leftover entries under roots the user has since
+      // unconfigured. Skipped on Android/Capacitor, where `COMMON.pathExists` is a permanent
+      // no-op stub that always reports "missing" — trusting it there would wipe the entire map.
+      if (!SUPPORTS.isAndroid) await verifyDiskMap((p) => COMMON.pathExists(p))
       await refreshLists()
     } catch (err) {
       scanErrors = [{ root: '', message: err?.message || String(err) }]
@@ -129,12 +137,13 @@
   function handlePlay (card) {
     if (!card?.media) return
     const episode = nextPlayEpisode(card)
-    const onDiskEps = new Set((card.files || []).map(f => f.episode))
-    // Resume (force=false) when the episode is already on disk — playAnime's own
-    // findInCurrent check will resolve a known/loaded torrent for it, or fall back to the
-    // torrent menu same as force=true would. Force straight to search for a genuinely
-    // missing "next needed" episode.
-    playAnime(card.media, episode, !onDiskEps.has(episode))
+    // Resume (force=false) when the episode is already available — either a real on-disk file
+    // or a torrent Shiru already knows about (staging/seeding/completed; see
+    // `card.torrentEpisodes`). playAnime's own findInCurrent check will resolve the on-disk file
+    // directly or fall back to a known/loaded torrent hash via getHash, same as force=true would
+    // for a torrent-only episode. Force straight to search only for a genuinely missing
+    // "next needed" episode.
+    playAnime(card.media, episode, !availableEpisodes(card).has(episode))
   }
 
   function handleDownload (card) {

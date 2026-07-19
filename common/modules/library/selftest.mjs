@@ -6,7 +6,7 @@ import { barWidths, resolveAiredCount, resolveScanMatch, uniqueEpisodeCount } fr
 import { buildLibraryCard } from './aggregate.js'
 import { verifyMapEntries } from './diskMapVerify.js'
 import { flattenUserLists, STATUSES } from './lists.js'
-import { nextPlayEpisode, nextDownloadEpisode, diskPathsForCard, hashReferencesOtherMedia, isSafeToUntrack } from './actions.js'
+import { nextPlayEpisode, nextDownloadEpisode, diskPathsForCard, availableEpisodes, hashReferencesOtherMedia, isSafeToUntrack } from './actions.js'
 
 let passed = 0
 function ok (name, fn) {
@@ -72,6 +72,7 @@ ok('builds card counts', () => {
   assert.equal(card.onDisk, 4) // 1,2,3,4
   assert.equal(card.aired, 5)
   assert.equal(card.total, 12)
+  assert.deepEqual(card.torrentEpisodes, [3])
   assert.deepEqual(card.torrentHashes, ['abc'])
 })
 
@@ -139,6 +140,24 @@ ok('MAL: REPEATING mirrors CURRENT (no separate rewatch list on MAL)', () => {
   assert.deepEqual(buckets.CURRENT.map(n => n.id), [10])
   assert.deepEqual(buckets.REPEATING.map(n => n.id), [10])
 })
+ok('MAL: attaches AniList-shaped mediaListEntry (progress/status/score) from my_list_status', () => {
+  const buckets = flattenUserLists({
+    data: {
+      MediaList: [
+        { node: { id: 10, my_list_status: { status: 'watching', num_episodes_watched: 7, score: 8 } } },
+        { node: { id: 11, my_list_status: { status: 'completed', num_episodes_watched: 24, score: 0 } } }
+      ]
+    }
+  })
+  assert.deepEqual(buckets.CURRENT[0].mediaListEntry, { progress: 7, status: 'CURRENT', score: 8 })
+  assert.deepEqual(buckets.COMPLETED[0].mediaListEntry, { progress: 24, status: 'COMPLETED', score: 0 })
+})
+ok('MAL: missing num_episodes_watched/score normalize to 0, not undefined/NaN', () => {
+  const buckets = flattenUserLists({
+    data: { MediaList: [{ node: { id: 12, my_list_status: { status: 'plan_to_watch' } } }] }
+  })
+  assert.deepEqual(buckets.PLANNING[0].mediaListEntry, { progress: 0, status: 'PLANNING', score: 0 })
+})
 
 console.log('actions')
 ok('nextPlayEpisode: prefers next on-disk episode ahead of watched', () => {
@@ -162,6 +181,26 @@ ok('nextDownloadEpisode: null when fully caught up to aired', () => {
 })
 ok('nextDownloadEpisode: null when nothing has aired past watched', () => {
   assert.equal(nextDownloadEpisode({ watched: 5, aired: 5, files: [] }), null)
+})
+ok('availableEpisodes: unions on-disk files and torrent-tracked episodes', () => {
+  const card = { files: [{ episode: 1 }, { episode: 2 }], torrentEpisodes: [2, 3] }
+  assert.deepEqual([...availableEpisodes(card)].sort((a, b) => a - b), [1, 2, 3])
+})
+ok('nextPlayEpisode: treats a torrent-only episode (no disk file yet) as available', () => {
+  const card = { watched: 2, files: [], torrentEpisodes: [3] }
+  assert.equal(nextPlayEpisode(card), 3)
+})
+ok('nextPlayEpisode: falls back to watched + 1 when neither files nor torrentEpisodes cover it', () => {
+  const card = { watched: 4, files: [{ episode: 1 }], torrentEpisodes: [2] }
+  assert.equal(nextPlayEpisode(card), 5)
+})
+ok('nextDownloadEpisode: a torrent-tracked episode is not "missing" even without a disk file', () => {
+  const card = { watched: 1, aired: 4, files: [{ episode: 4 }], torrentEpisodes: [2, 3] }
+  assert.equal(nextDownloadEpisode(card), null)
+})
+ok('nextDownloadEpisode: still reports a gap neither files nor torrentEpisodes cover', () => {
+  const card = { watched: 1, aired: 4, files: [{ episode: 4 }], torrentEpisodes: [3] }
+  assert.equal(nextDownloadEpisode(card), 2)
 })
 ok('diskPathsForCard: extracts non-empty paths only', () => {
   const card = { files: [{ path: '/a/01.mkv' }, { path: '' }, { episode: 2 }] }

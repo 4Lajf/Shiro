@@ -28,11 +28,40 @@ const MAL_TO_ANILIST = {
 const ANILIST_TO_MAL = Object.fromEntries(Object.entries(MAL_TO_ANILIST).map(([mal, ani]) => [ani, mal === 'rewatching' ? 'watching' : mal]))
 
 /**
+ * Attaches an AniList-shaped `mediaListEntry` to a raw MAL `node` (`{ id, my_list_status, ... }`),
+ * mirroring the normalization `getSeasonalListEntries` does in `../seasonal/listTargets.js` —
+ * the same "wrap MAL's `my_list_status` as `mediaListEntry`" shape `Scoring.svelte`,
+ * `PreviewCard.svelte`, etc. already expect from AniList media. Without this, consumers that
+ * only know the AniList shape (like `aggregate.js#buildLibraryCard`, which reads
+ * `media.mediaListEntry?.progress`) see MAL library entries as always-unwatched.
+ *
+ * `status` is the bucket this node was matched into (already the correct AniList-equivalent
+ * status for this entry — see the `ANILIST_TO_MAL` filter above), not re-derived here.
+ *
+ * @param {any} node
+ * @param {string} status
+ * @returns {any}
+ */
+function normalizeMalNode (node, status) {
+  const myListStatus = node?.my_list_status
+  return {
+    ...node,
+    mediaListEntry: {
+      progress: myListStatus?.num_episodes_watched ?? 0,
+      status,
+      score: myListStatus?.score ?? 0
+    }
+  }
+}
+
+/**
  * Flattens a `Helper.userLists()`-shaped response into `{ CURRENT: media[], REPEATING: media[], ... }`.
  *
  * - AniList: reads `res.data.MediaListCollection.lists`, keyed by `list.status`, pushing `entry.media`.
  * - MyAnimeList: reads `res.data.MediaList` (`{ node }[]`), bucketed by `node.my_list_status.status`,
- *   pushing `node` — the same media shape used elsewhere for MAL list entries (see `sections.js`).
+ *   pushing `node` with an AniList-shaped `mediaListEntry` attached (see `normalizeMalNode`) so
+ *   downstream consumers (progress bars, `Scoring.svelte`, `buildLibraryCard`, ...) can read
+ *   `media.mediaListEntry?.progress`/`status`/`score` the same way regardless of auth provider.
  *
  * @param {{ data?: { MediaListCollection?: { lists?: Array<{ status: string, entries?: Array<{ media?: any }> }> }, MediaList?: Array<{ node?: any }> } }} res
  * @returns {Record<string, any[]>}
@@ -56,7 +85,7 @@ export function flattenUserLists (res) {
       const malStatus = ANILIST_TO_MAL[status]
       buckets[status] = malList
         .filter(({ node } = {}) => node?.my_list_status?.status === malStatus)
-        .map(({ node }) => node)
+        .map(({ node }) => normalizeMalNode(node, status))
     }
   }
 

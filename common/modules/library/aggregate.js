@@ -17,6 +17,10 @@ export function buildLibraryCard ({ media, diskFiles = [], torrentEpisodes = [],
     aired: resolveAiredCount(media),
     total: resolveTotalCount(media),
     files: diskFiles,
+    // Kept separate from `files` (scan-only, real paths) so actions.js can treat torrent
+    // availability as "already have it" for play/download decisions without callers mistaking
+    // a torrent episode for a deletable on-disk path (see `diskPathsForCard`).
+    torrentEpisodes: [...torrentEpisodes],
     torrentHashes: torrentHashes || []
   }
 }

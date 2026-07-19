@@ -8,8 +8,9 @@
  */
 import { COMMON } from '@/modules/bridge.js'
 import { settings } from '@/modules/settings.js'
+import { SUPPORTS } from '@/modules/support.js'
 import AnimeResolver from '@/modules/anime/animeresolver.js'
-import { upsertDiskEntries } from './diskMap.js'
+import { libraryDiskMap, upsertDiskEntries, removeDiskPaths } from './diskMap.js'
 import { resolveScanMatch } from './episodeMath.js'
 import Debug from 'debug'
 const debug = Debug('ui:library:scan')
@@ -37,6 +38,23 @@ function parentFolderName (filePath) {
   const normalized = String(filePath || '').replace(/\\/g, '/')
   const parts = normalized.split('/').filter(Boolean)
   return parts.length >= 2 ? parts[parts.length - 2] : ''
+}
+
+/**
+ * Whether `filePath` is `root` itself or nested under it, via string-prefix comparison (no Node
+ * `path` module — this runs in the renderer). Used only to scope post-scan disk-map pruning to
+ * paths under the roots this walk actually covered.
+ *
+ * @param {string} filePath
+ * @param {string} root
+ * @returns {boolean}
+ */
+function isPathUnderRoot (filePath, root) {
+  const normalize = (p) => String(p || '').replace(/\\/g, '/').replace(/\/+$/, '')
+  const normPath = normalize(filePath)
+  const normRoot = normalize(root)
+  if (!normRoot) return false
+  return normPath === normRoot || normPath.startsWith(normRoot + '/')
 }
 
 /**
@@ -94,6 +112,30 @@ export async function scanLibraryFolders ({ onProgress } = {}) {
     if (batch.length >= UPSERT_BATCH_SIZE) upsertDiskEntries(batch.splice(0, batch.length))
   }
   if (batch.length) upsertDiskEntries(batch)
+
+  // Prune stale disk-map entries for roots this walk fully covered: a tracked path under one of
+  // those roots that wasn't seen in this listing (matched or not — `seenPaths` is every file
+  // `listVideoFiles` returned) means the file was moved/deleted outside the app. Roots that hit
+  // an error are excluded from pruning entirely — a partial listing isn't trustworthy enough to
+  // delete anything under it. Skipped altogether on Android/Capacitor, where
+  // `COMMON.listVideoFiles` is a permanent no-op stub (see `bridge.js#commonDefaults`) that
+  // always reports zero files regardless of configured roots — treating that as "everything is
+  // gone" would wipe disk-map entries a real desktop scan (or a synced settings profile)
+  // legitimately populated.
+  if (roots.length && !SUPPORTS.isAndroid) {
+    const seenPaths = new Set(files.map(file => file.path))
+    const erroredRoots = new Set(roots.filter(root => errors.some(err => isPathUnderRoot(err.root, root))))
+    const walkedRoots = roots.filter(root => !erroredRoots.has(root))
+    if (walkedRoots.length) {
+      const stale = Object.keys(libraryDiskMap.value).filter(path =>
+        !seenPaths.has(path) && walkedRoots.some(root => isPathUnderRoot(path, root))
+      )
+      if (stale.length) {
+        removeDiskPaths(stale)
+        debug(`Pruned ${stale.length} stale disk-map entr${stale.length === 1 ? 'y' : 'ies'} after scan`)
+      }
+    }
+  }
 
   debug(`Scan complete: ${matched} matched, ${unmatched} unmatched, ${errors.length} error(s)`)
   return { matched, unmatched, errors }

@@ -15,6 +15,7 @@
  * @property {number} aired
  * @property {number} total
  * @property {DiskFile[]} files
+ * @property {number[]} torrentEpisodes
  * @property {string[]} torrentHashes
  */
 

@@ -7,33 +7,48 @@
  */
 
 /**
- * Next episode to play: the smallest on-disk episode ahead of what's watched, or `watched + 1`
- * (the next needed episode) when nothing further is on disk yet.
+ * Episodes considered "already available" for a card: real on-disk files (`card.files`) plus
+ * whatever `card.torrentEpisodes` reports (in-flight/seeding/completed torrents — see
+ * `aggregate.js#buildLibraryCard`/`index.js#torrentInfoForMedia`). A torrent-only episode has no
+ * playable path yet, but it's not "missing" either — `handlePlay`/`handleDownload` should treat
+ * it the same as an on-disk file rather than re-triggering a search/download for it.
  *
- * @param {{ watched?: number, files?: Array<{ episode: number }> }} card
+ * @param {{ files?: Array<{ episode: number }>, torrentEpisodes?: number[] }} card
+ * @returns {Set<number>}
+ */
+export function availableEpisodes (card) {
+  return new Set([...(card?.files || []).map(f => f.episode), ...(card?.torrentEpisodes || [])])
+}
+
+/**
+ * Next episode to play: the smallest available (on-disk or torrent-tracked) episode ahead of
+ * what's watched, or `watched + 1` (the next needed episode) when nothing further is available
+ * yet.
+ *
+ * @param {{ watched?: number, files?: Array<{ episode: number }>, torrentEpisodes?: number[] }} card
  * @returns {number}
  */
 export function nextPlayEpisode (card) {
   const watched = card?.watched || 0
-  const onDiskEps = [...new Set((card?.files || []).map(f => f.episode))].sort((a, b) => a - b)
-  const nextOnDisk = onDiskEps.find(ep => ep > watched)
-  return nextOnDisk || watched + 1
+  const available = [...availableEpisodes(card)].sort((a, b) => a - b)
+  const nextAvailable = available.find(ep => ep > watched)
+  return nextAvailable || watched + 1
 }
 
 /**
  * First aired-but-missing episode to fetch: the smallest episode in `(watched, aired]` that has
- * no file on disk. Returns `null` when nothing is missing (fully caught up, or nothing has aired
- * past what's already watched).
+ * no file on disk and isn't already tracked via a torrent. Returns `null` when nothing is
+ * missing (fully caught up, or nothing has aired past what's already watched).
  *
- * @param {{ watched?: number, aired?: number, files?: Array<{ episode: number }> }} card
+ * @param {{ watched?: number, aired?: number, files?: Array<{ episode: number }>, torrentEpisodes?: number[] }} card
  * @returns {number|null}
  */
 export function nextDownloadEpisode (card) {
   const watched = card?.watched || 0
   const aired = card?.aired || 0
-  const onDiskEps = new Set((card?.files || []).map(f => f.episode))
+  const available = availableEpisodes(card)
   for (let ep = watched + 1; ep <= aired; ep++) {
-    if (!onDiskEps.has(ep)) return ep
+    if (!available.has(ep)) return ep
   }
   return null
 }
