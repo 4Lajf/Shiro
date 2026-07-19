@@ -702,20 +702,6 @@ export const defaults = {
   libraryScanOnStartup: false,
   donate: true,
   w2g: false,
-  /** Watch Together / Syncplay nav toggle (falls back to legacy `w2g`). */
-  syncplay: true,
-  /** Last used server as `host:port` */
-  syncplayServer: 'syncplay.pl:8997',
-  syncplayHost: 'syncplay.pl',
-  syncplayPort: 8997,
-  syncplayRoom: '',
-  syncplayUsername: '',
-  /** User-saved Syncplay servers (`host:port`), rooms, and nicknames */
-  syncplayCustomServers: [],
-  syncplayCustomRooms: [],
-  syncplayCustomUsernames: [],
-  /** Passwords keyed by `host:port` for custom / remembered servers */
-  syncplayServerPasswords: {},
   font: undefined,
   angle: 'default',
   extensionsNew: {},
