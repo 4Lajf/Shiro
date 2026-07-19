@@ -1,0 +1,115 @@
+/**
+ * Smoke tests for the Library FS delete allowlist hardening.
+ *
+ * Verifies that the delete allowlist can grow ONLY via `addLibraryRoots` — the
+ * internal function called by main-process code exclusively from the
+ * `common:pickFolder` success path (see dialog.js) — and never from
+ * `listVideoFiles(roots)` or any renderer-reachable IPC.
+ *
+ * `revealInFolder` (the only function needing the real `electron` module) is not
+ * exercised here, so this runs in plain Node without an Electron runtime:
+ *   node --experimental-default-type=module electron/src/main/libraryFs.selftest.mjs
+ */
+import assert from 'node:assert/strict'
+import fs from 'node:fs/promises'
+import os from 'node:os'
+import path from 'node:path'
+import * as libraryFs from './libraryFs.js'
+
+let passed = 0
+function ok (name, fn) {
+  try {
+    fn()
+    passed++
+    console.log(`  ✓ ${name}`)
+  } catch (e) {
+    console.error(`  ✗ ${name}`)
+    console.error(e)
+    process.exitCode = 1
+  }
+}
+
+async function okAsync (name, fn) {
+  try {
+    await fn()
+    passed++
+    console.log(`  ✓ ${name}`)
+  } catch (e) {
+    console.error(`  ✗ ${name}`)
+    console.error(e)
+    process.exitCode = 1
+  }
+}
+
+console.log('public API surface')
+ok('no public registerLibraryRoots export (renderer cannot widen allowlist directly)', () => {
+  assert.equal(typeof libraryFs.registerLibraryRoots, 'undefined')
+})
+ok('addLibraryRoots remains available for pickFolder to call internally', () => {
+  assert.equal(typeof libraryFs.addLibraryRoots, 'function')
+})
+
+console.log('listVideoFiles must not widen the delete allowlist')
+ok('listVideoFiles(["C:\\\\"]) does not register the whole drive as a delete root', () => {
+  assert.deepEqual(libraryFs.getRegisteredRoots(), [])
+  // Intentionally NOT awaited: walking an entire physical drive is impractical in a
+  // test. The vulnerable version registered roots *synchronously*, before starting the
+  // recursive walk, so asserting immediately after this call (without awaiting the walk
+  // itself) is sufficient to catch a regression. The dangling walk promise is swallowed
+  // and the process force-exits at the end of this file so it can't hang the test run.
+  libraryFs.listVideoFiles(['C:\\']).catch(() => {})
+  assert.deepEqual(libraryFs.getRegisteredRoots(), [])
+})
+
+console.log('deleteFiles authorization')
+const tmpRoot = await fs.mkdtemp(path.join(os.tmpdir(), 'shiru-libfs-'))
+const outsideRoot = await fs.mkdtemp(path.join(os.tmpdir(), 'shiru-libfs-outside-'))
+const insideFile = path.join(tmpRoot, 'inside.mkv')
+const outsideFile = path.join(outsideRoot, 'outside.mkv')
+await fs.writeFile(insideFile, 'x')
+await fs.writeFile(outsideFile, 'x')
+
+await okAsync('delete fails when no roots are registered', async () => {
+  const { deleted, failed } = await libraryFs.deleteFiles([insideFile])
+  assert.deepEqual(deleted, [])
+  assert.equal(failed.length, 1)
+  assert.match(failed[0].message, /No library roots registered/)
+  await fs.access(insideFile) // still exists
+})
+
+await okAsync('scanning a wide renderer-supplied root via listVideoFiles does not unlock deletes under it', async () => {
+  // Simulates a renderer asking to scan a broad, non-picker root (e.g. a settings
+  // library folder). Listing must still work, but must not grant delete rights.
+  await libraryFs.listVideoFiles([outsideRoot])
+  assert.deepEqual(libraryFs.getRegisteredRoots(), [])
+  const { deleted, failed } = await libraryFs.deleteFiles([outsideFile])
+  assert.deepEqual(deleted, [])
+  assert.equal(failed.length, 1)
+  await fs.access(outsideFile) // still exists
+})
+
+await okAsync('addLibraryRoots (simulated pickFolder) unlocks delete for that root only', async () => {
+  libraryFs.addLibraryRoots([tmpRoot])
+  assert.deepEqual(libraryFs.getRegisteredRoots(), [path.resolve(tmpRoot)])
+
+  const { deleted, failed } = await libraryFs.deleteFiles([insideFile])
+  assert.deepEqual(deleted, [insideFile])
+  assert.deepEqual(failed, [])
+  await assert.rejects(fs.access(insideFile))
+})
+
+await okAsync('path outside registered roots still fails even after registration', async () => {
+  const { deleted, failed } = await libraryFs.deleteFiles([outsideFile])
+  assert.deepEqual(deleted, [])
+  assert.equal(failed.length, 1)
+  assert.match(failed[0].message, /not under a registered library root/)
+  await fs.access(outsideFile) // still exists
+})
+
+await fs.rm(tmpRoot, { recursive: true, force: true })
+await fs.rm(outsideRoot, { recursive: true, force: true })
+
+if (!process.exitCode) console.log(`\n${passed} passed`)
+
+// Force-exit: the unawaited C:\ walk above may still be running in the background.
+process.exit(process.exitCode || 0)

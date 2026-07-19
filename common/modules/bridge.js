@@ -56,7 +56,6 @@ const commonDefaults = {
   pickFile: noopAsyncString,
   pickFolder: noopAsyncString,
   listVideoFiles: async () => ({ files: [], errors: [] }),
-  registerLibraryRoots: noopAsyncVoid,
   deleteFiles: async () => ({ deleted: [], failed: [] }),
   revealInFolder: noopAsyncVoid,
   linkAccount: noopAsyncVoid,

@@ -1,12 +1,21 @@
 import fs from 'fs/promises'
 import path from 'path'
-import { shell } from 'electron'
+// Imported lazily inside revealInFolder so this module (and its allowlist/delete logic)
+// can be exercised by a plain-node selftest without needing the Electron runtime.
+let _shell
+async function getShell () {
+  if (!_shell) _shell = (await import('electron')).shell
+  return _shell
+}
 
 const VIDEO_EXT = new Set(['.mkv', '.mp4', '.avi', '.mov', '.wmv', '.flv', '.webm', '.m4v', '.ts', '.m2ts'])
 
 // Main-owned allowlist. The renderer's `allowedRoots` argument to deleteFiles is NOT
-// trusted for authorization (a compromised/malicious renderer could pass e.g. 'C:\\');
-// only roots registered here via registerLibraryRoots/addLibraryRoots are honored.
+// trusted for authorization (a compromised/malicious renderer could pass e.g. 'C:\\').
+// Roots are added ONLY via `addLibraryRoots`, which is only ever called by main-process
+// code after a successful native folder-picker selection (`common:pickFolder` in
+// dialog.js). No renderer-reachable IPC may add to this set — `listVideoFiles` walks
+// whatever roots the renderer asks it to scan, but must never widen this allowlist.
 const registeredRoots = new Set()
 
 function isInsideRoot (filePath, root) {
@@ -27,13 +36,13 @@ function resolveRoots (roots = []) {
   return [...new Set((roots || []).filter(Boolean).map(r => path.resolve(r)))]
 }
 
-/** Replaces the registered root allowlist with the given roots (resolved, falsy filtered). */
-export function registerLibraryRoots (roots = []) {
-  registeredRoots.clear()
-  for (const r of resolveRoots(roots)) registeredRoots.add(r)
-}
-
-/** Merges the given roots into the existing allowlist without clearing it. */
+/**
+ * Merges the given roots into the existing allowlist without clearing it.
+ * Only call this from main-process code after a trusted event — currently just the
+ * `common:pickFolder` success path in dialog.js. Never wire this to a renderer-callable
+ * IPC channel; doing so would let a compromised renderer grant itself delete access to
+ * arbitrary paths (e.g. `addLibraryRoots(['C:\\'])`).
+ */
 export function addLibraryRoots (roots = []) {
   for (const r of resolveRoots(roots)) registeredRoots.add(r)
 }
@@ -64,19 +73,23 @@ async function walk (root, out, errors) {
   }
 }
 
+// `listVideoFiles` intentionally does NOT call addLibraryRoots/registeredRoots — listing
+// (scanning) is separate from delete authorization. The renderer may ask to scan any
+// path (e.g. a library folder from settings), but that must never grant delete rights
+// over it; only a successful native folder-picker selection does that (see dialog.js).
 export async function listVideoFiles (roots = []) {
   const files = []
   const errors = []
   const unique = resolveRoots(roots)
-  if (unique.length) registerLibraryRoots(unique)
   for (const root of unique) await walk(root, files, errors)
   return { files, errors }
 }
 
 /**
  * `allowedRoots` is accepted for renderer API compatibility only and is NOT used for
- * authorization — deletion is restricted to `registeredRoots` (set via
- * registerLibraryRoots/addLibraryRoots), which only the main process controls.
+ * authorization — deletion is restricted to `registeredRoots` (populated only via
+ * `addLibraryRoots` from the trusted `common:pickFolder` success path), which only the
+ * main process controls.
  */
 export async function deleteFiles (paths = [], allowedRoots = []) {
   const deleted = []
@@ -94,5 +107,6 @@ export async function deleteFiles (paths = [], allowedRoots = []) {
 }
 
 export async function revealInFolder (filePath) {
+  const shell = await getShell()
   shell.showItemInFolder(filePath)
 }
