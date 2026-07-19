@@ -4,6 +4,7 @@
 import assert from 'node:assert/strict'
 import { barWidths, resolveAiredCount, uniqueEpisodeCount } from './episodeMath.js'
 import { buildLibraryCard } from './aggregate.js'
+import { verifyMapEntries } from './diskMapVerify.js'
 
 let passed = 0
 function ok (name, fn) {
@@ -55,6 +56,28 @@ ok('builds card counts', () => {
   assert.equal(card.aired, 5)
   assert.equal(card.total, 12)
   assert.deepEqual(card.torrentHashes, ['abc'])
+})
+
+console.log('diskMapVerify')
+ok('drops paths that no longer exist', () => {
+  const map = {
+    '/a/01.mkv': { mediaId: 1, episode: 1, mtime: 1, size: 1 },
+    '/a/02.mkv': { mediaId: 1, episode: 2, mtime: 1, size: 1 }
+  }
+  const { removed, kept } = verifyMapEntries(map, { '/a/01.mkv': true, '/a/02.mkv': false })
+  assert.deepEqual(removed, ['/a/02.mkv'])
+  assert.deepEqual(Object.keys(kept), ['/a/01.mkv'])
+})
+ok('keeps every entry when all exist', () => {
+  const map = { '/a/01.mkv': { mediaId: 1, episode: 1, mtime: 1, size: 1 } }
+  const { removed, kept } = verifyMapEntries(map, { '/a/01.mkv': true })
+  assert.equal(removed.length, 0)
+  assert.deepEqual(kept, map)
+})
+ok('handles an empty map', () => {
+  const { removed, kept } = verifyMapEntries({}, {})
+  assert.deepEqual(removed, [])
+  assert.deepEqual(kept, {})
 })
 
 if (!process.exitCode) console.log(`\n${passed} passed`)
