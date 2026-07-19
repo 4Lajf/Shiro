@@ -69,6 +69,34 @@
     </div>
   </div>
 </SettingCard>
+<SettingCard title='Library Folders' description='Extra folders scanned for on-disk episodes (in addition to the torrent download path). Electron only.'>
+  <div class='d-flex flex-column gap-10 w-full'>
+    {#each settings.libraryFolders || [] as folder, i}
+      <div class='d-flex align-items-center'>
+        <span class='text-truncate flex-1 mr-10'>{folder}</span>
+        <button type='button' class='btn btn-square' use:click={() => {
+          settings.libraryFolders = (settings.libraryFolders || []).filter((_, idx) => idx !== i)
+        }} title='Remove folder'>Remove</button>
+      </div>
+    {/each}
+    <button type='button' class='btn btn-primary' use:click={() => {
+      COMMON.pickFolder('Select library folder').then(({ path, cancelled = false }) => {
+        if (cancelled || !path) return
+        const next = [...(settings.libraryFolders || [])]
+        if (!next.includes(path)) {
+          next.push(path)
+          settings.libraryFolders = next
+        }
+      })
+    }}>Add Folder</button>
+  </div>
+</SettingCard>
+<SettingCard title='Scan Library on Startup' description='Walk library folders when the app starts. Off by default for large libraries.'>
+  <div class='custom-switch fit-content'>
+    <input type='checkbox' id='library-scan-startup' bind:checked={settings.libraryScanOnStartup} />
+    <label for='library-scan-startup'>{settings.libraryScanOnStartup ? 'On' : 'Off'}</label>
+  </div>
+</SettingCard>
 <SettingCard title='Persist Files' description="Keeps torrents files instead of deleting them after a new torrent is played, this will quickly fill up your storage. Seeding Limit will be prioritized, once the limit is reached the files will be deleted if persist files is disabled. Queued torrents for pre-download will be automatically deleted if they are unable to seed and persist files is disabled.">
   <div class='custom-switch fit-content'>
     <input type='checkbox' id='torrent-persist' bind:checked={settings.torrentPersist} />
