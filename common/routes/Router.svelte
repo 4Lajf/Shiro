@@ -6,7 +6,7 @@
   import WatchTogetherPage from '@/routes/w2g/WatchTogetherPage.svelte'
   import SchedulePage from '@/routes/SchedulePage.svelte'
   import WeekSchedulePage from '@/routes/seasonal/WeekSchedulePage.svelte'
-  import TorrentPage from '@/routes/torrentManager/TorrentPage.svelte'
+  import LibraryPage from '@/routes/library/LibraryPage.svelte'
   import Miniplayer from '@/components/Miniplayer.svelte'
   import SearchPage from '@/routes/search/SearchPage.svelte'
   import { writable } from 'simple-store-svelte'
@@ -43,5 +43,5 @@
 {:else if $page === page.WATCH_TOGETHER}
   <WatchTogetherPage />
 {:else if $page === page.TORRENT_MANAGER}
-  <TorrentPage />
+  <LibraryPage />
 {/if}
