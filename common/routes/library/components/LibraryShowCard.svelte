@@ -1,9 +1,15 @@
 <script>
-  import { Play, Download, Trash2, Star, Tv } from 'lucide-svelte'
+  import { Play, Download, Trash2, Star, Tv, Info, FolderOpen } from 'lucide-svelte'
   import { click } from '@/modules/lib/click.js'
   import { anilistClient } from '@/modules/providers/anilist/anilist.js'
   import { formatMap } from '@/modules/anime/anime.js'
+  import { status } from '@/modules/networking.js'
+  import { modal } from '@/modules/navigation.js'
+  import { COMMON } from '@/modules/bridge.js'
+  import Helper from '@/modules/providers/helper.js'
   import SmartImage from '@/components/visual/SmartImage.svelte'
+  import Scoring from '@/components/Scoring.svelte'
+  import ConfirmButton from '@/components/inputs/ConfirmButton.svelte'
   import EpisodeBar from './EpisodeBar.svelte'
 
   /** @type {import('@/modules/library/types.js').LibraryCard} */
@@ -15,6 +21,16 @@
 
   $: media = card?.media
   $: title = media ? anilistClient.title(media) : ''
+  $: offline = $status.match(/offline/i)
+
+  function viewDetails () {
+    if (media) modal.open(modal.ANIME_DETAILS, media)
+  }
+
+  function revealInFolder () {
+    const path = card?.files?.[0]?.path
+    if (path) COMMON.revealInFolder(path)
+  }
 </script>
 
 <div class='library-card d-flex flex-row bg-dark-light rounded p-10 w-full'>
@@ -31,9 +47,14 @@
         {title}
       </div>
       {#if media?.averageScore}
-        <div class='score d-flex align-items-center flex-shrink-0 text-muted font-weight-semi-bold' title='Average Score'>
+        <div class='score d-flex align-items-center flex-shrink-0 text-muted font-weight-semi-bold mr-5' title='Average Score'>
           <Star size='1.4rem' class='mr-3' />
           <span>{media.averageScore}%</span>
+        </div>
+      {/if}
+      {#if Helper.isAuthorized()}
+        <div class='scoring-ct flex-shrink-0' class:offline title={offline ? 'Unavailable while offline' : ''}>
+          <Scoring {media} class='library-scoring' />
         </div>
       {/if}
     </div>
@@ -53,9 +74,25 @@
       <button type='button' class='btn btn-secondary btn-square d-flex align-items-center justify-content-center mr-10' title='Download' use:click={() => onDownload(card)}>
         <Download size='1.6rem' />
       </button>
-      <button type='button' class='btn btn-danger btn-square d-flex align-items-center justify-content-center' title='Remove' use:click={() => onRemove(card)}>
+      <ConfirmButton
+        click={() => onRemove(card)}
+        class='btn btn-danger btn-square d-flex align-items-center justify-content-center mr-10'
+        title='Remove from disk'
+        confirmText=''
+        cancelText=''
+        confirmClass='btn-danger btn-square w-auto'
+        cancelClass='btn-secondary btn-square w-auto ml-5'
+        actionClass='d-inline-flex flex-row-reverse mr-10'>
         <Trash2 size='1.6rem' />
+      </ConfirmButton>
+      <button type='button' class='btn btn-secondary btn-square d-flex align-items-center justify-content-center mr-10' title='View Details' use:click={viewDetails}>
+        <Info size='1.6rem' />
       </button>
+      {#if card?.files?.length}
+        <button type='button' class='btn btn-secondary btn-square d-flex align-items-center justify-content-center' title='Reveal in Folder' use:click={revealInFolder}>
+          <FolderOpen size='1.6rem' />
+        </button>
+      {/if}
     </div>
   </div>
 </div>
@@ -88,5 +125,22 @@
   }
   .mr-3 {
     margin-right: 0.3rem;
+  }
+  .scoring-ct {
+    position: relative;
+  }
+  .scoring-ct.offline {
+    pointer-events: none;
+    opacity: 0.5;
+  }
+  /* Scoring.svelte positions its dropdown assuming a banner/preview-card context; reanchor it
+     to sit under the trigger button instead of relying on those large negative offsets. */
+  :global(.library-card .library-scoring .modal.scoring) {
+    position: absolute;
+    top: 100%;
+    left: auto;
+    right: 0;
+    margin: 0.5rem 0 0 0;
+    width: 26rem;
   }
 </style>

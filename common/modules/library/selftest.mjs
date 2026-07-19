@@ -6,6 +6,7 @@ import { barWidths, resolveAiredCount, resolveScanMatch, uniqueEpisodeCount } fr
 import { buildLibraryCard } from './aggregate.js'
 import { verifyMapEntries } from './diskMapVerify.js'
 import { flattenUserLists, STATUSES } from './lists.js'
+import { nextPlayEpisode, nextDownloadEpisode, diskPathsForCard } from './actions.js'
 
 let passed = 0
 function ok (name, fn) {
@@ -137,6 +138,37 @@ ok('MAL: REPEATING mirrors CURRENT (no separate rewatch list on MAL)', () => {
   })
   assert.deepEqual(buckets.CURRENT.map(n => n.id), [10])
   assert.deepEqual(buckets.REPEATING.map(n => n.id), [10])
+})
+
+console.log('actions')
+ok('nextPlayEpisode: prefers next on-disk episode ahead of watched', () => {
+  const card = { watched: 2, files: [{ episode: 1 }, { episode: 3 }, { episode: 5 }] }
+  assert.equal(nextPlayEpisode(card), 3)
+})
+ok('nextPlayEpisode: falls back to watched + 1 when nothing further is on disk', () => {
+  const card = { watched: 2, files: [{ episode: 1 }, { episode: 2 }] }
+  assert.equal(nextPlayEpisode(card), 3)
+})
+ok('nextPlayEpisode: falls back to watched + 1 with no files at all', () => {
+  assert.equal(nextPlayEpisode({ watched: 4, files: [] }), 5)
+})
+ok('nextDownloadEpisode: first missing aired episode after watched', () => {
+  const card = { watched: 1, aired: 5, files: [{ episode: 2 }, { episode: 4 }] }
+  assert.equal(nextDownloadEpisode(card), 3)
+})
+ok('nextDownloadEpisode: null when fully caught up to aired', () => {
+  const card = { watched: 3, aired: 3, files: [{ episode: 1 }, { episode: 2 }, { episode: 3 }] }
+  assert.equal(nextDownloadEpisode(card), null)
+})
+ok('nextDownloadEpisode: null when nothing has aired past watched', () => {
+  assert.equal(nextDownloadEpisode({ watched: 5, aired: 5, files: [] }), null)
+})
+ok('diskPathsForCard: extracts non-empty paths only', () => {
+  const card = { files: [{ path: '/a/01.mkv' }, { path: '' }, { episode: 2 }] }
+  assert.deepEqual(diskPathsForCard(card), ['/a/01.mkv'])
+})
+ok('diskPathsForCard: empty card -> empty array', () => {
+  assert.deepEqual(diskPathsForCard({}), [])
 })
 
 if (!process.exitCode) console.log(`\n${passed} passed`)

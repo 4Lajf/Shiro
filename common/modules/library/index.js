@@ -81,3 +81,4 @@ export {
 } from './diskMap.js'
 export { buildLibraryCard, mediaSortTitle } from './aggregate.js'
 export { resolveAiredCount, resolveTotalCount, uniqueEpisodeCount, barWidths } from './episodeMath.js'
+export { nextPlayEpisode, nextDownloadEpisode, diskPathsForCard } from './actions.js'

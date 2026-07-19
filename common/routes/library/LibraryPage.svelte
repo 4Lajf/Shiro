@@ -6,8 +6,10 @@
   import { matchPhrase } from '@/modules/util.js'
   import { status } from '@/modules/networking.js'
   import { isAuthorized } from '@/modules/settings.js'
-  import { TORRENT } from '@/modules/bridge.js'
-  import { loadingSession, loadedTorrent, stagingTorrents, seedingTorrents, completedTorrents } from '@/modules/torrent.js'
+  import { TORRENT, COMMON } from '@/modules/bridge.js'
+  import { anilistClient } from '@/modules/providers/anilist/anilist.js'
+  import { playAnime } from '@/modals/torrent/TorrentModal.svelte'
+  import { loadingSession, loadedTorrent, stagingTorrents, seedingTorrents, completedTorrents, untrack } from '@/modules/torrent.js'
   import {
     loadLibraryLists,
     STATUSES,
@@ -16,7 +18,12 @@
     filesForMedia,
     torrentInfoForMedia,
     scanLibraryFolders,
-    libraryDiskMap
+    libraryDiskMap,
+    getLibraryRoots,
+    removeDiskPaths,
+    nextPlayEpisode,
+    nextDownloadEpisode,
+    diskPathsForCard
   } from '@/modules/library/index.js'
   import StatusTabs from '@/routes/library/components/StatusTabs.svelte'
   import DownloadDrawer from '@/routes/library/components/DownloadDrawer.svelte'
@@ -118,10 +125,64 @@
     }
   }
 
-  // Stubs — wired up in Task 9.
-  function handlePlay (card) {}
-  function handleDownload (card) {}
-  function handleRemove (card) {}
+  function handlePlay (card) {
+    if (!card?.media) return
+    const episode = nextPlayEpisode(card)
+    const onDiskEps = new Set((card.files || []).map(f => f.episode))
+    // Resume (force=false) when the episode is already on disk — playAnime's own
+    // findInCurrent check will resolve a known/loaded torrent for it, or fall back to the
+    // torrent menu same as force=true would. Force straight to search for a genuinely
+    // missing "next needed" episode.
+    playAnime(card.media, episode, !onDiskEps.has(episode))
+  }
+
+  function handleDownload (card) {
+    if (!card?.media) return
+    const episode = nextDownloadEpisode(card)
+    if (!episode) {
+      toast.info('Nothing to Download', {
+        description: `${anilistClient.title(card.media)} has no missing aired episodes.`,
+        duration: 5000
+      })
+      return
+    }
+    playAnime(card.media, episode, true)
+  }
+
+  async function handleRemove (card) {
+    if (!card?.media) return
+    const paths = diskPathsForCard(card)
+    if (!paths.length) {
+      toast.warning('Nothing to Remove', {
+        description: `No files on disk were found for ${anilistClient.title(card.media)}.`,
+        duration: 6000
+      })
+      return
+    }
+    const roots = getLibraryRoots()
+    const { deleted, failed } = await COMMON.deleteFiles(paths, roots)
+    if (deleted?.length) removeDiskPaths(deleted)
+
+    const completedHashes = new Set($completedTorrents.map(torrent => torrent.infoHash))
+    for (const hash of card.torrentHashes || []) {
+      if (completedHashes.has(hash)) await untrack(hash)
+    }
+
+    if (failed?.length) {
+      const allowlistFailure = failed.some(f => /registered library root/i.test(f.message || ''))
+      toast.error('Failed to Remove Some Files', {
+        description: allowlistFailure
+          ? `${failed.length} file${failed.length === 1 ? '' : 's'} couldn't be deleted because ${failed.length === 1 ? "it isn't" : "they aren't"} under a folder picked via the folder picker this session. Re-pick your library folder in Settings and try again.`
+          : failed.map(f => f.message).join('; '),
+        duration: 9000
+      })
+    } else if (deleted?.length) {
+      toast.success('Removed From Disk', {
+        description: `${deleted.length} file${deleted.length === 1 ? '' : 's'} deleted for ${anilistClient.title(card.media)}.`,
+        duration: 5000
+      })
+    }
+  }
 </script>
 
 <div class='root bg-dark d-flex flex-column h-full w-full overflow-hidden'>
