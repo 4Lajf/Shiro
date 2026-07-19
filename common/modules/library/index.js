@@ -8,6 +8,7 @@
  */
 import { getId } from '@/modules/anime/animehash.js'
 import { loadedTorrent, stagingTorrents, seedingTorrents, completedTorrents } from '@/modules/torrent.js'
+import { isSafeToUntrack } from './actions.js'
 import Debug from 'debug'
 const debug = Debug('ui:library:index')
 
@@ -66,6 +67,22 @@ export function torrentInfoForMedia (mediaId) {
 
   debug(`Found ${hashSet.size} torrent hash(es) across ${episodeSet.size} episode(s) for media ${mediaId}`)
   return { episodes: [...episodeSet].sort((a, b) => a - b), hashes: [...hashSet] }
+}
+
+/**
+ * Whether a completed torrent hash is safe to `untrack` after removing `mediaId`'s files: looks
+ * up the hash's resolved-hash entry (batch releases may map multiple mediaIds per hash) and
+ * defers to `isSafeToUntrack` so a hash still relevant to another show is left tracked instead
+ * of being blindly untracked alongside this card's other hashes.
+ *
+ * @param {string} hash
+ * @param {number} mediaId
+ * @param {{ deleteFailed?: boolean }} [opts]
+ * @returns {boolean}
+ */
+export function isHashSafeToUntrack (hash, mediaId, { deleteFailed = false } = {}) {
+  const hashItem = getId(hash, {}, true)
+  return isSafeToUntrack({ hashItem, mediaId, deleteFailed })
 }
 
 export { getLibraryRoots, scanLibraryFolders } from './scan.js'

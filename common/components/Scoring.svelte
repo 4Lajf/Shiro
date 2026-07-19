@@ -16,6 +16,10 @@
   export let media
   export let viewAnime = false
   export let previewAnime = false
+  // Real disable, not just a CSS pointer-events wrapper: sets the native `disabled` attribute on
+  // the trigger button so it can't be opened by click OR keyboard (Enter/Space) — a disabled
+  // native <button> is inert to both, and unfocusable, so no separate keydown guard is needed.
+  export let disabled = false
 
   let scoringModal
   const showModal = writable(false)
@@ -190,7 +194,7 @@
 
 
 <div class='score-dropdown {viewAnime ? `z-10` : `z-1`} {$$restProps.class}' class:ml-10={!$$restProps.class}>
-  <button type='button' id='list-btn' data-toggle='tooltip' data-placement={previewAnime ? 'top-right' : 'top'} data-target-breakpoint='md' data-title='List Editor' class='btn scoring-btn font-size-{viewAnime ? `20 btn-lg` : `16`} btn-square shadow-none border-0 d-flex align-items-center justify-content-center' class:bg-dark-light={!previewAnime} use:click={() => toggleModal({ toggle: !$showModal })} disabled={!Helper.isAuthorized()}>
+  <button type='button' id='list-btn' data-toggle='tooltip' data-placement={previewAnime ? 'top-right' : 'top'} data-target-breakpoint='md' data-title='List Editor' class='btn scoring-btn font-size-{viewAnime ? `20 btn-lg` : `16`} btn-square shadow-none border-0 d-flex align-items-center justify-content-center' class:bg-dark-light={!previewAnime} use:click={() => toggleModal({ toggle: !$showModal })} disabled={disabled || !Helper.isAuthorized()}>
     {#if media?.mediaListEntry}
       <PencilLine size='1.7rem' />
     {:else}

@@ -54,7 +54,7 @@
       {/if}
       {#if Helper.isAuthorized()}
         <div class='scoring-ct flex-shrink-0' class:offline title={offline ? 'Unavailable while offline' : ''}>
-          <Scoring {media} class='library-scoring' />
+          <Scoring {media} class='library-scoring' disabled={offline} />
         </div>
       {/if}
     </div>

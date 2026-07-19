@@ -6,7 +6,7 @@ import { barWidths, resolveAiredCount, resolveScanMatch, uniqueEpisodeCount } fr
 import { buildLibraryCard } from './aggregate.js'
 import { verifyMapEntries } from './diskMapVerify.js'
 import { flattenUserLists, STATUSES } from './lists.js'
-import { nextPlayEpisode, nextDownloadEpisode, diskPathsForCard } from './actions.js'
+import { nextPlayEpisode, nextDownloadEpisode, diskPathsForCard, hashReferencesOtherMedia, isSafeToUntrack } from './actions.js'
 
 let passed = 0
 function ok (name, fn) {
@@ -169,6 +169,30 @@ ok('diskPathsForCard: extracts non-empty paths only', () => {
 })
 ok('diskPathsForCard: empty card -> empty array', () => {
   assert.deepEqual(diskPathsForCard({}), [])
+})
+ok('hashReferencesOtherMedia: unknown entry is conservative (treated as other media)', () => {
+  assert.equal(hashReferencesOtherMedia(null, 1), true)
+})
+ok('hashReferencesOtherMedia: top-level mediaId belongs to another show', () => {
+  assert.equal(hashReferencesOtherMedia({ mediaId: 2 }, 1), true)
+})
+ok('hashReferencesOtherMedia: exclusive to this mediaId -> false', () => {
+  assert.equal(hashReferencesOtherMedia({ mediaId: 1 }, 1), false)
+})
+ok('hashReferencesOtherMedia: batch release with another mediaId in files[]', () => {
+  assert.equal(hashReferencesOtherMedia({ mediaId: 1, files: [{ mediaId: 1 }, { mediaId: 2 }] }, 1), true)
+})
+ok('hashReferencesOtherMedia: batch release exclusive to this mediaId across files[]', () => {
+  assert.equal(hashReferencesOtherMedia({ mediaId: 1, files: [{ mediaId: 1 }, { mediaId: 1 }] }, 1), false)
+})
+ok('isSafeToUntrack: skips when this show\'s own delete failed', () => {
+  assert.equal(isSafeToUntrack({ hashItem: { mediaId: 1 }, mediaId: 1, deleteFailed: true }), false)
+})
+ok('isSafeToUntrack: skips when hash still references another show', () => {
+  assert.equal(isSafeToUntrack({ hashItem: { mediaId: 2 }, mediaId: 1 }), false)
+})
+ok('isSafeToUntrack: allows when hash is exclusive and delete succeeded', () => {
+  assert.equal(isSafeToUntrack({ hashItem: { mediaId: 1 }, mediaId: 1 }), true)
 })
 
 if (!process.exitCode) console.log(`\n${passed} passed`)

@@ -23,7 +23,8 @@
     removeDiskPaths,
     nextPlayEpisode,
     nextDownloadEpisode,
-    diskPathsForCard
+    diskPathsForCard,
+    isHashSafeToUntrack
   } from '@/modules/library/index.js'
   import StatusTabs from '@/routes/library/components/StatusTabs.svelte'
   import DownloadDrawer from '@/routes/library/components/DownloadDrawer.svelte'
@@ -163,9 +164,16 @@
     const { deleted, failed } = await COMMON.deleteFiles(paths, roots)
     if (deleted?.length) removeDiskPaths(deleted)
 
+    // Only untrack a completed hash once we're sure nothing library-relevant remains on it for
+    // anyone else: skip when this delete failed for any of this show's own files, or when the
+    // resolved-hash entry (batch releases can map multiple mediaIds per hash) still references
+    // another show.
     const completedHashes = new Set($completedTorrents.map(torrent => torrent.infoHash))
+    const deleteFailed = (failed?.length || 0) > 0
     for (const hash of card.torrentHashes || []) {
-      if (completedHashes.has(hash)) await untrack(hash)
+      if (completedHashes.has(hash) && isHashSafeToUntrack(hash, card.media.id, { deleteFailed })) {
+        await untrack(hash)
+      }
     }
 
     if (failed?.length) {

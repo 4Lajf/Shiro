@@ -47,3 +47,34 @@ export function nextDownloadEpisode (card) {
 export function diskPathsForCard (card) {
   return (card?.files || []).map(f => f.path).filter(Boolean)
 }
+
+/**
+ * Whether a resolved-hash entry (from `animehash.js#getId`) still references any media other
+ * than `mediaId` — either the entry's own top-level `mediaId`, or (for batch releases recorded
+ * per-file) any `files[]` entry's `mediaId`. An entry we couldn't look up at all is treated as
+ * referencing other media (conservative): we have no evidence the hash is exclusive to this show.
+ *
+ * @param {{ mediaId?: number, files?: Array<{ mediaId?: number }> } | null | undefined} hashItem
+ * @param {number} mediaId
+ * @returns {boolean}
+ */
+export function hashReferencesOtherMedia (hashItem, mediaId) {
+  if (!hashItem) return true
+  if (hashItem.mediaId != null && hashItem.mediaId !== mediaId) return true
+  if (Array.isArray(hashItem.files) && hashItem.files.some(file => file?.mediaId != null && file.mediaId !== mediaId)) return true
+  return false
+}
+
+/**
+ * Whether it's safe to `untrack(hash)` when removing a show's files. Conservative by design:
+ * skip untrack if the delete itself failed for any of this media's files (some may still be on
+ * disk under that hash) or if the hash entry still references another mediaId — only untrack a
+ * completed torrent hash once nothing library-relevant remains on it for anyone else.
+ *
+ * @param {{ hashItem: object|null|undefined, mediaId: number, deleteFailed?: boolean }} opts
+ * @returns {boolean}
+ */
+export function isSafeToUntrack ({ hashItem, mediaId, deleteFailed = false }) {
+  if (deleteFailed) return false
+  return !hashReferencesOtherMedia(hashItem, mediaId)
+}
