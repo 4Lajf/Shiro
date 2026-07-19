@@ -27,7 +27,7 @@
   import { eventReasonInfo, reasonLabel } from '@/modules/seasonal/grab/reasons.js'
   import { updateSeasonalSettings, seasonalSettings } from '@/modules/seasonal/settings.js'
   import { openOverridesPanel } from '@/modules/seasonal/overridesPanel.js'
-  import { localDiskMap, countBehindDisk } from '@/modules/seasonal/grab/localDisk.js'
+  import { localDiskMap, countBehindDisk, countOnDiskEpisodes } from '@/modules/seasonal/grab/localDisk.js'
   import { toast } from 'svelte-sonner'
 
   /** @type {import('@/modules/seasonal/types.js').MissedCard} */
@@ -251,6 +251,9 @@
 
   // Progress bar: blue watched · yellow on-disk unwatched · red missing
   $: diskBehind = mergeDiskWithGrab(card, $localDiskMap, showEvents)
+  $: onDiskCount = card?.media?.id != null
+    ? countOnDiskEpisodes(card.media.id, $localDiskMap)
+    : 0
   $: readyRatio = airedCount > 0
     ? Math.min(1 - watchedRatio, Math.max(0, diskBehind.ready / airedCount))
     : 0
@@ -701,7 +704,7 @@
             <div class="progress-tip-row">
               <span class="progress-swatch ready"></span>
               <span class="progress-tip-label">On disk</span>
-              <span class="progress-tip-val">{diskBehind.ready}</span>
+              <span class="progress-tip-val">{onDiskCount}</span>
             </div>
             <div class="progress-tip-row">
               <span class="progress-swatch missing"></span>

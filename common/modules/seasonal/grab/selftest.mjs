@@ -16,6 +16,7 @@ import {
   foldDiacritics,
   stripTvMarker
 } from './titleNormalize.js'
+import { countOnDiskEpisodes, countBehindDisk, localDiskKey } from './localDisk.js'
 
 let passed = 0
 function ok (name, fn) {
@@ -196,6 +197,25 @@ ok('Re:Zero style colon kept as searchable', () => {
   assert.equal(isLatinSearchable('Re:Zero kara Hajimeru Isekai Seikatsu'), true)
   const { searchQueries } = expandTitleVariants(['Re:Zero kara Hajimeru Isekai Seikatsu'])
   assert.ok(searchQueries.some((q) => q.includes('re') && q.includes('zero')))
+})
+
+console.log('localDisk')
+ok('countOnDiskEpisodes counts any mapped eps for media', () => {
+  const map = {
+    [localDiskKey(10, 1)]: true,
+    [localDiskKey(10, 3)]: true,
+    [localDiskKey(11, 1)]: true
+  }
+  assert.equal(countOnDiskEpisodes(10, map), 2)
+  assert.equal(countOnDiskEpisodes(11, map), 1)
+  assert.equal(countOnDiskEpisodes(99, map), 0)
+})
+ok('countBehindDisk stays ready-only when caught up', () => {
+  const map = { [localDiskKey(10, 3)]: true }
+  const r = countBehindDisk({ media: { id: 10 }, progress: 3, latestAired: 3, behind: 0 }, map)
+  assert.equal(r.ready, 0)
+  assert.equal(r.missing, 0)
+  assert.equal(countOnDiskEpisodes(10, map), 1)
 })
 
 console.log(`\n${passed} assertions passed`)
