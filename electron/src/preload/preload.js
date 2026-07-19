@@ -153,6 +153,7 @@ contextBridge.exposeInMainWorld('common', {
   // which is only ever grown via a successful native pickFolder selection.
   deleteFiles: (paths, allowedRoots) => ipcRenderer.invoke('common:deleteFiles', paths, allowedRoots),
   revealInFolder: (filePath) => ipcRenderer.invoke('common:revealInFolder', filePath),
+  pathExists: (filePath) => ipcRenderer.invoke('common:pathExists', filePath),
   linkAccount: (uri) => ipcRenderer.invoke('common:linkAccount', uri),
   handleProtocol: (data) => ipcRenderer.send('common:handleProtocol', data),
   setUpdateChannel: (channel) => ipcRenderer.send('common:setUpdateChannel', channel),
@@ -168,6 +169,20 @@ contextBridge.exposeInMainWorld('common', {
   onProviderToken: (callback) => ipcRenderer.on('common:onProviderToken', (event, provider, opts) => callback(provider, opts)),
   onRequestPlay: (callback) => ipcRenderer.on('common:onRequestPlay', (event, opts) => callback(opts))
 })
+
+contextBridge.exposeInMainWorld('syncplay', {
+  connect: (opts) => ipcRenderer.invoke('syncplay:connect', opts),
+  disconnect: () => ipcRenderer.invoke('syncplay:disconnect'),
+  getState: () => ipcRenderer.invoke('syncplay:getState'),
+  setPlaystate: (state) => ipcRenderer.send('syncplay:setPlaystate', state),
+  setFile: (file) => ipcRenderer.send('syncplay:setFile', file),
+  onEvent: (callback) => {
+    const handler = (_event, data) => callback(data)
+    ipcRenderer.on('syncplay:event', handler)
+    return () => ipcRenderer.removeListener('syncplay:event', handler)
+  }
+})
+
 contextBridge.exposeInMainWorld('electron', {
   exit: () => ipcRenderer.send('electron:Exit'),
   setDoH: (url) => ipcRenderer.send('electron:setDoH', url),

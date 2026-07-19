@@ -9,6 +9,10 @@
 import { getId } from '@/modules/anime/animehash.js'
 import { loadedTorrent, stagingTorrents, seedingTorrents, completedTorrents } from '@/modules/torrent.js'
 import { isSafeToUntrack } from './actions.js'
+import { COMMON } from '@/modules/bridge.js'
+import { settings } from '@/modules/settings.js'
+import { getLibraryRoots, scanLibraryFolders } from './scan.js'
+import { loadDiskMap, verifyDiskMap } from './diskMap.js'
 import Debug from 'debug'
 const debug = Debug('ui:library:index')
 
@@ -83,6 +87,34 @@ export function torrentInfoForMedia (mediaId) {
 export function isHashSafeToUntrack (hash, mediaId, { deleteFailed = false } = {}) {
   const hashItem = getId(hash, {}, true)
   return isSafeToUntrack({ hashItem, mediaId, deleteFailed })
+}
+
+/**
+ * App-startup hook: loads the persisted disk map, drops entries whose files vanished outside
+ * the app (via `COMMON.pathExists` — a no-op stub that returns `false` on Android/Capacitor,
+ * so nothing is dropped there since there's nothing to verify against a real filesystem), and
+ * — only if the user opted in via `libraryScanOnStartup` — runs a full folder rescan.
+ *
+ * Safe to call unconditionally on every platform: `getLibraryRoots`/`COMMON.listVideoFiles`
+ * already no-op to an empty list on Android/Capacitor (see `commonDefaults` in bridge.js), so
+ * this never throws when there's nothing to scan — cards there still populate from torrents via
+ * `torrentInfoForMedia`.
+ *
+ * @returns {Promise<void>}
+ */
+export async function initLibrary () {
+  loadDiskMap()
+
+  const roots = getLibraryRoots()
+  if (roots.length) {
+    const { removed } = await verifyDiskMap((p) => COMMON.pathExists(p))
+    if (removed.length) debug(`Startup verify dropped ${removed.length} missing disk-map entr${removed.length === 1 ? 'y' : 'ies'}`)
+  }
+
+  if (settings.value.libraryScanOnStartup) {
+    const { matched, unmatched, errors } = await scanLibraryFolders()
+    debug(`Startup scan: ${matched} matched, ${unmatched} unmatched, ${errors.length} error(s)`)
+  }
 }
 
 export { getLibraryRoots, scanLibraryFolders } from './scan.js'

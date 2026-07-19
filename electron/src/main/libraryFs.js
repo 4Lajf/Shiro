@@ -110,3 +110,19 @@ export async function revealInFolder (filePath) {
   const shell = await getShell()
   shell.showItemInFolder(filePath)
 }
+
+/**
+ * Cheap existence check used by `verifyDiskMap` to drop disk-map entries whose files were
+ * moved/deleted outside the app, without re-walking the whole library.
+ *
+ * @param {string} filePath
+ * @returns {Promise<boolean>}
+ */
+export async function pathExists (filePath) {
+  try {
+    await fs.access(filePath)
+    return true
+  } catch {
+    return false
+  }
+}

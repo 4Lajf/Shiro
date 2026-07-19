@@ -31,6 +31,7 @@ export default class Dialog {
     ipcMain.handle('common:listVideoFiles', (_e, roots) => libraryFs.listVideoFiles(roots))
     ipcMain.handle('common:deleteFiles', (_e, paths, allowedRoots) => libraryFs.deleteFiles(paths, allowedRoots))
     ipcMain.handle('common:revealInFolder', (_e, filePath) => libraryFs.revealInFolder(filePath))
+    ipcMain.handle('common:pathExists', (_e, filePath) => libraryFs.pathExists(filePath))
     ipcMain.handle('common:exportLog', async () => {
       try {
         const log = await debug.getLogContents()
