@@ -1,75 +1,145 @@
-<script>
-  import { barWidths } from '@/modules/library/episodeMath.js'
-
-  export let watched = 0
-  export let onDisk = 0
-  export let aired = 0
-  export let total = 0
-
-  $: widths = barWidths({ watched, onDisk, aired, total })
-  $: airedPct = widths.aired * 100
-  $: diskPct = widths.onDisk * 100
-  $: watchedPct = widths.watched * 100
-  $: overflowStartPct = Math.min(airedPct, diskPct)
-  $: overflowWidthPct = widths.overflowDisk ? Math.max(0, diskPct - airedPct) : 0
-  $: legend = `Watched ${watched} · On Disk ${onDisk}${widths.overflowDisk ? ' (ahead of aired)' : ''} · Aired ${aired} / ${total}`
-</script>
-
-<div class='episode-bar w-full' title={legend}>
-  <div class='bar-track position-relative w-full overflow-hidden rounded'>
-    <div class='bar-fill bar-aired position-absolute top-0 left-0 h-full' style='width: {airedPct}%'></div>
-    <div class='bar-fill bar-disk position-absolute top-0 left-0 h-full' style='width: {overflowStartPct}%'></div>
-    {#if overflowWidthPct > 0}
-      <div class='bar-fill bar-disk-overflow position-absolute top-0 h-full' style='left: {overflowStartPct}%; width: {overflowWidthPct}%'></div>
-    {/if}
-    <div class='bar-fill bar-watched position-absolute top-0 left-0 h-full' style='width: {watchedPct}%'></div>
-  </div>
-  <div class='bar-counts d-flex align-items-center text-muted font-weight-medium'>
-    <span class='count-watched'>{watched}</span>
-    <span class='count-sep'>·</span>
-    <span class='count-disk'>{onDisk}</span>
-    <span class='count-sep'>·</span>
-    <span class='count-aired'>{aired}</span>
-    <span class='count-total'>/ {total}</span>
-  </div>
-</div>
-
-<style>
-  .bar-track {
-    height: 0.6rem;
-    background: rgba(255, 255, 255, 0.08);
-  }
-  .bar-fill {
-    transition: width 0.2s ease;
-  }
-  .bar-aired {
-    background: rgba(255, 255, 255, 0.16);
-  }
-  .bar-disk {
-    background: color-mix(in srgb, #e6b422 78%, transparent);
-  }
-  .bar-disk-overflow {
-    background: repeating-linear-gradient(
-      45deg,
-      color-mix(in srgb, var(--warning-color, #f0ad4e) 85%, transparent) 0,
-      color-mix(in srgb, var(--warning-color, #f0ad4e) 85%, transparent) 0.3rem,
-      color-mix(in srgb, var(--warning-color, #f0ad4e) 55%, transparent) 0.3rem,
-      color-mix(in srgb, var(--warning-color, #f0ad4e) 55%, transparent) 0.6rem
-    );
-  }
-  .bar-watched {
-    background: color-mix(in srgb, var(--current-color, #3db4f2) 92%, white);
-  }
-  .bar-counts {
-    margin-top: 0.3rem;
-    font-size: 1.1rem;
-    line-height: 1.2;
-    gap: 0.3rem;
-  }
-  .count-sep {
-    opacity: 0.55;
-  }
-  .count-total {
-    margin-left: auto;
-  }
-</style>
+<script>
+  import { Plus, Minus } from 'lucide-svelte'
+  import { episodeBarSlots, resolveBarTotal } from '@/modules/library/episodeMath.js'
+
+  export let watched = 0
+  /** Episode numbers available on disk or via torrent. */
+  export let availableEpisodes = []
+  export let aired = 0
+  export let total = 0
+  /** @type {(delta: number) => void} */
+  export let onEpisodeDelta = () => {}
+  export let disabled = false
+
+  $: barTotal = resolveBarTotal({ total, aired, watched })
+  $: ({ slots } = episodeBarSlots({ watched, availableEpisodes, aired, total }))
+  $: maxEp = barTotal
+  $: canDec = !disabled && watched > 0
+  $: canInc = !disabled && watched < maxEp
+
+  function bump (e, delta) {
+    e?.stopPropagation?.()
+    onEpisodeDelta(delta)
+  }
+</script>
+
+<div class='episode-bar d-flex align-items-center w-full'>
+  <button
+    type='button'
+    class='ep-btn'
+    disabled={!canDec}
+    aria-label='Decrease progress'
+    on:click={(e) => bump(e, -1)}
+  >
+    <Minus size='1.4rem' strokeWidth='2.5' />
+  </button>
+
+  <div class='bar-wrap flex-1 mw-0'>
+    <div class='bar-track bar-segments w-full' role='img' aria-label='Episode availability'>
+      {#each slots as slot (slot.episode)}
+        <div
+          class='seg'
+          class:blank={slot.blank}
+          class:aired={slot.aired && !slot.watched}
+          class:watched={slot.watched}
+          title={slot.blank ? `Episode ${slot.episode} — not aired` : `Episode ${slot.episode}${slot.onDisk ? ' · on disk' : ''}${slot.watched ? ' · watched' : ''}`}
+        >
+          {#if slot.onDisk && !slot.blank}
+            <div class='seg-disk'></div>
+          {/if}
+        </div>
+      {/each}
+    </div>
+  </div>
+
+  <button
+    type='button'
+    class='ep-btn'
+    disabled={!canInc}
+    aria-label='Increase progress'
+    on:click={(e) => bump(e, 1)}
+  >
+    <Plus size='1.4rem' strokeWidth='2.5' />
+  </button>
+</div>
+
+<style>
+  .episode-bar {
+    gap: 0.45rem;
+    min-height: 2.4rem;
+    width: 100%;
+  }
+  .ep-btn {
+    width: 2rem;
+    height: 2rem;
+    flex-shrink: 0;
+    display: grid;
+    place-items: center;
+    border: 0.1rem solid rgba(255, 255, 255, 0.14);
+    border-radius: 0.35rem;
+    background: rgba(0, 0, 0, 0.35);
+    color: #fff;
+    opacity: 0;
+    pointer-events: none;
+    transition: opacity 0.12s ease;
+    padding: 0;
+    scale: 1 !important;
+    transform: none !important;
+  }
+  :global(.library-row:hover) .ep-btn,
+  :global(.library-row.selected) .ep-btn {
+    opacity: 1;
+    pointer-events: auto;
+  }
+  :global(.library-row:hover) .ep-btn:disabled,
+  :global(.library-row.selected) .ep-btn:disabled {
+    opacity: 0.25;
+    cursor: not-allowed;
+  }
+  .ep-btn:hover:not(:disabled),
+  .ep-btn:focus-visible:not(:disabled) {
+    scale: 1 !important;
+    transform: none !important;
+  }
+  .bar-wrap {
+    min-width: 0;
+  }
+  .bar-track {
+    height: 1.55rem;
+    border-radius: 0.25rem;
+    box-shadow: inset 0 0 0 0.1rem rgba(255, 255, 255, 0.06);
+  }
+  .bar-segments {
+    display: flex;
+    gap: 0.12rem;
+    padding: 0.12rem;
+    background: rgba(255, 255, 255, 0.08);
+  }
+  .seg {
+    position: relative;
+    flex: 1 1 0;
+    min-width: 0;
+    height: 100%;
+    border-radius: 0.15rem;
+    background: rgba(255, 255, 255, 0.06);
+  }
+  .seg.aired {
+    background: #3d7a9e;
+  }
+  .seg.watched {
+    background: #2f6f4e;
+  }
+  .seg.blank {
+    background: rgba(255, 255, 255, 0.05);
+    opacity: 0.55;
+  }
+  .seg-disk {
+    position: absolute;
+    left: 0;
+    right: 0;
+    bottom: 0;
+    height: 0.28rem;
+    background: #5eb0ef;
+    border-radius: 0 0 0.12rem 0.12rem;
+  }
+</style>

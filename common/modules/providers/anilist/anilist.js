@@ -316,6 +316,7 @@ class AnilistClient {
         name,
         id,
         mediaListOptions {
+          scoreFormat,
           animeList {
             customLists
           }

@@ -1,8 +1,12 @@
-import { lastAired, nextAiring } from '@/modules/anime/anime.js'
+import { lastAired, nextAiring, getAniMappings } from '@/modules/anime/anime.js'
 import { getSeasonalListEntries } from '../listTargets.js'
 import { getSeasonalSettings } from '../settings.js'
 import { anilistClient } from '@/modules/providers/anilist/anilist.js'
-import { collectTitleSources, expandTitleVariants } from './titleNormalize.js'
+import { collectTitleSources, expandTitleVariants, stripSeasonWords } from './titleNormalize.js'
+import { absoluteFromMappings, seasonHintFromMappings, pickEpisodeRules } from './episodeMapping.js'
+import Debug from 'debug'
+
+const debug = Debug('ui:seasonal:workQueue')
 
 /**
  * @param {import('@/modules/providers/anilist/al.d.ts').Media} media
@@ -29,6 +33,19 @@ export function collectMediaTitles (media, perShow = {}) {
 }
 
 /**
+ * @param {import('@/modules/providers/anilist/al.d.ts').Media} media
+ * @param {any} mappings
+ * @returns {number | null}
+ */
+function resolveSeasonHint (media, mappings) {
+  const fromMap = seasonHintFromMappings(mappings)
+  if (fromMap) return fromMap
+  const romaji = media?.title?.romaji || media?.title?.english || ''
+  const { season } = stripSeasonWords(romaji)
+  return season
+}
+
+/**
  * Build AutoGrab work queue.
  * Default: one target per show at progress+1.
  * With backfillMax>1: also queue subsequent missing aired eps (Phase E).
@@ -52,9 +69,20 @@ export async function buildGrabWorkQueue (opts = {}) {
     const upcoming = nextAiring(media?.airingSchedule?.nodes)
     const upcomingEp = upcoming?.episode
 
+    let mappings = null
+    try {
+      mappings = await getAniMappings(media.id)
+    } catch (e) {
+      debug('ani.zip mappings failed', media.id, e)
+    }
+
+    const seasonHint = resolveSeasonHint(media, mappings)
+    const epRules = pickEpisodeRules(perShow)
+
     const { searchPriority, matchTitles } = collectMediaTitles(media, perShow)
     const { titles, searchQueries } = expandTitleVariants(matchTitles, {
-      forSearch: searchPriority
+      forSearch: searchPriority,
+      seasonHint: seasonHint || undefined
     })
     const cover = media.coverImage?.extraLarge || media.coverImage?.large || ''
     const displayTitle = anilistClient.title(media)
@@ -81,6 +109,11 @@ export async function buildGrabWorkQueue (opts = {}) {
     }
 
     for (const nextEpisode of episodes) {
+      const absoluteEpisode = absoluteFromMappings(mappings, nextEpisode)
+      const absoluteEpisodePrior = nextEpisode > 1
+        ? absoluteFromMappings(mappings, nextEpisode - 1)
+        : null
+
       targets.push({
         anilistId: media.id,
         idMal: media.idMal,
@@ -94,7 +127,11 @@ export async function buildGrabWorkQueue (opts = {}) {
         enabled: perShow.enabled !== false,
         resolution: settings.resolution,
         cover,
-        displayTitle
+        displayTitle,
+        absoluteEpisode: absoluteEpisode ?? undefined,
+        absoluteEpisodePrior: absoluteEpisodePrior ?? undefined,
+        seasonHint: seasonHint ?? undefined,
+        ...epRules
       })
     }
   }

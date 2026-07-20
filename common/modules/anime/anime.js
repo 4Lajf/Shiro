@@ -960,6 +960,9 @@ export async function getKitsuMappings(anilistID) {
 }
 
 let aniRateLimitPromise = null
+/** @type {Map<string|number, number>} cooldown until timestamp after hard failures (TLS / fetch) */
+const aniFailUntil = new Map()
+const ANI_FAIL_COOLDOWN_MS = 5 * 60 * 1000
 const aniLimiter = new Bottleneck({
   reservoir: 200,
   reservoirRefreshAmount: 200,
@@ -967,8 +970,15 @@ const aniLimiter = new Bottleneck({
   maxConcurrent: 20,
   minTime: 10
 })
-aniLimiter.on('failed', async (error) => {
+aniLimiter.on('failed', async (error, jobInfo) => {
   if (status.value === 'offline') throw new Error('Failed making request to api.ani.zip, network is offline... not retrying')
+  // Certificate / ECH failures will never heal by hammering — stop retrying
+  const msg = String(error?.message || error?.statusText || error || '')
+  if (/ERR_CERT|ERR_SSL|ERR_ECH|certificate|CERT_AUTHORITY_INVALID|CERT_COMMON_NAME_INVALID/i.test(msg)) {
+    throw new Error(`api.ani.zip TLS error: ${msg}`)
+  }
+  // Cap transient network retries so we don't spam generate_204 + mappings forever
+  if ((jobInfo?.retryCount ?? 0) >= 3) throw error
   if (error.status === 500) return 1
   if (!error.statusText) {
     if (!aniRateLimitPromise) aniRateLimitPromise = sleep(10 * 1000).then(() => { aniRateLimitPromise = null })
@@ -984,6 +994,11 @@ export async function getAniMappings(anilistID) {
   const cachedEntry = cache.cachedEntry(caches.QUERY_MAPPINGS, `ani-${anilistID}`, status.value === 'offline')
   if (cachedEntry) return cachedEntry
   else if (status.value === 'offline') return
+  const failUntil = aniFailUntil.get(anilistID) || 0
+  if (failUntil > Date.now()) {
+    debug(`Skipping api.ani.zip for ${anilistID} — in failure cooldown`)
+    return cache.cachedEntry(caches.QUERY_MAPPINGS, `ani-${anilistID}`, true)
+  }
   if (concurrentRequests.has(`ani-${anilistID}`)) return concurrentRequests.get(`ani-${anilistID}`)
   const requestPromise = aniLimiter.wrap(async () => {
     await aniRateLimitPromise
@@ -1012,17 +1027,23 @@ export async function getAniMappings(anilistID) {
           checkError(res, 'ani')
         }
       }
+      aniFailUntil.delete(anilistID)
       const date = new Date()
       const media = cache.getMedia(anilistID)
       const cacheDuration = media?.status === 'FINISHED' && media?.endDate && (date.getFullYear() - media.endDate.year) * 12 + (date.getMonth() + 1 - media.endDate.month) >= 12 ? getRandomInt(24, 48) * 60 * 60 * 1_000 : getRandomInt(30, 60) * 60 * 1_000
       return cache.cacheEntry(caches.QUERY_MAPPINGS, `ani-${anilistID}`, {}, json, date.getTime() + cacheDuration) // caches currently airing series for 30 to 60 minutes, or 24 to 48 hours for series that finished at least a year ago (its highly unlikely the mappings will change drastically at that point).
     } catch (e) {
+      const msg = String(e?.message || e?.statusText || e || '')
+      if (!e?.status || /failed to fetch|ERR_CERT|ERR_SSL|ERR_ECH|certificate/i.test(msg)) {
+        aniFailUntil.set(anilistID, Date.now() + ANI_FAIL_COOLDOWN_MS)
+      }
       const cachedEntry = cache.cachedEntry(caches.QUERY_MAPPINGS, `ani-${anilistID}`, true)
       if (cachedEntry) {
         debug(`Failed to request Anilist Mappings for ${anilistID}, this is likely due to an outage... falling back to cached data.`)
         return cachedEntry
       }
-      else throw e
+      debug(`Failed to request Anilist Mappings for ${anilistID}: ${msg}`)
+      return undefined
     }
   })().finally(() => {
     concurrentRequests.delete(`ani-${anilistID}`)

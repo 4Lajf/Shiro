@@ -689,18 +689,65 @@ export default class TorrentClient extends WebTorrent {
           }
         }
         break
-      } case 'untrack': { // User really doesn't want this, delete from cache and remove the file. (Probably should implement a prompt asking if the user wants to keep the associated files).
-        const untrack = this.torrents.find(torrent => torrent.infoHash === data.data)
-        if (untrack) {
-          untrack._removal = true
-          if (untrack.current) this.dispatch('loaded', {})
-          await this.torrentCache.delete(untrack.infoHash)
-          await this.remove(untrack, { destroyStore: true })
-        } else if (this.completed?.find(torrent => torrent.infoHash === data.data)) {
-          await this.torrentCache.delete(data.data)
-          await this.torrentCache.delete(this.completed.find(torrent => torrent.infoHash === data.data).name, this.torrentPath)
+      } case 'pause': {
+        // Soft-stop: keep files + cache, move into completed (incomplete if unfinished).
+        const hash = data.data
+        const torrent = this.torrents.find(t => t.infoHash === hash)
+        const cache = await this.torrentCache.get(hash)
+        if (!torrent && !cache?.infoHash) break
+        const infoHash = torrent?.infoHash || cache.infoHash
+        const torrentStats = torrent
+          ? { progress: torrent.progress, size: torrent.length }
+          : await getProgressAndSize(cache)
+        const progress = torrent?.progress ?? torrentStats.progress ?? 0
+        const stats = {
+          infoHash,
+          name: torrent?.name || cache.name,
+          size: torrent?.length || torrentStats.size,
+          progress,
+          magnetURI: torrent?.magnetURI || cache.magnetURI,
+          date: new Date(Date.now() - 1_000).toUTCString(),
+          incomplete: progress < 1,
+          paused: true
         }
-        this.dispatch('untrack', data.data)
+        this.completed = Array.from(new Map([...(this.completed || []), stats].map(item => [item.infoHash, item])).values())
+        this.dispatch('completed', stats)
+        if (torrent) {
+          if (torrent.current) {
+            this.currentFile = null
+            this.dispatch('loaded', {})
+          }
+          torrent.current = false
+          torrent.staging = false
+          torrent.seeding = false
+          torrent._removal = true
+          await this.remove(torrent, { destroyStore: false })
+        }
+        break
+      } case 'untrack': {
+        // Payload: hash string (destroy files) or { hash, destroyStore }.
+        const payload = data.data
+        const hash = typeof payload === 'string' ? payload : payload?.hash
+        const destroyStore = typeof payload === 'object' && payload != null ? payload.destroyStore !== false : true
+        if (!hash) break
+        const active = this.torrents.find(torrent => torrent.infoHash === hash)
+        if (active) {
+          active._removal = true
+          if (active.current) {
+            this.currentFile = null
+            this.dispatch('loaded', {})
+          }
+          await this.torrentCache.delete(active.infoHash)
+          await this.remove(active, { destroyStore })
+        } else if (this.completed?.find(torrent => torrent.infoHash === hash)) {
+          const completed = this.completed.find(torrent => torrent.infoHash === hash)
+          await this.torrentCache.delete(hash)
+          if (destroyStore && completed?.name) {
+            await this.torrentCache.delete(completed.name, this.torrentPath)
+          }
+          this.completed = (this.completed || []).filter(torrent => torrent.infoHash !== hash)
+        }
+        this.dispatch('untrack', hash)
         break
       } case 'reannounce': {
         const reannounce = this.torrents.find(torrent => torrent.infoHash === data.data)

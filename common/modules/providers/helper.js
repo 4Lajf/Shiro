@@ -101,6 +101,48 @@ export default class Helper {
     return this.getUser()?.avatar?.large || this.getUser()?.avatar?.medium || this.getUser()?.picture
   }
 
+  /**
+   * AniList media queries force `score(format: POINT_10)`. Convert that stored value into the
+   * viewer's preferred ScoreFormat for display (see https://docs.anilist.co/reference/enum/scoreformat).
+   * @param {number | null | undefined} scorePoint10
+   * @param {string} [scoreFormat]
+   * @returns {string | null}
+   */
+  static formatListScore (scorePoint10, scoreFormat) {
+    if (scorePoint10 == null || !Number(scorePoint10)) return null
+    const point10 = Number(scorePoint10)
+    if (!Number.isFinite(point10) || point10 <= 0) return null
+
+    // MAL / non-AniList: scores are already 0–10.
+    if (!this.isAniAuth()) {
+      return Number.isInteger(point10) ? String(point10) : point10.toFixed(1)
+    }
+
+    const format = scoreFormat || this.getUser()?.mediaListOptions?.scoreFormat || 'POINT_10'
+    // Breakpoints are defined on scoreRaw (0–100); POINT_10 storage → raw ≈ ×10.
+    const raw = Math.min(100, Math.max(0, Math.round(point10 * 10)))
+
+    switch (format) {
+      case 'POINT_100':
+        return String(raw)
+      case 'POINT_10_DECIMAL':
+        return (raw / 10).toFixed(1)
+      case 'POINT_5':
+        if (raw >= 90) return '5★'
+        if (raw >= 70) return '4★'
+        if (raw >= 50) return '3★'
+        if (raw >= 30) return '2★'
+        return '1★'
+      case 'POINT_3':
+        if (raw >= 61) return ':)'
+        if (raw >= 31) return ':|'
+        return ':('
+      case 'POINT_10':
+      default:
+        return String(Math.floor(raw / 10))
+    }
+  }
+
   static isUserSort(variables) {
     return ['UPDATED_TIME_DESC', 'STARTED_ON_DESC', 'FINISHED_ON_DESC', 'PROGRESS_DESC', 'USER_SCORE_DESC'].includes(variables?.sort)
   }

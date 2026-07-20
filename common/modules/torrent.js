@@ -203,14 +203,28 @@ export async function unload(torrent, hash, force = false) {
     TORRENT.unload(null) // this will not override the cached loadedTorrent, we rely on users to enable disableStartupTorrent if they don't want to load the previous torrent when the app starts.
   }
 }
-export async function untrack(hash) {
+/**
+ * Remove a torrent from Shiru's lists.
+ * @param {string} hash
+ * @param {{ destroyStore?: boolean }} [opts] `destroyStore: false` keeps downloaded files on disk.
+ */
+export async function untrack(hash, opts = {}) {
   if (hash) {
-    debug('Untracking torrent', hash)
+    const destroyStore = opts.destroyStore !== false
+    debug('Untracking torrent', hash, { destroyStore })
     if (loadedTorrent.value?.infoHash === hash) {
       files.value = []
       media.value = { ...media.value, display: true } // set display to true to allow the 'Last Watched' button to remain on the SideBar.
     }
-    TORRENT.untrack(hash)
+    TORRENT.untrack(destroyStore ? hash : { hash, destroyStore: false })
+  }
+}
+
+/** Soft-stop download/seed while keeping files; torrent moves to the completed list. */
+export async function pause(hash) {
+  if (hash) {
+    debug('Pausing torrent', hash)
+    TORRENT.pause(hash)
   }
 }
 export async function complete(hash) {

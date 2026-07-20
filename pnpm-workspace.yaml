@@ -1,2 +1,25 @@
 packages:
   - './*'
+shamefullyHoist: true
+overrides:
+  '@electron/universal': 3.0.4
+patchedDependencies:
+  '@capacitor/local-notifications': patches/@capacitor__local-notifications.patch
+  '@capacitor/android': patches/@capacitor__android.patch
+  lucide-svelte@0.455.0: patches/lucide-svelte@0.455.0.patch
+  rfdc: patches/rfdc.patch
+  svelte-keybinds: patches/svelte-keybinds.patch
+  cordova-plugin-apkupdater: patches/cordova-plugin-apkupdater.patch
+allowBuilds:
+  '@paymoapp/electron-shutdown-handler': true
+  bufferutil: true
+  electron: true
+  electron-winstaller: true
+  fs-native-extensions: true
+  fsctl: true
+  ip-set: true
+  node-datachannel: true
+  sharp: true
+  utf-8-validate: true
+  utp-native: true
+  wrtc: true

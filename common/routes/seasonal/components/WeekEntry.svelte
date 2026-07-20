@@ -40,7 +40,6 @@
   }
 
   $: past = entry.airsAtMs < Date.now()
-  $: onList = !!entry.onList
 </script>
 
 <button
@@ -48,7 +47,6 @@
   class="week-entry w-full text-left pointer"
   class:compact
   class:past
-  class:on-list={onList}
   use:click={onPlay}
   on:contextmenu={onDetails}
   title="{entry.title} — Ep {entry.episode}"
@@ -74,6 +72,7 @@
 
 <style>
   .week-entry {
+    position: relative;
     display: flex;
     align-items: stretch;
     gap: 1rem;
@@ -90,10 +89,11 @@
       0 4px 16px rgba(0, 0, 0, 0.4);
     color: inherit;
     cursor: pointer;
-    overflow: hidden;
+    overflow: visible;
     transition: background 0.15s ease, border-color 0.15s ease, box-shadow 0.15s ease, transform 0.15s ease;
   }
   .week-entry:hover {
+    z-index: 2;
     background: rgba(40, 44, 56, 0.98);
     border-color: rgba(255, 255, 255, 0.28);
     box-shadow:
@@ -106,9 +106,6 @@
   }
   .week-entry:hover .title {
     color: #fff;
-  }
-  .week-entry.on-list {
-    border-left: 3px solid var(--primary-color, #3db4f2);
   }
   .week-entry.past {
     opacity: 0.58;

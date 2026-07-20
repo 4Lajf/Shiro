@@ -1,146 +1,300 @@
 <script>
-  import { Play, Download, Trash2, Star, Tv, Info, FolderOpen } from 'lucide-svelte'
-  import { click } from '@/modules/lib/click.js'
+  import { Play, Download, Trash2, Info, FolderOpen, Pencil } from 'lucide-svelte'
   import { anilistClient } from '@/modules/providers/anilist/anilist.js'
+  import Helper from '@/modules/providers/helper.js'
   import { formatMap } from '@/modules/anime/anime.js'
+  import { formatMediaSeason, availableEpisodes } from '@/modules/library/index.js'
   import { status } from '@/modules/networking.js'
   import { modal } from '@/modules/navigation.js'
   import { COMMON } from '@/modules/bridge.js'
-  import Helper from '@/modules/providers/helper.js'
   import SmartImage from '@/components/visual/SmartImage.svelte'
-  import Scoring from '@/components/Scoring.svelte'
-  import ConfirmButton from '@/components/inputs/ConfirmButton.svelte'
   import EpisodeBar from './EpisodeBar.svelte'
 
   /** @type {import('@/modules/library/types.js').LibraryCard} */
   export let card
+  export let selected = false
 
   export let onPlay = () => {}
   export let onDownload = () => {}
   export let onRemove = () => {}
+  /** @type {(card: any) => void} */
+  export let onSelect = () => {}
+  /** @type {(card: any, nextEpisode: number) => void | Promise<void>} */
+  export let onEpisodeChange = () => {}
+  /** @type {(e: MouseEvent) => void} */
+  export let onContextMenu = () => {}
+
+  let menuOpen = false
+  let menuX = 0
+  let menuY = 0
 
   $: media = card?.media
   $: title = media ? anilistClient.title(media) : ''
-  $: offline = $status.match(/offline/i)
+  $: offline = !!$status.match(/offline/i)
+  $: episodeLabel = `${card?.watched || 0} / ${card?.total || '?'}`
+  $: scoreFormat = Helper.getUser()?.mediaListOptions?.scoreFormat
+  $: userScoreLabel = Helper.formatListScore(media?.mediaListEntry?.score, scoreFormat)
+  $: seasonLabel = formatMediaSeason(media)
+  $: hasDownloads = (card?.onDisk || 0) > 0
+  $: episodeAvailability = [...availableEpisodes(card)]
+
+  function portal (node) {
+    document.body.appendChild(node)
+    return {
+      destroy () {
+        if (node.parentNode) node.parentNode.removeChild(node)
+      }
+    }
+  }
+
+  function openMenu (e) {
+    e.preventDefault()
+    e.stopPropagation()
+    menuX = Math.min(e.clientX, window.innerWidth - 240)
+    menuY = Math.min(e.clientY, window.innerHeight - 260)
+    menuOpen = true
+    onContextMenu(e)
+  }
+
+  function closeMenu () {
+    menuOpen = false
+  }
 
   function viewDetails () {
+    closeMenu()
     if (media) modal.open(modal.ANIME_DETAILS, media)
   }
 
   function revealInFolder () {
+    closeMenu()
     const path = card?.files?.[0]?.path
     if (path) COMMON.revealInFolder(path)
   }
+
+  function runPlay () {
+    closeMenu()
+    onPlay(card)
+  }
+
+  function runDownload () {
+    closeMenu()
+    onDownload(card)
+  }
+
+  function runRemove () {
+    closeMenu()
+    if (!card?.files?.length) return
+    if (typeof window !== 'undefined' && !window.confirm(`Delete all on-disk files for "${title}"?`)) return
+    onRemove(card)
+  }
+
+  function bumpEpisode (delta) {
+    if (offline || !media) return
+    const max = Math.max(card?.total || 0, card?.aired || 0, card?.watched || 0)
+    const next = Math.max(0, Math.min(max, (card?.watched || 0) + delta))
+    if (next === (card?.watched || 0)) return
+    onEpisodeChange(card, next)
+  }
+
+  function onKeydown (e) {
+    if (e.key === 'Enter' || e.key === ' ') {
+      e.preventDefault()
+      onSelect(card)
+    }
+  }
 </script>
 
-<div class='library-card d-flex flex-row bg-dark-light rounded p-10 w-full'>
-  <div class='poster-ct position-relative flex-shrink-0 mr-15'>
-    <SmartImage
-      class='cover-img cover-ratio d-inline-block rounded w-full h-full'
-      color={media?.coverImage?.color || 'var(--tertiary-color)'}
-      images={[media?.coverImage?.extraLarge, media?.coverImage?.medium, './no_image_cover.jpg']}
+<!-- Div grid row (not <table>): table+component boundaries broke whole-row hitboxes. -->
+<div
+  class='library-row'
+  class:selected
+  role='button'
+  tabindex='0'
+  on:click={() => onSelect(card)}
+  on:contextmenu={openMenu}
+  on:keydown={onKeydown}
+>
+  {#if menuOpen}
+    <div class='menu-layer' use:portal>
+      <button type='button' class='menu-backdrop' aria-label='Close menu' on:click={closeMenu} on:contextmenu|preventDefault={closeMenu}></button>
+      <div class='card-menu' style='left: {menuX}px; top: {menuY}px;' role='menu'>
+        <button type='button' class='card-menu-item' on:click={runPlay}>
+          <Play size='1.4rem' class='mr-5' /> Play
+        </button>
+        <button type='button' class='card-menu-item' on:click={runDownload}>
+          <Download size='1.4rem' class='mr-5' /> Download
+        </button>
+        <button type='button' class='card-menu-item' disabled={!card?.files?.length} on:click={runRemove}>
+          <Trash2 size='1.4rem' class='mr-5' /> Remove from disk
+        </button>
+        <div class='menu-sep'></div>
+        <button type='button' class='card-menu-item' on:click={viewDetails}>
+          <Info size='1.4rem' class='mr-5' /> View details
+        </button>
+        <button type='button' class='card-menu-item' on:click={viewDetails}>
+          <Pencil size='1.4rem' class='mr-5' /> Edit list entry
+        </button>
+        {#if card?.files?.length}
+          <button type='button' class='card-menu-item' on:click={revealInFolder}>
+            <FolderOpen size='1.4rem' class='mr-5' /> Reveal in folder
+          </button>
+        {/if}
+      </div>
+    </div>
+  {/if}
+
+  <div class='col col-title'>
+    <div class='title-cell d-flex align-items-center mw-0'>
+      <div class='poster-ct flex-shrink-0 mr-12'>
+        <SmartImage
+          class='cover-img cover-ratio d-inline-block rounded w-full h-full'
+          color={media?.coverImage?.color || 'var(--tertiary-color)'}
+          images={[media?.coverImage?.extraLarge, media?.coverImage?.medium, './no_image_cover.jpg']}
+        />
+      </div>
+      <div class='title-meta mw-0 flex-1'>
+        <div class='title font-weight-very-bold text-truncate' class:has-disk={hasDownloads} {title}>{title}</div>
+        <div class='meta text-muted text-truncate'>
+          <span>{formatMap[media?.format] || 'N/A'}</span>
+          {#if seasonLabel}
+            <span class='mx-5'>·</span>
+            <span>{seasonLabel}</span>
+          {/if}
+          {#if media?.status}
+            <span class='mx-5'>·</span>
+            <span class='text-capitalize'>{media.status.replace(/_/g, ' ').toLowerCase()}</span>
+          {/if}
+        </div>
+      </div>
+    </div>
+  </div>
+  <div class='col col-progress'>
+    <EpisodeBar
+      watched={card?.watched || 0}
+      availableEpisodes={episodeAvailability}
+      aired={card?.aired || 0}
+      total={card?.total || 0}
+      disabled={offline}
+      onEpisodeDelta={bumpEpisode}
     />
   </div>
-  <div class='d-flex flex-column flex-1 mw-0'>
-    <div class='d-flex align-items-start justify-content-between'>
-      <div class='title text-white font-weight-very-bold font-size-16 text-truncate mw-0 flex-1 mr-10' {title}>
-        {title}
-      </div>
-      {#if media?.averageScore}
-        <div class='score d-flex align-items-center flex-shrink-0 text-muted font-weight-semi-bold mr-5' title='Average Score'>
-          <Star size='1.4rem' class='mr-3' />
-          <span>{media.averageScore}%</span>
-        </div>
-      {/if}
-      {#if Helper.isAuthorized()}
-        <div class='scoring-ct flex-shrink-0' class:offline title={offline ? 'Unavailable while offline' : ''}>
-          <Scoring {media} class='library-scoring' disabled={offline} />
-        </div>
-      {/if}
-    </div>
-    <div class='meta d-flex align-items-center text-muted font-weight-medium mb-10'>
-      <Tv size='1.4rem' class='mr-5' />
-      <span>{formatMap[media?.format] || 'N/A'}</span>
-      {#if media?.status}
-        <span class='count-sep mx-5'>·</span>
-        <span class='text-capitalize'>{media.status.replace(/_/g, ' ').toLowerCase()}</span>
-      {/if}
-    </div>
-    <EpisodeBar watched={card?.watched || 0} onDisk={card?.onDisk || 0} aired={card?.aired || 0} total={card?.total || 0} />
-    <div class='actions d-flex align-items-center mt-auto pt-10'>
-      <button type='button' class='btn btn-primary btn-square d-flex align-items-center justify-content-center mr-10' title='Play' use:click={() => onPlay(card)}>
-        <Play size='1.6rem' />
-      </button>
-      <button type='button' class='btn btn-secondary btn-square d-flex align-items-center justify-content-center mr-10' title='Download' use:click={() => onDownload(card)}>
-        <Download size='1.6rem' />
-      </button>
-      <ConfirmButton
-        click={() => onRemove(card)}
-        class='btn btn-danger btn-square d-flex align-items-center justify-content-center mr-10'
-        title='Remove from disk'
-        confirmText=''
-        cancelText=''
-        confirmClass='btn-danger btn-square w-auto'
-        cancelClass='btn-secondary btn-square w-auto ml-5'
-        actionClass='d-inline-flex flex-row-reverse mr-10'>
-        <Trash2 size='1.6rem' />
-      </ConfirmButton>
-      <button type='button' class='btn btn-secondary btn-square d-flex align-items-center justify-content-center mr-10' title='View Details' use:click={viewDetails}>
-        <Info size='1.6rem' />
-      </button>
-      {#if card?.files?.length}
-        <button type='button' class='btn btn-secondary btn-square d-flex align-items-center justify-content-center' title='Reveal in Folder' use:click={revealInFolder}>
-          <FolderOpen size='1.6rem' />
-        </button>
-      {/if}
-    </div>
+  <div class='col col-episodes text-muted font-weight-semi-bold'>
+    {episodeLabel}
+  </div>
+  <div class='col col-score text-muted font-weight-semi-bold'>
+    {userScoreLabel != null ? userScoreLabel : '—'}
   </div>
 </div>
 
 <style>
-  .library-card {
-    border: 0.1rem solid transparent;
+  .library-row {
+    display: grid;
+    grid-template-columns: minmax(0, 32%) minmax(0, 46%) minmax(0, 10%) minmax(0, 12%);
+    align-items: center;
+    width: 100%;
+    cursor: pointer;
+    border-bottom: 0.1rem solid rgba(255, 255, 255, 0.06);
+    background: transparent;
+    outline: none;
   }
-  .library-card:hover {
-    border-color: rgba(255, 255, 255, 0.12);
+  .library-row:hover {
+    background: rgba(255, 255, 255, 0.04);
+  }
+  .library-row.selected,
+  .library-row.selected:hover {
+    background: rgba(59, 130, 246, 0.12);
+    box-shadow: inset 0.3rem 0 0 var(--primary-color, #3b82f6);
+  }
+  .col {
+    min-width: 0;
+    padding: 0.7rem 1rem;
+  }
+  .col-episodes {
+    white-space: nowrap;
+    font-size: 1.3rem;
+    text-align: center;
+  }
+  .col-score {
+    white-space: nowrap;
+    font-size: 1.3rem;
+    text-align: right;
   }
   .poster-ct {
-    width: 6.5rem;
+    width: 4.2rem;
   }
   .poster-ct :global(img) {
-    aspect-ratio: 152 / 296;
+    aspect-ratio: 152 / 220;
     object-fit: cover;
+    display: block;
+    pointer-events: none;
   }
   .title {
-    line-height: 1.2;
+    font-size: 1.45rem;
+    line-height: 1.25;
+    color: rgba(255, 255, 255, 0.88);
   }
-  .score {
-    font-size: 1.2rem;
+  .title.has-disk {
+    color: #6cb6ff;
+  }
+  .library-row.selected .title.has-disk {
+    color: #9accff;
   }
   .meta {
     font-size: 1.15rem;
+    margin-top: 0.2rem;
   }
-  .count-sep {
-    opacity: 0.55;
+  .mr-12 {
+    margin-right: 1.2rem;
   }
-  .mr-3 {
-    margin-right: 0.3rem;
+  .menu-layer {
+    position: fixed;
+    inset: 0;
+    z-index: 100000;
   }
-  .scoring-ct {
-    position: relative;
-  }
-  .scoring-ct.offline {
-    pointer-events: none;
-    opacity: 0.5;
-  }
-  /* Scoring.svelte positions its dropdown assuming a banner/preview-card context; reanchor it
-     to sit under the trigger button instead of relying on those large negative offsets. */
-  :global(.library-card .library-scoring .modal.scoring) {
+  .menu-backdrop {
     position: absolute;
-    top: 100%;
-    left: auto;
-    right: 0;
-    margin: 0.5rem 0 0 0;
-    width: 26rem;
+    inset: 0;
+    border: 0;
+    background: transparent;
+    padding: 0;
+  }
+  .card-menu {
+    position: fixed;
+    z-index: 100001;
+    min-width: 20rem;
+    padding: 0.4rem 0;
+    border-radius: 0.5rem;
+    background: #222327;
+    border: 0.1rem solid rgba(255, 255, 255, 0.12);
+    box-shadow: 0 0.8rem 2.4rem rgba(0, 0, 0, 0.45);
+  }
+  .card-menu-item {
+    display: flex;
+    align-items: center;
+    width: 100%;
+    border: 0;
+    background: transparent;
+    color: #e8e8ea;
+    padding: 0.75rem 1.2rem;
+    font-size: 1.3rem;
+    text-align: left;
+    cursor: pointer;
+    scale: 1 !important;
+  }
+  .card-menu-item:hover:not(:disabled) {
+    background: rgba(255, 255, 255, 0.08);
+    scale: 1 !important;
+  }
+  .card-menu-item:disabled {
+    opacity: 0.4;
+    cursor: not-allowed;
+  }
+  .menu-sep {
+    height: 0.1rem;
+    margin: 0.35rem 0;
+    background: rgba(255, 255, 255, 0.1);
+  }
+  :global(.card-menu-item .mr-5) {
+    margin-right: 0.5rem;
   }
 </style>

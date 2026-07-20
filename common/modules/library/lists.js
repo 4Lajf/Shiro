@@ -10,7 +10,52 @@
  * `loadLibraryLists` is the impure wrapper that actually fetches via `Helper.userLists`.
  */
 
-export const STATUSES = ['CURRENT', 'REPEATING', 'PLANNING', 'PAUSED', 'COMPLETED', 'DROPPED']
+export const BUCKET_STATUSES = ['CURRENT', 'REPEATING', 'PLANNING', 'PAUSED', 'COMPLETED', 'DROPPED']
+
+/** Library tab keys — Watching includes rewatching entries. */
+export const STATUSES = ['CURRENT', 'PLANNING', 'PAUSED', 'COMPLETED', 'DROPPED']
+
+/**
+ * Watching + rewatching media, deduped by id (MAL mirrors the same node into both buckets).
+ *
+ * @param {Record<string, any[]> | null | undefined} lists
+ * @returns {any[]}
+ */
+export function watchingMedia (lists) {
+  const seen = new Set()
+  const out = []
+  for (const media of [...(lists?.CURRENT || []), ...(lists?.REPEATING || [])]) {
+    if (!media?.id || seen.has(media.id)) continue
+    seen.add(media.id)
+    out.push(media)
+  }
+  return out
+}
+
+/**
+ * Media shown for a library tab.
+ *
+ * @param {string} status
+ * @param {Record<string, any[]> | null | undefined} lists
+ * @returns {any[]}
+ */
+export function mediaForLibraryTab (status, lists) {
+  if (status === 'CURRENT') return watchingMedia(lists)
+  return lists?.[status] || []
+}
+
+/**
+ * Per-tab counts for the library status bar.
+ *
+ * @param {Record<string, any[]> | null | undefined} lists
+ * @returns {Record<string, number>}
+ */
+export function libraryTabCounts (lists) {
+  return Object.fromEntries(STATUSES.map(status => [
+    status,
+    status === 'CURRENT' ? watchingMedia(lists).length : (lists?.[status]?.length || 0)
+  ]))
+}
 
 // Mirrors `mapStatus`/`ANILIST_TO_MAL` in `../cache.js`, duplicated locally (instead of imported)
 // so this file has no browser-only dependencies. NOTE: like `../cache.js`, 'REPEATING' maps to
@@ -67,7 +112,7 @@ function normalizeMalNode (node, status) {
  * @returns {Record<string, any[]>}
  */
 export function flattenUserLists (res) {
-  const buckets = Object.fromEntries(STATUSES.map(status => [status, []]))
+  const buckets = Object.fromEntries(BUCKET_STATUSES.map(status => [status, []]))
 
   const aniLists = res?.data?.MediaListCollection?.lists
   const malList = res?.data?.MediaList
@@ -81,7 +126,7 @@ export function flattenUserLists (res) {
       }
     }
   } else if (malList) {
-    for (const status of STATUSES) {
+    for (const status of BUCKET_STATUSES) {
       const malStatus = ANILIST_TO_MAL[status]
       buckets[status] = malList
         .filter(({ node } = {}) => node?.my_list_status?.status === malStatus)

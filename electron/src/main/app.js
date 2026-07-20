@@ -9,13 +9,14 @@ import fs from 'fs'
 import { BrowserWindow, MessageChannelMain, Notification, Tray, Menu, nativeImage, app, dialog, ipcMain, powerMonitor, shell, session } from 'electron'
 import electronShutdownHandler from '@paymoapp/electron-shutdown-handler'
 
-import { development, getWindowState, saveWindowState, getDefaultBounds } from './util.js'
+import { development, getWindowState, saveWindowState, getDefaultBounds, whenDevServerReady } from './util.js'
 import Discord from './discord.js'
 import Protocol from './protocol.js'
 import Updater from './updater.js'
 import Dialog from './dialog.js'
 import Debug from './debugger.js'
 import { attachSeasonal } from './seasonal/index.js'
+import { attachSyncplay } from './syncplay/index.js'
 
 export default class App {
   icon = nativeImage.createFromPath(join(__dirname, process.platform === 'win32' ? '/icon_filled.ico' : '/icon_filled.png'))
@@ -133,6 +134,7 @@ export default class App {
 
     this.createTray()
     attachSeasonal(this)
+    attachSyncplay(this)
 
     fs.rmSync(this.imageDir, { recursive: true, force: true })
     ipcMain.on('electron:setUnreadCount', async (e, notificationCount) => this.setTrayIcon(notificationCount))
@@ -175,9 +177,12 @@ export default class App {
       process.on('SIGTERM', () => this.destroy())
     }
 
-    this.mainWindow.loadURL(development ? 'http://localhost:5000/app.html' : `file://${join(__dirname, '/app.html')}`)
-
-    if (development) this.mainWindow.webContents.openDevTools({ mode: 'detach' })
+    // Webpack + Electron start together; stay hidden until WDS can serve the page.
+    this.loadWindow(this.mainWindow, 'app.html').then(() => {
+      if (development) this.mainWindow.webContents.openDevTools({ mode: 'detach' })
+    }).catch((e) => {
+      console.error('Main window load failed:', e)
+    })
 
     let crashcount = 0
     this.mainWindow.webContents.on('render-process-gone', async (e, { reason }) => {
@@ -294,34 +299,25 @@ export default class App {
 
   webTorrentCrashes = 0
 
-  webTorrentUrl () {
-    return development ? 'http://localhost:5000/background.html' : `file://${join(__dirname, '/background.html')}`
+  pageUrl (file) {
+    return development ? `http://localhost:5000/${file}` : `file://${join(__dirname, `/${file}`)}`
+  }
+
+  /** Load a BrowserWindow; in dev, wait for WDS once then load (no failed-load spam). */
+  async loadWindow (win, file) {
+    if (development) await whenDevServerReady()
+    if (!win || win.isDestroyed()) return
+    await win.loadURL(this.pageUrl(file))
   }
 
   /**
-   * Load (or reload) the WebTorrent background window, retrying when webpack isn't up yet.
-   * @param {number} [maxAttempts]
+   * Load (or reload) the WebTorrent background window.
    */
-  async ensureWebTorrentLoaded (maxAttempts = 15) {
+  async ensureWebTorrentLoaded () {
     if (!this.webtorrentWindow || this.webtorrentWindow.isDestroyed()) {
       this.webtorrentWindow = this.makeWebTorrentWindow()
     }
-    const url = this.webTorrentUrl()
-    let lastError = null
-    for (let attempt = 1; attempt <= maxAttempts; attempt++) {
-      try {
-        this.torrentLoad = this.webtorrentWindow.loadURL(url)
-        await this.torrentLoad
-        return
-      } catch (e) {
-        lastError = e
-        const msg = e?.message || String(e)
-        // webpack-dev-server not ready yet in development
-        if (!/ERR_CONNECTION_REFUSED|ERR_FAILED|ERR_ABORTED/i.test(msg) && attempt > 3) break
-        await new Promise((r) => setTimeout(r, Math.min(2000, 250 * attempt)))
-      }
-    }
-    throw lastError || new Error('Failed to load WebTorrent background window')
+    await this.loadWindow(this.webtorrentWindow, 'background.html')
   }
 
   setWebTorrentWindow(crashed = false) {
@@ -341,11 +337,14 @@ export default class App {
         } catch {}
         this.webtorrentWindow = this.makeWebTorrentWindow()
       }
-      this.torrentLoad = this.ensureWebTorrentLoaded().catch((e) => {
+      this.torrentLoad = this.ensureWebTorrentLoaded().then(() => {
+        if (development && this.webtorrentWindow && !this.webtorrentWindow.isDestroyed()) {
+          this.webtorrentWindow.webContents.openDevTools({ mode: 'detach' })
+        }
+      }).catch((e) => {
         console.error('WebTorrent background load failed:', e)
         throw e
       })
-      if (development) this.webtorrentWindow.webContents.openDevTools({ mode: 'detach' })
       if (crashed) this.mainWindow.webContents.send('torrent:onCrash')
       this.webtorrentWindow.on('closed', () => this.destroy())
       this.webtorrentWindow.webContents.on('render-process-gone', async (e, { reason }) => {

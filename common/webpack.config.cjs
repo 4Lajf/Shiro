@@ -57,6 +57,13 @@ module.exports = (parentDir, alias = {}, aliasFields = 'browser', filename = 'ap
         resolve: {
           fullySpecified: false
         }
+      },
+      {
+        // Allow directory imports like `@/modules/library` → index.js (Webpack 5 ESM)
+        test: /\.m?js$/,
+        resolve: {
+          fullySpecified: false
+        }
       }
     ]
   },
@@ -70,7 +77,8 @@ module.exports = (parentDir, alias = {}, aliasFields = 'browser', filename = 'ap
       debug: resolve(__dirname, './modules/lib/debug.js'),
       'bittorrent-tracker/lib/client/websocket-tracker.js': resolve('../node_modules/bittorrent-tracker/lib/client/websocket-tracker.js')
     },
-    extensions: ['.mjs', '.js', '.svelte']
+    extensions: ['.mjs', '.js', '.svelte'],
+    mainFiles: ['index']
   },
   plugins: [
     new MiniCssExtractPlugin({

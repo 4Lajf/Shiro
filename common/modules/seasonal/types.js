@@ -17,7 +17,13 @@
  * @property {'recent' | 'behind' | 'title' | 'watched'} [catchUpSort]
  * @property {string} [downloadPath]
  * @property {boolean} [grabNotify]
- * @property {Record<number, { preferredGroup?: string, enabled?: boolean, titleOverrides?: string[] }>} perShow
+ * @property {Record<number, {
+ *   preferredGroup?: string,
+ *   enabled?: boolean,
+ *   titleOverrides?: string[],
+ *   episodeNumbering?: 'seasonal' | 'absolute' | 'offset',
+ *   episodeOffset?: number
+ * }>} perShow
  */
 
 /**

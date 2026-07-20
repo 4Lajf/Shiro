@@ -85,10 +85,20 @@ networkPing(300).then(success => {
   if (!success) isOffline({ message: 'failed to fetch: client is offline' })
 })
 
+function isCertificateError(error) {
+  if (!error) return false
+  const msg = String(error.message || error.statusText || error || '')
+  return (/ERR_CERT|ERR_SSL|ERR_ECH|certificate|SSL|TLS|CERT_AUTHORITY_INVALID|CERT_COMMON_NAME_INVALID/i).test(msg)
+}
+
 function isNetworkError(error) {
   if (!error || error.response || (error.status && error.status >= 400)) return false
+  // Cert / ECH failures are host-specific — not a general offline outage
+  if (isCertificateError(error)) return false
   return (/request failed|failed to fetch|resolve host|network\s?error/i).test(error.message || '')
 }
+
+export { isCertificateError }
 
 function isAnilistError(error) {
   if (!error || error.response || (error.status && error.status !== 403)) return false

@@ -63,6 +63,7 @@ contextBridge.exposeInMainWorld('torrent', {
   complete: (hash) => send('complete', hash),
   unload: (data) => send('unload', data),
   untrack: (hash) => send('untrack', hash),
+  pause: (hash) => send('pause', hash),
   reannounce: (hash) => send('reannounce', hash),
   onStats: (callback) => addListener('activity', callback),
   onFiles: (callback) => addListener('files', callback),
@@ -168,6 +169,19 @@ contextBridge.exposeInMainWorld('common', {
   onRequestModal: (callback) => ipcRenderer.on('common:onRequestModal',  (event, modal, opts) => callback(modal, opts)),
   onProviderToken: (callback) => ipcRenderer.on('common:onProviderToken', (event, provider, opts) => callback(provider, opts)),
   onRequestPlay: (callback) => ipcRenderer.on('common:onRequestPlay', (event, opts) => callback(opts))
+})
+
+contextBridge.exposeInMainWorld('syncplay', {
+  connect: (opts) => ipcRenderer.invoke('syncplay:connect', opts),
+  disconnect: () => ipcRenderer.invoke('syncplay:disconnect'),
+  getState: () => ipcRenderer.invoke('syncplay:getState'),
+  setPlaystate: (state) => ipcRenderer.send('syncplay:setPlaystate', state),
+  setFile: (file) => ipcRenderer.send('syncplay:setFile', file),
+  onEvent: (callback) => {
+    const handler = (_event, data) => callback(data)
+    ipcRenderer.on('syncplay:event', handler)
+    return () => ipcRenderer.removeListener('syncplay:event', handler)
+  }
 })
 
 contextBridge.exposeInMainWorld('electron', {

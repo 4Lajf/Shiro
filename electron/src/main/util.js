@@ -1,11 +1,44 @@
 import { app, ipcMain, shell, screen } from 'electron'
 import { readFileSync } from 'fs'
 import { join } from 'path'
+import net from 'node:net'
 
 import Store from './store.js'
 
 export const store = new Store(app.getPath('userData'), 'persist.json', { angle: 'default' })
 export const development = process.env.NODE_ENV?.trim() === 'development'
+
+/** Shared wait so main + background windows share one TCP probe. */
+let devServerReady = null
+
+/**
+ * Resolve once webpack-dev-server is listening on :5000.
+ * Does not fetch /app.html (that would spam the first compile) — loadURL waits for the bundle.
+ */
+export function whenDevServerReady () {
+  if (!development) return Promise.resolve()
+  if (!devServerReady) {
+    devServerReady = new Promise((resolve, reject) => {
+      const deadline = Date.now() + 120_000
+      const tryConnect = () => {
+        const socket = net.connect({ host: 'localhost', port: 5000 }, () => {
+          socket.end()
+          resolve()
+        })
+        socket.on('error', () => {
+          socket.destroy()
+          if (Date.now() > deadline) {
+            reject(new Error('webpack-dev-server did not become ready in time'))
+            return
+          }
+          setTimeout(tryConnect, 200)
+        })
+      }
+      tryConnect()
+    })
+  }
+  return devServerReady
+}
 
 const flags = [
   // Wayland GPU workaround that targeted Intel Iris.
@@ -20,8 +53,8 @@ const flags = [
   ['enable-features', 'PlatformEncryptedDolbyVision,CanvasOopRasterization,ThrottleDisplayNoneAndVisibilityHiddenCrossOriginIframes,UseSkiaRenderer,WebAssemblyLazyCompilation,AutoPictureInPictureForVideoPlayback'],
   // Note: FluentOverlayScrollbars and WindowsScrollingPersonality were used for smoother scrolling, but both have been deprecated and disabled by Chromium (see: https://issues.chromium.org/issues/359747082)
 
-  // Disables Chromium UI layering behavior (WidgetLayering)
-  ['disable-features', 'WidgetLayering'],
+  // Disables Chromium UI layering + Encrypted Client Hello (ECH fallback cert errors break some CDNs like api.ani.zip)
+  ['disable-features', 'WidgetLayering,EncryptedClientHello'],
   // Legacy Chromium media engagement: ['disable-features', 'MediaEngagementBypassAutoplayPolicies,PreloadMediaEngagementData,RecordMediaEngagementScores']
 
   // Chromium behavior overrides (permissions, process model, throttling, media policy)
@@ -53,7 +86,7 @@ app.setJumpList?.([
     items: [
       {
         type: 'task',
-        program: 'shiru://w2g/',
+        program: 'shiru://syncplay/',
         title: 'Watch Together',
         description: 'Create a New Watch Together Lobby'
       },

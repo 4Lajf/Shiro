@@ -1,13 +1,23 @@
 <script>
-  import { X, Plus, Trash2, Pencil } from 'lucide-svelte'
+  import { X, Plus, Trash2, Pencil, Search, ArrowLeft } from 'lucide-svelte'
   import { click } from '@/modules/lib/click.js'
   import { anilistClient } from '@/modules/providers/anilist/anilist.js'
   import { cache } from '@/modules/cache.js'
   import { seasonalSettings, updateSeasonalSettings } from '@/modules/seasonal/settings.js'
   import {
     overridesPanelOpen,
-    overridesFocusId
+    overridesFocusId,
+    overridesFocusEpisode
   } from '@/modules/seasonal/overridesPanel.js'
+  import { SEASONAL } from '@/modules/bridge.js'
+  import { parseReleaseTitle } from '@/modules/anime/anitomyParse.js'
+  import { getAniMappings } from '@/modules/anime/anime.js'
+  import { collectTitleSources, isLatinSearchable } from '@/modules/seasonal/grab/titleNormalize.js'
+  import {
+    absoluteFromMappings,
+    inferEpisodeMapping,
+    pickEpisodeRules
+  } from '@/modules/seasonal/grab/episodeMapping.js'
   import { toast } from 'svelte-sonner'
 
   /** @type {'modal' | 'embedded'} */
@@ -17,23 +27,50 @@
 
   $: open = forceOpen || mode === 'embedded' || $overridesPanelOpen
   $: focusId = $overridesFocusId
+  $: focusEpisode = $overridesFocusEpisode
   $: perShow = $seasonalSettings.perShow || {}
   $: rows = Object.entries(perShow)
-    .map(([id, cfg]) => ({
-      id: Number(id),
-      enabled: cfg?.enabled !== false,
-      preferredGroup: cfg?.preferredGroup || '',
-      titleOverrides: Array.isArray(cfg?.titleOverrides) ? cfg.titleOverrides : []
-    }))
+    .map(([id, cfg]) => {
+      const ep = pickEpisodeRules(cfg)
+      return {
+        id: Number(id),
+        enabled: cfg?.enabled !== false,
+        preferredGroup: cfg?.preferredGroup || '',
+        titleOverrides: Array.isArray(cfg?.titleOverrides) ? cfg.titleOverrides : [],
+        episodeNumbering: ep.episodeNumbering || '',
+        episodeOffset: ep.episodeOffset
+      }
+    })
     .sort((a, b) => a.id - b.id)
 
   let editingId = /** @type {number | null} */ (null)
   let draftGroup = ''
   let draftTitles = ''
   let draftEnabled = true
+  /** @type {'' | 'seasonal' | 'absolute' | 'offset'} */
+  let draftNumbering = ''
+  let draftOffset = ''
   let addIdDraft = ''
   let addBusy = false
   let focusApplied = false
+  let showDetails = false
+
+  /** @type {'list' | 'edit' | 'wizard'} */
+  let view = 'list'
+  let wizardQuery = ''
+  let wizardBusy = false
+  /** @type {import('@/modules/seasonal/grab/types.js').NyaaItem[]} */
+  let wizardItems = []
+  let wizardSeasonEp = 1
+  /** @type {null | {
+   *   title: string,
+   *   stem: string,
+   *   group: string,
+   *   parsedEp: number,
+   *   episodeNumbering: 'seasonal' | 'absolute' | 'offset',
+   *   episodeOffset?: number
+   * }} */
+  let wizardPreview = null
 
   $: if (open && focusId != null && !focusApplied) {
     focusApplied = true
@@ -41,19 +78,29 @@
     if (row) startEdit(row)
     else startCreate(focusId)
   }
-  $: if (!open) focusApplied = false
+  $: if (!open) {
+    focusApplied = false
+    editingId = null
+    view = 'list'
+    resetWizard()
+  }
 
   function close () {
     overridesPanelOpen.value = false
     overridesFocusId.value = null
+    overridesFocusEpisode.value = null
     editingId = null
+    view = 'list'
+    resetWizard()
   }
 
   function onKeydown (e) {
     if (mode !== 'modal' || !open) return
     if (e.key === 'Escape') {
       e.preventDefault()
-      if (editingId != null) cancelEdit()
+      if (view === 'wizard') {
+        exitWizard()
+      } else if (editingId != null) cancelEdit()
       else close()
     }
   }
@@ -63,12 +110,30 @@
     return anilistClient.title(media) || media?.title?.romaji || media?.title?.english || `#${id}`
   }
 
+  function resetWizard () {
+    wizardQuery = ''
+    wizardBusy = false
+    wizardItems = []
+    wizardPreview = null
+  }
+
+  function exitWizard () {
+    view = 'edit'
+    wizardItems = []
+    wizardPreview = null
+    wizardBusy = false
+  }
+
   function startEdit (row) {
     editingId = row.id
     draftGroup = row.preferredGroup
     draftTitles = row.titleOverrides.join(', ')
     draftEnabled = row.enabled
+    draftNumbering = row.episodeNumbering || ''
+    draftOffset = row.episodeOffset != null ? String(row.episodeOffset) : ''
     addIdDraft = String(row.id)
+    showDetails = false
+    view = 'edit'
   }
 
   function startCreate (id = null) {
@@ -76,12 +141,51 @@
     draftGroup = ''
     draftTitles = ''
     draftEnabled = true
+    draftNumbering = ''
+    draftOffset = ''
     addIdDraft = id != null ? String(id) : ''
+    showDetails = false
+    view = 'edit'
   }
 
   function cancelEdit () {
     editingId = null
     overridesFocusId.value = null
+    overridesFocusEpisode.value = null
+    view = 'list'
+    resetWizard()
+  }
+
+  /**
+   * @returns {{
+   *   preferredGroup?: string,
+   *   enabled?: boolean,
+   *   titleOverrides?: string[],
+   *   episodeNumbering?: 'seasonal' | 'absolute' | 'offset',
+   *   episodeOffset?: number
+   * }}
+   */
+  function buildEntry () {
+    const titles = draftTitles.split(',').map((s) => s.trim()).filter(Boolean)
+    /** @type {{
+     *   preferredGroup?: string,
+     *   enabled?: boolean,
+     *   titleOverrides?: string[],
+     *   episodeNumbering?: 'seasonal' | 'absolute' | 'offset',
+     *   episodeOffset?: number
+     * }} */
+    const entry = {}
+    if (!draftEnabled) entry.enabled = false
+    if (draftGroup.trim()) entry.preferredGroup = draftGroup.trim()
+    if (titles.length) entry.titleOverrides = titles
+    if (draftNumbering === 'seasonal' || draftNumbering === 'absolute' || draftNumbering === 'offset') {
+      entry.episodeNumbering = draftNumbering
+    }
+    if (draftNumbering === 'offset') {
+      const off = Number(draftOffset)
+      if (Number.isFinite(off)) entry.episodeOffset = off
+    }
+    return entry
   }
 
   function saveRow () {
@@ -90,19 +194,16 @@
       toast.error('Enter a valid AniList id')
       return
     }
-    const titles = draftTitles.split(',').map((s) => s.trim()).filter(Boolean)
+    const entry = buildEntry()
     const next = { ...(perShow || {}) }
-    /** @type {{ enabled?: boolean, preferredGroup?: string, titleOverrides?: string[] }} */
-    const entry = {}
-    if (!draftEnabled) entry.enabled = false
-    if (draftGroup.trim()) entry.preferredGroup = draftGroup.trim()
-    if (titles.length) entry.titleOverrides = titles
     if (!Object.keys(entry).length && draftEnabled) delete next[id]
     else next[id] = entry
     updateSeasonalSettings({ perShow: next })
-    toast.success(`Saved overrides for ${displayName(id)}`)
+    toast.success(`Saved search fix for ${displayName(id)}`)
     editingId = null
     overridesFocusId.value = null
+    overridesFocusEpisode.value = null
+    view = 'list'
   }
 
   function deleteRow (id) {
@@ -110,7 +211,7 @@
     delete next[id]
     updateSeasonalSettings({ perShow: next })
     if (editingId === id) editingId = null
-    toast.message('Override removed')
+    toast.message('Search fix removed')
   }
 
   async function resolveAddId () {
@@ -131,6 +232,114 @@
       addBusy = false
     }
   }
+
+  async function openWizard () {
+    const id = editingId === -1 ? Number(addIdDraft) : editingId
+    if (!Number.isFinite(id) || id <= 0) {
+      toast.error('Enter a valid AniList id first')
+      return
+    }
+    if (!cache.getMedia(id)?.id) {
+      try { await cache.requestMedia(id) } catch (_) {}
+    }
+    const media = cache.getMedia(id)
+    const titles = draftTitles.split(',').map((s) => s.trim()).filter(Boolean)
+    const { searchPriority } = collectTitleSources(media, { titleOverrides: titles })
+    const stem = searchPriority.find(isLatinSearchable) || searchPriority[0] || ''
+    const group = draftGroup.trim() || $seasonalSettings.groups?.[0] || ''
+    wizardSeasonEp = focusEpisode != null && focusEpisode > 0
+      ? focusEpisode
+      : Math.max(1, Number(media?.mediaListEntry?.progress || 0) + 1)
+    wizardQuery = [stem, String(wizardSeasonEp).padStart(2, '0'), group].filter(Boolean).join(' ')
+    wizardItems = []
+    wizardPreview = null
+    view = 'wizard'
+  }
+
+  async function runWizardSearch () {
+    const q = wizardQuery.trim()
+    if (!q) {
+      toast.error('Enter a Nyaa search')
+      return
+    }
+    wizardBusy = true
+    wizardPreview = null
+    try {
+      const res = await SEASONAL.searchNyaa(q, { trustedOnly: false })
+      if (!res?.ok) {
+        toast.error(res?.error || 'Nyaa search failed')
+        wizardItems = []
+        return
+      }
+      wizardItems = Array.isArray(res.items) ? res.items.slice(0, 40) : []
+      if (!wizardItems.length) toast.message('No Nyaa results')
+    } catch (e) {
+      toast.error(e?.message || 'Nyaa search failed')
+      wizardItems = []
+    } finally {
+      wizardBusy = false
+    }
+  }
+
+  /**
+   * @param {import('@/modules/seasonal/grab/types.js').NyaaItem} item
+   */
+  async function selectWizardItem (item) {
+    const id = editingId === -1 ? Number(addIdDraft) : editingId
+    let parsed
+    try {
+      parsed = await parseReleaseTitle(item.title)
+    } catch {
+      toast.error('Could not parse that release title')
+      return
+    }
+    const stem = String(parsed.animeTitle || '').trim()
+    const group = String(parsed.releaseGroup || '').trim()
+    const parsedEp = Number(parsed.episodeNumber)
+    if (!stem || !Number.isFinite(parsedEp)) {
+      toast.error('Could not read title / episode from that release')
+      return
+    }
+
+    let abs = null
+    try {
+      const mappings = await getAniMappings(id)
+      abs = absoluteFromMappings(mappings, wizardSeasonEp)
+    } catch (_) {}
+
+    const mapping = inferEpisodeMapping({
+      seasonEpisode: wizardSeasonEp,
+      parsedEpisode: parsedEp,
+      absoluteEpisode: abs
+    })
+
+    wizardPreview = {
+      title: item.title,
+      stem,
+      group,
+      parsedEp,
+      episodeNumbering: mapping.episodeNumbering,
+      episodeOffset: mapping.episodeOffset
+    }
+  }
+
+  function applyWizardPreview () {
+    if (!wizardPreview) return
+    draftTitles = wizardPreview.stem
+    if (wizardPreview.group) draftGroup = wizardPreview.group
+    draftNumbering = wizardPreview.episodeNumbering
+    draftOffset = wizardPreview.episodeOffset != null ? String(wizardPreview.episodeOffset) : ''
+    showDetails = true
+    view = 'edit'
+    toast.message('Review the inferred fields, then Save')
+  }
+
+  function numberingLabel (n, offset) {
+    if (n === 'absolute') return 'absolute eps'
+    if (n === 'offset') return `offset ${offset >= 0 ? '+' : ''}${offset}`
+    if (n === 'seasonal') return 'season eps'
+    return ''
+  }
 </script>
 
 <svelte:window on:keydown={onKeydown} />
@@ -144,14 +353,14 @@
     class:ov-modal={mode === 'modal'}
     class:ov-embedded={mode === 'embedded'}
     role="dialog"
-    aria-label="Per-show AutoGrab overrides"
+    aria-label="Fix the search"
     aria-modal={mode === 'modal' ? 'true' : undefined}
   >
     <div class="ov-head d-flex align-items-start justify-content-between">
       <div class="min-w-0">
-        <div class="ov-title font-weight-bold">Per-show overrides</div>
+        <div class="ov-title font-weight-bold">Fix the search</div>
         <div class="text-muted font-size-12">
-          AutoGrab on/off, preferred group, and Nyaa search titles for a single show.
+          Teach AutoGrab the Nyaa title, fansub group, and episode numbering for a show.
         </div>
       </div>
       {#if mode === 'modal'}
@@ -161,7 +370,7 @@
       {/if}
     </div>
 
-    {#if editingId == null}
+    {#if view === 'list'}
       <div class="ov-toolbar input-group">
         <input
           class="form-control bg-dark"
@@ -183,76 +392,9 @@
           </button>
         </div>
       </div>
-    {/if}
 
-    {#if editingId != null}
-      <div class="ov-editor bg-dark-light rounded">
-        <div class="ov-editor-title font-weight-semi-bold">
-          {#if editingId === -1}
-            New override
-          {:else}
-            {displayName(editingId)}
-            <span class="text-muted font-weight-medium">#{editingId}</span>
-          {/if}
-        </div>
-
-        <div class="ov-field ov-field-row">
-          <div class="ov-field-copy min-w-0">
-            <div class="ov-field-label">AutoGrab</div>
-            <div class="text-muted font-size-12">Include this show in automatic sweeps</div>
-          </div>
-          <div class="custom-switch fit-content flex-shrink-0">
-            <input type="checkbox" id="ov-enabled-{editingId}" bind:checked={draftEnabled} />
-            <label for="ov-enabled-{editingId}">{draftEnabled ? 'On' : 'Off'}</label>
-          </div>
-        </div>
-
-        <div class="ov-field">
-          <label class="ov-field-label" for="ov-group-{editingId}">Preferred group</label>
-          <input
-            id="ov-group-{editingId}"
-            class="form-control bg-dark w-full"
-            type="text"
-            bind:value={draftGroup}
-            placeholder="e.g. SubsPlease"
-          />
-        </div>
-
-        <div class="ov-field">
-          <label class="ov-field-label" for="ov-titles-{editingId}">Title overrides</label>
-          <textarea
-            id="ov-titles-{editingId}"
-            class="form-control bg-dark w-full ov-textarea"
-            rows="3"
-            bind:value={draftTitles}
-            placeholder="Comma-separated Nyaa search titles"
-          ></textarea>
-        </div>
-
-        {#if editingId === -1}
-          <div class="ov-field">
-            <label class="ov-field-label" for="ov-id-new">AniList id</label>
-            <input
-              id="ov-id-new"
-              class="form-control bg-dark w-full"
-              type="number"
-              min="1"
-              bind:value={addIdDraft}
-              placeholder="AniList id"
-            />
-          </div>
-        {/if}
-
-        <div class="ov-actions">
-          <button type="button" class="btn btn-secondary" on:click={cancelEdit}>Cancel</button>
-          <button type="button" class="btn btn-primary" on:click={saveRow}>Save</button>
-        </div>
-      </div>
-    {/if}
-
-    {#if editingId == null}
       {#if !rows.length}
-        <div class="text-muted font-size-13 py-10">No per-show overrides yet.</div>
+        <div class="text-muted font-size-13 py-10">No search fixes yet — add a show or open Fix the search from a poster.</div>
       {:else}
         <div class="ov-list">
           {#each rows as row (`ov:${row.id}`)}
@@ -264,6 +406,9 @@
                   · {row.enabled ? 'enabled' : 'disabled'}
                   {#if row.preferredGroup} · {row.preferredGroup}{/if}
                   {#if row.titleOverrides.length} · {row.titleOverrides.length} title{row.titleOverrides.length === 1 ? '' : 's'}{/if}
+                  {#if row.episodeNumbering}
+                    · {numberingLabel(row.episodeNumbering, row.episodeOffset)}
+                  {/if}
                 </div>
               </div>
               <button type="button" class="btn btn-square btn-link text-muted p-5" aria-label="Edit" on:click={() => startEdit(row)}>
@@ -276,6 +421,185 @@
           {/each}
         </div>
       {/if}
+    {:else if view === 'wizard'}
+      <div class="ov-wizard">
+        <button type="button" class="btn btn-link text-muted p-0 mb-10 d-inline-flex align-items-center" on:click={exitWizard}>
+          <ArrowLeft size="1.3rem" class="mr-5" />
+          Back
+        </button>
+        <div class="ov-editor-title font-weight-semi-bold mb-10">
+          Find on Nyaa
+          {#if editingId != null && editingId !== -1}
+            <span class="text-muted font-weight-medium">· {displayName(editingId)}</span>
+          {/if}
+        </div>
+        <div class="text-muted font-size-12 mb-10">
+          Search for any released episode, pick the right torrent, and we’ll infer the title stem, group, and episode mapping
+          (season ep {wizardSeasonEp}).
+        </div>
+        <div class="ov-toolbar input-group">
+          <input
+            class="form-control bg-dark"
+            type="text"
+            bind:value={wizardQuery}
+            placeholder="Nyaa search"
+            on:keydown={(e) => { if (e.key === 'Enter') runWizardSearch() }}
+          />
+          <div class="input-group-append">
+            <button
+              type="button"
+              class="btn btn-primary d-flex align-items-center justify-content-center"
+              disabled={wizardBusy}
+              on:click={runWizardSearch}
+            >
+              <Search size="1.35rem" class="mr-5" />
+              <span>{wizardBusy ? 'Searching…' : 'Search'}</span>
+            </button>
+          </div>
+        </div>
+
+        {#if wizardPreview}
+          <div class="ov-preview bg-dark-light rounded mb-10">
+            <div class="font-weight-semi-bold mb-5">Inferred from selection</div>
+            <div class="font-size-12 text-muted text-truncate mb-5">{wizardPreview.title}</div>
+            <div class="font-size-13">
+              Title: <strong>{wizardPreview.stem}</strong><br />
+              Group: <strong>{wizardPreview.group || '—'}</strong><br />
+              Parsed ep: <strong>{wizardPreview.parsedEp}</strong>
+              (season {wizardSeasonEp})
+              → <strong>{numberingLabel(wizardPreview.episodeNumbering, wizardPreview.episodeOffset) || wizardPreview.episodeNumbering}</strong>
+            </div>
+            <div class="ov-actions" style="border-top: none; padding-top: 0.75rem; margin-top: 0.75rem;">
+              <button type="button" class="btn btn-secondary" on:click={() => { wizardPreview = null }}>Pick another</button>
+              <button type="button" class="btn btn-primary" on:click={applyWizardPreview}>Use this</button>
+            </div>
+          </div>
+        {/if}
+
+        <div class="ov-nyaa-list">
+          {#each wizardItems as item (`nyaa:${item.infoHash || item.guid || item.title}`)}
+            <button
+              type="button"
+              class="ov-nyaa-row rounded text-left"
+              on:click={() => selectWizardItem(item)}
+            >
+              <div class="font-size-13 text-truncate">{item.title}</div>
+              <div class="font-size-11 text-muted">
+                {#if item.trusted}trusted · {/if}
+                {item.seeders || 0} seeders
+                {#if item.size} · {item.size}{/if}
+              </div>
+            </button>
+          {/each}
+        </div>
+      </div>
+    {:else}
+      <div class="ov-editor bg-dark-light rounded">
+        <div class="ov-editor-title font-weight-semi-bold">
+          {#if editingId === -1}
+            New search fix
+          {:else}
+            {displayName(editingId)}
+            <span class="text-muted font-weight-medium">#{editingId}</span>
+          {/if}
+        </div>
+
+        <button type="button" class="btn btn-primary w-full mb-15 d-flex align-items-center justify-content-center" on:click={openWizard}>
+          <Search size="1.4rem" class="mr-5" />
+          Find on Nyaa…
+        </button>
+
+        <div class="ov-field ov-field-row">
+          <div class="ov-field-copy min-w-0">
+            <div class="ov-field-label">AutoGrab</div>
+            <div class="text-muted font-size-12">Include this show in automatic sweeps</div>
+          </div>
+          <div class="custom-switch fit-content flex-shrink-0">
+            <input type="checkbox" id="ov-enabled-{editingId}" bind:checked={draftEnabled} />
+            <label for="ov-enabled-{editingId}">{draftEnabled ? 'On' : 'Off'}</label>
+          </div>
+        </div>
+
+        <button
+          type="button"
+          class="btn btn-link text-muted p-0 mb-10 font-size-12"
+          on:click={() => { showDetails = !showDetails }}
+        >
+          {showDetails ? 'Hide details' : 'Edit details'}
+        </button>
+
+        {#if showDetails}
+          <div class="ov-field">
+            <label class="ov-field-label" for="ov-group-{editingId}">Preferred group</label>
+            <input
+              id="ov-group-{editingId}"
+              class="form-control bg-dark w-full"
+              type="text"
+              bind:value={draftGroup}
+              placeholder="e.g. SubsPlease"
+            />
+          </div>
+
+          <div class="ov-field">
+            <label class="ov-field-label" for="ov-titles-{editingId}">Nyaa title stems</label>
+            <textarea
+              id="ov-titles-{editingId}"
+              class="form-control bg-dark w-full ov-textarea"
+              rows="3"
+              bind:value={draftTitles}
+              placeholder="Comma-separated Nyaa search titles"
+            ></textarea>
+          </div>
+
+          <div class="ov-field">
+            <label class="ov-field-label" for="ov-num-{editingId}">Episode numbering</label>
+            <select id="ov-num-{editingId}" class="form-control bg-dark w-full" bind:value={draftNumbering}>
+              <option value="">Auto (try season + absolute)</option>
+              <option value="seasonal">Season-relative (01, 02…)</option>
+              <option value="absolute">Absolute (ani.zip / TVDB)</option>
+              <option value="offset">Custom offset</option>
+            </select>
+          </div>
+
+          {#if draftNumbering === 'offset'}
+            <div class="ov-field">
+              <label class="ov-field-label" for="ov-off-{editingId}">Episode offset</label>
+              <input
+                id="ov-off-{editingId}"
+                class="form-control bg-dark w-full"
+                type="number"
+                bind:value={draftOffset}
+                placeholder="e.g. 25 for Hyakkano - 26 when season ep is 1"
+              />
+            </div>
+          {/if}
+
+          {#if editingId === -1}
+            <div class="ov-field">
+              <label class="ov-field-label" for="ov-id-new">AniList id</label>
+              <input
+                id="ov-id-new"
+                class="form-control bg-dark w-full"
+                type="number"
+                min="1"
+                bind:value={addIdDraft}
+                placeholder="AniList id"
+              />
+            </div>
+          {/if}
+        {:else if draftGroup || draftTitles || draftNumbering}
+          <div class="font-size-12 text-muted mb-10">
+            {#if draftGroup}<div>Group: {draftGroup}</div>{/if}
+            {#if draftTitles}<div class="text-truncate">Titles: {draftTitles}</div>{/if}
+            {#if draftNumbering}<div>Numbering: {numberingLabel(draftNumbering, Number(draftOffset)) || draftNumbering}</div>{/if}
+          </div>
+        {/if}
+
+        <div class="ov-actions">
+          <button type="button" class="btn btn-secondary" on:click={cancelEdit}>Cancel</button>
+          <button type="button" class="btn btn-primary" on:click={saveRow}>Save</button>
+        </div>
+      </div>
     {/if}
   </div>
 {/if}
@@ -372,9 +696,34 @@
   .ov-row:hover {
     background: rgba(255, 255, 255, 0.04);
   }
+  .ov-preview {
+    padding: 0.85rem 1rem;
+  }
+  .ov-nyaa-list {
+    display: flex;
+    flex-direction: column;
+    gap: 0.2rem;
+    max-height: 22rem;
+    overflow-y: auto;
+  }
+  .ov-nyaa-row {
+    display: block;
+    width: 100%;
+    border: none;
+    background: transparent;
+    color: inherit;
+    padding: 0.55rem 0.5rem;
+    cursor: pointer;
+  }
+  .ov-nyaa-row:hover {
+    background: rgba(255, 255, 255, 0.06);
+  }
+  .mb-10 { margin-bottom: 0.75rem; }
+  .mb-15 { margin-bottom: 1rem; }
   .mr-5 { margin-right: 0.5rem; }
   .min-w-0 { min-width: 0; }
   .flex-grow-1 { flex-grow: 1; }
   .flex-shrink-0 { flex-shrink: 0; }
   .w-full { width: 100%; }
+  .text-left { text-align: left; }
 </style>

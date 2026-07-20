@@ -20,7 +20,7 @@
     goToToday,
     seasonalSettings,
     updateSeasonalSettings
-  } from '@/modules/seasonal'
+  } from '@/modules/seasonal/index.js'
   import {
     grabStatus,
     grabMeta,

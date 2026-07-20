@@ -9,6 +9,7 @@ import { SUPPORTS } from '@/modules/support.js'
 import { TORRENT } from '@/modules/bridge.js'
 import AnimeResolver from '@/modules/anime/animeresolver.js'
 import { cache, caches } from '@/modules/cache.js'
+import { searchNyaaTorrentResults } from '@/modules/seasonal/grab/torrentSearch.js'
 import Debug from 'debug'
 const debug = Debug('ui:extensions')
 
@@ -86,20 +87,42 @@ export async function getTorrentResults({ media, episode, batch, movie, resoluti
 async function queryExtensions(type, options, queryTypes, processResults) {
   await extensionManager.whenReady.promise
   const promises = new Map()
+
+  // Built-in Seasonal Nyaa: trustedOnly / preferred groups / resolution from Settings → Seasonal
+  if (type === 'torrent') {
+    promises.set('shiru-nyaa', {
+      name: 'Nyaa',
+      promise: (async () => {
+        try {
+          if (status.value === 'offline') {
+            return { results: [], errors: [{ message: 'Nyaa unavailable offline' }] }
+          }
+          const results = await searchNyaaTorrentResults(options)
+          if (!results?.length) {
+            return {
+              results: [],
+              errors: [{
+                message: 'Nyaa found no matching releases for this episode (check Seasonal trusted/remake settings, or title overrides).'
+              }]
+            }
+          }
+          const processed = await processResults(results)
+          if (!processed?.length) {
+            return { results: [], errors: [{ message: 'Nyaa found releases, but none were usable.' }] }
+          }
+          debug(`Built-in Nyaa found ${processed.length} results`)
+          // Success shape matches other sources: a result array (see addResults in TorrentResults)
+          return processed
+        } catch (error) {
+          debug(`Built-in Nyaa failed: ${error}`)
+          return { results: [], errors: [{ message: error?.message || String(error) }] }
+        }
+      })()
+    })
+  }
+
   const extensionSources = cache.getEntry(caches.EXTENSIONS, 'extensionSources') || {}
   const allExtensionKeys = Object.keys(extensionSources)
-  if (!allExtensionKeys.length) {
-    debug(status.value !== 'offline' ? `No ${type} sources configured` : `Detected ${type} sources but they are inactive`)
-    return new Map([
-      ['NaN', {
-        name: 'no-sources',
-        promise: Promise.resolve({
-          results: [],
-          errors: [{ message: status.value !== 'offline' ? `No ${type} sources configured. Add sources in settings.` : 'Sources are inactive.. found no results.' }]
-        })
-      }]
-    ])
-  }
 
   for (const key of allExtensionKeys) {
     const source = extensionSources[key]
@@ -125,6 +148,19 @@ async function queryExtensions(type, options, queryTypes, processResults) {
       })()
       promises.set(key, { name: source?.name || source?.id, icon: source?.icon, promise })
     }
+  }
+
+  if (!promises.size) {
+    debug(status.value !== 'offline' ? `No ${type} sources configured` : `Detected ${type} sources but they are inactive`)
+    return new Map([
+      ['NaN', {
+        name: 'no-sources',
+        promise: Promise.resolve({
+          results: [],
+          errors: [{ message: status.value !== 'offline' ? `No ${type} sources configured. Add sources in settings.` : 'Sources are inactive.. found no results.' }]
+        })
+      }]
+    ])
   }
   return promises
 }

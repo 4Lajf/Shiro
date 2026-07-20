@@ -1,21 +1,39 @@
 /** @param {any} media */
 export function resolveAiredCount (media) {
   if (!media) return 0
+  // Prefer nextAiringEpisode — schedule nodes can over-report for unknown totals.
+  if (media.nextAiringEpisode?.episode != null) {
+    return Math.max(0, Number(media.nextAiringEpisode.episode) - 1)
+  }
   const nodes = media.airingSchedule?.nodes || []
   const past = nodes.filter(n => n?.airingAt && n.airingAt * 1000 <= Date.now())
   let aired = 0
   for (const n of past) if (n.episode > aired) aired = n.episode
-  if (!aired && media.nextAiringEpisode?.episode) {
-    aired = Math.max(0, media.nextAiringEpisode.episode - 1)
-  }
   if (!aired && media.status === 'FINISHED' && media.episodes) aired = media.episodes
   return aired || 0
 }
 
-/** @param {any} media */
+/** Known episode total from AniList only — 0 when unknown (UI shows `?`). */
 export function resolveTotalCount (media) {
   if (!media) return 0
-  return media.episodes || resolveAiredCount(media) || 0
+  const n = Number(media.episodes)
+  return Number.isFinite(n) && n > 0 ? n : 0
+}
+
+/** Assumed length when AniList has no episode count (for progress bar blanks / placeholders). */
+export const UNKNOWN_EPISODE_TOTAL = 12
+
+/**
+ * Denominator for the progress bar: known total, else assume 12 so unreleased stays blank.
+ * Never shrinks below aired/watched.
+ * @param {{ total?: number, aired?: number, watched?: number, assume?: number }} opts
+ */
+export function resolveBarTotal ({ total = 0, aired = 0, watched = 0, assume = UNKNOWN_EPISODE_TOTAL } = {}) {
+  const t = Math.max(0, Number(total) || 0)
+  const a = Math.max(0, Number(aired) || 0)
+  const w = Math.max(0, Number(watched) || 0)
+  if (t > 0) return Math.max(t, a, w)
+  return Math.max(assume, a, w, 1)
 }
 
 export function uniqueEpisodeCount (files = []) {
@@ -55,4 +73,34 @@ export function barWidths ({ watched = 0, onDisk = 0, aired = 0, total = 0 }) {
     watched: Math.min(1, w / t),
     overflowDisk: d > a
   }
+}
+
+/**
+ * Per-episode slots for the segmented library progress bar.
+ * Each slot reflects that episode's watched / on-disk / aired state independently.
+ *
+ * @param {{ watched?: number, availableEpisodes?: Iterable<number>, aired?: number, total?: number, assume?: number }} opts
+ */
+export function episodeBarSlots ({ watched = 0, availableEpisodes = [], aired = 0, total = 0, assume = UNKNOWN_EPISODE_TOTAL } = {}) {
+  const barTotal = resolveBarTotal({ total, aired, watched, assume })
+  const available = new Set(
+    [...availableEpisodes]
+      .map(n => Number(n))
+      .filter(n => Number.isFinite(n) && n > 0)
+  )
+  const w = Math.max(0, Number(watched) || 0)
+  const a = Math.max(0, Number(aired) || 0)
+  /** @type {Array<{ episode: number, blank: boolean, watched: boolean, onDisk: boolean, aired: boolean }>} */
+  const slots = []
+  for (let ep = 1; ep <= barTotal; ep++) {
+    const blank = a > 0 && ep > a
+    slots.push({
+      episode: ep,
+      blank,
+      watched: !blank && ep <= w,
+      onDisk: available.has(ep),
+      aired: !blank
+    })
+  }
+  return { barTotal, slots }
 }

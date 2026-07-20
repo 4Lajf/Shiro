@@ -124,12 +124,24 @@ export function parseGrabRulesImport (raw) {
     if (['2160', '1080', '720', '540', '480', ''].includes(r)) patch.resolution = /** @type {any} */ (r)
   }
   if (data.perShow && typeof data.perShow === 'object') {
-    /** @type {Record<number, { preferredGroup?: string, enabled?: boolean, titleOverrides?: string[] }>} */
+    /** @type {Record<number, {
+     *   preferredGroup?: string,
+     *   enabled?: boolean,
+     *   titleOverrides?: string[],
+     *   episodeNumbering?: 'seasonal' | 'absolute' | 'offset',
+     *   episodeOffset?: number
+     * }>} */
     const perShow = {}
     for (const [idRaw, cfg] of Object.entries(data.perShow)) {
       const id = Number(idRaw)
       if (!Number.isFinite(id) || id <= 0 || !cfg || typeof cfg !== 'object') continue
-      /** @type {{ preferredGroup?: string, enabled?: boolean, titleOverrides?: string[] }} */
+      /** @type {{
+       *   preferredGroup?: string,
+       *   enabled?: boolean,
+       *   titleOverrides?: string[],
+       *   episodeNumbering?: 'seasonal' | 'absolute' | 'offset',
+       *   episodeOffset?: number
+       * }} */
       const entry = {}
       if (cfg.enabled === false) entry.enabled = false
       if (typeof cfg.preferredGroup === 'string' && cfg.preferredGroup.trim()) {
@@ -139,6 +151,11 @@ export function parseGrabRulesImport (raw) {
         const titles = cfg.titleOverrides.map((s) => String(s || '').trim()).filter(Boolean)
         if (titles.length) entry.titleOverrides = titles
       }
+      if (cfg.episodeNumbering === 'seasonal' || cfg.episodeNumbering === 'absolute' || cfg.episodeNumbering === 'offset') {
+        entry.episodeNumbering = cfg.episodeNumbering
+      }
+      const off = Number(cfg.episodeOffset)
+      if (Number.isFinite(off)) entry.episodeOffset = off
       if (Object.keys(entry).length) perShow[id] = entry
     }
     patch.perShow = perShow

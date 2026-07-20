@@ -128,7 +128,9 @@
   })
 
   let airingInfo = null
-  let airingInterval
+  let airingInterval = null
+  /** Browser setInterval returns a number — keep period separately (can't set props on the id). */
+  let airingIntervalMs = 0
   let delayNotice = null
   let dubUnsub = null
   let subUnsub = null
@@ -152,23 +154,24 @@
     delayNotice = resolveDelayNotice(media?.id, card?.nextEpisode, card.airingAtInfo)
 
     if (!card.airingAtInfo) {
-      if (airingInterval) {
+      if (airingInterval != null) {
         clearInterval(airingInterval)
         airingInterval = null
+        airingIntervalMs = 0
       }
       return
     }
 
     const needLive = !!(airingInfo?.live)
     const wantMs = needLive ? 1_000 : 60_000
-    if (airingInterval && airingInterval._wantMs !== wantMs) {
+    if (airingInterval != null && airingIntervalMs !== wantMs) {
       clearInterval(airingInterval)
       airingInterval = null
+      airingIntervalMs = 0
     }
-    if (!airingInterval) {
+    if (airingInterval == null) {
       airingInterval = setInterval(refreshAiringInfo, wantMs)
-      airingInterval._wantMs = wantMs
-      airingInterval.unref?.()
+      airingIntervalMs = wantMs
     }
   }
 

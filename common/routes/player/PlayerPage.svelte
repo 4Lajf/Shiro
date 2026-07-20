@@ -21,13 +21,13 @@
   import NestedDropdown from '@/components/overlays/NestedDropdown.svelte'
   import Helper from '@/modules/providers/helper.js'
 
-  import { w2gEmitter, state } from '@/routes/w2g/WatchTogetherPage.svelte'
+  import { syncplayEmitter as w2gEmitter, syncplayState as state, reportLocalPlayer, reportFile, isLoadedTorrentComplete } from '@/modules/syncplay/session.js'
   import ManagerModal from '@/modals/manager/ManagerModal.svelte'
   import Keybinds, { loadWithDefaults, condition } from 'svelte-keybinds'
   import { SUPPORTS } from '@/modules/support.js'
   import 'rvfc-polyfill'
   import { ELECTRON, ANDROID, TORRENT } from '@/modules/bridge.js'
-  import { unload } from '@/modules/torrent.js'
+  import { unload, loadedTorrent } from '@/modules/torrent.js'
   import { Settings, Gauge, Timer, X, Minus, ArrowDown, ArrowUp, Captions, CaptionsOff, CircleHelp, Contrast, FastForward, Keyboard, EllipsisVertical, SquareArrowOutUpRight, List, Eye, FilePlus2, ListMusic, ListVideo, Maximize, Minimize, Pause, PictureInPicture, PictureInPicture2, Play, Proportions, RefreshCcw, Rewind, RotateCcw, RotateCw, ScreenShare, SkipBack, SkipForward, Users, Volume1, Volume2, VolumeX, SlidersVertical, SquarePen, Milestone, ClockArrowDown, ClockArrowUp } from 'lucide-svelte'
   import Debug from 'debug'
   const debug = Debug('ui:player')
@@ -35,11 +35,10 @@
   const emit = createEventDispatcher()
 
   w2gEmitter.addEventListener('playerupdate', ({ detail }) => {
-    currentTime = detail.time
+    if (detail.doSeek || Math.abs((Number(detail.time) || 0) - currentTime) > 0.5) {
+      currentTime = detail.time
+    }
     paused = detail.paused
-  })
-  w2gEmitter.addEventListener('setindex', ({ detail }) => {
-    playFile(detail)
   })
 
   export function playFile (file) {
@@ -47,9 +46,15 @@
     else handleCurrent(file)
   }
 
-  function updatew2g () {
+  function updatew2g (e) {
     saveAnimeProgress()
-    w2gEmitter.dispatchEvent(new CustomEvent('player', { detail: { time: Math.floor(currentTime), paused } }))
+    const doSeek = e?.type === 'seeked'
+    reportLocalPlayer({ time: currentTime, paused, doSeek })
+    if (isLoadedTorrentComplete() && duration > 0) {
+      const name = media?.title || loadedTorrent.value?.name || 'episode'
+      const size = Number(loadedTorrent.value?.length) || Number(loadedTorrent.value?.files?.[0]?.length) || 0
+      reportFile({ name, duration, size })
+    }
   }
 
   export let miniplayer = false
@@ -490,7 +495,7 @@
   })
   function tryPlayNext () {
     currentSkippable = null
-    if ($settings.playerAutoplay && !state.value) playNext()
+    if ($settings.playerAutoplay && !state.value?.connected) playNext()
   }
   function playNext () {
     if (hasNext) {
@@ -498,7 +503,6 @@
       if (index + 1 < videos.length) {
         const target = (index + 1) % videos.length
         handleCurrent(videos[target])
-        w2gEmitter.dispatchEvent(new CustomEvent('index', { detail: target }))
       } else if (media?.media?.nextAiringEpisode?.episode - 1 || ((media?.media?.episodes || getMediaMaxEp(media?.media)) > media?.episode)) {
         playAnime(media.media, media.episode + 1)
       }
@@ -509,7 +513,6 @@
       const index = videos.indexOf(current)
       if (index > 0) {
         handleCurrent(videos[index - 1])
-        w2gEmitter.dispatchEvent(new CustomEvent('index', { detail: index - 1 }))
       } else if (media?.episode > 1 || (media?.zeroEpisode && media?.episode === 1)) {
         playAnime(media.media, media.episode - 1)
       }
@@ -1531,7 +1534,7 @@
     }
     let activity
     if (!browsing) {
-      const w2g = state.value?.code
+      const sp = state.value?.connected ? state.value : null
       const details = np.title || undefined
       const timeLeft = safeduration - targetTime
       const timestamps = !paused ? {
@@ -1555,12 +1558,14 @@
         type: 3
       }
       // cannot have buttons and secrets at once
-      if (w2g) {
+      if (sp?.room) {
+        const roomKey = String(sp.room).slice(0, 128)
         activity.secrets = {
-          join: w2g,
-          match: w2g + 'm'
+          join: roomKey,
+          match: roomKey + 'm'
         }
-        activity.party.id = w2g + 'p'
+        activity.party.id = roomKey + 'p'
+        activity.state = (activity.state ? activity.state + ' · ' : '') + `Syncplay: ${sp.room}`
       } else {
         activity.buttons = [
           {

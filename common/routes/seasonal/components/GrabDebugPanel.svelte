@@ -8,7 +8,8 @@
     outcomeInfo,
     enqueueCauseInfo,
     formatReasonTally,
-    debugTargetGuide
+    debugTargetGuide,
+    formatMatchStory
   } from '@/modules/seasonal/grab/reasons.js'
 
   $: open = $grabDebugOpen
@@ -60,13 +61,30 @@
   function matchList (t) {
     if (t.matches?.length) return t.matches
     if (t.pickedTitle) {
-      return [{ title: t.pickedTitle, group: t.pickedGroup, hash: t.pickedHash }]
+      return [{
+        title: t.pickedTitle,
+        group: t.pickedGroup,
+        hash: t.pickedHash,
+        parsedEpisode: t.pick?.winner?.parsedEpisode,
+        matchedEpisode: t.pick?.winner?.matchedEpisode,
+        resolution: t.pick?.winner?.resolution
+      }]
     }
     return []
   }
 
   function outcomeLabel (t) {
     return outcomeInfo(t.outcome).label
+  }
+
+  function queryRoleClass (q) {
+    if (q.role === 'group_hint') return 'role-hint'
+    if (q.role === 'alt_episode' || q.role === 'alt_title') return 'role-alt'
+    return 'role-broad'
+  }
+
+  function hasMatchExplain (t) {
+    return !!(t?.pick?.winner || t?.pickedTitle || matchList(t).length)
   }
 
   function problemHeadline (t) {
@@ -79,9 +97,12 @@
     return outcomeLabel(t)
   }
 
-  function openOverrides (anilistId) {
+  function openOverrides (anilistId, episode = null) {
     if (anilistId == null) return
-    openOverridesPanel({ anilistId: Number(anilistId) })
+    openOverridesPanel({
+      anilistId: Number(anilistId),
+      seasonEpisode: Number(episode) > 0 ? Number(episode) : null
+    })
   }
 </script>
 
@@ -153,22 +174,28 @@
                     <li>{step}</li>
                   {/each}
                 </ol>
-                <button type="button" class="guide-btn" on:click={() => openOverrides(t.anilistId)}>
-                  Open overrides for this show…
+                <button type="button" class="guide-btn" on:click={() => openOverrides(t.anilistId, t.episode)}>
+                  Fix the search for this show…
                 </button>
               </div>
 
-              <div class="sub-label">Nyaa queries</div>
+              <div class="sub-label">Step 1 — Nyaa search</div>
+              <div class="font-size-11 text-muted mb-5">
+                Queries only collect candidates. Group names in a query are search hints — the match step (below) picks from Preferred Groups.
+              </div>
               {#each t.queries || [] as q}
-                <div class="query-row font-size-12">
+                <div class="query-block {queryRoleClass(q)}">
+                  <div class="query-meta">
+                    <span class="query-role">{q.label || q.role || 'search'}</span>
+                    <span class:text-success={q.count > 0} class:text-danger={!q.count}>
+                      {q.ok ? `${q.count} hit${q.count === 1 ? '' : 's'}` : (q.error || 'fail')}
+                    </span>
+                  </div>
                   <code class="query-q">{q.q}</code>
-                  <span class:text-success={q.count > 0} class:text-danger={!q.count}>
-                    {q.ok ? `${q.count} hit${q.count === 1 ? '' : 's'}` : (q.error || 'fail')}
-                  </span>
                 </div>
               {/each}
 
-              <div class="font-size-12 text-muted mt-5">Merged items: {t.itemCount}</div>
+              <div class="font-size-12 text-muted mt-5">Merged unique items: {t.itemCount}</div>
 
               {#if t.skipReasons && Object.keys(t.skipReasons).length}
                 <div class="sub-label mt-8">Filter rejects summary</div>
@@ -195,23 +222,39 @@
                 </div>
               {/if}
 
-              <button type="button" class="fold-btn" class:open={isOpen(t, 'matches')} on:click={() => toggle(t, 'matches')}>
-                <ChevronDown size="1.2rem" class="fold-chevron" />
-                Matches ({matchList(t).length})
-              </button>
-              {#if isOpen(t, 'matches')}
-                <div class="fold-body">
-                  {#if !matchList(t).length}
-                    <div class="text-muted font-size-11">No accepted match in this sweep.</div>
-                  {:else}
-                    {#each matchList(t) as m, i (`match:${i}:${m.hash || m.title}`)}
-                      <div class="sample font-size-11 text-success" title={m.title}>
-                        {#if m.group}<span class="group-tag">[{m.group}]</span>{/if}
-                        {m.title || '—'}
-                      </div>
+              {#if hasMatchExplain(t)}
+                <div class="match-box">
+                  <div class="guide-heading">Step 2 — How it was matched</div>
+                  <ol class="guide-steps">
+                    {#each formatMatchStory(t) as step}
+                      <li>{step}</li>
                     {/each}
-                  {/if}
+                  </ol>
+                  {#each matchList(t) as m, i (`match:${i}:${m.hash || m.title}`)}
+                    <div class="match-title" title={m.title}>
+                      {#if m.group}<span class="group-tag">[{m.group}]</span>{/if}
+                      {m.title || '—'}
+                    </div>
+                    <div class="font-size-11 text-muted">
+                      {#if m.matchedEpisode != null}Season ep {m.matchedEpisode}{/if}
+                      {#if m.parsedEpisode != null && m.parsedEpisode !== m.matchedEpisode}
+                        · release ep {m.parsedEpisode}
+                      {/if}
+                      {#if m.resolution && m.resolution !== 'any'} · {m.resolution}p{/if}
+                      {#if m.hash} · <code>{m.hash}</code>{/if}
+                    </div>
+                  {/each}
                 </div>
+              {:else}
+                <button type="button" class="fold-btn" class:open={isOpen(t, 'matches')} on:click={() => toggle(t, 'matches')}>
+                  <ChevronDown size="1.2rem" class="fold-chevron" />
+                  Matches ({matchList(t).length})
+                </button>
+                {#if isOpen(t, 'matches')}
+                  <div class="fold-body">
+                    <div class="text-muted font-size-11">No accepted match in this sweep.</div>
+                  </div>
+                {/if}
               {/if}
 
               <button type="button" class="fold-btn" class:open={isOpen(t, 'nyaa')} on:click={() => toggle(t, 'nyaa')}>
@@ -230,24 +273,53 @@
         {/if}
 
         {#if other.length}
-          <div class="section-label mt-15">Other ({other.length})</div>
+          <div class="section-label mt-15">Matched / other ({other.length})</div>
           {#each other as t (`ok:${t.anilistId}:${t.episode}:${t.outcome}`)}
-            {@const guide = (t.outcome === 'enqueue_failed' || t.enqueue?.ok === false) ? debugTargetGuide(t) : null}
-            <div class="target-card" class:compact={t.outcome !== 'enqueue_failed' && !matchList(t).length && !rejectList(t).length && !guide}>
+            {@const guide = debugTargetGuide(t)}
+            {@const story = formatMatchStory(t)}
+            <div class="target-card">
               <div class="d-flex justify-content-between">
                 <span class="font-weight-semi-bold text-truncate">{t.displayTitle}</span>
-                <span class="font-size-12 text-muted ml-10 text-nowrap" class:text-danger={t.outcome === 'enqueue_failed'}>
+                <span class="font-size-12 text-muted ml-10 text-nowrap" class:text-danger={t.outcome === 'enqueue_failed'} class:text-success={t.outcome === 'enqueued' || t.outcome === 'already_local'}>
                   Ep {t.episode} · {outcomeLabel(t)}
                 </span>
               </div>
 
-              {#if guide}
-                <div class="guide-box mt-8">
-                  <div class="guide-heading">What happened</div>
+              {#if story.length}
+                <div class="match-box mt-8">
+                  <div class="guide-heading">How it was matched</div>
                   <ol class="guide-steps">
-                    {#each guide.happened as step}
+                    {#each story as step}
                       <li>{step}</li>
                     {/each}
+                  </ol>
+                  {#each matchList(t) as m, i (`om:${i}:${m.hash || m.title}`)}
+                    <div class="match-title" title={m.title}>
+                      {#if m.group}<span class="group-tag">[{m.group}]</span>{/if}
+                      {m.title || '—'}
+                    </div>
+                    <div class="font-size-11 text-muted">
+                      {#if m.matchedEpisode != null}Season ep {m.matchedEpisode}{/if}
+                      {#if m.parsedEpisode != null && m.parsedEpisode !== m.matchedEpisode}
+                        · release ep {m.parsedEpisode}
+                      {/if}
+                      {#if m.resolution && m.resolution !== 'any'} · {m.resolution}p{/if}
+                      {#if m.hash} · <code>{m.hash}</code>{/if}
+                    </div>
+                  {/each}
+                </div>
+              {/if}
+
+              {#if t.outcome === 'enqueue_failed' || t.enqueue?.ok === false}
+                <div class="guide-box mt-8">
+                  <div class="guide-heading">Step 3 — Download failed after match</div>
+                  <ol class="guide-steps">
+                    {#if t.enqueue?.cause}
+                      <li>{enqueueCauseInfo(t.enqueue.cause).summary}</li>
+                    {/if}
+                    {#if t.enqueue?.message}
+                      <li>{t.enqueue.message}</li>
+                    {/if}
                   </ol>
                   <div class="guide-heading">How to fix it</div>
                   <ol class="guide-steps">
@@ -262,9 +334,6 @@
                 <div class="sub-label mt-8">Enqueue details</div>
                 {#if t.enqueue.cause}
                   <div class="font-size-12">{enqueueCauseInfo(t.enqueue.cause).label}</div>
-                {/if}
-                {#if t.enqueue.message}
-                  <div class="font-size-12 text-muted mt-3">{t.enqueue.message}</div>
                 {/if}
                 {#if t.enqueue.hash || t.pickedHash}
                   <div class="font-size-11 text-muted mt-3">Hash: <code>{t.enqueue.hash || t.pickedHash}</code></div>
@@ -282,29 +351,26 @@
                 {/if}
               {/if}
 
-              <button type="button" class="fold-btn" class:open={isOpen(t, 'matches', true)} on:click={() => toggle(t, 'matches')}>
-                <ChevronDown size="1.2rem" class="fold-chevron" />
-                Matches ({matchList(t).length})
-              </button>
-              {#if isOpen(t, 'matches', true)}
-                <div class="fold-body">
-                  {#if !matchList(t).length}
-                    <div class="text-muted font-size-11">No match rows.</div>
-                  {:else}
-                    {#each matchList(t) as m, i (`om:${i}:${m.hash || m.title}`)}
-                      <div class="sample font-size-11" title={m.title}>
-                        {#if m.group}<span class="group-tag">[{m.group}]</span>{/if}
-                        {m.title || '—'}
-                      </div>
-                    {/each}
-                  {/if}
+              <div class="sub-label mt-8">Step 1 — Nyaa search</div>
+              {#each t.queries || [] as q}
+                <div class="query-block {queryRoleClass(q)}">
+                  <div class="query-meta">
+                    <span class="query-role">{q.label || q.role || 'search'}</span>
+                    <span class:text-success={q.count > 0} class:text-danger={!q.count}>
+                      {q.ok ? `${q.count} hit${q.count === 1 ? '' : 's'}` : (q.error || 'fail')}
+                    </span>
+                  </div>
+                  <code class="query-q">{q.q}</code>
                 </div>
+              {/each}
+              {#if t.itemCount != null}
+                <div class="font-size-12 text-muted mt-5">Merged unique items: {t.itemCount}</div>
               {/if}
 
               {#if rejectList(t).length}
                 <button type="button" class="fold-btn" class:open={isOpen(t, 'rejects')} on:click={() => toggle(t, 'rejects')}>
                   <ChevronDown size="1.2rem" class="fold-chevron" />
-                  All rejects ({rejectList(t).length})
+                  Rejects while walking Preferred Groups ({rejectList(t).length})
                 </button>
                 {#if isOpen(t, 'rejects')}
                   <div class="fold-body">
@@ -317,12 +383,6 @@
                     {/each}
                   </div>
                 {/if}
-              {/if}
-
-              {#if t.queries?.length}
-                <div class="font-size-11 text-muted mt-3">
-                  {t.queries.map((q) => `"${q.q}"→${q.count}`).join(' · ')}
-                </div>
               {/if}
             </div>
           {/each}
@@ -443,22 +503,56 @@
     margin-bottom: 0.25rem;
     color: rgba(255, 255, 255, 0.65);
   }
-  .query-row {
+  .query-block {
+    margin: 0.35rem 0;
+    padding: 0.4rem 0.5rem;
+    border-radius: 0.3rem;
+    border: 1px solid rgba(255, 255, 255, 0.08);
+    background: rgba(0, 0, 0, 0.22);
+  }
+  .query-block.role-hint {
+    border-color: rgba(240, 173, 78, 0.35);
+    background: rgba(240, 173, 78, 0.08);
+  }
+  .query-block.role-alt {
+    border-color: rgba(160, 160, 200, 0.3);
+  }
+  .query-meta {
     display: flex;
     justify-content: space-between;
     gap: 0.75rem;
-    padding: 0.2rem 0;
+    margin-bottom: 0.25rem;
+    font-size: 1.05rem;
+  }
+  .query-role {
+    color: rgba(255, 255, 255, 0.72);
+    font-weight: 600;
   }
   .query-q {
-    flex: 1 1 auto;
-    min-width: 0;
+    display: block;
+    width: 100%;
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
-    background: rgba(0, 0, 0, 0.3);
-    padding: 0.15rem 0.4rem;
+    background: rgba(0, 0, 0, 0.35);
+    padding: 0.2rem 0.45rem;
     border-radius: 0.25rem;
-    color: rgba(255, 255, 255, 0.85);
+    color: rgba(255, 255, 255, 0.9);
+    font-size: 1.05rem;
+  }
+  .match-box {
+    margin: 0.55rem 0 0.35rem;
+    padding: 0.65rem 0.75rem;
+    border-radius: 0.35rem;
+    background: rgba(72, 187, 120, 0.1);
+    border: 1px solid rgba(72, 187, 120, 0.28);
+  }
+  .match-title {
+    margin-top: 0.45rem;
+    font-size: 1.1rem;
+    line-height: 1.35;
+    word-break: break-word;
+    color: rgba(200, 255, 220, 0.95);
   }
   .fold-btn {
     display: flex;

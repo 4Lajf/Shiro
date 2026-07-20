@@ -45,12 +45,14 @@ module.exports = [
       hot: true,
       compress: true,
       liveReload: false,
+      allowedHosts: 'all',
       client: {
         overlay: {
           errors: true,
           warnings: false,
           runtimeErrors: false
-        }
+        },
+        webSocketURL: 'ws://localhost:5000/ws'
       },
       host: 'localhost',
       port: 5000

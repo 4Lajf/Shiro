@@ -1204,7 +1204,7 @@ img[src=''], img[src=' '] {
   .icon.text-white:not([disabled]):hover > svg, .icon.text-dark-light:not([disabled]):hover > svg, .button:not([disabled]):hover > svg, .progressive:not([disabled]):hover {
     scale: 1.15;
   }
-  button:not([disabled], .long-button, .card-menu-item):hover {
+  button:not([disabled], .long-button, .card-menu-item, .ep-btn, .tab, .sort-btn):hover {
     scale: 1.04;
   }
   .long-button:not([disabled]):hover {

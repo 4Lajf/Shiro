@@ -2,10 +2,19 @@
  * Run: node --experimental-default-type=module common/modules/library/selftest.mjs
  */
 import assert from 'node:assert/strict'
-import { barWidths, resolveAiredCount, resolveScanMatch, uniqueEpisodeCount } from './episodeMath.js'
+import {
+  barWidths,
+  resolveAiredCount,
+  resolveBarTotal,
+  resolveTotalCount,
+  resolveScanMatch,
+  uniqueEpisodeCount,
+  episodeBarSlots,
+  UNKNOWN_EPISODE_TOTAL
+} from './episodeMath.js'
 import { buildLibraryCard } from './aggregate.js'
 import { verifyMapEntries } from './diskMapVerify.js'
-import { flattenUserLists, STATUSES } from './lists.js'
+import { flattenUserLists, BUCKET_STATUSES, STATUSES, watchingMedia, libraryTabCounts } from './lists.js'
 import { nextPlayEpisode, nextDownloadEpisode, diskPathsForCard, availableEpisodes, hashReferencesOtherMedia, isSafeToUntrack } from './actions.js'
 
 let passed = 0
@@ -25,11 +34,49 @@ ok('disk overflow flagged when onDisk > aired', () => {
   assert.equal(w.overflowDisk, true)
   assert.ok(w.onDisk > w.aired)
 })
+ok('unknown total stays 0 (UI shows ?), does not collapse to aired', () => {
+  assert.equal(resolveTotalCount({ episodes: null, nextAiringEpisode: { episode: 4 }, status: 'RELEASING' }), 0)
+  assert.equal(resolveTotalCount({ episodes: 13 }), 13)
+})
+ok('bar total assumes 12 when unknown so unreleased is blank', () => {
+  assert.equal(resolveBarTotal({ total: 0, aired: 3, watched: 1 }), UNKNOWN_EPISODE_TOTAL)
+  const w = barWidths({ watched: 1, onDisk: 1, aired: 3, total: resolveBarTotal({ total: 0, aired: 3, watched: 1 }) })
+  assert.ok(w.aired < 1, 'aired should not fill the whole bar')
+  assert.ok(Math.abs(w.aired - 3 / 12) < 1e-9)
+  assert.ok(Math.abs(w.watched - 1 / 12) < 1e-9)
+})
 ok('aired from nextAiringEpisode', () => {
   assert.equal(resolveAiredCount({ nextAiringEpisode: { episode: 9 }, airingSchedule: { nodes: [] } }), 8)
 })
+ok('nextAiringEpisode wins over inflated schedule (unknown totals)', () => {
+  const now = Math.floor(Date.now() / 1000) - 60
+  assert.equal(resolveAiredCount({
+    nextAiringEpisode: { episode: 3 },
+    airingSchedule: {
+      nodes: [
+        { episode: 1, airingAt: now },
+        { episode: 2, airingAt: now },
+        { episode: 8, airingAt: now }
+      ]
+    }
+  }), 2)
+})
 ok('unique episodes', () => {
   assert.equal(uniqueEpisodeCount([{ episode: 1 }, { episode: 1 }, { episode: 2 }]), 2)
+})
+ok('episodeBarSlots: sparse on-disk episodes light individual slots', () => {
+  const { slots } = episodeBarSlots({ watched: 0, availableEpisodes: [3], aired: 5, total: 12 })
+  assert.equal(slots[0].onDisk, false)
+  assert.equal(slots[1].onDisk, false)
+  assert.equal(slots[2].onDisk, true)
+  assert.equal(slots[2].watched, false)
+})
+ok('episodeBarSlots: watched fills from ep 1, disk only where available', () => {
+  const { slots } = episodeBarSlots({ watched: 1, availableEpisodes: [2], aired: 4, total: 12 })
+  assert.equal(slots[0].watched, true)
+  assert.equal(slots[0].onDisk, false)
+  assert.equal(slots[1].watched, false)
+  assert.equal(slots[1].onDisk, true)
 })
 ok('resolveScanMatch: file resolves fully -> matched as-is', () => {
   assert.deepEqual(resolveScanMatch({ fileMediaId: 5, fileEpisode: 3 }), { mediaId: 5, episode: 3 })
@@ -101,8 +148,8 @@ ok('handles an empty map', () => {
 console.log('lists (flattenUserLists)')
 ok('buckets every status, empty response', () => {
   const buckets = flattenUserLists({})
-  assert.deepEqual(Object.keys(buckets), STATUSES)
-  for (const status of STATUSES) assert.deepEqual(buckets[status], [])
+  assert.deepEqual(Object.keys(buckets), BUCKET_STATUSES)
+  for (const status of BUCKET_STATUSES) assert.deepEqual(buckets[status], [])
 })
 ok('AniList: keys by list.status, pushes entry.media', () => {
   const buckets = flattenUserLists({
@@ -157,6 +204,33 @@ ok('MAL: missing num_episodes_watched/score normalize to 0, not undefined/NaN', 
     data: { MediaList: [{ node: { id: 12, my_list_status: { status: 'plan_to_watch' } } }] }
   })
   assert.deepEqual(buckets.PLANNING[0].mediaListEntry, { progress: 0, status: 'PLANNING', score: 0 })
+})
+ok('library tabs: Watching merges CURRENT + REPEATING (deduped)', () => {
+  const lists = flattenUserLists({
+    data: {
+      MediaListCollection: {
+        lists: [
+          { status: 'CURRENT', entries: [{ media: { id: 1 } }, { media: { id: 2 } }] },
+          { status: 'REPEATING', entries: [{ media: { id: 3 } }] }
+        ]
+      }
+    }
+  })
+  assert.deepEqual(watchingMedia(lists).map(m => m.id), [1, 2, 3])
+  assert.deepEqual(libraryTabCounts(lists), {
+    CURRENT: 3,
+    PLANNING: 0,
+    PAUSED: 0,
+    COMPLETED: 0,
+    DROPPED: 0
+  })
+  assert.deepEqual(STATUSES, ['CURRENT', 'PLANNING', 'PAUSED', 'COMPLETED', 'DROPPED'])
+})
+ok('library tabs: MAL watching count dedupes mirrored rewatch bucket', () => {
+  const lists = flattenUserLists({
+    data: { MediaList: [{ node: { id: 10, my_list_status: { status: 'watching' } } }] }
+  })
+  assert.equal(libraryTabCounts(lists).CURRENT, 1)
 })
 
 console.log('actions')

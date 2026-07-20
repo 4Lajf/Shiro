@@ -16,7 +16,7 @@ const REASONS = {
     label: 'Wrong fansub group',
     summary: 'Nyaa had releases, but none matched your preferred groups.',
     steps: [
-      'Open Manage overrides for this show and set Preferred group to the group that actually released it (check the debug list).',
+      'Open Fix the search for this show and set Preferred group to the group that actually released it (or use Find on Nyaa).',
       'Or add that group to Settings → Seasonal → Preferred Groups (higher in the list = higher priority).',
       'If you want any group, clear Preferred Groups / per-show preferred group.'
     ]
@@ -58,7 +58,7 @@ const REASONS = {
     summary: 'Parsed episode numbers did not match the episode AutoGrab wanted.',
     steps: [
       'Confirm AniList progress is correct for this show.',
-      'If the release uses absolute / weird numbering, add a title override so search finds the right file, then retry.',
+      'If the release uses absolute numbering, open Fix the search → Find on Nyaa and pick a release so AutoGrab learns the mapping.',
       'Open debug to see which episode numbers were parsed from Nyaa titles.'
     ]
   },
@@ -75,7 +75,7 @@ const REASONS = {
     summary: 'AutoGrab is turned off for this show.',
     steps: [
       'Right-click the poster → Enable AutoGrab for show.',
-      'Or open Manage overrides and turn the show back on.'
+      'Or open Fix the search and turn the show back on.'
     ]
   },
   quiet_hours: {
@@ -90,7 +90,7 @@ const REASONS = {
     label: 'Nothing on Nyaa',
     summary: 'Nyaa returned no torrents for the search titles AutoGrab used.',
     steps: [
-      'Open debug and check the Nyaa queries — if titles look wrong, add a Title override (the exact Nyaa anime name).',
+      'Open Fix the search → Find on Nyaa and pick a real release so AutoGrab learns the title stem.',
       'Try Grab next with Shift held to capture a fresh debug sweep.',
       'Confirm the episode has actually been released by your preferred groups.'
     ]
@@ -100,9 +100,9 @@ const REASONS = {
     summary: 'Nyaa returned torrents, but every one was rejected by filters or title matching.',
     steps: [
       'Open debug → Filter rejects to see the top reject reasons.',
-      'If titles look unrelated, add a Title override with the Nyaa spelling.',
+      'If titles look unrelated, use Fix the search → Find on Nyaa to teach the Nyaa spelling.',
       'If rejects are mostly wrong_group / not_trusted, loosen Preferred Groups or Trusted only.',
-      'If rejects are wrong_episode, check progress and episode numbering.'
+      'If rejects are wrong_episode, check progress or teach absolute numbering via Find on Nyaa.'
     ]
   },
   parse_failed: {
@@ -110,7 +110,7 @@ const REASONS = {
     summary: 'Anitomy could not read group/episode from the torrent filename.',
     steps: [
       'Open debug and inspect the raw Nyaa titles.',
-      'Add a Title override so search is more specific, then retry.',
+      'Use Fix the search → Find on Nyaa so search is more specific, then retry.',
       'Unusual batch or movie naming may need a manual torrent pick from the torrent modal.'
     ]
   },
@@ -136,7 +136,7 @@ const REASONS = {
     summary: 'AutoGrab could not finish this episode.',
     steps: [
       'Open the debug window for this show to see queries, rejects, and matches.',
-      'Retry the grab, or adjust overrides / Preferred Groups based on what debug shows.'
+      'Retry the grab, or use Fix the search / Preferred Groups based on what debug shows.'
     ]
   }
 }
@@ -283,9 +283,104 @@ export function formatReasonTally (reasons = {}) {
 }
 
 /**
+ * Human-readable story of how a release was chosen from the Preferred Groups ladder.
+ * @param {object} t Debug target from grabDebugLog
+ * @returns {string[]}
+ */
+export function formatMatchStory (t) {
+  /** @type {string[]} */
+  const lines = []
+  const pick = t?.pick
+  const winner = pick?.winner
+  const groups = (pick?.preferredGroups || t?.preferredGroups || []).filter(Boolean)
+
+  if (winner) {
+    const resLabel = !winner.resolution || winner.resolution === 'any'
+      ? 'any resolution'
+      : `${winner.resolution}p`
+    lines.push(
+      `Accepted [${winner.releaseGroup}] for season episode ${winner.matchedEpisode} at ${resLabel}.`
+    )
+    if (
+      Number.isFinite(winner.parsedEpisode) &&
+      Number.isFinite(winner.matchedEpisode) &&
+      Number(winner.parsedEpisode) !== Number(winner.matchedEpisode)
+    ) {
+      lines.push(
+        `Release title numbered episode ${winner.parsedEpisode}; mapped onto season episode ${winner.matchedEpisode}.`
+      )
+    }
+  } else if (t?.pickedTitle) {
+    lines.push(`Picked [${t.pickedGroup || '?'}] ${t.pickedTitle}`)
+  }
+
+  if (groups.length) {
+    lines.push(`Preferred Groups order: ${groups.join(' → ')}.`)
+  }
+
+  if (winner && groups.length) {
+    const winSlot = winner.preferredSlot || winner.releaseGroup
+    const winIdx = groups.findIndex((g) => String(g).toLowerCase() === String(winSlot).toLowerCase())
+    const earlier = winIdx > 0 ? groups.slice(0, winIdx) : []
+    for (const g of earlier) {
+      const groupAttempts = (pick?.attempts || []).filter(
+        (a) => a.group && String(a.group).toLowerCase() === String(g).toLowerCase()
+      )
+      const totalRej = groupAttempts.reduce((n, a) => n + (Number(a.rejected) || 0), 0)
+      /** @type {Record<string, number>} */
+      const merged = {}
+      for (const a of groupAttempts) {
+        for (const [r, n] of Object.entries(a.reasons || {})) {
+          merged[r] = (merged[r] || 0) + n
+        }
+      }
+      // wrong_group dominates when the pool simply has no releases from this group
+      const onlyWrongGroup = Object.keys(merged).length === 1 && merged.wrong_group
+      if (!groupAttempts.length || totalRej === 0 || onlyWrongGroup) {
+        lines.push(
+          `Tried ${g} first — no acceptable release from that group in the merged Nyaa results.`
+        )
+      } else {
+        lines.push(
+          `Tried ${g} first — ${totalRej} candidate${totalRej === 1 ? '' : 's'} rejected (${formatReasonTally(merged)}).`
+        )
+      }
+    }
+    if (earlier.length) {
+      lines.push(
+        `Fell through to [${winner.releaseGroup}] — next Preferred Group with a valid release.`
+      )
+    } else if (groups[0] && String(groups[0]).toLowerCase() === String(winner.releaseGroup).toLowerCase()) {
+      lines.push(`[${winner.releaseGroup}] was the top Preferred Group and had a valid release.`)
+    }
+  }
+
+  const hint = (t?.queries || []).find((q) => q.role === 'group_hint' || q.groupHint)
+  if (hint) {
+    const name = hint.groupHint || 'that group'
+    lines.push(
+      `Note: query “${hint.q}” only biases Nyaa toward ${name}; matching still walks the full Preferred Groups list on all merged hits.`
+    )
+    if (hint.count === 0) {
+      lines.push(`That group-hint query returned 0 hits — the winner came from the broader title searches.`)
+    }
+  }
+
+  if (t?.targetEpisode != null && t?.absoluteEpisode != null && Number(t.absoluteEpisode) !== Number(t.targetEpisode)) {
+    lines.push(
+      `Episode mapping: season ep ${t.targetEpisode}, absolute ep ${t.absoluteEpisode}` +
+      (t.episodeNumbering ? ` (${t.episodeNumbering})` : '') +
+      '.'
+    )
+  }
+
+  return lines
+}
+
+/**
  * Build ordered “what we tried / how to fix” steps for a debug target row.
  * @param {object} t Debug target from grabDebugLog
- * @returns {{ happened: string[], fix: string[] }}
+ * @returns {{ happened: string[], fix: string[], matchStory: string[] }}
  */
 export function debugTargetGuide (t) {
   /** @type {string[]} */
@@ -293,24 +388,55 @@ export function debugTargetGuide (t) {
   const queries = t?.queries || []
   if (queries.length) {
     const hits = queries.reduce((n, q) => n + (Number(q.count) || 0), 0)
-    happened.push(`Searched Nyaa with ${queries.length} quer${queries.length === 1 ? 'y' : 'ies'} → ${hits} raw hit${hits === 1 ? '' : 's'} (merged ${t.itemCount ?? 0} item${(t.itemCount ?? 0) === 1 ? '' : 's'}).`)
+    happened.push(
+      `Step 1 — Search: ${queries.length} Nyaa quer${queries.length === 1 ? 'y' : 'ies'} → ${hits} raw hit${hits === 1 ? '' : 's'} (merged to ${t.itemCount ?? 0} unique).`
+    )
     for (const q of queries.slice(0, 4)) {
-      happened.push(`Query “${q.q}” → ${q.ok ? `${q.count} hit${q.count === 1 ? '' : 's'}` : (q.error || 'request failed')}`)
+      const phase = q.phase && q.phase !== 'primary' ? ` [${q.phase}]` : ''
+      const role = q.label ? ` — ${q.label}` : ''
+      happened.push(
+        `Query “${q.q}”${phase}${role} → ${q.ok ? `${q.count} hit${q.count === 1 ? '' : 's'}` : (q.error || 'request failed')}`
+      )
     }
   } else {
     happened.push('No Nyaa queries were recorded for this target.')
   }
 
+  if (t?.probe?.inferred) {
+    const inf = t.probe.inferred
+    happened.push(
+      `Prior-episode probe inferred stem “${inf.stem}”` +
+      (inf.group ? `, group ${inf.group}` : '') +
+      `, numbering ${inf.episodeNumbering}` +
+      (inf.episodeOffset != null ? ` (offset ${inf.episodeOffset})` : '') +
+      (t.probeRecovered ? ' — retry matched.' : '.')
+    )
+  } else if (t?.probe && t.probe.ok === false && t.probe.reason) {
+    happened.push(`Prior-episode probe skipped (${t.probe.reason}).`)
+  }
+
+  const matchStory = formatMatchStory(t)
+  if (matchStory.length) {
+    happened.push('Step 2 — Match (Preferred Groups ladder):')
+    for (const line of matchStory) happened.push(line)
+  }
+
   const tally = t?.skipReasons || {}
   const top = Object.entries(tally).sort((a, b) => b[1] - a[1])
-  if (top.length) {
+  if (top.length && !matchStory.length) {
     happened.push('Filter rejects: ' + top.map(([r, n]) => `${reasonLabel(r)} ×${n}`).join(', '))
   }
 
   if (t?.outcome === 'enqueue_failed' || t?.enqueue?.ok === false) {
     const cause = enqueueCauseInfo(t.enqueue?.cause)
-    happened.push(`Matched a release but enqueue failed: ${cause.summary}`)
+    happened.push(`Step 3 — Download: matched a release but enqueue failed: ${cause.summary}`)
     if (t.enqueue?.message) happened.push(t.enqueue.message)
+  } else if (t?.outcome === 'enqueued' || t?.outcome === 'already_local') {
+    happened.push(
+      t.outcome === 'already_local'
+        ? 'Step 3 — Download: file already local; marked ready.'
+        : 'Step 3 — Download: staged into Shiru torrents.'
+    )
   } else if (t?.outcome === 'no_result' || t?.outcome === 'filtered') {
     const code = resolveGuideCode(t)
     if (REASONS[t?.reason]) {
@@ -329,7 +455,8 @@ export function debugTargetGuide (t) {
 
   return {
     happened,
-    fix: info.steps?.length ? info.steps : REASONS.unknown.steps
+    fix: info.steps?.length ? info.steps : REASONS.unknown.steps,
+    matchStory
   }
 }
 

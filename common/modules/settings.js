@@ -48,8 +48,14 @@ sync.subscribe(value => {
   cache.setEntry(caches.GENERAL, 'sync', value)
 })
 
+const initialSettings = { ...defaults, ...scopedDefaults, ...storedSettings }
+// Migrate legacy Watch Together toggle → Syncplay
+if (initialSettings.w2g && storedSettings?.syncplay == null) {
+  initialSettings.syncplay = true
+}
+
 /** @type {import('simple-store-svelte').Writable<typeof defaults>} */
-export const settings = writable({ ...defaults, ...scopedDefaults, ...storedSettings })
+export const settings = writable(initialSettings)
 
 settings.subscribe(value => {
   cache.setEntry(caches.GENERAL, 'settings', value)
@@ -131,6 +137,28 @@ async function handleToken (token) {
   // AniList tokens are "long-lived" with no ability to refresh them. Tokens expire ~12 months from when they are issued, so we set our expiry to a month prior.
   await swapProfiles({ token, expires_in: Math.floor((Date.now() + 335 * 24 * 60 * 60 * 1000) / 1000), reauth: false, viewer }, true)
 }
+/**
+ * Backfill Viewer.mediaListOptions.scoreFormat for sessions created before we queried it.
+ * No-op when already present or when not signed into AniList.
+ */
+export async function ensureAniListScoreFormat () {
+  if (!alToken?.token || !alToken?.viewer?.data?.Viewer) return
+  if (alToken.viewer.data.Viewer.mediaListOptions?.scoreFormat) return
+  try {
+    const { anilistClient } = await import('./providers/anilist/anilist.js')
+    const viewer = await anilistClient.viewer({ token: alToken.token })
+    const scoreFormat = viewer?.data?.Viewer?.mediaListOptions?.scoreFormat
+    if (!scoreFormat) return
+    alToken.viewer.data.Viewer.mediaListOptions = {
+      ...(alToken.viewer.data.Viewer.mediaListOptions || {}),
+      scoreFormat
+    }
+    localStorage.setItem('ALviewer', JSON.stringify(alToken))
+  } catch (err) {
+    debug('Failed to backfill AniList scoreFormat', err)
+  }
+}
+
 export function validateToken (token, error = false) {
   if (!token) return true
   const profile = alToken?.token === token ? alToken : profiles.value.find(profile => profile.token === token)

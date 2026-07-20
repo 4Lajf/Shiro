@@ -11,6 +11,7 @@ import { loadedTorrent, stagingTorrents, seedingTorrents, completedTorrents } fr
 import { isSafeToUntrack } from './actions.js'
 import { COMMON } from '@/modules/bridge.js'
 import { settings } from '@/modules/settings.js'
+import { SUPPORTS } from '@/modules/support.js'
 import { getLibraryRoots, scanLibraryFolders } from './scan.js'
 import { loadDiskMap, verifyDiskMap } from './diskMap.js'
 import Debug from 'debug'
@@ -113,12 +114,50 @@ export async function initLibrary () {
 
   if (settings.value.libraryScanOnStartup) {
     const { matched, unmatched, errors } = await scanLibraryFolders()
+    lastLibraryOpenScanAt = Date.now()
     debug(`Startup scan: ${matched} matched, ${unmatched} unmatched, ${errors.length} error(s)`)
   }
 }
 
+/** Minimum gap between automatic scans when opening the Library tab (ms). */
+const LIBRARY_OPEN_SCAN_COOLDOWN_MS = 5 * 60 * 1000
+
+let lastLibraryOpenScanAt = 0
+let libraryOpenScanInFlight = false
+
+/**
+ * Quiet background scan when the Library tab is opened.
+ * Skips if a scan is already running, no roots are configured, or the cooldown has not elapsed
+ * (avoids re-walking large libraries on every tab switch). Does not toast or block the UI.
+ *
+ * @returns {Promise<{ ran: boolean, matched?: number, unmatched?: number, skipped?: string }>}
+ */
+export async function scanLibraryOnOpen () {
+  const roots = getLibraryRoots()
+  if (!roots.length) return { ran: false, skipped: 'no-roots' }
+  if (libraryOpenScanInFlight) return { ran: false, skipped: 'in-flight' }
+  const elapsed = Date.now() - lastLibraryOpenScanAt
+  if (lastLibraryOpenScanAt && elapsed < LIBRARY_OPEN_SCAN_COOLDOWN_MS) {
+    return { ran: false, skipped: 'cooldown' }
+  }
+
+  libraryOpenScanInFlight = true
+  try {
+    const { matched, unmatched, errors } = await scanLibraryFolders()
+    if (!SUPPORTS.isAndroid) await verifyDiskMap((p) => COMMON.pathExists(p))
+    lastLibraryOpenScanAt = Date.now()
+    debug(`Open scan: ${matched} matched, ${unmatched} unmatched, ${errors.length} error(s)`)
+    return { ran: true, matched, unmatched }
+  } catch (err) {
+    debug('Open scan failed:', err?.message || err)
+    return { ran: false, skipped: 'error' }
+  } finally {
+    libraryOpenScanInFlight = false
+  }
+}
+
 export { getLibraryRoots, scanLibraryFolders } from './scan.js'
-export { loadLibraryLists, flattenUserLists, STATUSES } from './lists.js'
+export { loadLibraryLists, flattenUserLists, STATUSES, BUCKET_STATUSES, watchingMedia, mediaForLibraryTab, libraryTabCounts } from './lists.js'
 export {
   libraryDiskMap,
   loadDiskMap,
@@ -128,6 +167,13 @@ export {
   filesForMedia,
   verifyDiskMap
 } from './diskMap.js'
-export { buildLibraryCard, mediaSortTitle } from './aggregate.js'
-export { resolveAiredCount, resolveTotalCount, uniqueEpisodeCount, barWidths } from './episodeMath.js'
+export { buildLibraryCard, mediaSortTitle, formatMediaSeason } from './aggregate.js'
+export {
+  resolveAiredCount,
+  resolveTotalCount,
+  resolveBarTotal,
+  UNKNOWN_EPISODE_TOTAL,
+  uniqueEpisodeCount,
+  barWidths
+} from './episodeMath.js'
 export { nextPlayEpisode, nextDownloadEpisode, diskPathsForCard, availableEpisodes } from './actions.js'

@@ -430,7 +430,7 @@
     </select>
   </SettingCard>
 
-  <SettingCard title="Import / Export Grab Rules" description="Clipboard JSON of preferred groups, trusted/remake/resolution, and per-show overrides. Does not include ledger or download history.">
+  <SettingCard title="Import / Export Grab Rules" description="Clipboard JSON of preferred groups, trusted/remake/resolution, and per-show search fixes. Does not include ledger or download history.">
     <div class="d-flex flex-column">
       <button type="button" use:click={exportRules} class="btn btn-primary d-flex align-items-center justify-content-center">
         <span class="text-truncate">Export to Clipboard</span>
@@ -441,9 +441,9 @@
     </div>
   </SettingCard>
 
-  <h5 class="mt-30 mb-10 font-weight-bold">Per-show overrides</h5>
+  <h5 class="mt-30 mb-10 font-weight-bold">Fix the search</h5>
   <p class="text-muted mb-15 font-size-13">
-    Enable/disable AutoGrab per show, set a preferred fansub group, and add Nyaa title overrides.
+    Teach AutoGrab per-show Nyaa titles, preferred groups, and episode numbering — or use Find on Nyaa to infer them.
   </p>
   <PerShowOverridesPanel mode="embedded" forceOpen={true} />
 {/if}

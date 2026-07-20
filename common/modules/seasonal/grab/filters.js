@@ -1,3 +1,5 @@
+import { allowedSearchEpisodes } from './episodeMapping.js'
+
 /**
  * Pure AutoGrab accept/reject filters.
  * @param {import('./types.js').NyaaItem} item
@@ -11,7 +13,8 @@ export function acceptCandidate (item, parsed, target, settings, ledgerFlags = {
   if (target.enabled === false) return { ok: false, reason: 'disabled' }
 
   const ep = Number(parsed?.episodeNumber)
-  if (!Number.isFinite(ep) || ep !== Number(target.nextEpisode)) {
+  const allowed = allowedSearchEpisodes(target)
+  if (!Number.isFinite(ep) || !allowed.includes(ep)) {
     return { ok: false, reason: 'wrong_episode' }
   }
 

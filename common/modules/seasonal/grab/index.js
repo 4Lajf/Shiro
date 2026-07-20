@@ -9,6 +9,16 @@ export { expandTitleVariants, titlesLooselyMatch, foldParticles, foldAlnum, isLa
 export { enqueueCandidate, isAlreadyLocal } from './enqueue.js'
 export { mapEpisode, ensureRelations, parseRelationsText, findSourceMappingTo } from './relations.js'
 export { applyTitleOverrides, overrideTitlesFor, parseJSONC } from './titleOverrides.js'
+export {
+  allowedSearchEpisodes,
+  preferredSearchEpisode,
+  inferEpisodeMapping,
+  absoluteFromMappings,
+  applyEpisodeRules,
+  pickEpisodeRules
+} from './episodeMapping.js'
+export { tryPriorEpisodeProbe, buildPriorProbeQueries, inferFromPriorItems } from './priorProbe.js'
+export { buildSearchQueries } from './searchQueries.js'
 export { resolveReleaseToTarget } from './resolve.js'
 export { localDiskMap, isOnDisk, countBehindDisk, scheduleLocalDiskScan, scanLocalDisk } from './localDisk.js'
 export { notifyGrabReady, exportGrabRules, parseGrabRulesImport } from './notify.js'

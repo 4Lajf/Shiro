@@ -13,6 +13,11 @@
  * @property {string} [resolution]
  * @property {string} [cover]
  * @property {string} [displayTitle]
+ * @property {number} [absoluteEpisode]
+ * @property {number} [absoluteEpisodePrior]
+ * @property {number} [seasonHint]
+ * @property {'seasonal' | 'absolute' | 'offset'} [episodeNumbering]
+ * @property {number} [episodeOffset]
  */
 
 /**

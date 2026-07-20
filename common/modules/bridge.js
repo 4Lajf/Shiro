@@ -14,6 +14,7 @@ const torrentDefaults = {
   complete: noopVoid,
   unload: noopVoid,
   untrack: noopVoid,
+  pause: noopVoid,
   reannounce: noopVoid,
   onStats: noopVoid,
   onFiles: noopVoid,
@@ -120,9 +121,18 @@ const seasonalDefaults = {
   settingsUpdated: noopVoid,
   onQueueUpdated: () => noopVoid
 }
+const syncplayDefaults = {
+  connect: async () => ({ ok: false, error: 'Syncplay is desktop-only' }),
+  disconnect: async () => ({ ok: true }),
+  getState: async () => ({ connected: false }),
+  setPlaystate: noopVoid,
+  setFile: noopVoid,
+  onEvent: () => noopVoid
+}
 
 export const TORRENT = window.torrent || torrentDefaults
 export const COMMON = window.common || commonDefaults
 export const ANDROID = window.android || androidDefaults
 export const ELECTRON = window.electron || electronDefaults
 export const SEASONAL = window.seasonal || seasonalDefaults
+export const SYNCPLAY = window.syncplay || syncplayDefaults

@@ -5,6 +5,7 @@
  */
 import assert from 'node:assert/strict'
 import { acceptCandidate, inQuietHours, resolutionLadder, groupLadder } from './filters.js'
+import { buildSearchQueries } from './searchQueries.js'
 import {
   expandTitleVariants,
   releaseMatchesTargetTitles,
@@ -144,6 +145,25 @@ ok('foldAlnum strips punctuation', () => {
 ok('rejects CJK as searchable', () => {
   assert.equal(isLatinSearchable('乙女怪獣キャラメリゼ'), false)
   assert.equal(isLatinSearchable('Otome Kaijuu Caramelise'), true)
+})
+
+ok('Nyaa Carameliser spelling matches AL Caramelise', () => {
+  const media = {
+    title: {
+      romaji: 'Otome Kaijuu Caramelise',
+      english: 'Kaiju Girl Caramelise',
+      userPreferred: 'Otome Kaijuu Caramelise'
+    },
+    synonyms: []
+  }
+  const { searchPriority, matchTitles } = collectTitleSources(media)
+  const { titles } = expandTitleVariants(matchTitles, { forSearch: searchPriority })
+  assert.equal(releaseMatchesTargetTitles('Otome Kaijuu Carameliser', titles), true)
+  assert.equal(releaseMatchesTargetTitles('KAIJU GIRL CARAMELISE', titles), true)
+  assert.ok(buildSearchQueries(
+    { nextEpisode: 3, titles, searchQueries: [], preferredGroup: undefined },
+    { groups: ['SubsPlease'], resolution: '1080' }
+  ).some((q) => /caramelise/i.test(q.q) && /\b3\b|03/.test(q.q)))
 })
 
 ok('never searches native — romaji then english', () => {

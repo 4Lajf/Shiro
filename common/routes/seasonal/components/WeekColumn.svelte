@@ -11,7 +11,7 @@
   $: after = showNow ? column.entries.filter((e) => e.airsAtMs > nowMs) : []
 </script>
 
-<div class="week-col d-flex flex-column" class:is-today={column.isToday}>
+<div class="week-col d-flex flex-column">
   <header class="col-head text-center pb-10 mb-5">
     <div class="label font-weight-bold" class:text-primary={column.isToday}>{column.label}</div>
     <div class="date text-muted font-size-12">{column.dateLabel}</div>
@@ -44,15 +44,10 @@
     flex: 1 1 0;
     border-right: 1px solid rgba(255, 255, 255, 0.1);
     padding: 0.35rem 0.75rem 0.75rem;
-    overflow: hidden;
+    overflow: visible;
   }
   .week-col:last-child {
     border-right: none;
-  }
-  .week-col.is-today {
-    background: rgba(229, 32, 76, 0.09);
-    border-radius: 0.65rem;
-    box-shadow: inset 0 0 0 1px rgba(229, 32, 76, 0.18);
   }
   .label {
     font-size: 1.55rem;
@@ -71,7 +66,7 @@
   .col-body {
     padding-top: 0.2rem;
     min-width: 0;
-    overflow: hidden;
+    overflow: visible;
   }
   .empty {
     font-size: 1.25rem !important;

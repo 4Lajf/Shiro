@@ -28,3 +28,20 @@ export function buildLibraryCard ({ media, diskFiles = [], torrentEpisodes = [],
 export function mediaSortTitle (media) {
   return (media?.title?.userPreferred || media?.title?.english || media?.title?.romaji || '').toLowerCase()
 }
+
+const SEASON_LABELS = {
+  WINTER: 'Winter',
+  SPRING: 'Spring',
+  SUMMER: 'Summer',
+  FALL: 'Fall'
+}
+
+/** @param {any} media */
+export function formatMediaSeason (media) {
+  const season = SEASON_LABELS[media?.season]
+  const year = media?.seasonYear
+  if (season && year) return `${season} ${year}`
+  if (season) return season
+  if (year) return String(year)
+  return ''
+}

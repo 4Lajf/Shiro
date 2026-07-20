@@ -8,14 +8,16 @@ import { ensureRelations, mapEpisode } from './relations.js'
 import { ensureTitleOverrides, overrideTitlesFor } from './titleOverrides.js'
 import { getSeasonalListEntries } from '../listTargets.js'
 import Helper from '@/modules/providers/helper.js'
-import { isLatinSearchable } from './titleNormalize.js'
+import { tryPriorEpisodeProbe } from './priorProbe.js'
+import { buildSearchQueries } from './searchQueries.js'
 import Debug from 'debug'
 
 const debug = Debug('ui:seasonal:grab')
 
 const MAX_SEARCHES_PER_SWEEP = 20
-const QUERIES_PER_TARGET = 3
 const SEARCH_GAP_MS = 450
+
+export { buildSearchQueries }
 const MAX_ENQUEUES_PER_SWEEP = 8
 
 /** @type {import('simple-store-svelte').Writable<import('./types.js').GrabEvent[]>} */
@@ -26,6 +28,10 @@ export const grabStatus = writable('idle')
 
 /** @type {import('simple-store-svelte').Writable<string | null>} */
 export const grabError = writable(null)
+
+/** Show currently searched on seasonal home poster cards. */
+/** @type {import('simple-store-svelte').Writable<{ anilistId: number, episode: number } | null>} */
+export const grabSearching = writable(null)
 
 /** @type {import('simple-store-svelte').Writable<{ lastPollAt: number | null, nextPollAt: number | null, quiet: boolean, running: boolean }>} */
 export const grabMeta = writable({ lastPollAt: null, nextPollAt: null, quiet: false, running: false })
@@ -96,32 +102,6 @@ export async function refreshGrabQueue () {
 }
 
 /**
- * @param {import('./types.js').GrabTarget} target
- * @param {import('../types.js').SeasonalSettings} settings
- */
-export function buildSearchQueries (target, settings) {
-  const ep = String(target.nextEpisode).padStart(2, '0')
-  const epBare = String(target.nextEpisode)
-  const group = target.preferredGroup || settings.groups?.[0]
-  const res = target.resolution || settings.resolution
-  const bases = (target.searchQueries?.length ? target.searchQueries : target.titles)
-    .filter(isLatinSearchable)
-    .slice(0, 4)
-
-  /** @type {string[]} */
-  const out = []
-  // 1) Best stem (romaji / override) + episode
-  if (bases[0]) out.push(`${bases[0]} ${epBare}`)
-  // 2) Same stem + group (or resolution) — fansub-shaped query
-  if (bases[0] && group) out.push(`${bases[0]} ${ep} ${group}`)
-  else if (bases[0] && res) out.push(`${bases[0]} ${ep} ${res}`)
-  // 3) Next distinct stem (usually english) + episode
-  if (bases[1]) out.push(`${bases[1]} ${epBare}`)
-
-  return [...new Set(out)].slice(0, QUERIES_PER_TARGET)
-}
-
-/**
  * @param {import('./types.js').NyaaItem[]} a
  * @param {import('./types.js').NyaaItem[]} b
  */
@@ -161,6 +141,24 @@ async function processTarget (target, settings, opts, stats) {
   if (stats.searched >= MAX_SEARCHES_PER_SWEEP) return
   if (stats.enqueued >= MAX_ENQUEUES_PER_SWEEP) return
 
+  grabSearching.value = { anilistId: target.anilistId, episode: target.nextEpisode }
+  try {
+    await processTargetBody(target, settings, opts, stats)
+  } finally {
+    const cur = grabSearching.value
+    if (cur?.anilistId === target.anilistId && cur?.episode === target.nextEpisode) {
+      grabSearching.value = null
+    }
+  }
+}
+
+/**
+ * @param {import('./types.js').GrabTarget} target
+ * @param {import('../types.js').SeasonalSettings} settings
+ * @param {{ manual?: boolean, debug?: boolean }} opts
+ * @param {{ matched: number, skipped: number, searched: number, enqueued: number }} stats
+ */
+async function processTargetBody (target, settings, opts, stats) {
   /** @type {any} */
   const dbg = opts.debug
     ? {
@@ -230,68 +228,110 @@ async function processTarget (target, settings, opts, stats) {
   // Relations: if continuous numbering maps our nextEpisode elsewhere, still search local ep
   await mapEpisode(target.anilistId, target.nextEpisode)
 
-  const queries = buildSearchQueries(target, settings)
-  /** @type {import('./types.js').NyaaItem[]} */
-  let items = []
-  for (const q of queries) {
-    if (stats.searched >= MAX_SEARCHES_PER_SWEEP) break
-    stats.searched++
-    const res = await SEASONAL.searchNyaa(q, { trustedOnly: false })
-    if (dbg) {
-      dbg.queries.push({
-        q,
-        ok: !!res?.ok,
-        count: res?.items?.length || 0,
-        error: res?.ok ? undefined : (res?.error || 'search_failed')
-      })
+  /**
+   * @param {import('./types.js').GrabTarget} t
+   * @param {string} [phase]
+   */
+  async function runSearchPass (t, phase = 'primary') {
+    const querySpecs = buildSearchQueries(t, settings)
+    /** @type {import('./types.js').NyaaItem[]} */
+    let items = []
+    for (const spec of querySpecs) {
+      const q = typeof spec === 'string' ? spec : spec.q
+      if (stats.searched >= MAX_SEARCHES_PER_SWEEP) break
+      stats.searched++
+      const res = await SEASONAL.searchNyaa(q, { trustedOnly: false })
+      if (dbg) {
+        dbg.queries.push({
+          q,
+          ok: !!res?.ok,
+          count: res?.items?.length || 0,
+          error: res?.ok ? undefined : (res?.error || 'search_failed'),
+          phase,
+          role: typeof spec === 'string' ? undefined : spec.role,
+          label: typeof spec === 'string' ? undefined : spec.label,
+          episode: typeof spec === 'string' ? undefined : spec.episode,
+          groupHint: typeof spec === 'string' ? undefined : spec.groupHint
+        })
+      }
+      if (res?.ok && res.items?.length) items = mergeItems(items, res.items)
+      await sleep(SEARCH_GAP_MS)
     }
-    if (res?.ok && res.items?.length) items = mergeItems(items, res.items)
-    await sleep(SEARCH_GAP_MS)
+
+    if (dbg && phase === 'primary') {
+      dbg.itemCount = items.length
+      dbg.sampleTitles = items.slice(0, 8).map((it) => it.title)
+      dbg.allTitles = items.map((it) => it.title).filter(Boolean)
+      dbg.preferredGroups = (settings.groups || []).slice()
+      dbg.targetEpisode = t.nextEpisode
+      dbg.absoluteEpisode = t.absoluteEpisode
+      dbg.episodeNumbering = t.episodeNumbering || null
+    } else if (dbg) {
+      dbg.probeItemCount = items.length
+      dbg.probeSampleTitles = items.slice(0, 6).map((it) => it.title)
+    }
+
+    if (!items.length) {
+      return { ok: false, reason: 'no_result', items, result: null, skips: [] }
+    }
+
+    const seenSet = new Set()
+    for (const it of items) {
+      if (!it.infoHash) continue
+      const f = await SEASONAL.ledgerFlags({ infoHash: it.infoHash })
+      if (f?.seenHash) seenSet.add(it.infoHash)
+    }
+
+    const result = await pickAcceptableRelease(items, t, settings, {
+      isSeenHash: (h) => (opts.manual ? false : seenSet.has(h)),
+      isClaimed: () => (opts.manual ? false : !!flags?.claimedEpisode)
+    })
+
+    if (dbg && result?.pick) dbg.pick = result.pick
+
+    if (!result.ok || !result.item) {
+      const lastSkip = result.skips?.[result.skips.length - 1]
+      const { dominant } = tallySkips(result.skips)
+      const reason = dominant || result.reason || lastSkip?.reason || 'no_match'
+      return { ok: false, reason, items, result, skips: result.skips || [] }
+    }
+    return { ok: true, reason: null, items, result, skips: result.skips || [] }
   }
 
-  if (dbg) {
-    dbg.itemCount = items.length
-    dbg.sampleTitles = items.slice(0, 8).map((it) => it.title)
-    dbg.allTitles = items.map((it) => it.title).filter(Boolean)
-  }
+  let pass = await runSearchPass(target, 'primary')
+  let activeTarget = target
 
-  if (!items.length) {
-    stats.skipped++
-    await SEASONAL.upsertGrab({
-      anilistId: target.anilistId,
-      episode: target.nextEpisode,
-      status: 'skipped',
-      reason: 'no_result',
-      displayTitle: target.displayTitle,
-      cover: target.cover,
-      updatedAt: Date.now()
+  const missReasons = new Set(['no_result', 'no_match', 'wrong_episode', 'parse_failed'])
+  if (!pass.ok && missReasons.has(pass.reason) && target.nextEpisode > 1 && stats.searched < MAX_SEARCHES_PER_SWEEP) {
+    const probe = await tryPriorEpisodeProbe(target, settings, {
+      searchNyaa: async (q) => {
+        if (stats.searched >= MAX_SEARCHES_PER_SWEEP) return { ok: false, items: [], error: 'budget' }
+        stats.searched++
+        return SEASONAL.searchNyaa(q, { trustedOnly: false })
+      },
+      sleep,
+      searchGapMs: SEARCH_GAP_MS
     })
     if (dbg) {
-      dbg.outcome = 'no_result'
-      dbg.reason = 'Nyaa returned 0 items for all queries'
-      activeDebugTargets?.push(dbg)
+      dbg.probe = {
+        ok: !!probe.ok,
+        reason: probe.reason,
+        queries: probe.probeQueries || [],
+        inferred: probe.inferred || null
+      }
     }
-    return
+    if (probe.ok && probe.target) {
+      activeTarget = probe.target
+      pass = await runSearchPass(activeTarget, 'probe-retry')
+      if (dbg && pass.ok) dbg.probeRecovered = true
+    }
   }
 
-  const seenSet = new Set()
-  for (const it of items) {
-    if (!it.infoHash) continue
-    const f = await SEASONAL.ledgerFlags({ infoHash: it.infoHash })
-    if (f?.seenHash) seenSet.add(it.infoHash)
-  }
-
-  // Manual / debug grabs must be able to retry after a false "queued" or burned hash.
-  const result = await pickAcceptableRelease(items, target, settings, {
-    isSeenHash: (h) => (opts.manual ? false : seenSet.has(h)),
-    isClaimed: () => (opts.manual ? false : !!flags?.claimedEpisode)
-  })
-
-  if (!result.ok || !result.item) {
+  if (!pass.ok || !pass.result?.item) {
     stats.skipped++
-    const lastSkip = result.skips?.[result.skips.length - 1]
-    const { reasons, samples, all, dominant } = tallySkips(result.skips)
-    const reason = dominant || result.reason || lastSkip?.reason || 'no_match'
+    const lastSkip = pass.skips?.[pass.skips.length - 1]
+    const { reasons, samples, all, dominant } = tallySkips(pass.skips)
+    const reason = dominant || pass.reason || lastSkip?.reason || 'no_match'
     await SEASONAL.upsertGrab({
       anilistId: target.anilistId,
       episode: target.nextEpisode,
@@ -304,27 +344,41 @@ async function processTarget (target, settings, opts, stats) {
       updatedAt: Date.now()
     })
     if (dbg) {
-      dbg.outcome = 'filtered'
-      dbg.reason = reason
-      dbg.skipReasons = reasons
-      dbg.skipSamples = samples
-      dbg.skips = all
+      dbg.outcome = reason === 'no_result' ? 'no_result' : 'filtered'
+      dbg.reason = reason === 'no_result' ? 'Nyaa returned 0 items for all queries' : reason
+      if (Object.keys(reasons).length) {
+        dbg.skipReasons = reasons
+        dbg.skipSamples = samples
+        dbg.skips = all
+      }
       activeDebugTargets?.push(dbg)
     }
     return
   }
 
+  const result = pass.result
   stats.matched++
   await SEASONAL.upsertGrab(result.event)
   if (dbg) {
+    if (result.pick) dbg.pick = result.pick
+    const skipInfo = tallySkips(result.skips || pass.skips || [])
+    if (Object.keys(skipInfo.reasons).length) {
+      dbg.skipReasons = skipInfo.reasons
+      dbg.skipSamples = skipInfo.samples
+      dbg.skips = skipInfo.all
+    }
     dbg.matches = [{
       title: result.item?.title,
       group: result.event?.group,
       hash: result.item?.infoHash,
-      link: result.item?.link
+      link: result.item?.link,
+      parsedEpisode: result.pick?.winner?.parsedEpisode,
+      matchedEpisode: result.pick?.winner?.matchedEpisode,
+      resolution: result.pick?.winner?.resolution,
+      preferredSlot: result.pick?.winner?.preferredSlot
     }]
   }
-  const enq = await enqueueCandidate({ item: result.item, target, event: result.event })
+  const enq = await enqueueCandidate({ item: result.item, target: activeTarget, event: result.event })
   if (enq.ok) stats.enqueued++
   if (dbg) {
     dbg.outcome = enq.ok ? (enq.alreadyLocal ? 'already_local' : 'enqueued') : 'enqueue_failed'
@@ -341,12 +395,6 @@ async function processTarget (target, settings, opts, stats) {
   }
 }
 
-/**
- * Secondary global RSS skim — only exact nextEpisode hits on work-queue targets.
- * @param {import('./types.js').GrabTarget[]} targets
- * @param {import('../types.js').SeasonalSettings} settings
- * @param {{ matched: number, skipped: number, searched: number, enqueued: number }} stats
- */
 async function skimGlobalRss (targets, settings, stats) {
   if (stats.enqueued >= MAX_ENQUEUES_PER_SWEEP) return
   if (stats.searched >= MAX_SEARCHES_PER_SWEEP) return
@@ -517,6 +565,7 @@ async function runSweep ({ manual = false, anilistId, episode, skimRss = true, d
     grabStatus.value = 'error'
     grabError.value = e?.message || String(e)
     grabMeta.value = { ...grabMeta.value, running: false }
+    grabSearching.value = null
     if (debugMode) {
       grabDebugLog.value = {
         at: Date.now(),

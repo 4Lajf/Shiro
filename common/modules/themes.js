@@ -17,11 +17,14 @@ variables.subscribe(value => {
 
 export function setStyle(value) {
   settings.value.customCSS = value
+  const isLight = settings.value.presetTheme === 'default-light'
   document.documentElement.setAttribute('data-theme', settings.value.presetTheme)
+  // Quartermoon tooltips/controls use `.dark-mode` for dark palette vars (e.g. --dm-tooltip-*).
+  document.documentElement.classList.toggle('dark-mode', !isLight)
   document.querySelector('meta[name="theme-color"]').setAttribute('content', getComputedStyle(document.documentElement).getPropertyValue('--theme-color').trim())
   style.textContent = `:root[data-theme='${settings.value.presetTheme}']{${(value || variables.value).replace(/{|}/g, '')}}`
   if (SUPPORTS.isAndroid) {
-    if (settings.value.presetTheme === 'default-light') ANDROID.setSystemStyle('LIGHT') // Future light theme handling for Android.
+    if (isLight) ANDROID.setSystemStyle('LIGHT') // Future light theme handling for Android.
     else ANDROID.setSystemStyle('DARK')
   }
 }

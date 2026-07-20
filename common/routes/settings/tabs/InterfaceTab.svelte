@@ -41,10 +41,10 @@
     <label for='donate'>{settings.donate ? 'On' : 'Off'}</label>
   </div>
 </SettingCard>
-<SettingCard title='Watch Together Button' description='Enables the Watch Together page and functionality. This is currently experimental so it may behave unexpectedly.'>
+<SettingCard title='Watch Together' description='Enables Watch Together (Syncplay). Connect to a Syncplay server and room to sync playback — everyone needs the same completed episode. Desktop only; Shiru does not send the video file.'>
   <div class='custom-switch fit-content'>
-    <input type='checkbox' id='w2g' bind:checked={settings.w2g} />
-    <label for='w2g'>{settings.w2g ? 'On' : 'Off'}</label>
+    <input type='checkbox' id='syncplay' bind:checked={settings.syncplay} on:change={() => { settings.w2g = settings.syncplay }} />
+    <label for='syncplay'>{settings.syncplay ? 'On' : 'Off'}</label>
   </div>
 </SettingCard>
 {#if !Helper.isAniAuth()}

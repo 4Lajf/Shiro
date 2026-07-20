@@ -44,9 +44,9 @@
     COMMON.windowReady()
     document.addEventListener('fullscreenchange', updateFullscreen)
     // Seasonal feature pack (decoupled) — no-op until enabled in Settings
-    import('@/modules/seasonal').then(({ registerSeasonal }) => registerSeasonal())
+    import('@/modules/seasonal/index.js').then(({ registerSeasonal }) => registerSeasonal())
     // Library disk map: load cache, verify stale paths, optional full rescan on startup
-    import('@/modules/library').then(({ initLibrary }) => initLibrary())
+    import('@/modules/library/index.js').then(({ initLibrary }) => initLibrary())
   })
   onDestroy(() => {
     destroyHistory()
