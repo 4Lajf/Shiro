@@ -1,22 +1,94 @@
 /**
  * Built-in Nyaa torrent search for the torrent modal.
- * Uses SEASONAL.searchNyaa + the same parse/resolve path as AutoGrab, then ranks by
- * Seasonal preferred groups / resolution. Hard filters: trustedOnly + allowRemake.
+ * Same parse/resolve/query path as AutoGrab (`buildSearchQueries` + `acceptCandidate` + shared ranking).
+ * Modal softens group preference into ranks (lists all groups); resolution is
+ * left open here so the search modal can filter client-side by rssQuality.
+ * AutoGrab hard-picks via `pick.js` / `acceptCandidate`.
  */
 import { SEASONAL } from '@/modules/bridge.js'
 import { parseReleaseTitle } from '@/modules/anime/anitomyParse.js'
+import { getAniMappings } from '@/modules/anime/anime.js'
+import { anidbEidFromMappings } from '@/modules/anime/aniIds.js'
 import { getSeasonalSettings } from '../settings.js'
 import { collectMediaTitles } from './workQueue.js'
-import { expandTitleVariants } from './titleNormalize.js'
+import { expandTitleVariants, titlesFromAniMappings, stripSeasonWords } from './titleNormalize.js'
 import { buildSearchQueries } from './searchQueries.js'
-import { acceptCandidate, groupLadder } from './filters.js'
+import { acceptCandidate } from './filters.js'
+import { scoreReleaseQuality } from './releaseQuality.js'
+import {
+  preferenceRank,
+  totalReleaseScore,
+  compareReleaseCandidates,
+  comparePreferenceOnly
+} from './rankCandidates.js'
 import { normalizeTorrentId } from './enqueue.js'
-import { pickEpisodeRules } from './episodeMapping.js'
+import { pickEpisodeRules, absoluteFromMappings, seasonHintFromMappings } from './episodeMapping.js'
 import { resolveReleaseToTarget } from './resolve.js'
+import { cascadeSearch, DEFAULT_HOST_TIMEOUT_MS, LONG_HOST_TIMEOUT_MS } from './cascadeSearch.js'
+import { writable } from 'simple-store-svelte'
 import Debug from 'debug'
 
 const debug = Debug('ui:seasonal:torrentSearch')
-const SEARCH_GAP_MS = 350
+const SEARCH_GAP_MS = 500
+/** Stop further Nyaa queries once we have enough unique hits to rank. */
+const EARLY_STOP_HITS = 20
+const LOG_REJECT_SAMPLES = 12
+
+/** One-shot longer timeout for the next modal cascade (retry after timeouts). */
+let pendingHostTimeoutMs = null
+
+/**
+ * Meta from the last modal cascade — timeouts / timings for the torrent UI.
+ * @type {import('simple-store-svelte').Writable<{
+ *   timedOutHosts: string[],
+ *   timings: { host: string, ms: number, ok: boolean, timedOut?: boolean, count: number }[],
+ *   hostTimeoutMs: number,
+ *   at: number,
+ *   extendedDone: boolean,
+ *   extendedAvailable: boolean
+ * }>}
+ */
+export const torrentSearchMeta = writable({
+  timedOutHosts: [],
+  timings: [],
+  hostTimeoutMs: DEFAULT_HOST_TIMEOUT_MS,
+  at: 0,
+  extendedDone: false,
+  extendedAvailable: false
+})
+
+/** Ask the next modal search to wait longer per host. */
+export function requestLongerHostTimeout (ms = LONG_HOST_TIMEOUT_MS) {
+  pendingHostTimeoutMs = Math.max(DEFAULT_HOST_TIMEOUT_MS, Number(ms) || LONG_HOST_TIMEOUT_MS)
+}
+
+function takeHostTimeoutMs (settings) {
+  const next = pendingHostTimeoutMs
+  pendingHostTimeoutMs = null
+  return Math.max(
+    1000,
+    Number(next) || Number(settings?.hostTimeoutMs) || DEFAULT_HOST_TIMEOUT_MS
+  )
+}
+
+/**
+ * Always-on console diagnostics for modal Nyaa search.
+ * electron-log stringifies extra args as "[object Object]" in the terminal — JSON-encode payloads.
+ * @param {string} stage
+ * @param {...any} args
+ */
+function nyaaLog (stage, ...args) {
+  const encoded = args.map((a) => {
+    if (a == null || typeof a !== 'object') return a
+    try {
+      return JSON.stringify(a, null, 2)
+    } catch {
+      return String(a)
+    }
+  })
+  console.log(`[Nyaa] ${stage}`, ...encoded)
+  debug(`${stage}`, ...args)
+}
 
 /**
  * @param {string} [raw]
@@ -51,45 +123,49 @@ function mergeItems (a, b) {
 }
 
 /**
- * Rank lower = better. Preferred groups / resolution boost; not a hard reject.
- * @param {any} parsed
- * @param {import('./types.js').GrabTarget} target
- * @param {import('../types.js').SeasonalSettings} settings
+ * TsukiHime-only extended search (slower mirror; opt-in from the torrent modal).
+ * @param {import('../../../../extensions').TorrentQuery} options
+ * @returns {Promise<import('../../../../extensions').TorrentResult[]>}
  */
-function preferenceRank (parsed, target, settings, item) {
-  const ladder = groupLadder(target, settings).map((g) => (g == null ? null : String(g).toLowerCase()))
-  const group = String(parsed?.releaseGroup || '').trim().toLowerCase()
-  let rank = 50
-  if (ladder[0] == null) rank = 10
-  else {
-    const idx = ladder.indexOf(group)
-    rank = idx >= 0 ? idx : 40
-  }
-  const wantRes = String(target.resolution || settings.resolution || '')
-  if (wantRes) {
-    const got = String(parsed?.videoResolution || item?.title || '')
-    if (!got.includes(wantRes) && !got.includes(`${wantRes}p`)) rank += 5
-  }
-  // Prefer trusted when Trusted only is on (soft — still show others)
-  if (settings.trustedOnly && !item?.trusted) rank += 15
-  return rank
+export async function searchExtendedTorrentResults (options) {
+  return searchNyaaTorrentResults({ ...options, extendedOnly: true })
 }
 
 /**
- * @param {import('../../../../extensions').TorrentQuery} options
+ * @param {import('../../../../extensions').TorrentQuery & { extendedOnly?: boolean }} options
  * @returns {Promise<import('../../../../extensions').TorrentResult[]>}
  */
 export async function searchNyaaTorrentResults (options) {
   const media = options?.media
   const episode = Number(options?.episode)
-  if (!media?.id || !Number.isFinite(episode) || episode < 1) return []
+  const extendedOnly = !!options?.extendedOnly
+  if (!media?.id || !Number.isFinite(episode) || episode < 1) {
+    nyaaLog('abort', { reason: 'bad_input', mediaId: media?.id, episode: options?.episode })
+    return []
+  }
 
   const settings = getSeasonalSettings()
   const perShow = settings.perShow?.[media.id] || {}
-  const { searchPriority, matchTitles } = collectMediaTitles(media, perShow)
+
+  let mappings = null
+  try {
+    mappings = await getAniMappings(media.id)
+  } catch (e) {
+    debug('ani.zip mappings failed', media.id, e)
+  }
+  const mappingTitles = titlesFromAniMappings(mappings)
+  const seasonHint = options.season
+    || seasonHintFromMappings(mappings)
+    || stripSeasonWords(media.title?.romaji || media.title?.english || '').season
+    || undefined
+  const absoluteEpisode = options.absoluteEpisode
+    ?? absoluteFromMappings(mappings, episode)
+    ?? undefined
+
+  const { searchPriority, matchTitles } = collectMediaTitles(media, perShow, { mappingTitles })
   const { titles, searchQueries } = expandTitleVariants(matchTitles, {
     forSearch: searchPriority,
-    seasonHint: options.season || undefined
+    seasonHint: seasonHint || undefined
   })
   const epRules = pickEpisodeRules(perShow)
 
@@ -108,39 +184,145 @@ export async function searchNyaaTorrentResults (options) {
     resolution: options.resolution || settings.resolution,
     cover: media.coverImage?.extraLarge || media.coverImage?.large || '',
     displayTitle: media.title?.userPreferred || media.title?.romaji || String(media.id),
-    absoluteEpisode: options.absoluteEpisode ?? undefined,
-    seasonHint: options.season || undefined,
+    absoluteEpisode,
+    seasonHint: seasonHint || undefined,
+    anidbAid: mappings?.mappings?.anidb_id != null ? Number(mappings.mappings.anidb_id) : undefined,
+    anidbEid: anidbEidFromMappings(mappings, episode) ?? undefined,
+    mediaIsAdult: !!media.isAdult,
+    mediaGenres: Array.isArray(media.genres) ? media.genres.slice() : undefined,
     ...epRules
   }
 
-  if (!titles.length && !searchQueries.length) {
-    debug(`no searchable latin titles for ${media.id}`)
+  nyaaLog(extendedOnly ? 'extended_start' : 'start', {
+    mediaId: media.id,
+    displayTitle: target.displayTitle,
+    episode,
+    extendedOnly,
+    season: seasonHint ?? null,
+    absoluteEpisode: absoluteEpisode ?? null,
+    anidbAid: target.anidbAid ?? null,
+    anidbEid: target.anidbEid ?? null,
+    resolution: target.resolution || '(any)',
+    epRules,
+    mappingTitles,
+    perShow: {
+      preferredGroup: perShow.preferredGroup || null,
+      enabled: perShow.enabled !== false,
+      episodeNumbering: perShow.episodeNumbering || null,
+      episodeOffset: perShow.episodeOffset ?? null,
+      titleOverrides: perShow.titleOverrides || null
+    },
+    settings: {
+      trustedFirst: settings.trustedFirst !== false,
+      allowRemake: !!settings.allowRemake,
+      groups: settings.groups || [],
+      resolution: settings.resolution || ''
+    },
+    matchTitles,
+    searchPriority,
+    titles,
+    searchQueries
+  })
+
+  if (!titles.length && !searchQueries.length && !target.anidbEid && !target.anilistId) {
+    nyaaLog('abort', { reason: 'no_latin_titles', mediaId: media.id, rawTitles: media?.title })
     return []
   }
 
-  const querySpecs = buildSearchQueries(target, settings)
+  const extendedAvailable = !!(target.anilistId || target.anidbAid)
+  const hostTimeoutMs = takeHostTimeoutMs(settings)
+  if (!extendedOnly) {
+    torrentSearchMeta.value = {
+      timedOutHosts: [],
+      timings: [],
+      hostTimeoutMs,
+      at: 0,
+      extendedDone: false,
+      extendedAvailable
+    }
+  }
+  const cascade = await cascadeSearch(target, settings, {
+    debug: true,
+    modal: true,
+    hostTimeoutMs,
+    extendedOnly,
+    includeExtended: extendedOnly
+  })
+  const usenetOn = !!settings.usenet?.enabled
+  /** Keep NZB hits even when Usenet is off — UI folds them under an expandable notice. */
   /** @type {import('./types.js').NyaaItem[]} */
-  let items = []
-  for (const spec of querySpecs) {
-    const q = spec.q
-    const res = await SEASONAL.searchNyaa(q, { trustedOnly: false })
-    const hit = Array.isArray(res) ? res : res?.items
-    if (res?.ok === false) debug(`Nyaa search failed: ${res?.error || q}`)
-    if (hit?.length) items = mergeItems(items, hit)
-    await new Promise((r) => setTimeout(r, SEARCH_GAP_MS))
+  let items = cascade.items || []
+  const timedOutHosts = cascade.debug?.timedOutHosts || []
+  torrentSearchMeta.value = {
+    ...torrentSearchMeta.value,
+    timedOutHosts: extendedOnly
+      ? [...new Set([...(torrentSearchMeta.value.timedOutHosts || []), ...timedOutHosts])]
+      : timedOutHosts,
+    timings: extendedOnly
+      ? [...(torrentSearchMeta.value.timings || []), ...(cascade.debug?.timings || [])]
+      : (cascade.debug?.timings || []),
+    hostTimeoutMs: cascade.debug?.hostTimeoutMs || hostTimeoutMs,
+    at: Date.now(),
+    extendedDone: extendedOnly || torrentSearchMeta.value.extendedDone,
+    extendedAvailable
+  }
+  nyaaLog(extendedOnly ? 'extended_cascade' : 'cascade', {
+    itemCount: items.length,
+    nzbCount: items.filter((i) => i.kind === 'nzb').length,
+    usenetOn,
+    hostTimeoutMs,
+    timedOutHosts,
+    timings: cascade.debug?.timings,
+    debug: cascade.debug,
+    sample: items.slice(0, 8).map((i) => ({ title: i.title, host: i.host, kind: i.kind }))
+  })
+
+  // If cascade returned nothing, fall back to legacy Nyaa query loop (primary search only)
+  let fallbackQueries = []
+  if (!items.length && !extendedOnly) {
+    const querySpecs = buildSearchQueries(target, settings)
+    fallbackQueries = querySpecs.map((s) => s.q)
+    nyaaLog('queries_fallback', querySpecs.map((s) => ({ q: s.q, role: s.role })))
+    for (let i = 0; i < querySpecs.length; i++) {
+      const spec = querySpecs[i]
+      const q = spec.q
+      const res = await SEASONAL.searchNyaa(q, { trustedOnly: false })
+      const hit = Array.isArray(res) ? res : res?.items
+      if (hit?.length) items = mergeItems(items, hit)
+      if (items.length >= EARLY_STOP_HITS) break
+      if (i < querySpecs.length - 1) {
+        await new Promise((r) => setTimeout(r, SEARCH_GAP_MS))
+      }
+    }
   }
 
   if (!items.length) {
-    debug(`no Nyaa hits for ${media.id} ep ${episode}`)
+    nyaaLog('empty', {
+      reason: 'no_rss_hits',
+      mediaId: media.id,
+      episode,
+      triedQueries: fallbackQueries
+    })
     return []
   }
 
-  // Modal: only hard-reject remakes (when disallowed). Trusted/groups/resolution rank results.
+  nyaaLog('candidates', {
+    unique: items.length,
+    sample: items.slice(0, 8).map((i) => ({
+      title: i.title,
+      seeders: i.seeders,
+      trusted: !!i.trusted,
+      remake: !!i.remake
+    }))
+  })
+
+  // Modal: list all episode matches — rank trusted/groups/resolution, don't hard-drop untrusted.
   const hardSettings = {
     ...settings,
     groups: [],
     resolution: '',
-    trustedOnly: false
+    trustedFirst: settings.trustedFirst,
+    allowUntrustedDownloads: true
   }
   const hardTarget = {
     ...target,
@@ -148,60 +330,130 @@ export async function searchNyaaTorrentResults (options) {
     resolution: ''
   }
 
-  /** @type {Array<{ item: import('./types.js').NyaaItem, parsed: any, rank: number }>} */
+  /** @type {Array<{ item: import('./types.js').NyaaItem, parsed: any, rank: number, quality: number }>} */
   const accepted = []
-  let skipTitle = 0
-  let skipEp = 0
-  let skipHard = 0
-  let skipParse = 0
+  /** @type {Record<string, number>} */
+  const skipCounts = { parse: 0, no_match: 0, wrong_episode: 0, remake: 0, other: 0 }
+  /** @type {Array<{ title: string, reason: string, parsedEp?: any, animeTitle?: string, group?: string }>} */
+  const rejectSamples = []
 
-  for (const item of items) {
+  /**
+   * @param {string} reason
+   * @param {import('./types.js').NyaaItem} item
+   * @param {any} [parsed]
+   */
+  const noteReject = (reason, item, parsed) => {
+    const key = reason in skipCounts ? reason : 'other'
+    skipCounts[key] = (skipCounts[key] || 0) + 1
+    if (rejectSamples.length < LOG_REJECT_SAMPLES) {
+      rejectSamples.push({
+        title: item.title,
+        reason,
+        parsedEp: parsed?.episodeNumber,
+        animeTitle: parsed?.animeTitle,
+        group: parsed?.releaseGroup
+      })
+    }
+  }
+
+  const judged = await Promise.all(items.map(async (item) => {
     let parsed
     try {
       parsed = await parseReleaseTitle(item.title)
-      // Keep full line for title resolve fallback (parentheses often carry AL romaji)
       if (parsed && !parsed.raw) parsed = { ...parsed, raw: { file_name: item.title } }
       else if (parsed?.raw && !parsed.raw.file_name) parsed.raw.file_name = item.title
     } catch {
-      skipParse++
-      continue
+      return { item, reject: 'parse' }
     }
 
-    const resolved = await resolveReleaseToTarget(parsed, target)
+    const resolved = await resolveReleaseToTarget(parsed, target, {
+      seadex: !!(item.seadex || item.seadexBest || item.host === 'seadex'),
+      host: item.host
+    })
     if (!resolved.ok) {
-      if (resolved.reason === 'no_match') skipTitle++
-      else if (resolved.reason === 'wrong_episode') skipEp++
-      else skipTitle++
-      continue
+      return { item, parsed, reject: resolved.reason || 'no_match' }
     }
 
     const parsedForFilter = { ...parsed, episodeNumber: resolved.episode }
     const verdict = acceptCandidate(item, parsedForFilter, hardTarget, hardSettings, {})
     if (!verdict.ok) {
-      skipHard++
-      continue
+      return { item, parsed: parsedForFilter, reject: verdict.reason || 'other' }
     }
 
-    accepted.push({
+    const quality = scoreReleaseQuality(item.title, parsedForFilter, {
+      preferredResolution: target.resolution || settings.resolution
+    })
+    const kind = item.kind === 'nzb' ? 'nzb' : 'torrent'
+    const totalScore = kind === 'nzb'
+      ? quality
+      : totalReleaseScore(item.title, parsedForFilter, {
+        preferredResolution: target.resolution || settings.resolution,
+        seeders: item.seeders
+      })
+    return {
       item,
       parsed: parsedForFilter,
-      rank: preferenceRank(parsedForFilter, target, settings, item)
+      preferenceRank: preferenceRank(parsedForFilter, target, settings, item),
+      qualityScore: quality,
+      totalScore,
+      seeders: kind === 'nzb' ? 0 : (item.seeders || 0),
+      trusted: !!item.trusted,
+      seadex: !!item.seadex,
+      seadexBest: !!item.seadexBest,
+      kind,
+      host: item.host
+    }
+  }))
+
+  for (const row of judged) {
+    if (row.reject) {
+      noteReject(row.reject, row.item, row.parsed)
+      continue
+    }
+    accepted.push(row)
+  }
+
+  const trustedFirst = settings.trustedFirst !== false
+  const rankOpts = { trustedFirst }
+
+  // "Best Release" badge: preference/quality winner (seed penalty does not decide the badge)
+  const bestPref = [...accepted].sort((a, b) => comparePreferenceOnly(a, b, rankOpts))[0] || null
+
+  // Display / AutoGrab-aligned order: seed health can push a "Best" card down the list
+  accepted.sort((a, b) => compareReleaseCandidates(a, b, rankOpts))
+
+  nyaaLog('filter', {
+    mediaId: media.id,
+    episode,
+    accepted: accepted.length,
+    total: items.length,
+    skipCounts,
+    rejectSamples,
+    acceptedSample: accepted.slice(0, 5).map(({ item, parsed, preferenceRank: rank, qualityScore, totalScore }) => ({
+      title: item.title,
+      ep: parsed.episodeNumber,
+      group: parsed.releaseGroup,
+      rank,
+      qualityScore,
+      totalScore,
+      trusted: !!item.trusted,
+      seeders: item.seeders
+    }))
+  })
+
+  if (!accepted.length) {
+    nyaaLog('empty', {
+      reason: 'all_filtered',
+      mediaId: media.id,
+      episode,
+      skipCounts,
+      hint: 'Check rejectSamples: no_match = title mismatch, wrong_episode = ep/S# mapping, remake = remake blocked'
     })
   }
 
-  accepted.sort((a, b) => {
-    if (a.rank !== b.rank) return a.rank - b.rank
-    return (b.item.seeders || 0) - (a.item.seeders || 0)
-  })
-
-  debug(
-    `Nyaa modal ${media.id} ep ${episode}: ${accepted.length}/${items.length} ok` +
-      ` (parse=${skipParse} title=${skipTitle} ep=${skipEp} trusted/remake=${skipHard})`
-  )
-
-  return accepted.map(({ item, rank }, idx) => ({
+  return accepted.map(({ item, preferenceRank: rank, qualityScore, totalScore }) => ({
     title: item.title,
-    link: normalizeTorrentId(item),
+    link: item.kind === 'nzb' ? (item.nzbUrl || item.link || '') : normalizeTorrentId(item),
     seeders: item.seeders || 0,
     leechers: 0,
     downloads: 0,
@@ -209,6 +461,17 @@ export async function searchNyaaTorrentResults (options) {
     size: parseNyaaSize(item.size),
     date: item.pubDate ? new Date(item.pubDate) : new Date(),
     accuracy: rank <= 5 ? 'high' : 'medium',
-    type: idx === 0 ? 'best' : 'alt'
-  })).filter((r) => r.link || r.hash)
+    type: bestPref && item.infoHash && bestPref.item.infoHash === item.infoHash ? 'best' : 'alt',
+    trusted: !!item.trusted,
+    remake: !!item.remake,
+    qualityScore,
+    totalScore,
+    kind: item.kind === 'nzb' ? 'nzb' : 'torrent',
+    nzbUrl: item.nzbUrl || (item.kind === 'nzb' ? item.link : undefined),
+    /** True when this is an NZB hit but Usenet download client is not configured */
+    usenetUnconfigured: item.kind === 'nzb' && !usenetOn,
+    seadex: !!item.seadex,
+    seadexBest: !!item.seadexBest,
+    host: item.host
+  })).filter((r) => r.link || r.hash || r.nzbUrl)
 }

@@ -10,15 +10,14 @@
   import { resolveDelayNotice } from '@/modules/seasonal/delayNotice.js'
   import { anilistClient, currentYear } from '@/modules/providers/anilist/anilist.js'
   import { createListener, baseFontSize, resizeObserver } from '@/modules/util.js'
-  import { click } from '@/modules/lib/click.js'
   import { settings } from '@/modules/settings.js'
   import { mediaCache, fromCache } from '@/modules/cache.js'
-  import { CalendarDays, Tv, Clock, Download, RotateCcw, AlertTriangle, Loader, Bug } from 'lucide-svelte'
-  import { openAnimeDetails, playMissedEpisode } from '@/modules/seasonal/hooks.js'
+  import { CalendarDays, Tv, Clock, Download, RotateCcw, AlertTriangle, Loader, Bug, Search, Pause, Play, MonitorPlay } from 'lucide-svelte'
+  import { openAnimeDetails, canPlayOrGrabEpisode } from '@/modules/seasonal/hooks.js'
+  import { modal } from '@/modules/navigation.js'
   import {
     grabShow,
     grabMissing,
-    grabLatest,
     grabQueue,
     grabDebugLog,
     openGrabDebug,
@@ -216,6 +215,7 @@
     clearTimeout(leaveTimer)
     clearTimeout(grabHoverTimer)
     clearTimeout(progressHoverTimer)
+    clearTimeout(clickTimer)
     clearInterval(airingInterval)
     dubUnsub?.()
     subUnsub?.()
@@ -223,11 +223,20 @@
   })
 
   $: if (card.airingAtInfo) refreshAiringInfo()
-  $: loadEpisodeTitle(media, card?.nextEpisode)
+  $: loadEpisodeTitle(media, card?.nextEpisode ?? card?.upcomingEpisode)
 
   $: airedCount = Math.max(0, card.latestAired || 0)
   $: watchedCount = Math.min(Math.max(0, card.progress || 0), airedCount || card.progress || 0)
   $: behindCount = Math.max(0, card.behind || (airedCount - watchedCount))
+  $: canGrab = canPlayOrGrabEpisode(card) && behindCount > 0
+  /** Latest unwatched episode — actions only target this ep. */
+  $: grabTargetEp = behindCount > 0
+    ? (Number(card.nextEpisode) || watchedCount + 1)
+    : null
+  $: upcomingEp = card.upcomingEpisode
+    ?? media?.nextAiringEpisode?.episode
+    ?? null
+  $: hasAiredActions = grabTargetEp != null
   $: watchedRatio = airedCount > 0
     ? Math.min(1, Math.max(0, watchedCount / airedCount))
     : 0
@@ -239,7 +248,7 @@
 
   // --- AutoGrab: badges only for transient states (queued / downloading / error) ---
   $: showEvents = ($grabQueue || []).filter((ev) => ev?.anilistId === media?.id)
-  $: grabEvent = showEvents.find((ev) => Number(ev.episode) === Number(card.nextEpisode))
+  $: grabEvent = showEvents.find((ev) => grabTargetEp != null && Number(ev.episode) === grabTargetEp)
     || showEvents.find((ev) => ['queued', 'downloading', 'matched', 'failed', 'skipped'].includes(ev.status))
     || null
   $: grabTone = grabEvent
@@ -247,10 +256,11 @@
       : (grabEvent.status === 'downloading' || grabEvent.status === 'queued' || grabEvent.status === 'matched') ? 'down'
         : null
     : null
+  $: grabPaused = grabEvent?.reason === 'paused'
   $: grabLabel = grabEvent ? formatGrabLabel(grabEvent) : ''
   $: grabReason = grabEvent ? eventReasonInfo(grabEvent) : null
   $: showGrabBadge = grabTone === 'down' || grabTone === 'fail'
-  $: showFailActions = grabEvent && (grabEvent.status === 'skipped' || grabEvent.status === 'failed')
+  $: showFailActions = grabEvent && (grabEvent.status === 'skipped' || grabEvent.status === 'failed') && !grabPaused
 
   // Progress bar: blue watched · yellow on-disk unwatched · red missing
   $: diskBehind = mergeDiskWithGrab(card, $localDiskMap, showEvents)
@@ -265,6 +275,7 @@
     : 0
 
   function formatGrabLabel (ev) {
+    if (ev.reason === 'paused') return `Paused · Ep ${ev.episode}`
     if (ev.status === 'downloading') return `Downloading · Ep ${ev.episode}`
     if (ev.status === 'queued' || ev.status === 'matched') return `Queued · Ep ${ev.episode}`
     if (ev.status === 'failed') return `Failed · ${reasonLabel(ev.reason || 'enqueue_failed')}`
@@ -272,14 +283,29 @@
     return ev.status
   }
 
+  function grabStatusText (ev) {
+    if (ev?.reason === 'paused') return 'paused'
+    return ev?.status || ''
+  }
+
   function mergeDiskWithGrab (c, map, events) {
     const base = countBehindDisk(c, map)
     if (!base.behind || !c?.media?.id) return base
     const progress = Math.max(0, Number(c.progress) || 0)
     const aired = Math.max(0, Number(c.latestAired) || 0)
+    const now = Date.now()
+    // Optimistic boost only for freshly-ready grabs (disk scan may lag a beat).
+    // Stale ledger "ready" without files must not paint the yellow bar.
     const readyEps = new Set(
       (events || [])
-        .filter((ev) => ev?.status === 'ready' && Number(ev.episode) > progress && Number(ev.episode) <= aired)
+        .filter((ev) => {
+          if (ev?.status !== 'ready') return false
+          const ep = Number(ev.episode)
+          if (!(ep > progress && ep <= aired)) return false
+          if (map?.[`${c.media.id}:${ep}`]) return true
+          const age = now - Number(ev.updatedAt || 0)
+          return age >= 0 && age < 120_000
+        })
         .map((ev) => Number(ev.episode))
     )
     if (!readyEps.size) return base
@@ -364,8 +390,70 @@
     })
   }
 
-  function onActivate () {
-    playMissedEpisode(card)
+  /** Episode to search / grab / watch for this card. */
+  function targetEpisode () {
+    if (grabTargetEp != null) return grabTargetEp
+    const latest = Number(card?.latestAired)
+    return Number.isFinite(latest) && latest >= 1 ? latest : null
+  }
+
+  /**
+   * @param {{ autoplayBest?: boolean }} [opts]
+   */
+  function openTorrentSearch (opts = {}) {
+    if (!media?.id) return
+    const ep = targetEpisode()
+    if (ep == null) {
+      openAnimeDetails(media)
+      return
+    }
+    modal.open(modal.TORRENT_MENU, { media, episode: ep, autoplayBest: !!opts.autoplayBest })
+  }
+
+  let clickTimer = null
+  const CLICK_DELAY_MS = 280
+
+  function handlePosterClick () {
+    if (clickTimer) clearTimeout(clickTimer)
+    clickTimer = setTimeout(() => {
+      clickTimer = null
+      openTorrentSearch()
+    }, CLICK_DELAY_MS)
+    clickTimer.unref?.()
+  }
+
+  function handlePosterDblClick () {
+    if (clickTimer) {
+      clearTimeout(clickTimer)
+      clickTimer = null
+    }
+    if (grabTargetEp != null) grabNext()
+    else openTorrentSearch()
+  }
+
+  function handlePosterMouseDown (e) {
+    if (e.button === 1) e.preventDefault()
+  }
+
+  /** Middle-click: stream best match for the latest unwatched episode. */
+  function handlePosterAuxClick (e) {
+    if (e.button !== 1) return
+    e.preventDefault()
+    if (clickTimer) {
+      clearTimeout(clickTimer)
+      clickTimer = null
+    }
+    streamBest()
+  }
+
+  function searchNext () {
+    closeMenu()
+    openTorrentSearch()
+  }
+
+  function streamBest () {
+    closeMenu()
+    openTorrentSearch({ autoplayBest: true })
   }
 
   function onContextMenu (e) {
@@ -383,7 +471,7 @@
     openAnimeDetails(media)
   }
 
-  function openManageOverrides () {
+  function openFixTheSearch () {
     closeMenu()
     openOverridesPanel({ anilistId: media?.id })
   }
@@ -422,12 +510,16 @@
       openGrabDebug({ anilistId: media.id })
       return
     }
+    if (!canGrab && !grabEvent?.episode) {
+      openGrabDebug({ anilistId: media.id })
+      return
+    }
     grabbing = true
     try {
       toast.message('Capturing debug sweep…')
       const res = await grabShow({
         anilistId: media.id,
-        episode: grabEvent?.episode || card.nextEpisode,
+        episode: grabEvent?.episode || grabTargetEp,
         debug: true
       })
       console.info('[AutoGrab debug]', res?.debug || res)
@@ -440,35 +532,30 @@
     }
   }
 
-  function openFailOverrides () {
+  function openFailFixSearch () {
     grabHover = false
     openOverridesPanel({ anilistId: media?.id })
   }
 
   function grabNext (e) {
+    if (grabTargetEp == null) return
     const debug = !!e?.shiftKey
     return runGrab(
-      (dbg) => grabShow({ anilistId: media.id, episode: card.nextEpisode, debug: dbg }),
-      `Grabbed ep ${card.nextEpisode}`,
+      (dbg) => grabShow({ anilistId: media.id, episode: grabTargetEp, debug: dbg }),
+      `Downloaded ep ${grabTargetEp}`,
       debug
     )
   }
 
-  function grabLatestEp () {
-    return runGrab(
-      () => grabLatest({ anilistId: media.id, latestAired: card.latestAired }),
-      `Grabbed latest (ep ${card.latestAired})`
-    )
-  }
-
   function grabAllMissing () {
+    if (!airedCount || behindCount < 1) return
     return runGrab(
       () => grabMissing({
         anilistId: media.id,
         progress: card.progress,
         latestAired: card.latestAired
       }),
-      `Grabbing ${behindCount || 1} missing episode${behindCount === 1 ? '' : 's'}`
+      `Downloading ${behindCount || 1} missing episode${behindCount === 1 ? '' : 's'}`
     )
   }
 
@@ -509,8 +596,8 @@
 
   $: showEnabled = $seasonalSettings.perShow?.[media?.id]?.enabled !== false
 
-  /** Reasons where Manage overrides is the most useful next step. */
-  function showOverridesHint (code) {
+  /** Reasons where Fix the search is the most useful next step. */
+  function showFixSearchHint (code) {
     return ['wrong_group', 'no_result', 'no_match', 'wrong_episode', 'parse_failed', 'disabled'].includes(code)
   }
 </script>
@@ -524,25 +611,57 @@
       style="position: fixed; left: {menuX}px; top: {menuY}px; z-index: 100001;"
       role="menu"
     >
-      <button type="button" class="card-menu-item" on:click={grabNext} disabled={grabbing}>
-        <Download size="1.4rem" class="mr-5" /> Grab next (ep {card.nextEpisode})
+      <button type="button" class="card-menu-item" on:click={searchNext} disabled={grabbing || !hasAiredActions}>
+        <Search size="1.4rem" class="menu-icon" />
+        <span class="menu-item-text">Search{#if grabTargetEp != null}{' '}[#{grabTargetEp}]{/if}</span>
+        <span class="mouse-hint" data-btn="left" title="Left click" aria-hidden="true">
+          <svg viewBox="0 0 14 22" width="12" height="18">
+            <rect x="1" y="1" width="12" height="20" rx="6" fill="none" stroke="currentColor" stroke-width="1.4"/>
+            <line x1="7" y1="1" x2="7" y2="9" stroke="currentColor" stroke-width="1.2"/>
+            <line x1="1" y1="9" x2="13" y2="9" stroke="currentColor" stroke-width="1.2"/>
+            <rect x="2.2" y="2.2" width="4.3" height="6.2" rx="1.2" fill="currentColor"/>
+          </svg>
+        </span>
       </button>
-      {#if card.latestAired && card.latestAired !== card.nextEpisode}
-        <button type="button" class="card-menu-item" on:click={grabLatestEp} disabled={grabbing}>
-          <Download size="1.4rem" class="mr-5" /> Grab latest (ep {card.latestAired})
-        </button>
-      {/if}
-      {#if behindCount > 1}
-        <button type="button" class="card-menu-item" on:click={grabAllMissing} disabled={grabbing}>
-          <Download size="1.4rem" class="mr-5" /> Grab all missing (+{behindCount})
-        </button>
-      {/if}
+      <button type="button" class="card-menu-item" on:click={grabNext} disabled={grabbing || !hasAiredActions}>
+        <Download size="1.4rem" class="menu-icon" />
+        <span class="menu-item-text">Download best{#if grabTargetEp != null}{' '}[#{grabTargetEp}]{/if}</span>
+        <span class="mouse-hint" data-btn="dbl" title="Double-click" aria-hidden="true">
+          <svg viewBox="0 0 14 22" width="12" height="18">
+            <rect x="1" y="1" width="12" height="20" rx="6" fill="none" stroke="currentColor" stroke-width="1.4"/>
+            <line x1="7" y1="1" x2="7" y2="9" stroke="currentColor" stroke-width="1.2"/>
+            <line x1="1" y1="9" x2="13" y2="9" stroke="currentColor" stroke-width="1.2"/>
+            <rect x="2.2" y="2.2" width="4.3" height="6.2" rx="1.2" fill="currentColor"/>
+          </svg>
+          <span class="mouse-dbl">2×</span>
+        </span>
+      </button>
+      <button type="button" class="card-menu-item" on:click={grabAllMissing} disabled={grabbing || behindCount < 1}>
+        <Download size="1.4rem" class="menu-icon" />
+        <span class="menu-item-text">Download missing</span>
+      </button>
+      <button type="button" class="card-menu-item" on:click={streamBest} disabled={grabbing || !hasAiredActions}>
+        <Play size="1.4rem" class="menu-icon" />
+        <span class="menu-item-text">Stream best{#if grabTargetEp != null}{' '}[#{grabTargetEp}]{/if}</span>
+        <span class="mouse-hint" data-btn="middle" title="Middle-click" aria-hidden="true">
+          <svg viewBox="0 0 14 22" width="12" height="18">
+            <rect x="1" y="1" width="12" height="20" rx="6" fill="none" stroke="currentColor" stroke-width="1.4"/>
+            <line x1="7" y1="1" x2="7" y2="9" stroke="currentColor" stroke-width="1.2"/>
+            <line x1="1" y1="9" x2="13" y2="9" stroke="currentColor" stroke-width="1.2"/>
+            <rect x="5.7" y="3.2" width="2.6" height="4.4" rx="1" fill="currentColor"/>
+          </svg>
+        </span>
+      </button>
+      <button type="button" class="card-menu-item" disabled title="Coming soon">
+        <MonitorPlay size="1.4rem" class="menu-icon" />
+        <span class="menu-item-text">Watch online</span>
+      </button>
       <div class="menu-sep"></div>
       <button type="button" class="card-menu-item" on:click={openDetails}>Open details</button>
       <button type="button" class="card-menu-item" on:click={() => toggleAutoGrabForShow(!showEnabled)}>
-        {showEnabled ? 'Disable AutoGrab for show' : 'Enable AutoGrab for show'}
+        {showEnabled ? 'Disable AutoGrab for this show' : 'Enable AutoGrab for this show'}
       </button>
-      <button type="button" class="card-menu-item" on:click={openManageOverrides}>Manage overrides…</button>
+      <button type="button" class="card-menu-item" on:click={openFixTheSearch}>Fix the search…</button>
     </div>
   </div>
 {/if}
@@ -575,9 +694,9 @@
       <div class="w-full text-center airing-line" class:text-nowrap={$settings.airingTimeOneLine} class:tight-top={previewMode === 'episode'}>
         {airingInfo.episode}&nbsp;<span class="font-weight-bold" class:text-success={airingInfo.episode.match(/out for/i)} class:text-warning={!!airingInfo.live} class:text-light={!airingInfo.episode.match(/out for/i) && !airingInfo.live}>{airingInfo.time}</span>
       </div>
-    {:else if behindCount > 0}
+    {:else if behindCount > 0 && grabTargetEp != null}
       <div class="w-full text-center airing-line text-muted" class:text-nowrap={$settings.airingTimeOneLine} class:tight-top={previewMode === 'episode'}>
-        Episode {card.nextEpisode}
+        Episode {grabTargetEp}
       </div>
     {/if}
     <div
@@ -587,10 +706,14 @@
       class:has-delay={!!delayNotice}
       role="button"
       tabindex="0"
-      use:click={onActivate}
+      on:click={handlePosterClick}
+      on:dblclick|preventDefault={handlePosterDblClick}
+      on:mousedown={handlePosterMouseDown}
+      on:auxclick={handlePosterAuxClick}
       on:pointerenter={onPosterEnter}
       on:pointerleave={onPosterLeave}
       on:contextmenu={onContextMenu}
+      on:keydown={(e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); openTorrentSearch() } }}
     >
       <SmartImage
         class="d-inline-block cover-img cover-ratio w-full h-full rounded"
@@ -619,6 +742,8 @@
           >
             {#if grabTone === 'fail'}
               <AlertTriangle size="1.35rem" />
+            {:else if grabPaused}
+              <Pause size="1.35rem" />
             {:else if grabEvent.status === 'downloading'}
               <Loader size="1.35rem" class="spin" />
             {:else}
@@ -644,7 +769,7 @@
                 {/if}
               {:else}
                 <div class="grab-hover-meta text-muted">
-                  {#if grabEvent.group}{grabEvent.group} · {/if}{grabEvent.status}
+                  {#if grabEvent.group}{grabEvent.group} · {/if}{grabStatusText(grabEvent)}
                 </div>
               {/if}
               {#if grabEvent.title}
@@ -658,9 +783,9 @@
                   <button type="button" class="grab-hover-btn primary" title="See what AutoGrab tried and how to fix it" on:click|stopPropagation={openFailDebug}>
                     <Bug size="1.2rem" /> Why? Open debug
                   </button>
-                  {#if showOverridesHint(grabReason?.code)}
-                    <button type="button" class="grab-hover-btn" title="Edit title / group overrides" on:click|stopPropagation={openFailOverrides}>
-                      Overrides…
+                  {#if showFixSearchHint(grabReason?.code)}
+                    <button type="button" class="grab-hover-btn" title="Fix the search for this show" on:click|stopPropagation={openFailFixSearch}>
+                      Fix the search…
                     </button>
                   {/if}
                   <button type="button" class="grab-hover-btn" title="Retry" on:click|stopPropagation={() => onRetryGrab(grabEvent)}>
@@ -721,7 +846,16 @@
         {/if}
       </div>
     </div>
-    <div class="text-white font-weight-very-bold font-size-16 title overflow-hidden pointer" use:click={onActivate}>
+    <div
+      class="text-white font-weight-very-bold font-size-16 title overflow-hidden pointer"
+      role="button"
+      tabindex="0"
+      on:click={handlePosterClick}
+      on:dblclick|preventDefault={handlePosterDblClick}
+      on:mousedown={handlePosterMouseDown}
+      on:auxclick={handlePosterAuxClick}
+      on:keydown={(e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); openTorrentSearch() } }}
+    >
       {anilistClient.title(media)}
     </div>
     <div class="d-flex flex-row mt-auto font-weight-medium justify-content-between w-full text-muted">
@@ -1074,6 +1208,7 @@
   .card-menu-item {
     display: flex;
     align-items: center;
+    gap: 0.55rem;
     width: 100%;
     border: none;
     background: transparent;
@@ -1090,12 +1225,36 @@
     opacity: 0.45;
     cursor: default;
   }
+  .menu-icon {
+    flex-shrink: 0;
+    opacity: 0.9;
+  }
+  .menu-item-text {
+    flex: 1;
+    min-width: 0;
+  }
+  .mouse-hint {
+    position: relative;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    flex-shrink: 0;
+    margin-left: 0.35rem;
+    color: rgba(255, 255, 255, 0.55);
+    line-height: 0;
+  }
+  .mouse-dbl {
+    position: absolute;
+    right: -0.55rem;
+    top: -0.35rem;
+    font-size: 0.85rem;
+    font-weight: 700;
+    line-height: 1;
+    color: rgba(255, 255, 255, 0.7);
+  }
   .menu-sep {
     height: 1px;
     margin: 0.35rem 0;
     background: rgba(255, 255, 255, 0.08);
-  }
-  .mr-5 {
-    margin-right: 0.5rem;
   }
 </style>

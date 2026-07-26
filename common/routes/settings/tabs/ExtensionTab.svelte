@@ -103,7 +103,7 @@
     <label for='rss-autofile'>{settings.rssAutofile ? 'On' : 'Off'}</label>
   </div>
 </SettingCard>
-<SettingCard title='Auto-Scrape Results' description={'Automatically scrapes seeder and leecher counts when fetching extension results for torrent selection. When enabled, you\'ll see accurate peer data but results may load slower (5-15 seconds). When disabled, results load instantly but show the counts reported by indexers, which may be outdated. You can always manually scrape using the "Scrape" button in the torrent menu to refresh peer data on demand.'}>
+<SettingCard title='Auto-Scrape Results' description={'Automatically scrapes seeder and leecher counts when fetching extension results for torrent selection. When enabled, you\'ll see accurate peer data but results may load slower (5-15 seconds). When disabled, results load instantly but show the counts reported by indexers, which may be outdated.'}>
   <div class='custom-switch fit-content'>
     <input type='checkbox' id='rss-autoscrape' bind:checked={settings.torrentAutoScrape} />
     <label for='rss-autoscrape'>{settings.torrentAutoScrape ? 'On' : 'Off'}</label>
@@ -120,12 +120,12 @@
 </SettingCard>
 <SettingCard title='Torrent Order' description='Sorts the results by the preferred order. The auto-selected torrent will still consider your Preferred Audio setting.'>
   <select class='form-control bg-dark mw-150 w-150 text-truncate' bind:value={settings.torrentSort}>
-    <option value='seeders' selected>Seeders</option>
-    <option value='smallest' selected>Smallest</option>
-    <option value='new' selected>Newest</option>
-    <option value='old' selected>Oldest</option>
-    <option value='batch' selected>Batch</option>
     <option value='best' selected>Best</option>
+    <option value='seeders'>Seeders</option>
+    <option value='smallest'>Smallest</option>
+    <option value='new'>Newest</option>
+    <option value='old'>Oldest</option>
+    <option value='batch'>Batch</option>
   </select>
 </SettingCard>
 <SettingCard title='Preferred Audio' description='Prioritizes results matching the preferred language, otherwise will default to Japanese. This language will be loaded automatically when the video is loaded.'>

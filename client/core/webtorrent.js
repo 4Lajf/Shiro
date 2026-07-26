@@ -4,6 +4,7 @@ import Client from 'bittorrent-tracker'
 import { hex2bin, arr2hex, text2arr } from 'uint8-util'
 import { makeHash, getInfoHash, hasIntegrity, getProgressAndSize, stringifyQuery, errorToString, TMP } from '@client/lib/util.js'
 import { fontRx, sleep, subRx, videoRx, isValidNumber } from '@/modules/util.js'
+import { findDangerousTorrentFiles, formatDangerousFilesMessage } from '@/modules/torrentSafety.js'
 import { SUPPORTS } from '@/modules/support.js'
 import { spawn } from 'node:child_process'
 import Metadata from '@client/lib/metadata.js'
@@ -110,6 +111,8 @@ export default class TorrentClient extends WebTorrent {
           size: torrent.length,
           staging: torrent.staging,
           progress: torrent.progress,
+          priority: torrent._downloadPriority || 'normal',
+          priorityPaused: !!torrent._priorityPaused,
           numSeeders: torrent.wires.filter(wire => wire.isSeeder).length || 0,
           totalSeeders: torrent?.seeders || 0,
           numLeechers: (torrent.wires.length - torrent.wires.filter(wire => wire.isSeeder).length) || 0,
@@ -165,6 +168,53 @@ export default class TorrentClient extends WebTorrent {
     if (!torrent?.length && !(typeof torrent === 'object' && Object.keys(torrent).length)) return
     const cache = await this.torrentCache.get(torrent?.infoHash || await getInfoHash(torrent))
     this.addTorrent(torrent?.id ?? torrent, cache, true)
+  }
+
+  /**
+   * Always-on safety gate: destroy torrents that contain executables / scripts.
+   * @param {import('webtorrent').Torrent} torrent
+   * @returns {Promise<{ ok: true } | { ok: false, dangerous: string[] }>}
+   */
+  async enforceTorrentSafety (torrent) {
+    if (!torrent || torrent.destroyed || this.destroyed) return { ok: false, dangerous: [] }
+    if (!torrent.files?.length) {
+      await new Promise((resolve) => {
+        if (torrent.ready || torrent.destroyed) return resolve()
+        const done = () => resolve()
+        torrent.once('metadata', done)
+        torrent.once('ready', done)
+        torrent.once('close', done)
+        torrent.once('error', done)
+      })
+    }
+    if (!torrent.files?.length || torrent.destroyed || this.destroyed) {
+      return torrent.destroyed ? { ok: false, dangerous: [] } : { ok: true }
+    }
+
+    const dangerous = findDangerousTorrentFiles(torrent.files.map((f) => f.name))
+    if (!dangerous.length) return { ok: true }
+
+    debug(`Blocked unsafe torrent ${torrent.infoHash}:`, dangerous)
+    for (const file of torrent.files) {
+      try { if (!file._destroyed) file.deselect() } catch (_) {}
+    }
+    this.dispatchError(formatDangerousFilesMessage(dangerous))
+    const hash = torrent.infoHash
+    const wasCurrent = !!torrent.current
+    torrent._removal = true
+    try {
+      await this.remove(torrent, { destroyStore: true })
+    } catch (e) {
+      debug('Failed removing unsafe torrent', e)
+    }
+    if (hash) this.dispatch('untrack', hash)
+    if (wasCurrent) {
+      this.currentFile = null
+      this.dispatch('loaded', {})
+      this.dispatch('files', [])
+    }
+    try { await this.torrentCache.delete(hash) } catch (_) {}
+    return { ok: false, dangerous }
   }
 
   /**
@@ -298,6 +348,7 @@ export default class TorrentClient extends WebTorrent {
     torrent.current = current
     torrent.staging = !current
     torrent.date = new Date(Date.now() - 1_000).toUTCString()
+    torrent._downloadPriority = torrent._downloadPriority || 'normal'
     this.bumpTorrent(torrent)
     // Publish staging as soon as the torrent object exists — don't wait for metadata ready.
     // Otherwise AutoGrab/UI never see the hash while magnets/HTTP resolve.
@@ -309,11 +360,19 @@ export default class TorrentClient extends WebTorrent {
     }, 30_000)
     this.timeouts.push(timeout)
     timeout.unref?.()
+
+    // Always-on: reject torrents that ship executables / scripts (never download them).
+    const safety = await this.enforceTorrentSafety(torrent)
+    if (!safety.ok) return
+
     torrent.once('metadata', () => {
       if (!rescan && torrent.staging && torrent.progress < 1 && !cache?.infoHash) this.dispatch('info', 'Torrent queued for background download. Check the management page for progress...')
     })
     torrent.once('verified', async () => {
       if (this.destroyed || torrent.destroyed) return
+      // Re-check after verify in case file list was incomplete earlier
+      const again = await this.enforceTorrentSafety(torrent)
+      if (!again.ok) return
       if (torrent.current && !torrent.ready && torrent.progress < 1 && !cache?.infoHash) this.dispatch('info', 'Detected already downloaded files. Verifying file integrity. This might take a minute...')
       if (torrent.staging && this.settings.torrentStreamedDownload && (!this.currentFile || this.currentFile.progress === 1)) {
         for (const file of torrent.files) {
@@ -321,8 +380,13 @@ export default class TorrentClient extends WebTorrent {
         }
       }
       if (!rescan && torrent.progress < 1 && (!this.settings.torrentStreamedDownload || torrent.staging) && (torrent.length > await this.storageQuota(torrent.path))) this.dispatchError('File Too Big! This File Exceeds The Selected Drive\'s Available Space. Change Download Location In Torrent Settings To A Drive With More Space And Restart The App!')
+      this.applyDownloadPriorities()
     })
-    if (!torrent.ready) await new Promise(resolve => torrent.once('ready', resolve))
+    if (!torrent.ready) await new Promise(resolve => {
+      if (torrent.destroyed) return resolve()
+      torrent.once('ready', resolve)
+    })
+    if (this.destroyed || torrent.destroyed) return
 
     let interval
     let dataStored = cache
@@ -359,7 +423,10 @@ export default class TorrentClient extends WebTorrent {
     if (torrent.current) {
       this.dispatch('loaded', { id: torrent.magnetURI, ...(torrent.local ? { local: true } : {}), infoHash: torrent.infoHash })
       this.torrentReady(torrent)
-    } else if (torrent.staging && torrent.progress < 1) this.dispatch('staging', torrent.infoHash)
+    } else if (torrent.staging && torrent.progress < 1) {
+      this.dispatch('staging', torrent.infoHash)
+      this.applyDownloadPriorities()
+    }
 
     torrent.once('done', wrapTorrent)
     torrent.once('close', wrapTorrent)
@@ -424,6 +491,7 @@ export default class TorrentClient extends WebTorrent {
         })
       })
     } else await this.seedTorrent(torrent, swapping)
+    this.applyDownloadPriorities()
   }
 
   /**
@@ -444,6 +512,33 @@ export default class TorrentClient extends WebTorrent {
     debug(`Completed torrent: ${torrent.infoHash}:${this.settings.torrentPersist}`)
     torrent._removal = true
     await this.remove(torrent, { destroyStore: !this.settings.torrentPersist })
+  }
+
+  /**
+   * Pause lower-priority staging downloads so higher-priority ones get bandwidth.
+   * high > normal > low; only the highest present tier downloads at once.
+   */
+  applyDownloadPriorities () {
+    if (this.destroyed) return
+    const rank = { high: 3, normal: 2, low: 1 }
+    const downloading = this.torrents.filter(t => !t.destroyed && t.staging && (t.progress ?? 0) < 1)
+    if (!downloading.length) return
+    const maxRank = Math.max(...downloading.map(t => rank[t._downloadPriority || 'normal'] || 2))
+    for (const torrent of downloading) {
+      const p = torrent._downloadPriority || 'normal'
+      const active = (rank[p] || 2) === maxRank
+      torrent._priorityPaused = !active
+      if (!Array.isArray(torrent.files)) continue
+      for (const file of torrent.files) {
+        if (file._destroyed) continue
+        if (active) file.select()
+        else file.deselect()
+      }
+      try {
+        if (active) torrent.resume()
+        else torrent.pause()
+      } catch (_) {}
+    }
   }
 
   /**
@@ -723,6 +818,16 @@ export default class TorrentClient extends WebTorrent {
           torrent._removal = true
           await this.remove(torrent, { destroyStore: false })
         }
+        this.applyDownloadPriorities()
+        break
+      } case 'set_priority': {
+        const hash = data.data?.hash
+        const priority = data.data?.priority
+        if (!hash || !['high', 'normal', 'low'].includes(priority)) break
+        const torrent = this.torrents.find(t => t.infoHash === hash)
+        if (!torrent || torrent.destroyed) break
+        torrent._downloadPriority = priority
+        this.applyDownloadPriorities()
         break
       } case 'untrack': {
         // Payload: hash string (destroy files) or { hash, destroyStore }.

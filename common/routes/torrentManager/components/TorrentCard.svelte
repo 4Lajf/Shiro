@@ -1,9 +1,9 @@
 <script>
-  import { Database, Clapperboard, Projector, EllipsisVertical } from 'lucide-svelte'
-  import { onDestroy, onMount } from 'svelte'
+  import { Database, Clapperboard, Projector, EllipsisVertical, ChevronRight, ChevronLeft } from 'lucide-svelte'
+  import { onDestroy, onMount, tick } from 'svelte'
   import { settings } from '@/modules/settings.js'
   import { fastPrettyBytes } from '@/modules/util.js'
-  import { add, stage, unload, untrack, complete, reannounce, pause } from '@/modules/torrent.js'
+  import { add, stage, unload, untrack, complete, reannounce, pause, setDownloadPriority } from '@/modules/torrent.js'
   import { click } from '@/modules/lib/click.js'
   import { eta, createListener } from '@/modules/util.js'
   import { mediaCache } from '@/modules/cache.js'
@@ -71,55 +71,160 @@
     untrack(infoHash, { destroyStore: true })
   }
 
-  /** Left-click: pause active torrents, resume completed ones. */
-  function handleClick () {
-    if (!infoHash || menuOpen) return
-    if (completed) resumeTorrent()
-    else pauseTorrent()
-  }
-
   let viewOptions = false
   let menuOpen = false
   let menuX = 0
   let menuY = 0
+  let lastMenuX = 0
+  let lastMenuY = 0
+  let menuEl = null
+  let menuLayerEl = null
+  /** @type {{ label: string, items: any[] }[]} */
+  let menuStack = []
+  let pressed = false
+  let pressTimer
+
+  /** Soft-stopped / incomplete completed torrents are treated as paused. */
+  $: isPausedState = !!(completed && (data.paused || data.incomplete))
+
+  function ensureBody (node) {
+    if (node && node.parentNode !== document.body) document.body.appendChild(node)
+  }
 
   function portal (node) {
-    document.body.appendChild(node)
+    ensureBody(node)
     return {
+      update () { ensureBody(node) },
       destroy () {
-        node.remove()
+        if (node.parentNode) node.parentNode.removeChild(node)
       }
     }
+  }
+
+  function setPressed (on) {
+    pressed = on
+    clearTimeout(pressTimer)
+    if (on) {
+      pressTimer = setTimeout(() => { pressed = false }, 180)
+      pressTimer.unref?.()
+    }
+  }
+
+  function onPointerDown (e) {
+    if (e.button !== 0 || !infoHash || menuOpen) return
+    setPressed(true)
+  }
+
+  /** Left-click: pause active torrents, resume completed ones. */
+  function handleClick () {
+    if (!infoHash || menuOpen) return
+    setPressed(true)
+    // Let the press animation paint before pause/resume remounts the row.
+    const run = () => {
+      if (completed) resumeTorrent()
+      else pauseTorrent()
+    }
+    requestAnimationFrame(() => setTimeout(run, 90))
+  }
+
+  onDestroy(() => clearTimeout(pressTimer))
+
+  function clampMenu (clientX, clientY) {
+    if (!menuEl) return
+    const pad = 8
+    const w = menuEl.offsetWidth || 220
+    const h = menuEl.offsetHeight || 200
+    let x = Math.min(Math.max(pad, clientX), Math.max(pad, window.innerWidth - w - pad))
+    let y = Math.min(Math.max(pad, clientY), Math.max(pad, window.innerHeight - h - pad))
+
+    menuEl.style.position = 'fixed'
+    menuEl.style.left = `${x}px`
+    menuEl.style.top = `${y}px`
+
+    const rect = menuEl.getBoundingClientRect()
+    const dx = x - rect.left
+    const dy = y - rect.top
+    if (dx || dy) {
+      x += dx
+      y += dy
+      menuEl.style.left = `${x}px`
+      menuEl.style.top = `${y}px`
+    }
+
+    menuX = x
+    menuY = y
+  }
+
+  async function placeMenu (clientX = lastMenuX, clientY = lastMenuY) {
+    lastMenuX = clientX
+    lastMenuY = clientY
+    menuX = clientX
+    menuY = clientY
+    menuStack = [{ label: 'Options', items: menuItems }]
+    menuOpen = true
+    viewOptions = false
+    await tick()
+    ensureBody(menuLayerEl)
+    clampMenu(clientX, clientY)
+    requestAnimationFrame(() => {
+      ensureBody(menuLayerEl)
+      clampMenu(clientX, clientY)
+    })
   }
 
   function openMenu (e) {
     e.preventDefault()
     e.stopPropagation()
     if (!infoHash) return
-    menuX = Math.min(e.clientX, window.innerWidth - 260)
-    menuY = Math.min(e.clientY, window.innerHeight - 320)
-    menuOpen = true
-    viewOptions = false
+    placeMenu(e.clientX, e.clientY)
   }
 
   function closeMenu () {
     menuOpen = false
+    menuStack = []
   }
 
-  function runMenu (fn) {
+  function runMenu (item) {
+    if (item?.disabled || item?.type === 'separator') return
+    if (item?.children?.length) {
+      menuStack = [...menuStack, { label: item.label, items: item.children }]
+      tick().then(() => clampMenu(lastMenuX, lastMenuY))
+      return
+    }
     closeMenu()
-    fn?.()
+    item?.onSelect?.()
+  }
+
+  function menuBack () {
+    if (menuStack.length <= 1) {
+      closeMenu()
+      return
+    }
+    menuStack = menuStack.slice(0, -1)
+    tick().then(() => clampMenu(lastMenuX, lastMenuY))
   }
 
   $: canResume = completed && !!infoHash && !disableRescan && (data.incomplete || data.paused || settings.value.seedingLimit > 1)
   $: canPause = !completed && !!infoHash
+  $: currentPriority = data.priority || 'normal'
+  $: canSetPriority = !completed && !!infoHash && (data.progress ?? 0) < 1
   $: menuItems = [
-    ...(canPause ? [{ label: 'Pause', close: true, onSelect: () => pauseTorrent() }] : []),
-    ...(canResume ? [{ label: (data.incomplete || data.paused) ? 'Resume' : 'Start Seeding', close: true, onSelect: () => resumeTorrent() }] : []),
+    ...(canPause ? [{ label: 'Pause Download', close: true, onSelect: () => pauseTorrent() }] : []),
+    ...(canResume ? [{ label: isPausedState ? 'Resume' : 'Start Seeding', close: true, onSelect: () => resumeTorrent() }] : []),
     ...(!current && !completed && infoHash ? [{ label: 'Play', close: true, onSelect: () => add(infoHash, search, infoHash) }] : []),
     ...(current && infoHash ? [{ label: 'Stop Playing', close: true, onSelect: () => unload(infoHash, true) }] : []),
-    ...(!completed && !current && data.progress < 1 && settings.value.torrentPersist && infoHash ? [{ label: 'Stop Download', close: true, onSelect: () => unload(infoHash, true) }] : []),
     ...(!completed && !current && data.progress === 1 && settings.value.torrentPersist && infoHash ? [{ label: 'Stop Seeding', close: true, onSelect: () => complete(infoHash) }] : []),
+    ...(canSetPriority ? [
+      { type: 'separator' },
+      {
+        label: 'Priority',
+        children: [
+          { label: 'Low', value: currentPriority === 'low' ? '✓' : undefined, close: true, onSelect: () => setDownloadPriority(infoHash, 'low') },
+          { label: 'Normal', value: currentPriority === 'normal' ? '✓' : undefined, close: true, onSelect: () => setDownloadPriority(infoHash, 'normal') },
+          { label: 'High', value: currentPriority === 'high' ? '✓' : undefined, close: true, onSelect: () => setDownloadPriority(infoHash, 'high') }
+        ]
+      }
+    ] : []),
     { type: 'separator' },
     ...(infoHash ? [{ label: 'Remove from list', close: true, onSelect: () => removeFromList() }] : []),
     ...(infoHash ? [{ label: 'Remove from disk', close: true, onSelect: () => removeFromDisk() }] : []),
@@ -129,21 +234,30 @@
     ...(data.magnetURI ? [{ label: 'Copy Magnet', close: true, onSelect: () => copyToClipboard(data.magnetURI, 'magnet URL') }] : [])
   ].filter((item, i, arr) => !(item.type === 'separator' && (i === 0 || i === arr.length - 1 || arr[i - 1]?.type === 'separator')))
 
-  const { reactive, init } = createListener([`react-${infoHash}`])
+  $: activeMenuItems = menuStack[menuStack.length - 1]?.items || menuItems
+  $: menuDepth = menuStack.length
+
+  const { init } = createListener([`react-${infoHash}`])
   onMount(() => init(true))
   onDestroy(() => init(false, true))
 
   $: progressPct = data.size && !data.missing_pieces ? Math.min(100, Math.max(0, (data.progress || 0) * 100)) : 0
   $: progressLabel = data.size && !data.missing_pieces ? `${progressPct.toFixed(1)}%` : (data.missing_pieces ? '—' : '0.0%')
   $: statusLabel = completed
-    ? (data.paused ? 'Paused' : (data.incomplete ? (data.missing_pieces ? 'Missing Pieces' : 'Incomplete') : 'Completed'))
-    : data.progress === 1
-      ? 'Seeding'
-      : data.size && (data.downloadSpeed || data.uploadSpeed)
-        ? 'Downloading'
-        : !(data.downloadSpeed || data.uploadSpeed) && data.eta > 1000 && data.eta < Infinity && data.progress < 1 && !settings.value.torrentStreamedDownload
-          ? 'Scanning'
-          : data.name ? 'Stalled' : '—'
+    ? (data.missing_pieces
+      ? 'Missing Pieces'
+      : isPausedState
+        ? 'Paused'
+        : 'Completed')
+    : data.priorityPaused
+      ? 'Queued'
+      : data.progress === 1
+        ? 'Seeding'
+        : data.size && (data.downloadSpeed || data.uploadSpeed)
+          ? 'Downloading'
+          : !(data.downloadSpeed || data.uploadSpeed) && data.eta > 1000 && data.eta < Infinity && data.progress < 1 && !settings.value.torrentStreamedDownload
+            ? 'Scanning'
+            : data.name ? 'Stalled' : '—'
   $: etaLabel = data.eta > 0 && data.progress < 1 ? eta(new Date(Date.now() + data.eta)) : '∞'
   $: downLabel = completed ? '—' : `${fastPrettyBytes(data.downloadSpeed || 0)}/s`
   $: upLabel = completed ? '—' : `${fastPrettyBytes(data.uploadSpeed || 0)}/s`
@@ -157,13 +271,14 @@
   role='button'
   tabindex='0'
   class='torrent-card'
-  class:not-reactive={!$reactive || viewOptions || menuOpen}
-  class:bg-error={completed && data.incomplete && !data.paused}
+  class:pressed={pressed}
+  class:not-reactive={viewOptions || menuOpen}
   class:current={current}
   class:option={!!infoHash}
   class:pointer={!!infoHash}
   aria-label={completed ? 'Resume torrent' : 'Pause torrent'}
   use:click={handleClick}
+  on:pointerdown={onPointerDown}
   on:contextmenu={openMenu}
   on:keydown={(e) => {
     if (e.key === 'Enter' || e.key === ' ') {
@@ -184,6 +299,17 @@
             <span class='ep-badge'><Database size='1.5rem' /></span>
           {/if}
           <span class='title-text'>{anilistClient.title($mediaCache[resolvedId])}</span>
+          {#if canSetPriority && currentPriority !== 'normal'}
+            <span class='priority-badge' class:high={currentPriority === 'high'} class:low={currentPriority === 'low'}>
+              {currentPriority === 'high' ? 'High' : 'Low'}
+            </span>
+          {/if}
+        </div>
+      {:else if canSetPriority && currentPriority !== 'normal'}
+        <div class='title-line font-weight-bold'>
+          <span class='priority-badge' class:high={currentPriority === 'high'} class:low={currentPriority === 'low'}>
+            {currentPriority === 'high' ? 'High' : 'Low'}
+          </span>
         </div>
       {/if}
       <div class='file-line text-muted' title={data.name && AnimeResolver.cleanFileName(data.name)}>
@@ -202,7 +328,7 @@
 
   <div class='progress-block'>
     <div class='progress-track'>
-      <div class='progress-fill' class:done={progressPct >= 100} class:paused={completed && data.paused} style='width: {progressPct}%'></div>
+      <div class='progress-fill' class:done={progressPct >= 100 && !isPausedState} class:paused={isPausedState} style='width: {progressPct}%'></div>
     </div>
   </div>
 
@@ -249,15 +375,33 @@
 </div>
 
 {#if menuOpen}
-  <div class='menu-layer' use:portal>
+  <div class='menu-layer' bind:this={menuLayerEl} use:portal>
     <button type='button' class='menu-backdrop' aria-label='Close menu' on:click={closeMenu} on:contextmenu|preventDefault={closeMenu}></button>
-    <div class='card-menu' style='left: {menuX}px; top: {menuY}px;' role='menu'>
-      {#each menuItems as item, i (item.type === 'separator' ? `sep-${i}` : item.label)}
+    <div
+      bind:this={menuEl}
+      class='card-menu'
+      style='position: fixed; left: {menuX}px; top: {menuY}px; z-index: 100001;'
+      role='menu'
+    >
+      {#if menuDepth > 1}
+        <button type='button' class='card-menu-item menu-back' on:click={menuBack}>
+          <ChevronLeft size='1.4rem' class='mr-5' />
+          {menuStack[menuDepth - 1]?.label || 'Back'}
+        </button>
+        <div class='menu-sep'></div>
+      {/if}
+      {#each activeMenuItems as item, i (item.type === 'separator' ? `sep-${i}` : item.label)}
         {#if item.type === 'separator'}
           <div class='menu-sep'></div>
         {:else}
-          <button type='button' class='card-menu-item' disabled={item.disabled} on:click={() => runMenu(item.onSelect)}>
-            {item.label}
+          <button type='button' class='card-menu-item' disabled={item.disabled} on:click={() => runMenu(item)}>
+            <span class='menu-item-label'>{item.label}</span>
+            {#if item.value}
+              <span class='menu-item-value text-muted'>{item.value}</span>
+            {/if}
+            {#if item.children?.length}
+              <ChevronRight size='1.4rem' class='menu-chevron' />
+            {/if}
           </button>
         {/if}
       {/each}
@@ -278,15 +422,41 @@
     color: inherit;
     text-align: left;
     width: 100%;
-    scale: 1 !important;
-    transform: none !important;
+    transform: translateY(0) scale(1);
+    transition: transform 0.12s ease, box-shadow 0.12s ease, filter 0.12s ease, background 0.15s ease, border-color 0.15s ease;
   }
   .torrent-card.option:hover {
     background: rgba(255, 255, 255, 0.04);
     border-color: rgba(255, 255, 255, 0.14);
   }
+  .torrent-card:active:not(.not-reactive),
+  .torrent-card.pressed:not(.not-reactive) {
+    transform: translateY(0.12rem) scale(0.985) !important;
+    filter: brightness(0.88) contrast(1.05) !important;
+    box-shadow: inset 0 0.15rem 0.6rem rgba(0, 0, 0, 0.28) !important;
+    background: rgba(255, 255, 255, 0.06);
+  }
   .torrent-card.current {
     border-color: var(--quaternary-color, #5eb0ef);
+  }
+  .priority-badge {
+    display: inline-flex;
+    align-items: center;
+    flex-shrink: 0;
+    padding: 0.15rem 0.4rem;
+    border-radius: 0.3rem;
+    font-size: 1.05rem;
+    font-weight: 700;
+    letter-spacing: 0.02em;
+    text-transform: uppercase;
+  }
+  .priority-badge.high {
+    background: hsla(145, 55%, 40%, 0.28);
+    color: #8fdfb0;
+  }
+  .priority-badge.low {
+    background: hsla(30, 40%, 40%, 0.28);
+    color: #e0c090;
   }
   .card-top {
     display: flex;
@@ -430,6 +600,7 @@
   .card-menu-item {
     display: flex;
     align-items: center;
+    gap: 0.5rem;
     width: 100%;
     border: 0;
     background: transparent;
@@ -447,6 +618,24 @@
   .card-menu-item:disabled {
     opacity: 0.4;
     cursor: not-allowed;
+  }
+  .menu-item-label {
+    flex: 1;
+    min-width: 0;
+  }
+  .menu-item-value {
+    flex-shrink: 0;
+    font-size: 1.2rem;
+  }
+  .menu-chevron {
+    flex-shrink: 0;
+    opacity: 0.55;
+  }
+  .menu-back {
+    font-weight: 600;
+  }
+  .mr-5 {
+    margin-right: 0.35rem;
   }
   .menu-sep {
     height: 0.1rem;
