@@ -1061,7 +1061,20 @@ class Cache {
       if (cache !== caches.QUERY_RECOMMENDATIONS || this.general.value.settings.queryComplexity === 'Complex') { /* Remap media id's to their respective media in the cache */
         if (data.data?.Page?.media) data.data.Page.media = data.data.Page.media.map(mediaId => mediaCache.value[mediaId])
         if (data.data?.Media) data.data.Media = mediaCache.value[data.data.Media]
-        if (data.data?.MediaListCollection && !key?.includes('token')) data.data.MediaListCollection.lists = (data.data.MediaListCollection.lists || []).map(list => ({ ...list, entries: list.entries.map(entry => ({ ...entry, media: mediaCache.value[entry.media] })) }))
+        if (data.data?.MediaListCollection && !key?.includes('token')) {
+          const lists = (data.data.MediaListCollection.lists || []).map(list => ({
+            ...list,
+            entries: (list.entries || []).map(entry => ({ ...entry, media: mediaCache.value[entry.media] }))
+          }))
+          const total = lists.reduce((n, list) => n + (list.entries?.length || 0), 0)
+          const missing = lists.reduce((n, list) => n + (list.entries?.filter(entry => !entry.media).length || 0), 0)
+          // Media eviction / partial cache wipe can leave list IDs with no media — treat as a miss so we refetch.
+          if (total > 0 && missing / total > 0.5) {
+            debug(`User lists cache has ${missing}/${total} missing media entries, treating as cache miss`)
+            return null
+          }
+          data.data.MediaListCollection.lists = lists
+        }
       }
       return Promise.resolve(data)
     }
@@ -1105,8 +1118,14 @@ class Cache {
           this.updateMedia([res.data.Media], await fillLists)
         } else if (res?.data?.MediaListCollection && !variables.token) {
           const lists = res.data.MediaListCollection.lists || []
-          cacheRes.data.MediaListCollection = { ...res.data.MediaListCollection, lists: lists.map(list => ({ ...list, entries: list.entries.map(entry => ({ ...entry, media: entry.media.id })) })) }
-          this.updateMedia(lists.flatMap(list => list.entries.map(entry => entry.media)))
+          cacheRes.data.MediaListCollection = {
+            ...res.data.MediaListCollection,
+            lists: lists.map(list => ({
+              ...list,
+              entries: (list.entries || []).filter(entry => entry?.media?.id).map(entry => ({ ...entry, media: entry.media.id }))
+            }))
+          }
+          this.updateMedia(lists.flatMap(list => (list.entries || []).map(entry => entry.media).filter(Boolean)))
         }
       }
       this.#update(cache, key, { data: cacheRes, expiry, cachedAt: Date.now() })

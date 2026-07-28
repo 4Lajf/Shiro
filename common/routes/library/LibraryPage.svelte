@@ -25,12 +25,14 @@
     nextPlayEpisode,
     nextDownloadEpisode,
     diskPathsForCard,
+    diskPathsForEpisode,
     availableEpisodes,
     isHashSafeToUntrack,
+    torrentHashesForEpisode,
+    torrentHashEpisodeScope,
     scanLibraryOnOpen
   } from '@/modules/library/index.js'
   import StatusTabs from '@/routes/library/components/StatusTabs.svelte'
-  import DownloadDrawer from '@/routes/library/components/DownloadDrawer.svelte'
   import LibraryShowCard from '@/routes/library/components/LibraryShowCard.svelte'
   import LibraryDetailsPanel from '@/routes/library/components/LibraryDetailsPanel.svelte'
 
@@ -202,46 +204,105 @@
     playAnime(card.media, episode, true)
   }
 
-  async function handleRemove (card) {
-    if (!card?.media) return
-    const paths = diskPathsForCard(card)
-    if (!paths.length) {
-      toast.warning('Nothing to Remove', {
-        description: `No files on disk were found for ${anilistClient.title(card.media)}.`,
-        duration: 6000
-      })
-      return
+  async function untrackHashes (hashes, { destroyStore = true } = {}) {
+    for (const hash of hashes || []) {
+      if (!hash) continue
+      await untrack(hash, { destroyStore })
     }
-    const roots = getLibraryRoots()
-    const { deleted, failed } = await COMMON.deleteFiles(paths, roots)
-    if (deleted?.length) removeDiskPaths(deleted)
+  }
 
-    // Only untrack a completed hash once we're sure nothing library-relevant remains on it for
-    // anyone else: skip when this delete failed for any of this show's own files, or when the
-    // resolved-hash entry (batch releases can map multiple mediaIds per hash) still references
-    // another show.
-    const completedHashes = new Set($completedTorrents.map(torrent => torrent.infoHash))
-    const deleteFailed = (failed?.length || 0) > 0
-    for (const hash of card.torrentHashes || []) {
-      if (completedHashes.has(hash) && isHashSafeToUntrack(hash, card.media.id, { deleteFailed })) {
-        await untrack(hash)
+  async function deleteDiskPaths (card, paths, { label, alsoUntrack = [], untrackRemainingWhenEmpty = false } = {}) {
+    if (!card?.media) return { deleted: [], failed: [] }
+    let deleted = []
+    let failed = []
+    if (paths?.length) {
+      const roots = getLibraryRoots()
+      ;({ deleted, failed } = await COMMON.deleteFiles(paths, roots))
+      if (deleted?.length) removeDiskPaths(deleted)
+    }
+
+    const deletedSet = new Set(deleted || [])
+    const remainingDisk = (card.files || []).filter(f => f.path && !deletedSet.has(f.path))
+    const hashesToDrop = new Set(alsoUntrack || [])
+    // Full clear only: once no scanned files remain, drop completed hashes for this show.
+    if (untrackRemainingWhenEmpty && !remainingDisk.length) {
+      const completedHashes = new Set($completedTorrents.map(torrent => torrent.infoHash))
+      const deleteFailed = (failed?.length || 0) > 0
+      for (const hash of card.torrentHashes || []) {
+        if (completedHashes.has(hash) && isHashSafeToUntrack(hash, card.media.id, { deleteFailed })) {
+          hashesToDrop.add(hash)
+        }
       }
     }
+    if (hashesToDrop.size) await untrackHashes([...hashesToDrop], { destroyStore: true })
 
     if (failed?.length) {
       const allowlistFailure = failed.some(f => /registered library root/i.test(f.message || ''))
-      toast.error('Failed to Remove Some Files', {
+      toast.error('Failed to Delete Some Files', {
         description: allowlistFailure
           ? `${failed.length} file${failed.length === 1 ? '' : 's'} couldn't be deleted because ${failed.length === 1 ? "it isn't" : "they aren't"} under a folder picked via the folder picker this session. Re-pick your library folder in Settings and try again.`
           : failed.map(f => f.message).join('; '),
         duration: 9000
       })
-    } else if (deleted?.length) {
-      toast.success('Removed From Disk', {
-        description: `${deleted.length} file${deleted.length === 1 ? '' : 's'} deleted for ${anilistClient.title(card.media)}.`,
+    } else if (deleted?.length || hashesToDrop.size) {
+      toast.success('Deleted', {
+        description: label
+          || [
+            deleted?.length ? `${deleted.length} file${deleted.length === 1 ? '' : 's'}` : null,
+            hashesToDrop.size ? `${hashesToDrop.size} download${hashesToDrop.size === 1 ? '' : 's'}` : null
+          ].filter(Boolean).join(' · ') + ` removed for ${anilistClient.title(card.media)}.`,
         duration: 5000
       })
     }
+    return { deleted, failed, untracked: [...hashesToDrop] }
+  }
+
+  async function handleRemove (card) {
+    if (!card?.media) return
+    const paths = diskPathsForCard(card)
+    const torrentEps = card.torrentEpisodes || []
+    if (!paths.length && !torrentEps.length && !(card.torrentHashes || []).length) {
+      toast.warning('Nothing to Delete', {
+        description: `No downloaded episodes were found for ${anilistClient.title(card.media)}.`,
+        duration: 6000
+      })
+      return
+    }
+    if (typeof window !== 'undefined' && !window.confirm(`Delete all downloaded files for "${anilistClient.title(card.media)}"?\n\nThis does not remove the anime from your list.`)) return
+    await deleteDiskPaths(card, paths, {
+      alsoUntrack: card.torrentHashes || [],
+      untrackRemainingWhenEmpty: true
+    })
+  }
+
+  async function handleRemoveEpisode (card, episode) {
+    if (!card?.media) return
+    const paths = diskPathsForEpisode(card, episode)
+    const hashes = torrentHashesForEpisode(card.media.id, episode)
+    if (!paths.length && !hashes.length) {
+      toast.warning('Nothing to Delete', {
+        description: `No download found for episode ${episode}.`,
+        duration: 5000
+      })
+      return
+    }
+
+    const batchHashes = hashes.filter(hash => {
+      const scope = torrentHashEpisodeScope(hash, card.media.id, episode)
+      return !scope.exclusive
+    })
+    let msg = `Delete download for episode ${episode}?`
+    if (batchHashes.length) {
+      msg = `Episode ${episode} is part of a batch/multi-episode download. Removing it will delete the whole torrent (other episodes in that download too).\n\nContinue?`
+    } else if (paths.length && !hashes.length) {
+      msg = `Delete downloaded file${paths.length === 1 ? '' : 's'} for episode ${episode}?`
+    }
+
+    if (typeof window !== 'undefined' && !window.confirm(msg)) return
+    await deleteDiskPaths(card, paths, {
+      alsoUntrack: hashes,
+      label: `Episode ${episode} removed.`
+    })
   }
 
   async function handleEpisodeChange (card, nextEpisode) {
@@ -386,6 +447,7 @@
                 onPlay={handlePlay}
                 onDownload={handleDownload}
                 onRemove={handleRemove}
+                onRemoveEpisode={handleRemoveEpisode}
               />
             </div>
           {/if}
@@ -404,13 +466,12 @@
           onPlay={handlePlay}
           onDownload={handleDownload}
           onRemove={handleRemove}
+          onRemoveEpisode={handleRemoveEpisode}
           onClose={closeDetails}
         />
       </div>
     </div>
   {/if}
-
-  <DownloadDrawer />
 </div>
 
 <style>

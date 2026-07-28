@@ -1,5 +1,5 @@
 <script context='module'>
-    import { Download, CloudUpload, CloudDownload, FolderX, FolderCheck, TvMinimalPlay } from 'lucide-svelte'
+    import { Download, CloudUpload, CloudDownload, FolderX, FolderCheck, TvMinimalPlay, Play } from 'lucide-svelte'
     import { settings } from '@/modules/settings.js'
     import { add, stage, loadedTorrent, stagingTorrents, seedingTorrents, completedTorrents } from '@/modules/torrent.js'
     import { getHash } from '@/modules/anime/animehash.js'
@@ -43,10 +43,37 @@
     export let torrentID = null
     export let size = '1.7rem'
     export let strokeWidth = '3'
+    /** @type {'download' | 'watch'} download = queue; watch = stream / play online */
+    export let action = 'download'
+    /** @type {(() => void) | null} */
+    export let onWatch = null
     $: disabled = ($seedingTorrents?.length + $stagingTorrents?.length + 1) >= settings.value.seedingLimit && !settings.value.torrentPersist
     $: activeHash = $loadedTorrent && $stagingTorrents && $seedingTorrents && $completedTorrents && (Array.isArray(hash) ? getActiveHash(hash) : hash)
     $: downloaded = ($completedTorrents.some(torrent => torrent.infoHash === activeHash) && !$completedTorrents.find(torrent => torrent.infoHash === activeHash).incomplete) || $seedingTorrents.some(torrent => torrent.infoHash === activeHash) || $stagingTorrents.some(torrent => torrent.infoHash === activeHash) || $loadedTorrent.infoHash === activeHash
+    $: idleIcon = action === 'watch' ? Play : Download
+    $: idleTitle = action === 'watch'
+      ? 'Watch Online'
+      : (!disabled ? 'Queue for Download' : 'Enable Persist Files or Increase Seeding Limit')
+    $: statusTitle = $completedTorrents.some(torrent => torrent.infoHash === activeHash)
+      ? ($completedTorrents.find(torrent => torrent.infoHash === activeHash).incomplete ? 'Download Incomplete' : 'Download Completed')
+      : $seedingTorrents.some(torrent => torrent.infoHash === activeHash)
+        ? 'Seeding...'
+        : $stagingTorrents.some(torrent => torrent.infoHash === activeHash)
+          ? 'Downloading...'
+          : $loadedTorrent.infoHash === activeHash
+            ? 'Now Playing'
+            : idleTitle
+
+    function activate () {
+      if (action === 'watch') {
+        if (onWatch) onWatch()
+        else if (downloaded) playActive(activeHash, search, torrentID, false)
+        else if (torrentID) add(torrentID, search, activeHash)
+        return
+      }
+      if (!disabled && !downloaded && torrentID) stage(torrentID, search, activeHash)
+    }
 </script>
-<button type='button' class='torrent-button d-flex align-items-center justify-content-center {$$restProps.class}' class:not-allowed={downloaded || disabled} class:not-reactive={downloaded || disabled} disabled={disabled && !downloaded} title='' data-toggle='tooltip' data-placement='left' data-title={$completedTorrents.some(torrent => torrent.infoHash === activeHash) ? ($completedTorrents.find(torrent => torrent.infoHash === activeHash).incomplete ? 'Download Incomplete' : 'Download Completed') : $seedingTorrents.some(torrent => torrent.infoHash === activeHash) ? 'Seeding...' : $stagingTorrents.some(torrent => torrent.infoHash === activeHash) ? 'Downloading...' : $loadedTorrent.infoHash === activeHash ? 'Now Playing' : (!disabled ? 'Queue for Download' : 'Enable Persist Files or Increase Seeding Limit')} use:click={() => { if (!disabled && !downloaded && torrentID) stage(torrentID, search, activeHash) }}>
-    <svelte:component this={$completedTorrents.some(torrent => torrent.infoHash === activeHash) ? ($completedTorrents.find(torrent => torrent.infoHash === activeHash).incomplete ? FolderX : FolderCheck) : $seedingTorrents.some(torrent => torrent.infoHash === activeHash) ? CloudUpload : $stagingTorrents.some(torrent => torrent.infoHash === activeHash) ? CloudDownload : $loadedTorrent.infoHash === activeHash ? TvMinimalPlay : Download} {size} {strokeWidth} style={downloaded ? (`color: ${$completedTorrents.some(torrent => torrent.infoHash === activeHash) ? 'var(--quaternary-color)' : $seedingTorrents.some(torrent => torrent.infoHash === activeHash) ? 'var(--tertiary-color)' : $stagingTorrents.some(torrent => torrent.infoHash === activeHash) ? 'var(--warning-color)' : 'var(--quaternary-color)'}`) : (($completedTorrents.find(torrent => torrent.infoHash === activeHash)?.incomplete ? 'color: var(--error-color)' : ''))} />
+<button type='button' class='torrent-button d-flex align-items-center justify-content-center {$$restProps.class}' class:not-allowed={action === 'download' && (downloaded || disabled)} class:not-reactive={action === 'download' && (downloaded || disabled)} disabled={action === 'download' && disabled && !downloaded} title='' data-toggle='tooltip' data-placement='left' data-title={statusTitle} use:click={activate}>
+    <svelte:component this={$completedTorrents.some(torrent => torrent.infoHash === activeHash) ? ($completedTorrents.find(torrent => torrent.infoHash === activeHash).incomplete ? FolderX : FolderCheck) : $seedingTorrents.some(torrent => torrent.infoHash === activeHash) ? CloudUpload : $stagingTorrents.some(torrent => torrent.infoHash === activeHash) ? CloudDownload : $loadedTorrent.infoHash === activeHash ? TvMinimalPlay : idleIcon} {size} {strokeWidth} style={downloaded ? (`color: ${$completedTorrents.some(torrent => torrent.infoHash === activeHash) ? 'var(--quaternary-color)' : $seedingTorrents.some(torrent => torrent.infoHash === activeHash) ? 'var(--tertiary-color)' : $stagingTorrents.some(torrent => torrent.infoHash === activeHash) ? 'var(--warning-color)' : 'var(--quaternary-color)'}`) : (($completedTorrents.find(torrent => torrent.infoHash === activeHash)?.incomplete ? 'color: var(--error-color)' : ''))} />
 </button>

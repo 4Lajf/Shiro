@@ -29,7 +29,8 @@
           {:else if JSON.stringify(errors)?.match(/extension is not enabled/i) && !errors?.filter(error => !error?.message.match(/extension is not enabled/i))?.length}
             It looks like you haven't added any extension sources, manage your extensions in the settings.
           {:else if JSON.stringify(errors)?.match(/found no results/i)}
-            You can manually specify a torrent by providing a link or file.
+            No torrents were found for this episode.
+            You can paste a magnet link or torrent file in the search box above.
           {:else if errors?.length === 1 && Array.isArray(errors[0].message)}
            {#each errors[0].message.slice(1) as message}
              <div>{message}</div>

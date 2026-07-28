@@ -17,6 +17,8 @@ RUN apt-get update && apt-get install -y \
     && echo "deb [signed-by=/etc/apt/keyrings/nodesource.gpg] https://deb.nodesource.com/node_$NODE_MAJOR.x nodistro main" | tee /etc/apt/sources.list.d/nodesource.list \
     && apt-get update \
     && apt-get install -y nodejs \
+    && corepack enable \
+    && corepack prepare pnpm@10.34.1 --activate \
     && apt-get clean \
     && rm -rf /var/lib/apt/lists/*
 

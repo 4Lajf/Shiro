@@ -413,7 +413,7 @@
   -webkit-tap-highlight-color: transparent;
 }
 
-a[href]:active, button:not([disabled], .not-reactive):active:not([data-sonner-toast] > button), fieldset:not([disabled]):active, input:not([disabled], [type='range'], .not-reactive):active, optgroup:not([disabled]):active, option:not([disabled]):active, select:not([disabled]):active, textarea:not([disabled]):active, details:active, [tabindex]:not([disabled], [tabindex="-1"], [aria-hidden="true"], .seekbar, .dropdown, .scoring, .not-reactive):active, [contenteditable]:active, [controls]:active {
+a[href]:active, button:not([disabled], .not-reactive):active:not([data-sonner-toast] > button), fieldset:not([disabled]):active, optgroup:not([disabled]):active, option:not([disabled]):active, select:not([disabled]):active, details:active, [tabindex]:not([disabled], [tabindex="-1"], [aria-hidden="true"], .seekbar, .dropdown, .scoring, .not-reactive, input, textarea):active, [controls]:active {
   transition: box-shadow 0.1s ease, filter 0.1s ease !important;
   filter: brightness(0.95) contrast(1.05) !important;
   box-shadow: 0 0 2rem hsla(var(--black-color-hsl), 0.1), 0 .4rem .6rem hsla(var(--black-color-hsl), 0.05) !important;
@@ -956,13 +956,12 @@ img[src=''], img[src=' '] {
 }
 
 .load-in {
-  animation: .4s ease 0s 1 load-in;
-  will-change: transform;
+  animation: .35s ease 0s 1 load-in;
+  will-change: opacity;
 }
 @keyframes load-in {
-  0% { transform: translateY(1.5rem) scale(0.98) }
-  60% { transform: translateY(-0.25rem) scale(1.015) }
-  100% { transform: none }
+  0% { opacity: 0 }
+  100% { opacity: 1 }
 }
 
 @keyframes skeleton-swipe {
@@ -1183,7 +1182,7 @@ img[src=''], img[src=' '] {
 }
 
 @media (hover: hover) and (pointer: fine) {
-  button:not([disabled], .card-menu-item), input:not([disabled]), input:not([disabled]):not(.input-group input, .long-input), .input-group:not(:has(input:disabled)):not(:has(input.long-input)):not(.long-input), .icon.text-white:not([disabled]) > svg, .icon.text-dark-light:not([disabled]) > svg, .button:not([disabled]) > svg, .custom-switch:not([disabled]), .form-control:not([disabled], .long-input), .progressive:not([disabled]), .long-input:not([disabled]), .long-button:not([disabled]) {
+  button:not([disabled], .card-menu-item), .icon.text-white:not([disabled]) > svg, .icon.text-dark-light:not([disabled]) > svg, .button:not([disabled]) > svg, .custom-switch:not([disabled]), .progressive:not([disabled]), .long-button:not([disabled]) {
     transition: scale 0.2s ease;
   }
   button.bg-dark:not([disabled]):hover {
@@ -1215,14 +1214,5 @@ img[src=''], img[src=' '] {
   }
   button.btn-square:not([disabled]):hover {
     scale: 1.1;
-  }
-  input:not([disabled]):not(.input-group input, .long-input):hover, .form-control:not([disabled], .input-group input, .long-input):hover {
-    scale: 1.02;
-  }
-  .input-group:hover:not(:has(input:disabled)):not(:has(input.long-input)):not(.long-input) {
-    scale: 1.02;
-  }
-  .long-input:not([disabled]):hover {
-    scale: 1.01;
   }
 }

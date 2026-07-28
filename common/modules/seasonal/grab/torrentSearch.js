@@ -12,15 +12,15 @@ import { anidbEidFromMappings } from '@/modules/anime/aniIds.js'
 import { getSeasonalSettings } from '../settings.js'
 import { collectMediaTitles } from './workQueue.js'
 import { expandTitleVariants, titlesFromAniMappings, stripSeasonWords } from './titleNormalize.js'
-import { buildSearchQueries } from './searchQueries.js'
+import { buildCheapSearchQueries, buildExpandSearchQueries } from './simpleSearchQueries.js'
 import { acceptCandidate } from './filters.js'
-import { scoreReleaseQuality } from './releaseQuality.js'
+  import { scoreReleaseQuality } from './releaseQuality.js'
 import {
   preferenceRank,
   totalReleaseScore,
-  compareReleaseCandidates,
-  comparePreferenceOnly
+  compareReleaseCandidates
 } from './rankCandidates.js'
+import { enrichResultScores, sortEngineFromSettings } from './sortEngine.js'
 import { normalizeTorrentId } from './enqueue.js'
 import { pickEpisodeRules, absoluteFromMappings, seasonHintFromMappings } from './episodeMapping.js'
 import { resolveReleaseToTarget } from './resolve.js'
@@ -36,6 +36,8 @@ const LOG_REJECT_SAMPLES = 12
 
 /** One-shot longer timeout for the next modal cascade (retry after timeouts). */
 let pendingHostTimeoutMs = null
+/** Next modal cascade should also hit extended hosts (TsukiHime) + retry timed-out sources. */
+let pendingIncludeExtended = false
 
 /**
  * Meta from the last modal cascade — timeouts / timings for the torrent UI.
@@ -62,6 +64,11 @@ export function requestLongerHostTimeout (ms = LONG_HOST_TIMEOUT_MS) {
   pendingHostTimeoutMs = Math.max(DEFAULT_HOST_TIMEOUT_MS, Number(ms) || LONG_HOST_TIMEOUT_MS)
 }
 
+/** Ask the next modal search to include extended (slow) hosts. */
+export function requestIncludeExtended () {
+  pendingIncludeExtended = true
+}
+
 function takeHostTimeoutMs (settings) {
   const next = pendingHostTimeoutMs
   pendingHostTimeoutMs = null
@@ -69,6 +76,12 @@ function takeHostTimeoutMs (settings) {
     1000,
     Number(next) || Number(settings?.hostTimeoutMs) || DEFAULT_HOST_TIMEOUT_MS
   )
+}
+
+function takeIncludeExtended () {
+  const next = pendingIncludeExtended
+  pendingIncludeExtended = false
+  return next
 }
 
 /**
@@ -231,6 +244,7 @@ export async function searchNyaaTorrentResults (options) {
 
   const extendedAvailable = !!(target.anilistId || target.anidbAid)
   const hostTimeoutMs = takeHostTimeoutMs(settings)
+  const includeExtended = extendedOnly || takeIncludeExtended()
   if (!extendedOnly) {
     torrentSearchMeta.value = {
       timedOutHosts: [],
@@ -246,7 +260,7 @@ export async function searchNyaaTorrentResults (options) {
     modal: true,
     hostTimeoutMs,
     extendedOnly,
-    includeExtended: extendedOnly
+    includeExtended
   })
   const usenetOn = !!settings.usenet?.enabled
   /** Keep NZB hits even when Usenet is off — UI folds them under an expandable notice. */
@@ -263,7 +277,7 @@ export async function searchNyaaTorrentResults (options) {
       : (cascade.debug?.timings || []),
     hostTimeoutMs: cascade.debug?.hostTimeoutMs || hostTimeoutMs,
     at: Date.now(),
-    extendedDone: extendedOnly || torrentSearchMeta.value.extendedDone,
+    extendedDone: includeExtended || extendedOnly || torrentSearchMeta.value.extendedDone,
     extendedAvailable
   }
   nyaaLog(extendedOnly ? 'extended_cascade' : 'cascade', {
@@ -277,12 +291,17 @@ export async function searchNyaaTorrentResults (options) {
     sample: items.slice(0, 8).map((i) => ({ title: i.title, host: i.host, kind: i.kind }))
   })
 
-  // If cascade returned nothing, fall back to legacy Nyaa query loop (primary search only)
+  // If cascade returned nothing, fall back to cheap→expand Nyaa waves
   let fallbackQueries = []
   if (!items.length && !extendedOnly) {
-    const querySpecs = buildSearchQueries(target, settings)
+    const cheap = buildCheapSearchQueries(target, settings, { maxQueries: 3 })
+    const expand = buildExpandSearchQueries(target, settings, {
+      maxQueries: 10,
+      excludeQs: cheap.map((s) => s.q)
+    })
+    const querySpecs = [...cheap, ...expand]
     fallbackQueries = querySpecs.map((s) => s.q)
-    nyaaLog('queries_fallback', querySpecs.map((s) => ({ q: s.q, role: s.role })))
+    nyaaLog('queries_fallback', querySpecs.map((s) => ({ q: s.q, role: s.role, wave: s.wave })))
     for (let i = 0; i < querySpecs.length; i++) {
       const spec = querySpecs[i]
       const q = spec.q
@@ -380,17 +399,22 @@ export async function searchNyaaTorrentResults (options) {
       return { item, parsed: parsedForFilter, reject: verdict.reason || 'other' }
     }
 
+    const engine = sortEngineFromSettings(settings)
     const quality = scoreReleaseQuality(item.title, parsedForFilter, {
-      preferredResolution: target.resolution || settings.resolution
+      preferredResolution: target.resolution || settings.resolution,
+      preferredCodecs: engine.preferredCodecs,
+      assumeDefaults: !(item.seadex || item.seadexBest)
     })
     const kind = item.kind === 'nzb' ? 'nzb' : 'torrent'
     const totalScore = kind === 'nzb'
       ? quality
       : totalReleaseScore(item.title, parsedForFilter, {
         preferredResolution: target.resolution || settings.resolution,
+        preferredCodecs: engine.preferredCodecs,
+        assumeDefaults: !(item.seadex || item.seadexBest),
         seeders: item.seeders
       })
-    return {
+    const row = {
       item,
       parsed: parsedForFilter,
       preferenceRank: preferenceRank(parsedForFilter, target, settings, item),
@@ -401,8 +425,16 @@ export async function searchNyaaTorrentResults (options) {
       seadex: !!item.seadex,
       seadexBest: !!item.seadexBest,
       kind,
-      host: item.host
+      host: item.host,
+      title: item.title,
+      parseObject: parsedForFilter
     }
+    enrichResultScores(row, {
+      preferredResolution: target.resolution || settings.resolution,
+      preferredCodecs: engine.preferredCodecs,
+      seadex: !!(item.seadex || item.seadexBest)
+    })
+    return row
   }))
 
   for (const row of judged) {
@@ -414,12 +446,13 @@ export async function searchNyaaTorrentResults (options) {
   }
 
   const trustedFirst = settings.trustedFirst !== false
-  const rankOpts = { trustedFirst }
+  const engine = sortEngineFromSettings(settings)
+  const rankOpts = { trustedFirst, sortEngine: engine, settings, target }
 
-  // "Best Release" badge: preference/quality winner (seed penalty does not decide the badge)
-  const bestPref = [...accepted].sort((a, b) => comparePreferenceOnly(a, b, rankOpts))[0] || null
+  // "Best Release" badge = same Sort Engine winner as list / AutoGrab order
+  const bestPref = [...accepted].sort((a, b) => compareReleaseCandidates(a, b, rankOpts))[0] || null
 
-  // Display / AutoGrab-aligned order: seed health can push a "Best" card down the list
+  // Display order matches AutoGrab pick (seed health included when Sort Engine weighs it)
   accepted.sort((a, b) => compareReleaseCandidates(a, b, rankOpts))
 
   nyaaLog('filter', {
@@ -451,27 +484,35 @@ export async function searchNyaaTorrentResults (options) {
     })
   }
 
-  return accepted.map(({ item, preferenceRank: rank, qualityScore, totalScore }) => ({
-    title: item.title,
-    link: item.kind === 'nzb' ? (item.nzbUrl || item.link || '') : normalizeTorrentId(item),
-    seeders: item.seeders || 0,
-    leechers: 0,
-    downloads: 0,
-    hash: item.infoHash || '',
-    size: parseNyaaSize(item.size),
-    date: item.pubDate ? new Date(item.pubDate) : new Date(),
-    accuracy: rank <= 5 ? 'high' : 'medium',
-    type: bestPref && item.infoHash && bestPref.item.infoHash === item.infoHash ? 'best' : 'alt',
-    trusted: !!item.trusted,
-    remake: !!item.remake,
-    qualityScore,
-    totalScore,
-    kind: item.kind === 'nzb' ? 'nzb' : 'torrent',
-    nzbUrl: item.nzbUrl || (item.kind === 'nzb' ? item.link : undefined),
-    /** True when this is an NZB hit but Usenet download client is not configured */
-    usenetUnconfigured: item.kind === 'nzb' && !usenetOn,
-    seadex: !!item.seadex,
-    seadexBest: !!item.seadexBest,
-    host: item.host
-  })).filter((r) => r.link || r.hash || r.nzbUrl)
+  return accepted.map((row) => {
+    const { item, preferenceRank: rank, qualityScore, totalScore } = row
+    return {
+      title: item.title,
+      link: item.kind === 'nzb' ? (item.nzbUrl || item.link || '') : normalizeTorrentId(item),
+      seeders: item.seeders || 0,
+      leechers: 0,
+      downloads: 0,
+      hash: item.infoHash || '',
+      size: parseNyaaSize(item.size),
+      date: item.pubDate ? new Date(item.pubDate) : new Date(),
+      accuracy: rank <= 5 ? 'high' : 'medium',
+      type: bestPref && item.infoHash && bestPref.item.infoHash === item.infoHash ? 'best' : 'alt',
+      trusted: !!item.trusted,
+      remake: !!item.remake,
+      qualityScore,
+      totalScore,
+      preferenceRank: rank,
+      _breakdown: row._breakdown,
+      _axis: row._axis,
+      _codec: row._codec,
+      _audio: row._audio,
+      kind: item.kind === 'nzb' ? 'nzb' : 'torrent',
+      nzbUrl: item.nzbUrl || (item.kind === 'nzb' ? item.link : undefined),
+      /** True when this is an NZB hit but Usenet download client is not configured */
+      usenetUnconfigured: item.kind === 'nzb' && !usenetOn,
+      seadex: !!item.seadex,
+      seadexBest: !!item.seadexBest,
+      host: item.host
+    }
+  }).filter((r) => r.link || r.hash || r.nzbUrl)
 }

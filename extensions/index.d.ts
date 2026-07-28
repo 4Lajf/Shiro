@@ -78,6 +78,26 @@ export interface TorrentResult {
     size: number
     date: Date
     type?: 'batch' | 'best' | 'alt'
+    /** Nyaa trusted flag when provided by the source */
+    trusted?: boolean
+    /** Nyaa remake flag when provided by the source */
+    remake?: boolean
+    /** Perceived quality score (higher = better); used for Best ranking */
+    qualityScore?: number
+    /** qualityScore + seed-health penalty/boost */
+    totalScore?: number
+    /** Fansub/resolution preference rank (lower = better); used by shared sorter */
+    preferenceRank?: number
+    /** Curated on SeaDex (https://releases.moe) */
+    seadex?: boolean
+    /** SeaDex isBest flag */
+    seadexBest?: boolean
+    /** Delivery kind — NZB when from Newznab / AT·Tsuki nzb_url */
+    kind?: 'torrent' | 'nzb'
+    nzbUrl?: string
+    /** NZB found but Seasonal → Usenet is off / not configured for download */
+    usenetUnconfigured?: boolean
+    host?: string
 }
 
 export interface TorrentQuery {

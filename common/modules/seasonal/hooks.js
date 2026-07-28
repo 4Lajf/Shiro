@@ -16,12 +16,34 @@ export function openAnimeDetails (media) {
 }
 
 /**
- * Play the next needed episode (torrent search / stream).
+ * True when this card's nextEpisode is an aired episode we can play/search/grab.
+ * @param {import('./types.js').MissedCard} card
+ */
+export function canPlayOrGrabEpisode (card) {
+  const ep = Number(card?.nextEpisode)
+  if (!Number.isFinite(ep) || ep < 1) return false
+  const aired = Number(card?.latestAired) || 0
+  if (aired > 0 && ep > aired) return false
+  return true
+}
+
+/**
+ * Play / search the next needed *aired* episode.
+ * If the next episode hasn't aired yet, open torrent search for the latest aired episode instead.
  * @param {import('./types.js').MissedCard} card
  */
 export function playMissedEpisode (card) {
   if (!card?.media?.id) return
-  handlePlay(card.media.id, card.nextEpisode, true)
+  if (canPlayOrGrabEpisode(card)) {
+    handlePlay(card.media.id, card.nextEpisode, true)
+    return
+  }
+  const latest = Number(card.latestAired)
+  if (Number.isFinite(latest) && latest >= 1) {
+    handlePlay(card.media.id, latest, true)
+    return
+  }
+  openAnimeDetails(card.media)
 }
 
 /**

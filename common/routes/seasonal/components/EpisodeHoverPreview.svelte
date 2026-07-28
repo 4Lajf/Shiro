@@ -7,7 +7,7 @@
   import { click } from '@/modules/lib/click.js'
   import { settings } from '@/modules/settings.js'
   import { CalendarDays, Clock, Play, Timer } from 'lucide-svelte'
-  import { playMissedEpisode } from '@/modules/seasonal/hooks.js'
+  import { openAnimeDetails, playMissedEpisode, canPlayOrGrabEpisode } from '@/modules/seasonal/hooks.js'
 
   /** @type {import('@/modules/seasonal/types.js').MissedCard} */
   export let card
@@ -15,12 +15,12 @@
   export let media
   export let element
 
-  const episode = card?.nextEpisode
+  const episode = card?.nextEpisode ?? card?.upcomingEpisode
   const progress = card?.progress ?? media?.mediaListEntry?.progress ?? 0
   const hasSpoiler = $settings.spoilerStatus.includes(media?.mediaListEntry?.status ?? 'NOTONLIST')
-  const isSpoiler = hasSpoiler && progress < episode
-  const aired = card?.airsAtMs != null && card.airsAtMs <= Date.now()
-  const watched = progress >= episode
+  const isSpoiler = episode != null && hasSpoiler && progress < episode
+  const aired = canPlayOrGrabEpisode(card)
+  const watched = episode != null && progress >= episode
 
   let meta = null
   let loaded = false
@@ -61,6 +61,10 @@
   })
 
   function play () {
+    if (!aired) {
+      openAnimeDetails(media)
+      return
+    }
     playMissedEpisode(card)
   }
 </script>
@@ -74,7 +78,7 @@
   on:scroll={(e) => { e.target.scrollTop = 0 }}
   role="button"
   tabindex="-1"
-  title={watched ? 'Rewatch episode' : aired ? 'Watch episode' : 'Search episode'}
+  title={watched ? 'Rewatch episode' : aired ? 'Watch episode' : 'Not aired yet'}
 >
   <div class="banner position-relative bg-black">
     <div class="ratio-16-9 w-full h-full clip-0">
@@ -87,7 +91,7 @@
     <div class="banner-meta position-absolute left-0 right-0 bottom-0 d-flex justify-content-between align-items-end px-15 pb-10 text-white z-10">
       <span class="font-weight-bold font-size-14 d-flex align-items-center">
         <Play class="pr-5" fill="currentColor" size="1.8rem" />
-        Episode {episode}
+        {#if episode != null}Episode {episode}{:else}Upcoming{/if}
       </span>
       {#if length}
         <span class="font-size-12 d-flex align-items-center">

@@ -13,11 +13,36 @@
  * playable path yet, but it's not "missing" either — `handlePlay`/`handleDownload` should treat
  * it the same as an on-disk file rather than re-triggering a search/download for it.
  *
- * @param {{ files?: Array<{ episode: number }>, torrentEpisodes?: number[] }} card
+ * Episode numbers are always coerced to Number so Set lookups stay consistent (string "2" vs 2
+ * previously made an episode look "Watched" while still being deletable, or vice versa).
+ *
+ * @param {{ files?: Array<{ episode?: number | string }>, torrentEpisodes?: Array<number | string> }} card
  * @returns {Set<number>}
  */
 export function availableEpisodes (card) {
-  return new Set([...(card?.files || []).map(f => f.episode), ...(card?.torrentEpisodes || [])])
+  const out = new Set()
+  for (const f of card?.files || []) {
+    const ep = Number(f?.episode)
+    if (Number.isFinite(ep) && ep > 0) out.add(ep)
+  }
+  for (const n of card?.torrentEpisodes || []) {
+    const ep = Number(n)
+    if (Number.isFinite(ep) && ep > 0) out.add(ep)
+  }
+  return out
+}
+
+/**
+ * Whether this episode has a deletable download (scanned file path and/or torrent client entry).
+ * @param {{ files?: Array<{ path?: string, episode?: number | string }>, torrentEpisodes?: Array<number | string> }} card
+ * @param {number | string} episode
+ * @returns {boolean}
+ */
+export function episodeHasDownload (card, episode) {
+  const ep = Number(episode)
+  if (!Number.isFinite(ep) || ep < 1) return false
+  if ((card?.files || []).some(f => Number(f.episode) === ep && f.path)) return true
+  return (card?.torrentEpisodes || []).some(n => Number(n) === ep)
 }
 
 /**
@@ -61,6 +86,21 @@ export function nextDownloadEpisode (card) {
  */
 export function diskPathsForCard (card) {
   return (card?.files || []).map(f => f.path).filter(Boolean)
+}
+
+/**
+ * Disk file paths for a single episode on a card.
+ *
+ * @param {{ files?: Array<{ path?: string, episode?: number }> }} card
+ * @param {number} episode
+ * @returns {string[]}
+ */
+export function diskPathsForEpisode (card, episode) {
+  const ep = Number(episode)
+  if (!Number.isFinite(ep) || ep < 1) return []
+  return (card?.files || [])
+    .filter(f => Number(f.episode) === ep && f.path)
+    .map(f => f.path)
 }
 
 /**

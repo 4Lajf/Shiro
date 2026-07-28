@@ -1,21 +1,24 @@
 import { writable } from 'simple-store-svelte'
 import { SEASONAL } from '@/modules/bridge.js'
 import { getSeasonalSettings, seasonalSettings } from '../settings.js'
-import { buildGrabWorkQueue, pickAcceptableRelease, inQuietHours, parseReleaseTitle, acceptCandidate, releaseMatchesTargetTitles } from './index.js'
+import { buildGrabWorkQueue, pickAcceptableRelease, inQuietHours } from './index.js'
 import { enqueueCandidate, isAlreadyLocal } from './enqueue.js'
 import { startStatusBridge } from './statusBridge.js'
 import { ensureRelations, mapEpisode } from './relations.js'
-import { ensureTitleOverrides, overrideTitlesFor } from './titleOverrides.js'
+import { overrideTitlesFor } from './titleOverrides.js'
 import { getSeasonalListEntries } from '../listTargets.js'
 import Helper from '@/modules/providers/helper.js'
 import { tryPriorEpisodeProbe } from './priorProbe.js'
 import { buildSearchQueries } from './searchQueries.js'
+import { cascadeSearch } from './cascadeSearch.js'
+import { classifyNsfwMode } from './nsfwHosts.js'
+import { settings as appSettings } from '@/modules/settings.js'
 import Debug from 'debug'
 
 const debug = Debug('ui:seasonal:grab')
 
-const MAX_SEARCHES_PER_SWEEP = 20
-const SEARCH_GAP_MS = 450
+const MAX_SEARCHES_PER_SWEEP = 10
+const SEARCH_GAP_MS = 600
 
 export { buildSearchQueries }
 const MAX_ENQUEUES_PER_SWEEP = 8
@@ -216,93 +219,102 @@ async function processTargetBody (target, settings, opts, stats) {
   }
 
   // Merge per-show / global override titles into search set
-  const extra = await overrideTitlesFor(target.anilistId)
+  const extra = overrideTitlesFor(target.anilistId)
   if (extra.length) {
+    const seasonNum = Number(target.seasonHint)
+    const seasonKnown = Number.isFinite(seasonNum) && seasonNum > 1
+    const taggedExtra = extra.map((t) => {
+      const s = String(t || '').trim()
+      if (!s || !seasonKnown || /\bs\d+\b/i.test(s)) return s
+      return `${s} S${seasonNum}`
+    }).filter(Boolean)
     target = {
       ...target,
       titles: [...new Set([...target.titles, ...extra])],
-      searchQueries: [...new Set([...(target.searchQueries || []), ...extra])]
+      searchQueries: [...new Set([...(target.searchQueries || []), ...taggedExtra])]
     }
   }
 
   // Relations: if continuous numbering maps our nextEpisode elsewhere, still search local ep
   await mapEpisode(target.anilistId, target.nextEpisode)
 
-  /**
-   * @param {import('./types.js').GrabTarget} t
-   * @param {string} [phase]
-   */
-  async function runSearchPass (t, phase = 'primary') {
-    const querySpecs = buildSearchQueries(t, settings)
-    /** @type {import('./types.js').NyaaItem[]} */
-    let items = []
-    for (const spec of querySpecs) {
-      const q = typeof spec === 'string' ? spec : spec.q
-      if (stats.searched >= MAX_SEARCHES_PER_SWEEP) break
-      stats.searched++
-      const res = await SEASONAL.searchNyaa(q, { trustedOnly: false })
-      if (dbg) {
-        dbg.queries.push({
-          q,
-          ok: !!res?.ok,
-          count: res?.items?.length || 0,
-          error: res?.ok ? undefined : (res?.error || 'search_failed'),
-          phase,
-          role: typeof spec === 'string' ? undefined : spec.role,
-          label: typeof spec === 'string' ? undefined : spec.label,
-          episode: typeof spec === 'string' ? undefined : spec.episode,
-          groupHint: typeof spec === 'string' ? undefined : spec.groupHint
-        })
-      }
-      if (res?.ok && res.items?.length) items = mergeItems(items, res.items)
-      await sleep(SEARCH_GAP_MS)
-    }
-
-    if (dbg && phase === 'primary') {
-      dbg.itemCount = items.length
-      dbg.sampleTitles = items.slice(0, 8).map((it) => it.title)
-      dbg.allTitles = items.map((it) => it.title).filter(Boolean)
-      dbg.preferredGroups = (settings.groups || []).slice()
-      dbg.targetEpisode = t.nextEpisode
-      dbg.absoluteEpisode = t.absoluteEpisode
-      dbg.episodeNumbering = t.episodeNumbering || null
-    } else if (dbg) {
-      dbg.probeItemCount = items.length
-      dbg.probeSampleTitles = items.slice(0, 6).map((it) => it.title)
-    }
-
-    if (!items.length) {
-      return { ok: false, reason: 'no_result', items, result: null, skips: [] }
-    }
-
-    const seenSet = new Set()
-    for (const it of items) {
-      if (!it.infoHash) continue
-      const f = await SEASONAL.ledgerFlags({ infoHash: it.infoHash })
-      if (f?.seenHash) seenSet.add(it.infoHash)
-    }
-
-    const result = await pickAcceptableRelease(items, t, settings, {
-      isSeenHash: (h) => (opts.manual ? false : seenSet.has(h)),
-      isClaimed: () => (opts.manual ? false : !!flags?.claimedEpisode)
+  const nsfwMode = classifyNsfwMode(
+    { id: target.anilistId, isAdult: target.mediaIsAdult, genres: target.mediaGenres || [] },
+    { adult: appSettings.value?.adult || 'none' }
+  )
+  if (nsfwMode == null) {
+    stats.skipped++
+    await SEASONAL.upsertGrab({
+      anilistId: target.anilistId,
+      episode: target.nextEpisode,
+      status: 'skipped',
+      reason: 'adult_blocked',
+      displayTitle: target.displayTitle,
+      cover: target.cover,
+      updatedAt: Date.now()
     })
-
-    if (dbg && result?.pick) dbg.pick = result.pick
-
-    if (!result.ok || !result.item) {
-      const lastSkip = result.skips?.[result.skips.length - 1]
-      const { dominant } = tallySkips(result.skips)
-      const reason = dominant || result.reason || lastSkip?.reason || 'no_match'
-      return { ok: false, reason, items, result, skips: result.skips || [] }
+    if (dbg) {
+      dbg.outcome = 'adult_blocked'
+      dbg.reason = 'settings.adult blocks this media'
+      activeDebugTargets?.push(dbg)
     }
-    return { ok: true, reason: null, items, result, skips: result.skips || [] }
+    return
   }
 
-  let pass = await runSearchPass(target, 'primary')
+  if (stats.searched >= MAX_SEARCHES_PER_SWEEP) return
+  stats.searched++
+
+  /** @type {Set<string>} */
+  const seenSet = new Set()
+  const cascadeOpts = {
+    ledger: {
+      isSeenHash: (h) => (opts.manual ? false : seenSet.has(h)),
+      isClaimed: () => (opts.manual ? false : !!flags?.claimedEpisode)
+    },
+    debug: !!opts.debug,
+    // Automatic polls: one API request at a time. Manual grab keeps parallel fan-out.
+    serial: !opts.manual,
+    requestGapMs: opts.manual ? 0 : SEARCH_GAP_MS
+  }
+  const cascade = await cascadeSearch(target, settings, cascadeOpts)
+
+  for (const it of cascade.items || []) {
+    if (!it.infoHash || seenSet.has(it.infoHash)) continue
+    const f = await SEASONAL.ledgerFlags({ infoHash: it.infoHash })
+    if (f?.seenHash) seenSet.add(it.infoHash)
+  }
+
+  if (dbg) {
+    dbg.itemCount = cascade.items?.length || 0
+    dbg.sampleTitles = (cascade.items || []).slice(0, 8).map((it) => it.title)
+    dbg.allTitles = (cascade.items || []).map((it) => it.title).filter(Boolean)
+    dbg.preferredGroups = (settings.groups || []).slice()
+    dbg.targetEpisode = target.nextEpisode
+    dbg.absoluteEpisode = target.absoluteEpisode
+    dbg.episodeNumbering = target.episodeNumbering || null
+    dbg.cascade = cascade.debug
+    if (cascade.pick) dbg.pick = cascade.pick
+    dbg.queries = (cascade.debug?.waves || []).map((w) => ({
+      q: `${w.wave}:${w.host}`,
+      ok: !!w.ok,
+      count: w.count || 0,
+      error: w.error,
+      phase: 'cascade'
+    }))
+  }
+
+  let pass = cascade.ok && cascade.item
+    ? { ok: true, reason: null, items: cascade.items, result: cascade, skips: cascade.skips || [] }
+    : {
+        ok: false,
+        reason: cascade.reason || 'no_match',
+        items: cascade.items || [],
+        result: cascade,
+        skips: cascade.skips || []
+      }
   let activeTarget = target
 
-  const missReasons = new Set(['no_result', 'no_match', 'wrong_episode', 'parse_failed'])
-  if (!pass.ok && missReasons.has(pass.reason) && target.nextEpisode > 1 && stats.searched < MAX_SEARCHES_PER_SWEEP) {
+  if (!pass.ok && pass.reason === 'no_result' && target.nextEpisode > 1 && stats.searched < MAX_SEARCHES_PER_SWEEP) {
     const probe = await tryPriorEpisodeProbe(target, settings, {
       searchNyaa: async (q) => {
         if (stats.searched >= MAX_SEARCHES_PER_SWEEP) return { ok: false, items: [], error: 'budget' }
@@ -322,8 +334,22 @@ async function processTargetBody (target, settings, opts, stats) {
     }
     if (probe.ok && probe.target) {
       activeTarget = probe.target
-      pass = await runSearchPass(activeTarget, 'probe-retry')
-      if (dbg && pass.ok) dbg.probeRecovered = true
+      stats.searched++
+      const retry = await cascadeSearch(activeTarget, settings, {
+        ...cascadeOpts,
+        ledger: {
+          isSeenHash: (h) => (opts.manual ? false : seenSet.has(h)),
+          isClaimed: () => false
+        },
+        debug: false
+      })
+      if (retry.ok && retry.item) {
+        pass = { ok: true, reason: null, items: retry.items, result: retry, skips: retry.skips || [] }
+        if (dbg) {
+          dbg.probeRecovered = true
+          dbg.cascade = retry.debug
+        }
+      }
     }
   }
 
@@ -332,11 +358,16 @@ async function processTargetBody (target, settings, opts, stats) {
     const lastSkip = pass.skips?.[pass.skips.length - 1]
     const { reasons, samples, all, dominant } = tallySkips(pass.skips)
     const reason = dominant || pass.reason || lastSkip?.reason || 'no_match'
+    const missingEid = !!cascade.debug?.missingAnidbEid ||
+      (cascade.debug?.hostsSkipped || []).some((s) => s.host === 'animetosho' && s.reason === 'missing_eid')
+    const surfaced = (reason === 'no_result' || reason === 'no_match') && missingEid
+      ? 'missing_anidb_eid'
+      : reason
     await SEASONAL.upsertGrab({
       anilistId: target.anilistId,
       episode: target.nextEpisode,
       status: 'skipped',
-      reason,
+      reason: surfaced,
       title: lastSkip?.title,
       group: lastSkip?.group,
       displayTitle: target.displayTitle,
@@ -344,8 +375,14 @@ async function processTargetBody (target, settings, opts, stats) {
       updatedAt: Date.now()
     })
     if (dbg) {
-      dbg.outcome = reason === 'no_result' ? 'no_result' : 'filtered'
-      dbg.reason = reason === 'no_result' ? 'Nyaa returned 0 items for all queries' : reason
+      dbg.outcome = surfaced === 'no_result' || surfaced === 'adult_blocked'
+        ? surfaced
+        : 'filtered'
+      dbg.reason = surfaced === 'no_result'
+        ? 'No acceptable candidates from cascade hosts'
+        : surfaced
+      dbg.missingAnidbEid = missingEid
+      if (cascade.debug?.queryHits) dbg.queryHits = cascade.debug.queryHits
       if (Object.keys(reasons).length) {
         dbg.skipReasons = reasons
         dbg.skipSamples = samples
@@ -375,13 +412,14 @@ async function processTargetBody (target, settings, opts, stats) {
       parsedEpisode: result.pick?.winner?.parsedEpisode,
       matchedEpisode: result.pick?.winner?.matchedEpisode,
       resolution: result.pick?.winner?.resolution,
-      preferredSlot: result.pick?.winner?.preferredSlot
+      preferredSlot: result.pick?.winner?.preferredSlot,
+      kind: result.kind || result.pick?.winner?.kind
     }]
   }
   const enq = await enqueueCandidate({ item: result.item, target: activeTarget, event: result.event })
   if (enq.ok) stats.enqueued++
   if (dbg) {
-    dbg.outcome = enq.ok ? (enq.alreadyLocal ? 'already_local' : 'enqueued') : 'enqueue_failed'
+    dbg.outcome = enq.ok ? (enq.alreadyLocal ? 'already_local' : (enq.queuedNzb ? 'queued_nzb' : 'enqueued')) : 'enqueue_failed'
     dbg.reason = enq.ok
       ? result.event?.title
       : (enq.detail?.message || enq.reason || 'enqueue_failed')
@@ -389,76 +427,15 @@ async function processTargetBody (target, settings, opts, stats) {
     dbg.pickedHash = result.item?.infoHash
     dbg.pickedGroup = result.event?.group
     dbg.enqueue = enq.ok
-      ? { ok: true, alreadyLocal: !!enq.alreadyLocal }
+      ? { ok: true, alreadyLocal: !!enq.alreadyLocal, queuedNzb: !!enq.queuedNzb }
       : { ok: false, reason: enq.reason, ...(enq.detail || {}) }
     activeDebugTargets?.push(dbg)
   }
 }
 
-async function skimGlobalRss (targets, settings, stats) {
-  if (stats.enqueued >= MAX_ENQUEUES_PER_SWEEP) return
-  if (stats.searched >= MAX_SEARCHES_PER_SWEEP) return
-  stats.searched++
-  const res = await SEASONAL.fetchNyaaRss({ trustedOnly: false })
-  if (!res?.ok || !res.items?.length) return
-
-  const byId = new Map(targets.map((t) => [t.anilistId, t]))
-  for (const item of res.items) {
-    if (stats.enqueued >= MAX_ENQUEUES_PER_SWEEP) break
-    let parsed
-    try {
-      parsed = await parseReleaseTitle(item.title)
-    } catch {
-      continue
-    }
-    const ep = Number(parsed.episodeNumber)
-    if (!Number.isFinite(ep)) continue
-
-    for (const target of targets) {
-      if (ep !== Number(target.nextEpisode)) continue
-      if (!releaseMatchesTargetTitles(parsed.animeTitle || item.title, target.titles)) continue
-
-      const flags = await SEASONAL.ledgerFlags({
-        anilistId: target.anilistId,
-        episode: target.nextEpisode,
-        infoHash: item.infoHash
-      })
-      if (flags?.claimedEpisode || flags?.seenHash) continue
-      if (['queued', 'downloading', 'ready'].includes(flags?.grabStatus)) continue
-
-      const verdict = acceptCandidate(item, parsed, target, settings, {
-        seenHash: !!flags?.seenHash,
-        claimedEpisode: !!flags?.claimedEpisode
-      })
-      if (!verdict.ok) continue
-
-      const event = {
-        anilistId: target.anilistId,
-        episode: target.nextEpisode,
-        status: /** @type {const} */ ('matched'),
-        group: parsed.releaseGroup,
-        hash: item.infoHash,
-        title: item.title,
-        link: item.link,
-        displayTitle: target.displayTitle,
-        cover: target.cover,
-        updatedAt: Date.now()
-      }
-      await SEASONAL.upsertGrab(event)
-      const enq = await enqueueCandidate({ item, target, event })
-      if (enq.ok) {
-        stats.matched++
-        stats.enqueued++
-        byId.delete(target.anilistId)
-      }
-      break
-    }
-  }
-}
-
 /**
  * One work-queue sweep: search → match → enqueue.
- * @param {{ manual?: boolean, anilistId?: number, episode?: number, skimRss?: boolean, debug?: boolean }} [opts]
+ * @param {{ manual?: boolean, anilistId?: number, episode?: number, debug?: boolean }} [opts]
  */
 export async function checkNow (opts = {}) {
   if (sweepPromise) return sweepPromise
@@ -466,7 +443,7 @@ export async function checkNow (opts = {}) {
   return sweepPromise
 }
 
-async function runSweep ({ manual = false, anilistId, episode, skimRss = true, debug: debugMode = false } = {}) {
+async function runSweep ({ manual = false, anilistId, episode, debug: debugMode = false } = {}) {
   const settings = getSeasonalSettings()
   if (!settings.autoGrab && !manual) {
     debug('skip: autoGrab off')
@@ -494,7 +471,7 @@ async function runSweep ({ manual = false, anilistId, episode, skimRss = true, d
   const stats = { matched: 0, skipped: 0, searched: 0, enqueued: 0 }
 
   try {
-    await Promise.all([ensureRelations(), ensureTitleOverrides()])
+    await ensureRelations()
 
     try {
       const entries = await getSeasonalListEntries()
@@ -508,12 +485,15 @@ async function runSweep ({ manual = false, anilistId, episode, skimRss = true, d
       debug('prune failed', e)
     }
 
-    /** @type {{ forceEpisode?: Record<number, number>, backfillMax?: number }} */
+    /** @type {{ forceEpisode?: Record<number, number>, backfillMax?: number, todayOnly?: boolean }} */
     const queueOpts = {
       backfillMax: Math.max(1, Number(settings.backfillMax) || 1)
     }
     if (anilistId != null && episode != null) {
       queueOpts.forceEpisode = { [anilistId]: episode }
+    } else {
+      // List sweeps (auto poll + Manual Check): only shows with an episode on today's schedule.
+      queueOpts.todayOnly = true
     }
 
     let targets = await buildGrabWorkQueue(queueOpts)
@@ -534,12 +514,10 @@ async function runSweep ({ manual = false, anilistId, episode, skimRss = true, d
       return { ok: true, ...stats }
     }
 
-    for (const target of targets) {
-      await processTarget(target, settings, { manual, debug: debugMode }, stats)
-    }
-
-    if (skimRss && settings.skimRss !== false && !anilistId) {
-      await skimGlobalRss(targets, settings, stats)
+    for (let i = 0; i < targets.length; i++) {
+      // Space out show searches on automatic polls so cascades don't back-to-back hammer APIs.
+      if (!manual && i > 0) await sleep(SEARCH_GAP_MS)
+      await processTarget(targets[i], settings, { manual, debug: debugMode }, stats)
     }
 
     await refreshGrabQueue()
@@ -637,7 +615,6 @@ export async function grabShow ({ anilistId, episode, debug = false } = {}) {
     manual: true,
     anilistId,
     episode: episode != null ? episode : undefined,
-    skimRss: false,
     debug
   })
 }

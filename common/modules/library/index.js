@@ -75,6 +75,61 @@ export function torrentInfoForMedia (mediaId) {
 }
 
 /**
+ * Torrent hashes currently tracked for a specific media + episode.
+ * @param {number} mediaId
+ * @param {number} episode
+ * @returns {string[]}
+ */
+export function torrentHashesForEpisode (mediaId, episode) {
+  const ep = Number(episode)
+  if (!mediaId || !Number.isFinite(ep) || ep < 1) return []
+
+  const hashSet = new Set()
+  for (const hash of currentTorrentHashes()) {
+    const item = getId(hash, {}, true)
+    if (!item) continue
+
+    if (Array.isArray(item.files) && item.files.length) {
+      if (item.files.some(f => f.mediaId === mediaId && Number(f.episode) === ep)) hashSet.add(hash)
+    } else if (item.mediaId === mediaId && Number(item.episode) === ep) {
+      hashSet.add(hash)
+    }
+  }
+  return [...hashSet]
+}
+
+/**
+ * Whether untracking `hash` would only remove `episode` for this media (safe single-ep remove),
+ * or would wipe other episodes / other shows (batch — needs an explicit confirm).
+ * @param {string} hash
+ * @param {number} mediaId
+ * @param {number} episode
+ * @returns {{ exclusive: boolean, otherEpisodes: number[], otherMedia: boolean }}
+ */
+export function torrentHashEpisodeScope (hash, mediaId, episode) {
+  const ep = Number(episode)
+  const item = getId(hash, {}, true)
+  if (!item) return { exclusive: false, otherEpisodes: [], otherMedia: true }
+
+  if (Array.isArray(item.files) && item.files.length) {
+    const otherMedia = item.files.some(f => f.mediaId != null && f.mediaId !== mediaId)
+    const otherEpisodes = [...new Set(
+      item.files
+        .filter(f => f.mediaId === mediaId && Number(f.episode) !== ep && Number(f.episode) > 0)
+        .map(f => Number(f.episode))
+    )].sort((a, b) => a - b)
+    return {
+      exclusive: !otherMedia && otherEpisodes.length === 0,
+      otherEpisodes,
+      otherMedia
+    }
+  }
+
+  const exclusive = item.mediaId === mediaId && Number(item.episode) === ep
+  return { exclusive, otherEpisodes: [], otherMedia: item.mediaId != null && item.mediaId !== mediaId }
+}
+
+/**
  * Whether a completed torrent hash is safe to `untrack` after removing `mediaId`'s files: looks
  * up the hash's resolved-hash entry (batch releases may map multiple mediaIds per hash) and
  * defers to `isSafeToUntrack` so a hash still relevant to another show is left tracked instead
@@ -176,4 +231,4 @@ export {
   uniqueEpisodeCount,
   barWidths
 } from './episodeMath.js'
-export { nextPlayEpisode, nextDownloadEpisode, diskPathsForCard, availableEpisodes } from './actions.js'
+export { nextPlayEpisode, nextDownloadEpisode, diskPathsForCard, diskPathsForEpisode, availableEpisodes, episodeHasDownload } from './actions.js'

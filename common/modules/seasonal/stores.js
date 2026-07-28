@@ -29,8 +29,16 @@ export const todayDayStart = writable(startOfLocalDay(Date.now()))
 /** @type {import('simple-store-svelte').Writable<'idle' | 'loading' | 'ready' | 'error'>} */
 export const todayStatus = writable('idle')
 
+/** @type {import('simple-store-svelte').Writable<string | null>} */
+export const todayError = writable(null)
+
 let refreshPromise = null
 let todayPromise = null
+
+/** @param {any} error */
+function formatListError (error) {
+  return error?.message || (typeof error === 'string' ? error : null) || String(error)
+}
 
 /**
  * Refresh seasonal home sections. Concurrent callers share one in-flight request.
@@ -55,8 +63,11 @@ export async function refreshMissedCards ({ force = false } = {}) {
       return { airing, catchUp }
     } catch (error) {
       debug('Failed to refresh seasonal home', error)
-      missedError.value = error?.message || String(error)
+      missedError.value = formatListError(error)
       missedStatus.value = 'error'
+      airingCards.value = []
+      catchUpCards.value = []
+      missedCards.value = []
       return { airing: [], catchUp: [] }
     } finally {
       refreshPromise = null
@@ -75,6 +86,7 @@ export async function refreshTodayCards ({ force = false, dayAnchor } = {}) {
   const start = startOfLocalDay(dayAnchor ?? todayDayStart.value)
   todayDayStart.value = start
   todayStatus.value = 'loading'
+  todayError.value = null
 
   todayPromise = (async () => {
     try {
@@ -87,6 +99,7 @@ export async function refreshTodayCards ({ force = false, dayAnchor } = {}) {
       return cards
     } catch (error) {
       debug('Failed to refresh today cards', error)
+      todayError.value = formatListError(error)
       todayStatus.value = 'error'
       todayCards.value = []
       return []

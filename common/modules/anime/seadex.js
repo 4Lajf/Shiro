@@ -3,6 +3,7 @@
  * @see https://releases.moe/about/
  */
 import { parseReleaseTitle } from '@/modules/anime/anitomyParse.js'
+import { parseEpisodeField, allowSingleFileEpisodeFallback } from '@/modules/seasonal/grab/episodeField.js'
 import { status } from '@/modules/networking.js'
 import Debug from 'debug'
 
@@ -78,28 +79,37 @@ export async function fetchSeadexTorrents (anilistId) {
 }
 
 /**
+ * Parsed episode token from a SeaDex file name.
+ * @param {string} fileName
+ * @returns {Promise<{ single: number | null, lo: number | null, hi: number | null }>}
+ */
+async function parseFileEpisodeField (fileName) {
+  try {
+    const parsed = await parseReleaseTitle(fileName)
+    const field = parseEpisodeField(parsed?.raw?.episode_number ?? parsed?.episodeNumber)
+    if (field.single != null || field.lo != null) return field
+  } catch { /* ignore */ }
+
+  const name = String(fileName)
+  const sxe = name.match(/(?:^|[^A-Za-z0-9])S\d{1,2}E(\d{1,3})(?![0-9])/i)
+  if (sxe) return parseEpisodeField(sxe[1])
+  const dashed = name.match(/\s[-–]\s+(\d{1,3})(?!\.\d)(?:\s*[([.]|\s*$)/)
+  if (dashed) return parseEpisodeField(dashed[1])
+  return { single: null, lo: null, hi: null }
+}
+
+/**
  * @param {string} fileName
  * @param {number} episode
  * @returns {Promise<boolean>}
  */
 async function fileMatchesEpisode (fileName, episode) {
   if (!fileName || !Number.isFinite(episode)) return false
-  try {
-    const parsed = await parseReleaseTitle(fileName)
-    const ep = Number(parsed?.episodeNumber)
-    if (Number.isFinite(ep) && ep === episode) return true
-    if (Array.isArray(parsed?.raw?.episode_number)) {
-      const nums = parsed.raw.episode_number.map(Number).filter(Number.isFinite)
-      if (nums.includes(episode)) return true
-      if (nums.length >= 2) {
-        const lo = Math.min(...nums)
-        const hi = Math.max(...nums)
-        if (episode >= lo && episode <= hi) return true
-      }
-    }
-  } catch { /* ignore */ }
+  const field = await parseFileEpisodeField(fileName)
+  if (field.single != null) return field.single === episode
+  if (field.lo != null && field.hi != null) return episode >= field.lo && episode <= field.hi
 
-  // Lightweight fallback when Anitomy misses (e.g. " - 01v2 ")
+  // Lightweight fallback when Anitomy / SxxExx miss (e.g. " - 01v2 ")
   const pad = String(episode).padStart(2, '0')
   const name = String(fileName)
   const needles = [
@@ -109,11 +119,11 @@ async function fileMatchesEpisode (fileName, episode) {
     ` - ${episode}v`,
     ` ${pad} (`,
     `[${pad}]`,
-    `(${pad})`,
-    `E${pad}`,
-    `S01E${pad}`
+    `(${pad})`
   ]
-  return needles.some((n) => name.includes(n))
+  if (needles.some((n) => name.includes(n))) return true
+  // Bound E## / S##E## so "E01" does not match inside hashes or unrelated tokens
+  return new RegExp(`(?:^|[^A-Za-z0-9])(?:S\\d{1,2})?E0*${episode}(?![0-9])`, 'i').test(name)
 }
 
 /**
@@ -145,9 +155,12 @@ export async function searchSeadexTorrentResults (options) {
           break
         }
       }
-      // Single-file packs / movies: accept when episode is 1 or only one file
-      if (!matched && tr.files.length === 1 && (episode === 1 || options?.movie)) {
-        matched = tr.files[0]
+      // Unnumbered single-file packs / movies only — not S01E02 when asking for ep 1
+      if (!matched && tr.files.length === 1) {
+        const field = await parseFileEpisodeField(tr.files[0].name)
+        if (allowSingleFileEpisodeFallback(field, episode, { movie: !!options?.movie })) {
+          matched = tr.files[0]
+        }
       }
       if (!matched) continue
       title = matched.name

@@ -5,10 +5,11 @@ import { parseReleaseTitle } from '@/modules/anime/anitomyParse.js'
 import { pickAcceptableRelease } from './pick.js'
 
 export { acceptCandidate, inQuietHours, resolutionLadder, groupLadder, buildGrabWorkQueue, parseReleaseTitle, releaseMatchesTargetTitles, pickAcceptableRelease }
-export { expandTitleVariants, titlesLooselyMatch, foldParticles, foldAlnum, isLatinSearchable, collectTitleSources } from './titleNormalize.js'
+export { hasAcceptableRelease } from './pick.js'
+export { expandTitleVariants, titlesLooselyMatch, foldParticles, foldAlnum, isLatinSearchable, collectTitleSources, titlesFromAniMappings, titleStems, distinctiveTitleTails, searchSpellingVariants, isMetaSearchStem, hasYearSearchTag, isCrypticSearchNick } from './titleNormalize.js'
 export { enqueueCandidate, isAlreadyLocal } from './enqueue.js'
 export { mapEpisode, ensureRelations, parseRelationsText, findSourceMappingTo } from './relations.js'
-export { applyTitleOverrides, overrideTitlesFor, parseJSONC } from './titleOverrides.js'
+export { overrideTitlesFor } from './titleOverrides.js'
 export {
   allowedSearchEpisodes,
   preferredSearchEpisode,
@@ -19,6 +20,13 @@ export {
 } from './episodeMapping.js'
 export { tryPriorEpisodeProbe, buildPriorProbeQueries, inferFromPriorItems } from './priorProbe.js'
 export { buildSearchQueries } from './searchQueries.js'
+export {
+  createSimpleTitles,
+  buildCheapSearchQueries,
+  buildExpandSearchQueries
+} from './simpleSearchQueries.js'
+export { cascadeSearch, mergeByHash, collectDeadTorrentHashes, DEFAULT_HOST_TIMEOUT_MS, LONG_HOST_TIMEOUT_MS } from './cascadeSearch.js'
+export { classifyNsfwMode, hostsFor, needFallback, hostsInWave } from './nsfwHosts.js'
 export { resolveReleaseToTarget } from './resolve.js'
 export { localDiskMap, isOnDisk, countBehindDisk, scheduleLocalDiskScan, scanLocalDisk } from './localDisk.js'
 export { notifyGrabReady, exportGrabRules, parseGrabRulesImport } from './notify.js'

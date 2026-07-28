@@ -137,6 +137,89 @@ relations {
   }
 }`
 
+/**
+ * Lean media selection for MediaListCollection bulk fetches.
+ * Omits heavy fields that explode payload size on large lists (descriptions, full episode
+ * streams, score histograms, dense airing histories). Schedule views hydrate airing nodes
+ * on demand for releasing titles when needed.
+ */
+const queryListObjects = /* js */`
+id,
+idMal,
+title {
+  romaji,
+  english,
+  native,
+  userPreferred
+},
+endDate {
+  year,
+  month,
+  day
+},
+startDate {
+  year,
+  month,
+  day
+},
+season,
+seasonYear,
+format,
+status,
+episodes,
+duration,
+genres,
+isFavourite,
+coverImage {
+  extraLarge,
+  medium,
+  color
+},
+isAdult,
+bannerImage,
+nextAiringEpisode {
+  timeUntilAiring,
+  episode
+},
+mediaListEntry {
+  id,
+  progress,
+  repeat,
+  status,
+  customLists(asArray: true),
+  score(format: POINT_10),
+  updatedAt,
+  startedAt {
+    year,
+    month,
+    day
+  },
+  completedAt {
+    year,
+    month,
+    day
+  }
+},
+airingSchedule(page: 1, perPage: 50) {
+  nodes {
+    episode,
+    airingAt
+  }
+},
+relations {
+  edges {
+    relationType(version:2),
+    node {
+      id,
+      type,
+      format,
+      genres,
+      isAdult,
+      seasonYear
+    }
+  }
+}`
+
 const queryComplexObjects = /* js */`
 studios(sort: NAME, isMain: true) {
   nodes {
@@ -161,13 +244,16 @@ class AnilistClient {
     reservoir: 90,
     reservoirRefreshAmount: 90,
     reservoirRefreshInterval: 60 * 1_000,
-    maxConcurrent: 10,
-    minTime: 100
+    maxConcurrent: 4,
+    minTime: 200
   })
 
   rateLimitPromise = null
 
   #listPromise = Promise.resolve()
+
+  /** In-flight getUserLists promises keyed by cache key — prevents duplicate full-list fetches. */
+  #userListsInflight = new Map()
 
   /** @type {import('simple-store-svelte').Writable<ReturnType<AnilistClient['getUserLists']>>} */
   userLists = writable()
@@ -194,17 +280,22 @@ class AnilistClient {
 
     if (this.userID?.viewer?.data?.Viewer) {
       validateToken(this.userID.token) // Check if token is expired on startup.
-      this.userLists.value = this.getUserLists({ sort: 'UPDATED_TIME_DESC'}, true)
-      setTimeout(() => {
-        this.getUserLists({ sort: 'UPDATED_TIME_DESC' }).then(updatedLists => {
-          this.userLists.value = Promise.resolve(updatedLists) // no need to have userLists await the entire query process while we already have previous values, (it's awful to wait 15+ seconds for the query to succeed with large lists)
-          this.#flushMutationQueue()
-        }).catch(error => debug('Failed to update user lists on init, this is likely a temporary connection issue:', error))
-      }).unref?.()
+      // Serve cache immediately when possible, then refresh once after that settles (avoids dual full-list fetches on cold start).
+      this.userLists.value = this.getUserLists({ sort: 'UPDATED_TIME_DESC' }, true).then(initialLists => {
+        setTimeout(() => {
+          this.getUserLists({ sort: 'UPDATED_TIME_DESC' }).then(updatedLists => {
+            if (!this.#hasListData(updatedLists)) return // keep prior good value instead of poisoning the store
+            this.userLists.value = Promise.resolve(updatedLists) // no need to have userLists await the entire query process while we already have previous values, (it's awful to wait 15+ seconds for the query to succeed with large lists)
+            this.#flushMutationQueue()
+          }).catch(error => debug('Failed to update user lists on init, this is likely a temporary connection issue:', error))
+        }, this.#hasListData(initialLists) ? 5_000 : 0).unref?.()
+        return initialLists
+      })
       this.findNewNotifications().catch((error) => debug('Failed to get new anilist notifications at the scheduled interval, this is likely a temporary connection issue:', JSON.stringify(error)))
       // update userLists every 15 mins
       setInterval(() => {
         this.getUserLists({ sort: 'UPDATED_TIME_DESC' }).then(updatedLists => {
+          if (!this.#hasListData(updatedLists)) return
           this.userLists.value = Promise.resolve(updatedLists) // no need to have userLists await the entire query process while we already have previous values, (it's awful to wait 15+ seconds for the query to succeed with large lists)
           this.#flushMutationQueue()
         }).catch(error => debug('Failed to update user lists at the scheduled interval, this is likely a temporary connection issue:', error))
@@ -216,6 +307,7 @@ class AnilistClient {
         if (value !== 'online') return
         debug(`Back online${this.mutationQueue.hasPending ? ' with pending mutations' : ''}, refreshing user lists`)
         this.getUserLists({ sort: 'UPDATED_TIME_DESC' }, false, true).then(updatedLists => {
+          if (!this.#hasListData(updatedLists)) return
           this.userLists.value = Promise.resolve(updatedLists)
           if (this.mutationQueue.hasPending) this.#flushMutationQueue()
         }).catch(error => debug('Failed to refresh user lists after coming online:', error))
@@ -413,6 +505,11 @@ class AnilistClient {
     return cache.cacheEntry(caches.QUERY_NOTIFICATIONS, 'anilist_related_airing', variables, this.alRequest(query, variables), Date.now() + 4 * 60 * 1_000) // expire after 4 minutes as this will be re-cached by our 5-minute interval.
   }
 
+  /** @param {any} res */
+  #hasListData (res) {
+    return !!res?.data?.MediaListCollection?.lists
+  }
+
   /** @returns {Promise<import('./al.d.ts').Query<{ MediaListCollection: import('./al.d.ts').MediaListCollection }>>} */
   async getUserLists(variables = {}, ignoreExpiry = false, ignoreCache = false) {
     debug('Getting user lists')
@@ -420,38 +517,69 @@ class AnilistClient {
     variables.id = variables.userID || this.userID?.viewer?.data?.Viewer?.id
     const userSort = variables.sort || 'UPDATED_TIME_DESC'
     if (!variables.sort || Helper.isUserSort(variables)) variables.sort = 'UPDATED_TIME_DESC'
-    const cachedEntry = !ignoreCache && this.sortListEntries(userSort, await cache.cachedEntry(caches.USER_LISTS, JSON.stringify(variables), ignoreExpiry || status.value.match(/offline/i)))
-    if (cachedEntry) return cachedEntry
+    const cacheKey = JSON.stringify(variables)
+    if (!variables.id) {
+      debug('Cannot fetch user lists: missing AniList user id')
+      return { data: null, errors: [{ message: 'Not signed in to AniList. Open Profiles and log in again.' }] }
+    }
+    const cachedEntry = !ignoreCache && this.sortListEntries(userSort, await cache.cachedEntry(caches.USER_LISTS, cacheKey, ignoreExpiry || status.value.match(/offline/i)))
+    if (this.#hasListData(cachedEntry)) return cachedEntry
 
-    this.mutationQueue.isFetchingList = true
-    const query = /* js */` 
-      query($id: Int, $sort: [MediaListSort]) {
-        MediaListCollection(userId: $id, type: ANIME, sort: $sort, forceSingleCompletedList: true) {
-          lists {
-            status,
-            entries {
-              media {
-                ${queryObjects}${settings.value.queryComplexity === 'Complex' ? `, ${queryComplexObjects}` : ``}
-              }
-            }
-          }
-        }
-      }`
-    let res
-    for (let attempt = 1; attempt <= 3; attempt++) { // VERY large user lists can sometimes result in a timeout, typically trying again succeeds.
-      res = await this.alRequest(query, variables)
-      if (res?.data?.MediaListCollection) break
-      if (attempt < 3) { // stupid fix... probably could be improved...
-        debug(`Error fetching user lists, attempt ${attempt} failed. Retrying in 5 seconds...`)
-        await new Promise(resolve => setTimeout(resolve, 5_000).unref?.())
-      } else {
-        debug('Failed fetching user lists. Maximum of 3 attempts reached, giving up.')
-      }
+    if (!ignoreCache && this.#userListsInflight.has(cacheKey)) {
+      return this.sortListEntries(userSort, await this.#userListsInflight.get(cacheKey))
     }
 
-    const result = await cache.cacheEntry(caches.USER_LISTS, JSON.stringify(variables), variables, res, Date.now() + 14 * 60 * 1_000) // expire after 14 minutes as this will be re-cached by our 15-minute interval.
-    this.mutationQueue.isFetchingList = false
-    return this.sortListEntries(userSort, result)
+    this.mutationQueue.isFetchingList = true
+    const fetchPromise = (async () => {
+      try {
+        // Bulk list fetch must stay lean — full queryObjects + Complex recommendations time out on large lists.
+        const query = /* js */` 
+          query($id: Int, $sort: [MediaListSort]) {
+            MediaListCollection(userId: $id, type: ANIME, sort: $sort, forceSingleCompletedList: true) {
+              lists {
+                status,
+                entries {
+                  media {
+                    ${queryListObjects}
+                  }
+                }
+              }
+            }
+          }`
+        let res
+        for (let attempt = 1; attempt <= 3; attempt++) { // VERY large user lists can sometimes result in a timeout, typically trying again succeeds.
+          res = await this.alRequest(query, variables)
+          if (this.#hasListData(res)) break
+          if (attempt < 3) { // stupid fix... probably could be improved...
+            debug(`Error fetching user lists, attempt ${attempt} failed. Retrying in 5 seconds...`)
+            await new Promise(resolve => setTimeout(resolve, 5_000).unref?.())
+          } else {
+            debug('Failed fetching user lists. Maximum of 3 attempts reached, giving up.')
+          }
+        }
+
+        // Never cache or return a failed payload as the live list — fall back to expired cache first.
+        if (!this.#hasListData(res)) {
+          const fallback = this.sortListEntries(userSort, await cache.cachedEntry(caches.USER_LISTS, cacheKey, true))
+          if (this.#hasListData(fallback)) {
+            debug('Using expired cached user lists after fetch failure')
+            return fallback
+          }
+          const statusHint = res?.status ? ` (HTTP ${res.status})` : ''
+          return res?.errors?.length
+            ? res
+            : { data: null, errors: [{ message: `Failed to load your AniList anime lists${statusHint}. The request timed out or returned no data. Try again shortly.` }] }
+        }
+
+        return await cache.cacheEntry(caches.USER_LISTS, cacheKey, variables, res, Date.now() + 14 * 60 * 1_000) // expire after 14 minutes as this will be re-cached by our 15-minute interval.
+      } finally {
+        this.mutationQueue.isFetchingList = false
+        this.#userListsInflight.delete(cacheKey)
+      }
+    })()
+
+    this.#userListsInflight.set(cacheKey, fetchPromise)
+    return this.sortListEntries(userSort, await fetchPromise)
   }
 
   /**
@@ -568,7 +696,9 @@ class AnilistClient {
 
   async updateListEntry(mediaId, listEntry) {
     const result = this.#listPromise.then(async () => {
-      const lists = (await this.userLists.value).data.MediaListCollection.lists?.map(list => ({ ...list, entries: list.entries.filter(entry => entry.media.id !== mediaId) }))
+      const current = await this.userLists.value
+      if (!this.#hasListData(current)) throw new Error('Cannot update list entry: user lists are not loaded')
+      const lists = current.data.MediaListCollection.lists?.map(list => ({ ...list, entries: list.entries.filter(entry => entry.media?.id !== mediaId) }))
       let targetList = lists.find(list => list.status === listEntry?.status)
       if (!targetList) {
         targetList = { status: listEntry?.status, entries: [] }

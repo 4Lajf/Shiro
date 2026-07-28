@@ -58,6 +58,11 @@ if (initialSettings.w2g && storedSettings?.syncplay == null) {
 export const settings = writable(initialSettings)
 
 settings.subscribe(value => {
+  // Force always-on dangerous-file blocking (UI is informational only)
+  if (value && value.torrentBlockDangerous !== true) {
+    settings.value = { ...value, torrentBlockDangerous: true }
+    return
+  }
   cache.setEntry(caches.GENERAL, 'settings', value)
 })
 

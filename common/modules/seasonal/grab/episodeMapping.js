@@ -98,10 +98,7 @@ export function preferredSearchEpisode (target) {
   if (target.episodeNumbering === 'absolute' || target.episodeNumbering === 'offset') {
     return allowed[0]
   }
-  // Heuristic default: when absolute differs, prefer absolute first (SubsPlease-style)
-  const season = Number(target.nextEpisode)
-  const abs = Number(target.absoluteEpisode)
-  if (Number.isFinite(abs) && abs > 0 && abs !== season) return abs
+  // Default: seasonal first (fansub S2 packs use 01/02). Absolute stays in allowedSearchEpisodes as fallback.
   return allowed[0]
 }
 
@@ -148,7 +145,12 @@ export function applyEpisodeRules (target, rules = {}) {
     const stem = String(rules.titleStem).trim()
     if (stem) {
       next.titles = [...new Set([stem, ...(next.titles || [])])]
-      next.searchQueries = [...new Set([stem, ...(next.searchQueries || [])])]
+      const seasonNum = Number(next.seasonHint)
+      // Prefer season-tagged search stem when we already know this is a sequel.
+      const searchStem = Number.isFinite(seasonNum) && seasonNum > 1 && !/\bs\d+\b/i.test(stem)
+        ? `${stem} S${seasonNum}`
+        : stem
+      next.searchQueries = [...new Set([searchStem, ...(next.searchQueries || [])])]
     }
   }
   return next

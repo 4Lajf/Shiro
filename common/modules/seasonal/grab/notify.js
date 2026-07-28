@@ -84,7 +84,7 @@ export function exportGrabRules (settings = getSeasonalSettings()) {
     exportedAt: new Date().toISOString(),
     groups: [...(settings.groups || [])],
     blacklistGroups: [...(settings.blacklistGroups || [])],
-    trustedOnly: !!settings.trustedOnly,
+    trustedFirst: settings.trustedFirst !== false,
     allowRemake: !!settings.allowRemake,
     resolution: settings.resolution ?? '1080',
     perShow: { ...(settings.perShow || {}) }
@@ -117,7 +117,8 @@ export function parseGrabRulesImport (raw) {
   if (Array.isArray(data.blacklistGroups)) {
     patch.blacklistGroups = data.blacklistGroups.map((g) => String(g || '').trim()).filter(Boolean)
   }
-  if (typeof data.trustedOnly === 'boolean') patch.trustedOnly = data.trustedOnly
+  if (typeof data.trustedFirst === 'boolean') patch.trustedFirst = data.trustedFirst
+  else if (typeof data.trustedOnly === 'boolean') patch.trustedFirst = true
   if (typeof data.allowRemake === 'boolean') patch.allowRemake = data.allowRemake
   if (data.resolution != null) {
     const r = String(data.resolution)

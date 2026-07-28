@@ -10,6 +10,7 @@
     totalReleaseScore,
     compareReleaseCandidates
   } from '@/modules/seasonal/grab/rankCandidates.js'
+  import { enrichResultScores, sortEngineFromSettings } from '@/modules/seasonal/grab/sortEngine.js'
   import { nowPlaying as currentMedia } from '@/components/MediaHandler.svelte'
   import { animeSchedule } from '@/modules/anime/animeschedule.js'
   import { cache, caches } from '@/modules/cache.js'
@@ -17,7 +18,7 @@
   import { anitomyscript, getMediaMaxEp, getKitsuMappings, getEpisodeMetadataForMedia } from '@/modules/anime/anime.js'
   import { applyInferredReleaseGroup, isWeakReleaseGroup } from '@/modules/anime/anitomyGroup.js'
   import { loadedTorrent, completedTorrents, seedingTorrents, stagingTorrents } from '@/modules/torrent.js'
-  import { dedupe, getTorrentResults, updatePeerCounts } from '@/modules/extensions/handler.js'
+  import { dedupe, getTorrentResults } from '@/modules/extensions/handler.js'
   import { getId, getHash } from '@/modules/anime/animehash.js'
   import AnimeResolver from '@/modules/anime/animeresolver.js'
   import { anilistClient } from '@/modules/providers/anilist/anilist.js'
@@ -36,7 +37,8 @@
   function isMovie (media) {
     if (!media) return false
     if (media.format === 'MOVIE') return true
-    if ([...Object.values(media.title), ...media.synonyms].some(title => title?.toLowerCase().includes('movie') && !title?.toLowerCase().includes('short'))) return true // TODO: revisit this, it causes false positives since the term "movie" is used randomly on shorts that are clearly not movie length.
+    const titles = [...Object.values(media.title || {}), ...(media.synonyms || [])]
+    if (titles.some(title => title?.toLowerCase().includes('movie') && !title?.toLowerCase().includes('short'))) return true // TODO: revisit this, it causes false positives since the term "movie" is used randomly on shorts that are clearly not movie length.
     // if (!getParentForSpecial(media)) return true // TODO: this is good for checking movies, but false positives with normal TV shows
     return media.duration > 80 && media.episodes === 1
   }
@@ -56,6 +58,9 @@
   }
 
   /**
+   * Pinned / autoplay pick — must match Sort Engine order and the "Best Release" badge.
+   * Do not hard-filter by seeder count here: that used to pin a lower-scoring, better-seeded
+   * release above the Sort Engine winner (e.g. WEB-DL 359 pts / 11 seeds over WEBRip 366 / 5).
    * @param {Object} search
    * @param {Result[]} results
    * @param {string} audioLang
@@ -63,51 +68,79 @@
    */
   async function getBest(search, results, audioLang, torrentProvider = []) {
     if (!results || !results.length) return null
-    const candidates = []
+    /** @type {Result[]} */
+    let pool = results.filter((r) => r.type === 'best' || r.type === 'alt')
+    if (!pool.length) pool = results
+
     if (audioLang !== 'jpn') {
       const checks = await Promise.all(
         results.map(async result => ({
           result,
-          exactBest: (await getRequestedAudio(search, result.parseObject, audioLang)) && result.seeders > 9,
-          exactAlt: (await getRequestedAudio(search, result.parseObject, audioLang, false)) && result.seeders > 9,
-          dualBest: (await getRequestedAudio(search, result.parseObject, audioLang)) && result.seeders > 1,
-          dualAlt: (await getRequestedAudio(search, result.parseObject, audioLang, false)) && result.seeders > 1
+          exact: await getRequestedAudio(search, result.parseObject, audioLang),
+          dual: await getRequestedAudio(search, result.parseObject, audioLang, false),
+          alive: aliveRank(result) > 0
         })))
-      candidates.push(...checks.filter(check => check.exactBest).map(check => check.result), ...checks.filter(check => check.exactAlt).map(check => check.result), ...checks.filter(check => check.dualBest).map(check => check.result), ...checks.filter(check => check.dualAlt).map(check => check.result))
+      const exactAlive = checks.filter((c) => c.exact && c.alive).map((c) => c.result)
+      const dualAlive = checks.filter((c) => c.dual && c.alive).map((c) => c.result)
+      const exactAny = checks.filter((c) => c.exact).map((c) => c.result)
+      const dualAny = checks.filter((c) => c.dual).map((c) => c.result)
+      const audioPool = exactAlive.length ? exactAlive
+        : dualAlive.length ? dualAlive
+        : exactAny.length ? exactAny
+        : dualAny
+      if (audioPool.length) pool = audioPool
     }
-    candidates.push(...results.filter(result => (result.type === 'best' || result.type === 'alt') && result.seeders > 9))
-    const uniqueCandidates = Array.from(new Set(candidates))
-    const toConsider = uniqueCandidates.length ? uniqueCandidates : results
+
     if (torrentProvider?.length) {
-      const filteredByProvider = toConsider.filter(result => result.parseObject?.release_group && torrentProvider.some(provider => result.parseObject.release_group.toLowerCase().includes(provider.toLowerCase())))
-      if (filteredByProvider.length) {
-        return [...filteredByProvider].sort(compareByQuality)[0]
-      }
+      const filteredByProvider = pool.filter(result => result.parseObject?.release_group && torrentProvider.some(provider => result.parseObject.release_group.toLowerCase().includes(provider.toLowerCase())))
+      if (filteredByProvider.length) pool = filteredByProvider
     }
-    return [...toConsider].sort(compareByQuality)[0] || results[0]
+
+    return [...pool].sort(compareByQuality)[0] || results[0]
   }
 
   /** @param {Result} a @param {Result} b */
   function compareByQuality (a, b) {
+    const engine = sortEngineFromSettings(settings.value?.seasonal)
     return compareReleaseCandidates(asCandidate(a), asCandidate(b), {
-      trustedFirst: settings.value?.seasonal?.trustedFirst !== false
+      trustedFirst: settings.value?.seasonal?.trustedFirst !== false,
+      sortEngine: engine,
+      settings: settings.value?.seasonal
     })
   }
 
-  /** @param {Result} result */
   function asCandidate (result) {
+    const engine = sortEngineFromSettings(settings.value?.seasonal)
+    if (!result._breakdown) {
+      enrichResultScores(result, {
+        preferredResolution: settings.value?.seasonal?.resolution || settings.value?.rssQuality,
+        preferredCodecs: engine.preferredCodecs,
+        seadex: !!result.seadex
+      })
+    }
     const qualityScore = typeof result.qualityScore === 'number'
       ? result.qualityScore
-      : scoreReleaseQuality(result.title, result.parseObject)
+      : scoreReleaseQuality(result.title, result.parseObject, {
+        preferredResolution: settings.value?.seasonal?.resolution,
+        preferredCodecs: engine.preferredCodecs,
+        assumeDefaults: !result.seadex
+      })
     const totalScore = typeof result.totalScore === 'number'
       ? result.totalScore
-      : totalReleaseScore(result.title, result.parseObject, { seeders: result.seeders })
+      : totalReleaseScore(result.title, result.parseObject, {
+        preferredResolution: settings.value?.seasonal?.resolution,
+        preferredCodecs: engine.preferredCodecs,
+        assumeDefaults: !result.seadex,
+        seeders: result.seeders
+      })
     return {
+      ...result,
       seeders: result.seeders,
       trusted: result.trusted,
       seadex: result.seadex,
       seadexBest: result.seadexBest,
-      preferenceRank: result.preferenceRank ?? (result.type === 'best' ? 0 : 40),
+      // Never invent preference from Best badge — that caused list/badge desync
+      preferenceRank: result.preferenceRank ?? 50,
       qualityScore,
       totalScore,
       source: result.source
@@ -122,6 +155,7 @@
    */
   function sortResults(results, sort, trustedFirst = true, wantRes = '') {
     if (!results) return { results: [], hiddenResults: [], usenetResults: [] }
+    const engine = sortEngineFromSettings(settings.value?.seasonal)
     const deduped = Array.from(dedupe(results)).map(result => {
       if (!result.parseObject) result.parseObject = {}
       // Re-infer from the torrent title — Anitomy often misses unbracketed groups like VARYG.
@@ -129,12 +163,11 @@
       if (isWeakReleaseGroup(result.parseObject.release_group)) {
         result.parseObject = { ...result.parseObject, release_group: 'No Group' }
       }
-      if (typeof result.qualityScore !== 'number') {
-        result.qualityScore = scoreReleaseQuality(result.title, result.parseObject)
-      }
-      if (typeof result.totalScore !== 'number') {
-        result.totalScore = totalReleaseScore(result.title, result.parseObject, { seeders: result.seeders })
-      }
+      enrichResultScores(result, {
+        preferredResolution: settings.value?.seasonal?.resolution || wantRes,
+        preferredCodecs: engine.preferredCodecs,
+        seadex: !!result.seadex
+      })
       return result
     }).filter((r) => matchesPreferredResolution(r.title, r.parseObject, wantRes))
     /** NZB hits when Usenet download is not configured — fold under expandable */
@@ -142,12 +175,16 @@
     const usenetKeys = new Set(usenetResults.map((r) => r.hash || r.link || r.nzbUrl || r.title))
     const visible = deduped.filter((r) => !usenetKeys.has(r.hash || r.link || r.nzbUrl || r.title))
     const sorted = [...visible].sort((a, b) => {
+      if (sort === 'best' || sort === 'seeders' || !sort) {
+        return compareReleaseCandidates(asCandidate(a), asCandidate(b), {
+          trustedFirst,
+          sortEngine: engine,
+          settings: settings.value?.seasonal
+        })
+      }
       // Dead torrents always last — despite SeaDex / trusted / Best / sort mode
       const alive = aliveRank(b) - aliveRank(a)
       if (alive) return alive
-      if (sort === 'best' || sort === 'seeders' || !sort) {
-        return compareReleaseCandidates(asCandidate(a), asCandidate(b), { trustedFirst })
-      }
       const seadex = seadexRank(b) - seadexRank(a)
       if (seadex) return seadex
       if (trustedFirst) {
@@ -159,9 +196,29 @@
         case 'batch': return (b.type === 'batch') - (a.type === 'batch')
         case 'new': return new Date(b.date) - new Date(a.date)
         case 'old': return new Date(a.date) - new Date(b.date)
-        default: return compareReleaseCandidates(asCandidate(a), asCandidate(b), { trustedFirst })
+        default: return compareReleaseCandidates(asCandidate(a), asCandidate(b), {
+          trustedFirst,
+          sortEngine: engine,
+          settings: settings.value?.seasonal
+        })
       }
     })
+
+    // Keep "Best Release" badge on the top sorted playable hit (matches CTRL+ALT Sum)
+    if (sort === 'best' || sort === 'seeders' || !sort) {
+      let crowned = false
+      for (const r of sorted) {
+        if (r.seadex) continue
+        if (r.type === 'batch') continue
+        if (!crowned) {
+          r.type = 'best'
+          crowned = true
+        } else if (r.type === 'best') {
+          r.type = 'alt'
+        }
+      }
+    }
+
     return { results: sorted, hiddenResults: [], usenetResults }
   }
 
@@ -237,7 +294,7 @@
   import {
     torrentSearchMeta,
     requestLongerHostTimeout,
-    searchExtendedTorrentResults
+    requestIncludeExtended
   } from '@/modules/seasonal/grab/torrentSearch.js'
   import { LONG_HOST_TIMEOUT_MS } from '@/modules/seasonal/grab/cascadeSearch.js'
 
@@ -444,10 +501,6 @@
     viewUsenet = false
   }
 
-  $: timedOutHosts = $torrentSearchMeta?.timedOutHosts || []
-  $: showTimeoutWarn = timedOutHosts.length > 0 &&
-    $torrentSearchMeta?.at > 0 &&
-    $results?.resolved
   $: extendedAvailable = $torrentSearchMeta?.extendedAvailable !== false
   $: extendedDone = !!$torrentSearchMeta?.extendedDone
   $: showExtendedCta = $results?.resolved &&
@@ -455,49 +508,26 @@
     extendedAvailable &&
     !extendedDone &&
     !extendedSearching
+  // Clear the in-flight flag once the refreshed cascade resolves.
+  $: if ($results?.resolved && extendedSearching) extendedSearching = false
 
   function refreshSearch () {
     queries = queryExtensions({ ...search })
   }
 
-  function retryWithLongerTimeout () {
+  /**
+   * Extended search = full refresh with longer host timeout + slow sources.
+   * Same behaviour for the toolbar button and empty-state CTA.
+   */
+  function runExtendedSearch () {
+    if (!$results?.resolved || extendedSearching || extendedDone) return
+    extendedSearching = true
     requestLongerHostTimeout(LONG_HOST_TIMEOUT_MS)
-    toast.message('Retrying with longer wait', {
-      description: `Waiting up to ${Math.round(LONG_HOST_TIMEOUT_MS / 1000)}s per source`
+    requestIncludeExtended()
+    toast.message('Extended search…', {
+      description: `Retrying with slower sources (up to ${Math.round(LONG_HOST_TIMEOUT_MS / 1000)}s each)`
     })
     refreshSearch()
-  }
-
-  /** Second-phase TsukiHime search — slower, opt-in when primary sources miss. */
-  async function runExtendedSearch () {
-    if (!$results?.resolved || extendedSearching || extendedDone || !search?.media?.id) return
-    if (!Number.isFinite(Number(search.episode)) || Number(search.episode) < 1) return
-    extendedSearching = true
-    toast.message('Extended search…', { description: 'Querying TsukiHime (slower mirror)' })
-    try {
-      const found = await searchExtendedTorrentResults({
-        media: search.media,
-        episode: search.episode,
-        resolution: ''
-      })
-      if (!found?.length) {
-        toast.message('Extended search found nothing')
-        return
-      }
-      const missingPeers = found.some((e) => e.seeders == null && e.leechers == null)
-      const processed = (!settings.value.torrentAutoScrape || !missingPeers)
-        ? await updatePeerCounts(found, true)
-        : await updatePeerCounts(found, false)
-      const existing = new Set(($results.torrents || []).map((t) => t.hash || t.link || t.title).filter(Boolean))
-      const fresh = (processed || found).filter((t) => !existing.has(t.hash || t.link || t.title))
-      if (fresh.length) addResults(fresh, { name: 'Extended' })
-      toast.success(`Extended search found ${fresh.length || found.length} result${(fresh.length || found.length) === 1 ? '' : 's'}`)
-    } catch (err) {
-      toast.error(err?.message || 'Extended search failed')
-      torrentSearchMeta.value = { ...torrentSearchMeta.value, extendedDone: true, at: Date.now() }
-    } finally {
-      extendedSearching = false
-    }
   }
   /** @param {import('../../../../extensions').TorrentResult} result */
   function play (result) {
@@ -590,7 +620,7 @@
     best = null
     current = 0
     bestPromiseId = 0
-    scraping = false
+    extendedSearching = false
     errorCardOnly = false
   })
 </script>
@@ -673,7 +703,7 @@
         </div>
       </div>
       <div class='col-12 col-sm-6 d-flex align-items-center mt-5 justify-content-center mt-sm-0 justify-content-sm-end'>
-        <div class='d-flex align-items-center mr-5' data-toggle='tooltip' data-placement='top' data-title='Extended Search (TsukiHime)'>
+        <div class='d-flex align-items-center mr-5' data-toggle='tooltip' data-placement='top' data-title='Extended Search'>
           <button
             type='button'
             class='btn btn-square bg-dark-very-light ml-auto d-flex align-items-center justify-content-center rounded-2 flex-shrink-0'
@@ -706,26 +736,11 @@
     </div>
   </div>
   <div class='mt-15 mb-sm-15 px-30'>
-    {#if showTimeoutWarn}
-      <div class='timeout-warn d-flex flex-column flex-sm-row align-items-sm-center mb-15 px-15 py-12 rounded-3'>
-        <div class='flex-grow-1 text-white-50 font-size-14 mb-10 mb-sm-0 mr-sm-15'>
-          Some sources timed out ({timedOutHosts.join(', ')}) after {Math.round(($torrentSearchMeta?.hostTimeoutMs || 5000) / 1000)}s.
-          Results may be incomplete — retry with a longer wait if needed.
-        </div>
-        <button
-          type='button'
-          class='btn btn-sm bg-dark-very-light text-white flex-shrink-0'
-          use:click={retryWithLongerTimeout}
-        >
-          Retry ({Math.round(LONG_HOST_TIMEOUT_MS / 1000)}s)
-        </button>
-      </div>
-    {/if}
     {#if showExtendedCta}
       <div class='extended-cta d-flex flex-column flex-sm-row align-items-sm-center mb-15 px-15 py-12 rounded-3'>
         <div class='flex-grow-1 text-white font-size-14 mb-10 mb-sm-0 mr-sm-15'>
           <div class='font-weight-bold mb-5'>No results from fast sources</div>
-          <div class='text-white-50'>Try extended search — queries TsukiHime (slower, often finds more releases).</div>
+          <div class='text-white-50'>Try extended search — retries with slower sources and a longer wait.</div>
         </div>
         <button
           type='button'
@@ -796,8 +811,8 @@
       {/if}
     {/if}
     {#if lookupUsenet?.length && filterResults(lookupUsenet, searchText)?.length}
-      <button type='button' class='long-button mb-10 control bd-highlight h-50 btn w-full p-5 rounded-3 d-flex align-items-center font-size-16 font-weight-semi-bold overflow-hidden' class:bg-dark={!viewUsenet} class:bg-primary={viewUsenet} use:click={() => { viewUsenet = !viewUsenet }} title='NZB results found, but Usenet download is not configured in Seasonal settings'>
-        <span class='ml-20 text-left'>{lookupUsenet.length} Usenet / NZB result{lookupUsenet.length > 1 ? 's' : ''} — not configured for download</span>
+      <button type='button' class='long-button mb-10 control bd-highlight h-50 btn w-full p-5 rounded-3 d-flex align-items-center font-size-16 font-weight-semi-bold overflow-hidden' class:bg-dark={!viewUsenet} class:bg-primary={viewUsenet} use:click={() => { viewUsenet = !viewUsenet }}>
+        <span class='ml-20 text-left text-truncate'>{lookupUsenet.length} Usenet / NZB result{lookupUsenet.length > 1 ? 's' : ''}</span>
         <svelte:component this={ viewUsenet ? ChevronUp : ChevronDown } class='ml-auto mr-10 flex-shrink-0' size='2.2rem' />
       </button>
       {#if viewUsenet}
@@ -829,11 +844,6 @@
 <style>
   .unavailable {
     opacity: 0.6;
-  }
-
-  .timeout-warn {
-    background: hsla(38, 90%, 45%, 0.18);
-    border: 1px solid hsla(38, 90%, 55%, 0.35);
   }
 
   .extended-cta {

@@ -2,7 +2,7 @@
   "compilerOptions": {
     "checkJs": true,
     "target": "ESNext",
-    "moduleResolution": "node",
+    "moduleResolution": "bundler",
     "module": "ESNext",
     "allowSyntheticDefaultImports": true,
     "verbatimModuleSyntax": true,
@@ -11,6 +11,7 @@
     "sourceMap": true,
     "esModuleInterop": true,
     "skipLibCheck": true,
+    "ignoreDeprecations": "6.0",
     "paths": {
       "@/*": ["./common/*"],
       "three": ["./types.d.ts"],

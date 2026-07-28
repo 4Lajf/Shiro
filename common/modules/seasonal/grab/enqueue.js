@@ -143,7 +143,7 @@ async function waitUntilStaged (hash, api, timeoutMs = STAGE_WAIT_MS) {
 }
 
 /**
- * Stage a candidate into Shiru torrents and claim ledger on success.
+ * Stage a candidate into Shiru torrents (or SABnzbd/NZBGet for NZB) and claim ledger on success.
  * @param {{ item: import('./types.js').NyaaItem, target: import('./types.js').GrabTarget, event?: import('./types.js').GrabEvent }} opts
  */
 export async function enqueueCandidate ({ item, target, event } = {}) {
@@ -153,6 +153,10 @@ export async function enqueueCandidate ({ item, target, event } = {}) {
       message: 'Enqueue called without a Nyaa item or AniList target.'
     }
     return { ok: false, reason: /** @type {const} */ ('enqueue_failed'), detail }
+  }
+
+  if (item.kind === 'nzb') {
+    return enqueueNzbCandidate({ item, target, event })
   }
 
   const hash = String(item.infoHash || '').toLowerCase() || null
@@ -336,3 +340,86 @@ export async function enqueueCandidate ({ item, target, event } = {}) {
     return { ok: false, reason: 'enqueue_failed', detail, error: detail.message }
   }
 }
+
+/**
+ * Hand NZB to SABnzbd / NZBGet.
+ * @param {{ item: import('./types.js').NyaaItem, target: import('./types.js').GrabTarget, event?: import('./types.js').GrabEvent }} opts
+ */
+async function enqueueNzbCandidate ({ item, target, event }) {
+  const usenet = getSeasonalSettings().usenet || {}
+  if (!usenet.enabled) {
+    const detail = {
+      cause: 'usenet_disabled',
+      message: 'NZB pick won but Usenet archives are disabled in Seasonal settings.'
+    }
+    await SEASONAL.upsertGrab({
+      ...(event || {}),
+      anilistId: target.anilistId,
+      episode: target.nextEpisode,
+      status: 'failed',
+      reason: 'enqueue_failed',
+      detail,
+      displayTitle: target.displayTitle,
+      cover: target.cover,
+      updatedAt: Date.now()
+    })
+    return { ok: false, reason: 'enqueue_failed', detail }
+  }
+
+  const nzbUrl = item.nzbUrl || item.link
+  const res = await SEASONAL.enqueueNzb({
+    client: usenet.client || 'sabnzbd',
+    url: usenet.clientUrl,
+    apiKey: usenet.clientApiKey,
+    username: usenet.clientUsername,
+    password: usenet.clientApiKey,
+    category: usenet.category,
+    nzbUrl,
+    apikey: usenet.amenzbApiKey,
+    name: item.title || target.displayTitle
+  })
+
+  if (!res?.ok) {
+    const detail = {
+      cause: 'nzb_client_error',
+      message: res?.error || 'Download client rejected NZB'
+    }
+    await SEASONAL.upsertGrab({
+      ...(event || {}),
+      anilistId: target.anilistId,
+      episode: target.nextEpisode,
+      status: 'failed',
+      reason: 'enqueue_failed',
+      detail,
+      title: item.title,
+      link: nzbUrl,
+      displayTitle: target.displayTitle,
+      cover: target.cover,
+      updatedAt: Date.now()
+    })
+    toast.error('Usenet enqueue failed', { description: detail.message })
+    return { ok: false, reason: 'enqueue_failed', detail }
+  }
+
+  const queued = {
+    ...(event || {}),
+    anilistId: target.anilistId,
+    episode: target.nextEpisode,
+    status: /** @type {const} */ ('queued_nzb'),
+    group: event?.group,
+    hash: item.infoHash || undefined,
+    title: item.title,
+    link: nzbUrl,
+    displayTitle: target.displayTitle,
+    cover: target.cover,
+    updatedAt: Date.now(),
+    detail: { message: `NZB queued in ${usenet.client || 'sabnzbd'}`, cause: 'nzb_queued' }
+  }
+  await SEASONAL.upsertGrab(queued)
+  if (item.infoHash) {
+    try { await SEASONAL.markSeen({ infoHash: item.infoHash, title: item.title }) } catch (_) {}
+  }
+  debug(`queued_nzb ${target.displayTitle} ep${target.nextEpisode}`)
+  return { ok: true, queuedNzb: true, event: queued }
+}
+

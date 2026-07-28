@@ -1,5 +1,5 @@
 <script>
-  import { Home, Search, Users, Library, CalendarSearch, Settings, Bell, BellDot, ListVideo, LogIn, CloudDownload, Heart, TvMinimalPlay, History } from 'lucide-svelte'
+  import { Home, Search, Users, Library, CalendarSearch, Settings, Bell, BellDot, ListVideo, LogIn, CloudDownload, Heart, TvMinimalPlay, History, LayoutTemplate } from 'lucide-svelte'
   import NavLink from '@/components/navigation/components/NavLink.svelte'
   import { page, modal, playPage } from '@/modules/navigation.js'
   import { unreadCount } from '@/modules/notification/manager.js'
@@ -113,6 +113,10 @@
     {:else}
       <Library class={iconCss} style='height: {size}; width: {size};' strokeWidth='2.5' />
     {/if}
+  </NavLink>
+{:else if item === page.UI_SHOWCASE}
+  <NavLink click={getClick(item)} page={page.UI_SHOWCASE} text='UI Kit' class={$$restProps.class} {drawer} {sidebar}>
+    <LayoutTemplate class={iconCss} style='height: {size}; width: {size};' strokeWidth='2.5' />
   </NavLink>
 {:else if item === 'UPDATE_DOWNLOADING'}
   <NavLink click={getClick(item)} modal={modal.UPDATE_PROMPT} text='Updating' class={$$restProps.class} {drawer} {sidebar} let:hovering>

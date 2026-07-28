@@ -40,9 +40,9 @@
     if ((variables.hideMyAnime || variables.showMyAnime) && Helper.isAuthorized()) {
       const statusFilter = variables.hideMyAnime ? variables.hideStatus : (variables.showStatus?.length ? variables.showStatus : SHOW_MY_STATUSES)
       const userIds = await Helper.userLists(variables).then(res => {
-        if (!res?.data && res?.errors) throw res.errors[0]
-        if (Helper.isAniAuth()) return Array.from(new Set(res.data.MediaListCollection.lists.filter(({ status }) => statusFilter.includes(status)).flatMap(list => list.entries.map(({ media }) => media.id))))
-        else return res.data.MediaList.filter(({ node }) => statusFilter.includes(Helper.statusMap(node.my_list_status.status))).map(({ node }) => node.id)
+        const targetLists = Helper.requireUserListBuckets(res)
+        if (Helper.isAniAuth()) return Array.from(new Set(targetLists.filter(({ status }) => statusFilter.includes(status)).flatMap(list => list.entries.map(({ media }) => media?.id)).filter(Boolean)))
+        else return targetLists.filter(({ node }) => statusFilter.includes(Helper.statusMap(node.my_list_status.status))).map(({ node }) => node.id)
       })
       ids = ids.filter(({ id, idMal }) => Helper.isAniAuth() ? variables.hideMyAnime ? !userIds.includes(id) : userIds.includes(id) : variables.hideMyAnime ? !userIds.includes(idMal) : userIds.includes(idMal))
     }

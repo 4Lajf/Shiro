@@ -53,7 +53,7 @@
     use:trackLayout
     class="seasonal-gallery d-flex flex-row flex-wrap justify-content-start pl-15 pl-sm-10 pl-md-0"
   >
-    {#each cards as card (`${card.media.id}-${card.nextEpisode}-${previewMode}-${enablePreview}`)}
+    {#each cards as card (`${card.media.id}-${card.nextEpisode ?? card.upcomingEpisode ?? 'x'}-${previewMode}-${enablePreview}`)}
       <MissedPosterCard {card} {previewMode} {enablePreview} />
     {/each}
   </div>

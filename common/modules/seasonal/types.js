@@ -1,4 +1,12 @@
 /**
+ * @typedef {Object} SortEngineSettings
+ * @property {'simple' | 'advanced'} mode
+ * @property {Array<'alive' | 'seadex' | 'trusted' | 'group' | 'codec' | 'audio'>} simpleOrder
+ * @property {string[]} preferredCodecs  e.g. ['av1','hevc','avc','mpeg'] — earlier = preferred (more efficient codecs → smaller files)
+ * @property {Record<string, number>} weights  shared by simple + advanced (resolution, Blu-ray-over-WEB, seeders are implicit)
+ */
+
+/**
  * @typedef {Object} SeasonalSettings
  * @property {boolean} enabled
  * @property {'seasonal' | 'stock'} homeMode
@@ -6,20 +14,34 @@
  * @property {Array<'CURRENT' | 'REPEATING' | 'PLANNING'>} listStatuses
  * @property {string[]} groups
  * @property {string[]} [blacklistGroups]
- * @property {boolean} trustedOnly
+ * @property {boolean} trustedFirst Sort trusted Nyaa uploads first (not a hard filter)
+ * @property {boolean} [allowUntrustedDownloads] When false, AutoGrab skips untrusted Nyaa torrents (unless per-show allowUntrusted)
  * @property {boolean} allowRemake
+ * @property {number} [hostTimeoutMs] Per-host cascade timeout in ms
  * @property {'2160' | '1080' | '720' | '540' | '480' | ''} resolution
+ * @property {SortEngineSettings} [sortEngine]
  * @property {number} pollIntervalSec
  * @property {{ start: string, end: string } | null} quietHours
  * @property {boolean} autoGrab
  * @property {number} [backfillMax]
- * @property {boolean} [skimRss]
  * @property {'recent' | 'behind' | 'title' | 'watched'} [catchUpSort]
  * @property {string} [downloadPath]
  * @property {boolean} [grabNotify]
+ * @property {{
+ *   enabled?: boolean,
+ *   preferDelivery?: 'auto' | 'torrent' | 'usenet',
+ *   client?: 'sabnzbd' | 'nzbget',
+ *   clientUrl?: string,
+ *   clientApiKey?: string,
+ *   clientUsername?: string,
+ *   category?: string,
+ *   amenzbApiKey?: string,
+ *   aninzb?: boolean
+ * }} [usenet]
  * @property {Record<number, {
  *   preferredGroup?: string,
  *   enabled?: boolean,
+ *   allowUntrusted?: boolean,
  *   titleOverrides?: string[],
  *   episodeNumbering?: 'seasonal' | 'absolute' | 'offset',
  *   episodeOffset?: number
@@ -31,7 +53,8 @@
  * @property {import('@/modules/providers/anilist/al.d.ts').Media} media
  * @property {number} progress
  * @property {number} latestAired
- * @property {number} nextEpisode
+ * @property {number | null} nextEpisode First missing *aired* episode, or null when caught up
+ * @property {number | null} [upcomingEpisode] Next episode that has not aired yet
  * @property {number | null} airsAtMs
  * @property {{ time: Date, episode: string, delayedIndefinitely?: boolean } | null} [airingAtInfo]
  * @property {number} behind

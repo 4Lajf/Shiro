@@ -84,24 +84,19 @@ git clone https://github.com/RockinChaos/Shiru.git
 cd Shiru
 ```
 
-2. Navigate to the Electron directory:
-```bash
-cd electron
-```
-
-3. Install dependencies:
+2. Install dependencies from the repository root:
 ```bash
 pnpm install --frozen-lockfile
 ```
 
-4. Start development mode:
+3. Start development mode:
 ```bash
-npm run start
+pnpm dev
 ```
 
-5. Build for release:
+4. Build for release:
 ```bash
-npm run build
+pnpm build
 ```
 
 #### 📱 Android
@@ -112,14 +107,14 @@ git clone https://github.com/RockinChaos/Shiru.git
 cd Shiru
 ```
 
-2. Navigate to the Capacitor directory:
-```bash
-cd capacitor
-```
-
-3. Install dependencies:
+2. Install dependencies from the repository root:
 ```bash
 pnpm install --frozen-lockfile
+```
+
+3. Navigate to the Capacitor directory:
+```bash
+cd capacitor
 ```
 
 4. Check for missing dependencies:

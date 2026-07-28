@@ -128,7 +128,11 @@ export function bucketIntoWeekColumns (entries, weekStart) {
 async function resolveMediaPool ({ listOnly = true, excludeList = false } = {}) {
   if (listOnly && Helper.isAuthorized()) {
     const entries = await getSeasonalListEntries()
-    const needHydrate = entries.filter(({ media }) => !media?.airingSchedule?.nodes?.length)
+    // Only hydrate releasing / soon-airing titles that lack schedule nodes — avoid refetching the whole list.
+    const needHydrate = entries.filter(({ media }) => {
+      if (media?.airingSchedule?.nodes?.length) return false
+      return media?.status === 'RELEASING' || media?.nextAiringEpisode != null
+    })
     /** @type {Map<number, any>} */
     const hydrated = new Map()
     if (needHydrate.length && Helper.isAniAuth()) {

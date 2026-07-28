@@ -114,7 +114,10 @@ export function upsertGrab (event) {
   loadLedger()
   if (event.anilistId == null || event.episode == null) return
   const key = `${event.anilistId}:${event.episode}`
-  cache.grabs[key] = { ...cache.grabs[key], ...event, updatedAt: Date.now() }
+  const next = { ...cache.grabs[key], ...event, updatedAt: Date.now() }
+  // Allow callers to clear reason (e.g. resume after pause)
+  if (event.reason == null || event.reason === '') delete next.reason
+  cache.grabs[key] = next
   // Only burn hash after the torrent is actively downloading / ready — not on optimistic "queued".
   if (event.hash && ['downloading', 'ready'].includes(event.status)) {
     cache.seenHashes[event.hash] = Date.now()
@@ -129,7 +132,9 @@ export function upsertGrab (event) {
 export function dismissGrab (anilistId, episode) {
   loadLedger()
   const key = `${anilistId}:${episode}`
-  if (cache.grabs[key]) {
+  const prev = cache.grabs[key]
+  if (prev) {
+    if (prev.hash) delete cache.seenHashes[prev.hash]
     delete cache.grabs[key]
     saveLedger()
   }

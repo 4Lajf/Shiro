@@ -12,12 +12,14 @@
   import Router from '@/routes/Router.svelte'
   import DetailsModal from '@/modals/details/DetailsModal.svelte'
   import TorrentModal from '@/modals/torrent/TorrentModal.svelte'
+  import OverridesModal from '@/modals/OverridesModal.svelte'
   import Menubar from '@/components/Menubar.svelte'
   import UpdateModal from '@/modals/UpdateModal.svelte'
   import ProfilesModal from '@/modals/ProfilesModal.svelte'
   import NotificationModal from '@/modals/notification/NotificationModal.svelte'
   import MinimizeModal from '@/modals/MinimizeModal.svelte'
   import Status from '@/components/Status.svelte'
+  import DownloadDrawer from '@/routes/library/components/DownloadDrawer.svelte'
   import { status } from '@/modules/networking.js'
   import { Toaster } from 'svelte-sonner'
   import { onMount, onDestroy } from 'svelte'
@@ -63,13 +65,19 @@
   <Menubar />
   <Sidebar />
   <Bottombar />
-  <div class='overflow-hidden content-wrapper h-full' class:status-transition={$statusTransition}>
+  <div class='overflow-hidden content-wrapper h-full d-flex flex-column' class:status-transition={$statusTransition}>
     <Toaster visibleToasts={2} position='top-right' theme='dark' richColors duration={10_000} closeButton toastOptions={{class: `${$page === page.SETTINGS ? 'mt-70 mt-lg-0' : ''} ${isFullscreen && (!$modal || !modal.length) ? 'd-none' : ''}`}} />
     <DetailsModal />
     <TorrentModal />
+    <OverridesModal />
     <NotificationModal />
     <ProfilesModal />
-    <Router bind:statusTransition={$statusTransition} />
+    <div class='router-slot flex-1 min-h-0 overflow-hidden position-relative'>
+      <Router bind:statusTransition={$statusTransition} />
+    </div>
+    {#if !isFullscreen}
+      <DownloadDrawer />
+    {/if}
   </div>
 </div>
 
@@ -86,6 +94,9 @@
     margin-left: var(--sidebar-minimised) !important;
     width: calc(100% - var(--sidebar-minimised)) !important;
     height: calc(100% - var(--wrapper-offset, 0px)) !important;
+  }
+  .router-slot {
+    min-height: 0;
   }
   @media (max-width: 768px) {
     .page-wrapper {

@@ -5,7 +5,6 @@
   import Helper from '@/modules/providers/helper.js'
   import MissedPosterGrid from './components/MissedPosterGrid.svelte'
   import GrabDebugPanel from './components/GrabDebugPanel.svelte'
-  import PerShowOverridesPanel from './components/PerShowOverridesPanel.svelte'
   import {
     airingCards,
     catchUpCards,
@@ -15,6 +14,7 @@
     todayCards,
     todayDayStart,
     todayStatus,
+    todayError,
     refreshTodayCards,
     shiftTodayDay,
     goToToday,
@@ -67,10 +67,10 @@
 
   $: empty = !$airingCards.length && !$catchUpCards.length && !$todayCards.length
   $: loadingEmpty = ($missedStatus === 'loading' || $todayStatus === 'loading') && empty
+  $: listLoadError = $missedStatus === 'error' || $todayStatus === 'error'
+  $: listErrorMessage = $missedError || $todayError
   $: dayLabel = formatDayLabel($todayDayStart)
   $: isToday = startOfDayMs($todayDayStart) === startOfDayMs(Date.now())
-  $: dayIds = new Set(($todayCards || []).map((c) => c?.media?.id).filter(Boolean))
-  $: dayGrabCount = ($grabQueue || []).filter((ev) => dayIds.has(ev.anilistId)).length
   $: autoOn = !!$seasonalSettings?.autoGrab
   $: grabBusy = checking || $grabStatus === 'running'
 
@@ -127,10 +127,20 @@
       </div>
     {:else if loadingEmpty}
       <div class="text-muted py-40 text-center">Loading your list…</div>
-    {:else if $missedStatus === 'error'}
-      <div class="text-danger py-40 text-center">
-        Failed to load seasonal home.
-        {#if $missedError}<div class="font-size-12 mt-5">{$missedError}</div>{/if}
+    {:else if listLoadError}
+      <div class="list-error py-40 text-center px-10">
+        <div class="font-weight-semi-bold font-size-18 text-danger mb-5">Couldn’t load your anime list</div>
+        <div class="text-muted font-size-14 mb-15">
+          {listErrorMessage || 'The request failed or returned no list data.'}
+        </div>
+        <button
+          type="button"
+          class="btn btn-primary"
+          use:click={refresh}
+          disabled={refreshing || $missedStatus === 'loading' || $todayStatus === 'loading'}
+        >
+          Try again
+        </button>
       </div>
     {:else}
       <section class="mb-30 day-section">
@@ -162,15 +172,12 @@
             </button>
           </div>
           <div class="d-flex align-items-center day-header-right">
-            <span class="text-muted font-size-12" title="Shows airing this day">{$todayCards.length}</span>
             {#if !autoOn}
               <span class="status-chip muted" title="Enable AutoGrab in Settings → Seasonal">AutoGrab off</span>
             {:else if $grabMeta.quiet}
               <span class="status-chip muted" title="Quiet hours — auto polls paused; manual grab still works">Quiet</span>
             {:else if grabBusy}
               <span class="status-chip active">Searching Nyaa…</span>
-            {:else if dayGrabCount}
-              <span class="status-chip" title="Grab events for shows on this day">{dayGrabCount} grab{dayGrabCount === 1 ? '' : 's'}</span>
             {/if}
             <button
               type="button"
@@ -196,7 +203,6 @@
       <section class="mb-30">
         <div class="d-flex align-items-baseline justify-content-between mb-10">
           <h3 class="m-0 font-weight-semi-bold font-size-20">Airing</h3>
-          <span class="text-muted font-size-12">{$airingCards.length}</span>
         </div>
         {#if $airingCards.length}
           <MissedPosterGrid cards={$airingCards} enablePreview={false} />
@@ -209,7 +215,6 @@
         <div class="d-flex align-items-center justify-content-between mb-10 flex-wrap catchup-head">
           <div class="d-flex align-items-baseline">
             <h3 class="m-0 font-weight-semi-bold font-size-20">Continue Watching</h3>
-            <span class="text-muted font-size-12 ml-10">{$catchUpCards.length}</span>
           </div>
           {#if $catchUpCards.length}
             <div class="d-flex align-items-center catchup-controls">
@@ -239,7 +244,6 @@
 </div>
 
 <GrabDebugPanel />
-<PerShowOverridesPanel />
 
 <style>
   .pb-100 {

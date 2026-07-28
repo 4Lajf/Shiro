@@ -7,7 +7,11 @@
   import { copyToClipboard } from '@/modules/lib/clipboard.js'
   import { malDubs } from '@/modules/anime/animedubs.js'
   import { settings } from '@/modules/settings.js'
-  import { Database, BadgeCheck, HardDrive, FileQuestion, AlertCircle, TriangleAlert } from 'lucide-svelte'
+  import { Database, BadgeCheck, HardDrive, FileQuestion, AlertCircle, TriangleAlert, Award } from 'lucide-svelte'
+  import { seederTier } from '@/modules/seasonal/grab/rankCandidates.js'
+  import { formatScoreBreakdown, sortEngineFromSettings } from '@/modules/seasonal/grab/sortEngine.js'
+  import { isWeakReleaseGroup } from '@/modules/anime/anitomyGroup.js'
+  import { stripLanguageCodeBrackets } from '@/modules/anime/releaseTitleClean.js'
 
   const { reactive, init } = createListener(['torrent-button', 'torrent-safe-area'])
   init(true)
@@ -193,6 +197,20 @@
       }
     }
 
+    // Missing codec tags (common for SubsPlease): assume AVC + AAC to match ranking defaults.
+    const videoCodecs = new Set([termMapping.AVC, termMapping.HEVC, termMapping.AV1])
+    const audioCodecs = new Set([
+      termMapping.AAC, termMapping.OPUS, termMapping.FLAC, termMapping.EAC3, termMapping.AC3,
+      termMapping.DDP, termMapping.DTS, termMapping['DTS-HD'], termMapping['DTS-HD MA'],
+      termMapping['DTS-X'], termMapping.TRUEHD, termMapping.VORBIS
+    ])
+    if (!terms.some(t => videoCodecs.has(t.term))) {
+      terms.push({ key: 'AVC', term: termMapping.AVC })
+    }
+    if (!terms.some(t => audioCodecs.has(t.term))) {
+      terms.push({ key: 'AAC', term: termMapping.AAC })
+    }
+
     return [...terms]
   }
 
@@ -210,7 +228,8 @@
     }
 
     // Preprocess simpleName: remove titles from search.media.titles if they exist to prevent incorrect termMappings e.g; Synduality Noir being detected as Dual Audio (SynDUALity).
-    let simpleName = name
+    // Drop Erai-style [ENG][POR-BR][SPA-LA]… runs (Multi Sub badge still comes from sanitiseTerms on the raw parse).
+    let simpleName = stripLanguageCodeBrackets(name)
     const titleHolders = []
     if (simpleName && search?.media?.title) {
       for (const title of Object.values(search.media.title)) {
@@ -345,6 +364,8 @@
 
   /** @type {Function} */
   export let play = () => {}
+  /** @type {Function} Queue for download (default card action) */
+  export let queue = null
 
   export let type = 'default'
   export let countdown = -1
@@ -352,7 +373,51 @@
   const hasSpoiler = $settings.spoilerStatus.includes(media?.mediaListEntry?.status ?? 'NOTONLIST')
   const isSpoiler = hasSpoiler && (media?.mediaListEntry?.progress ?? 0) < episode
 
-  $: errorType = type === 'error' ? (result.title?.match(/no results/i) || result.title?.match(/extension is not enabled/i) ? 'warning' : 'error') : ''
+  $: errorType = type === 'error' ? (result.title?.match(/no results|no matching|none were usable|extension is not enabled/i) ? 'warning' : 'error') : ''
+  $: seeds = Number(result?.seeders) || 0
+  $: seedInfo = seederTier(seeds)
+  $: showSeeders = type !== 'error' && (!result.source?.managed || !result.source?.name?.match(/completed/i))
+
+  let scorePeek = false
+  let cardHovered = false
+  $: scoreTable = scorePeek
+    ? formatScoreBreakdown(result, {
+      sortEngine: sortEngineFromSettings(settings.value?.seasonal),
+      settings: settings.value?.seasonal
+    })
+    : { rows: [], total: 0 }
+
+  function formatPoints (n) {
+    const v = Number(n) || 0
+    return `${v > 0 ? '+' : ''}${v}`
+  }
+
+  function syncScorePeek (e) {
+    const mods = !!(e?.ctrlKey && e?.altKey)
+    scorePeek = cardHovered && mods && type !== 'error'
+  }
+  function onCardPointerEnter (e) {
+    cardHovered = true
+    syncScorePeek(e)
+  }
+  function onCardPointerMove (e) {
+    cardHovered = true
+    syncScorePeek(e)
+  }
+  function onCardPointerLeave () {
+    cardHovered = false
+    scorePeek = false
+  }
+  function onWindowKey (e) {
+    if (!cardHovered) return
+    syncScorePeek(e)
+  }
+
+  function onCardActivate () {
+    if (type === 'error') return
+    if (typeof queue === 'function') queue(result)
+    else play(result)
+  }
 
   let card
   $: updateGlowColor(countdown)
@@ -370,7 +435,42 @@
   }
 </script>
 
-<div class='card bg-dark p-15 d-flex mx-0 mb-10 mt-0 position-relative rounded-3' class:pointer={type !== 'error'} class:scale={type !== 'error'} class:not-reactive={!$reactive || type === 'error'} class:glow={countdown > -1} class:error-card={type === 'error'} role='button' tabindex='0' use:click={() => type !== 'error' && play(result)} on:contextmenu|preventDefault={() => type !== 'error' && copyToClipboard(result.link, 'magnet URL')} title={type === 'error' ? `${result.source?.name || 'Unknown Source'}: ${result.title}` : result.parseObject?.file_name}>
+<svelte:window on:keydown={onWindowKey} on:keyup={onWindowKey} />
+<div
+  class='card bg-dark p-15 d-flex mx-0 mb-10 mt-0 position-relative rounded-3'
+  class:pointer={type !== 'error'}
+  class:scale={type !== 'error'}
+  class:not-reactive={!$reactive || type === 'error'}
+  class:glow={countdown > -1}
+  class:error-card={type === 'error'}
+  role='button'
+  tabindex='0'
+  use:click={onCardActivate}
+  on:contextmenu|preventDefault={() => type !== 'error' && copyToClipboard(result.link, 'magnet URL')}
+  on:pointerenter={onCardPointerEnter}
+  on:pointermove={onCardPointerMove}
+  on:pointerleave={onCardPointerLeave}
+  class:score-peeking={scorePeek}
+  title={type === 'error' ? `${result.source?.name || 'Unknown Source'}: ${result.title}` : (scorePeek ? undefined : result.parseObject?.file_name)}
+>
+  {#if scorePeek && scoreTable.rows.length}
+    <div class='score-peek' role='tooltip'>
+      <table class='score-peek-table'>
+        <tbody>
+          {#each scoreTable.rows as row}
+            <tr>
+              <td class='score-peek-label'>{row.label}</td>
+              <td class='score-peek-points'>{formatPoints(row.points)}</td>
+            </tr>
+          {/each}
+          <tr class='score-peek-total'>
+            <td class='score-peek-label'>Sum</td>
+            <td class='score-peek-points'>{formatPoints(scoreTable.total)}</td>
+          </tr>
+        </tbody>
+      </table>
+    </div>
+  {/if}
   <div class='position-absolute top-0 left-0 w-full h-full'>
     <div class='position-absolute w-full h-full overflow-hidden rounded-3 error-overlay z-5 pointer-events-none' class:d-none={type !== 'error'}/>
     <div class='position-absolute w-full h-full overflow-hidden rounded-3' class:image-border={type === 'default'} >
@@ -390,14 +490,18 @@
     <div class='position-absolute rounded-3 opacity-transition-hack' style='background: var(--torrent-card-gradient);' />
   </div>
   <button type='button' tabindex='-1' class='position-absolute torrent-safe-area top-0 right-0 h-full w-50 bg-transparent border-0 shadow-none not-reactive z-1' class:d-none={type === 'error'} use:click={() => {}}/>
-  <div class='d-flex pl-10 flex-column justify-content-between w-full h-auto position-relative' style='min-height: 10rem; min-width: 0;'>
+  <div class='d-flex pl-10 flex-column justify-content-between w-full h-auto position-relative' style='min-height: {scorePeek ? "13.5rem" : "10rem"}; min-width: 0;'>
     <div class='d-flex w-full'>
       {#if type === 'error'}
         <div class='d-flex align-items-center justify-content-center mr-10 z-1' class:text-warning-dim={errorType === 'warning'} class:text-danger-dim={errorType === 'error'} title='Extension Error'>
           <svelte:component this={errorType === 'warning' ? AlertCircle : TriangleAlert} size='2.5rem' />
         </div>
-      {:else if result.accuracy === 'high'}
-        <div class='d-flex align-items-center justify-content-center mr-10 text-success-light z-1' title='High Accuracy'>
+      {:else if result.seadex}
+        <div class='d-flex align-items-center justify-content-center mr-10 z-1 seadex-mark' title={result.seadexBest ? 'SeaDex Best Release' : 'SeaDex Release'}>
+          <Award size='2.5rem' />
+        </div>
+      {:else if result.trusted}
+        <div class='d-flex align-items-center justify-content-center mr-10 text-success-light z-1' title='Trusted Release'>
           <BadgeCheck size='2.5rem' />
         </div>
       {/if}
@@ -405,7 +509,7 @@
         {#if type === 'error'}
           {result.source?.name || 'Unknown Source'}
         {:else}
-          {result.parseObject?.release_group && result.parseObject.release_group.length < 20 ? result.parseObject.release_group : 'No Group'}
+          {isWeakReleaseGroup(result.parseObject?.release_group) ? 'No Group' : result.parseObject.release_group}
         {/if}
         {#if countdown > -1}
           <div class='ml-10'>[{countdown}]</div>
@@ -424,36 +528,61 @@
         {/if}
       </div>
     </div>
-    <div class='py-5 font-size-14 d-flex align-items-center' class:text-warning-dim={errorType === 'warning'} class:text-danger-dim={errorType === 'error'} class:text-muted={type !== 'error'}>
+    <div
+      class='py-5 font-size-14 d-flex align-items-center position-relative'
+      class:text-warning-dim={errorType === 'warning'}
+      class:text-danger-dim={errorType === 'error'}
+      class:text-muted={type !== 'error'}
+    >
       {#if type === 'error'}
         <span class='overflow-hidden text-truncate'>{result.title}</span>
       {:else}
         {#await simplifyFilename({ media, episode }, result.parseObject) then fileName}
-          <span class='overflow-hidden text-truncate'>{fileName}</span>
+          <span class='overflow-hidden text-truncate' title={scorePeek ? undefined : result.title}>{fileName}</span>
         {/await}
         <span class='ml-auto mr-5 w-30 h-10 flex-shrink-0'/>
-        <TorrentButton class='position-absolute btn btn-square shadow-none bg-transparent bd-highlight h-40 w-40 right-0 mr--8 z-1' hash={result.hash} torrentID={result.link} search={{ media, episode: (media?.format !== 'MOVIE' && result.type !== 'batch') && episode }} size={'2.5rem'} strokeWidth={'2.3'}/>
+        <TorrentButton class='position-absolute btn btn-square shadow-none bg-transparent bd-highlight h-40 w-40 right-0 mr--8 z-1' action='watch' onWatch={() => play(result)} hash={result.hash} torrentID={result.link} search={{ media, episode: (media?.format !== 'MOVIE' && result.type !== 'batch') && episode }} size={'2.5rem'} strokeWidth={'2.3'}/>
       {/if}
     </div>
     {#if type !== 'error'}
       <div class='metadata-container d-flex w-full align-items-start text-dark font-size-14' style='line-height: 1;'>
-        <div class='primary-metadata py-5 d-flex flex-row'>
+        <div class='primary-metadata py-5 d-flex flex-row align-items-center flex-wrap gap-5'>
           <div class='text-light d-flex align-items-center text-nowrap'>{fastPrettyBytes(result.size)}</div>
-          <div class='text-light d-flex align-items-center text-nowrap'>&nbsp;•&nbsp;</div>
-          {#if !result.source?.managed || !result.source?.name?.match(/completed/i)}
-            <div class='text-light d-flex align-items-center text-nowrap'>{result.seeders} Seeders</div>
+          {#if showSeeders}
             <div class='text-light d-flex align-items-center text-nowrap'>&nbsp;•&nbsp;</div>
+            <div
+              class='seeders-pill d-flex align-items-center text-nowrap font-weight-bold'
+              class:seed-dead={seedInfo.tier === 'dead'}
+              class:seed-low={seedInfo.tier === 'low'}
+              class:seed-ok={seedInfo.tier === 'ok'}
+              class:seed-good={seedInfo.tier === 'good'}
+              title={seedInfo.label || `${seeds} seeders`}
+            >
+              {seeds} {seeds === 1 ? 'Seeder' : 'Seeders'}
+            </div>
           {/if}
+          <div class='text-light d-flex align-items-center text-nowrap'>&nbsp;•&nbsp;</div>
           <div class='text-light d-flex align-items-center text-nowrap'>{since(new Date(result.date))}</div>
         </div>
         <div class='secondary-metadata d-flex flex-wrap ml-auto justify-content-end gap-5'>
-          {#if result.type === 'best'}
+          {#if result.kind === 'nzb' || result.usenetUnconfigured}
+            <div class='rounded px-15 py-5 border text-nowrap font-weight-bold d-flex align-items-center nzb-badge' title={result.usenetUnconfigured ? 'NZB found — configure Seasonal → Usenet to download' : 'Usenet / NZB'}>
+              {result.usenetUnconfigured ? 'NZB · not configured' : 'NZB'}
+            </div>
+          {/if}
+          {#if result.seadex}
+            <div class='rounded px-15 py-5 border text-nowrap font-weight-bold d-flex align-items-center seadex-badge'>
+              {result.seadexBest ? 'SeaDex Best' : 'SeaDex'}
+            </div>
+          {/if}
+          {#if result.type === 'best' && !result.seadex}
             <div class='rounded px-15 py-5 border text-nowrap font-weight-bold d-flex align-items-center' style='background: var(--success-color-very-dim); border-color: var(--success-color-light) !important; color: var(--success-color-light)'>
               Best Release
             </div>
-          {:else if result.type === 'alt'}
+          {/if}
+          {#if result.remake}
             <div class='rounded px-15 py-5 border text-nowrap font-weight-bold d-flex align-items-center' style='background: var(--danger-color-very-dim); border-color: var(--danger-color) !important; color: var(--danger-color)'>
-              Alt Release
+              Remake
             </div>
           {/if}
           {#await sanitiseTerms({ media, episode }, result.parseObject) then termObjects}
@@ -472,6 +601,62 @@
 </div>
 
 <style>
+  .score-peeking {
+    overflow: hidden;
+  }
+  .score-peek {
+    position: absolute;
+    inset: 0.45rem;
+    z-index: 30;
+    box-sizing: border-box;
+    width: auto;
+    max-width: none;
+    min-width: 0;
+    max-height: none;
+    height: auto;
+    padding: 0.45rem 0.55rem;
+    border-radius: 0.35rem;
+    background: rgba(18, 20, 26, 0.97);
+    border: 1px solid rgba(255, 255, 255, 0.16);
+    box-shadow: 0 8px 24px rgba(0, 0, 0, 0.5);
+    color: rgba(255, 255, 255, 0.9);
+    font-size: 1.05rem;
+    line-height: 1.2;
+    pointer-events: none;
+    overflow: hidden;
+    display: flex;
+    flex-direction: column;
+    justify-content: center;
+  }
+  .score-peek-table {
+    width: 100%;
+    border-collapse: collapse;
+    table-layout: fixed;
+  }
+  .score-peek-label {
+    padding: 0.05rem 0.55rem 0.05rem 0;
+    text-align: left;
+    vertical-align: baseline;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .score-peek-points {
+    width: 4.25rem;
+    padding: 0.05rem 0;
+    text-align: right;
+    font-variant-numeric: tabular-nums;
+    font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+    white-space: nowrap;
+    vertical-align: baseline;
+  }
+  .score-peek-total {
+    border-top: 1px solid rgba(255, 255, 255, 0.16);
+    font-weight: 700;
+  }
+  .score-peek-total td {
+    padding-top: 0.28rem;
+  }
   .scale {
     transition: transform 0.2s ease;
   }
@@ -483,6 +668,57 @@
   }
   .border-magnet {
     border: .1rem solid var(--quaternary-color);
+  }
+  .seadex-mark {
+    color: #5ba4e5;
+  }
+  .seadex-badge {
+    background: rgba(91, 164, 229, 0.18);
+    border-color: #5ba4e5 !important;
+    color: #8ec5f0;
+  }
+  .nzb-badge {
+    background: rgba(255, 193, 7, 0.14);
+    border-color: #ffc107 !important;
+    color: #ffc107;
+  }
+  .seeders-pill {
+    font-size: 1.45rem;
+    letter-spacing: 0.02em;
+    padding: 0.15rem 0.55rem;
+    border-radius: 0.35rem;
+  }
+  .seeders-pill .seed-warn {
+    font-size: 1.05rem;
+    font-weight: 700;
+    text-transform: uppercase;
+    opacity: 0.95;
+  }
+  .seed-dead {
+    color: #ff8a9a;
+    background: rgba(229, 32, 76, 0.22);
+  }
+  .seed-low {
+    color: #ffc107;
+    background: rgba(245, 180, 72, 0.2);
+  }
+  .seed-ok {
+    color: rgba(255, 255, 255, 0.85);
+    background: rgba(255, 255, 255, 0.06);
+  }
+  .seed-good {
+    color: #9be7b8;
+    background: rgba(76, 175, 122, 0.18);
+  }
+  .seed-badge-dead {
+    background: rgba(229, 32, 76, 0.22);
+    border-color: #e5204c !important;
+    color: #ff8a9a;
+  }
+  .seed-badge-low {
+    background: rgba(245, 180, 72, 0.2);
+    border-color: #f5b448 !important;
+    color: #ffc107;
   }
   .image-border {
     border-radius: 1.1rem;

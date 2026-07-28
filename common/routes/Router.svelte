@@ -7,12 +7,15 @@
   import SchedulePage from '@/routes/SchedulePage.svelte'
   import WeekSchedulePage from '@/routes/seasonal/WeekSchedulePage.svelte'
   import LibraryPage from '@/routes/library/LibraryPage.svelte'
+  import ShowcasePage from '@/routes/showcase/ShowcasePage.svelte'
   import Miniplayer from '@/components/Miniplayer.svelte'
   import SearchPage from '@/routes/search/SearchPage.svelte'
   import { writable } from 'simple-store-svelte'
   import { search, key } from '@/modules/sections.js'
   import { page, modal, playPage } from '@/modules/navigation.js'
   import { useSeasonalHome, useWeekSchedule } from '@/modules/seasonal/featureFlags.js'
+  import { pageFadeIn, pageFadeOut } from '@/modules/pageTransition.js'
+  import { COMMON } from '@/modules/bridge.js'
 
   export let statusTransition = false
 
@@ -22,26 +25,56 @@
   $: visible = !$modal[modal.TORRENT_MENU] && !$modal[modal.NOTIFICATIONS] && !$modal[modal.PROFILE] && !$modal[modal.MINIMIZE_PROMPT] && !$modal[modal.TRAILER] && !$playPage && !$media?.display
   $: miniplayer = ($media && (Object.keys($media).length > 0)) && (($page !== page.PLAYER && visible) || ($modal[modal.ANIME_DETAILS] && visible))
 </script>
-<div class='w-full h-full position-absolute overflow-hidden' class:invisible={!($media && (Object.keys($media).length > 0)) || ($playPage && $modal[modal.ANIME_DETAILS]) || (!visible && ($page !== page.PLAYER))}>
-  <Miniplayer active={miniplayer} bind:playbackPaused={$playbackPaused} bind:shelved={$miniplayerShelved} class='bg-dark-light rounded-10 {($page === page.PLAYER && !$modal[modal.ANIME_DETAILS]) ? `h-full` : ``}' >
-    <MediaHandler {miniplayer} bind:playbackPaused={$playbackPaused} bind:miniplayerShelved={$miniplayerShelved} />
-  </Miniplayer>
+
+<div class='page-shell w-full h-full position-relative overflow-hidden'>
+  <div class='miniplayer-layer w-full h-full position-absolute overflow-hidden' class:invisible={!($media && (Object.keys($media).length > 0)) || ($playPage && $modal[modal.ANIME_DETAILS]) || (!visible && ($page !== page.PLAYER))}>
+    <Miniplayer active={miniplayer} bind:playbackPaused={$playbackPaused} bind:shelved={$miniplayerShelved} class='bg-dark-light rounded-10 {($page === page.PLAYER && !$modal[modal.ANIME_DETAILS]) ? `h-full` : ``}' >
+      <MediaHandler {miniplayer} bind:playbackPaused={$playbackPaused} bind:miniplayerShelved={$miniplayerShelved} />
+    </Miniplayer>
+  </div>
+
+  {#if $page !== page.PLAYER}
+    {#key $page}
+      <div
+        class='page-view w-full h-full'
+        in:pageFadeIn={{ duration: 320 }}
+        out:pageFadeOut={{ duration: 220 }}
+      >
+        {#if $page === page.SETTINGS}
+          <SettingsPage bind:statusTransition/>
+        {:else if $page === page.HOME && $useSeasonalHome}
+          <SeasonalHomePage />
+        {:else if $page === page.HOME}
+          <HomePage />
+        {:else if $page === page.SEARCH}
+          <SearchPage search={search} key={key}/>
+        {:else if $page === page.SCHEDULE && $useWeekSchedule}
+          <WeekSchedulePage />
+        {:else if $page === page.SCHEDULE}
+          <SchedulePage />
+        {:else if $page === page.WATCH_TOGETHER}
+          <WatchTogetherPage />
+        {:else if $page === page.TORRENT_MANAGER}
+          <LibraryPage />
+        {:else if $page === page.UI_SHOWCASE && COMMON.getPlatformInfo().development}
+          <ShowcasePage />
+        {/if}
+      </div>
+    {/key}
+  {/if}
 </div>
 
-{#if $page === page.SETTINGS}
-  <SettingsPage bind:statusTransition/>
-{:else if $page === page.HOME && $useSeasonalHome}
-  <SeasonalHomePage />
-{:else if $page === page.HOME}
-  <HomePage />
-{:else if $page === page.SEARCH}
-  <SearchPage search={search} key={key}/>
-{:else if $page === page.SCHEDULE && $useWeekSchedule}
-  <WeekSchedulePage />
-{:else if $page === page.SCHEDULE}
-  <SchedulePage />
-{:else if $page === page.WATCH_TOGETHER}
-  <WatchTogetherPage />
-{:else if $page === page.TORRENT_MANAGER}
-  <LibraryPage />
-{/if}
+<style>
+  .page-shell {
+    isolation: isolate;
+  }
+  .miniplayer-layer {
+    z-index: 2;
+  }
+  .page-view {
+    position: absolute;
+    inset: 0;
+    overflow: hidden;
+    z-index: 1;
+  }
+</style>

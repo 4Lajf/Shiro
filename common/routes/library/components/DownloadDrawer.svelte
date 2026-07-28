@@ -1,5 +1,4 @@
 <script context='module'>
-  import { slide } from 'svelte/transition'
   import { toast } from 'svelte-sonner'
   import { click } from '@/modules/lib/click.js'
   import { matchPhrase } from '@/modules/util.js'
@@ -8,12 +7,13 @@
   import { TORRENT, COMMON } from '@/modules/bridge.js'
   import { loadingSession, loadedTorrent, completedTorrents, seedingTorrents, stagingTorrents } from '@/modules/torrent.js'
   import { scanLibraryFolders, verifyDiskMap } from '@/modules/library/index.js'
+  import { page } from '@/modules/navigation.js'
   import ErrorCard from '@/components/cards/ErrorCard.svelte'
   import TorrentCard from '@/routes/torrentManager/components/TorrentCard.svelte'
   import { Search, RefreshCw, TriangleAlert, ChevronUp, ChevronDown } from 'lucide-svelte'
 </script>
 <script>
-  /** Auto-expand the drawer when new torrents start staging, unless the user pinned it closed. */
+  /** When true and settings allow, expand when staging count rises. */
   export let autoExpand = true
 
   let containerEl
@@ -26,10 +26,30 @@
   let stagingCountInitialized = false
   let prevStagingCount = 0
 
+  const PRIORITY_RANK = { high: 0, normal: 1, low: 2 }
+
   function filterResults (results, searchText) {
     const dedupe = results.filter((torrent, index, arr) => arr.findIndex(_torrent => _torrent.infoHash === torrent.infoHash) === index)
     if (!searchText?.length) return dedupe
     return dedupe.filter(({ name }) => matchPhrase(searchText, name, 0.4, false, true)) || []
+  }
+
+  function sortByPriority (results) {
+    return [...(results || [])].sort((a, b) => {
+      const pa = PRIORITY_RANK[a.priority || 'normal'] ?? 1
+      const pb = PRIORITY_RANK[b.priority || 'normal'] ?? 1
+      if (pa !== pb) return pa - pb
+      return (b.progress || 0) - (a.progress || 0)
+    })
+  }
+
+  /** True while a torrent is still pulling data (not finished / seeding). */
+  function isDownloadingTorrent (t) {
+    if (!t?.infoHash) return false
+    if (t.done === true || t.seeding === true) return false
+    if (t.incomplete === false && (t.progress ?? 0) >= 1) return false
+    if ((t.progress ?? 0) >= 1) return false
+    return true
   }
 
   async function rescan () {
@@ -68,11 +88,27 @@
     pinnedClosed = !open
   }
 
+  let barPressed = false
+  let barPressTimer
+  function onBarPointerDown (e) {
+    if (e.button !== 0) return
+    barPressed = true
+    clearTimeout(barPressTimer)
+    barPressTimer = setTimeout(() => { barPressed = false }, 180)
+    barPressTimer.unref?.()
+  }
+  function onBarPointerUp () {
+    clearTimeout(barPressTimer)
+    barPressTimer = setTimeout(() => { barPressed = false }, 80)
+    barPressTimer.unref?.()
+  }
+
+  $: autoExpandEnabled = autoExpand && !!$settings.downloadDrawerAutoExpand
   $: {
     const count = $stagingTorrents?.length || 0
     if (!stagingCountInitialized) {
       stagingCountInitialized = true
-    } else if (autoExpand && count > prevStagingCount && !pinnedClosed) {
+    } else if (autoExpandEnabled && count > prevStagingCount && !pinnedClosed) {
       open = true
     }
     prevStagingCount = count
@@ -81,104 +117,165 @@
   $: disableRescan = ($seedingTorrents?.length + $stagingTorrents?.length + 1) >= settings.value.seedingLimit && !settings.value.torrentPersist
   $: hasLoaded = !!$loadedTorrent?.infoHash
   $: filteredLoaded = hasLoaded && matchPhrase(searchText, $loadedTorrent?.name, 0.4, false, true)
-  $: filteredStaging = filterResults($stagingTorrents, searchText) || []
+  $: filteredStaging = sortByPriority(filterResults($stagingTorrents, searchText) || [])
   $: filteredSeeding = filterResults($seedingTorrents, searchText) || []
   $: filteredCompleted = filterResults($completedTorrents, searchText) || []
   $: foundResults = !(searchText?.length && !filteredLoaded && !filteredStaging.length && !filteredSeeding.length && !filteredCompleted.length)
 
   $: staging = $stagingTorrents?.length || 0
   $: seeding = $seedingTorrents?.length || 0
-  $: downloading = staging + (($loadedTorrent?.infoHash && ($loadedTorrent?.progress ?? 0) < 1) ? 1 : 0)
+  $: activeDownloads = ($stagingTorrents || []).filter(isDownloadingTorrent).length +
+    (isDownloadingTorrent($loadedTorrent) &&
+      !($stagingTorrents || []).some((t) => t.infoHash === $loadedTorrent?.infoHash)
+      ? 1
+      : 0)
+  // Show only while something is actively downloading — seeding alone never opens the bar.
+  $: onLibrary = $page === page.TORRENT_MANAGER
+  $: visible = activeDownloads > 0
+  $: downloading = activeDownloads
 </script>
 
-<div class='download-drawer bg-dark-light border-top d-flex flex-column flex-shrink-0 w-full z-30' class:expanded={open}>
-  <button type='button' class='drawer-bar d-flex align-items-center w-full text-start bg-transparent border-0 px-20 py-10 flex-shrink-0' use:click={toggleOpen}>
-    <svelte:component this={open ? ChevronDown : ChevronUp} size='1.8rem' class='mr-10 flex-shrink-0 text-muted' />
-    <span class='flex-1 font-weight-bold text-truncate'>
-      {#if downloading || staging}
-        {staging} downloading &middot; {seeding} seeding
-      {:else if seeding}
-        {seeding} seeding
-      {:else}
-        No active downloads
-      {/if}
-    </span>
-  </button>
-  {#if open}
-    <div class='drawer-body flex-1 overflow-y-auto overflow-x-hidden px-20 pb-20' bind:this={containerEl} transition:slide={{ duration: 280, axis: 'y' }}>
-      <div class='toolbar d-flex align-items-center mb-15 flex-wrap'>
-        <div class='input-group wm-600 flex-1'>
-          <Search size='2.2rem' strokeWidth='2.5' class='position-absolute z-10 text-dark-light h-full pl-10 pointer-events-none' />
-          <input
-            type='search'
-            class='form-control bg-dark-very-light pl-40 rounded-1 h-40 text-truncate'
-            autocomplete='off'
-            spellcheck='false'
-            data-option='search'
-            placeholder='Filter torrents by text, or paste a magnet / torrent file'
-            disabled={$loadingSession}
-            bind:value={searchText}
-          />
-        </div>
-        <div class='toolbar-actions d-flex align-items-center flex-shrink-0 ml-15'>
-          <label class='toolbar-btn advanced-toggle' class:on={showAdvanced} title='Show size, ratio, seeders, and upload speed'>
-            <input type='checkbox' bind:checked={showAdvanced} />
-            <span class='toggle-track' aria-hidden='true'><span class='toggle-thumb'></span></span>
-            <span class='toggle-label'>Advanced</span>
-          </label>
-          <button
-            type='button'
-            use:click={rescan}
-            disabled={scanning || $loadingSession}
-            title={scanning || $loadingSession ? 'Scanning…' : 'Rescan library folders and torrent cache'}
-            class='toolbar-btn muted-btn d-flex align-items-center justify-content-center'
-            class:cursor-wait={scanning || $loadingSession}
-          >
-            <RefreshCw size='1.5rem' strokeWidth='2.5' />
-            <span>Rescan</span>
-          </button>
-        </div>
-      </div>
-      <div class='d-none' class:d-inline-block={disableRescan}>
-        <div class='alert bg-warning border-warning-dim text-warning-very-dim p-10 pl-15 mb-15 d-flex'>
-          <TriangleAlert class='flex-shrink-0' size='1.8rem' />
-          <span class='ml-10'>You've reached your pre-download limit. To pre-download more torrents, stop seeding some, increase your seeding limit, or enable Persist Files in Client Settings.</span>
-        </div>
-      </div>
-      {#if scanErrors?.length}
-        <div class='alert bg-warning border-warning-dim text-warning-very-dim p-10 pl-15 mb-15 d-flex'>
-          <TriangleAlert class='flex-shrink-0' size='1.8rem' />
-          <span class='ml-10'>{scanErrors.length} folder{scanErrors.length === 1 ? '' : 's'} could not be scanned: {scanErrors.map(err => err.message).join('; ')}</span>
-        </div>
-      {/if}
-      <div class='torrent-list'>
-        {#if foundResults}
-          {#if hasLoaded && (!searchText?.length || filteredLoaded)}
-            <TorrentCard data={$loadedTorrent} current={true} {disableRescan} {containerEl} {showAdvanced} />
+{#if visible}
+  <div class='download-drawer bg-dark-light border-top d-flex flex-column flex-shrink-0 w-full z-30' class:expanded={open} class:global={!onLibrary}>
+    <button
+      type='button'
+      class='drawer-bar d-flex align-items-center w-full text-start bg-transparent border-0 px-20 py-10 flex-shrink-0'
+      class:pressed={barPressed}
+      use:click={toggleOpen}
+      on:pointerdown={onBarPointerDown}
+      on:pointerup={onBarPointerUp}
+      on:pointerleave={onBarPointerUp}
+      on:pointercancel={onBarPointerUp}
+    >
+      <svelte:component this={open ? ChevronDown : ChevronUp} size='1.8rem' class='drawer-chevron mr-10 flex-shrink-0 text-muted' />
+      <span class='drawer-label flex-1 font-weight-bold text-truncate'>
+        {downloading} downloading{#if seeding} &middot; {seeding} seeding{/if}
+      </span>
+    </button>
+    <div class='drawer-panel' class:open aria-hidden={!open}>
+      <div class='drawer-panel-inner'>
+        <div class='drawer-body overflow-y-auto overflow-x-hidden px-20 pb-20' bind:this={containerEl}>
+          <div class='toolbar d-flex align-items-center mb-15 flex-wrap'>
+            <div class='input-group wm-600 flex-1'>
+              <Search size='2.2rem' strokeWidth='2.5' class='position-absolute z-10 text-dark-light h-full pl-10 pointer-events-none' />
+              <input
+                type='search'
+                class='form-control bg-dark-very-light pl-40 rounded-1 h-40 text-truncate'
+                autocomplete='off'
+                spellcheck='false'
+                data-option='search'
+                placeholder='Filter torrents by text, or paste a magnet / torrent file'
+                disabled={$loadingSession}
+                bind:value={searchText}
+              />
+            </div>
+            <div class='toolbar-actions d-flex align-items-center flex-shrink-0 ml-15'>
+              <label class='toolbar-btn advanced-toggle' class:on={showAdvanced} title='Show size, ratio, seeders, and upload speed'>
+                <input type='checkbox' bind:checked={showAdvanced} />
+                <span class='toggle-track' aria-hidden='true'><span class='toggle-thumb'></span></span>
+                <span class='toggle-label'>Advanced</span>
+              </label>
+              <button
+                type='button'
+                use:click={rescan}
+                disabled={scanning || $loadingSession}
+                title={scanning || $loadingSession ? 'Scanning...' : 'Rescan library folders and torrent cache'}
+                class='toolbar-btn muted-btn d-flex align-items-center justify-content-center'
+                class:cursor-wait={scanning || $loadingSession}
+              >
+                <RefreshCw size='1.5rem' strokeWidth='2.5' />
+                <span>Rescan</span>
+              </button>
+            </div>
+          </div>
+          <div class='d-none' class:d-inline-block={disableRescan}>
+            <div class='alert bg-warning border-warning-dim text-warning-very-dim p-10 pl-15 mb-15 d-flex'>
+              <TriangleAlert class='flex-shrink-0' size='1.8rem' />
+              <span class='ml-10'>You've reached your pre-download limit. To pre-download more torrents, stop seeding some, increase your seeding limit, or enable Persist Files in Client Settings.</span>
+            </div>
+          </div>
+          {#if scanErrors?.length}
+            <div class='alert bg-warning border-warning-dim text-warning-very-dim p-10 pl-15 mb-15 d-flex'>
+              <TriangleAlert class='flex-shrink-0' size='1.8rem' />
+              <span class='ml-10'>{scanErrors.length} folder{scanErrors.length === 1 ? '' : 's'} could not be scanned: {scanErrors.map(err => err.message).join('; ')}</span>
+            </div>
           {/if}
-          {#each filteredStaging as torrent (torrent.infoHash)}
-            <TorrentCard data={torrent} {disableRescan} {containerEl} {showAdvanced} />
-          {/each}
-          {#each filteredSeeding as torrent (torrent.infoHash)}
-            <TorrentCard data={torrent} {disableRescan} {containerEl} {showAdvanced} />
-          {/each}
-          {#each filteredCompleted as torrent (torrent.infoHash)}
-            <TorrentCard data={torrent} completed={true} {disableRescan} {containerEl} {showAdvanced} />
-          {/each}
-        {:else}
-          <ErrorCard promise={{ errors: [{ message: 'found no results' }] }} />
-        {/if}
+          <div class='torrent-list'>
+            {#if foundResults}
+              {#if hasLoaded && (!searchText?.length || filteredLoaded)}
+                <TorrentCard data={$loadedTorrent} current={true} {disableRescan} {containerEl} {showAdvanced} />
+              {/if}
+              {#each filteredStaging as torrent (torrent.infoHash)}
+                <TorrentCard data={torrent} {disableRescan} {containerEl} {showAdvanced} />
+              {/each}
+              {#each filteredSeeding as torrent (torrent.infoHash)}
+                <TorrentCard data={torrent} {disableRescan} {containerEl} {showAdvanced} />
+              {/each}
+              {#each filteredCompleted as torrent (torrent.infoHash)}
+                <TorrentCard data={torrent} completed={true} {disableRescan} {containerEl} {showAdvanced} />
+              {/each}
+            {:else}
+              <ErrorCard promise={{ errors: [{ message: 'found no results' }] }} />
+            {/if}
+          </div>
+        </div>
       </div>
     </div>
-  {/if}
-</div>
+  </div>
+{/if}
 
 <style>
+  .download-drawer.global {
+    position: relative;
+    box-shadow: 0 -0.4rem 1.6rem rgba(0, 0, 0, 0.25);
+  }
   .drawer-bar {
     cursor: pointer;
+    scale: 1 !important;
+    transform: none !important;
+    transition: background 0.15s ease, filter 0.12s ease, box-shadow 0.12s ease;
+  }
+  .drawer-bar:hover,
+  .drawer-bar:hover .drawer-label,
+  .drawer-bar:hover .drawer-chevron {
+    scale: 1 !important;
+    transform: none !important;
+  }
+  .drawer-bar:hover {
+    background: rgba(255, 255, 255, 0.04) !important;
+  }
+  .drawer-bar:active,
+  .drawer-bar.pressed {
+    scale: 1 !important;
+    transform: none !important;
+    filter: brightness(0.92) !important;
+    box-shadow: inset 0 0.12rem 0.5rem rgba(0, 0, 0, 0.22) !important;
+    background: rgba(255, 255, 255, 0.06) !important;
+  }
+  .drawer-label {
+    scale: 1 !important;
+    transform: none !important;
+  }
+  .drawer-panel {
+    display: grid;
+    grid-template-rows: 0fr;
+    transition: grid-template-rows 0.38s cubic-bezier(0.22, 1, 0.36, 1);
+  }
+  .drawer-panel.open {
+    grid-template-rows: 1fr;
+  }
+  .drawer-panel-inner {
+    overflow: hidden;
+    min-height: 0;
   }
   .drawer-body {
     max-height: 60vh;
+    opacity: 0;
+    transition: opacity 0.22s ease;
+  }
+  .drawer-panel.open .drawer-body {
+    opacity: 1;
+    transition-delay: 0.06s;
   }
   .toolbar {
     gap: 0.75rem;
@@ -202,7 +299,12 @@
     cursor: pointer;
     scale: 1 !important;
     transform: none !important;
-    box-shadow: none !important;
+    transition: background 0.15s ease, border-color 0.15s ease, color 0.15s ease, filter 0.12s ease;
+  }
+  .toolbar-btn:active:not(:disabled) {
+    scale: 1 !important;
+    transform: none !important;
+    filter: brightness(0.9) !important;
   }
   .advanced-toggle {
     display: inline-flex;
@@ -255,7 +357,6 @@
     background: rgba(255, 255, 255, 0.09);
     border-color: rgba(255, 255, 255, 0.18);
     color: #fff;
-    scale: 1 !important;
   }
   .muted-btn:disabled {
     opacity: 0.4;

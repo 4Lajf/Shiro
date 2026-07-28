@@ -7,7 +7,8 @@
   import { getHash } from '@/modules/anime/animehash.js'
   import { modal } from '@/modules/navigation.js'
   import { playAnime } from '@/modals/torrent/TorrentModal.svelte'
-  import { availableEpisodes, resolveBarTotal, UNKNOWN_EPISODE_TOTAL } from '@/modules/library/index.js'
+  import { settings } from '@/modules/settings.js'
+  import { availableEpisodes, resolveBarTotal, UNKNOWN_EPISODE_TOTAL, episodeHasDownload } from '@/modules/library/index.js'
   import { stagingTorrents, loadedTorrent } from '@/modules/torrent.js'
   import { grabShow } from '@/modules/seasonal/grab/client.js'
   import { reasonLabel } from '@/modules/seasonal/grab/reasons.js'
@@ -20,6 +21,8 @@
   export let onPlay = () => {}
   export let onDownload = () => {}
   export let onRemove = () => {}
+  /** @type {(card: any, episode: number) => void | Promise<void>} */
+  export let onRemoveEpisode = () => {}
   export let onClose = () => {}
 
   let epMeta = null
@@ -35,6 +38,9 @@
     ? media.description.replace(/<[^>]*>/g, '').replace(/\s+/g, ' ').trim()
     : ''
   $: available = card ? availableEpisodes(card) : new Set()
+  $: hasDeletableFiles = !!(card?.files || []).some(f => f?.path)
+    || !!(card?.torrentEpisodes || []).length
+    || !!(card?.torrentHashes || []).length
   $: knownTotal = card?.total || 0
   $: totalLabel = knownTotal || '?'
   // Slot count: known total, else assume 12 (still show ? in the episodes field)
@@ -122,11 +128,22 @@
     return map
   }
 
-  /** Single click: play if available, else open torrent search */
-  function searchOrPlay (ep) {
+  /** Single click / configured action: open torrent search for this episode */
+  function openTorrentSearch (ep) {
     if (!media || isBlank(ep)) return
-    const has = available.has(ep)
-    playAnime(media, ep, !has)
+    playAnime(media, ep, true)
+  }
+
+  /** Play episode in player (on-disk) or open search to stream */
+  function playEpisodeOnline (ep) {
+    if (!media || isBlank(ep)) return
+    playAnime(media, ep, !available.has(ep))
+  }
+
+  function latestAiredEpisode () {
+    const aired = Number(card?.aired) || 0
+    if (aired > 0) return aired
+    return null
   }
 
   /** Double click: AutoGrab best match when missing */
@@ -158,14 +175,89 @@
     }
   }
 
+  /**
+   * @param {'torrentSearch'|'download'|'downloadLatest'|'playOnline'|'playLatest'|'animeInfo'} action
+   * @param {number} ep
+   */
+  function runEpisodeAction (action, ep) {
+    if (!media) return
+    const latest = latestAiredEpisode()
+    switch (action) {
+      case 'torrentSearch':
+        openTorrentSearch(ep)
+        break
+      case 'playOnline':
+        playEpisodeOnline(ep)
+        break
+      case 'playLatest':
+        if (latest == null) {
+          toast.message('No aired episode to play yet')
+          return
+        }
+        playEpisodeOnline(latest)
+        break
+      case 'download':
+        autoGrabEpisode(ep)
+        break
+      case 'downloadLatest':
+        if (latest == null) {
+          toast.message('No aired episode to download yet')
+          return
+        }
+        autoGrabEpisode(latest)
+        break
+      case 'animeInfo':
+        viewDetails()
+        break
+      default:
+        openTorrentSearch(ep)
+    }
+  }
+
+  function onEpClick (ep) {
+    runEpisodeAction($settings.libraryEpClick || 'torrentSearch', ep)
+  }
+
+  function onEpDblClick (ep) {
+    runEpisodeAction($settings.libraryEpDblClick || 'downloadLatest', ep)
+  }
+
+  function onEpMiddleClick (ep) {
+    runEpisodeAction($settings.libraryEpMiddleClick || 'playLatest', ep)
+  }
+
+  function onEpRightClick (ep) {
+    runEpisodeAction($settings.libraryEpRightClick || 'animeInfo', ep)
+  }
+
+  const ACTION_HINT = {
+    torrentSearch: 'torrent search',
+    playOnline: 'play episode',
+    playLatest: 'play latest',
+    download: 'download episode',
+    downloadLatest: 'download latest',
+    animeInfo: 'anime info'
+  }
+
+  $: epHint = [
+    `Click: ${ACTION_HINT[$settings.libraryEpClick] || 'torrent search'}`,
+    `Double-click: ${ACTION_HINT[$settings.libraryEpDblClick] || 'download latest'}`,
+    `Middle-click: ${ACTION_HINT[$settings.libraryEpMiddleClick] || 'play latest'}`,
+    `Right-click: ${ACTION_HINT[$settings.libraryEpRightClick] || 'anime info'}`
+  ].join(' · ')
+
   function viewDetails () {
     if (media) modal.open(modal.ANIME_DETAILS, media)
   }
 
   function remove () {
-    if (!card?.files?.length) return
-    if (typeof window !== 'undefined' && !window.confirm(`Delete all on-disk files for "${title}"?`)) return
+    if (!hasDeletableFiles) return
     onRemove(card)
+  }
+
+  function removeEpisode (ep) {
+    if (!episodeHasDownload(card, ep)) return
+    onRemoveEpisode(card, ep)
   }
 </script>
 
@@ -228,9 +320,9 @@
                 <Info size='1.45rem' />
                 <span>Info</span>
               </button>
-              <button type='button' class='action-btn action-danger' disabled={!card.files?.length} aria-label='Remove from disk' on:click={remove}>
+              <button type='button' class='action-btn action-danger' disabled={!hasDeletableFiles} title='Delete all downloaded files for this show (does not remove it from your list)' aria-label='Delete all downloaded files' on:click={remove}>
                 <Trash2 size='1.45rem' />
-                <span>Delete</span>
+                <span>Delete files</span>
               </button>
             </div>
           </div>
@@ -255,7 +347,7 @@
       <div class='episodes flex-1 min-h-0 d-flex flex-column'>
         <div class='episodes-head flex-shrink-0'>
           <h3 class='section-label'>Episodes <span class='ep-count'>{card.watched || 0} / {totalLabel}</span></h3>
-          <p class='ep-hint text-muted'>Click to search · Double-click to download best</p>
+          <p class='ep-hint text-muted'>{epHint}</p>
         </div>
         <div class='ep-list d-flex flex-column flex-1 min-h-0 overflow-y-auto'>
           {#each episodes as ep}
@@ -270,8 +362,12 @@
               downloading={!!dl}
               progress={dl?.progress || 0}
               statusText={dl?.statusText || ''}
-              onSelect={() => searchOrPlay(ep)}
-              onAutoGrab={() => autoGrabEpisode(ep)}
+              canDelete={episodeHasDownload(card, ep)}
+              onSelect={() => onEpClick(ep)}
+              onAutoGrab={() => onEpDblClick(ep)}
+              onMiddleClick={() => onEpMiddleClick(ep)}
+              onContextInfo={() => onEpRightClick(ep)}
+              onDelete={() => removeEpisode(ep)}
             />
           {/each}
         </div>

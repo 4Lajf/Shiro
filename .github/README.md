@@ -187,33 +187,31 @@ Credit to [NoCrypt](https://github.com/NoCrypt) for doing the legwork on this.
 - Java 21 (JDK)
 
 ###  💻 Building for PC (Electron):
-1. Navigate to the Electron directory:
-   ```bash
-   cd electron
-   ```
-2. Install dependencies:
+1. Install dependencies from the repository root:
    ```bash
    pnpm install
    ```
-3. Start development:
+2. Start development:
    ```bash
-   pnpm start
+   pnpm dev
    ```
-4. Build for release:
+3. Build for release:
    ```bash
    pnpm build
    ```
 
+   You can also run these from the `electron` directory with `pnpm dev`, `pnpm build`, etc.
+
 ---
 
 ### 📱 Building for Android (Capacitor):
-1. Navigate to the Capacitor directory:
-   ```bash
-   cd capacitor
-   ```
-2. Install dependencies:
+1. Install dependencies from the repository root:
    ```bash
    pnpm install
+   ```
+2. Navigate to the Capacitor directory:
+   ```bash
+   cd capacitor
    ```
 3. Run the doctor to check for missing dependencies:
    ```bash

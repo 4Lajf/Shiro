@@ -10,14 +10,19 @@ import {
   resolveScanMatch,
   uniqueEpisodeCount,
   episodeBarSlots,
+  episodeBarDiskRuns,
   UNKNOWN_EPISODE_TOTAL
 } from './episodeMath.js'
 import { buildLibraryCard } from './aggregate.js'
 import { verifyMapEntries } from './diskMapVerify.js'
 import { flattenUserLists, BUCKET_STATUSES, STATUSES, watchingMedia, libraryTabCounts } from './lists.js'
-import { nextPlayEpisode, nextDownloadEpisode, diskPathsForCard, availableEpisodes, hashReferencesOtherMedia, isSafeToUntrack } from './actions.js'
+import { nextPlayEpisode, nextDownloadEpisode, diskPathsForCard, diskPathsForEpisode, availableEpisodes, episodeHasDownload, hashReferencesOtherMedia, isSafeToUntrack } from './actions.js'
 
 let passed = 0
+/**
+ * @param {string} name
+ * @param {() => void} fn
+ */
 function ok (name, fn) {
   try { fn(); passed++; console.log(`  ✓ ${name}`) }
   catch (e) { console.error(`  ✗ ${name}`); console.error(e); process.exitCode = 1 }
@@ -77,6 +82,22 @@ ok('episodeBarSlots: watched fills from ep 1, disk only where available', () => 
   assert.equal(slots[0].onDisk, false)
   assert.equal(slots[1].watched, false)
   assert.equal(slots[1].onDisk, true)
+})
+ok('episodeBarDiskRuns: sparse episode lights one span', () => {
+  const { runs } = episodeBarDiskRuns({ availableEpisodes: [3], aired: 5, total: 12 })
+  assert.equal(runs.length, 1)
+  assert.deepEqual(runs[0], { start: 3, end: 3, left: 2 / 12, width: 1 / 12 })
+})
+ok('episodeBarDiskRuns: consecutive episodes merge into one run', () => {
+  const { runs } = episodeBarDiskRuns({ availableEpisodes: [2, 3, 4], aired: 6, total: 12 })
+  assert.equal(runs.length, 1)
+  assert.deepEqual(runs[0], { start: 2, end: 4, left: 1 / 12, width: 3 / 12 })
+})
+ok('episodeBarDiskRuns: gaps split runs', () => {
+  const { runs } = episodeBarDiskRuns({ availableEpisodes: [1, 3, 4], aired: 6, total: 12 })
+  assert.equal(runs.length, 2)
+  assert.deepEqual(runs[0], { start: 1, end: 1, left: 0, width: 1 / 12 })
+  assert.deepEqual(runs[1], { start: 3, end: 4, left: 2 / 12, width: 2 / 12 })
 })
 ok('resolveScanMatch: file resolves fully -> matched as-is', () => {
   assert.deepEqual(resolveScanMatch({ fileMediaId: 5, fileEpisode: 3 }), { mediaId: 5, episode: 3 })
@@ -260,6 +281,21 @@ ok('availableEpisodes: unions on-disk files and torrent-tracked episodes', () =>
   const card = { files: [{ episode: 1 }, { episode: 2 }], torrentEpisodes: [2, 3] }
   assert.deepEqual([...availableEpisodes(card)].sort((a, b) => a - b), [1, 2, 3])
 })
+ok('availableEpisodes: coerces string episode numbers so Set lookups match', () => {
+  const card = { files: [{ episode: '2', path: '/a/02.mkv' }], torrentEpisodes: ['3'] }
+  const avail = availableEpisodes(card)
+  assert.equal(avail.has(2), true)
+  assert.equal(avail.has(3), true)
+  // Set stores numbers only — string keys must not match
+  assert.equal(/** @type {Set<unknown>} */ (avail).has('2'), false)
+})
+ok('episodeHasDownload: true for path or torrent episode', () => {
+  const card = { files: [{ episode: 2, path: '/a/02.mkv' }], torrentEpisodes: [4] }
+  assert.equal(episodeHasDownload(card, 2), true)
+  assert.equal(episodeHasDownload(card, 4), true)
+  assert.equal(episodeHasDownload(card, 3), false)
+  assert.equal(episodeHasDownload(card, '2'), true)
+})
 ok('nextPlayEpisode: treats a torrent-only episode (no disk file yet) as available', () => {
   const card = { watched: 2, files: [], torrentEpisodes: [3] }
   assert.equal(nextPlayEpisode(card), 3)
@@ -282,6 +318,19 @@ ok('diskPathsForCard: extracts non-empty paths only', () => {
 })
 ok('diskPathsForCard: empty card -> empty array', () => {
   assert.deepEqual(diskPathsForCard({}), [])
+})
+ok('diskPathsForEpisode: only that episode\'s paths', () => {
+  const card = {
+    files: [
+      { episode: 1, path: '/a/01.mkv' },
+      { episode: 2, path: '/a/02.mkv' },
+      { episode: 2, path: '/a/02b.mkv' },
+      { episode: 3, path: '' }
+    ]
+  }
+  assert.deepEqual(diskPathsForEpisode(card, 2), ['/a/02.mkv', '/a/02b.mkv'])
+  assert.deepEqual(diskPathsForEpisode(card, 3), [])
+  assert.deepEqual(diskPathsForEpisode(card, 0), [])
 })
 ok('hashReferencesOtherMedia: unknown entry is conservative (treated as other media)', () => {
   assert.equal(hashReferencesOtherMedia(null, 1), true)

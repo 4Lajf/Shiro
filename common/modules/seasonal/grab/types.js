@@ -18,17 +18,21 @@
  * @property {number} [seasonHint]
  * @property {'seasonal' | 'absolute' | 'offset'} [episodeNumbering]
  * @property {number} [episodeOffset]
+ * @property {number} [anidbAid]
+ * @property {number} [anidbEid]
+ * @property {boolean} [mediaIsAdult]
+ * @property {string[]} [mediaGenres]
  */
 
 /**
- * @typedef {'wrong_group'|'blacklisted_group'|'not_trusted'|'remake'|'wrong_resolution'|'wrong_episode'|'duplicate'|'disabled'|'quiet_hours'|'no_result'|'no_match'|'parse_failed'|'already_local'|'enqueue_failed'} SkipReason
+ * @typedef {'wrong_group'|'blacklisted_group'|'not_trusted'|'remake'|'wrong_resolution'|'wrong_episode'|'duplicate'|'disabled'|'quiet_hours'|'no_result'|'no_match'|'parse_failed'|'already_local'|'enqueue_failed'|'adult_blocked'|'missing_anidb_eid'} SkipReason
  */
 
 /**
  * @typedef {Object} GrabEvent
  * @property {number} [anilistId]
  * @property {number} [episode]
- * @property {'matched'|'queued'|'downloading'|'ready'|'skipped'|'failed'|'candidate'} status
+ * @property {'matched'|'queued'|'downloading'|'ready'|'skipped'|'failed'|'candidate'|'queued_nzb'} status
  * @property {SkipReason} [reason]
  * @property {string} [group]
  * @property {string} [hash]
@@ -51,6 +55,12 @@
  * @property {boolean} remake
  * @property {string} infoHash
  * @property {string} [size]
+ * @property {'torrent' | 'nzb'} [kind]
+ * @property {string} [nzbUrl]
+ * @property {boolean} [seadex]
+ * @property {boolean} [seadexBest]
+ * @property {string} [host]
+ * @property {string} [releaseGroup]
  */
 
 /**

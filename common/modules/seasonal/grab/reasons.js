@@ -17,7 +17,7 @@ const REASONS = {
     summary: 'Nyaa had releases, but none matched your preferred groups.',
     steps: [
       'Open Fix the search for this show and set Preferred group to the group that actually released it (or use Find on Nyaa).',
-      'Or add that group to Settings → Seasonal → Preferred Groups (higher in the list = higher priority).',
+      'Or add that group to Settings → Seasonal → Preferred Groups.',
       'If you want any group, clear Preferred Groups / per-show preferred group.'
     ]
   },
@@ -31,10 +31,11 @@ const REASONS = {
   },
   not_trusted: {
     label: 'Not trusted on Nyaa',
-    summary: 'Only untrusted uploads matched — Trusted only is on.',
+    summary: 'Only untrusted uploads matched — AutoGrab is set to prefer trusted releases.',
     steps: [
-      'Turn off Trusted only in Settings → Seasonal if you accept untrusted uploads.',
-      'Or wait for a trusted release from a preferred group.'
+      'Enable “Allow untrusted downloads” in Settings → Seasonal (with care), or',
+      'Open Fix the search for this show and turn on Enable untrusted, or',
+      'Wait for a trusted release from a preferred group.'
     ]
   },
   remake: {
@@ -95,13 +96,22 @@ const REASONS = {
       'Confirm the episode has actually been released by your preferred groups.'
     ]
   },
+  missing_anidb_eid: {
+    label: 'Missing AniDB episode ID',
+    summary: 'AnimeTosho (ID search) was skipped because this episode has no AniDB eid mapping.',
+    steps: [
+      'AutoGrab fell back to title search on Nyaa — less reliable than AnimeTosho.',
+      'Wait for ani.zip / AniDB mappings to update, or retry later.',
+      'If Nyaa also failed, use Fix the search → Find on Nyaa to teach the release title.'
+    ]
+  },
   no_match: {
     label: 'No matching release',
     summary: 'Nyaa returned torrents, but every one was rejected by filters or title matching.',
     steps: [
       'Open debug → Filter rejects to see the top reject reasons.',
       'If titles look unrelated, use Fix the search → Find on Nyaa to teach the Nyaa spelling.',
-      'If rejects are mostly wrong_group / not_trusted, loosen Preferred Groups or Trusted only.',
+      'If rejects are mostly wrong_group / not_trusted, loosen Preferred Groups or enable Allow untrusted downloads / per-show Enable untrusted.',
       'If rejects are wrong_episode, check progress or teach absolute numbering via Find on Nyaa.'
     ]
   },
@@ -129,6 +139,14 @@ const REASONS = {
       'Open debug → Enqueue failure for the exact cause.',
       'If WebTorrent is unavailable, wait for the app to finish loading or restart after webpack is ready.',
       'Retry the grab; if it keeps failing, try opening the torrent modal and picking the release manually.'
+    ]
+  },
+  paused: {
+    label: 'Paused',
+    summary: 'This AutoGrab download is paused in Downloads.',
+    steps: [
+      'Open Downloads and resume the torrent.',
+      'Or Retry grab if you want a fresh download.'
     ]
   },
   unknown: {
@@ -315,43 +333,18 @@ export function formatMatchStory (t) {
   }
 
   if (groups.length) {
-    lines.push(`Preferred Groups order: ${groups.join(' → ')}.`)
+    lines.push(`Preferred Groups: ${groups.join(', ')} (equal preference).`)
   }
 
   if (winner && groups.length) {
     const winSlot = winner.preferredSlot || winner.releaseGroup
-    const winIdx = groups.findIndex((g) => String(g).toLowerCase() === String(winSlot).toLowerCase())
-    const earlier = winIdx > 0 ? groups.slice(0, winIdx) : []
-    for (const g of earlier) {
-      const groupAttempts = (pick?.attempts || []).filter(
-        (a) => a.group && String(a.group).toLowerCase() === String(g).toLowerCase()
-      )
-      const totalRej = groupAttempts.reduce((n, a) => n + (Number(a.rejected) || 0), 0)
-      /** @type {Record<string, number>} */
-      const merged = {}
-      for (const a of groupAttempts) {
-        for (const [r, n] of Object.entries(a.reasons || {})) {
-          merged[r] = (merged[r] || 0) + n
-        }
-      }
-      // wrong_group dominates when the pool simply has no releases from this group
-      const onlyWrongGroup = Object.keys(merged).length === 1 && merged.wrong_group
-      if (!groupAttempts.length || totalRej === 0 || onlyWrongGroup) {
-        lines.push(
-          `Tried ${g} first — no acceptable release from that group in the merged Nyaa results.`
-        )
-      } else {
-        lines.push(
-          `Tried ${g} first — ${totalRej} candidate${totalRej === 1 ? '' : 's'} rejected (${formatReasonTally(merged)}).`
-        )
-      }
-    }
-    if (earlier.length) {
+    const inPreferred = groups.some((g) => String(g).toLowerCase() === String(winSlot).toLowerCase())
+    if (inPreferred) {
+      lines.push(`[${winner.releaseGroup}] is in your Preferred Groups.`)
+    } else {
       lines.push(
-        `Fell through to [${winner.releaseGroup}] — next Preferred Group with a valid release.`
+        `[${winner.releaseGroup}] was not in Preferred Groups — picked after preferred groups had no acceptable release.`
       )
-    } else if (groups[0] && String(groups[0]).toLowerCase() === String(winner.releaseGroup).toLowerCase()) {
-      lines.push(`[${winner.releaseGroup}] was the top Preferred Group and had a valid release.`)
     }
   }
 

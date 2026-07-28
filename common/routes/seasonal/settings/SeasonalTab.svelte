@@ -1,14 +1,14 @@
 <script>
-  import { Eraser } from 'lucide-svelte'
+  import { Eraser, ChevronUp, ChevronDown, Info } from 'lucide-svelte'
   import { click } from '@/modules/lib/click.js'
   import { toast } from 'svelte-sonner'
   import SettingCard from '@/routes/settings/components/SettingCard.svelte'
   import PerShowOverridesPanel from '@/routes/seasonal/components/PerShowOverridesPanel.svelte'
   import { settings as settingsStore } from '@/modules/settings.js'
   import { DEFAULT_SEASONAL } from '@/modules/seasonal/defaults.js'
+  import { SORT_FACTOR_LABELS, EDITABLE_ADVANCED_WEIGHTS, ADVANCED_WEIGHT_HELP, defaultSortEngine, weightsFromSimpleOrder } from '@/modules/seasonal/grab/sortEngine.js'
   import { COMMON, SEASONAL } from '@/modules/bridge.js'
   import { SUPPORTS } from '@/modules/support.js'
-  import { checkNow } from '@/modules/seasonal/grab/client.js'
   import { exportGrabRules, parseGrabRulesImport } from '@/modules/seasonal/grab/notify.js'
   import { copyToClipboard } from '@/modules/lib/clipboard.js'
 
@@ -17,29 +17,43 @@
   export let requestFileAccess = () => {}
 
   $: if (!settings.seasonal) settings.seasonal = { ...DEFAULT_SEASONAL }
+  $: if (!settings.seasonal.usenet) settings.seasonal.usenet = { ...DEFAULT_SEASONAL.usenet }
+  $: if (!settings.seasonal.sortEngine) settings.seasonal.sortEngine = { ...DEFAULT_SEASONAL.sortEngine, weights: { ...DEFAULT_SEASONAL.sortEngine.weights }, simpleOrder: [...DEFAULT_SEASONAL.sortEngine.simpleOrder], preferredCodecs: [...DEFAULT_SEASONAL.sortEngine.preferredCodecs] }
+  // Drop legacy resolution/seeders/source/disc/web from editable order (Blu-ray-over-WEB is implicit)
+  $: if (settings.seasonal.sortEngine?.simpleOrder?.some((k) => ['resolution', 'seeders', 'source', 'disc', 'web'].includes(k))) {
+    const next = settings.seasonal.sortEngine.simpleOrder.filter((k) => SORT_FACTOR_LABELS[k])
+    for (const k of DEFAULT_SEASONAL.sortEngine.simpleOrder) {
+      if (!next.includes(k)) next.push(k)
+    }
+    settings.seasonal.sortEngine.simpleOrder = next
+    settings.seasonal.sortEngine.weights = weightsFromSimpleOrder(next, settings.seasonal.sortEngine.weights || {})
+  }
   $: quiet = settings.seasonal.quietHours || { start: '01:00', end: '08:00' }
   $: quietEnabled = !!settings.seasonal.quietHours
 
-  let checking = false
+  let usenetHelpOpen = false
+  let usenetSetupOpen = false
+  let codecInfoOpen = false
 
   /** Reassign so simple-store subscribers (feature flags, cache) see the change. */
   function persist () {
     settingsStore.value = {
       ...settingsStore.value,
-      seasonal: { ...settings.seasonal, perShow: { ...(settings.seasonal.perShow || {}) } }
+      seasonal: {
+        ...settings.seasonal,
+        perShow: { ...(settings.seasonal.perShow || {}) },
+        usenet: { ...(settings.seasonal.usenet || {}) },
+        sortEngine: {
+          ...(settings.seasonal.sortEngine || DEFAULT_SEASONAL.sortEngine),
+          weights: { ...(settings.seasonal.sortEngine?.weights || DEFAULT_SEASONAL.sortEngine.weights) },
+          simpleOrder: [...(settings.seasonal.sortEngine?.simpleOrder || DEFAULT_SEASONAL.sortEngine.simpleOrder)],
+          preferredCodecs: [...(settings.seasonal.sortEngine?.preferredCodecs || DEFAULT_SEASONAL.sortEngine.preferredCodecs)]
+        }
+      }
     }
     try {
       SEASONAL.settingsUpdated(settings.seasonal)
     } catch (_) {}
-  }
-
-  async function runCheckNow () {
-    checking = true
-    try {
-      await checkNow({ manual: true })
-    } finally {
-      checking = false
-    }
   }
 
   function setDownloadPath () {
@@ -176,9 +190,10 @@
   <h5 class="mt-30 mb-10 font-weight-bold">AutoGrab</h5>
   <p class="text-muted mb-15 font-size-13">
     Searches Nyaa for <code>progress+1</code> on your list and stages matches into Shiru’s torrent queue.
+    Polls and Manual Check only cover shows airing today. Per-show Grab still targets that show.
   </p>
 
-  <SettingCard title="Enable AutoGrab" description="Periodically search Nyaa for the next episode you need. Manual Check now always works when Seasonal is on.">
+  <SettingCard title="Enable AutoGrab" description="Periodically search Nyaa for the next episode you need among shows airing today. Manual Check always works when Seasonal is on.">
     <div class="custom-switch fit-content">
       <input
         type="checkbox"
@@ -223,7 +238,7 @@
     />
   </SettingCard>
 
-  <SettingCard title="Quiet Hours" description="Skip automatic polls in this local time window. Manual Check now still runs.">
+  <SettingCard title="Quiet Hours" description="Skip automatic polls in this local time window. Manual Check now on Seasonal still runs.">
     <div class="d-flex flex-column gap-2">
       <div class="custom-switch fit-content mb-5">
         <input
@@ -270,17 +285,6 @@
     </div>
   </SettingCard>
 
-  <SettingCard title="Check Now" description="Run one work-queue sweep immediately (bypasses quiet hours). Matches are staged into Shiru torrents.">
-    <button
-      type="button"
-      class="btn btn-primary"
-      disabled={checking}
-      on:click={runCheckNow}
-    >
-      {checking ? 'Checking…' : 'Check now'}
-    </button>
-  </SettingCard>
-
   <SettingCard title="Backfill Per Sweep" description="How many missing aired episodes to queue per show (1 = only progress+1). Higher values use more Nyaa searches.">
     <input
       class="form-control bg-dark w-120"
@@ -297,22 +301,7 @@
     />
   </SettingCard>
 
-  <SettingCard title="Skim Global Nyaa RSS" description="After per-target search, also skim the global anime RSS once per poll for exact next-episode hits.">
-    <div class="custom-switch fit-content">
-      <input
-        type="checkbox"
-        id="seasonal-skim"
-        checked={settings.seasonal.skimRss !== false}
-        on:change={(e) => {
-          settings.seasonal.skimRss = e.currentTarget.checked
-          persist()
-        }}
-      />
-      <label for="seasonal-skim">{settings.seasonal.skimRss !== false ? 'On' : 'Off'}</label>
-    </div>
-  </SettingCard>
-
-  <SettingCard title="Preferred Groups" description="Comma-separated fansub groups in priority order — first listed wins (e.g. SubsPlease, Erai-raws). AutoGrab tries each group top-to-bottom before falling through resolutions.">
+  <SettingCard title="Preferred Groups" description="Comma-separated fansub groups (e.g. SubsPlease, Erai-raws). Order does not matter. Non-listed groups are demoted, not rejected. Blacklist still hard-rejects.">
     <input
       class="form-control bg-dark w-md-400 w-full"
       type="text"
@@ -343,33 +332,54 @@
     />
   </SettingCard>
 
-  <SettingCard title="Trusted Only" description="Require Nyaa trusted uploads.">
+  <SettingCard title="Trusted First" description="Show Nyaa trusted uploads ahead of untrusted ones in search results and AutoGrab ranking. Untrusted releases are still listed in manual search.">
     <div class="custom-switch fit-content">
       <input
         type="checkbox"
         id="seasonal-trusted"
-        checked={settings.seasonal.trustedOnly}
+        checked={settings.seasonal.trustedFirst !== false}
         on:change={(e) => {
-          settings.seasonal.trustedOnly = e.currentTarget.checked
+          settings.seasonal.trustedFirst = e.currentTarget.checked
           persist()
         }}
       />
-      <label for="seasonal-trusted">{settings.seasonal.trustedOnly ? 'On' : 'Off'}</label>
+      <label for="seasonal-trusted">{settings.seasonal.trustedFirst !== false ? 'On' : 'Off'}</label>
     </div>
   </SettingCard>
 
-  <SettingCard title="Allow Remakes" description="Accept Nyaa remake-flagged torrents.">
+  <SettingCard
+    title="Allow Untrusted Downloads"
+    description="AutoGrab only — when off, skip untrusted Nyaa uploads (override per show in Fix the search). Manual search is unchanged. Shiru always blocks executables/scripts (.exe, .bat, .ps1, …), blacklisted groups, wrong episode/resolution, and duplicates."
+  >
+    <div class="custom-switch fit-content">
+      <input
+        type="checkbox"
+        id="seasonal-allow-untrusted"
+        checked={!!settings.seasonal.allowUntrustedDownloads}
+        on:change={(e) => {
+          settings.seasonal.allowUntrustedDownloads = e.currentTarget.checked
+          persist()
+        }}
+      />
+      <label for="seasonal-allow-untrusted">{settings.seasonal.allowUntrustedDownloads ? 'On' : 'Off'}</label>
+    </div>
+  </SettingCard>
+
+  <SettingCard
+    title="Allow Remakes"
+    description="Accept Nyaa remake-flagged torrents — often re-encoded, compressed, or otherwise lossy versions of another release. On by default."
+  >
     <div class="custom-switch fit-content">
       <input
         type="checkbox"
         id="seasonal-remake"
-        checked={settings.seasonal.allowRemake}
+        checked={settings.seasonal.allowRemake !== false}
         on:change={(e) => {
           settings.seasonal.allowRemake = e.currentTarget.checked
           persist()
         }}
       />
-      <label for="seasonal-remake">{settings.seasonal.allowRemake ? 'On' : 'Off'}</label>
+      <label for="seasonal-remake">{settings.seasonal.allowRemake !== false ? 'On' : 'Off'}</label>
     </div>
   </SettingCard>
 
@@ -387,6 +397,151 @@
       <option value="720">720p</option>
       <option value="">Any</option>
     </select>
+  </SettingCard>
+
+  <SettingCard
+    title="Torrent Sort Engine"
+    description="Controls how search results, AutoGrab, and the Best Release badge rank releases. Simple and Advanced edit the same weighted score — Simple reorders priorities, Advanced edits the numbers. Hold Ctrl+Alt and hover any result card to see the score."
+  >
+    <div class="d-flex flex-column w-full" style="gap: 1rem; max-width: 52rem;">
+      <div class="d-flex align-items-center" style="gap: 1rem;">
+        <label class="mb-0 font-size-13 text-muted" for="sort-engine-mode">Mode</label>
+        <select
+          id="sort-engine-mode"
+          class="form-control bg-dark w-160"
+          value={settings.seasonal.sortEngine?.mode || 'simple'}
+          on:change={(e) => {
+            if (!settings.seasonal.sortEngine) settings.seasonal.sortEngine = { ...DEFAULT_SEASONAL.sortEngine }
+            const mode = /** @type {'simple'|'advanced'} */ (e.currentTarget.value)
+            settings.seasonal.sortEngine.mode = mode
+            if (mode === 'simple') {
+              settings.seasonal.sortEngine.weights = weightsFromSimpleOrder(
+                settings.seasonal.sortEngine.simpleOrder || DEFAULT_SEASONAL.sortEngine.simpleOrder,
+                settings.seasonal.sortEngine.weights || {}
+              )
+            }
+            persist()
+          }}
+        >
+          <option value="simple">Simple</option>
+          <option value="advanced">Advanced</option>
+        </select>
+      </div>
+
+      <div>
+        <div class="font-size-13 text-muted mb-5">Preferred codecs (earlier = higher priority)</div>
+        <input
+          class="form-control bg-dark w-full"
+          type="text"
+          value={(settings.seasonal.sortEngine?.preferredCodecs || ['av1', 'hevc', 'avc', 'mpeg']).join(', ')}
+          placeholder="av1, hevc, avc, mpeg"
+          on:change={(e) => {
+            if (!settings.seasonal.sortEngine) settings.seasonal.sortEngine = { ...DEFAULT_SEASONAL.sortEngine }
+            settings.seasonal.sortEngine.preferredCodecs = e.currentTarget.value
+              .split(',')
+              .map((g) => g.trim().toLowerCase())
+              .filter(Boolean)
+            persist()
+          }}
+        />
+        <div class="d-flex align-items-center mt-5" style="gap: 0.5rem;">
+          <div class="text-muted font-size-12">Codecs affect release weight on disk.</div>
+          <button
+            type="button"
+            class="btn btn-sm btn-square bg-dark-very-light d-inline-flex align-items-center justify-content-center"
+            use:click={() => { codecInfoOpen = !codecInfoOpen }}
+            title="Codec details"
+            aria-label="Codec details"
+          >
+            <Info size="1.35rem" />
+          </button>
+        </div>
+        {#if codecInfoOpen}
+          <div class="text-muted font-size-12 mt-5 bg-dark rounded px-10 py-10">
+            Default is <strong>AV1 → HEVC → AVC</strong>. Newer codecs are more efficient, so the same episode is usually much smaller (e.g. ~400&nbsp;MB HEVC vs ~1.4&nbsp;GB AVC at 1080p). Missing tags (e.g. SubsPlease) default to AVC/AAC. SeaDex filenames keep exact parsed tags.
+          </div>
+        {/if}
+      </div>
+
+      {#if (settings.seasonal.sortEngine?.mode || 'simple') === 'simple'}
+        <div>
+          <div class="font-size-13 text-muted mb-5">Priority order (top = stronger weight)</div>
+          <div class="d-flex flex-column" style="gap: 0.35rem;">
+            {#each (settings.seasonal.sortEngine?.simpleOrder || DEFAULT_SEASONAL.sortEngine.simpleOrder) as factor, i}
+              <div class="d-flex align-items-center bg-dark rounded px-10 py-5" style="gap: 0.5rem;">
+                <span class="flex-grow-1 font-size-13">{SORT_FACTOR_LABELS[factor] || factor}</span>
+                <button
+                  type="button"
+                  class="btn btn-sm bg-dark-very-light"
+                  disabled={i === 0}
+                  on:click={() => {
+                    const order = [...(settings.seasonal.sortEngine.simpleOrder || [])]
+                    const prev = order[i - 1]
+                    order[i - 1] = order[i]
+                    order[i] = prev
+                    settings.seasonal.sortEngine.simpleOrder = order
+                    settings.seasonal.sortEngine.weights = weightsFromSimpleOrder(order, settings.seasonal.sortEngine.weights || {})
+                    persist()
+                  }}
+                >↑</button>
+                <button
+                  type="button"
+                  class="btn btn-sm bg-dark-very-light"
+                  disabled={i >= (settings.seasonal.sortEngine?.simpleOrder?.length || 1) - 1}
+                  on:click={() => {
+                    const order = [...(settings.seasonal.sortEngine.simpleOrder || [])]
+                    const next = order[i + 1]
+                    order[i + 1] = order[i]
+                    order[i] = next
+                    settings.seasonal.sortEngine.simpleOrder = order
+                    settings.seasonal.sortEngine.weights = weightsFromSimpleOrder(order, settings.seasonal.sortEngine.weights || {})
+                    persist()
+                  }}
+                >↓</button>
+              </div>
+            {/each}
+          </div>
+        </div>
+      {:else}
+        <div class="d-flex flex-column" style="gap: 0.55rem;">
+          <div class="font-size-13 text-muted">Advanced weights (higher = stronger boost)</div>
+          <div class="text-muted font-size-12 mb-5">
+            Preferred resolution, Blu-ray-over-WEB, and seeder tiebreaks are applied automatically.
+          </div>
+          {#each EDITABLE_ADVANCED_WEIGHTS as key}
+            <div class="d-flex align-items-center" style="gap: 0.75rem;">
+              <label class="mb-0 font-size-13" style="min-width: 9rem;" for="sort-w-{key}">{key}</label>
+              <input
+                id="sort-w-{key}"
+                class="form-control bg-dark w-120 flex-shrink-0"
+                type="number"
+                step="1"
+                value={settings.seasonal.sortEngine?.weights?.[key] ?? DEFAULT_SEASONAL.sortEngine.weights[key]}
+                on:change={(e) => {
+                  if (!settings.seasonal.sortEngine) settings.seasonal.sortEngine = { ...DEFAULT_SEASONAL.sortEngine }
+                  if (!settings.seasonal.sortEngine.weights) settings.seasonal.sortEngine.weights = { ...DEFAULT_SEASONAL.sortEngine.weights }
+                  settings.seasonal.sortEngine.weights[key] = Number(e.currentTarget.value) || 0
+                  persist()
+                }}
+              />
+              <span class="text-muted font-size-12">{ADVANCED_WEIGHT_HELP[key] || ''}</span>
+            </div>
+          {/each}
+        </div>
+      {/if}
+
+      <button
+        type="button"
+        class="btn btn-sm bg-dark-very-light fit-content"
+        use:click={() => {
+          settings.seasonal.sortEngine = defaultSortEngine()
+          persist()
+          toast.success('Sort engine restored to defaults')
+        }}
+      >
+        Restore to defaults
+      </button>
+    </div>
   </SettingCard>
 
   <SettingCard title="AutoGrab Download Location" description="Where AutoGrab stages files. Leave empty to use the global Client → Download Location. Persist Files is enabled automatically when AutoGrab enqueues.">
@@ -408,6 +563,154 @@
       </div>
     </div>
   </SettingCard>
+
+  <h5 class="mt-30 mb-10 font-weight-bold">Usenet archives</h5>
+  <p class="text-muted mb-15 font-size-13">
+    Optional. When enabled, NZB indexers compete with torrents in AutoGrab. Shiru finds NZBs and hands them to SABnzbd or NZBGet — it does not talk to Usenet servers itself.
+  </p>
+
+  {#if !settings.seasonal.usenet?.enabled}
+    <button
+      type="button"
+      class="long-button mb-15 control bd-highlight h-50 btn w-full p-5 rounded-3 d-flex align-items-center font-size-16 font-weight-semi-bold overflow-hidden bg-dark"
+      use:click={() => { usenetSetupOpen = !usenetSetupOpen }}
+    >
+      <span class="ml-20 text-left text-truncate">Usenet / NZB available</span>
+      <svelte:component this={usenetSetupOpen ? ChevronUp : ChevronDown} class="ml-auto mr-10 flex-shrink-0" size="2.2rem" />
+    </button>
+  {/if}
+
+  {#if settings.seasonal.usenet?.enabled || usenetSetupOpen}
+    <SettingCard title="Enable Usenet" description="Schedule ameNZB / aninzb in Wave A alongside SeaDex and mirrors. Requires a download client + Usenet provider.">
+      <div class="custom-switch fit-content">
+        <input
+          type="checkbox"
+          id="seasonal-usenet"
+          checked={!!settings.seasonal.usenet?.enabled}
+          on:change={(e) => {
+            settings.seasonal.usenet = { ...settings.seasonal.usenet, enabled: e.currentTarget.checked }
+            if (e.currentTarget.checked) usenetSetupOpen = true
+            persist()
+          }}
+        />
+        <label for="seasonal-usenet">{settings.seasonal.usenet?.enabled ? 'On' : 'Off'}</label>
+      </div>
+    </SettingCard>
+
+    {#if !settings.seasonal.usenet?.enabled}
+      <p class="text-muted font-size-12 mb-15">
+        Turn on Enable Usenet below after you have a Usenet provider, SABnzbd or NZBGet, and (recommended) an ameNZB API key. Until then, torrent search can still show NZB matches under a collapsed section.
+      </p>
+    {/if}
+
+    <SettingCard title="Prefer delivery" description="Tie-break when the same release ranks equally as torrent and NZB. Ladder / quality still win first.">
+      <select
+        class="form-control bg-dark w-200 mw-full text-truncate"
+        value={settings.seasonal.usenet.preferDelivery || 'auto'}
+        on:change={(e) => {
+          settings.seasonal.usenet = {
+            ...settings.seasonal.usenet,
+            preferDelivery: /** @type {'auto'|'torrent'|'usenet'} */ (e.currentTarget.value)
+          }
+          persist()
+        }}
+      >
+        <option value="auto">Auto (healthy magnet if available)</option>
+        <option value="torrent">Prefer torrent</option>
+        <option value="usenet">Prefer Usenet / NZB</option>
+      </select>
+    </SettingCard>
+
+    <SettingCard title="Download client" description="SABnzbd or NZBGet URL + API key. Provider credentials stay in that client.">
+      <div class="d-flex flex-column gap-10 w-full">
+        <select
+          class="form-control bg-dark w-200 mw-full text-truncate"
+          value={settings.seasonal.usenet.client || 'sabnzbd'}
+          on:change={(e) => {
+            settings.seasonal.usenet = {
+              ...settings.seasonal.usenet,
+              client: /** @type {'sabnzbd'|'nzbget'} */ (e.currentTarget.value)
+            }
+            persist()
+          }}
+        >
+          <option value="sabnzbd">SABnzbd</option>
+          <option value="nzbget">NZBGet</option>
+        </select>
+        <input
+          type="url"
+          class="form-control bg-dark w-400 mw-full text-truncate"
+          placeholder="http://127.0.0.1:8080"
+          value={settings.seasonal.usenet.clientUrl || ''}
+          on:change={(e) => {
+            settings.seasonal.usenet = { ...settings.seasonal.usenet, clientUrl: e.currentTarget.value.trim() }
+            persist()
+          }}
+        />
+        <input
+          type="password"
+          class="form-control bg-dark w-400 mw-full text-truncate"
+          placeholder="API key / control password"
+          value={settings.seasonal.usenet.clientApiKey || ''}
+          on:change={(e) => {
+            settings.seasonal.usenet = { ...settings.seasonal.usenet, clientApiKey: e.currentTarget.value.trim() }
+            persist()
+          }}
+        />
+        <input
+          type="text"
+          class="form-control bg-dark w-200 mw-full text-truncate"
+          placeholder="Category (optional)"
+          value={settings.seasonal.usenet.category || ''}
+          on:change={(e) => {
+            settings.seasonal.usenet = { ...settings.seasonal.usenet, category: e.currentTarget.value.trim() }
+            persist()
+          }}
+        />
+      </div>
+    </SettingCard>
+
+    <SettingCard title="ameNZB API key" description="Required for ameNZB. Pin your API IP in ameNZB Account Settings → IP Security or searches fail with error 100.">
+      <div class="d-flex flex-column gap-10 w-full">
+        <input
+          type="password"
+          class="form-control bg-dark w-400 mw-full text-truncate"
+          placeholder="ameNZB API key"
+          value={settings.seasonal.usenet.amenzbApiKey || ''}
+          on:change={(e) => {
+            settings.seasonal.usenet = { ...settings.seasonal.usenet, amenzbApiKey: e.currentTarget.value.trim() }
+            persist()
+          }}
+        />
+        <button type="button" class="btn btn-sm btn-primary fit-content" use:click={() => { usenetHelpOpen = !usenetHelpOpen }}>
+          {usenetHelpOpen ? 'Hide' : 'How to get a key'}
+        </button>
+        {#if usenetHelpOpen}
+          <ol class="text-muted font-size-12 pl-20 mb-0">
+            <li>Register at <a href="https://amenzb.moe/register" target="_blank" rel="noreferrer">amenzb.moe/register</a> (real email + 2FA).</li>
+            <li>Profile → copy API key.</li>
+            <li>Account Settings → IP Security → pin the public IP Shiru uses.</li>
+            <li>Also configure SABnzbd/NZBGet with your Usenet provider.</li>
+          </ol>
+        {/if}
+      </div>
+    </SettingCard>
+
+    <SettingCard title="aninzb" description="Secondary Newznab indexer (basic search works without a key).">
+      <div class="custom-switch fit-content">
+        <input
+          type="checkbox"
+          id="seasonal-aninzb"
+          checked={settings.seasonal.usenet.aninzb !== false}
+          on:change={(e) => {
+            settings.seasonal.usenet = { ...settings.seasonal.usenet, aninzb: e.currentTarget.checked }
+            persist()
+          }}
+        />
+        <label for="seasonal-aninzb">{settings.seasonal.usenet.aninzb !== false ? 'On' : 'Off'}</label>
+      </div>
+    </SettingCard>
+  {/if}
 
   <h5 class="mt-30 mb-10 font-weight-bold">Continue Watching</h5>
   <p class="text-muted mb-15 font-size-13">
@@ -441,9 +744,13 @@
     </div>
   </SettingCard>
 
-  <h5 class="mt-30 mb-10 font-weight-bold">Fix the search</h5>
-  <p class="text-muted mb-15 font-size-13">
-    Teach AutoGrab per-show Nyaa titles, preferred groups, and episode numbering — or use Find on Nyaa to infer them.
-  </p>
-  <PerShowOverridesPanel mode="embedded" forceOpen={true} />
+  <SettingCard
+    title="Fix the search"
+    description="Teach AutoGrab per-show Nyaa titles, preferred groups, and episode numbering — or use Find on Nyaa to infer them. You can also open this from a poster."
+    stacked={true}
+  >
+    <div class="w-full" style="max-width: 52rem;">
+      <PerShowOverridesPanel mode="embedded" forceOpen={true} />
+    </div>
+  </SettingCard>
 {/if}

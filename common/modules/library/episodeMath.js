@@ -104,3 +104,35 @@ export function episodeBarSlots ({ watched = 0, availableEpisodes = [], aired = 
   }
   return { barTotal, slots }
 }
+
+/**
+ * Merged on-disk spans for the thin availability strip under the smooth progress bar.
+ * Consecutive available episodes become one run; gaps appear only where episodes are missing.
+ *
+ * @param {{ availableEpisodes?: Iterable<number>, aired?: number, total?: number, watched?: number, assume?: number }} opts
+ * @returns {{ barTotal: number, runs: Array<{ start: number, end: number, left: number, width: number }> }}
+ */
+export function episodeBarDiskRuns ({ availableEpisodes = [], aired = 0, total = 0, watched = 0, assume = UNKNOWN_EPISODE_TOTAL } = {}) {
+  const barTotal = resolveBarTotal({ total, aired, watched, assume })
+  const eps = [...availableEpisodes]
+    .map(n => Number(n))
+    .filter(n => Number.isFinite(n) && n > 0 && n <= barTotal)
+    .sort((a, b) => a - b)
+
+  /** @type {Array<{ start: number, end: number }>} */
+  const merged = []
+  for (const ep of eps) {
+    const last = merged[merged.length - 1]
+    if (last && ep === last.end + 1) last.end = ep
+    else merged.push({ start: ep, end: ep })
+  }
+
+  const runs = merged.map(({ start, end }) => ({
+    start,
+    end,
+    left: (start - 1) / barTotal,
+    width: (end - start + 1) / barTotal
+  }))
+
+  return { barTotal, runs }
+}

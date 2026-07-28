@@ -31,6 +31,7 @@ export {
   todayCards,
   todayDayStart,
   todayStatus,
+  todayError,
   refreshTodayCards,
   shiftTodayDay,
   goToToday

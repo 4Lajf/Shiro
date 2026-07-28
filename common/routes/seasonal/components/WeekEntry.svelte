@@ -24,13 +24,15 @@
   onDestroy(() => clearInterval(timer))
 
   function onPlay () {
+    const notYet = entry.airsAtMs > Date.now()
     playMissedEpisode({
       media: entry.media,
-      nextEpisode: entry.episode,
+      nextEpisode: notYet ? null : entry.episode,
+      upcomingEpisode: notYet ? entry.episode : null,
       progress: entry.progress,
-      latestAired: entry.episode,
+      latestAired: notYet ? Math.max(0, entry.episode - 1) : entry.episode,
       airsAtMs: entry.airsAtMs,
-      behind: Math.max(0, entry.episode - 1 - entry.progress)
+      behind: Math.max(0, (notYet ? entry.episode - 1 : entry.episode) - entry.progress)
     })
   }
 

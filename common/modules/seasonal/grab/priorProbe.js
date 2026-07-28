@@ -39,7 +39,8 @@ export function buildPriorProbeQueries (target, settings) {
     if (group) out.push(`${stem} ${String(ep).padStart(2, '0')} ${group}`)
     else out.push(`${stem} ${ep}`)
   }
-  return [...new Set(out)].slice(0, 2)
+  // One probe query max — prior inference is best-effort, not worth multi-hit fan-out
+  return [...new Set(out)].slice(0, 1)
 }
 
 /**
@@ -154,6 +155,7 @@ export async function tryPriorEpisodeProbe (target, settings, deps) {
       const res = await deps.searchNyaa(q)
       if (res?.ok && res.items?.length) {
         items = [...items, ...res.items]
+        break
       }
     } catch (e) {
       debug('probe search failed', q, e)

@@ -68,16 +68,12 @@ jobs:
           cache: 'pnpm'
 
       - name: Install dependencies
-        run: |
-          cd electron
-          pnpm install --frozen-lockfile
+        run: pnpm install --frozen-lockfile
 
       - name: Build and Publish
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: |
-          cd electron
-          npm run publish
+        run: pnpm --dir electron publish
 
   release-linux:
     needs: prepare-release
@@ -106,16 +102,12 @@ jobs:
           flatpak install --user -y flathub org.freedesktop.Platform//25.08 org.freedesktop.Sdk//25.08
 
       - name: Install dependencies
-        run: |
-          cd electron
-          pnpm install --frozen-lockfile
+        run: pnpm install --frozen-lockfile
 
       - name: Build and Publish
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: |
-          cd electron
-          npm run publish
+        run: pnpm --dir electron publish
 
   release-macos:
     needs: prepare-release
@@ -140,16 +132,12 @@ jobs:
         run: pip3 install setuptools --break-system-packages
 
       - name: Install dependencies
-        run: |
-          cd electron
-          pnpm install --frozen-lockfile
+        run: pnpm install --frozen-lockfile
 
       - name: Build and Publish
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: |
-          cd electron
-          npm run publish
+        run: pnpm --dir electron publish
 
   release-android:
     needs: prepare-release

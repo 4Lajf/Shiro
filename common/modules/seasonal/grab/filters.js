@@ -1,4 +1,33 @@
 import { allowedSearchEpisodes } from './episodeMapping.js'
+import { matchesPreferredResolution } from './releaseQuality.js'
+
+/**
+ * OVA/ONA/OAD / Bonus Stage lines must not satisfy a TV episode grab.
+ * Anitomy often parses "OVA1" / "OVA 01" as episodeNumber 1.
+ * @param {string} title
+ */
+export function isOvaOrSpecialReleaseTitle (title) {
+  const t = String(title || '')
+  if (/\bBonus\s+Stage\b/i.test(t)) return true
+  if (/\b(?:OVA|ONA|OAD)\s*-?\s*\d+/i.test(t)) return true
+  if (/\b(?:OVA|ONA|OAD)\d+/i.test(t)) return true
+  if (/\bS\d{1,2}\s*-\s*OVA\d*/i.test(t)) return true
+  if (/\bSpecials?\s*-?\s*\d+/i.test(t)) return true
+  return false
+}
+
+/**
+ * Whether AutoGrab may accept untrusted Nyaa torrents for this target.
+ * Per-show `allowUntrusted` overrides the global `allowUntrustedDownloads` flag.
+ * @param {import('./types.js').GrabTarget} target
+ * @param {import('../types.js').SeasonalSettings} settings
+ * @returns {boolean}
+ */
+export function allowsUntrustedDownloads (target, settings) {
+  const per = settings.perShow?.[target.anilistId]
+  if (per && typeof per.allowUntrusted === 'boolean') return per.allowUntrusted
+  return !!settings.allowUntrustedDownloads
+}
 
 /**
  * Pure AutoGrab accept/reject filters.
@@ -12,39 +41,37 @@ import { allowedSearchEpisodes } from './episodeMapping.js'
 export function acceptCandidate (item, parsed, target, settings, ledgerFlags = {}) {
   if (target.enabled === false) return { ok: false, reason: 'disabled' }
 
+  // TV episode grabs: OVA1 / Bonus Stage must not count as ep 01
+  if (isOvaOrSpecialReleaseTitle(item?.title || item?.name || '')) {
+    return { ok: false, reason: 'wrong_episode' }
+  }
+
   const ep = Number(parsed?.episodeNumber)
   const allowed = allowedSearchEpisodes(target)
   if (!Number.isFinite(ep) || !allowed.includes(ep)) {
     return { ok: false, reason: 'wrong_episode' }
   }
 
+  // Preferred groups are soft (ranked via preferenceRank); blacklist stays hard.
+  // Per-show preferredGroup overrides blacklist for that show.
   const group = String(parsed?.releaseGroup || '').trim()
   const preferred = target.preferredGroup || settings.perShow?.[target.anilistId]?.preferredGroup
   const blacklisted = (settings.blacklistGroups || []).map((g) => String(g || '').trim().toLowerCase()).filter(Boolean)
-
-  if (preferred) {
-    if (group.toLowerCase() !== String(preferred).toLowerCase()) {
-      return { ok: false, reason: 'wrong_group' }
-    }
-  } else {
-    if (group && blacklisted.includes(group.toLowerCase())) {
-      return { ok: false, reason: 'blacklisted_group' }
-    }
-    const allowed = (settings.groups || []).map((g) => g.toLowerCase())
-    if (allowed.length && (!group || !allowed.includes(group.toLowerCase()))) {
-      return { ok: false, reason: 'wrong_group' }
-    }
+  const preferredLc = preferred ? String(preferred).toLowerCase() : ''
+  if (group && blacklisted.includes(group.toLowerCase()) && group.toLowerCase() !== preferredLc) {
+    return { ok: false, reason: 'blacklisted_group' }
   }
 
-  if (settings.trustedOnly && !item.trusted) return { ok: false, reason: 'not_trusted' }
   if (!settings.allowRemake && item.remake) return { ok: false, reason: 'remake' }
 
+  // NZB / Usenet hits are not Nyaa-trusted flags — skip this gate for them.
+  if (item.kind !== 'nzb' && !item.trusted && !allowsUntrustedDownloads(target, settings)) {
+    return { ok: false, reason: 'not_trusted' }
+  }
+
   const wantRes = target.resolution || settings.resolution
-  if (wantRes) {
-    const got = String(parsed?.videoResolution || item.title || '')
-    if (!got.includes(String(wantRes)) && !got.includes(`${wantRes}p`)) {
-      return { ok: false, reason: 'wrong_resolution' }
-    }
+  if (wantRes && !matchesPreferredResolution(item.title, parsed, wantRes)) {
+    return { ok: false, reason: 'wrong_resolution' }
   }
 
   if (ledgerFlags.seenHash || ledgerFlags.claimedEpisode) {
@@ -55,22 +82,27 @@ export function acceptCandidate (item, parsed, target, settings, ledgerFlags = {
 }
 
 /**
- * Fansub group priority ladder — earlier entries win.
- * Per-show preferredGroup is exclusive; otherwise settings.groups order is tried top→bottom.
+ * Preferred fansub set — membership only (order does not affect ranking).
+ * Per-show preferredGroup is included when set. Empty → `[null]` (any group equal).
  * @param {import('./types.js').GrabTarget} target
  * @param {import('../types.js').SeasonalSettings} settings
  * @returns {(string | null)[]}
  */
 export function groupLadder (target, settings) {
   const preferred = target.preferredGroup || settings.perShow?.[target.anilistId]?.preferredGroup
-  if (preferred) return [String(preferred)]
   const blocked = new Set((settings.blacklistGroups || []).map((g) => String(g || '').trim().toLowerCase()).filter(Boolean))
-  const groups = (settings.groups || [])
+  const fromSettings = (settings.groups || [])
     .map((g) => String(g || '').trim())
     .filter(Boolean)
     .filter((g) => !blocked.has(g.toLowerCase()))
-  if (!groups.length) return [null]
-  return groups
+  if (preferred) {
+    const pref = String(preferred).trim()
+    const rest = fromSettings.filter((g) => g.toLowerCase() !== pref.toLowerCase())
+    // Per-show preferred listed first for search hints only — ranking treats all as equal
+    return [pref, ...rest]
+  }
+  if (!fromSettings.length) return [null]
+  return fromSettings
 }
 
 /**

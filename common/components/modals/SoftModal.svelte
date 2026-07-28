@@ -49,8 +49,9 @@
     transition: transform .2s ease-in-out;
     transform-origin: bottom center;
   }
+  /* Non-none transform while open breaks native <select> popups in Chromium/Electron */
   .modal-soft-dialog.show {
-    transform: scale(1);
+    transform: none;
   }
   .modal-soft-dialog.hide {
     transform: scale(0.95);

@@ -146,6 +146,6 @@ export function flattenUserLists (res) {
 export async function loadLibraryLists () {
   const { default: Helper } = await import('@/modules/providers/helper.js')
   const res = await Helper.userLists({})
-  if (!res?.data && res?.errors) throw res.errors[0]
+  Helper.requireUserListBuckets(res)
   return flattenUserLists(res)
 }

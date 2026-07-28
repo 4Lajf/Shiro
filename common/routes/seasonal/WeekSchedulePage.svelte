@@ -96,9 +96,19 @@
     {#if $weekStatus === 'loading' && !$weekColumns.length}
       <div class="text-muted py-40 text-center">Loading week schedule…</div>
     {:else if $weekStatus === 'error'}
-      <div class="text-danger py-40 text-center">
-        Failed to load schedule.
-        {#if $weekError}<div class="font-size-12 mt-5">{$weekError}</div>{/if}
+      <div class="list-error py-40 text-center px-10">
+        <div class="font-weight-semi-bold font-size-18 text-danger mb-5">Couldn’t load schedule</div>
+        <div class="text-muted font-size-14 mb-15">
+          {$weekError || 'The request failed or your anime list could not be loaded.'}
+        </div>
+        <button
+          type="button"
+          class="btn btn-primary"
+          use:click={refresh}
+          disabled={refreshing || $weekStatus === 'loading'}
+        >
+          Try again
+        </button>
       </div>
     {:else if $weekListMode === 'show' && !Helper.isAuthorized()}
       <div class="text-muted py-40 text-center">Sign in to see your list schedule, or switch to Show all.</div>

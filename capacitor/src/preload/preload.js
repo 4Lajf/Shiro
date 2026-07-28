@@ -93,6 +93,7 @@ window.torrent = {
   unload: (data) => send('unload', data),
   untrack: (hash) => send('untrack', hash),
   pause: (hash) => send('pause', hash),
+  setPriority: (hash, priority) => send('set_priority', { hash, priority }),
   reannounce: (hash) => send('reannounce', hash),
   onStats: (callback) => addListener('activity', callback),
   onFiles: (callback) => addListener('files', callback),

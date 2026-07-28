@@ -4,7 +4,7 @@
   export let icon = null
 </script>
 
-<div class='card bg-dark p-15 d-flex mx-0 overflow-hidden mb-10 mt-0 rounded-3' title={name ? `Processing ${name} results..` : ''}>
+<div class='card bg-dark p-15 d-flex mx-0 overflow-hidden mb-10 mt-0 rounded-3'>
   <div class='d-flex pl-10 flex-column justify-content-between w-full h-100' style='min-width: 0'>
     <div class='d-flex w-full'>
       <div class='skeloader h-25 w-250 mw-full rounded bg-ske'/>

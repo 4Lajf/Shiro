@@ -671,7 +671,14 @@ export const defaults = {
   disableStartupTorrent: SUPPORTS.isAndroid,
   torrentPort: 0,
   torrentStreamedDownload: true,
-  torrentSort: 'seeders',
+  torrentSort: 'best',
+  /** Auto-expand the bottom download bar when a new download starts. */
+  downloadDrawerAutoExpand: false,
+  /**
+   * Always-on malware protection (informational setting — cannot be disabled).
+   * Blocks torrents that contain executables, scripts, or similar dangerous files.
+   */
+  torrentBlockDangerous: true,
   seedingLimit: !SUPPORTS.isAndroid ? 5 : 2,
   dhtPort: 0,
   missingFont: true,
@@ -702,6 +709,14 @@ export const defaults = {
   libraryScanOnStartup: false,
   /** Library list: keep shows with on-disk episodes at the top. */
   libraryHoistOnDisk: true,
+  /**
+   * Library episode list mouse bindings.
+   * Actions: torrentSearch | download | downloadLatest | playOnline | playLatest | animeInfo
+   */
+  libraryEpClick: 'torrentSearch',
+  libraryEpDblClick: 'downloadLatest',
+  libraryEpMiddleClick: 'playLatest',
+  libraryEpRightClick: 'animeInfo',
   donate: true,
   w2g: false,
   /** Watch Together / Syncplay nav toggle (falls back to legacy `w2g`). */

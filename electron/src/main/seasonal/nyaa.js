@@ -3,12 +3,14 @@ import Debug from 'debug'
 const debug = Debug('ui:seasonal:nyaa')
 
 /**
- * Minimal RSS item extraction for Nyaa (avoids xml2js dependency).
+ * Minimal RSS item extraction for Nyaa / Sukebei (avoids xml2js dependency).
  * @param {string} xml
+ * @param {{ host?: string }} [meta]
  * @returns {import('../../../../common/modules/seasonal/grab/types.js').NyaaItem[]}
  */
-export function parseNyaaRssXml (xml) {
+export function parseNyaaRssXml (xml, meta = {}) {
   if (!xml || typeof xml !== 'string') return []
+  const host = meta.host || 'nyaa'
   const items = []
   const itemRe = /<item>([\s\S]*?)<\/item>/gi
   let m
@@ -23,7 +25,6 @@ export function parseNyaaRssXml (xml) {
       const re = new RegExp(`<${name}[^>]*${attr}="([^"]*)"[^>]*>(?:<!\\[CDATA\\[([\\s\\S]*?)\\]\\]>|([^<]*))?<\\/${name}>`, 'i')
       const hit = re.exec(block)
       if (hit?.[2] || hit?.[3]) return (hit[2] ?? hit[3]).trim()
-      // guid sometimes is text content only
       return tag(name)
     }
 
@@ -40,7 +41,9 @@ export function parseNyaaRssXml (xml) {
       trusted: /^yes$/i.test(tag('nyaa:trusted')),
       remake: /^yes$/i.test(tag('nyaa:remake')),
       infoHash,
-      size: tag('nyaa:size') || ''
+      size: tag('nyaa:size') || '',
+      kind: 'torrent',
+      host
     })
   }
   return items
@@ -69,29 +72,96 @@ function fetchText (url) {
   })
 }
 
+const CACHE_TTL_MS = 5 * 60 * 1000
+const CACHE_MAX = 80
+/** @type {Map<string, { at: number, items: import('../../../../common/modules/seasonal/grab/types.js').NyaaItem[] }>} */
+const responseCache = new Map()
+
+function cacheGet (key) {
+  const hit = responseCache.get(key)
+  if (!hit) return null
+  if (Date.now() - hit.at > CACHE_TTL_MS) {
+    responseCache.delete(key)
+    return null
+  }
+  return hit.items
+}
+
+function cacheSet (key, items) {
+  if (responseCache.size >= CACHE_MAX) {
+    const oldest = responseCache.keys().next().value
+    if (oldest != null) responseCache.delete(oldest)
+  }
+  responseCache.set(key, { at: Date.now(), items })
+}
+
 /**
- * Nyaa anime English-translated search RSS.
  * @param {string} query
- * @param {{ trustedOnly?: boolean }} [opts]
+ * @param {{
+ *   trustedOnly?: boolean,
+ *   domain?: 'nyaa.si' | 'sukebei.nyaa.si',
+ *   category?: string
+ * }} [opts]
  */
 export async function searchNyaa (query, opts = {}) {
   const q = String(query || '').trim()
   if (!q) return []
-  // c=1_2 anime - english-translated; f=2 trusted only optional via filter later
+  const domain = opts.domain || 'nyaa.si'
+  const category = opts.category || (domain.includes('sukebei') ? '1_1' : '1_2')
+  const host = domain.includes('sukebei') ? 'sukebei' : 'nyaa'
   const filter = opts.trustedOnly ? '2' : '0'
-  const url = `https://nyaa.si/?page=rss&c=1_2&f=${filter}&q=${encodeURIComponent(q)}`
+  const cacheKey = `search|${domain}|${category}|${filter}|${q}`
+  const cached = cacheGet(cacheKey)
+  if (cached) {
+    debug(`cache hit ${cacheKey}`)
+    return cached
+  }
+  const url = `https://${domain}/?page=rss&c=${category}&f=${filter}&q=${encodeURIComponent(q)}`
   debug(`search ${url}`)
-  const xml = await fetchText(url)
-  return parseNyaaRssXml(xml)
+  try {
+    const xml = await fetchText(url)
+    const items = parseNyaaRssXml(xml, { host })
+    cacheSet(cacheKey, items)
+    console.log(`[Nyaa] main search ok host=${host} q="${q}" hits=${items.length}`)
+    return items
+  } catch (error) {
+    console.error(`[Nyaa] main search failed host=${host} q="${q}"`, error?.message || error)
+    throw error
+  }
 }
 
 /**
- * Global recent anime RSS (bonus skim).
+ * Global recent anime RSS (bonus skim) — SFW Nyaa only.
  */
 export async function fetchNyaaAnimeRss (opts = {}) {
   const filter = opts.trustedOnly ? '2' : '0'
+  const cacheKey = `rss|${filter}`
+  const cached = cacheGet(cacheKey)
+  if (cached) {
+    debug(`cache hit ${cacheKey}`)
+    return cached
+  }
   const url = `https://nyaa.si/?page=rss&c=1_2&f=${filter}`
   debug(`global ${url}`)
   const xml = await fetchText(url)
-  return parseNyaaRssXml(xml)
+  const items = parseNyaaRssXml(xml, { host: 'nyaa' })
+  cacheSet(cacheKey, items)
+  return items
+}
+
+/**
+ * fetchFirstResults: try queries until one returns non-empty.
+ * @param {string[]} queries
+ * @param {{ domain?: string, category?: string, trustedOnly?: boolean, maxQueries?: number }} [opts]
+ */
+export async function searchNyaaFirstHit (queries, opts = {}) {
+  const max = Math.max(1, Number(opts.maxQueries) || 2)
+  const list = (queries || []).map((q) => String(q || '').trim()).filter(Boolean).slice(0, max)
+  for (const q of list) {
+    try {
+      const items = await searchNyaa(q, opts)
+      if (items.length) return { items, query: q }
+    } catch (_) {}
+  }
+  return { items: [], query: list[0] || '' }
 }

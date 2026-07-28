@@ -5,9 +5,9 @@
 # It cross-compiles native modules for arm, arm64, and x86_64 Android targets
 
 if [ -d "node_modules" ]; then
-    echo "node_modules already exists, skipping npm install"
+    echo "node_modules already exists, skipping pnpm install"
 else
-    npm install
+    pnpm install --frozen-lockfile --ignore-workspace
 fi
 
 toolchain_folder=$NDK_ROOT/toolchains/llvm/prebuilt/linux-x86_64/bin
@@ -37,7 +37,7 @@ for ((i=0;i<${#toolchain_target_archs[@]};i++)); do
   
   # --build-from-source is used by node-pre-gyp
   echo "Rebuilding for $node_target_arch"
-  npm rebuild --build-from-source
+  pnpm rebuild --build-from-source
 
   for file in node_modules/*/build/Release/*.node; do
     package=$(echo "$file" | cut -f 2 -d "/")

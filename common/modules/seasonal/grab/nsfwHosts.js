@@ -7,7 +7,7 @@
  */
 
 /**
- * @typedef {'seadex' | 'animetosho' | 'tsukihime' | 'acgrip' | 'nyaa' | 'sukebei' | 'amenzb' | 'aninzb'} HostId
+ * @typedef {'seadex' | 'animetosho' | 'tsukihime' | 'nyaa' | 'sukebei' | 'amenzb' | 'aninzb'} HostId
  */
 
 /**
@@ -79,10 +79,6 @@ export function hostsFor (opts) {
   if (!anilistId && !anidbAid) skip('tsukihime', 'missing_id')
   else add('tsukihime')
 
-  // acg.rip — SFW Wave B
-  if (nsfw) skip('acgrip', 'nsfw_skip')
-  else add('acgrip')
-
   // Nyaa / Sukebei — fallback only (caller gates with needFallback)
   if (sfw) {
     add('nyaa')
@@ -122,14 +118,13 @@ export function needFallback (items, hosts) {
 
 /**
  * @param {HostId[]} hosts
- * @param {'A' | 'B' | 'C' | 'E'} wave
+ * @param {'A' | 'C' | 'E'} wave
  */
 export function hostsInWave (hosts, wave) {
-  /** @type {Record<'A' | 'B' | 'C' | 'E', HostId[]>} */
+  /** @type {Record<'A' | 'C' | 'E', HostId[]>} */
   const map = {
     // Primary ID hosts — TsukiHime is demoted to extended (E); it often times out.
     A: ['seadex', 'animetosho', 'amenzb', 'aninzb'],
-    B: ['acgrip'],
     C: ['nyaa', 'sukebei'],
     /** Extended / slow mirror — opt-in in the torrent modal; AutoGrab runs after A–C fail. */
     E: ['tsukihime']

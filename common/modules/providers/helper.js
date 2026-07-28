@@ -147,10 +147,38 @@ export default class Helper {
     return ['UPDATED_TIME_DESC', 'STARTED_ON_DESC', 'FINISHED_ON_DESC', 'PROGRESS_DESC', 'USER_SCORE_DESC'].includes(variables?.sort)
   }
 
-  static userLists(variables) {
-    return (!this.isUserSort(variables) || variables.sort === 'UPDATED_TIME_DESC')
-        ? this.getClient().userLists.value
-        : this.getClient().getUserLists({sort: (this.isAniAuth() ? variables.sort : this.sortMap(variables.sort))})
+  static userLists(variables = {}) {
+    const client = this.getClient()
+    const defaultSort = this.isAniAuth() ? 'UPDATED_TIME_DESC' : this.sortMap('UPDATED_TIME_DESC')
+    const useCached = !this.isUserSort(variables) || !variables.sort || variables.sort === 'UPDATED_TIME_DESC'
+    const pending = useCached
+      ? (client.userLists.value ?? client.getUserLists({ sort: defaultSort }))
+      : client.getUserLists({ sort: (this.isAniAuth() ? variables.sort : this.sortMap(variables.sort)) })
+    return Promise.resolve(pending).then(async res => {
+      if (this.hasUserListData(res) || !useCached) return res
+      // Live store can hold a failed/empty payload after a bad fetch — force one recovery attempt.
+      const fresh = await client.getUserLists({ sort: defaultSort }, true, true)
+      if (this.hasUserListData(fresh)) client.userLists.value = Promise.resolve(fresh)
+      return fresh
+    })
+  }
+
+  /** @param {any} res */
+  static hasUserListData (res) {
+    return this.isAniAuth() ? !!res?.data?.MediaListCollection?.lists : Array.isArray(res?.data?.MediaList)
+  }
+
+  /**
+   * Validates a user-lists response and returns the status-bucketed list array.
+   * @param {any} res
+   * @returns {any[]}
+   */
+  static requireUserListBuckets (res) {
+    if (!this.hasUserListData(res)) {
+      const apiMessage = res?.errors?.[0]?.message
+      throw new Error(apiMessage || 'Failed to load your anime list. Try refreshing or signing in again from Profiles.')
+    }
+    return this.isAniAuth() ? res.data.MediaListCollection.lists : res.data.MediaList
   }
 
   static async entry(media, variables) {

@@ -53,19 +53,20 @@ export function isCurrentlyAiring (media) {
 
 /**
  * Resolve how many episodes have already aired.
- * Same source as stock: `airingSchedule.nodes` via lastAired, with FINISHED fallback.
+ * Prefer nextAiringEpisode (schedule nodes can over-report for unknown totals).
  * @param {import('@/modules/providers/anilist/al.d.ts').Media} media
  */
 function resolveLatestAired (media) {
+  if (!media) return 0
+  if (media.nextAiringEpisode?.episode != null) {
+    return Math.max(0, Number(media.nextAiringEpisode.episode) - 1)
+  }
   const last = lastAired(media?.airingSchedule?.nodes)
   let aired = last?.episode ?? 0
-  if (!aired && media.nextAiringEpisode?.episode) {
-    aired = Math.max(0, media.nextAiringEpisode.episode - 1)
-  }
   if (!aired && media.status === 'FINISHED' && media.episodes) {
     aired = media.episodes
   }
-  return aired
+  return aired || 0
 }
 
 /**
@@ -86,14 +87,18 @@ function resolveAiringAt (media) {
  */
 function toCard (media, progress, aired) {
   const airing = resolveAiringAt(media)
-  const nextNode = nextAiring(media?.airingSchedule?.nodes)
-  const playEpisode = progress < aired ? progress + 1 : (nextNode?.episode || progress + 1)
+  // Only target a missing *aired* episode — never the upcoming unaired release.
+  const nextMissing = progress < aired ? progress + 1 : null
+  const upcomingEp = media?.nextAiringEpisode?.episode
+    ?? nextAiring(media?.airingSchedule?.nodes)?.episode
+    ?? null
 
   return {
     media,
     progress,
     latestAired: aired,
-    nextEpisode: playEpisode,
+    nextEpisode: nextMissing,
+    upcomingEpisode: upcomingEp != null ? Number(upcomingEp) : null,
     /** Absolute ms of next air — from stock airingAt(); null if none */
     airsAtMs: airing?.time ? airing.time.getTime() : null,
     /** Raw stock airingAt() result for getAiringInfo() */
@@ -104,6 +109,7 @@ function toCard (media, progress, aired) {
     lastActivityMs: resolveLastActivityMs(media)
   }
 }
+
 
 function sortByAirThenBehind (a, b) {
   const aT = a.airsAtMs ?? Number.MAX_SAFE_INTEGER
@@ -132,11 +138,14 @@ export async function buildDayCards (dayAnchor = Date.now()) {
     .map((entry) => {
       const aired = resolveLatestAired(entry.media)
       const airTime = new Date(entry.airsAtMs)
+      const notYet = entry.airsAtMs > Date.now()
       return {
         media: entry.media,
         progress: entry.progress,
         latestAired: aired || entry.progress,
-        nextEpisode: entry.episode,
+        // Day schedule: only treat as grab/play target once it has aired.
+        nextEpisode: notYet ? null : entry.episode,
+        upcomingEpisode: notYet ? entry.episode : (entry.media?.nextAiringEpisode?.episode ?? null),
         airsAtMs: entry.airsAtMs,
         airingAtInfo: {
           time: airTime,

@@ -227,6 +227,18 @@ export async function pause(hash) {
     TORRENT.pause(hash)
   }
 }
+
+/**
+ * Set download priority for an active torrent.
+ * @param {string} hash
+ * @param {'high' | 'normal' | 'low'} priority
+ */
+export function setDownloadPriority (hash, priority) {
+  if (!hash || !['high', 'normal', 'low'].includes(priority)) return
+  debug('Setting download priority', hash, priority)
+  TORRENT.setPriority(hash, priority)
+}
+
 export async function complete(hash) {
   if (hash) {
     debug('Stopping Seeding torrent', hash)

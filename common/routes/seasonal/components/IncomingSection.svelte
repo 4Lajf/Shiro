@@ -26,6 +26,7 @@
   $: hasList = ready.length > 0 || incoming.length > 0 || !!$grabError
 
   function statusLabel (ev) {
+    if (ev.reason === 'paused') return 'Paused'
     if (ev.status === 'matched') return 'Matched'
     if (ev.status === 'candidate') return 'Would grab'
     if (ev.status === 'queued') return 'Queued'
@@ -37,6 +38,7 @@
   }
 
   function statusClass (ev) {
+    if (ev.reason === 'paused') return 'text-warning'
     if (ev.status === 'matched' || ev.status === 'queued') return 'text-primary'
     if (ev.status === 'downloading') return 'text-warning'
     if (ev.status === 'ready' || ev.status === 'candidate') return 'text-success'

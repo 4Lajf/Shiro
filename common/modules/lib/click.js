@@ -563,10 +563,24 @@ function navigateDPad(direction = 'up') {
 // hacky, but make sure keybinds system loads first so it can prevent this from running
 queueMicrotask(() => {
   document.addEventListener('keydown', e => {
-    if (DirectionKeyMap[e.key]) {
-      e.preventDefault()
-      lastInteractionMethod = 'dpad'
-      navigateDPad(DirectionKeyMap[e.key])
-    } else lastInteractionMethod = 'keyboard'
+    if (!DirectionKeyMap[e.key]) {
+      lastInteractionMethod = 'keyboard'
+      return
+    }
+    const activeEl = document.activeElement
+    const inTextField = activeEl && (
+      activeEl.tagName === 'INPUT' ||
+      activeEl.tagName === 'TEXTAREA' ||
+      activeEl.tagName === 'SELECT' ||
+      activeEl.isContentEditable
+    )
+    // Let arrow keys move the caret / change the select option instead of D-pad focus
+    if (inTextField) {
+      lastInteractionMethod = 'keyboard'
+      return
+    }
+    e.preventDefault()
+    lastInteractionMethod = 'dpad'
+    navigateDPad(DirectionKeyMap[e.key])
   })
 })

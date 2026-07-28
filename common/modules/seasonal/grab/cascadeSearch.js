@@ -6,7 +6,7 @@ import { SEASONAL } from '@/modules/bridge.js'
 import { settings as appSettings } from '@/modules/settings.js'
 import { fetchSeadexTorrents } from '@/modules/anime/seadex.js'
 import { classifyNsfwMode, hostsFor, hostsInWave } from './nsfwHosts.js'
-import { buildSearchQueries } from './searchQueries.js'
+import { buildCheapSearchQueries, buildExpandSearchQueries } from './simpleSearchQueries.js'
 import { pickAcceptableRelease, hasAcceptableRelease } from './pick.js'
 import { groupLadder } from './filters.js'
 import { preferredSearchEpisode } from './episodeMapping.js'
@@ -19,8 +19,14 @@ const debug = Debug('ui:seasonal:cascade')
 export const DEFAULT_HOST_TIMEOUT_MS = 5000
 /** Longer wait when the user retries after timeouts. */
 export const LONG_HOST_TIMEOUT_MS = 15000
+/** Gap between serial API calls during automatic AutoGrab polls (ms). */
+export const SERIAL_REQUEST_GAP_MS = 600
 
 export { collectDeadTorrentHashes } from './hashRematch.js'
+
+function sleep (ms) {
+  return new Promise((resolve) => setTimeout(resolve, ms))
+}
 
 /**
  * @param {Promise<T>} promise
@@ -124,9 +130,12 @@ function mediaStub (target) {
  *   modal?: boolean,
  *   hostTimeoutMs?: number,
  *   includeExtended?: boolean,
- *   extendedOnly?: boolean
+ *   extendedOnly?: boolean,
+ *   serial?: boolean,
+ *   requestGapMs?: number
  * }} [opts]  `modal: true` fetches hosts in parallel (excl. TsukiHime unless extended).
  *   `extendedOnly` = TsukiHime only. `includeExtended` = primary hosts + TsukiHime.
+ *   `serial: true` (automatic AutoGrab polls) runs host/query requests one at a time with an optional gap.
  */
 export async function cascadeSearch (target, seasonalSettings, opts = {}) {
   const globalSettings = appSettings.value || {}
@@ -136,6 +145,11 @@ export async function cascadeSearch (target, seasonalSettings, opts = {}) {
   const modal = !!opts.modal
   const extendedOnly = !!opts.extendedOnly
   const includeExtended = !!opts.includeExtended || extendedOnly
+  // Modal / manual grab keep parallel fan-out; only automatic polls opt into serial.
+  const serial = !modal && !!opts.serial
+  const requestGapMs = serial
+    ? Math.max(0, Number(opts.requestGapMs) || SERIAL_REQUEST_GAP_MS)
+    : 0
   const hostTimeoutMs = Math.max(
     1000,
     Number(opts.hostTimeoutMs) || Number(seasonalSettings.hostTimeoutMs) || DEFAULT_HOST_TIMEOUT_MS
@@ -186,9 +200,12 @@ export async function cascadeSearch (target, seasonalSettings, opts = {}) {
     usenet,
     ep,
     seasonalSettings,
-    // Merge several Nyaa stems (bare + S2 + II); first-hit alone misses groups
+    // Cheap Nyaa wave first; expand only when nothing acceptable
     mergeAllQueries: true,
-    queryHitLog
+    queryHitLog,
+    serial,
+    requestGapMs,
+    ledger: opts.ledger || {}
   }
 
   const recordWave = (wave, v) => {
@@ -223,10 +240,10 @@ export async function cascadeSearch (target, seasonalSettings, opts = {}) {
     const waveLabel = extendedOnly ? 'extended' : (includeExtended ? 'modal+extended' : 'modal')
     console.log(`[cascade] ${waveLabel} search timeout=${hostTimeoutMs}ms hosts=${torrentHosts.join(',') || '(none)'}`)
     const jobs = torrentHosts.map((host) => {
-      const maxQueries = host === 'nyaa' || host === 'sukebei' ? 4 : host === 'acgrip' ? 2 : undefined
+      const maxQueries = host === 'nyaa' || host === 'sukebei' ? 3 : undefined
       return timedFetchHost(
         host,
-        () => fetchHost(host, target, { ...hostCtx, maxQueries }),
+        () => fetchHost(host, target, { ...hostCtx, maxQueries, expandMaxQueries: 10 }),
         hostTimeoutMs
       )
     })
@@ -277,15 +294,24 @@ export async function cascadeSearch (target, seasonalSettings, opts = {}) {
 
   // —— Wave A (ID hosts: SeaDex / AnimeTosho / …) ——
   const waveA = hostsInWave(hosts, 'A')
-  const aJobs = waveA.map((host) =>
-    timedFetchHost(host, () => fetchHost(host, target, hostCtx), hostTimeoutMs)
-  )
-  const aResults = await Promise.allSettled(aJobs)
-  for (const r of aResults) {
-    const v = r.status === 'fulfilled'
-      ? r.value
-      : { host: '?', ok: false, count: 0, items: [], error: String(r.reason), ms: 0 }
-    recordWave('A', v)
+  if (serial) {
+    for (let i = 0; i < waveA.length; i++) {
+      if (i > 0 && requestGapMs) await sleep(requestGapMs)
+      const host = waveA[i]
+      const v = await timedFetchHost(host, () => fetchHost(host, target, hostCtx), hostTimeoutMs)
+      recordWave('A', v)
+    }
+  } else {
+    const aJobs = waveA.map((host) =>
+      timedFetchHost(host, () => fetchHost(host, target, hostCtx), hostTimeoutMs)
+    )
+    const aResults = await Promise.allSettled(aJobs)
+    for (const r of aResults) {
+      const v = r.status === 'fulfilled'
+        ? r.value
+        : { host: '?', ok: false, count: 0, items: [], error: String(r.reason), ms: 0 }
+      recordWave('A', v)
+    }
   }
 
   const ledgerOpts = {
@@ -293,42 +319,27 @@ export async function cascadeSearch (target, seasonalSettings, opts = {}) {
     preferDelivery
   }
 
-  // When ID hosts already yield an acceptable release, skip title-search waves.
+  // When ID hosts already yield an acceptable release, skip tracker waves.
   let hasAcceptable = await hasAcceptableRelease(items, target, seasonalSettings, ledgerOpts)
 
-  // —— Wave B (title hosts) — only if ID wave did not satisfy ——
-  const waveB = hostsInWave(hosts, 'B')
-  if (!hasAcceptable && waveB.length) {
-    for (const host of waveB) {
-      const v = await timedFetchHost(host, () => fetchHost(host, target, hostCtx), hostTimeoutMs)
-      recordWave('B', v)
-    }
-  } else if (waveB.length) {
-    waves.push({
-      wave: 'B',
-      host: waveB.join('|'),
-      ok: true,
-      count: 0,
-      skipped: 'id_primary_ok'
-    })
-  }
-
   // Revive dead torrents via Newznab info_hash= (same release as NZB)
-  items = await rematchDeadHashes(items, hosts, usenet, waves, 'AB')
+  items = await rematchDeadHashes(items, hosts, usenet, waves, 'A', { serial, requestGapMs })
   hasAcceptable = await hasAcceptableRelease(items, target, seasonalSettings, ledgerOpts)
   const hasTracker = hosts.includes('nyaa') || hosts.includes('sukebei')
   if (!hasAcceptable && hasTracker) {
     const waveC = hostsInWave(hosts, 'C')
-    for (const host of waveC) {
+    for (let i = 0; i < waveC.length; i++) {
+      if (serial && i > 0 && requestGapMs) await sleep(requestGapMs)
+      const host = waveC[i]
       const v = await timedFetchHost(
         host,
-        () => fetchHost(host, target, { ...hostCtx, maxQueries: 4, mergeAllQueries: true }),
+        () => fetchHost(host, target, { ...hostCtx, maxQueries: 3, expandMaxQueries: 10, mergeAllQueries: true }),
         hostTimeoutMs
       )
       recordWave('C', v)
     }
     // Rematch any new dead tracker hashes before final pick
-    items = await rematchDeadHashes(items, hosts, usenet, waves, 'C')
+    items = await rematchDeadHashes(items, hosts, usenet, waves, 'C', { serial, requestGapMs })
     hasAcceptable = await hasAcceptableRelease(items, target, seasonalSettings, ledgerOpts)
   } else {
     waves.push({
@@ -343,7 +354,9 @@ export async function cascadeSearch (target, seasonalSettings, opts = {}) {
   // —— Wave E (extended / TsukiHime) — only when faster waves found nothing usable ——
   const waveE = hostsInWave(hosts, 'E')
   if (!hasAcceptable && waveE.length) {
-    for (const host of waveE) {
+    for (let i = 0; i < waveE.length; i++) {
+      if (serial && i > 0 && requestGapMs) await sleep(requestGapMs)
+      const host = waveE[i]
       const v = await timedFetchHost(host, () => fetchHost(host, target, hostCtx), hostTimeoutMs)
       recordWave('E', v)
     }
@@ -387,7 +400,8 @@ export async function cascadeSearch (target, seasonalSettings, opts = {}) {
       pickKind: pick.ok ? (pick.kind || pick.pick?.winner?.kind || 'torrent') : null,
       queryHits: queryHitLog.slice(),
       missingAnidbEid,
-      idPrimarySkipped
+      idPrimarySkipped,
+      serial
     }
   }
 }
@@ -399,8 +413,9 @@ export async function cascadeSearch (target, seasonalSettings, opts = {}) {
  * @param {any} usenet
  * @param {any[]} waves
  * @param {string} phase
+ * @param {{ serial?: boolean, requestGapMs?: number }} [opts]
  */
-async function rematchDeadHashes (items, hosts, usenet, waves, phase) {
+async function rematchDeadHashes (items, hosts, usenet, waves, phase, opts = {}) {
   const indexers = /** @type {('amenzb'|'aninzb')[]} */ ([])
   if (hosts.includes('amenzb')) indexers.push('amenzb')
   if (hosts.includes('aninzb')) indexers.push('aninzb')
@@ -415,39 +430,57 @@ async function rematchDeadHashes (items, hosts, usenet, waves, phase) {
   /** @type {import('./types.js').NyaaItem[]} */
   let merged = items
   let total = 0
-  const jobs = hashes.flatMap((hash) =>
-    indexers.map(async (indexer) => {
-      try {
-        const res = await SEASONAL.searchNewznab({
-          indexer,
-          apikey: usenet.amenzbApiKey,
-          infoHash: hash
-        })
-        if (res?.code === 100) {
-          return { indexer, hash, ok: false, count: 0, error: res.error || 'error 100', items: [] }
-        }
-        const rows = (res?.items || []).map((it) => ({
-          ...it,
-          kind: 'nzb',
-          host: indexer,
-          infoHash: String(it.infoHash || hash).toLowerCase(),
-          // Preserve trust when rematching a curated / known hash
-          trusted: true
-        }))
-        return { indexer, hash, ok: true, count: rows.length, items: rows }
-      } catch (e) {
-        return { indexer, hash, ok: false, count: 0, error: e?.message || String(e), items: [] }
-      }
-    })
-  )
+  const serial = !!opts.serial
+  const requestGapMs = Math.max(0, Number(opts.requestGapMs) || 0)
 
-  const results = await Promise.allSettled(jobs)
-  for (const r of results) {
-    const v = r.status === 'fulfilled'
-      ? r.value
-      : { indexer: '?', hash: '?', ok: false, count: 0, items: [], error: String(r.reason) }
-    total += v.count || 0
-    merged = mergeByHash(merged, v.items || [])
+  /** @param {string} hash @param {'amenzb'|'aninzb'} indexer */
+  async function lookupOne (hash, indexer) {
+    try {
+      const res = await SEASONAL.searchNewznab({
+        indexer,
+        apikey: usenet.amenzbApiKey,
+        infoHash: hash
+      })
+      if (res?.code === 100) {
+        return { indexer, hash, ok: false, count: 0, error: res.error || 'error 100', items: [] }
+      }
+      const rows = (res?.items || []).map((it) => ({
+        ...it,
+        kind: 'nzb',
+        host: indexer,
+        infoHash: String(it.infoHash || hash).toLowerCase(),
+        // Preserve trust when rematching a curated / known hash
+        trusted: true
+      }))
+      return { indexer, hash, ok: true, count: rows.length, items: rows }
+    } catch (e) {
+      return { indexer, hash, ok: false, count: 0, error: e?.message || String(e), items: [] }
+    }
+  }
+
+  if (serial) {
+    let first = true
+    for (const hash of hashes) {
+      for (const indexer of indexers) {
+        if (!first && requestGapMs) await sleep(requestGapMs)
+        first = false
+        const v = await lookupOne(hash, indexer)
+        total += v.count || 0
+        merged = mergeByHash(merged, v.items || [])
+      }
+    }
+  } else {
+    const jobs = hashes.flatMap((hash) =>
+      indexers.map((indexer) => lookupOne(hash, indexer))
+    )
+    const results = await Promise.allSettled(jobs)
+    for (const r of results) {
+      const v = r.status === 'fulfilled'
+        ? r.value
+        : { indexer: '?', hash: '?', ok: false, count: 0, items: [], error: String(r.reason) }
+      total += v.count || 0
+      merged = mergeByHash(merged, v.items || [])
+    }
   }
 
   waves.push({
@@ -490,11 +523,6 @@ async function fetchHost (host, target, ctx) {
       }
       return res?.items || []
     }
-    case 'acgrip':
-      return fetchFirstTitleQueries(target, ctx.seasonalSettings, async (q) => {
-        const res = await SEASONAL.searchAcgRip(q)
-        return res?.items || []
-      }, 3)
     case 'nyaa':
       return fetchTracker(target, ctx, { domain: 'nyaa.si', category: '1_2' })
     case 'sukebei':
@@ -583,72 +611,122 @@ function titleQuery (target) {
   return (target.searchQueries?.[0] || target.titles?.[0] || target.displayTitle || '').trim()
 }
 
-async function fetchFirstTitleQueries (target, settings, fn, max = 2) {
-  const specs = buildSearchQueries(target, settings, { maxQueries: max, bareStem: true })
-  for (const s of specs) {
-    const items = await fn(s.q)
-    if (items?.length) return items
-  }
-  return []
-}
-
 /**
  * @param {import('./types.js').GrabTarget} target
  * @param {any} ctx
  * @param {{ domain: string, category: string }} trackerOpts
  * @returns {Promise<import('./types.js').NyaaItem[]>}
  */
+/**
+ * Nyaa/Sukebei: cheap title wave first (2–3 queries), expand synonym×forms only if
+ * nothing acceptable — maximum coverage without always spamming RSS.
+ * @param {import('./types.js').GrabTarget} target
+ * @param {any} ctx
+ * @param {{ domain: string, category: string }} trackerOpts
+ * @returns {Promise<import('./types.js').NyaaItem[]>}
+ */
 async function fetchTracker (target, ctx, trackerOpts) {
-  const maxQ = Math.max(1, Math.min(Number(ctx.maxQueries) || 4, 5))
-  const specs = buildSearchQueries(target, ctx.seasonalSettings, {
-    maxQueries: maxQ,
-    bareStem: true
-  })
-  // Prefer merge-all (modal + AutoGrab Wave C). First-hit alone misses fansub groups.
+  const cheapMax = Math.max(1, Math.min(Number(ctx.maxQueries) || 3, 4))
+  const expandMax = Math.max(cheapMax, Math.min(Number(ctx.expandMaxQueries) || 10, 14))
+  const cheap = buildCheapSearchQueries(target, ctx.seasonalSettings, { maxQueries: cheapMax })
   const mergeAll = ctx.mergeAllQueries !== false
-  const queries = specs.map((s) => s.q)
 
-  if (mergeAll) {
-    debug('nyaa merge-all queries', queries)
-    const results = await Promise.all(
-      specs.map(async (spec) => {
-        try {
-          const r = await SEASONAL.searchNyaa(spec.q, trackerOpts)
-          const hit = Array.isArray(r) ? r : (r?.ok !== false ? r?.items : null)
-          const count = hit?.length || 0
-          if (count) {
-            console.log(`[cascade] nyaa hit q="${spec.q}" role=${spec.role} → ${count}`)
-          } else {
-            debug(`nyaa miss q="${spec.q}" role=${spec.role}`)
-          }
-          return { spec, items: hit || [], count }
-        } catch (e) {
-          debug('searchNyaa failed', spec.q, e)
-          return { spec, items: [], count: 0, error: e?.message || String(e) }
-        }
-      })
-    )
+  /**
+   * @param {import('./simpleSearchQueries.js').SimpleQuerySpec[]} specs
+   * @returns {Promise<{ merged: import('./types.js').NyaaItem[], queryHits: Array<{ q: string, role: string, count: number }> }>}
+   */
+  const runSpecs = async (specs) => {
     /** @type {import('./types.js').NyaaItem[]} */
     let merged = []
     /** @type {Array<{ q: string, role: string, count: number }>} */
     const queryHits = []
-    for (const row of results) {
-      queryHits.push({ q: row.spec.q, role: row.spec.role, count: row.count })
-      if (row.items.length) merged = mergeByHash(merged, row.items)
+    if (!specs.length) return { merged, queryHits }
+
+    if (ctx.serial) {
+      const gap = Math.max(0, Number(ctx.requestGapMs) || 0)
+      for (let i = 0; i < specs.length; i++) {
+        if (i > 0 && gap) await sleep(gap)
+        const spec = specs[i]
+        try {
+          const r = await SEASONAL.searchNyaa(spec.q, trackerOpts)
+          const hit = Array.isArray(r) ? r : (r?.ok !== false ? r?.items : null)
+          const count = hit?.length || 0
+          if (count) console.log(`[cascade] nyaa hit q="${spec.q}" role=${spec.role} wave=${spec.wave || '-'} → ${count}`)
+          else debug(`nyaa miss q="${spec.q}" role=${spec.role} wave=${spec.wave || '-'}`)
+          queryHits.push({ q: spec.q, role: spec.role, count })
+          if (hit?.length) merged = mergeByHash(merged, hit)
+        } catch (e) {
+          debug('searchNyaa failed', spec.q, e)
+          queryHits.push({ q: spec.q, role: spec.role, count: 0 })
+        }
+      }
+    } else {
+      const results = await Promise.all(
+        specs.map(async (spec) => {
+          try {
+            const r = await SEASONAL.searchNyaa(spec.q, trackerOpts)
+            const hit = Array.isArray(r) ? r : (r?.ok !== false ? r?.items : null)
+            const count = hit?.length || 0
+            if (count) console.log(`[cascade] nyaa hit q="${spec.q}" role=${spec.role} wave=${spec.wave || '-'} → ${count}`)
+            else debug(`nyaa miss q="${spec.q}" role=${spec.role} wave=${spec.wave || '-'}`)
+            return { spec, items: hit || [], count }
+          } catch (e) {
+            debug('searchNyaa failed', spec.q, e)
+            return { spec, items: [], count: 0 }
+          }
+        })
+      )
+      for (const row of results) {
+        queryHits.push({ q: row.spec.q, role: row.spec.role, count: row.count })
+        if (row.items.length) merged = mergeByHash(merged, row.items)
+      }
     }
-    if (ctx.queryHitLog && Array.isArray(ctx.queryHitLog)) {
-      ctx.queryHitLog.push(...queryHits)
-    }
-    return merged
+    return { merged, queryHits }
   }
 
-  const res = await SEASONAL.searchNyaaFirstHit?.(queries, trackerOpts)
-  if (res?.items) return res.items
-  for (const q of queries.slice(0, maxQ)) {
-    const r = await SEASONAL.searchNyaa(q, trackerOpts)
-    if (r?.ok !== false && r?.items?.length) return r.items
-    if (Array.isArray(r) && r.length) return r
+  if (!mergeAll) {
+    const queries = cheap.map((s) => s.q)
+    const res = await SEASONAL.searchNyaaFirstHit?.(queries, trackerOpts)
+    if (res?.items?.length) return res.items
+    for (const q of queries) {
+      const r = await SEASONAL.searchNyaa(q, trackerOpts)
+      if (r?.ok !== false && r?.items?.length) return r.items
+      if (Array.isArray(r) && r.length) return r
+    }
+    // Fall through to expand if first-hit path empty
   }
-  return []
+
+  debug('nyaa cheap wave', cheap.map((s) => s.q))
+  const cheapRun = await runSpecs(cheap)
+  /** @type {import('./types.js').NyaaItem[]} */
+  let merged = cheapRun.merged
+  /** @type {Array<{ q: string, role: string, count: number }>} */
+  const queryHits = [...cheapRun.queryHits]
+
+  const ledgerOpts = { ...(ctx.ledger || {}) }
+  const softSettings = {
+    ...(ctx.seasonalSettings || {}),
+    allowUntrustedDownloads: true
+  }
+  let acceptable = await hasAcceptableRelease(merged, target, softSettings, ledgerOpts)
+
+  if (!acceptable) {
+    const expand = buildExpandSearchQueries(target, ctx.seasonalSettings, {
+      maxQueries: expandMax,
+      excludeQs: cheap.map((s) => s.q)
+    })
+    if (expand.length) {
+      debug('nyaa expand wave', expand.map((s) => s.q))
+      console.log(`[cascade] nyaa expand after cheap miss (+${expand.length} queries)`)
+      const expandRun = await runSpecs(expand)
+      merged = mergeByHash(merged, expandRun.merged)
+      queryHits.push(...expandRun.queryHits)
+    }
+  }
+
+  if (ctx.queryHitLog && Array.isArray(ctx.queryHitLog)) {
+    ctx.queryHitLog.push(...queryHits)
+  }
+  return merged
 }
 

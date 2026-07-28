@@ -83,8 +83,7 @@
 
   function runRemove () {
     closeMenu()
-    if (!card?.files?.length) return
-    if (typeof window !== 'undefined' && !window.confirm(`Delete all on-disk files for "${title}"?`)) return
+    if (!(card?.files || []).some(f => f?.path) && !(card?.torrentEpisodes || []).length && !(card?.torrentHashes || []).length) return
     onRemove(card)
   }
 
@@ -124,8 +123,8 @@
         <button type='button' class='card-menu-item' on:click={runDownload}>
           <Download size='1.4rem' class='mr-5' /> Download
         </button>
-        <button type='button' class='card-menu-item' disabled={!card?.files?.length} on:click={runRemove}>
-          <Trash2 size='1.4rem' class='mr-5' /> Remove from disk
+        <button type='button' class='card-menu-item' disabled={!(card?.files || []).some(f => f?.path) && !(card?.torrentEpisodes || []).length && !(card?.torrentHashes || []).length} on:click={runRemove}>
+          <Trash2 size='1.4rem' class='mr-5' /> Delete all files
         </button>
         <div class='menu-sep'></div>
         <button type='button' class='card-menu-item' on:click={viewDetails}>

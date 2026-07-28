@@ -1,7 +1,9 @@
 import { settings } from '@/modules/settings.js'
 import { sleep, isValidNumber } from '@/modules/util.js'
 import { anilistClient } from '@/modules/providers/anilist/anilist.js'
-import { anitomyscript, getAniMappings, getMediaMaxEp } from '@/modules/anime/anime.js'
+import { anitomyscript, getMediaMaxEp } from '@/modules/anime/anime.js'
+import { resolveAniMappings } from '@/modules/anime/aniIds.js'
+import { applyInferredReleaseGroup } from '@/modules/anime/anitomyGroup.js'
 import { checkForZero } from '@/components/MediaHandler.svelte'
 import { status } from '@/modules/networking.js'
 import { extensionManager } from '@/modules/extensions/manager.js'
@@ -10,6 +12,7 @@ import { TORRENT } from '@/modules/bridge.js'
 import AnimeResolver from '@/modules/anime/animeresolver.js'
 import { cache, caches } from '@/modules/cache.js'
 import { searchNyaaTorrentResults } from '@/modules/seasonal/grab/torrentSearch.js'
+import { searchSeadexTorrentResults } from '@/modules/anime/seadex.js'
 import Debug from 'debug'
 const debug = Debug('ui:extensions')
 
@@ -36,7 +39,7 @@ video.remove()
  */
 export async function getTorrentResults({ media, episode, batch, movie, resolution }) {
   debug(`Fetching sources for ${media?.id}:${media?.title?.userPreferred} ${episode} ${batch} ${movie} ${resolution}`)
-  const aniDBMeta = await ALToAniDB(media)
+  const aniDBMeta = await resolveAniMappings(media)
   const { anidb_id: anidbAid, imdb_id: imdbAid, thetvdb_id: tvdbAid, themoviedb_id: mvdbAid } = aniDBMeta?.mappings || {}
   const mappingsE = ((anidbAid || tvdbAid) && (await ALtoAniDBEpisode({ media, episode }, aniDBMeta))) || {}
   const anidbEid = anidbAid && mappingsE?.anidbEid
@@ -73,8 +76,19 @@ export async function getTorrentResults({ media, episode, batch, movie, resoluti
     const deduped = dedupe(results)
     if (!deduped.length) return []
     const parseObjects = await anitomyscript(deduped.map(r => r.title))
-    deduped.forEach((r, i) => r.parseObject = parseObjects[i])
-    return updatePeerCounts(deduped, !settings.value.torrentAutoScrape)
+    deduped.forEach((r, i) => {
+      r.parseObject = parseObjects[i]
+      // Belt-and-suspenders: re-apply from torrent title (unbracketed groups like VARYG).
+      applyInferredReleaseGroup(r.parseObject, r.title)
+    })
+    // Nyaa (and most sources) already include seeder counts — don't block the UI on tracker scrape.
+    // Only scrape when Auto-scrape is on and entries are missing peer data entirely.
+    const missingPeers = deduped.some(e => e.seeders == null && e.leechers == null)
+    if (!settings.value.torrentAutoScrape || !missingPeers) {
+      await updatePeerCounts(deduped, true)
+      return deduped
+    }
+    return updatePeerCounts(deduped, false)
   })
 }
 
@@ -88,7 +102,7 @@ async function queryExtensions(type, options, queryTypes, processResults) {
   await extensionManager.whenReady.promise
   const promises = new Map()
 
-  // Built-in Seasonal Nyaa: trustedOnly / preferred groups / resolution from Settings → Seasonal
+  // Built-in Seasonal Nyaa + SeaDex: preferred groups / remakes / trusted-first sort from Settings → Seasonal
   if (type === 'torrent') {
     promises.set('shiru-nyaa', {
       name: 'Nyaa',
@@ -97,25 +111,55 @@ async function queryExtensions(type, options, queryTypes, processResults) {
           if (status.value === 'offline') {
             return { results: [], errors: [{ message: 'Nyaa unavailable offline' }] }
           }
+          console.log('[Nyaa] handler options', JSON.stringify({
+            mediaId: options.media?.id,
+            title: options.media?.title?.userPreferred || options.media?.title?.romaji,
+            episode: options.episode,
+            season: options.season,
+            absoluteEpisode: options.absoluteEpisode,
+            resolution: options.resolution,
+            anidbAid: options.anidbAid,
+            anidbEid: options.anidbEid
+          }, null, 2))
           const results = await searchNyaaTorrentResults(options)
           if (!results?.length) {
+            console.warn('[Nyaa] handler: 0 usable results — see prior [Nyaa] start/queries/rss/filter/empty logs')
             return {
               results: [],
-              errors: [{
-                message: 'Nyaa found no matching releases for this episode (check Seasonal trusted/remake settings, or title overrides).'
-              }]
+              errors: [{ message: 'found no results' }]
             }
           }
           const processed = await processResults(results)
           if (!processed?.length) {
-            return { results: [], errors: [{ message: 'Nyaa found releases, but none were usable.' }] }
+            console.warn('[Nyaa] handler: raw results existed but processResults dropped all', JSON.stringify({ raw: results.length }))
+            return { results: [], errors: [{ message: 'found no results' }] }
           }
+          console.log(`[Nyaa] handler: returning ${processed.length} results`)
           debug(`Built-in Nyaa found ${processed.length} results`)
           // Success shape matches other sources: a result array (see addResults in TorrentResults)
           return processed
         } catch (error) {
+          console.error('[Nyaa] handler failed', error)
           debug(`Built-in Nyaa failed: ${error}`)
           return { results: [], errors: [{ message: error?.message || String(error) }] }
+        }
+      })()
+    })
+
+    // SeaDex curated releases (https://releases.moe) — silent when empty
+    promises.set('shiru-seadex', {
+      name: 'SeaDex',
+      promise: (async () => {
+        try {
+          if (status.value === 'offline') return []
+          const results = await searchSeadexTorrentResults(options)
+          if (!results?.length) return []
+          const processed = await processResults(results)
+          debug(`SeaDex found ${processed?.length || 0} results`)
+          return processed || []
+        } catch (error) {
+          debug(`SeaDex failed: ${error}`)
+          return []
         }
       })()
     })
@@ -206,8 +250,8 @@ export async function updatePeerCounts(entries, cacheOnly = false) {
   debug(`Updating peer counts for ${toScrape.length} entries (${entries.length - toScrape.length} served from cache)`)
 
   const updated = await Promise.race([
-    TORRENT.scrape(id, entries.map(entry => entry.hash)),
-    sleep(15_000).then(() => { throw new Error('Scrape timed out') })
+    TORRENT.scrape(id, toScrape.map(entry => entry.hash)),
+    sleep(5_000).then(() => { throw new Error('Scrape timed out') })
   ]).catch(error => {
     debug('Scrape failed:', error.message)
     return null
@@ -231,29 +275,6 @@ export async function updatePeerCounts(entries, cacheOnly = false) {
 
   debug(`Scraped ${(updated || []).length} entries, ${entries.length - toScrape.length} from cache`)
   return entries
-}
-
-/** @param {import('@/modules/providers/anilist/al.d.ts').Media} media */
-async function ALToAniDB (media) {
-  const json = await getAniMappings(media?.id) || {}
-  if (json.mappings?.anidb_id) return json
-
-  const parentID = getParentForSpecial(media)
-  if (!parentID) return
-
-  return getAniMappings(parentID)
-}
-
-/** @param {import('@/modules/providers/anilist/al.d.ts').Media} media */
-function getParentForSpecial (media) {
-  if (!['SPECIAL', 'OVA', 'ONA'].some(format => media.format === format)) return false
-  const animeRelations = media.relations.edges.filter(({ node }) => node.type === 'ANIME')
-
-  return getRelation(animeRelations, 'PARENT') || getRelation(animeRelations, 'PREQUEL') || getRelation(animeRelations, 'SEQUEL')
-}
-
-function getRelation (list, type) {
-  return list.find(({ relationType }) => relationType === type)?.node.id
 }
 
 // TODO: https://anilist.co/anime/13055/
@@ -351,7 +372,7 @@ export function episodeByAirDate (alDate, episodes, episode) {
 /** @param {import('@/modules/providers/anilist/al.d.ts').Media} media */
 function createTitles (media) {
   // group and de-duplicate
-  const groupedTitles = [...new Set(Object.values(media.title).concat(media.synonyms).filter(name => name != null && name.length > 3))]
+  const groupedTitles = [...new Set(Object.values(media.title || {}).concat(media.synonyms || []).filter(name => name != null && name.length > 3))]
   const titles = []
   /** @param {string} title */
   const appendTitle = title => {
@@ -389,13 +410,22 @@ export function dedupe (entries) {
       dupe.title = AnimeResolver.cleanFileName(entry.title)
       dupe.link = entry.link
       dupe.id ??= entry.id
-      dupe.seeders ||= entry.seeders >= 30_000 ? 0 : entry.seeders
-      dupe.leechers ||= entry.leechers >= 30_000 ? 0 : entry.leechers
+      const entrySeeders = entry.seeders >= 30_000 ? 0 : (entry.seeders || 0)
+      const entryLeechers = entry.leechers >= 30_000 ? 0 : (entry.leechers || 0)
+      dupe.seeders = Math.max(dupe.seeders || 0, entrySeeders)
+      dupe.leechers = Math.max(dupe.leechers || 0, entryLeechers)
       dupe.downloads ||= entry.downloads
       dupe.accuracy ??= entry.accuracy
       dupe.size ||= entry.size
       dupe.date ||= entry.date
       dupe.type ??= entry.type
+      dupe.trusted ||= entry.trusted
+      dupe.remake ||= entry.remake
+      dupe.seadex ||= entry.seadex
+      dupe.seadexBest ||= entry.seadexBest
+      if (typeof entry.qualityScore === 'number') {
+        dupe.qualityScore = Math.max(dupe.qualityScore || 0, entry.qualityScore)
+      }
       deduped[key] = dupe
     } else {
       entry.title = AnimeResolver.cleanFileName(entry.title)

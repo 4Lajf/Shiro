@@ -65,7 +65,8 @@ export const page = (() => {
     SETTINGS: 'settings',
     PLAYER: 'player',
     TORRENT_MANAGER: 'torrent_manager',
-    WATCH_TOGETHER: 'watch_together'
+    WATCH_TOGETHER: 'watch_together',
+    UI_SHOWCASE: 'ui_showcase'
   }
   return {
     set,
