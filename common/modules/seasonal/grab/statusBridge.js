@@ -5,6 +5,8 @@
 import { SEASONAL } from '@/modules/bridge.js'
 import Debug from 'debug'
 
+import { deadSwarmVerdict } from './hashRematch.js'
+
 const debug = Debug('ui:seasonal:status')
 
 /** Queued with no matching torrent for this long → treat as failed enqueue. */
@@ -128,6 +130,24 @@ async function syncOnce () {
     const hash = String(ev.hash || '').toLowerCase()
     const torrent = byHash.get(hash)
     if (torrent) {
+      // A staged grab that joined a swarm and still moved nothing is abandoned so the
+      // next ranked candidate gets a turn — the alternative is an episode that sits
+      // queued forever behind a torrent nobody is seeding.
+      const { dead, exhausted } = deadSwarmVerdict(torrent, ev, { now })
+      if (dead) {
+        const deadRetries = (Number(ev.deadRetries) || 0) + 1
+        debug(`${ev.anilistId}:${ev.episode} dead swarm (try ${deadRetries}) → ${exhausted ? 'skipped' : 'failed'}`)
+        await SEASONAL.upsertGrab({
+          ...ev,
+          // `skipped` stops the cycle; `failed` leaves the episode retriable with a
+          // different release. Either way the dead hash stays burned in the ledger.
+          status: exhausted ? 'skipped' : 'failed',
+          reason: 'dead_swarm',
+          deadRetries,
+          updatedAt: now
+        })
+        continue
+      }
       const next = nextState(ev, torrent)
       if (!next || !needsUpdate(ev, next)) continue
       debug(`${ev.anilistId}:${ev.episode} ${ev.status}/${ev.reason || '-'} → ${next.status}/${next.reason || '-'}`)

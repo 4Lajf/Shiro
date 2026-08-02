@@ -82,7 +82,7 @@ import {
   markEpisodeAddressed,
   mergeByHash
 } from './cascadeSearch.js'
-import { collectDeadTorrentHashes } from './hashRematch.js'
+import { collectDeadTorrentHashes, deadSwarmVerdict, DEAD_SWARM_MS, MAX_DEAD_RETRIES } from './hashRematch.js'
 import { toRankCandidate, markSupersededVersions } from './rankCandidates.js'
 import { pickAcceptableRelease, listForeignMatches } from './pick.js'
 import { eventReasonInfo } from './reasons.js'
@@ -1290,6 +1290,39 @@ ok('collectDeadTorrentHashes prefers SeaDex Best and skips covered/live', () => 
     { kind: 'nzb', infoHash: hCovered, seeders: 0 }
   ])
   assert.deepEqual(hashes, [hBest, hSea, hDead])
+})
+
+ok('deadSwarmVerdict abandons only a stalled queued grab', () => {
+  const now = 1_000_000_000
+  const old = now - DEAD_SWARM_MS - 1
+  const queued = { status: 'queued', updatedAt: old }
+  const stalled = { progress: 0, numSeeders: 0, numPeers: 2 }
+
+  // The probe's failure shape: peers connected, nobody seeding, no bytes, time is up.
+  assert.deepEqual(deadSwarmVerdict(stalled, queued, { now }), { dead: true, exhausted: false })
+
+  // Any one of the three conditions missing means keep waiting.
+  assert.equal(deadSwarmVerdict({ ...stalled, progress: 0.01 }, queued, { now }).dead, false, 'bytes moved')
+  assert.equal(deadSwarmVerdict({ ...stalled, numSeeders: 1 }, queued, { now }).dead, false, 'someone has data')
+  assert.equal(deadSwarmVerdict(stalled, { ...queued, updatedAt: now - 1000 }, { now }).dead, false, 'too early')
+
+  // A slow swarm that only produces bytes late must survive the window that killed the
+  // 75s probe run — One Piece and Horimiya both looked exactly like this at 75s.
+  assert.equal(deadSwarmVerdict(stalled, { ...queued, updatedAt: now - 240_000 }, { now }).dead, false)
+
+  // Only our own queued grabs are abandonable.
+  for (const status of ['downloading', 'ready', 'matched', 'skipped', 'failed']) {
+    assert.equal(deadSwarmVerdict(stalled, { status, updatedAt: old }, { now }).dead, false, status)
+  }
+  assert.equal(deadSwarmVerdict(null, queued, { now }).dead, false)
+  assert.equal(deadSwarmVerdict(stalled, null, { now }).dead, false)
+  // No timestamp → no clock to judge by.
+  assert.equal(deadSwarmVerdict(stalled, { status: 'queued' }, { now }).dead, false)
+
+  // The cap stops an episode cycling through candidates forever.
+  assert.equal(deadSwarmVerdict(stalled, { ...queued, deadRetries: MAX_DEAD_RETRIES - 2 }, { now }).exhausted, false)
+  assert.equal(deadSwarmVerdict(stalled, { ...queued, deadRetries: MAX_DEAD_RETRIES - 1 }, { now }).exhausted, true)
+  assert.equal(deadSwarmVerdict(stalled, { ...queued, deadRetries: 99 }, { now }).exhausted, true)
 })
 
 console.log('resolve / SeaDex')
