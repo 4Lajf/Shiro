@@ -96,6 +96,15 @@ const REASONS = {
       'Confirm the episode has actually been released by your preferred groups.'
     ]
   },
+  no_seeders: {
+    label: 'Only dead torrents',
+    summary: 'Matching releases were found, but every one has zero seeders and cannot be downloaded.',
+    steps: [
+      'Open the search modal and expand "Unseeded results" to see them — you can still start one manually if you want to wait for a peer.',
+      'Try Extended search: slower mirrors sometimes carry a seeded copy of the same release.',
+      'Older shows often only seed after a request on the tracker, or via Usenet — enable Seasonal → Usenet archives if you have an indexer.'
+    ]
+  },
   missing_anidb_eid: {
     label: 'Missing AniDB episode ID',
     summary: 'AnimeTosho (ID search) was skipped because this episode has no AniDB eid mapping.',
@@ -113,6 +122,15 @@ const REASONS = {
       'If titles look unrelated, use Fix the search → Find on Nyaa to teach the Nyaa spelling.',
       'If rejects are mostly wrong_group / not_trusted, loosen Preferred Groups or enable Allow untrusted downloads / per-show Enable untrusted.',
       'If rejects are wrong_episode, check progress or teach absolute numbering via Find on Nyaa.'
+    ]
+  },
+  foreign_only: {
+    label: 'Only non-English / RAW',
+    summary: 'Matching releases exist, but every one is raw or subtitled in another language — AutoGrab never downloads those unattended.',
+    steps: [
+      'Open the torrent search modal and expand “Other language / RAW results” to review them.',
+      'Download manually from that fold if you are fine with a non-English release.',
+      'Wait for an English-translated release, or teach a better title via Fix the search if one already exists under another spelling.'
     ]
   },
   parse_failed: {
@@ -163,6 +181,7 @@ const REASONS = {
 const OUTCOMES = {
   no_result: REASONS.no_result,
   filtered: REASONS.no_match,
+  foreign_only: REASONS.foreign_only,
   enqueue_failed: REASONS.enqueue_failed,
   already_local: REASONS.already_local,
   enqueued: {
@@ -430,7 +449,7 @@ export function debugTargetGuide (t) {
         ? 'Step 3 — Download: file already local; marked ready.'
         : 'Step 3 — Download: staged into Shiru torrents.'
     )
-  } else if (t?.outcome === 'no_result' || t?.outcome === 'filtered') {
+  } else if (t?.outcome === 'no_result' || t?.outcome === 'filtered' || t?.outcome === 'foreign_only') {
     const code = resolveGuideCode(t)
     if (REASONS[t?.reason]) {
       happened.push(reasonInfo(t.reason).summary)
@@ -469,6 +488,7 @@ function dominantReasonCode (tally) {
 function resolveGuideCode (t) {
   if (t?.outcome === 'enqueue_failed') return 'enqueue_failed'
   if (t?.outcome === 'no_result') return 'no_result'
+  if (t?.outcome === 'foreign_only') return 'foreign_only'
   if (t?.outcome === 'filtered') {
     return dominantReasonCode(t.skipReasons) || (REASONS[t.reason] ? t.reason : 'no_match')
   }

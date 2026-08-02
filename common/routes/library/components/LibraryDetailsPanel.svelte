@@ -1,5 +1,10 @@
 <script>
-  import { Play, Download, Trash2, Info, X } from 'lucide-svelte'
+  import { Play, Download, Trash2, Info, X, Wrench, RotateCcw } from 'lucide-svelte'
+  import { openOverridesPanel } from '@/modules/seasonal/overridesPanel.js'
+  import { seasonalSettings } from '@/modules/seasonal/settings.js'
+  import { effectivePreferredGroup, clearGroup, groupAffinityVersion } from '@/modules/seasonal/grab/groupAffinity.js'
+  import { describeAutoGrabGroup } from '@/modules/seasonal/grab/groupTip.js'
+  import { hoverTip } from '@/modules/lib/hoverTip.js'
   import { toast } from 'svelte-sonner'
   import { anilistClient } from '@/modules/providers/anilist/anilist.js'
   import Helper from '@/modules/providers/helper.js'
@@ -54,6 +59,29 @@
     })
   )
   $: episodes = Array.from({ length: slotCount }, (_, i) => i + 1)
+  // Which group the next automatic download will take, and why. Shown here rather than
+  // only in the search modal because this panel is where a user reviews a whole season at
+  // once — which is exactly when an inconsistent set of groups becomes visible.
+  $: groupPref = ($groupAffinityVersion, effectivePreferredGroup(
+    media?.id,
+    $seasonalSettings.perShow?.[media?.id]?.preferredGroup
+  ))
+  // The unattended pin, not the browsing one — this tooltip claims what AutoGrab will take.
+  $: groupTip = ($groupAffinityVersion, describeAutoGrabGroup(
+    media?.id,
+    $seasonalSettings.perShow?.[media?.id]?.autoGrabGroup
+  ))
+
+  function openFixTheSearch () {
+    if (media?.id) openOverridesPanel({ anilistId: media.id })
+  }
+
+  function resetGroupPreference () {
+    if (!clearGroup(media?.id)) return
+    toast.success('Group preference reset', {
+      description: 'The next download picks on quality alone.'
+    })
+  }
   $: airedCount = card?.aired || 0
   $: finished = media?.status === 'FINISHED'
   $: bannerImages = [
@@ -157,7 +185,10 @@
 
     grabbingEps = new Set([...grabbingEps, ep])
     try {
-      const res = await grabShow({ anilistId: media.id, episode: ep })
+      // Asked for by hand, so search the way the torrent modal does — every host, waited
+      // on, extended mirrors if nothing turns up. The library is mostly finished shows,
+      // where the fast unattended path is the wrong trade.
+      const res = await grabShow({ anilistId: media.id, episode: ep, thorough: true })
       if (res?.ok) {
         toast.success(`Grabbing episode ${ep}`, {
           description: title,
@@ -320,11 +351,31 @@
                 <Info size='1.45rem' />
                 <span>Info</span>
               </button>
+              <button type='button' class='action-btn' aria-label='Fix the search for this show' on:click={openFixTheSearch}>
+                <Wrench size='1.45rem' />
+                <span>Fix search</span>
+              </button>
               <button type='button' class='action-btn action-danger' disabled={!hasDeletableFiles} title='Delete all downloaded files for this show (does not remove it from your list)' aria-label='Delete all downloaded files' on:click={remove}>
                 <Trash2 size='1.45rem' />
                 <span>Delete files</span>
               </button>
             </div>
+            <!-- Stated plainly rather than hidden behind the tooltip: this is the reason
+                 every episode below came from the same group, and the user should not
+                 have to hunt for it to change their mind. -->
+            {#if groupPref}
+              <div class='group-pref' use:hoverTip={groupTip}>
+                <span class='group-pref-label'>Downloads from</span>
+                <strong class='group-pref-name'>{groupPref.group}</strong>
+                <span class='group-pref-src'>{groupPref.source === 'override' ? 'pinned' : 'remembered'}</span>
+                {#if groupPref.source === 'learned'}
+                  <button type='button' class='group-pref-reset' on:click={resetGroupPreference} aria-label='Reset remembered release group'>
+                    <RotateCcw size='1.2rem' />
+                    <span>Reset</span>
+                  </button>
+                {/if}
+              </div>
+            {/if}
           </div>
         </div>
 
@@ -479,11 +530,50 @@
     margin-bottom: 0.9rem;
     justify-content: center;
   }
+  /* auto-fit rather than a fixed count: the same row renders in the wide pane and in the
+     narrow drawer, and five fixed columns squeeze the labels to ellipses in the drawer. */
   .actions {
     display: grid;
-    grid-template-columns: repeat(4, minmax(0, 1fr));
+    grid-template-columns: repeat(auto-fit, minmax(8.5rem, 1fr));
     gap: 0.5rem;
     width: 100%;
+  }
+  .group-pref {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    flex-wrap: wrap;
+    gap: 0.5rem;
+    margin-top: 0.75rem;
+    font-size: 1.2rem;
+    color: rgba(255, 255, 255, 0.55);
+  }
+  .group-pref-name {
+    color: rgba(255, 255, 255, 0.9);
+  }
+  .group-pref-src {
+    padding: 0.1rem 0.45rem;
+    border-radius: 0.35rem;
+    background: rgba(255, 255, 255, 0.08);
+    font-size: 1.05rem;
+    text-transform: uppercase;
+    letter-spacing: 0.04em;
+  }
+  .group-pref-reset {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.3rem;
+    padding: 0.15rem 0.5rem;
+    border: 0.1rem solid rgba(255, 255, 255, 0.12);
+    border-radius: 0.35rem;
+    background: transparent;
+    color: inherit;
+    font-size: 1.15rem;
+    cursor: pointer;
+  }
+  .group-pref-reset:hover {
+    background: rgba(255, 255, 255, 0.08);
+    color: rgba(255, 255, 255, 0.9);
   }
   .action-btn {
     display: inline-flex;

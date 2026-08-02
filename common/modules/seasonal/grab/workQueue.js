@@ -4,8 +4,14 @@ import { getSeasonalListEntries } from '../listTargets.js'
 import { getSeasonalSettings } from '../settings.js'
 import { anilistClient } from '@/modules/providers/anilist/anilist.js'
 import { collectScheduleEntries, startOfLocalDay } from '../weekSchedule.js'
-import { collectTitleSources, expandTitleVariants, stripSeasonWords, titlesFromAniMappings } from './titleNormalize.js'
-import { absoluteFromMappings, seasonHintFromMappings, pickEpisodeRules } from './episodeMapping.js'
+import { isAiringOrJustFinished, airingWindowState } from './airing.js'
+import { collectTitleSources, expandTitleVariants, stripSeasonWords, titlesFromAniMappings, localeTitleKeys, installmentNumberFromTitles } from './titleNormalize.js'
+import {
+  absoluteFromMappings,
+  mappedEpisodeFromMappings,
+  seasonHintFromMappings,
+  pickEpisodeRules
+} from './episodeMapping.js'
 import Debug from 'debug'
 
 const debug = Debug('ui:seasonal:workQueue')
@@ -41,14 +47,21 @@ export function collectMediaTitles (media, perShow = {}, opts = {}) {
 /**
  * @param {import('@/modules/providers/anilist/al.d.ts').Media} media
  * @param {any} mappings
+ * @param {number} [episode]
  * @returns {number | null}
  */
-function resolveSeasonHint (media, mappings) {
-  const fromMap = seasonHintFromMappings(mappings)
-  if (fromMap) return fromMap
+function resolveSeasonHint (media, mappings, episode) {
+  const fromMap = seasonHintFromMappings(mappings, episode)
   const romaji = media?.title?.romaji || media?.title?.english || ''
-  const { season } = stripSeasonWords(romaji)
-  return season
+  const english = media?.title?.english || ''
+  const fromTitle =
+    stripSeasonWords(romaji).season ||
+    stripSeasonWords(english).season ||
+    null
+  // Title "2nd Season" / "Season 2" wins when mappings under-report (NieR Part 2).
+  if (fromTitle && fromTitle > 1 && (!fromMap || fromMap < fromTitle)) return fromTitle
+  if (fromMap) return fromMap
+  return fromTitle
 }
 
 /**
@@ -81,11 +94,33 @@ export async function buildGrabWorkQueue (opts = {}) {
   /** @type {import('./types.js').GrabTarget[]} */
   const targets = []
 
-  for (const { media, progress } of entries) {
+  for (const { media, progress, status: entryStatus } of entries) {
     if (!media?.id || media.format === 'MUSIC') continue
-    if (todayIds && !todayIds.has(media.id)) continue
+    const windowState = airingWindowState(media)
+    /**
+     * Unattended sweeps follow the day's broadcast schedule, plus the finale's own day.
+     *
+     * A show flips to FINISHED the moment its last episode airs, and from then on it has no
+     * schedule entry `todayIds` can surface — yet that is exactly when the finale is still
+     * being subbed and uploaded. Without this branch the last episode of every season is
+     * silently unreachable to AutoGrab, which is the one episode a user is most likely to be
+     * waiting on. The window is that local day and no longer, so the back catalogue never
+     * re-enters scope.
+     *
+     * Grace shows are admitted only while they are still behind; once caught up they fall
+     * out on the `episodes` check below like anything else.
+     */
+    if (todayIds && !todayIds.has(media.id) && windowState !== 'grace') continue
+    // Finished shows belong to the search modal, where the user is present to choose. A
+    // forced episode is a user asking for one thing by hand, so it is never swept away.
+    if (windowState === 'closed' && opts.forceEpisode?.[media.id] == null) continue
     const perShow = settings.perShow?.[media.id] || {}
     if (perShow.enabled === false) continue
+
+    const listStatus =
+      entryStatus ||
+      media.mediaListEntry?.status ||
+      undefined
 
     const latestAired = resolveLatestAired(media)
     const forced = opts.forceEpisode?.[media.id]
@@ -99,23 +134,8 @@ export async function buildGrabWorkQueue (opts = {}) {
       debug('ani.zip mappings failed', media.id, e)
     }
 
-    const seasonHint = resolveSeasonHint(media, mappings)
     const epRules = pickEpisodeRules(perShow)
     const mappingTitles = titlesFromAniMappings(mappings)
-
-    const { searchPriority, matchTitles } = collectMediaTitles(media, perShow, { mappingTitles })
-    const { titles, searchQueries } = expandTitleVariants(matchTitles, {
-      forSearch: searchPriority,
-      seasonHint: seasonHint || undefined
-    })
-    const cover = media.coverImage?.extraLarge || media.coverImage?.large || ''
-    const displayTitle = anilistClient.title(media)
-      || media.title?.romaji
-      || media.title?.english
-      || media.title?.userPreferred
-      || searchPriority[0]
-      || String(media.id)
-    const behind = Math.max(0, latestAired - progress)
 
     /** @type {number[]} */
     const episodes = []
@@ -132,13 +152,41 @@ export async function buildGrabWorkQueue (opts = {}) {
       }
     }
 
+    const seasonHint = resolveSeasonHint(media, mappings, episodes[0])
+    const { searchPriority, matchTitles } = collectMediaTitles(media, perShow, {
+      mappingTitles,
+      localeTitleKeys: localeTitleKeys(mappings)
+    })
+    const { titles, searchQueries } = expandTitleVariants(matchTitles, {
+      forSearch: searchPriority,
+      seasonHint: seasonHint || undefined
+    })
+    const cover = media.coverImage?.extraLarge || media.coverImage?.large || ''
+    const displayTitle = anilistClient.title(media)
+      || media.title?.romaji
+      || media.title?.english
+      || media.title?.userPreferred
+      || searchPriority[0]
+      || String(media.id)
+    const behind = Math.max(0, latestAired - progress)
+
     for (const nextEpisode of episodes) {
-      const absoluteEpisode = absoluteFromMappings(mappings, nextEpisode)
+      const mappedEpisode = mappedEpisodeFromMappings(mappings, nextEpisode)
+      let absoluteEpisode = absoluteFromMappings(mappings, nextEpisode)
+      if (absoluteEpisode == null && (Number(media.episodes) <= 1 || String(media.format || '').toUpperCase() === 'MOVIE')) {
+        absoluteEpisode = installmentNumberFromTitles([
+          media.title?.romaji,
+          media.title?.english,
+          media.title?.userPreferred,
+          ...(media.synonyms || [])
+        ].filter(Boolean))
+      }
       const absoluteEpisodePrior = nextEpisode > 1
         ? absoluteFromMappings(mappings, nextEpisode - 1)
         : null
       const anidbAid = mappings?.mappings?.anidb_id != null ? Number(mappings.mappings.anidb_id) : undefined
       const anidbEid = anidbEidFromMappings(mappings, nextEpisode) ?? undefined
+      const epSeasonHint = resolveSeasonHint(media, mappings, nextEpisode)
 
       targets.push({
         anilistId: media.id,
@@ -149,18 +197,37 @@ export async function buildGrabWorkQueue (opts = {}) {
         nextEpisode,
         latestAired,
         behind,
-        preferredGroup: perShow.preferredGroup,
+        // An explicit run-level group wins: a multi-episode download locks to whatever the
+        // first episode settled on, so the season does not arrive as a patchwork of groups.
+        // Otherwise the unattended lock applies — never `perShow.preferredGroup`, which is
+        // the group the user browses the modal with and has nothing to say about what runs
+        // unattended.
+        preferredGroup: opts.preferredGroup || perShow.autoGrabGroup,
+        // Says which of the two stored preferences applies downstream. `acceptCandidate` and
+        // `groupLadder` are reached from both missions and cannot tell them apart otherwise.
+        groupScope: 'autograb',
+        // Decides whether the older `.org` archive is worth asking — it stopped ingesting
+        // around 2020, so for anything newer the request is guaranteed to return nothing.
+        year: Number(media.seasonYear || media.startDate?.year) || undefined,
+        // Scales AutoGrab size bands (24-min TV ceilings) to this entry's runtime.
+        duration: Number(media.duration) > 0 ? Number(media.duration) : undefined,
+        format: media.format || undefined,
         enabled: perShow.enabled !== false,
         resolution: settings.resolution,
         cover,
         displayTitle,
+        mappedEpisode: mappedEpisode ?? undefined,
         absoluteEpisode: absoluteEpisode ?? undefined,
         absoluteEpisodePrior: absoluteEpisodePrior ?? undefined,
-        seasonHint: seasonHint ?? undefined,
+        seasonHint: epSeasonHint ?? seasonHint ?? undefined,
         anidbAid: Number.isFinite(anidbAid) ? anidbAid : undefined,
         anidbEid: anidbEid != null ? anidbEid : undefined,
+        // Drives the trusted-uploader requirement: it is a rule about unattended grabbing
+        // of currently-airing shows, not about every release the app can reach.
+        airing: isAiringOrJustFinished(media),
         mediaIsAdult: !!media.isAdult,
         mediaGenres: Array.isArray(media.genres) ? media.genres.slice() : undefined,
+        listStatus: listStatus || undefined,
         ...epRules
       })
     }

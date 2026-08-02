@@ -1216,3 +1216,21 @@ img[src=''], img[src=' '] {
     scale: 1.1;
   }
 }
+/* Delayed hover tooltip (see modules/lib/hoverTip.js). Portaled to <body>, so it cannot
+   live in a component's scoped styles. Explains something the user was not looking for,
+   so it stays quiet: no arrow, no animation, and never intercepts the pointer. */
+.shiru-hover-tip {
+  position: fixed;
+  z-index: 100002;
+  max-width: 32rem;
+  padding: 0.6rem 0.85rem;
+  border-radius: 0.45rem;
+  background: rgba(18, 20, 26, 0.97);
+  border: 0.1rem solid rgba(255, 255, 255, 0.16);
+  box-shadow: 0 0.8rem 2.4rem rgba(0, 0, 0, 0.5);
+  color: rgba(255, 255, 255, 0.92);
+  font-size: 1.25rem;
+  line-height: 1.35;
+  white-space: pre-line;
+  pointer-events: none;
+}

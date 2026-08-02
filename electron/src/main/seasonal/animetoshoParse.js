@@ -1,0 +1,272 @@
+/**
+ * Pure AnimeTosho JSON shape handling (no Electron imports, unit testable).
+ */
+
+/**
+ * AnimeTosho JSON responses vary by endpoint: a bare array, `{ torrents }`,
+ * `{ data: [...] }`, or `{ data: { releases: [...] } }` for `episodes/{eid}`.
+ * @param {any} data
+ * @returns {any[]}
+ */
+export function animetoshoRows (data) {
+  if (Array.isArray(data)) return data
+  for (const value of [data?.releases, data?.torrents, data?.results, data?.data]) {
+    if (Array.isArray(value)) return value
+    if (value && typeof value === 'object') {
+      const nested = animetoshoRows(value)
+      if (nested.length) return nested
+    }
+  }
+  return []
+}
+
+/**
+ * @param {any} row
+ * @returns {import('../../../../common/modules/seasonal/grab/types.js').NyaaItem | null}
+ */
+/**
+ * How much checking a release has actually had, 0–3.
+ *
+ * A boolean could not carry this. Measured across 91 releases on five episodes,
+ * AnimeTosho reports two sources — `Nyaa` (89) and `nBT`/nekoBT (2) — and **no release
+ * ever appears under both**, so cross-source corroboration is not available as a signal.
+ * What is available forms a clear ladder:
+ *
+ *   3  archived — AnimeTosho pulled the file down, stored it and published its own copies
+ *      and screenshots. The mirror row ("AkiraBox | GoFile | ZeroFS | …") is the visible
+ *      proof. This is the strongest evidence a release is what it claims to be, and it is
+ *      independent of Usenet: a fresh torrent with mirrors but no NZB still qualifies,
+ *      which the previous `nzb_url` test got wrong.
+ *   2  the source's own trusted badge — Nyaa's, inherited rather than invented.
+ *   1  identity-verified source. nekoBT has open registration and named accounts, so a
+ *      release posted under a group's account is real evidence the group name is genuine.
+ *      It carries no trusted badge to inherit, so it cannot rank as high as one — but it
+ *      is plainly better than an anonymous upload, which is the distinction a boolean lost.
+ *   0  nothing known.
+ *
+ * @param {any} row
+ * @returns {0|1|2|3}
+ */
+export function animetoshoTrustLevel (row) {
+  const mirrors = Array.isArray(row?.ddl_mirrors)
+    ? row.ddl_mirrors.filter((m) => m && m.url && String(m.provider || '').toLowerCase() !== 'usenet')
+    : []
+  if (mirrors.length) return 3
+  // Nyaa's own uploader badge, when a caller supplies a row that has one. AnimeTosho does
+  // not: measured across every documented endpoint, no response carries a `trusted` field,
+  // so this level is reachable only from a tracker row fetched directly.
+  if (row?.trusted === true) return 2
+  const source = String(row?.source || row?.source_label || '').toLowerCase()
+  if (source.includes('nbt') || source.includes('neko') || row?.nekobt_id) return 1
+  /**
+   * `status: complete` and `metadata_fetched` both mean AnimeTosho processed the torrent
+   * and read its file list — not that it re-hosted or screened it.
+   *
+   * This used to award level 3, on the assumption that `status` was the flat API's way of
+   * saying what the mirror list says. It is not: the two endpoints disagree outright. Death
+   * Note reports 33 of 75 rows `complete` on the flat API while the v1 endpoint shows *zero*
+   * of its 100 rows carrying a mirror. Level 3 is supposed to mean somebody published a
+   * re-hosted copy — evidence about the file — so processing status belongs down here with
+   * the other weak signals.
+   */
+  if (String(row?.status || '').toLowerCase() === 'complete') return 1
+  if (row?.metadata_fetched === true) return 1
+  return 0
+}
+
+/**
+ * Upload date as something `Date.parse` accepts.
+ *
+ * The two endpoints disagree: `/json/v1/*` sends an ISO string, the flat `?q=`/`?eid=`
+ * API sends Unix seconds. Stringifying the latter produced `"1754063323"`, which
+ * `new Date()` rejects outright — so every flat-API row reached the comparator with an
+ * unparseable date and lost the recency gate silently.
+ * @param {any} row
+ */
+function animetoshoDate (row) {
+  const ts = row?.timestamp ?? row?.date_added ?? row?.date
+  if (ts == null || ts === '') return ''
+  const n = Number(ts)
+  // Seconds since epoch; milliseconds would put a plausible upload in the year 57000.
+  if (Number.isFinite(n) && n > 0 && String(ts).trim() === String(n)) {
+    return new Date(n * 1000).toISOString()
+  }
+  return String(ts)
+}
+
+export function mapAnimetoshoRow (row) {
+  if (!row || typeof row !== 'object') return null
+  const infoHash = String(row.info_hash || row.torrent_hash || '').trim().toLowerCase()
+  const magnet = String(row.magnet || row.magnet_uri || '')
+  const title = String(row.title || row.torrent_name || row.name || '').trim()
+  if (!title && !infoHash) return null
+  const nzbUrl = row.nzb_url || row.nzb || null
+  const link = magnet || (infoHash ? `magnet:?xt=urn:btih:${infoHash}` : String(row.link || ''))
+  /**
+   * `/json/v1/*` nests the AniDB ids one level down; the flat API puts them at the root.
+   * Both are read so the mapper stays the single shape for every endpoint.
+   */
+  const series = row.series && typeof row.series === 'object' ? row.series : {}
+  const group = String(row.release_group || row.group || '').trim()
+  const resolution = String(row.resolution || '').trim()
+  const anidbEid = series.anidb_eid ?? row.anidb_eid ?? null
+  const anidbAid = series.anidb_aid ?? row.anidb_aid ?? null
+  const episodeNumber = series.episode_number ?? null
+  return {
+    title: title || infoHash,
+    link,
+    guid: String(row.id || infoHash || link),
+    pubDate: animetoshoDate(row),
+    seeders: Number(row.seeders || row.seeders_count || 0) || 0,
+    trustLevel: animetoshoTrustLevel(row),
+    // Kept as a boolean for every existing caller. Levels 2 and 3 are the ones that mean
+    // "somebody checked this", which is what the flag has always stood for.
+    trusted: animetoshoTrustLevel(row) >= 2,
+    /** Listing page. Also the fallback source of mirrors when a row arrives without them. */
+    toshoUrl: row.urls?.view
+      ? String(row.urls.view)
+      : (row.link ? String(row.link) : (row.id ? `https://animetosho.xyz/view/${row.id}` : undefined)),
+    /**
+     * AniDB ids the row already knows, kept so a caller can group an `?aid=` response by
+     * episode without a second lookup — this is what lets a missing ani.zip eid be
+     * recovered from releases we have already fetched.
+     */
+    ...(anidbEid != null ? { anidbEid: Number(anidbEid) } : {}),
+    ...(anidbAid != null ? { anidbAid: Number(anidbAid) } : {}),
+    ...(episodeNumber != null ? { anidbEpisodeNumber: Number(episodeNumber) } : {}),
+    /**
+     * Batch flag straight from the index, rather than inferred from the title.
+     *
+     * Only `/json/v1/*` carries it. It is a hint, not a decision: the resolver still has to
+     * read the range out of the title, because a batch row says *that* it spans episodes
+     * and never *which*.
+     */
+    ...(row.is_batch != null ? { isBatch: !!row.is_batch } : {}),
+    /**
+     * Direct-download mirrors, when the endpoint supplies them.
+     *
+     * `/json/v1/episodes/<eid>` carries `ddl_mirrors` inline; the flat `?q=` search does
+     * not. Taking them here means an episode-addressed lookup needs no page scrape at all,
+     * and the scrape is left for rows that arrived without them. The NZB entry is dropped
+     * because `nzbUrl` already carries it and it is a different kind of thing — a download
+     * the app performs itself, not a link handed to the browser.
+     */
+    mirrors: Array.isArray(row.ddl_mirrors)
+      ? row.ddl_mirrors
+        .filter((m) => m && m.url && String(m.provider || '').toLowerCase() !== 'usenet')
+        .map((m) => ({ label: String(m.label || m.provider || 'Link'), url: String(m.url) }))
+      : undefined,
+    remake: false,
+    infoHash,
+    size: row.size_bytes != null ? String(row.size_bytes) : String(row.total_size || ''),
+    kind: 'torrent',
+    nzbUrl: nzbUrl ? String(nzbUrl) : undefined,
+    host: 'animetosho',
+    /**
+     * Structured metadata, present only on `/json/v1/*`.
+     *
+     * Both keys are omitted rather than set empty when the index does not know them. An
+     * empty string here would survive `mergeByHash`'s spread and overwrite a good value
+     * from the other endpoint for the same info hash.
+     */
+    ...(group ? { releaseGroup: group } : {}),
+    ...(resolution ? { videoResolution: resolution } : {})
+  }
+}
+
+/**
+ * Newest release year for which the older `.org` archive is still worth asking.
+ *
+ * `.org` is a separate catalogue, reachable by the same ids but serving only the flat API
+ * (`/json/v1/*` 404s there). Measured on queries small enough that neither index hit its
+ * 75-row cap — a capped comparison measures which *slice* each index returned, not which
+ * catalogue is larger, which is why most popular titles are useless for this:
+ *
+ *   1980–1999   `.org` added rows on 6 of 6 shows
+ *   2000–2009   3 of 3
+ *   2010–2014   1 of 1
+ *   2015–2019   2 of 3
+ *   2020–2026   **0 of 3** — nothing, on any of them
+ *
+ * So it stopped ingesting around 2019/2020. Asking it about a current show is a guaranteed
+ * wasted request; not asking about an old one loses real releases (Death Note +10 rows,
+ * Cowboy Bebop +6, One Piece +75 that `.xyz` did not return).
+ */
+export const ORG_ARCHIVE_MAX_YEAR = 2020
+
+/**
+ * Whether the `.org` archive could still hold anything for a show of this year.
+ *
+ * An unknown year answers `true`: the cost of a pointless request is one call, the cost of
+ * skipping a real one is releases the user never sees.
+ *
+ * @param {number | string | undefined | null} year
+ * @returns {boolean}
+ */
+export function archiveWorthAsking (year) {
+  const n = Number(year)
+  if (!Number.isFinite(n) || n <= 0) return true
+  return n <= ORG_ARCHIVE_MAX_YEAR
+}
+
+/**
+ * The AniDB anime id most of these rows belong to.
+ *
+ * The flat `?q=` endpoint cannot describe a release — no mirror list, so no trust, and no
+ * stated group or resolution — but it does name the anime, on every row. That makes a title
+ * search usable as a way to *learn the id* and then ask the endpoints that can describe
+ * things properly.
+ *
+ * A title search answers for one work, occasionally two when a sequel shares the name, so
+ * the majority id is the show the query meant. Measured over four searches every row
+ * carried an `anidb_aid` — 75/75, 18/18, 75/75, 19/19 — across only one or two distinct
+ * ids, which is what makes this a pivot rather than a guess.
+ *
+ * @param {Array<{ anidbAid?: number }>} items
+ * @returns {number | null}
+ */
+export function dominantAid (items) {
+  /** @type {Map<number, number>} */
+  const counts = new Map()
+  let total = 0
+  for (const it of items || []) {
+    const aid = Number(it?.anidbAid)
+    if (!Number.isFinite(aid) || aid <= 0) continue
+    counts.set(aid, (counts.get(aid) || 0) + 1)
+    total++
+  }
+  let best = null
+  let bestCount = 0
+  for (const [aid, n] of counts) {
+    if (n > bestCount) { best = aid; bestCount = n }
+  }
+  /**
+   * A lone row is one uploader's opinion, not a consensus.
+   *
+   * Observed on "BanG Dream! Episode of Roselia I": the search returned a single row and
+   * this happily reported the aid of a *different* entry in the franchise. Pivoting on that
+   * fetches a whole series of releases for the wrong work — worse than not pivoting, which
+   * merely falls back to the flat rows.
+   *
+   * The majority test covers the other failure: a franchise title that matches several
+   * seasons roughly evenly has no single answer, so it declines rather than picking one.
+   */
+  if (bestCount < 2 || bestCount * 2 <= total) return null
+  return best
+}
+
+/**
+ * Expand torrent rows into torrent + NZB variants.
+ * @param {import('../../../../common/modules/seasonal/grab/types.js').NyaaItem[]} items
+ */
+export function withNzbVariants (items) {
+  /** @type {import('../../../../common/modules/seasonal/grab/types.js').NyaaItem[]} */
+  const out = []
+  for (const it of items) {
+    out.push(it)
+    if (it.nzbUrl) {
+      out.push({ ...it, kind: 'nzb', link: it.nzbUrl, guid: `nzb:${it.guid}`, host: 'animetosho' })
+    }
+  }
+  return out
+}

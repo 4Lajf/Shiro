@@ -91,6 +91,35 @@ export function detectCodec (title, parsed = null) {
 }
 
 /**
+ * Where the video came from, as a label rather than a score.
+ *
+ * `scoreDisc`/`scoreWeb` already answer this question numerically for ranking, but a number
+ * cannot say *which* kind of source a release is, and the variety ordering needs to tell a
+ * remux from a Blu-ray encode from a WEB rip in order to spread them. Deliberately built on
+ * the same patterns as those two, so a release can never be scored as one thing and
+ * displayed as another.
+ *
+ * Ordered strongest-source-first: `REMUX` is checked before the general Blu-ray pattern
+ * because a remux title almost always says "BD" too, and WEB is only consulted when no disc
+ * marker is present — the same precedence `scoreWeb` uses.
+ *
+ * @param {string} [title]
+ * @param {any} [parsed]
+ * @returns {'remux' | 'bd' | 'webdl' | 'webrip' | 'tv' | 'dvd' | 'unknown'}
+ */
+export function detectSourceClass (title, parsed = null) {
+  const hay = buildHaystack(title, parsed)
+  if (/\b(?:BDREMUX|REMUX)\b/.test(hay)) return 'remux'
+  if (/\b(?:BLURAY|BLU-RAY|BD(?:RIP)?)\b/.test(hay)) return 'bd'
+  if (/\bWEB-?DL\b/.test(hay)) return 'webdl'
+  if (/\bWEBRIP\b/.test(hay)) return 'webrip'
+  if (/\bHDTV\b/.test(hay)) return 'tv'
+  if (/\b(?:DVDRIP|DVD)\b/.test(hay)) return 'dvd'
+  return 'unknown'
+}
+
+
+/**
  * @param {string} [title]
  * @param {any} [parsed]
  * @returns {string} 'flac' | 'opus' | 'eac3' | 'aac' | 'ac3' | 'mp3' | ''
@@ -166,6 +195,12 @@ function scoreCodecDetailed (hay, preferredCodecs, assumeDefaults) {
 /** @param {string} hay */
 function scoreBitDepth (hay) {
   if (/\b(?:10[\s-]?BIT|HI10P?|10BITS)\b/.test(hay)) return 12
+  // AV1 anime encodes are 10-bit essentially without exception, and groups rarely bother
+  // tagging it because it is the format's default. Scoring only the explicit tag handed
+  // HEVC a free +12 it did not earn: on Spy x Family an HEVC 10-bit encode beat an AV1 one
+  // by exactly 2 points, purely because the AV1 release did not spell out a property it
+  // certainly had.
+  if (/\bAV1\b/.test(hay)) return 12
   return 0
 }
 
@@ -189,10 +224,6 @@ function scoreWeb (hay) {
   return 3
 }
 
-/** @deprecated use scoreDisc + scoreWeb */
-function scoreSource (hay) {
-  return scoreDisc(hay) + scoreWeb(hay)
-}
 
 /**
  * @param {string} hay
@@ -278,6 +309,22 @@ export function matchesPreferredResolution (title, parsed, wantRes) {
   const want = String(wantRes || '').replace(/p$/i, '').trim()
   if (!want) return true
   return detectResolution(title, parsed) === want
+}
+
+/**
+ * Preferred resolution first, then lower tiers, then higher — so AutoGrab can fall back
+ * when nothing exists at the chosen res without immediately taking a 2160p remux for a
+ * 1080p preference (or the reverse). Empty preference → no steps (caller keeps the pool).
+ * @param {string} [preferred] e.g. '1080' or '1080p'
+ * @returns {string[]}
+ */
+export function resolutionLadder (preferred) {
+  const want = String(preferred || '').replace(/p$/i, '').trim()
+  if (!want) return []
+  const order = ['2160', '1080', '720', '540', '480']
+  const idx = order.indexOf(want)
+  if (idx < 0) return [want]
+  return [...order.slice(idx), ...order.slice(0, idx).reverse()]
 }
 
 /**

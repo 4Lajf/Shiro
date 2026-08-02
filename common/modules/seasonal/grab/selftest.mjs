@@ -1,10 +1,18 @@
 /**
  * Lightweight unit checks for AutoGrab pure helpers.
- * Run from vendor/Shiru:
- *   node --experimental-default-type=module common/modules/seasonal/grab/selftest.mjs
+ * Run from the repo root:
+ *   node --import ./scripts/shiru-node-hooks.mjs --experimental-default-type=module common/modules/seasonal/grab/selftest.mjs
+ *
+ * The hooks are required now that this suite reaches into `cascadeSearch`, which imports
+ * through the `@/` alias. They also polyfill `window`/`localStorage` for renderer modules.
  */
 import assert from 'node:assert/strict'
-import { acceptCandidate, inQuietHours, resolutionLadder, groupLadder } from './filters.js'
+import { acceptCandidate, inQuietHours, groupLadder, configuredGroup } from './filters.js'
+import { isAiringOrJustFinished, airingWindowState, finishedCouldAirIn } from './airing.js'
+import { missingEpisodeList, runMissingSequence } from './runMissing.js'
+import { diversifyTop, varietyProfile, sizeBand, isIdentifiable, crownBestRelease, episodeMinutesForSize } from './variety.js'
+import { isFansubGroup, fansubGroupsForShow, ensureFansubGroups, isValidFansubPayload, resetFansubGroupsForTest } from './fansubTier.js'
+import { detectSourceClass } from './releaseQuality.js'
 import { buildSearchQueries } from './searchQueries.js'
 import {
   createSimpleTitles,
@@ -27,15 +35,61 @@ import {
   distinctiveTitleTails,
   searchSpellingVariants,
   isMetaSearchStem,
-  hasYearSearchTag
+  hasYearSearchTag,
+  releaseSeasonFromTitle,
+  isNonSearchableLocaleTitle,
+  localeTitleKeys,
+  declaresSeasonAlready,
+  isDanglingStructuralStem,
+  numberBelongsToTitle,
+  isCompoundSuffixStem,
+  punctuationSeasonMismatch,
+  trailingMarkRun,
+  explicitSeasonFromTitle,
+  releaseSeasonSpan,
+  stripTrailingMatchNoise,
+  installmentNumberFromTitles,
+  movieInstallmentFromRelease,
+  romanSeasonIsTitleIdentity
 } from './titleNormalize.js'
-import { preferredSearchEpisode } from './episodeMapping.js'
+import { allowedSearchEpisodes, mappedEpisodeFromMappings, preferredSearchEpisode } from './episodeMapping.js'
+import { DEFAULT_SEASONAL } from '../defaults.js'
+import { explicitEpisodeFromTitle, isReleaseExtraTitle, parseReleaseTitle, applyIndexerMetadata } from '../../anime/anitomyParse.js'
+import { episodeFromFileName, episodesFromFileName, explicitEpisodesFromTitle, wantedEpisodeFileIndexes } from '../../anime/episodeFromName.js'
+import {
+  animetoshoRows,
+  mapAnimetoshoRow,
+  withNzbVariants,
+  animetoshoTrustLevel,
+  archiveWorthAsking,
+  dominantAid
+} from '../../../../electron/src/main/seasonal/animetoshoParse.js'
 import { countOnDiskEpisodes, countBehindDisk, localDiskKey } from './localDisk.js'
-import { scoreReleaseQuality, scoreSeedHealth, matchesPreferredResolution, buildQualityBreakdown, detectReleaseVersion } from './releaseQuality.js'
+import { scoreReleaseQuality, scoreSeedHealth, matchesPreferredResolution, buildQualityBreakdown, detectReleaseVersion, resolutionLadder } from './releaseQuality.js'
 import { totalReleaseScore, compareReleaseCandidates, seederTier, preferenceRank, aliveRank } from './rankCandidates.js'
-import { classifyNsfwMode, hostsFor, needFallback } from './nsfwHosts.js'
+import { classifyNsfwMode, hostsFor, HOST_LABELS, hostLabel } from './nsfwHosts.js'
+import { parseNyaaHtml, nyaaHtmlUrl } from '../../../../electron/src/main/seasonal/nyaaHtmlParse.js'
+import { torrentioUrl } from '../../../../electron/src/main/seasonal/torrentioParse.js'
+import { detectReleaseLanguage, releaseLanguageLabel } from '../../anime/releaseLanguage.js'
+// Pulls the `@/` alias graph — run this suite via scripts/shiru-node-hooks.mjs.
+import {
+  timedFetchHost as timedFetchHostForTest,
+  DEFAULT_HOST_TIMEOUT_MS,
+  LONG_HOST_TIMEOUT_MS,
+  LADDER_HOST_TIMEOUT_MS,
+  resetHostBreakers,
+  hostIsTrippedForTest,
+  markEpisodeAddressed,
+  mergeByHash
+} from './cascadeSearch.js'
 import { collectDeadTorrentHashes } from './hashRematch.js'
+import { toRankCandidate, markSupersededVersions } from './rankCandidates.js'
+import { pickAcceptableRelease, listForeignMatches } from './pick.js'
+import { eventReasonInfo } from './reasons.js'
+import { rememberGroup, clearGroup, effectivePreferredGroup } from './groupAffinity.js'
+import { describeAutoGrabGroup } from './groupTip.js'
 import { SEARCH_STEM_CORPUS } from './fixtures/searchStems.corpus.mjs'
+import { LIVE_QUERY_CORPUS } from './fixtures/liveQuery.corpus.mjs'
 import {
   META_VS_YEAR_CASES,
   SEASON_SYNONYM_CASES,
@@ -45,12 +99,31 @@ import {
   SORT_SCORE_ORDER_CASES
 } from './fixtures/regression.corpus.mjs'
 import {
+  compareSortPrelude,
   compareWithSortEngine,
   defaultSortEngine,
+  normalizeSortEngine,
+  EDITABLE_ADVANCED_WEIGHTS,
   enrichResultScores,
-  formatScoreBreakdown
+  episodeSpanRank,
+  formatScoreBreakdown,
+  seedHealthPoints,
+  swarmIsWeak
 } from './sortEngine.js'
 import { parseEpisodeField, episodeFieldCoversTarget, seadexAllowsMissingEpisode, allowSingleFileEpisodeFallback } from './episodeField.js'
+import {
+  createBaselineTitles,
+  pickTitlesForOr,
+  anchoredEpisodePhrases,
+  parentSeasonTitles,
+  buildBaselineOrSearchSpecs,
+  extrasParentTitles,
+  extrasKindFromTitles,
+  releaseMatchesExtrasKind
+} from './baselineOrSearch.js'
+import { allowsSoftPackFallback, packsAreAcceptable, resolveReleaseToTarget } from './resolve.js'
+import { officialUploadFor } from './officialUpload.js'
+import { tsukihimeRequestLadder } from './cascadeSearch.js'
 
 /**
  * @param {Partial<import('./types.js').GrabTarget>} [o]
@@ -117,7 +190,28 @@ let passed = 0
  */
 function ok (name, fn) {
   try {
-    fn()
+    const r = fn()
+    // A promise here would swallow its rejection and report a pass. Async cases must go
+    // through `okAsync`, which is awaited at the call site.
+    if (r && typeof r.then === 'function') {
+      throw new Error('async test passed to ok() — use okAsync and await it')
+    }
+    passed++
+    console.log(`  ✓ ${name}`)
+  } catch (e) {
+    console.error(`  ✗ ${name}`)
+    console.error(e)
+    process.exitCode = 1
+  }
+}
+
+/**
+ * @param {string} name
+ * @param {() => Promise<void>} fn
+ */
+async function okAsync (name, fn) {
+  try {
+    await fn()
     passed++
     console.log(`  ✓ ${name}`)
   } catch (e) {
@@ -166,6 +260,41 @@ ok('rejects wrong episode (progress+1 policy)', () => {
   const item = nyaa()
   const parsed = { episodeNumber: 7, releaseGroup: 'SubsPlease', videoResolution: '1080' }
   assert.deepEqual(acceptCandidate(item, parsed, tgt(), settings()), { ok: false, reason: 'wrong_episode' })
+})
+
+ok('episodeResolved skips the membership recheck that absolute/offset numbering fails', () => {
+  const item = nyaa()
+  const parsed = { episodeNumber: 4, releaseGroup: 'SubsPlease', videoResolution: '1080' }
+
+  // Under either per-show numbering override the allowed set holds the *converted* number
+  // only, so the seasonal number `resolveReleaseToTarget` normalises to is not in it.
+  const absolute = tgt({ episodeNumbering: 'absolute', absoluteEpisode: 28 })
+  const offset = tgt({ episodeNumbering: 'offset', episodeOffset: 12 })
+  assert.deepEqual(allowedSearchEpisodes(absolute), [28])
+  assert.deepEqual(allowedSearchEpisodes(offset), [16])
+
+  // Without the flag the recheck contradicts the resolver and nothing can be downloaded.
+  assert.equal(acceptCandidate(item, parsed, absolute, settings()).reason, 'wrong_episode')
+  assert.equal(acceptCandidate(item, parsed, offset, settings()).reason, 'wrong_episode')
+
+  // With it, both accept — and the release the resolver picked survives.
+  assert.equal(acceptCandidate(item, parsed, absolute, settings(), { episodeResolved: true }).ok, true)
+  assert.equal(acceptCandidate(item, parsed, offset, settings(), { episodeResolved: true }).ok, true)
+
+  // The flag waives membership, not the shape check: a resolver branch can still hand back
+  // 0 for a target with no usable episode number, and that must not become a download.
+  for (const bad of [0, -1, NaN, undefined]) {
+    assert.equal(
+      acceptCandidate(item, { ...parsed, episodeNumber: bad }, tgt(), settings(), { episodeResolved: true }).reason,
+      'wrong_episode'
+    )
+  }
+
+  // Every other gate still applies under the flag.
+  assert.equal(
+    acceptCandidate(nyaa({ trusted: false }), parsed, tgt(), settings({ allowUntrustedDownloads: false }), { episodeResolved: true }).reason,
+    'not_trusted'
+  )
 })
 
 ok('accepts untrusted when allowUntrustedDownloads is on', () => {
@@ -259,7 +388,9 @@ ok('quiet hours null = off', () => {
 })
 
 ok('resolution ladder descends', () => {
-  assert.deepEqual(resolutionLadder('1080'), ['1080', '720', '540', '480', ''])
+  assert.deepEqual(resolutionLadder('1080'), ['1080', '720', '540', '480', '2160'])
+  assert.deepEqual(resolutionLadder('720p'), ['720', '540', '480', '1080', '2160'])
+  assert.deepEqual(resolutionLadder(''), [])
 })
 
 console.log('titleNormalize')
@@ -315,7 +446,7 @@ ok('rejects CJK as searchable', () => {
   assert.equal(isLatinSearchable('Otome Kaijuu Caramelise'), true)
 })
 
-ok('prefers bare stem then dashed-ep / SxxExx over bare single-digit episode', () => {
+ok('production OR query includes title phrase and episode tokens', () => {
   const qs = buildSearchQueries(
     tgt({
       nextEpisode: 4,
@@ -327,16 +458,14 @@ ok('prefers bare stem then dashed-ep / SxxExx over bare single-digit episode', (
     settings(),
     { maxQueries: 5 }
   )
-  assert.equal(qs[0].role, 'bare_stem')
-  assert.equal(qs[0].q, 'yani neko')
-  assert.ok(qs.some((q) => q.q === 'yani neko - 04'))
-  assert.ok(qs.some((q) => q.q === 'yani neko 04'))
-  assert.ok(qs.some((q) => q.q === 'yani neko S01E04'))
-  // Bare "4" must not be first — Nyaa matches it inside CRC hashes
-  assert.notEqual(qs[0].q, 'yani neko 4')
+  assert.equal(qs[0].wave, 'or')
+  assert.equal(qs[0].role, 'or_episode')
+  // Titles are phrases so short tokens cannot prefix-match unrelated shows.
+  assert.ok(/"yani neko"/i.test(qs[0].q), String(qs.map((q) => q.q)))
+  assert.deepEqual(orQueryEpisodeTokens(qs[0].q), ['04', 'S01E04'])
 })
 
-ok('title-decimal shows: S01E02 + romaji dashed within Nyaa maxQueries=4', () => {
+ok('title-decimal shows: OR covers english + romaji stems', () => {
   const qs = buildSearchQueries(
     tgt({
       nextEpisode: 2,
@@ -346,13 +475,66 @@ ok('title-decimal shows: S01E02 + romaji dashed within Nyaa maxQueries=4', () =>
       preferredGroup: undefined
     }),
     settings(),
-    { maxQueries: 4 }
+    { maxQueries: 13 }
   )
-  assert.equal(qs[0].role, 'bare_stem')
-  assert.ok(qs.some((q) => q.q === '2.5 dimensional seduction S01E02'), String(qs.map((q) => q.q)))
-  assert.ok(qs.some((q) => /jigen no ririsa - 02/i.test(q.q)), String(qs.map((q) => q.q)))
-  assert.ok(!qs.some((q) => /^nigoriri$/i.test(q.q)), 'cryptic nick must not burn a bare slot')
+  const blob = qs.map((q) => q.q).join(' || ')
+  assert.ok(/dimensional seduction/i.test(blob), blob)
+  assert.ok(/jigen no ririsa/i.test(blob), blob)
+  // OR must not be nick-only
+  assert.ok(!/^\(nigoriri\)/i.test(qs[0].q), blob)
 })
+
+ok('explicit episode markers ignore title version numbers', () => {
+  assert.deepEqual(
+    explicitEpisodeFromTitle('NieR Automata Ver1.1a - S01E24 (BD Remux).mkv'),
+    { season: 1, episode: 24 }
+  )
+  assert.deepEqual(
+    explicitEpisodeFromTitle('[GLORY] NieR Automata Ver1.1a - 13 [1080p].mkv'),
+    { episode: 13 }
+  )
+  assert.equal(isReleaseExtraTitle('CM - 01.mkv'), true)
+  assert.equal(isReleaseExtraTitle('Series - 01.mkv'), false)
+})
+
+ok('ani.zip mapped cour episode is a search and acceptance alternative', () => {
+  const mappings = { episodes: { 1: { episodeNumber: 13, absoluteEpisodeNumber: 43 } } }
+  assert.equal(mappedEpisodeFromMappings(mappings, 1), 13)
+  assert.deepEqual(
+    allowedSearchEpisodes({ nextEpisode: 1, mappedEpisode: 13, absoluteEpisode: 43 }),
+    [1, 13, 43]
+  )
+})
+
+function cheapLeadIsNick (qs) {
+  const lead = qs.find((q) => q.wave === 'cheap') || qs[0]
+  return lead && /^nigoriri(\s|$)/i.test(lead.q)
+}
+
+/** Match legacy dashed-stem expects against baseline OR queries. */
+/** Episode tokens of a production OR query — the trailing `(01|S02E01)` group. */
+function orQueryEpisodeTokens (q) {
+  const hit = String(q || '').match(/\)\s+\(([^()]*)\)\s*$/)
+  return hit ? hit[1].split('|').map((t) => t.trim()).filter(Boolean) : []
+}
+
+/**
+ * A live spec set covers a target when one query carries the expected title phrase
+ * and an episode token for the expected episode, in either naming style.
+ * @param {RegExp} stem
+ * @param {Array<{ q: string }>} qs
+ * @param {number} [episode]
+ */
+function liveOrCovers (stem, qs, episode) {
+  const pad = String(episode).padStart(2, '0')
+  return qs.some((spec) => {
+    if (!stem.test(spec.q)) return false
+    if (!episode) return true
+    return orQueryEpisodeTokens(spec.q).some(
+      (t) => t === pad || new RegExp(`^S\\d+E${pad}$`, 'i').test(t)
+    )
+  })
+}
 
 ok('compound romaji wins over syllable-spaced x-jat (Kijin Gentoushou)', () => {
   const media = {
@@ -385,6 +567,37 @@ ok('compound romaji wins over syllable-spaced x-jat (Kijin Gentoushou)', () => {
     { maxQueries: 4 }
   )
   assert.ok(qs.some((q) => /kijin gentoushou/i.test(q.q)), String(qs.map((q) => q.q)))
+})
+
+ok('a truncated mapping stem cannot evict the romaji it came from', () => {
+  // ani-mappings ships "hatenkou" for Hatenkou Yuugi. That stem used to read as the
+  // "compact franchise alt" and drop both AL titles from the match set, so every row
+  // the search returned came back no_match.
+  const media = {
+    title: {
+      romaji: 'Hatenkou Yuugi',
+      english: 'Hatenkou Yugi',
+      userPreferred: 'Hatenkou Yuugi'
+    },
+    synonyms: ['Hatenko Yugi', 'Dazzle']
+  }
+  const { searchPriority, matchTitles } = collectTitleSources(media, {}, {
+    mappingTitles: ['Hatenkou Yugi', 'hatenkou']
+  })
+  const { titles } = expandTitleVariants(matchTitles, { forSearch: searchPriority, seasonHint: 1 })
+  assert.equal(releaseMatchesTargetTitles('Hatenkou Yuugi', titles, { seasonHint: 1 }), true)
+  assert.equal(releaseMatchesTargetTitles('Hatenkou Yugi', titles, { seasonHint: 1 }), true)
+})
+
+ok('locale glosses of an ultra-short brand are still dropped', () => {
+  // The rule this guard narrows: a German gloss must not survive next to bare "K".
+  const media = {
+    title: { romaji: 'K', english: 'K', userPreferred: 'K' },
+    synonyms: ['K Project', 'K eine weitere Geschichte']
+  }
+  const { matchTitles } = collectTitleSources(media)
+  assert.ok(!matchTitles.includes('K eine weitere Geschichte'), String(matchTitles))
+  assert.ok(matchTitles.includes('K Project'), String(matchTitles))
 })
 
 ok('Nyaa Carameliser spelling matches AL Caramelise', () => {
@@ -459,7 +672,7 @@ ok('stripSeasonWords understands Roman season markers', () => {
   assert.equal(body, 'Gaikotsu Kishi-sama')
 })
 
-ok('prefers seasonal episode over absolute for Nyaa queries', () => {
+ok('seasonal and absolute episode share one Nyaa query', () => {
   const target = tgt({
     nextEpisode: 2,
     absoluteEpisode: 14,
@@ -468,13 +681,13 @@ ok('prefers seasonal episode over absolute for Nyaa queries', () => {
     searchQueries: ['gaikotsu kishi sama S2']
   })
   assert.equal(preferredSearchEpisode(target), 2)
-  const qs = buildSearchQueries(target, settings(), { maxQueries: 8 })
-  assert.equal(qs[0].role, 'bare_stem')
-  assert.equal(qs[0].q, 'gaikotsu kishi sama S2')
-  assert.ok(qs.some((q) => q.q === 'gaikotsu kishi sama S2 - 02' && q.episode === 2))
-  assert.ok(qs.some((q) => q.episode === 14), 'absolute ep still in budget as fallback')
-  assert.ok(qs.some((q) => q.q === 'gaikotsu kishi sama S02E02'), 'SxxExx strips duplicate S2 from stem')
-  assert.ok(!qs.some((q) => /S2 S0/i.test(q.q)), 'no double season tag')
+  const qs = buildSearchQueries(target, settings(), { maxQueries: 13 })
+  const blob = qs.map((q) => q.q).join(' || ')
+  assert.ok(/gaikotsu\s+kishi\s+sama\s+S2/i.test(blob), blob)
+  const episodeSpec = qs.find((q) => q.role === 'or_episode')
+  assert.ok(episodeSpec, String(qs.map((q) => q.role)))
+  // Both numberings ride the same request instead of costing an escalate each.
+  assert.deepEqual(orQueryEpisodeTokens(episodeSpec.q), ['02', 'S02E02', '14', 'S02E14'])
 })
 
 ok('season > 1 searchQueries are season-tagged only', () => {
@@ -510,17 +723,17 @@ ok('season > 1 searchQueries are season-tagged only', () => {
   assert.ok(!searchQueries.some((q) => /tadaima/i.test(q)), 'drop long supersets of shorter stems')
 })
 
-ok('buildSearchQueries tries Roman alt stem early for season > 1', () => {
+ok('live queries include Roman season form for season > 1', () => {
   const target = tgt({
     nextEpisode: 3,
     seasonHint: 2,
     titles: ['Gaikotsu Kishi-sama'],
     searchQueries: ['gaikotsu kishi sama S2', 'gaikotsu kishi sama II']
   })
-  const qs = buildSearchQueries(target, settings(), { maxQueries: 4 })
-  assert.equal(qs[0].role, 'bare_stem')
-  assert.ok(qs.some((q) => /S2 - 03/i.test(q.q)))
-  assert.ok(qs.some((q) => /II - 03/i.test(q.q) || /II$/i.test(q.q)), String(qs.map((q) => q.q)))
+  const qs = buildSearchQueries(target, settings(), { maxQueries: 13 })
+  const blob = qs.map((q) => q.q).join(' || ')
+  assert.ok(liveOrCovers(/S2/i, qs, 3), blob)
+  assert.ok(/\bII\b/i.test(blob), blob)
 })
 
 ok('colon subtitle without leading space yields short Nyaa stem', () => {
@@ -566,7 +779,7 @@ ok('Caramelise search also emits Carameliser spelling', () => {
   assert.ok(searchQueries.some((q) => /carameliser/i.test(q)), String(searchQueries))
 })
 
-ok('modal bareStem includes season-tagged stem without episode', () => {
+ok('modal OR includes season-tagged stem and bare titles', () => {
   const qs = buildSearchQueries(
     tgt({
       nextEpisode: 3,
@@ -574,12 +787,12 @@ ok('modal bareStem includes season-tagged stem without episode', () => {
       searchQueries: ['gaikotsu kishi sama S2', 'gaikotsu kishi sama II']
     }),
     settings(),
-    { maxQueries: 5, bareStem: true }
+    { maxQueries: 8, bareStem: true }
   )
-  assert.ok(qs.some((q) => q.role === 'bare_stem' && /S2\b/i.test(q.q) && !/- 03/.test(q.q)))
-  assert.ok(qs.some((q) => /S02E03/i.test(q.q)), 'SxxExx early for DKB-style')
-  // S2/II share a body — Roman II is a deferred bare (not a duplicate dashed slot)
-  assert.ok(qs.some((q) => /\bII\b/i.test(q.q)), String(qs.map((q) => q.q)))
+  const blob = qs.map((q) => q.q).join(' || ')
+  assert.ok(qs.some((q) => q.role === 'or_bare' && /S2\b/i.test(q.q) && !orQueryEpisodeTokens(q.q).length))
+  assert.ok(/\bII\b/i.test(blob), blob)
+  assert.ok(qs.some((q) => q.role === 'or_episode'))
 })
 
 ok('S2 / Nth Season / parenthetical aliases match systematically', () => {
@@ -764,7 +977,7 @@ ok('low seeders heavily penalize total score', () => {
   assert.equal(seederTier(4).warn, false)
 })
 
-ok('compareReleaseCandidates prefers better encode; seeders only tiebreak when equal', () => {
+ok('compareReleaseCandidates prefers the better encode until the swarm is too small to use', () => {
   const hevcLow = {
     preferenceRank: 0,
     qualityScore: scoreReleaseQuality('Show 01 1080p WEB-DL HEVC'),
@@ -789,8 +1002,17 @@ ok('compareReleaseCandidates prefers better encode; seeders only tiebreak when e
     _breakdown: null,
     _axis: { resolution: 15, disc: 0, web: 12, source: 12, audio: 5, codec: 12 }
   }
-  // Same WEB-DL source → HEVC codec weight beats AVC even with fewer seeders
-  assert.ok(compareReleaseCandidates(hevcLow, avcHigh) < 0, 'HEVC should beat AVC before seed tiebreak')
+  // A 2-seeder torrent loses to a healthy one even with the better codec. This assertion
+  // used to demand the opposite, and that is what put 1–2 seed encodes at the top of the
+  // list in production (sLaX 1 seed over MegaMTBB 98). `scoreSeedHealth` has always said
+  // so in its own doc comment — the score simply never applied it.
+  assert.ok(compareReleaseCandidates(avcHigh, hevcLow) < 0, 'a 2-seeder must lose to a well-seeded alternative')
+
+  // …but only in that band. Across swarms that can all actually be downloaded from, the
+  // encode decides — seeders must not become the de-facto sort key.
+  const hevcOk = { ...hevcLow, seeders: 8 }
+  const avcMore = { ...avcHigh, seeders: 120 }
+  assert.ok(compareReleaseCandidates(hevcOk, avcMore) < 0, 'HEVC at 8 seeders still beats AVC at 120')
 
   const a = { ...hevcLow, seeders: 10 }
   const b = { ...hevcLow, seeders: 80, title: 'Show 01 1080p WEB-DL HEVC b' }
@@ -822,7 +1044,50 @@ ok('same group always ranks higher revision first', () => {
     preferenceRank: 0,
     date: new Date(Date.now() - 30 * 86_400_000)
   }
+  // The rule moved out of the comparator into a pool-level pass: it is a fact about the
+  // *set* ("this group already replaced that release"), not about the pair. As a pairwise
+  // gate it made the comparator non-transitive, so `Array.sort` gave different answers for
+  // the same rows in a different order — AutoGrab and the modal picked different MTBB
+  // releases from an identical pool because of it.
+  markSupersededVersions([v1, v2])
+  assert.equal(v1.superseded, true, 'the older revision must be marked superseded')
+  assert.equal(v2.superseded, false)
   assert.ok(compareReleaseCandidates(v2, v1) < 0, 'same group: v2 before v1 even if encode/date weaker')
+})
+
+ok('the comparator is a total order', () => {
+  // The cycle this replaced: v2 beat v1 by version, v1 beat another group by score, and
+  // that group beat the v2. Every permutation must now sort identically.
+  const mk = (title, seeders, trusted) => {
+    const r = { title, parseObject: { release_group: title.slice(1, title.indexOf(']')) }, seeders, trusted, preferenceRank: 50, size: 5e9 }
+    enrichResultScores(r, { preferredResolution: '', preferredCodecs: defaultSortEngine().preferredCodecs })
+    return r
+  }
+  const rows = [
+    mk('[MTBB] Show - Volume 1 (v2) (BD 1080p)', 3, false),
+    mk('[MTBB] Show S1 (BD 1080p)', 102, true),
+    mk('[Sokudo] Show S1 [1080p BD][AV1]', 51, false)
+  ]
+  markSupersededVersions(rows)
+  const cmp = (a, b) => compareReleaseCandidates(a, b, { sortEngine: defaultSortEngine() })
+  const orders = new Set()
+  for (const p of [[0, 1, 2], [0, 2, 1], [1, 0, 2], [1, 2, 0], [2, 0, 1], [2, 1, 0]]) {
+    orders.add(p.map((i) => rows[i]).sort(cmp).map((r) => r.title).join(' | '))
+  }
+  assert.equal(orders.size, 1, `sort depends on input order: ${[...orders].join('  ///  ')}`)
+})
+
+ok('a revision only supersedes the same group and the same episode', () => {
+  // A group's v2 of episode 5 says nothing about its episode 6, or about another group.
+  const mk = (title, ep, group) => ({ title, parseObject: { release_group: group }, parsed: { episodeNumber: ep, releaseGroup: group } })
+  const rows = [
+    mk('[G] Show - 05 [1080p]', 5, 'G'),
+    mk('[G] Show - 05v2 [1080p]', 5, 'G'),
+    mk('[G] Show - 06 [1080p]', 6, 'G'),
+    mk('[H] Show - 05 [1080p]', 5, 'H')
+  ]
+  markSupersededVersions(rows)
+  assert.deepEqual(rows.map((r) => r.superseded), [true, false, false, false])
 })
 
 ok('version boost beats fresher v1; better encode from another group still wins', () => {
@@ -927,11 +1192,6 @@ ok('hostsFor matrix SFW vs NSFW', () => {
   assert.ok(nsfw.hosts.includes('amenzb'))
 })
 
-ok('needFallback only when empty', () => {
-  assert.equal(needFallback([], ['nyaa']), true)
-  assert.equal(needFallback([{ title: 'x' }], ['nyaa']), false)
-  assert.equal(needFallback([], ['seadex']), false)
-})
 
 ok('preferenceRank treats preferred groups equally and demotes others', () => {
   const target = tgt({ nextEpisode: 1 })
@@ -982,8 +1242,12 @@ ok('cross-kind compare uses quality then defers (seeders do not decide)', () => 
     seeders: 120,
     trusted: true
   }
-  // Equal preference + quality → 0 so preferDelivery can run in pick
-  assert.equal(compareReleaseCandidates(nzb, torrent), 0)
+  // Equal preference + quality: seeders must not decide, because only one side has them.
+  // The tie is now broken by delivery preference inside the comparator rather than left
+  // for the caller — an unresolved tie meant array order picked, which made the same
+  // search offer either row at random.
+  assert.ok(compareReleaseCandidates(nzb, torrent, { settings: { usenet: { preferDelivery: 'usenet' } } }) < 0)
+  assert.ok(compareReleaseCandidates(nzb, torrent, { settings: { usenet: { preferDelivery: 'auto' } } }) > 0)
 })
 
 ok('alive NZB beats dead SeaDex torrent', () => {
@@ -1046,7 +1310,717 @@ ok('seadexAllowsMissingEpisode only for curated rows', () => {
   const empty = parseEpisodeField('')
   assert.equal(seadexAllowsMissingEpisode(empty, { seadex: true, seasonEp: 7 }), true)
   assert.equal(seadexAllowsMissingEpisode(empty, { seadex: false, seasonEp: 7 }), false)
+  // The waiver follows the row, not the host. AnimeTosho serves episode-filtered rows,
+  // whole-series rows and free-text search hits from the same host id, and only the first
+  // kind has had its episode decided by the index.
+  assert.equal(seadexAllowsMissingEpisode(empty, { host: 'animetosho', episodeAddressed: true, seasonEp: 7 }), true)
+  assert.equal(seadexAllowsMissingEpisode(empty, { host: 'animetosho', seasonEp: 7 }), false)
+  assert.equal(seadexAllowsMissingEpisode(empty, { host: 'nyaa', seasonEp: 7 }), false)
   assert.equal(seadexAllowsMissingEpisode(parseEpisodeField('3'), { seadex: true, seasonEp: 7 }), false)
+})
+
+await okAsync('AnimeTosho episode ids relax numbering but never the series title', async () => {
+  const target = {
+    anilistId: 856,
+    titles: ['Utawarerumono', 'Utawarerumono: Itsuwari no Kamen'],
+    searchQueries: [],
+    nextEpisode: 1,
+    seasonHint: 1,
+    progress: 0,
+    latestAired: 26,
+    behind: 0,
+    enabled: true
+  }
+  const check = async (title) => {
+    const parsed = await parseReleaseTitle(title)
+    return resolveReleaseToTarget(parsed, target, { host: 'animetosho', releaseTitle: title })
+  }
+  // Upstream eid mappings can point at a sequel; the title gate must still catch it.
+  const drifted = await check('[Erai-raws] Utawarerumono - Futari no Hakuoro - 01 [1080p].mkv')
+  assert.equal(drifted.ok, false)
+  assert.equal(drifted.reason, 'no_match')
+  const good = await check('[Ts] Utawarerumono - 01 [BD 1080p]')
+  assert.equal(good.ok, true)
+})
+
+await okAsync('a series-wide AnimeTosho response cannot cross-serve episodes', async () => {
+  // `?aid=` returns every episode of the show at once, unlike `?eid=` which the endpoint
+  // has already filtered to one. While the episode waiver keyed off the host name, every
+  // row of that response inherited "the id pinned this episode" — so a row for episode 3
+  // could satisfy a request for episode 7. The waiver is now carried per row.
+  // The waiver's real reach is the *season* gates, not the episode number. A franchise
+  // whose sequel is spelled with extra punctuation has no other season signal at all, so
+  // the season-1 release is refused for a season-2 target — unless the row is id-addressed,
+  // where the id has already settled which entry it belongs to.
+  const target = tgt({ nextEpisode: 1, latestAired: 12, titles: ['Hataraku Maou-sama!!'] })
+  const title = '[Group] Hataraku Maou-sama! - 01 [1080p]'
+  const parsed = await parseReleaseTitle(title)
+
+  const seriesWide = await resolveReleaseToTarget(parsed, target, { host: 'animetosho', releaseTitle: title })
+  assert.equal(seriesWide.ok, false, 'a series-wide row gets no season waiver')
+
+  const pinned = await resolveReleaseToTarget(parsed, target, {
+    host: 'animetosho',
+    episodeAddressed: true,
+    releaseTitle: title
+  })
+  assert.equal(pinned.ok, true, 'an eid-pinned row keeps the season tolerance')
+
+  // A stated wrong episode is refused either way. The waiver tolerates season drift and a
+  // missing number, never a number that plainly disagrees.
+  const wrong = '[Group] Hataraku Maou-sama!! - 03 [1080p]'
+  const wrongParsed = await parseReleaseTitle(wrong)
+  for (const addressed of [false, true]) {
+    const r = await resolveReleaseToTarget(wrongParsed, tgt({ nextEpisode: 7, latestAired: 12, titles: ['Hataraku Maou-sama!!'] }), {
+      host: 'animetosho',
+      episodeAddressed: addressed,
+      releaseTitle: wrong
+    })
+    assert.equal(r.ok, false, `episode 3 must not satisfy episode 7 (addressed=${addressed})`)
+  }
+})
+
+ok('AnimeTosho rows survive every documented response shape', () => {
+  // episodes/{eid} nests releases; treating `data` as an array silently returned nothing.
+  const episodeShape = {
+    ok: true,
+    meta: { count: 1 },
+    data: { anidb_eid: 271550, episode_number: 1, releases: [{ title: 'A - 01', info_hash: 'AB' }] }
+  }
+  assert.equal(animetoshoRows(episodeShape).length, 1)
+  assert.equal(animetoshoRows({ data: [{ title: 'B' }] }).length, 1)
+  assert.equal(animetoshoRows({ torrents: [{ title: 'C' }] }).length, 1)
+  assert.equal(animetoshoRows([{ title: 'D' }]).length, 1)
+  assert.equal(animetoshoRows({ ok: true, data: {} }).length, 0)
+  assert.equal(animetoshoRows(null).length, 0)
+
+  const mapped = mapAnimetoshoRow({
+    title: 'Show - 01',
+    info_hash: 'AABB',
+    date_added: '2024-01-24T23:02:09Z',
+    nzb_url: 'https://feed.animetosho.xyz/nzb/1',
+    seeders: 7
+  })
+  assert.equal(mapped.host, 'animetosho')
+  assert.equal(mapped.infoHash, 'aabb')
+  assert.equal(mapped.pubDate, '2024-01-24T23:02:09Z')
+  assert.deepEqual(withNzbVariants([mapped]).map((i) => i.kind), ['torrent', 'nzb'])
+})
+
+await okAsync('a multi-episode download holds every later episode to one group', async () => {
+  assert.deepEqual(missingEpisodeList(3, 8), [4, 5, 6, 7, 8])
+  assert.deepEqual(missingEpisodeList(0, 3), [1, 2, 3])
+  assert.deepEqual(missingEpisodeList(10, 4), [11], 'ahead of the broadcast still asks for the next one')
+  assert.deepEqual(missingEpisodeList(0, 100, 3), [1, 2, 3], 'the cap stops a back catalogue queueing hundreds')
+
+  /** @type {Array<{ ep: number, preferredGroup: string }>} */
+  const calls = []
+  const run = await runMissingSequence([1, 2, 3], async (ep, { preferredGroup }) => {
+    calls.push({ ep, preferredGroup })
+    return { group: ep === 1 ? 'SubsPlease' : 'Erai-raws' }
+  })
+  // The first episode is chosen on merit; the group it settles on is preferred thereafter.
+  assert.deepEqual(calls, [
+    { ep: 1, preferredGroup: '' },
+    { ep: 2, preferredGroup: 'SubsPlease' },
+    { ep: 3, preferredGroup: 'SubsPlease' }
+  ])
+  // A later episode must not re-set the lock: one episode the preferred group happened to
+  // skip would otherwise redirect the whole rest of the run.
+  assert.equal(run.group, 'SubsPlease')
+
+  // Nothing found for the first episode leaves the lock open rather than pinning ''.
+  const late = []
+  const r2 = await runMissingSequence([1, 2, 3], async (ep, { preferredGroup }) => {
+    late.push(preferredGroup)
+    return ep === 1 ? { group: '' } : { group: 'Judas' }
+  })
+  assert.deepEqual(late, ['', '', 'Judas'])
+  assert.equal(r2.group, 'Judas')
+
+  assert.deepEqual((await runMissingSequence([], async () => ({}))).results, [])
+})
+
+ok('source class is a label built from the same patterns that score it', () => {
+  // Reuses `scoreDisc`/`scoreWeb`'s patterns so a release can never be scored as one kind
+  // of source and displayed as another.
+  assert.equal(detectSourceClass('[G] Show S01 (BD Remux 1080p AVC FLAC)'), 'remux')
+  // A remux title almost always says "BD" too, so remux has to be tested first.
+  assert.equal(detectSourceClass('[G] Show (BDRemux 1080p)'), 'remux')
+  assert.equal(detectSourceClass('[G] Show (BD 1080p AV1 Opus)'), 'bd')
+  assert.equal(detectSourceClass('[G] Show (BluRay 1080p x265)'), 'bd')
+  assert.equal(detectSourceClass('[G] Show - 01 1080p NF WEB-DL AAC2.0 H.264'), 'webdl')
+  assert.equal(detectSourceClass('[G] Show - 01 [WEBRip 1080p]'), 'webrip')
+  assert.equal(detectSourceClass('[G] Show - 01 [HDTV 720p]'), 'tv')
+  assert.equal(detectSourceClass('[G] Show (DVDRip 480p)'), 'dvd')
+  assert.equal(detectSourceClass('[SubsPlease] Show - 01 (1080p)'), 'unknown')
+})
+
+ok('size bands measure per episode, not per file', () => {
+  // Boundaries are decimal MB, because these names are user-facing — they label the
+  // download-size preference, so "500 MB" has to mean what the settings screen says.
+  // Figures below are for the 24-minute reference runtime (default when duration is unset).
+  const GB = 1024 ** 3
+  const MB = 1000 * 1000
+  assert.equal(sizeBand(120 * MB), 'tiny')
+  assert.equal(sizeBand(299 * MB), 'tiny')
+  assert.equal(sizeBand(301 * MB), 'mini')
+  assert.equal(sizeBand(499 * MB), 'mini')
+  assert.equal(sizeBand(700 * MB), 'standard')
+  assert.equal(sizeBand(1900 * MB), 'standard')
+  assert.equal(sizeBand(2100 * MB), 'huge')
+  assert.equal(sizeBand(20 * GB), 'huge')
+  assert.equal(sizeBand(0), 'unknown')
+  assert.equal(sizeBand(NaN), 'unknown')
+
+  // A season pack and a single episode of the same total size are different things; banding
+  // on total size would call them the same. Sizes chosen to straddle a boundary — with
+  // `huge` open-ended above 2 GB, two very large releases land in the same band whether or
+  // not the division happens, which would make this pass without proving anything.
+  const pack = { title: '[G] Show S01 (BD 1080p)', size: 12 * GB, episodesCovered: 12 }
+  const single = { title: '[G] Show - 01 (BD 1080p)', size: 12 * GB }
+  assert.notEqual(varietyProfile(pack), varietyProfile(single))
+  assert.ok(varietyProfile(pack).endsWith('|standard'), varietyProfile(pack))
+  assert.ok(varietyProfile(single).endsWith('|huge'), varietyProfile(single))
+})
+
+ok('size bands scale with episode runtime', () => {
+  const MB = 1000 * 1000
+  const GiB = 1024 ** 3
+  // 110-minute movie: a 4 GiB encode is standard, not huge (would be huge at 24-min ceilings).
+  assert.equal(sizeBand(4 * GiB, 24), 'huge')
+  assert.equal(sizeBand(4 * GiB, 110), 'standard')
+  // 12 GiB remux of the same film is still huge.
+  assert.equal(sizeBand(12 * GiB, 110), 'huge')
+  // 7-minute mini: ceilings shrink; 200 MB is already past mini into standard.
+  assert.equal(sizeBand(200 * MB, 7), 'standard')
+  assert.equal(sizeBand(100 * MB, 7), 'mini')
+  assert.equal(sizeBand(50 * MB, 7), 'tiny')
+  // MOVIE without duration falls back to ~90 minutes.
+  assert.equal(episodeMinutesForSize({ format: 'MOVIE' }), 90)
+  assert.equal(episodeMinutesForSize({ format: 'TV', duration: 24 }), 24)
+  assert.equal(sizeBand(4 * GiB, episodeMinutesForSize({ format: 'MOVIE' })), 'standard')
+})
+
+ok('preferred size soft-prefer uses scaled bands for movies', () => {
+  const GiB = 1024 ** 3
+  // Without duration, 5 GiB is huge → standard preference picks the smaller encode.
+  // With movie duration, 5 GiB is standard → preference keeps the better (SeaDex) row.
+  const remux = toRankCandidate(
+    { title: '[Kaya] Film [BD Remux 1080p FLAC]', seeders: 400, seadex: true, seadexBest: true, size: 5 * GiB },
+    { releaseGroup: 'Kaya' },
+    { preferenceRank: 0 }
+  )
+  const web = toRankCandidate(
+    { title: '[Other] Film [1080p][HEVC]', seeders: 80, size: 1.5 * GiB },
+    { releaseGroup: 'Other' },
+    { preferenceRank: 0 }
+  )
+  const tvish = [remux, web].sort((a, b) =>
+    compareReleaseCandidates(a, b, {
+      sortEngine: defaultSortEngine(),
+      preferredSizeBand: 'standard',
+      target: { duration: 24, resolution: '' }
+    })
+  )
+  assert.equal(tvish[0].parsed.releaseGroup, 'Other', '24-min: 5 GiB is huge, prefer web')
+  const movie = [remux, web].sort((a, b) =>
+    compareReleaseCandidates(a, b, {
+      sortEngine: defaultSortEngine(),
+      preferredSizeBand: 'standard',
+      target: { duration: 110, format: 'MOVIE', resolution: '' }
+    })
+  )
+  assert.equal(movie[0].parsed.releaseGroup, 'Kaya', '110-min: 5 GiB is standard, SeaDex wins')
+})
+
+ok('the modal head shows as many kinds of release as the results contain', () => {
+  const GB = 1024 ** 3
+  const c = (group, title, size, extra = {}) => ({
+    title: `[${group}] ${title}`,
+    parseObject: { release_group: group, file_name: `[${group}] ${title}` },
+    size,
+    ...extra
+  })
+  // Ranked order deliberately front-loads near-identical Blu-ray encodes, which is exactly
+  // the shape that makes a purely score-ordered list unhelpful.
+  const ranked = [
+    c('Alpha', 'Show S01 (BD 1080p x264)', 4 * GB),
+    c('Alpha', 'Show S01 (BD 1080p x265)', 4 * GB),
+    c('Beta', 'Show S01 (BD 1080p x264)', 4 * GB),
+    c('Gamma', 'Show S01 (BD Remux 1080p AVC)', 20 * GB),
+    c('Delta', 'Show - 01 1080p WEB-DL H.264', 1.4 * GB),
+    c('Epsilon', 'Show - 01 [WEBRip 1080p AV1]', 300 * 1024 * 1024),
+    c('Zeta', 'Show - 01 [HDTV 720p]', 700 * 1024 * 1024)
+  ]
+  const out = diversifyTop(ranked, { topN: 5, bdLead: 2, perGroup: 1 })
+  assert.equal(out.length, ranked.length, 'nothing is dropped, only reordered')
+
+  // Disc sources lead, and both disc *kinds* are represented rather than two encodes of one.
+  assert.equal(detectSourceClass(out[0].title), 'remux')
+  assert.equal(detectSourceClass(out[1].title), 'bd')
+
+  const headSources = out.slice(0, 5).map((r) => detectSourceClass(r.title))
+  assert.ok(new Set(headSources).size >= 4, `expected a spread, got ${headSources.join(',')}`)
+  const headGroups = out.slice(0, 5).map((r) => r.parseObject.release_group)
+  assert.equal(new Set(headGroups).size, 5, `one entry per group: ${headGroups.join(',')}`)
+
+  // Everything not promoted keeps its ranked position behind the head — never filtered out.
+  assert.equal(out.length, new Set(out.map((r) => r.title)).size, 'no duplicates')
+})
+
+ok('unattributed releases do not all count as one group', () => {
+  // Upstream folds every group it cannot identify to the single label "No Group", and on
+  // real pools that is the *majority* key. Capping it like a real group would let one
+  // unattributed release into the head and suppress the rest — the opposite of the point.
+  const GB = 1024 ** 3
+  const c = (group, title, size) => ({ title, parseObject: { release_group: group }, size })
+  const ranked = [
+    c('No Group', 'Show S01 (BD 1080p x264)', 4 * GB),
+    c('No Group', 'Show - 01 1080p WEB-DL H.264', 1.4 * GB),
+    c('No Group', 'Show - 01 [WEBRip 1080p AV1]', 300 * 1024 * 1024),
+    c('Erai-raws', 'Show - 01 [HDTV 720p HEVC]', 700 * 1024 * 1024)
+  ]
+  const out = diversifyTop(ranked, { topN: 4, bdLead: 1, perGroup: 1 })
+  const headSources = out.slice(0, 4).map((r) => detectSourceClass(r.title))
+  assert.ok(new Set(headSources).size >= 3, `unattributed rows must still spread: ${headSources.join(',')}`)
+})
+
+ok('an unreadable release cannot claim a variety slot', () => {
+  // "Unidentified" is a distinct profile string, so a naive greedy pass treats every
+  // badly-labelled release as a fresh kind worth showing. Measured on Death Note and Cowboy
+  // Bebop that promoted raw disc images — `[BDMV] Death Note`, `Steins;Gate 2xBD50 2xBD25` —
+  // into the top five, which are not even playable episode files.
+  assert.equal(isIdentifiable({ title: '[BDMV] Death Note' }), false)
+  assert.equal(isIdentifiable({ title: 'Steins;Gate (2011) 2xBD50 2xBD25' }), false)
+  assert.equal(isIdentifiable({ title: '[G] Show - 01 (1080p)' }), false, 'resolution alone says nothing about kind')
+  // Either axis is enough to describe it.
+  assert.equal(isIdentifiable({ title: '[G] Show - 01 (BD 1080p)' }), true)
+  assert.equal(isIdentifiable({ title: '[G] Show - 01 [1080p AV1]' }), true)
+
+  const GB = 1024 ** 3
+  const c = (group, title, size) => ({ title: `[${group}] ${title}`, parseObject: { release_group: group }, size })
+  const ranked = [
+    c('Alpha', 'Show S01 (BD 1080p x264)', 4 * GB),
+    c('BDMV', 'Show', 40 * GB),
+    c('Beta', 'Show - 01 1080p WEB-DL H.264', 1.4 * GB)
+  ]
+  const out = diversifyTop(ranked, { topN: 3, bdLead: 1, perGroup: 1 })
+  // The unreadable row still appears — it is never filtered — but it does not get promoted
+  // ahead of a release we can actually describe.
+  assert.equal(out.length, 3)
+  assert.equal(out[out.length - 1].parseObject.release_group, 'BDMV')
+})
+
+ok('variety never reorders rows the user or a curator already decided about', () => {
+  const GB = 1024 ** 3
+  const mk = (group, title, size, pinned = false) => ({
+    title: `[${group}] ${title}`,
+    parseObject: { release_group: group },
+    size,
+    pinned
+  })
+  const ranked = [
+    mk('Chosen', 'Show - 01 1080p WEB-DL', 1.4 * GB, true),
+    mk('Alpha', 'Show S01 (BD Remux 1080p)', 20 * GB),
+    mk('Beta', 'Show - 01 [WEBRip AV1]', 300 * 1024 * 1024),
+    mk('Gamma', 'Show - 01 [HDTV]', 700 * 1024 * 1024)
+  ]
+  const out = diversifyTop(ranked, { topN: 4, pinned: (r) => r.pinned })
+  // The recently played row, the last-chosen group and an alive SeaDex pick lead for reasons
+  // unrelated to variety; promoting a remux over them would override a stated preference.
+  assert.equal(out[0].parseObject.release_group, 'Chosen')
+  assert.equal(detectSourceClass(out[1].title), 'remux')
+
+  // Degenerate inputs must pass straight through rather than throw.
+  assert.deepEqual(diversifyTop([]), [])
+  assert.deepEqual(diversifyTop(null), [])
+  assert.equal(diversifyTop(ranked, { topN: 0 }).length, 4)
+})
+
+ok('the .org archive is asked only for shows old enough to be in it', () => {
+  // Measured on uncapped queries — a capped comparison measures which 75-row *slice* each
+  // index returned, not which catalogue is larger. `.org` added rows for every sampled show
+  // through 2019 and none at all from 2020 on, so it stopped ingesting around then.
+  assert.equal(archiveWorthAsking(1998), true)
+  assert.equal(archiveWorthAsking(2006), true)
+  assert.equal(archiveWorthAsking(2019), true)
+  assert.equal(archiveWorthAsking(2020), true, 'the cutoff year itself still qualifies')
+  assert.equal(archiveWorthAsking(2021), false)
+  assert.equal(archiveWorthAsking(2026), false)
+  // An unknown year asks: one wasted request costs less than releases the user never sees.
+  assert.equal(archiveWorthAsking(undefined), true)
+  assert.equal(archiveWorthAsking(null), true)
+  assert.equal(archiveWorthAsking(0), true)
+  assert.equal(archiveWorthAsking('not a year'), true)
+  assert.equal(archiveWorthAsking('2006'), true, 'settings round-trip numbers as strings')
+})
+
+ok('a title search is read for the anime id, not for its rows', () => {
+  // The flat `?q=` endpoint has no `ddl_mirrors` field, so its rows cap at trust level 1
+  // and AutoGrab refuses every one of them as `not_trusted` — measured live, 0 of 19, 0 of
+  // 75 and 0 of 18 rows were eligible. They do all name the anime, so the search is used to
+  // learn the id and the v1 path answers properly: the same three searches then returned
+  // 13/19, 88/90 and 0/28 eligible, the last being an old film with nothing archived.
+  const rows = [
+    { anidbAid: 17617 }, { anidbAid: 17617 }, { anidbAid: 17617 },
+    { anidbAid: 18886 }, { anidbAid: 18886 }
+  ]
+  assert.equal(dominantAid(rows), 17617, 'the majority id is the show the query meant')
+  // A sequel sharing the name is the common two-id case and must not win on tie-break order.
+  assert.equal(dominantAid([{ anidbAid: 18886 }, { anidbAid: 17617 }, { anidbAid: 17617 }]), 17617)
+  assert.equal(dominantAid([]), null)
+  assert.equal(dominantAid([{ title: 'no ids here' }]), null)
+  assert.equal(dominantAid(null), null)
+  // Garbage must not be mistaken for an id, or the pivot would fetch nonsense.
+  assert.equal(dominantAid([{ anidbAid: 0 }, { anidbAid: -3 }, { anidbAid: NaN }]), null)
+
+  // A single row is one uploader's opinion. Searching "BanG Dream! Episode of Roselia I"
+  // returns exactly one row, and it names a different entry in the franchise — pivoting on
+  // that pulls a whole series of releases for the wrong work, which is worse than not
+  // pivoting at all, since declining just falls back to the flat rows.
+  assert.equal(dominantAid([{ anidbAid: 12262 }]), null, 'one row is not a consensus')
+  assert.equal(dominantAid([{ anidbAid: 12262 }, { anidbAid: 12262 }]), 12262)
+  // A franchise title matching several seasons evenly has no single answer, so it declines
+  // rather than picking one on a plurality.
+  assert.equal(dominantAid([{ anidbAid: 1 }, { anidbAid: 1 }, { anidbAid: 2 }, { anidbAid: 2 }]), null)
+})
+
+ok('a published AnimeTosho mirror clears the same hard gate as a Nyaa badge', () => {
+  // AutoGrab refuses untrusted releases outright. An AnimeTosho listing that publishes
+  // re-hosted copies has been screened, so it counts as trusted exactly like Nyaa's
+  // uploader badge — a deliberate decision, not an accident of the ladder.
+  const target = { anilistId: 1, enabled: true, nextEpisode: 5, latestAired: 12, titles: ['Show'] }
+  const settings = { allowUntrustedDownloads: false, allowRemake: true, resolution: '' }
+  const parsed = { episodeNumber: 5, releaseGroup: 'Judas', videoResolution: '1080p' }
+  const row = (extra) => mapAnimetoshoRow({ title: '[Judas] Show - 05 [1080p]', info_hash: 'AA', ...extra })
+
+  const mirrored = row({ ddl_mirrors: [{ provider: 'gofile', url: 'https://gofile.io/x' }] })
+  assert.equal(acceptCandidate(mirrored, parsed, target, settings, {}).ok, true)
+  assert.equal(acceptCandidate({ title: 'x', infoHash: 'DD', trusted: true }, parsed, target, settings, {}).ok, true)
+
+  // `status: complete` is not the same claim: matched by hash over 403 releases, mirrors
+  // are a strict subset of complete — 163 complete releases published nothing at all.
+  assert.equal(acceptCandidate(row({ status: 'complete' }), parsed, target, settings, {}).reason, 'not_trusted')
+  assert.equal(acceptCandidate(row({}), parsed, target, settings, {}).reason, 'not_trusted')
+
+  // Both existing escape hatches still open the gate.
+  assert.equal(acceptCandidate(row({}), parsed, target, { ...settings, allowUntrustedDownloads: true }, {}).ok, true)
+  assert.equal(acceptCandidate(row({}), parsed, target, { ...settings, perShow: { 1: { allowUntrusted: true } } }, {}).ok, true)
+
+  // The requirement is about automatic AutoGrab of a live show. A finished one has no
+  // trusted release to prefer — Nyaa's badge goes with the uploader and AnimeTosho prunes
+  // its mirrors — so enforcing it there refuses everything instead of refusing the risky
+  // things. Bubble, a 2022 film, is 0/28 mirrored.
+  assert.equal(acceptCandidate(row({}), parsed, { ...target, airing: false }, settings, {}).ok, true)
+  assert.equal(acceptCandidate(row({}), parsed, { ...target, airing: true }, settings, {}).reason, 'not_trusted')
+  // Context-menu / library download: user asked by hand, so untrusted is allowed even on
+  // an airing show. Size preference still steers those picks; trust does not hard-gate them.
+  assert.equal(acceptCandidate(row({}), parsed, { ...target, airing: true, userInitiated: true }, settings, {}).ok, true)
+  // Unclassified stays strict: every automatic AutoGrab target states airing, so a missing
+  // value means some other caller, and the safe reading for a gate is the refusing one.
+  assert.equal(acceptCandidate(row({}), parsed, target, settings, {}).reason, 'not_trusted')
+})
+
+await okAsync('a finished show stays grabbable for the local day its finale aired', async () => {
+  // Local noon, so "same day" tests cannot pass or fail by accident on a UTC boundary.
+  const now = new Date(2026, 7, 1, 12, 0, 0).getTime()
+  const at = (d) => Math.floor(d.getTime() / 1000)
+  const sched = (date) => ({ airingSchedule: { nodes: [{ episode: 12, airingAt: at(date) }] } })
+  const today = (h, m = 0) => new Date(2026, 7, 1, h, m, 0)
+
+  assert.equal(isAiringOrJustFinished({ status: 'RELEASING' }, now), true)
+  assert.equal(isAiringOrJustFinished({ status: 'FINISHED', nextAiringEpisode: { episode: 5 } }, now), true)
+  assert.equal(isAiringOrJustFinished({ status: 'NOT_YET_RELEASED' }, now), false)
+  assert.equal(isAiringOrJustFinished({ status: 'CANCELLED' }, now), false)
+  assert.equal(isAiringOrJustFinished(null, now), false)
+
+  // The whole local day counts, not "from the airing instant" — a sweep at 12:00 must still
+  // grab an episode that aired at 02:00 the same morning.
+  assert.equal(airingWindowState({ status: 'FINISHED', ...sched(today(2)) }, now), 'grace', 'aired earlier today')
+  // Later the same day is not "just finished" at all — the episode has yet to air, so the
+  // show is still running whatever `status` claims.
+  assert.equal(airingWindowState({ status: 'FINISHED', ...sched(today(23)) }, now), 'airing', 'airs later today')
+  // Yesterday is over. The old rule kept a flat week; the day AniList records is the rule now.
+  assert.equal(airingWindowState({ status: 'FINISHED', ...sched(new Date(2026, 6, 31, 23, 59)) }, now), 'closed')
+  assert.equal(airingWindowState({ status: 'FINISHED', ...sched(new Date(2026, 7, 2, 0, 1)) }, now), 'airing', 'a future node keeps it airing')
+
+  /**
+   * `endDate` carries a finished show, because the lean bulk list query has no
+   * `airingSchedule` and `resolveMediaPool` only hydrates nodes for releasing shows. Keying
+   * on nodes alone would leave every finished show permanently closed.
+   */
+  assert.equal(airingWindowState({ status: 'FINISHED', endDate: { year: 2026, month: 8, day: 1 } }, now), 'grace')
+  assert.equal(airingWindowState({ status: 'FINISHED', endDate: { year: 2026, month: 7, day: 31 } }, now), 'closed')
+  // Bubble: a film from 2022 — nothing airing, nothing pending.
+  assert.equal(airingWindowState({ status: 'FINISHED', endDate: { year: 2022, month: 5, day: 13 } }, now), 'closed')
+  // A show with neither signal cannot be placed, so it stays out of unattended scope.
+  assert.equal(airingWindowState({ status: 'FINISHED' }, now), 'closed')
+})
+
+await okAsync('ranking a pool never records a group — only taking a release does', async () => {
+  const { lastGroupFor, clearGroup } = await import('./groupAffinity.js')
+  const { pickAcceptableRelease } = await import('./pick.js')
+  const id = 90210
+  clearGroup(id)
+
+  const target = tgt({ anilistId: id, nextEpisode: 1, latestAired: 12, titles: ['Some Show'], groupScope: 'modal' })
+  const items = [{
+    title: '[Erai-raws] Some Show - 01 [1080p][Multiple Subtitle]',
+    infoHash: 'a'.repeat(40),
+    link: 'magnet:?xt=urn:btih:' + 'a'.repeat(40),
+    seeders: 50,
+    trusted: true,
+    kind: 'torrent',
+    size: '1.4 GiB'
+  }]
+  const result = await pickAcceptableRelease(items, target, {
+    allowUntrustedDownloads: true,
+    allowRemake: true,
+    resolution: '',
+    groups: [],
+    blacklistGroups: []
+  }, {})
+
+  /**
+   * The modal runs this picker only to discard the result. While it also wrote the last-used
+   * group, merely opening a search changed the group for that show — and once that store was
+   * shared, an idle search steered unattended grabbing too. The write belongs where a release
+   * is actually taken: play/queue in the modal, a successful enqueue in the client.
+   */
+  // Non-vacuous: the picker must actually have crowned this release, since "no winner" would
+  // trivially write nothing and the test would pass while proving nothing.
+  assert.equal(result.ok, true, 'precondition: the picker crowned a winner')
+  assert.equal(result.event?.group, 'Erai-raws', 'precondition: it knows the group')
+  assert.equal(lastGroupFor(id), null, 'ranking a pool must not record a group')
+  clearGroup(id)
+})
+
+await okAsync('configured groups are per mission, the last-used group is shared', async () => {
+  const { rememberGroup, clearGroup } = await import('./groupAffinity.js')
+  const settings = {
+    perShow: {
+      1: { preferredGroup: 'SubsPlease', autoGrabGroup: 'Erai-raws' },
+      2: { preferredGroup: 'SubsPlease' },
+      3: { autoGrabGroup: 'Judas' }
+    }
+  }
+  const t = (id, scope) => ({ anilistId: id, groupScope: scope })
+  for (const id of [1, 2, 3, 42, 99]) clearGroup(id)
+
+  // Pinned preferences stay separate: a group chosen for browsing is not a statement about
+  // what should run unattended, and vice versa.
+  assert.equal(configuredGroup(t(1, 'autograb'), settings), 'Erai-raws')
+  assert.equal(configuredGroup(t(1, 'modal'), settings), 'SubsPlease')
+  // Unset scope reads as the modal — every unattended target states its scope explicitly.
+  assert.equal(configuredGroup(t(1, undefined), settings), 'SubsPlease')
+
+  // A group already on the target is a run-level lock and outranks any stored setting.
+  assert.equal(configuredGroup({ anilistId: 1, groupScope: 'autograb', preferredGroup: 'ASW' }, settings), 'ASW')
+
+  /**
+   * The *last-used* group is shared. However a release was actually taken — clicked in the
+   * modal or grabbed overnight — that is the group the show is being watched in, and both
+   * sides follow it. Two separate memories let the halves drift onto different groups for
+   * one season, which is the mismatch the preference exists to prevent.
+   */
+  rememberGroup(42, 'Judas', 5)
+  assert.equal(configuredGroup(t(42, 'autograb'), settings), 'Judas')
+  assert.equal(configuredGroup(t(42, 'modal'), settings), 'Judas')
+
+  // A pinned group still outranks it — that was a deliberate choice, this is a record.
+  rememberGroup(2, 'Erai-raws', 5)
+  assert.equal(configuredGroup(t(2, 'modal'), settings), 'SubsPlease')
+  // …and where this mission has nothing pinned, the shared record carries.
+  assert.equal(configuredGroup(t(2, 'autograb'), settings), 'Erai-raws')
+
+  assert.equal(configuredGroup(t(99, 'autograb'), settings), '')
+  assert.equal(configuredGroup({}, {}), '')
+  for (const id of [2, 42]) clearGroup(id)
+})
+
+ok('the grid hydrates finished shows only for windows their run overlaps', () => {
+  // Without on-demand hydration a finished show has no schedule nodes at all and vanishes
+  // from every day of the grid, including the historical day its finale aired. Hydrating
+  // the whole completed backlog on every render is the other failure — this is the filter.
+  const day = (y, m, d) => new Date(y, m - 1, d).getTime()
+  const show = { status: 'FINISHED', startDate: { year: 2023, month: 10, day: 1 }, endDate: { year: 2023, month: 12, day: 20 } }
+
+  assert.equal(finishedCouldAirIn(show, day(2023, 11, 5), day(2023, 11, 6)), true, 'mid-run day')
+  assert.equal(finishedCouldAirIn(show, day(2023, 12, 20), day(2023, 12, 21)), true, 'the finale day itself')
+  assert.equal(finishedCouldAirIn(show, day(2024, 3, 1), day(2024, 3, 2)), false, 'after it ended')
+  assert.equal(finishedCouldAirIn(show, day(2023, 1, 1), day(2023, 1, 2)), false, 'before it began')
+
+  // Only finished shows take this path; releasing ones are hydrated by the existing rule.
+  assert.equal(finishedCouldAirIn({ ...show, status: 'RELEASING' }, day(2023, 11, 5), day(2023, 11, 6)), false)
+
+  // Partial dates must round outward, or a real entry is excluded. A year-only start read as
+  // December would place the show after a November window and drop it.
+  const yearOnly = { status: 'FINISHED', startDate: { year: 2023 }, endDate: { year: 2023 } }
+  assert.equal(finishedCouldAirIn(yearOnly, day(2023, 11, 5), day(2023, 11, 6)), true)
+  // A year-only end read as 1 December would close before a late-December window.
+  assert.equal(finishedCouldAirIn(yearOnly, day(2023, 12, 30), day(2023, 12, 31)), true)
+
+  assert.equal(finishedCouldAirIn({ status: 'FINISHED' }, day(2023, 11, 5), day(2023, 11, 6)), false, 'no dates to place it')
+  assert.equal(finishedCouldAirIn(null, day(2023, 11, 5), day(2023, 11, 6)), false)
+  assert.equal(finishedCouldAirIn(show, NaN, NaN), false, 'no window means no decision')
+})
+
+ok('merging keeps the highest trust, whichever route found the release', () => {
+  // Measured across 403 releases matched by hash: every mirrored release also reports
+  // `status: complete`, but 163 complete releases published nothing. Mirrors are a strict
+  // subset, so only the endpoint that reports them can establish trust — and only
+  // `/json/v1/*` does. Merging a flat row over a v1 row must not erase that.
+  const rich = { infoHash: 'aa', kind: 'torrent', trustLevel: 3, trusted: true, seeders: 4 }
+  const flat = { infoHash: 'aa', kind: 'torrent', trustLevel: 1, trusted: false, seeders: 9 }
+  for (const [a, b] of [[rich, flat], [flat, rich]]) {
+    const [merged] = mergeByHash([a], [b])
+    assert.equal(merged.trustLevel, 3, 'highest level survives in either merge order')
+    assert.equal(merged.trusted, true)
+    assert.equal(merged.seeders, 9)
+  }
+  // A release nobody vouched for stays untrusted no matter how many routes returned it.
+  const [plain] = mergeByHash([{ infoHash: 'bb', kind: 'torrent' }], [{ infoHash: 'bb', kind: 'torrent' }])
+  assert.equal(plain.trustLevel, 0)
+  assert.equal(plain.trusted, false)
+})
+
+ok('trust level 3 means a published copy, not a processed torrent', () => {
+  const mirrored = { ddl_mirrors: [{ provider: 'gofile', url: 'https://gofile.io/x', label: 'GoFile' }] }
+  assert.equal(animetoshoTrustLevel(mirrored), 3)
+  // A Usenet entry is not a re-hosted copy — `nzbUrl` already carries it, and counting it
+  // here would have made every Usenet-indexed row look archived.
+  assert.equal(animetoshoTrustLevel({ ddl_mirrors: [{ provider: 'usenet', url: 'https://x/nzb' }] }), 0)
+
+  // `status: complete` says AnimeTosho processed the torrent, not that it published one.
+  // The endpoints disagree outright — Death Note reports 33/75 rows complete on the flat
+  // API while zero of its 100 v1 rows carry a mirror — so it cannot mean the same thing.
+  assert.equal(animetoshoTrustLevel({ status: 'complete' }), 1)
+  assert.equal(animetoshoTrustLevel({ metadata_fetched: true }), 1)
+  assert.equal(animetoshoTrustLevel({ nekobt_id: 42 }), 1)
+  assert.equal(animetoshoTrustLevel({ trusted: true }), 2)
+  assert.equal(animetoshoTrustLevel({}), 0)
+
+  // The boolean every existing caller reads still means "somebody checked this".
+  assert.equal(mapAnimetoshoRow({ title: 'A', info_hash: 'AA', status: 'complete' }).trusted, false)
+  assert.equal(mapAnimetoshoRow({ title: 'A', info_hash: 'AA', ...mirrored }).trusted, true)
+})
+
+ok('a series-wide response marks only the rows the index tied to the episode', () => {
+  const rows = [
+    { title: 'ep 7 by eid', anidbEid: 700, anidbEpisodeNumber: 7 },
+    { title: 'ep 3 by eid', anidbEid: 300, anidbEpisodeNumber: 3 },
+    { title: 'batch', anidbEid: undefined, anidbEpisodeNumber: undefined, isBatch: true }
+  ]
+  const byEid = markEpisodeAddressed(rows, { anidbEid: 700 }, 7)
+  assert.deepEqual(byEid.map((r) => !!r.episodeAddressed), [true, false, false])
+
+  // With no eid to go on, AniDB's own absolute episode number still identifies the row.
+  // This is the free half of eid recovery: no extra request, the response is already here.
+  const byNumber = markEpisodeAddressed(rows, {}, 7)
+  assert.deepEqual(byNumber.map((r) => !!r.episodeAddressed), [true, false, false])
+
+  // A batch reports a null episode number precisely because it spans several, so it can
+  // never be marked — it has to earn acceptance through the ordinary pack rules.
+  assert.equal(markEpisodeAddressed(rows, {}, 7)[2].episodeAddressed, undefined)
+  // Nothing to match on leaves the rows untouched rather than marking them all.
+  assert.deepEqual(markEpisodeAddressed(rows, {}, NaN).map((r) => !!r.episodeAddressed), [false, false, false])
+})
+
+ok('the flat API date becomes something Date.parse accepts', () => {
+  // `/json/v1/*` sends ISO, the flat `?q=`/`?eid=` API sends Unix seconds. Stringifying
+  // the latter produced "1754063323", which `new Date()` rejects — so every flat-API row
+  // reached the comparator with an unusable date and lost the recency gate silently.
+  const flat = mapAnimetoshoRow({ title: 'Show - 01', info_hash: 'AA', timestamp: 1754063323 })
+  assert.ok(Number.isFinite(Date.parse(flat.pubDate)), `unparseable: ${flat.pubDate}`)
+  assert.equal(flat.pubDate, new Date(1754063323 * 1000).toISOString())
+  const iso = mapAnimetoshoRow({ title: 'Show - 01', info_hash: 'AA', date_added: '2026-08-01T15:48:43Z' })
+  assert.equal(iso.pubDate, '2026-08-01T15:48:43Z')
+})
+
+ok('v1 rows carry stated metadata, and state nothing when they do not know it', () => {
+  const v1 = mapAnimetoshoRow({
+    id: 625793,
+    title: '[Judas] Neko to Ryuu - S01E06 [1080p]',
+    info_hash: 'CCDD',
+    release_group: 'Judas',
+    resolution: '1080p',
+    is_batch: false,
+    size_bytes: 1234,
+    urls: { view: 'https://animetosho.xyz/view/625793' },
+    series: { anidb_aid: 19172, anidb_eid: 313936, episode_number: 6 }
+  })
+  assert.equal(v1.releaseGroup, 'Judas')
+  assert.equal(v1.videoResolution, '1080p')
+  assert.equal(v1.isBatch, false)
+  assert.equal(v1.anidbEid, 313936)
+  assert.equal(v1.anidbAid, 19172)
+  assert.equal(v1.anidbEpisodeNumber, 6)
+  assert.equal(v1.toshoUrl, 'https://animetosho.xyz/view/625793')
+
+  // A row with no stated group must omit the key rather than set it empty: `mergeByHash`
+  // spreads the later row over the earlier one, so an empty string would erase a good
+  // value carried by the same release fetched from the other endpoint.
+  const bare = mapAnimetoshoRow({ title: 'Death Note TV Fansub Collection', info_hash: 'EEFF' })
+  assert.equal('releaseGroup' in bare, false)
+  assert.equal('videoResolution' in bare, false)
+  const merged = { ...v1, ...bare }
+  assert.equal(merged.releaseGroup, 'Judas')
+})
+
+ok('an indexer group beats the parse, but an absent one never clears it', () => {
+  const parsed = { releaseGroup: 'Parsed', videoResolution: '720p', raw: { release_group: 'Parsed' } }
+  const stated = applyIndexerMetadata(parsed, { releaseGroup: 'Judas', videoResolution: '1080p' })
+  assert.equal(stated.releaseGroup, 'Judas')
+  assert.equal(stated.videoResolution, '1080p')
+  // The modal reads parseObject.release_group directly; a stale raw would show one group
+  // on the card while the list ranked by another.
+  assert.equal(stated.raw.release_group, 'Judas')
+
+  const unknown = applyIndexerMetadata(parsed, { releaseGroup: '', videoResolution: '' })
+  assert.equal(unknown.releaseGroup, 'Parsed', 'an unstated group must not blank the parsed one')
+  assert.equal(applyIndexerMetadata(parsed, null).releaseGroup, 'Parsed')
+  // Partial knowledge fills only what it knows.
+  const half = applyIndexerMetadata(parsed, { releaseGroup: 'Judas' })
+  assert.equal(half.videoResolution, '720p')
+})
+
+ok('official Remake titles are not meta nicknames', () => {
+  assert.equal(isMetaSearchStem('Bokutachi no Remake'), false)
+  assert.equal(isMetaSearchStem('Remake Our Life!'), false)
+  assert.equal(isMetaSearchStem('Show Remake'), true)
+  assert.equal(isMetaSearchStem('Urusei Yatsura Remake'), true)
+})
+
+ok('OR stem hygiene prefers Remake / Shomin / Bake / Utawarerumono', () => {
+  const remake = pickTitlesForOr(
+    createBaselineTitles(['Bokutachi no Remake', 'Remake Our Life!', 'bokurema']),
+    10
+  )
+  assert.ok(remake.some((t) => /bokutachi|remake our life/i.test(t)), String(remake))
+  assert.ok(!/^bokurema$/i.test(remake[0] || ''), `bokurema must not lead: ${String(remake)}`)
+
+  // Spaced form leads; the glued twin rides along because Nyaa indexes it separately.
+  const shomin = pickTitlesForOr(createBaselineTitles(['Shomin Sample', 'shominsample']), 10)
+  assert.ok(/\s/.test(shomin[0] || '') && /shomin/i.test(shomin[0] || ''), String(shomin))
+  assert.ok(shomin.some((t) => /^shominsample$/i.test(t)), String(shomin))
+
+  const bake = pickTitlesForOr(
+    createBaselineTitles(['Bakemonogatari', 'Monster Tale', 'Monogatari']),
+    10
+  )
+  // The franchise crumb floods and is dropped; the English gloss is merely low value,
+  // so it is ranked last rather than removed — it only loses if the budget binds.
+  assert.ok(/bakemonogatari/i.test(bake[0] || ''), String(bake))
+  assert.ok(!bake.some((t) => /^monogatari$/i.test(t)), String(bake))
+  assert.ok(bake.findIndex((t) => /monster\s+tale/i.test(t)) > 0, String(bake))
+
+  const uta = pickTitlesForOr(
+    createBaselineTitles(['Utawarerumono', 'le chant des reves']),
+    10
+  )
+  assert.equal(uta[0], 'Utawarerumono', String(uta))
+  assert.ok(uta.findIndex((t) => /chant/i.test(t)) > 0, String(uta))
 })
 
 ok('single-file SeaDex fallback rejects other episodes for ep 1', () => {
@@ -1107,18 +2081,22 @@ ok('meta nicknames (remake/reboot) lose to year scene titles', () => {
           preferredGroup: undefined
         }),
         settings(),
-        { maxQueries: 4, bareStem: true }
+        { maxQueries: 13 }
       )
       assert.ok(
-        qs.some((q) => q.episode === row.absoluteEpisode),
+        liveOrCovers(/./, qs, row.absoluteEpisode),
         `${row.id}: absolute ${row.absoluteEpisode} missing from ${JSON.stringify(qs.map((q) => q.q))}`
       )
-      assert.ok(!qs.some((q) => isMetaSearchStem(q.q)), `${row.id}: meta query slipped in ${JSON.stringify(qs.map((q) => q.q))}`)
+      // Meta remake tokens must not appear as OR titles (year form is fine).
+      assert.ok(
+        !/\bRemake\b/.test(qs.map((q) => q.q).join(' ')),
+        `${row.id}: meta Remake slipped in ${JSON.stringify(qs.map((q) => q.q))}`
+      )
     }
   }
 })
 
-ok('absolute episode stays inside Nyaa query budget', () => {
+ok('absolute episode stays inside live cheap+expand queries', () => {
   for (const row of ABSOLUTE_EP_BUDGET_CASES) {
     const qs = buildSearchQueries(
       tgt({
@@ -1129,11 +2107,10 @@ ok('absolute episode stays inside Nyaa query budget', () => {
         preferredGroup: undefined
       }),
       settings(),
-      { maxQueries: row.maxQueries || 4, bareStem: true }
+      { maxQueries: 13 }
     )
-    assert.ok(qs.length <= (row.maxQueries || 4))
     assert.ok(
-      qs.some((q) => q.episode === row.absoluteEpisode),
+      liveOrCovers(/./, qs, row.absoluteEpisode),
       `${row.id}: absolute ${row.absoluteEpisode} missing from ${JSON.stringify(qs.map((q) => q.q))}`
     )
   }
@@ -1163,8 +2140,8 @@ ok('ordinal Nth Season queries reach Erai-style titles', () => {
     )
     for (const re of row.mustQuery) {
       assert.ok(
-        qs.some((q) => re.test(q.q)),
-        `${row.id}: expected ${re} in ${JSON.stringify(qs.map((q) => q.q))}`
+        liveOrCovers(re, qs, row.episode),
+        `${row.id}: expected ${re} @ ep ${row.episode} in ${JSON.stringify(qs.map((q) => q.q))}`
       )
     }
   }
@@ -1180,6 +2157,782 @@ ok('SeaDex single-file fallback regression filenames', () => {
       `${row.file} ep${row.episode}: got ${got} want ${row.allow} field=${JSON.stringify(field)}`
     )
   }
+})
+
+ok('OR title hygiene ranks romance locale below the Konosuba nick', () => {
+  const titles = createBaselineTitles([
+    'Kono Subarashii Sekai ni Shukufuku wo!',
+    'Konosuba',
+    'Konosuba Sois béni monde',
+    'Konosuba As Bençãos de Deus'
+  ])
+  const picked = pickTitlesForOr(titles, 6)
+  assert.ok(picked.some((t) => /konosuba/i.test(t) && !/sois|benç|bencaos/i.test(t)), String(picked))
+  // Locale glosses are precise phrases, not floods — demoted, not dropped. They must
+  // never outrank a real title, and are the first to go when the budget truncates.
+  const firstGloss = picked.findIndex((t) => /sois béni|bençãos|bencaos/i.test(t))
+  const lastReal = picked.reduce((n, t, i) => (/sois béni|bençãos|bencaos/i.test(t) ? n : i), -1)
+  if (firstGloss >= 0) assert.ok(firstGloss > lastReal, String(picked))
+  assert.deepEqual(pickTitlesForOr(titles, 2).filter((t) => /sois|benç|bencaos/i.test(t)), [])
+})
+
+ok('Part 2 carries both cour and absolute numbering in one query', () => {
+  const specs = buildBaselineOrSearchSpecs(
+    tgt({
+      displayTitle: 'SPY×FAMILY Part 2',
+      titles: ['SPY×FAMILY Part 2', 'Spy x Family'],
+      searchPriority: ['Spy x Family', 'SPY×FAMILY Part 2'],
+      nextEpisode: 1,
+      absoluteEpisode: 13,
+      seasonHint: 1
+    }),
+    { maxTitles: 8, includeAbsolute: true }
+  )
+  // Everything after or_episode is escalation — requested only when the step before it
+  // came back with nothing usable.
+  assert.deepEqual(specs.map((s) => s.role), ['or_episode', 'or_episode_anchored', 'or_bare', 'or_pack'])
+  // Part 2 releases number as either 01 or 13 — neither may cost an extra request.
+  assert.deepEqual(orQueryEpisodeTokens(specs[0].q), ['01', 'S01E01', '13', 'S01E13'])
+})
+
+ok('short title mono matches release and stays searchable', () => {
+  assert.equal(titlesLooselyMatch('mono', 'Mono'), true)
+  assert.equal(releaseMatchesTargetTitles('mono', ['Mono', 'mono'], {}) , true)
+  assert.equal(
+    releaseMatchesTargetTitles('Kekkon Yubiwa Monogatari', ['Mono', 'mono'], {}),
+    false
+  )
+  const { searchQueries } = expandTitleVariants(['Mono', 'mono', 'mono: Weekend Animation'], {
+    forSearch: ['Mono', 'mono: Weekend Animation'],
+    seasonHint: 1
+  })
+  assert.ok(searchQueries.some((q) => /^mono$/i.test(q)), String(searchQueries))
+})
+
+ok('ultra-short brands K/X/F match exact releases, never bare-query', () => {
+  assert.equal(titlesLooselyMatch('K', 'K'), true)
+  assert.equal(titlesLooselyMatch('X', 'X'), true)
+  assert.equal(titlesLooselyMatch('F', 'F'), true)
+  assert.equal(releaseMatchesTargetTitles('K - 01', ['K', 'K-Project'], {}), true)
+  assert.equal(releaseMatchesTargetTitles('[HorribleSubs] K - 01 [1080p]', ['K', 'K Project'], {}), true)
+  assert.equal(releaseMatchesTargetTitles('K Project S1+S2', ['K', 'K-Project'], {}), true)
+  assert.equal(releaseMatchesTargetTitles('Jujutsu Kaisen', ['K', 'X', 'F'], {}), false)
+  // A hyphen joining letters is part of the word, not a qualifier boundary — otherwise
+  // every "K-…" release answers a search for the show "K".
+  assert.equal(titlesLooselyMatch('K', 'K-On!'), false)
+  assert.equal(releaseMatchesTargetTitles('[Anime Time] K-On! [Complete Series]', ['K', 'K Project'], {}), false)
+  assert.equal(releaseMatchesTargetTitles('[Judas] C-Control - 01', ['C'], {}), false)
+  // …but a numeric qualifier after the separator still ends the brand, for either
+  // separator. ("F-1" never reaches this branch — it folds to a 2-char brand itself.)
+  assert.equal(titlesLooselyMatch('X', 'X/1999'), true)
+  assert.equal(titlesLooselyMatch('F', 'F-2000'), true)
+  assert.equal(releaseMatchesTargetTitles('X/1999', ['X', 'X/1999'], {}), true)
+  assert.equal(isLatinSearchable('X/1999'), true)
+  assert.equal(isLatinSearchable('K-Project (K-プロジェクト)'), true)
+  assert.equal(isLatinSearchable('K'), false)
+  const kTitles = createSimpleTitles([
+    'K',
+    'K-Project (K-プロジェクト)',
+    'K -eine weitere Geschichte-'
+  ])
+  assert.ok(kTitles.some((t) => /^k$/i.test(t)), String(kTitles))
+  assert.ok(kTitles.some((t) => /k[\s-]*project/i.test(t)), String(kTitles))
+  assert.ok(!kTitles.some((t) => /geschichte/i.test(t)), String(kTitles))
+  const xTitles = createSimpleTitles(['X', 'X/1999', 'X - the Movie'])
+  assert.ok(xTitles.some((t) => /x\/?1999/i.test(t) || /x1999/i.test(foldAlnum(t))), String(xTitles))
+  const { searchQueries: kQs } = expandTitleVariants(['K', 'K-Project', 'K Project'], {
+    forSearch: ['K-Project', 'K Project'],
+    seasonHint: 1
+  })
+  assert.ok(kQs.every((q) => foldAlnum(q).length >= 3), String(kQs))
+  assert.ok(kQs.some((q) => /project/i.test(q)), String(kQs))
+})
+
+ok('a one-letter Roman-numeral title is a name, not a season', () => {
+  // "[Group] X - 01" read as season 10, so the show X never matched its own releases
+  // once a season hint was in play. The group tag was supplying the "preceding text"
+  // that makes a trailing numeral look like a season suffix.
+  assert.equal(releaseSeasonFromTitle('[Group] X - 01 [1080p]'), null)
+  assert.equal(releaseSeasonFromTitle('[Group] V - 01'), null)
+  assert.equal(releaseSeasonFromTitle('[Group] C - 01 [720p]'), null)
+  assert.equal(releaseMatchesTargetTitles('[Group] X - 01 [1080p]', ['X', 'x'], { seasonHint: 1 }), true)
+  // Real season markers still read, tags or not.
+  assert.equal(releaseSeasonFromTitle('[SubsPlease] Dr. Stone S4 - 01 (1080p)'), 4)
+  assert.equal(releaseSeasonFromTitle('[Group] Mushoku Tensei II - 01'), 2)
+  assert.equal(releaseSeasonFromTitle('[Erai-raws] Some Show 2nd Season - 02 [1080p]'), 2)
+  assert.equal(releaseSeasonFromTitle('[Yameii] Show - S02E01 [English Dub]'), 2)
+})
+
+ok('titles made of symbols, digits and single letters still match', () => {
+  // The class X belonged to: names that collide with the tokens a release parser uses —
+  // Roman numerals, bracket tags, separators, bare digits. One representative per shape.
+  const cases = [
+    ['X', ['X/1999'], '[Group] X - 01 [1080p]'],
+    ['V', [], '[Group] V - 01 [1080p]'],
+    ['D', [], '[Group] D - 01 [1080p]'],
+    ['86', ['Eighty Six'], '[Group] 86 - 01 [1080p]'],
+    ['91 Days', [], '[Group] 91 Days - 01 [1080p]'],
+    ['18if', [], '[Group] 18if - 01 [1080p]'],
+    ['K-On!', ['K-ON!!'], '[Group] K-On! - 01 [1080p]'],
+    ['xxxHOLiC', [], '[Group] xxxHOLiC - 01 [1080p]'],
+    ['.hack//SIGN', [], '[Group] .hack SIGN - 01 [1080p]'],
+    ['R.O.D', ['Read or Die'], '[Group] R.O.D - 01 [1080p]'],
+    ['Fate/Zero', [], '[Group] Fate Zero - 01 [1080p]'],
+    ['ID:INVADED', ['ID-INVADED'], '[Group] ID INVADED - 01 [1080p]'],
+    ['Steins;Gate 0', [], '[Group] Steins;Gate 0 - 01 [1080p]'],
+    ['Ranma ½', ['Ranma 1/2'], '[Group] Ranma 1-2 - 01 [1080p]']
+  ]
+  for (const [romaji, synonyms, release] of cases) {
+    const { searchPriority, matchTitles } = collectTitleSources({
+      title: { romaji, english: romaji, userPreferred: romaji },
+      synonyms
+    })
+    const { titles } = expandTitleVariants(matchTitles, { forSearch: searchPriority, seasonHint: 1 })
+    assert.equal(
+      releaseMatchesTargetTitles(release, titles, { seasonHint: 1 }),
+      true,
+      `${romaji} should match ${release}`
+    )
+  }
+})
+
+ok('C³ reaches its scene spellings', () => {
+  // Superscript ³ is not latin-searchable, so every query has to come from the
+  // expansions — "C3", "C-Cube", "CubexCursedxCurious".
+  const { searchPriority, matchTitles } = collectTitleSources({
+    title: { romaji: 'C³', english: 'C³', userPreferred: 'C³' },
+    synonyms: ['CubexCursedxCurious', 'C-Cube', 'C3']
+  })
+  const { titles } = expandTitleVariants(matchTitles, { forSearch: searchPriority, seasonHint: 1 })
+  assert.equal(releaseMatchesTargetTitles('[Group] C3 - 01 [1080p]', titles, { seasonHint: 1 }), true)
+  assert.equal(
+    releaseMatchesTargetTitles('[Group] C3 - CubexCursedxCurious - 04', titles, { seasonHint: 1 }),
+    true
+  )
+  const specs = buildBaselineOrSearchSpecs(
+    tgt({ displayTitle: 'C³', titles, searchPriority, nextEpisode: 1, seasonHint: 1 }),
+    {}
+  )
+  assert.ok(/cubexcursedxcurious/i.test(specs[0].q), specs[0].q)
+})
+
+ok('tiny codes prefer expanded alts over NO.6 / 86 bare noise', () => {
+  const no6 = buildCheapSearchQueries(
+    {
+      titles: createSimpleTitles(['NO.6', 'No.6', 'Number Six', 'Number 6']),
+      searchQueries: ['number six', 'NO.6'],
+      nextEpisode: 1,
+      seasonHint: 1
+    },
+    { resolution: '1080' },
+    { maxQueries: 3 }
+  )
+  assert.ok(no6.some((q) => /number\s*six|number\s*6/i.test(q.q)), String(no6.map((q) => q.q)))
+  assert.ok(
+    no6.every((q) => foldAlnum(q.q).length >= 6 || /number/i.test(q.q)),
+    String(no6.map((q) => q.q))
+  )
+
+  assert.equal(releaseMatchesTargetTitles('NO.6 - 01', ['NO.6', 'Number Six'], {}), true)
+  assert.equal(releaseMatchesTargetTitles('Lv999 no Murabito - 01', ['NO.6', 'Number Six'], {}), false)
+  assert.equal(releaseMatchesTargetTitles('JoJos Bizarre Adventure S06E01', ['NO.6'], {}), false)
+
+  assert.equal(releaseMatchesTargetTitles("W'z - 01", ["W'z"], {}), true)
+  assert.equal(releaseMatchesTargetTitles('C3 - 01', ['C3', 'Cube x Cursed x Curious'], {}), true)
+  assert.equal(releaseMatchesTargetTitles('The Super Cube S01E01', ['C3', 'C³'], {}), false)
+})
+
+ok('OR drops bare K/X when longer alts exist; cheap still queries K - 01', () => {
+  const picked = pickTitlesForOr(['K', 'K-Project', 'k project', 'X', 'X/1999', 'NO.6', 'Number Six'], 8)
+  assert.ok(!picked.some((t) => /^[kxf]$/i.test(t)), String(picked))
+  assert.ok(!picked.some((t) => /^no\.?6$/i.test(foldAlnum(t)) && foldAlnum(t).length <= 3), String(picked))
+  assert.ok(picked.some((t) => /project/i.test(t)), String(picked))
+  assert.ok(picked.some((t) => /1999/i.test(t)), String(picked))
+  assert.ok(picked.some((t) => /number/i.test(t)), String(picked))
+
+  const kCheap = buildCheapSearchQueries(
+    {
+      titles: ['K-Project', 'K', 'k project'],
+      searchQueries: ['K-Project'],
+      nextEpisode: 1,
+      seasonHint: 1
+    },
+    { resolution: '1080' },
+    { maxQueries: 3 }
+  )
+  assert.ok(kCheap.some((q) => /^K\s*-\s*01$/i.test(q.q)), String(kCheap.map((q) => q.q)))
+})
+
+ok('C3 keeps CubexCurious search stem; W\'z matches HTML-entity RSS titles', () => {
+  assert.equal(foldAlnum('C³'), 'c3')
+  assert.equal(titlesLooselyMatch('C³', 'C3'), true)
+  const { matchTitles, searchPriority } = collectTitleSources({
+    title: { romaji: 'C³', english: 'C³' },
+    synonyms: ['C Cube', 'C^3', 'C³ - CubexCursedxCurious', 'C3 Anime']
+  })
+  assert.ok(
+    matchTitles.some((t) => /cubexcursedxcurious/i.test(foldAlnum(t))),
+    String(matchTitles)
+  )
+  const { searchQueries } = expandTitleVariants(matchTitles, {
+    forSearch: searchPriority,
+    seasonHint: 1
+  })
+  assert.ok(
+    searchQueries.some((q) => /cubexcursedxcurious|cube\s*x\s*cursed/i.test(q)),
+    String(searchQueries)
+  )
+  assert.equal(
+    releaseMatchesTargetTitles(
+      "[Erai-raws] W&#39;z - 01 [1080p][Multiple Subtitle].mkv",
+      ["W'z"],
+      {}
+    ),
+    true
+  )
+  assert.equal(releaseMatchesTargetTitles('F (Formula-1) - 01', ['F', 'F Motori in Pista'], {}), true)
+  assert.equal(releaseMatchesTargetTitles('X (1996)', ['X', 'X/1999'], {}), true)
+  assert.equal(releaseMatchesTargetTitles('Jujutsu Kaisen', ['F', 'X', 'K'], {}), false)
+})
+
+ok('first OR query already carries the SxxExx scene ep tag', () => {
+  const specs = buildBaselineOrSearchSpecs(
+    tgt({
+      displayTitle: 'mono',
+      titles: ['Mono', 'mono: Weekend Animation'],
+      searchPriority: ['Mono', 'mono: Weekend Animation'],
+      nextEpisode: 1,
+      seasonHint: 1
+    }),
+    { maxTitles: 6 }
+  )
+  // Groups that only ever tag S01E01 used to need an escalate the cascade rarely ran.
+  const first = specs[0]
+  assert.equal(first.role, 'or_episode')
+  assert.ok(orQueryEpisodeTokens(first.q).includes('S01E01'), first.q)
+  assert.ok(/"Mono"/i.test(first.q), first.q)
+})
+
+ok('spellings that tokenise differently all reach the query', () => {
+  // Nyaa matches every phrase term but the last exactly, so `Gugure!` != `Gugure` and
+  // `Ex-Arm` != `Ex Arm`. Collapsing these to one spelling silently loses every
+  // release that used the other — both showed up as zero-result library misses.
+  const bang = createBaselineTitles(['Gugure! Kokkuri-san'])
+  assert.ok(bang.includes('Gugure! Kokkuri-san'), String(bang))
+  assert.ok(bang.includes('Gugure Kokkuri-san'), String(bang))
+
+  const dashed = createBaselineTitles(['EX-ARM'])
+  assert.ok(dashed.includes('EX-ARM'), String(dashed))
+  assert.ok(dashed.includes('EX ARM'), String(dashed))
+
+  // Releases swap `/` for `-` freely (`Ranma 1/2` ships as `Ranma 1-2`).
+  const slash = createBaselineTitles(['Ranma 1/2 2024'])
+  assert.ok(slash.includes('Ranma 1/2 2024'), String(slash))
+  assert.ok(slash.includes('Ranma 1-2 2024'), String(slash))
+
+  // A season rewrite must never stack onto a stem that already carries one.
+  const stacked = createBaselineTitles(['Foo Jobless Reincarnation Season 2nd Season'])
+  assert.ok(!stacked.some((t) => /S2nd/i.test(t)), String(stacked))
+})
+
+ok('a three-letter title still produces a query', () => {
+  // The length gate dropped anything under four characters, so a show whose only title
+  // is three letters produced *no* Nyaa query at all and audited as `no_index_hits`
+  // while Erai-raws was carrying it. Bare they are hopeless — a one-word phrase is
+  // prefix-matched, and `"BEM"` returns 75 rows of ABEMA WEB-DLs — but the episode
+  // anchor makes them exact, and `"BEM - 01"` is the release.
+  for (const title of ['BEM', 'Gyo', 'pet']) {
+    assert.deepEqual(createBaselineTitles([title]), [title])
+    assert.deepEqual(pickTitlesForOr(createBaselineTitles([title]), 10), [title])
+  }
+  const anchored = anchoredEpisodePhrases(['BEM'], [1], 1)
+  assert.ok(anchored.includes('"BEM - 01"'), String(anchored))
+  // Two characters keep the old behaviour: still match-only, never a bare query.
+  assert.deepEqual(createBaselineTitles(['K']), ['K'])
+  // …and a real alternative still wins the slot over the short form.
+  assert.ok(!pickTitlesForOr(createBaselineTitles(['Gyo', 'GYO: Tokyo Fish Attack']), 10).includes('Gyo'))
+})
+
+ok("a franchise entry keeps its own name, not just the franchise's", () => {
+  // ani.zip writes franchise members as `Franchise: Entry`, and both the compound-suffix
+  // and word-fragment guards read the entry's name as a crumb carved out of the longer
+  // form. Every release is named for the entry alone, so dropping it left "Mazinkaiser"
+  // searchable only as "Mazinger: Mazinkaiser" — a spelling that exists nowhere.
+  const mazin = pickTitlesForOr(createBaselineTitles(['Mazinger: Mazinkaiser', 'Mazinkaiser']), 10)
+  assert.ok(mazin.includes('Mazinkaiser'), String(mazin))
+  assert.equal(isCompoundSuffixStem('Mazinkaiser', ['Mazinger: Mazinkaiser', 'Mazinkaiser']), false)
+  // The *match* set carries the separator-folded spelling alongside the punctuated one,
+  // and judging each parent in isolation let the folded copy go on vetoing — so every
+  // release stayed `no_match` even once the query went out under the right name.
+  assert.equal(
+    isCompoundSuffixStem('Mazinkaiser', ['Mazinger Mazinkaiser', 'Mazinger: Mazinkaiser', 'Mazinkaiser']),
+    false
+  )
+  const match = expandTitleVariants(['Mazinger: Mazinkaiser', 'Mazinkaiser'], {
+    forSearch: ['Mazinger: Mazinkaiser', 'Mazinkaiser']
+  })
+  assert.ok(match.titles.some((t) => /^Mazinkaiser$/i.test(t)), String(match.titles))
+  // One word *of* a multi-word segment is still a fragment, and a glued compound parent
+  // is untouched — those are the cases the guards were written for.
+  assert.ok(!pickTitlesForOr(createBaselineTitles(['Fena: Pirate Princess', 'princess']), 10).includes('princess'))
+  assert.ok(!pickTitlesForOr(createBaselineTitles(['Bakemonogatari', 'monogatari']), 10).includes('monogatari'))
+})
+
+ok('a colon with no space around it also ships as a hyphen', () => {
+  // Nyaa keeps an intra-word hyphen inside the token: `"Tamashii-hen"` matches,
+  // `"Tamashii hen"` and `"Tamashiihen"` both return nothing. So `Re-Stage!` — which is
+  // what a namer writes, `:` being illegal in a filename — is unreachable from every
+  // spelling the pipeline used to emit, and the show audited as having no index hits.
+  const restage = createBaselineTitles(['Re:Stage! Dream Days'])
+  assert.ok(restage.includes('Re-Stage! Dream Days'), String(restage))
+  const ghoul = createBaselineTitles(['Tokyo Ghoul:re'])
+  assert.ok(ghoul.includes('Tokyo Ghoul-re'), String(ghoul))
+  // The spaced colon keeps producing the spaced dash — a different token, different rows.
+  const magi = createBaselineTitles(['Magi: The Labyrinth of Magic'])
+  assert.ok(magi.includes('Magi - The Labyrinth of Magic'), String(magi))
+})
+
+ok('a numbered installment is also searchable by its franchise head', () => {
+  // `Towa no Quon 3: Mugen no Renza` is how metadata numbers an installment; releases
+  // put the number somewhere else entirely ("Towa No Quon - Movie 3") or ship one
+  // `Towanoquon Movie 1-6` batch, so the metadata spelling matched nothing while the
+  // bare head matches 42 rows. The number is what proves the head is a franchise name.
+  const quon = createBaselineTitles(['Towa no Quon 3: Mugen no Renza'])
+  assert.ok(quon.includes('Towa no Quon'), String(quon))
+  // A number that is part of the name, not an installment index, stays put.
+  assert.ok(!createBaselineTitles(['Mob Psycho 100']).some((t) => /^mob psycho$/i.test(t)))
+  assert.ok(!createBaselineTitles(['Ranma 1/2 2024']).some((t) => /^ranma$/i.test(t)))
+  assert.ok(!createBaselineTitles(['Megazone 23 XI']).some((t) => /^megazone$/i.test(t)))
+})
+
+ok('a long official title is also searchable by its first two segments', () => {
+  // Phrases match by adjacency, so a three-segment official title matches nothing at
+  // all once a namer shortens it — `NARUTO: Soyokazeden - Naruto to Mashin to Mitsu no
+  // Onegai Dattebayo!!` ships as `Naruto Soyokazeden Movie: …`. Two segments is the
+  // longest form that can still hit.
+  const naruto = createBaselineTitles(['NARUTO: Soyokazeden - Naruto to Mashin to Mitsu no Onegai Dattebayo!!'])
+  assert.ok(naruto.includes('NARUTO Soyokazeden'), String(naruto))
+  const gintama = createBaselineTitles(['Gintama.: Shirogane no Tamashii-hen - Kouhan-sen'])
+  assert.ok(gintama.includes('Gintama. Shirogane no Tamashii-hen'), String(gintama))
+  // Two segments is already the whole title — nothing to shorten, nothing emitted.
+  const fena = createBaselineTitles(['Fena: Pirate Princess'])
+  assert.ok(!fena.includes('Fena'), String(fena))
+})
+
+ok('a lone word from inside a longer alias never reaches the OR', () => {
+  // "princess" (from "Fena: Pirate Princess") filled the whole 75-row feed with
+  // unrelated shows and buried the real title. Position decides: a trailing/middle
+  // word is a fragment, a leading word is the show's own brand.
+  const fena = pickTitlesForOr(['kaizoku oujo', 'Fena: Pirate Princess', 'princess'], 10)
+  assert.ok(!fena.some((t) => /^princess$/i.test(t)), String(fena))
+  assert.ok(fena.some((t) => /kaizoku oujo/i.test(t)), String(fena))
+  // Leading-word brands stay searchable.
+  assert.ok(pickTitlesForOr(['Mono', 'mono: Weekend Animation'], 10).some((t) => /^mono$/i.test(t)))
+  assert.ok(pickTitlesForOr(['Yuusha', 'Yuusha Yamemasu'], 10).some((t) => /^yuusha$/i.test(t)))
+})
+
+ok('one-word titles get pinned to the episode number', () => {
+  // Nyaa prefix-matches a phrase's last term, so a one-word phrase is a prefix search:
+  // "magi" returns Magilumiere, "mono" returns Mononoke, "another" returns 75 rows of
+  // "...in Another World". Pinning the word against the episode restores the anchor.
+  const phrases = anchoredEpisodePhrases(['Dan Da Dan', 'Another'], [1], 1)
+  assert.ok(phrases.includes('"Another - 01"'), String(phrases))
+  assert.ok(phrases.includes('"Another S01E01"'), String(phrases))
+  // One-word titles sort first: they are the ones that cannot work unanchored, so a
+  // length cutoff must never be what drops them.
+  assert.equal(phrases[0], '"Another - 01"', String(phrases))
+
+  const specs = buildBaselineOrSearchSpecs(
+    tgt({ displayTitle: 'Another', titles: ['Another'], searchPriority: ['Another'], nextEpisode: 1, seasonHint: 1 }),
+    {}
+  )
+  const anchoredSpec = specs.find((x) => x.role === 'or_episode_anchored')
+  assert.ok(anchoredSpec, String(specs.map((x) => x.role)))
+  assert.ok(/"Another - 01"/.test(anchoredSpec.q), anchoredSpec.q)
+})
+
+ok('a multi-word title is anchored too when newer seasons own the feed', () => {
+  // ("Dr. STONE") (01|S01E01) returns 75 rows of S3/S4 batches — the feed is
+  // newest-first and a bare 01 matches "(01-24)". Writing the number into the phrase
+  // forces adjacency, which is the only thing that reaches season 1.
+  const specs = buildBaselineOrSearchSpecs(
+    tgt({
+      displayTitle: 'Dr. STONE',
+      titles: ['Dr. STONE', 'dr stone'],
+      searchPriority: ['Dr. STONE'],
+      nextEpisode: 1,
+      seasonHint: 1
+    }),
+    {}
+  )
+  const anchoredSpec = specs.find((x) => x.role === 'or_episode_anchored')
+  assert.ok(anchoredSpec, String(specs.map((x) => x.role)))
+  assert.ok(/"Dr. STONE - 01"/.test(anchoredSpec.q), anchoredSpec.q)
+  // Still one request, and only when the cheaper steps came back unusable.
+  assert.equal(specs.filter((x) => x.role === 'or_episode_anchored').length, 1)
+})
+
+ok('whole-series rips satisfy a catalog target without a batch marker', () => {
+  const paused = tgt({ listStatus: 'PAUSED', nextEpisode: 1 })
+  // The only upload for an older show is often an unlabelled series rip.
+  assert.equal(allowsSoftPackFallback(paused, 'Myself; Yourself [10bit DVD 480p]'), true)
+  // "+ OVA" is series *plus* extras, still the series.
+  assert.equal(allowsSoftPackFallback(paused, 'Kishin Houkou Demonbane (2006) + OVA [Shinsen-Subs]'), true)
+  // An extras-only release is not the series.
+  assert.equal(allowsSoftPackFallback(paused, 'Kishin Houkou Demonbane OVA [DVDRip]'), false)
+  assert.equal(allowsSoftPackFallback(paused, 'Some Show Movie [BD 1080p]'), false)
+  // A numbered single episode is not a pack.
+  assert.equal(allowsSoftPackFallback(paused, '[Group] Some Show - 05 [1080p]'), false)
+  // A currently-watching target takes one too — eligibility is not what keeps a pack
+  // out of the way, ranking is. Opting out explicitly is still honoured.
+  assert.equal(allowsSoftPackFallback(tgt({ listStatus: 'CURRENT', nextEpisode: 1 }), 'Some Show [DVD]'), true)
+  assert.equal(
+    allowsSoftPackFallback(tgt({ listStatus: 'CURRENT', nextEpisode: 1, allowPackFallback: false }), 'Some Show [DVD]'),
+    false
+  )
+})
+
+ok('sequel queries drop the bare franchise head', () => {
+  // A newer season airing fills the 75-row feed; an unmarked head matches every season
+  // and buries the one being searched. A marked spelling must already exist first.
+  const pool = ['Mushoku Tensei', 'Mushoku Tensei II', 'Mushoku Tensei S2']
+  assert.deepEqual(pickTitlesForOr(pool, 10, { seasonHint: 2 }).includes('Mushoku Tensei'), false)
+  assert.ok(pickTitlesForOr(pool, 10, { seasonHint: 1 }).includes('Mushoku Tensei'))
+  // A genuinely different alternate title is untouched even without a marker.
+  const alt = pickTitlesForOr(['Mushoku Tensei II', 'Jobless Reincarnation'], 10, { seasonHint: 2 })
+  assert.ok(alt.includes('Jobless Reincarnation'), String(alt))
+})
+
+ok('titles-only OR query is never a lone parenthesised group', () => {
+  // Nyaa returns zero rows for `("A"|"B")` with no AND'd term after it — the bare
+  // escalate silently found nothing until the parentheses were dropped.
+  const bare = buildBaselineOrSearchSpecs(
+    tgt({
+      displayTitle: 'Yani Neko',
+      titles: ['Yani Neko'],
+      searchPriority: ['Yani Neko'],
+      nextEpisode: 1,
+      seasonHint: 1
+    }),
+    { maxTitles: 6 }
+  ).find((s) => s.role === 'or_bare')
+  assert.ok(bare, 'expected an or_bare spec')
+  assert.equal(bare.q, '"Yani Neko"')
+  assert.ok(!/^\(.*\)$/.test(bare.q), bare.q)
+})
+
+ok('soft pack fallback for COMPLETED catalog batches', () => {
+  assert.equal(
+    allowsSoftPackFallback(
+      tgt({ listStatus: 'COMPLETED', nextEpisode: 1 }),
+      '[Group] DearS 01-12 Batch'
+    ),
+    true
+  )
+  assert.equal(
+    allowsSoftPackFallback(tgt({ listStatus: 'CURRENT', nextEpisode: 1 }), '[Group] DearS 01-12 Batch'),
+    true
+  )
+  // Eligible for every list status; only an explicit opt-out closes it.
+  for (const listStatus of ['COMPLETED', 'PAUSED', 'CURRENT', 'PLANNING', 'DROPPED', 'REPEATING']) {
+    assert.equal(packsAreAcceptable(tgt({ listStatus })), true, listStatus)
+  }
+  assert.equal(packsAreAcceptable(tgt({ listStatus: 'CURRENT', allowPackFallback: false })), false)
+})
+
+ok('a title with no distinctive spelling falls back to pack markers', () => {
+  // "Black Cat" is its own romaji/english/userPreferred with no synonyms, and a 2025
+  // show carries the phrase inside an English title — 75 rows of it, at every page.
+  // AND'ing a second group is the only thing left that shrinks the result set.
+  const specs = buildBaselineOrSearchSpecs(
+    tgt({
+      displayTitle: 'Black Cat',
+      titles: ['Black Cat'],
+      searchPriority: ['Black Cat'],
+      nextEpisode: 1,
+      seasonHint: 1
+    }),
+    {}
+  )
+  const pack = specs.find((s) => s.role === 'or_pack')
+  assert.ok(pack, String(specs.map((s) => s.role)))
+  assert.match(pack.q, /^\("black cat"\) \(batch\|complete\|BD\|DVD\)$/i)
+  // Last in the ladder — it costs a request only when everything before it failed.
+  assert.equal(specs[specs.length - 1].role, 'or_pack')
+})
+
+ok('an article-prefixed synonym does not disqualify the real title', () => {
+  // "The Slayers" made "Slayers" look like a word carved out of a longer title, so the
+  // query shipped as ("Slayers TV"|"the slayers") and matched nothing on the index.
+  for (const [bare, article] of [['Slayers', 'The Slayers'], ['Bleach', 'The Bleach'], ['Promise', 'A Promise']]) {
+    const picked = pickTitlesForOr(createBaselineTitles([bare, article]), 10, { seasonHint: 1 })
+    assert.ok(picked.includes(bare), `${bare} dropped: ${picked}`)
+  }
+  // Words genuinely lifted out of a longer title are still dropped.
+  assert.ok(!pickTitlesForOr(createBaselineTitles(['Fena: Pirate Princess', 'princess']), 10).includes('princess'))
+  assert.ok(!pickTitlesForOr(createBaselineTitles(['Bakemonogatari', 'monogatari']), 10).includes('monogatari'))
+})
+
+ok('translated titles never reach a query', () => {
+  // Nyaa's English-translated category is what this app searches, so a Spanish or
+  // Polish spelling can only spend budget a real spelling needed.
+  for (const t of [
+    'Mushoku Tensei II: Reencarnación desde cero',
+    'Me Apaixonei pela Vilã!',
+    'Konosuba Sois béni monde',
+    'Było sobie życie',
+    'Siamo fatti così'
+  ]) {
+    assert.equal(isNonSearchableLocaleTitle(t), true, t)
+  }
+  // Symbols are not a language — these are the shows' real names.
+  for (const t of ['C³', 'Ranma ½', 'SPY×FAMILY', 'Fate/kaleid liner Prisma☆Illya', 'Steins;Gate']) {
+    assert.equal(isNonSearchableLocaleTitle(t), false, t)
+  }
+  // ASCII translations carry no accent to spot, so ani.zip's language map is the tell.
+  const keys = localeTitleKeys({ titles: { 'x-jat': 'serial experiments lain', en: 'Serial Experiments Lain', pl: 'Wirtualna Lain' } })
+  assert.equal(isNonSearchableLocaleTitle('Wirtualna Lain', keys), true)
+  assert.equal(isNonSearchableLocaleTitle('serial experiments lain', keys), false)
+  // And they are gone from the query funnel, not merely ranked down.
+  const titles = createBaselineTitles(['Watashi no Oshi wa Akuyaku Reijou', 'Me Enamoré de la Villana'])
+  assert.ok(!titles.some((t) => /enamor/i.test(t)), String(titles))
+})
+
+ok('the title budget covers distinct names before spellings of one name', () => {
+  // orTitleNoiseScore folds the pool index into its score, so every title scored
+  // uniquely and generation order decided everything: Mushoku Tensei II Part 2 spent
+  // all 14 slots on "Jobless Reincarnation" permutations (Season 2 / S2 / (2024) /
+  // Cour 2) and never reached the romaji Erai-raws actually uses.
+  const titles = createBaselineTitles([
+    'Mushoku Tensei: Jobless Reincarnation Season 2 Part 2',
+    'Mushoku Tensei: Jobless Reincarnation S2 Part 2',
+    'Mushoku Tensei: Jobless Reincarnation Season 2 (2024)',
+    'Mushoku Tensei: Jobless Reincarnation Season 2 Cour 2',
+    'Mushoku Tensei II: Isekai Ittara Honki Dasu Part 2'
+  ])
+  const picked = pickTitlesForOr(titles, 6, { seasonHint: 2 })
+  assert.ok(
+    picked.some((t) => /Isekai Ittara Honki Dasu/i.test(t)),
+    `romaji crowded out: ${picked}`
+  )
+})
+
+await okAsync('a split cour is searchable under its parent season', async () => {
+  // Most groups never split the cour: AniList's "Part 2 episode 1" ships as
+  // "Mushoku Tensei S2 - 13" and "Mahoutsukai no Yome S2 - 24", counting straight
+  // through the season. No Part-2 spelling matches those, so whole groups
+  // (SubsPlease, ASW) were invisible on exactly the shows AniList splits.
+  const parents = parentSeasonTitles(
+    ['Mushoku Tensei: Jobless Reincarnation Season 2 Part 2', 'Mahoutsukai no Yome SEASON 2 Part 2'],
+    2
+  )
+  assert.ok(parents.includes('Mushoku Tensei S2'), String(parents))
+  assert.ok(parents.includes('Mahoutsukai no Yome S2'), String(parents))
+  // Season-marked, so the unmarked-sequel-head rule has nothing to drop.
+  assert.ok(parents.every((t) => /\bS\d|Season \d/i.test(t)), String(parents))
+  assert.deepEqual(parentSeasonTitles(['Some Show'], 1), [])
+
+  const specs = buildBaselineOrSearchSpecs(
+    tgt({
+      displayTitle: 'Mushoku Tensei II: Isekai Ittara Honki Dasu Part 2',
+      titles: ['Mushoku Tensei: Jobless Reincarnation Season 2 Part 2'],
+      searchPriority: ['Mushoku Tensei: Jobless Reincarnation Season 2 Part 2'],
+      nextEpisode: 1,
+      mappedEpisode: 13,
+      seasonHint: 2
+    }),
+    { includeAbsolute: true }
+  )
+  const parent = specs.find((s) => s.role === 'or_episode_parent')
+  assert.ok(parent, String(specs.map((s) => s.role)))
+  assert.match(parent.q, /"Mushoku Tensei S2"/)
+  // The season-continuous number has to ride along, or the name alone finds cour 1.
+  assert.ok(orQueryEpisodeTokens(parent.q).includes('13'), parent.q)
+})
+
+await okAsync('a Cour/Part ordinal is not an episode number', async () => {
+  // "Season 2 Cour 2" parsed as episode 2, so a whole-cour box set resolved as episode
+  // 2 of the season and was rejected as the wrong episode.
+  const box = await parseReleaseTitle('[ZeroBuild] Mushoku Tensei: Jobless Reincarnation Season 2 Cour 2 (WEB CR 1080p x264 8-bit E-AC-3)')
+  assert.equal(String(box.episodeNumber ?? ''), '')
+  // The ordinal only loses when that number appears nowhere else in the name.
+  const numbered = await parseReleaseTitle('[Group] Some Show Cour 2 - 03 [1080p]')
+  assert.equal(String(numbered.episodeNumber ?? ''), '03')
+  const sameNumber = await parseReleaseTitle('[Group] Some Show Season 2 - 02 [1080p]')
+  assert.equal(String(sameNumber.episodeNumber ?? ''), '02')
+})
+
+ok('a cour/season box set is a pack, not a numbered single', () => {
+  const done = tgt({ listStatus: 'COMPLETED', nextEpisode: 1 })
+  assert.equal(allowsSoftPackFallback(done, "[ZR] The Ancient Magus' Bride Season 2 Part 2 (BD Remux AVC TrueHD)"), true)
+  assert.equal(allowsSoftPackFallback(done, '[Group] Some Show S2 [BD 1080p]'), true)
+  // The span digits must not be the only reason it passes — a real single still fails.
+  assert.equal(allowsSoftPackFallback(done, '[Group] Some Show Season 2 - 05 [1080p]'), false)
+  assert.equal(allowsSoftPackFallback(done, '[Group] Some Show S02E05 [1080p]'), false)
+})
+
+ok('a one-word head split off a comma is not a search stem', () => {
+  // "Watashi" phrase-matches half of Nyaa; the enriched stem covers everything it would.
+  const stems = titleStems('Watashi, Nouryoku wa Heikinchi de tte Itta yo ne!')
+  assert.ok(!stems.includes('Watashi'), String(stems))
+  assert.ok(stems.some((s) => /^Watashi Nouryoku/.test(s)), String(stems))
+  // Multi-word heads are untouched — those are real short forms.
+  assert.ok(titleStems('Kaguya-sama wa Kokurasetai: Tensai-tachi no Renai Zunousen')
+    .includes('Kaguya-sama wa Kokurasetai'))
+  assert.ok(titleStems('Fate/stay night: Unlimited Blade Works').includes('Fate/stay night'))
+})
+
+ok('a pack ranks like a single — size is handled by file selection, not by rank', () => {
+  const engine = defaultSortEngine()
+  const settingsLike = { resolution: '1080', sortEngine: engine }
+  const make = (title, episodeNumber, seeders) => {
+    const r = {
+      title,
+      seeders,
+      trusted: false,
+      parseObject: { videoResolution: '1080', episode_number: episodeNumber },
+      preferenceRank: 50
+    }
+    enrichResultScores(r, { preferredResolution: '1080', preferredCodecs: engine.preferredCodecs })
+    return r
+  }
+  const single = make('[Group] Some Show - 01 [1080p]', '01', 5)
+  const batch = make('[Group] Some Show 01-12 [1080p]', '01-12', 900)
+  // Same encode, far better seeded → the batch wins on the ordinary sort. Only the
+  // wanted episode's file is downloaded, so it costs no more than the single would.
+  assert.ok(compareReleaseCandidates(batch, single, { settings: settingsLike }) < 0)
+  // The span is still knowable — the download path needs it to pick files.
+  assert.equal(episodeSpanRank(single), 0)
+  assert.equal(episodeSpanRank(batch), 1)
+  assert.equal(episodeSpanRank(make('[Group] Some Show [1080p BD]', null, 900)), 1)
+})
+
+ok('only the wanted episode is taken out of a pack', () => {
+  const pack = [
+    '[Group] Some Show - 01 [1080p].mkv',
+    '[Group] Some Show - 02 [1080p].mkv',
+    '[Group] Some Show - 03 [1080p].mkv',
+    '[Group] Some Show - NCOP [1080p].mkv'
+  ]
+  assert.deepEqual(wantedEpisodeFileIndexes(pack, [2]), [1])
+  assert.deepEqual(wantedEpisodeFileIndexes(pack, [1, 3]), [0, 2])
+  // Extras never count as an episode, whatever number follows them.
+  assert.equal(episodeFromFileName('[Group] Some Show - NCOP [1080p].mkv'), null)
+  // Underscored / bare-number batch naming still resolves.
+  assert.equal(episodeFromFileName('Some_Show_07.mkv'), 7)
+  assert.equal(episodeFromFileName('Some Show 07 (BD 1080p).mkv'), 7)
+  assert.equal(episodeFromFileName('[Group] Some Show S02E05 [1080p].mkv'), 5)
+  // Resolutions, codecs and bit depths are not episodes.
+  assert.equal(episodeFromFileName('Some Show [1080p][x265][10bit].mkv'), null)
+
+  // `Ep01` glued to its number: the bare-number scan needs a delimiter on both sides,
+  // so these read as nothing at all and a whole pack became unselectable. Found on an
+  // Elysium FLCL pack, where every file is `FLCL.EP<n>(BD...)`.
+  assert.equal(episodeFromFileName('[Elysium]FLCL.EP3(BD.1080p.AAC)[2469E954].mkv'), 3)
+  assert.equal(episodeFromFileName('[ANIX] Fullmetal Alchemist Brotherhood - Ep01 [BD 1080p].mkv'), 1)
+  assert.equal(episodeFromFileName('[Group] Some Show - EP01 [1080p].mkv'), 1)
+  assert.equal(episodeFromFileName('[Group] Some Show Ep 01 [1080p].mkv'), 1)
+  // A bare `E` must stay unaccepted or codec tags become episodes.
+  assert.equal(episodeFromFileName('[Group] Some Show [E-AC-3][1080p].mkv'), null)
+  assert.deepEqual(
+    wantedEpisodeFileIndexes(
+      [1, 2, 3].map((n) => `[Elysium]FLCL(BD)\\[Elysium]FLCL.EP${n}(BD.1080p.AAC).mkv`),
+      [3]
+    ),
+    [2]
+  )
+
+  // No opinion → caller downloads everything. Never "select nothing".
+  assert.deepEqual(wantedEpisodeFileIndexes(pack, []), [])
+  assert.deepEqual(wantedEpisodeFileIndexes(pack, [99]), [])
+  assert.deepEqual(wantedEpisodeFileIndexes(['Some Show [1080p].mkv'], [1]), [])
+})
+
+ok('multi-episode files match on every episode they carry', () => {
+  // Real Bakugan pack shape: Netflix two-parters shipped one file per pair. Reading
+  // only the opening number made every even episode unfindable, which dropped the
+  // selection to empty and had the client take all 50 files to watch one.
+  const lazy = [
+    'Bakugan.Battle.Planet.S01.1080p.NF.WEB-DL.DDP5.1.x264-LAZY\\Bakugan.Battle.Planet.S01E01.1080p.NF.WEB-DL.DDP5.1.x264-LAZY.mkv',
+    'Bakugan.Battle.Planet.S01.1080p.NF.WEB-DL.DDP5.1.x264-LAZY\\Bakugan.Battle.Planet.S01E02E03.1080p.NF.WEB-DL.DDP5.1.x264-LAZY.mkv',
+    'Bakugan.Battle.Planet.S01.1080p.NF.WEB-DL.DDP5.1.x264-LAZY\\Bakugan.Battle.Planet.S01E04E05.1080p.NF.WEB-DL.DDP5.1.x264-LAZY.mkv',
+    'Bakugan.Battle.Planet.S01.1080p.NF.WEB-DL.DDP5.1.x264-LAZY\\Bakugan.Battle.Planet.S01E24.1080p.NF.WEB-DL.DDP5.1.x264-LAZY.mkv'
+  ]
+  assert.deepEqual(wantedEpisodeFileIndexes(lazy, [3]), [1], 'ep 3 lives in the E02E03 file')
+  assert.deepEqual(wantedEpisodeFileIndexes(lazy, [2]), [1])
+  assert.deepEqual(wantedEpisodeFileIndexes(lazy, [5]), [2])
+  assert.deepEqual(wantedEpisodeFileIndexes(lazy, [1]), [0])
+  assert.deepEqual(wantedEpisodeFileIndexes(lazy, [24]), [3])
+  // A pair spanning two wanted episodes is still one file, not two hits.
+  assert.deepEqual(wantedEpisodeFileIndexes(lazy, [2, 3]), [1])
+  // Episodes the pack genuinely lacks still mean "no opinion".
+  assert.deepEqual(wantedEpisodeFileIndexes(lazy, [99]), [])
+
+  // The run itself, independent of selection.
+  assert.deepEqual(explicitEpisodesFromTitle('Show.S01E02E03.1080p.mkv'), [2, 3])
+  assert.deepEqual(explicitEpisodesFromTitle('Show.S01E02-E03.1080p.mkv'), [2, 3])
+  assert.deepEqual(explicitEpisodesFromTitle('Show.S01E02-03.1080p.mkv'), [2, 3])
+  assert.deepEqual(explicitEpisodesFromTitle('Show.S01E24.1080p.mkv'), [24])
+  assert.deepEqual(explicitEpisodesFromTitle('Show - 02-03 [1080p].mkv'), [2, 3])
+  assert.deepEqual(explicitEpisodesFromTitle('Show - 04 [1080p].mkv'), [4])
+  assert.deepEqual(explicitEpisodesFromTitle('Show [1080p].mkv'), [])
+  // Language / part suffixes sit after the run and must not extend it.
+  assert.deepEqual(explicitEpisodesFromTitle('Show.S01E41E42.It.1080p.mkv'), [41, 42])
+  assert.deepEqual(explicitEpisodesFromTitle('Show.S01E70E71.Part2.1080p.mkv'), [70, 71])
+  assert.deepEqual(explicitEpisodesFromTitle('Show.S01E02E03E04.mkv'), [2, 3, 4])
+  // A resolution hanging off a dash is not the next episode.
+  assert.deepEqual(explicitEpisodesFromTitle('Show.S01E02-720p.mkv'), [2])
+  assert.deepEqual(explicitEpisodesFromTitle('Show.S01E05-1080p.mkv'), [5])
+  // Backwards or implausible runs collapse to the opener.
+  assert.deepEqual(explicitEpisodesFromTitle('Show.S01E05-02.mkv'), [5])
+  assert.deepEqual(explicitEpisodesFromTitle('Show.S01E02-99.mkv'), [2])
+
+  // The single-value reader keeps its old contract: where the file starts.
+  assert.equal(episodeFromFileName('Show.S01E02E03.1080p.mkv'), 2)
+  assert.deepEqual(episodesFromFileName('Show.S01E02E03.1080p.mkv'), [2, 3])
+})
+
+ok('OVA / Special targets pick extras files out of a parent pack', () => {
+  const yuru = [
+    'Yuru Camp\\OVA\\Show - S00E01 - Room Camp.mkv',
+    'Yuru Camp\\OVA\\Show - S00E02 - Tall-Tale Camp.mkv',
+    'Yuru Camp\\Season 1\\Show - S01E01 - Mount Fuji.mkv',
+    'Yuru Camp\\Season 1\\Show - S01E02 - Welcome to the Outdoor Activity Club.mkv'
+  ]
+  // OVA ep1 must not also pull S01E01.
+  assert.deepEqual(wantedEpisodeFileIndexes(yuru, [1], { extrasTarget: true }), [0])
+  assert.deepEqual(wantedEpisodeFileIndexes(yuru, [2], { extrasTarget: true }), [1])
+  // Ordinary TV ep1 prefers the main-series file over S00E01.
+  assert.deepEqual(wantedEpisodeFileIndexes(yuru, [1]), [2])
+
+  const wolf = [
+    "Wolf's Rain\\Wolfs.Rain.01.Multi.mkv",
+    "Wolf's Rain\\Wolfs.Rain.Ova. E27.Multi.mkv",
+    "Wolf's Rain\\Wolfs.Rain.Ova. E28.Multi.mkv",
+    "Wolf's Rain\\Wolfs.Rain.Ova. E29.Multi.mkv",
+    "Wolf's Rain\\Wolfs.Rain.Ova. E30.Final.Multi.mkv"
+  ]
+  // Absolute OVA numbering with no ani.zip map: take every OVA file, not the TV pack.
+  assert.deepEqual(wantedEpisodeFileIndexes(wolf, [1], { extrasTarget: true }), [1, 2, 3, 4])
+  assert.equal(episodeFromFileName(wolf[1], { allowContentExtras: true }), 27)
+
+  const mob = [
+    'Pack\\Mob Psycho 100 - 01.mkv',
+    'Pack\\Season 02\\Mob Psycho 100 Season 02 - 01.mkv',
+    'Pack\\Season 02\\OVA\\Mob Psycho 100 S2 OVA.mkv',
+    'Pack\\Specials\\Mob Psycho 100 - S00E01.mkv',
+    'Pack\\NC\\ED Episode 01.mkv'
+  ]
+  // Mini targets prefer S00/Specials over the S2 OVA featurette.
+  assert.deepEqual(
+    wantedEpisodeFileIndexes(mob, [1], { extrasTarget: true, extrasKind: 'mini' }),
+    [3]
+  )
+  // Without kind: S2 OVA parses as ep 2 ("S2"), S00E01 as ep 1.
+  assert.deepEqual(wantedEpisodeFileIndexes(mob, [1], { extrasTarget: true }), [3])
+  assert.deepEqual(wantedEpisodeFileIndexes(mob, [2], { extrasTarget: true }), [2])
+  // Junk NCED stays null even when content extras are allowed.
+  assert.equal(episodeFromFileName('Show - NCED 01.mkv', { allowContentExtras: true }), null)
 })
 
 ok('sort Sum order beats seeder hard-gate (HEVC vs AVC)', () => {
@@ -1210,7 +2963,7 @@ ok('sort Sum order beats seeder hard-gate (HEVC vs AVC)', () => {
 })
 
 console.log('golden corpus')
-for (const row of SEARCH_STEM_CORPUS) {
+for (const row of [...SEARCH_STEM_CORPUS, ...LIVE_QUERY_CORPUS]) {
   ok(`corpus:${row.id}`, () => {
     const { searchQueries, titles } = expandTitleVariants(row.inputTitles, {
       forSearch: row.inputTitles,
@@ -1254,44 +3007,33 @@ for (const row of SEARCH_STEM_CORPUS) {
         `${row.id}: must not match ${release}`
       )
     }
-    if (row.episode) {
-      const qs = buildSearchQueries(
-        tgt({
-          nextEpisode: row.episode,
-          seasonHint: row.seasonHint || undefined,
-          absoluteEpisode: row.absoluteEpisode || undefined,
-          title: row.inputTitles?.[0],
-          english: row.inputTitles?.[1],
-          displayTitle: row.inputTitles?.[0],
-          titles,
-          searchQueries,
-          preferredGroup: undefined
-        }),
-        settings(),
-        { maxQueries: row.budgetMaxQueries || 4, bareStem: true }
-      )
-      assert.equal(
-        row.allowSkipBareStem ? true : qs[0]?.role === 'bare_stem',
-        true,
-        `${row.id}: first query should be bare_stem, got ${qs[0]?.role} ${qs[0]?.q}`
-      )
+    // Live cheap+expand query assertions only when explicitly opted in.
+    // Legacy budgetMust* rows targeted the retired 4-slot ranker — stems/releases remain.
+    if (row.episode && row.assertLiveQueries) {
+      const target = tgt({
+        nextEpisode: row.episode,
+        seasonHint: row.seasonHint || undefined,
+        absoluteEpisode: row.absoluteEpisode || undefined,
+        title: row.inputTitles?.[0],
+        english: row.inputTitles?.[1],
+        displayTitle: row.inputTitles?.[0],
+        titles,
+        searchQueries,
+        preferredGroup: undefined
+      })
+      const cheap = buildCheapSearchQueries(target, settings(), { maxQueries: 3 })
+      const qs = buildSearchQueries(target, settings(), { maxQueries: row.budgetMaxQueries || 13 })
+      assert.ok(qs.length > 0, `${row.id}: expected production queries, got none`)
       for (const re of row.budgetMustInclude || []) {
         assert.ok(
-          qs.some((q) => re.test(q.q)),
-          `${row.id}: budget missing ${re} in ${JSON.stringify(qs.map((q) => q.q))}`
+          liveOrCovers(re, qs, row.episode),
+          `${row.id}: live query missing ${re} @ ep ${row.episode} in ${JSON.stringify(qs.map((q) => q.q))}`
         )
       }
       for (const re of row.budgetMustNotInclude || []) {
         assert.ok(
-          !qs.some((q) => re.test(q.q)),
-          `${row.id}: budget forbidden ${re} in ${JSON.stringify(qs.map((q) => q.q))}`
-        )
-      }
-      // Skip absolute-ep budget check when the fixture opts into divergent-alt reservation.
-      if (!row.budgetMustInclude?.length && row.absoluteEpisode && row.absoluteEpisode !== row.episode) {
-        assert.ok(
-          qs.some((q) => q.episode === row.absoluteEpisode),
-          `${row.id}: absolute ep ${row.absoluteEpisode} missing from ${JSON.stringify(qs.map((q) => q.q))}`
+          !cheap.some((q) => re.test(q.q)),
+          `${row.id}: cheap wave forbidden ${re} in ${JSON.stringify(cheap.map((q) => q.q))}`
         )
       }
     }
@@ -1302,7 +3044,8 @@ ok('simple title bag mirrors baseline createTitles season rewrite', () => {
   const titles = createSimpleTitles(['Foo Season 2', 'Bar 2nd Season', 'x'])
   assert.ok(titles.some((t) => /Foo S2/i.test(t)))
   assert.ok(titles.some((t) => /Bar S2/i.test(t)))
-  assert.ok(!titles.includes('x'))
+  // Ultra-short brands stay for match-only (K/X/F); not dropped as noise.
+  assert.ok(titles.some((t) => /^x$/i.test(t)))
 })
 
 ok('cheap wave stays ≤3 and includes dashed + alt twin', () => {
@@ -1337,8 +3080,1818 @@ ok('expand wave adds Season N romaji without duplicating cheap qs', () => {
     maxQueries: 10,
     excludeQs: cheap.map((q) => q.q)
   })
+  const live = [...cheap, ...expand]
   assert.ok(expand.every((q) => !cheap.some((c) => c.q === q.q)))
-  assert.ok(expand.some((q) => /kanojo\s+mo\s+kanojo\s+Season\s+2\s+-\s+04/i.test(q.q)))
+  // Season N dashed often lands in cheap; expand then adds SxxExx / ordinal / Roman.
+  assert.ok(live.some((q) => /kanojo\s+mo\s+kanojo\s+Season\s+2\s+-\s+04/i.test(q.q)))
+  assert.ok(expand.some((q) => /kanojo\s+mo\s+kanojo\s+(?:S02E04|2nd\s+Season\s+-\s+04|II\s+-\s+04)/i.test(q.q)))
+})
+
+console.log('nyaa HTML transport')
+// One real listing row, verbatim from nyaa.si, including the comments anchor that
+// shares the /view/ prefix and the HTML entity in the title.
+const NYAA_ROW_HTML = `
+<tr class="danger">
+  <td><a href="/?c=1_2" title="Anime - English-translated"><img src="/x.png" class="category-icon"></a></td>
+  <td colspan="2">
+    <a href="/view/1651324#comments" class="comments" title="6 comments"><i class="fa fa-comments-o"></i>6</a>
+    <a href="/view/1651324" title="[Anime Time] Re:Zero (Season 01 + Director&#39;s Cut) [Batch]">[Anime Time] Re:Zero (Season 01 + Director&#39;s Cut) [Batch]</a>
+  </td>
+  <td class="text-center">
+    <a href="/download/1651324.torrent"><i class="fa fa-fw fa-download"></i></a>
+    <a href="magnet:?xt=urn:btih:FBC22EEE1D56D57A6F8D6F105151FB4C94915852&amp;dn=x&amp;tr=http%3A%2F%2Fnyaa.tracker.wf%3A7777%2Fannounce"><i class="fa fa-fw fa-magnet"></i></a>
+  </td>
+  <td class="text-center">26.7 GiB</td>
+  <td class="text-center" data-timestamp="1679332450">2023-03-20 17:14</td>
+  <td class="text-center">303</td>
+  <td class="text-center">89</td>
+  <td class="text-center">12174</td>
+</tr>
+<tr class="success">
+  <td><a href="/?c=1_2" title="Anime"><img src="/x.png"></a></td>
+  <td colspan="2"><a href="/view/2095511" title="[SubsPlease] Show - 01 (1080p) [ABCD1234].mkv">[SubsPlease] Show - 01 (1080p) [ABCD1234].mkv</a></td>
+  <td class="text-center">
+    <a href="/download/2095511.torrent"></a>
+    <a href="magnet:?xt=urn:btih:ace4b3b8c0602426c22cc4b34be91b89a9804c5c&amp;dn=y"></a>
+  </td>
+  <td class="text-center">1.4 GiB</td>
+  <td class="text-center" data-timestamp="1775656994">2026-04-08 14:03</td>
+  <td class="text-center">1,204</td>
+  <td class="text-center">0</td>
+  <td class="text-center">9331</td>
+</tr>`
+
+ok('parses both listing rows', () => {
+  assert.equal(parseNyaaHtml(NYAA_ROW_HTML).length, 2)
+})
+ok('the comments anchor never wins the title', () => {
+  const [row] = parseNyaaHtml(NYAA_ROW_HTML)
+  // "6 comments" shares the /view/ href prefix; only the bare view href is the title.
+  assert.equal(row.title, "[Anime Time] Re:Zero (Season 01 + Director's Cut) [Batch]")
+})
+ok('row class carries trusted / remake', () => {
+  const [remake, trusted] = parseNyaaHtml(NYAA_ROW_HTML)
+  assert.equal(remake.remake, true)
+  assert.equal(remake.trusted, false)
+  assert.equal(trusted.trusted, true)
+  assert.equal(trusted.remake, false)
+})
+ok('reads size and seeders from the trailing columns', () => {
+  const [remake, trusted] = parseNyaaHtml(NYAA_ROW_HTML)
+  assert.equal(remake.size, '26.7 GiB')
+  assert.equal(remake.seeders, 303)
+  // Thousands separators appear once a torrent is popular enough to matter.
+  assert.equal(trusted.seeders, 1204)
+})
+ok('lowercases the infoHash out of the magnet', () => {
+  const [row] = parseNyaaHtml(NYAA_ROW_HTML)
+  assert.equal(row.infoHash, 'fbc22eee1d56d57a6f8d6f105151fb4c94915852')
+})
+ok('link keeps the .torrent shape RSS provides', () => {
+  const [row] = parseNyaaHtml(NYAA_ROW_HTML)
+  assert.equal(row.link, 'https://nyaa.si/download/1651324.torrent')
+})
+ok('no sort key unless asked — default listing is newest-first like RSS', () => {
+  assert.equal(nyaaHtmlUrl({ q: 'test' }), 'https://nyaa.si/?f=0&c=1_2&q=test')
+})
+ok('sort and paging are emitted only when they change the result', () => {
+  assert.equal(
+    nyaaHtmlUrl({ q: 'test', sort: 'seeders', order: 'desc', page: 2 }),
+    'https://nyaa.si/?f=0&c=1_2&q=test&s=seeders&o=desc&p=2'
+  )
+  assert.ok(!nyaaHtmlUrl({ q: 'test', sort: 'seeders', page: 1 }).includes('p='))
+})
+ok('empty query yields no url', () => {
+  assert.equal(nyaaHtmlUrl({ q: '   ' }), '')
+})
+
+console.log('title expansion hygiene')
+ok('a stem that already states its season gets no second one', () => {
+  // "mushokutensei s2p2 Season 2" and "mushoku tensei ii S2" are strings no release
+  // carries. They cost match time and are extra chances to match the wrong show.
+  assert.equal(declaresSeasonAlready('mushokutensei s2p2'), true)
+  assert.equal(declaresSeasonAlready('mushoku tensei s2'), true)
+  assert.equal(declaresSeasonAlready('mushoku tensei ii'), true)
+  assert.equal(declaresSeasonAlready('Show Season 2'), true)
+  assert.equal(declaresSeasonAlready('Show Part 2'), true)
+  // …but a plain title still gets its season forms generated.
+  assert.equal(declaresSeasonAlready('mushoku tensei'), false)
+  assert.equal(declaresSeasonAlready('kakegurui'), false)
+})
+ok('a marker left without its number is not a title', () => {
+  assert.equal(isDanglingStructuralStem('Mushoku Tensei Jobless Reincarnation Season'), true)
+  assert.equal(isDanglingStructuralStem('Show Part'), true)
+  // Numbered or named ones are real and must survive — this is what Erai indexes.
+  assert.equal(isDanglingStructuralStem('Ishura 2nd Season'), false)
+  assert.equal(isDanglingStructuralStem('Attack on Titan Final Season'), false)
+  assert.equal(isDanglingStructuralStem('Show Season 2'), false)
+  assert.equal(isDanglingStructuralStem('Mushoku Tensei'), false)
+})
+
+console.log('bare sequel digit before an extras marker')
+ok('a sequel digit is a season even when an extra follows it', () => {
+  // "KonoSuba 3 - OVA 01" is season 3's bonus episode. Read as null it satisfied the
+  // season 1 target, because the episode "01" lined up. Extras are the releases most
+  // likely to carry a bare sequel digit — they are named for the season that shipped them.
+  assert.equal(releaseSeasonFromTitle('Kono Subarashii Sekai ni Shukufuku wo! 3 - OVA 01'), 3)
+  assert.equal(releaseSeasonFromTitle('Kono Subarashii Sekai ni Shukufuku wo! 3 OVA'), 3)
+  assert.equal(releaseSeasonFromTitle('Kono Subarashii Sekai ni Shukufuku o! 3 Bonus Stage'), 3)
+  assert.equal(releaseSeasonFromTitle('Kono Subarashii Sekai ni Shukufuku wo! 2 - Special'), 2)
+  assert.equal(releaseSeasonFromTitle('Show 3 NCED'), 3)
+})
+ok('the plain sequel-digit and title-digit rules are unchanged', () => {
+  assert.equal(releaseSeasonFromTitle('Kono Subarashii Sekai ni Shukufuku wo! 3 - 01'), 3)
+  assert.equal(releaseSeasonFromTitle('Psycho-Pass 2 - 01'), 2)
+  // A leading numeral with no word before it is a name, not a season.
+  assert.equal(releaseSeasonFromTitle('86 - 01'), null)
+  assert.equal(releaseSeasonFromTitle('Ranma 1/2 - 01'), null)
+})
+
+console.log('season gate vs id-addressed hosts')
+await okAsync('an explicit wrong season is rejected even from an id-addressed host', async () => {
+  // KonoSuba: AnimeTosho served a season-1 BluRay pack for the season-2 target because
+  // `host === 'animetosho'` waived the season check wholesale.
+  const target = tgt({ nextEpisode: 1, seasonHint: 2, titles: ['Kono Subarashii Sekai ni Shukufuku wo! 2', 'KonoSuba'] })
+  const title = "KonoSuba.God's.Blessing.On.This.Wonderful.World.S01.v2.1080p.BluRay.Dual-Audio.Opus.2.0.x265"
+  const parsed = await parseReleaseTitle(title)
+  assert.equal(Number(parsed.animeSeason), 1, 'precondition: parser lifts the season out')
+  const r = await resolveReleaseToTarget(parsed, target, { host: 'animetosho', releaseTitle: title })
+  assert.equal(r.ok, false)
+})
+await okAsync('the right season from an id-addressed host still passes', async () => {
+  const target = tgt({ nextEpisode: 1, seasonHint: 2, titles: ['Kono Subarashii Sekai ni Shukufuku wo! 2', 'KonoSuba'] })
+  const title = 'KonoSuba S2 - 01 [1080p]'
+  const parsed = await parseReleaseTitle(title)
+  const r = await resolveReleaseToTarget(parsed, target, { host: 'animetosho', releaseTitle: title })
+  assert.equal(r.ok, true)
+})
+await okAsync('a multi-season pack covering the target is still accepted', async () => {
+  // The span rule has to keep winning over the tightened season gate: "S1 + S2" declares
+  // season 1 first, and a naive read would reject it for a season-2 target even though
+  // the pack demonstrably contains season 2.
+  const target = tgt({ nextEpisode: 1, seasonHint: 2, latestAired: 10, titles: ['Konosuba', 'Kono Subarashii Sekai ni Shukufuku wo! 2'] })
+  const title = '[Salieri] Konosuba S1 + S2 BD (1080P) (HDR) [Dual Audio]'
+  const parsed = await parseReleaseTitle(title)
+  const r = await resolveReleaseToTarget(parsed, target, { host: 'nyaa', releaseTitle: title })
+  assert.equal(r.ok, true)
+})
+await okAsync('a pack of only the wrong season is rejected', async () => {
+  const target = tgt({ nextEpisode: 1, seasonHint: 2, latestAired: 10, titles: ['Konosuba', 'Kono Subarashii Sekai ni Shukufuku wo! 2'] })
+  const title = '[Salieri] Konosuba S1 BD (1080P) (HDR) [Dual Audio]'
+  const parsed = await parseReleaseTitle(title)
+  const r = await resolveReleaseToTarget(parsed, target, { host: 'nyaa', releaseTitle: title })
+  assert.equal(r.ok, false)
+})
+
+console.log('group affinity ranking')
+ok('the established group outranks everything, SeaDex included', () => {
+  // Half a season in Erai-raws and half in SubsPlease is the failure users actually
+  // notice — mismatched subtitle styling, fonts and naming mid-season. Consistency wins
+  // over a marginally better score, and over SeaDex's curation.
+  //
+  // Passed as `lastPlayedGroup`: this is the group the user *took*, which is the signal that
+  // outranks curation. A group merely pinned in settings does not — see the gate-order block.
+  const seadexRow = { title: '[SubsPlease] Show - 01', parseObject: { release_group: 'SubsPlease' }, seeders: 900, seadex: true, seadexBest: true, qualityScore: 400, totalScore: 400 }
+  const lastUsed = { title: '[Erai-raws] Show - 01', parseObject: { release_group: 'Erai-raws' }, seeders: 40, qualityScore: 200, totalScore: 200 }
+  const order = [seadexRow, lastUsed].sort((a, b) => compareWithSortEngine(a, b, {
+    sortEngine: defaultSortEngine(), lastPlayedGroup: 'Erai-raws'
+  }))
+  assert.equal(order[0].parseObject.release_group, 'Erai-raws')
+})
+ok('group folding is case and punctuation insensitive', () => {
+  const a = { title: 'x', parseObject: { release_group: 'erai-raws' }, seeders: 1, qualityScore: 1, totalScore: 1 }
+  const b = { title: 'y', parseObject: { release_group: 'SubsPlease' }, seeders: 900, qualityScore: 500, totalScore: 500 }
+  const order = [b, a].sort((x, y) => compareWithSortEngine(x, y, {
+    sortEngine: defaultSortEngine(), preferredGroup: 'Erai-raws'
+  }))
+  assert.equal(order[0].parseObject.release_group, 'erai-raws')
+})
+ok('with no preference recorded the ranking is untouched', () => {
+  // Must be completely inert on a first episode.
+  const a = { title: 'x', parseObject: { release_group: 'A' }, seeders: 10, qualityScore: 100, totalScore: 100 }
+  const b = { title: 'y', parseObject: { release_group: 'B' }, seeders: 900, qualityScore: 500, totalScore: 500 }
+  const withNone = [a, b].sort((x, y) => compareWithSortEngine(x, y, { sortEngine: defaultSortEngine() }))
+  const withEmpty = [a, b].sort((x, y) => compareWithSortEngine(x, y, { sortEngine: defaultSortEngine(), preferredGroup: '' }))
+  assert.equal(withNone[0].parseObject.release_group, 'B')
+  assert.equal(withEmpty[0].parseObject.release_group, 'B')
+})
+
+console.log('prelude gate order: resolution → last-played → seadex → pinned')
+{
+  const engine = defaultSortEngine()
+  const row = (o) => ({ title: o.title || 'x', parseObject: { release_group: o.group || '' }, seeders: o.seeders ?? 50, ...o })
+  /** Sort a pair and report which title leads. */
+  const lead = (a, b, opts) => [a, b].sort((x, y) => compareSortPrelude(x, y, { sortEngine: engine, ...opts }))[0].title
+
+  ok('a chosen resolution outranks the last-played group', () => {
+    // The reordered gate. While resolution sat *below* the group terms, a last-played group
+    // in the wrong resolution won — and the modal's display filter then dropped that winner
+    // from the list, which is how AutoGrab ended up choosing 480p and 2160p rows.
+    const wrongRes = row({ title: 'lastplayed-720', group: 'Erai-raws' })
+    const rightRes = row({ title: 'other-1080', group: 'SubsPlease' })
+    assert.equal(
+      lead(wrongRes, rightRes, { settings: { resolution: '1080' }, lastPlayedGroup: 'Erai-raws' }),
+      'other-1080',
+      'resolution must gate the group preference'
+    )
+    // Non-vacuous: with no resolution chosen, the last-played group does win.
+    assert.equal(lead(wrongRes, rightRes, { lastPlayedGroup: 'Erai-raws' }), 'lastplayed-720')
+  })
+
+  ok('the last-played group outranks SeaDex', () => {
+    // What the user actually took beats a curated recommendation, however good.
+    const taken = row({ title: 'taken', group: 'Erai-raws' })
+    const curated = row({ title: 'curated', group: 'Vodes', seadex: true, seadexBest: true })
+    assert.equal(lead(taken, curated, { lastPlayedGroup: 'Erai-raws' }), 'taken')
+    // Non-vacuous: without the affinity, SeaDex leads.
+    assert.equal(lead(taken, curated, {}), 'curated')
+  })
+
+  ok('SeaDex outranks a group merely pinned in settings', () => {
+    // A pinned group is a standing wish; SeaDex has compared every release for this title.
+    const pinned = row({ title: 'pinned', group: 'ASW' })
+    const curated = row({ title: 'curated', group: 'Vodes', seadex: true })
+    assert.equal(lead(pinned, curated, { preferredGroup: 'ASW' }), 'curated')
+    // Non-vacuous: the same group passed as *last played* flips it.
+    assert.equal(lead(pinned, curated, { lastPlayedGroup: 'ASW' }), 'pinned')
+  })
+
+  ok('the two group signals are no longer interchangeable', () => {
+    // The whole point of the split. Before it, both arrived as one `preferredGroup` string
+    // and these two calls could not have produced different answers.
+    const g = row({ title: 'grouped', group: 'ASW' })
+    const c = row({ title: 'curated', group: 'Vodes', seadex: true })
+    assert.notEqual(lead(g, c, { lastPlayedGroup: 'ASW' }), lead(g, c, { preferredGroup: 'ASW' }))
+  })
+}
+
+console.log('sort prelude (shared with the modal axis sorts)')
+ok('the prelude is the comparator, not a copy of it', () => {
+  // The modal's "smallest / newest / oldest / batch" sorts apply these gates above the
+  // chosen axis. They used to be restated in the component and had drifted — no group
+  // affinity, and SeaDex without the alive gate. Whenever the prelude separates two rows
+  // the full comparator must agree with it, or the same pair orders one way under "Best"
+  // and the other way under "Newest".
+  const opts = { sortEngine: defaultSortEngine(), preferredGroup: 'Erai-raws' }
+  const pairs = [
+    // dead vs alive
+    [{ title: 'a', parseObject: {}, seeders: 0 }, { title: 'b', parseObject: {}, seeders: 50 }],
+    // preferred group vs a far better score
+    [{ title: 'a', parseObject: { release_group: 'Erai-raws' }, seeders: 5, qualityScore: 10, totalScore: 10 },
+      { title: 'b', parseObject: { release_group: 'SubsPlease' }, seeders: 900, qualityScore: 900, totalScore: 900 }],
+    // seadex vs a better score, both alive
+    [{ title: 'a', parseObject: {}, seeders: 20, seadexBest: true, qualityScore: 10, totalScore: 10 },
+      { title: 'b', parseObject: {}, seeders: 900, qualityScore: 900, totalScore: 900 }]
+  ]
+  for (const [a, b] of pairs) {
+    const prelude = compareSortPrelude(a, b, opts)
+    assert.notEqual(prelude, 0)
+    assert.equal(Math.sign(prelude), Math.sign(compareWithSortEngine(a, b, opts)))
+    assert.equal(Math.sign(compareSortPrelude(b, a, opts)), -Math.sign(prelude))
+  }
+})
+ok('a dead SeaDex row does not head the list', () => {
+  // The component's old copy ranked SeaDex ungated, so a curated torrent nobody can
+  // download led the axis sorts.
+  const dead = { title: 'a', parseObject: {}, seeders: 0, seadexBest: true }
+  const alive = { title: 'b', parseObject: {}, seeders: 50 }
+  assert.ok(compareSortPrelude(dead, alive, { sortEngine: defaultSortEngine() }) > 0)
+})
+ok('the prelude returns 0 when nothing separates the rows', () => {
+  // 0 is the caller's signal to fall through to its own axis — the modal sorts by size or
+  // date there, and a non-zero return would silently outrank the sort the user picked.
+  const a = { title: 'a', parseObject: { release_group: 'A' }, seeders: 10, qualityScore: 100, totalScore: 100 }
+  const b = { title: 'b', parseObject: { release_group: 'B' }, seeders: 900, qualityScore: 500, totalScore: 500 }
+  assert.equal(compareSortPrelude(a, b, { sortEngine: defaultSortEngine() }), 0)
+  // …including when a resolution is set and both rows match it.
+  assert.equal(compareSortPrelude(a, b, { sortEngine: defaultSortEngine(), settings: { resolution: '1080' } }), 0)
+})
+
+console.log('a number in the title is not an episode')
+ok('a trailing franchise number is recognised as title text', () => {
+  // Break Blade 5: anitomy reads the "5" as the episode, so the correct film resolved to
+  // episode 5 against a target whose only episode is 1 and was discarded — including the
+  // one seeded copy, leaving a dead 0-seeder row that happened to omit the number.
+  const titles = ['Break Blade 5', 'Break Blade 5: Shisen no Hate', 'Broken Blade 5']
+  assert.equal(numberBelongsToTitle('[G] Break Blade 5: Shisen no Hate (BD 720p)', titles, 5), true)
+  assert.equal(numberBelongsToTitle('[G] Broken Blade 5 [1080p]', titles, 5), true)
+})
+ok('an ordinary episode number is left alone', () => {
+  // The guard must not fire when the number really is an episode. For "Show 2 - 05" the
+  // parsed episode is 5, which is not the title's trailing 2, so nothing matches.
+  assert.equal(numberBelongsToTitle('[G] Show 2 - 05 [1080p]', ['Show 2'], 5), false)
+  // Nor when the release never spells the numbered form out.
+  assert.equal(numberBelongsToTitle('[G] Break Blade - 05 [1080p]', ['Break Blade 5'], 5), false)
+  // Nor on a near-miss number: "15" must not satisfy a target ending in 5.
+  assert.equal(numberBelongsToTitle('[G] Break Blade 15 [1080p]', ['Break Blade 5'], 5), false)
+})
+await okAsync('a numbered film resolves against its single episode', async () => {
+  const target = tgt({ nextEpisode: 1, latestAired: 1, titles: ['Break Blade 5', 'Break Blade 5: Shisen no Hate'] })
+  const title = '[JacobSwaggedUp] Break Blade 5: Shisen no Hate (BD 1280x720) [MP4 Movie]'
+  const parsed = await parseReleaseTitle(title)
+  const r = await resolveReleaseToTarget(parsed, target, { host: 'nyaa', releaseTitle: title })
+  assert.equal(r.ok, true)
+  assert.equal(r.episode, 1)
+})
+await okAsync('a multi-episode show keeps the ordinary pack rules', async () => {
+  // Same shape, but 12 episodes: an unnumbered file is genuinely ambiguous there, so the
+  // relaxation must not extend to it.
+  const target = tgt({ nextEpisode: 3, latestAired: 12, titles: ['Show 5'] })
+  const title = '[G] Show 5'
+  const parsed = await parseReleaseTitle(title)
+  const r = await resolveReleaseToTarget(parsed, target, { host: 'nyaa', releaseTitle: title })
+  assert.equal(r.ok, false)
+})
+await okAsync('an extras word in the show\'s own name cannot veto its only release', () => {
+  // The AniList entry *is* two commercials, and its one release is the unnumbered
+  // compilation of both — but "CM" in the release name was read as "this is a CM
+  // bundled with some series", so the row came back in the response and was thrown out,
+  // and the show audited as `query_flood` with nothing accepted.
+  const target = tgt({ nextEpisode: 1, latestAired: 2, titles: ['Puzzle & Dragons CM'] })
+  assert.equal(allowsSoftPackFallback(target, '[RoS] Puzzle & Dragons CM [WebRip 1280x720 x264 AAC]'), true)
+  // A word the target does not claim still vetoes.
+  const series = tgt({ nextEpisode: 3, latestAired: 12, titles: ['Some Show'] })
+  assert.equal(allowsSoftPackFallback(series, '[G] Some Show CM [720p]'), false)
+  assert.equal(allowsSoftPackFallback(series, '[G] Some Show Movie [720p]'), false)
+})
+
+console.log('extended hosts')
+ok('TsukiHime falls back to its text search when the ids are unmapped', () => {
+  // Its id endpoints 404 on anything it has not mapped — and an obscure entry is exactly
+  // what it has not mapped, which is also exactly what this host gets escalated to for.
+  // `Gintama: Dai Hanseikai` and `Lupin III 3DCG` both audited as "nothing exists on any
+  // index" while sitting in TsukiHime's own text search; the IPC handler already took a
+  // `q` and nothing ever passed one.
+  const target = {
+    anilistId: 10643,
+    anidbAid: 7213,
+    nextEpisode: 1,
+    searchQueries: ['gintama dai hanseikai'],
+    titles: ['Gintama: Dai Hanseikai'],
+    displayTitle: 'Gintama: Dai Hanseikai'
+  }
+  const ladder = tsukihimeRequestLadder(target, { nsfwMode: 'sfw' })
+  assert.equal(ladder.length, 3, JSON.stringify(ladder))
+  // Ids stay first: a text query cannot tell two entries of one franchise apart, so it
+  // is a last resort and never a replacement.
+  assert.ok(ladder[0].anilistId && !ladder[0].q, JSON.stringify(ladder))
+  assert.ok(ladder[1].anidbAid && !ladder[1].q, JSON.stringify(ladder))
+  assert.equal(ladder[2].q, 'gintama dai hanseikai')
+  assert.equal(ladder[2].adult, false)
+
+  // Missing aid just drops that rung.
+  const noAid = tsukihimeRequestLadder({ ...target, anidbAid: null }, { nsfwMode: 'sfw' })
+  assert.deepEqual(noAid.map((r) => Object.keys(r)[0]), ['anilistId', 'q'])
+  // Nothing to search on — no empty query goes out.
+  assert.equal(tsukihimeRequestLadder({ anilistId: 1, nextEpisode: 1 }, {}).length, 1)
+  // Adult mode is carried on every rung, including the text one.
+  assert.ok(tsukihimeRequestLadder(target, { nsfwMode: 'hentai' }).every((r) => r.adult === true))
+})
+
+console.log('the official upload is the release')
+ok('a very short web piece offers its official upload', () => {
+  // These have no torrent anywhere and never will — a run of one-minute noodle ads, a
+  // two-minute web short, a four-minute ward-office promo. The studio published them on
+  // its own channel and AniList files that link under `trailer`, where it is not a
+  // trailer at all but the work. Without this they sit on the miss list forever, looking
+  // exactly like a real coverage failure.
+  const cases = [
+    { format: 'SPECIAL', duration: 1, trailer: { id: 'cRGHzSiUs9Y', site: 'youtube' } }, // Dongitsune S2
+    { format: 'ONA', duration: 2, trailer: { id: 'qW-4AP8A--U', site: 'youtube' } }, // Yume Juuya
+    { format: 'MUSIC', duration: 2, trailer: { id: 'fwA_0N5NyEY', site: 'youtube' } }, // Tak a ja lubię
+    { format: 'MOVIE', duration: 6, trailer: { id: '-FjwxPhnLqo', site: 'youtube' } }, // Crocotires
+    { format: 'SPECIAL', duration: 12, trailer: { id: 'hlarZQssDvA', site: 'youtube' } } // Horizon Special
+  ]
+  for (const media of cases) assert.ok(officialUploadFor(media), JSON.stringify(media))
+})
+ok('a real programme is never written off as its own trailer', () => {
+  const yt = { id: 'abc', site: 'youtube' }
+  // A broadcast series is short per episode but still gets ripped — telling someone to
+  // watch the trailer instead would be plainly wrong.
+  assert.equal(officialUploadFor({ format: 'TV_SHORT', duration: 3, trailer: yt }), null)
+  assert.equal(officialUploadFor({ format: 'TV', duration: 24, trailer: yt }), null)
+  // A feature film's trailer is a trailer.
+  assert.equal(officialUploadFor({ format: 'MOVIE', duration: 110, trailer: yt }), null)
+  // Unknown is not short. AniList leaves `duration` null on plenty of obscure entries,
+  // and guessing there is how a two-hour film gets advertised as a two-minute clip.
+  assert.equal(officialUploadFor({ format: 'MOVIE', duration: null, trailer: yt }), null)
+  // Nothing to embed.
+  assert.equal(officialUploadFor({ format: 'ONA', duration: 2, trailer: null }), null)
+  assert.equal(officialUploadFor({ format: 'ONA', duration: 2, trailer: { id: 'x', site: 'dailymotion' } }), null)
+  assert.equal(officialUploadFor(null), null)
+})
+ok('last-resort trailer when duration is unknown and search is empty', () => {
+  // Sakkai Eightraid and similar: AniList has the YouTube upload, format is ONA/SPECIAL,
+  // but duration is null. Primary path stays null so a feature film with a missing
+  // runtime is never auto-classified; lastResort is only for the empty-result CTA.
+  const yt = { id: 'w9BNLERkXrk', site: 'youtube' }
+  assert.equal(officialUploadFor({ format: 'ONA', duration: null, trailer: yt }), null)
+  assert.ok(officialUploadFor({ format: 'ONA', duration: null, trailer: yt }, { lastResort: true }))
+  // Still not for TV / long films even as a last resort — those get ripped.
+  assert.equal(officialUploadFor({ format: 'TV', duration: null, trailer: yt }, { lastResort: true }), null)
+  assert.equal(officialUploadFor({ format: 'MOVIE', duration: 110, trailer: yt }, { lastResort: true }), null)
+})
+
+console.log('trailing match noise and numbered movie installments')
+ok('trailing Special / alias / Movie N do not trip the remake-qualifier guard', () => {
+  // Ojii-san: the only release appends "- Special" and a project prefix.
+  assert.equal(
+    releaseMatchesTargetTitles(
+      '[DeadFish] Young Animator Training Project: Ojii-san no Lamp - Special [720p][AAC].mp4',
+      ['Ojii-san no Lamp']
+    ),
+    true
+  )
+  // Herlock: trailing (Captain Harlock) alias used to make startsWith+rest≥8 reject.
+  assert.equal(
+    releaseMatchesTargetTitles(
+      'Space Pirate Captain Herlock - Outside Legend - The Endless Odyssey (Captain Harlock)',
+      ['SPACE PIRATE CAPTAIN HERLOCK: OUTSIDE LEGEND - The Endless Odyssey']
+    ),
+    true
+  )
+  // Film-series head vs Movie N / glued batch name.
+  assert.equal(
+    releaseMatchesTargetTitles('[Aurora] Towa No Quon - Movie 3 [1080p]', ['Towa no Quon']),
+    true
+  )
+  assert.equal(
+    releaseMatchesTargetTitles('[Exiled-Destiny] Towanoquon Movie 1-6 [BD 1080P]', ['Towa no Quon']),
+    true
+  )
+  assert.ok(stripTrailingMatchNoise('Ojii-san no Lamp - Special').endsWith('Lamp'))
+  assert.equal(stripTrailingMatchNoise('Show (Captain Harlock)'), 'Show')
+  assert.equal(
+    stripTrailingMatchNoise('Gintama: Dai Hanseikai | Anime Gintama Daihanseikai'),
+    'Gintama: Dai Hanseikai'
+  )
+  assert.equal(
+    releaseMatchesTargetTitles(
+      '[lucidwolfe] Gintama: Dai Hanseikai | Anime Gintama Daihanseikai (DVD x264 8-bit 764x576 FLAC)',
+      ['Gintama: Dai Hanseikai']
+    ),
+    true
+  )
+  // Lupin III 3DCG only exists on the Master File BD; scene names the disc.
+  assert.equal(
+    stripTrailingMatchNoise('Lupin III - Master File 3DCG'),
+    'Lupin III - 3DCG'
+  )
+  assert.equal(
+    releaseMatchesTargetTitles(
+      '[TardS] Lupin III - Master File 3DCG (480p) [95028AE3]',
+      ['Lupin III 3DCG']
+    ),
+    true
+  )
+  // Other Master File contents must not satisfy the 3DCG pilot.
+  assert.equal(
+    releaseMatchesTargetTitles(
+      '[seba609] Lupin III Master File Special 2012 [BD 1280x720]',
+      ['Lupin III 3DCG']
+    ),
+    false
+  )
+})
+
+ok('OVA/special parent packs match under the parent series name', () => {
+  assert.deepEqual(
+    extrasParentTitles(['Yuru Camp△ OVA', 'Laid-Back Camp OVA', 'Mob Psycho mini', "Wolf's Rain OVA"]),
+    ['Yuru Camp△', 'Laid-Back Camp', 'Mob Psycho', "Wolf's Rain"]
+  )
+  assert.equal(extrasKindFromTitles(['Mob Psycho mini']), 'mini')
+  assert.equal(extrasKindFromTitles(['Yuru Camp△ OVA']), 'ova')
+  assert.equal(extrasKindFromTitles(['Horizon Special']), 'special')
+  assert.equal(releaseMatchesExtrasKind('Mob Psycho 100 Specials', 'mini'), true)
+  assert.equal(releaseMatchesExtrasKind('Mob Psycho 100 (S01+S02+S03+OVA)', 'mini'), false)
+  assert.equal(releaseMatchesExtrasKind('Mob Psycho 100 (S01+S02+S03+OVA)', 'ova'), true)
+  assert.equal(releaseMatchesExtrasKind('Complete Series+OVA+Special', 'mini'), true)
+})
+
+await okAsync('parent-series packs satisfy an extras target', async () => {
+  const yuru = tgt({
+    nextEpisode: 1,
+    latestAired: 3,
+    titles: ['Yuru Camp△ OVA', 'Laid-Back Camp OVA']
+  })
+  const yuruPack = await parseReleaseTitle(
+    '[SavI0r-Pro] Yuru Camp△ (Laid-Back Camp) Season S1 + Movie + OVAs [BD][1080p]'
+  )
+  assert.equal(
+    (await resolveReleaseToTarget(yuruPack, yuru, {
+      releaseTitle: '[SavI0r-Pro] Yuru Camp△ (Laid-Back Camp) Season S1 + Movie + OVAs [BD][1080p]'
+    })).ok,
+    true
+  )
+  const wolf = tgt({ nextEpisode: 1, latestAired: 4, titles: ["Wolf's Rain OVA"] })
+  const wolfPack = await parseReleaseTitle("Wolf's Rain (Serie + Ova) [BD 1080p]")
+  assert.equal(
+    (await resolveReleaseToTarget(wolfPack, wolf, {
+      releaseTitle: "Wolf's Rain (Serie + Ova) [BD 1080p]"
+    })).ok,
+    true
+  )
+  const mob = tgt({ nextEpisode: 1, latestAired: 6, titles: ['Mob Psycho mini'] })
+  // Specials / mini packs satisfy the mini entry.
+  assert.equal(
+    (await resolveReleaseToTarget(
+      await parseReleaseTitle('[Fluke] Mob Psycho 100 Specials (BD 1080p HEVC Opus)'),
+      mob,
+      { releaseTitle: '[Fluke] Mob Psycho 100 Specials (BD 1080p HEVC Opus)' }
+    )).ok,
+    true
+  )
+  assert.equal(
+    (await resolveReleaseToTarget(
+      await parseReleaseTitle('[DB] Mob Psycho 100 (Complete Series+OVA+Special) [Dual Audio 10bit BD1080p]'),
+      mob,
+      { releaseTitle: '[DB] Mob Psycho 100 (Complete Series+OVA+Special) [Dual Audio 10bit BD1080p]' }
+    )).ok,
+    true
+  )
+  // REIGEN / S2 OVA packs must not satisfy Mob Psycho mini (different AniList entry).
+  assert.equal(
+    (await resolveReleaseToTarget(
+      await parseReleaseTitle('[Anime Time] Mob Psycho 100 (Season 01+Season 02+Season 03+OVA) [BD]'),
+      mob,
+      { releaseTitle: '[Anime Time] Mob Psycho 100 (Season 01+Season 02+Season 03+OVA) [BD]' }
+    )).ok,
+    false
+  )
+})
+
+await okAsync('numbered movie installments map to absolute episode', async () => {
+  assert.equal(installmentNumberFromTitles(['Towa no Quon 3: Mugen no Renza']), 3)
+  assert.equal(installmentNumberFromTitles(['Mob Psycho 100']), null)
+  assert.deepEqual(movieInstallmentFromRelease('[Aurora] Towa No Quon - Movie 3 [1080p]'), {
+    single: 3,
+    lo: null,
+    hi: null
+  })
+  assert.deepEqual(movieInstallmentFromRelease('Towanoquon Movie 1-6'), {
+    single: null,
+    lo: 1,
+    hi: 6
+  })
+
+  const titles = ['Towa no Quon 3: Mugen no Renza', 'Towa no Quon']
+  const quon3 = tgt({ nextEpisode: 1, latestAired: 1, absoluteEpisode: 3, titles })
+  const right = await parseReleaseTitle('[Aurora] Towa No Quon - Movie 3 [1080p HEVC BDRip Flac Dual Audio]')
+  assert.deepEqual(
+    await resolveReleaseToTarget(right, quon3, {
+      releaseTitle: '[Aurora] Towa No Quon - Movie 3 [1080p HEVC BDRip Flac Dual Audio]'
+    }),
+    { ok: true, episode: 1 }
+  )
+  const wrong = await parseReleaseTitle('[Aurora] Towa No Quon - Movie 1 [1080p HEVC BDRip Flac Dual Audio]')
+  assert.equal(
+    (await resolveReleaseToTarget(wrong, quon3, {
+      releaseTitle: '[Aurora] Towa No Quon - Movie 1 [1080p HEVC BDRip Flac Dual Audio]'
+    })).ok,
+    false
+  )
+  const batch = await parseReleaseTitle('[Exiled-Destiny] Towanoquon Movie 1-6 [BD 1080P] [Dual Audio]')
+  assert.deepEqual(
+    await resolveReleaseToTarget(batch, quon3, {
+      releaseTitle: '[Exiled-Destiny] Towanoquon Movie 1-6 [BD 1080P] [Dual Audio]'
+    }),
+    { ok: true, episode: 1 }
+  )
+  // ani.zip stamps every single-entry film absoluteEpisodeNumber=1. That must not
+  // engage the installment gate — otherwise Ojii-san's only Nyaa rip (unnumbered) is
+  // refused while Quon 3 still correctly demands Movie 3.
+  const ojii = tgt({
+    nextEpisode: 1,
+    latestAired: 1,
+    absoluteEpisode: 1,
+    titles: ['Ojii-san no Lamp', "Grandfather's Lamp"]
+  })
+  const ojiiRip = await parseReleaseTitle(
+    '[DeadFish] Young Animator Training Project: Ojii-san no Lamp - Special [720p][AAC].mp4'
+  )
+  assert.deepEqual(
+    await resolveReleaseToTarget(ojiiRip, ojii, {
+      releaseTitle: '[DeadFish] Young Animator Training Project: Ojii-san no Lamp - Special [720p][AAC].mp4'
+    }),
+    { ok: true, episode: 1 }
+  )
+  const bareHead = await parseReleaseTitle('[Group] Towa no Quon [BD]')
+  assert.equal(
+    (await resolveReleaseToTarget(bareHead, quon3, { releaseTitle: '[Group] Towa no Quon [BD]' })).ok,
+    false,
+    'franchise head alone must not satisfy Movie 3'
+  )
+})
+
+await okAsync('a Roman numeral that is the show name is not a season', async () => {
+  assert.equal(
+    romanSeasonIsTitleIdentity('Chou Denji Robo Combattler V (1976)(480p BD)[scs]', [
+      'Chou Denji Robo Combattler V'
+    ]),
+    true
+  )
+  // Mid-title franchise Roman: Lupin III 3DCG / Master File disc naming.
+  assert.equal(
+    romanSeasonIsTitleIdentity(
+      '[TardS] Lupin III - Master File 3DCG (480p) [95028AE3]',
+      ['Lupin III 3DCG']
+    ),
+    true
+  )
+  // Overlord II is a real season tag when the target is unmarked Overlord.
+  assert.equal(romanSeasonIsTitleIdentity('Overlord II - 01', ['Overlord']), false)
+  const parsed = await parseReleaseTitle('Chou Denji Robo Combattler V (1976)(480p BD)[scs]')
+  const r = await resolveReleaseToTarget(
+    parsed,
+    tgt({ nextEpisode: 1, latestAired: 54, titles: ['Chou Denji Robo Combattler V'] }),
+    { releaseTitle: 'Chou Denji Robo Combattler V (1976)(480p BD)[scs]' }
+  )
+  assert.equal(r.ok, true)
+  assert.ok(searchSpellingVariants('Chou Denji Robo Combattler V').some((v) => /Robot/i.test(v)))
+
+  const lupinParsed = await parseReleaseTitle('[TardS] Lupin III - Master File 3DCG (480p) [95028AE3]')
+  const lupin = await resolveReleaseToTarget(
+    lupinParsed,
+    tgt({ nextEpisode: 1, latestAired: 1, titles: ['Lupin III 3DCG'], format: 'SPECIAL' }),
+    { releaseTitle: '[TardS] Lupin III - Master File 3DCG (480p) [95028AE3]' }
+  )
+  assert.equal(lupin.ok, true)
+})
+
+ok('an audio channel layout is not an episode number', () => {
+  // Scene names carry `DTS-HD MA 5.1` / `DDP 2.0` outside the brackets, and the "whatever
+  // digits survive is an episode" scan read the 5 of 5.1 as episode 5 — which rejected
+  // the only 1080p remux of Mazinkaiser as if it were a numbered single.
+  const target = tgt({ nextEpisode: 1, latestAired: 7, titles: ['Mazinkaiser'] })
+  assert.equal(
+    allowsSoftPackFallback(target, 'Mazinkaiser S01 1080p BluRay REMUX AVC Dual-Audio DTS-HD MA 5.1-NAN0'),
+    true
+  )
+  // A real episode number alongside the same audio spec still reads as a single.
+  assert.equal(allowsSoftPackFallback(target, 'Mazinkaiser - 05 1080p WEB-DL DDP 5.1 H.264-GRP'), false)
+})
+
+ok('a franchise number in the middle of a title is title text too', () => {
+  // A number the title carries *before* more title words costs the parser everything
+  // after it: "Mob Psycho 100 Reigen Shirarezaru Kiseki no Reinouryokusha" parses as
+  // episode 100 of "Mob Psycho". Only the trailing shape was recognised, so this one
+  // failed the title gate as well as the episode gate.
+  const titles = ['Mob Psycho 100 REIGEN', 'Mob Psycho 100 REIGEN: Shirarezaru Kiseki Reinouryokusha']
+  const line = '[Erai-raws] Mob Psycho 100 Reigen Shirarezaru Kiseki no Reinouryokusha [1080p]'
+  assert.equal(numberBelongsToTitle(line, titles, 100), true)
+  // The number still has to be a word of the title, not any digits inside it: episode 10
+  // of a show called "… 100" is a real episode.
+  assert.equal(numberBelongsToTitle('[G] Mob Psycho 100 - 10 [1080p]', ['Mob Psycho 100'], 10), false)
+})
+await okAsync('a mid-title franchise number does not fail the title gate', async () => {
+  // Every group carrying this OVA (Erai-raws, FreakCrSuBuS, KiyoshiStar) was rejected as
+  // `no_match`, because the parsed title had been cut back to "Mob Psycho" — the show
+  // audited as `query_flood` with the right rows sitting in the response.
+  const target = tgt({
+    nextEpisode: 1,
+    latestAired: 1,
+    titles: ['Mob Psycho 100 REIGEN', 'Mob Psycho 100 REIGEN: Shirarezaru Kiseki Reinouryokusha']
+  })
+  const title = '[Erai-raws] Mob Psycho 100 Reigen Shirarezaru Kiseki no Reinouryokusha [1080p][Multiple Subtitle].mkv'
+  const parsed = await parseReleaseTitle(title)
+  const r = await resolveReleaseToTarget(parsed, target, { host: 'nyaa', releaseTitle: title })
+  assert.equal(r.ok, true)
+  assert.equal(r.episode, 1)
+
+  // …and a real episode of the numbered parent series must still not satisfy it.
+  const sequel = '[NC-Raws] Mob Psycho 100 III - 12 (B-Global 1920x1080 HEVC AAC MKV)'
+  const sequelParsed = await parseReleaseTitle(sequel)
+  const rejected = await resolveReleaseToTarget(sequelParsed, target, { host: 'nyaa', releaseTitle: sequel })
+  assert.equal(rejected.ok, false)
+})
+
+console.log('a bracketed season tag still declares a season')
+ok('Season N inside brackets is read, not discarded', () => {
+  // Group tags are stripped before the season parse, which also deleted every legitimate
+  // "(Season 1)" / "[Season 1 Part 2]" — so those releases reported no season at all and
+  // sailed past the season gate.
+  assert.equal(releaseSeasonFromTitle('Show (Season 1)'), 1)
+  assert.equal(releaseSeasonFromTitle('Show [Season 1]'), 1)
+  assert.equal(releaseSeasonFromTitle('Show [Season 1 Part 2 + Specials]'), 1)
+  assert.equal(releaseSeasonFromTitle('Show (Season 2 | Part 2)'), 2)
+})
+ok('the bracket strip still protects one-letter titles', () => {
+  // Why the strip exists: "[Group] X - 01" read X as Roman numeral 10, so the show X never
+  // matched its own releases. The new rule needs the word "Season", so it cannot reach these.
+  assert.equal(releaseSeasonFromTitle('[Group] X - 01'), null)
+  assert.equal(releaseSeasonFromTitle('[C] Show - 01'), null)
+  assert.equal(releaseSeasonFromTitle('Show (2024) - 04'), null)
+})
+ok('a multi-season pack is left to the span check', () => {
+  // Picking one season out of a pack would reject a release that contains the wanted one.
+  assert.equal(releaseSeasonFromTitle('Show (Seasons 1-3 + Specials)'), null)
+  assert.equal(explicitSeasonFromTitle('Show (Seasons 1-3 + Specials)'), null)
+  assert.deepEqual(releaseSeasonSpan('Show (Seasons 1-3 + Specials)'), { lo: 1, hi: 3 })
+})
+ok('explicit season reads only declarations, never guesses', () => {
+  assert.equal(explicitSeasonFromTitle('Show (Season 2 | Part 2)'), 2)
+  assert.equal(explicitSeasonFromTitle('Show - S02E04'), 2)
+  // A bare trailing digit is a guess — releaseSeasonFromTitle may use it, this must not.
+  assert.equal(explicitSeasonFromTitle('KonoSuba 3 - 01'), null)
+  assert.equal(explicitSeasonFromTitle('Show 2nd Season'), null)
+})
+await okAsync('matching part numbers do not waive a declared season mismatch', async () => {
+  // "Part N" alignment exists because some groups label an AniList season as a part. But
+  // when the release says its season out loud they are separate facts: Season 1 Part 2 is
+  // not Season 2 Part 2, and letting the part match waive it accepted a season 1 pack for
+  // the Mushoku Tensei S2 Part 2 target.
+  const target = tgt({
+    nextEpisode: 4,
+    seasonHint: 2,
+    latestAired: 12,
+    titles: ['Mushoku Tensei: Jobless Reincarnation Season 2 Part 2', 'Mushoku Tensei']
+  })
+  const bad = '[neoHEVC] Mushoku Tensei: Jobless Reincarnation [Season 1 Part 2 + Specials] [BD 1080p x265]'
+  const good = '[EMBER] Mushoku Tensei: Jobless Reincarnation (2024) (Season 2 | Part 2) [BDRip] [1080p]'
+  assert.equal((await resolveReleaseToTarget(await parseReleaseTitle(bad), target, { host: 'nyaa', releaseTitle: bad })).ok, false)
+  assert.equal((await resolveReleaseToTarget(await parseReleaseTitle(good), target, { host: 'nyaa', releaseTitle: good })).ok, true)
+})
+
+console.log('repeated punctuation as a season signal')
+ok('a season-1 spelling is rejected for a season-2 target', () => {
+  // "Hataraku Maou-sama!" and "!!" are seasons 1 and 2 and nothing else distinguishes
+  // them — no S2 tag, no year, no ordinal. Punctuation is folded away before matching, so
+  // AutoGrab picked Chihiro's 2013 season 1 Blu-ray for the 2022 season 2 target.
+  const s2 = ['Hataraku Maou-sama!!', 'hataraku maou sama', 'Hataraku Maou-sama']
+  assert.equal(punctuationSeasonMismatch('Hataraku Maou-sama!', s2), true)
+  assert.equal(punctuationSeasonMismatch('Hataraku Maou-sama!!', s2), false)
+})
+ok('it works in the other direction too', () => {
+  const s1 = ['Hataraku Maou-sama!', 'hataraku maou sama']
+  assert.equal(punctuationSeasonMismatch('Hataraku Maou-sama!!', s1), true)
+  assert.equal(punctuationSeasonMismatch('Hataraku Maou-sama!', s1), false)
+})
+ok('a release that drops the punctuation is never rejected', () => {
+  // The common case by far. Treating "absent" as "different" would throw away the correct
+  // release far more often than the wrong one — the whole reason punctuation is folded.
+  const s2 = ['Hataraku Maou-sama!!', 'hataraku maou sama']
+  assert.equal(punctuationSeasonMismatch('Hataraku Maou-sama', s2), false)
+  assert.equal(punctuationSeasonMismatch('HATARAKU MAOU SAMA', s2), false)
+})
+ok('franchises that do not use the convention are untouched', () => {
+  // No same-stem target title carries marks, so a marked release proves nothing.
+  assert.equal(punctuationSeasonMismatch('Yowamushi Pedal!', ['Yowamushi Pedal']), false)
+  // A different stem in the same title list must not be compared against.
+  assert.equal(punctuationSeasonMismatch('The Devil Is a Part-Timer!', ['Hataraku Maou-sama!!']), false)
+})
+ok('only ! and ? count as ordinal marks', () => {
+  // Dots, tildes and dashes are ordinary release-name punctuation; counting them would
+  // fire on nearly every title.
+  assert.equal(trailingMarkRun('Show!!'), 2)
+  assert.equal(trailingMarkRun('Show?!'), 2)
+  assert.equal(trailingMarkRun('Show...'), 0)
+  assert.equal(trailingMarkRun('Show~'), 0)
+  assert.equal(trailingMarkRun('Show - '), 0)
+})
+await okAsync('a spanning pack keeps the earlier spelling and is still accepted', async () => {
+  // "S1+S2" packs legitimately carry the season 1 title while containing season 2.
+  const target = tgt({ nextEpisode: 1, seasonHint: 2, latestAired: 12, titles: ['Hataraku Maou-sama!!', 'Hataraku Maou-sama'] })
+  const title = '[Group] Hataraku Maou-sama! S1+S2 (BD 1080p) [Dual Audio]'
+  const parsed = await parseReleaseTitle(title)
+  const r = await resolveReleaseToTarget(parsed, target, { host: 'nyaa', releaseTitle: title })
+  assert.equal(r.ok, true)
+})
+
+console.log('seadex outranks the score but not the user')
+ok('a SeaDex pick beats a higher-scoring release', () => {
+  // SeaDex is people comparing releases directly. As a score term a big enough stack of
+  // disc/codec points could outvote it — which is the judgement it already made better.
+  const curated = toRankCandidate({ title: '[Kaya] Show - 01 [1080p][AVC][AAC]', seeders: 4, seadex: true, seadexBest: true }, { releaseGroup: 'Kaya' }, { preferenceRank: 0 })
+  const flashier = toRankCandidate({ title: '[Other] Show - 01 [1080p][AV1][BD][FLAC][10-bit]', seeders: 900 }, { releaseGroup: 'Other' }, { preferenceRank: 0 })
+  const order = [flashier, curated].sort((a, b) => compareReleaseCandidates(a, b, { sortEngine: defaultSortEngine() }))
+  assert.equal(order[0].parsed.releaseGroup, 'Kaya')
+})
+ok('an explicitly chosen resolution still beats SeaDex', () => {
+  // A curated 1080p pick is useless on a display that cannot show it. What the user chose
+  // outranks what anyone recommends.
+  const curated = toRankCandidate({ title: '[Kaya] Show - 01 [1080p][HEVC]', seeders: 4, seadex: true, seadexBest: true }, { releaseGroup: 'Kaya', videoResolution: '1080' }, { preferenceRank: 0, preferredResolution: '720' })
+  const rightRes = toRankCandidate({ title: '[Other] Show - 01 [720p][AVC]', seeders: 20 }, { releaseGroup: 'Other', videoResolution: '720' }, { preferenceRank: 0, preferredResolution: '720' })
+  const opts = { sortEngine: defaultSortEngine(), settings: { resolution: '720' }, target: { resolution: '720' } }
+  const order = [curated, rightRes].sort((a, b) => compareReleaseCandidates(a, b, opts))
+  assert.equal(order[0].parsed.releaseGroup, 'Other')
+})
+ok('the group the user keeps taking still beats SeaDex', () => {
+  const curated = toRankCandidate({ title: '[Kaya] Show - 01 [1080p][HEVC]', seeders: 400, seadex: true, seadexBest: true }, { releaseGroup: 'Kaya' }, { preferenceRank: 0 })
+  const theirs = toRankCandidate({ title: '[Erai-raws] Show - 01 [1080p][AVC]', seeders: 40 }, { releaseGroup: 'Erai-raws' }, { preferenceRank: 0 })
+  const order = [curated, theirs].sort((a, b) => compareReleaseCandidates(a, b, { sortEngine: defaultSortEngine(), lastPlayedGroup: 'Erai-raws' }))
+  assert.equal(order[0].parsed.releaseGroup, 'Erai-raws')
+})
+ok('preferred download size beats SeaDex huge on unattended paths', () => {
+  // Modal leaves preferredSizeBand unset → SeaDex huge still leads.
+  // AutoGrab / context-menu pass autoGrabSize=standard → do not take a remux just because
+  // it is curated.
+  const GiB = 1024 ** 3
+  const hugeCurated = toRankCandidate(
+    { title: '[Kaya] Show - 01 [BD Remux 1080p FLAC]', seeders: 400, seadex: true, seadexBest: true, size: 8 * GiB },
+    { releaseGroup: 'Kaya' },
+    { preferenceRank: 0 }
+  )
+  const standard = toRankCandidate(
+    { title: '[Other] Show - 01 [1080p][HEVC]', seeders: 80, size: 1.2 * GiB },
+    { releaseGroup: 'Other' },
+    { preferenceRank: 0 }
+  )
+  const modal = [hugeCurated, standard].sort((a, b) =>
+    compareReleaseCandidates(a, b, { sortEngine: defaultSortEngine() })
+  )
+  assert.equal(modal[0].parsed.releaseGroup, 'Kaya', 'modal: SeaDex still first')
+  const grab = [hugeCurated, standard].sort((a, b) =>
+    compareReleaseCandidates(a, b, { sortEngine: defaultSortEngine(), preferredSizeBand: 'standard' })
+  )
+  assert.equal(grab[0].parsed.releaseGroup, 'Other', 'unattended: standard band beats SeaDex huge')
+})
+
+console.log('usenet ranks beside torrents, not below them')
+ok('a healthy torrent still beats an equal Usenet row', () => {
+  // Usenet needs a provider account and cannot stream while downloading, so it is the
+  // fallback, not the default. Only a weak swarm should change that.
+  const nzb = toRankCandidate({ title: 'Show - 01 [1080p][HEVC]', kind: 'nzb' }, { releaseGroup: 'G' }, { preferenceRank: 0 })
+  const healthy = toRankCandidate({ title: 'Show - 01 [1080p][HEVC]', seeders: 400 }, { releaseGroup: 'G' }, { preferenceRank: 0 })
+  const order = [nzb, healthy].sort((a, b) => compareReleaseCandidates(a, b, { sortEngine: defaultSortEngine() }))
+  assert.equal(order[0].kind, 'torrent')
+})
+ok('a Usenet row beats a barely-seeded torrent', () => {
+  // The case Usenet exists for: nothing is seeding, so a direct download is the only one
+  // that will actually finish.
+  const nzb = toRankCandidate({ title: 'Show - 01 [1080p][HEVC]', kind: 'nzb' }, { releaseGroup: 'G' }, { preferenceRank: 0 })
+  const dying = toRankCandidate({ title: 'Show - 01 [1080p][HEVC]', seeders: 1 }, { releaseGroup: 'G' }, { preferenceRank: 0 })
+  const order = [dying, nzb].sort((a, b) => compareReleaseCandidates(a, b, { sortEngine: defaultSortEngine() }))
+  assert.equal(order[0].kind, 'nzb')
+})
+ok('unmeasured seeders do not count as a weak swarm', () => {
+  // Tokyo Toshokan ships no seeder count; unknown must not be read as "nearly dead" and
+  // hand the win to Usenet on every one of its rows.
+  assert.equal(swarmIsWeak({ kind: 'torrent', seeders: null }), false)
+  assert.equal(swarmIsWeak({ kind: 'torrent', seeders: 1 }), true)
+  assert.equal(swarmIsWeak({ kind: 'torrent', seeders: 3 }), false)
+  assert.equal(swarmIsWeak({ kind: 'nzb' }), false)
+})
+ok('a healthy torrent beats a better-tagged Usenet pack', () => {
+  // The rule stated as "prefer torrents, use Usenet when torrents are weak" has to cut
+  // both ways. One-directional it was only a thumb on the scale for Usenet: aniNZB season
+  // packs outscored a 148-seeder torrent on encode tags alone and took the top five rows.
+  const nzb = toRankCandidate({ title: '[G] Show S01 [BD 1080p x265 HEVC FLAC][Dual Audio]', kind: 'nzb' }, { releaseGroup: 'G' }, { preferenceRank: 0 })
+  const healthy = toRankCandidate({ title: '[H] Show - 03 [1080p][HEVC]', seeders: 148 }, { releaseGroup: 'H' }, { preferenceRank: 0 })
+  const order = [nzb, healthy].sort((a, b) => compareReleaseCandidates(a, b, { sortEngine: defaultSortEngine() }))
+  assert.equal(order[0].kind, 'torrent')
+})
+ok('an explicit delivery preference overrides the swarm heuristic', () => {
+  // Same principle as a chosen resolution beating SeaDex: what the user set wins.
+  const nzb = toRankCandidate({ title: '[G] Show S01 [BD 1080p x265]', kind: 'nzb' }, { releaseGroup: 'G' }, { preferenceRank: 0 })
+  const healthy = toRankCandidate({ title: '[H] Show - 03 [1080p][HEVC]', seeders: 900 }, { releaseGroup: 'H' }, { preferenceRank: 0 })
+  const order = [healthy, nzb].sort((a, b) => compareReleaseCandidates(a, b, {
+    sortEngine: defaultSortEngine(), settings: { usenet: { preferDelivery: 'usenet' } }
+  }))
+  assert.equal(order[0].kind, 'nzb')
+})
+ok('a much better torrent still wins even with a weak swarm', () => {
+  // The nudge is bounded on purpose — it must not turn every 2-seeder show into a Usenet
+  // download regardless of what the torrent actually is.
+  const nzb = toRankCandidate({ title: 'Show - 01 [480p][AVC]', kind: 'nzb' }, { releaseGroup: 'G' }, { preferenceRank: 0 })
+  const better = toRankCandidate({ title: 'Show - 01 [1080p][AV1][BD][FLAC]', seeders: 2 }, { releaseGroup: 'G' }, { preferenceRank: 0 })
+  const order = [nzb, better].sort((a, b) => compareReleaseCandidates(a, b, { sortEngine: defaultSortEngine() }))
+  assert.equal(order[0].kind, 'torrent')
+})
+
+console.log('dead torrents are never picked')
+await okAsync('a zero-seeder release is refused with a reason of its own', async () => {
+  // It would sit at 0% forever and, worse, mark the episode handled while nothing happened.
+  const target = tgt({ nextEpisode: 1, latestAired: 1, titles: ['Some Movie'] })
+  const items = [{ title: '[G] Some Movie (BD 1080p)', seeders: 0, infoHash: 'a'.repeat(40), link: 'magnet:?xt=urn:btih:' + 'a'.repeat(40), host: 'nyaa' }]
+  const r = await pickAcceptableRelease(items, target, settings({ allowUntrustedDownloads: true }), {})
+  assert.equal(r.ok, false)
+  assert.equal(r.reason, 'no_seeders')
+  assert.equal(r.pick.deadOnly, 1)
+  assert.ok(r.skips.some((s) => s.reason === 'no_seeders'), 'the dead row must be reported as a skip')
+})
+await okAsync('a live release still wins when a dead one is also present', async () => {
+  const target = tgt({ nextEpisode: 1, latestAired: 1, titles: ['Some Movie'] })
+  const items = [
+    { title: '[Dead] Some Movie (BD 1080p HEVC)', seeders: 0, infoHash: 'a'.repeat(40), link: 'magnet:?xt=urn:btih:' + 'a'.repeat(40) },
+    { title: '[Live] Some Movie (BD 1080p)', seeders: 12, infoHash: 'b'.repeat(40), link: 'magnet:?xt=urn:btih:' + 'b'.repeat(40) }
+  ]
+  const r = await pickAcceptableRelease(items, target, settings({ allowUntrustedDownloads: true }), {})
+  assert.equal(r.ok, true)
+  assert.equal(r.pick.winner.releaseGroup, 'Live')
+})
+await okAsync('unmeasured seeders are still eligible', async () => {
+  // Tokyo Toshokan ships no seeder count; refusing null would drop every row it returns.
+  const target = tgt({ nextEpisode: 1, latestAired: 1, titles: ['Some Movie'] })
+  const items = [{ title: '[G] Some Movie (BD 1080p)', seeders: null, infoHash: 'c'.repeat(40), link: 'magnet:?xt=urn:btih:' + 'c'.repeat(40) }]
+  const r = await pickAcceptableRelease(items, target, settings({ allowUntrustedDownloads: true }), {})
+  assert.equal(r.ok, true)
+})
+ok('the refusal has a user-facing explanation', () => {
+  const info = eventReasonInfo({ reason: 'no_seeders' })
+  assert.ok(info?.label, 'no_seeders must have a label')
+  assert.ok(info.steps?.length, 'no_seeders must tell the user what to do')
+})
+
+console.log('one candidate shape for both ranking paths')
+ok('the shared wrapper forwards the preferred group', () => {
+  // `compareReleaseCandidates` is what AutoGrab and the modal both call; it used to drop
+  // this option while a test against the inner `compareWithSortEngine` kept passing, so
+  // the whole group-affinity feature was inert in production and green in CI.
+  const seadexRow = { title: '[SubsPlease] S - 01', parseObject: { release_group: 'SubsPlease' }, seeders: 900, seadex: true, seadexBest: true, qualityScore: 400, totalScore: 400 }
+  const lastUsed = { title: '[Erai-raws] S - 01', parseObject: { release_group: 'Erai-raws' }, seeders: 40, qualityScore: 200, totalScore: 200 }
+  const order = [seadexRow, lastUsed].sort((a, b) => compareReleaseCandidates(a, b, {
+    sortEngine: defaultSortEngine(), lastPlayedGroup: 'Erai-raws'
+  }))
+  assert.equal(order[0].parseObject.release_group, 'Erai-raws')
+  // The wrapper must forward *both* signals now, not just one.
+  const pinnedOrder = [seadexRow, lastUsed].sort((a, b) => compareReleaseCandidates(a, b, {
+    sortEngine: defaultSortEngine(), preferredGroup: 'Erai-raws'
+  }))
+  assert.equal(pinnedOrder[0].parseObject.release_group, 'SubsPlease', 'a pinned group ranks below SeaDex')
+})
+ok('a candidate built by the factory carries everything the score reads', () => {
+  // The scorer works off `title` and `parseObject`. AutoGrab used to keep the release
+  // under `item`/`parsed` only, so every quality axis measured `undefined` and came out
+  // identical for every candidate — it silently degraded to "trusted, then most seeders".
+  const item = { title: '[Erai-raws] Show - 01 [1080p][HEVC][BDRip].mkv', seeders: 42, pubDate: '2024-01-01', trusted: true }
+  const cand = toRankCandidate(item, { releaseGroup: 'Erai-raws', episodeNumber: 1 }, {})
+  assert.equal(cand.title, item.title)
+  assert.ok(cand.parseObject, 'parseObject must be set')
+  assert.equal(cand.date, '2024-01-01')
+  assert.ok(cand._breakdown, 'must be enriched')
+  assert.ok(cand.qualityScore > 0, `expected a real quality score, got ${cand.qualityScore}`)
+})
+ok('the factory shape scores the same as a hand-built modal row', () => {
+  // The regression itself: identical release, two shapes, two very different scores.
+  const engine = defaultSortEngine()
+  const title = '[Erai-raws] Show - 01 [1080p][HEVC][BDRip].mkv'
+  const parsed = { releaseGroup: 'Erai-raws', episodeNumber: 1 }
+  const viaFactory = toRankCandidate({ title, seeders: 42 }, parsed, {})
+  const handBuilt = { title, parseObject: parsed, seeders: 42 }
+  enrichResultScores(handBuilt, {})
+  const o = { sortEngine: engine }
+  assert.equal(
+    formatScoreBreakdown(viaFactory, o).total,
+    formatScoreBreakdown(handBuilt, o).total
+  )
+})
+ok('the factory finds the group on an AutoGrab-shaped candidate', () => {
+  // `releaseGroupKey` read `parseObject`/`releaseGroup` only, so a pick.js row resolved to
+  // an empty key — the affinity could never match and the same-group version gate died.
+  const pref = toRankCandidate({ title: '[Erai-raws] S - 01', seeders: 40 }, { releaseGroup: 'Erai-raws' }, {})
+  const other = toRankCandidate({ title: '[SubsPlease] S - 01', seeders: 900 }, { releaseGroup: 'SubsPlease' }, {})
+  const order = [other, pref].sort((a, b) => compareReleaseCandidates(a, b, {
+    sortEngine: defaultSortEngine(), preferredGroup: 'Erai-raws'
+  }))
+  assert.equal(order[0].parsed.releaseGroup, 'Erai-raws')
+})
+ok('delivery preference decides between an equal NZB and torrent', () => {
+  // Seed health must not leak across delivery kinds — Usenet has no swarm, so a torrent
+  // would otherwise always win or lose on a number only one side has. What breaks the
+  // resulting tie is the user's stated preference, not array order.
+  const nzb = toRankCandidate({ title: 'Show 01 1080p HEVC', kind: 'nzb' }, { releaseGroup: 'G' }, { preferenceRank: 0 })
+  const torrent = toRankCandidate({ title: 'Show 01 1080p HEVC', seeders: 900 }, { releaseGroup: 'G' }, { preferenceRank: 0 })
+  const cmp = (s) => compareReleaseCandidates(nzb, torrent, { sortEngine: defaultSortEngine(), settings: { usenet: { preferDelivery: s } } })
+  assert.ok(cmp('usenet') < 0, 'preferDelivery=usenet must put the NZB first')
+  assert.ok(cmp('torrent') > 0, 'preferDelivery=torrent must put the torrent first')
+  assert.ok(cmp('auto') > 0, 'auto prefers the healthy torrent')
+})
+ok('unmeasured seeders are not punished as dead', () => {
+  // Tokyo Toshokan ships no seeder count; null must read as unknown, not as zero.
+  const unknown = toRankCandidate({ title: 'Show 01 1080p HEVC' }, { releaseGroup: 'G' }, {})
+  assert.equal(unknown.seeders, null)
+  assert.equal(seedHealthPoints(unknown), 0)
+  assert.equal(seedHealthPoints({ seeders: 1 }), -60)
+  assert.equal(seedHealthPoints({ seeders: 8 }), 0)
+  assert.equal(seedHealthPoints({ seeders: 500 }), 8)
+  // Already last by aliveRank and already carrying deadPenalty — no third punishment.
+  assert.equal(seedHealthPoints({ seeders: 0 }), 0)
+})
+
+console.log('group preference precedence and reset')
+ok('a group pinned in Fix the search beats the one merely clicked last', () => {
+  // Both feed the same top sort key, so the order they resolve in decides which wins.
+  // A setting the user typed out must never lose to a side effect of one click.
+  rememberGroup(9001, 'SubsPlease', 3)
+  const pref = effectivePreferredGroup(9001, 'Erai-raws')
+  assert.equal(pref.group, 'Erai-raws')
+  assert.equal(pref.source, 'override')
+  clearGroup(9001)
+})
+ok('with nothing pinned the learned group is used and labelled as learned', () => {
+  rememberGroup(9002, 'SubsPlease', 3)
+  const pref = effectivePreferredGroup(9002, '')
+  assert.equal(pref.group, 'SubsPlease')
+  assert.equal(pref.source, 'learned')
+  assert.equal(pref.episode, 3)
+  clearGroup(9002)
+})
+ok('a blank pinned group does not shadow the learned one', () => {
+  // `perShow[id].preferredGroup` is an optional field: absent, '' and '   ' all mean
+  // "not set", and any of them reading as a pin would silently disable the preference.
+  rememberGroup(9003, 'SubsPlease', 1)
+  for (const blank of [undefined, null, '', '   ']) {
+    assert.equal(effectivePreferredGroup(9003, blank)?.group, 'SubsPlease', String(blank))
+  }
+  clearGroup(9003)
+})
+ok('resetting clears the learned group and nothing else', () => {
+  rememberGroup(9004, 'SubsPlease', 5)
+  rememberGroup(9005, 'Erai-raws', 5)
+  assert.equal(clearGroup(9004), true)
+  assert.equal(effectivePreferredGroup(9004, ''), null)
+  // A neighbouring show must survive — this is a per-show reset, not a wipe.
+  assert.equal(effectivePreferredGroup(9005, '')?.group, 'Erai-raws')
+  clearGroup(9005)
+})
+ok('resetting a show with no learned group reports that nothing changed', () => {
+  // Drives whether the UI shows a toast; a "reset" confirmation for a no-op is a lie.
+  assert.equal(clearGroup(9006), false)
+})
+ok('a reset does not remove a pinned group', () => {
+  // Reset exists to undo an accidental click, not to erase configuration.
+  rememberGroup(9007, 'SubsPlease', 2)
+  clearGroup(9007)
+  assert.equal(effectivePreferredGroup(9007, 'Erai-raws')?.group, 'Erai-raws')
+})
+ok('the tooltip says which of the two sources is in force', () => {
+  rememberGroup(9008, 'SubsPlease', 4)
+  assert.match(describeAutoGrabGroup(9008, ''), /SubsPlease/)
+  assert.match(describeAutoGrabGroup(9008, ''), /episode 4/)
+  // The pin passed here is the *unattended* one. This tooltip claims what AutoGrab will
+  // take, and AutoGrab resolves through `configuredGroup` — reading the browsing preference
+  // made it wrong in exactly the case the per-mission split created.
+  assert.match(describeAutoGrabGroup(9008, 'Erai-raws'), /Erai-raws/)
+  assert.match(describeAutoGrabGroup(9008, 'Erai-raws'), /Pinned for AutoGrab/)
+  clearGroup(9008)
+  // No preference is still worth a sentence — a blank tooltip reads as broken.
+  assert.match(describeAutoGrabGroup(9008, ''), /no preferred group/i)
+})
+
+console.log('host circuit breaker')
+await okAsync('a repeatedly timing-out host stops being waited on', async () => {
+  // Measured across 11 shows while Torrentio was degraded: the Nyaa ladder finished in
+  // 1.5–3.5s yet every search took ~5050ms, because one dead host sat on its full budget
+  // every time. Three strikes and it is skipped until the cooldown lapses.
+  resetHostBreakers()
+  // A ref'd timer keeps the loop alive; the host timeout (unref'd) fires first.
+  const hang = () => new Promise((r) => setTimeout(() => r([]), 3000))
+  for (let i = 0; i < 3; i++) {
+    const r = await timedFetchHostForTest('torrentio', hang, 30)
+    assert.equal(r.timedOut, true)
+  }
+  assert.equal(hostIsTrippedForTest('torrentio'), true)
+  // A host that never failed is unaffected — the breaker must be per-host.
+  assert.equal(hostIsTrippedForTest('seadex'), false)
+})
+await okAsync('one success clears the count', async () => {
+  resetHostBreakers()
+  // A ref'd timer keeps the loop alive; the host timeout (unref'd) fires first.
+  const hang = () => new Promise((r) => setTimeout(() => r([]), 3000))
+  await timedFetchHostForTest('torrentio', hang, 30)
+  await timedFetchHostForTest('torrentio', hang, 30)
+  await timedFetchHostForTest('torrentio', async () => [{ title: 'x' }], 1000)
+  // Two strikes then a success must not leave it one failure from tripping.
+  await timedFetchHostForTest('torrentio', hang, 30)
+  assert.equal(hostIsTrippedForTest('torrentio'), false)
+  resetHostBreakers()
+})
+
+console.log('host labels')
+ok('every routable host has a display label', () => {
+  // The ids are internal routing keys. One reaching the UI unlabelled reads like a typo,
+  // so this fails when a host is added without a name rather than at render time.
+  const { hosts } = hostsFor({ nsfwMode: 'sfw', anilistId: 1, anidbAid: 1, anidbEid: 1, kitsuId: 1, usenetOn: true, amenzbKey: 'k' })
+  for (const h of hosts) assert.ok(HOST_LABELS[h], `no label for host "${h}"`)
+})
+ok('an unknown host degrades to its id, never to blank', () => {
+  assert.equal(hostLabel('nyaa'), 'Nyaa')
+  assert.equal(hostLabel('tokyotosho'), 'Tokyo Toshokan')
+  assert.equal(hostLabel('somethingnew'), 'somethingnew')
+})
+
+console.log('host budgets')
+await okAsync('a ladder host gets the longer budget, a single-request host does not', async () => {
+  // Single-request hosts answer in 50–450ms; the ladder issues 4–8 requests and measured
+  // 2.5–10s. One number cannot serve both without either cutting Nyaa off mid-ladder or
+  // letting a hung host stall the modal.
+  const slow = (ms) => async () => { await new Promise((r) => setTimeout(r, ms)); return [{ title: 'x' }] }
+  // 120ms of work, 40ms base budget: nyaa is lifted to the ladder budget and survives…
+  const nyaa = await timedFetchHostForTest('nyaa', slow(120), 40)
+  assert.equal(nyaa.timedOut, false)
+  // …while a single-request host on the same base budget is cut off.
+  const tosho = await timedFetchHostForTest('animetosho', slow(120), 40)
+  assert.equal(tosho.timedOut, true)
+})
+ok('the ladder budget never shrinks an explicitly raised one', () => {
+  // The retry path passes LONG_HOST_TIMEOUT_MS; a ladder host must not be capped down.
+  assert.ok(LONG_HOST_TIMEOUT_MS > LADDER_HOST_TIMEOUT_MS ||
+    LADDER_HOST_TIMEOUT_MS >= DEFAULT_HOST_TIMEOUT_MS)
+})
+
+console.log('foreign season words (match-only)')
+ok('a foreign season word is stripped like an English one', () => {
+  // The exact rejection: Torrentio's only Micro Patrol release kept "Stagione" glued on.
+  assert.equal(stripSeasonWords('Siamo Fatti Così: Esplorando Il Corpo Umano Stagione 01').body,
+    'Siamo Fatti Così: Esplorando Il Corpo Umano')
+  assert.equal(stripSeasonWords('Il était une fois la vie Saison 2').season, 2)
+  assert.equal(stripSeasonWords('Było sobie życie Sezon 01').body, 'Było sobie życie')
+  assert.equal(stripSeasonWords('Show Temporada 3').season, 3)
+  assert.equal(stripSeasonWords('Show Staffel 2').season, 2)
+})
+await okAsync('the Italian release now matches its Italian title', async () => {
+  // Through the parser, the way `resolveReleaseToTarget` actually calls it — matching
+  // the raw release line is a different (and much looser) question.
+  const parsed = await parseReleaseTitle(
+    'Siamo Fatti Così: Esplorando Il Corpo Umano - Stagione 01 (1987 ITA/FRA) [COMPLETA] [Pir8]'
+  )
+  assert.equal(
+    releaseMatchesTargetTitles(
+      parsed.animeTitle,
+      ['Seimei no Kagaku: Micro Patrol', 'Siamo Fatti Così - Esplorando il Corpo Umano'],
+      {}
+    ),
+    true
+  )
+})
+await okAsync('a two-part title released in the other order still matches', async () => {
+  // Micro Patrol's English release writes the halves reversed and flattens the dots, so
+  // there is no separator left to split on: "Esplorando Il Corpo Umano Siamo Fatti Così"
+  // against a target of "Siamo Fatti Così - Esplorando il Corpo Umano".
+  const parsed = await parseReleaseTitle(
+    'Esplorando.Il.Corpo.Umano.Siamo.Fatti.Così.1989.S01E01-26.DLMux.1080p.E-AC3-AC3.ITA.ENG.SUBS'
+  )
+  assert.equal(
+    releaseMatchesTargetTitles(
+      parsed.animeTitle,
+      ['Seimei no Kagaku: Micro Patrol', 'Siamo Fatti Così - Esplorando il Corpo Umano'],
+      {}
+    ),
+    true
+  )
+})
+ok('reordering needs the whole token multiset, not an overlap', () => {
+  // Partial overlap is a franchise crumb — the thing this must never let through.
+  assert.equal(titlesLooselyMatch('Monogatari Series Second Season', 'Owarimonogatari Second Season Series'), false)
+  // A shared word in a different position is not a permutation.
+  assert.equal(titlesLooselyMatch('Fate stay night Unlimited Blade Works', 'Unlimited Blade Works Fate Zero night'), false)
+  // Too few tokens to be safe, even though it is a genuine reordering.
+  assert.equal(titlesLooselyMatch('Boku no Hero', 'Hero no Boku'), false)
+})
+
+ok('foreign season words never reach a search query', () => {
+  // Recognition only. If one of these ever shows up in a built query it means the locale
+  // titles leaked into the search set, which is what floods the 75-row cap.
+  const { searchQueries } = expandTitleVariants(
+    ['Seimei no Kagaku: Micro Patrol', 'Siamo Fatti Così - Esplorando il Corpo Umano'],
+    { forSearch: ['Seimei no Kagaku: Micro Patrol'] }
+  )
+  assert.ok(!searchQueries.some((q) => /stagione|saison|temporada|staffel|sezon/i.test(q)), String(searchQueries))
+})
+
+console.log('cascade host timeout')
+await okAsync('a timed-out host keeps the rows it already had', async () => {
+  // Nyaa runs a serial query ladder that routinely outlives the 5s modal budget. Before
+  // the sink, a timeout returned items:[] and every already-paid-for row was discarded —
+  // measured on Mushoku Tensei II Part 2, that was 100 rows and 24 usable releases.
+  // Driven through a non-ladder host so the budget under test is the one passed in —
+  // `nyaa` would be lifted to LADDER_HOST_TIMEOUT_MS and never trip. The sink itself is
+  // host-agnostic; Nyaa is simply the host that hits it in practice.
+  const { items, timedOut, ok: hostOk } = await timedFetchHostForTest('animetosho', async (partial) => {
+    partial.push({ title: 'a', infoHash: 'h1' })
+    partial.push({ title: 'b', infoHash: 'h2' })
+    await new Promise((r) => setTimeout(r, 200))
+    return partial
+  }, 40)
+  assert.equal(timedOut, true)
+  assert.equal(items.length, 2)
+  // Salvaged rows make the host a contributor, so callers merge them.
+  assert.equal(hostOk, true)
+})
+await okAsync('a host that fails outright salvages nothing', async () => {
+  // Only a timeout is safe to salvage from: a thrown error may mean the rows collected
+  // so far are garbage, so those are dropped.
+  const { items, timedOut, ok: hostOk } = await timedFetchHostForTest('nyaa', async (partial) => {
+    partial.push({ title: 'a', infoHash: 'h1' })
+    throw new Error('boom')
+  }, 1000)
+  assert.equal(timedOut, false)
+  assert.equal(items.length, 0)
+  assert.equal(hostOk, false)
+})
+
+console.log('release language')
+ok('slash-paired language tags are still tags', () => {
+  // The real title that exposed this: Torrentio's only Micro Patrol release.
+  assert.equal(
+    detectReleaseLanguage('Siamo Fatti Così: Esplorando Il Corpo Umano - Stagione 01 (1987 ITA/FRA) [COMPLETA]'),
+    'it'
+  )
+  assert.equal(detectReleaseLanguage('[Grp] Show - 01 [ESP/CAT]'), 'es')
+  // Known limitation: a mixed sub/audio pair resolves to whichever tag sits earlier in
+  // the table, so "CHS/JPN" reads as Japanese. Not reordered on purpose — the zh rule
+  // also matches any CJK glyph, so promoting it would relabel Japanese-titled raws.
+  assert.equal(detectReleaseLanguage('[Grp] Show - 01 [CHS/JPN]'), 'ja')
+})
+ok('an English marker still wins over a paired tag', () => {
+  // A dual ENG/ITA release is usable in English — it is not a foreign-only result.
+  assert.equal(detectReleaseLanguage('[Grp] Show - 01 (ENG/ITA)'), null)
+  assert.equal(detectReleaseLanguage('[Erai-raws] Show - 01 [Multi-Sub]'), null)
+})
+ok('a group name ending in -Raws is not a language', () => {
+  // Erai-raws ships multi-sub; treating the group as a RAW marker mislabels half the
+  // scene, which is why the boundary excludes the hyphen.
+  assert.equal(detectReleaseLanguage('[Erai-raws] Show - 01 [1080p]'), null)
+  assert.equal(detectReleaseLanguage('[Lilith-Raws] Show - 01'), null)
+})
+ok('a real raw marker still reads as raw', () => {
+  assert.equal(detectReleaseLanguage('[Grp] Show - 01 [RAW]'), 'raw')
+})
+ok('labels resolve for the badge', () => {
+  assert.equal(releaseLanguageLabel('[Grp] Show - 01 (1987 ITA/FRA)'), 'Italian')
+  assert.equal(releaseLanguageLabel('[Grp] Show - 01', 'other'), 'Non-English')
+})
+
+await okAsync('foreign-only matches resolve but stay out of english picks', async () => {
+  const target = tgt({
+    nextEpisode: 1,
+    latestAired: 1,
+    titles: ['Crazy Monkey'],
+    searchQueries: ['Crazy Monkey']
+  })
+  const foreign = {
+    title: '[SubITA] Crazy Monkey - 01 [1080p][ITA]',
+    link: 'magnet:?xt=urn:btih:deadbeef',
+    guid: 'deadbeef',
+    infoHash: 'deadbeef',
+    seeders: 1,
+    trusted: false,
+    kind: 'torrent',
+    host: 'nyaa',
+    fallbackLanguage: true,
+    languageLabel: 'Italian'
+  }
+  const englishNoise = {
+    title: '[SubsPlease] Completely Unrelated Show - 01 (1080p)',
+    link: 'magnet:?xt=urn:btih:cafebabe',
+    guid: 'cafebabe',
+    infoHash: 'cafebabe',
+    seeders: 50,
+    trusted: true,
+    kind: 'torrent',
+    host: 'nyaa'
+  }
+  const matches = await listForeignMatches([foreign, englishNoise], target)
+  assert.equal(matches.length, 1)
+  assert.equal(matches[0].languageLabel, 'Italian')
+  // AutoGrab english filter: pick must not take the foreign row.
+  const pick = await pickAcceptableRelease(
+    [foreign, englishNoise],
+    target,
+    settings({ allowUntrustedDownloads: true }),
+    {}
+  )
+  assert.equal(pick.ok, false)
+})
+
+console.log('torrentio addressing')
+ok('Kitsu takes the part-relative episode', () => {
+  // Mushoku Tensei II Part 2: AniList ep 1, season-continuous ep 13.
+  assert.equal(
+    torrentioUrl({ kitsuId: 47694, episode: 1, mappedEpisode: 13, season: 2 }),
+    'https://torrentio.strem.fun/stream/series/kitsu:47694:1.json'
+  )
+})
+ok('IMDb takes the season-continuous episode', () => {
+  // kitsu:…:1 and tt…:2:13 are the same episode; tt…:2:1 is Part 1's première.
+  assert.equal(
+    torrentioUrl({ imdbId: 'tt13293588', episode: 1, mappedEpisode: 13, season: 2 }),
+    'https://torrentio.strem.fun/stream/series/tt13293588:2:13.json'
+  )
+})
+ok('IMDb falls back to the plain episode when nothing is mapped', () => {
+  assert.equal(
+    torrentioUrl({ imdbId: 'tt13911284', episode: 4, season: 1 }),
+    'https://torrentio.strem.fun/stream/series/tt13911284:1:4.json'
+  )
+})
+ok('movies drop the episode entirely', () => {
+  assert.equal(
+    torrentioUrl({ kitsuId: 123, episode: 1, movie: true }),
+    'https://torrentio.strem.fun/stream/movie/kitsu:123.json'
+  )
+})
+ok('no id yields no url', () => {
+  assert.equal(torrentioUrl({ episode: 1 }), '')
+})
+
+console.log('sort engine defaults')
+ok('the shipped ranking weighs file size, with no preset to supply it', () => {
+  // This is the whole risk of removing the presets. `sizeEfficiency` used to be 0 in the
+  // defaults and 14 in the "Balanced" preset, and because nothing ever set `preset`, every
+  // install ran 14. Deleting the presets without moving that number here would have shipped
+  // the old "High quality" behaviour to everyone silently — no error, just a different
+  // ranking on every size-sensitive show.
+  for (const raw of [undefined, {}, { mode: 'simple' }, { mode: 'advanced' }]) {
+    assert.equal(normalizeSortEngine(raw).weights.sizeEfficiency, 14, `default for ${JSON.stringify(raw)}`)
+  }
+  // The capability the preset used to provide is still one field away.
+  assert.equal(normalizeSortEngine({ mode: 'advanced', weights: { sizeEfficiency: 0 } }).weights.sizeEfficiency, 0)
+  assert.ok(EDITABLE_ADVANCED_WEIGHTS.includes('sizeEfficiency'), 'and it is reachable in the settings UI')
+  // A settings file saved before the collapse still carries `preset`. It must be inert,
+  // not resurrect the old behaviour.
+  assert.equal(normalizeSortEngine({ mode: 'simple', preset: 'quality' }).weights.sizeEfficiency, 14)
+  assert.ok(!('preset' in normalizeSortEngine({ mode: 'simple', preset: 'quality' })))
+})
+ok('every editable weight has a default the settings form can render', () => {
+  // The advanced-weights form falls back to `DEFAULT_SEASONAL.sortEngine.weights[key]`, so a
+  // key that is editable but missing there renders as an empty number box while the engine
+  // quietly runs a different value. Adding `sizeEfficiency` to the editable list without
+  // adding it here would have done exactly that.
+  const missing = EDITABLE_ADVANCED_WEIGHTS.filter((k) => DEFAULT_SEASONAL.sortEngine.weights[k] === undefined)
+  assert.deepEqual(missing, [], `editable weights with no settings default: ${missing.join(', ')}`)
+  /**
+   * The number in the box must be the number the ranking uses.
+   *
+   * These drifted for as long as simple mode has existed: `DEFAULT_SEASONAL` was written by
+   * hand with the unscaled factor templates (seadexBest 200, codec 40) while
+   * `weightsFromSimpleOrder` scales each by its position, so the engine ran 180 and 24. The
+   * form falls back to this object, so it displayed values the ranking was not using.
+   *
+   * `DEFAULT_SEASONAL.sortEngine` is now `defaultSortEngine()`, so they agree by
+   * construction. This assertion is what stops anyone hand-editing them apart again.
+   */
+  for (const k of EDITABLE_ADVANCED_WEIGHTS) {
+    const shown = DEFAULT_SEASONAL.sortEngine.weights[k]
+    assert.ok(Number.isFinite(Number(shown)), `${k}: settings default is not a number`)
+    assert.equal(shown, normalizeSortEngine({ mode: 'advanced' }).weights[k], `${k}: the settings form would show a number the engine does not use`)
+  }
+})
+ok('every editable weight has a default the settings input can fall back to', () => {
+  // The settings row renders `weights[key] ?? DEFAULT_SEASONAL.sortEngine.weights[key]`, so a
+  // key that is editable but absent from the defaults shows an empty number box. Adding
+  // `sizeEfficiency` to the editable list without adding it here did exactly that.
+  for (const key of EDITABLE_ADVANCED_WEIGHTS) {
+    assert.equal(
+      typeof DEFAULT_SEASONAL.sortEngine.weights[key], 'number',
+      `${key} is editable but has no DEFAULT_SEASONAL.sortEngine.weights entry`
+    )
+  }
+  // …and the two sources of truth must not drift apart on the value either.
+  assert.equal(DEFAULT_SEASONAL.sortEngine.weights.sizeEfficiency, normalizeSortEngine(undefined).weights.sizeEfficiency)
+})
+
+console.log('best-release badge')
+ok('a curated row loses its stale badge instead of keeping a second one', () => {
+  // The bug this replaced: the component skipped SeaDex rows with a bare `continue`, so a
+  // SeaDex row already crowned by `judgeModalResults` kept `type: 'best'` while a second row
+  // was crowned too. Two Best Release badges, on 16 of 30 shows measured.
+  const rows = [
+    { title: 'curated', seadex: true, type: 'best' },
+    { title: 'best match', type: 'alt' },
+    { title: 'third', type: 'alt' }
+  ]
+  crownBestRelease(rows)
+  assert.equal(rows.filter((r) => r.type === 'best').length, 1, 'exactly one badge')
+  assert.equal(rows[0].type, 'alt', 'the curated row gives the badge up')
+  assert.equal(rows[1].title, 'best match', 'the badge lands on the top non-curated row')
+})
+ok('packs are crownable — only curated rows are skipped', () => {
+  // Deliberately changed. The old rule skipped `type === 'batch'`, which nothing ever set,
+  // so it was dead; wiring batch detection up would have made two thirds of all rows
+  // ineligible for the badge. The comparator ranks a pack equally with a single episode on
+  // purpose, because only the wanted episode's files are downloaded out of one.
+  const rows = [
+    { title: 'pack', batch: true },
+    { title: 'single' }
+  ]
+  crownBestRelease(rows)
+  assert.equal(rows[0].type, 'best', 'the top row wins the badge even though it is a pack')
+  assert.equal(rows.filter((r) => r.type === 'best').length, 1)
+
+  // A curated pack still stands aside and drops a stale badge.
+  const curatedPack = [{ title: 'pack', batch: true, seadex: true, type: 'best' }, { title: 'single' }]
+  crownBestRelease(curatedPack)
+  assert.equal(curatedPack[0].type, 'alt')
+  assert.equal(curatedPack[1].type, 'best')
+})
+ok('a list of only curated rows crowns nothing rather than crowning a curated row', () => {
+  const rows = [{ title: 'a', seadex: true, type: 'best' }, { title: 'b', seadex: true, type: 'alt' }]
+  crownBestRelease(rows)
+  assert.equal(rows.filter((r) => r.type === 'best').length, 0)
+})
+
+console.log('fansub tier')
+ok('a real fansub release reaches the head of a pool of re-encodes', () => {
+  // The case this exists for: a handful of fansub episodes against dozens of re-encodes of
+  // the same source. On score alone the fansub is buried — it is rarely the best-scoring
+  // row, and the pool is full of near-identical rips that outrank it.
+  const rip = (i) => ({
+    title: `[Erai-raws] Show - 04 [1080p][HEVC]`,
+    parseObject: { release_group: `Ripper${i}` },
+    seeders: 500 - i,
+    size: 1400 * 1000 * 1000
+  })
+  const pool = [
+    ...Array.from({ length: 20 }, (_, i) => rip(i)),
+    // Real fansub group from the generated list, ranked last on every axis.
+    { title: '[Commie] Show - 04 [1080p]', parseObject: { release_group: 'Commie' }, seeders: 1, size: 1300 * 1000 * 1000 }
+  ]
+  const head = diversifyTop(pool, { topN: 10 }).slice(0, 10)
+  assert.ok(head.some((r) => r.parseObject.release_group === 'Commie'), 'the fansub release is shown')
+
+  // Non-vacuous: with the slot disabled it stays buried, which is the old behaviour.
+  const without = diversifyTop(pool, { topN: 10, fansubLead: 0 }).slice(0, 10)
+  assert.ok(!without.some((r) => r.parseObject.release_group === 'Commie'))
+})
+ok('the fansub list knows groups from re-encoders', () => {
+  // The distinction the slot depends on. fansubdb lists translation groups; Erai-raws,
+  // SubsPlease and ASW re-mux a streaming service's subtitles and are not fansubs — if they
+  // were listed, the reserved slot would go to the rows that already dominate the pool.
+  for (const g of ['Commie', 'Vodes', 'MTBB', 'UTW', 'Doki']) {
+    assert.ok(isFansubGroup(g), `${g} should be a known fansub`)
+  }
+  for (const g of ['Erai-raws', 'SubsPlease', 'ASW', 'Judas', 'EMBER']) {
+    assert.ok(!isFansubGroup(g), `${g} is a re-encoder, not a fansub`)
+  }
+  // Release titles capitalise and punctuate inconsistently.
+  assert.ok(isFansubGroup('COMMIE') && isFansubGroup('kaleido subs'))
+  assert.ok(!isFansubGroup('') && !isFansubGroup(undefined))
+})
+
+ok('the show mapping survives fansubdb\'s free-text title annotations', () => {
+  // fansubdb appends unparenthesised annotations that AniList titles never carry —
+  // "Nichijou TV", "Hunter x Hunter 2011 Series remake", "Kimetsu no Yaiba Aniplex Saturday
+  // Night Block". Exact folding missed all three despite every one being in the archive.
+  for (const title of ['Nichijou', 'Hunter x Hunter (2011)', 'Kimetsu no Yaiba']) {
+    assert.ok(fansubGroupsForShow([title]).length, `${title} should resolve to its groups`)
+  }
+  // Exact entries still win over the prefix fallback.
+  assert.deepEqual(fansubGroupsForShow(['Steins;Gate']), ['Commie', 'Steins;Sub'])
+  // Any of the show's titles may be the one fansubdb listed it under.
+  assert.ok(fansubGroupsForShow([null, '', 'Mushoku Tensei: Isekai Ittara Honki Dasu']).length)
+  assert.deepEqual(fansubGroupsForShow(['Totally Not A Real Show 9999']), [])
+  assert.deepEqual(fansubGroupsForShow([]), [])
+  /**
+   * The floor on the prefix fallback. Without it a short title matches whatever happens to
+   * start the same way — this asserts the guard rather than the absence of data, so it fails
+   * if the floor is ever dropped.
+   */
+  assert.ok('air'.length < 8 && fansubGroupsForShow(['Air']).length === 0)
+})
+
+await okAsync('a failed refresh keeps the committed fansub list', async () => {
+  const realFetch = globalThis.fetch
+  try {
+    // Non-vacuous half: a *good* refresh really does change the set, so the fallback
+    // assertions below are testing the fallback and not an inert code path.
+    resetFansubGroupsForTest()
+    assert.ok(!isFansubGroup('TotallyNewGroup'))
+    globalThis.fetch = async () => ({
+      ok: true,
+      json: async () => ({ groups: ['Commie', 'TotallyNewGroup'], shows: {} })
+    })
+    const fresh = await ensureFansubGroups({ force: true })
+    assert.equal(fresh.source, 'network')
+    assert.ok(isFansubGroup('TotallyNewGroup'), 'a successful refresh replaces the set')
+
+    // Every way the network can fail must leave the committed list in force. An empty tier
+    // does not announce itself — it silently turns the reserved slot off.
+    for (const [label, stub] of [
+      ['throws', async () => { throw new Error('offline') }],
+      ['404', async () => ({ ok: false, status: 404 })],
+      ['malformed', async () => ({ ok: true, json: async () => ({}) })],
+      ['empty groups', async () => ({ ok: true, json: async () => ({ groups: [] }) })],
+      // A captive portal answering 200 with an HTML login page.
+      ['not json', async () => ({ ok: true, json: async () => { throw new Error('bad json') } })]
+    ]) {
+      resetFansubGroupsForTest()
+      globalThis.fetch = stub
+      const res = await ensureFansubGroups({ force: true })
+      assert.equal(res.source, 'seed', `${label} should fall back to the committed list`)
+      assert.ok(isFansubGroup('Commie'), `${label} must not empty the tier`)
+      assert.ok(!isFansubGroup('TotallyNewGroup'), `${label} must not install a bad payload`)
+      assert.ok(fansubGroupsForShow(['Steins;Gate']).length, `${label} keeps the show mapping`)
+    }
+    /**
+     * A previously-stored good copy outranks the seed on the failure path — it is strictly
+     * fresher, and discarding it would throw away the last successful refresh every time the
+     * network blinked. This is the branch the seed assertions above cannot see, because
+     * `resetFansubGroupsForTest` clears the store precisely so they reach the seed.
+     */
+    globalThis.fetch = async () => ({
+      ok: true,
+      json: async () => ({ groups: ['Commie', 'StoredGroup'], shows: {} })
+    })
+    await ensureFansubGroups({ force: true })
+    globalThis.fetch = async () => { throw new Error('offline') }
+    const cached = await ensureFansubGroups({ force: true })
+    assert.equal(cached.source, 'cache')
+    assert.ok(isFansubGroup('StoredGroup'), 'the last good refresh survives a later failure')
+  } finally {
+    globalThis.fetch = realFetch
+    resetFansubGroupsForTest()
+  }
+})
+
+await okAsync('the targeted follow-up asks for the groups that subbed this show', async () => {
+  const { fetchFansubFollowUp } = await import('./cascadeSearch.js')
+  const { SEASONAL } = await import('@/modules/bridge.js')
+  const realSearch = SEASONAL.searchNyaa
+  /** @type {string[]} */
+  const asked = []
+  try {
+    SEASONAL.searchNyaa = async (q) => {
+      asked.push(q)
+      return { ok: true, items: [nyaa({ title: '[Commie] Steins;Gate - 04 [1080p]', infoHash: 'ff', seeders: 3 })] }
+    }
+    const target = tgt({ nextEpisode: 4, titles: ['Steins;Gate'], displayTitle: 'Steins;Gate' })
+
+    // A pool that already carries a fansub release must not spend a request.
+    const filled = await fetchFansubFollowUp(
+      [nyaa({ title: '[Commie] Steins;Gate - 04 [1080p]', infoHash: 'aa', seeders: 9 })],
+      target, {}
+    )
+    assert.equal(filled.skipped, 'tier_filled')
+    assert.equal(asked.length, 0, 'no query issued when the tier is already filled')
+
+    // The case it exists for: only re-encodes came back, so nobody asked for the fansub.
+    const pool = [nyaa({ title: '[Erai-raws] Steins;Gate - 04 [1080p]', infoHash: 'bb', seeders: 90 })]
+    const res = await fetchFansubFollowUp(pool, target, {})
+    assert.equal(asked.length, 2, 'one alternation, plus one phrase pass for the unquotable name')
+    assert.ok(res.items.length && res.specs.length)
+    /**
+     * Both archived groups are asked for, in the two shapes nyaa accepts. `Steins;Sub`
+     * cannot ride the alternation — measured live, `(Commie|Steins;Sub)` returns 75
+     * *unrelated* rows rather than none — so it gets an AND'd phrase pair of its own, which
+     * returns 75 rows all genuinely from that group.
+     */
+    assert.deepEqual(fansubGroupsForShow(['Steins;Gate']), ['Commie', 'Steins;Sub'])
+    assert.deepEqual(res.specs.flatMap((s) => s.groups), ['Commie', 'Steins;Sub'])
+    assert.equal(asked[0], '("Steins;Gate") (Commie)')
+    assert.equal(asked[1], '"Steins;Gate" "Steins;Sub"')
+    // Shape matters more than content — a quoted phrase alone returns nothing, and a quote
+    // inside the parenthesised alternation breaks the parse outright.
+    assert.match(asked[0], /^\("[^"]+"\) \([^"]+\)$/)
+    assert.ok(!/[("|)]/.test(asked[1].replace(/"/g, '')), 'the phrase pair carries no group syntax')
+
+    // A show fansubdb does not list gets no query rather than a guessed one.
+    asked.length = 0
+    const unknown = await fetchFansubFollowUp(pool, tgt({ nextEpisode: 4, titles: ['Totally Not A Real Show 9999'] }), {})
+    assert.equal(unknown.skipped, 'no_known_groups')
+    assert.equal(asked.length, 0)
+
+    // A failing host degrades to "no extra rows", never to a thrown search.
+    asked.length = 0
+    SEASONAL.searchNyaa = async () => { throw new Error('nyaa down') }
+    const failed = await fetchFansubFollowUp(pool, target, {})
+    assert.deepEqual(failed.items, [])
+    assert.ok(failed.specs.length, 'the attempt is still reported so the wave is visible')
+  } finally {
+    SEASONAL.searchNyaa = realSearch
+  }
+})
+
+await okAsync('no known fansub group is dropped for being awkward to quote', async () => {
+  const { fansubFollowUpQueries } = await import('./cascadeSearch.js')
+
+  // 76 of 790 archived groups cannot ride an alternation, and on 68 shows *every* group is
+  // such a name. Filtering them out meant those shows got no follow-up at all.
+  const specs = fansubFollowUpQueries('Some Show', ['Commie', 'Steins;Sub', '/a/nonymous'])
+  assert.deepEqual(specs.flatMap((s) => s.groups), ['Commie', 'Steins;Sub', '/a/nonymous'])
+  assert.equal(specs[0].q, '("Some Show") (Commie)')
+
+  // A show whose only group is unquotable still gets asked for.
+  const onlyUnsafe = fansubFollowUpQueries('Some Show', ['Steins;Sub'])
+  assert.equal(onlyUnsafe.length, 1)
+  assert.equal(onlyUnsafe[0].q, '"Some Show" "Steins;Sub"')
+
+  // Hyphens stay in the alternation — they sit inside the token, so `Vodes` reaches
+  // `Vodes-Raws` by prefix and `Kaleido-subs` needs no special handling.
+  assert.equal(
+    fansubFollowUpQueries('X', ['Kaleido-subs', 'Tortoise-Commie'])[0].q,
+    '("X") (Kaleido-subs|Tortoise-Commie)'
+  )
+
+  // Scrape artefacts are not worth a request of their own — a one-word phrase degrades into
+  // a prefix search, so `:v` would match on its initial letters and return noise.
+  assert.deepEqual(fansubFollowUpQueries('X', [':v']), [])
+
+  // Nothing a caller passes may inject query syntax into either shape.
+  const nasty = fansubFollowUpQueries('Some ("Show") | X', ['Commie'])
+  assert.equal(nasty[0].q, '("Some Show X") (Commie)')
+  assert.equal((nasty[0].q.match(/"/g) || []).length, 2)
+
+  // The cap is above the archive's busiest show (10), so it never silently truncates.
+  const many = fansubFollowUpQueries('X', Array.from({ length: 10 }, (_, i) => `G${i}`))
+  assert.equal(many[0].groups.length, 10)
+})
+
+ok('a refresh payload is validated before it can replace the list', () => {
+  assert.ok(isValidFansubPayload({ groups: ['Commie'] }))
+  assert.ok(isValidFansubPayload({ groups: ['Commie'], shows: { x: ['Commie'] } }))
+  for (const bad of [null, undefined, {}, [], 'text', { groups: [] }, { groups: 'Commie' }, { groups: [''] }, { groups: [1] }, { groups: ['Commie'], shows: [] }]) {
+    assert.ok(!isValidFansubPayload(bad), `${JSON.stringify(bad)} must be rejected`)
+  }
+})
+
+console.log('download-size preference (unattended paths only)')
+await okAsync('each size band steers AutoGrab to a different release', async () => {
+  const { pickAcceptableRelease } = await import('./pick.js')
+  const MB = 1000 * 1000
+  const target = tgt({ nextEpisode: 4, latestAired: 12, titles: ['Some Show'] })
+  // One release per band, deliberately in the *opposite* order of quality so the preference
+  // has to overcome the score rather than agree with it.
+  const items = [
+    nyaa({ title: '[Huge] Some Show - 04 [BD 1080p FLAC]', infoHash: 'aa', seeders: 10, size: 9000 * MB }),
+    nyaa({ title: '[Std] Some Show - 04 [1080p]', infoHash: 'bb', seeders: 20, size: 1400 * MB }),
+    nyaa({ title: '[Mini] Some Show - 04 [1080p HEVC]', infoHash: 'cc', seeders: 30, size: 450 * MB }),
+    nyaa({ title: '[Tiny] Some Show - 04 [1080p x265]', infoHash: 'dd', seeders: 40, size: 250 * MB })
+  ]
+  const pickFor = async (band) => {
+    const res = await pickAcceptableRelease(items, target, settings({ autoGrabSize: band }), {})
+    assert.equal(res.ok, true, `band ${band || '(none)'} picked nothing`)
+    return res.item.title
+  }
+  assert.ok((await pickFor('huge')).startsWith('[Huge]'))
+  assert.ok((await pickFor('standard')).startsWith('[Std]'))
+  assert.ok((await pickFor('mini')).startsWith('[Mini]'))
+  assert.ok((await pickFor('tiny')).startsWith('[Tiny]'))
+
+  // Non-vacuous: the four answers are genuinely different, so the preference is doing the
+  // steering rather than the score happening to agree.
+  const all = new Set([await pickFor('huge'), await pickFor('standard'), await pickFor('mini'), await pickFor('tiny')])
+  assert.equal(all.size, 4)
+
+  // Shipped default prefers standard so unattended grabs skip huge remuxes.
+  const shipped = await pickAcceptableRelease(
+    items,
+    target,
+    settings({ autoGrabSize: DEFAULT_SEASONAL.autoGrabSize }),
+    {}
+  )
+  assert.equal(DEFAULT_SEASONAL.autoGrabSize, 'standard')
+  assert.ok(shipped.item.title.startsWith('[Std]'), `default steered to standard, got ${shipped.item.title}`)
+  // Explicit empty still means no size steering.
+  const empty = await pickAcceptableRelease(items, target, settings({ autoGrabSize: '' }), {})
+  assert.equal(empty.ok, true)
+  assert.notEqual(empty.item.title, shipped.item.title, 'empty preference must not steer like the default')
+
+  // Context-menu path: untrusted allowed, size preference still applies.
+  const untrustedStd = nyaa({ title: '[UStd] Some Show - 04 [1080p]', infoHash: 'ee', seeders: 50, size: 1400 * MB, trusted: false })
+  const untrustedHuge = nyaa({ title: '[UHuge] Some Show - 04 [BD 1080p FLAC]', infoHash: 'ff', seeders: 60, size: 9000 * MB, trusted: false })
+  const manualTarget = { ...target, airing: true, userInitiated: true }
+  const manualPick = await pickAcceptableRelease(
+    [untrustedHuge, untrustedStd],
+    manualTarget,
+    settings({ autoGrabSize: 'standard', allowUntrustedDownloads: false }),
+    {}
+  )
+  assert.equal(manualPick.ok, true)
+  assert.ok(manualPick.item.title.startsWith('[UStd]'), `manual+size should prefer standard untrusted, got ${manualPick.item?.title}`)
+})
+
+console.log('disc cap in the variety head')
+ok('a pool of Blu-rays cannot own the whole head', () => {
+  // Measured on Mushoku Tensei: 8 of the top 10 were disc, across 10 *distinct* variety
+  // profiles — BD-avc, BD-av1 and BD-hevc each read as a different kind, so phase 2 took
+  // them all. `bdLead` only ever bounded phase 1.
+  const disc = (i, codec) => ({
+    title: `[G${i}] Show - 04 [BD 1080p ${codec}]`,
+    parseObject: { release_group: `G${i}` },
+    seeders: 100 - i,
+    size: (2 + i) * 1024 * 1024 * 1024
+  })
+  const web = (i, codec) => ({
+    title: `[W${i}] Show - 04 [WEB 1080p ${codec}]`,
+    parseObject: { release_group: `W${i}` },
+    seeders: 10 - i,
+    size: 900 * 1024 * 1024
+  })
+  // The pool must be larger than the head, or `rest` simply refills the visible top 10 and
+  // the cap looks broken when it is working — `diversifyTop` arranges, it never filters.
+  const pool = [
+    ...['x264', 'x265', 'AV1', 'HEVC', 'AVC', 'x264 10bit', 'x265 10bit', 'AV1 10bit',
+      'AVC Hi10', 'HEVC Main10', 'x264 8bit', 'x265 12bit'].map((c, i) => disc(i, c)),
+    ...['x264', 'HEVC', 'AV1', 'x265', 'AVC', 'HEVC 10bit', 'AV1 10bit', 'x264 10bit'].map((c, i) => web(i, c))
+  ]
+  const out = diversifyTop(pool, { topN: 10 })
+  const head = out.slice(0, 10)
+  const discInHead = head.filter((r) => /\bBD\b/.test(r.title)).length
+  assert.ok(discInHead <= 3, `disc rows in head: ${discInHead}`)
+  assert.ok(head.some((r) => /WEB/.test(r.title)), 'and other kinds get slots')
+
+  // Non-vacuous: lifting the cap reproduces the old behaviour on the same pool.
+  const uncapped = diversifyTop(pool, { topN: 10, maxDisc: 99 }).slice(0, 10)
+  assert.ok(uncapped.filter((r) => /\bBD\b/.test(r.title)).length > 3, 'without the cap, disc dominates')
+})
+ok('the cap never leaves the head short when only disc rows exist', () => {
+  // A disc-only pool must still fill: the cap bounds *arrangement*, and everything not
+  // promoted keeps its ranked position behind the head. No release becomes unreachable.
+  const pool = Array.from({ length: 8 }, (_, i) => ({
+    title: `[G${i}] Show - 04 [BD 1080p x26${i % 2}]`,
+    parseObject: { release_group: `G${i}` },
+    seeders: 50 - i,
+    size: 3 * 1024 * 1024 * 1024
+  }))
+  const out = diversifyTop(pool, { topN: 10 })
+  assert.equal(out.length, pool.length, 'nothing is dropped')
+})
+
+console.log('autograb resolution gate')
+await okAsync('AutoGrab only ranks releases at the chosen resolution', async () => {
+  // The drift this closes: the displayed list *filters* on resolution, AutoGrab only
+  // *ranked* by it, so AutoGrab could commit to a row the user can never see. Measured over
+  // 30 shows that was most of the cases where its pick was missing from the visible top 10.
+  const { pickAcceptableRelease } = await import('./pick.js')
+  const target = tgt({ nextEpisode: 4, latestAired: 12, titles: ['Some Show'], resolution: '1080' })
+  const items = [
+    // Wrong resolution but otherwise the strongest row: most seeders, trusted.
+    nyaa({ title: '[G] Some Show - 04 [2160p]', infoHash: 'aa', seeders: 900 }),
+    nyaa({ title: '[G] Some Show - 04 (854x480)', infoHash: 'bb', seeders: 800 }),
+    nyaa({ title: '[H] Some Show - 04 [1080p]', infoHash: 'cc', seeders: 5 })
+  ]
+  const res = await pickAcceptableRelease(items, target, settings({ resolution: '1080' }), {})
+  assert.equal(res.ok, true)
+  assert.ok(/1080p/.test(res.item.title), `picked ${res.item.title}`)
+  assert.ok(!res.event.resolutionFallback, 'no fallback needed when a match exists')
+
+  // Non-vacuous: drop the only matching row and the same pool now yields a 2160p pick,
+  // which is exactly what the old behaviour did with the 1080p row present.
+  const noMatch = await pickAcceptableRelease(items.slice(0, 2), target, settings({ resolution: '1080' }), {})
+  assert.equal(noMatch.ok, true, 'still grabs rather than downloading nothing')
+  assert.equal(noMatch.event.resolutionFallback, true, 'and records that the gate was relaxed')
+})
+
+console.log('batch detection')
+await okAsync('the indexer\'s batch flag beats filename inference', async () => {
+  // `[BDMV] … [BD-BOX]` carries no episode token, so `episodeSpanRank` reads it as a single
+  // episode. AnimeTosho publishes `is_batch` and actually knows — the parser has always
+  // mapped it to `isBatch`, and until now nothing read it.
+  const { judgeModalResults } = await import('./modalJudge.js')
+  const target = tgt({ nextEpisode: 4, latestAired: 12, titles: ['Some Show'] })
+  const rows = await judgeModalResults([
+    nyaa({ title: '[BDMV] Some Show [BD-BOX]', infoHash: 'aa', isBatch: true, seeders: 20 }),
+    nyaa({ title: '[G] Some Show - 04 [1080p]', infoHash: 'bb', seeders: 50 }),
+    nyaa({ title: '[G] Some Show 01-12 [1080p]', infoHash: 'cc', seeders: 30 })
+  ], target, settings(), { usenetOn: false })
+
+  const bdmv = rows.find((r) => r.title.includes('BDMV'))
+  const single = rows.find((r) => r.title.includes('- 04'))
+  const span = rows.find((r) => r.title.includes('01-12'))
+  assert.equal(bdmv?.batch, true, 'the indexer flag makes it a batch')
+  assert.equal(single?.batch, false, 'a numbered single episode is not')
+  assert.equal(span?.batch, true, 'an explicit range still infers correctly without the flag')
+
+  // Packs stay eligible for the badge. Folding "is a pack" into `type` would have made two
+  // thirds of all rows ineligible, and the comparator ranks packs equally on purpose.
+  assert.equal(rows.filter((r) => r.type === 'best').length, 1)
+})
+
+console.log('modal judging')
+await okAsync('the modal still lists rows and crowns exactly one Best Release', async () => {
+  // The check the structural-review plan named for removing the modal's discarded pick:
+  // `cascadeSearch` no longer computes one on that path, so the badge has to come from
+  // `judgeModalResults` alone. Nothing asserted that, which is how a silent regression
+  // would have shipped — the list would render fine with no row marked best.
+  const { judgeModalResults } = await import('./modalJudge.js')
+  const target = tgt({ nextEpisode: 4, latestAired: 12, titles: ['Some Show'] })
+  const items = [
+    nyaa({ title: '[SubsPlease] Some Show - 04 (1080p) [ABCD1234].mkv', infoHash: 'aa', seeders: 200, size: '1.4 GiB' }),
+    nyaa({ title: '[Erai-raws] Some Show - 04 [1080p][Multiple Subtitle]', infoHash: 'bb', seeders: 90, size: '1.3 GiB' }),
+    nyaa({ title: '[Judas] Some Show - 04 [1080p][HEVC x265 10bit]', infoHash: 'cc', seeders: 40, size: '500 MiB' })
+  ]
+  const rows = await judgeModalResults(items, target, settings(), { usenetOn: false })
+
+  assert.equal(rows.length, 3, 'every matching row should reach the list')
+  const best = rows.filter((r) => r.type === 'best')
+  assert.equal(best.length, 1, 'exactly one row carries the Best Release badge')
+  // The badge must sit on the row the list was ordered by, not a separately chosen one —
+  // a badge picked by different rules than the sort lands somewhere other than the top.
+  assert.equal(best[0].title, rows[0].title, 'the badge belongs to the top-ranked row')
+  assert.ok(!best[0].seadex, 'and never to a curated row — those carry their own badge')
+  // Every row must be actionable; a row with no link, hash or NZB is filtered out upstream.
+  for (const r of rows) assert.ok(r.link || r.hash || r.nzbUrl, `row is reachable: ${r.title}`)
+})
+await okAsync('a curated row is never crowned, so the axis sorts cannot show two badges', async () => {
+  // The component only re-crowns on its score-ordered modes. Under "Smallest" / "Newest" /
+  // "Oldest" / "Batch" it leaves `type` exactly as `judgeModalResults` set it, so if a
+  // curated row were crowned here it would reach the card marked `best` and render
+  // "Curated Best" and "Best Release" together — which is what the card's old
+  // `&& !result.seadex` guard was hiding.
+  const { judgeModalResults } = await import('./modalJudge.js')
+  const target = tgt({ nextEpisode: 4, latestAired: 12, titles: ['Some Show'] })
+  const items = [
+    // Curated *and* the strongest row on every axis, so it wins the comparator outright.
+    nyaa({ title: '[Vodes] Some Show - 04 [BD 1080p FLAC]', infoHash: 'aa', seeders: 400, size: '2.0 GiB', seadex: true, seadexBest: true }),
+    nyaa({ title: '[SubsPlease] Some Show - 04 (1080p)', infoHash: 'bb', seeders: 120, size: '1.4 GiB' }),
+    nyaa({ title: '[Erai-raws] Some Show - 04 [1080p]', infoHash: 'cc', seeders: 30, size: '1.3 GiB' })
+  ]
+  const rows = await judgeModalResults(items, target, settings(), { usenetOn: false })
+  const crowned = rows.filter((r) => r.type === 'best')
+  assert.equal(crowned.length, 1, 'exactly one row crowned')
+  assert.ok(!crowned[0].seadex, 'and it is not the curated one')
+  assert.ok(rows.some((r) => r.seadex), 'the curated row is still listed, just not crowned')
 })
 
 console.log(`\n${passed} assertions passed`)

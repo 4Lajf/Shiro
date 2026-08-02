@@ -11,7 +11,7 @@
  *   mustNotIncludeStem — regexes that must NOT appear (false promotions)
  *   mustMatchRelease — sample Nyaa titles that must match via releaseMatchesTargetTitles
  *   mustNotMatchRelease — false-positive releases that must NOT match
- *   queryRoles — when building episode queries, first role should be bare_stem
+ *   budgetMust* — legacy fields ignored unless assertLiveQueries (see liveQuery.corpus.mjs)
  */
 export const SEARCH_STEM_CORPUS = [
   {

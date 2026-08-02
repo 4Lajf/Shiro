@@ -21,10 +21,5 @@ package-lock.json
 .idea
 Shiru.iml
 
-# Local agent brainstorm / visual companion sessions
-.superpowers/
-
-# Library search audit local secrets / evidence
-downloads/library-search-audit/.al-token
-downloads/library-search-audit/_extract_token.py
-scripts/vendor-anitomyscript/
+# Local dev artifacts: audit output, session notes, dev scripts, logs
+.local/

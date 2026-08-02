@@ -27,20 +27,45 @@ export function absoluteFromMappings (mappings, seasonEpisode) {
 }
 
 /**
- * Season number hint from mappings (first normal episode) or null.
+ * Episode number used by the mapped TV season (often 13 for a cour whose AniList
+ * entry restarts at 1).
  * @param {any} mappings
+ * @param {number} seasonEpisode
  * @returns {number | null}
  */
-export function seasonHintFromMappings (mappings) {
-  const row = mappings?.episodes?.[1] ?? mappings?.episodes?.['1']
-  const n = Number(row?.seasonNumber)
-  return Number.isFinite(n) && n > 0 ? n : null
+export function mappedEpisodeFromMappings (mappings, seasonEpisode) {
+  const ep = Number(seasonEpisode)
+  if (!Number.isFinite(ep) || ep < 1) return null
+  const row = mappings?.episodes?.[ep] ?? mappings?.episodes?.[String(ep)]
+  const mapped = Number(row?.episodeNumber)
+  return Number.isFinite(mapped) && mapped > 0 ? mapped : null
+}
+
+/**
+ * Season number hint from mappings for a season-relative episode, or null.
+ * Prefers the requested episode's seasonNumber (Part 2 / cour media often restart
+ * at ep 1 with season 2) before falling back to episode 1.
+ * @param {any} mappings
+ * @param {number} [episode]
+ * @returns {number | null}
+ */
+export function seasonHintFromMappings (mappings, episode) {
+  const ep = Number(episode)
+  if (Number.isFinite(ep) && ep > 0) {
+    const row = mappings?.episodes?.[ep] ?? mappings?.episodes?.[String(ep)]
+    const n = Number(row?.seasonNumber)
+    if (Number.isFinite(n) && n > 0) return n
+  }
+  const row1 = mappings?.episodes?.[1] ?? mappings?.episodes?.['1']
+  const n1 = Number(row1?.seasonNumber)
+  return Number.isFinite(n1) && n1 > 0 ? n1 : null
 }
 
 /**
  * Episodes that may appear in Nyaa titles / search for this grab.
  * @param {{
  *   nextEpisode: number,
+ *   mappedEpisode?: number | null,
  *   absoluteEpisode?: number | null,
  *   episodeNumbering?: EpisodeNumbering,
  *   episodeOffset?: number
@@ -53,6 +78,8 @@ export function allowedSearchEpisodes (target) {
 
   const abs = Number(target.absoluteEpisode)
   const hasAbs = Number.isFinite(abs) && abs > 0
+  const mapped = Number(target.mappedEpisode)
+  const hasMapped = Number.isFinite(mapped) && mapped > 0
   const numbering = target.episodeNumbering
   const offset = Number(target.episodeOffset)
 
@@ -78,6 +105,7 @@ export function allowedSearchEpisodes (target) {
 
   // Default / seasonal: try season ep, and absolute when it differs
   push(season)
+  if (hasMapped && mapped !== season) push(mapped)
   if (hasAbs && abs !== season) push(abs)
   return out
 }

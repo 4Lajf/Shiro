@@ -1,0 +1,38 @@
+diff --git a/lib/file.js b/lib/file.js
+index 09c43b55c4b355e5c9a695b11feb7e39710ac9b1..abd5f73c21d12ae4ea45d0084ff4b8891a54f31b 100644
+--- a/lib/file.js
++++ b/lib/file.js
+@@ -52,8 +52,9 @@ export default class File extends EventEmitter {
+         // verified data
+         return len
+       } else {
+-        // "in progress" data
+-        return len - pieces[pieceIndex].missing
++        // "in progress" data — verified/deselected pieces are nulled
++        const piece = pieces[pieceIndex]
++        return piece ? len - piece.missing : 0
+       }
+     }
+ 
+diff --git a/lib/torrent.js b/lib/torrent.js
+index 771a87fa5004f5ff82e9b5c3d9d8b0d70e110dbf..07d0395366123c4c461cedebd84ab4f02c873dba 100644
+--- a/lib/torrent.js
++++ b/lib/torrent.js
+@@ -224,6 +224,8 @@ export default class Torrent extends EventEmitter {
+         downloaded += (index === len - 1) ? this.lastPieceLength : this.pieceLength
+       } else { // "in progress" data
+         const piece = this.pieces[index]
++        // Verified/deselected pieces are nulled; skip instead of crashing progress getters.
++        if (!piece) continue
+         downloaded += (piece.length - piece.missing)
+       }
+     }
+@@ -1938,6 +1940,8 @@ export default class Torrent extends EventEmitter {
+     // var endGame = (wire.requests.length === 0 && self.store.numMissing < 30)
+ 
+     const piece = self.pieces[index]
++    // Piece may already be verified (nulled) between selection and request.
++    if (!piece) return false
+     let reservation = isWebSeed ? piece.reserveRemaining() : piece.reserve()
+ 
+     if (reservation === -1 && hotswap && self._hotswap(wire, index)) {

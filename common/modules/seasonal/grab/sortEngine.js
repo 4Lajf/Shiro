@@ -2,16 +2,29 @@
  * Editable torrent sort engine — simple (reorder) and advanced (weights) edit the same score.
  * Both modes use weighted scoring. Simple mode is a friendlier UI that rewrites weights from order.
  *
- * Hard gates before the weighted score:
+ * Hard gates before the weighted score — `compareSortPrelude`, in this order:
  *   - Alive (has seeders / playable)
- *   - Same fansub: higher release version (v2/v3) always above older revisions
+ *   - An explicitly chosen resolution — gates everything below it
+ *   - The group this show was last actually taken from (a decision the user made)
+ *   - SeaDex, gated on alive
+ *   - The group pinned in settings (a standing wish, weaker than either of the above)
  * Soft in the weighted score:
  *   - Mild version + freshness (newer upload) — version step > freshness so fixed
  *     releases beat late re-uploads of older sources; other groups' better v1 can still win
  * Soft/implicit at the end:
  *   - Higher version → newer date → raw seeder count
+ *
+ * There is deliberately **no** "same fansub, higher revision always wins" gate: it made the
+ * comparator non-transitive, so `Array.sort` returned different orders for the same rows in
+ * a different starting order. See the note at the version term below.
+ *
+ * No import from `filters.js`. It used to pull in `groupLadder`, which it never called, and
+ * that one dead line dragged the whole comparator into `filters.js` → `groupAffinity.js` →
+ * `localStorage`. Ranking is pure arithmetic over rows; keep it that way.
  */
-import { groupLadder } from './filters.js'
+import { parseEpisodeField } from './episodeField.js'
+// Safe: `variety.js` imports only `releaseQuality.js`, never this module, so no cycle.
+import { sizeBand, bytesPerEpisode, episodeMinutesForSize, sizeBandScale } from './variety.js'
 import {
   scoreReleaseQuality,
   scoreSeedHealth,
@@ -71,6 +84,11 @@ export const EDITABLE_ADVANCED_WEIGHTS = /** @type {const} */ ([
   'source',
   'codec',
   'audio',
+  // Editable because the removed "High quality" preset did nothing else: it set this to 0.
+  // Exposing the number keeps that capability without a second concept to explain — the
+  // preset was its only route, so deleting the presets without this would have removed the
+  // behaviour rather than folding it in.
+  'sizeEfficiency',
   'deadPenalty'
 ])
 
@@ -83,7 +101,9 @@ export const ADVANCED_WEIGHT_HELP = {
   source: 'Within WEB: WEB-DL (untouched) above WEBRip. Blu-ray always ranks above WEB.',
   codec: 'How strongly preferred video codecs matter',
   audio: 'How strongly audio quality matters',
-  deadPenalty: 'Penalty when a torrent has no seeders'
+  deadPenalty: 'Penalty when a torrent has no seeders',
+  supersededPenalty: 'Penalty when the same group released a newer revision (v2/v3) of this episode',
+  sizeEfficiency: 'How much a smaller download matters, measured per episode. 0 ignores file size.'
 }
 
 /** @type {Record<string, number>} */
@@ -110,8 +130,49 @@ export const DEFAULT_ADVANCED_WEIGHTS = {
    */
   version: 8,
   /** Cap for newer-upload soft boost (weaker than one version step). */
-  freshness: 5
+  freshness: 5,
+  /**
+   * Multiplier on the size band (see `sizeEfficiencyPoints`). 0 disables size entirely.
+   *
+   * 14 is the shipped value. It used to live in a "Balanced" preset that seeded this key,
+   * with a "High quality" preset supplying 0 — and because nothing in the app ever set
+   * `preset`, every install ran 14 while this default sat at 0. Folding the presets away
+   * meant moving the real number here; leaving it at 0 would have silently moved everyone
+   * onto the size-blind ranking they never chose.
+   *
+   * Still editable, so "ignore file size" remains one field away rather than a second
+   * concept — see `EDITABLE_ADVANCED_WEIGHTS`.
+   */
+  sizeEfficiency: 14,
+  /**
+   * Applied when the same group published a higher revision of the same episode. Large
+   * enough to sink a known-superseded release under a healthy sibling, which is what the
+   * old hard version gate did — without the intransitivity that gate introduced.
+   */
+  supersededPenalty: -120,
+  /**
+   * Boost for a Usenet row when the torrent it is being compared against has a weak
+   * swarm. Sized to overcome an ordinary quality gap but not a large one: Usenet is the
+   * better answer for a 1-seeder show, not for every show.
+   */
+  usenetOverWeakSwarm: 70
 }
+
+/*
+ * There are deliberately no sort presets.
+ *
+ * Two shipped once — "Balanced" and "High quality" — and they differed in exactly one
+ * number, `sizeEfficiency`. The question they asked the user was "should a big Blu-ray beat
+ * a small encode?", and the variety pass now answers it without asking: `diversifyTop`
+ * reserves `BD_LEAD_SLOTS` at the head of the list for disc sources, so the best remux and
+ * the best Blu-ray encode lead regardless of how the score weighs size. A preset that
+ * promised to surface high-quality releases was promising something the display already
+ * guarantees.
+ *
+ * They were also unreachable: no settings screen ever rendered them and nothing in the app
+ * assigned `sortEngine.preset`, so every install ran the default and the second preset
+ * existed only for A/B probes.
+ */
 
 /** Preferred codec order (best first). More efficient codecs → smaller files at the same quality. */
 export const DEFAULT_CODEC_ORDER = ['av1', 'hevc', 'avc', 'mpeg']
@@ -121,7 +182,25 @@ export function aliveRank (r) {
   if (r?.source?.managed || r?.managed) return 1
   if (r?.kind === 'nzb') return 1
   if (r?.host === 'amenzb' || r?.host === 'aninzb') return 1
-  return (Number(r?.seeders) || 0) > 0 ? 1 : 0
+  // Unknown (null/undefined) is not dead — it is unmeasured. Feeds like Tokyo Toshokan
+  // ship no seeder count at all, and treating that as 0 would drop every row they
+  // return into the unseeded fold sight unseen. Only an explicit 0 counts as dead.
+  if (r?.seeders == null) return 1
+  return Number(r.seeders) > 0 ? 1 : 0
+}
+
+/**
+ * Is this torrent's swarm too thin to rely on?
+ *
+ * The threshold that decides whether a Usenet row is worth preferring. Deliberately the
+ * same band `seedHealthPoints` already punishes, so the two rules cannot disagree about
+ * what "weak" means. Unmeasured seeders are not weak — they are unknown.
+ * @param {any} r
+ */
+export function swarmIsWeak (r) {
+  if (!r || r.kind === 'nzb') return false
+  if (r.seeders == null) return false
+  return (Number(r.seeders) || 0) <= 2
 }
 
 /** @param {{ seadexBest?: boolean, seadex?: boolean }} r */
@@ -208,7 +287,12 @@ export function normalizeSortEngine (raw) {
     ? raw.preferredCodecs.map(String)
     : base.preferredCodecs
 
-  let weights = { ...base.weights, ...(raw.weights && typeof raw.weights === 'object' ? raw.weights : {}) }
+  // Defaults first, the user's own weights on top — a value someone has deliberately
+  // changed is never discarded.
+  let weights = {
+    ...base.weights,
+    ...(raw.weights && typeof raw.weights === 'object' ? raw.weights : {})
+  }
   // Migrate split disc/web UI weights back to a single source knob when missing
   if (weights.source == null && (weights.disc != null || weights.web != null)) {
     weights.source = Math.round(((Number(weights.disc) || 0) + (Number(weights.web) || 0)) / 2) || DEFAULT_ADVANCED_WEIGHTS.source
@@ -237,34 +321,211 @@ export function sortEngineFromSettings (settings) {
 }
 
 /**
+ * The gates that sit above every score — and above any sort axis the user picks.
+ *
+ * Split out because the torrent modal needs exactly this and nothing below it: when the
+ * list is ordered by size or date, these still come first ("dead last, whatever the sort
+ * mode"), but the weighted score must not. It restated the rule instead of calling it,
+ * and the copy had already drifted — it ranked SeaDex without the alive gate and knew
+ * nothing about the group affinity, so the same two rows ordered one way under "Best"
+ * and another under "Newest".
+ *
+ * Returns 0 when none of the gates separate the two rows, which is the caller's signal to
+ * fall through to whatever it ranks by.
+ *
+ * @param {any} a
+ * @param {any} b
+ * @param {{
+ *   sortEngine?: import('../types.js').SortEngineSettings | null,
+ *   settings?: import('../types.js').SeasonalSettings | null,
+ *   target?: import('./types.js').GrabTarget | null,
+ *   lastPlayedGroup?: string,
+ *   preferredGroup?: string,
+ *   preferredSizeBand?: string
+ * }} [opts]
+ * @returns {number}
+ */
+export function compareSortPrelude (a, b, opts = {}) {
+  // Playable / seeded first — then the same Sum shown in CTRL+ALT
+  const alive = aliveRank(b) - aliveRank(a)
+  if (alive) return alive
+
+  /**
+   * Resolution gates everything below it.
+   *
+   * A chosen resolution is a statement about what the display can actually show, so a
+   * release failing it is not a worse answer — it is not an answer. That belongs above the
+   * group and curation rules, not below. While it sat below, a pinned or last-played group
+   * in the wrong resolution outranked a release the user could actually play, and the
+   * modal's own display filter then dropped that winner from the list entirely — the same
+   * disagreement that had AutoGrab choosing 480p and 2160p rows nobody could see.
+   *
+   * Inert when no resolution is chosen, which is the "Any" default.
+   */
+  const preferredRes = opts.target?.resolution || opts.settings?.resolution
+  if (preferredRes) {
+    const ra = matchesPreferredResolution(a.title, a.parseObject, preferredRes) ? 1 : 0
+    const rb = matchesPreferredResolution(b.title, b.parseObject, preferredRes) ? 1 : 0
+    if (ra !== rb) return rb - ra
+  }
+
+  /**
+   * The group this show was last actually taken from — above SeaDex.
+   *
+   * A season watched half in Erai-raws and half in SubsPlease has mismatched subtitle
+   * styling, naming and timing, which is more jarring than a marginally lower quality
+   * score. This is the strongest evidence of what the user wants because they *acted* on
+   * it — they played or queued that release. So it outranks a curated recommendation,
+   * which is a stranger's opinion however well informed.
+   *
+   * Deliberately distinct from `preferredGroup` below. The two used to be one value, which
+   * made them impossible to rank apart; `effectivePreferredGroup` in `groupAffinity.js` has
+   * always drawn the distinction (`source: 'learned'` vs `'override'`) and the ranking
+   * simply flattened it.
+   *
+   * Normalised through the same function as the candidates, so "Erai-raws" recorded from
+   * one release matches "erai-raws" on another. Inert on a first episode.
+   */
+  const lastKey = releaseGroupKey({ releaseGroup: opts.lastPlayedGroup })
+  if (lastKey) {
+    const la = releaseGroupKey(a) === lastKey ? 1 : 0
+    const lb = releaseGroupKey(b) === lastKey ? 1 : 0
+    if (la !== lb) return lb - la
+  }
+
+  /**
+   * Download-size preference — above SeaDex, only when the caller set one.
+   *
+   * Unattended picks (AutoGrab and context-menu downloads) pass `preferredSizeBand` so a
+   * huge remux is not taken just because SeaDex curated it. The search modal leaves this
+   * unset: SeaDex stays first there, and the person can see sizes and choose.
+   *
+   * Soft prefer, not a hard filter — if nothing in the wanted band exists, SeaDex / score
+   * still decide among what remains.
+   *
+   * Sits below resolution and last-played group (things the user stated about *this*
+   * show/season) and above curation (a stranger's quality pick that ignores download size).
+   */
+  if (opts.preferredSizeBand) {
+    const minutes = episodeMinutesForSize(opts.target)
+    const ba = sizeBand(bytesPerEpisode(a), minutes) === opts.preferredSizeBand ? 1 : 0
+    const bb = sizeBand(bytesPerEpisode(b), minutes) === opts.preferredSizeBand ? 1 : 0
+    if (ba !== bb) return bb - ba
+  }
+
+  // A curated release that can actually be downloaded heads the list.
+  //
+  // SeaDex is a hand-comparison of every release for a show, which beats anything derivable
+  // from a filename — so it outranks the weighted score rather than contributing to it. As
+  // a score term (+200) a big enough stack of disc and codec points could outvote it, which
+  // is exactly the judgement SeaDex already made, and made better.
+  //
+  // Gated on alive, because a curated torrent with a dead swarm is a recommendation nobody
+  // can act on; those fall back to the ordinary ranking rather than heading a list with
+  // something unplayable. Sits below resolution, last-played group, and (when set) the
+  // download-size preference — and above the pinned group below, which is a standing wish
+  // rather than a decision about this season.
+  const aLive = aliveRank(a) > 0
+  const bLive = aliveRank(b) > 0
+  const seadexDelta = (bLive ? seadexRank(b) : 0) - (aLive ? seadexRank(a) : 0)
+  if (seadexDelta) return seadexDelta
+
+  /**
+   * The group pinned in settings — below SeaDex.
+   *
+   * A standing preference, not a decision about this show: the user set it once and may
+   * have forgotten. SeaDex has compared every release for *this* title, so where the two
+   * disagree the curated pick is the better answer. Where the user has actually taken a
+   * release, `lastPlayedGroup` above already settled it long before this point.
+   */
+  const preferKey = releaseGroupKey({ releaseGroup: opts.preferredGroup })
+  if (preferKey) {
+    const pa = releaseGroupKey(a) === preferKey ? 1 : 0
+    const pb = releaseGroupKey(b) === preferKey ? 1 : 0
+    if (pa !== pb) return pb - pa
+  }
+
+  return 0
+}
+
+/**
  * @param {any} a
  * @param {any} b
  * @param {{
  *   trustedFirst?: boolean,
  *   sortEngine?: import('../types.js').SortEngineSettings | null,
  *   settings?: import('../types.js').SeasonalSettings | null,
- *   target?: import('./types.js').GrabTarget | null
+ *   target?: import('./types.js').GrabTarget | null,
+ *   lastPlayedGroup?: string,
+ *   preferredGroup?: string,
+ *   preferredSizeBand?: string
  * }} [opts]
  */
 export function compareWithSortEngine (a, b, opts = {}) {
   const engine = normalizeSortEngine(opts.sortEngine)
   const scoreOpts = { ...opts, sortEngine: engine }
 
-  // Playable / seeded first — then the same Sum shown in CTRL+ALT
-  const alive = aliveRank(b) - aliveRank(a)
-  if (alive) return alive
+  const prelude = compareSortPrelude(a, b, opts)
+  if (prelude) return prelude
 
-  // Same fansub: always prefer the highest revision (v2/v3 supersedes v1)
-  const ga = releaseGroupKey(a)
-  const gb = releaseGroupKey(b)
-  if (ga && gb && ga === gb) {
-    const va = detectReleaseVersion(a.title, a.parseObject)
-    const vb = detectReleaseVersion(b.title, b.parseObject)
-    if (va !== vb) return vb - va
+  // Batches rank exactly like singles — a pack is not a worse release, it is a larger
+  // container. Only the wanted episode's files are ever selected for download (see
+  // `wantedEpisodeFileIndexes`), so picking one costs no extra bytes and the choice
+  // stays a pure quality judgement.
+
+  // There used to be a hard "same fansub → higher revision always wins" gate here. It made
+  // the comparator non-transitive, which is not a stylistic problem: `Array.sort` with an
+  // inconsistent comparator produces implementation-defined output, so the *same* rows in
+  // a different array order sorted differently. Measured on Mushoku Tensei, where AutoGrab
+  // and the modal picked different MTBB releases from an identical pool purely because
+  // AutoGrab filters dead rows out before sorting and the shorter array happened to make
+  // different comparisons:
+  //
+  //   MTBB v2 (3 seeders)  >  MTBB v1 (102 seeders)   [same group, version gate]
+  //   MTBB v1 (102)        >  Sokudo AV1 (51)         [score]
+  //   MTBB v2 (3)          <  Sokudo AV1 (51)         [score]  ← cycle
+  //
+  // The preference itself is preserved: release version is already a scored term, so a v2
+  // still outranks its own v1 when nothing else separates them. What it no longer does is
+  // beat a release that is better on every other axis.
+
+  let sa = computeRankScore(a, scoreOpts)
+  let sb = computeRankScore(b, scoreOpts)
+  // Usenet has no swarm, so seed health cannot be compared across delivery kinds — the
+  // same reason `seedersDelta` refuses to. Netting it out keeps equal-quality rows tied,
+  // which is what lets the caller's delivery preference decide instead of a number that
+  // only one side of the comparison even has.
+  if ((a?.kind === 'nzb') !== (b?.kind === 'nzb')) {
+    sa -= seedHealthPoints(a, engine.weights)
+    sb -= seedHealthPoints(b, engine.weights)
+    // …but the swarm is exactly why you would reach for Usenet, so it decides which way
+    // the comparison leans — symmetrically. Against a *weak* swarm the NZB is the better
+    // answer and gets the boost; against a healthy one the torrent is, because it needs no
+    // provider account and streams while it downloads, so the NZB carries the same figure
+    // as a penalty.
+    //
+    // One-directional it was not the stated rule at all, only a thumb on the scale for
+    // Usenet: aniNZB's season packs outscored a 148-seeder torrent on encode tags alone
+    // and took the top five rows of Spy x Family.
+    //
+    // Only on 'auto'. A user who has picked a delivery method has said which they want,
+    // and a guess about swarm health does not get to overrule it — the same rule that puts
+    // a chosen resolution above SeaDex.
+    if ((opts.settings?.usenet?.preferDelivery || 'auto') === 'auto') {
+      // A gate, not a weight. As a bounded nudge this lost to any large encode gap — a
+      // Blu-ray NZB pack outscored a 148-seeder WEB torrent by 121 points against a 70
+      // point thumb, so Usenet still took the top rows on shows with perfectly good
+      // swarms. Usenet is the fallback for when torrents will not finish, so a healthy
+      // torrent wins outright and the encode gap is argued out among the torrents.
+      const aWeak = swarmIsWeak(a)
+      const bWeak = swarmIsWeak(b)
+      if (a?.kind === 'nzb' && !bWeak) return 1
+      if (b?.kind === 'nzb' && !aWeak) return -1
+      const nudge = Number(engine.weights.usenetOverWeakSwarm) || DEFAULT_ADVANCED_WEIGHTS.usenetOverWeakSwarm
+      if (a?.kind === 'nzb') sa += nudge
+      if (b?.kind === 'nzb') sb += nudge
+    }
   }
-
-  const sa = computeRankScore(a, scoreOpts)
-  const sb = computeRankScore(b, scoreOpts)
   if (sb !== sa) return sb - sa
 
   // Cross-group / equal score: higher revision, then newer upload (newer source signal)
@@ -275,7 +536,43 @@ export function compareWithSortEngine (a, b, opts = {}) {
   const dateDelta = releaseDateMs(b) - releaseDateMs(a)
   if (dateDelta) return dateDelta
 
+  // Equal on everything measurable, but one is Usenet and one is a torrent. Left tied,
+  // the order came down to whichever happened to be first in the array — so the same
+  // search could offer either, at random. Torrents win by default because they need no
+  // provider account and stream while downloading; Usenet wins when the swarm is too thin
+  // to rely on, or when the user has said they prefer it.
+  const aNzb = a?.kind === 'nzb'
+  const bNzb = b?.kind === 'nzb'
+  if (aNzb !== bNzb) {
+    const prefer = opts.settings?.usenet?.preferDelivery || 'auto'
+    if (prefer === 'usenet') return aNzb ? -1 : 1
+    if (prefer === 'torrent') return aNzb ? 1 : -1
+    if (aNzb && swarmIsWeak(b)) return -1
+    if (bNzb && swarmIsWeak(a)) return 1
+    return aNzb ? 1 : -1
+  }
+
   return seedersDelta(a, b)
+}
+
+/**
+ * 0 = one episode, 1 = a pack (explicit range, or no episode number at all — a season
+ * rip). Read off the anitomy parse rather than the title text so it agrees with what
+ * the resolver used to accept the row in the first place.
+ *
+ * Not a sort key: batches and singles rank together. This exists so callers can tell
+ * the two apart — the download path selects files out of a pack, and the search ladder
+ * uses it to decide whether it has the episode itself yet.
+ * @param {any} r
+ * @returns {number}
+ */
+export function episodeSpanRank (r) {
+  const raw = r?.parseObject?.episode_number ??
+    r?.parseObject?.episodeNumber ??
+    r?.episodeNumber
+  const field = parseEpisodeField(raw)
+  if (field.single != null) return 0
+  return 1
 }
 
 /** @param {any} a @param {any} b */
@@ -293,6 +590,11 @@ function releaseGroupKey (r) {
     r?.parseObject?.release_group ||
     r?.parseObject?.releaseGroup ||
     r?.releaseGroup ||
+    // AutoGrab candidates keep the parse under `parsed`. Without this the group-affinity
+    // key and the same-group version gate both read empty for every one of them, so a
+    // recorded preference could never match anything.
+    r?.parsed?.releaseGroup ||
+    r?.parsed?.release_group ||
     ''
   ).trim().toLowerCase()
   if (!g || g === 'no group' || g === 'nogroup') return ''
@@ -329,6 +631,109 @@ export function freshnessPoints (date, cap = DEFAULT_ADVANCED_WEIGHTS.freshness)
   if (ageDays < 120) return Math.round(max * 0.3)
   if (ageDays < 400) return Math.round(max * 0.1)
   return 0
+}
+
+/**
+ * Swarm health as rank points.
+ *
+ * This used to score a flat 0, labelled "(tiebreak)" — and since two different releases
+ * essentially never tie on the weighted score, seeders decided nothing at all. The result
+ * was a list whose top row was routinely a near-dead exotic encode: sLaX with 1 seeder
+ * above MegaMTBB with 98, Valenciano with 2 above Judas with 153. A torrent nobody is
+ * seeding is not the best result however good the encode, because it may never finish.
+ *
+ * Deliberately *not* `scoreSeedHealth` (which stays as the `totalScore` component it
+ * always was). That curve steps at 5/9/19 seeders, which would make 5-vs-11 seeders
+ * override a real codec difference — a distinction with no practical meaning. This one is
+ * flat across every swarm big enough to actually download from, and only punishes the
+ * band where completion is genuinely in doubt.
+ *
+ * Dead torrents score 0 here: `deadPenalty` already covers them, and `aliveRank` has
+ * already sorted them last, so a third penalty would only be double-counting.
+ *
+ * @param {any} result
+ * @param {Record<string, number>} [weights]
+ * @returns {number}
+ */
+/**
+ * How many episodes a release actually contains.
+ *
+ * Needed because size only means something per episode: 24 GiB is extravagant for one
+ * episode and unremarkable for a 12-episode Blu-ray box. Read off the parsed episode
+ * range where there is one, and otherwise assumed to be a season for anything the span
+ * rank calls a pack.
+ * @param {any} r
+ * @param {any} [target]
+ */
+export function episodesCovered (r, target = null) {
+  const raw = r?.parseObject?.episode_number ?? r?.parseObject?.episodeNumber ?? r?.episodeNumber
+  const field = parseEpisodeField(raw)
+  if (field.lo != null && field.hi != null && field.hi >= field.lo) return field.hi - field.lo + 1
+  if (episodeSpanRank(r) === 1) {
+    const aired = Number(target?.latestAired)
+    // A season's worth is the right assumption for an untagged pack; 12 is the median
+    // cour length and is only used when the target cannot say.
+    return Number.isFinite(aired) && aired > 1 ? aired : 12
+  }
+  return 1
+}
+
+const GIB = 1024 ** 3
+
+/**
+ * Reward releases that are small for what they are.
+ *
+ * Nothing in the score used to look at file size at all, so a 4.2 GiB MTBB encode and an
+ * 18.7 GiB izzybell encode of the same film were judged purely on codec and audio tags —
+ * and the 18.7 GiB one won. For most people that is the wrong answer: it is four times the
+ * download and the difference is invisible without a reference display.
+ *
+ * Off unless the sort engine gives it weight, which is what separates the two presets:
+ * Balanced turns it on, High quality leaves it at zero and keeps the old behaviour.
+ *
+ * @param {any} result
+ * @param {Record<string, number>} [weights]
+ * @param {any} [target]
+ * @returns {number}
+ */
+export function sizeEfficiencyPoints (result, weights = DEFAULT_ADVANCED_WEIGHTS, target = null) {
+  const weight = Number(weights.sizeEfficiency) || 0
+  if (!weight) return 0
+  const bytes = Number(result?.size) || 0
+  if (bytes <= 0) return 0
+  const perEpisode = bytes / Math.max(1, episodesCovered(result, target))
+  // Scale the 24-minute TV ceilings by runtime — a 4 GiB movie encode is efficient, not a remux.
+  const scale = sizeBandScale(episodeMinutesForSize(target))
+  // Implausibly small means the metadata is wrong, not that the encode is brilliant.
+  // Torrentio reports pack sizes unreliably — a "1080p S01 batch" came back as 173 MiB,
+  // which is 14 MiB an episode, and the size bonus promoted it straight to the top of the
+  // list. Below this floor the release is scored as if size were unknown.
+  if (perEpisode < 80 * 1024 * 1024 * scale) return 0
+  // Bands for a 1080p episode at the media's runtime. An efficient modern encode lands near
+  // 0.5 GiB×scale, a WEB rip near 1.4×scale, and anything past 3×scale GiB is a remux.
+  let base
+  if (perEpisode <= 0.5 * GIB * scale) base = 3
+  else if (perEpisode <= 1.0 * GIB * scale) base = 2
+  else if (perEpisode <= 1.8 * GIB * scale) base = 1
+  else if (perEpisode <= 3 * GIB * scale) base = 0
+  else if (perEpisode <= 6 * GIB * scale) base = -2
+  else base = -4
+  return Math.round(base * weight)
+}
+
+export function seedHealthPoints (result, weights = DEFAULT_ADVANCED_WEIGHTS) {
+  if (result?.kind === 'nzb') return 0
+  // Unmeasured is not unhealthy — Tokyo Toshokan ships no seeder count at all.
+  if (result?.seeders == null) return 0
+  const n = Number(result.seeders) || 0
+  const scale = (Number(weights.seeders) || DEFAULT_ADVANCED_WEIGHTS.seeders) / DEFAULT_ADVANCED_WEIGHTS.seeders
+  let base
+  if (n <= 0) base = 0
+  else if (n <= 2) base = -60
+  else if (n <= 19) base = 0
+  else if (n <= 99) base = 4
+  else base = 8
+  return Math.round(base * scale)
 }
 
 /**
@@ -385,9 +790,9 @@ export function formatScoreBreakdown (result, opts = {}) {
     rows.push({ label: 'No seeders', points: Number(w.deadPenalty) || DEFAULT_ADVANCED_WEIGHTS.deadPenalty })
   }
   if (result.seadexBest) {
-    rows.push({ label: 'SeaDex best', points: Number(w.seadexBest) || DEFAULT_ADVANCED_WEIGHTS.seadexBest })
+    rows.push({ label: 'Curated best', points: Number(w.seadexBest) || DEFAULT_ADVANCED_WEIGHTS.seadexBest })
   } else if (result.seadex) {
-    rows.push({ label: 'SeaDex', points: Number(w.seadex) || DEFAULT_ADVANCED_WEIGHTS.seadex })
+    rows.push({ label: 'Curated alt', points: Number(w.seadex) || DEFAULT_ADVANCED_WEIGHTS.seadex })
   }
   if (result.trusted) {
     rows.push({ label: 'Trusted', points: Number(w.trusted) || DEFAULT_ADVANCED_WEIGHTS.trusted })
@@ -444,6 +849,16 @@ export function formatScoreBreakdown (result, opts = {}) {
     rows.push({ label: '10-bit', points: Number(b.bitDepth) || 0 })
   }
 
+  // Its own group has published a higher revision of this exact episode, so this is the
+  // copy with the bug in it. Set by `markSupersededVersions` as a property of the pool,
+  // which is what lets the preference exist without making the comparator non-transitive.
+  if (result.superseded) {
+    rows.push({
+      label: 'Superseded by newer revision',
+      points: Number(w.supersededPenalty) || DEFAULT_ADVANCED_WEIGHTS.supersededPenalty
+    })
+  }
+
   const ver = detectReleaseVersion(result.title, result.parseObject)
   if (ver > 1) {
     const step = Number(w.version) || DEFAULT_ADVANCED_WEIGHTS.version
@@ -456,9 +871,17 @@ export function formatScoreBreakdown (result, opts = {}) {
     rows.push({ label: 'Newer upload', points: fresh })
   }
 
-  const seeds = Number(result.seeders) || 0
+  const sizePts = sizeEfficiencyPoints(result, w, opts.target)
+  if (sizePts) {
+    const eps = episodesCovered(result, opts.target)
+    const perEp = (Number(result.size) || 0) / Math.max(1, eps) / GIB
+    rows.push({ label: `Size ${perEp.toFixed(1)}GiB/ep`, points: sizePts })
+  }
+
+  const seedPts = seedHealthPoints(result, w)
   if (result.kind !== 'nzb') {
-    rows.push({ label: `Seeders ${seeds} (tiebreak)`, points: 0 })
+    const seeds = result.seeders == null ? null : (Number(result.seeders) || 0)
+    rows.push({ label: seeds == null ? 'Seeders unknown' : `Seeders ${seeds}`, points: seedPts })
   }
 
   const total = rows.reduce((sum, row) => sum + (Number(row.points) || 0), 0)

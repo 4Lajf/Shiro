@@ -4,6 +4,7 @@ import Client from 'bittorrent-tracker'
 import { hex2bin, arr2hex, text2arr } from 'uint8-util'
 import { makeHash, getInfoHash, hasIntegrity, getProgressAndSize, stringifyQuery, errorToString, TMP } from '@client/lib/util.js'
 import { fontRx, sleep, subRx, videoRx, isValidNumber } from '@/modules/util.js'
+import { wantedEpisodeFileIndexes } from '@/modules/anime/episodeFromName.js'
 import { findDangerousTorrentFiles, formatDangerousFilesMessage } from '@/modules/torrentSafety.js'
 import { SUPPORTS } from '@/modules/support.js'
 import { spawn } from 'node:child_process'
@@ -11,6 +12,13 @@ import Metadata from '@client/lib/metadata.js'
 import Cache from '@client/lib/torrentcache.js'
 import Debug from 'debug'
 const debug = Debug('torrent:worker')
+
+/** Cache key holding the DHT routing table carried between sessions. */
+const DHT_CACHE_KEY = 'dht-nodes.json'
+/** Cap on persisted DHT nodes. The table refills itself, so this only needs to be enough to skip a cold bootstrap. */
+const DHT_CACHE_LIMIT = 500
+/** How often the DHT routing table is written to disk. */
+const DHT_SAVE_INTERVAL = 300_000
 
 // HACK: this is https only, but electron doesn't run in https, weird.
 if (!globalThis.FileSystemFileHandle) globalThis.FileSystemFileHandle = false
@@ -53,6 +61,12 @@ export default class TorrentClient extends WebTorrent {
     this.TMPDIR = this.settings.TMPDIR
     this.torrentPath = this.settings.torrentPathNew || (SUPPORTS.isAndroid ? this.TMPDIR : TMP) || ''
     this.torrentCache = new Cache(this.torrentPath)
+    this.restoreDHT()
+    const dhtSaveInterval = setInterval(() => {
+      if (!this.destroyed) this.saveDHT()
+    }, DHT_SAVE_INTERVAL)
+    this.intervals.push(dhtSaveInterval)
+    dhtSaveInterval.unref?.()
     ipc.send('torrentRequest')
     this._ready = new Promise(resolve => {
       ipc.on('torrent:port', ({ ports }) => {
@@ -306,8 +320,11 @@ export default class TorrentClient extends WebTorrent {
    * @param {boolean} [current=false]
    * @param {boolean} [rescan=false]
    * @param {string} [downloadPath] Per-add override; else settings.torrentPathNew
+   * @param {number[]} [episodes] Wanted episodes — a batch downloads only these files.
+   * @param {{ extrasTarget?: boolean, extrasKind?: string | null }} [opts] Prefer OVA/Special
+   *   files inside a parent pack; extrasKind narrows mini vs OVA vs special.
    */
-  async addTorrent(id, cache, current = false, rescan = false, downloadPath) {
+  async addTorrent(id, cache, current = false, rescan = false, downloadPath, episodes, opts) {
     if (this.destroyed || !id) return
     debug(`${current ? 'Adding' : 'Staging'} torrent: ${!cache ? JSON.stringify(id) : `${cache.infoHash}:${cache.name}`}`)
 
@@ -349,6 +366,9 @@ export default class TorrentClient extends WebTorrent {
     torrent.staging = !current
     torrent.date = new Date(Date.now() - 1_000).toUTCString()
     torrent._downloadPriority = torrent._downloadPriority || 'normal'
+    if (episodes?.length) torrent._wantedEpisodes = episodes.map(Number).filter(Boolean)
+    if (opts?.extrasTarget) torrent._extrasTarget = true
+    if (opts?.extrasKind) torrent._extrasKind = opts.extrasKind
     this.bumpTorrent(torrent)
     // Publish staging as soon as the torrent object exists — don't wait for metadata ready.
     // Otherwise AutoGrab/UI never see the hash while magnets/HTTP resolve.
@@ -356,7 +376,9 @@ export default class TorrentClient extends WebTorrent {
     const timeout = setTimeout(() => {
       const seeders = torrent?.wires?.filter(wire => wire.isSeeder)?.length
       if (!this.destroyed && !torrent.destroyed && torrent.current && !torrent.progress && !torrent.ready && torrent.numPeers === 0 && this.networking !== 'offline') this.dispatchError('No peers found, try using a different torrent.')
-      else if (!this.destroyed && !torrent.destroyed && torrent.current && torrent.progress < .95 && isValidNumber(seeders) && seeders.length < 5 && isValidNumber(torrent.numPeers) && torrent.numPeers < 25 && this.networking !== 'offline') this.dispatch('info', 'Availability Warning! This release is poorly seeded and likely will have playback issues such as buffering!')
+      // `seeders` is already a count — reading `.length` off it yielded undefined, so this
+      // branch silently never fired.
+      else if (!this.destroyed && !torrent.destroyed && torrent.current && torrent.progress < .95 && isValidNumber(seeders) && seeders < 5 && isValidNumber(torrent.numPeers) && torrent.numPeers < 25 && this.networking !== 'offline') this.dispatch('info', 'Availability Warning! This release is poorly seeded and likely will have playback issues such as buffering!')
     }, 30_000)
     this.timeouts.push(timeout)
     timeout.unref?.()
@@ -375,9 +397,7 @@ export default class TorrentClient extends WebTorrent {
       if (!again.ok) return
       if (torrent.current && !torrent.ready && torrent.progress < 1 && !cache?.infoHash) this.dispatch('info', 'Detected already downloaded files. Verifying file integrity. This might take a minute...')
       if (torrent.staging && this.settings.torrentStreamedDownload && (!this.currentFile || this.currentFile.progress === 1)) {
-        for (const file of torrent.files) {
-          if (!file._destroyed) file.select()
-        }
+        this.selectWantedFiles(torrent)
       }
       if (!rescan && torrent.progress < 1 && (!this.settings.torrentStreamedDownload || torrent.staging) && (torrent.length > await this.storageQuota(torrent.path))) this.dispatchError('File Too Big! This File Exceeds The Selected Drive\'s Available Space. Change Download Location In Torrent Settings To A Drive With More Space And Restart The App!')
       this.applyDownloadPriorities()
@@ -486,12 +506,53 @@ export default class TorrentClient extends WebTorrent {
         } else this.completeTorrent(torrent)
       } else if (loaded) await this.seedTorrent(torrent, swapping)
       this.torrents.filter(_torrent => Array.isArray(_torrent.files)).forEach(_torrent => {
-        _torrent.files.forEach(file => {
-          if (!file._destroyed) file.select()
-        })
+        this.selectWantedFiles(_torrent)
       })
     } else await this.seedTorrent(torrent, swapping)
     this.applyDownloadPriorities()
+  }
+
+  /**
+   * Select the files this torrent was staged for, and deselect the rest.
+   *
+   * A batch ranks the same as a single episode, so AutoGrab picks whichever release is
+   * actually better — but it must not then pull a 12-episode season to watch one. When
+   * the stage carried wanted episodes and the names resolve, only those files download.
+   *
+   * Falls back to selecting everything whenever the answer is unclear: no wanted list,
+   * unreadable names, or nothing matched. Downloading too much is a waste; downloading
+   * nothing is a stuck torrent that never completes.
+   *
+   * @param {import('webtorrent').Torrent} torrent
+   * @returns {boolean} true when a subset was applied
+   */
+  selectWantedFiles(torrent) {
+    if (!torrent || torrent.destroyed || !Array.isArray(torrent.files)) return false
+    const files = torrent.files.filter(file => !file._destroyed)
+    if (!files.length) return false
+
+    const names = files.map(file => file.name || file.path || '')
+    const wanted = torrent._wantedEpisodes
+    const indexes = wanted?.length
+      ? wantedEpisodeFileIndexes(names, wanted, torrent._extrasTarget
+        ? { extrasTarget: true, extrasKind: torrent._extrasKind || null }
+        : undefined)
+      : []
+
+    if (!indexes.length) {
+      for (const file of files) file.select()
+      return false
+    }
+    const keep = new Set(indexes)
+    files.forEach((file, i) => {
+      // Only video files are ever dropped. Fonts and external subtitle tracks carry no
+      // episode number and are kilobytes — deselecting them saves nothing and renders
+      // the episode we did download without its styling.
+      if (keep.has(i) || !videoRx.test(names[i])) file.select()
+      else file.deselect()
+    })
+    debug(`Selected ${keep.size}/${files.length} episode files for ${wanted.join(',')}: ${torrent.infoHash}`)
+    return true
   }
 
   /**
@@ -529,10 +590,11 @@ export default class TorrentClient extends WebTorrent {
       const active = (rank[p] || 2) === maxRank
       torrent._priorityPaused = !active
       if (!Array.isArray(torrent.files)) continue
-      for (const file of torrent.files) {
-        if (file._destroyed) continue
-        if (active) file.select()
-        else file.deselect()
+      // Resuming must not re-select the whole pack — go back through the same episode
+      // filter, so a deprioritised batch returns to its wanted files and nothing more.
+      if (active) this.selectWantedFiles(torrent)
+      else for (const file of torrent.files) {
+        if (!file._destroyed) file.deselect()
       }
       try {
         if (active) torrent.resume()
@@ -692,9 +754,13 @@ export default class TorrentClient extends WebTorrent {
         const hash = data.data && data.data.hash
         const torrentID = data.data && data.data.id
         const downloadPath = data.data && data.data.path
+        const episodes = data.data && data.data.episodes
+        const stageOpts = data.data?.extrasTarget
+          ? { extrasTarget: true, ...(data.data.extrasKind ? { extrasKind: data.data.extrasKind } : {}) }
+          : undefined
         try {
           const cache = await this.torrentCache.get(hash || (await getInfoHash(torrentID)))
-          await this.addTorrent(torrentID, cache, false, false, downloadPath)
+          await this.addTorrent(torrentID, cache, false, false, downloadPath, episodes, stageOpts)
         } catch (e) {
           this.dispatchError(e)
         }
@@ -980,6 +1046,64 @@ export default class TorrentClient extends WebTorrent {
     const index = this.torrents.indexOf(torrent)
     if (index > -1) this.torrents.splice(index, 1)
     this.torrents.unshift(torrent)
+    this.applyPieceStrategy()
+  }
+
+  /**
+   * Pick a piece selection strategy per torrent based on whether anyone is watching it.
+   *
+   * WebTorrent defaults every torrent to `sequential`, which is what playback needs — pieces
+   * must arrive in the order the player reads them. But it's the slower strategy: a sequential
+   * torrent can only request the specific next pieces, so it's limited to the peers that happen
+   * to hold them instead of pulling from the whole swarm at once.
+   *
+   * Nothing is streaming a staged or seeding torrent, so those get `rarest` — the same default
+   * qBittorrent uses, and measurably faster on a wide swarm. Only the current torrent pays the
+   * sequential penalty. Safe to flip at runtime; the strategy is re-read on every request tick.
+   */
+  applyPieceStrategy() {
+    for (const torrent of this.torrents) {
+      if (torrent.destroyed) continue
+      torrent.strategy = torrent.current ? 'sequential' : 'rarest'
+    }
+  }
+
+  /**
+   * Restore the DHT routing table saved by a previous session.
+   *
+   * `bittorrent-dht` bootstraps from the public routers on every launch, so the first 30-60s of
+   * a session has no usable routing table — exactly the window in which a torrent whose trackers
+   * are dead or missing needs one. libtorrent (qBittorrent) sidesteps this by persisting its
+   * table to disk and reloading it at startup, which is why it resolves an infohash seconds
+   * after launch. Do the same.
+   */
+  async restoreDHT() {
+    if (!this.dht) return
+    try {
+      const nodes = await this.torrentCache.getJSON(DHT_CACHE_KEY)
+      if (!Array.isArray(nodes)) return
+      // Entries are stored without node ids, so addNode pings each one and keeps only the
+      // ones that answer — nodes that went offline since last run drop themselves.
+      for (const node of nodes.slice(0, DHT_CACHE_LIMIT)) {
+        if (typeof node?.host === 'string' && Number.isInteger(node?.port)) this.dht.addNode({ host: node.host, port: node.port })
+      }
+      debug(`Restored ${nodes.length} DHT nodes from cache`)
+    } catch (error) {
+      debug('Failed to restore DHT nodes:', error)
+    }
+  }
+
+  /** Writes the current DHT routing table to the cache for the next session to reload. */
+  async saveDHT() {
+    if (!this.dht) return
+    try {
+      const nodes = (this.dht.toJSON?.()?.nodes || []).slice(0, DHT_CACHE_LIMIT)
+      if (!nodes.length) return
+      await this.torrentCache.set(DHT_CACHE_KEY, nodes, false)
+      debug(`Saved ${nodes.length} DHT nodes to cache`)
+    } catch (error) {
+      debug('Failed to save DHT nodes:', error)
+    }
   }
 
   /**
@@ -1021,6 +1145,7 @@ export default class TorrentClient extends WebTorrent {
       this.ipc?.emit('destroyed')
       return
     }
+    this.saveDHT() // best effort — the periodic save is what we actually rely on
     this.intervals.forEach(clearInterval)
     this.timeouts.forEach(clearTimeout)
     if (this._checkProgress) {

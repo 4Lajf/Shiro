@@ -3,7 +3,7 @@
  */
 
 /** Cap Newznab info_hash rematches per cascade phase. */
-export const MAX_HASH_REMATCH = 6
+const MAX_HASH_REMATCH = 6
 
 /**
  * Dead torrent infoHashes eligible for Newznab info_hash= revive.

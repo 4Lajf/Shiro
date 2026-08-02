@@ -26,6 +26,9 @@ patchedDependencies:
   svelte-keybinds:
     hash: f0c94591da45fd53ec510b56276e74597f95557fc91757f7ddc0f4a516ef90b9
     path: patches/svelte-keybinds.patch
+  webtorrent@3.0.21:
+    hash: 9cceb56f381f674ff4f838444dafb0c383797c11968f0251185e31d9db8f8951
+    path: patches/webtorrent@3.0.21.patch
 
 importers:
 
@@ -178,8 +181,8 @@ importers:
         specifier: ^11.2.3
         version: 11.2.3
       matroska-metadata:
-        specifier: ^1.0.12
-        version: 1.0.12
+        specifier: file:../vendor/matroska-metadata
+        version: file:vendor/matroska-metadata
       parse-torrent:
         specifier: ^11.0.21
         version: 11.0.21
@@ -187,8 +190,8 @@ importers:
         specifier: ^2.2.6
         version: 2.2.6
       webtorrent:
-        specifier: ^3.0.16
-        version: 3.0.16(bare-url@2.4.3)
+        specifier: ^3.0.21
+        version: 3.0.21(patch_hash=9cceb56f381f674ff4f838444dafb0c383797c11968f0251185e31d9db8f8951)(bare-url@2.4.3)
 
   common:
     dependencies:
@@ -1012,11 +1015,18 @@ packages:
   '@thaunknown/simple-peer@10.1.1':
     resolution: {integrity: sha512-cQHGk4J7eXL9zmGELnFrB9YszZBZGE6T06OH/iCAN6H/ObckK84pyddTlVU45PEkeVKyICzJbhPgeL9xwF64Mw==}
 
+  '@thaunknown/simple-peer@10.1.2':
+    resolution: {integrity: sha512-pcG35e815X43Crr/HVmOWlbsx9Jz3KD27HOhy/BwIjQkDlafzJFl0NKb8B+bf+bsnfQL/BB6Z44cMZPQaYHLYQ==}
+
   '@thaunknown/simple-websocket@9.1.4':
     resolution: {integrity: sha512-NgEFe6TFqRaQvRJF7kFTg0qz7Z28lNiTmAgIY0voNMxrrZtasZKFR3KtN6MtYeS8fOLzn7RLLKQgpV0b8dvCng==}
 
   '@thaunknown/thirty-two@1.0.5':
     resolution: {integrity: sha512-Q53KyCXweV1CS62EfqtPDqfpksn5keQ59PGqzzkK+g8Vif1jB4inoBCcs/BUSdsqddhE3G+2Fn+4RX3S6RqT0A==}
+    engines: {node: '>=0.2.6'}
+
+  '@thaunknown/thirty-two@1.0.6':
+    resolution: {integrity: sha512-Uz2kFb0cNeHg7hds8BtI/umcwzaSMUdbkeQgZrIZQbp3gWRFjrvrvBHNEB6SQYChVxC3rWHovKx1Ya/vSRRMYA==}
     engines: {node: '>=0.2.6'}
 
   '@tokenizer/token@0.3.0':
@@ -1343,7 +1353,7 @@ packages:
     resolution: {integrity: sha512-Thbli+OlOj+iMPYFBVBfJ3OmCAnaSyNn4M1vz9T6Gka5Jt9ba/HIR56joy65tY6kx/FCF5VXNB819Y7/GUrBGA==}
 
   anitomyscript@https://codeload.github.com/ThaUnknown/anitomyscript/tar.gz/42290c4b3f256893be08a4e89051f448ff5e9d00:
-    resolution: {gitHosted: true, integrity: sha512-s+C9tbRiY/h+xhmPb0rZF6gS8u+m9zUEVfsf3htg6H/wUx1Pntb3XaYjCRR9YUdvxsmEWAPWa5s5aWvyq+VW8w==, tarball: https://codeload.github.com/ThaUnknown/anitomyscript/tar.gz/42290c4b3f256893be08a4e89051f448ff5e9d00}
+    resolution: {gitHosted: true, tarball: https://codeload.github.com/ThaUnknown/anitomyscript/tar.gz/42290c4b3f256893be08a4e89051f448ff5e9d00}
     version: 2.0.5
 
   ansi-html-community@0.0.8:
@@ -1583,8 +1593,8 @@ packages:
     resolution: {integrity: sha512-V2iUvbtv31uLA8XFxbhB3f/fKTxWGaa6FI/3wSm93YAS/DS8IkeRWCyYGQ13Xbc9ajR40nsxNjGtVt7OHB3VOQ==}
     engines: {node: '>=12.20.0'}
 
-  bittorrent-protocol@5.0.6:
-    resolution: {integrity: sha512-qI0PeZpMBQyhvMGvsw0aJjUSMJwMNc6lLzD1TX3Q1MmzA3s3fNZrk/PKHpzrjyR9xNGBZeQ5ZuT3Stym6AUq+Q==}
+  bittorrent-protocol@5.0.9:
+    resolution: {integrity: sha512-GIRHD1W9tFIkLbJP6OYZs6sWFJbfxaRnx4FYX1hvig/9+Ui691ZvJcQ+y6oSUmV7fh7/ehKT1lICh1/UEYsAcw==}
     engines: {node: '>=18'}
 
   bittorrent-tracker@11.2.3:
@@ -2056,8 +2066,8 @@ packages:
   create-require@1.1.1:
     resolution: {integrity: sha512-dcKFX3jn0MpIaXjisoRvexIJVEKzaq7z2rZKxf+MSr9TkdmHmsU4m2lcLojrj/FHl8mk5VxMmYA+ftRkP/3oKQ==}
 
-  create-torrent@6.1.2:
-    resolution: {integrity: sha512-PrqAy9matS8HquhCQp45SyTEgshxK21SiZt9RxFNHybTWp3lYICebjj4zENl6jpjQGzuJ8DdI92TJuV73CO4YA==}
+  create-torrent@6.1.3:
+    resolution: {integrity: sha512-/XARuf6/TmOLICFkUU7pf4KPL/vlIFyk2xOJjQ4np8Xzl8xLt9W7KJps1EVnZyUCMHbAm5xYfCoDrgVw3F4FxA==}
     engines: {node: '>=12'}
     hasBin: true
 
@@ -2313,8 +2323,8 @@ packages:
   eastasianwidth@0.2.0:
     resolution: {integrity: sha512-I88TYZWc9XiYHRQ4/3c5rjjfgkjhLyW2luGIheGERbNQ6OY7yTybanSpDXZa8y7VUP9YmDcYa+eyq4ca7iLqWA==}
 
-  ebml-iterator@1.0.5:
-    resolution: {integrity: sha512-UsZ8EEk8vAIgYYX9a6Wqwy/cJEd/fKiCVHOXJIpwJBdcQxSHi9llKNxALl5mw2WaqZAhiir0feahWfEY5dj4+Q==}
+  ebml-iterator@file:vendor/ebml-iterator:
+    resolution: {directory: vendor/ebml-iterator, type: directory}
 
   ee-first@1.1.1:
     resolution: {integrity: sha512-WMwm9LhRUo+WUaRN+vRuETqG89IgZphVSNkdFgeb6sS/E4OrDIN7t48CAewSHXc6C8lefD8KKfr5vY61brQlow==}
@@ -3599,6 +3609,10 @@ packages:
   magic-string@0.30.21:
     resolution: {integrity: sha512-vd2F4YUyEXKGcLHoq+TEyCjxueSeHnFxyyjNp80yg0XV4vUhnDer/lvvlqM/arB5bXQN5K2/3oinyCRyx8T2CQ==}
 
+  magnet-uri@7.0.10:
+    resolution: {integrity: sha512-PjS/xWnvq9RK6P/8+dWG7ka3mFGGt/R9xiq5A+P8a8MpE40Dw6yNyTdjCFuJHS3apn6p5bJUCzMSceW3VxezRA==}
+    engines: {node: '>=12.20.0'}
+
   magnet-uri@7.0.8:
     resolution: {integrity: sha512-cRzrGzw6nvjj+CMQczrVGZbcZfxhth4uSIQf7PGzACW11UsptwrQbAXTuUek7k3xG1HiFZJnkGpgjY2a5Y5Pgw==}
     engines: {node: '>=12.20.0'}
@@ -3631,8 +3645,8 @@ packages:
     resolution: {integrity: sha512-/IXtbwEk5HTPyEwyKX6hGkYXxM9nbj64B+ilVJnC/R6B0pH5G4V3b0pVbL7DBj4tkhBAppbQUlf6F6Xl9LHu1g==}
     engines: {node: '>= 0.4'}
 
-  matroska-metadata@1.0.12:
-    resolution: {integrity: sha512-3SHluJgh0GW/kBmkLP+E946ozQg/uXM00xjDaRVBCrCrqLeScweasjaCtcheTrkMSfbx35fvHS/9hKDBY8OaxQ==}
+  matroska-metadata@file:vendor/matroska-metadata:
+    resolution: {directory: vendor/matroska-metadata, type: directory}
 
   mdn-data@2.0.30:
     resolution: {integrity: sha512-GaqWWShW4kv/G9IEucWScBx9G1/vsFZZJUO+tD26M8J8z3Kw5RDQjaoZe03YAClgeS/SWPOcb4nkFBTEi5DUEA==}
@@ -4163,6 +4177,11 @@ packages:
     engines: {node: '>=12.20.0'}
     hasBin: true
 
+  parse-torrent@11.0.24:
+    resolution: {integrity: sha512-6nNWYiJq6egD8pMqZYL1mfnAly9ZH32DHkAYgZuAfwWij52ce7e3BtrWGVw2q1Bpb5Us8YQVGN7ML/47z/bVIA==}
+    engines: {node: '>=12.20.0'}
+    hasBin: true
+
   parseurl@1.3.3:
     resolution: {integrity: sha512-CiyeOxFT/JZyN5m0z9PfXw4SCBJ6Sygz1Dpl0wqjlhDEGGBP1GnsUVEL0p63hoG1fcj3fHynXi9NYO4nWOL+qQ==}
     engines: {node: '>= 0.8'}
@@ -4600,6 +4619,10 @@ packages:
 
   range-parser@1.2.1:
     resolution: {integrity: sha512-Hrgsx+orqoygnmhFbKaHE6c296J+HTAQXoxEF6gNupROmmGJRoyzfG3ccAveqCBrwr/2yxQ5BVd/GTl5agOwSg==}
+    engines: {node: '>= 0.6'}
+
+  range-parser@1.3.0:
+    resolution: {integrity: sha512-hek2mFQpPuI4E1BBKrSto+BU3e3x4xuarsbiwr3+lf7p44juvFMV0XFWQAP3xUyqXA4RrXLIoaSUGbSt056ZMw==}
     engines: {node: '>= 0.6'}
 
   raw-body@3.0.2:
@@ -5043,11 +5066,11 @@ packages:
     resolution: {integrity: sha512-uyQK/mx5QjHun80FLJTfaWE7JtwfRMKBLkMne6udYOmvH0CawotVa7TfgYHzAnpphn4+TweIx1QKMnRIbipmUg==}
     engines: {node: '>= 0.10.0'}
 
-  streamx@2.25.0:
-    resolution: {integrity: sha512-0nQuG6jf1w+wddNEEXCF4nTg3LtufWINB5eFEN+5TNZW7KWJp6x87+JFL43vaAUPyCfH1wID+mNVyW6OHtFamg==}
-
   streamx@2.26.0:
     resolution: {integrity: sha512-VvNG1K72Po/xwJzxZFnZ++Tbrv4lwSptsbkFuzXCJAYZvCK5nnxsvXU6ajqkv7chyiI1Y0YXq2Jh8Iy8Y7NF/A==}
+
+  streamx@2.28.0:
+    resolution: {integrity: sha512-1Yowhzjf0ivGMrTIkY9hav5TxobO9qIVqUE41fiCGMGgc3CLlf4MY+9AHmZqBWgDTue0fY9zWjYFVyf6Diuobw==}
 
   string-width@4.2.3:
     resolution: {integrity: sha512-wKyQRQpjJ0sIp62ErSZdGsjMJWsap5oRNihHhu6G7JVO/9jIB6UyevL+tXuOqrng8j/cxKTWyWUwvSTriiZz/g==}
@@ -5437,6 +5460,9 @@ packages:
   uint8-util@2.2.6:
     resolution: {integrity: sha512-r+ZjS8CzPhtPF771ROOadUoqC40OVdiMKBI8lTfJQWb4W7+73sMBwMYmai/uvNcmZ7tBJJyZSad03yMWIt3RQg==}
 
+  uint8-util@2.3.2:
+    resolution: {integrity: sha512-u1c0/eiT1IW+c5+ogbmE2Fu2hmtJQPkuzDmXD/4crMU4FPMjkTkFnjJ2NN/9AsZ9YWcc7yE869uc3WB8wIZEEA==}
+
   unbox-primitive@1.1.0:
     resolution: {integrity: sha512-nWJ91DjeOkej/TA8pXQ3myruKpKEYgqvpw9lz4OPHj/NWFNluYrjbz9j01CJ8yKQd2g4jFoOkINCTW2I5LEEyw==}
     engines: {node: '>= 0.4'}
@@ -5633,8 +5659,12 @@ packages:
     resolution: {integrity: sha512-B52Rwxu7wzhLhANMRBys8W1wXAi9LwVzLfWWyueSQZmjpgojzX5p5g3m/fcZMFDtB+JZLnOt0Ud9u9FOZakg1Q==}
     engines: {node: '>=16.0.0'}
 
-  webtorrent@3.0.16:
-    resolution: {integrity: sha512-oryVor+AGWiNbI4zBT58CKw5MrUYz2GxP5fleHyIhucqwTYAl6pjGkDTjCPGiY5VZCPnVhhhlt+eFov85ZgZKg==}
+  webrtc-polyfill@1.2.2:
+    resolution: {integrity: sha512-t/H2OySa7lZSq2f5j4whmr+IWCl5TqF4daGotE8VhPP7U+E4x5x8MK1wqOkqlb4xxRlag4kBB9enU4oxNk//+g==}
+    engines: {node: '>=16.0.0'}
+
+  webtorrent@3.0.21:
+    resolution: {integrity: sha512-PFgLphma0dsUWmbWrZ016Cja+j+3D3DXuhk09A5u9qVAzH1T4Vj1VZd8j+zb8sDwPv7NA7+qgPtDEN4iFd6wdw==}
     engines: {node: '>=22'}
 
   whatwg-fetch@3.6.20:
@@ -6843,8 +6873,20 @@ snapshots:
       debug: 4.4.3
       err-code: 3.0.1
       streamx: 2.26.0
-      uint8-util: 2.2.6
+      uint8-util: 2.3.2
       webrtc-polyfill: 1.2.1
+    transitivePeerDependencies:
+      - bare-abort-controller
+      - react-native-b4a
+      - supports-color
+
+  '@thaunknown/simple-peer@10.1.2':
+    dependencies:
+      debug: 4.4.3
+      err-code: 3.0.1
+      streamx: 2.28.0
+      uint8-util: 2.3.2
+      webrtc-polyfill: 1.2.2
     transitivePeerDependencies:
       - bare-abort-controller
       - react-native-b4a
@@ -6855,7 +6897,7 @@ snapshots:
       debug: 4.4.3
       queue-microtask: 1.2.3
       streamx: 2.26.0
-      uint8-util: 2.2.6
+      uint8-util: 2.3.2
       ws: 8.21.0(bufferutil@4.1.0)(utf-8-validate@6.0.6)
     transitivePeerDependencies:
       - bare-abort-controller
@@ -6866,7 +6908,11 @@ snapshots:
 
   '@thaunknown/thirty-two@1.0.5':
     dependencies:
-      uint8-util: 2.2.6
+      uint8-util: 2.3.2
+
+  '@thaunknown/thirty-two@1.0.6':
+    dependencies:
+      uint8-util: 2.3.2
 
   '@tokenizer/token@0.3.0': {}
 
@@ -7493,7 +7539,7 @@ snapshots:
 
   bencode@4.0.1:
     dependencies:
-      uint8-util: 2.2.6
+      uint8-util: 2.3.2
 
   bep53-range@2.0.1: {}
 
@@ -7526,14 +7572,14 @@ snapshots:
 
   bittorrent-peerid@2.0.2: {}
 
-  bittorrent-protocol@5.0.6:
+  bittorrent-protocol@5.0.9:
     dependencies:
       bencode: 4.0.1
       bitfield: 5.0.1
       debug: 4.4.3
-      streamx: 2.26.0
+      streamx: 2.28.0
       throughput: 1.0.2
-      uint8-util: 2.2.6
+      uint8-util: 2.3.2
       unordered-array-remove: 1.0.2
     transitivePeerDependencies:
       - bare-abort-controller
@@ -8116,7 +8162,7 @@ snapshots:
 
   create-require@1.1.1: {}
 
-  create-torrent@6.1.2:
+  create-torrent@6.1.3:
     dependencies:
       bencode: 4.0.1
       block-iterator: 1.1.2
@@ -8129,7 +8175,7 @@ snapshots:
       piece-length: 2.0.1
       queue-microtask: 1.2.3
       run-parallel: 1.2.0
-      uint8-util: 2.2.6
+      uint8-util: 2.3.2
 
   cross-dirname@0.1.0:
     optional: true
@@ -8368,7 +8414,7 @@ snapshots:
 
   eastasianwidth@0.2.0: {}
 
-  ebml-iterator@1.0.5: {}
+  ebml-iterator@file:vendor/ebml-iterator: {}
 
   ee-first@1.1.1: {}
 
@@ -8978,7 +9024,7 @@ snapshots:
       random-access-file: 4.1.2(bare-url@2.4.3)
       run-parallel: 1.2.0
       thunky: 1.1.0
-      uint8-util: 2.2.6
+      uint8-util: 2.3.2
     transitivePeerDependencies:
       - bare-abort-controller
       - bare-buffer
@@ -9836,11 +9882,17 @@ snapshots:
     dependencies:
       '@jridgewell/sourcemap-codec': 1.5.5
 
+  magnet-uri@7.0.10:
+    dependencies:
+      '@thaunknown/thirty-two': 1.0.6
+      bep53-range: 2.0.1
+      uint8-util: 2.3.2
+
   magnet-uri@7.0.8:
     dependencies:
       '@thaunknown/thirty-two': 1.0.5
       bep53-range: 2.0.1
-      uint8-util: 2.2.6
+      uint8-util: 2.3.2
 
   make-error@1.3.6: {}
 
@@ -9874,12 +9926,12 @@ snapshots:
 
   math-intrinsics@1.1.0: {}
 
-  matroska-metadata@1.0.12:
+  matroska-metadata@file:vendor/matroska-metadata:
     dependencies:
-      ebml-iterator: 1.0.5
+      ebml-iterator: file:vendor/ebml-iterator
       fast-readable-async-iterator: 1.1.2
       pako: 2.1.0
-      uint8-util: 2.2.6
+      uint8-util: 2.3.2
 
   mdn-data@2.0.30: {}
 
@@ -10409,6 +10461,15 @@ snapshots:
       queue-microtask: 1.2.3
       uint8-util: 2.2.6
 
+  parse-torrent@11.0.24:
+    dependencies:
+      bencode: 4.0.1
+      cross-fetch-ponyfill: 1.0.3
+      get-stdin: 10.0.0
+      magnet-uri: 7.0.10
+      queue-microtask: 1.2.3
+      uint8-util: 2.3.2
+
   parseurl@1.3.3: {}
 
   pascal-case@3.1.2:
@@ -10689,6 +10750,8 @@ snapshots:
       safe-buffer: 5.2.1
 
   range-parser@1.2.1: {}
+
+  range-parser@1.3.0: {}
 
   raw-body@3.0.2:
     dependencies:
@@ -11200,7 +11263,7 @@ snapshots:
   speed-limiter@1.0.2:
     dependencies:
       limiter: 1.1.5
-      streamx: 2.26.0
+      streamx: 2.28.0
     transitivePeerDependencies:
       - bare-abort-controller
       - react-native-b4a
@@ -11235,7 +11298,7 @@ snapshots:
 
   stream-buffers@2.2.0: {}
 
-  streamx@2.25.0:
+  streamx@2.26.0:
     dependencies:
       events-universal: 1.0.1
       fast-fifo: 1.3.2
@@ -11244,7 +11307,7 @@ snapshots:
       - bare-abort-controller
       - react-native-b4a
 
-  streamx@2.26.0:
+  streamx@2.28.0:
     dependencies:
       events-universal: 1.0.1
       fast-fifo: 1.3.2
@@ -11582,7 +11645,7 @@ snapshots:
 
   torrent-piece@4.0.1:
     dependencies:
-      uint8-util: 2.2.6
+      uint8-util: 2.3.2
 
   tr46@0.0.3: {}
 
@@ -11710,6 +11773,8 @@ snapshots:
     dependencies:
       base64-arraybuffer: 1.0.2
 
+  uint8-util@2.3.2: {}
+
   unbox-primitive@1.1.0:
     dependencies:
       call-bound: 1.0.4
@@ -11775,7 +11840,7 @@ snapshots:
       bencode: 4.0.1
       bitfield: 5.0.1
       debug: 4.4.3
-      uint8-util: 2.2.6
+      uint8-util: 2.3.2
     transitivePeerDependencies:
       - supports-color
 
@@ -11956,19 +12021,23 @@ snapshots:
     dependencies:
       node-datachannel: 0.32.3
 
-  webtorrent@3.0.16(bare-url@2.4.3):
+  webrtc-polyfill@1.2.2:
+    dependencies:
+      node-datachannel: 0.32.3
+
+  webtorrent@3.0.21(patch_hash=9cceb56f381f674ff4f838444dafb0c383797c11968f0251185e31d9db8f8951)(bare-url@2.4.3):
     dependencies:
       '@silentbot1/nat-api': 0.4.9
-      '@thaunknown/simple-peer': 10.1.1
+      '@thaunknown/simple-peer': 10.1.2
       '@webtorrent/http-node': 1.3.0
       addr-to-ip-port: 2.0.0
       bitfield: 5.0.1
       bittorrent-dht: 11.0.12
-      bittorrent-protocol: 5.0.6
+      bittorrent-protocol: 5.0.9
       cache-chunk-store: 3.2.2
       chunk-store-iterator: 1.0.4
       cpus: 1.0.3
-      create-torrent: 6.1.2
+      create-torrent: 6.1.3
       cross-fetch-ponyfill: 1.0.3
       debug: 4.4.3
       escape-html: 1.0.3
@@ -11981,19 +12050,19 @@ snapshots:
       memory-chunk-store: 1.3.5
       mime: 3.0.0
       once: 1.4.0
-      parse-torrent: 11.0.21
+      parse-torrent: 11.0.24
       pump: 3.0.4
       queue-microtask: 1.2.3
       random-iterate: 1.0.1
-      range-parser: 1.2.1
+      range-parser: 1.3.0
       run-parallel: 1.2.0
       run-parallel-limit: 1.1.0
       speed-limiter: 1.0.2
-      streamx: 2.25.0
+      streamx: 2.28.0
       throughput: 1.0.2
       torrent-discovery: 11.0.21
       torrent-piece: 4.0.1
-      uint8-util: 2.2.6
+      uint8-util: 2.3.2
       unordered-array-remove: 1.0.2
       ut_metadata: 5.0.1
       ut_pex: 5.0.2

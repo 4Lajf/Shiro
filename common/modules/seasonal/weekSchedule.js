@@ -3,6 +3,7 @@ import { anilistClient } from '@/modules/providers/anilist/anilist.js'
 import { animeSchedule } from '@/modules/anime/animeschedule.js'
 import Helper from '@/modules/providers/helper.js'
 import { getSeasonalListEntries } from './listTargets.js'
+import { finishedCouldAirIn } from './grab/airing.js'
 
 const DAY_MS = 24 * 60 * 60 * 1000
 const HOUR_MS = 60 * 60 * 1000
@@ -122,16 +123,26 @@ export function bucketIntoWeekColumns (entries, weekStart) {
 
 /**
  * Resolve media list for schedule filtering.
- * @param {{ listOnly?: boolean, excludeList?: boolean }} [opts]
+ * @param {{ listOnly?: boolean, excludeList?: boolean, fromMs?: number, toMs?: number }} [opts]
  * @returns {Promise<Array<{ media: any, progress: number, onList: boolean }>>}
  */
-async function resolveMediaPool ({ listOnly = true, excludeList = false } = {}) {
+async function resolveMediaPool ({ listOnly = true, excludeList = false, fromMs, toMs } = {}) {
   if (listOnly && Helper.isAuthorized()) {
     const entries = await getSeasonalListEntries()
-    // Only hydrate releasing / soon-airing titles that lack schedule nodes — avoid refetching the whole list.
+    // Only hydrate titles that lack schedule nodes — avoid refetching the whole list.
     const needHydrate = entries.filter(({ media }) => {
       if (media?.airingSchedule?.nodes?.length) return false
-      return media?.status === 'RELEASING' || media?.nextAiringEpisode != null
+      if (media?.status === 'RELEASING' || media?.nextAiringEpisode != null) return true
+      /**
+       * Finished shows that overlap the window being rendered.
+       *
+       * The lean bulk list query carries no `airingSchedule` at all, so without this a
+       * finished show has zero nodes, `entriesFromMedia` returns nothing for it, and it is
+       * **absent from the grid on every day — including the historical day its finale
+       * actually aired**. Scoped to the requested window so this hydrates a handful of
+       * overlapping shows rather than the entire completed backlog on every render.
+       */
+      return finishedCouldAirIn(media, fromMs, toMs)
     })
     /** @type {Map<number, any>} */
     const hydrated = new Map()
@@ -189,7 +200,9 @@ async function resolveMediaPool ({ listOnly = true, excludeList = false } = {}) 
 export async function collectScheduleEntries (fromMs, toMs, opts = {}) {
   const listOnly = opts.listOnly ?? true
   const excludeList = !!opts.excludeList
-  const pool = await resolveMediaPool({ listOnly: listOnly && !excludeList, excludeList })
+  // The window is passed down so hydration can be limited to shows that could actually have
+  // aired in it — see `finishedCouldAirIn`.
+  const pool = await resolveMediaPool({ listOnly: listOnly && !excludeList, excludeList, fromMs, toMs })
   /** @type {Map<string, import('./types.js').ScheduleEntry>} */
   const map = new Map()
   for (const { media, progress, onList } of pool) {

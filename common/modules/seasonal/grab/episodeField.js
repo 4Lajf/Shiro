@@ -44,13 +44,25 @@ export function episodeFieldCoversTarget (seasonEp, allowed, parsed) {
 }
 
 /**
- * SeaDex show/batch rows often omit a single episode token; curated by AniList id.
+ * Rows addressed by id rather than by search — allow missing episode tokens.
+ *
+ * A SeaDex entry is keyed by AniList id and an AnimeTosho `?eid=` row by AniDB episode id,
+ * so in both cases the index already decided which episode this is and the file name need
+ * not say. `episodeAddressed` is set per row by whatever fetched it.
+ *
+ * AnimeTosho is deliberately *not* trusted by host name here. It also answers `?aid=` with
+ * the whole series and `?q=` with arbitrary search hits, and on those an untitled release
+ * is genuinely ambiguous — an unnumbered pack still has to earn acceptance through the
+ * ordinary pack rules.
+ *
  * @param {{ single: number | null, lo: number | null, hi: number | null }} epField
- * @param {{ seadex?: boolean, seasonEp?: number }} opts
+ * @param {{ seadex?: boolean, host?: string, episodeAddressed?: boolean, seasonEp?: number }} opts
  */
 export function seadexAllowsMissingEpisode (epField, opts = {}) {
   if (epField.single != null || epField.lo != null) return false
-  return !!(opts.seadex && Number.isFinite(opts.seasonEp))
+  if (!Number.isFinite(opts.seasonEp)) return false
+  const host = String(opts.host || '').toLowerCase()
+  return !!(opts.seadex || host === 'seadex' || opts.episodeAddressed === true)
 }
 
 /**

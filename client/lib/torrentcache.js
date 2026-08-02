@@ -37,6 +37,21 @@ export default class Cache {
   }
 
   /**
+   * Reads a plain JSON entry by key, for values that aren't torrents and so can't go through `get`.
+   * @param {string} key - The key (filename) to read.
+   * @returns {Promise<any|null>} Parsed value, or null if missing/unreadable/corrupt.
+   */
+  async getJSON(key) {
+    if (!key) return null
+    try {
+      const data = await readFile(join(await this.cacheFolder, key), 'utf8')
+      return data.length ? JSON.parse(data) : null
+    } catch {
+      return null
+    }
+  }
+
+  /**
    * Encodes and writes a value to storage by key.
    * @param {string} key - The key (filename) to write.
    * @param {Object} value - The value to encode and store.

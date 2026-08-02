@@ -662,7 +662,9 @@ export const defaults = {
   dubAnnounce: 'none',
   hentaiAnnounce: 'none',
   customSections: [['Romance', ['Romance'], [], [], []], ['Isekai Comedy', ['Comedy'], ['Isekai'], [], []]],
-  torrentSpeed: 5,
+  torrentSpeed: 0, // MB/s, 0 = unlimited
+  /** One-shot marker for the raised throughput defaults migration in settings.js. Not user-facing. */
+  torrentPerfDefaults: false,
   torrentPersist: false,
   torrentDHT: false,
   torrentPeX: false,
@@ -682,7 +684,7 @@ export const defaults = {
   seedingLimit: !SUPPORTS.isAndroid ? 5 : 2,
   dhtPort: 0,
   missingFont: true,
-  maxConns: 50,
+  maxConns: 100,
   subtitleRenderHeight: SUPPORTS.isAndroid ? '720' : '0',
   subtitleLanguage: 'eng',
   audioLanguage: 'jpn',

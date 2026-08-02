@@ -5,7 +5,7 @@
     grabQueue,
     grabError,
     retryGrab,
-    dismissGrab
+    declineGrab
   } from '@/modules/seasonal/grab/client.js'
   import { playAnime } from '@/modals/torrent/TorrentModal.svelte'
   import { cache } from '@/modules/cache.js'
@@ -51,7 +51,9 @@
   }
 
   async function onDismiss (ev) {
-    await dismissGrab({ anilistId: ev.anilistId, episode: ev.episode })
+    // Dismissing is a deliberate "I don't want this" — record it so the next sweep
+    // does not fetch the same episode straight back. Retry clears it.
+    await declineGrab({ anilistId: ev.anilistId, episode: ev.episode, reason: 'dismissed' })
   }
 
   async function onPlayReady (ev) {

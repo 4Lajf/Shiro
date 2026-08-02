@@ -354,6 +354,7 @@
 </script>
 
 <script>
+  import { effectivePreferredGroup, foldGroup, groupAffinityVersion } from '@/modules/seasonal/grab/groupAffinity.js'
   /** @type {Result & { parseObject: AnitomyResult }} */
   export let result
 
@@ -366,9 +367,30 @@
   export let play = () => {}
   /** @type {Function} Queue for download (default card action) */
   export let queue = null
+  /** @type {((r: any) => void) | null} Take the Usenet route instead of the torrent. */
+  export let directDownload = null
+  /** @type {((r: any) => void) | null} Show this release's third-party mirror links. */
+  export let openMirrors = null
+  /** @type {((r: any) => Promise<void>) | null} Ask AnimeTosho about this one release. */
+  export let findLinks = null
+
+  /** Per-card, so one row's lookup does not disable every other row's button. */
+  let finding = false
 
   export let type = 'default'
   export let countdown = -1
+
+  // Recomputed when the media, the parsed group, or the stored preference changes; cheap
+  // string compare. A group pinned in Fix the search and one merely taken last time both
+  // rank first but are not the same claim, so the badge says which it is — otherwise
+  // "LAST USED" would appear on a show the user has never downloaded.
+  $: groupPref = ($groupAffinityVersion, effectivePreferredGroup(
+    media?.id,
+    $settings.seasonal?.perShow?.[media?.id]?.preferredGroup
+  ))
+  $: preferredHit = type !== 'error' && !!groupPref &&
+    !!foldGroup(result?.parseObject?.release_group) &&
+    foldGroup(result?.parseObject?.release_group) === foldGroup(groupPref.group)
 
   const hasSpoiler = $settings.spoilerStatus.includes(media?.mediaListEntry?.status ?? 'NOTONLIST')
   const isSpoiler = hasSpoiler && (media?.mediaListEntry?.progress ?? 0) < episode
@@ -497,7 +519,7 @@
           <svelte:component this={errorType === 'warning' ? AlertCircle : TriangleAlert} size='2.5rem' />
         </div>
       {:else if result.seadex}
-        <div class='d-flex align-items-center justify-content-center mr-10 z-1 seadex-mark' title={result.seadexBest ? 'SeaDex Best Release' : 'SeaDex Release'}>
+        <div class='d-flex align-items-center justify-content-center mr-10 z-1 seadex-mark' title={result.seadexBest ? 'Curated Best' : 'Curated Alt'}>
           <Award size='2.5rem' />
         </div>
       {:else if result.trusted}
@@ -509,16 +531,29 @@
         {#if type === 'error'}
           {result.source?.name || 'Unknown Source'}
         {:else}
-          {isWeakReleaseGroup(result.parseObject?.release_group) ? 'No Group' : result.parseObject.release_group}
+          {isWeakReleaseGroup(result.parseObject?.release_group, result.title || result.parseObject?.file_name) ? 'No Group' : result.parseObject.release_group}
+        {/if}
+        <!-- The group taken last time for this show. The list is ranked by quality and
+             seeders, so last week's group can land anywhere in it; without a marker the
+             user has to read release names every episode to stay consistent. -->
+        {#if result.fromExtended}
+          <span class='new-badge ml-10' title='Found by the extended search'>NEW</span>
+        {/if}
+        {#if preferredHit}
+          {#if groupPref.source === 'override'}
+            <span class='last-used-badge ml-10' title='Preferred group for this show, set in Fix the search'>PINNED</span>
+          {:else}
+            <span class='last-used-badge ml-10' title='You used this group for episode {groupPref.episode ?? "?"}'>LAST USED</span>
+          {/if}
         {/if}
         {#if countdown > -1}
           <div class='ml-10'>[{countdown}]</div>
         {/if}
       </div>
-      {#if type !== 'error' && result.type === 'batch'}
+      {#if type !== 'error' && result.batch}
         <div class='d-flex ml-auto mr-10 z-1' title='Batch'><Database size='2.5rem'/></div>
       {/if}
-      <div class='d-flex z-1' class:ml-auto={type === 'error' || result.type !== 'batch'} >
+      <div class='d-flex z-1' class:ml-auto={type === 'error' || !result.batch} >
         {#if result.source?.icon}
           <img class='wh-25' src={(!result.source.icon.startsWith('http') ? 'data:image/png;base64,' : '') + result.source.icon} alt={result.source.name} title={result.source.name}>
         {:else if result.source?.managed}
@@ -565,17 +600,66 @@
           <div class='text-light d-flex align-items-center text-nowrap'>{since(new Date(result.date))}</div>
         </div>
         <div class='secondary-metadata d-flex flex-wrap ml-auto justify-content-end gap-5'>
-          {#if result.kind === 'nzb' || result.usenetUnconfigured}
-            <div class='rounded px-15 py-5 border text-nowrap font-weight-bold d-flex align-items-center nzb-badge' title={result.usenetUnconfigured ? 'NZB found — configure Seasonal → Usenet to download' : 'Usenet / NZB'}>
-              {result.usenetUnconfigured ? 'NZB · not configured' : 'NZB'}
+          <!-- "DIRECT" rather than "NZB": the format is an implementation detail, but
+               "this downloads straight from a server instead of from peers" is the thing
+               that decides whether the user wants it. -->
+          {#if result.usenetUnconfigured}
+            <div class='rounded px-15 py-5 border text-nowrap font-weight-bold d-flex align-items-center nzb-badge' title='Usenet result found — enable Seasonal → Usenet to download it'>
+              NZB · not configured
             </div>
+          {:else if result.kind === 'nzb' || result.nzbUrl}
+            <!-- A control, not a label. Clicking the card downloads the torrent; this is
+                 how the user chooses the direct route instead, without leaving the row. -->
+            <button
+              type='button'
+              class='rounded px-15 py-5 border text-nowrap font-weight-bold d-flex align-items-center direct-badge direct-btn'
+              title='Download directly over Usenet — no peers needed, speed does not depend on seeders'
+              on:click|stopPropagation={() => directDownload?.(result)}
+            >
+              DIRECT
+            </button>
+          {/if}
+          {#if result.toshoUrl || result.mirrors?.length}
+            <button
+              type='button'
+              class='rounded px-15 py-5 border text-nowrap font-weight-bold d-flex align-items-center mirror-btn'
+              title='Other download links for this release'
+              on:click|stopPropagation={() => openMirrors?.(result)}
+            >
+              LINKS
+            </button>
+          {:else if type !== 'error' && findLinks}
+            <!-- Nothing was found for this row automatically — the enrichment pass is
+                 bounded, and AnimeTosho's search caps at 75 rows, so a release it holds
+                 can easily be absent from both. This asks about this one release directly. -->
+            <button
+              type='button'
+              class='rounded px-15 py-5 border text-nowrap font-weight-bold d-flex align-items-center find-btn'
+              title='Look this release up on AnimeTosho for direct download links'
+              disabled={finding}
+              on:click|stopPropagation={async () => { finding = true; try { await findLinks(result) } finally { finding = false } }}
+            >
+              {finding ? 'CHECKING…' : 'FIND LINKS'}
+            </button>
           {/if}
           {#if result.seadex}
-            <div class='rounded px-15 py-5 border text-nowrap font-weight-bold d-flex align-items-center seadex-badge'>
-              {result.seadexBest ? 'SeaDex Best' : 'SeaDex'}
+            <div
+              class='rounded px-15 py-5 border text-nowrap font-weight-bold d-flex align-items-center seadex-badge'
+              class:seadex-badge-best={result.seadexBest}
+              title={result.seadexBest ? 'Curated Best' : 'Curated Alt'}
+            >
+              {result.seadexBest ? 'Curated Best' : 'Curated Alt'}
             </div>
           {/if}
-          {#if result.type === 'best' && !result.seadex}
+          <!-- Curated and Best Release are separate badges and both sit at the head of the
+               list: SeaDex rows lead, the top non-curated row follows.
+
+               No `!result.seadex` guard here. `judgeModalResults` establishes the invariant
+               by never crowning a curated row, and `crownBestRelease` re-asserts it after
+               the component re-sorts — so a curated row cannot arrive carrying
+               `type: 'best'`. Re-adding the guard here would only hide a break in that
+               invariant rather than fix it. -->
+          {#if result.type === 'best'}
             <div class='rounded px-15 py-5 border text-nowrap font-weight-bold d-flex align-items-center' style='background: var(--success-color-very-dim); border-color: var(--success-color-light) !important; color: var(--success-color-light)'>
               Best Release
             </div>
@@ -601,6 +685,29 @@
 </div>
 
 <style>
+  /* Reads as a hint, not a recommendation — the ranking still decides order. */
+  /* Blue, distinct from the green LAST USED badge — they can appear together. */
+  .new-badge {
+    font-size: 1.05rem;
+    font-weight: 700;
+    letter-spacing: 0.04em;
+    padding: 0.1rem 0.5rem;
+    border-radius: 0.35rem;
+    background: hsla(210, 85%, 55%, 0.9);
+    color: #0d0d0d;
+    white-space: nowrap;
+  }
+
+  .last-used-badge {
+    font-size: 1.05rem;
+    font-weight: 700;
+    letter-spacing: 0.04em;
+    padding: 0.1rem 0.5rem;
+    border-radius: 0.35rem;
+    background: hsla(145, 60%, 40%, 0.9);
+    color: #0d0d0d;
+    white-space: nowrap;
+  }
   .score-peeking {
     overflow: hidden;
   }
@@ -670,17 +777,27 @@
     border: .1rem solid var(--quaternary-color);
   }
   .seadex-mark {
-    color: #5ba4e5;
+    color: var(--primary-color-light, #3db4f2);
   }
   .seadex-badge {
-    background: rgba(91, 164, 229, 0.18);
-    border-color: #5ba4e5 !important;
-    color: #8ec5f0;
+    background: color-mix(in srgb, var(--primary-color, #3db4f2) 18%, transparent);
+    border-color: var(--primary-color-light, #3db4f2) !important;
+    color: var(--primary-color-light, #3db4f2);
+  }
+  .seadex-badge-best {
+    background: color-mix(in srgb, var(--primary-color, #3db4f2) 28%, transparent);
   }
   .nzb-badge {
     background: rgba(255, 193, 7, 0.14);
     border-color: #ffc107 !important;
     color: #ffc107;
+  }
+  /* Distinct from the amber "not configured" state — this one is a capability, not a
+     warning, so it reads as cool and confident rather than cautionary. */
+  .direct-badge {
+    background: rgba(96, 165, 250, 0.16);
+    border-color: #60a5fa !important;
+    color: #93c5fd;
   }
   .seeders-pill {
     font-size: 1.45rem;

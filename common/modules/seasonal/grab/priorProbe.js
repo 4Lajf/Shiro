@@ -1,10 +1,9 @@
 /**
  * Miss-only prior-episode Nyaa probe: infer stem/group/numbering, never persist.
  */
-import { parseReleaseTitle } from '@/modules/anime/anitomyParse.js'
+import { parseReleaseTitle, applyIndexerMetadata } from '@/modules/anime/anitomyParse.js'
 import { releaseMatchesTargetTitles, isLatinSearchable } from './titleNormalize.js'
 import {
-  absoluteFromMappings,
   applyEpisodeRules,
   inferEpisodeMapping,
   preferredSearchEpisode
@@ -67,7 +66,7 @@ export async function inferFromPriorItems (items, target, settings, priorSeasonE
   for (const item of items || []) {
     let parsed
     try {
-      parsed = await parseReleaseTitle(item.title)
+      parsed = applyIndexerMetadata(await parseReleaseTitle(item.title), item)
     } catch {
       continue
     }
@@ -196,11 +195,3 @@ export async function tryPriorEpisodeProbe (target, settings, deps) {
   return { ok: true, target: next, inferred, probeQueries }
 }
 
-/**
- * Re-export for wizard / tests.
- * @param {any} mappings
- * @param {number} seasonEpisode
- */
-export function absoluteForEpisode (mappings, seasonEpisode) {
-  return absoluteFromMappings(mappings, seasonEpisode)
-}

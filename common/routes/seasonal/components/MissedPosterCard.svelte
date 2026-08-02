@@ -26,6 +26,9 @@
   import { eventReasonInfo, reasonLabel } from '@/modules/seasonal/grab/reasons.js'
   import { updateSeasonalSettings, seasonalSettings } from '@/modules/seasonal/settings.js'
   import { openOverridesPanel } from '@/modules/seasonal/overridesPanel.js'
+  import { effectivePreferredGroup, clearGroup, groupAffinityVersion } from '@/modules/seasonal/grab/groupAffinity.js'
+  import { hoverTip } from '@/modules/lib/hoverTip.js'
+  import { describeAutoGrabGroup } from '@/modules/seasonal/grab/groupTip.js'
   import { localDiskMap, countBehindDisk, countOnDiskEpisodes } from '@/modules/seasonal/grab/localDisk.js'
   import { toast } from 'svelte-sonner'
 
@@ -476,6 +479,27 @@
     openOverridesPanel({ anilistId: media?.id })
   }
 
+  // Read through the version store so a reset from this menu — or from the search modal
+  // while this card is still on screen — updates the tooltip without a reload.
+  $: groupPref = ($groupAffinityVersion, effectivePreferredGroup(
+    media?.id,
+    $seasonalSettings.perShow?.[media?.id]?.preferredGroup
+  ))
+  // The unattended pin, not the browsing one — this tooltip claims what AutoGrab will take.
+  $: groupTip = ($groupAffinityVersion, describeAutoGrabGroup(
+    media?.id,
+    $seasonalSettings.perShow?.[media?.id]?.autoGrabGroup
+  ))
+  $: hasLearnedGroup = ($groupAffinityVersion, !!groupPref && groupPref.source === 'learned')
+
+  function resetGroupPreference () {
+    closeMenu()
+    if (!clearGroup(media?.id)) return
+    toast.success('Group preference reset', {
+      description: 'The next download picks on quality alone.'
+    })
+  }
+
   async function runGrab (fn, okMsg, debug = false) {
     closeMenu()
     if (!media?.id || grabbing) return
@@ -541,7 +565,9 @@
     if (grabTargetEp == null) return
     const debug = !!e?.shiftKey
     return runGrab(
-      (dbg) => grabShow({ anilistId: media.id, episode: grabTargetEp, debug: dbg }),
+      // A click, not a poll: ask every host and wait, and fall through to the extended
+      // mirrors rather than reporting nothing found.
+      (dbg) => grabShow({ anilistId: media.id, episode: grabTargetEp, debug: dbg, thorough: true }),
       `Downloaded ep ${grabTargetEp}`,
       debug
     )
@@ -661,6 +687,14 @@
       <button type="button" class="card-menu-item" on:click={() => toggleAutoGrabForShow(!showEnabled)}>
         {showEnabled ? 'Disable AutoGrab for this show' : 'Enable AutoGrab for this show'}
       </button>
+      <!-- Sits next to Fix the search because it answers the same question ("why did it
+           pick that?"), and naming the group in the label means the user does not have to
+           open a panel to find out what they are about to clear. -->
+      {#if hasLearnedGroup}
+        <button type="button" class="card-menu-item" on:click={resetGroupPreference}>
+          Reset remembered group ({groupPref.group})
+        </button>
+      {/if}
       <button type="button" class="card-menu-item" on:click={openFixTheSearch}>Fix the search…</button>
     </div>
   </div>
@@ -714,6 +748,7 @@
       on:pointerleave={onPosterLeave}
       on:contextmenu={onContextMenu}
       on:keydown={(e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); openTorrentSearch() } }}
+      use:hoverTip={groupTip}
     >
       <SmartImage
         class="d-inline-block cover-img cover-ratio w-full h-full rounded"

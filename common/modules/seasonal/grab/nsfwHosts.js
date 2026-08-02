@@ -7,7 +7,7 @@
  */
 
 /**
- * @typedef {'seadex' | 'animetosho' | 'tsukihime' | 'nyaa' | 'sukebei' | 'amenzb' | 'aninzb'} HostId
+ * @typedef {'seadex' | 'animetosho' | 'torrentio' | 'tsukihime' | 'tokyotosho' | 'nyaa' | 'sukebei' | 'amenzb' | 'aninzb'} HostId
  */
 
 /**
@@ -51,7 +51,9 @@ export function hostsFor (opts) {
     anidbEid,
     usenetOn = false,
     amenzbKey = '',
-    aninzbOn = true
+    aninzbOn = true,
+    kitsuId = null,
+    imdbId = ''
   } = opts
 
   /** @type {HostId[]} */
@@ -70,16 +72,28 @@ export function hostsFor (opts) {
   else if (!anilistId) skip('seadex', 'missing_alid')
   else add('seadex')
 
-  // AT.xyz — SFW; needs eid
+  // AT.xyz — SFW. Three addressing modes, any one of which is enough: the episode id for
+  // per-episode releases, the anime id for batches (and for movies and specials, which
+  // have no episode links at all), and a title search when the mapping has neither. The
+  // reason key stays `missing_eid` because the cascade and client both branch on it.
   if (nsfw) skip('animetosho', 'nsfw_skip')
-  else if (!anidbEid) skip('animetosho', 'missing_eid')
+  else if (!anidbEid && !anidbAid && !anilistId) skip('animetosho', 'missing_eid')
   else add('animetosho')
+
+  // Torrentio — id-addressed by Kitsu (or IMDb); no title, so nothing to flood.
+  if (nsfw) skip('torrentio', 'nsfw_skip')
+  else if (!kitsuId && !imdbId) skip('torrentio', 'missing_id')
+  else add('torrentio')
+
+  // Tokyo Toshokan — miss-only escalation; needs a title to search at all.
+  if (nsfw) skip('tokyotosho', 'nsfw_skip')
+  else add('tokyotosho')
 
   // TsukiHime — both; prefers alID or aid
   if (!anilistId && !anidbAid) skip('tsukihime', 'missing_id')
   else add('tsukihime')
 
-  // Nyaa / Sukebei — fallback only (caller gates with needFallback)
+  // Nyaa / Sukebei — fallback only (the caller gates on `hasAcceptableRelease`)
   if (sfw) {
     add('nyaa')
     skip('sukebei', 'sfw_skip')
@@ -102,18 +116,29 @@ export function hostsFor (opts) {
   return { hosts, skipped }
 }
 
+
 /**
- * Legacy helper: true when the merged pool is empty and a tracker host is scheduled.
- * Cascade uses pick failure after A+B (`!probe.ok`), which also covers non-empty pools
- * with no acceptable candidates — prefer that gate in call sites.
- * @param {unknown[]} items
- * @param {HostId[]} hosts
+ * Display names for host ids. The ids are internal routing keys — showing `tokyotosho`
+ * or `amenzb` in the UI leaks an implementation detail and reads like a typo. Anything
+ * unlisted falls back to its id rather than being hidden, so a newly added host is
+ * visibly unlabelled instead of silently invisible.
+ * @type {Record<string, string>}
  */
-export function needFallback (items, hosts) {
-  const hasTracker = hosts.includes('nyaa') || hosts.includes('sukebei')
-  if (!hasTracker) return false
-  const list = Array.isArray(items) ? items : []
-  return list.length === 0
+export const HOST_LABELS = {
+  seadex: 'SeaDex',
+  animetosho: 'AnimeTosho',
+  torrentio: 'Torrentio',
+  tsukihime: 'TsukiHime',
+  tokyotosho: 'Tokyo Toshokan',
+  nyaa: 'Nyaa',
+  sukebei: 'Sukebei',
+  amenzb: 'ameNZB',
+  aninzb: 'aniNZB'
+}
+
+/** @param {string} host */
+export function hostLabel (host) {
+  return HOST_LABELS[String(host)] || String(host)
 }
 
 /**
@@ -126,8 +151,18 @@ export function hostsInWave (hosts, wave) {
     // Primary ID hosts — TsukiHime is demoted to extended (E); it often times out.
     A: ['seadex', 'animetosho', 'amenzb', 'aninzb'],
     C: ['nyaa', 'sukebei'],
-    /** Extended / slow mirror — opt-in in the torrent modal; AutoGrab runs after A–C fail. */
-    E: ['tsukihime']
+    /**
+     * Extended / slow mirror — opt-in in the torrent modal; AutoGrab runs after A–C fail.
+     *
+     * Torrentio sits here rather than in A because it is a general-purpose streaming
+     * index, not an anime one: it carries none of the signals the rest of the pipeline
+     * relies on — no trusted flag, no remake flag, no reliable size or upload date — so
+     * its rows arrive stripped of everything the ranking uses to tell a good release from
+     * a bad one. Measured on Mushoku Tensei, that let a "1080p S01 batch" reported as
+     * 173 MiB take the top four slots ahead of real Blu-ray encodes. It is still worth
+     * asking when the anime-native hosts come back empty.
+     */
+    E: ['torrentio', 'tsukihime', 'tokyotosho']
   }
   const allow = new Set(map[wave])
   return hosts.filter((h) => allow.has(h))

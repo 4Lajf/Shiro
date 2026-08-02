@@ -7,6 +7,8 @@ import { cache, caches } from '@/modules/cache.js'
 import { settings } from '@/modules/settings.js'
 import { SEASONAL } from '@/modules/bridge.js'
 import { getSeasonalSettings } from '../settings.js'
+import { normalizeTorrentId } from './torrentId.js'
+import { extrasParentTitles, extrasKindFromTitles } from './baselineOrSearch.js'
 import { toast } from 'svelte-sonner'
 import Debug from 'debug'
 
@@ -73,31 +75,8 @@ export async function isAlreadyLocal (anilistId, episode, infoHash) {
   }
 }
 
-/**
- * Prefer Nyaa HTTP .torrent URLs (same path as stock "Queue for Download").
- * Magnets need peer metadata and often never appear in staging within STAGE_WAIT_MS.
- * @param {import('./types.js').NyaaItem} item
- * @param {string[]} [trackers]
- */
-export function normalizeTorrentId (item, trackers = []) {
-  const link = String(item?.link || '').trim()
-  // Nyaa RSS link is typically https://nyaa.si/download/<id>.torrent
-  if (link && (/\.torrent(\?|#|$)/i.test(link) || /\/download\/\d+/i.test(link))) {
-    return link
-  }
-  const hash = String(item?.infoHash || '').trim()
-  if (hash) {
-    let magnet = `magnet:?xt=urn:btih:${hash}`
-    const name = String(item?.title || '').trim()
-    if (name) magnet += `&dn=${encodeURIComponent(name)}`
-    for (const tr of trackers) {
-      if (tr) magnet += `&tr=${encodeURIComponent(tr)}`
-    }
-    return magnet
-  }
-  if (link) return link
-  return ''
-}
+/** Re-exported so existing importers of this module are unaffected by the split. */
+export { normalizeTorrentId }
 
 /**
  * Fetch .torrent bytes in the main renderer (has working net).
@@ -268,7 +247,28 @@ export async function enqueueCandidate ({ item, target, event } = {}) {
     const stageId = resolved.payload
     const seasonalPath = String(getSeasonalSettings().downloadPath || '').trim()
     const downloadPath = seasonalPath || undefined
-    await api.stage(stageId, { media, episode: target.nextEpisode }, hash || undefined, downloadPath)
+    // Both numberings: a season pack may name the file by its seasonal episode, a
+    // franchise pack by its absolute one. Either file is the episode we want.
+    const wantedEpisodes = [target.nextEpisode, target.absoluteEpisode]
+      .map(Number)
+      .filter((n) => Number.isFinite(n) && n > 0)
+    // OVA/Special AniList entries resolve from parent-series packs ("S1 + OVAs").
+    // Tell the client to prefer S00 / OVA files over S01E01 of the same number.
+    // extrasKind narrows further (mini → Specials/S00, not the franchise OVA).
+    const fmt = String(target.format || media?.format || '').toUpperCase()
+    const extrasKind = extrasKindFromTitles(target.titles || [])
+    const extrasTarget =
+      extrasParentTitles(target.titles || []).length > 0 ||
+      fmt === 'OVA' ||
+      fmt === 'SPECIAL'
+    await api.stage(
+      stageId,
+      { media, episode: target.nextEpisode },
+      hash || undefined,
+      downloadPath,
+      wantedEpisodes,
+      extrasTarget ? { extrasTarget: true, extrasKind } : undefined
+    )
 
     if (hash) {
       const landed = await waitUntilStaged(hash, api, STAGE_WAIT_MS)

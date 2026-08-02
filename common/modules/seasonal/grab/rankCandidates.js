@@ -6,9 +6,127 @@
  */
 import { groupLadder } from './filters.js'
 import { scoreReleaseQuality, scoreSeedHealth } from './releaseQuality.js'
-import { compareWithSortEngine, sortEngineFromSettings, aliveRank, seadexRank } from './sortEngine.js'
+import { compareWithSortEngine, sortEngineFromSettings, aliveRank, seadexRank, enrichResultScores, detectReleaseVersion } from './sortEngine.js'
 
 export { aliveRank, seadexRank }
+
+/**
+ * Build the one shape the comparator understands.
+ *
+ * The ranking reads `title`, `parseObject`, `date` and `seeders` off the candidate to
+ * score resolution, disc-vs-web, codec, audio, bit depth, release version and freshness.
+ * Callers used to assemble their own objects, and AutoGrab's carried the release under
+ * `item`/`parsed` instead — so every one of those axes scored against `undefined` and
+ * came out identical for every candidate. AutoGrab silently degenerated to
+ * "alive → trusted → most seeders" while the modal ranked on the full score, and the two
+ * disagreed on 8 of 12 shows despite calling the same comparator.
+ *
+ * Going through here is what makes that class of bug impossible rather than merely fixed.
+ *
+ * @param {import('./types.js').NyaaItem} item
+ * @param {any} parsed anitomy parse, with `episodeNumber` already resolved to the target
+ * @param {{ preferredResolution?: string, preferredCodecs?: string[], preferenceRank?: number, extra?: Record<string, any> }} [opts]
+ */
+/**
+ * Mark releases their own group has already replaced.
+ *
+ * "Same fansub, v2 supersedes v1" is a real and strong signal — a v2 is a fix, so the v1
+ * is known-broken. It used to be a pairwise gate inside the comparator, which made the
+ * comparator non-transitive: v2 beat v1 by version, v1 beat another group's release by
+ * score, and that release beat the v2. `Array.sort` with a cycle like that returns
+ * implementation-defined output, so the same rows in a different order sorted differently
+ * and AutoGrab and the modal picked different MTBB releases from an identical pool.
+ *
+ * Expressed as a property of the *pool* instead, the rule survives intact and the
+ * comparator stays a total order: a v1 is only obsolete because a higher version of the
+ * same thing exists, which is a fact about the set, not about the pair being compared.
+ *
+ * @param {any[]} candidates rank candidates, mutated in place
+ * @returns {any[]} the same array
+ */
+export function markSupersededVersions (candidates) {
+  /** @type {Map<string, number>} */
+  const best = new Map()
+  const keyOf = (c) => {
+    const group = String(
+      c?.parseObject?.release_group || c?.parsed?.releaseGroup || ''
+    ).trim().toLowerCase()
+    if (!group) return null
+    // Scoped to the episode as well: a group's v2 of episode 5 says nothing about its
+    // episode 6, and a batch is not a revision of a single.
+    const ep = JSON.stringify(c?.parsed?.episodeNumber ?? c?.parseObject?.episode_number ?? null)
+    return `${group}|${ep}`
+  }
+  for (const c of candidates) {
+    const k = keyOf(c)
+    if (!k) continue
+    const v = detectReleaseVersion(c.title, c.parseObject)
+    if (!best.has(k) || v > best.get(k)) best.set(k, v)
+  }
+  for (const c of candidates) {
+    const k = keyOf(c)
+    if (!k) { c.superseded = false; continue }
+    c.superseded = detectReleaseVersion(c.title, c.parseObject) < best.get(k)
+  }
+  return candidates
+}
+
+/**
+ * Nyaa ships size as a display string; AnimeTosho and the local cache ship bytes.
+ * @param {string|number|null|undefined} size
+ * @returns {number} bytes, 0 when unknown
+ */
+export function sizeToBytes (size) {
+  if (typeof size === 'number' && Number.isFinite(size)) return size
+  const s = String(size || '').trim()
+  if (!s) return 0
+  const m = s.match(/^([\d.]+)\s*(KiB|MiB|GiB|TiB|KB|MB|GB|TB|B)?$/i)
+  if (!m) return 0
+  const n = Number(m[1])
+  if (!Number.isFinite(n)) return 0
+  const mult = {
+    B: 1, KB: 1e3, KIB: 1024, MB: 1e6, MIB: 1024 ** 2,
+    GB: 1e9, GIB: 1024 ** 3, TB: 1e12, TIB: 1024 ** 4
+  }[(m[2] || 'B').toUpperCase()] || 1
+  return Math.round(n * mult)
+}
+
+export function toRankCandidate (item, parsed, opts = {}) {
+  const kind = item?.kind === 'nzb' ? 'nzb' : 'torrent'
+  const seadex = !!(item?.seadex || item?.seadexBest || item?.host === 'seadex')
+  const candidate = {
+    item,
+    parsed,
+    // Read by every quality axis. `parseObject` is the field name the scorer and the UI
+    // both use; `parsed` alone is not enough.
+    title: item?.title || '',
+    parseObject: parsed,
+    // Freshness is a real term in the score. Sorting rows that have no date and then
+    // rendering rows that do meant the number on the CTRL+ALT breakdown was not the
+    // number the list had been ordered by.
+    date: item?.pubDate ?? item?.date ?? null,
+    // NZB has no swarm: `null` reads as "unmeasured" everywhere (alive, seed health,
+    // seeder tiebreak), whereas 0 would read as "dead" and bury every NZB.
+    seeders: kind === 'nzb' ? null : (item?.seeders ?? null),
+    // Read by the size-efficiency term. Nyaa reports it as a human string ("1.4 GiB") and
+    // the scorer needs bytes; without this the Balanced preset scored every candidate 0
+    // for size and behaved exactly like High quality.
+    size: sizeToBytes(item?.size),
+    trusted: !!item?.trusted,
+    seadex: !!item?.seadex,
+    seadexBest: !!item?.seadexBest,
+    kind,
+    host: item?.host,
+    preferenceRank: opts.preferenceRank ?? 50,
+    ...(opts.extra || {})
+  }
+  enrichResultScores(candidate, {
+    preferredResolution: opts.preferredResolution,
+    preferredCodecs: opts.preferredCodecs,
+    seadex
+  })
+  return candidate
+}
 
 /**
  * Prefer preferred fansub groups / resolution. Lower = better.
@@ -49,6 +167,8 @@ export function totalReleaseScore (title, parsed = null, opts = {}) {
  * @returns {{ tier: 'dead' | 'low' | 'ok' | 'good', warn: boolean, label: string | null }}
  */
 export function seederTier (seeders) {
+  // Unmeasured — the UI offers a scrape rather than claiming a number.
+  if (seeders == null) return { tier: 'unknown', warn: false, label: 'Seeders unknown' }
   const n = Number(seeders) || 0
   if (n <= 0) return { tier: 'dead', warn: true, label: 'No seeders' }
   if (n <= 3) return { tier: 'low', warn: true, label: 'Low speed' }
@@ -60,7 +180,7 @@ export function seederTier (seeders) {
  * Full list / AutoGrab / "Best Release" comparison (seed health included in totalScore).
  * @param {CandidateLike} a
  * @param {CandidateLike} b
- * @param {{ trustedFirst?: boolean, sortEngine?: import('../types.js').SortEngineSettings | null, settings?: import('../types.js').SeasonalSettings | null, target?: any }} [opts]
+ * @param {{ trustedFirst?: boolean, sortEngine?: import('../types.js').SortEngineSettings | null, settings?: import('../types.js').SeasonalSettings | null, target?: any, lastPlayedGroup?: string, preferredGroup?: string }} [opts]
  */
 export function compareReleaseCandidates (a, b, opts = {}) {
   const engine = opts.sortEngine || sortEngineFromSettings(opts.settings)
@@ -68,18 +188,15 @@ export function compareReleaseCandidates (a, b, opts = {}) {
     trustedFirst: opts.trustedFirst,
     sortEngine: engine,
     settings: opts.settings,
-    target: opts.target
+    target: opts.target,
+    // Forwarded explicitly. This wrapper is what production calls; when it silently
+    // dropped the option, the group-affinity feature was inert in both the modal and
+    // AutoGrab while a test that called `compareWithSortEngine` direct kept passing.
+    // Both group signals go through — they rank at different heights, either side of SeaDex.
+    lastPlayedGroup: opts.lastPlayedGroup,
+    preferredGroup: opts.preferredGroup,
+    preferredSizeBand: opts.preferredSizeBand
   })
-}
-
-/**
- * @deprecated Use compareReleaseCandidates — Best Release now follows the Sort Engine.
- * @param {CandidateLike} a
- * @param {CandidateLike} b
- * @param {{ trustedFirst?: boolean, sortEngine?: import('../types.js').SortEngineSettings | null, settings?: import('../types.js').SeasonalSettings | null, target?: any }} [opts]
- */
-export function comparePreferenceOnly (a, b, opts = {}) {
-  return compareReleaseCandidates(a, b, opts)
 }
 
 /**

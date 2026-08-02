@@ -13,6 +13,9 @@
  * @property {string} [resolution]
  * @property {string} [cover]
  * @property {string} [displayTitle]
+ * @property {number} [mappedEpisode]
+ * @property {number|string} [kitsuId] Kitsu id from ani.zip - addresses Torrentio.
+ * @property {string} [imdbId] IMDb id from ani.zip - Torrentio fallback.
  * @property {number} [absoluteEpisode]
  * @property {number} [absoluteEpisodePrior]
  * @property {number} [seasonHint]
@@ -20,12 +23,31 @@
  * @property {number} [episodeOffset]
  * @property {number} [anidbAid]
  * @property {number} [anidbEid]
+ * @property {number} [year] Release year (AniList `seasonYear`/`startDate.year`). Gates the
+ *   older AnimeTosho `.org` archive, which stopped ingesting around 2020.
+ * @property {number} [duration] AniList episode runtime in minutes. Scales download-size
+ *   bands (calibrated for ~24 min TV) so movies/OVAs are not all judged as "huge".
+ * @property {string} [format] AniList format (`TV`, `MOVIE`, …). Used with `duration` for
+ *   size-band fallbacks when runtime is missing.
+ * @property {'autograb' | 'modal'} [groupScope] Which stored group preference applies —
+ *   `perShow.autoGrabGroup` for unattended runs, `perShow.preferredGroup` for the modal.
+ *   Stated rather than inferred because `acceptCandidate` and `groupLadder` serve both.
+ *   Unset reads as `modal`, the non-destructive default.
+ * @property {boolean} [airing] AniList says the show is running, or finished inside the
+ *   grace window. Gates the trusted-uploader requirement for *automatic* AutoGrab of a
+ *   live show. Unset reads as "not classified" and keeps the strict rule.
+ * @property {boolean} [userInitiated] True for context-menu / Grab next / library download
+ *   actions the user asked for by hand. Those may take untrusted releases (finished
+ *   catalogues rarely have trusted badges), but still honour `autoGrabSize`. Automatic
+ *   polls leave this unset.
  * @property {boolean} [mediaIsAdult]
  * @property {string[]} [mediaGenres]
+ * @property {string} [listStatus]
+ * @property {boolean} [allowPackFallback]
  */
 
 /**
- * @typedef {'wrong_group'|'blacklisted_group'|'not_trusted'|'remake'|'wrong_resolution'|'wrong_episode'|'duplicate'|'disabled'|'quiet_hours'|'no_result'|'no_match'|'parse_failed'|'already_local'|'enqueue_failed'|'adult_blocked'|'missing_anidb_eid'} SkipReason
+ * @typedef {'wrong_group'|'blacklisted_group'|'not_trusted'|'remake'|'wrong_resolution'|'wrong_episode'|'duplicate'|'disabled'|'quiet_hours'|'no_result'|'no_match'|'no_seeders'|'parse_failed'|'already_local'|'enqueue_failed'|'adult_blocked'|'missing_anidb_eid'|'foreign_only'} SkipReason
  */
 
 /**
@@ -57,10 +79,21 @@
  * @property {string} [size]
  * @property {'torrent' | 'nzb'} [kind]
  * @property {string} [nzbUrl]
+ * @property {string} [toshoUrl] AnimeTosho listing page — carries third-party mirror links
  * @property {boolean} [seadex]
  * @property {boolean} [seadexBest]
  * @property {string} [host]
  * @property {string} [releaseGroup]
+ * @property {string} [videoResolution] stated by the indexer, where it knows
+ * @property {boolean} [isBatch] indexer's own batch flag; says *that* it spans episodes, never which
+ * @property {number} [anidbEid]
+ * @property {number} [anidbAid]
+ * @property {number} [anidbEpisodeNumber] AniDB absolute numbering; null on batches
+ * @property {boolean} [episodeAddressed] the index tied this row to the wanted episode, so
+ *   the resolver may tolerate numbering drift on it. Set per row, never per host — the same
+ *   host serves episode-filtered, series-wide and free-text results.
+ * @property {number} [trustLevel]
+ * @property {Array<{ label: string, url: string }>} [mirrors]
  */
 
 /**

@@ -53,6 +53,15 @@ const initialSettings = { ...defaults, ...scopedDefaults, ...storedSettings }
 if (initialSettings.w2g && storedSettings?.syncplay == null) {
   initialSettings.syncplay = true
 }
+// Raise the old throughput defaults, which otherwise only ever reach fresh installs. The 5 MB/s
+// transfer cap silently held every existing install to ~42 Mbit/s, and 50 peers left most of a
+// healthy swarm untouched. Only move users still sitting on the exact old defaults, and only
+// once — so anyone who deliberately picks those values afterwards keeps them.
+if (!initialSettings.torrentPerfDefaults) {
+  if (storedSettings?.torrentSpeed === 5) initialSettings.torrentSpeed = defaults.torrentSpeed
+  if (storedSettings?.maxConns === 50) initialSettings.maxConns = defaults.maxConns
+  initialSettings.torrentPerfDefaults = true
+}
 
 /** @type {import('simple-store-svelte').Writable<typeof defaults>} */
 export const settings = writable(initialSettings)

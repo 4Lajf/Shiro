@@ -10,6 +10,7 @@
   import Helper from '@/modules/providers/helper.js'
   import { playAnime } from '@/modals/torrent/TorrentModal.svelte'
   import { loadedTorrent, stagingTorrents, seedingTorrents, completedTorrents, untrack } from '@/modules/torrent.js'
+  import { declineGrab } from '@/modules/seasonal/grab/client.js'
   import {
     loadLibraryLists,
     STATUSES,
@@ -204,6 +205,23 @@
     playAnime(card.media, episode, true)
   }
 
+  /**
+   * Deleting a download through the app is an explicit "I don't want this" — record it
+   * so AutoGrab does not fetch the same episode back on the next sweep. Cleared by an
+   * explicit retry from Incoming.
+   * @param {number} mediaId
+   * @param {Array<number | string>} episodes
+   */
+  async function declineDeletedEpisodes (mediaId, episodes) {
+    const seen = new Set()
+    for (const raw of episodes || []) {
+      const episode = Number(raw)
+      if (!Number.isFinite(episode) || seen.has(episode)) continue
+      seen.add(episode)
+      await declineGrab({ anilistId: mediaId, episode, reason: 'deleted' })
+    }
+  }
+
   async function untrackHashes (hashes, { destroyStore = true } = {}) {
     for (const hash of hashes || []) {
       if (!hash) continue
@@ -269,10 +287,15 @@
       return
     }
     if (typeof window !== 'undefined' && !window.confirm(`Delete all downloaded files for "${anilistClient.title(card.media)}"?\n\nThis does not remove the anime from your list.`)) return
+    const removedEpisodes = [
+      ...(card.files || []).map(f => f.episode),
+      ...torrentEps
+    ]
     await deleteDiskPaths(card, paths, {
       alsoUntrack: card.torrentHashes || [],
       untrackRemainingWhenEmpty: true
     })
+    await declineDeletedEpisodes(card.media.id, removedEpisodes)
   }
 
   async function handleRemoveEpisode (card, episode) {
@@ -303,6 +326,7 @@
       alsoUntrack: hashes,
       label: `Episode ${episode} removed.`
     })
+    await declineDeletedEpisodes(card.media.id, [episode])
   }
 
   async function handleEpisodeChange (card, nextEpisode) {

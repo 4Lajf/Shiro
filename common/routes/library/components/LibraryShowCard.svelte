@@ -1,5 +1,11 @@
 <script>
-  import { Play, Download, Trash2, Info, FolderOpen, Pencil } from 'lucide-svelte'
+  import { Play, Download, Trash2, Info, FolderOpen, Pencil, Wrench, RotateCcw } from 'lucide-svelte'
+  import { toast } from 'svelte-sonner'
+  import { openOverridesPanel } from '@/modules/seasonal/overridesPanel.js'
+  import { seasonalSettings } from '@/modules/seasonal/settings.js'
+  import { effectivePreferredGroup, clearGroup, groupAffinityVersion } from '@/modules/seasonal/grab/groupAffinity.js'
+  import { describeAutoGrabGroup } from '@/modules/seasonal/grab/groupTip.js'
+  import { hoverTip } from '@/modules/lib/hoverTip.js'
   import { anilistClient } from '@/modules/providers/anilist/anilist.js'
   import Helper from '@/modules/providers/helper.js'
   import { formatMap } from '@/modules/anime/anime.js'
@@ -101,6 +107,33 @@
       onSelect(card)
     }
   }
+
+  // Same panel the seasonal poster opens — a library row is where a user notices that a
+  // show has been downloading from the wrong group, so it needs the full fix, not a
+  // reduced version of it.
+  function openFixTheSearch () {
+    closeMenu()
+    if (media?.id) openOverridesPanel({ anilistId: media.id })
+  }
+
+  $: groupPref = ($groupAffinityVersion, effectivePreferredGroup(
+    media?.id,
+    $seasonalSettings.perShow?.[media?.id]?.preferredGroup
+  ))
+  // The unattended pin, not the browsing one — this tooltip claims what AutoGrab will take.
+  $: groupTip = ($groupAffinityVersion, describeAutoGrabGroup(
+    media?.id,
+    $seasonalSettings.perShow?.[media?.id]?.autoGrabGroup
+  ))
+  $: hasLearnedGroup = ($groupAffinityVersion, !!groupPref && groupPref.source === 'learned')
+
+  function resetGroupPreference () {
+    closeMenu()
+    if (!clearGroup(media?.id)) return
+    toast.success('Group preference reset', {
+      description: 'The next download picks on quality alone.'
+    })
+  }
 </script>
 
 <!-- Div grid row (not <table>): table+component boundaries broke whole-row hitboxes. -->
@@ -112,6 +145,7 @@
   on:click={() => onSelect(card)}
   on:contextmenu={openMenu}
   on:keydown={onKeydown}
+  use:hoverTip={groupTip}
 >
   {#if menuOpen}
     <div class='menu-layer' use:portal>
@@ -138,6 +172,15 @@
             <FolderOpen size='1.4rem' class='mr-5' /> Reveal in folder
           </button>
         {/if}
+        <div class='menu-sep'></div>
+        {#if hasLearnedGroup}
+          <button type='button' class='card-menu-item' on:click={resetGroupPreference}>
+            <RotateCcw size='1.4rem' class='mr-5' /> Reset remembered group ({groupPref.group})
+          </button>
+        {/if}
+        <button type='button' class='card-menu-item' on:click={openFixTheSearch}>
+          <Wrench size='1.4rem' class='mr-5' /> Fix the search…
+        </button>
       </div>
     </div>
   {/if}

@@ -1,17 +1,21 @@
 import { writable } from 'simple-store-svelte'
 import { SEASONAL } from '@/modules/bridge.js'
 import { getSeasonalSettings, seasonalSettings } from '../settings.js'
-import { buildGrabWorkQueue, pickAcceptableRelease, inQuietHours } from './index.js'
+import { buildGrabWorkQueue } from './workQueue.js'
+import { inQuietHours } from './filters.js'
+import { missingEpisodeList, runMissingSequence } from './runMissing.js'
 import { enqueueCandidate, isAlreadyLocal } from './enqueue.js'
-import { startStatusBridge } from './statusBridge.js'
+import { startStatusBridge, stopStatusBridge } from './statusBridge.js'
 import { ensureRelations, mapEpisode } from './relations.js'
+import { ensureFansubGroups } from './fansubTier.js'
 import { overrideTitlesFor } from './titleOverrides.js'
 import { getSeasonalListEntries } from '../listTargets.js'
 import Helper from '@/modules/providers/helper.js'
 import { tryPriorEpisodeProbe } from './priorProbe.js'
-import { buildSearchQueries } from './searchQueries.js'
 import { cascadeSearch } from './cascadeSearch.js'
 import { classifyNsfwMode } from './nsfwHosts.js'
+import { rememberGroup } from './groupAffinity.js'
+import { listForeignMatches } from './pick.js'
 import { settings as appSettings } from '@/modules/settings.js'
 import Debug from 'debug'
 
@@ -20,7 +24,6 @@ const debug = Debug('ui:seasonal:grab')
 const MAX_SEARCHES_PER_SWEEP = 10
 const SEARCH_GAP_MS = 600
 
-export { buildSearchQueries }
 const MAX_ENQUEUES_PER_SWEEP = 8
 
 /** @type {import('simple-store-svelte').Writable<import('./types.js').GrabEvent[]>} */
@@ -105,19 +108,6 @@ export async function refreshGrabQueue () {
 }
 
 /**
- * @param {import('./types.js').NyaaItem[]} a
- * @param {import('./types.js').NyaaItem[]} b
- */
-function mergeItems (a, b) {
-  const map = new Map()
-  for (const it of [...a, ...b]) {
-    const key = it.infoHash || it.guid || it.link || it.title
-    if (!map.has(key)) map.set(key, it)
-  }
-  return [...map.values()]
-}
-
-/**
  * @param {import('./types.js').GrabEvent[]} skips
  */
 function tallySkips (skips = []) {
@@ -179,6 +169,17 @@ async function processTargetBody (target, settings, opts, stats) {
     anilistId: target.anilistId,
     episode: target.nextEpisode
   })
+  // The user deliberately deleted or dismissed this episode — never fetch it again
+  // on a sweep. Only an explicit retry (which clears the decline) may override it.
+  if (flags?.declined && !opts.manual) {
+    debug(`skip declined ${target.anilistId}:${target.nextEpisode}`)
+    if (dbg) {
+      dbg.outcome = 'skipped_declined'
+      dbg.reason = 'declined'
+      activeDebugTargets?.push(dbg)
+    }
+    return
+  }
   // Manual grab may retry a false "queued" that never landed in Torrents
   if (flags?.claimedEpisode && !opts.manual) {
     debug(`skip claimed ${target.anilistId}:${target.nextEpisode}`)
@@ -264,6 +265,13 @@ async function processTargetBody (target, settings, opts, stats) {
   if (stats.searched >= MAX_SEARCHES_PER_SWEEP) return
   stats.searched++
 
+  // Context-menu / Grab next / library download: user asked for this episode. Trust is an
+  // automatic-AutoGrab rule for airing shows; a hand pick may take untrusted rows (and
+  // still honour autoGrabSize). Automatic polls leave `userInitiated` unset.
+  if (opts.manual) {
+    target = { ...target, userInitiated: true }
+  }
+
   /** @type {Set<string>} */
   const seenSet = new Set()
   const cascadeOpts = {
@@ -274,9 +282,39 @@ async function processTargetBody (target, settings, opts, stats) {
     debug: !!opts.debug,
     // Automatic polls: one API request at a time. Manual grab keeps parallel fan-out.
     serial: !opts.manual,
-    requestGapMs: opts.manual ? 0 : SEARCH_GAP_MS
+    requestGapMs: opts.manual ? 0 : SEARCH_GAP_MS,
+    /**
+     * A deliberate download asks every host and waits, the way the search modal does.
+     *
+     * An unattended sweep stops as soon as it has something acceptable, because it runs
+     * unprompted and often, and a good-enough episode now beats a better one later. A user
+     * choosing "download all missing episodes" has made the opposite trade: they are
+     * waiting on the result and want the full field considered, so the cascade fans out in
+     * parallel and every host gets to answer before anything is ranked.
+     */
+    modal: !!opts.thorough
   }
-  const cascade = await cascadeSearch(target, settings, cascadeOpts)
+  let cascade = await cascadeSearch(target, settings, cascadeOpts)
+
+  /**
+   * Nothing usable from the anime-native hosts, so pay for the slow mirrors.
+   *
+   * Extended hosts are opt-in everywhere else because they cost 5–15s and usually time
+   * out, which is far too much to spend on a background poll that will run again shortly.
+   * On a deliberate download there is no "again shortly" — the user asked once — so an
+   * empty first pass is exactly the reason the extended search exists.
+   */
+  if (opts.thorough && !(cascade.ok && cascade.item)) {
+    // The first pass's trace is kept: it explains *why* the extended search was needed,
+    // which is the interesting half. The top-up runs without its own debug so the two
+    // cannot overwrite each other.
+    const firstDebug = cascade.debug
+    const topUp = await cascadeSearch(target, settings, { ...cascadeOpts, extendedOnly: true, debug: false })
+    if (topUp.ok && topUp.item) {
+      cascade = { ...topUp, debug: topUp.debug || firstDebug }
+      if (dbg) dbg.extendedRecovered = true
+    }
+  }
 
   for (const it of cascade.items || []) {
     if (!it.infoHash || seenSet.has(it.infoHash)) continue
@@ -333,7 +371,9 @@ async function processTargetBody (target, settings, opts, stats) {
       }
     }
     if (probe.ok && probe.target) {
-      activeTarget = probe.target
+      activeTarget = target.userInitiated
+        ? { ...probe.target, userInitiated: true }
+        : probe.target
       stats.searched++
       const retry = await cascadeSearch(activeTarget, settings, {
         ...cascadeOpts,
@@ -357,9 +397,38 @@ async function processTargetBody (target, settings, opts, stats) {
     stats.skipped++
     const lastSkip = pass.skips?.[pass.skips.length - 1]
     const { reasons, samples, all, dominant } = tallySkips(pass.skips)
-    const reason = dominant || pass.reason || lastSkip?.reason || 'no_match'
+    let reason = dominant || pass.reason || lastSkip?.reason || 'no_match'
     const missingEid = !!cascade.debug?.missingAnidbEid ||
       (cascade.debug?.hostsSkipped || []).some((s) => s.host === 'animetosho' && s.reason === 'missing_eid')
+    // English pick failed, but language-fallback / ID hosts still found matching
+    // foreign or RAW rows. Do not call that "nothing on Nyaa" — notify once and
+    // record foreign_only so the poster / debug explain the real miss.
+    let foreignMatches = []
+    if (reason === 'no_result' || reason === 'no_match' || reason === 'no_seeders') {
+      try {
+        foreignMatches = await listForeignMatches(pass.items || cascade.items || [], activeTarget)
+      } catch (e) {
+        debug('foreign match scan failed', e)
+      }
+    }
+    if (foreignMatches.length) {
+      reason = 'foreign_only'
+      try {
+        const { notifyForeignOnly } = await import('./notify.js')
+        const sample = foreignMatches[0]
+        await notifyForeignOnly({
+          anilistId: target.anilistId,
+          episode: target.nextEpisode,
+          displayTitle: target.displayTitle,
+          cover: target.cover,
+          languageLabel: sample.languageLabel,
+          sampleTitle: sample.item?.title,
+          count: foreignMatches.length
+        })
+      } catch (e) {
+        debug('foreign notify failed', e)
+      }
+    }
     const surfaced = (reason === 'no_result' || reason === 'no_match') && missingEid
       ? 'missing_anidb_eid'
       : reason
@@ -368,20 +437,29 @@ async function processTargetBody (target, settings, opts, stats) {
       episode: target.nextEpisode,
       status: 'skipped',
       reason: surfaced,
-      title: lastSkip?.title,
+      title: foreignMatches[0]?.item?.title || lastSkip?.title,
       group: lastSkip?.group,
       displayTitle: target.displayTitle,
       cover: target.cover,
       updatedAt: Date.now()
     })
     if (dbg) {
-      dbg.outcome = surfaced === 'no_result' || surfaced === 'adult_blocked'
+      dbg.outcome = surfaced === 'no_result' || surfaced === 'adult_blocked' || surfaced === 'foreign_only'
         ? surfaced
         : 'filtered'
       dbg.reason = surfaced === 'no_result'
         ? 'No acceptable candidates from cascade hosts'
-        : surfaced
+        : surfaced === 'foreign_only'
+          ? `Only non-English / RAW match(es): ${foreignMatches.map((m) => m.languageLabel).join(', ')}`
+          : surfaced
       dbg.missingAnidbEid = missingEid
+      if (foreignMatches.length) {
+        dbg.foreignOnly = foreignMatches.map((m) => ({
+          title: m.item?.title,
+          languageLabel: m.languageLabel,
+          seeders: m.item?.seeders
+        }))
+      }
       if (cascade.debug?.queryHits) dbg.queryHits = cascade.debug.queryHits
       if (Object.keys(reasons).length) {
         dbg.skipReasons = reasons
@@ -417,7 +495,24 @@ async function processTargetBody (target, settings, opts, stats) {
     }]
   }
   const enq = await enqueueCandidate({ item: result.item, target: activeTarget, event: result.event })
-  if (enq.ok) stats.enqueued++
+  if (enq.ok) {
+    stats.enqueued++
+    // Reported back so a multi-episode run can hold every later episode to the group the
+    // first one settled on. Nothing else reads it; a sweep that grabs several shows just
+    // overwrites it, which is why only the single-episode callers use it.
+    /**
+     * Record the group here, where a release was actually taken.
+     *
+     * Not in `pickAcceptableRelease`: the modal runs that picker only to discard the result,
+     * so writing there fired on every *search* and changed the show's last-used group before
+     * the user clicked anything. An enqueue that returned ok is the unattended equivalent of
+     * the modal's play/queue — a real download, not a computed opinion.
+     */
+    if (result.event?.group) {
+      stats.group = result.event.group
+      rememberGroup(target.anilistId, result.event.group, target.nextEpisode)
+    }
+  }
   if (dbg) {
     dbg.outcome = enq.ok ? (enq.alreadyLocal ? 'already_local' : (enq.queuedNzb ? 'queued_nzb' : 'enqueued')) : 'enqueue_failed'
     dbg.reason = enq.ok
@@ -435,7 +530,7 @@ async function processTargetBody (target, settings, opts, stats) {
 
 /**
  * One work-queue sweep: search → match → enqueue.
- * @param {{ manual?: boolean, anilistId?: number, episode?: number, debug?: boolean }} [opts]
+ * @param {{ manual?: boolean, anilistId?: number, episode?: number, debug?: boolean, thorough?: boolean, preferredGroup?: string }} [opts]
  */
 export async function checkNow (opts = {}) {
   if (sweepPromise) return sweepPromise
@@ -443,7 +538,7 @@ export async function checkNow (opts = {}) {
   return sweepPromise
 }
 
-async function runSweep ({ manual = false, anilistId, episode, debug: debugMode = false } = {}) {
+async function runSweep ({ manual = false, anilistId, episode, debug: debugMode = false, thorough = false, preferredGroup = '' } = {}) {
   const settings = getSeasonalSettings()
   if (!settings.autoGrab && !manual) {
     debug('skip: autoGrab off')
@@ -472,6 +567,10 @@ async function runSweep ({ manual = false, anilistId, episode, debug: debugMode 
 
   try {
     await ensureRelations()
+    // Refresh the fansub list alongside relations. Never awaited for correctness — it falls
+    // back to the committed copy on any failure, so a slow or unreachable GitHub delays
+    // nothing and the tier keeps working offline.
+    ensureFansubGroups().catch(() => {})
 
     try {
       const entries = await getSeasonalListEntries()
@@ -485,10 +584,12 @@ async function runSweep ({ manual = false, anilistId, episode, debug: debugMode 
       debug('prune failed', e)
     }
 
-    /** @type {{ forceEpisode?: Record<number, number>, backfillMax?: number, todayOnly?: boolean }} */
+    /** @type {{ forceEpisode?: Record<number, number>, backfillMax?: number, todayOnly?: boolean, preferredGroup?: string }} */
     const queueOpts = {
       backfillMax: Math.max(1, Number(settings.backfillMax) || 1)
     }
+    // Holds a multi-episode run to one group once the first episode has settled it.
+    if (preferredGroup) queueOpts.preferredGroup = preferredGroup
     if (anilistId != null && episode != null) {
       queueOpts.forceEpisode = { [anilistId]: episode }
     } else {
@@ -517,7 +618,7 @@ async function runSweep ({ manual = false, anilistId, episode, debug: debugMode 
     for (let i = 0; i < targets.length; i++) {
       // Space out show searches on automatic polls so cascades don't back-to-back hammer APIs.
       if (!manual && i > 0) await sleep(SEARCH_GAP_MS)
-      await processTarget(targets[i], settings, { manual, debug: debugMode }, stats)
+      await processTarget(targets[i], settings, { manual, debug: debugMode, thorough }, stats)
     }
 
     await refreshGrabQueue()
@@ -602,6 +703,14 @@ export function stopGrabClient () {
   unsubQueue?.()
   unsubSettings = null
   unsubQueue = null
+  // `startGrabClient` starts this; not stopping it left an IPC listener running after
+  // teardown. `stopStatusBridge` was written and exported for exactly this and had no
+  // caller at all.
+  //
+  // `stopLocalDiskWatch` is deliberately *not* called here: the watcher is started by
+  // `seasonal/stores.js`, which owns no teardown of its own, and stopping something this
+  // module never started would be the same mistake in the other direction.
+  stopStatusBridge()
   started = false
 }
 
@@ -609,33 +718,41 @@ export function stopGrabClient () {
  * Manual grab for one show (bypasses quiet hours).
  * @param {{ anilistId: number, episode?: number }} opts
  */
-export async function grabShow ({ anilistId, episode, debug = false } = {}) {
+export async function grabShow ({ anilistId, episode, debug = false, thorough = false, preferredGroup = '' } = {}) {
   if (anilistId == null) return { ok: false, reason: 'bad_args' }
   return checkNow({
     manual: true,
     anilistId,
     episode: episode != null ? episode : undefined,
-    debug
+    debug,
+    thorough,
+    preferredGroup
   })
 }
 
 /**
  * Grab every missing aired episode from progress+1 … latestAired (capped).
+ *
+ * A deliberate, user-initiated download rather than a sweep, so it searches the way the
+ * torrent modal does: every host asked in parallel and waited on, with the extended mirrors
+ * tried automatically when the anime-native hosts come back with nothing.
+ *
+ * The group is locked to whatever the first episode settles on. Downloading a season one
+ * episode at a time otherwise picks each independently, and a run can easily end up as a
+ * patchwork of groups with mismatched subtitle styling, naming and timing — the thing the
+ * user was avoiding by asking for the whole set at once. The lock only applies to episodes
+ * *after* the first, so the first is still chosen on merit.
+ *
  * @param {{ anilistId: number, progress: number, latestAired: number, max?: number, debug?: boolean }} opts
  */
 export async function grabMissing ({ anilistId, progress = 0, latestAired = 0, max = 8, debug = false } = {}) {
   if (anilistId == null) return { ok: false, reason: 'bad_args' }
-  const start = Math.max(1, Number(progress) + 1)
-  const end = Math.max(start, Number(latestAired) || start)
-  const eps = []
-  for (let ep = start; ep <= end && eps.length < max; ep++) eps.push(ep)
-  /** @type {any[]} */
-  const results = []
-  for (let i = 0; i < eps.length; i++) {
-    results.push(await grabShow({ anilistId, episode: eps[i], debug: debug && i === 0 }))
-  }
+  const eps = missingEpisodeList(progress, latestAired, max)
+  const { results, group } = await runMissingSequence(eps, (episode, { preferredGroup, index }) =>
+    grabShow({ anilistId, episode, debug: debug && index === 0, thorough: true, preferredGroup })
+  )
   const enqueued = results.filter((r) => r?.ok && (r.enqueued > 0 || r.matched > 0)).length
-  return { ok: true, episodes: eps, results, enqueued, debug: results[0]?.debug }
+  return { ok: true, episodes: eps, results, enqueued, group, debug: results[0]?.debug }
 }
 
 /**
@@ -669,10 +786,25 @@ export async function dismissGrab ({ anilistId, episode } = {}) {
 }
 
 /**
- * Retry a skipped / failed target.
+ * Record that the user does not want this episode fetched — deleting the downloaded
+ * file, or dismissing it from Incoming. Survives ledger housekeeping and list-progress
+ * pruning, so AutoGrab will not silently re-download it on the next sweep.
+ * @param {{ anilistId: number, episode: number, reason?: string }} opts
+ */
+export async function declineGrab ({ anilistId, episode, reason = 'user' } = {}) {
+  if (anilistId == null || episode == null) return false
+  await SEASONAL.declineGrab({ anilistId, episode, reason })
+  await refreshGrabQueue()
+  return true
+}
+
+/**
+ * Retry a skipped / failed target. An explicit retry is the one thing that clears a
+ * decline — the user is asking for this episode again.
  * @param {{ anilistId: number, episode: number }} opts
  */
 export async function retryGrab ({ anilistId, episode } = {}) {
+  await SEASONAL.undeclineGrab({ anilistId, episode })
   await dismissGrab({ anilistId, episode })
   return grabShow({ anilistId, episode })
 }

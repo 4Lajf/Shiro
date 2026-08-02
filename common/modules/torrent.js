@@ -43,7 +43,23 @@ if (!SUPPORTS.isAndroid) {
   })
 }
 
-_settings = { userID: cache.cacheID, dht: !settings.value.torrentDHT, torrentUTP: !settings.value.torrentUTP, torrentPeX: !settings.value.torrentPeX, maxConns: settings.value.maxConns, downloadLimit: (settings.value.torrentSpeed * 1048576) || 0, uploadLimit: (settings.value.torrentSpeed * 1048576) || 0, torrentPort: settings.value.torrentPort || 0, dhtPort: settings.value.dhtPort || 0, torrentPersist: settings.value.torrentPersist, torrentStreamedDownload: settings.value.torrentStreamedDownload, torrentPathNew: settings.value.torrentPathNew, playerPath: settings.value.playerPath, seedingLimit: settings.value.seedingLimit, trackers: settings.value.trackers, debug: get(debugStore) }
+/**
+ * Transfer speed limit in MB/s → bytes/s for WebTorrent. 0, blank or invalid means unlimited.
+ * WebTorrent spells unlimited as -1; a rate of 0 is NOT unlimited — speed-limiter reads it as
+ * "stop pushing chunks" and stalls the transfer outright, so never hand it a 0.
+ * @param {number} mbps
+ */
+function speedLimit (mbps) {
+  const bytes = Math.round(Number(mbps) * 1048576)
+  return Number.isFinite(bytes) && bytes > 0 ? bytes : -1
+}
+
+/** @param {typeof settings.value} value */
+function clientSettings (value) {
+  return { userID: cache.cacheID, dht: !value.torrentDHT, torrentUTP: !value.torrentUTP, torrentPeX: !value.torrentPeX, maxConns: value.maxConns, downloadLimit: speedLimit(value.torrentSpeed), uploadLimit: speedLimit(value.torrentSpeed), torrentPort: value.torrentPort || 0, dhtPort: value.dhtPort || 0, torrentPersist: value.torrentPersist, torrentStreamedDownload: value.torrentStreamedDownload, torrentPathNew: value.torrentPathNew, playerPath: value.playerPath, seedingLimit: value.seedingLimit, trackers: value.trackers, debug: get(debugStore) }
+}
+
+_settings = clientSettings(settings.value)
 
 export const torrentPortReady = writable(false)
 
@@ -73,7 +89,7 @@ connectTorrentPort().then(() => {
   setupTorrentClient()
   status.subscribe(value => TORRENT.updateNetwork(value))
   settings.subscribe(value => {
-    let settingsVal = { userID: cache.cacheID, dht: !value.torrentDHT, torrentUTP: !value.torrentUTP, torrentPeX: !value.torrentPeX, maxConns: value.maxConns, downloadLimit: (value.torrentSpeed * 1048576) || 0, uploadLimit: (value.torrentSpeed * 1048576) || 0, torrentPort: value.torrentPort || 0, dhtPort: value.dhtPort || 0, torrentPersist: value.torrentPersist, torrentStreamedDownload: value.torrentStreamedDownload, torrentPathNew: value.torrentPathNew, playerPath: value.playerPath, seedingLimit: value.seedingLimit, trackers: value.trackers, debug: get(debugStore) }
+    let settingsVal = clientSettings(value)
     if (JSON.stringify(_settings) !== JSON.stringify(settingsVal)) {
       _settings = settingsVal
       TORRENT.updateSettings(_settings)
@@ -172,8 +188,12 @@ export async function add(torrentID, search, hash, magnet, base64 = false) {
  * @param {{ media?: object, episode?: number } | null} [search]
  * @param {string | false} [hash]
  * @param {string} [downloadPath] Optional per-stage download folder (AutoGrab seasonal path).
+ * @param {number[]} [episodes] Wanted episodes. A batch downloads only these files;
+ *   omit to take the whole torrent (manual adds, session restore).
+ * @param {{ extrasTarget?: boolean, extrasKind?: string | null }} [opts] Prefer OVA/Special
+ *   files inside a parent pack; extrasKind narrows mini vs OVA vs special.
  */
-export async function stage(torrentID, search, hash, downloadPath) {
+export async function stage(torrentID, search, hash, downloadPath, episodes, opts) {
   if (torrentID) {
     const idKind = torrentID instanceof Uint8Array
       ? `bytes:${torrentID.byteLength}`
@@ -182,7 +202,19 @@ export async function stage(torrentID, search, hash, downloadPath) {
     if (hash && search) setHash(hash, { mediaId: search.media?.id, episode: search.episode, client: true })
     // Pass known infoHash when available (URL/magnet ≠ hash). Old code only passed hash when
     // torrentID === hash (session restore), so new stages never gave the worker the Nyaa hash.
-    TORRENT.stage(torrentID, hash || false, downloadPath || undefined)
+    const wanted = (episodes?.length ? episodes : [search?.episode])
+      .map(Number)
+      .filter(n => Number.isFinite(n) && n > 0)
+    const stageOpts = opts?.extrasTarget
+      ? { extrasTarget: true, ...(opts.extrasKind ? { extrasKind: opts.extrasKind } : {}) }
+      : undefined
+    TORRENT.stage(
+      torrentID,
+      hash || false,
+      downloadPath || undefined,
+      wanted.length ? wanted : undefined,
+      stageOpts
+    )
     if (hash) {
       const existingTorrent = seedingTorrents.value.find(torrent => torrent.infoHash === hash) || completedTorrents.value.find(torrent => torrent.infoHash === hash)
       if (existingTorrent) {

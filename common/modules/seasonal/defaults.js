@@ -1,3 +1,5 @@
+import { defaultSortEngine } from './grab/sortEngine.js'
+
 /** @typedef {import('./types.js').SeasonalSettings} SeasonalSettings */
 
 /** @type {SeasonalSettings} */
@@ -12,8 +14,10 @@ export const DEFAULT_SEASONAL = {
   /** Sort trusted Nyaa uploads ahead of untrusted (search + AutoGrab preference). Not a hard filter. */
   trustedFirst: true,
   /**
-   * When false (default), AutoGrab only enqueues Nyaa-trusted torrents.
-   * Per-show `allowUntrusted` can override. Manual torrent search is unaffected.
+   * When false (default), automatic AutoGrab of airing shows only enqueues Nyaa-trusted
+   * torrents. Per-show `allowUntrusted` can override. Context-menu / library downloads and
+   * the search modal are unaffected — those may take untrusted rows (finished catalogues
+   * rarely still have trusted badges).
    */
   allowUntrustedDownloads: false,
   /** Accept Nyaa remake-flagged torrents (often re-encodes / lossy). */
@@ -22,29 +26,41 @@ export const DEFAULT_SEASONAL = {
   hostTimeoutMs: 5000,
   resolution: '1080',
   /**
+   * Download size to prefer when committing without the search modal, by per-episode band.
+   *
+   * Default `standard` steers away from huge remuxes / BD boxes while still taking a
+   * full-quality encode. Band ceilings are calibrated for ~24-minute TV episodes and
+   * scale with AniList `duration` (a 110-minute movie's "standard" is ~9 GB, not 2 GB) —
+   * otherwise every movie encode lands in `huge` and the preference finds nothing.
+   * Applies to automatic AutoGrab *and* context-menu / library download actions
+   * (user-initiated picks may be untrusted, but still should not land a huge file by
+   * default). Empty `''` means no preference. In the modal a person can see the sizes
+   * and choose.
+   *
+   * @type {'' | 'tiny' | 'mini' | 'standard' | 'huge'}
+   */
+  autoGrabSize: 'standard',
+  /**
    * Editable torrent sort engine (simple reorder or advanced weights).
    * @type {import('./types.js').SortEngineSettings}
    */
-  sortEngine: {
-    mode: 'simple',
-    simpleOrder: ['alive', 'seadex', 'trusted', 'group', 'codec', 'audio'],
-    preferredCodecs: ['av1', 'hevc', 'avc', 'mpeg'],
-    weights: {
-      seadexBest: 200,
-      seadex: 120,
-      trusted: 60,
-      groupHit: 80,
-      groupMiss: 0,
-      codec: 40,
-      resolution: 320,
-      source: 20,
-      disc: 32,
-      web: 16,
-      audio: 15,
-      seeders: 12,
-      deadPenalty: -150
-    }
-  },
+  /**
+   * Derived, never hand-written.
+   *
+   * These values used to be copied out by hand and had drifted: the object listed the
+   * unscaled factor templates (seadexBest 200, codec 40) while `weightsFromSimpleOrder`
+   * scales every factor by its position in the order, so the engine actually ran 180 and 24.
+   * The advanced-settings form falls back to this object, so it displayed numbers the
+   * ranking was not using — and any future change to the factor order would have silently
+   * widened the gap again.
+   *
+   * Calling the engine's own constructor makes the two agree by construction. Safe: this
+   * module imports nothing else, and `sortEngine.js` does not import defaults, so there is
+   * no cycle.
+   *
+   * @type {import('./types.js').SortEngineSettings}
+   */
+  sortEngine: defaultSortEngine(),
   pollIntervalSec: 300,
   quietHours: null,
   autoGrab: true,
@@ -71,7 +87,11 @@ export const DEFAULT_SEASONAL = {
    * }}
    */
   usenet: {
-    enabled: false,
+    // On by default. aniNZB needs no key and answers in ~300ms in the same wave as the
+    // other ID hosts, so the cost is one request; the benefit is a direct HTTP download
+    // for shows whose only torrents are dead. ameNZB still needs a key and stays skipped
+    // without one, so enabling this cannot leak a credential the user has not supplied.
+    enabled: true,
     preferDelivery: 'auto',
     client: 'sabnzbd',
     clientUrl: 'http://127.0.0.1:8080',
@@ -79,7 +99,23 @@ export const DEFAULT_SEASONAL = {
     clientUsername: '',
     category: '',
     amenzbApiKey: '',
-    aninzb: true
+    aninzb: true,
+    /**
+     * NNTP account for the built-in downloader.
+     *
+     * Separate from the indexers above, and easy to conflate: ameNZB and aniNZB tell us
+     * *where* an article lives, a provider is what actually serves the bytes. With no
+     * provider the built-in path cannot run at all and NZBs fall through to SABnzbd /
+     * NZBGet, which is why every failure message names both routes.
+     */
+    provider: {
+      host: '',
+      port: 563,
+      tls: true,
+      user: '',
+      pass: '',
+      connections: 8
+    }
   },
   perShow: {}
 }

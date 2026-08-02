@@ -4,12 +4,13 @@
  * All Preferred Groups share equal preference; list order does not matter.
  * Never early-stops because ladder[0] already matched.
  */
-import { acceptCandidate, groupLadder } from './filters.js'
-import { parseReleaseTitle } from '@/modules/anime/anitomyParse.js'
+import { acceptCandidate, groupLadder, configuredGroup, groupPreferencesFor, rankingSettings, rankingTarget } from './filters.js'
+import { parseReleaseTitle, applyIndexerMetadata } from '@/modules/anime/anitomyParse.js'
 import { getSeasonalSettings } from '../settings.js'
 import { resolveReleaseToTarget } from './resolve.js'
-import { scoreReleaseQuality } from './releaseQuality.js'
-import { totalReleaseScore, preferenceRank, compareReleaseCandidates, aliveRank } from './rankCandidates.js'
+import { parseEpisodeField } from './episodeField.js'
+import { preferenceRank, compareReleaseCandidates, aliveRank, toRankCandidate, markSupersededVersions } from './rankCandidates.js'
+import { matchesPreferredResolution, resolutionLadder } from './releaseQuality.js'
 import { sortEngineFromSettings } from './sortEngine.js'
 
 /**
@@ -37,19 +38,48 @@ import { sortEngineFromSettings } from './sortEngine.js'
  * @property {(string | null)[]} preferredGroups
  * @property {PickWinner} [winner]
  * @property {PickAttempt[]} attempts
+ * @property {Array<{ title: string, group: string, seeders: number, trusted: boolean, seadex: boolean, kind: string, qualityScore: number, totalScore: number }>} [ranked]
+ * @property {number} [deadOnly] how many matching releases were refused for having no seeders
  */
 
+/** How many runners-up to carry in the explain payload — enough to see the near-misses. */
+const RANKED_EXPLAIN_ROWS = 8
+
 /**
- * Soft resolution check for ranking: try preferred first in preferenceRank,
- * but accept lower tiers when preferred res is missing (via resolutionLadder soft pass).
- * @param {import('./types.js').NyaaItem} item
- * @param {any} parsed
- * @param {string} wantRes
+ * Foreign / RAW rows that still resolve to this target.
+ *
+ * AutoGrab never downloads these, but the modal folds them into “Other language / RAW”
+ * and a miss should surface as `foreign_only` rather than an empty “nothing on Nyaa”.
+ *
+ * @param {import('./types.js').NyaaItem[]} items
+ * @param {import('./types.js').GrabTarget} target
+ * @returns {Promise<Array<{ item: import('./types.js').NyaaItem, languageLabel: string }>>}
  */
-function resolutionOk (item, parsed, wantRes) {
-  if (!wantRes) return true
-  const got = String(parsed?.videoResolution || item.title || '')
-  return got.includes(String(wantRes)) || got.includes(`${wantRes}p`)
+export async function listForeignMatches (items, target) {
+  /** @type {Array<{ item: import('./types.js').NyaaItem, languageLabel: string }>} */
+  const out = []
+  for (const item of items || []) {
+    if (!item?.fallbackLanguage) continue
+    let parsed
+    try {
+      parsed = applyIndexerMetadata(await parseReleaseTitle(item.title), item)
+    } catch {
+      continue
+    }
+    const seadex = !!(item.seadex || item.seadexBest || item.host === 'seadex')
+    const resolved = await resolveReleaseToTarget(parsed, target, {
+      seadex,
+      host: item.host,
+      episodeAddressed: item.episodeAddressed,
+      releaseTitle: item.title
+    })
+    if (!resolved.ok) continue
+    out.push({
+      item,
+      languageLabel: String(item.languageLabel || 'Non-English')
+    })
+  }
+  return out
 }
 
 /**
@@ -60,30 +90,31 @@ function resolutionOk (item, parsed, wantRes) {
  * @param {import('../types.js').SeasonalSettings} [settings]
  * @param {{ isSeenHash?: (h: string) => boolean, isClaimed?: (id: number, ep: number) => boolean }} [ledger]
  */
-export async function hasAcceptableRelease (items, target, settings = getSeasonalSettings(), ledger = {}) {
+export async function hasAcceptableRelease (items, target, settings = getSeasonalSettings(), ledger = {}, opts = {}) {
   const usenetOn = !!(settings.usenet?.enabled)
-  const softSettings = {
-    ...settings,
-    groups: [],
-    resolution: ''
-  }
-  const softTarget = {
-    ...target,
-    preferredGroup: undefined,
-    resolution: ''
-  }
+  // `requireSingle` asks the stricter question "do we have the actual episode yet?".
+  // A pack satisfies the target but is the worse answer, so callers deciding whether to
+  // keep searching use it: finding a batch must not stop the ladder while a single
+  // episode is still one query away. Only meaningful for multi-episode targets — for a
+  // movie there is no single to hold out for.
+  const requireSingle = !!opts.requireSingle && Number(target.latestAired) > 1
+  const acceptSettings = rankingSettings(settings)
+  const acceptTarget = rankingTarget(target)
 
   for (const item of items || []) {
     if (item.kind === 'nzb' && !usenetOn) continue
+    // Foreign / RAW rows are UI-only; they must not satisfy the English accept gate.
+    if (item.fallbackLanguage) continue
     let parsed
     try {
-      parsed = await parseReleaseTitle(item.title)
+      parsed = applyIndexerMetadata(await parseReleaseTitle(item.title), item)
     } catch {
       continue
     }
     const seadex = !!(item.seadex || item.seadexBest || item.host === 'seadex')
-    const resolved = await resolveReleaseToTarget(parsed, target, { seadex, host: item.host })
+    const resolved = await resolveReleaseToTarget(parsed, target, { seadex, host: item.host, episodeAddressed: item.episodeAddressed, releaseTitle: item.title })
     if (!resolved.ok) continue
+    if (requireSingle && parseEpisodeField(parsed.episodeNumber).single == null) continue
     const kind = item.kind === 'nzb' ? 'nzb' : 'torrent'
     // Wave C should still run when only dead torrents passed soft filters
     if (!aliveRank({ ...item, kind })) continue
@@ -92,7 +123,8 @@ export async function hasAcceptableRelease (items, target, settings = getSeasona
       episodeNumber: resolved.episode,
       releaseGroup: parsed.releaseGroup || item.releaseGroup || ''
     }
-    const verdict = acceptCandidate(item, parsedForFilter, softTarget, softSettings, {
+    const verdict = acceptCandidate(item, parsedForFilter, acceptTarget, acceptSettings, {
+      episodeResolved: true,
       seenHash: !!(item.infoHash && ledger.isSeenHash?.(item.infoHash)),
       claimedEpisode: !!ledger.isClaimed?.(target.anilistId, target.nextEpisode)
     })
@@ -139,25 +171,21 @@ export async function pickAcceptableRelease (items, target, settings = getSeason
   const usenetOn = !!(settings.usenet?.enabled)
   const sortEngine = sortEngineFromSettings(settings)
 
-  // Soft accept: no exclusive group×res hard slots. Blacklist / remake / ep still hard.
-  const softSettings = {
-    ...settings,
-    groups: [],
-    resolution: ''
-  }
-  const softTarget = {
-    ...target,
-    preferredGroup: undefined,
-    resolution: ''
-  }
+  // Relaxed accept: no exclusive group×res hard slots. Blacklist / remake / trust still hard.
+  const acceptSettings = rankingSettings(settings)
+  const acceptTarget = rankingTarget(target)
+  // Resolved once — it reads localStorage, and the comparator runs it per comparison.
+  const groupPrefs = groupPreferencesFor(target, settings)
 
   for (const item of items) {
     // Plan: when Usenet off, ignore NZB candidates for pick/enqueue
     if (item.kind === 'nzb' && !usenetOn) continue
+    // Language-fallback / RAW rows ride along for the modal; AutoGrab never downloads them.
+    if (item.fallbackLanguage) continue
 
     let parsed
     try {
-      parsed = await parseReleaseTitle(item.title)
+      parsed = applyIndexerMetadata(await parseReleaseTitle(item.title), item)
     } catch {
       rejected++
       reasons.parse_failed = (reasons.parse_failed || 0) + 1
@@ -168,7 +196,9 @@ export async function pickAcceptableRelease (items, target, settings = getSeason
     const seadex = !!(item.seadex || item.seadexBest || item.host === 'seadex')
     const resolved = await resolveReleaseToTarget(parsed, target, {
       seadex,
-      host: item.host
+      host: item.host,
+      episodeAddressed: item.episodeAddressed,
+      releaseTitle: item.title
     })
     if (!resolved.ok) {
       rejected++
@@ -190,7 +220,8 @@ export async function pickAcceptableRelease (items, target, settings = getSeason
       episodeNumber: resolved.episode,
       releaseGroup: parsed.releaseGroup || item.releaseGroup || ''
     }
-    const verdict = acceptCandidate(item, parsedForFilter, softTarget, softSettings, {
+    const verdict = acceptCandidate(item, parsedForFilter, acceptTarget, acceptSettings, {
+      episodeResolved: true,
       seenHash: !!(item.infoHash && ledger.isSeenHash?.(item.infoHash)),
       claimedEpisode: !!ledger.isClaimed?.(target.anilistId, target.nextEpisode)
     })
@@ -213,34 +244,15 @@ export async function pickAcceptableRelease (items, target, settings = getSeason
       continue
     }
 
-    // Soft resolution: prefer ladder matches; still accept others (demoted via preferenceRank).
-    const resMatch = resolutionOk(item, parsedForFilter, preferredRes)
-
-    const kind = item.kind === 'nzb' ? 'nzb' : 'torrent'
-    const qualityOpts = {
+    // Built through the shared factory, so AutoGrab and the modal hand the comparator
+    // identical objects. Hand-rolling this shape is what silently disabled every quality
+    // axis here: the scorer reads `title`/`parseObject`, which the old literal never set.
+    accepted.push(toRankCandidate(item, parsedForFilter, {
       preferredResolution: preferredRes,
       preferredCodecs: sortEngine.preferredCodecs,
-      assumeDefaults: !seadex
-    }
-    accepted.push({
-      item,
-      parsed: parsedForFilter,
-      resolved,
-      qualityScore: scoreReleaseQuality(item.title, parsedForFilter, qualityOpts),
-      // NZB has no seeders — do not apply torrent seed-health penalty
-      totalScore: totalReleaseScore(item.title, parsedForFilter, {
-        ...qualityOpts,
-        seeders: kind === 'nzb' ? null : item.seeders
-      }),
       preferenceRank: preferenceRank(parsedForFilter, target, settings, item),
-      seeders: kind === 'nzb' ? 0 : (item.seeders || 0),
-      trusted: !!item.trusted,
-      seadex: !!item.seadex,
-      seadexBest: !!item.seadexBest,
-      kind,
-      host: item.host,
-      resMatch
-    })
+      extra: { resolved }
+    }))
   }
 
   attempts.push({
@@ -263,16 +275,121 @@ export async function pickAcceptableRelease (items, target, settings = getSeason
     }
   }
 
-  // Prefer resolution matches slightly before medium tie-break.
+  // A release its own group has already replaced is the copy with the bug in it. Decided
+  // over the whole pool, so the comparator itself stays a total order.
+  markSupersededVersions(accepted)
+
+  // A torrent with zero seeders cannot be downloaded, so it is never a pick. It would sit
+  // in the queue at 0% indefinitely and, worse, count as "handled" — the episode would
+  // look claimed while nothing was happening.
+  //
+  // Only an explicit zero counts. `null` means *unmeasured* (Tokyo Toshokan ships no
+  // seeder counts at all) and must stay eligible, and Usenet has no swarm; `aliveRank`
+  // already draws both of those distinctions, so it is the single source of truth here.
+  const dead = accepted.filter((c) => aliveRank(c) === 0)
+  for (const c of dead) {
+    skips.push({
+      anilistId: target.anilistId,
+      episode: target.nextEpisode,
+      status: 'skipped',
+      reason: 'no_seeders',
+      title: c.item.title,
+      group: c.parsed?.releaseGroup,
+      hash: c.item.infoHash,
+      displayTitle: target.displayTitle,
+      cover: target.cover,
+      updatedAt: Date.now()
+    })
+  }
+  const live = accepted.filter((c) => aliveRank(c) > 0)
+  if (!live.length) {
+    return {
+      ok: false,
+      reason: /** @type {const} */ ('no_seeders'),
+      skips,
+      pick: /** @type {PickExplain} */ ({
+        preferredGroups: groups,
+        attempts,
+        deadOnly: dead.length
+      })
+    }
+  }
+  accepted.length = 0
+  accepted.push(...live)
+
+  /**
+   * Rank only releases at the chosen resolution — the same gate the displayed list applies.
+   *
+   * The two used to disagree: the modal *filters* on resolution before rendering, while
+   * AutoGrab merely *ranked* by it, so AutoGrab could commit to a row the user could never
+   * see. Measured over 30 shows, that accounted for most of the cases where its pick was
+   * absent from the visible top 10 — it had chosen `[HnY] Bakugan … 854x480` and
+   * `[Some-Stuffs] Evangelion … 2160p`.
+   *
+   * The fallback is a judgement call, stated rather than hidden: when *nothing* matches, a
+   * strict gate would mean downloading nothing at all for shows that simply have no release
+   * at that resolution. Grabbing the best of what exists is the better failure, but it must
+   * be visible — so the reason is recorded on the event rather than left to be inferred from
+   * a surprising filename later.
+   */
+  let resolutionFallback = false
+  let resolutionUsed = preferredRes
+  if (preferredRes) {
+    for (const step of resolutionLadder(preferredRes)) {
+      const atRes = accepted.filter((c) => matchesPreferredResolution(c.title || c.item?.title, c.parseObject || c.parsed, step))
+      if (!atRes.length) continue
+      accepted.length = 0
+      accepted.push(...atRes)
+      resolutionUsed = step
+      resolutionFallback = step !== preferredRes
+      break
+    }
+    // Nothing matched any known resolution — the pool is releases we cannot read a
+    // resolution from at all. Rank them rather than grabbing nothing.
+    if (resolutionUsed === preferredRes && !accepted.some((c) => matchesPreferredResolution(c.title || c.item?.title, c.parseObject || c.parsed, preferredRes))) {
+      resolutionFallback = true
+      resolutionUsed = ''
+    }
+  }
+
+  // The shared comparator decides, then delivery breaks a genuine tie.
+  //
+  // There used to be a resolution pre-sort here, ahead of the comparator. It was both
+  // redundant and divergent: preferred resolution is already the single heaviest term in
+  // the shared score (weight 320, above SeaDex-best), so this only added a way for
+  // AutoGrab to order candidates the modal never would.
   accepted.sort((a, b) => {
-    // Prefer preferred-resolution matches first, then shared rank, then delivery.
-    const res = (b.resMatch ? 1 : 0) - (a.resMatch ? 1 : 0)
-    if (res) return res
     const cmp = compareReleaseCandidates(a, b, {
       trustedFirst,
       sortEngine,
       settings,
-      target
+      target,
+      /**
+       * The two group signals, ranked at different heights either side of SeaDex.
+       *
+       * Unattended downloads switching group between episodes is the failure users actually
+       * notice: episode 1 from Erai-raws and episode 2 from SubsPlease means different
+       * subtitle styling, fonts and naming mid-season. So the group this season is actually
+       * being taken in outranks a curated recommendation, while a group merely *pinned* in
+       * settings does not — see `groupPreferencesFor`.
+       *
+       * Both read the preference belonging to the *mission this target came from*, never
+       * the modal's learned affinity, which would quietly steer unattended grabbing from
+       * browsing activity.
+       */
+      lastPlayedGroup: groupPrefs.lastPlayedGroup,
+      preferredGroup: groupPrefs.preferredGroup,
+      /**
+       * The user's download-size preference, applied here and nowhere else.
+       *
+       * Shared by automatic AutoGrab (airing polls) and the context-menu / library download
+       * actions that commit without opening the modal. Ranks *above* SeaDex in the prelude
+       * so a curated remux is not taken when the preference is Standard (or mini/tiny).
+       * Soft prefer: if nothing in the band exists, SeaDex / score still decide.
+       *
+       * In the modal this is left unset — SeaDex stays first and the person can see sizes.
+       */
+      preferredSizeBand: settings.autoGrabSize || ''
     })
     if (cmp) return cmp
     return compareDelivery(a.kind, b.kind, preferDelivery, a, b)
@@ -280,11 +397,37 @@ export async function pickAcceptableRelease (items, target, settings = getSeason
 
   const best = accepted[0]
   const { item, parsed, resolved } = best
+  // The runners-up, not just the winner. "Why did it take that one?" is unanswerable from
+  // the winner alone — the useful information is what it beat and by how much, and that
+  // is also the only way to check the pick agrees with the list the modal shows.
+  const ranked = accepted.slice(0, RANKED_EXPLAIN_ROWS).map((row) => ({
+    title: row.item.title,
+    group: row.parsed?.releaseGroup || '',
+    seeders: row.seeders,
+    trusted: row.trusted,
+    seadex: row.seadex,
+    kind: row.kind,
+    qualityScore: row.qualityScore,
+    totalScore: row.totalScore
+  }))
   const group = String(parsed.releaseGroup || '')
+  /**
+   * This function does **not** record the group.
+   *
+   * It used to, and that was wrong: the modal path runs this picker purely to discard the
+   * result, so computing a winner here fired a write on every *search* — the show's last-used
+   * group changed before the user clicked anything, and the list then reordered itself around
+   * a choice they never made. Sharing that store between missions made it worse, because an
+   * idle search started steering unattended grabbing too.
+   *
+   * The group is recorded where a release is actually taken: `play`/`queue`/`queueNzb` in the
+   * torrent modal, and the successful-enqueue branch in `client.js`.
+   */
   const slotIdx = groups.findIndex((g) => g && g.toLowerCase() === group.toLowerCase())
   /** @type {PickExplain} */
   const pick = {
     preferredGroups: groups,
+    ranked,
     winner: {
       releaseGroup: group,
       preferredSlot: slotIdx >= 0 ? groups[slotIdx] : null,
@@ -313,6 +456,10 @@ export async function pickAcceptableRelease (items, target, settings = getSeason
       link: item.link,
       displayTitle: target.displayTitle,
       cover: target.cover,
+      // Set only when no release existed at the chosen resolution and the gate was relaxed
+      // to avoid downloading nothing. Recorded so a surprising resolution in the library is
+      // traceable to a decision rather than looking like a bug.
+      ...(resolutionFallback ? { resolutionFallback: true } : {}),
       updatedAt: Date.now()
     }),
     skips,

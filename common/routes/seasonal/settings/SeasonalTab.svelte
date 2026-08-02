@@ -349,7 +349,7 @@
 
   <SettingCard
     title="Allow Untrusted Downloads"
-    description="AutoGrab only — when off, skip untrusted Nyaa uploads (override per show in Fix the search). Manual search is unchanged. Shiru always blocks executables/scripts (.exe, .bat, .ps1, …), blacklisted groups, wrong episode/resolution, and duplicates."
+    description="Automatic AutoGrab of airing shows only — when off, skip untrusted Nyaa uploads (override per show in Fix the search). Context-menu / library downloads and the search modal may still take untrusted releases. Shiru always blocks executables/scripts (.exe, .bat, .ps1, …), blacklisted groups, wrong episode/resolution, and duplicates."
   >
     <div class="custom-switch fit-content">
       <input
@@ -396,6 +396,26 @@
       <option value="1080">1080p</option>
       <option value="720">720p</option>
       <option value="">Any</option>
+    </select>
+  </SettingCard>
+
+  <SettingCard
+    title="Preferred Download Size"
+    description="Applies whenever a download commits without the search modal — automatic AutoGrab (airing shows) and context-menu / library download actions. Default is Standard so those picks skip huge remuxes; context-menu downloads may still take untrusted releases. In the search modal you can see the sizes and choose for yourself, so this leaves it alone. Measured per episode (a season pack uses per-episode size). The MB/GB labels below are for a typical 24-minute TV episode — thresholds scale with each title's runtime, so a movie encode is not forced into Huge."
+  >
+    <select
+      class="form-control bg-dark w-200 mw-full text-truncate"
+      value={settings.seasonal.autoGrabSize || ''}
+      on:change={(e) => {
+        settings.seasonal.autoGrabSize = /** @type {any} */ (e.currentTarget.value)
+        persist()
+      }}
+    >
+      <option value="standard">Standard — under ~2 GB / 24-min episode</option>
+      <option value="mini">Mini encode — under ~500 MB / 24-min episode</option>
+      <option value="tiny">Tiny encode — under ~300 MB / 24-min episode</option>
+      <option value="huge">Highest quality — over ~2 GB / 24-min episode</option>
+      <option value="">No preference</option>
     </select>
   </SettingCard>
 

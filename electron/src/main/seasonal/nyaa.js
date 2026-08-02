@@ -1,5 +1,6 @@
 import { net } from 'electron'
 import Debug from 'debug'
+import { parseNyaaHtml, nyaaHtmlUrl } from './nyaaHtmlParse.js'
 const debug = Debug('ui:seasonal:nyaa')
 
 /**
@@ -127,6 +128,53 @@ export async function searchNyaa (query, opts = {}) {
   } catch (error) {
     console.error(`[Nyaa] main search failed host=${host} q="${q}"`, error?.message || error)
     throw error
+  }
+}
+
+/**
+ * Same query, seeder-sorted, over the HTML listing instead of RSS.
+ *
+ * RSS ignores `s=`/`o=`, so a query matching more than 75 rows always returns the
+ * newest 75 and the rest are unreachable. The HTML listing honours the sort, which
+ * reorders *before* the cap — so for a saturated query this reaches releases RSS
+ * structurally cannot. It is an escalation, never the default: newest-first is the
+ * better ordering for airing shows, where the episode we want is the freshest row
+ * and has had no time to accumulate seeders.
+ *
+ * @param {string} query
+ * @param {{ trustedOnly?: boolean, domain?: string, category?: string, page?: number }} [opts]
+ */
+export async function searchNyaaTop (query, opts = {}) {
+  const q = String(query || '').trim()
+  if (!q) return []
+  const domain = opts.domain || 'nyaa.si'
+  const category = opts.category || (domain.includes('sukebei') ? '1_1' : '1_2')
+  const host = domain.includes('sukebei') ? 'sukebei' : 'nyaa'
+  const page = Math.max(1, Math.floor(Number(opts.page) || 1))
+  const url = nyaaHtmlUrl({
+    q,
+    domain: /** @type {any} */ (domain),
+    category,
+    trustedOnly: !!opts.trustedOnly,
+    sort: 'seeders',
+    order: 'desc',
+    page
+  })
+  const cacheKey = `top|${url}`
+  const cached = cacheGet(cacheKey)
+  if (cached) {
+    debug(`cache hit ${cacheKey}`)
+    return cached
+  }
+  debug(`top ${url}`)
+  try {
+    const items = parseNyaaHtml(await fetchText(url), { host })
+    cacheSet(cacheKey, items)
+    console.log(`[Nyaa] top-seeded ok host=${host} q="${q}" hits=${items.length}`)
+    return items
+  } catch (error) {
+    console.error(`[Nyaa] top-seeded failed host=${host} q="${q}"`, error?.message || error)
+    return []
   }
 }
 

@@ -1,12 +1,27 @@
+/**
+ * AutoGrab / modal accept-reject rules.
+ *
+ * **Not a pure module.** `lastGroupFor` reads `localStorage`, so `configuredGroup` — and
+ * through it `acceptCandidate` and `groupLadder` — transitively depends on browser storage.
+ * That is deliberate, and was weighed against the alternative: the group-resolution rule
+ * used to be restated at six call sites, and they drifted from one another, which is the
+ * bug `configuredGroup` exists to prevent. One impure function beats six copies of a rule.
+ *
+ * The consequence is that anything importing this file needs storage to exist. Node probes
+ * and the selftest get it from `scripts/shiru-node-hooks.mjs`, which polyfills `window` and
+ * `localStorage` before the first import — without it, importing this module throws rather
+ * than quietly returning no preference.
+ */
 import { allowedSearchEpisodes } from './episodeMapping.js'
 import { matchesPreferredResolution } from './releaseQuality.js'
+import { lastGroupFor } from './groupAffinity.js'
 
 /**
  * OVA/ONA/OAD / Bonus Stage lines must not satisfy a TV episode grab.
  * Anitomy often parses "OVA1" / "OVA 01" as episodeNumber 1.
  * @param {string} title
  */
-export function isOvaOrSpecialReleaseTitle (title) {
+function isOvaOrSpecialReleaseTitle (title) {
   const t = String(title || '')
   if (/\bBonus\s+Stage\b/i.test(t)) return true
   if (/\b(?:OVA|ONA|OAD)\s*-?\s*\d+/i.test(t)) return true
@@ -17,16 +32,98 @@ export function isOvaOrSpecialReleaseTitle (title) {
 }
 
 /**
- * Whether AutoGrab may accept untrusted Nyaa torrents for this target.
- * Per-show `allowUntrusted` overrides the global `allowUntrustedDownloads` flag.
+ * The release group this target should prefer, resolved in three steps.
+ *
+ * 1. **A group already on the target** — a run-level lock, e.g. a multi-episode download
+ *    holding to whatever its first episode settled on. More specific than anything stored.
+ * 2. **The mission's own configured group.** These stay separate: `preferredGroup` is what
+ *    the user browses with in the modal (including anything typed into "Fix the search"),
+ *    `autoGrabGroup` is what they pinned for unattended runs. A group chosen for one job
+ *    should not silently redefine the other.
+ * 3. **The shared last-used group.** Deliberately *not* per mission. Whichever way a release
+ *    was actually taken — clicked in the modal or grabbed overnight — that is the group this
+ *    show is now being watched in, and both should follow it. Splitting this was the wrong
+ *    cut: it let the two halves drift onto different groups for the same season, which is
+ *    exactly the mismatch the preference exists to prevent.
+ *
+ * The scope has to be stated rather than inferred: `acceptCandidate` and `groupLadder` are
+ * both reached from the unattended path *and* the modal, so neither the call site nor the
+ * settings object can say which configured preference applies — only the target knows.
+ *
+ * @param {import('./types.js').GrabTarget} target
+ * @param {import('../types.js').SeasonalSettings} settings
+ * @returns {string}
+ */
+/**
+ * The two group signals, kept apart so ranking can order them.
+ *
+ * `configuredGroup` below collapses them into one answer, which is right when the question
+ * is "may this be downloaded?" but wrong when ranking: a group the user *took* and a group
+ * they *pinned once* are different strengths of evidence, and the comparator now places
+ * SeaDex between them.
+ *
+ * - `lastPlayedGroup` — what this show is actually being watched in. The run-level lock wins
+ *   over the stored value: a multi-episode download that settled on a group is the most
+ *   current statement of what this season is.
+ * - `preferredGroup` — the pinned per-mission setting, which may be years stale.
+ *
+ * @param {import('./types.js').GrabTarget} target
+ * @param {import('../types.js').SeasonalSettings} settings
+ * @returns {{ lastPlayedGroup: string, preferredGroup: string }}
+ */
+export function groupPreferencesFor (target, settings) {
+  const runLock = String(target?.preferredGroup || '').trim()
+  const per = settings?.perShow?.[target?.anilistId]
+  const scoped = target?.groupScope === 'autograb' ? per?.autoGrabGroup : per?.preferredGroup
+  const learned = String(lastGroupFor(target?.anilistId)?.group || '').trim()
+  return {
+    lastPlayedGroup: runLock || learned,
+    preferredGroup: String(scoped || '').trim()
+  }
+}
+
+export function configuredGroup (target, settings) {
+  const onTarget = String(target?.preferredGroup || '').trim()
+  if (onTarget) return onTarget
+  const per = settings?.perShow?.[target?.anilistId]
+  const scoped = target?.groupScope === 'autograb' ? per?.autoGrabGroup : per?.preferredGroup
+  const pinned = String(scoped || '').trim()
+  if (pinned) return pinned
+  return String(lastGroupFor(target?.anilistId)?.group || '').trim()
+}
+
+/**
+ * Whether this grab may accept untrusted torrents.
+ *
+ * Trust is a rule about *automatic* AutoGrab of a show that is airing now, where nobody is
+ * watching and a fresh episode usually has a trusted release to choose from. It is not a
+ * rule about every download the app can start:
+ *
+ * - Context-menu / library "download" actions are user-initiated (`userInitiated`): the
+ *   person asked for one episode, so untrusted rows are allowed — finished catalogues
+ *   rarely still carry Nyaa badges, and even an airing show may only have an untrusted
+ *   encode worth taking. Size preference (`autoGrabSize`) still steers those picks.
+ * - Finished / closed shows (`airing === false`) have no trusted signal left to prefer —
+ *   Nyaa's badge leaves with the uploader, and AnimeTosho prunes mirrors after ~six months
+ *   (0% mirrored across 500 releases from Cowboy Bebop, Steins;Gate, Death Note, Frieren
+ *   and Tomo-chan) — so requiring trust there refuses everything rather than the risky
+ *   things.
+ *
+ * Per-show `allowUntrusted` and global `allowUntrustedDownloads` override for AutoGrab.
+ *
  * @param {import('./types.js').GrabTarget} target
  * @param {import('../types.js').SeasonalSettings} settings
  * @returns {boolean}
  */
-export function allowsUntrustedDownloads (target, settings) {
+function allowsUntrustedDownloads (target, settings) {
   const per = settings.perShow?.[target.anilistId]
   if (per && typeof per.allowUntrusted === 'boolean') return per.allowUntrusted
-  return !!settings.allowUntrustedDownloads
+  if (!!settings.allowUntrustedDownloads) return true
+  // User asked for this download by hand (poster menu, library click, Grab next).
+  if (target.userInitiated) return true
+  // Unset airing means the caller did not classify — automatic AutoGrab always states it,
+  // so the strict reading is kept for anything that has not been classified.
+  return target.airing === false
 }
 
 /**
@@ -35,7 +132,9 @@ export function allowsUntrustedDownloads (target, settings) {
  * @param {{ animeTitle?: string, episodeNumber?: string|number, releaseGroup?: string, videoResolution?: string }} parsed
  * @param {import('./types.js').GrabTarget} target
  * @param {import('../types.js').SeasonalSettings} settings
- * @param {{ seenHash?: boolean, claimedEpisode?: boolean }} [ledgerFlags]
+ * @param {{ seenHash?: boolean, claimedEpisode?: boolean, episodeResolved?: boolean }} [ledgerFlags]
+ *   `episodeResolved` states that `parsed.episodeNumber` came out of
+ *   `resolveReleaseToTarget` — see the note on the episode gate below.
  * @returns {{ ok: true } | { ok: false, reason: import('./types.js').SkipReason }}
  */
 export function acceptCandidate (item, parsed, target, settings, ledgerFlags = {}) {
@@ -46,16 +145,29 @@ export function acceptCandidate (item, parsed, target, settings, ledgerFlags = {
     return { ok: false, reason: 'wrong_episode' }
   }
 
+  // The shape check applies either way: a resolver branch can hand back 0 for a target with
+  // no usable episode number, and nothing downstream would catch it.
   const ep = Number(parsed?.episodeNumber)
-  const allowed = allowedSearchEpisodes(target)
-  if (!Number.isFinite(ep) || !allowed.includes(ep)) {
+  if (!Number.isFinite(ep) || ep < 1) return { ok: false, reason: 'wrong_episode' }
+
+  // Membership is only asked of callers that have not already resolved the episode.
+  //
+  // `resolveReleaseToTarget` decides which episode a release is and rewrites
+  // `episodeNumber` to the target's *seasonal* number. Re-testing that against
+  // `allowedSearchEpisodes` is not a second opinion, it is a contradiction: under the
+  // per-show `absolute` and `offset` numbering overrides the allowed set holds the
+  // converted number alone — `nextEpisode: 3, absoluteEpisode: 27, numbering: 'absolute'`
+  // yields `[27]`, and `offset: 12` yields `[15]` — so seasonal 3 is not in it. Every
+  // release the resolver accepted was then thrown out here with `wrong_episode`, which
+  // meant those two settings could download nothing at all.
+  if (!ledgerFlags.episodeResolved && !allowedSearchEpisodes(target).includes(ep)) {
     return { ok: false, reason: 'wrong_episode' }
   }
 
   // Preferred groups are soft (ranked via preferenceRank); blacklist stays hard.
   // Per-show preferredGroup overrides blacklist for that show.
   const group = String(parsed?.releaseGroup || '').trim()
-  const preferred = target.preferredGroup || settings.perShow?.[target.anilistId]?.preferredGroup
+  const preferred = configuredGroup(target, settings)
   const blacklisted = (settings.blacklistGroups || []).map((g) => String(g || '').trim().toLowerCase()).filter(Boolean)
   const preferredLc = preferred ? String(preferred).toLowerCase() : ''
   if (group && blacklisted.includes(group.toLowerCase()) && group.toLowerCase() !== preferredLc) {
@@ -82,6 +194,40 @@ export function acceptCandidate (item, parsed, target, settings, ledgerFlags = {
 }
 
 /**
+ * Relax group and resolution from hard filters into ranking inputs.
+ *
+ * `acceptCandidate` treats a configured group or resolution as a hard slot, which is right
+ * when it is asked "may this be downloaded?" but wrong when the caller is going to *rank*
+ * everything acceptable and let the comparator weigh preference against quality. Both the
+ * picker and the modal judge therefore hand it a relaxed pair. Blacklist, remake, trust and
+ * episode stay hard in both.
+ *
+ * One helper because there were four literals — twice in `pick.js`, once in `modalJudge.js`
+ * under the *opposite* name (`hardSettings`, zeroing exactly the same two fields), and each
+ * free to drift from the others.
+ *
+ * Note the relaxation is not total: `configuredGroup` still falls through to the stored and
+ * last-used group, so the blacklist exemption resolves even here. That is deliberate — a
+ * group the user pinned should keep its exemption regardless of how the caller is asking.
+ *
+ * @template {object} S
+ * @param {S} settings
+ * @returns {S}
+ */
+export function rankingSettings (settings) {
+  return { ...settings, groups: [], resolution: '' }
+}
+
+/**
+ * @template {object} T
+ * @param {T} target
+ * @returns {T}
+ */
+export function rankingTarget (target) {
+  return { ...target, preferredGroup: undefined, resolution: '' }
+}
+
+/**
  * Preferred fansub set — membership only (order does not affect ranking).
  * Per-show preferredGroup is included when set. Empty → `[null]` (any group equal).
  * @param {import('./types.js').GrabTarget} target
@@ -89,7 +235,7 @@ export function acceptCandidate (item, parsed, target, settings, ledgerFlags = {
  * @returns {(string | null)[]}
  */
 export function groupLadder (target, settings) {
-  const preferred = target.preferredGroup || settings.perShow?.[target.anilistId]?.preferredGroup
+  const preferred = configuredGroup(target, settings)
   const blocked = new Set((settings.blacklistGroups || []).map((g) => String(g || '').trim().toLowerCase()).filter(Boolean))
   const fromSettings = (settings.groups || [])
     .map((g) => String(g || '').trim())
@@ -105,18 +251,6 @@ export function groupLadder (target, settings) {
   return fromSettings
 }
 
-/**
- * Resolution fallback ladder: try preferred, then next lower common tiers.
- * @param {string} [preferred]
- * @returns {string[]}
- */
-export function resolutionLadder (preferred) {
-  const order = ['2160', '1080', '720', '540', '480', '']
-  if (!preferred) return ['']
-  const i = order.indexOf(String(preferred))
-  if (i < 0) return [String(preferred), '']
-  return order.slice(i)
-}
 
 /**
  * @param {Date | number} [now]

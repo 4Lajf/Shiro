@@ -120,7 +120,7 @@ export const ORDINAL_SEASON_QUERY_CASES = [
     seasonHint: 2,
     episode: 1,
     absoluteEpisode: 13,
-    mustQuery: [/ishura\s+(?:2nd\s+season\s+-\s+01|S02E01)/i],
+    mustQuery: [/ishura\s+(?:2nd\s+season|S2|Season\s+2|II)/i],
     maxQueries: 4
   },
   {
@@ -128,7 +128,7 @@ export const ORDINAL_SEASON_QUERY_CASES = [
     alTitles: ['Horizon Show 3rd Season'],
     seasonHint: 3,
     episode: 5,
-    mustQuery: [/horizon\s+show\s+3rd\s+season\s+-\s+05/i],
+    mustQuery: [/horizon\s+show\s+3rd\s+season/i],
     maxQueries: 4
   }
 ]

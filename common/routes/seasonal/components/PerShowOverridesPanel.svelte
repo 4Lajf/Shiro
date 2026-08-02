@@ -22,6 +22,8 @@
   import TorrentCardSk from '@/components/skeletons/TorrentCardSk.svelte'
   import ErrorCard from '@/components/cards/ErrorCard.svelte'
   import { toast } from 'svelte-sonner'
+  import { lastGroupFor, clearGroup, groupAffinityVersion } from '@/modules/seasonal/grab/groupAffinity.js'
+  import { sizeToBytes } from '@/modules/seasonal/grab/rankCandidates.js'
 
   /** @type {'modal' | 'soft' | 'embedded'} soft = inside SoftModal (torrent-sized shell) */
   export let mode = 'modal'
@@ -44,6 +46,7 @@
         enabled: cfg?.enabled !== false,
         allowUntrusted: !!cfg?.allowUntrusted,
         preferredGroup: cfg?.preferredGroup || '',
+        autoGrabGroup: cfg?.autoGrabGroup || '',
         titleOverrides: Array.isArray(cfg?.titleOverrides) ? cfg.titleOverrides : [],
         episodeNumbering: ep.episodeNumbering || '',
         episodeOffset: ep.episodeOffset
@@ -53,6 +56,7 @@
 
   let editingId = /** @type {number | null} */ (null)
   let draftGroup = ''
+  let draftAutoGrabGroup = ''
   let draftTitles = ''
   /** Editable Nyaa query used by Find on Nyaa */
   let draftSearchQuery = ''
@@ -104,7 +108,7 @@
       link: item.link || item.nzbUrl || '',
       hash: item.infoHash || item.guid || '',
       seeders: item.seeders || 0,
-      size: parseNyaaSize(item.size),
+      size: sizeToBytes(item.size),
       date: item.pubDate ? new Date(item.pubDate) : new Date(),
       trusted: !!item.trusted,
       remake: !!item.remake,
@@ -122,28 +126,6 @@
     }
   }
 
-  /** @param {string | number | undefined} size */
-  function parseNyaaSize (size) {
-    if (typeof size === 'number' && Number.isFinite(size)) return size
-    if (!size) return 0
-    const m = String(size).trim().match(/^([\d.]+)\s*(KiB|MiB|GiB|TiB|KB|MB|GB|TB|B)?/i)
-    if (!m) return 0
-    const n = Number(m[1])
-    if (!Number.isFinite(n)) return 0
-    const u = (m[2] || 'B').toUpperCase()
-    const mult = {
-      B: 1,
-      KB: 1e3,
-      KIB: 1024,
-      MB: 1e6,
-      MIB: 1024 ** 2,
-      GB: 1e9,
-      GIB: 1024 ** 3,
-      TB: 1e12,
-      TIB: 1024 ** 4
-    }
-    return n * (mult[u] || 1)
-  }
 
   $: if (open && focusId != null && !focusApplied) {
     focusApplied = true
@@ -204,6 +186,7 @@
   function startEdit (row) {
     editingId = row.id
     draftGroup = row.preferredGroup
+    draftAutoGrabGroup = row.autoGrabGroup
     draftTitles = row.titleOverrides.join(', ')
     draftSearchQuery = defaultSearchQuery(row.id, row.titleOverrides)
     draftEnabled = row.enabled
@@ -218,6 +201,7 @@
   function startCreate (id = null) {
     editingId = id != null ? Number(id) : -1
     draftGroup = ''
+    draftAutoGrabGroup = ''
     draftTitles = ''
     draftSearchQuery = id != null ? defaultSearchQuery(Number(id), []) : ''
     draftEnabled = true
@@ -261,6 +245,10 @@
     if (!draftEnabled) entry.enabled = false
     if (draftAllowUntrusted) entry.allowUntrusted = true
     if (draftGroup.trim()) entry.preferredGroup = draftGroup.trim()
+    // Kept separate from the search preference on purpose: browsing and unattended grabbing
+    // should not be able to change each other. AutoGrab writes this itself after its first
+    // pick, so leaving it blank hands the choice back to the ranking.
+    if (draftAutoGrabGroup.trim()) entry.autoGrabGroup = draftAutoGrabGroup.trim()
     if (titles.length) entry.titleOverrides = titles
     else if (draftSearchQuery.trim()) entry.titleOverrides = [draftSearchQuery.trim()]
     if (draftNumbering === 'seasonal' || draftNumbering === 'absolute' || draftNumbering === 'offset') {
@@ -427,6 +415,32 @@
     return ''
   }
 
+  /**
+   * The group AutoGrab learned from the user's last download for the show being edited.
+   *
+   * Surfaced here because this panel is where someone comes after noticing a show is
+   * grabbing from the wrong group — and the cause is far more often a remembered click
+   * than a missing setting. Without this the field above says "Preferred group: (empty)"
+   * while the app happily keeps taking Erai-raws, which reads as a bug.
+   */
+  $: editingRealId = editingId === -1 ? Number(addIdDraft) : editingId
+  $: learnedGroup = ($groupAffinityVersion, Number.isFinite(editingRealId) && editingRealId > 0
+    ? lastGroupFor(editingRealId)
+    : null)
+
+  /** Promote the learned group to a real setting, so quality can never outvote it. */
+  function pinLearnedGroup () {
+    if (!learnedGroup) return
+    draftGroup = learnedGroup.group
+    showDetails = true
+    toast.message(`${learnedGroup.group} set as preferred group — Save to keep it`)
+  }
+
+  function resetLearnedGroup () {
+    if (!clearGroup(editingRealId)) return
+    toast.success('Remembered group cleared', { description: 'The next download picks on quality alone.' })
+  }
+
   $: wizardMediaId = editingId === -1 ? Number(addIdDraft) : editingId
   $: wizardMedia = (Number.isFinite(wizardMediaId) && wizardMediaId > 0 && cache.getMedia(wizardMediaId)) || {
     id: wizardMediaId || 0,
@@ -520,6 +534,7 @@
                   · {row.enabled ? 'enabled' : 'disabled'}
                   {#if row.allowUntrusted} · untrusted{/if}
                   {#if row.preferredGroup} · {row.preferredGroup}{/if}
+                  {#if row.autoGrabGroup} · auto: {row.autoGrabGroup}{/if}
                   {#if row.titleOverrides.length} · {row.titleOverrides.length} title{row.titleOverrides.length === 1 ? '' : 's'}{/if}
                   {#if row.episodeNumbering}
                     · {numberingLabel(row.episodeNumbering, row.episodeOffset)}
@@ -655,6 +670,27 @@
           </div>
         </div>
 
+        {#if learnedGroup}
+          <div class="ov-learned rounded mb-10">
+            <div class="min-w-0">
+              <div class="ov-field-label mb-0">Remembered group</div>
+              <div class="text-muted font-size-12">
+                AutoGrab is keeping this show on <strong>{learnedGroup.group}</strong>
+                {#if learnedGroup.episode}(from episode {learnedGroup.episode}){/if}.
+                {#if draftGroup.trim()}
+                  The preferred group below wins over it.
+                {:else}
+                  Pin it below to make it permanent, or reset to rank on quality alone.
+                {/if}
+              </div>
+            </div>
+            <div class="ov-learned-actions">
+              <button type="button" class="btn btn-secondary btn-sm text-nowrap" on:click={pinLearnedGroup}>Pin</button>
+              <button type="button" class="btn btn-secondary btn-sm text-nowrap" on:click={resetLearnedGroup}>Reset</button>
+            </div>
+          </div>
+        {/if}
+
         <button
           type="button"
           class="btn btn-link text-muted p-0 mb-10 font-size-12"
@@ -665,7 +701,7 @@
 
         {#if showDetails}
           <div class="ov-field">
-            <label class="ov-field-label" for="ov-group-{editingId}">Preferred group</label>
+            <label class="ov-field-label" for="ov-group-{editingId}">Preferred group (search)</label>
             <input
               id="ov-group-{editingId}"
               class="form-control bg-dark w-full"
@@ -673,6 +709,22 @@
               bind:value={draftGroup}
               placeholder="e.g. SubsPlease"
             />
+            <div class="font-size-12 text-muted mt-5">Ranks this group first when you browse releases.</div>
+          </div>
+
+          <div class="ov-field">
+            <label class="ov-field-label" for="ov-ag-group-{editingId}">Preferred group (AutoGrab)</label>
+            <input
+              id="ov-ag-group-{editingId}"
+              class="form-control bg-dark w-full"
+              type="text"
+              bind:value={draftAutoGrabGroup}
+              placeholder="Leave blank to follow the last used group"
+            />
+            <div class="font-size-12 text-muted mt-5">
+              Pins unattended downloads to one group. Left blank, AutoGrab follows the same
+              last-used group as the search list, so a season doesn't arrive as a mix.
+            </div>
           </div>
 
           <div class="ov-field">
@@ -722,10 +774,11 @@
               />
             </div>
           {/if}
-        {:else if draftGroup || draftNumbering || draftAllowUntrusted}
+        {:else if draftGroup || draftAutoGrabGroup || draftNumbering || draftAllowUntrusted}
           <div class="font-size-12 text-muted mb-10">
             {#if draftAllowUntrusted}<div>Untrusted AutoGrab: on</div>{/if}
-            {#if draftGroup}<div>Group: {draftGroup}</div>{/if}
+            {#if draftGroup}<div>Group (search): {draftGroup}</div>{/if}
+            {#if draftAutoGrabGroup}<div>Group (AutoGrab): {draftAutoGrabGroup}</div>{/if}
             {#if draftNumbering}<div>Numbering: {numberingLabel(draftNumbering, Number(draftOffset)) || draftNumbering}</div>{/if}
           </div>
         {/if}
@@ -873,6 +926,20 @@
   }
   .ov-preview {
     padding: 0.85rem 1rem;
+  }
+  .ov-learned {
+    display: flex;
+    align-items: center;
+    gap: 1rem;
+    padding: 0.7rem 0.85rem;
+    background: rgba(255, 255, 255, 0.04);
+    border: 0.1rem solid rgba(255, 255, 255, 0.08);
+  }
+  .ov-learned-actions {
+    display: flex;
+    gap: 0.4rem;
+    margin-left: auto;
+    flex-shrink: 0;
   }
   .ov-wizard {
     display: flex;

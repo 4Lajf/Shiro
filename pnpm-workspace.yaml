@@ -1,15 +1,5 @@
 packages:
   - './*'
-shamefullyHoist: true
-overrides:
-  '@electron/universal': 3.0.4
-patchedDependencies:
-  '@capacitor/local-notifications': patches/@capacitor__local-notifications.patch
-  '@capacitor/android': patches/@capacitor__android.patch
-  lucide-svelte@0.455.0: patches/lucide-svelte@0.455.0.patch
-  rfdc: patches/rfdc.patch
-  svelte-keybinds: patches/svelte-keybinds.patch
-  cordova-plugin-apkupdater: patches/cordova-plugin-apkupdater.patch
 allowBuilds:
   '@paymoapp/electron-shutdown-handler': true
   bufferutil: true
@@ -23,3 +13,14 @@ allowBuilds:
   utf-8-validate: true
   utp-native: true
   wrtc: true
+overrides:
+  '@electron/universal': 3.0.4
+patchedDependencies:
+  '@capacitor/android': patches/@capacitor__android.patch
+  '@capacitor/local-notifications': patches/@capacitor__local-notifications.patch
+  cordova-plugin-apkupdater: patches/cordova-plugin-apkupdater.patch
+  lucide-svelte@0.455.0: patches/lucide-svelte@0.455.0.patch
+  rfdc: patches/rfdc.patch
+  svelte-keybinds: patches/svelte-keybinds.patch
+  webtorrent@3.0.21: patches/webtorrent@3.0.21.patch
+shamefullyHoist: true

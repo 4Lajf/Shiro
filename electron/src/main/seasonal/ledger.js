@@ -11,7 +11,7 @@ function ledgerPath () {
 }
 
 function emptyLedger () {
-  return { seenHashes: {}, seenGuids: {}, grabs: {} }
+  return { seenHashes: {}, seenGuids: {}, grabs: {}, declined: {} }
 }
 
 /** @type {ReturnType<typeof emptyLedger>} */
@@ -28,6 +28,7 @@ export function loadLedger () {
       cache.seenHashes ||= {}
       cache.seenGuids ||= {}
       cache.grabs ||= {}
+      cache.declined ||= {}
     }
   } catch (e) {
     debug('load failed', e)
@@ -138,6 +139,51 @@ export function dismissGrab (anilistId, episode) {
     delete cache.grabs[key]
     saveLedger()
   }
+}
+
+/**
+ * Record that the user deliberately does not want this episode fetched.
+ *
+ * Kept in its own map, not in `grabs`, for two reasons: `dismissGrab` deletes grab
+ * rows as routine housekeeping (a torrent going away), and `pruneGrabsByProgress`
+ * clears them once the user watches past the episode. A decline has to outlive both,
+ * or AutoGrab simply re-downloads what the user just deleted.
+ * @param {number} anilistId
+ * @param {number} episode
+ * @param {string} [reason]
+ */
+export function declineGrab (anilistId, episode, reason = 'user') {
+  loadLedger()
+  if (anilistId == null || episode == null) return
+  const key = `${anilistId}:${episode}`
+  const prev = cache.grabs[key]
+  if (prev?.hash) delete cache.seenHashes[prev.hash]
+  delete cache.grabs[key]
+  cache.declined[key] = { at: Date.now(), reason }
+  saveLedger()
+}
+
+/**
+ * Clear a decline so the episode becomes fetchable again (explicit user retry).
+ * @param {number} anilistId
+ * @param {number} episode
+ */
+export function undeclineGrab (anilistId, episode) {
+  loadLedger()
+  const key = `${anilistId}:${episode}`
+  if (cache.declined[key]) {
+    delete cache.declined[key]
+    saveLedger()
+  }
+}
+
+/**
+ * @param {number} anilistId
+ * @param {number} episode
+ */
+export function isDeclined (anilistId, episode) {
+  loadLedger()
+  return !!cache.declined[`${anilistId}:${episode}`]
 }
 
 export function getGrabs () {

@@ -1,0 +1,948 @@
+/**
+ * Nyaa query building: title hygiene, then one phrase-OR query per step.
+ *
+ * Two properties of Nyaa's parser drive the whole design (see `quoteOrTitle` and
+ * `episodeTokens`): titles must be quoted phrases or short tokens flood the feed, and
+ * a space between groups is AND, which lets one request cover every episode naming
+ * style at once. Titles are therefore free — they cost query length, not requests.
+ *
+ * Contrast with cheap→expand serial stems in simpleSearchQueries.js.
+ * Ranking/filtering of results stays outside this module (acceptCandidate).
+ */
+import {
+  isLatinSearchable,
+  isUltraShortBrand,
+  isShortBrandTitle,
+  stripCjkParentheticals,
+  isMetaSearchStem,
+  isRomanceLocaleStem,
+  isTranslationExtensionStem,
+  isSubtitleJunkStem,
+  isCrypticSearchNick,
+  isCompoundSuffixStem,
+  foldAlnum,
+  stripSeasonWords,
+  partSplitNumber,
+  isNonSearchableLocaleTitle,
+  latinMatchForm,
+  releaseMatchesTargetTitles
+} from './titleNormalize.js'
+
+/**
+ * Titles too generic to isolate a show on their own. Purely structural: a single
+ * very short token, or a two-token phrase whose head is a stub. No name lists —
+ * a title that is genuinely a common word is demoted, never dropped, so it still
+ * reaches Nyaa when nothing more specific exists.
+ * @param {string} q
+ */
+function isFloodProneOrTitle (q) {
+  const body = String(stripSeasonWords(String(q || '').trim()).body || q || '').trim()
+  const toks = body.split(/\s+/).filter(Boolean)
+  const k = foldAlnum(body)
+  // Ultra-short OR terms (K/X/F) flood Nyaa; 3–8 letter scene brands (mono) do not.
+  if (toks.length === 1) return isUltraShortBrand(body) || k.length <= 2
+  if (toks.length !== 2) return false
+  if (k.length < 6 || k.length > 12) return false
+  return toks[0].replace(/\./g, '').length <= 3
+}
+
+/**
+ * The token sequence Nyaa would index for a title. Only whitespace separates tokens —
+ * `Ex-Arm` and `Kokkuri-san` index as one token each, so the phrase `"ex arm"` does not
+ * match `Ex-Arm` at all. Two spellings that differ anywhere but in whitespace are
+ * therefore different phrases and both have to survive into the query.
+ * @param {string} s
+ */
+function tokenSignature (s) {
+  return String(s || '')
+    .toLowerCase()
+    .split(/\s+/)
+    .filter(Boolean)
+    .join(' ')
+}
+
+/**
+ * Prefer readable spaced forms when collapsing fold-duplicates.
+ * @param {string} a
+ * @param {string} b
+ */
+function preferSpacedOrReadable (a, b) {
+  const sa = /\s/.test(a)
+  const sb = /\s/.test(b)
+  if (sa !== sb) return sa ? a : b
+  const ta = String(a).trim().split(/\s+/).filter(Boolean).length
+  const tb = String(b).trim().split(/\s+/).filter(Boolean).length
+  // Prefer 2–4 token Hepburn ("Sora no Woto") over mora spam ("So Ra No Wo To").
+  const band = (n) => (n >= 2 && n <= 4 ? 0 : n === 1 ? 1 : 2)
+  if (band(ta) !== band(tb)) return band(ta) < band(tb) ? a : b
+  return a.length <= b.length ? a : b
+}
+
+/**
+ * Demote locale glosses / flood stems when building the OR title list.
+ * @param {string} t
+ * @param {string[]} pool
+ * @param {number} index
+ */
+function orTitleNoiseScore (t, pool, index) {
+  let score = index
+  if (isRomanceLocaleStem(t)) score += 1000
+  if (isTranslationExtensionStem(t, pool)) score += 800
+  if (isSubtitleJunkStem(t)) score += 700
+  if (isFloodProneOrTitle(t)) score += 500
+  // French/Spanish/German article glosses when a romaji/english alternative exists
+  if (
+    /\b(?:le|la|les|des|du|un|une|el|los|las|der|die|das|von|het)\b/i.test(t) &&
+    /[àâäéèêëïîôùûüçñœáíóú]/i.test(t) &&
+    pool.some((o) => o !== t && !/[àâäéèêëïîôùûüçñœáíóú]/i.test(o) && foldAlnum(o).length >= 8)
+  ) {
+    score += 900
+  }
+  // Cryptic ani.zip nicks (bokurema) lose to full titles
+  if (isCrypticSearchNick(t) && pool.some((o) => o !== t && !isCrypticSearchNick(o) && foldAlnum(o).length > foldAlnum(t).length + 3)) {
+    score += 400
+  }
+  // Franchise-head floods: a one-token stem that a longer pooled title contains.
+  if (isCompoundSuffixStem(t, pool)) score += 900
+  // English 2-token gloss ("Monster Tale") when a long JP compound exists
+  {
+    const toks = String(t || '')
+      .trim()
+      .split(/\s+/)
+      .filter(Boolean)
+    if (
+      toks.length === 2 &&
+      /^(?:tale|story|chronicle|histoires?)$/i.test(toks[1]) &&
+      pool.some((o) => {
+        if (o === t) return false
+        const ot = String(o || '')
+          .trim()
+          .split(/\s+/)
+          .filter(Boolean)
+        return ot.length === 1 && foldAlnum(o).length >= 12
+      })
+    ) {
+      score += 700
+    }
+  }
+  // Colon subtitles ("mono: Weekend Animation") rarely index; prefer bare "Mono"
+  if (
+    /:/.test(t) &&
+    pool.some((o) => o !== t && !/:/.test(o) && foldAlnum(o).length >= 3 && foldAlnum(o).length <= 12)
+  ) {
+    score += 350
+  }
+  // Fully glued dumps lose to spaced fold-twins (shominsample ⊂ Shomin Sample)
+  if (
+    !/\s/.test(t) &&
+    pool.some((o) => o !== t && /\s/.test(o) && foldAlnum(o) === foldAlnum(t))
+  ) {
+    score += 450
+  }
+  const toks = String(t || '')
+    .trim()
+    .split(/\s+/)
+    .filter(Boolean)
+  if (toks.length === 1) score += 120
+  if (toks.length > 8) score += 80
+  return score
+}
+
+/**
+ * Port of upstream Shiru createTitles (extensions/handler.js) with light cleanup
+ * that does not invent ranking rules.
+ * @param {string[]} rawTitles
+ * @returns {string[]}
+ */
+export function createBaselineTitles (rawTitles) {
+  const grouped = [
+    ...new Set(
+      (rawTitles || [])
+        .map((t) => String(t || '').trim())
+        .map((t) => {
+          const stripped = stripCjkParentheticals(t)
+          return stripped || t
+        })
+        // Translations never reach a query. The match set keeps them (see
+        // `collectTitleSources`) — this is the query funnel, and a Spanish or Polish
+        // spelling cannot appear in the English-translated category being searched, so
+        // every slot it takes is one a real spelling does not get.
+        .filter((name) => !isNonSearchableLocaleTitle(name))
+        .filter((name) => isShortBrandTitle(name) || (name.length > 3 && isLatinSearchable(name)))
+    )
+  ]
+  /** @type {string[]} */
+  const titles = []
+  /**
+   * Upstream stems sometimes already carry a season marker, and rewriting one onto
+   * another produces phrases no release ever uses ("… season S2"). Those cost query
+   * length and match nothing.
+   * @param {string} title
+   */
+  const seasonMarkerCount = (title) =>
+    (String(title).match(
+      // Composite forms first so "3rd Season" counts once, not twice.
+      /\b\d(?:st|nd|rd|th)\s+seasons?\b|\bseasons?\s*\d+\b|\bS\d{1,2}\b|\bseasons?\b/gi
+    ) || []).length
+
+  /** @param {string} title */
+  const appendTitle = (title) => {
+    if (seasonMarkerCount(title) > 1) return
+    titles.push(title)
+    // `\d(?!\w)` so "Season 2nd Season" is not read as "Season 2" → "S2nd Season".
+    const ordinal = title.match(/\b(\d)(?:st|nd|rd|th) Season\b/i)
+    const numbered = title.match(/\bSeason (\d)(?!\w)/i)
+    const rewritten = numbered
+      ? title.replace(/\bSeason \d(?!\w)/i, `S${numbered[1]}`)
+      : ordinal
+        ? title.replace(/\b\d(?:st|nd|rd|th) Season\b/i, `S${ordinal[1]}`)
+        : ''
+    if (rewritten && seasonMarkerCount(rewritten) <= 1) titles.push(rewritten)
+  }
+  for (const title of grouped) {
+    const base = String(title)
+      .replace(/[\u200B-\u200D\uFEFF]/g, '')
+      // Curly / backtick / acute apostrophes are the same character to a release namer.
+      // Left alone they triple every possessive title ("Hell's Paradise") into near
+      // duplicate phrases that crowd the real alternates out of the query budget.
+      .replace(/[\u2018\u2019\u02BC\u00B4`]/g, "'")
+      .replace(/\(\s*(?:TV|OVA|ONA)\s*\)/gi, ' ')
+      .replace(/#\W*[0-9A-Fa-f]{3,8}\b/g, ' ')
+      .replace(/\s+/g, ' ')
+      .trim()
+    // Nyaa matches every phrase term but the last one exactly, so `Gugure!` and
+    // `Gugure` are different terms and the stripped spelling cannot stand in for the
+    // punctuated one. Keep both rather than picking a winner.
+    const cleaned = base.replace(/[!?]+/g, ' ').replace(/\s+/g, ' ').trim()
+    if (!cleaned) continue
+    if (isShortBrandTitle(cleaned)) {
+      appendTitle(cleaned)
+      continue
+    }
+    if (cleaned.length <= 3) continue
+    if (isMetaSearchStem(cleaned)) continue
+    // Releases also swap the separator inside a title freely (`Ranma 1/2` ships as
+    // `Ranma 1-2`, `Ex-Arm` as `Ex Arm`). Each spelling is a distinct phrase in the
+    // index, so emit them all and let query length decide how many survive.
+    const swapSlash = (s) => s.replace(/(?<=[A-Za-z0-9])[/](?=[A-Za-z0-9])/g, '-')
+    // A standalone " - " is its own token, so it breaks phrase adjacency: releases
+    // titled "Magi - The Labyrinth of Magic" are not matched by the colon spelling's
+    // phrase at all. Emit the dashed form of any "Title: Subtitle" too.
+    const swapColon = (s) => s.replace(/(?<=[A-Za-z0-9])\s*:\s+(?=[A-Za-z0-9])/g, ' - ')
+    // A colon with *no* space after it is a different case, and the dashed form above
+    // never reaches it. Nyaa keeps an intra-word hyphen inside the token — verified
+    // live: `"Tamashii-hen"` matches, `"Tamashii hen"` and `"Tamashiihen"` both return
+    // nothing — so `Re-Stage!` is unreachable from `Re:Stage!` by any spacing. The
+    // substitution is the one release namers make anyway, because `:` is illegal in a
+    // filename.
+    const swapTightColon = (s) => s.replace(/(?<=[A-Za-z0-9]):(?=[A-Za-z0-9])/g, '-')
+    // A numbered installment is written `Name N: Subtitle` in metadata, but releases
+    // put the number somewhere else entirely (`Towa no Quon 3: Mugen no Renza` ships
+    // as `Towa No Quon - Movie 3`, or as one `Towanoquon Movie 1-6` batch), so the
+    // metadata spelling matches nothing while the bare franchise head matches 42 rows.
+    // Only a standalone one/two-digit number goes — `Mob Psycho 100` and `Ranma 1/2`
+    // keep theirs.
+    // The number is also what proves the head is a franchise name rather than a stray
+    // generic phrase, so the head alone is safe to emit here in a way that stripping a
+    // subtitle off an unnumbered title would not be.
+    const installmentHead = (s) => {
+      const m = String(s).match(/^(.*[A-Za-z])\s+\d{1,2}(?:\s*[:~]\s+|\s+[-–—]\s+|$)/)
+      return m ? m[1].trim() : ''
+    }
+    // Release namers shorten a long official title to its first two segments:
+    // `NARUTO: Soyokazeden - Naruto to Mashin to Mitsu no Onegai Dattebayo!!` ships as
+    // `Naruto Soyokazeden Movie: …`. Phrases match by adjacency, so the full spelling
+    // hits nothing at all and the two-segment prefix is the longest form that can.
+    const twoSegmentHead = (s) => {
+      const parts = String(s).split(/\s*[:~]\s+|\s+[-–—]\s+/).map((p) => p.trim()).filter(Boolean)
+      return parts.length >= 3 ? parts.slice(0, 2).join(' ') : ''
+    }
+    const variants = new Set([
+      base,
+      cleaned,
+      swapSlash(base),
+      swapSlash(cleaned),
+      swapColon(base),
+      swapColon(cleaned),
+      swapTightColon(base),
+      swapTightColon(cleaned),
+      installmentHead(cleaned),
+      twoSegmentHead(base),
+      twoSegmentHead(cleaned),
+      cleaned.replaceAll('-', ' '),
+      cleaned.replaceAll("'", ''),
+      cleaned.replaceAll('"', ''),
+      cleaned.replaceAll('-', ' ').replaceAll("'", '').replaceAll('"', '')
+    ])
+    for (const v of variants) {
+      const t = String(v).replace(/\s+/g, ' ').trim()
+      if (t.length > 3 && !isMetaSearchStem(t)) appendTitle(t)
+    }
+  }
+  const seen = new Set()
+  /** @type {string[]} */
+  const out = []
+  const byFold = new Map()
+  for (const t of titles) {
+    // Dedupe on the token sequence Nyaa would index, not on the flattened fold:
+    // "Dan Da Dan" and "Dandadan" are different phrases in the index, and collapsing
+    // them to one costs every release that uses the other spelling.
+    const k = tokenSignature(t)
+    if (!k) continue
+    const prev = byFold.get(k)
+    if (!prev) byFold.set(k, t)
+    else byFold.set(k, preferSpacedOrReadable(t, prev))
+  }
+  for (const t of byFold.values()) {
+    const lc = t.toLowerCase()
+    if (seen.has(lc)) continue
+    seen.add(lc)
+    out.push(t)
+  }
+  return out
+}
+
+/**
+ * Nyaa tokenises on non-alphanumerics and prefix-matches every bare term, so an
+ * unquoted `(Dan Da Dan)` degrades into `dan* OR da* OR dan*` and floods the feed
+ * with Danchi/Dancing/Danko. Quoting turns each title into a phrase, which is both
+ * precise and punctuation-insensitive (`"fate stay night"` matches `Fate/stay night`).
+ * @param {string} title
+ * @returns {string}
+ */
+function quoteOrTitle (title) {
+  const body = String(title || '')
+    // `"`/`(`/`)`/`|` are query operators — inside a term they break the parse.
+    .replace(/["()|]+/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim()
+  return body ? `"${body}"` : ''
+}
+
+/**
+ * Episode tokens for one Nyaa query. Nyaa indexes `S02E01` as a single token and
+ * drops separators elsewhere, so a padded bare number covers every separator style
+ * (`- 01`, `_01_`, `[01]`, ` 01 `, `01~12`) while `SxxExx` covers the dual-audio /
+ * scene naming that the dashed form can never reach.
+ * @param {number[]} episodes
+ * @param {number} [season]
+ * @returns {string[]}
+ */
+function episodeTokens (episodes, season) {
+  const sPad = String(Math.max(1, Number(season) || 1)).padStart(2, '0')
+  const out = new Set()
+  for (const value of episodes || []) {
+    const n = Number(value)
+    if (!Number.isFinite(n) || n <= 0) continue
+    const pad = String(n).padStart(2, '0')
+    out.add(pad)
+    out.add(`S${sPad}E${pad}`)
+  }
+  return [...out]
+}
+
+/** Does this title carry a season marker of any form (S2 / Season 2 / 2nd Season / II)? */
+function hasSeasonMarker (title) {
+  return !!stripSeasonWords(String(title || '')).season
+}
+
+/**
+ * For a sequel target, a phrase that names only the franchise matches every season.
+ * Nyaa caps a feed at 75 newest rows, so on a franchise with a newer season airing
+ * that one phrase can fill the entire response and bury the season being searched.
+ * Drop those heads when a season-marked spelling of the same title already exists —
+ * a genuinely different alternate title, marked or not, is untouched.
+ * @param {string} title
+ * @param {string[]} pool
+ */
+function isUnmarkedSequelHead (title, pool) {
+  if (hasSeasonMarker(title)) return false
+  const k = foldAlnum(title)
+  if (!k) return false
+  return pool.some((other) => {
+    if (other === title || !hasSeasonMarker(other)) return false
+    const ok = foldAlnum(other)
+    return ok.length > k.length && ok.startsWith(k)
+  })
+}
+
+/**
+ * A single word lifted out of the middle or end of a longer pooled title — "princess"
+ * from "Fena: Pirate Princess". As a phrase it matches every unrelated show carrying
+ * that word and can fill the whole 75-row feed, burying the real title.
+ *
+ * Position is what separates a fragment from a brand: a leading word is the show's own
+ * name ("mono" in "mono: Weekend Animation", "Yuusha" in "Yuusha Yamemasu") and stays.
+ * @param {string} title
+ * @param {string[]} pool
+ */
+function isTitleWordFragment (title, pool) {
+  const tokens = tokenSignature(title).split(' ').filter(Boolean)
+  if (tokens.length !== 1) return false
+  const word = tokens[0]
+  // A whole `Franchise: Entry` segment is not a word carved out of a title, it *is* the
+  // title — metadata writes franchise members that way ("Mazinger: Mazinkaiser") and the
+  // entry's own name is the only spelling releases use. "princess" is still a fragment of
+  // "Fena: Pirate Princess": one word of the segment, not the segment. Asked of the whole
+  // pool, since the separator-folded spelling ("Mazinger Mazinkaiser") is in there too and
+  // would go on vetoing on its own.
+  const isFranchiseEntryName = pool.some((other) => {
+    const segments = String(other).split(/\s*[:~]\s*|\s+[-–—]\s+/).map((p) => p.trim()).filter(Boolean)
+    return segments.length > 1 && tokenSignature(segments[segments.length - 1]) === word
+  })
+  if (isFranchiseEntryName) return false
+  return pool.some((other) => {
+    if (other === title) return false
+    let otherTokens = tokenSignature(other).split(' ').filter(Boolean)
+    // A leading article does not carve a word out of anything: "The Slayers" is the
+    // same name as "Slayers", so counting the article as a position made the synonym
+    // disqualify the real title and the query went out without it entirely.
+    if (otherTokens.length > 1 && /^(?:the|a|an)$/.test(otherTokens[0])) {
+      otherTokens = otherTokens.slice(1)
+    }
+    return otherTokens.length > 1 && otherTokens.indexOf(word) > 0
+  })
+}
+
+/**
+ * Prefer high-signal titles for Nyaa OR (hygiene + length band).
+ * @param {string[]} titles
+ * @param {number} [max=10]
+ * @param {{ seasonHint?: number }} [opts]
+ */
+export function pickTitlesForOr (titles, max = 10, opts = {}) {
+  const all = [...(titles || [])].filter(Boolean)
+  const sequel = Number(opts.seasonHint) > 1
+  const list = sequel ? all.filter((t) => !isUnmarkedSequelHead(t, all)) : all
+  if (!list.length) return []
+
+  const hasLongerAlt = (t) => {
+    const k = foldAlnum(t)
+    return list.some((o) => {
+      if (o === t) return false
+      if (isUltraShortBrand(o) || isSubtitleJunkStem(o) || isRomanceLocaleStem(o)) return false
+      const ok = foldAlnum(o)
+      if (isUltraShortBrand(t) || k.length <= 2) return ok.length >= 3
+      if (k.length <= 3) return ok.length >= k.length + 4
+      return false
+    })
+  }
+
+  // Only one thing earns a hard drop: a phrase so generic it matches unrelated shows
+  // and fills the 75-row feed. Everything else (locale glosses, translation variants,
+  // spelling twins) is merely lower value - orTitleNoiseScore ranks those down, and
+  // since a show averages 4 titles against a 14 budget they almost always fit anyway.
+  const usable = list.filter((t) => {
+    // Bare K/X/F/NO.6 when a real alt exists (X/1999, Number Six).
+    if ((isUltraShortBrand(t) || foldAlnum(t).length <= 3) && hasLongerAlt(t)) return false
+    // A single word carved out of a longer title: "monogatari" from "Bakemonogatari",
+    // "princess" from "Fena: Pirate Princess". A leading word is the show's own brand
+    // ("mono", "Yuusha") and survives.
+    if (isCompoundSuffixStem(t, list)) return false
+    if (isTitleWordFragment(t, list)) return false
+    return true
+  })
+  const pool = usable.length ? usable : list
+
+  // Penalty only — `orTitleNoiseScore` folds the pool index into its score, which makes
+  // every title's score unique and leaves generation order deciding everything. Scoring
+  // at index 0 isolates the demotions so titles of equal standing can be compared.
+  const ranked = pool
+    .map((t, i) => ({ t, i, noise: orTitleNoiseScore(t, pool, 0) }))
+    .sort((a, b) => a.noise - b.noise || a.i - b.i)
+
+  // Spend the budget on distinct *titles* before spellings of one title.
+  //
+  // A flat ranking gives near-identical variants near-identical scores, so a show with
+  // one heavily-permuted name eats the whole budget with it: Mushoku Tensei II Part 2
+  // generates 96 titles and the 14 picked were seven "Jobless Reincarnation" spellings
+  // (Season 2 / S2 / (2024) / Cour 2) plus a Spanish one — the romaji Erai-raws actually
+  // uses never made the cut. Grouping by the name underneath the season/part/year
+  // markers and taking one per family per round fixes that without ranking changes.
+  const familyKey = (t) => foldAlnum(
+    String(t)
+      .replace(/\b(?:season|part|cour)\s*\d{1,2}\b/gi, ' ')
+      .replace(/\b\d(?:st|nd|rd|th)\s+seasons?\b/gi, ' ')
+      .replace(/\bS\d{1,2}\b/g, ' ')
+      .replace(/\(?\b(?:19|20)\d{2}\b\)?/g, ' ')
+  )
+  // Two kinds of penalty live in that score and they must not be treated alike. The
+  // explicit demotions (locale gloss, flood-prone, glued dump — 350 and up) mean "this
+  // title is worse". The incidental ones (+120 single token, +80 over eight tokens) mean
+  // "slightly awkward shape" — and an 80 for one extra word was enough to bury the
+  // romaji under ten permutations of the English name. Only real demotions outrank
+  // covering another title; below that, family diversity wins.
+  const DEMOTED = 300
+  /** @type {Map<string, number>} */
+  const familySeen = new Map()
+  const spread = ranked.map((r) => {
+    const key = familyKey(r.t) || r.t.toLowerCase()
+    const repeat = familySeen.get(key) || 0
+    familySeen.set(key, repeat + 1)
+    return { ...r, repeat, tier: r.noise >= DEMOTED ? 1 : 0 }
+  })
+  spread.sort((a, b) =>
+    a.tier - b.tier || a.repeat - b.repeat || a.noise - b.noise || a.i - b.i
+  )
+
+  const out = []
+  const seen = new Set()
+  for (const { t } of spread) {
+    const k = t.toLowerCase()
+    if (seen.has(k)) continue
+    seen.add(k)
+    out.push(t)
+    if (out.length >= max) break
+  }
+  if (!out.length) {
+    for (const t of list) {
+      const k = t.toLowerCase()
+      if (seen.has(k)) continue
+      seen.add(k)
+      out.push(t)
+      if (out.length >= max) break
+    }
+  }
+  return out
+}
+
+/**
+ * Nyaa answers a query of ~1 900 encoded characters and returns HTTP 400 past ~2 500,
+ * so length is one bound. The binding one is the feed itself: a response is capped at
+ * 75 newest rows, which every OR'd phrase competes for. Extra titles cost no request,
+ * but past roughly a dozen they start evicting the rows that actually matched.
+ */
+const MAX_ENCODED_QUERY = 1800
+const MAX_OR_TITLES = 14
+
+/** Anchoring multiplies each title by three forms, so far fewer titles fit a query. */
+const MAX_ANCHORED_TITLES = 6
+
+/** Release-format words every pack carries, used to narrow a saturated bare query. */
+const PACK_TOKENS = ['batch', 'complete', 'BD', 'DVD']
+
+/** How a release names an extra, whether it ships alone or inside the series pack. */
+const EXTRAS_TOKENS = ['OVA', 'OVAs', 'OAD', 'Special', 'Specials']
+/** Trailing marker that makes an entry an extra of some parent series. */
+const EXTRAS_SUFFIX_RE = /[\s:_-]+(?:OVAs?|OADs?|Specials?|SPs?|ONA|Picture Drama|Recap|minis?)\s*$/i
+
+/**
+ * Which kind of extra the AniList entry is, from its own title suffix.
+ *
+ * Databases split these cleanly — Mob Psycho mini (SPECIAL, 6×7min) is not the
+ * REIGEN OVA (OVA, 1×60min) — but parent-pack search collapses both onto
+ * "Mob Psycho + OVA|Special". The kind decides which pack marker is allowed.
+ *
+ * @param {string[]} titles
+ * @returns {'mini' | 'ova' | 'oad' | 'special' | 'picture_drama' | 'recap' | null}
+ */
+export function extrasKindFromTitles (titles) {
+  for (const title of titles || []) {
+    const s = String(title || '')
+    if (/[\s:_-]+minis?\s*$/i.test(s) || /ミニ\s*$/u.test(s)) return 'mini'
+    if (/[\s:_-]+picture\s*dramas?\s*$/i.test(s)) return 'picture_drama'
+    if (/[\s:_-]+recaps?\s*$/i.test(s)) return 'recap'
+    if (/[\s:_-]+OADs?\s*$/i.test(s)) return 'oad'
+    if (/[\s:_-]+OVAs?\s*$/i.test(s)) return 'ova'
+    if (/[\s:_-]+(?:Specials?|SPs?)\s*$/i.test(s)) return 'special'
+  }
+  return null
+}
+
+/**
+ * Whether a release line declares the extras kind the target needs.
+ *
+ * Mini shorts ship as "… mini" or inside "Specials" packs. A pack that only
+ * advertises OVA is almost always a different work (REIGEN for Mob Psycho).
+ *
+ * @param {string} line
+ * @param {'mini' | 'ova' | 'oad' | 'special' | 'picture_drama' | 'recap' | null} kind
+ * @returns {boolean}
+ */
+export function releaseMatchesExtrasKind (line, kind) {
+  const s = String(line || '')
+  if (!kind) {
+    return /\b(?:OVAs?|OADs?|Specials?|SPs?\b|S00E\d{1,3}|Extras?|minis?)\b/i.test(s)
+  }
+  if (kind === 'mini') {
+    if (/\bminis?\b/i.test(s) || /ミニ/.test(s)) return true
+    // BD "Specials" compilations hold the short mini episodes; bare OVA does not.
+    if (/\bSpecials?\b/i.test(s)) return true
+    return false
+  }
+  if (kind === 'ova' || kind === 'oad') {
+    return /\b(?:OVAs?|OADs?|S00E\d{1,3})\b/i.test(s)
+  }
+  if (kind === 'special') {
+    return /\b(?:Specials?|SPs?\b|S00E\d{1,3}|Extras?|minis?)\b/i.test(s)
+  }
+  if (kind === 'picture_drama') {
+    return /\bpicture\s*dramas?\b/i.test(s) || /\bSpecials?\b/i.test(s) || /\bS00E\d{1,3}\b/i.test(s)
+  }
+  if (kind === 'recap') {
+    return /\brecaps?\b/i.test(s) || /\bSpecials?\b/i.test(s)
+  }
+  return false
+}
+
+/**
+ * Parent-series pack title check for an extras target.
+ *
+ * Stripping "mini" / "OVA" from the AniList title often drops a franchise number the
+ * release still carries (`Mob Psycho mini` → parent `Mob Psycho`, release
+ * `Mob Psycho 100 Specials`). Exact fold equality then fails the short-title gate;
+ * a prefix match recovers those packs without accepting unrelated shows.
+ *
+ * @param {string} line
+ * @param {string[]} parents
+ * @returns {boolean}
+ */
+export function releaseMatchesExtrasParent (line, parents) {
+  if (releaseMatchesTargetTitles(line, parents, {})) return true
+  const rf = foldAlnum(latinMatchForm(line) || line)
+  if (!rf) return false
+  for (const parent of parents || []) {
+    const pf = foldAlnum(parent)
+    if (pf.length >= 6 && rf.startsWith(pf)) return true
+  }
+  return false
+}
+
+/**
+ * The parent series name of an OVA / Special / ONA entry.
+ *
+ * AniList gives extras their own entry, but releases almost never do: the OVA ships
+ * inside the season pack ("Net-juu no Susume S01 + OVA", "Laid-Back Camp [Season 1-3 +
+ * Movie + Specials]") or under TVDB season-zero numbering ("… S00E01"). Searching the
+ * extra's own title finds nothing — every one of these returns zero rows on its own
+ * name. The parent's name plus an extras marker finds all of them.
+ *
+ * @param {string[]} titles
+ * @returns {string[]}
+ */
+export function extrasParentTitles (titles) {
+  /** @type {string[]} */
+  const out = []
+  const seen = new Set()
+  for (const title of titles || []) {
+    const s = String(title || '')
+    if (!EXTRAS_SUFFIX_RE.test(s)) continue
+    const parent = s.replace(EXTRAS_SUFFIX_RE, '').trim()
+    const key = foldAlnum(parent)
+    if (!key || key.length < 4 || seen.has(key)) continue
+    seen.add(key)
+    out.push(parent)
+  }
+  return out
+}
+
+/**
+ * Names for the *parent season* of a cour-split entry.
+ *
+ * AniList gives a split-cour its own entry that restarts at episode 1, but most scene
+ * groups never split the cour: the same episode ships as `Mushoku Tensei S2 - 13` and
+ * `Mahoutsukai no Yome S2 - 24`, counting straight through the season. None of the
+ * Part-2 spellings match those, so whole release groups were invisible on exactly the
+ * shows AniList splits.
+ *
+ * Two shapes are emitted per title, because groups shorten differently: the full body
+ * with the season marker, and the franchise head before the subtitle with it. Both are
+ * season-marked, so neither is the unmarked head that `isUnmarkedSequelHead` drops.
+ *
+ * @param {string[]} titles
+ * @param {number} season
+ * @returns {string[]}
+ */
+export function parentSeasonTitles (titles, season) {
+  const n = Number(season)
+  if (!Number.isFinite(n) || n < 2) return []
+  /** @type {string[]} */
+  const out = []
+  const seen = new Set()
+  const add = (stem) => {
+    const body = String(stem || '')
+      .replace(/\s+/g, ' ')
+      .replace(/[\s:,-]+$/, '')
+      .trim()
+    if (body.length <= 3) return
+    for (const form of [`${body} S${n}`, `${body} Season ${n}`]) {
+      const key = foldAlnum(form)
+      if (!key || seen.has(key)) continue
+      seen.add(key)
+      out.push(form)
+    }
+  }
+  for (const title of titles || []) {
+    // Strip the cour marker and any season wording — what is left names the season.
+    const body = String(title)
+      .replace(/\b(?:part|cour)\s*\d{1,2}\b/gi, ' ')
+      .replace(/\b\d(?:st|nd|rd|th)\s+seasons?\b/gi, ' ')
+      .replace(/\bseasons?\s*\d{1,2}\b/gi, ' ')
+      .replace(/\bS\d{1,2}\b/g, ' ')
+      .replace(/\s+/g, ' ')
+      .trim()
+    if (!body) continue
+    add(body)
+    // Franchise head — "Mushoku Tensei" out of "Mushoku Tensei: Jobless Reincarnation".
+    const head = body.split(/\s*[:：]\s*|\s+[-–]\s+/)[0]
+    if (head && head !== body) add(head)
+  }
+  return out
+}
+
+/**
+ * Phrases that pin a title directly against its episode number.
+ *
+ * Two different things flood the 75-row feed, and one phrase shape fixes both.
+ *
+ * A *title* floods when it is one word: Nyaa prefix-matches the last term of a phrase,
+ * and a one-word phrase is all last-term, so `"magi"` returns Magic / Magister /
+ * Magilumiere. An *episode* floods when the bare number is the only thing narrowing a
+ * franchise that has newer seasons: `("Dr. STONE") (01|S01E01)` returns 75 rows of S3
+ * and S4 batches, because the feed is newest-first and `01` matches `(01-24)`.
+ *
+ * Writing the number into the phrase fixes both — it restores the anchor for the short
+ * title and forces episode adjacency for the long one. `"Another - 01"` returns 18
+ * on-target rows against 75 of "…in Another World"; `"Dr. STONE - 01"` returns 11
+ * against zero usable.
+ *
+ * One-word titles sort first because they are the ones that cannot work unanchored.
+ *
+ * @param {string[]} titles already-picked titles
+ * @param {number[]} episodes
+ * @param {number} [season]
+ * @returns {string[]} quoted phrases
+ */
+export function anchoredEpisodePhrases (titles, episodes, season) {
+  const sPad = String(Math.max(1, Number(season) || 1)).padStart(2, '0')
+  const isOneWord = (t) => tokenSignature(t).split(' ').filter(Boolean).length === 1
+  // Trailing punctuation sits between the title and the number and breaks the very
+  // adjacency the phrase exists to assert ("Akuyaku Reijou. - 01" matches nothing).
+  const anchorBase = (t) => String(t || '').replace(/[\s.:;,!?·・-]+$/u, '').trim()
+
+  // Anchoring triples the cost of a title, so alternate spellings that fold to the
+  // same key ("I'm in Love…" / "Im in Love…" / "i m in love…") are pure waste here —
+  // three slots for one title, crowding out the spelling that actually matches.
+  /** @type {string[]} */
+  const distinct = []
+  const keys = new Set()
+  for (const t of titles || []) {
+    const base = anchorBase(t)
+    const key = foldAlnum(base)
+    if (!key || keys.has(key)) continue
+    keys.add(key)
+    distinct.push(base)
+  }
+  const ranked = [
+    ...distinct.filter(isOneWord),
+    ...distinct.filter((t) => !isOneWord(t))
+  ].slice(0, MAX_ANCHORED_TITLES)
+
+  /** @type {string[]} */
+  const out = []
+  const seen = new Set()
+  for (const title of ranked) {
+    for (const value of episodes || []) {
+      const n = Number(value)
+      if (!Number.isFinite(n) || n <= 0) continue
+      const pad = String(n).padStart(2, '0')
+      for (const form of [`${title} - ${pad}`, `${title} ${pad}`, `${title} S${sPad}E${pad}`]) {
+        const phrase = quoteOrTitle(form)
+        if (!phrase || seen.has(phrase)) continue
+        if (out.length && encodeURIComponent([...out, phrase].join('|')).length > MAX_ENCODED_QUERY) {
+          return out
+        }
+        seen.add(phrase)
+        out.push(phrase)
+      }
+    }
+  }
+  return out
+}
+
+/**
+ * Build one Nyaa query: phrase-OR over titles, AND'd with an OR of episode tokens.
+ *
+ * `("Title A"|"Title B") (01|S02E01)` — a space between the two groups is AND, so
+ * every returned row is on-title, and every episode naming style the target could
+ * carry is covered by the same request.
+ *
+ * @param {string[]} titles
+ * @param {{ episodes?: number[], maxTitles?: number, seasonHint?: number }} [opts]
+ * @returns {{ q: string, titles: string[], httpEstimate: number }}
+ */
+export function buildBaselineOrQuery (titles, opts = {}) {
+  const maxTitles = Math.max(1, Math.min(Number(opts.maxTitles) || MAX_OR_TITLES, MAX_OR_TITLES))
+  const ranked = pickTitlesForOr(titles, maxTitles, { seasonHint: opts.seasonHint })
+  const tokens = episodeTokens(opts.episodes || [], opts.seasonHint)
+  // A group holding nothing but phrases matches zero rows on Nyaa; the parentheses
+  // are only valid when a second AND'd group follows them.
+  const assemble = (quoted) => (tokens.length
+    ? `(${quoted.join('|')}) (${tokens.join('|')})`
+    : quoted.join('|'))
+
+  /** @type {string[]} */
+  const quoted = []
+  /** @type {string[]} */
+  const picked = []
+  // Least noisy titles first, so a length cutoff drops the weakest alternatives.
+  for (const title of ranked) {
+    const phrase = quoteOrTitle(title)
+    if (!phrase) continue
+    if (quoted.length && encodeURIComponent(assemble([...quoted, phrase])).length > MAX_ENCODED_QUERY) {
+      break
+    }
+    quoted.push(phrase)
+    picked.push(title)
+  }
+  if (!quoted.length) return { q: '', titles: [], httpEstimate: 0 }
+
+  return { q: assemble(quoted), titles: picked, httpEstimate: 1 }
+}
+
+/**
+ * Collect raw title strings from a grab target / audit entry shape.
+ * @param {Record<string, any>} target
+ * @returns {string[]}
+ */
+export function rawTitlesFromTarget (target) {
+  return [
+    ...(target.searchPriority || []),
+    ...(target.mappingTitles || []),
+    ...(target.titles || []),
+    ...(target.searchQueries || []),
+    target.title,
+    target.english,
+    target.displayTitle
+  ].filter(Boolean)
+}
+
+/**
+ * Production Nyaa query specs.
+ *
+ * Two steps, both one HTTP:
+ *  1. `or_episode` — phrase-OR titles AND'd with every episode token the target can
+ *     legitimately carry (preferred + mapped + absolute numbering, dashed + SxxExx
+ *     styles). One request now covers what used to be up to four escalating ones.
+ *  2. `or_bare` — titles only, for batches/packs that carry no episode number.
+ *
+ * @param {import('./types.js').GrabTarget} target
+ * @param {{ maxTitles?: number, includeAbsolute?: boolean }} [opts]
+ * @returns {Array<{ q: string, role: string, label?: string, episode?: number, wave: 'or' }>}
+ */
+export function buildBaselineOrSearchSpecs (target, opts = {}) {
+  const raw = rawTitlesFromTarget(target)
+  const titles = createBaselineTitles(raw)
+  const maxTitles = Number(opts.maxTitles) || undefined
+  const preferred = Number(target.nextEpisode) || Number(target.episode) || null
+  const ep = Number.isFinite(preferred) && preferred > 0 ? preferred : null
+  const alternates = opts.includeAbsolute === false
+    ? []
+    : [Number(target.mappedEpisode), Number(target.absoluteEpisode)]
+  const episodes = [...new Set([ep, ...alternates].filter((n) => Number.isFinite(n) && n > 0))]
+
+  /** @type {Array<{ q: string, role: string, label?: string, episode?: number, wave: 'or' }>} */
+  const specs = []
+  const push = (built, role, label, episode) => {
+    if (!built?.q || specs.some((s) => s.q === built.q)) return
+    specs.push({ q: built.q, role, label, episode: episode ?? undefined, wave: 'or' })
+  }
+
+  const seasonHint = Number(target.seasonHint) || 1
+  push(
+    buildBaselineOrQuery(titles, { episodes, maxTitles, seasonHint }),
+    'or_episode',
+    'Baseline OR + episode tokens',
+    ep
+  )
+  // For a sequel the season-marked spellings go first, because an unmarked franchise
+  // head matches every season and can fill the feed with the wrong one. But sometimes
+  // the head is the only spelling that works — "Toaru Kagaku no Railgun S" is titled,
+  // not seasoned — so it escalates as its own query rather than being dropped outright.
+  if (seasonHint > 1) {
+    push(
+      buildBaselineOrQuery(titles, { episodes, maxTitles, seasonHint: 1 }),
+      'or_episode_head',
+      'Baseline OR + episode tokens, unmarked title heads',
+      ep
+    )
+  }
+  // Cour-split entry: the groups that never split the cour name it by the parent season
+  // and keep counting through it. `mappedEpisode` already carries that season-continuous
+  // number — this supplies the matching name.
+  const partHint = partSplitNumber(rawTitlesFromTarget(target).join(' '))
+  if (Number.isFinite(partHint) && partHint > 1) {
+    push(
+      buildBaselineOrQuery(parentSeasonTitles(titles, seasonHint), { episodes, maxTitles, seasonHint }),
+      'or_episode_parent',
+      'Parent-season titles + season-continuous episode',
+      ep
+    )
+  }
+  // Retry with the episode written into the phrase. Rescues both flood shapes: a
+  // one-word title that prefix-matches ("Another", "mono"), and a franchise whose
+  // newer seasons own the feed so the bare number never reaches season 1 ("Dr. STONE").
+  const anchored = anchoredEpisodePhrases(
+    pickTitlesForOr(titles, Number(maxTitles) || MAX_OR_TITLES, { seasonHint }),
+    episodes,
+    seasonHint
+  )
+  if (anchored.length) {
+    push(
+      { q: anchored.join('|') },
+      'or_episode_anchored',
+      'Titles pinned to the episode number',
+      ep
+    )
+  }
+  // An OVA/Special entry: ask under the parent series' name with an extras marker,
+  // because that is the only place these are published.
+  const extrasParents = extrasParentTitles(titles)
+  if (extrasParents.length) {
+    const quoted = pickTitlesForOr(extrasParents, Number(maxTitles) || MAX_OR_TITLES, { seasonHint: 1 })
+      .map(quoteOrTitle)
+      .filter(Boolean)
+    const pad = String(Math.max(1, ep || 1)).padStart(2, '0')
+    const kind = extrasKindFromTitles(titles)
+    // Mini shorts are indexed as "Specials" / "mini", never as the franchise OVA.
+    // Prefer those markers so "… + OVA" REIGEN packs do not crowd out the real hit.
+    // Do not OR bare `mini` into the parent query: Nyaa substring-matches release
+    // groups like `[MiniMTBB]` and floods the feed with S1/S2 season packs. True
+    // "… mini" titles still surface via `or_bare` on the AniList name itself.
+    const kindTokens =
+      kind === 'mini' ? ['Specials', 'Special']
+        : kind === 'special' ? ['Specials', 'Special', 'OVA', 'OVAs']
+          : kind === 'ova' || kind === 'oad' ? ['OVA', 'OVAs', 'OAD']
+            : EXTRAS_TOKENS
+    if (quoted.length) {
+      push(
+        { q: `(${quoted.join('|')}) (${[...kindTokens, `S00E${pad}`].join('|')})` },
+        'or_episode_extras',
+        'Parent series + extras markers',
+        ep
+      )
+    }
+  }
+  const bare = buildBaselineOrQuery(titles, { maxTitles, seasonHint })
+  push(bare, 'or_bare', 'Baseline OR titles only', ep)
+  // Last resort: titles AND'd with pack vocabulary.
+  //
+  // A title with no distinctive spelling has nothing left to narrow on. "Black Cat" is
+  // its own romaji, english and userPreferred, has no synonyms, and a 2025 show carries
+  // it inside an English title — so the bare query returns 75 rows of that show and the
+  // 2005 series is unreachable behind the cap, at any page (`&p=` is ignored by the RSS
+  // endpoint). AND'ing a second group is the only thing that shrinks the result set.
+  //
+  // These are release-format words, the same universal vocabulary as the `S01E01`
+  // tokens the episode queries already emit — not franchise, show or group names. Bare
+  // terms prefix-match, so BD reaches BDRip/BDMV and DVD reaches DVDRip.
+  if (bare.q) {
+    push(
+      { q: `(${bare.titles.map(quoteOrTitle).filter(Boolean).join('|')}) (${PACK_TOKENS.join('|')})` },
+      'or_pack',
+      'Baseline OR titles + pack markers',
+      ep
+    )
+  }
+  return specs
+}

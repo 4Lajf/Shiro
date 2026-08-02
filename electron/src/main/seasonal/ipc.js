@@ -1,9 +1,10 @@
 import { ipcMain } from 'electron'
-import { searchNyaa, fetchNyaaAnimeRss, searchNyaaFirstHit } from './nyaa.js'
-import { searchAnimetoshoByEid, searchAnimetoshoByTitle } from './animetosho.js'
+import { searchNyaa, searchNyaaTop, fetchNyaaAnimeRss, searchNyaaFirstHit } from './nyaa.js'
+import { searchAnimetoshoByEid, searchAnimetoshoByAid, searchAnimetoshoByTitle, searchAnimetoshoArchive, archiveWorthAsking, fetchAnimetoshoMirrors, fetchAnimetoshoByHash, findAnimetoshoRelease } from './animetosho.js'
 import { searchTsukihimeByAnilist, searchTsukihimeByAnidb, searchTsukihimeTorrents } from './tsukihime.js'
 import { searchNewznab, fetchNzbContent, AMENZB_BASE, ANINZB_BASE } from './newznab.js'
 import { enqueueNzb } from './sabnzbd.js'
+import { downloadNzb } from './usenetFetch.js'
 import {
   loadLedger,
   getGrabs,
@@ -14,6 +15,9 @@ import {
   markSeen,
   upsertGrab,
   dismissGrab,
+  declineGrab,
+  undeclineGrab,
+  isDeclined,
   pruneGrabsByProgress
 } from './ledger.js'
 import Debug from 'debug'
@@ -46,6 +50,15 @@ export function registerSeasonalIpc (appCtx) {
     }
   })
 
+  ipcMain.handle('seasonal:searchNyaaTop', async (_e, query, opts = {}) => {
+    try {
+      return { ok: true, items: await searchNyaaTop(query, opts) }
+    } catch (error) {
+      debug('top search failed', error)
+      return { ok: false, error: error?.message || String(error), items: [] }
+    }
+  })
+
   ipcMain.handle('seasonal:searchNyaaFirstHit', async (_e, queries, opts = {}) => {
     try {
       const { items, query } = await searchNyaaFirstHit(queries, opts)
@@ -65,12 +78,46 @@ export function registerSeasonalIpc (appCtx) {
     }
   })
 
+  ipcMain.handle('seasonal:searchTorrentio', async (_e, opts = {}) => {
+    try {
+      return { ok: true, items: await searchTorrentio(opts) }
+    } catch (error) {
+      debug('torrentio failed', error)
+      return { ok: false, error: error?.message || String(error), items: [] }
+    }
+  })
+
+  ipcMain.handle('seasonal:searchTokyoTosho', async (_e, opts = {}) => {
+    try {
+      return { ok: true, items: await searchTokyoTosho(opts) }
+    } catch (error) {
+      debug('tokyotosho failed', error)
+      return { ok: false, error: error?.message || String(error), items: [] }
+    }
+  })
+
   ipcMain.handle('seasonal:searchAnimetosho', async (_e, opts = {}) => {
     try {
-      const items = opts.eid
-        ? await searchAnimetoshoByEid(opts.eid)
-        : await searchAnimetoshoByTitle(opts)
-      return { ok: true, items }
+      /**
+       * The older `.org` archive. The year gate lives here rather than in the caller so the
+       * cutoff has exactly one definition — the renderer cannot import from main, and a
+       * copy on each side would drift. A show newer than the archive's reach costs nothing:
+       * this returns immediately without a request.
+       */
+      if (opts.archive) {
+        if (!archiveWorthAsking(opts.year)) return { ok: true, items: [] }
+        return { ok: true, items: await searchAnimetoshoArchive(opts) }
+      }
+      // Three addressing modes, picked by what the caller knows. eid and aid are separate
+      // requests rather than one merged call because the caller fans them out in parallel
+      // and merges by hash itself.
+      if (opts.eid) return { ok: true, items: await searchAnimetoshoByEid(opts.eid) }
+      if (opts.aid) return { ok: true, items: await searchAnimetoshoByAid(opts.aid, { limit: opts.limit }) }
+      // The title route also reports the AniDB anime id it read off the results, which is
+      // the id ani.zip failed to supply — the caller can reuse it for the other
+      // id-addressed hosts instead of discovering it twice.
+      const { items, anidbAid } = await searchAnimetoshoByTitle(opts)
+      return { ok: true, items, anidbAid }
     } catch (error) {
       debug('animetosho failed', error)
       return { ok: false, error: error?.message || String(error), items: [] }
@@ -143,11 +190,75 @@ export function registerSeasonalIpc (appCtx) {
     }
   })
 
+  /**
+   * Built-in Usenet download, healthy case only.
+   *
+   * Returns a structured failure rather than throwing, because the caller's job on
+   * failure is to offer the download-client route — it needs to know *why* to say
+   * something useful, and "needs extraction" and "provider not configured" lead to very
+   * different advice.
+   */
+  ipcMain.handle('seasonal:downloadNzbDirect', async (_e, opts = {}) => {
+    try {
+      const provider = opts.provider || {}
+      if (!provider.host) {
+        return { ok: false, reason: 'no_provider', detail: 'No Usenet provider is configured.' }
+      }
+      const nzb = opts.nzbContent || (opts.nzbUrl ? await fetchNzbContent(opts.nzbUrl, opts.apikey) : '')
+      if (!nzb) {
+        return { ok: false, reason: 'bad_nzb', detail: 'The NZB could not be fetched.' }
+      }
+      return await downloadNzb({ nzb, destDir: opts.destDir, server: provider })
+    } catch (error) {
+      debug('downloadNzbDirect failed', error)
+      return { ok: false, reason: 'transport', detail: error?.message || String(error) }
+    }
+  })
+
+  ipcMain.handle('seasonal:toshoFind', async (_e, opts = {}) => {
+    try {
+      const row = await findAnimetoshoRelease(opts)
+      if (!row) return { ok: false, reason: 'not_found' }
+      // Mirrors come inline from the episode endpoint; scrape the listing only when the
+      // row arrived from an endpoint that does not carry them.
+      const mirrors = row.mirrors?.length
+        ? row.mirrors
+        : (row.toshoUrl ? await fetchAnimetoshoMirrors(row.toshoUrl) : [])
+      return { ok: true, row: { ...row, mirrors } }
+    } catch (error) {
+      debug('toshoFind failed', error)
+      return { ok: false, reason: 'error', error: error?.message || String(error) }
+    }
+  })
+
+  ipcMain.handle('seasonal:toshoByHash', async (_e, hashes) => {
+    try {
+      // Matches the renderer's own ceiling; a lower cap here would silently drop the
+      // SeaDex rows it deliberately added on top of the ranked ones.
+      const list = (Array.isArray(hashes) ? hashes : [hashes]).filter(Boolean).slice(0, 12)
+      const rows = await Promise.all(list.map((h) => fetchAnimetoshoByHash(h)))
+      return { ok: true, rows: rows.filter(Boolean) }
+    } catch (error) {
+      debug('toshoByHash failed', error)
+      return { ok: false, rows: [] }
+    }
+  })
+
+  ipcMain.handle('seasonal:toshoMirrors', async (_e, url) => {
+    try {
+      return { ok: true, mirrors: await fetchAnimetoshoMirrors(url) }
+    } catch (error) {
+      debug('toshoMirrors failed', error)
+      return { ok: false, mirrors: [], error: error?.message || String(error) }
+    }
+  })
+
   ipcMain.handle('seasonal:ledgerFlags', (_e, { infoHash, anilistId, episode } = {}) => {
     const grab = anilistId != null && episode != null ? getGrab(anilistId, episode) : null
     return {
       seenHash: !!(infoHash && isSeenHash(infoHash)),
       claimedEpisode: anilistId != null && episode != null ? isClaimed(anilistId, episode) : false,
+      declined: anilistId != null && episode != null ? isDeclined(anilistId, episode) : false,
       grabStatus: grab?.status || null
     }
   })
@@ -166,6 +277,17 @@ export function registerSeasonalIpc (appCtx) {
   ipcMain.handle('seasonal:dismissGrab', (_e, { anilistId, episode } = {}) => {
     if (anilistId != null && episode != null) dismissGrab(anilistId, episode)
     broadcastQueue(appCtx)
+    return true
+  })
+
+  ipcMain.handle('seasonal:declineGrab', (_e, { anilistId, episode, reason } = {}) => {
+    if (anilistId != null && episode != null) declineGrab(anilistId, episode, reason)
+    broadcastQueue(appCtx)
+    return true
+  })
+
+  ipcMain.handle('seasonal:undeclineGrab', (_e, { anilistId, episode } = {}) => {
+    if (anilistId != null && episode != null) undeclineGrab(anilistId, episode)
     return true
   })
 

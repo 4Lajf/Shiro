@@ -81,5 +81,3 @@ export function sortCatchUpCards (cards, opts = {}) {
   return list
 }
 
-/** @deprecated use sortCatchUpCards — kept for older imports */
-export const sortContinueWatchingCards = sortCatchUpCards

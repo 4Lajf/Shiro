@@ -1,0 +1,350 @@
+/**
+ * Episode detection from a release / file name — pure regex, no Anitomy, no WASM.
+ *
+ * Split out of `anitomyParse.js` so the torrent client can import it. That module
+ * loads anitomyscript at the top level, which is far too much to pull into the
+ * background window just to answer "which file in this batch is episode 3".
+ */
+
+/**
+ * Explicit episode marker only — `S01E02` or ` - 02 `. Deliberately strict: it is
+ * better to return null than to read a resolution or a year as an episode.
+ * @param {string} sourceTitle
+ * @returns {{ season?: number, episode: number } | null}
+ */
+export function explicitEpisodeFromTitle (sourceTitle) {
+  const file = String(sourceTitle || '')
+  const sxe = file.match(/(?:^|[^A-Za-z0-9])S(\d{1,2})E(\d{1,3})(?![0-9])/i)
+  if (sxe) return { season: Number(sxe[1]), episode: Number(sxe[2]) }
+  const dashed = file.match(/\s[-–]\s+(\d{1,3})(?!\.\d)(?:\s*[([.]|\s*$)/)
+  if (dashed) return { episode: Number(dashed[1]) }
+  return null
+}
+
+/**
+ * A `SxxExx` anchor plus any episodes chained onto it: `S01E02E03`, `S01E02-E03`,
+ * `S01E02-03`. Webrips of two-part shows ship one file per pair, so reading only the
+ * first number makes the second episode of every pair invisible — and an unfindable
+ * episode is what makes the caller fall back to downloading the entire season.
+ */
+const SXE_RUN_RE = /(?:^|[^A-Za-z0-9])S(\d{1,2})E(\d{1,3})((?:[-._\s]*E\d{1,3}|-\d{1,3})*)(?![0-9])/i
+
+/** Dashed range with no season marker: `Show - 02-03 [1080p]`. */
+const DASHED_RUN_RE = /\s[-–]\s+(\d{1,3})\s*[-–]\s*(\d{1,3})(?!\.\d)(?:\s*[([.]|\s*$)/
+
+/** Furthest a single file's episode run is believed to reach. */
+const MAX_RUN_GAP = 12
+
+/**
+ * Every episode a single file covers, ascending.
+ *
+ * Same rules as {@link explicitEpisodeFromTitle}, but multi-episode files expand to
+ * the whole run rather than just the opener. Returns `[]` when nothing parses.
+ *
+ * @param {string} sourceTitle
+ * @returns {number[]}
+ */
+export function explicitEpisodesFromTitle (sourceTitle) {
+  const file = String(sourceTitle || '')
+  const run = file.match(SXE_RUN_RE)
+  if (run) {
+    const eps = [Number(run[2])]
+    for (const m of String(run[3] || '').matchAll(/\d{1,3}/g)) {
+      const n = Number(m[0])
+      // A continuation has to read as the next episode. Without this, `S01E02-720p`
+      // hands back episode 720 — the resolution, wearing the range's clothes.
+      if (!Number.isFinite(n) || n <= eps[eps.length - 1] || n - eps[eps.length - 1] > MAX_RUN_GAP) break
+      eps.push(n)
+    }
+    return dedupeEpisodes(eps)
+  }
+  const dashedRun = file.match(DASHED_RUN_RE)
+  if (dashedRun) {
+    const from = Number(dashedRun[1])
+    const to = Number(dashedRun[2])
+    // Only a forward, plausible run — `- 01-1080` style noise must not expand.
+    if (to > from && to - from <= MAX_RUN_GAP) {
+      const eps = []
+      for (let n = from; n <= to; n++) eps.push(n)
+      return eps
+    }
+    return [from]
+  }
+  const single = explicitEpisodeFromTitle(file)
+  return single ? [single.episode] : []
+}
+
+/**
+ * @param {number[]} eps
+ * @returns {number[]}
+ */
+function dedupeEpisodes (eps) {
+  const out = []
+  for (const n of eps) {
+    if (!Number.isFinite(n) || n <= 0 || out.includes(n)) continue
+    out.push(n)
+  }
+  return out.sort((a, b) => a - b)
+}
+
+/** Disc junk that can look numbered but is never the show. */
+const JUNK_EXTRA_RE =
+  /(?:^|[\s[(_.-])(?:NCOP|NCED|CM|PV|trailer|preview|menu|creditless)(?:\s*[-#]?\s*\d+)?(?:$|[\s\])_.-])/i
+
+/**
+ * Content extras (OVA / Special / season-zero). Skipped when picking ordinary TV
+ * episodes; kept — and preferred — when the AniList target is itself an extra.
+ */
+const CONTENT_EXTRA_TOKEN_RE =
+  /(?:^|[\s[(_.-])(?:OVAs?|OADs?|Specials?|SPs?)(?:\s*[-#]?\s*\d+)?(?:$|[\s\])_.-])/i
+
+/**
+ * @param {string} sourceTitle
+ */
+export function isJunkExtraTitle (sourceTitle) {
+  return JUNK_EXTRA_RE.test(String(sourceTitle || ''))
+}
+
+/**
+ * True when the path/name is an OVA, Special, or TVDB season-zero episode.
+ * @param {string} sourceTitle
+ */
+export function isContentExtraTitle (sourceTitle) {
+  const s = String(sourceTitle || '')
+  if (!s || isJunkExtraTitle(s)) return false
+  if (CONTENT_EXTRA_TOKEN_RE.test(s)) return true
+  if (/\bS00E\d{1,3}\b/i.test(s)) return true
+  if (/(?:^|[\\/])(?:OVA|OAD|Specials?|Extras?)(?:$|[\\/\s])/i.test(s)) return true
+  return false
+}
+
+/**
+ * Common disc extras that can look like numbered episodes.
+ * Includes both junk (NCOP/PV) and content extras (OVA/Special), so ordinary TV
+ * episode selection continues to ignore them.
+ * @param {string} sourceTitle
+ */
+export function isReleaseExtraTitle (sourceTitle) {
+  const s = String(sourceTitle || '')
+  return isJunkExtraTitle(s) || isContentExtraTitle(s)
+}
+
+/** Tokens that are numbers but never episode numbers. */
+const NOT_AN_EPISODE = /^(?:\d{3,4}p|x?26[45]|av1|hevc|avc|10bit|8bit|aac|flac|opus|ddp?\d?|h\.?26[45])$/i
+
+/**
+ * Episode number for one file inside a release, by name.
+ *
+ * Tries the strict markers first, then a padded trailing number — batch files are
+ * routinely `Show_07.mkv` or `Show 07 (BD).mkv`, which carry no dash and no SxxExx.
+ * Anything that parses as a resolution, codec or year is refused, and extras
+ * (NCOP/PV/menu) never count. Content extras (OVA/Special) are skipped unless
+ * `opts.allowContentExtras` is set — used when the AniList target is itself an OVA.
+ *
+ * @param {string} name file name, with or without path
+ * @param {{ allowContentExtras?: boolean }} [opts]
+ * @returns {number | null}
+ */
+export function episodeFromFileName (name, opts = {}) {
+  const eps = episodesFromFileName(name, opts)
+  return eps.length ? eps[0] : null
+}
+
+/**
+ * Every episode one file covers, ascending — `[]` when the name yields nothing.
+ *
+ * The multi-episode counterpart of {@link episodeFromFileName}, which stays
+ * single-valued for callers that only need "where does this file start".
+ *
+ * @param {string} name file name, with or without path
+ * @param {{ allowContentExtras?: boolean }} [opts]
+ * @returns {number[]}
+ */
+export function episodesFromFileName (name, opts = {}) {
+  const full = String(name || '')
+  const base = full.split(/[\\/]/).pop() || ''
+  if (!base) return []
+  if (isJunkExtraTitle(base) || isJunkExtraTitle(full)) return []
+  if (!opts.allowContentExtras && (isContentExtraTitle(base) || isContentExtraTitle(full))) {
+    return []
+  }
+
+  const explicit = pickEpisodeRun(base, full)
+  if (explicit.length) return explicit
+
+  // Scene OVA naming: `Wolfs.Rain.Ova. E29.Multi.mkv` — the number sits after the
+  // OVA token with no SxxExx / dashed form.
+  if (opts.allowContentExtras) {
+    const afterOva = base.match(/\b(?:OVAs?|OADs?|Specials?)\b[.\s_-]*E?(\d{1,3})\b/i)
+    if (afterOva) {
+      const n = Number(afterOva[1])
+      if (Number.isFinite(n) && n > 0) return [n]
+    }
+    // Season-tagged single OVA: `Mob Psycho 100 S2 OVA.mkv`. Without this, the bare
+    // scan latches onto the franchise number (100) and cannot tell S2 OVA from S00E01
+    // when both sit in the same parent pack.
+    const seasonOva = base.match(/\bS(\d{1,2})\s*OVAs?\b/i) || full.match(/\bS(\d{1,2})\s*OVAs?\b/i)
+    if (seasonOva) {
+      const n = Number(seasonOva[1])
+      if (Number.isFinite(n) && n > 0) return [n]
+    }
+  }
+
+  // Drop the extension and every bracketed tag before looking for a bare number, so
+  // `[1080p]` / `(BD 10bit)` cannot supply one.
+  const stem = base
+    .replace(/\.[a-z0-9]{2,4}$/i, '')
+    .replace(/\[[^\]]*\]/g, ' ')
+    .replace(/\([^)]*\)/g, ' ')
+
+  // `EP03` / `Ep3` glued to the number: the bare scan below needs a delimiter on both
+  // sides, so `FLCL.EP3(...)` and `Brotherhood - Ep01 [...]` parse as nothing at all.
+  // Only the `EP` spelling is safe to accept unspaced — a bare `E` would swallow the
+  // `E` in codec tags (`E-AC-3`), and `S01E03` is already handled by the explicit pass.
+  const epPrefix = stem.match(/(?:^|[\s._-])EP\s*(\d{1,3})(?=$|[\s._-]|[a-z])/i)
+  if (epPrefix) {
+    const n = Number(epPrefix[1])
+    if (Number.isFinite(n) && n > 0) return [n]
+  }
+
+  let found = null
+  for (const m of stem.matchAll(/(?:^|[\s._-])(\d{1,3})(?=$|[\s._-])/g)) {
+    const token = m[1]
+    if (NOT_AN_EPISODE.test(token)) continue
+    const n = Number(token)
+    if (!Number.isFinite(n) || n <= 0) continue
+    // Later wins: `Show 2 - 07` is season 2 episode 7, and the episode is the tail.
+    found = n
+  }
+  return found == null ? [] : [found]
+}
+
+/**
+ * Full path before basename, matching the single-value parser this replaced.
+ * @param {string} base
+ * @param {string} full
+ * @returns {number[]}
+ */
+function pickEpisodeRun (base, full) {
+  const fromFull = explicitEpisodesFromTitle(full)
+  if (fromFull.length) return fromFull
+  return explicitEpisodesFromTitle(base)
+}
+
+/**
+ * Prefer main-series files over season-zero / OVA siblings when both match the
+ * same episode number (S00E01 and S01E01 both parse as 1).
+ * @param {string[]} list
+ * @param {number[]} hits
+ */
+function preferMainOverExtras (list, hits) {
+  if (hits.length < 2) return hits
+  const main = hits.filter((i) => !isContentExtraTitle(list[i]))
+  return main.length ? main : hits
+}
+
+/**
+ * File indexes for an OVA / Special AniList target inside a parent-series pack.
+ *
+ * Restricts the search to content-extra files so S01E01 is never taken for an OVA
+ * ep1. When extras are numbered but none match the wanted list (absolute OVA
+ * numbering with no ani.zip map), every content-extra file is selected — short
+ * OVA runs are a few hundred MB, and downloading the whole season pack instead is
+ * far worse.
+ *
+ * `extrasKind: 'mini'` further prefers mini / S00 / Specials files and drops
+ * franchise OVA featurettes (REIGEN, S2 OVA) that share the same parent pack.
+ *
+ * @param {string[]} list
+ * @param {Set<number>} wanted
+ * @param {{ extrasKind?: string | null }} [opts]
+ * @returns {number[]}
+ */
+function wantedExtrasFileIndexes (list, wanted, opts = {}) {
+  /** @type {{ i: number, ep: number | null }[]} */
+  const extras = []
+  for (let i = 0; i < list.length; i++) {
+    const name = list[i]
+    if (isJunkExtraTitle(name)) continue
+    if (!isContentExtraTitle(name)) continue
+    extras.push({ i, ep: episodeFromFileName(name, { allowContentExtras: true }) })
+  }
+  if (!extras.length) {
+    // Pack claims "+ OVA" but files are untagged — fall back to ordinary matching
+    // with content extras allowed so a lone `Show OVA.mkv` still resolves.
+    return matchWantedEpisodes(list, wanted, { allowContentExtras: true })
+  }
+
+  let pool = extras
+  if (opts.extrasKind === 'mini') {
+    const miniLike = (n) => /\bminis?\b/i.test(n) || /ミニ/.test(n)
+    const specialsLike = (n) =>
+      /\bS00E\d{1,3}\b/i.test(n) ||
+      /[\\/]Specials?(?:[\\/]|$)/i.test(n) ||
+      /\bSpecials?\b/i.test(n)
+    const ovaFeaturette = (n) =>
+      /\bREIGEN\b/i.test(n) ||
+      /\bS2\s*OVA\b/i.test(n) ||
+      /[\\/]OVA(?:[\\/]|$)/i.test(n)
+    const named = extras.filter((e) => miniLike(list[e.i]))
+    const specials = extras.filter((e) => specialsLike(list[e.i]) && !ovaFeaturette(list[e.i]))
+    if (named.length) pool = named
+    else if (specials.length) pool = specials
+    else pool = extras.filter((e) => !ovaFeaturette(list[e.i]))
+    if (!pool.length) return []
+  }
+
+  const hits = pool.filter((e) => e.ep != null && wanted.has(e.ep)).map((e) => e.i)
+  if (hits.length) return hits
+
+  // No episode overlap (Wolf's Rain OVA E27–E30 vs wanted [1]): take the extras.
+  return pool.map((e) => e.i)
+}
+
+/**
+ * @param {string[]} list
+ * @param {Set<number>} wanted
+ * @param {{ allowContentExtras?: boolean }} [opts]
+ */
+function matchWantedEpisodes (list, wanted, opts = {}) {
+  /** @type {number[]} */
+  const hits = []
+  let anyParsed = false
+  for (let i = 0; i < list.length; i++) {
+    // Multi-episode files (`S01E02E03`) must match on any episode they carry, not just
+    // the one they open with, or the second of every pair looks absent and the caller
+    // falls back to taking the entire pack.
+    const eps = episodesFromFileName(list[i], opts)
+    if (!eps.length) continue
+    anyParsed = true
+    if (eps.some((ep) => wanted.has(ep))) hits.push(i)
+  }
+  if (!anyParsed || !hits.length) return []
+  return preferMainOverExtras(list, hits)
+}
+
+/**
+ * Which files in a release cover the wanted episodes.
+ *
+ * Returns indexes into `names`. Empty means "no opinion" — callers must treat that as
+ * take-everything rather than take-nothing, because a pack whose names we cannot read
+ * is still a legitimate download.
+ *
+ * @param {string[]} names
+ * @param {Array<number | string>} episodes wanted episode numbers
+ * @param {{ extrasTarget?: boolean, extrasKind?: string | null }} [opts] set when the
+ *   AniList entry is an OVA/Special being pulled from a parent-series pack
+ * @returns {number[]}
+ */
+export function wantedEpisodeFileIndexes (names, episodes, opts = {}) {
+  const list = Array.isArray(names) ? names : []
+  const wanted = new Set(
+    (episodes || []).map((e) => Number(e)).filter((n) => Number.isFinite(n) && n > 0)
+  )
+  if (!wanted.size || !list.length) return []
+
+  if (opts.extrasTarget) {
+    return wantedExtrasFileIndexes(list, wanted, { extrasKind: opts.extrasKind || null })
+  }
+  return matchWantedEpisodes(list, wanted)
+}

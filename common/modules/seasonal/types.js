@@ -19,6 +19,7 @@
  * @property {boolean} allowRemake
  * @property {number} [hostTimeoutMs] Per-host cascade timeout in ms
  * @property {'2160' | '1080' | '720' | '540' | '480' | ''} resolution
+ * @property {'' | 'tiny' | 'mini' | 'standard' | 'huge'} [autoGrabSize] preferred download size band for unattended grabs
  * @property {SortEngineSettings} [sortEngine]
  * @property {number} pollIntervalSec
  * @property {{ start: string, end: string } | null} quietHours
@@ -40,6 +41,7 @@
  * }} [usenet]
  * @property {Record<number, {
  *   preferredGroup?: string,
+ *   autoGrabGroup?: string,
  *   enabled?: boolean,
  *   allowUntrusted?: boolean,
  *   titleOverrides?: string[],

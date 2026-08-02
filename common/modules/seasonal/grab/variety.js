@@ -1,0 +1,439 @@
+/**
+ * Variety ordering for the search modal.
+ *
+ * The comparator in `sortEngine.js` answers "which release is best?". That is the right
+ * question for unattended grabbing, which picks exactly one thing and nobody is watching —
+ * but it is the wrong question for a list a person is reading. Ranked purely by score, the
+ * top of the list fills with near-identical releases: five encodes of the same source from
+ * five groups, differing by a few points nobody can see. Somebody who wants a 400 MB
+ * mini-encode, or a 20 GB remux, has to scroll past all of it.
+ *
+ * So the ranking is left exactly as it is and the *display* is diversified: the top slots are
+ * chosen to span as many kinds of release as the results contain. Nothing here changes what
+ * a download picks — every download still takes the comparator's best.
+ *
+ * Only `releaseQuality.js` is imported, which has no imports of its own, so this stays
+ * loadable in the plain-Node selftest.
+ */
+import { detectCodec, detectSourceClass } from './releaseQuality.js'
+// Generated data, no imports of its own — keeps this module loadable in the plain-Node selftest.
+// Via the tier, not the generated data file — the tier's set is refreshed from GitHub at
+// startup, so importing the raw seed here would pin the head to whatever was last scraped.
+import { isFansubGroup } from './fansubTier.js'
+
+/** How many leading slots the variety pass arranges. Beyond this, pure comparator order. */
+export const VARIETY_TOP_N = 10
+
+/**
+ * Slots reserved for disc sources before diversification begins.
+ *
+ * Blu-ray leads because it is a better *source* outright rather than a better encode of the
+ * same source — a different master, not a judgement call. Two slots, not more: a popular
+ * show can have forty Blu-ray encodes, and letting them take the shelf reproduces exactly
+ * the uniformity this exists to break.
+ */
+export const BD_LEAD_SLOTS = 2
+
+/**
+ * How many entries one release group may hold in the arranged region.
+ *
+ * A group that posts a release in five flavours would otherwise crowd out four other groups
+ * while adding almost nothing — its five entries are far more alike than five groups' would
+ * be. The cap applies only to the arranged slots; the rest of the list is unrestricted.
+ */
+export const MAX_PER_GROUP_IN_TOP = 1
+
+/**
+ * How many disc-sourced rows the arranged head may contain in total.
+ *
+ * Three leaves room for the two lead slots (best remux, best Blu-ray encode) plus one more,
+ * while still guaranteeing the rest of the head goes to other kinds — WEB, web-rip and the
+ * mini-encodes that were being squeezed out entirely.
+ */
+export const MAX_DISC_IN_TOP = 3
+
+/**
+ * Slots reserved for an actual fansub group.
+ *
+ * Fansub releases are a different kind of thing from the re-encodes that dominate a modern
+ * pool: an original translation with typeset signs and songs, rather than a re-mux of a
+ * streaming service's subtitles. They are also rare — a handful of groups still working, a
+ * few releases each — so on score alone they are buried under fifty Erai-raws and SubsPlease
+ * rips of the same episode, which is exactly the uniformity the variety pass exists to break.
+ *
+ * One slot. There are seldom two worth showing, and the list belongs to the whole pool.
+ */
+export const FANSUB_LEAD_SLOTS = 1
+
+/** Source classes that count against `MAX_DISC_IN_TOP`. */
+const DISC_SOURCES = new Set(['bd', 'remux'])
+
+/**
+ * Size-per-episode boundaries for a *24-minute* TV episode, in bytes.
+ *
+ * The names are user-facing — they label the download-size preference — so the boundaries
+ * are round decimal megabytes rather than the binary thresholds that were here before, and
+ * they match how releases actually cluster: sub-300 MB micro-encodes, ~500 MB mini-encodes,
+ * the ~1.4 GB standard WEB release, and everything Blu-ray-sized above that.
+ *
+ * Movies and shorts are not 24 minutes. Callers pass the media's AniList `duration` so
+ * `sizeBand` scales these ceilings linearly — otherwise every feature film (4–8 GB encodes)
+ * lands in `huge` and AutoGrab's "standard" preference never finds a match.
+ */
+const SIZE_BANDS_AT_24MIN = [
+  ['tiny', 300 * 1000 * 1000],
+  ['mini', 500 * 1000 * 1000],
+  ['standard', 2000 * 1000 * 1000]
+]
+
+/** Runtime the hardcoded band ceilings were measured against. */
+export const REFERENCE_EPISODE_MINUTES = 24
+
+/** Fallback when AniList left `duration` null on a movie entry. */
+const MOVIE_DURATION_FALLBACK = 90
+
+/** The bands a user can ask AutoGrab to prefer, smallest first. */
+export const SIZE_BAND_NAMES = /** @type {const} */ (['tiny', 'mini', 'standard', 'huge'])
+
+/**
+ * How far to stretch the 24-minute band ceilings for this runtime.
+ *
+ * @param {number | null | undefined} episodeMinutes
+ * @returns {number}
+ */
+export function sizeBandScale (episodeMinutes) {
+  const m = Number(episodeMinutes)
+  if (!Number.isFinite(m) || m <= 0) return 1
+  // Clamp absurd AniList outliers (multi-hour "episodes", 0-minute stubs) so ceilings stay sane.
+  const clamped = Math.min(Math.max(m, 1), 240)
+  return clamped / REFERENCE_EPISODE_MINUTES
+}
+
+/**
+ * Best available episode runtime for size banding.
+ *
+ * Prefers AniList `duration`. When that is missing on a MOVIE, assume ~90 minutes so a
+ * feature film is not judged against 24-minute TV ceilings (which would call every encode
+ * "huge").
+ *
+ * @param {{ duration?: number | null, format?: string | null } | null | undefined} mediaOrTarget
+ * @returns {number}
+ */
+export function episodeMinutesForSize (mediaOrTarget) {
+  const d = Number(mediaOrTarget?.duration)
+  if (Number.isFinite(d) && d > 0) return d
+  const fmt = String(mediaOrTarget?.format || '').toUpperCase()
+  if (fmt === 'MOVIE') return MOVIE_DURATION_FALLBACK
+  return REFERENCE_EPISODE_MINUTES
+}
+
+/**
+ * Rough size class per episode.
+ *
+ * Per episode, not per file: a 20 GB season pack and a 20 GB single episode are wildly
+ * different things, and banding on total size would call them the same. Bands are coarse on
+ * purpose — the point is only to notice that two releases are *different kinds of thing*,
+ * not to rank them.
+ *
+ * @param {number} bytesPerEpisode
+ * @param {number | null | undefined} [episodeMinutes] AniList duration; scales the 24-min ceilings
+ * @returns {'tiny' | 'mini' | 'standard' | 'huge' | 'unknown'}
+ */
+export function sizeBand (bytesPerEpisode, episodeMinutes) {
+  const n = Number(bytesPerEpisode)
+  if (!Number.isFinite(n) || n <= 0) return 'unknown'
+  const scale = sizeBandScale(episodeMinutes)
+  for (const [name, ceiling] of SIZE_BANDS_AT_24MIN) {
+    if (n < ceiling * scale) return /** @type {any} */ (name)
+  }
+  return 'huge'
+}
+
+/**
+ * What kind of release this is, for the purpose of telling it apart from another.
+ *
+ * Source, codec and size band together — the three axes a viewer actually chooses between.
+ * Resolution is deliberately excluded: it is already a hard gate above the score when the
+ * user has picked one, so spreading across it would offer resolutions they ruled out.
+ *
+ * @param {any} candidate
+ * @param {number | null | undefined} [episodeMinutes]
+ * @returns {string}
+ */
+export function varietyProfile (candidate, episodeMinutes) {
+  const title = candidate?.title || ''
+  const parsed = candidate?.parseObject || candidate?.parsed || null
+  const source = detectSourceClass(title, parsed)
+  const codec = detectCodec(title, parsed) || 'unknown'
+  return `${source}|${codec}|${sizeBand(bytesPerEpisode(candidate), episodeMinutes)}`
+}
+
+/**
+ * Whether enough is known about a release to call it a *different kind* of thing.
+ *
+ * Diversifying on unknowns actively backfires. "Unidentified" is a distinct profile string,
+ * so a naive greedy pass treats every badly-labelled release as a fresh kind worth a slot,
+ * and promotes exactly the rows nobody can evaluate. Measured on Death Note and Cowboy
+ * Bebop, that put raw disc images — `[BDMV] Death Note`, `Steins;Gate 2xBD50 2xBD25` — into
+ * the top five, which are not even playable episode files.
+ *
+ * A release still ranks normally when this is false; it just cannot *claim a variety slot*
+ * on the strength of what we failed to read.
+ *
+ * @param {any} candidate
+ * @returns {boolean}
+ */
+export function isIdentifiable (candidate) {
+  const title = candidate?.title || ''
+  const parsed = candidate?.parseObject || candidate?.parsed || null
+  return detectSourceClass(title, parsed) !== 'unknown' || !!detectCodec(title, parsed)
+}
+
+/**
+ * Size per episode — a pack's total divided by what it covers.
+ *
+ * Exported because `sortEngine.js` needs the same arithmetic for the download-size
+ * preference, and two copies of it would drift.
+ *
+ * @param {any} candidate
+ * @returns {number}
+ */
+export function bytesPerEpisode (candidate) {
+  const size = Number(candidate?.size)
+  if (!Number.isFinite(size) || size <= 0) return 0
+  const eps = Number(candidate?.episodesCovered)
+  return Number.isFinite(eps) && eps > 1 ? size / eps : size
+}
+
+/**
+ * Folded group name, or `''` when the release is not attributed to one.
+ *
+ * Unattributed releases must not share a key. Upstream folds everything it cannot identify
+ * to the single label "No Group", and treating that as one group would cap a whole pool of
+ * unrelated releases at one slot — suppressing variety among exactly the rows that most
+ * need spreading. Measured on real pools, "No Group" is the *majority* key, so this is the
+ * common case rather than an edge one.
+ *
+ * @param {any} candidate
+ * @returns {string}
+ */
+function groupKey (candidate) {
+  const g = candidate?.parseObject?.release_group ??
+    candidate?.parsed?.releaseGroup ??
+    candidate?.releaseGroup ?? ''
+  const folded = String(g).trim().toLowerCase().replace(/[^a-z0-9]/g, '')
+  return folded === 'nogroup' || folded === 'unknown' ? '' : folded
+}
+
+
+/**
+ * Arrange the head of an already-ranked list to show as many kinds of release as possible.
+ *
+ * Takes the comparator's order as given — every candidate's *quality* judgement is already
+ * made, and this only chooses which of the good ones to show first. The list is never
+ * filtered: everything not promoted keeps its ranked position behind the arranged head, so
+ * no release becomes unreachable.
+ *
+ * @param {any[]} ranked already sorted best-first
+ * @param {{ pinned?: (candidate: any) => boolean, topN?: number, bdLead?: number, perGroup?: number, maxDisc?: number, fansubLead?: number, episodeMinutes?: number | null }} [opts]
+ * @returns {any[]}
+ */
+export function diversifyTop (ranked, opts = {}) {
+  const list = Array.isArray(ranked) ? ranked.slice() : []
+  if (list.length < 3) return list
+
+  const topN = Math.max(0, opts.topN ?? VARIETY_TOP_N)
+  const bdLead = Math.max(0, opts.bdLead ?? BD_LEAD_SLOTS)
+  const perGroup = Math.max(1, opts.perGroup ?? MAX_PER_GROUP_IN_TOP)
+  const maxDisc = Math.max(0, opts.maxDisc ?? MAX_DISC_IN_TOP)
+  const fansubLead = Math.max(0, opts.fansubLead ?? FANSUB_LEAD_SLOTS)
+  const episodeMinutes = opts.episodeMinutes
+  if (!topN) return list
+
+  /**
+   * Rows the user or a curator already decided about — the recently played release, the
+   * group this show was last taken from, an alive SeaDex pick. Those lead for reasons that
+   * have nothing to do with variety, and reordering them would override a stated preference
+   * with a presentational one.
+   */
+  const isPinned = typeof opts.pinned === 'function' ? opts.pinned : () => false
+  /** @type {any[]} */
+  const head = []
+  /** @type {any[]} */
+  const pool = []
+  for (const c of list) (isPinned(c) ? head : pool).push(c)
+
+  const slots = topN - head.length
+  if (slots <= 0) return [...head, ...pool]
+
+  const taken = new Set()
+  const profiles = new Set()
+  const groupCounts = new Map()
+  /** @type {any[]} */
+  const arranged = []
+
+  let discCount = 0
+
+  /**
+   * Per-row facts, computed once.
+   *
+   * Every predicate below runs inside a `findIndex`, so each was re-deriving its answer on
+   * roughly `topN × pool` rows — about a thousand regex passes over titles for a 100-row
+   * pool, per search, to produce values that cannot change while the loop runs. Keyed by the
+   * row object, so identity is the cache key and nothing needs invalidating.
+   *
+   * @type {Map<any, { profile: string, disc: boolean, identifiable: boolean, group: string }>}
+   */
+  const facts = new Map()
+  const factsFor = (candidate) => {
+    let f = facts.get(candidate)
+    if (!f) {
+      const title = candidate?.title || ''
+      const parsed = candidate?.parseObject || candidate?.parsed || null
+      const source = detectSourceClass(title, parsed)
+      const rawGroup = candidate?.parseObject?.release_group ??
+        candidate?.parsed?.releaseGroup ?? candidate?.releaseGroup ?? ''
+      f = {
+        profile: varietyProfile(candidate, episodeMinutes),
+        disc: DISC_SOURCES.has(source),
+        identifiable: source !== 'unknown' || !!detectCodec(title, parsed),
+        group: groupKey(candidate),
+        fansub: isFansubGroup(rawGroup)
+      }
+      facts.set(candidate, f)
+    }
+    return f
+  }
+
+  const isDiscRow = (candidate) => factsFor(candidate).disc
+
+  const claim = (candidate, index) => {
+    const f = factsFor(candidate)
+    taken.add(index)
+    profiles.add(f.profile)
+    if (f.group) groupCounts.set(f.group, (groupCounts.get(f.group) || 0) + 1)
+    if (f.disc) discCount++
+    arranged.push(candidate)
+  }
+
+  const groupIsFull = (candidate) => {
+    const { group } = factsFor(candidate)
+    return !!group && (groupCounts.get(group) || 0) >= perGroup
+  }
+
+  /**
+   * Disc rows are bounded across the whole arranged head, not only the lead slots.
+   *
+   * Without this the head fills with Blu-rays. `varietyProfile` is source|codec|sizeBand, so
+   * BD-avc, BD-av1 and BD-hevc are three *different kinds* and phase 2 happily takes all of
+   * them — measured on Mushoku Tensei, 8 of the top 10 were disc across 10 distinct
+   * profiles, every one of them "new". `bdLead` only ever bounded phase 1.
+   *
+   * The cap is the targeted fix. Coarsening the profile instead would also collapse
+   * distinctions the spread depends on elsewhere.
+   */
+  const discIsFull = () => discCount >= maxDisc
+
+  // 1. Disc sources lead, bounded. Best remux and best Blu-ray encode, in that order, so the
+  //    two disc kinds are both represented rather than the top two encodes of one kind.
+  for (const want of ['remux', 'bd']) {
+    if (arranged.length >= Math.min(bdLead, slots)) break
+    const i = pool.findIndex((c, idx) =>
+      !taken.has(idx) && detectSourceClass(c?.title || '', c?.parseObject || c?.parsed || null) === want
+    )
+    if (i >= 0) claim(pool[i], i)
+  }
+
+  // 1b. One slot for a real fansub group, if the pool has one at all.
+  //
+  //     After the disc lead rather than before it: a Blu-ray is a better *source*, which is
+  //     an objective difference, while a fansub is a different *kind of thing* — the reason
+  //     to show it is that it exists, not that it scores well. It would otherwise never
+  //     surface: the groups still working release a handful of episodes against dozens of
+  //     re-encodes of the same source.
+  if (arranged.length < slots && fansubLead > 0) {
+    const i = pool.findIndex((c, idx) => !taken.has(idx) && factsFor(c).fansub)
+    if (i >= 0) claim(pool[i], i)
+  }
+
+  // 2. Fill the rest with the best candidate of each kind not yet represented. Only rows we
+  //    can actually describe compete for these slots — see `isIdentifiable`.
+  while (arranged.length < slots) {
+    let pick = pool.findIndex((c, idx) =>
+      !taken.has(idx) && factsFor(c).identifiable && !profiles.has(factsFor(c).profile) &&
+      !groupIsFull(c) && !(discIsFull() && factsFor(c).disc)
+    )
+    // Every kind already shown: relax the group cap before giving up, so a list dominated by
+    // one prolific group still fills its slots rather than ending short. The disc cap is not
+    // relaxed here — running out of *kinds* is not a reason to show a fourth Blu-ray.
+    if (pick < 0) {
+      pick = pool.findIndex((c, idx) =>
+        !taken.has(idx) && factsFor(c).identifiable && !profiles.has(factsFor(c).profile) &&
+        !(discIsFull() && factsFor(c).disc)
+      )
+    }
+    // Nothing new left to show at all — phase 3 finishes the head.
+    if (pick < 0) break
+    claim(pool[pick], pick)
+  }
+
+  /**
+   * 3. Head still short: finish it in ranked order, still honouring the disc cap.
+   *
+   * Without this the cap is undone the moment it bites. Phase 2 stops as soon as no new
+   * *kind* remains, and everything unarranged is appended in plain ranked order — which on a
+   * disc-heavy pool is more disc, straight back into the visible head. The cap would bound
+   * the arrangement and change nothing the user sees.
+   *
+   * Non-disc rows are preferred only while the cap is exceeded; once no non-disc row is
+   * left, disc rows fill the rest rather than leaving the head short.
+   */
+  while (arranged.length < slots) {
+    let pick = pool.findIndex((c, idx) => !taken.has(idx) && !(discIsFull() && isDiscRow(c)))
+    if (pick < 0) pick = pool.findIndex((_, idx) => !taken.has(idx))
+    if (pick < 0) break
+    claim(pool[pick], pick)
+  }
+
+  const rest = pool.filter((_, idx) => !taken.has(idx))
+  return [...head, ...arranged, ...rest]
+}
+
+/**
+ * Put the "Best Release" badge on exactly one row: the best match that is not a curated pick.
+ *
+ * SeaDex rows are already marked as curated and lead the list on their own merit, so the
+ * badge is most useful one step down — it answers "and if you don't want the curated one,
+ * which is best?". That is also the row AutoGrab will take.
+ *
+ * Extracted from the component because the rule was wrong there in a way a unit test catches
+ * instantly and a reading does not. The loop skipped SeaDex rows with a bare `continue`, so a
+ * SeaDex row that `judgeModalResults` had already crowned kept `type: 'best'` while a second
+ * row was crowned as well — **two** Best Release badges on the same list, on 16 of 30 shows
+ * measured. Skipping a row for crowning and leaving its stale badge in place are different
+ * things, and the `continue` conflated them.
+ *
+ * Mutates `type` in place, matching how the rows are rendered.
+ *
+ * @param {any[]} rows display rows in final ranked order
+ * @returns {any[]} the same array
+ */
+export function crownBestRelease (rows) {
+  const list = Array.isArray(rows) ? rows : []
+  let crowned = false
+  for (const r of list) {
+    // Curated rows never take the badge — but they must still lose a stale one.
+    //
+    // Packs are *not* excluded. The old code skipped `type === 'batch'`, which nothing ever
+    // set, so the branch was dead; turning batch detection on would have made two thirds of
+    // all rows ineligible. The comparator ranks a pack equally with a single episode on
+    // purpose — only the wanted episode's files are downloaded out of one — so the best
+    // release genuinely can be a pack.
+    if (r?.seadex) {
+      if (r?.type === 'best') r.type = 'alt'
+      continue
+    }
+    if (!crowned) { r.type = 'best'; crowned = true } else if (r.type === 'best') r.type = 'alt'
+  }
+  return list
+}
