@@ -1,10 +1,14 @@
 <script>
   import { Earth, WifiOff, CloudAlert } from 'lucide-svelte'
   import { status } from '@/modules/networking.js'
+  import { fallbackSource } from '@/modules/providers/fallback/fallback.js'
   import { SUPPORTS } from '@/modules/support.js'
   import { onDestroy } from 'svelte'
 
   let transition = true
+
+  // During an AniList outage, say where the metadata on screen is actually coming from.
+  $: outageLabel = $status === 'offline' ? 'Offline' : $fallbackSource ? `AniList Outage — via ${$fallbackSource}` : 'AniList Outage'
   $: {
     const root = document.documentElement
     if ($status.match(/offline/i)) root.style.setProperty('--wrapper-offset', 'calc(var(--statusbar-height) + var(--safe-area-top))')
@@ -31,7 +35,7 @@
       <span class='ml-10 font-weight-semi-bold font-size-16'>Connection Restored</span>
     {:else if $status.match(/offline/i)}
       <svelte:component this={$status === 'offline' ? WifiOff : CloudAlert} size='1.8rem' strokeWidth='2.5' />
-      <span class='ml-10 font-weight-semi-bold font-size-16'>{$status === 'offline' ? 'Offline' : 'AniList Outage'}</span>
+      <span class='ml-10 font-weight-semi-bold font-size-16'>{outageLabel}</span>
     {/if}
   </div>
 </div>

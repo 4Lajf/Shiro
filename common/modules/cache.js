@@ -1088,6 +1088,7 @@ class Cache {
    * @param {keyof typeof caches} cache The name of the cache (object store).
    * @param {string} key The unique key to identify the cached entry.
    * @param {Object} [vars] The variables associated with the cached data if applicable, this can include filters, query parameters, or context-specific data.
+   *   Set `vars.offlineWritable` when the data comes from a provider that is demonstrably up while another one is down (see the backup metadata provider) — otherwise nothing is written while offline, since responses produced during an outage are normally degraded.
    * @param {Object} data The data to be cached, this is the primary content to store for the key. Preferably this should be a promise as it will be handled before caching.
    * @param {number} expiry The expiration timestamp for the cache entry in milliseconds since the epoch, once the current time exceeds this value the entry is considered expired.
    * @returns {Promise<Object>} A promise that resolves when the caching operation is complete.
@@ -1108,7 +1109,7 @@ class Cache {
         return this.cachedEntry(cache, key, true)
       }
       const cacheRes = deepClone(res)
-      if (this.status?.value?.match(/offline/i) || (!variables?.mappings && (!res || ((res.errors?.length > 0) && !res.errors?.[0]?.title?.match(/record not found/i))))) return this.cachedEntry(cache, key, true) || res
+      if ((this.status?.value?.match(/offline/i) && !variables?.offlineWritable) || (!variables?.mappings && (!res || ((res.errors?.length > 0) && !res.errors?.[0]?.title?.match(/record not found/i))))) return this.cachedEntry(cache, key, true) || res
       if (cache !== caches.QUERY_RECOMMENDATIONS || this.general.value.settings.queryComplexity === 'Complex') {
         if (res?.data?.Page?.media) {
           cacheRes.data.Page.media = cacheRes.data.Page.media.map(media => media.id)

@@ -146,6 +146,12 @@
     <label for='offline-sync'>{settings.offlineSync ? 'On' : 'Off'}</label>
   </div>
 </SettingCard>
+<SettingCard title='Backup Metadata' description='When AniList is down, load anime details from Kitsu, MyAnimeList and ani.zip instead of showing only what you already have cached. Your list, progress and scores still come from AniList and stay untouched until it returns.'>
+  <div class='custom-switch fit-content'>
+    <input type='checkbox' id='fallback-metadata' bind:checked={settings.fallbackMetadata} />
+    <label for='fallback-metadata'>{settings.fallbackMetadata ? 'On' : 'Off'}</label>
+  </div>
+</SettingCard>
 <SettingCard title='Query Complexity' description="Complex queries result in slower loading times but help in reducing the chances of hitting AniList's rate limit. Simple queries split up the requests into multiple queries which are requested as needed.">
   <div>
     <select class='form-control bg-dark mw-180 w-180 text-truncate' bind:value={settings.queryComplexity}>
