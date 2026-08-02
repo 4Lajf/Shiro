@@ -3077,13 +3077,24 @@ export function titlesLooselyMatch (a, b) {
           }
           // Remake / arc qualifiers: "fullmetalalchemist" ⊈ "…brotherhood"
           // (2003 vs Brotherhood). Rest ≥8 keeps caramelise↔carameliser (rest 1).
-          if (longKey.startsWith(shortKey) && longKey.length - shortKey.length >= 8) continue
+          // Exception: "…final" ⊂ "…finalepisode…" is the same finale ONA subtitle
+          // ("Eureka Seven AO Final" vs "…Final Episode - Lord Don't Slow Me Down"),
+          // not a remake qualifier.
+          if (longKey.startsWith(shortKey) && longKey.length - shortKey.length >= 8) {
+            const rest = longKey.slice(shortKey.length)
+            if (rest.startsWith('episode')) return true
+            continue
+          }
           return true
         }
         // Long distinctive stems (14+) are safe even inside a longer release line
         // unless they are a remake-qualifier prefix (handled above via startsWith).
         if (shorter >= 14) {
-          if (longKey.startsWith(shortKey) && longKey.length - shortKey.length >= 8) continue
+          if (longKey.startsWith(shortKey) && longKey.length - shortKey.length >= 8) {
+            const rest = longKey.slice(shortKey.length)
+            if (rest.startsWith('episode')) return true
+            continue
+          }
           return true
         }
         // Require substantial overlap; reject tiny stems inside long titles

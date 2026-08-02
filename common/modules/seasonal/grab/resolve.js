@@ -42,8 +42,16 @@ function looksLikeWholeSeriesRelease (title, targetTitles = []) {
   if (!t) return false
   // Names one specific episode (`S01E05`, ` - 05 `) → a single, not a series rip.
   if (explicitEpisodeFromTitle(t)) return false
+  // Season-zero packs are specials / theatrical pairs (GitS SAC `- S00`), never a TV series rip.
+  // `\bS\d+\b` is stripped below for span digits, which would otherwise make S00 look unlabeled.
+  if (/\bS00\b|\bSeason\s*0(?:\D|$)/i.test(t)) return false
   // "+ OVA" / "& Specials" means series *plus* extras — still the series.
   const seriesPlusExtras = /[+&]\s*(?:OVA|ONA|Specials?|Movies?|SPs?)\b/i.test(t)
+  const seasonPair = /\bS\d{1,2}\s*\+\s*S\d{1,2}\b/i.test(t)
+  // Named multi-work joins (`Film A + Film B`) are not whole-series rips. Checked on the
+  // raw title because long titles often live inside `[…]` brackets that are stripped below
+  // (JimmyThicc LoGH: `[My Conquest … + Overture …]`).
+  if (!seriesPlusExtras && !seasonPair && looksLikeNamedMultiWorkJoin(t)) return false
   // The extras words say "this release is an extra of some *other* show". They cannot
   // say that about a show whose own name carries the word: the whole AniList entry for
   // `Puzzle & Dragons CM` is two commercials, and vetoing on "CM" rejected the one
@@ -74,6 +82,32 @@ function looksLikeWholeSeriesRelease (title, targetTitles = []) {
   // Whatever standalone digit run survives that is an episode number.
   if (/(?:^|[\s\-_])\d{1,3}(?:v\d)?(?:$|[\s\-_.])/.test(withoutSpan)) return false
   return true
+}
+
+/**
+ * Two long title fragments joined by `+` / `&` (often inside brackets) name distinct works,
+ * not an unlabeled series rip. Short codec joins (`BD + FLAC`) stay allowed.
+ * @param {string} title
+ */
+function looksLikeNamedMultiWorkJoin (title) {
+  const s = String(title || '')
+  // Prefer bracket bodies — scene packs put film titles there.
+  const bodies = [...s.matchAll(/\[([^\]]+)\]/g)].map((m) => m[1])
+  const candidates = bodies.length ? bodies : [s]
+  for (const body of candidates) {
+    if (/[+&]\s*(?:OVA|ONA|Specials?|Movies?|SPs?)\b/i.test(body)) continue
+    if (/\bS\d{1,2}\s*\+\s*S\d{1,2}\b/i.test(body)) continue
+    const parts = body.split(/\s*[+&]\s*/).map((p) => p.trim()).filter(Boolean)
+    if (parts.length < 2) continue
+    const letterCount = (p) => (p.match(/[A-Za-z]/g) || []).length
+    // Both sides must look like titles (≥10 letters), not `1080p` / `FLAC` / `Dual Audio`.
+    if (parts.some((p) => letterCount(p) < 10)) continue
+    if (parts.every((p) => /^(?:dual\s*audio|flac|aac|opus|dts|truehd|atmos|hevc|x26[45]|bluray|web-?dl|remux|10bit)\b/i.test(p))) {
+      continue
+    }
+    return true
+  }
+  return false
 }
 
 /**

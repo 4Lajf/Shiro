@@ -531,7 +531,7 @@ export default class TorrentClient extends WebTorrent {
     const files = torrent.files.filter(file => !file._destroyed)
     if (!files.length) return false
 
-    const names = files.map(file => file.name || file.path || '')
+    const names = files.map(file => file.path || file.name || '')
     const wanted = torrent._wantedEpisodes
     const indexes = wanted?.length
       ? wantedEpisodeFileIndexes(names, wanted, torrent._extrasTarget
@@ -540,6 +540,12 @@ export default class TorrentClient extends WebTorrent {
       : []
 
     if (!indexes.length) {
+      // Empty selection used to silently select the whole pack — expensive and wrong when
+      // the pack simply does not contain the episode (or the parser missed `01xNN` / ranges).
+      const videoCount = names.filter((n) => videoRx.test(n)).length
+      if (wanted?.length && videoCount > 1) {
+        debug(`No episode file match for ${wanted.join(',')} in ${videoCount}-file pack ${torrent.infoHash} — selecting all videos (whole-pack fallback)`)
+      }
       for (const file of files) file.select()
       return false
     }

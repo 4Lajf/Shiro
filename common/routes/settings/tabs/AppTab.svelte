@@ -146,7 +146,7 @@
     <label for='offline-sync'>{settings.offlineSync ? 'On' : 'Off'}</label>
   </div>
 </SettingCard>
-<SettingCard title='Backup Metadata' description='When AniList is down, load anime details from Kitsu, MyAnimeList and ani.zip instead of showing only what you already have cached. Your list, progress and scores still come from AniList and stay untouched until it returns.'>
+<SettingCard title='Backup Metadata' description='When AniList is unreachable without a login (or for everyone during a full outage), load anime details from Kitsu, MyAnimeList (Jikan) and ani.zip instead of showing only cached titles. That backup data can be incomplete — missing synonyms, relations, and some titles. Log in with AniList to prefer the authenticated API when public access is limited. Your list, progress and scores still come from AniList and stay untouched until it returns.'>
   <div class='custom-switch fit-content'>
     <input type='checkbox' id='fallback-metadata' bind:checked={settings.fallbackMetadata} />
     <label for='fallback-metadata'>{settings.fallbackMetadata ? 'On' : 'Off'}</label>

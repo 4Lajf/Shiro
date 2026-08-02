@@ -1,9 +1,20 @@
 import { toast } from 'svelte-sonner'
 import { writable } from 'simple-store-svelte'
-import { settings } from '@/modules/settings.js'
+import { alToken, settings } from '@/modules/settings.js'
 import { codes, throttle, getRandomInt } from '@/modules/util.js'
 import Debug from 'debug'
 const trace = Debug('net:networking')
+
+/** AniList OAuth header when the user is signed in (same binding as `anilistClient.alRequest`). */
+function anilistAuthHeader () {
+  const token = alToken?.token
+  if (!token || alToken?.reauth) return {}
+  return { Authorization: token }
+}
+
+function hasAniListSession () {
+  return !!(alToken?.token && !alToken?.reauth)
+}
 
 let offlineController = new AbortController()
 const OFFLINE_ABORT_REASON = new DOMException('Failed to fetch: client is offline', 'AbortedOffline')
@@ -30,16 +41,16 @@ status.subscribe(_status => {
 
 // Intercepts all AniList fetch requests and returns a 403 outage response.
 // Uncomment the block below to simulate an AniList outage locally.
-const aniFetchTest = window.fetch
-window.fetch = async (url, ...args) => {
-  if (typeof url === 'string' && url.includes('anilist')) return new Response(
-    JSON.stringify({
-      errors: [{ message: 'The AniList API has been temporarily disabled due to severe stability issues. Please check the announcements channel in the official AniList Discord for more information.', status: 403 }] }),
-    { status: 403, headers: { 'Content-Type': 'application/json' }
-    }
-  )
-  return aniFetchTest(url, ...args)
-}
+// const aniFetchTest = window.fetch
+// window.fetch = async (url, ...args) => {
+//   if (typeof url === 'string' && url.includes('anilist')) return new Response(
+//     JSON.stringify({
+//       errors: [{ message: 'The AniList API has been temporarily disabled due to severe stability issues. Please check the announcements channel in the official AniList Discord for more information.', status: 403 }] }),
+//     { status: 403, headers: { 'Content-Type': 'application/json' }
+//     }
+//   )
+//   return aniFetchTest(url, ...args)
+// }
 
 const fetch = window.fetch
 const fetchError = (error) => isOffline(error) || isAnilistDown(error)
@@ -116,13 +127,16 @@ export const isOffline = newOutageChecker({
 
 export const isAnilistDown = newOutageChecker({
   key: 'Anilist API',
+  // Public GraphQL is sometimes gated (403) while OAuth still works — ping with the
+  // same Authorization header the app uses so a signed-in session is not marked offline.
   ping: (timeout = 2_000) => pingWith({
     url: 'https://graphql.anilist.co',
     options: {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',
-        'Accept': 'application/json'
+        'Accept': 'application/json',
+        ...anilistAuthHeader()
       },
       body: JSON.stringify({ query: `query { Page(page: 1, perPage: 1) { media { id } }}` })
     },
@@ -143,9 +157,25 @@ export const isAnilistDown = newOutageChecker({
   offlineEvent: 'offline_anilist',
   onlineEvent: 'online',
   retryRange: [15, 25],
-  outageToast: {
-    title: 'AniList Outage',
-    duration: 45_000
+  outageToast: (error) => {
+    if (hasAniListSession()) {
+      return {
+        title: 'AniList Outage',
+        description: error?.message || codes[error?.status || 403],
+        duration: 45_000
+      }
+    }
+    return {
+      title: 'AniList Unavailable',
+      description: 'Public AniList access is limited. Log in with AniList to keep full metadata — otherwise Shiru serves Kitsu / MAL (Jikan), which can be incomplete (missing synonyms, relations, and some titles).',
+      duration: 60_000,
+      action: {
+        label: 'Log in',
+        onClick: () => {
+          import('@/modules/navigation.js').then(({ modal }) => modal.open(modal.PROFILE))
+        }
+      }
+    }
   }
 })
 
@@ -195,10 +225,18 @@ function newOutageChecker({ key, ping, detect, offlineEvent, onlineEvent, retryR
         status.value = offlineEvent
         window.dispatchEvent(new CustomEvent(offlineEvent))
         if (outageToast) {
-          toast.error(outageToast.title, {
-            description: `${outageToast.description ? outageToast.description + '\n' : ''}${error.status || 429} - ${error.message || codes[error.status || 429]}`,
-            duration: outageToast.duration ?? 45_000
-          })
+          const opts = typeof outageToast === 'function' ? outageToast(error) : outageToast
+          if (opts) {
+            const { title, description, duration, action } = opts
+            const detail = description != null
+              ? description
+              : `${error.status || 429} - ${error.message || codes[error.status || 429]}`
+            toast.error(title, {
+              description: detail,
+              duration: duration ?? 45_000,
+              ...(action ? { action } : {})
+            })
+          }
         }
         if (!monitor) {
           monitor = (() => {

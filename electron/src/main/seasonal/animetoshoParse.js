@@ -101,7 +101,19 @@ export function mapAnimetoshoRow (row) {
   const title = String(row.title || row.torrent_name || row.name || '').trim()
   if (!title && !infoHash) return null
   const nzbUrl = row.nzb_url || row.nzb || null
-  const link = magnet || (infoHash ? `magnet:?xt=urn:btih:${infoHash}` : String(row.link || ''))
+  const mirrors = Array.isArray(row.ddl_mirrors)
+    ? row.ddl_mirrors.filter((m) => m && m.url && String(m.provider || '').toLowerCase() !== 'usenet')
+    : []
+  const torrentUrl = mirrors
+    .map((m) => String(m.url || '').trim())
+    .find((u) => /\.torrent(\?|#|$)/i.test(u) || /\/download\/\d+/i.test(u))
+    || (row.torrent_url ? String(row.torrent_url).trim() : '')
+    || (row.urls?.torrent ? String(row.urls.torrent).trim() : '')
+    || (/\.torrent(\?|#|$)/i.test(String(row.link || '')) ? String(row.link).trim() : '')
+  // Prefer HTTP .torrent when the index exposes one — magnets need a metadata round-trip.
+  const link = torrentUrl
+    || magnet
+    || (infoHash ? `magnet:?xt=urn:btih:${infoHash}` : String(row.link || ''))
   /**
    * `/json/v1/*` nests the AniDB ids one level down; the flat API puts them at the root.
    * Both are read so the mapper stays the single shape for every endpoint.

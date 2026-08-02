@@ -15,7 +15,8 @@ export function parseEpisodeField (raw) {
     return { single: null, lo: Math.min(...nums), hi: Math.max(...nums) }
   }
   const s = String(raw).trim()
-  const range = /^(\d+(?:\.\d+)?)\s*[-~–]\s*(\d+(?:\.\d+)?)$/.exec(s)
+  // Plain `01-12`, and Anitomy-style `039-E058` / `E039-E058` / `E39-E58`.
+  const range = /^(?:E)?(\d+(?:\.\d+)?)\s*[-~–]\s*(?:E)?(\d+(?:\.\d+)?)$/i.exec(s)
   if (range) {
     const a = Number(range[1])
     const b = Number(range[2])
@@ -23,8 +24,10 @@ export function parseEpisodeField (raw) {
       return { single: null, lo: Math.min(a, b), hi: Math.max(a, b) }
     }
   }
-  const n = Number(s)
-  if (Number.isFinite(n)) return { single: n, lo: null, hi: null }
+  const n = Number(s.replace(/^E/i, ''))
+  if (Number.isFinite(n) && /^(?:E)?\d+(?:\.\d+)?$/i.test(s)) {
+    return { single: n, lo: null, hi: null }
+  }
   return { single: null, lo: null, hi: null }
 }
 

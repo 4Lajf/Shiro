@@ -288,6 +288,11 @@ const englishOnly = (list) => (list || []).filter((it) => !it.fallbackLanguage)
  */
 export function mergeByHash (a, b) {
   const map = new Map()
+  const isHttpTorrent = (link) => {
+    const id = String(link || '')
+    return /^https?:\/\//i.test(id) && (/\.torrent(\?|#|$)/i.test(id) || /\/download\/\d+/i.test(id))
+  }
+  const isMagnet = (link) => /^magnet:/i.test(String(link || ''))
   for (const it of [...(a || []), ...(b || [])]) {
     const kind = it.kind || 'torrent'
     const key = `${kind}:${it.infoHash || it.guid || it.link || it.title}`
@@ -296,10 +301,17 @@ export function mergeByHash (a, b) {
       map.set(key, it)
       continue
     }
+    // Prefer an HTTP .torrent URL over a magnet — magnets need a metadata round-trip
+    // that often times out on thin/old swarms (AnimeTosho-only HorribleSubs/ASW rows).
+    let link = it.link || prev.link
+    if (isHttpTorrent(prev.link) && isMagnet(it.link)) link = prev.link
+    else if (isHttpTorrent(it.link)) link = it.link
+    else if (isHttpTorrent(prev.link)) link = prev.link
     // Keep richer row
     map.set(key, {
       ...prev,
       ...it,
+      link,
       seeders: Math.max(prev.seeders || 0, it.seeders || 0),
       /**
        * Trust is a property of the release, never of the route that found it.
@@ -1093,7 +1105,7 @@ function titleQueries (target) {
 const MAX_FOLLOWUP_GROUPS = 10
 
 /** Extra single-group phrase queries per show, for names an alternation cannot carry. */
-const MAX_PHRASE_QUERIES = 2
+const MAX_PHRASE_QUERIES = 8
 
 /**
  * A group name that can go into a nyaa alternation unquoted.

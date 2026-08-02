@@ -525,6 +525,11 @@ const PACK_TOKENS = ['batch', 'complete', 'BD', 'DVD']
 const EXTRAS_TOKENS = ['OVA', 'OVAs', 'OAD', 'Special', 'Specials']
 /** Trailing marker that makes an entry an extra of some parent series. */
 const EXTRAS_SUFFIX_RE = /[\s:_-]+(?:OVAs?|OADs?|Specials?|SPs?|ONA|Picture Drama|Recap|minis?)\s*$/i
+/**
+ * Mid-title specials: `Dr. STONE Special Episode – RYUSUI`. Trailing-only suffix
+ * matching misses these, so extras-parent Nyaa queries never fire.
+ */
+const EXTRAS_INLINE_RE = /[\s:_-]+Special(?:\s+Episode)?(?:\s*[-–:].*)?$/i
 
 /**
  * Which kind of extra the AniList entry is, from its own title suffix.
@@ -545,6 +550,7 @@ export function extrasKindFromTitles (titles) {
     if (/[\s:_-]+OADs?\s*$/i.test(s)) return 'oad'
     if (/[\s:_-]+OVAs?\s*$/i.test(s)) return 'ova'
     if (/[\s:_-]+(?:Specials?|SPs?)\s*$/i.test(s)) return 'special'
+    if (EXTRAS_INLINE_RE.test(s)) return 'special'
   }
   return null
 }
@@ -626,8 +632,14 @@ export function extrasParentTitles (titles) {
   const seen = new Set()
   for (const title of titles || []) {
     const s = String(title || '')
-    if (!EXTRAS_SUFFIX_RE.test(s)) continue
-    const parent = s.replace(EXTRAS_SUFFIX_RE, '').trim()
+    let parent = ''
+    if (EXTRAS_SUFFIX_RE.test(s)) {
+      parent = s.replace(EXTRAS_SUFFIX_RE, '').trim()
+    } else if (EXTRAS_INLINE_RE.test(s)) {
+      parent = s.replace(EXTRAS_INLINE_RE, '').trim()
+    } else {
+      continue
+    }
     const key = foldAlnum(parent)
     if (!key || key.length < 4 || seen.has(key)) continue
     seen.add(key)

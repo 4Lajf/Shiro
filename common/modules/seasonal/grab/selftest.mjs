@@ -69,7 +69,7 @@ import { countOnDiskEpisodes, countBehindDisk, localDiskKey } from './localDisk.
 import { scoreReleaseQuality, scoreSeedHealth, matchesPreferredResolution, buildQualityBreakdown, detectReleaseVersion, resolutionLadder } from './releaseQuality.js'
 import { totalReleaseScore, compareReleaseCandidates, seederTier, preferenceRank, aliveRank } from './rankCandidates.js'
 import { classifyNsfwMode, hostsFor, HOST_LABELS, hostLabel } from './nsfwHosts.js'
-import { parseNyaaHtml, nyaaHtmlUrl } from '../../../../electron/src/main/seasonal/nyaaHtmlParse.js'
+import { parseNyaaHtml, parseNyaaRssXml, nyaaHtmlUrl } from '../../../../electron/src/main/seasonal/nyaaHtmlParse.js'
 import { torrentioUrl } from '../../../../electron/src/main/seasonal/torrentioParse.js'
 import { detectReleaseLanguage, releaseLanguageLabel } from '../../anime/releaseLanguage.js'
 // Pulls the `@/` alias graph — run this suite via scripts/shiru-node-hooks.mjs.
@@ -86,6 +86,7 @@ import {
 import { collectDeadTorrentHashes, deadSwarmVerdict, DEAD_SWARM_MS, MAX_DEAD_RETRIES } from './hashRematch.js'
 import { toRankCandidate, markSupersededVersions } from './rankCandidates.js'
 import { pickAcceptableRelease, listForeignMatches } from './pick.js'
+import { usenetDownloadReady } from './usenetReady.js'
 import { eventReasonInfo } from './reasons.js'
 import { rememberGroup, clearGroup, effectivePreferredGroup } from './groupAffinity.js'
 import { describeAutoGrabGroup } from './groupTip.js'
@@ -498,6 +499,25 @@ ok('explicit episode markers ignore title version numbers', () => {
   assert.equal(isReleaseExtraTitle('Series - 01.mkv'), false)
 })
 
+ok('explicit episode markers accept Death Note-style 01xNN', () => {
+  assert.deepEqual(
+    explicitEpisodeFromTitle('Death Note - 01x12 - Love.mkv'),
+    { season: 1, episode: 12 }
+  )
+  assert.deepEqual(explicitEpisodesFromTitle('Death Note - 01x12 - Love.mkv'), [12])
+  assert.deepEqual(
+    wantedEpisodeFileIndexes([
+      'Death Note - 01x01 - Rebirth.mkv',
+      'Death Note - 01x12 - Love.mkv',
+      'Death Note - 01x37 - New World.mkv'
+    ], [12]),
+    [1]
+  )
+  // Codecs must not look like season×episode.
+  assert.equal(explicitEpisodeFromTitle('Show.x264.mkv'), null)
+  assert.equal(explicitEpisodeFromTitle('Show H.264.mkv'), null)
+})
+
 ok('ani.zip mapped cour episode is a search and acceptance alternative', () => {
   const mappings = { episodes: { 1: { episodeNumber: 13, absoluteEpisodeNumber: 43 } } }
   assert.equal(mappedEpisodeFromMappings(mappings, 1), 13)
@@ -847,6 +867,29 @@ ok('no false positive short substring', () => {
   // 2003 FMA must not match Brotherhood remake
   assert.equal(titlesLooselyMatch('Fullmetal Alchemist', 'Fullmetal Alchemist Brotherhood'), false)
   assert.equal(titlesLooselyMatch('Fullmetal Alchemist Brotherhood', 'Fullmetal Alchemist Brotherhood'), true)
+})
+
+ok('Eureka Seven AO Final matches Final Episode subtitle releases', () => {
+  const release = "[Bereke Scrubs] Eureka Seven AO - Final Episode - Lord Don't Slow Me Down [720p]"
+  assert.equal(
+    releaseMatchesTargetTitles(release, ['Eureka Seven AO Final']),
+    true
+  )
+  // Parent series without Final must still reject the Final Episode release.
+  assert.equal(
+    releaseMatchesTargetTitles(release, ['Eureka Seven AO']),
+    false
+  )
+  assert.equal(
+    titlesLooselyMatch('Eureka Seven AO Final', release),
+    true
+  )
+})
+
+ok('Dr. STONE Special Episode RYUSUI exposes extras parent for Nyaa search', () => {
+  const titles = ['Dr. STONE Special Episode – RYUSUI', 'Dr. Stone: Ryuusui']
+  assert.equal(extrasKindFromTitles(titles), 'special')
+  assert.deepEqual(extrasParentTitles(titles), ['Dr. STONE'])
 })
 
 ok('ani.zip skips Baltic locale translations', () => {
@@ -1332,6 +1375,14 @@ ok('parseEpisodeField handles single and ranges', () => {
   assert.deepEqual(parseEpisodeField('01-12'), { single: null, lo: 1, hi: 12 })
   assert.deepEqual(parseEpisodeField(['3', '8']), { single: null, lo: 3, hi: 8 })
   assert.deepEqual(parseEpisodeField(''), { single: null, lo: null, hi: null })
+})
+
+ok('parseEpisodeField accepts Anitomy-style E-prefixed pack ranges', () => {
+  assert.deepEqual(parseEpisodeField('039-E058'), { single: null, lo: 39, hi: 58 })
+  assert.deepEqual(parseEpisodeField('E039-E058'), { single: null, lo: 39, hi: 58 })
+  assert.deepEqual(parseEpisodeField('E39-E58'), { single: null, lo: 39, hi: 58 })
+  assert.equal(episodeFieldCoversTarget(1, [1], parseEpisodeField('039-E058')), false)
+  assert.equal(episodeFieldCoversTarget(45, [45], parseEpisodeField('039-E058')), true)
 })
 
 ok('episodeFieldCoversTarget accepts batch ranges', () => {
@@ -1917,6 +1968,53 @@ ok('merging keeps the highest trust, whichever route found the release', () => {
   const [plain] = mergeByHash([{ infoHash: 'bb', kind: 'torrent' }], [{ infoHash: 'bb', kind: 'torrent' }])
   assert.equal(plain.trustLevel, 0)
   assert.equal(plain.trusted, false)
+})
+
+ok('merging prefers an HTTP .torrent link over a magnet', () => {
+  const http = {
+    infoHash: 'cc',
+    kind: 'torrent',
+    link: 'https://nyaa.si/download/123.torrent',
+    host: 'nyaa',
+    seeders: 2
+  }
+  const magnet = {
+    infoHash: 'cc',
+    kind: 'torrent',
+    link: 'magnet:?xt=urn:btih:' + 'c'.repeat(40),
+    host: 'animetosho',
+    seeders: 40
+  }
+  for (const [a, b] of [[http, magnet], [magnet, http]]) {
+    const [merged] = mergeByHash([a], [b])
+    assert.ok(/^https?:\/\//i.test(merged.link), merged.link)
+    assert.ok(/\.torrent/i.test(merged.link), merged.link)
+    assert.equal(merged.seeders, 40)
+  }
+})
+
+ok('AnimeTosho mapper prefers a .torrent URL when the index exposes one', () => {
+  const withMirror = mapAnimetoshoRow({
+    title: 'Show - 03',
+    info_hash: 'dd',
+    magnet: 'magnet:?xt=urn:btih:' + 'd'.repeat(40),
+    ddl_mirrors: [{ provider: 'storage', url: 'https://animetosho.xyz/storage/dd.torrent', label: 'Torrent' }]
+  })
+  assert.equal(withMirror.link, 'https://animetosho.xyz/storage/dd.torrent')
+  const magnetOnly = mapAnimetoshoRow({
+    title: 'Show - 03',
+    info_hash: 'ee',
+    magnet: 'magnet:?xt=urn:btih:' + 'e'.repeat(40)
+  })
+  assert.ok(/^magnet:/i.test(magnetOnly.link), magnetOnly.link)
+})
+
+ok('Usenet is download-ready only with a client or NNTP provider', () => {
+  assert.equal(usenetDownloadReady({ enabled: false }), false)
+  assert.equal(usenetDownloadReady({ enabled: true, aninzb: true }), false)
+  assert.equal(usenetDownloadReady({ enabled: true, clientUrl: 'http://127.0.0.1:8080', clientApiKey: 'k' }), true)
+  assert.equal(usenetDownloadReady({ enabled: true, provider: { host: 'news.example', user: 'u' } }), true)
+  assert.equal(usenetDownloadReady({ enabled: true, provider: { host: 'news.example' } }), false)
 })
 
 ok('trust level 3 means a published copy, not a processed torrent', () => {
@@ -2653,6 +2751,30 @@ ok('whole-series rips satisfy a catalog target without a batch marker', () => {
   assert.equal(allowsSoftPackFallback(paused, 'Some Show Movie [BD 1080p]'), false)
   // Movie installment ranges are not episode batches ("Movies 1-2" ≠ eps 1–2).
   assert.equal(allowsSoftPackFallback(paused, '[Group] Ginga Eiyuu Densetsu Movies 1-2'), false)
+  // Named film pairs without the word "Movies" (live JimmyThicc LoGH miss).
+  assert.equal(
+    allowsSoftPackFallback(
+      paused,
+      '[JimmyThicc] Legend of the Galactic Heroes [My Conquest Is the Sea of Stars + Overture to a New War] [1080p-BDrip-DTS-H264]'
+    ),
+    false
+  )
+  // Season-zero packs are specials, not whole-series TV rips (live GitS SAC miss).
+  assert.equal(
+    allowsSoftPackFallback(
+      tgt({
+        listStatus: 'COMPLETED',
+        nextEpisode: 4,
+        latestAired: 26,
+        titles: ['Ghost in the Shell: Stand Alone Complex', 'Koukaku Kidoutai Stand Alone Complex']
+      }),
+      '[BlackRabbit] Ghost in the Shell - Stand Alone Complex (2002) - S00 [Bluray-1080p][Opus 7.1][Dual Audio][AV1]'
+    ),
+    false
+  )
+  // Series + extras and S1+S2 still count as whole-series-shaped packs.
+  assert.equal(allowsSoftPackFallback(paused, 'Some Show S01 + S02 [BD]'), true)
+  assert.equal(allowsSoftPackFallback(paused, 'Some Show [BD 1080p + FLAC]'), true)
   // A numbered single episode is not a pack.
   assert.equal(allowsSoftPackFallback(paused, '[Group] Some Show - 05 [1080p]'), false)
   // A currently-watching target takes one too — eligibility is not what keeps a pack
@@ -3301,6 +3423,21 @@ ok('sort and paging are emitted only when they change the result', () => {
 })
 ok('empty query yields no url', () => {
   assert.equal(nyaaHtmlUrl({ q: '   ' }), '')
+})
+
+ok('RSS titles decode HTML entities before matching', () => {
+  const xml = `<rss><channel><item>
+    <title><![CDATA[[Bereke Scrubs] Eureka Seven AO - Final Episode - Lord Don&#39;t Slow Me Down [720p]]]></title>
+    <link>https://nyaa.si/download/1.torrent</link>
+    <nyaa:infoHash>aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa</nyaa:infoHash>
+    <nyaa:seeders>8</nyaa:seeders>
+    <nyaa:trusted>no</nyaa:trusted>
+    <nyaa:remake>no</nyaa:remake>
+    <nyaa:size>500 MiB</nyaa:size>
+  </item></channel></rss>`
+  const [row] = parseNyaaRssXml(xml, { host: 'nyaa' })
+  assert.match(row.title, /Don't Slow Me Down/)
+  assert.ok(!row.title.includes('&#39;'))
 })
 
 console.log('title expansion hygiene')
@@ -4107,6 +4244,49 @@ await okAsync('a zero-seeder release is refused with a reason of its own', async
   assert.equal(r.pick.deadOnly, 1)
   assert.ok(r.skips.some((s) => s.reason === 'no_seeders'), 'the dead row must be reported as a skip')
 })
+await okAsync('NZB is skipped when Usenet has no download client', async () => {
+  // Indexer-on alone used to let aniNZB claim the episode while nothing could enqueue it.
+  const target = tgt({ nextEpisode: 1, latestAired: 12, titles: ['Nekomonogatari (Black)'] })
+  const items = [
+    {
+      title: '[project-gxs] Nekomonogatari Black [10bit BD 1080p]',
+      kind: 'nzb',
+      seeders: 0,
+      nzbUrl: 'https://aninzb.example/nzb/1',
+      host: 'aninzb',
+      trusted: true
+    },
+    {
+      title: '[Live] Nekomonogatari (Black) - 01 [1080p]',
+      seeders: 8,
+      infoHash: 'b'.repeat(40),
+      link: 'magnet:?xt=urn:btih:' + 'b'.repeat(40),
+      host: 'nyaa',
+      trusted: true
+    }
+  ]
+  const noClient = await pickAcceptableRelease(
+    items,
+    target,
+    settings({ allowUntrustedDownloads: true, usenet: { enabled: true, aninzb: true } }),
+    {}
+  )
+  assert.equal(noClient.ok, true)
+  assert.notEqual(noClient.item.kind, 'nzb')
+  assert.equal(noClient.item.host, 'nyaa')
+
+  const withSab = await pickAcceptableRelease(
+    [items[0]],
+    target,
+    settings({
+      allowUntrustedDownloads: true,
+      usenet: { enabled: true, aninzb: true, clientUrl: 'http://127.0.0.1:8080', clientApiKey: 'key' }
+    }),
+    {}
+  )
+  assert.equal(withSab.ok, true)
+  assert.equal(withSab.item.kind, 'nzb')
+})
 await okAsync('a live release still wins when a dead one is also present', async () => {
   const target = tgt({ nextEpisode: 1, latestAired: 1, titles: ['Some Movie'] })
   const items = [
@@ -4823,6 +5003,16 @@ await okAsync('no known fansub group is dropped for being awkward to quote', asy
   // The cap is above the archive's busiest show (10), so it never silently truncates.
   const many = fansubFollowUpQueries('X', Array.from({ length: 10 }, (_, i) => `G${i}`))
   assert.equal(many[0].groups.length, 10)
+
+  // Unquotable names used to be capped at 2 phrase queries — shows whose *entire* fansub
+  // list was awkward then silently lost most of it. Ask for each of them, same spirit as
+  // the safe-alternation cap above.
+  const manyUnsafe = fansubFollowUpQueries(
+    'X',
+    Array.from({ length: 6 }, (_, i) => `Group;${i}`)
+  )
+  assert.equal(manyUnsafe.length, 6)
+  assert.deepEqual(manyUnsafe.map((s) => s.groups[0]), ['Group;0', 'Group;1', 'Group;2', 'Group;3', 'Group;4', 'Group;5'])
 })
 
 ok('a refresh payload is validated before it can replace the list', () => {

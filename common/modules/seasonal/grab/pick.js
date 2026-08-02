@@ -12,6 +12,7 @@ import { parseEpisodeField } from './episodeField.js'
 import { preferenceRank, compareReleaseCandidates, aliveRank, toRankCandidate, markSupersededVersions } from './rankCandidates.js'
 import { matchesPreferredResolution, resolutionLadder } from './releaseQuality.js'
 import { sortEngineFromSettings } from './sortEngine.js'
+import { usenetDownloadReady } from './usenetReady.js'
 
 /**
  * @typedef {Object} PickAttempt
@@ -91,7 +92,7 @@ export async function listForeignMatches (items, target) {
  * @param {{ isSeenHash?: (h: string) => boolean, isClaimed?: (id: number, ep: number) => boolean }} [ledger]
  */
 export async function hasAcceptableRelease (items, target, settings = getSeasonalSettings(), ledger = {}, opts = {}) {
-  const usenetOn = !!(settings.usenet?.enabled)
+  const usenetPickable = usenetDownloadReady(settings.usenet)
   // `requireSingle` asks the stricter question "do we have the actual episode yet?".
   // A pack satisfies the target but is the worse answer, so callers deciding whether to
   // keep searching use it: finding a batch must not stop the ladder while a single
@@ -102,7 +103,7 @@ export async function hasAcceptableRelease (items, target, settings = getSeasona
   const acceptTarget = rankingTarget(target)
 
   for (const item of items || []) {
-    if (item.kind === 'nzb' && !usenetOn) continue
+    if (item.kind === 'nzb' && !usenetPickable) continue
     // Foreign / RAW rows are UI-only; they must not satisfy the English accept gate.
     if (item.fallbackLanguage) continue
     let parsed
@@ -168,7 +169,8 @@ export async function pickAcceptableRelease (items, target, settings = getSeason
   const accepted = []
   const trustedFirst = settings.trustedFirst !== false
   const preferDelivery = ledger.preferDelivery || settings.usenet?.preferDelivery || 'auto'
-  const usenetOn = !!(settings.usenet?.enabled)
+  // Indexer-on is not enough — NZB must have SABnzbd/NZBGet or an NNTP provider.
+  const usenetPickable = usenetDownloadReady(settings.usenet)
   const sortEngine = sortEngineFromSettings(settings)
 
   // Relaxed accept: no exclusive group×res hard slots. Blacklist / remake / trust still hard.
@@ -178,8 +180,8 @@ export async function pickAcceptableRelease (items, target, settings = getSeason
   const groupPrefs = groupPreferencesFor(target, settings)
 
   for (const item of items) {
-    // Plan: when Usenet off, ignore NZB candidates for pick/enqueue
-    if (item.kind === 'nzb' && !usenetOn) continue
+    // Skip NZB when Usenet is off or no download client/provider is configured.
+    if (item.kind === 'nzb' && !usenetPickable) continue
     // Language-fallback / RAW rows ride along for the modal; AutoGrab never downloads them.
     if (item.fallbackLanguage) continue
 

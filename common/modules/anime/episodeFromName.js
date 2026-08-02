@@ -7,7 +7,7 @@
  */
 
 /**
- * Explicit episode marker only — `S01E02` or ` - 02 `. Deliberately strict: it is
+ * Explicit episode marker only — `S01E02`, `01x12`, or ` - 02 `. Deliberately strict: it is
  * better to return null than to read a resolution or a year as an episode.
  * @param {string} sourceTitle
  * @returns {{ season?: number, episode: number } | null}
@@ -16,6 +16,9 @@ export function explicitEpisodeFromTitle (sourceTitle) {
   const file = String(sourceTitle || '')
   const sxe = file.match(/(?:^|[^A-Za-z0-9])S(\d{1,2})E(\d{1,3})(?![0-9])/i)
   if (sxe) return { season: Number(sxe[1]), episode: Number(sxe[2]) }
+  // Death Note-style `01x12` / `1x05` (not codecs like `H.264` / `x264` — those lack the season digits before x).
+  const nxn = file.match(/(?:^|[^A-Za-z0-9])(\d{1,2})x(\d{1,3})(?![0-9a-z])/i)
+  if (nxn) return { season: Number(nxn[1]), episode: Number(nxn[2]) }
   const dashed = file.match(/\s[-–]\s+(\d{1,3})(?!\.\d)(?:\s*[([.]|\s*$)/)
   if (dashed) return { episode: Number(dashed[1]) }
   return null
@@ -28,6 +31,9 @@ export function explicitEpisodeFromTitle (sourceTitle) {
  * episode is what makes the caller fall back to downloading the entire season.
  */
 const SXE_RUN_RE = /(?:^|[^A-Za-z0-9])S(\d{1,2})E(\d{1,3})((?:[-._\s]*E\d{1,3}|-\d{1,3})*)(?![0-9])/i
+
+/** `01x12` / `01x12-13` style (same season×episode family as Death Note rips). */
+const NXN_RUN_RE = /(?:^|[^A-Za-z0-9])(\d{1,2})x(\d{1,3})((?:[-._\s]*\d{1,3})*)(?![0-9a-z])/i
 
 /** Dashed range with no season marker: `Show - 02-03 [1080p]`. */
 const DASHED_RUN_RE = /\s[-–]\s+(\d{1,3})\s*[-–]\s*(\d{1,3})(?!\.\d)(?:\s*[([.]|\s*$)/
@@ -53,6 +59,16 @@ export function explicitEpisodesFromTitle (sourceTitle) {
       const n = Number(m[0])
       // A continuation has to read as the next episode. Without this, `S01E02-720p`
       // hands back episode 720 — the resolution, wearing the range's clothes.
+      if (!Number.isFinite(n) || n <= eps[eps.length - 1] || n - eps[eps.length - 1] > MAX_RUN_GAP) break
+      eps.push(n)
+    }
+    return dedupeEpisodes(eps)
+  }
+  const nxn = file.match(NXN_RUN_RE)
+  if (nxn) {
+    const eps = [Number(nxn[2])]
+    for (const m of String(nxn[3] || '').matchAll(/\d{1,3}/g)) {
+      const n = Number(m[0])
       if (!Number.isFinite(n) || n <= eps[eps.length - 1] || n - eps[eps.length - 1] > MAX_RUN_GAP) break
       eps.push(n)
     }
