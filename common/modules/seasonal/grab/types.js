@@ -47,7 +47,7 @@
  */
 
 /**
- * @typedef {'wrong_group'|'blacklisted_group'|'not_trusted'|'remake'|'wrong_resolution'|'wrong_episode'|'duplicate'|'disabled'|'quiet_hours'|'no_result'|'no_match'|'no_seeders'|'parse_failed'|'already_local'|'enqueue_failed'|'adult_blocked'|'missing_anidb_eid'|'foreign_only'} SkipReason
+ * @typedef {'wrong_group'|'blacklisted_group'|'not_trusted'|'remake'|'wrong_resolution'|'wrong_episode'|'duplicate'|'disabled'|'quiet_hours'|'no_result'|'no_match'|'no_seeders'|'dead_swarm'|'parse_failed'|'already_local'|'enqueue_failed'|'adult_blocked'|'missing_anidb_eid'|'foreign_only'} SkipReason
  */
 
 /**
@@ -63,6 +63,7 @@
  * @property {string} [displayTitle]
  * @property {string} [cover]
  * @property {number} updatedAt
+ * @property {number} [deadRetries] picks abandoned for this episode after the swarm moved no bytes
  * @property {{ message?: string, cause?: string, hash?: string, magnetPreview?: string, waitedMs?: number, error?: string }} [detail]
  */
 

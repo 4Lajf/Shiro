@@ -123,9 +123,12 @@ export function upsertGrab (event) {
   if (event.hash && ['downloading', 'ready'].includes(event.status)) {
     cache.seenHashes[event.hash] = Date.now()
   }
-  // Allow retry after failed / skipped claims
+  // Allow retry after failed / skipped claims — except a swarm we already watched move
+  // nothing. Un-burning that hash would let the picker hand back the same dead torrent
+  // on the very next pass, which is a loop rather than a retry.
   if (event.hash && (event.status === 'failed' || event.status === 'skipped')) {
-    delete cache.seenHashes[event.hash]
+    if (event.reason === 'dead_swarm') cache.seenHashes[event.hash] = Date.now()
+    else delete cache.seenHashes[event.hash]
   }
   saveLedger()
 }

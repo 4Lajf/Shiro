@@ -1691,6 +1691,20 @@ function expandOne (raw, opts = {}) {
   const forcedSeason = Number(opts.seasonHint)
   const seasonKnown = Number.isFinite(forcedSeason) && forcedSeason > 1
 
+  // The text before a colon is the franchise, not the entry: "Evangelion" out of
+  // "Evangelion: 2.0 You Can (Not) Advance", "Ghost in the Shell" out of "…: Stand
+  // Alone Complex". Widening the *query* with it is what finds scene releases that
+  // drop the subtitle, but accepting a release on it alone makes every entry in a
+  // franchise interchangeable — two Evangelion films resolved to the same TV episode
+  // that way. Query-only: it never enters matchKeys.
+  const rawHead = String(raw || '').split(/[?？:：]/)
+  const headKey = rawHead.length > 1 ? foldAlnum(rawHead[0] || '') : ''
+  const isFranchiseHead = (s) => {
+    if (!headKey) return false
+    const k = foldAlnum(s || '')
+    return !!k && k === headKey && k !== foldAlnum(raw || '')
+  }
+
   for (const stem of titleStems(raw)) {
     const cleanedStem = stripCjkParentheticals(stem) || stem
     if (isUltraShortBrand(cleanedStem)) {
@@ -1700,12 +1714,17 @@ function expandOne (raw, opts = {}) {
       continue
     }
     if (!isLatinSearchable(cleanedStem)) continue
-    matchKeys.add(cleanedStem)
+    const headOnly = isFranchiseHead(cleanedStem)
+    const addMatch = (v) => {
+      if (headOnly) return
+      matchKeys.add(v)
+    }
+    addMatch(cleanedStem)
 
     const { body, season } = stripSeasonWords(cleanedStem)
     const seasonNum = seasonKnown ? forcedSeason : (opts.seasonHint || season)
-    if (body && isLatinSearchable(body)) matchKeys.add(body)
-    if (body && isUltraShortBrand(body)) matchKeys.add(body)
+    if (body && isLatinSearchable(body)) addMatch(body)
+    if (body && isUltraShortBrand(body)) addMatch(body)
 
     const punct = foldPunctuation(cleanedStem)
     const particle = foldParticles(cleanedStem)
@@ -1715,11 +1734,11 @@ function expandOne (raw, opts = {}) {
     const alnum = foldAlnum(cleanedStem)
 
     for (const v of [punct, particle, compact, bodyParticle, bodyCompact]) {
-      if (v && v.length >= 4) matchKeys.add(v)
+      if (v && v.length >= 4) addMatch(v)
     }
     // Single-token brands only — never add fully glued multi-word dumps ("oshinoko2ndseason")
     // as match/search titles; those starve Nyaa tokenization.
-    if (alnum && alnum.length >= 4 && !/\s/.test(String(cleanedStem || ''))) matchKeys.add(alnum)
+    if (alnum && alnum.length >= 4 && !/\s/.test(String(cleanedStem || ''))) addMatch(alnum)
 
     // Search stems: readable (spaced) forms — Nyaa tokenizes on spaces.
     // When season > 1, only emit S{n} / Roman stems so we don't also hit season-1 releases.
@@ -3181,10 +3200,93 @@ export function releaseSeasonFromTitle (title) {
   return null
 }
 
+/** Words that appear in release names without identifying which entry it is. */
+const TITLE_NOISE_TOKENS = new Set([
+  'the', 'a', 'an', 'of', 'and', 'no', 'wa', 'ga', 'to', 'wo', 'ni', 'de', 'mo',
+  'season', 'part', 'cour', 'movie', 'tv', 'ova', 'oad', 'ona', 'special', 'specials',
+  'bd', 'web', 'dl', 'webrip', 'bluray', 'remux', 'dual', 'audio', 'multi',
+  'subtitle', 'subs', 'eng', 'jpn', 'hevc', 'avc', 'av1', 'aac', 'flac', 'opus',
+  'truehd', 'ddp', 'dts', 'x265', 'x264', 'h265', 'h264', '10bit', '8bit', 'hi10p',
+  'repack', 'batch', 'uncensored', 'netflix', 'amzn', 'nf', 'crunchyroll'
+])
+
+/** Release-name noise that carries digits but never identifies an entry. */
+const RELEASE_NUMBER_NOISE = [
+  /\[[^\]]*\]/g,
+  /\([^)]*\)/g,
+  /\bS\d{1,2}(?:E\d{1,3})*\b/gi,
+  /\bE\d{1,3}\b/gi,
+  /\b(?:season|part|cour)\s*\d{1,2}\b/gi,
+  /\bP\d\b/gi,
+  /\b\d{1,2}\s?-?\s?bits?\b/gi,
+  /\b(?:aac|ac-?3|e-?ac-?3|dts(?:-hd)?|ddp?|truehd|opus|flac|mp3|pcm)\s*\d(?:\.\d)?\b/gi,
+  /\b\d\.\d\b/g,
+  /\bv\d\b/gi,
+  /\bx?26[45]\b/gi,
+  // Batch coverage. Tilde is unambiguous; a dash needs both sides padded, or
+  // "Steins;Gate 0 - 05" reads as a range and the sequel marker disappears.
+  /\b\d{1,4}\s*[~–—]\s*\d{1,4}\b/g,
+  // Tight dashes are ranges ("Movie 1-6", "001-250"). A *spaced* dash is the episode
+  // separator, so it only counts as a range when both sides are padded — otherwise
+  // "Steins;Gate 0 - 05" reads as a range and the sequel marker disappears.
+  /\b\d{1,4}-\d{1,4}\b/g,
+  /\b\d{2,4}\s+-\s+\d{2,4}\b/g,
+  /\.(?:mkv|mp4|avi|m2ts|ts)$/i
+]
+
+/**
+ * Word-shaped sequel markers are safe to judge without knowing the episode number.
+ * Digit-shaped ones ("Steins;Gate 0") are not: with no episode to exclude, every
+ * "- 05" reads as a sequel marker and the gate rejects the whole world.
+ */
+const SEQUEL_MARKER_WORD_RE = /^(?:ii|iii|iv|vi|zero|gaiden|gig|next|final|second|third)$/i
+const SEQUEL_MARKER_ANY_RE = /^(?:[0-9]{1,2}|ii|iii|iv|vi|zero|gaiden|gig|next|final|second|third)$/i
+
+/**
+ * Significant tokens of a release name, with the numbers every release carries
+ * (episode, season, part, bit depth, channel layout, revision, batch range) removed.
+ * @param {string} s
+ */
+function releaseIdentityTokens (s) {
+  let out = String(s || '')
+  for (const rx of RELEASE_NUMBER_NOISE) out = out.replace(rx, ' ')
+  return out
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, ' ')
+    .split(' ')
+    .filter((t) => t && !TITLE_NOISE_TOKENS.has(t) && !/^\d{3,4}p$/.test(t) && !/^\d{3,}$/.test(t))
+}
+
+/**
+ * The sequel marker a release carries that none of the target titles explain —
+ * the "0" of "Steins;Gate 0", the "GIG" of "S.A.C. 2nd GIG". Null when clean.
+ *
+ * Validated against the corpus: catches those two plus the SAC/2nd GIG file split,
+ * and rejects none of the 126 `mustMatchRelease` fixtures.
+ *
+ * @param {string} releaseTitle
+ * @param {string[]} targetTitles
+ * @param {number[]} [wantedEpisodes]
+ * @returns {string | null}
+ */
+export function unaccountedSequelMarker (releaseTitle, targetTitles, wantedEpisodes = []) {
+  if (!releaseTitle || !targetTitles?.length) return null
+  const eps = (wantedEpisodes || []).filter((n) => Number.isFinite(Number(n)))
+  const accounted = new Set(targetTitles.flatMap((t) => releaseIdentityTokens(t)))
+  const epStrs = new Set(
+    eps.flatMap((n) => [String(Number(n)), String(Number(n)).padStart(2, '0')])
+  )
+  const extras = releaseIdentityTokens(releaseTitle)
+    .filter((t) => !accounted.has(t) && !epStrs.has(t))
+  // Only judge digits when the caller told us which episode to discount.
+  const rx = eps.length ? SEQUEL_MARKER_ANY_RE : SEQUEL_MARKER_WORD_RE
+  return extras.find((t) => rx.test(t)) || null
+}
+
 /**
  * @param {string} releaseTitle
  * @param {string[]} targetTitles
- * @param {{ seasonHint?: number, partHint?: number }} [opts]
+ * @param {{ seasonHint?: number, partHint?: number, wantedEpisodes?: number[] }} [opts]
  * @returns {boolean}
  */
 export function releaseMatchesTargetTitles (releaseTitle, targetTitles, opts = {}) {
@@ -3193,6 +3295,12 @@ export function releaseMatchesTargetTitles (releaseTitle, targetTitles, opts = {
   const wantPart = Number(opts.partHint)
   const releaseSeason = releaseSeasonFromTitle(releaseTitle)
   const releasePart = partSplitNumber(releaseTitle)
+  // A sequel contains its parent's every token, so containment alone cannot separate
+  // "Steins;Gate" from "Steins;Gate 0", or S.A.C. from S.A.C. 2nd GIG. The season and
+  // part gates below only catch sequels that carry an S{n}/Part tag; these don't.
+  // A leftover sequel marker that no target title accounts for is the missing signal.
+  const supersetMarker = unaccountedSequelMarker(releaseTitle, targetTitles, opts.wantedEpisodes)
+  if (supersetMarker) return false
   // Compare against parsed anime title when possible — caller may pass full Nyaa line;
   // fold still works on full lines but prefer matching the anime stem portion.
   return targetTitles.some((t) => {

@@ -22,6 +22,7 @@ import {
 import {
   expandTitleVariants,
   releaseMatchesTargetTitles,
+  unaccountedSequelMarker,
   foldParticles,
   foldAlnum,
   titlesLooselyMatch,
@@ -82,7 +83,7 @@ import {
   markEpisodeAddressed,
   mergeByHash
 } from './cascadeSearch.js'
-import { collectDeadTorrentHashes } from './hashRematch.js'
+import { collectDeadTorrentHashes, deadSwarmVerdict, DEAD_SWARM_MS, MAX_DEAD_RETRIES } from './hashRematch.js'
 import { toRankCandidate, markSupersededVersions } from './rankCandidates.js'
 import { pickAcceptableRelease, listForeignMatches } from './pick.js'
 import { eventReasonInfo } from './reasons.js'
@@ -1292,6 +1293,39 @@ ok('collectDeadTorrentHashes prefers SeaDex Best and skips covered/live', () => 
   assert.deepEqual(hashes, [hBest, hSea, hDead])
 })
 
+ok('deadSwarmVerdict abandons only a stalled queued grab', () => {
+  const now = 1_000_000_000
+  const old = now - DEAD_SWARM_MS - 1
+  const queued = { status: 'queued', updatedAt: old }
+  const stalled = { progress: 0, numSeeders: 0, numPeers: 2 }
+
+  // The probe's failure shape: peers connected, nobody seeding, no bytes, time is up.
+  assert.deepEqual(deadSwarmVerdict(stalled, queued, { now }), { dead: true, exhausted: false })
+
+  // Any one of the three conditions missing means keep waiting.
+  assert.equal(deadSwarmVerdict({ ...stalled, progress: 0.01 }, queued, { now }).dead, false, 'bytes moved')
+  assert.equal(deadSwarmVerdict({ ...stalled, numSeeders: 1 }, queued, { now }).dead, false, 'someone has data')
+  assert.equal(deadSwarmVerdict(stalled, { ...queued, updatedAt: now - 1000 }, { now }).dead, false, 'too early')
+
+  // A slow swarm that only produces bytes late must survive the window that killed the
+  // 75s probe run — One Piece and Horimiya both looked exactly like this at 75s.
+  assert.equal(deadSwarmVerdict(stalled, { ...queued, updatedAt: now - 240_000 }, { now }).dead, false)
+
+  // Only our own queued grabs are abandonable.
+  for (const status of ['downloading', 'ready', 'matched', 'skipped', 'failed']) {
+    assert.equal(deadSwarmVerdict(stalled, { status, updatedAt: old }, { now }).dead, false, status)
+  }
+  assert.equal(deadSwarmVerdict(null, queued, { now }).dead, false)
+  assert.equal(deadSwarmVerdict(stalled, null, { now }).dead, false)
+  // No timestamp → no clock to judge by.
+  assert.equal(deadSwarmVerdict(stalled, { status: 'queued' }, { now }).dead, false)
+
+  // The cap stops an episode cycling through candidates forever.
+  assert.equal(deadSwarmVerdict(stalled, { ...queued, deadRetries: MAX_DEAD_RETRIES - 2 }, { now }).exhausted, false)
+  assert.equal(deadSwarmVerdict(stalled, { ...queued, deadRetries: MAX_DEAD_RETRIES - 1 }, { now }).exhausted, true)
+  assert.equal(deadSwarmVerdict(stalled, { ...queued, deadRetries: 99 }, { now }).exhausted, true)
+})
+
 console.log('resolve / SeaDex')
 ok('parseEpisodeField handles single and ranges', () => {
   assert.deepEqual(parseEpisodeField('5'), { single: 5, lo: null, hi: null })
@@ -2195,6 +2229,42 @@ ok('Part 2 carries both cour and absolute numbering in one query', () => {
   assert.deepEqual(orQueryEpisodeTokens(specs[0].q), ['01', 'S01E01', '13', 'S01E13'])
 })
 
+ok('sequel markers reject supersets that containment alone cannot', () => {
+  // A sequel contains every token of its parent, so containment cannot separate them
+  // and neither can the episode number when the sequel restarts at 1. The leftover
+  // marker is the only signal: "Steins;Gate 0" carries a 0 the target never explains.
+  const sg = ['Steins;Gate', 'steins;gate', 'steinsgate']
+  assert.equal(
+    releaseMatchesTargetTitles('[Chotto] Steins;Gate 0 - 05 [1080p]', sg, { wantedEpisodes: [5] }),
+    false,
+    'Steins;Gate 0 must not satisfy a Steins;Gate target'
+  )
+  assert.equal(
+    releaseMatchesTargetTitles('[HorribleSubs] Steins;Gate - 05 [1080p]', sg, { wantedEpisodes: [5] }),
+    true,
+    'the show itself still matches'
+  )
+  // Without wanted episodes every "- 05" would look like a marker, so digits are
+  // only judged when the caller supplies them.
+  assert.equal(
+    releaseMatchesTargetTitles('[Chotto] Steins;Gate 0 - 05 [1080p]', sg, {}),
+    true,
+    'digit markers are not judged blind'
+  )
+  // Word-shaped markers need no episode context.
+  assert.equal(
+    unaccountedSequelMarker('Ghost in the Shell Stand Alone Complex 2nd GIG - S01E04.mkv', ['Ghost in the Shell Stand Alone Complex']),
+    'gig'
+  )
+  assert.equal(
+    unaccountedSequelMarker('Ghost in the Shell Stand Alone Complex (2002) - S01E04.mkv', ['Ghost in the Shell Stand Alone Complex']),
+    null
+  )
+  // Batch ranges are coverage, not markers.
+  assert.equal(unaccountedSequelMarker('[Exiled-Destiny] Towanoquon Movie 1-6 [BD]', ['Towa no Quon'], [1]), null)
+  assert.equal(unaccountedSequelMarker('[Erai-raws] Kokoro Connect - 01 ~ 13 [1080p]', ['Kokoro Connect'], [1]), null)
+})
+
 ok('short title mono matches release and stays searchable', () => {
   assert.equal(titlesLooselyMatch('mono', 'Mono'), true)
   assert.equal(releaseMatchesTargetTitles('mono', ['Mono', 'mono'], {}) , true)
@@ -2581,6 +2651,8 @@ ok('whole-series rips satisfy a catalog target without a batch marker', () => {
   // An extras-only release is not the series.
   assert.equal(allowsSoftPackFallback(paused, 'Kishin Houkou Demonbane OVA [DVDRip]'), false)
   assert.equal(allowsSoftPackFallback(paused, 'Some Show Movie [BD 1080p]'), false)
+  // Movie installment ranges are not episode batches ("Movies 1-2" ≠ eps 1–2).
+  assert.equal(allowsSoftPackFallback(paused, '[Group] Ginga Eiyuu Densetsu Movies 1-2'), false)
   // A numbered single episode is not a pack.
   assert.equal(allowsSoftPackFallback(paused, '[Group] Some Show - 05 [1080p]'), false)
   // A currently-watching target takes one too — eligibility is not what keeps a pack
@@ -2589,6 +2661,72 @@ ok('whole-series rips satisfy a catalog target without a batch marker', () => {
   assert.equal(
     allowsSoftPackFallback(tgt({ listStatus: 'CURRENT', nextEpisode: 1, allowPackFallback: false }), 'Some Show [DVD]'),
     false
+  )
+})
+
+await okAsync('Part N soft packs do not satisfy an earlier-cour episode', async () => {
+  // "Season 4 Part 2" strips down to a whole-series shape, so the pack heuristic alone
+  // cannot tell it from a full S4 box — and soft-accepted it for S4E3.
+  const s4e3 = tgt({
+    titles: ['My Hero Academia', 'Boku no Hero Academia 4th Season'],
+    nextEpisode: 3,
+    seasonHint: 4,
+    latestAired: 25
+  })
+  assert.deepEqual(
+    await resolveReleaseToTarget(
+      parseReleaseTitle('[Group] My Hero Academia Season 4 Part 2 (BD 1080p)'),
+      s4e3,
+      { releaseTitle: '[Group] My Hero Academia Season 4 Part 2 (BD 1080p)' }
+    ),
+    { ok: false, reason: 'wrong_episode' }
+  )
+  // A ranged Part 2 pack still covers mid/late season episodes.
+  const s4e15 = tgt({
+    titles: ['My Hero Academia', 'Boku no Hero Academia 4th Season'],
+    nextEpisode: 15,
+    seasonHint: 4,
+    latestAired: 25
+  })
+  assert.deepEqual(
+    await resolveReleaseToTarget(
+      parseReleaseTitle('[Group] My Hero Academia Season 4 Part 2 (13-25) (BD)'),
+      s4e15,
+      { releaseTitle: '[Group] My Hero Academia Season 4 Part 2 (13-25) (BD)' }
+    ),
+    { ok: true, episode: 15 }
+  )
+  // Matching partHint still soft-accepts an unnumbered Part 2 box.
+  const part2 = tgt({
+    titles: ['My Hero Academia Season 4 Part 2'],
+    displayTitle: 'My Hero Academia Season 4 Part 2',
+    nextEpisode: 1,
+    seasonHint: 4,
+    latestAired: 25
+  })
+  assert.deepEqual(
+    await resolveReleaseToTarget(
+      parseReleaseTitle('[Group] My Hero Academia Season 4 Part 2 (BD 1080p)'),
+      part2,
+      { releaseTitle: '[Group] My Hero Academia Season 4 Part 2 (BD 1080p)' }
+    ),
+    { ok: true, episode: 1 }
+  )
+})
+
+await okAsync('movie installment packs do not soft-satisfy a TV episode', async () => {
+  const ep40 = tgt({
+    titles: ['Legend of the Galactic Heroes', 'Ginga Eiyuu Densetsu'],
+    nextEpisode: 40,
+    latestAired: 110
+  })
+  assert.deepEqual(
+    await resolveReleaseToTarget(
+      parseReleaseTitle('[Group] Ginga Eiyuu Densetsu Movies 1-2'),
+      ep40,
+      { releaseTitle: '[Group] Ginga Eiyuu Densetsu Movies 1-2' }
+    ),
+    { ok: false, reason: 'wrong_episode' }
   )
 })
 

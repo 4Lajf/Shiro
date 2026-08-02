@@ -89,9 +89,30 @@ export function allowsSoftPackFallback (target, title) {
   // them also subsumes the old explicit Part/Cour alternatives — "Part 2 … 01-12"
   // still matches on the range that survives.
   const spanless = String(title || '').replace(/\b(?:season|part|cour)\s*\d{1,2}\b/gi, ' ')
+  // "Movies 1-2" / "Movie 1-2" is an installment index, not an episode batch. The
+  // range pattern below would otherwise soft-accept a 2-movie pack for episode 40
+  // (Legend of the Galactic Heroes). Whole-series "+ Movies" still passes above via
+  // looksLikeWholeSeriesRelease.
+  if (/\b(?:movies?|films?|gekijou)\b/i.test(spanless)) return false
   return /\b(?:\d{1,3}\s*[~\-–]\s*\d{1,3}|batch|complete(?:\s+series)?|season\s+pack|BD\s*Box|DVD\s*Box|vol\.?\s*\d+\s*[~\-–]\s*\d+|S\d{1,2}\s*\+\s*S\d{1,2}(?:\s*\+\s*Movies?)?)\b/i.test(
     spanless
   )
+}
+
+/**
+ * Episode range left on a pack title after Part/Season words are ignored.
+ * Used when anitomy left the field empty but the release still wrote "13-25".
+ * @param {string} title
+ * @returns {{ lo: number, hi: number } | null}
+ */
+function softPackEpisodeRange (title) {
+  const spanless = String(title || '').replace(/\b(?:season|part|cour)\s*\d{1,2}\b/gi, ' ')
+  const m = spanless.match(/\b(\d{1,3})\s*[~\-–]\s*(\d{1,3})\b/)
+  if (!m) return null
+  const lo = Number(m[1])
+  const hi = Number(m[2])
+  if (!Number.isFinite(lo) || !Number.isFinite(hi) || hi < lo) return null
+  return { lo, hi }
 }
 
 /**
@@ -176,7 +197,18 @@ async function resolveReleaseToTargetUncached (parsed, target, opts = {}) {
   const wantPart = targetPartHint(target)
 
   const titles = target.titles || []
-  const matchOpts = { seasonHint: target.seasonHint, partHint: wantPart || undefined }
+  // Passing the wanted episodes lets the title gate discount "- 05" and judge a
+  // leftover digit as a sequel marker instead ("Steins;Gate 0" for a Steins;Gate
+  // target). Without them it can only weigh word-shaped markers, since every episode
+  // number would otherwise look like one.
+  const wantedEpisodes = [target.nextEpisode, target.absoluteEpisode, target.episode]
+    .map(Number)
+    .filter((n) => Number.isFinite(n) && n > 0)
+  const matchOpts = {
+    seasonHint: target.seasonHint,
+    partHint: wantPart || undefined,
+    wantedEpisodes
+  }
   let titleOk =
     releaseMatchesTargetTitles(rawTitle, titles, matchOpts) ||
     (fileName && releaseMatchesTargetTitles(fileName, titles, matchOpts))
@@ -409,6 +441,25 @@ async function resolveReleaseToTargetUncached (parsed, target, opts = {}) {
       return { ok: true, episode: Number.isFinite(seasonEp) ? seasonEp : 1 }
     }
     if (allowsSoftPackFallback(target, packTitle)) {
+      // "Season 4 Part 2" looks like a whole-series rip once Part/Season digits are
+      // stripped for the pack heuristic, so it soft-accepted for S4E3. A Part N>1
+      // box only covers that cour: accept when the target asks for that part, or
+      // when the title itself still carries a range that covers the wanted episode
+      // ("Part 2 13-25" for ep 15).
+      const releasePart = partSplitNumber(packTitle)
+      if (
+        Number.isFinite(releasePart) &&
+        releasePart > 1 &&
+        releasePart !== wantPart
+      ) {
+        const range = softPackEpisodeRange(packTitle)
+        const covered =
+          !!range &&
+          Number.isFinite(seasonEp) &&
+          seasonEp >= range.lo &&
+          seasonEp <= range.hi
+        if (!covered) return { ok: false, reason: 'wrong_episode' }
+      }
       return { ok: true, episode: seasonEp }
     }
     return { ok: false, reason: 'wrong_episode' }
