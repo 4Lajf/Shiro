@@ -282,6 +282,35 @@ export function tagForeignReleases (list) {
 /** Rows fit to auto-grab: a foreign release is a bonus to show, never one to download. */
 const englishOnly = (list) => (list || []).filter((it) => !it.fallbackLanguage)
 
+/** True when this row's seeder count came from (or is attributable to) a live Nyaa listing. */
+function isNyaaSeederSource (it) {
+  if (!it) return false
+  if (String(it.host || '').toLowerCase() === 'nyaa') return true
+  const link = String(it.link || it.guid || '')
+  return /(?:^|\.)nyaa\.si\//i.test(link)
+}
+
+/**
+ * Prefer live Nyaa seeder counts over AnimeTosho's cached figures.
+ *
+ * AT routinely reports decades-old "complete" counts (Devil S2 = 198 while Nyaa shows 0).
+ * `Math.max` used to keep those ghosts alive in ranking. When either side is Nyaa, that
+ * side wins — including an explicit 0. Non-Nyaa rows still take max among measured values;
+ * `null` means unmeasured and never invents a number.
+ * @param {import('./types.js').NyaaItem} prev
+ * @param {import('./types.js').NyaaItem} it
+ * @returns {number | null | undefined}
+ */
+export function mergeSeeders (prev, it) {
+  const prevNyaa = isNyaaSeederSource(prev)
+  const itNyaa = isNyaaSeederSource(it)
+  if (prevNyaa && !itNyaa) return prev.seeders
+  if (itNyaa && !prevNyaa) return it.seeders
+  if (prev.seeders == null) return it.seeders
+  if (it.seeders == null) return prev.seeders
+  return Math.max(Number(prev.seeders) || 0, Number(it.seeders) || 0)
+}
+
 /**
  * @param {import('./types.js').NyaaItem[]} a
  * @param {import('./types.js').NyaaItem[]} b
@@ -307,12 +336,13 @@ export function mergeByHash (a, b) {
     if (isHttpTorrent(prev.link) && isMagnet(it.link)) link = prev.link
     else if (isHttpTorrent(it.link)) link = it.link
     else if (isHttpTorrent(prev.link)) link = prev.link
+    const seeders = mergeSeeders(prev, it)
     // Keep richer row
     map.set(key, {
       ...prev,
       ...it,
       link,
-      seeders: Math.max(prev.seeders || 0, it.seeders || 0),
+      seeders,
       /**
        * Trust is a property of the release, never of the route that found it.
        *
@@ -1000,7 +1030,9 @@ async function fetchSeadexAsItems (target) {
         link: t.url || (t.infoHash ? `magnet:?xt=urn:btih:${t.infoHash}` : ''),
         guid: t.infoHash || t.url,
         pubDate: t.created || '',
-        seeders: 0,
+        // Curated index only — no swarm stats. Null (not 0) so aliveRank /
+        // hydrate treat SeaDex-only rows as unmeasured until Nyaa merges or scrape.
+        seeders: null,
         trusted: true,
         remake: false,
         infoHash: String(t.infoHash || '').toLowerCase(),

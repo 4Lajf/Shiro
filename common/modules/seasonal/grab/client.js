@@ -15,7 +15,9 @@ import { tryPriorEpisodeProbe } from './priorProbe.js'
 import { cascadeSearch } from './cascadeSearch.js'
 import { classifyNsfwMode } from './nsfwHosts.js'
 import { rememberGroup } from './groupAffinity.js'
-import { listForeignMatches } from './pick.js'
+import { listForeignMatches, pickAcceptableRelease } from './pick.js'
+import { hydrateSeeders } from './hydrateSeeders.js'
+import { aliveRank } from './rankCandidates.js'
 import { settings as appSettings } from '@/modules/settings.js'
 import Debug from 'debug'
 
@@ -472,29 +474,89 @@ async function processTargetBody (target, settings, opts, stats) {
   }
 
   const result = pass.result
+  // AnimeTosho (and similar) arrive with seeders: null. Let the pick win, then scrape
+  // trackers before enqueue — same measurement as the modal Radio button — so aliveRank
+  // / no_seeders logic sees a live count. Dead after scrape → burn hash and try next.
+  let activeResult = result
+  let activeItem = result.item
+  const hydrateBurned = new Set()
+  for (let attempt = 0; attempt < 3 && activeItem; attempt++) {
+    if (activeItem.kind === 'nzb' || activeItem.seeders != null) break
+    const hydrated = await hydrateSeeders(activeItem)
+    activeItem = hydrated
+    if (activeItem.seeders == null) break
+    if (aliveRank(activeItem) > 0) break
+    const deadHash = String(activeItem.infoHash || '').toLowerCase()
+    if (deadHash) {
+      hydrateBurned.add(deadHash)
+      seenSet.add(deadHash)
+    }
+    debug(`hydrate seeders=0 for ${deadHash || activeItem.title} — trying next candidate`)
+    const next = await pickAcceptableRelease(
+      englishOnlyForHydrate(pass.items || cascade.items || []),
+      activeTarget,
+      settings,
+      {
+        isSeenHash: (h) => (opts.manual ? false : seenSet.has(h) || hydrateBurned.has(String(h || '').toLowerCase())),
+        isClaimed: () => false
+      }
+    )
+    if (!next.ok || !next.item) {
+      stats.skipped++
+      await SEASONAL.upsertGrab({
+        anilistId: activeTarget.anilistId,
+        episode: activeTarget.nextEpisode,
+        status: 'skipped',
+        reason: 'no_seeders',
+        title: activeItem.title,
+        hash: activeItem.infoHash,
+        displayTitle: activeTarget.displayTitle,
+        cover: activeTarget.cover,
+        updatedAt: Date.now()
+      })
+      if (dbg) {
+        dbg.outcome = 'no_seeders'
+        dbg.reason = 'tracker scrape reported 0 seeders after unmeasured pick'
+        dbg.pickedTitle = activeItem.title
+        dbg.pickedHash = activeItem.infoHash
+        activeDebugTargets?.push(dbg)
+      }
+      return
+    }
+    activeResult = next
+    activeItem = next.item
+  }
+
   stats.matched++
-  await SEASONAL.upsertGrab(result.event)
+  const event = {
+    ...(activeResult.event || result.event),
+    title: activeItem.title,
+    hash: activeItem.infoHash,
+    group: activeResult.event?.group || result.event?.group
+  }
+  await SEASONAL.upsertGrab(event)
   if (dbg) {
-    if (result.pick) dbg.pick = result.pick
-    const skipInfo = tallySkips(result.skips || pass.skips || [])
+    if (activeResult.pick || result.pick) dbg.pick = activeResult.pick || result.pick
+    const skipInfo = tallySkips(activeResult.skips || result.skips || pass.skips || [])
     if (Object.keys(skipInfo.reasons).length) {
       dbg.skipReasons = skipInfo.reasons
       dbg.skipSamples = skipInfo.samples
       dbg.skips = skipInfo.all
     }
     dbg.matches = [{
-      title: result.item?.title,
-      group: result.event?.group,
-      hash: result.item?.infoHash,
-      link: result.item?.link,
-      parsedEpisode: result.pick?.winner?.parsedEpisode,
-      matchedEpisode: result.pick?.winner?.matchedEpisode,
-      resolution: result.pick?.winner?.resolution,
-      preferredSlot: result.pick?.winner?.preferredSlot,
-      kind: result.kind || result.pick?.winner?.kind
+      title: activeItem?.title,
+      group: event?.group,
+      hash: activeItem?.infoHash,
+      link: activeItem?.link,
+      seeders: activeItem?.seeders,
+      parsedEpisode: activeResult.pick?.winner?.parsedEpisode ?? result.pick?.winner?.parsedEpisode,
+      matchedEpisode: activeResult.pick?.winner?.matchedEpisode ?? result.pick?.winner?.matchedEpisode,
+      resolution: activeResult.pick?.winner?.resolution ?? result.pick?.winner?.resolution,
+      preferredSlot: activeResult.pick?.winner?.preferredSlot ?? result.pick?.winner?.preferredSlot,
+      kind: activeResult.kind || activeResult.pick?.winner?.kind || result.kind || result.pick?.winner?.kind
     }]
   }
-  const enq = await enqueueCandidate({ item: result.item, target: activeTarget, event: result.event })
+  const enq = await enqueueCandidate({ item: activeItem, target: activeTarget, event })
   if (enq.ok) {
     stats.enqueued++
     // Reported back so a multi-episode run can hold every later episode to the group the
@@ -508,24 +570,28 @@ async function processTargetBody (target, settings, opts, stats) {
      * the user clicked anything. An enqueue that returned ok is the unattended equivalent of
      * the modal's play/queue — a real download, not a computed opinion.
      */
-    if (result.event?.group) {
-      stats.group = result.event.group
-      rememberGroup(target.anilistId, result.event.group, target.nextEpisode)
+    if (event?.group) {
+      stats.group = event.group
+      rememberGroup(target.anilistId, event.group, target.nextEpisode)
     }
   }
   if (dbg) {
     dbg.outcome = enq.ok ? (enq.alreadyLocal ? 'already_local' : (enq.queuedNzb ? 'queued_nzb' : 'enqueued')) : 'enqueue_failed'
     dbg.reason = enq.ok
-      ? result.event?.title
+      ? event?.title
       : (enq.detail?.message || enq.reason || 'enqueue_failed')
-    dbg.pickedTitle = result.item?.title
-    dbg.pickedHash = result.item?.infoHash
-    dbg.pickedGroup = result.event?.group
+    dbg.pickedTitle = activeItem?.title
+    dbg.pickedHash = activeItem?.infoHash
+    dbg.pickedGroup = event?.group
     dbg.enqueue = enq.ok
       ? { ok: true, alreadyLocal: !!enq.alreadyLocal, queuedNzb: !!enq.queuedNzb }
       : { ok: false, reason: enq.reason, ...(enq.detail || {}) }
     activeDebugTargets?.push(dbg)
   }
+}
+
+function englishOnlyForHydrate (list) {
+  return (list || []).filter((it) => !it.fallbackLanguage)
 }
 
 /**

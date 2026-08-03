@@ -177,8 +177,11 @@ export async function searchSeadexTorrentResults (options) {
     results.push({
       title,
       link: magnet,
-      seeders: 1,
-      leechers: 0,
+      // SeaDex PocketBase has no seeder/leecher fields — leave unmeasured. Live counts
+      // arrive only when cascade mergeByHash pairs this hash with a Nyaa row, or the
+      // modal scrape button fills them.
+      seeders: null,
+      leechers: null,
       downloads: 0,
       hash: tr.infoHash,
       size,

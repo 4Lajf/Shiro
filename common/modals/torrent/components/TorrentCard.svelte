@@ -396,7 +396,7 @@
   const isSpoiler = hasSpoiler && (media?.mediaListEntry?.progress ?? 0) < episode
 
   $: errorType = type === 'error' ? (result.title?.match(/no results|no matching|none were usable|extension is not enabled/i) ? 'warning' : 'error') : ''
-  $: seeds = Number(result?.seeders) || 0
+  $: seeds = result?.seeders == null ? null : (Number(result.seeders) || 0)
   $: seedInfo = seederTier(seeds)
   $: showSeeders = type !== 'error' && (!result.source?.managed || !result.source?.name?.match(/completed/i))
 
@@ -591,9 +591,13 @@
               class:seed-low={seedInfo.tier === 'low'}
               class:seed-ok={seedInfo.tier === 'ok'}
               class:seed-good={seedInfo.tier === 'good'}
-              title={seedInfo.label || `${seeds} seeders`}
+              title={seedInfo.label || (seeds == null ? 'Seeders unknown' : `${seeds} seeders`)}
             >
-              {seeds} {seeds === 1 ? 'Seeder' : 'Seeders'}
+              {#if seeds == null}
+                Seeders unknown
+              {:else}
+                {seeds} {seeds === 1 ? 'Seeder' : 'Seeders'}
+              {/if}
             </div>
           {/if}
           <div class='text-light d-flex align-items-center text-nowrap'>&nbsp;•&nbsp;</div>

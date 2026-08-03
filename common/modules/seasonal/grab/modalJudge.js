@@ -199,7 +199,7 @@ export async function judgeModalResults (sourceItems, target, settings, opts = {
     return {
       title: item.title,
       link: item.kind === 'nzb' ? (item.nzbUrl || item.link || '') : normalizeTorrentId(item),
-      seeders: item.seeders || 0,
+      seeders: item.seeders == null ? null : (Number(item.seeders) || 0),
       leechers: 0,
       downloads: 0,
       hash: item.infoHash || '',

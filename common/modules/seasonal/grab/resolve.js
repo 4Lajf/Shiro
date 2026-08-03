@@ -45,6 +45,17 @@ function looksLikeWholeSeriesRelease (title, targetTitles = []) {
   // Season-zero packs are specials / theatrical pairs (GitS SAC `- S00`), never a TV series rip.
   // `\bS\d+\b` is stripped below for span digits, which would otherwise make S00 look unlabeled.
   if (/\bS00\b|\bSeason\s*0(?:\D|$)/i.test(t)) return false
+  // Theatrical specials named with a spelled episode (`Episode One`) have no digit for
+  // `explicitEpisodeFromTitle`, so without this veto they look like unlabeled series rips
+  // and soft-satisfy Conan ep 1000 (live YakuboEncodes miss).
+  if (/\bEpisode\s+(?:One|Two|Three|Four|Five|Six|Seven|Eight|Nine|Ten|Zero|Eleven|Twelve)\b/i.test(t)) {
+    return false
+  }
+  // About-the-show meta (NHK docs, making-ofs) also match franchise titles with no episode
+  // digit — soft-pack then claims the requested TV ep is covered (live Conan NHK miss).
+  if (/\bdocumentar(?:y|ies)\b|\bmaking[\s-]?of\b|\bbehind[\s-]?the[\s-]?scenes\b/i.test(t)) {
+    return false
+  }
   // "+ OVA" / "& Specials" means series *plus* extras — still the series.
   const seriesPlusExtras = /[+&]\s*(?:OVA|ONA|Specials?|Movies?|SPs?)\b/i.test(t)
   const seasonPair = /\bS\d{1,2}\s*\+\s*S\d{1,2}\b/i.test(t)

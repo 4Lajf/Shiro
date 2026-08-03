@@ -129,7 +129,9 @@ export function mapAnimetoshoRow (row) {
     link,
     guid: String(row.id || infoHash || link),
     pubDate: animetoshoDate(row),
-    seeders: Number(row.seeders || row.seeders_count || 0) || 0,
+    // AnimeTosho's seeder field is a stale cache (often years old). Treat as unmeasured
+    // until the modal scrape button or AutoGrab hydrate fills a live tracker count.
+    seeders: null,
     trustLevel: animetoshoTrustLevel(row),
     // Kept as a boolean for every existing caller. Levels 2 and 3 are the ones that mean
     // "somebody checked this", which is what the flag has always stood for.

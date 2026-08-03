@@ -270,7 +270,15 @@ export async function updatePeerCounts(entries, cacheOnly = false) {
   }
 
   for (const entry of toScrape) {
-    if (!scrapedHashes.has(entry.hash)) peerCache.set(entry.hash, { downloads: entry.downloads ?? 0, leechers: entry.leechers ?? 0, seeders: entry.seeders ?? 0, timestamp: Date.now() })
+    if (!scrapedHashes.has(entry.hash)) {
+      // Do not invent 0 for unmeasured rows — that would poison later cache-only reads.
+      peerCache.set(entry.hash, {
+        downloads: entry.downloads ?? 0,
+        leechers: entry.leechers ?? null,
+        seeders: entry.seeders ?? null,
+        timestamp: Date.now()
+      })
+    }
   }
 
   debug(`Scraped ${(updated || []).length} entries, ${entries.length - toScrape.length} from cache`)
@@ -397,6 +405,46 @@ function createTitles (media) {
 
 const ACCURACY = { high: 2, medium: 1, low: 0 }
 
+/**
+ * Keep `null` (unmeasured) distinct from `0` (known dead). Cap absurd tracker junk.
+ * @param {unknown} n
+ * @returns {number | null}
+ */
+function normalizePeerCount (n) {
+  if (n == null) return null
+  const v = Number(n)
+  if (!Number.isFinite(v) || v < 0) return null
+  if (v >= 30_000) return 0
+  return v
+}
+
+/** Modal rows may lack `host`; Nyaa is still identifiable from the download URL. */
+function isNyaaPeerSource (entry) {
+  if (!entry) return false
+  if (String(entry.host || '').toLowerCase() === 'nyaa') return true
+  const link = String(entry.link || entry.guid || '')
+  return /(?:^|\.)nyaa\.si\//i.test(link)
+}
+
+/**
+ * Same policy as cascade `mergeSeeders`: Nyaa live counts win (including 0);
+ * `null` stays unmeasured and never invents a number via Math.max.
+ * @param {Result} a
+ * @param {Result} b
+ * @returns {number | null}
+ */
+function mergePeerSeeders (a, b) {
+  const aSeeds = normalizePeerCount(a?.seeders)
+  const bSeeds = normalizePeerCount(b?.seeders)
+  const aNyaa = isNyaaPeerSource(a)
+  const bNyaa = isNyaaPeerSource(b)
+  if (aNyaa && !bNyaa) return aSeeds
+  if (bNyaa && !aNyaa) return bSeeds
+  if (aSeeds == null) return bSeeds
+  if (bSeeds == null) return aSeeds
+  return Math.max(aSeeds, bSeeds)
+}
+
 /** @param {Result[]} entries */
 export function dedupe (entries) {
   /** @type {Record<string, Result>} */
@@ -406,14 +454,22 @@ export function dedupe (entries) {
     if (deduped[key] && !deduped[key]?.source?.managed) {
       const entryAccuracy = ACCURACY[entry.accuracy] ?? -1
       const dupeAccuracy = ACCURACY[deduped[key].accuracy] ?? -1
-      const dupe = entryAccuracy > dupeAccuracy ? entry : deduped[key]
+      const prev = deduped[key]
+      const dupe = entryAccuracy > dupeAccuracy ? entry : prev
+      const other = dupe === entry ? prev : entry
       dupe.title = AnimeResolver.cleanFileName(entry.title)
       dupe.link = entry.link
       dupe.id ??= entry.id
-      const entrySeeders = entry.seeders >= 30_000 ? 0 : (entry.seeders || 0)
-      const entryLeechers = entry.leechers >= 30_000 ? 0 : (entry.leechers || 0)
-      dupe.seeders = Math.max(dupe.seeders || 0, entrySeeders)
-      dupe.leechers = Math.max(dupe.leechers || 0, entryLeechers)
+      // Merge peers from both sides before overwriting — accuracy winner is not
+      // always the better swarm measurement (SeaDex high accuracy + null seeds).
+      dupe.seeders = mergePeerSeeders(dupe, other)
+      dupe.leechers = (() => {
+        const a = normalizePeerCount(dupe.leechers)
+        const b = normalizePeerCount(other.leechers)
+        if (a == null) return b
+        if (b == null) return a
+        return Math.max(a, b)
+      })()
       dupe.downloads ||= entry.downloads
       dupe.accuracy ??= entry.accuracy
       dupe.size ||= entry.size
@@ -421,16 +477,21 @@ export function dedupe (entries) {
       dupe.type ??= entry.type
       dupe.trusted ||= entry.trusted
       dupe.remake ||= entry.remake
-      dupe.seadex ||= entry.seadex
-      dupe.seadexBest ||= entry.seadexBest
+      dupe.seadex ||= entry.seadex || other.seadex
+      dupe.seadexBest ||= entry.seadexBest || other.seadexBest
       if (typeof entry.qualityScore === 'number') {
         dupe.qualityScore = Math.max(dupe.qualityScore || 0, entry.qualityScore)
+      }
+      // Keep Nyaa host/link when present so later merges still see the live source.
+      if (!isNyaaPeerSource(dupe) && isNyaaPeerSource(other)) {
+        if (other.host) dupe.host = other.host
+        if (other.link && /nyaa\.si/i.test(String(other.link))) dupe.link = other.link
       }
       deduped[key] = dupe
     } else {
       entry.title = AnimeResolver.cleanFileName(entry.title)
-      entry.seeders = entry.seeders && entry.seeders < 30_000 ? entry.seeders : 0
-      entry.leechers = entry.leechers && entry.leechers < 30_000 ? entry.leechers : 0
+      entry.seeders = normalizePeerCount(entry.seeders)
+      entry.leechers = normalizePeerCount(entry.leechers)
       entry.downloads ||= 0
       entry.date ||= new Date(Date.now() - 1_000).toUTCString()
       deduped[key] = entry

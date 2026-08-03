@@ -1247,10 +1247,10 @@ ok('preferenceRank treats preferred groups equally and demotes others', () => {
   assert.ok(sp < other)
 })
 
-ok('aliveRank: SeaDex 0 seeds is dead; NZB stays alive', () => {
+ok('aliveRank: measured 0 is dead; SeaDex null / NZB stay alive', () => {
   assert.equal(aliveRank({ seeders: 0, seadex: true }), 0)
-  assert.equal(aliveRank({ seeders: 0, seadexBest: true }), 0)
-  assert.equal(aliveRank({ seeders: 0, host: 'seadex' }), 0)
+  assert.equal(aliveRank({ seeders: null, seadex: true }), 1)
+  assert.equal(aliveRank({ seeders: null, host: 'seadex' }), 1)
   assert.equal(aliveRank({ seeders: 5, seadex: true }), 1)
   assert.equal(aliveRank({ seeders: 0, kind: 'nzb' }), 1)
   assert.equal(aliveRank({ seeders: 0 }), 0)
@@ -1989,8 +1989,79 @@ ok('merging prefers an HTTP .torrent link over a magnet', () => {
     const [merged] = mergeByHash([a], [b])
     assert.ok(/^https?:\/\//i.test(merged.link), merged.link)
     assert.ok(/\.torrent/i.test(merged.link), merged.link)
-    assert.equal(merged.seeders, 40)
+    // Nyaa's live count wins over AT's cached (or any non-Nyaa) figure.
+    assert.equal(merged.seeders, 2)
   }
+})
+
+ok('merging prefers live Nyaa seeders over AnimeTosho cache', () => {
+  const nyaa = {
+    infoHash: 'dd',
+    kind: 'torrent',
+    host: 'nyaa',
+    link: 'https://nyaa.si/download/1552362.torrent',
+    seeders: 0
+  }
+  const at = {
+    infoHash: 'dd',
+    kind: 'torrent',
+    host: 'animetosho',
+    link: 'magnet:?xt=urn:btih:' + 'd'.repeat(40),
+    seeders: 198
+  }
+  for (const [a, b] of [[nyaa, at], [at, nyaa]]) {
+    const [merged] = mergeByHash([a], [b])
+    assert.equal(merged.seeders, 0, 'explicit Nyaa 0 must beat AT 198')
+  }
+  // AT-only unmeasured + Nyaa measured
+  const [m2] = mergeByHash(
+    [{ ...at, seeders: null }],
+    [{ ...nyaa, seeders: 3 }]
+  )
+  assert.equal(m2.seeders, 3)
+})
+
+ok('AnimeTosho mapper leaves seeders unmeasured', () => {
+  const mapped = mapAnimetoshoRow({
+    title: 'Show - 01',
+    info_hash: 'AABB',
+    seeders: 198,
+    seeders_count: 50,
+    magnet: 'magnet:?xt=urn:btih:' + 'a'.repeat(40)
+  })
+  assert.equal(mapped.seeders, null)
+  assert.equal(mapped.host, 'animetosho')
+})
+
+ok('merging keeps Torrentio scraped seeders unless Nyaa is present', () => {
+  const torrentio = {
+    infoHash: 'ee',
+    kind: 'torrent',
+    host: 'torrentio',
+    link: 'magnet:?xt=urn:btih:' + 'e'.repeat(40),
+    seeders: 42
+  }
+  const seadex = {
+    infoHash: 'ee',
+    kind: 'torrent',
+    host: 'seadex',
+    seadex: true,
+    link: 'magnet:?xt=urn:btih:' + 'e'.repeat(40),
+    seeders: null
+  }
+  const [tioOnly] = mergeByHash([torrentio], [seadex])
+  assert.equal(tioOnly.seeders, 42, 'Torrentio scrape survives SeaDex null')
+  assert.equal(tioOnly.seadex, true)
+
+  const nyaa = {
+    infoHash: 'ee',
+    kind: 'torrent',
+    host: 'nyaa',
+    link: 'https://nyaa.si/download/1.torrent',
+    seeders: 3
+  }
+  const [withNyaa] = mergeByHash([torrentio], [nyaa])
+  assert.equal(withNyaa.seeders, 3, 'Nyaa live count replaces Torrentio scrape')
 })
 
 ok('AnimeTosho mapper prefers a .torrent URL when the index exposes one', () => {
@@ -2772,6 +2843,32 @@ ok('whole-series rips satisfy a catalog target without a batch marker', () => {
     ),
     false
   )
+  // Theatrical "Episode One" is not an unlabeled series rip (live Conan ep 1000 miss).
+  assert.equal(
+    allowsSoftPackFallback(
+      tgt({
+        listStatus: 'COMPLETED',
+        nextEpisode: 1000,
+        latestAired: 1000,
+        titles: ['Detective Conan', 'Meitantei Conan', 'Conan']
+      }),
+      '[YakuboEncodes] Detective Conan - Episode One - The Great Detective Turned Small [BD 1080p]'
+    ),
+    false
+  )
+  // About-the-show documentary is not a series rip (live Conan NHK soft-pack miss).
+  assert.equal(
+    allowsSoftPackFallback(
+      tgt({
+        listStatus: 'COMPLETED',
+        nextEpisode: 1000,
+        latestAired: 1000,
+        titles: ['Detective Conan', 'Meitantei Conan', 'Conan']
+      }),
+      'ANIME MANGA EXPLOSION - Detective Conan [NHK Documentary]'
+    ),
+    false
+  )
   // Series + extras and S1+S2 still count as whole-series-shaped packs.
   assert.equal(allowsSoftPackFallback(paused, 'Some Show S01 + S02 [BD]'), true)
   assert.equal(allowsSoftPackFallback(paused, 'Some Show [BD 1080p + FLAC]'), true)
@@ -2848,6 +2945,36 @@ await okAsync('movie installment packs do not soft-satisfy a TV episode', async 
       ep40,
       { releaseTitle: '[Group] Ginga Eiyuu Densetsu Movies 1-2' }
     ),
+    { ok: false, reason: 'wrong_episode' }
+  )
+})
+
+await okAsync('theatrical Episode One does not soft-satisfy a late TV episode', async () => {
+  // Conan ep 1000 used to accept YakuboEncodes "Episode One" via soft-pack because the
+  // title has no digit episode and looks like an unlabeled franchise rip.
+  const ep1000 = tgt({
+    listStatus: 'COMPLETED',
+    nextEpisode: 1000,
+    latestAired: 1000,
+    titles: ['Detective Conan', 'Meitantei Conan', 'Conan']
+  })
+  const title = '[YakuboEncodes] Detective Conan - Episode One - The Great Detective Turned Small [BD 1080p]'
+  assert.deepEqual(
+    await resolveReleaseToTarget(parseReleaseTitle(title), ep1000, { releaseTitle: title }),
+    { ok: false, reason: 'wrong_episode' }
+  )
+})
+
+await okAsync('NHK documentary does not soft-satisfy a TV episode', async () => {
+  const ep1000 = tgt({
+    listStatus: 'COMPLETED',
+    nextEpisode: 1000,
+    latestAired: 1000,
+    titles: ['Detective Conan', 'Meitantei Conan', 'Conan']
+  })
+  const title = 'ANIME MANGA EXPLOSION - Detective Conan [NHK Documentary]'
+  assert.deepEqual(
+    await resolveReleaseToTarget(parseReleaseTitle(title), ep1000, { releaseTitle: title }),
     { ok: false, reason: 'wrong_episode' }
   )
 })
