@@ -3499,6 +3499,27 @@ ok('only the wanted episode is taken out of a pack', () => {
   // Real extensions and trailing tags must still be stripped.
   assert.equal(episodeFromFileName('Show.Name.mkv'), null)
   assert.equal(episodeFromFileName('Show.Name.720p'), null)
+
+  // A `v2` revision binds onto the number, putting the delimiter the bare scan wants on
+  // the far side of it. Whole BD packs ship that way, and every such file read as no
+  // episode — the pack matched the show, selected nothing, and fell back to downloading
+  // all 28 files to watch one. Found live on `[sam] Hunter x Hunter (2011)`.
+  assert.equal(episodeFromFileName('[sam] Hunter x Hunter (2011) - 001v2 [BD 1080p FLAC] [5AE61C15].mkv'), 1)
+  assert.equal(episodeFromFileName('[sam] Hunter x Hunter (2011) - 013v2 [BD 1080p FLAC].mkv'), 13)
+  assert.equal(episodeFromFileName('[Group] Show - 01v3 [1080p].mkv'), 1)
+  // Only `v` + digit passes; resolution and codec tags must stay unparsed.
+  assert.equal(episodeFromFileName('Some Show [1080p][x265][10bit].mkv'), null)
+  assert.deepEqual(
+    wantedEpisodeFileIndexes(
+      [
+        'HxH S1\\Extras\\[sam] Hunter x Hunter (2011) - NCED 01v2 [BD 1080p FLAC].mkv',
+        'HxH S1\\[sam] Hunter x Hunter (2011) - 001v2 [BD 1080p FLAC].mkv',
+        'HxH S1\\[sam] Hunter x Hunter (2011) - 002v2 [BD 1080p FLAC].mkv'
+      ],
+      [1]
+    ),
+    [1]
+  )
   assert.deepEqual(
     wantedEpisodeFileIndexes(
       [1, 2, 3].map((n) => `[Elysium]FLCL(BD)\\[Elysium]FLCL.EP${n}(BD.1080p.AAC).mkv`),
@@ -5072,6 +5093,33 @@ ok('a complete-run batch is not a prior cour', () => {
   assert.equal(
     releaseMatchesTargetTitles('Soukyuu no Fafner: The Beyond', [elided], { partHint: 4, wantedEpisodes: [10, 11, 12], episodeSpan: null }),
     false
+  )
+})
+ok('a covering range does not let a different work in the same franchise through', () => {
+  // Exodus is its own 26-episode series. It shares the entire "Dead Aggressor" head with
+  // the THE BEYOND target, so the loose title rule accepts it on prefix alone, and its
+  // "(01-26)" range covers every wanted episode. The part gate was the only thing
+  // refusing it — waiving that on span alone handed a whole different series to the
+  // target, which is exactly what the live probe did before this guard.
+  const canonical = 'Soukyuu no Fafner: Dead Aggressor - THE BEYOND Part 4'
+  const exodus = 'Soukyuu no Fafner Dead Aggressor - Exodus'
+  assert.equal(
+    releaseMatchesTargetTitles(exodus, [canonical], {
+      partHint: 4,
+      wantedEpisodes: [1, 4, 10],
+      episodeSpan: { lo: 1, hi: 26 }
+    }),
+    false
+  )
+  // The genuine complete run of the target itself still passes.
+  const elided = elidedSegmentTitles(canonical)[0]
+  assert.equal(
+    releaseMatchesTargetTitles('Soukyuu no Fafner: The Beyond', [elided], {
+      partHint: 4,
+      wantedEpisodes: [10, 11, 12],
+      episodeSpan: { lo: 1, hi: 12 }
+    }),
+    true
   )
 })
 ok('explicit season reads only declarations, never guesses', () => {

@@ -4295,6 +4295,18 @@ export function releaseCarriesNativeTitle (releaseTitle, nativeTitles) {
   })
 }
 
+/**
+ * The two names describe the same work once season/part wording is set aside — as opposed
+ * to merely sharing a franchise head, which `titlesLooselyMatch` also accepts.
+ * @param {string} a
+ * @param {string} b
+ */
+function bodiesMatchExactly (a, b) {
+  const fa = foldAlnum(stripSeasonWords(a).body || a)
+  const fb = foldAlnum(stripSeasonWords(b).body || b)
+  return !!fa && !!fb && fa === fb
+}
+
 export function releaseMatchesTargetTitles (releaseTitle, targetTitles, opts = {}) {
   if (!releaseTitle || !targetTitles?.length) return false
   const wantSeason = Number(opts.seasonHint)
@@ -4360,8 +4372,18 @@ export function releaseMatchesTargetTitles (releaseTitle, targetTitles, opts = {
       // The caller may supply it: the range sits in the file name while the title match
       // succeeds on the parsed anime title, and that shorter string no longer carries it.
       const span = opts.episodeSpan !== undefined ? opts.episodeSpan : releaseEpisodeSpan(releaseTitle)
+      // …and only for a release that names *this* work rather than something else under
+      // the same franchise head. `titlesLooselyMatch` accepts a shared 20-character
+      // prefix with different tails, so without this the waiver hands the part gate's
+      // job away: "Soukyuu no Fafner Dead Aggressor - Exodus (01-26)" shares the whole
+      // "Dead Aggressor" head with the THE BEYOND target and declares a range covering
+      // every wanted episode, and Exodus is an entirely different series. Requiring the
+      // season-stripped bodies to be equal keeps the waiver on genuine complete runs of
+      // the target itself.
+      const namesThisWork = bodiesMatchExactly(releaseTitle, t)
       const spanCoversWanted =
         !!span &&
+        namesThisWork &&
         (opts.wantedEpisodes || []).some((e) => Number.isFinite(e) && e >= span.lo && e <= span.hi)
       if (!hasSeasonTag && !spanCoversWanted) return false
     }

@@ -229,8 +229,14 @@ export function episodesFromFileName (name, opts = {}) {
     if (Number.isFinite(n) && n > 0) return [n]
   }
 
+  // A `v2` / `v3` revision suffix binds straight onto the episode number (`- 001v2 [BD]`),
+  // and the delimiter the scan wants is on the far side of it. Whole BD packs are released
+  // that way — every early file in the `[sam] Hunter x Hunter (2011)` season pack is
+  // `NNNv2` — and each one parsed as no episode at all, so the pack matched the show,
+  // selected nothing, and fell back to downloading all 28 files to watch one.
+  // Only `v` + digit is allowed through; `1080p` and `x264` must stay unparsed.
   let found = null
-  for (const m of stem.matchAll(/(?:^|[\s._-])(\d{1,3})(?=$|[\s._-])/g)) {
+  for (const m of stem.matchAll(/(?:^|[\s._-])(\d{1,3})(?=v\d|$|[\s._-])/g)) {
     const token = m[1]
     if (NOT_AN_EPISODE.test(token)) continue
     const n = Number(token)
