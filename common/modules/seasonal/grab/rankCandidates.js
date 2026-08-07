@@ -7,6 +7,45 @@
 import { groupLadder } from './filters.js'
 import { scoreReleaseQuality, scoreSeedHealth } from './releaseQuality.js'
 import { compareWithSortEngine, sortEngineFromSettings, aliveRank, seadexRank, enrichResultScores, detectReleaseVersion } from './sortEngine.js'
+import { parseEpisodeField } from './episodeField.js'
+
+/**
+ * Episodes a release covers, for judging size per episode.
+ *
+ * Three sources, strongest first. An explicit `01-10` in the filename is exact. Failing
+ * that, the indexer's own batch flag says whether this is a pack at all — which is the
+ * distinction that matters, because a film and an untagged season pack look identical to a
+ * filename parser (neither carries an episode number) and must not be treated alike: a
+ * 5 GiB feature divided by a guessed cour length bands as if it were 400 MB.
+ *
+ * Only once a row is *known* to be a pack is the aired count used to divide it. Anything
+ * else counts as one episode, which is the safe direction — it bands a release larger than
+ * it may be, never smaller.
+ *
+ * @param {any} parsed
+ * @param {any} item
+ * @param {any} target
+ * @returns {number}
+ */
+function episodeSpanForSize (parsed, item, target) {
+  const raw = parsed?.episode_number ?? parsed?.episodeNumber
+  const field = parseEpisodeField(raw)
+  if (field.lo != null && field.hi != null && field.hi >= field.lo) return field.hi - field.lo + 1
+  if (field.single != null) return 1
+  /**
+   * No episode number. That is either a pack or a film, and the target settles it: a show
+   * with more than one episode has no single-file release covering all of it *except* a
+   * pack, while a film's target has nothing to divide by in the first place.
+   *
+   * The indexer's batch flag is stronger where it exists, but it only ships on AnimeTosho
+   * rows — the Nyaa copy of the same release carries nothing, which is why keying on the
+   * flag alone still left Hellsing Ultimate's `bonkai77` pack banded as one 8 GiB file.
+   */
+  const aired = Number(target?.latestAired ?? target?.episodes)
+  const isSeries = Number.isFinite(aired) && aired > 1
+  if (item?.isBatch === true) return isSeries ? aired : 12
+  return isSeries ? aired : 1
+}
 
 export { aliveRank, seadexRank }
 
@@ -25,7 +64,7 @@ export { aliveRank, seadexRank }
  *
  * @param {import('./types.js').NyaaItem} item
  * @param {any} parsed anitomy parse, with `episodeNumber` already resolved to the target
- * @param {{ preferredResolution?: string, preferredCodecs?: string[], preferenceRank?: number, extra?: Record<string, any> }} [opts]
+ * @param {{ preferredResolution?: string, preferredCodecs?: string[], preferenceRank?: number, target?: any, originalParsed?: any, extra?: Record<string, any> }} [opts]
  */
 /**
  * Mark releases their own group has already replaced.
@@ -118,6 +157,32 @@ export function toRankCandidate (item, parsed, opts = {}) {
     kind,
     host: item?.host,
     preferenceRank: opts.preferenceRank ?? 50,
+    /**
+     * How many episodes this release covers, so size can be judged per episode.
+     *
+     * `bytesPerEpisode` divides by this and falls back to the whole file when it is absent —
+     * which it always was here, so every pack was banded by its *total* size. A ten-episode
+     * batch at 800 MB an episode read as an 8 GB "huge" release, and the download-size
+     * preference steered away from exactly the packs it should have chosen. Measured on
+     * Hellsing Ultimate: a trusted 1080p pack the report bands `standard` lost to a `huge`
+     * one because the gate could not see the division.
+     *
+     * Only an *explicit* span counts. `episodesCovered` also guesses a cour length for a
+     * release carrying no episode number at all, which is right for an untagged season pack
+     * and badly wrong here: a film has no episode number either, so a 5 GiB feature was
+     * divided by twelve and banded as if it were 400 MB. Guessing is safe when the answer
+     * only labels a row; it is not safe when it decides what gets downloaded.
+     *
+     * Read off `opts.originalParsed` when the caller has it, because `parsed` here is the
+     * *filter* parse: both callers overwrite `episodeNumber` with the target's resolved
+     * episode before building the candidate, which flattens a span — "01-12" becomes "3" and
+     * every pack then measures as a single episode. That silently disabled the whole
+     * download-size preference for packs. Measured live on Hellsing Ultimate: all five
+     * surviving rows (0.71–6.35 GB/ep) collapsed to one episode each, so every one banded
+     * `huge`, the band gate tied them, and raw score handed AutoGrab the biggest release in
+     * the pool no matter which preference was set.
+     */
+    episodesCovered: episodeSpanForSize(opts.originalParsed || parsed, item, opts.target || null),
     ...(opts.extra || {})
   }
   enrichResultScores(candidate, {

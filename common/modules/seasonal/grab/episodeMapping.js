@@ -1,6 +1,7 @@
 /**
  * Season-relative vs absolute / offset episode numbers for Nyaa AutoGrab.
  */
+import { installmentNumberFromTitles } from './titleNormalize.js'
 
 /**
  * @typedef {'seasonal' | 'absolute' | 'offset'} EpisodeNumbering
@@ -24,6 +25,58 @@ export function absoluteFromMappings (mappings, seasonEpisode) {
   const row = mappings?.episodes?.[ep] ?? mappings?.episodes?.[String(ep)]
   const abs = Number(row?.absoluteEpisodeNumber)
   return Number.isFinite(abs) && abs > 0 ? abs : null
+}
+
+/**
+ * Absolute / installment index for search + resolve.
+ *
+ * For TV / multi-ep entries, ani.zip absolute wins.
+ *
+ * For MOVIE / single-entry works, title installment (`Towa no Quon 3`, `Chapter 3`)
+ * is authoritative. ani.zip often stamps a franchise-absolute that is not an
+ * installment index (`Whisper of the Heart` → 10) — using that engages the
+ * Movie-N gate and refuses every unlabeled Nyaa rip of a standalone film.
+ *
+ * @param {{
+ *   mappings?: any,
+ *   episode?: number,
+ *   titles?: string[],
+ *   format?: string,
+ *   episodes?: number | null
+ * }} opts
+ * @returns {number | null}
+ */
+export function resolveAbsoluteEpisodeForTarget (opts = {}) {
+  const {
+    mappings = null,
+    episode = 1,
+    titles = [],
+    format = '',
+    episodes = null
+  } = opts
+  const fmt = String(format || '').toUpperCase()
+  const epCount = Number(episodes)
+  const isMovieLike = epCount <= 1 || fmt === 'MOVIE'
+  const fromMap = absoluteFromMappings(mappings, episode)
+  if (!isMovieLike) {
+    // Multi-ep OVA/ONA: ani.zip franchise absolutes (3x3 Eyes Seima Densetsu → 5)
+    // are not season-relative and poison the installment / wrong_episode gates.
+    if (
+      fromMap != null &&
+      Number.isFinite(epCount) &&
+      epCount > 1 &&
+      fromMap > epCount &&
+      (fmt === 'OVA' || fmt === 'ONA' || fmt === 'SPECIAL')
+    ) {
+      return null
+    }
+    return fromMap
+  }
+
+  const fromTitle = installmentNumberFromTitles(titles || [])
+  if (fromTitle != null) return fromTitle
+  if (fromMap != null && fromMap > 1) return null
+  return fromMap
 }
 
 /**

@@ -5,12 +5,13 @@ import { getSeasonalSettings } from '../settings.js'
 import { anilistClient } from '@/modules/providers/anilist/anilist.js'
 import { collectScheduleEntries, startOfLocalDay } from '../weekSchedule.js'
 import { isAiringOrJustFinished, airingWindowState } from './airing.js'
-import { collectTitleSources, expandTitleVariants, stripSeasonWords, titlesFromAniMappings, localeTitleKeys, installmentNumberFromTitles } from './titleNormalize.js'
+import { collectTitleSources, expandTitleVariants, stripSeasonWords, titlesFromAniMappings, localeTitleKeys, seasonHintFromTrailingDigit, declaredSeasonFromMediaTitle, nativeTitlesFor } from './titleNormalize.js'
 import {
   absoluteFromMappings,
   mappedEpisodeFromMappings,
   seasonHintFromMappings,
-  pickEpisodeRules
+  pickEpisodeRules,
+  resolveAbsoluteEpisodeForTarget
 } from './episodeMapping.js'
 import Debug from 'debug'
 
@@ -51,17 +52,38 @@ export function collectMediaTitles (media, perShow = {}, opts = {}) {
  * @returns {number | null}
  */
 function resolveSeasonHint (media, mappings, episode) {
+  // Movies / single-entry works are not seasons — ani.zip may stamp a franchise
+  // seasonNumber (Anime Mirai 2014 → 4) that poisons S4 search stems.
+  const format = String(media?.format || '').toUpperCase()
+  const eps = Number(media?.episodes)
+  if (format === 'MOVIE' || eps === 1) return null
   const fromMap = seasonHintFromMappings(mappings, episode)
   const romaji = media?.title?.romaji || media?.title?.english || ''
   const english = media?.title?.english || ''
+  // A season the title states *in words* wins outright, in either direction. Letting it win
+  // only when its number was higher meant "SAC_2045 Season 2" lost to ani.zip's 4 — it
+  // counts the intervening OVAs and films — and every stem went out as S4.
+  const declared =
+    declaredSeasonFromMediaTitle(romaji) ||
+    declaredSeasonFromMediaTitle(english) ||
+    null
+  if (declared) return declared
   const fromTitle =
     stripSeasonWords(romaji).season ||
     stripSeasonWords(english).season ||
     null
   // Title "2nd Season" / "Season 2" wins when mappings under-report (NieR Part 2).
   if (fromTitle && fromTitle > 1 && (!fromMap || fromMap < fromTitle)) return fromTitle
+  // OVA/ONA/SPECIAL: ani.zip "season" is often the parent franchise slot
+  // (Macross Dynamite 7 → 7), not an AniList cour split. Trust title wording only.
+  if (format === 'OVA' || format === 'ONA' || format === 'SPECIAL' || format === 'MUSIC') {
+    if (fromTitle) return fromTitle
+    return seasonHintFromTrailingDigit(media)
+  }
   if (fromMap) return fromMap
-  return fromTitle
+  if (fromTitle) return fromTitle
+  // Trailing franchise digit when ani.zip omitted seasonNumber (Thunderbolt Fantasy 4).
+  return seasonHintFromTrailingDigit(media)
 }
 
 /**
@@ -172,15 +194,18 @@ export async function buildGrabWorkQueue (opts = {}) {
 
     for (const nextEpisode of episodes) {
       const mappedEpisode = mappedEpisodeFromMappings(mappings, nextEpisode)
-      let absoluteEpisode = absoluteFromMappings(mappings, nextEpisode)
-      if (absoluteEpisode == null && (Number(media.episodes) <= 1 || String(media.format || '').toUpperCase() === 'MOVIE')) {
-        absoluteEpisode = installmentNumberFromTitles([
+      const absoluteEpisode = resolveAbsoluteEpisodeForTarget({
+        mappings,
+        episode: nextEpisode,
+        titles: [
           media.title?.romaji,
           media.title?.english,
           media.title?.userPreferred,
           ...(media.synonyms || [])
-        ].filter(Boolean))
-      }
+        ].filter(Boolean),
+        format: media.format,
+        episodes: media.episodes
+      })
       const absoluteEpisodePrior = nextEpisode > 1
         ? absoluteFromMappings(mappings, nextEpisode - 1)
         : null
@@ -225,6 +250,7 @@ export async function buildGrabWorkQueue (opts = {}) {
         // Drives the trusted-uploader requirement: it is a rule about unattended grabbing
         // of currently-airing shows, not about every release the app can reach.
         airing: isAiringOrJustFinished(media),
+        nativeTitles: nativeTitlesFor(media, mappings),
         mediaIsAdult: !!media.isAdult,
         mediaGenres: Array.isArray(media.genres) ? media.genres.slice() : undefined,
         listStatus: listStatus || undefined,

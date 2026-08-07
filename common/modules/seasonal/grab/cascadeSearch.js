@@ -16,6 +16,8 @@ import { groupLadder } from './filters.js'
 import { allowedSearchEpisodes, preferredSearchEpisode } from './episodeMapping.js'
 import { collectDeadTorrentHashes } from './hashRematch.js'
 import { fansubGroupsForShow, isFansubGroup } from './fansubTier.js'
+import { buildLanguageFallbackQueries } from './baselineOrSearch.js'
+import { parentSearchStems } from './titleNormalize.js'
 import Debug from 'debug'
 
 const debug = Debug('ui:seasonal:cascade')
@@ -261,11 +263,10 @@ export async function timedFetchHost (host, fn, baseTimeoutMs) {
 /**
  * Tag every non-English row so the UI can fold it into its own labelled section.
  *
- * We never *search* in other languages — extra spellings only bloat the query and cost
- * rows against Nyaa's 75-row cap. But the ID-addressed hosts cost nothing extra: asking
- * Torrentio for `kitsu:3148:1` returns whatever exists for that exact show, and some of
- * it is Italian or Polish. Throwing those away is pure loss when the alternative is an
- * empty list — they just must never be mistaken for an English release.
+ * Primary Nyaa search stays English (`1_2`). Non-English / RAW arrives via (1) Nyaa
+ * `1_0` language fallback, (2) Tokyo Toshokan `type=10` when anime is empty, and
+ * (3) ID-addressed hosts — Torrentio for `kitsu:3148:1` returns whatever exists,
+ * including Italian or Polish. Those rows must never be mistaken for English.
  *
  * @param {import('./types.js').NyaaItem[]} list
  */
@@ -279,7 +280,7 @@ export function tagForeignReleases (list) {
   })
 }
 
-/** Rows fit to auto-grab: a foreign release is a bonus to show, never one to download. */
+/** English rows only — used to decide whether Wave E is worth the cost. */
 const englishOnly = (list) => (list || []).filter((it) => !it.fallbackLanguage)
 
 /** True when this row's seeder count came from (or is attributable to) a live Nyaa listing. */
@@ -616,6 +617,38 @@ export async function cascadeSearch (target, seasonalSettings, opts = {}) {
     }
 
     /**
+     * Wave F on the modal path too — this is the path that most needs it.
+     *
+     * The reserved fansub slot lives in `diversifyTop`, which arranges the *displayed* head,
+     * so a tier the modal never filled is a slot the user never sees used. Running the
+     * follow-up only on the AutoGrab path left the display exactly as it was.
+     *
+     * Still costs nothing in the common case: it is skipped outright the moment any row from
+     * a known fansub group is already in the pool.
+     */
+    if (hosts.includes('nyaa')) {
+      const beforeF = items.length
+      const fansub = await fetchFansubFollowUp(items, target, { ...hostCtx })
+      if (fansub.specs.length) {
+        if (fansub.items.length) items = tagForeignReleases(mergeByHash(items, fansub.items))
+        waves.push({
+          wave: 'F',
+          host: 'nyaa',
+          ok: true,
+          count: fansub.items.length,
+          added: items.length - beforeF,
+          queries: fansub.specs.map((s) => s.q),
+          groups: fansub.specs.flatMap((s) => s.groups)
+        })
+        for (const spec of fansub.specs) {
+          queryHitLog.push({ q: spec.q, role: 'fansub-followup', count: fansub.items.length })
+        }
+      } else if (fansub.skipped) {
+        waves.push({ wave: 'F', host: 'nyaa', ok: true, count: 0, skipped: fansub.skipped })
+      }
+    }
+
+    /**
      * The modal does not use a pick, so one is not computed.
      *
      * This used to run `pickAcceptableRelease` over every candidate — parse, resolve, accept
@@ -744,11 +777,11 @@ export async function cascadeSearch (target, seasonalSettings, opts = {}) {
     }
   }
 
-  // Single final rank/pick after all scheduled waves (+ rematch). AutoGrab downloads
-  // unattended, so it only ever picks English — foreign rows ride along in `items` for
-  // the UI to show, clearly labelled, and are never grabbed on their own.
+  // Single final rank/pick after all scheduled waves (+ rematch). Prefer English;
+  // when that pool is empty, pickAcceptableRelease may approve RAW / any language
+  // from the 1_0 fallback rows still sitting in `items`.
   items = tagForeignReleases(items)
-  const pick = await pickAcceptableRelease(englishOnly(items), target, seasonalSettings, ledgerOpts)
+  const pick = await pickAcceptableRelease(items, target, seasonalSettings, ledgerOpts)
 
   if (timedOutHosts.length) {
     console.warn(`[cascade] timed out: ${timedOutHosts.map((h) => `${h}@${hostBudget(h, hostTimeoutMs)}ms`).join(', ')}`)
@@ -987,10 +1020,24 @@ async function fetchHost (host, target, ctx) {
       // while "combattler" sitting at index 1 matches the DVD rip. This host only runs
       // once everything else came back empty, so the second request is spent exactly
       // where a request is worth spending.
+      //
+      // type=1 is the anime category (often fansubbed). When that is empty, type=10
+      // (raws) is the same idea as Nyaa `1_0` — RAW / non-English rows, tagged so pick
+      // only takes them after English fails.
       const queries = titleQueries(target).slice(0, TOKYOTOSHO_MAX_QUERIES)
       for (const q of queries) {
         const res = await SEASONAL.searchTokyoTosho({ q })
         if (res?.items?.length) return res.items
+      }
+      for (const q of queries) {
+        const res = await SEASONAL.searchTokyoTosho({ q, raws: true })
+        const items = res?.items || []
+        if (!items.length) continue
+        return items.map((it) => ({
+          ...it,
+          fallbackLanguage: true,
+          languageLabel: releaseLanguageLabel(it.title) || 'RAW'
+        }))
       }
       return []
     }
@@ -1004,9 +1051,9 @@ async function fetchHost (host, target, ctx) {
       return res?.items || []
     }
     case 'nyaa':
-      // 1_2 = English-translated anime. Deliberately narrower than 1_0: raw and
-      // non-English rips are not what this app downloads, and including them only
-      // spends the 75-row feed cap on rows the resolver would reject anyway.
+      // 1_2 = English-translated anime first. Raw / non-English rows are fetched later
+      // via `buildLanguageFallbackQueries` + category `1_0` when English finds nothing
+      // acceptable — including them in the primary feed only burns the 75-row cap.
       return fetchTracker(target, ctx, { domain: 'nyaa.si', category: '1_2' })
     case 'sukebei':
       return fetchTracker(target, ctx, { domain: 'sukebei.nyaa.si', category: '1_1' })
@@ -1098,7 +1145,8 @@ const TOKYOTOSHO_MAX_QUERIES = 2
  * @returns {Array<Record<string, any>>}
  */
 export function tsukihimeRequestLadder (target, ctx = {}) {
-  const adult = ctx.nsfwMode !== 'sfw'
+  // Genre-Hentai only — adult-non-hentai (Redo of Healer) is still SFW-index content.
+  const adult = ctx.nsfwMode === 'hentai'
   const episode = ctx.ep || target?.nextEpisode
   /** @type {Array<Record<string, any>>} */
   const out = []
@@ -1138,6 +1186,17 @@ const MAX_FOLLOWUP_GROUPS = 10
 
 /** Extra single-group phrase queries per show, for names an alternation cannot carry. */
 const MAX_PHRASE_QUERIES = 8
+
+/**
+ * Formats worth re-asking the adult tracker about when every SFW host came back empty.
+ * Adult work that AniList failed to flag is almost entirely short-form: a TV series is
+ * seen by enough people that the flag gets fixed, a one-off OVA is not.
+ */
+const SUKEBEI_ESCALATION_FORMATS = new Set(['OVA', 'ONA', 'SPECIAL', 'MOVIE'])
+/** The escalation is a long shot; it may not cost more than the search it follows. */
+const SUKEBEI_ESCALATION_MAX_QUERIES = 2
+/** Same reasoning for the parent-stem retry — two questions, then give up. */
+const MAX_PARENT_STEM_QUERIES = 2
 
 /**
  * A group name that can go into a nyaa alternation unquoted.
@@ -1275,7 +1334,8 @@ export async function fetchFansubFollowUp (items, target, ctx) {
  * @param {any} ctx
  */
 async function fetchNewznab (indexer, target, ctx) {
-  const cat = ctx.nsfwMode !== 'sfw' ? 'Hentai' : undefined
+  // ameNZB Hentai cat is for genre-Hentai only — adult TV on Nyaa must not be forced here.
+  const cat = ctx.nsfwMode === 'hentai' ? 'Hentai' : undefined
   const apikey = indexer === 'amenzb' ? ctx.usenet.amenzbApiKey : undefined
   const queries = titleQueries(target)
   const gap = Math.max(0, Number(ctx.requestGapMs) || 0)
@@ -1529,32 +1589,101 @@ async function fetchTracker (target, ctx, trackerOpts) {
   }
 
 
-  // Absolute last resort: the same episode query against the all-anime category.
-  // Everything above searches English-translated only, so a show that was never subbed
-  // in English comes back empty however good the query was — Seimei no Kagaku exists
-  // solely as Italian and French releases. Showing those beats showing nothing, but
-  // only when they are unmistakably labelled, so every row is tagged here and the UI
-  // folds them into their own section behind a disclaimer.
-  if (!acceptable && trackerOpts.category === '1_2' && specs[0]?.q) {
-    if (gap) await sleep(gap)
-    try {
-      const r = await SEASONAL.searchNyaa(specs[0].q, { ...trackerOpts, category: '1_0' })
-      const rows = Array.isArray(r) ? r : (r?.ok !== false ? r?.items : null)
-      const seen = new Set(merged.map((it) => it.infoHash || it.guid || it.title))
-      const foreign = (rows || [])
-        .filter((it) => !seen.has(it.infoHash || it.guid || it.title))
-        .map((it) => ({
-          ...it,
-          fallbackLanguage: true,
-          languageLabel: releaseLanguageLabel(it.title)
-        }))
-      if (foreign.length) {
-        console.log(`[cascade] nyaa language fallback → ${foreign.length} non-English row(s)`)
-        queryHits.push({ q: specs[0].q, role: 'or_language_fallback', count: foreign.length })
-        merged = mergeByHash(merged, foreign)
+  // Absolute last resort: retry against the all-anime category when English-translated
+  // found nothing. Query ladder is shared with the audit harness
+  // (`buildLanguageFallbackQueries`) so coverage numbers match what AutoGrab can grab.
+  if (!acceptable && trackerOpts.category === '1_2') {
+    for (const { q, role } of buildLanguageFallbackQueries(target, specs)) {
+      if (gap) await sleep(gap)
+      try {
+        const r = await SEASONAL.searchNyaa(q, { ...trackerOpts, category: '1_0' })
+        const rows = Array.isArray(r) ? r : (r?.ok !== false ? r?.items : null)
+        const seen = new Set(merged.map((it) => it.infoHash || it.guid || it.title))
+        const foreign = (rows || [])
+          .filter((it) => !seen.has(it.infoHash || it.guid || it.title))
+          .map((it) => ({
+            ...it,
+            fallbackLanguage: true,
+            languageLabel: releaseLanguageLabel(it.title)
+          }))
+        if (foreign.length) {
+          console.log(`[cascade] nyaa language fallback → ${foreign.length} non-English row(s)`)
+          queryHits.push({ q, role, count: foreign.length })
+          merged = mergeByHash(merged, foreign)
+          break
+        }
+      } catch (e) {
+        debug('language fallback failed', e)
       }
-    } catch (e) {
-      debug('language fallback failed', e)
+    }
+  }
+
+  // Parent-stem last resort. Only on a *completely* empty result — not merely "nothing
+  // acceptable" — because a reduced stem is a lead rather than a hit: `Douluo Dalu` finds
+  // the main series, which may or may not hold the special the target wants. When rows did
+  // come back, dragging the franchise in on top of them buys noise. When none did, the
+  // AniList title is simply longer than anything the scene ever typed, and this is the
+  // only question left to ask.
+  if (merged.length === 0) {
+    const stems = parentSearchStems(target.titles || []).slice(0, MAX_PARENT_STEM_QUERIES)
+    for (const stem of stems) {
+      if (gap) await sleep(gap)
+      try {
+        // Unparenthesised phrase, the `or_bare` shape. The parentheses are not optional
+        // styling: nyaa returns zero rows for a parenthesised group of phrases with
+        // nothing AND'd after it, so `("stem")` would silently find nothing.
+        const q = `"${stem.replace(/"/g, '')}"`
+        const r = await SEASONAL.searchNyaa(q, trackerOpts)
+        const rows = Array.isArray(r) ? r : (r?.ok !== false ? r?.items : null)
+        if (!rows?.length) continue
+        console.log(`[cascade] nyaa parent-stem "${stem}" → ${rows.length} row(s)`)
+        queryHits.push({ q, role: 'or_parent_stem', count: rows.length })
+        merged = mergeByHash(merged, rows)
+        break
+      } catch (e) {
+        debug('parent-stem fallback failed', stem, e)
+      }
+    }
+    publishPartial()
+  }
+
+  // Sukebei escalation. Host routing sends a show to the adult tracker only when AniList
+  // flags it `isAdult` or tags it Hentai, which makes that one flag a single point of
+  // failure: the flag is community-maintained and routinely missing on exactly the
+  // obscure OVAs that live nowhere else. Those entries then audit as "nothing exists on
+  // any index" while their only release sits on sukebei — measured on a sample of 36
+  // `no_index_hits`, four were there and reachable.
+  //
+  // Escalation, not routing: it runs only after every SFW query has come back with
+  // nothing acceptable, so a correctly-flagged SFW show pays no extra request. Still
+  // gated on the *user's* preference — this widens where we look for a show they already
+  // asked for, and never overrides `adult: 'none'`.
+  if (
+    !acceptable &&
+    trackerOpts.domain === 'nyaa.si' &&
+    // The adult preference lives on the global settings, not the seasonal ones — same
+    // place `classifyNsfwMode` reads it from when it routes hosts in the first place.
+    (appSettings.value || {}).adult === 'hentai' &&
+    SUKEBEI_ESCALATION_FORMATS.has(String(target.format || '').toUpperCase())
+  ) {
+    for (const spec of specs.slice(0, SUKEBEI_ESCALATION_MAX_QUERIES)) {
+      if (gap) await sleep(gap)
+      try {
+        const r = await SEASONAL.searchNyaa(spec.q, { domain: 'sukebei.nyaa.si', category: '1_1' })
+        const rows = Array.isArray(r) ? r : (r?.ok !== false ? r?.items : null)
+        if (!rows?.length) continue
+        const seen = new Set(merged.map((it) => it.infoHash || it.guid || it.title))
+        const fresh = rows
+          .filter((it) => !seen.has(it.infoHash || it.guid || it.title))
+          .map((it) => ({ ...it, host: 'sukebei' }))
+        if (!fresh.length) continue
+        console.log(`[cascade] sukebei escalation role=${spec.role} → ${fresh.length} row(s)`)
+        queryHits.push({ q: spec.q, role: `sukebei_${spec.role}`, count: fresh.length })
+        merged = mergeByHash(merged, fresh)
+        break
+      } catch (e) {
+        debug('sukebei escalation failed', spec.role, e)
+      }
     }
   }
   if (ctx.queryHitLog && Array.isArray(ctx.queryHitLog)) {

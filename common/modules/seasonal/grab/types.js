@@ -40,6 +40,9 @@
  *   actions the user asked for by hand. Those may take untrusted releases (finished
  *   catalogues rarely have trusted badges), but still honour `autoGrabSize`. Automatic
  *   polls leave this unset.
+ * @property {string[]} [nativeTitles] The show's name in its original script. Match-only —
+ *   queries stay latin, since Nyaa indexes the latin line, but rows that arrive named only
+ *   in CJK are still this show and have nothing else to match on.
  * @property {boolean} [mediaIsAdult]
  * @property {string[]} [mediaGenres]
  * @property {string} [listStatus]

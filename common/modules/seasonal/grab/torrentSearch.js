@@ -10,11 +10,11 @@ import { getAniMappings } from '@/modules/anime/anime.js'
 import { anidbEidFromMappings } from '@/modules/anime/aniIds.js'
 import { getSeasonalSettings } from '../settings.js'
 import { collectMediaTitles } from './workQueue.js'
-import { expandTitleVariants, titlesFromAniMappings, stripSeasonWords, localeTitleKeys, installmentNumberFromTitles } from './titleNormalize.js'
+import { expandTitleVariants, titlesFromAniMappings, stripSeasonWords, localeTitleKeys, seasonHintFromTrailingDigit, declaredSeasonFromMediaTitle, nativeTitlesFor } from './titleNormalize.js'
 import { judgeModalResults } from './modalJudge.js'
 import { nyaaLog } from './searchLog.js'
 import { effectivePreferredGroup, lastGroupFor } from './groupAffinity.js'
-import { pickEpisodeRules, absoluteFromMappings, mappedEpisodeFromMappings, seasonHintFromMappings } from './episodeMapping.js'
+import { pickEpisodeRules, mappedEpisodeFromMappings, seasonHintFromMappings, resolveAbsoluteEpisodeForTarget } from './episodeMapping.js'
 import { cascadeSearch, mergeByHash, DEFAULT_HOST_TIMEOUT_MS, LONG_HOST_TIMEOUT_MS } from './cascadeSearch.js'
 import { writable } from 'simple-store-svelte'
 import Debug from 'debug'
@@ -141,25 +141,31 @@ export async function searchNyaaTorrentResults (options) {
     debug('ani.zip mappings failed', media.id, e)
   }
   const mappingTitles = titlesFromAniMappings(mappings)
+  // A season the title states in words outranks the mapping-derived count. ani.zip numbers
+  // the OVAs and films between seasons, so a show AniList calls "Season 2" can come back as
+  // season 4 — and the scene names its files after the title, not after ani.zip.
+  const declaredSeason = declaredSeasonFromMediaTitle(media.title?.romaji || '')
+    || declaredSeasonFromMediaTitle(media.title?.english || '')
+    || null
   const seasonHint = options.season
+    || declaredSeason
     || seasonHintFromMappings(mappings)
     || stripSeasonWords(media.title?.romaji || media.title?.english || '').season
+    || seasonHintFromTrailingDigit(media)
     || undefined
   const absoluteEpisode = options.absoluteEpisode
-    ?? absoluteFromMappings(mappings, episode)
-    ?? (
-      // Numbered film series (`Towa no Quon 3`): each film is its own AniList entry with
-      // episode 1, but releases number them as Movie N / continuous 1-6. Derive the
-      // installment index from the title when ani.zip has no absolute mapping.
-      (Number(media.episodes) <= 1 || String(media.format || '').toUpperCase() === 'MOVIE')
-        ? installmentNumberFromTitles([
-          media.title?.romaji,
-          media.title?.english,
-          media.title?.userPreferred,
-          ...(media.synonyms || [])
-        ].filter(Boolean))
-        : null
-    )
+    ?? resolveAbsoluteEpisodeForTarget({
+      mappings,
+      episode,
+      titles: [
+        media.title?.romaji,
+        media.title?.english,
+        media.title?.userPreferred,
+        ...(media.synonyms || [])
+      ].filter(Boolean),
+      format: media.format,
+      episodes: media.episodes
+    })
     ?? undefined
   // Season-continuous number (Part 2 ep 1 ships as "S2 - 13"). Without it the
   // parent-season query looks for the wrong episode and finds cour 1.
@@ -205,6 +211,7 @@ export async function searchNyaaTorrentResults (options) {
     imdbId: mappings?.mappings?.imdb_id || undefined,
     anidbAid: mappings?.mappings?.anidb_id != null ? Number(mappings.mappings.anidb_id) : undefined,
     anidbEid: anidbEidFromMappings(mappings, episode) ?? undefined,
+    nativeTitles: nativeTitlesFor(media, mappings),
     mediaIsAdult: !!media.isAdult,
     mediaGenres: Array.isArray(media.genres) ? media.genres.slice() : undefined,
     ...epRules
@@ -337,11 +344,17 @@ export async function searchNyaaTorrentResults (options) {
   let fallbackQueries = []
   if (!items.length && !extendedOnly) {
     const { buildSearchQueries } = await import('./searchQueries.js')
+    const { classifyNsfwMode } = await import('./nsfwHosts.js')
     const querySpecs = buildSearchQueries(target, settings, {
       maxTitles: 10,
       includeHybrid: true
     })
-    const trackerOpts = media.isAdult
+    // Prefer genre-Hentai → sukebei; bare isAdult alone is Redo-of-Healer class on Nyaa.
+    const mode = classifyNsfwMode(
+      { isAdult: !!media.isAdult, genres: media.genres || target.mediaGenres || [] },
+      { adult: settings.adult || 'none' }
+    )
+    const trackerOpts = mode === 'hentai'
       ? { trustedOnly: false, domain: 'sukebei.nyaa.si', category: '1_1' }
       : { trustedOnly: false, domain: 'nyaa.si', category: '1_2' }
     fallbackQueries = querySpecs.map((s) => s.q)

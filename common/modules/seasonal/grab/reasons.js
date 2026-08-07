@@ -118,6 +118,7 @@ const REASONS = {
     label: 'No matching release',
     summary: 'Nyaa returned torrents, but every one was rejected by filters or title matching.',
     steps: [
+      'Open the torrent search modal and expand “Possible matches (unverified)” if shown — soft title overlaps that failed strict matching.',
       'Open debug → Filter rejects to see the top reject reasons.',
       'If titles look unrelated, use Fix the search → Find on Nyaa to teach the Nyaa spelling.',
       'If rejects are mostly wrong_group / not_trusted, loosen Preferred Groups or enable Allow untrusted downloads / per-show Enable untrusted.',
@@ -129,6 +130,7 @@ const REASONS = {
     summary: 'Matching releases exist, but every one is raw or subtitled in another language — AutoGrab never downloads those unattended.',
     steps: [
       'Open the torrent search modal and expand “Other language / RAW results” to review them.',
+      'If that fold is empty, expand “Possible matches (unverified)” for soft title overlaps that failed strict matching.',
       'Download manually from that fold if you are fine with a non-English release.',
       'Wait for an English-translated release, or teach a better title via Fix the search if one already exists under another spelling.'
     ]

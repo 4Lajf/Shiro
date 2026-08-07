@@ -208,8 +208,14 @@ export function episodesFromFileName (name, opts = {}) {
 
   // Drop the extension and every bracketed tag before looking for a bare number, so
   // `[1080p]` / `(BD 10bit)` cannot supply one.
+  //
+  // A trailing `.EP3` / `.EP03` is shaped exactly like an extension, so a torrent named
+  // `Show.Name.EP3` — no container suffix, nothing after the episode — had its episode
+  // eaten here and reached the `EP` pass below as a bare `Show.Name`. Anything followed by
+  // a real extension (`Show.Name.EP3.mkv`) was never affected, which is what made this look
+  // like a delimiter problem rather than an over-eager strip.
   const stem = base
-    .replace(/\.[a-z0-9]{2,4}$/i, '')
+    .replace(/\.(?!EP\d{1,3}$)[a-z0-9]{2,4}$/i, '')
     .replace(/\[[^\]]*\]/g, ' ')
     .replace(/\([^)]*\)/g, ' ')
 

@@ -49,8 +49,8 @@ const RANKED_EXPLAIN_ROWS = 8
 /**
  * Foreign / RAW rows that still resolve to this target.
  *
- * AutoGrab never downloads these, but the modal folds them into “Other language / RAW”
- * and a miss should surface as `foreign_only` rather than an empty “nothing on Nyaa”.
+ * Prefer English when it exists. When the English-translated category is empty,
+ * these rows are approved for AutoGrab too (RAW / any language beats nothing).
  *
  * @param {import('./types.js').NyaaItem[]} items
  * @param {import('./types.js').GrabTarget} target
@@ -104,7 +104,9 @@ export async function hasAcceptableRelease (items, target, settings = getSeasona
 
   for (const item of items || []) {
     if (item.kind === 'nzb' && !usenetPickable) continue
-    // Foreign / RAW rows are UI-only; they must not satisfy the English accept gate.
+    // During the English ladder, foreign/RAW rows must not stop the search early.
+    // After the all-anime category merges them, pickAcceptableRelease may still
+    // approve them when nothing English survived.
     if (item.fallbackLanguage) continue
     let parsed
     try {
@@ -179,82 +181,109 @@ export async function pickAcceptableRelease (items, target, settings = getSeason
   // Resolved once — it reads localStorage, and the comparator runs it per comparison.
   const groupPrefs = groupPreferencesFor(target, settings)
 
-  for (const item of items) {
-    // Skip NZB when Usenet is off or no download client/provider is configured.
-    if (item.kind === 'nzb' && !usenetPickable) continue
-    // Language-fallback / RAW rows ride along for the modal; AutoGrab never downloads them.
-    if (item.fallbackLanguage) continue
+  /**
+   * @param {import('./types.js').NyaaItem[]} pool
+   * @param {{ allowFallbackLanguage?: boolean }} [passOpts]
+   */
+  async function collectAccepted (pool, passOpts = {}) {
+    const allowFallbackLanguage = !!passOpts.allowFallbackLanguage
+    for (const item of pool) {
+      // Skip NZB when Usenet is off or no download client/provider is configured.
+      if (item.kind === 'nzb' && !usenetPickable) continue
+      // Prefer English. Only when that pool is empty do we approve RAW / any language.
+      if (item.fallbackLanguage && !allowFallbackLanguage) continue
+      if (!item.fallbackLanguage && allowFallbackLanguage) continue
 
-    let parsed
-    try {
-      parsed = applyIndexerMetadata(await parseReleaseTitle(item.title), item)
-    } catch {
-      rejected++
-      reasons.parse_failed = (reasons.parse_failed || 0) + 1
-      skips.push({ status: 'skipped', reason: 'parse_failed', title: item.title, updatedAt: Date.now() })
-      continue
-    }
+      let parsed
+      try {
+        parsed = applyIndexerMetadata(await parseReleaseTitle(item.title), item)
+      } catch {
+        rejected++
+        reasons.parse_failed = (reasons.parse_failed || 0) + 1
+        skips.push({ status: 'skipped', reason: 'parse_failed', title: item.title, updatedAt: Date.now() })
+        continue
+      }
 
-    const seadex = !!(item.seadex || item.seadexBest || item.host === 'seadex')
-    const resolved = await resolveReleaseToTarget(parsed, target, {
-      seadex,
-      host: item.host,
-      episodeAddressed: item.episodeAddressed,
-      releaseTitle: item.title
-    })
-    if (!resolved.ok) {
-      rejected++
-      reasons[resolved.reason] = (reasons[resolved.reason] || 0) + 1
-      skips.push({
-        anilistId: target.anilistId,
-        episode: target.nextEpisode,
-        status: 'skipped',
-        reason: resolved.reason,
-        title: item.title,
-        group: parsed.releaseGroup,
-        updatedAt: Date.now()
+      const seadex = !!(item.seadex || item.seadexBest || item.host === 'seadex')
+      const resolved = await resolveReleaseToTarget(parsed, target, {
+        seadex,
+        host: item.host,
+        episodeAddressed: item.episodeAddressed,
+        releaseTitle: item.title
       })
-      continue
-    }
+      if (!resolved.ok) {
+        rejected++
+        reasons[resolved.reason] = (reasons[resolved.reason] || 0) + 1
+        skips.push({
+          anilistId: target.anilistId,
+          episode: target.nextEpisode,
+          status: 'skipped',
+          reason: resolved.reason,
+          title: item.title,
+          group: parsed.releaseGroup,
+          updatedAt: Date.now()
+        })
+        continue
+      }
 
-    const parsedForFilter = {
-      ...parsed,
-      episodeNumber: resolved.episode,
-      releaseGroup: parsed.releaseGroup || item.releaseGroup || ''
-    }
-    const verdict = acceptCandidate(item, parsedForFilter, acceptTarget, acceptSettings, {
-      episodeResolved: true,
-      seenHash: !!(item.infoHash && ledger.isSeenHash?.(item.infoHash)),
-      claimedEpisode: !!ledger.isClaimed?.(target.anilistId, target.nextEpisode)
-    })
-
-    if (!verdict.ok) {
-      rejected++
-      reasons[verdict.reason] = (reasons[verdict.reason] || 0) + 1
-      skips.push({
-        anilistId: target.anilistId,
-        episode: target.nextEpisode,
-        status: 'skipped',
-        reason: verdict.reason,
-        title: item.title,
-        group: parsedForFilter.releaseGroup,
-        hash: item.infoHash,
-        displayTitle: target.displayTitle,
-        cover: target.cover,
-        updatedAt: Date.now()
+      const parsedForFilter = {
+        ...parsed,
+        episodeNumber: resolved.episode,
+        releaseGroup: parsed.releaseGroup || item.releaseGroup || ''
+      }
+      const verdict = acceptCandidate(item, parsedForFilter, acceptTarget, acceptSettings, {
+        episodeResolved: true,
+        seenHash: !!(item.infoHash && ledger.isSeenHash?.(item.infoHash)),
+        claimedEpisode: !!ledger.isClaimed?.(target.anilistId, target.nextEpisode)
       })
-      continue
-    }
 
-    // Built through the shared factory, so AutoGrab and the modal hand the comparator
-    // identical objects. Hand-rolling this shape is what silently disabled every quality
-    // axis here: the scorer reads `title`/`parseObject`, which the old literal never set.
-    accepted.push(toRankCandidate(item, parsedForFilter, {
-      preferredResolution: preferredRes,
-      preferredCodecs: sortEngine.preferredCodecs,
-      preferenceRank: preferenceRank(parsedForFilter, target, settings, item),
-      extra: { resolved }
-    }))
+      if (!verdict.ok) {
+        rejected++
+        reasons[verdict.reason] = (reasons[verdict.reason] || 0) + 1
+        skips.push({
+          anilistId: target.anilistId,
+          episode: target.nextEpisode,
+          status: 'skipped',
+          reason: verdict.reason,
+          title: item.title,
+          group: parsedForFilter.releaseGroup,
+          hash: item.infoHash,
+          displayTitle: target.displayTitle,
+          cover: target.cover,
+          updatedAt: Date.now()
+        })
+        continue
+      }
+
+      // Built through the shared factory, so AutoGrab and the modal hand the comparator
+      // identical objects. Hand-rolling this shape is what silently disabled every quality
+      // axis here: the scorer reads `title`/`parseObject`, which the old literal never set.
+      accepted.push(toRankCandidate(item, parsedForFilter, {
+        preferredResolution: preferredRes,
+        preferredCodecs: sortEngine.preferredCodecs,
+        preferenceRank: preferenceRank(parsedForFilter, target, settings, item),
+        // Lets a batch's size be divided by the episodes it actually covers. Both are
+        // needed: `target` supplies the aired count for an untagged pack, and
+        // `originalParsed` still carries the release's own span — `parsedForFilter` has
+        // had `episodeNumber` overwritten with the resolved episode, which reads as a
+        // single and would band every pack by its whole size.
+        target,
+        originalParsed: parsed,
+        extra: {
+          resolved,
+          fallbackLanguage: !!item.fallbackLanguage,
+          languageLabel: item.languageLabel
+        }
+      }))
+    }
+  }
+
+  await collectAccepted(items, { allowFallbackLanguage: false })
+  // Murder Mystery of the Dead, Watanuki-san Chi no, kids RAW dumps, KR TV-DL: the
+  // English-translated category is empty while 1_0 still has downloadable rows.
+  // Approving those beats a hard miss — English still wins whenever it exists.
+  if (!accepted.length) {
+    await collectAccepted(items, { allowFallbackLanguage: true })
   }
 
   attempts.push({
@@ -352,6 +381,39 @@ export async function pickAcceptableRelease (items, target, settings = getSeason
       resolutionFallback = true
       resolutionUsed = ''
     }
+  }
+
+  // Prefer non-thin swarms *within* the resolution-gated pool. Applied after resolution so
+  // a lone thin 1080p row is not discarded in favour of a fat 2160p peer. Floor is above
+  // `swarmIsWeak` (≤2); modal ranking keeps the narrower definition.
+  //
+  /**
+   * An absent seeder count is unknown, never zero — the same rule `aliveRank` and
+   * `swarmIsWeak` already apply, now applied here too.
+   *
+   * These filters read `Number(c.seeders)`, and `Number(null)` is 0, so every row from a
+   * feed that ships no swarm data (AnimeTosho, Tokyo Toshokan, SeaDex) failed the floor and
+   * was dropped from AutoGrab's pool outright. The modal ranks those rows normally and lets
+   * the user resolve the count on demand, so the two paths disagreed on exactly the shows
+   * where the best release came from such a feed — measured as 3 of 15 gate cases, every one
+   * of them a `seeders: null` modal top.
+   *
+   * Unmeasured rows now ride with the strong tier and the shared comparator decides, which
+   * is what makes AutoGrab and the display agree. They are still not *claimed* to be strong:
+   * nothing here asserts a count it does not have.
+   */
+  const AUTOGRAB_MIN_SEEDERS = 6
+  const unmeasured = (c) => c?.seeders == null
+  const measuredStrong = accepted.filter(
+    (c) => unmeasured(c) || Number(c.seeders) >= AUTOGRAB_MIN_SEEDERS
+  )
+  const measuredAny = accepted.filter((c) => unmeasured(c) || Number(c.seeders) > 0)
+  const preferredLive = measuredStrong.length
+    ? measuredStrong
+    : (measuredAny.length ? measuredAny : accepted)
+  if (preferredLive.length !== accepted.length) {
+    accepted.length = 0
+    accepted.push(...preferredLive)
   }
 
   // The shared comparator decides, then delivery breaks a genuine tie.

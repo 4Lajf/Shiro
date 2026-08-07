@@ -19,15 +19,17 @@ import { lastGroupFor } from './groupAffinity.js'
 /**
  * OVA/ONA/OAD / Bonus Stage lines must not satisfy a TV episode grab.
  * Anitomy often parses "OVA1" / "OVA 01" as episodeNumber 1.
+ *
+ * Resolution tags like "(ONA 1280x720)" are format+height, not "ONA episode 1280".
  * @param {string} title
  */
 function isOvaOrSpecialReleaseTitle (title) {
   const t = String(title || '')
   if (/\bBonus\s+Stage\b/i.test(t)) return true
-  if (/\b(?:OVA|ONA|OAD)\s*-?\s*\d+/i.test(t)) return true
-  if (/\b(?:OVA|ONA|OAD)\d+/i.test(t)) return true
+  if (/\b(?:OVA|ONA|OAD)\s*-?\s*\d{1,2}\b/i.test(t)) return true
+  if (/\b(?:OVA|ONA|OAD)\d{1,2}\b/i.test(t)) return true
   if (/\bS\d{1,2}\s*-\s*OVA\d*/i.test(t)) return true
-  if (/\bSpecials?\s*-?\s*\d+/i.test(t)) return true
+  if (/\bSpecials?\s*-?\s*\d{1,2}\b/i.test(t)) return true
   return false
 }
 

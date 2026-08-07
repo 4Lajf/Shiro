@@ -493,7 +493,7 @@ async function processTargetBody (target, settings, opts, stats) {
     }
     debug(`hydrate seeders=0 for ${deadHash || activeItem.title} — trying next candidate`)
     const next = await pickAcceptableRelease(
-      englishOnlyForHydrate(pass.items || cascade.items || []),
+      pass.items || cascade.items || [],
       activeTarget,
       settings,
       {
@@ -588,10 +588,6 @@ async function processTargetBody (target, settings, opts, stats) {
       : { ok: false, reason: enq.reason, ...(enq.detail || {}) }
     activeDebugTargets?.push(dbg)
   }
-}
-
-function englishOnlyForHydrate (list) {
-  return (list || []).filter((it) => !it.fallbackLanguage)
 }
 
 /**

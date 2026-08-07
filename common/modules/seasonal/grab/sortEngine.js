@@ -24,7 +24,7 @@
  */
 import { parseEpisodeField } from './episodeField.js'
 // Safe: `variety.js` imports only `releaseQuality.js`, never this module, so no cycle.
-import { sizeBand, bytesPerEpisode, episodeMinutesForSize, sizeBandScale } from './variety.js'
+import { sizeBand, bytesPerEpisode, episodeMinutesForSize, sizeBandScale, SIZE_BAND_NAMES } from './variety.js'
 import {
   scoreReleaseQuality,
   scoreSeedHealth,
@@ -408,9 +408,46 @@ export function compareSortPrelude (a, b, opts = {}) {
    */
   if (opts.preferredSizeBand) {
     const minutes = episodeMinutesForSize(opts.target)
-    const ba = sizeBand(bytesPerEpisode(a), minutes) === opts.preferredSizeBand ? 1 : 0
-    const bb = sizeBand(bytesPerEpisode(b), minutes) === opts.preferredSizeBand ? 1 : 0
-    if (ba !== bb) return bb - ba
+    const bandA = sizeBand(bytesPerEpisode(a), minutes)
+    const bandB = sizeBand(bytesPerEpisode(b), minutes)
+    /**
+     * An unknown size is unmeasured, not wrong — the same rule an absent seeder count gets.
+     *
+     * `sizeBand` returns `'unknown'` for a row that ships no size, and a row whose band is
+     * unknown can never equal the wanted band. That silently demoted every release from a
+     * feed that omits size (SeaDex single-file rows in particular) below any row that
+     * happened to publish one, on a preference the release was never measured against.
+     *
+     * Expressed as a rank each row earns on its own, never as a pairwise exemption. Skipping
+     * the comparison whenever either side was unmeasured made the comparator inconsistent:
+     * a huge row beat an unmeasured one, the unmeasured one *tied* an in-band one, and the
+     * huge row lost to that same in-band row. `Array.sort` with a contradiction like that
+     * returns implementation-defined output, so the identical pool ordered differently
+     * depending on the order it arrived in — the same failure `markSupersededVersions` was
+     * extracted to avoid.
+     *
+     * Unmeasured therefore ranks *with* the wanted band rather than beside it: never
+     * penalised for a size nobody published, and still ahead of a row measured out of band.
+     *
+     * The band is a **ceiling, not an exact match**. "Standard" is a statement about what is
+     * too big, and a user who picks it plainly accepts a smaller encode — matching the band
+     * exactly meant a pool holding only `mini` and `huge` rows tied on this gate and fell
+     * through to raw score, which then chose the biggest release in the pool. Measured on
+     * Hellsing Ultimate: a 63 GB remux beat an 8.5 GB encode because neither was `standard`.
+     */
+    const rank = (band) => {
+      if (band === 'unknown') return 0
+      const i = SIZE_BAND_NAMES.indexOf(band)
+      const want = SIZE_BAND_NAMES.indexOf(opts.preferredSizeBand)
+      if (i < 0 || want < 0) return 0
+      // At or below the ceiling, closest first: "Standard" means standard, then mini, then
+      // tiny — accepting a smaller encode without preferring one. A flat "at or below"
+      // tied all three and let raw score hand a 250 MB rip to someone who asked for 2 GB.
+      return i <= want ? want - i : SIZE_BAND_NAMES.length
+    }
+    const ra = rank(bandA)
+    const rb = rank(bandB)
+    if (ra !== rb) return ra - rb
   }
 
   // A curated release that can actually be downloaded heads the list.
