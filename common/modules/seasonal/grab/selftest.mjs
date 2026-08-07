@@ -2637,6 +2637,45 @@ ok('sci-fi brand years keep remakes from claiming the parent franchise', () => {
   )
 })
 
+ok('short mapping nicknames do not make franchise entries interchangeable', () => {
+  // ani.zip's title for Bakugan Battle Brawlers is bare "Bakugan". Left in the match
+  // set it accepted Battle Planet and New Vestroia packs as if they were this show.
+  const media = {
+    id: 2156,
+    title: { romaji: 'Bakugan Battle Brawlers', english: 'Bakugan Battle Brawlers', userPreferred: 'Bakugan Battle Brawlers', native: '' },
+    synonyms: ['Bakugan: Młodzi wojownicy']
+  }
+  const { matchTitles, searchPriority } = collectTitleSources(media, {}, { mappingTitles: ['Bakugan'] })
+  assert.ok(matchTitles.some((t) => /battle brawlers/i.test(t)), String(matchTitles))
+  assert.equal(matchTitles.some((t) => /^bakugan$/i.test(String(t).trim())), false, String(matchTitles))
+  // Still searchable under the real name — only the one-word flood gloss is dropped.
+  assert.ok(searchPriority.some((t) => /battle brawlers/i.test(t)), String(searchPriority))
+
+  const expanded = expandTitleVariants(matchTitles, { forSearch: searchPriority }).titles
+  assert.equal(
+    releaseMatchesTargetTitles('Bakugan Battle Planet S01 1080p NF WEB-DL DDP5.1 x264-LAZY', expanded, {}),
+    false,
+    'Battle Planet must not satisfy Battle Brawlers'
+  )
+  assert.equal(
+    releaseMatchesTargetTitles('[BATCH] Bakugan Battle Brawlers New Vestroia 1-52 (English Subbed)', expanded, {}),
+    false,
+    'New Vestroia is a sequel, not the parent'
+  )
+  assert.equal(
+    releaseMatchesTargetTitles('[sensual] Bakugan Battle Brawlers (1-26) [DVD 480p]', expanded, {}),
+    true
+  )
+  // A show that *is* the one-word name keeps it — authoritative titles are never dropped.
+  const bleach = collectTitleSources({
+    id: 269,
+    title: { romaji: 'Bleach', english: 'Bleach', userPreferred: 'Bleach', native: '' },
+    synonyms: []
+  }, {}, { mappingTitles: [] })
+  assert.ok(bleach.matchTitles.some((t) => /^bleach$/i.test(String(t).trim())))
+})
+
+
 ok('short title mono matches release and stays searchable', () => {
   assert.equal(titlesLooselyMatch('mono', 'Mono'), true)
   assert.equal(releaseMatchesTargetTitles('mono', ['Mono', 'mono'], {}) , true)

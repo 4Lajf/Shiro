@@ -1950,10 +1950,16 @@ export function collectTitleSources (media, perShow = {}, opts = {}) {
   // Worse than useless — the 75-row cap is per query, so the flood evicts rows the precise
   // stems did find.
   //
-  // Only a *synonym* gloss, and only when a real multi-word stem survives to do the work.
-  // The entry's own names are never dropped (a show genuinely called `Bleach` has nothing
-  // else), and neither is the sole remaining stem, since a flood still beats no query at
-  // all. Search list only — the word stays matchable, which costs nothing.
+  // Only a *synonym* / mapping gloss, and only when a real multi-word stem survives to do
+  // the work. The entry's own names are never dropped (a show genuinely called `Bleach`
+  // has nothing else), and neither is the sole remaining stem, since a flood still beats
+  // no query at all.
+  //
+  // Match set too: leaving the word matchable used to be "free", but ani.zip's franchise
+  // nickname for `Bakugan Battle Brawlers` is bare `Bakugan`, and that accepted every
+  // other Bakugan entry (Battle Planet, New Vestroia) as if it were this show. Same shape
+  // as a colon-head kept out of matchKeys in `expandOne` — the head finds rows; the entry
+  // name is what accepts them.
   const hasMultiWordStem = searchPriority.some((t) => String(t || '').trim().split(/\s+/).length > 1)
   if (hasMultiWordStem) {
     for (let i = searchPriority.length - 1; i >= 0; i--) {
@@ -1964,6 +1970,22 @@ export function collectTitleSources (media, perShow = {}, opts = {}) {
       // costs nothing; it is the short ones that swallow the feed.
       if (foldAlnum(t).length >= 10) continue
       searchPriority.splice(i, 1)
+    }
+    for (const t of [...matchTitles]) {
+      if (authoritative.has(t)) continue
+      const nickWords = String(t || '').trim().split(/\s+/).filter(Boolean)
+      if (nickWords.length !== 1) continue
+      const key = foldAlnum(t)
+      if (!key || key.length >= 10) continue
+      // Only the franchise-head shape: "Bakugan" ahead of "Bakugan Battle Brawlers".
+      // Locale one-word glosses ("Bridge" for Fengyu Lang Qiao) are not prefixes of the
+      // authoritative name and must stay matchable for id-addressed hosts.
+      const isFranchiseNickname = [...authoritative].some((auth) => {
+        const authWords = String(auth || '').trim().split(/\s+/).filter(Boolean)
+        if (authWords.length < 2) return false
+        return foldAlnum(authWords[0]) === key
+      })
+      if (isFranchiseNickname) matchTitles.delete(t)
     }
   }
 
