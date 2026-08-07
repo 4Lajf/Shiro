@@ -1,7 +1,7 @@
 /**
  * Resolve a parsed Nyaa release against a GrabTarget (title + episode + relations).
  */
-import { releaseMatchesTargetTitles, unaccountedDerivativeMarker, releaseSeasonFromTitle, releaseSeasonSpan, partSplitNumber, numberBelongsToTitle, punctuationSeasonMismatch, explicitSeasonFromTitle, romanSeasonIsTitleIdentity, arabicSeasonIsTitleIdentity, compoundBrandDigitIsTitleIdentity, movieInstallmentFromRelease, isFranchiseCompleteMoviePack, stripFranchisePackMarkers, stripFilmInstallmentMarkers, franchiseHeadTitles, anthologyListsTargetTitle, releaseNamesInstallmentFilm, releaseCarriesNativeTitle, foldAlnum } from './titleNormalize.js'
+import { releaseMatchesTargetTitles, unaccountedDerivativeMarker, releaseSeasonFromTitle, releaseSeasonSpan, releaseEpisodeSpan, partSplitNumber, numberBelongsToTitle, punctuationSeasonMismatch, explicitSeasonFromTitle, romanSeasonIsTitleIdentity, arabicSeasonIsTitleIdentity, compoundBrandDigitIsTitleIdentity, movieInstallmentFromRelease, isFranchiseCompleteMoviePack, stripFranchisePackMarkers, stripFilmInstallmentMarkers, franchiseHeadTitles, anthologyListsTargetTitle, releaseNamesInstallmentFilm, releaseCarriesNativeTitle, foldAlnum } from './titleNormalize.js'
 import { explicitEpisodeFromTitle } from '../../anime/episodeFromName.js'
 import { extrasParentTitles, extrasKindFromTitles, releaseMatchesExtrasKind, releaseMatchesExtrasParent } from './baselineOrSearch.js'
 import { mapEpisode, findSourceMappingTo } from './relations.js'
@@ -371,7 +371,11 @@ async function resolveReleaseToTargetUncached (parsed, target, opts = {}) {
   const matchOpts = {
     seasonHint: target.seasonHint,
     partHint: wantPart || undefined,
-    wantedEpisodes
+    wantedEpisodes,
+    // Read off the fullest text available. The title gate that needs it runs against
+    // `rawTitle`, which anitomy has already stripped of the "- 01 ~ 12" run the batch
+    // declares, so deriving it there would always come back empty.
+    episodeSpan: releaseEpisodeSpan(fileName || rawTitle)
   }
   let titleOk =
     releaseMatchesTargetTitles(rawTitle, titles, matchOpts) ||

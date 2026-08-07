@@ -24,6 +24,7 @@ import {
   releaseMatchesTargetTitles,
   unaccountedSequelMarker,
   unaccountedDerivativeMarker,
+  unaccountedBrandContext,
   foldParticles,
   foldAlnum,
   titlesLooselyMatch,
@@ -32,6 +33,7 @@ import {
   collectTitleSources,
   foldDiacritics,
   stripTvMarker,
+  stripEpisodeLabelInfix,
   titlesFromAniMappings,
   stripSeasonWords,
   titleStems,
@@ -50,6 +52,8 @@ import {
   trailingMarkRun,
   explicitSeasonFromTitle,
   releaseSeasonSpan,
+  releaseEpisodeSpan,
+  elidedSegmentTitles,
   stripTrailingMatchNoise,
   installmentNumberFromTitles,
   seasonHintFromTrailingDigit,
@@ -61,6 +65,7 @@ import {
   nativeTitlesFor,
   parentSearchStems,
   foldRomanization,
+  foldLongVowels,
   softHepburnFold,
   stripCjk,
   arabicSeasonIsTitleIdentity,
@@ -2623,6 +2628,72 @@ await okAsync('a fan re-dub never satisfies the show it re-dubs', async () => {
   )
 })
 
+ok('one-word brand titles do not claim releases that merely contain the word', () => {
+  // AniList's English title for the 1997 show is the bare word, so the one-word-brand
+  // branch in titlesLooselyMatch accepts it as a token of any longer title.
+  const berserk = ['Kenpuu Denki Berserk', 'Berserk', 'Kenfu Denki Berserk', 'Sword-Wind Chronicle Berserk']
+  assert.equal(titlesLooselyMatch('Berserk', 'Boushoku no Berserk'), true, 'the branch itself is unchanged')
+  assert.equal(
+    unaccountedBrandContext('[SubsPlease] Boushoku no Berserk - 01 (1080p) [A1B2C3D4].mkv', berserk),
+    'boushoku'
+  )
+  assert.equal(
+    unaccountedBrandContext('[Judas] Berserk of Gluttony - S01E03 [1080p][HEVC x265 10bit].mkv', berserk),
+    'gluttony',
+    'the English rendering of the same construction'
+  )
+  assert.equal(
+    releaseMatchesTargetTitles('[Erai-raws] Boushoku no Berserk - 05 [1080p][Multiple Subtitle].mkv', berserk, {}),
+    false
+  )
+  // Real releases of the 1997 show keep matching, under both the brand and the full title.
+  assert.equal(
+    releaseMatchesTargetTitles('[ANThology] Berserk - 03 (BDRip 1440x1080 x264 FLAC) [DEADBEEF].mkv', berserk, {}),
+    true
+  )
+  assert.equal(
+    releaseMatchesTargetTitles('[Judas] Kenpuu Denki Berserk - 12 [BD 1080p].mkv', berserk, {}),
+    true
+  )
+
+  // Same shape across the corpus: the brand is the possessed noun of another show's title.
+  assert.equal(
+    releaseMatchesTargetTitles('[SubsPlease] 29-sai Dokushin Chuuken Boukensha no Nichijou (01-12) (1080p) [Batch]', ['Nichijou', 'Nichijou - My Ordinary Life'], {}),
+    false
+  )
+  assert.equal(
+    releaseMatchesTargetTitles('[Anime Land] Misaki no Mayoiga (BDRip 1080p HEVC QAAC) [83C36778].mkv', ['Mayoiga'], {}),
+    false
+  )
+  assert.equal(
+    releaseMatchesTargetTitles('[ToonsHub] Harmony of Mille-Feuille S01E01 1080p AMZN WEB-DL DDP2.0 H.264', ['Harmony', 'Project Itoh'], {}),
+    false
+  )
+
+  // Evidence has to be bound to the brand by title grammar. Source tags, uploader handles
+  // and foreign-language leaders are unaccounted words too, and taking those costs -1335.
+  assert.equal(
+    unaccountedBrandContext('Gunbuster 2 ~Diebuster~ 01-06 FULL DVDRip X.264 AC3 Sub.ENG - ETB', ['Top wo Nerae 2! DIEBUSTER', 'Gunbuster 2', 'DieBuster']),
+    null
+  )
+  assert.equal(
+    unaccountedBrandContext('Миг за мигом / Kokkoku [01x01-06 из 12] (2018) BDRip 1080p | AniPlague', ['Kokkoku', 'KOKKOKU']),
+    null
+  )
+  assert.equal(
+    unaccountedBrandContext('Ultraman.S01E01-13.WebDL.1080p.x264-Ita.Jap.Eng.AC3-SoftSub.By.Pippomix72', ['ULTRAMAN', 'Ultraman']),
+    null
+  )
+  // A title the entry actually goes by explains its own words.
+  assert.equal(
+    unaccountedBrandContext('[ARR] Wakakusa no Charlotte - 01.mkv', ['Charlotte', 'Wakakusa no Charlotte']),
+    null
+  )
+  // Nothing to say when the match never rested on a bare brand.
+  assert.equal(unaccountedBrandContext('[Judas] Kenpuu Denki Berserk - 12 [BD 1080p].mkv', berserk), null)
+  assert.equal(unaccountedBrandContext('Boushoku no Berserk - 01', ['Totally Unrelated Show']), null)
+})
+
 ok('short title mono matches release and stays searchable', () => {
   assert.equal(titlesLooselyMatch('mono', 'Mono'), true)
   assert.equal(releaseMatchesTargetTitles('mono', ['Mono', 'mono'], {}) , true)
@@ -2930,6 +3001,45 @@ ok('Ace Bartender Bartender synonym does not veto Bartender', () => {
 ok('Juubee / Juubei long-vowel romanization folds together', () => {
   assert.equal(foldRomanization('Juubee-chan'), foldRomanization('Juubei-chan'))
   assert.ok(titlesLooselyMatch('Juubee-chan Lovely Gantai no Himitsu', 'Juubei-chan: Lovely Gantai no Himitsu'))
+})
+
+ok('wapuro long vowels fold onto the macron and bare spellings', () => {
+  // Macron already folds via foldAlnum; the doubled letter has to land in the same place.
+  assert.equal(foldLongVowels('Ryuusui'), foldLongVowels('Ryusui'))
+  assert.equal(foldLongVowels('Ryuusui'), foldLongVowels('Ryūsui'))
+  assert.equal(foldLongVowels('Hoozuki no Reitetsu'), foldLongVowels('Hozuki no Reitetsu'))
+  assert.equal(foldLongVowels('Toukyou'), foldLongVowels('Tokyo'))
+  // The AniList entry for the Dr. STONE special is spelled RYUSUI; releases use Ryuusui.
+  assert.ok(releaseMatchesTargetTitles('[ASW] Dr. Stone - Ryuusui - 01 [1080p HEVC x265 10Bit][AAC]', ['Dr. STONE: RYUSUI']))
+  assert.ok(releaseMatchesTargetTitles('[sam] Dr. STONE - Ryusui v2 [BD 1080p FLAC].mkv', ['Dr. Stone: Ryuusui']))
+  // Folding long vowels must not pull the main series into the special's entry.
+  assert.equal(releaseMatchesTargetTitles('[HorribleSubs] Dr. Stone - 01 [1080p].mkv', ['Dr. STONE: RYUSUI']), false)
+  assert.ok(releaseMatchesTargetTitles('[HorribleSubs] Hozuki no Reitetsu - 01 [1080p].mkv', ['Hoozuki no Reitetsu']))
+  assert.ok(releaseMatchesTargetTitles('[Orphan-ARR] Yamataro Kaeru [369AA003].mkv', ['Yamatarou Kaeru']))
+})
+
+ok('the "Special Episode" catalogue label never reaches queries or match keys', () => {
+  const al = 'Dr. STONE Special Episode – RYUSUI'
+  assert.equal(stripEpisodeLabelInfix(al), 'Dr. STONE – RYUSUI')
+  // Only an infix before a subtitle separator; a title ending in the word keeps it.
+  assert.equal(stripEpisodeLabelInfix('Nurse Witch Komugi-chan Magikarte Special'), 'Nurse Witch Komugi-chan Magikarte Special')
+
+  const v = expandTitleVariants([al, 'Dr. STONE: RYUSUI'], { format: 'SPECIAL' })
+  // The label used to take a query-budget slot with a string no release carries, which
+  // pushed out the one query that finds the special.
+  assert.ok(v.searchQueries.some((q) => /ryusui/i.test(q)), String(v.searchQueries))
+  assert.ok(!v.searchQueries.some((q) => /special episode/i.test(q)), String(v.searchQueries))
+
+  assert.ok(releaseMatchesTargetTitles('[ASW] Dr. Stone - Ryuusui - 01 [1080p]', v.titles))
+  assert.ok(releaseMatchesTargetTitles('[sam] Dr. STONE - Ryusui v2 [BD 1080p FLAC].mkv', v.titles))
+  assert.ok(releaseMatchesTargetTitles(al + ' [1080p]', v.titles))
+  // The whole point: stripping the label must not let the franchise head become a match
+  // key, or the main series lands on the special's entry (both resolved to one torrent).
+  assert.equal(releaseMatchesTargetTitles('[HorribleSubs] Dr. Stone - 01 [1080p].mkv', v.titles), false)
+
+  // A plain dash is not a franchise marker — these heads stay matchable.
+  const mono = expandTitleVariants(['Miss Monochrome - The Animation'], { format: 'TV' })
+  assert.ok(releaseMatchesTargetTitles('[HorribleSubs] Miss Monochrome (01-13) [1080p] (Batch)', mono.titles))
 })
 
 ok('stripCjk removes all CJK runs, not only the first character', () => {
@@ -3591,6 +3701,37 @@ ok('only the wanted episode is taken out of a pack', () => {
   assert.equal(episodeFromFileName('[Group] Some Show Ep 01 [1080p].mkv'), 1)
   // A bare `E` must stay unaccepted or codec tags become episodes.
   assert.equal(episodeFromFileName('[Group] Some Show [E-AC-3][1080p].mkv'), null)
+  // …and with nothing after the episode, `.EP3` is shaped like a file extension. The
+  // extension strip ate it, so a torrent *name* (no container suffix) parsed as nothing
+  // while the same name plus `.mkv` worked.
+  assert.equal(episodeFromFileName('FLCL.EP3'), 3)
+  assert.equal(episodeFromFileName('Show.Name.EP03'), 3)
+  assert.equal(episodeFromFileName('FLCL.EP12'), 12)
+  assert.equal(episodeFromFileName('FLCL.EP3.mkv'), 3)
+  // Real extensions and trailing tags must still be stripped.
+  assert.equal(episodeFromFileName('Show.Name.mkv'), null)
+  assert.equal(episodeFromFileName('Show.Name.720p'), null)
+
+  // A `v2` revision binds onto the number, putting the delimiter the bare scan wants on
+  // the far side of it. Whole BD packs ship that way, and every such file read as no
+  // episode — the pack matched the show, selected nothing, and fell back to downloading
+  // all 28 files to watch one. Found live on `[sam] Hunter x Hunter (2011)`.
+  assert.equal(episodeFromFileName('[sam] Hunter x Hunter (2011) - 001v2 [BD 1080p FLAC] [5AE61C15].mkv'), 1)
+  assert.equal(episodeFromFileName('[sam] Hunter x Hunter (2011) - 013v2 [BD 1080p FLAC].mkv'), 13)
+  assert.equal(episodeFromFileName('[Group] Show - 01v3 [1080p].mkv'), 1)
+  // Only `v` + digit passes; resolution and codec tags must stay unparsed.
+  assert.equal(episodeFromFileName('Some Show [1080p][x265][10bit].mkv'), null)
+  assert.deepEqual(
+    wantedEpisodeFileIndexes(
+      [
+        'HxH S1\\Extras\\[sam] Hunter x Hunter (2011) - NCED 01v2 [BD 1080p FLAC].mkv',
+        'HxH S1\\[sam] Hunter x Hunter (2011) - 001v2 [BD 1080p FLAC].mkv',
+        'HxH S1\\[sam] Hunter x Hunter (2011) - 002v2 [BD 1080p FLAC].mkv'
+      ],
+      [1]
+    ),
+    [1]
+  )
   assert.deepEqual(
     wantedEpisodeFileIndexes(
       [1, 2, 3].map((n) => `[Elysium]FLCL(BD)\\[Elysium]FLCL.EP${n}(BD.1080p.AAC).mkv`),
@@ -5107,6 +5248,91 @@ ok('a multi-season pack is left to the span check', () => {
   assert.equal(releaseSeasonFromTitle('Show (Seasons 1-3 + Specials)'), null)
   assert.equal(explicitSeasonFromTitle('Show (Seasons 1-3 + Specials)'), null)
   assert.deepEqual(releaseSeasonSpan('Show (Seasons 1-3 + Specials)'), { lo: 1, hi: 3 })
+})
+ok('a season pack written S01-S04 is a span, not season 1', () => {
+  assert.deepEqual(releaseSeasonSpan('Zhen Wu Dianfeng (The Peak of True Martial Arts) S01-S04'), { lo: 1, hi: 4 })
+  // A single season is not a span — it must keep going through the ordinary gate.
+  assert.equal(releaseSeasonSpan('[G] Show S02 [1080p]'), null)
+})
+ok('an elided title rebuilds the spelling a release actually uses', () => {
+  // AniList walks the whole franchise chain; the scene names only its ends.
+  assert.deepEqual(
+    elidedSegmentTitles('Soukyuu no Fafner: Dead Aggressor - THE BEYOND Part 4'),
+    ['Soukyuu no Fafner THE BEYOND Part 4']
+  )
+  // Two segments are an ordinary "Show: Subtitle" — nothing interior to drop.
+  assert.deepEqual(elidedSegmentTitles('Sousou no Frieren: Beyond Journey’s End'), [])
+  // A positional tail orders a work instead of naming one. Without this guard both
+  // Sailor Moon films collapse onto "Bishoujo Senshi Sailor Moon Kouhen".
+  assert.deepEqual(elidedSegmentTitles('Bishoujo Senshi Sailor Moon: Eternal - Kouhen'), [])
+  assert.deepEqual(elidedSegmentTitles('Bishoujo Senshi Sailor Moon: Cosmos - Kouhen'), [])
+  // A one-word head split off a comma is a crumb: "Kanojo, Okarishimasu" is one name,
+  // and a bare "Kanojo" head merges the 2nd-Season and base Date Movie entries.
+  assert.deepEqual(elidedSegmentTitles('Kanojo, Okarishimasu 2nd Season: Date Movie'), [])
+  assert.deepEqual(elidedSegmentTitles('Kanojo, Okarishimasu: Date Movie'), [])
+  // A tail that restates the head adds nothing.
+  assert.deepEqual(elidedSegmentTitles('Etotama: Nyankyaku Banrai - Etotama Pretty Gekijou'), [])
+})
+ok('the elided title is narrower than the canonical it derives from', () => {
+  const elided = elidedSegmentTitles('Soukyuu no Fafner: Dead Aggressor - THE BEYOND Part 4')[0]
+  // It reaches the release the full title cannot…
+  assert.equal(releaseMatchesTargetTitles('Soukyuu no Fafner: The Beyond', [elided], {}), true)
+  // …while refusing a different work in the same franchise that the full canonical
+  // title *does* accept through the shared-prefix rule.
+  assert.equal(releaseMatchesTargetTitles('Soukyuu no Fafner Dead Aggressor Exodus', [elided], {}), false)
+  assert.equal(releaseMatchesTargetTitles('Soukyuu no Fafner Behind The Line', [elided], {}), false)
+  assert.equal(releaseMatchesTargetTitles('Soukyuu no Fafner Right of Left', [elided], {}), false)
+})
+ok('a complete-run batch is not a prior cour', () => {
+  assert.deepEqual(releaseEpisodeSpan('[Erai-raws] Soukyuu no Fafner: The Beyond - 01 ~ 12 [1080p]'), { lo: 1, hi: 12 })
+  assert.deepEqual(releaseEpisodeSpan('[G][Show][EP1-72][Hardsub]'), { lo: 1, hi: 72 })
+  // Resolutions, years and single episodes are not ranges.
+  assert.equal(releaseEpisodeSpan('[G] Show - 04 (1920x1080)'), null)
+  assert.equal(releaseEpisodeSpan('Show Complete 2020-2026'), null)
+  const elided = elidedSegmentTitles('Soukyuu no Fafner: Dead Aggressor - THE BEYOND Part 4')[0]
+  const span = releaseEpisodeSpan('[Erai-raws] Soukyuu no Fafner: The Beyond - 01 ~ 12 [1080p]')
+  // The batch names no part, but it plainly holds the wanted episodes.
+  assert.equal(
+    releaseMatchesTargetTitles('Soukyuu no Fafner: The Beyond', [elided], { partHint: 4, wantedEpisodes: [10, 11, 12], episodeSpan: span }),
+    true
+  )
+  // A range that stops short of the wanted episodes stays a prior cour.
+  assert.equal(
+    releaseMatchesTargetTitles('Soukyuu no Fafner: The Beyond', [elided], { partHint: 4, wantedEpisodes: [10, 11, 12], episodeSpan: { lo: 1, hi: 6 } }),
+    false
+  )
+  // No span at all keeps the original bare-arc rejection.
+  assert.equal(
+    releaseMatchesTargetTitles('Soukyuu no Fafner: The Beyond', [elided], { partHint: 4, wantedEpisodes: [10, 11, 12], episodeSpan: null }),
+    false
+  )
+})
+ok('a covering range does not let a different work in the same franchise through', () => {
+  // Exodus is its own 26-episode series. It shares the entire "Dead Aggressor" head with
+  // the THE BEYOND target, so the loose title rule accepts it on prefix alone, and its
+  // "(01-26)" range covers every wanted episode. The part gate was the only thing
+  // refusing it — waiving that on span alone handed a whole different series to the
+  // target, which is exactly what the live probe did before this guard.
+  const canonical = 'Soukyuu no Fafner: Dead Aggressor - THE BEYOND Part 4'
+  const exodus = 'Soukyuu no Fafner Dead Aggressor - Exodus'
+  assert.equal(
+    releaseMatchesTargetTitles(exodus, [canonical], {
+      partHint: 4,
+      wantedEpisodes: [1, 4, 10],
+      episodeSpan: { lo: 1, hi: 26 }
+    }),
+    false
+  )
+  // The genuine complete run of the target itself still passes.
+  const elided = elidedSegmentTitles(canonical)[0]
+  assert.equal(
+    releaseMatchesTargetTitles('Soukyuu no Fafner: The Beyond', [elided], {
+      partHint: 4,
+      wantedEpisodes: [10, 11, 12],
+      episodeSpan: { lo: 1, hi: 12 }
+    }),
+    true
+  )
 })
 ok('explicit season reads only declarations, never guesses', () => {
   assert.equal(explicitSeasonFromTitle('Show (Season 2 | Part 2)'), 2)

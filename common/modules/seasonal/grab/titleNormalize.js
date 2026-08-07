@@ -1052,6 +1052,26 @@ export function stripTvMarker (title) {
 }
 
 /**
+ * A cataloguing label wedged between the franchise head and the real subtitle, as in
+ * AniList's "Dr. STONE Special Episode – RYUSUI". No release is named that way; they ship
+ * as "Dr. Stone - Ryuusui". Left in place the label poisons both ends — the head stem
+ * becomes "Dr. STONE Special Episode", which matches nothing, and it takes the query budget
+ * slot that "dr stone ryusui" needed, so an entry that also carries a clean romaji title
+ * ends up searching *worse* than if the English title were missing.
+ *
+ * Only strips when a subtitle separator follows, so a title genuinely ending in the word
+ * ("… Magikarte Special") keeps it.
+ * @param {string} title
+ * @returns {string}
+ */
+export function stripEpisodeLabelInfix (title) {
+  return String(title || '')
+    .replace(/\s+(?:Special|Bonus|Extra)\s+Episodes?(?=\s*[:：–—-]\s+)/i, '')
+    .replace(/\s+/g, ' ')
+    .trim()
+}
+
+/**
  * @param {string} title
  * @returns {{ body: string, season: number | null }}
  */
@@ -1379,7 +1399,7 @@ export function titlesFromAniMappings (mappings) {
 export function titleStems (title) {
   const raw = String(title || '').trim()
   if (!raw) return []
-  const noTv = stripTvMarker(raw)
+  const noTv = stripEpisodeLabelInfix(stripTvMarker(raw))
 
   /** @type {string[]} */
   const ordered = []
@@ -1644,6 +1664,100 @@ export function searchSpellingVariants (stem) {
   return out
 }
 
+/** Tails that order a work rather than name one — eliding onto them names nothing. */
+const POSITIONAL_TAIL_RE =
+  /^(?:zenpen|kouhen|chuuhen|kanketsu-?hen|joukan|gekan|part|cour|season|movie|film|ova|oav|ona|special|specials|episode|ep|final|complete|series|chapter|vol|volume|prologue|epilogue|extra|extras|omake)\b/i
+
+/**
+ * The form a release uses when AniList keeps the whole franchise chain in one title.
+ *
+ * AniList's canonical name walks the chain — "Soukyuu no Fafner: Dead Aggressor - THE
+ * BEYOND" — while the scene names only its ends: "Soukyuu no Fafner: The Beyond". The
+ * interior segment ("Dead Aggressor") is the entire difference, and it is enough to
+ * defeat the matcher: the shared fold prefix is 15 characters where the franchise-head
+ * rule wants 20, so the row is refused outright.
+ *
+ * Rebuilding head + tail restores the release's own spelling. It is *narrower* than the
+ * title it derives from, not looser: "Soukyuu no Fafner THE BEYOND" refuses the unrelated
+ * "Soukyuu no Fafner - Dead Aggressor - Exodus", which the full canonical title accepts
+ * through that same prefix rule.
+ *
+ * Three guards keep it from manufacturing a title that names the wrong work:
+ *  - a one-word head split off a comma is a crumb, not a franchise. "Kanojo,
+ *    Okarishimasu" is one name, and a bare "Kanojo" head collapses the 2nd-Season and
+ *    the base "Date Movie" entries onto the same string.
+ *  - a positional tail orders a work instead of naming one. "Sailor Moon: Eternal -
+ *    Kouhen" and "Sailor Moon: Cosmos - Kouhen" both elide to "Sailor Moon Kouhen".
+ *  - a tail that merely restates the head adds nothing ("Etotama … - Etotama Pretty
+ *    Gekijou").
+ *
+ * Added to the match set, never to `searchPriority` — so it cannot become a search *stem*
+ * and cannot fan out into extra requests. It does still reach the OR-query builder, which
+ * reads `target.titles`, and that is wanted here: the whole point is that this is the
+ * spelling the release uses, so asking for it finds rows the canonical title never did.
+ * The cost is bounded because it goes in as a quoted phrase rather than a bare stem, and
+ * a phrase cannot degrade into the prefix search that produces a flood.
+ *
+ * Known limitation: this assumes the *tail* carries the distinguishing name and the
+ * interior is a shared sub-brand, which is Fafner's shape. Where that is inverted — "Fire
+ * Emblem Heroes - Book II - Chibi Playhouse" vs "- Holiday - Chibi Playhouse", where the
+ * middle distinguishes and the tail is shared — two siblings elide onto one string. Both
+ * of those are official-upload entries with no tracker rows to mis-assign, and a sweep of
+ * 7149 catalogued entries found no variant colliding with any other entry's real title.
+ *
+ * @param {string} title
+ * @returns {string[]}
+ */
+export function elidedSegmentTitles (title) {
+  const raw = String(title || '').trim()
+  if (!raw) return []
+  const parts = raw.split(SUBTITLE_SPLIT_RE).map((p) => p.trim()).filter(Boolean)
+  // Two segments are an ordinary "Show: Subtitle" — there is no interior to drop.
+  if (parts.length < 3) return []
+  const head = parts[0]
+  const tail = parts[parts.length - 1]
+  if (foldAlnum(head).length < 6 || !isLatinSearchable(head)) return []
+  if (head.split(/\s+/).filter(Boolean).length < 2) return []
+  const tailBody = String(stripSeasonWords(tail).body || tail).trim()
+  if (foldAlnum(tailBody).length < 5) return []
+  if (POSITIONAL_TAIL_RE.test(tailBody)) return []
+  if (foldAlnum(tailBody).startsWith(foldAlnum(head))) return []
+  const out = `${head} ${tail}`.trim()
+  if (!out || foldAlnum(out) === foldAlnum(raw)) return []
+  return [out]
+}
+
+/**
+ * The episode range a pack declares in its own name.
+ *
+ * Anitomy reads "- 01 ~ 12" as the single episode 1, so a complete-run batch looks like a
+ * first-episode file to every caller downstream. The part gate then reads it as a prior
+ * cour and refuses it for a later-part target, even though the batch plainly contains
+ * that part. Counterpart to `releaseSeasonSpan`, for episodes.
+ *
+ * @param {string} title
+ * @returns {{ lo: number, hi: number } | null}
+ */
+export function releaseEpisodeSpan (title) {
+  const t = String(title || '')
+  if (!t) return null
+  const re = /(?:^|[[(\s_-])(?:E|EP|Ep|ep)?\s?(\d{1,4})\s*(?:~|-|–|—|to)\s*(?:E|EP|Ep|ep)?\s?(\d{1,4})(?![\d.])/g
+  let best = null
+  let m
+  while ((m = re.exec(t)) !== null) {
+    const lo = Number(m[1])
+    const hi = Number(m[2])
+    if (!Number.isFinite(lo) || !Number.isFinite(hi)) continue
+    if (hi <= lo) continue
+    // A pair of years ("2020-2026") and a resolution pair are not an episode range.
+    if (lo >= 1900 && hi >= 1900) continue
+    const tail = t.slice(m.index + m[0].length)
+    if (/^\s*(?:p\b|i\b|x\d)/i.test(tail)) continue
+    if (!best || hi - lo > best.hi - best.lo) best = { lo, hi }
+  }
+  return best
+}
+
 /**
  * Collect prioritized latin titles for search + broader set for match.
  * Never includes native/CJK for search.
@@ -1767,6 +1881,15 @@ export function collectTitleSources (media, perShow = {}, opts = {}) {
       authoritative.add(kept)
     }
   }
+  // The spelling a release uses when AniList carries the whole franchise chain. Derived
+  // from the entry's own names, so it is authoritative for the same reason they are —
+  // and match-only, never pushed into `searchPriority`.
+  for (const t of [romaji, english, userPreferred, ...overrides]) {
+    for (const elided of elidedSegmentTitles(t)) {
+      matchTitles.add(elided)
+      authoritative.add(elided)
+    }
+  }
   // Drop locale glosses of ultra-short brands when a compact franchise alt exists.
   // Synonyms and third-party mappings only — those are the noisy sources. A truncated
   // mapping stem ("hatenkou") otherwise reads as the "compact franchise alt" and evicts
@@ -1818,9 +1941,17 @@ export function collectTitleSources (media, perShow = {}, opts = {}) {
  * @param {{ seasonHint?: number }} [opts]
  * @returns {{ matchKeys: string[], queryStems: string[] }}
  */
-function expandOne (raw, opts = {}) {
+function expandOne (rawInput, opts = {}) {
+  // Drop the catalogue label before anything derives from the title, so it cannot reach
+  // the query builder — `titleStems` alone is not enough, the folded whole title is also
+  // a query candidate and it outranks the good stem. The original stays a match key
+  // below, for the rare release that copies the AniList line verbatim.
+  const original = String(rawInput || '').trim()
+  const raw = stripEpisodeLabelInfix(original)
+  const labelStripped = !!original && original !== raw
   /** @type {Set<string>} */
   const matchKeys = new Set()
+  if (labelStripped) matchKeys.add(original)
   /** @type {string[]} */
   const queryStems = []
   const forcedSeason = Number(opts.seasonHint)
@@ -1832,7 +1963,14 @@ function expandOne (raw, opts = {}) {
   // drop the subtitle, but accepting a release on it alone makes every entry in a
   // franchise interchangeable — two Evangelion films resolved to the same TV episode
   // that way. Query-only: it never enters matchKeys.
-  const rawHead = String(raw || '').split(/[?？:：]/)
+  //
+  // A dash counts too, but only once the "Special Episode" label has been stripped: that
+  // label is proof the tail names an entry inside the franchise, so "Dr. STONE" must stay
+  // query-only or the main series matches the special — which is how the two ended up
+  // resolving to the same torrent. A bare dash is not proof of anything on its own; plenty
+  // of shows just have one in their name ("Miss Monochrome - The Animation"), and treating
+  // those heads as franchise crumbs stops their own releases from matching.
+  const rawHead = String(raw || '').split(labelStripped ? /[?？:：]|\s+[—–-]\s+/ : /[?？:：]/)
   const headKey = rawHead.length > 1 ? foldAlnum(rawHead[0] || '') : ''
   // Same problem, no colon needed: `stripTvMarker` (used inside `titleStems`) turns
   // "Ghost in the Shell TV" into a bare "Ghost in the Shell" stem — a real AniList
@@ -2372,15 +2510,27 @@ export function expandTitleVariants (rawTitles, opts = {}) {
   }
 
   /**
-   * Franchise heads present in this title set — the text before a colon, which every entry
-   * in the franchise shares.
+   * Franchise heads present in this title set — the text before a colon *or a spaced dash*,
+   * which every entry in the franchise shares.
+   *
+   * AniList writes the same "franchise, then entry" shape both ways, and a title that used
+   * the dash lost its entry-specific query entirely: `dropSupersetSearchQueries` binned
+   * "dr stone ryusui" as a superset of the bare "dr stone", and only a head listed here
+   * rescues it. "Dr. STONE - RYUSUI" searched Nyaa for the whole franchise and nothing else,
+   * while the colon spelling of the same title searched for both.
+   *
+   * Query-side only — this set never reaches matchKeys, so widening it cannot make two
+   * entries in a franchise interchangeable the way the head key in `expandOne` can.
    */
   const franchiseHeadKeys = new Set()
   for (const t of searchList) {
-    const parts = String(t || '').split(/[?？:：]/)
+    // Same strip as `expandOne`, or the head reads "Dr. STONE Special Episode" and never
+    // matches the "dr stone" query it is supposed to rescue the entry stem from.
+    const base = stripEpisodeLabelInfix(String(t || ''))
+    const parts = base.split(/[?？:：]|\s+[—–-]\s+/)
     if (parts.length > 1) {
       const head = foldAlnum(parts[0] || '')
-      if (head && head !== foldAlnum(t || '')) franchiseHeadKeys.add(head)
+      if (head && head !== foldAlnum(base)) franchiseHeadKeys.add(head)
     }
   }
   let searchQueries = dropSupersetSearchQueries(
@@ -3504,6 +3654,7 @@ export function releaseNamesInstallmentFilm (releaseTitle, targetTitles, abs) {
 /**
  * Soften Hepburn drift (Toukyuujo ↔ Toukyuujyo) by dropping y before a vowel,
  * and long-vowel ee/ei pairs (Juubee-chan ↔ Juubei-chan).
+ *
  * @param {string} title
  * @returns {string}
  */
@@ -3511,6 +3662,28 @@ export function foldRomanization (title) {
   return foldAlnum(title)
     .replace(/y(?=[aeiou])/g, '')
     .replace(/ee/g, 'ei')
+}
+
+/**
+ * Collapse wapuro long vowels: `Ryuusui` → `rusui`, `Hoozuki` → `hozuki`, `Toukyou` → `toko`.
+ *
+ * Long vowels get written three ways and all three are in live use for the same show —
+ * macron (`Ryūsui`, AniList romaji), doubled letter (`Ryuusui`, wapuro / most fansubs), and
+ * bare (`Ryusui`, English releases). `foldAlnum` already strips the macron to a bare vowel,
+ * so only the doubled spelling drifts, and it drifts away from *both* of the others.
+ *
+ * This is a separate key rather than a change to `foldRomanization` on purpose. Collapsing
+ * in place shortens every key, which silently moves titles across the length thresholds in
+ * `titlesLooselyMatch` — measured against the probe corpus that dropped 39 acceptances that
+ * have nothing to do with romanization. As an extra key it can only ever add a match.
+ * @param {string} title
+ * @returns {string}
+ */
+export function foldLongVowels (title) {
+  return foldRomanization(title)
+    .replace(/ou/g, 'o')
+    .replace(/uu/g, 'u')
+    .replace(/oo/g, 'o')
 }
 
 /**
@@ -3626,6 +3799,7 @@ function matchForms (title) {
     forms.keys = [
       foldAlnum(latin),
       foldRomanization(latin),
+      foldLongVowels(latin),
       softHepburnFold(latin),
       foldParticles(latin).replace(/\s+/g, ''),
       compactCompounds(latin).replace(/\s+/g, '')
@@ -3758,21 +3932,23 @@ export function titlesLooselyMatch (a, b) {
   // gate below rejects every release that adds Movie/year tags. Allow when the brand
   // is a whole token of the longer side — not a prefix crumb (`One` ⊂ `One Piece`).
   //
-  // KNOWN GAP — one-word titles that are also ordinary words match unrelated shows that
-  // merely contain the word. AniList's English title for the 1997 `Berserk` is the bare
-  // word, so `Boushoku no Berserk` (2023) matches it; a release of the 2023 show carrying
-  // neither a year nor a season marker gets through both recency checks as well.
-  //
-  // Two narrowings were measured against the probe corpus and both are worse than the gap:
+  // One-word titles that are also ordinary words will match unrelated shows that merely
+  // contain the word, and that cannot be fixed here. AniList's English title for the 1997
+  // `Berserk` is the bare word, so `Boushoku no Berserk` (2023) matches it. Two narrowings
+  // were measured against the probe corpus and both are worse than the collision:
   //  * requiring the brand to be the longer side's *head* token, and
   //  * requiring every other token to be a release/format tag (`Windaria Movie 1986`),
   // each of which cost ~1850 correct acceptances across ~36k real release names with zero
   // new rejections of anything wrong. The branch's actual load is short alt titles from
   // ani-mappings — `takagi`, `nanoha`, `Pretear`, `DieBuster` — sitting mid-line inside the
   // full official title, which is structurally identical to the Berserk collision. Nothing
-  // in the two strings separates them; only the real catalog does, and per-franchise
-  // hardcoding is out (the global title-override list was deliberately removed — see
-  // `titleOverrides.js`). Users hitting this have the per-show "Fix the search" override.
+  // in *these two strings* separates them, and per-franchise hardcoding is out (the global
+  // title-override list was deliberately removed — see `titleOverrides.js`).
+  //
+  // So the separation happens one level up, where the whole target title set is in hand:
+  // `unaccountedBrandContext` rejects a release that reached this branch and still names a
+  // word the entry has never gone by, bound to the brand as a possessive. Keep this branch
+  // permissive; that check is what makes it safe.
   {
     const oneTok = (s) =>
       String(s || '')
@@ -3877,6 +4053,9 @@ export function releaseSeasonSpan (title) {
   const t = normalizeSeasonScript(title)
   const range = t.match(/\bSeasons?\s*(\d{1,2})\s*[-–]\s*(\d{1,2})\b/i)
   if (range) return { lo: Math.min(+range[1], +range[2]), hi: Math.max(+range[1], +range[2]) }
+  // "S01-S04" is the same statement as "Seasons 1-4" — both ends carry the S.
+  const sRange = t.match(/\bS\s*(\d{1,2})\s*[-–]\s*S\s*(\d{1,2})\b/i)
+  if (sRange) return { lo: Math.min(+sRange[1], +sRange[2]), hi: Math.max(+sRange[1], +sRange[2]) }
   const seasons = [...t.matchAll(/\bS(?:eason)?\s*(\d{1,2})\b/gi)].map((m) => Number(m[1])).filter((n) => n > 0)
   const joined = /\bS(?:eason)?\s*\d{1,2}\s*[+&~]/i.test(t)
   if (joined && seasons.length >= 2) return { lo: Math.min(...seasons), hi: Math.max(...seasons) }
@@ -4100,6 +4279,91 @@ export function unaccountedSequelMarker (releaseTitle, targetTitles, wantedEpiso
   return extras.find((t) => rx.test(t)) || null
 }
 
+/** Japanese genitive/topic particles that bind a preceding noun to the word after them. */
+const GENITIVE_PARTICLE_RE = /^(?:no|na|ga|wa|wo|ni|e)$/
+
+/**
+ * Release tokens with the grammar left in — `releaseIdentityTokens` drops the particles,
+ * which is right for counting identity words and wrong for reading title structure.
+ * @param {string} s
+ */
+function releaseTokensWithParticles (s) {
+  let out = String(s || '')
+  for (const rx of RELEASE_NUMBER_NOISE) out = out.replace(rx, ' ')
+  return out
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, ' ')
+    .split(' ')
+    .filter(Boolean)
+}
+
+/**
+ * A target title of the shape the one-word-brand branch in `titlesLooselyMatch` keys on:
+ * a single latin token of 6–9 folded characters (`Berserk`, `Windaria`, `Pretear`).
+ * @param {string} t
+ */
+function isOneWordBrandTitle (t) {
+  const f = matchForms(t)
+  if (!f.latin) return false
+  if (String(f.latin).trim().split(/\s+/).filter(Boolean).length !== 1) return false
+  const k = f.body || foldAlnum(f.latin)
+  return k.length >= 6 && k.length <= 9
+}
+
+/**
+ * The word a release carries that no target title explains, when the *only* thing the
+ * release matched on was a bare one-word brand title.
+ *
+ * The one-word-brand branch in `titlesLooselyMatch` accepts its brand as a whole token
+ * anywhere in the longer side, which is right for the short ani-mappings alts it exists
+ * for (`nanoha` inside `Mahou Shoujo Lyrical Nanoha`) and wrong when the brand is also an
+ * ordinary word: AniList's English title for the 1997 `Berserk` is the bare word, so
+ * `Boushoku no Berserk` (2023) matched it, and a release of the 2023 show naming neither a
+ * year nor a season slipped both recency checks too.
+ *
+ * Narrowing the branch itself was measured at -1853 / +0 and rejected — pairwise, the two
+ * strings genuinely do not separate. This reads the same situation with more information:
+ * the *whole* target title set, the way `unaccountedSequelMarker` above already does. A
+ * release that names the show under a longer title matches that longer title directly and
+ * never reaches here.
+ *
+ * What counts as evidence is deliberately narrow. Taking *any* unaccounted word off the
+ * line costs -1335 (measured): a release name is full of words no title explains — source
+ * tags the noise list happens not to carry (`dvdrip`, `webdl`), uploader handles
+ * (`AniPlague`, `SoftSub`), foreign-language leaders. So the word has to be bound to the
+ * brand by title grammar rather than merely present: a genitive particle on the left
+ * (`Boushoku no Berserk`, `Goumon Baito-kun no Nichijou`) or `of` on the right (`Berserk
+ * of Gluttony`). That construction makes the brand the *head noun of a longer name*, which
+ * is the whole shape of the collision; no release of the show itself pins a foreign content
+ * word to its own title that way, which is why the format-tag noise stops counting.
+ *
+ * @param {string} releaseTitle
+ * @param {string[]} targetTitles
+ * @returns {string | null}
+ */
+export function unaccountedBrandContext (releaseTitle, targetTitles) {
+  if (!releaseTitle || !targetTitles?.length) return null
+  const matching = targetTitles.filter((t) => titlesLooselyMatch(releaseTitle, t))
+  // Nothing matched, or something richer than a bare brand did — not this branch's doing.
+  if (!matching.length || !matching.every(isOneWordBrandTitle)) return null
+
+  const brands = new Set(matching.map((t) => matchForms(t).body || foldAlnum(matchForms(t).latin)))
+  const accounted = new Set(targetTitles.flatMap((t) => releaseIdentityTokens(t)))
+  // Particles survive here (`releaseIdentityTokens` drops them) — they are the signal.
+  const toks = releaseTokensWithParticles(releaseTitle)
+  /** A word that could head a title, as opposed to a crumb or a stray digit run. */
+  const content = (t) => !!t && /^[a-z]{5,}$/.test(t) && !TITLE_NOISE_TOKENS.has(t) && !accounted.has(t)
+
+  for (let i = 0; i < toks.length; i++) {
+    if (!brands.has(toks[i])) continue
+    // "<word> no <brand>" — the brand is the possessed noun of someone else's title.
+    if (GENITIVE_PARTICLE_RE.test(toks[i - 1] || '') && content(toks[i - 2])) return toks[i - 2]
+    // "<brand> of <word>" — the English rendering of the same construction.
+    if (/^of$/.test(toks[i + 1] || '') && content(toks[i + 2])) return toks[i + 2]
+  }
+  return null
+}
+
 /**
  * A fan re-dub: a *different work* that borrows the show's whole name.
  *
@@ -4182,6 +4446,18 @@ export function releaseCarriesNativeTitle (releaseTitle, nativeTitles) {
   })
 }
 
+/**
+ * The two names describe the same work once season/part wording is set aside — as opposed
+ * to merely sharing a franchise head, which `titlesLooselyMatch` also accepts.
+ * @param {string} a
+ * @param {string} b
+ */
+function bodiesMatchExactly (a, b) {
+  const fa = foldAlnum(stripSeasonWords(a).body || a)
+  const fb = foldAlnum(stripSeasonWords(b).body || b)
+  return !!fa && !!fb && fa === fb
+}
+
 export function releaseMatchesTargetTitles (releaseTitle, targetTitles, opts = {}) {
   if (!releaseTitle || !targetTitles?.length) return false
   const wantSeason = Number(opts.seasonHint)
@@ -4200,6 +4476,9 @@ export function releaseMatchesTargetTitles (releaseTitle, targetTitles, opts = {
   // does. Callers that need the stronger question ask `unaccountedDerivativeMarker`
   // separately, so a re-dub can be told apart from a title that simply did not match —
   // `resolve.js` gives it its own reason code, and the modal lists it on the strength of it.
+  // A bare one-word brand is the whole of the match, and the release names something else
+  // besides ("Boushoku no Berserk" against the 1997 "Berserk").
+  if (unaccountedBrandContext(releaseTitle, targetTitles)) return false
   // Compare against parsed anime title when possible — caller may pass full Nyaa line;
   // fold still works on full lines but prefer matching the anime stem portion.
   return targetTitles.some((t) => {
@@ -4220,7 +4499,12 @@ export function releaseMatchesTargetTitles (releaseTitle, targetTitles, opts = {
       releaseSeason !== wantSeason &&
       !partAligned
     ) {
-      if (!arabicSeasonIsTitleIdentity(releaseTitle, targetTitles, releaseSeason)) {
+      // A multi-season pack ("S01-S04") states several seasons at once and holds the
+      // wanted one inside; reading a single season off it discards a release that
+      // genuinely contains the target. Same waiver `resolve` already applies downstream.
+      const seasonSpan = releaseSeasonSpan(releaseTitle)
+      const seasonSpanCovers = !!seasonSpan && wantSeason >= seasonSpan.lo && wantSeason <= seasonSpan.hi
+      if (!seasonSpanCovers && !arabicSeasonIsTitleIdentity(releaseTitle, targetTitles, releaseSeason)) {
         return false
       }
     }
@@ -4240,7 +4524,28 @@ export function releaseMatchesTargetTitles (releaseTitle, targetTitles, opts = {
       const hasSeasonTag =
         (Number.isFinite(releaseSeason) && releaseSeason > 0) ||
         /\bS\d{1,2}\b/i.test(releaseTitle)
-      if (!hasSeasonTag) return false
+      // A complete-run batch is not a prior cour — it holds every part, including this
+      // one. "The Beyond - 01 ~ 12" spans the whole series while naming no part, and
+      // anitomy reads its range as the single episode 1, so the span has to be read off
+      // the title. Only a range that actually reaches a wanted episode waives the gate.
+      //
+      // The caller may supply it: the range sits in the file name while the title match
+      // succeeds on the parsed anime title, and that shorter string no longer carries it.
+      const span = opts.episodeSpan !== undefined ? opts.episodeSpan : releaseEpisodeSpan(releaseTitle)
+      // …and only for a release that names *this* work rather than something else under
+      // the same franchise head. `titlesLooselyMatch` accepts a shared 20-character
+      // prefix with different tails, so without this the waiver hands the part gate's
+      // job away: "Soukyuu no Fafner Dead Aggressor - Exodus (01-26)" shares the whole
+      // "Dead Aggressor" head with the THE BEYOND target and declares a range covering
+      // every wanted episode, and Exodus is an entirely different series. Requiring the
+      // season-stripped bodies to be equal keeps the waiver on genuine complete runs of
+      // the target itself.
+      const namesThisWork = bodiesMatchExactly(releaseTitle, t)
+      const spanCoversWanted =
+        !!span &&
+        namesThisWork &&
+        (opts.wantedEpisodes || []).some((e) => Number.isFinite(e) && e >= span.lo && e <= span.hi)
+      if (!hasSeasonTag && !spanCoversWanted) return false
     }
     return true
   })
