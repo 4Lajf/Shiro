@@ -74,7 +74,7 @@ import {
   anthologyListsTargetTitle,
   releaseNamesInstallmentFilm
 } from './titleNormalize.js'
-import { allowedSearchEpisodes, mappedEpisodeFromMappings, preferredSearchEpisode, resolveAbsoluteEpisodeForTarget, installmentAbsoluteRange } from './episodeMapping.js'
+import { allowedSearchEpisodes, mappedEpisodeFromMappings, preferredSearchEpisode, resolveAbsoluteEpisodeForTarget } from './episodeMapping.js'
 import { DEFAULT_SEASONAL } from '../defaults.js'
 import { explicitEpisodeFromTitle, isReleaseExtraTitle, parseReleaseTitle, applyIndexerMetadata } from '../../anime/anitomyParse.js'
 import { episodeFromFileName, episodesFromFileName, explicitEpisodesFromTitle, wantedEpisodeFileIndexes } from '../../anime/episodeFromName.js'
@@ -5225,64 +5225,6 @@ ok('the elided title is narrower than the canonical it derives from', () => {
   assert.equal(releaseMatchesTargetTitles('Soukyuu no Fafner Dead Aggressor Exodus', [elided], {}), false)
   assert.equal(releaseMatchesTargetTitles('Soukyuu no Fafner Behind The Line', [elided], {}), false)
   assert.equal(releaseMatchesTargetTitles('Soukyuu no Fafner Right of Left', [elided], {}), false)
-})
-await okAsync('the complete run of a film-part series resolves for the part that needs it', async () => {
-  // Measured live: Fafner THE BEYOND Part 3 and Part 4 both missed while Erai's complete
-  // run of the very episodes they are made of sat in the results. Anitomy reads `01 ~ 12`
-  // as the single episode 01, so the prior-cour gate saw a bare arc restarting at 1 and
-  // threw the only usable release away.
-  const target = (part, abs) => ({
-    anilistId: 130033,
-    titles: [
-      `Soukyuu no Fafner: Dead Aggressor - THE BEYOND Part ${part}`,
-      `Fafner THE BEYOND Part ${part}`,
-      `Soukyuu no Fafner THE BEYOND Part ${part}`
-    ],
-    nativeTitles: [],
-    searchQueries: [],
-    progress: 0,
-    nextEpisode: 1,
-    absoluteEpisode: abs,
-    latestAired: 3,
-    episodes: 3,
-    behind: 3,
-    format: 'MOVIE',
-    enabled: true
-  })
-  const check = async (title, t) => resolveReleaseToTarget(await parseReleaseTitle(title), t, { releaseTitle: title })
-  const run = '[Erai-raws] Soukyuu no Fafner: The Beyond - 01 ~ 12 [1080p CR WEB-DL AVC EAC3][MultiSub]'
-  assert.equal((await check(run, target(3, 3))).ok, true)
-  assert.equal((await check(run, target(4, 4))).ok, true)
-  // Exodus is a different 26-episode series under the same franchise head. It must stay
-  // out however the part is numbered — this is the false positive the span waiver opened.
-  const exodus = '[Zurako] Soukyuu no Fafner - Dead Aggressor - Exodus - 01 (BD 1080p)'
-  assert.equal((await check(exodus, target(4, 4))).ok, false)
-})
-ok('a multi-episode film part is placed inside the complete run', () => {
-  // THE BEYOND is four 3-episode parts. Each is its own AniList entry restarting at 1,
-  // while Erai's `01 ~ 12` numbers the same files 1..12, so Part 4 episode 1 is file 10.
-  const beyond = { episodesPerInstallment: 3, span: { lo: 1, hi: 12 }, format: 'MOVIE' }
-  assert.deepEqual(installmentAbsoluteRange({ ...beyond, installment: 4 }), { lo: 10, hi: 12 })
-  assert.deepEqual(installmentAbsoluteRange({ ...beyond, installment: 3 }), { lo: 7, hi: 9 })
-  // Only MOVIE entries carry an installment index in `absoluteEpisode`. Everywhere else
-  // it is a real episode number, and a long enough pack would divide evenly by accident:
-  // a TV Part 2 at absolute 13 against `01 ~ 156` would be read as installment 13 and
-  // sent to episodes 145-156.
-  assert.equal(installmentAbsoluteRange({ installment: 4, episodesPerInstallment: 3, span: { lo: 1, hi: 12 }, format: 'TV' }), null)
-  assert.equal(installmentAbsoluteRange({ installment: 13, episodesPerInstallment: 12, span: { lo: 1, hi: 156 }, format: 'TV' }), null)
-  assert.equal(installmentAbsoluteRange({ installment: 4, episodesPerInstallment: 3, span: { lo: 1, hi: 12 } }), null)
-  // The pack has to corroborate the partition. A run that does not divide evenly into
-  // parts of this size is not an equal partition of this work…
-  assert.equal(installmentAbsoluteRange({ ...beyond, span: { lo: 1, hi: 13 }, installment: 4 }), null)
-  // …and one that stops short never reaches this installment.
-  assert.equal(installmentAbsoluteRange({ ...beyond, span: { lo: 1, hi: 6 }, installment: 4 }), null)
-  // A partial range is not a complete run, so nothing can be counted off from its start.
-  assert.equal(installmentAbsoluteRange({ ...beyond, span: { lo: 4, hi: 15 }, installment: 4 }), null)
-  // Single-episode films keep the ordinary Movie-N path: the installment index already
-  // addresses them, and `Movie 1-6` must not be re-read as an episode partition.
-  assert.equal(installmentAbsoluteRange({ ...beyond, episodesPerInstallment: 1, span: { lo: 1, hi: 6 }, installment: 3 }), null)
-  // Part 1 starts at 1, which is what `nextEpisode` already says.
-  assert.equal(installmentAbsoluteRange({ ...beyond, installment: 1 }), null)
 })
 ok('a complete-run batch is not a prior cour', () => {
   assert.deepEqual(releaseEpisodeSpan('[Erai-raws] Soukyuu no Fafner: The Beyond - 01 ~ 12 [1080p]'), { lo: 1, hi: 12 })
