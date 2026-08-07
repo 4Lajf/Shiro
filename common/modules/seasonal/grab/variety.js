@@ -76,6 +76,10 @@ const DISC_SOURCES = new Set(['bd', 'remux'])
  * they match how releases actually cluster: sub-300 MB micro-encodes, ~500 MB mini-encodes,
  * the ~1.4 GB standard WEB release, and everything Blu-ray-sized above that.
  *
+ * The standard ceiling is 1500 MB, not 2000: the ~1.4 GB simulcast WEB-DL is what the band
+ * is named after, and a 2 GB ceiling swept in the low end of the Blu-ray encodes it exists
+ * to exclude. The settings screen states the same number.
+ *
  * Movies and shorts are not 24 minutes. Callers pass the media's AniList `duration` so
  * `sizeBand` scales these ceilings linearly — otherwise every feature film (4–8 GB encodes)
  * lands in `huge` and AutoGrab's "standard" preference never finds a match.
@@ -83,7 +87,7 @@ const DISC_SOURCES = new Set(['bd', 'remux'])
 const SIZE_BANDS_AT_24MIN = [
   ['tiny', 300 * 1000 * 1000],
   ['mini', 500 * 1000 * 1000],
-  ['standard', 2000 * 1000 * 1000]
+  ['standard', 1500 * 1000 * 1000]
 ]
 
 /** Runtime the hardcoded band ceilings were measured against. */

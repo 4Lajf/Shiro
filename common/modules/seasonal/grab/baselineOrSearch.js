@@ -25,7 +25,9 @@ import {
   partSplitNumber,
   isNonSearchableLocaleTitle,
   latinMatchForm,
-  releaseMatchesTargetTitles
+  releaseMatchesTargetTitles,
+  hasYearSearchTag,
+  stripYearSearchTag
 } from './titleNormalize.js'
 
 /**
@@ -41,9 +43,64 @@ function isFloodProneOrTitle (q) {
   const k = foldAlnum(body)
   // Ultra-short OR terms (K/X/F) flood Nyaa; 3–8 letter scene brands (mono) do not.
   if (toks.length === 1) return isUltraShortBrand(body) || k.length <= 2
+  // Brand + format (`X OVA`, `Ai OVA`) still floods under the letter alone.
+  if (
+    toks.length === 2 &&
+    isUltraShortBrand(toks[0]) &&
+    /^(?:ova|oad|movie|film|special|ona)$/i.test(toks[1])
+  ) {
+    return true
+  }
   if (toks.length !== 2) return false
   if (k.length < 6 || k.length > 12) return false
   return toks[0].replace(/\./g, '').length <= 3
+}
+
+/**
+ * Single-token / brand+format titles that need a premiere year to survive Nyaa's
+ * 75-row cap (`Memory`, `Ai`, `X OVA`). Year is additive — bare forms still match.
+ * @param {string} q
+ */
+export function needsYearDisambiguation (q) {
+  if (hasYearSearchTag(q)) return false
+  const body = String(stripSeasonWords(String(q || '').trim()).body || q || '').trim()
+  const toks = body.split(/\s+/).filter(Boolean)
+  const k = foldAlnum(body)
+  if (!toks.length || !k) return false
+  if (toks.length === 1 && k.length >= 2 && k.length <= 8) return true
+  if (
+    toks.length === 2 &&
+    isUltraShortBrand(toks[0]) &&
+    /^(?:ova|oad|movie|film|special|ona)$/i.test(toks[1])
+  ) {
+    return true
+  }
+  return false
+}
+
+/**
+ * Prefer year-tagged forms for short/flood titles when the premiere year is known.
+ * @param {string[]} titles
+ * @param {number | null | undefined} year
+ * @returns {string[]}
+ */
+export function withYearAnchoredTitles (titles, year) {
+  const y = Number(year)
+  if (!(Number.isFinite(y) && y >= 1960 && y <= 2030)) return [...(titles || [])]
+  /** @type {string[]} */
+  const extras = []
+  const seen = new Set()
+  for (const t of titles || []) {
+    const s = String(t || '').trim()
+    if (!s || hasYearSearchTag(s) || !needsYearDisambiguation(s)) continue
+    for (const form of [`${s} ${y}`, `${s} (${y})`]) {
+      const key = form.toLowerCase()
+      if (seen.has(key)) continue
+      seen.add(key)
+      extras.push(form)
+    }
+  }
+  return extras.length ? [...extras, ...(titles || [])] : [...(titles || [])]
 }
 
 /**
@@ -90,6 +147,13 @@ function orTitleNoiseScore (t, pool, index) {
   if (isTranslationExtensionStem(t, pool)) score += 800
   if (isSubtitleJunkStem(t)) score += 700
   if (isFloodProneOrTitle(t)) score += 500
+  // Bare short stem when a year-anchored twin is in the pool — prefer the year form.
+  if (
+    needsYearDisambiguation(t) &&
+    pool.some((o) => o !== t && hasYearSearchTag(o) && foldAlnum(stripYearSearchTag(o)) === foldAlnum(t))
+  ) {
+    score += 450
+  }
   // French/Spanish/German article glosses when a romaji/english alternative exists
   if (
     /\b(?:le|la|les|des|du|un|une|el|los|las|der|die|das|von|het)\b/i.test(t) &&
@@ -101,6 +165,34 @@ function orTitleNoiseScore (t, pool, index) {
   // Cryptic ani.zip nicks (bokurema) lose to full titles
   if (isCrypticSearchNick(t) && pool.some((o) => o !== t && !isCrypticSearchNick(o) && foldAlnum(o).length > foldAlnum(t).length + 3)) {
     score += 400
+  }
+  // English idiom glosses with no shared stem vs a distinctive pooled title
+  // ("Once Upon A Time" flooding Windaria). Demote hard so romaji wins the OR slot.
+  {
+    const toks = String(t || '')
+      .trim()
+      .split(/\s+/)
+      .filter(Boolean)
+    const functionish = toks.filter((w) =>
+      /^(?:once|upon|a|an|the|of|and|or|in|to|for|with|from|time|tale|story|legends?)$/i.test(w)
+    )
+    if (
+      toks.length >= 3 &&
+      functionish.length >= 2 &&
+      pool.some((o) => {
+        if (o === t) return false
+        const ot = String(o || '')
+          .trim()
+          .split(/\s+/)
+          .filter(Boolean)
+        if (ot.length !== 1 || foldAlnum(o).length < 6) return false
+        const a = foldAlnum(t)
+        const b = foldAlnum(o)
+        return !a.includes(b) && !b.includes(a.slice(0, Math.min(6, a.length)))
+      })
+    ) {
+      score += 950
+    }
   }
   // Franchise-head floods: a one-token stem that a longer pooled title contains.
   if (isCompoundSuffixStem(t, pool)) score += 900
@@ -245,9 +337,20 @@ export function createBaselineTitles (rawTitles) {
     // The number is also what proves the head is a franchise name rather than a stray
     // generic phrase, so the head alone is safe to emit here in a way that stripping a
     // subtitle off an unnumbered title would not be.
+    //
+    // End-of-string `$` used to fire for bare `Macross 7` / `Wild 7` / `009-1`-style
+    // title-identity numbers (the digit IS the name). Those flooded every Macross row
+    // under the head alone and audited as query_flood. Only emit the head when a real
+    // subtitle follows the number.
     const installmentHead = (s) => {
-      const m = String(s).match(/^(.*[A-Za-z])\s+\d{1,2}(?:\s*[:~]\s+|\s+[-–—]\s+|$)/)
-      return m ? m[1].trim() : ''
+      const m = String(s).match(/^(.*[A-Za-z])\s+\d{1,2}(?:\s*[:~]\s+|\s+[-–—]\s+)/)
+      if (!m) return ''
+      const head = m[1].trim()
+      // "Wild 7: Biker Knights" must not emit bare "Wild" (fills the feed with
+      // "A Wild Last Boss…" noise). Franchise heads need ≥2 tokens
+      // ("Towa no Quon 3: …", "Break Blade 5: …").
+      if (head.split(/\s+/).filter(Boolean).length < 2) return ''
+      return head
     }
     // Release namers shorten a long official title to its first two segments:
     // `NARUTO: Soyokazeden - Naruto to Mashin to Mitsu no Onegai Dattebayo!!` ships as
@@ -346,6 +449,12 @@ function hasSeasonMarker (title) {
   return !!stripSeasonWords(String(title || '')).season
 }
 
+/** Does this title carry a Part/Cour 2+ marker? */
+function hasPartMarker (title) {
+  const n = partSplitNumber(String(title || ''))
+  return Number.isFinite(n) && n > 1
+}
+
 /**
  * For a sequel target, a phrase that names only the franchise matches every season.
  * Nyaa caps a feed at 75 newest rows, so on a franchise with a newer season airing
@@ -363,6 +472,24 @@ function isUnmarkedSequelHead (title, pool) {
     if (other === title || !hasSeasonMarker(other)) return false
     const ok = foldAlnum(other)
     return ok.length > k.length && ok.startsWith(k)
+  })
+}
+
+/**
+ * Cour/Part 2+ twin of `isUnmarkedSequelHead`: bare "5 oku nen button" / "oshiri tantei 7"
+ * fill the feed with prior-cour rows that the Part gate rejects. Drop them when a
+ * Part/Cour-tagged spelling of the same body is already in the pool.
+ * @param {string} title
+ * @param {string[]} pool
+ */
+function isUnmarkedPartHead (title, pool) {
+  if (hasPartMarker(title)) return false
+  const k = foldAlnum(stripSeasonWords(title).body || title)
+  if (!k) return false
+  return pool.some((other) => {
+    if (other === title || !hasPartMarker(other)) return false
+    const otherBody = foldAlnum(stripSeasonWords(other).body || other)
+    return otherBody === k || (foldAlnum(other).startsWith(k) && foldAlnum(other).length > k.length)
   })
 }
 
@@ -408,12 +535,14 @@ function isTitleWordFragment (title, pool) {
  * Prefer high-signal titles for Nyaa OR (hygiene + length band).
  * @param {string[]} titles
  * @param {number} [max=10]
- * @param {{ seasonHint?: number }} [opts]
+ * @param {{ seasonHint?: number, partHint?: number }} [opts]
  */
 export function pickTitlesForOr (titles, max = 10, opts = {}) {
   const all = [...(titles || [])].filter(Boolean)
   const sequel = Number(opts.seasonHint) > 1
-  const list = sequel ? all.filter((t) => !isUnmarkedSequelHead(t, all)) : all
+  const partSplit = Number(opts.partHint) > 1 || all.some((t) => hasPartMarker(t))
+  let list = sequel ? all.filter((t) => !isUnmarkedSequelHead(t, all)) : all
+  if (partSplit) list = list.filter((t) => !isUnmarkedPartHead(t, all))
   if (!list.length) return []
 
   const hasLongerAlt = (t) => {
@@ -438,8 +567,53 @@ export function pickTitlesForOr (titles, max = 10, opts = {}) {
     // A single word carved out of a longer title: "monogatari" from "Bakemonogatari",
     // "princess" from "Fena: Pirate Princess". A leading word is the show's own brand
     // ("mono", "Yuusha") and survives.
-    if (isCompoundSuffixStem(t, list)) return false
+    if (isCompoundSuffixStem(t, list)) {
+      // Keep distinctive single-token brands that longer titles only qualify
+      // ("Windaria" inside "Tales of Windaria" / "Legend of Fabulous…").
+      const toks = String(t || '')
+        .trim()
+        .split(/\s+/)
+        .filter(Boolean)
+      const k = foldAlnum(t)
+      const qualifiedBrand = toks.length === 1 && k.length >= 6 && list.some((o) => {
+        if (o === t) return false
+        return (
+          /^(?:tales|legend|story|chronicles?)\s+of\s+/i.test(String(o)) &&
+          foldAlnum(o).endsWith(k)
+        )
+      })
+      if (!qualifiedBrand) return false
+    }
     if (isTitleWordFragment(t, list)) return false
+    // English idiom gloss with zero shared stem vs a single-token romaji ("Once Upon A
+    // Time" flooding Windaria). Hard-drop when a distinctive alt exists — demotion alone
+    // still spends an OR slot and saturates the feed.
+    {
+      const toks = String(t || '')
+        .trim()
+        .split(/\s+/)
+        .filter(Boolean)
+      const functionish = toks.filter((w) =>
+        /^(?:once|upon|a|an|the|of|and|or|in|to|for|with|from|time|tale|story|legends?)$/i.test(w)
+      )
+      if (
+        toks.length >= 3 &&
+        functionish.length >= 2 &&
+        list.some((o) => {
+          if (o === t) return false
+          const ot = String(o || '')
+            .trim()
+            .split(/\s+/)
+            .filter(Boolean)
+          if (ot.length !== 1 || foldAlnum(o).length < 6) return false
+          const a = foldAlnum(t)
+          const b = foldAlnum(o)
+          return !a.includes(b) && !b.includes(a.slice(0, Math.min(6, a.length)))
+        })
+      ) {
+        return false
+      }
+    }
     return true
   })
   const pool = usable.length ? usable : list
@@ -530,6 +704,11 @@ const EXTRAS_SUFFIX_RE = /[\s:_-]+(?:OVAs?|OADs?|Specials?|SPs?|ONA|Picture Dram
  * matching misses these, so extras-parent Nyaa queries never fire.
  */
 const EXTRAS_INLINE_RE = /[\s:_-]+Special(?:\s+Episode)?(?:\s*[-–:].*)?$/i
+/** Side-story / gaiden entries published under the parent franchise name. */
+const EXTRAS_GAIDEN_RE = /\s*[:：]?\s*Gaiden(?:\s*[:：].*)?$/i
+/** Interlude / Kansoukyoku mid-arc OVAs (`RahXephon Kansoukyoku: …`). */
+const EXTRAS_INTERLUDE_RE =
+  /\s*[:：]?\s*(?:Interlude|Kansoukyoku|間奏曲)(?:\s*[:：/\-].*)?$/iu
 
 /**
  * Which kind of extra the AniList entry is, from its own title suffix.
@@ -549,6 +728,10 @@ export function extrasKindFromTitles (titles) {
     if (/[\s:_-]+recaps?\s*$/i.test(s)) return 'recap'
     if (/[\s:_-]+OADs?\s*$/i.test(s)) return 'oad'
     if (/[\s:_-]+OVAs?\s*$/i.test(s)) return 'ova'
+    if (EXTRAS_GAIDEN_RE.test(s) || /\bGaiden\b/i.test(s)) return 'ova'
+    if (EXTRAS_INTERLUDE_RE.test(s) || /\bInterlude\b/i.test(s) || /\bKansoukyoku\b/i.test(s)) {
+      return 'ova'
+    }
     if (/[\s:_-]+(?:Specials?|SPs?)\s*$/i.test(s)) return 'special'
     if (EXTRAS_INLINE_RE.test(s)) return 'special'
   }
@@ -580,7 +763,9 @@ export function releaseMatchesExtrasKind (line, kind) {
     return /\b(?:OVAs?|OADs?|S00E\d{1,3})\b/i.test(s)
   }
   if (kind === 'special') {
-    return /\b(?:Specials?|SPs?\b|S00E\d{1,3}|Extras?|minis?)\b/i.test(s)
+    // Series packs often label extras as "+ OVA" even when AniList calls the entry
+    // Specials (Wandering Son Season 1 + OVA ↔ Hourou Musuko Specials).
+    return /\b(?:Specials?|SPs?\b|S00E\d{1,3}|Extras?|minis?|OVAs?|OADs?)\b/i.test(s)
   }
   if (kind === 'picture_drama') {
     return /\bpicture\s*dramas?\b/i.test(s) || /\bSpecials?\b/i.test(s) || /\bS00E\d{1,3}\b/i.test(s)
@@ -609,7 +794,8 @@ export function releaseMatchesExtrasParent (line, parents) {
   if (!rf) return false
   for (const parent of parents || []) {
     const pf = foldAlnum(parent)
-    if (pf.length >= 6 && rf.startsWith(pf)) return true
+    // DearS (5) and similar short parents still head "DearS Anime Complete (Special…)".
+    if (pf.length >= 5 && rf.startsWith(pf)) return true
   }
   return false
 }
@@ -637,6 +823,14 @@ export function extrasParentTitles (titles) {
       parent = s.replace(EXTRAS_SUFFIX_RE, '').trim()
     } else if (EXTRAS_INLINE_RE.test(s)) {
       parent = s.replace(EXTRAS_INLINE_RE, '').trim()
+    } else if (EXTRAS_GAIDEN_RE.test(s) || /\bGaiden\b/i.test(s)) {
+      parent = s.replace(EXTRAS_GAIDEN_RE, '').replace(/\s+Gaiden\b.*$/i, '').trim()
+    } else if (EXTRAS_INTERLUDE_RE.test(s)) {
+      parent = s.replace(EXTRAS_INTERLUDE_RE, '').trim()
+    } else if (/\bInterlude\b/i.test(s)) {
+      parent = s.replace(/\s*[:：]?\s*Interlude\b.*$/i, '').trim()
+    } else if (/\bKansoukyoku\b/i.test(s)) {
+      parent = s.replace(/\s*[:：]?\s*Kansoukyoku\b.*$/i, '').trim()
     } else {
       continue
     }
@@ -644,6 +838,24 @@ export function extrasParentTitles (titles) {
     if (!key || key.length < 4 || seen.has(key)) continue
     seen.add(key)
     out.push(parent)
+  }
+  // Once any marker produced a parent, peel colon-heads from sibling titles too
+  // (`Attack on Titan: No Regrets` beside `Shingeki no Kyojin Gaiden: …`).
+  if (out.length) {
+    for (const title of titles || []) {
+      const s = String(title || '').trim()
+      const m = s.match(/^([^:]{6,}?)\s*[:：]\s+\S/)
+      if (!m) continue
+      const parent = m[1].trim()
+      // Skip heads that still look like the extra (`RahXephon Interlude`).
+      if (EXTRAS_INTERLUDE_RE.test(parent) || /\b(?:Gaiden|Interlude|Kansoukyoku)\b/i.test(parent)) {
+        continue
+      }
+      const key = foldAlnum(parent)
+      if (!key || key.length < 4 || seen.has(key)) continue
+      seen.add(key)
+      out.push(parent)
+    }
   }
   return out
 }
@@ -785,7 +997,10 @@ export function anchoredEpisodePhrases (titles, episodes, season) {
  */
 export function buildBaselineOrQuery (titles, opts = {}) {
   const maxTitles = Math.max(1, Math.min(Number(opts.maxTitles) || MAX_OR_TITLES, MAX_OR_TITLES))
-  const ranked = pickTitlesForOr(titles, maxTitles, { seasonHint: opts.seasonHint })
+  const ranked = pickTitlesForOr(titles, maxTitles, {
+    seasonHint: opts.seasonHint,
+    partHint: opts.partHint
+  })
   const tokens = episodeTokens(opts.episodes || [], opts.seasonHint)
   // A group holding nothing but phrases matches zero rows on Nyaa; the parentheses
   // are only valid when a second AND'd group follows them.
@@ -844,7 +1059,7 @@ export function rawTitlesFromTarget (target) {
  */
 export function buildBaselineOrSearchSpecs (target, opts = {}) {
   const raw = rawTitlesFromTarget(target)
-  const titles = createBaselineTitles(raw)
+  const titles = withYearAnchoredTitles(createBaselineTitles(raw), target.year)
   const maxTitles = Number(opts.maxTitles) || undefined
   const preferred = Number(target.nextEpisode) || Number(target.episode) || null
   const ep = Number.isFinite(preferred) && preferred > 0 ? preferred : null
@@ -861,8 +1076,11 @@ export function buildBaselineOrSearchSpecs (target, opts = {}) {
   }
 
   const seasonHint = Number(target.seasonHint) || 1
+  const partHint = partSplitNumber(rawTitlesFromTarget(target).join(' '))
+  const partHintOpt = Number.isFinite(partHint) && partHint > 1 ? partHint : undefined
+  const orPickOpts = { seasonHint, partHint: partHintOpt }
   push(
-    buildBaselineOrQuery(titles, { episodes, maxTitles, seasonHint }),
+    buildBaselineOrQuery(titles, { episodes, maxTitles, ...orPickOpts }),
     'or_episode',
     'Baseline OR + episode tokens',
     ep
@@ -873,7 +1091,7 @@ export function buildBaselineOrSearchSpecs (target, opts = {}) {
   // not seasoned — so it escalates as its own query rather than being dropped outright.
   if (seasonHint > 1) {
     push(
-      buildBaselineOrQuery(titles, { episodes, maxTitles, seasonHint: 1 }),
+      buildBaselineOrQuery(titles, { episodes, maxTitles, seasonHint: 1, partHint: partHintOpt }),
       'or_episode_head',
       'Baseline OR + episode tokens, unmarked title heads',
       ep
@@ -882,10 +1100,14 @@ export function buildBaselineOrSearchSpecs (target, opts = {}) {
   // Cour-split entry: the groups that never split the cour name it by the parent season
   // and keep counting through it. `mappedEpisode` already carries that season-continuous
   // number — this supplies the matching name.
-  const partHint = partSplitNumber(rawTitlesFromTarget(target).join(' '))
-  if (Number.isFinite(partHint) && partHint > 1) {
+  if (partHintOpt) {
     push(
-      buildBaselineOrQuery(parentSeasonTitles(titles, seasonHint), { episodes, maxTitles, seasonHint }),
+      buildBaselineOrQuery(parentSeasonTitles(titles, seasonHint), {
+        episodes,
+        maxTitles,
+        seasonHint,
+        partHint: partHintOpt
+      }),
       'or_episode_parent',
       'Parent-season titles + season-continuous episode',
       ep
@@ -895,7 +1117,7 @@ export function buildBaselineOrSearchSpecs (target, opts = {}) {
   // one-word title that prefix-matches ("Another", "mono"), and a franchise whose
   // newer seasons own the feed so the bare number never reaches season 1 ("Dr. STONE").
   const anchored = anchoredEpisodePhrases(
-    pickTitlesForOr(titles, Number(maxTitles) || MAX_OR_TITLES, { seasonHint }),
+    pickTitlesForOr(titles, Number(maxTitles) || MAX_OR_TITLES, orPickOpts),
     episodes,
     seasonHint
   )
@@ -935,7 +1157,38 @@ export function buildBaselineOrSearchSpecs (target, opts = {}) {
       )
     }
   }
-  const bare = buildBaselineOrQuery(titles, { maxTitles, seasonHint })
+  const bare = buildBaselineOrQuery(titles, { maxTitles, seasonHint, partHint: partHintOpt })
+  // Short one-word titles (`Memory`, `Ai`, `Windaria`) must AND year / classic-pack
+  // markers *before* bare OR — otherwise `"memory"` fills the 75-row cap with False
+  // Memory and the ladder never reaches the Tezuka / year queries that hold the real rip.
+  {
+    const y = Number(target.year)
+    if (Number.isFinite(y) && y >= 1960 && y <= 2030 && bare.q) {
+      const shortish = (bare.titles || [])
+        .map((t) => stripYearSearchTag(t))
+        .filter((t, i, arr) => {
+          if (!t || arr.indexOf(t) !== i) return false
+          return needsYearDisambiguation(t)
+        })
+      const quoted = shortish.map(quoteOrTitle).filter(Boolean).slice(0, MAX_OR_TITLES)
+      if (quoted.length) {
+        push(
+          { q: `(${quoted.join('|')}) (${y})` },
+          'or_year',
+          'Baseline OR titles + premiere year',
+          ep
+        )
+        if (y < 1990) {
+          push(
+            { q: `(${quoted.join('|')}) (Tezuka|Experimental|Sakuhin|Collection)` },
+            'or_classic_pack',
+            'Baseline OR short titles + classic anthology markers',
+            ep
+          )
+        }
+      }
+    }
+  }
   push(bare, 'or_bare', 'Baseline OR titles only', ep)
   // Last resort: titles AND'd with pack vocabulary.
   //
@@ -957,4 +1210,47 @@ export function buildBaselineOrSearchSpecs (target, opts = {}) {
     )
   }
   return specs
+}
+
+/**
+ * Queries to try against Nyaa `c=1_0` when English-translated (`c=1_2`) found nothing.
+ *
+ * Shared by cascade AutoGrab and the library-search audit so the ladder cannot drift:
+ * episode OR → bare titles → display title. Season-overtagged stems (Shinkalion Z →
+ * `S2`, Duel Masters King! → `S5`) often empty the first two; the display title still
+ * reaches RAW dumps like Murder Mystery of the Dead.
+ *
+ * @param {{ displayTitle?: string, english?: string, titles?: string[] }} target
+ * @param {Array<{ q?: string, role?: string }>} [specs]
+ * @returns {Array<{ q: string, role: string }>}
+ */
+export function buildLanguageFallbackQueries (target, specs = []) {
+  /** @type {Array<{ q: string, role: string }>} */
+  const out = []
+  const push = (q, role) => {
+    const s = String(q || '').trim()
+    if (!s || out.some((x) => x.q === s)) return
+    out.push({ q: s, role })
+  }
+  // Prefer plain titles first: complex episode ORs often miss RAW packs that a bare
+  // "Hulaing Babies☆Petit" / symbol-stripped stem finds on c=1_0 (and c=0_0).
+  const plainTitles = [
+    target?.displayTitle,
+    target?.english,
+    ...(target?.titles || []),
+    ...(target?.searchPriority || []),
+    ...(target?.mappingTitles || [])
+  ]
+  for (const t of plainTitles) {
+    const s = String(t || '').trim()
+    if (!s) continue
+    push(s, 'or_language_fallback_title')
+    // Decorative symbols (☆ ★ · etc.) often vanish from release names.
+    const stripped = s.replace(/[\u2600-\u27BF\uFE0F★☆♥♡♪♫·•]+/g, ' ').replace(/\s+/g, ' ').trim()
+    if (stripped && stripped !== s) push(stripped, 'or_language_fallback_title_plain')
+  }
+  push(specs[0]?.q, 'or_language_fallback')
+  const bare = (specs || []).find((s) => s.role === 'or_bare' || s.role === 'bare_stem')
+  push(bare?.q, 'or_language_fallback_bare')
+  return out
 }

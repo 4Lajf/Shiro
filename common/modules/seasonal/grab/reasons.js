@@ -13,12 +13,19 @@
 /** @type {Record<string, ReasonInfo>} */
 const REASONS = {
   wrong_group: {
-    label: 'Wrong fansub group',
-    summary: 'Nyaa had releases, but none matched your preferred groups.',
+    // Emitted only under Group priority = Ladder, where it is a *hold* rather than a dead
+    // end: the episode is waiting on a higher rung and the search re-runs every poll,
+    // widening as the episode ages. Phrased so a user reading it on a poster does not
+    // conclude the grab has failed and start fixing things that are not broken. The
+    // accompanying `detail.message` names the groups being waited for and the one that
+    // joins next.
+    label: 'Waiting for your group',
+    summary: 'Releases exist, but not yet from a group high enough on your ladder.',
     steps: [
-      'Open Fix the search for this show and set Preferred group to the group that actually released it (or use Find on Nyaa).',
-      'Or add that group to Settings → Seasonal → Preferred Groups.',
-      'If you want any group, clear Preferred Groups / per-show preferred group.'
+      'Nothing to do — the ladder widens as the episode ages, and the next sweep re-checks.',
+      'To take one of the releases now, open the search modal and pick it by hand.',
+      'To wait less, shorten the step or reorder Settings → Seasonal → Group priority.',
+      'To stop waiting altogether, set Group priority back to “All groups equivalent”.'
     ]
   },
   blacklisted_group: {
@@ -118,6 +125,7 @@ const REASONS = {
     label: 'No matching release',
     summary: 'Nyaa returned torrents, but every one was rejected by filters or title matching.',
     steps: [
+      'Open the torrent search modal and expand “Possible matches (unverified)” if shown — soft title overlaps that failed strict matching.',
       'Open debug → Filter rejects to see the top reject reasons.',
       'If titles look unrelated, use Fix the search → Find on Nyaa to teach the Nyaa spelling.',
       'If rejects are mostly wrong_group / not_trusted, loosen Preferred Groups or enable Allow untrusted downloads / per-show Enable untrusted.',
@@ -129,8 +137,18 @@ const REASONS = {
     summary: 'Matching releases exist, but every one is raw or subtitled in another language — AutoGrab never downloads those unattended.',
     steps: [
       'Open the torrent search modal and expand “Other language / RAW results” to review them.',
+      'If that fold is empty, expand “Possible matches (unverified)” for soft title overlaps that failed strict matching.',
       'Download manually from that fold if you are fine with a non-English release.',
       'Wait for an English-translated release, or teach a better title via Fix the search if one already exists under another spelling.'
+    ]
+  },
+  derivative_work: {
+    label: 'Only fan re-dubs',
+    summary: 'Releases exist under this name, but every one is an abridged series or fandub — a different, fan-made work. AutoGrab never downloads those unattended.',
+    steps: [
+      'Open the torrent search modal and expand “Possible matches (unverified)” — the re-dubs are listed there, and can be downloaded by hand if that is what you wanted.',
+      'A bundle that ships the re-dub alongside the genuine episodes lands in the same fold; pick it there if you want the whole set.',
+      'If the show you are tracking *is* the abridged series, make sure its AniList entry carries the word in its title — a show is never vetoed by a word it owns.'
     ]
   },
   parse_failed: {

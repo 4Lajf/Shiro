@@ -122,7 +122,18 @@ function tallySkips (skips = []) {
     reasons[r] = (reasons[r] || 0) + 1
     all.push({ reason: r, title: s.title, group: s.group, hash: s.hash })
   }
-  const dominant = Object.entries(reasons).sort((a, b) => b[1] - a[1])[0]?.[0] || null
+  /**
+   * A group hold outranks the count.
+   *
+   * Every other reason says a release was unusable; `wrong_group` says one was *usable* and
+   * is only being waited on. A pool where forty rows missed the episode and one was held is
+   * a show that will download itself in three hours, and reporting the plurality reason
+   * would tell the user their search is broken and send them to fix an episode-numbering
+   * rule that is working correctly.
+   */
+  const dominant = reasons.wrong_group
+    ? 'wrong_group'
+    : Object.entries(reasons).sort((a, b) => b[1] - a[1])[0]?.[0] || null
   return { reasons, samples: all.slice(0, 6), all, dominant }
 }
 
@@ -434,6 +445,13 @@ async function processTargetBody (target, settings, opts, stats) {
     const surfaced = (reason === 'no_result' || reason === 'no_match') && missingEid
       ? 'missing_anidb_eid'
       : reason
+    // A group hold explains itself — which rungs are open, which joins next — and that text
+    // lives on the individual candidate's skip, not on this summary. Without carrying it
+    // across, the poster would say "Waiting for your group" and never say *which*, which is
+    // the only part the user cannot work out for themselves.
+    const heldDetail = surfaced === 'wrong_group'
+      ? pass.skips?.find((s) => s.reason === 'wrong_group' && s.detail)?.detail
+      : null
     await SEASONAL.upsertGrab({
       anilistId: target.anilistId,
       episode: target.nextEpisode,
@@ -443,6 +461,7 @@ async function processTargetBody (target, settings, opts, stats) {
       group: lastSkip?.group,
       displayTitle: target.displayTitle,
       cover: target.cover,
+      ...(heldDetail ? { detail: heldDetail } : {}),
       updatedAt: Date.now()
     })
     if (dbg) {
@@ -493,7 +512,7 @@ async function processTargetBody (target, settings, opts, stats) {
     }
     debug(`hydrate seeders=0 for ${deadHash || activeItem.title} — trying next candidate`)
     const next = await pickAcceptableRelease(
-      englishOnlyForHydrate(pass.items || cascade.items || []),
+      pass.items || cascade.items || [],
       activeTarget,
       settings,
       {
@@ -588,10 +607,6 @@ async function processTargetBody (target, settings, opts, stats) {
       : { ok: false, reason: enq.reason, ...(enq.detail || {}) }
     activeDebugTargets?.push(dbg)
   }
-}
-
-function englishOnlyForHydrate (list) {
-  return (list || []).filter((it) => !it.fallbackLanguage)
 }
 
 /**

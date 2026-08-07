@@ -125,6 +125,35 @@ export function finishedCouldAirIn (media, fromMs, toMs) {
 }
 
 /**
+ * When one specific episode aired in Japan, in local ms.
+ *
+ * The group ladder measures its escalation from broadcast, not from when the sweep happened
+ * to notice — "relax after three hours" has to mean three hours after the episode existed,
+ * or a user who opens the app a day late gets the whole ladder at once and the lock they
+ * asked for never applies.
+ *
+ * AniList's schedule is the only per-episode timestamp available, and it is not always
+ * there: the lean bulk list query carries nodes only for releasing shows, and even those
+ * prune old entries once a season is long enough. `null` means unknown, and callers must
+ * treat that as "no timing information" rather than "aired at epoch" — the difference is
+ * a permanently-open ladder versus a permanently-shut one.
+ *
+ * @param {{ airingSchedule?: { nodes?: Array<{ episode?: number, airingAt?: number }> } } | null | undefined} media
+ * @param {number} episode
+ * @returns {number | null}
+ */
+export function episodeAiredAt (media, episode) {
+  const want = Number(episode)
+  if (!Number.isFinite(want)) return null
+  for (const node of media?.airingSchedule?.nodes || []) {
+    if (Number(node?.episode) !== want) continue
+    const at = Number(node?.airingAt) * 1000
+    return Number.isFinite(at) && at > 0 ? at : null
+  }
+  return null
+}
+
+/**
  * @typedef {'airing' | 'grace' | 'closed'} AiringWindowState
  */
 

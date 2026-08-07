@@ -14,20 +14,22 @@
  */
 import { allowedSearchEpisodes } from './episodeMapping.js'
 import { matchesPreferredResolution } from './releaseQuality.js'
-import { lastGroupFor } from './groupAffinity.js'
+import { lastGroupFor, foldGroup } from './groupAffinity.js'
 
 /**
  * OVA/ONA/OAD / Bonus Stage lines must not satisfy a TV episode grab.
  * Anitomy often parses "OVA1" / "OVA 01" as episodeNumber 1.
+ *
+ * Resolution tags like "(ONA 1280x720)" are format+height, not "ONA episode 1280".
  * @param {string} title
  */
 function isOvaOrSpecialReleaseTitle (title) {
   const t = String(title || '')
   if (/\bBonus\s+Stage\b/i.test(t)) return true
-  if (/\b(?:OVA|ONA|OAD)\s*-?\s*\d+/i.test(t)) return true
-  if (/\b(?:OVA|ONA|OAD)\d+/i.test(t)) return true
+  if (/\b(?:OVA|ONA|OAD)\s*-?\s*\d{1,2}\b/i.test(t)) return true
+  if (/\b(?:OVA|ONA|OAD)\d{1,2}\b/i.test(t)) return true
   if (/\bS\d{1,2}\s*-\s*OVA\d*/i.test(t)) return true
-  if (/\bSpecials?\s*-?\s*\d+/i.test(t)) return true
+  if (/\bSpecials?\s*-?\s*\d{1,2}\b/i.test(t)) return true
   return false
 }
 
@@ -251,6 +253,149 @@ export function groupLadder (target, settings) {
   return fromSettings
 }
 
+
+/**
+ * The ladder as an ordered list of rungs, most-wanted first.
+ *
+ * Two sources, in this order:
+ *
+ * 1. **The group this show is actually being watched in** — `configuredGroup`, i.e. a
+ *    run-level lock, else the pinned per-mission group, else the last one taken. It leads
+ *    regardless of where it sits in the configured list, and even when it is not in the list
+ *    at all: a user who took `Erai-raws` for episode 6 has said something more specific about
+ *    *this show* than the global list says about all shows.
+ * 2. **The configured list**, in the order the user wrote it.
+ *
+ * Blacklisted groups are dropped — a rung the blacklist would refuse anyway is a rung that
+ * can only stall the ladder. `configuredGroup` is exempt from that, matching
+ * `acceptCandidate`: a group pinned for this show keeps its exemption here too.
+ *
+ * Comparison is on the folded form throughout, so `Erai-raws` written in the settings list
+ * and `erai-raws` parsed off a release are one rung, not two.
+ *
+ * @param {import('./types.js').GrabTarget} target
+ * @param {import('../types.js').SeasonalSettings} settings
+ * @returns {string[]}
+ */
+export function groupLadderRungs (target, settings) {
+  const preferred = configuredGroup(target, settings)
+  const blocked = new Set(
+    (settings?.blacklistGroups || []).map((g) => foldGroup(g)).filter(Boolean)
+  )
+  /** @type {string[]} */
+  const rungs = []
+  const seen = new Set()
+  const push = (name, exempt = false) => {
+    const value = String(name || '').trim()
+    const folded = foldGroup(value)
+    if (!folded || seen.has(folded)) return
+    if (!exempt && blocked.has(folded)) return
+    seen.add(folded)
+    rungs.push(value)
+  }
+  push(preferred, true)
+  for (const g of settings?.groups || []) push(g)
+  return rungs
+}
+
+/**
+ * Which groups an unattended grab may commit to right now, and when that widens.
+ *
+ * The ladder opens one rung per `groupLadderStepMins` **after the episode aired**, so the
+ * first rung has the episode to itself for a while and later rungs join only once the group
+ * ahead of them has visibly failed to deliver. Anchoring on broadcast rather than on the
+ * sweep is what makes the delay mean what it says: a sweep-relative clock would restart the
+ * ladder every poll, and a user opening the app a day late would get every rung at once.
+ *
+ * `gated` means the ladder is restricting at all, and it stays true once every rung is open:
+ * a fully-open ladder still admits only the groups *on* it. That is the difference between
+ * the two modes — `equivalent` demotes an unlisted group, `ladder` refuses it — and it is
+ * what "wait for it indefinitely" has to mean, since a ladder that eventually admitted
+ * everyone would just be a delay before falling back.
+ *
+ * Two ways the gate does not apply at all:
+ *
+ * - `groupPriority` is not `ladder`. The list keeps its historical meaning as an unordered
+ *   membership set and preference stays a ranking matter.
+ * - The ladder is empty — no configured groups and nothing learned. There is no preference
+ *   to enforce, and refusing everything would be a lock the user never asked for.
+ *
+ * A third case opens every rung at once but keeps the restriction: `airedAt` unknown.
+ * AniList carries schedule nodes only for releasing shows and prunes old ones, so a missing
+ * timestamp is common and says nothing about age. Reading it as "aired just now" would pin
+ * such a show to rung 1 *forever* — the escalation could never run — so with no clock to
+ * escalate against, the whole ladder is available immediately.
+ *
+ * @param {import('./types.js').GrabTarget} target
+ * @param {import('../types.js').SeasonalSettings} settings
+ * @param {number} [now]
+ * @returns {{ gated: boolean, groups: string[], rungs: string[], openRungs: number, nextStepAt: number | null }}
+ */
+export function groupLadderAt (target, settings, now = Date.now()) {
+  const rungs = groupLadderRungs(target, settings)
+  const unrestricted = { gated: false, groups: rungs, rungs, openRungs: rungs.length, nextStepAt: null }
+  // The modal is someone choosing by hand; the lock is about what runs without them.
+  if (target?.groupScope !== 'autograb') return unrestricted
+  if (settings?.groupPriority !== 'ladder') return unrestricted
+  if (!rungs.length) return unrestricted
+
+  const airedAt = Number(target?.airedAt)
+  const hasClock = Number.isFinite(airedAt) && airedAt > 0
+  const stepMs = Math.max(1, Number(settings?.groupLadderStepMins) || 0) * 60 * 1000
+  const openRungs = hasClock
+    ? Math.min(rungs.length, Math.floor(Math.max(0, now - airedAt) / stepMs) + 1)
+    : rungs.length
+  return {
+    gated: true,
+    groups: rungs.slice(0, openRungs),
+    rungs,
+    openRungs,
+    nextStepAt: openRungs < rungs.length ? airedAt + openRungs * stepMs : null
+  }
+}
+
+/**
+ * @param {string} group
+ * @param {import('./types.js').GrabTarget} target
+ * @param {import('../types.js').SeasonalSettings} settings
+ * @param {number} [now]
+ * @returns {boolean}
+ */
+export function groupAdmissibleNow (group, target, settings, now = Date.now()) {
+  const state = groupLadderAt(target, settings, now)
+  if (!state.gated) return true
+  const folded = foldGroup(group)
+  // A release whose group did not parse cannot be shown to be on an open rung. While the
+  // ladder is still closing off later rungs that is a refusal, not a pass — the whole point
+  // of the gate is that an unidentified release is not the one being waited for.
+  if (!folded) return false
+  return state.groups.some((g) => foldGroup(g) === folded)
+}
+
+/**
+ * Why an episode is being held, in the shape `GrabEvent.detail` carries.
+ *
+ * The hold has to be legible or it is indistinguishable from a broken search: waiting
+ * indefinitely for one group means a show can sit still for days, and "nothing happened"
+ * with no stated cause is the failure mode the user was warned about when they chose to
+ * wait rather than fall back.
+ *
+ * @param {import('./types.js').GrabTarget} target
+ * @param {import('../types.js').SeasonalSettings} settings
+ * @param {number} [now]
+ * @returns {{ message: string, waitingFor: string, heldUntil?: number }}
+ */
+export function heldForGroupDetail (target, settings, now = Date.now()) {
+  const state = groupLadderAt(target, settings, now)
+  const waitingFor = state.groups.join(', ')
+  const next = state.rungs[state.openRungs]
+  const message = next
+    ? `Waiting for ${waitingFor} — ${next} joins the search if nothing has arrived by then.`
+    : `Waiting for ${waitingFor}.`
+  return state.nextStepAt
+    ? { message, waitingFor, heldUntil: state.nextStepAt }
+    : { message, waitingFor }
+}
 
 /**
  * @param {Date | number} [now]

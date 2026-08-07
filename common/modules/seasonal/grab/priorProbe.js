@@ -2,7 +2,7 @@
  * Miss-only prior-episode Nyaa probe: infer stem/group/numbering, never persist.
  */
 import { parseReleaseTitle, applyIndexerMetadata } from '@/modules/anime/anitomyParse.js'
-import { releaseMatchesTargetTitles, isLatinSearchable } from './titleNormalize.js'
+import { releaseMatchesTargetTitles, unaccountedDerivativeMarker, isLatinSearchable } from './titleNormalize.js'
 import {
   applyEpisodeRules,
   inferEpisodeMapping,
@@ -73,6 +73,11 @@ export async function inferFromPriorItems (items, target, settings, priorSeasonE
     const animeTitle = String(parsed?.animeTitle || '').trim()
     if (!animeTitle || !isLatinSearchable(animeTitle)) continue
     if (!releaseMatchesTargetTitles(animeTitle, target.titles || [])) continue
+    // A fan re-dub names the show and numbers its episodes the same way, so it passes the
+    // gate above — and teaching the stem, group and numbering off "Hellsing Ultimate
+    // Abridged" would then aim the real search at the wrong work. The modal is where a
+    // re-dub is allowed to be useful; nothing should be *learned* from one.
+    if (unaccountedDerivativeMarker(item.title || animeTitle, target.titles || [])) continue
 
     const group = String(parsed?.releaseGroup || '').trim()
     const parsedEp = Number(parsed?.episodeNumber)

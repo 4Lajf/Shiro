@@ -15,8 +15,23 @@ import { parseEpisodeField } from './episodeField.js'
 import { normalizeTorrentId } from './torrentId.js'
 import { resolveReleaseToTarget } from './resolve.js'
 import { nyaaLog } from './searchLog.js'
+import { hasPossibleTitleOverlap } from './titleNormalize.js'
 
 const LOG_REJECT_SAMPLES = 12
+const POSSIBLE_MATCH_CAP = 24
+/** Reject reasons that can still be useful "maybe" rows for the modal fold. */
+const POSSIBLE_REJECT_REASONS = new Set(['no_match', 'wrong_episode', 'derivative_work'])
+/**
+ * The one reject reason that reaches the fold even when the main list is full.
+ *
+ * A fan re-dub is refused for AutoGrab because it must commit unattended, not because the
+ * row is junk — and the same veto also catches bundles that ship the re-dub *alongside*
+ * the genuine episodes ("HELLSING Anime (2001-2018) - Complete ORIGINAL and ULTIMATE
+ * (OVAs, The Dawn, Abridged)"). Someone choosing by hand can read a title and decide;
+ * hiding these behind "only when nothing else matched" makes them unreachable in exactly
+ * the case that matters, since a well-served show always has something else.
+ */
+const ALWAYS_SURFACED_REJECT = 'derivative_work'
 
 
 
@@ -51,8 +66,10 @@ export async function judgeModalResults (sourceItems, target, settings, opts = {
 
   /** @type {Array<{ item: import('./types.js').NyaaItem, parsed: any, rank: number, quality: number }>} */
   const accepted = []
+  /** @type {Array<{ item: import('./types.js').NyaaItem, parsed: any, reject: string }>} */
+  const possiblePool = []
   /** @type {Record<string, number>} */
-  const skipCounts = { parse: 0, no_match: 0, wrong_episode: 0, remake: 0, other: 0 }
+  const skipCounts = { parse: 0, no_match: 0, wrong_episode: 0, remake: 0, derivative_work: 0, other: 0 }
   /** @type {Array<{ title: string, reason: string, parsedEp?: any, animeTitle?: string, group?: string }>} */
   const rejectSamples = []
 
@@ -72,6 +89,17 @@ export async function judgeModalResults (sourceItems, target, settings, opts = {
         animeTitle: parsed?.animeTitle,
         group: parsed?.releaseGroup
       })
+    }
+    // Re-dubs keep their slot whatever else fills the pool. They are the rows the fold
+    // exists to show here, so being crowded out at collection time would hide them for
+    // good — the outer bound still stops a pathological pool from growing without limit.
+    const budget = reason === ALWAYS_SURFACED_REJECT ? POSSIBLE_MATCH_CAP * 3 : POSSIBLE_MATCH_CAP * 2
+    if (
+      POSSIBLE_REJECT_REASONS.has(reason) &&
+      possiblePool.length < budget &&
+      hasPossibleTitleOverlap(item.title, target.titles || [])
+    ) {
+      possiblePool.push({ item, parsed, reject: reason })
     }
   }
 
@@ -105,7 +133,11 @@ export async function judgeModalResults (sourceItems, target, settings, opts = {
     const candidate = toRankCandidate(item, parsedForFilter, {
       preferredResolution: target.resolution || settings.resolution,
       preferredCodecs: engine.preferredCodecs,
-      preferenceRank: preferenceRank(parsedForFilter, target, settings, item)
+      preferenceRank: preferenceRank(parsedForFilter, target, settings, item),
+      // Same reason the batch flag below is taken from the untouched parse: the size band
+      // and variety profile divide by the span, and `parsedForFilter` no longer has one.
+      target,
+      originalParsed: parsed
     })
     /**
      * Decided here, where the *original* parse is still in scope.
@@ -185,17 +217,20 @@ export async function judgeModalResults (sourceItems, target, settings, opts = {
       mediaId,
       episode,
       skipCounts,
+      possibleMatches: possiblePool.length,
       hint: 'Check rejectSamples: no_match = title mismatch, wrong_episode = ep/S# mapping, remake = remake blocked'
     })
   }
 
-  return accepted.map((row) => {
-    const { item, preferenceRank: rank, qualityScore, totalScore } = row
-    // The number the list was actually ordered by. Recomputing it downstream from the
-    // mapped row gives a different answer, because the mapped row is a different shape
-    // (no `parseObject`, no superseded flag) — which is exactly the class of bug that let
-    // AutoGrab and the modal disagree in the first place.
-    const rankScore = computeRankScore(row, rankOpts)
+  /**
+   * @param {{ item: import('./types.js').NyaaItem, preferenceRank?: number, qualityScore?: number, totalScore?: number, isBatchRow?: boolean, superseded?: boolean, _breakdown?: any, _axis?: any, _codec?: any, _audio?: any }} row
+   * @param {{ possibleMatch?: boolean, rejectReason?: string }} [extra]
+   */
+  const toModalRow = (row, extra = {}) => {
+    const { item, preferenceRank: rank = 99, qualityScore = 0, totalScore = 0 } = row
+    const rankScore = row.preferenceRank != null
+      ? computeRankScore(row, rankOpts)
+      : 0
     return {
       title: item.title,
       link: item.kind === 'nzb' ? (item.nzbUrl || item.link || '') : normalizeTorrentId(item),
@@ -205,23 +240,10 @@ export async function judgeModalResults (sourceItems, target, settings, opts = {
       hash: item.infoHash || '',
       size: sizeToBytes(item.size),
       date: item.pubDate ? new Date(item.pubDate) : new Date(),
-      accuracy: rank <= 5 ? 'high' : 'medium',
-      type: bestPref && item.infoHash && bestPref.item.infoHash === item.infoHash ? 'best' : 'alt',
+      accuracy: extra.possibleMatch ? 'low' : (rank <= 5 ? 'high' : 'medium'),
+      type: !extra.possibleMatch && bestPref && item.infoHash && bestPref.item.infoHash === item.infoHash ? 'best' : 'alt',
       trusted: !!item.trusted,
       remake: !!item.remake,
-      /**
-       * Does this release span more than the wanted episode?
-       *
-       * The indexer's own flag wins: AnimeTosho publishes `is_batch` and knows what is in
-       * the torrent, where `episodeSpanRank` only infers it from the absence of an episode
-       * number in the filename. That inference is why `[BDMV] … [BD-BOX]` read as a single
-       * episode — it has no episode token to find.
-       *
-       * A separate field rather than `type: 'batch'`. `type` is the badge channel, and
-       * folding "is a pack" into it would make packs ineligible for "Best Release" — two
-       * thirds of all rows measured. The comparator deliberately ranks packs equally,
-       * because only the wanted episode's files are ever downloaded out of one.
-       */
       batch: !!row.isBatchRow,
       qualityScore,
       totalScore,
@@ -234,20 +256,41 @@ export async function judgeModalResults (sourceItems, target, settings, opts = {
       _audio: row._audio,
       kind: item.kind === 'nzb' ? 'nzb' : 'torrent',
       nzbUrl: item.nzbUrl || (item.kind === 'nzb' ? item.link : undefined),
-      /** True when this is an NZB hit but Usenet download client is not configured */
       usenetUnconfigured: item.kind === 'nzb' && !usenetOn,
       seadex: !!item.seadex,
       seadexBest: !!item.seadexBest,
       host: item.host,
-      // Carried through from `tagForeignReleases`. Dropping it here meant a non-English
-      // release reached the modal indistinguishable from an English one and sat in the
-      // main list — a Russian dub of Mushoku Tensei ranked second on the default preset.
       fallbackLanguage: !!item.fallbackLanguage,
       languageLabel: item.languageLabel,
-      // Enables the mirrors control. Survives `mergeByHash`, so a Nyaa row that AnimeTosho
-      // also indexed picks this up from the AnimeTosho copy of the same infoHash.
-      toshoUrl: item.toshoUrl
+      toshoUrl: item.toshoUrl,
+      parseObject: row.parsed || undefined,
+      possibleMatch: !!extra.possibleMatch,
+      rejectReason: extra.rejectReason || undefined
     }
+  }
 
-  }).filter((r) => r.link || r.hash || r.nzbUrl)
+  const mapped = accepted.map((row) => toModalRow(row))
+  // Two different reasons a row reaches the "possible matches" fold, and they are not the
+  // same rule. Soft title overlaps are a *last resort* — shown only when nothing English
+  // passed, because otherwise they are noise beside a full list. Fan re-dubs are shown
+  // whatever else passed: see ALWAYS_SURFACED_REJECT.
+  // Foreign/RAW rows that already resolved stay in their own fold via fallbackLanguage.
+  const englishOk = accepted.some((row) => !row.item?.fallbackLanguage)
+  const surfacing = englishOk
+    ? possiblePool.filter((row) => row.reject === ALWAYS_SURFACED_REJECT)
+    : possiblePool
+  if (surfacing.length) {
+    const seen = new Set(mapped.map((r) => r.hash || r.link || r.title))
+    for (const row of surfacing.slice(0, POSSIBLE_MATCH_CAP)) {
+      const key = row.item.infoHash || row.item.link || row.item.title
+      if (seen.has(key)) continue
+      seen.add(key)
+      mapped.push(toModalRow(
+        { item: row.item, parsed: row.parsed, preferenceRank: 99, qualityScore: 0, totalScore: 0 },
+        { possibleMatch: true, rejectReason: row.reject }
+      ))
+    }
+  }
+
+  return mapped.filter((r) => r.link || r.hash || r.nzbUrl)
 }

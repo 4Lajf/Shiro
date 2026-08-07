@@ -9,7 +9,7 @@
   import { SORT_FACTOR_LABELS, EDITABLE_ADVANCED_WEIGHTS, ADVANCED_WEIGHT_HELP, defaultSortEngine, weightsFromSimpleOrder } from '@/modules/seasonal/grab/sortEngine.js'
   import { COMMON, SEASONAL } from '@/modules/bridge.js'
   import { SUPPORTS } from '@/modules/support.js'
-  import { exportGrabRules, parseGrabRulesImport } from '@/modules/seasonal/grab/notify.js'
+  import { exportGrabRules, parseGrabRulesImport } from '@/modules/seasonal/grab/grabRules.js'
   import { copyToClipboard } from '@/modules/lib/clipboard.js'
 
   /** @type {typeof import('@/modules/util.js').defaults & { seasonal?: import('@/modules/seasonal/types.js').SeasonalSettings }} */
@@ -301,7 +301,12 @@
     />
   </SettingCard>
 
-  <SettingCard title="Preferred Groups" description="Comma-separated fansub groups (e.g. SubsPlease, Erai-raws). Order does not matter. Non-listed groups are demoted, not rejected. Blacklist still hard-rejects.">
+  <SettingCard
+    title="Preferred Groups"
+    description={settings.seasonal.groupPriority === 'ladder'
+      ? 'Comma-separated fansub groups, best first — the order is the ladder. Blacklist still hard-rejects.'
+      : 'Comma-separated fansub groups (e.g. SubsPlease, Erai-raws). Order does not matter. Non-listed groups are demoted, not rejected. Blacklist still hard-rejects.'}
+  >
     <input
       class="form-control bg-dark w-md-400 w-full"
       type="text"
@@ -314,6 +319,69 @@
         persist()
       }}
     />
+  </SettingCard>
+
+  <SettingCard
+    title="Group Priority"
+    description="How Preferred Groups is read. All groups equivalent (default) treats the list as a set — a non-listed group is ranked lower, never refused. Ladder reads it top-down and holds an episode for the highest-priority group, letting the next one join only after the step below has passed. The group you last played or pinned for a show always leads its ladder. Applies to everything unattended — automatic sweeps, context-menu downloads and backfill. The search modal is unaffected: you are there to choose."
+  >
+    <div class="d-flex flex-column w-full" style="gap: 1rem; max-width: 52rem;">
+      <div class="d-flex align-items-center" style="gap: 1rem;">
+        <label class="mb-0 font-size-13 text-muted" for="group-priority-mode">Mode</label>
+        <select
+          id="group-priority-mode"
+          class="form-control bg-dark w-200 mw-full text-truncate"
+          value={settings.seasonal.groupPriority || 'equivalent'}
+          on:change={(e) => {
+            settings.seasonal.groupPriority = /** @type {any} */ (e.currentTarget.value)
+            persist()
+          }}
+        >
+          <option value="equivalent">All groups equivalent</option>
+          <option value="ladder">Ladder — wait for higher priority</option>
+        </select>
+      </div>
+      {#if settings.seasonal.groupPriority === 'ladder'}
+        <div class="d-flex align-items-center" style="gap: 1rem;">
+          <label class="mb-0 font-size-13 text-muted" for="group-ladder-step">Step</label>
+          <input
+            id="group-ladder-step"
+            class="form-control bg-dark w-160"
+            type="number"
+            min="5"
+            max="1440"
+            step="5"
+            value={settings.seasonal.groupLadderStepMins ?? 180}
+            on:change={(e) => {
+              const n = Number(e.currentTarget.value)
+              settings.seasonal.groupLadderStepMins = Number.isFinite(n)
+                ? Math.min(1440, Math.max(5, Math.round(n)))
+                : 180
+              persist()
+            }}
+          />
+          <span class="font-size-13 text-muted">minutes after the episode airs before the next group joins</span>
+        </div>
+        <div class="font-size-13 text-muted">
+          {#if settings.seasonal.groups.length}
+            {@const step = settings.seasonal.groupLadderStepMins ?? 180}
+            Right now: <b>{settings.seasonal.groups[0]}</b> has each new episode to itself
+            {#if settings.seasonal.groups.length > 1}
+              for {step >= 60 ? `${(step / 60).toFixed(step % 60 ? 1 : 0)} h` : `${step} min`}, then
+              {settings.seasonal.groups.slice(1).map((g, i) => `${g} (+${(((i + 1) * step) / 60).toFixed(((i + 1) * step) % 60 ? 1 : 0)} h)`).join(', ')} join in turn.
+            {:else}
+              — and it is the only group listed, so nothing else will ever be taken.
+            {/if}
+          {:else}
+            No preferred groups are listed, so there is no ladder to climb and any group is taken.
+          {/if}
+        </div>
+        <div class="font-size-13 text-muted">
+          An episode no listed group ever releases waits indefinitely. It is shown on the poster as
+          “Waiting for your group”, and you can always take a release by hand from the search modal.
+        </div>
+      {/if}
+    </div>
   </SettingCard>
 
   <SettingCard title="Blacklist Groups" description="Comma-separated fansub groups AutoGrab never accepts. A per-show preferred group still overrides the blacklist for that show.">
@@ -401,7 +469,7 @@
 
   <SettingCard
     title="Preferred Download Size"
-    description="Applies whenever a download commits without the search modal — automatic AutoGrab (airing shows) and context-menu / library download actions. Default is Standard so those picks skip huge remuxes; context-menu downloads may still take untrusted releases. In the search modal you can see the sizes and choose for yourself, so this leaves it alone. Measured per episode (a season pack uses per-episode size). The MB/GB labels below are for a typical 24-minute TV episode — thresholds scale with each title's runtime, so a movie encode is not forced into Huge."
+    description="Applies whenever a download commits without the search modal — automatic AutoGrab (airing shows) and context-menu / library download actions. Default is Standard so those picks skip huge remuxes; context-menu downloads may still take untrusted releases. In the search modal you can see the sizes and choose for yourself, so this leaves it alone. Measured per episode (a season pack uses per-episode size). The MB/GB labels below are for a typical 24-minute TV episode — thresholds scale with each title's runtime, so a movie encode is not forced into Huge. Each option is a ceiling rather than a target: a smaller release is accepted, and when nothing fits, the closest size above is taken instead of the best-scoring one."
   >
     <select
       class="form-control bg-dark w-200 mw-full text-truncate"
@@ -411,10 +479,10 @@
         persist()
       }}
     >
-      <option value="standard">Standard — under ~2 GB / 24-min episode</option>
+      <option value="standard">Standard — under ~1.5 GB / 24-min episode</option>
       <option value="mini">Mini encode — under ~500 MB / 24-min episode</option>
       <option value="tiny">Tiny encode — under ~300 MB / 24-min episode</option>
-      <option value="huge">Highest quality — over ~2 GB / 24-min episode</option>
+      <option value="huge">Highest quality — over ~1.5 GB / 24-min episode</option>
       <option value="">No preference</option>
     </select>
   </SettingCard>

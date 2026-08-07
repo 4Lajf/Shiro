@@ -9,6 +9,27 @@ export const DEFAULT_SEASONAL = {
   scheduleView: 'week',
   listStatuses: ['CURRENT', 'REPEATING'],
   groups: ['SubsPlease', 'Erai-raws', 'ASW', 'New-raws'],
+  /**
+   * How `groups` is read.
+   *
+   * `equivalent` is the historical behaviour and stays the default: the list is a membership
+   * set, order means nothing, and a non-listed group is demoted by ranking rather than
+   * refused. Switching to `ladder` is a real change of contract — the list becomes a
+   * priority order *and* a hard gate for unattended grabs — so it is opt-in. Upgrading
+   * users keep exactly what they had.
+   *
+   * @type {'equivalent' | 'ladder'}
+   */
+  groupPriority: 'equivalent',
+  /**
+   * Minutes an episode must age past its AniList broadcast time before the next ladder rung
+   * becomes admissible. 180 = the three hours asked for: rung 1 alone at broadcast, rungs
+   * 1–2 at +3h, 1–3 at +6h, and so on until the ladder is fully open.
+   *
+   * Measured from broadcast rather than from the sweep, so a user who opens the app a day
+   * late does not get every rung at once and lose the lock entirely.
+   */
+  groupLadderStepMins: 180,
   /** Fansub groups AutoGrab never accepts (unless a per-show preferredGroup overrides). */
   blacklistGroups: [],
   /** Sort trusted Nyaa uploads ahead of untrusted (search + AutoGrab preference). Not a hard filter. */

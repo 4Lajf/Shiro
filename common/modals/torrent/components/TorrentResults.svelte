@@ -200,7 +200,7 @@
    * @param {string} [wantRes] rssQuality: '1080' | '720' | … | '' (Any)
    */
   function sortResults(results, sort, trustedFirst = true, wantRes = '', preferredGroup = '', lastPlayedGroup = '') {
-    if (!results) return { results: [], usenetResults: [], deadResults: [] }
+    if (!results) return { results: [], usenetResults: [], deadResults: [], foreignResults: [], possibleResults: [] }
     const engine = sortEngineFromSettings(settings.value?.seasonal)
     const deduped = Array.from(dedupe(results)).map(result => {
       if (!result.parseObject) result.parseObject = {}
@@ -216,6 +216,9 @@
       })
       return result
     }).filter((r) => matchesPreferredResolution(r.title, r.parseObject, wantRes))
+    // Soft title overlaps that failed resolve — only shown when English is empty.
+    const possibleResults = deduped.filter((r) => r.possibleMatch)
+    const possibleKeys = new Set(possibleResults.map((r) => r.hash || r.link || r.title))
     // Three buckets, each rendered in its own section. Usenet is split out whether or
     // not it is configured — the difference is only whether its section starts open.
     // Unseeded torrents are separated too: they are never playable right now, so they
@@ -223,7 +226,7 @@
     // Non-English / RAW rows come only from the last-resort widened search, and are
     // never mixed into the main list: they are shown so a show with no English release
     // has *something*, which only helps if what they are is unmissable.
-    const foreignResults = deduped.filter((r) => r.fallbackLanguage)
+    const foreignResults = deduped.filter((r) => r.fallbackLanguage && !possibleKeys.has(r.hash || r.link || r.title))
     const foreignKeys = new Set(foreignResults.map((r) => r.hash || r.link || r.title))
     // NZBs rank in the main list beside torrents rather than in a fold of their own.
     // Folding them away made them unreachable in practice: the case where Usenet is the
@@ -233,9 +236,11 @@
     // Rows that are NZBs while Usenet is switched off stay folded, since nothing can
     // download them.
     const usenetResults = deduped.filter((r) => r.usenetUnconfigured)
+      .filter((r) => !possibleKeys.has(r.hash || r.link || r.nzbUrl || r.title))
     const usenetKeys = new Set(usenetResults.map((r) => r.hash || r.link || r.nzbUrl || r.title))
     const torrents = deduped.filter((r) => !usenetKeys.has(r.hash || r.link || r.nzbUrl || r.title))
       .filter((r) => !foreignKeys.has(r.hash || r.link || r.title))
+      .filter((r) => !possibleKeys.has(r.hash || r.link || r.title))
     // `aliveRank` already returns 1 for NZBs — they have no swarm to be dead.
     const deadResults = torrents.filter((r) => aliveRank(r) === 0)
     const deadKeys = new Set(deadResults.map((r) => r.hash || r.link || r.title))
@@ -323,7 +328,7 @@
       })
       : sorted
 
-    return { results: diversified, usenetResults, deadResults, foreignResults }
+    return { results: diversified, usenetResults, deadResults, foreignResults, possibleResults }
   }
 
   function filterResults(results, searchText) {
@@ -643,9 +648,11 @@
   $: lookupUsenet = queryResults?.usenetResults
   $: lookupDead = queryResults?.deadResults
   $: lookupForeign = queryResults?.foreignResults
+  $: lookupPossible = queryResults?.possibleResults
   $: usenetConfigured = !!$settings.seasonal?.usenet?.enabled
   let viewDead = false
   let viewForeign = false
+  let viewPossible = false
   let scraping = false
   /** Hashes measured this session: hash -> seeders. */
   let scrapedSeeders = {}
@@ -663,6 +670,7 @@
     const pool = [
       ...(queryResults?.results || []),
       ...(queryResults?.foreignResults || []),
+      ...(queryResults?.possibleResults || []),
       ...(queryResults?.deadResults || [])
     ]
     const hashes = [...new Set(pool
@@ -727,6 +735,7 @@
     viewUsenet = usenetConfigured
     viewDead = false
     viewForeign = false
+    viewPossible = false
   }
 
   $: extendedAvailable = $torrentSearchMeta?.extendedAvailable !== false
@@ -1179,6 +1188,7 @@
     viewUsenet = false
     viewDead = false
     viewForeign = false
+    viewPossible = false
     $results = {}
     search = null
     best = null
@@ -1553,6 +1563,23 @@
         {/each}
       {/if}
     {/if}
+    {#if !lookup?.length && lookupPossible?.length && filterResults(lookupPossible, searchText)?.length}
+      <button type='button' class='long-button fold-bar fold-possible mb-10 control bd-highlight h-50 btn w-full p-5 rounded-3 d-flex align-items-center font-size-16 font-weight-semi-bold overflow-hidden' class:bg-dark={!viewPossible} class:bg-primary={viewPossible} use:click={() => { viewPossible = !viewPossible }}>
+        <span class='ml-20 text-left text-truncate'>{lookupPossible.length} Possible match{lookupPossible.length > 1 ? 'es' : ''} (unverified)</span>
+        <svelte:component this={ viewPossible ? ChevronUp : ChevronDown } class='ml-auto mr-10 flex-shrink-0' size='2.2rem' />
+      </button>
+      {#if viewPossible}
+        <p class='text-muted font-size-12 px-20 mb-10'>
+          No confident English match for this episode. These share some title words but failed strict matching (wrong season/episode, Part gate, or naming drift) &mdash; they are <strong>probably wrong</strong>, but occasionally a weird release title is actually correct. Check carefully before downloading.
+        </p>
+        {#each filterResults(lookupPossible, searchText) as result}
+          <div class='possible-row'>
+            <span class='possible-badge'>{result.rejectReason === 'wrong_episode' ? 'Wrong episode?' : 'Title unsure'}</span>
+            <TorrentCard {result} {play} {queue} {openMirrors} {findLinks} directDownload={queueNzb} media={search.media} episode={search.episode} />
+          </div>
+        {/each}
+      {/if}
+    {/if}
     {#if lookupDead?.length && filterResults(lookupDead, searchText)?.length}
       <button type='button' class='long-button fold-bar fold-dead mb-10 control bd-highlight h-50 btn w-full p-5 rounded-3 d-flex align-items-center font-size-16 font-weight-semi-bold overflow-hidden' class:bg-dark={!viewDead} class:bg-primary={viewDead} use:click={() => { viewDead = !viewDead }}>
         <span class='ml-20 text-left text-truncate'>{lookupDead.length} Unseeded result{lookupDead.length > 1 ? 's' : ''} (no peers)</span>
@@ -1705,12 +1732,32 @@
     bottom: calc((var(--fold-bar-height) + var(--fold-bar-gap)) * 2);
   }
 
+  .fold-possible {
+    bottom: calc((var(--fold-bar-height) + var(--fold-bar-gap)) * 3);
+  }
+
   .fold-dead {
     bottom: 0;
   }
 
   .foreign-row {
     position: relative;
+  }
+
+  .possible-row {
+    position: relative;
+  }
+
+  .possible-badge {
+    display: inline-block;
+    margin: 0 0 0.4rem 1.2rem;
+    padding: 0.15rem 0.55rem;
+    border-radius: 0.35rem;
+    font-size: 0.75rem;
+    font-weight: 600;
+    letter-spacing: 0.02em;
+    color: hsla(35, 90%, 70%, 0.95);
+    background: hsla(35, 60%, 40%, 0.25);
   }
 
   /* Sits on the card itself, not in the fold header: the header scrolls away, and a row

@@ -36,10 +36,17 @@
  * @property {boolean} [airing] AniList says the show is running, or finished inside the
  *   grace window. Gates the trusted-uploader requirement for *automatic* AutoGrab of a
  *   live show. Unset reads as "not classified" and keeps the strict rule.
+ * @property {number} [airedAt] Local ms at which this episode aired in Japan, from AniList's
+ *   schedule. The clock the group ladder escalates against. Absent whenever AniList has no
+ *   schedule node for the episode, which the ladder must read as "no timing" — see
+ *   `groupLadderAt`.
  * @property {boolean} [userInitiated] True for context-menu / Grab next / library download
  *   actions the user asked for by hand. Those may take untrusted releases (finished
  *   catalogues rarely have trusted badges), but still honour `autoGrabSize`. Automatic
  *   polls leave this unset.
+ * @property {string[]} [nativeTitles] The show's name in its original script. Match-only —
+ *   queries stay latin, since Nyaa indexes the latin line, but rows that arrive named only
+ *   in CJK are still this show and have nothing else to match on.
  * @property {boolean} [mediaIsAdult]
  * @property {string[]} [mediaGenres]
  * @property {string} [listStatus]
@@ -64,7 +71,9 @@
  * @property {string} [cover]
  * @property {number} updatedAt
  * @property {number} [deadRetries] picks abandoned for this episode after the swarm moved no bytes
- * @property {{ message?: string, cause?: string, hash?: string, magnetPreview?: string, waitedMs?: number, error?: string }} [detail]
+ * @property {{ message?: string, cause?: string, hash?: string, magnetPreview?: string, waitedMs?: number, error?: string, waitingFor?: string, heldUntil?: number }} [detail]
+ *   `waitingFor` / `heldUntil` accompany a `wrong_group` hold: which ladder rungs are open
+ *   now, and when the next one joins them.
  */
 
 /**

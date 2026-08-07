@@ -65,10 +65,15 @@ export function hostsFor (opts) {
   const add = (/** @type {HostId} */ host) => { hosts.push(host) }
 
   const sfw = nsfwMode === 'sfw'
-  const nsfw = !sfw
+  const hentai = nsfwMode === 'hentai'
+  // `adult` (AniList isAdult, no Hentai genre — Redo of Healer / citrus-adjacent) lives on
+  // Nyaa and the SFW ID hosts. Only genre-Hentai (`hentai`) is sukebei-scoped. Collapsing
+  // both to sukebei left adult TV with zero Nyaa hits while euphoria-class OVAs still
+  // needed sukebei — the classification already knew the difference; the matrix did not.
+  const sukebeiOnly = hentai
 
   // SeaDex — SFW curated only; needs alID
-  if (nsfw) skip('seadex', 'nsfw_skip')
+  if (sukebeiOnly) skip('seadex', 'nsfw_skip')
   else if (!anilistId) skip('seadex', 'missing_alid')
   else add('seadex')
 
@@ -76,30 +81,31 @@ export function hostsFor (opts) {
   // per-episode releases, the anime id for batches (and for movies and specials, which
   // have no episode links at all), and a title search when the mapping has neither. The
   // reason key stays `missing_eid` because the cascade and client both branch on it.
-  if (nsfw) skip('animetosho', 'nsfw_skip')
+  if (sukebeiOnly) skip('animetosho', 'nsfw_skip')
   else if (!anidbEid && !anidbAid && !anilistId) skip('animetosho', 'missing_eid')
   else add('animetosho')
 
   // Torrentio — id-addressed by Kitsu (or IMDb); no title, so nothing to flood.
-  if (nsfw) skip('torrentio', 'nsfw_skip')
+  if (sukebeiOnly) skip('torrentio', 'nsfw_skip')
   else if (!kitsuId && !imdbId) skip('torrentio', 'missing_id')
   else add('torrentio')
 
   // Tokyo Toshokan — miss-only escalation; needs a title to search at all.
-  if (nsfw) skip('tokyotosho', 'nsfw_skip')
+  if (sukebeiOnly) skip('tokyotosho', 'nsfw_skip')
   else add('tokyotosho')
 
   // TsukiHime — both; prefers alID or aid
   if (!anilistId && !anidbAid) skip('tsukihime', 'missing_id')
   else add('tsukihime')
 
-  // Nyaa / Sukebei — fallback only (the caller gates on `hasAcceptableRelease`)
-  if (sfw) {
-    add('nyaa')
-    skip('sukebei', 'sfw_skip')
-  } else {
+  // Nyaa / Sukebei — tracker wave. Hentai → sukebei only; adult-non-hentai → nyaa
+  // (same as SFW trackers). Optional: adult could escalate to sukebei on empty later.
+  if (sukebeiOnly) {
     add('sukebei')
     skip('nyaa', 'nsfw_skip')
+  } else {
+    add('nyaa')
+    skip('sukebei', sfw ? 'sfw_skip' : 'adult_nyaa_primary')
   }
 
   // Newznab
