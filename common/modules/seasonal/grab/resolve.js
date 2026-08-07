@@ -2,7 +2,7 @@
  * Resolve a parsed Nyaa release against a GrabTarget (title + episode + relations).
  */
 import { releaseMatchesTargetTitles, releaseSeasonFromTitle, releaseSeasonSpan, releaseEpisodeSpan, partSplitNumber, numberBelongsToTitle, punctuationSeasonMismatch, explicitSeasonFromTitle, romanSeasonIsTitleIdentity, arabicSeasonIsTitleIdentity, compoundBrandDigitIsTitleIdentity, movieInstallmentFromRelease, isFranchiseCompleteMoviePack, stripFranchisePackMarkers, stripFilmInstallmentMarkers, franchiseHeadTitles, anthologyListsTargetTitle, releaseNamesInstallmentFilm, releaseCarriesNativeTitle, foldAlnum } from './titleNormalize.js'
-import { explicitEpisodeFromTitle } from '../../anime/episodeFromName.js'
+import { explicitEpisodeFromTitle, isDedicatedJunkExtraTitle } from '../../anime/episodeFromName.js'
 import { extrasParentTitles, extrasKindFromTitles, releaseMatchesExtrasKind, releaseMatchesExtrasParent } from './baselineOrSearch.js'
 import { mapEpisode, findSourceMappingTo } from './relations.js'
 import { allowedSearchEpisodes, installmentAbsoluteRange } from './episodeMapping.js'
@@ -321,6 +321,21 @@ function targetHasNoNumberingOfItsOwn (target) {
   return true
 }
 
+/** Junk tokens that are part of some AniList titles (`Puzzle & Dragons CM`). */
+const JUNK_EXTRA_OWN_WORDS = ['ncop', 'nced', 'cm', 'pv', 'trailer', 'preview', 'menu', 'creditless']
+
+/**
+ * True when the target's own name claims a junk-extra word, so vetoing on that
+ * word would refuse the only legitimate release of the entry itself.
+ * @param {string[]} titles
+ */
+function targetClaimsJunkExtraWord (titles) {
+  const own = new Set(
+    (titles || []).flatMap((name) => String(name || '').toLowerCase().match(/[a-z]+/g) || [])
+  )
+  return JUNK_EXTRA_OWN_WORDS.some((w) => own.has(w))
+}
+
 export async function resolveReleaseToTarget (parsed, target, opts = {}) {
   // `host` and `seadex` change the outcome (they relax the episode/season gates), and the
   // parsed title is what everything else keys off, so all three belong in the key.
@@ -478,6 +493,18 @@ async function resolveReleaseToTargetUncached (parsed, target, opts = {}) {
 
   // SeaDex rows are keyed by AniList id directly — allow a missing/weak title parse.
   if (!titleOk && !seadex) return { ok: false, reason: 'no_match' }
+
+  // Creditless OP/ED / PV / menu singles parse as episode NCED 01 and look like the
+  // wanted TV episode. File selection already skips them inside packs; the release
+  // title itself must refuse them too — including SeaDex-best rows (live HxH 2011
+  // NCED 01v2 for ep 1). Season packs that merely *list* NCED among extras stay.
+  // Targets whose own AniList name is the junk word (Puzzle & Dragons CM) keep theirs.
+  {
+    const releaseLine = fileName || rawTitle
+    if (isDedicatedJunkExtraTitle(releaseLine) && !targetClaimsJunkExtraWord(titles)) {
+      return { ok: false, reason: 'junk_extra' }
+    }
+  }
 
   // Title matched, but a finished-decades-ago target should never accept a live
   // simulcast pickup — that combination means a same-name unrelated remake, not a

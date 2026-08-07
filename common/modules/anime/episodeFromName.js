@@ -145,6 +145,36 @@ export function isReleaseExtraTitle (sourceTitle) {
   return isJunkExtraTitle(s) || isContentExtraTitle(s)
 }
 
+/**
+ * Season / batch packs often list NCED/NCOP among bonus tracks. Those still hold
+ * the show; only a release whose *identity* is the junk extra should be refused.
+ * @param {string} sourceTitle
+ */
+function looksLikeSeriesOrBatchPack (sourceTitle) {
+  const s = String(sourceTitle || '')
+  if (/\b(?:season|batch|complete|int[eé]grale)\b/i.test(s)) return true
+  // S01 / Season 01 — not season-zero specials numbering.
+  if (/\bS(?!00)\d{1,2}\b/i.test(s)) return true
+  if (/\b\d{1,3}\s*[-~–]\s*\d{1,3}\b/.test(s)) return true
+  // "Show + NCED" / "S1 + OVA + NCOP" still implies the series contents.
+  if (/\+\s*(?:NC(?:ED|OP)|OVA|ONA|Specials?|Movies?|SPs?)\b/i.test(s)) return true
+  return false
+}
+
+/**
+ * Dedicated creditless OP/ED / PV / menu / CM release — not a season pack that
+ * merely ships those as extras. `NCED 01` parses as episode 1 and must not
+ * satisfy a normal TV target; file selection already refuses the same shapes
+ * inside multi-file packs.
+ * @param {string} sourceTitle
+ */
+export function isDedicatedJunkExtraTitle (sourceTitle) {
+  const s = String(sourceTitle || '')
+  if (!isJunkExtraTitle(s)) return false
+  if (looksLikeSeriesOrBatchPack(s)) return false
+  return true
+}
+
 /** Tokens that are numbers but never episode numbers. */
 const NOT_AN_EPISODE = /^(?:\d{3,4}p|x?26[45]|av1|hevc|avc|10bit|8bit|aac|flac|opus|ddp?\d?|h\.?26[45])$/i
 

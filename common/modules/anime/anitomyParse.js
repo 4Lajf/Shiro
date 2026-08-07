@@ -80,6 +80,7 @@ export {
   isJunkExtraTitle,
   isContentExtraTitle,
   isReleaseExtraTitle,
+  isDedicatedJunkExtraTitle,
   episodeFromFileName,
   wantedEpisodeFileIndexes
 } from './episodeFromName.js'

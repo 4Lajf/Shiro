@@ -78,7 +78,7 @@ import {
 import { allowedSearchEpisodes, mappedEpisodeFromMappings, preferredSearchEpisode, resolveAbsoluteEpisodeForTarget, installmentAbsoluteRange } from './episodeMapping.js'
 import { DEFAULT_SEASONAL } from '../defaults.js'
 import { explicitEpisodeFromTitle, isReleaseExtraTitle, parseReleaseTitle, applyIndexerMetadata } from '../../anime/anitomyParse.js'
-import { episodeFromFileName, episodesFromFileName, explicitEpisodesFromTitle, wantedEpisodeFileIndexes } from '../../anime/episodeFromName.js'
+import { episodeFromFileName, episodesFromFileName, explicitEpisodesFromTitle, wantedEpisodeFileIndexes, isDedicatedJunkExtraTitle } from '../../anime/episodeFromName.js'
 import {
   animetoshoRows,
   mapAnimetoshoRow,
@@ -3814,6 +3814,123 @@ ok('OVA / Special targets pick extras files out of a parent pack', () => {
   assert.deepEqual(wantedEpisodeFileIndexes(mob, [2], { extrasTarget: true }), [2])
   // Junk NCED stays null even when content extras are allowed.
   assert.equal(episodeFromFileName('Show - NCED 01.mkv', { allowContentExtras: true }), null)
+
+  // Dedicated OVA series pack (Hellsing Ultimate): files are normally numbered with no
+  // OVA/Special token. extrasTarget still falls back to ordinary episode matching so
+  // ep 3 selects file 03 — not the whole 1-10 pack and not a wrong-file extras miss.
+  const hellsing = [
+    '[CBM] Hellsing Ultimate 1-10 Complete\\[CBM]_Hellsing_Ultimate_-_01_-_[1080p-AC3].mkv',
+    '[CBM] Hellsing Ultimate 1-10 Complete\\[CBM]_Hellsing_Ultimate_-_02_-_[1080p-AC3].mkv',
+    '[CBM] Hellsing Ultimate 1-10 Complete\\[CBM]_Hellsing_Ultimate_-_03_-_[1080p-AC3].mkv',
+    '[CBM] Hellsing Ultimate 1-10 Complete\\[CBM]_Hellsing_Ultimate_-_04_-_[1080p-AC3].mkv',
+    '[CBM] Hellsing Ultimate 1-10 Complete\\[CBM]_Hellsing_Ultimate_-_10_-_[1080p-AC3].mkv'
+  ]
+  assert.deepEqual(
+    wantedEpisodeFileIndexes(hellsing, [3], { extrasTarget: true, extrasKind: 'ova' }),
+    [2]
+  )
+  assert.equal(episodeFromFileName(hellsing[2], { allowContentExtras: true }), 3)
+  assert.equal(isReleaseExtraTitle(hellsing[2]), false)
+})
+
+await okAsync('dedicated NCED/NCOP releases do not satisfy a normal TV episode', async () => {
+  // Live seadex_curated miss: SeaDex-best `[sam] … NCED 01v2` resolved as HxH 2011 ep 1
+  // because anitomy reports episode 01 and resolve never asked whether the release *is*
+  // a creditless ending. File selection already skipped NCED inside packs.
+  const hxh = tgt({
+    anilistId: 11061,
+    nextEpisode: 1,
+    absoluteEpisode: 1,
+    latestAired: 148,
+    episodes: 148,
+    format: 'TV',
+    year: 2011,
+    airing: false,
+    titles: ['Hunter x Hunter (2011)', 'HUNTER×HUNTER (2011)', 'HxH']
+  })
+  const nced = '[sam] Hunter x Hunter (2011) - NCED 01v2 [BD 1080p FLAC] [ED142E86].mkv'
+  const ncop = '[sam] Hunter x Hunter (2011) - NCOP 01v2 [BD 1080p FLAC].mkv'
+  const creditless = '[sam] Hunter x Hunter (2011) - Creditless ED 01 [BD 1080p].mkv'
+  const good = '[sam] Hunter x Hunter (2011) - 001v2 [BD 1080p FLAC] [5AE61C15].mkv'
+  const packWithExtras = '[sam] Hunter x Hunter (2011) Season 1 + NCED + NCOP [BD 1080p FLAC]'
+
+  assert.equal(isDedicatedJunkExtraTitle(nced), true)
+  assert.equal(isDedicatedJunkExtraTitle(ncop), true)
+  assert.equal(isDedicatedJunkExtraTitle(creditless), true)
+  assert.equal(isDedicatedJunkExtraTitle(good), false)
+  // Season packs that merely list NCED among bonus tracks still hold the show.
+  assert.equal(isDedicatedJunkExtraTitle(packWithExtras), false)
+
+  for (const title of [nced, ncop, creditless]) {
+    const parsed = await parseReleaseTitle(title)
+    assert.deepEqual(
+      await resolveReleaseToTarget(parsed, hxh, { releaseTitle: title }),
+      { ok: false, reason: 'junk_extra' }
+    )
+    // SeaDex id-addressed rows used to soft-accept unnumbered / numbered NCED as ep 1.
+    assert.deepEqual(
+      await resolveReleaseToTarget(parsed, hxh, { seadex: true, host: 'seadex', releaseTitle: title }),
+      { ok: false, reason: 'junk_extra' }
+    )
+  }
+  assert.equal(
+    (await resolveReleaseToTarget(await parseReleaseTitle(good), hxh, { releaseTitle: good })).ok,
+    true
+  )
+  assert.equal(
+    (await resolveReleaseToTarget(await parseReleaseTitle(packWithExtras), hxh, {
+      seadex: true,
+      host: 'seadex',
+      releaseTitle: packWithExtras
+    })).ok,
+    true
+  )
+
+  // When SeaDex marks the NCED as best, pick must still take the real episode.
+  const pick = await pickAcceptableRelease(
+    [
+      {
+        title: nced,
+        seeders: 50,
+        trusted: true,
+        seadex: true,
+        seadexBest: true,
+        host: 'seadex',
+        infoHash: '36bc3b0eb2af6bfa4e8b71bb3327b3e3ec66b8da',
+        size: 50e6
+      },
+      {
+        title: good,
+        seeders: 5,
+        trusted: true,
+        seadex: true,
+        host: 'seadex',
+        infoHash: 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa',
+        size: 400e6
+      }
+    ],
+    hxh,
+    settings({ allowUntrustedDownloads: true, trustedFirst: false }),
+    {}
+  )
+  assert.equal(pick.ok, true)
+  assert.equal(pick.item?.title, good)
+
+  // AniList entries whose *name* is the junk word keep their own CM/PV releases.
+  const cmTarget = tgt({
+    nextEpisode: 1,
+    latestAired: 2,
+    format: 'ONA',
+    titles: ['Puzzle & Dragons CM', 'Puzzle and Dragons CM']
+  })
+  const cmRelease = 'Puzzle and Dragons CM - 01 [720p]'
+  assert.equal(isDedicatedJunkExtraTitle(cmRelease), true)
+  assert.equal(
+    (await resolveReleaseToTarget(await parseReleaseTitle(cmRelease), cmTarget, {
+      releaseTitle: cmRelease
+    })).ok,
+    true
+  )
 })
 
 ok('sort Sum order beats seeder hard-gate (HEVC vs AVC)', () => {
@@ -4549,6 +4666,39 @@ ok('last-resort trailer when duration is unknown and search is empty', () => {
 })
 
 console.log('trailing match noise and numbered movie installments')
+ok('Robot Romance siblings do not share Super Electromagnetic gloss', () => {
+  // AniList synonym "Super Electromagnetic Robo Combattler V" and the Voltes V release
+  // "Super Electromagnetic Machine Voltes V" share a 20-char folded prefix. The
+  // both-leftover franchise-head gate used to accept that; threshold is now 24.
+  assert.equal(
+    titlesLooselyMatch(
+      'Super Electromagnetic Machine Voltes V (USBD, 480p)',
+      'Super Electromagnetic Robo Combattler V'
+    ),
+    false
+  )
+  assert.equal(
+    releaseMatchesTargetTitles(
+      'Super Electromagnetic Machine Voltes V (USBD, 480p)',
+      [
+        'Combattler V',
+        'Chou Denji Robo Combattler V',
+        'Super Electromagnetic Robo Combattler V',
+        'Robot Romance Trilogy (Part 1)'
+      ]
+    ),
+    false
+  )
+  // Chuunibyou Ren ↔ Rikka Wars still needs the both-leftover gate (prefix 27).
+  assert.equal(
+    titlesLooselyMatch(
+      '[Kantai] Chuunibyou demo Koi ga Shitai! Ren - The Rikka Wars (BD 1920x1080 FLAC) [F3075E98].mkv',
+      'Chuunibyou demo Koi ga Shitai! Ren: Saisei no... Jaou Shingan Mokushiroku'
+    ),
+    true
+  )
+})
+
 ok('fansub English episode titles do not trip the remake-qualifier guard', () => {
   // HnY singles append the English ep name after "NN SUB - …". Folded into the match
   // key that looked like a remake qualifier (rest ≥8 after the show prefix).
