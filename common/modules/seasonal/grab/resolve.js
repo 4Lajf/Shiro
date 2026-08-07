@@ -5,7 +5,7 @@ import { releaseMatchesTargetTitles, releaseSeasonFromTitle, releaseSeasonSpan, 
 import { explicitEpisodeFromTitle } from '../../anime/episodeFromName.js'
 import { extrasParentTitles, extrasKindFromTitles, releaseMatchesExtrasKind, releaseMatchesExtrasParent } from './baselineOrSearch.js'
 import { mapEpisode, findSourceMappingTo } from './relations.js'
-import { allowedSearchEpisodes } from './episodeMapping.js'
+import { allowedSearchEpisodes, installmentAbsoluteRange } from './episodeMapping.js'
 import { parseEpisodeField, episodeFieldCoversTarget, seadexAllowsMissingEpisode } from './episodeField.js'
 
 export { parseEpisodeField, episodeFieldCoversTarget, seadexAllowsMissingEpisode } from './episodeField.js'
@@ -629,8 +629,21 @@ async function resolveReleaseToTargetUncached (parsed, target, opts = {}) {
             epField.hi != null &&
             seasonEp >= epField.lo &&
             seasonEp <= epField.hi))
+      // A complete run of the whole work is not the prior cour — it contains this part as
+      // well. `coversAbs` cannot see that: anitomy reads `The Beyond - 01 ~ 12` as the
+      // single episode 01, leaving `epField` with no range at all, which is also why the
+      // restart check above fires on it. Read the run off the title instead and ask
+      // whether it partitions into installments of this size and reaches this one.
+      // Measured on Fafner THE BEYOND Part 3/4: the only complete-run releases there are
+      // were refused here, so both entries missed with every episode of them on offer.
+      const packHoldsInstallment = !!installmentAbsoluteRange({
+        installment: abs,
+        episodesPerInstallment: target.episodes ?? target.latestAired,
+        span: releaseEpisodeSpan(fileName || rawTitle),
+        format: target.format
+      })
       // S3 - 01 / bare arc - 01 without Part/Cour → prior cour, not Part 2 ep 1
-      if (coversSeasonRestart && !coversAbs) {
+      if (coversSeasonRestart && !coversAbs && !packHoldsInstallment) {
         return { ok: false, reason: 'wrong_episode' }
       }
     }

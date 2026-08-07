@@ -80,6 +80,47 @@ export function resolveAbsoluteEpisodeForTarget (opts = {}) {
 }
 
 /**
+ * Where installment N sits inside a complete-run pack, in the pack's own numbering.
+ *
+ * A multi-episode film "Part" is its own AniList entry that restarts at episode 1, so
+ * `nextEpisode` and `absoluteEpisode` both address the wrong thing when the release on
+ * offer is the whole run: `Soukyuu no Fafner: Dead Aggressor - THE BEYOND Part 4` is 3
+ * episodes numbered 1..3, while Erai's `The Beyond - 01 ~ 12` numbers those same three
+ * files 10, 11 and 12. `absoluteEpisode` carries the *installment index* (4) for these
+ * entries — see `resolveAbsoluteEpisodeForTarget` — not an episode number, so it cannot
+ * be used to pick a file.
+ *
+ * The partition is only assumed when the pack itself corroborates it: a run starting at
+ * 1 whose length divides evenly into installments of this size and is long enough to
+ * reach this one. `01 ~ 12` with 3 episodes per part gives four parts and puts Part 4 at
+ * 10..12. A pack that does not divide evenly is not an equal partition of this work, and
+ * a short one does not reach this installment; both decline rather than guess.
+ *
+ * Restricted to MOVIE entries because that is the only shape where `absoluteEpisode`
+ * holds an installment index. For everything else it is a real episode number, and
+ * reading it as an index invents an offset: a TV Part 2 at absolute 13 against a
+ * long-running `01 ~ 156` pack divides evenly and reaches "installment 13", which would
+ * point at episodes 145-156 of something it has nothing to do with.
+ *
+ * @param {{ installment?: number | null, episodesPerInstallment?: number | null, span?: { lo: number, hi: number } | null, format?: string }} opts
+ * @returns {{ lo: number, hi: number } | null}
+ */
+export function installmentAbsoluteRange ({ installment, episodesPerInstallment, span, format } = {}) {
+  if (String(format || '').toUpperCase() !== 'MOVIE') return null
+  const n = Number(installment)
+  const per = Number(episodesPerInstallment)
+  if (!Number.isFinite(n) || n < 2) return null
+  if (!Number.isFinite(per) || per < 2) return null
+  const lo = Number(span?.lo)
+  const hi = Number(span?.hi)
+  if (!Number.isFinite(lo) || !Number.isFinite(hi) || lo !== 1 || hi <= 1) return null
+  if (hi % per !== 0) return null
+  if (hi / per < n) return null
+  const start = (n - 1) * per + 1
+  return { lo: start, hi: start + per - 1 }
+}
+
+/**
  * Episode number used by the mapped TV season (often 13 for a cour whose AniList
  * entry restarts at 1).
  * @param {any} mappings

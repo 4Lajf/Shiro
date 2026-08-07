@@ -237,6 +237,10 @@ export async function buildGrabWorkQueue (opts = {}) {
         // Scales AutoGrab size bands (24-min TV ceilings) to this entry's runtime.
         duration: Number(media.duration) > 0 ? Number(media.duration) : undefined,
         format: media.format || undefined,
+        // How many episodes this entry itself holds. `latestAired` stands in for it while a
+        // work is still airing, but a multi-episode film "Part" needs the declared count to
+        // work out where its episodes sit inside a complete-run pack.
+        episodes: Number(media.episodes) > 0 ? Number(media.episodes) : undefined,
         enabled: perShow.enabled !== false,
         resolution: settings.resolution,
         cover,

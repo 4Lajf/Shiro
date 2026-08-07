@@ -505,6 +505,35 @@ function isAnimePremiereYear (n) {
 }
 
 /**
+ * File-dimension tokens that look like 4-digit identity numbers but never name a show.
+ * Bare `1080` appears once brackets/units are stripped; it is not Yamato 2199.
+ */
+const TECH_DIMENSION_TOKENS = new Set([
+  '480', '576', '640', '720', '960', '1080', '1280', '1440', '1920', '2160', '3840'
+])
+
+/**
+ * A 4-digit token that identifies an entry rather than a premiere year or a file dimension.
+ * Sci-fi brand years (`Yamato 2199`, `Gundam 0079`) and padded UC years sit here;
+ * `releaseIdentityTokens` drops every `/^\d{3,}$/` as noise, which is right for episode
+ * pads and wrong for these.
+ *
+ * The calendar window here is wider than `isAnimePremiereYear` (1980+): scene tags routinely
+ * carry 1960s/70s premieres (`Cleopatra 1970`, `Perrine 1978`), and those are still calendar
+ * years, not brand years. Query shaping keeps the narrower window so pre-1980 tokens stay
+ * searchable; this gate only needs to know "not a sci-fi brand year".
+ * @param {string} t
+ */
+function isTitleIdentityNumberToken (t) {
+  const s = String(t || '')
+  if (!/^\d{4}$/.test(s)) return false
+  if (TECH_DIMENSION_TOKENS.has(s)) return false
+  const n = Number(s)
+  if (Number.isFinite(n) && n >= 1960 && n <= 2027) return false
+  return true
+}
+
+/**
  * Scene titles often include a premiere year: "Show (2022)".
  * Sci-fi brand years ("Maou 2099") also match the digit pattern but are not tags.
  * @param {string} q
@@ -1439,6 +1468,16 @@ export function titleStems (title) {
       ) {
         restWords = allRest.slice(0, restWords.length + 1)
       }
+      // The 3-word window drops a trailing sci-fi brand year ("… Yamato 2199" → "… Yamato"),
+      // which both loses the entry's identity and lets the parent franchise claim its rows.
+      const brandYearTail = allRest[allRest.length - 1]
+      if (
+        brandYearTail &&
+        isTitleIdentityNumberToken(brandYearTail) &&
+        !restWords.some((w) => foldAlnum(w) === foldAlnum(brandYearTail))
+      ) {
+        restWords = [...restWords, brandYearTail]
+      }
       let enrichedPushed = false
       if (restWords.length && restWords.some((w) => w.length >= 4)) {
         const enriched = `${head} ${restWords.join(' ')}`.trim()
@@ -2003,8 +2042,15 @@ function expandOne (rawInput, opts = {}) {
     // Checked against `s` itself, not a value stripped/derived from it — this needs to
     // fire even for a single-form synonym the stem loop never alters ("Ghost in the
     // Shell SAC" has no colon or "TV" suffix for the other two checks to key off).
+    // Pure digit tags are sci-fi brand years (Yamato 2199, Gundam 0079), not entry tags
+    // (SAC, TV, S2, R2) — treating them as franchise heads emptied the match bag for
+    // those shows and left only a year-stripped stem that also accepted the parent.
     const tagMatch = String(s || '').trim().match(TRAILING_TAG_RE)
-    if (tagMatch && foldAlnum(tagMatch[1]).length >= 10) return true
+    if (
+      tagMatch &&
+      foldAlnum(tagMatch[1]).length >= 10 &&
+      !/^\d+$/.test(tagMatch[2] || '')
+    ) return true
     if (k === foldAlnum(raw || '')) return false
     if (headKey && k === headKey) return true
     if (tvStrippedKey && k === tvStrippedKey) return true
@@ -4339,6 +4385,79 @@ export function unaccountedBrandContext (releaseTitle, targetTitles) {
 }
 
 /**
+ * Title-identity numbers a string carries (`2199`, `0079`, `2202`).
+ *
+ * Deliberately does **not** run the full `RELEASE_NUMBER_NOISE` suite: the spaced
+ * batch-range pattern `\d{2,4} - \d{2,4}` swallows `2199 - 01` (brand year + episode
+ * separator) as if it were a pack range. Brackets, parens, and file extensions are
+ * enough to keep CRC/resolution crumbs out.
+ * @param {string} s
+ */
+function titleIdentityNumberTokens (s) {
+  const toks = String(s || '')
+    .replace(/\[[^\]]*\]/g, ' ')
+    .replace(/\([^)]*\)/g, ' ')
+    .replace(/\.(?:mkv|mp4|avi|m2ts|ts)$/i, ' ')
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, ' ')
+    .split(' ')
+    .filter(Boolean)
+  /** @type {string[]} */
+  const out = []
+  for (let i = 0; i < toks.length; i++) {
+    if (!isTitleIdentityNumberToken(toks[i])) continue
+    // Leading catalog indexes ("2093 Kurohime") are not brand years — a brand year sits
+    // after some title text (Yamato 2199, Gundam 0079, U.C.0123).
+    if (i === 0) continue
+    out.push(toks[i])
+  }
+  return out
+}
+
+/**
+ * A sci-fi brand year the release carries that no target title explains —
+ * the `2199` of `Uchuu Senkan Yamato 2199` against the 1974 show.
+ *
+ * `titlesLooselyMatch` and `releaseIdentityTokens` both treat `/^\d{3,}$/` as noise, so
+ * the remake line collapses to the parent name and neither recency check can help: BD
+ * rows are exempt from `looksLikeRecencyMismatchedRemake`, and `2199` is not a plausible
+ * premiere year for `releaseYearContradictsTarget`. `unaccountedSequelMarker` only judges
+ * 1–2 digit markers. This is that missing signal, for the 4-digit brand-year shape.
+ *
+ * @param {string} releaseTitle
+ * @param {string[]} targetTitles
+ * @returns {string | null}
+ */
+export function unaccountedTitleIdentityNumber (releaseTitle, targetTitles) {
+  if (!releaseTitle || !targetTitles?.length) return null
+  const accounted = new Set(targetTitles.flatMap((t) => titleIdentityNumberTokens(t)))
+  return titleIdentityNumberTokens(releaseTitle).find((t) => !accounted.has(t)) || null
+}
+
+/**
+ * The remake's match bag is year-branded (`… Yamato 2199`) and the release names only
+ * the parent. `titlesLooselyMatch` accepts the shorter line inside the longer title, so
+ * a bare 1974 row would satisfy the 2199 entry without this check.
+ *
+ * Fires only when *every* loosely-matching target title carries an identity number —
+ * if the entry also goes by a yearless synonym, that synonym is allowed to stand alone.
+ *
+ * @param {string} releaseTitle
+ * @param {string[]} targetTitles
+ * @returns {string | null}
+ */
+export function missingTitleIdentityNumber (releaseTitle, targetTitles) {
+  if (!releaseTitle || !targetTitles?.length) return null
+  const matching = targetTitles.filter((t) => titlesLooselyMatch(releaseTitle, t))
+  if (!matching.length) return null
+  const required = matching.map((t) => titleIdentityNumberTokens(t))
+  if (!required.every((toks) => toks.length > 0)) return null
+  const have = new Set(titleIdentityNumberTokens(releaseTitle))
+  if (required.some((toks) => toks.some((t) => have.has(t)))) return null
+  return required[0][0] || null
+}
+
+/**
  * @param {string} releaseTitle
  * @param {string[]} targetTitles
  * @param {{ seasonHint?: number, partHint?: number, wantedEpisodes?: number[] }} [opts]
@@ -4409,6 +4528,10 @@ export function releaseMatchesTargetTitles (releaseTitle, targetTitles, opts = {
   // A bare one-word brand is the whole of the match, and the release names something else
   // besides ("Boushoku no Berserk" against the 1997 "Berserk").
   if (unaccountedBrandContext(releaseTitle, targetTitles)) return false
+  // A sci-fi brand year the parent title never carries ("Yamato 2199" against 1974 Yamato).
+  if (unaccountedTitleIdentityNumber(releaseTitle, targetTitles)) return false
+  // And the reverse: a year-branded remake must not accept a bare parent line.
+  if (missingTitleIdentityNumber(releaseTitle, targetTitles)) return false
   // Compare against parsed anime title when possible — caller may pass full Nyaa line;
   // fold still works on full lines but prefer matching the anime stem portion.
   return targetTitles.some((t) => {

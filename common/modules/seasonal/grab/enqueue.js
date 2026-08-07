@@ -9,6 +9,8 @@ import { SEASONAL } from '@/modules/bridge.js'
 import { getSeasonalSettings } from '../settings.js'
 import { normalizeTorrentId } from './torrentId.js'
 import { extrasParentTitles, extrasKindFromTitles } from './baselineOrSearch.js'
+import { installmentAbsoluteRange } from './episodeMapping.js'
+import { releaseEpisodeSpan } from './titleNormalize.js'
 import { toast } from 'svelte-sonner'
 import Debug from 'debug'
 
@@ -249,9 +251,24 @@ export async function enqueueCandidate ({ item, target, event } = {}) {
     const downloadPath = seasonalPath || undefined
     // Both numberings: a season pack may name the file by its seasonal episode, a
     // franchise pack by its absolute one. Either file is the episode we want.
-    const wantedEpisodes = [target.nextEpisode, target.absoluteEpisode]
-      .map(Number)
-      .filter((n) => Number.isFinite(n) && n > 0)
+    //
+    // A complete run of a multi-episode film "Part" is neither. Its files carry the run's
+    // numbering, so Fafner THE BEYOND Part 4 episode 1 is file 10 of `01 ~ 12`, while
+    // `nextEpisode` is 1 and `absoluteEpisode` is the installment index 4 — asking for
+    // either hands back a file from Part 1 or Part 2. When the pack corroborates the
+    // partition, this episode's place in the run replaces both.
+    const packRange = installmentAbsoluteRange({
+      installment: target.absoluteEpisode,
+      episodesPerInstallment: target.episodes ?? target.latestAired,
+      span: releaseEpisodeSpan(item.title || ''),
+      format: target.format
+    })
+    const inRun = packRange ? packRange.lo + Math.max(0, Number(target.nextEpisode) - 1) : null
+    const wantedEpisodes = inRun != null && inRun <= packRange.hi
+      ? [inRun]
+      : [target.nextEpisode, target.absoluteEpisode]
+        .map(Number)
+        .filter((n) => Number.isFinite(n) && n > 0)
     // OVA/Special AniList entries resolve from parent-series packs ("S1 + OVAs").
     // Tell the client to prefer S00 / OVA files over S01E01 of the same number.
     // extrasKind narrows further (mini → Specials/S00, not the franchise OVA).
