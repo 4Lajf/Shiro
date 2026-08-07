@@ -56,6 +56,7 @@ import {
   releaseEpisodeSpan,
   elidedSegmentTitles,
   stripTrailingMatchNoise,
+  stripReleaseNoise,
   installmentNumberFromTitles,
   seasonHintFromTrailingDigit,
   movieInstallmentFromRelease,
@@ -4548,6 +4549,38 @@ ok('last-resort trailer when duration is unknown and search is empty', () => {
 })
 
 console.log('trailing match noise and numbered movie installments')
+ok('fansub English episode titles do not trip the remake-qualifier guard', () => {
+  // HnY singles append the English ep name after "NN SUB - …". Folded into the match
+  // key that looked like a remake qualifier (rest ≥8 after the show prefix).
+  assert.equal(
+    titlesLooselyMatch(
+      '[HnY] Bakugan Battle Brawlers 03 SUB - Just Do What You Want (854x480 RAW DVD-Rip)(PokePoring Edition).mkv',
+      'Bakugan Battle Brawlers'
+    ),
+    true
+  )
+  assert.equal(
+    releaseMatchesTargetTitles(
+      '[HnY] Bakugan Battle Brawlers 03 SUB - Just Do What You Want (854x480 RAW DVD-Rip)(PokePoring Edition).mkv',
+      ['Bakugan Battle Brawlers'],
+      { wantedEpisodes: [3] }
+    ),
+    true
+  )
+  // Double-dash shape: "Show - 03 - Episode Title"
+  assert.equal(
+    titlesLooselyMatch('[Group] Bakugan Battle Brawlers - 03 - Just Do What You Want', 'Bakugan Battle Brawlers'),
+    true
+  )
+  // Movie subtitle after brand digits must stay (not an ep-title strip).
+  assert.equal(
+    stripReleaseNoise('Mobile Suit Gundam 00 - A Wakening of the Trailblazer').includes('Wakening'),
+    true
+  )
+  // Remake qualifiers without an ep+lang marker still reject.
+  assert.equal(titlesLooselyMatch('Fullmetal Alchemist Brotherhood', 'Fullmetal Alchemist'), false)
+})
+
 ok('trailing Special / alias / Movie N do not trip the remake-qualifier guard', () => {
   // Ojii-san: the only release appends "- Special" and a project prefix.
   assert.equal(

@@ -3253,6 +3253,17 @@ export function stripReleaseNoise (title) {
     })
     // Scene SxxExx / dotted SxxExx left in the stem after bracket strip
     .replace(/\bS\d{1,2}E\d{1,3}\b/gi, ' ')
+    // Fansub English episode titles — left in the stem they trip titlesLooselyMatch's
+    // remake-qualifier guard (prefix + rest≥8 rejects as if "Brotherhood"):
+    //   "Bakugan Battle Brawlers 03 SUB - Just Do What You Want"
+    //   "Show Name - 03 - Episode Title Here"
+    // Require a lang tag (SUB/DUB/…) or the double-dash " - NN - Title" shape so
+    // movie subtitles after brand digits (`Gundam 00 - A Wakening…`) stay intact.
+    .replace(
+      /\b(\d{1,3}(?:v\d+)?)(?:\s+(?:SUB|DUB|RAW|ENG(?:LISH)?(?:[-\s]?SUB)?|JP(?:G)?))\s*[-–—]\s+.+$/i,
+      ' $1 '
+    )
+    .replace(/\s[-–]\s*\d{1,3}(?:v\d+)?(?:\s+(?:SUB|DUB|RAW))?\s*[-–—]\s+.+$/i, ' ')
     // Trailing fansub episode dashes: "Show - 01" / "Show - 13v2"
     .replace(/\s[-–]\s*\d{1,3}(?:v\d+)?\b/gi, ' ')
     // Unbracketed tech tokens (ToonsHub-style flat names)
