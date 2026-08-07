@@ -266,7 +266,7 @@ export async function enqueueCandidate ({ item, target, event } = {}) {
     const inRun = packRange ? packRange.lo + Math.max(0, Number(target.nextEpisode) - 1) : null
     const wantedEpisodes = inRun != null && inRun <= packRange.hi
       ? [inRun]
-      : [target.nextEpisode, target.absoluteEpisode]
+      : [target.nextEpisode, target.absoluteEpisode, target.tvSlotEpisode]
         .map(Number)
         .filter((n) => Number.isFinite(n) && n > 0)
     // OVA/Special AniList entries resolve from parent-series packs ("S1 + OVAs").

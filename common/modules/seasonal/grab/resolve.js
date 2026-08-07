@@ -318,6 +318,10 @@ function targetHasNoNumberingOfItsOwn (target) {
   if (Number.isFinite(season) && season > 0) return false
   const abs = Number(target?.absoluteEpisode)
   if (Number.isFinite(abs) && abs > 1) return false
+  // A TV-slot synonym (`Episode 14`) is real numbering — without this, every parent
+  // series episode would soft-accept via the single-entry waiver.
+  const tvSlot = Number(target?.tvSlotEpisode)
+  if (Number.isFinite(tvSlot) && tvSlot > 1) return false
   return true
 }
 
@@ -380,7 +384,7 @@ async function resolveReleaseToTargetUncached (parsed, target, opts = {}) {
   // leftover digit as a sequel marker instead ("Steins;Gate 0" for a Steins;Gate
   // target). Without them it can only weigh word-shaped markers, since every episode
   // number would otherwise look like one.
-  const wantedEpisodes = [target.nextEpisode, target.absoluteEpisode, target.episode]
+  const wantedEpisodes = [target.nextEpisode, target.absoluteEpisode, target.tvSlotEpisode, target.episode]
     .map(Number)
     .filter((n) => Number.isFinite(n) && n > 0)
   const matchOpts = {
@@ -822,7 +826,16 @@ async function resolveReleaseToTargetUncached (parsed, target, opts = {}) {
       }
     }
 
-    if (ep === seasonEp || allowed.includes(ep)) {
+    // SPECIAL/OVA with a TV-slot synonym: `nextEpisode` is a placeholder 1 and must not
+    // accept parent-series ep 1. Only the slot number (or other allowed abs) counts.
+    const tvSlot = Number(target.tvSlotEpisode)
+    const tvSlotGates =
+      Number.isFinite(tvSlot) && tvSlot > 1 && Number(target.latestAired) <= 1
+    if (tvSlotGates) {
+      if (ep === tvSlot || allowed.includes(ep)) {
+        return { ok: true, episode: Number.isFinite(seasonEp) ? seasonEp : 1 }
+      }
+    } else if (ep === seasonEp || allowed.includes(ep)) {
       return { ok: true, episode: Number.isFinite(seasonEp) ? seasonEp : ep }
     }
     // Same argument as the season gate: a single-entry work has one thing in it, so

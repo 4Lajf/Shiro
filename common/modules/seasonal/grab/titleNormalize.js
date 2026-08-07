@@ -1485,6 +1485,20 @@ export function titleStems (title) {
           push(enriched)
           enrichedPushed = true
         }
+        // First subtitle segment alone (`Gotchanime` out of `Gotchard…: Gotchanime -
+        // Furasu Koukou…`). Scene groups often translate the long JP tail while keeping
+        // the coined brand token; the 3-word enriched stem then fails containment.
+        const firstSeg = parts[1]
+        if (
+          firstSeg &&
+          !/\s/.test(firstSeg) &&
+          foldAlnum(firstSeg).length >= 4 &&
+          foldAlnum(firstSeg).length <= 16 &&
+          !restWords.every((w) => foldAlnum(w) === foldAlnum(firstSeg))
+        ) {
+          const headPlusBrand = `${head} ${firstSeg}`.trim()
+          if (isLatinSearchable(headPlusBrand)) push(headPlusBrand)
+        }
         // Keep trailing dash-arc labels ("… - SOTSU") that are their own subtitle
         // segment — not the last word of a long comma subtitle (Eiyuuou, Bu wo…).
         const lastSeg = parts[parts.length - 1]
@@ -3227,9 +3241,59 @@ export function stripTrailingMatchNoise (title) {
  * @param {string} title
  * @returns {string}
  */
+/**
+ * Bracket payload that is the work's name, not a group/tech/episode tag.
+ *
+ * Chinese/Japanese groups routinely put the only latin title inside brackets
+ * (`[Guodongsubs][XiaoLv He XiaoLan][Beryl and Sapphire][EP1-72]…`). Stripping every
+ * `[…]` emptied the match stem and left those rows unreachable even when the index
+ * returned them. Keep multi-word (or long single-token) letter runs; drop groups,
+ * codecs, and episode-range tags.
+ *
+ * @param {string} inner
+ * @returns {string | null}
+ */
+function bracketTitleContent (inner) {
+  const s = String(inner || '').trim()
+  if (!s) return null
+  if (/^\d{3,4}p(?:[_\s-].*)?$/i.test(s)) return null
+  if (/^EP?\s*\d{1,3}(?:\s*[-~–]\s*\d{1,3})?$/i.test(s)) return null
+  if (/^\d{1,3}\s*[-~–]\s*\d{1,3}$/.test(s)) return null
+  // Underscore-joined tech stacks (`1080P_HEVC_AAC`) are not titles.
+  if (/\d{3,4}p[_-]/i.test(s) && /(?:HEVC|AVC|AAC|FLAC|EAC3|X264|X265)/i.test(s)) return null
+  if (
+    /^(?:WEB|WEBRIP|WEB-?DL|BLURAY|BD(?:RIP)?|HEVC|AVC|AV1|AAC|FLAC|EAC3|OPUS|X264|X265|H\.?26[45]|10[\s-]?BIT|REMUX|HDR|NF|AMZN|DSNP|CR|HULU|WEEKLY|BATCH|HARDSUB|SOFTSUBS?|MULTI-?SUBS?|CHS|CHT|GB|BIG5|JP|ENG|DUAL|CHI|MKV|MP4)$/i.test(
+      s
+    )
+  ) {
+    return null
+  }
+  // Language / track tags are often multi-word (`Multiple Subtitle`, `Dual Audio`) and
+  // would otherwise look like a title — keeping them turned every Erai line into
+  // "Show Multiple Subtitle" and broke containment against the bare work name.
+  if (
+    /\b(?:subtitles?|subs?|softsubs?|hardsubs?|dual[- ]?audio|multi[- ]?audio|multi[- ]?subs?|english|japanese|chinese|mandarin|cantonese)\b/i.test(
+      s
+    )
+  ) {
+    return null
+  }
+  if (/\b(?:\d{3,4}p|HEVC|AVC|AAC|FLAC|EAC3|WEB-?DL|WEBRIP|BDRIP|X264|X265|H\.?26[45]|10[\s-]?BIT)\b/i.test(s)) {
+    return null
+  }
+  // Fansub group tags: one token, no spaces (`Guodongsubs`, `Erai-raws`, `YMDR`).
+  if (/^[A-Za-z][\w.-]*$/.test(s) && !/\s/.test(s)) return null
+  if (!/[A-Za-z]{3,}/.test(s)) return null
+  if (!/\s/.test(s) && s.length < 8) return null
+  return s
+}
+
 export function stripReleaseNoise (title) {
   return decodeHtmlEntities(String(title || ''))
-    .replace(/\[[^\]]*\]/g, ' ')
+    .replace(/\[([^\]]*)\]/g, (_, inner) => {
+      const kept = bracketTitleContent(inner)
+      return kept ? ` ${kept} ` : ' '
+    })
     .replace(/\(([^)]*)\)/g, (_, inner) => {
       const s = String(inner || '').trim()
       if (!s) return ' '
@@ -4081,7 +4145,14 @@ export function titlesLooselyMatch (a, b) {
           // "monogatari" ⊂ "oremonogatari" / "monogatariseries…" (Bakemonogatari false hits).
           // Still allow longer distinctive nicks embedded in long release lines (rest ≥10).
           if (shorter < 14) {
-            if (longKey.startsWith(shortKey) && longKey.length - shortKey.length >= 3) continue
+            // Same "…episode…" exception as the remake-qualifier guard below: a 13-char
+            // brand (`momentarylily`) plus `Episode 14` was rejected here before that
+            // guard could see it, so the SPECIAL synonym never matched its own TV-slot
+            // release (`Momentary Lily - 14`).
+            if (longKey.startsWith(shortKey) && longKey.length - shortKey.length >= 3) {
+              const rest = longKey.slice(shortKey.length)
+              if (!rest.startsWith('episode')) continue
+            }
             if (longKey.endsWith(shortKey)) {
               const rest = longKey.length - shortKey.length
               if (rest >= 3 && rest < 10) continue
@@ -4635,8 +4706,71 @@ export function releaseMatchesTargetTitles (releaseTitle, targetTitles, opts = {
         !!span &&
         namesThisWork &&
         (opts.wantedEpisodes || []).some((e) => Number.isFinite(e) && e >= span.lo && e <= span.hi)
-      if (!hasSeasonTag && !spanCoversWanted) return false
+      // Continuous absolute numbering for this cour (`Bing Zhu Qi Hun Part 2` → ep 13)
+      // carries no Part tag. Seasonal restart 01 is still prior cour and stays out —
+      // only a wanted episode *above* 1 (the absolute) waives the gate.
+      const releaseEp = singleEpisodeTokenFromTitle(releaseTitle)
+      const continuousHit =
+        releaseEp != null &&
+        releaseEp > 1 &&
+        (opts.wantedEpisodes || []).some((e) => Number(e) === releaseEp)
+      if (!hasSeasonTag && !spanCoversWanted && !continuousHit) return false
     }
     return true
   })
+}
+
+/**
+ * Single episode token on a release line (`Show - 13`), or null for ranges / unnumbered.
+ * Prefers the scene dash form so bracketed resolutions (`[1080p]`) are not read as eps.
+ * @param {string} title
+ * @returns {number | null}
+ */
+function singleEpisodeTokenFromTitle (title) {
+  const t = String(title || '')
+  if (releaseEpisodeSpan(t)) return null
+  const dash = t.match(/\s[-–]\s*(\d{1,3})(?:v\d+)?\b/)
+  if (dash) {
+    const n = Number(dash[1])
+    if (Number.isFinite(n) && n > 0) return n
+  }
+  const sxe = t.match(/(?:^|[^A-Za-z0-9])S\d{1,2}E(\d{1,3})\b/i)
+  if (sxe) {
+    const n = Number(sxe[1])
+    if (Number.isFinite(n) && n > 0) return n
+  }
+  return null
+}
+
+/**
+ * TV-slot episode declared in metadata titles (`Momentary Lily Episode 14` → 14).
+ *
+ * SPECIAL/OVA entries that aired inside a parent series are often synonym'd this way.
+ * That number is a search/resolve episode hint — not a film installment index (see
+ * `installmentNumberFromTitles`, which deliberately skips `Episode N`).
+ *
+ * @param {string[]} titles
+ * @returns {number | null}
+ */
+export function tvSlotEpisodeFromTitles (titles) {
+  for (const title of titles || []) {
+    const m = String(title || '').match(/\b(?:episodes?|eps?)\s+(\d{1,3})\b/i)
+    if (!m) continue
+    const n = Number(m[1])
+    if (Number.isFinite(n) && n >= 1 && n <= 999) return n
+  }
+  return null
+}
+
+/**
+ * Cour/Part number declared anywhere in a title list, or null.
+ * @param {string[]} titles
+ * @returns {number | null}
+ */
+export function partSplitFromTitles (titles) {
+  for (const title of titles || []) {
+    const n = partSplitNumber(title)
+    if (n != null && n > 1) return n
+  }
+  return null
 }

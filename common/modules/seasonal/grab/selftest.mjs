@@ -58,6 +58,8 @@ import {
   stripTrailingMatchNoise,
   stripReleaseNoise,
   installmentNumberFromTitles,
+  tvSlotEpisodeFromTitles,
+  partSplitFromTitles,
   seasonHintFromTrailingDigit,
   movieInstallmentFromRelease,
   isFranchiseCompleteMoviePack,
@@ -75,7 +77,7 @@ import {
   anthologyListsTargetTitle,
   releaseNamesInstallmentFilm
 } from './titleNormalize.js'
-import { allowedSearchEpisodes, mappedEpisodeFromMappings, preferredSearchEpisode, resolveAbsoluteEpisodeForTarget, installmentAbsoluteRange } from './episodeMapping.js'
+import { allowedSearchEpisodes, mappedEpisodeFromMappings, preferredSearchEpisode, resolveAbsoluteEpisodeForTarget, resolveTvSlotEpisodeForTarget, installmentAbsoluteRange } from './episodeMapping.js'
 import { DEFAULT_SEASONAL } from '../defaults.js'
 import { explicitEpisodeFromTitle, isReleaseExtraTitle, parseReleaseTitle, applyIndexerMetadata } from '../../anime/anitomyParse.js'
 import { episodeFromFileName, episodesFromFileName, explicitEpisodesFromTitle, wantedEpisodeFileIndexes, isDedicatedJunkExtraTitle } from '../../anime/episodeFromName.js'
@@ -3342,6 +3344,81 @@ ok('possible title overlap keeps franchise near-misses, drops junk', () => {
   assert.ok(alt.includes('Jobless Reincarnation'), String(alt))
 })
 
+ok('Part 2 year synonym matches continuous-numbered releases', () => {
+  // Donghua Part 2 cours restart at 1 on AniList while fansubs keep counting. The year
+  // synonym names the cour without "Part 2"; the bare-arc Part gate must not refuse it.
+  const titles = expandTitleVariants(
+    ['Bing Zhu Qi Hun Part 2', 'The Soul of Soldier Master Part 2', 'The Soul of Soldier Master (2023)'],
+    { forSearch: ['Bing Zhu Qi Hun Part 2', 'The Soul of Soldier Master (2023)'] }
+  ).titles
+  assert.equal(partSplitFromTitles(titles), 2)
+  assert.equal(
+    resolveAbsoluteEpisodeForTarget({
+      episode: 1,
+      titles: ['Bing Zhu Qi Hun Part 2', 'The Soul of Soldier Master (2023)'],
+      format: 'ONA',
+      episodes: 12
+    }),
+    13
+  )
+  assert.equal(
+    releaseMatchesTargetTitles(
+      'The Soul of Soldier Master - 13 (B-Global Donghua 1920x1080 HEVC AAC MKV)',
+      titles,
+      { partHint: 2, wantedEpisodes: [1, 13] }
+    ),
+    true
+  )
+  // Still refuse a bare prior-cour line when the *only* match is a Part-tagged title.
+  assert.equal(
+    releaseMatchesTargetTitles(
+      'Bing Zhu Qi Hun - 01',
+      ['Bing Zhu Qi Hun Part 2'],
+      { partHint: 2, wantedEpisodes: [1, 13] }
+    ),
+    false
+  )
+})
+
+ok('bracketed latin titles survive noise strip', () => {
+  // Guodongsubs-style lines put the only latin name inside brackets. Blanking every
+  // `[…]` left Xiaolü He Xiaolan / Beryl and Sapphire packs with an empty match stem.
+  const rel =
+    '[Guodongsubs][XiaoLv He XiaoLan][Beryl and Sapphire][1080P_HEVC_AAC][EP1-72][Hardsub][MKV]'
+  const cleaned = stripReleaseNoise(rel)
+  assert.ok(/Beryl and Sapphire/i.test(cleaned), cleaned)
+  assert.ok(/XiaoLv He XiaoLan/i.test(cleaned), cleaned)
+  assert.ok(!/Guodongsubs/i.test(cleaned), cleaned)
+  assert.ok(!/EP1-72/i.test(cleaned), cleaned)
+  assert.ok(!/1080P_HEVC_AAC/i.test(cleaned), cleaned)
+  // Group/tech tags must stay discarded so ordinary Erai lines still match.
+  assert.equal(stripReleaseNoise('[Erai-raws] Dr. Stone - 01 [1080p][Multiple Subtitle]'), 'Dr. Stone')
+  assert.equal(
+    releaseMatchesTargetTitles(rel, ['Beryl and Sapphire', 'XiaoLv He XiaoLan'], { wantedEpisodes: [1] }),
+    true
+  )
+})
+
+ok('first subtitle segment is a match stem for coined brands', () => {
+  // AniList JP subtitle vs English scene rewrite: shared `Gotchanime` brand must match.
+  const { titles } = expandTitleVariants(
+    ['Gotchard Short Anime: Gotchanime - Furasu Koukou Nanafushigi wo Gotcha Seyo!'],
+    { forSearch: ['Gotchard Short Anime: Gotchanime - Furasu Koukou Nanafushigi wo Gotcha Seyo!'] }
+  )
+  assert.ok(
+    titles.some((t) => /^gotchard short anime gotchanime$/i.test(t.trim())),
+    String(titles)
+  )
+  assert.equal(
+    releaseMatchesTargetTitles(
+      'Kamen Rider Gotchard Short Anime - Gotchanime ~ Gotcha Seven Wonders of Furasu High! ~ - 01',
+      titles,
+      {}
+    ),
+    true
+  )
+})
+
 ok('Part 2 queries drop the bare Part-stripped body', () => {
   // Bare "oshiri tantei 7" / "5 oku nen button" only return prior-cour rows the Part gate
   // rejects — pure query_flood. Keep Part/Cour-tagged spellings.
@@ -5029,6 +5106,45 @@ await okAsync('seadex_only misses: Episode-N abs, Hepburn drift, extras packs, S
       episodes: 1
     }),
     null
+  )
+  // …but the TV-slot number is still a search/resolve hint for SPECIAL/OVA entries
+  // that ship under the parent series' episode numbering (`Momentary Lily - 14`).
+  assert.equal(tvSlotEpisodeFromTitles(['Momentary Lily Episode 14', 'Momentary Lily SPECIAL']), 14)
+  assert.equal(
+    resolveTvSlotEpisodeForTarget({
+      titles: ['Momentary Lily: Tsuzuite iku Kappou, Kappou!', 'Momentary Lily Episode 14'],
+      format: 'SPECIAL',
+      episodes: 1
+    }),
+    14
+  )
+  assert.ok(titlesLooselyMatch('Momentary Lily Episode 14', 'Momentary Lily'))
+  const momentary = tgt({
+    nextEpisode: 1,
+    latestAired: 1,
+    format: 'SPECIAL',
+    tvSlotEpisode: 14,
+    titles: expandTitleVariants(
+      ['Momentary Lily: Tsuzuite iku Kappou, Kappou!', 'Momentary Lily Episode 14'],
+      { format: 'SPECIAL' }
+    ).titles
+  })
+  assert.deepEqual(
+    await resolveReleaseToTarget(
+      await parseReleaseTitle('[Erai-raws] Momentary Lily - 14 [1080p CR WEBRip HEVC EAC3][MultiSub]'),
+      momentary,
+      { releaseTitle: '[Erai-raws] Momentary Lily - 14 [1080p CR WEBRip HEVC EAC3][MultiSub]' }
+    ),
+    { ok: true, episode: 1 }
+  )
+  assert.equal(
+    (await resolveReleaseToTarget(
+      await parseReleaseTitle('[Erai-raws] Momentary Lily - 01 [1080p CR WEBRip HEVC EAC3][MultiSub]'),
+      momentary,
+      { releaseTitle: '[Erai-raws] Momentary Lily - 01 [1080p CR WEBRip HEVC EAC3][MultiSub]' }
+    )).ok,
+    false,
+    'TV ep 1 must not satisfy the Episode-14 SPECIAL'
   )
   assert.equal(
     seasonHintFromTrailingDigit({

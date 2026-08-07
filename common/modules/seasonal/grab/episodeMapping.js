@@ -1,7 +1,7 @@
 /**
  * Season-relative vs absolute / offset episode numbers for Nyaa AutoGrab.
  */
-import { installmentNumberFromTitles } from './titleNormalize.js'
+import { installmentNumberFromTitles, partSplitFromTitles, tvSlotEpisodeFromTitles } from './titleNormalize.js'
 
 /**
  * @typedef {'seasonal' | 'absolute' | 'offset'} EpisodeNumbering
@@ -57,7 +57,7 @@ export function resolveAbsoluteEpisodeForTarget (opts = {}) {
   const fmt = String(format || '').toUpperCase()
   const epCount = Number(episodes)
   const isMovieLike = epCount <= 1 || fmt === 'MOVIE'
-  const fromMap = absoluteFromMappings(mappings, episode)
+  let fromMap = absoluteFromMappings(mappings, episode)
   if (!isMovieLike) {
     // Multi-ep OVA/ONA: ani.zip franchise absolutes (3x3 Eyes Seima Densetsu → 5)
     // are not season-relative and poison the installment / wrong_episode gates.
@@ -68,15 +68,46 @@ export function resolveAbsoluteEpisodeForTarget (opts = {}) {
       fromMap > epCount &&
       (fmt === 'OVA' || fmt === 'ONA' || fmt === 'SPECIAL')
     ) {
-      return null
+      fromMap = null
     }
-    return fromMap
+    if (fromMap != null) return fromMap
+    // Part/Cour split with equal-length cours and no ani.zip absolute: fansubs keep
+    // counting (`Bing Zhu Qi Hun Part 2` ep 1 → 13). Movies keep installment indexes
+    // via the branch below — this offset is only for multi-ep TV/ONA/OVA entries.
+    const part = partSplitFromTitles(titles || [])
+    const ep = Number(episode)
+    if (
+      part != null &&
+      part > 1 &&
+      Number.isFinite(epCount) &&
+      epCount > 1 &&
+      Number.isFinite(ep) &&
+      ep >= 1
+    ) {
+      return (part - 1) * epCount + ep
+    }
+    return null
   }
 
   const fromTitle = installmentNumberFromTitles(titles || [])
   if (fromTitle != null) return fromTitle
   if (fromMap != null && fromMap > 1) return null
   return fromMap
+}
+
+/**
+ * TV-slot episode from SPECIAL/OVA synonyms (`Episode 14`), for search + resolve only.
+ * Never folded into `absoluteEpisode` — that field also drives the film-installment gate.
+ *
+ * @param {{ titles?: string[], format?: string, episodes?: number | null }} opts
+ * @returns {number | null}
+ */
+export function resolveTvSlotEpisodeForTarget (opts = {}) {
+  const fmt = String(opts.format || '').toUpperCase()
+  if (fmt !== 'SPECIAL' && fmt !== 'OVA' && fmt !== 'ONA') return null
+  const epCount = Number(opts.episodes)
+  if (Number.isFinite(epCount) && epCount > 1) return null
+  return tvSlotEpisodeFromTitles(opts.titles || [])
 }
 
 /**
@@ -174,6 +205,8 @@ export function allowedSearchEpisodes (target) {
   const hasAbs = Number.isFinite(abs) && abs > 0
   const mapped = Number(target.mappedEpisode)
   const hasMapped = Number.isFinite(mapped) && mapped > 0
+  const tvSlot = Number(target.tvSlotEpisode)
+  const hasTvSlot = Number.isFinite(tvSlot) && tvSlot > 0
   const numbering = target.episodeNumbering
   const offset = Number(target.episodeOffset)
 
@@ -185,15 +218,32 @@ export function allowedSearchEpisodes (target) {
     if (!out.includes(v)) out.push(v)
   }
 
+  // Single-entry SPECIAL/OVA with a TV-slot synonym: seasonal `nextEpisode` is a
+  // placeholder 1. Accepting/searching it grabs parent-series ep 1 instead of the
+  // extras entry (`Momentary Lily - 01` ≠ `Episode 14`).
+  const tvSlotOnly =
+    hasTvSlot &&
+    Number(target.latestAired) <= 1 &&
+    !(Number.isFinite(Number(target.episodes)) && Number(target.episodes) > 1)
+
   if (numbering === 'absolute') {
     if (hasAbs) push(abs)
-    else push(season)
+    else if (!tvSlotOnly) push(season)
+    if (hasTvSlot) push(tvSlot)
     return out
   }
 
   if (numbering === 'offset') {
     if (Number.isFinite(offset)) push(season + offset)
-    else push(season)
+    else if (!tvSlotOnly) push(season)
+    if (hasTvSlot) push(tvSlot)
+    return out
+  }
+
+  if (tvSlotOnly) {
+    push(tvSlot)
+    if (hasMapped && mapped !== tvSlot) push(mapped)
+    if (hasAbs && abs !== tvSlot) push(abs)
     return out
   }
 
@@ -201,6 +251,7 @@ export function allowedSearchEpisodes (target) {
   push(season)
   if (hasMapped && mapped !== season) push(mapped)
   if (hasAbs && abs !== season) push(abs)
+  if (hasTvSlot && tvSlot !== season) push(tvSlot)
   return out
 }
 
@@ -220,6 +271,10 @@ export function preferredSearchEpisode (target) {
   if (target.episodeNumbering === 'absolute' || target.episodeNumbering === 'offset') {
     return allowed[0]
   }
+  // TV-slot SPECIAL/OVA: Nyaa numbers the parent series episode (`Momentary Lily - 14`),
+  // not seasonal 01 of the AniList extras entry.
+  const tvSlot = Number(target.tvSlotEpisode)
+  if (Number.isFinite(tvSlot) && tvSlot > 0 && allowed.includes(tvSlot)) return tvSlot
   // Default: seasonal first (fansub S2 packs use 01/02). Absolute stays in allowedSearchEpisodes as fallback.
   return allowed[0]
 }

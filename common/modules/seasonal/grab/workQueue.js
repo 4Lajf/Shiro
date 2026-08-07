@@ -11,7 +11,8 @@ import {
   mappedEpisodeFromMappings,
   seasonHintFromMappings,
   pickEpisodeRules,
-  resolveAbsoluteEpisodeForTarget
+  resolveAbsoluteEpisodeForTarget,
+  resolveTvSlotEpisodeForTarget
 } from './episodeMapping.js'
 import Debug from 'debug'
 
@@ -194,15 +195,21 @@ export async function buildGrabWorkQueue (opts = {}) {
 
     for (const nextEpisode of episodes) {
       const mappedEpisode = mappedEpisodeFromMappings(mappings, nextEpisode)
+      const mediaTitles = [
+        media.title?.romaji,
+        media.title?.english,
+        media.title?.userPreferred,
+        ...(media.synonyms || [])
+      ].filter(Boolean)
       const absoluteEpisode = resolveAbsoluteEpisodeForTarget({
         mappings,
         episode: nextEpisode,
-        titles: [
-          media.title?.romaji,
-          media.title?.english,
-          media.title?.userPreferred,
-          ...(media.synonyms || [])
-        ].filter(Boolean),
+        titles: mediaTitles,
+        format: media.format,
+        episodes: media.episodes
+      })
+      const tvSlotEpisode = resolveTvSlotEpisodeForTarget({
+        titles: mediaTitles,
         format: media.format,
         episodes: media.episodes
       })
@@ -248,6 +255,7 @@ export async function buildGrabWorkQueue (opts = {}) {
         mappedEpisode: mappedEpisode ?? undefined,
         absoluteEpisode: absoluteEpisode ?? undefined,
         absoluteEpisodePrior: absoluteEpisodePrior ?? undefined,
+        tvSlotEpisode: tvSlotEpisode ?? undefined,
         seasonHint: epSeasonHint ?? seasonHint ?? undefined,
         anidbAid: Number.isFinite(anidbAid) ? anidbAid : undefined,
         anidbEid: anidbEid != null ? anidbEid : undefined,
