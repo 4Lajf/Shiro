@@ -3972,11 +3972,15 @@ export function titlesLooselyMatch (a, b) {
   // fansubs ship a short arc ("The Rikka Wars"). Require a long shared prefix and
   // leftover tails on *both* sides so a shorter parent title ("Chuunibyou…Shitai!")
   // cannot claim the Ren OVA release via prefix alone.
+  //
+  // Threshold is 24, not 20: `Super Electromagnetic` alone is 20 folded chars and is
+  // the shared English gloss of two different Robot Romance shows (Combattler V vs
+  // Voltes V). Chuunibyou Ren ↔ Rikka Wars shares 27 (`chuunibou…ren`).
   {
     const fa = softHepburnFold(la)
     const fb = softHepburnFold(lb)
     const prefix = commonFoldPrefixLen(fa, fb)
-    if (prefix >= 20 && fa.length > prefix + 3 && fb.length > prefix + 3) {
+    if (prefix >= 24 && fa.length > prefix + 3 && fb.length > prefix + 3) {
       if (sa.season && sb.season && sa.season !== sb.season) return false
       return true
     }
