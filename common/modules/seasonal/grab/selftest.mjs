@@ -87,7 +87,7 @@ import {
 } from '../../../../electron/src/main/seasonal/animetoshoParse.js'
 import { countOnDiskEpisodes, countBehindDisk, localDiskKey } from './localDisk.js'
 import { scoreReleaseQuality, scoreSeedHealth, matchesPreferredResolution, buildQualityBreakdown, detectReleaseVersion, resolutionLadder } from './releaseQuality.js'
-import { totalReleaseScore, compareReleaseCandidates, seederTier, preferenceRank, aliveRank } from './rankCandidates.js'
+import { totalReleaseScore, compareReleaseCandidates, seederTier, preferenceRank, aliveRank, sizeToBytes } from './rankCandidates.js'
 import { classifyNsfwMode, hostsFor, HOST_LABELS, hostLabel } from './nsfwHosts.js'
 import { parseNyaaHtml, parseNyaaRssXml, nyaaHtmlUrl } from '../../../../electron/src/main/seasonal/nyaaHtmlParse.js'
 import { tokyoToshoUrl } from '../../../../electron/src/main/seasonal/tokyotoshoParse.js'
@@ -108,6 +108,11 @@ import { collectDeadTorrentHashes, deadSwarmVerdict, DEAD_SWARM_MS, MAX_DEAD_RET
 import { toRankCandidate, markSupersededVersions } from './rankCandidates.js'
 import { pickAcceptableRelease, hasAcceptableRelease, listForeignMatches } from './pick.js'
 import { usenetDownloadReady } from './usenetReady.js'
+import {
+  torrentSizeFromSeadexFiles,
+  isCuratedUnknownSize,
+  hydrateCuratedUnknownSizes
+} from './curatedSize.js'
 import { eventReasonInfo } from './reasons.js'
 import { rememberGroup, clearGroup, effectivePreferredGroup } from './groupAffinity.js'
 import { describeAutoGrabGroup } from './groupTip.js'
@@ -5602,10 +5607,11 @@ ok('the size band is a ceiling, and the closest one under it wins', () => {
   // Non-vacuous: without the preference the biggest/best-scoring row leads.
   assert.equal([...all].sort((a, b) => compareSortPrelude(a, b, { sortEngine: defaultSortEngine() }))[0].parseObject.releaseGroup, 'H')
 })
-ok('an unmeasured size is not demoted by the size-band preference', () => {
-  // Same rule as an absent seeder count. SeaDex single-file rows often ship no size, and a
-  // row whose band is 'unknown' can never equal the wanted band — so the preference was
-  // demoting releases it had never actually measured.
+ok('an unmeasured size loses to a measured in-band row under the size preference', () => {
+  // Measured on Frieren / Mushoku: SeaDex rows shipped size '', ranked as if they were
+  // in-band, and curated UNKNOWN beat a measured STANDARD encode — AutoGrab took Thighs /
+  // LostYears instead of the standard alternative. Unmeasured is behind in-band and ahead
+  // of overflow; fill sizes upstream rather than pretending unknown equals standard.
   const sized = toRankCandidate(
     { title: '[A] Show - 01 [1080p]', seeders: 20, size: 1400 * 1000 * 1000 }, { releaseGroup: 'A' }, {}
   )
@@ -5613,36 +5619,122 @@ ok('an unmeasured size is not demoted by the size-band preference', () => {
     { title: '[B] Show - 01 [1080p]', seeders: 20, seadex: true }, { releaseGroup: 'B' }, {}
   )
   const opts = { sortEngine: defaultSortEngine(), preferredSizeBand: 'standard' }
-  // The unmeasured row is curated, so with the gate skipped SeaDex decides — as it would
-  // have without any size preference set.
-  assert.ok(compareSortPrelude(unsized, sized, opts) < 0, 'unmeasured must not lose to an in-band row')
+  assert.ok(compareSortPrelude(unsized, sized, opts) > 0, 'unmeasured must lose to an in-band row')
 
-  // Non-vacuous: a row with a *known* out-of-band size is still demoted, curation or not.
   const huge = toRankCandidate(
     { title: '[C] Show - 01 [1080p]', seeders: 20, seadex: true, size: 9000 * 1000 * 1000 }, { releaseGroup: 'C' }, {}
   )
   assert.ok(compareSortPrelude(huge, sized, opts) > 0, 'a measured out-of-band row is still demoted')
 
-  /**
-   * The band rule must be a rank each row earns alone, or the comparator contradicts itself.
-   *
-   * Measured on Frieren: a huge curated remux beat an unmeasured row, the unmeasured row
-   * tied an in-band row, and the huge row lost to that same in-band row. `Array.sort` given
-   * that returns implementation-defined output, so AutoGrab and the modal could order an
-   * identical pool differently — and AutoGrab took the 188 GiB remux.
-   */
   const sgn = (x, y) => Math.sign(compareSortPrelude(x, y, opts))
+  // Known huge is worse than unknown: when we truly have no size, do not prefer a remux.
   assert.equal(sgn(huge, unsized), 1, 'out-of-band must lose to unmeasured')
-  // Rows alike on every other gate, so the band rule is the only thing that can separate
-  // them — the curated `unsized` above would otherwise be split by the SeaDex gate below.
   const plainUnsized = toRankCandidate({ title: '[D] Show - 01 [1080p]', seeders: 20 }, { releaseGroup: 'D' }, {})
   const plainSized = toRankCandidate({ title: '[E] Show - 01 [1080p]', seeders: 20, size: 1400 * 1000 * 1000 }, { releaseGroup: 'E' }, {})
   const plainHuge = toRankCandidate({ title: '[F] Show - 01 [1080p]', seeders: 20, size: 9000 * 1000 * 1000 }, { releaseGroup: 'F' }, {})
-  assert.equal(sgn(plainUnsized, plainSized), 0, 'unmeasured ranks with the wanted band')
+  assert.equal(sgn(plainUnsized, plainSized), 1, 'unmeasured ranks behind the wanted band')
   assert.equal(sgn(huge, sized), 1, 'out-of-band must lose to in-band')
-  // Consistency: rows that tie must compare identically against any third row.
-  assert.equal(sgn(plainHuge, plainUnsized), sgn(plainHuge, plainSized), 'a tie must not order differently against the same row')
+  // Transitive: unknown vs huge and sized vs huge must not disagree about huge.
+  assert.equal(sgn(plainHuge, plainUnsized), 1, 'huge loses to unknown')
+  assert.equal(sgn(plainHuge, plainSized), 1, 'huge loses to standard')
 })
+
+ok('SeaDex file lengths sum to a torrent size', () => {
+  assert.equal(torrentSizeFromSeadexFiles([
+    { name: '01.mkv', length: 700 * 1000 * 1000 },
+    { name: '02.mkv', length: 700 * 1000 * 1000 }
+  ]), 1400 * 1000 * 1000)
+  assert.equal(torrentSizeFromSeadexFiles([]), 0)
+  assert.equal(torrentSizeFromSeadexFiles(null), 0)
+  assert.equal(isCuratedUnknownSize({ seadex: true, size: '' }), true)
+  assert.equal(isCuratedUnknownSize({ seadex: true, size: 1400 * 1000 * 1000 }), false)
+  assert.equal(isCuratedUnknownSize({ host: 'nyaa', size: '' }), false)
+})
+
+ok('merging keeps a known size when the other side is empty', () => {
+  // Cascade used to spread SeaDex `size: ''` over a Nyaa row and wipe the measurement.
+  const nyaa = { infoHash: 'ee', kind: 'torrent', host: 'nyaa', size: '5.7 GiB', seeders: 10 }
+  const seadex = { infoHash: 'ee', kind: 'torrent', host: 'seadex', size: '', seadex: true, seeders: null }
+  for (const [a, b] of [[nyaa, seadex], [seadex, nyaa]]) {
+    const [merged] = mergeByHash([a], [b])
+    assert.equal(sizeToBytes(merged.size) > 0, true, 'known size survives either order')
+    assert.equal(merged.seadex, true)
+  }
+  // The larger figure wins when both are known.
+  const [bigger] = mergeByHash(
+    [{ infoHash: 'ff', size: 1000 }],
+    [{ infoHash: 'ff', size: 5000 }]
+  )
+  assert.equal(sizeToBytes(bigger.size), 5000)
+})
+
+ok('Usenet is off under default AutoGrab settings', () => {
+  assert.equal(DEFAULT_SEASONAL.usenet.enabled, false)
+  assert.equal(usenetDownloadReady(DEFAULT_SEASONAL.usenet), false)
+  // Newznab hosts stay out of the cascade until the user opts in.
+  const { hosts, skipped } = hostsFor({
+    nsfwMode: 'sfw',
+    anilistId: 1,
+    anidbAid: 1,
+    anidbEid: 1,
+    usenetOn: !!DEFAULT_SEASONAL.usenet.enabled
+  })
+  assert.ok(!hosts.includes('aninzb'), hosts.join(','))
+  assert.ok(!hosts.includes('amenzb'), hosts.join(','))
+  assert.ok(skipped.some((s) => s.host === 'aninzb' && s.reason === 'usenet_off'))
+})
+
+await okAsync('hydrateCuratedUnknownSizes only fetches curated rows with no size', async () => {
+  let fetches = 0
+  const fetch = async () => {
+    fetches++
+    return { ok: false, status: 404 }
+  }
+  const curated = { title: 'c', seadex: true, size: '', link: 'https://nyaa.si/download/1.torrent' }
+  const viewOnly = { title: 'v', seadex: true, size: '', link: 'https://nyaa.si/view/99' }
+  const nyaa = { title: 'n', host: 'nyaa', size: '', link: 'https://nyaa.si/download/2.torrent' }
+  const known = { title: 'k', seadex: true, size: 1234, link: 'https://nyaa.si/download/3.torrent' }
+  await hydrateCuratedUnknownSizes([curated, viewOnly, nyaa, known], { fetch })
+  assert.equal(fetches, 2, 'curated unknown with download or view URL')
+  assert.equal(known.size, 1234, 'already-sized curated rows are left alone')
+  assert.equal(nyaa.size, '', 'non-curated rows are never fetched')
+})
+
+await okAsync('AutoGrab with standard preference refuses a curated huge when a standard exists', async () => {
+  // The Mushoku / Frieren probe failure: curated best + huge (or unknown) used to win.
+  const target = tgt({ nextEpisode: 1, latestAired: 12, titles: ['Some Show'], allowPackFallback: true })
+  const items = [
+    {
+      title: '[Thighs] Some Show (BD 1080p FLAC) [Batch]',
+      seeders: 40,
+      infoHash: 'a'.repeat(40),
+      link: 'magnet:?xt=urn:btih:' + 'a'.repeat(40),
+      size: 84 * (1024 ** 3),
+      host: 'seadex',
+      seadex: true,
+      seadexBest: true,
+      trusted: true
+    },
+    {
+      title: '[Sokudo] Some Show - 01-11 [BD][1080p][AV1]',
+      seeders: 30,
+      infoHash: 'b'.repeat(40),
+      link: 'magnet:?xt=urn:btih:' + 'b'.repeat(40),
+      size: 5.7 * (1024 ** 3),
+      host: 'nyaa',
+      trusted: true
+    }
+  ]
+  const res = await pickAcceptableRelease(
+    items,
+    target,
+    settings({ autoGrabSize: 'standard', allowUntrustedDownloads: true }),
+    {}
+  )
+  assert.equal(res.ok, true)
+  assert.equal(res.item?.infoHash, 'b'.repeat(40), 'standard Sokudo, not curated huge Thighs')
+})
+
 await okAsync('NZB is skipped when Usenet has no download client', async () => {
   // Indexer-on alone used to let aniNZB claim the episode while nothing could enqueue it.
   const target = tgt({ nextEpisode: 1, latestAired: 12, titles: ['Nekomonogatari (Black)'] })

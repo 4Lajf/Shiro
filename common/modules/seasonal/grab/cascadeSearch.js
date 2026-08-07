@@ -18,6 +18,9 @@ import { collectDeadTorrentHashes } from './hashRematch.js'
 import { fansubGroupsForShow, isFansubGroup } from './fansubTier.js'
 import { buildLanguageFallbackQueries } from './baselineOrSearch.js'
 import { parentSearchStems } from './titleNormalize.js'
+import { torrentSizeFromSeadexFiles } from './curatedSize.js'
+import { sizeToBytes } from './rankCandidates.js'
+import { usenetDownloadReady } from './usenetReady.js'
 import Debug from 'debug'
 
 const debug = Debug('ui:seasonal:cascade')
@@ -338,12 +341,20 @@ export function mergeByHash (a, b) {
     else if (isHttpTorrent(it.link)) link = it.link
     else if (isHttpTorrent(prev.link)) link = prev.link
     const seeders = mergeSeeders(prev, it)
+    // Keep the larger known size. A later SeaDex row used to spread `size: ''` over a
+    // Nyaa row that already had one, and the size gate then treated the merge as unknown.
+    const prevBytes = sizeToBytes(prev.size)
+    const nextBytes = sizeToBytes(it.size)
+    const size = nextBytes > prevBytes
+      ? it.size
+      : (prevBytes > 0 ? prev.size : (it.size || prev.size || ''))
     // Keep richer row
     map.set(key, {
       ...prev,
       ...it,
       link,
       seeders,
+      size,
       /**
        * Trust is a property of the release, never of the route that found it.
        *
@@ -399,9 +410,14 @@ function mediaStub (target) {
 export async function cascadeSearch (target, seasonalSettings, opts = {}) {
   const globalSettings = appSettings.value || {}
   const usenet = seasonalSettings.usenet || globalSettings.usenet || {}
-  const usenetOn = !!usenet.enabled
   const preferDelivery = usenet.preferDelivery || 'auto'
   const modal = !!opts.modal
+  // Modal may list NZBs for browsing. Unattended AutoGrab only schedules Newznab when
+  // a download client or NNTP provider can actually take them — otherwise NZB rows enter
+  // the pool, lose at enqueue, and waste the pick. Default `enabled: false` keeps them
+  // out for everyone who never opted in; this also covers profiles that still have the
+  // old default `enabled: true` saved with no client configured.
+  const usenetOn = modal ? !!usenet.enabled : usenetDownloadReady(usenet)
   const extendedOnly = !!opts.extendedOnly
   const includeExtended = !!opts.includeExtended || extendedOnly
   // Modal / manual grab keep parallel fan-out; only automatic polls opt into serial.
@@ -1072,6 +1088,9 @@ async function fetchSeadexAsItems (target) {
     return (torrents || []).map((t) => {
       const title = pickSeadexFileTitle(t.files, episodes) ||
         `${t.releaseGroup || 'SeaDex'} ${t.infoHash}`
+      // SeaDex publishes per-file lengths. Summing them is the torrent's total size —
+      // the same figure Nyaa reports — so the size-band gate can rank curated rows.
+      const sizeBytes = torrentSizeFromSeadexFiles(t.files)
       return {
         title,
         link: t.url || (t.infoHash ? `magnet:?xt=urn:btih:${t.infoHash}` : ''),
@@ -1083,7 +1102,7 @@ async function fetchSeadexAsItems (target) {
         trusted: true,
         remake: false,
         infoHash: String(t.infoHash || '').toLowerCase(),
-        size: '',
+        size: sizeBytes > 0 ? sizeBytes : '',
         kind: 'torrent',
         host: 'seadex',
         seadex: true,

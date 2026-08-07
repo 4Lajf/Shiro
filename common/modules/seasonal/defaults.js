@@ -108,11 +108,11 @@ export const DEFAULT_SEASONAL = {
    * }}
    */
   usenet: {
-    // On by default. aniNZB needs no key and answers in ~300ms in the same wave as the
-    // other ID hosts, so the cost is one request; the benefit is a direct HTTP download
-    // for shows whose only torrents are dead. ameNZB still needs a key and stays skipped
-    // without one, so enabling this cannot leak a credential the user has not supplied.
-    enabled: true,
+    // Off by default. NZB rows must not compete with torrents under stock AutoGrab —
+    // turning Usenet on is an explicit choice once a client or NNTP provider is set up.
+    // aniNZB needs no key and is cheap, but an NZB the user never asked for still shows
+    // up in pools and probe rankings; keep it out until they opt in.
+    enabled: false,
     preferDelivery: 'auto',
     client: 'sabnzbd',
     clientUrl: 'http://127.0.0.1:8080',

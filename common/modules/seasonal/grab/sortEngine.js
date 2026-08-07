@@ -411,53 +411,43 @@ export function compareSortPrelude (a, b, opts = {}) {
     const bandA = sizeBand(bytesPerEpisode(a), minutes)
     const bandB = sizeBand(bytesPerEpisode(b), minutes)
     /**
-     * An unknown size is unmeasured, not wrong — the same rule an absent seeder count gets.
-     *
-     * `sizeBand` returns `'unknown'` for a row that ships no size, and a row whose band is
-     * unknown can never equal the wanted band. That silently demoted every release from a
-     * feed that omits size (SeaDex single-file rows in particular) below any row that
-     * happened to publish one, on a preference the release was never measured against.
-     *
-     * Expressed as a rank each row earns on its own, never as a pairwise exemption. Skipping
-     * the comparison whenever either side was unmeasured made the comparator inconsistent:
-     * a huge row beat an unmeasured one, the unmeasured one *tied* an in-band one, and the
-     * huge row lost to that same in-band row. `Array.sort` with a contradiction like that
-     * returns implementation-defined output, so the identical pool ordered differently
-     * depending on the order it arrived in — the same failure `markSupersededVersions` was
-     * extracted to avoid.
-     *
-     * Unmeasured therefore ranks *with* the wanted band rather than beside it: never
-     * penalised for a size nobody published, and still ahead of a row measured out of band.
-     *
      * The band is a **ceiling, not an exact match**. "Standard" is a statement about what is
      * too big, and a user who picks it plainly accepts a smaller encode — matching the band
      * exactly meant a pool holding only `mini` and `huge` rows tied on this gate and fell
      * through to raw score, which then chose the biggest release in the pool. Measured on
      * Hellsing Ultimate: a 63 GB remux beat an 8.5 GB encode because neither was `standard`.
+     *
+     * Rank is per-row (never a pairwise exemption) so the comparator stays transitive —
+     * the same failure `markSupersededVersions` was extracted to avoid.
      */
     const rank = (band) => {
-      if (band === 'unknown') return 0
+      /**
+       * Unknown sits behind every measured in-band row and ahead of measured overflow.
+       *
+       * Ranking unknown with the wanted band (return 0) made a curated SeaDex row with no
+       * published size beat a measured standard encode — and on Frieren, AutoGrab took an
+       * UNKNOWN curated release while a STANDARD alternative existed. Unmeasured is not
+       * "probably fine"; it is information we failed to obtain. Fill sizes for curated
+       * rows upstream (`curatedSize.js`); until then, prefer anything actually measured
+       * under the ceiling.
+       */
+      if (band === 'unknown') return SIZE_BAND_NAMES.length
       const i = SIZE_BAND_NAMES.indexOf(band)
       const want = SIZE_BAND_NAMES.indexOf(opts.preferredSizeBand)
-      if (i < 0 || want < 0) return 0
+      if (i < 0 || want < 0) return SIZE_BAND_NAMES.length
       // At or below the ceiling, closest first: "Standard" means standard, then mini, then
       // tiny — accepting a smaller encode without preferring one. A flat "at or below"
       // tied all three and let raw score hand a 250 MB rip to someone who asked for 1.5 GB.
       if (i <= want) return want - i
       /**
        * Above the ceiling: still ordered, still closest first, and always behind every row
-       * that fits.
+       * that fits — and behind unmeasured rows too, so a known huge remux is never chosen
+       * over "we don't know" when the preference is standard.
        *
        * Lumping the whole overflow at one rank made the preference vanish exactly when it
        * mattered. Nothing in a Hellsing Ultimate pool is `tiny`, so every row tied here and
        * the raw score decided — and the score's answer to "I want under 300 MB per episode"
-       * was a 14.8 GB AV1 encode, the *largest* thing that survived the other gates. Asking
-       * for the smallest band and being handed the biggest file is not a soft preference
-       * failing gracefully, it is the setting doing the opposite of what it says.
-       *
-       * The band is a ceiling, so overflow is a miss either way; ordering it just means the
-       * miss is by as little as possible. It stays a preference, not a filter — an
-       * out-of-band row is still downloaded when it is all there is.
+       * was a 14.8 GB AV1 encode, the *largest* thing that survived the other gates.
        */
       return SIZE_BAND_NAMES.length + (i - want)
     }

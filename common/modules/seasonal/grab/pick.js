@@ -13,6 +13,7 @@ import { preferenceRank, compareReleaseCandidates, aliveRank, toRankCandidate, m
 import { matchesPreferredResolution, resolutionLadder } from './releaseQuality.js'
 import { sortEngineFromSettings } from './sortEngine.js'
 import { usenetDownloadReady } from './usenetReady.js'
+import { hydrateCuratedUnknownSizes } from './curatedSize.js'
 
 /**
  * @typedef {Object} PickAttempt
@@ -158,6 +159,11 @@ export async function pickAcceptableRelease (items, target, settings = getSeason
   /** @type {Record<string, number>} */
   const reasons = {}
   let rejected = 0
+
+  // Curated rows with no size yet: read it from the .torrent before the size-band gate
+  // runs. SeaDex usually already published file lengths (filled in cascade); this is the
+  // fallback for the few that did not. Non-curated rows are left alone.
+  await hydrateCuratedUnknownSizes(items || [])
 
   /** @type {Array<{
    *   item: import('./types.js').NyaaItem,
