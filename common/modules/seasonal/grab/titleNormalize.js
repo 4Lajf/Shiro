@@ -3932,21 +3932,23 @@ export function titlesLooselyMatch (a, b) {
   // gate below rejects every release that adds Movie/year tags. Allow when the brand
   // is a whole token of the longer side — not a prefix crumb (`One` ⊂ `One Piece`).
   //
-  // KNOWN GAP — one-word titles that are also ordinary words match unrelated shows that
-  // merely contain the word. AniList's English title for the 1997 `Berserk` is the bare
-  // word, so `Boushoku no Berserk` (2023) matches it; a release of the 2023 show carrying
-  // neither a year nor a season marker gets through both recency checks as well.
-  //
-  // Two narrowings were measured against the probe corpus and both are worse than the gap:
+  // One-word titles that are also ordinary words will match unrelated shows that merely
+  // contain the word, and that cannot be fixed here. AniList's English title for the 1997
+  // `Berserk` is the bare word, so `Boushoku no Berserk` (2023) matches it. Two narrowings
+  // were measured against the probe corpus and both are worse than the collision:
   //  * requiring the brand to be the longer side's *head* token, and
   //  * requiring every other token to be a release/format tag (`Windaria Movie 1986`),
   // each of which cost ~1850 correct acceptances across ~36k real release names with zero
   // new rejections of anything wrong. The branch's actual load is short alt titles from
   // ani-mappings — `takagi`, `nanoha`, `Pretear`, `DieBuster` — sitting mid-line inside the
   // full official title, which is structurally identical to the Berserk collision. Nothing
-  // in the two strings separates them; only the real catalog does, and per-franchise
-  // hardcoding is out (the global title-override list was deliberately removed — see
-  // `titleOverrides.js`). Users hitting this have the per-show "Fix the search" override.
+  // in *these two strings* separates them, and per-franchise hardcoding is out (the global
+  // title-override list was deliberately removed — see `titleOverrides.js`).
+  //
+  // So the separation happens one level up, where the whole target title set is in hand:
+  // `unaccountedBrandContext` rejects a release that reached this branch and still names a
+  // word the entry has never gone by, bound to the brand as a possessive. Keep this branch
+  // permissive; that check is what makes it safe.
   {
     const oneTok = (s) =>
       String(s || '')
@@ -4251,6 +4253,91 @@ export function unaccountedSequelMarker (releaseTitle, targetTitles, wantedEpiso
   return extras.find((t) => rx.test(t)) || null
 }
 
+/** Japanese genitive/topic particles that bind a preceding noun to the word after them. */
+const GENITIVE_PARTICLE_RE = /^(?:no|na|ga|wa|wo|ni|e)$/
+
+/**
+ * Release tokens with the grammar left in — `releaseIdentityTokens` drops the particles,
+ * which is right for counting identity words and wrong for reading title structure.
+ * @param {string} s
+ */
+function releaseTokensWithParticles (s) {
+  let out = String(s || '')
+  for (const rx of RELEASE_NUMBER_NOISE) out = out.replace(rx, ' ')
+  return out
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, ' ')
+    .split(' ')
+    .filter(Boolean)
+}
+
+/**
+ * A target title of the shape the one-word-brand branch in `titlesLooselyMatch` keys on:
+ * a single latin token of 6–9 folded characters (`Berserk`, `Windaria`, `Pretear`).
+ * @param {string} t
+ */
+function isOneWordBrandTitle (t) {
+  const f = matchForms(t)
+  if (!f.latin) return false
+  if (String(f.latin).trim().split(/\s+/).filter(Boolean).length !== 1) return false
+  const k = f.body || foldAlnum(f.latin)
+  return k.length >= 6 && k.length <= 9
+}
+
+/**
+ * The word a release carries that no target title explains, when the *only* thing the
+ * release matched on was a bare one-word brand title.
+ *
+ * The one-word-brand branch in `titlesLooselyMatch` accepts its brand as a whole token
+ * anywhere in the longer side, which is right for the short ani-mappings alts it exists
+ * for (`nanoha` inside `Mahou Shoujo Lyrical Nanoha`) and wrong when the brand is also an
+ * ordinary word: AniList's English title for the 1997 `Berserk` is the bare word, so
+ * `Boushoku no Berserk` (2023) matched it, and a release of the 2023 show naming neither a
+ * year nor a season slipped both recency checks too.
+ *
+ * Narrowing the branch itself was measured at -1853 / +0 and rejected — pairwise, the two
+ * strings genuinely do not separate. This reads the same situation with more information:
+ * the *whole* target title set, the way `unaccountedSequelMarker` above already does. A
+ * release that names the show under a longer title matches that longer title directly and
+ * never reaches here.
+ *
+ * What counts as evidence is deliberately narrow. Taking *any* unaccounted word off the
+ * line costs -1335 (measured): a release name is full of words no title explains — source
+ * tags the noise list happens not to carry (`dvdrip`, `webdl`), uploader handles
+ * (`AniPlague`, `SoftSub`), foreign-language leaders. So the word has to be bound to the
+ * brand by title grammar rather than merely present: a genitive particle on the left
+ * (`Boushoku no Berserk`, `Goumon Baito-kun no Nichijou`) or `of` on the right (`Berserk
+ * of Gluttony`). That construction makes the brand the *head noun of a longer name*, which
+ * is the whole shape of the collision; no release of the show itself pins a foreign content
+ * word to its own title that way, which is why the format-tag noise stops counting.
+ *
+ * @param {string} releaseTitle
+ * @param {string[]} targetTitles
+ * @returns {string | null}
+ */
+export function unaccountedBrandContext (releaseTitle, targetTitles) {
+  if (!releaseTitle || !targetTitles?.length) return null
+  const matching = targetTitles.filter((t) => titlesLooselyMatch(releaseTitle, t))
+  // Nothing matched, or something richer than a bare brand did — not this branch's doing.
+  if (!matching.length || !matching.every(isOneWordBrandTitle)) return null
+
+  const brands = new Set(matching.map((t) => matchForms(t).body || foldAlnum(matchForms(t).latin)))
+  const accounted = new Set(targetTitles.flatMap((t) => releaseIdentityTokens(t)))
+  // Particles survive here (`releaseIdentityTokens` drops them) — they are the signal.
+  const toks = releaseTokensWithParticles(releaseTitle)
+  /** A word that could head a title, as opposed to a crumb or a stray digit run. */
+  const content = (t) => !!t && /^[a-z]{5,}$/.test(t) && !TITLE_NOISE_TOKENS.has(t) && !accounted.has(t)
+
+  for (let i = 0; i < toks.length; i++) {
+    if (!brands.has(toks[i])) continue
+    // "<word> no <brand>" — the brand is the possessed noun of someone else's title.
+    if (GENITIVE_PARTICLE_RE.test(toks[i - 1] || '') && content(toks[i - 2])) return toks[i - 2]
+    // "<brand> of <word>" — the English rendering of the same construction.
+    if (/^of$/.test(toks[i + 1] || '') && content(toks[i + 2])) return toks[i + 2]
+  }
+  return null
+}
+
 /**
  * @param {string} releaseTitle
  * @param {string[]} targetTitles
@@ -4319,6 +4406,9 @@ export function releaseMatchesTargetTitles (releaseTitle, targetTitles, opts = {
   // A leftover sequel marker that no target title accounts for is the missing signal.
   const supersetMarker = unaccountedSequelMarker(releaseTitle, targetTitles, opts.wantedEpisodes)
   if (supersetMarker) return false
+  // A bare one-word brand is the whole of the match, and the release names something else
+  // besides ("Boushoku no Berserk" against the 1997 "Berserk").
+  if (unaccountedBrandContext(releaseTitle, targetTitles)) return false
   // Compare against parsed anime title when possible — caller may pass full Nyaa line;
   // fold still works on full lines but prefer matching the anime stem portion.
   return targetTitles.some((t) => {

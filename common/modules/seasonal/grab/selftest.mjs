@@ -23,6 +23,7 @@ import {
   expandTitleVariants,
   releaseMatchesTargetTitles,
   unaccountedSequelMarker,
+  unaccountedBrandContext,
   foldParticles,
   foldAlnum,
   titlesLooselyMatch,
@@ -2480,6 +2481,72 @@ ok('sequel markers reject supersets that containment alone cannot', () => {
   // Batch ranges are coverage, not markers.
   assert.equal(unaccountedSequelMarker('[Exiled-Destiny] Towanoquon Movie 1-6 [BD]', ['Towa no Quon'], [1]), null)
   assert.equal(unaccountedSequelMarker('[Erai-raws] Kokoro Connect - 01 ~ 13 [1080p]', ['Kokoro Connect'], [1]), null)
+})
+
+ok('one-word brand titles do not claim releases that merely contain the word', () => {
+  // AniList's English title for the 1997 show is the bare word, so the one-word-brand
+  // branch in titlesLooselyMatch accepts it as a token of any longer title.
+  const berserk = ['Kenpuu Denki Berserk', 'Berserk', 'Kenfu Denki Berserk', 'Sword-Wind Chronicle Berserk']
+  assert.equal(titlesLooselyMatch('Berserk', 'Boushoku no Berserk'), true, 'the branch itself is unchanged')
+  assert.equal(
+    unaccountedBrandContext('[SubsPlease] Boushoku no Berserk - 01 (1080p) [A1B2C3D4].mkv', berserk),
+    'boushoku'
+  )
+  assert.equal(
+    unaccountedBrandContext('[Judas] Berserk of Gluttony - S01E03 [1080p][HEVC x265 10bit].mkv', berserk),
+    'gluttony',
+    'the English rendering of the same construction'
+  )
+  assert.equal(
+    releaseMatchesTargetTitles('[Erai-raws] Boushoku no Berserk - 05 [1080p][Multiple Subtitle].mkv', berserk, {}),
+    false
+  )
+  // Real releases of the 1997 show keep matching, under both the brand and the full title.
+  assert.equal(
+    releaseMatchesTargetTitles('[ANThology] Berserk - 03 (BDRip 1440x1080 x264 FLAC) [DEADBEEF].mkv', berserk, {}),
+    true
+  )
+  assert.equal(
+    releaseMatchesTargetTitles('[Judas] Kenpuu Denki Berserk - 12 [BD 1080p].mkv', berserk, {}),
+    true
+  )
+
+  // Same shape across the corpus: the brand is the possessed noun of another show's title.
+  assert.equal(
+    releaseMatchesTargetTitles('[SubsPlease] 29-sai Dokushin Chuuken Boukensha no Nichijou (01-12) (1080p) [Batch]', ['Nichijou', 'Nichijou - My Ordinary Life'], {}),
+    false
+  )
+  assert.equal(
+    releaseMatchesTargetTitles('[Anime Land] Misaki no Mayoiga (BDRip 1080p HEVC QAAC) [83C36778].mkv', ['Mayoiga'], {}),
+    false
+  )
+  assert.equal(
+    releaseMatchesTargetTitles('[ToonsHub] Harmony of Mille-Feuille S01E01 1080p AMZN WEB-DL DDP2.0 H.264', ['Harmony', 'Project Itoh'], {}),
+    false
+  )
+
+  // Evidence has to be bound to the brand by title grammar. Source tags, uploader handles
+  // and foreign-language leaders are unaccounted words too, and taking those costs -1335.
+  assert.equal(
+    unaccountedBrandContext('Gunbuster 2 ~Diebuster~ 01-06 FULL DVDRip X.264 AC3 Sub.ENG - ETB', ['Top wo Nerae 2! DIEBUSTER', 'Gunbuster 2', 'DieBuster']),
+    null
+  )
+  assert.equal(
+    unaccountedBrandContext('Миг за мигом / Kokkoku [01x01-06 из 12] (2018) BDRip 1080p | AniPlague', ['Kokkoku', 'KOKKOKU']),
+    null
+  )
+  assert.equal(
+    unaccountedBrandContext('Ultraman.S01E01-13.WebDL.1080p.x264-Ita.Jap.Eng.AC3-SoftSub.By.Pippomix72', ['ULTRAMAN', 'Ultraman']),
+    null
+  )
+  // A title the entry actually goes by explains its own words.
+  assert.equal(
+    unaccountedBrandContext('[ARR] Wakakusa no Charlotte - 01.mkv', ['Charlotte', 'Wakakusa no Charlotte']),
+    null
+  )
+  // Nothing to say when the match never rested on a bare brand.
+  assert.equal(unaccountedBrandContext('[Judas] Kenpuu Denki Berserk - 12 [BD 1080p].mkv', berserk), null)
+  assert.equal(unaccountedBrandContext('Boushoku no Berserk - 01', ['Totally Unrelated Show']), null)
 })
 
 ok('short title mono matches release and stays searchable', () => {
