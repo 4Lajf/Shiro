@@ -10,7 +10,7 @@
     compareReleaseCandidates
   } from '@/modules/seasonal/grab/rankCandidates.js'
   import { enrichResultScores, sortEngineFromSettings, compareSortPrelude } from '@/modules/seasonal/grab/sortEngine.js'
-  import { diversifyTop, crownBestRelease, dedupeByIdentity, episodeMinutesForSize } from '@/modules/seasonal/grab/variety.js'
+  import { arrangeLadder, crownBestRelease, dedupeByIdentity, episodeMinutesForSize } from '@/modules/seasonal/grab/variety.js'
   import { foldGroup } from '@/modules/seasonal/grab/groupAffinity.js'
   import { nowPlaying as currentMedia } from '@/components/MediaHandler.svelte'
   import { animeSchedule } from '@/modules/anime/animeschedule.js'
@@ -305,37 +305,32 @@
     if (sort === 'best' || sort === 'seeders' || !sort) crownBestRelease(sorted)
 
     /**
-     * Arrange the head of the list to show as many kinds of release as it contains.
+     * Arrange the head of the list as the section ladder.
      *
      * Applied *after* crowning, so the "Best Release" badge stays on the release the
-     * comparator actually rates highest even when variety shows something else first. The
+     * comparator actually rates highest even when the ladder shows something else first. The
      * two answer different questions: the badge says which is best, the order says what your
-     * options are. Every download still takes the comparator's pick.
+     * options are.
+     *
+     * The crowned row is no longer force-pinned into the head. It was, because the release
+     * AutoGrab would take was frequently nowhere near the top — outside the visible ten on 8
+     * of 30 shows measured. The ladder retires that problem rather than patching it: AutoGrab
+     * runs this same arrangement and takes row 1, so its pick is the top row by construction.
+     * Keeping the pin would also have inserted a seventh, unnamed section into a list whose
+     * whole point is that every position has a stated reason.
      *
      * Only in the score-ordered modes. "Smallest", "Newest" and friends are explicit
      * requests for one axis, and reordering those would ignore what the user asked for.
      */
     const diversified = (sort === 'best' || !sort)
-      ? diversifyTop(sorted, {
+      ? arrangeLadder(sorted, {
         // Scale size-band variety by this title's runtime (movies vs 24-min TV).
         episodeMinutes: episodeMinutesForSize(search?.media),
-        // Rows that lead for reasons unrelated to variety: an alive curated pick, the
-        // comparator's own winner, or the group this show is pinned or was last taken from.
-        // Reordering those would override a decision with a presentational choice.
-        //
-        // The crowned row is pinned so it sits *directly below* the SeaDex rows instead of
-        // being scattered into the variety head. Pinned rows keep their ranked order among
-        // themselves, and the comparator already places an alive SeaDex pick above
-        // everything else — so "curated first, then the best match" falls out of the
-        // existing order rather than needing a second sort.
-        //
-        // It also fixes a practical problem: the badge said "Best Release" while variety had
-        // pushed that row halfway down the list, and the release AutoGrab would take was
-        // frequently nowhere near the top. Measured over 30 shows, AutoGrab's pick was
-        // outside the visible top 10 on 8 of them.
-        pinned: (r) => (r.seadex && aliveRank(r) > 0) ||
-          r.type === 'best' ||
-          (!!preferredGroup && foldGroup(r.parseObject?.release_group) === foldGroup(preferredGroup))
+        // Section 1: the group this show is pinned to or was last actually taken from.
+        lastGroup: preferredGroup ? foldGroup(preferredGroup) : '',
+        // Section 2. Alive is part of the predicate, not an afterthought — a curated pick
+        // nobody is seeding is a recommendation the list cannot honour.
+        curated: (r) => !!r.seadex && aliveRank(r) > 0
       })
       : sorted
 

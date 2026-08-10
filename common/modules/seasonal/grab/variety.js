@@ -65,17 +65,43 @@ export const MAX_PER_GROUP_IN_TOP = 1
 export const MAX_DISC_IN_TOP = 3
 
 /**
- * Slots reserved for an actual fansub group.
+ * Slots reserved for actual fansub groups.
  *
- * Fansub releases are a different kind of thing from the re-encodes that dominate a modern
- * pool: an original translation with typeset signs and songs, rather than a re-mux of a
- * streaming service's subtitles. They are also rare — a handful of groups still working, a
- * few releases each — so on score alone they are buried under fifty Erai-raws and SubsPlease
- * rips of the same episode, which is exactly the uniformity the variety pass exists to break.
- *
- * One slot. There are seldom two worth showing, and the list belongs to the whole pool.
+ * Three, up from the single slot the variety pass reserved. One slot answers "does a fansub
+ * of this exist"; it does not let anyone *choose* between fansubs, which on a show with a
+ * living fansub scene is the choice that matters most. Three is affordable now the head is
+ * twenty, and is bounded rather than "all fansubs" because on a popular back-catalogue show
+ * the fansub population runs to dozens — enough to consume the whole head and leave every
+ * section below it unrendered.
  */
-export const FANSUB_LEAD_SLOTS = 1
+export const FANSUB_SLOTS = 3
+
+/**
+ * Slots reserved for the named simulcast rippers.
+ *
+ * Two guaranteed names plus one alternate, so three. The section collapses to zero on any
+ * pre-2016 show, which is what makes a promise this large affordable.
+ */
+export const RIPPER_SLOTS = 3
+
+/**
+ * Rippers guaranteed a slot when present, folded as `groupKey` folds.
+ *
+ * Not a quality ranking — these are the two names a viewer following a currently-airing show
+ * looks for by reflex, and the list should answer "is it up from the usual place yet?"
+ * without being searched. Deliberately a short, named list rather than a computed class:
+ * `isFansubGroup` already separates fansubs from rippers, but *which* rippers a person
+ * recognises is a fact about the audience, not about the release.
+ */
+const GUARANTEED_RIPPERS = ['erairaws', 'subsplease']
+
+/**
+ * Ripper preference ladders — the first name present claims the slot, the rest do not.
+ *
+ * ASW and EMBER occupy the same position for the same viewer, so guaranteeing both would
+ * spend two slots to say one thing. ASW first, EMBER when ASW has nothing.
+ */
+const RIPPER_ALTERNATES = [['asw', 'ember']]
 
 /** Source classes that count against `MAX_DISC_IN_TOP`. */
 const DISC_SOURCES = new Set(['bd', 'remux'])
@@ -400,44 +426,69 @@ export function dedupeByIdentity (rows) {
 }
 
 /**
- * Arrange the head of an already-ranked list to show as many kinds of release as possible.
+ * Arrange the head of an already-ranked list as an explicit section ladder.
  *
  * Takes the comparator's order as given — every candidate's *quality* judgement is already
  * made, and this only chooses which of the good ones to show first. The list is never
  * filtered: everything not promoted keeps its ranked position behind the arranged head, so
  * no release becomes unreachable.
  *
+ * Six sections, each with a stated reason to exist, claiming in order:
+ *
+ * | # | Section  | Slots | Rule                                                         |
+ * |---|----------|-------|--------------------------------------------------------------|
+ * | 1 | recent   | 0–1   | the group this show was last actually taken from             |
+ * | 2 | seadex   | 0–n   | curated rows, alive only                                     |
+ * | 3 | fansub   | 0–3   | `isFansubGroup`; distinct profiles first, then best score    |
+ * | 4 | disc     | 0–2   | best remux, then best Blu-ray encode                         |
+ * | 5 | ripper   | 0–3   | the named simulcast rippers                                  |
+ * | 6 | (none)   | rest  | the profile fill, then ranked order                          |
+ *
+ * **A claimed row is removed from the pool and cannot be claimed again.** That is what makes
+ * the section badge in the card meaningful — exactly one section applies to any row — and it
+ * is why the sections rarely sum to their maximum. They overlap heavily: the recently
+ * selected row is nearly always a row some later section would have taken anyway, and SeaDex
+ * curates fansub encodes and Blu-ray releases, so promoting it above section 3 means the
+ * fansub slots hold the *second* through *fourth* best fansubs. That is intended.
+ *
+ * Sections 1–5 are all **identity**-based — who released it. Nothing in them is shape-based,
+ * so section 6 must keep the profile fill: it is the only thing that guarantees the mini and
+ * tiny tier appears at all, since on a disc-heavy pool plain score order fills the tail with
+ * more disc.
+ *
  * @param {any[]} ranked already sorted best-first
- * @param {{ pinned?: (candidate: any) => boolean, topN?: number, bdLead?: number, perGroup?: number, maxDisc?: number, fansubLead?: number, episodeMinutes?: number | null }} [opts]
+ * @param {{ lastGroup?: string, curated?: (candidate: any) => boolean, topN?: number, bdLead?: number, perGroup?: number, maxDisc?: number, fansubSlots?: number, ripperSlots?: number, episodeMinutes?: number | null }} [opts]
  * @returns {any[]}
  */
-export function diversifyTop (ranked, opts = {}) {
+export function arrangeLadder (ranked, opts = {}) {
   const list = Array.isArray(ranked) ? ranked.slice() : []
+  // Stale tags are worse than none: these rows survive a re-sort, and a badge naming a
+  // section that no longer claimed the row would be a confident lie rather than a gap.
+  for (const c of list) if (c && typeof c === 'object') c.ladderSection = null
   if (list.length < 3) return list
 
   const topN = Math.max(0, opts.topN ?? VARIETY_TOP_N)
   const bdLead = Math.max(0, opts.bdLead ?? BD_LEAD_SLOTS)
   const perGroup = Math.max(1, opts.perGroup ?? MAX_PER_GROUP_IN_TOP)
   const maxDisc = Math.max(0, opts.maxDisc ?? MAX_DISC_IN_TOP)
-  const fansubLead = Math.max(0, opts.fansubLead ?? FANSUB_LEAD_SLOTS)
+  const fansubSlots = Math.max(0, opts.fansubSlots ?? FANSUB_SLOTS)
+  const ripperSlots = Math.max(0, opts.ripperSlots ?? RIPPER_SLOTS)
   const episodeMinutes = opts.episodeMinutes
   if (!topN) return list
 
   /**
-   * Rows the user or a curator already decided about — the recently played release, the
-   * group this show was last taken from, an alive SeaDex pick. Those lead for reasons that
-   * have nothing to do with variety, and reordering them would override a stated preference
-   * with a presentational one.
+   * Curation is passed in rather than read here.
+   *
+   * "Alive" lives in `rankCandidates.js`, which pulls in most of the grab module; importing
+   * it would cost this file the plain-Node loadability the selftest depends on. The caller
+   * already holds both facts, so it states the predicate instead.
    */
-  const isPinned = typeof opts.pinned === 'function' ? opts.pinned : () => false
-  /** @type {any[]} */
-  const head = []
-  /** @type {any[]} */
-  const pool = []
-  for (const c of list) (isPinned(c) ? head : pool).push(c)
+  const isCurated = typeof opts.curated === 'function' ? opts.curated : () => false
+  const lastKey = String(opts.lastGroup || '').trim().toLowerCase().replace(/[^a-z0-9]/g, '')
 
-  const slots = topN - head.length
-  if (slots <= 0) return [...head, ...pool]
+  /** @type {any[]} */
+  const pool = list
+  const slots = topN
 
   const taken = new Set()
   const profiles = new Set()
@@ -480,14 +531,27 @@ export function diversifyTop (ranked, opts = {}) {
 
   const isDiscRow = (candidate) => factsFor(candidate).disc
 
-  const claim = (candidate, index) => {
+  /**
+   * @param {any} candidate
+   * @param {number} index
+   * @param {string | null} [section] the ladder section claiming it; `null` is section 6,
+   *   which deliberately carries no badge — the absence is the signal.
+   */
+  const claim = (candidate, index, section = null) => {
     const f = factsFor(candidate)
     taken.add(index)
     profiles.add(f.profile)
     if (f.group) groupCounts.set(f.group, (groupCounts.get(f.group) || 0) + 1)
     if (f.disc) discCount++
+    if (candidate && typeof candidate === 'object') candidate.ladderSection = section
     arranged.push(candidate)
   }
+
+  /**
+   * First unclaimed row satisfying `want`, in ranked order.
+   * @param {(candidate: any, index: number) => boolean} want
+   */
+  const firstFree = (want) => pool.findIndex((c, idx) => !taken.has(idx) && want(c, idx))
 
   const groupIsFull = (candidate) => {
     const { group } = factsFor(candidate)
@@ -507,29 +571,104 @@ export function diversifyTop (ranked, opts = {}) {
    */
   const discIsFull = () => discCount >= maxDisc
 
-  // 1. Disc sources lead, bounded. Best remux and best Blu-ray encode, in that order, so the
-  //    two disc kinds are both represented rather than the top two encodes of one kind.
+  /**
+   * Section 1 — the group this show was last actually taken from.
+   *
+   * One row, not all of that group's rows: the point is that the choice already made is
+   * visible and reachable, not that one group takes the shelf. It costs the ladder almost
+   * nothing, because this row is nearly always one a later section would have claimed
+   * anyway; the only thing it spends is that it does not appear a second time.
+   */
+  if (arranged.length < slots && lastKey) {
+    const i = firstFree((c) => factsFor(c).group === lastKey)
+    if (i >= 0) claim(pool[i], i, 'recent')
+  }
+
+  /**
+   * Section 2 — curated rows, alive only, unbounded.
+   *
+   * Above fansubs rather than below, which is the one ordering choice here with a visible
+   * consequence: SeaDex usually *is* the best fansub encode, so section 3 holds the second
+   * through fourth best. Unbounded because a curator naming two or three releases for a show
+   * is stating that all of them are worth seeing, and truncating that says otherwise.
+   */
+  while (arranged.length < slots) {
+    const i = firstFree((c) => isCurated(c))
+    if (i < 0) break
+    claim(pool[i], i, 'seadex')
+  }
+
+  /**
+   * Section 3 — fansubs, three slots, distinct kinds preferred.
+   *
+   * Fansub releases are a different kind of thing from the re-encodes that dominate a modern
+   * pool: an original translation with typeset signs and songs, rather than a re-mux of a
+   * streaming service's subtitles. They are also rare — a handful of groups still working, a
+   * few releases each — so on score alone they are buried under fifty rips of the same
+   * episode, which is exactly the uniformity this pass exists to break.
+   *
+   * Three from *different* profiles before three from the same one: a group's 1080p and
+   * 720p encodes of one release are two rows saying the same thing, and spending the whole
+   * section on them buries the other groups this section exists to surface. When there is
+   * no unseen profile left the cap falls back to best score, so the slots still fill.
+   */
+  let fansubsTaken = 0
+  const fansubProfiles = new Set()
+  while (fansubsTaken < fansubSlots && arranged.length < slots) {
+    let i = firstFree((c) => factsFor(c).fansub && !fansubProfiles.has(factsFor(c).profile))
+    if (i < 0) i = firstFree((c) => factsFor(c).fansub)
+    if (i < 0) break
+    fansubProfiles.add(factsFor(pool[i]).profile)
+    claim(pool[i], i, 'fansub')
+    fansubsTaken++
+  }
+
+  /**
+   * Section 4 — the disc pair: best remux, then best Blu-ray encode.
+   *
+   * In that order so the two disc *kinds* are both represented rather than the top two
+   * encodes of one. Blu-ray leads its own section because it is a better *source* outright
+   * rather than a better encode of the same source — a different master, not a judgement
+   * call. Two slots, not more: a popular show can have forty Blu-ray encodes, and letting
+   * them take the shelf reproduces the uniformity this exists to break.
+   */
+  let discTaken = 0
   for (const want of ['remux', 'bd']) {
-    if (arranged.length >= Math.min(bdLead, slots)) break
-    const i = pool.findIndex((c, idx) =>
-      !taken.has(idx) && detectSourceClass(c?.title || '', c?.parseObject || c?.parsed || null) === want
+    if (discTaken >= bdLead || arranged.length >= slots) break
+    const i = firstFree((c) =>
+      detectSourceClass(c?.title || '', c?.parseObject || c?.parsed || null) === want
     )
-    if (i >= 0) claim(pool[i], i)
+    if (i >= 0) { claim(pool[i], i, 'disc'); discTaken++ }
   }
 
-  // 1b. One slot for a real fansub group, if the pool has one at all.
-  //
-  //     After the disc lead rather than before it: a Blu-ray is a better *source*, which is
-  //     an objective difference, while a fansub is a different *kind of thing* — the reason
-  //     to show it is that it exists, not that it scores well. It would otherwise never
-  //     surface: the groups still working release a handful of episodes against dozens of
-  //     re-encodes of the same source.
-  if (arranged.length < slots && fansubLead > 0) {
-    const i = pool.findIndex((c, idx) => !taken.has(idx) && factsFor(c).fansub)
-    if (i >= 0) claim(pool[i], i)
+  /**
+   * Section 5 — the named simulcast rippers.
+   *
+   * These are the groups a viewer following a currently-airing show recognises by name, and
+   * "is it out from the usual place yet?" is a question the list should answer without being
+   * searched. Guaranteed *if present, and alive* — they are simulcast rippers and simply do
+   * not exist for a pre-2016 show, which is why this section collapses to zero on the back
+   * catalogue and why the head can afford to promise it three slots.
+   *
+   * The alternates are a preference ladder, not two guarantees: ASW and EMBER occupy the
+   * same position for the same viewer, so one slot goes to whichever is present, preferring
+   * ASW.
+   */
+  let rippersTaken = 0
+  const claimRipper = (key) => {
+    if (rippersTaken >= ripperSlots || arranged.length >= slots) return false
+    const i = firstFree((c) => factsFor(c).group === key)
+    if (i < 0) return false
+    claim(pool[i], i, 'ripper')
+    rippersTaken++
+    return true
+  }
+  for (const key of GUARANTEED_RIPPERS) claimRipper(key)
+  for (const alternates of RIPPER_ALTERNATES) {
+    for (const key of alternates) if (claimRipper(key)) break
   }
 
-  // 2. Fill the rest with the best candidate of each kind not yet represented. Only rows we
+  // 6. Fill the rest with the best candidate of each kind not yet represented. Only rows we
   //    can actually describe compete for these slots — see `isIdentifiable`.
   while (arranged.length < slots) {
     let pick = pool.findIndex((c, idx) =>
@@ -545,18 +684,18 @@ export function diversifyTop (ranked, opts = {}) {
         !(discIsFull() && factsFor(c).disc)
       )
     }
-    // Nothing new left to show at all — phase 3 finishes the head.
+    // Nothing new left to show at all — the ranked pass below finishes the head.
     if (pick < 0) break
     claim(pool[pick], pick)
   }
 
   /**
-   * 3. Head still short: finish it in ranked order, still honouring the disc cap.
+   * Head still short: finish it in ranked order, still honouring the disc cap.
    *
-   * Without this the cap is undone the moment it bites. Phase 2 stops as soon as no new
-   * *kind* remains, and everything unarranged is appended in plain ranked order — which on a
-   * disc-heavy pool is more disc, straight back into the visible head. The cap would bound
-   * the arrangement and change nothing the user sees.
+   * Without this the cap is undone the moment it bites. The fill above stops as soon as no
+   * new *kind* remains, and everything unarranged is appended in plain ranked order — which
+   * on a disc-heavy pool is more disc, straight back into the visible head. The cap would
+   * bound the arrangement and change nothing the user sees.
    *
    * Non-disc rows are preferred only while the cap is exceeded; once no non-disc row is
    * left, disc rows fill the rest rather than leaving the head short.
@@ -569,7 +708,7 @@ export function diversifyTop (ranked, opts = {}) {
   }
 
   const rest = pool.filter((_, idx) => !taken.has(idx))
-  return [...head, ...arranged, ...rest]
+  return [...arranged, ...rest]
 }
 
 /**

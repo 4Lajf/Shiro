@@ -10,7 +10,7 @@ import assert from 'node:assert/strict'
 import { acceptCandidate, inQuietHours, groupLadder, configuredGroup, groupLadderRungs, groupLadderAt, groupAdmissibleNow, heldForGroupDetail } from './filters.js'
 import { isAiringOrJustFinished, airingWindowState, finishedCouldAirIn } from './airing.js'
 import { missingEpisodeList, runMissingSequence } from './runMissing.js'
-import { diversifyTop, varietyProfile, sizeBand, isIdentifiable, crownBestRelease, dedupeByIdentity, episodeMinutesForSize, bytesPerEpisode, filmsCoveredFromTitle, VARIETY_TOP_N } from './variety.js'
+import { arrangeLadder, varietyProfile, sizeBand, isIdentifiable, crownBestRelease, dedupeByIdentity, episodeMinutesForSize, bytesPerEpisode, filmsCoveredFromTitle, VARIETY_TOP_N } from './variety.js'
 import { isFansubGroup, fansubGroupsForShow, ensureFansubGroups, isValidFansubPayload, resetFansubGroupsForTest } from './fansubTier.js'
 import { detectSourceClass } from './releaseQuality.js'
 import { buildSearchQueries } from './searchQueries.js'
@@ -1762,7 +1762,7 @@ ok('the modal head shows as many kinds of release as the results contain', () =>
     c('Epsilon', 'Show - 01 [WEBRip 1080p AV1]', 300 * 1024 * 1024),
     c('Zeta', 'Show - 01 [HDTV 720p]', 700 * 1024 * 1024)
   ]
-  const out = diversifyTop(ranked, { topN: 5, bdLead: 2, perGroup: 1 })
+  const out = arrangeLadder(ranked, { topN: 5, bdLead: 2, perGroup: 1 })
   assert.equal(out.length, ranked.length, 'nothing is dropped, only reordered')
 
   // Disc sources lead, and both disc *kinds* are represented rather than two encodes of one.
@@ -1790,7 +1790,7 @@ ok('unattributed releases do not all count as one group', () => {
     c('No Group', 'Show - 01 [WEBRip 1080p AV1]', 300 * 1024 * 1024),
     c('Erai-raws', 'Show - 01 [HDTV 720p HEVC]', 700 * 1024 * 1024)
   ]
-  const out = diversifyTop(ranked, { topN: 4, bdLead: 1, perGroup: 1 })
+  const out = arrangeLadder(ranked, { topN: 4, bdLead: 1, perGroup: 1 })
   const headSources = out.slice(0, 4).map((r) => detectSourceClass(r.title))
   assert.ok(new Set(headSources).size >= 3, `unattributed rows must still spread: ${headSources.join(',')}`)
 })
@@ -1814,37 +1814,39 @@ ok('an unreadable release cannot claim a variety slot', () => {
     c('BDMV', 'Show', 40 * GB),
     c('Beta', 'Show - 01 1080p WEB-DL H.264', 1.4 * GB)
   ]
-  const out = diversifyTop(ranked, { topN: 3, bdLead: 1, perGroup: 1 })
+  const out = arrangeLadder(ranked, { topN: 3, bdLead: 1, perGroup: 1 })
   // The unreadable row still appears — it is never filtered — but it does not get promoted
   // ahead of a release we can actually describe.
   assert.equal(out.length, 3)
   assert.equal(out[out.length - 1].parseObject.release_group, 'BDMV')
 })
 
-ok('variety never reorders rows the user or a curator already decided about', () => {
+ok('the ladder never reorders rows the user or a curator already decided about', () => {
   const GB = 1024 ** 3
-  const mk = (group, title, size, pinned = false) => ({
+  const mk = (group, title, size, extra = {}) => ({
     title: `[${group}] ${title}`,
     parseObject: { release_group: group },
     size,
-    pinned
+    ...extra
   })
   const ranked = [
-    mk('Chosen', 'Show - 01 1080p WEB-DL', 1.4 * GB, true),
+    mk('Chosen', 'Show - 01 1080p WEB-DL', 1.4 * GB),
     mk('Alpha', 'Show S01 (BD Remux 1080p)', 20 * GB),
     mk('Beta', 'Show - 01 [WEBRip AV1]', 300 * 1024 * 1024),
     mk('Gamma', 'Show - 01 [HDTV]', 700 * 1024 * 1024)
   ]
-  const out = diversifyTop(ranked, { topN: 4, pinned: (r) => r.pinned })
-  // The recently played row, the last-chosen group and an alive SeaDex pick lead for reasons
-  // unrelated to variety; promoting a remux over them would override a stated preference.
+  const out = arrangeLadder(ranked, { topN: 4, bdLead: 1, lastGroup: 'Chosen' })
+  // Section 1 leads: the group this show was last taken from is a decision already made, and
+  // promoting a remux over it would override that with a presentational choice.
   assert.equal(out[0].parseObject.release_group, 'Chosen')
+  assert.equal(out[0].ladderSection, 'recent')
   assert.equal(detectSourceClass(out[1].title), 'remux')
+  assert.equal(out[1].ladderSection, 'disc')
 
   // Degenerate inputs must pass straight through rather than throw.
-  assert.deepEqual(diversifyTop([]), [])
-  assert.deepEqual(diversifyTop(null), [])
-  assert.equal(diversifyTop(ranked, { topN: 0 }).length, 4)
+  assert.deepEqual(arrangeLadder([]), [])
+  assert.deepEqual(arrangeLadder(null), [])
+  assert.equal(arrangeLadder(ranked, { topN: 0 }).length, 4)
 })
 
 ok('no release appears twice, by hash or by folded title', () => {
@@ -1899,9 +1901,76 @@ ok('the arranged head is twenty rows', () => {
     })
   }
   // Nothing is dropped — arranging is not filtering — and the arranged region is the head.
-  const out = diversifyTop(pool)
+  const out = arrangeLadder(pool)
   assert.equal(out.length, pool.length)
   assert.equal(new Set(out.slice(0, 20).map((r) => r.title)).size, 20)
+})
+
+ok('the ladder claims in section order, and never twice', () => {
+  const GB = 1024 ** 3
+  const mk = (group, title, extra = {}) => ({
+    title: `[${group}] ${title}`,
+    parseObject: { release_group: group },
+    size: 1.4 * GB,
+    ...extra
+  })
+  // Ranked order deliberately does *not* match ladder order, so passing is not an accident
+  // of the pool already being in the right sequence.
+  const pool = [
+    mk('SubsPlease', 'Show - 04 (1080p)'),
+    mk('Vodes', 'Show - 04 (BD 1080p x265)', { size: 3 * GB }),
+    mk('Erai-raws', 'Show - 04 [1080p][HEVC]'),
+    // SeaDex curates a fansub Blu-ray — a row that is also a section 3 and a section 4 row.
+    mk('MTBB', 'Show S01 (BD 1080p)', { seadex: true, size: 8 * GB }),
+    mk('Lulu', 'Show S01 (BD Remux 1080p AVC)', { size: 20 * GB }),
+    mk('EMBER', 'Show - 04 [1080p][AV1]', { size: 400 * 1000 * 1000 }),
+    mk('Commie', 'Show - 04 [720p]', { size: 700 * 1000 * 1000 }),
+    mk('ASW', 'Show - 04 [1080p]'),
+    mk('smol', 'Show S01 (BD 720p AV1)', { size: 500 * 1000 * 1000 }),
+    mk('SubsPlease', 'Show - 04 (720p)', { size: 700 * 1000 * 1000 })
+  ]
+  const out = arrangeLadder(pool, { topN: 10, lastGroup: 'Erai-raws', curated: (r) => !!r.seadex })
+  const seq = out.map((r) => `${r.parseObject.release_group}:${r.ladderSection}`)
+
+  // Section order, and the overlaps resolving in favour of the earlier section.
+  assert.equal(seq[0], 'Erai-raws:recent', seq.join(' '))
+  assert.equal(seq[1], 'MTBB:seadex', seq.join(' '))
+  // MTBB was also the best fansub and a Blu-ray encode. Having been claimed by SeaDex it is
+  // gone from both later sections — the fansub slots hold the *next* fansubs down.
+  const fansubs = out.filter((r) => r.ladderSection === 'fansub').map((r) => r.parseObject.release_group)
+  assert.deepEqual(fansubs, ['Vodes', 'Commie', 'smol'], fansubs.join(','))
+  // Section 4 still finds a remux; the Blu-ray encode slot is what SeaDex spent.
+  const disc = out.filter((r) => r.ladderSection === 'disc').map((r) => r.parseObject.release_group)
+  assert.deepEqual(disc, ['Lulu'], disc.join(','))
+  // Erai-raws already claimed by section 1, so section 5 fills with SubsPlease and one of
+  // ASW/EMBER — ASW, because it is preferred and present.
+  const rippers = out.filter((r) => r.ladderSection === 'ripper').map((r) => r.parseObject.release_group)
+  assert.deepEqual(rippers, ['SubsPlease', 'ASW'], rippers.join(','))
+  assert.ok(!rippers.includes('EMBER'), 'EMBER only stands in when ASW is absent')
+
+  // Nothing is claimed twice, and nothing is dropped.
+  assert.equal(out.length, pool.length)
+  assert.equal(new Set(out).size, pool.length)
+  // Section 6 carries no badge — the absence is the signal.
+  assert.equal(out[out.length - 1].ladderSection, null)
+})
+
+ok('EMBER takes the alternate slot when ASW has nothing', () => {
+  const mk = (group) => ({ title: `[${group}] Show - 04 [1080p]`, parseObject: { release_group: group }, size: 1400 * 1000 * 1000 })
+  const out = arrangeLadder([mk('Nobody'), mk('EMBER'), mk('Someone')], { topN: 3 })
+  const rippers = out.filter((r) => r.ladderSection === 'ripper').map((r) => r.parseObject.release_group)
+  assert.deepEqual(rippers, ['EMBER'])
+})
+
+ok('a stale section tag never survives a re-arrangement', () => {
+  // These rows outlive one call — the modal re-sorts on every settings change — so a badge
+  // naming a section that no longer claimed the row would be a confident lie.
+  const mk = (group) => ({ title: `[${group}] Show - 04 [1080p]`, parseObject: { release_group: group }, size: 1400 * 1000 * 1000 })
+  const rows = [mk('Erai-raws'), mk('Alpha'), mk('Beta')]
+  arrangeLadder(rows, { topN: 3, lastGroup: 'Erai-raws' })
+  assert.equal(rows[0].ladderSection, 'recent')
+  arrangeLadder(rows, { topN: 3 })
+  assert.notEqual(rows[0].ladderSection, 'recent')
 })
 
 ok('the .org archive is asked only for shows old enough to be in it', () => {
@@ -7352,11 +7421,11 @@ ok('a real fansub release reaches the head of a pool of re-encodes', () => {
     // Real fansub group from the generated list, ranked last on every axis.
     { title: '[Commie] Show - 04 [1080p]', parseObject: { release_group: 'Commie' }, seeders: 1, size: 1300 * 1000 * 1000 }
   ]
-  const head = diversifyTop(pool, { topN: 10 }).slice(0, 10)
+  const head = arrangeLadder(pool, { topN: 10 }).slice(0, 10)
   assert.ok(head.some((r) => r.parseObject.release_group === 'Commie'), 'the fansub release is shown')
 
-  // Non-vacuous: with the slot disabled it stays buried, which is the old behaviour.
-  const without = diversifyTop(pool, { topN: 10, fansubLead: 0 }).slice(0, 10)
+  // Non-vacuous: with the section disabled it stays buried, which is the old behaviour.
+  const without = arrangeLadder(pool, { topN: 10, fansubSlots: 0 }).slice(0, 10)
   assert.ok(!without.some((r) => r.parseObject.release_group === 'Commie'))
 })
 ok('the fansub list knows groups from re-encoders', () => {
@@ -7670,20 +7739,20 @@ ok('a pool of Blu-rays cannot own the whole head', () => {
     size: 900 * 1024 * 1024
   })
   // The pool must be larger than the head, or `rest` simply refills the visible top 10 and
-  // the cap looks broken when it is working — `diversifyTop` arranges, it never filters.
+  // the cap looks broken when it is working — `arrangeLadder` arranges, it never filters.
   const pool = [
     ...['x264', 'x265', 'AV1', 'HEVC', 'AVC', 'x264 10bit', 'x265 10bit', 'AV1 10bit',
       'AVC Hi10', 'HEVC Main10', 'x264 8bit', 'x265 12bit'].map((c, i) => disc(i, c)),
     ...['x264', 'HEVC', 'AV1', 'x265', 'AVC', 'HEVC 10bit', 'AV1 10bit', 'x264 10bit'].map((c, i) => web(i, c))
   ]
-  const out = diversifyTop(pool, { topN: 10 })
+  const out = arrangeLadder(pool, { topN: 10 })
   const head = out.slice(0, 10)
   const discInHead = head.filter((r) => /\bBD\b/.test(r.title)).length
   assert.ok(discInHead <= 3, `disc rows in head: ${discInHead}`)
   assert.ok(head.some((r) => /WEB/.test(r.title)), 'and other kinds get slots')
 
   // Non-vacuous: lifting the cap reproduces the old behaviour on the same pool.
-  const uncapped = diversifyTop(pool, { topN: 10, maxDisc: 99 }).slice(0, 10)
+  const uncapped = arrangeLadder(pool, { topN: 10, maxDisc: 99 }).slice(0, 10)
   assert.ok(uncapped.filter((r) => /\bBD\b/.test(r.title)).length > 3, 'without the cap, disc dominates')
 })
 ok('the cap never leaves the head short when only disc rows exist', () => {
@@ -7695,7 +7764,7 @@ ok('the cap never leaves the head short when only disc rows exist', () => {
     seeders: 50 - i,
     size: 3 * 1024 * 1024 * 1024
   }))
-  const out = diversifyTop(pool, { topN: 10 })
+  const out = arrangeLadder(pool, { topN: 10 })
   assert.equal(out.length, pool.length, 'nothing is dropped')
 })
 
