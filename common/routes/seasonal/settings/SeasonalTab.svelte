@@ -434,8 +434,8 @@
   </SettingCard>
 
   <SettingCard
-    title="Allow Remakes"
-    description="Accept Nyaa remake-flagged torrents — often re-encoded, compressed, or otherwise lossy versions of another release. On by default."
+    title="Allow re-encodes"
+    description="Accept releases flagged on Nyaa as someone's re-encode of another group's release — often compressed or otherwise lossy. On by default."
   >
     <div class="custom-switch fit-content">
       <input

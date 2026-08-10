@@ -668,9 +668,14 @@
               Best Release
             </div>
           {/if}
+          <!-- "Remake" is Nyaa's word for its uploader-declared flag, and it means nothing
+               outside Nyaa: a person reading the list takes it for a remake of the *show*.
+               What the flag actually says is that this is someone's re-encode of another
+               group's release. The field name stays `remake` — it is Nyaa's — but every
+               surface that shows it says re-encode. -->
           {#if result.remake}
             <div class='rounded px-15 py-5 border text-nowrap font-weight-bold d-flex align-items-center' style='background: var(--danger-color-very-dim); border-color: var(--danger-color) !important; color: var(--danger-color)'>
-              Remake
+              re-encode
             </div>
           {/if}
           {#await sanitiseTerms({ media, episode }, result.parseObject) then termObjects}

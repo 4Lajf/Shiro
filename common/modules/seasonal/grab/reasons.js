@@ -45,12 +45,14 @@ const REASONS = {
       'Wait for a trusted release from a preferred group.'
     ]
   },
+  // The key stays `remake` — it is Nyaa's own flag name and the filter reads it — but every
+  // word the user sees says re-encode, which is what the flag actually asserts.
   remake: {
-    label: 'Remake filtered out',
-    summary: 'The only matches were Nyaa remakes, and Allow remakes is off.',
+    label: 'Re-encodes filtered out',
+    summary: "The only matches were flagged on Nyaa as someone's re-encode of another release, and Allow re-encodes is off.",
     steps: [
-      'Enable Allow remakes in Settings → Seasonal, or',
-      'Wait for a non-remake release from a preferred group.'
+      'Enable Allow re-encodes in Settings → Seasonal, or',
+      'Wait for an original release from a preferred group.'
     ]
   },
   wrong_resolution: {

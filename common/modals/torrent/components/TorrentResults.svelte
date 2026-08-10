@@ -12,6 +12,7 @@
   import { enrichResultScores, sortEngineFromSettings, compareSortPrelude } from '@/modules/seasonal/grab/sortEngine.js'
   import { arrangeLadder, crownBestRelease, dedupeByIdentity, episodeMinutesForSize } from '@/modules/seasonal/grab/variety.js'
   import { foldGroup } from '@/modules/seasonal/grab/groupAffinity.js'
+  import { usenetDownloadReady } from '@/modules/seasonal/grab/usenetReady.js'
   import { nowPlaying as currentMedia } from '@/components/MediaHandler.svelte'
   import { animeSchedule } from '@/modules/anime/animeschedule.js'
   import { cache, caches } from '@/modules/cache.js'
@@ -228,14 +229,18 @@
     // has *something*, which only helps if what they are is unmissable.
     const foreignResults = deduped.filter((r) => r.fallbackLanguage && !possibleKeys.has(r.hash || r.link || r.title))
     const foreignKeys = new Set(foreignResults.map((r) => r.hash || r.link || r.title))
-    // NZBs rank in the main list beside torrents rather than in a fold of their own.
-    // Folding them away made them unreachable in practice: the case where Usenet is the
-    // right answer — every torrent dead or nearly dead — is exactly the case where the
-    // user has already given up on the list before finding the collapsed section. The
-    // ranking still prefers a healthy torrent; Usenet only wins where the swarm is weak.
-    // Rows that are NZBs while Usenet is switched off stay folded, since nothing can
-    // download them.
-    const usenetResults = deduped.filter((r) => r.usenetUnconfigured)
+    /**
+     * Usenet is its own section, whether or not it is configured.
+     *
+     * NZBs used to rank in the main list beside torrents once Usenet was switched on, on the
+     * argument that a collapsed section is unreachable in practice. The section ladder
+     * settles it the other way: obtaining a release over Usenet is a different *kind* of
+     * thing from a swarm — no seeders, no health, different failure modes, a separate
+     * downloader — and mixing the two means every section below section 1 has to reason
+     * about rows that may not be obtainable at all. What made the old fold unreachable was
+     * that it stayed shut even when Usenet was ready; it now opens on exactly that.
+     */
+    const usenetResults = deduped.filter((r) => r.kind === 'nzb' || r.usenetUnconfigured)
       .filter((r) => !possibleKeys.has(r.hash || r.link || r.nzbUrl || r.title))
     const usenetKeys = new Set(usenetResults.map((r) => r.hash || r.link || r.nzbUrl || r.title))
     const torrents = deduped.filter((r) => !usenetKeys.has(r.hash || r.link || r.nzbUrl || r.title))
@@ -665,7 +670,14 @@
   $: lookupDead = queryResults?.deadResults
   $: lookupForeign = queryResults?.foreignResults
   $: lookupPossible = queryResults?.possibleResults
-  $: usenetConfigured = !!$settings.seasonal?.usenet?.enabled
+  /**
+   * Enabled *and* configured — the same predicate AutoGrab uses to decide an NZB is
+   * downloadable at all. `enabled` alone was letting the section present rows as available
+   * when no SABnzbd/NZBGet client existed to fetch them, which is a promise the modal cannot
+   * keep; it is also what the section's fold state keys on, so the setup steps stay visible
+   * exactly while they are still needed.
+   */
+  $: usenetConfigured = usenetDownloadReady($settings.seasonal?.usenet)
   let viewDead = false
   let viewForeign = false
   let viewPossible = false
@@ -1549,8 +1561,15 @@
       </button>
       {#if viewUsenet}
         {#if !usenetConfigured}
+          <!-- The setup steps live in the section header rather than a settings screen the
+               user would have to go looking for: an empty-looking fold explains nothing, and
+               this is the moment they have a reason to care. -->
           <p class='text-muted font-size-12 px-20 mb-10'>
-            These NZB matches are available from indexers, but Shiru will not download them until you enable <strong>Seasonal → Usenet archives</strong> and set a SABnzbd or NZBGet client.
+            These NZB matches exist, but Shiru cannot download them yet. Two things are needed:
+            turn on <strong>Seasonal → Usenet archives</strong> and add your indexer API key
+            (AnimeNZB), then point Shiru at the program that does the downloading — a running
+            <strong>SABnzbd</strong> or <strong>NZBGet</strong>, with its URL and API key. Usenet
+            also needs a news provider account; Shiru does not supply one.
           </p>
         {/if}
         {#each filterResults(lookupUsenet, searchText) as result}
