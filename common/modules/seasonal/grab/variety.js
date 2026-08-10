@@ -132,6 +132,24 @@ export function episodeMinutesForSize (mediaOrTarget) {
 }
 
 /**
+ * Whether this target is a film, for the purpose of dividing bytes by episodes.
+ *
+ * A film is one thing. Every "how many episodes does this cover" guess has to stop short
+ * of it, because dividing a feature by a guessed cour length understates it by an order of
+ * magnitude — a 13 GiB remux of a 106-minute film read as 1.1 GiB "per episode" and banded
+ * `standard`, so the size preference that exists to refuse it waved it through.
+ *
+ * Format is the reliable signal; `episodes`/`latestAired` are frequently null on film
+ * entries, which is exactly when the cour guess fires.
+ *
+ * @param {{ format?: string | null } | null | undefined} target
+ * @returns {boolean}
+ */
+export function isFilmTarget (target) {
+  return String(target?.format || '').toUpperCase() === 'MOVIE'
+}
+
+/**
  * Rough size class per episode.
  *
  * Per episode, not per file: a 20 GB season pack and a 20 GB single episode are wildly

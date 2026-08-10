@@ -341,13 +341,20 @@ export function mergeByHash (a, b) {
     else if (isHttpTorrent(it.link)) link = it.link
     else if (isHttpTorrent(prev.link)) link = prev.link
     const seeders = mergeSeeders(prev, it)
-    // Keep the larger known size. A later SeaDex row used to spread `size: ''` over a
-    // Nyaa row that already had one, and the size gate then treated the merge as unknown.
-    const prevBytes = sizeToBytes(prev.size)
-    const nextBytes = sizeToBytes(it.size)
-    const size = nextBytes > prevBytes
-      ? it.size
-      : (prevBytes > 0 ? prev.size : (it.size || prev.size || ''))
+    /**
+     * Size follows the title that survives the merge, not whichever number is bigger.
+     *
+     * `{...prev, ...it}` below means `it`'s title wins, so `it`'s size is the one that
+     * describes the merged row. Taking the larger instead paired a SeaDex row naming a
+     * single episode with the Nyaa row's whole-pack byte count — the two feeds agree on
+     * the infohash and disagree on what the row *is*, and the gate then read a 1.4 GB
+     * episode as an 86 GiB one.
+     *
+     * Falling back to `prev` when `it` is unmeasured is the original reason this branch
+     * exists: a SeaDex `size: ''` used to spread over a Nyaa row that already had one and
+     * turn the merge unknown.
+     */
+    const size = sizeToBytes(it.size) > 0 ? it.size : (prev.size || it.size || '')
     // Keep richer row
     map.set(key, {
       ...prev,
@@ -1086,11 +1093,10 @@ async function fetchSeadexAsItems (target) {
     const torrents = await fetchSeadexTorrents(target.anilistId)
     const episodes = allowedSearchEpisodes(target)
     return (torrents || []).map((t) => {
-      const title = pickSeadexFileTitle(t.files, episodes) ||
-        `${t.releaseGroup || 'SeaDex'} ${t.infoHash}`
-      // SeaDex publishes per-file lengths. Summing them is the torrent's total size —
-      // the same figure Nyaa reports — so the size-band gate can rank curated rows.
-      const sizeBytes = torrentSizeFromSeadexFiles(t.files)
+      const picked = pickSeadexFile(t.files, episodes)
+      const title = picked?.name || `${t.releaseGroup || 'SeaDex'} ${t.infoHash}`
+      // Sized to match that title, never to the whole torrent behind it.
+      const sizeBytes = seadexRowSize(t.files, picked)
       return {
         title,
         link: t.url || (t.infoHash ? `magnet:?xt=urn:btih:${t.infoHash}` : ''),
@@ -1118,20 +1124,55 @@ async function fetchSeadexAsItems (target) {
 
 /**
  * Prefer a file whose name contains the target episode; else first file / batch name.
+ *
+ * Returns the file rather than its name because the caller needs both halves together —
+ * a row titled after one file of a season pack must be sized as that file, not as the
+ * pack. See `seadexRowSize`.
+ *
  * @param {{ name: string, length: number }[]} files
  * @param {number[]} episodes
+ * @returns {{ name: string, length: number } | null}
  */
-function pickSeadexFileTitle (files, episodes) {
+function pickSeadexFile (files, episodes) {
   const list = Array.isArray(files) ? files : []
-  if (!list.length) return ''
+  if (!list.length) return null
   const allowed = new Set((episodes || []).map(Number).filter(Number.isFinite))
   const hit = list.find((file) => {
     if (isReleaseExtraTitle(file?.name)) return false
     const explicit = explicitEpisodeFromTitle(file?.name)
     return explicit && allowed.has(explicit.episode)
   })
-  if (hit?.name) return hit.name
-  return list[0]?.name || ''
+  if (hit?.name) return hit
+  return list[0]?.name ? list[0] : null
+}
+
+/**
+ * Bytes the row's *title* stands for.
+ *
+ * SeaDex publishes per-file lengths for the whole torrent, and `pickSeadexFile` names the
+ * row after one file inside it. Summing every file then contradicted that title: the row
+ * parses as a single episode (`episodesCovered: 1`), so the size gate divided a whole
+ * season's bytes by one and banded a 1.4 GB WEB episode as an 86 GiB remux — measured on
+ * `[LostYears] Frieren - S01E04`, `[sam] Hunter x Hunter - NCED 01v2` (68 GiB for an ED)
+ * and six more rows in the same probe. Every one of them was then demoted for a size it
+ * did not have.
+ *
+ * Per-episode bytes is the metric the whole pipeline uses, so the picked file's own length
+ * is the honest figure. Sum only when the title covers the torrent — one file, or none
+ * picked at all. A named file with no published length is left unknown rather than
+ * guessed; `curatedSize.js` can still read it out of the `.torrent`.
+ *
+ * @param {{ name: string, length: number }[]} files
+ * @param {{ name: string, length: number } | null} picked
+ * @returns {number}
+ */
+export function seadexRowSize (files, picked) {
+  const list = Array.isArray(files) ? files : []
+  if (list.length > 1 && picked) {
+    const bytes = Number(picked.length)
+    return Number.isFinite(bytes) && bytes > 0 ? bytes : 0
+  }
+  return torrentSizeFromSeadexFiles(list)
 }
 
 /** How many spellings a Newznab miss is worth. Escalation only — 1 request when the

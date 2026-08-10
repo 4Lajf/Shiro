@@ -24,7 +24,7 @@
  */
 import { parseEpisodeField } from './episodeField.js'
 // Safe: `variety.js` imports only `releaseQuality.js`, never this module, so no cycle.
-import { sizeBand, bytesPerEpisode, episodeMinutesForSize, sizeBandScale, SIZE_BAND_NAMES } from './variety.js'
+import { sizeBand, bytesPerEpisode, episodeMinutesForSize, sizeBandScale, isFilmTarget, SIZE_BAND_NAMES } from './variety.js'
 import {
   scoreReleaseQuality,
   scoreSeedHealth,
@@ -713,6 +713,9 @@ export function episodesCovered (r, target = null) {
   const field = parseEpisodeField(raw)
   if (field.lo != null && field.hi != null && field.hi >= field.lo) return field.hi - field.lo + 1
   if (episodeSpanRank(r) === 1) {
+    // A film carries no episode number, so it reaches here looking exactly like an
+    // untagged pack — and the cour guess below then divided a feature by 12.
+    if (isFilmTarget(target)) return 1
     const aired = Number(target?.latestAired)
     // A season's worth is the right assumption for an untagged pack; 12 is the median
     // cour length and is only used when the target cannot say.

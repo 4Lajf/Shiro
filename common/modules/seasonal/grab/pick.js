@@ -163,7 +163,12 @@ export async function pickAcceptableRelease (items, target, settings = getSeason
   // Curated rows with no size yet: read it from the .torrent before the size-band gate
   // runs. SeaDex usually already published file lengths (filled in cascade); this is the
   // fallback for the few that did not. Non-curated rows are left alone.
-  await hydrateCuratedUnknownSizes(items || [])
+  //
+  // Only worth the network when a size preference exists to spend it on — with
+  // `autoGrabSize: ''` the band gate below is inert and every fetched byte count would be
+  // read by nothing. Results are cached in `curatedSize.js`, so repeated polls of the same
+  // show do not re-download the same `.torrent`.
+  if (settings.autoGrabSize) await hydrateCuratedUnknownSizes(items || [])
 
   /** @type {Array<{
    *   item: import('./types.js').NyaaItem,

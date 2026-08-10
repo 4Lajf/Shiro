@@ -22,6 +22,24 @@ const HYDRATE_CONCURRENCY = 3
 const HYDRATE_TIMEOUT_MS = 4000
 
 /**
+ * Sizes already read out of a `.torrent`, keyed by the URL fetched.
+ *
+ * An AutoGrab poll re-runs the whole cascade, so without this the same handful of curated
+ * rows cost a fresh download every few minutes for a number that cannot change — a torrent
+ * is immutable under its infohash. Failures are cached as `0` on purpose: a mirror that
+ * 404s or times out will do it again, and retrying on every poll is how a 4-second timeout
+ * turns into a permanent tax on grabbing.
+ *
+ * @type {Map<string, number>}
+ */
+const sizeCache = new Map()
+
+/** Test seam — the cache is process-lifetime and would leak between cases otherwise. */
+export function resetCuratedSizeCacheForTest () {
+  sizeCache.clear()
+}
+
+/**
  * Total bytes across a SeaDex `files` list.
  * @param {{ length?: number }[] | null | undefined} files
  * @returns {number}
@@ -36,16 +54,38 @@ export function torrentSizeFromSeadexFiles (files) {
   return total
 }
 
+/** Filename without its directories, lower-cased, for comparing a row title to a file. */
+function basenameKey (name) {
+  return String(name || '').split(/[\\/]/).pop().trim().toLowerCase()
+}
+
 /**
- * Total length from a parsed torrent (single-file or multi-file).
+ * Bytes the given title stands for inside a parsed torrent.
+ *
+ * A curated row is often named after *one* file in a season pack, and downstream that row
+ * counts as a single episode. Handing it the pack total is the same mismatch
+ * `seadexRowSize` exists to prevent, so match the title against the torrent's file list
+ * first and only fall back to the total when the title names the torrent rather than a
+ * file inside it.
+ *
  * @param {Uint8Array | Buffer | ArrayBuffer} buf
+ * @param {string} [title] the row's title, when it may name a single file
  * @returns {Promise<number>}
  */
-export async function parseTorrentTotalLength (buf) {
+export async function parseTorrentTotalLength (buf, title = '') {
   const parsed = await parseTorrent(buf)
+  const files = Array.isArray(parsed?.files) ? parsed.files : []
+  const wanted = basenameKey(title)
+  if (wanted && files.length > 1) {
+    const hit = files.find((f) => basenameKey(f?.name) === wanted || basenameKey(f?.path) === wanted)
+    const bytes = Number(hit?.length)
+    if (Number.isFinite(bytes) && bytes > 0) return bytes
+    // Named a file we cannot find in the torrent — the total would describe something
+    // else entirely, so stay unmeasured rather than report a number for the wrong thing.
+    return 0
+  }
   const direct = Number(parsed?.length)
   if (Number.isFinite(direct) && direct > 0) return direct
-  const files = Array.isArray(parsed?.files) ? parsed.files : []
   return torrentSizeFromSeadexFiles(files)
 }
 
@@ -82,23 +122,35 @@ function httpTorrentUrl (item) {
 
 /**
  * @param {string} url
+ * @param {string} title row title, so a pack yields the named file's length
  * @param {{ fetch?: typeof fetch, timeoutMs?: number }} [opts]
  * @returns {Promise<number>}
  */
-async function sizeFromTorrentUrl (url, opts = {}) {
+async function sizeFromTorrentUrl (url, title, opts = {}) {
   const doFetch = opts.fetch || globalThis.fetch
   const timeoutMs = opts.timeoutMs ?? HYDRATE_TIMEOUT_MS
   if (!doFetch || !url) return 0
+  const cacheKey = `${url} :: ${basenameKey(title)}`
+  if (sizeCache.has(cacheKey)) return sizeCache.get(cacheKey)
   const ctrl = typeof AbortController !== 'undefined' ? new AbortController() : null
   const timer = ctrl ? setTimeout(() => ctrl.abort(), timeoutMs) : null
   try {
     const res = await doFetch(url, { redirect: 'follow', signal: ctrl?.signal })
-    if (!res?.ok) return 0
+    if (!res?.ok) {
+      sizeCache.set(cacheKey, 0)
+      return 0
+    }
     const buf = new Uint8Array(await res.arrayBuffer())
-    if (buf.byteLength < 16) return 0
-    return await parseTorrentTotalLength(buf)
+    if (buf.byteLength < 16) {
+      sizeCache.set(cacheKey, 0)
+      return 0
+    }
+    const bytes = await parseTorrentTotalLength(buf, title)
+    sizeCache.set(cacheKey, bytes)
+    return bytes
   } catch (e) {
     debug('torrent size fetch failed', url, e?.message || e)
+    sizeCache.set(cacheKey, 0)
     return 0
   } finally {
     if (timer) clearTimeout(timer)
@@ -124,7 +176,7 @@ export async function hydrateCuratedUnknownSizes (items, opts = {}) {
     while (i < pending.length) {
       const item = pending[i++]
       const url = httpTorrentUrl(item)
-      const bytes = await sizeFromTorrentUrl(url, opts)
+      const bytes = await sizeFromTorrentUrl(url, item?.title || '', opts)
       if (bytes > 0) item.size = bytes
     }
   }

@@ -102,7 +102,8 @@ import {
   resetHostBreakers,
   hostIsTrippedForTest,
   markEpisodeAddressed,
-  mergeByHash
+  mergeByHash,
+  seadexRowSize
 } from './cascadeSearch.js'
 import { collectDeadTorrentHashes, deadSwarmVerdict, DEAD_SWARM_MS, MAX_DEAD_RETRIES } from './hashRematch.js'
 import { toRankCandidate, markSupersededVersions } from './rankCandidates.js'
@@ -111,7 +112,8 @@ import { usenetDownloadReady } from './usenetReady.js'
 import {
   torrentSizeFromSeadexFiles,
   isCuratedUnknownSize,
-  hydrateCuratedUnknownSizes
+  hydrateCuratedUnknownSizes,
+  resetCuratedSizeCacheForTest
 } from './curatedSize.js'
 import { eventReasonInfo } from './reasons.js'
 import { rememberGroup, clearGroup, effectivePreferredGroup } from './groupAffinity.js'
@@ -5660,12 +5662,56 @@ ok('merging keeps a known size when the other side is empty', () => {
     assert.equal(sizeToBytes(merged.size) > 0, true, 'known size survives either order')
     assert.equal(merged.seadex, true)
   }
-  // The larger figure wins when both are known.
-  const [bigger] = mergeByHash(
-    [{ infoHash: 'ff', size: 1000 }],
-    [{ infoHash: 'ff', size: 5000 }]
+  // When both are known the size belongs to whichever title survives — `{...prev, ...it}`,
+  // so the second argument's. Taking the larger instead pinned a Nyaa pack's byte count
+  // onto a SeaDex title naming one episode inside it.
+  const packRow = { infoHash: 'ff', title: '[G] Show S01 (BD 1080p)', size: 92 * 1000 * 1000 * 1000 }
+  const fileRow = { infoHash: 'ff', title: '[G] Show - 04 (BD 1080p).mkv', size: 1400 * 1000 * 1000, seadex: true }
+  const [asFile] = mergeByHash([packRow], [fileRow])
+  assert.equal(asFile.title, fileRow.title)
+  assert.equal(sizeToBytes(asFile.size), 1400 * 1000 * 1000, 'a single-episode title keeps a single episode of bytes')
+  const [asPack] = mergeByHash([fileRow], [packRow])
+  assert.equal(asPack.title, packRow.title)
+  assert.equal(sizeToBytes(asPack.size), 92 * 1000 * 1000 * 1000, 'a pack title keeps the pack total')
+})
+
+ok('a curated row is sized as the file it is named after, not the pack behind it', () => {
+  // The probe caught eight of these: `[LostYears] Frieren - S01E04` reported at 86 GiB,
+  // `[sam] Hunter x Hunter - NCED 01v2` at 68 GiB. SeaDex hands over every file in the
+  // torrent while the row is titled after one of them, and the row then counts as a single
+  // episode — so summing banded a 1.4 GB WEB episode as a remux and the gate refused it.
+  const files = [
+    { name: '[LostYears] Frieren - S01E03.mkv', length: 1400 * 1000 * 1000 },
+    { name: '[LostYears] Frieren - S01E04.mkv', length: 1500 * 1000 * 1000 },
+    { name: '[LostYears] Frieren - S01E05.mkv', length: 1300 * 1000 * 1000 }
+  ]
+  assert.equal(seadexRowSize(files, files[1]), 1500 * 1000 * 1000, 'the named episode, not the sum')
+  // One file, or nothing picked: the title covers the torrent, so the sum is right.
+  assert.equal(seadexRowSize([files[0]], files[0]), 1400 * 1000 * 1000)
+  assert.equal(seadexRowSize(files, null), 4200 * 1000 * 1000)
+  assert.equal(seadexRowSize([], null), 0)
+  // Named a file with no published length — unknown beats inventing the pack's total.
+  assert.equal(seadexRowSize(files, { name: 'x.mkv' }), 0)
+})
+
+ok('a film is one thing, however the indexer flagged it', () => {
+  // A 13 GiB remux of a 106-minute feature divided by a guessed cour read as 1.1 GiB
+  // "per episode" — inside the standard ceiling, so the size preference passed it.
+  const film = { format: 'MOVIE', episodes: 1 }
+  const remux = toRankCandidate(
+    { title: 'Your Name. (2016) (BD 1080p)', size: 13 * 1024 ** 3, isBatch: true },
+    { releaseGroup: 'G' },
+    { target: film }
   )
-  assert.equal(sizeToBytes(bigger.size), 5000)
+  assert.equal(remux.episodesCovered, 1, 'a batch flag on a film does not make it a season')
+  assert.equal(sizeBand(bytesPerEpisode(remux), episodeMinutesForSize(film)), 'huge')
+  // A real untagged pack still gets the cour guess.
+  const pack = toRankCandidate(
+    { title: '[G] Show S01 (BD 1080p)', size: 13 * 1024 ** 3, isBatch: true },
+    { releaseGroup: 'G' },
+    { target: { format: 'TV', latestAired: 12 } }
+  )
+  assert.equal(pack.episodesCovered, 12)
 })
 
 ok('Usenet is off under default AutoGrab settings', () => {
@@ -5685,6 +5731,7 @@ ok('Usenet is off under default AutoGrab settings', () => {
 })
 
 await okAsync('hydrateCuratedUnknownSizes only fetches curated rows with no size', async () => {
+  resetCuratedSizeCacheForTest()
   let fetches = 0
   const fetch = async () => {
     fetches++
@@ -5698,6 +5745,12 @@ await okAsync('hydrateCuratedUnknownSizes only fetches curated rows with no size
   assert.equal(fetches, 2, 'curated unknown with download or view URL')
   assert.equal(known.size, 1234, 'already-sized curated rows are left alone')
   assert.equal(nyaa.size, '', 'non-curated rows are never fetched')
+
+  // A poll re-runs the whole cascade every few minutes and a torrent's size cannot change
+  // under its infohash, so the second pass must cost nothing — including the failures,
+  // which is where an unreachable mirror otherwise bills 4 seconds on every poll forever.
+  await hydrateCuratedUnknownSizes([curated, viewOnly], { fetch })
+  assert.equal(fetches, 2, 'the second pass is served from cache')
 })
 
 await okAsync('AutoGrab with standard preference refuses a curated huge when a standard exists', async () => {
