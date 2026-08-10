@@ -1957,7 +1957,7 @@ ok('the ladder claims in section order, and never twice', () => {
 
 ok('EMBER takes the alternate slot when ASW has nothing', () => {
   const mk = (group) => ({ title: `[${group}] Show - 04 [1080p]`, parseObject: { release_group: group }, size: 1400 * 1000 * 1000 })
-  const out = arrangeLadder([mk('Nobody'), mk('EMBER'), mk('Someone')], { topN: 3 })
+  const out = arrangeLadder([mk('Anyone'), mk('EMBER'), mk('Someone')], { topN: 3 })
   const rippers = out.filter((r) => r.ladderSection === 'ripper').map((r) => r.parseObject.release_group)
   assert.deepEqual(rippers, ['EMBER'])
 })
@@ -7638,7 +7638,7 @@ await okAsync('each size band steers AutoGrab to a different release', async () 
   // has to overcome the score rather than agree with it.
   const items = [
     nyaa({ title: '[Huge] Some Show - 04 [BD 1080p FLAC]', infoHash: 'aa', seeders: 10, size: 9000 * MB }),
-    nyaa({ title: '[Std] Some Show - 04 [1080p]', infoHash: 'bb', seeders: 20, size: 1400 * MB }),
+    nyaa({ title: '[StdEnc] Some Show - 04 [1080p]', infoHash: 'bb', seeders: 20, size: 1400 * MB }),
     nyaa({ title: '[Mini] Some Show - 04 [1080p HEVC]', infoHash: 'cc', seeders: 30, size: 450 * MB }),
     nyaa({ title: '[Tiny] Some Show - 04 [1080p x265]', infoHash: 'dd', seeders: 40, size: 250 * MB })
   ]
@@ -7648,7 +7648,7 @@ await okAsync('each size band steers AutoGrab to a different release', async () 
     return res.item.title
   }
   assert.ok((await pickFor('huge')).startsWith('[Huge]'))
-  assert.ok((await pickFor('standard')).startsWith('[Std]'))
+  assert.ok((await pickFor('standard')).startsWith('[StdEnc]'))
   assert.ok((await pickFor('mini')).startsWith('[Mini]'))
   assert.ok((await pickFor('tiny')).startsWith('[Tiny]'))
 
@@ -7665,7 +7665,7 @@ await okAsync('each size band steers AutoGrab to a different release', async () 
     {}
   )
   assert.equal(DEFAULT_SEASONAL.autoGrabSize, 'standard')
-  assert.ok(shipped.item.title.startsWith('[Std]'), `default steered to standard, got ${shipped.item.title}`)
+  assert.ok(shipped.item.title.startsWith('[StdEnc]'), `default steered to standard, got ${shipped.item.title}`)
   // Explicit empty still means no size steering.
   const empty = await pickAcceptableRelease(items, target, settings({ autoGrabSize: '' }), {})
   assert.equal(empty.ok, true)
@@ -7690,7 +7690,7 @@ await okAsync('each size band steers AutoGrab to a different release', async () 
   const packs = [
     nyaa({ title: '[Huge] Some Show [BD 1080p FLAC]', infoHash: 'p1', seeders: 90, size: 70000 * MB }),
     // 1400 MB/episode across ten — inside the 1500 MB standard ceiling, not on it.
-    nyaa({ title: '[Std] Some Show [BD 1080p]', infoHash: 'p2', seeders: 40, size: 14000 * MB }),
+    nyaa({ title: '[StdEnc] Some Show [BD 1080p]', infoHash: 'p2', seeders: 40, size: 14000 * MB }),
     nyaa({ title: '[Mini] Some Show [BD 1080p HEVC]', infoHash: 'p3', seeders: 20, size: 4500 * MB }),
     nyaa({ title: '[Tiny] Some Show [BD 1080p x265]', infoHash: 'p4', seeders: 10, size: 2500 * MB })
   ]
@@ -7700,7 +7700,7 @@ await okAsync('each size band steers AutoGrab to a different release', async () 
     return res.item.title
   }
   assert.ok((await packPick('huge')).startsWith('[Huge]'), `huge → ${await packPick('huge')}`)
-  assert.ok((await packPick('standard')).startsWith('[Std]'), `standard → ${await packPick('standard')}`)
+  assert.ok((await packPick('standard')).startsWith('[StdEnc]'), `standard → ${await packPick('standard')}`)
   assert.ok((await packPick('mini')).startsWith('[Mini]'), `mini → ${await packPick('mini')}`)
   assert.ok((await packPick('tiny')).startsWith('[Tiny]'), `tiny → ${await packPick('tiny')}`)
   // Non-vacuous in the direction that actually failed: with the span collapsed every pack
@@ -7719,6 +7719,60 @@ await okAsync('each size band steers AutoGrab to a different release', async () 
   )
   assert.equal(manualPick.ok, true)
   assert.ok(manualPick.item.title.startsWith('[UStd]'), `manual+size should prefer standard untrusted, got ${manualPick.item?.title}`)
+})
+
+await okAsync('AutoGrab takes ladder row 1, not the comparator winner', async () => {
+  // The disagreement this whole branch exists to end. The two paths shared a comparator and
+  // then diverged over what they did with its output — the modal rearranged its head while
+  // AutoGrab took the raw winner — so "AutoGrab took something that is not at the top of the
+  // list you were shown" was structural. Both arrange now, and AutoGrab takes the first row.
+  const MB = 1000 * 1000
+  const target = tgt({ nextEpisode: 4, latestAired: 12, titles: ['Some Show'] })
+  const items = [
+    // Outscores the fansub on every axis a comparator can see: more seeders, trusted, a
+    // ripper the score likes. Section 5 is still below section 3.
+    nyaa({ title: '[Erai-raws] Some Show - 04 [1080p]', infoHash: 'r1', seeders: 900, size: 1400 * MB }),
+    // Healthy enough for an unattended grab — AutoGrab keeps the seed-health floor that the
+    // modal drops, so a 1-seed fansub is selectable by a person and still not auto-taken.
+    nyaa({ title: '[Commie] Some Show - 04 [1080p]', infoHash: 'f1', seeders: 40, size: 1300 * MB }),
+    nyaa({ title: '[Other] Some Show - 04 [1080p]', infoHash: 'o1', seeders: 400, size: 1350 * MB })
+  ]
+  const res = await pickAcceptableRelease(items, target, settings({ autoGrabSize: 'standard' }), {})
+  assert.equal(res.ok, true)
+  assert.ok(res.item.title.startsWith('[Commie]'), `ladder should decide, got ${res.item.title}`)
+})
+
+await okAsync('AutoGrab refuses everything above the size ceiling rather than downgrading', async () => {
+  // The modal shows these rows; AutoGrab may not take them. A stated size preference is a
+  // statement about what must not be downloaded, and the old soft ordering degraded to
+  // "take the biggest thing that survived the other gates" exactly when nothing fitted.
+  const MB = 1000 * 1000
+  const target = tgt({ nextEpisode: 4, latestAired: 12, titles: ['Some Show'] })
+  const oversized = [
+    nyaa({ title: '[BigA] Some Show - 04 [BD 1080p FLAC]', infoHash: 'b1', seeders: 90, size: 9000 * MB }),
+    nyaa({ title: '[BigB] Some Show - 04 [BD 1080p]', infoHash: 'b2', seeders: 50, size: 6000 * MB })
+  ]
+  const refused = await pickAcceptableRelease(oversized, target, settings({ autoGrabSize: 'mini' }), {})
+  assert.equal(refused.ok, false, `expected a refusal, got ${refused.item?.title}`)
+  assert.equal(refused.reason, 'over_size_band')
+  // The refusal has to be explainable, not a silent nothing — it is what the banner reads.
+  assert.ok(eventReasonInfo('over_size_band')?.label, 'the reason needs user-facing copy')
+
+  // Same pool with the ceiling raised: taken, so the refusal is the gate and not an
+  // unrelated failure to match.
+  const taken = await pickAcceptableRelease(oversized, target, settings({ autoGrabSize: 'huge' }), {})
+  assert.equal(taken.ok, true)
+
+  // Unmeasured is not "too big". A byte count we failed to obtain must not be refused on,
+  // or every row from a feed that ships no size disappears from unattended grabbing.
+  const unmeasured = await pickAcceptableRelease(
+    [...oversized, nyaa({ title: '[NoSize] Some Show - 04 [1080p]', infoHash: 'n1', seeders: 30, size: '' })],
+    target,
+    settings({ autoGrabSize: 'mini' }),
+    {}
+  )
+  assert.equal(unmeasured.ok, true)
+  assert.ok(unmeasured.item.title.startsWith('[NoSize]'), `got ${unmeasured.item?.title}`)
 })
 
 console.log('disc cap in the variety head')

@@ -11,6 +11,7 @@ import { resolveReleaseToTarget } from './resolve.js'
 import { parseEpisodeField } from './episodeField.js'
 import { preferenceRank, compareReleaseCandidates, aliveRank, toRankCandidate, markSupersededVersions } from './rankCandidates.js'
 import { matchesPreferredResolution, resolutionLadder } from './releaseQuality.js'
+import { arrangeLadder, sizeBand, bytesPerEpisode, episodeMinutesForSize, SIZE_BAND_NAMES } from './variety.js'
 import { sortEngineFromSettings } from './sortEngine.js'
 import { usenetDownloadReady } from './usenetReady.js'
 import { hydrateCuratedUnknownSizes } from './curatedSize.js'
@@ -465,6 +466,55 @@ export async function pickAcceptableRelease (items, target, settings = getSeason
     accepted.push(...preferredLive)
   }
 
+  /**
+   * The one gate AutoGrab applies and the modal does not: nothing above the size ceiling.
+   *
+   * Below, `preferredSizeBand` orders the pool by how close each row sits to the ceiling.
+   * That is the right rule for a list a person is reading — they can see the sizes and
+   * decide — but as the *only* rule for an unattended grab it degrades to "take the biggest
+   * thing that survived the other gates" whenever nothing fits, which is the failure this
+   * whole branch exists to stop. A stated size preference is a statement about what must
+   * not be downloaded, so above the ceiling is refused rather than deprioritised.
+   *
+   * Two deliberate limits on the discard:
+   *
+   * - **Only measured overflow is discarded.** `unknown` is not "probably too big", it is a
+   *   byte count we failed to obtain, and refusing on it would invent a fact. It stays, and
+   *   the prelude keeps ranking it behind everything measured and in-band.
+   * - **The band is a ceiling, not an exact match.** Someone who asks for Standard plainly
+   *   accepts a mini encode; only rows *above* the ceiling are outside the preference.
+   *
+   * And no fallback. If the discard empties the pool, AutoGrab takes nothing and says why —
+   * quietly downgrading to a release the user ruled out is the behaviour being removed.
+   */
+  const sizeCeiling = settings.autoGrabSize || ''
+  let overCeiling = 0
+  if (sizeCeiling && SIZE_BAND_NAMES.includes(/** @type {any} */ (sizeCeiling))) {
+    const minutes = episodeMinutesForSize(target)
+    const want = SIZE_BAND_NAMES.indexOf(/** @type {any} */ (sizeCeiling))
+    const inBand = accepted.filter((c) => {
+      const band = sizeBand(bytesPerEpisode(c), minutes)
+      if (band === 'unknown') return true
+      const i = SIZE_BAND_NAMES.indexOf(band)
+      return i >= 0 && i <= want
+    })
+    overCeiling = accepted.length - inBand.length
+    if (!inBand.length) {
+      return {
+        ok: false,
+        reason: /** @type {const} */ ('over_size_band'),
+        skips,
+        pick: /** @type {PickExplain} */ ({
+          preferredGroups: groups,
+          attempts,
+          overCeiling
+        })
+      }
+    }
+    accepted.length = 0
+    accepted.push(...inBand)
+  }
+
   // The shared comparator decides, then delivery breaks a genuine tie.
   //
   // There used to be a resolution pre-sort here, ahead of the comparator. It was both
@@ -507,6 +557,38 @@ export async function pickAcceptableRelease (items, target, settings = getSeason
     if (cmp) return cmp
     return compareDelivery(a.kind, b.kind, preferDelivery, a, b)
   })
+
+  /**
+   * The same ladder the modal arranges, and AutoGrab takes its first *guaranteed* row.
+   *
+   * This is the point of the exercise. The two paths used to share a comparator and then
+   * diverge over what they did with its output — the modal rearranged its head, AutoGrab
+   * took the comparator's raw winner — so "AutoGrab took something that is not at the top of
+   * the list you were shown" was structural rather than a bug to be found. Sections 1–5 now
+   * decide on both sides, from the same two facts the comparator was already given, so
+   * nothing new is decided here; it is only applied in the same order.
+   *
+   * **Section 6 is deliberately not consumed.** It is "the rest, ranked by points", and the
+   * profile fill that orders it is a *display* device: it spreads the head across kinds so
+   * the mini and tiny tier stay reachable, skipping rows it cannot describe and preferring
+   * kinds it has not shown yet. Read as a pick that inverts into nonsense — a plain
+   * `[Group] Show - 04 [1080p]` row carries neither source nor codec token, so `isIdentifiable`
+   * passes over the single most common shape of release on Nyaa, and AutoGrab would take a
+   * lower-ranked row for having a codec in its name. So when no section made a claim, the
+   * ranked order stands, which is what "the rest by points" says.
+   */
+  const arranged = arrangeLadder(accepted.slice(), {
+    episodeMinutes: episodeMinutesForSize(target),
+    lastGroup: groupPrefs.lastPlayedGroup || '',
+    curated: (c) => !!c.seadex && aliveRank(c) > 0
+  })
+  // Reorder the pool only when the ladder actually decided, so the runners-up below always
+  // start at the winner. A debug list whose first row is not the row that was taken is
+  // worse than no list — it reads as a bug in the pick rather than in the report.
+  if (arranged[0]?.ladderSection) {
+    accepted.length = 0
+    accepted.push(...arranged)
+  }
 
   const best = accepted[0]
   const { item, parsed, resolved } = best

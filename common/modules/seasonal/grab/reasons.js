@@ -120,6 +120,15 @@ const REASONS = {
       'Older shows often only seed after a request on the tracker, or via Usenet — enable Seasonal → Usenet archives if you have an indexer.'
     ]
   },
+  over_size_band: {
+    label: 'All releases too large',
+    summary: 'Matching releases were found, but every one is bigger per episode than the download size you asked for.',
+    steps: [
+      'Open the search modal — the releases are all there, with their sizes, and you can start one yourself.',
+      'Raise Settings → Seasonal → Download size if this show simply has no smaller encode (films and Blu-ray-only shows often do not).',
+      'AutoGrab will not quietly take a larger release instead: a size preference is a statement about what should not be downloaded.'
+    ]
+  },
   missing_anidb_eid: {
     label: 'Missing AniDB episode ID',
     summary: 'AnimeTosho (ID search) was skipped because this episode has no AniDB eid mapping.',
