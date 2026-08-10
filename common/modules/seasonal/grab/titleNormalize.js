@@ -4152,8 +4152,24 @@ export function titlesLooselyMatch (a, b) {
   const sb = fb.stripped
   const bodyA = fa.body
   const bodyB = fb.body
+  // `stripSeasonWords` reports one season for a whole range — "Zhen Wu Dianfeng S01-S04"
+  // comes back as season 4 — so the veto below reads a multi-season pack as a claim to be
+  // the *last* season and refuses it for every earlier one. The range is the opposite
+  // claim: the release holds all of them. `releaseSeasonSpan` is what reads it correctly,
+  // and callers already consult it — but only *after* this function has said yes, so the
+  // pack never got that far. Measured on The Peak of True Martial Arts 3, where the S01-S04
+  // box was the only release of the season on any index.
+  const spanA = releaseSeasonSpan(la)
+  const spanB = releaseSeasonSpan(lb)
+  /** Seasons that are stated and genuinely disagree — a span holding the other side agrees. */
+  const seasonsConflict = () => {
+    if (!(sa.season && sb.season && sa.season !== sb.season)) return false
+    if (spanA && sb.season >= spanA.lo && sb.season <= spanA.hi) return false
+    if (spanB && sa.season >= spanB.lo && sa.season <= spanB.hi) return false
+    return true
+  }
   if (bodyA && bodyB && bodyA.length >= 1 && bodyA === bodyB) {
-    if (sa.season && sb.season && sa.season !== sb.season) return false
+    if (seasonsConflict()) return false
     return true
   }
 
@@ -4167,7 +4183,7 @@ export function titlesLooselyMatch (a, b) {
   // Two genuinely different shows built from exactly the same four+ words, differing
   // only in order, is not a thing that happens.
   if (tokenPermutationMatch(sa.body || la, sb.body || lb)) {
-    if (sa.season && sb.season && sa.season !== sb.season) return false
+    if (seasonsConflict()) return false
     return true
   }
 
@@ -4180,7 +4196,7 @@ export function titlesLooselyMatch (a, b) {
     const fb = softHepburnFold(lb)
     const prefix = commonFoldPrefixLen(fa, fb)
     if (prefix >= 20 && fa.length > prefix + 3 && fb.length > prefix + 3) {
-      if (sa.season && sb.season && sa.season !== sb.season) return false
+      if (seasonsConflict()) return false
       if (divergentBrandWords(la, lb, prefix)) return false
       return true
     }
@@ -4251,7 +4267,7 @@ export function titlesLooselyMatch (a, b) {
         .map((t) => foldAlnum(t))
         .filter(Boolean)
       if (toks.includes(sk)) {
-        if (sa.season && sb.season && sa.season !== sb.season) return false
+        if (seasonsConflict()) return false
         return true
       }
     }
@@ -4813,6 +4829,100 @@ export function releaseCarriesNativeTitle (releaseTitle, nativeTitles) {
     if (cjkChars < 3) return false
     return hay.includes(needle)
   })
+}
+
+/**
+ * True when the release carries the target's native title *and* that native title is
+ * itself the installment label — `星游记之风暴法米拉2` for the second film.
+ *
+ * Chinese and Japanese release lines number a film series inside the name rather than
+ * beside it, so there is no `Movie 2` token for `movieInstallmentFromRelease` to find and
+ * no colon subtitle for `releaseNamesInstallmentFilm`: the whole of the evidence is the
+ * digit on the end of the title. The installment gate refused the only rip of the film on
+ * any index (`[GM-Team][国漫电影][星游记之风暴法米拉2][…][Movie]` for Xing You Ji: Fengbao
+ * Famila 2), while correctly refusing the `…1` row sitting right beside it.
+ *
+ * Safe because the number must be part of the *matched* string: a franchise-head native
+ * title carries no digit and so can never claim an installment, and the sibling film's
+ * line does not contain this title. Arabic digits and CJK numerals both count, since
+ * either spelling appears on these releases.
+ *
+ * @param {string} releaseTitle
+ * @param {string[] | undefined} nativeTitles
+ * @param {number} abs installment index (>1)
+ * @returns {boolean}
+ */
+export function releaseCarriesNativeInstallmentTitle (releaseTitle, nativeTitles, abs) {
+  const n = Number(abs)
+  if (!(Number.isFinite(n) && n > 1) || !releaseTitle || !nativeTitles?.length) return false
+  const numbered = nativeTitles.filter((t) => {
+    const s = String(t || '').trim()
+    if (!s) return false
+    const tail = s.match(/(?:(\d{1,2})|([一二三四五六七八九十]))\s*$/)
+    if (!tail) return false
+    const value = tail[1] != null ? Number(tail[1]) : CJK_NUMERALS.indexOf(tail[2]) + 1
+    return value === n
+  })
+  return numbered.length ? releaseCarriesNativeTitle(releaseTitle, numbered) : false
+}
+
+/** 一…十, indexed so position + 1 is the value. Beyond ten an installment index is not a thing. */
+const CJK_NUMERALS = ['一', '二', '三', '四', '五', '六', '七', '八', '九', '十']
+
+/**
+ * The release is named for a subtitle that two of the entry's own titles carry under
+ * *different* heads — `Chu Feng: Son Of Eden` and `School Shock: Son Of Eden`, released
+ * as plain `[WEB] Son of Eden`.
+ *
+ * A colon tail on its own is the franchise-crumb shape this file refuses everywhere else,
+ * and rightly: `Monogatari` sits in twelve unrelated titles. What makes this one different
+ * is the disagreement. When the heads differ and only the tail is constant, the tail is
+ * the part that names the work — the heads are alternative franchise labels for it, which
+ * is precisely why the metadata carries both. One title sharing a tail with itself proves
+ * nothing, so two distinct heads is the floor.
+ *
+ * Tight on purpose: the release's *own* parsed name must be the subtitle and nothing else,
+ * so a longer line that merely contains those words cannot claim the entry. And the
+ * subtitle has to name something — `A: The Movie` and `B: The Movie` share a tail made
+ * entirely of format words, which identifies no work at all.
+ *
+ * @param {string} releaseTitle anitomy's parsed anime title, not the full scene line
+ * @param {string[]} targetTitles
+ * @returns {boolean}
+ */
+export function releaseIsSharedSubtitleIdentity (releaseTitle, targetTitles) {
+  const rel = foldAlnum(latinMatchForm(String(releaseTitle || '')))
+  if (rel.length < 8) return false
+  /** @type {Map<string, Set<string>>} subtitle fold → distinct head folds */
+  const heads = new Map()
+  for (const t of targetTitles || []) {
+    const parts = String(t || '').split(/[:：]/)
+    if (parts.length < 2) continue
+    const head = foldAlnum(parts[0])
+    const subRaw = parts.slice(1).join(' ').trim()
+    const sub = foldAlnum(subRaw)
+    if (!head || sub.length < 8 || !subtitleNamesSomething(subRaw)) continue
+    if (!heads.has(sub)) heads.set(sub, new Set())
+    heads.get(sub).add(head)
+  }
+  return (heads.get(rel)?.size || 0) >= 2
+}
+
+/** Words that describe a release rather than name a work, so a tail of only these is not an identity. */
+const FORMAT_ONLY_WORDS = new Set([
+  'the', 'a', 'an', 'of', 'and', 'to', 'in',
+  'movie', 'movies', 'film', 'films', 'ova', 'ovas', 'oad', 'ona', 'special', 'specials',
+  'series', 'season', 'part', 'cour', 'complete', 'collection', 'compilation', 'edition',
+  'remastered', 'uncut', 'tv', 'anime'
+])
+
+/** @param {string} subtitle */
+function subtitleNamesSomething (subtitle) {
+  return String(subtitle || '')
+    .toLowerCase()
+    .split(/[^a-z0-9]+/)
+    .filter(Boolean)
+    .some((w) => w.length >= 3 && !FORMAT_ONLY_WORDS.has(w))
 }
 
 /**

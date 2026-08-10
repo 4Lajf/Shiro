@@ -53,6 +53,8 @@ import {
   punctuationSeasonMismatch,
   trailingMarkRun,
   explicitSeasonFromTitle,
+  releaseCarriesNativeInstallmentTitle,
+  releaseIsSharedSubtitleIdentity,
   releaseSeasonSpan,
   releaseEpisodeSpan,
   elidedSegmentTitles,
@@ -3688,6 +3690,86 @@ ok('Part 2 year synonym matches continuous-numbered releases', () => {
       ['Bing Zhu Qi Hun Part 2'],
       { partHint: 2, wantedEpisodes: [1, 13], seasonalEpisode: 1 }
     ),
+    false
+  )
+})
+
+ok('a multi-season pack is not a claim to be its last season', () => {
+  // `stripSeasonWords` reads one season out of a range, so "S01-S04" arrived at the season
+  // veto looking like a bare "S04" and was refused for every earlier season. The box was
+  // the only release of The Peak of True Martial Arts 3 on any index.
+  // The season form `expandTitleVariants` emits for a season-3 entry, which is what the
+  // release is actually compared against.
+  assert.equal(titlesLooselyMatch('Zhen Wu Dianfeng S01-S04', 'Zhenwu Dianfeng 3rd Season'), true)
+  // The worded spelling ("Seasons 1-4") is *not* covered here, and deliberately: it leaves
+  // the range's second digit glued to the body ("Zhen Wu Dianfeng -4"), so the two sides
+  // never reach the season test at all. That is a `stripSeasonWords` quirk with a much
+  // wider blast radius, and no corpus row was found naming a pack that way.
+  //
+  // The span has to actually hold the wanted season — a 1-2 box is not season 4.
+  assert.equal(titlesLooselyMatch('Zhen Wu Dianfeng S01-S02', 'Zhenwu Dianfeng 4th Season'), false)
+  // And a single declared season still disagrees with a different single season.
+  assert.equal(titlesLooselyMatch('Zhen Wu Dianfeng S04', 'Zhenwu Dianfeng 3rd Season'), false)
+})
+
+ok('a second season offsets by the prequel length, like a second cour', () => {
+  // Groups that keep counting across a season break ship season 2 episode 1 as "- 28".
+  // Nothing about that arithmetic cares whether the split was billed as a cour or a
+  // season, but only "Part 2" used to reach it: Youkoso Japari Park 2 (27-episode season
+  // 1, Erai's episode 1 is "- 28") missed with every episode of it on the index.
+  const s2 = { episode: 1, titles: ['Youkoso Japari Park 2'], format: 'ONA', episodes: 12 }
+  assert.equal(resolveAbsoluteEpisodeForTarget({ ...s2, seasonHint: 2, priorPartEpisodes: 27 }), 28)
+  // The offset is the prequel's own length, never this season's — same as for cours.
+  assert.equal(resolveAbsoluteEpisodeForTarget({ ...s2, seasonHint: 2, priorPartEpisodes: 39 }), 40)
+  // No prequel length, no offset — guessing one is worse than leaving it unknown.
+  assert.equal(resolveAbsoluteEpisodeForTarget({ ...s2, seasonHint: 2 }), null)
+  // Season 3+ would need every earlier season's length, which one prequel does not give.
+  assert.equal(resolveAbsoluteEpisodeForTarget({ ...s2, seasonHint: 3, priorPartEpisodes: 27 }), null)
+  // A first season is not offset from anything.
+  assert.equal(resolveAbsoluteEpisodeForTarget({ ...s2, seasonHint: 1, priorPartEpisodes: 27 }), null)
+})
+
+await okAsync('a CJK film line numbers the installment inside the title', async () => {
+  // Chinese release lines carry the film index in the name itself, so there is no
+  // "Movie 2" token to find and no colon subtitle — the whole of the evidence is the
+  // digit on the end of the native title. This refused the only rip of the film.
+  const natives = ['星游记之风暴法米拉2']
+  const rel = '[GM-Team][国漫电影][星游记之风暴法米拉2][Xing You Ji Zhi Feng Bao Fa Mi La Ⅱ][Movie][AVC&DDP][GB][1080P]'
+  assert.equal(releaseCarriesNativeInstallmentTitle(rel, natives, 2), true)
+  // The sibling film sitting beside it on the same index must still be refused.
+  const rel1 = '[GM-Team][国漫电影][星游记之风暴法米拉1][Xing You Ji Zhi Feng Bao Fa Mi La Ⅰ][Movie][AVC&DDP][GB][1080P]'
+  assert.equal(releaseCarriesNativeInstallmentTitle(rel1, natives, 2), false)
+  // A franchise-head native title carries no digit, so it can never claim an installment.
+  assert.equal(releaseCarriesNativeInstallmentTitle(rel, ['星游记之风暴法米拉'], 2), false)
+  // Installment 1 is not an installment gate at all — see `resolveAbsoluteEpisodeForTarget`.
+  assert.equal(releaseCarriesNativeInstallmentTitle(rel, natives, 1), false)
+  const target = {
+    anilistId: 116966,
+    titles: ['Xing You Ji Fengbao Famila 2', 'Xing You Ji: Fengbao Famila 2'],
+    nativeTitles: natives,
+    nextEpisode: 1,
+    latestAired: 1,
+    absoluteEpisode: 2,
+    format: 'ONA'
+  }
+  const parsed = await parseReleaseTitle(rel)
+  assert.equal((await resolveReleaseToTarget(parsed, target, { releaseTitle: rel })).ok, true)
+  const parsed1 = await parseReleaseTitle(rel1)
+  assert.equal((await resolveReleaseToTarget(parsed1, target, { releaseTitle: rel1 })).ok, false)
+})
+
+ok('a subtitle two of the entry\'s names share under different heads is its identity', () => {
+  // `Chu Feng: Son Of Eden` and `School Shock: Son Of Eden` are the same work under two
+  // franchise labels, and the only release of it is named for the tail alone.
+  const titles = ['Chu Feng: Eden Zhi Zi', 'Chu Feng: Son Of Eden', 'School Shock: Son Of Eden']
+  assert.equal(releaseIsSharedSubtitleIdentity('Son of Eden', titles), true)
+  // One head is a franchise crumb, not an identity — this is the shape that must not pass.
+  assert.equal(releaseIsSharedSubtitleIdentity('Son of Eden', ['Chu Feng: Son Of Eden']), false)
+  // The release's own parsed name has to *be* the subtitle, not merely contain it.
+  assert.equal(releaseIsSharedSubtitleIdentity('Son of Eden Gaiden', titles), false)
+  // Short tails stay out: a two-word crumb is shared by too much to identify anything.
+  assert.equal(
+    releaseIsSharedSubtitleIdentity('The Movie', ['A: The Movie', 'B: The Movie']),
     false
   )
 })
