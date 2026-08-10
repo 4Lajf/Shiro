@@ -20,9 +20,21 @@ import { detectCodec, detectSourceClass } from './releaseQuality.js'
 // Via the tier, not the generated data file — the tier's set is refreshed from GitHub at
 // startup, so importing the raw seed here would pin the head to whatever was last scraped.
 import { isFansubGroup } from './fansubTier.js'
+// No imports of its own either, so the selftest can still load this file under plain Node.
+import { foldAlnum } from './titleNormalize.js'
 
-/** How many leading slots the variety pass arranges. Beyond this, pure comparator order. */
-export const VARIETY_TOP_N = 10
+/**
+ * How many leading slots the variety pass arranges. Beyond this, pure comparator order.
+ *
+ * Twenty, not ten. Ten was sized for a head that arranged only by *shape* — one row per
+ * `source|codec|sizeBand` — where ten kinds is already more than most pools contain. The
+ * section ladder adds guaranteed slots chosen by *identity* (the group this show was last
+ * taken from, SeaDex, fansubs, the disc pair, the named rippers), and on a recent-but-finished
+ * popular show those populations all exist at once and consume the head between them, leaving
+ * the shape fill — the only thing that guarantees the mini/tiny tier appears at all — with
+ * nothing. Twenty absorbs both.
+ */
+export const VARIETY_TOP_N = 20
 
 /**
  * Slots reserved for disc sources before diversification begins.
@@ -319,6 +331,73 @@ function groupKey (candidate) {
   return folded === 'nogroup' || folded === 'unknown' ? '' : folded
 }
 
+
+/**
+ * What makes two rows the same release.
+ *
+ * Two axes, because neither alone covers the pool:
+ *
+ * - **infoHash** is the only thing that catches the real cross-host case. The same torrent
+ *   arrives from Nyaa, AnimeTosho and SeaDex under *three different titles* — that
+ *   disagreement is precisely why `mergeByHash` exists and why the title that survives its
+ *   merge was worth fixing. A title comparison cannot see through it.
+ * - **The folded title** catches what the hash cannot: rows that carry no hash at all
+ *   (Tokyo Toshokan, some Usenet), and genuine re-uploads of one release under two hashes.
+ *
+ * The fold is deliberately loose — `foldAlnum`, the same folding `fansubTier` uses — but not
+ * lossy in the ways that matter here. It keeps every alphanumeric, so the group, the
+ * resolution and the CRC all survive: `[MTBB] … (BD 1080p)` and `[MTBB] … (BD 720p)` stay
+ * distinct, as do two groups' encodes of the same film. What it drops is punctuation and
+ * spacing, which is exactly where two hosts' renderings of one release differ.
+ *
+ * `kind` scopes both. An NZB and a torrent of the same release are not duplicates: they are
+ * two ways of obtaining it, they live in different sections, and only one may be reachable.
+ *
+ * @param {any} candidate
+ * @returns {{ kind: string, hash: string, title: string }}
+ */
+export function releaseIdentity (candidate) {
+  const kind = String(candidate?.kind || 'torrent').toLowerCase()
+  const hash = String(candidate?.infoHash ?? candidate?.hash ?? '').trim().toLowerCase()
+  return { kind, hash, title: foldAlnum(candidate?.title || '') }
+}
+
+/**
+ * Drop repeats, keeping the first occurrence of each release.
+ *
+ * Order-sensitive on purpose: call it on an already-ranked list and the copy that survives is
+ * the best-ranked one. Called before crowning for the same reason — crowning a row that dedup
+ * is about to remove would leave the list with no "Best Release" badge at all.
+ *
+ * Both keys are recorded for every surviving row, not just the one that matched. A hashed row
+ * and a hashless row of the same release only meet on the title, so a hashed row that never
+ * registered its title would let its hashless twin through behind it.
+ *
+ * Unlike `diversifyTop`, this genuinely removes rows. That is the point — a repeat is not a
+ * badly-placed row, it is the same thing twice — but it means it must run over the whole list
+ * a section is drawn from, never over a head, or the removed row reappears from behind.
+ *
+ * @param {any[]} rows
+ * @returns {any[]}
+ */
+export function dedupeByIdentity (rows) {
+  const list = Array.isArray(rows) ? rows : []
+  const seenHashes = new Set()
+  const seenTitles = new Set()
+  /** @type {any[]} */
+  const out = []
+  for (const row of list) {
+    const { kind, hash, title } = releaseIdentity(row)
+    const hashKey = hash ? `${kind}:${hash}` : ''
+    const titleKey = title ? `${kind}:${title}` : ''
+    if (hashKey && seenHashes.has(hashKey)) continue
+    if (titleKey && seenTitles.has(titleKey)) continue
+    if (hashKey) seenHashes.add(hashKey)
+    if (titleKey) seenTitles.add(titleKey)
+    out.push(row)
+  }
+  return out
+}
 
 /**
  * Arrange the head of an already-ranked list to show as many kinds of release as possible.

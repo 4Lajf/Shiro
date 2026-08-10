@@ -10,7 +10,7 @@
     compareReleaseCandidates
   } from '@/modules/seasonal/grab/rankCandidates.js'
   import { enrichResultScores, sortEngineFromSettings, compareSortPrelude } from '@/modules/seasonal/grab/sortEngine.js'
-  import { diversifyTop, crownBestRelease, episodeMinutesForSize } from '@/modules/seasonal/grab/variety.js'
+  import { diversifyTop, crownBestRelease, dedupeByIdentity, episodeMinutesForSize } from '@/modules/seasonal/grab/variety.js'
   import { foldGroup } from '@/modules/seasonal/grab/groupAffinity.js'
   import { nowPlaying as currentMedia } from '@/components/MediaHandler.svelte'
   import { animeSchedule } from '@/modules/anime/animeschedule.js'
@@ -245,7 +245,7 @@
     const deadResults = torrents.filter((r) => aliveRank(r) === 0)
     const deadKeys = new Set(deadResults.map((r) => r.hash || r.link || r.title))
     const visible = torrents.filter((r) => !deadKeys.has(r.hash || r.link || r.title))
-    const sorted = [...visible].sort((a, b) => {
+    const ranked = [...visible].sort((a, b) => {
       if (sort === 'best' || sort === 'seeders' || !sort) {
         return compareReleaseCandidates(asCandidate(a), asCandidate(b), {
           trustedFirst,
@@ -289,6 +289,17 @@
       }
     })
 
+    /**
+     * No release appears twice. Applied here, after ranking and before anything reads the
+     * list, for two reasons: the survivor of a duplicate pair is then the better-ranked one,
+     * and crowning has not run yet — crowning a row that dedup then removes would leave the
+     * list with no "Best Release" badge at all.
+     *
+     * It runs over the whole list rather than the arranged head, because `diversifyTop` only
+     * reorders: a duplicate removed from the head would reappear immediately behind it.
+     */
+    const sorted = dedupeByIdentity(ranked)
+
     // "Best Release" badge on the top sorted playable non-curated hit (matches CTRL+ALT Sum).
     // Shared with the audit probe so the two cannot disagree about which row is crowned.
     if (sort === 'best' || sort === 'seeders' || !sort) crownBestRelease(sorted)
@@ -328,7 +339,17 @@
       })
       : sorted
 
-    return { results: diversified, usenetResults, deadResults, foreignResults, possibleResults }
+    // The folded sections are deduped too — "no repeat" is about the modal, not the main
+    // list. Deferred to here rather than done at the filter above, because the key sets that
+    // keep the buckets disjoint are built from those arrays: dropping a row before they are
+    // built would let its twin fall through into the main list instead of out of the modal.
+    return {
+      results: diversified,
+      usenetResults: dedupeByIdentity(usenetResults),
+      deadResults: dedupeByIdentity(deadResults),
+      foreignResults: dedupeByIdentity(foreignResults),
+      possibleResults: dedupeByIdentity(possibleResults)
+    }
   }
 
   function filterResults(results, searchText) {

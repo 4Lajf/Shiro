@@ -10,7 +10,7 @@ import assert from 'node:assert/strict'
 import { acceptCandidate, inQuietHours, groupLadder, configuredGroup, groupLadderRungs, groupLadderAt, groupAdmissibleNow, heldForGroupDetail } from './filters.js'
 import { isAiringOrJustFinished, airingWindowState, finishedCouldAirIn } from './airing.js'
 import { missingEpisodeList, runMissingSequence } from './runMissing.js'
-import { diversifyTop, varietyProfile, sizeBand, isIdentifiable, crownBestRelease, episodeMinutesForSize, bytesPerEpisode, filmsCoveredFromTitle } from './variety.js'
+import { diversifyTop, varietyProfile, sizeBand, isIdentifiable, crownBestRelease, dedupeByIdentity, episodeMinutesForSize, bytesPerEpisode, filmsCoveredFromTitle, VARIETY_TOP_N } from './variety.js'
 import { isFansubGroup, fansubGroupsForShow, ensureFansubGroups, isValidFansubPayload, resetFansubGroupsForTest } from './fansubTier.js'
 import { detectSourceClass } from './releaseQuality.js'
 import { buildSearchQueries } from './searchQueries.js'
@@ -1845,6 +1845,63 @@ ok('variety never reorders rows the user or a curator already decided about', ()
   assert.deepEqual(diversifyTop([]), [])
   assert.deepEqual(diversifyTop(null), [])
   assert.equal(diversifyTop(ranked, { topN: 0 }).length, 4)
+})
+
+ok('no release appears twice, by hash or by folded title', () => {
+  // The three shapes a duplicate actually arrives in. Ranked order matters: the survivor is
+  // the better-ranked copy, so the richer Nyaa row must be the one that stays.
+  const rows = [
+    { title: '[SubsPlease] Show - 01 (1080p) [ABC12345].mkv', hash: 'AABB', seeders: 40 },
+    // Same torrent from a second host, under that host's own rendering of the title. Only
+    // the hash relates them — this is the case `mergeByHash` exists for.
+    { title: 'Show 01 [1080p][SubsPlease]', hash: 'aabb', seeders: null },
+    // No hash on either side, so only the fold relates them. Punctuation and spacing differ,
+    // which is exactly what the fold is for.
+    { title: '[MTBB] Another Show - 03 (BD 1080p)', link: 'a' },
+    { title: '[MTBB]  Another_Show  03  [BD 1080p]', link: 'b' },
+    // A re-upload: one release, two hashes. Caught by the fold, not the hash.
+    { title: '[MTBB] Another Show - 03 (BD 1080p)', hash: 'ccdd' }
+  ]
+  const out = dedupeByIdentity(rows)
+  assert.equal(out.length, 2, out.map((r) => r.title).join(' | '))
+  assert.equal(out[0].seeders, 40, 'the better-ranked copy survives, not the last one seen')
+
+  // What must *not* fold. The fold keeps every alphanumeric, so resolution, group and episode
+  // all still separate rows that a punctuation-only fold would have collapsed.
+  const distinct = dedupeByIdentity([
+    { title: '[MTBB] Show (BD 1080p)' },
+    { title: '[MTBB] Show (BD 720p)' },
+    { title: '[Commie] Show (BD 1080p)' },
+    { title: '[MTBB] Show - 01 (BD 1080p)' },
+    // Same release, obtainable two ways. Different sections, and only one may be reachable.
+    { title: '[MTBB] Show (BD 1080p)', kind: 'nzb' }
+  ])
+  assert.equal(distinct.length, 5, distinct.map((r) => r.title).join(' | '))
+
+  // A row with neither hash nor readable title cannot be identified, and unidentified rows
+  // must not all collapse into one — the same trap `groupKey` documents for "No Group".
+  assert.equal(dedupeByIdentity([{ title: '' }, { title: '' }, {}]).length, 3)
+  assert.deepEqual(dedupeByIdentity(null), [])
+})
+
+ok('the arranged head is twenty rows', () => {
+  // The ladder's guaranteed slots are identity-based — who released it — and the shape fill
+  // is the only thing that guarantees the mini/tiny tier appears at all. At ten, the two
+  // compete for the same slots; the head is widened so they do not.
+  assert.equal(VARIETY_TOP_N, 20)
+  const GB = 1024 ** 3
+  const pool = []
+  for (let i = 0; i < 30; i++) {
+    pool.push({
+      title: `[G${i}] Show - 01 [1080p ${i % 2 ? 'x264' : 'AV1'}]`,
+      parseObject: { release_group: `G${i}` },
+      size: (i % 5 + 1) * 0.4 * GB
+    })
+  }
+  // Nothing is dropped — arranging is not filtering — and the arranged region is the head.
+  const out = diversifyTop(pool)
+  assert.equal(out.length, pool.length)
+  assert.equal(new Set(out.slice(0, 20).map((r) => r.title)).size, 20)
 })
 
 ok('the .org archive is asked only for shows old enough to be in it', () => {
