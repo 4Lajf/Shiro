@@ -98,7 +98,8 @@ import { classifyNsfwMode, hostsFor, HOST_LABELS, hostLabel } from './nsfwHosts.
 import { parseNyaaHtml, parseNyaaRssXml, nyaaHtmlUrl } from '../../../../electron/src/main/seasonal/nyaaHtmlParse.js'
 import { tokyoToshoUrl } from '../../../../electron/src/main/seasonal/tokyotoshoParse.js'
 import { torrentioUrl } from '../../../../electron/src/main/seasonal/torrentioParse.js'
-import { detectReleaseLanguage, releaseLanguageLabel } from '../../anime/releaseLanguage.js'
+import { detectReleaseLanguage, detectGroupLanguage, releaseLanguageLabel } from '../../anime/releaseLanguage.js'
+import { FANSUB_GROUPS } from './fansubGroups.js'
 // Pulls the `@/` alias graph — run this suite via scripts/shiru-node-hooks.mjs.
 import {
   timedFetchHost as timedFetchHostForTest,
@@ -7190,6 +7191,41 @@ ok('a group name ending in -Raws is not a language', () => {
 })
 ok('a real raw marker still reads as raw', () => {
   assert.equal(detectReleaseLanguage('[Grp] Show - 01 [RAW]'), 'raw')
+})
+ok('a group named for a language is evidence the title never gave', () => {
+  // The row this exists for: AutoGrab's pick on Steins;Gate, with no language tag anywhere
+  // in its title. Only the group name gives it away.
+  assert.equal(detectGroupLanguage('[Diogo4D-PT-Fansub] Steins;Gate - 01 [1080p]'), 'pt')
+  assert.equal(detectReleaseLanguage('[Diogo4D-PT-Fansub] Steins;Gate - 01 [1080p]'), 'pt')
+  assert.equal(detectReleaseLanguage('[Anime-ITA] Show - 01 [1080p]'), 'it')
+  assert.equal(detectReleaseLanguage('[SubsPL] Show - 01'), null, 'not a delimited token')
+
+  // The whole safety property: evidence of *no English sub*, never "has a non-English tag".
+  // A title that says English outright beats what the group usually subs in.
+  assert.equal(detectReleaseLanguage('[Diogo4D-PT-Fansub] Show - 01 [Multi-Sub]'), null)
+  assert.equal(detectReleaseLanguage('[Grupo-PT-Fansub] Show - 01 [Eng subs]'), null)
+
+  // Delimited tokens only, in the group and nowhere else. `PT` is also Part, and a title
+  // token is a tag rather than a statement about what the release contains.
+  assert.equal(detectGroupLanguage('[Vodes] Show - Part 01 - PT 2 [1080p]'), null)
+  assert.equal(detectGroupLanguage('[Portugues] Show - 01'), null, 'substring must not match')
+  assert.equal(detectReleaseLanguage('[SubsPlease] Show - 01 (1080p)'), null)
+  assert.equal(detectReleaseLanguage('[MTBB] Show - 01 (BD 1080p)'), null)
+  // No bracketed group at all — nothing to read, and nothing invented.
+  assert.equal(detectGroupLanguage('Show - 01 [1080p]'), null)
+  assert.equal(detectGroupLanguage(''), null)
+
+  /**
+   * The measurement that decides whether the code list is safe.
+   *
+   * Every one of these groups subs in English, so a single hit is a release the user would
+   * never see — the exact failure the "evidence of absence" rule exists to prevent. Run
+   * against the whole committed list rather than a sample, because the risk is one unlucky
+   * name, not a trend.
+   */
+  const folded = [...FANSUB_GROUPS].filter((g) => detectGroupLanguage(`[${g}] Show - 01 [1080p]`))
+  assert.deepEqual(folded, [], `English fansub groups must never fold: ${folded.join(', ')}`)
+  assert.ok(FANSUB_GROUPS.size > 500, 'non-vacuous: the list has to be loaded to prove anything')
 })
 ok('labels resolve for the badge', () => {
   assert.equal(releaseLanguageLabel('[Grp] Show - 01 (1987 ITA/FRA)'), 'Italian')

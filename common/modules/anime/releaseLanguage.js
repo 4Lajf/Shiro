@@ -31,6 +31,67 @@ const LANGUAGE_TAGS = [
   ['ar', /(?:^|[\s[(_./-])(?:ARA|Arabic|مترجم)(?:$|[\s\])_./-])/i]
 ]
 
+/**
+ * Language codes that may be read from a **group name**, and nothing else.
+ *
+ * A group name is different evidence from a title tag. `[Diogo4D-PT-Fansub]` carries no
+ * language tag anywhere in its title — it was AutoGrab's pick on Steins;Gate — and the only
+ * thing that gives it away is that the group says what it subs in. A group named for a
+ * language subs in that language; that is a statement about what the release *contains*,
+ * where the same token in a title is just a tag.
+ *
+ * The list is deliberately short, and short in one direction: every code left out simply
+ * means "not folded", which is the safe failure. Bare two-letter tokens collide badly in
+ * release names — `PT` is also **Part**, and `IT`, `NO`, `IN`, `IS`, `AM`, `AS` are ordinary
+ * English words — so only two-letter codes that are neither English words nor common
+ * abbreviations are here, and everything else must say itself in three letters.
+ */
+const GROUP_LANGUAGE_CODES = [
+  ['pt', ['pt', 'ptbr', 'por', 'bra']],
+  ['es', ['es', 'esp', 'spa', 'cast', 'lat']],
+  ['fr', ['fr', 'fre', 'fra', 'vf', 'vostfr']],
+  ['it', ['ita']],
+  ['de', ['de', 'ger', 'deu']],
+  ['pl', ['pl', 'pol']],
+  ['ru', ['ru', 'rus']],
+  ['ar', ['ar', 'ara']],
+  ['zh', ['zh', 'chs', 'cht']],
+  ['ko', ['kor']],
+  ['tr', ['tur']],
+  ['vi', ['vie']],
+  ['th', ['tha']],
+  ['id', ['ind']]
+]
+
+/**
+ * The group, if the title names one in the leading bracket.
+ *
+ * Read off the string rather than a parse object on purpose — this module states it is pure
+ * and parserless, and it is called from the cascade before anything has been parsed.
+ */
+const LEADING_GROUP_RX = /^\s*[[(]([^\])]{1,40})[\])]/
+
+/**
+ * Language a *group name* declares, or `null`.
+ *
+ * Tokens must be delimited (`-PT-`, `PT-BR`, `[ES]`), never a bare substring, or `Portugues`
+ * would match `PT` and every group with `it` inside its name would read as Italian.
+ *
+ * @param {string} title
+ * @returns {string | null}
+ */
+export function detectGroupLanguage (title) {
+  const group = String(title || '').match(LEADING_GROUP_RX)?.[1]
+  if (!group) return null
+  // Split on the delimiters a group name actually uses, so only whole tokens are compared.
+  const tokens = group.toLowerCase().split(/[^a-z0-9]+/).filter(Boolean)
+  if (!tokens.length) return null
+  for (const [code, names] of GROUP_LANGUAGE_CODES) {
+    if (tokens.some((t) => names.includes(t))) return code
+  }
+  return null
+}
+
 /** Names shown on the badge. */
 export const LANGUAGE_LABELS = {
   raw: 'RAW',
@@ -50,6 +111,18 @@ export const LANGUAGE_LABELS = {
 
 /**
  * Best-guess language code for a release name, or `null` when it looks English.
+ *
+ * The order is the safety property, and it only works in this order: **evidence that the
+ * release has no English subtitles**, never "carries a non-English tag". Most English
+ * releases say nothing about their subtitles at all, so absence of evidence must never fold
+ * — which is why an explicit English marker returns outright, and why falling off the end
+ * returns `null` rather than guessing.
+ *
+ * Checked against the probe corpus: `[Trix] … [Eng subs - VOSTFR]` stays because it says
+ * English outright, `[Valenciano] Kimi no Na wa … [Multi-Sub]` stays for the same reason,
+ * and `[Diogo4D-PT-Fansub]` folds on its group name — the last of these being the row that
+ * had no title evidence whatsoever.
+ *
  * @param {string} title
  * @returns {string | null}
  */
@@ -63,7 +136,9 @@ export function detectReleaseLanguage (title) {
   for (const [code, re] of LANGUAGE_TAGS) {
     if (re.test(t)) return code
   }
-  return null
+  // Last, because a tag in the title is more specific than the group's usual language: a
+  // Portuguese group's English-tagged release has already returned above.
+  return detectGroupLanguage(t)
 }
 
 /**
