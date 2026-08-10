@@ -542,7 +542,18 @@ export const notificationList = [
   makeNotification({ uid: 'showcase-n5', id: mediaC.id, episode: 8, title: 'Third Showcase', message: 'Episode 8 is out', timestamp: Math.floor(Date.now() / 1000) - 3600 })
 ]
 
-export const demoStagingTorrent = { infoHash: DEMO_HASH.staging, name: 'Showcase staging', progress: 0.3, incomplete: false, size: 400_000_000, downloadSpeed: 1_200_000, uploadSpeed: 0, eta: 180_000, ratio: 0, paused: false, priority: 'normal', magnetURI: `magnet:?xt=urn:btih:${DEMO_HASH.staging}`, numSeeders: 8, totalSeeders: 12, numLeechers: 3, numPeers: 11 }
+/**
+ * A staged batch, which is the shape the per-episode list exists for: one swarm, three
+ * episodes wanted out of four, and the fourth listed as skipped so the pack's size still
+ * adds up on screen.
+ */
+const demoEpisodeRows = [
+  { index: 0, name: 'Showcase - 01 [1080p].mkv', episode: 1, size: 100_000_000, downloaded: 100_000_000, progress: 1, done: true, wanted: true },
+  { index: 1, name: 'Showcase - 02 [1080p].mkv', episode: 2, size: 100_000_000, downloaded: 78_000_000, progress: 0.78, done: false, wanted: true },
+  { index: 2, name: 'Showcase - 03 [1080p].mkv', episode: 3, size: 100_000_000, downloaded: 0, progress: 0, done: false, wanted: true },
+  { index: 3, name: 'Showcase - 04 [1080p].mkv', episode: 4, size: 100_000_000, downloaded: 0, progress: 0, done: false, wanted: false }
+]
+export const demoStagingTorrent = { infoHash: DEMO_HASH.staging, name: 'Showcase staging', progress: 0.3, incomplete: false, size: 400_000_000, downloadSpeed: 1_200_000, uploadSpeed: 0, eta: 180_000, ratio: 0, paused: false, priority: 'normal', magnetURI: `magnet:?xt=urn:btih:${DEMO_HASH.staging}`, numSeeders: 8, totalSeeders: 12, numLeechers: 3, numPeers: 11, episodes: demoEpisodeRows, wholePackFallback: false }
 export const demoSeedingTorrent = { infoHash: DEMO_HASH.seeding, name: 'Showcase seeding', progress: 1, incomplete: false, size: 380_000_000, downloadSpeed: 0, uploadSpeed: 600_000, eta: 0, ratio: 1.2, paused: false, priority: 'normal', magnetURI: `magnet:?xt=urn:btih:${DEMO_HASH.seeding}`, numSeeders: 15, totalSeeders: 20, numLeechers: 1, numPeers: 16 }
 export const demoCompletedTorrent = { infoHash: DEMO_HASH.completed, name: 'Showcase completed', progress: 1, incomplete: false, size: 360_000_000, downloadSpeed: 0, uploadSpeed: 0, eta: 0, ratio: 2.0, paused: false, priority: 'normal', magnetURI: `magnet:?xt=urn:btih:${DEMO_HASH.completed}`, numSeeders: 5, totalSeeders: 10, numLeechers: 0, numPeers: 5 }
 export const demoIncompleteTorrent = { infoHash: DEMO_HASH.incomplete, name: 'Showcase incomplete', progress: 0.5, incomplete: true, size: 500_000_000, downloadSpeed: 0, uploadSpeed: 0, eta: 0, ratio: 0.1, paused: false, priority: 'low', magnetURI: `magnet:?xt=urn:btih:${DEMO_HASH.incomplete}`, numSeeders: 0, totalSeeders: 0, numLeechers: 0, numPeers: 0, missing_pieces: 40 }

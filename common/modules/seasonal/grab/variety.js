@@ -15,7 +15,7 @@
  * Only `releaseQuality.js` is imported, which has no imports of its own, so this stays
  * loadable in the plain-Node selftest.
  */
-import { detectCodec, detectSourceClass } from './releaseQuality.js'
+import { detectCodec, detectSourceClass, isRawDiscImage } from './releaseQuality.js'
 // Generated data, no imports of its own — keeps this module loadable in the plain-Node selftest.
 // Via the tier, not the generated data file — the tier's set is refreshed from GitHub at
 // startup, so importing the raw seed here would pin the head to whatever was last scraped.
@@ -296,21 +296,29 @@ export function varietyProfile (candidate, episodeMinutes) {
   const title = candidate?.title || ''
   const parsed = candidate?.parseObject || candidate?.parsed || null
   const source = detectSourceClass(title, parsed)
-  const codec = detectCodec(title, parsed) || 'unknown'
+  // Assumed rather than `unknown`: an untagged release is AVC, the score already treats it
+  // as AVC, and a separate `unknown` bucket would offer a viewer "the other kind" that is in
+  // fact the same kind — while making a genuinely different kind wait behind it.
+  const codec = detectCodec(title, parsed, { assumeDefaults: true })
   return `${source}|${codec}|${sizeBand(bytesPerEpisode(candidate), episodeMinutes)}`
 }
 
 /**
- * Whether enough is known about a release to call it a *different kind* of thing.
+ * Whether this row is a release a viewer could be choosing between kinds of.
  *
- * Diversifying on unknowns actively backfires. "Unidentified" is a distinct profile string,
- * so a naive greedy pass treats every badly-labelled release as a fresh kind worth a slot,
- * and promotes exactly the rows nobody can evaluate. Measured on Death Note and Cowboy
- * Bebop, that put raw disc images — `[BDMV] Death Note`, `Steins;Gate 2xBD50 2xBD25` — into
- * the top five, which are not even playable episode files.
+ * This started as "did we read a source or a codec off the title?", which caught the thing
+ * it was aimed at — measured on Death Note and Cowboy Bebop, raw disc images (`[BDMV] Death
+ * Note`, `Steins;Gate 2xBD50 2xBD25`) were taking places in the top five despite containing
+ * no playable episode file — and also caught something it was never aimed at. A plain
+ * `[Group] Show - 04 [1080p]` names neither source nor codec, so **the single most common
+ * shape of release on Nyaa** was ruled unreadable and passed over for a slot, in favour of
+ * whatever row happened to spell out `x265`.
  *
- * A release still ranks normally when this is false; it just cannot *claim a variety slot*
- * on the strength of what we failed to read.
+ * Both halves are now stated directly instead of inferred from silence: an untagged release
+ * is AVC (`varietyProfile`), and a raw disc dump is recognised by name (`isRawDiscImage`).
+ * What is left is the actual question — is there an episode in here to watch?
+ *
+ * A release still ranks normally when this is false; it just cannot *claim a variety slot*.
  *
  * @param {any} candidate
  * @returns {boolean}
@@ -318,7 +326,7 @@ export function varietyProfile (candidate, episodeMinutes) {
 export function isIdentifiable (candidate) {
   const title = candidate?.title || ''
   const parsed = candidate?.parseObject || candidate?.parsed || null
-  return detectSourceClass(title, parsed) !== 'unknown' || !!detectCodec(title, parsed)
+  return !isRawDiscImage(title, parsed)
 }
 
 /**
@@ -520,7 +528,7 @@ export function arrangeLadder (ranked, opts = {}) {
       f = {
         profile: varietyProfile(candidate, episodeMinutes),
         disc: DISC_SOURCES.has(source),
-        identifiable: source !== 'unknown' || !!detectCodec(title, parsed),
+        identifiable: !isRawDiscImage(title, parsed),
         group: groupKey(candidate),
         fansub: isFansubGroup(rawGroup)
       }

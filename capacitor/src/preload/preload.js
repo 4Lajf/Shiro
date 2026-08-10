@@ -101,6 +101,7 @@ window.torrent = {
   untrack: (hash) => send('untrack', hash),
   pause: (hash) => send('pause', hash),
   setPriority: (hash, priority) => send('set_priority', { hash, priority }),
+  dropEpisode: (hash, index) => send('drop_episode', { hash, index }),
   reannounce: (hash) => send('reannounce', hash),
   onStats: (callback) => addListener('activity', callback),
   onFiles: (callback) => addListener('files', callback),

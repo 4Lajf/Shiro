@@ -4,7 +4,8 @@ import Client from 'bittorrent-tracker'
 import { hex2bin, arr2hex, text2arr } from 'uint8-util'
 import { makeHash, getInfoHash, hasIntegrity, getProgressAndSize, stringifyQuery, errorToString, TMP } from '@client/lib/util.js'
 import { fontRx, sleep, subRx, videoRx, isValidNumber } from '@/modules/util.js'
-import { wantedEpisodeFileIndexes } from '@/modules/anime/episodeFromName.js'
+import { wantedEpisodeFileIndexes, episodeFromFileName } from '@/modules/anime/episodeFromName.js'
+import { describeEpisodeFiles } from '@/modules/anime/episodeFiles.js'
 import { findDangerousTorrentFiles, formatDangerousFilesMessage } from '@/modules/torrentSafety.js'
 import { SUPPORTS } from '@/modules/support.js'
 import { spawn } from 'node:child_process'
@@ -117,7 +118,9 @@ export default class TorrentClient extends WebTorrent {
           magnetURI: currentTorrent?.magnetURI,
           date: currentTorrent?.date ?? new Date(Date.now() - 1_000).toUTCString(),
           eta: currentTorrent?.timeRemaining,
-          ratio: currentTorrent?.ratio
+          ratio: currentTorrent?.ratio,
+          episodes: currentTorrent ? this.episodeRows(currentTorrent) : [],
+          wholePackFallback: !!currentTorrent?._wholePackFallback
         },
         staging: this.torrents.filter(torrent => torrent.staging).map(torrent => ({
           infoHash: torrent.infoHash,
@@ -137,7 +140,11 @@ export default class TorrentClient extends WebTorrent {
           magnetURI: torrent.magnetURI,
           date: torrent.date ?? new Date(Date.now() - 1_000).toUTCString(),
           eta: torrent.timeRemaining,
-          ratio: torrent.ratio
+          ratio: torrent.ratio,
+          // Staging is where a batch spends its whole download, so this is the list that
+          // matters: the pack is one swarm, but the thing being fetched is a set of episodes.
+          episodes: this.episodeRows(torrent),
+          wholePackFallback: !!torrent._wholePackFallback
         })),
         seeding: this.torrents.filter(torrent => torrent.seeding).map(torrent => ({
           infoHash: torrent.infoHash,
@@ -543,13 +550,30 @@ export default class TorrentClient extends WebTorrent {
       // Empty selection used to silently select the whole pack — expensive and wrong when
       // the pack simply does not contain the episode (or the parser missed `01xNN` / ranges).
       const videoCount = names.filter((n) => videoRx.test(n)).length
-      if (wanted?.length && videoCount > 1) {
+      // Recorded, not just logged. The download list names the episodes it is fetching, and
+      // on this path that list would be a lie of exactly the wrong kind: it would promise a
+      // single episode while the whole pack comes down. The UI reads this flag to say so.
+      torrent._wholePackFallback = !!(wanted?.length && videoCount > 1)
+      if (torrent._wholePackFallback) {
         debug(`No episode file match for ${wanted.join(',')} in ${videoCount}-file pack ${torrent.infoHash} — selecting all videos (whole-pack fallback)`)
       }
+      torrent._wantedFileIndexes = null
       for (const file of files) file.select()
       return false
     }
+    torrent._wholePackFallback = false
     const keep = new Set(indexes)
+    /**
+     * The intent, kept for the download list to report — deliberately not read back off
+     * `torrent._selections` later.
+     *
+     * Piece selection is not a record of what the user asked for. It is emptied wholesale
+     * while a torrent is paused for priority, narrowed to one file during streamed playback,
+     * and files share boundary pieces, so deselecting a neighbour truncates the selection of
+     * a file nobody deselected. A list built from it would show episodes dropping out of
+     * their own download every time something else took the bandwidth.
+     */
+    torrent._wantedFileIndexes = keep
     files.forEach((file, i) => {
       // Only video files are ever dropped. Fonts and external subtitle tracks carry no
       // episode number and are kilobytes — deselecting them saves nothing and renders
@@ -559,6 +583,34 @@ export default class TorrentClient extends WebTorrent {
     })
     debug(`Selected ${keep.size}/${files.length} episode files for ${wanted.join(',')}: ${torrent.infoHash}`)
     return true
+  }
+
+  /**
+   * What is actually being downloaded out of this torrent, one row per video file.
+   *
+   * The tracked unit the user cares about is an episode, not a torrent: a batch is not one
+   * opaque 12-episode blob, and a progress bar over the whole pack answers none of the
+   * questions someone watching a season asks. `selectWantedFiles` already narrows the
+   * selection to the wanted files, so this is mostly a matter of reporting what it did.
+   *
+   * Three details that are easy to get wrong:
+   *
+   * - **`done` comes from the client, never from the percentage.** WebTorrent sets `File.done`
+   *   from the file's own `done` event. Piece boundaries straddle files, so a file's byte
+   *   range can read 100% while its last piece is still in flight — good enough for a bar,
+   *   never good enough to tell someone their episode is ready to play.
+   * The transform itself lives in `describeEpisodeFiles` so it can be tested without a swarm;
+   * this is only the part that knows where a torrent keeps its staged intent.
+   *
+   * @param {import('webtorrent').Torrent} torrent
+   * @returns {import('@/modules/anime/episodeFiles.js').EpisodeFileRow[]}
+   */
+  episodeRows(torrent) {
+    if (!torrent || torrent.destroyed) return []
+    return describeEpisodeFiles(torrent.files, {
+      keep: torrent._wantedFileIndexes instanceof Set ? torrent._wantedFileIndexes : null,
+      extrasTarget: !!torrent._extrasTarget
+    })
   }
 
   /**
@@ -900,6 +952,47 @@ export default class TorrentClient extends WebTorrent {
         if (!torrent || torrent.destroyed) break
         torrent._downloadPriority = priority
         this.applyDownloadPriorities()
+        break
+      } case 'drop_episode': {
+        /**
+         * Stop fetching one episode out of a pack, leaving the rest downloading.
+         *
+         * The child-level counterpart of `untrack`, and deliberately the gentler of the two
+         * things "remove" could mean: it deselects the file and forgets it was wanted. What
+         * is already on disk stays there, because the alternative — deleting a completed
+         * episode out of a pack while eleven others are mid-flight — is not something a
+         * button labelled with an episode number should be able to do.
+         *
+         * When the last wanted file goes, the torrent has nothing left to fetch, so it is
+         * untracked. `destroyStore: false`: the episodes that already finished are the whole
+         * reason someone would empty this list one child at a time.
+         */
+        const hash = data.data?.hash
+        const index = Number(data.data?.index)
+        if (!hash || !Number.isFinite(index)) break
+        const torrent = this.torrents.find(t => t.infoHash === hash)
+        if (!torrent || torrent.destroyed || !Array.isArray(torrent.files)) break
+        const file = torrent.files[index]
+        if (!file || file._destroyed) break
+        try { file.deselect() } catch (e) { debug('drop_episode deselect failed', e) }
+        const keep = torrent._wantedFileIndexes instanceof Set
+          ? torrent._wantedFileIndexes
+          : new Set(torrent.files.map((f, i) => videoRx.test(f.path || f.name || '') ? i : -1).filter(i => i >= 0))
+        keep.delete(index)
+        torrent._wantedFileIndexes = keep
+        // A dropped episode must not come back on the next re-select, and the wanted list is
+        // what `selectWantedFiles` re-derives from.
+        if (Array.isArray(torrent._wantedEpisodes)) {
+          const dropped = episodeFromFileName(file.path || file.name || '', { allowContentExtras: !!torrent._extrasTarget })
+          if (dropped != null) torrent._wantedEpisodes = torrent._wantedEpisodes.filter(ep => ep !== dropped)
+        }
+        debug(`Dropped file ${index} from ${hash}; ${keep.size} wanted files left`)
+        if (!keep.size) {
+          torrent._removal = true
+          await this.torrentCache.delete(hash)
+          await this.remove(torrent, { destroyStore: false })
+          this.dispatch('untrack', hash)
+        }
         break
       } case 'untrack': {
         // Payload: hash string (destroy files) or { hash, destroyStore }.
