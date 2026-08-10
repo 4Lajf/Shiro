@@ -43,7 +43,8 @@ export function absoluteFromMappings (mappings, seasonEpisode) {
  *   titles?: string[],
  *   format?: string,
  *   episodes?: number | null,
- *   priorPartEpisodes?: number | null
+ *   priorPartEpisodes?: number | null,
+ *   seasonHint?: number | null
  * }} opts
  * @returns {number | null}
  */
@@ -54,7 +55,8 @@ export function resolveAbsoluteEpisodeForTarget (opts = {}) {
     titles = [],
     format = '',
     episodes = null,
-    priorPartEpisodes = null
+    priorPartEpisodes = null,
+    seasonHint = null
   } = opts
   const fmt = String(format || '').toUpperCase()
   const epCount = Number(episodes)
@@ -84,10 +86,25 @@ export function resolveAbsoluteEpisodeForTarget (opts = {}) {
     //
     // Cour 3+ would need every earlier part's length, which relations do not give
     // without walking the chain; those keep returning null.
+    //
+    // A *second season* is the same arithmetic. Nothing about the offset cares whether
+    // the split was billed as a cour or a season: groups that keep counting across it
+    // ship season 2 episode 1 as "- 28", and the offset is again the prequel's own
+    // length. `seasonHint` is used rather than a fresh reading of the titles because it
+    // is already the resolved answer — it weighs ani.zip's season, a worded declaration
+    // and a trailing digit, with the Roman/identity guards ("Macross 7" is not season 7)
+    // that a local regex here would not have. Season 3+ is excluded for the same reason
+    // as cour 3+: one prequel length does not add up the chain.
+    //
+    // Measured on Youkoso Japari Park 2 (Erai-raws ships its episode 1 as "- 28", after
+    // a 27-episode season 1) and Mamekichi Mameko NEET no Nichijou 2 ("- 40" after 39).
+    // Both entries missed with every episode of them sitting on the index.
     const part = partSplitFromTitles(titles || [])
+    const season = Number(seasonHint)
     const prior = Number(priorPartEpisodes)
     const ep = Number(episode)
-    if (part === 2 && Number.isFinite(prior) && prior > 0 && Number.isFinite(ep) && ep >= 1) {
+    const secondInstallment = part === 2 || season === 2
+    if (secondInstallment && Number.isFinite(prior) && prior > 0 && Number.isFinite(ep) && ep >= 1) {
       return prior + ep
     }
     return null

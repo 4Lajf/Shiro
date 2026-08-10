@@ -1,7 +1,7 @@
 /**
  * Resolve a parsed Nyaa release against a GrabTarget (title + episode + relations).
  */
-import { releaseMatchesTargetTitles, unaccountedDerivativeMarker, releaseSeasonFromTitle, releaseSeasonSpan, releaseEpisodeSpan, partSplitNumber, numberBelongsToTitle, punctuationSeasonMismatch, explicitSeasonFromTitle, romanSeasonIsTitleIdentity, arabicSeasonIsTitleIdentity, compoundBrandDigitIsTitleIdentity, movieInstallmentFromRelease, isFranchiseCompleteMoviePack, stripFranchisePackMarkers, stripFilmInstallmentMarkers, franchiseHeadTitles, anthologyListsTargetTitle, releaseNamesInstallmentFilm, releaseCarriesNativeTitle, foldAlnum } from './titleNormalize.js'
+import { releaseMatchesTargetTitles, unaccountedDerivativeMarker, releaseSeasonFromTitle, releaseSeasonSpan, releaseEpisodeSpan, partSplitNumber, numberBelongsToTitle, punctuationSeasonMismatch, explicitSeasonFromTitle, romanSeasonIsTitleIdentity, arabicSeasonIsTitleIdentity, compoundBrandDigitIsTitleIdentity, movieInstallmentFromRelease, isFranchiseCompleteMoviePack, stripFranchisePackMarkers, stripFilmInstallmentMarkers, franchiseHeadTitles, anthologyListsTargetTitle, releaseNamesInstallmentFilm, releaseCarriesNativeTitle, releaseCarriesNativeInstallmentTitle, releaseIsSharedSubtitleIdentity, foldAlnum } from './titleNormalize.js'
 import { explicitEpisodeFromTitle, isDedicatedJunkExtraTitle } from '../../anime/episodeFromName.js'
 import { extrasParentTitles, extrasKindFromTitles, releaseMatchesExtrasKind, releaseMatchesExtrasParent } from './baselineOrSearch.js'
 import { mapEpisode, findSourceMappingTo } from './relations.js'
@@ -509,6 +509,14 @@ async function resolveReleaseToTargetUncached (parsed, target, opts = {}) {
     titleOk = true
   }
 
+  // Two of the entry's own names share a subtitle under different heads, and the release
+  // is named for that subtitle alone (`[WEB] Son of Eden` for `Chu Feng: Son Of Eden` /
+  // `School Shock: Son Of Eden`). Matched against the parsed title only — the full scene
+  // line would let any release mentioning those words through.
+  if (!titleOk && !seadex && releaseIsSharedSubtitleIdentity(rawTitle, titles)) {
+    titleOk = true
+  }
+
   // SeaDex rows are keyed by AniList id directly — allow a missing/weak title parse.
   if (!titleOk && !seadex) return { ok: false, reason: 'no_match' }
 
@@ -780,6 +788,11 @@ async function resolveReleaseToTargetUncached (parsed, target, opts = {}) {
         }
         // Named chapter rip ("… Epilogue", "Kara no Kyoukai 8: Shuushou") — not a bare head.
         if (releaseNamesInstallmentFilm(packTitle, target.titles, abs)) {
+          return { ok: true, episode: Number.isFinite(seasonEp) ? seasonEp : 1 }
+        }
+        // CJK lines number the film inside the title itself (`…法米拉2`), so the installment
+        // label and the name are the same string and neither check above can see it.
+        if (releaseCarriesNativeInstallmentTitle(packTitle, target.nativeTitles, abs)) {
           return { ok: true, episode: Number.isFinite(seasonEp) ? seasonEp : 1 }
         }
         // No Movie N: a franchise-head hit alone is every film. Refuse rather than

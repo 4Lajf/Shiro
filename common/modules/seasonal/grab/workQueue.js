@@ -236,13 +236,17 @@ export async function buildGrabWorkQueue (opts = {}) {
         media.title?.userPreferred,
         ...(media.synonyms || [])
       ].filter(Boolean)
+      const epSeasonHint = resolveSeasonHint(media, mappings, nextEpisode)
       const absoluteEpisode = resolveAbsoluteEpisodeForTarget({
         mappings,
         episode: nextEpisode,
         titles: mediaTitles,
         format: media.format,
         episodes: media.episodes,
-        priorPartEpisodes: prequelEpisodeCount(media)
+        priorPartEpisodes: prequelEpisodeCount(media),
+        // The same hint the target will carry, so the offset and the season gate that
+        // consumes it cannot disagree about which season this is.
+        seasonHint: epSeasonHint ?? seasonHint
       })
       const tvSlotEpisode = resolveTvSlotEpisodeForTarget({
         titles: mediaTitles,
@@ -254,7 +258,6 @@ export async function buildGrabWorkQueue (opts = {}) {
         : null
       const anidbAid = mappings?.mappings?.anidb_id != null ? Number(mappings.mappings.anidb_id) : undefined
       const anidbEid = anidbEidFromMappings(mappings, nextEpisode) ?? undefined
-      const epSeasonHint = resolveSeasonHint(media, mappings, nextEpisode)
 
       targets.push({
         anilistId: media.id,
