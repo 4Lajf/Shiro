@@ -24,7 +24,7 @@
  */
 import { parseEpisodeField } from './episodeField.js'
 // Safe: `variety.js` imports only `releaseQuality.js`, never this module, so no cycle.
-import { sizeBand, bytesPerEpisode, episodeMinutesForSize, sizeBandScale, isFilmTarget, SIZE_BAND_NAMES } from './variety.js'
+import { sizeBand, bytesPerEpisode, episodeMinutesForSize, sizeBandScale, isFilmTarget, filmsCoveredFromTitle, SIZE_BAND_NAMES } from './variety.js'
 import {
   scoreReleaseQuality,
   scoreSeedHealth,
@@ -705,8 +705,10 @@ export function freshnessPoints (date, cap = DEFAULT_ADVANCED_WEIGHTS.freshness)
  * episode and unremarkable for a 12-episode Blu-ray box. Read off the parsed episode
  * range where there is one, and otherwise assumed to be a season for anything the span
  * rank calls a pack.
+ *
  * @param {any} r
  * @param {any} [target]
+ * @returns {number}
  */
 export function episodesCovered (r, target = null) {
   const raw = r?.parseObject?.episode_number ?? r?.parseObject?.episodeNumber ?? r?.episodeNumber
@@ -714,8 +716,12 @@ export function episodesCovered (r, target = null) {
   if (field.lo != null && field.hi != null && field.hi >= field.lo) return field.hi - field.lo + 1
   if (episodeSpanRank(r) === 1) {
     // A film carries no episode number, so it reaches here looking exactly like an
-    // untagged pack — and the cour guess below then divided a feature by 12.
-    if (isFilmTarget(target)) return 1
+    // untagged pack — and the cour guess below then divided a feature by 12. What it
+    // *is* divided by has to be films, and the title is the only place that says how
+    // many: `Kara no Kyoukai (All Movies)` is one AniList movie entry and eight films.
+    // Same call as `episodeSpanForSize` on the AutoGrab side, because two copies of "how
+    // many episodes is this" drifting apart is what made the two paths disagree before.
+    if (isFilmTarget(target)) return filmsCoveredFromTitle(r?.title || '')
     const aired = Number(target?.latestAired)
     // A season's worth is the right assumption for an untagged pack; 12 is the median
     // cour length and is only used when the target cannot say.

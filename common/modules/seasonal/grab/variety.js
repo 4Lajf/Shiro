@@ -149,6 +149,78 @@ export function isFilmTarget (target) {
   return String(target?.format || '').toUpperCase() === 'MOVIE'
 }
 
+/** Collection words that mean "more than one film" without saying how many. */
+const FILM_COLLECTION_RX = /all\s+movies?\b|complete\s+movie|movie\s+series|full\s+series|\bcomplete\b|\bmovies\b|\bcollection\b/i
+/**
+ * Series lengths that are stated as a word rather than a number.
+ * @type {Array<[RegExp, number]>}
+ */
+const FILM_COUNT_WORDS = [[/\btrilogy\b/i, 3], [/\b(?:tetralogy|quadrilogy)\b/i, 4], [/\bpentalogy\b/i, 5]]
+
+/**
+ * `Movies 1 - 8`, and nothing that merely looks like it.
+ *
+ * Both numbers are fenced with `(?!\w)` / `(?<!\w)` because a release name is mostly
+ * numbers: `Movie 1 - 1080p` read 1–10 and `Movie 1 - 2010` read 1–20, so a *single* film
+ * got divided by ten or twenty and banded `tiny` — the exact promotion of an oversized
+ * remux this whole path exists to stop, arrived at from the other side.
+ */
+const FILM_RANGE_RX = /movies?\s*(?<!\w)(\d{1,2})(?!\w)\s*[-–—~]+\s*(?<!\w)(\d{1,2})(?!\w)/i
+
+/** Nothing sane covers more films than this; past it the match was a coincidence. */
+const MAX_FILMS_IN_PACK = 20
+
+/** All a plural marker promises. Used as the divisor when the title states no count. */
+const MIN_FILMS_IN_COLLECTION = 2
+
+/**
+ * How many films a release covers, read off its title.
+ *
+ * Only consulted for a film target, where AniList says the entry is one movie of a given
+ * runtime and the release may still be the whole set. `Kara no Kyoukai (All Movies)` is
+ * 4.9 GiB of *eight* films — judged against one film's 50 minutes that is 105 MB/min and
+ * bands `huge`, when the honest figure is 15 MB/min and bands `mini`.
+ *
+ * Three answers, and the third is the important one:
+ * - a stated count (`Movies 1 - 8`, `6 Movies`, `Trilogy`) → that number
+ * - nothing collection-ish → `1`, an ordinary single film
+ * - a collection word with no number (`All Movies`, `Complete Movie Series`) → `2`
+ *
+ * Two, not "unknown". A plural marker guarantees at least two films and says nothing more,
+ * and two is that guarantee — the *floor*, so the row bands larger than it may be and never
+ * smaller, which is the direction `episodeSpanForSize` already commits to a few lines up.
+ *
+ * Reporting it unmeasured instead reads as the humbler answer and is not: `unknown` ranks
+ * at `SIZE_BAND_NAMES.length`, **ahead of every measured overflow row**. A 58 GiB
+ * `[ALL MOVIES]` pack would have overtaken a measured 13 GiB feature by declining to say
+ * anything about itself — the same promotion-by-silence the band ceiling exists to stop.
+ * Guessing a franchise length would be the cour guess again; taking the floor is not a
+ * guess, and the two rows this was reported against clear it: `Kara no Kyoukai (All
+ * Movies)` at 4.9 GiB and `Broken Blade (Complete Movie Series)` at 3.6 GiB both band
+ * `standard` over two, while the 41 and 58 GiB collections stay `huge` over the same two.
+ *
+ * @param {string} title
+ * @returns {number} films covered — a stated count, else 2 for a collection, else 1
+ */
+export function filmsCoveredFromTitle (title) {
+  const s = String(title || '')
+  if (!s) return 1
+  const range = s.match(FILM_RANGE_RX)
+  if (range) {
+    const lo = Number(range[1])
+    const hi = Number(range[2])
+    const span = hi - lo + 1
+    if (lo >= 1 && hi >= lo && span <= MAX_FILMS_IN_PACK) return span
+  }
+  const counted = s.match(/\b(\d{1,2})\s*movies\b/i)
+  if (counted) {
+    const n = Number(counted[1])
+    if (n > 0 && n <= MAX_FILMS_IN_PACK) return n
+  }
+  for (const [rx, n] of FILM_COUNT_WORDS) if (rx.test(s)) return n
+  return FILM_COLLECTION_RX.test(s) ? MIN_FILMS_IN_COLLECTION : 1
+}
+
 /**
  * Rough size class per episode.
  *

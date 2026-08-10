@@ -10,7 +10,7 @@ import assert from 'node:assert/strict'
 import { acceptCandidate, inQuietHours, groupLadder, configuredGroup, groupLadderRungs, groupLadderAt, groupAdmissibleNow, heldForGroupDetail } from './filters.js'
 import { isAiringOrJustFinished, airingWindowState, finishedCouldAirIn } from './airing.js'
 import { missingEpisodeList, runMissingSequence } from './runMissing.js'
-import { diversifyTop, varietyProfile, sizeBand, isIdentifiable, crownBestRelease, episodeMinutesForSize, bytesPerEpisode } from './variety.js'
+import { diversifyTop, varietyProfile, sizeBand, isIdentifiable, crownBestRelease, episodeMinutesForSize, bytesPerEpisode, filmsCoveredFromTitle } from './variety.js'
 import { isFansubGroup, fansubGroupsForShow, ensureFansubGroups, isValidFansubPayload, resetFansubGroupsForTest } from './fansubTier.js'
 import { detectSourceClass } from './releaseQuality.js'
 import { buildSearchQueries } from './searchQueries.js'
@@ -133,11 +133,14 @@ import {
   compareWithSortEngine,
   defaultSortEngine,
   normalizeSortEngine,
+  DEFAULT_ADVANCED_WEIGHTS,
   EDITABLE_ADVANCED_WEIGHTS,
   enrichResultScores,
   episodeSpanRank,
+  episodesCovered,
   formatScoreBreakdown,
   seedHealthPoints,
+  sizeEfficiencyPoints,
   swarmIsWeak
 } from './sortEngine.js'
 import { parseEpisodeField, episodeFieldCoversTarget, seadexAllowsMissingEpisode, allowSingleFileEpisodeFallback } from './episodeField.js'
@@ -5712,6 +5715,109 @@ ok('a film is one thing, however the indexer flagged it', () => {
     { target: { format: 'TV', latestAired: 12 } }
   )
   assert.equal(pack.episodesCovered, 12)
+})
+
+ok('a film release is counted in films, read off its own title', () => {
+  // One film, whatever else the name carries.
+  assert.equal(filmsCoveredFromTitle('[BlackRose] Your Name. (2016) (BD 1080p HEVC 10-bit)'), 1)
+  assert.equal(filmsCoveredFromTitle('[MTBB] Fate stay night Heaven\'s Feel - I. presage flower (BD 1080p)'), 1)
+  assert.equal(filmsCoveredFromTitle(''), 1)
+
+  // A stated count is taken at its word.
+  assert.equal(filmsCoveredFromTitle('[Arukoru] Kara No Kyoukai Movies 1 - 8 & Remix [1080p x265]'), 8)
+  assert.equal(filmsCoveredFromTitle('Broken Blade 6 Movies [BD 720p]'), 6)
+  assert.equal(filmsCoveredFromTitle('Rebuild of Evangelion Trilogy [BD 1080p]'), 3)
+
+  /**
+   * The dangerous direction. A release name is mostly numbers, and an unfenced range read
+   * `Movie 1 - 1080p` as ten films and `Movie 1 - 2010` as twenty — dividing a *single*
+   * feature by twenty bands a 13 GiB remux `tiny` and promotes it to the top, which is the
+   * failure the size gate exists to prevent, reached from the opposite side.
+   */
+  assert.equal(filmsCoveredFromTitle('[Judas] Kara no Kyoukai - Movie 1 - 1080p BD'), 1)
+  assert.equal(filmsCoveredFromTitle('Kara no Kyoukai Movie 1 - 2010 [BD 1080p]'), 1)
+  assert.equal(filmsCoveredFromTitle('[G] Kara no Kyoukai Movie 3 - 10bit BD'), 1)
+
+  // "Several, and I will not say how many" — the floor a plural marker guarantees, not 1.
+  for (const title of [
+    '[Trix] Kara no Kyoukai (All Movies) [Eng subs] (BD 1080p AV1)',
+    '[AnimeRG] Broken Blade (Break Blade) Complete Movie Series [1080p] [x265]',
+    '[Yūrei] Kara no Kyoukai Complete (The Garden of Sinners) [BD 1080p x265]',
+    '[Anime Time] Kara No Kyoukai - Full Series [BD][All Movie][1080p]',
+    '[Lulu] Break Blade (Broken Blade) Movies [BD 1080p Hi10 FLAC]'
+  ]) assert.equal(filmsCoveredFromTitle(title), 2, title)
+})
+
+ok('a film collection is divided by the films a plural marker guarantees', () => {
+  const film = { format: 'MOVIE', episodes: 1, duration: 50 }
+  const minutes = episodeMinutesForSize(film)
+
+  /**
+   * 4.9 GiB of *eight* films. Divided by one film's 50 minutes that is 105 MB/min and
+   * bands `huge`, so the size preference demoted the one row that is every chapter at
+   * once. Nothing in the title says eight, so two — the floor — is what it is judged
+   * against, and that is already enough to clear it.
+   */
+  const collection = toRankCandidate(
+    { title: '[Trix] Kara no Kyoukai (All Movies) (BD 1080p AV1)', size: 4.9 * 1024 ** 3, isBatch: true },
+    { releaseGroup: 'Trix' },
+    { target: film }
+  )
+  assert.equal(collection.episodesCovered, 2)
+  assert.equal(sizeBand(bytesPerEpisode(collection), minutes), 'standard')
+
+  /**
+   * And the floor still bands the genuinely oversized ones `huge`, which reporting them
+   * `unknown` would not have: `unknown` ranks at `SIZE_BAND_NAMES.length`, ahead of every
+   * measured overflow row, so a 58 GiB collection would have overtaken a measured feature
+   * by saying nothing about itself.
+   */
+  const oversized = toRankCandidate(
+    { title: 'Kara no Kyoukai - The Garden of Sinners [1080p] [ALL MOVIES]', size: 58 * 1024 ** 3, isBatch: true },
+    { releaseGroup: '' },
+    { target: film }
+  )
+  assert.equal(sizeBand(bytesPerEpisode(oversized), minutes), 'huge')
+
+  // A stated count is measured normally: 17 GiB over eight 50-minute films is 45 MB/min.
+  const counted = toRankCandidate(
+    { title: '[Arukoru] Kara No Kyoukai Movies 1 - 8 [1080p x265]', size: 17 * 1024 ** 3, isBatch: true },
+    { releaseGroup: 'Arukoru' },
+    { target: film }
+  )
+  assert.equal(counted.episodesCovered, 8)
+  assert.equal(sizeBand(bytesPerEpisode(counted), minutes), 'standard')
+
+  // The single chapter it is nominally about stays measured and stays huge.
+  const single = toRankCandidate(
+    { title: '[nekotan] The Garden of Sinners S01E01 Chapter 1 (BD 1080p x265)', size: 3.4 * 1024 ** 3 },
+    { releaseGroup: 'nekotan' },
+    { target: film }
+  )
+  assert.equal(single.episodesCovered, 1)
+  assert.equal(sizeBand(bytesPerEpisode(single), minutes), 'huge')
+})
+
+ok('the sort engine counts films the same way the size gate does', () => {
+  const film = { format: 'MOVIE', episodes: 1, duration: 50 }
+  const collection = { title: '[Trix] Kara no Kyoukai (All Movies) (BD 1080p AV1)', size: 4.9 * 1024 ** 3 }
+  const single = { title: '[BlackRose] Your Name. (2016) (BD 1080p HEVC)', size: 13 * 1024 ** 3 }
+
+  // Two copies of "how many episodes is this" drifting apart is what made AutoGrab and the
+  // modal disagree in the first place; the film branch has to move on both sides together.
+  assert.equal(episodesCovered(collection, film), 2)
+  assert.equal(episodesCovered(single, film), 1)
+
+  // Which is what the size axis then scores: 2.45 GiB per 50-minute film earns points, and
+  // the 13 GiB feature it is competing with is still penalised for being a 13 GiB feature.
+  assert.ok(sizeEfficiencyPoints(collection, DEFAULT_ADVANCED_WEIGHTS, film) > 0)
+  assert.ok(sizeEfficiencyPoints(single, DEFAULT_ADVANCED_WEIGHTS, film) < 0)
+
+  // The breakdown the UI prints divides by the same number, or the panel explains a rank
+  // with arithmetic that did not produce it.
+  const rows = formatScoreBreakdown(collection, { target: film }).rows
+  const sizeRow = rows.find((r) => /^Size /.test(r.label))
+  assert.equal(sizeRow?.label, 'Size 2.5GiB/ep', JSON.stringify(rows.map((r) => r.label)))
 })
 
 ok('Usenet is off under default AutoGrab settings', () => {

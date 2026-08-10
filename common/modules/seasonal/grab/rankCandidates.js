@@ -8,7 +8,7 @@ import { groupLadder } from './filters.js'
 import { scoreReleaseQuality, scoreSeedHealth } from './releaseQuality.js'
 import { compareWithSortEngine, sortEngineFromSettings, aliveRank, seadexRank, enrichResultScores, detectReleaseVersion } from './sortEngine.js'
 import { parseEpisodeField } from './episodeField.js'
-import { isFilmTarget } from './variety.js'
+import { isFilmTarget, filmsCoveredFromTitle } from './variety.js'
 
 /**
  * Episodes a release covers, for judging size per episode.
@@ -42,10 +42,13 @@ function episodeSpanForSize (parsed, item, target) {
    * rows — the Nyaa copy of the same release carries nothing, which is why keying on the
    * flag alone still left Hellsing Ultimate's `bonkai77` pack banded as one 8 GiB file.
    */
-  // A film is one thing however the indexer flagged it. AnimeTosho marks multi-file film
-  // releases (feature + extras) as batches, and the 12 below then read a 13 GiB remux as
-  // 1.1 GiB per episode — under the `standard` ceiling, so the size gate passed it.
-  if (isFilmTarget(target)) return 1
+  // A film target is measured in films, never in a guessed cour. AnimeTosho marks
+  // multi-file film releases (feature + extras) as batches, and the 12 below then read a
+  // 13 GiB remux as 1.1 GiB per episode — under the `standard` ceiling, so the size gate
+  // passed it. The title says whether this is one film or the whole set; a set with no
+  // stated count divides by two, the floor a plural marker guarantees, which keeps the
+  // "larger than it may be, never smaller" direction the rest of this function takes.
+  if (isFilmTarget(target)) return filmsCoveredFromTitle(item?.title || '')
   const aired = Number(target?.latestAired ?? target?.episodes)
   const isSeries = Number.isFinite(aired) && aired > 1
   if (item?.isBatch === true) return isSeries ? aired : 12
