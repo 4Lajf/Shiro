@@ -271,6 +271,22 @@ export function setDownloadPriority (hash, priority) {
   TORRENT.setPriority(hash, priority)
 }
 
+/**
+ * Stop fetching one episode out of a pack.
+ *
+ * Deselects that file and forgets it was wanted; anything already on disk stays. When it was
+ * the last wanted file the torrent is untracked, keeping its files — see the worker's
+ * `drop_episode`, which is where the two halves of "remove" are kept apart.
+ *
+ * @param {string} hash
+ * @param {number} index file index within the torrent
+ */
+export function dropEpisode(hash, index) {
+  if (!hash || !Number.isFinite(Number(index))) return
+  debug('Dropping episode file', hash, index)
+  TORRENT.dropEpisode(hash, Number(index))
+}
+
 export async function complete(hash) {
   if (hash) {
     debug('Stopping Seeding torrent', hash)

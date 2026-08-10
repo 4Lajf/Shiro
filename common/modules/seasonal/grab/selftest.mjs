@@ -83,6 +83,7 @@ import { allowedSearchEpisodes, mappedEpisodeFromMappings, preferredSearchEpisod
 import { DEFAULT_SEASONAL } from '../defaults.js'
 import { explicitEpisodeFromTitle, isReleaseExtraTitle, parseReleaseTitle, applyIndexerMetadata } from '../../anime/anitomyParse.js'
 import { episodeFromFileName, episodesFromFileName, explicitEpisodesFromTitle, wantedEpisodeFileIndexes, isDedicatedJunkExtraTitle } from '../../anime/episodeFromName.js'
+import { describeEpisodeFiles } from '../../anime/episodeFiles.js'
 import {
   animetoshoRows,
   mapAnimetoshoRow,
@@ -4202,6 +4203,50 @@ ok('only the wanted episode is taken out of a pack', () => {
   assert.deepEqual(wantedEpisodeFileIndexes(pack, []), [])
   assert.deepEqual(wantedEpisodeFileIndexes(pack, [99]), [])
   assert.deepEqual(wantedEpisodeFileIndexes(['Some Show [1080p].mkv'], [1]), [])
+})
+
+console.log('per-episode downloads')
+ok('the download list names the episodes, not the pack', () => {
+  const MB = 1000 * 1000
+  const file = (name, length, downloaded, done = false) => ({ name, path: name, length, downloaded, done })
+  const files = [
+    file('[Group] Some Show - 01 [1080p].mkv', 500 * MB, 500 * MB, true),
+    file('[Group] Some Show - 02 [1080p].mkv', 500 * MB, 250 * MB),
+    file('[Group] Some Show - 03 [1080p].mkv', 500 * MB, 0),
+    // Subtitle and font files are never dropped from a selection and are never episodes.
+    { name: 'subs/[Group] Some Show - 01.ass', path: 'subs/[Group] Some Show - 01.ass', length: 40 * 1000, downloaded: 40 * 1000, done: true }
+  ]
+  const rows = describeEpisodeFiles(files, { keep: new Set([0, 1]) })
+  // Only video rows, and the `.ass` is not one of them.
+  assert.equal(rows.length, 3)
+  assert.deepEqual(rows.map((r) => r.episode), [1, 2, 3])
+  // The index is the position in the *torrent's* file list, because that is what a drop
+  // has to name. Filtering out the subtitle track must not renumber the rows.
+  assert.deepEqual(rows.map((r) => r.index), [0, 1, 2])
+  assert.deepEqual(rows.map((r) => r.wanted), [true, true, false])
+  assert.equal(rows[1].progress, 0.5)
+  assert.equal(rows[2].progress, 0)
+
+  // Completion is the client's flag, never the derived percentage. Pieces straddle file
+  // boundaries, so a file can read 100% of its byte range with its last piece in flight —
+  // reporting that as "done" tells someone to play a file that is not there yet.
+  assert.equal(rows[0].done, true)
+  const nearlyThere = describeEpisodeFiles([file('[G] Show - 04 [1080p].mkv', 100, 100, false)])
+  assert.equal(nearlyThere[0].progress, 1)
+  assert.equal(nearlyThere[0].done, false, 'a full byte range is not completion')
+
+  // No wanted list at all — a manual add, or a session restored without one. The whole
+  // torrent is the unit, so nothing is greyed out as skipped.
+  const manual = describeEpisodeFiles(files)
+  assert.deepEqual(manual.map((r) => r.wanted), [true, true, true])
+
+  // A zero-length file is `done` on arrival in WebTorrent and would divide by zero here.
+  const empty = describeEpisodeFiles([file('[G] Show - 05 [1080p].mkv', 0, 0, true)])
+  assert.equal(empty[0].progress, 1)
+  assert.ok(Number.isFinite(empty[0].progress))
+
+  assert.deepEqual(describeEpisodeFiles(null), [])
+  assert.deepEqual(describeEpisodeFiles([null, undefined]), [])
 })
 
 ok('multi-episode files match on every episode they carry', () => {

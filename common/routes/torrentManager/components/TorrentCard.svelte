@@ -1,9 +1,9 @@
 <script>
-  import { Database, Clapperboard, Projector, EllipsisVertical, ChevronRight, ChevronLeft } from 'lucide-svelte'
+  import { Database, Clapperboard, Projector, EllipsisVertical, ChevronRight, ChevronLeft, ChevronDown, X } from 'lucide-svelte'
   import { onDestroy, onMount, tick } from 'svelte'
   import { settings } from '@/modules/settings.js'
   import { fastPrettyBytes } from '@/modules/util.js'
-  import { add, stage, unload, untrack, complete, reannounce, pause, setDownloadPriority } from '@/modules/torrent.js'
+  import { add, stage, unload, untrack, complete, reannounce, pause, setDownloadPriority, dropEpisode } from '@/modules/torrent.js'
   import { click } from '@/modules/lib/click.js'
   import { eta, createListener } from '@/modules/util.js'
   import { mediaCache } from '@/modules/cache.js'
@@ -265,6 +265,51 @@
     ? `${(data.progress ? ((Math.ceil((data.ratio || 0) * 100) / 100)?.toFixed(2)) : '0.00')}`
     : (data.incomplete && !data.missing_pieces ? '0.01' : '—')
   $: sizeLabel = fastPrettyBytes(data.size)
+
+  /**
+   * The tracked unit is an episode, not a torrent.
+   *
+   * A batch ranks the same as a single episode precisely because only the wanted files come
+   * down out of it, and a single bar over the pack hides that — it reads as "downloading 12
+   * episodes" when eleven of them were never selected. The worker reports one row per video
+   * file; the ones it is not fetching stay listed, greyed, so the pack's size still adds up.
+   */
+  $: episodeRows = Array.isArray(data.episodes) ? data.episodes : []
+  $: wantedRows = episodeRows.filter((row) => row.wanted)
+  $: skippedCount = episodeRows.length - wantedRows.length
+  /**
+   * Only worth a list when there is something to disambiguate.
+   *
+   * One file is the ordinary case and the card already is that episode — a child row
+   * repeating the card's own progress bar underneath it is noise.
+   */
+  $: hasEpisodeList = episodeRows.length > 1 && !completed
+  let episodesOpen = false
+  /**
+   * The fallback opens the list by itself.
+   *
+   * `selectWantedFiles` selects every video file when it cannot tell which one holds the
+   * wanted episode, so on this path the whole pack really is coming down. That is the one
+   * moment a collapsed summary would be actively misleading, so it is also the one moment
+   * the list opens without being asked.
+   */
+  $: if (data.wholePackFallback) episodesOpen = true
+
+  function epLabel (row) {
+    if (row.episode != null) return `ep ${String(row.episode).padStart(2, '0')}`
+    return row.name.length > 42 ? `${row.name.slice(0, 41)}…` : row.name
+  }
+
+  function dropRow (row) {
+    if (!infoHash) return
+    const label = row.episode != null ? `episode ${row.episode}` : row.name
+    const last = wantedRows.length <= 1
+    const question = last
+      ? `Stop downloading ${label}? It is the last one left, so the torrent is removed from the list. Files already downloaded are kept.`
+      : `Stop downloading ${label}? Files already downloaded are kept.`
+    if (typeof window !== 'undefined' && !window.confirm(question)) return
+    dropEpisode(infoHash, row.index)
+  }
 </script>
 
 <div
@@ -331,6 +376,63 @@
       <div class='progress-fill' class:done={progressPct >= 100 && !isPausedState} class:paused={isPausedState} style='width: {progressPct}%'></div>
     </div>
   </div>
+
+  {#if hasEpisodeList}
+    <div class='episode-block' on:click|stopPropagation on:keydown|stopPropagation role='presentation'>
+      <button
+        type='button'
+        class='episode-toggle'
+        aria-expanded={episodesOpen}
+        use:click={() => { episodesOpen = !episodesOpen }}
+      >
+        <svelte:component this={episodesOpen ? ChevronDown : ChevronRight} size='1.4rem' class='flex-shrink-0' />
+        <span class='episode-count'>
+          {wantedRows.length} episode{wantedRows.length === 1 ? '' : 's'} downloading
+        </span>
+        {#if skippedCount}
+          <span class='episode-skipped text-muted'>{skippedCount} skipped in this pack</span>
+        {/if}
+      </button>
+      {#if data.wholePackFallback}
+        <p class='episode-warning'>
+          The episode this was staged for could not be matched to a file, so the whole pack is
+          downloading.
+        </p>
+      {/if}
+      {#if episodesOpen}
+        <ul class='episode-list'>
+          {#each episodeRows as row (row.index)}
+            <li class='episode-row' class:skipped={!row.wanted} title={row.name}>
+              <span class='episode-name'>{epLabel(row)}</span>
+              <span class='episode-size text-muted'>{fastPrettyBytes(row.size)}</span>
+              <span class='episode-track'>
+                <span class='episode-fill' class:done={row.done} style='width: {Math.round((row.wanted ? row.progress : 0) * 100)}%'></span>
+              </span>
+              <!-- `done` is the client's own per-file flag. The bar beside it is derived from
+                   piece completion over the file's byte range, and pieces straddle file
+                   boundaries — good enough to watch, never good enough to call it finished. -->
+              <span class='episode-pct text-muted'>
+                {#if !row.wanted}skipped{:else if row.done}done{:else}{Math.round(row.progress * 100)}%{/if}
+              </span>
+              {#if row.wanted && !completed}
+                <button
+                  type='button'
+                  class='episode-drop'
+                  title='Stop downloading this episode'
+                  aria-label={`Stop downloading ${epLabel(row)}`}
+                  use:click={() => dropRow(row)}
+                >
+                  <X size='1.4rem' />
+                </button>
+              {:else}
+                <span class='episode-drop-spacer'></span>
+              {/if}
+            </li>
+          {/each}
+        </ul>
+      {/if}
+    </div>
+  {/if}
 
   <div class='stats-row'>
     <div class='stat'>
@@ -535,6 +637,102 @@
   }
   .progress-fill.paused {
     background: linear-gradient(90deg, #6a6a72, #9a9aa3);
+  }
+  .episode-block {
+    display: flex;
+    flex-direction: column;
+    gap: 0.35rem;
+  }
+  .episode-toggle {
+    display: flex;
+    align-items: center;
+    gap: 0.4rem;
+    padding: 0;
+    margin: 0;
+    border: 0;
+    background: transparent;
+    color: rgba(255, 255, 255, 0.7);
+    font-size: 1.15rem;
+    font-weight: 600;
+    text-align: left;
+    cursor: pointer;
+    scale: 1 !important;
+    transform: none !important;
+  }
+  .episode-toggle:hover {
+    color: #fff;
+  }
+  .episode-skipped {
+    font-weight: 400;
+  }
+  .episode-warning {
+    margin: 0;
+    padding: 0.4rem 0.55rem;
+    border-radius: 0.35rem;
+    background: hsla(30, 60%, 40%, 0.18);
+    color: #e6c48f;
+    font-size: 1.1rem;
+    line-height: 1.35;
+  }
+  .episode-list {
+    list-style: none;
+    margin: 0;
+    padding: 0;
+    display: flex;
+    flex-direction: column;
+    gap: 0.25rem;
+  }
+  .episode-row {
+    display: grid;
+    grid-template-columns: minmax(0, 8rem) minmax(0, 6rem) minmax(4rem, 1fr) 4rem 2rem;
+    align-items: center;
+    gap: 0.5rem;
+    font-size: 1.1rem;
+  }
+  .episode-row.skipped {
+    opacity: 0.45;
+  }
+  .episode-name {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .episode-size,
+  .episode-pct {
+    font-variant-numeric: tabular-nums;
+  }
+  .episode-track {
+    height: 0.4rem;
+    border-radius: 999px;
+    background: rgba(255, 255, 255, 0.08);
+    overflow: hidden;
+  }
+  .episode-fill {
+    display: block;
+    height: 100%;
+    border-radius: inherit;
+    background: linear-gradient(90deg, #2f6f9a, #5eb0ef);
+    transition: width 0.2s ease;
+  }
+  .episode-fill.done {
+    background: linear-gradient(90deg, #2f6f4e, #4caf7a);
+  }
+  .episode-drop {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    padding: 0.1rem;
+    border: 0;
+    border-radius: 0.3rem;
+    background: transparent;
+    color: rgba(255, 255, 255, 0.45);
+    cursor: pointer;
+    scale: 1 !important;
+    transform: none !important;
+  }
+  .episode-drop:hover {
+    background: rgba(255, 255, 255, 0.08);
+    color: #fff;
   }
   .stats-row,
   .advanced-row {

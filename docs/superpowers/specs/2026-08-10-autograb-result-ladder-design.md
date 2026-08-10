@@ -342,6 +342,33 @@ Opens the episode picker (§9) for that child. Two outcomes, and the distinction
   torrent-removal flow does; this spec does not change it, but the child-level button must not
   silently do the harsher of the two.
 
+### What is built
+
+The list, its progress and its honesty about the fallback. `describeEpisodeFiles`
+(`common/modules/anime/episodeFiles.js`) turns a torrent's file list into one row per video
+file — episode number, bytes, progress, `done`, and whether it is wanted — and the worker
+reports it on the existing 5-second `activity` tick for the current and staging torrents.
+`TorrentCard` renders it as a foldable list under the pack's own bar, greying the files the
+stage did not ask for so the pack's size still adds up.
+
+Three things worth keeping straight:
+
+- **`done` is the client's flag; the bar is derived.** Pieces straddle file boundaries, so a
+  file's byte range can read 100% with its last piece in flight.
+- **`wanted` is the staged intent, not the live piece selection.** Selection empties while a
+  torrent is paused for priority and narrows to one file during streamed playback, and files
+  share boundary pieces — a list built from it would show episodes dropping out of their own
+  download whenever something else took the bandwidth.
+- **The whole-pack fallback opens the list by itself** and says so in a warning line. It is the
+  one path where a per-episode list would otherwise be lying.
+
+Child removal is a `drop_episode` message: deselect, forget it was wanted, keep what is on
+disk; when the last wanted file goes the torrent is untracked with `destroyStore: false`. That
+is the gentler of the two readings of "remove", which is the constraint above.
+
+**Not built: `[play]` and `[wrong episode?]`.** Playing one file out of a staged pack needs the
+player's file-selection path, and "wrong episode?" opens the picker, which is §9 — step 7.
+
 ---
 
 ## 9. Episode resolution failures → picker
