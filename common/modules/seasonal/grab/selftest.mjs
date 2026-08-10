@@ -5664,6 +5664,29 @@ await okAsync('a Roman numeral that is the show name is not a season', async () 
     { releaseTitle: 'Chou Denji Robo Combattler V (1976)(480p BD)[scs]' }
   )
   assert.equal(r.ok, true)
+  // With the season hint the live AutoGrab target actually carries. `resolve` waives the
+  // Roman numeral at its own season gate, but the title gate runs first and used to
+  // return `no_match` — every release of Combattler V, the only season there is, was
+  // refused as "season 5 ≠ season 1". Found by the live download matrix, not the corpus:
+  // the replay harness never passes `seasonHint`, so it cannot see this.
+  const hinted = await resolveReleaseToTarget(
+    parsed,
+    tgt({
+      nextEpisode: 1,
+      latestAired: 54,
+      seasonHint: 1,
+      titles: ['Chou Denji Robo Combattler V', 'Combattler V']
+    }),
+    { releaseTitle: 'Chou Denji Robo Combattler V (1976)(480p BD)[scs]' }
+  )
+  assert.equal(hinted.ok, true)
+  // The season gate still works where the numeral is a real season tag.
+  assert.equal(
+    releaseMatchesTargetTitles('[HorribleSubs] Overlord II - 01 [1080p]', ['Overlord'], {
+      seasonHint: 1
+    }),
+    false
+  )
   assert.ok(searchSpellingVariants('Chou Denji Robo Combattler V').some((v) => /Robot/i.test(v)))
 
   const lupinParsed = await parseReleaseTitle('[TardS] Lupin III - Master File 3DCG (480p) [95028AE3]')

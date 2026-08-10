@@ -4774,7 +4774,16 @@ export function releaseMatchesTargetTitles (releaseTitle, targetTitles, opts = {
       // genuinely contains the target. Same waiver `resolve` already applies downstream.
       const seasonSpan = releaseSeasonSpan(releaseTitle)
       const seasonSpanCovers = !!seasonSpan && wantSeason >= seasonSpan.lo && wantSeason <= seasonSpan.hi
-      if (!seasonSpanCovers && !arabicSeasonIsTitleIdentity(releaseTitle, targetTitles, releaseSeason)) {
+      // Both identity waivers, not just the Arabic one. `Combattler V` ends in a Roman
+      // numeral that `releaseSeasonFromTitle` lifts as season 5, so an S1 target refused
+      // every release of the only season that exists — the whole show, unreachable.
+      // `resolve` already guards this at its own season gate, but the title gate runs
+      // first and returns `no_match` long before that line is reached.
+      if (
+        !seasonSpanCovers &&
+        !arabicSeasonIsTitleIdentity(releaseTitle, targetTitles, releaseSeason) &&
+        !romanSeasonIsTitleIdentity(releaseTitle, targetTitles)
+      ) {
         return false
       }
     }
