@@ -711,6 +711,12 @@ export function freshnessPoints (date, cap = DEFAULT_ADVANCED_WEIGHTS.freshness)
  * @returns {number}
  */
 export function episodesCovered (r, target = null) {
+  const film = isFilmTarget(target)
+  const films = film ? filmsCoveredFromTitle(r?.title || '') : 1
+  // A stated film count beats the episode field, which on a film is a chapter index rather
+  // than a span — Anitomy reads `Movies 1 - 8 & Remix` as the single episode 8. Same rule
+  // and same reasoning as `episodeSpanForSize`; see the comment there.
+  if (film && films > 1) return films
   const raw = r?.parseObject?.episode_number ?? r?.parseObject?.episodeNumber ?? r?.episodeNumber
   const field = parseEpisodeField(raw)
   if (field.lo != null && field.hi != null && field.hi >= field.lo) return field.hi - field.lo + 1
@@ -721,7 +727,7 @@ export function episodesCovered (r, target = null) {
     // many: `Kara no Kyoukai (All Movies)` is one AniList movie entry and eight films.
     // Same call as `episodeSpanForSize` on the AutoGrab side, because two copies of "how
     // many episodes is this" drifting apart is what made the two paths disagree before.
-    if (isFilmTarget(target)) return filmsCoveredFromTitle(r?.title || '')
+    if (film) return films
     const aired = Number(target?.latestAired)
     // A season's worth is the right assumption for an untagged pack; 12 is the median
     // cour length and is only used when the target cannot say.

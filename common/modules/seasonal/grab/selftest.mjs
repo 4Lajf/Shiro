@@ -5788,6 +5788,28 @@ ok('a film collection is divided by the films a plural marker guarantees', () =>
   assert.equal(counted.episodesCovered, 8)
   assert.equal(sizeBand(bytesPerEpisode(counted), minutes), 'standard')
 
+  /**
+   * And the count survives the episode field disagreeing with it. Anitomy reads the real
+   * `[Arukoru] … Movies 1 - 8 & Remix` as the *single* episode 8, which returned 1 and
+   * banded 17 GiB of eight films as one — the stated-count branch never ran on the only
+   * production row that states a count.
+   */
+  const misparsed = toRankCandidate(
+    { title: '[Arukoru] Kara No Kyoukai Movies 1 - 8 & Remix [1080p x265]', size: 17 * 1024 ** 3, isBatch: true },
+    { releaseGroup: 'Arukoru', episode_number: '8' },
+    { target: film, originalParsed: { episode_number: '8' } }
+  )
+  assert.equal(misparsed.episodesCovered, 8, 'a chapter index must not shadow a stated film count')
+  assert.equal(sizeBand(bytesPerEpisode(misparsed), minutes), 'standard')
+
+  // A film whose title reads as one still defers to the episode field, which reads it better.
+  const chapter = toRankCandidate(
+    { title: '[nekotan] The Garden of Sinners S01E01 Chapter 1 (BD 1080p)', size: 3.4 * 1024 ** 3 },
+    { releaseGroup: 'nekotan', episode_number: '1' },
+    { target: film, originalParsed: { episode_number: '1' } }
+  )
+  assert.equal(chapter.episodesCovered, 1)
+
   // The single chapter it is nominally about stays measured and stays huge.
   const single = toRankCandidate(
     { title: '[nekotan] The Garden of Sinners S01E01 Chapter 1 (BD 1080p x265)', size: 3.4 * 1024 ** 3 },
@@ -5807,6 +5829,11 @@ ok('the sort engine counts films the same way the size gate does', () => {
   // modal disagree in the first place; the film branch has to move on both sides together.
   assert.equal(episodesCovered(collection, film), 2)
   assert.equal(episodesCovered(single, film), 1)
+  assert.equal(
+    episodesCovered({ title: '[Arukoru] Kara No Kyoukai Movies 1 - 8 & Remix', size: 17 * 1024 ** 3, parseObject: { episode_number: '8' } }, film),
+    8,
+    'the chapter-index shadow is fixed on both sides or the two paths disagree again'
+  )
 
   // Which is what the size axis then scores: 2.45 GiB per 50-minute film earns points, and
   // the 13 GiB feature it is competing with is still penalised for being a 13 GiB feature.

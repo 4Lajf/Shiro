@@ -29,6 +29,22 @@ import { isFilmTarget, filmsCoveredFromTitle } from './variety.js'
  * @returns {number}
  */
 function episodeSpanForSize (parsed, item, target) {
+  const film = isFilmTarget(target)
+  const films = film ? filmsCoveredFromTitle(item?.title || '') : 1
+  /**
+   * A film that says how many films it is outranks the episode field, because on a film
+   * that field is not an episode count at all — it is a chapter index, a franchise
+   * position, or a version (`Chapter 1`, `Movie 5`, `3.0+1.01`).
+   *
+   * Measured: Anitomy reads `Kara No Kyoukai Movies 1 - 8 & Remix` as the single episode
+   * `8`, so `field.single` returned 1 four lines down and 17 GiB of eight films was banded
+   * as one — the stated-count branch below never ran on the only production row that
+   * states a count. Conservative, but the branch was not earning its keep.
+   *
+   * Only a count *above one* jumps the queue. A title reading as a single film proves
+   * nothing the episode field does not read better, so it falls through.
+   */
+  if (film && films > 1) return films
   const raw = parsed?.episode_number ?? parsed?.episodeNumber
   const field = parseEpisodeField(raw)
   if (field.lo != null && field.hi != null && field.hi >= field.lo) return field.hi - field.lo + 1
@@ -48,7 +64,7 @@ function episodeSpanForSize (parsed, item, target) {
   // passed it. The title says whether this is one film or the whole set; a set with no
   // stated count divides by two, the floor a plural marker guarantees, which keeps the
   // "larger than it may be, never smaller" direction the rest of this function takes.
-  if (isFilmTarget(target)) return filmsCoveredFromTitle(item?.title || '')
+  if (film) return films
   const aired = Number(target?.latestAired ?? target?.episodes)
   const isSeries = Number.isFinite(aired) && aired > 1
   if (item?.isBatch === true) return isSeries ? aired : 12
