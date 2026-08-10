@@ -3870,6 +3870,16 @@ function commonFoldPrefixLen (a, b) {
 }
 
 /**
+ * Words that name the *medium* rather than the work, in either language. Longer than the
+ * format tags in `TITLE_NOISE_TOKENS`, and only ever consulted by `divergentBrandWords`,
+ * where a medium word on one side and its translation on the other reads as two rival
+ * brands: AniList's `… FULLDIVE - Opening Eizou` against the release's `… FULLDIVE -
+ * Opening video` is one opening, named twice. `Opening` and `Ending` are deliberately
+ * absent — those distinguish two real extras from each other.
+ */
+const MEDIUM_WORDS = new Set(['video', 'eizou', 'eizo', 'animation', 'anime'])
+
+/**
  * The word a string continues with once `foldedPrefixLen` folded characters are consumed,
  * or `''` when the prefix stops mid-word. Folding drops the spaces, so the boundary has to
  * be read back off the unfolded form.
@@ -3918,7 +3928,10 @@ function divergentBrandWords (a, b, prefix) {
   // through (`[7D25ADF1]`), and `TITLE_NOISE_TOKENS` is the format vocabulary the matcher
   // already knows never names a show — `… Giant Insects Movie` is the same work as
   // `… Giant Insects`, so the entry's own `Movie` must not read as a rival brand.
-  const isBrandWord = (w) => /^[A-Za-z]{4,}$/.test(w) && !TITLE_NOISE_TOKENS.has(w.toLowerCase())
+  const isBrandWord = (w) =>
+    /^[A-Za-z]{4,}$/.test(w) &&
+    !TITLE_NOISE_TOKENS.has(w.toLowerCase()) &&
+    !MEDIUM_WORDS.has(w.toLowerCase())
   if (!isBrandWord(wa) || !isBrandWord(wb)) return false
   const mentions = (hay, word) => {
     const w = foldAlnum(word)

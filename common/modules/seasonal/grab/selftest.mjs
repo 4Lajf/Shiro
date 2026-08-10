@@ -4861,6 +4861,23 @@ ok('Robot Romance siblings do not share Super Electromagnetic gloss', () => {
   for (const [titles, release, want] of bandCases) {
     assert.equal(releaseMatchesTargetTitles(release, expandTitleVariants(titles).titles), want, release)
   }
+  // One opening, named twice: AniList romanises the medium as `Eizou`, the release says
+  // `video`. Two names for the medium are not two brands — but two *different* extras
+  // still are, so `Opening` against `Ending` has to stay refused.
+  assert.equal(
+    titlesLooselyMatch(
+      'Sword Art Online -FULLDIVE- Opening video',
+      'Sword Art Online: FULLDIVE - Opening Eizou'
+    ),
+    true
+  )
+  assert.equal(
+    titlesLooselyMatch(
+      'Sword Art Online -FULLDIVE- Ending video',
+      'Sword Art Online: FULLDIVE - Opening Eizou'
+    ),
+    false
+  )
 })
 
 ok('fansub English episode titles do not trip the remake-qualifier guard', () => {
