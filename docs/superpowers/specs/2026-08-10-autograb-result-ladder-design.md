@@ -1,7 +1,8 @@
 # AutoGrab & Search Modal Result Ladder Design
 
 **Date:** 2026-08-10
-**Status:** Drafted from design discussion; not approved for implementation
+**Status:** Steps 1–5 of §14 built (`d9d5b9a`, `339cfda`, `9a34f08`, `d2233b5`, `b7e3119`);
+steps 6–7 not started. §12's rename landed with step 4.
 **Scope:** `common/modules/seasonal/grab/**`, the torrent search modal, the download tab, and one app-level banner
 
 ## Summary
@@ -473,10 +474,24 @@ Renaming `remake` and retiring the paths-agree metric are independent and can la
 
 ## 15. Open items
 
-- **Does the client already fetch only the wanted file from a batch?** The per-episode UI states
-  it as fact, so it must be verified before that copy ships, not after.
-- **Per-file completion flag** — confirm the torrent client exposes one; the derived percentage is
-  not accurate enough to mark an episode done.
+### Answered
+
+- **Does the client already fetch only the wanted file from a batch? Yes.**
+  `selectWantedFiles` in `client/core/webtorrent.js` runs `wantedEpisodeFileIndexes` over the
+  file names and calls `file.deselect()` on every video file that is not wanted, keeping fonts
+  and subtitle tracks regardless because they carry no episode number and are kilobytes. It
+  falls back to selecting the whole pack whenever the answer is unclear — no wanted list,
+  unreadable names, or nothing matched — and logs when it does. So §8's copy is true, with one
+  caveat worth surfacing in the UI: on the fallback path the whole pack *is* downloaded, and a
+  per-episode list that does not say so would be lying at exactly the moment it matters.
+
+- **Per-file completion flag: yes.** WebTorrent's `File` carries a real `done` boolean, set
+  from the file's own `done` event (`node_modules/webtorrent/lib/file.js`). §8's requirement
+  that completion come from the client rather than from derived piece percentages is
+  satisfiable as written.
+
+### Still open
+
 - **Removal semantics** at child level — stop tracking vs delete from disk.
 - **Known-single-language group list** — needs a source. The scraper behind `fansubGroups.json` is
   the obvious model but not necessarily the obvious source.
