@@ -408,7 +408,17 @@ async function resolveReleaseToTargetUncached (parsed, target, opts = {}) {
   // Complete franchise boxes carry pack vocabulary the title gate treats as a
   // different show (`Kara no Kyoukai Full Series` ≉ `Kara no Kyoukai`). Strip those
   // markers and retry so chapter-film targets can accept the box that holds them.
-  if (!titleOk && isFranchiseCompleteMoviePack(fileName || rawTitle)) {
+  //
+  // Only for numbered installment films — the same precondition the Chapter/Movie
+  // token block below carries. Without it the waiver degrades into a franchise-head
+  // wildcard: any complete box claims any entry sharing its head, whether or not the
+  // box holds it. `Detective Conan Movies 01-23` took `Haibara Ai Monogatari` (a
+  // compilation special that is not a numbered Conan film), and `Otome wa Boku ni
+  // Koishiteru [Complete]` — the 2006 TV run — took the 2020 `Mittsu no Kiraboshi` OVA.
+  // A box only demonstrably contains a target that is an installment of it.
+  const packAbs = Number(target.absoluteEpisode)
+  const packTargetIsInstallment = Number(target.latestAired) <= 1 && Number.isFinite(packAbs) && packAbs > 1
+  if (!titleOk && packTargetIsInstallment && isFranchiseCompleteMoviePack(fileName || rawTitle)) {
     const strippedRaw = stripFranchisePackMarkers(rawTitle)
     const strippedFile = stripFranchisePackMarkers(fileName || '')
     const heads = franchiseHeadTitles(titles)

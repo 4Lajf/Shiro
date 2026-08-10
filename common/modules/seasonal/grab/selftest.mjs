@@ -5089,6 +5089,37 @@ await okAsync('numbered movie installments map to absolute episode', async () =>
     }),
     { ok: true, episode: 1 }
   )
+  // The complete-box waiver is for numbered installment films only. Applied to any
+  // target it becomes a franchise-head wildcard — these two entries are not
+  // installments of the boxes that share their head, so the boxes cannot hold them.
+  // `Haibara Ai Monogatari` is a compilation special, not a numbered Conan film.
+  const conanTarget = tgt({
+    nextEpisode: 1,
+    latestAired: 1,
+    absoluteEpisode: null,
+    titles: [
+      'Meitantei Conan: Haibara Ai Monogatari - Kurogane no Mystery Train',
+      'Detective Conan: The Story of Ai Haibara'
+    ]
+  })
+  const conanBox = 'Detective Conan Movies 01-23 + Specials + Trailers (Multiple Subtitles) (Bili WEB-DL) [eva]'
+  assert.equal(
+    (await resolveReleaseToTarget(await parseReleaseTitle(conanBox), conanTarget, { releaseTitle: conanBox })).ok,
+    false
+  )
+  // `Otome wa Boku ni Koishiteru [Complete]` is the 2006 TV run; the target is a
+  // separate 2020 OVA that only shares the head.
+  const otomeTarget = tgt({
+    nextEpisode: 1,
+    latestAired: 1,
+    absoluteEpisode: null,
+    titles: ['Otome wa Boku ni Koishiteru: Mittsu no Kiraboshi - The Animation']
+  })
+  const otomeBox = 'Otome wa Boku ni Koishiteru [Complete]'
+  assert.equal(
+    (await resolveReleaseToTarget(await parseReleaseTitle(otomeBox), otomeTarget, { releaseTitle: otomeBox })).ok,
+    false
+  )
 })
 
 await okAsync('seadex_only misses: Episode-N abs, Hepburn drift, extras packs, S00 OVA', async () => {
