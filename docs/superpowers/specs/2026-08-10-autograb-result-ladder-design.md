@@ -47,6 +47,10 @@ failures; and Usenet and dead swarms move into folded sections instead of compet
 | Usenet | Folded until enabled **and** configured |
 | AutoGrab | Same ladder; additionally discards out-of-band sizes; never falls back on its own |
 | Downloads | Tracked per episode, including inside a batch, in a foldable structure |
+| Section badge | One per row, naming the section that claimed it; section 6 carries none |
+| Colour | Three roles — provenance, shape, verdict; only provenance and verdict saturate |
+| New badges | Size band, `FANSUB`, streaming service |
+| Service tokens | One shared table, consumed by all four sites that already know them |
 | `remake` label | Renamed to **re-encode** |
 | "Paths agree" metric | Retired |
 
@@ -345,7 +349,93 @@ group is late".
 
 ---
 
-## 11. Labels
+## 11. Badges and colour
+
+### What exists today
+
+`TorrentCard.svelte` already renders two badge rows:
+
+- **Identity**, next to the title: `NEW`, `PINNED`, `LAST USED`
+- **Metadata**, right-aligned in `.secondary-metadata`: `DIRECT` / `NZB · not configured`,
+  `LINKS` / `FIND LINKS`, `Curated Best` / `Curated Alt`, `Best Release`, `Remake`, then the
+  parsed terms from `sanitiseTerms`
+
+Two facts shape the work:
+
+1. **The colours already exist and are thrown away.** `termMapping` assigns every term a `color`
+   — `--octonary-color` for audio, `--quaternary-color` for resolution, `--tertiary-color` — and
+   the markup ignores it, rendering all of them as `bg-very-dark text-white`. Adding colour starts
+   by consuming a field that is already computed, not by inventing one.
+2. **Only verdict badges are coloured today** — `Best Release` in success green, `Remake` in
+   danger red. Everything else is uniform dark.
+
+### Section badges
+
+Each row carries one badge naming the section that claimed it. **Exactly one applies**, and that
+is a direct consequence of the no-repeat rule in §3 — without exclusive claiming a row would need
+several badges and the signal would be worthless.
+
+| Section | Badge | Status |
+|---|---|---|
+| 1 Recently selected | `LAST USED` / `PINNED` | exists |
+| 2 SeaDex | `Curated Best` / `Curated Alt` | exists |
+| 3 Fansubs | `FANSUB` | new |
+| 4 BD pair | `REMUX` / `BD` | new, from `detectSourceClass` |
+| 5 Rippers | the service tag (below), else `RIPPER` | new |
+| 6 The rest | none | the absence is the signal |
+
+### Colour roles
+
+Colour needs a rule rather than a per-badge choice, because a row can already carry eight or more
+chips — resolution, codec, audio, multi-sub, dual-audio, 10-bit, batch — and saturating all of
+them makes the row unreadable. Three roles:
+
+| Role | What it covers | Treatment |
+|---|---|---|
+| **Provenance** | Section badges, `FANSUB`, service tag | Saturated; one hue family |
+| **Shape** | Resolution, codec, audio, size band, batch | Low contrast — the `termMapping` colour, dimmed |
+| **Verdict** | `Best Release`, `re-encode`, dead, superseded, `not configured` | Existing `--success-*` / `--danger-*` / `--warning-*` |
+
+The rule that keeps it legible: **only provenance and verdict saturate.** Shape chips are the
+numerous ones and must recede. Every badge keeps its text, so hue is never the only carrier of
+meaning.
+
+### New metadata badges
+
+- **Size band** — the band name (`tiny` / `mini` / `standard` / `huge` / `unknown`) as a shape
+  chip. The report already prints it; the modal does not. The byte figures stay where they are,
+  carrying the `~` from §7 when the per-episode divisor was a guess.
+- **`FANSUB`** — straight from `isFansubGroup`. Doubles as the section 3 badge.
+- **Service tag** — Crunchyroll, Netflix, Amazon, Disney+, HiDive, ADN, Bilibili, Hulu, iQIYI,
+  Baha, B-Global, ATV+, HMAX, Peacock.
+
+### The service token table
+
+The vocabulary already exists in **three** places and must not become four:
+
+- `common/modules/anime/anitomyGroup.js` — `NOT_RELEASE_GROUP` lists `nf`, `amzn`, `cr`, `hidive`,
+  `funi`, `adn`, `baha`, `bilibili`, `disney`, `hulu`, `dsnp`, `atvp`, `hmax`, `pcok`, `iq`
+  precisely so they are *not* mistaken for release groups
+- `common/modules/seasonal/grab/resolve.js:16` — the WEB-source regex naming most of the same set
+- `common/modules/seasonal/grab/titleNormalize.js` — two stripping regexes carrying
+  `NF|AMZN|DSNP|CR|HULU`
+
+Extract one `token → display name` table and have all four sites consume it. Any other approach
+lets the badge drift out of sync with the parser that decides whether the token was a group.
+
+Two constraints, both inherited from the language codes in §4:
+
+- **Delimited tokens only.** `CR`, `NF`, `IQ`, `D+` are short enough to appear inside ordinary
+  words and group names.
+- **Only on a WEB source.** `detectSourceClass` must say `web`; a service token in a Blu-ray title
+  is a group name or a false positive, not a provenance claim.
+
+### Placement
+
+The two-row structure stays. The section badge joins the identity row, since it is provenance and
+belongs with `LAST USED`. `FANSUB`, the service tag and the size band join the metadata row.
+
+## 12. Labels
 
 `remake` is Nyaa's own uploader-declared flag meaning *this is not the original release*. It is
 renamed to **re-encode** in all three places it surfaces, which must move together:
@@ -356,7 +446,7 @@ renamed to **re-encode** in all three places it surfaces, which must move togeth
 
 ---
 
-## 12. Reporting
+## 13. Reporting
 
 **"Paths agree" is retired.** Once AutoGrab is required to discard out-of-band sizes while the
 modal shows them, disagreement is correct behaviour and the metric measures nothing. The stat
@@ -367,7 +457,7 @@ a headline number. Nothing replaces it.
 
 ---
 
-## 13. Build order
+## 14. Build order
 
 1. **Identity key + no-repeat**, and the head at 20. Everything else sits on these.
 2. **The ladder** — sections 1–5 over the existing profile fill as section 6.
@@ -381,7 +471,7 @@ Renaming `remake` and retiring the paths-agree metric are independent and can la
 
 ---
 
-## 14. Open items
+## 15. Open items
 
 - **Does the client already fetch only the wanted file from a batch?** The per-episode UI states
   it as fact, so it must be verified before that copy ships, not after.
