@@ -11,6 +11,8 @@ import { episodeFromFileName } from '@/modules/anime/episodeFromName.js'
  * @property {number} progress 0–1, derived from bytes; see the note on `done`
  * @property {boolean} done the client's own per-file flag
  * @property {boolean} wanted whether this file is one the torrent was staged for
+ * @property {string} fileHash identity `animehash` keys per-file episode mappings by, so a row
+ *   can be re-pointed at a different episode; `''` when the caller supplied no resolver
  */
 
 /**
@@ -40,13 +42,17 @@ import { episodeFromFileName } from '@/modules/anime/episodeFromName.js'
  *   out of their own download whenever something else took the bandwidth.
  *
  * @param {{ path?: string, name?: string, length?: number, downloaded?: number, done?: boolean, _destroyed?: boolean }[]} files
- * @param {{ keep?: Set<number> | null, extrasTarget?: boolean }} [opts] `keep` absent means
- *   the whole torrent is the unit — a manual add, or a session restored without a wanted list.
+ * @param {{ keep?: Set<number> | null, extrasTarget?: boolean, fileHash?: (file: any) => string }} [opts]
+ *   `keep` absent means the whole torrent is the unit — a manual add, or a session restored
+ *   without a wanted list. `fileHash` is injected rather than computed here because the hash
+ *   is a client-side derivation and this module is shared; the worker passes the same
+ *   `fileHashFor` the published file list uses, so the two agree by construction.
  * @returns {EpisodeFileRow[]}
  */
 export function describeEpisodeFiles (files, opts = {}) {
   if (!Array.isArray(files)) return []
   const keep = opts.keep instanceof Set ? opts.keep : null
+  const hashFor = typeof opts.fileHash === 'function' ? opts.fileHash : () => ''
   /** @type {EpisodeFileRow[]} */
   const rows = []
   files.forEach((file, index) => {
@@ -65,7 +71,8 @@ export function describeEpisodeFiles (files, opts = {}) {
       // pack would put a NaN through the bridge and into the bar.
       progress: size > 0 ? Math.min(1, downloaded / size) : 1,
       done: file.done === true,
-      wanted: keep ? keep.has(index) : true
+      wanted: keep ? keep.has(index) : true,
+      fileHash: hashFor(file) || ''
     })
   })
   return rows

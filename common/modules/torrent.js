@@ -177,7 +177,16 @@ export async function add(torrentID, search, hash, magnet, base64 = false) {
     debug('Adding torrent', JSON.stringify({ torrentID, search, hash, magnet }))
     files.set([])
     page.navigateTo(page.PLAYER)
-    media.value = search ? { media: (search.media || media.value?.media), episode: (search.episode || media.value?.episode), ...(media.value?.torrent ? { torrent: true } : { feed: true }) } : { torrent: true }
+    media.value = search
+      ? {
+          media: (search.media || media.value?.media),
+          episode: (search.episode || media.value?.episode),
+          // Per-episode play from the download list pins this file once files arrive —
+          // episode matching alone is wrong on the whole-pack fallback, where labels lie.
+          ...(search.fileHash ? { fileHash: search.fileHash } : {}),
+          ...(media.value?.torrent ? { torrent: true } : { feed: true })
+        }
+      : { torrent: true }
     if (hash && search) setHash(hash, { mediaId: search.media?.id, episode: search.episode, client: true })
     if (SUPPORTS.isAndroid && !settings.value.enableExternal) document.querySelector('.content-wrapper').requestFullscreen() // this WILL not work with auto-select torrents due to permissions check.
     TORRENT.stream(torrentID, (hash === torrentID && torrentID) || false, magnet, base64)

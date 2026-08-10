@@ -56,7 +56,7 @@
  */
 
 /**
- * @typedef {'wrong_group'|'blacklisted_group'|'not_trusted'|'remake'|'wrong_resolution'|'wrong_episode'|'duplicate'|'disabled'|'quiet_hours'|'no_result'|'no_match'|'no_seeders'|'over_size_band'|'dead_swarm'|'parse_failed'|'already_local'|'enqueue_failed'|'adult_blocked'|'missing_anidb_eid'|'foreign_only'} SkipReason
+ * @typedef {'wrong_group'|'blacklisted_group'|'not_trusted'|'remake'|'wrong_resolution'|'wrong_episode'|'duplicate'|'disabled'|'quiet_hours'|'no_result'|'no_match'|'no_seeders'|'over_size_band'|'raw_disc'|'dead_swarm'|'parse_failed'|'already_local'|'enqueue_failed'|'adult_blocked'|'missing_anidb_eid'|'foreign_only'} SkipReason
  */
 
 /**

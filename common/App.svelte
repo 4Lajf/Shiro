@@ -17,6 +17,7 @@
   import UpdateModal from '@/modals/UpdateModal.svelte'
   import ProfilesModal from '@/modals/ProfilesModal.svelte'
   import NotificationModal from '@/modals/notification/NotificationModal.svelte'
+  import EpisodePickerModal from '@/modals/episode/EpisodePickerModal.svelte'
   import MinimizeModal from '@/modals/MinimizeModal.svelte'
   import Status from '@/components/Status.svelte'
   import DownloadDrawer from '@/routes/library/components/DownloadDrawer.svelte'
@@ -72,6 +73,7 @@
     <TorrentModal />
     <OverridesModal />
     <NotificationModal />
+    <EpisodePickerModal />
     <ProfilesModal />
     <div class='router-slot flex-1 min-h-0 overflow-hidden position-relative'>
       <Router bind:statusTransition={$statusTransition} />

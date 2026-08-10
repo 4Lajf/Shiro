@@ -16,6 +16,7 @@ import { normalizeTorrentId } from './torrentId.js'
 import { resolveReleaseToTarget } from './resolve.js'
 import { nyaaLog } from './searchLog.js'
 import { hasPossibleTitleOverlap } from './titleNormalize.js'
+import { isRawDiscImage } from './releaseQuality.js'
 
 const LOG_REJECT_SAMPLES = 12
 const POSSIBLE_MATCH_CAP = 24
@@ -244,6 +245,11 @@ export async function judgeModalResults (sourceItems, target, settings, opts = {
       type: !extra.possibleMatch && bestPref && item.infoHash && bestPref.item.infoHash === item.infoHash ? 'best' : 'alt',
       trusted: !!item.trusted,
       remake: !!item.remake,
+      /**
+       * Whole-disc image rather than a playable encode. Still listed (AutoGrab refuses it
+       * separately); the card badge is what tells a person looking at the list.
+       */
+      rawDisc: isRawDiscImage(item.title, row.parsed),
       batch: !!row.isBatchRow,
       qualityScore,
       totalScore,

@@ -131,6 +131,14 @@ const REASONS = {
       'AutoGrab will not quietly take a larger release instead: a size preference is a statement about what should not be downloaded.'
     ]
   },
+  raw_disc: {
+    label: 'Only raw disc dumps',
+    summary: 'Matching releases were whole-disc images (BDMV / ISO / BD50), not playable episode encodes.',
+    steps: [
+      'Open the search modal — those dumps are listed further down, and you can start one yourself if you really want the disc image.',
+      'Wait for an encode of the same show; AutoGrab will not start a raw disc dump unattended.'
+    ]
+  },
   missing_anidb_eid: {
     label: 'Missing AniDB episode ID',
     summary: 'AnimeTosho (ID search) was skipped because this episode has no AniDB eid mapping.',

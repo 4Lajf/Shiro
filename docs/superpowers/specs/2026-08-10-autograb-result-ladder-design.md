@@ -1,9 +1,9 @@
 # AutoGrab & Search Modal Result Ladder Design
 
 **Date:** 2026-08-10
-**Status:** Steps 1–6 of §14 built, and step 7's banner queue. §12's rename landed with step 4;
-§13 is done; §4's backing dataset is dropped rather than deferred. Outstanding: §9's picker as a
-distinct surface, and §8's per-child `[play]` — both blocked on identity/plumbing named in place.
+**Status:** All seven steps of §14 built. §12's rename landed with step 4; §13 is done; §4's
+backing dataset is dropped rather than deferred. Outstanding: §8's per-child `[play]`, and a
+picker inline in the search modal — reasons in place.
 **Scope:** `common/modules/seasonal/grab/**`, the torrent search modal, the download tab, and one app-level banner
 
 ## Summary
@@ -158,7 +158,9 @@ points" says section 6 is.
 **Residual:** on such a pool the modal's row 1 is the fill's pick while AutoGrab takes the ranked
 best, and the two can differ. The fixes in §1 shrink it — the fill no longer skips untagged rows,
 so the kind it is spreading across is the kind the ranking sees — but they do not close it, and
-closing it entirely would mean giving up the spread.
+closing it entirely would mean giving up the spread. One residual *was* closed separately:
+AutoGrab now refuses a raw disc dump (`isIdentifiable` / `raw_disc`) even when it outscores every
+encode, matching the modal's refusal to promote those rows into the guaranteed head.
 
 **No fallback.** If the ladder yields nothing AutoGrab may take, it takes nothing and raises a
 banner entry (§10). It never quietly downgrades to something the user did not ask for.
@@ -366,8 +368,8 @@ Child removal is a `drop_episode` message: deselect, forget it was wanted, keep 
 disk; when the last wanted file goes the torrent is untracked with `destroyStore: false`. That
 is the gentler of the two readings of "remove", which is the constraint above.
 
-**Not built: `[play]` and `[wrong episode?]`.** Playing one file out of a staged pack needs the
-player's file-selection path, and "wrong episode?" opens the picker, which is §9 — step 7.
+**"Wrong episode?" is built** — it opens the picker (§9) for that child. **`[play]` is not**:
+playing one file out of a staged pack needs the player's file-selection path.
 
 ---
 
@@ -388,23 +390,34 @@ confidence value — they either resolve or do not. The trigger is therefore *re
 nothing*, which is well-defined today. A softer "resolved but low confidence" trigger would need a
 new signal and is out of scope for v1.
 
-### Not built, and what it needs
+### What is built
 
-The goal this section serves — *a resolution failure is a decision the user is asked to make,
-never a silent skip* — is met by §10. `resolve.js` reports its failures as `wrong_episode` /
-`no_match` skips, those rows are exactly what the decision queue collects, and the banner entry
-opens the search modal for the episode. What is missing is the picker as a distinct surface, in
-the two places it would be better than the modal:
+**"Wrong episode?" on a download child**, which is where the question is actually asked. Each
+per-episode row carries a pencil that opens `EpisodePickerModal` — every episode the series has,
+the current one marked — and choosing one re-points the mapping.
 
-- **"Wrong episode?" on a download child.** The valuable half — re-point the mapping to another
-  file in the same torrent, so a completed twelve-episode pack is not discarded to fix a
-  pointer. Blocked on identity, not on UI: `animehash` keys per-file mappings by `fileHash`,
-  and `describeEpisodeFiles` reports a file index. Re-pointing the *selection* without also
-  re-pointing that mapping would download the right file and go on labelling it as the wrong
-  episode, which is worse than the whole-pack fallback it would be fixing.
-- **A picker inline in the search modal.** The modal is always opened *for* an episode, so
-  `search.episode` is never unknown on that path. The trigger described above belongs to the
-  unattended and context-menu paths, which have no modal open to host a sub-modal.
+The correction is a pointer, not a re-download: the bytes are already coming down, and the file
+is already the right file. So the picker writes the *same* `setHash` call the file manager's
+episode field writes, `locked: true` included, so a number the user chose is not overwritten the
+next time the parser has an opinion about that name. The existing mapping is read back first,
+because `setHash` writes `parseObject` unconditionally and passing nothing would erase what the
+resolver worked out about the file in order to correct one number on it.
+
+This is possible because the per-file identity is a pure derivation —
+`sha1(infoHash:name:size)`, now `fileHashFor` in `client/lib/util.js` so the file list and the
+download rows cannot arrive at different strings — and `describeEpisodeFiles` carries it through.
+
+The whole-pack fallback is what makes this worth having: on that path every video file is
+fetched and labelled by whatever the parser could read off names it had already failed to read.
+
+### Not built
+
+**A picker inline in the search modal.** The modal is always opened *for* an episode, so
+`search.episode` is never unknown on that path. The unattended and context-menu paths, where
+resolution genuinely returns nothing, have no modal open to host a sub-modal — those failures
+surface as `wrong_episode` / `no_match` skips, which the §10 queue collects and the banner opens
+the search modal for. The goal this section states — *a resolution failure is a decision the user
+is asked to make, never a silent skip* — is met there.
 
 ---
 
@@ -507,11 +520,15 @@ them makes the row unreadable. Three roles:
 |---|---|---|
 | **Provenance** | Section badges, `FANSUB`, service tag | Saturated; one hue family |
 | **Shape** | Resolution, codec, audio, size band, batch | Low contrast — the `termMapping` colour, dimmed |
-| **Verdict** | `Best Release`, `re-encode`, dead, superseded, `not configured` | Existing `--success-*` / `--danger-*` / `--warning-*` |
+| **Verdict** | `Best Release`, `re-encode`, `raw disc`, dead, superseded, `not configured` | Existing `--success-*` / `--danger-*` / `--warning-*` |
 
 The rule that keeps it legible: **only provenance and verdict saturate.** Shape chips are the
 numerous ones and must recede. Every badge keeps its text, so hue is never the only carrier of
 meaning.
+
+`raw disc` marks a whole-disc image (BDMV / ISO / BD50) that the modal still lists but AutoGrab
+will not take. It sits with the other verdict badges, in warning amber — distinct from a Blu-ray
+*encode* that merely says `BD` in its title.
 
 ### New metadata badges
 

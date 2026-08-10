@@ -126,7 +126,7 @@ import {
   hydrateCuratedUnknownSizes,
   resetCuratedSizeCacheForTest
 } from './curatedSize.js'
-import { eventReasonInfo } from './reasons.js'
+import { eventReasonInfo, reasonInfo } from './reasons.js'
 import { rememberGroup, clearGroup, effectivePreferredGroup } from './groupAffinity.js'
 import { describeAutoGrabGroup } from './groupTip.js'
 import { SEARCH_STEM_CORPUS } from './fixtures/searchStems.corpus.mjs'
@@ -4400,6 +4400,14 @@ ok('the download list names the episodes, not the pack', () => {
 
   assert.deepEqual(describeEpisodeFiles(null), [])
   assert.deepEqual(describeEpisodeFiles([null, undefined]), [])
+
+  // The per-file identity is injected, not computed here — it is a client-side derivation and
+  // this module is shared. It has to reach the row, because re-pointing which episode a file
+  // is (the "wrong episode?" correction) is a `setHash` call keyed by exactly this.
+  const identified = describeEpisodeFiles(files, { fileHash: (f) => `h:${f.name}` })
+  assert.equal(identified[0].fileHash, 'h:[Group] Some Show - 01 [1080p].mkv')
+  // Absent resolver must not put `undefined` through the bridge and into a lookup.
+  assert.equal(rows[0].fileHash, '')
 })
 
 ok('multi-episode files match on every episode they carry', () => {
@@ -8041,6 +8049,44 @@ await okAsync('AutoGrab refuses everything above the size ceiling rather than do
   assert.ok(unmeasured.item.title.startsWith('[NoSize]'), `got ${unmeasured.item?.title}`)
 })
 
+await okAsync('AutoGrab refuses a raw disc dump even when it scores first', async () => {
+  // The residual §2 named after the untagged-is-AVC fix: when ranked #1 is a BDMV/ISO dump,
+  // the modal pushes it down the head but AutoGrab used to take it. Gate on isIdentifiable
+  // directly — display arrangement is not a pick rule.
+  const MB = 1000 * 1000
+  const target = tgt({ nextEpisode: 4, latestAired: 12, titles: ['Some Show'] })
+  const dump = nyaa({
+    title: '[Dump] Some Show - 04 [BDMV]',
+    infoHash: 'd1',
+    seeders: 200,
+    size: 40000 * MB
+  })
+  const encode = nyaa({
+    title: '[StdEnc] Some Show - 04 [1080p]',
+    infoHash: 'e1',
+    seeders: 10,
+    size: 1400 * MB
+  })
+  const steered = await pickAcceptableRelease(
+    [dump, encode],
+    target,
+    settings({ allowUntrustedDownloads: true, autoGrabSize: '' }),
+    {}
+  )
+  assert.equal(steered.ok, true)
+  assert.ok(steered.item.title.startsWith('[StdEnc]'), `expected the encode, got ${steered.item?.title}`)
+
+  const onlyDump = await pickAcceptableRelease(
+    [dump],
+    target,
+    settings({ allowUntrustedDownloads: true, autoGrabSize: '' }),
+    {}
+  )
+  assert.equal(onlyDump.ok, false, `expected a refusal, got ${onlyDump.item?.title}`)
+  assert.equal(onlyDump.reason, 'raw_disc')
+  assert.ok(reasonInfo('raw_disc')?.label, 'the reason needs user-facing copy')
+})
+
 console.log('disc cap in the variety head')
 ok('a pool of Blu-rays cannot own the whole head', () => {
   // Measured on Mushoku Tensei: 8 of the top 10 were disc, across 10 *distinct* variety
@@ -8132,6 +8178,8 @@ await okAsync('the indexer\'s batch flag beats filename inference', async () => 
   assert.equal(bdmv?.batch, true, 'the indexer flag makes it a batch')
   assert.equal(single?.batch, false, 'a numbered single episode is not')
   assert.equal(span?.batch, true, 'an explicit range still infers correctly without the flag')
+  assert.equal(bdmv?.rawDisc, true, 'a BDMV row is flagged for the modal badge')
+  assert.equal(single?.rawDisc, false, 'an ordinary encode is not')
 
   // Packs stay eligible for the badge. Folding "is a pack" into `type` would have made two
   // thirds of all rows ineligible, and the comparator ranks packs equally on purpose.

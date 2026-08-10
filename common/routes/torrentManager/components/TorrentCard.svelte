@@ -1,5 +1,5 @@
 <script>
-  import { Database, Clapperboard, Projector, EllipsisVertical, ChevronRight, ChevronLeft, ChevronDown, X } from 'lucide-svelte'
+  import { Database, Clapperboard, Projector, EllipsisVertical, ChevronRight, ChevronLeft, ChevronDown, X, PencilLine, Play } from 'lucide-svelte'
   import { onDestroy, onMount, tick } from 'svelte'
   import { settings } from '@/modules/settings.js'
   import { fastPrettyBytes } from '@/modules/util.js'
@@ -13,6 +13,7 @@
   import { copyToClipboard } from '@/modules/lib/clipboard.js'
   import { getId } from '@/modules/anime/animehash.js'
   import { modal } from '@/modules/navigation.js'
+  import { openEpisodePicker } from '@/modals/episode/EpisodePickerModal.svelte'
 
   export let data
   export let current = false
@@ -300,6 +301,42 @@
     return row.name.length > 42 ? `${row.name.slice(0, 41)}…` : row.name
   }
 
+  /**
+   * The correction the whole-pack fallback makes necessary.
+   *
+   * When the wanted episode could not be matched to a file, every video file is fetched and
+   * the rows are labelled by whatever the parser could read off their names — which, on the
+   * pack that triggered the fallback, is by definition not much. Re-pointing the mapping is
+   * the fix: the bytes are already coming down, only the number is wrong.
+   */
+  function fixEpisode (row) {
+    if (!infoHash || !row.fileHash || !resolvedId) return
+    openEpisodePicker({
+      infoHash,
+      fileHash: row.fileHash,
+      name: row.name,
+      episode: row.episode,
+      mediaId: resolvedId
+    })
+  }
+
+  /**
+   * Play this child file, not whichever episode the parser / list-status would prefer.
+   *
+   * `add` promotes an already-staging torrent into the player and republishes its files;
+   * `fileHash` is the pin MediaHandler honours so the whole-pack fallback still plays the
+   * row you clicked rather than the first mis-labelled one.
+   */
+  function playRow (row) {
+    const media = resolvedId ? $mediaCache[resolvedId] : null
+    if (!infoHash || !media || !row.fileHash) return
+    add(infoHash, {
+      media,
+      episode: row.episode,
+      fileHash: row.fileHash
+    }, infoHash)
+  }
+
   function dropRow (row) {
     if (!infoHash) return
     const label = row.episode != null ? `episode ${row.episode}` : row.name
@@ -414,6 +451,32 @@
               <span class='episode-pct text-muted'>
                 {#if !row.wanted}skipped{:else if row.done}done{:else}{Math.round(row.progress * 100)}%{/if}
               </span>
+              {#if row.fileHash && resolvedId}
+                <button
+                  type='button'
+                  class='episode-play'
+                  title='Play this episode'
+                  aria-label={`Play ${epLabel(row)}`}
+                  use:click={() => playRow(row)}
+                >
+                  <Play size='1.4rem' />
+                </button>
+              {:else}
+                <span class='episode-drop-spacer'></span>
+              {/if}
+              {#if row.fileHash && resolvedId}
+                <button
+                  type='button'
+                  class='episode-fix'
+                  title='Wrong episode? Pick the right one'
+                  aria-label={`Change which episode ${epLabel(row)} is`}
+                  use:click={() => fixEpisode(row)}
+                >
+                  <PencilLine size='1.4rem' />
+                </button>
+              {:else}
+                <span class='episode-drop-spacer'></span>
+              {/if}
               {#if row.wanted && !completed}
                 <button
                   type='button'
@@ -684,7 +747,7 @@
   }
   .episode-row {
     display: grid;
-    grid-template-columns: minmax(0, 8rem) minmax(0, 6rem) minmax(4rem, 1fr) 4rem 2rem;
+    grid-template-columns: minmax(0, 8rem) minmax(0, 6rem) minmax(4rem, 1fr) 4rem 2rem 2rem 2rem;
     align-items: center;
     gap: 0.5rem;
     font-size: 1.1rem;
@@ -717,6 +780,8 @@
   .episode-fill.done {
     background: linear-gradient(90deg, #2f6f4e, #4caf7a);
   }
+  .episode-play,
+  .episode-fix,
   .episode-drop {
     display: inline-flex;
     align-items: center;
@@ -730,6 +795,8 @@
     scale: 1 !important;
     transform: none !important;
   }
+  .episode-play:hover,
+  .episode-fix:hover,
   .episode-drop:hover {
     background: rgba(255, 255, 255, 0.08);
     color: #fff;

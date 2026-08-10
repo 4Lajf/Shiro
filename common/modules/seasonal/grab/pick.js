@@ -11,7 +11,7 @@ import { resolveReleaseToTarget } from './resolve.js'
 import { parseEpisodeField } from './episodeField.js'
 import { preferenceRank, compareReleaseCandidates, aliveRank, toRankCandidate, markSupersededVersions } from './rankCandidates.js'
 import { matchesPreferredResolution, resolutionLadder } from './releaseQuality.js'
-import { arrangeLadder, sizeBand, bytesPerEpisode, episodeMinutesForSize, SIZE_BAND_NAMES } from './variety.js'
+import { arrangeLadder, sizeBand, bytesPerEpisode, episodeMinutesForSize, SIZE_BAND_NAMES, isIdentifiable } from './variety.js'
 import { sortEngineFromSettings } from './sortEngine.js'
 import { usenetDownloadReady } from './usenetReady.js'
 import { hydrateCuratedUnknownSizes } from './curatedSize.js'
@@ -263,6 +263,30 @@ export async function pickAcceptableRelease (items, target, settings = getSeason
           episode: target.nextEpisode,
           status: 'skipped',
           reason: verdict.reason,
+          title: item.title,
+          group: parsedForFilter.releaseGroup,
+          hash: item.infoHash,
+          displayTitle: target.displayTitle,
+          cover: target.cover,
+          updatedAt: Date.now()
+        })
+        continue
+      }
+
+      /**
+       * A raw disc dump is not a playable episode. The modal still lists them (pushed down
+       * the head by `arrangeLadder`); AutoGrab must not start one unattended — measured on
+       * Death Note / Cowboy Bebop, a BDMV row can outscore every encode and would otherwise
+       * be taken the moment sections 1–5 claim nothing.
+       */
+      if (!isIdentifiable({ title: item.title, parsed: parsedForFilter })) {
+        rejected++
+        reasons.raw_disc = (reasons.raw_disc || 0) + 1
+        skips.push({
+          anilistId: target.anilistId,
+          episode: target.nextEpisode,
+          status: 'skipped',
+          reason: 'raw_disc',
           title: item.title,
           group: parsedForFilter.releaseGroup,
           hash: item.infoHash,
