@@ -548,10 +548,10 @@ export const notificationList = [
  * adds up on screen.
  */
 const demoEpisodeRows = [
-  { index: 0, name: 'Showcase - 01 [1080p].mkv', episode: 1, size: 100_000_000, downloaded: 100_000_000, progress: 1, done: true, wanted: true },
-  { index: 1, name: 'Showcase - 02 [1080p].mkv', episode: 2, size: 100_000_000, downloaded: 78_000_000, progress: 0.78, done: false, wanted: true },
-  { index: 2, name: 'Showcase - 03 [1080p].mkv', episode: 3, size: 100_000_000, downloaded: 0, progress: 0, done: false, wanted: true },
-  { index: 3, name: 'Showcase - 04 [1080p].mkv', episode: 4, size: 100_000_000, downloaded: 0, progress: 0, done: false, wanted: false }
+  { index: 0, name: 'Showcase - 01 [1080p].mkv', episode: 1, size: 100_000_000, downloaded: 100_000_000, progress: 1, done: true, wanted: true, fileHash: 'showcase-file-1' },
+  { index: 1, name: 'Showcase - 02 [1080p].mkv', episode: 2, size: 100_000_000, downloaded: 78_000_000, progress: 0.78, done: false, wanted: true, fileHash: 'showcase-file-2' },
+  { index: 2, name: 'Showcase - 03 [1080p].mkv', episode: 3, size: 100_000_000, downloaded: 0, progress: 0, done: false, wanted: true, fileHash: 'showcase-file-3' },
+  { index: 3, name: 'Showcase - 04 [1080p].mkv', episode: 4, size: 100_000_000, downloaded: 0, progress: 0, done: false, wanted: false, fileHash: 'showcase-file-4' }
 ]
 export const demoStagingTorrent = { infoHash: DEMO_HASH.staging, name: 'Showcase staging', progress: 0.3, incomplete: false, size: 400_000_000, downloadSpeed: 1_200_000, uploadSpeed: 0, eta: 180_000, ratio: 0, paused: false, priority: 'normal', magnetURI: `magnet:?xt=urn:btih:${DEMO_HASH.staging}`, numSeeders: 8, totalSeeders: 12, numLeechers: 3, numPeers: 11, episodes: demoEpisodeRows, wholePackFallback: false }
 export const demoSeedingTorrent = { infoHash: DEMO_HASH.seeding, name: 'Showcase seeding', progress: 1, incomplete: false, size: 380_000_000, downloadSpeed: 0, uploadSpeed: 600_000, eta: 0, ratio: 1.2, paused: false, priority: 'normal', magnetURI: `magnet:?xt=urn:btih:${DEMO_HASH.seeding}`, numSeeders: 15, totalSeeders: 20, numLeechers: 1, numPeers: 16 }

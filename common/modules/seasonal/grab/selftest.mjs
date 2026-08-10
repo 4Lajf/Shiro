@@ -4312,6 +4312,14 @@ ok('the download list names the episodes, not the pack', () => {
 
   assert.deepEqual(describeEpisodeFiles(null), [])
   assert.deepEqual(describeEpisodeFiles([null, undefined]), [])
+
+  // The per-file identity is injected, not computed here — it is a client-side derivation and
+  // this module is shared. It has to reach the row, because re-pointing which episode a file
+  // is (the "wrong episode?" correction) is a `setHash` call keyed by exactly this.
+  const identified = describeEpisodeFiles(files, { fileHash: (f) => `h:${f.name}` })
+  assert.equal(identified[0].fileHash, 'h:[Group] Some Show - 01 [1080p].mkv')
+  // Absent resolver must not put `undefined` through the bridge and into a lookup.
+  assert.equal(rows[0].fileHash, '')
 })
 
 ok('multi-episode files match on every episode they carry', () => {

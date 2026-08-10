@@ -151,6 +151,20 @@ export const modal = (() => {
         return [MODALS.ANIME_DETAILS]
       }
     },
+    /**
+     * "Which episode is this file, really?"
+     *
+     * Opened from a download's per-episode row when the name was parsed wrong or the pack
+     * fell back to fetching everything. No siblings: it is a small correction on top of
+     * whatever is already open, and closing the list behind it would lose the user's place.
+     */
+    EPISODE_PICKER: {
+      id: 'episode_picker',
+      priority: 8,
+      get siblings() {
+        return []
+      }
+    },
     ANIME_DETAILS: {
       id: 'anime_details',
       priority: 9,

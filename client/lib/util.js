@@ -104,6 +104,23 @@ export function makeHash(data) {
 }
 
 /**
+ * The identity one file inside a torrent is known by everywhere else in the app.
+ *
+ * `animehash` keys its per-file episode mappings by this, so anything that wants to *re-point*
+ * a mapping — the file manager's episode field, the download list's "wrong episode?" — has to
+ * arrive at the same string the file list was published under. It is a pure derivation, which
+ * is the whole reason that is possible; extracted so the two producers cannot drift apart.
+ *
+ * @param {string} infoHash
+ * @param {string} name file's own name, not its path within the torrent
+ * @param {number} size
+ * @returns {string}
+ */
+export function fileHashFor(infoHash, name, size) {
+  return makeHash(`${infoHash}:${name}:${size}`)
+}
+
+/**
  * Extracts or computes the info hash from a magnet URI, torrent URL, or torrent file buffer.
  * @param {string|Uint8Array|Buffer} input - Magnet link, torrent URL, or torrent file data.
  * @returns {Promise<string>} Hex-encoded info hash.

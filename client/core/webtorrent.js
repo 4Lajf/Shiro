@@ -2,7 +2,7 @@ import WebTorrent from 'webtorrent'
 import HTTPTracker from 'http-tracker'
 import Client from 'bittorrent-tracker'
 import { hex2bin, arr2hex, text2arr } from 'uint8-util'
-import { makeHash, getInfoHash, hasIntegrity, getProgressAndSize, stringifyQuery, errorToString, TMP } from '@client/lib/util.js'
+import { makeHash, fileHashFor, getInfoHash, hasIntegrity, getProgressAndSize, stringifyQuery, errorToString, TMP } from '@client/lib/util.js'
 import { fontRx, sleep, subRx, videoRx, isValidNumber } from '@/modules/util.js'
 import { wantedEpisodeFileIndexes, episodeFromFileName } from '@/modules/anime/episodeFromName.js'
 import { describeEpisodeFiles } from '@/modules/anime/episodeFiles.js'
@@ -248,7 +248,7 @@ export default class TorrentClient extends WebTorrent {
     const files = torrent.files.map(file => {
       return {
         infoHash: torrent.infoHash,
-        fileHash: makeHash(`${torrent.infoHash}:${file.name}:${file.size}`),
+        fileHash: fileHashFor(torrent.infoHash, file.name, file.size),
         torrent_name: torrent.name,
         name: file.name,
         type: file.type,
@@ -609,7 +609,10 @@ export default class TorrentClient extends WebTorrent {
     if (!torrent || torrent.destroyed) return []
     return describeEpisodeFiles(torrent.files, {
       keep: torrent._wantedFileIndexes instanceof Set ? torrent._wantedFileIndexes : null,
-      extrasTarget: !!torrent._extrasTarget
+      extrasTarget: !!torrent._extrasTarget,
+      // The same derivation `torrentReady` publishes the file list under, so a row can be
+      // handed straight to `setHash` to re-point which episode it is.
+      fileHash: (file) => fileHashFor(torrent.infoHash, file.name, file.size ?? file.length)
     })
   }
 
