@@ -145,6 +145,77 @@ export function isReleaseExtraTitle (sourceTitle) {
   return isJunkExtraTitle(s) || isContentExtraTitle(s)
 }
 
+/**
+ * Season / batch packs often list NCED/NCOP among bonus tracks. Those still hold
+ * the show; only a release whose *identity* is the junk extra should be refused.
+ * @param {string} sourceTitle
+ */
+function looksLikeSeriesOrBatchPack (sourceTitle) {
+  const s = String(sourceTitle || '')
+  if (/\b(?:season|batch|complete|int[eé]grale)\b/i.test(s)) return true
+  // S01 / Season 01 — not season-zero specials numbering.
+  if (/\bS(?!00)\d{1,2}\b/i.test(s)) return true
+  if (/\b\d{1,3}\s*[-~–]\s*\d{1,3}\b/.test(s)) return true
+  // "Show + NCED" / "S1 + OVA + NCOP" still implies the series contents.
+  if (EXTRAS_LISTED_RE.test(s)) return true
+  return false
+}
+
+/** "Show 01-12 + NCED + NCOP" — the pack advertises its bonus tracks, it is not one. */
+const EXTRAS_LISTED_RE = /\+\s*(?:NC(?:ED|OP)|OVA|ONA|Specials?|Movies?|SPs?)\b/i
+
+/**
+ * The junk extra *is* the release: the line ends on it, optionally numbered
+ * (`… - NCED 01v2`, `… NCOP 1-3`, `… - Menu`).
+ */
+const JUNK_EXTRA_TAIL_RE =
+  /(?:^|[\s([_.-])(?:NCOP|NCED|CM|PV|trailer|preview|menu|creditless)\s*(\d{1,3}(?:v\d+)?(?:\s*[-~–]\s*\d{1,3})?)?\s*$/i
+
+/**
+ * The part of a release line that says what the release *is*, for the dedicated-extra
+ * test below.
+ *
+ * `menu`, `preview` and `trailer` are ordinary English words, so a fansub episode title
+ * carries them all the time ("Show - 12 - The Menu of Truth" is episode 12, not a disc
+ * menu). Drop that tail the way `stripReleaseNoise` does before asking the question.
+ * The leading group tag goes too — `[CM]` names a group. A release that puts the extra
+ * in that same slot (`[NCED] Show 01`) loses the veto, which is the safer way to be
+ * wrong: it is one ambiguous line against every episode title in the feed.
+ *
+ * @param {string} sourceTitle
+ */
+function junkExtraIdentityLine (sourceTitle) {
+  return String(sourceTitle || '')
+    .replace(/^\s*\[[^\]]*\]/, ' ')
+    // "Bakugan Battle Brawlers 03 SUB - Just Do What You Want"
+    .replace(/\b\d{1,3}(?:v\d+)?\s+(?:SUB|DUB|RAW)\s*[-–—]\s+.+$/i, ' ')
+    // "Show - 03 - Episode Title Here"
+    .replace(/\s[-–]\s*\d{1,3}(?:v\d+)?\s*[-–—]\s+.+$/i, ' ')
+}
+
+/**
+ * Dedicated creditless OP/ED / PV / menu / CM release — not a season pack that
+ * merely ships those as extras. `NCED 01` parses as episode 1 and must not
+ * satisfy a normal TV target; file selection already refuses the same shapes
+ * inside multi-file packs.
+ * @param {string} sourceTitle
+ */
+export function isDedicatedJunkExtraTitle (sourceTitle) {
+  const line = junkExtraIdentityLine(sourceTitle)
+  if (!isJunkExtraTitle(line)) return false
+  if (EXTRAS_LISTED_RE.test(line)) return false
+  if (/\b(?:season|batch|complete|int[eé]grale)\b/i.test(line)) return false
+  // Ending on the extra beats every other signal: "Show S01 - NCED 01" is a creditless
+  // ED, not a season pack, and the season tag says which season it belongs to. Only a
+  // *numbered* extra overrides, so "Show 01-12 NCED" — a pack whose last word happens to
+  // be the bonus track — still reads as the pack it is.
+  const tail = line.replace(/\[[^\]]*\]/g, ' ').replace(/\([^)]*\)/g, ' ').trim()
+  const owned = tail.match(JUNK_EXTRA_TAIL_RE)
+  if (owned && (owned[1] || !looksLikeSeriesOrBatchPack(line))) return true
+  if (looksLikeSeriesOrBatchPack(line)) return false
+  return true
+}
+
 /** Tokens that are numbers but never episode numbers. */
 const NOT_AN_EPISODE = /^(?:\d{3,4}p|x?26[45]|av1|hevc|avc|10bit|8bit|aac|flac|opus|ddp?\d?|h\.?26[45])$/i
 

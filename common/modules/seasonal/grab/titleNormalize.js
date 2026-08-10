@@ -505,6 +505,35 @@ function isAnimePremiereYear (n) {
 }
 
 /**
+ * File-dimension tokens that look like 4-digit identity numbers but never name a show.
+ * Bare `1080` appears once brackets/units are stripped; it is not Yamato 2199.
+ */
+const TECH_DIMENSION_TOKENS = new Set([
+  '480', '576', '640', '720', '960', '1080', '1280', '1440', '1920', '2160', '3840'
+])
+
+/**
+ * A 4-digit token that identifies an entry rather than a premiere year or a file dimension.
+ * Sci-fi brand years (`Yamato 2199`, `Gundam 0079`) and padded UC years sit here;
+ * `releaseIdentityTokens` drops every `/^\d{3,}$/` as noise, which is right for episode
+ * pads and wrong for these.
+ *
+ * The calendar window here is wider than `isAnimePremiereYear` (1980+): scene tags routinely
+ * carry 1960s/70s premieres (`Cleopatra 1970`, `Perrine 1978`), and those are still calendar
+ * years, not brand years. Query shaping keeps the narrower window so pre-1980 tokens stay
+ * searchable; this gate only needs to know "not a sci-fi brand year".
+ * @param {string} t
+ */
+function isTitleIdentityNumberToken (t) {
+  const s = String(t || '')
+  if (!/^\d{4}$/.test(s)) return false
+  if (TECH_DIMENSION_TOKENS.has(s)) return false
+  const n = Number(s)
+  if (Number.isFinite(n) && n >= 1960 && n <= 2027) return false
+  return true
+}
+
+/**
  * Scene titles often include a premiere year: "Show (2022)".
  * Sci-fi brand years ("Maou 2099") also match the digit pattern but are not tags.
  * @param {string} q
@@ -1439,12 +1468,36 @@ export function titleStems (title) {
       ) {
         restWords = allRest.slice(0, restWords.length + 1)
       }
+      // The 3-word window drops a trailing sci-fi brand year ("… Yamato 2199" → "… Yamato"),
+      // which both loses the entry's identity and lets the parent franchise claim its rows.
+      const brandYearTail = allRest[allRest.length - 1]
+      if (
+        brandYearTail &&
+        isTitleIdentityNumberToken(brandYearTail) &&
+        !restWords.some((w) => foldAlnum(w) === foldAlnum(brandYearTail))
+      ) {
+        restWords = [...restWords, brandYearTail]
+      }
       let enrichedPushed = false
       if (restWords.length && restWords.some((w) => w.length >= 4)) {
         const enriched = `${head} ${restWords.join(' ')}`.trim()
         if (isLatinSearchable(enriched)) {
           push(enriched)
           enrichedPushed = true
+        }
+        // First subtitle segment alone (`Gotchanime` out of `Gotchard…: Gotchanime -
+        // Furasu Koukou…`). Scene groups often translate the long JP tail while keeping
+        // the coined brand token; the 3-word enriched stem then fails containment.
+        const firstSeg = parts[1]
+        if (
+          firstSeg &&
+          !/\s/.test(firstSeg) &&
+          foldAlnum(firstSeg).length >= 4 &&
+          foldAlnum(firstSeg).length <= 16 &&
+          !restWords.every((w) => foldAlnum(w) === foldAlnum(firstSeg))
+        ) {
+          const headPlusBrand = `${head} ${firstSeg}`.trim()
+          if (isLatinSearchable(headPlusBrand)) push(headPlusBrand)
         }
         // Keep trailing dash-arc labels ("… - SOTSU") that are their own subtitle
         // segment — not the last word of a long comma subtitle (Eiyuuou, Bu wo…).
@@ -1911,10 +1964,21 @@ export function collectTitleSources (media, perShow = {}, opts = {}) {
   // Worse than useless — the 75-row cap is per query, so the flood evicts rows the precise
   // stems did find.
   //
-  // Only a *synonym* gloss, and only when a real multi-word stem survives to do the work.
-  // The entry's own names are never dropped (a show genuinely called `Bleach` has nothing
-  // else), and neither is the sole remaining stem, since a flood still beats no query at
-  // all. Search list only — the word stays matchable, which costs nothing.
+  // Only a *synonym* / mapping gloss, and only when a real multi-word stem survives to do
+  // the work. The entry's own names are never dropped (a show genuinely called `Bleach`
+  // has nothing else), and neither is the sole remaining stem, since a flood still beats
+  // no query at all.
+  //
+  // Match set too: leaving the word matchable used to be "free", but ani.zip's franchise
+  // nickname for `Bakugan Battle Brawlers` is bare `Bakugan`, and that accepted every
+  // other Bakugan entry (Battle Planet, New Vestroia) as if it were this show. Same shape
+  // as a colon-head kept out of matchKeys in `expandOne` — the head finds rows; the entry
+  // name is what accepts them.
+  //
+  // Both live under the same `hasMultiWordStem` guard on purpose: the drop is only safe
+  // while something longer can still do the work, and the nickname is only *droppable*
+  // because a multi-word authoritative name exists to be the head of — which is the same
+  // condition, read from the other end.
   const hasMultiWordStem = searchPriority.some((t) => String(t || '').trim().split(/\s+/).length > 1)
   if (hasMultiWordStem) {
     for (let i = searchPriority.length - 1; i >= 0; i--) {
@@ -1925,6 +1989,22 @@ export function collectTitleSources (media, perShow = {}, opts = {}) {
       // costs nothing; it is the short ones that swallow the feed.
       if (foldAlnum(t).length >= 10) continue
       searchPriority.splice(i, 1)
+    }
+    for (const t of [...matchTitles]) {
+      if (authoritative.has(t)) continue
+      const nickWords = String(t || '').trim().split(/\s+/).filter(Boolean)
+      if (nickWords.length !== 1) continue
+      const key = foldAlnum(t)
+      if (!key || key.length >= 10) continue
+      // Only the franchise-head shape: "Bakugan" ahead of "Bakugan Battle Brawlers".
+      // Locale one-word glosses ("Bridge" for Fengyu Lang Qiao) are not prefixes of the
+      // authoritative name and must stay matchable for id-addressed hosts.
+      const isFranchiseNickname = [...authoritative].some((auth) => {
+        const authWords = String(auth || '').trim().split(/\s+/).filter(Boolean)
+        if (authWords.length < 2) return false
+        return foldAlnum(authWords[0]) === key
+      })
+      if (isFranchiseNickname) matchTitles.delete(t)
     }
   }
 
@@ -2003,8 +2083,15 @@ function expandOne (rawInput, opts = {}) {
     // Checked against `s` itself, not a value stripped/derived from it — this needs to
     // fire even for a single-form synonym the stem loop never alters ("Ghost in the
     // Shell SAC" has no colon or "TV" suffix for the other two checks to key off).
+    // Pure digit tags are sci-fi brand years (Yamato 2199, Gundam 0079), not entry tags
+    // (SAC, TV, S2, R2) — treating them as franchise heads emptied the match bag for
+    // those shows and left only a year-stripped stem that also accepted the parent.
     const tagMatch = String(s || '').trim().match(TRAILING_TAG_RE)
-    if (tagMatch && foldAlnum(tagMatch[1]).length >= 10) return true
+    if (
+      tagMatch &&
+      foldAlnum(tagMatch[1]).length >= 10 &&
+      !/^\d+$/.test(tagMatch[2] || '')
+    ) return true
     if (k === foldAlnum(raw || '')) return false
     if (headKey && k === headKey) return true
     if (tvStrippedKey && k === tvStrippedKey) return true
@@ -3159,9 +3246,64 @@ export function stripTrailingMatchNoise (title) {
  * @param {string} title
  * @returns {string}
  */
-export function stripReleaseNoise (title) {
-  return decodeHtmlEntities(String(title || ''))
-    .replace(/\[[^\]]*\]/g, ' ')
+/**
+ * Bracket payload that could be the work's name rather than a group/tech/episode tag.
+ *
+ * Only consulted as a fallback — see `stripReleaseNoise`. Telling a title from a tag by
+ * shape alone is not possible: `[Anime Time]`, `[Complete Batch]` and `[Beryl and
+ * Sapphire]` are the same shape, so any test that keeps the third keeps the other two.
+ * This one is deliberately permissive and leans on the caller only reaching for it when
+ * the line has no title outside the brackets at all.
+ *
+ * @param {string} inner
+ * @returns {string | null}
+ */
+function bracketTitleContent (inner) {
+  const s = String(inner || '').trim()
+  if (!s) return null
+  if (/^\d{3,4}p(?:[_\s-].*)?$/i.test(s)) return null
+  if (/^EP?\s*\d{1,3}(?:\s*[-~–]\s*\d{1,3})?$/i.test(s)) return null
+  if (/^\d{1,3}\s*[-~–]\s*\d{1,3}$/.test(s)) return null
+  // Underscore-joined tech stacks (`1080P_HEVC_AAC`) are not titles.
+  if (/\d{3,4}p[_-]/i.test(s) && /(?:HEVC|AVC|AAC|FLAC|EAC3|X264|X265)/i.test(s)) return null
+  if (
+    /^(?:WEB|WEBRIP|WEB-?DL|BLURAY|BD(?:RIP)?|HEVC|AVC|AV1|AAC|FLAC|EAC3|OPUS|X264|X265|H\.?26[45]|10[\s-]?BIT|REMUX|HDR|NF|AMZN|DSNP|CR|HULU|WEEKLY|BATCH|HARDSUB|SOFTSUBS?|MULTI-?SUBS?|CHS|CHT|GB|BIG5|JP|ENG|DUAL|CHI|MKV|MP4)$/i.test(
+      s
+    )
+  ) {
+    return null
+  }
+  // Language / track tags are often multi-word (`Multiple Subtitle`, `Dual Audio`) and
+  // would otherwise look like a title — keeping them turned every Erai line into
+  // "Show Multiple Subtitle" and broke containment against the bare work name.
+  if (
+    /\b(?:subtitles?|subs?|softsubs?|hardsubs?|dual[- ]?audio|multi[- ]?audio|multi[- ]?subs?|english|japanese|chinese|mandarin|cantonese)\b/i.test(
+      s
+    )
+  ) {
+    return null
+  }
+  if (/\b(?:\d{3,4}p|HEVC|AVC|AAC|FLAC|EAC3|WEB-?DL|WEBRIP|BDRIP|X264|X265|H\.?26[45]|10[\s-]?BIT)\b/i.test(s)) {
+    return null
+  }
+  // Fansub group tags: one token, no spaces (`Guodongsubs`, `Erai-raws`, `YMDR`).
+  if (/^[A-Za-z][\w.-]*$/.test(s) && !/\s/.test(s)) return null
+  if (!/[A-Za-z]{3,}/.test(s)) return null
+  if (!/\s/.test(s) && s.length < 8) return null
+  return s
+}
+
+/**
+ * Everything `stripReleaseNoise` does after the brackets are gone.
+ *
+ * Split out so the bracket payloads can be run through the same pipeline when they turn
+ * out to hold the title.
+ *
+ * @param {string} text
+ * @returns {string}
+ */
+function stripNonBracketNoise (text) {
+  return String(text || '')
     .replace(/\(([^)]*)\)/g, (_, inner) => {
       const s = String(inner || '').trim()
       if (!s) return ' '
@@ -3185,6 +3327,17 @@ export function stripReleaseNoise (title) {
     })
     // Scene SxxExx / dotted SxxExx left in the stem after bracket strip
     .replace(/\bS\d{1,2}E\d{1,3}\b/gi, ' ')
+    // Fansub English episode titles — left in the stem they trip titlesLooselyMatch's
+    // remake-qualifier guard (prefix + rest≥8 rejects as if "Brotherhood"):
+    //   "Bakugan Battle Brawlers 03 SUB - Just Do What You Want"
+    //   "Show Name - 03 - Episode Title Here"
+    // Require a lang tag (SUB/DUB/…) or the double-dash " - NN - Title" shape so
+    // movie subtitles after brand digits (`Gundam 00 - A Wakening…`) stay intact.
+    .replace(
+      /\b(\d{1,3}(?:v\d+)?)(?:\s+(?:SUB|DUB|RAW|ENG(?:LISH)?(?:[-\s]?SUB)?|JP(?:G)?))\s*[-–—]\s+.+$/i,
+      ' $1 '
+    )
+    .replace(/\s[-–]\s*\d{1,3}(?:v\d+)?(?:\s+(?:SUB|DUB|RAW))?\s*[-–—]\s+.+$/i, ' ')
     // Trailing fansub episode dashes: "Show - 01" / "Show - 13v2"
     .replace(/\s[-–]\s*\d{1,3}(?:v\d+)?\b/gi, ' ')
     // Unbracketed tech tokens (ToonsHub-style flat names)
@@ -3192,6 +3345,28 @@ export function stripReleaseNoise (title) {
     .replace(/\.(?:mkv|mp4|avi|ts|m2ts|webm)$/i, '')
     .replace(/\s+/g, ' ')
     .trim()
+}
+
+export function stripReleaseNoise (title) {
+  /** @type {string[]} */
+  const bracketed = []
+  const outside = decodeHtmlEntities(String(title || '')).replace(/\[([^\]]*)\]/g, (_, inner) => {
+    const kept = bracketTitleContent(inner)
+    if (kept) bracketed.push(kept)
+    return ' '
+  })
+  const stem = stripNonBracketNoise(outside)
+  // Ordinary scene naming puts the work outside the brackets and the group inside
+  // (`[Anime Time] Vinland Saga - 01`). Merging both in prepends the group to the stem,
+  // and containment against a short title then fails on the extra words — "Anime Time
+  // Vinland Saga" stopped matching "Vinland Saga" at all.
+  if (/[A-Za-z]{3,}/.test(stem)) return stem
+  // Nothing latin survived, so the title is in the brackets or nowhere. Chinese and
+  // Japanese groups write whole lines this way:
+  // `[Guodongsubs][XiaoLv He XiaoLan][Beryl and Sapphire][EP1-72][1080P]`. The group
+  // tag rides along with the title here, which costs nothing — an empty stem matched
+  // nothing at all.
+  return stripNonBracketNoise(bracketed.join(' ')) || stem
 }
 
 /**
@@ -3508,6 +3683,39 @@ export function romanSeasonIsTitleIdentity (releaseTitle, targetTitles) {
 }
 
 /**
+ * Shows whose title ends in a numeral that belongs to the *name*, where `stripSeasonWords`
+ * would otherwise lift it as a season the show does not have.
+ *
+ * Hardcoded on the AniList id, deliberately. Nothing in the string separates
+ * `Chou Denji Robo Combattler V` — one 54-episode season, the V is the mecha — from
+ * `Overlord II`, a real second season: both are a title followed by a Roman numeral, and
+ * both answer the same way to every structural test. The general form of this rule was
+ * tried and reverted: asking `romanSeasonIsTitleIdentity(title, [title])` asks whether a
+ * title contains its own numeral, which is true for all of them, and it stripped the
+ * season hint from `Overlord II`, `Ajin: Demi-Human II` and `Log Horizon II` alike.
+ *
+ * So this stays a list. One wrong entry costs one show, and a missing one costs a line.
+ * Keep the reason next to each id.
+ *
+ * @type {Set<number>}
+ */
+const TITLE_NUMERAL_IS_SHOW_NAME = new Set([
+  // Chou Denji Robo Combattler V. ani.zip says season 1; the title reads as "season 5", and
+  // a season-5 target refuses the show's own releases — `… Combattler V S01` is season 1 —
+  // leaving only dead rows, which surfaces as the misleading `no_seeders`.
+  1068
+])
+
+/**
+ * True when this show's title numeral is part of its name rather than a season number.
+ * @param {number | string | null | undefined} anilistId
+ * @returns {boolean}
+ */
+export function titleNumeralIsShowName (anilistId) {
+  return TITLE_NUMERAL_IS_SHOW_NAME.has(Number(anilistId))
+}
+
+/**
  * True when `seasonNum` is a title-identity digit on the target (Macross 7 / Wild 7),
  * not a Season N tag. Mirrors `romanSeasonIsTitleIdentity` for Arabic digits that
  * `releaseSeasonFromTitle` otherwise lifts as seasons.
@@ -3722,6 +3930,80 @@ function commonFoldPrefixLen (a, b) {
 }
 
 /**
+ * Words that name the *medium* rather than the work, in either language. Longer than the
+ * format tags in `TITLE_NOISE_TOKENS`, and only ever consulted by `divergentBrandWords`,
+ * where a medium word on one side and its translation on the other reads as two rival
+ * brands: AniList's `… FULLDIVE - Opening Eizou` against the release's `… FULLDIVE -
+ * Opening video` is one opening, named twice. `Opening` and `Ending` are deliberately
+ * absent — those distinguish two real extras from each other.
+ */
+const MEDIUM_WORDS = new Set(['video', 'eizou', 'eizo', 'animation', 'anime'])
+
+/**
+ * The word a string continues with once `foldedPrefixLen` folded characters are consumed,
+ * or `''` when the prefix stops mid-word. Folding drops the spaces, so the boundary has to
+ * be read back off the unfolded form.
+ * @param {string} raw
+ * @param {number} foldedPrefixLen
+ * @returns {string}
+ */
+function wordAfterFoldedPrefix (raw, foldedPrefixLen) {
+  const s = String(raw || '')
+  let seen = 0
+  for (let i = 0; i < s.length; i++) {
+    if (/[a-z0-9]/i.test(s.charAt(i))) seen++
+    if (seen < foldedPrefixLen) continue
+    const rest = s.slice(i + 1)
+    // Mid-word: the very next character continues the token the prefix cut through.
+    if (/^[a-z0-9]/i.test(rest)) return ''
+    return (rest.match(/[a-z0-9]+/i) || [''])[0]
+  }
+  return ''
+}
+
+/**
+ * Two titles that share a long prefix and then name *different brands*.
+ *
+ * `Super Electromagnetic` is 20 folded characters and is the shared English gloss of two
+ * unrelated Robot Romance shows, so the shared-prefix branch married Combattler V to a
+ * Voltes V release. Raising the threshold instead cost 64 real matches on the probe corpus
+ * (`The Island of Giant Insects` ↔ `… Movie`, `Kimetsu no Yaiba` ↔ `… Mugen Ressha-hen`)
+ * and recovered nothing, because the legitimate pairs sit in the same 20-23 band.
+ *
+ * What separates them is where the two strings go next. A subtitle the other side merely
+ * omits continues mid-word, or into release noise (`WEB`, `BD`) and format words the
+ * matcher already knows are not names. Two brands diverge into two *content* words, each
+ * missing from the other side entirely — `Robo Combattler` against `Machine Voltes`.
+ *
+ * @param {string} a unfolded latin match form
+ * @param {string} b unfolded latin match form
+ * @param {number} prefix shared folded prefix length
+ * @returns {boolean}
+ */
+function divergentBrandWords (a, b, prefix) {
+  const wa = wordAfterFoldedPrefix(a, prefix)
+  const wb = wordAfterFoldedPrefix(b, prefix)
+  // A brand is a word. Short continuations are tags ("OVA", "WEB", "II"), anything
+  // carrying a digit is an episode number, a resolution, or a CRC the bracket keeper let
+  // through (`[7D25ADF1]`), and `TITLE_NOISE_TOKENS` is the format vocabulary the matcher
+  // already knows never names a show — `… Giant Insects Movie` is the same work as
+  // `… Giant Insects`, so the entry's own `Movie` must not read as a rival brand.
+  const isBrandWord = (w) =>
+    /^[A-Za-z]{4,}$/.test(w) &&
+    !TITLE_NOISE_TOKENS.has(w.toLowerCase()) &&
+    !MEDIUM_WORDS.has(w.toLowerCase())
+  if (!isBrandWord(wa) || !isBrandWord(wb)) return false
+  const mentions = (hay, word) => {
+    const w = foldAlnum(word)
+    return String(hay || '')
+      .split(/[^A-Za-z0-9]+/)
+      .some((t) => foldAlnum(t) === w)
+  }
+  // A word the other side also uses is a shared descriptor, not a competing name.
+  return !mentions(b, wa) && !mentions(a, wb)
+}
+
+/**
  * Tight compare for AL ↔ Nyaa titles. Avoids short-substring false positives.
  * @param {string} a
  * @param {string} b
@@ -3899,6 +4181,7 @@ export function titlesLooselyMatch (a, b) {
     const prefix = commonFoldPrefixLen(fa, fb)
     if (prefix >= 20 && fa.length > prefix + 3 && fb.length > prefix + 3) {
       if (sa.season && sb.season && sa.season !== sb.season) return false
+      if (divergentBrandWords(la, lb, prefix)) return false
       return true
     }
   }
@@ -3998,7 +4281,14 @@ export function titlesLooselyMatch (a, b) {
           // "monogatari" ⊂ "oremonogatari" / "monogatariseries…" (Bakemonogatari false hits).
           // Still allow longer distinctive nicks embedded in long release lines (rest ≥10).
           if (shorter < 14) {
-            if (longKey.startsWith(shortKey) && longKey.length - shortKey.length >= 3) continue
+            // Same "…episode…" exception as the remake-qualifier guard below: a 13-char
+            // brand (`momentarylily`) plus `Episode 14` was rejected here before that
+            // guard could see it, so the SPECIAL synonym never matched its own TV-slot
+            // release (`Momentary Lily - 14`).
+            if (longKey.startsWith(shortKey) && longKey.length - shortKey.length >= 3) {
+              const rest = longKey.slice(shortKey.length)
+              if (!rest.startsWith('episode')) continue
+            }
             if (longKey.endsWith(shortKey)) {
               const rest = longKey.length - shortKey.length
               if (rest >= 3 && rest < 10) continue
@@ -4403,9 +4693,88 @@ export function unaccountedDerivativeMarker (releaseTitle, targetTitles) {
 }
 
 /**
+ * Title-identity numbers a string carries (`2199`, `0079`, `2202`).
+ *
+ * Deliberately does **not** run the full `RELEASE_NUMBER_NOISE` suite: the spaced
+ * batch-range pattern `\d{2,4} - \d{2,4}` swallows `2199 - 01` (brand year + episode
+ * separator) as if it were a pack range. Brackets, parens, and file extensions are
+ * enough to keep CRC/resolution crumbs out.
+ * @param {string} s
+ */
+function titleIdentityNumberTokens (s) {
+  const toks = String(s || '')
+    .replace(/\[[^\]]*\]/g, ' ')
+    .replace(/\([^)]*\)/g, ' ')
+    .replace(/\.(?:mkv|mp4|avi|m2ts|ts)$/i, ' ')
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, ' ')
+    .split(' ')
+    .filter(Boolean)
+  /** @type {string[]} */
+  const out = []
+  for (let i = 0; i < toks.length; i++) {
+    if (!isTitleIdentityNumberToken(toks[i])) continue
+    // Leading catalog indexes ("2093 Kurohime") are not brand years — a brand year sits
+    // after some title text (Yamato 2199, Gundam 0079, U.C.0123).
+    if (i === 0) continue
+    out.push(toks[i])
+  }
+  return out
+}
+
+/**
+ * A sci-fi brand year the release carries that no target title explains —
+ * the `2199` of `Uchuu Senkan Yamato 2199` against the 1974 show.
+ *
+ * `titlesLooselyMatch` and `releaseIdentityTokens` both treat `/^\d{3,}$/` as noise, so
+ * the remake line collapses to the parent name and neither recency check can help: BD
+ * rows are exempt from `looksLikeRecencyMismatchedRemake`, and `2199` is not a plausible
+ * premiere year for `releaseYearContradictsTarget`. `unaccountedSequelMarker` only judges
+ * 1–2 digit markers. This is that missing signal, for the 4-digit brand-year shape.
+ *
  * @param {string} releaseTitle
  * @param {string[]} targetTitles
- * @param {{ seasonHint?: number, partHint?: number, wantedEpisodes?: number[] }} [opts]
+ * @returns {string | null}
+ */
+export function unaccountedTitleIdentityNumber (releaseTitle, targetTitles) {
+  if (!releaseTitle || !targetTitles?.length) return null
+  const accounted = new Set(targetTitles.flatMap((t) => titleIdentityNumberTokens(t)))
+  return titleIdentityNumberTokens(releaseTitle).find((t) => !accounted.has(t)) || null
+}
+
+/**
+ * The remake's match bag is year-branded (`… Yamato 2199`) and the release names only
+ * the parent. `titlesLooselyMatch` accepts the shorter line inside the longer title, so
+ * a bare 1974 row would satisfy the 2199 entry without this check.
+ *
+ * Fires only when *every* loosely-matching target title carries an identity number —
+ * if the entry also goes by a yearless synonym, that synonym is allowed to stand alone.
+ *
+ * @param {string} releaseTitle
+ * @param {string[]} targetTitles
+ * @returns {string | null}
+ */
+export function missingTitleIdentityNumber (releaseTitle, targetTitles) {
+  if (!releaseTitle || !targetTitles?.length) return null
+  const matching = targetTitles.filter((t) => titlesLooselyMatch(releaseTitle, t))
+  if (!matching.length) return null
+  const required = matching.map((t) => titleIdentityNumberTokens(t))
+  if (!required.every((toks) => toks.length > 0)) return null
+  const have = new Set(titleIdentityNumberTokens(releaseTitle))
+  if (required.some((toks) => toks.some((t) => have.has(t)))) return null
+  return required[0][0] || null
+}
+
+/**
+ * @param {string} releaseTitle
+ * @param {string[]} targetTitles
+ * @param {{
+ *   seasonHint?: number,
+ *   partHint?: number,
+ *   wantedEpisodes?: number[],
+ *   seasonalEpisode?: number,
+ *   episodeSpan?: { lo: number, hi: number } | null
+ * }} [opts]
  * @returns {boolean}
  */
 /**
@@ -4479,6 +4848,10 @@ export function releaseMatchesTargetTitles (releaseTitle, targetTitles, opts = {
   // A bare one-word brand is the whole of the match, and the release names something else
   // besides ("Boushoku no Berserk" against the 1997 "Berserk").
   if (unaccountedBrandContext(releaseTitle, targetTitles)) return false
+  // A sci-fi brand year the parent title never carries ("Yamato 2199" against 1974 Yamato).
+  if (unaccountedTitleIdentityNumber(releaseTitle, targetTitles)) return false
+  // And the reverse: a year-branded remake must not accept a bare parent line.
+  if (missingTitleIdentityNumber(releaseTitle, targetTitles)) return false
   // Compare against parsed anime title when possible — caller may pass full Nyaa line;
   // fold still works on full lines but prefer matching the anime stem portion.
   return targetTitles.some((t) => {
@@ -4504,7 +4877,16 @@ export function releaseMatchesTargetTitles (releaseTitle, targetTitles, opts = {
       // genuinely contains the target. Same waiver `resolve` already applies downstream.
       const seasonSpan = releaseSeasonSpan(releaseTitle)
       const seasonSpanCovers = !!seasonSpan && wantSeason >= seasonSpan.lo && wantSeason <= seasonSpan.hi
-      if (!seasonSpanCovers && !arabicSeasonIsTitleIdentity(releaseTitle, targetTitles, releaseSeason)) {
+      // Both identity waivers, not just the Arabic one. `Combattler V` ends in a Roman
+      // numeral that `releaseSeasonFromTitle` lifts as season 5, so an S1 target refused
+      // every release of the only season that exists — the whole show, unreachable.
+      // `resolve` already guards this at its own season gate, but the title gate runs
+      // first and returns `no_match` long before that line is reached.
+      if (
+        !seasonSpanCovers &&
+        !arabicSeasonIsTitleIdentity(releaseTitle, targetTitles, releaseSeason) &&
+        !romanSeasonIsTitleIdentity(releaseTitle, targetTitles)
+      ) {
         return false
       }
     }
@@ -4545,8 +4927,88 @@ export function releaseMatchesTargetTitles (releaseTitle, targetTitles, opts = {
         !!span &&
         namesThisWork &&
         (opts.wantedEpisodes || []).some((e) => Number.isFinite(e) && e >= span.lo && e <= span.hi)
-      if (!hasSeasonTag && !spanCoversWanted) return false
+      // Continuous absolute numbering for this cour (`Bing Zhu Qi Hun Part 2` → ep 13)
+      // carries no Part tag, so a bare line can still be the wanted episode.
+      //
+      // The waiver has to name the *absolute* to be worth anything. `wantedEpisodes`
+      // also carries the seasonal `nextEpisode`, and a prior cour numbers its own
+      // episodes with exactly those numbers — matching on the list as a whole let
+      // "The Beyond - 02" through for a Part 4 target and retired the gate from
+      // episode 2 onward. Only a number the seasonal count cannot produce counts, so
+      // the caller states the seasonal episode and it is excluded here. Without it
+      // there is nothing to tell the two apart and the gate stands.
+      //
+      // The same franchise-head argument as `spanCoversWanted`: "Exodus - 12" shares
+      // the whole "Dead Aggressor" head with a THE BEYOND target and carries a wanted
+      // number, so the bodies have to match too. The episode has to come off the line
+      // for that comparison — `bodiesMatchExactly` folds "- 12" into the body and
+      // would never match — hence the noise strip.
+      const seasonalEp = Number(opts.seasonalEpisode)
+      const releaseEp = singleEpisodeTokenFromTitle(releaseTitle)
+      const continuousHit =
+        releaseEp != null &&
+        releaseEp > 1 &&
+        Number.isFinite(seasonalEp) &&
+        releaseEp !== seasonalEp &&
+        bodiesMatchExactly(stripReleaseNoise(releaseTitle), t) &&
+        (opts.wantedEpisodes || []).some((e) => Number(e) === releaseEp)
+      if (!hasSeasonTag && !spanCoversWanted && !continuousHit) return false
     }
     return true
   })
+}
+
+/**
+ * Single episode token on a release line (`Show - 13`), or null for ranges / unnumbered.
+ * Prefers the scene dash form so bracketed resolutions (`[1080p]`) are not read as eps.
+ * @param {string} title
+ * @returns {number | null}
+ */
+function singleEpisodeTokenFromTitle (title) {
+  const t = String(title || '')
+  if (releaseEpisodeSpan(t)) return null
+  const dash = t.match(/\s[-–]\s*(\d{1,3})(?:v\d+)?\b/)
+  if (dash) {
+    const n = Number(dash[1])
+    if (Number.isFinite(n) && n > 0) return n
+  }
+  const sxe = t.match(/(?:^|[^A-Za-z0-9])S\d{1,2}E(\d{1,3})\b/i)
+  if (sxe) {
+    const n = Number(sxe[1])
+    if (Number.isFinite(n) && n > 0) return n
+  }
+  return null
+}
+
+/**
+ * TV-slot episode declared in metadata titles (`Momentary Lily Episode 14` → 14).
+ *
+ * SPECIAL/OVA entries that aired inside a parent series are often synonym'd this way.
+ * That number is a search/resolve episode hint — not a film installment index (see
+ * `installmentNumberFromTitles`, which deliberately skips `Episode N`).
+ *
+ * @param {string[]} titles
+ * @returns {number | null}
+ */
+export function tvSlotEpisodeFromTitles (titles) {
+  for (const title of titles || []) {
+    const m = String(title || '').match(/\b(?:episodes?|eps?)\s+(\d{1,3})\b/i)
+    if (!m) continue
+    const n = Number(m[1])
+    if (Number.isFinite(n) && n >= 1 && n <= 999) return n
+  }
+  return null
+}
+
+/**
+ * Cour/Part number declared anywhere in a title list, or null.
+ * @param {string[]} titles
+ * @returns {number | null}
+ */
+export function partSplitFromTitles (titles) {
+  for (const title of titles || []) {
+    const n = partSplitNumber(title)
+    if (n != null && n > 1) return n
+  }
+  return null
 }

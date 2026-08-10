@@ -2,10 +2,10 @@
  * Resolve a parsed Nyaa release against a GrabTarget (title + episode + relations).
  */
 import { releaseMatchesTargetTitles, unaccountedDerivativeMarker, releaseSeasonFromTitle, releaseSeasonSpan, releaseEpisodeSpan, partSplitNumber, numberBelongsToTitle, punctuationSeasonMismatch, explicitSeasonFromTitle, romanSeasonIsTitleIdentity, arabicSeasonIsTitleIdentity, compoundBrandDigitIsTitleIdentity, movieInstallmentFromRelease, isFranchiseCompleteMoviePack, stripFranchisePackMarkers, stripFilmInstallmentMarkers, franchiseHeadTitles, anthologyListsTargetTitle, releaseNamesInstallmentFilm, releaseCarriesNativeTitle, foldAlnum } from './titleNormalize.js'
-import { explicitEpisodeFromTitle } from '../../anime/episodeFromName.js'
+import { explicitEpisodeFromTitle, isDedicatedJunkExtraTitle } from '../../anime/episodeFromName.js'
 import { extrasParentTitles, extrasKindFromTitles, releaseMatchesExtrasKind, releaseMatchesExtrasParent } from './baselineOrSearch.js'
 import { mapEpisode, findSourceMappingTo } from './relations.js'
-import { allowedSearchEpisodes } from './episodeMapping.js'
+import { allowedSearchEpisodes, installmentAbsoluteRange, isMultiEpisode } from './episodeMapping.js'
 import { parseEpisodeField, episodeFieldCoversTarget, seadexAllowsMissingEpisode } from './episodeField.js'
 
 export { parseEpisodeField, episodeFieldCoversTarget, seadexAllowsMissingEpisode } from './episodeField.js'
@@ -318,7 +318,26 @@ function targetHasNoNumberingOfItsOwn (target) {
   if (Number.isFinite(season) && season > 0) return false
   const abs = Number(target?.absoluteEpisode)
   if (Number.isFinite(abs) && abs > 1) return false
+  // A TV-slot synonym (`Episode 14`) is real numbering — without this, every parent
+  // series episode would soft-accept via the single-entry waiver.
+  const tvSlot = Number(target?.tvSlotEpisode)
+  if (Number.isFinite(tvSlot) && tvSlot > 1) return false
   return true
+}
+
+/** Junk tokens that are part of some AniList titles (`Puzzle & Dragons CM`). */
+const JUNK_EXTRA_OWN_WORDS = ['ncop', 'nced', 'cm', 'pv', 'trailer', 'preview', 'menu', 'creditless']
+
+/**
+ * True when the target's own name claims a junk-extra word, so vetoing on that
+ * word would refuse the only legitimate release of the entry itself.
+ * @param {string[]} titles
+ */
+function targetClaimsJunkExtraWord (titles) {
+  const own = new Set(
+    (titles || []).flatMap((name) => String(name || '').toLowerCase().match(/[a-z]+/g) || [])
+  )
+  return JUNK_EXTRA_OWN_WORDS.some((w) => own.has(w))
 }
 
 export async function resolveReleaseToTarget (parsed, target, opts = {}) {
@@ -365,13 +384,17 @@ async function resolveReleaseToTargetUncached (parsed, target, opts = {}) {
   // leftover digit as a sequel marker instead ("Steins;Gate 0" for a Steins;Gate
   // target). Without them it can only weigh word-shaped markers, since every episode
   // number would otherwise look like one.
-  const wantedEpisodes = [target.nextEpisode, target.absoluteEpisode, target.episode]
+  const wantedEpisodes = [target.nextEpisode, target.absoluteEpisode, target.tvSlotEpisode, target.episode]
     .map(Number)
     .filter((n) => Number.isFinite(n) && n > 0)
   const matchOpts = {
     seasonHint: target.seasonHint,
     partHint: wantPart || undefined,
     wantedEpisodes,
+    // Which of `wantedEpisodes` is the season-relative one. The part gate's continuous
+    // waiver needs to tell a prior cour's own numbering apart from this cour's absolute,
+    // and both sit in the same list.
+    seasonalEpisode: Number(target.nextEpisode) || undefined,
     // Read off the fullest text available. The title gate that needs it runs against
     // `rawTitle`, which anitomy has already stripped of the "- 01 ~ 12" run the batch
     // declares, so deriving it there would always come back empty.
@@ -389,7 +412,17 @@ async function resolveReleaseToTargetUncached (parsed, target, opts = {}) {
   // Complete franchise boxes carry pack vocabulary the title gate treats as a
   // different show (`Kara no Kyoukai Full Series` ≉ `Kara no Kyoukai`). Strip those
   // markers and retry so chapter-film targets can accept the box that holds them.
-  if (!titleOk && isFranchiseCompleteMoviePack(fileName || rawTitle)) {
+  //
+  // Only for numbered installment films — the same precondition the Chapter/Movie
+  // token block below carries. Without it the waiver degrades into a franchise-head
+  // wildcard: any complete box claims any entry sharing its head, whether or not the
+  // box holds it. `Detective Conan Movies 01-23` took `Haibara Ai Monogatari` (a
+  // compilation special that is not a numbered Conan film), and `Otome wa Boku ni
+  // Koishiteru [Complete]` — the 2006 TV run — took the 2020 `Mittsu no Kiraboshi` OVA.
+  // A box only demonstrably contains a target that is an installment of it.
+  const packAbs = Number(target.absoluteEpisode)
+  const packTargetIsInstallment = Number(target.latestAired) <= 1 && Number.isFinite(packAbs) && packAbs > 1
+  if (!titleOk && packTargetIsInstallment && isFranchiseCompleteMoviePack(fileName || rawTitle)) {
     const strippedRaw = stripFranchisePackMarkers(rawTitle)
     const strippedFile = stripFranchisePackMarkers(fileName || '')
     const heads = franchiseHeadTitles(titles)
@@ -478,6 +511,18 @@ async function resolveReleaseToTargetUncached (parsed, target, opts = {}) {
 
   // SeaDex rows are keyed by AniList id directly — allow a missing/weak title parse.
   if (!titleOk && !seadex) return { ok: false, reason: 'no_match' }
+
+  // Creditless OP/ED / PV / menu singles parse as episode NCED 01 and look like the
+  // wanted TV episode. File selection already skips them inside packs; the release
+  // title itself must refuse them too — including SeaDex-best rows (live HxH 2011
+  // NCED 01v2 for ep 1). Season packs that merely *list* NCED among extras stay.
+  // Targets whose own AniList name is the junk word (Puzzle & Dragons CM) keep theirs.
+  {
+    const releaseLine = fileName || rawTitle
+    if (isDedicatedJunkExtraTitle(releaseLine) && !targetClaimsJunkExtraWord(titles)) {
+      return { ok: false, reason: 'junk_extra' }
+    }
+  }
 
   // Title matched, but a finished-decades-ago target should never accept a live
   // simulcast pickup — that combination means a same-name unrelated remake, not a
@@ -646,8 +691,21 @@ async function resolveReleaseToTargetUncached (parsed, target, opts = {}) {
             epField.hi != null &&
             seasonEp >= epField.lo &&
             seasonEp <= epField.hi))
+      // A complete run of the whole work is not the prior cour — it contains this part as
+      // well. `coversAbs` cannot see that: anitomy reads `The Beyond - 01 ~ 12` as the
+      // single episode 01, leaving `epField` with no range at all, which is also why the
+      // restart check above fires on it. Read the run off the title instead and ask
+      // whether it partitions into installments of this size and reaches this one.
+      // Measured on Fafner THE BEYOND Part 3/4: the only complete-run releases there are
+      // were refused here, so both entries missed with every episode of them on offer.
+      const packHoldsInstallment = !!installmentAbsoluteRange({
+        installment: abs,
+        episodesPerInstallment: target.episodes ?? target.latestAired,
+        span: releaseEpisodeSpan(fileName || rawTitle),
+        format: target.format
+      })
       // S3 - 01 / bare arc - 01 without Part/Cour → prior cour, not Part 2 ep 1
-      if (coversSeasonRestart && !coversAbs) {
+      if (coversSeasonRestart && !coversAbs && !packHoldsInstallment) {
         return { ok: false, reason: 'wrong_episode' }
       }
     }
@@ -799,7 +857,15 @@ async function resolveReleaseToTargetUncached (parsed, target, opts = {}) {
       }
     }
 
-    if (ep === seasonEp || allowed.includes(ep)) {
+    // SPECIAL/OVA with a TV-slot synonym: `nextEpisode` is a placeholder 1 and must not
+    // accept parent-series ep 1. Only the slot number (or other allowed abs) counts.
+    const tvSlot = Number(target.tvSlotEpisode)
+    const tvSlotGates = Number.isFinite(tvSlot) && tvSlot > 1 && !isMultiEpisode(target)
+    if (tvSlotGates) {
+      if (ep === tvSlot || allowed.includes(ep)) {
+        return { ok: true, episode: Number.isFinite(seasonEp) ? seasonEp : 1 }
+      }
+    } else if (ep === seasonEp || allowed.includes(ep)) {
       return { ok: true, episode: Number.isFinite(seasonEp) ? seasonEp : ep }
     }
     // Same argument as the season gate: a single-entry work has one thing in it, so

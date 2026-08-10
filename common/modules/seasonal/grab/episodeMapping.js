@@ -1,7 +1,7 @@
 /**
  * Season-relative vs absolute / offset episode numbers for Nyaa AutoGrab.
  */
-import { installmentNumberFromTitles } from './titleNormalize.js'
+import { installmentNumberFromTitles, partSplitFromTitles, tvSlotEpisodeFromTitles } from './titleNormalize.js'
 
 /**
  * @typedef {'seasonal' | 'absolute' | 'offset'} EpisodeNumbering
@@ -42,7 +42,8 @@ export function absoluteFromMappings (mappings, seasonEpisode) {
  *   episode?: number,
  *   titles?: string[],
  *   format?: string,
- *   episodes?: number | null
+ *   episodes?: number | null,
+ *   priorPartEpisodes?: number | null
  * }} opts
  * @returns {number | null}
  */
@@ -52,7 +53,8 @@ export function resolveAbsoluteEpisodeForTarget (opts = {}) {
     episode = 1,
     titles = [],
     format = '',
-    episodes = null
+    episodes = null,
+    priorPartEpisodes = null
   } = opts
   const fmt = String(format || '').toUpperCase()
   const epCount = Number(episodes)
@@ -61,6 +63,8 @@ export function resolveAbsoluteEpisodeForTarget (opts = {}) {
   if (!isMovieLike) {
     // Multi-ep OVA/ONA: ani.zip franchise absolutes (3x3 Eyes Seima Densetsu → 5)
     // are not season-relative and poison the installment / wrong_episode gates.
+    // Nothing downstream may guess in their place either — the point is that this
+    // entry's numbering is unknown, not that it is something else.
     if (
       fromMap != null &&
       Number.isFinite(epCount) &&
@@ -70,13 +74,100 @@ export function resolveAbsoluteEpisodeForTarget (opts = {}) {
     ) {
       return null
     }
-    return fromMap
+    if (fromMap != null) return fromMap
+    // Cour 2 with no ani.zip absolute: fansubs keep counting across the split, so
+    // `Bing Zhu Qi Hun Part 2` episode 1 ships as `- 13`. That offset is the prequel's
+    // length and nothing else — assuming both cours are the same size gets 13 for a
+    // 13+12 split whose real answer is 14, and a wrong absolute is worse than none
+    // because `allowedSearchEpisodes` hands it to the wrong-episode gate as acceptable.
+    // So it is computed from the prior part's own episode count or not at all.
+    //
+    // Cour 3+ would need every earlier part's length, which relations do not give
+    // without walking the chain; those keep returning null.
+    const part = partSplitFromTitles(titles || [])
+    const prior = Number(priorPartEpisodes)
+    const ep = Number(episode)
+    if (part === 2 && Number.isFinite(prior) && prior > 0 && Number.isFinite(ep) && ep >= 1) {
+      return prior + ep
+    }
+    return null
   }
 
   const fromTitle = installmentNumberFromTitles(titles || [])
   if (fromTitle != null) return fromTitle
   if (fromMap != null && fromMap > 1) return null
   return fromMap
+}
+
+/**
+ * Whether a target is known to hold more than one episode.
+ *
+ * Deliberately not `Number(latestAired) <= 1` inverted: both counts can be absent, and a
+ * comparison against NaN answers "no" to every question asked of it. A target that has
+ * not said how long it is reads as single here, which is the safe answer for the TV-slot
+ * gates — they tighten what a single-entry work will accept.
+ *
+ * @param {{ latestAired?: number, episodes?: number | null }} target
+ * @returns {boolean}
+ */
+export function isMultiEpisode (target) {
+  return Number(target?.latestAired) > 1 || Number(target?.episodes) > 1
+}
+
+/**
+ * TV-slot episode from SPECIAL/OVA synonyms (`Episode 14`), for search + resolve only.
+ * Never folded into `absoluteEpisode` — that field also drives the film-installment gate.
+ *
+ * @param {{ titles?: string[], format?: string, episodes?: number | null }} opts
+ * @returns {number | null}
+ */
+export function resolveTvSlotEpisodeForTarget (opts = {}) {
+  const fmt = String(opts.format || '').toUpperCase()
+  if (fmt !== 'SPECIAL' && fmt !== 'OVA' && fmt !== 'ONA') return null
+  const epCount = Number(opts.episodes)
+  if (Number.isFinite(epCount) && epCount > 1) return null
+  return tvSlotEpisodeFromTitles(opts.titles || [])
+}
+
+/**
+ * Where installment N sits inside a complete-run pack, in the pack's own numbering.
+ *
+ * A multi-episode film "Part" is its own AniList entry that restarts at episode 1, so
+ * `nextEpisode` and `absoluteEpisode` both address the wrong thing when the release on
+ * offer is the whole run: `Soukyuu no Fafner: Dead Aggressor - THE BEYOND Part 4` is 3
+ * episodes numbered 1..3, while Erai's `The Beyond - 01 ~ 12` numbers those same three
+ * files 10, 11 and 12. `absoluteEpisode` carries the *installment index* (4) for these
+ * entries — see `resolveAbsoluteEpisodeForTarget` — not an episode number, so it cannot
+ * be used to pick a file.
+ *
+ * The partition is only assumed when the pack itself corroborates it: a run starting at
+ * 1 whose length divides evenly into installments of this size and is long enough to
+ * reach this one. `01 ~ 12` with 3 episodes per part gives four parts and puts Part 4 at
+ * 10..12. A pack that does not divide evenly is not an equal partition of this work, and
+ * a short one does not reach this installment; both decline rather than guess.
+ *
+ * Restricted to MOVIE entries because that is the only shape where `absoluteEpisode`
+ * holds an installment index. For everything else it is a real episode number, and
+ * reading it as an index invents an offset: a TV Part 2 at absolute 13 against a
+ * long-running `01 ~ 156` pack divides evenly and reaches "installment 13", which would
+ * point at episodes 145-156 of something it has nothing to do with.
+ *
+ * @param {{ installment?: number | null, episodesPerInstallment?: number | null, span?: { lo: number, hi: number } | null, format?: string }} opts
+ * @returns {{ lo: number, hi: number } | null}
+ */
+export function installmentAbsoluteRange ({ installment, episodesPerInstallment, span, format } = {}) {
+  if (String(format || '').toUpperCase() !== 'MOVIE') return null
+  const n = Number(installment)
+  const per = Number(episodesPerInstallment)
+  if (!Number.isFinite(n) || n < 2) return null
+  if (!Number.isFinite(per) || per < 2) return null
+  const lo = Number(span?.lo)
+  const hi = Number(span?.hi)
+  if (!Number.isFinite(lo) || !Number.isFinite(hi) || lo !== 1 || hi <= 1) return null
+  if (hi % per !== 0) return null
+  if (hi / per < n) return null
+  const start = (n - 1) * per + 1
+  return { lo: start, hi: start + per - 1 }
 }
 
 /**
@@ -133,6 +224,8 @@ export function allowedSearchEpisodes (target) {
   const hasAbs = Number.isFinite(abs) && abs > 0
   const mapped = Number(target.mappedEpisode)
   const hasMapped = Number.isFinite(mapped) && mapped > 0
+  const tvSlot = Number(target.tvSlotEpisode)
+  const hasTvSlot = Number.isFinite(tvSlot) && tvSlot > 0
   const numbering = target.episodeNumbering
   const offset = Number(target.episodeOffset)
 
@@ -144,15 +237,35 @@ export function allowedSearchEpisodes (target) {
     if (!out.includes(v)) out.push(v)
   }
 
+  // Single-entry SPECIAL/OVA with a TV-slot synonym: seasonal `nextEpisode` is a
+  // placeholder 1. Accepting/searching it grabs parent-series ep 1 instead of the
+  // extras entry (`Momentary Lily - 01` ≠ `Episode 14`).
+  //
+  // Written as "not more than one" rather than `<= 1`: a target assembled without
+  // `latestAired` compares NaN, `NaN <= 1` is false, and the whole guard would quietly
+  // switch itself off on the targets it exists to protect.
+  const tvSlotOnly = hasTvSlot && !isMultiEpisode(target)
+
   if (numbering === 'absolute') {
     if (hasAbs) push(abs)
-    else push(season)
+    else if (!tvSlotOnly) push(season)
+    if (hasTvSlot) push(tvSlot)
     return out
   }
 
   if (numbering === 'offset') {
     if (Number.isFinite(offset)) push(season + offset)
-    else push(season)
+    else if (!tvSlotOnly) push(season)
+    if (hasTvSlot) push(tvSlot)
+    return out
+  }
+
+  if (tvSlotOnly) {
+    push(tvSlot)
+    // `mappedEpisode` / `absoluteEpisode` are the same placeholder 1 on these entries
+    // often enough that letting them through reopens the hole this branch just closed.
+    if (hasMapped && mapped !== tvSlot && mapped > 1) push(mapped)
+    if (hasAbs && abs !== tvSlot && abs > 1) push(abs)
     return out
   }
 
@@ -160,6 +273,7 @@ export function allowedSearchEpisodes (target) {
   push(season)
   if (hasMapped && mapped !== season) push(mapped)
   if (hasAbs && abs !== season) push(abs)
+  if (hasTvSlot && tvSlot !== season) push(tvSlot)
   return out
 }
 
@@ -179,6 +293,10 @@ export function preferredSearchEpisode (target) {
   if (target.episodeNumbering === 'absolute' || target.episodeNumbering === 'offset') {
     return allowed[0]
   }
+  // TV-slot SPECIAL/OVA: Nyaa numbers the parent series episode (`Momentary Lily - 14`),
+  // not seasonal 01 of the AniList extras entry.
+  const tvSlot = Number(target.tvSlotEpisode)
+  if (Number.isFinite(tvSlot) && tvSlot > 0 && allowed.includes(tvSlot)) return tvSlot
   // Default: seasonal first (fansub S2 packs use 01/02). Absolute stays in allowedSearchEpisodes as fallback.
   return allowed[0]
 }

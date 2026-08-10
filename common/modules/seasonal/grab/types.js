@@ -18,6 +18,8 @@
  * @property {string} [imdbId] IMDb id from ani.zip - Torrentio fallback.
  * @property {number} [absoluteEpisode]
  * @property {number} [absoluteEpisodePrior]
+ * @property {number} [tvSlotEpisode] Parent-series episode a SPECIAL/OVA synonym names
+ *   (`Episode 14`). Search/resolve only — never an installment index.
  * @property {number} [seasonHint]
  * @property {'seasonal' | 'absolute' | 'offset'} [episodeNumbering]
  * @property {number} [episodeOffset]

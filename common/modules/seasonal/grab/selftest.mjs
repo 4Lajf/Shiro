@@ -25,6 +25,8 @@ import {
   unaccountedSequelMarker,
   unaccountedDerivativeMarker,
   unaccountedBrandContext,
+  unaccountedTitleIdentityNumber,
+  missingTitleIdentityNumber,
   foldParticles,
   foldAlnum,
   titlesLooselyMatch,
@@ -55,11 +57,15 @@ import {
   releaseEpisodeSpan,
   elidedSegmentTitles,
   stripTrailingMatchNoise,
+  stripReleaseNoise,
   installmentNumberFromTitles,
+  tvSlotEpisodeFromTitles,
+  partSplitFromTitles,
   seasonHintFromTrailingDigit,
   movieInstallmentFromRelease,
   isFranchiseCompleteMoviePack,
   romanSeasonIsTitleIdentity,
+  titleNumeralIsShowName,
   declaredSeasonFromMediaTitle,
   releaseCarriesNativeTitle,
   nativeTitlesFor,
@@ -73,10 +79,10 @@ import {
   anthologyListsTargetTitle,
   releaseNamesInstallmentFilm
 } from './titleNormalize.js'
-import { allowedSearchEpisodes, mappedEpisodeFromMappings, preferredSearchEpisode, resolveAbsoluteEpisodeForTarget } from './episodeMapping.js'
+import { allowedSearchEpisodes, mappedEpisodeFromMappings, preferredSearchEpisode, resolveAbsoluteEpisodeForTarget, resolveTvSlotEpisodeForTarget, installmentAbsoluteRange } from './episodeMapping.js'
 import { DEFAULT_SEASONAL } from '../defaults.js'
 import { explicitEpisodeFromTitle, isReleaseExtraTitle, parseReleaseTitle, applyIndexerMetadata } from '../../anime/anitomyParse.js'
-import { episodeFromFileName, episodesFromFileName, explicitEpisodesFromTitle, wantedEpisodeFileIndexes } from '../../anime/episodeFromName.js'
+import { episodeFromFileName, episodesFromFileName, explicitEpisodesFromTitle, wantedEpisodeFileIndexes, isDedicatedJunkExtraTitle } from '../../anime/episodeFromName.js'
 import {
   animetoshoRows,
   mapAnimetoshoRow,
@@ -2704,6 +2710,131 @@ ok('one-word brand titles do not claim releases that merely contain the word', (
   assert.equal(unaccountedBrandContext('Boushoku no Berserk - 01', ['Totally Unrelated Show']), null)
 })
 
+ok('sci-fi brand years keep remakes from claiming the parent franchise', () => {
+  const y1974 = ['Uchuu Senkan Yamato', 'Space Battleship Yamato']
+  const y2199 = [
+    'Uchuu Senkan Yamato 2199',
+    'Space Battleship Yamato 2199',
+    'Star Blazers: Space Battleship Yamato 2199',
+    'SBY 2199',
+    'Star Blazers 2199'
+  ]
+  // The digit is noise to titlesLooselyMatch / releaseIdentityTokens — that is the bug.
+  assert.equal(titlesLooselyMatch('Uchuu Senkan Yamato 2199', 'Uchuu Senkan Yamato'), true)
+  // `2199 - 01` must not be eaten as a batch range by the tokeniser.
+  assert.equal(
+    unaccountedTitleIdentityNumber('[FFF] Uchuu Senkan Yamato 2199 - 01 [BD][1080p].mkv', y1974),
+    '2199'
+  )
+  assert.equal(
+    releaseMatchesTargetTitles('[FFF] Uchuu Senkan Yamato 2199 - 01 [BD][1080p-FLAC].mkv', y1974, {}),
+    false
+  )
+  assert.equal(
+    releaseMatchesTargetTitles('[Loli-Pop] Space Battleship Yamato 2199 - 01-26 (BD 1080p)', y1974, {}),
+    false
+  )
+  // The remake still matches itself.
+  assert.equal(
+    releaseMatchesTargetTitles('[FFF] Uchuu Senkan Yamato 2199 - 01 [BD][1080p-FLAC].mkv', y2199, {}),
+    true
+  )
+  assert.equal(
+    releaseMatchesTargetTitles('[Loli-Pop] Space Battleship Yamato 2199 - 01-26 (BD 1080p)', y2199, {}),
+    true
+  )
+  assert.equal(
+    unaccountedTitleIdentityNumber('[FFF] Uchuu Senkan Yamato 2199 - 01 [BD][1080p].mkv', y2199),
+    null
+  )
+  // Parent releases keep matching the parent; bare 1080 is a dimension, not a brand year.
+  assert.equal(
+    releaseMatchesTargetTitles('[Group] Uchuu Senkan Yamato - 01 [BD][1080p].mkv', y1974, {}),
+    true
+  )
+  assert.equal(
+    unaccountedTitleIdentityNumber('[Group] Uchuu Senkan Yamato - 01 [BD][1080p].mkv', y1974),
+    null
+  )
+  // Reverse direction: a year-branded remake must not accept the bare parent line.
+  assert.equal(
+    missingTitleIdentityNumber('[Group] Uchuu Senkan Yamato - 01 [BD][1080p].mkv', y2199),
+    '2199'
+  )
+  assert.equal(
+    releaseMatchesTargetTitles('[Group] Uchuu Senkan Yamato - 01 [BD][1080p].mkv', y2199, {}),
+    false
+  )
+  // expand must keep 2199 as a match key — TRAILING_TAG used to treat it like SAC and
+  // empty the bag, leaving only a year-stripped stem that also accepted the 1974 show.
+  const expanded = expandTitleVariants(y2199, { format: 'TV' }).titles
+  assert.ok(
+    expanded.some((t) => /\b2199\b/.test(t) && /yamato|sby|blazers/i.test(t)),
+    `expected a 2199 match key, got ${JSON.stringify(expanded.slice(0, 12))}`
+  )
+  assert.equal(
+    releaseMatchesTargetTitles('[FFF] Uchuu Senkan Yamato 2199 - 01 [BD][1080p-FLAC].mkv', expanded, {}),
+    true
+  )
+  assert.equal(
+    releaseMatchesTargetTitles('[Group] Uchuu Senkan Yamato - 01 [BD][1080p].mkv', expanded, {}),
+    false
+  )
+  // Same shape: Gundam 0079 against the Universal Century parent.
+  assert.equal(
+    unaccountedTitleIdentityNumber('[ARC] Mobile Suit Gundam 0079 - 01', ['Kidou Senshi Gundam', 'Mobile Suit Gundam']),
+    '0079'
+  )
+  // Pre-1980 premiere tags and leading catalog indexes are not brand years.
+  assert.equal(
+    unaccountedTitleIdentityNumber('[HAiKU] Cleopatra BD.1970.1080p.x264', ['Cleopatra', 'Kureopatora']),
+    null
+  )
+  assert.equal(
+    unaccountedTitleIdentityNumber('2093- Kurohime - Shikkoku no Yakata 1-2.rar', ['Kurohime: Shikkoku no Yakata']),
+    null
+  )
+})
+
+ok('short mapping nicknames do not make franchise entries interchangeable', () => {
+  // ani.zip's title for Bakugan Battle Brawlers is bare "Bakugan". Left in the match
+  // set it accepted Battle Planet and New Vestroia packs as if they were this show.
+  const media = {
+    id: 2156,
+    title: { romaji: 'Bakugan Battle Brawlers', english: 'Bakugan Battle Brawlers', userPreferred: 'Bakugan Battle Brawlers', native: '' },
+    synonyms: ['Bakugan: Młodzi wojownicy']
+  }
+  const { matchTitles, searchPriority } = collectTitleSources(media, {}, { mappingTitles: ['Bakugan'] })
+  assert.ok(matchTitles.some((t) => /battle brawlers/i.test(t)), String(matchTitles))
+  assert.equal(matchTitles.some((t) => /^bakugan$/i.test(String(t).trim())), false, String(matchTitles))
+  // Still searchable under the real name — only the one-word flood gloss is dropped.
+  assert.ok(searchPriority.some((t) => /battle brawlers/i.test(t)), String(searchPriority))
+
+  const expanded = expandTitleVariants(matchTitles, { forSearch: searchPriority }).titles
+  assert.equal(
+    releaseMatchesTargetTitles('Bakugan Battle Planet S01 1080p NF WEB-DL DDP5.1 x264-LAZY', expanded, {}),
+    false,
+    'Battle Planet must not satisfy Battle Brawlers'
+  )
+  assert.equal(
+    releaseMatchesTargetTitles('[BATCH] Bakugan Battle Brawlers New Vestroia 1-52 (English Subbed)', expanded, {}),
+    false,
+    'New Vestroia is a sequel, not the parent'
+  )
+  assert.equal(
+    releaseMatchesTargetTitles('[sensual] Bakugan Battle Brawlers (1-26) [DVD 480p]', expanded, {}),
+    true
+  )
+  // A show that *is* the one-word name keeps it — authoritative titles are never dropped.
+  const bleach = collectTitleSources({
+    id: 269,
+    title: { romaji: 'Bleach', english: 'Bleach', userPreferred: 'Bleach', native: '' },
+    synonyms: []
+  }, {}, { mappingTitles: [] })
+  assert.ok(bleach.matchTitles.some((t) => /^bleach$/i.test(String(t).trim())))
+})
+
+
 ok('short title mono matches release and stays searchable', () => {
   assert.equal(titlesLooselyMatch('mono', 'Mono'), true)
   assert.equal(releaseMatchesTargetTitles('mono', ['Mono', 'mono'], {}) , true)
@@ -3369,6 +3500,170 @@ ok('possible title overlap keeps franchise near-misses, drops junk', () => {
   assert.ok(alt.includes('Jobless Reincarnation'), String(alt))
 })
 
+ok('Part 2 year synonym matches continuous-numbered releases', () => {
+  // Donghua Part 2 cours restart at 1 on AniList while fansubs keep counting. The year
+  // synonym names the cour without "Part 2"; the bare-arc Part gate must not refuse it.
+  const titles = expandTitleVariants(
+    ['Bing Zhu Qi Hun Part 2', 'The Soul of Soldier Master Part 2', 'The Soul of Soldier Master (2023)'],
+    { forSearch: ['Bing Zhu Qi Hun Part 2', 'The Soul of Soldier Master (2023)'] }
+  ).titles
+  assert.equal(partSplitFromTitles(titles), 2)
+  const cour2 = {
+    episode: 1,
+    titles: ['Bing Zhu Qi Hun Part 2', 'The Soul of Soldier Master (2023)'],
+    format: 'ONA',
+    episodes: 12
+  }
+  // The offset is the prequel's length. AniList says Bing Zhu Qi Hun ran 12, so cour 2
+  // episode 1 is 13 — read off the prequel, never off this cour's own count.
+  assert.equal(resolveAbsoluteEpisodeForTarget({ ...cour2, priorPartEpisodes: 12 }), 13)
+  // Uneven cours are the reason: a 13-episode part 1 puts episode 1 of part 2 at 14, and
+  // the equal-length guess would have said 13 — a real episode of the prior cour, which
+  // `allowedSearchEpisodes` would then hand to the wrong-episode gate as acceptable.
+  assert.equal(resolveAbsoluteEpisodeForTarget({ ...cour2, priorPartEpisodes: 13 }), 14)
+  // Shingeki no Kyojin: The Final Season Part 2 is the case in the wild — 12 episodes of
+  // its own after a 16-episode part 1, and Erai ships its first episode as "- 17". Off
+  // this cour's own length the answer would have been 13, which is an episode part 1
+  // already used.
+  assert.equal(
+    resolveAbsoluteEpisodeForTarget({
+      episode: 1,
+      titles: ['Shingeki no Kyojin: The Final Season Part 2'],
+      format: 'TV',
+      episodes: 12,
+      priorPartEpisodes: 16
+    }),
+    17
+  )
+  // No prequel length, no offset. Guessing one is what this replaced.
+  assert.equal(resolveAbsoluteEpisodeForTarget(cour2), null)
+  // Cour 3 needs every earlier part's length, and one prequel does not give that.
+  assert.equal(
+    resolveAbsoluteEpisodeForTarget({
+      ...cour2,
+      titles: ['Bing Zhu Qi Hun Part 3'],
+      priorPartEpisodes: 12
+    }),
+    null
+  )
+  assert.equal(
+    releaseMatchesTargetTitles(
+      'The Soul of Soldier Master - 13 (B-Global Donghua 1920x1080 HEVC AAC MKV)',
+      titles,
+      { partHint: 2, wantedEpisodes: [1, 13], seasonalEpisode: 1 }
+    ),
+    true
+  )
+  // Still refuse a bare prior-cour line when the *only* match is a Part-tagged title.
+  assert.equal(
+    releaseMatchesTargetTitles(
+      'Bing Zhu Qi Hun - 01',
+      ['Bing Zhu Qi Hun Part 2'],
+      { partHint: 2, wantedEpisodes: [1, 13], seasonalEpisode: 1 }
+    ),
+    false
+  )
+})
+
+ok('the continuous-numbering waiver names the absolute, not just any wanted episode', () => {
+  // `wantedEpisodes` carries the seasonal `nextEpisode` alongside the absolute, and a
+  // prior cour numbers its own episodes with exactly those seasonal numbers. Matching on
+  // the list as a whole retired the bare-arc gate from episode 2 onward: every Part 1
+  // file whose number happened to be the one we wanted walked straight through.
+  const elided = elidedSegmentTitles('Soukyuu no Fafner: Dead Aggressor - THE BEYOND Part 4')[0]
+  for (const ep of [1, 2, 3]) {
+    assert.equal(
+      releaseMatchesTargetTitles(`Soukyuu no Fafner: The Beyond - 0${ep}`, [elided], {
+        partHint: 4,
+        wantedEpisodes: [ep, 9 + ep],
+        seasonalEpisode: ep,
+        episodeSpan: null
+      }),
+      false,
+      `bare part-1 file at episode ${ep} is a prior cour`
+    )
+  }
+  // Without a stated seasonal episode there is nothing to tell the two apart, so the
+  // gate stands rather than guessing.
+  assert.equal(
+    releaseMatchesTargetTitles('The Soul of Soldier Master - 13', ['The Soul of Soldier Master Part 2'], {
+      partHint: 2,
+      wantedEpisodes: [1, 13]
+    }),
+    false
+  )
+  // Same franchise-head problem the span waiver has: Exodus is a different 26-episode
+  // series that shares the whole "Dead Aggressor" head, and its episode 12 is a wanted
+  // number. The bodies have to match, with the episode taken off the line first.
+  assert.equal(
+    releaseMatchesTargetTitles(
+      'Soukyuu no Fafner Dead Aggressor - Exodus - 12',
+      ['Soukyuu no Fafner: Dead Aggressor - THE BEYOND Part 4'],
+      { partHint: 4, wantedEpisodes: [1, 11, 12], seasonalEpisode: 1, episodeSpan: null }
+    ),
+    false
+  )
+})
+
+ok('bracketed latin titles survive noise strip', () => {
+  // Guodongsubs-style lines put the only latin name inside brackets. Blanking every
+  // `[…]` left Xiaolü He Xiaolan / Beryl and Sapphire packs with an empty match stem.
+  const rel =
+    '[Guodongsubs][XiaoLv He XiaoLan][Beryl and Sapphire][1080P_HEVC_AAC][EP1-72][Hardsub][MKV]'
+  const cleaned = stripReleaseNoise(rel)
+  assert.ok(/Beryl and Sapphire/i.test(cleaned), cleaned)
+  assert.ok(/XiaoLv He XiaoLan/i.test(cleaned), cleaned)
+  assert.ok(!/Guodongsubs/i.test(cleaned), cleaned)
+  assert.ok(!/EP1-72/i.test(cleaned), cleaned)
+  assert.ok(!/1080P_HEVC_AAC/i.test(cleaned), cleaned)
+  // Group/tech tags must stay discarded so ordinary Erai lines still match.
+  assert.equal(stripReleaseNoise('[Erai-raws] Dr. Stone - 01 [1080p][Multiple Subtitle]'), 'Dr. Stone')
+  assert.equal(
+    releaseMatchesTargetTitles(rel, ['Beryl and Sapphire', 'XiaoLv He XiaoLan'], { wantedEpisodes: [1] }),
+    true
+  )
+  // Bracket payloads are a *fallback*, read only when the line has no latin title
+  // outside them. There is no test that separates `[Beryl and Sapphire]` from `[Anime
+  // Time]` or `[Complete Batch]` — same shape, and any rule that keeps the first keeps
+  // the rest. Merging them in prepended the group to the stem, and containment against
+  // a short title then failed on the extra words.
+  assert.equal(stripReleaseNoise('[Anime Time] Vinland Saga - 01 [1080p][HEVC]'), 'Vinland Saga')
+  assert.equal(stripReleaseNoise('[Nekomoe kissaten] Yuru Camp - 03'), 'Yuru Camp')
+  assert.equal(stripReleaseNoise('[Group] Show - 01 [Complete Batch]'), 'Show')
+  assert.equal(stripReleaseNoise('[Group] Show - 01 [4DCC8634].mkv'), 'Show')
+  for (const [line, title] of [
+    ['[Anime Time] Vinland Saga - 01 [1080p]', 'Vinland Saga'],
+    ['[Anime Time] Cowboy Bebop [S1 + Movie][Dual Audio][1080p BD]', 'Cowboy Bebop'],
+    ['[Anime Time] Spy x Family (Season 01) [BD][1080p]', 'Spy x Family']
+  ]) {
+    assert.equal(
+      releaseMatchesTargetTitles(line, [title], { wantedEpisodes: [1] }),
+      true,
+      `${title} must survive a multi-word group tag`
+    )
+  }
+})
+
+ok('first subtitle segment is a match stem for coined brands', () => {
+  // AniList JP subtitle vs English scene rewrite: shared `Gotchanime` brand must match.
+  const { titles } = expandTitleVariants(
+    ['Gotchard Short Anime: Gotchanime - Furasu Koukou Nanafushigi wo Gotcha Seyo!'],
+    { forSearch: ['Gotchard Short Anime: Gotchanime - Furasu Koukou Nanafushigi wo Gotcha Seyo!'] }
+  )
+  assert.ok(
+    titles.some((t) => /^gotchard short anime gotchanime$/i.test(t.trim())),
+    String(titles)
+  )
+  assert.equal(
+    releaseMatchesTargetTitles(
+      'Kamen Rider Gotchard Short Anime - Gotchanime ~ Gotcha Seven Wonders of Furasu High! ~ - 01',
+      titles,
+      {}
+    ),
+    true
+  )
+})
+
 ok('Part 2 queries drop the bare Part-stripped body', () => {
   // Bare "oshiri tantei 7" / "5 oku nen button" only return prior-cour rows the Part gate
   // rejects — pure query_flood. Keep Part/Cour-tagged spellings.
@@ -3841,6 +4136,166 @@ ok('OVA / Special targets pick extras files out of a parent pack', () => {
   assert.deepEqual(wantedEpisodeFileIndexes(mob, [2], { extrasTarget: true }), [2])
   // Junk NCED stays null even when content extras are allowed.
   assert.equal(episodeFromFileName('Show - NCED 01.mkv', { allowContentExtras: true }), null)
+
+  // Dedicated OVA series pack (Hellsing Ultimate): files are normally numbered with no
+  // OVA/Special token. extrasTarget still falls back to ordinary episode matching so
+  // ep 3 selects file 03 — not the whole 1-10 pack and not a wrong-file extras miss.
+  const hellsing = [
+    '[CBM] Hellsing Ultimate 1-10 Complete\\[CBM]_Hellsing_Ultimate_-_01_-_[1080p-AC3].mkv',
+    '[CBM] Hellsing Ultimate 1-10 Complete\\[CBM]_Hellsing_Ultimate_-_02_-_[1080p-AC3].mkv',
+    '[CBM] Hellsing Ultimate 1-10 Complete\\[CBM]_Hellsing_Ultimate_-_03_-_[1080p-AC3].mkv',
+    '[CBM] Hellsing Ultimate 1-10 Complete\\[CBM]_Hellsing_Ultimate_-_04_-_[1080p-AC3].mkv',
+    '[CBM] Hellsing Ultimate 1-10 Complete\\[CBM]_Hellsing_Ultimate_-_10_-_[1080p-AC3].mkv'
+  ]
+  assert.deepEqual(
+    wantedEpisodeFileIndexes(hellsing, [3], { extrasTarget: true, extrasKind: 'ova' }),
+    [2]
+  )
+  assert.equal(episodeFromFileName(hellsing[2], { allowContentExtras: true }), 3)
+  assert.equal(isReleaseExtraTitle(hellsing[2]), false)
+})
+
+await okAsync('dedicated NCED/NCOP releases do not satisfy a normal TV episode', async () => {
+  // Live seadex_curated miss: SeaDex-best `[sam] … NCED 01v2` resolved as HxH 2011 ep 1
+  // because anitomy reports episode 01 and resolve never asked whether the release *is*
+  // a creditless ending. File selection already skipped NCED inside packs.
+  const hxh = tgt({
+    anilistId: 11061,
+    nextEpisode: 1,
+    absoluteEpisode: 1,
+    latestAired: 148,
+    episodes: 148,
+    format: 'TV',
+    year: 2011,
+    airing: false,
+    titles: ['Hunter x Hunter (2011)', 'HUNTER×HUNTER (2011)', 'HxH']
+  })
+  const nced = '[sam] Hunter x Hunter (2011) - NCED 01v2 [BD 1080p FLAC] [ED142E86].mkv'
+  const ncop = '[sam] Hunter x Hunter (2011) - NCOP 01v2 [BD 1080p FLAC].mkv'
+  const creditless = '[sam] Hunter x Hunter (2011) - Creditless ED 01 [BD 1080p].mkv'
+  const good = '[sam] Hunter x Hunter (2011) - 001v2 [BD 1080p FLAC] [5AE61C15].mkv'
+  const packWithExtras = '[sam] Hunter x Hunter (2011) Season 1 + NCED + NCOP [BD 1080p FLAC]'
+
+  assert.equal(isDedicatedJunkExtraTitle(nced), true)
+  assert.equal(isDedicatedJunkExtraTitle(ncop), true)
+  assert.equal(isDedicatedJunkExtraTitle(creditless), true)
+  assert.equal(isDedicatedJunkExtraTitle(good), false)
+  // Season packs that merely list NCED among bonus tracks still hold the show.
+  assert.equal(isDedicatedJunkExtraTitle(packWithExtras), false)
+
+  for (const title of [nced, ncop, creditless]) {
+    const parsed = await parseReleaseTitle(title)
+    assert.deepEqual(
+      await resolveReleaseToTarget(parsed, hxh, { releaseTitle: title }),
+      { ok: false, reason: 'junk_extra' }
+    )
+    // SeaDex id-addressed rows used to soft-accept unnumbered / numbered NCED as ep 1.
+    assert.deepEqual(
+      await resolveReleaseToTarget(parsed, hxh, { seadex: true, host: 'seadex', releaseTitle: title }),
+      { ok: false, reason: 'junk_extra' }
+    )
+  }
+  assert.equal(
+    (await resolveReleaseToTarget(await parseReleaseTitle(good), hxh, { releaseTitle: good })).ok,
+    true
+  )
+  assert.equal(
+    (await resolveReleaseToTarget(await parseReleaseTitle(packWithExtras), hxh, {
+      seadex: true,
+      host: 'seadex',
+      releaseTitle: packWithExtras
+    })).ok,
+    true
+  )
+
+  // When SeaDex marks the NCED as best, pick must still take the real episode.
+  const pick = await pickAcceptableRelease(
+    [
+      {
+        title: nced,
+        seeders: 50,
+        trusted: true,
+        seadex: true,
+        seadexBest: true,
+        host: 'seadex',
+        infoHash: '36bc3b0eb2af6bfa4e8b71bb3327b3e3ec66b8da',
+        size: 50e6
+      },
+      {
+        title: good,
+        seeders: 5,
+        trusted: true,
+        seadex: true,
+        host: 'seadex',
+        infoHash: 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa',
+        size: 400e6
+      }
+    ],
+    hxh,
+    settings({ allowUntrustedDownloads: true, trustedFirst: false }),
+    {}
+  )
+  assert.equal(pick.ok, true)
+  assert.equal(pick.item?.title, good)
+
+  // AniList entries whose *name* is the junk word keep their own CM/PV releases.
+  const cmTarget = tgt({
+    nextEpisode: 1,
+    latestAired: 2,
+    format: 'ONA',
+    titles: ['Puzzle & Dragons CM', 'Puzzle and Dragons CM']
+  })
+  const cmRelease = 'Puzzle and Dragons CM - 01 [720p]'
+  assert.equal(isDedicatedJunkExtraTitle(cmRelease), true)
+  assert.equal(
+    (await resolveReleaseToTarget(await parseReleaseTitle(cmRelease), cmTarget, {
+      releaseTitle: cmRelease
+    })).ok,
+    true
+  )
+})
+
+await okAsync('the junk-extra veto reads the release identity, not the episode title', async () => {
+  // `menu`, `preview` and `trailer` are ordinary English words. Testing the whole release
+  // line refused real episodes whose fansub title happened to carry one, and a leading
+  // `[CM]` group tag did the same. The veto reads the same stem the matcher does.
+  const show = tgt({
+    nextEpisode: 7,
+    absoluteEpisode: 7,
+    latestAired: 12,
+    episodes: 12,
+    format: 'TV',
+    airing: true,
+    titles: ['Some Show']
+  })
+  const episodeTitles = [
+    '[Group] Some Show - 07 - Trailer Park Boys [1080p].mkv',
+    '[Group] Some Show - 07 - The Menu of Truth [1080p].mkv',
+    '[Group] Some Show - 07 - Preview of the Storm [1080p].mkv',
+    '[HnY] Some Show 07 SUB - The Creditless Hour (854x480 RAW DVD-Rip).mkv'
+  ]
+  for (const title of episodeTitles) {
+    assert.equal(isDedicatedJunkExtraTitle(title), false, title)
+    const res = await resolveReleaseToTarget(await parseReleaseTitle(title), show, { releaseTitle: title })
+    assert.notEqual(res.reason, 'junk_extra', title)
+  }
+  // `[CM]` in the group slot names a group.
+  assert.equal(isDedicatedJunkExtraTitle('[CM] Some Show - 07 [1080p]'), false)
+
+  // Other direction: a season tag or an NC range used to buy a dedicated creditless
+  // release a pass, because both read as "pack markers". Ending on the extra wins.
+  assert.equal(isDedicatedJunkExtraTitle('[Group] Some Show S01 - NCED 01 [BD]'), true)
+  assert.equal(isDedicatedJunkExtraTitle('[Group] Some Show - NCOP 1-3'), true)
+  assert.equal(isDedicatedJunkExtraTitle('[Group] Some Show - NCED'), true)
+  // Season-tagged and NC-ranged lines are refused by the title gate before the veto is
+  // reached, so the predicate is what this asserts; the HxH block above covers the
+  // resolve path end to end.
+  for (const title of ['[Group] Some Show S01 - NCED 07 [BD]', '[Group] Some Show - NCOP 1-3']) {
+    assert.equal((await resolveReleaseToTarget(await parseReleaseTitle(title), show, { releaseTitle: title })).ok, false, title)
+  }
+  // A pack whose *last word* is the bonus track is still the pack.
+  assert.equal(isDedicatedJunkExtraTitle('[Group] Some Show 01-12 NCED'), false)
+  assert.equal(isDedicatedJunkExtraTitle('[Group] Some Show Season 2 Batch + NCED + NCOP'), false)
 })
 
 ok('sort Sum order beats seeder hard-gate (HEVC vs AVC)', () => {
@@ -4576,6 +5031,132 @@ ok('last-resort trailer when duration is unknown and search is empty', () => {
 })
 
 console.log('trailing match noise and numbered movie installments')
+ok('Robot Romance siblings do not share Super Electromagnetic gloss', () => {
+  // AniList synonym "Super Electromagnetic Robo Combattler V" and the Voltes V release
+  // "Super Electromagnetic Machine Voltes V" share a 20-char folded prefix, and the
+  // both-leftover franchise-head gate used to accept that. Raising the threshold to 24
+  // fixed it at a cost of 64 real matches on the probe corpus, so the gate is back at 20
+  // and the pair is refused for what actually separates it: the two sides continue into
+  // different brand words ("Robo …" vs "Machine …"), each absent from the other.
+  assert.equal(
+    titlesLooselyMatch(
+      'Super Electromagnetic Machine Voltes V (USBD, 480p)',
+      'Super Electromagnetic Robo Combattler V'
+    ),
+    false
+  )
+  assert.equal(
+    releaseMatchesTargetTitles(
+      'Super Electromagnetic Machine Voltes V (USBD, 480p)',
+      [
+        'Combattler V',
+        'Chou Denji Robo Combattler V',
+        'Super Electromagnetic Robo Combattler V',
+        'Robot Romance Trilogy (Part 1)'
+      ]
+    ),
+    false
+  )
+  // Chuunibyou Ren ↔ Rikka Wars still needs the both-leftover gate (prefix 27).
+  assert.equal(
+    titlesLooselyMatch(
+      '[Kantai] Chuunibyou demo Koi ga Shitai! Ren - The Rikka Wars (BD 1920x1080 FLAC) [F3075E98].mkv',
+      'Chuunibyou demo Koi ga Shitai! Ren: Saisei no... Jaou Shingan Mokushiroku'
+    ),
+    true
+  )
+  // Probe-corpus rows in the 20-23 band the raised threshold used to swallow. What the
+  // release adds is noise or a format word (`Movie`, `OVA`), never a competing name — and
+  // a CRC the bracket keeper let through (`[7D25ADF1]`) is not one either.
+  const bandCases = [
+    [
+      ['Kyochuu Rettou Movie', 'The Island of Giant Insects Movie', 'The Island of Giant Insects'],
+      '[Koten_Gars] The Island of Giant Insects {Kickstarter} [BD][Hi10][1080p][DTS-HD MA] (Dual Audio)',
+      true
+    ],
+    [
+      ['Saezuru Tori wa Habatakanai: The clouds gather', 'Twittering Birds Never Fly: The Clouds Gather'],
+      '[izu] Saezuru Tori wa Habatakanai (2020-2021) - MOVE / OVA / BONUS / MUSIC [BD 1080P | DVD 480P]',
+      true
+    ],
+    [
+      ['Date A Bullet: Dead or Bullet', 'Date A Bullet: Dead or Bullet & Nightmare or Queen'],
+      '[FS] Date A Bullet - Dead or Bullet (2020) [BD 1920x1080 x264 AAC]',
+      true
+    ],
+    [
+      ['Princess Principal: Crown Handler - Chapter 1', 'Princess Principal Movie 1'],
+      '[Erai-raws] Princess Principal - Crown Handler - 01 [1080p][7D25ADF1].mkv',
+      true
+    ],
+    // Refused for the same reason as Combattler: names that diverge into brands neither
+    // side shares. Crystal is the TV series, not the Eternal films; Aria of a Starless
+    // Night is Progressive film 1, not the Scherzo.
+    [
+      ['Bishoujo Senshi Sailor Moon: Eternal - Zenpen', 'Bishoujo Senshi Sailor Moon Eternal Part 1'],
+      '[Erai-raws] Bishoujo Senshi Sailor Moon Crystal - 01 ~ 26 [1080p][BATCH][Multiple Subtitle]',
+      false
+    ],
+    [
+      ['Sword Art Online: Progressive - Kuraki Yuuyami no Scherzo'],
+      '[MTBB] Sword Art Online Progressive - Aria of a Starless Night (v2) (BD 1080p)',
+      false
+    ]
+  ]
+  for (const [titles, release, want] of bandCases) {
+    assert.equal(releaseMatchesTargetTitles(release, expandTitleVariants(titles).titles), want, release)
+  }
+  // One opening, named twice: AniList romanises the medium as `Eizou`, the release says
+  // `video`. Two names for the medium are not two brands — but two *different* extras
+  // still are, so `Opening` against `Ending` has to stay refused.
+  assert.equal(
+    titlesLooselyMatch(
+      'Sword Art Online -FULLDIVE- Opening video',
+      'Sword Art Online: FULLDIVE - Opening Eizou'
+    ),
+    true
+  )
+  assert.equal(
+    titlesLooselyMatch(
+      'Sword Art Online -FULLDIVE- Ending video',
+      'Sword Art Online: FULLDIVE - Opening Eizou'
+    ),
+    false
+  )
+})
+
+ok('fansub English episode titles do not trip the remake-qualifier guard', () => {
+  // HnY singles append the English ep name after "NN SUB - …". Folded into the match
+  // key that looked like a remake qualifier (rest ≥8 after the show prefix).
+  assert.equal(
+    titlesLooselyMatch(
+      '[HnY] Bakugan Battle Brawlers 03 SUB - Just Do What You Want (854x480 RAW DVD-Rip)(PokePoring Edition).mkv',
+      'Bakugan Battle Brawlers'
+    ),
+    true
+  )
+  assert.equal(
+    releaseMatchesTargetTitles(
+      '[HnY] Bakugan Battle Brawlers 03 SUB - Just Do What You Want (854x480 RAW DVD-Rip)(PokePoring Edition).mkv',
+      ['Bakugan Battle Brawlers'],
+      { wantedEpisodes: [3] }
+    ),
+    true
+  )
+  // Double-dash shape: "Show - 03 - Episode Title"
+  assert.equal(
+    titlesLooselyMatch('[Group] Bakugan Battle Brawlers - 03 - Just Do What You Want', 'Bakugan Battle Brawlers'),
+    true
+  )
+  // Movie subtitle after brand digits must stay (not an ep-title strip).
+  assert.equal(
+    stripReleaseNoise('Mobile Suit Gundam 00 - A Wakening of the Trailblazer').includes('Wakening'),
+    true
+  )
+  // Remake qualifiers without an ep+lang marker still reject.
+  assert.equal(titlesLooselyMatch('Fullmetal Alchemist Brotherhood', 'Fullmetal Alchemist'), false)
+})
+
 ok('trailing Special / alias / Movie N do not trip the remake-qualifier guard', () => {
   // Ojii-san: the only release appends "- Special" and a project prefix.
   assert.equal(
@@ -4857,6 +5438,37 @@ await okAsync('numbered movie installments map to absolute episode', async () =>
     }),
     { ok: true, episode: 1 }
   )
+  // The complete-box waiver is for numbered installment films only. Applied to any
+  // target it becomes a franchise-head wildcard — these two entries are not
+  // installments of the boxes that share their head, so the boxes cannot hold them.
+  // `Haibara Ai Monogatari` is a compilation special, not a numbered Conan film.
+  const conanTarget = tgt({
+    nextEpisode: 1,
+    latestAired: 1,
+    absoluteEpisode: null,
+    titles: [
+      'Meitantei Conan: Haibara Ai Monogatari - Kurogane no Mystery Train',
+      'Detective Conan: The Story of Ai Haibara'
+    ]
+  })
+  const conanBox = 'Detective Conan Movies 01-23 + Specials + Trailers (Multiple Subtitles) (Bili WEB-DL) [eva]'
+  assert.equal(
+    (await resolveReleaseToTarget(await parseReleaseTitle(conanBox), conanTarget, { releaseTitle: conanBox })).ok,
+    false
+  )
+  // `Otome wa Boku ni Koishiteru [Complete]` is the 2006 TV run; the target is a
+  // separate 2020 OVA that only shares the head.
+  const otomeTarget = tgt({
+    nextEpisode: 1,
+    latestAired: 1,
+    absoluteEpisode: null,
+    titles: ['Otome wa Boku ni Koishiteru: Mittsu no Kiraboshi - The Animation']
+  })
+  const otomeBox = 'Otome wa Boku ni Koishiteru [Complete]'
+  assert.equal(
+    (await resolveReleaseToTarget(await parseReleaseTitle(otomeBox), otomeTarget, { releaseTitle: otomeBox })).ok,
+    false
+  )
 })
 
 await okAsync('seadex_only misses: Episode-N abs, Hepburn drift, extras packs, S00 OVA', async () => {
@@ -4874,6 +5486,67 @@ await okAsync('seadex_only misses: Episode-N abs, Hepburn drift, extras packs, S
       episodes: 1
     }),
     null
+  )
+  // …but the TV-slot number is still a search/resolve hint for SPECIAL/OVA entries
+  // that ship under the parent series' episode numbering (`Momentary Lily - 14`).
+  assert.equal(tvSlotEpisodeFromTitles(['Momentary Lily Episode 14', 'Momentary Lily SPECIAL']), 14)
+  assert.equal(
+    resolveTvSlotEpisodeForTarget({
+      titles: ['Momentary Lily: Tsuzuite iku Kappou, Kappou!', 'Momentary Lily Episode 14'],
+      format: 'SPECIAL',
+      episodes: 1
+    }),
+    14
+  )
+  assert.ok(titlesLooselyMatch('Momentary Lily Episode 14', 'Momentary Lily'))
+  const momentary = tgt({
+    nextEpisode: 1,
+    latestAired: 1,
+    format: 'SPECIAL',
+    tvSlotEpisode: 14,
+    titles: expandTitleVariants(
+      ['Momentary Lily: Tsuzuite iku Kappou, Kappou!', 'Momentary Lily Episode 14'],
+      { format: 'SPECIAL' }
+    ).titles
+  })
+  assert.deepEqual(
+    await resolveReleaseToTarget(
+      await parseReleaseTitle('[Erai-raws] Momentary Lily - 14 [1080p CR WEBRip HEVC EAC3][MultiSub]'),
+      momentary,
+      { releaseTitle: '[Erai-raws] Momentary Lily - 14 [1080p CR WEBRip HEVC EAC3][MultiSub]' }
+    ),
+    { ok: true, episode: 1 }
+  )
+  assert.equal(
+    (await resolveReleaseToTarget(
+      await parseReleaseTitle('[Erai-raws] Momentary Lily - 01 [1080p CR WEBRip HEVC EAC3][MultiSub]'),
+      momentary,
+      { releaseTitle: '[Erai-raws] Momentary Lily - 01 [1080p CR WEBRip HEVC EAC3][MultiSub]' }
+    )).ok,
+    false,
+    'TV ep 1 must not satisfy the Episode-14 SPECIAL'
+  )
+  // The gate has to hold on a target that never stated its length. Comparing an absent
+  // count against `<= 1` answers false — NaN loses every comparison — and the guard used
+  // to switch itself off on exactly the entries it protects, readmitting parent ep 1.
+  assert.deepEqual(allowedSearchEpisodes({ nextEpisode: 1, tvSlotEpisode: 14, episodes: 1 }), [14])
+  assert.deepEqual(
+    allowedSearchEpisodes({ nextEpisode: 1, latestAired: 1, tvSlotEpisode: 14, episodes: 1 }),
+    [14]
+  )
+  // `mappedEpisode` / `absoluteEpisode` carry the same placeholder 1 on these entries,
+  // so passing them through would put parent ep 1 back in the allowed list.
+  for (const extra of [{ mappedEpisode: 1 }, { absoluteEpisode: 1 }]) {
+    assert.deepEqual(
+      allowedSearchEpisodes({ nextEpisode: 1, latestAired: 1, tvSlotEpisode: 14, episodes: 1, ...extra }),
+      [14],
+      String(Object.keys(extra))
+    )
+  }
+  // A genuine multi-episode entry keeps its own seasonal numbering either way.
+  assert.deepEqual(
+    allowedSearchEpisodes({ nextEpisode: 3, latestAired: 12, tvSlotEpisode: 14, episodes: 12 }),
+    [3, 14]
   )
   assert.equal(
     seasonHintFromTrailingDigit({
@@ -5171,6 +5844,15 @@ await okAsync('a Roman numeral that is the show name is not a season', async () 
   )
   // Overlord II is a real season tag when the target is unmarked Overlord.
   assert.equal(romanSeasonIsTitleIdentity('Overlord II - 01', ['Overlord']), false)
+  // The season *hint* side of the same problem is a list, not a rule. `stripSeasonWords`
+  // reads a trailing Roman numeral as a season for every one of these, and no structural
+  // test separates the name from the tag — asking whether a title contains its own numeral
+  // says yes to all of them. So Combattler V is named, and the real second seasons are not.
+  assert.equal(stripSeasonWords('Chou Denji Robo Combattler V').season, 5)
+  assert.equal(stripSeasonWords('Overlord II').season, 2)
+  assert.equal(titleNumeralIsShowName(1068), true)
+  assert.equal(titleNumeralIsShowName(98437), false)
+  assert.equal(titleNumeralIsShowName(null), false)
   const parsed = await parseReleaseTitle('Chou Denji Robo Combattler V (1976)(480p BD)[scs]')
   const r = await resolveReleaseToTarget(
     parsed,
@@ -5178,6 +5860,29 @@ await okAsync('a Roman numeral that is the show name is not a season', async () 
     { releaseTitle: 'Chou Denji Robo Combattler V (1976)(480p BD)[scs]' }
   )
   assert.equal(r.ok, true)
+  // With the season hint the live AutoGrab target actually carries. `resolve` waives the
+  // Roman numeral at its own season gate, but the title gate runs first and used to
+  // return `no_match` — every release of Combattler V, the only season there is, was
+  // refused as "season 5 ≠ season 1". Found by the live download matrix, not the corpus:
+  // the replay harness never passes `seasonHint`, so it cannot see this.
+  const hinted = await resolveReleaseToTarget(
+    parsed,
+    tgt({
+      nextEpisode: 1,
+      latestAired: 54,
+      seasonHint: 1,
+      titles: ['Chou Denji Robo Combattler V', 'Combattler V']
+    }),
+    { releaseTitle: 'Chou Denji Robo Combattler V (1976)(480p BD)[scs]' }
+  )
+  assert.equal(hinted.ok, true)
+  // The season gate still works where the numeral is a real season tag.
+  assert.equal(
+    releaseMatchesTargetTitles('[HorribleSubs] Overlord II - 01 [1080p]', ['Overlord'], {
+      seasonHint: 1
+    }),
+    false
+  )
   assert.ok(searchSpellingVariants('Chou Denji Robo Combattler V').some((v) => /Robot/i.test(v)))
 
   const lupinParsed = await parseReleaseTitle('[TardS] Lupin III - Master File 3DCG (480p) [95028AE3]')
@@ -5292,6 +5997,64 @@ ok('the elided title is narrower than the canonical it derives from', () => {
   assert.equal(releaseMatchesTargetTitles('Soukyuu no Fafner Dead Aggressor Exodus', [elided], {}), false)
   assert.equal(releaseMatchesTargetTitles('Soukyuu no Fafner Behind The Line', [elided], {}), false)
   assert.equal(releaseMatchesTargetTitles('Soukyuu no Fafner Right of Left', [elided], {}), false)
+})
+await okAsync('the complete run of a film-part series resolves for the part that needs it', async () => {
+  // Measured live: Fafner THE BEYOND Part 3 and Part 4 both missed while Erai's complete
+  // run of the very episodes they are made of sat in the results. Anitomy reads `01 ~ 12`
+  // as the single episode 01, so the prior-cour gate saw a bare arc restarting at 1 and
+  // threw the only usable release away.
+  const target = (part, abs) => ({
+    anilistId: 130033,
+    titles: [
+      `Soukyuu no Fafner: Dead Aggressor - THE BEYOND Part ${part}`,
+      `Fafner THE BEYOND Part ${part}`,
+      `Soukyuu no Fafner THE BEYOND Part ${part}`
+    ],
+    nativeTitles: [],
+    searchQueries: [],
+    progress: 0,
+    nextEpisode: 1,
+    absoluteEpisode: abs,
+    latestAired: 3,
+    episodes: 3,
+    behind: 3,
+    format: 'MOVIE',
+    enabled: true
+  })
+  const check = async (title, t) => resolveReleaseToTarget(await parseReleaseTitle(title), t, { releaseTitle: title })
+  const run = '[Erai-raws] Soukyuu no Fafner: The Beyond - 01 ~ 12 [1080p CR WEB-DL AVC EAC3][MultiSub]'
+  assert.equal((await check(run, target(3, 3))).ok, true)
+  assert.equal((await check(run, target(4, 4))).ok, true)
+  // Exodus is a different 26-episode series under the same franchise head. It must stay
+  // out however the part is numbered — this is the false positive the span waiver opened.
+  const exodus = '[Zurako] Soukyuu no Fafner - Dead Aggressor - Exodus - 01 (BD 1080p)'
+  assert.equal((await check(exodus, target(4, 4))).ok, false)
+})
+ok('a multi-episode film part is placed inside the complete run', () => {
+  // THE BEYOND is four 3-episode parts. Each is its own AniList entry restarting at 1,
+  // while Erai's `01 ~ 12` numbers the same files 1..12, so Part 4 episode 1 is file 10.
+  const beyond = { episodesPerInstallment: 3, span: { lo: 1, hi: 12 }, format: 'MOVIE' }
+  assert.deepEqual(installmentAbsoluteRange({ ...beyond, installment: 4 }), { lo: 10, hi: 12 })
+  assert.deepEqual(installmentAbsoluteRange({ ...beyond, installment: 3 }), { lo: 7, hi: 9 })
+  // Only MOVIE entries carry an installment index in `absoluteEpisode`. Everywhere else
+  // it is a real episode number, and a long enough pack would divide evenly by accident:
+  // a TV Part 2 at absolute 13 against `01 ~ 156` would be read as installment 13 and
+  // sent to episodes 145-156.
+  assert.equal(installmentAbsoluteRange({ installment: 4, episodesPerInstallment: 3, span: { lo: 1, hi: 12 }, format: 'TV' }), null)
+  assert.equal(installmentAbsoluteRange({ installment: 13, episodesPerInstallment: 12, span: { lo: 1, hi: 156 }, format: 'TV' }), null)
+  assert.equal(installmentAbsoluteRange({ installment: 4, episodesPerInstallment: 3, span: { lo: 1, hi: 12 } }), null)
+  // The pack has to corroborate the partition. A run that does not divide evenly into
+  // parts of this size is not an equal partition of this work…
+  assert.equal(installmentAbsoluteRange({ ...beyond, span: { lo: 1, hi: 13 }, installment: 4 }), null)
+  // …and one that stops short never reaches this installment.
+  assert.equal(installmentAbsoluteRange({ ...beyond, span: { lo: 1, hi: 6 }, installment: 4 }), null)
+  // A partial range is not a complete run, so nothing can be counted off from its start.
+  assert.equal(installmentAbsoluteRange({ ...beyond, span: { lo: 4, hi: 15 }, installment: 4 }), null)
+  // Single-episode films keep the ordinary Movie-N path: the installment index already
+  // addresses them, and `Movie 1-6` must not be re-read as an episode partition.
+  assert.equal(installmentAbsoluteRange({ ...beyond, episodesPerInstallment: 1, span: { lo: 1, hi: 6 }, installment: 3 }), null)
+  // Part 1 starts at 1, which is what `nextEpisode` already says.
+  assert.equal(installmentAbsoluteRange({ ...beyond, installment: 1 }), null)
 })
 ok('a complete-run batch is not a prior cour', () => {
   assert.deepEqual(releaseEpisodeSpan('[Erai-raws] Soukyuu no Fafner: The Beyond - 01 ~ 12 [1080p]'), { lo: 1, hi: 12 })

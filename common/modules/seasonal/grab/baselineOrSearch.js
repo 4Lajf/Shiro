@@ -1065,7 +1065,7 @@ export function buildBaselineOrSearchSpecs (target, opts = {}) {
   const ep = Number.isFinite(preferred) && preferred > 0 ? preferred : null
   const alternates = opts.includeAbsolute === false
     ? []
-    : [Number(target.mappedEpisode), Number(target.absoluteEpisode)]
+    : [Number(target.mappedEpisode), Number(target.absoluteEpisode), Number(target.tvSlotEpisode)]
   const episodes = [...new Set([ep, ...alternates].filter((n) => Number.isFinite(n) && n > 0))]
 
   /** @type {Array<{ q: string, role: string, label?: string, episode?: number, wave: 'or' }>} */

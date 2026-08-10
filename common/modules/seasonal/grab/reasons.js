@@ -70,6 +70,14 @@ const REASONS = {
       'Open debug to see which episode numbers were parsed from Nyaa titles.'
     ]
   },
+  junk_extra: {
+    label: 'Creditless OP/ED / promo',
+    summary: 'Matching titles were creditless openings/endings, PVs, or other disc extras — not the episode.',
+    steps: [
+      'AutoGrab skipped NCED/NCOP/creditless singles so they cannot satisfy a normal TV episode.',
+      'If the only uploads are extras, wait for a real episode release or open the search modal to pick a pack that includes the episode.'
+    ]
+  },
   duplicate: {
     label: 'Already grabbed',
     summary: 'This episode (or infohash) was already claimed earlier.',
