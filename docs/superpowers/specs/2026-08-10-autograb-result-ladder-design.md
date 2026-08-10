@@ -1,8 +1,9 @@
 # AutoGrab & Search Modal Result Ladder Design
 
 **Date:** 2026-08-10
-**Status:** Steps 1–5 of §14 built (`d9d5b9a`, `339cfda`, `9a34f08`, `d2233b5`, `b7e3119`);
-steps 6–7 not started. §12's rename landed with step 4.
+**Status:** Steps 1–5 of §14 built (`d9d5b9a`, `339cfda`, `9a34f08`, `d2233b5`, `b7e3119`).
+§12's rename landed with step 4; §13 is done; §4's backing dataset is dropped rather than
+deferred. Steps 6–7 in progress.
 **Scope:** `common/modules/seasonal/grab/**`, the torrent search modal, the download tab, and one app-level banner
 
 ## Summary
@@ -104,6 +105,24 @@ basis. That is why the 794 MiB Your Name AV1 and the MiniMTBB encodes appear at 
 including `MAX_PER_GROUP_IN_TOP` and `MAX_DISC_IN_TOP`, which exist to stop one prolific group or
 the disc tier eating the fill.
 
+### An untagged release is AVC, and only a disc dump is unreadable
+
+Two things the fill inferred from silence, now stated:
+
+- **No codec token means AVC in AAC**, the same default `scoreReleaseQuality` has always applied.
+  A group tags AV1 or HEVC because those are the departure; nobody tags the norm. Reading the
+  absence as a fourth codec called `unknown` made the fill offer a viewer "another kind" that was
+  the same kind, while a genuinely different one waited behind it.
+- **`isIdentifiable` is a raw-disc-image test**, not a did-we-read-anything test. It exists for
+  the measured Death Note / Cowboy Bebop case — `[BDMV] Death Note`, `Steins;Gate 2xBD50 2xBD25`
+  in the top five with no playable episode file in them — and that is a property those rows
+  *have*, not a property the good rows lack. Keying it on missing tokens also swept up
+  `[Group] Show - 04 [1080p]`: the most common shape of release on Nyaa, ruled unreadable and
+  passed over for whichever row happened to spell out `x265`.
+
+Neither changes what AutoGrab takes, because §2 does not consume section 6. What they change is
+how often the modal's row 1 and AutoGrab's pick are the same row — the residual named there.
+
 ### Resolution
 
 Resolution stays a hard gate above every section when the user has chosen one — it is already the
@@ -124,6 +143,22 @@ AutoGrab runs **the same ladder** and takes row 1. Two differences:
    take them. This is a hard filter for AutoGrab, where today `preferredSizeBand` is a soft
    preference in the prelude.
 2. **It keeps the seed-health penalty** (below).
+
+### Section 6 is not consumed by AutoGrab
+
+Sections 1–5 decide on both paths. Section 6 does not, because it is not a ranking — it is a
+*display* device that prefers a kind the rows already on screen have not covered. "A kind not yet
+shown" is a fact about the list, not about the release, so inverted into a pick it says: download
+the best of whatever the first five rows happened to miss. Measured on a WEB pool, consuming it
+handed over a 450 MB HEVC encode while a 1.4 GB row outranked it.
+
+So when no section claims row 1, ranked order stands — which is exactly what "the rest, by
+points" says section 6 is.
+
+**Residual:** on such a pool the modal's row 1 is the fill's pick while AutoGrab takes the ranked
+best, and the two can differ. The fixes in §1 shrink it — the fill no longer skips untagged rows,
+so the kind it is spreading across is the kind the ranking sees — but they do not close it, and
+closing it entirely would mean giving up the spread.
 
 **No fallback.** If the ladder yields nothing AutoGrab may take, it takes nothing and raises a
 banner entry (§10). It never quietly downgrades to something the user did not ask for.
@@ -194,10 +229,20 @@ are ordinary English. Two rules make it safe:
    Portuguese; that is a statement about what the release contains. The same code inside a title
    is a tag, and folds only when it appears in a subtitle-language list that omits English.
 
-A small known-single-language-group list backs up the codes for groups that do not name their
-language. It is a new dataset with the same staleness problem `fansubGroups.json` has — copy that
-file's model: committed seed as the floor, refreshed from a URL, JSON not JS, and any failure
-leaves the committed list in force rather than emptying the set.
+### No known-single-language group list
+
+A backing dataset of groups that sub in one non-English language was planned here and is
+**dropped**. Two things already cover it well enough:
+
+- The group-name codes above, which catch the groups that name their language — and measured
+  against the committed list, fold **0 of 790** English-subbing groups.
+- **Nyaa is queried as `c=1_2`, English-translated**, so the largest source of rows is filtered
+  at the source rather than after the fact.
+
+What is left is the occasional stray from a host with no language category and a group that names
+no language. That is accepted. The alternative is a hand-maintained list of group names with the
+staleness problem `fansubGroups.json` has and no scraper behind it, whose failure mode — folding
+a group that does sub in English — is worse than the strays it would remove.
 
 ---
 
@@ -456,6 +501,10 @@ tile, the per-show verdict pills and `size-gate-probe-summary.json` go with it.
 The report keeps its per-row detail — bands, spans, score arithmetic, what AutoGrab took — without
 a headline number. Nothing replaces it.
 
+**Done**, in `.local/scripts/build-ranking-artifact.mjs` and `.local/tmp-probe-summary.mjs`. The
+amber highlight on the AutoGrab strip survives with a different meaning: it now marks a show where
+AutoGrab took *nothing*, which is a real outcome to find on the page rather than a comparison.
+
 ---
 
 ## 14. Build order
@@ -464,7 +513,7 @@ a headline number. Nothing replaces it.
 2. **The ladder** — sections 1–5 over the existing profile fill as section 6.
 3. **AutoGrab parity** — same ladder, hard size discard, no fallback.
 4. **Dead-swarm and Usenet folds** — both are section-level and independent.
-5. **Language fold** — codes first, known-group list second.
+5. **Language fold** — group-name codes; no backing dataset (§4).
 6. **Per-episode downloads** — the largest piece, and independent of the ladder.
 7. **Banner queue**, then **episode picker**, last because the picker is what the banner opens.
 
@@ -490,10 +539,13 @@ Renaming `remake` and retiring the paths-agree metric are independent and can la
   that completion come from the client rather than from derived piece percentages is
   satisfiable as written.
 
+- **Known-single-language group list: dropped, not deferred.** See §4 — the group-name codes plus
+  Nyaa's `c=1_2` category are the accepted coverage, and an occasional stray from a host with no
+  language category is accepted in exchange for not maintaining a list whose failure mode is
+  hiding an English release.
+
 ### Still open
 
 - **Removal semantics** at child level — stop tracking vs delete from disk.
-- **Known-single-language group list** — needs a source. The scraper behind `fansubGroups.json` is
-  the obvious model but not necessarily the obvious source.
 - **`resolutionFallback` threshold** — "cannot fill the guaranteed slots" is well-defined only
   once the slot count for a given show is known, which depends on which sections collapsed.

@@ -12,7 +12,7 @@ import { isAiringOrJustFinished, airingWindowState, finishedCouldAirIn } from '.
 import { missingEpisodeList, runMissingSequence } from './runMissing.js'
 import { arrangeLadder, varietyProfile, sizeBand, isIdentifiable, crownBestRelease, dedupeByIdentity, episodeMinutesForSize, bytesPerEpisode, filmsCoveredFromTitle, VARIETY_TOP_N } from './variety.js'
 import { isFansubGroup, fansubGroupsForShow, ensureFansubGroups, isValidFansubPayload, resetFansubGroupsForTest } from './fansubTier.js'
-import { detectSourceClass } from './releaseQuality.js'
+import { detectSourceClass, detectCodec, detectAudio } from './releaseQuality.js'
 import { buildSearchQueries } from './searchQueries.js'
 import {
   createSimpleTitles,
@@ -1639,6 +1639,26 @@ ok('size bands measure per episode, not per file', () => {
   assert.ok(varietyProfile(single).endsWith('|huge'), varietyProfile(single))
 })
 
+ok('an untagged release is the same kind as one that spells out AVC', () => {
+  const GB = 1024 ** 3
+  // The score has always read an untagged release as AVC. The profile used to read it as a
+  // fourth codec called `unknown`, so the fill would show a viewer "another kind" that was
+  // in fact the same kind, and make a genuinely different one wait behind it.
+  const untagged = { title: '[G] Show - 01 [1080p]', size: 1.4 * GB }
+  const spelled = { title: '[G] Show - 01 [1080p x264]', size: 1.4 * GB }
+  assert.equal(varietyProfile(untagged), varietyProfile(spelled))
+  assert.ok(varietyProfile(untagged).includes('|avc|'), varietyProfile(untagged))
+  // The assumption is a default, never an override.
+  assert.ok(varietyProfile({ title: '[G] Show - 01 [1080p HEVC]', size: 1.4 * GB }).includes('|hevc|'))
+  assert.ok(varietyProfile({ title: '[G] Show - 01 [1080p AV1]', size: 1.4 * GB }).includes('|av1|'))
+  // …and the detector still answers `''` for callers that have not asked for it, because
+  // "not stated" and "stated as AVC" are different facts to anything reporting on a release.
+  assert.equal(detectCodec('[G] Show - 01 [1080p]'), '')
+  assert.equal(detectCodec('[G] Show - 01 [1080p]', null, { assumeDefaults: true }), 'avc')
+  assert.equal(detectAudio('[G] Show - 01 [1080p]', null, { assumeDefaults: true }), 'aac')
+  assert.equal(detectAudio('[G] Show - 01 [1080p FLAC]', null, { assumeDefaults: true }), 'flac')
+})
+
 ok('size bands scale with episode runtime', () => {
   const MB = 1000 * 1000
   const GiB = 1024 ** 3
@@ -1796,17 +1816,23 @@ ok('unattributed releases do not all count as one group', () => {
   assert.ok(new Set(headSources).size >= 3, `unattributed rows must still spread: ${headSources.join(',')}`)
 })
 
-ok('an unreadable release cannot claim a variety slot', () => {
-  // "Unidentified" is a distinct profile string, so a naive greedy pass treats every
-  // badly-labelled release as a fresh kind worth showing. Measured on Death Note and Cowboy
-  // Bebop that promoted raw disc images — `[BDMV] Death Note`, `Steins;Gate 2xBD50 2xBD25` —
-  // into the top five, which are not even playable episode files.
+ok('a raw disc dump cannot claim a variety slot', () => {
+  // Measured on Death Note and Cowboy Bebop: raw disc images — `[BDMV] Death Note`,
+  // `Steins;Gate 2xBD50 2xBD25` — were taking places in the top five despite containing no
+  // playable episode file. A disc-capacity token is routinely written `2xBD50`, so the
+  // pattern cannot require a word boundary in front of it.
   assert.equal(isIdentifiable({ title: '[BDMV] Death Note' }), false)
   assert.equal(isIdentifiable({ title: 'Steins;Gate (2011) 2xBD50 2xBD25' }), false)
-  assert.equal(isIdentifiable({ title: '[G] Show - 01 (1080p)' }), false, 'resolution alone says nothing about kind')
-  // Either axis is enough to describe it.
+  assert.equal(isIdentifiable({ title: 'Some Show [BD-BOX][BDISO]' }), false)
+  assert.equal(isIdentifiable({ title: 'Some Show 1080p.iso' }), false)
+  // The untagged majority is readable, and this is the case the old predicate got wrong:
+  // `[Group] Show - 04 [1080p]` is the most common shape of release on Nyaa, and naming
+  // neither source nor codec is not evidence of anything — it is AVC, like the score says.
+  assert.equal(isIdentifiable({ title: '[G] Show - 01 (1080p)' }), true)
   assert.equal(isIdentifiable({ title: '[G] Show - 01 (BD 1080p)' }), true)
   assert.equal(isIdentifiable({ title: '[G] Show - 01 [1080p AV1]' }), true)
+  // An encode *of* a disc is not a disc dump — it is the single most common Blu-ray row.
+  assert.equal(isIdentifiable({ title: '[G] Show S01 (BD 1080p x265)' }), true)
 
   const GB = 1024 ** 3
   const c = (group, title, size) => ({ title: `[${group}] ${title}`, parseObject: { release_group: group }, size })
@@ -7446,8 +7472,14 @@ ok('a real fansub release reaches the head of a pool of re-encodes', () => {
   // The case this exists for: a handful of fansub episodes against dozens of re-encodes of
   // the same source. On score alone the fansub is buried — it is rarely the best-scoring
   // row, and the pool is full of near-identical rips that outrank it.
+  //
+  // The rips and the fansub row deliberately have the *same* shape — untagged 1080p at the
+  // same size band, which is what a simulcast pool actually looks like. Give the fansub row
+  // a codec token the rips lack and the control below stops testing anything: section 6's
+  // profile fill would promote it for being a different kind, and the run with the fansub
+  // section disabled would show it anyway.
   const rip = (i) => ({
-    title: `[Erai-raws] Show - 04 [1080p][HEVC]`,
+    title: `[Erai-raws] Show - 04 [1080p]`,
     parseObject: { release_group: `Ripper${i}` },
     seeders: 500 - i,
     size: 1400 * 1000 * 1000

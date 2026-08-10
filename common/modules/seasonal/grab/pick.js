@@ -570,11 +570,12 @@ export async function pickAcceptableRelease (items, target, settings = getSeason
    *
    * **Section 6 is deliberately not consumed.** It is "the rest, ranked by points", and the
    * profile fill that orders it is a *display* device: it spreads the head across kinds so
-   * the mini and tiny tier stay reachable, skipping rows it cannot describe and preferring
-   * kinds it has not shown yet. Read as a pick that inverts into nonsense — a plain
-   * `[Group] Show - 04 [1080p]` row carries neither source nor codec token, so `isIdentifiable`
-   * passes over the single most common shape of release on Nyaa, and AutoGrab would take a
-   * lower-ranked row for having a codec in its name. So when no section made a claim, the
+   * the mini and tiny tier stay reachable, preferring kinds it has not shown yet. Read as a
+   * pick it inverts into nonsense, because "a kind not yet on screen" is a statement about
+   * the list and not about the release — the row it promotes is the best of a kind the
+   * *first five rows* did not happen to cover, which is a reason to show something and never
+   * a reason to download it unattended. Measured on a WEB pool, consuming it handed over a
+   * 450 MB HEVC encode while a 1.4 GB row outranked it. So when no section made a claim, the
    * ranked order stands, which is what "the rest by points" says.
    */
   const arranged = arrangeLadder(accepted.slice(), {

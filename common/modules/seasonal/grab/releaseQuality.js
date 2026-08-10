@@ -77,17 +77,35 @@ export function buildQualityBreakdown (title, parsed = null, opts = {}) {
 }
 
 /**
+ * What a release is encoded as when it does not say.
+ *
+ * The scorer has always answered this — `assumeDefaults` above — and the answer is not a
+ * guess so much as the format the untagged majority actually ships: an untagged 1080p anime
+ * release is H.264 video in AAC audio, which is why a group bothers tagging AV1 or HEVC and
+ * does not bother tagging AVC.
+ *
+ * Exported because the *detectors* used to disagree with the scorer. `detectCodec` returned
+ * `''`, so anything reading a codec label straight from a title treated the most common shape
+ * of release on Nyaa — `[Group] Show - 04 [1080p]` — as an unreadable row, while the score it
+ * was ranked by had already called it AVC.
+ */
+export const ASSUMED_CODEC = 'avc'
+export const ASSUMED_AUDIO = 'aac'
+
+/**
  * @param {string} [title]
  * @param {any} [parsed]
+ * @param {{ assumeDefaults?: boolean }} [opts] `assumeDefaults` returns `ASSUMED_CODEC`
+ *   instead of `''` for a release carrying no codec token, matching `scoreReleaseQuality`.
  * @returns {string} 'av1' | 'hevc' | 'avc' | 'mpeg' | ''
  */
-export function detectCodec (title, parsed = null) {
+export function detectCodec (title, parsed = null, opts = {}) {
   const hay = buildHaystack(title, parsed)
   if (/\bAV1\b/.test(hay)) return 'av1'
   if (/\b(?:HEVC|H\.?265|X265|H265)\b/.test(hay)) return 'hevc'
   if (/\b(?:AVC|H\.?264|X264|H264)\b/.test(hay)) return 'avc'
   if (/\b(?:MPEG-?2|XVID|DIVX)\b/.test(hay)) return 'mpeg'
-  return ''
+  return opts.assumeDefaults ? ASSUMED_CODEC : ''
 }
 
 /**
@@ -122,9 +140,10 @@ export function detectSourceClass (title, parsed = null) {
 /**
  * @param {string} [title]
  * @param {any} [parsed]
+ * @param {{ assumeDefaults?: boolean }} [opts] see `detectCodec`
  * @returns {string} 'flac' | 'opus' | 'eac3' | 'aac' | 'ac3' | 'mp3' | ''
  */
-export function detectAudio (title, parsed = null) {
+export function detectAudio (title, parsed = null, opts = {}) {
   const hay = buildHaystack(title, parsed)
   if (/\b(?:FLAC|TRUEHD|TRUE-HD|DTS-?HD(?:\s*MA)?|DTSMA|MLP)\b/.test(hay)) return 'flac'
   if (/\bOPUS\b/.test(hay)) return 'opus'
@@ -133,7 +152,34 @@ export function detectAudio (title, parsed = null) {
   if (/\bAAC\b/.test(hay)) return 'aac'
   if (/\b(?:AC-?3|DD(?:\d(?:\.\d)?)?)\b/.test(hay)) return 'ac3'
   if (/\bMP3\b/.test(hay)) return 'mp3'
-  return ''
+  return opts.assumeDefaults ? ASSUMED_AUDIO : ''
+}
+
+/**
+ * A disc dumped whole, rather than a release of episodes.
+ *
+ * `[BDMV] Death Note`, `Steins;Gate 2xBD50 2xBD25`, a `.iso` of a Blu-ray: these carry no
+ * playable episode file at all — the viewer gets a directory tree with an `.m2ts` stream per
+ * title and no idea which is which. They are legitimate to *offer*, and they rank on their
+ * own merits; what they must not do is claim one of the slots the head reserves for showing
+ * a viewer a different **kind** of release, because "a raw disc" is not a kind anyone is
+ * choosing between when they pick an encode.
+ *
+ * This used to be caught by accident: a disc dump names no codec and its `BDMV` / `BD50`
+ * tokens are not the `BD` the source detector looks for, so it fell out of a predicate that
+ * was really asking "did we read anything at all?". Naming it directly is what lets that
+ * predicate stop rejecting ordinary untagged releases along with it.
+ *
+ * @param {string} [title]
+ * @param {any} [parsed]
+ * @returns {boolean}
+ */
+export function isRawDiscImage (title, parsed = null) {
+  const hay = buildHaystack(title, parsed)
+  // Disc-capacity notation is routinely written `2xBD50`, so a leading word boundary would
+  // miss the multi-disc case that names it most explicitly.
+  if (/BD(?:25|50|66|100)\b/.test(hay)) return true
+  return /\b(?:BDMV|BDISO|DVDISO|ISO|VIDEO_TS|AVCHD)\b/.test(hay) || /\.ISO\b/.test(hay)
 }
 
 /**
