@@ -20,6 +20,7 @@
   import MinimizeModal from '@/modals/MinimizeModal.svelte'
   import Status from '@/components/Status.svelte'
   import DownloadDrawer from '@/routes/library/components/DownloadDrawer.svelte'
+  import DecisionBanner from '@/components/banner/DecisionBanner.svelte'
   import { status } from '@/modules/networking.js'
   import { Toaster } from 'svelte-sonner'
   import { onMount, onDestroy } from 'svelte'
@@ -76,6 +77,7 @@
       <Router bind:statusTransition={$statusTransition} />
     </div>
     {#if !isFullscreen}
+      <DecisionBanner />
       <DownloadDrawer />
     {/if}
   </div>
