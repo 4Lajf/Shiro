@@ -84,6 +84,7 @@ import { DEFAULT_SEASONAL } from '../defaults.js'
 import { explicitEpisodeFromTitle, isReleaseExtraTitle, parseReleaseTitle, applyIndexerMetadata } from '../../anime/anitomyParse.js'
 import { episodeFromFileName, episodesFromFileName, explicitEpisodesFromTitle, wantedEpisodeFileIndexes, isDedicatedJunkExtraTitle } from '../../anime/episodeFromName.js'
 import { describeEpisodeFiles } from '../../anime/episodeFiles.js'
+import { pendingDecisions, pruneDismissed, decisionKey } from './pendingDecisions.js'
 import {
   animetoshoRows,
   mapAnimetoshoRow,
@@ -4203,6 +4204,70 @@ ok('only the wanted episode is taken out of a pack', () => {
   assert.deepEqual(wantedEpisodeFileIndexes(pack, []), [])
   assert.deepEqual(wantedEpisodeFileIndexes(pack, [99]), [])
   assert.deepEqual(wantedEpisodeFileIndexes(['Some Show [1080p].mkv'], [1]), [])
+})
+
+console.log('pending decisions')
+ok('a miss becomes a decision a day after the episode aired, and a held one never does', () => {
+  const HOUR = 60 * 60 * 1000
+  const now = Date.parse('2026-08-10T12:00:00Z')
+  const ev = (over, extra = {}) => ({
+    anilistId: 1,
+    episode: 4,
+    status: 'skipped',
+    reason: 'no_match',
+    updatedAt: now - over,
+    ...extra
+  })
+  const aired = (over) => () => now - over
+
+  // The clock is the episode's airing time, not the attempt.
+  assert.equal(pendingDecisions([ev(0)], { now, airedAt: aired(23 * HOUR) }).length, 0)
+  assert.equal(pendingDecisions([ev(0)], { now, airedAt: aired(25 * HOUR) }).length, 1)
+
+  // A ladder hold is "this group is late", not "this group is not coming". Asking the user
+  // to decide while the sweep is still widening the ladder every poll is the failure mode
+  // the 24-hour clock exists to avoid, and it would fire on every airing show at once.
+  const held = ev(0, { reason: 'wrong_group', detail: { heldUntil: now + HOUR } })
+  assert.equal(pendingDecisions([held], { now, airedAt: aired(72 * HOUR) }).length, 0)
+  // Once the hold's own deadline passes, the group not showing up is evidence.
+  const expired = ev(0, { reason: 'wrong_group', detail: { heldUntil: now - HOUR } })
+  assert.equal(pendingDecisions([expired], { now, airedAt: aired(72 * HOUR) }).length, 1)
+  // A hold that never says when it ends is still a hold.
+  const openEnded = ev(0, { reason: 'wrong_group' })
+  assert.equal(pendingDecisions([openEnded], { now, airedAt: aired(72 * HOUR) }).length, 0)
+
+  // In-flight and finished rows are not decisions, and neither is a download the user paused.
+  for (const status of ['queued', 'downloading', 'ready', 'matched', 'candidate']) {
+    assert.equal(pendingDecisions([ev(0, { status })], { now, airedAt: aired(72 * HOUR) }).length, 0, status)
+  }
+  assert.equal(pendingDecisions([ev(0, { reason: 'paused' })], { now, airedAt: aired(72 * HOUR) }).length, 0)
+  // `failed` is retriable, and is still a decision — nothing else is going to make it.
+  assert.equal(pendingDecisions([ev(0, { status: 'failed' })], { now, airedAt: aired(72 * HOUR) }).length, 1)
+
+  // Dismissal is per episode, never per show.
+  const two = [ev(0), ev(0, { episode: 5 })]
+  const kept = pendingDecisions(two, { now, airedAt: aired(72 * HOUR), dismissed: [decisionKey(1, 4)] })
+  assert.deepEqual(kept.map((d) => d.episode), [5])
+
+  // Oldest first: a list that reshuffles as new misses arrive is one nobody works through.
+  const byAge = pendingDecisions(
+    [ev(0, { episode: 9 }), ev(0, { episode: 2 })],
+    { now, airedAt: (e) => now - (e.episode === 9 ? 30 * HOUR : 200 * HOUR) }
+  )
+  assert.deepEqual(byAge.map((d) => d.episode), [2, 9])
+})
+
+ok('a dismissal does not outlive the miss it silenced', () => {
+  // Dismissing episode 4 and then grabbing it must not silence the *next* time episode 4
+  // misses — that is the one case where the user would genuinely want asking again.
+  const dismissed = [decisionKey(1, 4), decisionKey(1, 5)]
+  const queue = [
+    { anilistId: 1, episode: 4, status: 'ready', updatedAt: 1 },
+    { anilistId: 1, episode: 5, status: 'skipped', reason: 'no_match', updatedAt: 1 }
+  ]
+  assert.deepEqual(pruneDismissed(dismissed, queue), [decisionKey(1, 5)])
+  assert.deepEqual(pruneDismissed(dismissed, []), [])
+  assert.deepEqual(pruneDismissed([], queue), [])
 })
 
 console.log('per-episode downloads')

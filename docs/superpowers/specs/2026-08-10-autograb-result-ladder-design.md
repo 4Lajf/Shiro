@@ -1,9 +1,9 @@
 # AutoGrab & Search Modal Result Ladder Design
 
 **Date:** 2026-08-10
-**Status:** Steps 1–5 of §14 built (`d9d5b9a`, `339cfda`, `9a34f08`, `d2233b5`, `b7e3119`).
-§12's rename landed with step 4; §13 is done; §4's backing dataset is dropped rather than
-deferred. Steps 6–7 in progress.
+**Status:** Steps 1–6 of §14 built, and step 7's banner queue. §12's rename landed with step 4;
+§13 is done; §4's backing dataset is dropped rather than deferred. Outstanding: §9's picker as a
+distinct surface, and §8's per-child `[play]` — both blocked on identity/plumbing named in place.
 **Scope:** `common/modules/seasonal/grab/**`, the torrent search modal, the download tab, and one app-level banner
 
 ## Summary
@@ -388,6 +388,24 @@ confidence value — they either resolve or do not. The trigger is therefore *re
 nothing*, which is well-defined today. A softer "resolved but low confidence" trigger would need a
 new signal and is out of scope for v1.
 
+### Not built, and what it needs
+
+The goal this section serves — *a resolution failure is a decision the user is asked to make,
+never a silent skip* — is met by §10. `resolve.js` reports its failures as `wrong_episode` /
+`no_match` skips, those rows are exactly what the decision queue collects, and the banner entry
+opens the search modal for the episode. What is missing is the picker as a distinct surface, in
+the two places it would be better than the modal:
+
+- **"Wrong episode?" on a download child.** The valuable half — re-point the mapping to another
+  file in the same torrent, so a completed twelve-episode pack is not discarded to fix a
+  pointer. Blocked on identity, not on UI: `animehash` keys per-file mappings by `fileHash`,
+  and `describeEpisodeFiles` reports a file index. Re-pointing the *selection* without also
+  re-pointing that mapping would download the right file and go on labelling it as the wrong
+  episode, which is worse than the whole-pack fallback it would be fixing.
+- **A picker inline in the search modal.** The modal is always opened *for* an episode, so
+  `search.episode` is never unknown on that path. The trigger described above belongs to the
+  unattended and context-menu paths, which have no modal open to host a sub-modal.
+
 ---
 
 ## 10. Missing group → banner queue
@@ -419,6 +437,28 @@ unusable at 28 episodes. So:
 already reports what it is waiting for and when that widens. The 24-hour clock must not fire while
 the ladder is still legitimately waiting — the banner is for "this group is not coming", not "this
 group is late".
+
+### What is built
+
+`pendingDecisions.js` is the rule and `decisionQueue.js` the store around it; `DecisionBanner`
+is one bar in the app shell, above the download drawer, carrying the count and opening the list.
+
+- **The queue is derived from the ledger, not a second record.** A decision is a `skipped` or
+  `failed` grab event whose episode aired more than 24 hours ago. Nothing needs writing when a
+  grab misses, and a decision resolves itself the moment its row stops being a miss.
+- **The clock has three sources**, in the order they are trustworthy: the AniList schedule node;
+  the epoch for a show that is no longer releasing, so a back-catalogue miss is a decision at
+  once; and the row's own timestamp when the show is airing but the schedule is not in cache —
+  common, because the lean bulk list query carries no `airingSchedule`.
+- **A ladder hold never fires**, including one that does not say when it ends. Only a hold whose
+  own `heldUntil` has passed counts as evidence that the group is not coming.
+- **Dismissal is per episode and does not outlive its row.** Once the episode is grabbed or
+  drops out of the ledger the key is pruned, so a *later* miss of the same episode asks again.
+
+**An entry opens the search modal for that episode, not the picker.** For the decisions that
+actually accumulate — no release, no seeders, nothing from your group, everything out of band —
+the choice being asked for is *which release*, and that is the modal's whole job. The picker
+answers a different question (§9).
 
 ---
 
