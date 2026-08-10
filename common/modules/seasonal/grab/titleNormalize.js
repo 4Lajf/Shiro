@@ -3683,6 +3683,39 @@ export function romanSeasonIsTitleIdentity (releaseTitle, targetTitles) {
 }
 
 /**
+ * Shows whose title ends in a numeral that belongs to the *name*, where `stripSeasonWords`
+ * would otherwise lift it as a season the show does not have.
+ *
+ * Hardcoded on the AniList id, deliberately. Nothing in the string separates
+ * `Chou Denji Robo Combattler V` — one 54-episode season, the V is the mecha — from
+ * `Overlord II`, a real second season: both are a title followed by a Roman numeral, and
+ * both answer the same way to every structural test. The general form of this rule was
+ * tried and reverted: asking `romanSeasonIsTitleIdentity(title, [title])` asks whether a
+ * title contains its own numeral, which is true for all of them, and it stripped the
+ * season hint from `Overlord II`, `Ajin: Demi-Human II` and `Log Horizon II` alike.
+ *
+ * So this stays a list. One wrong entry costs one show, and a missing one costs a line.
+ * Keep the reason next to each id.
+ *
+ * @type {Set<number>}
+ */
+const TITLE_NUMERAL_IS_SHOW_NAME = new Set([
+  // Chou Denji Robo Combattler V. ani.zip says season 1; the title reads as "season 5", and
+  // a season-5 target refuses the show's own releases — `… Combattler V S01` is season 1 —
+  // leaving only dead rows, which surfaces as the misleading `no_seeders`.
+  1068
+])
+
+/**
+ * True when this show's title numeral is part of its name rather than a season number.
+ * @param {number | string | null | undefined} anilistId
+ * @returns {boolean}
+ */
+export function titleNumeralIsShowName (anilistId) {
+  return TITLE_NUMERAL_IS_SHOW_NAME.has(Number(anilistId))
+}
+
+/**
  * True when `seasonNum` is a title-identity digit on the target (Macross 7 / Wild 7),
  * not a Season N tag. Mirrors `romanSeasonIsTitleIdentity` for Arabic digits that
  * `releaseSeasonFromTitle` otherwise lifts as seasons.

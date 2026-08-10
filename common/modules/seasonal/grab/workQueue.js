@@ -5,7 +5,7 @@ import { getSeasonalSettings } from '../settings.js'
 import { anilistClient } from '@/modules/providers/anilist/anilist.js'
 import { collectScheduleEntries, startOfLocalDay } from '../weekSchedule.js'
 import { isAiringOrJustFinished, airingWindowState } from './airing.js'
-import { collectTitleSources, expandTitleVariants, stripSeasonWords, titlesFromAniMappings, localeTitleKeys, seasonHintFromTrailingDigit, declaredSeasonFromMediaTitle, nativeTitlesFor, romanSeasonIsTitleIdentity } from './titleNormalize.js'
+import { collectTitleSources, expandTitleVariants, stripSeasonWords, titlesFromAniMappings, localeTitleKeys, seasonHintFromTrailingDigit, declaredSeasonFromMediaTitle, nativeTitlesFor, titleNumeralIsShowName } from './titleNormalize.js'
 import {
   absoluteFromMappings,
   mappedEpisodeFromMappings,
@@ -73,23 +73,10 @@ function resolveSeasonHint (media, mappings, episode) {
     stripSeasonWords(romaji).season ||
     stripSeasonWords(english).season ||
     null
-  // A Roman numeral in the title (Combattler V, Lupin III) that `stripSeasonWords` read as
-  // a season number should be ignored — it's part of the show's name, not a cour marker.
-  // ani.zip reports the correct season (1) for these shows. Only apply the title-inferred
-  // season when it's genuinely a title word ("Season 2") or an Arabic digit not in the name.
-  const titleContainsRomanSeasonMarker =
-    fromTitle &&
-    Number.isFinite(fromTitle) &&
-    fromTitle > 0 &&
-    fromTitle <= 26 &&
-    romanSeasonIsTitleIdentity(romaji || english, [romaji, english].filter(Boolean))
   // Title "2nd Season" / "Season 2" wins when mappings under-report (NieR Part 2).
-  if (
-    fromTitle &&
-    fromTitle > 1 &&
-    (!fromMap || fromMap < fromTitle) &&
-    !titleContainsRomanSeasonMarker
-  ) {
+  // …except where that numeral is the show's own name (Combattler V). Keyed on the AniList
+  // id — see `titleNumeralIsShowName`, which explains why this one is not inferable.
+  if (fromTitle && fromTitle > 1 && (!fromMap || fromMap < fromTitle) && !titleNumeralIsShowName(media?.id)) {
     return fromTitle
   }
   // OVA/ONA/SPECIAL: ani.zip "season" is often the parent franchise slot

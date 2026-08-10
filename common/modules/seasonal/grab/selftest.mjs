@@ -64,6 +64,7 @@ import {
   movieInstallmentFromRelease,
   isFranchiseCompleteMoviePack,
   romanSeasonIsTitleIdentity,
+  titleNumeralIsShowName,
   declaredSeasonFromMediaTitle,
   releaseCarriesNativeTitle,
   nativeTitlesFor,
@@ -5657,6 +5658,15 @@ await okAsync('a Roman numeral that is the show name is not a season', async () 
   )
   // Overlord II is a real season tag when the target is unmarked Overlord.
   assert.equal(romanSeasonIsTitleIdentity('Overlord II - 01', ['Overlord']), false)
+  // The season *hint* side of the same problem is a list, not a rule. `stripSeasonWords`
+  // reads a trailing Roman numeral as a season for every one of these, and no structural
+  // test separates the name from the tag — asking whether a title contains its own numeral
+  // says yes to all of them. So Combattler V is named, and the real second seasons are not.
+  assert.equal(stripSeasonWords('Chou Denji Robo Combattler V').season, 5)
+  assert.equal(stripSeasonWords('Overlord II').season, 2)
+  assert.equal(titleNumeralIsShowName(1068), true)
+  assert.equal(titleNumeralIsShowName(98437), false)
+  assert.equal(titleNumeralIsShowName(null), false)
   const parsed = await parseReleaseTitle('Chou Denji Robo Combattler V (1976)(480p BD)[scs]')
   const r = await resolveReleaseToTarget(
     parsed,
