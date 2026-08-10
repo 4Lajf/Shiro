@@ -42,7 +42,8 @@ export function absoluteFromMappings (mappings, seasonEpisode) {
  *   episode?: number,
  *   titles?: string[],
  *   format?: string,
- *   episodes?: number | null
+ *   episodes?: number | null,
+ *   priorPartEpisodes?: number | null
  * }} opts
  * @returns {number | null}
  */
@@ -52,15 +53,18 @@ export function resolveAbsoluteEpisodeForTarget (opts = {}) {
     episode = 1,
     titles = [],
     format = '',
-    episodes = null
+    episodes = null,
+    priorPartEpisodes = null
   } = opts
   const fmt = String(format || '').toUpperCase()
   const epCount = Number(episodes)
   const isMovieLike = epCount <= 1 || fmt === 'MOVIE'
-  let fromMap = absoluteFromMappings(mappings, episode)
+  const fromMap = absoluteFromMappings(mappings, episode)
   if (!isMovieLike) {
     // Multi-ep OVA/ONA: ani.zip franchise absolutes (3x3 Eyes Seima Densetsu → 5)
     // are not season-relative and poison the installment / wrong_episode gates.
+    // Nothing downstream may guess in their place either — the point is that this
+    // entry's numbering is unknown, not that it is something else.
     if (
       fromMap != null &&
       Number.isFinite(epCount) &&
@@ -68,23 +72,23 @@ export function resolveAbsoluteEpisodeForTarget (opts = {}) {
       fromMap > epCount &&
       (fmt === 'OVA' || fmt === 'ONA' || fmt === 'SPECIAL')
     ) {
-      fromMap = null
+      return null
     }
     if (fromMap != null) return fromMap
-    // Part/Cour split with equal-length cours and no ani.zip absolute: fansubs keep
-    // counting (`Bing Zhu Qi Hun Part 2` ep 1 → 13). Movies keep installment indexes
-    // via the branch below — this offset is only for multi-ep TV/ONA/OVA entries.
+    // Cour 2 with no ani.zip absolute: fansubs keep counting across the split, so
+    // `Bing Zhu Qi Hun Part 2` episode 1 ships as `- 13`. That offset is the prequel's
+    // length and nothing else — assuming both cours are the same size gets 13 for a
+    // 13+12 split whose real answer is 14, and a wrong absolute is worse than none
+    // because `allowedSearchEpisodes` hands it to the wrong-episode gate as acceptable.
+    // So it is computed from the prior part's own episode count or not at all.
+    //
+    // Cour 3+ would need every earlier part's length, which relations do not give
+    // without walking the chain; those keep returning null.
     const part = partSplitFromTitles(titles || [])
+    const prior = Number(priorPartEpisodes)
     const ep = Number(episode)
-    if (
-      part != null &&
-      part > 1 &&
-      Number.isFinite(epCount) &&
-      epCount > 1 &&
-      Number.isFinite(ep) &&
-      ep >= 1
-    ) {
-      return (part - 1) * epCount + ep
+    if (part === 2 && Number.isFinite(prior) && prior > 0 && Number.isFinite(ep) && ep >= 1) {
+      return prior + ep
     }
     return null
   }
@@ -93,6 +97,21 @@ export function resolveAbsoluteEpisodeForTarget (opts = {}) {
   if (fromTitle != null) return fromTitle
   if (fromMap != null && fromMap > 1) return null
   return fromMap
+}
+
+/**
+ * Whether a target is known to hold more than one episode.
+ *
+ * Deliberately not `Number(latestAired) <= 1` inverted: both counts can be absent, and a
+ * comparison against NaN answers "no" to every question asked of it. A target that has
+ * not said how long it is reads as single here, which is the safe answer for the TV-slot
+ * gates — they tighten what a single-entry work will accept.
+ *
+ * @param {{ latestAired?: number, episodes?: number | null }} target
+ * @returns {boolean}
+ */
+export function isMultiEpisode (target) {
+  return Number(target?.latestAired) > 1 || Number(target?.episodes) > 1
 }
 
 /**
@@ -221,10 +240,11 @@ export function allowedSearchEpisodes (target) {
   // Single-entry SPECIAL/OVA with a TV-slot synonym: seasonal `nextEpisode` is a
   // placeholder 1. Accepting/searching it grabs parent-series ep 1 instead of the
   // extras entry (`Momentary Lily - 01` ≠ `Episode 14`).
-  const tvSlotOnly =
-    hasTvSlot &&
-    Number(target.latestAired) <= 1 &&
-    !(Number.isFinite(Number(target.episodes)) && Number(target.episodes) > 1)
+  //
+  // Written as "not more than one" rather than `<= 1`: a target assembled without
+  // `latestAired` compares NaN, `NaN <= 1` is false, and the whole guard would quietly
+  // switch itself off on the targets it exists to protect.
+  const tvSlotOnly = hasTvSlot && !isMultiEpisode(target)
 
   if (numbering === 'absolute') {
     if (hasAbs) push(abs)
@@ -242,8 +262,10 @@ export function allowedSearchEpisodes (target) {
 
   if (tvSlotOnly) {
     push(tvSlot)
-    if (hasMapped && mapped !== tvSlot) push(mapped)
-    if (hasAbs && abs !== tvSlot) push(abs)
+    // `mappedEpisode` / `absoluteEpisode` are the same placeholder 1 on these entries
+    // often enough that letting them through reopens the hole this branch just closed.
+    if (hasMapped && mapped !== tvSlot && mapped > 1) push(mapped)
+    if (hasAbs && abs !== tvSlot && abs > 1) push(abs)
     return out
   }
 

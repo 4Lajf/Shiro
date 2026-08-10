@@ -5,7 +5,7 @@ import { releaseMatchesTargetTitles, releaseSeasonFromTitle, releaseSeasonSpan, 
 import { explicitEpisodeFromTitle, isDedicatedJunkExtraTitle } from '../../anime/episodeFromName.js'
 import { extrasParentTitles, extrasKindFromTitles, releaseMatchesExtrasKind, releaseMatchesExtrasParent } from './baselineOrSearch.js'
 import { mapEpisode, findSourceMappingTo } from './relations.js'
-import { allowedSearchEpisodes, installmentAbsoluteRange } from './episodeMapping.js'
+import { allowedSearchEpisodes, installmentAbsoluteRange, isMultiEpisode } from './episodeMapping.js'
 import { parseEpisodeField, episodeFieldCoversTarget, seadexAllowsMissingEpisode } from './episodeField.js'
 
 export { parseEpisodeField, episodeFieldCoversTarget, seadexAllowsMissingEpisode } from './episodeField.js'
@@ -391,6 +391,10 @@ async function resolveReleaseToTargetUncached (parsed, target, opts = {}) {
     seasonHint: target.seasonHint,
     partHint: wantPart || undefined,
     wantedEpisodes,
+    // Which of `wantedEpisodes` is the season-relative one. The part gate's continuous
+    // waiver needs to tell a prior cour's own numbering apart from this cour's absolute,
+    // and both sit in the same list.
+    seasonalEpisode: Number(target.nextEpisode) || undefined,
     // Read off the fullest text available. The title gate that needs it runs against
     // `rawTitle`, which anitomy has already stripped of the "- 01 ~ 12" run the batch
     // declares, so deriving it there would always come back empty.
@@ -839,8 +843,7 @@ async function resolveReleaseToTargetUncached (parsed, target, opts = {}) {
     // SPECIAL/OVA with a TV-slot synonym: `nextEpisode` is a placeholder 1 and must not
     // accept parent-series ep 1. Only the slot number (or other allowed abs) counts.
     const tvSlot = Number(target.tvSlotEpisode)
-    const tvSlotGates =
-      Number.isFinite(tvSlot) && tvSlot > 1 && Number(target.latestAired) <= 1
+    const tvSlotGates = Number.isFinite(tvSlot) && tvSlot > 1 && !isMultiEpisode(target)
     if (tvSlotGates) {
       if (ep === tvSlot || allowed.includes(ep)) {
         return { ok: true, episode: Number.isFinite(seasonEp) ? seasonEp : 1 }
