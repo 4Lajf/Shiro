@@ -419,7 +419,16 @@
       debug(`Removed matching type exclusions for ${resolvedFiles - videoFiles?.length} video files`, fileListToDebug(videoFiles))
     }
 
-    const newPlaying = await findPreferredPlaybackMedia(videoFiles, targetFile)
+    const wantHash = typeof nowPlaying.value?.fileHash === 'string' ? nowPlaying.value.fileHash : ''
+    // One-shot pin: consume it before findPreferredPlaybackMedia so a later files republish
+    // (metadata refresh, peer churn) does not keep forcing the same child forever.
+    if (wantHash && nowPlaying.value?.fileHash === wantHash) {
+      const { fileHash: _pin, ...rest } = nowPlaying.value
+      nowPlaying.set(rest)
+    }
+
+    const pinned = wantHash ? videoFiles.find((file) => file.fileHash === wantHash) : null
+    const newPlaying = await findPreferredPlaybackMedia(videoFiles, pinned || targetFile)
     debug(`Found preferred playback media: ${newPlaying?.media?.id}:${newPlaying?.media?.title?.userPreferred} ${newPlaying?.episode}`)
 
     const filtered = newPlaying?.media && videoFiles.filter(file => (file.media?.media?.id && file.media?.media?.id === newPlaying?.media?.id) || !file.media?.media?.id)
@@ -444,7 +453,12 @@
     processed.set([...result, ...otherFiles])
     processedFiles.set([...sortFiles(videoFiles, newPlaying)])
     await tick()
-    const file = (newPlaying?.episode && (result.find(({ media }) => media.episode === newPlaying.episode) || result.find(({ media }) => media.episode === 1))) || result[0]
+    // A pinned fileHash wins over episode matching — the download list's "wrong episode?"
+    // path exists precisely because the parser's number can disagree with the row you clicked.
+    const file = (pinned && (result.includes(pinned) || videoFiles.includes(pinned)) && pinned) ||
+      (wantHash && result.find((f) => f.fileHash === wantHash)) ||
+      (newPlaying?.episode && (result.find(({ media }) => media.episode === newPlaying.episode) || result.find(({ media }) => media.episode === 1))) ||
+      result[0]
     if (!file) throw new Error('No playable files were detected in this torrent. Choose another release.')
     playFile(file || 0)
     await handleMedia(file?.media, newPlaying)

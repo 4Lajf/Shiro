@@ -158,7 +158,9 @@ points" says section 6 is.
 **Residual:** on such a pool the modal's row 1 is the fill's pick while AutoGrab takes the ranked
 best, and the two can differ. The fixes in §1 shrink it — the fill no longer skips untagged rows,
 so the kind it is spreading across is the kind the ranking sees — but they do not close it, and
-closing it entirely would mean giving up the spread.
+closing it entirely would mean giving up the spread. One residual *was* closed separately:
+AutoGrab now refuses a raw disc dump (`isIdentifiable` / `raw_disc`) even when it outscores every
+encode, matching the modal's refusal to promote those rows into the guaranteed head.
 
 **No fallback.** If the ladder yields nothing AutoGrab may take, it takes nothing and raises a
 banner entry (§10). It never quietly downgrades to something the user did not ask for.
@@ -518,11 +520,15 @@ them makes the row unreadable. Three roles:
 |---|---|---|
 | **Provenance** | Section badges, `FANSUB`, service tag | Saturated; one hue family |
 | **Shape** | Resolution, codec, audio, size band, batch | Low contrast — the `termMapping` colour, dimmed |
-| **Verdict** | `Best Release`, `re-encode`, dead, superseded, `not configured` | Existing `--success-*` / `--danger-*` / `--warning-*` |
+| **Verdict** | `Best Release`, `re-encode`, `raw disc`, dead, superseded, `not configured` | Existing `--success-*` / `--danger-*` / `--warning-*` |
 
 The rule that keeps it legible: **only provenance and verdict saturate.** Shape chips are the
 numerous ones and must recede. Every badge keeps its text, so hue is never the only carrier of
 meaning.
+
+`raw disc` marks a whole-disc image (BDMV / ISO / BD50) that the modal still lists but AutoGrab
+will not take. It sits with the other verdict badges, in warning amber — distinct from a Blu-ray
+*encode* that merely says `BD` in its title.
 
 ### New metadata badges
 

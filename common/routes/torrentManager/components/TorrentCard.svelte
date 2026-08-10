@@ -1,5 +1,5 @@
 <script>
-  import { Database, Clapperboard, Projector, EllipsisVertical, ChevronRight, ChevronLeft, ChevronDown, X, PencilLine } from 'lucide-svelte'
+  import { Database, Clapperboard, Projector, EllipsisVertical, ChevronRight, ChevronLeft, ChevronDown, X, PencilLine, Play } from 'lucide-svelte'
   import { onDestroy, onMount, tick } from 'svelte'
   import { settings } from '@/modules/settings.js'
   import { fastPrettyBytes } from '@/modules/util.js'
@@ -320,6 +320,23 @@
     })
   }
 
+  /**
+   * Play this child file, not whichever episode the parser / list-status would prefer.
+   *
+   * `add` promotes an already-staging torrent into the player and republishes its files;
+   * `fileHash` is the pin MediaHandler honours so the whole-pack fallback still plays the
+   * row you clicked rather than the first mis-labelled one.
+   */
+  function playRow (row) {
+    const media = resolvedId ? $mediaCache[resolvedId] : null
+    if (!infoHash || !media || !row.fileHash) return
+    add(infoHash, {
+      media,
+      episode: row.episode,
+      fileHash: row.fileHash
+    }, infoHash)
+  }
+
   function dropRow (row) {
     if (!infoHash) return
     const label = row.episode != null ? `episode ${row.episode}` : row.name
@@ -434,6 +451,19 @@
               <span class='episode-pct text-muted'>
                 {#if !row.wanted}skipped{:else if row.done}done{:else}{Math.round(row.progress * 100)}%{/if}
               </span>
+              {#if row.fileHash && resolvedId}
+                <button
+                  type='button'
+                  class='episode-play'
+                  title='Play this episode'
+                  aria-label={`Play ${epLabel(row)}`}
+                  use:click={() => playRow(row)}
+                >
+                  <Play size='1.4rem' />
+                </button>
+              {:else}
+                <span class='episode-drop-spacer'></span>
+              {/if}
               {#if row.fileHash && resolvedId}
                 <button
                   type='button'
@@ -717,7 +747,7 @@
   }
   .episode-row {
     display: grid;
-    grid-template-columns: minmax(0, 8rem) minmax(0, 6rem) minmax(4rem, 1fr) 4rem 2rem 2rem;
+    grid-template-columns: minmax(0, 8rem) minmax(0, 6rem) minmax(4rem, 1fr) 4rem 2rem 2rem 2rem;
     align-items: center;
     gap: 0.5rem;
     font-size: 1.1rem;
@@ -750,6 +780,7 @@
   .episode-fill.done {
     background: linear-gradient(90deg, #2f6f4e, #4caf7a);
   }
+  .episode-play,
   .episode-fix,
   .episode-drop {
     display: inline-flex;
@@ -764,6 +795,7 @@
     scale: 1 !important;
     transform: none !important;
   }
+  .episode-play:hover,
   .episode-fix:hover,
   .episode-drop:hover {
     background: rgba(255, 255, 255, 0.08);

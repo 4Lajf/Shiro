@@ -678,6 +678,19 @@
               re-encode
             </div>
           {/if}
+          <!-- A BDMV / ISO / BD50 dump is still listed — the modal shows everything that
+               matched — but it is not a playable episode encode, and AutoGrab will not take
+               it. The badge is the only signal that distinguishes it from a Blu-ray *encode*
+               of the same show, which also says "BD" in the title. -->
+          {#if result.rawDisc}
+            <div
+              class='rounded px-15 py-5 border text-nowrap font-weight-bold d-flex align-items-center'
+              style='background: var(--warning-color-very-dim); border-color: var(--warning-color) !important; color: var(--warning-color)'
+              title='Whole-disc image (BDMV / ISO / BD50) — not a playable episode encode. AutoGrab will not take this.'
+            >
+              raw disc
+            </div>
+          {/if}
           {#await sanitiseTerms({ media, episode }, result.parseObject) then termObjects}
             {@const terms = termObjects?.map(term => term.term).filter((term, index, self) => index === self.findLastIndex(_term => _term.text === term.text))}
             {#each terms as term}
