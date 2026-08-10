@@ -1110,6 +1110,21 @@ export function stripSeasonWords (title) {
   // strip from the body but never treat them as season.
   let body = normalizeSeasonScript(title)
     .replace(/\b(?:part|cour)\s*\d+\b/gi, ' ')
+    // A worded season *range* has to come off as a unit, before `SEASON_RE` can take
+    // "Seasons 1" and leave the range's other end glued to the body. "Zhen Wu Dianfeng
+    // Seasons 1-4" stripped to "Zhen Wu Dianfeng -4", which matches no title anyone
+    // holds, so the worded spelling of a multi-season box never reached the season test
+    // at all — while the scene spelling "S01-S04" strips clean and does. Same statement,
+    // two spellings, two outcomes.
+    //
+    // The high end is recorded as the season, which is what the `S01-S04` path already
+    // does (its `SEASON_RE` matches both ends and the last one wins). Callers that must
+    // not read a range as a single season ask `releaseSeasonSpan`, and this pattern is
+    // deliberately the same one that function uses, so the two cannot drift apart.
+    .replace(/\bseasons?\s*(\d{1,2})\s*[-–]\s*(\d{1,2})\b/gi, (_, lo, hi) => {
+      season = Math.max(Number(lo), Number(hi))
+      return ' '
+    })
     .replace(SEASON_RE, (_, a, b, c) => {
       const n = Number(a || b || c)
       if (Number.isFinite(n) && n > 0) season = n

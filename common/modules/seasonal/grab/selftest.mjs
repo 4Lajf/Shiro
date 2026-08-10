@@ -3729,15 +3729,21 @@ ok('a multi-season pack is not a claim to be its last season', () => {
   // The season form `expandTitleVariants` emits for a season-3 entry, which is what the
   // release is actually compared against.
   assert.equal(titlesLooselyMatch('Zhen Wu Dianfeng S01-S04', 'Zhenwu Dianfeng 3rd Season'), true)
-  // The worded spelling ("Seasons 1-4") is *not* covered here, and deliberately: it leaves
-  // the range's second digit glued to the body ("Zhen Wu Dianfeng -4"), so the two sides
-  // never reach the season test at all. That is a `stripSeasonWords` quirk with a much
-  // wider blast radius, and no corpus row was found naming a pack that way.
-  //
+  // Both spellings of the same statement, which used to disagree: the worded range left
+  // its second digit glued to the body ("Zhen Wu Dianfeng -4") and so never reached the
+  // season test at all, while the scene form stripped clean and did.
+  assert.equal(titlesLooselyMatch('Zhen Wu Dianfeng Seasons 1-4', 'Zhenwu Dianfeng 3rd Season'), true)
+  assert.equal(stripSeasonWords('Zhen Wu Dianfeng Seasons 1-4').body, 'Zhen Wu Dianfeng')
+  // The high end is the recorded season, matching what the `S01-S04` path already did.
+  assert.equal(stripSeasonWords('Zhen Wu Dianfeng Seasons 1-4').season, 4)
   // The span has to actually hold the wanted season — a 1-2 box is not season 4.
   assert.equal(titlesLooselyMatch('Zhen Wu Dianfeng S01-S02', 'Zhenwu Dianfeng 4th Season'), false)
+  assert.equal(titlesLooselyMatch('Zhen Wu Dianfeng Seasons 1-2', 'Zhenwu Dianfeng 4th Season'), false)
   // And a single declared season still disagrees with a different single season.
   assert.equal(titlesLooselyMatch('Zhen Wu Dianfeng S04', 'Zhenwu Dianfeng 3rd Season'), false)
+  // A single worded season is untouched by the range pre-pass.
+  assert.equal(stripSeasonWords('Dr. Stone Season 2').season, 2)
+  assert.equal(stripSeasonWords('Attack on Titan Final Season').season, null)
 })
 
 ok('a second season offsets by the prequel length, like a second cour', () => {
