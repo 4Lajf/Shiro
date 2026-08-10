@@ -133,7 +133,8 @@ relations {
       format,
       genres,
       isAdult,
-      seasonYear
+      seasonYear,
+      episodes
     }
   }
 }`
@@ -216,7 +217,8 @@ relations {
       format,
       genres,
       isAdult,
-      seasonYear
+      seasonYear,
+      episodes
     }
   }
 }`

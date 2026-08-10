@@ -3352,20 +3352,49 @@ ok('Part 2 year synonym matches continuous-numbered releases', () => {
     { forSearch: ['Bing Zhu Qi Hun Part 2', 'The Soul of Soldier Master (2023)'] }
   ).titles
   assert.equal(partSplitFromTitles(titles), 2)
+  const cour2 = {
+    episode: 1,
+    titles: ['Bing Zhu Qi Hun Part 2', 'The Soul of Soldier Master (2023)'],
+    format: 'ONA',
+    episodes: 12
+  }
+  // The offset is the prequel's length. AniList says Bing Zhu Qi Hun ran 12, so cour 2
+  // episode 1 is 13 — read off the prequel, never off this cour's own count.
+  assert.equal(resolveAbsoluteEpisodeForTarget({ ...cour2, priorPartEpisodes: 12 }), 13)
+  // Uneven cours are the reason: a 13-episode part 1 puts episode 1 of part 2 at 14, and
+  // the equal-length guess would have said 13 — a real episode of the prior cour, which
+  // `allowedSearchEpisodes` would then hand to the wrong-episode gate as acceptable.
+  assert.equal(resolveAbsoluteEpisodeForTarget({ ...cour2, priorPartEpisodes: 13 }), 14)
+  // Shingeki no Kyojin: The Final Season Part 2 is the case in the wild — 12 episodes of
+  // its own after a 16-episode part 1, and Erai ships its first episode as "- 17". Off
+  // this cour's own length the answer would have been 13, which is an episode part 1
+  // already used.
   assert.equal(
     resolveAbsoluteEpisodeForTarget({
       episode: 1,
-      titles: ['Bing Zhu Qi Hun Part 2', 'The Soul of Soldier Master (2023)'],
-      format: 'ONA',
-      episodes: 12
+      titles: ['Shingeki no Kyojin: The Final Season Part 2'],
+      format: 'TV',
+      episodes: 12,
+      priorPartEpisodes: 16
     }),
-    13
+    17
+  )
+  // No prequel length, no offset. Guessing one is what this replaced.
+  assert.equal(resolveAbsoluteEpisodeForTarget(cour2), null)
+  // Cour 3 needs every earlier part's length, and one prequel does not give that.
+  assert.equal(
+    resolveAbsoluteEpisodeForTarget({
+      ...cour2,
+      titles: ['Bing Zhu Qi Hun Part 3'],
+      priorPartEpisodes: 12
+    }),
+    null
   )
   assert.equal(
     releaseMatchesTargetTitles(
       'The Soul of Soldier Master - 13 (B-Global Donghua 1920x1080 HEVC AAC MKV)',
       titles,
-      { partHint: 2, wantedEpisodes: [1, 13] }
+      { partHint: 2, wantedEpisodes: [1, 13], seasonalEpisode: 1 }
     ),
     true
   )
@@ -3374,7 +3403,47 @@ ok('Part 2 year synonym matches continuous-numbered releases', () => {
     releaseMatchesTargetTitles(
       'Bing Zhu Qi Hun - 01',
       ['Bing Zhu Qi Hun Part 2'],
-      { partHint: 2, wantedEpisodes: [1, 13] }
+      { partHint: 2, wantedEpisodes: [1, 13], seasonalEpisode: 1 }
+    ),
+    false
+  )
+})
+
+ok('the continuous-numbering waiver names the absolute, not just any wanted episode', () => {
+  // `wantedEpisodes` carries the seasonal `nextEpisode` alongside the absolute, and a
+  // prior cour numbers its own episodes with exactly those seasonal numbers. Matching on
+  // the list as a whole retired the bare-arc gate from episode 2 onward: every Part 1
+  // file whose number happened to be the one we wanted walked straight through.
+  const elided = elidedSegmentTitles('Soukyuu no Fafner: Dead Aggressor - THE BEYOND Part 4')[0]
+  for (const ep of [1, 2, 3]) {
+    assert.equal(
+      releaseMatchesTargetTitles(`Soukyuu no Fafner: The Beyond - 0${ep}`, [elided], {
+        partHint: 4,
+        wantedEpisodes: [ep, 9 + ep],
+        seasonalEpisode: ep,
+        episodeSpan: null
+      }),
+      false,
+      `bare part-1 file at episode ${ep} is a prior cour`
+    )
+  }
+  // Without a stated seasonal episode there is nothing to tell the two apart, so the
+  // gate stands rather than guessing.
+  assert.equal(
+    releaseMatchesTargetTitles('The Soul of Soldier Master - 13', ['The Soul of Soldier Master Part 2'], {
+      partHint: 2,
+      wantedEpisodes: [1, 13]
+    }),
+    false
+  )
+  // Same franchise-head problem the span waiver has: Exodus is a different 26-episode
+  // series that shares the whole "Dead Aggressor" head, and its episode 12 is a wanted
+  // number. The bodies have to match, with the episode taken off the line first.
+  assert.equal(
+    releaseMatchesTargetTitles(
+      'Soukyuu no Fafner Dead Aggressor - Exodus - 12',
+      ['Soukyuu no Fafner: Dead Aggressor - THE BEYOND Part 4'],
+      { partHint: 4, wantedEpisodes: [1, 11, 12], seasonalEpisode: 1, episodeSpan: null }
     ),
     false
   )
@@ -3397,6 +3466,26 @@ ok('bracketed latin titles survive noise strip', () => {
     releaseMatchesTargetTitles(rel, ['Beryl and Sapphire', 'XiaoLv He XiaoLan'], { wantedEpisodes: [1] }),
     true
   )
+  // Bracket payloads are a *fallback*, read only when the line has no latin title
+  // outside them. There is no test that separates `[Beryl and Sapphire]` from `[Anime
+  // Time]` or `[Complete Batch]` — same shape, and any rule that keeps the first keeps
+  // the rest. Merging them in prepended the group to the stem, and containment against
+  // a short title then failed on the extra words.
+  assert.equal(stripReleaseNoise('[Anime Time] Vinland Saga - 01 [1080p][HEVC]'), 'Vinland Saga')
+  assert.equal(stripReleaseNoise('[Nekomoe kissaten] Yuru Camp - 03'), 'Yuru Camp')
+  assert.equal(stripReleaseNoise('[Group] Show - 01 [Complete Batch]'), 'Show')
+  assert.equal(stripReleaseNoise('[Group] Show - 01 [4DCC8634].mkv'), 'Show')
+  for (const [line, title] of [
+    ['[Anime Time] Vinland Saga - 01 [1080p]', 'Vinland Saga'],
+    ['[Anime Time] Cowboy Bebop [S1 + Movie][Dual Audio][1080p BD]', 'Cowboy Bebop'],
+    ['[Anime Time] Spy x Family (Season 01) [BD][1080p]', 'Spy x Family']
+  ]) {
+    assert.equal(
+      releaseMatchesTargetTitles(line, [title], { wantedEpisodes: [1] }),
+      true,
+      `${title} must survive a multi-word group tag`
+    )
+  }
 })
 
 ok('first subtitle segment is a match stem for coined brands', () => {
@@ -5145,6 +5234,28 @@ await okAsync('seadex_only misses: Episode-N abs, Hepburn drift, extras packs, S
     )).ok,
     false,
     'TV ep 1 must not satisfy the Episode-14 SPECIAL'
+  )
+  // The gate has to hold on a target that never stated its length. Comparing an absent
+  // count against `<= 1` answers false — NaN loses every comparison — and the guard used
+  // to switch itself off on exactly the entries it protects, readmitting parent ep 1.
+  assert.deepEqual(allowedSearchEpisodes({ nextEpisode: 1, tvSlotEpisode: 14, episodes: 1 }), [14])
+  assert.deepEqual(
+    allowedSearchEpisodes({ nextEpisode: 1, latestAired: 1, tvSlotEpisode: 14, episodes: 1 }),
+    [14]
+  )
+  // `mappedEpisode` / `absoluteEpisode` carry the same placeholder 1 on these entries,
+  // so passing them through would put parent ep 1 back in the allowed list.
+  for (const extra of [{ mappedEpisode: 1 }, { absoluteEpisode: 1 }]) {
+    assert.deepEqual(
+      allowedSearchEpisodes({ nextEpisode: 1, latestAired: 1, tvSlotEpisode: 14, episodes: 1, ...extra }),
+      [14],
+      String(Object.keys(extra))
+    )
+  }
+  // A genuine multi-episode entry keeps its own seasonal numbering either way.
+  assert.deepEqual(
+    allowedSearchEpisodes({ nextEpisode: 3, latestAired: 12, tvSlotEpisode: 14, episodes: 12 }),
+    [3, 14]
   )
   assert.equal(
     seasonHintFromTrailingDigit({

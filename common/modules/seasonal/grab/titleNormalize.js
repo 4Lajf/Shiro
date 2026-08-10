@@ -3242,13 +3242,13 @@ export function stripTrailingMatchNoise (title) {
  * @returns {string}
  */
 /**
- * Bracket payload that is the work's name, not a group/tech/episode tag.
+ * Bracket payload that could be the work's name rather than a group/tech/episode tag.
  *
- * Chinese/Japanese groups routinely put the only latin title inside brackets
- * (`[Guodongsubs][XiaoLv He XiaoLan][Beryl and Sapphire][EP1-72]…`). Stripping every
- * `[…]` emptied the match stem and left those rows unreachable even when the index
- * returned them. Keep multi-word (or long single-token) letter runs; drop groups,
- * codecs, and episode-range tags.
+ * Only consulted as a fallback — see `stripReleaseNoise`. Telling a title from a tag by
+ * shape alone is not possible: `[Anime Time]`, `[Complete Batch]` and `[Beryl and
+ * Sapphire]` are the same shape, so any test that keeps the third keeps the other two.
+ * This one is deliberately permissive and leans on the caller only reaching for it when
+ * the line has no title outside the brackets at all.
  *
  * @param {string} inner
  * @returns {string | null}
@@ -3288,12 +3288,17 @@ function bracketTitleContent (inner) {
   return s
 }
 
-export function stripReleaseNoise (title) {
-  return decodeHtmlEntities(String(title || ''))
-    .replace(/\[([^\]]*)\]/g, (_, inner) => {
-      const kept = bracketTitleContent(inner)
-      return kept ? ` ${kept} ` : ' '
-    })
+/**
+ * Everything `stripReleaseNoise` does after the brackets are gone.
+ *
+ * Split out so the bracket payloads can be run through the same pipeline when they turn
+ * out to hold the title.
+ *
+ * @param {string} text
+ * @returns {string}
+ */
+function stripNonBracketNoise (text) {
+  return String(text || '')
     .replace(/\(([^)]*)\)/g, (_, inner) => {
       const s = String(inner || '').trim()
       if (!s) return ' '
@@ -3335,6 +3340,28 @@ export function stripReleaseNoise (title) {
     .replace(/\.(?:mkv|mp4|avi|ts|m2ts|webm)$/i, '')
     .replace(/\s+/g, ' ')
     .trim()
+}
+
+export function stripReleaseNoise (title) {
+  /** @type {string[]} */
+  const bracketed = []
+  const outside = decodeHtmlEntities(String(title || '')).replace(/\[([^\]]*)\]/g, (_, inner) => {
+    const kept = bracketTitleContent(inner)
+    if (kept) bracketed.push(kept)
+    return ' '
+  })
+  const stem = stripNonBracketNoise(outside)
+  // Ordinary scene naming puts the work outside the brackets and the group inside
+  // (`[Anime Time] Vinland Saga - 01`). Merging both in prepends the group to the stem,
+  // and containment against a short title then fails on the extra words — "Anime Time
+  // Vinland Saga" stopped matching "Vinland Saga" at all.
+  if (/[A-Za-z]{3,}/.test(stem)) return stem
+  // Nothing latin survived, so the title is in the brackets or nowhere. Chinese and
+  // Japanese groups write whole lines this way:
+  // `[Guodongsubs][XiaoLv He XiaoLan][Beryl and Sapphire][EP1-72][1080P]`. The group
+  // tag rides along with the title here, which costs nothing — an empty stem matched
+  // nothing at all.
+  return stripNonBracketNoise(bracketed.join(' ')) || stem
 }
 
 /**
@@ -4568,7 +4595,13 @@ export function missingTitleIdentityNumber (releaseTitle, targetTitles) {
 /**
  * @param {string} releaseTitle
  * @param {string[]} targetTitles
- * @param {{ seasonHint?: number, partHint?: number, wantedEpisodes?: number[] }} [opts]
+ * @param {{
+ *   seasonHint?: number,
+ *   partHint?: number,
+ *   wantedEpisodes?: number[],
+ *   seasonalEpisode?: number,
+ *   episodeSpan?: { lo: number, hi: number } | null
+ * }} [opts]
  * @returns {boolean}
  */
 /**
@@ -4707,12 +4740,29 @@ export function releaseMatchesTargetTitles (releaseTitle, targetTitles, opts = {
         namesThisWork &&
         (opts.wantedEpisodes || []).some((e) => Number.isFinite(e) && e >= span.lo && e <= span.hi)
       // Continuous absolute numbering for this cour (`Bing Zhu Qi Hun Part 2` → ep 13)
-      // carries no Part tag. Seasonal restart 01 is still prior cour and stays out —
-      // only a wanted episode *above* 1 (the absolute) waives the gate.
+      // carries no Part tag, so a bare line can still be the wanted episode.
+      //
+      // The waiver has to name the *absolute* to be worth anything. `wantedEpisodes`
+      // also carries the seasonal `nextEpisode`, and a prior cour numbers its own
+      // episodes with exactly those numbers — matching on the list as a whole let
+      // "The Beyond - 02" through for a Part 4 target and retired the gate from
+      // episode 2 onward. Only a number the seasonal count cannot produce counts, so
+      // the caller states the seasonal episode and it is excluded here. Without it
+      // there is nothing to tell the two apart and the gate stands.
+      //
+      // The same franchise-head argument as `spanCoversWanted`: "Exodus - 12" shares
+      // the whole "Dead Aggressor" head with a THE BEYOND target and carries a wanted
+      // number, so the bodies have to match too. The episode has to come off the line
+      // for that comparison — `bodiesMatchExactly` folds "- 12" into the body and
+      // would never match — hence the noise strip.
+      const seasonalEp = Number(opts.seasonalEpisode)
       const releaseEp = singleEpisodeTokenFromTitle(releaseTitle)
       const continuousHit =
         releaseEp != null &&
         releaseEp > 1 &&
+        Number.isFinite(seasonalEp) &&
+        releaseEp !== seasonalEp &&
+        bodiesMatchExactly(stripReleaseNoise(releaseTitle), t) &&
         (opts.wantedEpisodes || []).some((e) => Number(e) === releaseEp)
       if (!hasSeasonTag && !spanCoversWanted && !continuousHit) return false
     }
