@@ -4010,6 +4010,49 @@ await okAsync('dedicated NCED/NCOP releases do not satisfy a normal TV episode',
   )
 })
 
+await okAsync('the junk-extra veto reads the release identity, not the episode title', async () => {
+  // `menu`, `preview` and `trailer` are ordinary English words. Testing the whole release
+  // line refused real episodes whose fansub title happened to carry one, and a leading
+  // `[CM]` group tag did the same. The veto reads the same stem the matcher does.
+  const show = tgt({
+    nextEpisode: 7,
+    absoluteEpisode: 7,
+    latestAired: 12,
+    episodes: 12,
+    format: 'TV',
+    airing: true,
+    titles: ['Some Show']
+  })
+  const episodeTitles = [
+    '[Group] Some Show - 07 - Trailer Park Boys [1080p].mkv',
+    '[Group] Some Show - 07 - The Menu of Truth [1080p].mkv',
+    '[Group] Some Show - 07 - Preview of the Storm [1080p].mkv',
+    '[HnY] Some Show 07 SUB - The Creditless Hour (854x480 RAW DVD-Rip).mkv'
+  ]
+  for (const title of episodeTitles) {
+    assert.equal(isDedicatedJunkExtraTitle(title), false, title)
+    const res = await resolveReleaseToTarget(await parseReleaseTitle(title), show, { releaseTitle: title })
+    assert.notEqual(res.reason, 'junk_extra', title)
+  }
+  // `[CM]` in the group slot names a group.
+  assert.equal(isDedicatedJunkExtraTitle('[CM] Some Show - 07 [1080p]'), false)
+
+  // Other direction: a season tag or an NC range used to buy a dedicated creditless
+  // release a pass, because both read as "pack markers". Ending on the extra wins.
+  assert.equal(isDedicatedJunkExtraTitle('[Group] Some Show S01 - NCED 01 [BD]'), true)
+  assert.equal(isDedicatedJunkExtraTitle('[Group] Some Show - NCOP 1-3'), true)
+  assert.equal(isDedicatedJunkExtraTitle('[Group] Some Show - NCED'), true)
+  // Season-tagged and NC-ranged lines are refused by the title gate before the veto is
+  // reached, so the predicate is what this asserts; the HxH block above covers the
+  // resolve path end to end.
+  for (const title of ['[Group] Some Show S01 - NCED 07 [BD]', '[Group] Some Show - NCOP 1-3']) {
+    assert.equal((await resolveReleaseToTarget(await parseReleaseTitle(title), show, { releaseTitle: title })).ok, false, title)
+  }
+  // A pack whose *last word* is the bonus track is still the pack.
+  assert.equal(isDedicatedJunkExtraTitle('[Group] Some Show 01-12 NCED'), false)
+  assert.equal(isDedicatedJunkExtraTitle('[Group] Some Show Season 2 Batch + NCED + NCOP'), false)
+})
+
 ok('sort Sum order beats seeder hard-gate (HEVC vs AVC)', () => {
   const engine = defaultSortEngine()
   const settingsLike = { resolution: '1080', sortEngine: engine }
@@ -4745,8 +4788,11 @@ ok('last-resort trailer when duration is unknown and search is empty', () => {
 console.log('trailing match noise and numbered movie installments')
 ok('Robot Romance siblings do not share Super Electromagnetic gloss', () => {
   // AniList synonym "Super Electromagnetic Robo Combattler V" and the Voltes V release
-  // "Super Electromagnetic Machine Voltes V" share a 20-char folded prefix. The
-  // both-leftover franchise-head gate used to accept that; threshold is now 24.
+  // "Super Electromagnetic Machine Voltes V" share a 20-char folded prefix, and the
+  // both-leftover franchise-head gate used to accept that. Raising the threshold to 24
+  // fixed it at a cost of 64 real matches on the probe corpus, so the gate is back at 20
+  // and the pair is refused for what actually separates it: the two sides continue into
+  // different brand words ("Robo …" vs "Machine …"), each absent from the other.
   assert.equal(
     titlesLooselyMatch(
       'Super Electromagnetic Machine Voltes V (USBD, 480p)',
@@ -4774,6 +4820,47 @@ ok('Robot Romance siblings do not share Super Electromagnetic gloss', () => {
     ),
     true
   )
+  // Probe-corpus rows in the 20-23 band the raised threshold used to swallow. What the
+  // release adds is noise or a format word (`Movie`, `OVA`), never a competing name — and
+  // a CRC the bracket keeper let through (`[7D25ADF1]`) is not one either.
+  const bandCases = [
+    [
+      ['Kyochuu Rettou Movie', 'The Island of Giant Insects Movie', 'The Island of Giant Insects'],
+      '[Koten_Gars] The Island of Giant Insects {Kickstarter} [BD][Hi10][1080p][DTS-HD MA] (Dual Audio)',
+      true
+    ],
+    [
+      ['Saezuru Tori wa Habatakanai: The clouds gather', 'Twittering Birds Never Fly: The Clouds Gather'],
+      '[izu] Saezuru Tori wa Habatakanai (2020-2021) - MOVE / OVA / BONUS / MUSIC [BD 1080P | DVD 480P]',
+      true
+    ],
+    [
+      ['Date A Bullet: Dead or Bullet', 'Date A Bullet: Dead or Bullet & Nightmare or Queen'],
+      '[FS] Date A Bullet - Dead or Bullet (2020) [BD 1920x1080 x264 AAC]',
+      true
+    ],
+    [
+      ['Princess Principal: Crown Handler - Chapter 1', 'Princess Principal Movie 1'],
+      '[Erai-raws] Princess Principal - Crown Handler - 01 [1080p][7D25ADF1].mkv',
+      true
+    ],
+    // Refused for the same reason as Combattler: names that diverge into brands neither
+    // side shares. Crystal is the TV series, not the Eternal films; Aria of a Starless
+    // Night is Progressive film 1, not the Scherzo.
+    [
+      ['Bishoujo Senshi Sailor Moon: Eternal - Zenpen', 'Bishoujo Senshi Sailor Moon Eternal Part 1'],
+      '[Erai-raws] Bishoujo Senshi Sailor Moon Crystal - 01 ~ 26 [1080p][BATCH][Multiple Subtitle]',
+      false
+    ],
+    [
+      ['Sword Art Online: Progressive - Kuraki Yuuyami no Scherzo'],
+      '[MTBB] Sword Art Online Progressive - Aria of a Starless Night (v2) (BD 1080p)',
+      false
+    ]
+  ]
+  for (const [titles, release, want] of bandCases) {
+    assert.equal(releaseMatchesTargetTitles(release, expandTitleVariants(titles).titles), want, release)
+  }
 })
 
 ok('fansub English episode titles do not trip the remake-qualifier guard', () => {

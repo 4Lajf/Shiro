@@ -1974,6 +1974,11 @@ export function collectTitleSources (media, perShow = {}, opts = {}) {
   // other Bakugan entry (Battle Planet, New Vestroia) as if it were this show. Same shape
   // as a colon-head kept out of matchKeys in `expandOne` — the head finds rows; the entry
   // name is what accepts them.
+  //
+  // Both live under the same `hasMultiWordStem` guard on purpose: the drop is only safe
+  // while something longer can still do the work, and the nickname is only *droppable*
+  // because a multi-word authoritative name exists to be the head of — which is the same
+  // condition, read from the other end.
   const hasMultiWordStem = searchPriority.some((t) => String(t || '').trim().split(/\s+/).length > 1)
   if (hasMultiWordStem) {
     for (let i = searchPriority.length - 1; i >= 0; i--) {
@@ -3865,6 +3870,67 @@ function commonFoldPrefixLen (a, b) {
 }
 
 /**
+ * The word a string continues with once `foldedPrefixLen` folded characters are consumed,
+ * or `''` when the prefix stops mid-word. Folding drops the spaces, so the boundary has to
+ * be read back off the unfolded form.
+ * @param {string} raw
+ * @param {number} foldedPrefixLen
+ * @returns {string}
+ */
+function wordAfterFoldedPrefix (raw, foldedPrefixLen) {
+  const s = String(raw || '')
+  let seen = 0
+  for (let i = 0; i < s.length; i++) {
+    if (/[a-z0-9]/i.test(s.charAt(i))) seen++
+    if (seen < foldedPrefixLen) continue
+    const rest = s.slice(i + 1)
+    // Mid-word: the very next character continues the token the prefix cut through.
+    if (/^[a-z0-9]/i.test(rest)) return ''
+    return (rest.match(/[a-z0-9]+/i) || [''])[0]
+  }
+  return ''
+}
+
+/**
+ * Two titles that share a long prefix and then name *different brands*.
+ *
+ * `Super Electromagnetic` is 20 folded characters and is the shared English gloss of two
+ * unrelated Robot Romance shows, so the shared-prefix branch married Combattler V to a
+ * Voltes V release. Raising the threshold instead cost 64 real matches on the probe corpus
+ * (`The Island of Giant Insects` ↔ `… Movie`, `Kimetsu no Yaiba` ↔ `… Mugen Ressha-hen`)
+ * and recovered nothing, because the legitimate pairs sit in the same 20-23 band.
+ *
+ * What separates them is where the two strings go next. A subtitle the other side merely
+ * omits continues mid-word, or into release noise (`WEB`, `BD`) and format words the
+ * matcher already knows are not names. Two brands diverge into two *content* words, each
+ * missing from the other side entirely — `Robo Combattler` against `Machine Voltes`.
+ *
+ * @param {string} a unfolded latin match form
+ * @param {string} b unfolded latin match form
+ * @param {number} prefix shared folded prefix length
+ * @returns {boolean}
+ */
+function divergentBrandWords (a, b, prefix) {
+  const wa = wordAfterFoldedPrefix(a, prefix)
+  const wb = wordAfterFoldedPrefix(b, prefix)
+  // A brand is a word. Short continuations are tags ("OVA", "WEB", "II"), anything
+  // carrying a digit is an episode number, a resolution, or a CRC the bracket keeper let
+  // through (`[7D25ADF1]`), and `TITLE_NOISE_TOKENS` is the format vocabulary the matcher
+  // already knows never names a show — `… Giant Insects Movie` is the same work as
+  // `… Giant Insects`, so the entry's own `Movie` must not read as a rival brand.
+  const isBrandWord = (w) => /^[A-Za-z]{4,}$/.test(w) && !TITLE_NOISE_TOKENS.has(w.toLowerCase())
+  if (!isBrandWord(wa) || !isBrandWord(wb)) return false
+  const mentions = (hay, word) => {
+    const w = foldAlnum(word)
+    return String(hay || '')
+      .split(/[^A-Za-z0-9]+/)
+      .some((t) => foldAlnum(t) === w)
+  }
+  // A word the other side also uses is a shared descriptor, not a competing name.
+  return !mentions(b, wa) && !mentions(a, wb)
+}
+
+/**
  * Tight compare for AL ↔ Nyaa titles. Avoids short-substring false positives.
  * @param {string} a
  * @param {string} b
@@ -4036,16 +4102,13 @@ export function titlesLooselyMatch (a, b) {
   // fansubs ship a short arc ("The Rikka Wars"). Require a long shared prefix and
   // leftover tails on *both* sides so a shorter parent title ("Chuunibyou…Shitai!")
   // cannot claim the Ren OVA release via prefix alone.
-  //
-  // Threshold is 24, not 20: `Super Electromagnetic` alone is 20 folded chars and is
-  // the shared English gloss of two different Robot Romance shows (Combattler V vs
-  // Voltes V). Chuunibyou Ren ↔ Rikka Wars shares 27 (`chuunibou…ren`).
   {
     const fa = softHepburnFold(la)
     const fb = softHepburnFold(lb)
     const prefix = commonFoldPrefixLen(fa, fb)
-    if (prefix >= 24 && fa.length > prefix + 3 && fb.length > prefix + 3) {
+    if (prefix >= 20 && fa.length > prefix + 3 && fb.length > prefix + 3) {
       if (sa.season && sb.season && sa.season !== sb.season) return false
+      if (divergentBrandWords(la, lb, prefix)) return false
       return true
     }
   }
