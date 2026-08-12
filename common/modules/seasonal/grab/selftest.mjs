@@ -3928,6 +3928,78 @@ ok('Season 2.5 labels ceil to the fansub S03 slot', () => {
 ok('season 1 & 2 packs declare a span, not only season 1', () => {
   assert.deepEqual(releaseSeasonSpan('Kaiju Yi Zuo Shan season 1 & 2'), { lo: 1, hi: 2 })
   assert.deepEqual(releaseSeasonSpan('Some Show Season 1 and 2'), { lo: 1, hi: 2 })
+  // Singular "Season N - EE" is episode adjacency, never a multi-season span.
+  assert.equal(releaseSeasonSpan('[Group] Some Show Season 2 - 05 [1080p]'), null)
+  assert.deepEqual(releaseSeasonSpan('Show (Seasons 1-3 + Specials)'), { lo: 1, hi: 3 })
+})
+
+await okAsync('Kaiju season 1 & 2 pack soft-accepts despite anitomy stealing ep 2', async () => {
+  const line = 'Kaiju Yi Zuo Shan It Starts with a Mountain  开局一座山 season 1 & 2'
+  const target = tgt({
+    nextEpisode: 1,
+    latestAired: 12,
+    episodes: 12,
+    format: 'ONA',
+    titles: ['Kaiju Yi Zuo Shan'],
+    nativeTitles: ['开局一座山']
+  })
+  assert.equal(allowsSoftPackFallback(target, line), true)
+  const resolved = await resolveReleaseToTarget(await parseReleaseTitle(line), target, {
+    releaseTitle: line
+  })
+  assert.deepEqual(resolved, { ok: true, episode: 1 })
+  // A numbered single inside a span-named title still refuses the wrong episode.
+  const single = 'Kaiju Yi Zuo Shan season 1 & 2 - 05'
+  assert.equal(
+    (
+      await resolveReleaseToTarget(await parseReleaseTitle(single), target, {
+        releaseTitle: single
+      })
+    ).reason,
+    'wrong_episode'
+  )
+})
+
+await okAsync('donghua Part 2 unlabeled pack accepts when season agrees', async () => {
+  const line =
+    '[AniArchive] Shushan Qi Xian Lu 2 [www][1920x1080][HEVC 10bit] (蜀山奇仙录 第2季) (Legend of Sho 2)'
+  const target = tgt({
+    nextEpisode: 1,
+    latestAired: 10,
+    episodes: 10,
+    format: 'ONA',
+    titles: ['Shushan Qi Xian Lu Part 2', 'Legend of Sho 2'],
+    nativeTitles: ['蜀山奇仙录 第2季'],
+    absoluteEpisode: 11
+  })
+  const r = await resolveReleaseToTarget(await parseReleaseTitle(line), target, {
+    releaseTitle: line
+  })
+  assert.deepEqual(r, { ok: true, episode: 1 })
+})
+
+await okAsync('S01-S02 franchise-head pack matches a trailing-digit season title', async () => {
+  const line = '[JRx7] 有药 | You Yao | Are you OK (S01-S02) (1080p No-Chi-Hardsub)'
+  const titles = ['You Yao 2', 'Are you OK 2']
+  assert.equal(
+    releaseMatchesTargetTitles(line, titles, { seasonHint: 2 }),
+    true
+  )
+  const target = tgt({
+    nextEpisode: 1,
+    latestAired: 24,
+    episodes: 24,
+    format: 'ONA',
+    seasonHint: 2,
+    absoluteEpisode: 13,
+    titles,
+    nativeTitles: ['有药2']
+  })
+  const r = await resolveReleaseToTarget(await parseReleaseTitle(line), target, {
+    releaseTitle: line
+  })
+  assert.equal(r.ok, true)
+  assert.equal(r.episode, 1)
 })
 
 await okAsync('Season 2.5 accepts S03 and refuses S02', async () => {

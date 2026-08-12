@@ -207,6 +207,10 @@ function looksLikeWholeSeriesRelease (title, targetTitles = []) {
       head
     )
   }
+  // "season 1 & 2": the first `season N` is stripped above, but the bare `& 2` remains
+  // and looks like episode 2. A declared multi-season span with no explicit episode is
+  // still a whole-series (multi-cour) rip — Kaiju Yi Zuo Shan shipped only this way.
+  if (releaseSeasonSpan(t) && !explicitEpisodeFromTitle(t)) return true
   // Whatever standalone digit run survives that is an episode number.
   if (/(?:^|[\s\-_])\d{1,3}(?:v\d)?(?:$|[\s\-_.])/.test(withoutTitleDigits)) return false
   return true
@@ -246,6 +250,9 @@ function looksLikeNamedMultiWorkJoin (title) {
 export function allowsSoftPackFallback (target, title) {
   if (!packsAreAcceptable(target)) return false
   if (looksLikeWholeSeriesRelease(title, target?.titles || [])) return true
+  // "season 1 & 2" / "S01-S04" declare coverage of several seasons — that is a pack,
+  // even when no `01-12` / Batch token survives after season digits are stripped.
+  if (releaseSeasonSpan(title)) return true
   // Drop span markers before looking for an episode range: "Season 2 - 05" otherwise
   // reads as the range 2–05 and a plain single episode passes as a batch. Stripping
   // them also subsumes the old explicit Part/Cour alternatives — "Part 2 … 01-12"
@@ -998,6 +1005,21 @@ async function resolveReleaseToTargetUncached (parsed, target, opts = {}) {
     epField = parseEpisodeField(undefined)
   }
 
+  // "season 1 & 2" / "S01-S04": anitomy lifts one of the span digits as `episodeNumber`
+  // (Kaiju → ep 2, season 1). That digit names a season the pack covers, not an episode
+  // inside it. Clear it so the soft-pack path can accept for the wanted seasonal ep.
+  // A real episode range on the title (`01-24`) keeps its own meaning via
+  // `releaseEpisodeSpan` and is left alone.
+  if (
+    epField.single != null &&
+    span &&
+    epField.single >= span.lo &&
+    epField.single <= span.hi &&
+    !releaseEpisodeSpan(fileName || rawTitle)
+  ) {
+    epField = parseEpisodeField(undefined)
+  }
+
   // SeaDex / AnimeTosho batch rows often omit a single episode token.
   if (seadexAllowsMissingEpisode(epField, { seadex, host: opts.host, episodeAddressed: opts.episodeAddressed, seasonEp })) {
     return { ok: true, episode: seasonEp }
@@ -1081,6 +1103,28 @@ async function resolveReleaseToTargetUncached (parsed, target, opts = {}) {
         (fmt === 'OVA' || fmt === 'ONA' || fmt === 'SPECIAL') &&
         Number(target.latestAired) > 1 &&
         /\b(?:OVAs?|OADs?|Specials?|ONAs?)\b/i.test(packTitle)
+      ) {
+        return { ok: true, episode: seasonEp }
+      }
+    }
+    // Donghua Part N / Season N whole-cour packs with no episode list
+    // (`[AniArchive] Shushan Qi Xian Lu 2` / `第2季`). Soft-pack heuristics see only the
+    // installment digit and refuse; the title/native gate already established this is
+    // the right work, and the season reading agrees with Part N (AniList Part ↔ fansub
+    // Season). Bare `Season 4 Part 2` for an S4E3 target must NOT take this path —
+    // that stays on the soft-pack Part/range gate below.
+    {
+      const seasonAgrees =
+        Number.isFinite(releaseSeason) &&
+        releaseSeason > 1 &&
+        (
+          (wantPart != null && wantPart > 1 && releaseSeason === wantPart) ||
+          seasonStandsInForPart
+        )
+      if (
+        Number(target.latestAired) > 1 &&
+        seasonAgrees &&
+        packsAreAcceptable(target)
       ) {
         return { ok: true, episode: seasonEp }
       }

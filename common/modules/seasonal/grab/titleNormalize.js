@@ -4571,7 +4571,9 @@ export function titlesLooselyMatch (a, b) {
  */
 export function releaseSeasonSpan (title) {
   const t = normalizeSeasonScript(title)
-  const range = t.match(/\bSeasons?\s*(\d{1,2})\s*[-–]\s*(\d{1,2})\b/i)
+  // Plural only: "Seasons 1-3" is a pack. Singular "Season 2 - 05" is episode adjacency
+  // (Season 2, episode 05) — treating it as a span soft-accepted every S2E05 as a pack.
+  const range = t.match(/\bSeasons\s*(\d{1,2})\s*[-–]\s*(\d{1,2})\b/i)
   if (range) return { lo: Math.min(+range[1], +range[2]), hi: Math.max(+range[1], +range[2]) }
   // "S01-S04" is the same statement as "Seasons 1-4" — both ends carry the S.
   const sRange = t.match(/\bS\s*(\d{1,2})\s*[-–]\s*S\s*(\d{1,2})\b/i)
@@ -4657,12 +4659,16 @@ export function releaseSeasonFromTitle (title) {
   // Only when exactly one season is named. Several means a multi-season pack, and deciding
   // those is `releaseSeasonSpan`'s job — picking one of them here would reject a release
   // that genuinely contains the wanted season.
+  //
+  // Plural "Seasons 1-3" is that pack form. Singular "Season 2 - 15" is season 2 with
+  // episode 15 — do not treat the hyphen as a multi-season range here, or the worded
+  // season is skipped and the episode digit is misread as season 15.
   const worded = [...new Set(
     [...raw.matchAll(/\b(?:seasons?|saison|stagione|temporada|staffel)\s*(\d{1,2})\b/gi)]
       .map((m) => Number(m[1]))
       .filter((n) => n > 0)
   )]
-  if (worded.length === 1 && !/\bseasons?\s*\d{1,2}\s*[-–]\s*\d{1,2}/i.test(raw)) {
+  if (worded.length === 1 && !/\bseasons\s*\d{1,2}\s*[-–]\s*\d{1,2}/i.test(raw)) {
     return worded[0]
   }
   // Group tags are not title text, and leaving them in makes a one-letter title look
@@ -5252,10 +5258,43 @@ export function releaseMatchesTargetTitles (releaseTitle, targetTitles, opts = {
   if (missingTitleIdentityNumber(releaseTitle, targetTitles)) return false
   // Compare against parsed anime title when possible — caller may pass full Nyaa line;
   // fold still works on full lines but prefer matching the anime stem portion.
+  const seasonSpan = releaseSeasonSpan(releaseTitle)
+  const seasonSpanCoversWant =
+    !!seasonSpan &&
+    Number.isFinite(wantSeason) &&
+    wantSeason > 0 &&
+    wantSeason >= seasonSpan.lo &&
+    wantSeason <= seasonSpan.hi
   return targetTitles.some((t) => {
-    if (!titlesLooselyMatch(releaseTitle, t) && !releaseNamesMiniAnimeBookends(releaseTitle, t)) {
-      return false
+    let matched =
+      titlesLooselyMatch(releaseTitle, t) || releaseNamesMiniAnimeBookends(releaseTitle, t)
+    // Multi-season pack naming the franchise head (`You Yao | Are you OK (S01-S02)` for
+    // `You Yao 2`). The trailing digit / `2nd Season` on the target is season identity;
+    // the pack declares coverage via the span instead. Without this the head never
+    // loosely-matches and the only on-index rip of the season stays `no_match`.
+    if (!matched && seasonSpanCoversWant) {
+      const head = String(t || '')
+        .replace(/\b(?:\d+(?:st|nd|rd|th)\s+seasons?|seasons?\s*\d{1,2}|S\d{1,2})\s*$/i, '')
+        .replace(/\s+\d{1,2}\s*$/u, '')
+        .replace(/\s+/g, ' ')
+        .trim()
+      if (head.length >= 6 && foldAlnum(head) !== foldAlnum(t)) {
+        matched = titlesLooselyMatch(releaseTitle, head)
+        // A CJK alias sitting beside the latin head (`有药 | You Yao | …`) poisons
+        // matchForms; strip CJK runs and retry on the latin remainder.
+        if (!matched) {
+          // A CJK alias sitting beside the latin head (`有药 | You Yao | …`) poisons
+          // matchForms; strip CJK runs and drop the orphan `|` left behind.
+          const cleaned = String(releaseTitle)
+            .replace(/[\u3040-\u30ff\u3400-\u9fff\uf900-\ufaff\uac00-\ud7af]+/g, ' ')
+            .replace(/^(\[[^\]]*\])\s*\|\s*/, '$1 ')
+            .replace(/\s+/g, ' ')
+            .trim()
+          matched = titlesLooselyMatch(cleaned, head)
+        }
+      }
     }
+    if (!matched) return false
     const partAligned =
       Number.isFinite(wantPart) &&
       wantPart > 1 &&
@@ -5275,15 +5314,13 @@ export function releaseMatchesTargetTitles (releaseTitle, targetTitles, opts = {
       // A multi-season pack ("S01-S04") states several seasons at once and holds the
       // wanted one inside; reading a single season off it discards a release that
       // genuinely contains the target. Same waiver `resolve` already applies downstream.
-      const seasonSpan = releaseSeasonSpan(releaseTitle)
-      const seasonSpanCovers = !!seasonSpan && wantSeason >= seasonSpan.lo && wantSeason <= seasonSpan.hi
       // Both identity waivers, not just the Arabic one. `Combattler V` ends in a Roman
       // numeral that `releaseSeasonFromTitle` lifts as season 5, so an S1 target refused
       // every release of the only season that exists — the whole show, unreachable.
       // `resolve` already guards this at its own season gate, but the title gate runs
       // first and returns `no_match` long before that line is reached.
       if (
-        !seasonSpanCovers &&
+        !seasonSpanCoversWant &&
         !arabicSeasonIsTitleIdentity(releaseTitle, targetTitles, releaseSeason) &&
         !romanSeasonIsTitleIdentity(releaseTitle, targetTitles)
       ) {
