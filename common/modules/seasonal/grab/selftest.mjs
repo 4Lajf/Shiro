@@ -3814,6 +3814,45 @@ ok('a cour-native Part 2 title accepts releases that never say Part', () => {
   )
 })
 
+await okAsync('Part 2 with no seasonHint accepts S02 as the cour label', async () => {
+  // Liang Bu Yi Part 2 / No Doubt in Us Part 2: AniList has Part, groups ship S02.
+  const titles = expandTitleVariants(
+    ['Liang Bu Yi Part 2', 'No Doubt in Us Part 2'],
+    { forSearch: ['Liang Bu Yi Part 2', 'No Doubt in Us Part 2'] }
+  ).titles
+  const target = {
+    anilistId: 138351,
+    title: 'Liang Bu Yi Part 2',
+    english: 'No Doubt in Us Part 2',
+    displayTitle: 'Liang Bu Yi Part 2',
+    titles,
+    nextEpisode: 1,
+    absoluteEpisode: 13,
+    year: 2021,
+    format: 'ONA',
+    latestAired: 12
+  }
+  const s2 = await parseReleaseTitle(
+    'No Doubt in Us S02 VOSTFR 1080p WEB (Multi-Subs, Liang Bu Yi 2nd Season, No Doubt In Us 2nd Season)'
+  )
+  assert.deepEqual(
+    await resolveReleaseToTarget(s2, target, {
+      releaseTitle:
+        'No Doubt in Us S02 VOSTFR 1080p WEB (Multi-Subs, Liang Bu Yi 2nd Season, No Doubt In Us 2nd Season)'
+    }),
+    { ok: true, episode: 1 }
+  )
+  const s1 = await parseReleaseTitle(
+    'No Doubt in Us S01 VOSTFR 1080p WEB (Multi-Subs, Liang Bu Yi)'
+  )
+  assert.equal(
+    (await resolveReleaseToTarget(s1, target, {
+      releaseTitle: 'No Doubt in Us S01 VOSTFR 1080p WEB (Multi-Subs, Liang Bu Yi)'
+    })).ok,
+    false
+  )
+})
+
 ok('a multi-season pack is not a claim to be its last season', () => {
   // `stripSeasonWords` reads one season out of a range, so "S01-S04" arrived at the season
   // veto looking like a bare "S04" and was refused for every earlier season. The box was

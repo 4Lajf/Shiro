@@ -775,6 +775,17 @@ async function resolveReleaseToTargetUncached (parsed, target, opts = {}) {
     wantPart > 1 &&
     Number.isFinite(releasePartEarly) &&
     releasePartEarly === wantPart
+  // AniList often labels a cour as "Part 2" with no seasonHint, while groups ship it as
+  // `S02` / `2nd Season` (Liang Bu Yi Part 2 → "No Doubt in Us S02"). When the target has
+  // no separate season number of its own, that S{n} *is* the Part index — treating it as a
+  // foreign season refused the only releases of the cour. Leave alone when seasonHint is a
+  // real competing fact (Dr. Stone Season 3 Part 2 must not accept bare S2).
+  const seasonStandsInForPart =
+    wantPart != null &&
+    wantPart > 1 &&
+    Number.isFinite(releaseSeason) &&
+    releaseSeason === wantPart &&
+    !(Number.isFinite(wantSeason) && wantSeason > 1 && wantSeason !== wantPart)
   // A multi-season pack ("S1 + S2 + OVA + Movie") declares several seasons at once and
   // holds the wanted episode inside one of them, so a single-season comparison throws
   // away a release that genuinely contains it.
@@ -845,7 +856,8 @@ async function resolveReleaseToTargetUncached (parsed, target, opts = {}) {
     !arabicIsName &&
     !brandDigitIsName &&
     !seasonDigitIsName &&
-    !seasonNamesInstallment
+    !seasonNamesInstallment &&
+    !seasonStandsInForPart
   ) {
     return { ok: false, reason: 'wrong_episode' }
   }
@@ -908,12 +920,14 @@ async function resolveReleaseToTargetUncached (parsed, target, opts = {}) {
       })
       // S3 - 01 / bare arc - 01 without Part/Cour → prior cour, not Part 2 ep 1.
       // Cour-native arc titles (Awajishima) are the exception — same helper the title
-      // gate uses, so the two cannot disagree.
+      // gate uses, so the two cannot disagree. S{n} that stands in for Part n is the
+      // other: the release already declared the cour via season tagging.
       if (
         coversSeasonRestart &&
         !coversAbs &&
         !packHoldsInstallment &&
-        !releaseNamesCourNativePart(fileName || rawTitle, titles, wantPart)
+        !releaseNamesCourNativePart(fileName || rawTitle, titles, wantPart) &&
+        !seasonStandsInForPart
       ) {
         return { ok: false, reason: 'wrong_episode' }
       }
