@@ -446,21 +446,36 @@ const EXTRAS_MARKER_ALIASES = [
  * @param {{ lo: number|null, hi: number|null, single: number|null }} epField
  */
 function releaseIsBareExtrasParent (rawTitle, fileName, titles, epField) {
-  if (epField?.single == null) return false
+  // Numbered singles *and* full-run packs of the parent: `Sweet Valerian 1-26` and
+  // `Smash Hit! … Batch` must not satisfy `… Specials` just because FORMAT_TAIL strips
+  // the marker and the range covers episode 1.
+  const hasEp =
+    epField?.single != null ||
+    (epField?.lo != null && epField?.hi != null)
+  const line = `${fileName || ''} ${rawTitle || ''}`
+  const looksParentPack = hasEp || /\b(?:batch|complete|intégrale|integral)\b/i.test(line)
+  if (!looksParentPack) return false
   const relKey = foldAlnum(rawTitle || '')
   if (!relKey) return false
+  // Parenthetical alt titles (`Smash Hit! (Hit wo Nerae!)`) pad the fold so it no longer
+  // equals the Specials head; still treat a head prefix as the parent brand.
+  const relKeyStem = foldAlnum(String(rawTitle || '').replace(/\([^)]*\)/g, ' '))
   // The release is named *exactly* one of the entry's own titles. A match bag holds both
   // `Mini Dragon` and `Mini Dragon Specials`, and reading the second as proof that the
   // first is "the parent" rejects the entry's own release — `[Erai-raws] Mini Dragon -
   // 01 (Special)` is the thing itself. Verbatim identity outranks any inference drawn
   // from a sibling spelling.
-  if ((titles || []).some((t) => foldAlnum(t) === relKey)) return false
-  const line = `${fileName || ''} ${rawTitle || ''}`
+  if ((titles || []).some((t) => foldAlnum(t) === relKey || foldAlnum(t) === relKeyStem)) return false
   for (const t of titles || []) {
     const m = String(t || '').trim().match(EXTRAS_MARKER_TAIL_RE)
     if (!m) continue
     const head = String(t).slice(0, m.index).trim()
-    if (foldAlnum(head).length < 10 || foldAlnum(head) !== relKey) continue
+    const headFa = foldAlnum(head)
+    if (headFa.length < 8) continue
+    // Exact parent brand only. A startsWith prefix would treat `Hellsing Ultimate
+    // Abridged` as the bare parent of synonym `Hellsing OVA` and hide the re-dub under
+    // `no_match` instead of `derivative_work`.
+    if (headFa !== relKey && headFa !== relKeyStem) continue
     // `Mini Anime` and `Mini` are the same marker; match on the first word so a release
     // saying either satisfies a target spelled the other way. Spelling variants of the
     // same marker (OVA/OAV/OAD) all count as declaring it.
@@ -709,10 +724,17 @@ async function resolveReleaseToTargetUncached (parsed, target, opts = {}) {
   // English specials brand without the "Specials" marker: `Smash Hit!` for
   // `Smash Hit Specials`. Only unnumbered packs — a numbered `Smash Hit! - 01` is the
   // parent TV series and stays refused by the bare-extras-parent guard below.
+  // Full-run `Batch` / `Complete` lines without an extras marker are the parent too.
   if (!titleOk && !seadex) {
     const kind = extrasKindFromTitles(titles)
     const epField = parseEpisodeField(parsed.episodeNumber)
-    if (kind === 'special' && epField.single == null && epField.lo == null) {
+    const line = `${fileName || ''} ${rawTitle || ''}`
+    if (
+      kind === 'special' &&
+      epField.single == null &&
+      epField.lo == null &&
+      !/\b(?:batch|complete|intégrale|integral)\b/i.test(line)
+    ) {
       const relKey = foldAlnum(rawTitle || '') || foldAlnum(latinMatchForm(fileName || '') || '')
       if (relKey) {
         for (const t of titles) {

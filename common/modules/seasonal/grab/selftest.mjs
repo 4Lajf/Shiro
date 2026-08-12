@@ -82,7 +82,8 @@ import {
   anthologyListsTargetTitle,
   releaseNamesInstallmentFilm,
   releaseNamesCourNativePart,
-  releaseIsTitleConcatenation
+  releaseIsTitleConcatenation,
+  releaseAliasNamesTarget
 } from './titleNormalize.js'
 import { allowedSearchEpisodes, mappedEpisodeFromMappings, preferredSearchEpisode, resolveAbsoluteEpisodeForTarget, resolveTvSlotEpisodeForTarget, installmentAbsoluteRange, sumPrequelEpisodes, priorPartOffset } from './episodeMapping.js'
 import { DEFAULT_SEASONAL } from '../defaults.js'
@@ -6152,6 +6153,85 @@ await okAsync('an extras entry takes its own release, not the parent\'s episode'
   // check has to be directional. AniList files this OVA under a bare title.
   const sono = tgt({ nextEpisode: 1, latestAired: 1, format: 'OVA', titles: ['Onna no Sono no Hoshi'] })
   assert.equal(await resolveLine('Onna no Sono no Hoshi OVA [ARR-Badi][1080p]', sono), true)
+})
+
+await okAsync('parent TV packs and group tags do not satisfy extras / short-title films', async () => {
+  // `[Monorail]` is the fansub, not an alias for the film titled Monorail.
+  assert.equal(
+    releaseAliasNamesTarget('[Monorail] Just Because! (BD 1080p HEVC FLAC)', ['Monorail']),
+    false
+  )
+  assert.equal(
+    (
+      await resolveReleaseToTarget(
+        await parseReleaseTitle('[Monorail] Just Because! (BD 1080p HEVC FLAC)'),
+        tgt({ nextEpisode: 1, latestAired: 1, format: 'MOVIE', titles: ['Monorail'] }),
+        { releaseTitle: '[Monorail] Just Because! (BD 1080p HEVC FLAC)' }
+      )
+    ).ok,
+    false
+  )
+  // Part I must not contain-match Part III (`parti` ⊂ `partiii`).
+  assert.equal(titlesLooselyMatch('Lupin III Part I', 'Lupin III: Part III'), false)
+  assert.equal(
+    (
+      await resolveReleaseToTarget(
+        await parseReleaseTitle('[HorribleSubs] Lupin III Part I (01-23) [480p] (Batch)'),
+        tgt({
+          nextEpisode: 1,
+          latestAired: 50,
+          format: 'TV',
+          seasonHint: 3,
+          absoluteEpisode: 179,
+          titles: ['Lupin III: Part III', 'Lupin the Third Part 3']
+        }),
+        { releaseTitle: '[HorribleSubs] Lupin III Part I (01-23) [480p] (Batch)' }
+      )
+    ).ok,
+    false
+  )
+  // Full-run parent packs are not Specials entries.
+  const smash = tgt({
+    nextEpisode: 1,
+    latestAired: 2,
+    format: 'SPECIAL',
+    titles: ['Hit wo Nerae! Specials', 'Smash Hit! Specials', 'Smash Hit Specials']
+  })
+  assert.equal(
+    (
+      await resolveReleaseToTarget(
+        await parseReleaseTitle('Smash Hit! (Hit wo Nerae!) [Unofficial Batch]'),
+        smash,
+        { releaseTitle: 'Smash Hit! (Hit wo Nerae!) [Unofficial Batch]' }
+      )
+    ).ok,
+    false
+  )
+  // Unlabeled specials brand without Batch still is.
+  assert.equal(
+    (
+      await resolveReleaseToTarget(await parseReleaseTitle('Smash Hit!'), smash, {
+        releaseTitle: 'Smash Hit!'
+      })
+    ).ok,
+    true
+  )
+  const sweet = tgt({
+    nextEpisode: 1,
+    latestAired: 2,
+    format: 'SPECIAL',
+    titles: ['Sweet Valerian Specials']
+  })
+  assert.equal(
+    (
+      await resolveReleaseToTarget(
+        await parseReleaseTitle('Sweet Valerian 1-26  DeathSquad & AF-F & Y-F'),
+        sweet,
+        { releaseTitle: 'Sweet Valerian 1-26  DeathSquad & AF-F & Y-F' }
+      )
+    ).ok,
+    false
+  )
 })
 
 await okAsync('a release numbered with a CJK part counter states its episode', async () => {

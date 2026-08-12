@@ -1342,12 +1342,34 @@ export function partSplitNumber (title) {
   return Number.isFinite(n) && n > 0 ? n : null
 }
 
+const PART_ROMAN = {
+  i: 1,
+  ii: 2,
+  iii: 3,
+  iv: 4,
+  v: 5,
+  vi: 6,
+  vii: 7,
+  viii: 8,
+  ix: 9,
+  x: 10
+}
+
 /**
- * Latin titles from ani.zip / AniDB-style mapping payloads (x-jat, en, …).
- * Prefer shorter scene stems (x-jat) for Nyaa search.
- * @param {any} mappings
- * @returns {string[]}
+ * Part/Cour index stated on a title, Arabic or Roman (`Part I` / `Part 3`).
+ * Null when absent — `Lupin III` alone is the franchise name, not Part 3.
+ * @param {string} title
+ * @returns {number | null}
  */
+function statedPartNumber (title) {
+  const arabic = partSplitNumber(title)
+  if (arabic != null) return arabic
+  const m = String(title || '').match(/\b(?:part|cour)\s*(x|ix|viii|vii|vi|v|iv|iii|ii|i)\b/i)
+  if (!m) return null
+  const n = PART_ROMAN[String(m[1]).toLowerCase()]
+  return Number.isFinite(n) && n > 0 ? n : null
+}
+
 /** Language keys whose titles releases actually use. Everything else is a translation. */
 const SEARCHABLE_TITLE_LANGS = /^(?:x-jat|en|ja-latn)/i
 
@@ -3976,14 +3998,17 @@ export function anthologyListsTargetTitle (releaseTitle, targetTitles) {
 export function releaseAliasSegments (releaseTitle) {
   const raw = String(releaseTitle || '')
   if (!raw) return []
+  // Leading `[Group]` is the fansub tag, not an alias. Matching it let `[Monorail] Just
+  // Because!` satisfy a film literally titled `Monorail`.
+  const body = raw.replace(/^\s*\[[^\]]*\]\s*/, '')
   const groups = []
   // Delimited groups only. A bare line is the release's own name, and splitting that on
   // punctuation would turn every subtitle into a claim to be a separate work.
-  for (const m of raw.matchAll(/\(([^()]{2,})\)/g)) groups.push(m[1])
-  for (const m of raw.matchAll(/\[([^[\]]{2,})\]/g)) groups.push(m[1])
+  for (const m of body.matchAll(/\(([^()]{2,})\)/g)) groups.push(m[1])
+  for (const m of body.matchAll(/\[([^[\]]{2,})\]/g)) groups.push(m[1])
   // `|` is unambiguous as an alt-title separator in scene names, so the whole line may be
   // split on it — that is how Gecko/HuangSubs attach the romaji name to an English one.
-  if (raw.includes('|')) for (const part of raw.split('|')) groups.push(part)
+  if (body.includes('|')) for (const part of body.split('|')) groups.push(part)
   const out = new Set()
   for (const g of groups) {
     for (const seg of String(g).split(/[,;|/、･·]|\s[-–—]\s/)) {
@@ -4380,6 +4405,14 @@ export function titlesLooselyMatch (a, b) {
   if (!la || !lb) return false
   const shortOk = (fa.short || fa.searchable) && (fb.short || fb.searchable)
   if (!shortOk) return false
+
+  // Stated Part/Cour markers that disagree — `Lupin III Part I` must not contain-match
+  // `Lupin III: Part III` just because `parti` is a fold prefix of `partiii`.
+  {
+    const pa = statedPartNumber(la)
+    const pb = statedPartNumber(lb)
+    if (pa != null && pb != null && pa !== pb) return false
+  }
 
   // Season-normalized bodies: "Show S2" ↔ "Show 2nd Season" ↔ "Show Season 2"
   // Exact fold equality only (incl. K/X/F); containment stays gated below.
