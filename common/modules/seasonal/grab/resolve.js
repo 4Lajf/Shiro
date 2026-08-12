@@ -1,7 +1,7 @@
 /**
  * Resolve a parsed Nyaa release against a GrabTarget (title + episode + relations).
  */
-import { releaseMatchesTargetTitles, unaccountedDerivativeMarker, releaseSeasonFromTitle, releaseSeasonSpan, releaseEpisodeSpan, partSplitNumber, numberBelongsToTitle, punctuationSeasonMismatch, explicitSeasonFromTitle, romanSeasonIsTitleIdentity, arabicSeasonIsTitleIdentity, compoundBrandDigitIsTitleIdentity, movieInstallmentFromRelease, isFranchiseCompleteMoviePack, stripFranchisePackMarkers, stripFilmInstallmentMarkers, franchiseHeadTitles, anthologyListsTargetTitle, releaseNamesInstallmentFilm, releaseCarriesNativeTitle, releaseCarriesNativeInstallmentTitle, releaseIsSharedSubtitleIdentity, foldAlnum } from './titleNormalize.js'
+import { releaseMatchesTargetTitles, unaccountedDerivativeMarker, releaseSeasonFromTitle, releaseSeasonSpan, releaseEpisodeSpan, partSplitNumber, numberBelongsToTitle, punctuationSeasonMismatch, explicitSeasonFromTitle, romanSeasonIsTitleIdentity, arabicSeasonIsTitleIdentity, compoundBrandDigitIsTitleIdentity, movieInstallmentFromRelease, isFranchiseCompleteMoviePack, stripFranchisePackMarkers, stripFilmInstallmentMarkers, franchiseHeadTitles, anthologyListsTargetTitle, releaseAliasNamesTarget, releaseNamesInstallmentFilm, releaseCarriesNativeTitle, releaseCarriesNativeInstallmentTitle, releaseIsSharedSubtitleIdentity, foldAlnum } from './titleNormalize.js'
 import { explicitEpisodeFromTitle, isDedicatedJunkExtraTitle } from '../../anime/episodeFromName.js'
 import { extrasParentTitles, extrasKindFromTitles, releaseMatchesExtrasKind, releaseMatchesExtrasParent } from './baselineOrSearch.js'
 import { mapEpisode, findSourceMappingTo } from './relations.js'
@@ -620,6 +620,15 @@ async function resolveReleaseToTargetUncached (parsed, target, opts = {}) {
     titleOk = true
   }
 
+  // Web-rip groups publish under the streamer's English name and carry the entry's own
+  // title as an alias tail — `… S01E16 … (Hokuto no Ken: Kenou-gun Zako-tachi no Banka
+  // Part 2, Multi-Subs)`. Anitomy hands the title gate the headline only, so the row is
+  // refused with the matching spelling written on it. Exact fold-equality against a full
+  // target title, so a tail that merely lists the franchise cannot stand in for it.
+  if (!titleOk && !seadex && releaseAliasNamesTarget(fileName || rawTitle, titles)) {
+    titleOk = true
+  }
+
   // Two of the entry's own names share a subtitle under different heads, and the release
   // is named for that subtitle alone (`[WEB] Son of Eden` for `Chu Feng: Son Of Eden` /
   // `School Shock: Son Of Eden`). Matched against the parsed title only — the full scene
@@ -747,6 +756,16 @@ async function resolveReleaseToTargetUncached (parsed, target, opts = {}) {
     titles,
     releaseSeason
   )
+  // The same waiver the *episode* side of this mistake already applies (see
+  // `numberBelongsToTitle` above), asked about the digit the season reader lifted.
+  // `Teekyuu 4 Specials` is an AniList entry whose own name carries the 4; reading that
+  // as "season 4" made a season-1 default refuse the entry's only release — the show's
+  // own name used as evidence against it. The two identity helpers below decide from the
+  // digit's *position* (trailing, short head), so a franchise number sitting mid-title
+  // is invisible to them; this one decides from the evidence instead — some target title
+  // owns the number as a word, and the release spells that whole title out, number
+  // included. A release naming a *different* installment fails it and stays rejected.
+  const seasonDigitIsName = numberBelongsToTitle(fileName || rawTitle, titles, releaseSeason)
   // A standalone film / OVA / special has no season, so `want` here is the default 1 rather
   // than a fact about the target — and the release states the *franchise's* season, which is
   // a fact about something else. Two different questions; comparing them rejects the only
@@ -762,7 +781,8 @@ async function resolveReleaseToTargetUncached (parsed, target, opts = {}) {
     (!episodeIdMatched || seasonIsExplicit) &&
     !romanIsName &&
     !arabicIsName &&
-    !brandDigitIsName
+    !brandDigitIsName &&
+    !seasonDigitIsName
   ) {
     return { ok: false, reason: 'wrong_episode' }
   }
@@ -884,6 +904,16 @@ async function resolveReleaseToTargetUncached (parsed, target, opts = {}) {
       const abs = Number(target.absoluteEpisode)
       const installmentFilm = Number.isFinite(abs) && abs > 1
       if (installmentFilm) {
+        // `Part N` / `Cour N` labels an installment exactly as `Movie N` does — recap
+        // films and split theatrical releases are shipped as "… - Recap Part 2", never
+        // as "Movie 2". Read only here, where `latestAired <= 1` and `abs > 1` have
+        // already established that this target *is* installment N of a franchise; on a
+        // TV season pack the same token means a cour and must keep its own meaning.
+        const partN = partSplitNumber(packTitle)
+        if (Number.isFinite(partN) && partN > 0) {
+          if (partN === abs) return { ok: true, episode: Number.isFinite(seasonEp) ? seasonEp : 1 }
+          return { ok: false, reason: 'wrong_episode' }
+        }
         const mov = movieInstallmentFromRelease(packTitle)
         if (mov.single != null) {
           if (mov.single === abs) return { ok: true, episode: Number.isFinite(seasonEp) ? seasonEp : 1 }

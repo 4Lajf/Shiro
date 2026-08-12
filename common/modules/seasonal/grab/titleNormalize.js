@@ -3831,6 +3831,81 @@ export function anthologyListsTargetTitle (releaseTitle, targetTitles) {
 }
 
 /**
+ * Alias segments a scene row carries *beside* its headline name.
+ *
+ * Web-rip groups (ToonsHub, VARYG, Gecko, DouQi, Tsundere-Raws, …) publish under the
+ * streaming service's English name and append the original title as a tail — inside a
+ * trailing parenthetical, or after a `|`:
+ *
+ *   [ToonsHub] Elegy for the Henchmen Fist of the North Star S01E16 … (Hokuto no Ken:
+ *              Kenou-gun Zako-tachi no Banka Part 2, Multi-Subs)
+ *   [gugugaga] Gratitude of the Crane in Timeless (Tsuru ga Mau Yoru ni) [Web 1080p AAC]
+ *   [DouQi]    Legend of Xianwu (Xian Wu Chuan | Xianwu Dizun) [01-26 END] [1080p]
+ *
+ * Anitomy reports the headline as `animeTitle` and either drops the tail or swallows it
+ * whole, so the ordinary title gate is never shown the one spelling that would match —
+ * the entry's own AniList title, spelled out in full, sitting right there on the row.
+ *
+ * @param {string} releaseTitle full release line
+ * @returns {string[]} candidate alias strings, longest first
+ */
+export function releaseAliasSegments (releaseTitle) {
+  const raw = String(releaseTitle || '')
+  if (!raw) return []
+  const groups = []
+  // Delimited groups only. A bare line is the release's own name, and splitting that on
+  // punctuation would turn every subtitle into a claim to be a separate work.
+  for (const m of raw.matchAll(/\(([^()]{2,})\)/g)) groups.push(m[1])
+  for (const m of raw.matchAll(/\[([^[\]]{2,})\]/g)) groups.push(m[1])
+  // `|` is unambiguous as an alt-title separator in scene names, so the whole line may be
+  // split on it — that is how Gecko/HuangSubs attach the romaji name to an English one.
+  if (raw.includes('|')) for (const part of raw.split('|')) groups.push(part)
+  const out = new Set()
+  for (const g of groups) {
+    for (const seg of String(g).split(/[,;|/、･·]|\s[-–—]\s/)) {
+      const s = seg.replace(/&#39;/g, "'").replace(/&amp;/g, '&').trim()
+      if (s) out.add(s)
+    }
+  }
+  return [...out].sort((a, b) => b.length - a.length)
+}
+
+/**
+ * True when one of the release's alias segments *is* one of the target's own titles.
+ *
+ * Deliberately exact fold-equality, never containment. An alias tail is precisely where
+ * a franchise lists its other entries, so containment here would hand every sub-arc its
+ * parent's releases: `Fei Ren Zai: Lichun Pian` has to keep refusing `(非人哉; Fei Ren
+ * Zai)`, and it does, because the two strings are not equal. The same reason rules out
+ * matching a segment against a *prefix* of a title or vice versa.
+ *
+ * A floor of 6 folded characters keeps decoration (`Movie`, `Batch`, `Dual-Audio`, a
+ * bare year) from ever being long enough to collide with a real title.
+ *
+ * This answers "does the row name this work" only. Season, part and episode gates all
+ * run afterwards on the full line, so an alias tail naming the franchise head cannot
+ * smuggle a sequel's episode past them.
+ *
+ * @param {string} releaseTitle
+ * @param {string[]} targetTitles
+ * @returns {boolean}
+ */
+export function releaseAliasNamesTarget (releaseTitle, targetTitles) {
+  if (!releaseTitle || !targetTitles?.length) return false
+  const wanted = new Set()
+  for (const t of targetTitles) {
+    const fa = foldAlnum(t)
+    if (fa.length >= 6) wanted.add(fa)
+  }
+  if (!wanted.size) return false
+  for (const seg of releaseAliasSegments(releaseTitle)) {
+    const fa = foldAlnum(seg)
+    if (fa.length >= 6 && wanted.has(fa)) return true
+  }
+  return false
+}
+
+/**
  * True when the release names this chapter film specifically (Epilogue / Shuushou /
  * Chapter 8 / Movie N), not only the franchise head. Lets installment targets accept a
  * labeled single-chapter rip without requiring a full-series pack marker.

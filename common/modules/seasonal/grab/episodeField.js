@@ -3,24 +3,6 @@
  */
 
 /**
- * Japanese/Chinese counters a release glues straight onto the number.
- *
- * A disc-based release names its part in the original script — `第1巻` (volume 1),
- * `第3話` (episode 3), `第1章` (chapter 1) — and anitomy hands the whole token back as
- * the episode field, so `parseEpisodeField` saw the string `"1巻"`, could make no number
- * of it, and reported no episode at all. Both halves of that are wrong: the release does
- * state its number, and the entry then had to survive on pack heuristics that reject
- * anything carrying a `- 01`. Measured across the 2020+ non-TV corpus, 237 sampled reject
- * rows came back with a field in this shape.
- *
- * Only counters that mean "the n-th part of this work" are read. `季` (season) and `期`
- * (cour) name a *span* the release belongs to, not an episode inside it — reading `第2季`
- * as episode 2 would be the same mistake in the other direction — so they stay unparsed
- * and the release is judged as unnumbered.
- */
-const PART_COUNTER_RE = /^(\d+(?:\.\d+)?)\s*[巻话話章卷]$/
-
-/**
  * @param {string | number | Array<string|number> | null | undefined} raw
  * @returns {{ single: number | null, lo: number | null, hi: number | null }}
  */
@@ -32,7 +14,30 @@ export function parseEpisodeField (raw) {
     if (nums.length === 1) return { single: nums[0], lo: null, hi: null }
     return { single: null, lo: Math.min(...nums), hi: Math.max(...nums) }
   }
-  const s = String(raw).trim()
+  let s = String(raw).trim()
+  // CJK counters. Anitomy hands the counter back attached to the digit (`第1巻` → `1巻`),
+  // and the word decides whether the number counts *within* the work or counts works:
+  //
+  //   話 / 话 / 集 / 巻 / 卷 / 章  — episode, episode (zh), volume, chapter: an index
+  //                                 inside this entry
+  //   季 / 部 / 期                 — season, part, cour: an index of which entry this is
+  //
+  // Both used to fall through as "no episode stated", which is right for the second group
+  // and wrong for the first — `… - 01 (…！2 THE ANIMATION 第1巻)` states episode 1 twice
+  // and resolved as though it stated none, so the release then had to survive on pack
+  // heuristics that reject anything carrying a `- 01`. Across the 2020+ non-TV corpus 237
+  // sampled reject rows came back with a field in this shape. A volume or chapter index is
+  // read as its first episode: volume V always opens on the episode it is numbered for, so
+  // the disc named here does contain the wanted one.
+  //
+  // The second group is cleared rather than parsed: leaving `第2季` in the field would
+  // make season 2 look like episode 2, which is the numbering mistake this whole file
+  // exists to avoid.
+  const cjk = /^(\d+(?:\.\d+)?)\s*([話话集巻卷章季部期])/u.exec(s)
+  if (cjk) {
+    if (!'話话集巻卷章'.includes(cjk[2])) return { single: null, lo: null, hi: null }
+    s = cjk[1]
+  }
   // Plain `01-12`, and Anitomy-style `039-E058` / `E039-E058` / `E39-E58`.
   const range = /^(?:E)?(\d+(?:\.\d+)?)\s*[-~–]\s*(?:E)?(\d+(?:\.\d+)?)$/i.exec(s)
   if (range) {
@@ -45,11 +50,6 @@ export function parseEpisodeField (raw) {
   const n = Number(s.replace(/^E/i, ''))
   if (Number.isFinite(n) && /^(?:E)?\d+(?:\.\d+)?$/i.test(s)) {
     return { single: n, lo: null, hi: null }
-  }
-  const counter = PART_COUNTER_RE.exec(s)
-  if (counter) {
-    const c = Number(counter[1])
-    if (Number.isFinite(c)) return { single: c, lo: null, hi: null }
   }
   return { single: null, lo: null, hi: null }
 }
