@@ -8635,7 +8635,10 @@ await okAsync('a split theatrical release labels its installment with Part, not 
   // Recap films ship as "… - Recap Part 2"; the installment gate only read `Movie N`, so
   // the only releases of Bocchi the Rock! Re:Re: were refused as the wrong episode.
   const target = tgt({
-    nextEpisode: 1, latestAired: 1, format: 'MOVIE', absoluteEpisode: 2,
+    nextEpisode: 1,
+    latestAired: 1,
+    format: 'MOVIE',
+    absoluteEpisode: 2,
     titles: ['Bocchi the Rock! Re:Re:', 'BOCCHI THE ROCK! Recap Part 2']
   })
   const title = '[G] Bocchi the Rock - Recap Part 2 [1080p CR WEBRip HEVC EAC3][MultiSub].mkv'
@@ -8645,7 +8648,10 @@ await okAsync('a split theatrical release labels its installment with Part, not 
 })
 await okAsync('Part 1 does not satisfy the Part 2 installment', async () => {
   const target = tgt({
-    nextEpisode: 1, latestAired: 1, format: 'MOVIE', absoluteEpisode: 2,
+    nextEpisode: 1,
+    latestAired: 1,
+    format: 'MOVIE',
+    absoluteEpisode: 2,
     titles: ['Bocchi the Rock! Re:Re:', 'BOCCHI THE ROCK! Recap Part 2']
   })
   const title = '[G] Bocchi the Rock - Recap Part 1 [1080p CR WEBRip HEVC EAC3][MultiSub].mkv'
