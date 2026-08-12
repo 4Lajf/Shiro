@@ -3249,6 +3249,14 @@ export function stripTrailingMatchNoise (title) {
   // Lupin III 40th-anniversary BD packaging: "Master File" is the disc, not the work.
   // Without this, `Lupin III - Master File 3DCG` never equals AniList `Lupin III 3DCG`.
   s = s.replace(/\bMaster\s+File\b/gi, ' ')
+  // Trailing production year left after noise strip (`Bocchi the Rock! Re:Re: 2024`).
+  // Kept, it pads the remake-qualifier rest past 8 characters and refuses the entry's
+  // own BD when a bilingual line also repeated the subtitle. Bound to 1980–2039 so a
+  // brand year that is the title (`Luger Code 1951`) is not eaten.
+  s = s.replace(/\s+(?:19[89]\d|20[0-3]\d)\s*$/g, ' ')
+  // Locale/quality stripping can leave a dangling dash (`Luger Code 1951 - VOSTFR` →
+  // `Luger Code 1951 -`); that orphan is not part of the name.
+  s = s.replace(/\s*[-–—:~]+$/g, ' ')
   // Pipe-separated alt title: "Show | Anime Show Alt". Keep the left (primary) name;
   // the right side only lengthens the folded key and trips the remake-qualifier guard.
   s = s.replace(/\s*[|｜].*$/u, ' ')
@@ -3366,7 +3374,7 @@ function stripNonBracketNoise (text) {
     // Trailing fansub episode dashes: "Show - 01" / "Show - 13v2"
     .replace(/\s[-–]\s*\d{1,3}(?:v\d+)?\b/gi, ' ')
     // Unbracketed tech tokens (ToonsHub-style flat names)
-    .replace(/\b(?:\d{3,4}p|WEB-?DL|WEBRIP|BLURAY|BD(?:RIP)?|HEVC|AVC|AV1|AAC(?:\d(?:\.\d)?)?|FLAC|EAC3|OPUS|X264|X265|H\.?26[45]|10[\s-]?BIT|DUAL(?:-AUDIO)?|MULTI(?:-?SUBS?)?|ENG(?:LISH)?(?:-SUB)?|NF|AMZN|DSNP|CR|HULU)\b/gi, ' ')
+    .replace(/\b(?:\d{3,4}p|WEB-?DL|WEBRIP|BLURAY|BD(?:RIP)?|HEVC|AVC|AV1|AAC(?:\d(?:\.\d)?)?|FLAC|EAC3|OPUS|X264|X265|H\.?26[45]|10[\s-]?BIT|DUAL(?:-AUDIO)?|MULTI(?:-?SUBS?)?|ENG(?:LISH)?(?:-SUB)?|VOSTFR|VOSTF|VFF?|VFQ|NF|AMZN|DSNP|CR|HULU)\b/gi, ' ')
     .replace(/\.(?:mkv|mp4|avi|ts|m2ts|webm)$/i, '')
     .replace(/\s+/g, ' ')
     .trim()
@@ -3828,6 +3836,46 @@ export function anthologyListsTargetTitle (releaseTitle, targetTitles) {
       }
     }
   }
+  // Dual packs join two titled works with `&` / `+`:
+  // `[Alex28] Runway de Waratte Mini Anime SP1-42 & Chiyuki no Fashion Check SP1-9`
+  // The headline is the first work; the second is only named after the joiner, so the
+  // primary title gate never sees it. Require both sides to look like titles (≥10 folded)
+  // so a quality tag (`FLAC & AAC`) cannot manufacture a hit.
+  //
+  // `Season 1 + Specials` is not a dual pack — the right half is a pack marker. Segments
+  // that open on season/extra/quality vocabulary are dropped. A shorter segment also
+  // cannot claim a longer target (`Scrap Diary` ⊈ `Scrap Diary 3` / FETISH DOLL).
+  {
+    const PACK_HEAD_RE =
+      /^(?:season\s*\d|specials?|ovas?|oads?|oavs?|movies?|films?|extras?|uncensored|censored|bdrips?|web-?dl|hevc|x26[45]|dvd|bluray|remux)\b/i
+    const dual = raw
+      .replace(/\[[^\]]*\]/g, ' ')
+      .split(/\s*(?:&|\+)\s+/)
+      .map((s) => s.trim())
+      .filter((s) => {
+        const f = foldAlnum(s)
+        if (f.length < 10) return false
+        const head = String(s || '')
+          .replace(/^\(+/, '')
+          .trim()
+        return !PACK_HEAD_RE.test(head)
+      })
+    if (dual.length >= 2) {
+      for (const t of targetTitles || []) {
+        const want = String(t || '').trim()
+        if (want.length < 4) continue
+        const wantF = foldAlnum(want)
+        // Short one-word brands (`Dwelling`) appear as ordinary English inside episode
+        // titles; dual-pack recovery is for named works, not dictionary words.
+        if (wantF.length < 10) continue
+        for (const item of dual) {
+          if (!titlesLooselyMatch(item, want)) continue
+          // Segment must be at least as specific as the target name.
+          if (foldAlnum(item).length >= wantF.length) return true
+        }
+      }
+    }
+  }
   // Tezuka experimental / sakuhin anthologies that omit the per-film inventory.
   // These volumes are the only public rips of many 1960s shorts (`Memory`, `Jumping`).
   if (
@@ -4188,13 +4236,22 @@ function matchForms (title) {
     forms.stripped = stripped
     forms.season = stripped.season
     forms.body = foldAlnum(stripped.body || latin)
+    // Scene lines write "X the Movie" while AniList often drops the article
+    // ("New Initial D Movie: BATTLE DIGEST"). Keep both folds so either spelling hits.
+    // Cataloguing "X the Movie: Subtitle" (Doraemon) also needs the Movie label itself
+    // dropped — but only when it introduces a subtitle or ends the stem, so a title
+    // that is genuinely about a movie keeps the word mid-name.
+    const noTheMovie = latin.replace(/\bthe\s+(?=movie\b|film\b)/gi, '')
+    const noMovieCatalog = latin.replace(/\b(?:the\s+)?movies?\b(?=\s*[:：]|$)/gi, ' ')
     forms.keys = [
       foldAlnum(latin),
       foldRomanization(latin),
       foldLongVowels(latin),
       softHepburnFold(latin),
       foldParticles(latin).replace(/\s+/g, ''),
-      compactCompounds(latin).replace(/\s+/g, '')
+      compactCompounds(latin).replace(/\s+/g, ''),
+      foldAlnum(noTheMovie),
+      foldAlnum(noMovieCatalog)
     ].filter((k) => k.length >= 5)
   }
   if (MATCH_FORM_CACHE_OFF) return forms
@@ -4411,9 +4468,19 @@ export function titlesLooselyMatch (a, b) {
             // brand (`momentarylily`) plus `Episode 14` was rejected here before that
             // guard could see it, so the SPECIAL synonym never matched its own TV-slot
             // release (`Momentary Lily - 14`).
+            //
+            // Extras markers are the same shape: `Ningyo no Kizu OVA` is the entry itself
+            // under an OVA label, not a remake of `Ningyo no Kizu`. Without this, every
+            // short-title OVA whose AniList name omits the marker was refused as soon as
+            // the release wrote it.
             if (longKey.startsWith(shortKey) && longKey.length - shortKey.length >= 3) {
               const rest = longKey.slice(shortKey.length)
-              if (!rest.startsWith('episode')) continue
+              if (
+                !rest.startsWith('episode') &&
+                !/^(?:ovas?|oads?|oavs?|specials?|sps?|minis?(?:anime)?)$/i.test(rest)
+              ) {
+                continue
+              }
             }
             if (longKey.endsWith(shortKey)) {
               const rest = longKey.length - shortKey.length
@@ -5064,7 +5131,7 @@ function bodiesMatchExactly (a, b) {
  */
 export function releaseNamesCourNativePart (releaseTitle, targetTitles, wantPart) {
   if (!(Number(wantPart) > 1)) return false
-  const cleaned = stripReleaseNoise(releaseTitle)
+  const cleaned = stripTrailingMatchNoise(stripReleaseNoise(releaseTitle))
   if (!cleaned) return false
   for (const t of targetTitles || []) {
     if (Number(partSplitNumber(t)) > 0) continue
@@ -5083,6 +5150,27 @@ export function releaseNamesCourNativePart (releaseTitle, targetTitles, wantPart
     if (!sharedBare) return true
   }
   return false
+}
+
+/**
+ * AniList often titles short mini-ONA as `{head} Mini Anime` while fansubs insert the
+ * full parent between the bookends: `2.43 • Seiin Koukou Danshi Volley-bu - Mini Anime`.
+ * Contiguous fold equality cannot see that; requiring the head *and* a mini marker does.
+ *
+ * @param {string} releaseTitle
+ * @param {string} targetTitle
+ * @returns {boolean}
+ */
+function releaseNamesMiniAnimeBookends (releaseTitle, targetTitle) {
+  const m = String(targetTitle || '')
+    .trim()
+    .match(/^(.*?)[\s:_-]+(?:Mini(?:\s+Anime)?|ミニアニメ)\s*$/iu)
+  if (!m) return false
+  const head = foldAlnum(m[1])
+  if (head.length < 3) return false
+  const line = String(releaseTitle || '')
+  if (!/\bmini(?:\s*anime)?\b/i.test(line) && !/ミニ/.test(line)) return false
+  return foldAlnum(line).includes(head)
 }
 
 export function releaseMatchesTargetTitles (releaseTitle, targetTitles, opts = {}) {
@@ -5113,7 +5201,9 @@ export function releaseMatchesTargetTitles (releaseTitle, targetTitles, opts = {
   // Compare against parsed anime title when possible — caller may pass full Nyaa line;
   // fold still works on full lines but prefer matching the anime stem portion.
   return targetTitles.some((t) => {
-    if (!titlesLooselyMatch(releaseTitle, t)) return false
+    if (!titlesLooselyMatch(releaseTitle, t) && !releaseNamesMiniAnimeBookends(releaseTitle, t)) {
+      return false
+    }
     const partAligned =
       Number.isFinite(wantPart) &&
       wantPart > 1 &&

@@ -677,6 +677,19 @@ async function resolveReleaseToTargetUncached (parsed, target, opts = {}) {
     }
   }
 
+  // Title already matched the extras entry itself (`2.43 … Mini Anime` bookends, or an
+  // OVA-tagged short name), but the extras-parent branch above only runs when the primary
+  // gate fails — so `extrasMatched` stayed false and the episode gates then refused the
+  // unnumbered pack. An extras-kind release with no episode number *is* the pack.
+  if (titleOk && !extrasMatched && !seadex) {
+    const kind = extrasKindFromTitles(titles)
+    const line = `${fileName || ''} ${rawTitle || ''}`
+    if (kind && releaseMatchesExtrasKind(line, kind)) {
+      const epField = parseEpisodeField(parsed.episodeNumber)
+      if (epField.single == null && epField.lo == null) extrasMatched = true
+    }
+  }
+
   // SeaDex rows are keyed by AniList id directly — allow a missing/weak title parse.
   if (!titleOk && !seadex) return { ok: false, reason: 'no_match' }
 

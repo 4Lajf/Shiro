@@ -5716,6 +5716,10 @@ ok('OVA/special parent packs match under the parent series name', () => {
     ['Yuru Camp△', 'Laid-Back Camp', 'Mob Psycho', "Wolf's Rain"]
   )
   assert.equal(extrasKindFromTitles(['Mob Psycho mini']), 'mini')
+  assert.equal(extrasKindFromTitles(['2.43 Mini Anime']), 'mini')
+  assert.equal(extrasKindFromTitles(['Munou na Nana: Mini Anime']), 'mini')
+  assert.deepEqual(extrasParentTitles(['2.43 Mini Anime']), ['2.43'])
+  assert.deepEqual(extrasParentTitles(['Adachi to Shimamura Mini Anime']), ['Adachi to Shimamura'])
   assert.equal(extrasKindFromTitles(['Yuru Camp△ OVA']), 'ova')
   assert.equal(extrasKindFromTitles(['Horizon Special']), 'special')
   assert.equal(releaseMatchesExtrasKind('Mob Psycho 100 Specials', 'mini'), true)
@@ -8937,6 +8941,105 @@ await okAsync('the Mini-Anime extras entry refuses a bare parent episode', async
     releaseTitle: parent
   })
   assert.equal(r.ok, false)
+})
+
+await okAsync('Mini Anime bookends accept a parent name inserted between head and marker', async () => {
+  // AniList: `2.43 Mini Anime`. Fansub: `2.43 • Seiin Koukou Danshi Volley-bu - Mini Anime`.
+  const titles = expandTitleVariants(['2.43 Mini Anime'], {
+    format: 'ONA',
+    forSearch: ['2.43 Mini Anime']
+  }).titles
+  const line = '[Kyupi-RAWs] 2.43 • Seiin Koukou Danshi Volley-bu - Mini Anime [WebRip]'
+  assert.equal(releaseMatchesTargetTitles(line, titles), true)
+  const target = tgt({ nextEpisode: 1, latestAired: 1, format: 'ONA', titles })
+  const r = await resolveReleaseToTarget(await parseReleaseTitle(line), target, { releaseTitle: line })
+  assert.equal(r.ok, true)
+  // A different franchise's Mini Anime must stay refused.
+  assert.equal(
+    releaseMatchesTargetTitles('[CenturyZeta] Yanineko Mini Anime - 01-13 (1080p)', titles),
+    false
+  )
+})
+
+ok('the Movie and Movie are the same film label', () => {
+  assert.equal(
+    titlesLooselyMatch(
+      'New Initial D the Movie: Battle Digest',
+      'New Initial D Movie: BATTLE DIGEST'
+    ),
+    true
+  )
+  assert.equal(
+    releaseMatchesTargetTitles(
+      '[DBD-Raws][头文字D 新剧场版 竞赛特辑篇/New Initial D the Movie: Battle Digest/新劇場版 頭文字D Battle Digest][1080P][BDRip]',
+      ['New Initial D Movie BATTLE DIGEST', 'Shin Gekijouban Initial D BATTLE DIGEST']
+    ),
+    true
+  )
+})
+
+ok('a short title still matches when the release only adds an OVA marker', () => {
+  assert.equal(titlesLooselyMatch('Ningyo no Kizu OVA', 'Ningyo no Kizu'), true)
+  assert.equal(
+    releaseMatchesTargetTitles('Ningyo no Kizu OVA [Kingmenu].mkv', ['Ningyo no Kizu', "Mermaid's Scar"]),
+    true
+  )
+})
+
+ok('a dual pack names the second work after &', () => {
+  assert.equal(
+    anthologyListsTargetTitle(
+      '[Alex28] Runway de Waratte Mini Anime SP1-42 & Chiyuki no Fashion Check SP1-9 [1080p]',
+      ['Chiyuki no Fashion Check', "Chiyuki's Fashion Check"]
+    ),
+    true
+  )
+  // Season 1 + Specials is a pack note, not a second titled work.
+  assert.equal(
+    anthologyListsTargetTitle(
+      '[EMBER] OniAi (2012) (Season 1 + Specials) [BDRip]',
+      ['LOVE♥LOVE? Specials', 'Love Love? Specials']
+    ),
+    false
+  )
+  // Scrap Diary ≠ Scrap Diary 3 (FETISH DOLL).
+  assert.equal(
+    anthologyListsTargetTitle(
+      '[Anonymoose] Scrap Diary + Animed!! (DVD, 10bit)',
+      ['FETISH DOLL', 'Scrap Diary 3']
+    ),
+    false
+  )
+  assert.equal(
+    anthologyListsTargetTitle(
+      '[Anonymoose] Scrap Diary + Animed!! (DVD, 10bit)',
+      ['Scrap Diary']
+    ),
+    true
+  )
+})
+
+ok('locale and year tags do not break an otherwise exact title', () => {
+  assert.equal(
+    releaseMatchesTargetTitles('Luger Code 1951 - VOSTFR 1080p', ['Luger Code 1951']),
+    true
+  )
+  assert.equal(
+    releaseMatchesTargetTitles(
+      '[7³ACG] Bocchi the Rock! Re:Re: ぼっち・ざ・ろっく! Re:Re: 2024 [BDRip 1080p x265 OPUS]',
+      ['Bocchi the Rock! Re:Re:']
+    ),
+    true
+  )
+  // Recap Part 2 synonym sets partHint=2; the Re:Re: identity must still pass.
+  assert.equal(
+    releaseMatchesTargetTitles(
+      '[7ACG] Bocchi the Rock! Re:Re: 2024 [BDRip]',
+      ['Bocchi the Rock! Re:Re:', 'BOCCHI THE ROCK! Recap Part 2'],
+      { partHint: 2 }
+    ),
+    true
+  )
 })
 
 console.log(`\n${passed} assertions passed`)
