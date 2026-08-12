@@ -173,7 +173,8 @@ import {
   packsAreAcceptable,
   resolveReleaseToTarget,
   looksLikeRecencyMismatchedRemake,
-  releaseYearContradictsTarget
+  releaseYearContradictsTarget,
+  releaseContinuesFranchiseNumbering
 } from './resolve.js'
 import { officialUploadFor } from './officialUpload.js'
 import { tsukihimeRequestLadder } from './cascadeSearch.js'
@@ -3746,7 +3747,7 @@ ok('a multi-season pack is not a claim to be its last season', () => {
   assert.equal(stripSeasonWords('Attack on Titan Final Season').season, null)
 })
 
-ok('a second season offsets by the prequel length, like a second cour', () => {
+ok('a later season offsets by the prequel length, like a second cour', () => {
   // Groups that keep counting across a season break ship season 2 episode 1 as "- 28".
   // Nothing about that arithmetic cares whether the split was billed as a cour or a
   // season, but only "Part 2" used to reach it: Youkoso Japari Park 2 (27-episode season
@@ -3757,8 +3758,10 @@ ok('a second season offsets by the prequel length, like a second cour', () => {
   assert.equal(resolveAbsoluteEpisodeForTarget({ ...s2, seasonHint: 2, priorPartEpisodes: 39 }), 40)
   // No prequel length, no offset — guessing one is worse than leaving it unknown.
   assert.equal(resolveAbsoluteEpisodeForTarget({ ...s2, seasonHint: 2 }), null)
-  // Season 3+ would need every earlier season's length, which one prequel does not give.
-  assert.equal(resolveAbsoluteEpisodeForTarget({ ...s2, seasonHint: 3, priorPartEpisodes: 27 }), null)
+  // Season 3+ uses the same immediate-prequel offset: one prequel length is what
+  // relations give, and continuous-numbered donghua packs (Perfect World S5 → abs 53
+  // after a 52-episode S4) need it or the year gate rejects them as remakes.
+  assert.equal(resolveAbsoluteEpisodeForTarget({ ...s2, seasonHint: 3, priorPartEpisodes: 27 }), 28)
   // A first season is not offset from anything.
   assert.equal(resolveAbsoluteEpisodeForTarget({ ...s2, seasonHint: 1, priorPartEpisodes: 27 }), null)
 })
@@ -8679,6 +8682,116 @@ await okAsync('a volume-numbered OVA resolves to the episode it states twice', a
   const title = '[G] Real Eroge Situation! 2 The Animation - 01 (リアルエロゲシチュエーション！2 THE ANIMATION 第1巻) - English Softsubs'
   const r = await resolveReleaseToTarget(await parseReleaseTitle(title), target, { host: 'nyaa', releaseTitle: title })
   assert.equal(r.ok, true)
+})
+
+console.log('coverage roadmap: season digit, continuous cour, comma head')
+await okAsync('第N部 names the installment, not episode N', async () => {
+  // GM-Team puts the whole title inside brackets; anitomy returns episode "2部" and the
+  // season reader lifts 2. absoluteEpisode=2 marks this as installment 2 — comparing
+  // season 2 against default want=1 used to refuse the only rip of the film.
+  const target = tgt({
+    nextEpisode: 1,
+    latestAired: 1,
+    format: 'ONA',
+    absoluteEpisode: 2,
+    titles: ['Lie Yang Tiandao II', 'The Rule of Burning Sun II'],
+    nativeTitles: ['烈阳天道Ⅱ']
+  })
+  const title = '[GM-Team][国漫][烈阳天道 第2部][The Rule of Burning Sun Ⅱ][Movie][AVC][GB][1080P]'
+  const r = await resolveReleaseToTarget(await parseReleaseTitle(title), target, { host: 'nyaa', releaseTitle: title })
+  assert.equal(r.ok, true)
+  assert.equal(r.episode, 1)
+})
+await okAsync('a season digit read as the episode still names the season pack', async () => {
+  // Anitomy lifts the trailing 2 of `Wo Shi Da Shenxian 2` as episode 2. Clearing it as
+  // title identity left an unnumbered 16-episode show that soft-pack refused.
+  const target = tgt({
+    nextEpisode: 1,
+    latestAired: 16,
+    format: 'ONA',
+    seasonHint: 2,
+    absoluteEpisode: 17,
+    titles: ['Wo Shi Da Shenxian 2', 'I Am a Great God 2']
+  })
+  const title = '[AniArchive] Wo Shi Da Shenxian 2 [www][1920x1080][HEVC 10bit] (我是大神仙 第二季) (I Am a Great God 2)'
+  const r = await resolveReleaseToTarget(await parseReleaseTitle(title), target, { host: 'nyaa', releaseTitle: title })
+  assert.equal(r.ok, true)
+  assert.equal(r.episode, 1)
+})
+ok('a CJK native title declares the season the romaji digit cannot', () => {
+  // `Wanmei Shijie 5` is below the Latin headToks floor; `完美世界 第五季` is unambiguous.
+  assert.equal(
+    seasonHintFromTrailingDigit({
+      format: 'ONA',
+      episodes: 52,
+      title: { romaji: 'Wanmei Shijie 5', native: '完美世界 第五季' }
+    }),
+    5
+  )
+})
+ok('franchise-absolute episode numbers continue the same production', () => {
+  assert.equal(
+    releaseContinuesFranchiseNumbering({ single: 56, lo: null, hi: null }, { latestAired: 52 }),
+    true
+  )
+  assert.equal(
+    releaseContinuesFranchiseNumbering({ single: null, lo: 56, hi: 60 }, { latestAired: 52 }),
+    true
+  )
+  assert.equal(
+    releaseContinuesFranchiseNumbering({ single: 5, lo: null, hi: null }, { latestAired: 52 }),
+    false
+  )
+  assert.equal(
+    releaseContinuesFranchiseNumbering({ single: 53, lo: null, hi: null }, { latestAired: 52, absoluteEpisode: 53 }),
+    true
+  )
+})
+await okAsync('a continuous-cour pack dated before the AniList year is not a remake', async () => {
+  const target = tgt({
+    nextEpisode: 1,
+    latestAired: 52,
+    format: 'ONA',
+    year: 2024,
+    airing: false,
+    absoluteEpisode: 53,
+    seasonHint: 5,
+    titles: ['Wanmei Shijie 5', 'Perfect World 5', 'Perfect World']
+  })
+  const title = '[GM-Team][国漫][完美世界][Perfect World][2021][53][AVC][GB][1080P]'
+  const r = await resolveReleaseToTarget(await parseReleaseTitle(title), target, { host: 'nyaa', releaseTitle: title })
+  assert.equal(r.ok, true)
+  assert.equal(r.episode, 1)
+})
+ok('a comma head is query-only, not a match key', () => {
+  // Bare `Welcome to Japan` out of `Welcome to Japan, Ms. Elf! Mini Anime` let the parent
+  // series' episode 1 satisfy the Mini-Anime extras entry.
+  const { titles } = expandTitleVariants(
+    ['Welcome to Japan, Ms. Elf! Mini Anime', 'Nihon e Youkoso Elf-san. Mini Anime'],
+    { format: 'ONA', forSearch: ['Welcome to Japan, Ms. Elf! Mini Anime'] }
+  )
+  assert.equal(
+    titles.some((t) => foldAlnum(t) === foldAlnum('Welcome to Japan')),
+    false,
+    String(titles)
+  )
+  assert.equal(
+    titles.some((t) => foldAlnum(t).includes(foldAlnum('Mini Anime')) || foldAlnum(t).includes('minianime')),
+    true
+  )
+})
+await okAsync('the Mini-Anime extras entry refuses a bare parent episode', async () => {
+  const { titles } = expandTitleVariants(
+    ['Welcome to Japan, Ms. Elf! Mini Anime'],
+    { format: 'ONA', forSearch: ['Welcome to Japan, Ms. Elf! Mini Anime'] }
+  )
+  const target = tgt({ nextEpisode: 1, latestAired: 12, format: 'ONA', titles })
+  const parent = '[EMBER] Nihon e Youkoso Elf-san. S01E01 [1080p] (Welcome to Japan, Ms. Elf!)'
+  const r = await resolveReleaseToTarget(await parseReleaseTitle(parent), target, {
+    host: 'nyaa',
+    releaseTitle: parent
+  })
+  assert.equal(r.ok, false)
 })
 
 console.log(`\n${passed} assertions passed`)

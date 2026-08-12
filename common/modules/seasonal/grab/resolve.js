@@ -80,6 +80,38 @@ export function releaseYearContradictsTarget (parsedYear, target, opts = {}) {
 }
 
 /**
+ * True when the release's episode numbers keep counting across cours of one continuous
+ * production — Absolute ep 56 of a 52-episode AniList "season 5" entry — rather than
+ * naming a different remake that happens to share the title.
+ *
+ * AniList files long-running donghua as one entry per cour, each with its own start year,
+ * while groups name the franchise once and number episodes from the first cour. A 2021
+ * pack of episodes 56–60 then looks like a year contradiction against a 2024-stamped
+ * season-5 target, even though it is the same production. The episode field is the
+ * discriminator: numbers past this entry's own length cannot be seasonal numbering of a
+ * remake, only franchise-absolute numbering of the same work.
+ *
+ * @param {{ single: number | null, lo: number | null, hi: number | null }} epField
+ * @param {import('./types.js').GrabTarget} target
+ */
+export function releaseContinuesFranchiseNumbering (epField, target) {
+  if (!epField) return false
+  const latest = Number(target?.latestAired)
+  const abs = Number(target?.absoluteEpisode)
+  const single = epField.single
+  const lo = epField.lo
+  const hi = epField.hi
+  if (Number.isFinite(abs) && abs > 1) {
+    if (Number.isFinite(single) && single === abs) return true
+    if (Number.isFinite(lo) && Number.isFinite(hi) && abs >= lo && abs <= hi) return true
+  }
+  if (!(Number.isFinite(latest) && latest > 0)) return false
+  if (Number.isFinite(single) && single > latest) return true
+  if (Number.isFinite(lo) && lo > latest) return true
+  return false
+}
+
+/**
  * Whether a batch / complete pack could satisfy this target at all.
  *
  * Always, unless the caller explicitly opts out. A pack is a legitimate way to get the
@@ -589,15 +621,13 @@ async function resolveReleaseToTargetUncached (parsed, target, opts = {}) {
   //     as episode 15), so its releases are named exactly like the parent's and carry no
   //     marker by design. `tvSlotEpisode` is precisely that fact.
   //   - SeaDex rows are keyed by AniList id, so their title text proves nothing either way.
-  if (titleOk && !extrasMatched && !seadex) {
-    const tvSlot = Number(target.tvSlotEpisode)
-    if (
-      !(Number.isFinite(tvSlot) && tvSlot > 1) &&
-      releaseIsBareExtrasParent(rawTitle, fileName, titles, parseEpisodeField(parsed.episodeNumber))
-    ) {
-      return { ok: false, reason: 'no_match' }
-    }
-  }
+  //
+  // Placement: run only after every route to `titleOk` has had its say. Four recovery
+  // rules sit below the primary gate; asking the extras question while only the primary
+  // answer is known leaves those routes unguarded — a parent episode that fails the
+  // primary gate and then recovers via an alias/inventory rule would skip this check.
+  // Measured across the four coverage corpora the move is a no-op today; it ships with
+  // the comma-head match-key fix because that is what closes the known false accept.
 
   // A franchise number *inside* the title costs the parser everything after it:
   // "Mob Psycho 100 Reigen Shirarezaru Kiseki no Reinouryokusha" parses as episode 100
@@ -635,6 +665,16 @@ async function resolveReleaseToTargetUncached (parsed, target, opts = {}) {
   // line would let any release mentioning those words through.
   if (!titleOk && !seadex && releaseIsSharedSubtitleIdentity(rawTitle, titles)) {
     titleOk = true
+  }
+
+  if (titleOk && !extrasMatched && !seadex) {
+    const tvSlot = Number(target.tvSlotEpisode)
+    if (
+      !(Number.isFinite(tvSlot) && tvSlot > 1) &&
+      releaseIsBareExtrasParent(rawTitle, fileName, titles, parseEpisodeField(parsed.episodeNumber))
+    ) {
+      return { ok: false, reason: 'no_match' }
+    }
   }
 
   // SeaDex rows are keyed by AniList id directly — allow a missing/weak title parse.
@@ -681,8 +721,18 @@ async function resolveReleaseToTargetUncached (parsed, target, opts = {}) {
     // Shell 1995`) and it contradicts the target's — measured live on real Nyaa
     // uploads: `[Ommex] Doraemon (2005) Episode 926` satisfied a 1973 Doraemon target
     // with no simulcast tag for the check above to catch at all.
-    if (releaseYearContradictsTarget(parsed.raw?.anime_year, target)) {
-      return { ok: false, reason: 'recency_mismatch' }
+    //
+    // Continuous-cour donghua are the exception: AniList stamps each cour with its own
+    // year while groups keep numbering from the first, so a 2021-dated pack of episodes
+    // 56–60 of a 2024-stamped season-5 target is the same production, not a remake.
+    {
+      const epFieldForYear = parseEpisodeField(parsed.episodeNumber)
+      if (
+        releaseYearContradictsTarget(parsed.raw?.anime_year, target) &&
+        !releaseContinuesFranchiseNumbering(epFieldForYear, target)
+      ) {
+        return { ok: false, reason: 'recency_mismatch' }
+      }
     }
   }
 
@@ -766,6 +816,18 @@ async function resolveReleaseToTargetUncached (parsed, target, opts = {}) {
   // owns the number as a word, and the release spells that whole title out, number
   // included. A release naming a *different* installment fails it and stays rejected.
   const seasonDigitIsName = numberBelongsToTitle(fileName || rawTitle, titles, releaseSeason)
+  // Numbered installment films / single-entry ONA parts: ani.zip stamps `absoluteEpisode`
+  // with the installment index, and donghua groups name that same index as `第N部` /
+  // `Season N` / `Ⅱ`. The season reader lifts it correctly; comparing it against the
+  // defaulted want=1 then rejects the only release of the entry (Lie Yang Tiandao II —
+  // `[GM-Team][国漫][烈阳天道 第2部][The Rule of Burning Sun Ⅱ][Movie]`). The release's
+  // "season" *is* the installment index.
+  const absInstallment = Number(target.absoluteEpisode)
+  const seasonNamesInstallment =
+    Number.isFinite(releaseSeason) &&
+    releaseSeason > 1 &&
+    Number.isFinite(absInstallment) &&
+    absInstallment === releaseSeason
   // A standalone film / OVA / special has no season, so `want` here is the default 1 rather
   // than a fact about the target — and the release states the *franchise's* season, which is
   // a fact about something else. Two different questions; comparing them rejects the only
@@ -782,7 +844,8 @@ async function resolveReleaseToTargetUncached (parsed, target, opts = {}) {
     !romanIsName &&
     !arabicIsName &&
     !brandDigitIsName &&
-    !seasonDigitIsName
+    !seasonDigitIsName &&
+    !seasonNamesInstallment
   ) {
     return { ok: false, reason: 'wrong_episode' }
   }
@@ -865,11 +928,37 @@ async function resolveReleaseToTargetUncached (parsed, target, opts = {}) {
   // single-entry work is fully identified by its title, so that is enough to resolve it;
   // anything longer keeps the ordinary pack rules, because an unnumbered file from a
   // 12-episode show really is ambiguous.
+  //
+  // Donghua season packs are the multi-ep cousin of the same mistake: anitomy reads the
+  // trailing season digit of `Wo Shi Da Shenxian 2` as episode 2, `numberBelongsToTitle`
+  // clears it, and the release then dies as an unnumbered 16-episode show. When that digit
+  // is also the season the target wants, the release has named the season — accept it.
   if (
     epField.single != null &&
     epField.single !== seasonEp &&
     !allowed.includes(epField.single) &&
     numberBelongsToTitle(fileName || rawTitle, target.titles, epField.single)
+  ) {
+    if (Number(target.latestAired) <= 1) return { ok: true, episode: seasonEp }
+    if (
+      Number.isFinite(releaseSeason) &&
+      epField.single === releaseSeason &&
+      releaseSeason === want
+    ) {
+      return { ok: true, episode: seasonEp }
+    }
+    epField = parseEpisodeField(undefined)
+  }
+
+  // Same shape when anitomy returns the CJK season counter as the episode field (`"2部"`).
+  // `parseEpisodeField` already clears it to "no episode", but a bare Arabic digit that
+  // equals the lifted season — and that season is this installment — is the same claim
+  // without the counter glyph. Consult the season reading before trusting the episode.
+  if (
+    epField.single != null &&
+    Number.isFinite(releaseSeason) &&
+    epField.single === releaseSeason &&
+    seasonNamesInstallment
   ) {
     if (Number(target.latestAired) <= 1) return { ok: true, episode: seasonEp }
     epField = parseEpisodeField(undefined)
@@ -934,6 +1023,13 @@ async function resolveReleaseToTargetUncached (parsed, target, opts = {}) {
         // CJK lines number the film inside the title itself (`…法米拉2`), so the installment
         // label and the name are the same string and neither check above can see it.
         if (releaseCarriesNativeInstallmentTitle(packTitle, target.nativeTitles, abs)) {
+          return { ok: true, episode: Number.isFinite(seasonEp) ? seasonEp : 1 }
+        }
+        // `第N部` / `Season N` / `Ⅱ` name the installment the same way `Movie N` does —
+        // donghua groups put that marker inside a bracket anitomy never exposes as
+        // `Movie N`, and `romanSeasonIsTitleIdentity` cannot see titles that live entirely
+        // inside brackets. The season reader already lifted the right number.
+        if (Number.isFinite(releaseSeason) && releaseSeason === abs) {
           return { ok: true, episode: Number.isFinite(seasonEp) ? seasonEp : 1 }
         }
         // No Movie N: a franchise-head hit alone is every film. Refuse rather than

@@ -2070,13 +2070,19 @@ function expandOne (rawInput, opts = {}) {
   // franchise interchangeable — two Evangelion films resolved to the same TV episode
   // that way. Query-only: it never enters matchKeys.
   //
+  // A comma is the same shape arriving by another door: `Welcome to Japan, Ms. Elf!
+  // Mini Anime` contributed bare `Welcome to Japan` to the match bag, so the parent
+  // series' episode 1 satisfied the Mini-Anime extras entry. Keep it query-only.
+  //
   // A dash counts too, but only once the "Special Episode" label has been stripped: that
   // label is proof the tail names an entry inside the franchise, so "Dr. STONE" must stay
   // query-only or the main series matches the special — which is how the two ended up
   // resolving to the same torrent. A bare dash is not proof of anything on its own; plenty
   // of shows just have one in their name ("Miss Monochrome - The Animation"), and treating
   // those heads as franchise crumbs stops their own releases from matching.
-  const rawHead = String(raw || '').split(labelStripped ? /[?？:：]|\s+[—–-]\s+/ : /[?？:：]/)
+  const rawHead = String(raw || '').split(
+    labelStripped ? /[?？:：]|\s*,\s+|\s+[—–-]\s+/ : /[?？:：]|\s*,\s+/
+  )
   const headKey = rawHead.length > 1 ? foldAlnum(rawHead[0] || '') : ''
   // Same problem, no colon needed: `stripTvMarker` (used inside `titleStems`) turns
   // "Ghost in the Shell TV" into a bare "Ghost in the Shell" stem — a real AniList
@@ -3492,11 +3498,21 @@ export function seasonHintFromTrailingDigit (media) {
     media.title?.romaji,
     media.title?.english,
     media.title?.userPreferred,
+    media.title?.native,
     ...(media.synonyms || [])
   ].filter(Boolean)
   // Cour/Part splits use expand + partHint; do not invent an S{n} from Part's digit or
   // from a leftover series ordinal ("Oshiri Tantei 7" after stripping "Part 2").
   if (rawTitles.some((t) => /\b(?:part|cour)\s*\d+\b/i.test(String(t)))) return null
+  // Donghua native titles declare the season in CJK (`完美世界 第五季`) where the romaji
+  // is a short `Brand N` below the Latin headToks floor. `normalizeSeasonScript` already
+  // rewrites that into `Season N`; without reading it here every cour past the first
+  // arrived with no seasonHint and no absolute offset, so continuous-numbered packs of
+  // the same production failed the year gate as remakes.
+  for (const title of rawTitles) {
+    const declared = declaredSeasonFromMediaTitle(title)
+    if (Number.isFinite(declared) && declared > 1) return declared
+  }
   for (const title of rawTitles) {
     const m = String(title || '').match(/^(.*[A-Za-z])\s+(\d{1,2})$/)
     if (!m) continue
