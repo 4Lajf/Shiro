@@ -680,6 +680,14 @@ export function foldPunctuation (title) {
     .replace(/××/g, ' xx ')
     .replace(/×/g, ' x ')
     .replace(/[☆★✦✧＊*]/g, ' ')
+    // Scene lines glue words with underscores (`Kouchou_sensei_to_kujira`); treat like spaces
+    // so foldAlnum meets hyphenated AniList spellings. `_-_` dual-language alts are stripped
+    // earlier in `stripReleaseNoise`.
+    .replace(/_/g, ' ')
+    // British / American spelling for theatre anthologies (`Comic Deformed Theatre`).
+    .replace(/\btheatre\b/g, 'theater')
+    // Adverb vs adjective on the same deformed-theatre OVA label.
+    .replace(/\bcomically\b/g, 'comic')
     .replace(/[~"'`“”‘’「」『』【】—–\-_:!?.,/\\[\](){}]/g, ' ')
     .replace(/&/g, ' and ')
     .replace(/\s+/g, ' ')
@@ -846,6 +854,18 @@ export function foldParticles (title) {
     return folded
   }
   return folded.replace(PARTICLE_WO, 'o')
+}
+
+/**
+ * Drop JP/English filler particles so `Ushio to Tora` and `Ushio and Tora` share a key.
+ * Only used as an extra `titlesLooselyMatch` key — never for search queries.
+ * @param {string} title
+ */
+function foldMatchFillers (title) {
+  return foldPunctuation(title)
+    .replace(/\b(?:to|wa|ga|wo|o|no|ni|de|and|of|the|a|an)\b/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim()
 }
 
 /**
@@ -3435,7 +3455,26 @@ function stripNonBracketNoise (text) {
       // "Laid-Back Camp"). Keeping those fed the remake-qualifier guard a longer folded
       // key and rejected the exact release we wanted. Lowercase descriptive subtitles
       // ("one more time") stay — they are part of the work's name on the release line.
-      if (/[+]/.test(s) || /\b(?:series?|ovas?|specials?|batch|complete)\b/i.test(s)) return ' '
+      //
+      // Exception: `(old OAVs + Comic Deformed Theatre)` names the OVA after the joiner.
+      // Dropping the whole paren left only `Ushio and Tora` and missed the deformed short.
+      if (/[+]/.test(s) || /\b(?:series?|ovas?|specials?|batch|complete)\b/i.test(s)) {
+        const after = String(s)
+          .split(/\s*[+&]\s*/)
+          .pop()
+          ?.trim()
+        if (
+          after &&
+          /^[A-Z]/.test(after) &&
+          foldAlnum(after).length >= 12 &&
+          !/\b(?:ovas?|oads?|specials?|batch|complete|series?|old)\b/i.test(after)
+        ) {
+          return ` ${after} `
+        }
+        return ' '
+      }
+      // Group / encode tags (`neo1024`, `ARR2`) — not work names.
+      if (!/\s/.test(s) && /\d/.test(s) && !/^\d{4}$/.test(s)) return ' '
       if (/^[A-Z]/.test(s) && /[A-Za-z]{3,}/.test(s) && (/\s/.test(s) || s.length >= 6)) return ' '
       if (/[A-Za-z]{3,}/.test(s) && (/\s/.test(s) || s.length >= 6)) return ` ${s} `
       return ' '
@@ -3465,12 +3504,24 @@ function stripNonBracketNoise (text) {
 export function stripReleaseNoise (title) {
   /** @type {string[]} */
   const bracketed = []
-  const outside = decodeHtmlEntities(String(title || '')).replace(/\[([^\]]*)\]/g, (_, inner) => {
+  // Underscore-joined scene names (`Kouchou_sensei_to_kujira_-_Il_preside…`): spaces for
+  // matching, and `_-_` as a bilingual alt separator (same role as `|`).
+  const decoded = decodeHtmlEntities(String(title || ''))
+    .replace(/_+/g, ' ')
+    .replace(/\s+-\s+/g, ' - ')
+  const outside = decoded.replace(/\[([^\]]*)\]/g, (_, inner) => {
     const kept = bracketTitleContent(inner)
     if (kept) bracketed.push(kept)
     return ' '
   })
-  const stem = stripNonBracketNoise(outside)
+  // Italian / secondary alt after a spaced dash that follows the primary stem, when the
+  // right side is Romance-article Title-ish and the left already looks like a full title.
+  // Deliberately omits English `The` — arc subtitles (`Ren - The Rikka Wars`) must stay.
+  const noAlt = outside.replace(
+    /^(.{8,}?)\s+-\s+((?:Il|La|Le|Les|El|Los|Las|Der|Die|Das)\s+[A-Za-z].+)$/u,
+    '$1'
+  )
+  const stem = stripNonBracketNoise(noAlt)
   // Ordinary scene naming puts the work outside the brackets and the group inside
   // (`[Anime Time] Vinland Saga - 01`). Merging both in prepends the group to the stem,
   // and containment against a short title then fails on the extra words — "Anime Time
@@ -3973,6 +4024,36 @@ export function anthologyListsTargetTitle (releaseTitle, targetTitles) {
       return !/\s/.test(want) && wf.length >= 4 && wf.length <= 10
     })
   }
+  // Slash inventories outside parentheses: `3 Short Films: A Bite of Bone/ Anxious Body/
+  // Bird in the Peninsula`. Same job as the parenthetical inventory above.
+  {
+    const parts = raw
+      .replace(/\[[^\]]*\]/g, ' ')
+      .split(/\s*\/\s*/)
+      .map((s) => s.trim())
+      .filter((s) => s.length >= 3)
+    if (parts.length >= 3) {
+      const items = parts.map((p, i) =>
+        i === 0
+          ? p
+              .replace(/^.*?\b(?:short\s+)?films?\s*:\s*/i, '')
+              .replace(/^.*?:\s+/, '')
+              .trim()
+          : p
+      )
+      for (const t of targetTitles || []) {
+        const want = String(t || '').trim()
+        if (want.length < 4) continue
+        const wf = foldAlnum(want)
+        if (wf.length < 8) continue
+        for (const item of items) {
+          if (!item) continue
+          if (foldAlnum(item) === wf) return true
+          if (titlesLooselyMatch(item, want)) return true
+        }
+      }
+    }
+  }
   return false
 }
 
@@ -4341,6 +4422,7 @@ function matchForms (title) {
       foldLongVowels(latin),
       softHepburnFold(latin),
       foldParticles(latin).replace(/\s+/g, ''),
+      foldMatchFillers(latin).replace(/\s+/g, ''),
       compactCompounds(latin).replace(/\s+/g, ''),
       foldAlnum(noTheMovie),
       foldAlnum(noMovieCatalog),
@@ -4594,7 +4676,8 @@ export function titlesLooselyMatch (a, b) {
               if (
                 !rest.startsWith('episode') &&
                 !/^(?:ovas?|oads?|oavs?|specials?|sps?|minis?(?:anime)?)$/i.test(rest) &&
-                !/^(?:blue|grey|gray|red|black|white|green|gold)side\d*$/i.test(rest)
+                !/^(?:blue|grey|gray|red|black|white|green|gold)side\d*$/i.test(rest) &&
+                !colonAlternateSubtitleRest(la, lb, shortKey)
               ) {
                 continue
               }
@@ -4615,6 +4698,10 @@ export function titlesLooselyMatch (a, b) {
             const rest = longKey.slice(shortKey.length)
             if (rest.startsWith('episode')) return true
             if (/^(?:blue|grey|gray|red|black|white|green|gold)side\d*$/i.test(rest)) return true
+            // Official AniList alternate subtitle (`TWO ON THE ROAD: Itsumo Futari de`)
+            // is not a remake qualifier. Product-type subtitles (`…: Mittsu no Kiraboshi
+            // - The Animation`) still separate the OVA from its parent TV head.
+            if (colonAlternateSubtitleRest(la, lb, shortKey)) return true
             continue
           }
           return true
@@ -4625,6 +4712,7 @@ export function titlesLooselyMatch (a, b) {
           if (longKey.startsWith(shortKey) && longKey.length - shortKey.length >= 8) {
             const rest = longKey.slice(shortKey.length)
             if (rest.startsWith('episode')) return true
+            if (colonAlternateSubtitleRest(la, lb, shortKey)) return true
             continue
           }
           return true
@@ -4728,6 +4816,35 @@ function longerIsStaffCreditOf (longLatin, shortLatin) {
     }
   }
   return true
+}
+
+/**
+ * Remake-qualifier rest is only an AniList alternate subtitle after a colon
+ * (`TWO ON THE ROAD: Itsumo Futari de`), not a product-type or story-arc subtitle
+ * (`Detective Conan: The Story of Ai Haibara`, `Otome…: … The Animation`).
+ *
+ * @param {string} la
+ * @param {string} lb
+ * @param {string} shortKey
+ * @returns {boolean}
+ */
+function colonAlternateSubtitleRest (la, lb, shortKey) {
+  for (const [longL, shortL] of [
+    [la, lb],
+    [lb, la]
+  ]) {
+    const m = String(longL || '').match(/^(.+?)\s*[:：]\s+(.+)$/)
+    if (!m) continue
+    if (foldAlnum(m[1]) !== shortKey) continue
+    // Short side must be exactly the head — not `Head Movies` via a Movie-stripped key.
+    if (foldAlnum(shortL) !== shortKey) continue
+    const sub = m[2]
+    if (/\b(?:the\s+animation|ovas?|oads?|movies?|films?|specials?)\b/i.test(sub)) continue
+    if (/^(?:the\s+)?(?:story|tale|ballad|legend|chronicles?|saga)\b/i.test(sub)) continue
+    if (/\bmonogatari\b/i.test(sub)) continue
+    return true
+  }
+  return false
 }
 
 /** @type {Record<string, string>} */
@@ -4966,6 +5083,8 @@ const RELEASE_NUMBER_NOISE = [
   /\b\d\.\d\b/g,
   /\bv\d\b/gi,
   /\bx?26[45]\b/gi,
+  // Anthology inventory counts (`3 Short Films: …`) — not Steins;Gate 0.
+  /\b\d{1,2}\s+(?:short\s+)?(?:films?|movies?|ovas?|specials?|episodes?|shorts?)\b/gi,
   // Batch coverage. Tilde is unambiguous; a dash needs both sides padded, or
   // "Steins;Gate 0 - 05" reads as a range and the sequel marker disappears.
   /\b\d{1,4}\s*[~–—]\s*\d{1,4}\b/g,

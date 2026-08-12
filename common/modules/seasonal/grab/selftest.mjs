@@ -9518,5 +9518,51 @@ ok('compacted synonym + title concatenates to the entry', () => {
   )
 })
 
+ok('safe leftover recoveries: anthology slash, AL head, theatre spelling, underscore alts', () => {
+  assert.equal(
+    releaseMatchesTargetTitles(
+      '3 Short Films: A Bite of Bone/ Anxious Body/ Bird in the Peninsula',
+      ['Hantou no Tori', 'Bird in the Peninsula'],
+      { wantedEpisodes: [1] }
+    ),
+    true
+  )
+  assert.equal(
+    anthologyListsTargetTitle(
+      '3 Short Films: A Bite of Bone/ Anxious Body/ Bird in the Peninsula',
+      ['Bird in the Peninsula']
+    ),
+    true
+  )
+  assert.equal(
+    releaseMatchesTargetTitles('Two on the Road (LD)', [
+      'TWO ON THE ROAD: Itsumo Futari de',
+      'Always Two of Us'
+    ]),
+    true
+  )
+  assert.equal(
+    releaseMatchesTargetTitles('Operation Return the Treasure (neo1024)', [
+      'Lupin III: Operation Return the Treasure',
+      'Lupin III Otakara Henkyaku Daisakusen!!'
+    ]),
+    true
+  )
+  assert.equal(
+    titlesLooselyMatch(
+      'Ushio and Tora (old OAVs + Comic Deformed Theatre)',
+      'Ushio to Tora: Comically Deformed Theater'
+    ),
+    true
+  )
+  assert.equal(
+    releaseMatchesTargetTitles(
+      '[Kurofune] Kouchou_sensei_to_kujira_-_Il_preside_e_la_balena_(x264_AAC_SUB ITA).mkv',
+      ['Man & Whale', 'Kouchou-sensei to Kujira', 'Man and Whale']
+    ),
+    true
+  )
+})
+
 console.log(`\n${passed} assertions passed`)
 
