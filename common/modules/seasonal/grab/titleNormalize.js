@@ -1315,6 +1315,17 @@ export function numberBelongsToTitle (releaseTitle, targetTitles, episode) {
     // what keeps "Show 2 - 05" (title number *and* episode) working: there the parsed
     // episode is 5, which is not a word of the title at all.
     if (hay.includes(foldAlnum(title))) return true
+    // Extras marker drift: AniList `Teekyuu 7 Specials` vs fansub `Teekyuu 7 - OVA`.
+    // After dropping the format word both sides still have to spell the same head+digit.
+    const titleNoFmt = withoutHalf.replace(/\s+(?:OVAs?|OADs?|OAVs?|Specials?|SPs?)\s*$/i, '').trim()
+    if (titleNoFmt && titleNoFmt !== withoutHalf.trim()) {
+      if (!new RegExp(`(?:^|\\D)${n}(?:\\D|$)`).test(titleNoFmt)) continue
+      const releaseNoFmt = String(releaseTitle || '').replace(
+        /\b(?:OVAs?|OADs?|OAVs?|Specials?|SPs?)\b/gi,
+        ' '
+      )
+      if (foldAlnum(releaseNoFmt).includes(foldAlnum(titleNoFmt))) return true
+    }
   }
   return false
 }
@@ -3300,6 +3311,9 @@ export function stripTrailingMatchNoise (title) {
   // English arc subtitles (`… Ren - The Rikka Wars`) and `PREFIX - Detective Conan`
   // documentary lines are not eaten as person names.
   s = s.replace(/\s+[-–—]\s+[A-Z][a-z]{5,}(?:\s+[A-Z]\.)?\s+[A-Z][a-z]{5,}\s*$/u, ' ')
+  // Hash episode / range markers (`Petit Seka #01-10`) are pack labeling, not title text.
+  // Left in, the folded key becomes `petitseka0110` and misses every AniList spelling.
+  s = s.replace(/#\d{1,3}(?:\s*[-–〜~]\s*\d{1,3})?\b/g, ' ')
   // Locale/quality stripping can leave a dangling dash (`Luger Code 1951 - VOSTFR` →
   // `Luger Code 1951 -`); that orphan is not part of the name.
   s = s.replace(/\s*[-–—:~]+$/g, ' ')
@@ -4294,6 +4308,8 @@ function matchForms (title) {
     // that is genuinely about a movie keeps the word mid-name.
     const noTheMovie = latin.replace(/\bthe\s+(?=movie\b|film\b)/gi, '')
     const noMovieCatalog = latin.replace(/\b(?:the\s+)?movies?\b(?=\s*[:：]|$)/gi, ' ')
+    // Mid-title film label: `Otoppe Movie Papa Don't Cry` ↔ AniList `Otoppe: Papa Don't Cry`.
+    const noMovieWord = latin.replace(/\b(?:gekijouban|movies?|films?)\b/gi, ' ')
     forms.keys = [
       foldAlnum(latin),
       foldRomanization(latin),
@@ -4302,7 +4318,8 @@ function matchForms (title) {
       foldParticles(latin).replace(/\s+/g, ''),
       compactCompounds(latin).replace(/\s+/g, ''),
       foldAlnum(noTheMovie),
-      foldAlnum(noMovieCatalog)
+      foldAlnum(noMovieCatalog),
+      foldAlnum(noMovieWord)
     ].filter((k) => k.length >= 5)
   }
   if (MATCH_FORM_CACHE_OFF) return forms
@@ -4498,8 +4515,23 @@ export function titlesLooselyMatch (a, b) {
     for (const kb of keysB) {
       if (ka === kb) return true
 
-      // Short titles: equality only (prevents "One" ⊂ "One Piece", "Kai" ⊂ …)
-      if (ka.length < 10 || kb.length < 10) continue
+      // Short titles: equality only (prevents "One" ⊂ "One Piece", "Kai" ⊂ …).
+      // Exception: an 8–9 char nick that is the *whole suffix* of a much longer official
+      // title (`Petit Seka` ⊂ `Project Sekai: Colorful Stage! Petit Seka`).
+      if (ka.length < 10 || kb.length < 10) {
+        const shortKey = ka.length <= kb.length ? ka : kb
+        const longKey = ka.length > kb.length ? ka : kb
+        if (
+          shortKey.length >= 8 &&
+          shortKey.length < 10 &&
+          longKey.endsWith(shortKey) &&
+          longKey.length - shortKey.length >= 10
+        ) {
+          if (seasonsConflict()) return false
+          return true
+        }
+        continue
+      }
 
       if (ka.includes(kb) || kb.includes(ka)) {
         const shorter = Math.min(ka.length, kb.length)

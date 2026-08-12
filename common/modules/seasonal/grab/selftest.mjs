@@ -5557,6 +5557,18 @@ ok('an ordinary episode number is left alone', () => {
   // Nor on a near-miss number: "15" must not satisfy a target ending in 5.
   assert.equal(numberBelongsToTitle('[G] Break Blade 15 [1080p]', ['Break Blade 5'], 5), false)
 })
+ok('Specials and OVA markers share the same title-identity digit', () => {
+  // AniList `Teekyuu 7 Specials` vs fansub `Teekyuu 7 - OVA` — anitomy reads 7 as the
+  // episode unless the digit is recognised as title text across the format-word drift.
+  assert.equal(
+    numberBelongsToTitle(
+      '[Onii-ChanSub] Teekyuu 7 - OVA (BDRip 1280x720 x264 FLAC)',
+      ['Teekyuu 7 Specials', 'Te-kyuu 7 Specials'],
+      7
+    ),
+    true
+  )
+})
 await okAsync('a numbered film resolves against its single episode', async () => {
   const target = tgt({ nextEpisode: 1, latestAired: 1, titles: ['Break Blade 5', 'Break Blade 5: Shisen no Hate'] })
   const title = '[JacobSwaggedUp] Break Blade 5: Shisen no Hate (BD 1280x720) [MP4 Movie]'
@@ -6276,6 +6288,20 @@ await okAsync('numbered movie installments map to absolute episode', async () =>
   assert.deepEqual(
     await resolveReleaseToTarget(kasekiRip, kaseki, {
       releaseTitle: 'Kaseki Dorobou to Kyouryuuseki [化石ドロボウと恐竜石] (MOVIE 2011)'
+    }),
+    { ok: true, episode: 1 }
+  )
+  // Short exact festival-slot identity (INTERIOR abs=3) — not a franchise head.
+  const interior = tgt({
+    nextEpisode: 1,
+    latestAired: 1,
+    absoluteEpisode: 3,
+    titles: ['INTERIOR', 'Interior'],
+    format: 'ONA'
+  })
+  assert.deepEqual(
+    await resolveReleaseToTarget(await parseReleaseTitle('Interior [インテリア] (MOVIE 2011)'), interior, {
+      releaseTitle: 'Interior [インテリア] (MOVIE 2011)'
     }),
     { ok: true, episode: 1 }
   )

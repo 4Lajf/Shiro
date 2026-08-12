@@ -1146,17 +1146,29 @@ async function resolveReleaseToTargetUncached (parsed, target, opts = {}) {
         // anthology / festival slot (Kaseki Dorobou… as film 4) even though the title is
         // not a shared franchise head. A long distinctive name that already matched is
         // the film; bare `Name N` / head-only hits stay refused above.
+        //
+        // Short exact identities (`INTERIOR`) are the same shape when the release folds
+        // to the title itself — but only when that title is not a prefix of another
+        // title on the entry (`Towa no Quon` beside `Towa no Quon 3: …`).
         {
           const heads = franchiseHeadTitles(target.titles || [])
           const headSet = new Set(heads.map((h) => foldAlnum(h)).filter(Boolean))
+          const packFa = foldAlnum(latinMatchForm(packTitle) || packTitle)
           const matchedUnique = (target.titles || []).some((t) => {
             const raw = String(t || '').trim()
             if (!raw) return false
             const fa = foldAlnum(raw)
-            if (fa.length < 14 || headSet.has(fa)) return false
+            if (!fa || headSet.has(fa)) return false
             // Bare installment index (`Break Blade 5`) is not distinctive identity.
             if (/\d{1,2}$/.test(raw) && !/[:：]/.test(raw)) return false
-            return titlesLooselyMatch(packTitle, raw)
+            const sharedHead = (target.titles || []).some((other) => {
+              const of = foldAlnum(other)
+              return !!of && of !== fa && of.startsWith(fa) && of.length > fa.length + 1
+            })
+            if (sharedHead) return false
+            if (fa.length >= 14) return titlesLooselyMatch(packTitle, raw)
+            // Short: exact fold identity only (festival-slot INTERIOR, not "Show" crumbs).
+            return fa.length >= 8 && packFa === fa
           })
           if (matchedUnique) {
             return { ok: true, episode: Number.isFinite(seasonEp) ? seasonEp : 1 }
