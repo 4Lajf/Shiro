@@ -5047,6 +5047,44 @@ function bodiesMatchExactly (a, b) {
   return !!fa && !!fb && fa === fb
 }
 
+/**
+ * The release names a cour-specific synonym of a Part 2+ entry, not the bare franchise
+ * / shared-arc head that the prior cour also uses.
+ *
+ * English AniList titles are often `ORIENT Part 2` while Erai ships
+ * `Orient - Awajishima Gekitou-hen - 01`. The Part gate must not refuse that line, but
+ * must still refuse `Orient - 01` and `Dr. Stone - New World - 01` (Part 1 of a shared
+ * arc). Expand's Part-stripped body (`dr stone new world`) is the shared-arc shape —
+ * matching only that does not count.
+ *
+ * @param {string} releaseTitle
+ * @param {string[]} targetTitles
+ * @param {number} [wantPart]
+ * @returns {boolean}
+ */
+export function releaseNamesCourNativePart (releaseTitle, targetTitles, wantPart) {
+  if (!(Number(wantPart) > 1)) return false
+  const cleaned = stripReleaseNoise(releaseTitle)
+  if (!cleaned) return false
+  for (const t of targetTitles || []) {
+    if (Number(partSplitNumber(t)) > 0) continue
+    if (!bodiesMatchExactly(cleaned, t)) continue
+    const tKey = foldAlnum(stripSeasonWords(t).body || t)
+    if (!tKey) continue
+    let sharedBare = false
+    for (const u of targetTitles || []) {
+      if (!(Number(partSplitNumber(u)) > 1)) continue
+      const bare = foldAlnum(stripSeasonWords(u).body || u)
+      if (bare && bare === tKey) {
+        sharedBare = true
+        break
+      }
+    }
+    if (!sharedBare) return true
+  }
+  return false
+}
+
 export function releaseMatchesTargetTitles (releaseTitle, targetTitles, opts = {}) {
   if (!releaseTitle || !targetTitles?.length) return false
   const wantSeason = Number(opts.seasonHint)
@@ -5172,7 +5210,9 @@ export function releaseMatchesTargetTitles (releaseTitle, targetTitles, opts = {
         releaseEp !== seasonalEp &&
         bodiesMatchExactly(stripReleaseNoise(releaseTitle), t) &&
         (opts.wantedEpisodes || []).some((e) => Number(e) === releaseEp)
-      if (!hasSeasonTag && !spanCoversWanted && !continuousHit) return false
+      // Cour-native synonym — see `releaseNamesCourNativePart`.
+      const courNative = releaseNamesCourNativePart(releaseTitle, targetTitles, wantPart)
+      if (!hasSeasonTag && !spanCoversWanted && !continuousHit && !courNative) return false
     }
     return true
   })

@@ -1319,6 +1319,33 @@ ok('preferenceRank treats preferred groups equally and demotes others', () => {
   assert.ok(sp < other)
 })
 
+ok('preferenceRank treats HorribleSubs as SubsPlease', () => {
+  const target = tgt({ nextEpisode: 1 })
+  const cfg = settings({ groups: ['SubsPlease', 'Erai-raws'] })
+  const sp = preferenceRank({ releaseGroup: 'SubsPlease', videoResolution: '1080' }, target, cfg)
+  const hs = preferenceRank({ releaseGroup: 'HorribleSubs', videoResolution: '1080' }, target, cfg)
+  const other = preferenceRank({ releaseGroup: 'Random', videoResolution: '1080' }, target, cfg)
+  assert.equal(sp, hs)
+  assert.ok(hs < other)
+})
+
+ok('last-played HorribleSubs ranks a SubsPlease row as affinity', () => {
+  const mk = (group) => ({
+    title: `[${group}] Show - 04 (1080p)`,
+    parseObject: { release_group: group, video_resolution: '1080' },
+    seeders: 40,
+    trusted: true,
+    preferenceRank: 50,
+    size: 1.4e9
+  })
+  const sp = mk('SubsPlease')
+  const other = mk('RandomFansub')
+  assert.ok(
+    compareReleaseCandidates(sp, other, { lastPlayedGroup: 'HorribleSubs' }) < 0,
+    'SP should win when last played was HS'
+  )
+})
+
 ok('aliveRank: measured 0 is dead; SeaDex null / NZB stay alive', () => {
   assert.equal(aliveRank({ seeders: 0, seadex: true }), 0)
   assert.equal(aliveRank({ seeders: null, seadex: true }), 1)
@@ -1992,6 +2019,30 @@ ok('EMBER takes the alternate slot when ASW has nothing', () => {
   const out = arrangeLadder([mk('Anyone'), mk('EMBER'), mk('Someone')], { topN: 3 })
   const rippers = out.filter((r) => r.ladderSection === 'ripper').map((r) => r.parseObject.release_group)
   assert.deepEqual(rippers, ['EMBER'])
+})
+
+ok('HorribleSubs takes the SubsPlease ripper slot when SP is absent', () => {
+  const mk = (group) => ({ title: `[${group}] Show - 04 [1080p]`, parseObject: { release_group: group }, size: 1400 * 1000 * 1000 })
+  const out = arrangeLadder([mk('Anyone'), mk('HorribleSubs'), mk('Erai-raws')], { topN: 5 })
+  const rippers = out.filter((r) => r.ladderSection === 'ripper').map((r) => r.parseObject.release_group)
+  assert.ok(rippers.includes('HorribleSubs'), rippers.join(','))
+  assert.ok(rippers.includes('Erai-raws'), rippers.join(','))
+})
+
+ok('SubsPlease wins the shared ripper slot over HorribleSubs when both exist', () => {
+  const mk = (group) => ({ title: `[${group}] Show - 04 [1080p]`, parseObject: { release_group: group }, size: 1400 * 1000 * 1000 })
+  const out = arrangeLadder([mk('HorribleSubs'), mk('SubsPlease'), mk('Erai-raws')], { topN: 5 })
+  const rippers = out.filter((r) => r.ladderSection === 'ripper').map((r) => r.parseObject.release_group)
+  assert.ok(rippers.includes('SubsPlease'), rippers.join(','))
+  assert.ok(!rippers.includes('HorribleSubs'), 'HS yields the slot to SP')
+})
+
+ok('a learned HorribleSubs preference claims a SubsPlease row as recent', () => {
+  // arrangeLadder is a no-op below 3 rows — the head is not worth rearranging then.
+  const mk = (group) => ({ title: `[${group}] Show - 04 [1080p]`, parseObject: { release_group: group }, size: 1400 * 1000 * 1000 })
+  const out = arrangeLadder([mk('Other'), mk('SubsPlease'), mk('Filler')], { topN: 3, lastGroup: 'HorribleSubs' })
+  assert.equal(out[0].parseObject.release_group, 'SubsPlease')
+  assert.equal(out[0].ladderSection, 'recent')
 })
 
 ok('a stale section tag never survives a re-arrangement', () => {
@@ -3718,6 +3769,46 @@ ok('Part 2 year synonym matches continuous-numbered releases', () => {
       'Bing Zhu Qi Hun - 01',
       ['Bing Zhu Qi Hun Part 2'],
       { partHint: 2, wantedEpisodes: [1, 13], seasonalEpisode: 1 }
+    ),
+    false
+  )
+})
+
+ok('a cour-native Part 2 title accepts releases that never say Part', () => {
+  // AniList English is often "ORIENT Part 2" while Erai ships the romaji cour name.
+  // partHint=2 from the English alternate must not refuse the matching Awajishima line.
+  const titles = expandTitleVariants(
+    ['ORIENT: Awajishima Gekitou-hen', 'ORIENT Part 2', 'Orient: The Battle of Awaji Island'],
+    { forSearch: ['ORIENT: Awajishima Gekitou-hen', 'ORIENT Part 2'] }
+  ).titles
+  assert.equal(partSplitFromTitles(titles), 2)
+  assert.equal(
+    releaseMatchesTargetTitles(
+      '[Erai-raws] Orient - Awajishima Gekitou-hen - 01 [1080p][HEVC]',
+      titles,
+      { partHint: 2, wantedEpisodes: [1, 13], seasonalEpisode: 1 }
+    ),
+    true
+  )
+  // Bare franchise head is still the prior cour.
+  assert.equal(
+    releaseMatchesTargetTitles(
+      '[Erai-raws] Orient - 01 [1080p]',
+      titles,
+      { partHint: 2, wantedEpisodes: [1, 13], seasonalEpisode: 1 }
+    ),
+    false
+  )
+  // Part-stripped bare arc shared with the prior cour must stay refused (Dr. Stone New World).
+  const stone = expandTitleVariants(
+    ['Dr. STONE: NEW WORLD Part 2', 'Dr. Stone: New World (2023)'],
+    { forSearch: ['Dr. STONE: NEW WORLD Part 2'] }
+  ).titles
+  assert.equal(
+    releaseMatchesTargetTitles(
+      '[Erai-raws] Dr. Stone - New World - 01 [1080p]',
+      stone,
+      { partHint: 2, seasonHint: 3, wantedEpisodes: [1, 48], seasonalEpisode: 1 }
     ),
     false
   )
@@ -8454,6 +8545,21 @@ ok('a one-group ladder means that group and no other, forever', () => {
   const target = tgt({ groupScope: 'autograb', airedAt: Date.UTC(2020, 0, 1), anilistId: 86 })
   assert.equal(groupAdmissibleNow('Erai-raws', target, cfg), true)
   assert.equal(groupAdmissibleNow('SubsPlease', target, cfg), false)
+})
+
+ok('ladder SubsPlease also admits HorribleSubs', () => {
+  const cfg = settings({ groups: ['SubsPlease'], groupPriority: 'ladder', groupLadderStepMins: 180 })
+  const target = tgt({ groupScope: 'autograb', airedAt: Date.UTC(2018, 0, 1), anilistId: 87 })
+  assert.equal(groupAdmissibleNow('SubsPlease', target, cfg), true)
+  assert.equal(groupAdmissibleNow('HorribleSubs', target, cfg), true)
+  assert.equal(groupAdmissibleNow('Erai-raws', target, cfg), false)
+  // Listing both names still collapses to one rung — same family.
+  const both = settings({
+    groups: ['SubsPlease', 'HorribleSubs', 'Erai-raws'],
+    groupPriority: 'ladder',
+    groupLadderStepMins: 180
+  })
+  assert.deepEqual(groupLadderRungs(target, both), ['SubsPlease', 'Erai-raws'])
 })
 
 ok('the group being watched leads the ladder, wherever it sits in the list', () => {

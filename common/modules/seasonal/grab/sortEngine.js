@@ -25,6 +25,7 @@
 import { parseEpisodeField } from './episodeField.js'
 // Safe: `variety.js` imports only `releaseQuality.js`, never this module, so no cycle.
 import { sizeBand, bytesPerEpisode, episodeMinutesForSize, sizeBandScale, isFilmTarget, filmsCoveredFromTitle, SIZE_BAND_NAMES } from './variety.js'
+import { foldGroupFamily } from './groupFold.js'
 import {
   scoreReleaseQuality,
   scoreSeedHealth,
@@ -386,10 +387,10 @@ export function compareSortPrelude (a, b, opts = {}) {
    * Normalised through the same function as the candidates, so "Erai-raws" recorded from
    * one release matches "erai-raws" on another. Inert on a first episode.
    */
-  const lastKey = releaseGroupKey({ releaseGroup: opts.lastPlayedGroup })
+  const lastKey = foldGroupFamily(opts.lastPlayedGroup || '')
   if (lastKey) {
-    const la = releaseGroupKey(a) === lastKey ? 1 : 0
-    const lb = releaseGroupKey(b) === lastKey ? 1 : 0
+    const la = foldGroupFamily(releaseGroupKey(a)) === lastKey ? 1 : 0
+    const lb = foldGroupFamily(releaseGroupKey(b)) === lastKey ? 1 : 0
     if (la !== lb) return lb - la
   }
 
@@ -481,10 +482,10 @@ export function compareSortPrelude (a, b, opts = {}) {
    * disagree the curated pick is the better answer. Where the user has actually taken a
    * release, `lastPlayedGroup` above already settled it long before this point.
    */
-  const preferKey = releaseGroupKey({ releaseGroup: opts.preferredGroup })
+  const preferKey = foldGroupFamily(opts.preferredGroup || '')
   if (preferKey) {
-    const pa = releaseGroupKey(a) === preferKey ? 1 : 0
-    const pb = releaseGroupKey(b) === preferKey ? 1 : 0
+    const pa = foldGroupFamily(releaseGroupKey(a)) === preferKey ? 1 : 0
+    const pb = foldGroupFamily(releaseGroupKey(b)) === preferKey ? 1 : 0
     if (pa !== pb) return pb - pa
   }
 

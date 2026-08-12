@@ -14,7 +14,7 @@
  */
 import { allowedSearchEpisodes } from './episodeMapping.js'
 import { matchesPreferredResolution } from './releaseQuality.js'
-import { lastGroupFor, foldGroup } from './groupAffinity.js'
+import { lastGroupFor, foldGroup, foldGroupFamily } from './groupAffinity.js'
 
 /**
  * OVA/ONA/OAD / Bonus Stage lines must not satisfy a TV episode grab.
@@ -288,9 +288,13 @@ export function groupLadderRungs (target, settings) {
   const push = (name, exempt = false) => {
     const value = String(name || '').trim()
     const folded = foldGroup(value)
-    if (!folded || seen.has(folded)) return
+    if (!folded) return
+    // Collapse HorribleSubs into SubsPlease so ladder mode does not open a second rung for
+    // the same simulcast niche when both names appear in settings.
+    const family = foldGroupFamily(value)
+    if (seen.has(family)) return
     if (!exempt && blocked.has(folded)) return
-    seen.add(folded)
+    seen.add(family)
     rungs.push(value)
   }
   push(preferred, true)
@@ -369,7 +373,7 @@ export function groupAdmissibleNow (group, target, settings, now = Date.now()) {
   // ladder is still closing off later rungs that is a refusal, not a pass — the whole point
   // of the gate is that an unidentified release is not the one being waited for.
   if (!folded) return false
-  return state.groups.some((g) => foldGroup(g) === folded)
+  return state.groups.some((g) => foldGroupFamily(g) === foldGroupFamily(folded))
 }
 
 /**
