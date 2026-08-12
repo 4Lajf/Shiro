@@ -38,6 +38,7 @@ import {
   stripEpisodeLabelInfix,
   titlesFromAniMappings,
   stripSeasonWords,
+  normalizeSeasonScript,
   titleStems,
   distinctiveTitleTails,
   searchSpellingVariants,
@@ -79,7 +80,8 @@ import {
   arabicSeasonIsTitleIdentity,
   compoundBrandDigitIsTitleIdentity,
   anthologyListsTargetTitle,
-  releaseNamesInstallmentFilm
+  releaseNamesInstallmentFilm,
+  releaseNamesCourNativePart
 } from './titleNormalize.js'
 import { allowedSearchEpisodes, mappedEpisodeFromMappings, preferredSearchEpisode, resolveAbsoluteEpisodeForTarget, resolveTvSlotEpisodeForTarget, installmentAbsoluteRange, sumPrequelEpisodes, priorPartOffset } from './episodeMapping.js'
 import { DEFAULT_SEASONAL } from '../defaults.js'
@@ -3900,6 +3902,86 @@ ok('a multi-season pack is not a claim to be its last season', () => {
   // A single worded season is untouched by the range pre-pass.
   assert.equal(stripSeasonWords('Dr. Stone Season 2').season, 2)
   assert.equal(stripSeasonWords('Attack on Titan Final Season').season, null)
+})
+
+ok('Season 2.5 labels ceil to the fansub S03 slot', () => {
+  // AniList half-seasons (`Jiu Cang Miao Wo Season 2.5` / `第2.5季`) are the third cour;
+  // Gecko ships them as DNAXCAT S03. Reading "2.5" as season 2 refused every S03 row.
+  assert.equal(stripSeasonWords('Jiu Cang Miao Wo Season 2.5').season, 3)
+  assert.equal(stripSeasonWords('九藏喵窝 第2.5季').season, 3)
+  assert.equal(normalizeSeasonScript('Jiu Cang Miao Wo Season 2.5').includes('Season 3'), true)
+  // The leading "2" inside "2.5" / expand's "2 5" is not a title-identity digit.
+  const titles = expandTitleVariants(['Jiu Cang Miao Wo Season 2.5', 'DNAxCAT 2.5'], {
+    forSearch: ['Jiu Cang Miao Wo Season 2.5'],
+    seasonHint: 3
+  }).titles
+  assert.equal(
+    numberBelongsToTitle(
+      '[Gecko] DNAXCAT - S02E01 (Jiu Cang Miao Wo Season 2.5)',
+      titles,
+      2
+    ),
+    false
+  )
+})
+
+ok('season 1 & 2 packs declare a span, not only season 1', () => {
+  assert.deepEqual(releaseSeasonSpan('Kaiju Yi Zuo Shan season 1 & 2'), { lo: 1, hi: 2 })
+  assert.deepEqual(releaseSeasonSpan('Some Show Season 1 and 2'), { lo: 1, hi: 2 })
+})
+
+await okAsync('Season 2.5 accepts S03 and refuses S02', async () => {
+  const titles = expandTitleVariants(['Jiu Cang Miao Wo Season 2.5', 'DNAxCAT 2.5'], {
+    forSearch: ['Jiu Cang Miao Wo Season 2.5'],
+    seasonHint: 3
+  }).titles
+  const target = tgt({
+    nextEpisode: 1,
+    latestAired: 26,
+    seasonHint: 3,
+    format: 'ONA',
+    titles
+  })
+  const s03 = '[Gecko] DNAXCAT - S03E01 (九藏喵窩; Jiu Cang Miao Wo Season 2.5) [TVER.WEB-DL]'
+  const s02 = '[Gecko] DNAXCAT - S02E01 (九藏喵窩; Jiu Cang Miao Wo Season 2.5) [TVER.WEB-DL]'
+  assert.equal(
+    (await resolveReleaseToTarget(await parseReleaseTitle(s03), target, { releaseTitle: s03 })).ok,
+    true
+  )
+  assert.equal(
+    (await resolveReleaseToTarget(await parseReleaseTitle(s02), target, { releaseTitle: s02 })).ok,
+    false
+  )
+})
+
+await okAsync('a stacked donghua Part synonym still names the cour', async () => {
+  // Tangmen lines stack `Chongfan Haotian` next to `Soul Land`; AniList also synonyms
+  // the entry as Part 10. Exact body equality failed and the Part gate refused ep 001.
+  const titles = [
+    'Douluo Dalu: Chongfan Haotian',
+    'Douluo Dalu Part 10',
+    'Soul Land Part 10'
+  ]
+  assert.equal(
+    releaseNamesCourNativePart(
+      '[Tangmen][斗罗大陆 重返昊天][Douluo Dalu: Chongfan Haotian][Soul Land][2021][001]',
+      titles,
+      10
+    ),
+    true
+  )
+  const target = tgt({
+    nextEpisode: 1,
+    latestAired: 13,
+    format: 'ONA',
+    titles
+  })
+  const line =
+    '[Tangmen][斗罗大陆 重返昊天][Douluo Dalu: Chongfan Haotian][Soul Land][2021][001][HEVC][1080P]'
+  assert.equal(
+    (await resolveReleaseToTarget(await parseReleaseTitle(line), target, { releaseTitle: line })).ok,
+    true
+  )
 })
 
 ok('a later season offsets by the prequel length, like a second cour', () => {

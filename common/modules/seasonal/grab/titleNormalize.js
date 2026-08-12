@@ -46,6 +46,8 @@ const CJK_DIGITS = { 零: 0, 一: 1, 二: 2, 三: 3, 四: 4, 五: 5, 六: 6, 七
  * whole form read as seasonless and `第` and the digit stayed glued to the body.
  */
 const CJK_SEASON_RE = /第\s*([0-9]{1,2}|[十零一二三四五六七八九]{1,3})\s*[季部期]/g
+/** Half-season labels (`第2.5季`) — ceil to the next whole season fansubs use as S03. */
+const CJK_HALF_SEASON_RE = /第\s*(\d{1,2})\s*\.\s*5\s*[季部期]/g
 
 /** @param {string} raw */
 function cjkNumber (raw) {
@@ -79,6 +81,20 @@ function cjkNumber (raw) {
 export function normalizeSeasonScript (title) {
   return String(title || '')
     .replace(UNICODE_ROMAN_RE, (ch) => ` ${UNICODE_ROMAN[ch]} `)
+    // Half seasons before the integer form so `第2.5季` / `Season 2.5` are not eaten
+    // as season 2. Fansubs number those cours as S03.
+    .replace(CJK_HALF_SEASON_RE, (m, n) => {
+      const v = Number(n) + 1
+      return Number.isFinite(v) && v > 1 ? ` Season ${v} ` : m
+    })
+    .replace(/\bseasons?\s*(\d{1,2})\s*\.\s*5\b/gi, (m, n) => {
+      const v = Number(n) + 1
+      return Number.isFinite(v) && v > 1 ? ` Season ${v} ` : m
+    })
+    .replace(/\b(\d{1,2})\s*\.\s*5(?:st|nd|rd|th)?\s*season\b/gi, (m, n) => {
+      const v = Number(n) + 1
+      return Number.isFinite(v) && v > 1 ? ` Season ${v} ` : m
+    })
     .replace(CJK_SEASON_RE, (m, n) => {
       const v = cjkNumber(n)
       return Number.isFinite(v) && v > 0 ? ` Season ${v} ` : m
@@ -1125,6 +1141,18 @@ export function stripSeasonWords (title) {
       season = Math.max(Number(lo), Number(hi))
       return ' '
     })
+    // "Season 2.5" / "2.5th Season": AniList half-seasons that fansubs ship as S03.
+    // Must run before `SEASON_RE`, which would otherwise take "Season 2" and leave ".5".
+    .replace(/\bseasons?\s*(\d{1,2})\s*\.\s*5\b/gi, (_, n) => {
+      const v = Number(n) + 1
+      if (Number.isFinite(v) && v > 1) season = v
+      return ' '
+    })
+    .replace(/\b(\d{1,2})\s*\.\s*5(?:st|nd|rd|th)?\s*season\b/gi, (_, n) => {
+      const v = Number(n) + 1
+      if (Number.isFinite(v) && v > 1) season = v
+      return ' '
+    })
     .replace(SEASON_RE, (_, a, b, c) => {
       const n = Number(a || b || c)
       if (Number.isFinite(n) && n > 0) season = n
@@ -1273,7 +1301,16 @@ export function numberBelongsToTitle (releaseTitle, targetTitles, episode) {
     // shape (numbered film series) but not the only one: a franchise number sitting in
     // the middle costs the parser the rest of the title as well, so it reads
     // "Mob Psycho 100 Reigen Shirarezaru …" as episode 100 of "Mob Psycho".
-    if (!new RegExp(`(?:^|\\D)${n}(?:\\D|$)`).test(title)) continue
+    //
+    // Half-season labels (`Season 2.5`, expand's folded `2 5`, `DNAxCAT 2.5`) must not
+    // claim the leading integer: otherwise an S02 release waives the season gate against
+    // a 2.5→S03 target because "2" appears inside "2.5" / "2 5" on both sides.
+    const withoutHalf = title
+      .replace(new RegExp(`\\bseasons?\\s*${n}\\s*\\.\\s*5\\b`, 'gi'), ' ')
+      .replace(new RegExp(`\\b${n}\\s*\\.\\s*5(?:st|nd|rd|th)?\\s*season\\b`, 'gi'), ' ')
+      .replace(new RegExp(`(?:^|\\D)${n}\\s*\\.\\s*5(?=\\D|$)`, 'g'), ' ')
+      .replace(new RegExp(`(?:^|\\D)${n}\\s+5(?=\\D|$)`, 'g'), ' ')
+    if (!new RegExp(`(?:^|\\D)${n}(?:\\D|$)`).test(withoutHalf)) continue
     // And the release has to actually carry that whole form, number included. This is
     // what keeps "Show 2 - 05" (title number *and* episode) working: there the parsed
     // episode is 5, which is not a word of the title at all.
@@ -4539,6 +4576,16 @@ export function releaseSeasonSpan (title) {
   // "S01-S04" is the same statement as "Seasons 1-4" — both ends carry the S.
   const sRange = t.match(/\bS\s*(\d{1,2})\s*[-–]\s*S\s*(\d{1,2})\b/i)
   if (sRange) return { lo: Math.min(+sRange[1], +sRange[2]), hi: Math.max(+sRange[1], +sRange[2]) }
+  // "season 1 & 2" / "Season 1 and 2" — the second number often has no Season/S marker.
+  const andRange = t.match(
+    /\bSeasons?\s*(\d{1,2})\s*(?:&|and|\+|\/)\s*(?:Seasons?\s*)?(\d{1,2})\b/i
+  )
+  if (andRange) {
+    return {
+      lo: Math.min(+andRange[1], +andRange[2]),
+      hi: Math.max(+andRange[1], +andRange[2])
+    }
+  }
   const seasons = [...t.matchAll(/\bS(?:eason)?\s*(\d{1,2})\b/gi)].map((m) => Number(m[1])).filter((n) => n > 0)
   const joined = /\bS(?:eason)?\s*\d{1,2}\s*[+&~]/i.test(t)
   if (joined && seasons.length >= 2) return { lo: Math.min(...seasons), hi: Math.max(...seasons) }
@@ -5133,11 +5180,16 @@ export function releaseNamesCourNativePart (releaseTitle, targetTitles, wantPart
   if (!(Number(wantPart) > 1)) return false
   const cleaned = stripTrailingMatchNoise(stripReleaseNoise(releaseTitle))
   if (!cleaned) return false
+  const releaseFold = foldAlnum(cleaned)
   for (const t of targetTitles || []) {
     if (Number(partSplitNumber(t)) > 0) continue
-    if (!bodiesMatchExactly(cleaned, t)) continue
     const tKey = foldAlnum(stripSeasonWords(t).body || t)
-    if (!tKey) continue
+    if (!tKey || tKey.length < 10) continue
+    // Exact body (Awajishima) or the release stacks the distinctive arc name next to a
+    // franchise gloss — Tangmen's `[Chongfan Haotian][Soul Land]` cleans to both.
+    const exact = bodiesMatchExactly(cleaned, t)
+    const stacked = !exact && releaseFold.includes(tKey)
+    if (!exact && !stacked) continue
     let sharedBare = false
     for (const u of targetTitles || []) {
       if (!(Number(partSplitNumber(u)) > 1)) continue
