@@ -3283,6 +3283,10 @@ export function stripTrailingMatchNoise (title) {
   s = s.replace(/\s+[-–—]\s+(?:Movies?|Films?)\s*$/i, ' ')
   // Pack "series + extras" suffixes: "+ OVAs", "+ Specials", "+ Movie + OVAs".
   s = s.replace(/\s*[+&]\s*(?:Specials?|OVAs?|OADs?|ONAs?|SPs?|Movies?|Films?|Extras?|Bonus)\b.*$/i, ' ')
+  // Disc remux labels pad the remake-qualifier rest (`Magical Play 3D DVD Remux` vs
+  // AniList `3D Magical Play`) past every containment threshold.
+  s = s.replace(/\b(?:DVD|BD|LD|Blu-?Ray)\s*-?\s*Remux(?:es)?\b/gi, ' ')
+  s = s.replace(/\bRemux(?:es)?\b/gi, ' ')
   // Lupin III 40th-anniversary BD packaging: "Master File" is the disc, not the work.
   // Without this, `Lupin III - Master File 3DCG` never equals AniList `Lupin III 3DCG`.
   s = s.replace(/\bMaster\s+File\b/gi, ' ')
@@ -3291,6 +3295,11 @@ export function stripTrailingMatchNoise (title) {
   // own BD when a bilingual line also repeated the subtitle. Bound to 1980–2039 so a
   // brand year that is the title (`Luger Code 1951`) is not eaten.
   s = s.replace(/\s+(?:19[89]\d|20[0-3]\d)\s*$/g, ' ')
+  // Creator / staff credit after a dash: `Oval X Over - Hiroyuki Imaishi`. Runs after
+  // the year strip so `… Imaishi 2005` still matches. Both tokens must be long (≥6) so
+  // English arc subtitles (`… Ren - The Rikka Wars`) and `PREFIX - Detective Conan`
+  // documentary lines are not eaten as person names.
+  s = s.replace(/\s+[-–—]\s+[A-Z][a-z]{5,}(?:\s+[A-Z]\.)?\s+[A-Z][a-z]{5,}\s*$/u, ' ')
   // Locale/quality stripping can leave a dangling dash (`Luger Code 1951 - VOSTFR` →
   // `Luger Code 1951 -`); that orphan is not part of the name.
   s = s.replace(/\s*[-–—:~]+$/g, ' ')
@@ -4222,10 +4231,15 @@ function tokenPermutationMatch (a, b) {
     .filter(Boolean)
   const ta = toks(a)
   const tb = toks(b)
-  if (ta.length < 4 || ta.length !== tb.length) return false
+  // Three tokens cover `Magical Play 3D` ↔ `3D Magical Play`. Four was the original floor
+  // for long Italian reorderings; keep that stricter length bar when ≥4.
+  if (ta.length < 3 || ta.length !== tb.length) return false
+  if (!ta.every((t) => t.length >= 2)) return false
   const sa = [...ta].sort()
   const sb = [...tb].sort()
-  if (sa.join('').length < 16) return false
+  const joined = sa.join('')
+  if (ta.length === 3 && joined.length < 12) return false
+  if (ta.length >= 4 && joined.length < 16) return false
   if (ta.join('') === tb.join('')) return false
   return sa.every((t, i) => t === sb[i])
 }
@@ -4514,7 +4528,8 @@ export function titlesLooselyMatch (a, b) {
               const rest = longKey.slice(shortKey.length)
               if (
                 !rest.startsWith('episode') &&
-                !/^(?:ovas?|oads?|oavs?|specials?|sps?|minis?(?:anime)?)$/i.test(rest)
+                !/^(?:ovas?|oads?|oavs?|specials?|sps?|minis?(?:anime)?)$/i.test(rest) &&
+                !/^(?:blue|grey|gray|red|black|white|green|gold)side\d*$/i.test(rest)
               ) {
                 continue
               }
@@ -4529,9 +4544,12 @@ export function titlesLooselyMatch (a, b) {
           // Exception: "…final" ⊂ "…finalepisode…" is the same finale ONA subtitle
           // ("Eureka Seven AO Final" vs "…Final Episode - Lord Don't Slow Me Down"),
           // not a remake qualifier.
+          // Volume/side labels (`Blue Side`, `Grey Side`) are disc names of the same
+          // OVA (`A-Ko The Versus: Blue Side`), not remakes.
           if (longKey.startsWith(shortKey) && longKey.length - shortKey.length >= 8) {
             const rest = longKey.slice(shortKey.length)
             if (rest.startsWith('episode')) return true
+            if (/^(?:blue|grey|gray|red|black|white|green|gold)side\d*$/i.test(rest)) return true
             continue
           }
           return true
@@ -4550,6 +4568,160 @@ export function titlesLooselyMatch (a, b) {
         if (shorter >= 12 && shorter / longer >= 0.6) return true
         if (shorter >= 16 && shorter / longer >= 0.5) return true
       }
+    }
+  }
+
+  // Trailing bare format tag on one side only: `Six Angels ONA` ↔ `Six Angels`.
+  // Pack ranges after the tag (`ONA 01-06`) are disc labeling, not a different work.
+  // Both sides carrying the tag (`… OVA` ↔ `… OVA`) keep equality above. Numbered
+  // parent episodes that match an extras entry via this path are refused later by
+  // `releaseIsBareExtrasParent`. CM/PV are the same shape for collab commercials
+  // (`Evangelion x KATE CM` ↔ fansub `Evangelion x Kate Tokyo: …`).
+  {
+    const FORMAT_TAIL =
+      /\s+(?:ONAs?|OVAs?|OADs?|OAVs?|Specials?|CMs?|PVs?)(?:\s+\d{1,3}(?:\s*[-–〜~]\s*\d{1,3})?)?\s*$/i
+    for (const [longL, shortL] of [
+      [la, lb],
+      [lb, la]
+    ]) {
+      if (!FORMAT_TAIL.test(longL) || FORMAT_TAIL.test(shortL)) continue
+      const trimmed = longL.replace(FORMAT_TAIL, '').replace(/\s+/g, ' ').trim()
+      if (!trimmed) continue
+      if (foldAlnum(trimmed) === foldAlnum(shortL)) return true
+      if (normalizeLeadingNumberWord(foldAlnum(trimmed)) === normalizeLeadingNumberWord(foldAlnum(shortL))) {
+        return true
+      }
+      // Collab commercial: after dropping CM/PV, require a Brand×Partner stem that is a
+      // real prefix of the longer release (not a lone franchise crumb).
+      const tf = foldAlnum(trimmed)
+      const sf = foldAlnum(shortL)
+      if (
+        tf.length >= 12 &&
+        /\bx\b/i.test(trimmed) &&
+        sf.startsWith(tf) &&
+        sf.length - tf.length >= 3
+      ) {
+        if (seasonsConflict()) return false
+        return true
+      }
+    }
+  }
+
+  // Leading number-word ↔ digit: `Six Angels` ↔ `6 Angels`. Same token multiset after
+  // normalizing the head number; refuses longer titles that merely contain the digit.
+  {
+    const na = normalizeLeadingNumberWord(foldAlnum(sa.body || la))
+    const nb = normalizeLeadingNumberWord(foldAlnum(sb.body || lb))
+    // `6angels` is 7 chars; keep a floor so one-digit brands (`6`) cannot match everything.
+    if (na && nb && na === nb && na.length >= 7) {
+      if (seasonsConflict()) return false
+      return true
+    }
+  }
+
+  // Director / staff credit after a dash: `Oval X Over - Hiroyuki Imaishi` ↔ `Oval x Over`.
+  // Kept out of `latinMatchForm` so arc tails and work names after a dash survive.
+  {
+    for (const [longL, shortL] of [
+      [la, lb],
+      [lb, la]
+    ]) {
+      if (!longerIsStaffCreditOf(longL, shortL)) continue
+      if (seasonsConflict()) return false
+      return true
+    }
+  }
+
+  return false
+}
+
+/**
+ * Longer latin is exactly `short - Given Family` (or Given Middle Family): a staff
+ * credit, not an arc/work subtitle. Arc lines lead with The/A/An or use work words
+ * (`Detective Conan`, `The Rikka Wars`).
+ *
+ * @param {string} longLatin
+ * @param {string} shortLatin
+ * @returns {boolean}
+ */
+function longerIsStaffCreditOf (longLatin, shortLatin) {
+  const m = String(longLatin || '').match(
+    /^(.*?)\s+[-–—]\s+([A-Z][a-z]+(?:\s+[A-Z][a-z.]+){1,2})\s*$/u
+  )
+  if (!m) return false
+  if (foldAlnum(m[1]) !== foldAlnum(shortLatin)) return false
+  const toks = m[2].split(/\s+/).filter(Boolean)
+  if (toks.length < 2 || toks.length > 3) return false
+  if (/^(?:The|A|An)$/i.test(toks[0])) return false
+  for (const t of toks) {
+    if (
+      /^(?:Detective|Wars?|Saga|Story|Tales?|Movie|Film|Episode|Part|Side|Special|Chronicles?|Adventures?|Legends?|Return|Final|Rebirth|Versus|Vs)$/i.test(
+        t
+      )
+    ) {
+      return false
+    }
+  }
+  return true
+}
+
+/** @type {Record<string, string>} */
+const LEADING_NUMBER_WORDS = {
+  one: '1',
+  two: '2',
+  three: '3',
+  four: '4',
+  five: '5',
+  six: '6',
+  seven: '7',
+  eight: '8',
+  nine: '9',
+  ten: '10',
+  eleven: '11',
+  twelve: '12'
+}
+
+/**
+ * Fold a leading number-word to its digit so `Six Angels` and `6 Angels` share a key.
+ * @param {string} folded already foldAlnum'd
+ */
+function normalizeLeadingNumberWord (folded) {
+  const s = String(folded || '')
+  if (!s) return ''
+  for (const [word, digit] of Object.entries(LEADING_NUMBER_WORDS)) {
+    if (s.startsWith(word) && s.length > word.length) {
+      return digit + s.slice(word.length)
+    }
+  }
+  return s
+}
+
+/**
+ * True when the release line is two of the entry's own titles stuck together.
+ *
+ * Scene rows sometimes prefix a compacted English synonym onto the romaji
+ * (`Endsky Tsui no Sora` = `End Sky` + `Tsui no Sora`). Containment then reads the
+ * prefix as a remake qualifier and refuses. Exact concatenation of two folded titles
+ * from the match bag is unambiguous — random franchise crumbs cannot satisfy it.
+ *
+ * @param {string} releaseTitle
+ * @param {string[]} targetTitles
+ */
+export function releaseIsTitleConcatenation (releaseTitle, targetTitles) {
+  const rel = foldAlnum(latinMatchForm(releaseTitle) || releaseTitle)
+  if (!rel || rel.length < 12) return false
+  const folds = [...new Set(
+    (targetTitles || [])
+      .map((t) => foldAlnum(latinMatchForm(t) || t))
+      .filter((f) => f && f.length >= 5)
+  )]
+  for (let i = 0; i < folds.length; i++) {
+    for (let j = 0; j < folds.length; j++) {
+      if (i === j) continue
+      const a = folds[i]
+      const b = folds[j]
+      if (a.length < 5 || b.length < 6) continue
+      if (rel === a + b || rel === b + a) return true
     }
   }
   return false
@@ -5256,6 +5428,10 @@ export function releaseMatchesTargetTitles (releaseTitle, targetTitles, opts = {
   if (unaccountedTitleIdentityNumber(releaseTitle, targetTitles)) return false
   // And the reverse: a year-branded remake must not accept a bare parent line.
   if (missingTitleIdentityNumber(releaseTitle, targetTitles)) return false
+  // Two of the entry's own names concatenated (`Endsky` + `Tsui no Sora` for synonym
+  // `End Sky` beside the romaji). foldAlnum already glues spaces, so spaced synonyms
+  // match their compacted release form.
+  if (releaseIsTitleConcatenation(releaseTitle, targetTitles)) return true
   // Compare against parsed anime title when possible — caller may pass full Nyaa line;
   // fold still works on full lines but prefer matching the anime stem portion.
   const seasonSpan = releaseSeasonSpan(releaseTitle)

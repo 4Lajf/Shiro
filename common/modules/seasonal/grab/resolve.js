@@ -1,7 +1,7 @@
 /**
  * Resolve a parsed Nyaa release against a GrabTarget (title + episode + relations).
  */
-import { releaseMatchesTargetTitles, unaccountedDerivativeMarker, releaseSeasonFromTitle, releaseSeasonSpan, releaseEpisodeSpan, partSplitNumber, numberBelongsToTitle, punctuationSeasonMismatch, explicitSeasonFromTitle, romanSeasonIsTitleIdentity, arabicSeasonIsTitleIdentity, compoundBrandDigitIsTitleIdentity, movieInstallmentFromRelease, isFranchiseCompleteMoviePack, stripFranchisePackMarkers, stripFilmInstallmentMarkers, franchiseHeadTitles, anthologyListsTargetTitle, releaseAliasNamesTarget, releaseNamesInstallmentFilm, releaseCarriesNativeTitle, releaseCarriesNativeInstallmentTitle, releaseIsSharedSubtitleIdentity, releaseNamesCourNativePart, foldAlnum } from './titleNormalize.js'
+import { releaseMatchesTargetTitles, unaccountedDerivativeMarker, releaseSeasonFromTitle, releaseSeasonSpan, releaseEpisodeSpan, partSplitNumber, numberBelongsToTitle, punctuationSeasonMismatch, explicitSeasonFromTitle, romanSeasonIsTitleIdentity, arabicSeasonIsTitleIdentity, compoundBrandDigitIsTitleIdentity, movieInstallmentFromRelease, isFranchiseCompleteMoviePack, stripFranchisePackMarkers, stripFilmInstallmentMarkers, franchiseHeadTitles, anthologyListsTargetTitle, releaseAliasNamesTarget, releaseNamesInstallmentFilm, releaseCarriesNativeTitle, releaseCarriesNativeInstallmentTitle, releaseIsSharedSubtitleIdentity, releaseNamesCourNativePart, foldAlnum, latinMatchForm, titlesLooselyMatch } from './titleNormalize.js'
 import { explicitEpisodeFromTitle, isDedicatedJunkExtraTitle } from '../../anime/episodeFromName.js'
 import { extrasParentTitles, extrasKindFromTitles, releaseMatchesExtrasKind, releaseMatchesExtrasParent } from './baselineOrSearch.js'
 import { mapEpisode, findSourceMappingTo } from './relations.js'
@@ -76,7 +76,25 @@ export function releaseYearContradictsTarget (parsedYear, target, opts = {}) {
   const ty = Number(target?.year)
   if (!Number.isFinite(py) || py <= 0 || !Number.isFinite(ty) || ty <= 0) return false
   const tolerance = Number.isFinite(opts.toleranceYears) ? opts.toleranceYears : 2
-  return Math.abs(py - ty) > tolerance
+  if (Math.abs(py - ty) <= tolerance) return false
+  // Brand / title-owned years are not production-year claims. Anitomy lifts `1951` from
+  // `Luger Code 1951` and `2010` from `MAICO 2010` as `anime_year`, which would otherwise
+  // refuse the entry's own releases against its real air year (2016 / 1998). Same shape as
+  // Yamato 2199 — the digit names the work. `Doraemon (2005)` against a 1973 target still
+  // contradicts because no target title owns 2005.
+  if (yearOwnedByTargetTitles(py, target?.titles || opts.titles || [])) return false
+  return true
+}
+
+/**
+ * @param {number} year
+ * @param {string[]} titles
+ */
+function yearOwnedByTargetTitles (year, titles) {
+  const y = String(Math.trunc(year))
+  if (!/^\d{4}$/.test(y)) return false
+  const re = new RegExp(`(?:^|[^0-9])${y}(?:[^0-9]|$)`)
+  return (titles || []).some((t) => re.test(String(t || '')))
 }
 
 /**
@@ -205,6 +223,20 @@ function looksLikeWholeSeriesRelease (title, targetTitles = []) {
     withoutTitleDigits = withoutTitleDigits.replace(
       new RegExp(`\\b${esc}\\s+${m[2]}\\b`, 'ig'),
       head
+    )
+  }
+  // Leading title-identity digits ("6 Angels") are the same trap in reverse: the scan
+  // below reads the brand `6` as episode 6 and refuses the only whole-ONA rip on the
+  // index. Strip the digit only when it is glued to the rest of a target title.
+  for (const name of targetTitles || []) {
+    const lead = String(name || '').match(/^(\d{1,3})\s+(.+)$/)
+    if (!lead) continue
+    const rest = lead[2].trim()
+    if (!/[A-Za-z]/.test(rest)) continue
+    const escRest = rest.replace(/[.*+?^${}()|[\]\\]/g, '\\$&').replace(/\s+/g, '\\s+')
+    withoutTitleDigits = withoutTitleDigits.replace(
+      new RegExp(`(?:^|[\\s\\-_])${lead[1]}\\s+${escRest}\\b`, 'ig'),
+      ` ${rest} `
     )
   }
   // "season 1 & 2": the first `season N` is stripped above, but the bare `& 2` remains
@@ -674,6 +706,28 @@ async function resolveReleaseToTargetUncached (parsed, target, opts = {}) {
     titleOk = true
   }
 
+  // English specials brand without the "Specials" marker: `Smash Hit!` for
+  // `Smash Hit Specials`. Only unnumbered packs — a numbered `Smash Hit! - 01` is the
+  // parent TV series and stays refused by the bare-extras-parent guard below.
+  if (!titleOk && !seadex) {
+    const kind = extrasKindFromTitles(titles)
+    const epField = parseEpisodeField(parsed.episodeNumber)
+    if (kind === 'special' && epField.single == null && epField.lo == null) {
+      const relKey = foldAlnum(rawTitle || '') || foldAlnum(latinMatchForm(fileName || '') || '')
+      if (relKey) {
+        for (const t of titles) {
+          const m = String(t || '').trim().match(/^(.+?)\s+Specials?\s*$/i)
+          if (!m) continue
+          if (foldAlnum(m[1]) === relKey) {
+            titleOk = true
+            extrasMatched = true
+            break
+          }
+        }
+      }
+    }
+  }
+
   if (titleOk && !extrasMatched && !seadex) {
     const tvSlot = Number(target.tvSlotEpisode)
     if (
@@ -1088,6 +1142,26 @@ async function resolveReleaseToTargetUncached (parsed, target, opts = {}) {
         if (Number.isFinite(releaseSeason) && releaseSeason === abs) {
           return { ok: true, episode: Number.isFinite(seasonEp) ? seasonEp : 1 }
         }
+        // Uniquely named single-entry work: ani.zip still stamps absoluteEpisode as the
+        // anthology / festival slot (Kaseki Dorobou… as film 4) even though the title is
+        // not a shared franchise head. A long distinctive name that already matched is
+        // the film; bare `Name N` / head-only hits stay refused above.
+        {
+          const heads = franchiseHeadTitles(target.titles || [])
+          const headSet = new Set(heads.map((h) => foldAlnum(h)).filter(Boolean))
+          const matchedUnique = (target.titles || []).some((t) => {
+            const raw = String(t || '').trim()
+            if (!raw) return false
+            const fa = foldAlnum(raw)
+            if (fa.length < 14 || headSet.has(fa)) return false
+            // Bare installment index (`Break Blade 5`) is not distinctive identity.
+            if (/\d{1,2}$/.test(raw) && !/[:：]/.test(raw)) return false
+            return titlesLooselyMatch(packTitle, raw)
+          })
+          if (matchedUnique) {
+            return { ok: true, episode: Number.isFinite(seasonEp) ? seasonEp : 1 }
+          }
+        }
         // No Movie N: a franchise-head hit alone is every film. Refuse rather than
         // accept Movie 1's unlabeled rip for the Movie 3 target.
         return { ok: false, reason: 'wrong_episode' }
@@ -1195,6 +1269,31 @@ async function resolveReleaseToTargetUncached (parsed, target, opts = {}) {
       }
     } else if (ep === seasonEp || allowed.includes(ep)) {
       return { ok: true, episode: Number.isFinite(seasonEp) ? seasonEp : ep }
+    }
+    // Donghua / continuous franchises: groups number from the first cour while AniList
+    // stamps `absoluteEpisode` as this arc's first franchise index. Ep 18–21 of a 4-ep
+    // arc with abs=18 are seasonal 1–4 — not a different show.
+    {
+      const abs = Number(target.absoluteEpisode)
+      const latest = Number(target.latestAired)
+      if (
+        Number.isFinite(abs) &&
+        abs > 1 &&
+        Number.isFinite(latest) &&
+        latest > 0 &&
+        Number.isFinite(ep) &&
+        ep >= abs &&
+        ep < abs + latest
+      ) {
+        const mappedSeason = ep - abs + 1
+        if (
+          mappedSeason === seasonEp ||
+          allowed.includes(mappedSeason) ||
+          allowed.includes(ep)
+        ) {
+          return { ok: true, episode: Number.isFinite(seasonEp) ? seasonEp : mappedSeason }
+        }
+      }
     }
     // Same argument as the season gate: a single-entry work has one thing in it, so
     // `seasonEp` is a placeholder 1 and the number on the release belongs to the

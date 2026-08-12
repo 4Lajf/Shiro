@@ -81,7 +81,8 @@ import {
   compoundBrandDigitIsTitleIdentity,
   anthologyListsTargetTitle,
   releaseNamesInstallmentFilm,
-  releaseNamesCourNativePart
+  releaseNamesCourNativePart,
+  releaseIsTitleConcatenation
 } from './titleNormalize.js'
 import { allowedSearchEpisodes, mappedEpisodeFromMappings, preferredSearchEpisode, resolveAbsoluteEpisodeForTarget, resolveTvSlotEpisodeForTarget, installmentAbsoluteRange, sumPrequelEpisodes, priorPartOffset } from './episodeMapping.js'
 import { DEFAULT_SEASONAL } from '../defaults.js'
@@ -3585,6 +3586,20 @@ ok('whole-series rips satisfy a catalog target without a batch marker', () => {
     allowsSoftPackFallback(tgt({ listStatus: 'CURRENT', nextEpisode: 1, allowPackFallback: false }), 'Some Show [DVD]'),
     false
   )
+  // Leading title-identity digits ("6 Angels") are not episode 6 — otherwise the only
+  // whole-ONA rip on the index fails soft-pack (live 2475 miss).
+  assert.equal(
+    allowsSoftPackFallback(
+      tgt({
+        listStatus: 'COMPLETED',
+        nextEpisode: 1,
+        latestAired: 6,
+        titles: ['6 Angels', 'Six Angels']
+      }),
+      '[eXe] 6 Angels (Six Angels) VOSTFR [480p]'
+    ),
+    true
+  )
 })
 
 await okAsync('Part N soft packs do not satisfy an earlier-cour episode', async () => {
@@ -6246,6 +6261,24 @@ await okAsync('numbered movie installments map to absolute episode', async () =>
     false,
     'franchise head alone must not satisfy Movie 3'
   )
+  // Festival-slot absoluteEpisode: uniquely named film still accepts its unlabeled rip
+  // (live Kaseki Dorobou / 103730). Franchise-head Quon refuse above must stay intact.
+  const kaseki = tgt({
+    nextEpisode: 1,
+    latestAired: 1,
+    absoluteEpisode: 4,
+    titles: ['Kaseki Dorobou to Kyouryuuseki', 'Fossil Thief and the Dinosaur Stones'],
+    format: 'ONA'
+  })
+  const kasekiRip = await parseReleaseTitle(
+    'Kaseki Dorobou to Kyouryuuseki [化石ドロボウと恐竜石] (MOVIE 2011)'
+  )
+  assert.deepEqual(
+    await resolveReleaseToTarget(kasekiRip, kaseki, {
+      releaseTitle: 'Kaseki Dorobou to Kyouryuuseki [化石ドロボウと恐竜石] (MOVIE 2011)'
+    }),
+    { ok: true, episode: 1 }
+  )
   // Whisper of the Heart: ani.zip absolute=10 must not engage the installment gate.
   // Synonym "Ghibli Movie 10" is a studio catalog tag — not Movie 10.
   assert.equal(
@@ -6601,6 +6634,24 @@ ok('3x3 brand digits are title identity, not season/episode', () => {
   )
   assert.equal(arabicSeasonIsTitleIdentity('3x3 Eyes OVA', ['3x3 Eyes'], 3), true)
   assert.equal(numberBelongsToTitle('[Joe] 3x3 Eyes OVA', ['3x3 Eyes'], 3), true)
+})
+
+ok('collab CM titles match extended Kate-style commercial names', () => {
+  // AniList keeps `… CM`; fansubs ship the full partner + spot subtitle.
+  assert.equal(
+    titlesLooselyMatch(
+      '[TardSubs] Evangelion x Kate Tokyo: Ayanami Rei, Hajimete no Kuchibeni Extended 20s version (WEB 1080p)',
+      'Evangelion x KATE CM'
+    ),
+    true
+  )
+  assert.equal(
+    releaseMatchesTargetTitles(
+      '[TardSubs] Evangelion x Kate Tokyo: Ayanami Rei, Hajimete no Kuchibeni Extended 20s version (WEB 1080p)',
+      ['Evangelion x KATE CM']
+    ),
+    true
+  )
 })
 
 ok('short brand tokens match Movie/year tagged releases', () => {
@@ -9313,6 +9364,50 @@ ok('locale and year tags do not break an otherwise exact title', () => {
       ['Bocchi the Rock! Re:Re:', 'BOCCHI THE ROCK! Recap Part 2'],
       { partHint: 2 }
     ),
+    true
+  )
+})
+
+ok('brand years in the title are not production-year contradictions', () => {
+  assert.equal(
+    releaseYearContradictsTarget(1951, { year: 2016, titles: ['Luger Code 1951'] }),
+    false,
+    'Luger Code 1951 owns 1951'
+  )
+  assert.equal(
+    releaseYearContradictsTarget(2010, { year: 1998, titles: ['Android Ana MAICO 2010'] }),
+    false,
+    'MAICO 2010 owns 2010'
+  )
+  assert.equal(
+    releaseYearContradictsTarget(2005, { year: 1973, titles: ['Doraemon'] }),
+    true,
+    'Doraemon (2005) remake still contradicts 1973'
+  )
+})
+
+ok('trailing format tags and number-words do not block a title match', () => {
+  assert.equal(titlesLooselyMatch('Six Angels ONA 01-06 (HKRip)', 'Six Angels'), true)
+  assert.equal(titlesLooselyMatch('Six Angels', '6 Angels'), true)
+  assert.equal(
+    releaseMatchesTargetTitles('Six Angels ONA 01-06 (HKRip)', ['6 Angels', 'Six Angels']),
+    true
+  )
+})
+
+ok('volume-side and staff-credit tails are not remake qualifiers', () => {
+  assert.equal(titlesLooselyMatch('A-Ko The Versus: Blue Side', 'A-Ko The Versus'), true)
+  assert.equal(titlesLooselyMatch('Oval X Over - Hiroyuki Imaishi 2005', 'Oval x Over'), true)
+  assert.equal(titlesLooselyMatch('Magical Play 3D DVD Remux', '3D Magical Play'), true)
+})
+
+ok('compacted synonym + title concatenates to the entry', () => {
+  assert.equal(
+    releaseIsTitleConcatenation('Endsky Tsui no Sora', ['End Sky', 'Tsui no Sora']),
+    true
+  )
+  assert.equal(
+    releaseMatchesTargetTitles('Endsky Tsui no Sora', ['End Sky', 'Tsui no Sora']),
     true
   )
 })
