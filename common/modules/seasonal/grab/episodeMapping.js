@@ -28,6 +28,102 @@ export function absoluteFromMappings (mappings, seasonEpisode) {
 }
 
 /**
+ * Sum same-format PREQUEL episode counts by walking the relation chain.
+ *
+ * One hop is what a bare relations edge gives; Part 3+ needs every earlier cour's
+ * length, so the caller may supply `resolveMedia` to load each prequel's own edges.
+ * `complete` is true only when the walk reaches a node with no further same-format
+ * prequel (the franchise root) or stops on an unambiguous one-hop sibling set.
+ *
+ * @param {any} media
+ * @param {{ resolveMedia?: (id: number) => any }} [opts]
+ * @returns {{ episodes: number | null, complete: boolean, depth: number }}
+ */
+export function sumPrequelEpisodes (media, opts = {}) {
+  const resolveMedia = typeof opts.resolveMedia === 'function' ? opts.resolveMedia : null
+  const format = String(media?.format || '')
+  if (!format) return { episodes: null, complete: false, depth: 0 }
+
+  let sum = 0
+  let depth = 0
+  let current = media
+  const seen = new Set()
+
+  while (current) {
+    const id = Number(current.id)
+    if (Number.isFinite(id)) {
+      if (seen.has(id)) return { episodes: null, complete: false, depth }
+      seen.add(id)
+    }
+
+    const edges = (current.relations?.edges || []).filter(
+      (e) => e?.relationType === 'PREQUEL' && String(e?.node?.format || '') === format
+    )
+    if (edges.length === 0) {
+      return depth > 0
+        ? { episodes: sum, complete: true, depth }
+        : { episodes: null, complete: false, depth: 0 }
+    }
+
+    const counts = new Set(
+      edges.map((e) => Number(e?.node?.episodes)).filter((n) => Number.isFinite(n) && n > 0)
+    )
+    if (counts.size !== 1) {
+      return depth > 0
+        ? { episodes: sum, complete: false, depth }
+        : { episodes: null, complete: false, depth: 0 }
+    }
+
+    const eps = [...counts][0]
+    sum += eps
+    depth++
+
+    // Several same-length prequels: safe for a single hop, not for deepening.
+    if (edges.length > 1) {
+      return { episodes: sum, complete: true, depth }
+    }
+
+    const nextId = Number(edges[0]?.node?.id)
+    if (!resolveMedia || !Number.isFinite(nextId)) {
+      return { episodes: sum, complete: false, depth }
+    }
+    const next = resolveMedia(nextId)
+    if (!next) {
+      return { episodes: sum, complete: false, depth }
+    }
+    current = next
+  }
+
+  return { episodes: depth > 0 ? sum : null, complete: false, depth }
+}
+
+/**
+ * Prequel episode total for cour/season absolute offset.
+ *
+ * Part 3+ refuses a partial chain: one prequel length undercounts (SHIBUYA Part 3
+ * with only Part 2's 12 → abs 13, which is Part 1's last episode). Part 2 and
+ * unnamed later arcs accept the best figure the walk produced.
+ *
+ * @param {any} media
+ * @param {{ resolveMedia?: (id: number) => any, titles?: string[] }} [opts]
+ * @returns {{ priorPartEpisodes: number | null, priorChainComplete: boolean }}
+ */
+export function priorPartOffset (media, opts = {}) {
+  const walked = sumPrequelEpisodes(media, opts)
+  if (walked.episodes == null) {
+    return { priorPartEpisodes: null, priorChainComplete: false }
+  }
+  const part = partSplitFromTitles(opts.titles || [])
+  if (Number.isFinite(part) && part > 2 && !walked.complete) {
+    return { priorPartEpisodes: null, priorChainComplete: false }
+  }
+  return {
+    priorPartEpisodes: walked.episodes,
+    priorChainComplete: walked.complete
+  }
+}
+
+/**
  * Absolute / installment index for search + resolve.
  *
  * For TV / multi-ep entries, ani.zip absolute wins.
@@ -44,6 +140,7 @@ export function absoluteFromMappings (mappings, seasonEpisode) {
  *   format?: string,
  *   episodes?: number | null,
  *   priorPartEpisodes?: number | null,
+ *   priorChainComplete?: boolean,
  *   seasonHint?: number | null
  * }} opts
  * @returns {number | null}
@@ -56,11 +153,15 @@ export function resolveAbsoluteEpisodeForTarget (opts = {}) {
     format = '',
     episodes = null,
     priorPartEpisodes = null,
+    priorChainComplete = false,
     seasonHint = null
   } = opts
   const fmt = String(format || '').toUpperCase()
   const epCount = Number(episodes)
-  const isMovieLike = epCount <= 1 || fmt === 'MOVIE'
+  // Unknown length (null/0) is not a film. Airing TV_SHORT Part 2 entries ship
+  // `episodes: null` and must take the cour-offset path — treating them as movie-like
+  // made `Part 2` an installment index (abs=2) and refused continuous S01E13.
+  const isMovieLike = fmt === 'MOVIE' || epCount === 1
   const fromMap = absoluteFromMappings(mappings, episode)
   if (!isMovieLike) {
     // Multi-ep OVA/ONA: ani.zip franchise absolutes (3x3 Eyes Seima Densetsu → 5)
@@ -84,8 +185,9 @@ export function resolveAbsoluteEpisodeForTarget (opts = {}) {
     // because `allowedSearchEpisodes` hands it to the wrong-episode gate as acceptable.
     // So it is computed from the prior part's own episode count or not at all.
     //
-    // Cour 3+ would need every earlier part's length, which relations do not give
-    // without walking the chain; those keep returning null.
+    // Cour 3+ needs every earlier part's length. A single immediate prequel undercounts
+    // (SHIBUYA Part 3 → 12 instead of 13+12); callers pass `priorChainComplete` only when
+    // `sumPrequelEpisodes` walked to the franchise root.
     //
     // A *later season* is the same arithmetic. Nothing about the offset cares whether
     // the split was billed as a cour or a season: groups that keep counting across it
@@ -104,11 +206,25 @@ export function resolveAbsoluteEpisodeForTarget (opts = {}) {
     // Measured on Youkoso Japari Park 2 (Erai-raws ships its episode 1 as "- 28", after
     // a 27-episode season 1) and Mamekichi Mameko NEET no Nichijou 2 ("- 40" after 39).
     // Both entries missed with every episode of them sitting on the index.
+    //
+    // Named later arcs without Part/seasonHint (Fanren Yanjiabao after a 17-ep prequel)
+    // use the same offset when a same-format prequel length is known — otherwise abs
+    // stays null and continuous S01E18 is refused while mis-tagged late-franchise E173
+    // samples look like the only near-misses.
     const part = partSplitFromTitles(titles || [])
     const season = Number(seasonHint)
     const prior = Number(priorPartEpisodes)
     const ep = Number(episode)
-    const laterInstallment = part === 2 || (Number.isFinite(season) && season >= 2)
+    const unnamedLaterArc =
+      part == null &&
+      !(Number.isFinite(season) && season >= 1) &&
+      Number.isFinite(prior) &&
+      prior > 0
+    const laterInstallment =
+      part === 2 ||
+      (Number.isFinite(part) && part > 2 && priorChainComplete) ||
+      (Number.isFinite(season) && season >= 2) ||
+      unnamedLaterArc
     if (laterInstallment && Number.isFinite(prior) && prior > 0 && Number.isFinite(ep) && ep >= 1) {
       return prior + ep
     }

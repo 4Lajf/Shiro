@@ -81,7 +81,7 @@ import {
   anthologyListsTargetTitle,
   releaseNamesInstallmentFilm
 } from './titleNormalize.js'
-import { allowedSearchEpisodes, mappedEpisodeFromMappings, preferredSearchEpisode, resolveAbsoluteEpisodeForTarget, resolveTvSlotEpisodeForTarget, installmentAbsoluteRange } from './episodeMapping.js'
+import { allowedSearchEpisodes, mappedEpisodeFromMappings, preferredSearchEpisode, resolveAbsoluteEpisodeForTarget, resolveTvSlotEpisodeForTarget, installmentAbsoluteRange, sumPrequelEpisodes, priorPartOffset } from './episodeMapping.js'
 import { DEFAULT_SEASONAL } from '../defaults.js'
 import { explicitEpisodeFromTitle, isReleaseExtraTitle, parseReleaseTitle, applyIndexerMetadata } from '../../anime/anitomyParse.js'
 import { episodeFromFileName, episodesFromFileName, explicitEpisodesFromTitle, wantedEpisodeFileIndexes, isDedicatedJunkExtraTitle } from '../../anime/episodeFromName.js'
@@ -3746,12 +3746,37 @@ ok('Part 2 year synonym matches continuous-numbered releases', () => {
   )
   // No prequel length, no offset. Guessing one is what this replaced.
   assert.equal(resolveAbsoluteEpisodeForTarget(cour2), null)
-  // Cour 3 needs every earlier part's length, and one prequel does not give that.
+  // Cour 3 needs every earlier part's length. One immediate prequel undercounts
+  // (12 instead of 13+12) and would hand Part 1's E13 to the wrong-episode gate —
+  // refuse unless the caller marks the prior as a complete chain walk.
   assert.equal(
     resolveAbsoluteEpisodeForTarget({
       ...cour2,
       titles: ['Bing Zhu Qi Hun Part 3'],
       priorPartEpisodes: 12
+    }),
+    null
+  )
+  assert.equal(
+    resolveAbsoluteEpisodeForTarget({
+      episode: 1,
+      titles: ['Bing Zhu Qi Hun Part 3'],
+      format: 'ONA',
+      episodes: 12,
+      priorPartEpisodes: 25,
+      priorChainComplete: true
+    }),
+    26
+  )
+  // Incomplete chain must not unlock Part 3 even when a sum is passed.
+  assert.equal(
+    resolveAbsoluteEpisodeForTarget({
+      episode: 1,
+      titles: ['Bing Zhu Qi Hun Part 3'],
+      format: 'ONA',
+      episodes: 12,
+      priorPartEpisodes: 25,
+      priorChainComplete: false
     }),
     null
   )
@@ -3894,6 +3919,102 @@ ok('a later season offsets by the prequel length, like a second cour', () => {
   assert.equal(resolveAbsoluteEpisodeForTarget({ ...s2, seasonHint: 3, priorPartEpisodes: 27 }), 28)
   // A first season is not offset from anything.
   assert.equal(resolveAbsoluteEpisodeForTarget({ ...s2, seasonHint: 1, priorPartEpisodes: 27 }), null)
+})
+
+ok('a named later ONA arc offsets by the prequel without Part/seasonHint', () => {
+  // Fanren Yanjiabao: AniList has no Part digit and no seasonHint, but a 17-ep same-format
+  // prequel. Continuous numbering is 18–21; without the offset abs stays null and only
+  // mis-tagged late-franchise S01E173 samples show up as near-misses.
+  assert.equal(
+    resolveAbsoluteEpisodeForTarget({
+      episode: 1,
+      titles: ['Fanren Xiu Xian Zhuan: Yanjiabao Pu Zhan'],
+      format: 'ONA',
+      episodes: 4,
+      priorPartEpisodes: 17
+    }),
+    18
+  )
+  // A first cour must not invent an offset from a spurious prior.
+  assert.equal(
+    resolveAbsoluteEpisodeForTarget({
+      episode: 1,
+      titles: ['Fanren Xiu Xian Zhuan'],
+      format: 'ONA',
+      episodes: 17,
+      seasonHint: 1,
+      priorPartEpisodes: 17
+    }),
+    null
+  )
+})
+
+ok('airing Part 2 with unknown episode count still uses the cour offset', () => {
+  // Hokuto Part 2 ships episodes:null while airing. The old `epCount <= 1` movie-like
+  // path treated Part 2 as installment index 2 and refused continuous S01E13.
+  assert.equal(
+    resolveAbsoluteEpisodeForTarget({
+      episode: 1,
+      titles: ['Hokuto no Ken: Kenou-gun Zako-tachi no Banka Part 2'],
+      format: 'TV_SHORT',
+      episodes: null,
+      priorPartEpisodes: 12
+    }),
+    13
+  )
+})
+
+ok('prequel chain sum covers Part 3 when earlier cours are resolvable', () => {
+  const part1 = {
+    id: 176577,
+    format: 'TV_SHORT',
+    episodes: 13,
+    relations: { edges: [] }
+  }
+  const part2 = {
+    id: 181835,
+    format: 'TV_SHORT',
+    episodes: 12,
+    relations: {
+      edges: [{ relationType: 'PREQUEL', node: { id: 176577, format: 'TV_SHORT', episodes: 13 } }]
+    }
+  }
+  const part3 = {
+    id: 185715,
+    format: 'TV_SHORT',
+    episodes: 13,
+    relations: {
+      edges: [{ relationType: 'PREQUEL', node: { id: 181835, format: 'TV_SHORT', episodes: 12 } }]
+    }
+  }
+  const byId = new Map([
+    [176577, part1],
+    [181835, part2],
+    [185715, part3]
+  ])
+  const walked = sumPrequelEpisodes(part3, { resolveMedia: (id) => byId.get(id) })
+  assert.deepEqual(walked, { episodes: 25, complete: true, depth: 2 })
+  const offset = priorPartOffset(part3, {
+    resolveMedia: (id) => byId.get(id),
+    titles: ['SHIBUYA♡HACHI Part 3']
+  })
+  assert.deepEqual(offset, { priorPartEpisodes: 25, priorChainComplete: true })
+  assert.equal(
+    resolveAbsoluteEpisodeForTarget({
+      episode: 1,
+      titles: ['SHIBUYA♡HACHI Part 3'],
+      format: 'TV_SHORT',
+      episodes: 13,
+      priorPartEpisodes: offset.priorPartEpisodes,
+      priorChainComplete: offset.priorChainComplete
+    }),
+    26
+  )
+  // Without resolveMedia the walk stops after one hop — Part 3 must not use 12.
+  assert.deepEqual(
+    priorPartOffset(part3, { titles: ['SHIBUYA♡HACHI Part 3'] }),
+    { priorPartEpisodes: null, priorChainComplete: false }
+  )
 })
 
 await okAsync('a CJK film line numbers the installment inside the title', async () => {
