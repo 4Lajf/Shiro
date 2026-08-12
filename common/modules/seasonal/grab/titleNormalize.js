@@ -2036,6 +2036,17 @@ export function collectTitleSources (media, perShow = {}, opts = {}) {
  * @param {{ seasonHint?: number }} [opts]
  * @returns {{ matchKeys: string[], queryStems: string[] }}
  */
+/**
+ * A long name followed by a short acronym-shaped tag: `Ghost in the Shell SAC`,
+ * `Kabukichou Sherlock OVA`, `Kidou Senshi Gundam G40`, `Lie Yang Tiandao II`.
+ *
+ * AniList uses this shape for the same reason it uses a colon subtitle — to name one
+ * entry inside a franchise. Genuine subtitles ("Stand Alone Complex", 18 chars) sit
+ * past the 4-char ceiling; a title that is *only* an acronym (FLCL) has no long prefix
+ * to split off. Both are untouched.
+ */
+const TRAILING_ENTRY_TAG_RE = /^(.{10,}?)\s+([A-Z0-9]{2,4})$/
+
 function expandOne (rawInput, opts = {}) {
   // Drop the catalogue label before anything derives from the title, so it cannot reach
   // the query builder — `titleStems` alone is not enough, the folded whole title is also
@@ -2076,40 +2087,33 @@ function expandOne (rawInput, opts = {}) {
   // it for search, never for acceptance.
   const tvStripped = stripTvMarker(String(raw || ''))
   const tvStrippedKey = tvStripped !== String(raw || '').trim() ? foldAlnum(tvStripped) : ''
-  // Third variant of the same problem, and this one isn't a stem we generate — it's a
-  // real AniList synonym passed straight through, unrelated to any colon or "TV" strip
-  // above. "Ghost in the Shell SAC" names this entry within the franchise, same job as
-  // a colon subtitle, but "SAC" is only 3 characters — short enough that
-  // titlesLooselyMatch's remake-qualifier guard (which needs an 8+ char difference to
-  // treat a trailing addition as meaningful, not noise) doesn't see it as distinct from
-  // the bare head at all, and a release retitled to just "Ghost in the Shell" — anitomy
-  // correctly stripping "1995" as a year does exactly this — passes as a match anyway.
+  // The *head* left when a short trailing entry tag is removed — "Ghost in the Shell"
+  // out of "Ghost in the Shell SAC", "Kabukichou Sherlock" out of "… OVA". Same job as
+  // `headKey` and `tvStrippedKey`: the head names the franchise, not this entry, so it
+  // must not become a match key.
   //
-  // Detected structurally, not against a computed head, because there may be no colon
-  // in *this* raw title to derive one from: a long (≥10 char) prefix followed by a
-  // short (2-4 char) trailing acronym-shaped tag (TV, SAC, OVA, GIG, S2, R2, …) is that
-  // shape regardless. Genuine subtitles ("Stand Alone Complex", 18 chars) sit far past
-  // the 4-char ceiling and are untouched; a title that IS just an acronym top-to-bottom
-  // (FLCL) has no long prefix to split off and is also untouched.
-  const TRAILING_TAG_RE = /^(.{10,}?)\s+([A-Z0-9]{2,4})$/
+  // It is the head that is head-only, never the tagged spelling itself. Vetoing the
+  // tagged form instead emptied the match bag of every entry whose names *all* carry a
+  // tag — 93 `… OVA` entries in the 2020+ non-TV corpus alone, plus `… II`, `… PV`,
+  // `… CM`, `… EX` — so releases named exactly like the entry (`[Erai-raws] Kabukichou
+  // Sherlock - OVA`) had nothing left to match against and audited as no_match. What
+  // that veto was really protecting against is a release that *omits* the tag passing
+  // as the entry; `entryTagOmitted` in `titlesLooselyMatch` is where that belongs,
+  // because it is a property of the comparison, not of the bag.
+  //
+  // Pure digit tags are sci-fi brand years (Yamato 2199, Gundam 0079), not entry tags.
+  const rawTagMatch = String(raw || '').trim().match(TRAILING_ENTRY_TAG_RE)
+  const tagStrippedKey =
+    rawTagMatch && foldAlnum(rawTagMatch[1]).length >= 10 && !/^\d+$/.test(rawTagMatch[2] || '')
+      ? foldAlnum(rawTagMatch[1])
+      : ''
   const isFranchiseHead = (s) => {
     const k = foldAlnum(s || '')
     if (!k) return false
-    // Checked against `s` itself, not a value stripped/derived from it — this needs to
-    // fire even for a single-form synonym the stem loop never alters ("Ghost in the
-    // Shell SAC" has no colon or "TV" suffix for the other two checks to key off).
-    // Pure digit tags are sci-fi brand years (Yamato 2199, Gundam 0079), not entry tags
-    // (SAC, TV, S2, R2) — treating them as franchise heads emptied the match bag for
-    // those shows and left only a year-stripped stem that also accepted the parent.
-    const tagMatch = String(s || '').trim().match(TRAILING_TAG_RE)
-    if (
-      tagMatch &&
-      foldAlnum(tagMatch[1]).length >= 10 &&
-      !/^\d+$/.test(tagMatch[2] || '')
-    ) return true
     if (k === foldAlnum(raw || '')) return false
     if (headKey && k === headKey) return true
     if (tvStrippedKey && k === tvStrippedKey) return true
+    if (tagStrippedKey && k === tagStrippedKey) return true
     return false
   }
 

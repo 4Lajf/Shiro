@@ -3,6 +3,24 @@
  */
 
 /**
+ * Japanese/Chinese counters a release glues straight onto the number.
+ *
+ * A disc-based release names its part in the original script — `第1巻` (volume 1),
+ * `第3話` (episode 3), `第1章` (chapter 1) — and anitomy hands the whole token back as
+ * the episode field, so `parseEpisodeField` saw the string `"1巻"`, could make no number
+ * of it, and reported no episode at all. Both halves of that are wrong: the release does
+ * state its number, and the entry then had to survive on pack heuristics that reject
+ * anything carrying a `- 01`. Measured across the 2020+ non-TV corpus, 237 sampled reject
+ * rows came back with a field in this shape.
+ *
+ * Only counters that mean "the n-th part of this work" are read. `季` (season) and `期`
+ * (cour) name a *span* the release belongs to, not an episode inside it — reading `第2季`
+ * as episode 2 would be the same mistake in the other direction — so they stay unparsed
+ * and the release is judged as unnumbered.
+ */
+const PART_COUNTER_RE = /^(\d+(?:\.\d+)?)\s*[巻话話章卷]$/
+
+/**
  * @param {string | number | Array<string|number> | null | undefined} raw
  * @returns {{ single: number | null, lo: number | null, hi: number | null }}
  */
@@ -27,6 +45,11 @@ export function parseEpisodeField (raw) {
   const n = Number(s.replace(/^E/i, ''))
   if (Number.isFinite(n) && /^(?:E)?\d+(?:\.\d+)?$/i.test(s)) {
     return { single: n, lo: null, hi: null }
+  }
+  const counter = PART_COUNTER_RE.exec(s)
+  if (counter) {
+    const c = Number(counter[1])
+    if (Number.isFinite(c)) return { single: c, lo: null, hi: null }
   }
   return { single: null, lo: null, hi: null }
 }

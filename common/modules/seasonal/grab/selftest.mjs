@@ -5643,6 +5643,104 @@ await okAsync('parent-series packs satisfy an extras target', async () => {
   )
 })
 
+await okAsync('an entry named "<series> OVA" keeps match keys of its own', () => {
+  // A title ending in a short acronym-shaped tag used to be classified as a franchise
+  // *head* and dropped from the match bag wholesale. Whole entries were left with no
+  // usable name: 93 `… OVA` entries in the 2020+ non-TV audit corpus, plus `… II`,
+  // `… PV`, `… CM`, `… EX`. The head is what must stay query-only, never the tagged
+  // spelling — that spelling is the entry's most specific name.
+  const kabuki = expandTitleVariants(
+    ['kabulock ova', 'Kabukichou Sherlock OVA', 'Case File nº221: Kabukicho OVA'],
+    { forSearch: ['kabulock ova', 'Kabukichou Sherlock OVA', 'Case File nº221: Kabukicho OVA'] }
+  )
+  assert.ok(
+    kabuki.titles.some((t) => foldAlnum(t) === 'kabukichousherlockova'),
+    `entry title dropped from match bag: ${JSON.stringify(kabuki.titles)}`
+  )
+  // The franchise head stays out, so a sibling entry cannot claim this one's releases.
+  assert.ok(!kabuki.titles.some((t) => foldAlnum(t) === 'kabukichousherlock'))
+
+  // Same shape with a Roman-numeral tag, and with the tag on every title the entry has.
+  const burning = expandTitleVariants(
+    ['Lie Yang Tiandao II', 'The Rule of Burning Sun II'],
+    { forSearch: ['Lie Yang Tiandao II', 'The Rule of Burning Sun II'] }
+  )
+  assert.ok(burning.titles.length > 0)
+})
+
+await okAsync('an extras entry takes its own release, not the parent\'s episode', async () => {
+  const resolveLine = async (line, target) =>
+    (await resolveReleaseToTarget(await parseReleaseTitle(line), target, { releaseTitle: line })).ok
+
+  const kabuki = tgt({
+    nextEpisode: 1,
+    latestAired: 6,
+    format: 'OVA',
+    titles: ['kabulock ova', 'Kabukichou Sherlock OVA', 'kabukichou sherlock ova']
+  })
+  // The whole point: Erai/FFA publish this exactly as the entry is named.
+  assert.equal(await resolveLine('[Erai-raws] Kabukichou Sherlock - OVA [1080p].mkv', kabuki), true)
+  assert.equal(await resolveLine('[FFA] Kabukichou Sherlock - OVA [1080p][HEVC].mkv', kabuki), true)
+  // A pack that advertises the extra holds it.
+  assert.equal(
+    await resolveLine(
+      'Kabukichou Sherlock | Case File nº221: Kabukicho [Season 1 + OVA] [WEB 1080p x265 HEVC AAC]',
+      kabuki
+    ),
+    true
+  )
+
+  const kandagawa = tgt({
+    nextEpisode: 1,
+    latestAired: 1,
+    format: 'OVA',
+    titles: ['Kandagawa JET GIRLS OVA', 'kandagawa jet girls ova', 'Kandagawa Jet Girls OVA']
+  })
+  assert.equal(
+    await resolveLine('[Judas] Kandagawa Jet Girls - OVA 01 [BD 1080p][HEVC x265 10bit][Eng-Subs]', kandagawa),
+    true
+  )
+  // …and a numbered episode of the TV series it is an extra of is not this entry. Three
+  // characters separate the two names, which is under every length threshold the loose
+  // title match has, so nothing downstream would catch it.
+  assert.equal(
+    await resolveLine('[-KS-] Kandagawa Jet Girls - 01 [1080p] [English Dub] [VRV] [Uncensored]', kandagawa),
+    false
+  )
+  assert.equal(await resolveLine('[Erai-raws] Kandagawa Jet Girls - 01 (Uncut) [1080p].mkv', kandagawa), false)
+
+  // A release that *adds* a marker the entry's own name lacks is still the entry — the
+  // check has to be directional. AniList files this OVA under a bare title.
+  const sono = tgt({ nextEpisode: 1, latestAired: 1, format: 'OVA', titles: ['Onna no Sono no Hoshi'] })
+  assert.equal(await resolveLine('Onna no Sono no Hoshi OVA [ARR-Badi][1080p]', sono), true)
+})
+
+await okAsync('a release numbered with a CJK part counter states its episode', async () => {
+  // Anitomy hands back the counter glued to the digit (`"1巻"`), which parsed as no
+  // episode at all — so a disc release naming `- 01` was judged unnumbered and refused
+  // by the pack rules.
+  assert.deepEqual(parseEpisodeField('1巻'), { single: 1, lo: null, hi: null })
+  assert.deepEqual(parseEpisodeField('3話'), { single: 3, lo: null, hi: null })
+  assert.deepEqual(parseEpisodeField('2章'), { single: 2, lo: null, hi: null })
+  // Season / cour counters name a span, not an episode inside it — reading `第2季` as
+  // episode 2 would be the same error pointing the other way.
+  assert.deepEqual(parseEpisodeField('2季'), { single: null, lo: null, hi: null })
+  assert.deepEqual(parseEpisodeField('2期'), { single: null, lo: null, hi: null })
+
+  const eroge = tgt({
+    nextEpisode: 1,
+    latestAired: 2,
+    format: 'OVA',
+    titles: ['Real Eroge Situation! 2 The Animation', 'real eroge situation 2 the animation']
+  })
+  const line =
+    '[SakuraCircle] Real Eroge Situation! 2 The Animation - 01 (リアルエロゲシチュエーション！2 THE ANIMATION 第1巻) - English Softsubs'
+  assert.equal(
+    (await resolveReleaseToTarget(await parseReleaseTitle(line), eroge, { releaseTitle: line })).ok,
+    true
+  )
+})
+
 await okAsync('numbered movie installments map to absolute episode', async () => {
   assert.equal(installmentNumberFromTitles(['Towa no Quon 3: Mugen no Renza']), 3)
   assert.equal(installmentNumberFromTitles(['Mob Psycho 100']), null)

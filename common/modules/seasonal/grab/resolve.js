@@ -325,6 +325,86 @@ function targetHasNoNumberingOfItsOwn (target) {
   return true
 }
 
+/**
+ * A trailing word that marks an AniList entry as an extra of some parent series.
+ * Same vocabulary `baselineOrSearch` uses to build extras-parent queries, kept here as a
+ * capturing form so the marker itself can be looked for on the release line.
+ */
+const EXTRAS_MARKER_TAIL_RE = /[\s:_-]+(OVAs?|OADs?|OAVs?|Specials?|SPs?|Picture Drama|Recap|Mini(?:\s+Anime)?)\s*$/i
+
+/**
+ * Spellings of the same marker. Groups pick whichever they like — `OVA`, `OAV` and `OAD`
+ * name one thing, and `[VIP] Kaibutsu Oujo OAV - 01` is the release of an entry AniList
+ * calls `Kaibutsu Oujo (OVA)`.
+ * @type {Array<RegExp>}
+ */
+const EXTRAS_MARKER_ALIASES = [
+  /^(?:OVA|OAV|OAD)$/i,
+  /^(?:Special|SP)$/i,
+  /^Mini$/i
+]
+
+/**
+ * The release names the *parent series* of an extras entry, and says nothing about
+ * holding the extra.
+ *
+ * `Kandagawa JET GIRLS OVA` and `Kandagawa Jet Girls` differ by three characters, which
+ * is below every length threshold in `titlesLooselyMatch` — its remake-qualifier guard
+ * wants an 8-character difference before a trailing addition counts as meaningful. So a
+ * plain `[-KS-] Kandagawa Jet Girls - 01`, an episode of the TV series, matches the OVA
+ * entry outright. The extras-parent branch above cannot help: it only runs when the title
+ * gate has already failed, and here it succeeded — wrongly.
+ *
+ * Deliberately narrow, because the cost of over-firing is rejecting an entry's only
+ * release. All three must hold:
+ *   1. A target title ends in an extras marker after a head of real length (≥10 folded).
+ *   2. The release's own parsed name folds to *exactly* that head — not merely contains
+ *      it. A release naming the entry's full title, or any longer variant, is untouched.
+ *   3. The marker word appears nowhere on the release line. Season packs advertise their
+ *      extras (`… U149 + OVA [BDRip]`) even when anitomy reports only the series name,
+ *      and those packs do contain the entry.
+ *   4. The release is a numbered single of the parent. This is the load-bearing one: a
+ *      parent *pack* is exactly where extras ship — the BD of `Kanojo, Okarishimasu`
+ *      carries `… Petit`, the `Sleepy Princess` BluRay carries the Mini Anime — and
+ *      refusing those cost 100+ correct acceptances across the audit corpus for nothing.
+ *      A single numbered episode of the parent carries no extra by construction.
+ *
+ * @param {string} rawTitle anitomy's parsed anime title
+ * @param {string} fileName the full release line
+ * @param {string[]} titles
+ * @param {{ lo: number|null, hi: number|null, single: number|null }} epField
+ */
+function releaseIsBareExtrasParent (rawTitle, fileName, titles, epField) {
+  if (epField?.single == null) return false
+  const relKey = foldAlnum(rawTitle || '')
+  if (!relKey) return false
+  // The release is named *exactly* one of the entry's own titles. A match bag holds both
+  // `Mini Dragon` and `Mini Dragon Specials`, and reading the second as proof that the
+  // first is "the parent" rejects the entry's own release — `[Erai-raws] Mini Dragon -
+  // 01 (Special)` is the thing itself. Verbatim identity outranks any inference drawn
+  // from a sibling spelling.
+  if ((titles || []).some((t) => foldAlnum(t) === relKey)) return false
+  const line = `${fileName || ''} ${rawTitle || ''}`
+  for (const t of titles || []) {
+    const m = String(t || '').trim().match(EXTRAS_MARKER_TAIL_RE)
+    if (!m) continue
+    const head = String(t).slice(0, m.index).trim()
+    if (foldAlnum(head).length < 10 || foldAlnum(head) !== relKey) continue
+    // `Mini Anime` and `Mini` are the same marker; match on the first word so a release
+    // saying either satisfies a target spelled the other way. Spelling variants of the
+    // same marker (OVA/OAV/OAD) all count as declaring it.
+    const word = m[1].split(/\s+/)[0].replace(/s$/i, '')
+    const group = EXTRAS_MARKER_ALIASES.find((re) => re.test(word))
+    const alt = group ? String(group.source).replace(/^\^\(\?:|\)\$$/g, '') : word
+    const esc = group ? alt : word.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+    if (new RegExp(`(?:^|[^A-Za-z0-9])(?:${esc})s?(?:[^A-Za-z0-9]|$)`, 'i').test(line)) continue
+    // TVDB files extras as season zero — an equally explicit claim to hold one.
+    if (/\bS00E\d{1,3}\b/i.test(line)) continue
+    return true
+  }
+  return false
+}
+
 /** Junk tokens that are part of some AniList titles (`Puzzle & Dragons CM`). */
 const JUNK_EXTRA_OWN_WORDS = ['ncop', 'nced', 'cm', 'pv', 'trailer', 'preview', 'menu', 'creditless']
 
@@ -485,6 +565,37 @@ async function resolveReleaseToTargetUncached (parsed, target, opts = {}) {
           (!!fileName && releaseMatchesExtrasParent(fileName, parents))
         if (titleOk) extrasMatched = true
       }
+    }
+  }
+
+  // The mirror of the block above, and the reason it is not enough on its own.
+  //
+  // An extras entry's AniList name is the parent's name plus a marker word — `Kabukichou
+  // Sherlock OVA`, `Munou na Nana: Mini Anime`, `Hyakushou Kizoku OVA`. That marker is
+  // 3-4 characters against a 15-20 character parent name, which puts it under every
+  // length threshold the title gate has: `titlesLooselyMatch` needs an 8-character
+  // difference before it reads a trailing addition as meaningful, so a plain
+  // `Kandagawa Jet Girls - 01` — an episode of the *TV series* — matches `Kandagawa JET
+  // GIRLS OVA` outright and never reaches the parent branch above at all.
+  //
+  // So the extras marker has to be required, not merely accepted: the entry is an extra,
+  // and a release that says nothing about holding one is the parent series. The kind
+  // vocabulary is the same one the parent branch uses, which keeps this from becoming a
+  // rule about short words in general — `Ghost in the Shell SAC` and `THE FIRST SLAM
+  // DUNK` end in short tags too and are not extras of anything.
+  //
+  // Two exemptions, both reading facts the target already carries:
+  //   - A TV-slot extra is *broadcast as* a numbered parent episode (Honzuki's OVA aired
+  //     as episode 15), so its releases are named exactly like the parent's and carry no
+  //     marker by design. `tvSlotEpisode` is precisely that fact.
+  //   - SeaDex rows are keyed by AniList id, so their title text proves nothing either way.
+  if (titleOk && !extrasMatched && !seadex) {
+    const tvSlot = Number(target.tvSlotEpisode)
+    if (
+      !(Number.isFinite(tvSlot) && tvSlot > 1) &&
+      releaseIsBareExtrasParent(rawTitle, fileName, titles, parseEpisodeField(parsed.episodeNumber))
+    ) {
+      return { ok: false, reason: 'no_match' }
     }
   }
 
