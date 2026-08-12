@@ -9562,6 +9562,54 @@ ok('safe leftover recoveries: anthology slash, AL head, theatre spelling, unders
     ),
     true
   )
+  assert.equal(
+    titlesLooselyMatch('[dmhy] Macross XX - from 20th Anniversary Premium', 'Macross XX'),
+    true
+  )
+  assert.equal(titlesLooselyMatch('TardS] Yoru no Hi', 'Yoru no Hi'), true)
+  assert.equal(
+    titlesLooselyMatch('Telepathist IQ Psycho OVA [ARR]', 'IQ Psycho'),
+    true
+  )
+  assert.equal(
+    titlesLooselyMatch(
+      "Cats Eye S01E08 Dads Self-Portrait",
+      'Kihachiro Kawamoto\'s Self-Portrait'
+    ),
+    false
+  )
+})
+
+await okAsync('unlabeled multi-ep OVA packs soft-accept without an OVA marker on the line', async () => {
+  const two = tgt({
+    nextEpisode: 1,
+    latestAired: 2,
+    titles: ['TWO ON THE ROAD: Itsumo Futari de', 'Always Two of Us'],
+    format: 'OVA'
+  })
+  assert.deepEqual(
+    await resolveReleaseToTarget(await parseReleaseTitle('[LonelyChaser] TWO ON THE ROAD'), two, {
+      releaseTitle: '[LonelyChaser] TWO ON THE ROAD'
+    }),
+    { ok: true, episode: 1 }
+  )
+  // Parent TV for an extras OVA still refuses.
+  const neko = tgt({
+    nextEpisode: 1,
+    latestAired: 1,
+    titles: ['Nekopara OVA'],
+    format: 'OVA'
+  })
+  assert.equal(
+    (
+      await resolveReleaseToTarget(
+        await parseReleaseTitle('[Erai-raws] Nekopara - 01 ~ 12 [1080p][BATCH]'),
+        neko,
+        { releaseTitle: '[Erai-raws] Nekopara - 01 ~ 12 [1080p][BATCH]' }
+      )
+    ).ok,
+    false
+  )
 })
 
 console.log(`\n${passed} assertions passed`)

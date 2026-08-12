@@ -1202,16 +1202,15 @@ async function resolveReleaseToTargetUncached (parsed, target, opts = {}) {
       }
       return { ok: true, episode: Number.isFinite(seasonEp) ? seasonEp : 1 }
     }
-    // Multi-ep OVA/ONA/SPECIAL: fansubs ship the whole extra as "Macross 7 Dynamite OVA"
-    // with no episode list. Soft-pack heuristics treat "OVA" as an extras veto word, so
-    // the entry that *is* that OVA never accepted its own unlabeled rip.
+    // Multi-ep OVA/ONA/SPECIAL: fansubs ship the whole extra as an unlabeled disc
+    // (`TWO ON THE ROAD`, `Macross 7 Dynamite OVA`) with no episode list. Soft-pack
+    // heuristics treat "OVA" as an extras veto word, so requiring that marker on the
+    // release refused every rip that simply used the entry's own name. Bare parent TV
+    // packs for extras-shaped targets are already refused above by
+    // `releaseIsBareExtrasParent` before this path runs.
     {
       const fmt = String(target.format || '').toUpperCase()
-      if (
-        (fmt === 'OVA' || fmt === 'ONA' || fmt === 'SPECIAL') &&
-        Number(target.latestAired) > 1 &&
-        /\b(?:OVAs?|OADs?|Specials?|ONAs?)\b/i.test(packTitle)
-      ) {
+      if ((fmt === 'OVA' || fmt === 'ONA' || fmt === 'SPECIAL') && Number(target.latestAired) > 1) {
         return { ok: true, episode: seasonEp }
       }
     }

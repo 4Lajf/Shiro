@@ -3328,6 +3328,8 @@ export function decodeHtmlEntities (s) {
 export function stripTrailingMatchNoise (title) {
   let s = String(title || '').trim()
   if (!s) return ''
+  // Broken leading group tag when the opening `[` was lost: `TardS] Yoru no Hi`.
+  s = s.replace(/^[A-Za-z][\w.-]{1,24}\]\s+/u, '')
   // Film-series installment markers: "Movie 3", "Movie 1-6", "Films 1~6".
   s = s.replace(/\s+(?:Movies?|Films?|Gekijou(?:ban)?)\s*\d{1,2}(?:\s*[-~–]\s*\d{1,2})?\s*$/i, ' ')
   // Trailing extras marker after a dash/colon: "Show - Special", "Show: OVA".
@@ -3336,6 +3338,13 @@ export function stripTrailingMatchNoise (title) {
   s = s.replace(/\s+[-–—]\s+(?:Movies?|Films?)\s*$/i, ' ')
   // Pack "series + extras" suffixes: "+ OVAs", "+ Specials", "+ Movie + OVAs".
   s = s.replace(/\s*[+&]\s*(?:Specials?|OVAs?|OADs?|ONAs?|SPs?|Movies?|Films?|Extras?|Bonus)\b.*$/i, ' ')
+  // Anniversary / premium disc tails pad past short-title equality (`Macross XX - from
+  // 20th Anniversary Premium`).
+  s = s.replace(
+    /\s+[-–—]\s+from\s+\d{1,2}(?:st|nd|rd|th)\s+anniversary(?:\s+premium)?\b.*$/i,
+    ' '
+  )
+  s = s.replace(/\s+\b(?:anniversary|premium)\s+(?:edition|disc|bd|dvd|box)\b.*$/i, ' ')
   // Disc remux labels pad the remake-qualifier rest (`Magical Play 3D DVD Remux` vs
   // AniList `3D Magical Play`) past every containment threshold.
   s = s.replace(/\b(?:DVD|BD|LD|Blu-?Ray)\s*-?\s*Remux(?:es)?\b/gi, ' ')
@@ -4623,6 +4632,47 @@ export function titlesLooselyMatch (a, b) {
     }
   }
 
+  // Two-token short synonyms as consecutive tokens in the longer side:
+  // `IQ Psycho` inside `Telepathist IQ Psycho OVA`. Length-bounded so ordinary
+  // two-word crumbs (`Love Song`) cannot claim every release that utters them.
+  {
+    for (const [shortF, longF] of [
+      [fa, fb],
+      [fb, fa]
+    ]) {
+      const st = String(shortF.latin || '')
+        .trim()
+        .split(/\s+/)
+        .filter(Boolean)
+      if (st.length !== 2) continue
+      const sk = foldAlnum(shortF.latin)
+      if (sk.length < 7 || sk.length > 11) continue
+      const longToks = String(longF.latin || '')
+        .split(/[^a-z0-9]+/i)
+        .map((t) => foldAlnum(t))
+        .filter(Boolean)
+      // Longer side must carry real head text beyond the two-token nick (`Telepathist …
+      // IQ Psycho`), not an episode title that merely utters the phrase.
+      if (longToks.length < 3) continue
+      const a = foldAlnum(st[0])
+      const b = foldAlnum(st[1])
+      // Refuse when the two-token phrase is the *whole* of a short English title that is
+      // also an ordinary episode-name crumb (`Self Portrait` inside Cat's Eye).
+      if (/^(?:self|dad|mom|love|death|life|girl|boy|dark|blue|red|last|first|next)$/i.test(st[0])) {
+        continue
+      }
+      for (let i = 0; i < longToks.length - 1; i++) {
+        // Must sit after a head token (`Telepathist IQ Psycho`), not be the head of a
+        // subtitled work (`Dr. Stone` ⊂ `Dr. STONE: RYUSUI`).
+        if (i === 0) continue
+        if (longToks[i] === a && longToks[i + 1] === b) {
+          if (seasonsConflict()) return false
+          return true
+        }
+      }
+    }
+  }
+
   const keysA = fa.keys
   const keysB = fb.keys
 
@@ -4641,6 +4691,18 @@ export function titlesLooselyMatch (a, b) {
           shortKey.length < 10 &&
           longKey.endsWith(shortKey) &&
           longKey.length - shortKey.length >= 10
+        ) {
+          if (seasonsConflict()) return false
+          return true
+        }
+        // Same colon-alternate waiver as the remake guard, for 8–9 char heads
+        // (`Candy Boy` ↔ `Candy Boy: Side Story For Archive`).
+        if (
+          shortKey.length >= 8 &&
+          shortKey.length < 10 &&
+          longKey.startsWith(shortKey) &&
+          longKey.length - shortKey.length >= 8 &&
+          colonAlternateSubtitleRest(la, lb, shortKey)
         ) {
           if (seasonsConflict()) return false
           return true
@@ -4839,6 +4901,8 @@ function colonAlternateSubtitleRest (la, lb, shortKey) {
     // Short side must be exactly the head — not `Head Movies` via a Movie-stripped key.
     if (foldAlnum(shortL) !== shortKey) continue
     const sub = m[2]
+    // Tiny alternate tags (`Dr. STONE: RYUSUI`) are remake/arc identity, not soft aliases.
+    if (foldAlnum(sub).length < 10) continue
     if (/\b(?:the\s+animation|ovas?|oads?|movies?|films?|specials?)\b/i.test(sub)) continue
     if (/^(?:the\s+)?(?:story|tale|ballad|legend|chronicles?|saga)\b/i.test(sub)) continue
     if (/\bmonogatari\b/i.test(sub)) continue
