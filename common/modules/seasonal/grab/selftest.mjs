@@ -8476,5 +8476,106 @@ await okAsync('exported grab rules carry how the group list should be read', asy
   assert.equal(clamped.patch.groupLadderStepMins, 5)
 })
 
+console.log('the title a web-rip carries beside its own')
+await okAsync('an alias tail naming the entry in full identifies the release', async () => {
+  // Streaming rips are published under the service's English name and append the original
+  // title in a trailing parenthetical. Anitomy reports the headline only, so the row was
+  // refused with the matching spelling written on it. Measured on the 2020-2026 non-TV
+  // corpus: 15 entries had every copy of themselves rejected exactly this way.
+  const target = tgt({ nextEpisode: 1, latestAired: 1, format: 'ONA', titles: ['Tsuru ga Mau Yoru ni'] })
+  const title = '[G] Gratitude of the Crane in Timeless (Tsuru ga Mau Yoru ni) [Web 1080p AAC].mkv'
+  const parsed = await parseReleaseTitle(title)
+  assert.notEqual(parsed.animeTitle, 'Tsuru ga Mau Yoru ni')
+  const r = await resolveReleaseToTarget(parsed, target, { host: 'nyaa', releaseTitle: title })
+  assert.equal(r.ok, true)
+})
+await okAsync('a `|` alias list is read segment by segment', async () => {
+  const target = tgt({ nextEpisode: 1, latestAired: 26, format: 'ONA', titles: ['Xianwu Dizun'] })
+  const title = '[G] Legend of Xianwu (Xian Wu Chuan | Xianwu Dizun) [01-26 END] [1080p]'
+  const r = await resolveReleaseToTarget(await parseReleaseTitle(title), target, { host: 'nyaa', releaseTitle: title })
+  assert.equal(r.ok, true)
+})
+await okAsync('an alias tail that only names the franchise is not this entry', async () => {
+  // The rule is exact equality against a whole target title, never containment — an alias
+  // tail is precisely where a franchise lists its *other* entries. A sub-arc must keep
+  // refusing the parent's rows, or every arc inherits the whole series.
+  const target = tgt({ nextEpisode: 1, latestAired: 12, format: 'ONA', titles: ['Fei Ren Zai: Lichun Pian'] })
+  const title = '[G] Nonhuman - S01E01-S02E48 (非人哉; Fei Ren Zai) [WEB-DL 1080P AVC, AAC, SUB][BATCH]'
+  const r = await resolveReleaseToTarget(await parseReleaseTitle(title), target, { host: 'nyaa', releaseTitle: title })
+  assert.equal(r.ok, false)
+})
+await okAsync('decoration in the tail is too short to be mistaken for a title', async () => {
+  // `(Multi-Subs)`, `(Batch)`, a bare year: the 6-character floor is what keeps the tail
+  // from matching a target whose name happens to be that short.
+  const target = tgt({ nextEpisode: 1, latestAired: 1, format: 'MOVIE', titles: ['Batch'] })
+  const title = '[G] Some Unrelated Film (2021) [1080p] (Batch)'
+  const r = await resolveReleaseToTarget(await parseReleaseTitle(title), target, { host: 'nyaa', releaseTitle: title })
+  assert.equal(r.ok, false)
+})
+
+console.log('a season digit that is the entry\'s own name')
+await okAsync('the season gate waives a number the target title owns', async () => {
+  // `Teekyuu 4 Specials` is an AniList entry whose name carries the 4. Read as "season 4"
+  // against a target with no season of its own, the show's own name became the evidence
+  // for refusing its only release — every Teekyuu N Specials entry missed this way.
+  const target = tgt({ nextEpisode: 1, latestAired: 2, format: 'SPECIAL', titles: ['Teekyuu 4 Specials'] })
+  const title = 'Teekyuu 4 Specials [BD 720p AAC] Soft English subtitles'
+  const r = await resolveReleaseToTarget(await parseReleaseTitle(title), target, { host: 'nyaa', releaseTitle: title })
+  assert.equal(r.ok, true)
+})
+await okAsync('a different installment fails the same test and stays refused', async () => {
+  // The waiver is evidence-based, not a blanket exemption: no target title owns the 5, so
+  // the digit is read as a season again and the neighbouring entry is rejected.
+  const target = tgt({ nextEpisode: 1, latestAired: 2, format: 'SPECIAL', titles: ['Teekyuu 4 Specials'] })
+  const title = 'Teekyuu 5 Specials [BD 720p AAC] Soft English subtitles'
+  const r = await resolveReleaseToTarget(await parseReleaseTitle(title), target, { host: 'nyaa', releaseTitle: title })
+  assert.equal(r.ok, false)
+})
+
+console.log('Part N as an installment label')
+await okAsync('a split theatrical release labels its installment with Part, not Movie', async () => {
+  // Recap films ship as "… - Recap Part 2"; the installment gate only read `Movie N`, so
+  // the only releases of Bocchi the Rock! Re:Re: were refused as the wrong episode.
+  const target = tgt({
+    nextEpisode: 1, latestAired: 1, format: 'MOVIE', absoluteEpisode: 2,
+    titles: ['Bocchi the Rock! Re:Re:', 'BOCCHI THE ROCK! Recap Part 2']
+  })
+  const title = '[G] Bocchi the Rock - Recap Part 2 [1080p CR WEBRip HEVC EAC3][MultiSub].mkv'
+  const r = await resolveReleaseToTarget(await parseReleaseTitle(title), target, { host: 'nyaa', releaseTitle: title })
+  assert.equal(r.ok, true)
+  assert.equal(r.episode, 1)
+})
+await okAsync('Part 1 does not satisfy the Part 2 installment', async () => {
+  const target = tgt({
+    nextEpisode: 1, latestAired: 1, format: 'MOVIE', absoluteEpisode: 2,
+    titles: ['Bocchi the Rock! Re:Re:', 'BOCCHI THE ROCK! Recap Part 2']
+  })
+  const title = '[G] Bocchi the Rock - Recap Part 1 [1080p CR WEBRip HEVC EAC3][MultiSub].mkv'
+  const r = await resolveReleaseToTarget(await parseReleaseTitle(title), target, { host: 'nyaa', releaseTitle: title })
+  assert.equal(r.ok, false)
+})
+
+console.log('CJK counters on the episode field')
+ok('a counter that counts inside the work is an episode', () => {
+  // Anitomy returns the counter attached to the digit. 話/集/巻 index within this entry…
+  assert.equal(parseEpisodeField('1巻').single, 1)
+  assert.equal(parseEpisodeField('12話').single, 12)
+  assert.equal(parseEpisodeField('09集').single, 9)
+})
+ok('a counter that counts works is not an episode', () => {
+  // …while 季/部/期 say *which* entry this is. Parsing those would make season 2 look
+  // like episode 2 — the numbering mistake this module exists to prevent.
+  assert.equal(parseEpisodeField('2季').single, null)
+  assert.equal(parseEpisodeField('2部').single, null)
+  assert.equal(parseEpisodeField('3期').single, null)
+  assert.equal(parseEpisodeField('2季').lo, null)
+})
+await okAsync('a volume-numbered OVA resolves to the episode it states twice', async () => {
+  const target = tgt({ nextEpisode: 1, latestAired: 2, format: 'OVA', titles: ['Real Eroge Situation! 2 The Animation'] })
+  const title = '[G] Real Eroge Situation! 2 The Animation - 01 (リアルエロゲシチュエーション！2 THE ANIMATION 第1巻) - English Softsubs'
+  const r = await resolveReleaseToTarget(await parseReleaseTitle(title), target, { host: 'nyaa', releaseTitle: title })
+  assert.equal(r.ok, true)
+})
+
 console.log(`\n${passed} assertions passed`)
 
