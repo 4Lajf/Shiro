@@ -239,6 +239,17 @@ function looksLikeWholeSeriesRelease (title, targetTitles = []) {
       ` ${rest} `
     )
   }
+  // Hyphen-glued title identity (`OME-1`, `EX-2`) is the same digit, not episode 1.
+  // `SF Lolita Fantasy Ome-1` is the 2-ep OVA's name; leaving ` -1 ` in the scan
+  // refuses the only unlabeled rip as a numbered single.
+  for (const name of targetTitles || []) {
+    const glued = String(name || '').match(/\b([A-Za-z]{2,})[-–](\d{1,2})\b/g)
+    if (!glued) continue
+    for (const tok of glued) {
+      const esc = tok.replace(/[.*+?^${}()|[\]\\]/g, '\\$&').replace(/[-–]/g, '[-–]')
+      withoutTitleDigits = withoutTitleDigits.replace(new RegExp(`\\b${esc}\\b`, 'ig'), ' ')
+    }
+  }
   // "season 1 & 2": the first `season N` is stripped above, but the bare `& 2` remains
   // and looks like episode 2. A declared multi-season span with no explicit episode is
   // still a whole-series (multi-cour) rip — Kaiju Yi Zuo Shan shipped only this way.
@@ -1188,7 +1199,11 @@ async function resolveReleaseToTargetUncached (parsed, target, opts = {}) {
               return !!of && of !== fa && of.startsWith(fa) && of.length > fa.length + 1
             })
             if (sharedHead) return false
-            if (fa.length >= 14) return titlesLooselyMatch(packTitle, raw)
+            // Containment against a franchise head (`Robot Taekwon V` ⊂ Movie 2's
+            // full name) is exactly the installment collision this gate exists to
+            // refuse. The release must carry the unique title, not merely loosely
+            // match it via the shared head.
+            if (fa.length >= 14) return packFa === fa || packFa.includes(fa)
             // Short: exact fold identity only (festival-slot INTERIOR, not "Show" crumbs).
             return fa.length >= 8 && packFa === fa
           })

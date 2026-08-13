@@ -3978,6 +3978,25 @@ export function anthologyListsTargetTitle (releaseTitle, targetTitles) {
       }
     }
   }
+  // Unparenthesized festival bills: `3 Short Films: A Bite of Bone/ Anxious Body/ Bird
+  // in the Peninsula`. Same inventory, no wrapping parens, slash-separated.
+  {
+    const bill = String(raw).match(/\b(?:short\s+films?|films?|shorts)\s*:\s*(.+)$/i)
+    if (bill) {
+      const items = bill[1]
+        .split(/\s*\/\s*/)
+        .map((s) => s.trim())
+        .filter((s) => foldAlnum(s).length >= 8)
+      if (items.length >= 3) {
+        for (const t of targetTitles || []) {
+          const want = String(t || '').trim()
+          const wf = foldAlnum(want)
+          if (wf.length < 8) continue
+          if (items.some((item) => foldAlnum(item) === wf)) return true
+        }
+      }
+    }
+  }
   // Dual packs join two titled works with `&` / `+`:
   // `[Alex28] Runway de Waratte Mini Anime SP1-42 & Chiyuki no Fashion Check SP1-9`
   // The headline is the first work; the second is only named after the joiner, so the

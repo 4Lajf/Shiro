@@ -3601,6 +3601,19 @@ ok('whole-series rips satisfy a catalog target without a batch marker', () => {
     ),
     true
   )
+  // Hyphen-glued title identity (`OME-1`) is not episode 1.
+  assert.equal(
+    allowsSoftPackFallback(
+      tgt({
+        listStatus: 'COMPLETED',
+        nextEpisode: 1,
+        latestAired: 2,
+        titles: ['SF Lolita Fantasy OME-1']
+      }),
+      'SF Lolita Fantasy Ome-1'
+    ),
+    true
+  )
 })
 
 await okAsync('Part N soft packs do not satisfy an earlier-cour episode', async () => {
@@ -5793,16 +5806,19 @@ ok('a very short web piece offers its official upload', () => {
     { format: 'ONA', duration: 2, trailer: { id: 'qW-4AP8A--U', site: 'youtube' } }, // Yume Juuya
     { format: 'MUSIC', duration: 2, trailer: { id: 'fwA_0N5NyEY', site: 'youtube' } }, // Tak a ja lubię
     { format: 'MOVIE', duration: 6, trailer: { id: '-FjwxPhnLqo', site: 'youtube' } }, // Crocotires
-    { format: 'SPECIAL', duration: 12, trailer: { id: 'hlarZQssDvA', site: 'youtube' } } // Horizon Special
+    { format: 'SPECIAL', duration: 12, trailer: { id: 'hlarZQssDvA', site: 'youtube' } }, // Horizon Special
+    { format: 'TV_SHORT', duration: 1, trailer: { id: 'FVjKPmVBBmM', site: 'youtube' } }, // Ohiru no Shocker-san
+    { format: 'TV_SHORT', duration: 11, trailer: { id: 'Ov3xDgOMioQ', site: 'youtube' } } // Princess Catch! Tiniping
   ]
   for (const media of cases) assert.ok(officialUploadFor(media), JSON.stringify(media))
 })
 ok('a real programme is never written off as its own trailer', () => {
   const yt = { id: 'abc', site: 'youtube' }
-  // A broadcast series is short per episode but still gets ripped — telling someone to
-  // watch the trailer instead would be plainly wrong.
-  assert.equal(officialUploadFor({ format: 'TV_SHORT', duration: 3, trailer: yt }), null)
+  // A full-length broadcast series is ripped, and its trailer is a trailer. The runtime
+  // gate is what separates it from a one-minute TV short, not the format label.
+  assert.equal(officialUploadFor({ format: 'TV_SHORT', duration: 24, trailer: yt }), null)
   assert.equal(officialUploadFor({ format: 'TV', duration: 24, trailer: yt }), null)
+  assert.equal(officialUploadFor({ format: 'TV', duration: 3, trailer: yt }), null)
   // A feature film's trailer is a trailer.
   assert.equal(officialUploadFor({ format: 'MOVIE', duration: 110, trailer: yt }), null)
   // Unknown is not short. AniList leaves `duration` null on plenty of obscure entries,
@@ -6384,6 +6400,23 @@ await okAsync('numbered movie installments map to absolute episode', async () =>
       releaseTitle: 'Interior [インテリア] (MOVIE 2011)'
     }),
     { ok: true, episode: 1 }
+  )
+  // Franchise-head rip of film 1 must not satisfy film 2 just because abs>1 and the
+  // unique title loosely contains the head (live Robot Taekwon V sequels).
+  const taekwon2 = tgt({
+    nextEpisode: 1,
+    latestAired: 1,
+    absoluteEpisode: 2,
+    titles: ['Robot Taekwon V: Wooju Jakjeon', 'Robot Taekwon V'],
+    format: 'MOVIE'
+  })
+  assert.equal(
+    (
+      await resolveReleaseToTarget(await parseReleaseTitle('Robot Taekwon V (1976)[ARR]'), taekwon2, {
+        releaseTitle: 'Robot Taekwon V (1976)[ARR]'
+      })
+    ).ok,
+    false
   )
   // Whisper of the Heart: ani.zip absolute=10 must not engage the installment gate.
   // Synonym "Ghibli Movie 10" is a studio catalog tag — not Movie 10.
