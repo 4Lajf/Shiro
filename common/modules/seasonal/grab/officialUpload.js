@@ -41,17 +41,22 @@
  * YouTube upload and return **zero rows from every host**: Ohiru no Shocker-san
  * (1 min × 50), Liella no Uta, Kumarba, Looney Tunes Gokko, the Tiniping shorts. They
  * are the same web-native piece an ONA short is; only the AniList format label differs.
- * The only caller asks after the search came back empty — so a TV short that *is*
- * ripped never reaches this.
+ * The 15-minute YouTube gate below still applies — most YouTube ids on a long
+ * entry are trailers — and the only caller asks after the search came back empty,
+ * so a TV short that *is* ripped never reaches this.
  */
 const WEB_FORMATS = new Set(['ONA', 'SPECIAL', 'MUSIC', 'MOVIE', 'OVA', 'TV_SHORT'])
 
 /**
- * Link-outs without `lastResort` still refuse a long runtime. YouTube does not use
- * this: once the format gate has passed, a 24-minute ONA or a 90-minute film with an
- * official YouTube id is offered as-is. Link-outs skip the cap under `lastResort`
- * anyway — a 24-minute donghua that exists only on Bilibili is the work, and the
- * empty search is the evidence.
+ * Longest runtime still readable as "the YouTube *trailer* is the work".
+ *
+ * Shorts are the exception: AniList files the work under `trailer`, and that clip
+ * really is the short. A 24-minute ONA or a 90-minute film's `trailer` is almost
+ * always a trailer, so it is not embedded.
+ *
+ * A YouTube id in `externalLinks` of type STREAMING is different: when the torrent
+ * search already came back empty, that link is the distribution at any runtime and
+ * is embedded. Other platforms still go out as a CTA.
  */
 const MAX_SHORT_MINUTES = 15
 
@@ -194,25 +199,18 @@ function runtimeClass (media) {
 /**
  * The official upload for a work that only ever existed as one, or null.
  *
- * YouTube is offered for any web-format entry with an id — runtime is not a filter.
- * The caller already waits until the torrent search came back empty, so a 24-minute
- * TV short or a film that was never ripped still has something to watch.
+ * Two YouTube sources, two gates:
  *
- * Last resort (`{ lastResort: true }`): when the torrent search already came back empty
- * and AniList left `duration` null, still surface the YouTube id for a web-format
- * entry. Measured on the miss list: Sakkai Eightraid, several promo ONAs, and similar
- * entries carry a real YouTube upload with no runtime filled in. Unknown duration
- * without lastResort stays null so a feature film with a missing runtime is not
- * auto-classified from some other caller.
+ * - `trailer` is embedded only when the runtime says the clip can be the work:
+ *   ≤15 minutes, or unknown duration after the torrent search came back empty.
+ *   Most trailer ids on longer entries are trailers; the shorts page is the
+ *   exception, where AniList's `trailer` *is* the short.
+ * - A YouTube id in `externalLinks` of type STREAMING is the studio publishing
+ *   the work. Short pieces embed immediately. After an empty torrent search it
+ *   embeds at any runtime — 24-minute ONAs and films included.
  *
- * `trailer` is checked first because a value there is unambiguous — one id, one site.
- * YouTube `externalLinks` is the embed fallback under the same format gate. A
- * Chinese-platform page on the same record is only offered when there is no YouTube.
- *
- * Link-outs keep the format gate and, without `lastResort`, the 15-minute cap. With
- * `lastResort` they skip it: of 117 unique zero-row entries on those four platforms,
- * 21 run 16–152 minutes — 24-minute donghua ONAs and a handful of films that were
- * never ripped. An empty search is what makes those the work.
+ * A STREAMING link to any other platform is a link-out CTA, not a player.
+ * With `lastResort` those CTAs are also offered at any runtime.
  *
  * @param {{ format?: string, duration?: number, trailer?: { id?: string, site?: string } | null, externalLinks?: Array<{ site?: string, type?: string, url?: string }> | null } | null | undefined} media
  * @param {{ lastResort?: boolean }} [opts]
@@ -225,14 +223,17 @@ export function officialUploadFor (media, opts = {}) {
 
   const trailerId = String(media?.trailer?.id || '').trim()
   const trailerSite = String(media?.trailer?.site || '').trim().toLowerCase()
-  const embed =
-    (trailerId && trailerSite === 'youtube' ? { id: trailerId, site: trailerSite } : null) ||
-    embeddableStreamFor(media)
+  const trailer =
+    trailerId && trailerSite === 'youtube' ? { id: trailerId, site: trailerSite } : null
+  if (trailer) {
+    if (runtime === 'short') return trailer
+    if (runtime === 'unknown' && lastResort) return trailer
+  }
 
-  if (embed) {
-    if (runtime !== 'unknown') return embed
-    if (lastResort) return embed
-    return null
+  const stream = embeddableStreamFor(media)
+  if (stream) {
+    if (runtime === 'short') return stream
+    if (lastResort) return stream
   }
 
   const linkOut = linkOutStreamFor(media)
