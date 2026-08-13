@@ -951,6 +951,28 @@ async function resolveReleaseToTargetUncached (parsed, target, opts = {}) {
   // a fact about something else. Two different questions; comparing them rejects the only
   // release there is.
   const noOwnNumbering = targetHasNoNumberingOfItsOwn(target)
+  // Groups that file a whole franchise under one season and number straight through —
+  // `[Gecko] Muzik Tiger In the Forest - S01E14`, ToonsHub and geckyzz the same way —
+  // are stating a container, not a season. The release's own numbers say so:
+  // `absoluteEpisode` is every prior part's length plus the wanted episode, so an episode
+  // index equal to it necessarily runs past the end of season 1. "Season 1 episode 14" of
+  // a season 1 that ended at 13 does not exist, and the only self-consistent reading left
+  // is the one where the number is franchise-absolute and names exactly the episode
+  // wanted. Measured across the four corpora: 87 season-2+ entries accept the same
+  // release once `S01` is dropped from the title and refuse it while it is there.
+  //
+  // Narrow on purpose. Only `S01` — a release claiming `S02` for a season-4 target is
+  // making a real, wrong claim and stays refused. Only for season-2+ targets, and only
+  // when the episode field pins `absoluteEpisode` exactly or a batch range contains it;
+  // a neighbouring episode number is not evidence of anything.
+  const seasonOneNumbersContinuously = (() => {
+    if (releaseSeason !== 1 || want <= 1) return false
+    const abs = Number(target.absoluteEpisode)
+    if (!Number.isFinite(abs) || abs <= 1 || abs === Number(target.nextEpisode)) return false
+    const field = parseEpisodeField(parsed.episodeNumber)
+    if (field.single != null) return field.single === abs
+    return field.lo != null && field.hi != null && abs >= field.lo && abs <= field.hi
+  })()
   if (
     Number.isFinite(releaseSeason) &&
     releaseSeason > 0 &&
@@ -964,7 +986,8 @@ async function resolveReleaseToTargetUncached (parsed, target, opts = {}) {
     !brandDigitIsName &&
     !seasonDigitIsName &&
     !seasonNamesInstallment &&
-    !seasonStandsInForPart
+    !seasonStandsInForPart &&
+    !seasonOneNumbersContinuously
   ) {
     return { ok: false, reason: 'wrong_episode' }
   }

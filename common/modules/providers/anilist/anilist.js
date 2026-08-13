@@ -95,6 +95,11 @@ trailer {
   id,
   site
 },
+externalLinks {
+  site,
+  type,
+  url
+},
 streamingEpisodes {
   title,
   thumbnail

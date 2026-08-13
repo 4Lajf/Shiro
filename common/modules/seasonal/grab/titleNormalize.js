@@ -869,6 +869,36 @@ function foldMatchFillers (title) {
 }
 
 /**
+ * Soft English plural fold for match keys only.
+ * `Transformers Legend of Micron` ↔ `Transformers: Legends of the Microns`.
+ * Only long tokens (≥5) lose a trailing `s`, so short words (`as`, `is`, `us`) stay.
+ * @param {string} title
+ */
+function foldMatchFillerPlurals (title) {
+  return foldMatchFillers(title)
+    .split(/\s+/)
+    .filter(Boolean)
+    .map((t) => (t.length >= 5 ? t.replace(/s$/i, '') : t))
+    .join(' ')
+}
+
+/**
+ * Scene `VS` ↔ catalog `Versus` (`A-Ko The VS` ↔ `A-Ko The Versus: Blue Side`).
+ * @param {string} title
+ */
+function foldVsVersus (title) {
+  return foldPunctuation(title).replace(/\bvers(?:us)?\b/gi, 'vs')
+}
+
+/**
+ * Pinyin zh/ch drift on a whole token (`Tai Yi Jian Xian Zhuan` ↔ `… Chuan`).
+ * @param {string} title
+ */
+function foldZhuanChuan (title) {
+  return foldPunctuation(title).replace(/\bzhuan\b/gi, 'chuan')
+}
+
+/**
  * Remove spaces inside long romanized tokens (Jidou Hanbaiki → Jidouhanbaiki).
  * Conservative: only joins adjacent long alpha tokens (skips wa/o/ni/ga/…).
  * @param {string} title
@@ -3278,7 +3308,7 @@ export function stripCjk (title) {
   // "Bartender バーテンダー" as "Bartender ーテンダー" which never match-folds.
   return String(title || '')
     .replace(/[\u3040-\u30ff\u3400-\u9fff\uf900-\ufaff\uac00-\ud7af]/g, ' ')
-    .replace(/\s*[\/|｜]\s*/g, ' ')
+    .replace(/\s*[\/|｜︱‖∣│¦]\s*/gu, ' ')
     .replace(/\s+/g, ' ')
     .trim()
 }
@@ -3333,7 +3363,12 @@ export function stripTrailingMatchNoise (title) {
   // Film-series installment markers: "Movie 3", "Movie 1-6", "Films 1~6".
   s = s.replace(/\s+(?:Movies?|Films?|Gekijou(?:ban)?)\s*\d{1,2}(?:\s*[-~–]\s*\d{1,2})?\s*$/i, ' ')
   // Trailing extras marker after a dash/colon: "Show - Special", "Show: OVA".
-  s = s.replace(/\s*[-–:~]\s*(?:Specials?|OVAs?|OADs?|ONAs?|SPs?|Extras?|Bonus)\s*$/i, ' ')
+  // Also `Show - OVA - Batch` (DeadFish Mazinkaiser SKL): format then pack tag.
+  s = s.replace(
+    /\s*[-–:~]\s*(?:Specials?|OVAs?|OADs?|ONAs?|SPs?|Extras?|Bonus)(?:\s*[-–:~]\s*(?:Batch|Complete|Int[eé]grale?))?\s*$/i,
+    ' '
+  )
+  s = s.replace(/\s*[-–:~]\s*(?:Batch|Complete|Int[eé]grale?)\s*$/i, ' ')
   // Format tag after a dash: "Onboro Film (Broken Down Film) - Movie".
   s = s.replace(/\s+[-–—]\s+(?:Movies?|Films?)\s*$/i, ' ')
   // Pack "series + extras" suffixes: "+ OVAs", "+ Specials", "+ Movie + OVAs".
@@ -3370,7 +3405,9 @@ export function stripTrailingMatchNoise (title) {
   s = s.replace(/\s*[-–—:~]+$/g, ' ')
   // Pipe-separated alt title: "Show | Anime Show Alt". Keep the left (primary) name;
   // the right side only lengthens the folded key and trips the remake-qualifier guard.
-  s = s.replace(/\s*[|｜].*$/u, ' ')
+  // Include vertical/presentation forms (`︱` U+FE31) used on adult-index rows
+  // (`Kegareboshi ao ︱ Falling Star Azure`).
+  s = s.replace(/\s*[|｜︱‖∣│¦].*$/u, ' ')
   // Trailing parentheticals: drop aliases and pack markers; keep years and season tags
   // for `stripSeasonWords` (a bare year is already noise-stripped elsewhere).
   s = s.replace(/\s*\(([^)]*)\)\s*$/g, (full, inner) => {
@@ -3558,7 +3595,7 @@ export function latinMatchForm (title) {
   if (isUltraShortBrand(stripped)) return stripped
   if (isLatinSearchable(stripped)) return stripped
   // Split on common bilingual separators and pick the longest latin chunk
-  const parts = cleaned.split(/\s*[\/|｜]\s*/)
+  const parts = cleaned.split(/\s*[\/|｜︱‖∣│¦]\s*/u)
   let best = ''
   for (const p of parts) {
     const s = stripCjk(p)
@@ -4451,6 +4488,9 @@ function matchForms (title) {
       softHepburnFold(latin),
       foldParticles(latin).replace(/\s+/g, ''),
       foldMatchFillers(latin).replace(/\s+/g, ''),
+      foldMatchFillerPlurals(latin).replace(/\s+/g, ''),
+      foldAlnum(foldVsVersus(latin)),
+      foldAlnum(foldZhuanChuan(latin)),
       compactCompounds(latin).replace(/\s+/g, ''),
       foldAlnum(noTheMovie),
       foldAlnum(noMovieCatalog),
@@ -4680,6 +4720,9 @@ export function titlesLooselyMatch (a, b) {
       if (/^(?:self|dad|mom|love|death|life|girl|boy|dark|blue|red|last|first|next)$/i.test(st[0])) {
         continue
       }
+      // `THE FOOL !` / `The Dark` — article + short noun is an episode-title crumb mid-line
+      // (`Lord of Mysteries … The Fool` against Kawamoto-adjacent `THE FOOL !`).
+      if (/^(?:the|a|an)$/i.test(st[0]) && foldAlnum(st[1]).length <= 6) continue
       for (let i = 0; i < longToks.length - 1; i++) {
         // Must sit after a head token (`Telepathist IQ Psycho`), not be the head of a
         // subtitled work (`Dr. Stone` ⊂ `Dr. STONE: RYUSUI`).
@@ -4722,6 +4765,19 @@ export function titlesLooselyMatch (a, b) {
           longKey.startsWith(shortKey) &&
           longKey.length - shortKey.length >= 8 &&
           colonAlternateSubtitleRest(la, lb, shortKey)
+        ) {
+          if (seasonsConflict()) return false
+          return true
+        }
+        // Volume/side disc labels on short heads after VS↔Versus fold:
+        // `A-Ko The VS` ⊂ `A-Ko The Versus: Blue Side` → rest `blueside`.
+        if (
+          shortKey.length >= 8 &&
+          shortKey.length < 10 &&
+          longKey.startsWith(shortKey) &&
+          /^(?:blue|grey|gray|red|black|white|green|gold)side\d*$/i.test(
+            longKey.slice(shortKey.length)
+          )
         ) {
           if (seasonsConflict()) return false
           return true
@@ -5286,6 +5342,22 @@ function isOneWordBrandTitle (t) {
 }
 
 /**
+ * `The Bathroom` / `THE FOOL !` collapse to one content word once articles are dropped.
+ * Same collision class as a bare one-word brand once that word sits mid-line in an
+ * unrelated episode title (`Hanako-kun of the Bathroom`, `… The Fool`).
+ * @param {string} t
+ */
+function isArticleCollapsedOneWordBrand (t) {
+  const collapsed = foldMatchFillers(String(t || ''))
+    .trim()
+    .split(/\s+/)
+    .filter(Boolean)
+  if (collapsed.length !== 1) return false
+  const k = foldAlnum(collapsed[0])
+  return k.length >= 6 && k.length <= 9
+}
+
+/**
  * The word a release carries that no target title explains, when the *only* thing the
  * release matched on was a bare one-word brand title.
  *
@@ -5320,9 +5392,19 @@ export function unaccountedBrandContext (releaseTitle, targetTitles) {
   if (!releaseTitle || !targetTitles?.length) return null
   const matching = targetTitles.filter((t) => titlesLooselyMatch(releaseTitle, t))
   // Nothing matched, or something richer than a bare brand did — not this branch's doing.
-  if (!matching.length || !matching.every(isOneWordBrandTitle)) return null
+  if (
+    !matching.length ||
+    !matching.every((t) => isOneWordBrandTitle(t) || isArticleCollapsedOneWordBrand(t))
+  ) {
+    return null
+  }
 
-  const brands = new Set(matching.map((t) => matchForms(t).body || foldAlnum(matchForms(t).latin)))
+  const brands = new Set(
+    matching.map((t) => {
+      if (isOneWordBrandTitle(t)) return matchForms(t).body || foldAlnum(matchForms(t).latin)
+      return foldAlnum(foldMatchFillers(t))
+    })
+  )
   const accounted = new Set(targetTitles.flatMap((t) => releaseIdentityTokens(t)))
   // Particles survive here (`releaseIdentityTokens` drops them) — they are the signal.
   const toks = releaseTokensWithParticles(releaseTitle)
@@ -5335,6 +5417,15 @@ export function unaccountedBrandContext (releaseTitle, targetTitles) {
     if (GENITIVE_PARTICLE_RE.test(toks[i - 1] || '') && content(toks[i - 2])) return toks[i - 2]
     // "<brand> of <word>" — the English rendering of the same construction.
     if (/^of$/.test(toks[i + 1] || '') && content(toks[i + 2])) return toks[i + 2]
+    // "<word> of [the] <brand>" — episode titles that merely mention the brand
+    // (`Hanako-kun of the Bathroom` against the short film `The Bathroom`).
+    // Walk left past short honorific crumbs (`kun`/`san`/`chan`) to the content head.
+    if (/^the$/.test(toks[i - 1] || '') && /^of$/.test(toks[i - 2] || '')) {
+      for (let j = i - 3; j >= 0 && j >= i - 6; j--) {
+        if (content(toks[j])) return toks[j]
+      }
+    }
+    if (/^of$/.test(toks[i - 1] || '') && content(toks[i - 2])) return toks[i - 2]
   }
   return null
 }

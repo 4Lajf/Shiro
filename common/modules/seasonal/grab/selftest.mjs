@@ -5840,6 +5840,37 @@ ok('last-resort trailer when duration is unknown and search is empty', () => {
   assert.equal(officialUploadFor({ format: 'TV', duration: null, trailer: yt }, { lastResort: true }), null)
   assert.equal(officialUploadFor({ format: 'MOVIE', duration: 110, trailer: yt }, { lastResort: true }), null)
 })
+ok('an official stream counts even when `trailer` is empty', () => {
+  // `trailer` is not where AniList usually files this. Of the 405 audit misses with zero
+  // rows on every host, 192 carry an `externalLinks` STREAMING entry and 75 name YouTube
+  // while `trailer` is null — Poccolies, Tsukiusa. Gekijou, Kurayukaba Pilot.
+  const stream = (url, site = 'YouTube', type = 'STREAMING') => [{ site, type, url }]
+  const got = officialUploadFor({
+    format: 'ONA', duration: 2, externalLinks: stream('https://www.youtube.com/watch?v=dQw4w9WgXcQ')
+  })
+  assert.deepEqual(got, { id: 'dQw4w9WgXcQ', site: 'youtube' })
+  // Both short forms AniList stores.
+  assert.equal(officialUploadFor({ format: 'ONA', duration: 2, externalLinks: stream('https://youtu.be/dQw4w9WgXcQ') })?.id, 'dQw4w9WgXcQ')
+  assert.equal(officialUploadFor({ format: 'ONA', duration: 2, externalLinks: stream('https://www.youtube.com/embed/dQw4w9WgXcQ') })?.id, 'dQw4w9WgXcQ')
+  // `trailer` wins when both are present — one id and one site is the unambiguous form.
+  assert.equal(officialUploadFor({
+    format: 'ONA', duration: 2, trailer: { id: 'aaaaaaaaaaa', site: 'youtube' },
+    externalLinks: stream('https://youtu.be/dQw4w9WgXcQ')
+  })?.id, 'aaaaaaaaaaa')
+})
+ok('a studio homepage or a channel link is not the work', () => {
+  const at = (url, site = 'YouTube', type = 'STREAMING') => ({ format: 'ONA', duration: 2, externalLinks: [{ site, type, url }] })
+  // INFO/SOCIAL links are the official site and its Twitter.
+  assert.equal(officialUploadFor(at('https://youtu.be/dQw4w9WgXcQ', 'YouTube', 'INFO')), null)
+  assert.equal(officialUploadFor(at('https://youtu.be/dQw4w9WgXcQ', 'YouTube', 'SOCIAL')), null)
+  // A channel or playlist address names no video.
+  assert.equal(officialUploadFor(at('https://www.youtube.com/@somestudio')), null)
+  assert.equal(officialUploadFor(at('https://www.youtube.com/playlist?list=PL1234567890')), null)
+  // Sites the caller cannot embed stay out of this path — they need a link-out instead.
+  assert.equal(officialUploadFor(at('https://www.bilibili.com/bangumi/play/ss12345', 'Bilibili')), null)
+  // The runtime gate applies to external links exactly as it does to `trailer`.
+  assert.equal(officialUploadFor({ format: 'MOVIE', duration: 129, externalLinks: [{ site: 'YouTube', type: 'STREAMING', url: 'https://youtu.be/dQw4w9WgXcQ' }] }), null)
+})
 
 console.log('trailing match noise and numbered movie installments')
 ok('Robot Romance siblings do not share Super Electromagnetic gloss', () => {
@@ -9608,6 +9639,55 @@ ok('safe leftover recoveries: anthology slash, AL head, theatre spelling, unders
     titlesLooselyMatch(
       "Cats Eye S01E08 Dads Self-Portrait",
       'Kihachiro Kawamoto\'s Self-Portrait'
+    ),
+    false
+  )
+  // Vertical presentation pipe (`︱`) must not pad the primary title past equality.
+  assert.equal(
+    titlesLooselyMatch(
+      "[Vpan's EXTASY] Kegareboshi ao ︱ Falling Star Azure [Digital].zip",
+      'Kegareboshi Ao'
+    ),
+    true
+  )
+  // English plural + filler drift on long multi-token synonyms.
+  assert.equal(
+    titlesLooselyMatch(
+      'Transformers: Legends of the Microns [The Ultimate Collection]',
+      'Transformers Legend of Micron'
+    ),
+    true
+  )
+  // Format + Batch packing after a short brand (`Mazinkaiser SKL - OVA - Batch`).
+  assert.equal(
+    titlesLooselyMatch('[DeadFish] Mazinkaiser SKL - OVA - Batch [BD]', 'Mazinkaiser SKL'),
+    true
+  )
+  // Scene VS ↔ catalog Versus, including Blue/Grey Side disc labels.
+  assert.equal(titlesLooselyMatch('A-Ko The Versus', 'A-Ko The VS'), true)
+  assert.equal(titlesLooselyMatch('A-Ko The Versus: Blue Side', 'A-Ko The VS'), true)
+  // Pinyin zhuan/chuan token drift.
+  assert.equal(titlesLooselyMatch('Tai Yi Jian Xian Chuan', 'Tai Yi Jian Xian Zhuan'), true)
+  // Wrong-work crumbs stay refused.
+  assert.equal(
+    titlesLooselyMatch(
+      'Dragon Ball - Movie 2 - Sleeping Beauty in Devil Castle (Sample)',
+      'Ibara-Hime mata wa Nemuri-Hime'
+    ),
+    false
+  )
+  // Article-collapsed brands must not claim episode titles that merely utter them.
+  assert.equal(
+    releaseMatchesTargetTitles(
+      'Toilet bound Hanako kun S02E01 Hanako-kun of the Bathroom 1080p CR WEB-DL',
+      ['The Bathroom', 'Bathroom']
+    ),
+    false
+  )
+  assert.equal(
+    releaseMatchesTargetTitles(
+      'Lord of Mysteries S01E01 The Fool 1080p AMZN WEB-DL (Guimi Zhi Zhu)',
+      ['THE FOOL !', 'the fool', 'Au Fou!', 'Satsujinkyou Jidai']
     ),
     false
   )

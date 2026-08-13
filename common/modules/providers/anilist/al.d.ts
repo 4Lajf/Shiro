@@ -57,6 +57,11 @@ export type Media = {
     id: string
     site: string
   }
+  externalLinks?: {
+    site: string
+    type?: string
+    url?: string
+  }[]
   streamingEpisodes?: {
     title: string
     thumbnail: string
