@@ -199,15 +199,19 @@ function runtimeClass (media) {
 /**
  * The official upload for a work that only ever existed as one, or null.
  *
- * Two YouTube sources, two gates:
+ * Two YouTube sources, two gates, then a clip check:
  *
- * - `trailer` is embedded only when the runtime says the clip can be the work:
- *   ≤15 minutes, or unknown duration after the torrent search came back empty.
- *   Most trailer ids on longer entries are trailers; the shorts page is the
- *   exception, where AniList's `trailer` *is* the short.
  * - A YouTube id in `externalLinks` of type STREAMING is the studio publishing
  *   the work. Short pieces embed immediately. After an empty torrent search it
- *   embeds at any runtime — 24-minute ONAs and films included.
+ *   is tried at any runtime — 24-minute ONAs and films included.
+ * - `trailer` is tried only when the runtime says the clip can be the work:
+ *   ≤15 minutes, or unknown duration after the torrent search came back empty.
+ *   STREAMING is preferred when both exist: measured on the coverage corpora,
+ *   eight shorts file a 30–90s PV under `trailer` and the film under STREAMING.
+ *
+ * `confirmOfficialUpload` then fetches the YouTube title and duration. A 11-minute
+ * TV_SHORT whose `trailer` is a 37-second 予告 is not the work (Tiniping, Kumarba).
+ * A 2-minute CM whose AniList duration is also 2 minutes is, even if titled PV.
  *
  * A STREAMING link to any other platform is a link-out CTA, not a player.
  * With `lastResort` those CTAs are also offered at any runtime.
@@ -221,24 +225,199 @@ export function officialUploadFor (media, opts = {}) {
   const lastResort = !!opts.lastResort
   const runtime = runtimeClass(media)
 
-  const trailerId = String(media?.trailer?.id || '').trim()
-  const trailerSite = String(media?.trailer?.site || '').trim().toLowerCase()
-  const trailer =
-    trailerId && trailerSite === 'youtube' ? { id: trailerId, site: trailerSite } : null
-  if (trailer) {
-    if (runtime === 'short') return trailer
-    if (runtime === 'unknown' && lastResort) return trailer
-  }
-
+  const trailer = youtubeTrailerFor(media)
   const stream = embeddableStreamFor(media)
+  // STREAMING first: when the ids differ, `trailer` is the PV more often than the film.
   if (stream) {
     if (runtime === 'short') return stream
     if (lastResort) return stream
+  }
+  if (trailer) {
+    if (runtime === 'short') return trailer
+    if (runtime === 'unknown' && lastResort) return trailer
   }
 
   const linkOut = linkOutStreamFor(media)
   if (!linkOut) return null
   if (runtime === 'short') return linkOut
   if (lastResort) return linkOut
+  return null
+}
+
+/**
+ * @param {{ trailer?: { id?: string, site?: string } | null } | null | undefined} media
+ * @returns {{ id: string, site: string } | null}
+ */
+function youtubeTrailerFor (media) {
+  const trailerId = String(media?.trailer?.id || '').trim()
+  const trailerSite = String(media?.trailer?.site || '').trim().toLowerCase()
+  return trailerId && trailerSite === 'youtube' ? { id: trailerId, site: trailerSite } : null
+}
+
+/**
+ * Title tokens that mean the YouTube clip is a PV, not the work.
+ *
+ * Duration still wins: a 2-minute AniList entry whose clip is 114 seconds titled
+ * "TVCM" *is* the commercial. Title-only rejects need a much shorter clip.
+ */
+const TRAILER_TITLE_RE = /(?:\b(?:official\s+)?(?:trailer|teaser|preview|promo(?:tional)?|tv\s*spot|tvspot|tv\s*cm)\b|\b(?:pv|cm)\d*\b|予告(?:編)?|トレーラー|ティザー|プロモ(?:ーション)?|预告(?:片)?|預告(?:片)?|宣传片|宣傳片|先导片|先導片|예고편)/i
+
+/**
+ * Whether a YouTube clip is a trailer of the AniList entry, not the entry itself.
+ *
+ * Measured on 1,522 empty-search YouTube ids (2026-08-13): duration ratio is the
+ * load-bearing signal (106 / 106 long ripped-show trailers). Title keywords only
+ * caught 81 of those, and 50 of 118 short PVs we would have embedded had no
+ * trailer word in the title.
+ *
+ * @param {{ title?: string | null, seconds?: number | null, durationMinutes?: number | null }} clip
+ * @returns {boolean}
+ */
+export function isLikelyTrailerClip (clip = {}) {
+  const title = String(clip?.title || '')
+  const seconds = Number(clip?.seconds)
+  const hasSeconds = Number.isFinite(seconds) && seconds > 0
+  const alMinutes = Number(clip?.durationMinutes)
+  const alSec = Number.isFinite(alMinutes) && alMinutes > 0 ? alMinutes * 60 : null
+  const titledTrailer = TRAILER_TITLE_RE.test(title)
+
+  if (!hasSeconds) {
+    // No YouTube runtime: only refuse a labeled PV of a longer (or unknown) work.
+    return titledTrailer && (alSec == null || alSec >= 10 * 60)
+  }
+  if (alSec != null) {
+    const ratio = seconds / alSec
+    if (ratio >= 0.70) return false
+    if (ratio <= 0.35) return true
+    if (seconds <= 210 && alSec >= 10 * 60) return true
+    if (titledTrailer) return true
+    return false
+  }
+  if (titledTrailer && seconds <= 4 * 60) return true
+  return false
+}
+
+/** @type {Map<string, Promise<{ title: string, seconds: number | null } | null> | { title: string, seconds: number | null } | null>} */
+const clipCache = new Map()
+
+/** @param {string} [id] */
+export function resetYoutubeClipCacheForTest (id) {
+  if (id) clipCache.delete(id)
+  else clipCache.clear()
+}
+
+/**
+ * YouTube title + duration via the innertube player endpoint. No API key.
+ * Fail-soft: network / age-gate / parse errors return null and the caller
+ * keeps the AniList id (same as before this check existed).
+ *
+ * @param {string} id
+ * @returns {Promise<{ title: string, seconds: number | null } | null>}
+ */
+export async function fetchYoutubeClip (id) {
+  const vid = String(id || '').trim()
+  if (!/^[A-Za-z0-9_-]{11}$/.test(vid)) return null
+  if (clipCache.has(vid)) return clipCache.get(vid)
+
+  const pending = (async () => {
+    const ac = new AbortController()
+    const timer = setTimeout(() => ac.abort(), 8000)
+    try {
+      const res = await globalThis.fetch('https://www.youtube.com/youtubei/v1/player?prettyPrint=false', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Accept: 'application/json',
+          'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/128.0.0.0 Safari/537.36'
+        },
+        body: JSON.stringify({
+          context: { client: { clientName: 'WEB', clientVersion: '2.20240813.01.00', hl: 'en', gl: 'US' } },
+          videoId: vid
+        }),
+        signal: ac.signal
+      })
+      if (!res || typeof res.json !== 'function' || !res.ok) return null
+      const data = await res.json()
+      const details = data?.videoDetails || {}
+      const seconds = Number(details.lengthSeconds)
+      return {
+        title: String(details.title || ''),
+        seconds: Number.isFinite(seconds) && seconds > 0 ? seconds : null
+      }
+    } catch {
+      return null
+    } finally {
+      clearTimeout(timer)
+    }
+  })()
+
+  clipCache.set(vid, pending)
+  const got = await pending
+  clipCache.set(vid, got)
+  return got
+}
+
+/**
+ * Same gates as `officialUploadFor`, then drop YouTube ids that are actually PVs.
+ *
+ * Call this from the empty-search CTA and the coverage probe. Unit tests inject
+ * `fetchClip` so they do not hit the network.
+ *
+ * A long `trailer` (AniList duration > 15) is offered only when the clip runtime
+ * matches the work — SpoGOMI / Fiore Storia 本編, not a theatrical 予告.
+ *
+ * @param {{ format?: string, duration?: number, trailer?: { id?: string, site?: string } | null, externalLinks?: Array<{ site?: string, type?: string, url?: string }> | null } | null | undefined} media
+ * @param {{ lastResort?: boolean, fetchClip?: (id: string) => Promise<{ title?: string, seconds?: number | null } | null> }} [opts]
+ * @returns {Promise<{ id: string, site: string, clip?: { title: string, seconds: number | null } } | { site: string, url: string, label: string } | null>}
+ */
+export async function confirmOfficialUpload (media, opts = {}) {
+  if (!WEB_FORMATS.has(String(media?.format || '').toUpperCase())) return null
+  const lastResort = !!opts.lastResort
+  const runtime = runtimeClass(media)
+  const trailer = youtubeTrailerFor(media)
+  const stream = embeddableStreamFor(media)
+  const fetchClip = typeof opts.fetchClip === 'function' ? opts.fetchClip : fetchYoutubeClip
+
+  /** @type {Array<{ id: string, site: string, from: 'stream' | 'trailer' | 'trailer-long' }>} */
+  const youtube = []
+  if (stream && (runtime === 'short' || lastResort)) {
+    youtube.push({ ...stream, from: 'stream' })
+  }
+  if (trailer) {
+    if (runtime === 'short' || (runtime === 'unknown' && lastResort)) {
+      if (!youtube.some((c) => c.id === trailer.id)) youtube.push({ ...trailer, from: 'trailer' })
+    } else if (runtime === 'long' && lastResort && (!stream || stream.id !== trailer.id)) {
+      youtube.push({ ...trailer, from: 'trailer-long' })
+    }
+  }
+
+  for (const cand of youtube) {
+    let clip = null
+    try {
+      clip = await fetchClip(cand.id)
+    } catch {
+      clip = null
+    }
+    const title = clip?.title || ''
+    const seconds = clip?.seconds ?? null
+    const reject = isLikelyTrailerClip({
+      title,
+      seconds,
+      durationMinutes: media?.duration
+    })
+    if (cand.from === 'trailer-long') {
+      const alSec = Number(media?.duration) * 60
+      if (!Number.isFinite(seconds) || seconds <= 0) continue
+      if (reject) continue
+      if (Number.isFinite(alSec) && alSec > 0 && seconds / alSec < 0.70) continue
+      return { id: cand.id, site: 'youtube', clip: { title, seconds } }
+    }
+    if (reject) continue
+    return { id: cand.id, site: 'youtube', clip: { title, seconds } }
+  }
+
+  const linkOut = linkOutStreamFor(media)
+  if (!linkOut) return null
+  if (runtime === 'short' || lastResort) return linkOut
   return null
 }

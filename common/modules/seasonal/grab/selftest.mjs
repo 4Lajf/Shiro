@@ -180,7 +180,7 @@ import {
   releaseYearContradictsTarget,
   releaseContinuesFranchiseNumbering
 } from './resolve.js'
-import { officialUploadFor } from './officialUpload.js'
+import { officialUploadFor, confirmOfficialUpload, isLikelyTrailerClip } from './officialUpload.js'
 import { tsukihimeRequestLadder } from './cascadeSearch.js'
 
 /**
@@ -5867,11 +5867,12 @@ ok('an official stream counts even when `trailer` is empty', () => {
   // Both short forms AniList stores.
   assert.equal(officialUploadFor({ format: 'ONA', duration: 2, externalLinks: stream('https://youtu.be/dQw4w9WgXcQ') })?.id, 'dQw4w9WgXcQ')
   assert.equal(officialUploadFor({ format: 'ONA', duration: 2, externalLinks: stream('https://www.youtube.com/embed/dQw4w9WgXcQ') })?.id, 'dQw4w9WgXcQ')
-  // `trailer` wins when both are present — one id and one site is the unambiguous form.
+  // STREAMING wins when both exist — eight coverage shorts file a PV under
+  // `trailer` and the film under STREAMING (PIANOMAN, Blink in the Desert).
   assert.equal(officialUploadFor({
     format: 'ONA', duration: 2, trailer: { id: 'aaaaaaaaaaa', site: 'youtube' },
     externalLinks: stream('https://youtu.be/dQw4w9WgXcQ')
-  })?.id, 'aaaaaaaaaaa')
+  })?.id, 'dQw4w9WgXcQ')
 })
 ok('a studio homepage or a channel link is not the work', () => {
   const at = (url, site = 'YouTube', type = 'STREAMING') => ({ format: 'ONA', duration: 2, externalLinks: [{ site, type, url }] })
@@ -5960,6 +5961,85 @@ ok('a Chinese official stream is a link-out, not an embed', () => {
     duration: 2,
     externalLinks: [{ site: 'Bilibili', type: 'INFO', url: 'https://www.bilibili.com/bangumi/play/ss1' }]
   }), null)
+})
+ok('a YouTube clip that is a PV is not the work', () => {
+  // Duration ratio, not the AniList 15-minute gate: Kumarba is a 2-minute TV_SHORT
+  // whose "trailer" is a 30-second 予告. Tiniping is 11 minutes / 37-second 예고편.
+  assert.equal(isLikelyTrailerClip({
+    title: 'テレビアニメ「クマーバ」予告映像', seconds: 30, durationMinutes: 2
+  }), true)
+  assert.equal(isLikelyTrailerClip({
+    title: '[재능TV] 프린세스 캐치! 티니핑 예고편', seconds: 37, durationMinutes: 11
+  }), true)
+  assert.equal(isLikelyTrailerClip({
+    title: 'Foxing：Kitsuné-tsuki　30-Second Trailer', seconds: 30, durationMinutes: 15
+  }), true)
+  // The work itself, including a 2-minute CM whose AniList duration is also 2 minutes.
+  assert.equal(isLikelyTrailerClip({
+    title: '【番組本編】『るーにー・てゅーんずごっこ』第1話', seconds: 65, durationMinutes: 1
+  }), false)
+  assert.equal(isLikelyTrailerClip({
+    title: 'Nescafé香港 「一罐醒神」TVCM', seconds: 114, durationMinutes: 2
+  }), false)
+  // Theatrical 予告 of a film — the 15-minute AniList cap already skips these;
+  // the clip test agrees so a long lastResort trailer is not un-capped.
+  assert.equal(isLikelyTrailerClip({
+    title: '「涼宮ハルヒの消失」劇場版予告編', seconds: 60, durationMinutes: 162
+  }), true)
+  // SpoGOMI-shaped 本編: AniList 29 minutes, YouTube 28.5 minutes, not a trailer.
+  assert.equal(isLikelyTrailerClip({
+    title: 'SpoGomi: World Cup Exhibition Match Arc', seconds: 1712, durationMinutes: 29
+  }), false)
+})
+await okAsync('confirmOfficialUpload drops a PV and keeps STREAMING when that is the film', async () => {
+  const fetchClip = async (id) => {
+    if (id === 'trailervid1') return { title: 'Blink in the Desert Trailer', seconds: 59 }
+    if (id === 'dQw4w9WgXcQ') return { title: 'Blink in the Desert', seconds: 634 }
+    return null
+  }
+  const media = {
+    format: 'MOVIE',
+    duration: 11,
+    trailer: { id: 'trailervid1', site: 'youtube' },
+    externalLinks: [{ site: 'YouTube', type: 'STREAMING', url: 'https://youtu.be/dQw4w9WgXcQ' }]
+  }
+  // Cheap path still offers something (STREAMING). Confirm keeps the film, not the PV.
+  assert.equal(officialUploadFor(media)?.id, 'dQw4w9WgXcQ')
+  assert.equal((await confirmOfficialUpload(media, { fetchClip }))?.id, 'dQw4w9WgXcQ')
+  // Trailer-only PV of a short: cheap path would embed it; confirm refuses.
+  const pvOnly = {
+    format: 'TV_SHORT',
+    duration: 2,
+    trailer: { id: 'trailervid1', site: 'youtube' }
+  }
+  assert.ok(officialUploadFor(pvOnly))
+  assert.equal(await confirmOfficialUpload(pvOnly, { fetchClip }), null)
+  // Long lastResort trailer that *is* the 本編.
+  const honpen = {
+    format: 'ONA',
+    duration: 29,
+    trailer: { id: 'spogomi00001', site: 'youtube' }
+  }
+  assert.equal(officialUploadFor(honpen, { lastResort: true }), null)
+  assert.equal(
+    (await confirmOfficialUpload(honpen, {
+      lastResort: true,
+      fetchClip: async () => ({ title: 'SpoGomi World Cup', seconds: 1712 })
+    }))?.id,
+    'spogomi00001'
+  )
+  // Long lastResort theatrical 予告 stays out.
+  assert.equal(
+    await confirmOfficialUpload({
+      format: 'MOVIE',
+      duration: 162,
+      trailer: { id: 'haruhi000001', site: 'youtube' }
+    }, {
+      lastResort: true,
+      fetchClip: async () => ({ title: '「涼宮ハルヒの消失」劇場版予告編', seconds: 60 })
+    }),
+    null
+  )
 })
 
 console.log('trailing match noise and numbered movie installments')

@@ -31,7 +31,7 @@
   import NestedDropdown from '@/components/overlays/NestedDropdown.svelte'
   import { X, Search, EllipsisVertical, Timer, Clapperboard, MonitorCog, ArrowDownWideNarrow, Paintbrush, ListMusic, ChevronUp, ChevronDown, RefreshCw, Telescope, Radio, AlertTriangle, RotateCcw, TvMinimalPlay, ExternalLink } from 'lucide-svelte'
   import { hoverTip } from '@/modules/lib/hoverTip.js'
-  import { officialUploadFor } from '@/modules/seasonal/grab/officialUpload.js'
+  import { confirmOfficialUpload } from '@/modules/seasonal/grab/officialUpload.js'
   import Debug from 'debug'
   const debug = Debug('ui:torrents')
 
@@ -778,11 +778,25 @@
   // link under `trailer`. Offered only once the search has actually come up empty, so a
   // show with both a trailer and real releases never sees it. `lastResort` also covers
   // entries AniList left without a duration — still better than a dead end.
-  $: officialUpload = $results?.resolved &&
-    !$results?.torrents?.length &&
-    !extendedSearching
-    ? officialUploadFor(search?.media, { lastResort: true })
-    : null
+  // Confirm fetches YouTube title+duration so a 30-second 予告 of a short is not embedded.
+  let officialUpload = null
+  let officialUploadSeq = 0
+  $: {
+    const ready = $results?.resolved && !$results?.torrents?.length && !extendedSearching
+    const media = search?.media
+    const seq = ++officialUploadSeq
+    if (!ready) {
+      officialUpload = null
+    } else {
+      confirmOfficialUpload(media, { lastResort: true }).then((got) => {
+        if (seq !== officialUploadSeq) return
+        officialUpload = got
+      }).catch(() => {
+        if (seq !== officialUploadSeq) return
+        officialUpload = null
+      })
+    }
+  }
   $: officialUploadIsLinkOut = !!officialUpload?.url && !officialUpload?.id
   // Reset when the modal moves to another show, or the old video stays on screen.
   $: { search?.media?.id; playOfficialUpload = false }
