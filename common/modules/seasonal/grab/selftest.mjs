@@ -5827,17 +5827,16 @@ ok('a very short web piece offers its official upload', () => {
   ]
   for (const media of cases) assert.ok(officialUploadFor(media), JSON.stringify(media))
 })
-ok('a broadcast series is never written off as its own trailer', () => {
+ok('a real programme is never written off as its own trailer', () => {
   const yt = { id: 'abc', site: 'youtube' }
-  // TV is ripped. WEB_FORMATS is what keeps its trailer off this path, not runtime.
+  // A full-length broadcast series is ripped, and its trailer is a trailer. The
+  // 15-minute gate is what separates a short (where the trailer *is* the work)
+  // from a 24-minute TV short or a feature film.
+  assert.equal(officialUploadFor({ format: 'TV_SHORT', duration: 24, trailer: yt }), null)
   assert.equal(officialUploadFor({ format: 'TV', duration: 24, trailer: yt }), null)
   assert.equal(officialUploadFor({ format: 'TV', duration: 3, trailer: yt }), null)
-  // A 24-minute TV short and a feature film with a YouTube id are offered — the
-  // 15-minute cap does not apply to YouTube.
-  assert.ok(officialUploadFor({ format: 'TV_SHORT', duration: 24, trailer: yt }))
-  assert.ok(officialUploadFor({ format: 'MOVIE', duration: 110, trailer: yt }))
-  // Unknown is still unknown. AniList leaves `duration` null on plenty of obscure
-  // entries; lastResort is what covers those, not guessing from format.
+  assert.equal(officialUploadFor({ format: 'MOVIE', duration: 110, trailer: yt }), null)
+  // Unknown is not short. AniList leaves `duration` null on plenty of obscure entries.
   assert.equal(officialUploadFor({ format: 'MOVIE', duration: null, trailer: yt }), null)
   // Nothing to embed.
   assert.equal(officialUploadFor({ format: 'ONA', duration: 2, trailer: null }), null)
@@ -5846,14 +5845,15 @@ ok('a broadcast series is never written off as its own trailer', () => {
 })
 ok('last-resort trailer when duration is unknown and search is empty', () => {
   // Sakkai Eightraid and similar: AniList has the YouTube upload, format is ONA/SPECIAL,
-  // but duration is null. Primary path stays null so a missing runtime is not
-  // auto-classified; lastResort is only for the empty-result CTA.
+  // but duration is null. Primary path stays null so a feature film with a missing
+  // runtime is never auto-classified; lastResort is only for the empty-result CTA.
   const yt = { id: 'w9BNLERkXrk', site: 'youtube' }
   assert.equal(officialUploadFor({ format: 'ONA', duration: null, trailer: yt }), null)
   assert.ok(officialUploadFor({ format: 'ONA', duration: null, trailer: yt }, { lastResort: true }))
   // Still not for TV even as a last resort — those get ripped.
   assert.equal(officialUploadFor({ format: 'TV', duration: null, trailer: yt }, { lastResort: true }), null)
-  assert.ok(officialUploadFor({ format: 'MOVIE', duration: 110, trailer: yt }, { lastResort: true }))
+  // A long `trailer` is still a trailer, even after an empty search.
+  assert.equal(officialUploadFor({ format: 'MOVIE', duration: 110, trailer: yt }, { lastResort: true }), null)
 })
 ok('an official stream counts even when `trailer` is empty', () => {
   // `trailer` is not where AniList usually files this. Of the 405 audit misses with zero
@@ -5881,8 +5881,13 @@ ok('a studio homepage or a channel link is not the work', () => {
   // A channel or playlist address names no video.
   assert.equal(officialUploadFor(at('https://www.youtube.com/@somestudio')), null)
   assert.equal(officialUploadFor(at('https://www.youtube.com/playlist?list=PL1234567890')), null)
-  // A long YouTube STREAMING link is still the work — no 15-minute cap on embeds.
-  assert.equal(officialUploadFor({ format: 'MOVIE', duration: 129, externalLinks: [{ site: 'YouTube', type: 'STREAMING', url: 'https://youtu.be/dQw4w9WgXcQ' }] })?.id, 'dQw4w9WgXcQ')
+  // Without an empty search, a long STREAMING YouTube is not guessed to be the work.
+  assert.equal(officialUploadFor({ format: 'MOVIE', duration: 129, externalLinks: [{ site: 'YouTube', type: 'STREAMING', url: 'https://youtu.be/dQw4w9WgXcQ' }] }), null)
+  // Empty search: STREAMING YouTube embeds at any runtime.
+  assert.equal(officialUploadFor({
+    format: 'MOVIE', duration: 129,
+    externalLinks: [{ site: 'YouTube', type: 'STREAMING', url: 'https://youtu.be/dQw4w9WgXcQ' }]
+  }, { lastResort: true })?.id, 'dQw4w9WgXcQ')
   // Subscription shelves are not the studio publishing the work.
   assert.equal(officialUploadFor(at('https://www.netflix.com/title/80100172', 'Netflix')), null)
 })
@@ -5916,8 +5921,8 @@ ok('a Chinese official stream is a link-out, not an embed', () => {
       { site: 'YouTube', type: 'STREAMING', url: 'https://youtu.be/dQw4w9WgXcQ' }
     ]
   })?.id, 'dQw4w9WgXcQ')
-  // A 24-minute donghua with only Bilibili still needs lastResort — the 15-minute
-  // cap remains on link-outs unless the search already came back empty.
+  // A 24-minute donghua with only Bilibili still needs lastResort — empty search
+  // is what lifts the duration cap on link-outs, not on YouTube.
   const longDonghua = at('https://www.bilibili.com/bangumi/play/ss1', 'Bilibili', { duration: 24 })
   assert.equal(officialUploadFor(longDonghua), null)
   assert.deepEqual(officialUploadFor(longDonghua, { lastResort: true }), {
@@ -5925,7 +5930,8 @@ ok('a Chinese official stream is a link-out, not an embed', () => {
     url: 'https://www.bilibili.com/bangumi/play/ss1',
     label: 'Bilibili'
   })
-  // YouTube wins at any runtime when both exist — one id, one embed.
+  // Empty search: STREAMING YouTube embeds even when longer than 15 minutes, and
+  // beats a Chinese-platform CTA on the same record.
   assert.equal(officialUploadFor({
     format: 'ONA',
     duration: 24,
@@ -5933,6 +5939,13 @@ ok('a Chinese official stream is a link-out, not an embed', () => {
       { site: 'YouTube', type: 'STREAMING', url: 'https://youtu.be/dQw4w9WgXcQ' },
       { site: 'Bilibili', type: 'STREAMING', url: 'https://www.bilibili.com/bangumi/play/ss1' }
     ]
+  }, { lastResort: true })?.id, 'dQw4w9WgXcQ')
+  // A long `trailer` is skipped so STREAMING YouTube (or a link-out) can surface.
+  assert.equal(officialUploadFor({
+    format: 'MOVIE',
+    duration: 110,
+    trailer: { id: 'aaaaaaaaaaa', site: 'youtube' },
+    externalLinks: [{ site: 'YouTube', type: 'STREAMING', url: 'https://youtu.be/dQw4w9WgXcQ' }]
   }, { lastResort: true })?.id, 'dQw4w9WgXcQ')
   // Still not a broadcast TV series, even as a last resort.
   assert.equal(officialUploadFor({
@@ -9747,6 +9760,67 @@ ok('safe leftover recoveries: anthology slash, AL head, theatre spelling, unders
   assert.equal(
     titlesLooselyMatch('[DeadFish] Mazinkaiser SKL - OVA - Batch [BD]', 'Mazinkaiser SKL'),
     true
+  )
+  // Bare trailing Batch (no dash) must not pad past Mk.I / franchise-head equality.
+  assert.equal(
+    stripTrailingMatchNoise('Mobile Suit SD Gundam Batch'),
+    'Mobile Suit SD Gundam'
+  )
+  assert.equal(
+    releaseMatchesTargetTitles(
+      '[Inka-Subs] Mobile Suit SD Gundam Batch [1080p]',
+      ['Mobile Suit SD Gundam Mk. I', 'Kidou Senshi SD Gundam'],
+      { format: 'SPECIAL' }
+    ),
+    true
+  )
+  // Capcom OVA: AniList `Dark Warrior` ↔ scene `Night Warriors Darkstalkers' Revenge`.
+  {
+    const dark = collectTitleSources({
+      title: { romaji: 'Makyuu Senjou', english: 'Dark Warrior' },
+      synonyms: []
+    })
+    assert.ok(dark.matchTitles.some((t) => /night warriors/i.test(t)))
+    assert.ok(
+      releaseMatchesTargetTitles(
+        'Night Warriors Darkstalkers Revenge - CUSTOM BDRIP - VOSTFR',
+        dark.matchTitles,
+        { format: 'OVA' }
+      )
+    )
+    assert.ok(
+      releaseMatchesTargetTitles(
+        '[Exiled-Destiny] Night Warriors Darkstlakers Revenge [Dual Audio]',
+        dark.matchTitles,
+        { format: 'OVA' }
+      )
+    )
+  }
+  // Mid-title Second ↔ II (Beast Wars); Victory stays a different show.
+  assert.equal(
+    titlesLooselyMatch(
+      'Beast Wars II Chou Seimeitai Transformers',
+      'Beast Wars Second Chou Seimeitai Transformers'
+    ),
+    true
+  )
+  assert.equal(
+    titlesLooselyMatch(
+      'Fight! Super Robot Lifeform Transformers Victory',
+      'Beast Wars Second Chou Seimeitai Transformers'
+    ),
+    false
+  )
+  // Colon-subtitle noun phrase keeps the second noun (`Hungry Wolf`, not stop at Hungry).
+  assert.ok(
+    titleStems('Fatal Fury: Legend of the Hungry Wolf').some((s) =>
+      /hungry\s+wolf/i.test(s)
+    )
+  )
+  assert.ok(
+    titleStems('Urotsukidoji II: Legend of the Demon Womb').some((s) =>
+      /demon\s+womb/i.test(s)
+    )
   )
   // Scene VS ↔ catalog Versus, including Blue/Grey Side disc labels.
   assert.equal(titlesLooselyMatch('A-Ko The Versus', 'A-Ko The VS'), true)

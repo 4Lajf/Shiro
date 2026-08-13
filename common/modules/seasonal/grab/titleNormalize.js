@@ -891,6 +891,15 @@ function foldVsVersus (title) {
 }
 
 /**
+ * Mid-title series ordinal: `Beast Wars Second …` ↔ `Beast Wars II …`.
+ * Leaves `Second Season` alone — `stripSeasonWords` already owns that shape.
+ * @param {string} title
+ */
+function foldSecondIi (title) {
+  return foldPunctuation(title).replace(/\bSecond\b(?!\s+Season\b)/gi, 'II')
+}
+
+/**
  * Pinyin zh/ch drift on a whole token (`Tai Yi Jian Xian Zhuan` ↔ `… Chuan`).
  * @param {string} title
  */
@@ -1596,6 +1605,21 @@ export function titleStems (title) {
       ) {
         restWords = allRest.slice(0, restWords.length + 1)
       }
+      // Finish an English noun phrase after `of the/a/an`: the 3-word window plus the
+      // article-extend above stops at the first noun (`… Legend of the Hungry`), dropping
+      // the distinctive second noun scene indexes on (`Hungry Wolf`, `Demon Womb`).
+      if (
+        restWords.length >= 4 &&
+        restWords.length < allRest.length &&
+        /^(?:the|a|an)$/i.test(restWords[restWords.length - 2] || '') &&
+        /^(?:of)$/i.test(restWords[restWords.length - 3] || '') &&
+        (allRest[restWords.length] || '').length >= 3 &&
+        !/^(?:the|a|an|of|and|or|to|for|in|on|at|by|as|with|from)$/i.test(
+          allRest[restWords.length] || ''
+        )
+      ) {
+        restWords = allRest.slice(0, restWords.length + 1)
+      }
       // If the *next* leftover token is a short JP particle, keep it too.
       if (
         restWords.length < allRest.length &&
@@ -1821,19 +1845,41 @@ export function searchSpellingVariants (stem) {
   if (/\bRobot\b/i.test(s)) {
     push(s.replace(/\bRobot\b/gi, 'Robo'))
   }
+  // Mid-title Second ↔ II (`Beast Wars Second` ↔ scene `Beast Wars II`).
+  // Only Second → II for search: the reverse turns every `Overlord II` stem into
+  // `Overlord Second` and crowds out the glued scene forms Nyaa actually indexes.
+  if (/\bSecond\b(?!\s+Season\b)/i.test(s)) {
+    push(s.replace(/\bSecond\b(?!\s+Season\b)/gi, 'II'))
+  }
   // Soft English plurals on long multi-token stems that already use of/the
   // (≥3 content words, ≥2 pluralised): `transformers legend of micron` →
-  // `transformers legends of the microns`. Stems without of/the
-  // (`Mazinger Mazinkaizer SKL`) stay untouched — pluralising those just burns OR slots.
+  // `transformers legends of the microns`. Only the preposition's noun
+  // (`legend` before `of`, and the final content token after of/the) — never the
+  // brand head or mid-phrase adjectives (`balala`/`hungry` → `balalas`/`hungrys`).
   {
     const FILLER = /^(?:of|the|a|an|and|to|no|wa|ga|wo|o|ni|de)$/i
     const toks = s.split(/\s+/).filter(Boolean)
     const content = toks.filter((t) => !FILLER.test(t))
     if (content.length >= 3 && toks.some((t) => /^(?:of|the)$/i.test(t))) {
+      let lastContentIdx = -1
+      for (let j = toks.length - 1; j >= 0; j--) {
+        if (!FILLER.test(toks[j])) {
+          lastContentIdx = j
+          break
+        }
+      }
       let pluralised = 0
-      const outToks = toks.map((t) => {
+      const outToks = toks.map((t, i) => {
         if (FILLER.test(t)) return t
-        if (t.length >= 5 && !/s$/i.test(t) && !/(?:ss|us|is|os|as)$/i.test(t)) {
+        const afterOfThe = toks.slice(0, i).some((x) => /^(?:of|the)$/i.test(x))
+        const beforeOf = toks[i + 1] && /^of$/i.test(toks[i + 1])
+        const nounOfPhrase = beforeOf || (afterOfThe && i === lastContentIdx)
+        if (
+          nounOfPhrase &&
+          t.length >= 5 &&
+          !/s$/i.test(t) &&
+          !/(?:ss|us|is|os|as)$/i.test(t)
+        ) {
           pluralised++
           return `${t}s`
         }
@@ -2172,6 +2218,24 @@ export function collectTitleSources (media, perShow = {}, opts = {}) {
         return foldAlnum(authWords[0]) === key
       })
       if (isFranchiseNickname) matchTitles.delete(t)
+    }
+  }
+
+  // Capcom's Western OVA catalogue title. AniList English is truncated to `Dark Warrior`
+  // while every scene rip indexes `Night Warriors Darkstalkers' Revenge`.
+  {
+    const authFolds = [...matchTitles].map((t) => foldAlnum(t))
+    if (
+      authFolds.some((k) => k === 'darkwarrior' || k === 'makyuusenjou' || k === 'makyusenjou')
+    ) {
+      for (const a of [
+        'Night Warriors',
+        'Night Warriors Darkstalkers Revenge',
+        'Darkstalkers Revenge'
+      ]) {
+        matchTitles.add(a)
+        pushSearch(a)
+      }
     }
   }
 
@@ -3401,6 +3465,8 @@ export function stripTrailingMatchNoise (title) {
     ' '
   )
   s = s.replace(/\s*[-–:~]\s*(?:Batch|Complete|Int[eé]grale?)\s*$/i, ' ')
+  // Bare pack tag with no dash (`Mobile Suit SD Gundam Batch`) — same noise as `- Batch`.
+  s = s.replace(/\s+(?:Batch|Complete|Int[eé]grale?)\s*$/i, ' ')
   // Format tag after a dash: "Onboro Film (Broken Down Film) - Movie".
   s = s.replace(/\s+[-–—]\s+(?:Movies?|Films?)\s*$/i, ' ')
   // Pack "series + extras" suffixes: "+ OVAs", "+ Specials", "+ Movie + OVAs".
@@ -4530,7 +4596,10 @@ function matchForms (title) {
       foldMatchFillers(latin).replace(/\s+/g, ''),
       foldMatchFillerPlurals(latin).replace(/\s+/g, ''),
       foldAlnum(foldVsVersus(latin)),
+      foldAlnum(foldSecondIi(latin)),
       foldAlnum(foldZhuanChuan(latin)),
+      // Capcom OVA typo seen on scene rows (`Darkstlakers` ↔ `Darkstalkers`).
+      foldAlnum(latin.replace(/\bdarkstlakers?\b/gi, 'darkstalkers')),
       compactCompounds(latin).replace(/\s+/g, ''),
       foldAlnum(noTheMovie),
       foldAlnum(noMovieCatalog),
