@@ -867,6 +867,21 @@ ok('Caramelise search also emits Carameliser spelling', () => {
   const { searchQueries } = expandTitleVariants(['Otome Kaijuu Caramelise'])
   assert.ok(searchQueries.some((q) => /carameliser/i.test(q)), String(searchQueries))
 })
+ok('long multi-token stems emit English plural search forms', () => {
+  const variants = searchSpellingVariants('transformers legend of micron')
+  assert.ok(
+    variants.some((v) => /legends/i.test(v) && /microns/i.test(v)),
+    JSON.stringify(variants)
+  )
+  assert.ok(
+    variants.some((v) => /of the microns/i.test(v)),
+    'inserts of-the for scene English'
+  )
+  // Single-noun flips stay out (Panzer→Panzers would pollute Girls und Panzer).
+  assert.ok(!searchSpellingVariants('Girls und Panzer').some((v) => /Panzers/i.test(v)))
+  // of/the-less compounds must not invent Mazingers/Mazinkaizers search forms.
+  assert.ok(!searchSpellingVariants('Mazinger Mazinkaizer SKL').some((v) => /Mazingers/i.test(v)))
+})
 
 ok('modal OR includes season-tagged stem and bare titles', () => {
   const qs = buildSearchQueries(
@@ -5812,17 +5827,17 @@ ok('a very short web piece offers its official upload', () => {
   ]
   for (const media of cases) assert.ok(officialUploadFor(media), JSON.stringify(media))
 })
-ok('a real programme is never written off as its own trailer', () => {
+ok('a broadcast series is never written off as its own trailer', () => {
   const yt = { id: 'abc', site: 'youtube' }
-  // A full-length broadcast series is ripped, and its trailer is a trailer. The runtime
-  // gate is what separates it from a one-minute TV short, not the format label.
-  assert.equal(officialUploadFor({ format: 'TV_SHORT', duration: 24, trailer: yt }), null)
+  // TV is ripped. WEB_FORMATS is what keeps its trailer off this path, not runtime.
   assert.equal(officialUploadFor({ format: 'TV', duration: 24, trailer: yt }), null)
   assert.equal(officialUploadFor({ format: 'TV', duration: 3, trailer: yt }), null)
-  // A feature film's trailer is a trailer.
-  assert.equal(officialUploadFor({ format: 'MOVIE', duration: 110, trailer: yt }), null)
-  // Unknown is not short. AniList leaves `duration` null on plenty of obscure entries,
-  // and guessing there is how a two-hour film gets advertised as a two-minute clip.
+  // A 24-minute TV short and a feature film with a YouTube id are offered — the
+  // 15-minute cap does not apply to YouTube.
+  assert.ok(officialUploadFor({ format: 'TV_SHORT', duration: 24, trailer: yt }))
+  assert.ok(officialUploadFor({ format: 'MOVIE', duration: 110, trailer: yt }))
+  // Unknown is still unknown. AniList leaves `duration` null on plenty of obscure
+  // entries; lastResort is what covers those, not guessing from format.
   assert.equal(officialUploadFor({ format: 'MOVIE', duration: null, trailer: yt }), null)
   // Nothing to embed.
   assert.equal(officialUploadFor({ format: 'ONA', duration: 2, trailer: null }), null)
@@ -5831,14 +5846,14 @@ ok('a real programme is never written off as its own trailer', () => {
 })
 ok('last-resort trailer when duration is unknown and search is empty', () => {
   // Sakkai Eightraid and similar: AniList has the YouTube upload, format is ONA/SPECIAL,
-  // but duration is null. Primary path stays null so a feature film with a missing
-  // runtime is never auto-classified; lastResort is only for the empty-result CTA.
+  // but duration is null. Primary path stays null so a missing runtime is not
+  // auto-classified; lastResort is only for the empty-result CTA.
   const yt = { id: 'w9BNLERkXrk', site: 'youtube' }
   assert.equal(officialUploadFor({ format: 'ONA', duration: null, trailer: yt }), null)
   assert.ok(officialUploadFor({ format: 'ONA', duration: null, trailer: yt }, { lastResort: true }))
-  // Still not for TV / long films even as a last resort — those get ripped.
+  // Still not for TV even as a last resort — those get ripped.
   assert.equal(officialUploadFor({ format: 'TV', duration: null, trailer: yt }, { lastResort: true }), null)
-  assert.equal(officialUploadFor({ format: 'MOVIE', duration: 110, trailer: yt }, { lastResort: true }), null)
+  assert.ok(officialUploadFor({ format: 'MOVIE', duration: 110, trailer: yt }, { lastResort: true }))
 })
 ok('an official stream counts even when `trailer` is empty', () => {
   // `trailer` is not where AniList usually files this. Of the 405 audit misses with zero
@@ -5866,10 +5881,72 @@ ok('a studio homepage or a channel link is not the work', () => {
   // A channel or playlist address names no video.
   assert.equal(officialUploadFor(at('https://www.youtube.com/@somestudio')), null)
   assert.equal(officialUploadFor(at('https://www.youtube.com/playlist?list=PL1234567890')), null)
-  // Sites the caller cannot embed stay out of this path — they need a link-out instead.
-  assert.equal(officialUploadFor(at('https://www.bilibili.com/bangumi/play/ss12345', 'Bilibili')), null)
-  // The runtime gate applies to external links exactly as it does to `trailer`.
-  assert.equal(officialUploadFor({ format: 'MOVIE', duration: 129, externalLinks: [{ site: 'YouTube', type: 'STREAMING', url: 'https://youtu.be/dQw4w9WgXcQ' }] }), null)
+  // A long YouTube STREAMING link is still the work — no 15-minute cap on embeds.
+  assert.equal(officialUploadFor({ format: 'MOVIE', duration: 129, externalLinks: [{ site: 'YouTube', type: 'STREAMING', url: 'https://youtu.be/dQw4w9WgXcQ' }] })?.id, 'dQw4w9WgXcQ')
+  // Subscription shelves are not the studio publishing the work.
+  assert.equal(officialUploadFor(at('https://www.netflix.com/title/80100172', 'Netflix')), null)
+})
+ok('a Chinese official stream is a link-out, not an embed', () => {
+  // 117 unique zero-row audit entries name Bilibili / iQIYI / Tencent / Youku. Shiru
+  // cannot embed them; the CTA opens the AniList URL in the system browser.
+  const at = (url, site = 'Bilibili', extra = {}) => ({
+    format: 'ONA', duration: 2, ...extra, externalLinks: [{ site, type: 'STREAMING', url }]
+  })
+  const bili = officialUploadFor(at('https://www.bilibili.com/bangumi/play/ss12345', 'Bilibili'))
+  assert.deepEqual(bili, {
+    site: 'bilibili',
+    url: 'https://www.bilibili.com/bangumi/play/ss12345',
+    label: 'Bilibili'
+  })
+  assert.equal(bili.id, undefined)
+  assert.equal(officialUploadFor(at('https://www.iq.com/play/x', 'iQ'))?.label, 'iQIYI')
+  assert.equal(officialUploadFor(at('https://www.iqiyi.com/v_x.html', 'iQIYI'))?.site, 'iqiyi')
+  assert.equal(officialUploadFor(at('https://v.qq.com/x/cover/x.html', 'Tencent Video'))?.label, 'Tencent Video')
+  assert.equal(officialUploadFor(at('https://v.youku.com/v_show/id_x.html', 'Youku'))?.site, 'youku')
+  assert.equal(officialUploadFor(at('https://www.bilibili.tv/en/play/x', 'Bilibili TV'))?.site, 'bilibili')
+  assert.equal(officialUploadFor(at('https://www.youku.tv/x', 'Youku TV'))?.site, 'youku')
+  // Host fallback when AniList's site string is unfamiliar.
+  assert.equal(officialUploadFor(at('https://www.bilibili.com/bangumi/play/ss1', 'Some Mirror'))?.site, 'bilibili')
+  // YouTube still wins when both exist — one id, one embed.
+  assert.equal(officialUploadFor({
+    format: 'ONA',
+    duration: 2,
+    externalLinks: [
+      { site: 'Bilibili', type: 'STREAMING', url: 'https://www.bilibili.com/bangumi/play/ss1' },
+      { site: 'YouTube', type: 'STREAMING', url: 'https://youtu.be/dQw4w9WgXcQ' }
+    ]
+  })?.id, 'dQw4w9WgXcQ')
+  // A 24-minute donghua with only Bilibili still needs lastResort — the 15-minute
+  // cap remains on link-outs unless the search already came back empty.
+  const longDonghua = at('https://www.bilibili.com/bangumi/play/ss1', 'Bilibili', { duration: 24 })
+  assert.equal(officialUploadFor(longDonghua), null)
+  assert.deepEqual(officialUploadFor(longDonghua, { lastResort: true }), {
+    site: 'bilibili',
+    url: 'https://www.bilibili.com/bangumi/play/ss1',
+    label: 'Bilibili'
+  })
+  // YouTube wins at any runtime when both exist — one id, one embed.
+  assert.equal(officialUploadFor({
+    format: 'ONA',
+    duration: 24,
+    externalLinks: [
+      { site: 'YouTube', type: 'STREAMING', url: 'https://youtu.be/dQw4w9WgXcQ' },
+      { site: 'Bilibili', type: 'STREAMING', url: 'https://www.bilibili.com/bangumi/play/ss1' }
+    ]
+  }, { lastResort: true })?.id, 'dQw4w9WgXcQ')
+  // Still not a broadcast TV series, even as a last resort.
+  assert.equal(officialUploadFor({
+    format: 'TV',
+    duration: 24,
+    externalLinks: [{ site: 'Bilibili', type: 'STREAMING', url: 'https://www.bilibili.com/bangumi/play/ss1' }]
+  }, { lastResort: true }), null)
+  // javascript: and non-STREAMING stay out.
+  assert.equal(officialUploadFor(at('javascript:alert(1)', 'Bilibili')), null)
+  assert.equal(officialUploadFor({
+    format: 'ONA',
+    duration: 2,
+    externalLinks: [{ site: 'Bilibili', type: 'INFO', url: 'https://www.bilibili.com/bangumi/play/ss1' }]
+  }), null)
 })
 
 console.log('trailing match noise and numbered movie installments')
@@ -9510,6 +9587,14 @@ ok('a dual pack names the second work after &', () => {
     anthologyListsTargetTitle(
       '[Anonymoose] Scrap Diary + Animed!! (DVD, 10bit)',
       ['Scrap Diary']
+    ),
+    true
+  )
+  // Identity split across a dual-pack joiner (`… Pack + Character DVD`).
+  assert.equal(
+    anthologyListsTargetTitle(
+      '[Zero-Raws] Green Green DVD Special Footage Pack + Character DVD',
+      ['Green Green Character DVD']
     ),
     true
   )

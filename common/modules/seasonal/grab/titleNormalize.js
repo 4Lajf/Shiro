@@ -1821,6 +1821,38 @@ export function searchSpellingVariants (stem) {
   if (/\bRobot\b/i.test(s)) {
     push(s.replace(/\bRobot\b/gi, 'Robo'))
   }
+  // Soft English plurals on long multi-token stems that already use of/the
+  // (≥3 content words, ≥2 pluralised): `transformers legend of micron` →
+  // `transformers legends of the microns`. Stems without of/the
+  // (`Mazinger Mazinkaizer SKL`) stay untouched — pluralising those just burns OR slots.
+  {
+    const FILLER = /^(?:of|the|a|an|and|to|no|wa|ga|wo|o|ni|de)$/i
+    const toks = s.split(/\s+/).filter(Boolean)
+    const content = toks.filter((t) => !FILLER.test(t))
+    if (content.length >= 3 && toks.some((t) => /^(?:of|the)$/i.test(t))) {
+      let pluralised = 0
+      const outToks = toks.map((t) => {
+        if (FILLER.test(t)) return t
+        if (t.length >= 5 && !/s$/i.test(t) && !/(?:ss|us|is|os|as)$/i.test(t)) {
+          pluralised++
+          return `${t}s`
+        }
+        return t
+      })
+      if (pluralised >= 2) {
+        push(outToks.join(' '))
+        // Scene English often inserts `the` after `of` (`Legends of the Microns`).
+        const withThe = []
+        for (let i = 0; i < outToks.length; i++) {
+          withThe.push(outToks[i])
+          if (/^of$/i.test(outToks[i]) && outToks[i + 1] && !/^the$/i.test(outToks[i + 1])) {
+            withThe.push('the')
+          }
+        }
+        if (withThe.length !== outToks.length) push(withThe.join(' '))
+      }
+    }
+  }
   // Restore title decimals lost to foldPunctuation ("2 5 dimensional…" → "2.5 dimensional…")
   const spacedDec = /^(\d+)\s+(\d)\s+(.+)$/.exec(s)
   if (spacedDec) {
@@ -4070,6 +4102,14 @@ export function anthologyListsTargetTitle (releaseTitle, targetTitles) {
           if (!titlesLooselyMatch(item, want)) continue
           // Segment must be at least as specific as the target name.
           if (foldAlnum(item).length >= wantF.length) return true
+        }
+        // Split identity across the joiner: `Green Green DVD Special Footage Pack +
+        // Character DVD` never puts the whole AniList name on one side. Require every
+        // content token of a long target (≥3 tokens, fold ≥16) to appear on the line.
+        const wantToks = releaseIdentityTokens(want).filter((tok) => tok.length >= 3)
+        if (wantToks.length >= 3 && wantF.length >= 16) {
+          const lineToks = new Set(releaseIdentityTokens(raw))
+          if (wantToks.every((tok) => lineToks.has(tok))) return true
         }
       }
     }
