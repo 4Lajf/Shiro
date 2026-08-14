@@ -5,6 +5,7 @@
  * `type: 'best'` marks the same Sort Engine winner as the top list / AutoGrab pick.
  */
 import { groupLadder } from './filters.js'
+import { foldGroupFamily } from './groupFold.js'
 import { scoreReleaseQuality, scoreSeedHealth } from './releaseQuality.js'
 import { compareWithSortEngine, sortEngineFromSettings, aliveRank, seadexRank, enrichResultScores, detectReleaseVersion } from './sortEngine.js'
 import { parseEpisodeField } from './episodeField.js'
@@ -227,11 +228,12 @@ export function toRankCandidate (item, parsed, opts = {}) {
  * @returns {number}
  */
 export function preferenceRank (parsed, target, settings, item = null) {
-  const ladder = groupLadder(target, settings).map((g) => (g == null ? null : String(g).toLowerCase()))
-  const group = String(parsed?.releaseGroup || item?.releaseGroup || '').trim().toLowerCase()
+  const ladder = groupLadder(target, settings)
+  const group = String(parsed?.releaseGroup || item?.releaseGroup || '').trim()
+  const groupFamily = foldGroupFamily(group)
   let rank = 50
   if (ladder[0] == null) rank = 10
-  else if (ladder.includes(group)) rank = 0
+  else if (ladder.some((g) => g != null && foldGroupFamily(g) === groupFamily)) rank = 0
   else rank = 40
   const wantRes = String(target.resolution || settings.resolution || '')
   if (wantRes) {

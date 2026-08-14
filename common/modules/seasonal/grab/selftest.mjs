@@ -38,6 +38,7 @@ import {
   stripEpisodeLabelInfix,
   titlesFromAniMappings,
   stripSeasonWords,
+  normalizeSeasonScript,
   titleStems,
   distinctiveTitleTails,
   searchSpellingVariants,
@@ -79,9 +80,12 @@ import {
   arabicSeasonIsTitleIdentity,
   compoundBrandDigitIsTitleIdentity,
   anthologyListsTargetTitle,
-  releaseNamesInstallmentFilm
+  releaseNamesInstallmentFilm,
+  releaseNamesCourNativePart,
+  releaseIsTitleConcatenation,
+  releaseAliasNamesTarget
 } from './titleNormalize.js'
-import { allowedSearchEpisodes, mappedEpisodeFromMappings, preferredSearchEpisode, resolveAbsoluteEpisodeForTarget, resolveTvSlotEpisodeForTarget, installmentAbsoluteRange } from './episodeMapping.js'
+import { allowedSearchEpisodes, mappedEpisodeFromMappings, preferredSearchEpisode, resolveAbsoluteEpisodeForTarget, resolveTvSlotEpisodeForTarget, installmentAbsoluteRange, sumPrequelEpisodes, priorPartOffset } from './episodeMapping.js'
 import { DEFAULT_SEASONAL } from '../defaults.js'
 import { explicitEpisodeFromTitle, isReleaseExtraTitle, parseReleaseTitle, applyIndexerMetadata } from '../../anime/anitomyParse.js'
 import { episodeFromFileName, episodesFromFileName, explicitEpisodesFromTitle, wantedEpisodeFileIndexes, isDedicatedJunkExtraTitle } from '../../anime/episodeFromName.js'
@@ -173,9 +177,10 @@ import {
   packsAreAcceptable,
   resolveReleaseToTarget,
   looksLikeRecencyMismatchedRemake,
-  releaseYearContradictsTarget
+  releaseYearContradictsTarget,
+  releaseContinuesFranchiseNumbering
 } from './resolve.js'
-import { officialUploadFor } from './officialUpload.js'
+import { officialUploadFor, confirmOfficialUpload, isLikelyTrailerClip } from './officialUpload.js'
 import { tsukihimeRequestLadder } from './cascadeSearch.js'
 
 /**
@@ -862,6 +867,21 @@ ok('Caramelise search also emits Carameliser spelling', () => {
   const { searchQueries } = expandTitleVariants(['Otome Kaijuu Caramelise'])
   assert.ok(searchQueries.some((q) => /carameliser/i.test(q)), String(searchQueries))
 })
+ok('long multi-token stems emit English plural search forms', () => {
+  const variants = searchSpellingVariants('transformers legend of micron')
+  assert.ok(
+    variants.some((v) => /legends/i.test(v) && /microns/i.test(v)),
+    JSON.stringify(variants)
+  )
+  assert.ok(
+    variants.some((v) => /of the microns/i.test(v)),
+    'inserts of-the for scene English'
+  )
+  // Single-noun flips stay out (Panzer→Panzers would pollute Girls und Panzer).
+  assert.ok(!searchSpellingVariants('Girls und Panzer').some((v) => /Panzers/i.test(v)))
+  // of/the-less compounds must not invent Mazingers/Mazinkaizers search forms.
+  assert.ok(!searchSpellingVariants('Mazinger Mazinkaizer SKL').some((v) => /Mazingers/i.test(v)))
+})
 
 ok('modal OR includes season-tagged stem and bare titles', () => {
   const qs = buildSearchQueries(
@@ -1316,6 +1336,33 @@ ok('preferenceRank treats preferred groups equally and demotes others', () => {
   const other = preferenceRank({ releaseGroup: 'Random', videoResolution: '1080' }, target, cfg)
   assert.equal(erai, sp)
   assert.ok(sp < other)
+})
+
+ok('preferenceRank treats HorribleSubs as SubsPlease', () => {
+  const target = tgt({ nextEpisode: 1 })
+  const cfg = settings({ groups: ['SubsPlease', 'Erai-raws'] })
+  const sp = preferenceRank({ releaseGroup: 'SubsPlease', videoResolution: '1080' }, target, cfg)
+  const hs = preferenceRank({ releaseGroup: 'HorribleSubs', videoResolution: '1080' }, target, cfg)
+  const other = preferenceRank({ releaseGroup: 'Random', videoResolution: '1080' }, target, cfg)
+  assert.equal(sp, hs)
+  assert.ok(hs < other)
+})
+
+ok('last-played HorribleSubs ranks a SubsPlease row as affinity', () => {
+  const mk = (group) => ({
+    title: `[${group}] Show - 04 (1080p)`,
+    parseObject: { release_group: group, video_resolution: '1080' },
+    seeders: 40,
+    trusted: true,
+    preferenceRank: 50,
+    size: 1.4e9
+  })
+  const sp = mk('SubsPlease')
+  const other = mk('RandomFansub')
+  assert.ok(
+    compareReleaseCandidates(sp, other, { lastPlayedGroup: 'HorribleSubs' }) < 0,
+    'SP should win when last played was HS'
+  )
 })
 
 ok('aliveRank: measured 0 is dead; SeaDex null / NZB stay alive', () => {
@@ -1991,6 +2038,30 @@ ok('EMBER takes the alternate slot when ASW has nothing', () => {
   const out = arrangeLadder([mk('Anyone'), mk('EMBER'), mk('Someone')], { topN: 3 })
   const rippers = out.filter((r) => r.ladderSection === 'ripper').map((r) => r.parseObject.release_group)
   assert.deepEqual(rippers, ['EMBER'])
+})
+
+ok('HorribleSubs takes the SubsPlease ripper slot when SP is absent', () => {
+  const mk = (group) => ({ title: `[${group}] Show - 04 [1080p]`, parseObject: { release_group: group }, size: 1400 * 1000 * 1000 })
+  const out = arrangeLadder([mk('Anyone'), mk('HorribleSubs'), mk('Erai-raws')], { topN: 5 })
+  const rippers = out.filter((r) => r.ladderSection === 'ripper').map((r) => r.parseObject.release_group)
+  assert.ok(rippers.includes('HorribleSubs'), rippers.join(','))
+  assert.ok(rippers.includes('Erai-raws'), rippers.join(','))
+})
+
+ok('SubsPlease wins the shared ripper slot over HorribleSubs when both exist', () => {
+  const mk = (group) => ({ title: `[${group}] Show - 04 [1080p]`, parseObject: { release_group: group }, size: 1400 * 1000 * 1000 })
+  const out = arrangeLadder([mk('HorribleSubs'), mk('SubsPlease'), mk('Erai-raws')], { topN: 5 })
+  const rippers = out.filter((r) => r.ladderSection === 'ripper').map((r) => r.parseObject.release_group)
+  assert.ok(rippers.includes('SubsPlease'), rippers.join(','))
+  assert.ok(!rippers.includes('HorribleSubs'), 'HS yields the slot to SP')
+})
+
+ok('a learned HorribleSubs preference claims a SubsPlease row as recent', () => {
+  // arrangeLadder is a no-op below 3 rows — the head is not worth rearranging then.
+  const mk = (group) => ({ title: `[${group}] Show - 04 [1080p]`, parseObject: { release_group: group }, size: 1400 * 1000 * 1000 })
+  const out = arrangeLadder([mk('Other'), mk('SubsPlease'), mk('Filler')], { topN: 3, lastGroup: 'HorribleSubs' })
+  assert.equal(out[0].parseObject.release_group, 'SubsPlease')
+  assert.equal(out[0].ladderSection, 'recent')
 })
 
 ok('a stale section tag never survives a re-arrangement', () => {
@@ -3531,6 +3602,33 @@ ok('whole-series rips satisfy a catalog target without a batch marker', () => {
     allowsSoftPackFallback(tgt({ listStatus: 'CURRENT', nextEpisode: 1, allowPackFallback: false }), 'Some Show [DVD]'),
     false
   )
+  // Leading title-identity digits ("6 Angels") are not episode 6 — otherwise the only
+  // whole-ONA rip on the index fails soft-pack (live 2475 miss).
+  assert.equal(
+    allowsSoftPackFallback(
+      tgt({
+        listStatus: 'COMPLETED',
+        nextEpisode: 1,
+        latestAired: 6,
+        titles: ['6 Angels', 'Six Angels']
+      }),
+      '[eXe] 6 Angels (Six Angels) VOSTFR [480p]'
+    ),
+    true
+  )
+  // Hyphen-glued title identity (`OME-1`) is not episode 1.
+  assert.equal(
+    allowsSoftPackFallback(
+      tgt({
+        listStatus: 'COMPLETED',
+        nextEpisode: 1,
+        latestAired: 2,
+        titles: ['SF Lolita Fantasy OME-1']
+      }),
+      'SF Lolita Fantasy Ome-1'
+    ),
+    true
+  )
 })
 
 await okAsync('Part N soft packs do not satisfy an earlier-cour episode', async () => {
@@ -3694,12 +3792,37 @@ ok('Part 2 year synonym matches continuous-numbered releases', () => {
   )
   // No prequel length, no offset. Guessing one is what this replaced.
   assert.equal(resolveAbsoluteEpisodeForTarget(cour2), null)
-  // Cour 3 needs every earlier part's length, and one prequel does not give that.
+  // Cour 3 needs every earlier part's length. One immediate prequel undercounts
+  // (12 instead of 13+12) and would hand Part 1's E13 to the wrong-episode gate —
+  // refuse unless the caller marks the prior as a complete chain walk.
   assert.equal(
     resolveAbsoluteEpisodeForTarget({
       ...cour2,
       titles: ['Bing Zhu Qi Hun Part 3'],
       priorPartEpisodes: 12
+    }),
+    null
+  )
+  assert.equal(
+    resolveAbsoluteEpisodeForTarget({
+      episode: 1,
+      titles: ['Bing Zhu Qi Hun Part 3'],
+      format: 'ONA',
+      episodes: 12,
+      priorPartEpisodes: 25,
+      priorChainComplete: true
+    }),
+    26
+  )
+  // Incomplete chain must not unlock Part 3 even when a sum is passed.
+  assert.equal(
+    resolveAbsoluteEpisodeForTarget({
+      episode: 1,
+      titles: ['Bing Zhu Qi Hun Part 3'],
+      format: 'ONA',
+      episodes: 12,
+      priorPartEpisodes: 25,
+      priorChainComplete: false
     }),
     null
   )
@@ -3718,6 +3841,85 @@ ok('Part 2 year synonym matches continuous-numbered releases', () => {
       ['Bing Zhu Qi Hun Part 2'],
       { partHint: 2, wantedEpisodes: [1, 13], seasonalEpisode: 1 }
     ),
+    false
+  )
+})
+
+ok('a cour-native Part 2 title accepts releases that never say Part', () => {
+  // AniList English is often "ORIENT Part 2" while Erai ships the romaji cour name.
+  // partHint=2 from the English alternate must not refuse the matching Awajishima line.
+  const titles = expandTitleVariants(
+    ['ORIENT: Awajishima Gekitou-hen', 'ORIENT Part 2', 'Orient: The Battle of Awaji Island'],
+    { forSearch: ['ORIENT: Awajishima Gekitou-hen', 'ORIENT Part 2'] }
+  ).titles
+  assert.equal(partSplitFromTitles(titles), 2)
+  assert.equal(
+    releaseMatchesTargetTitles(
+      '[Erai-raws] Orient - Awajishima Gekitou-hen - 01 [1080p][HEVC]',
+      titles,
+      { partHint: 2, wantedEpisodes: [1, 13], seasonalEpisode: 1 }
+    ),
+    true
+  )
+  // Bare franchise head is still the prior cour.
+  assert.equal(
+    releaseMatchesTargetTitles(
+      '[Erai-raws] Orient - 01 [1080p]',
+      titles,
+      { partHint: 2, wantedEpisodes: [1, 13], seasonalEpisode: 1 }
+    ),
+    false
+  )
+  // Part-stripped bare arc shared with the prior cour must stay refused (Dr. Stone New World).
+  const stone = expandTitleVariants(
+    ['Dr. STONE: NEW WORLD Part 2', 'Dr. Stone: New World (2023)'],
+    { forSearch: ['Dr. STONE: NEW WORLD Part 2'] }
+  ).titles
+  assert.equal(
+    releaseMatchesTargetTitles(
+      '[Erai-raws] Dr. Stone - New World - 01 [1080p]',
+      stone,
+      { partHint: 2, seasonHint: 3, wantedEpisodes: [1, 48], seasonalEpisode: 1 }
+    ),
+    false
+  )
+})
+
+await okAsync('Part 2 with no seasonHint accepts S02 as the cour label', async () => {
+  // Liang Bu Yi Part 2 / No Doubt in Us Part 2: AniList has Part, groups ship S02.
+  const titles = expandTitleVariants(
+    ['Liang Bu Yi Part 2', 'No Doubt in Us Part 2'],
+    { forSearch: ['Liang Bu Yi Part 2', 'No Doubt in Us Part 2'] }
+  ).titles
+  const target = {
+    anilistId: 138351,
+    title: 'Liang Bu Yi Part 2',
+    english: 'No Doubt in Us Part 2',
+    displayTitle: 'Liang Bu Yi Part 2',
+    titles,
+    nextEpisode: 1,
+    absoluteEpisode: 13,
+    year: 2021,
+    format: 'ONA',
+    latestAired: 12
+  }
+  const s2 = await parseReleaseTitle(
+    'No Doubt in Us S02 VOSTFR 1080p WEB (Multi-Subs, Liang Bu Yi 2nd Season, No Doubt In Us 2nd Season)'
+  )
+  assert.deepEqual(
+    await resolveReleaseToTarget(s2, target, {
+      releaseTitle:
+        'No Doubt in Us S02 VOSTFR 1080p WEB (Multi-Subs, Liang Bu Yi 2nd Season, No Doubt In Us 2nd Season)'
+    }),
+    { ok: true, episode: 1 }
+  )
+  const s1 = await parseReleaseTitle(
+    'No Doubt in Us S01 VOSTFR 1080p WEB (Multi-Subs, Liang Bu Yi)'
+  )
+  assert.equal(
+    (await resolveReleaseToTarget(s1, target, {
+      releaseTitle: 'No Doubt in Us S01 VOSTFR 1080p WEB (Multi-Subs, Liang Bu Yi)'
+    })).ok,
     false
   )
 })
@@ -3746,7 +3948,159 @@ ok('a multi-season pack is not a claim to be its last season', () => {
   assert.equal(stripSeasonWords('Attack on Titan Final Season').season, null)
 })
 
-ok('a second season offsets by the prequel length, like a second cour', () => {
+ok('Season 2.5 labels ceil to the fansub S03 slot', () => {
+  // AniList half-seasons (`Jiu Cang Miao Wo Season 2.5` / `第2.5季`) are the third cour;
+  // Gecko ships them as DNAXCAT S03. Reading "2.5" as season 2 refused every S03 row.
+  assert.equal(stripSeasonWords('Jiu Cang Miao Wo Season 2.5').season, 3)
+  assert.equal(stripSeasonWords('九藏喵窝 第2.5季').season, 3)
+  assert.equal(normalizeSeasonScript('Jiu Cang Miao Wo Season 2.5').includes('Season 3'), true)
+  // The leading "2" inside "2.5" / expand's "2 5" is not a title-identity digit.
+  const titles = expandTitleVariants(['Jiu Cang Miao Wo Season 2.5', 'DNAxCAT 2.5'], {
+    forSearch: ['Jiu Cang Miao Wo Season 2.5'],
+    seasonHint: 3
+  }).titles
+  assert.equal(
+    numberBelongsToTitle(
+      '[Gecko] DNAXCAT - S02E01 (Jiu Cang Miao Wo Season 2.5)',
+      titles,
+      2
+    ),
+    false
+  )
+})
+
+ok('season 1 & 2 packs declare a span, not only season 1', () => {
+  assert.deepEqual(releaseSeasonSpan('Kaiju Yi Zuo Shan season 1 & 2'), { lo: 1, hi: 2 })
+  assert.deepEqual(releaseSeasonSpan('Some Show Season 1 and 2'), { lo: 1, hi: 2 })
+  // Singular "Season N - EE" is episode adjacency, never a multi-season span.
+  assert.equal(releaseSeasonSpan('[Group] Some Show Season 2 - 05 [1080p]'), null)
+  assert.deepEqual(releaseSeasonSpan('Show (Seasons 1-3 + Specials)'), { lo: 1, hi: 3 })
+})
+
+await okAsync('Kaiju season 1 & 2 pack soft-accepts despite anitomy stealing ep 2', async () => {
+  const line = 'Kaiju Yi Zuo Shan It Starts with a Mountain  开局一座山 season 1 & 2'
+  const target = tgt({
+    nextEpisode: 1,
+    latestAired: 12,
+    episodes: 12,
+    format: 'ONA',
+    titles: ['Kaiju Yi Zuo Shan'],
+    nativeTitles: ['开局一座山']
+  })
+  assert.equal(allowsSoftPackFallback(target, line), true)
+  const resolved = await resolveReleaseToTarget(await parseReleaseTitle(line), target, {
+    releaseTitle: line
+  })
+  assert.deepEqual(resolved, { ok: true, episode: 1 })
+  // A numbered single inside a span-named title still refuses the wrong episode.
+  const single = 'Kaiju Yi Zuo Shan season 1 & 2 - 05'
+  assert.equal(
+    (
+      await resolveReleaseToTarget(await parseReleaseTitle(single), target, {
+        releaseTitle: single
+      })
+    ).reason,
+    'wrong_episode'
+  )
+})
+
+await okAsync('donghua Part 2 unlabeled pack accepts when season agrees', async () => {
+  const line =
+    '[AniArchive] Shushan Qi Xian Lu 2 [www][1920x1080][HEVC 10bit] (蜀山奇仙录 第2季) (Legend of Sho 2)'
+  const target = tgt({
+    nextEpisode: 1,
+    latestAired: 10,
+    episodes: 10,
+    format: 'ONA',
+    titles: ['Shushan Qi Xian Lu Part 2', 'Legend of Sho 2'],
+    nativeTitles: ['蜀山奇仙录 第2季'],
+    absoluteEpisode: 11
+  })
+  const r = await resolveReleaseToTarget(await parseReleaseTitle(line), target, {
+    releaseTitle: line
+  })
+  assert.deepEqual(r, { ok: true, episode: 1 })
+})
+
+await okAsync('S01-S02 franchise-head pack matches a trailing-digit season title', async () => {
+  const line = '[JRx7] 有药 | You Yao | Are you OK (S01-S02) (1080p No-Chi-Hardsub)'
+  const titles = ['You Yao 2', 'Are you OK 2']
+  assert.equal(
+    releaseMatchesTargetTitles(line, titles, { seasonHint: 2 }),
+    true
+  )
+  const target = tgt({
+    nextEpisode: 1,
+    latestAired: 24,
+    episodes: 24,
+    format: 'ONA',
+    seasonHint: 2,
+    absoluteEpisode: 13,
+    titles,
+    nativeTitles: ['有药2']
+  })
+  const r = await resolveReleaseToTarget(await parseReleaseTitle(line), target, {
+    releaseTitle: line
+  })
+  assert.equal(r.ok, true)
+  assert.equal(r.episode, 1)
+})
+
+await okAsync('Season 2.5 accepts S03 and refuses S02', async () => {
+  const titles = expandTitleVariants(['Jiu Cang Miao Wo Season 2.5', 'DNAxCAT 2.5'], {
+    forSearch: ['Jiu Cang Miao Wo Season 2.5'],
+    seasonHint: 3
+  }).titles
+  const target = tgt({
+    nextEpisode: 1,
+    latestAired: 26,
+    seasonHint: 3,
+    format: 'ONA',
+    titles
+  })
+  const s03 = '[Gecko] DNAXCAT - S03E01 (九藏喵窩; Jiu Cang Miao Wo Season 2.5) [TVER.WEB-DL]'
+  const s02 = '[Gecko] DNAXCAT - S02E01 (九藏喵窩; Jiu Cang Miao Wo Season 2.5) [TVER.WEB-DL]'
+  assert.equal(
+    (await resolveReleaseToTarget(await parseReleaseTitle(s03), target, { releaseTitle: s03 })).ok,
+    true
+  )
+  assert.equal(
+    (await resolveReleaseToTarget(await parseReleaseTitle(s02), target, { releaseTitle: s02 })).ok,
+    false
+  )
+})
+
+await okAsync('a stacked donghua Part synonym still names the cour', async () => {
+  // Tangmen lines stack `Chongfan Haotian` next to `Soul Land`; AniList also synonyms
+  // the entry as Part 10. Exact body equality failed and the Part gate refused ep 001.
+  const titles = [
+    'Douluo Dalu: Chongfan Haotian',
+    'Douluo Dalu Part 10',
+    'Soul Land Part 10'
+  ]
+  assert.equal(
+    releaseNamesCourNativePart(
+      '[Tangmen][斗罗大陆 重返昊天][Douluo Dalu: Chongfan Haotian][Soul Land][2021][001]',
+      titles,
+      10
+    ),
+    true
+  )
+  const target = tgt({
+    nextEpisode: 1,
+    latestAired: 13,
+    format: 'ONA',
+    titles
+  })
+  const line =
+    '[Tangmen][斗罗大陆 重返昊天][Douluo Dalu: Chongfan Haotian][Soul Land][2021][001][HEVC][1080P]'
+  assert.equal(
+    (await resolveReleaseToTarget(await parseReleaseTitle(line), target, { releaseTitle: line })).ok,
+    true
+  )
+})
+
+ok('a later season offsets by the prequel length, like a second cour', () => {
   // Groups that keep counting across a season break ship season 2 episode 1 as "- 28".
   // Nothing about that arithmetic cares whether the split was billed as a cour or a
   // season, but only "Part 2" used to reach it: Youkoso Japari Park 2 (27-episode season
@@ -3757,10 +4111,108 @@ ok('a second season offsets by the prequel length, like a second cour', () => {
   assert.equal(resolveAbsoluteEpisodeForTarget({ ...s2, seasonHint: 2, priorPartEpisodes: 39 }), 40)
   // No prequel length, no offset — guessing one is worse than leaving it unknown.
   assert.equal(resolveAbsoluteEpisodeForTarget({ ...s2, seasonHint: 2 }), null)
-  // Season 3+ would need every earlier season's length, which one prequel does not give.
-  assert.equal(resolveAbsoluteEpisodeForTarget({ ...s2, seasonHint: 3, priorPartEpisodes: 27 }), null)
+  // Season 3+ uses the same immediate-prequel offset: one prequel length is what
+  // relations give, and continuous-numbered donghua packs (Perfect World S5 → abs 53
+  // after a 52-episode S4) need it or the year gate rejects them as remakes.
+  assert.equal(resolveAbsoluteEpisodeForTarget({ ...s2, seasonHint: 3, priorPartEpisodes: 27 }), 28)
   // A first season is not offset from anything.
   assert.equal(resolveAbsoluteEpisodeForTarget({ ...s2, seasonHint: 1, priorPartEpisodes: 27 }), null)
+})
+
+ok('a named later ONA arc offsets by the prequel without Part/seasonHint', () => {
+  // Fanren Yanjiabao: AniList has no Part digit and no seasonHint, but a 17-ep same-format
+  // prequel. Continuous numbering is 18–21; without the offset abs stays null and only
+  // mis-tagged late-franchise S01E173 samples show up as near-misses.
+  assert.equal(
+    resolveAbsoluteEpisodeForTarget({
+      episode: 1,
+      titles: ['Fanren Xiu Xian Zhuan: Yanjiabao Pu Zhan'],
+      format: 'ONA',
+      episodes: 4,
+      priorPartEpisodes: 17
+    }),
+    18
+  )
+  // A first cour must not invent an offset from a spurious prior.
+  assert.equal(
+    resolveAbsoluteEpisodeForTarget({
+      episode: 1,
+      titles: ['Fanren Xiu Xian Zhuan'],
+      format: 'ONA',
+      episodes: 17,
+      seasonHint: 1,
+      priorPartEpisodes: 17
+    }),
+    null
+  )
+})
+
+ok('airing Part 2 with unknown episode count still uses the cour offset', () => {
+  // Hokuto Part 2 ships episodes:null while airing. The old `epCount <= 1` movie-like
+  // path treated Part 2 as installment index 2 and refused continuous S01E13.
+  assert.equal(
+    resolveAbsoluteEpisodeForTarget({
+      episode: 1,
+      titles: ['Hokuto no Ken: Kenou-gun Zako-tachi no Banka Part 2'],
+      format: 'TV_SHORT',
+      episodes: null,
+      priorPartEpisodes: 12
+    }),
+    13
+  )
+})
+
+ok('prequel chain sum covers Part 3 when earlier cours are resolvable', () => {
+  const part1 = {
+    id: 176577,
+    format: 'TV_SHORT',
+    episodes: 13,
+    relations: { edges: [] }
+  }
+  const part2 = {
+    id: 181835,
+    format: 'TV_SHORT',
+    episodes: 12,
+    relations: {
+      edges: [{ relationType: 'PREQUEL', node: { id: 176577, format: 'TV_SHORT', episodes: 13 } }]
+    }
+  }
+  const part3 = {
+    id: 185715,
+    format: 'TV_SHORT',
+    episodes: 13,
+    relations: {
+      edges: [{ relationType: 'PREQUEL', node: { id: 181835, format: 'TV_SHORT', episodes: 12 } }]
+    }
+  }
+  const byId = new Map([
+    [176577, part1],
+    [181835, part2],
+    [185715, part3]
+  ])
+  const walked = sumPrequelEpisodes(part3, { resolveMedia: (id) => byId.get(id) })
+  assert.deepEqual(walked, { episodes: 25, complete: true, depth: 2 })
+  const offset = priorPartOffset(part3, {
+    resolveMedia: (id) => byId.get(id),
+    titles: ['SHIBUYA♡HACHI Part 3']
+  })
+  assert.deepEqual(offset, { priorPartEpisodes: 25, priorChainComplete: true })
+  assert.equal(
+    resolveAbsoluteEpisodeForTarget({
+      episode: 1,
+      titles: ['SHIBUYA♡HACHI Part 3'],
+      format: 'TV_SHORT',
+      episodes: 13,
+      priorPartEpisodes: offset.priorPartEpisodes,
+      priorChainComplete: offset.priorChainComplete
+    }),
+    26
+  )
+  // Without resolveMedia the walk stops after one hop — Part 3 must not use 12.
+  assert.deepEqual(
+    priorPartOffset(part3, { titles: ['SHIBUYA♡HACHI Part 3'] }),
+    { priorPartEpisodes: null, priorChainComplete: false }
+  )
 })
 
 await okAsync('a CJK film line numbers the installment inside the title', async () => {
@@ -5134,6 +5586,18 @@ ok('an ordinary episode number is left alone', () => {
   // Nor on a near-miss number: "15" must not satisfy a target ending in 5.
   assert.equal(numberBelongsToTitle('[G] Break Blade 15 [1080p]', ['Break Blade 5'], 5), false)
 })
+ok('Specials and OVA markers share the same title-identity digit', () => {
+  // AniList `Teekyuu 7 Specials` vs fansub `Teekyuu 7 - OVA` — anitomy reads 7 as the
+  // episode unless the digit is recognised as title text across the format-word drift.
+  assert.equal(
+    numberBelongsToTitle(
+      '[Onii-ChanSub] Teekyuu 7 - OVA (BDRip 1280x720 x264 FLAC)',
+      ['Teekyuu 7 Specials', 'Te-kyuu 7 Specials'],
+      7
+    ),
+    true
+  )
+})
 await okAsync('a numbered film resolves against its single episode', async () => {
   const target = tgt({ nextEpisode: 1, latestAired: 1, titles: ['Break Blade 5', 'Break Blade 5: Shisen no Hate'] })
   const title = '[JacobSwaggedUp] Break Blade 5: Shisen no Hate (BD 1280x720) [MP4 Movie]'
@@ -5357,20 +5821,22 @@ ok('a very short web piece offers its official upload', () => {
     { format: 'ONA', duration: 2, trailer: { id: 'qW-4AP8A--U', site: 'youtube' } }, // Yume Juuya
     { format: 'MUSIC', duration: 2, trailer: { id: 'fwA_0N5NyEY', site: 'youtube' } }, // Tak a ja lubię
     { format: 'MOVIE', duration: 6, trailer: { id: '-FjwxPhnLqo', site: 'youtube' } }, // Crocotires
-    { format: 'SPECIAL', duration: 12, trailer: { id: 'hlarZQssDvA', site: 'youtube' } } // Horizon Special
+    { format: 'SPECIAL', duration: 12, trailer: { id: 'hlarZQssDvA', site: 'youtube' } }, // Horizon Special
+    { format: 'TV_SHORT', duration: 1, trailer: { id: 'FVjKPmVBBmM', site: 'youtube' } }, // Ohiru no Shocker-san
+    { format: 'TV_SHORT', duration: 11, trailer: { id: 'Ov3xDgOMioQ', site: 'youtube' } } // Princess Catch! Tiniping
   ]
   for (const media of cases) assert.ok(officialUploadFor(media), JSON.stringify(media))
 })
 ok('a real programme is never written off as its own trailer', () => {
   const yt = { id: 'abc', site: 'youtube' }
-  // A broadcast series is short per episode but still gets ripped — telling someone to
-  // watch the trailer instead would be plainly wrong.
-  assert.equal(officialUploadFor({ format: 'TV_SHORT', duration: 3, trailer: yt }), null)
+  // A full-length broadcast series is ripped, and its trailer is a trailer. The
+  // 15-minute gate is what separates a short (where the trailer *is* the work)
+  // from a 24-minute TV short or a feature film.
+  assert.equal(officialUploadFor({ format: 'TV_SHORT', duration: 24, trailer: yt }), null)
   assert.equal(officialUploadFor({ format: 'TV', duration: 24, trailer: yt }), null)
-  // A feature film's trailer is a trailer.
+  assert.equal(officialUploadFor({ format: 'TV', duration: 3, trailer: yt }), null)
   assert.equal(officialUploadFor({ format: 'MOVIE', duration: 110, trailer: yt }), null)
-  // Unknown is not short. AniList leaves `duration` null on plenty of obscure entries,
-  // and guessing there is how a two-hour film gets advertised as a two-minute clip.
+  // Unknown is not short. AniList leaves `duration` null on plenty of obscure entries.
   assert.equal(officialUploadFor({ format: 'MOVIE', duration: null, trailer: yt }), null)
   // Nothing to embed.
   assert.equal(officialUploadFor({ format: 'ONA', duration: 2, trailer: null }), null)
@@ -5384,9 +5850,196 @@ ok('last-resort trailer when duration is unknown and search is empty', () => {
   const yt = { id: 'w9BNLERkXrk', site: 'youtube' }
   assert.equal(officialUploadFor({ format: 'ONA', duration: null, trailer: yt }), null)
   assert.ok(officialUploadFor({ format: 'ONA', duration: null, trailer: yt }, { lastResort: true }))
-  // Still not for TV / long films even as a last resort — those get ripped.
+  // Still not for TV even as a last resort — those get ripped.
   assert.equal(officialUploadFor({ format: 'TV', duration: null, trailer: yt }, { lastResort: true }), null)
+  // A long `trailer` is still a trailer, even after an empty search.
   assert.equal(officialUploadFor({ format: 'MOVIE', duration: 110, trailer: yt }, { lastResort: true }), null)
+})
+ok('an official stream counts even when `trailer` is empty', () => {
+  // `trailer` is not where AniList usually files this. Of the 405 audit misses with zero
+  // rows on every host, 192 carry an `externalLinks` STREAMING entry and 75 name YouTube
+  // while `trailer` is null — Poccolies, Tsukiusa. Gekijou, Kurayukaba Pilot.
+  const stream = (url, site = 'YouTube', type = 'STREAMING') => [{ site, type, url }]
+  const got = officialUploadFor({
+    format: 'ONA', duration: 2, externalLinks: stream('https://www.youtube.com/watch?v=dQw4w9WgXcQ')
+  })
+  assert.deepEqual(got, { id: 'dQw4w9WgXcQ', site: 'youtube' })
+  // Both short forms AniList stores.
+  assert.equal(officialUploadFor({ format: 'ONA', duration: 2, externalLinks: stream('https://youtu.be/dQw4w9WgXcQ') })?.id, 'dQw4w9WgXcQ')
+  assert.equal(officialUploadFor({ format: 'ONA', duration: 2, externalLinks: stream('https://www.youtube.com/embed/dQw4w9WgXcQ') })?.id, 'dQw4w9WgXcQ')
+  // STREAMING wins when both exist — eight coverage shorts file a PV under
+  // `trailer` and the film under STREAMING (PIANOMAN, Blink in the Desert).
+  assert.equal(officialUploadFor({
+    format: 'ONA', duration: 2, trailer: { id: 'aaaaaaaaaaa', site: 'youtube' },
+    externalLinks: stream('https://youtu.be/dQw4w9WgXcQ')
+  })?.id, 'dQw4w9WgXcQ')
+})
+ok('a studio homepage or a channel link is not the work', () => {
+  const at = (url, site = 'YouTube', type = 'STREAMING') => ({ format: 'ONA', duration: 2, externalLinks: [{ site, type, url }] })
+  // INFO/SOCIAL links are the official site and its Twitter.
+  assert.equal(officialUploadFor(at('https://youtu.be/dQw4w9WgXcQ', 'YouTube', 'INFO')), null)
+  assert.equal(officialUploadFor(at('https://youtu.be/dQw4w9WgXcQ', 'YouTube', 'SOCIAL')), null)
+  // A channel or playlist address names no video.
+  assert.equal(officialUploadFor(at('https://www.youtube.com/@somestudio')), null)
+  assert.equal(officialUploadFor(at('https://www.youtube.com/playlist?list=PL1234567890')), null)
+  // Without an empty search, a long STREAMING YouTube is not guessed to be the work.
+  assert.equal(officialUploadFor({ format: 'MOVIE', duration: 129, externalLinks: [{ site: 'YouTube', type: 'STREAMING', url: 'https://youtu.be/dQw4w9WgXcQ' }] }), null)
+  // Empty search: STREAMING YouTube embeds at any runtime.
+  assert.equal(officialUploadFor({
+    format: 'MOVIE', duration: 129,
+    externalLinks: [{ site: 'YouTube', type: 'STREAMING', url: 'https://youtu.be/dQw4w9WgXcQ' }]
+  }, { lastResort: true })?.id, 'dQw4w9WgXcQ')
+  // Subscription shelves are not the studio publishing the work.
+  assert.equal(officialUploadFor(at('https://www.netflix.com/title/80100172', 'Netflix')), null)
+})
+ok('a Chinese official stream is a link-out, not an embed', () => {
+  // 117 unique zero-row audit entries name Bilibili / iQIYI / Tencent / Youku. Shiru
+  // cannot embed them; the CTA opens the AniList URL in the system browser.
+  const at = (url, site = 'Bilibili', extra = {}) => ({
+    format: 'ONA', duration: 2, ...extra, externalLinks: [{ site, type: 'STREAMING', url }]
+  })
+  const bili = officialUploadFor(at('https://www.bilibili.com/bangumi/play/ss12345', 'Bilibili'))
+  assert.deepEqual(bili, {
+    site: 'bilibili',
+    url: 'https://www.bilibili.com/bangumi/play/ss12345',
+    label: 'Bilibili'
+  })
+  assert.equal(bili.id, undefined)
+  assert.equal(officialUploadFor(at('https://www.iq.com/play/x', 'iQ'))?.label, 'iQIYI')
+  assert.equal(officialUploadFor(at('https://www.iqiyi.com/v_x.html', 'iQIYI'))?.site, 'iqiyi')
+  assert.equal(officialUploadFor(at('https://v.qq.com/x/cover/x.html', 'Tencent Video'))?.label, 'Tencent Video')
+  assert.equal(officialUploadFor(at('https://v.youku.com/v_show/id_x.html', 'Youku'))?.site, 'youku')
+  assert.equal(officialUploadFor(at('https://www.bilibili.tv/en/play/x', 'Bilibili TV'))?.site, 'bilibili')
+  assert.equal(officialUploadFor(at('https://www.youku.tv/x', 'Youku TV'))?.site, 'youku')
+  // Host fallback when AniList's site string is unfamiliar.
+  assert.equal(officialUploadFor(at('https://www.bilibili.com/bangumi/play/ss1', 'Some Mirror'))?.site, 'bilibili')
+  // YouTube still wins when both exist — one id, one embed.
+  assert.equal(officialUploadFor({
+    format: 'ONA',
+    duration: 2,
+    externalLinks: [
+      { site: 'Bilibili', type: 'STREAMING', url: 'https://www.bilibili.com/bangumi/play/ss1' },
+      { site: 'YouTube', type: 'STREAMING', url: 'https://youtu.be/dQw4w9WgXcQ' }
+    ]
+  })?.id, 'dQw4w9WgXcQ')
+  // A 24-minute donghua with only Bilibili still needs lastResort — empty search
+  // is what lifts the duration cap on link-outs, not on YouTube.
+  const longDonghua = at('https://www.bilibili.com/bangumi/play/ss1', 'Bilibili', { duration: 24 })
+  assert.equal(officialUploadFor(longDonghua), null)
+  assert.deepEqual(officialUploadFor(longDonghua, { lastResort: true }), {
+    site: 'bilibili',
+    url: 'https://www.bilibili.com/bangumi/play/ss1',
+    label: 'Bilibili'
+  })
+  // Empty search: STREAMING YouTube embeds even when longer than 15 minutes, and
+  // beats a Chinese-platform CTA on the same record.
+  assert.equal(officialUploadFor({
+    format: 'ONA',
+    duration: 24,
+    externalLinks: [
+      { site: 'YouTube', type: 'STREAMING', url: 'https://youtu.be/dQw4w9WgXcQ' },
+      { site: 'Bilibili', type: 'STREAMING', url: 'https://www.bilibili.com/bangumi/play/ss1' }
+    ]
+  }, { lastResort: true })?.id, 'dQw4w9WgXcQ')
+  // A long `trailer` is skipped so STREAMING YouTube (or a link-out) can surface.
+  assert.equal(officialUploadFor({
+    format: 'MOVIE',
+    duration: 110,
+    trailer: { id: 'aaaaaaaaaaa', site: 'youtube' },
+    externalLinks: [{ site: 'YouTube', type: 'STREAMING', url: 'https://youtu.be/dQw4w9WgXcQ' }]
+  }, { lastResort: true })?.id, 'dQw4w9WgXcQ')
+  // Still not a broadcast TV series, even as a last resort.
+  assert.equal(officialUploadFor({
+    format: 'TV',
+    duration: 24,
+    externalLinks: [{ site: 'Bilibili', type: 'STREAMING', url: 'https://www.bilibili.com/bangumi/play/ss1' }]
+  }, { lastResort: true }), null)
+  // javascript: and non-STREAMING stay out.
+  assert.equal(officialUploadFor(at('javascript:alert(1)', 'Bilibili')), null)
+  assert.equal(officialUploadFor({
+    format: 'ONA',
+    duration: 2,
+    externalLinks: [{ site: 'Bilibili', type: 'INFO', url: 'https://www.bilibili.com/bangumi/play/ss1' }]
+  }), null)
+})
+ok('a YouTube clip that is a PV is not the work', () => {
+  // Duration ratio, not the AniList 15-minute gate: Kumarba is a 2-minute TV_SHORT
+  // whose "trailer" is a 30-second 予告. Tiniping is 11 minutes / 37-second 예고편.
+  assert.equal(isLikelyTrailerClip({
+    title: 'テレビアニメ「クマーバ」予告映像', seconds: 30, durationMinutes: 2
+  }), true)
+  assert.equal(isLikelyTrailerClip({
+    title: '[재능TV] 프린세스 캐치! 티니핑 예고편', seconds: 37, durationMinutes: 11
+  }), true)
+  assert.equal(isLikelyTrailerClip({
+    title: 'Foxing：Kitsuné-tsuki　30-Second Trailer', seconds: 30, durationMinutes: 15
+  }), true)
+  // The work itself, including a 2-minute CM whose AniList duration is also 2 minutes.
+  assert.equal(isLikelyTrailerClip({
+    title: '【番組本編】『るーにー・てゅーんずごっこ』第1話', seconds: 65, durationMinutes: 1
+  }), false)
+  assert.equal(isLikelyTrailerClip({
+    title: 'Nescafé香港 「一罐醒神」TVCM', seconds: 114, durationMinutes: 2
+  }), false)
+  // Theatrical 予告 of a film — the 15-minute AniList cap already skips these;
+  // the clip test agrees so a long lastResort trailer is not un-capped.
+  assert.equal(isLikelyTrailerClip({
+    title: '「涼宮ハルヒの消失」劇場版予告編', seconds: 60, durationMinutes: 162
+  }), true)
+  // SpoGOMI-shaped 本編: AniList 29 minutes, YouTube 28.5 minutes, not a trailer.
+  assert.equal(isLikelyTrailerClip({
+    title: 'SpoGomi: World Cup Exhibition Match Arc', seconds: 1712, durationMinutes: 29
+  }), false)
+})
+await okAsync('confirmOfficialUpload drops a PV and keeps STREAMING when that is the film', async () => {
+  const fetchClip = async (id) => {
+    if (id === 'trailervid1') return { title: 'Blink in the Desert Trailer', seconds: 59 }
+    if (id === 'dQw4w9WgXcQ') return { title: 'Blink in the Desert', seconds: 634 }
+    return null
+  }
+  const media = {
+    format: 'MOVIE',
+    duration: 11,
+    trailer: { id: 'trailervid1', site: 'youtube' },
+    externalLinks: [{ site: 'YouTube', type: 'STREAMING', url: 'https://youtu.be/dQw4w9WgXcQ' }]
+  }
+  // Cheap path still offers something (STREAMING). Confirm keeps the film, not the PV.
+  assert.equal(officialUploadFor(media)?.id, 'dQw4w9WgXcQ')
+  assert.equal((await confirmOfficialUpload(media, { fetchClip }))?.id, 'dQw4w9WgXcQ')
+  // Trailer-only PV of a short: cheap path would embed it; confirm refuses.
+  const pvOnly = {
+    format: 'TV_SHORT',
+    duration: 2,
+    trailer: { id: 'trailervid1', site: 'youtube' }
+  }
+  assert.ok(officialUploadFor(pvOnly))
+  assert.equal(await confirmOfficialUpload(pvOnly, { fetchClip }), null)
+  // Long lastResort trailer that *is* the 本編.
+  const honpen = {
+    format: 'ONA',
+    duration: 29,
+    trailer: { id: 'spogomi00001', site: 'youtube' }
+  }
+  assert.equal(officialUploadFor(honpen, { lastResort: true }), null)
+  assert.equal(
+    (await confirmOfficialUpload(honpen, {
+      lastResort: true,
+      fetchClip: async () => ({ title: 'SpoGomi World Cup', seconds: 1712 })
+    }))?.id,
+    'spogomi00001'
+  )
+  // Long lastResort theatrical 予告 stays out.
+  assert.equal(
+    await confirmOfficialUpload({
+      format: 'MOVIE',
+      duration: 162,
+      trailer: { id: 'haruhi000001', site: 'youtube' }
+    }, {
+      lastResort: true,
+      fetchClip: async () => ({ title: '「涼宮ハルヒの消失」劇場版予告編', seconds: 60 })
+    }),
+    null
+  )
 })
 
 console.log('trailing match noise and numbered movie installments')
@@ -5583,6 +6236,10 @@ ok('OVA/special parent packs match under the parent series name', () => {
     ['Yuru Camp△', 'Laid-Back Camp', 'Mob Psycho', "Wolf's Rain"]
   )
   assert.equal(extrasKindFromTitles(['Mob Psycho mini']), 'mini')
+  assert.equal(extrasKindFromTitles(['2.43 Mini Anime']), 'mini')
+  assert.equal(extrasKindFromTitles(['Munou na Nana: Mini Anime']), 'mini')
+  assert.deepEqual(extrasParentTitles(['2.43 Mini Anime']), ['2.43'])
+  assert.deepEqual(extrasParentTitles(['Adachi to Shimamura Mini Anime']), ['Adachi to Shimamura'])
   assert.equal(extrasKindFromTitles(['Yuru Camp△ OVA']), 'ova')
   assert.equal(extrasKindFromTitles(['Horizon Special']), 'special')
   assert.equal(releaseMatchesExtrasKind('Mob Psycho 100 Specials', 'mini'), true)
@@ -5715,6 +6372,202 @@ await okAsync('an extras entry takes its own release, not the parent\'s episode'
   assert.equal(await resolveLine('Onna no Sono no Hoshi OVA [ARR-Badi][1080p]', sono), true)
 })
 
+await okAsync('parent TV packs and group tags do not satisfy extras / short-title films', async () => {
+  // `[Monorail]` is the fansub, not an alias for the film titled Monorail.
+  assert.equal(
+    releaseAliasNamesTarget('[Monorail] Just Because! (BD 1080p HEVC FLAC)', ['Monorail']),
+    false
+  )
+  assert.equal(
+    (
+      await resolveReleaseToTarget(
+        await parseReleaseTitle('[Monorail] Just Because! (BD 1080p HEVC FLAC)'),
+        tgt({ nextEpisode: 1, latestAired: 1, format: 'MOVIE', titles: ['Monorail'] }),
+        { releaseTitle: '[Monorail] Just Because! (BD 1080p HEVC FLAC)' }
+      )
+    ).ok,
+    false
+  )
+  // Part I must not contain-match Part III (`parti` ⊂ `partiii`).
+  assert.equal(titlesLooselyMatch('Lupin III Part I', 'Lupin III: Part III'), false)
+  assert.equal(
+    (
+      await resolveReleaseToTarget(
+        await parseReleaseTitle('[HorribleSubs] Lupin III Part I (01-23) [480p] (Batch)'),
+        tgt({
+          nextEpisode: 1,
+          latestAired: 50,
+          format: 'TV',
+          seasonHint: 3,
+          absoluteEpisode: 179,
+          titles: ['Lupin III: Part III', 'Lupin the Third Part 3']
+        }),
+        { releaseTitle: '[HorribleSubs] Lupin III Part I (01-23) [480p] (Batch)' }
+      )
+    ).ok,
+    false
+  )
+  // Full-run parent packs are not Specials entries.
+  const smash = tgt({
+    nextEpisode: 1,
+    latestAired: 2,
+    format: 'SPECIAL',
+    titles: ['Hit wo Nerae! Specials', 'Smash Hit! Specials', 'Smash Hit Specials']
+  })
+  assert.equal(
+    (
+      await resolveReleaseToTarget(
+        await parseReleaseTitle('Smash Hit! (Hit wo Nerae!) [Unofficial Batch]'),
+        smash,
+        { releaseTitle: 'Smash Hit! (Hit wo Nerae!) [Unofficial Batch]' }
+      )
+    ).ok,
+    false
+  )
+  // Unlabeled specials brand without Batch still is.
+  assert.equal(
+    (
+      await resolveReleaseToTarget(await parseReleaseTitle('Smash Hit!'), smash, {
+        releaseTitle: 'Smash Hit!'
+      })
+    ).ok,
+    true
+  )
+  const sweet = tgt({
+    nextEpisode: 1,
+    latestAired: 2,
+    format: 'SPECIAL',
+    titles: ['Sweet Valerian Specials']
+  })
+  assert.equal(
+    (
+      await resolveReleaseToTarget(
+        await parseReleaseTitle('Sweet Valerian 1-26  DeathSquad & AF-F & Y-F'),
+        sweet,
+        { releaseTitle: 'Sweet Valerian 1-26  DeathSquad & AF-F & Y-F' }
+      )
+    ).ok,
+    false
+  )
+})
+
+await okAsync('ToonsHub unique-title tail beats a wrong headline season', async () => {
+  const star = tgt({
+    anilistId: 182159,
+    nextEpisode: 1,
+    latestAired: 26,
+    format: 'TV_SHORT',
+    seasonHint: 5,
+    titles: ['Shooting Star Catch! Tiniping', 'Star Catch! Teenieping']
+  })
+  const s1 = tgt({
+    anilistId: 132034,
+    nextEpisode: 1,
+    latestAired: 52,
+    format: 'TV_SHORT',
+    seasonHint: 1,
+    titles: ['Catch! Tiniping', 'Catch! Teenieping: Fairies of Emotion']
+  })
+  const line =
+    '[ToonsHub] Catch! Teenieping S02E01 1080p AMZN WEB-DL DDP2.0 H.264 (Shooting Star Catch! Tiniping, Japanese Dub)'
+  const parsed = await parseReleaseTitle(line)
+  assert.equal((await resolveReleaseToTarget(parsed, star, { releaseTitle: line })).ok, true)
+  assert.equal((await resolveReleaseToTarget(parsed, s1, { releaseTitle: line })).ok, false)
+  const { searchPriority } = collectTitleSources(
+    { id: 199603, title: { romaji: 'Princess Catch! Tiniping' } },
+    {}
+  )
+  assert.ok(searchPriority.some((t) => /princess catch/i.test(t)), String(searchPriority))
+})
+
+await okAsync('Fei Ren Zai Xianzhi does not take the S01-S02 Nonhuman batch', async () => {
+  const xianzhi = tgt({
+    anilistId: 130447,
+    nextEpisode: 1,
+    latestAired: 12,
+    format: 'ONA',
+    titles: [
+      'Fei Ren Zai: Xianzhi Pian',
+      'Non-human Part 4',
+      'Fei Ren Zai 3rd Season Part 2',
+      'Nonhuman 3rd Season Part 2'
+    ]
+  })
+  const batch =
+    '[Gecko] Nonhuman - S01E01-S02E48/E01-E144 (非人哉; Fei Ren Zai) [WETV.WEB-DL 1080P AVC, AAC, SUB][BATCH]'
+  assert.equal(
+    (await resolveReleaseToTarget(await parseReleaseTitle(batch), xianzhi, { releaseTitle: batch })).ok,
+    false
+  )
+})
+
+await okAsync('an entity-encoded Nyaa line is decoded before the title gate reads it', async () => {
+  // Nyaa RSS entity-encodes; anitomy decodes into `raw.file_name`, the caller's `item.title`
+  // keeps the entity. Once the caller's line is preferred, `&#39;` folds to `39` inside the
+  // stem and `&amp;` puts an `amp` token where the separator between two works should be.
+  const yokoo = tgt({
+    anilistId: 8663,
+    nextEpisode: 1,
+    latestAired: 1,
+    format: 'MOVIE',
+    titles: ['KISS KISS KISS', "Yokoo's 3 Animation Films", 'Tadanori Yokoo: 3 Animation Films']
+  })
+  const film = '[Anonymoose] Yokoo&#39;s 3 Animation Films (DVD, 10bit)'
+  assert.equal(
+    (await resolveReleaseToTarget(await parseReleaseTitle(film), yokoo, { releaseTitle: film })).ok,
+    true
+  )
+
+  const chiyuki = tgt({
+    anilistId: 143391,
+    nextEpisode: 1,
+    latestAired: 9,
+    format: 'ONA',
+    titles: ['Chiyuki no Fashion Check', "Chiyuki's Fashion Check"]
+  })
+  const dual = '[Alex28] Runway de Waratte Mini Anime SP1-42 &amp; Chiyuki no Fashion Check SP1-9 [1080p]'
+  assert.equal(
+    (await resolveReleaseToTarget(await parseReleaseTitle(dual), chiyuki, { releaseTitle: dual })).ok,
+    true
+  )
+})
+
+await okAsync('an alias tail naming a sibling stops the franchise head satisfying them all', async () => {
+  // Six Tiniping seasons are all named `<Qualifier> Catch! Teenieping`, so the bare head
+  // is a suffix of every one of them and `titlesLooselyMatch` handed season 1's episode 1
+  // to all six at once. The row says which season it is in its own tail.
+  const seasons = {
+    132034: ['Catch! Tiniping', 'Catch! Teenieping: Fairies of Emotion'],
+    157304: ['Twinkle Catch! Teenieping', 'Banjjagbanjjag Catch! Tiniping'],
+    182159: ['Shooting Star Catch! Tiniping', 'Star Catch! Teenieping'],
+    199603: ['Princess Catch! Teenieping', 'Princess Catch! Tiniping']
+  }
+  const s1line =
+    '[ToonsHub] Catch! Teenieping S01E01 1080p AMZN WEB-DL DDP2.0 H.264 (Catch! Tiniping, Japanese Dub)'
+  const s1parsed = await parseReleaseTitle(s1line)
+  for (const [id, titles] of Object.entries(seasons)) {
+    const target = tgt({ anilistId: Number(id), nextEpisode: 1, latestAired: 26, format: 'TV_SHORT', titles })
+    const got = (await resolveReleaseToTarget(s1parsed, target, { releaseTitle: s1line })).ok
+    assert.equal(got, id === '132034', `${id} took season 1 episode 1`)
+  }
+
+  // The reprieve: a tail that is this entry under another spelling. Word order and an
+  // article apart from the AniList English, and the same 1987 film.
+  const honne = tgt({
+    anilistId: 1034,
+    nextEpisode: 1,
+    latestAired: 1,
+    format: 'MOVIE',
+    titles: ['Ouritsu Uchuugun: Honneamise no Tsubasa', 'Royal Space Force: The Wings of Honneamise']
+  })
+  const film =
+    'Honneamise no Tsubasa [Royal Space Force Wings of the Honneamise] (1987) (BDRip 1788x1023p x265 HEVC)[sxales]'
+  assert.equal(
+    (await resolveReleaseToTarget(await parseReleaseTitle(film), honne, { releaseTitle: film })).ok,
+    true
+  )
+})
+
 await okAsync('a release numbered with a CJK part counter states its episode', async () => {
   // Anitomy hands back the counter glued to the digit (`"1巻"`), which parsed as no
   // episode at all — so a disc release naming `- 01` was judged unnumbered and refused
@@ -5833,6 +6686,55 @@ await okAsync('numbered movie installments map to absolute episode', async () =>
     (await resolveReleaseToTarget(bareHead, quon3, { releaseTitle: '[Group] Towa no Quon [BD]' })).ok,
     false,
     'franchise head alone must not satisfy Movie 3'
+  )
+  // Festival-slot absoluteEpisode: uniquely named film still accepts its unlabeled rip
+  // (live Kaseki Dorobou / 103730). Franchise-head Quon refuse above must stay intact.
+  const kaseki = tgt({
+    nextEpisode: 1,
+    latestAired: 1,
+    absoluteEpisode: 4,
+    titles: ['Kaseki Dorobou to Kyouryuuseki', 'Fossil Thief and the Dinosaur Stones'],
+    format: 'ONA'
+  })
+  const kasekiRip = await parseReleaseTitle(
+    'Kaseki Dorobou to Kyouryuuseki [化石ドロボウと恐竜石] (MOVIE 2011)'
+  )
+  assert.deepEqual(
+    await resolveReleaseToTarget(kasekiRip, kaseki, {
+      releaseTitle: 'Kaseki Dorobou to Kyouryuuseki [化石ドロボウと恐竜石] (MOVIE 2011)'
+    }),
+    { ok: true, episode: 1 }
+  )
+  // Short exact festival-slot identity (INTERIOR abs=3) — not a franchise head.
+  const interior = tgt({
+    nextEpisode: 1,
+    latestAired: 1,
+    absoluteEpisode: 3,
+    titles: ['INTERIOR', 'Interior'],
+    format: 'ONA'
+  })
+  assert.deepEqual(
+    await resolveReleaseToTarget(await parseReleaseTitle('Interior [インテリア] (MOVIE 2011)'), interior, {
+      releaseTitle: 'Interior [インテリア] (MOVIE 2011)'
+    }),
+    { ok: true, episode: 1 }
+  )
+  // Franchise-head rip of film 1 must not satisfy film 2 just because abs>1 and the
+  // unique title loosely contains the head (live Robot Taekwon V sequels).
+  const taekwon2 = tgt({
+    nextEpisode: 1,
+    latestAired: 1,
+    absoluteEpisode: 2,
+    titles: ['Robot Taekwon V: Wooju Jakjeon', 'Robot Taekwon V'],
+    format: 'MOVIE'
+  })
+  assert.equal(
+    (
+      await resolveReleaseToTarget(await parseReleaseTitle('Robot Taekwon V (1976)[ARR]'), taekwon2, {
+        releaseTitle: 'Robot Taekwon V (1976)[ARR]'
+      })
+    ).ok,
+    false
   )
   // Whisper of the Heart: ani.zip absolute=10 must not engage the installment gate.
   // Synonym "Ghibli Movie 10" is a studio catalog tag — not Movie 10.
@@ -6189,6 +7091,24 @@ ok('3x3 brand digits are title identity, not season/episode', () => {
   )
   assert.equal(arabicSeasonIsTitleIdentity('3x3 Eyes OVA', ['3x3 Eyes'], 3), true)
   assert.equal(numberBelongsToTitle('[Joe] 3x3 Eyes OVA', ['3x3 Eyes'], 3), true)
+})
+
+ok('collab CM titles match extended Kate-style commercial names', () => {
+  // AniList keeps `… CM`; fansubs ship the full partner + spot subtitle.
+  assert.equal(
+    titlesLooselyMatch(
+      '[TardSubs] Evangelion x Kate Tokyo: Ayanami Rei, Hajimete no Kuchibeni Extended 20s version (WEB 1080p)',
+      'Evangelion x KATE CM'
+    ),
+    true
+  )
+  assert.equal(
+    releaseMatchesTargetTitles(
+      '[TardSubs] Evangelion x Kate Tokyo: Ayanami Rei, Hajimete no Kuchibeni Extended 20s version (WEB 1080p)',
+      ['Evangelion x KATE CM']
+    ),
+    true
+  )
 })
 
 ok('short brand tokens match Movie/year tagged releases', () => {
@@ -8453,6 +9373,21 @@ ok('a one-group ladder means that group and no other, forever', () => {
   assert.equal(groupAdmissibleNow('SubsPlease', target, cfg), false)
 })
 
+ok('ladder SubsPlease also admits HorribleSubs', () => {
+  const cfg = settings({ groups: ['SubsPlease'], groupPriority: 'ladder', groupLadderStepMins: 180 })
+  const target = tgt({ groupScope: 'autograb', airedAt: Date.UTC(2018, 0, 1), anilistId: 87 })
+  assert.equal(groupAdmissibleNow('SubsPlease', target, cfg), true)
+  assert.equal(groupAdmissibleNow('HorribleSubs', target, cfg), true)
+  assert.equal(groupAdmissibleNow('Erai-raws', target, cfg), false)
+  // Listing both names still collapses to one rung — same family.
+  const both = settings({
+    groups: ['SubsPlease', 'HorribleSubs', 'Erai-raws'],
+    groupPriority: 'ladder',
+    groupLadderStepMins: 180
+  })
+  assert.deepEqual(groupLadderRungs(target, both), ['SubsPlease', 'Erai-raws'])
+})
+
 ok('the group being watched leads the ladder, wherever it sits in the list', () => {
   const HOUR = 60 * 60 * 1000
   const airedAt = Date.UTC(2026, 0, 10, 12, 0, 0)
@@ -8679,6 +9614,471 @@ await okAsync('a volume-numbered OVA resolves to the episode it states twice', a
   const title = '[G] Real Eroge Situation! 2 The Animation - 01 (リアルエロゲシチュエーション！2 THE ANIMATION 第1巻) - English Softsubs'
   const r = await resolveReleaseToTarget(await parseReleaseTitle(title), target, { host: 'nyaa', releaseTitle: title })
   assert.equal(r.ok, true)
+})
+
+console.log('coverage roadmap: season digit, continuous cour, comma head')
+await okAsync('第N部 names the installment, not episode N', async () => {
+  // GM-Team puts the whole title inside brackets; anitomy returns episode "2部" and the
+  // season reader lifts 2. absoluteEpisode=2 marks this as installment 2 — comparing
+  // season 2 against default want=1 used to refuse the only rip of the film.
+  const target = tgt({
+    nextEpisode: 1,
+    latestAired: 1,
+    format: 'ONA',
+    absoluteEpisode: 2,
+    titles: ['Lie Yang Tiandao II', 'The Rule of Burning Sun II'],
+    nativeTitles: ['烈阳天道Ⅱ']
+  })
+  const title = '[GM-Team][国漫][烈阳天道 第2部][The Rule of Burning Sun Ⅱ][Movie][AVC][GB][1080P]'
+  const r = await resolveReleaseToTarget(await parseReleaseTitle(title), target, { host: 'nyaa', releaseTitle: title })
+  assert.equal(r.ok, true)
+  assert.equal(r.episode, 1)
+})
+await okAsync('a season digit read as the episode still names the season pack', async () => {
+  // Anitomy lifts the trailing 2 of `Wo Shi Da Shenxian 2` as episode 2. Clearing it as
+  // title identity left an unnumbered 16-episode show that soft-pack refused.
+  const target = tgt({
+    nextEpisode: 1,
+    latestAired: 16,
+    format: 'ONA',
+    seasonHint: 2,
+    absoluteEpisode: 17,
+    titles: ['Wo Shi Da Shenxian 2', 'I Am a Great God 2']
+  })
+  const title = '[AniArchive] Wo Shi Da Shenxian 2 [www][1920x1080][HEVC 10bit] (我是大神仙 第二季) (I Am a Great God 2)'
+  const r = await resolveReleaseToTarget(await parseReleaseTitle(title), target, { host: 'nyaa', releaseTitle: title })
+  assert.equal(r.ok, true)
+  assert.equal(r.episode, 1)
+})
+ok('a CJK native title declares the season the romaji digit cannot', () => {
+  // `Wanmei Shijie 5` is below the Latin headToks floor; `完美世界 第五季` is unambiguous.
+  assert.equal(
+    seasonHintFromTrailingDigit({
+      format: 'ONA',
+      episodes: 52,
+      title: { romaji: 'Wanmei Shijie 5', native: '完美世界 第五季' }
+    }),
+    5
+  )
+})
+ok('franchise-absolute episode numbers continue the same production', () => {
+  assert.equal(
+    releaseContinuesFranchiseNumbering({ single: 56, lo: null, hi: null }, { latestAired: 52 }),
+    true
+  )
+  assert.equal(
+    releaseContinuesFranchiseNumbering({ single: null, lo: 56, hi: 60 }, { latestAired: 52 }),
+    true
+  )
+  assert.equal(
+    releaseContinuesFranchiseNumbering({ single: 5, lo: null, hi: null }, { latestAired: 52 }),
+    false
+  )
+  assert.equal(
+    releaseContinuesFranchiseNumbering({ single: 53, lo: null, hi: null }, { latestAired: 52, absoluteEpisode: 53 }),
+    true
+  )
+})
+await okAsync('a continuous-cour pack dated before the AniList year is not a remake', async () => {
+  const target = tgt({
+    nextEpisode: 1,
+    latestAired: 52,
+    format: 'ONA',
+    year: 2024,
+    airing: false,
+    absoluteEpisode: 53,
+    seasonHint: 5,
+    titles: ['Wanmei Shijie 5', 'Perfect World 5', 'Perfect World']
+  })
+  const title = '[GM-Team][国漫][完美世界][Perfect World][2021][53][AVC][GB][1080P]'
+  const r = await resolveReleaseToTarget(await parseReleaseTitle(title), target, { host: 'nyaa', releaseTitle: title })
+  assert.equal(r.ok, true)
+  assert.equal(r.episode, 1)
+})
+ok('a comma head is query-only, not a match key', () => {
+  // Bare `Welcome to Japan` out of `Welcome to Japan, Ms. Elf! Mini Anime` let the parent
+  // series' episode 1 satisfy the Mini-Anime extras entry.
+  const { titles } = expandTitleVariants(
+    ['Welcome to Japan, Ms. Elf! Mini Anime', 'Nihon e Youkoso Elf-san. Mini Anime'],
+    { format: 'ONA', forSearch: ['Welcome to Japan, Ms. Elf! Mini Anime'] }
+  )
+  assert.equal(
+    titles.some((t) => foldAlnum(t) === foldAlnum('Welcome to Japan')),
+    false,
+    String(titles)
+  )
+  assert.equal(
+    titles.some((t) => foldAlnum(t).includes(foldAlnum('Mini Anime')) || foldAlnum(t).includes('minianime')),
+    true
+  )
+})
+await okAsync('the Mini-Anime extras entry refuses a bare parent episode', async () => {
+  const { titles } = expandTitleVariants(
+    ['Welcome to Japan, Ms. Elf! Mini Anime'],
+    { format: 'ONA', forSearch: ['Welcome to Japan, Ms. Elf! Mini Anime'] }
+  )
+  const target = tgt({ nextEpisode: 1, latestAired: 12, format: 'ONA', titles })
+  const parent = '[EMBER] Nihon e Youkoso Elf-san. S01E01 [1080p] (Welcome to Japan, Ms. Elf!)'
+  const r = await resolveReleaseToTarget(await parseReleaseTitle(parent), target, {
+    host: 'nyaa',
+    releaseTitle: parent
+  })
+  assert.equal(r.ok, false)
+})
+
+await okAsync('Mini Anime bookends accept a parent name inserted between head and marker', async () => {
+  // AniList: `2.43 Mini Anime`. Fansub: `2.43 • Seiin Koukou Danshi Volley-bu - Mini Anime`.
+  const titles = expandTitleVariants(['2.43 Mini Anime'], {
+    format: 'ONA',
+    forSearch: ['2.43 Mini Anime']
+  }).titles
+  const line = '[Kyupi-RAWs] 2.43 • Seiin Koukou Danshi Volley-bu - Mini Anime [WebRip]'
+  assert.equal(releaseMatchesTargetTitles(line, titles), true)
+  const target = tgt({ nextEpisode: 1, latestAired: 1, format: 'ONA', titles })
+  const r = await resolveReleaseToTarget(await parseReleaseTitle(line), target, { releaseTitle: line })
+  assert.equal(r.ok, true)
+  // A different franchise's Mini Anime must stay refused.
+  assert.equal(
+    releaseMatchesTargetTitles('[CenturyZeta] Yanineko Mini Anime - 01-13 (1080p)', titles),
+    false
+  )
+})
+
+ok('the Movie and Movie are the same film label', () => {
+  assert.equal(
+    titlesLooselyMatch(
+      'New Initial D the Movie: Battle Digest',
+      'New Initial D Movie: BATTLE DIGEST'
+    ),
+    true
+  )
+  assert.equal(
+    releaseMatchesTargetTitles(
+      '[DBD-Raws][头文字D 新剧场版 竞赛特辑篇/New Initial D the Movie: Battle Digest/新劇場版 頭文字D Battle Digest][1080P][BDRip]',
+      ['New Initial D Movie BATTLE DIGEST', 'Shin Gekijouban Initial D BATTLE DIGEST']
+    ),
+    true
+  )
+})
+
+ok('a short title still matches when the release only adds an OVA marker', () => {
+  assert.equal(titlesLooselyMatch('Ningyo no Kizu OVA', 'Ningyo no Kizu'), true)
+  assert.equal(
+    releaseMatchesTargetTitles('Ningyo no Kizu OVA [Kingmenu].mkv', ['Ningyo no Kizu', "Mermaid's Scar"]),
+    true
+  )
+})
+
+ok('a dual pack names the second work after &', () => {
+  assert.equal(
+    anthologyListsTargetTitle(
+      '[Alex28] Runway de Waratte Mini Anime SP1-42 & Chiyuki no Fashion Check SP1-9 [1080p]',
+      ['Chiyuki no Fashion Check', "Chiyuki's Fashion Check"]
+    ),
+    true
+  )
+  // Season 1 + Specials is a pack note, not a second titled work.
+  assert.equal(
+    anthologyListsTargetTitle(
+      '[EMBER] OniAi (2012) (Season 1 + Specials) [BDRip]',
+      ['LOVE♥LOVE? Specials', 'Love Love? Specials']
+    ),
+    false
+  )
+  // Scrap Diary ≠ Scrap Diary 3 (FETISH DOLL).
+  assert.equal(
+    anthologyListsTargetTitle(
+      '[Anonymoose] Scrap Diary + Animed!! (DVD, 10bit)',
+      ['FETISH DOLL', 'Scrap Diary 3']
+    ),
+    false
+  )
+  assert.equal(
+    anthologyListsTargetTitle(
+      '[Anonymoose] Scrap Diary + Animed!! (DVD, 10bit)',
+      ['Scrap Diary']
+    ),
+    true
+  )
+  // Identity split across a dual-pack joiner (`… Pack + Character DVD`).
+  assert.equal(
+    anthologyListsTargetTitle(
+      '[Zero-Raws] Green Green DVD Special Footage Pack + Character DVD',
+      ['Green Green Character DVD']
+    ),
+    true
+  )
+})
+
+ok('locale and year tags do not break an otherwise exact title', () => {
+  assert.equal(
+    releaseMatchesTargetTitles('Luger Code 1951 - VOSTFR 1080p', ['Luger Code 1951']),
+    true
+  )
+  assert.equal(
+    releaseMatchesTargetTitles(
+      '[7³ACG] Bocchi the Rock! Re:Re: ぼっち・ざ・ろっく! Re:Re: 2024 [BDRip 1080p x265 OPUS]',
+      ['Bocchi the Rock! Re:Re:']
+    ),
+    true
+  )
+  // Recap Part 2 synonym sets partHint=2; the Re:Re: identity must still pass.
+  assert.equal(
+    releaseMatchesTargetTitles(
+      '[7ACG] Bocchi the Rock! Re:Re: 2024 [BDRip]',
+      ['Bocchi the Rock! Re:Re:', 'BOCCHI THE ROCK! Recap Part 2'],
+      { partHint: 2 }
+    ),
+    true
+  )
+})
+
+ok('brand years in the title are not production-year contradictions', () => {
+  assert.equal(
+    releaseYearContradictsTarget(1951, { year: 2016, titles: ['Luger Code 1951'] }),
+    false,
+    'Luger Code 1951 owns 1951'
+  )
+  assert.equal(
+    releaseYearContradictsTarget(2010, { year: 1998, titles: ['Android Ana MAICO 2010'] }),
+    false,
+    'MAICO 2010 owns 2010'
+  )
+  assert.equal(
+    releaseYearContradictsTarget(2005, { year: 1973, titles: ['Doraemon'] }),
+    true,
+    'Doraemon (2005) remake still contradicts 1973'
+  )
+})
+
+ok('trailing format tags and number-words do not block a title match', () => {
+  assert.equal(titlesLooselyMatch('Six Angels ONA 01-06 (HKRip)', 'Six Angels'), true)
+  assert.equal(titlesLooselyMatch('Six Angels', '6 Angels'), true)
+  assert.equal(
+    releaseMatchesTargetTitles('Six Angels ONA 01-06 (HKRip)', ['6 Angels', 'Six Angels']),
+    true
+  )
+})
+
+ok('volume-side and staff-credit tails are not remake qualifiers', () => {
+  assert.equal(titlesLooselyMatch('A-Ko The Versus: Blue Side', 'A-Ko The Versus'), true)
+  assert.equal(titlesLooselyMatch('Oval X Over - Hiroyuki Imaishi 2005', 'Oval x Over'), true)
+  assert.equal(titlesLooselyMatch('Magical Play 3D DVD Remux', '3D Magical Play'), true)
+})
+
+ok('compacted synonym + title concatenates to the entry', () => {
+  assert.equal(
+    releaseIsTitleConcatenation('Endsky Tsui no Sora', ['End Sky', 'Tsui no Sora']),
+    true
+  )
+  assert.equal(
+    releaseMatchesTargetTitles('Endsky Tsui no Sora', ['End Sky', 'Tsui no Sora']),
+    true
+  )
+})
+
+ok('safe leftover recoveries: anthology slash, AL head, theatre spelling, underscore alts', () => {
+  assert.equal(
+    releaseMatchesTargetTitles(
+      '3 Short Films: A Bite of Bone/ Anxious Body/ Bird in the Peninsula',
+      ['Hantou no Tori', 'Bird in the Peninsula'],
+      { wantedEpisodes: [1] }
+    ),
+    true
+  )
+  assert.equal(
+    anthologyListsTargetTitle(
+      '3 Short Films: A Bite of Bone/ Anxious Body/ Bird in the Peninsula',
+      ['Bird in the Peninsula']
+    ),
+    true
+  )
+  assert.equal(
+    releaseMatchesTargetTitles('Two on the Road (LD)', [
+      'TWO ON THE ROAD: Itsumo Futari de',
+      'Always Two of Us'
+    ]),
+    true
+  )
+  assert.equal(
+    releaseMatchesTargetTitles('Operation Return the Treasure (neo1024)', [
+      'Lupin III: Operation Return the Treasure',
+      'Lupin III Otakara Henkyaku Daisakusen!!'
+    ]),
+    true
+  )
+  assert.equal(
+    titlesLooselyMatch(
+      'Ushio and Tora (old OAVs + Comic Deformed Theatre)',
+      'Ushio to Tora: Comically Deformed Theater'
+    ),
+    true
+  )
+  assert.equal(
+    releaseMatchesTargetTitles(
+      '[Kurofune] Kouchou_sensei_to_kujira_-_Il_preside_e_la_balena_(x264_AAC_SUB ITA).mkv',
+      ['Man & Whale', 'Kouchou-sensei to Kujira', 'Man and Whale']
+    ),
+    true
+  )
+  assert.equal(
+    titlesLooselyMatch('[dmhy] Macross XX - from 20th Anniversary Premium', 'Macross XX'),
+    true
+  )
+  assert.equal(titlesLooselyMatch('TardS] Yoru no Hi', 'Yoru no Hi'), true)
+  assert.equal(
+    titlesLooselyMatch('Telepathist IQ Psycho OVA [ARR]', 'IQ Psycho'),
+    true
+  )
+  assert.equal(
+    titlesLooselyMatch(
+      "Cats Eye S01E08 Dads Self-Portrait",
+      'Kihachiro Kawamoto\'s Self-Portrait'
+    ),
+    false
+  )
+  // Vertical presentation pipe (`︱`) must not pad the primary title past equality.
+  assert.equal(
+    titlesLooselyMatch(
+      "[Vpan's EXTASY] Kegareboshi ao ︱ Falling Star Azure [Digital].zip",
+      'Kegareboshi Ao'
+    ),
+    true
+  )
+  // English plural + filler drift on long multi-token synonyms.
+  assert.equal(
+    titlesLooselyMatch(
+      'Transformers: Legends of the Microns [The Ultimate Collection]',
+      'Transformers Legend of Micron'
+    ),
+    true
+  )
+  // Format + Batch packing after a short brand (`Mazinkaiser SKL - OVA - Batch`).
+  assert.equal(
+    titlesLooselyMatch('[DeadFish] Mazinkaiser SKL - OVA - Batch [BD]', 'Mazinkaiser SKL'),
+    true
+  )
+  // Bare trailing Batch (no dash) must not pad past Mk.I / franchise-head equality.
+  assert.equal(
+    stripTrailingMatchNoise('Mobile Suit SD Gundam Batch'),
+    'Mobile Suit SD Gundam'
+  )
+  assert.equal(
+    releaseMatchesTargetTitles(
+      '[Inka-Subs] Mobile Suit SD Gundam Batch [1080p]',
+      ['Mobile Suit SD Gundam Mk. I', 'Kidou Senshi SD Gundam'],
+      { format: 'SPECIAL' }
+    ),
+    true
+  )
+  // Capcom OVA: AniList `Dark Warrior` ↔ scene `Night Warriors Darkstalkers' Revenge`.
+  {
+    const dark = collectTitleSources({
+      title: { romaji: 'Makyuu Senjou', english: 'Dark Warrior' },
+      synonyms: []
+    })
+    assert.ok(dark.matchTitles.some((t) => /night warriors/i.test(t)))
+    assert.ok(
+      releaseMatchesTargetTitles(
+        'Night Warriors Darkstalkers Revenge - CUSTOM BDRIP - VOSTFR',
+        dark.matchTitles,
+        { format: 'OVA' }
+      )
+    )
+    assert.ok(
+      releaseMatchesTargetTitles(
+        '[Exiled-Destiny] Night Warriors Darkstlakers Revenge [Dual Audio]',
+        dark.matchTitles,
+        { format: 'OVA' }
+      )
+    )
+  }
+  // Mid-title Second ↔ II (Beast Wars); Victory stays a different show.
+  assert.equal(
+    titlesLooselyMatch(
+      'Beast Wars II Chou Seimeitai Transformers',
+      'Beast Wars Second Chou Seimeitai Transformers'
+    ),
+    true
+  )
+  assert.equal(
+    titlesLooselyMatch(
+      'Fight! Super Robot Lifeform Transformers Victory',
+      'Beast Wars Second Chou Seimeitai Transformers'
+    ),
+    false
+  )
+  // Colon-subtitle noun phrase keeps the second noun (`Hungry Wolf`, not stop at Hungry).
+  assert.ok(
+    titleStems('Fatal Fury: Legend of the Hungry Wolf').some((s) =>
+      /hungry\s+wolf/i.test(s)
+    )
+  )
+  assert.ok(
+    titleStems('Urotsukidoji II: Legend of the Demon Womb').some((s) =>
+      /demon\s+womb/i.test(s)
+    )
+  )
+  // Scene VS ↔ catalog Versus, including Blue/Grey Side disc labels.
+  assert.equal(titlesLooselyMatch('A-Ko The Versus', 'A-Ko The VS'), true)
+  assert.equal(titlesLooselyMatch('A-Ko The Versus: Blue Side', 'A-Ko The VS'), true)
+  // Pinyin zhuan/chuan token drift.
+  assert.equal(titlesLooselyMatch('Tai Yi Jian Xian Chuan', 'Tai Yi Jian Xian Zhuan'), true)
+  // Wrong-work crumbs stay refused.
+  assert.equal(
+    titlesLooselyMatch(
+      'Dragon Ball - Movie 2 - Sleeping Beauty in Devil Castle (Sample)',
+      'Ibara-Hime mata wa Nemuri-Hime'
+    ),
+    false
+  )
+  // Article-collapsed brands must not claim episode titles that merely utter them.
+  assert.equal(
+    releaseMatchesTargetTitles(
+      'Toilet bound Hanako kun S02E01 Hanako-kun of the Bathroom 1080p CR WEB-DL',
+      ['The Bathroom', 'Bathroom']
+    ),
+    false
+  )
+  assert.equal(
+    releaseMatchesTargetTitles(
+      'Lord of Mysteries S01E01 The Fool 1080p AMZN WEB-DL (Guimi Zhi Zhu)',
+      ['THE FOOL !', 'the fool', 'Au Fou!', 'Satsujinkyou Jidai']
+    ),
+    false
+  )
+})
+
+await okAsync('unlabeled multi-ep OVA packs soft-accept without an OVA marker on the line', async () => {
+  const two = tgt({
+    nextEpisode: 1,
+    latestAired: 2,
+    titles: ['TWO ON THE ROAD: Itsumo Futari de', 'Always Two of Us'],
+    format: 'OVA'
+  })
+  assert.deepEqual(
+    await resolveReleaseToTarget(await parseReleaseTitle('[LonelyChaser] TWO ON THE ROAD'), two, {
+      releaseTitle: '[LonelyChaser] TWO ON THE ROAD'
+    }),
+    { ok: true, episode: 1 }
+  )
+  // Parent TV for an extras OVA still refuses.
+  const neko = tgt({
+    nextEpisode: 1,
+    latestAired: 1,
+    titles: ['Nekopara OVA'],
+    format: 'OVA'
+  })
+  assert.equal(
+    (
+      await resolveReleaseToTarget(
+        await parseReleaseTitle('[Erai-raws] Nekopara - 01 ~ 12 [1080p][BATCH]'),
+        neko,
+        { releaseTitle: '[Erai-raws] Nekopara - 01 ~ 12 [1080p][BATCH]' }
+      )
+    ).ok,
+    false
+  )
 })
 
 console.log(`\n${passed} assertions passed`)

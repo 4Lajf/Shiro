@@ -207,6 +207,17 @@
     <option value='ui:*,torrent:*,net:*'>Full Stack</option>
   </select>
 </SettingCard>
+<SettingCard title='Release Picker Bench' description='Opens the search modal against twenty hand-picked shows, one at a time, each standing for a different way the matcher can go wrong — franchise heads, alias tails, OVA packs, entity-encoded rows, extras against their parent. A bar at the bottom switches between them without closing the modal (Alt+← / Alt+→) and states what a correct pick looks like for each. Several are supposed to come back empty.'>
+  <div class='d-flex align-items-center' style='gap: 10px'>
+    <div class='custom-switch fit-content'>
+      <input type='checkbox' id='debug-picker-bench' bind:checked={settings.debugPickerBench} />
+      <label for='debug-picker-bench'>{settings.debugPickerBench ? 'On' : 'Off'}</label>
+    </div>
+    {#if settings.debugPickerBench}
+      <button type='button' class='btn btn-secondary' on:click={() => import('@/modules/debug/pickerBench.js').then(m => m.openBench())}>Open bench</button>
+    {/if}
+  </div>
+</SettingCard>
 <SettingCard title='Toast Levels' description='Changes what toasts are shown in the app, limiting what toasts are shown could be useful if an api is down to prevent spam.'>
   <select class='form-control bg-dark mw-220 w-220 text-truncate' bind:value={settings.toasts}>
     <option value='All' selected>All</option>

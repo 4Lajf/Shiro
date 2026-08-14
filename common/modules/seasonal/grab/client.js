@@ -9,6 +9,7 @@ import { startStatusBridge, stopStatusBridge } from './statusBridge.js'
 import { ensureRelations, mapEpisode } from './relations.js'
 import { ensureFansubGroups } from './fansubTier.js'
 import { overrideTitlesFor } from './titleOverrides.js'
+import { shouldSearchUntagged } from './showAliases.js'
 import { getSeasonalListEntries } from '../listTargets.js'
 import Helper from '@/modules/providers/helper.js'
 import { tryPriorEpisodeProbe } from './priorProbe.js'
@@ -236,7 +237,7 @@ async function processTargetBody (target, settings, opts, stats) {
   const extra = overrideTitlesFor(target.anilistId)
   if (extra.length) {
     const seasonNum = Number(target.seasonHint)
-    const seasonKnown = Number.isFinite(seasonNum) && seasonNum > 1
+    const seasonKnown = Number.isFinite(seasonNum) && seasonNum > 1 && !shouldSearchUntagged(target.anilistId)
     const taggedExtra = extra.map((t) => {
       const s = String(t || '').trim()
       if (!s || !seasonKnown || /\bs\d+\b/i.test(s)) return s

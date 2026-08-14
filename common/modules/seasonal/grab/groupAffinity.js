@@ -53,14 +53,9 @@ function write (map) {
   }
 }
 
-/**
- * Group names vary in case and spacing between releases of the same group
- * ("Erai-raws" / "erai-raws"), so comparison is on a folded form.
- * @param {string} group
- */
-export function foldGroup (group) {
-  return String(group || '').trim().toLowerCase().replace(/[^a-z0-9]/g, '')
-}
+// Re-export so existing `from './groupAffinity.js'` imports keep working. The fold helpers
+// live in `groupFold.js` so ranking / variety stay free of this store.
+export { foldGroup, foldGroupFamily, groupsMatch } from './groupFold.js'
 
 /**
  * @param {number|string} mediaId

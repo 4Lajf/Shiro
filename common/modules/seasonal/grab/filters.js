@@ -14,7 +14,7 @@
  */
 import { allowedSearchEpisodes } from './episodeMapping.js'
 import { matchesPreferredResolution } from './releaseQuality.js'
-import { lastGroupFor, foldGroup } from './groupAffinity.js'
+import { lastGroupFor, foldGroup, foldGroupFamily } from './groupAffinity.js'
 
 /**
  * OVA/ONA/OAD / Bonus Stage lines must not satisfy a TV episode grab.
@@ -32,6 +32,23 @@ function isOvaOrSpecialReleaseTitle (title) {
   if (/\bSpecials?\s*-?\s*\d{1,2}\b/i.test(t)) return true
   return false
 }
+
+/**
+ * Formats for which the guard above is backwards.
+ *
+ * It is written for a *TV episode grab*, where an `OVA1` line is a bonus disc pretending to
+ * be episode 1. An OVA / ONA / OAD / SPECIAL entry is the opposite case: the marker on the
+ * line is the entry's own product class, and for a fair number of them the marked line is
+ * the only release that exists. `Toki-iro Kaima OVA 01-04 END` against the four-episode
+ * `Toki-iro Kaima` OVA cleared `resolveReleaseToTarget` and then died here — as did
+ * `Yumemakura Baku Twilight Gekijou OVA 01-04` and `Private eye dol OVA 01-03`, confirmed
+ * live by `--probe-ids`.
+ *
+ * Narrowing is additive by construction: TV, TV_SHORT, MOVIE and a target with no format at
+ * all keep the guard exactly as it was, so nothing that passes today can start failing.
+ * What stops a non-TV entry taking some other work's OVA is the title gate, upstream.
+ */
+const MARKER_IS_TARGET_IDENTITY_RE = /^(?:OVA|ONA|OAD|OAV|SPECIAL)$/i
 
 /**
  * The release group this target should prefer, resolved in three steps.
@@ -142,8 +159,12 @@ function allowsUntrustedDownloads (target, settings) {
 export function acceptCandidate (item, parsed, target, settings, ledgerFlags = {}) {
   if (target.enabled === false) return { ok: false, reason: 'disabled' }
 
-  // TV episode grabs: OVA1 / Bonus Stage must not count as ep 01
-  if (isOvaOrSpecialReleaseTitle(item?.title || item?.name || '')) {
+  // TV episode grabs: OVA1 / Bonus Stage must not count as ep 01 — but only when the target
+  // is something an OVA line could be lying about. See MARKER_IS_TARGET_IDENTITY_RE.
+  if (
+    !MARKER_IS_TARGET_IDENTITY_RE.test(String(target?.format || '')) &&
+    isOvaOrSpecialReleaseTitle(item?.title || item?.name || '')
+  ) {
     return { ok: false, reason: 'wrong_episode' }
   }
 
@@ -288,9 +309,13 @@ export function groupLadderRungs (target, settings) {
   const push = (name, exempt = false) => {
     const value = String(name || '').trim()
     const folded = foldGroup(value)
-    if (!folded || seen.has(folded)) return
+    if (!folded) return
+    // Collapse HorribleSubs into SubsPlease so ladder mode does not open a second rung for
+    // the same simulcast niche when both names appear in settings.
+    const family = foldGroupFamily(value)
+    if (seen.has(family)) return
     if (!exempt && blocked.has(folded)) return
-    seen.add(folded)
+    seen.add(family)
     rungs.push(value)
   }
   push(preferred, true)
@@ -369,7 +394,7 @@ export function groupAdmissibleNow (group, target, settings, now = Date.now()) {
   // ladder is still closing off later rungs that is a refusal, not a pass — the whole point
   // of the gate is that an unidentified release is not the one being waited for.
   if (!folded) return false
-  return state.groups.some((g) => foldGroup(g) === folded)
+  return state.groups.some((g) => foldGroupFamily(g) === foldGroupFamily(folded))
 }
 
 /**

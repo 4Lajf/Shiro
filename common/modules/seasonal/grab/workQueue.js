@@ -6,11 +6,13 @@ import { anilistClient } from '@/modules/providers/anilist/anilist.js'
 import { collectScheduleEntries, startOfLocalDay } from '../weekSchedule.js'
 import { isAiringOrJustFinished, airingWindowState, episodeAiredAt } from './airing.js'
 import { collectTitleSources, expandTitleVariants, stripSeasonWords, titlesFromAniMappings, localeTitleKeys, seasonHintFromTrailingDigit, declaredSeasonFromMediaTitle, nativeTitlesFor, titleNumeralIsShowName } from './titleNormalize.js'
+import { shouldSearchUntagged } from './showAliases.js'
 import {
   absoluteFromMappings,
   mappedEpisodeFromMappings,
   seasonHintFromMappings,
   pickEpisodeRules,
+  priorPartOffset,
   resolveAbsoluteEpisodeForTarget,
   resolveTvSlotEpisodeForTarget
 } from './episodeMapping.js'
@@ -91,36 +93,6 @@ function resolveSeasonHint (media, mappings, episode) {
   return seasonHintFromTrailingDigit(media)
 }
 
-/**
- * How many episodes the entry immediately before this one holds.
- *
- * A cour-2 entry restarts at 1 on AniList while fansubs keep counting across the split,
- * so the offset between the two numberings is exactly the prequel's length. Guessing it
- * from this cour's own length is wrong whenever the parts are uneven, and the wrong
- * number reaches the wrong-episode gate as an acceptable one — so an unknown prequel
- * yields null and the offset is simply not applied.
- *
- * Only a prequel of this entry's own format can be the part before it — a cour split
- * does not change format halfway. One Piece's prequel is a one-episode ONA, and taking
- * any prequel at all would offer "1" as the length of everything before it.
- *
- * Ambiguity counts as unknown too: several same-format prequels of differing lengths
- * give no single answer.
- *
- * @param {any} media
- * @returns {number | null}
- */
-function prequelEpisodeCount (media) {
-  const format = String(media?.format || '')
-  if (!format) return null
-  const counts = new Set(
-    (media?.relations?.edges || [])
-      .filter((e) => e?.relationType === 'PREQUEL' && String(e?.node?.format || '') === format)
-      .map((e) => Number(e?.node?.episodes))
-      .filter((n) => Number.isFinite(n) && n > 0)
-  )
-  return counts.size === 1 ? [...counts][0] : null
-}
 
 /**
  * Media IDs on the user's list that have an episode scheduled for the local calendar day.
@@ -151,6 +123,13 @@ export async function buildGrabWorkQueue (opts = {}) {
 
   /** @type {import('./types.js').GrabTarget[]} */
   const targets = []
+
+  // List media keyed by id so Part 3+ can walk PREQUEL chains past the immediate edge.
+  const mediaById = new Map()
+  for (const { media } of entries) {
+    if (media?.id) mediaById.set(Number(media.id), media)
+  }
+  const resolveMedia = (id) => mediaById.get(Number(id)) || null
 
   for (const { media, progress, status: entryStatus } of entries) {
     if (!media?.id || media.format === 'MUSIC') continue
@@ -217,7 +196,7 @@ export async function buildGrabWorkQueue (opts = {}) {
     })
     const { titles, searchQueries } = expandTitleVariants(matchTitles, {
       forSearch: searchPriority,
-      seasonHint: seasonHint || undefined
+      seasonHint: shouldSearchUntagged(media.id) ? undefined : (seasonHint || undefined)
     })
     const cover = media.coverImage?.extraLarge || media.coverImage?.large || ''
     const displayTitle = anilistClient.title(media)
@@ -237,13 +216,18 @@ export async function buildGrabWorkQueue (opts = {}) {
         ...(media.synonyms || [])
       ].filter(Boolean)
       const epSeasonHint = resolveSeasonHint(media, mappings, nextEpisode)
+      const { priorPartEpisodes, priorChainComplete } = priorPartOffset(media, {
+        resolveMedia,
+        titles: mediaTitles
+      })
       const absoluteEpisode = resolveAbsoluteEpisodeForTarget({
         mappings,
         episode: nextEpisode,
         titles: mediaTitles,
         format: media.format,
         episodes: media.episodes,
-        priorPartEpisodes: prequelEpisodeCount(media),
+        priorPartEpisodes,
+        priorChainComplete,
         // The same hint the target will carry, so the offset and the season gate that
         // consumes it cannot disagree about which season this is.
         seasonHint: epSeasonHint ?? seasonHint

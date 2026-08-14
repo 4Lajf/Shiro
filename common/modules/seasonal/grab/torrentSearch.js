@@ -11,6 +11,7 @@ import { anidbEidFromMappings } from '@/modules/anime/aniIds.js'
 import { getSeasonalSettings } from '../settings.js'
 import { collectMediaTitles } from './workQueue.js'
 import { expandTitleVariants, titlesFromAniMappings, stripSeasonWords, localeTitleKeys, seasonHintFromTrailingDigit, declaredSeasonFromMediaTitle, nativeTitlesFor } from './titleNormalize.js'
+import { shouldSearchUntagged } from './showAliases.js'
 import { judgeModalResults } from './modalJudge.js'
 import { nyaaLog } from './searchLog.js'
 import { effectivePreferredGroup, lastGroupFor } from './groupAffinity.js'
@@ -177,7 +178,7 @@ export async function searchNyaaTorrentResults (options) {
   })
   const { titles, searchQueries } = expandTitleVariants(matchTitles, {
     forSearch: searchPriority,
-    seasonHint: seasonHint || undefined
+    seasonHint: shouldSearchUntagged(media.id) ? undefined : (seasonHint || undefined)
   })
   const epRules = pickEpisodeRules(perShow)
 

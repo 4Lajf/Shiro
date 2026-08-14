@@ -22,6 +22,7 @@ import { detectCodec, detectSourceClass, isRawDiscImage } from './releaseQuality
 import { isFansubGroup } from './fansubTier.js'
 // No imports of its own either, so the selftest can still load this file under plain Node.
 import { foldAlnum } from './titleNormalize.js'
+import { foldGroupFamily } from './groupFold.js'
 
 /**
  * How many leading slots the variety pass arranges. Beyond this, pure comparator order.
@@ -87,21 +88,24 @@ export const RIPPER_SLOTS = 3
 /**
  * Rippers guaranteed a slot when present, folded as `groupKey` folds.
  *
- * Not a quality ranking — these are the two names a viewer following a currently-airing show
+ * Not a quality ranking — these are the names a viewer following a currently-airing show
  * looks for by reflex, and the list should answer "is it up from the usual place yet?"
  * without being searched. Deliberately a short, named list rather than a computed class:
  * `isFansubGroup` already separates fansubs from rippers, but *which* rippers a person
  * recognises is a fact about the audience, not about the release.
+ *
+ * Erai alone is a hard guarantee. SubsPlease shares a slot with HorribleSubs (its
+ * predecessor until Oct 2020) via `RIPPER_ALTERNATES` — same niche, never both airing.
  */
-const GUARANTEED_RIPPERS = ['erairaws', 'subsplease']
+const GUARANTEED_RIPPERS = ['erairaws']
 
 /**
  * Ripper preference ladders — the first name present claims the slot, the rest do not.
  *
- * ASW and EMBER occupy the same position for the same viewer, so guaranteeing both would
- * spend two slots to say one thing. ASW first, EMBER when ASW has nothing.
+ * SubsPlease / HorribleSubs and ASW / EMBER each occupy one viewer position, so guaranteeing
+ * both names of a pair would spend two slots to say one thing.
  */
-const RIPPER_ALTERNATES = [['asw', 'ember']]
+const RIPPER_ALTERNATES = [['subsplease', 'horriblesubs'], ['asw', 'ember']]
 
 /** Source classes that count against `MAX_DISC_IN_TOP`. */
 const DISC_SOURCES = new Set(['bd', 'remux'])
@@ -492,7 +496,9 @@ export function arrangeLadder (ranked, opts = {}) {
    * already holds both facts, so it states the predicate instead.
    */
   const isCurated = typeof opts.curated === 'function' ? opts.curated : () => false
-  const lastKey = String(opts.lastGroup || '').trim().toLowerCase().replace(/[^a-z0-9]/g, '')
+  // Family fold so a learned HorribleSubs preference still claims a SubsPlease row (and
+  // the reverse) — same simulcast lineage, different era.
+  const lastKey = foldGroupFamily(opts.lastGroup || '')
 
   /** @type {any[]} */
   const pool = list
@@ -588,7 +594,7 @@ export function arrangeLadder (ranked, opts = {}) {
    * anyway; the only thing it spends is that it does not appear a second time.
    */
   if (arranged.length < slots && lastKey) {
-    const i = firstFree((c) => factsFor(c).group === lastKey)
+    const i = firstFree((c) => foldGroupFamily(factsFor(c).group) === lastKey)
     if (i >= 0) claim(pool[i], i, 'recent')
   }
 

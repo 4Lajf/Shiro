@@ -354,7 +354,7 @@
 </script>
 
 <script>
-  import { effectivePreferredGroup, foldGroup, groupAffinityVersion } from '@/modules/seasonal/grab/groupAffinity.js'
+  import { effectivePreferredGroup, groupsMatch, groupAffinityVersion } from '@/modules/seasonal/grab/groupAffinity.js'
   /** @type {Result & { parseObject: AnitomyResult }} */
   export let result
 
@@ -389,8 +389,7 @@
     $settings.seasonal?.perShow?.[media?.id]?.preferredGroup
   ))
   $: preferredHit = type !== 'error' && !!groupPref &&
-    !!foldGroup(result?.parseObject?.release_group) &&
-    foldGroup(result?.parseObject?.release_group) === foldGroup(groupPref.group)
+    groupsMatch(result?.parseObject?.release_group, groupPref.group)
 
   const hasSpoiler = $settings.spoilerStatus.includes(media?.mediaListEntry?.status ?? 'NOTONLIST')
   const isSpoiler = hasSpoiler && (media?.mediaListEntry?.progress ?? 0) < episode

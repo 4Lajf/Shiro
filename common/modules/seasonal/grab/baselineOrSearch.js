@@ -698,7 +698,8 @@ const PACK_TOKENS = ['batch', 'complete', 'BD', 'DVD']
 /** How a release names an extra, whether it ships alone or inside the series pack. */
 const EXTRAS_TOKENS = ['OVA', 'OVAs', 'OAD', 'Special', 'Specials']
 /** Trailing marker that makes an entry an extra of some parent series. */
-const EXTRAS_SUFFIX_RE = /[\s:_-]+(?:OVAs?|OADs?|Specials?|SPs?|ONA|Picture Drama|Recap|minis?)\s*$/i
+const EXTRAS_SUFFIX_RE =
+  /[\s:_-]+(?:OVAs?|OADs?|Specials?|SPs?|ONA|Picture Drama|Recap|Mini(?:\s+Anime)?|minis?|ミニアニメ)\s*$/iu
 /**
  * Mid-title specials: `Dr. STONE Special Episode – RYUSUI`. Trailing-only suffix
  * matching misses these, so extras-parent Nyaa queries never fire.
@@ -723,7 +724,15 @@ const EXTRAS_INTERLUDE_RE =
 export function extrasKindFromTitles (titles) {
   for (const title of titles || []) {
     const s = String(title || '')
-    if (/[\s:_-]+minis?\s*$/i.test(s) || /ミニ\s*$/u.test(s)) return 'mini'
+    // `Mini Anime` is AniList's usual spelling; bare `mini` is the short scene form.
+    // Match the longer form first so the suffix is not left as leftover "Anime".
+    if (
+      /[\s:_-]+mini(?:\s+anime)?\s*$/i.test(s) ||
+      /ミニアニメ\s*$/u.test(s) ||
+      /ミニ\s*$/u.test(s)
+    ) {
+      return 'mini'
+    }
     if (/[\s:_-]+picture\s*dramas?\s*$/i.test(s)) return 'picture_drama'
     if (/[\s:_-]+recaps?\s*$/i.test(s)) return 'recap'
     if (/[\s:_-]+OADs?\s*$/i.test(s)) return 'oad'
@@ -795,7 +804,9 @@ export function releaseMatchesExtrasParent (line, parents) {
   for (const parent of parents || []) {
     const pf = foldAlnum(parent)
     // DearS (5) and similar short parents still head "DearS Anime Complete (Special…)".
+    // Digit franchise heads (`2.43`) are shorter still but appear mid-line after the group.
     if (pf.length >= 5 && rf.startsWith(pf)) return true
+    if (/^\d{2,4}$/.test(pf) && rf.includes(pf)) return true
   }
   return false
 }
@@ -835,7 +846,9 @@ export function extrasParentTitles (titles) {
       continue
     }
     const key = foldAlnum(parent)
-    if (!key || key.length < 4 || seen.has(key)) continue
+    // Digit franchise heads (`2.43 Mini Anime`) fold to 3 chars; still distinctive.
+    if (!key || seen.has(key)) continue
+    if (key.length < 4 && !/^\d{2,4}$/.test(key)) continue
     seen.add(key)
     out.push(parent)
   }
@@ -852,7 +865,8 @@ export function extrasParentTitles (titles) {
         continue
       }
       const key = foldAlnum(parent)
-      if (!key || key.length < 4 || seen.has(key)) continue
+      if (!key || seen.has(key)) continue
+      if (key.length < 4 && !/^\d{2,4}$/.test(key)) continue
       seen.add(key)
       out.push(parent)
     }

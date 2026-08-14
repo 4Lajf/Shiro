@@ -29,9 +29,9 @@
   import { click } from '@/modules/lib/click.js'
   import { toast } from 'svelte-sonner'
   import NestedDropdown from '@/components/overlays/NestedDropdown.svelte'
-  import { X, Search, EllipsisVertical, Timer, Clapperboard, MonitorCog, ArrowDownWideNarrow, Paintbrush, ListMusic, ChevronUp, ChevronDown, RefreshCw, Telescope, Radio, AlertTriangle, RotateCcw, TvMinimalPlay } from 'lucide-svelte'
+  import { X, Search, EllipsisVertical, Timer, Clapperboard, MonitorCog, ArrowDownWideNarrow, Paintbrush, ListMusic, ChevronUp, ChevronDown, RefreshCw, Telescope, Radio, AlertTriangle, RotateCcw, TvMinimalPlay, ExternalLink } from 'lucide-svelte'
   import { hoverTip } from '@/modules/lib/hoverTip.js'
-  import { officialUploadFor } from '@/modules/seasonal/grab/officialUpload.js'
+  import { confirmOfficialUpload } from '@/modules/seasonal/grab/officialUpload.js'
   import Debug from 'debug'
   const debug = Debug('ui:torrents')
 
@@ -778,11 +778,26 @@
   // link under `trailer`. Offered only once the search has actually come up empty, so a
   // show with both a trailer and real releases never sees it. `lastResort` also covers
   // entries AniList left without a duration — still better than a dead end.
-  $: officialUpload = $results?.resolved &&
-    !$results?.torrents?.length &&
-    !extendedSearching
-    ? officialUploadFor(search?.media, { lastResort: true })
-    : null
+  // Confirm fetches YouTube title+duration so a 30-second 予告 of a short is not embedded.
+  let officialUpload = null
+  let officialUploadSeq = 0
+  $: {
+    const ready = $results?.resolved && !$results?.torrents?.length && !extendedSearching
+    const media = search?.media
+    const seq = ++officialUploadSeq
+    if (!ready) {
+      officialUpload = null
+    } else {
+      confirmOfficialUpload(media, { lastResort: true }).then((got) => {
+        if (seq !== officialUploadSeq) return
+        officialUpload = got
+      }).catch(() => {
+        if (seq !== officialUploadSeq) return
+        officialUpload = null
+      })
+    }
+  }
+  $: officialUploadIsLinkOut = !!officialUpload?.url && !officialUpload?.id
   // Reset when the modal moves to another show, or the old video stays on screen.
   $: { search?.media?.id; playOfficialUpload = false }
   // Sources that ran out of time. Shown even when the list is *not* empty: a partial
@@ -799,6 +814,17 @@
 
   function refreshSearch () {
     queries = queryExtensions({ ...search })
+  }
+
+  /**
+   * "a 2-minute ona" when AniList filled duration, "this ona" when it did not.
+   * @param {{ format?: string, duration?: number } | null | undefined} media
+   */
+  function officialPieceLabel (media) {
+    const format = String(media?.format || '').toLowerCase().replace('_', ' ') || 'piece'
+    const minutes = Number(media?.duration)
+    if (Number.isFinite(minutes) && minutes > 0) return `a ${minutes}-minute ${format}`
+    return `this ${format}`
   }
 
   // What the list is currently pinning to the top, and why. Recomputed on every write to
@@ -1434,28 +1460,44 @@
     {/if}
     <!-- Nothing was indexed because nothing was ever ripped: the studio's own upload is
          how this one shipped. Placed above the extended-search prompt because it is an
-         answer, not another thing to try. -->
+         answer, not another thing to try. YouTube embeds; Bilibili / iQIYI / Tencent /
+         Youku open in the system browser — those platforms cannot be played in-app. -->
     {#if officialUpload}
       <div class='extended-cta mb-15 px-15 py-12 rounded-3'>
         <div class='d-flex flex-column flex-sm-row align-items-sm-center'>
           <div class='flex-grow-1 text-white font-size-14 mb-10 mb-sm-0 mr-sm-15'>
             <div class='font-weight-bold mb-5'>Published officially, never released</div>
             <div class='text-white-50'>
-              Nothing is indexed for this &mdash; a {search?.media?.duration}-minute {String(search?.media?.format || '').toLowerCase().replace('_', ' ')}
-              is usually put out on the studio's own channel rather than ripped.
-              AniList links an official YouTube video for it.
+              Nothing is indexed for this &mdash; {officialPieceLabel(search?.media)}
+              is usually put out on the studio's own {officialUploadIsLinkOut ? 'platform' : 'channel'} rather than ripped.
+              {#if officialUploadIsLinkOut}
+                AniList links an official {officialUpload.label} page. It opens in your browser &mdash; Shiru can't play it here.
+              {:else}
+                AniList links an official YouTube video for it.
+              {/if}
             </div>
           </div>
-          <button
-            type='button'
-            class='btn btn-sm bg-primary text-white flex-shrink-0 d-flex align-items-center'
-            use:click={() => { playOfficialUpload = !playOfficialUpload }}
-          >
-            <TvMinimalPlay size='1.5rem' class='mr-5' />
-            {playOfficialUpload ? 'Hide video' : 'Watch on YouTube'}
-          </button>
+          {#if officialUploadIsLinkOut}
+            <button
+              type='button'
+              class='btn btn-sm bg-primary text-white flex-shrink-0 d-flex align-items-center'
+              use:click={() => openExternal(officialUpload.url)}
+            >
+              <ExternalLink size='1.5rem' class='mr-5' />
+              Watch on {officialUpload.label}
+            </button>
+          {:else}
+            <button
+              type='button'
+              class='btn btn-sm bg-primary text-white flex-shrink-0 d-flex align-items-center'
+              use:click={() => { playOfficialUpload = !playOfficialUpload }}
+            >
+              <TvMinimalPlay size='1.5rem' class='mr-5' />
+              {playOfficialUpload ? 'Hide video' : 'Watch on YouTube'}
+            </button>
+          {/if}
         </div>
-        {#if playOfficialUpload}
+        {#if playOfficialUpload && officialUpload.id}
           {#await ELECTRON.getYouTube() then youtubeServer}
             <div class='ratio-16-9 position-relative w-full mt-12 rounded-3 overflow-hidden bg-black'>
               <iframe

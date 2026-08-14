@@ -3,6 +3,7 @@
  * Search queries: romaji → english → latin synonyms/overrides. Never CJK/native.
  * @see docs/autograb-design-sheet.md §5.1
  */
+import { shippedTitleOverridesFor } from './showAliases.js'
 
 const SEASON_RE = /\b(?:(\d+)(?:st|nd|rd|th)\s*season|season\s*s?\s*(\d+)|s\s*(\d{1,2}))\b/gi
 /**
@@ -46,6 +47,8 @@ const CJK_DIGITS = { 零: 0, 一: 1, 二: 2, 三: 3, 四: 4, 五: 5, 六: 6, 七
  * whole form read as seasonless and `第` and the digit stayed glued to the body.
  */
 const CJK_SEASON_RE = /第\s*([0-9]{1,2}|[十零一二三四五六七八九]{1,3})\s*[季部期]/g
+/** Half-season labels (`第2.5季`) — ceil to the next whole season fansubs use as S03. */
+const CJK_HALF_SEASON_RE = /第\s*(\d{1,2})\s*\.\s*5\s*[季部期]/g
 
 /** @param {string} raw */
 function cjkNumber (raw) {
@@ -79,6 +82,20 @@ function cjkNumber (raw) {
 export function normalizeSeasonScript (title) {
   return String(title || '')
     .replace(UNICODE_ROMAN_RE, (ch) => ` ${UNICODE_ROMAN[ch]} `)
+    // Half seasons before the integer form so `第2.5季` / `Season 2.5` are not eaten
+    // as season 2. Fansubs number those cours as S03.
+    .replace(CJK_HALF_SEASON_RE, (m, n) => {
+      const v = Number(n) + 1
+      return Number.isFinite(v) && v > 1 ? ` Season ${v} ` : m
+    })
+    .replace(/\bseasons?\s*(\d{1,2})\s*\.\s*5\b/gi, (m, n) => {
+      const v = Number(n) + 1
+      return Number.isFinite(v) && v > 1 ? ` Season ${v} ` : m
+    })
+    .replace(/\b(\d{1,2})\s*\.\s*5(?:st|nd|rd|th)?\s*season\b/gi, (m, n) => {
+      const v = Number(n) + 1
+      return Number.isFinite(v) && v > 1 ? ` Season ${v} ` : m
+    })
     .replace(CJK_SEASON_RE, (m, n) => {
       const v = cjkNumber(n)
       return Number.isFinite(v) && v > 0 ? ` Season ${v} ` : m
@@ -664,6 +681,14 @@ export function foldPunctuation (title) {
     .replace(/××/g, ' xx ')
     .replace(/×/g, ' x ')
     .replace(/[☆★✦✧＊*]/g, ' ')
+    // Scene lines glue words with underscores (`Kouchou_sensei_to_kujira`); treat like spaces
+    // so foldAlnum meets hyphenated AniList spellings. `_-_` dual-language alts are stripped
+    // earlier in `stripReleaseNoise`.
+    .replace(/_/g, ' ')
+    // British / American spelling for theatre anthologies (`Comic Deformed Theatre`).
+    .replace(/\btheatre\b/g, 'theater')
+    // Adverb vs adjective on the same deformed-theatre OVA label.
+    .replace(/\bcomically\b/g, 'comic')
     .replace(/[~"'`“”‘’「」『』【】—–\-_:!?.,/\\[\](){}]/g, ' ')
     .replace(/&/g, ' and ')
     .replace(/\s+/g, ' ')
@@ -830,6 +855,57 @@ export function foldParticles (title) {
     return folded
   }
   return folded.replace(PARTICLE_WO, 'o')
+}
+
+/**
+ * Drop JP/English filler particles so `Ushio to Tora` and `Ushio and Tora` share a key.
+ * Only used as an extra `titlesLooselyMatch` key — never for search queries.
+ * @param {string} title
+ */
+function foldMatchFillers (title) {
+  return foldPunctuation(title)
+    .replace(/\b(?:to|wa|ga|wo|o|no|ni|de|and|of|the|a|an)\b/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim()
+}
+
+/**
+ * Soft English plural fold for match keys only.
+ * `Transformers Legend of Micron` ↔ `Transformers: Legends of the Microns`.
+ * Only long tokens (≥5) lose a trailing `s`, so short words (`as`, `is`, `us`) stay.
+ * @param {string} title
+ */
+function foldMatchFillerPlurals (title) {
+  return foldMatchFillers(title)
+    .split(/\s+/)
+    .filter(Boolean)
+    .map((t) => (t.length >= 5 ? t.replace(/s$/i, '') : t))
+    .join(' ')
+}
+
+/**
+ * Scene `VS` ↔ catalog `Versus` (`A-Ko The VS` ↔ `A-Ko The Versus: Blue Side`).
+ * @param {string} title
+ */
+function foldVsVersus (title) {
+  return foldPunctuation(title).replace(/\bvers(?:us)?\b/gi, 'vs')
+}
+
+/**
+ * Mid-title series ordinal: `Beast Wars Second …` ↔ `Beast Wars II …`.
+ * Leaves `Second Season` alone — `stripSeasonWords` already owns that shape.
+ * @param {string} title
+ */
+function foldSecondIi (title) {
+  return foldPunctuation(title).replace(/\bSecond\b(?!\s+Season\b)/gi, 'II')
+}
+
+/**
+ * Pinyin zh/ch drift on a whole token (`Tai Yi Jian Xian Zhuan` ↔ `… Chuan`).
+ * @param {string} title
+ */
+function foldZhuanChuan (title) {
+  return foldPunctuation(title).replace(/\bzhuan\b/gi, 'chuan')
 }
 
 /**
@@ -1125,6 +1201,18 @@ export function stripSeasonWords (title) {
       season = Math.max(Number(lo), Number(hi))
       return ' '
     })
+    // "Season 2.5" / "2.5th Season": AniList half-seasons that fansubs ship as S03.
+    // Must run before `SEASON_RE`, which would otherwise take "Season 2" and leave ".5".
+    .replace(/\bseasons?\s*(\d{1,2})\s*\.\s*5\b/gi, (_, n) => {
+      const v = Number(n) + 1
+      if (Number.isFinite(v) && v > 1) season = v
+      return ' '
+    })
+    .replace(/\b(\d{1,2})\s*\.\s*5(?:st|nd|rd|th)?\s*season\b/gi, (_, n) => {
+      const v = Number(n) + 1
+      if (Number.isFinite(v) && v > 1) season = v
+      return ' '
+    })
     .replace(SEASON_RE, (_, a, b, c) => {
       const n = Number(a || b || c)
       if (Number.isFinite(n) && n > 0) season = n
@@ -1273,11 +1361,31 @@ export function numberBelongsToTitle (releaseTitle, targetTitles, episode) {
     // shape (numbered film series) but not the only one: a franchise number sitting in
     // the middle costs the parser the rest of the title as well, so it reads
     // "Mob Psycho 100 Reigen Shirarezaru …" as episode 100 of "Mob Psycho".
-    if (!new RegExp(`(?:^|\\D)${n}(?:\\D|$)`).test(title)) continue
+    //
+    // Half-season labels (`Season 2.5`, expand's folded `2 5`, `DNAxCAT 2.5`) must not
+    // claim the leading integer: otherwise an S02 release waives the season gate against
+    // a 2.5→S03 target because "2" appears inside "2.5" / "2 5" on both sides.
+    const withoutHalf = title
+      .replace(new RegExp(`\\bseasons?\\s*${n}\\s*\\.\\s*5\\b`, 'gi'), ' ')
+      .replace(new RegExp(`\\b${n}\\s*\\.\\s*5(?:st|nd|rd|th)?\\s*season\\b`, 'gi'), ' ')
+      .replace(new RegExp(`(?:^|\\D)${n}\\s*\\.\\s*5(?=\\D|$)`, 'g'), ' ')
+      .replace(new RegExp(`(?:^|\\D)${n}\\s+5(?=\\D|$)`, 'g'), ' ')
+    if (!new RegExp(`(?:^|\\D)${n}(?:\\D|$)`).test(withoutHalf)) continue
     // And the release has to actually carry that whole form, number included. This is
     // what keeps "Show 2 - 05" (title number *and* episode) working: there the parsed
     // episode is 5, which is not a word of the title at all.
     if (hay.includes(foldAlnum(title))) return true
+    // Extras marker drift: AniList `Teekyuu 7 Specials` vs fansub `Teekyuu 7 - OVA`.
+    // After dropping the format word both sides still have to spell the same head+digit.
+    const titleNoFmt = withoutHalf.replace(/\s+(?:OVAs?|OADs?|OAVs?|Specials?|SPs?)\s*$/i, '').trim()
+    if (titleNoFmt && titleNoFmt !== withoutHalf.trim()) {
+      if (!new RegExp(`(?:^|\\D)${n}(?:\\D|$)`).test(titleNoFmt)) continue
+      const releaseNoFmt = String(releaseTitle || '').replace(
+        /\b(?:OVAs?|OADs?|OAVs?|Specials?|SPs?)\b/gi,
+        ' '
+      )
+      if (foldAlnum(releaseNoFmt).includes(foldAlnum(titleNoFmt))) return true
+    }
   }
   return false
 }
@@ -1294,12 +1402,34 @@ export function partSplitNumber (title) {
   return Number.isFinite(n) && n > 0 ? n : null
 }
 
+const PART_ROMAN = {
+  i: 1,
+  ii: 2,
+  iii: 3,
+  iv: 4,
+  v: 5,
+  vi: 6,
+  vii: 7,
+  viii: 8,
+  ix: 9,
+  x: 10
+}
+
 /**
- * Latin titles from ani.zip / AniDB-style mapping payloads (x-jat, en, …).
- * Prefer shorter scene stems (x-jat) for Nyaa search.
- * @param {any} mappings
- * @returns {string[]}
+ * Part/Cour index stated on a title, Arabic or Roman (`Part I` / `Part 3`).
+ * Null when absent — `Lupin III` alone is the franchise name, not Part 3.
+ * @param {string} title
+ * @returns {number | null}
  */
+function statedPartNumber (title) {
+  const arabic = partSplitNumber(title)
+  if (arabic != null) return arabic
+  const m = String(title || '').match(/\b(?:part|cour)\s*(x|ix|viii|vii|vi|v|iv|iii|ii|i)\b/i)
+  if (!m) return null
+  const n = PART_ROMAN[String(m[1]).toLowerCase()]
+  return Number.isFinite(n) && n > 0 ? n : null
+}
+
 /** Language keys whose titles releases actually use. Everything else is a translation. */
 const SEARCHABLE_TITLE_LANGS = /^(?:x-jat|en|ja-latn)/i
 
@@ -1472,6 +1602,21 @@ export function titleStems (title) {
         restWords.length < allRest.length &&
         /^(?:the|a|an|of|and|or|to|for|in|on|at|by|as|with|from|de|no|wo|o|ga|ni|wa|to)$/i.test(
           restWords[restWords.length - 1] || ''
+        )
+      ) {
+        restWords = allRest.slice(0, restWords.length + 1)
+      }
+      // Finish an English noun phrase after `of the/a/an`: the 3-word window plus the
+      // article-extend above stops at the first noun (`… Legend of the Hungry`), dropping
+      // the distinctive second noun scene indexes on (`Hungry Wolf`, `Demon Womb`).
+      if (
+        restWords.length >= 4 &&
+        restWords.length < allRest.length &&
+        /^(?:the|a|an)$/i.test(restWords[restWords.length - 2] || '') &&
+        /^(?:of)$/i.test(restWords[restWords.length - 3] || '') &&
+        (allRest[restWords.length] || '').length >= 3 &&
+        !/^(?:the|a|an|of|and|or|to|for|in|on|at|by|as|with|from)$/i.test(
+          allRest[restWords.length] || ''
         )
       ) {
         restWords = allRest.slice(0, restWords.length + 1)
@@ -1701,6 +1846,60 @@ export function searchSpellingVariants (stem) {
   if (/\bRobot\b/i.test(s)) {
     push(s.replace(/\bRobot\b/gi, 'Robo'))
   }
+  // Mid-title Second ↔ II (`Beast Wars Second` ↔ scene `Beast Wars II`).
+  // Only Second → II for search: the reverse turns every `Overlord II` stem into
+  // `Overlord Second` and crowds out the glued scene forms Nyaa actually indexes.
+  if (/\bSecond\b(?!\s+Season\b)/i.test(s)) {
+    push(s.replace(/\bSecond\b(?!\s+Season\b)/gi, 'II'))
+  }
+  // Soft English plurals on long multi-token stems that already use of/the
+  // (≥3 content words, ≥2 pluralised): `transformers legend of micron` →
+  // `transformers legends of the microns`. Only the preposition's noun
+  // (`legend` before `of`, and the final content token after of/the) — never the
+  // brand head or mid-phrase adjectives (`balala`/`hungry` → `balalas`/`hungrys`).
+  {
+    const FILLER = /^(?:of|the|a|an|and|to|no|wa|ga|wo|o|ni|de)$/i
+    const toks = s.split(/\s+/).filter(Boolean)
+    const content = toks.filter((t) => !FILLER.test(t))
+    if (content.length >= 3 && toks.some((t) => /^(?:of|the)$/i.test(t))) {
+      let lastContentIdx = -1
+      for (let j = toks.length - 1; j >= 0; j--) {
+        if (!FILLER.test(toks[j])) {
+          lastContentIdx = j
+          break
+        }
+      }
+      let pluralised = 0
+      const outToks = toks.map((t, i) => {
+        if (FILLER.test(t)) return t
+        const afterOfThe = toks.slice(0, i).some((x) => /^(?:of|the)$/i.test(x))
+        const beforeOf = toks[i + 1] && /^of$/i.test(toks[i + 1])
+        const nounOfPhrase = beforeOf || (afterOfThe && i === lastContentIdx)
+        if (
+          nounOfPhrase &&
+          t.length >= 5 &&
+          !/s$/i.test(t) &&
+          !/(?:ss|us|is|os|as)$/i.test(t)
+        ) {
+          pluralised++
+          return `${t}s`
+        }
+        return t
+      })
+      if (pluralised >= 2) {
+        push(outToks.join(' '))
+        // Scene English often inserts `the` after `of` (`Legends of the Microns`).
+        const withThe = []
+        for (let i = 0; i < outToks.length; i++) {
+          withThe.push(outToks[i])
+          if (/^of$/i.test(outToks[i]) && outToks[i + 1] && !/^the$/i.test(outToks[i + 1])) {
+            withThe.push('the')
+          }
+        }
+        if (withThe.length !== outToks.length) push(withThe.join(' '))
+      }
+    }
+  }
   // Restore title decimals lost to foldPunctuation ("2 5 dimensional…" → "2.5 dimensional…")
   const spacedDec = /^(\d+)\s+(\d)\s+(.+)$/.exec(s)
   if (spacedDec) {
@@ -1838,7 +2037,13 @@ export function releaseEpisodeSpan (title) {
  * }}
  */
 export function collectTitleSources (media, perShow = {}, opts = {}) {
-  const overrides = (perShow.titleOverrides || []).map(String).map((s) => s.trim()).filter(Boolean)
+  const shippedList = shippedTitleOverridesFor(media?.id)
+  const overrides = [...new Set(
+    [...shippedList, ...(perShow.titleOverrides || [])]
+      .map(String)
+      .map((s) => s.trim())
+      .filter(Boolean)
+  )]
   const mappingTitles = (opts.mappingTitles || []).map(String).map((s) => s.trim()).filter(Boolean)
   const romaji = media?.title?.romaji ? String(media.title.romaji).trim() : ''
   const english = media?.title?.english ? String(media.title.english).trim() : ''
@@ -2023,6 +2228,24 @@ export function collectTitleSources (media, perShow = {}, opts = {}) {
     }
   }
 
+  // Capcom's Western OVA catalogue title. AniList English is truncated to `Dark Warrior`
+  // while every scene rip indexes `Night Warriors Darkstalkers' Revenge`.
+  {
+    const authFolds = [...matchTitles].map((t) => foldAlnum(t))
+    if (
+      authFolds.some((k) => k === 'darkwarrior' || k === 'makyuusenjou' || k === 'makyusenjou')
+    ) {
+      for (const a of [
+        'Night Warriors',
+        'Night Warriors Darkstalkers Revenge',
+        'Darkstalkers Revenge'
+      ]) {
+        matchTitles.add(a)
+        pushSearch(a)
+      }
+    }
+  }
+
   return {
     searchPriority,
     matchTitles: [...matchTitles]
@@ -2070,13 +2293,19 @@ function expandOne (rawInput, opts = {}) {
   // franchise interchangeable — two Evangelion films resolved to the same TV episode
   // that way. Query-only: it never enters matchKeys.
   //
+  // A comma is the same shape arriving by another door: `Welcome to Japan, Ms. Elf!
+  // Mini Anime` contributed bare `Welcome to Japan` to the match bag, so the parent
+  // series' episode 1 satisfied the Mini-Anime extras entry. Keep it query-only.
+  //
   // A dash counts too, but only once the "Special Episode" label has been stripped: that
   // label is proof the tail names an entry inside the franchise, so "Dr. STONE" must stay
   // query-only or the main series matches the special — which is how the two ended up
   // resolving to the same torrent. A bare dash is not proof of anything on its own; plenty
   // of shows just have one in their name ("Miss Monochrome - The Animation"), and treating
   // those heads as franchise crumbs stops their own releases from matching.
-  const rawHead = String(raw || '').split(labelStripped ? /[?？:：]|\s+[—–-]\s+/ : /[?？:：]/)
+  const rawHead = String(raw || '').split(
+    labelStripped ? /[?？:：]|\s*,\s+|\s+[—–-]\s+/ : /[?？:：]|\s*,\s+/
+  )
   const headKey = rawHead.length > 1 ? foldAlnum(rawHead[0] || '') : ''
   // Same problem, no colon needed: `stripTvMarker` (used inside `titleStems`) turns
   // "Ghost in the Shell TV" into a bare "Ghost in the Shell" stem — a real AniList
@@ -3182,7 +3411,7 @@ export function stripCjk (title) {
   // "Bartender バーテンダー" as "Bartender ーテンダー" which never match-folds.
   return String(title || '')
     .replace(/[\u3040-\u30ff\u3400-\u9fff\uf900-\ufaff\uac00-\ud7af]/g, ' ')
-    .replace(/\s*[\/|｜]\s*/g, ' ')
+    .replace(/\s*[\/|｜︱‖∣│¦]\s*/gu, ' ')
     .replace(/\s+/g, ' ')
     .trim()
 }
@@ -3232,20 +3461,58 @@ export function decodeHtmlEntities (s) {
 export function stripTrailingMatchNoise (title) {
   let s = String(title || '').trim()
   if (!s) return ''
+  // Broken leading group tag when the opening `[` was lost: `TardS] Yoru no Hi`.
+  s = s.replace(/^[A-Za-z][\w.-]{1,24}\]\s+/u, '')
   // Film-series installment markers: "Movie 3", "Movie 1-6", "Films 1~6".
   s = s.replace(/\s+(?:Movies?|Films?|Gekijou(?:ban)?)\s*\d{1,2}(?:\s*[-~–]\s*\d{1,2})?\s*$/i, ' ')
   // Trailing extras marker after a dash/colon: "Show - Special", "Show: OVA".
-  s = s.replace(/\s*[-–:~]\s*(?:Specials?|OVAs?|OADs?|ONAs?|SPs?|Extras?|Bonus)\s*$/i, ' ')
+  // Also `Show - OVA - Batch` (DeadFish Mazinkaiser SKL): format then pack tag.
+  s = s.replace(
+    /\s*[-–:~]\s*(?:Specials?|OVAs?|OADs?|ONAs?|SPs?|Extras?|Bonus)(?:\s*[-–:~]\s*(?:Batch|Complete|Int[eé]grale?))?\s*$/i,
+    ' '
+  )
+  s = s.replace(/\s*[-–:~]\s*(?:Batch|Complete|Int[eé]grale?)\s*$/i, ' ')
+  // Bare pack tag with no dash (`Mobile Suit SD Gundam Batch`) — same noise as `- Batch`.
+  s = s.replace(/\s+(?:Batch|Complete|Int[eé]grale?)\s*$/i, ' ')
   // Format tag after a dash: "Onboro Film (Broken Down Film) - Movie".
   s = s.replace(/\s+[-–—]\s+(?:Movies?|Films?)\s*$/i, ' ')
   // Pack "series + extras" suffixes: "+ OVAs", "+ Specials", "+ Movie + OVAs".
   s = s.replace(/\s*[+&]\s*(?:Specials?|OVAs?|OADs?|ONAs?|SPs?|Movies?|Films?|Extras?|Bonus)\b.*$/i, ' ')
+  // Anniversary / premium disc tails pad past short-title equality (`Macross XX - from
+  // 20th Anniversary Premium`).
+  s = s.replace(
+    /\s+[-–—]\s+from\s+\d{1,2}(?:st|nd|rd|th)\s+anniversary(?:\s+premium)?\b.*$/i,
+    ' '
+  )
+  s = s.replace(/\s+\b(?:anniversary|premium)\s+(?:edition|disc|bd|dvd|box)\b.*$/i, ' ')
+  // Disc remux labels pad the remake-qualifier rest (`Magical Play 3D DVD Remux` vs
+  // AniList `3D Magical Play`) past every containment threshold.
+  s = s.replace(/\b(?:DVD|BD|LD|Blu-?Ray)\s*-?\s*Remux(?:es)?\b/gi, ' ')
+  s = s.replace(/\bRemux(?:es)?\b/gi, ' ')
   // Lupin III 40th-anniversary BD packaging: "Master File" is the disc, not the work.
   // Without this, `Lupin III - Master File 3DCG` never equals AniList `Lupin III 3DCG`.
   s = s.replace(/\bMaster\s+File\b/gi, ' ')
+  // Trailing production year left after noise strip (`Bocchi the Rock! Re:Re: 2024`).
+  // Kept, it pads the remake-qualifier rest past 8 characters and refuses the entry's
+  // own BD when a bilingual line also repeated the subtitle. Bound to 1980–2039 so a
+  // brand year that is the title (`Luger Code 1951`) is not eaten.
+  s = s.replace(/\s+(?:19[89]\d|20[0-3]\d)\s*$/g, ' ')
+  // Creator / staff credit after a dash: `Oval X Over - Hiroyuki Imaishi`. Runs after
+  // the year strip so `… Imaishi 2005` still matches. Both tokens must be long (≥6) so
+  // English arc subtitles (`… Ren - The Rikka Wars`) and `PREFIX - Detective Conan`
+  // documentary lines are not eaten as person names.
+  s = s.replace(/\s+[-–—]\s+[A-Z][a-z]{5,}(?:\s+[A-Z]\.)?\s+[A-Z][a-z]{5,}\s*$/u, ' ')
+  // Hash episode / range markers (`Petit Seka #01-10`) are pack labeling, not title text.
+  // Left in, the folded key becomes `petitseka0110` and misses every AniList spelling.
+  s = s.replace(/#\d{1,3}(?:\s*[-–〜~]\s*\d{1,3})?\b/g, ' ')
+  // Locale/quality stripping can leave a dangling dash (`Luger Code 1951 - VOSTFR` →
+  // `Luger Code 1951 -`); that orphan is not part of the name.
+  s = s.replace(/\s*[-–—:~]+$/g, ' ')
   // Pipe-separated alt title: "Show | Anime Show Alt". Keep the left (primary) name;
   // the right side only lengthens the folded key and trips the remake-qualifier guard.
-  s = s.replace(/\s*[|｜].*$/u, ' ')
+  // Include vertical/presentation forms (`︱` U+FE31) used on adult-index rows
+  // (`Kegareboshi ao ︱ Falling Star Azure`).
+  s = s.replace(/\s*[|｜︱‖∣│¦].*$/u, ' ')
   // Trailing parentheticals: drop aliases and pack markers; keep years and season tags
   // for `stripSeasonWords` (a bare year is already noise-stripped elsewhere).
   s = s.replace(/\s*\(([^)]*)\)\s*$/g, (full, inner) => {
@@ -3339,7 +3606,26 @@ function stripNonBracketNoise (text) {
       // "Laid-Back Camp"). Keeping those fed the remake-qualifier guard a longer folded
       // key and rejected the exact release we wanted. Lowercase descriptive subtitles
       // ("one more time") stay — they are part of the work's name on the release line.
-      if (/[+]/.test(s) || /\b(?:series?|ovas?|specials?|batch|complete)\b/i.test(s)) return ' '
+      //
+      // Exception: `(old OAVs + Comic Deformed Theatre)` names the OVA after the joiner.
+      // Dropping the whole paren left only `Ushio and Tora` and missed the deformed short.
+      if (/[+]/.test(s) || /\b(?:series?|ovas?|specials?|batch|complete)\b/i.test(s)) {
+        const after = String(s)
+          .split(/\s*[+&]\s*/)
+          .pop()
+          ?.trim()
+        if (
+          after &&
+          /^[A-Z]/.test(after) &&
+          foldAlnum(after).length >= 12 &&
+          !/\b(?:ovas?|oads?|specials?|batch|complete|series?|old)\b/i.test(after)
+        ) {
+          return ` ${after} `
+        }
+        return ' '
+      }
+      // Group / encode tags (`neo1024`, `ARR2`) — not work names.
+      if (!/\s/.test(s) && /\d/.test(s) && !/^\d{4}$/.test(s)) return ' '
       if (/^[A-Z]/.test(s) && /[A-Za-z]{3,}/.test(s) && (/\s/.test(s) || s.length >= 6)) return ' '
       if (/[A-Za-z]{3,}/.test(s) && (/\s/.test(s) || s.length >= 6)) return ` ${s} `
       return ' '
@@ -3360,7 +3646,7 @@ function stripNonBracketNoise (text) {
     // Trailing fansub episode dashes: "Show - 01" / "Show - 13v2"
     .replace(/\s[-–]\s*\d{1,3}(?:v\d+)?\b/gi, ' ')
     // Unbracketed tech tokens (ToonsHub-style flat names)
-    .replace(/\b(?:\d{3,4}p|WEB-?DL|WEBRIP|BLURAY|BD(?:RIP)?|HEVC|AVC|AV1|AAC(?:\d(?:\.\d)?)?|FLAC|EAC3|OPUS|X264|X265|H\.?26[45]|10[\s-]?BIT|DUAL(?:-AUDIO)?|MULTI(?:-?SUBS?)?|ENG(?:LISH)?(?:-SUB)?|NF|AMZN|DSNP|CR|HULU)\b/gi, ' ')
+    .replace(/\b(?:\d{3,4}p|WEB-?DL|WEBRIP|BLURAY|BD(?:RIP)?|HEVC|AVC|AV1|AAC(?:\d(?:\.\d)?)?|FLAC|EAC3|OPUS|X264|X265|H\.?26[45]|10[\s-]?BIT|DUAL(?:-AUDIO)?|MULTI(?:-?SUBS?)?|ENG(?:LISH)?(?:-SUB)?|VOSTFR|VOSTF|VFF?|VFQ|NF|AMZN|DSNP|CR|HULU)\b/gi, ' ')
     .replace(/\.(?:mkv|mp4|avi|ts|m2ts|webm)$/i, '')
     .replace(/\s+/g, ' ')
     .trim()
@@ -3369,12 +3655,24 @@ function stripNonBracketNoise (text) {
 export function stripReleaseNoise (title) {
   /** @type {string[]} */
   const bracketed = []
-  const outside = decodeHtmlEntities(String(title || '')).replace(/\[([^\]]*)\]/g, (_, inner) => {
+  // Underscore-joined scene names (`Kouchou_sensei_to_kujira_-_Il_preside…`): spaces for
+  // matching, and `_-_` as a bilingual alt separator (same role as `|`).
+  const decoded = decodeHtmlEntities(String(title || ''))
+    .replace(/_+/g, ' ')
+    .replace(/\s+-\s+/g, ' - ')
+  const outside = decoded.replace(/\[([^\]]*)\]/g, (_, inner) => {
     const kept = bracketTitleContent(inner)
     if (kept) bracketed.push(kept)
     return ' '
   })
-  const stem = stripNonBracketNoise(outside)
+  // Italian / secondary alt after a spaced dash that follows the primary stem, when the
+  // right side is Romance-article Title-ish and the left already looks like a full title.
+  // Deliberately omits English `The` — arc subtitles (`Ren - The Rikka Wars`) must stay.
+  const noAlt = outside.replace(
+    /^(.{8,}?)\s+-\s+((?:Il|La|Le|Les|El|Los|Las|Der|Die|Das)\s+[A-Za-z].+)$/u,
+    '$1'
+  )
+  const stem = stripNonBracketNoise(noAlt)
   // Ordinary scene naming puts the work outside the brackets and the group inside
   // (`[Anime Time] Vinland Saga - 01`). Merging both in prepends the group to the stem,
   // and containment against a short title then fails on the extra words — "Anime Time
@@ -3402,7 +3700,7 @@ export function latinMatchForm (title) {
   if (isUltraShortBrand(stripped)) return stripped
   if (isLatinSearchable(stripped)) return stripped
   // Split on common bilingual separators and pick the longest latin chunk
-  const parts = cleaned.split(/\s*[\/|｜]\s*/)
+  const parts = cleaned.split(/\s*[\/|｜︱‖∣│¦]\s*/u)
   let best = ''
   for (const p of parts) {
     const s = stripCjk(p)
@@ -3492,11 +3790,21 @@ export function seasonHintFromTrailingDigit (media) {
     media.title?.romaji,
     media.title?.english,
     media.title?.userPreferred,
+    media.title?.native,
     ...(media.synonyms || [])
   ].filter(Boolean)
   // Cour/Part splits use expand + partHint; do not invent an S{n} from Part's digit or
   // from a leftover series ordinal ("Oshiri Tantei 7" after stripping "Part 2").
   if (rawTitles.some((t) => /\b(?:part|cour)\s*\d+\b/i.test(String(t)))) return null
+  // Donghua native titles declare the season in CJK (`完美世界 第五季`) where the romaji
+  // is a short `Brand N` below the Latin headToks floor. `normalizeSeasonScript` already
+  // rewrites that into `Season N`; without reading it here every cour past the first
+  // arrived with no seasonHint and no absolute offset, so continuous-numbered packs of
+  // the same production failed the year gate as remakes.
+  for (const title of rawTitles) {
+    const declared = declaredSeasonFromMediaTitle(title)
+    if (Number.isFinite(declared) && declared > 1) return declared
+  }
   for (const title of rawTitles) {
     const m = String(title || '').match(/^(.*[A-Za-z])\s+(\d{1,2})$/)
     if (!m) continue
@@ -3812,6 +4120,73 @@ export function anthologyListsTargetTitle (releaseTitle, targetTitles) {
       }
     }
   }
+  // Unparenthesized festival bills: `3 Short Films: A Bite of Bone/ Anxious Body/ Bird
+  // in the Peninsula`. Same inventory, no wrapping parens, slash-separated.
+  {
+    const bill = String(raw).match(/\b(?:short\s+films?|films?|shorts)\s*:\s*(.+)$/i)
+    if (bill) {
+      const items = bill[1]
+        .split(/\s*\/\s*/)
+        .map((s) => s.trim())
+        .filter((s) => foldAlnum(s).length >= 8)
+      if (items.length >= 3) {
+        for (const t of targetTitles || []) {
+          const want = String(t || '').trim()
+          const wf = foldAlnum(want)
+          if (wf.length < 8) continue
+          if (items.some((item) => foldAlnum(item) === wf)) return true
+        }
+      }
+    }
+  }
+  // Dual packs join two titled works with `&` / `+`:
+  // `[Alex28] Runway de Waratte Mini Anime SP1-42 & Chiyuki no Fashion Check SP1-9`
+  // The headline is the first work; the second is only named after the joiner, so the
+  // primary title gate never sees it. Require both sides to look like titles (≥10 folded)
+  // so a quality tag (`FLAC & AAC`) cannot manufacture a hit.
+  //
+  // `Season 1 + Specials` is not a dual pack — the right half is a pack marker. Segments
+  // that open on season/extra/quality vocabulary are dropped. A shorter segment also
+  // cannot claim a longer target (`Scrap Diary` ⊈ `Scrap Diary 3` / FETISH DOLL).
+  {
+    const PACK_HEAD_RE =
+      /^(?:season\s*\d|specials?|ovas?|oads?|oavs?|movies?|films?|extras?|uncensored|censored|bdrips?|web-?dl|hevc|x26[45]|dvd|bluray|remux)\b/i
+    const dual = raw
+      .replace(/\[[^\]]*\]/g, ' ')
+      .split(/\s*(?:&|\+)\s+/)
+      .map((s) => s.trim())
+      .filter((s) => {
+        const f = foldAlnum(s)
+        if (f.length < 10) return false
+        const head = String(s || '')
+          .replace(/^\(+/, '')
+          .trim()
+        return !PACK_HEAD_RE.test(head)
+      })
+    if (dual.length >= 2) {
+      for (const t of targetTitles || []) {
+        const want = String(t || '').trim()
+        if (want.length < 4) continue
+        const wantF = foldAlnum(want)
+        // Short one-word brands (`Dwelling`) appear as ordinary English inside episode
+        // titles; dual-pack recovery is for named works, not dictionary words.
+        if (wantF.length < 10) continue
+        for (const item of dual) {
+          if (!titlesLooselyMatch(item, want)) continue
+          // Segment must be at least as specific as the target name.
+          if (foldAlnum(item).length >= wantF.length) return true
+        }
+        // Split identity across the joiner: `Green Green DVD Special Footage Pack +
+        // Character DVD` never puts the whole AniList name on one side. Require every
+        // content token of a long target (≥3 tokens, fold ≥16) to appear on the line.
+        const wantToks = releaseIdentityTokens(want).filter((tok) => tok.length >= 3)
+        if (wantToks.length >= 3 && wantF.length >= 16) {
+          const lineToks = new Set(releaseIdentityTokens(raw))
+          if (wantToks.every((tok) => lineToks.has(tok))) return true
+        }
+      }
+    }
+  }
   // Tezuka experimental / sakuhin anthologies that omit the per-film inventory.
   // These volumes are the only public rips of many 1960s shorts (`Memory`, `Jumping`).
   if (
@@ -3826,6 +4201,36 @@ export function anthologyListsTargetTitle (releaseTitle, targetTitles) {
       const wf = foldAlnum(want)
       return !/\s/.test(want) && wf.length >= 4 && wf.length <= 10
     })
+  }
+  // Slash inventories outside parentheses: `3 Short Films: A Bite of Bone/ Anxious Body/
+  // Bird in the Peninsula`. Same job as the parenthetical inventory above.
+  {
+    const parts = raw
+      .replace(/\[[^\]]*\]/g, ' ')
+      .split(/\s*\/\s*/)
+      .map((s) => s.trim())
+      .filter((s) => s.length >= 3)
+    if (parts.length >= 3) {
+      const items = parts.map((p, i) =>
+        i === 0
+          ? p
+              .replace(/^.*?\b(?:short\s+)?films?\s*:\s*/i, '')
+              .replace(/^.*?:\s+/, '')
+              .trim()
+          : p
+      )
+      for (const t of targetTitles || []) {
+        const want = String(t || '').trim()
+        if (want.length < 4) continue
+        const wf = foldAlnum(want)
+        if (wf.length < 8) continue
+        for (const item of items) {
+          if (!item) continue
+          if (foldAlnum(item) === wf) return true
+          if (titlesLooselyMatch(item, want)) return true
+        }
+      }
+    }
   }
   return false
 }
@@ -3852,14 +4257,17 @@ export function anthologyListsTargetTitle (releaseTitle, targetTitles) {
 export function releaseAliasSegments (releaseTitle) {
   const raw = String(releaseTitle || '')
   if (!raw) return []
+  // Leading `[Group]` is the fansub tag, not an alias. Matching it let `[Monorail] Just
+  // Because!` satisfy a film literally titled `Monorail`.
+  const body = raw.replace(/^\s*\[[^\]]*\]\s*/, '')
   const groups = []
   // Delimited groups only. A bare line is the release's own name, and splitting that on
   // punctuation would turn every subtitle into a claim to be a separate work.
-  for (const m of raw.matchAll(/\(([^()]{2,})\)/g)) groups.push(m[1])
-  for (const m of raw.matchAll(/\[([^[\]]{2,})\]/g)) groups.push(m[1])
+  for (const m of body.matchAll(/\(([^()]{2,})\)/g)) groups.push(m[1])
+  for (const m of body.matchAll(/\[([^[\]]{2,})\]/g)) groups.push(m[1])
   // `|` is unambiguous as an alt-title separator in scene names, so the whole line may be
   // split on it — that is how Gecko/HuangSubs attach the romaji name to an English one.
-  if (raw.includes('|')) for (const part of raw.split('|')) groups.push(part)
+  if (body.includes('|')) for (const part of body.split('|')) groups.push(part)
   const out = new Set()
   for (const g of groups) {
     for (const seg of String(g).split(/[,;|/、･·]|\s[-–—]\s/)) {
@@ -3901,6 +4309,115 @@ export function releaseAliasNamesTarget (releaseTitle, targetTitles) {
   for (const seg of releaseAliasSegments(releaseTitle)) {
     const fa = foldAlnum(seg)
     if (fa.length >= 6 && wanted.has(fa)) return true
+  }
+  return false
+}
+
+/**
+ * Scene and product vocabulary. A tail carries these for packaging reasons, so they are
+ * never evidence about *which* work the row is — `Kasumin Season 1` beside a `Kasumin`
+ * headline says nothing at all, and reading `Season` as a word of the tail's own made it
+ * look like a different work.
+ */
+const RELEASE_VOCAB_RE =
+  /^(?:seasons?|parts?|cour|series|complete|batch|movies?|films?|ovas?|oads?|oavs?|onas?|specials?|episodes?|dual|audio|multi|subs?|subbed|dubs?|dubbed|hardsubs?|softsubs?|remux|bluray|bdrip|dvdrip|webrip|webdl|hevc|avc|x264|x265|aac|flac|opus|ddp|uncensored|repack|raws?|vol|volume|disc|extras|english|japanese|chinese|korean)$/
+
+/**
+ * The row's alias tail names a *sibling* of this entry, so the headline is packaging.
+ *
+ * A franchise head that is also the head of every sibling season satisfies the title
+ * gate for all of them at once: the entry's own name is that head with a qualifier
+ * glued on the front, which is suffix containment, which `titlesLooselyMatch` allows.
+ * `Catch! Teenieping` therefore matches Twinkle / Secret / Dessert / Princess Catch!
+ * Teenieping, and season 1's episode 1 was accepted by six entries. Lupin III ⊂ Lupin
+ * III: Part 6 and Kanojo Okarishimasu ⊂ its Date Movie are the same shape — most of the
+ * hand-maintained do-not-assign list is this one defect, filed one show at a time.
+ *
+ * Which of the siblings a row belongs to is written on the row. Web-rip groups publish
+ * under the head and put the real work name in a parenthetical or after a `|`, exactly
+ * the tail `releaseAliasSegments` reads. When that tail names a work and the work is not
+ * this target, the tail is the identity and the head is the container.
+ *
+ * Narrow on purpose, because the containing direction is also how a release legitimately
+ * shortens a subtitled title (`Unlimited Blade Works` for `Fate/stay night: Unlimited
+ * Blade Works`). Four conditions have to hold together:
+ *   - the entry never goes by the headline itself (no fold-equal title), and
+ *   - some target title *is* the headline with ≥3 characters of qualifier in front, and
+ *   - that qualifier appears nowhere on the row — the word this entry owns and its
+ *     siblings do not is the whole evidence that the row is its, so a row that utters
+ *     it is kept whatever else it carries, and
+ *   - the tail names the franchise in different words: it shares a word with the
+ *     headline and adds one of its own. `(Catch! Tiniping)` beside a `Catch! Teenieping`
+ *     headline is a competing spelling of the work; `(Japanese Dub)` and `(Multi-Subs)`
+ *     share nothing and never reach the veto.
+ *
+ * Transliteration is why the tail is compared word-wise rather than by loose match:
+ * Teenieping and Tiniping are the same name and no fold in this file unifies them.
+ *
+ * A tail that *is* this entry under another spelling is not a sibling, so the test
+ * against the target's own names is the loose one, not the exact one
+ * `releaseAliasNamesTarget` uses. `[Royal Space Force Wings of the Honneamise]` sits
+ * beside a `Honneamise no Tsubasa` headline with the entry filed as `Royal Space Force:
+ * The Wings of Honnêamise` — a word order and an article apart, and the same film.
+ *
+ * That reprieve cannot be granted on the strength of the very containment being judged,
+ * or nothing is ever vetoed: `Catch! Tiniping` loosely matches `Banjjagbanjjag Catch!
+ * Tiniping` for the same reason the headline matched it. So a tail that relates to the
+ * entry's name only by wearing a qualifier in front of it is not a spelling of the
+ * entry — it is the head again, and the veto stands.
+ *
+ * @param {string} releaseTitle full release line
+ * @param {string} headline the parsed title the gate matched on
+ * @param {string[]} targetTitles
+ * @returns {boolean}
+ */
+export function releaseAliasNamesSibling (releaseTitle, headline, targetTitles) {
+  if (!releaseTitle || !targetTitles?.length) return false
+  const head = foldAlnum(headline)
+  if (head.length < 6) return false
+  const rowFold = foldAlnum(releaseTitle)
+  /** `inner` is `outer` with ≥3 characters of qualifier glued on the front. */
+  const qualifiedSuffixOf = (inner, outer) =>
+    outer.length - inner.length >= 3 && outer.endsWith(inner)
+  const owned = new Set()
+  const qualifiers = []
+  for (const t of targetTitles) {
+    const fa = foldAlnum(t)
+    if (!fa) continue
+    // The entry goes by the bare head. Then the head is its identity, not a container.
+    if (fa === head) return false
+    if (fa.length >= 6) owned.add(fa)
+    if (qualifiedSuffixOf(head, fa)) qualifiers.push(fa.slice(0, fa.length - head.length))
+  }
+  if (!qualifiers.length) return false
+  // Row says `Twinkle` — it is Twinkle's, and the head is beside the point.
+  for (const q of qualifiers) if (rowFold.includes(q)) return false
+
+  const words = (s) =>
+    new Set(
+      String(s || '')
+        .split(/[^a-z0-9]+/i)
+        .map((w) => foldAlnum(w))
+        .filter((w) => w.length >= 4 && !RELEASE_VOCAB_RE.test(w))
+    )
+  const headWords = words(headline)
+  if (!headWords.size) return false
+  for (const seg of releaseAliasSegments(releaseTitle)) {
+    const fa = foldAlnum(seg)
+    if (fa.length < 10 || fa === head || owned.has(fa)) continue
+    let shared = false
+    let ofItsOwn = false
+    for (const w of words(seg)) {
+      if (headWords.has(w)) shared = true
+      else ofItsOwn = true
+    }
+    if (!(shared && ofItsOwn)) continue
+    const namesThisEntry = targetTitles.some((t) => {
+      const ft = foldAlnum(t)
+      return ft && !qualifiedSuffixOf(fa, ft) && titlesLooselyMatch(seg, t)
+    })
+    if (namesThisEntry) continue
+    return true
   }
   return false
 }
@@ -4121,10 +4638,15 @@ function tokenPermutationMatch (a, b) {
     .filter(Boolean)
   const ta = toks(a)
   const tb = toks(b)
-  if (ta.length < 4 || ta.length !== tb.length) return false
+  // Three tokens cover `Magical Play 3D` ↔ `3D Magical Play`. Four was the original floor
+  // for long Italian reorderings; keep that stricter length bar when ≥4.
+  if (ta.length < 3 || ta.length !== tb.length) return false
+  if (!ta.every((t) => t.length >= 2)) return false
   const sa = [...ta].sort()
   const sb = [...tb].sort()
-  if (sa.join('').length < 16) return false
+  const joined = sa.join('')
+  if (ta.length === 3 && joined.length < 12) return false
+  if (ta.length >= 4 && joined.length < 16) return false
   if (ta.join('') === tb.join('')) return false
   return sa.every((t, i) => t === sb[i])
 }
@@ -4172,13 +4694,32 @@ function matchForms (title) {
     forms.stripped = stripped
     forms.season = stripped.season
     forms.body = foldAlnum(stripped.body || latin)
+    // Scene lines write "X the Movie" while AniList often drops the article
+    // ("New Initial D Movie: BATTLE DIGEST"). Keep both folds so either spelling hits.
+    // Cataloguing "X the Movie: Subtitle" (Doraemon) also needs the Movie label itself
+    // dropped — but only when it introduces a subtitle or ends the stem, so a title
+    // that is genuinely about a movie keeps the word mid-name.
+    const noTheMovie = latin.replace(/\bthe\s+(?=movie\b|film\b)/gi, '')
+    const noMovieCatalog = latin.replace(/\b(?:the\s+)?movies?\b(?=\s*[:：]|$)/gi, ' ')
+    // Mid-title film label: `Otoppe Movie Papa Don't Cry` ↔ AniList `Otoppe: Papa Don't Cry`.
+    const noMovieWord = latin.replace(/\b(?:gekijouban|movies?|films?)\b/gi, ' ')
     forms.keys = [
       foldAlnum(latin),
       foldRomanization(latin),
       foldLongVowels(latin),
       softHepburnFold(latin),
       foldParticles(latin).replace(/\s+/g, ''),
-      compactCompounds(latin).replace(/\s+/g, '')
+      foldMatchFillers(latin).replace(/\s+/g, ''),
+      foldMatchFillerPlurals(latin).replace(/\s+/g, ''),
+      foldAlnum(foldVsVersus(latin)),
+      foldAlnum(foldSecondIi(latin)),
+      foldAlnum(foldZhuanChuan(latin)),
+      // Capcom OVA typo seen on scene rows (`Darkstlakers` ↔ `Darkstalkers`).
+      foldAlnum(latin.replace(/\bdarkstlakers?\b/gi, 'darkstalkers')),
+      compactCompounds(latin).replace(/\s+/g, ''),
+      foldAlnum(noTheMovie),
+      foldAlnum(noMovieCatalog),
+      foldAlnum(noMovieWord)
     ].filter((k) => k.length >= 5)
   }
   if (MATCH_FORM_CACHE_OFF) return forms
@@ -4239,6 +4780,14 @@ export function titlesLooselyMatch (a, b) {
   if (!la || !lb) return false
   const shortOk = (fa.short || fa.searchable) && (fb.short || fb.searchable)
   if (!shortOk) return false
+
+  // Stated Part/Cour markers that disagree — `Lupin III Part I` must not contain-match
+  // `Lupin III: Part III` just because `parti` is a fold prefix of `partiii`.
+  {
+    const pa = statedPartNumber(la)
+    const pb = statedPartNumber(lb)
+    if (pa != null && pb != null && pa !== pb) return false
+  }
 
   // Season-normalized bodies: "Show S2" ↔ "Show 2nd Season" ↔ "Show Season 2"
   // Exact fold equality only (incl. K/X/F); containment stays gated below.
@@ -4367,6 +4916,50 @@ export function titlesLooselyMatch (a, b) {
     }
   }
 
+  // Two-token short synonyms as consecutive tokens in the longer side:
+  // `IQ Psycho` inside `Telepathist IQ Psycho OVA`. Length-bounded so ordinary
+  // two-word crumbs (`Love Song`) cannot claim every release that utters them.
+  {
+    for (const [shortF, longF] of [
+      [fa, fb],
+      [fb, fa]
+    ]) {
+      const st = String(shortF.latin || '')
+        .trim()
+        .split(/\s+/)
+        .filter(Boolean)
+      if (st.length !== 2) continue
+      const sk = foldAlnum(shortF.latin)
+      if (sk.length < 7 || sk.length > 11) continue
+      const longToks = String(longF.latin || '')
+        .split(/[^a-z0-9]+/i)
+        .map((t) => foldAlnum(t))
+        .filter(Boolean)
+      // Longer side must carry real head text beyond the two-token nick (`Telepathist …
+      // IQ Psycho`), not an episode title that merely utters the phrase.
+      if (longToks.length < 3) continue
+      const a = foldAlnum(st[0])
+      const b = foldAlnum(st[1])
+      // Refuse when the two-token phrase is the *whole* of a short English title that is
+      // also an ordinary episode-name crumb (`Self Portrait` inside Cat's Eye).
+      if (/^(?:self|dad|mom|love|death|life|girl|boy|dark|blue|red|last|first|next)$/i.test(st[0])) {
+        continue
+      }
+      // `THE FOOL !` / `The Dark` — article + short noun is an episode-title crumb mid-line
+      // (`Lord of Mysteries … The Fool` against Kawamoto-adjacent `THE FOOL !`).
+      if (/^(?:the|a|an)$/i.test(st[0]) && foldAlnum(st[1]).length <= 6) continue
+      for (let i = 0; i < longToks.length - 1; i++) {
+        // Must sit after a head token (`Telepathist IQ Psycho`), not be the head of a
+        // subtitled work (`Dr. Stone` ⊂ `Dr. STONE: RYUSUI`).
+        if (i === 0) continue
+        if (longToks[i] === a && longToks[i + 1] === b) {
+          if (seasonsConflict()) return false
+          return true
+        }
+      }
+    }
+  }
+
   const keysA = fa.keys
   const keysB = fb.keys
 
@@ -4374,8 +4967,48 @@ export function titlesLooselyMatch (a, b) {
     for (const kb of keysB) {
       if (ka === kb) return true
 
-      // Short titles: equality only (prevents "One" ⊂ "One Piece", "Kai" ⊂ …)
-      if (ka.length < 10 || kb.length < 10) continue
+      // Short titles: equality only (prevents "One" ⊂ "One Piece", "Kai" ⊂ …).
+      // Exception: an 8–9 char nick that is the *whole suffix* of a much longer official
+      // title (`Petit Seka` ⊂ `Project Sekai: Colorful Stage! Petit Seka`).
+      if (ka.length < 10 || kb.length < 10) {
+        const shortKey = ka.length <= kb.length ? ka : kb
+        const longKey = ka.length > kb.length ? ka : kb
+        if (
+          shortKey.length >= 8 &&
+          shortKey.length < 10 &&
+          longKey.endsWith(shortKey) &&
+          longKey.length - shortKey.length >= 10
+        ) {
+          if (seasonsConflict()) return false
+          return true
+        }
+        // Same colon-alternate waiver as the remake guard, for 8–9 char heads
+        // (`Candy Boy` ↔ `Candy Boy: Side Story For Archive`).
+        if (
+          shortKey.length >= 8 &&
+          shortKey.length < 10 &&
+          longKey.startsWith(shortKey) &&
+          longKey.length - shortKey.length >= 8 &&
+          colonAlternateSubtitleRest(la, lb, shortKey)
+        ) {
+          if (seasonsConflict()) return false
+          return true
+        }
+        // Volume/side disc labels on short heads after VS↔Versus fold:
+        // `A-Ko The VS` ⊂ `A-Ko The Versus: Blue Side` → rest `blueside`.
+        if (
+          shortKey.length >= 8 &&
+          shortKey.length < 10 &&
+          longKey.startsWith(shortKey) &&
+          /^(?:blue|grey|gray|red|black|white|green|gold)side\d*$/i.test(
+            longKey.slice(shortKey.length)
+          )
+        ) {
+          if (seasonsConflict()) return false
+          return true
+        }
+        continue
+      }
 
       if (ka.includes(kb) || kb.includes(ka)) {
         const shorter = Math.min(ka.length, kb.length)
@@ -4395,9 +5028,21 @@ export function titlesLooselyMatch (a, b) {
             // brand (`momentarylily`) plus `Episode 14` was rejected here before that
             // guard could see it, so the SPECIAL synonym never matched its own TV-slot
             // release (`Momentary Lily - 14`).
+            //
+            // Extras markers are the same shape: `Ningyo no Kizu OVA` is the entry itself
+            // under an OVA label, not a remake of `Ningyo no Kizu`. Without this, every
+            // short-title OVA whose AniList name omits the marker was refused as soon as
+            // the release wrote it.
             if (longKey.startsWith(shortKey) && longKey.length - shortKey.length >= 3) {
               const rest = longKey.slice(shortKey.length)
-              if (!rest.startsWith('episode')) continue
+              if (
+                !rest.startsWith('episode') &&
+                !/^(?:ovas?|oads?|oavs?|specials?|sps?|minis?(?:anime)?)$/i.test(rest) &&
+                !/^(?:blue|grey|gray|red|black|white|green|gold)side\d*$/i.test(rest) &&
+                !colonAlternateSubtitleRest(la, lb, shortKey)
+              ) {
+                continue
+              }
             }
             if (longKey.endsWith(shortKey)) {
               const rest = longKey.length - shortKey.length
@@ -4409,9 +5054,16 @@ export function titlesLooselyMatch (a, b) {
           // Exception: "…final" ⊂ "…finalepisode…" is the same finale ONA subtitle
           // ("Eureka Seven AO Final" vs "…Final Episode - Lord Don't Slow Me Down"),
           // not a remake qualifier.
+          // Volume/side labels (`Blue Side`, `Grey Side`) are disc names of the same
+          // OVA (`A-Ko The Versus: Blue Side`), not remakes.
           if (longKey.startsWith(shortKey) && longKey.length - shortKey.length >= 8) {
             const rest = longKey.slice(shortKey.length)
             if (rest.startsWith('episode')) return true
+            if (/^(?:blue|grey|gray|red|black|white|green|gold)side\d*$/i.test(rest)) return true
+            // Official AniList alternate subtitle (`TWO ON THE ROAD: Itsumo Futari de`)
+            // is not a remake qualifier. Product-type subtitles (`…: Mittsu no Kiraboshi
+            // - The Animation`) still separate the OVA from its parent TV head.
+            if (colonAlternateSubtitleRest(la, lb, shortKey)) return true
             continue
           }
           return true
@@ -4422,6 +5074,7 @@ export function titlesLooselyMatch (a, b) {
           if (longKey.startsWith(shortKey) && longKey.length - shortKey.length >= 8) {
             const rest = longKey.slice(shortKey.length)
             if (rest.startsWith('episode')) return true
+            if (colonAlternateSubtitleRest(la, lb, shortKey)) return true
             continue
           }
           return true
@@ -4430,6 +5083,191 @@ export function titlesLooselyMatch (a, b) {
         if (shorter >= 12 && shorter / longer >= 0.6) return true
         if (shorter >= 16 && shorter / longer >= 0.5) return true
       }
+    }
+  }
+
+  // Trailing bare format tag on one side only: `Six Angels ONA` ↔ `Six Angels`.
+  // Pack ranges after the tag (`ONA 01-06`) are disc labeling, not a different work.
+  // Both sides carrying the tag (`… OVA` ↔ `… OVA`) keep equality above. Numbered
+  // parent episodes that match an extras entry via this path are refused later by
+  // `releaseIsBareExtrasParent`. CM/PV are the same shape for collab commercials
+  // (`Evangelion x KATE CM` ↔ fansub `Evangelion x Kate Tokyo: …`).
+  {
+    const FORMAT_TAIL =
+      /\s+(?:ONAs?|OVAs?|OADs?|OAVs?|Specials?|CMs?|PVs?)(?:\s+\d{1,3}(?:\s*[-–〜~]\s*\d{1,3})?)?\s*$/i
+    for (const [longL, shortL] of [
+      [la, lb],
+      [lb, la]
+    ]) {
+      if (!FORMAT_TAIL.test(longL) || FORMAT_TAIL.test(shortL)) continue
+      const trimmed = longL.replace(FORMAT_TAIL, '').replace(/\s+/g, ' ').trim()
+      if (!trimmed) continue
+      if (foldAlnum(trimmed) === foldAlnum(shortL)) return true
+      if (normalizeLeadingNumberWord(foldAlnum(trimmed)) === normalizeLeadingNumberWord(foldAlnum(shortL))) {
+        return true
+      }
+      // Collab commercial: after dropping CM/PV, require a Brand×Partner stem that is a
+      // real prefix of the longer release (not a lone franchise crumb).
+      const tf = foldAlnum(trimmed)
+      const sf = foldAlnum(shortL)
+      if (
+        tf.length >= 12 &&
+        /\bx\b/i.test(trimmed) &&
+        sf.startsWith(tf) &&
+        sf.length - tf.length >= 3
+      ) {
+        if (seasonsConflict()) return false
+        return true
+      }
+    }
+  }
+
+  // Leading number-word ↔ digit: `Six Angels` ↔ `6 Angels`. Same token multiset after
+  // normalizing the head number; refuses longer titles that merely contain the digit.
+  {
+    const na = normalizeLeadingNumberWord(foldAlnum(sa.body || la))
+    const nb = normalizeLeadingNumberWord(foldAlnum(sb.body || lb))
+    // `6angels` is 7 chars; keep a floor so one-digit brands (`6`) cannot match everything.
+    if (na && nb && na === nb && na.length >= 7) {
+      if (seasonsConflict()) return false
+      return true
+    }
+  }
+
+  // Director / staff credit after a dash: `Oval X Over - Hiroyuki Imaishi` ↔ `Oval x Over`.
+  // Kept out of `latinMatchForm` so arc tails and work names after a dash survive.
+  {
+    for (const [longL, shortL] of [
+      [la, lb],
+      [lb, la]
+    ]) {
+      if (!longerIsStaffCreditOf(longL, shortL)) continue
+      if (seasonsConflict()) return false
+      return true
+    }
+  }
+
+  return false
+}
+
+/**
+ * Longer latin is exactly `short - Given Family` (or Given Middle Family): a staff
+ * credit, not an arc/work subtitle. Arc lines lead with The/A/An or use work words
+ * (`Detective Conan`, `The Rikka Wars`).
+ *
+ * @param {string} longLatin
+ * @param {string} shortLatin
+ * @returns {boolean}
+ */
+function longerIsStaffCreditOf (longLatin, shortLatin) {
+  const m = String(longLatin || '').match(
+    /^(.*?)\s+[-–—]\s+([A-Z][a-z]+(?:\s+[A-Z][a-z.]+){1,2})\s*$/u
+  )
+  if (!m) return false
+  if (foldAlnum(m[1]) !== foldAlnum(shortLatin)) return false
+  const toks = m[2].split(/\s+/).filter(Boolean)
+  if (toks.length < 2 || toks.length > 3) return false
+  if (/^(?:The|A|An)$/i.test(toks[0])) return false
+  for (const t of toks) {
+    if (
+      /^(?:Detective|Wars?|Saga|Story|Tales?|Movie|Film|Episode|Part|Side|Special|Chronicles?|Adventures?|Legends?|Return|Final|Rebirth|Versus|Vs)$/i.test(
+        t
+      )
+    ) {
+      return false
+    }
+  }
+  return true
+}
+
+/**
+ * Remake-qualifier rest is only an AniList alternate subtitle after a colon
+ * (`TWO ON THE ROAD: Itsumo Futari de`), not a product-type or story-arc subtitle
+ * (`Detective Conan: The Story of Ai Haibara`, `Otome…: … The Animation`).
+ *
+ * @param {string} la
+ * @param {string} lb
+ * @param {string} shortKey
+ * @returns {boolean}
+ */
+function colonAlternateSubtitleRest (la, lb, shortKey) {
+  for (const [longL, shortL] of [
+    [la, lb],
+    [lb, la]
+  ]) {
+    const m = String(longL || '').match(/^(.+?)\s*[:：]\s+(.+)$/)
+    if (!m) continue
+    if (foldAlnum(m[1]) !== shortKey) continue
+    // Short side must be exactly the head — not `Head Movies` via a Movie-stripped key.
+    if (foldAlnum(shortL) !== shortKey) continue
+    const sub = m[2]
+    // Tiny alternate tags (`Dr. STONE: RYUSUI`) are remake/arc identity, not soft aliases.
+    if (foldAlnum(sub).length < 10) continue
+    if (/\b(?:the\s+animation|ovas?|oads?|movies?|films?|specials?)\b/i.test(sub)) continue
+    if (/^(?:the\s+)?(?:story|tale|ballad|legend|chronicles?|saga)\b/i.test(sub)) continue
+    if (/\bmonogatari\b/i.test(sub)) continue
+    return true
+  }
+  return false
+}
+
+/** @type {Record<string, string>} */
+const LEADING_NUMBER_WORDS = {
+  one: '1',
+  two: '2',
+  three: '3',
+  four: '4',
+  five: '5',
+  six: '6',
+  seven: '7',
+  eight: '8',
+  nine: '9',
+  ten: '10',
+  eleven: '11',
+  twelve: '12'
+}
+
+/**
+ * Fold a leading number-word to its digit so `Six Angels` and `6 Angels` share a key.
+ * @param {string} folded already foldAlnum'd
+ */
+function normalizeLeadingNumberWord (folded) {
+  const s = String(folded || '')
+  if (!s) return ''
+  for (const [word, digit] of Object.entries(LEADING_NUMBER_WORDS)) {
+    if (s.startsWith(word) && s.length > word.length) {
+      return digit + s.slice(word.length)
+    }
+  }
+  return s
+}
+
+/**
+ * True when the release line is two of the entry's own titles stuck together.
+ *
+ * Scene rows sometimes prefix a compacted English synonym onto the romaji
+ * (`Endsky Tsui no Sora` = `End Sky` + `Tsui no Sora`). Containment then reads the
+ * prefix as a remake qualifier and refuses. Exact concatenation of two folded titles
+ * from the match bag is unambiguous — random franchise crumbs cannot satisfy it.
+ *
+ * @param {string} releaseTitle
+ * @param {string[]} targetTitles
+ */
+export function releaseIsTitleConcatenation (releaseTitle, targetTitles) {
+  const rel = foldAlnum(latinMatchForm(releaseTitle) || releaseTitle)
+  if (!rel || rel.length < 12) return false
+  const folds = [...new Set(
+    (targetTitles || [])
+      .map((t) => foldAlnum(latinMatchForm(t) || t))
+      .filter((f) => f && f.length >= 5)
+  )]
+  for (let i = 0; i < folds.length; i++) {
+    for (let j = 0; j < folds.length; j++) {
+      if (i === j) continue
+      const a = folds[i]
+      const b = folds[j]
+      if (a.length < 5 || b.length < 6) continue
+      if (rel === a + b || rel === b + a) return true
     }
   }
   return false
@@ -4451,11 +5289,23 @@ export function titlesLooselyMatch (a, b) {
  */
 export function releaseSeasonSpan (title) {
   const t = normalizeSeasonScript(title)
-  const range = t.match(/\bSeasons?\s*(\d{1,2})\s*[-–]\s*(\d{1,2})\b/i)
+  // Plural only: "Seasons 1-3" is a pack. Singular "Season 2 - 05" is episode adjacency
+  // (Season 2, episode 05) — treating it as a span soft-accepted every S2E05 as a pack.
+  const range = t.match(/\bSeasons\s*(\d{1,2})\s*[-–]\s*(\d{1,2})\b/i)
   if (range) return { lo: Math.min(+range[1], +range[2]), hi: Math.max(+range[1], +range[2]) }
   // "S01-S04" is the same statement as "Seasons 1-4" — both ends carry the S.
   const sRange = t.match(/\bS\s*(\d{1,2})\s*[-–]\s*S\s*(\d{1,2})\b/i)
   if (sRange) return { lo: Math.min(+sRange[1], +sRange[2]), hi: Math.max(+sRange[1], +sRange[2]) }
+  // "season 1 & 2" / "Season 1 and 2" — the second number often has no Season/S marker.
+  const andRange = t.match(
+    /\bSeasons?\s*(\d{1,2})\s*(?:&|and|\+|\/)\s*(?:Seasons?\s*)?(\d{1,2})\b/i
+  )
+  if (andRange) {
+    return {
+      lo: Math.min(+andRange[1], +andRange[2]),
+      hi: Math.max(+andRange[1], +andRange[2])
+    }
+  }
   const seasons = [...t.matchAll(/\bS(?:eason)?\s*(\d{1,2})\b/gi)].map((m) => Number(m[1])).filter((n) => n > 0)
   const joined = /\bS(?:eason)?\s*\d{1,2}\s*[+&~]/i.test(t)
   if (joined && seasons.length >= 2) return { lo: Math.min(...seasons), hi: Math.max(...seasons) }
@@ -4527,12 +5377,16 @@ export function releaseSeasonFromTitle (title) {
   // Only when exactly one season is named. Several means a multi-season pack, and deciding
   // those is `releaseSeasonSpan`'s job — picking one of them here would reject a release
   // that genuinely contains the wanted season.
+  //
+  // Plural "Seasons 1-3" is that pack form. Singular "Season 2 - 15" is season 2 with
+  // episode 15 — do not treat the hyphen as a multi-season range here, or the worded
+  // season is skipped and the episode digit is misread as season 15.
   const worded = [...new Set(
     [...raw.matchAll(/\b(?:seasons?|saison|stagione|temporada|staffel)\s*(\d{1,2})\b/gi)]
       .map((m) => Number(m[1]))
       .filter((n) => n > 0)
   )]
-  if (worded.length === 1 && !/\bseasons?\s*\d{1,2}\s*[-–]\s*\d{1,2}/i.test(raw)) {
+  if (worded.length === 1 && !/\bseasons\s*\d{1,2}\s*[-–]\s*\d{1,2}/i.test(raw)) {
     return worded[0]
   }
   // Group tags are not title text, and leaving them in makes a one-letter title look
@@ -4593,6 +5447,8 @@ const RELEASE_NUMBER_NOISE = [
   /\b\d\.\d\b/g,
   /\bv\d\b/gi,
   /\bx?26[45]\b/gi,
+  // Anthology inventory counts (`3 Short Films: …`) — not Steins;Gate 0.
+  /\b\d{1,2}\s+(?:short\s+)?(?:films?|movies?|ovas?|specials?|episodes?|shorts?)\b/gi,
   // Batch coverage. Tilde is unambiguous; a dash needs both sides padded, or
   // "Steins;Gate 0 - 05" reads as a range and the sequel marker disappears.
   /\b\d{1,4}\s*[~–—]\s*\d{1,4}\b/g,
@@ -4711,6 +5567,22 @@ function isOneWordBrandTitle (t) {
 }
 
 /**
+ * `The Bathroom` / `THE FOOL !` collapse to one content word once articles are dropped.
+ * Same collision class as a bare one-word brand once that word sits mid-line in an
+ * unrelated episode title (`Hanako-kun of the Bathroom`, `… The Fool`).
+ * @param {string} t
+ */
+function isArticleCollapsedOneWordBrand (t) {
+  const collapsed = foldMatchFillers(String(t || ''))
+    .trim()
+    .split(/\s+/)
+    .filter(Boolean)
+  if (collapsed.length !== 1) return false
+  const k = foldAlnum(collapsed[0])
+  return k.length >= 6 && k.length <= 9
+}
+
+/**
  * The word a release carries that no target title explains, when the *only* thing the
  * release matched on was a bare one-word brand title.
  *
@@ -4745,9 +5617,19 @@ export function unaccountedBrandContext (releaseTitle, targetTitles) {
   if (!releaseTitle || !targetTitles?.length) return null
   const matching = targetTitles.filter((t) => titlesLooselyMatch(releaseTitle, t))
   // Nothing matched, or something richer than a bare brand did — not this branch's doing.
-  if (!matching.length || !matching.every(isOneWordBrandTitle)) return null
+  if (
+    !matching.length ||
+    !matching.every((t) => isOneWordBrandTitle(t) || isArticleCollapsedOneWordBrand(t))
+  ) {
+    return null
+  }
 
-  const brands = new Set(matching.map((t) => matchForms(t).body || foldAlnum(matchForms(t).latin)))
+  const brands = new Set(
+    matching.map((t) => {
+      if (isOneWordBrandTitle(t)) return matchForms(t).body || foldAlnum(matchForms(t).latin)
+      return foldAlnum(foldMatchFillers(t))
+    })
+  )
   const accounted = new Set(targetTitles.flatMap((t) => releaseIdentityTokens(t)))
   // Particles survive here (`releaseIdentityTokens` drops them) — they are the signal.
   const toks = releaseTokensWithParticles(releaseTitle)
@@ -4760,6 +5642,15 @@ export function unaccountedBrandContext (releaseTitle, targetTitles) {
     if (GENITIVE_PARTICLE_RE.test(toks[i - 1] || '') && content(toks[i - 2])) return toks[i - 2]
     // "<brand> of <word>" — the English rendering of the same construction.
     if (/^of$/.test(toks[i + 1] || '') && content(toks[i + 2])) return toks[i + 2]
+    // "<word> of [the] <brand>" — episode titles that merely mention the brand
+    // (`Hanako-kun of the Bathroom` against the short film `The Bathroom`).
+    // Walk left past short honorific crumbs (`kun`/`san`/`chan`) to the content head.
+    if (/^the$/.test(toks[i - 1] || '') && /^of$/.test(toks[i - 2] || '')) {
+      for (let j = i - 3; j >= 0 && j >= i - 6; j--) {
+        if (content(toks[j])) return toks[j]
+      }
+    }
+    if (/^of$/.test(toks[i - 1] || '') && content(toks[i - 2])) return toks[i - 2]
   }
   return null
 }
@@ -5031,6 +5922,70 @@ function bodiesMatchExactly (a, b) {
   return !!fa && !!fb && fa === fb
 }
 
+/**
+ * The release names a cour-specific synonym of a Part 2+ entry, not the bare franchise
+ * / shared-arc head that the prior cour also uses.
+ *
+ * English AniList titles are often `ORIENT Part 2` while Erai ships
+ * `Orient - Awajishima Gekitou-hen - 01`. The Part gate must not refuse that line, but
+ * must still refuse `Orient - 01` and `Dr. Stone - New World - 01` (Part 1 of a shared
+ * arc). Expand's Part-stripped body (`dr stone new world`) is the shared-arc shape —
+ * matching only that does not count.
+ *
+ * @param {string} releaseTitle
+ * @param {string[]} targetTitles
+ * @param {number} [wantPart]
+ * @returns {boolean}
+ */
+export function releaseNamesCourNativePart (releaseTitle, targetTitles, wantPart) {
+  if (!(Number(wantPart) > 1)) return false
+  const cleaned = stripTrailingMatchNoise(stripReleaseNoise(releaseTitle))
+  if (!cleaned) return false
+  const releaseFold = foldAlnum(cleaned)
+  for (const t of targetTitles || []) {
+    if (Number(partSplitNumber(t)) > 0) continue
+    const tKey = foldAlnum(stripSeasonWords(t).body || t)
+    if (!tKey || tKey.length < 10) continue
+    // Exact body (Awajishima) or the release stacks the distinctive arc name next to a
+    // franchise gloss — Tangmen's `[Chongfan Haotian][Soul Land]` cleans to both.
+    const exact = bodiesMatchExactly(cleaned, t)
+    const stacked = !exact && releaseFold.includes(tKey)
+    if (!exact && !stacked) continue
+    let sharedBare = false
+    for (const u of targetTitles || []) {
+      if (!(Number(partSplitNumber(u)) > 1)) continue
+      const bare = foldAlnum(stripSeasonWords(u).body || u)
+      if (bare && bare === tKey) {
+        sharedBare = true
+        break
+      }
+    }
+    if (!sharedBare) return true
+  }
+  return false
+}
+
+/**
+ * AniList often titles short mini-ONA as `{head} Mini Anime` while fansubs insert the
+ * full parent between the bookends: `2.43 • Seiin Koukou Danshi Volley-bu - Mini Anime`.
+ * Contiguous fold equality cannot see that; requiring the head *and* a mini marker does.
+ *
+ * @param {string} releaseTitle
+ * @param {string} targetTitle
+ * @returns {boolean}
+ */
+function releaseNamesMiniAnimeBookends (releaseTitle, targetTitle) {
+  const m = String(targetTitle || '')
+    .trim()
+    .match(/^(.*?)[\s:_-]+(?:Mini(?:\s+Anime)?|ミニアニメ)\s*$/iu)
+  if (!m) return false
+  const head = foldAlnum(m[1])
+  if (head.length < 3) return false
+  const line = String(releaseTitle || '')
+  if (!/\bmini(?:\s*anime)?\b/i.test(line) && !/ミニ/.test(line)) return false
+  return foldAlnum(line).includes(head)
+}
+
 export function releaseMatchesTargetTitles (releaseTitle, targetTitles, opts = {}) {
   if (!releaseTitle || !targetTitles?.length) return false
   const wantSeason = Number(opts.seasonHint)
@@ -5056,10 +6011,49 @@ export function releaseMatchesTargetTitles (releaseTitle, targetTitles, opts = {
   if (unaccountedTitleIdentityNumber(releaseTitle, targetTitles)) return false
   // And the reverse: a year-branded remake must not accept a bare parent line.
   if (missingTitleIdentityNumber(releaseTitle, targetTitles)) return false
+  // Two of the entry's own names concatenated (`Endsky` + `Tsui no Sora` for synonym
+  // `End Sky` beside the romaji). foldAlnum already glues spaces, so spaced synonyms
+  // match their compacted release form.
+  if (releaseIsTitleConcatenation(releaseTitle, targetTitles)) return true
   // Compare against parsed anime title when possible — caller may pass full Nyaa line;
   // fold still works on full lines but prefer matching the anime stem portion.
+  const seasonSpan = releaseSeasonSpan(releaseTitle)
+  const seasonSpanCoversWant =
+    !!seasonSpan &&
+    Number.isFinite(wantSeason) &&
+    wantSeason > 0 &&
+    wantSeason >= seasonSpan.lo &&
+    wantSeason <= seasonSpan.hi
   return targetTitles.some((t) => {
-    if (!titlesLooselyMatch(releaseTitle, t)) return false
+    let matched =
+      titlesLooselyMatch(releaseTitle, t) || releaseNamesMiniAnimeBookends(releaseTitle, t)
+    // Multi-season pack naming the franchise head (`You Yao | Are you OK (S01-S02)` for
+    // `You Yao 2`). The trailing digit / `2nd Season` on the target is season identity;
+    // the pack declares coverage via the span instead. Without this the head never
+    // loosely-matches and the only on-index rip of the season stays `no_match`.
+    if (!matched && seasonSpanCoversWant) {
+      const head = String(t || '')
+        .replace(/\b(?:\d+(?:st|nd|rd|th)\s+seasons?|seasons?\s*\d{1,2}|S\d{1,2})\s*$/i, '')
+        .replace(/\s+\d{1,2}\s*$/u, '')
+        .replace(/\s+/g, ' ')
+        .trim()
+      if (head.length >= 6 && foldAlnum(head) !== foldAlnum(t)) {
+        matched = titlesLooselyMatch(releaseTitle, head)
+        // A CJK alias sitting beside the latin head (`有药 | You Yao | …`) poisons
+        // matchForms; strip CJK runs and retry on the latin remainder.
+        if (!matched) {
+          // A CJK alias sitting beside the latin head (`有药 | You Yao | …`) poisons
+          // matchForms; strip CJK runs and drop the orphan `|` left behind.
+          const cleaned = String(releaseTitle)
+            .replace(/[\u3040-\u30ff\u3400-\u9fff\uf900-\ufaff\uac00-\ud7af]+/g, ' ')
+            .replace(/^(\[[^\]]*\])\s*\|\s*/, '$1 ')
+            .replace(/\s+/g, ' ')
+            .trim()
+          matched = titlesLooselyMatch(cleaned, head)
+        }
+      }
+    }
+    if (!matched) return false
     const partAligned =
       Number.isFinite(wantPart) &&
       wantPart > 1 &&
@@ -5079,15 +6073,13 @@ export function releaseMatchesTargetTitles (releaseTitle, targetTitles, opts = {
       // A multi-season pack ("S01-S04") states several seasons at once and holds the
       // wanted one inside; reading a single season off it discards a release that
       // genuinely contains the target. Same waiver `resolve` already applies downstream.
-      const seasonSpan = releaseSeasonSpan(releaseTitle)
-      const seasonSpanCovers = !!seasonSpan && wantSeason >= seasonSpan.lo && wantSeason <= seasonSpan.hi
       // Both identity waivers, not just the Arabic one. `Combattler V` ends in a Roman
       // numeral that `releaseSeasonFromTitle` lifts as season 5, so an S1 target refused
       // every release of the only season that exists — the whole show, unreachable.
       // `resolve` already guards this at its own season gate, but the title gate runs
       // first and returns `no_match` long before that line is reached.
       if (
-        !seasonSpanCovers &&
+        !seasonSpanCoversWant &&
         !arabicSeasonIsTitleIdentity(releaseTitle, targetTitles, releaseSeason) &&
         !romanSeasonIsTitleIdentity(releaseTitle, targetTitles)
       ) {
@@ -5156,7 +6148,9 @@ export function releaseMatchesTargetTitles (releaseTitle, targetTitles, opts = {
         releaseEp !== seasonalEp &&
         bodiesMatchExactly(stripReleaseNoise(releaseTitle), t) &&
         (opts.wantedEpisodes || []).some((e) => Number(e) === releaseEp)
-      if (!hasSeasonTag && !spanCoversWanted && !continuousHit) return false
+      // Cour-native synonym — see `releaseNamesCourNativePart`.
+      const courNative = releaseNamesCourNativePart(releaseTitle, targetTitles, wantPart)
+      if (!hasSeasonTag && !spanCoversWanted && !continuousHit && !courNative) return false
     }
     return true
   })

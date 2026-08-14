@@ -647,6 +647,8 @@ export const defaults = {
   playerAutocomplete: true,
   playerAutocompleteThreshold: 85,
   playerDeband: false,
+  /** Debug-only: show the release-picker bench bar. See modules/debug/pickerBench.js. */
+  debugPickerBench: false,
   preferDubs: false,
   adult: 'none',
   hentaiBanner: false,
