@@ -16,6 +16,7 @@
   import Menubar from '@/components/Menubar.svelte'
   import UpdateModal from '@/modals/UpdateModal.svelte'
   import ProfilesModal from '@/modals/ProfilesModal.svelte'
+  import PickerBench from '@/components/PickerBench.svelte'
   import NotificationModal from '@/modals/notification/NotificationModal.svelte'
   import EpisodePickerModal from '@/modals/episode/EpisodePickerModal.svelte'
   import MinimizeModal from '@/modals/MinimizeModal.svelte'
@@ -75,6 +76,7 @@
     <NotificationModal />
     <EpisodePickerModal />
     <ProfilesModal />
+    <PickerBench />
     <div class='router-slot flex-1 min-h-0 overflow-hidden position-relative'>
       <Router bind:statusTransition={$statusTransition} />
     </div>
