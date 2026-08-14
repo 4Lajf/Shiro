@@ -6,6 +6,7 @@ import { anilistClient } from '@/modules/providers/anilist/anilist.js'
 import { collectScheduleEntries, startOfLocalDay } from '../weekSchedule.js'
 import { isAiringOrJustFinished, airingWindowState, episodeAiredAt } from './airing.js'
 import { collectTitleSources, expandTitleVariants, stripSeasonWords, titlesFromAniMappings, localeTitleKeys, seasonHintFromTrailingDigit, declaredSeasonFromMediaTitle, nativeTitlesFor, titleNumeralIsShowName } from './titleNormalize.js'
+import { shouldSearchUntagged } from './showAliases.js'
 import {
   absoluteFromMappings,
   mappedEpisodeFromMappings,
@@ -195,7 +196,7 @@ export async function buildGrabWorkQueue (opts = {}) {
     })
     const { titles, searchQueries } = expandTitleVariants(matchTitles, {
       forSearch: searchPriority,
-      seasonHint: seasonHint || undefined
+      seasonHint: shouldSearchUntagged(media.id) ? undefined : (seasonHint || undefined)
     })
     const cover = media.coverImage?.extraLarge || media.coverImage?.large || ''
     const displayTitle = anilistClient.title(media)

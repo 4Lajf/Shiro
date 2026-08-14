@@ -34,6 +34,23 @@ function isOvaOrSpecialReleaseTitle (title) {
 }
 
 /**
+ * Formats for which the guard above is backwards.
+ *
+ * It is written for a *TV episode grab*, where an `OVA1` line is a bonus disc pretending to
+ * be episode 1. An OVA / ONA / OAD / SPECIAL entry is the opposite case: the marker on the
+ * line is the entry's own product class, and for a fair number of them the marked line is
+ * the only release that exists. `Toki-iro Kaima OVA 01-04 END` against the four-episode
+ * `Toki-iro Kaima` OVA cleared `resolveReleaseToTarget` and then died here — as did
+ * `Yumemakura Baku Twilight Gekijou OVA 01-04` and `Private eye dol OVA 01-03`, confirmed
+ * live by `--probe-ids`.
+ *
+ * Narrowing is additive by construction: TV, TV_SHORT, MOVIE and a target with no format at
+ * all keep the guard exactly as it was, so nothing that passes today can start failing.
+ * What stops a non-TV entry taking some other work's OVA is the title gate, upstream.
+ */
+const MARKER_IS_TARGET_IDENTITY_RE = /^(?:OVA|ONA|OAD|OAV|SPECIAL)$/i
+
+/**
  * The release group this target should prefer, resolved in three steps.
  *
  * 1. **A group already on the target** — a run-level lock, e.g. a multi-episode download
@@ -142,8 +159,12 @@ function allowsUntrustedDownloads (target, settings) {
 export function acceptCandidate (item, parsed, target, settings, ledgerFlags = {}) {
   if (target.enabled === false) return { ok: false, reason: 'disabled' }
 
-  // TV episode grabs: OVA1 / Bonus Stage must not count as ep 01
-  if (isOvaOrSpecialReleaseTitle(item?.title || item?.name || '')) {
+  // TV episode grabs: OVA1 / Bonus Stage must not count as ep 01 — but only when the target
+  // is something an OVA line could be lying about. See MARKER_IS_TARGET_IDENTITY_RE.
+  if (
+    !MARKER_IS_TARGET_IDENTITY_RE.test(String(target?.format || '')) &&
+    isOvaOrSpecialReleaseTitle(item?.title || item?.name || '')
+  ) {
     return { ok: false, reason: 'wrong_episode' }
   }
 

@@ -1,7 +1,7 @@
 /**
  * Resolve a parsed Nyaa release against a GrabTarget (title + episode + relations).
  */
-import { releaseMatchesTargetTitles, unaccountedDerivativeMarker, releaseSeasonFromTitle, releaseSeasonSpan, releaseEpisodeSpan, partSplitNumber, numberBelongsToTitle, punctuationSeasonMismatch, explicitSeasonFromTitle, romanSeasonIsTitleIdentity, arabicSeasonIsTitleIdentity, compoundBrandDigitIsTitleIdentity, movieInstallmentFromRelease, isFranchiseCompleteMoviePack, stripFranchisePackMarkers, stripFilmInstallmentMarkers, franchiseHeadTitles, anthologyListsTargetTitle, releaseAliasNamesTarget, releaseNamesInstallmentFilm, releaseCarriesNativeTitle, releaseCarriesNativeInstallmentTitle, releaseIsSharedSubtitleIdentity, releaseNamesCourNativePart, foldAlnum, latinMatchForm, titlesLooselyMatch } from './titleNormalize.js'
+import { releaseMatchesTargetTitles, unaccountedDerivativeMarker, releaseSeasonFromTitle, releaseSeasonSpan, releaseEpisodeSpan, partSplitNumber, numberBelongsToTitle, punctuationSeasonMismatch, explicitSeasonFromTitle, romanSeasonIsTitleIdentity, arabicSeasonIsTitleIdentity, compoundBrandDigitIsTitleIdentity, movieInstallmentFromRelease, isFranchiseCompleteMoviePack, stripFranchisePackMarkers, stripFilmInstallmentMarkers, franchiseHeadTitles, anthologyListsTargetTitle, releaseAliasNamesTarget, releaseAliasNamesSibling, releaseAliasSegments, releaseNamesInstallmentFilm, releaseCarriesNativeTitle, releaseCarriesNativeInstallmentTitle, releaseIsSharedSubtitleIdentity, releaseNamesCourNativePart, foldAlnum, latinMatchForm, titlesLooselyMatch, stripSeasonWords, decodeHtmlEntities } from './titleNormalize.js'
 import { explicitEpisodeFromTitle, isDedicatedJunkExtraTitle } from '../../anime/episodeFromName.js'
 import { extrasParentTitles, extrasKindFromTitles, releaseMatchesExtrasKind, releaseMatchesExtrasParent } from './baselineOrSearch.js'
 import { mapEpisode, findSourceMappingTo } from './relations.js'
@@ -9,6 +9,25 @@ import { allowedSearchEpisodes, installmentAbsoluteRange, isMultiEpisode } from 
 import { parseEpisodeField, episodeFieldCoversTarget, seadexAllowsMissingEpisode } from './episodeField.js'
 
 export { parseEpisodeField, episodeFieldCoversTarget, seadexAllowsMissingEpisode } from './episodeField.js'
+
+/** Season declared by the alias segment that exact-matches a target title, or null. */
+function matchingAliasDeclaresSeason (releaseTitle, targetTitles) {
+  const wanted = new Set()
+  for (const t of targetTitles || []) {
+    const fa = foldAlnum(t)
+    if (fa.length >= 6) wanted.add(fa)
+  }
+  if (!wanted.size) return null
+  for (const seg of releaseAliasSegments(releaseTitle)) {
+    const fa = foldAlnum(seg)
+    if (fa.length < 6 || !wanted.has(fa)) continue
+    const declared = explicitSeasonFromTitle(seg)
+    if (Number.isFinite(declared) && declared > 0) return declared
+    const fromWords = stripSeasonWords(seg).season
+    if (Number.isFinite(fromWords) && fromWords > 0) return fromWords
+  }
+  return null
+}
 
 /** Source tags meaning "this file came off a simulcast/current broadcast" — never a
  * disc remux of an old show. */
@@ -553,7 +572,17 @@ async function resolveReleaseToTargetUncached (parsed, target, opts = {}) {
   // episode 7 — so only rows the index itself tied to the wanted episode carry it.
   const episodeIdMatched = seadex || opts.episodeAddressed === true
   const rawTitle = parsed.animeTitle || ''
-  const fileName = parsed.raw?.file_name || parsed.fileName || opts.releaseTitle || ''
+  // Caller-supplied Nyaa line wins: anitomy's file_name is often the parsed headline
+  // without the parenthetical that actually names the work (ToonsHub / Gecko tails).
+  //
+  // Decoded first, because that is the one thing anitomy's copy already did for us. Nyaa
+  // RSS entity-encodes, so the caller's line still says `Yokoo&#39;s 3 Animation Films`
+  // and `SP1-42 &amp; Chiyuki no Fashion Check` — folded, that is `yokoo39s…` against a
+  // synonym of `yokoos…`, and an `amp` token where the `&` that separates two works in one
+  // pack should be. Preferring the caller's line without decoding it traded three entries'
+  // only release for the parenthetical tails this reordering was written to reach.
+  const fileName =
+    decodeHtmlEntities(opts.releaseTitle || '') || parsed.raw?.file_name || parsed.fileName || ''
   const wantPart = targetPartHint(target)
 
   const titles = target.titles || []
@@ -580,6 +609,14 @@ async function resolveReleaseToTargetUncached (parsed, target, opts = {}) {
   let titleOk =
     releaseMatchesTargetTitles(rawTitle, titles, matchOpts) ||
     (fileName && releaseMatchesTargetTitles(fileName, titles, matchOpts))
+  // The headline was the franchise head every sibling season shares, and the row's own
+  // tail names which sibling it is. If that is not this entry, the head matched a
+  // container. Runs before the recovery paths below on purpose: the one that reads the
+  // same tail (`releaseAliasNamesTarget`) is exact-equality, so a row this entry really
+  // owns comes back through it and is never left refused by the veto.
+  if (titleOk && !seadex && releaseAliasNamesSibling(fileName || rawTitle, rawTitle, titles)) {
+    titleOk = false
+  }
   // A row named only in the original script is still this show. `titles` is latin because
   // the queries have to be; the rows do not, and the ones that arrive named 镇魂街 or
   // みちるレスキュー! were being thrown away with nothing else to match on.
@@ -720,9 +757,17 @@ async function resolveReleaseToTargetUncached (parsed, target, opts = {}) {
   // Part 2, Multi-Subs)`. Anitomy hands the title gate the headline only, so the row is
   // refused with the matching spelling written on it. Exact fold-equality against a full
   // target title, so a tail that merely lists the franchise cannot stand in for it.
-  if (!titleOk && !seadex && releaseAliasNamesTarget(fileName || rawTitle, titles)) {
-    titleOk = true
-  }
+  //
+  // That exact identity also outranks the headline season tag: ToonsHub files Star Catch
+  // Tiniping as `Catch! Teenieping S02` with `(Shooting Star Catch! Tiniping)` in the
+  // tail. Wiki Star Catch is S5; the S02 is a container, not a claim about this work.
+  const namedByAlias = !seadex && releaseAliasNamesTarget(fileName || rawTitle, titles)
+  if (!titleOk && namedByAlias) titleOk = true
+  // Waive a headline S0N only when the matching alias names this work and does not
+  // itself declare a season (Star Catch Tiniping in parens, ToonsHub S02). An alias
+  // that *does* declare a season (`Jiu Cang Miao Wo Season 2.5`) still has to agree
+  // with the file's S03 / S02 tag.
+  const aliasOwnsSeason = namedByAlias && matchingAliasDeclaresSeason(fileName || rawTitle, titles) == null
 
   // Two of the entry's own names share a subtitle under different heads, and the release
   // is named for that subtitle alone (`[WEB] Son of Eden` for `Chu Feng: Son Of Eden` /
@@ -987,7 +1032,8 @@ async function resolveReleaseToTargetUncached (parsed, target, opts = {}) {
     !seasonDigitIsName &&
     !seasonNamesInstallment &&
     !seasonStandsInForPart &&
-    !seasonOneNumbersContinuously
+    !seasonOneNumbersContinuously &&
+    !aliasOwnsSeason
   ) {
     return { ok: false, reason: 'wrong_episode' }
   }

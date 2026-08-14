@@ -3,6 +3,7 @@
  * Search queries: romaji → english → latin synonyms/overrides. Never CJK/native.
  * @see docs/autograb-design-sheet.md §5.1
  */
+import { shippedTitleOverridesFor } from './showAliases.js'
 
 const SEASON_RE = /\b(?:(\d+)(?:st|nd|rd|th)\s*season|season\s*s?\s*(\d+)|s\s*(\d{1,2}))\b/gi
 /**
@@ -2036,7 +2037,13 @@ export function releaseEpisodeSpan (title) {
  * }}
  */
 export function collectTitleSources (media, perShow = {}, opts = {}) {
-  const overrides = (perShow.titleOverrides || []).map(String).map((s) => s.trim()).filter(Boolean)
+  const shippedList = shippedTitleOverridesFor(media?.id)
+  const overrides = [...new Set(
+    [...shippedList, ...(perShow.titleOverrides || [])]
+      .map(String)
+      .map((s) => s.trim())
+      .filter(Boolean)
+  )]
   const mappingTitles = (opts.mappingTitles || []).map(String).map((s) => s.trim()).filter(Boolean)
   const romaji = media?.title?.romaji ? String(media.title.romaji).trim() : ''
   const english = media?.title?.english ? String(media.title.english).trim() : ''
@@ -4302,6 +4309,115 @@ export function releaseAliasNamesTarget (releaseTitle, targetTitles) {
   for (const seg of releaseAliasSegments(releaseTitle)) {
     const fa = foldAlnum(seg)
     if (fa.length >= 6 && wanted.has(fa)) return true
+  }
+  return false
+}
+
+/**
+ * Scene and product vocabulary. A tail carries these for packaging reasons, so they are
+ * never evidence about *which* work the row is — `Kasumin Season 1` beside a `Kasumin`
+ * headline says nothing at all, and reading `Season` as a word of the tail's own made it
+ * look like a different work.
+ */
+const RELEASE_VOCAB_RE =
+  /^(?:seasons?|parts?|cour|series|complete|batch|movies?|films?|ovas?|oads?|oavs?|onas?|specials?|episodes?|dual|audio|multi|subs?|subbed|dubs?|dubbed|hardsubs?|softsubs?|remux|bluray|bdrip|dvdrip|webrip|webdl|hevc|avc|x264|x265|aac|flac|opus|ddp|uncensored|repack|raws?|vol|volume|disc|extras|english|japanese|chinese|korean)$/
+
+/**
+ * The row's alias tail names a *sibling* of this entry, so the headline is packaging.
+ *
+ * A franchise head that is also the head of every sibling season satisfies the title
+ * gate for all of them at once: the entry's own name is that head with a qualifier
+ * glued on the front, which is suffix containment, which `titlesLooselyMatch` allows.
+ * `Catch! Teenieping` therefore matches Twinkle / Secret / Dessert / Princess Catch!
+ * Teenieping, and season 1's episode 1 was accepted by six entries. Lupin III ⊂ Lupin
+ * III: Part 6 and Kanojo Okarishimasu ⊂ its Date Movie are the same shape — most of the
+ * hand-maintained do-not-assign list is this one defect, filed one show at a time.
+ *
+ * Which of the siblings a row belongs to is written on the row. Web-rip groups publish
+ * under the head and put the real work name in a parenthetical or after a `|`, exactly
+ * the tail `releaseAliasSegments` reads. When that tail names a work and the work is not
+ * this target, the tail is the identity and the head is the container.
+ *
+ * Narrow on purpose, because the containing direction is also how a release legitimately
+ * shortens a subtitled title (`Unlimited Blade Works` for `Fate/stay night: Unlimited
+ * Blade Works`). Four conditions have to hold together:
+ *   - the entry never goes by the headline itself (no fold-equal title), and
+ *   - some target title *is* the headline with ≥3 characters of qualifier in front, and
+ *   - that qualifier appears nowhere on the row — the word this entry owns and its
+ *     siblings do not is the whole evidence that the row is its, so a row that utters
+ *     it is kept whatever else it carries, and
+ *   - the tail names the franchise in different words: it shares a word with the
+ *     headline and adds one of its own. `(Catch! Tiniping)` beside a `Catch! Teenieping`
+ *     headline is a competing spelling of the work; `(Japanese Dub)` and `(Multi-Subs)`
+ *     share nothing and never reach the veto.
+ *
+ * Transliteration is why the tail is compared word-wise rather than by loose match:
+ * Teenieping and Tiniping are the same name and no fold in this file unifies them.
+ *
+ * A tail that *is* this entry under another spelling is not a sibling, so the test
+ * against the target's own names is the loose one, not the exact one
+ * `releaseAliasNamesTarget` uses. `[Royal Space Force Wings of the Honneamise]` sits
+ * beside a `Honneamise no Tsubasa` headline with the entry filed as `Royal Space Force:
+ * The Wings of Honnêamise` — a word order and an article apart, and the same film.
+ *
+ * That reprieve cannot be granted on the strength of the very containment being judged,
+ * or nothing is ever vetoed: `Catch! Tiniping` loosely matches `Banjjagbanjjag Catch!
+ * Tiniping` for the same reason the headline matched it. So a tail that relates to the
+ * entry's name only by wearing a qualifier in front of it is not a spelling of the
+ * entry — it is the head again, and the veto stands.
+ *
+ * @param {string} releaseTitle full release line
+ * @param {string} headline the parsed title the gate matched on
+ * @param {string[]} targetTitles
+ * @returns {boolean}
+ */
+export function releaseAliasNamesSibling (releaseTitle, headline, targetTitles) {
+  if (!releaseTitle || !targetTitles?.length) return false
+  const head = foldAlnum(headline)
+  if (head.length < 6) return false
+  const rowFold = foldAlnum(releaseTitle)
+  /** `inner` is `outer` with ≥3 characters of qualifier glued on the front. */
+  const qualifiedSuffixOf = (inner, outer) =>
+    outer.length - inner.length >= 3 && outer.endsWith(inner)
+  const owned = new Set()
+  const qualifiers = []
+  for (const t of targetTitles) {
+    const fa = foldAlnum(t)
+    if (!fa) continue
+    // The entry goes by the bare head. Then the head is its identity, not a container.
+    if (fa === head) return false
+    if (fa.length >= 6) owned.add(fa)
+    if (qualifiedSuffixOf(head, fa)) qualifiers.push(fa.slice(0, fa.length - head.length))
+  }
+  if (!qualifiers.length) return false
+  // Row says `Twinkle` — it is Twinkle's, and the head is beside the point.
+  for (const q of qualifiers) if (rowFold.includes(q)) return false
+
+  const words = (s) =>
+    new Set(
+      String(s || '')
+        .split(/[^a-z0-9]+/i)
+        .map((w) => foldAlnum(w))
+        .filter((w) => w.length >= 4 && !RELEASE_VOCAB_RE.test(w))
+    )
+  const headWords = words(headline)
+  if (!headWords.size) return false
+  for (const seg of releaseAliasSegments(releaseTitle)) {
+    const fa = foldAlnum(seg)
+    if (fa.length < 10 || fa === head || owned.has(fa)) continue
+    let shared = false
+    let ofItsOwn = false
+    for (const w of words(seg)) {
+      if (headWords.has(w)) shared = true
+      else ofItsOwn = true
+    }
+    if (!(shared && ofItsOwn)) continue
+    const namesThisEntry = targetTitles.some((t) => {
+      const ft = foldAlnum(t)
+      return ft && !qualifiedSuffixOf(fa, ft) && titlesLooselyMatch(seg, t)
+    })
+    if (namesThisEntry) continue
+    return true
   }
   return false
 }

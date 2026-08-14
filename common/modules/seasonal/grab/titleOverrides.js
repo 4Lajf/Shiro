@@ -1,16 +1,20 @@
 /**
- * Per-show title overrides from Seasonal settings (Fix the search).
- * Global remote title-overrides.jsonc was removed.
+ * Per-show title overrides: shipped alias table plus Seasonal "Fix the search".
+ * User strings append; they cannot delete a shipped alias from this merge.
  */
 import { getSeasonalSettings } from '../settings.js'
+import { shippedTitleOverridesFor } from './showAliases.js'
 
 /**
- * Extra search/match title strings for a media id (user per-show only).
+ * Extra search/match title strings for a media id (shipped + user).
  * @param {number} anilistId
  * @returns {string[]}
  */
 export function overrideTitlesFor (anilistId) {
   const settings = getSeasonalSettings()
-  const per = settings.perShow?.[anilistId]?.titleOverrides || []
-  return [...new Set((per || []).map((s) => String(s || '').trim()).filter(Boolean))]
+  const user = settings.perShow?.[anilistId]?.titleOverrides || []
+  const shipped = shippedTitleOverridesFor(anilistId)
+  return [...new Set(
+    [...shipped, ...(user || [])].map((s) => String(s || '').trim()).filter(Boolean)
+  )]
 }

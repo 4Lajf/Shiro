@@ -6451,6 +6451,123 @@ await okAsync('parent TV packs and group tags do not satisfy extras / short-titl
   )
 })
 
+await okAsync('ToonsHub unique-title tail beats a wrong headline season', async () => {
+  const star = tgt({
+    anilistId: 182159,
+    nextEpisode: 1,
+    latestAired: 26,
+    format: 'TV_SHORT',
+    seasonHint: 5,
+    titles: ['Shooting Star Catch! Tiniping', 'Star Catch! Teenieping']
+  })
+  const s1 = tgt({
+    anilistId: 132034,
+    nextEpisode: 1,
+    latestAired: 52,
+    format: 'TV_SHORT',
+    seasonHint: 1,
+    titles: ['Catch! Tiniping', 'Catch! Teenieping: Fairies of Emotion']
+  })
+  const line =
+    '[ToonsHub] Catch! Teenieping S02E01 1080p AMZN WEB-DL DDP2.0 H.264 (Shooting Star Catch! Tiniping, Japanese Dub)'
+  const parsed = await parseReleaseTitle(line)
+  assert.equal((await resolveReleaseToTarget(parsed, star, { releaseTitle: line })).ok, true)
+  assert.equal((await resolveReleaseToTarget(parsed, s1, { releaseTitle: line })).ok, false)
+  const { searchPriority } = collectTitleSources(
+    { id: 199603, title: { romaji: 'Princess Catch! Tiniping' } },
+    {}
+  )
+  assert.ok(searchPriority.some((t) => /princess catch/i.test(t)), String(searchPriority))
+})
+
+await okAsync('Fei Ren Zai Xianzhi does not take the S01-S02 Nonhuman batch', async () => {
+  const xianzhi = tgt({
+    anilistId: 130447,
+    nextEpisode: 1,
+    latestAired: 12,
+    format: 'ONA',
+    titles: [
+      'Fei Ren Zai: Xianzhi Pian',
+      'Non-human Part 4',
+      'Fei Ren Zai 3rd Season Part 2',
+      'Nonhuman 3rd Season Part 2'
+    ]
+  })
+  const batch =
+    '[Gecko] Nonhuman - S01E01-S02E48/E01-E144 (非人哉; Fei Ren Zai) [WETV.WEB-DL 1080P AVC, AAC, SUB][BATCH]'
+  assert.equal(
+    (await resolveReleaseToTarget(await parseReleaseTitle(batch), xianzhi, { releaseTitle: batch })).ok,
+    false
+  )
+})
+
+await okAsync('an entity-encoded Nyaa line is decoded before the title gate reads it', async () => {
+  // Nyaa RSS entity-encodes; anitomy decodes into `raw.file_name`, the caller's `item.title`
+  // keeps the entity. Once the caller's line is preferred, `&#39;` folds to `39` inside the
+  // stem and `&amp;` puts an `amp` token where the separator between two works should be.
+  const yokoo = tgt({
+    anilistId: 8663,
+    nextEpisode: 1,
+    latestAired: 1,
+    format: 'MOVIE',
+    titles: ['KISS KISS KISS', "Yokoo's 3 Animation Films", 'Tadanori Yokoo: 3 Animation Films']
+  })
+  const film = '[Anonymoose] Yokoo&#39;s 3 Animation Films (DVD, 10bit)'
+  assert.equal(
+    (await resolveReleaseToTarget(await parseReleaseTitle(film), yokoo, { releaseTitle: film })).ok,
+    true
+  )
+
+  const chiyuki = tgt({
+    anilistId: 143391,
+    nextEpisode: 1,
+    latestAired: 9,
+    format: 'ONA',
+    titles: ['Chiyuki no Fashion Check', "Chiyuki's Fashion Check"]
+  })
+  const dual = '[Alex28] Runway de Waratte Mini Anime SP1-42 &amp; Chiyuki no Fashion Check SP1-9 [1080p]'
+  assert.equal(
+    (await resolveReleaseToTarget(await parseReleaseTitle(dual), chiyuki, { releaseTitle: dual })).ok,
+    true
+  )
+})
+
+await okAsync('an alias tail naming a sibling stops the franchise head satisfying them all', async () => {
+  // Six Tiniping seasons are all named `<Qualifier> Catch! Teenieping`, so the bare head
+  // is a suffix of every one of them and `titlesLooselyMatch` handed season 1's episode 1
+  // to all six at once. The row says which season it is in its own tail.
+  const seasons = {
+    132034: ['Catch! Tiniping', 'Catch! Teenieping: Fairies of Emotion'],
+    157304: ['Twinkle Catch! Teenieping', 'Banjjagbanjjag Catch! Tiniping'],
+    182159: ['Shooting Star Catch! Tiniping', 'Star Catch! Teenieping'],
+    199603: ['Princess Catch! Teenieping', 'Princess Catch! Tiniping']
+  }
+  const s1line =
+    '[ToonsHub] Catch! Teenieping S01E01 1080p AMZN WEB-DL DDP2.0 H.264 (Catch! Tiniping, Japanese Dub)'
+  const s1parsed = await parseReleaseTitle(s1line)
+  for (const [id, titles] of Object.entries(seasons)) {
+    const target = tgt({ anilistId: Number(id), nextEpisode: 1, latestAired: 26, format: 'TV_SHORT', titles })
+    const got = (await resolveReleaseToTarget(s1parsed, target, { releaseTitle: s1line })).ok
+    assert.equal(got, id === '132034', `${id} took season 1 episode 1`)
+  }
+
+  // The reprieve: a tail that is this entry under another spelling. Word order and an
+  // article apart from the AniList English, and the same 1987 film.
+  const honne = tgt({
+    anilistId: 1034,
+    nextEpisode: 1,
+    latestAired: 1,
+    format: 'MOVIE',
+    titles: ['Ouritsu Uchuugun: Honneamise no Tsubasa', 'Royal Space Force: The Wings of Honneamise']
+  })
+  const film =
+    'Honneamise no Tsubasa [Royal Space Force Wings of the Honneamise] (1987) (BDRip 1788x1023p x265 HEVC)[sxales]'
+  assert.equal(
+    (await resolveReleaseToTarget(await parseReleaseTitle(film), honne, { releaseTitle: film })).ok,
+    true
+  )
+})
+
 await okAsync('a release numbered with a CJK part counter states its episode', async () => {
   // Anitomy hands back the counter glued to the digit (`"1巻"`), which parsed as no
   // episode at all — so a disc release naming `- 01` was judged unnumbered and refused

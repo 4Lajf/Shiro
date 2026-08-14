@@ -117,7 +117,8 @@ export async function judgeModalResults (sourceItems, target, settings, opts = {
     const resolved = await resolveReleaseToTarget(parsed, target, {
       seadex: !!(item.seadex || item.seadexBest || item.host === 'seadex'),
       host: item.host,
-      episodeAddressed: item.episodeAddressed
+      episodeAddressed: item.episodeAddressed,
+      releaseTitle: item.title
     })
     if (!resolved.ok) {
       return { item, parsed, reject: resolved.reason || 'no_match' }
