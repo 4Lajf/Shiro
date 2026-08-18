@@ -10,7 +10,43 @@ import { parseEpisodeField, episodeFieldCoversTarget, seadexAllowsMissingEpisode
 
 export { parseEpisodeField, episodeFieldCoversTarget, seadexAllowsMissingEpisode } from './episodeField.js'
 
-/** Season declared by the alias segment that exact-matches a target title, or null. */
+/**
+ * Season the release states in a way an alias cannot withdraw, or null.
+ *
+ * Read by `aliasOwnsSeason`, which exists for the container shape: `Catch! Teenieping
+ * Season 4 (Star Catch! Teenieping)` numbers the *umbrella*, and the parenthetical is
+ * the only thing naming the entry, so the container's season tag has to yield. This
+ * function is the exception to that — the season the release states about *itself*.
+ *
+ * Two shapes carry it, and the second is why this term never fired.
+ *
+ * 1. Inside the segment that names the target: `(Kimi to Boku … Season 02)`. Compared on
+ *    the season-stripped fold as well as the raw one, because a segment still carrying
+ *    its season words never folds equal to the bare title — the old exact-fold test
+ *    excluded precisely the segments it was looking for.
+ * 2. In a segment of its *own*: `Nanatsu no Taizai (The Seven Deadly Sins) (Season 3)`,
+ *    `… | Season 02`, `… - Season 4 (S04)`. `releaseAliasSegments` splits parentheticals
+ *    apart, so the season was never in the same segment the alias matched and this
+ *    returned null for every release written that way. That is the entire
+ *    `soft_pack_fallback` population — 27 rows, every one of them TV, reaching rank 38:
+ *    `[fig] Konosuba S03` for season-1 KonoSuba, `hchcsen`'s JoJo Golden Wind box for
+ *    `JoJo no Kimyou na Bouken (TV)`, `[DB] [Oshi no Ko] 3rd Season`, Oregairu `Kan`.
+ *
+ * A segment that is *nothing but* a season names no work, so it cannot be some other
+ * work's container tag — it qualifies this release, and the alias has nothing to
+ * overrule. A season glued to the headline's own name phrase is the container case and
+ * stays waived, which is what keeps Tiniping working.
+ *
+ * The standalone reading is taken only above season 1, and that bound is the claim being
+ * made rather than a fitted threshold. `Season N` for N>1 asserts that N-1 seasons of the
+ * named work already exist, which a first-season target contradicts. `Season 1` asserts
+ * nothing — every work's first season is its first — so it cannot contradict a target
+ * whose season number belongs to a different counting. The mined corpus holds the case:
+ * `[Anime Time] Bleach: Thousand-Year Blood War (Season 1) (2022) [BD]` is the entry, and
+ * ani.zip numbers that entry season **17** of Bleach. Reading its `(Season 1)` as a
+ * competing claim refused the release for the work it is actually of. Every row this
+ * function was written to catch states 2, 3, 4 or 5, so the bound costs the fix nothing.
+ */
 function matchingAliasDeclaresSeason (releaseTitle, targetTitles) {
   const wanted = new Set()
   for (const t of targetTitles || []) {
@@ -18,15 +54,28 @@ function matchingAliasDeclaresSeason (releaseTitle, targetTitles) {
     if (fa.length >= 6) wanted.add(fa)
   }
   if (!wanted.size) return null
+  let namesTargetSomewhere = false
+  let standalone = null
   for (const seg of releaseAliasSegments(releaseTitle)) {
-    const fa = foldAlnum(seg)
-    if (fa.length < 6 || !wanted.has(fa)) continue
+    const stripped = stripSeasonWords(seg)
     const declared = explicitSeasonFromTitle(seg)
-    if (Number.isFinite(declared) && declared > 0) return declared
-    const fromWords = stripSeasonWords(seg).season
-    if (Number.isFinite(fromWords) && fromWords > 0) return fromWords
+    const fromWords = stripped.season
+    const season = Number.isFinite(declared) && declared > 0
+      ? declared
+      : (Number.isFinite(fromWords) && fromWords > 0 ? fromWords : null)
+    const fa = foldAlnum(seg)
+    const faStripped = foldAlnum(stripped.body)
+    if (
+      (fa.length >= 6 && wanted.has(fa)) ||
+      (faStripped.length >= 6 && wanted.has(faStripped))
+    ) {
+      namesTargetSomewhere = true
+      if (season != null) return season
+      continue
+    }
+    if (season != null && season > 1 && !faStripped && standalone == null) standalone = season
   }
-  return null
+  return namesTargetSomewhere ? standalone : null
 }
 
 /** Source tags meaning "this file came off a simulcast/current broadcast" — never a

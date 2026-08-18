@@ -10113,6 +10113,64 @@ await okAsync('a headline naming this entry and then a sequel subtitle keeps its
   const s1 = '[Anipakku] DanMachi - 01 [BD 1080p x265 OPUS] (Dungeon ni Deai wo Motomeru no wa Machigatteiru Darou ka)'
   assert.equal((await resolveReleaseToTarget(await parseReleaseTitle(s1), danmachi, { host: 'nyaa', releaseTitle: s1 })).ok, true)
 })
+await okAsync('a season standing in its own segment is not a container tag any alias can withdraw', async () => {
+  // The residue after the two tests above, and the whole of what was left of
+  // `soft_pack_fallback`: 27 rows, every one of them TV, reaching rank 38. Those two tests
+  // handle a season the headline *glues to a name* — `Attack on Titan S03E01`, `Nanatsu no
+  // Taizai - Fundo no Shinpan Season 5`. Groups also write it as a bare parenthetical
+  // standing beside the alias:
+  //
+  //     [Judas] Nanatsu no Taizai (The Seven Deadly Sins) (Season 3)
+  //                               └─ alias, no season     └─ season, no alias
+  //
+  // `releaseAliasSegments` splits parentheticals apart, so the season was never inside the
+  // segment `matchingAliasDeclaresSeason` matched, and that term returned null for every
+  // release written this way — dead for exactly the shape it was written to catch. It also
+  // folded each segment *with* its season words still on, which excludes any segment that
+  // declares one.
+  //
+  // A segment that is nothing but a season names no work, so it cannot be some other work's
+  // container label. The waiver's own case survives because there the season is part of the
+  // headline's name phrase — see the Tiniping assertion above, which this must not disturb.
+  const seisen = tgt({
+    nextEpisode: 1,
+    latestAired: 4,
+    format: 'TV',
+    titles: expandTitleVariants(['Nanatsu no Taizai: Seisen no Shirushi', 'The Seven Deadly Sins: Signs of A Holy War']).titles
+  })
+  const judas = '[Judas] Nanatsu no Taizai (The Seven Deadly Sins) (Season 3) [1080p][HEVC x265 10bit][Eng-Subs] (Batch)'
+  assert.equal((await resolveReleaseToTarget(await parseReleaseTitle(judas), seisen, { host: 'nyaa', releaseTitle: judas })).ok, false)
+
+  // Same shape with the alias in the parenthetical and the season dashed off after it.
+  const kaiju = tgt({
+    nextEpisode: 1,
+    latestAired: 12,
+    format: 'TV',
+    titles: expandTitleVariants(['Kaijuu 8-gou', 'Kaiju No. 8']).titles
+  })
+  const s2 = '[Anime Time] Kaiju No. 8 (Kaijuu 8-gou) - (Season 2) + NC [BD] [Dual Audio][1080p][HEVC 10bit x265][AAC][Eng Sub] [Batch]'
+  assert.equal((await resolveReleaseToTarget(await parseReleaseTitle(s2), kaiju, { host: 'nyaa', releaseTitle: s2 })).ok, false)
+  // The season this entry does want still resolves.
+  const s1 = '[Anime Time] Kaiju No. 8 (Kaijuu 8-gou) [BD] [Dual Audio][1080p][HEVC 10bit x265][AAC][Eng Sub] [Batch]'
+  assert.equal((await resolveReleaseToTarget(await parseReleaseTitle(s1), kaiju, { host: 'nyaa', releaseTitle: s1 })).ok, true)
+
+  // The boundary this must not cross. AniList disambiguates the 2009 Haruhi broadcast by
+  // *year* rather than by `seasonHint` — `Suzumiya Haruhi no Yuuutsu (2009)`, 28 episodes,
+  // whose own Russian synonym reads "Второй сезон". A release calling it Season 2 is naming
+  // this entry correctly, and the precision oracle counts it a wrong-season violation only
+  // because an absent `seasonHint` defaults `want` to 1. The alias here carries the season
+  // *inside* its own name phrase and folds to a year-less form no title holds, so neither
+  // branch above claims it and the waiver stands. Refusing it would drop the only recorded
+  // BD remux of the entry.
+  const haruhi2009 = tgt({
+    nextEpisode: 1,
+    latestAired: 28,
+    format: 'TV',
+    titles: expandTitleVariants(['Suzumiya Haruhi no Yuuutsu (2009)', 'The Melancholy of Haruhi Suzumiya (2009)']).titles
+  })
+  const cleo = '[Cleo] Suzumiya Haruhi no Yuuutsu (2009) | The Melancholy of Haruhi Suzumiya Season 2 [Dual Audio 10bit BD1080p][HEVC-x265]'
+  assert.equal((await resolveReleaseToTarget(await parseReleaseTitle(cleo), haruhi2009, { host: 'nyaa', releaseTitle: cleo })).ok, true)
+})
 await okAsync('an unrelated headline is not a container the alias can overrule', async () => {
   // The same waiver, failing the other way. Sylvar appends `| <romaji>` to everything it
   // posts, so `[Sylvar] WIND BREAKER Season 2 … | Gakuen Mokushiroku: HIGHSCHOOL OF THE DEAD`
