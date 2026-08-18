@@ -7436,9 +7436,30 @@ ok('a multi-episode film part is placed inside the complete run', () => {
 ok('a complete-run batch is not a prior cour', () => {
   assert.deepEqual(releaseEpisodeSpan('[Erai-raws] Soukyuu no Fafner: The Beyond - 01 ~ 12 [1080p]'), { lo: 1, hi: 12 })
   assert.deepEqual(releaseEpisodeSpan('[G][Show][EP1-72][Hardsub]'), { lo: 1, hi: 72 })
-  // Resolutions, years and single episodes are not ranges.
+  // A re-cut endpoint still bounds a range. `[JR-F]Dragonaut ~The Resonance~ 01v2 - 02` is a
+  // 347 MiB two-episode batch — twice the same group's standalone `- 01` — and reading past
+  // the `v2` left the trailing `- 02` as the only episode stated, so the batch scored as a
+  // single file of the wrong episode against an episode-1 target.
+  assert.deepEqual(releaseEpisodeSpan('[JR-F]Dragonaut ~The Resonance~ 01v2 - 02'), { lo: 1, hi: 2 })
+  assert.deepEqual(releaseEpisodeSpan('[Group] Show 01v2 - 12v3 [1080p]'), { lo: 1, hi: 12 })
+  // Resolutions, years and single episodes are not ranges — version tag or not. `01v2 - 720p`
+  // is the trap the version tolerance opens: a lone re-cut episode beside its resolution.
   assert.equal(releaseEpisodeSpan('[G] Show - 04 (1920x1080)'), null)
+  assert.equal(releaseEpisodeSpan('[G] Show - 04v2 (1920x1080)'), null)
+  assert.equal(releaseEpisodeSpan('[G] Show 01v2 - 720p'), null)
+  assert.equal(releaseEpisodeSpan('[G] Show - 01v2 [1080p]'), null)
   assert.equal(releaseEpisodeSpan('Show Complete 2020-2026'), null)
+  // A dotted `Ep.` marker bounds a range too. Spacing alone decided this: `Ep.01-02` glued
+  // reaches the pack path because anitomy names no episode for it, while the spaced twin
+  // `Haha Sange Ep.01 - 02` — a two-episode OVA with four sibling rows spelling the same
+  // batch glued — parsed as episode 2 and scored as a wrong-episode accept.
+  assert.deepEqual(releaseEpisodeSpan('(18禁アニメ) 義母散華 - Haha Sange Ep.01 - 02 [EngSubs]'), { lo: 1, hi: 2 })
+  assert.deepEqual(releaseEpisodeSpan('[Jan55] Haha Sange Ep.01-02 [Uncensor]'), { lo: 1, hi: 2 })
+  assert.deepEqual(releaseEpisodeSpan('[G] Show (ep.1-4of4) [DVDRip]'), { lo: 1, hi: 4 })
+  // The dot binds to the marker: a bare one before a digit is not a range start, or a
+  // version stamp and a channel layout would start reading as episode ranges.
+  assert.equal(releaseEpisodeSpan('[G] Show - 04 [DTS 5.1-2.0]'), null)
+  assert.equal(releaseEpisodeSpan('[G] Show Ep.01 - 720p'), null)
   const elided = elidedSegmentTitles('Soukyuu no Fafner: Dead Aggressor - THE BEYOND Part 4')[0]
   const span = releaseEpisodeSpan('[Erai-raws] Soukyuu no Fafner: The Beyond - 01 ~ 12 [1080p]')
   // The batch names no part, but it plainly holds the wanted episodes.

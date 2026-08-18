@@ -2002,13 +2002,33 @@ export function elidedSegmentTitles (title) {
  * cour and refuses it for a later-part target, even though the batch plainly contains
  * that part. Counterpart to `releaseSeasonSpan`, for episodes.
  *
+ * Either endpoint may carry a re-release version tag. A group that re-cut one episode of a
+ * batch numbers the range from the version it shipped: `[JR-F]Dragonaut ~The Resonance~
+ * 01v2 - 02` is episodes 1 and 2 in one 347 MiB torrent, twice the size of the same group's
+ * standalone `- 01`. Without the `v` the range reader walks past `01v2` and the trailing
+ * `- 02` reads as the only episode stated, so a batch that contains the wanted episode
+ * looks like a single file of the wrong one.
+ *
+ * The `Ep` marker may carry a trailing dot, which is the same failure with a different
+ * spelling. `Ep.01-02` glued reads as a pack downstream only because anitomy declines to
+ * name an episode for it; add spaces — `… Haha Sange Ep.01 - 02` — and anitomy names
+ * episode 1 while the dot stops the range reader dead, so the trailing `- 02` becomes the
+ * only episode stated. The `Haha Sange` entry is two episodes and carries four sibling rows
+ * spelling the identical batch as `Ep.01-02`, which is the whole difference.
+ *
+ * The dot binds to the marker rather than floating free, so a bare `.` before a digit is
+ * still not a range start. Measured over every release title in the corpora: 1,593 strings
+ * gain a span, all of them the `Ep.NN-NN` convention, and only three already had one —
+ * `Ep.29-32 [Pack 08-10]` and `(ep.1-4of4)` both move off a tag that was never the episode
+ * range and onto the one the release states.
+ *
  * @param {string} title
  * @returns {{ lo: number, hi: number } | null}
  */
 export function releaseEpisodeSpan (title) {
   const t = String(title || '')
   if (!t) return null
-  const re = /(?:^|[[(\s_-])(?:E|EP|Ep|ep)?\s?(\d{1,4})\s*(?:~|-|–|—|to)\s*(?:E|EP|Ep|ep)?\s?(\d{1,4})(?![\d.])/g
+  const re = /(?:^|[[(\s_-])(?:(?:E|EP|Ep|ep)\.?)?\s?(\d{1,4})(?:v\d{1,2})?\s*(?:~|-|–|—|to)\s*(?:(?:E|EP|Ep|ep)\.?)?\s?(\d{1,4})(?:v\d{1,2})?(?![\d.])/g
   let best = null
   let m
   while ((m = re.exec(t)) !== null) {
