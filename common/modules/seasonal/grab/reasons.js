@@ -63,6 +63,15 @@ const REASONS = {
       'Enable resolution fallback if you accept nearby resolutions (e.g. 720 when 1080 is missing).'
     ]
   },
+  wrong_season: {
+    label: 'Wrong season',
+    summary: 'Releases named a season other than the one AutoGrab asked for.',
+    steps: [
+      'Check the season this entry maps to — a franchise whose seasons share a name is the usual cause.',
+      'If a release really is this season under a different numbering, open Fix the search → Find on Nyaa and pick it so AutoGrab learns the mapping.',
+      'Open debug to see which season each Nyaa title declared.'
+    ]
+  },
   wrong_episode: {
     label: 'Wrong episode number',
     summary: 'Parsed episode numbers did not match the episode AutoGrab wanted.',

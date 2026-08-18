@@ -1651,7 +1651,7 @@
         </p>
         {#each filterResults(lookupPossible, searchText) as result}
           <div class='possible-row'>
-            <span class='possible-badge'>{result.rejectReason === 'wrong_episode' ? 'Wrong episode?' : 'Title unsure'}</span>
+            <span class='possible-badge'>{result.rejectReason === 'wrong_episode' ? 'Wrong episode?' : result.rejectReason === 'wrong_season' ? 'Wrong season?' : 'Title unsure'}</span>
             <TorrentCard {result} {play} {queue} {openMirrors} {findLinks} directDownload={queueNzb} media={search.media} episode={search.episode} />
           </div>
         {/each}

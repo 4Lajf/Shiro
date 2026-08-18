@@ -624,7 +624,7 @@
 
   /** Reasons where Fix the search is the most useful next step. */
   function showFixSearchHint (code) {
-    return ['wrong_group', 'no_result', 'no_match', 'wrong_episode', 'parse_failed', 'disabled'].includes(code)
+    return ['wrong_group', 'no_result', 'no_match', 'wrong_episode', 'wrong_season', 'parse_failed', 'disabled'].includes(code)
   }
 </script>
 

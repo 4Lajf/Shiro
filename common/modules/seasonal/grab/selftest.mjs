@@ -21,6 +21,11 @@ import {
 } from './simpleSearchQueries.js'
 import {
   expandTitleVariants,
+  decorativeMarkVariant,
+  hyphenatedStemVariant,
+  midTitleSeasonVariants,
+  extraInstallmentNumber,
+  volumeNumberVariants,
   releaseMatchesTargetTitles,
   unaccountedSequelMarker,
   unaccountedDerivativeMarker,
@@ -135,6 +140,8 @@ import { rememberGroup, clearGroup, effectivePreferredGroup } from './groupAffin
 import { describeAutoGrabGroup } from './groupTip.js'
 import { SEARCH_STEM_CORPUS } from './fixtures/searchStems.corpus.mjs'
 import { LIVE_QUERY_CORPUS } from './fixtures/liveQuery.corpus.mjs'
+import { SEASON_ADJUDICATION_CASES } from './fixtures/seasonAdjudication.corpus.mjs'
+import { SHOW_ALIASES } from './showAliases.js'
 import {
   META_VS_YEAR_CASES,
   SEASON_SYNONYM_CASES,
@@ -1104,6 +1111,39 @@ ok('low seeders heavily penalize total score', () => {
   assert.equal(seederTier(4).warn, false)
 })
 
+ok('a release naming the wrong season loses to one that does not, whatever the swarm says', () => {
+  // Defence in depth behind the resolver. Every row here has already passed
+  // `resolveReleaseToTarget`, and nothing downstream could tell a sibling season apart —
+  // this comparator ranks on seed health, encode quality and group affinity, none of which
+  // correlate with naming the right season. Measured on the mal-top corpus, the depth of the
+  // first wrong-season row in an entry's ranked head was flat across positions 0–7: a bad
+  // row was as likely to lead as to trail, because nothing sorted on it. An airing S3
+  // out-seeds an old S1 as a matter of routine, which is exactly this shape.
+  const cand = (title, season, seeders) => ({
+    preferenceRank: 0,
+    qualityScore: scoreReleaseQuality(title),
+    totalScore: totalReleaseScore(title, null, { seeders }),
+    seeders,
+    trusted: false,
+    title,
+    parseObject: { videoResolution: '1080', anime_season: season },
+    _codec: 'avc',
+    _breakdown: null,
+    _axis: { resolution: 15, disc: 0, web: 12, source: 12, audio: 5, codec: 20 }
+  })
+  const target = { seasonHint: 1 }
+  const wrongSeasonHealthy = cand('[G] Show S03E01 1080p', '03', 900)
+  const rightSeasonQuiet = cand('[G] Show S01E01 1080p', '01', 4)
+  assert.ok(
+    compareReleaseCandidates(rightSeasonQuiet, wrongSeasonHealthy, { target }) < 0,
+    'a 4-seeder naming the wanted season must beat a 900-seeder naming another'
+  )
+  // Without a target the gate is inert, so every existing ordering is untouched.
+  assert.ok(compareReleaseCandidates(wrongSeasonHealthy, rightSeasonQuiet) < 0)
+  // A pack spanning the wanted season is not a contradiction — it contains it.
+  const span = cand('[G] Show S01-S03 Complete 1080p', '03', 4)
+  assert.ok(compareReleaseCandidates(span, wrongSeasonHealthy, { target }) < 0)
+})
 ok('compareReleaseCandidates prefers the better encode until the swarm is too small to use', () => {
   const hevcLow = {
     preferenceRank: 0,
@@ -9636,6 +9676,89 @@ await okAsync('a volume-numbered OVA resolves to the episode it states twice', a
   const r = await resolveReleaseToTarget(await parseReleaseTitle(title), target, { host: 'nyaa', releaseTitle: title })
   assert.equal(r.ok, true)
 })
+await okAsync('an abbreviation the title ends on keeps its number, off the episode field', async () => {
+  // "No. 6" splits into title "No." + episode 6, so every NO.6 pack read as episode 6 and
+  // was refused as the wrong one — the full "TV + Extras" BD remux among them. The number
+  // has to go back on the title as well: clearing it alone leaves "No.", which stops being
+  // the wrong episode only to become the wrong show.
+  const packed = await parseReleaseTitle('[cal@izuAnime] No. 6 (2011) - TV + Extras [JP Blu-Ray Remux]')
+  assert.equal(packed.episodeNumber, '')
+  assert.equal(packed.animeTitle, 'No.6')
+  const sub = await parseReleaseTitle('Blue Submarine No. 6 [BD 1080p][Batch]')
+  assert.equal(sub.episodeNumber, '')
+  assert.equal(sub.animeTitle, 'Blue Submarine No.6')
+})
+ok('a decorative mark gets a folded stem beside the one that keeps it', () => {
+  // The mark is real in release names — all 41 nyaa rows for `yuru yuri ♪` carry one — so it
+  // cannot just be folded away. But the folded spelling is a search superset (19 rows → 75),
+  // so both run: the parent keeps `♪♪` as the season-2 marker, the variant reaches the rows
+  // that drop it. Parent first, variant directly behind it.
+  assert.deepEqual(
+    expandTitleVariants(['Yuru Yuri♪♪'], {}).searchQueries,
+    ['yuru yuri♪♪', 'yuru yuri']
+  )
+  assert.deepEqual(
+    expandTitleVariants(['xxxHOLiC◆Kei'], {}).searchQueries,
+    ['xxxholic◆kei', 'xxxholic kei']
+  )
+  // Nothing to fold — no second stem spent out of the query budget.
+  assert.deepEqual(expandTitleVariants(['Bocchi the Rock!'], {}).searchQueries, ['bocchi the rock'])
+})
+ok('an inner hyphen gets a stem that keeps it, beside the spaced one', () => {
+  // Nyaa phrase search ignores punctuation except a hyphen with no spaces around it — that
+  // one is inside the token. The fold spaces it, so 1,331 of 1,332 hyphenated entries had no
+  // stem that could match a release spelling the hyphen ("Go-toubun no Hanayome": 0 rows
+  // spaced, 75 hyphenated). Emitted beside, not instead: "Tenchi Muyo! Ryo-Ohki" measures the
+  // other way round (6 spaced, 0 hyphenated), so neither spelling is right in general.
+  assert.deepEqual(
+    expandTitleVariants(['Go-toubun no Hanayome'], {}).searchQueries,
+    ['go toubun no hanayome', 'go-toubun no hanayome']
+  )
+  assert.deepEqual(
+    expandTitleVariants(['Gaikotsu Shotenin Honda-san OVA'], {}).searchQueries,
+    ['gaikotsu shotenin honda san ova', 'gaikotsu shotenin honda-san ova']
+  )
+  assert.deepEqual(expandTitleVariants(['Sword Art Online'], {}).searchQueries, ['sword art online'])
+})
+ok('the hyphen gate skips joins too short to discriminate', () => {
+  // A stem costs a slot out of a budget the 75-row cap already makes scarce, so a two-run
+  // join that adds no narrowing power does not get one.
+  assert.equal(hyphenatedStemVariant('Go-toubun no Hanayome'), 'go-toubun no hanayome')
+  assert.equal(hyphenatedStemVariant('Honda-san'), 'honda-san')
+  assert.equal(hyphenatedStemVariant('EX-ARM'), null)
+  assert.equal(hyphenatedStemVariant('K-On!'), null)
+  assert.equal(hyphenatedStemVariant('e-1 test'), null)
+  // No inner hyphen at all — a spaced dash is a separate token, not this shape.
+  assert.equal(hyphenatedStemVariant('Non Non Biyori'), null)
+  assert.equal(hyphenatedStemVariant('Bear - Punch!'), null)
+})
+ok('spelling variants never cost a real stem its slot', () => {
+  // Variants are extra spellings of stems already running, so when the ladder is full they
+  // are shed from the tail rather than pushing a distinct title out of the budget.
+  const many = ['Go-toubun no Hanayome', 'Quintessential Quintuplets', 'Gotoubun', '5-toubun no Hanayome']
+  const out = expandTitleVariants(many, {}).searchQueries
+  assert.ok(out.length <= 8, `expected <= 8 stems, got ${out.length}`)
+  // The primary title's own stem survives regardless of how many variants wanted a slot.
+  assert.equal(out[0], 'go toubun no hanayome')
+})
+ok('the decorative-mark variant is stateless across calls', () => {
+  // The mark class is a /g regex; `test`ing it would carry lastIndex and answer differently
+  // on alternate calls for the same string.
+  assert.equal(decorativeMarkVariant('yuru yuri♪♪'), 'yuru yuri')
+  assert.equal(decorativeMarkVariant('yuru yuri♪♪'), 'yuru yuri')
+  assert.equal(decorativeMarkVariant('bocchi the rock'), null)
+  // Left out on purpose: these read as words, and 〇 is a real numeral.
+  assert.equal(decorativeMarkVariant('minarai kishi♀'), null)
+  assert.equal(decorativeMarkVariant('ma〇ko'), null)
+})
+await okAsync('a stated episode survives a title that ends in a number', async () => {
+  // The other side of the same rule: these end on the digit, not on the abbreviation, so
+  // the dashed episode is real and must not be cleared.
+  assert.equal((await parseReleaseTitle('[Erai-raws] Kaiju No. 8 - 01 [1080p]')).episodeNumber, '01')
+  assert.equal((await parseReleaseTitle('Blue Submarine No. 6 - 01')).episodeNumber, '01')
+  assert.equal((await parseReleaseTitle('[Doki] Bakuman. - 05 [1280x720]')).episodeNumber, '05')
+  assert.equal((await parseReleaseTitle('[Judas] Komi-san wa, Komyushou desu. 2 - 04')).episodeNumber, '04')
+})
 
 console.log('coverage roadmap: season digit, continuous cour, comma head')
 await okAsync('第N部 names the installment, not episode N', async () => {
@@ -9670,6 +9793,400 @@ await okAsync('a season digit read as the episode still names the season pack', 
   const r = await resolveReleaseToTarget(await parseReleaseTitle(title), target, { host: 'nyaa', releaseTitle: title })
   assert.equal(r.ok, true)
   assert.equal(r.episode, 1)
+})
+await okAsync('a title number that is also a stated episode does not waive the episode gate', async () => {
+  // The waiver above reads a trailing digit as title text and clears the episode. When the
+  // release *also* states that number as its episode the digit is doing both jobs, and
+  // clearing it handed the row over as whatever episode was asked for: want 1 returned
+  // episode 1, want 3 returned episode 3, from the same episode-2 file. 279 entries in the
+  // MAL-top corpus carry a bare trailing number <= their episode count, several in the top 100.
+  const bnha = (want) => tgt({
+    nextEpisode: want,
+    latestAired: 25,
+    format: 'TV',
+    titles: ['Boku no Hero Academia 2', 'My Hero Academia 2']
+  })
+  const ep2 = '[HorribleSubs] Boku no Hero Academia 2 - 02 [1080p].mkv'
+  const wrong = await resolveReleaseToTarget(await parseReleaseTitle(ep2), bnha(1), { host: 'nyaa', releaseTitle: ep2 })
+  assert.equal(wrong.ok, false)
+  assert.equal(wrong.reason, 'wrong_episode')
+  // Assert the episode, not just ok: the bug was that it returned whatever was asked for.
+  assert.equal(wrong.episode, undefined)
+
+  const right = await resolveReleaseToTarget(await parseReleaseTitle(ep2), bnha(2), { host: 'nyaa', releaseTitle: ep2 })
+  assert.equal(right.ok, true)
+  assert.equal(right.episode, 2)
+
+  const six = '[HorribleSubs] No. 6 - 06 [480p].mkv'
+  const no6 = tgt({ nextEpisode: 1, latestAired: 11, format: 'TV', titles: ['NO.6', 'No.6'] })
+  assert.equal((await resolveReleaseToTarget(await parseReleaseTitle(six), no6, { host: 'nyaa', releaseTitle: six })).ok, false)
+  // The episode this entry does want still resolves.
+  const one = '[gg] No 6 - 01 [720p]'
+  assert.equal((await resolveReleaseToTarget(await parseReleaseTitle(one), no6, { host: 'nyaa', releaseTitle: one })).ok, true)
+})
+await okAsync('a film does not answer a release that spells out an episode of a season', async () => {
+  // The dash rule above only sees the fansub `- 05` form, so the whole `SxxExx` convention
+  // walked past it and stayed the largest single source of bad accepts: 949 of the 1,454
+  // left across three corpora, on 80 entries. A release stating `S01E13` names the
+  // thirteenth episode of a numbered run; an entry with one instalment has no such episode.
+  //
+  // Titles here are the entries' real AniList spellings, not plausible-looking stand-ins.
+  // The first draft of this test invented shorter ones and both halves passed for the wrong
+  // reason — the release never matched the target at all, so `no_match` was doing the work
+  // and the gate under test was never reached.
+  const violetGaiden = tgt({
+    nextEpisode: 1,
+    latestAired: 1,
+    format: 'MOVIE',
+    titles: ['Violet Evergarden Gaiden: Eien to Jidou Shuki Ningyou', 'Violet Evergarden: Eternity and the Auto Memory Doll']
+  })
+  const tvEp = '[SCY] Violet Evergarden (2018) - S01E13 - Extended (BD 1080p x264 10-bit Hi10P FLAC 2.0)'
+  const bad = await resolveReleaseToTarget(await parseReleaseTitle(tvEp), violetGaiden, { host: 'nyaa', releaseTitle: tvEp })
+  assert.equal(bad.ok, false)
+  assert.equal(bad.reason, 'wrong_episode')
+
+  // Episode zero is how a standalone film is filed beside its parent season, and the waiver
+  // exists for exactly that shape — Crunchyroll numbers it that way and VARYG rips carry it
+  // through. The season number is 17 against a defaulted 1 and it still has to accept.
+  const given = tgt({
+    nextEpisode: 1,
+    latestAired: 1,
+    format: 'MOVIE',
+    titles: ['Given: Umi e', 'given The Movie: To the Sea', 'Given: To the Sea', 'Given Movie 3']
+  })
+  const e00 = 'given S17E00 given The Movie To the Sea 1080p CR WEB-DL AAC2.0 H 264-VARYG (Multi-Subs)'
+  assert.equal((await resolveReleaseToTarget(await parseReleaseTitle(e00), given, { host: 'nyaa', releaseTitle: e00 })).ok, true)
+
+  // The landmine the resolver's own comment records: narrowing the shared waiver once before
+  // refused the only release that *is* the entry, because anitomy reads the `02` of the
+  // film's name as an episode. It carries no `SxxExx`, so keying on the explicit tag rather
+  // than on any parsed number steps around it.
+  const digimon = tgt({
+    nextEpisode: 1,
+    latestAired: 1,
+    format: 'MOVIE',
+    titles: ['Digimon Adventure 02: The Beginning', 'Digimon Adventure 02 THE BEGINNING']
+  })
+  const hudie = '[Hudie] Digimon Adventure 02 THE BEGINNING (BD 1080p HEVC FLAC) [Dual Audio]'
+  assert.equal((await resolveReleaseToTarget(await parseReleaseTitle(hudie), digimon, { host: 'nyaa', releaseTitle: hudie })).ok, true)
+})
+await okAsync('season adjudication corpus: every distilled shape still decides the same way', async () => {
+  // The standing gate for the season/episode work. Each case is one *shape* of (release,
+  // target) — 551 of them, mined from ~125,000 release titles across the probe corpora and
+  // verified against the precision oracle at mining time, so every expectation here is a
+  // decision the tree makes correctly rather than merely a decision it makes.
+  //
+  // A failure means a matcher change moved a verdict. That is not automatically wrong, but
+  // it is never incidental: re-mine only after deciding the new behaviour is correct.
+  const failures = []
+  for (const c of SEASON_ADJUDICATION_CASES) {
+    const target = tgt({
+      titles: c.target.titles,
+      nextEpisode: c.target.nextEpisode,
+      seasonHint: c.target.seasonHint ?? undefined,
+      absoluteEpisode: c.target.absoluteEpisode ?? undefined,
+      format: c.target.format,
+      latestAired: c.target.latestAired,
+      year: c.target.year ?? undefined,
+      airing: false
+    })
+    const parsed = await parseReleaseTitle(c.releaseTitle)
+    const got = await resolveReleaseToTarget(parsed, target, { host: 'nyaa', releaseTitle: c.releaseTitle })
+    const want = c.expect === 'accept'
+    if (!!got.ok !== want) {
+      failures.push(`${c.id} [${c.why}] expected ${c.expect}, got ${got.ok ? 'accept' : 'refuse:' + got.reason}\n      ${c.releaseTitle.slice(0, 96)}`)
+    }
+  }
+  assert.equal(failures.length, 0, `${failures.length} of ${SEASON_ADJUDICATION_CASES.length} shapes changed verdict:\n    ${failures.slice(0, 12).join('\n    ')}`)
+})
+ok('every shipped alias is identity-shaped, not a franchise head a sibling shares', () => {
+  // `showAliases.js` opens by stating the rule — "Keep this list identity-shaped (unique
+  // titles), never franchise-head aliases that would steal a sibling season" — and until now
+  // nothing enforced it. That is the exact failure the table exists to fix: a head that is a
+  // proper substring of a sibling's name matches every season of the franchise, which is how
+  // `Lupin III` took Part IV and `Catch! Teenieping` took all four Tiniping seasons.
+  //
+  // An alias may repeat within one entry (spellings of the same work). It may never be a
+  // proper substring of a *different* entry's alias, because then the shorter one claims the
+  // longer one's releases.
+  const entries = Object.entries(SHOW_ALIASES)
+  assert.ok(entries.length > 0, 'alias table should not be empty')
+  const bad = []
+  for (const [idA, a] of entries) {
+    for (const titleA of a.titleOverrides || []) {
+      const fa = foldAlnum(titleA)
+      if (!fa) continue
+      for (const [idB, b] of entries) {
+        if (idA === idB) continue
+        for (const titleB of b.titleOverrides || []) {
+          const fb = foldAlnum(titleB)
+          if (!fb || fb === fa) continue
+          if (fb.includes(fa)) bad.push(`${idA} "${titleA}" is contained in ${idB} "${titleB}"`)
+        }
+      }
+    }
+  }
+  assert.equal(bad.length, 0, 'franchise-head aliases would steal a sibling release: ' + bad.join(' | '))
+})
+await okAsync('an extras entry takes its own installment, not its siblings', async () => {
+  // AniList numbers extras one entry per installment, and the extras-pack shortcut accepted on
+  // *kind* alone — before the season and episode gates by design — so each of them took all
+  // the others: `HELLSING OVA` wanting the first took OVA II, III and X, and `Shingeki no
+  // Kyojin Gaiden` took OAD 06 and 07. 213 rows across 20 entries on the mal-top head.
+  //
+  // A stated index that is not the wanted one now drops the shortcut rather than refusing, so
+  // the ordinary gates still decide; an unnumbered extras pack keeps it.
+  const hellsing = tgt({
+    nextEpisode: 1, latestAired: 10, format: 'OVA',
+    titles: expandTitleVariants(['HELLSING OVA', 'Hellsing Ultimate']).titles
+  })
+  const third = '[Yap~nyA] Hellsing Ultimate OVA III [russian hardsub]'
+  assert.equal((await resolveReleaseToTarget(await parseReleaseTitle(third), hellsing, { host: 'nyaa', releaseTitle: third })).ok, false)
+  const first = '[Yap~nyA] Hellsing Ultimate OVA I [russian hardsub]'
+  assert.equal((await resolveReleaseToTarget(await parseReleaseTitle(first), hellsing, { host: 'nyaa', releaseTitle: first })).ok, true)
+
+  // Arabic form, dashed — the shape Anitomy does read as an episode.
+  const gaiden = tgt({
+    nextEpisode: 1, latestAired: 2, format: 'OVA',
+    titles: expandTitleVariants(['Shingeki no Kyojin Gaiden: Kuinaki Sentaku', 'Shingeki no Kyojin OAD']).titles
+  })
+  const oad7 = '[Erai-raws] Shingeki no Kyojin OAD - 07 [1080p]'
+  assert.equal((await resolveReleaseToTarget(await parseReleaseTitle(oad7), gaiden, { host: 'nyaa', releaseTitle: oad7 })).ok, false)
+
+  // The reader itself: Roman and Arabic both, and nothing at all from an unnumbered pack.
+  assert.equal(extraInstallmentNumber('Hellsing Ultimate OVA III'), 3)
+  assert.equal(extraInstallmentNumber('Shingeki no Kyojin OAD - 07'), 7)
+  assert.equal(extraInstallmentNumber('HellSing Ultimate OVA X'), 10)
+  assert.equal(extraInstallmentNumber('Kandagawa JET GIRLS OVA'), null)
+})
+ok('a disc volume is a slice of a season, not a different one', () => {
+  // `[RH] Shokugeki no Souma Vol. 2` and `Sankarea Vol. 2` are season-1 Blu-ray volumes.
+  // Reading them as season 2 put 653 of 11,524 recorded season flags on releases that are the
+  // wanted season on disc two — and the same misreading is in the resolver's own season gate,
+  // so it was a coverage question as much as a measurement one. The two spellings disagreed
+  // before this: `Vol.3` returned null while `Vol. 3` returned 3.
+  assert.equal(releaseSeasonFromTitle('[RH] Shokugeki no Souma Vol. 2 (Food Wars!) [BDRip]'), null)
+  assert.equal(releaseSeasonFromTitle('[Kuroi-Nozomi] Sankarea Vol. 2 [720p BD]'), null)
+  assert.equal(releaseSeasonFromTitle('Show Vol.3'), null)
+  assert.equal(releaseSeasonFromTitle('Show Volume 2'), null)
+  assert.equal(releaseSeasonFromTitle('Show Vol. 1-3'), null)
+  // A real season still reads, and survives a volume tag sitting beside it.
+  assert.equal(releaseSeasonFromTitle('Show Season 2'), 2)
+  assert.equal(releaseSeasonFromTitle('Show S02E01'), 2)
+  assert.equal(releaseSeasonFromTitle('Show Season 2 Vol. 1'), 2)
+})
+ok('a season ordinal inside a title gets the spelling releases actually use', () => {
+  // The season-form expansion appends `2nd Season` to a stem, so it cannot reach a title
+  // whose number is followed by more name. AniList calls the blooper reels `Kuroko no Basket
+  // 2 NG-shuu`; nyaa carries `Kuroko no Basket 2nd Season NG-shuu (Complete)`. That was the
+  // highest-ranked miss in the mal-top corpus (#3019), with its sibling `3 NG-shuu` (#3667)
+  // returning no rows at all because no query ever stated the release's spelling.
+  const v = midTitleSeasonVariants('Kuroko no Basket 2 NG-shuu')
+  assert.ok(v.includes('Kuroko no Basket 2nd Season NG-shuu'))
+  assert.ok(v.includes('Kuroko no Basket S2 NG-shuu'))
+  assert.ok(v.includes('Kuroko no Basket II NG-shuu'))
+  // A tail that is itself a season word means the ordinary expansion already owns it.
+  assert.deepEqual(midTitleSeasonVariants('Show 2 Season'), [])
+  // No digit, or too short a head to be a franchise name.
+  assert.deepEqual(midTitleSeasonVariants('Kuroko no Basket NG-shuu'), [])
+  assert.deepEqual(midTitleSeasonVariants('AB 2 X'), [])
+})
+await okAsync('an all-brackets disc raw recovers its title instead of parsing as BDMV', async () => {
+  // `[Thanks88@U2][BDMV][CYBORG009 CALL OF JUSTICE][Vol.1]` has no unbracketed run, so Anitomy
+  // called the title `BDMV` — a container format. Every gate then matched against that, and
+  // all three CYBORG009 entries were misses (#8296, #9327, #9470) with their only rips sitting
+  // in the index. The volume segment has to survive the rebuild, or all three installments
+  // collapse onto one franchise name and any of them claims any disc.
+  const soup = (n) => `[Thanks88@U2][BDMV][CYBORG009 CALL OF JUSTICE][Vol.${n}]`
+  assert.equal((await parseReleaseTitle(soup(1))).animeTitle, 'CYBORG009 CALL OF JUSTICE Vol.1')
+  assert.equal((await parseReleaseTitle(soup(3))).animeTitle, 'CYBORG009 CALL OF JUSTICE Vol.3')
+
+  const part = (n) => tgt({
+    nextEpisode: 1,
+    latestAired: 1,
+    format: 'MOVIE',
+    titles: expandTitleVariants([`CYBORG009 CALL OF JUSTICE ${n}`]).titles
+  })
+  for (const want of [1, 2, 3]) {
+    for (const got of [1, 2, 3]) {
+      const line = soup(got)
+      const r = await resolveReleaseToTarget(await parseReleaseTitle(line), part(want), { host: 'nyaa', releaseTitle: line })
+      assert.equal(!!r.ok, want === got, `part ${want} vs Vol.${got}`)
+    }
+  }
+
+  // A release with a real unbracketed title is untouched, and a bracket soup whose segments
+  // are all tags has nothing to recover — it keeps the container word rather than inventing.
+  assert.equal((await parseReleaseTitle('[Judas] Some Normal Show - 05 [1080p]')).animeTitle, 'Some Normal Show')
+  assert.equal((await parseReleaseTitle('[grp][BDMV][1080p][FLAC]')).animeTitle, 'BDMV')
+})
+ok('a trailing installment number also spells as a disc volume', () => {
+  // AniList numbers the three parts `1`/`2`/`3`; the only rips on nyaa are `[…][CYBORG009
+  // CALL OF JUSTICE][Vol.1]` and siblings, so all three entries were misses with the exact
+  // release sitting in the index.
+  const v = volumeNumberVariants('CYBORG009 CALL OF JUSTICE 1')
+  assert.deepEqual(v, [
+    'CYBORG009 CALL OF JUSTICE Vol.1',
+    'CYBORG009 CALL OF JUSTICE Vol. 1',
+    'CYBORG009 CALL OF JUSTICE Volume 1'
+  ])
+  // The key is specific enough that it cannot claim a sibling installment.
+  assert.ok(releaseMatchesTargetTitles('CYBORG009 CALL OF JUSTICE Vol.1', v, {}))
+  assert.ok(!releaseMatchesTargetTitles('CYBORG009 CALL OF JUSTICE Vol.3', v, {}))
+  // Heads too short to be a franchise name are left alone.
+  assert.deepEqual(volumeNumberVariants('Macro 7'), [])
+})
+await okAsync('a franchise name in the tail cannot switch off the headline season tag', async () => {
+  // `aliasOwnsSeason` exists so a container tag yields to an alias that carries the real
+  // identity (ToonsHub files Star Catch Tiniping as `Catch! Teenieping S02`). It was
+  // waiving the season check whenever *any* matching alias appeared, which on the mal-top
+  // head population was 545 bad accepts across 151 entries and reached rank 1: the romaji
+  // name in `Attack on Titan S03E01 (38) … (Shingeki no Kyojin)` folds to the season-1
+  // entry, declares no season, and switched off a perfectly good S03.
+  //
+  // The waiver now asks whether the alias did work the headline could not.
+  const snk = tgt({
+    nextEpisode: 1,
+    latestAired: 25,
+    seasonHint: 1,
+    format: 'TV',
+    titles: ['Shingeki no Kyojin', 'Attack on Titan']
+  })
+  const s3 = '[LostYears] Attack on Titan S03E01 (38) (WEB 1080p Hi10 AAC) [Dual Audio] (Shingeki no Kyojin)'
+  const got = await resolveReleaseToTarget(await parseReleaseTitle(s3), snk, { host: 'nyaa', releaseTitle: s3 })
+  assert.equal(got.ok, false)
+
+  // The season this entry does want still resolves through the same path.
+  const s1 = '[LostYears] Attack on Titan S01E01 (WEB 1080p Hi10 AAC) [Dual Audio] (Shingeki no Kyojin)'
+  assert.equal((await resolveReleaseToTarget(await parseReleaseTitle(s1), snk, { host: 'nyaa', releaseTitle: s1 })).ok, true)
+
+  // And an alias that genuinely carries the identity still overrules a container tag —
+  // the headline names a different work, so only the tail identifies this entry.
+  const star = tgt({
+    nextEpisode: 1,
+    latestAired: 13,
+    format: 'TV',
+    titles: ['Shooting Star Catch! Tiniping', 'Star Catch! Teenieping']
+  })
+  const tini = '[ToonsHub] Catch! Teenieping S02E01 1080p (Shooting Star Catch! Tiniping)'
+  assert.equal((await resolveReleaseToTarget(await parseReleaseTitle(tini), star, { host: 'nyaa', releaseTitle: tini })).ok, true)
+})
+await okAsync('a headline naming this entry and then a sequel subtitle keeps its season tag', async () => {
+  // The residue of the waiver above, and the largest remaining source of wrong-season accepts
+  // on the head population — 181 rows across 55 entries, reaching rank 23. AniList files a
+  // sequel's subtitle as its own work, so `Nanatsu no Taizai - Fundo no Shinpan Season 5`
+  // headlines the franchise *this entry heads* and then says which season it is. The tail
+  // alias (`The Seven Deadly Sins`) is the same name in the other language and adds nothing
+  // the headline had not already said, so it cannot be what carries the identity.
+  //
+  // The check is a prefix on purpose. The waiver's own case is a *suffix* — `Catch!
+  // Teenieping` inside `Star Catch! Teenieping` — where the headline really is a different,
+  // umbrella work, and the test above keeps it waived.
+  const nanatsu = tgt({
+    nextEpisode: 1,
+    latestAired: 24,
+    seasonHint: 1,
+    format: 'TV',
+    titles: expandTitleVariants(['Nanatsu no Taizai', 'The Seven Deadly Sins']).titles
+  })
+  for (const bad of [
+    '[GST] Nanatsu no Taizai - Fundo no Shinpan Season 5 - (01-24) [720p][Multi-Subs] (The Seven Deadly Sins)',
+    '[AnimeRG] Nanatsu no Taizai - Imashime no Fukkatsu - Season 2 - (01-24) (Complete) (The Seven Deadly Sins)'
+  ]) {
+    assert.equal((await resolveReleaseToTarget(await parseReleaseTitle(bad), nanatsu, { host: 'nyaa', releaseTitle: bad })).ok, false)
+  }
+  // The season this entry does want still resolves through the same path.
+  const own = '[Judas] Nanatsu no Taizai - 01 [1080p][HEVC] (The Seven Deadly Sins)'
+  assert.equal((await resolveReleaseToTarget(await parseReleaseTitle(own), nanatsu, { host: 'nyaa', releaseTitle: own })).ok, true)
+
+  // Same shape where the subtitle is parenthesised rather than dashed, and where the extra
+  // text is a disc marker (`DanMachi (S03+OVA)`) instead of a sequel name.
+  const danmachi = tgt({
+    nextEpisode: 1,
+    latestAired: 13,
+    seasonHint: 1,
+    format: 'TV',
+    titles: expandTitleVariants(['Dungeon ni Deai wo Motomeru no wa Machigatteiru Darou ka', 'DanMachi']).titles
+  })
+  const s3 = '[Anipakku] DanMachi (S03+OVA) [BD 1080p x265 OPUS][PT-BR] (Dungeon ni Deai wo Motomeru no wa Machigatteiru Darou ka)'
+  assert.equal((await resolveReleaseToTarget(await parseReleaseTitle(s3), danmachi, { host: 'nyaa', releaseTitle: s3 })).ok, false)
+  const s1 = '[Anipakku] DanMachi - 01 [BD 1080p x265 OPUS] (Dungeon ni Deai wo Motomeru no wa Machigatteiru Darou ka)'
+  assert.equal((await resolveReleaseToTarget(await parseReleaseTitle(s1), danmachi, { host: 'nyaa', releaseTitle: s1 })).ok, true)
+})
+await okAsync('an unrelated headline is not a container the alias can overrule', async () => {
+  // The same waiver, failing the other way. Sylvar appends `| <romaji>` to everything it
+  // posts, so `[Sylvar] WIND BREAKER Season 2 … | Gakuen Mokushiroku: HIGHSCHOOL OF THE DEAD`
+  // carries this entry's romaji name while being an entirely different show — and the waiver,
+  // seeing a headline that does not name the entry, read it as a container to be overruled
+  // and dropped the `Season 2`. The row that actually belongs here is the sibling below.
+  //
+  // A real container shares vocabulary with the work it umbrellas (`Catch! Teenieping` over
+  // `Star Catch! Teenieping`); an unrelated headline shares none.
+  const hotd = tgt({
+    nextEpisode: 1,
+    latestAired: 12,
+    seasonHint: 1,
+    format: 'TV',
+    titles: expandTitleVariants(['Gakuen Mokushiroku: HIGHSCHOOL OF THE DEAD', 'Highschool of the Dead']).titles
+  })
+  const wind = '[Sylvar] WIND BREAKER Season 2 (BD Remux 1080p x264 8-bit FLAC) [Dual Audio] | Gakuen Mokushiroku: HIGHSCHOOL OF THE DEAD'
+  assert.equal((await resolveReleaseToTarget(await parseReleaseTitle(wind), hotd, { host: 'nyaa', releaseTitle: wind })).ok, false)
+  const own = '[Sylvar] High School of the Dead Season 1 (BD Remux 1080p x264 8-bit FLAC) [Dual Audio] | Gakuen Mokushiroku: HIGHSCHOOL OF THE DEAD'
+  assert.equal((await resolveReleaseToTarget(await parseReleaseTitle(own), hotd, { host: 'nyaa', releaseTitle: own })).ok, true)
+
+  // Evidence of unrelatedness, not absence of evidence: a CJK headline tokenises to no latin
+  // words at all, and treating that as unrelated refused the one BDMV that is the entry.
+  const mono = tgt({
+    nextEpisode: 1,
+    latestAired: 26,
+    seasonHint: 3,
+    format: 'TV',
+    titles: expandTitleVariants(['Monogatari Series: Second Season', 'Monogatari Series Second Season']).titles
+  })
+  const bdmv = '[U2娘@Share][BDMV][アニメ][131023]物語シリーズ セカンドシーズン 猫物語(白) 第一巻/つばさタイガー(上) (Monogatari Series: Second Season)'
+  assert.equal((await resolveReleaseToTarget(await parseReleaseTitle(bdmv), mono, { host: 'nyaa', releaseTitle: bdmv })).ok, true)
+})
+await okAsync('a number opening the entry\'s own subtitle is not the episode after the dash', async () => {
+  // `Detective Conan OVA 02 - 16 Suspects!?` puts `- 16` where an episode goes, but the 16
+  // opens this entry's own name (`Case Closed: 16 Suspects`) and the episode is the `02`
+  // before it. The dash test alone read the 16 as a stated episode and refused the only rip.
+  // The word after the number decides: a real episode token is followed by a tag or the end
+  // of the line, never by a word the entry's title carries beside that same number.
+  const conan = tgt({
+    nextEpisode: 1,
+    latestAired: 1,
+    format: 'OVA',
+    titles: ['Meitantei Conan: 16 Nin no Yougisha', 'Case Closed: 16 Suspects', 'Detective Conan OVA 02: 16 Suspects']
+  })
+  const line = '[AnimeBassMe] Detective Conan OVA 02 - 16 Suspects!? [480p]'
+  const got = await resolveReleaseToTarget(await parseReleaseTitle(line), conan, { host: 'nyaa', releaseTitle: line })
+  assert.equal(got.ok, true)
+  // Decoration on the release (`!?`) is absent from the AniList spelling, so the comparison
+  // reads letters only — carrying the punctuation across made the phrase never match.
+  const decorated = '[X] Detective Conan OVA 02 - 16 Suspects [480p]'
+  assert.equal((await resolveReleaseToTarget(await parseReleaseTitle(decorated), conan, { host: 'nyaa', releaseTitle: decorated })).ok, true)
+})
+await okAsync('an unnumbered rip is a pack even when the name ends in an abbreviated number', async () => {
+  // `correctTitleNumberFalseEpisode` repairs `Attack No. 1` to the title `Attack No.1` and
+  // clears the false episode — and the soft-pack heuristic then re-derived an episode from
+  // the raw line, because its title-digit strippers covered `Macross 7`, `6 Angels` and
+  // `OME-1` but not the abbreviation-dot form. The only rip of a 104-episode series was
+  // refused as a numbered single.
+  const attack = tgt({ nextEpisode: 1, latestAired: 104, format: 'TV', titles: ['Attack No.1', 'Attack No. 1'] })
+  const rip = '[OldCastle] Attack No. 1'
+  const got = await resolveReleaseToTarget(await parseReleaseTitle(rip), attack, { host: 'nyaa', releaseTitle: rip })
+  assert.equal(got.ok, true)
+  assert.equal(got.episode, 1)
+
+  // Same shape from a disc section rather than an identity number.
+  const poly = tgt({ nextEpisode: 1, latestAired: 12, format: 'TV', titles: ['Shinkyoku Soukai Polyphonica'] })
+  const disc = '[DVDISO] Shinkyoku Soukai Polyphonica Sec. 1 R2J 2007'
+  assert.equal((await resolveReleaseToTarget(await parseReleaseTitle(disc), poly, { host: 'nyaa', releaseTitle: disc })).ok, true)
+
+  // `Ep.` is the opposite claim and must keep reading as an episode.
+  const other = tgt({ nextEpisode: 5, latestAired: 12, format: 'TV', titles: ['Some Show'] })
+  const single = '[Group] Some Show Ep. 3 [720p]'
+  assert.equal((await resolveReleaseToTarget(await parseReleaseTitle(single), other, { host: 'nyaa', releaseTitle: single })).ok, false)
 })
 ok('a CJK native title declares the season the romaji digit cannot', () => {
   // `Wanmei Shijie 5` is below the Latin headToks floor; `完美世界 第五季` is unambiguous.

@@ -118,6 +118,7 @@ export async function anitomyscript (...args) {
     const sourceTitle = inputs[i] || obj.file_name || ''
     applyInferredReleaseGroup(obj, sourceTitle)
     correctTitleNumberFalseEpisode(obj, sourceTitle)
+    recoverBracketSoupTitle(obj, sourceTitle)
   }
 
   return parseObjs
@@ -164,8 +165,37 @@ function correctTitleNumberFalseEpisode (obj, sourceTitle) {
     new RegExp(spanSource, 'i').test(file) &&
     !numberElsewhere.test(file.replace(new RegExp(spanSource, 'gi'), ' '))
 
+  // An abbreviation the title ends on swallows the number that follows it: Anitomy splits
+  // "No. 6" into title "No." + episode 6, so every pack of a show whose name ends in a
+  // number reads as that episode and is rejected as the wrong one. Measured on NO.6, where
+  // the full "TV + Extras" BD remux and seven sibling batches were all refused this way.
+  //
+  // Requires the abbreviation to be where the title *ends* and the number to sit directly
+  // after it in the source. "Kaiju No. 8 - 01" keeps both its title and its dashed 01,
+  // because there the title ends on the 8, not on "No."; and a dash between the two ("-"
+  // in "Bakuman. - 05") stops `\s*` from matching, which is what keeps a real episode safe.
+  //
+  // The period has to survive into the parsed title, which is why "Ao Haru Ride PAGE.13"
+  // is left alone — Anitomy hands back "Ao Haru Ride PAGE" with no dot, and the only rule
+  // that would catch it ("<token>.<number>") is scene dotted naming, where the number after
+  // the dot genuinely is the episode ("Show.Name.01.1080p"). Clearing those would cost far
+  // more than the one padded title it would win.
+  // Only when the number is *missing* from the parsed title — that is the damage this repairs.
+  // A bilingual line states it once per language ("Kimi to Boku. 2 | You and Me. 2" parses to
+  // title "Kimi to Boku. 2 | You and Me."), so the digit was never lost; there it is a season
+  // ordinal the resolver's own title-number waiver already handles, and clearing the episode
+  // here instead cost a BD pack that had been resolving.
+  const numberAlreadyInTitle = new RegExp(`(?:^|[^\\dA-Za-z])0*${escaped}(?![\\dA-Za-z])`).test(title)
+  const abbrevTail = title.match(/(?:^|[\s\-_[(])([A-Za-z]{1,7})\.$/)
+  const abbrevOwnsNumber =
+    !!abbrevTail &&
+    !numberAlreadyInTitle &&
+    /^\d{1,4}$/.test(epRaw) &&
+    new RegExp(`\\b${abbrevTail[1]}\\.\\s*${escaped}(?!\\d)`, 'i').test(file)
+
   const titleOwnsNumber =
     spanOwnsNumber ||
+    abbrevOwnsNumber ||
     (/^\d+\.\d+$/.test(epRaw) && (
       new RegExp(`^${escaped}(?:\\s|$)`, 'i').test(title) ||
       new RegExp(`(?:^|[\\]\\s/(])${escaped}\\s+[A-Za-z]`, 'i').test(file)
@@ -183,6 +213,18 @@ function correctTitleNumberFalseEpisode (obj, sourceTitle) {
 
   // Season pack / no real episode token — drop the title-number false positive.
   obj.episode_number = ''
+
+  // Give the number back to the title it was taken from. Clearing the episode alone leaves
+  // "No." as the whole title, which matches nothing — the row stops being refused as the
+  // wrong episode only to be refused as the wrong show. Restoring it makes "No." + "6" the
+  // "No.6" the entry is actually called. Only the abbreviation case earns this: a Cour or
+  // Season ordinal is a span the title genuinely does not contain.
+  //
+  // `abbrevOwnsNumber` already required the number to be absent from the title, so reaching
+  // here means there is a gap to fill.
+  if (abbrevOwnsNumber) {
+    obj.anime_title = title + epRaw
+  }
 }
 
 /**
@@ -193,6 +235,51 @@ function correctTitleNumberFalseEpisode (obj, sourceTitle) {
  * Nyaa RSS entity-encodes apostrophes ("W&#39;z").
  * @param {string} s
  */
+/**
+ * Bracket-soup raws: recover the title Anitomy could not pick out.
+ *
+ * Disc rips are often written as nothing but brackets —
+ * `[Thanks88@U2][BDMV][CYBORG009 CALL OF JUSTICE][Vol.1]`. Anitomy has no unbracketed run to
+ * call the title, so it takes a bracket at random and returns `BDMV`: a container format, not
+ * a name. Every downstream gate then matches against that and the row is refused as a
+ * different show. Measured on the mal-top corpus this is the whole reason the three
+ * `CYBORG009 CALL OF JUSTICE` entries are misses (#8296, #9327, #9470) while their only rips
+ * sit in the index.
+ *
+ * Fires only when the parsed title *is* one of those container words, which is a state that
+ * carries no information to lose. The replacement is the remaining bracket segments in source
+ * order, minus the release group and anything that is purely a tag — so the volume segment
+ * stays attached (`CYBORG009 CALL OF JUSTICE Vol.1`), which is what makes the installment
+ * distinguishable from its siblings rather than all three collapsing onto one franchise name.
+ *
+ * @param {any} obj
+ * @param {string} sourceTitle
+ */
+function recoverBracketSoupTitle (obj, sourceTitle) {
+  const CONTAINER = /^(?:BDMV|BDISO|DVDISO|ISO|BD|DVD|BDRip|DVDRip|Remux|VCD|LD)$/i
+  const title = String(obj.anime_title || '').trim()
+  if (!title || !CONTAINER.test(title)) return
+  const src = String(sourceTitle || '')
+  const segments = [...src.matchAll(/\[([^\]]+)\]/g)].map((m) => m[1].trim()).filter(Boolean)
+  if (segments.length < 3) return
+  const group = String(obj.release_group || '').trim().toLowerCase()
+  // Pure metadata: resolution, CRC, codec/source/audio/language tags, and the container word
+  // itself. Anything left is either the name or part of it.
+  const TAG = /^(?:\d{3,4}p|[0-9A-F]{8}|x?26[45]|H\.?26[45]|HEVC(?:[-\s]?10bit)?|AVC|AV1|FLAC|AAC|Opus|DTS(?:-HD)?|TrueHD|AC3|EAC3|10bit|8bit|Hi10P?|Dual[-\s]?Audio|Multi[-\s]?(?:Subs?|Audio)|Sub(?:bed|s)?|Raw|JPN|ENG|CHS|CHT|JP|EN|WEB(?:-?DL|Rip)?|TV|Complete|Batch|v\d)$/i
+  const kept = segments.filter((seg) => {
+    if (CONTAINER.test(seg)) return false
+    if (group && seg.toLowerCase() === group) return false
+    if (TAG.test(seg)) return false
+    return /[A-Za-z\u3040-\u30ff\u4e00-\u9fff]/.test(seg)
+  })
+  if (!kept.length) return
+  const rebuilt = kept.join(' ').replace(/\s+/g, ' ').trim()
+  // A rebuilt title has to be more than the container word was — a couple of letters from a
+  // stray tag is not a recovery, it is a different wrong answer.
+  if (rebuilt.replace(/[^A-Za-z0-9]/g, '').length < 8) return
+  obj.anime_title = rebuilt
+}
+
 function decodeHtmlEntities (s) {
   return String(s || '')
     .replace(/&amp;/gi, '&')

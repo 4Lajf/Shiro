@@ -23,6 +23,7 @@
  * `localStorage`. Ranking is pure arithmetic over rows; keep it that way.
  */
 import { parseEpisodeField } from './episodeField.js'
+import { releaseSeasonSpan } from './titleNormalize.js'
 // Safe: `variety.js` imports only `releaseQuality.js`, never this module, so no cycle.
 import { sizeBand, bytesPerEpisode, episodeMinutesForSize, sizeBandScale, isFilmTarget, filmsCoveredFromTitle, SIZE_BAND_NAMES } from './variety.js'
 import { foldGroupFamily } from './groupFold.js'
@@ -346,10 +347,53 @@ export function sortEngineFromSettings (settings) {
  * }} [opts]
  * @returns {number}
  */
+/**
+ * The release names a season the target did not ask for.
+ *
+ * Defence in depth behind the resolver, not a substitute for it. Every row reaching the
+ * ranker has passed `resolveReleaseToTarget` and is *assumed* correct, and until now nothing
+ * downstream could tell otherwise: this comparator ranks on seed health, encode quality and
+ * group affinity, none of which correlate with naming the right season. Measured on the
+ * mal-top corpus, the depth at which the first wrong-season row sat in an entry's ranked head
+ * was essentially flat across positions 0–7 — a bad row was as likely to lead as to trail,
+ * because nothing was sorting on it.
+ *
+ * Deliberately weaker than the resolver's own gate: it asks only the unambiguous question
+ * (the release states a season, the target states a different one) and skips every identity
+ * case the resolver argues about, because a mistake here costs ordering rather than the row.
+ *
+ * @param {any} c
+ * @param {any} target
+ */
+function contradictsTargetSeason (c, target) {
+  const want = Number(target?.seasonHint)
+  if (!Number.isFinite(want) || want <= 0) return false
+  const declared = Number(c?.parseObject?.anime_season ?? c?.parseObject?.animeSeason)
+  if (!Number.isFinite(declared) || declared <= 0) return false
+  if (declared === want) return false
+  // A pack spanning the wanted season is not a contradiction — it contains it.
+  const span = releaseSeasonSpan(String(c?.title || ''))
+  if (span && want >= span.lo && want <= span.hi) return false
+  return true
+}
+
 export function compareSortPrelude (a, b, opts = {}) {
   // Playable / seeded first — then the same Sum shown in CTRL+ALT
   const alive = aliveRank(b) - aliveRank(a)
   if (alive) return alive
+
+  /**
+   * A release naming the wrong season loses to one that does not — above every quality and
+   * curation term, for the same reason the resolution gate sits high: it is not a worse
+   * answer to the question, it is an answer to a different question. Among rows that all
+   * contradict, ordering is untouched, so an entry whose whole pool is wrong still ranks
+   * internally as before.
+   */
+  if (opts.target) {
+    const wa = contradictsTargetSeason(a, opts.target) ? 1 : 0
+    const wb = contradictsTargetSeason(b, opts.target) ? 1 : 0
+    if (wa !== wb) return wa - wb
+  }
 
   /**
    * Resolution gates everything below it.

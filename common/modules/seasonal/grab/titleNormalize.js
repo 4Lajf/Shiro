@@ -17,6 +17,34 @@ const SEASON_RE = /\b(?:(\d+)(?:st|nd|rd|th)\s*season|season\s*s?\s*(\d+)|s\s*(\
 const FOREIGN_SEASON_RE = /\b(?:stagione|saison|temporada|staffel|sezon(?:as|u|ie)?|sezona|sezone|сезон|시즌|季)\s*(\d{1,2})?\b/gi
 /** Roman season markers: trailing, or before dashed episode / brackets (Overlord II - 01). */
 const ROMAN_SEASON_RE = /\s+\b(II|III|IV|V|VI|VII|VIII|IX|X)\b(?=\s*$|\s*[-–~[(])/i
+/**
+ * The installment index a release states for an *extra* — `Hellsing Ultimate OVA III`,
+ * `Shingeki no Kyojin OAD - 07`, `… OVA 2`.
+ *
+ * Extras entries are numbered by AniList one per installment, and the extras-pack shortcut in
+ * `resolve.js` accepts on kind alone — so `HELLSING OVA` (wanting the first) took OVA II, III
+ * and X, and `Shingeki no Kyojin Gaiden: Kuinaki` took OAD 06 and 07. Anitomy reads the dashed
+ * Arabic form as an episode but leaves the Roman one empty, which is why this reads both.
+ *
+ * Only a number *attached to the extras marker* counts. A bare trailing digit elsewhere is the
+ * franchise's own numbering and is somebody else's question.
+ *
+ * @param {string} title
+ * @returns {number | null}
+ */
+export function extraInstallmentNumber (title) {
+  const t = normalizeSeasonScript(String(title || ''))
+  const m = t.match(/\b(?:OVA|OAV|OAD|Special|SP)s?\s*[-–—:]?\s*(\d{1,2}|[IVXivx]{1,5})\b/i)
+  if (!m) return null
+  const raw = m[1]
+  if (/^\d+$/.test(raw)) {
+    const n = Number(raw)
+    return n > 0 && n < 100 ? n : null
+  }
+  const n = ROMAN_TO_INT[raw.toLowerCase()]
+  return Number.isFinite(n) && n > 0 ? n : null
+}
+
 const ROMAN_TO_INT = {
   ii: 2, iii: 3, iv: 4, v: 5, vi: 6, vii: 7, viii: 8, ix: 9, x: 10
 }
@@ -701,6 +729,161 @@ export function foldPunctuation (title) {
  */
 export function foldAlnum (title) {
   return foldPunctuation(title).replace(/[^a-z0-9]+/g, '')
+}
+
+/**
+ * Decorative marks an AniList title carries that release names spell inconsistently.
+ *
+ * Deliberately not added to `foldPunctuation` beside `☆★✦✧＊*`, because unlike those these
+ * *do* appear in release names — every one of the 41 rows nyaa returns for `yuru yuri ♪`
+ * carries one. Folding them away globally would be a plain loss of a real token, and for
+ * `Yuru Yuri♪♪` the `♪♪` is the season-2 marker.
+ *
+ * What is true is that the folded spelling is a search **superset**: a stem with the mark
+ * only matches rows that spell it the same way, while the folded stem matches both. Measured
+ * on nyaa, same stem, only the mark differing:
+ *
+ *   Yuru Yuri♪♪                 19 rows  →  75 folded
+ *   Oyakodon♥Oppai Tokumori…     0       →   6
+ *   Hinagiku … Youkoso ♡         0       →   3
+ *
+ * So the fold belongs in the *stem ladder* as an extra query, not in the shared normalizer.
+ * `♀ ♂ ※ 〇` are left out: they read as words rather than ornament, and `〇` is a real
+ * numeral in Japanese text.
+ *
+ * `foldAlnum` already strips all of these, so match keys are unaffected either way.
+ */
+const DECORATIVE_MARK_RE = /[♥♡❤♪♫♬∽◆●▲■]/g
+
+/**
+ * The same stem with decorative marks read as spaces, or null when it adds nothing.
+ * @param {string} q
+ * @returns {string | null}
+ */
+export function decorativeMarkVariant (q) {
+  const s = String(q || '')
+  // Only `replace` touches the global regex — `test` on it would carry `lastIndex` between
+  // calls and answer differently for the same input on alternate invocations.
+  const folded = s.replace(DECORATIVE_MARK_RE, ' ').replace(/\s+/g, ' ').trim()
+  return folded && folded !== s ? folded : null
+}
+
+/** A hyphen joining two alphanumeric runs — the shape that lives *inside* a Nyaa token. */
+const INNER_HYPHEN_RE = /([A-Za-z0-9]{2,})-([A-Za-z0-9]{2,})/g
+/**
+ * Private-use sentinel: survives NFKD and is in no punctuation class foldPunctuation strips.
+ * Written as an escape on purpose - as a raw literal it is invisible in a diff, and one copy
+ * through an editor that drops private-use codepoints would silently glue the two runs.
+ */
+const HYPHEN_SENTINEL = '\uE000'
+
+/**
+ * A stem that keeps the title's inner hyphens, where the normal fold turns them into spaces.
+ *
+ * Nyaa phrase search ignores punctuation *except* a hyphen with no spaces around it: that one
+ * sits inside the token, so `"Tamashii-hen"` matches `Shirogane no Tamashii-hen` while
+ * `"Tamashii hen"` and `"Tamashiihen"` both return nothing. `foldPunctuation` spaces every
+ * hyphen, so 1,331 of the 1,332 hyphenated entries in the MAL-top corpus had no stem that
+ * could match a release spelling the hyphen. Measured, same title, only the hyphen differing:
+ *
+ *   Go-toubun no Hanayome        0 rows  →  75 hyphenated
+ *   Gaikotsu Shotenin Honda-san  0       →   6
+ *   Kuroko no Basket … NG-shuu   0       →   3
+ *   Tenchi Muyo! Ryo-Ohki        6       →   0   ← the spaced spelling is the right one here
+ *
+ * That last row is why this is emitted *beside* the spaced stem rather than replacing it:
+ * neither spelling is universally correct, because it depends on how releases chose to write
+ * the title. Same reasoning as [decorativeMarkVariant].
+ *
+ * Gated on the joined token being long enough to discriminate. A two-run hyphen like `e-1`
+ * costs a query slot out of a budget the 75-row cap already makes scarce, and buys a token
+ * too short to narrow anything.
+ *
+ * @param {string} title Raw title, before folding — the stem has already lost the hyphen.
+ * @returns {string | null}
+ */
+export function hyphenatedStemVariant (title) {
+  const s = String(title || '')
+  const joined = []
+  const guarded = s.replace(INNER_HYPHEN_RE, (_m, a, b) => {
+    joined.push(`${a}${b}`)
+    return `${a}${HYPHEN_SENTINEL}${b}`
+  })
+  if (!joined.length) return null
+  // Distinctiveness gate: at least one hyphen-joined token worth spending a slot on.
+  if (!joined.some((t) => foldAlnum(t).length >= 6)) return null
+  const folded = foldPunctuation(guarded).split(HYPHEN_SENTINEL).join('-').replace(/\s+/g, ' ').trim()
+  return folded && folded !== foldPunctuation(s) ? folded : null
+}
+
+/**
+ * Season spellings for an ordinal that sits *inside* a title rather than at its end.
+ *
+ * The season-form expansion appends `2nd Season` / `S2` / `II` to a stem, which covers the
+ * ordinary `Show 2` shape. It cannot reach a title whose number is followed by more name:
+ * AniList calls the Kuroko no Basket blooper reels `Kuroko no Basket 2 NG-shuu`, nyaa carries
+ * `Kuroko no Basket 2nd Season NG-shuu (Complete)`, and the two never meet. That entry is the
+ * highest-ranked miss in the mal-top corpus (#3019), and its sibling `3 NG-shuu` (#3667)
+ * returns no rows at all because the query never states the form the release uses.
+ *
+ * Emits both directions so a title written either way finds the other. The digit has to be a
+ * plausible season (1–9, and never the whole head) and the tail has to be a real word, which
+ * keeps this off `Macross 7 Plus`-style identity numbers — those carry no season sense and
+ * `Show 7 Plus` is not `Show 7th Season Plus`. Gated further on the head already looking like
+ * a franchise name (≥ 6 folded characters).
+ *
+ * @param {string} title
+ * @returns {string[]}
+ */
+export function midTitleSeasonVariants (title) {
+  const s = String(title || '').trim()
+  const m = s.match(/^(.*[A-Za-z].*?)\s+([1-9])\s+([A-Za-z][^\s].*)$/)
+  if (!m) return []
+  const [, head, digit, tail] = m
+  if (foldAlnum(head).length < 6) return []
+  // A tail that is itself a season word means the number was already the season marker and
+  // the ordinary expansion owns it (`Show 2 Season`).
+  if (/^(?:season|cour|part|nd|rd|st|th)\b/i.test(tail)) return []
+  const n = Number(digit)
+  const ord = seasonOrdinalLabel(n)
+  const out = [
+    ord ? `${head} ${ord} Season ${tail}` : `${head} Season ${n} ${tail}`,
+    `${head} S${n} ${tail}`
+  ]
+  const roman = INT_TO_ROMAN[n]
+  if (roman) out.push(`${head} ${roman} ${tail}`)
+  return out.filter((t) => t !== s)
+}
+
+/**
+ * Disc-volume spellings of a title that ends in a bare installment number.
+ *
+ * AniList numbers the three `CYBORG009 CALL OF JUSTICE` parts `1`, `2`, `3`; the only rips on
+ * nyaa are `[Thanks88@U2][BDMV][CYBORG009 CALL OF JUSTICE][Vol.1]` and its siblings. The two
+ * spellings never meet, so all three entries are misses (#8296, #9327, #9470) even though the
+ * exact release sits in the index — three entries recovered by one string rule.
+ *
+ * Only a *trailing* number, and only with a franchise-length head, so this stays off titles
+ * where the digit is identity rather than an index (`Macross 7` has no `Vol.7`, and would
+ * simply never match one). Emitting a key that matches nothing costs a comparison; the risk
+ * worth avoiding is the opposite — a key so generic it matches the wrong work — and a
+ * `Vol.N` suffix on a full title cannot do that.
+ *
+ * @param {string} title
+ * @returns {string[]}
+ */
+export function volumeNumberVariants (title) {
+  const m = String(title || '').trim().match(/^(.*[A-Za-z].*?)\s+([1-9]\d?)$/)
+  if (!m) return []
+  const [, head, n] = m
+  if (foldAlnum(head).length < 8) return []
+  // A head ending in a structural word means the number is a *season*, not a disc index —
+  // and rewriting it produces phrases no release will ever carry. Caught by the live-query
+  // corpus: `jigokuraku Season 2` became `jigokuraku Season Vol.2`, and those strings then
+  // evicted the real `jigokuraku S2` / `2nd Season` forms from the 75-row query budget.
+  // A phrase that matches nothing is not free; it costs the slot a working one needed.
+  if (/\b(?:season|cour|part|vol|volume|chapter|episode|ep|s)$/i.test(head.trim())) return []
+  return [`${head} Vol.${n}`, `${head} Vol. ${n}`, `${head} Volume ${n}`]
 }
 
 /**
@@ -2601,6 +2784,24 @@ function expandOne (rawInput, opts = {}) {
     }
   }
 
+  // A season ordinal sitting *inside* the name — `Kuroko no Basket 2 NG-shuu` against nyaa's
+  // `Kuroko no Basket 2nd Season NG-shuu`. Applied to the finished key set rather than at
+  // each builder, because the shape can arrive from AniList, a synonym or a mapping title and
+  // the rewrite is the same for all three. Match keys only for the forms this entry could
+  // already reach; one query too, since the sibling with no rows at all needs the release's
+  // own spelling stated to find anything.
+  for (const key of [...matchKeys]) {
+    for (const v of midTitleSeasonVariants(key)) matchKeys.add(v)
+    for (const v of volumeNumberVariants(key)) matchKeys.add(v)
+  }
+  // One query, and only for a digit that reads as a sequel. Season 1 is almost never
+  // written `1st Season`, and every extra phrase competes for the 75-row cap — so the other
+  // spellings stay match-only, where they cost nothing but a comparison.
+  for (const stem of [...queryStems]) {
+    const [first] = midTitleSeasonVariants(stem)
+    if (first && /\s[2-9]\s/.test(` ${stem} `) && !queryStems.includes(first)) queryStems.push(first)
+  }
+
   // Filtered once at the exit rather than at each of the ~15 `matchKeys.add` sites: a
   // trailing bare "Season"/"Part" is never a title, whichever builder produced it.
   return { matchKeys: [...matchKeys].filter((k) => !isDanglingStructuralStem(k)), queryStems }
@@ -3359,6 +3560,52 @@ export function expandTitleVariants (rawTitles, opts = {}) {
   // English (3–4) beside a long romaji, promote one scene nick (≥6 alnum) into
   // slot 2 so Erai/SubsPlease "madome" / "eiyuuou" queries run.
   // Mid JP phrase primary (2 toks) that is a tail of a long dump → same (oreshura).
+  // Spelling variants: a stem only matches rows that spell it the way the stem does, and for
+  // two characters the app's fold picks a spelling releases may not use — a decorative mark
+  // (`Yuru Yuri♪♪`) and an inner hyphen (`Go-toubun no Hanayome`). Neither spelling is right
+  // in general, so each variant runs *beside* its parent rather than replacing it.
+  //
+  // `pushOrderedQuery` cannot carry these: its dedupe key is `foldAlnum`, which erases both
+  // characters, so the two spellings collide there and only one would survive.
+  //
+  // The hyphen form is rebuilt from the raw title, not from the stem — by stem time the
+  // hyphen is already a space and its position is unrecoverable. It is kept only when the
+  // spaced spelling it pairs with is a stem we are actually running.
+  const spellingVariants = new Set()
+  for (const q of searchQueries) {
+    const mark = decorativeMarkVariant(q)
+    if (mark && !searchQueries.includes(mark)) spellingVariants.add(mark)
+  }
+  /** @type {Map<string, string>} parent stem → hyphenated spelling of the same stem */
+  const hyphenFor = new Map()
+  for (const raw of searchList) {
+    const hy = hyphenatedStemVariant(raw)
+    if (!hy) continue
+    const spaced = hy.replace(/-/g, ' ').replace(/\s+/g, ' ').trim()
+    if (!searchQueries.includes(spaced) || searchQueries.includes(hy)) continue
+    if (!hyphenFor.has(spaced)) { hyphenFor.set(spaced, hy); spellingVariants.add(hy) }
+  }
+
+  const expanded = []
+  for (const q of searchQueries) {
+    expanded.push(q)
+    const mark = decorativeMarkVariant(q)
+    if (mark && spellingVariants.has(mark) && !expanded.includes(mark)) expanded.push(mark)
+    const hy = hyphenFor.get(q)
+    if (hy && !expanded.includes(hy)) expanded.push(hy)
+  }
+
+  // A variant is an extra spelling of a stem we already run, so it must never cost us a stem
+  // we do not. Past ~a dozen phrases the 75-row cap starts evicting the rows that matched,
+  // which is the budget `maxQueries` exists to hold — so shed variants from the tail until
+  // the list fits, and only then let the cap apply to real stems.
+  searchQueries = expanded
+  while (searchQueries.length > maxQueries) {
+    const lastVariant = searchQueries.map((q, i) => (spellingVariants.has(q) ? i : -1)).filter((i) => i >= 0).pop()
+    if (lastVariant == null) break
+    searchQueries = searchQueries.filter((_, i) => i !== lastVariant)
+  }
+
   searchQueries = searchQueries.slice(0, maxQueries)
   const primaryToks = String(stripSeasonWords(searchQueries[0] || '').body || searchQueries[0] || '')
     .trim().split(/\s+/).filter(Boolean).length
@@ -5421,6 +5668,12 @@ export function releaseSeasonFromTitle (title) {
   // "Chapter N" is the same for Kara no Kyoukai / Garden of sinners chapter films.
   const withoutPart = withoutTags
     .replace(/\bpart\s*\d+\b/gi, ' ')
+    // A disc *volume* is a slice of one season, never a different one. `Shokugeki no Souma
+    // Vol. 2` and `Sankarea Vol. 2` are season-1 Blu-ray volumes, and reading them as season 2
+    // put 653 of 11,524 recorded season flags on releases that are simply the wanted season on
+    // disc two. Already half-handled by accident — `Vol.3` without a space returned null while
+    // `Vol. 3` returned 3 — so this only makes the two spellings agree.
+    .replace(/\bvol(?:ume)?\.?\s*\d{1,2}(?:\s*[-~–]\s*\d{1,2})?\b/gi, ' ')
     .replace(/\b(?:movies?|films?|gekijou(?:ban)?|chapter|chapitre|第)\s*\d{1,2}(?:\s*[-~–]\s*\d{1,2})?\b/gi, ' ')
   const fromWords = stripSeasonWords(withoutPart).season
   if (Number.isFinite(fromWords) && fromWords > 0) return fromWords
