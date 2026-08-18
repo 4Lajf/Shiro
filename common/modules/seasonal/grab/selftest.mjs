@@ -87,7 +87,7 @@ import {
 } from './titleNormalize.js'
 import { allowedSearchEpisodes, mappedEpisodeFromMappings, preferredSearchEpisode, resolveAbsoluteEpisodeForTarget, resolveTvSlotEpisodeForTarget, installmentAbsoluteRange, sumPrequelEpisodes, priorPartOffset } from './episodeMapping.js'
 import { DEFAULT_SEASONAL } from '../defaults.js'
-import { explicitEpisodeFromTitle, isReleaseExtraTitle, parseReleaseTitle, applyIndexerMetadata } from '../../anime/anitomyParse.js'
+import { anitomyscript, explicitEpisodeFromTitle, isReleaseExtraTitle, parseReleaseTitle, applyIndexerMetadata } from '../../anime/anitomyParse.js'
 import { episodeFromFileName, episodesFromFileName, explicitEpisodesFromTitle, wantedEpisodeFileIndexes, isDedicatedJunkExtraTitle } from '../../anime/episodeFromName.js'
 import { describeEpisodeFiles } from '../../anime/episodeFiles.js'
 import { pendingDecisions, pruneDismissed, decisionKey } from './pendingDecisions.js'
@@ -10079,6 +10079,69 @@ await okAsync('unlabeled multi-ep OVA packs soft-accept without an OVA marker on
     ).ok,
     false
   )
+})
+
+console.log('parse determinism')
+// `[JR-F]Dragonaut ~The Resonance~ 01v2 - 02` (entry 2795) is the shape a precision run was
+// reported to read two different ways: episode 1 standalone, episode 2 inside a full replay.
+// It is the worst kind of title to be unsure about — "episode 1 version 2, through episode 2"
+// packs a version suffix, a range and a tilde-wrapped subtitle into eight characters — and an
+// order-dependent answer here would make every `.local/scripts` precision and coverage figure
+// unreproducible, since those compare run against run.
+//
+// Measured, the parser is not the variable: 27,295 corpus titles parsed forward, reversed and
+// all-concurrent give byte-identical results. What did move was the tree under test — a
+// concurrent edit to `releaseEpisodeSpan` between the two runs — so what these assertions pin
+// is the parse itself, in every shape a caller can reach it through.
+const JR_F = '[JR-F]Dragonaut ~The Resonance~ 01v2 - 02'
+await okAsync('a version suffix before a range keeps the first episode', async () => {
+  const parsed = await parseReleaseTitle(JR_F)
+  assert.equal(parsed.episodeNumber, '01', 'the 01 of 01v2 is the episode, not the 02 after the dash')
+  assert.equal(parsed.releaseVersion, '2', 'the v2 is a release version')
+  assert.equal(parsed.animeTitle, 'Dragonaut ~The Resonance~')
+  assert.equal(parsed.releaseGroup, 'JR-F')
+})
+await okAsync('the same title parses the same standalone, batched and reversed', async () => {
+  // Three routes into the parser that a caller can actually take: `parseReleaseTitle` (one
+  // string → `parseSingle`), `anitomyscript([…])` (an array → `parseMultiple`, which the
+  // extensions handler uses), and the same array with the neighbours reordered. Anitomy holds
+  // one WASM module across all of them, so a batch that leaked state between rows would show
+  // up as a disagreement between these three.
+  const neighbours = [
+    '[SubsPlease] Frieren - 01 (1080p) [ABCD1234].mkv',
+    '[Erai-raws] Rent-a-Girlfriend 3rd Season - 01 [1080p].mkv',
+    '[I-Z] Dragonaut -The Resonance- 01-25',
+    '[JR-F] Dragonaut - The Resonance - 01'
+  ]
+  const shape = (o) => `${o.anime_title || ''}|${o.episode_number || ''}|${o.release_version || ''}|${o.release_group || ''}`
+  const alone = shape((await anitomyscript([JR_F]))[0])
+
+  const forward = [...neighbours, JR_F]
+  const inBatch = await anitomyscript(forward)
+  assert.equal(shape(inBatch[forward.indexOf(JR_F)]), alone, 'batched must equal alone')
+
+  const reversed = [...forward].reverse()
+  const inReverse = await anitomyscript(reversed)
+  assert.equal(shape(inReverse[reversed.indexOf(JR_F)]), alone, 'batch order must not matter')
+  for (const t of neighbours) {
+    assert.equal(
+      shape(inBatch[forward.indexOf(t)]),
+      shape(inReverse[reversed.indexOf(t)]),
+      `neighbour parsed differently by batch position: ${t}`
+    )
+  }
+
+  // Concurrent callers share one lazily-booted WASM module. `cascadeSearch` fans out over
+  // host rows this way, so a cold start used to hand every in-flight caller a module of its
+  // own; the results agreed but the cost did not, and a bench whose cost depends on fan-out
+  // is not comparable run to run.
+  const sequential = []
+  for (const t of forward) sequential.push(shape((await anitomyscript([t]))[0]))
+  const concurrent = await Promise.all(forward.map(async (t) => shape((await anitomyscript([t]))[0])))
+  assert.deepEqual(concurrent, sequential, 'concurrent parses must match sequential ones')
+
+  // And repeating it never drifts — the module is reused, not reset, between calls.
+  for (let i = 0; i < 3; i++) assert.equal(shape((await anitomyscript([JR_F]))[0]), alone)
 })
 
 console.log(`\n${passed} assertions passed`)

@@ -23,11 +23,59 @@ function addAnimeType (obj, type) {
 }
 
 /**
+ * The one in-flight cold call that owns WASM initialisation.
+ *
+ * `anitomyscript` boots its Emscripten module lazily behind a bare `let anitomyModule`, with
+ * no guard for a second caller arriving while the first is still awaiting `AnitomyNative()`.
+ * Nothing in this app calls the parser one at a time — `cascadeSearch` fans out over host
+ * rows, AutoGrab runs several targets at once — so on a cold start *every* concurrent caller
+ * sees the module still unset and instantiates a WASM heap of its own. Measured here: 300
+ * concurrent titles booted enough copies to trip Node's 10-listener warning, took 5,946ms
+ * against 599ms sequential, and doubled RSS.
+ *
+ * The parse *results* were byte-identical either way (27,295 corpus titles, forward vs
+ * reverse vs all-concurrent), so this is not a correctness fix — it is what makes the cost
+ * of a parse independent of how many other parses happen to be in flight, which is the
+ * property the `.local/scripts` benches need to be comparable run to run.
+ *
+ * Only the first call waits. Once the module is warm every caller goes straight through, so
+ * this adds no serialisation to the steady state.
+ *
+ * @type {Promise<void> | null}
+ */
+let anitomyWarmup = null
+
+/**
+ * @param {any[]} args
+ * @returns {Promise<any>}
+ */
+async function callAnitomy (args) {
+  if (anitomyWarmup) {
+    await anitomyWarmup
+    return _anitomyscript(...args)
+  }
+  const pending = _anitomyscript(...args)
+  // Keep the settle signal, never the settled value. The first caller through here is
+  // whatever ran first, and callers pass arrays — the extensions handler hands over a whole
+  // result page at once — so holding `pending` itself would pin that page's parse objects
+  // for the life of the process. Both handlers return undefined, which also means awaiting
+  // this can never reject and no caller needs to guard it.
+  anitomyWarmup = pending.then(() => {}, () => {})
+  try {
+    return await pending
+  } catch (e) {
+    // Boot failed, so the module is still unset: release ownership so the next call retries.
+    anitomyWarmup = null
+    throw e
+  }
+}
+
+/**
  * @param  {...any} args
  * @returns {Promise<import('anitomyscript').AnitomyResult[]>}
  */
 export async function anitomyscript (...args) {
-  const res = await _anitomyscript(...args)
+  const res = await callAnitomy(args)
   const parseObjs = Array.isArray(res) ? res : [res]
   const inputs = Array.isArray(args[0]) ? args[0] : [args[0]]
 
