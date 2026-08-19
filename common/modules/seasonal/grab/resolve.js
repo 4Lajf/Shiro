@@ -1,7 +1,7 @@
 /**
  * Resolve a parsed Nyaa release against a GrabTarget (title + episode + relations).
  */
-import { releaseMatchesTargetTitles, unaccountedDerivativeMarker, releaseSeasonFromTitle, releaseSeasonSpan, releaseEpisodeSpan, partSplitNumber, numberBelongsToTitle, punctuationSeasonMismatch, explicitSeasonFromTitle, romanSeasonIsTitleIdentity, arabicSeasonIsTitleIdentity, compoundBrandDigitIsTitleIdentity, movieInstallmentFromRelease, isFranchiseCompleteMoviePack, stripFranchisePackMarkers, stripFilmInstallmentMarkers, franchiseHeadTitles, anthologyListsTargetTitle, releaseAliasNamesTarget, releaseAliasNamesSibling, releaseAliasSegments, releaseNamesInstallmentFilm, releaseCarriesNativeTitle, releaseCarriesNativeInstallmentTitle, releaseIsSharedSubtitleIdentity, releaseNamesCourNativePart, extraInstallmentNumber, foldAlnum, foldedTitleKeys, latinMatchForm, titlesLooselyMatch, stripSeasonWords, decodeHtmlEntities } from './titleNormalize.js'
+import { releaseMatchesTargetTitles, unaccountedDerivativeMarker, releaseSeasonFromTitle, releaseSeasonSpan, releaseEpisodeSpan, partSplitNumber, numberBelongsToTitle, punctuationSeasonMismatch, explicitSeasonFromTitle, seasonTokenFromReleaseTitle, releaseHeadlineNamesTarget, romanSeasonIsTitleIdentity, arabicSeasonIsTitleIdentity, compoundBrandDigitIsTitleIdentity, movieInstallmentFromRelease, isFranchiseCompleteMoviePack, stripFranchisePackMarkers, stripFilmInstallmentMarkers, franchiseHeadTitles, anthologyListsTargetTitle, releaseAliasNamesTarget, releaseAliasNamesSibling, releaseAliasSegments, releaseNamesInstallmentFilm, releaseCarriesNativeTitle, releaseCarriesNativeInstallmentTitle, releaseIsSharedSubtitleIdentity, releaseNamesCourNativePart, extraInstallmentNumber, foldAlnum, foldedTitleKeys, latinMatchForm, titlesLooselyMatch, stripSeasonWords, decodeHtmlEntities } from './titleNormalize.js'
 import { explicitEpisodeFromTitle, isDedicatedJunkExtraTitle } from '../../anime/episodeFromName.js'
 import { extrasParentTitles, extrasKindFromTitles, releaseMatchesExtrasKind, releaseMatchesExtrasParent } from './baselineOrSearch.js'
 import { mapEpisode, findSourceMappingTo } from './relations.js'
@@ -1242,11 +1242,21 @@ async function resolveReleaseToTargetUncached (parsed, target, opts = {}) {
   // Entertainment District`, `S5 - Hashira Training Arc`. None carries an episode number, so
   // the episode guard above never engaged.
   //
-  // Keyed on `releaseDeclaresSeason` (an explicit `Season N` / `SNN` word) rather than on the
-  // heuristic season reading, which is the narrow half on purpose: a digit *inferred* from a
-  // title is exactly the noise this waiver exists to absorb, while a spelled-out season is a
-  // deliberate statement by the group. Donghua whose season *is* the installment index keep
-  // `seasonNamesInstallment`.
+  // Keyed on what the release *states*, not on the heuristic season reading: a digit inferred
+  // from a trailing numeral or from a Roman numeral in the name is exactly the noise this
+  // waiver exists to absorb, while a stated season is a deliberate act by the group.
+  //
+  // The first cut read only the word — `Season 2`, `S02E04` — and so missed how the scene
+  // actually writes it. `Kimetsu no Yaiba S02`, `Sailor Moon Crystal S03`, `Cardcaptor Sakura
+  // S02` and `Gundam IBO - 2nd Season` all left the waiver standing, and the standalone films
+  // went on taking their parents' season packs: 752 rows across ~101 entries on the three
+  // audited corpora, four times the next population. `seasonTokenFromReleaseTitle` is the
+  // middle rung between the word and the guess, and it is what this reads now.
+  //
+  // Donghua whose season *is* the installment index keep `seasonNamesInstallment`, and a
+  // number that is part of the name keeps `romanIsName` / `arabicIsName` / `brandDigitIsName`
+  // — separate terms of the same conjunction, so `Armitage III` and `Gundam 00` are still
+  // waived by the term that actually knows about them.
   //
   // Episode zero is the exception, and it is the waiver's own motivating case: `Star Blazers
   // Space Battleship Yamato S13E00 … Chronicle 2202` spells out season 13, but the `E00` says
@@ -1254,10 +1264,18 @@ async function resolveReleaseToTargetUncached (parsed, target, opts = {}) {
   // is exactly how a standalone film gets numbered next to its parent. A season pack naming
   // no episode at all (`Kimetsu no Yaiba (Season 4)`) makes the opposite claim.
   const releaseStatesEpisodeZero = parseEpisodeField(parsed.episodeNumber).single === 0
+  const statedSeasonToken = seasonTokenFromReleaseTitle(fileName || rawTitle)
+  const releaseStatesSeason =
+    releaseDeclaresSeason || (Number.isFinite(statedSeasonToken) && statedSeasonToken > 0)
+  // Unless the rest of the headline is this entry's name and nothing else, in which case the
+  // season is saying where the entry sits rather than which entry it is. `[Erai-raws] High
+  // Card 2nd Season - The Flowers Bloom` is the release of `HIGH CARD: THE FLOWERS BLOOM`, an
+  // ONA that shipped with the second season, and refusing it cost that entry every row it has.
+  const seasonSitsBesideOwnName = releaseStatesSeason && releaseHeadlineNamesTarget(fileName || rawTitle, titles)
   const noOwnNumberingForSeason =
     noOwnNumbering &&
     !releaseStatesItsOwnEpisode &&
-    !(releaseDeclaresSeason && !releaseStatesEpisodeZero)
+    !(releaseStatesSeason && !releaseStatesEpisodeZero && !seasonSitsBesideOwnName)
   // Groups that file a whole franchise under one season and number straight through —
   // `[Gecko] Muzik Tiger In the Forest - S01E14`, ToonsHub and geckyzz the same way —
   // are stating a container, not a season. The release's own numbers say so:

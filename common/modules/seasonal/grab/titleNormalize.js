@@ -5614,6 +5614,89 @@ export function explicitSeasonFromTitle (title) {
 }
 
 /**
+ * The season a release states as a *token* — `S02`, `Season 2`, `2nd Season`, `S02E04`.
+ *
+ * One step wider than `explicitSeasonFromTitle`, which reads only the word "Season" and the
+ * `SxxEyy` form, and one step narrower than `releaseSeasonFromTitle`, which also guesses from
+ * a bare trailing digit and from Roman numerals in the title. The middle rung is the one the
+ * scene actually writes: `Kimetsu no Yaiba S02`, `Sailor Moon Crystal S03`, `Gundam IBO - 2nd
+ * Season` all state a season as deliberately as the word does, and a caller deciding whether
+ * a release *claims* a season has to count them.
+ *
+ * Bare digits and Roman numerals stay out on purpose. `Armitage III` and `Gundam 00` carry
+ * their numbers in their names, and reading those as a claim is the guess this rung exists to
+ * exclude.
+ *
+ * Null for multi-season packs — `S1 - S4 + OVAs`, `Seasons 1-3` — whose season is
+ * `releaseSeasonSpan`'s question, and null when the title states two different ones.
+ * @param {string} title
+ * @returns {number | null}
+ */
+export function seasonTokenFromReleaseTitle (title) {
+  const raw = normalizeSeasonScript(title)
+  // Plural range: "Seasons 1-3" names a pack, and the singular reader below would take the 1.
+  if (/\bseasons\s*\d{1,2}\s*[-–]\s*\d{1,2}/i.test(raw)) return null
+  const found = new Set()
+  for (const m of raw.matchAll(/\b(?:seasons?|saison|stagione|temporada|staffel)\s*(\d{1,2})\b/gi)) {
+    found.add(Number(m[1]))
+  }
+  for (const m of raw.matchAll(/\b(\d{1,2})(?:st|nd|rd|th)\s+season\b/gi)) {
+    found.add(Number(m[1]))
+  }
+  // `S02`, `S2`, `S02E04`. Anchored on a non-alphanumeric so codec and audio tails
+  // (`DDP5.1`, `FLACx2`, `H.264`) cannot supply the digits, and refused a trailing letter
+  // so `S1mple`-shaped nicknames stay names.
+  for (const m of raw.matchAll(/(?:^|[^A-Za-z0-9])S(\d{1,2})(?:E\d{1,3})?(?![0-9A-Za-z])/gi)) {
+    found.add(Number(m[1]))
+  }
+  const stated = [...found].filter((n) => Number.isFinite(n) && n > 0)
+  return stated.length === 1 ? stated[0] : null
+}
+
+/**
+ * The release headline, with the season it states taken back out, is exactly this entry's
+ * name — so the season was telling you where the entry sits, not which entry it is.
+ *
+ * `[Erai-raws] High Card 2nd Season - The Flowers Bloom` is the release of `HIGH CARD: THE
+ * FLOWERS BLOOM`, an ONA that shipped alongside the second season and has no season of its
+ * own. A caller about to read `2nd Season` as a contradiction has to see that the rest of
+ * the line is this entry's name and nothing else, or it throws away the only rows the entry
+ * has.
+ *
+ * Exact fold equality, and only over the headline — the text outside brackets and parens.
+ * Containment would not do: `Digimon Digital Monsters 1999 S02` carries the movie entry's
+ * own synonym `Digimon: Digital Monsters` inside it, and is still a season-2 TV pack rather
+ * than the 1999 short. A line whose tags are unbracketed simply fails to fold-equal anything,
+ * which is the safe way for this to be wrong.
+ *
+ * @param {string} releaseTitle
+ * @param {string[]} targetTitles
+ * @returns {boolean}
+ */
+export function releaseHeadlineNamesTarget (releaseTitle, targetTitles) {
+  if (!releaseTitle || !targetTitles?.length) return false
+  const headline = String(releaseTitle)
+    .replace(/\.(?:mkv|mp4|avi|m2ts)$/i, ' ')
+    .replace(/\[[^\]]*\]/g, ' ')
+    .replace(/\([^)]*\)/g, ' ')
+    .trim()
+  if (!headline) return false
+  const body = stripSeasonWords(headline).body || headline
+  const folded = foldAlnum(body)
+  if (folded.length < 8) return false
+  for (const t of targetTitles) {
+    // Only a *qualified* name counts — a head plus this entry's own subtitle. The bare head is
+    // in the same list and is precisely the container case the caller's waiver exists for:
+    // `Naruto Shippuuden Season 16` folds to the `NARUTO Shippuuden` variant of a Shippuuden
+    // *special*, and nothing about that headline says the special is what shipped.
+    if (!/(?::|\s[-–—]\s)/.test(String(t || ''))) continue
+    if (foldAlnum(t) === folded) return true
+  }
+  return false
+}
+
+
+/**
  * The season a *media* title states in words — "SAC_2045 Season 2", "Dandadan 2nd Season".
  *
  * Deliberately narrower than `stripSeasonWords`, which also guesses from a bare `S2` token

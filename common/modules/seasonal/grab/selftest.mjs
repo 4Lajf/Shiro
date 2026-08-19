@@ -25,6 +25,8 @@ import {
   hyphenatedStemVariant,
   midTitleSeasonVariants,
   extraInstallmentNumber,
+  seasonTokenFromReleaseTitle,
+  releaseHeadlineNamesTarget,
   volumeNumberVariants,
   releaseMatchesTargetTitles,
   unaccountedSequelMarker,
@@ -10003,6 +10005,65 @@ await okAsync('an extras entry that declares a season does not take a different 
   })
   const span = 'High School DxD S1 - S4 + OVAs + Specials [uncensored] [BD][1080p]'
   assert.equal((await resolveReleaseToTarget(await parseReleaseTitle(span), dxd, { host: 'nyaa', releaseTitle: span })).ok, true)
+})
+await okAsync('a standalone film does not take the season pack it was cut from', async () => {
+  // `noOwnNumbering` waives the season check for an entry that has no numbering of its own —
+  // one episode, no season, no absolute — because a season digit read off such a release is
+  // usually noise. The waiver was withdrawn once already for a release that spells the word
+  // (`Season 2`), but the scene mostly writes the token, and every `S02` release stayed
+  // waived: the Code Geass films took `Lelouch of the Rebellion S02`, `Cardcaptor Sakura
+  // Movie` took `Cardcaptor Sakura S02`, `Kimetsu no Yaiba: Mugen Ressha-hen` took S3, S4
+  // and S5 alike. 752 rows across ~101 entries, the largest population left on the corpora.
+  const geass = tgt({
+    nextEpisode: 1, latestAired: 1, format: 'MOVIE', year: 2019,
+    titles: expandTitleVariants(['Code Geass: Fukkatsu no Lelouch', 'Code Geass: Lelouch of the Re;surrection']).titles
+  })
+  const s2 = '[DragsterPS] Code Geass - Lelouch of the Rebellion S02 [1080p] [Multi-Audio] [Multi-Subs]'
+  assert.equal((await resolveReleaseToTarget(await parseReleaseTitle(s2), geass, { host: 'nyaa', releaseTitle: s2 })).ok, false)
+
+  // The ordinal spelling is the same statement.
+  const ccs = tgt({
+    nextEpisode: 1, latestAired: 1, format: 'MOVIE', year: 1999,
+    titles: expandTitleVariants(['Cardcaptor Sakura Movie', 'Cardcaptor Sakura: The Movie']).titles
+  })
+  const ord = '[DmonHiro] Cardcaptor Sakura - 2nd Season (BD, 720p)'
+  assert.equal((await resolveReleaseToTarget(await parseReleaseTitle(ord), ccs, { host: 'nyaa', releaseTitle: ord })).ok, false)
+
+  // A number that is part of the name is still not a claim about a season: `Armitage III`
+  // reads as season 3 to the heuristic, and `romanIsName` — a separate term of the same
+  // conjunction — keeps the row. Withdrawing this waiver must not disturb that.
+  const armitage = tgt({
+    nextEpisode: 1, latestAired: 1, format: 'MOVIE', year: 2002,
+    titles: expandTitleVariants(['Armitage III: DUAL-MATRIX', 'Armitage III: Dual Matrix']).titles
+  })
+  const arm = 'Armitage III DUAL-MATRIX (BDRip 1440x1080p x265 HEVC FLACx2 2.0x2)(Dual Audio)[sxales]'
+  assert.equal((await resolveReleaseToTarget(await parseReleaseTitle(arm), armitage, { host: 'nyaa', releaseTitle: arm })).ok, true)
+
+  // …unless the headline, with the season taken back out, is this entry and nothing else.
+  // `HIGH CARD: THE FLOWERS BLOOM` is an ONA that shipped with the second season and has no
+  // season of its own; Erai files it under the season it came with, and refusing that cost
+  // the entry every row it had. Exact fold equality, so the Digimon shape below stays out.
+  const bloomTarget = tgt({
+    nextEpisode: 1, latestAired: 1, format: 'ONA', year: 2024,
+    titles: expandTitleVariants(['HIGH CARD: THE FLOWERS BLOOM']).titles
+  })
+  const bloom = '[Erai-raws] High Card 2nd Season - The Flowers Bloom [1080p][HEVC][EAC3][Multiple Subtitle][C52EAAD6].mkv'
+  assert.equal((await resolveReleaseToTarget(await parseReleaseTitle(bloom), bloomTarget, { host: 'nyaa', releaseTitle: bloom })).ok, true)
+  assert.equal(releaseHeadlineNamesTarget(bloom, ['HIGH CARD: THE FLOWERS BLOOM']), true)
+  // The movie entry carries the TV series' own synonym, so containment would rescue it.
+  assert.equal(releaseHeadlineNamesTarget(
+    'Digimon Digital Monsters 1999 S02 1080p Discotek EN Bluray Remux AVC PCM 2.0',
+    ['Digimon Adventure (Movie)', 'Digimon Adventure', 'Digimon: Digital Monsters']
+  ), false)
+
+  // The season reader itself: a token is a statement, a name digit is not, and a pack that
+  // names several seasons states none of them.
+  assert.equal(seasonTokenFromReleaseTitle('Bishoujo Senshi Sailor Moon Crystal S03 BDRip 1080p Dual Audio [-ZR-]'), 3)
+  assert.equal(seasonTokenFromReleaseTitle('[DmonHiro] Mobile Suit Gundam IBO - 2nd Season (BD, 720p)'), 2)
+  assert.equal(seasonTokenFromReleaseTitle('KENGAN.ASHURA.S02.1080p.NF.WEB-DL.DUAL.DDP5.1.H.264-NanDesuKa'), 2)
+  assert.equal(seasonTokenFromReleaseTitle('Armitage III (BDRip 1440x1080p x265 HEVC FLACx2 2.0x2)(Dual Audio)[sxales]'), null)
+  assert.equal(seasonTokenFromReleaseTitle('High School DxD S1 - S4 + OVAs + Specials [uncensored] [BD][1080p]'), null)
+  assert.equal(seasonTokenFromReleaseTitle('[Group] Ranma 1/2 - 01 [1080p]'), null)
 })
 ok('a disc volume is a slice of a season, not a different one', () => {
   // `[RH] Shokugeki no Souma Vol. 2` and `Sankarea Vol. 2` are season-1 Blu-ray volumes.
