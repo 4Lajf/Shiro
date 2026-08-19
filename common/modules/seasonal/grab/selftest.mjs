@@ -10291,6 +10291,34 @@ await okAsync('a continuous-cour pack dated before the AniList year is not a rem
   assert.equal(r.ok, true)
   assert.equal(r.episode, 1)
 })
+await okAsync('a franchise absolute does not license the episode numbered twice it, less one', async () => {
+  // The mapped-season gate reads a franchise-continuous number back into this entry's own
+  // numbering — the case directly above. That is only a match when it lands on the episode we
+  // asked for. It used to also accept when the landing point happened to equal a number in
+  // `allowedSearchEpisodes`, which always holds `absoluteEpisode`, and `ep - abs + 1 === abs`
+  // is just `ep === 2 * abs - 1`.
+  //
+  // ani.zip hands out a non-1 absolute for episode 1 of plenty of ordinary first seasons
+  // (Cowboy Bebop 4, Terra Formars 3, Guilty Crown 2), so this let one specific mid-season
+  // episode of each stand in for episode 1. Nineteen recorded rows, fourteen of them TV.
+  const target = tgt({
+    nextEpisode: 1,
+    latestAired: 26,
+    format: 'TV',
+    year: 1998,
+    airing: false,
+    absoluteEpisode: 4,
+    titles: ['Cowboy Bebop']
+  })
+  const seven = '[EG] Cowboy Bebop - 07 [BD 10-bit, Dual-Audio]'
+  const r = await resolveReleaseToTarget(await parseReleaseTitle(seven), target, { host: 'nyaa', releaseTitle: seven })
+  assert.equal(r.ok, false, JSON.stringify(r))
+  // The same line still resolves for the episode it actually is.
+  const wantsSeven = tgt({ ...target, nextEpisode: 7, progress: 6 })
+  const rs = await resolveReleaseToTarget(await parseReleaseTitle(seven), wantsSeven, { host: 'nyaa', releaseTitle: seven })
+  assert.equal(rs.ok, true, JSON.stringify(rs))
+  assert.equal(rs.episode, 7)
+})
 ok('a comma head is query-only, not a match key', () => {
   // Bare `Welcome to Japan` out of `Welcome to Japan, Ms. Elf! Mini Anime` let the parent
   // series' episode 1 satisfy the Mini-Anime extras entry.

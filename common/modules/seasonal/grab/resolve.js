@@ -1758,14 +1758,26 @@ async function resolveReleaseToTargetUncached (parsed, target, opts = {}) {
         ep >= abs &&
         ep < abs + latest
       ) {
+        //
+        // Only the exact landing counts. `mappedSeason` is an index into *this entry's*
+        // episodes; `allowed` holds the numbers a release may **write down** to mean the
+        // episode we want — the season number, the absolute, the TV slot. Testing one
+        // against the other compares two numbering spaces, and the arithmetic makes the
+        // collision routine: `mappedSeason === abs` reduces to `ep === 2 * abs - 1`, and
+        // `abs` is in `allowed` on every entry ani.zip gives a franchise absolute to. So
+        // every release numbered one short of twice the offset walked in. That is the
+        // whole of it: `Cowboy Bebop - 07` with abs=4, `Guilty Crown - 03` and
+        // `Sankarea - 03` and `Nanbaka - 03` with abs=2, `Terra Formars - 05` with abs=3,
+        // `Fate Grand Order … - 09` with abs=5, `Mushoku Tensei … S01E23` with abs=12 —
+        // every one of the nineteen rows this gate produced across the audited corpora,
+        // fourteen of them TV, and every one of them offered as episode 1.
+        //
+        // `allowed.includes(ep)` was dead besides: the branch above returns on exactly
+        // that test, so nothing reaching here can satisfy it.
         const mappedSeason = ep - abs + 1
-        if (
-          mappedSeason === seasonEp ||
-          allowed.includes(mappedSeason) ||
-          allowed.includes(ep)
-        ) {
+        if (mappedSeason === seasonEp) {
           if (opts.trace) opts.trace.episodeVia = 'anizip_mapped_season'
-          return { ok: true, episode: Number.isFinite(seasonEp) ? seasonEp : mappedSeason }
+          return { ok: true, episode: seasonEp }
         }
       }
     }
