@@ -17,7 +17,8 @@
   import { animeSchedule } from '@/modules/anime/animeschedule.js'
   import { cache, caches } from '@/modules/cache.js'
   import { status } from '@/modules/networking.js'
-  import { TORRENT, ELECTRON } from '@/modules/bridge.js'
+  import { TORRENT } from '@/modules/bridge.js'
+  import { youTubeEmbedOrigin, youTubeFallback } from '@/modules/lib/youtube.js'
   import { anitomyscript, getMediaMaxEp, getKitsuMappings, getEpisodeMetadataForMedia, getAniMappings } from '@/modules/anime/anime.js'
   import { anidbEidFromMappings } from '@/modules/anime/aniIds.js'
   import { applyInferredReleaseGroup, isWeakReleaseGroup } from '@/modules/anime/anitomyGroup.js'
@@ -1498,7 +1499,7 @@
           {/if}
         </div>
         {#if playOfficialUpload && officialUpload.id}
-          {#await ELECTRON.getYouTube() then youtubeServer}
+          {#await youTubeEmbedOrigin() then youtubeServer}
             <div class='ratio-16-9 position-relative w-full mt-12 rounded-3 overflow-hidden bg-black'>
               <iframe
                 class='position-absolute top-0 left-0 w-full h-full border-0'
@@ -1506,6 +1507,7 @@
                 allow='autoplay; fullscreen'
                 allowfullscreen
                 referrerpolicy='strict-origin-when-cross-origin'
+                use:youTubeFallback
                 src={`${youtubeServer}/embed/${officialUpload.id}?autoplay=1&vq=medium`}
               />
             </div>

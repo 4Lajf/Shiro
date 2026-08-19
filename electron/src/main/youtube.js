@@ -66,5 +66,21 @@ export const youtubeServer = !development ? http.createServer((req, res) => {
   req.on('close', () => pendingResponses.delete(responseId))
 }) : {}
 
+const DIRECT = 'https://www.youtube-nocookie.com'
+
+// A workaround that takes the whole app down with it is worse than the problem it solves.
+// An `error` event on an http.Server with no listener is thrown, and a port that never bound
+// leaves `address()` null — so the handler below would throw across the IPC boundary. Both
+// answer with the direct embed host, which is what shipped before this server existed; the
+// renderer also swaps a wrapper frame that never loads (`common/modules/lib/youtube.js`).
+let serverFailed = false
+youtubeServer?.on?.('error', (error) => {
+  serverFailed = true
+  console.error('YouTube embed server failed, falling back to the direct embed:', error?.message || error)
+})
 youtubeServer?.listen?.(0, 'localhost', () => console.log(`YouTube server running on http://localhost:${youtubeServer.address().port}`))
-ipcMain.handle('electron:getYouTube', () => development ? 'https://www.youtube-nocookie.com' : `http://localhost:${youtubeServer.address().port}`)
+ipcMain.handle('electron:getYouTube', () => {
+  if (development || serverFailed) return DIRECT
+  const address = youtubeServer?.address?.()
+  return address?.port ? `http://localhost:${address.port}` : DIRECT
+})
