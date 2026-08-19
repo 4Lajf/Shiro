@@ -2218,7 +2218,16 @@ export function releaseEpisodeSpan (title) {
     const lo = Number(m[1])
     const hi = Number(m[2])
     if (!Number.isFinite(lo) || !Number.isFinite(hi)) continue
-    if (hi <= lo) continue
+    // A descending pair is a numbered *name* meeting the range's first endpoint, not a range:
+    // `Kiratto Pri☆chan Season 3 - 01 - 07` reads as 3→1 here and `Hakushon Daimaou 2020 - 01
+    // - 20` as 2020→1. Skipping the match would also consume the `01`, and the real range
+    // starts there — the trailing `- 07` alone then looks like the only episode stated, and a
+    // seven-episode batch reads as a single file of episode 7. Resume one character in so the
+    // second number gets to be a range start in its own right.
+    if (hi <= lo) {
+      re.lastIndex = m.index + 1
+      continue
+    }
     // A pair of years ("2020-2026") and a resolution pair are not an episode range.
     if (lo >= 1900 && hi >= 1900) continue
     const tail = t.slice(m.index + m[0].length)

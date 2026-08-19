@@ -7489,6 +7489,18 @@ ok('a complete-run batch is not a prior cour', () => {
   assert.equal(releaseEpisodeSpan('[G] Show 01v2 - 720p'), null)
   assert.equal(releaseEpisodeSpan('[G] Show - 01v2 [1080p]'), null)
   assert.equal(releaseEpisodeSpan('Show Complete 2020-2026'), null)
+  // A sequel whose own name ends in a number meets the range's first endpoint as a *descending*
+  // pair — `Season 3 - 01` reads 3→1, `2020 - 01` reads 2020→1. Discarding that match also
+  // consumed the `01` the real range starts at, leaving the trailing `- 07` as the only episode
+  // stated, so a seven-episode batch scored as a single file of episode 7 against an episode-1
+  // target. 270 titles across the recorded corpora gain a span from resuming one character in;
+  // none change and none lose one.
+  assert.deepEqual(releaseEpisodeSpan('[FFA] Kiratto Pri☆chan Season 3 - 01 - 07 [1080p][HEVC][AAC]'), { lo: 1, hi: 7 })
+  assert.deepEqual(releaseEpisodeSpan('[FFA] Hakushon Daimaou 2020 - 01 - 20 [1080p][HEVC]'), { lo: 1, hi: 20 })
+  assert.deepEqual(releaseEpisodeSpan('[Erai-raws] Nomad - Megalo Box 2 - 01 ~ 13 [1080p]'), { lo: 1, hi: 13 })
+  assert.deepEqual(releaseEpisodeSpan('[Underwater] Strike Witches 2 - 01-12 [TV-720p]'), { lo: 1, hi: 12 })
+  // …and a numbered name beside a single episode is still not a range.
+  assert.equal(releaseEpisodeSpan('[Erai-raws] Macross 7 - 01 [1080p]'), null)
   // A dotted `Ep.` marker bounds a range too. Spacing alone decided this: `Ep.01-02` glued
   // reaches the pack path because anitomy names no episode for it, while the spaced twin
   // `Haha Sange Ep.01 - 02` — a two-episode OVA with four sibling rows spelling the same
