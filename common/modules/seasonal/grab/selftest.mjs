@@ -10006,6 +10006,28 @@ await okAsync('an extras entry that declares a season does not take a different 
   const span = 'High School DxD S1 - S4 + OVAs + Specials [uncensored] [BD][1080p]'
   assert.equal((await resolveReleaseToTarget(await parseReleaseTitle(span), dxd, { host: 'nyaa', releaseTitle: span })).ok, true)
 })
+await okAsync('a matching part number does not waive a season the release states as a token', async () => {
+  // `partAligned` waives the season check because some groups label what AniList calls a
+  // season as "Part N". It was already withdrawn when the release *declares* a season, so
+  // that `Season 1 Part 2` could not satisfy a Season 2 Part 2 target — but declaration was
+  // read by `explicitSeasonFromTitle`, which counts the word and `S03E07` and not a bare
+  // `S03`. `[Reaktor] Attack on Titan - S03 Part 2` therefore satisfied the Final Season
+  // Part 2 target on the strength of the part number alone.
+  const finalPart2 = tgt({
+    nextEpisode: 1, latestAired: 12, format: 'TV', seasonHint: 4, absoluteEpisode: 76, year: 2022,
+    titles: expandTitleVariants([
+      'Shingeki no Kyojin: The Final Season Part 2',
+      'Attack on Titan Final Season Part 2'
+    ]).titles
+  })
+  const s3p2 = '[Reaktor] Attack on Titan - Shingeki no Kyojin - S03 Part 2 [1080p][BD][x265][10-bit][Dual-Audio]'
+  assert.equal((await resolveReleaseToTarget(await parseReleaseTitle(s3p2), finalPart2, { host: 'nyaa', releaseTitle: s3p2 })).ok, false)
+
+  // The waiver itself is untouched: a release that states no season at all still has its
+  // part number read as the season, which is the case `partAligned` exists for.
+  const p2 = '[Reaktor] Attack on Titan - Shingeki no Kyojin - Part 2 [1080p][BD][x265][10-bit][Dual-Audio]'
+  assert.equal((await resolveReleaseToTarget(await parseReleaseTitle(p2), finalPart2, { host: 'nyaa', releaseTitle: p2 })).ok, true)
+})
 await okAsync('a standalone film does not take the season pack it was cut from', async () => {
   // `noOwnNumbering` waives the season check for an entry that has no numbering of its own —
   // one episode, no season, no absolute — because a season digit read off such a release is

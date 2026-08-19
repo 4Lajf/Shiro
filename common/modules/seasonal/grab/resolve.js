@@ -1168,6 +1168,13 @@ async function resolveReleaseToTargetUncached (parsed, target, opts = {}) {
   // matching part numbers let a season 1 pack satisfy the Mushoku Tensei S2 Part 2 target.
   const declaredSeason = explicitSeasonFromTitle(fileName || rawTitle)
   const releaseDeclaresSeason = Number.isFinite(declaredSeason) && declaredSeason > 0
+  // …and the same in the form the scene actually writes, which is the token rather than the
+  // word. `[Reaktor] Attack on Titan - S03 Part 2` states its season as plainly as any
+  // sentence does, and reading only the word let a season-3 part-2 pack satisfy the Final
+  // Season Part 2 target — the exact shape the paragraph above says must be refused.
+  const statedSeasonToken = seasonTokenFromReleaseTitle(fileName || rawTitle)
+  const releaseStatesSeason =
+    releaseDeclaresSeason || (Number.isFinite(statedSeasonToken) && statedSeasonToken > 0)
   // `Combattler V` / similar: the Roman numeral is the show's name, not season 5. When
   // the target title carries the same Roman, a season reading drawn only from it is noise.
   // Same for Arabic title-identity digits: `Macross 7` / `Wild 7` are not Season 7.
@@ -1264,9 +1271,6 @@ async function resolveReleaseToTargetUncached (parsed, target, opts = {}) {
   // is exactly how a standalone film gets numbered next to its parent. A season pack naming
   // no episode at all (`Kimetsu no Yaiba (Season 4)`) makes the opposite claim.
   const releaseStatesEpisodeZero = parseEpisodeField(parsed.episodeNumber).single === 0
-  const statedSeasonToken = seasonTokenFromReleaseTitle(fileName || rawTitle)
-  const releaseStatesSeason =
-    releaseDeclaresSeason || (Number.isFinite(statedSeasonToken) && statedSeasonToken > 0)
   // Unless the rest of the headline is this entry's name and nothing else, in which case the
   // season is saying where the entry sits rather than which entry it is. `[Erai-raws] High
   // Card 2nd Season - The Flowers Bloom` is the release of `HIGH CARD: THE FLOWERS BLOOM`, an
@@ -1311,7 +1315,7 @@ async function resolveReleaseToTargetUncached (parsed, target, opts = {}) {
       want,
       waivedBy: Object.entries({
         noOwnNumbering: noOwnNumberingForSeason,
-        partAligned: partAligned && !releaseDeclaresSeason,
+        partAligned: partAligned && !releaseStatesSeason,
         spanCoversTarget,
         episodeIdMatched: episodeIdMatched && !seasonIsExplicit,
         romanIsName,
@@ -1330,7 +1334,7 @@ async function resolveReleaseToTargetUncached (parsed, target, opts = {}) {
     releaseSeason > 0 &&
     releaseSeason !== want &&
     !noOwnNumberingForSeason &&
-    (!partAligned || releaseDeclaresSeason) &&
+    (!partAligned || releaseStatesSeason) &&
     !spanCoversTarget &&
     (!episodeIdMatched || seasonIsExplicit) &&
     !romanIsName &&
