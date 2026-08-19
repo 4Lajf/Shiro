@@ -14942,7 +14942,7 @@ export const SEASON_ADJUDICATION_CASES = [
   },
   {
     "id": "21003-605",
-    "why": "SPECIAL|wantS2|relS3|multi|accept",
+    "why": "SPECIAL|wantS2|relS3|multi|refuse",
     "releaseTitle": "[Erai-raws] Yama no Susume - Third Season - 01 ~ 13 + Ova [1080p][Multiple Subtitle]",
     "target": {
       "titles": [
@@ -14962,8 +14962,11 @@ export const SEASON_ADJUDICATION_CASES = [
       "latestAired": 2,
       "year": 2014
     },
-    "expect": "accept",
-    "expectReason": null
+    "expect": "refuse",
+    "expectReason": "wrong_season",
+    // Re-decided 2026-08-19. The third season's pack carries the third season's OVA; the
+    // second season's specials are a different entry and are not in it. Mined as an accept
+    // because the oracle's multi-season waiver read `01 ~ 13` as a season range.
   },
   {
     "id": "116968-606",

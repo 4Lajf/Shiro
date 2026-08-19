@@ -1066,9 +1066,55 @@ async function resolveReleaseToTargetUncached (parsed, target, opts = {}) {
   // outright — the ordinary gates below still get their say, so this can only ever be as
   // strict as they are. An unnumbered extras pack (`Kandagawa JET GIRLS OVA`) is untouched,
   // which is the case the shortcut was written for.
+  //
+  // …and the same for a stated *season*, which is the other half of the same fact. AniList
+  // files one extras entry per season, so `Yuru Camp△ SEASON 2 OVA` and `SEASON 3 OVA` are
+  // different entries, and a pack that names a season is naming which of them it carries.
+  // Without this the season 2 entry took `Season S1 + Movie + OVAs` and `Season S3 + OVAs`,
+  // the season 3 entry took both the others, and `Hyakushou Kizoku 2nd Season OVA` took the
+  // 3rd season's pack.
+  //
+  // Only when the entry declares a season of its own. Most extras entries do not — their name
+  // is the parent's name plus a marker — and for those the season a pack states is not
+  // evidence about this entry either way. Reading a silent name as "season 1" would be a
+  // guess, and a wrong one often enough to matter: `Kaguya-sama … Zunousen OVA` spells the
+  // season 1 title but hangs off season 2, where all eleven of its recorded releases say S2.
+  //
+  // When the entry does declare one, this rule never disagreed with the parent AniList
+  // records for it — 9 of 9 rows across the audited corpora.
+  //
+  // When the release declares a season, it must match the target (default S1).
+  // Prevents "Dr. Stone S4 - 01" from satisfying season-1 Dr. STONE.
+  // Explicit matching Part/Cour on cour-2+ targets is more specific than S# drift.
+  const parsedSeason = Number(parsed.animeSeason || parsed.raw?.anime_season)
+  const releaseSeason = Number.isFinite(parsedSeason) && parsedSeason > 0
+    ? parsedSeason
+    : releaseSeasonFromTitle(fileName || rawTitle)
+  // A multi-season pack ("S1 + S2 + OVA + Movie") declares several seasons at once and
+  // holds the wanted episode inside one of them, so a single-season comparison throws
+  // away a release that genuinely contains it.
+  const span = releaseSeasonSpan(fileName || rawTitle)
+  //
+  // A pack that spans several seasons is not naming one of them, and it plausibly carries
+  // every extras entry the franchise has, so this abstains rather than testing containment:
+  // ani.zip numbers extras among the seasons and hands them numbers no pack could span —
+  // `High School DxD OAD` arrives with `seasonHint` 15 on a four-season franchise, and
+  // `High School DxD S1 - S4 + OVAs + Specials` genuinely holds it.
+  const extrasSeason = Number(target.seasonHint)
+  const packNamesAnotherSeason =
+    !span &&
+    Number.isFinite(extrasSeason) &&
+    extrasSeason > 0 &&
+    Number.isFinite(releaseSeason) &&
+    releaseSeason > 0 &&
+    releaseSeason !== extrasSeason
   const statedExtra = extraInstallmentNumber(fileName || rawTitle || '')
   const wantedExtra = Number(target.nextEpisode) || 1
-  if (extrasMatched && !(statedExtra != null && statedExtra !== wantedExtra)) {
+  if (
+    extrasMatched &&
+    !(statedExtra != null && statedExtra !== wantedExtra) &&
+    !packNamesAnotherSeason
+  ) {
     if (opts.trace) opts.trace.episodeVia = 'extras_pack_accept'
     return { ok: true, episode: Number.isFinite(Number(target.nextEpisode)) ? Number(target.nextEpisode) : 1 }
   }
@@ -1086,13 +1132,6 @@ async function resolveReleaseToTargetUncached (parsed, target, opts = {}) {
     }
   }
 
-  // When the release declares a season, it must match the target (default S1).
-  // Prevents "Dr. Stone S4 - 01" from satisfying season-1 Dr. STONE.
-  // Explicit matching Part/Cour on cour-2+ targets is more specific than S# drift.
-  const parsedSeason = Number(parsed.animeSeason || parsed.raw?.anime_season)
-  const releaseSeason = Number.isFinite(parsedSeason) && parsedSeason > 0
-    ? parsedSeason
-    : releaseSeasonFromTitle(fileName || rawTitle)
   const wantSeason = Number(target.seasonHint)
   const want = Number.isFinite(wantSeason) && wantSeason > 0 ? wantSeason : 1
   const releasePartEarly = partSplitNumber(fileName || rawTitle)
@@ -1112,10 +1151,6 @@ async function resolveReleaseToTargetUncached (parsed, target, opts = {}) {
     Number.isFinite(releaseSeason) &&
     releaseSeason === wantPart &&
     !(Number.isFinite(wantSeason) && wantSeason > 1 && wantSeason !== wantPart)
-  // A multi-season pack ("S1 + S2 + OVA + Movie") declares several seasons at once and
-  // holds the wanted episode inside one of them, so a single-season comparison throws
-  // away a release that genuinely contains it.
-  const span = releaseSeasonSpan(fileName || rawTitle)
   const spanCoversTarget = !!span && want >= span.lo && want <= span.hi
   // `episodeIdMatched` exists to tolerate *numbering* drift on id-addressed rows — an
   // AniDB eid pins the episode, so a release counting differently is still the right

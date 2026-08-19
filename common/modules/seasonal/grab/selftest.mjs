@@ -9971,6 +9971,39 @@ await okAsync('an extras entry takes its own installment, not its siblings', asy
   assert.equal(extraInstallmentNumber('HellSing Ultimate OVA X'), 10)
   assert.equal(extraInstallmentNumber('Kandagawa JET GIRLS OVA'), null)
 })
+await okAsync('an extras entry that declares a season does not take a different season pack', async () => {
+  // The season half of the same fact. AniList files one extras entry per season, so a pack that
+  // names a season is naming which of them it carries — `Yuru Camp△ SEASON 2 OVA` was taking
+  // `Season S1 + Movie + OVAs` and `Season S3 + OVAs` alike, and `Hyakushou Kizoku 2nd Season
+  // OVA` was taking the third season's pack.
+  const camp2 = tgt({
+    nextEpisode: 1, latestAired: 1, format: 'OVA', seasonHint: 2, year: 2021,
+    titles: expandTitleVariants(['Yuru Camp△ SEASON 2 OVA', 'Laid-Back Camp Season 2 OVA']).titles
+  })
+  const s3 = '[SavI0r-Pro] Yuru Camp△ (Laid-Back Camp) Season S3 + OVAs [BD][1080p][AV1]'
+  assert.equal((await resolveReleaseToTarget(await parseReleaseTitle(s3), camp2, { host: 'nyaa', releaseTitle: s3 })).ok, false)
+  const s2 = '[SavI0r-Pro] Yuru Camp△ (Laid-Back Camp) Season S2 + OVAs [BD][1080p][AV1]'
+  assert.equal((await resolveReleaseToTarget(await parseReleaseTitle(s2), camp2, { host: 'nyaa', releaseTitle: s2 })).ok, true)
+
+  // An entry that declares nothing keeps the shortcut: reading a silent name as season 1 is a
+  // guess, and `Kaguya-sama … Zunousen OVA` spells the season 1 title while hanging off season
+  // 2, where all eleven of its recorded releases say S2.
+  const kaguya = tgt({
+    nextEpisode: 1, latestAired: 1, format: 'OVA', year: 2021,
+    titles: expandTitleVariants(['Kaguya-sama wa Kokurasetai: Tensaitachi no Renai Zunousen OVA']).titles
+  })
+  const kag = '[Cat66] Kaguya-sama wa Kokurasetai S2 - OVA - 1080p WEB H.265 DDP2.0 (AMZN)'
+  assert.equal((await resolveReleaseToTarget(await parseReleaseTitle(kag), kaguya, { host: 'nyaa', releaseTitle: kag })).ok, true)
+
+  // A pack spanning several seasons names none of them, and ani.zip numbers extras among the
+  // seasons — `High School DxD OAD` arrives as season 15 on a four-season franchise.
+  const dxd = tgt({
+    nextEpisode: 1, latestAired: 2, format: 'OVA', seasonHint: 15, year: 2012,
+    titles: expandTitleVariants(['High School DxD OAD']).titles
+  })
+  const span = 'High School DxD S1 - S4 + OVAs + Specials [uncensored] [BD][1080p]'
+  assert.equal((await resolveReleaseToTarget(await parseReleaseTitle(span), dxd, { host: 'nyaa', releaseTitle: span })).ok, true)
+})
 ok('a disc volume is a slice of a season, not a different one', () => {
   // `[RH] Shokugeki no Souma Vol. 2` and `Sankarea Vol. 2` are season-1 Blu-ray volumes.
   // Reading them as season 2 put 653 of 11,524 recorded season flags on releases that are the
