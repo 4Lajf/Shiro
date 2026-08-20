@@ -6001,6 +6001,36 @@ export function unaccountedBrandContext (releaseTitle, targetTitles) {
   /** A word that could head a title, as opposed to a crumb or a stray digit run. */
   const content = (t) => !!t && /^[a-z]{5,}$/.test(t) && !TITLE_NOISE_TOKENS.has(t) && !accounted.has(t)
 
+  // The third binding is punctuation, and it is gone by the time the tokens above exist: a
+  // colon makes the brand the head of a longer name exactly as a particle does. `Bleach:
+  // Thousand-Year Blood War` is its own AniList entry, and neither the sequel-marker
+  // vocabulary nor a season reading can see that — the sequel writes `(Season 1)`, the 2004
+  // series wants season 1, and the two agree. 366 episodes of the wrong show, on the largest
+  // audience in the audited set.
+  //
+  // Only the word immediately left of the colon counts as the brand, so a colon anywhere
+  // else on the row is not evidence, and the word right of it has to be title vocabulary —
+  // packaging is what a group legitimately writes there (`Bleach: The Complete Series`).
+  //
+  // The segment also has to be *entirely* foreign to the target. A show whose own English
+  // title carries a subtitle is written exactly like the collision — `Uzumaki: Spiral into
+  // Horror` against the bare `Uzumaki` — and AniList often files that subtitle as a synonym
+  // rather than as the title, so the release never matches the longer form and lands here.
+  // One accounted word in the segment is enough to tell the two apart: `spiral` is the
+  // target's own synonym `The Spiral`, whereas nothing in `Sennen Kessen Hen`, `The Missing
+  // Pieces` or `Eureka Seven Hi-Evolution 2` is anything the target ever called itself.
+  // Scanning for the first *unaccounted* word instead skips straight past the evidence and
+  // reads `horror`, which is how the rule refused four good rows of the 2024 Uzumaki.
+  const colonParts = String(releaseTitle).split(':')
+  for (let i = 1; i < colonParts.length; i++) {
+    const left = releaseTokensWithParticles(colonParts[i - 1])
+    if (!left.length || !brands.has(left[left.length - 1])) continue
+    const right = releaseTokensWithParticles(colonParts[i])
+    if (right.some((t) => /^[a-z]{5,}$/.test(t) && accounted.has(t))) continue
+    const head = right.find((t) => content(t) && !RELEASE_VOCAB_RE.test(t))
+    if (head) return head
+  }
+
   for (let i = 0; i < toks.length; i++) {
     if (!brands.has(toks[i])) continue
     // "<word> no <brand>" — the brand is the possessed noun of someone else's title.

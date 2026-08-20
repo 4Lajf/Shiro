@@ -2980,6 +2980,57 @@ ok('one-word brand titles do not claim releases that merely contain the word', (
   assert.equal(unaccountedBrandContext('Boushoku no Berserk - 01', ['Totally Unrelated Show']), null)
 })
 
+ok('a colon binds a one-word brand into someone else\'s longer name', () => {
+  // The sequel is its own AniList entry and writes its own season number, so the season
+  // gate sees `(Season 1)` against a target that wants season 1 and agrees. The sequel
+  // marker vocabulary is closed (`ii`, `zero`, `gaiden`, `final`) and has never met
+  // `Thousand-Year Blood War`. A colon is the third way a brand becomes the head of a
+  // longer name, alongside the genitive particle and `of` above.
+  const bleach = ['BLEACH', 'Bleach', 'ブリーチ']
+  assert.equal(
+    unaccountedBrandContext('[Anime Time] Bleach: Thousand-Year Blood War (Season 1) (Part 01) (2022) [1080p][HEVC 10bit x265][AAC][Multi Sub][Batch]', bleach),
+    'thousand'
+  )
+  assert.equal(
+    unaccountedBrandContext('[Erai-raws] Bleach: Sennen Kessen Hen - Kashin Tan - 01 [1080p DSNP WEBRip HEVC AAC][MultiSub]', bleach),
+    'sennen',
+    'the romaji name of the same sequel'
+  )
+  // Packaging is what a group legitimately writes right of a colon, and the release of the
+  // show itself has to keep matching.
+  assert.equal(unaccountedBrandContext('Bleach: The Complete Series (001-366)', bleach), null)
+  assert.equal(unaccountedBrandContext('[HorribleSubs] Bleach - 001 [1080p].mkv', bleach), null)
+  assert.equal(unaccountedBrandContext('Bleach S01E01 1080p BluRay', bleach), null)
+
+  // Same shape across the corpus, each one its own AniList entry.
+  assert.equal(unaccountedBrandContext('[Dae] Horimiya: The Missing Pieces S01E01 (CR WEB-DL 1080p AVC AAC)', ['Horimiya', 'ホリミヤ']), 'missing')
+  assert.equal(unaccountedBrandContext('[Erai-raws] Bananya: Around the World - 01 ~ 13 [1080p CR WEBRip HEVC AAC][MultiSub] [BATCH]', ['Bananya']), 'around')
+  assert.equal(unaccountedBrandContext('[Anime Chap] Tekken: Bloodline - Season 1 (ONA) [WEB 1080p]', ['Tekken']), 'bloodline')
+  assert.equal(unaccountedBrandContext('Anemone: Eureka Seven Hi-Evolution 2 - English Subtitles', ['Anemone']), 'eureka')
+
+  // A show whose own English title carries a subtitle is written exactly like the
+  // collision. AniList files that subtitle as a *synonym* here, so the release never
+  // matches the longer form directly and lands in this branch — one word of the segment
+  // being the target's own vocabulary is what separates the two. Scanning for the first
+  // unaccounted word instead walks past `spiral` and reads `horror`.
+  const uzumaki = ['Uzumaki', 'うずまき', 'The Spiral']
+  assert.equal(
+    unaccountedBrandContext('[EMBER] Uzumaki: Spiral into Horror (2024) (Season 1) [1080p] [Dual Audio HEVC WEBRip DDP] (Batch)', uzumaki),
+    null
+  )
+  assert.equal(
+    unaccountedBrandContext('Uzumaki: Spiral Into Horror [Season 1] [USBD 1080p HEVC OPUS] [Dual Audio-EngSubs] (Batch)', uzumaki),
+    null
+  )
+  // Only the word immediately left of the colon is the brand — a colon elsewhere on the
+  // row is not evidence.
+  assert.equal(
+    unaccountedBrandContext('[Judas] Kenpuu Denki Berserk: The Golden Age Arc I - 01 [BD 1080p]', ['Kenpuu Denki Berserk', 'Berserk']),
+    null,
+    'the longer title matched, so the branch never runs'
+  )
+})
+
 ok('sci-fi brand years keep remakes from claiming the parent franchise', () => {
   const y1974 = ['Uchuu Senkan Yamato', 'Space Battleship Yamato']
   const y2199 = [
