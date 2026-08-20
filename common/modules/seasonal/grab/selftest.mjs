@@ -9984,6 +9984,30 @@ await okAsync('a title number that is also a stated episode does not waive the e
   // The episode this entry does want still resolves.
   const one = '[gg] No 6 - 01 [720p]'
   assert.equal((await resolveReleaseToTarget(await parseReleaseTitle(one), no6, { host: 'nyaa', releaseTitle: one })).ok, true)
+
+  // `SxxEyy` is the same claim in the other convention, and the dash reader above walks
+  // straight past it. `Thunder 3` is the shape that shows it: the entry's own name ends in
+  // the digit the release is numbering, so `numberBelongsToTitle` reports the episode as
+  // title text and the waiver handed every `E03` rip over as episode 1. Ten such rows on
+  // one corpus — and `E05`/`E09` were refused correctly, which is what proves the trailing
+  // digit rather than the missing episode count is the cause.
+  const thunder = (want) => tgt({ nextEpisode: want, latestAired: 1, format: 'TV', titles: ['Thunder 3', 'thunder 3'] })
+  const e03 = '[ToonsHub] Thunder 3 S01E03 1080p NF WEB-DL DUAL AAC2.0 H.264 (Dual-Audio Multi-Subs)'
+  const bad = await resolveReleaseToTarget(await parseReleaseTitle(e03), thunder(1), { host: 'nyaa', releaseTitle: e03 })
+  assert.equal(bad.ok, false)
+  assert.equal(bad.episode, undefined, 'the bug returned whatever episode was asked for')
+  // The episode this entry does want still resolves, and so does E03 once it is wanted.
+  const e01 = '[ToonsHub] Thunder 3 S01E01 1080p NF WEB-DL DUAL AAC2.0 H.264 (Dual-Audio Multi-Subs)'
+  assert.equal((await resolveReleaseToTarget(await parseReleaseTitle(e01), thunder(1), { host: 'nyaa', releaseTitle: e01 })).ok, true)
+  const got3 = await resolveReleaseToTarget(await parseReleaseTitle(e03), thunder(3), { host: 'nyaa', releaseTitle: e03 })
+  assert.equal(got3.ok, true)
+  assert.equal(got3.episode, 3)
+
+  // The `NxN` shape stays out of it: `3x3 Eyes` carries no `S`/`E`, so reading the letter
+  // form cannot take it for season 3 episode 3 and refuse the entry's only rip.
+  const eyes = tgt({ nextEpisode: 1, latestAired: 1, format: 'OVA', titles: ['3x3 Eyes: Seima Densetsu', '3x3 EYES Seima Densetsu'] })
+  const eyesRow = '[Central Anime] 3x3 Eyes - Seima Densetsu - 01 [BD 1080p]'
+  assert.equal((await resolveReleaseToTarget(await parseReleaseTitle(eyesRow), eyes, { host: 'nyaa', releaseTitle: eyesRow })).ok, true)
 })
 await okAsync('a film does not answer a release that spells out an episode of a season', async () => {
   // The dash rule above only sees the fansub `- 05` form, so the whole `SxxExx` convention

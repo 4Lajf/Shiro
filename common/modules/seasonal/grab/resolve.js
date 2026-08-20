@@ -1520,7 +1520,32 @@ async function resolveReleaseToTargetUncached (parsed, target, opts = {}) {
       `(?:^|[^\\dA-Za-z])0*${epField.single}\\s+${wordAfterDashEpisode.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}`,
       'i'
     ).test(String(t || '')))
-  const digitIsAlsoAStatedEpisode = !!dashEpisode && !numberOpensATitlePhrase
+  // The episode written in the letter form, `S01E03`. Read once, for both halves of the
+  // question below.
+  const sxeEpisode = (() => {
+    const m = /(?:^|[^A-Za-z0-9])S\d{1,2}E(\d{1,3})(?![0-9])/i.exec(String(fileName || rawTitle || ''))
+    if (!m) return null
+    const n = Number(m[1])
+    return Number.isFinite(n) ? n : null
+  })()
+  // `SxxEyy` is the second position where a standalone number unambiguously means
+  // "episode", and the round that wrote the dash form said so in as many words — it just
+  // had no reader for this one on the episode side.
+  //
+  // It matters when the entry's own name *ends* in the digit the release is numbering.
+  // `Thunder 3 S01E03`: the release carries the whole form `Thunder 3`, and the parsed
+  // episode 3 is also a word of that title, so `numberBelongsToTitle`'s stated assumption
+  // — "there the parsed episode is 5, which is not a word of the title at all" — does not
+  // hold, and the waiver below wiped the episode and handed the file over as episode 1.
+  // Ten rows of `Thunder 3` on one corpus, all of them `E03`; `E05` and `E09` were refused
+  // correctly, which is what shows the digit rather than the episode count is the cause.
+  //
+  // Keyed on the letter form only, for the reason the season half already records: reading
+  // the `NxN` shape as well takes `3x3 Eyes` for season 3 episode 3 and refuses the only
+  // rip of `3x3 EYES Seima Densetsu`. `3x3` carries no `S`/`E`, so it never matches here.
+  const digitIsAlsoAStatedEpisode =
+    (!!dashEpisode && !numberOpensATitlePhrase) ||
+    (epField.single != null && epField.single > 0 && sxeEpisode === epField.single)
 
   // The other half of the same question, for the last-resort waiver at the end of this
   // function. `digitIsAlsoAStatedEpisode` only recognises the fansub `- 05` form, so the
@@ -1550,10 +1575,7 @@ async function resolveReleaseToTargetUncached (parsed, target, opts = {}) {
   //
   // Only the single-episode branch reaches here — a `S01E01-E12` batch parses as a range
   // and is adjudicated above — so this cannot refuse a pack.
-  const releaseNumbersItselfIntoASeason = (() => {
-    const m = /(?:^|[^A-Za-z0-9])S\d{1,2}E(\d{1,3})(?![0-9])/i.exec(String(fileName || rawTitle || ''))
-    return !!m && Number(m[1]) > 0
-  })()
+  const releaseNumbersItselfIntoASeason = sxeEpisode != null && sxeEpisode > 0
 
   if (
     epField.single != null &&
