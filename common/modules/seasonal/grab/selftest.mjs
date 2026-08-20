@@ -10219,6 +10219,18 @@ await okAsync('a matching part number does not waive a season the release states
   // part number read as the season, which is the case `partAligned` exists for.
   const p2 = '[Reaktor] Attack on Titan - Shingeki no Kyojin - Part 2 [1080p][BD][x265][10-bit][Dual-Audio]'
   assert.equal((await resolveReleaseToTarget(await parseReleaseTitle(p2), finalPart2, { host: 'nyaa', releaseTitle: p2 })).ok, true)
+
+  // Anitomy leaves a bare S3 embedded in the parsed title (`Bakuman_S3_-_01`) rather
+  // than assigning animeSeason. The token is still explicit and must reach the gate.
+  const bakuman = tgt({
+    nextEpisode: 1,
+    latestAired: 25,
+    format: 'TV',
+    seasonHint: 1,
+    titles: expandTitleVariants(['Bakuman.']).titles
+  })
+  const bakumanS3 = '[hyrax]_Bakuman_S3_-_01.mkv'
+  assert.equal((await resolveReleaseToTarget(await parseReleaseTitle(bakumanS3), bakuman, { host: 'nyaa', releaseTitle: bakumanS3 })).ok, false)
 })
 await okAsync('a standalone film does not take the season pack it was cut from', async () => {
   // `noOwnNumbering` waives the season check for an entry that has no numbering of its own —

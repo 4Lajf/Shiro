@@ -1094,6 +1094,11 @@ async function resolveReleaseToTargetUncached (parsed, target, opts = {}) {
   // Prevents "Dr. Stone S4 - 01" from satisfying season-1 Dr. STONE.
   // Explicit matching Part/Cour on cour-2+ targets is more specific than S# drift.
   const parsedSeason = Number(parsed.animeSeason || parsed.raw?.anime_season)
+  // Anitomy keeps a bare scene-style `S3` in the title (e.g. `Bakuman_S3_-_01`)
+  // rather than lifting it to `animeSeason`, and the heuristic reader deliberately does
+  // not read that form. It is nevertheless an explicit claim, so make the token reader
+  // the final fallback for the season gate itself, not merely for its exemptions below.
+  const statedSeasonToken = seasonTokenFromReleaseTitle(fileName || rawTitle)
   const sxeOnTheLine = (() => {
     const raw = String(fileName || rawTitle || '')
     const m = raw.match(/(?:^|[^A-Za-z0-9])S(\d{1,2})E\d{1,3}(?![0-9])/i)
@@ -1104,6 +1109,9 @@ async function resolveReleaseToTargetUncached (parsed, target, opts = {}) {
   let releaseSeason = Number.isFinite(parsedSeason) && parsedSeason > 0
     ? parsedSeason
     : releaseSeasonFromTitle(fileName || rawTitle)
+  if (!(Number.isFinite(releaseSeason) && releaseSeason > 0) && Number.isFinite(statedSeasonToken) && statedSeasonToken > 0) {
+    releaseSeason = statedSeasonToken
+  }
   // Anitomy rewrites a headline `SxxEyy` to the parenthetical's "Nth Season" when both
   // are present. `Classroom of the Elite S04E01 Assassin From the White Room … (… 2nd
   // Season)` parses as season 2, and `Re ZERO … S03E01 Theatrical Malice … (… 2nd Season
@@ -1199,7 +1207,6 @@ async function resolveReleaseToTargetUncached (parsed, target, opts = {}) {
   // word. `[Reaktor] Attack on Titan - S03 Part 2` states its season as plainly as any
   // sentence does, and reading only the word let a season-3 part-2 pack satisfy the Final
   // Season Part 2 target — the exact shape the paragraph above says must be refused.
-  const statedSeasonToken = seasonTokenFromReleaseTitle(fileName || rawTitle)
   const releaseStatesSeason =
     releaseDeclaresSeason || (Number.isFinite(statedSeasonToken) && statedSeasonToken > 0)
   // `Combattler V` / similar: the Roman numeral is the show's name, not season 5. When
