@@ -5912,8 +5912,8 @@ const RELEASE_NUMBER_NOISE = [
  * Digit-shaped ones ("Steins;Gate 0") are not: with no episode to exclude, every
  * "- 05" reads as a sequel marker and the gate rejects the whole world.
  */
-const SEQUEL_MARKER_WORD_RE = /^(?:ii|iii|iv|vi|zero|gaiden|gig|next|final|second|third)$/i
-const SEQUEL_MARKER_ANY_RE = /^(?:[0-9]{1,2}|ii|iii|iv|vi|zero|gaiden|gig|next|final|second|third)$/i
+const SEQUEL_MARKER_WORD_RE = /^(?:ii|iii|iv|vi|zero|gaiden|gig|next|final|reverse|second|third)$/i
+const SEQUEL_MARKER_ANY_RE = /^(?:[0-9]{1,2}|ii|iii|iv|vi|zero|gaiden|gig|next|final|reverse|second|third)$/i
 
 /**
  * Vocabulary that names a fan re-dub rather than the show it re-dubs. Multi-word, so it is

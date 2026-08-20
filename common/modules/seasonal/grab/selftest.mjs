@@ -2824,6 +2824,12 @@ ok('sequel markers reject supersets that containment alone cannot', () => {
     unaccountedSequelMarker('Ghost in the Shell Stand Alone Complex (2002) - S01E04.mkv', ['Ghost in the Shell Stand Alone Complex']),
     null
   )
+  // `REVERSE` is Tegami Bachi's separately filed second season. It is not a decoration
+  // on the season-one title, so a row carrying it cannot satisfy the 25-episode parent.
+  assert.equal(
+    unaccountedSequelMarker('Tegami Bachi (REVERSE) - Letter Bee - 26 (01)', ['Tegami Bachi', 'Tegami Bachi: Letter Bee', 'Letter Bee']),
+    'reverse'
+  )
   // Batch ranges are coverage, not markers.
   assert.equal(unaccountedSequelMarker('[Exiled-Destiny] Towanoquon Movie 1-6 [BD]', ['Towa no Quon'], [1]), null)
   assert.equal(unaccountedSequelMarker('[Erai-raws] Kokoro Connect - 01 ~ 13 [1080p]', ['Kokoro Connect'], [1]), null)
@@ -11148,4 +11154,3 @@ await okAsync('the same title parses the same standalone, batched and reversed',
 })
 
 console.log(`\n${passed} assertions passed`)
-
