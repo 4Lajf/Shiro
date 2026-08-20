@@ -33,6 +33,11 @@ export default new class AnimeResolver {
   alternativeTitles (title) {
     const titles = new Set()
 
+    // Every rewrite below is an addition, not a replacement, so the input itself is always a
+    // candidate. It used to be dropped whenever " S<n>" matched, which meant a release whose
+    // headline already named the entry the way AniList does was never searched under it.
+    titles.add(title)
+
     let modified = title
     // preemptively change S2 into Season 2 or 2nd Season, otherwise this will have accuracy issues
     const seasonMatch = title.match(/ S(\d+)/)
@@ -45,8 +50,6 @@ export default new class AnimeResolver {
         titles.add(modified)
         titles.add(title.replace(/ S(\d+)/, ` Season ${Number(seasonMatch[1])}`))
       }
-    } else {
-      titles.add(title)
     }
 
     // remove - :
