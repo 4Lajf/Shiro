@@ -2835,6 +2835,21 @@ ok('sequel markers reject supersets that containment alone cannot', () => {
   assert.equal(unaccountedSequelMarker('[Erai-raws] Kokoro Connect - 01 ~ 13 [1080p]', ['Kokoro Connect'], [1]), null)
 })
 
+await okAsync('a parenthesized sequel name cannot resolve as the parent episode', async () => {
+  const parent = tgt({
+    nextEpisode: 1,
+    latestAired: 25,
+    seasonHint: 1,
+    format: 'TV',
+    titles: ['Tegami Bachi', 'Tegami Bachi: Letter Bee', 'Letter Bee']
+  })
+  const sequelRow = '[Deep] Tegami Bachi (REVERSE) - Letter Bee - 26 (01) [0CCC665A].mkv'
+  assert.equal(
+    (await resolveReleaseToTarget(await parseReleaseTitle(sequelRow), parent, { host: 'nyaa', releaseTitle: sequelRow })).ok,
+    false
+  )
+})
+
 await okAsync('a fan re-dub never satisfies the show it re-dubs', async () => {
   // "Hellsing Ultimate Abridged" is a fan comedy re-dub — a different work whose name is the
   // target's name plus one word, so containment matched it and nothing numeric could object.

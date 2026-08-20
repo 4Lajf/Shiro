@@ -5977,6 +5977,12 @@ export function unaccountedSequelMarker (releaseTitle, targetTitles, wantedEpiso
   )
   const extras = releaseIdentityTokens(releaseTitle)
     .filter((t) => !accounted.has(t) && !epStrs.has(t))
+  // Identity tokenization correctly drops parentheticals before comparing ordinary title
+  // words, but scene groups often put a sequel's proper name there: `Tegami Bachi
+  // (REVERSE)`. `REVERSE` is the separately-filed second season, not packaging. Read this
+  // one word back from that position; a target that actually owns the word keeps it through
+  // `accounted`, and no other parenthetical metadata is widened into a sequel signal.
+  if (!accounted.has('reverse') && /\(\s*reverse\s*\)/i.test(String(releaseTitle))) return 'reverse'
   // Only judge digits when the caller told us which episode to discount.
   const rx = eps.length ? SEQUEL_MARKER_ANY_RE : SEQUEL_MARKER_WORD_RE
   return extras.find((t) => rx.test(t)) || null
