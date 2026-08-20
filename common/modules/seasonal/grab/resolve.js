@@ -1094,9 +1094,29 @@ async function resolveReleaseToTargetUncached (parsed, target, opts = {}) {
   // Prevents "Dr. Stone S4 - 01" from satisfying season-1 Dr. STONE.
   // Explicit matching Part/Cour on cour-2+ targets is more specific than S# drift.
   const parsedSeason = Number(parsed.animeSeason || parsed.raw?.anime_season)
-  const releaseSeason = Number.isFinite(parsedSeason) && parsedSeason > 0
+  const sxeOnTheLine = (() => {
+    const raw = String(fileName || rawTitle || '')
+    const m = raw.match(/(?:^|[^A-Za-z0-9])S(\d{1,2})E\d{1,3}(?![0-9])/i)
+    if (!m) return null
+    const n = Number(m[1])
+    return Number.isFinite(n) && n > 0 ? n : null
+  })()
+  let releaseSeason = Number.isFinite(parsedSeason) && parsedSeason > 0
     ? parsedSeason
     : releaseSeasonFromTitle(fileName || rawTitle)
+  // Anitomy rewrites a headline `SxxEyy` to the parenthetical's "Nth Season" when both
+  // are present. `Classroom of the Elite S04E01 Assassin From the White Room … (… 2nd
+  // Season)` parses as season 2, and `Re ZERO … S03E01 Theatrical Malice … (… 2nd Season
+  // Part 2)` the same way. Those episode titles are season 4 and season 3; the tail is a
+  // stale alias. Only `SxxEyy` is trusted here — a worded "Season 2" in `(Includes season
+  // 2)` must not outrank a headline `S01` on a box that still holds season 1.
+  if (
+    Number.isFinite(sxeOnTheLine) && sxeOnTheLine > 0 &&
+    Number.isFinite(releaseSeason) && releaseSeason > 0 &&
+    sxeOnTheLine > releaseSeason
+  ) {
+    releaseSeason = sxeOnTheLine
+  }
   // A multi-season pack ("S1 + S2 + OVA + Movie") declares several seasons at once and
   // holds the wanted episode inside one of them, so a single-season comparison throws
   // away a release that genuinely contains it.

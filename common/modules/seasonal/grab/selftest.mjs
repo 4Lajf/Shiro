@@ -10346,6 +10346,86 @@ await okAsync('a franchise name in the tail cannot switch off the headline seaso
   const tini = '[ToonsHub] Catch! Teenieping S02E01 1080p (Shooting Star Catch! Tiniping)'
   assert.equal((await resolveReleaseToTarget(await parseReleaseTitle(tini), star, { host: 'nyaa', releaseTitle: tini })).ok, true)
 })
+await okAsync('a stale parenthetical cannot rewrite the headline SxxEyy', async () => {
+  // VARYG (and the same CR-rip template) put a leftover AniList name in parentheses while
+  // numbering the actual episode in the headline. Anitomy then rewrites `S04E01` / `S03E01`
+  // to the tail's "2nd Season", and the season gate never fires because parse and want
+  // agree. The episode titles are the proof: "Assassin From the White Room" is Classroom
+  // of the Elite season 4, "Theatrical Malice" is Re:Zero season 3.
+  const cote = tgt({
+    nextEpisode: 1,
+    latestAired: 13,
+    seasonHint: 2,
+    format: 'TV',
+    titles: expandTitleVariants([
+      'Youkoso Jitsuryoku Shijou Shugi no Kyoushitsu e 2nd Season',
+      'Classroom of the Elite Season 2'
+    ]).titles
+  })
+  const coteS4 = 'Classroom of the Elite S04E01 Assassin From the White Room 1080p CR WEB-DL MULTi AAC2.0 H 264-VARYG (Youkoso Jitsuryoku Shijou Shugi no Kyoushitsu e 2nd Season, Multi-Audio, Multi-Subs)'
+  assert.equal(
+    (await resolveReleaseToTarget(await parseReleaseTitle(coteS4), cote, { host: 'nyaa', releaseTitle: coteS4 })).ok,
+    false
+  )
+  const coteS2 = 'Classroom of the Elite S02E01 1080p CR WEB-DL AAC2.0 H 264-VARYG (Youkoso Jitsuryoku Shijou Shugi no Kyoushitsu e 2nd Season, Multi-Subs)'
+  assert.equal(
+    (await resolveReleaseToTarget(await parseReleaseTitle(coteS2), cote, { host: 'nyaa', releaseTitle: coteS2 })).ok,
+    true
+  )
+
+  const rz = tgt({
+    nextEpisode: 1,
+    latestAired: 12,
+    seasonHint: 2,
+    format: 'TV',
+    titles: expandTitleVariants([
+      'Re:Zero kara Hajimeru Isekai Seikatsu 2nd Season Part 2',
+      'Re:ZERO -Starting Life in Another World- Season 2 Part 2'
+    ]).titles
+  })
+  const rzS3 = 'Re ZERO Starting Life in Another World S03E01 Theatrical Malice 1080p CR WEB-DL AAC2.0 H 264-VARYG (Re:Zero kara Hajimeru Isekai Seikatsu 2nd Season Part 2, Multi-Subs)'
+  const rzGot = await resolveReleaseToTarget(await parseReleaseTitle(rzS3), rz, { host: 'nyaa', releaseTitle: rzS3 })
+  assert.equal(rzGot.ok, false)
+
+  // The other direction is franchise-absolute numbering, not a stale tail: S01E13 of a
+  // 12-episode cour is Part 2 episode 1, and the parenthetical names that entry.
+  const sugar = tgt({
+    nextEpisode: 1,
+    latestAired: 12,
+    seasonHint: 2,
+    format: 'TV',
+    titles: expandTitleVariants(['Sugar Apple Fairy Tale Part 2', 'Sugar Apple Fairy Tale Season 2']).titles
+  })
+  const sugarRow = '[ToonsHub] Sugar Apple Fairy Tale - S01E13 (JAP 2160p 4K x264 AAC) [Multi-Subs] (Sugar Apple Fairy Tale Season 2)'
+  const sugarGot = await resolveReleaseToTarget(await parseReleaseTitle(sugarRow), sugar, { host: 'nyaa', releaseTitle: sugarRow })
+  assert.notEqual(sugarGot.reason, 'wrong_season')
+
+  // A worded "season 2" in a pack note must not outrank a headline `S01` — the box still
+  // holds season 1. Only `SxxEyy` is the stale-alias signal.
+  const dandy = tgt({
+    nextEpisode: 1,
+    latestAired: 13,
+    seasonHint: 1,
+    format: 'TV',
+    titles: expandTitleVariants(['Space Dandy', 'Space☆Dandy']).titles
+  })
+  const dandyRow = 'Space Dandy S01 1080p Hi10p BluRay FLAC5.1 x264 [CTR] (English Dubbed Dual Audio) (Includes season 2)'
+  assert.equal(
+    (await resolveReleaseToTarget(await parseReleaseTitle(dandyRow), dandy, { host: 'nyaa', releaseTitle: dandyRow })).ok,
+    true
+  )
+
+  // The container case this must not disturb: headline names a different work, only the
+  // tail identifies the entry, and the S02 is the umbrella's numbering.
+  const star = tgt({
+    nextEpisode: 1,
+    latestAired: 13,
+    format: 'TV',
+    titles: ['Shooting Star Catch! Tiniping', 'Star Catch! Teenieping']
+  })
+  const tini = '[ToonsHub] Catch! Teenieping S02E01 1080p (Shooting Star Catch! Tiniping)'
+  assert.equal((await resolveReleaseToTarget(await parseReleaseTitle(tini), star, { host: 'nyaa', releaseTitle: tini })).ok, true)
+})
 await okAsync('a headline naming this entry and then a sequel subtitle keeps its season tag', async () => {
   // The residue of the waiver above, and the largest remaining source of wrong-season accepts
   // on the head population — 181 rows across 55 entries, reaching rank 23. AniList files a
