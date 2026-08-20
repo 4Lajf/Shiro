@@ -1045,7 +1045,7 @@ export const SEASON_ADJUDICATION_CASES = [
   },
   {
     "id": "110277-41",
-    "why": "TV|wantS4|relNone|multi|accept",
+    "why": "TV|wantS4|relNone|multi|refuse:no_match",
     "releaseTitle": "[ASW] Shingeki no Kyojin - The Final Season Part 3 - 01 [1080p HEVC x265 10Bit][AAC]",
     "target": {
       "titles": [
@@ -1065,8 +1065,8 @@ export const SEASON_ADJUDICATION_CASES = [
       "latestAired": 16,
       "year": 2021
     },
-    "expect": "accept",
-    "expectReason": null
+    "expect": "refuse",
+    "expectReason": "no_match"
   },
   {
     "id": "110277-42",

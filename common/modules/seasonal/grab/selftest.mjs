@@ -32,6 +32,7 @@ import {
   unaccountedSequelMarker,
   unaccountedDerivativeMarker,
   unaccountedBrandContext,
+  releaseNamesPartSibling,
   unaccountedTitleIdentityNumber,
   missingTitleIdentityNumber,
   foldParticles,
@@ -3029,6 +3030,101 @@ ok('a colon binds a one-word brand into someone else\'s longer name', () => {
     null,
     'the longer title matched, so the branch never runs'
   )
+})
+
+ok('a part number glued onto this entry\'s own name is the sibling\'s', () => {
+  // AniList files a split cour as two entries in prefix containment. Every gate runs
+  // level on that pair — the titles contain one another, both are season 2, and the
+  // `wantPart` rules only fire when the *target* states a part, which the first cour
+  // never does. So Part 2's rips were accepted for Part 1.
+  const rz = [
+    'Re:Zero kara Hajimeru Isekai Seikatsu 2nd Season',
+    'Re:ZERO -Starting Life in Another World- Season 2',
+    'Re:ゼロから始める異世界生活 2nd Season'
+  ]
+  assert.equal(
+    releaseNamesPartSibling('Re ZERO Starting Life in Another World S03E01 Theatrical Malice 1080p BILI WEB-DL AAC2.0 H 264-VARYG (Re:Zero kara Hajimeru Isekai Seikatsu 2nd Season Part 2, Multi-Subs)', rz),
+    true,
+    'VARYG numbers each part as a season and puts the AniList name in the parenthetical'
+  )
+  // Anitomy rewrites this headline to `… Seikatsu S2` and files `Part 2` under
+  // `episode_title`, so the marker is only ever legible on the raw line.
+  assert.equal(
+    releaseNamesPartSibling('[Erai-raws] Re:Zero kara Hajimeru Isekai Seikatsu 2nd Season Part 2 - 01 ~ 12 [1080p][Multiple Subtitles][Unofficial Batch]', rz),
+    true
+  )
+  assert.equal(
+    releaseNamesPartSibling('[DB] Re:Zero kara Hajimeru Isekai Seikatsu 2nd Season Part 2 | Re:ZERO -Starting Life in Another World- Season 2 Part 2 [Dual Audio 10bit 1080p][HEVC-x265]', rz),
+    true,
+    'both names on the row carry the same part, so it is still one part'
+  )
+  // The entry's own rows are untouched, including the pack that spans its episodes.
+  assert.equal(releaseNamesPartSibling('[Anime Time] Re Zero kara Hajimeru Isekai Seikatsu 2nd Season - 01 [1080p][HEVC 10bit x265][Multi Sub][AAC].mkv', rz), false)
+  assert.equal(releaseNamesPartSibling('[SSA] Re Zero kara Hajimeru Isekai Seikatsu Season 2 (26-38) [720p][Batch]', rz), false)
+  // And the Part 2 entry keeps everything: it states the part itself, so the existing
+  // `wantPart` gates own the row and there is no containment left to exploit.
+  assert.equal(
+    releaseNamesPartSibling('[Erai-raws] Re:Zero kara Hajimeru Isekai Seikatsu 2nd Season Part 2 - 01 ~ 12 [1080p]', [
+      'Re:Zero kara Hajimeru Isekai Seikatsu 2nd Season Part 2',
+      'Re:ZERO -Starting Life in Another World- Season 2 Part 2'
+    ]),
+    false
+  )
+
+  // The two bounds, each the claim this file already makes about seasons. `Part 1`
+  // asserts nothing — every work's first part is its first — and a row stating more
+  // than one part is a pack that spans them, so it holds the target either way. All
+  // three of these are legitimate accepts in the audited corpora.
+  assert.equal(releaseNamesPartSibling('Ginga Sengoku Gun Yuuden Rai Part 1', ['Ginga Sengoku Gunyuuden Rai']), false)
+  assert.equal(
+    releaseNamesPartSibling('[EMBER] Synduality: Noir (2023) (Season 1 [Part 01 + Part 02]) [1080p] [HEVC WEBRip] (Synduality: Noir Part 01 + Part 02)', ['SYNDUALITY Noir', 'Synduality: Noir']),
+    false
+  )
+  assert.equal(
+    releaseNamesPartSibling('[FLE] Sakamoto Days - S01 (BD 1080p HEVC FLAC) [Dual Audio] | Sakamoto Days Part 1 | Sakamoto Days Part 2', ['SAKAMOTO DAYS', 'Sakamoto Days']),
+    false
+  )
+  // The part has to qualify *this entry's* name, not some other work named on the row.
+  assert.equal(releaseNamesPartSibling('[Group] Some Other Show Part 2 - 01 [1080p]', rz), false)
+  assert.equal(releaseNamesPartSibling('[SubsPlease] Frieren - 01 (1080p)', rz), false)
+
+  // Attack on Titan is the same pair — AniList files `The Final Season Part 2` as its
+  // own entry (131681) beside the 16-episode `The Final Season` (110277), and groups
+  // write `Part 3` for the Kanketsu-hen specials. `Part 3 - 01` is not episode 1 of a
+  // 16-episode entry under any reading.
+  assert.equal(
+    releaseNamesPartSibling('[ASW] Shingeki no Kyojin - The Final Season Part 3 - 01 [1080p HEVC x265 10Bit][AAC]', [
+      'Attack on Titan The Final Season',
+      'Shingeki no Kyojin The Final Season'
+    ]),
+    true
+  )
+
+  // A numbered installment film writes its place in the trilogy the same way, in a
+  // bracket of its own beside the film's complete name. The headline names entry 100561
+  // exactly, so the `(Part 2)` corroborates the row instead of contradicting it — and
+  // the marker, being bracketed, is read as a segment, where it stands beside no name.
+  assert.equal(
+    releaseNamesPartSibling('[DragsterPS] Godzilla City on the Edge of Battle (Part 2) [1080p] [Multi-Audio] [Multi-Subs]', [
+      'GODZILLA: Kessen Kidou Zoushoku Toshi',
+      'Godzilla: City on the Edge of Battle'
+    ]),
+    false
+  )
+  assert.equal(
+    releaseNamesPartSibling('[DragsterPS] Godzilla The Planet Eater (Part 3) [1080p] [HDR] [Multi-Audio] [Multi-Subs]', [
+      'GODZILLA: Hoshi wo Kuu Mono',
+      'Godzilla: The Planet Eater'
+    ]),
+    false
+  )
+
+  // Every one of these has its Part 2 filed as its own AniList entry — 131586, 124858,
+  // 116742, and `Lupin III: Part IV` — which is what makes the refusal correct.
+  assert.equal(releaseNamesPartSibling('[Erai-raws] 86 Eighty-Six Part 2 - 01 ~ 12 [1080p][BATCH][Multiple Subtitle]', ['86: Eighty Six', '86 EIGHTY-SIX']), true)
+  assert.equal(releaseNamesPartSibling('[Erai-raws] Yuukoku no Moriarty Part 2 - 01 [1080p][Multiple Subtitle]', ['Yuukoku no Moriarty', 'Moriarty the Patriot']), true)
+  assert.equal(releaseNamesPartSibling('[Erai-raws] Tensei shitara Slime Datta Ken 2nd Season Part 2 - 01 [1080p][Multiple Subtitle].mkv', ['Tensei Shitara Slime Datta Ken 2nd Season', 'That Time I Got Reincarnated as a Slime Season 2']), true)
+  assert.equal(releaseNamesPartSibling('[RH] LUPIN THE 3rd PART4 - 01 [English Dubbed] [simul] [1080p]', ['Lupin III', 'Lupin the 3rd']), true)
 })
 
 ok('sci-fi brand years keep remakes from claiming the parent franchise', () => {
