@@ -755,7 +755,11 @@ async function resolveReleaseToTargetUncached (parsed, target, opts = {}) {
   // release never carries the extra's own AniList title. Accept the parent name — but
   // only when the release itself says it holds an extra, or a plain episode of the
   // parent would satisfy an extras target.
-  if (!titleOk) {
+  // Parent-plus-extra matching is only for AniList entries filed as extras. `Gaiden` is
+  // also a normal spin-off word: Sword Oratoria is a 12-episode TV series, so its name
+  // may yield a DanMachi parent but a `DanMachi S03 + OVA` pack is not Sword Oratoria.
+  const targetIsExtrasFormat = ['OVA', 'ONA', 'SPECIAL'].includes(String(target.format || '').toUpperCase())
+  if (!titleOk && targetIsExtrasFormat) {
     const parents = extrasParentTitles(titles)
     if (parents.length) {
       const line = `${fileName || ''} ${rawTitle || ''}`

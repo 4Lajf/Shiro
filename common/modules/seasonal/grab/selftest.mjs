@@ -10165,6 +10165,21 @@ await okAsync('an extras entry takes its own installment, not its siblings', asy
   assert.equal(extraInstallmentNumber('HellSing Ultimate OVA X'), 10)
   assert.equal(extraInstallmentNumber('Kandagawa JET GIRLS OVA'), null)
 })
+await okAsync('a TV gaiden does not inherit its parent\'s OVA packs', async () => {
+  const swordOratoria = tgt({
+    nextEpisode: 1,
+    latestAired: 12,
+    format: 'TV',
+    seasonHint: 1,
+    titles: expandTitleVariants([
+      'Dungeon ni Deai wo Motomeru no wa Machigatteiru Darou ka Gaiden: Sword Oratoria',
+      'danmachi gaiden',
+      'Sword Oratoria: Is It Wrong to Try to Pick Up Girls in a Dungeon? On the Side'
+    ]).titles
+  })
+  const parentOvaPack = '[Anipakku] DanMachi (S03+OVA) [BD 1080p x265 OPUS][PT-BR] (Dungeon ni Deai wo Motomeru no wa Machigatteiru Darou ka | Is It Wrong to Try to Pick Up Girls in a Dungeon? Season 3)'
+  assert.equal((await resolveReleaseToTarget(await parseReleaseTitle(parentOvaPack), swordOratoria, { host: 'nyaa', releaseTitle: parentOvaPack })).ok, false)
+})
 await okAsync('an extras entry that declares a season does not take a different season pack', async () => {
   // The season half of the same fact. AniList files one extras entry per season, so a pack that
   // names a season is naming which of them it carries — `Yuru Camp△ SEASON 2 OVA` was taking
