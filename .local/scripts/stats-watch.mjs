@@ -1,0 +1,267 @@
+/**
+ * Maintain a small progress index for a discovery run, and append a snapshot to `stats.jsonl`
+ * every N probed entries.
+ *
+ * Split out of `audit-progress.ps1` because that dashboard recomputes everything from
+ * `catalog.json` on every tick, and on the MAL-top corpus that file is 39 MB — one refresh
+ * measured 14.2 s, and checkpoints meant for every 50 entries drifted to roughly every 1,200.
+ * A record of the run is not worth much if its resolution collapses as the run gets bigger.
+ *
+ * The index is the point. `probe-index.json` holds one `id → status` pair per probed entry —
+ * about 120 KB for ten thousand entries, against a 39 MB catalog and 10,000 separate probe
+ * files. Everything downstream reads that one file. A tick is then a directory listing plus a
+ * read of only the probe files that appeared since the last tick, so cost tracks new work
+ * rather than total work, and a restart is instant instead of a 50-second re-read.
+ *
+ * Usage (from repo root):
+ *   node .local/scripts/stats-watch.mjs --dir .local/downloads/mal-top-coverage --every 50
+ *   … --interval 10   seconds between polls (default 10)
+ *   … --once          write one snapshot and exit
+ *   … --rebuild       ignore the existing index and re-read every probe file
+ */
+import fs from 'node:fs'
+import path from 'node:path'
+
+function parseArgs (argv) {
+  const out = { dir: '', every: 50, interval: 10, once: false, rebuild: false }
+  for (let i = 0; i < argv.length; i++) {
+    const a = argv[i]
+    if (a === '--dir') out.dir = path.resolve(argv[++i] || '')
+    else if (a === '--every') out.every = Math.max(1, Number(argv[++i]) || 50)
+    else if (a === '--interval') out.interval = Math.max(1, Number(argv[++i]) || 10)
+    else if (a === '--once') out.once = true
+    else if (a === '--rebuild') out.rebuild = true
+  }
+  if (!out.dir) throw new Error('Required: --dir <corpusDir>')
+  return out
+}
+
+const args = parseArgs(process.argv.slice(2))
+const statsPath = path.join(args.dir, 'stats.jsonl')
+const latestPath = path.join(args.dir, 'stats-latest.json')
+const indexPath = path.join(args.dir, 'probe-index.json')
+
+// This watcher is deliberately not a correctness oracle. `ok`/`fixed` mean the discovery
+// probe found an operational torrent candidate; an official upload is reported separately.
+// The immutable benchmark-verification report is the only place that may state verified
+// coverage.
+const OPERATIONAL_TORRENT = new Set(['ok', 'fixed'])
+const BANDS = [100, 1000, 3000, 10000]
+
+/** AniList id → MAL rank. Read once; the library does not change during a run. */
+function loadRanks (dir) {
+  const libs = fs.readdirSync(dir).filter((f) => /^library-.*\.json$/.test(f))
+  if (!libs.length) return new Map()
+  const j = JSON.parse(fs.readFileSync(path.join(dir, libs[0]), 'utf8'))
+  const m = new Map()
+  for (const e of j.entries || []) if (e.malRank != null) m.set(Number(e.id), Number(e.malRank))
+  return m
+}
+
+const logPath = path.join(args.dir, 'stats-watch.log')
+
+/** Console and file, so a watcher that dies overnight leaves something to read. */
+function log (msg) {
+  const line = `[${new Date().toISOString().slice(11, 19)}] ${msg}`
+  console.log(line)
+  try { fs.appendFileSync(logPath, line + '\n', 'utf8') } catch { /* logging must never throw */ }
+}
+
+// A watcher whose job is to record a 50-hour run must not be killable by one bad tick.
+process.on('uncaughtException', (e) => log(`uncaught: ${e?.stack || e}`))
+process.on('unhandledRejection', (e) => log(`unhandled rejection: ${e?.stack || e}`))
+
+let ranks = loadRanks(args.dir)
+let total = ranks.size || 0
+/** @type {Map<number, string>} id → status, so a re-probed entry corrects rather than doubles. */
+const seen = new Map()
+/** @type {Map<number, number>} id → probe file mtime, so re-probes refresh the index. */
+const modified = new Map()
+const started = Date.now()
+let lastMark = 0
+
+// The index makes attaching free. Without it, cold start re-read 2,477 probe files and took
+// 50 seconds; with it, the same start is a single 120 KB read.
+if (!args.rebuild && fs.existsSync(indexPath)) {
+  try {
+    const idx = JSON.parse(fs.readFileSync(indexPath, 'utf8'))
+    for (const [id, st] of Object.entries(idx.ids || {})) seen.set(Number(id), String(st))
+    console.log(`loaded index: ${seen.size} entries (${indexPath})`)
+  } catch (e) {
+    console.warn(`index unreadable, rebuilding: ${e?.message || e}`)
+    seen.clear()
+  }
+}
+
+// `probe-index.json` is the file everything else should read. Written whole each time because
+// at ~120 KB that is cheaper and far simpler than maintaining an append log with corrections.
+function writeIndex () {
+  const ids = {}
+  const rankMap = {}
+  for (const [id, st] of seen) {
+    ids[id] = st
+    const r = ranks.get(id)
+    if (r != null) rankMap[id] = r
+  }
+  const tmp = indexPath + '.tmp'
+  fs.writeFileSync(tmp, JSON.stringify({
+    updatedAt: new Date().toISOString(),
+    corpus: path.basename(args.dir),
+    metric: 'operational_discovery_progress_not_verified_coverage',
+    probed: seen.size,
+    total,
+    ids,
+    // Ranks ride along so a reader needs nothing but this file — the library is 30 MB and
+    // parsing it for a rank lookup was the last thing keeping the dashboard slow.
+    ranks: rankMap
+  }))
+  // Rename so a reader never catches a half-written index — but on Windows a rename onto a
+  // file another process has open fails outright, and the dashboard reads this one every few
+  // seconds. That collision killed two watchers before it was diagnosed: the node child was
+  // simply gone, a stale index looked live, and a `.tmp` left on disk was the only clue.
+  // Retry briefly, and treat a persistent failure as "skip this tick", never as fatal.
+  for (let attempt = 0; ; attempt++) {
+    try {
+      fs.renameSync(tmp, indexPath)
+      return
+    } catch (e) {
+      if (attempt >= 5) {
+        log(`index rename failed after ${attempt} retries, will retry next tick: ${e?.code || e?.message || e}`)
+        return
+      }
+      Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 120)
+    }
+  }
+}
+
+function refreshRanks () {
+  if (ranks.size) return
+  const next = loadRanks(args.dir)
+  if (!next.size) return
+  ranks = next
+  total = ranks.size
+}
+
+/** @returns {number} how many probe files were read or refreshed this tick */
+function scan () {
+  refreshRanks()
+  let changed = 0
+  for (const f of fs.readdirSync(args.dir)) {
+    if (!f.startsWith('probe-') || !f.endsWith('.json')) continue
+    const id = Number(f.slice(6, -5))
+    if (!Number.isFinite(id)) continue
+    try {
+      const probePath = path.join(args.dir, f)
+      const mtimeMs = fs.statSync(probePath).mtimeMs
+      if (seen.has(id) && modified.get(id) === mtimeMs) continue
+      const j = JSON.parse(fs.readFileSync(probePath, 'utf8'))
+      seen.set(id, String(j.status || 'other'))
+      modified.set(id, mtimeMs)
+      changed++
+    } catch { /* mid-write; picked up next tick */ }
+  }
+  return changed
+}
+
+function snapshot () {
+  const status = {
+    ok: 0, miss: 0, fixed: 0, index_empty: 0, official_upload: 0,
+    not_yet_released: 0, cancelled: 0, skipped: 0, other: 0
+  }
+  const bands = BANDS.map((to) => ({ to, operationalTorrent: 0, officialUpload: 0, miss: 0, probed: 0 }))
+  for (const [id, st] of seen) {
+    if (st in status) status[st]++
+    else status.other++
+    const rank = ranks.get(id)
+    if (rank == null) continue
+    const b = bands.find((x) => rank <= x.to)
+    if (!b) continue
+    b.probed++
+    if (OPERATIONAL_TORRENT.has(st)) b.operationalTorrent++
+    else if (st === 'official_upload') b.officialUpload++
+    else if (st === 'miss') b.miss++
+  }
+  const operationalTorrent = status.ok + status.fixed
+  const officialUpload = status.official_upload
+  const decided = operationalTorrent + officialUpload + status.miss
+  const probed = seen.size
+  const elapsed = (Date.now() - started) / 1000
+  const rate = elapsed > 0 ? probed / elapsed : 0
+  let from = 1
+  const bandOut = bands.map((b) => {
+    const torrentDecided = b.operationalTorrent + b.miss
+    const row = {
+      from,
+      to: b.to,
+      operationalTorrent: b.operationalTorrent,
+      officialUpload: b.officialUpload,
+      miss: b.miss,
+      probed: b.probed,
+      operationalDiscoveryPct: torrentDecided > 0 ? Number((100 * b.operationalTorrent / torrentDecided).toFixed(3)) : null
+    }
+    from = b.to + 1
+    return row
+  })
+  return {
+    ts: new Date().toISOString(),
+    corpus: path.basename(args.dir),
+    probed,
+    total,
+    pct: total > 0 ? Number((100 * probed / total).toFixed(3)) : null,
+    status,
+    operationalTorrent,
+    officialUpload,
+    decided,
+    operationalDiscoveryPct: operationalTorrent + status.miss > 0
+      ? Number((100 * operationalTorrent / (operationalTorrent + status.miss)).toFixed(3))
+      : null,
+    ratePerMin: Number((rate * 60).toFixed(2)),
+    elapsedSec: Math.round(elapsed),
+    // Rate is measured from this watcher's own start, so it describes the run's current pace
+    // rather than an average dragged down by however long the probe ran before it attached.
+    etaSec: rate > 0 && total > probed ? Math.round((total - probed) / rate) : null,
+    bands: bandOut
+  }
+}
+
+function write (snap, why) {
+  fs.appendFileSync(statsPath, JSON.stringify(snap) + '\n', 'utf8')
+  fs.writeFileSync(latestPath, JSON.stringify(snap, null, 2), 'utf8')
+  console.log(
+    `[${snap.ts.slice(11, 19)}] ${why} probed=${snap.probed}/${snap.total} ` +
+    `operational-discovery=${snap.operationalDiscoveryPct}% ok=${snap.status.ok} miss=${snap.status.miss} ` +
+    `rate=${snap.ratePerMin}/min`
+  )
+}
+
+const firstChanged = scan()
+writeIndex()
+if (args.once) {
+  write(snapshot(), 'once')
+  process.exit(0)
+}
+
+console.log(
+  `watching ${args.dir} · checkpoint every ${args.every} · poll ${args.interval}s · ` +
+  `total ${total} · index ${seen.size} (+${firstChanged} read)`
+)
+write(snapshot(), 'attach')
+lastMark = Math.floor(seen.size / args.every) * args.every
+
+setInterval(() => {
+  try {
+    const changed = scan()
+    if (!changed) return
+    writeIndex()
+    const mark = Math.floor(seen.size / args.every) * args.every
+    if (mark > lastMark) {
+      lastMark = mark
+      write(snapshot(), `+${args.every}`)
+    } else {
+      write(snapshot(), 'refresh')
+    }
+  } catch (e) {
+    // One failed tick is a hiccup; stopping is the actual damage.
+    log(`tick failed, continuing: ${e?.stack || e}`)
+  }
+}, args.interval * 1000)
