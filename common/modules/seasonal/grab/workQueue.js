@@ -5,15 +5,15 @@ import { getSeasonalSettings } from '../settings.js'
 import { anilistClient } from '@/modules/providers/anilist/anilist.js'
 import { collectScheduleEntries, startOfLocalDay } from '../weekSchedule.js'
 import { isAiringOrJustFinished, airingWindowState, episodeAiredAt } from './airing.js'
-import { collectTitleSources, expandTitleVariants, stripSeasonWords, titlesFromAniMappings, localeTitleKeys, seasonHintFromTrailingDigit, declaredSeasonFromMediaTitle, nativeTitlesFor, titleNumeralIsShowName } from './titleNormalize.js'
+import { collectTitleSources, expandTitleVariants, titlesFromAniMappings, localeTitleKeys, nativeTitlesFor } from './titleNormalize.js'
 import { shouldSearchUntagged } from './showAliases.js'
 import {
   absoluteFromMappings,
   mappedEpisodeFromMappings,
-  seasonHintFromMappings,
   pickEpisodeRules,
   priorPartOffset,
   resolveAbsoluteEpisodeForTarget,
+  resolveSeasonHint,
   resolveTvSlotEpisodeForTarget
 } from './episodeMapping.js'
 import Debug from 'debug'
@@ -47,52 +47,6 @@ function resolveLatestAired (media) {
 export function collectMediaTitles (media, perShow = {}, opts = {}) {
   return collectTitleSources(media, perShow, opts)
 }
-
-/**
- * @param {import('@/modules/providers/anilist/al.d.ts').Media} media
- * @param {any} mappings
- * @param {number} [episode]
- * @returns {number | null}
- */
-function resolveSeasonHint (media, mappings, episode) {
-  // Movies / single-entry works are not seasons — ani.zip may stamp a franchise
-  // seasonNumber (Anime Mirai 2014 → 4) that poisons S4 search stems.
-  const format = String(media?.format || '').toUpperCase()
-  const eps = Number(media?.episodes)
-  if (format === 'MOVIE' || eps === 1) return null
-  const fromMap = seasonHintFromMappings(mappings, episode)
-  const romaji = media?.title?.romaji || media?.title?.english || ''
-  const english = media?.title?.english || ''
-  // A season the title states *in words* wins outright, in either direction. Letting it win
-  // only when its number was higher meant "SAC_2045 Season 2" lost to ani.zip's 4 — it
-  // counts the intervening OVAs and films — and every stem went out as S4.
-  const declared =
-    declaredSeasonFromMediaTitle(romaji) ||
-    declaredSeasonFromMediaTitle(english) ||
-    null
-  if (declared) return declared
-  const fromTitle =
-    stripSeasonWords(romaji).season ||
-    stripSeasonWords(english).season ||
-    null
-  // Title "2nd Season" / "Season 2" wins when mappings under-report (NieR Part 2).
-  // …except where that numeral is the show's own name (Combattler V). Keyed on the AniList
-  // id — see `titleNumeralIsShowName`, which explains why this one is not inferable.
-  if (fromTitle && fromTitle > 1 && (!fromMap || fromMap < fromTitle) && !titleNumeralIsShowName(media?.id)) {
-    return fromTitle
-  }
-  // OVA/ONA/SPECIAL: ani.zip "season" is often the parent franchise slot
-  // (Macross Dynamite 7 → 7), not an AniList cour split. Trust title wording only.
-  if (format === 'OVA' || format === 'ONA' || format === 'SPECIAL' || format === 'MUSIC') {
-    if (fromTitle) return fromTitle
-    return seasonHintFromTrailingDigit(media)
-  }
-  if (fromMap) return fromMap
-  if (fromTitle) return fromTitle
-  // Trailing franchise digit when ani.zip omitted seasonNumber (Thunderbolt Fantasy 4).
-  return seasonHintFromTrailingDigit(media)
-}
-
 
 /**
  * Media IDs on the user's list that have an episode scheduled for the local calendar day.

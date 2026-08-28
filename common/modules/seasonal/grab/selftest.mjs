@@ -1,6 +1,9 @@
 /**
  * Lightweight unit checks for AutoGrab pure helpers.
  * Run from the repo root:
+ *   pnpm test:seasonal
+ *
+ * Or directly:
  *   node --import ./scripts/shiru-node-hooks.mjs --experimental-default-type=module common/modules/seasonal/grab/selftest.mjs
  *
  * The hooks are required now that this suite reaches into `cascadeSearch`, which imports
@@ -93,7 +96,8 @@ import {
   releaseIsTitleConcatenation,
   releaseAliasNamesTarget
 } from './titleNormalize.js'
-import { allowedSearchEpisodes, mappedEpisodeFromMappings, preferredSearchEpisode, resolveAbsoluteEpisodeForTarget, resolveTvSlotEpisodeForTarget, installmentAbsoluteRange, sumPrequelEpisodes, priorPartOffset } from './episodeMapping.js'
+import { allowedSearchEpisodes, mappedEpisodeFromMappings, preferredSearchEpisode, resolveAbsoluteEpisodeForTarget, resolveSeasonHint, resolveTvSlotEpisodeForTarget, installmentAbsoluteRange, sumPrequelEpisodes, priorPartOffset } from './episodeMapping.js'
+import { verifyBenchmarkAccepts, verifyBenchmarkCandidate } from './benchmarkVerifier.js'
 import { DEFAULT_SEASONAL } from '../defaults.js'
 import { anitomyscript, explicitEpisodeFromTitle, isReleaseExtraTitle, parseReleaseTitle, applyIndexerMetadata } from '../../anime/anitomyParse.js'
 import { episodeFromFileName, episodesFromFileName, explicitEpisodesFromTitle, wantedEpisodeFileIndexes, isDedicatedJunkExtraTitle } from '../../anime/episodeFromName.js'
@@ -179,6 +183,7 @@ import {
   extrasKindFromTitles,
   releaseMatchesExtrasKind,
   releaseMatchesExtrasParent,
+  targetCanUseExtrasParent,
   needsYearDisambiguation,
   withYearAnchoredTitles
 } from './baselineOrSearch.js'
@@ -3675,6 +3680,32 @@ ok('Arabic title-identity digits are not Season N (Macross 7 / Wild 7)', () => {
   )
 })
 
+ok('the modal and AutoGrab share one season-hint policy', () => {
+  // ani.zip's franchise-season counter includes intervening specials. A title-declared
+  // season is the value scene names use, and both entry points must make the same choice.
+  const mappings = { episodes: { 1: { seasonNumber: 4 } } }
+  assert.equal(
+    resolveSeasonHint({
+      id: 1,
+      format: 'TV',
+      episodes: 12,
+      title: { romaji: 'SAC_2045 Season 2' }
+    }, mappings, 1),
+    2
+  )
+  // A single-entry film never gets an S4 query merely because ani.zip places it fourth
+  // in a franchise sequence.
+  assert.equal(
+    resolveSeasonHint({
+      id: 2,
+      format: 'MOVIE',
+      episodes: 1,
+      title: { romaji: 'Anime Mirai 2014' }
+    }, mappings, 1),
+    null
+  )
+})
+
 ok('a long official title is also searchable by its first two segments', () => {
   // Phrases match by adjacency, so a three-segment official title matches nothing at
   // all once a namer shortens it — `NARUTO: Soyokazeden - Naruto to Mashin to Mitsu no
@@ -4002,6 +4033,17 @@ ok('Part 2 year synonym matches continuous-numbered releases', () => {
   )
   // No prequel length, no offset. Guessing one is what this replaced.
   assert.equal(resolveAbsoluteEpisodeForTarget(cour2), null)
+  // The manual-search path only has the current entry's embedded relation. That is
+  // sufficient and safe for Part 2: use the prior entry's declared length, while marking
+  // the chain incomplete so a later Part 3 cannot be guessed from one hop.
+  const modalPart2Relation = priorPartOffset({
+    format: 'ONA',
+    relations: {
+      edges: [{ relationType: 'PREQUEL', node: { id: 1, format: 'ONA', episodes: 12 } }]
+    }
+  }, { titles: cour2.titles })
+  assert.deepEqual(modalPart2Relation, { priorPartEpisodes: 12, priorChainComplete: false })
+  assert.equal(resolveAbsoluteEpisodeForTarget({ ...cour2, ...modalPart2Relation }), 13)
   // Cour 3 needs every earlier part's length. One immediate prequel undercounts
   // (12 instead of 13+12) and would hand Part 1's E13 to the wrong-episode gate —
   // refuse unless the caller marks the prior as a complete chain walk.
@@ -10076,6 +10118,55 @@ await okAsync('a film does not answer a release that spells out an episode of a 
   const hudie = '[Hudie] Digimon Adventure 02 THE BEGINNING (BD 1080p HEVC FLAC) [Dual Audio]'
   assert.equal((await resolveReleaseToTarget(await parseReleaseTitle(hudie), digimon, { host: 'nyaa', releaseTitle: hudie })).ok, true)
 })
+await okAsync('an SxxE00 bonus must spell out the one-entry target', async () => {
+  // Episode zero is valid when it is how the correct standalone work is filed beside a
+  // parent season; it is not a wildcard for every film/OVA sharing the franchise head.
+  const yamato = tgt({
+    nextEpisode: 1,
+    latestAired: 1,
+    format: 'MOVIE',
+    titles: ['Star Blazers Chronicle 2202', '"Uchuu Senkan Yamato" to Iu Jidai: Seireki 2202-nen no Sentaku']
+  })
+  const yamatoRow =
+    'Star Blazers Space Battleship Yamato S13E00 Star Blazers Chronicle 2202 1080p CR WEB-DL AAC2.0 H 264-VARYG (Uchuu Senkan Yamato 2199)'
+  assert.equal(
+    (await resolveReleaseToTarget(await parseReleaseTitle(yamatoRow), yamato, { host: 'nyaa', releaseTitle: yamatoRow })).ok,
+    true
+  )
+
+  const onsen = tgt({
+    nextEpisode: 1,
+    latestAired: 1,
+    format: 'OVA',
+    titles: [
+      'danmachi ova',
+      'Dungeon ni Deai wo Motomeru no wa Machigatteiru Darou ka: Dungeon ni Onsen wo Motomeru no wa Machigatteiru Darou ka',
+      'Dungeon ni Deai wo Motomeru no wa Machigatteiru Darou ka OVA'
+    ]
+  })
+  const recap = '[Spoony] DanMachi - S02E00 (S1 Recap) (WEB 1080p x264 10-bit AAC) [309BC7BA].mkv'
+  assert.equal(
+    (await resolveReleaseToTarget(await parseReleaseTitle(recap), onsen, { host: 'nyaa', releaseTitle: recap })).ok,
+    false
+  )
+
+  const conan = tgt({
+    nextEpisode: 1,
+    latestAired: 1,
+    format: 'MOVIE',
+    titles: [
+      'Meitantei Conan: Kurogane no Submarine',
+      'Detective Conan: Black Iron Submarine',
+      'Detective Conan Movie 26'
+    ]
+  })
+  const goldStar =
+    'Detective Conan S01E00 The Gold-Star Answer 1080p CR WEB-DL AAC2.0 H 264-VARYG (Meitantei Conan, Multi-Subs)'
+  assert.equal(
+    (await resolveReleaseToTarget(await parseReleaseTitle(goldStar), conan, { host: 'nyaa', releaseTitle: goldStar })).ok,
+    false
+  )
+})
 await okAsync('season adjudication corpus: every distilled shape still decides the same way', async () => {
   // The standing gate for the season/episode work. Each case is one *shape* of (release,
   // target) — 551 of them, mined from ~125,000 release titles across the probe corpora and
@@ -10179,6 +10270,167 @@ await okAsync('a TV gaiden does not inherit its parent\'s OVA packs', async () =
   })
   const parentOvaPack = '[Anipakku] DanMachi (S03+OVA) [BD 1080p x265 OPUS][PT-BR] (Dungeon ni Deai wo Motomeru no wa Machigatteiru Darou ka | Is It Wrong to Try to Pick Up Girls in a Dungeon? Season 3)'
   assert.equal((await resolveReleaseToTarget(await parseReleaseTitle(parentOvaPack), swordOratoria, { host: 'nyaa', releaseTitle: parentOvaPack })).ok, false)
+  // Missing metadata must not re-open the broad Gaiden heuristic. Only titles that
+  // explicitly call themselves OVA/Special-style extras get the fallback.
+  const untypedGaiden = { ...swordOratoria }
+  delete untypedGaiden.format
+  assert.equal((await resolveReleaseToTarget(await parseReleaseTitle(parentOvaPack), untypedGaiden, { host: 'nyaa', releaseTitle: parentOvaPack })).ok, false)
+  assert.equal(targetCanUseExtrasParent(untypedGaiden), false)
+  assert.equal(
+    buildBaselineOrSearchSpecs(swordOratoria, {}).some((spec) => spec.role === 'or_episode_extras'),
+    false,
+    'TV Gaiden must not spend a query on parent OVA packs it cannot match'
+  )
+
+  // The missing-format fallback remains deliberately narrow: an entry whose own title
+  // explicitly says OVA still gets the parent-series discovery route.
+  const untypedOva = tgt({
+    nextEpisode: 1,
+    latestAired: 1,
+    titles: ['Example Series OVA']
+  })
+  assert.equal(targetCanUseExtrasParent(untypedOva), true)
+  assert.equal(
+    buildBaselineOrSearchSpecs(untypedOva, {}).some((spec) => spec.role === 'or_episode_extras'),
+    true
+  )
+})
+await okAsync('season-zero releases stay inside extras targets', async () => {
+  const line = '[Group] Example Series S00E01 - OVA [1080p]'
+  const tv = tgt({ nextEpisode: 1, latestAired: 1, format: 'TV', titles: ['Example Series'] })
+  assert.equal(
+    (await resolveReleaseToTarget(await parseReleaseTitle(line), tv, { host: 'nyaa', releaseTitle: line })).ok,
+    false,
+    'TV ep 1 must not inherit a TVDB season-zero OVA'
+  )
+
+  const ova = tgt({ nextEpisode: 1, latestAired: 1, format: 'OVA', titles: ['Example Series'] })
+  assert.deepEqual(
+    await resolveReleaseToTarget(await parseReleaseTitle(line), ova, { host: 'nyaa', releaseTitle: line }),
+    { ok: true, episode: 1 }
+  )
+
+  const untypedOva = tgt({ nextEpisode: 1, latestAired: 1, titles: ['Example Series OVA'] })
+  assert.deepEqual(
+    await resolveReleaseToTarget(await parseReleaseTitle(line), untypedOva, { host: 'nyaa', releaseTitle: line }),
+    { ok: true, episode: 1 }
+  )
+
+  // S00 bonuses also appear inside full-season bundles. The normal season may be written
+  // with a separator rather than compact S01E01 notation, and that real episode range must
+  // keep the pack eligible for the TV target.
+  const mixedPack = '[Group] Example Series S00E01 + S01 - 01-12 [1080p]'
+  const fullTv = tgt({ nextEpisode: 1, latestAired: 12, format: 'TV', episodes: 12, titles: ['Example Series'] })
+  assert.deepEqual(
+    await resolveReleaseToTarget(await parseReleaseTitle(mixedPack), fullTv, { host: 'nyaa', releaseTitle: mixedPack }),
+    { ok: true, episode: 1 }
+  )
+})
+
+ok('benchmark verification only certifies literal target evidence', () => {
+  const target = tgt({
+    nextEpisode: 1,
+    latestAired: 12,
+    episodes: 12,
+    format: 'TV',
+    seasonHint: 2,
+    titles: ['Example Saga Season 2'],
+    // The verifier must use raw metadata aliases, never the title-expansion output it is
+    // meant to audit.
+    rawSearchTitles: ['Example Saga Season 2']
+  })
+  const right = verifyBenchmarkCandidate(
+    { title: '[Group] Example Saga S02E01 [1080p]' },
+    target
+  )
+  assert.equal(right.verdict, 'verified')
+  assert.ok(right.evidence.includes('literal_base_plus_season'))
+
+  const wrongSeason = verifyBenchmarkCandidate(
+    { title: '[Group] Example Saga S03E01 [1080p]' },
+    target
+  )
+  assert.equal(wrongSeason.verdict, 'contradicted')
+  assert.ok(wrongSeason.conflicts.includes('wrong_season'))
+
+  const wrongEpisode = verifyBenchmarkCandidate(
+    { title: '[Group] Example Saga S02E02 [1080p]' },
+    target
+  )
+  assert.equal(wrongEpisode.verdict, 'contradicted')
+  assert.ok(wrongEpisode.conflicts.includes('wrong_episode'))
+
+  // A sibling with the franchise head and the right number is not evidence for this entry.
+  const sibling = verifyBenchmarkCandidate(
+    { title: '[Group] Example Saga: Side Story S02E01 [1080p]' },
+    target
+  )
+  assert.equal(sibling.verdict, 'ambiguous')
+
+  const namedSibling = verifyBenchmarkCandidate(
+    { title: '[Group] Example Saga: Side Story S02E01 [1080p]' },
+    {
+      ...target,
+      relatedTitles: [{ id: 9002, relationType: 'SIDE_STORY', titles: ['Example Saga: Side Story'] }]
+    }
+  )
+  assert.equal(namedSibling.verdict, 'contradicted')
+  assert.ok(namedSibling.conflicts.includes('wrong_sibling:9002'))
+
+  // A normal first season has no explicit S01 metadata. A later-season filename must not
+  // certify itself through a shared franchise name merely because the target cannot disprove it.
+  const unsuffixed = tgt({
+    nextEpisode: 1, latestAired: 12, episodes: 12, format: 'TV',
+    titles: ['Example Show'], rawSearchTitles: ['Example Show']
+  })
+  const unknownSeason = verifyBenchmarkCandidate(
+    { title: '[Group] Example Show S02E01 [1080p]' },
+    unsuffixed
+  )
+  assert.equal(unknownSeason.verdict, 'ambiguous')
+  assert.ok(unknownSeason.uncertainties.includes('unproven_season_for_unsuffixed_target'))
+
+  const xWrong = verifyBenchmarkCandidate(
+    { title: '[Group] Example Saga 01x02 [1080p]' },
+    target
+  )
+  assert.equal(xWrong.verdict, 'contradicted')
+  assert.ok(xWrong.conflicts.includes('wrong_season'))
+  assert.ok(xWrong.conflicts.includes('wrong_episode'))
+
+  // An ID-pinned source without a frozen selected-file trace is provenance, not a verification
+  // shortcut. This avoids SeaDex turning an opaque filename into a false positive.
+  const opaqueSeadex = verifyBenchmarkCandidate(
+    { title: '[Group] Unrelated Upload S02E01 [1080p]', seadex: true },
+    target
+  )
+  assert.equal(opaqueSeadex.verdict, 'ambiguous')
+  assert.ok(opaqueSeadex.evidence.includes('source_id_pinned'))
+
+  const pack = verifyBenchmarkCandidate(
+    { title: '[Group] Example Saga Season 2 - 01-12 [1080p]', isPack: true },
+    target
+  )
+  assert.equal(pack.verdict, 'verified')
+  assert.ok(pack.evidence.includes('span_covers_target'))
+
+  const strict = verifyBenchmarkAccepts([{ title: right.title }], target)
+  assert.equal(strict.entryVerdict, 'confirmed_clean')
+  const unsafe = verifyBenchmarkAccepts([{ title: right.title }, { title: wrongSeason.title }], target)
+  assert.equal(unsafe.entryVerdict, 'unsafe_accept')
+
+  const seasonZero = verifyBenchmarkCandidate(
+    { title: '[Group] Example Saga S00E01 [1080p]' },
+    target
+  )
+  assert.equal(seasonZero.verdict, 'contradicted')
+  assert.ok(seasonZero.conflicts.includes('season_zero_for_non_extra'))
+
+  const mixedPack = verifyBenchmarkCandidate(
+    { title: '[Group] Example Saga S00E01 + S02 - 01-12 [1080p]', isPack: true },
+    target
+  )
+  assert.equal(mixedPack.verdict, 'verified')
 })
 await okAsync('an extras entry that declares a season does not take a different season pack', async () => {
   // The season half of the same fact. AniList files one extras entry per season, so a pack that

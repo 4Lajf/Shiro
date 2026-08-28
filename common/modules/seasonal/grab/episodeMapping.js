@@ -1,7 +1,15 @@
 /**
  * Season-relative vs absolute / offset episode numbers for Nyaa AutoGrab.
  */
-import { installmentNumberFromTitles, partSplitFromTitles, tvSlotEpisodeFromTitles } from './titleNormalize.js'
+import {
+  declaredSeasonFromMediaTitle,
+  installmentNumberFromTitles,
+  partSplitFromTitles,
+  seasonHintFromTrailingDigit,
+  stripSeasonWords,
+  titleNumeralIsShowName,
+  tvSlotEpisodeFromTitles
+} from './titleNormalize.js'
 
 /**
  * @typedef {'seasonal' | 'absolute' | 'offset'} EpisodeNumbering
@@ -25,6 +33,45 @@ export function absoluteFromMappings (mappings, seasonEpisode) {
   const row = mappings?.episodes?.[ep] ?? mappings?.episodes?.[String(ep)]
   const abs = Number(row?.absoluteEpisodeNumber)
   return Number.isFinite(abs) && abs > 0 ? abs : null
+}
+
+/**
+ * Resolve the scene-facing season number for either search entry point.
+ *
+ * Ani.zip can count intervening specials and films as seasons. Title-declared seasons
+ * therefore outrank its franchise counter; single-entry films are never seasons.
+ *
+ * @param {any} media
+ * @param {any} mappings
+ * @param {number} [episode]
+ * @returns {number | null}
+ */
+export function resolveSeasonHint (media, mappings, episode) {
+  const format = String(media?.format || '').toUpperCase()
+  const eps = Number(media?.episodes)
+  if (format === 'MOVIE' || eps === 1) return null
+  const fromMap = seasonHintFromMappings(mappings, episode)
+  const romaji = media?.title?.romaji || media?.title?.english || ''
+  const english = media?.title?.english || ''
+  const declared =
+    declaredSeasonFromMediaTitle(romaji) ||
+    declaredSeasonFromMediaTitle(english) ||
+    null
+  if (declared) return declared
+  const fromTitle =
+    stripSeasonWords(romaji).season ||
+    stripSeasonWords(english).season ||
+    null
+  if (fromTitle && fromTitle > 1 && (!fromMap || fromMap < fromTitle) && !titleNumeralIsShowName(media?.id)) {
+    return fromTitle
+  }
+  if (format === 'OVA' || format === 'ONA' || format === 'SPECIAL' || format === 'MUSIC') {
+    if (fromTitle) return fromTitle
+    return seasonHintFromTrailingDigit(media)
+  }
+  if (fromMap) return fromMap
+  if (fromTitle) return fromTitle
+  return seasonHintFromTrailingDigit(media)
 }
 
 /**

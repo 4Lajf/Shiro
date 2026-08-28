@@ -699,7 +699,15 @@ const PACK_TOKENS = ['batch', 'complete', 'BD', 'DVD']
 const EXTRAS_TOKENS = ['OVA', 'OVAs', 'OAD', 'Special', 'Specials']
 /** Trailing marker that makes an entry an extra of some parent series. */
 const EXTRAS_SUFFIX_RE =
-  /[\s:_-]+(?:OVAs?|OADs?|Specials?|SPs?|ONA|Picture Drama|Recap|Mini(?:\s+Anime)?|minis?|ミニアニメ)\s*$/iu
+  /[\s:_-]+(?:OVAs?|OADs?|OAVs?|Specials?|SPs?|ONA|Picture Drama|Recap|Mini(?:\s+Anime)?|minis?|ミニ(?:アニメ)?)\s*$/iu
+/**
+ * Explicit title evidence that an untyped target is an extra of its parent series.
+ *
+ * `GrabTarget.format` is normally authoritative, but older/synthetic callers can omit it.
+ * A trailing OVA/Special-style marker is enough fallback evidence; `Gaiden`, `Interlude`, and
+ * `Kansoukyoku` are deliberately excluded because they also name ordinary TV spin-offs.
+ */
+const EXPLICIT_EXTRAS_TARGET_TAIL_RE = EXTRAS_SUFFIX_RE
 /**
  * Mid-title specials: `Dr. STONE Special Episode – RYUSUI`. Trailing-only suffix
  * matching misses these, so extras-parent Nyaa queries never fire.
@@ -710,6 +718,36 @@ const EXTRAS_GAIDEN_RE = /\s*[:：]?\s*Gaiden(?:\s*[:：].*)?$/i
 /** Interlude / Kansoukyoku mid-arc OVAs (`RahXephon Kansoukyoku: …`). */
 const EXTRAS_INTERLUDE_RE =
   /\s*[:：]?\s*(?:Interlude|Kansoukyoku|間奏曲)(?:\s*[:：/\-].*)?$/iu
+
+/**
+ * Whether the target's own title explicitly identifies it as an extra when its AniList
+ * format is unavailable.
+ *
+ * @param {string[]} titles
+ * @returns {boolean}
+ */
+export function targetExplicitlyNamesExtra (titles) {
+  return (titles || []).some((title) => {
+    const s = String(title || '').trim()
+    return EXPLICIT_EXTRAS_TARGET_TAIL_RE.test(s) || EXTRAS_INLINE_RE.test(s)
+  })
+}
+
+/**
+ * Whether it is valid to search/match an entry under its parent series plus an extras marker.
+ *
+ * This must be shared by query construction and resolution: producing a parent-OVA query for
+ * a TV Gaiden target spends one of Nyaa's capped result slots on candidates the resolver must
+ * reject, while a missing format on a clearly named `… OVA` entry is still legitimate.
+ *
+ * @param {{ format?: string | null, titles?: string[] | null }} target
+ * @returns {boolean}
+ */
+export function targetCanUseExtrasParent (target) {
+  const format = String(target?.format || '').toUpperCase()
+  if (['OVA', 'ONA', 'SPECIAL'].includes(format)) return true
+  return !format && targetExplicitlyNamesExtra(target?.titles || [])
+}
 
 /**
  * Which kind of extra the AniList entry is, from its own title suffix.
@@ -1145,7 +1183,7 @@ export function buildBaselineOrSearchSpecs (target, opts = {}) {
   }
   // An OVA/Special entry: ask under the parent series' name with an extras marker,
   // because that is the only place these are published.
-  const extrasParents = extrasParentTitles(titles)
+  const extrasParents = targetCanUseExtrasParent(target) ? extrasParentTitles(titles) : []
   if (extrasParents.length) {
     const quoted = pickTitlesForOr(extrasParents, Number(maxTitles) || MAX_OR_TITLES, { seasonHint: 1 })
       .map(quoteOrTitle)

@@ -6953,7 +6953,7 @@ export const SEASON_ADJUDICATION_CASES = [
   },
   {
     "id": "182205-281",
-    "why": "TV|wantS4|relS3|single|accept",
+    "why": "TV|wantS4|relS3|single|refuse:wrong_episode",
     "releaseTitle": "[Yameii] That Time I Got Reincarnated as a Slime - S00E14 [English Dub] [CR WEB-DL 720p] [21C7321F] (Tensei Shitara Slime Datta Ken Season 3 | S3)",
     "target": {
       "titles": [
@@ -6973,8 +6973,8 @@ export const SEASON_ADJUDICATION_CASES = [
       "latestAired": 1,
       "year": 2026
     },
-    "expect": "accept",
-    "expectReason": null
+    "expect": "refuse",
+    "expectReason": "wrong_episode"
   },
   {
     "id": "182205-282",

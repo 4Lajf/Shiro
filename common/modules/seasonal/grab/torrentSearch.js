@@ -10,12 +10,12 @@ import { getAniMappings } from '@/modules/anime/anime.js'
 import { anidbEidFromMappings } from '@/modules/anime/aniIds.js'
 import { getSeasonalSettings } from '../settings.js'
 import { collectMediaTitles } from './workQueue.js'
-import { expandTitleVariants, titlesFromAniMappings, stripSeasonWords, localeTitleKeys, seasonHintFromTrailingDigit, declaredSeasonFromMediaTitle, nativeTitlesFor } from './titleNormalize.js'
+import { expandTitleVariants, titlesFromAniMappings, localeTitleKeys, nativeTitlesFor } from './titleNormalize.js'
 import { shouldSearchUntagged } from './showAliases.js'
 import { judgeModalResults } from './modalJudge.js'
 import { nyaaLog } from './searchLog.js'
 import { effectivePreferredGroup, lastGroupFor } from './groupAffinity.js'
-import { pickEpisodeRules, mappedEpisodeFromMappings, seasonHintFromMappings, resolveAbsoluteEpisodeForTarget } from './episodeMapping.js'
+import { absoluteFromMappings, pickEpisodeRules, mappedEpisodeFromMappings, priorPartOffset, resolveAbsoluteEpisodeForTarget, resolveSeasonHint, resolveTvSlotEpisodeForTarget } from './episodeMapping.js'
 import { cascadeSearch, mergeByHash, DEFAULT_HOST_TIMEOUT_MS, LONG_HOST_TIMEOUT_MS } from './cascadeSearch.js'
 import { writable } from 'simple-store-svelte'
 import Debug from 'debug'
@@ -142,35 +142,42 @@ export async function searchNyaaTorrentResults (options) {
     debug('ani.zip mappings failed', media.id, e)
   }
   const mappingTitles = titlesFromAniMappings(mappings)
-  // A season the title states in words outranks the mapping-derived count. ani.zip numbers
-  // the OVAs and films between seasons, so a show AniList calls "Season 2" can come back as
-  // season 4 — and the scene names its files after the title, not after ani.zip.
-  const declaredSeason = declaredSeasonFromMediaTitle(media.title?.romaji || '')
-    || declaredSeasonFromMediaTitle(media.title?.english || '')
-    || null
-  const seasonHint = options.season
-    || declaredSeason
-    || seasonHintFromMappings(mappings)
-    || stripSeasonWords(media.title?.romaji || media.title?.english || '').season
-    || seasonHintFromTrailingDigit(media)
-    || undefined
+  const mediaTitles = [
+    media.title?.romaji,
+    media.title?.english,
+    media.title?.userPreferred,
+    ...(media.synonyms || [])
+  ].filter(Boolean)
+  // The modal and AutoGrab must resolve the same episode facts. In particular, title-declared
+  // seasons outrank ani.zip's franchise counters for specials and split cours.
+  const seasonHint = options.season || resolveSeasonHint(media, mappings, episode) || undefined
+  // A modal result receives the current media's immediate PREQUEL edge. That is enough for
+  // Part 2's continuous numbering; Part 3+ deliberately stays unknown unless a complete
+  // relation chain is available, exactly like the queue path.
+  const { priorPartEpisodes, priorChainComplete } = priorPartOffset(media, { titles: mediaTitles })
   const absoluteEpisode = options.absoluteEpisode
     ?? resolveAbsoluteEpisodeForTarget({
       mappings,
       episode,
-      titles: [
-        media.title?.romaji,
-        media.title?.english,
-        media.title?.userPreferred,
-        ...(media.synonyms || [])
-      ].filter(Boolean),
+      titles: mediaTitles,
       format: media.format,
-      episodes: media.episodes
+      episodes: media.episodes,
+      priorPartEpisodes,
+      priorChainComplete,
+      seasonHint
     })
     ?? undefined
+  const tvSlotEpisode = resolveTvSlotEpisodeForTarget({
+    titles: mediaTitles,
+    format: media.format,
+    episodes: media.episodes
+  }) ?? undefined
   // Season-continuous number (Part 2 ep 1 ships as "S2 - 13"). Without it the
   // parent-season query looks for the wrong episode and finds cour 1.
   const mappedEpisode = mappedEpisodeFromMappings(mappings, episode) ?? undefined
+  const absoluteEpisodePrior = episode > 1
+    ? absoluteFromMappings(mappings, episode - 1) ?? undefined
+    : undefined
 
   const { searchPriority, matchTitles } = collectMediaTitles(media, perShow, {
     mappingTitles,
@@ -202,11 +209,16 @@ export async function searchNyaaTorrentResults (options) {
     // Scales size bands / size-efficiency for movies and shorts.
     duration: Number(media.duration) > 0 ? Number(media.duration) : undefined,
     format: media.format || undefined,
+    // Keep modal target facts aligned with AutoGrab: a one-entry SPECIAL/OVA named
+    // "Episode 14" is searched and resolved as the parent-series slot, never ep 1.
+    episodes: Number(media.episodes) > 0 ? Number(media.episodes) : undefined,
     resolution: options.resolution || settings.resolution,
     cover: media.coverImage?.extraLarge || media.coverImage?.large || '',
     displayTitle: media.title?.userPreferred || media.title?.romaji || String(media.id),
     absoluteEpisode,
+    absoluteEpisodePrior,
     mappedEpisode,
+    tvSlotEpisode,
     seasonHint: seasonHint || undefined,
     kitsuId: mappings?.mappings?.kitsu_id ?? undefined,
     imdbId: mappings?.mappings?.imdb_id || undefined,

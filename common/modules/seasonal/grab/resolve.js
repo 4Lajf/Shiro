@@ -3,7 +3,7 @@
  */
 import { releaseMatchesTargetTitles, unaccountedDerivativeMarker, releaseSeasonFromTitle, releaseSeasonSpan, releaseEpisodeSpan, partSplitNumber, numberBelongsToTitle, punctuationSeasonMismatch, explicitSeasonFromTitle, seasonTokenFromReleaseTitle, releaseHeadlineNamesTarget, romanSeasonIsTitleIdentity, arabicSeasonIsTitleIdentity, compoundBrandDigitIsTitleIdentity, movieInstallmentFromRelease, isFranchiseCompleteMoviePack, stripFranchisePackMarkers, stripFilmInstallmentMarkers, franchiseHeadTitles, anthologyListsTargetTitle, releaseAliasNamesTarget, releaseAliasNamesSibling, releaseNamesPartSibling, releaseAliasSegments, releaseNamesInstallmentFilm, releaseCarriesNativeTitle, releaseCarriesNativeInstallmentTitle, releaseIsSharedSubtitleIdentity, releaseNamesCourNativePart, extraInstallmentNumber, foldAlnum, foldedTitleKeys, latinMatchForm, titlesLooselyMatch, stripSeasonWords, decodeHtmlEntities } from './titleNormalize.js'
 import { explicitEpisodeFromTitle, isDedicatedJunkExtraTitle } from '../../anime/episodeFromName.js'
-import { extrasParentTitles, extrasKindFromTitles, releaseMatchesExtrasKind, releaseMatchesExtrasParent } from './baselineOrSearch.js'
+import { extrasParentTitles, extrasKindFromTitles, releaseMatchesExtrasKind, releaseMatchesExtrasParent, targetCanUseExtrasParent } from './baselineOrSearch.js'
 import { mapEpisode, findSourceMappingTo } from './relations.js'
 import { allowedSearchEpisodes, installmentAbsoluteRange, isMultiEpisode } from './episodeMapping.js'
 import { parseEpisodeField, episodeFieldCoversTarget, seadexAllowsMissingEpisode } from './episodeField.js'
@@ -487,6 +487,25 @@ function targetHasNoNumberingOfItsOwn (target) {
 }
 
 /**
+ * The release spells one of the target's full, reasonably distinctive titles somewhere on the
+ * line. This is intentionally stricter than ordinary title matching: a franchise head can be
+ * enough to discover a release, but it is not enough to assign a TVDB `SxxE00` bonus to a
+ * one-entry film or OVA.
+ *
+ * @param {string} line
+ * @param {string[]} titles
+ * @returns {boolean}
+ */
+function releaseCarriesFullTargetTitle (line, titles) {
+  const releaseKey = foldAlnum(line)
+  if (!releaseKey) return false
+  return (titles || []).some((title) => {
+    const key = foldAlnum(title)
+    return key.length >= 8 && releaseKey.includes(key)
+  })
+}
+
+/**
  * A trailing word that marks an AniList entry as an extra of some parent series.
  * Same vocabulary `baselineOrSearch` uses to build extras-parent queries, kept here as a
  * capturing form so the marker itself can be looked for on the release line.
@@ -758,8 +777,8 @@ async function resolveReleaseToTargetUncached (parsed, target, opts = {}) {
   // Parent-plus-extra matching is only for AniList entries filed as extras. `Gaiden` is
   // also a normal spin-off word: Sword Oratoria is a 12-episode TV series, so its name
   // may yield a DanMachi parent but a `DanMachi S03 + OVA` pack is not Sword Oratoria.
-  const targetIsExtrasFormat = ['OVA', 'ONA', 'SPECIAL'].includes(String(target.format || '').toUpperCase())
-  if (!titleOk && targetIsExtrasFormat) {
+  const targetAllowsExtrasParent = targetCanUseExtrasParent(target)
+  if (!titleOk && targetAllowsExtrasParent) {
     const parents = extrasParentTitles(titles)
     if (parents.length) {
       const line = `${fileName || ''} ${rawTitle || ''}`
@@ -1161,10 +1180,22 @@ async function resolveReleaseToTargetUncached (parsed, target, opts = {}) {
   // TVDB season-zero (S00E##) numbers the franchise extras slot. Once the release title
   // already identified this single-entry OVA/Special, that slot is not AniList episode N
   // of the entry — uba ships "S00E02 - OVA 2: The Rikka Wars" for the Ren OVA.
+  const seasonZeroLine = `${fileName || ''} ${rawTitle || ''}`
+  // A complete TV pack can list a bonus S00E01 alongside its real S01E01-E12 files.
+  // That is not a season-zero release; it still belongs to the normal TV target. The
+  // exclusion below is only for a line whose sole stated season/episode form is S00E##.
+  const hasPositiveSeasonEpisode = /\bS(?:0?[1-9]|[1-9]\d)\s*(?:E|[-–—:]\s*(?:E(?:P(?:ISODE)?)?\.?\s*)?)\d{1,3}\b/i.test(seasonZeroLine)
   const seasonZero =
-    Number(parsed.animeSeason || parsed.raw?.anime_season) === 0 ||
-    /\bS00E\d{1,3}\b/i.test(`${fileName || ''} ${rawTitle || ''}`)
-  if (seasonZero && Number(target.latestAired) <= 1) {
+    (Number(parsed.animeSeason || parsed.raw?.anime_season) === 0 ||
+      /\bS00E\d{1,3}\b/i.test(seasonZeroLine)) &&
+    !hasPositiveSeasonEpisode
+  // Season zero is TVDB's extras slot. A normal TV/movie target reaching the ordinary
+  // episode gate below would otherwise accept `S00E01` as its own episode 1. SeaDex is
+  // id-addressed and remains the intentional exception.
+  if (seasonZero && !targetAllowsExtrasParent && !seadex) {
+    return { ok: false, reason: 'wrong_episode' }
+  }
+  if (seasonZero && targetAllowsExtrasParent && Number(target.latestAired) <= 1) {
     return {
       ok: true,
       episode: Number.isFinite(Number(target.nextEpisode)) ? Number(target.nextEpisode) : 1
@@ -1920,7 +1951,18 @@ async function resolveReleaseToTargetUncached (parsed, target, opts = {}) {
     // `releaseNumbersItselfIntoASeason`: after round 6 this was 63% of every bad accept
     // left, and `E00` — the way a standalone film is filed beside its parent season — is
     // the one spelling that still means what the waiver assumes.
-    if (noOwnNumbering && !digitIsAlsoAStatedEpisode && !releaseNumbersItselfIntoASeason) {
+    // `SxxE00` means "a bonus beside this season", not "the first unrelated single-entry
+    // work sharing the franchise head". It remains valid when the release spells the target
+    // itself (Given: To the Sea / Yamato Chronicle 2202), but a generic DanMachi or Detective
+    // Conan bonus must not inherit the waiver merely because loose matching found the parent.
+    const zeroEpisodeIdentifiesTarget =
+      !releaseStatesEpisodeZero || releaseCarriesFullTargetTitle(fileName || rawTitle, titles)
+    if (
+      noOwnNumbering &&
+      !digitIsAlsoAStatedEpisode &&
+      !releaseNumbersItselfIntoASeason &&
+      zeroEpisodeIdentifiesTarget
+    ) {
       if (opts.trace) opts.trace.episodeVia = 'noOwnNumbering_last_resort'
       return { ok: true, episode: Number.isFinite(seasonEp) && seasonEp > 0 ? seasonEp : 1 }
     }
