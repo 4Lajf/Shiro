@@ -2300,6 +2300,11 @@ async function probeEntry (entry, { dry = false, resolveMedia = null, runManifes
     // The full ledger is the evidence set. `acceptedSample` stays only for lightweight
     // progress pages and must never be treated as an oracle input.
     acceptedLedger: budgetRanked.accepted,
+    // Every rejection, not the first eight. A coverage number is a claim about what was
+    // turned away as much as what was taken, and "why was this release not used" is the
+    // question a reviewer actually arrives with. At roughly eighty bytes a row this costs
+    // single-digit kilobytes on an entry with a busy swarm.
+    rejectLedger: budgetRanked.rejects,
     verification,
     acceptedSample: budgetRanked.accepted.slice(0, 8),
     referenceSample: reference.accepted.slice(0, 8),
