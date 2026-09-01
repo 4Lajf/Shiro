@@ -3,6 +3,7 @@ import { writable, readable } from 'simple-store-svelte'
 import { cubicOut, cubicIn } from 'svelte/easing'
 import levenshtein from 'js-levenshtein'
 import Fuse from 'fuse.js'
+import { VIDEO_FILE_EXTENSIONS, videoFileRx } from './anime/videoFiles.js'
 
 export const codes = {
   400: 'Bad Request',
@@ -860,8 +861,8 @@ export const notifyDefaults = {
 export const subtitleExtensions = ['srt', 'vtt', 'ass', 'ssa', 'sub', 'txt']
 export const subRx = new RegExp(`.(${subtitleExtensions.join('|')})$`, 'i')
 
-export const videoExtensions = ['3g2', '3gp', 'asf', 'avi', 'dv', 'flv', 'gxf', 'm2ts', 'm4a', 'm4b', 'm4p', 'm4r', 'm4v', 'mkv', 'mov', 'mp4', 'mpd', 'mpeg', 'mpg', 'mxf', 'nut', 'ogm', 'ogv', 'swf', 'ts', 'vob', 'webm', 'wmv', 'wtv']
-export const videoRx = new RegExp(`.(${videoExtensions.join('|')})$`, 'i')
+export const videoExtensions = VIDEO_FILE_EXTENSIONS
+export const videoRx = videoFileRx
 
 // freetype supported
 export const fontExtensions = ['ttf', 'ttc', 'woff', 'woff2', 'otf', 'cff', 'otc', 'pfa', 'pfb', 'pcf', 'fnt', 'bdf', 'pfr', 'eot']

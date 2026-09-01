@@ -75,6 +75,50 @@ export function resolveSeasonHint (media, mappings, episode) {
 }
 
 /**
+ * The immediate anime parent of a one-entry extra, if AniList gives one unambiguous parent.
+ *
+ * An OVA's own title often omits the TV season it belongs to (`One Punch Man OVA`), while a
+ * release names that season explicitly (`One Punch Man Season 2 + OVA`). The parent is the
+ * authoritative association; a franchise head or a guessed trailing number is not.
+ *
+ * @param {any} media
+ * @returns {any | null}
+ */
+export function extrasParentMedia (media) {
+  const format = String(media?.format || '').toUpperCase()
+  if (!['OVA', 'ONA', 'SPECIAL'].includes(format)) return null
+  const parents = (media?.relations?.edges || [])
+    .filter((edge) => edge?.relationType === 'PARENT')
+    .map((edge) => edge?.node)
+    .filter((node) => {
+      if (!node?.id) return false
+      // Older cached AniList objects omit `type`; their format is still enough to exclude
+      // a novel/manga source relation. Never infer a season from a non-anime parent.
+      return node.type === 'ANIME' || ['TV', 'TV_SHORT', 'ONA', 'OVA', 'SPECIAL'].includes(String(node.format || '').toUpperCase())
+    })
+  const unique = new Map(parents.map((node) => [Number(node.id), node]))
+  return unique.size === 1 ? [...unique.values()][0] : null
+}
+
+/**
+ * Season associated with a one-entry OVA/ONA/SPECIAL through its AniList parent.
+ *
+ * This is intentionally `null` when the parent mapping cannot establish a season. A guessed
+ * "season 1" would recreate the exact cross-season error this hint prevents; callers retain
+ * the normal conservative resolver behaviour in that case.
+ *
+ * @param {any} media
+ * @param {any} parentMappings
+ * @returns {number | null}
+ */
+export function resolveExtrasParentSeasonHint (media, parentMappings) {
+  const parent = extrasParentMedia(media)
+  if (!parent) return null
+  const season = resolveSeasonHint(parent, parentMappings, 1)
+  return Number.isFinite(season) && season > 0 ? season : null
+}
+
+/**
  * Sum same-format PREQUEL episode counts by walking the relation chain.
  *
  * One hop is what a bare relations edge gives; Part 3+ needs every earlier cour's

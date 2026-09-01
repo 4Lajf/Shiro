@@ -576,7 +576,14 @@ async function processTargetBody (target, settings, opts, stats) {
       kind: activeResult.kind || activeResult.pick?.winner?.kind || result.kind || result.pick?.winner?.kind
     }]
   }
-  const enq = await enqueueCandidate({ item: activeItem, target: activeTarget, event })
+  const enq = await enqueueCandidate({
+    item: activeItem,
+    target: activeTarget,
+    event,
+    // `resolveReleaseToTarget` selected this exact accepted number. Delivery must use it
+    // rather than downloading every alternate numbering a target can legally search for.
+    matchedEpisode: activeResult.pick?.winner?.matchedEpisode ?? result.pick?.winner?.matchedEpisode
+  })
   if (enq.ok) {
     stats.enqueued++
     // Reported back so a multi-episode run can hold every later episode to the group the

@@ -15,7 +15,7 @@ import { shouldSearchUntagged } from './showAliases.js'
 import { judgeModalResults } from './modalJudge.js'
 import { nyaaLog } from './searchLog.js'
 import { effectivePreferredGroup, lastGroupFor } from './groupAffinity.js'
-import { absoluteFromMappings, pickEpisodeRules, mappedEpisodeFromMappings, priorPartOffset, resolveAbsoluteEpisodeForTarget, resolveSeasonHint, resolveTvSlotEpisodeForTarget } from './episodeMapping.js'
+import { absoluteFromMappings, extrasParentMedia, pickEpisodeRules, mappedEpisodeFromMappings, priorPartOffset, resolveAbsoluteEpisodeForTarget, resolveExtrasParentSeasonHint, resolveSeasonHint, resolveTvSlotEpisodeForTarget } from './episodeMapping.js'
 import { cascadeSearch, mergeByHash, DEFAULT_HOST_TIMEOUT_MS, LONG_HOST_TIMEOUT_MS } from './cascadeSearch.js'
 import { writable } from 'simple-store-svelte'
 import Debug from 'debug'
@@ -151,6 +151,16 @@ export async function searchNyaaTorrentResults (options) {
   // The modal and AutoGrab must resolve the same episode facts. In particular, title-declared
   // seasons outrank ani.zip's franchise counters for specials and split cours.
   const seasonHint = options.season || resolveSeasonHint(media, mappings, episode) || undefined
+  const extrasParent = !seasonHint ? extrasParentMedia(media) : null
+  let extrasParentMappings = null
+  if (extrasParent?.id) {
+    try {
+      extrasParentMappings = await getAniMappings(extrasParent.id)
+    } catch (e) {
+      debug('ani.zip parent mappings failed', extrasParent.id, e)
+    }
+  }
+  const extrasParentSeasonHint = resolveExtrasParentSeasonHint(media, extrasParentMappings) ?? undefined
   // A modal result receives the current media's immediate PREQUEL edge. That is enough for
   // Part 2's continuous numbering; Part 3+ deliberately stays unknown unless a complete
   // relation chain is available, exactly like the queue path.
@@ -220,6 +230,7 @@ export async function searchNyaaTorrentResults (options) {
     mappedEpisode,
     tvSlotEpisode,
     seasonHint: seasonHint || undefined,
+    extrasParentSeasonHint,
     kitsuId: mappings?.mappings?.kitsu_id ?? undefined,
     imdbId: mappings?.mappings?.imdb_id || undefined,
     anidbAid: mappings?.mappings?.anidb_id != null ? Number(mappings.mappings.anidb_id) : undefined,

@@ -778,6 +778,17 @@ async function resolveReleaseToTargetUncached (parsed, target, opts = {}) {
   // also a normal spin-off word: Sword Oratoria is a 12-episode TV series, so its name
   // may yield a DanMachi parent but a `DanMachi S03 + OVA` pack is not Sword Oratoria.
   const targetAllowsExtrasParent = targetCanUseExtrasParent(target)
+  // A one-entry extra often has no season in its own name. When its immediate AniList
+  // parent mapping established one, that fact is strong enough to distinguish `S01 + OVA`
+  // from `S02 + OVA` without narrowing the search query. Absent parent evidence remains
+  // unknown on purpose — a guessed Season 1 would reject legitimate late-franchise OVAs.
+  const directTargetSeason = Number(target.seasonHint)
+  const parentExtraSeason = Number(target.extrasParentSeasonHint)
+  const effectiveExtrasSeason = Number.isFinite(directTargetSeason) && directTargetSeason > 0
+    ? directTargetSeason
+    : Number.isFinite(parentExtraSeason) && parentExtraSeason > 0
+      ? parentExtraSeason
+      : null
   if (!titleOk && targetAllowsExtrasParent) {
     const parents = extrasParentTitles(titles)
     if (parents.length) {
@@ -1158,7 +1169,7 @@ async function resolveReleaseToTargetUncached (parsed, target, opts = {}) {
   // ani.zip numbers extras among the seasons and hands them numbers no pack could span —
   // `High School DxD OAD` arrives with `seasonHint` 15 on a four-season franchise, and
   // `High School DxD S1 - S4 + OVAs + Specials` genuinely holds it.
-  const extrasSeason = Number(target.seasonHint)
+  const extrasSeason = effectiveExtrasSeason
   const packNamesAnotherSeason =
     !span &&
     Number.isFinite(extrasSeason) &&
@@ -1202,7 +1213,9 @@ async function resolveReleaseToTargetUncached (parsed, target, opts = {}) {
     }
   }
 
-  const wantSeason = Number(target.seasonHint)
+  const wantSeason = targetAllowsExtrasParent
+    ? effectiveExtrasSeason
+    : Number(target.seasonHint)
   const want = Number.isFinite(wantSeason) && wantSeason > 0 ? wantSeason : 1
   const releasePartEarly = partSplitNumber(fileName || rawTitle)
   const partAligned =

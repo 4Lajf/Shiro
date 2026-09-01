@@ -16,8 +16,13 @@ import {
   stripSeasonWords
 } from './titleNormalize.js'
 import { allowedSearchEpisodes } from './episodeMapping.js'
+import { isVideoFilePath } from '../../anime/videoFiles.js'
 
-export const BENCHMARK_VERIFIER_VERSION = 'strict-title-v2'
+export const BENCHMARK_VERIFIER_VERSION = 'strict-title-v3'
+/** Proof derived from the immutable `info` dictionary and its actual file list. */
+export const BENCHMARK_FILE_VERIFIER_VERSION = 'strict-file-v1'
+/** Raw `.torrent` evidence is retained so reports can re-derive the saved file manifest. */
+export const BENCHMARK_TORRENT_EVIDENCE_VERSION = 'torrent-evidence-v1'
 
 const GENERIC_TITLE_WORDS = new Set([
   'a', 'an', 'the', 'anime', 'animation', 'episode', 'episodes', 'film', 'movie',
@@ -96,7 +101,7 @@ function titleEvidence (releaseTitle, target) {
     }
   }
 
-  const wantSeason = Number(target?.seasonHint)
+  const wantSeason = benchmarkSeasonHint(target)
   const statedSeason = seasonTokenFromReleaseTitle(releaseTitle)
   if (Number.isFinite(wantSeason) && wantSeason > 0 && statedSeason === wantSeason) {
     for (const alias of aliases) {
@@ -143,9 +148,15 @@ function statedEpisode (title) {
   if (sxe) return Number(sxe[1])
   const labelled = /(?:^|[^A-Za-z0-9])(?:EP?|Episode)\.?\s*0*(\d{1,3})(?![0-9])/i.exec(line)
   if (labelled) return Number(labelled[1])
-  const xNotation = /(?:^|[^A-Za-z0-9])0*\d{1,2}x0*(\d{1,3})(?![0-9])/i.exec(line)
-  if (xNotation) return Number(xNotation[1])
-  const dash = /\s[-–—]\s*0*(\d{1,3})(?:v\d+)?\s*(?:[[(]|$)/.exec(line)
+  // Require a real, positive season on the left. Release groups such as `[0x539]` are
+  // common and look superficially like `01x02`; treating their suffix as an episode turns
+  // a clean pack into a fabricated contradiction in the independent oracle.
+  const xNotation = /(?:^|[^A-Za-z0-9])0*(\d{1,2})x0*(\d{1,3})(?![0-9])/i.exec(line)
+  if (xNotation && Number(xNotation[1]) > 0) return Number(xNotation[2])
+  // A torrent file has a real video extension instead of the release-title `[1080p]`
+  // delimiter. Accept that shape explicitly; a loose `- 1080` would otherwise turn a
+  // resolution suffix into an episode, so the extension is part of the proof.
+  const dash = /\s[-–—]\s*0*(\d{1,3})(?:v\d+)?(?=\s*(?:[[(]|$|\.(?:mkv|mp4|m4v|avi|mov|webm|m2ts|mts|ts|wmv|ogv)\b))/i.exec(line)
   return dash ? Number(dash[1]) : null
 }
 
@@ -163,6 +174,14 @@ function isStandaloneTarget (target) {
 
 function targetIsExtra (target) {
   return ['OVA', 'ONA', 'SPECIAL'].includes(String(target?.format || '').toUpperCase())
+}
+
+/** The frozen parent association is evidence for an otherwise seasonless one-entry extra. */
+function benchmarkSeasonHint (target) {
+  const direct = Number(target?.seasonHint)
+  if (Number.isFinite(direct) && direct > 0) return direct
+  const parent = Number(target?.extrasParentSeasonHint)
+  return targetIsExtra(target) && Number.isFinite(parent) && parent > 0 ? parent : null
 }
 
 function targetPart (target) {
@@ -192,7 +211,7 @@ export function verifyBenchmarkCandidate (candidate, target) {
   const pack = !!candidate?.isPack || !!span || /\b(?:batch|complete(?:\s+(?:series|collection))?|all\s+episodes?)\b/i.test(title)
   const episode = statedEpisode(title)
   const targetStandalone = isStandaloneTarget(target)
-  const wantedSeason = Number(target?.seasonHint)
+  const wantedSeason = benchmarkSeasonHint(target)
   const statedSeason = seasonTokenFromReleaseTitle(title) ?? statedSeasonFromXNotation(title)
   const seasonSpan = releaseSeasonSpan(title)
   const wantedPart = targetPart(target)
@@ -205,8 +224,7 @@ export function verifyBenchmarkCandidate (candidate, target) {
   if (
     Number.isFinite(wantedSeason) && wantedSeason > 0 &&
     Number.isFinite(statedSeason) && statedSeason > 0 && statedSeason !== wantedSeason &&
-    !(seasonSpan && wantedSeason >= seasonSpan.lo && wantedSeason <= seasonSpan.hi) &&
-    !targetIsExtra(target)
+    !(seasonSpan && wantedSeason >= seasonSpan.lo && wantedSeason <= seasonSpan.hi)
   ) {
     conflicts.push('wrong_season')
   }
@@ -274,6 +292,169 @@ export function verifyBenchmarkCandidate (candidate, target) {
     episodeSpan: span || null,
     conflicts,
     uncertainties
+  }
+}
+
+function normalizedInfoHash (value) {
+  const hash = String(value || '').trim().toLowerCase()
+  return /^[a-f0-9]{40,64}$/i.test(hash) ? hash : null
+}
+
+function normalizedManifestFiles (manifest) {
+  if (!Array.isArray(manifest?.files)) return []
+  return manifest.files.map((file) => ({
+    path: String(file?.path || file?.name || '').replace(/\\/g, '/'),
+    length: Number(file?.length)
+  }))
+}
+
+/**
+ * File paths can contain a neutral container directory (`Video/`, `Subs/`) that is not part
+ * of the release identity. Read both the full path and its basename: the basename can supply
+ * clean target evidence, while the full path still gets to veto a stated wrong season.
+ */
+function verifyManifestFilePath (path, target, infoHash) {
+  const fullPath = String(path || '')
+  const basename = fullPath.split('/').pop() || fullPath
+  const pathVerification = verifyBenchmarkCandidate(
+    { title: fullPath, isPack: false, infoHash: infoHash || undefined },
+    target
+  )
+  const basenameVerification = basename !== fullPath
+    ? verifyBenchmarkCandidate({ title: basename, isPack: false, infoHash: infoHash || undefined }, target)
+    : null
+  const readings = [pathVerification, basenameVerification].filter(Boolean)
+  const conflicts = [...new Set(readings.flatMap((reading) => reading.conflicts || []))]
+  const uncertainties = [...new Set(readings.flatMap((reading) => reading.uncertainties || []))]
+  const verified = readings.find((reading) => reading.verdict === 'verified') || null
+  return {
+    verdict: conflicts.length ? 'contradicted' : (verified ? 'verified' : 'ambiguous'),
+    pathVerification,
+    basenameVerification,
+    conflicts,
+    uncertainties
+  }
+}
+
+/**
+ * Independently verify the actual files the torrent client will be asked to download.
+ *
+ * This is deliberately stricter than title verification. A tracker headline can be stale
+ * or wrong; the parsed torrent's info hash commits to its file list. `selectedFileIndexes`
+ * comes from the same delivery plan as `enqueue`, but each file is assessed with the
+ * independent title oracle above rather than the production resolver.
+ *
+ * @param {{ title?: string, infoHash?: string, guid?: string }} candidate
+ * @param {import('./types.js').GrabTarget & { rawSearchTitles?: string[], episodes?: number, partHint?: number }} target
+ * @param {{ infoHash?: string, name?: string, files?: Array<{path?: string, name?: string, length?: number}> } | null | undefined} manifest
+ * @param {{ selectedFileIndexes?: number[], wholePackFallback?: boolean }} [opts]
+ */
+export function verifyBenchmarkTorrentManifest (candidate, target, manifest, opts = {}) {
+  const expectedInfoHash = normalizedInfoHash(candidate?.infoHash)
+  const manifestInfoHash = normalizedInfoHash(manifest?.infoHash)
+  const files = normalizedManifestFiles(manifest)
+  const requestedIndexes = Array.isArray(opts?.selectedFileIndexes)
+    ? opts.selectedFileIndexes.map(Number)
+    : []
+  const selectedFileIndexes = [...new Set(requestedIndexes.filter(Number.isInteger))]
+  const wholePackFallback = !!opts?.wholePackFallback
+  const conflicts = []
+  const uncertainties = []
+
+  if (!manifest) {
+    return {
+      version: BENCHMARK_FILE_VERIFIER_VERSION,
+      verdict: 'unavailable',
+      expectedInfoHash,
+      manifestInfoHash: null,
+      infoHashMatches: null,
+      manifestName: null,
+      fileCount: 0,
+      videoFileCount: 0,
+      selectedFileIndexes: [],
+      selectedFiles: [],
+      candidateVerification: verifyBenchmarkCandidate(candidate, target),
+      manifestVerification: null,
+      conflicts: [],
+      uncertainties: ['torrent_manifest_unavailable']
+    }
+  }
+
+  const candidateVerification = verifyBenchmarkCandidate(candidate, target)
+  const manifestName = String(manifest?.name || '').trim() || null
+  const manifestVerification = manifestName
+    ? verifyBenchmarkCandidate({ title: manifestName, isPack: true, infoHash: manifestInfoHash || undefined }, target)
+    : null
+  const videoFileCount = files.filter((file) => isVideoFilePath(file.path)).length
+
+  if (!expectedInfoHash) uncertainties.push('candidate_infohash_unavailable')
+  if (!manifestInfoHash) conflicts.push('manifest_infohash_invalid')
+  else if (expectedInfoHash && manifestInfoHash !== expectedInfoHash) conflicts.push('infohash_mismatch')
+  if (!files.length) conflicts.push('manifest_has_no_files')
+  if (!videoFileCount) conflicts.push('manifest_has_no_video_files')
+  if (candidateVerification.verdict === 'contradicted') {
+    conflicts.push(...candidateVerification.conflicts.map((conflict) => `candidate_${conflict}`))
+  }
+  if (manifestVerification?.verdict === 'contradicted') {
+    conflicts.push(...manifestVerification.conflicts.map((conflict) => `manifest_${conflict}`))
+  }
+  if (!selectedFileIndexes.length) uncertainties.push('delivery_selected_no_files')
+  if (wholePackFallback) uncertainties.push('delivery_whole_pack_fallback')
+
+  /** @type {Array<{index: number, path: string, length: number, video: boolean, verification: ReturnType<typeof verifyManifestFilePath> | null}>} */
+  const selectedFiles = []
+  for (const index of selectedFileIndexes) {
+    const file = files[index]
+    if (!file) {
+      conflicts.push('delivery_selected_invalid_file_index')
+      continue
+    }
+    const video = isVideoFilePath(file.path)
+    const verification = video ? verifyManifestFilePath(file.path, target, manifestInfoHash) : null
+    selectedFiles.push({ index, path: file.path, length: file.length, video, verification })
+    if (!video) {
+      conflicts.push('delivery_selected_non_video_file')
+      continue
+    }
+    if (!(Number.isFinite(file.length) && file.length > 0)) {
+      conflicts.push('delivery_selected_video_has_invalid_length')
+    }
+    if (verification?.verdict === 'contradicted') {
+      // A whole-pack fallback deliberately includes episodes other than the requested one.
+      // That still cannot certify the delivery, but a different episode alone is not proof
+      // that the torrent is from another season or series. Keep the stronger contradictions.
+      const material = wholePackFallback
+        ? verification.conflicts.filter((conflict) => !['wrong_episode', 'wrong_episode_span'].includes(conflict))
+        : verification.conflicts
+      conflicts.push(...material.map((conflict) => `selected_file_${conflict}`))
+    }
+  }
+
+  const selectedVideo = selectedFiles.filter((file) => file.video)
+  if (selectedVideo.length && selectedVideo.some((file) => file.verification?.verdict !== 'verified')) {
+    uncertainties.push('selected_file_identity_or_episode_unproven')
+  }
+
+  let verdict = 'ambiguous'
+  if (conflicts.length) verdict = 'contradicted'
+  else if (!expectedInfoHash || !manifestInfoHash || !selectedVideo.length || uncertainties.length) verdict = 'ambiguous'
+  else if (selectedVideo.every((file) => file.verification?.verdict === 'verified')) verdict = 'verified'
+
+  return {
+    version: BENCHMARK_FILE_VERIFIER_VERSION,
+    verdict,
+    expectedInfoHash,
+    manifestInfoHash,
+    infoHashMatches: expectedInfoHash && manifestInfoHash ? expectedInfoHash === manifestInfoHash : null,
+    manifestName,
+    fileCount: files.length,
+    videoFileCount,
+    selectedFileIndexes,
+    selectedFiles,
+    candidateVerification,
+    manifestVerification,
+    conflicts: [...new Set(conflicts)],
+    uncertainties: [...new Set(uncertainties)]
   }
 }
 

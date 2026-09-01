@@ -5,6 +5,7 @@
  * loads anitomyscript at the top level, which is far too much to pull into the
  * background window just to answer "which file in this batch is episode 3".
  */
+import { isVideoFilePath } from './videoFiles.js'
 
 /**
  * Explicit episode marker only — `S01E02`, `01x12`, or ` - 02 `. Deliberately strict: it is
@@ -364,6 +365,7 @@ function wantedExtrasFileIndexes (list, wanted, opts = {}) {
   const extras = []
   for (let i = 0; i < list.length; i++) {
     const name = list[i]
+    if (!isVideoFilePath(name)) continue
     if (isJunkExtraTitle(name)) continue
     if (!isContentExtraTitle(name)) continue
     extras.push({ i, ep: episodeFromFileName(name, { allowContentExtras: true }) })
@@ -410,6 +412,7 @@ function matchWantedEpisodes (list, wanted, opts = {}) {
   const hits = []
   let anyParsed = false
   for (let i = 0; i < list.length; i++) {
+    if (!isVideoFilePath(list[i])) continue
     // Multi-episode files (`S01E02E03`) must match on any episode they carry, not just
     // the one they open with, or the second of every pair looks absent and the caller
     // falls back to taking the entire pack.

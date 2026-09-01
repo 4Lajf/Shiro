@@ -21,6 +21,9 @@
  * @property {number} [tvSlotEpisode] Parent-series episode a SPECIAL/OVA synonym names
  *   (`Episode 14`). Search/resolve only — never an installment index.
  * @property {number} [seasonHint]
+ * @property {number} [extrasParentSeasonHint] Verified season of a one-entry OVA/ONA/SPECIAL's
+ *   immediate AniList parent. Used only to reject an explicitly different-season extras pack;
+ *   absent when parent metadata cannot establish the association.
  * @property {'seasonal' | 'absolute' | 'offset'} [episodeNumbering]
  * @property {number} [episodeOffset]
  * @property {number} [anidbAid]

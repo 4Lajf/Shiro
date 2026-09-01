@@ -9,10 +9,12 @@ import { collectTitleSources, expandTitleVariants, titlesFromAniMappings, locale
 import { shouldSearchUntagged } from './showAliases.js'
 import {
   absoluteFromMappings,
+  extrasParentMedia,
   mappedEpisodeFromMappings,
   pickEpisodeRules,
   priorPartOffset,
   resolveAbsoluteEpisodeForTarget,
+  resolveExtrasParentSeasonHint,
   resolveSeasonHint,
   resolveTvSlotEpisodeForTarget
 } from './episodeMapping.js'
@@ -144,6 +146,20 @@ export async function buildGrabWorkQueue (opts = {}) {
     }
 
     const seasonHint = resolveSeasonHint(media, mappings, episodes[0])
+    // A one-entry OVA usually has no season in its own title. Its immediate parent mapping
+    // does: `One Punch Man OVA` belongs to the Season 1 parent, while Kaguya's OVA belongs
+    // to the Season 2 parent. Preserve that fact separately from `seasonHint` so queries
+    // remain broad, but the resolver cannot take an explicitly different-season OVA bundle.
+    const extrasParent = !seasonHint ? extrasParentMedia(media) : null
+    let extrasParentMappings = null
+    if (extrasParent?.id) {
+      try {
+        extrasParentMappings = await getAniMappings(extrasParent.id)
+      } catch (e) {
+        debug('ani.zip parent mappings failed', extrasParent.id, e)
+      }
+    }
+    const extrasParentSeasonHint = resolveExtrasParentSeasonHint(media, extrasParentMappings)
     const { searchPriority, matchTitles } = collectMediaTitles(media, perShow, {
       mappingTitles,
       localeTitleKeys: localeTitleKeys(mappings)
@@ -234,6 +250,7 @@ export async function buildGrabWorkQueue (opts = {}) {
         absoluteEpisodePrior: absoluteEpisodePrior ?? undefined,
         tvSlotEpisode: tvSlotEpisode ?? undefined,
         seasonHint: epSeasonHint ?? seasonHint ?? undefined,
+        extrasParentSeasonHint: extrasParentSeasonHint ?? undefined,
         anidbAid: Number.isFinite(anidbAid) ? anidbAid : undefined,
         anidbEid: anidbEid != null ? anidbEid : undefined,
         // Drives the trusted-uploader requirement: it is a rule about unattended grabbing
