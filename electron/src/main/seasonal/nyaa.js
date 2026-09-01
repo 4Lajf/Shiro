@@ -30,6 +30,16 @@ function fetchText (url) {
 
 const CACHE_TTL_MS = 5 * 60 * 1000
 const CACHE_MAX = 80
+
+/**
+ * Request-URL length Nyaa still answers.
+ *
+ * Measured against `?page=rss`: the same realistically shaped query returned 200 on every
+ * attempt at 1 067 characters and 400 on every attempt at 1 153. This sits below the
+ * observed cliff and above anything `MAX_ENCODED_QUERY` can produce, so it is a backstop
+ * for unbudgeted callers rather than the primary bound.
+ */
+const NYAA_MAX_URL = 1100
 /** @type {Map<string, { at: number, items: import('../../../../common/modules/seasonal/grab/types.js').NyaaItem[] }>} */
 const responseCache = new Map()
 
@@ -73,6 +83,19 @@ export async function searchNyaa (query, opts = {}) {
     return cached
   }
   const url = `https://${domain}/?page=rss&c=${category}&f=${filter}&q=${encodeURIComponent(q)}`
+  // Nyaa refuses a request URL past roughly 1 100 characters with a bare HTTP 400 — no
+  // 429, no Retry-After, nothing that reads as "try again smaller". Query construction
+  // budgets for this (`MAX_ENCODED_QUERY`), so reaching here means some path built a
+  // query without going through that budget. Say so once, loudly, instead of spending a
+  // request to be refused: a silent 400 is indistinguishable from "this show has no
+  // releases", which is how the miscalibrated budget hid for so long.
+  if (url.length > NYAA_MAX_URL) {
+    console.error(
+      `[Nyaa] refusing to send an over-long query host=${host} url=${url.length} chars ` +
+      `(limit ${NYAA_MAX_URL}); this query was built without a length budget`
+    )
+    return []
+  }
   debug(`search ${url}`)
   try {
     const xml = await fetchText(url)

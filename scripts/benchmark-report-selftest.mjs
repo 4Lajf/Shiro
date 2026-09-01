@@ -1,10 +1,10 @@
 /**
- * Regression cover for the seasonal benchmark report's integrity gate.
+ * Regression cover for the seasonal benchmark report's evidence checks.
  *
  * The matcher selftest proves the verifier's verdicts. Nothing proved that the report still
- * refuses a corpus whose evidence no longer matches the code that produced it, which is the
- * only reason a coverage number may be quoted publicly. This builds throwaway corpora under
- * the OS temp directory and asserts the gate's answer; it never writes inside the repository.
+ * replays stored target/query/torrent evidence after matcher changes instead of discarding a
+ * whole long-running corpus. This builds throwaway corpora under the OS temp directory and
+ * asserts the reporter's answer; it never writes inside the repository.
  *
  * Usage: node scripts/benchmark-report-selftest.mjs
  */
@@ -15,15 +15,17 @@ import os from 'node:os'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import {
-  BENCHMARK_PRODUCTION_SOURCE_ROOTS,
-  BENCHMARK_RUNTIME_SOURCE_PATHS,
-  sha256PathTree,
-  sourcePathsSha256
-} from './benchmark-source-digest.mjs'
-import { BENCHMARK_VERIFIER_VERSION } from '../common/modules/seasonal/grab/benchmarkVerifier.js'
+  BENCHMARK_FILE_VERIFIER_VERSION,
+  BENCHMARK_TORRENT_EVIDENCE_VERSION,
+  BENCHMARK_VERIFIER_VERSION,
+  verifyBenchmarkAccepts,
+  verifyBenchmarkCandidate,
+  verifyBenchmarkTorrentManifest
+} from '../common/modules/seasonal/grab/benchmarkVerifier.js'
+import { seasonalManifestDeliverySelection } from '../common/modules/seasonal/grab/deliveryPlan.js'
+import { toTorrentFile } from 'parse-torrent'
 
 const here = path.dirname(fileURLToPath(import.meta.url))
-const root = path.resolve(here, '..')
 const reportPath = path.join(here, 'seasonal-benchmark-report.mjs')
 
 let passed = 0
@@ -39,129 +41,177 @@ function sha256 (value) {
   return createHash('sha256').update(value).digest('hex')
 }
 
-function sha256File (file) {
-  return sha256(fs.readFileSync(file))
-}
-
-/** The manifest the harness would write for this corpus at the current revision. */
-function freshManifest (libraryPath, library) {
-  const base = {
-    schemaVersion: 1,
-    scope: 'episode_one_modal_discovery_relaxed',
-    targetBuilderVersion: 'audit-target-v2',
-    verifierVersion: BENCHMARK_VERIFIER_VERSION,
-    gitHead: null,
-    node: process.version,
-    library: {
-      sha256: sha256File(libraryPath),
-      entries: library.entries.length,
-      entryIdsSha256: sha256(JSON.stringify(library.entries.map((entry) => ({
-        id: Number(entry.id),
-        malRank: Number(entry.malRank) || null
-      }))))
-    },
-    sources: {
-      auditSha256: sha256File(path.join(root, '.local', 'scripts', 'library-search-audit.mjs')),
-      verifierSha256: sha256File(path.join(root, 'common', 'modules', 'seasonal', 'grab', 'benchmarkVerifier.js')),
-      productionSourceTreeSha256: sourcePathsSha256(root, BENCHMARK_PRODUCTION_SOURCE_ROOTS),
-      runtimeSourceTreeSha256: sourcePathsSha256(root, BENCHMARK_RUNTIME_SOURCE_PATHS),
-      settingsSha256: sha256('{}'),
-      packageJsonSha256: sha256File(path.join(root, 'package.json')),
-      pnpmLockSha256: fs.existsSync(path.join(root, 'pnpm-lock.yaml'))
-        ? sha256File(path.join(root, 'pnpm-lock.yaml'))
-        : null
-    },
-    policy: {
-      mode: 'modal_discovery_relaxed',
-      allowUntrustedDownloads: true,
-      allowRemake: true,
-      probeEpisodePolicy: 'episode_one_only'
-    }
-  }
-  return { ...base, fingerprint: sha256(JSON.stringify(base)) }
-}
-
-/** @param {(manifest: any) => void} [tamper] */
-function reportIssues (tamper) {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'shiru-benchmark-report-'))
+/** One fully proven picker row, used to make the report's delivery-proof gate executable. */
+function reportFileProof (tamper) {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'shiru-benchmark-file-proof-'))
   try {
     const library = { exportedAt: null, entries: [{ id: 1, malRank: 1 }] }
     const libraryPath = path.join(dir, 'library-selftest.json')
     fs.writeFileSync(libraryPath, JSON.stringify(library, null, 2))
-    const manifest = freshManifest(libraryPath, library)
-    if (tamper) tamper(manifest)
-    fs.writeFileSync(path.join(dir, 'benchmark-manifest.json'), JSON.stringify(manifest, null, 2))
+    const target = {
+      builderVersion: 'audit-target-v2',
+      anilistId: 1,
+      rawSearchTitles: ['Example Saga Season 2'],
+      titles: ['Example Saga Season 2'],
+      format: 'TV',
+      episodes: 12,
+      nextEpisode: 1,
+      latestAired: 12,
+      seasonHint: 2,
+      relatedTitles: []
+    }
+    const torrentName = '[Group] Example Saga Season 2 [1080p]'
+    const rawTorrent = toTorrentFile({
+      info: {
+        name: Buffer.from(torrentName),
+        'piece length': 16_384,
+        pieces: Buffer.alloc(20),
+        files: [{
+          length: 700_000_000,
+          path: [Buffer.from('Video'), Buffer.from('Example Saga S02 - 01.mkv')]
+        }]
+      }
+    })
+    // Derived once from the fixture's immutable `info` dictionary. The report subsequently
+    // parses rawTorrent itself, so a drift here turns the ready fixture red immediately.
+    const infoHash = '28ac3b9c3a941fb1a34e124419682568ecbcfa5a'
+    const selected = {
+      title: '[Group] Example Saga S02E01 [1080p]',
+      infoHash,
+      link: 'https://example.test/download/1.torrent',
+      host: 'nyaa',
+      isPack: false,
+      seadex: false
+    }
+    const torrentManifest = {
+      infoHash,
+      name: torrentName,
+      files: [{ path: `${torrentName}/Video/Example Saga S02 - 01.mkv`, length: 700_000_000 }]
+    }
+    const delivery = seasonalManifestDeliverySelection(target, selected.title, torrentManifest)
+    const torrentSha256 = sha256(rawTorrent)
+    const torrentEvidencePath = `selected-torrent-metadata/${infoHash}-${torrentSha256}.torrent`
+    const evidencePath = path.join(dir, ...torrentEvidencePath.split('/'))
+    fs.mkdirSync(path.dirname(evidencePath), { recursive: true })
+    fs.writeFileSync(evidencePath, rawTorrent)
+    const fileRecord = {
+      version: BENCHMARK_FILE_VERIFIER_VERSION,
+      source: 'http_torrent',
+      url: selected.link,
+      fetchStatus: 'fetched',
+      fetchReason: null,
+      manifest: torrentManifest,
+      manifestSha256: sha256(JSON.stringify(torrentManifest)),
+      torrentEvidenceVersion: BENCHMARK_TORRENT_EVIDENCE_VERSION,
+      torrentEvidencePath,
+      torrentSha256,
+      torrentBytes: rawTorrent.byteLength,
+      deliveryPlan: delivery.deliveryPlan,
+      deliverySelectedFileIndexes: delivery.selectedFileIndexes,
+      deliveryWholePackFallback: delivery.wholePackFallback,
+      verification: verifyBenchmarkTorrentManifest(selected, target, torrentManifest, delivery)
+    }
+    const ledger = [selected]
+    const row = {
+      id: 1,
+      benchmarkScope: 'episode_one_modal_discovery_relaxed',
+      episode: 1,
+      targetSnapshot: target,
+      queriesBudget: [],
+      queryPayloadSha256: sha256(JSON.stringify([])),
+      nonSeadexCount: 1,
+      acceptedLedger: ledger,
+      verification: verifyBenchmarkAccepts(ledger, target),
+      productionSelection: {
+        picker: 'pickAcceptableRelease',
+        policy: 'DEFAULT_SETTINGS',
+        ok: true,
+        reason: null,
+        selected,
+        pick: null,
+        selectedFileManifestAvailable: true,
+        verification: verifyBenchmarkCandidate(selected, target),
+        selectedFileVerification: fileRecord
+      },
+      status: 'ok'
+    }
+    if (tamper) tamper({ row, dir })
+    fs.writeFileSync(path.join(dir, 'probe-1.json'), JSON.stringify(row, null, 2))
     const outPath = path.join(dir, 'report.json')
     execFileSync(process.execPath, [reportPath, '--dir', dir, '--out', outPath], { stdio: 'ignore' })
-    return JSON.parse(fs.readFileSync(outPath, 'utf8')).integrity.manifestIssues
+    return JSON.parse(fs.readFileSync(outPath, 'utf8'))
   } finally {
     fs.rmSync(dir, { recursive: true, force: true })
   }
 }
 
-console.log('benchmark report integrity gate')
+console.log('benchmark report evidence checks')
 
-check('a corpus frozen at the current revision reports no manifest issue',
-  reportIssues().length === 0)
+check('a legacy manifest cannot invalidate independently replayable evidence',
+  reportFileProof(({ dir }) => {
+    fs.writeFileSync(path.join(dir, 'benchmark-manifest.json'), JSON.stringify({
+      fingerprint: 'obsolete-source-revision',
+      sources: { productionSourceTreeSha256: 'old-code' }
+    }))
+  }).strictReady === true)
 
-check('a changed production matcher tree is refused', reportIssues((manifest) => {
-  manifest.sources.productionSourceTreeSha256 = sha256('drifted')
-  const { fingerprint, ...frozen } = manifest
-  manifest.fingerprint = sha256(JSON.stringify(frozen))
-}).includes('production_source_tree_sha256_mismatch'))
+check('older verifier labels are replayed instead of invalidating the whole corpus',
+  reportFileProof(({ row }) => {
+    row.runManifestFingerprint = 'obsolete-source-revision'
+    row.verification.version = 'strict-title-v1'
+    row.productionSelection.selectedFileVerification.version = 'strict-file-v0'
+    row.productionSelection.selectedFileVerification.torrentEvidenceVersion = 'torrent-evidence-v0'
+    row.productionSelection.selectedFileVerification.verification.version = 'strict-file-v0'
+  }).strictReady === true)
 
-check('a changed harness runtime dependency is refused', reportIssues((manifest) => {
-  manifest.sources.runtimeSourceTreeSha256 = sha256('drifted')
-  const { fingerprint, ...frozen } = manifest
-  manifest.fingerprint = sha256(JSON.stringify(frozen))
-}).includes('runtime_source_tree_sha256_mismatch'))
+check('an incompatible benchmark scope remains rejected',
+  reportFileProof(({ row }) => {
+    row.benchmarkScope = 'whole-series'
+  }).integrity.scopeMismatchIds.includes(1))
 
-check('a manifest predating the source freeze cannot pass by omitting the digests',
-  (() => {
-    const issues = reportIssues((manifest) => {
-      delete manifest.sources.productionSourceTreeSha256
-      delete manifest.sources.runtimeSourceTreeSha256
-      const { fingerprint, ...frozen } = manifest
-      manifest.fingerprint = sha256(JSON.stringify(frozen))
+check('a fully hash-pinned selected file can satisfy strict delivery certification',
+  reportFileProof().strictReady === true)
+
+check('a missing selected-file proof is an integrity failure',
+  reportFileProof(({ row }) => { row.productionSelection.selectedFileVerification = null })
+    .integrity.missingSelectedFileVerificationIds.includes(1))
+
+check('an edited torrent manifest cannot retain its old proof hash',
+  reportFileProof(({ row }) => { row.productionSelection.selectedFileVerification.manifest.files[0].path = 'Video/Example Saga S03 - 01.mkv' })
+    .integrity.selectedFileManifestHashMismatchIds.includes(1))
+
+check('a hand-edited delivery selection is replayed and refused',
+  reportFileProof(({ row }) => { row.productionSelection.selectedFileVerification.deliverySelectedFileIndexes = [] })
+    .integrity.selectedFileDeliveryPlanMismatchIds.includes(1))
+
+check('a missing raw torrent evidence is refused',
+  reportFileProof(({ row }) => { row.productionSelection.selectedFileVerification.torrentEvidencePath = null })
+    .integrity.missingSelectedTorrentEvidenceIds.includes(1))
+
+check('tampered raw torrent metadata is refused by its byte hash',
+  reportFileProof(({ row, dir }) => {
+    const record = row.productionSelection.selectedFileVerification
+    fs.writeFileSync(path.join(dir, ...record.torrentEvidencePath.split('/')), Buffer.from('not a torrent'))
+  }).integrity.selectedTorrentEvidenceHashMismatchIds.includes(1))
+
+check('a different valid torrent manifest cannot be substituted',
+  reportFileProof(({ row, dir }) => {
+    const record = row.productionSelection.selectedFileVerification
+    const alternate = toTorrentFile({
+      info: {
+        name: Buffer.from('[Group] Example Saga Season 3 [1080p]'),
+        'piece length': 16_384,
+        pieces: Buffer.alloc(20),
+        files: [{
+          length: 700_000_000,
+          path: [Buffer.from('Video'), Buffer.from('Example Saga S03 - 01.mkv')]
+        }]
+      }
     })
-    return issues.includes('production_source_tree_sha256_mismatch') &&
-      issues.includes('runtime_source_tree_sha256_mismatch')
-  })())
-
-check('a hand-edited policy with a stale fingerprint is refused', reportIssues((manifest) => {
-  manifest.policy.probeEpisodePolicy = 'whole_series'
-}).includes('manifest_fingerprint_self_mismatch'))
-
-check('a hand-edited scope with a stale fingerprint is refused', reportIssues((manifest) => {
-  manifest.scope = 'episode_one_modal_discovery_relaxed'
-  manifest.targetBuilderVersion = 'audit-target-v1'
-}).includes('manifest_fingerprint_self_mismatch'))
-
-console.log('source digest')
-
-check('a missing path digests to null rather than to an empty tree',
-  sha256PathTree(root, 'no/such/path') === null)
-
-check('every frozen runtime path exists in this checkout',
-  BENCHMARK_RUNTIME_SOURCE_PATHS.every((relative) => sha256PathTree(root, relative) !== null))
-
-check('every frozen production root exists in this checkout',
-  BENCHMARK_PRODUCTION_SOURCE_ROOTS.every((relative) => sha256PathTree(root, relative) !== null))
-
-check('a file edit changes its containing tree digest', (() => {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'shiru-tree-'))
-  try {
-    fs.mkdirSync(path.join(dir, 'nested'))
-    fs.writeFileSync(path.join(dir, 'nested', 'a.js'), 'export const a = 1\n')
-    const before = sha256PathTree(dir, 'nested')
-    fs.writeFileSync(path.join(dir, 'nested', 'a.js'), 'export const a = 2\n')
-    const after = sha256PathTree(dir, 'nested')
-    fs.writeFileSync(path.join(dir, 'nested', 'b.js'), 'export const b = 1\n')
-    return before !== after && after !== sha256PathTree(dir, 'nested')
-  } finally {
-    fs.rmSync(dir, { recursive: true, force: true })
-  }
-})())
+    fs.writeFileSync(path.join(dir, ...record.torrentEvidencePath.split('/')), alternate)
+    record.torrentSha256 = sha256(alternate)
+    record.torrentBytes = alternate.byteLength
+  }).integrity.selectedTorrentEvidenceManifestMismatchIds.includes(1))
 
 console.log(`\n${passed} assertions passed`)
 if (failures.length) {

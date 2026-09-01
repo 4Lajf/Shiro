@@ -681,12 +681,29 @@ export function pickTitlesForOr (titles, max = 10, opts = {}) {
 }
 
 /**
- * Nyaa answers a query of ~1 900 encoded characters and returns HTTP 400 past ~2 500,
- * so length is one bound. The binding one is the feed itself: a response is capped at
- * 75 newest rows, which every OR'd phrase competes for. Extra titles cost no request,
+ * Nyaa's real ceiling, measured rather than assumed.
+ *
+ * This constant used to be 1 800 on the belief that Nyaa answered to ~1 900 encoded
+ * characters and only refused past ~2 500. It does not. Probing `?page=rss` directly with
+ * realistically shaped queries — quoted multi-word phrases OR'd together — the same query
+ * returns 200 six times out of six at a request URL of 1 067 characters and 400 six times
+ * out of six at 1 153. Nothing about it is intermittent, and no `Retry-After` or 429 is
+ * involved; it is a hard refusal.
+ *
+ * The old value let queries through at a request URL of ~1 838, well past that cliff, and a
+ * refused query contributes nothing at all. In a 2 345-entry sweep, 171 queries came back
+ * 400 across 155 distinct entries — 168 of them at a URL of 1 000 characters or more, with
+ * a median of 1 789, which is exactly the old cap doing what it was told. Those entries
+ * searched with one of their query roles silently contributing zero rows.
+ *
+ * 820 encoded keeps the request URL near 860 — inside the range that answered on every
+ * shape tried, including CJK titles, whose characters cost nine encoded bytes each.
+ *
+ * Length is only one bound. The binding one is still the feed itself: a response is capped
+ * at 75 newest rows, which every OR'd phrase competes for. Extra titles cost no request,
  * but past roughly a dozen they start evicting the rows that actually matched.
  */
-const MAX_ENCODED_QUERY = 1800
+const MAX_ENCODED_QUERY = 820
 const MAX_OR_TITLES = 14
 
 /** Anchoring multiplies each title by three forms, so far fewer titles fit a query. */
@@ -1025,15 +1042,53 @@ export function anchoredEpisodePhrases (titles, episodes, season) {
       for (const form of [`${title} - ${pad}`, `${title} ${pad}`, `${title} S${sPad}E${pad}`]) {
         const phrase = quoteOrTitle(form)
         if (!phrase || seen.has(phrase)) continue
-        if (out.length && encodeURIComponent([...out, phrase].join('|')).length > MAX_ENCODED_QUERY) {
-          return out
-        }
         seen.add(phrase)
         out.push(phrase)
       }
     }
   }
   return out
+}
+
+/**
+ * Group phrases into as many queries as it takes to ask all of them.
+ *
+ * This used to be a truncation: phrases were appended until the next one would breach the
+ * length budget and the rest were dropped on the floor. That silently discarded the tail of
+ * the list — and because one-word titles are deliberately sorted first, the discarded tail
+ * was the multi-word alternates, which are the spellings a release is most likely to use.
+ *
+ * Splitting instead costs one extra request per overflowing entry and asks every phrase that
+ * was worth generating. `MAX_ANCHORED_TITLES` already bounds the input, so this is two or
+ * three queries in the worst case, not an unbounded fan-out.
+ *
+ * A single phrase longer than the whole budget is still emitted alone rather than dropped:
+ * it may well be refused, but silently never asking is the worse failure, and the caller
+ * logs a refusal.
+ *
+ * @param {string[]} phrases quoted, `|`-joinable
+ * @returns {string[]} each a complete query within the length budget
+ */
+export function chunkPhraseQueries (phrases) {
+  /** @type {string[]} */
+  const queries = []
+  /** @type {string[]} */
+  let current = []
+  for (const phrase of phrases || []) {
+    if (!phrase) continue
+    if (!current.length) {
+      current.push(phrase)
+      continue
+    }
+    if (encodeURIComponent([...current, phrase].join('|')).length > MAX_ENCODED_QUERY) {
+      queries.push(current.join('|'))
+      current = [phrase]
+      continue
+    }
+    current.push(phrase)
+  }
+  if (current.length) queries.push(current.join('|'))
+  return queries
 }
 
 /**
@@ -1173,13 +1228,12 @@ export function buildBaselineOrSearchSpecs (target, opts = {}) {
     episodes,
     seasonHint
   )
-  if (anchored.length) {
-    push(
-      { q: anchored.join('|') },
-      'or_episode_anchored',
-      'Titles pinned to the episode number',
-      ep
-    )
+  // One query per chunk. Joining the whole list produced a request URL past Nyaa's refusal
+  // point for any target with several title variants, and a refused query returns nothing —
+  // so the role that exists to rescue one-word and franchise-flooded titles contributed
+  // exactly zero for the entries most likely to need it.
+  for (const q of chunkPhraseQueries(anchored)) {
+    push({ q }, 'or_episode_anchored', 'Titles pinned to the episode number', ep)
   }
   // An OVA/Special entry: ask under the parent series' name with an extras marker,
   // because that is the only place these are published.

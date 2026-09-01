@@ -96,8 +96,9 @@ import {
   releaseIsTitleConcatenation,
   releaseAliasNamesTarget
 } from './titleNormalize.js'
-import { allowedSearchEpisodes, mappedEpisodeFromMappings, preferredSearchEpisode, resolveAbsoluteEpisodeForTarget, resolveSeasonHint, resolveTvSlotEpisodeForTarget, installmentAbsoluteRange, sumPrequelEpisodes, priorPartOffset } from './episodeMapping.js'
-import { verifyBenchmarkAccepts, verifyBenchmarkCandidate } from './benchmarkVerifier.js'
+import { allowedSearchEpisodes, extrasParentMedia, mappedEpisodeFromMappings, preferredSearchEpisode, resolveAbsoluteEpisodeForTarget, resolveExtrasParentSeasonHint, resolveSeasonHint, resolveTvSlotEpisodeForTarget, installmentAbsoluteRange, sumPrequelEpisodes, priorPartOffset } from './episodeMapping.js'
+import { verifyBenchmarkAccepts, verifyBenchmarkCandidate, verifyBenchmarkTorrentManifest } from './benchmarkVerifier.js'
+import { seasonalDeliveryPlan, seasonalManifestDeliverySelection } from './deliveryPlan.js'
 import { DEFAULT_SEASONAL } from '../defaults.js'
 import { anitomyscript, explicitEpisodeFromTitle, isReleaseExtraTitle, parseReleaseTitle, applyIndexerMetadata } from '../../anime/anitomyParse.js'
 import { episodeFromFileName, episodesFromFileName, explicitEpisodesFromTitle, wantedEpisodeFileIndexes, isDedicatedJunkExtraTitle } from '../../anime/episodeFromName.js'
@@ -177,6 +178,7 @@ import {
   createBaselineTitles,
   pickTitlesForOr,
   anchoredEpisodePhrases,
+  chunkPhraseQueries,
   parentSeasonTitles,
   buildBaselineOrSearchSpecs,
   extrasParentTitles,
@@ -3743,6 +3745,29 @@ ok('one-word titles get pinned to the episode number', () => {
   // length cutoff must never be what drops them.
   assert.equal(phrases[0], '"Another - 01"', String(phrases))
 
+  // Nyaa refuses a request URL past ~1 100 characters with a bare 400, so no single query
+  // this builder emits may approach it. A target with many title variants used to produce
+  // one query far past that point, which came back refused — the role contributed nothing
+  // for exactly the entries it exists to rescue.
+  {
+    const many = Array.from({ length: 14 }, (_, i) => `Some Fairly Long Anime Title Number ${i}`)
+    const wide = anchoredEpisodePhrases(many, [1], 1)
+    const queries = chunkPhraseQueries(wide)
+    assert.ok(queries.length > 1, 'a wide title list must split across queries, not truncate')
+    for (const q of queries) {
+      const url = `https://nyaa.si/?page=rss&c=1_2&f=0&q=${encodeURIComponent(q)}`
+      assert.ok(url.length <= 1100, `query URL ${url.length} exceeds what Nyaa answers`)
+    }
+    // Splitting rather than truncating: every phrase generated is still asked for.
+    assert.deepEqual(queries.join('|').split('|'), wide, 'chunking must not drop a phrase')
+  }
+
+  // A phrase longer than the whole budget is emitted alone rather than silently dropped.
+  {
+    const huge = `"${'x'.repeat(900)} - 01"`
+    assert.deepEqual(chunkPhraseQueries([huge]), [huge])
+  }
+
   const specs = buildBaselineOrSearchSpecs(
     tgt({ displayTitle: 'Another', titles: ['Another'], searchPriority: ['Another'], nextEpisode: 1, seasonHint: 1 }),
     {}
@@ -5133,6 +5158,14 @@ ok('multi-episode files match on every episode they carry', () => {
   assert.deepEqual(wantedEpisodeFileIndexes(lazy, [2, 3]), [1])
   // Episodes the pack genuinely lacks still mean "no opinion".
   assert.deepEqual(wantedEpisodeFileIndexes(lazy, [99]), [])
+
+  // Selection used to read a numbered subtitle as the episode and then deselect the real
+  // video. The worker treats only video files as candidates, so the pure selector must too.
+  const subtitleFirst = [
+    'subs/Example Saga S02E01.ass',
+    'video/Example Saga S02E01.mkv'
+  ]
+  assert.deepEqual(wantedEpisodeFileIndexes(subtitleFirst, [1]), [1])
 
   // The run itself, independent of selection.
   assert.deepEqual(explicitEpisodesFromTitle('Show.S01E02E03.1080p.mkv'), [2, 3])
@@ -10390,6 +10423,20 @@ ok('benchmark verification only certifies literal target evidence', () => {
   assert.equal(unknownSeason.verdict, 'ambiguous')
   assert.ok(unknownSeason.uncertainties.includes('unproven_season_for_unsuffixed_target'))
 
+  // A frozen parent mapping turns an otherwise silent one-entry OVA into a known season
+  // association. The oracle must reject a different-season extras bundle, not call it merely
+  // ambiguous because the OVA's own name has no ordinal.
+  const parentSeasonExtra = tgt({
+    nextEpisode: 1, latestAired: 1, format: 'OVA', extrasParentSeasonHint: 1,
+    titles: ['Example Show OVA'], rawSearchTitles: ['Example Show OVA']
+  })
+  const wrongParentSeason = verifyBenchmarkCandidate(
+    { title: '[Group] Example Show Season 2 + OVA [1080p]', isPack: true },
+    parentSeasonExtra
+  )
+  assert.equal(wrongParentSeason.verdict, 'contradicted')
+  assert.ok(wrongParentSeason.conflicts.includes('wrong_season'))
+
   const xWrong = verifyBenchmarkCandidate(
     { title: '[Group] Example Saga 01x02 [1080p]' },
     target
@@ -10397,6 +10444,15 @@ ok('benchmark verification only certifies literal target evidence', () => {
   assert.equal(xWrong.verdict, 'contradicted')
   assert.ok(xWrong.conflicts.includes('wrong_season'))
   assert.ok(xWrong.conflicts.includes('wrong_episode'))
+
+  // `[0x539]` is a release group, not `season 0, episode 539`. The verifier must not
+  // manufacture a contradiction from that common group spelling.
+  const xNamedGroup = verifyBenchmarkCandidate(
+    { title: '[0x539] Example Saga Season 2 - 01-12 [1080p]', isPack: true },
+    target
+  )
+  assert.equal(xNamedGroup.verdict, 'verified')
+  assert.equal(xNamedGroup.statedEpisode, null)
 
   // An ID-pinned source without a frozen selected-file trace is provenance, not a verification
   // shortcut. This avoids SeaDex turning an opaque filename into a false positive.
@@ -10432,6 +10488,132 @@ ok('benchmark verification only certifies literal target evidence', () => {
   )
   assert.equal(mixedPack.verdict, 'verified')
 })
+ok('torrent manifests prove the selected video file, not just the tracker headline', () => {
+  const target = tgt({
+    nextEpisode: 1,
+    latestAired: 12,
+    episodes: 12,
+    format: 'TV',
+    seasonHint: 2,
+    titles: ['Example Saga Season 2'],
+    rawSearchTitles: ['Example Saga Season 2']
+  })
+  const hash = 'a'.repeat(40)
+  const selected = { title: '[Group] Example Saga S02E01 [1080p]', infoHash: hash }
+  const manifest = {
+    infoHash: hash,
+    name: '[Group] Example Saga Season 2 [1080p]',
+    // A numbered subtitle before the video used to be selectable as episode one. The
+    // shared file plan must select index 1, and only the actual video may prove delivery.
+    files: [
+      { path: 'Subs/Example Saga S02E01.ass', length: 14_000 },
+      { path: 'Video/Example Saga S02 - 01.mkv', length: 700_000_000 }
+    ]
+  }
+  const delivery = seasonalManifestDeliverySelection(target, selected.title, manifest)
+  assert.deepEqual(delivery.deliveryPlan, seasonalDeliveryPlan(target, selected.title))
+  assert.deepEqual(delivery.selectedFileIndexes, [1])
+  assert.equal(delivery.wholePackFallback, false)
+  const verified = verifyBenchmarkTorrentManifest(selected, target, manifest, delivery)
+  assert.equal(verified.verdict, 'verified')
+  assert.equal(verified.infoHashMatches, true)
+  assert.equal(verified.selectedFiles[0].verification?.verdict, 'verified')
+  assert.equal(verified.selectedFiles[0].verification?.basenameVerification?.statedEpisode, 1)
+
+  const wrongHash = verifyBenchmarkTorrentManifest(
+    { ...selected, infoHash: 'b'.repeat(40) }, target, manifest, delivery
+  )
+  assert.equal(wrongHash.verdict, 'contradicted')
+  assert.ok(wrongHash.conflicts.includes('infohash_mismatch'))
+
+  const wrongSeasonManifest = {
+    ...manifest,
+    name: '[Group] Example Saga Season 3 [1080p]',
+    files: [{ path: 'Video/Example Saga S03 - 01.mkv', length: 700_000_000 }]
+  }
+  const wrongSeason = verifyBenchmarkTorrentManifest(
+    selected,
+    target,
+    wrongSeasonManifest,
+    seasonalManifestDeliverySelection(target, selected.title, wrongSeasonManifest)
+  )
+  assert.equal(wrongSeason.verdict, 'contradicted')
+  assert.ok(wrongSeason.conflicts.some((conflict) => conflict.includes('wrong_season')))
+
+  const parentExtra = tgt({
+    nextEpisode: 1,
+    latestAired: 6,
+    episodes: 6,
+    format: 'OVA',
+    extrasParentSeasonHint: 1,
+    titles: ['Example Show OVA'],
+    rawSearchTitles: ['Example Show OVA']
+  })
+  const wrongParentManifest = {
+    infoHash: hash,
+    name: '[Group] Example Show Season 2 + OVA [1080p]',
+    files: [{ path: 'OVA/Example Show S02 OVA - 01.mkv', length: 700_000_000 }]
+  }
+  const wrongParent = verifyBenchmarkTorrentManifest(
+    { title: '[Group] Example Show OVA [1080p]', infoHash: hash },
+    parentExtra,
+    wrongParentManifest,
+    seasonalManifestDeliverySelection(parentExtra, '[Group] Example Show OVA [1080p]', wrongParentManifest)
+  )
+  assert.equal(wrongParent.verdict, 'contradicted')
+  assert.ok(wrongParent.conflicts.some((conflict) => conflict.includes('wrong_season')))
+
+  // The resolver accepts ani.zip's season-continuous number for a split cour. The exact
+  // delivery plan must carry it too, or the client can only fall back to the entire pack.
+  const courTarget = tgt({
+    nextEpisode: 1,
+    mappedEpisode: 13,
+    absoluteEpisode: 43,
+    latestAired: 12,
+    episodes: 12,
+    format: 'TV',
+    titles: ['Example Saga Season 2']
+  })
+   assert.deepEqual(seasonalDeliveryPlan(courTarget, '[Group] Example Saga S02 - 13 [1080p]').wantedEpisodes, [1, 13, 43])
+  // Once a concrete candidate is picked, its resolver result is stronger than the target's
+  // search alternatives: only S02E13 is queued from a mixed file list.
+  assert.deepEqual(
+    seasonalDeliveryPlan(courTarget, '[Group] Example Saga S02 - 13 [1080p]', { resolvedEpisode: 13 }).wantedEpisodes,
+    [13]
+  )
+  assert.deepEqual(
+    seasonalManifestDeliverySelection(courTarget, '[Group] Example Saga S02 - 13 [1080p]', {
+      files: [{ path: 'Video/Example Saga S02 - 13.mkv' }]
+    }).selectedFileIndexes,
+    [0]
+  )
+  assert.deepEqual(
+    seasonalManifestDeliverySelection(courTarget, '[Group] Example Saga S02 - 13 [1080p]', {
+      files: [
+        { path: 'Video/Example Saga S01 - 01.mkv' },
+        { path: 'Video/Example Saga S02 - 13.mkv' }
+      ]
+    }, { resolvedEpisode: 13 }).selectedFileIndexes,
+    [1]
+  )
+
+  assert.equal(verifyBenchmarkTorrentManifest(selected, target, null).verdict, 'unavailable')
+})
+ok('extras parent mapping supplies a season only when the metadata proves one', () => {
+  const extra = {
+    id: 125368,
+    format: 'OVA',
+    relations: {
+      edges: [
+        { relationType: 'PARENT', node: { id: 112641, type: 'ANIME', format: 'TV' } },
+        { relationType: 'SOURCE', node: { id: 86635, type: 'MANGA', format: 'MANGA' } }
+      ]
+    }
+  }
+  assert.equal(extrasParentMedia(extra)?.id, 112641)
+  assert.equal(resolveExtrasParentSeasonHint(extra, { episodes: { 1: { seasonNumber: 2 } } }), 2)
+  assert.equal(resolveExtrasParentSeasonHint(extra, null), null)
+})
 await okAsync('an extras entry that declares a season does not take a different season pack', async () => {
   // The season half of the same fact. AniList files one extras entry per season, so a pack that
   // names a season is naming which of them it carries — `Yuru Camp△ SEASON 2 OVA` was taking
@@ -10455,6 +10637,23 @@ await okAsync('an extras entry that declares a season does not take a different 
   })
   const kag = '[Cat66] Kaguya-sama wa Kokurasetai S2 - OVA - 1080p WEB H.265 DDP2.0 (AMZN)'
   assert.equal((await resolveReleaseToTarget(await parseReleaseTitle(kag), kaguya, { host: 'nyaa', releaseTitle: kag })).ok, true)
+
+  // When the direct AniList parent mapping establishes the otherwise silent association, it
+  // becomes a real season fact. This is the counterpart of the generic fallback above:
+  // Kaguya's parent is season 2, whereas the original One Punch Man OVA's parent is season 1.
+  const kaguyaParentS2 = { ...kaguya, extrasParentSeasonHint: 2 }
+  const kagS1 = '[Cat66] Kaguya-sama wa Kokurasetai S1 - OVA - 1080p WEB H.265 DDP2.0 (AMZN)'
+  assert.equal((await resolveReleaseToTarget(await parseReleaseTitle(kag), kaguyaParentS2, { host: 'nyaa', releaseTitle: kag })).ok, true)
+  assert.equal((await resolveReleaseToTarget(await parseReleaseTitle(kagS1), kaguyaParentS2, { host: 'nyaa', releaseTitle: kagS1 })).ok, false)
+
+  const onePunchS1 = tgt({
+    nextEpisode: 1, latestAired: 1, format: 'OVA', extrasParentSeasonHint: 1, year: 2015,
+    titles: expandTitleVariants(['One Punch Man OVA', 'One-Punch Man OVA']).titles
+  })
+  const onePunchS1Pack = '[sam] One Punch Man Season 1 (S01) + OVA (BD 1080p HEVC x265 10-bit FLAC)'
+  const onePunchS2Pack = '[sam] One Punch Man Season 2 (S02) + OVA (BD 1080p HEVC x265 10-bit FLAC)'
+  assert.equal((await resolveReleaseToTarget(await parseReleaseTitle(onePunchS1Pack), onePunchS1, { host: 'nyaa', releaseTitle: onePunchS1Pack })).ok, true)
+  assert.equal((await resolveReleaseToTarget(await parseReleaseTitle(onePunchS2Pack), onePunchS1, { host: 'nyaa', releaseTitle: onePunchS2Pack })).ok, false)
 
   // A pack spanning several seasons names none of them, and ani.zip numbers extras among the
   // seasons — `High School DxD OAD` arrives as season 15 on a four-season franchise.

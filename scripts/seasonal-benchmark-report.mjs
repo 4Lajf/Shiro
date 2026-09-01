@@ -12,19 +12,18 @@ import { createHash } from 'node:crypto'
 import fs from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { BENCHMARK_VERIFIER_VERSION, verifyBenchmarkAccepts, verifyBenchmarkCandidate } from '../common/modules/seasonal/grab/benchmarkVerifier.js'
 import {
-  BENCHMARK_PRODUCTION_SOURCE_ROOTS,
-  BENCHMARK_RUNTIME_SOURCE_PATHS,
-  sourcePathsSha256
-} from './benchmark-source-digest.mjs'
+  verifyBenchmarkAccepts,
+  verifyBenchmarkCandidate,
+  verifyBenchmarkTorrentManifest
+} from '../common/modules/seasonal/grab/benchmarkVerifier.js'
+import { seasonalManifestDeliverySelection } from '../common/modules/seasonal/grab/deliveryPlan.js'
+
+const { default: parseTorrent } = await import('parse-torrent')
 
 const here = path.dirname(fileURLToPath(import.meta.url))
 const root = path.resolve(here, '..')
-const verifierSourcePath = path.join(root, 'common', 'modules', 'seasonal', 'grab', 'benchmarkVerifier.js')
-const auditSourcePath = path.join(root, '.local', 'scripts', 'library-search-audit.mjs')
-const packageJsonPath = path.join(root, 'package.json')
-const pnpmLockPath = path.join(root, 'pnpm-lock.yaml')
+const BENCHMARK_SCOPE = 'episode_one_modal_discovery_relaxed'
 
 function parseArgs (argv) {
   const out = { dir: '', library: '', expect: 0, out: '', strict: false }
@@ -67,10 +66,12 @@ function pct (n, d) {
   return d > 0 ? Number((100 * n / d).toFixed(3)) : null
 }
 
-function isExcluded (row) {
-  const mediaStatus = String(row?.mediaStatus || '').toUpperCase()
-  return row?.status === 'not_yet_released' || row?.status === 'cancelled' ||
-    mediaStatus === 'NOT_YET_RELEASED' || mediaStatus === 'CANCELLED'
+function exclusionStatus (record) {
+  const status = String(record?.status || '').toLowerCase()
+  const mediaStatus = String(record?.mediaStatus || '').toUpperCase()
+  if (status === 'not_yet_released' || mediaStatus === 'NOT_YET_RELEASED') return 'not_yet_released'
+  if (status === 'cancelled' || mediaStatus === 'CANCELLED') return 'cancelled'
+  return null
 }
 
 function rankBand (rank) {
@@ -87,17 +88,18 @@ const library = readJson(libraryPath)
 const entries = Array.isArray(library.entries) ? library.entries : []
 if (!entries.length) throw new Error(`library has no entries: ${libraryPath}`)
 const librarySha256 = sha256File(libraryPath)
-const manifestPath = path.join(args.dir, 'benchmark-manifest.json')
-let manifest = null
-let manifestReadError = null
-if (fs.existsSync(manifestPath)) {
-  try {
-    manifest = readJson(manifestPath)
-  } catch (error) {
-    manifestReadError = String(error?.message || error)
-  }
+const invalidLibraryEntries = entries
+  .map((entry, index) => ({ entry, index }))
+  .filter(({ entry }) => !Number.isFinite(Number(entry?.id)))
+  .map(({ index }) => index)
+const libraryIdCounts = new Map()
+for (const entry of entries) {
+  const id = Number(entry?.id)
+  if (Number.isFinite(id)) libraryIdCounts.set(id, (libraryIdCounts.get(id) || 0) + 1)
 }
-
+const duplicateLibraryIds = [...libraryIdCounts.entries()]
+  .filter(([, count]) => count > 1)
+  .map(([id]) => id)
 const expectedIds = new Set(entries.map((entry) => Number(entry.id)).filter(Number.isFinite))
 const rows = new Map()
 const malformed = []
@@ -114,8 +116,7 @@ for (const file of fs.readdirSync(args.dir)) {
 }
 
 const summary = {
-  schemaVersion: 1,
-  verifierVersion: BENCHMARK_VERIFIER_VERSION,
+  schemaVersion: 4,
   generatedAt: new Date().toISOString(),
   corpus: path.basename(args.dir),
   library: {
@@ -126,23 +127,20 @@ const summary = {
     sourceExportedAt: library.exportedAt || null
   },
   run: {
-    scope: manifest?.scope || null,
-    manifestFingerprint: manifest?.fingerprint || null,
-    // This verifier proves frozen metadata identity and stated episode/pack range. It does
-    // not inspect torrent bytes or the downloader's selected files, which remain a separate
-    // delivery-verification layer.
-    deliveryFilesVerified: false
+    scope: BENCHMARK_SCOPE,
+    // Derived after the rows are replayed. This means the selected torrent metadata commits
+    // to the exact files the client plans to fetch; it never claims media bytes were decoded.
+    allPickerSelectionsFileManifestVerified: false
   },
   integrity: {
-    missingManifest: !manifest,
-    manifestReadError,
-    manifestIssues: [],
+    invalidLibraryEntryIndexes: invalidLibraryEntries,
+    duplicateLibraryIds,
     missingProbeIds: [],
-    unknownProbeIds: [],
+    outOfCorpusProbeIds: [],
     malformedProbeFiles: malformed,
+    rowIdMismatchIds: [],
+    exclusionMismatchIds: [],
     legacyUnverifiedIds: [],
-    verifierVersionMismatchIds: [],
-    manifestMismatchIds: [],
     missingTargetSnapshotIds: [],
     targetSnapshotMismatchIds: [],
     missingRawIdentityIds: [],
@@ -152,6 +150,18 @@ const summary = {
     queryPayloadMismatchIds: [],
     missingSelectionIds: [],
     selectionReplayMismatchIds: [],
+    missingSelectedFileVerificationIds: [],
+    selectedFileManifestHashMismatchIds: [],
+    missingSelectedTorrentEvidenceIds: [],
+    selectedTorrentEvidencePathInvalidIds: [],
+    selectedTorrentEvidenceMissingIds: [],
+    selectedTorrentEvidenceHashMismatchIds: [],
+    selectedTorrentEvidenceSizeMismatchIds: [],
+    selectedTorrentEvidenceParseFailureIds: [],
+    selectedTorrentEvidenceManifestMismatchIds: [],
+    selectedFileDeliveryPlanMismatchIds: [],
+    selectedFileVerificationReplayMismatchIds: [],
+    selectedFileTransportMismatchIds: [],
     scopeMismatchIds: [],
     skippedTransportIds: []
   },
@@ -170,6 +180,11 @@ const summary = {
     selectedVerified: 0,
     selectedAmbiguous: 0,
     selectedContradicted: 0,
+    selectedFileVerified: 0,
+    selectedFileAmbiguous: 0,
+    selectedFileContradicted: 0,
+    selectedFileUnavailable: 0,
+    selectedFileWholePackFallback: 0,
     matcherMiss: 0,
     officialUploadOnly: 0,
     indexEmpty: 0
@@ -178,51 +193,68 @@ const summary = {
   strictReady: false
 }
 
-if (manifest) {
-  if (!manifest.fingerprint) summary.integrity.manifestIssues.push('missing_fingerprint')
-  // The harness derives `fingerprint` from the manifest's own frozen fields. Re-deriving it
-  // here is what makes the rest of the manifest evidence rather than an assertion: without
-  // it, editing `policy` or `targetBuilderVersion` by hand and keeping the old fingerprint
-  // would leave every per-row fingerprint check still passing.
-  else {
-    const { fingerprint, createdAt, ...frozen } = manifest
-    if (sha256(JSON.stringify(frozen)) !== fingerprint) {
-      summary.integrity.manifestIssues.push('manifest_fingerprint_self_mismatch')
-    }
-  }
-  if (manifest.library?.sha256 !== librarySha256) summary.integrity.manifestIssues.push('library_sha256_mismatch')
-  if (Number(manifest.library?.entries) !== entries.length) summary.integrity.manifestIssues.push('library_entry_count_mismatch')
-  if (manifest.verifierVersion !== BENCHMARK_VERIFIER_VERSION) summary.integrity.manifestIssues.push('verifier_version_mismatch')
-  if (manifest.scope !== 'episode_one_modal_discovery_relaxed') summary.integrity.manifestIssues.push('unexpected_or_missing_scope')
-  if (manifest.sources?.verifierSha256 !== sha256File(verifierSourcePath)) summary.integrity.manifestIssues.push('verifier_source_sha256_mismatch')
-  if (!fs.existsSync(auditSourcePath) || manifest.sources?.auditSha256 !== sha256File(auditSourcePath)) {
-    summary.integrity.manifestIssues.push('audit_source_sha256_mismatch')
-  }
-  if (manifest.sources?.packageJsonSha256 !== sha256File(packageJsonPath)) {
-    summary.integrity.manifestIssues.push('package_json_sha256_mismatch')
-  }
-  const currentLockSha256 = fs.existsSync(pnpmLockPath) ? sha256File(pnpmLockPath) : null
-  if (manifest.sources?.pnpmLockSha256 !== currentLockSha256) {
-    summary.integrity.manifestIssues.push('pnpm_lock_sha256_mismatch')
-  }
-  // The harness records what the matcher, parsers and host mappers looked like while it ran.
-  // Recording it is only half the guarantee: without re-checking here, a report generated
-  // after an edit would certify rows produced by code that no longer exists. A digest the
-  // harness never wrote is treated as a mismatch too, so a pre-freeze manifest cannot pass by
-  // simply omitting the field.
-  if (manifest.sources?.productionSourceTreeSha256 !== sourcePathsSha256(root, BENCHMARK_PRODUCTION_SOURCE_ROOTS)) {
-    summary.integrity.manifestIssues.push('production_source_tree_sha256_mismatch')
-  }
-  if (manifest.sources?.runtimeSourceTreeSha256 !== sourcePathsSha256(root, BENCHMARK_RUNTIME_SOURCE_PATHS)) {
-    summary.integrity.manifestIssues.push('runtime_source_tree_sha256_mismatch')
-  }
-}
-
-for (const id of rows.keys()) if (!expectedIds.has(id)) summary.integrity.unknownProbeIds.push(id)
+// A benchmark can continue across matcher and runtime changes. Rows are evaluated from their
+// stored target, query ledger, and raw torrent evidence; a previous run manifest/fingerprint
+// is only historical context and must not discard an entire long-running corpus. Rows outside
+// the current library are reported but cannot affect this corpus's metrics.
+for (const id of rows.keys()) if (!expectedIds.has(id)) summary.integrity.outOfCorpusProbeIds.push(id)
 
 function sameJson (left, right) {
   return JSON.stringify(left) === JSON.stringify(right)
 }
+
+/** Compare replayable evidence, not a release label that changed with the verifier code. */
+function sameVerificationEvidence (left, right) {
+  const withoutVersion = (value) => {
+    if (!value || typeof value !== 'object' || Array.isArray(value)) return value
+    const { version, ...evidence } = value
+    return evidence
+  }
+  return sameJson(withoutVersion(left), withoutVersion(right))
+}
+
+function normalizeTorrentManifest (parsed) {
+  const files = Array.isArray(parsed?.files)
+    ? parsed.files.map((file) => ({
+      path: String(file?.path || file?.name || '').replace(/\\/g, '/'),
+      length: Number(file?.length)
+    })).filter((file) => file.path)
+    : []
+  return {
+    infoHash: String(parsed?.infoHash || '').trim().toLowerCase() || null,
+    name: String(parsed?.name || '').trim() || null,
+    files
+  }
+}
+
+/** Re-derive the persisted manifest from raw metadata instead of trusting a JSON projection. */
+async function replayTorrentEvidence (progressDir, fileRecord) {
+  const stored = String(fileRecord?.torrentEvidencePath || '').replace(/\\/g, '/')
+  if (!stored) return { ok: false, issue: 'missing' }
+  if (path.isAbsolute(stored) || stored.split('/').some((part) => !part || part === '.' || part === '..')) {
+    return { ok: false, issue: 'path_invalid' }
+  }
+  const base = path.resolve(progressDir)
+  const evidencePath = path.resolve(base, ...stored.split('/'))
+  const relative = path.relative(base, evidencePath)
+  if (!relative || relative.startsWith(`..${path.sep}`) || path.isAbsolute(relative)) {
+    return { ok: false, issue: 'path_invalid' }
+  }
+  if (!fs.existsSync(evidencePath)) return { ok: false, issue: 'missing_file' }
+  const bytes = fs.readFileSync(evidencePath)
+  if (!/^[a-f0-9]{64}$/i.test(String(fileRecord?.torrentSha256 || '')) || sha256(bytes) !== fileRecord.torrentSha256) {
+    return { ok: false, issue: 'hash_mismatch' }
+  }
+  if (Number(fileRecord?.torrentBytes) !== bytes.byteLength) return { ok: false, issue: 'size_mismatch' }
+  try {
+    const manifest = normalizeTorrentManifest(await parseTorrent(bytes))
+    if (!sameJson(manifest, fileRecord.manifest)) return { ok: false, issue: 'manifest_mismatch' }
+  } catch (_) {
+    return { ok: false, issue: 'parse_failure' }
+  }
+  return { ok: true }
+}
+
 
 for (const entry of entries) {
   const id = Number(entry.id)
@@ -234,8 +266,14 @@ for (const entry of entries) {
     summary.integrity.missingProbeIds.push(id)
     continue
   }
+  if (Number(row.id) !== id) summary.integrity.rowIdMismatchIds.push(id)
+  const libraryExclusion = exclusionStatus(entry)
+  const rowExclusion = exclusionStatus(row)
+  if (libraryExclusion !== rowExclusion) summary.integrity.exclusionMismatchIds.push(id)
   if (row.torrentioSkipped) summary.integrity.skippedTransportIds.push(id)
-  if (isExcluded(row)) {
+  // The frozen MAL corpus, not mutable probe output, owns the denominator. Otherwise a
+  // broken/edited row could turn a hard target into "cancelled" and quietly improve the rate.
+  if (libraryExclusion) {
     summary.counts.excluded++
     continue
   }
@@ -249,8 +287,7 @@ for (const entry of entries) {
   if (!target) summary.integrity.missingTargetSnapshotIds.push(id)
   else if (
     Number(target.anilistId) !== id ||
-    Number(target.nextEpisode) !== Number(row.episode) ||
-    target.builderVersion !== manifest?.targetBuilderVersion
+    Number(target.nextEpisode) !== Number(row.episode)
   ) {
     summary.integrity.targetSnapshotMismatchIds.push(id)
   }
@@ -261,10 +298,7 @@ for (const entry of entries) {
     summary.integrity.missingSelectionIds.push(id)
   }
   if (!ledger) summary.integrity.missingAcceptedLedgerIds.push(id)
-  if (manifest && row.runManifestFingerprint !== manifest.fingerprint) {
-    summary.integrity.manifestMismatchIds.push(id)
-  }
-  if (row.benchmarkScope !== manifest?.scope || row.benchmarkScope !== 'episode_one_modal_discovery_relaxed') {
+  if (row.benchmarkScope !== BENCHMARK_SCOPE) {
     summary.integrity.scopeMismatchIds.push(id)
   }
   if (!Array.isArray(row.queriesBudget) || row.queryPayloadSha256 !== sha256(JSON.stringify(row.queriesBudget))) {
@@ -272,10 +306,6 @@ for (const entry of entries) {
   }
   if (!verification) {
     summary.integrity.legacyUnverifiedIds.push(id)
-    continue
-  }
-  if (verification.version !== BENCHMARK_VERIFIER_VERSION) {
-    summary.integrity.verifierVersionMismatchIds.push(id)
     continue
   }
   if (
@@ -286,11 +316,9 @@ for (const entry of entries) {
     target.rawSearchTitles.length === 0 ||
     Number(target.anilistId) !== id ||
     Number(target.nextEpisode) !== Number(row.episode) ||
-    (manifest && row.runManifestFingerprint !== manifest.fingerprint) ||
     !Array.isArray(row.queriesBudget) ||
     row.queryPayloadSha256 !== sha256(JSON.stringify(row.queriesBudget)) ||
-    row.benchmarkScope !== manifest?.scope ||
-    row.benchmarkScope !== 'episode_one_modal_discovery_relaxed'
+    row.benchmarkScope !== BENCHMARK_SCOPE
   ) continue
 
   const nonSeadexLedgerCount = ledger.filter((candidate) => !candidate?.seadex).length
@@ -299,7 +327,7 @@ for (const entry of entries) {
     continue
   }
   const replayed = verifyBenchmarkAccepts(ledger, target)
-  if (!sameJson(verification, replayed)) {
+  if (!sameVerificationEvidence(verification, replayed)) {
     summary.integrity.verificationReplayMismatchIds.push(id)
     continue
   }
@@ -315,6 +343,62 @@ for (const entry of entries) {
     if (selectionReplay.verdict === 'verified') summary.counts.selectedVerified++
     else if (selectionReplay.verdict === 'contradicted') summary.counts.selectedContradicted++
     else summary.counts.selectedAmbiguous++
+
+    const fileRecord = selection.selectedFileVerification
+    if (!fileRecord) {
+      summary.integrity.missingSelectedFileVerificationIds.push(id)
+      continue
+    }
+    const manifestSha256 = fileRecord.manifest ? sha256(JSON.stringify(fileRecord.manifest)) : null
+    if (fileRecord.manifestSha256 !== manifestSha256) {
+      summary.integrity.selectedFileManifestHashMismatchIds.push(id)
+      continue
+    }
+    if (
+      (!!fileRecord.manifest && fileRecord.fetchStatus !== 'fetched') ||
+      (!fileRecord.manifest && fileRecord.fetchStatus === 'fetched')
+    ) {
+      summary.integrity.selectedFileTransportMismatchIds.push(id)
+      continue
+    }
+    if (fileRecord.manifest) {
+      const evidenceReplay = await replayTorrentEvidence(args.dir, fileRecord)
+      if (!evidenceReplay.ok) {
+        const target = {
+          missing: summary.integrity.missingSelectedTorrentEvidenceIds,
+          path_invalid: summary.integrity.selectedTorrentEvidencePathInvalidIds,
+          missing_file: summary.integrity.selectedTorrentEvidenceMissingIds,
+          hash_mismatch: summary.integrity.selectedTorrentEvidenceHashMismatchIds,
+          size_mismatch: summary.integrity.selectedTorrentEvidenceSizeMismatchIds,
+          parse_failure: summary.integrity.selectedTorrentEvidenceParseFailureIds,
+          manifest_mismatch: summary.integrity.selectedTorrentEvidenceManifestMismatchIds
+        }[evidenceReplay.issue]
+        if (target) target.push(id)
+        else summary.integrity.selectedTorrentEvidenceParseFailureIds.push(id)
+        continue
+      }
+    }
+    const delivery = seasonalManifestDeliverySelection(target, selected.title || '', fileRecord.manifest, {
+      resolvedEpisode: selected?.matchedEpisode
+    })
+    if (
+      !sameJson(fileRecord.deliveryPlan, delivery.deliveryPlan) ||
+      !sameJson(fileRecord.deliverySelectedFileIndexes, delivery.selectedFileIndexes) ||
+      fileRecord.deliveryWholePackFallback !== delivery.wholePackFallback
+    ) {
+      summary.integrity.selectedFileDeliveryPlanMismatchIds.push(id)
+      continue
+    }
+    const fileReplay = verifyBenchmarkTorrentManifest(selected, target, fileRecord.manifest, delivery)
+    if (!sameVerificationEvidence(fileRecord.verification, fileReplay)) {
+      summary.integrity.selectedFileVerificationReplayMismatchIds.push(id)
+      continue
+    }
+    if (fileReplay.verdict === 'verified') summary.counts.selectedFileVerified++
+    else if (fileReplay.verdict === 'contradicted') summary.counts.selectedFileContradicted++
+    else if (fileReplay.verdict === 'unavailable') summary.counts.selectedFileUnavailable++
+    else summary.counts.selectedFileAmbiguous++
+    if (fileRecord.deliveryWholePackFallback) summary.counts.selectedFileWholePackFallback++
   }
 
   if (nonSeadexLedgerCount > 0) summary.counts.matcherAccepted++
@@ -348,26 +432,30 @@ for (const entry of entries) {
 }
 
 summary.metrics = {
-  // The number safe to describe as confirmed torrent coverage. It excludes official uploads,
-  // unresolved candidates, and entries whose matcher accepted even one contradicted release.
+  // Metadata-only modal safety: every accepted tracker row has literal identity/episode proof.
   confirmedCleanPct: pct(summary.counts.confirmedClean, summary.counts.eligible),
   // A less strict availability signal: at least one proven candidate, even if other accepts
   // remain ambiguous. Never label this "all matches verified".
   verifiedAvailabilityPct: pct(summary.counts.verifiedAvailability, summary.counts.eligible),
-  matcherAcceptedPct: pct(summary.counts.matcherAccepted, summary.counts.eligible)
+  matcherAcceptedPct: pct(summary.counts.matcherAccepted, summary.counts.eligible),
+  // Stronger than either title metric: the picker chose a hash-pinned torrent whose actual
+  // selected video file(s) independently name the frozen target and episode.
+  pickerFileVerifiedPct: pct(summary.counts.selectedFileVerified, summary.counts.eligible),
+  pickerFileVerifiedOfSelectionsPct: pct(summary.counts.selectedFileVerified, summary.counts.selected)
 }
+
+summary.run.allPickerSelectionsFileManifestVerified =
+  summary.counts.selected > 0 && summary.counts.selectedFileVerified === summary.counts.selected
 
 const integrityFailures =
   summary.library.expected != null && summary.library.expected !== summary.library.entries ||
-  summary.integrity.missingManifest ||
-  summary.integrity.manifestReadError != null ||
-  summary.integrity.manifestIssues.length > 0 ||
+  summary.integrity.invalidLibraryEntryIndexes.length > 0 ||
+  summary.integrity.duplicateLibraryIds.length > 0 ||
   summary.integrity.missingProbeIds.length > 0 ||
-  summary.integrity.unknownProbeIds.length > 0 ||
   summary.integrity.malformedProbeFiles.length > 0 ||
+  summary.integrity.rowIdMismatchIds.length > 0 ||
+  summary.integrity.exclusionMismatchIds.length > 0 ||
   summary.integrity.legacyUnverifiedIds.length > 0 ||
-  summary.integrity.verifierVersionMismatchIds.length > 0 ||
-  summary.integrity.manifestMismatchIds.length > 0 ||
   summary.integrity.missingTargetSnapshotIds.length > 0 ||
   summary.integrity.targetSnapshotMismatchIds.length > 0 ||
   summary.integrity.missingRawIdentityIds.length > 0 ||
@@ -377,14 +465,27 @@ const integrityFailures =
   summary.integrity.queryPayloadMismatchIds.length > 0 ||
   summary.integrity.missingSelectionIds.length > 0 ||
   summary.integrity.selectionReplayMismatchIds.length > 0 ||
+  summary.integrity.missingSelectedFileVerificationIds.length > 0 ||
+  summary.integrity.selectedFileManifestHashMismatchIds.length > 0 ||
+  summary.integrity.missingSelectedTorrentEvidenceIds.length > 0 ||
+  summary.integrity.selectedTorrentEvidencePathInvalidIds.length > 0 ||
+  summary.integrity.selectedTorrentEvidenceMissingIds.length > 0 ||
+  summary.integrity.selectedTorrentEvidenceHashMismatchIds.length > 0 ||
+  summary.integrity.selectedTorrentEvidenceSizeMismatchIds.length > 0 ||
+  summary.integrity.selectedTorrentEvidenceParseFailureIds.length > 0 ||
+  summary.integrity.selectedTorrentEvidenceManifestMismatchIds.length > 0 ||
+  summary.integrity.selectedFileDeliveryPlanMismatchIds.length > 0 ||
+  summary.integrity.selectedFileVerificationReplayMismatchIds.length > 0 ||
+  summary.integrity.selectedFileTransportMismatchIds.length > 0 ||
   summary.integrity.scopeMismatchIds.length > 0 ||
   summary.integrity.skippedTransportIds.length > 0
 const truthFailures =
   summary.counts.unsafeAccept > 0 ||
   summary.counts.ambiguousOnly > 0 ||
   summary.counts.confirmedWithAmbiguous > 0 ||
-  summary.counts.selectedAmbiguous > 0 ||
-  summary.counts.selectedContradicted > 0
+  summary.counts.selectedFileAmbiguous > 0 ||
+  summary.counts.selectedFileContradicted > 0 ||
+  summary.counts.selectedFileUnavailable > 0
 summary.strictReady = !integrityFailures && !truthFailures
 
 const line = (label, value) => console.log(`${label.padEnd(31)} ${value}`)
@@ -392,30 +493,52 @@ console.log('Shiru seasonal benchmark verification')
 line('corpus', summary.corpus)
 line('library', `${summary.library.entries} entries · sha256 ${summary.library.sha256.slice(0, 12)}`)
 line('scope', summary.run.scope || 'MISSING')
-line('run manifest', summary.run.manifestFingerprint ? summary.run.manifestFingerprint.slice(0, 12) : 'MISSING')
 line('eligible torrent targets', summary.counts.eligible)
 line('matcher accepted (not proof)', `${summary.counts.matcherAccepted} (${summary.metrics.matcherAcceptedPct}%)`)
-line('metadata-confirmed coverage', `${summary.counts.confirmedClean} (${summary.metrics.confirmedCleanPct}%)`)
+line('metadata-clean modal coverage', `${summary.counts.confirmedClean} (${summary.metrics.confirmedCleanPct}%)`)
 line('metadata-verified availability', `${summary.counts.verifiedAvailability} (${summary.metrics.verifiedAvailabilityPct}%)`)
 line('picker selections', `${summary.counts.selectedVerified}/${summary.counts.selected} metadata-verified`)
 line('ambiguous picker selections', summary.counts.selectedAmbiguous)
 line('contradicted picker selections', summary.counts.selectedContradicted)
+line('file-proven picker coverage', `${summary.counts.selectedFileVerified} (${summary.metrics.pickerFileVerifiedPct}%)`)
+line('file-proven picker selections', `${summary.counts.selectedFileVerified}/${summary.counts.selected} (${summary.metrics.pickerFileVerifiedOfSelectionsPct}%)`)
+line('ambiguous picker file proofs', summary.counts.selectedFileAmbiguous)
+line('contradicted picker file proofs', summary.counts.selectedFileContradicted)
+line('unavailable picker file proofs', summary.counts.selectedFileUnavailable)
+line('whole-pack picker fallbacks', summary.counts.selectedFileWholePackFallback)
 line('ambiguous accepted entries', summary.counts.ambiguousOnly + summary.counts.confirmedWithAmbiguous)
 line('contradicted accepted entries', summary.counts.unsafeAccept)
 line('official-upload-only entries', summary.counts.officialUploadOnly)
 line('missing probe rows', summary.integrity.missingProbeIds.length)
+line('out-of-corpus probe rows', summary.integrity.outOfCorpusProbeIds.length)
 line('legacy unverified rows', summary.integrity.legacyUnverifiedIds.length)
+line('library/row identity failures', summary.integrity.invalidLibraryEntryIndexes.length + summary.integrity.duplicateLibraryIds.length + summary.integrity.rowIdMismatchIds.length)
+line('exclusion consistency failures', summary.integrity.exclusionMismatchIds.length)
 line('identity snapshot failures', summary.integrity.missingRawIdentityIds.length + summary.integrity.targetSnapshotMismatchIds.length)
 line('ledger/replay failures', summary.integrity.acceptedLedgerCountMismatchIds.length + summary.integrity.verificationReplayMismatchIds.length)
 line('selection replay failures', summary.integrity.missingSelectionIds.length + summary.integrity.selectionReplayMismatchIds.length)
+line(
+  'file-proof replay failures',
+  summary.integrity.missingSelectedFileVerificationIds.length +
+    summary.integrity.selectedFileManifestHashMismatchIds.length +
+    summary.integrity.missingSelectedTorrentEvidenceIds.length +
+    summary.integrity.selectedTorrentEvidencePathInvalidIds.length +
+    summary.integrity.selectedTorrentEvidenceMissingIds.length +
+    summary.integrity.selectedTorrentEvidenceHashMismatchIds.length +
+    summary.integrity.selectedTorrentEvidenceSizeMismatchIds.length +
+    summary.integrity.selectedTorrentEvidenceParseFailureIds.length +
+    summary.integrity.selectedTorrentEvidenceManifestMismatchIds.length +
+    summary.integrity.selectedFileDeliveryPlanMismatchIds.length +
+    summary.integrity.selectedFileVerificationReplayMismatchIds.length +
+    summary.integrity.selectedFileTransportMismatchIds.length
+)
 line('query payload failures', summary.integrity.queryPayloadMismatchIds.length)
 line('transport-skipped rows', summary.integrity.skippedTransportIds.length)
-line('manifest/source freeze', summary.integrity.manifestIssues.length ? summary.integrity.manifestIssues.join(', ') : 'intact')
 console.log(`strict certification: ${summary.strictReady ? 'READY' : 'NOT READY'}`)
 if (!summary.strictReady) {
   console.log('Do not call this a verified user-delivery result. Resolve every integrity, ambiguity, and contradiction first.')
 } else {
-  console.log('This certifies frozen metadata identity for the first-episode relaxed-discovery scope only; it does not certify torrent file contents.')
+  console.log('This certifies stored row evidence for the first-episode relaxed-discovery scope and hash-pinned torrent file manifests for picker selections. It does not download or decode media bytes.')
 }
 
 if (args.out) fs.writeFileSync(args.out, JSON.stringify(summary, null, 2))

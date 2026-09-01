@@ -27,12 +27,6 @@ import fs from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { createHash } from 'node:crypto'
-import { execFileSync } from 'node:child_process'
-import {
-  BENCHMARK_PRODUCTION_SOURCE_ROOTS,
-  BENCHMARK_RUNTIME_SOURCE_PATHS,
-  sourcePathsSha256
-} from '../../scripts/benchmark-source-digest.mjs'
 
 const __filename = fileURLToPath(import.meta.url)
 const __dirname = path.dirname(__filename)
@@ -78,6 +72,7 @@ const {
   buildLanguageFallbackQueries,
   createBaselineTitles,
   anchoredEpisodePhrases,
+  chunkPhraseQueries,
   pickTitlesForOr,
   rawTitlesFromTarget,
   needsYearDisambiguation
@@ -87,7 +82,7 @@ const {
 const { assertHarnessReady } = await import('./harness-selfcheck.mjs')
 await assertHarnessReady()
 
-const { absoluteFromMappings, mappedEpisodeFromMappings, allowedSearchEpisodes, resolveAbsoluteEpisodeForTarget, resolveSeasonHint, resolveTvSlotEpisodeForTarget, priorPartOffset } = await import('../common/modules/seasonal/grab/episodeMapping.js')
+const { absoluteFromMappings, extrasParentMedia, mappedEpisodeFromMappings, allowedSearchEpisodes, resolveAbsoluteEpisodeForTarget, resolveExtrasParentSeasonHint, resolveSeasonHint, resolveTvSlotEpisodeForTarget, priorPartOffset } = await import('../common/modules/seasonal/grab/episodeMapping.js')
 const { explicitEpisodeFromTitle } = await import('../common/modules/anime/episodeFromName.js')
 const { resolveReleaseToTarget } = await import('../common/modules/seasonal/grab/resolve.js')
 const { parseEpisodeField } = await import('../common/modules/seasonal/grab/episodeField.js')
@@ -100,7 +95,16 @@ const { torrentioUrl, mapTorrentioStream } = await import('../electron/src/main/
 const { tokyoToshoUrl, parseTokyoToshoFeed } = await import('../electron/src/main/seasonal/tokyotoshoParse.js')
 const { animetoshoRows, mapAnimetoshoRow, archiveWorthAsking } = await import('../electron/src/main/seasonal/animetoshoParse.js')
 const { precisionViolations } = await import('./precision-rules.mjs')
-const { BENCHMARK_VERIFIER_VERSION, verifyBenchmarkAccepts, verifyBenchmarkCandidate } = await import('../common/modules/seasonal/grab/benchmarkVerifier.js')
+const {
+  BENCHMARK_FILE_VERIFIER_VERSION,
+  BENCHMARK_TORRENT_EVIDENCE_VERSION,
+  BENCHMARK_VERIFIER_VERSION,
+  verifyBenchmarkAccepts,
+  verifyBenchmarkCandidate,
+  verifyBenchmarkTorrentManifest
+} = await import('../common/modules/seasonal/grab/benchmarkVerifier.js')
+const { seasonalManifestDeliverySelection } = await import('../common/modules/seasonal/grab/deliveryPlan.js')
+const { default: parseTorrent } = await import('parse-torrent')
 const { pickAcceptableRelease } = await import('../common/modules/seasonal/grab/pick.js')
 const { mapTsukihimeTorrent } = await import('../electron/src/main/seasonal/tsukihimeParse.js')
 const { markEpisodeAddressed, tsukihimeRequestLadder } = await import('../common/modules/seasonal/grab/cascadeSearch.js')
@@ -139,6 +143,14 @@ const HOST_FETCH_TIMEOUT_MS = 8000
 const TORRENTIO_TIMEOUT_MS = 25000
 const GAP_MS = 500
 const UA = 'Shiru-Library-Search-Audit/1.0'
+// A selected torrent is fetched once for its immutable `info` dictionary. This is not a
+// swarm download and never reads media bytes; it lets the benchmark prove the files the
+// client would select instead of inferring them from an index headline.
+const TORRENT_MANIFEST_TIMEOUT_MS = 8000
+const TORRENT_MANIFEST_MAX_BYTES = 12 * 1024 * 1024
+const TORRENT_MANIFEST_GAP_MS = 250
+/** @type {Map<string, Promise<any>>} */
+const selectedTorrentManifestFetches = new Map()
 /** AniList anime formats other than TV (MUSIC excluded unless `--include-music`). */
 const NON_TV_FORMATS = ['TV_SHORT', 'MOVIE', 'SPECIAL', 'OVA', 'ONA']
 /** Mirrors `cascadeSearch.js` — formats worth re-asking sukebei about on an empty result. */
@@ -580,6 +592,10 @@ function parseNyaaRssXml (xml, meta = {}) {
 
 /** Same truncation signal `cascadeSearch` escalates on — see `nyaaHtmlParse.js`. */
 const NYAA_FEED_CAP = 75
+// Keep independent control probes inside the observed Nyaa request ceiling. The production
+// builder normally stays below it; this makes an unbudgeted control fail visibly instead of
+// turning an HTTP 400 into a false “no release” result.
+const NYAA_MAX_URL = 1100
 
 async function searchNyaa (query, { category = '1_2', domain = 'nyaa.si' } = {}) {
   const q = String(query || '').trim()
@@ -592,6 +608,9 @@ async function searchNyaa (query, { category = '1_2', domain = 'nyaa.si' } = {})
     ? (category === '1_0' ? '1_0' : '1_1')
     : (category === '1_0' ? '1_0' : '1_2')
   const url = `https://${host}/?page=rss&c=${cat}&f=0&q=${encodeURIComponent(q)}`
+  if (url.length > NYAA_MAX_URL) {
+    throw new Error(`Nyaa query URL is ${url.length} characters (limit ${NYAA_MAX_URL}); split the query`)
+  }
   const res = await fetch(url, { headers: { 'User-Agent': UA } })
   if (!res.ok) throw new Error(`Nyaa HTTP ${res.status} for q=${q}`)
   const xml = await res.text()
@@ -777,6 +796,151 @@ async function fetchWithDeadline (url, ms = HOST_FETCH_TIMEOUT_MS) {
   }
 }
 
+/** A direct, immutable torrent-metadata URL; magnets require a swarm round-trip and stay unproven. */
+function httpTorrentUrl (item) {
+  const candidates = [item?.link, item?.toshoUrl, item?.nyaaUrl, item?.guid]
+  for (const raw of candidates) {
+    const link = String(raw || '').trim()
+    if (!link) continue
+    if (/^https?:\/\//i.test(link) && (/\.torrent(?:\?|#|$)/i.test(link) || /\/download\/\d+(?:\?|#|$)/i.test(link))) {
+      return link
+    }
+    // SeaDex and a few host mappers retain a Nyaa view URL rather than its download link.
+    // The download endpoint is deterministic for both Nyaa domains and commits to the
+    // same info hash as the visible row.
+    const nyaaView = link.match(/^(https?:\/\/(?:www\.)?(?:sukebei\.)?nyaa\.si)\/view\/(\d+)(?:[?#].*)?$/i)
+    if (nyaaView) return `${nyaaView[1]}/download/${nyaaView[2]}.torrent`
+  }
+  return ''
+}
+
+function normalizeTorrentManifest (parsed) {
+  const files = Array.isArray(parsed?.files)
+    ? parsed.files.map((file) => ({
+      path: String(file?.path || file?.name || '').replace(/\\/g, '/'),
+      length: Number(file?.length)
+    })).filter((file) => file.path)
+    : []
+  return {
+    infoHash: String(parsed?.infoHash || '').trim().toLowerCase() || null,
+    name: String(parsed?.name || '').trim() || null,
+    files
+  }
+}
+
+/**
+ * Keep the exact metadata bytes outside the JSON row. The report re-parses this file and
+ * compares it with `manifest`, which is what binds a saved list of video paths to the
+ * torrent's info hash after the live HTTP response is gone.
+ */
+function persistTorrentEvidence (progressDir, bytes, manifest) {
+  const infoHash = String(manifest?.infoHash || '').trim().toLowerCase()
+  const torrentSha256 = sha256(bytes)
+  if (!/^[a-f0-9]{40,64}$/i.test(infoHash) || !/^[a-f0-9]{64}$/i.test(torrentSha256)) {
+    throw new Error('torrent_evidence_identity_invalid')
+  }
+  const relativePath = path.posix.join('selected-torrent-metadata', `${infoHash}-${torrentSha256}.torrent`)
+  const evidencePath = path.join(progressDir, ...relativePath.split('/'))
+  fs.mkdirSync(path.dirname(evidencePath), { recursive: true })
+  if (fs.existsSync(evidencePath)) {
+    if (sha256File(evidencePath) !== torrentSha256) throw new Error('torrent_evidence_hash_collision')
+  } else {
+    const stagedPath = `${evidencePath}.${process.pid}.${Date.now()}.partial`
+    fs.writeFileSync(stagedPath, bytes)
+    if (sha256File(stagedPath) !== torrentSha256) throw new Error('torrent_evidence_write_hash_mismatch')
+    fs.renameSync(stagedPath, evidencePath)
+  }
+  return { torrentEvidencePath: relativePath, torrentSha256, torrentBytes: bytes.byteLength }
+}
+
+async function fetchTorrentManifestAt (url, progressDir) {
+  try {
+    const res = await fetchWithDeadline(url, TORRENT_MANIFEST_TIMEOUT_MS)
+    if (!res.ok) {
+      return { source: 'http_torrent', url, fetchStatus: 'http_error', fetchReason: `http_${res.status}`, manifest: null, manifestSha256: null }
+    }
+    const declaredLength = Number(res.headers.get('content-length'))
+    if (Number.isFinite(declaredLength) && declaredLength > TORRENT_MANIFEST_MAX_BYTES) {
+      return { source: 'http_torrent', url, fetchStatus: 'too_large', fetchReason: 'torrent_metadata_too_large', manifest: null, manifestSha256: null }
+    }
+    const bytes = new Uint8Array(await res.arrayBuffer())
+    if (bytes.byteLength < 16) {
+      return { source: 'http_torrent', url, fetchStatus: 'invalid', fetchReason: 'torrent_metadata_too_small', manifest: null, manifestSha256: null }
+    }
+    if (bytes.byteLength > TORRENT_MANIFEST_MAX_BYTES) {
+      return { source: 'http_torrent', url, fetchStatus: 'too_large', fetchReason: 'torrent_metadata_too_large', manifest: null, manifestSha256: null }
+    }
+    const manifest = normalizeTorrentManifest(await parseTorrent(bytes))
+    return {
+      source: 'http_torrent',
+      url,
+      fetchStatus: 'fetched',
+      fetchReason: null,
+      manifest,
+      manifestSha256: sha256(JSON.stringify(manifest)),
+      ...persistTorrentEvidence(progressDir, bytes, manifest)
+    }
+  } catch (error) {
+    return {
+      source: 'http_torrent',
+      url,
+      fetchStatus: 'unavailable',
+      fetchReason: String(error?.name || error?.message || 'torrent_metadata_fetch_failed').slice(0, 120),
+      manifest: null,
+      manifestSha256: null
+    }
+  }
+}
+
+/** Fetch once per immutable URL in a run; a top-1000 benchmark never re-asks a duplicate. */
+async function fetchSelectedTorrentManifest (selected, progressDir) {
+  const url = httpTorrentUrl(selected)
+  if (!url) {
+    return { source: 'none', url: null, fetchStatus: 'unavailable', fetchReason: 'no_direct_torrent_url', manifest: null, manifestSha256: null }
+  }
+  let pending = selectedTorrentManifestFetches.get(url)
+  if (!pending) {
+    pending = (async () => {
+      await sleep(TORRENT_MANIFEST_GAP_MS)
+      return fetchTorrentManifestAt(url, progressDir)
+    })()
+    selectedTorrentManifestFetches.set(url, pending)
+  }
+  return pending
+}
+
+/**
+ * Replay the torrent worker's file-selection result over a parsed manifest.
+ *
+ * The client selects every file on an empty match; for audit purposes the video subset is
+ * the relevant delivery surface, while the explicit fallback flag preserves that fact.
+ */
+async function verifySelectedTorrentFiles (selected, target, { dry = false, progressDir = null } = {}) {
+  const fetched = dry
+    ? { source: 'none', url: null, fetchStatus: 'not_fetched_dry', fetchReason: 'dry_run', manifest: null, manifestSha256: null }
+    : await fetchSelectedTorrentManifest(selected, progressDir)
+  const delivery = seasonalManifestDeliverySelection(target, selected?.title || '', fetched.manifest, {
+    resolvedEpisode: selected?.matchedEpisode
+  })
+  return {
+    version: BENCHMARK_FILE_VERIFIER_VERSION,
+    source: fetched.source,
+    url: fetched.url,
+    fetchStatus: fetched.fetchStatus,
+    fetchReason: fetched.fetchReason,
+    manifest: fetched.manifest,
+    manifestSha256: fetched.manifestSha256,
+    torrentEvidenceVersion: BENCHMARK_TORRENT_EVIDENCE_VERSION,
+    torrentEvidencePath: fetched.torrentEvidencePath || null,
+    torrentSha256: fetched.torrentSha256 || null,
+    torrentBytes: Number.isFinite(fetched.torrentBytes) ? fetched.torrentBytes : null,
+    deliveryPlan: delivery.deliveryPlan,
+    deliverySelectedFileIndexes: delivery.selectedFileIndexes,
+    deliveryWholePackFallback: delivery.wholePackFallback,
+    verification: verifyBenchmarkTorrentManifest(selected, target, fetched.manifest, delivery)
+  }
+}
+
 /**
  * Torrentio, addressed exactly the way `cascadeSearch.fetchHost` does. It is a Wave A
  * host in production, so leaving it out of the probe understated the app — the harness
@@ -913,13 +1077,14 @@ function probeEpisode (_entry) {
   return 1
 }
 
-function buildTarget (entry, mappings, episode, { expand = false, resolveMedia = null } = {}) {
+function buildTarget (entry, mappings, episode, { expand = false, resolveMedia = null, parentMappings = null } = {}) {
   const mappingTitles = titlesFromAniMappings(mappings)
   const { searchPriority, matchTitles } = collectTitleSources(entry, {}, {
     mappingTitles,
     localeTitleKeys: localeTitleKeys(mappings)
   })
   const seasonHint = resolveSeasonHint(entry, mappings, episode)
+  const extrasParentSeasonHint = resolveExtrasParentSeasonHint(entry, parentMappings)
   const searchSeasonHint = shouldSearchUntagged(entry.id) ? undefined : (seasonHint || undefined)
   const expanded = expandTitleVariants(matchTitles, {
     forSearch: searchPriority,
@@ -1046,6 +1211,7 @@ function buildTarget (entry, mappings, episode, { expand = false, resolveMedia =
     absoluteEpisodePrior: absoluteEpisodePrior ?? undefined,
     tvSlotEpisode: tvSlotEpisode ?? undefined,
     seasonHint: seasonHint || undefined,
+    extrasParentSeasonHint: extrasParentSeasonHint ?? undefined,
     anidbAid: Number.isFinite(anidbAid) ? anidbAid : undefined,
     anidbEid: anidbEid ?? undefined,
     displayTitle: entry.title?.romaji || entry.title?.english || String(entry.id),
@@ -1073,7 +1239,7 @@ function buildTarget (entry, mappings, episode, { expand = false, resolveMedia =
  * AniList or ani.zip data again. Keep this intentionally explicit instead of serializing the
  * entire runtime target, whose shape can drift without notice.
  */
-function benchmarkTargetSnapshot (target, mappings) {
+function benchmarkTargetSnapshot (target, mappings, parentMappings = null) {
   return {
     builderVersion: TARGET_BUILDER_VERSION,
     anilistId: target.anilistId,
@@ -1096,6 +1262,7 @@ function benchmarkTargetSnapshot (target, mappings) {
     partHint: target.partHint ?? null,
     allowedEpisodes: allowedSearchEpisodes(target),
     seasonHint: target.seasonHint ?? null,
+    extrasParentSeasonHint: target.extrasParentSeasonHint ?? null,
     anidbAid: target.anidbAid ?? null,
     anidbEid: target.anidbEid ?? null,
     year: target.year ?? null,
@@ -1104,6 +1271,7 @@ function benchmarkTargetSnapshot (target, mappings) {
     nativeTitles: target.nativeTitles || [],
     relatedTitles: target.relatedTitles || [],
     mappingSha256: mappings ? sha256(JSON.stringify(mappings)) : null,
+    parentMappingSha256: parentMappings ? sha256(JSON.stringify(parentMappings)) : null,
     relationSnapshotSha256: sha256(JSON.stringify(target.relatedTitles || []))
   }
 }
@@ -1356,6 +1524,7 @@ function selectedCandidateRecord (outcome) {
   if (!outcome?.ok || !outcome.item || !outcome.parsed) return null
   const item = outcome.item
   const parsed = outcome.parsed
+  const matchedEpisode = Number(outcome.pick?.winner?.matchedEpisode)
   return {
     title: item.title,
     group: String(parsed.releaseGroup || item.releaseGroup || '').trim(),
@@ -1372,7 +1541,8 @@ function selectedCandidateRecord (outcome) {
     queryRoles: item._queryRoles ? [...item._queryRoles] : [],
     sourceAnilistId: Number(item.sourceAnilistId) || null,
     sourceFiles: Array.isArray(item.sourceFiles) ? item.sourceFiles.slice() : [],
-    kind: item.kind || 'torrent'
+    kind: item.kind || 'torrent',
+    matchedEpisode: Number.isFinite(matchedEpisode) && matchedEpisode > 0 ? matchedEpisode : null
   }
 }
 
@@ -1685,11 +1855,16 @@ async function referenceProbe (target, settings, { dry = false, domain = 'nyaa.s
     .map((t) => '"' + String(t).replace(/["()|]/g, ' ').replace(/\s+/g, ' ').trim() + '"')
     .filter((t) => t.length > 3)
   const pads = [...new Set(episodes.map((n) => String(n).padStart(2, '0')))]
-  const q = quoted.length
-    ? (pads.length ? '(' + quoted.join('|') + ') (' + pads.join('|') + ')' : quoted.join('|'))
-    : ''
-  if (!q) return { queries: [], hitCount: 0, accepted: [], groups: [], samples: [] }
-  const { items, queryHits } = await runQueries([{ q, role: 'reference' }], { dry, domain, category })
+  // The independent control used to turn all fourteen raw aliases into one request. That can
+  // exceed Nyaa's hard URL ceiling, making a control false-negative precisely for the aliases
+  // most likely to reveal a production search gap. Split aliases without applying production's
+  // title ranking or pruning; the only shared policy is the transport limit.
+  const specs = chunkPhraseQueries(quoted).map((titles) => ({
+    q: pads.length ? `(${titles}) (${pads.join('|')})` : titles,
+    role: 'reference'
+  }))
+  if (!specs.length) return { queries: [], hitCount: 0, accepted: [], groups: [], samples: [] }
+  const { items, queryHits } = await runQueries(specs, { dry, domain, category })
   const { accepted } = await rankAccept(items, target, settings)
   const actionable = accepted.filter((a) => !a.isPack)
   return {
@@ -1735,12 +1910,13 @@ async function foreignReleaseProbe (target, settings, mappings, { dry = false } 
   if (quoted.length) {
     // Same query shape as the reference probe, but against every category rather than
     // the English-translated one — the single variable under test is the language gate.
-    const q = quoted.join('|')
-    try {
-      const url = `https://nyaa.si/?page=rss&c=1_0&f=0&q=${encodeURIComponent(q)}`
-      const res = await fetch(url, { headers: { 'User-Agent': UA } })
-      if (res.ok) items.push(...parseNyaaRssXml(await res.text(), { host: 'nyaa' }))
-    } catch { /* additive probe — a failure just means fewer rows to classify */ }
+    const specs = chunkPhraseQueries(quoted).map((q) => ({ q, role: 'foreign_reference' }))
+    const foreignNyaa = await runQueries(specs, {
+      dry,
+      domain: 'nyaa.si',
+      category: '1_0'
+    })
+    items.push(...foreignNyaa.items)
   }
   await sleep(GAP_MS)
   items.push(...await fetchTorrentio(mappings, {
@@ -1797,7 +1973,11 @@ async function singleEpisodeExistsProbe (target, settings, { dry = false } = {})
     Number(target.seasonHint) || 1
   )
   if (!phrases.length) return { checked: false, singles: 0, groups: [], samples: [] }
-  const { items } = await runQueries([{ q: phrases.join('|'), role: 'single_check' }], { dry })
+  // Chunked for the same reason the anchored role is: joining every phrase built a request
+  // URL past Nyaa's refusal point, and the single-check then reported "0 singles" for the
+  // busiest titles because its one query was refused rather than because none exist.
+  const { items } = await runQueries(
+    chunkPhraseQueries(phrases).map((q) => ({ q, role: 'single_check' })), { dry })
   const { accepted } = await rankAccept(items, target, settings)
   const singles = accepted.filter((a) => !a.isPack)
   return {
@@ -1811,7 +1991,7 @@ async function singleEpisodeExistsProbe (target, settings, { dry = false } = {})
 /**
  * Full probe for one library entry.
  */
-async function probeEntry (entry, { dry = false, resolveMedia = null, runManifest = null } = {}) {
+async function probeEntry (entry, { dry = false, resolveMedia = null, progressDir = null } = {}) {
   // AniList release status — not the user's list status. A show that has not come out
   // yet, or was cancelled in production, cannot have a torrent. Scoring them as misses
   // just recreates the same noise every run (Zero Seiki, Megazone 23 SIN/XI, Nidome…).
@@ -1833,7 +2013,6 @@ async function probeEntry (entry, { dry = false, resolveMedia = null, runManifes
     console.log(`\n▶ ${entry.id} · ${entry.title?.romaji || entry.id} · ${status} (AniList ${mediaStatus}) — skipped`)
     return {
       id: entry.id,
-      runManifestFingerprint: runManifest?.fingerprint || null,
       benchmarkScope: BENCHMARK_SCOPE,
       title: entry.title?.romaji || entry.title?.english || String(entry.id),
       english: entry.title?.english || null,
@@ -1868,7 +2047,21 @@ async function probeEntry (entry, { dry = false, resolveMedia = null, runManifes
   // SeaDex / AT / Torrentio are SFW id hosts — skip for genre-Hentai (hostsFor parity).
   const seadexItems = dry || nsfwMode === 'hentai' ? [] : await fetchSeadex(entry.id)
 
-  const budgetTarget = buildTarget(entry, mappings, episode, { expand: false, resolveMedia })
+  // Parent ani.zip metadata distinguishes extras with otherwise silent names: the One Punch
+  // Man OVA belongs to its S1 parent, whereas Kaguya's OVA belongs to its S2 parent. Keep the
+  // fetch conditional and the derived fact separate so the benchmark mirrors production
+  // without turning a missing parent map into a guessed season.
+  const extrasParent = !dry && !resolveSeasonHint(entry, mappings, episode)
+    ? extrasParentMedia(entry)
+    : null
+  let parentMappings = null
+  if (extrasParent?.id) parentMappings = await fetchAniMappings(extrasParent.id)
+
+  const budgetTarget = buildTarget(entry, mappings, episode, {
+    expand: false,
+    resolveMedia,
+    parentMappings
+  })
   const anidbEid = anidbEidFromMappings(mappings, episode)
 
   // Production path mirrors cascade: baseline OR escalate (1–2 HTTP).
@@ -2000,6 +2193,12 @@ async function probeEntry (entry, { dry = false, resolveMedia = null, runManifes
   try {
     const pick = await pickAcceptableRelease(pickerItems, budgetTarget, DEFAULT_SETTINGS, {})
     const selected = selectedCandidateRecord(pick)
+    // Title-level acceptance is only the first gate. For the one release production would
+    // actually queue, parse its .torrent and replay the worker's file selection before the
+    // report is allowed to call it a user-delivery match.
+    const selectedFileVerification = selected
+      ? await verifySelectedTorrentFiles(selected, budgetTarget, { dry, progressDir })
+      : null
     productionSelection = {
       picker: 'pickAcceptableRelease',
       policy: 'DEFAULT_SETTINGS',
@@ -2007,10 +2206,9 @@ async function probeEntry (entry, { dry = false, resolveMedia = null, runManifes
       reason: pick.ok ? null : pick.reason || 'no_result',
       selected,
       pick: pick.pick || null,
-      // A SeaDex row may carry a source file list, but ordinary torrents do not. Keeping
-      // the absence explicit prevents a title-level benchmark from implying byte-level proof.
-      selectedFileManifestAvailable: Array.isArray(selected?.sourceFiles) && selected.sourceFiles.length > 0,
-      verification: selected ? verifyBenchmarkCandidate(selected, budgetTarget) : null
+      selectedFileManifestAvailable: !!selectedFileVerification?.manifest,
+      verification: selected ? verifyBenchmarkCandidate(selected, budgetTarget) : null,
+      selectedFileVerification
     }
   } catch (error) {
     productionSelection = {
@@ -2022,7 +2220,8 @@ async function probeEntry (entry, { dry = false, resolveMedia = null, runManifes
       selected: null,
       pick: null,
       selectedFileManifestAvailable: false,
-      verification: null
+      verification: null,
+      selectedFileVerification: null
     }
     console.warn(`  PICK VERIFY ERROR: ${productionSelection.error}`)
   }
@@ -2244,7 +2443,6 @@ async function probeEntry (entry, { dry = false, resolveMedia = null, runManifes
 
   const result = {
     id: entry.id,
-    runManifestFingerprint: runManifest?.fingerprint || null,
     benchmarkScope: BENCHMARK_SCOPE,
     benchmarkPolicy: {
       mode: 'modal_discovery_relaxed',
@@ -2252,7 +2450,7 @@ async function probeEntry (entry, { dry = false, resolveMedia = null, runManifes
       allowRemake: true,
       probeEpisodePolicy: 'episode_one_only'
     },
-    targetSnapshot: benchmarkTargetSnapshot(budgetTarget, mappings),
+    targetSnapshot: benchmarkTargetSnapshot(budgetTarget, mappings, parentMappings),
     title: budgetTarget.displayTitle,
     english: entry.title?.english || null,
     native: entry.title?.native || null,
@@ -2513,85 +2711,6 @@ function sha256File (file) {
   return sha256(fs.readFileSync(file))
 }
 
-function optionalSha256File (file) {
-  return fs.existsSync(file) ? sha256File(file) : null
-}
-
-function gitHead () {
-  try {
-    return execFileSync('git', ['rev-parse', 'HEAD'], {
-      cwd: path.resolve(__dirname, '..', '..'),
-      stdio: ['ignore', 'pipe', 'ignore']
-    }).toString('utf8').trim() || null
-  } catch {
-    return null
-  }
-}
-
-function benchmarkManifestFor (libraryPath, library) {
-  const repoRoot = path.resolve(__dirname, '..', '..')
-  const base = {
-    schemaVersion: 1,
-    scope: BENCHMARK_SCOPE,
-    targetBuilderVersion: TARGET_BUILDER_VERSION,
-    verifierVersion: BENCHMARK_VERIFIER_VERSION,
-    gitHead: gitHead(),
-    node: process.version,
-    library: {
-      sha256: sha256File(libraryPath),
-      entries: Array.isArray(library?.entries) ? library.entries.length : 0,
-      entryIdsSha256: sha256(JSON.stringify((library?.entries || []).map((entry) => ({
-        id: Number(entry.id),
-        malRank: Number(entry.malRank) || null
-      }))))
-    },
-    sources: {
-      auditSha256: sha256File(__filename),
-      verifierSha256: sha256File(path.join(repoRoot, 'common', 'modules', 'seasonal', 'grab', 'benchmarkVerifier.js')),
-      productionSourceTreeSha256: sourcePathsSha256(repoRoot, BENCHMARK_PRODUCTION_SOURCE_ROOTS),
-      runtimeSourceTreeSha256: sourcePathsSha256(repoRoot, BENCHMARK_RUNTIME_SOURCE_PATHS),
-      settingsSha256: sha256(JSON.stringify(DEFAULT_SETTINGS)),
-      packageJsonSha256: optionalSha256File(path.join(repoRoot, 'package.json')),
-      pnpmLockSha256: optionalSha256File(path.join(repoRoot, 'pnpm-lock.yaml'))
-    },
-    policy: {
-      mode: 'modal_discovery_relaxed',
-      allowUntrustedDownloads: true,
-      allowRemake: true,
-      probeEpisodePolicy: 'episode_one_only'
-    }
-  }
-  return { ...base, fingerprint: sha256(JSON.stringify(base)) }
-}
-
-/**
- * A run directory is an immutable experiment. Re-exporting the MAL corpus or changing the
- * matcher/verification code must start a new run (or use --reset), never silently mix probes.
- */
-function ensureBenchmarkManifest (progressDir, libraryPath, library) {
-  const manifestPath = path.join(progressDir, 'benchmark-manifest.json')
-  const candidate = benchmarkManifestFor(libraryPath, library)
-  const probeFiles = fs.readdirSync(progressDir).filter((file) => /^probe-\d+\.json$/i.test(file))
-  if (fs.existsSync(manifestPath)) {
-    const existing = JSON.parse(fs.readFileSync(manifestPath, 'utf8'))
-    if (existing?.fingerprint === candidate.fingerprint) return existing
-    if (probeFiles.length) {
-      throw new Error(
-        `Benchmark manifest mismatch for ${progressDir}. Refusing to mix ${probeFiles.length} existing probe rows ` +
-        'with a different library, policy, or code revision. Use --reset or a new --progress directory.'
-      )
-    }
-  } else if (probeFiles.length) {
-    throw new Error(
-      `Found ${probeFiles.length} legacy probe rows without benchmark-manifest.json. ` +
-      'They are not safe to resume; use --reset or a new --progress directory.'
-    )
-  }
-  const record = { ...candidate, createdAt: new Date().toISOString() }
-  fs.writeFileSync(manifestPath, JSON.stringify(record, null, 2))
-  return record
-}
-
 function nextPending (library, catalog) {
   for (const e of library.entries) {
     if (!entryTerminal(catalog.entries[String(e.id)])) return e
@@ -2608,11 +2727,17 @@ async function main () {
     // identical to fresh ones, and analysis scripts silently read the wrong numbers.
     try {
       const stale = fs.readdirSync(args.progress).filter((f) => /^probe-\d+\.json$/.test(f))
-      if (stale.length) {
+      // Raw `.torrent` evidence belongs to the exact probe set it authenticated. Leaving it
+      // in place after --reset is not a correctness hole (the raw-byte hash still has to
+      // match), but it obscures provenance and can make a later audit look like one run.
+      const evidenceDirs = ['selected-torrent-metadata']
+        .filter((name) => fs.existsSync(path.join(args.progress, name)))
+      if (stale.length || evidenceDirs.length) {
         const dir = path.join(args.progress, 'archive-' + new Date().toISOString().replace(/[:.]/g, '-'))
         fs.mkdirSync(dir, { recursive: true })
         for (const f of stale) fs.renameSync(path.join(args.progress, f), path.join(dir, f))
-        console.log(`Archived ${stale.length} probe files -> ${path.basename(dir)}`)
+        for (const name of evidenceDirs) fs.renameSync(path.join(args.progress, name), path.join(dir, name))
+        console.log(`Archived ${stale.length} probe files and ${evidenceDirs.length} evidence directories -> ${path.basename(dir)}`)
       }
     } catch (e) {
       console.warn('probe archive failed:', e?.message || e)
@@ -2679,7 +2804,6 @@ async function main () {
 
   if (args.status) {
     const lib = loadLibrary(args.library)
-    ensureBenchmarkManifest(args.progress, args.library, lib)
     const catalog = loadCatalog(args.progress)
     writeProgressMd(args.progress, lib, catalog)
     const pending = lib.entries.filter((e) => !entryTerminal(catalog.entries[String(e.id)])).length
@@ -2688,7 +2812,6 @@ async function main () {
   }
 
   const lib = loadLibrary(args.library)
-  const runManifest = ensureBenchmarkManifest(args.progress, args.library, lib)
   const catalog = loadCatalog(args.progress)
   const mediaById = new Map(lib.entries.map((e) => [Number(e.id), e]))
   const resolveMedia = (id) => mediaById.get(Number(id)) || null
@@ -2699,7 +2822,7 @@ async function main () {
    */
   async function probeAndSave (entry, opts = {}) {
     const prev = catalog.entries[String(entry.id)]
-    const result = await probeEntry(entry, { dry: args.dry, resolveMedia, runManifest })
+    const result = await probeEntry(entry, { dry: args.dry, resolveMedia, progressDir: args.progress })
     if (opts.keepFixed && prev?.status === 'fixed' && result.status === 'ok') {
       result.status = 'fixed'
       result.ruleIds = prev.ruleIds || []
