@@ -1,0 +1,116 @@
+<#
+.SYNOPSIS
+  Probe an existing MAL-top corpus against its frozen library, skipping the export step.
+
+.DESCRIPTION
+  `run-top-coverage.ps1` always re-runs `export-mal-top.mjs` unless it finds probes *and* a
+  manifest already in the directory, which a genuinely fresh run never has. That export maps
+  10,000 MAL ids through AniList in 200 batches and holds the whole mapping in memory: a
+  single `AniList GraphQL failed: 502` throws the batch loop, the launcher's retry starts the
+  mapping again from batch 1, and none of the earlier batches are kept. Observed on
+  2026-09-02 — a 502 at batch 130 discarded 6,353 mapped ids and began again.
+
+  When the library is already on disk and trusted, that whole phase buys nothing. This script
+  runs the probe directly against it. Reusing the *same* library file also keeps the run
+  comparable to the archived one: the manifest records `library.sha256`, so an identical file
+  means identical scope and the two runs can be diffed entry for entry.
+
+  Use `run-top-coverage.ps1` when the library must actually be built. Use this one to restart
+  probing over a library that already exists.
+
+.EXAMPLE
+  powershell -NoProfile -File .\.local\scripts\run-top-coverage-frozen.ps1
+#>
+[CmdletBinding()]
+param(
+  [string]$Name = 'mal-top-10000',
+  [int]$RefreshSec = 4,
+  [int]$StatsEvery = 50,
+  # Discard any existing probes and start the corpus over. Off by default: without it the
+  # audit resumes, which is what you want after an interruption and emphatically not what you
+  # want when the ledger shape has changed underneath the old rows.
+  [switch]$Reset,
+  [switch]$NoProgressWindow
+)
+
+$ErrorActionPreference = 'Stop'
+$root = Resolve-Path (Join-Path $PSScriptRoot '..\..')
+Set-Location $root
+
+$prog = Join-Path $root ".local\downloads\$Name"
+$lib = Join-Path $prog 'library-all.json'
+$log = Join-Path $prog 'probe-all.log'
+
+if (-not (Test-Path -LiteralPath $lib)) {
+  throw "No frozen library at $lib. Build one with run-top-coverage.ps1 first."
+}
+
+$libHash = (Get-FileHash -LiteralPath $lib -Algorithm SHA256).Hash.ToLower()
+$resetFlag = if ($Reset) { "`$probeArgs += '--reset'" } else { '' }
+
+# Baked in as literals: a child window does not inherit this scope.
+$jobScript = @"
+`$ErrorActionPreference = 'Continue'
+Set-Location '$root'
+`$host.UI.RawUI.WindowTitle = 'Shiru coverage JOB — $Name (frozen library)'
+
+# Same shape as Invoke-Logged in run-coverage.ps1, and for the same reason: under Windows
+# PowerShell a native exe's stderr comes back as ErrorRecords, so ``2>&1 | Tee-Object`` wraps
+# every progress line node prints on stderr in a NativeCommandError block and writes the file
+# as UTF-16. Flattening to strings first keeps the log readable and the exit code honest.
+function Invoke-Logged([string[]]`$ArgsList) {
+  & node @ArgsList 2>&1 | ForEach-Object {
+    `$line = "`$_"
+    Write-Host `$line
+    Add-Content -LiteralPath '$log' -Value `$line -Encoding UTF8
+  }
+  return `$LASTEXITCODE
+}
+
+Write-Host '=== Shiru benchmark: MAL top by members — $Name ===' -ForegroundColor Cyan
+Write-Host 'Target dir: $prog'
+Write-Host 'Library:    $lib'
+Write-Host 'library sha256: $libHash'
+Write-Host 'Export skipped: the library already exists and the AniList mapping has no resume.'
+Write-Host ''
+
+`$probeArgs = @(
+  '--import', './scripts/shiru-node-hooks.mjs', '--experimental-default-type=module',
+  './.local/scripts/library-search-audit.mjs',
+  '--library', '$lib', '--progress', '$prog'
+)
+$resetFlag
+`$probeArgs += '--probe-all'
+Write-Host ("[{0:HH:mm:ss}] probing — this runs for hours" -f (Get-Date)) -ForegroundColor Yellow
+`$probeCode = Invoke-Logged `$probeArgs
+Write-Host ''
+Write-Host ("[{0:HH:mm:ss}] probe finished (exit {1})" -f (Get-Date), `$probeCode) -ForegroundColor Green
+
+`$reportPath = Join-Path '$prog' 'benchmark-verification-report.json'
+Write-Host ("[{0:HH:mm:ss}] generating immutable verification report" -f (Get-Date)) -ForegroundColor Cyan
+`$reportCode = Invoke-Logged @(
+  '--experimental-default-type=module', './scripts/seasonal-benchmark-report.mjs',
+  '--dir', '$prog', '--library', '$lib', '--out', `$reportPath, '--strict'
+)
+Write-Host ("report exit {0}" -f `$reportCode)
+Write-Host 'Press Enter to close.'; Read-Host | Out-Null
+"@
+
+$jobFile = Join-Path $env:TEMP "shiru-coverage-job-$Name.ps1"
+$jobScript | Out-File -FilePath $jobFile -Encoding utf8
+Start-Process -FilePath 'powershell.exe' `
+  -ArgumentList @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', $jobFile) `
+  -WorkingDirectory $root
+
+if (-not $NoProgressWindow) {
+  $progressArgs = @(
+    '-NoProfile', '-ExecutionPolicy', 'Bypass', '-File',
+    (Join-Path $root '.local\scripts\audit-progress.ps1'),
+    '-Dir', $prog, '-RefreshSec', "$RefreshSec", '-StatsEvery', "$StatsEvery", '-Ranked'
+  )
+  Start-Process -FilePath 'powershell.exe' -ArgumentList $progressArgs -WorkingDirectory $root
+}
+
+Write-Host "Launched. JOB window is probing $Name against the frozen library." -ForegroundColor Green
+Write-Host "  dir: $prog"
+Write-Host "  log: $log"

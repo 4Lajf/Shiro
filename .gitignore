@@ -31,6 +31,7 @@ Shiru.iml
 !/.local/scripts/stats-watch.mjs
 !/.local/scripts/audit-progress.ps1
 !/.local/scripts/run-top-coverage.ps1
+!/.local/scripts/run-top-coverage-frozen.ps1
 !/.local/scripts/export-mal-top.mjs
 !/.local/scripts/precision-bench.mjs
 # Imported by the versioned harness above. Ignoring them would leave a clean checkout
