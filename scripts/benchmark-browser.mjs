@@ -3,15 +3,30 @@
  *
  * A coverage percentage is a summary of ten thousand individual decisions, and a summary is
  * exactly the form in which a wrong decision is invisible. This turns the run into something
- * a person can actually walk through: every entry gets a page carrying the queries that were
- * sent, the rows each host returned, the full accepted and rejected ledgers with the reason
- * for every rejection, and which release the production picker would have taken.
+ * a person can actually walk through: every entry gets a page carrying the release that was
+ * taken, the full ranked field it was taken from, the arithmetic behind every position, the
+ * exact host and link each row came from, and the rejected ledger with a reason per row.
+ *
+ * Ordering is the production comparator, not the probe's insertion order. `acceptedLedger`
+ * is written in the order rows arrived from the hosts, which is meaningless to read — the
+ * pick routinely sits deep inside it. Rows are re-sorted here with `compareWithSortEngine`,
+ * the same function the torrent modal sorts with, so a position on the page means what the
+ * same position means in the app. The picker's own choice is called out wherever it lands.
+ *
+ * **The modal's #1 and AutoGrab's pick are different questions and need not agree.** The
+ * modal ranks for a person browsing a whole field; AutoGrab resolves one episode against a
+ * target and takes the first row that satisfies it. A pick below #1 is ordinary, not a bug.
+ *
+ * Scores are computed from what the probe recorded. The ledger stores no byte size, no
+ * upload date and no parse object, so the size-efficiency, freshness and preferred-group
+ * axes contribute nothing here; they are named as unavailable on the page rather than
+ * silently scored as zero, because a score that quietly omits an axis is a lie.
  *
  * Static files, no server and no build step. The index embeds a compact summary of every
  * entry so filtering and sorting are instant, and each entry links out to its own page — so
  * `file://` works, which a fetch-based single-page viewer would not (the browser refuses
- * cross-file XHR). Ten thousand small pages cost about as much disk as the probe JSON they
- * are generated from.
+ * cross-file XHR). Run pages are chained prev/next in MAL-rank order with arrow keys bound,
+ * so the field can be walked without going back to the index between entries.
  *
  * Usage (from repo root):
  *   node scripts/benchmark-browser.mjs --dir .local/downloads/mal-top-10000
@@ -24,6 +39,9 @@
 import fs from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { compareWithSortEngine, enrichResultScores, formatScoreBreakdown } from '../common/modules/seasonal/grab/sortEngine.js'
+import { buildQualityBreakdown, detectResolution, detectReleaseVersion } from '../common/modules/seasonal/grab/releaseQuality.js'
+import { markSupersededVersions } from '../common/modules/seasonal/grab/rankCandidates.js'
 
 const here = path.dirname(fileURLToPath(import.meta.url))
 const root = path.resolve(here, '..')
@@ -56,6 +74,11 @@ const jsonScript = (value) => JSON.stringify(value)
 
 const num = (value) => (Number.isFinite(Number(value)) ? Number(value).toLocaleString('en-US') : '—')
 
+const trim = (s, n) => (String(s ?? '').length > n ? String(s).slice(0, n - 1) + '…' : String(s ?? ''))
+
+/** Host ids arrive from the probe; strip anything that cannot be a CSS class suffix. */
+const hostClass = (host) => String(host ?? '').replace(/[^a-z0-9]/gi, '').toLowerCase()
+
 /**
  * Statuses the audit can end an entry on, and whether each counts as covered.
  *
@@ -76,73 +99,248 @@ const STATUS = {
   miss: { label: 'miss', covered: false, tone: 'bad' }
 }
 
+/** Axes the sort engine weighs that the probe ledger does not record. Named, not faked. */
+const UNAVAILABLE_AXES = [
+  ['Size efficiency', 'the ledger stores no byte size, so GiB-per-episode cannot be scored'],
+  ['Freshness', 'the ledger stores no upload date, so a newer re-upload earns nothing here'],
+  ['Preferred group', 'preference rank resolves against live settings and is not recorded per row']
+]
+
 const CSS = `
-:root{color-scheme:dark;--bg:#0b0d12;--panel:#141821;--panel2:#1b2029;--line:#262d3a;--fg:#e6e9ef;--dim:#98a2b3;--faint:#6b7583;--good:#3fb950;--bad:#f85149;--warn:#d29922;--accent:#58a6ff;--pick:#bc8cff}
+:root{
+  color-scheme:dark;
+  --bg:#0b0d12;--panel:#141821;--panel2:#1b2029;--line:#262d3a;--line2:#323b4d;
+  --fg:#e6e9ef;--dim:#98a2b3;--faint:#6b7583;
+  --good:#3fb950;--bad:#f85149;--warn:#d29922;--accent:#58a6ff;--pick:#bc8cff;
+}
 *{box-sizing:border-box}
 body{margin:0;background:var(--bg);color:var(--fg);font:14px/1.55 ui-sans-serif,system-ui,"Segoe UI",Roboto,sans-serif}
 a{color:var(--accent);text-decoration:none}a:hover{text-decoration:underline}
-.wrap{max-width:1500px;margin:0 auto;padding:24px}
-h1{font-size:20px;margin:0 0 4px}h2{font-size:15px;margin:26px 0 10px;color:var(--fg);letter-spacing:.02em}
-.sub{color:var(--dim);font-size:13px;margin-bottom:18px}
+.wrap{max-width:1560px;margin:0 auto;padding:22px}
+h1{font-size:21px;margin:0 0 4px}
+h2{font-size:15px;margin:26px 0 10px;letter-spacing:.02em}
+h2 .n{color:var(--faint);font-weight:400}
+.sub{color:var(--dim);font-size:13px;margin-bottom:16px}
 .card{background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:14px 16px;margin-bottom:14px}
 .grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(190px,1fr));gap:12px}
 .kv{background:var(--panel2);border:1px solid var(--line);border-radius:8px;padding:9px 11px}
 .kv .k{color:var(--faint);font-size:11px;text-transform:uppercase;letter-spacing:.06em}
 .kv .v{font-size:15px;margin-top:3px;word-break:break-word}
 table{width:100%;border-collapse:collapse;font-size:13px}
-th{text-align:left;color:var(--faint);font-weight:600;font-size:11px;text-transform:uppercase;letter-spacing:.06em;padding:7px 9px;border-bottom:1px solid var(--line);position:sticky;top:0;background:var(--panel)}
+th{text-align:left;color:var(--faint);font-weight:600;font-size:11px;text-transform:uppercase;letter-spacing:.06em;padding:7px 9px;border-bottom:1px solid var(--line);position:sticky;top:0;background:var(--panel);z-index:1}
 td{padding:7px 9px;border-bottom:1px solid var(--line);vertical-align:top}
 tr:last-child td{border-bottom:0}
-tr:hover td{background:#1a1f29}
-.scroll{overflow-x:auto;max-height:640px;overflow-y:auto}
-.tag{display:inline-block;padding:1px 7px;border-radius:999px;font-size:11px;border:1px solid var(--line);background:var(--panel2);color:var(--dim);white-space:nowrap;margin:1px 3px 1px 0}
-.tag.good{color:var(--good);border-color:#1c6b2b}.tag.bad{color:var(--bad);border-color:#7d2620}
-.tag.warn{color:var(--warn);border-color:#7a5a12}.tag.pick{color:var(--pick);border-color:#5b3f8a}
-.tag.acc{color:var(--accent);border-color:#1f4f80}
+tbody tr:hover td{background:#1a1f29}
+.scroll{overflow-x:auto;max-height:720px;overflow-y:auto}
 .mono{font-family:ui-monospace,"Cascadia Code",Consolas,monospace;font-size:12px}
 .q{word-break:break-all;color:var(--dim)}
 .muted{color:var(--faint)}
 .right{text-align:right}
+.nowrap{white-space:nowrap}
+.tag{display:inline-block;padding:1px 7px;border-radius:999px;font-size:11px;border:1px solid var(--line);background:var(--panel2);color:var(--dim);white-space:nowrap;margin:1px 3px 1px 0}
+.tag.good{color:var(--good);border-color:#1c6b2b}.tag.bad{color:var(--bad);border-color:#7d2620}
+.tag.warn{color:var(--warn);border-color:#7a5a12}.tag.pick{color:var(--pick);border-color:#5b3f8a}
+.tag.acc{color:var(--accent);border-color:#1f4f80}
+
+/* ---- metadata badges: one hue family per axis the sort engine actually weighs ---- */
+.b{display:inline-block;padding:1px 7px;border-radius:5px;font-size:11px;font-weight:600;
+   white-space:nowrap;margin:2px 4px 2px 0;border:1px solid transparent;letter-spacing:.01em}
+.b-res{background:#0d3b4a;color:#67d9f5;border-color:#17627a}
+.b-disc{background:#3a1d52;color:#d6a6ff;border-color:#5f3487}
+.b-web{background:#123456;color:#79bbff;border-color:#1f5b96}
+.b-dvd{background:#3d2a12;color:#e0b070;border-color:#6b4a1f}
+.b-tv{background:#2b2f38;color:#a9b4c4;border-color:#414a5a}
+.b-codec{background:#0f3d23;color:#68e39b;border-color:#1c6b3f}
+.b-audio{background:#43320c;color:#f0c465;border-color:#77591a}
+.b-depth{background:#0c3a38;color:#5fd9d1;border-color:#166b66}
+.b-dual{background:#4a2610;color:#ffab70;border-color:#7d431c}
+.b-hdr{background:#4a1330;color:#ff8fc0;border-color:#7d2354}
+.b-ver{background:#3d1240;color:#e79bff;border-color:#69216e}
+.b-pack{background:#1d2a5c;color:#9ab0ff;border-color:#31459a}
+.b-ep{background:#232936;color:#b6c0cf;border-color:#39424f}
+.b-group{background:#1a2130;color:#8fa6c8;border-color:#2d3a52}
+.b-seadex{background:#3b1b5e;color:#d0a6ff;border-color:#63309b}
+.b-trusted{background:#12401f;color:#75e08c;border-color:#1f7034}
+.b-seed{background:#12401f;color:#75e08c;border-color:#1f7034}
+.b-lowseed{background:#42330d;color:#eec767;border-color:#75591a}
+.b-dead{background:#4a1512;color:#ff8b83;border-color:#7d2620}
+.b-super{background:#4a1512;color:#ff8b83;border-color:#7d2620}
+.b-pickmark{background:#4a2f10;color:#ffc46b;border-color:#8a5a1c}
+.b-host{background:#1c2430;color:#9fb2c9;border-color:#31405a}
+.b-host-nyaa{background:#123a2e;color:#5fd6ab;border-color:#1d6b52}
+.b-host-animetosho{background:#2a2350;color:#a99bff;border-color:#463a86}
+.b-host-torrentio{background:#4a2a10;color:#ffb570;border-color:#7d4a1c}
+.b-host-seadex{background:#3b1b5e;color:#d0a6ff;border-color:#63309b}
+
+/* ---- verdict banner ---- */
+.banner{border-radius:12px;padding:16px 18px;margin-bottom:16px;border:1px solid var(--line2)}
+.banner.good{background:linear-gradient(180deg,#10321c,#111a16);border-color:#1f7034}
+.banner.bad{background:linear-gradient(180deg,#3a1412,#1a1113);border-color:#7d2620}
+.banner.muted{background:linear-gradient(180deg,#1d222c,#141821);border-color:#323b4d}
+.banner .lead{font-size:12px;text-transform:uppercase;letter-spacing:.08em;color:var(--dim)}
+.banner .headline{font-size:17px;font-weight:700;margin:5px 0 2px}
+.banner .rel{font-family:ui-monospace,Consolas,monospace;font-size:13px;margin-top:8px;word-break:break-word}
+.verdictline{font-size:13px;color:var(--dim);margin-top:9px}
+.verdictline strong{color:var(--fg)}
+
+/* ---- ranked list ---- */
+.rank{font-variant-numeric:tabular-nums;font-weight:700;color:var(--faint)}
+.rank.top{color:var(--good)}
+.score{font-variant-numeric:tabular-nums;font-weight:700;color:#79bbff}
+tr.sel td{background:#241a38}
+.math{width:auto;min-width:290px;font-size:12px;margin-top:8px}
+.math td{padding:3px 10px 3px 0;border:0}
+.math .pos{color:var(--good)}.math .neg{color:var(--bad)}
+.math .tot td{border-top:1px solid var(--line2);font-weight:700;padding-top:6px;color:var(--fg)}
+.srcbox{margin-top:9px;font-size:12px;border-left:2px solid var(--line2);padding-left:10px}
+.srcbox .row{margin:3px 0}
+.srcbox .lbl{color:var(--faint);display:inline-block;min-width:78px}
+details{margin-top:8px}
+summary{cursor:pointer;color:var(--dim);font-size:12px;user-select:none}
+summary:hover{color:var(--accent)}
+pre{background:var(--panel2);border:1px solid var(--line);border-radius:8px;padding:11px;overflow:auto;max-height:460px;font-size:12px}
+
+/* ---- navigation ---- */
+.nav{display:flex;gap:8px;align-items:center;margin-bottom:14px;flex-wrap:wrap}
+.nav a,.nav span.dis{background:var(--panel2);border:1px solid var(--line);border-radius:7px;padding:6px 12px;font-size:13px;color:var(--fg)}
+.nav a:hover{border-color:var(--accent);text-decoration:none}
+.nav span.dis{opacity:.35}
+.nav .spacer{flex:1}
+.nav .pos{color:var(--faint);font-size:12px}
+kbd{background:var(--panel2);border:1px solid var(--line2);border-bottom-width:2px;border-radius:4px;padding:0 5px;font-size:11px;font-family:inherit;color:var(--dim)}
+
+/* ---- index ---- */
 input,select{background:var(--panel2);border:1px solid var(--line);color:var(--fg);border-radius:7px;padding:7px 10px;font:inherit}
 input:focus,select:focus{outline:1px solid var(--accent)}
 .bar{display:flex;gap:9px;flex-wrap:wrap;align-items:center;margin-bottom:14px}
 .bar .spacer{flex:1}
-details{margin-top:9px}summary{cursor:pointer;color:var(--dim);font-size:13px}
-pre{background:var(--panel2);border:1px solid var(--line);border-radius:8px;padding:11px;overflow:auto;max-height:460px;font-size:12px}
 .pager{display:flex;gap:7px;align-items:center;justify-content:center;margin:16px 0;color:var(--dim)}
 button{background:var(--panel2);border:1px solid var(--line);color:var(--fg);border-radius:7px;padding:6px 12px;cursor:pointer;font:inherit}
 button:hover:not(:disabled){border-color:var(--accent)}button:disabled{opacity:.4;cursor:default}
-.sel{background:#1d2530;border-left:2px solid var(--pick)}
-.nowrap{white-space:nowrap}
 .back{display:inline-block;margin-bottom:14px;font-size:13px}
 `
 
-// ---------------------------------------------------------------- run pages
+// ---------------------------------------------------------------- release rendering
 
-function tagsFor (release) {
-  const tags = []
-  if (release.seadex) tags.push(['pick', 'SeaDex'])
-  if (release.trusted) tags.push(['good', 'trusted'])
-  if (release.isPack) tags.push(['acc', 'pack'])
-  if (release.resolution) tags.push(['', `${release.resolution}p`])
-  if (release.group) tags.push(['', release.group])
-  if (Number.isFinite(Number(release.episode))) tags.push(['', `ep ${release.episode}`])
-  if (release.languageLabel) tags.push(['warn', release.languageLabel])
-  return tags.map(([cls, text]) => `<span class="tag ${cls}">${esc(text)}</span>`).join('')
+/**
+ * Every metadata axis the sort engine weighs, as its own coloured badge.
+ *
+ * Codec and audio are read by the same detectors the app ranks with, so a badge here and a
+ * score row below always agree. A trailing `*` marks a value the detector assumed rather
+ * than read — an unlabelled release is treated as its era's default, and that assumption is
+ * worth seeing, because it is scored as though it were stated.
+ */
+function badgesFor (r) {
+  const title = String(r.title || '')
+  const b = r._breakdown || buildQualityBreakdown(title, r.parseObject, { assumeDefaults: !r.seadex })
+  const out = []
+  const push = (cls, text, hint) =>
+    out.push(`<span class="b ${cls}"${hint ? ` title="${esc(hint)}"` : ''}>${esc(text)}</span>`)
+
+  if (r.host) push(`b-host b-host-${hostClass(r.host)}`, r.host, 'the index this row came from')
+
+  const res = r.resolution || detectResolution(title, r.parseObject)
+  if (res) push('b-res', /p$/i.test(String(res)) ? String(res) : `${res}p`)
+
+  if (b.disc) push('b-disc', /\bremux\b/i.test(title) ? 'REMUX' : 'BD', 'disc source — outranks WEB inside the score')
+  else if (b.web) push('b-web', /\bWEB-?DL\b/i.test(title) ? 'WEB-DL' : /\bWEBRIP\b/i.test(title) ? 'WEBRip' : 'WEB')
+  else if (/\bDVD\b/i.test(title)) push('b-dvd', 'DVD')
+  else if (/\bHDTV\b/i.test(title)) push('b-tv', 'HDTV')
+
+  if (b.codecId) push('b-codec', b.codecId.toUpperCase() + (b.codecAssumed ? '*' : ''), b.codecAssumed ? 'assumed — the title states no codec' : 'read from the title')
+  if (b.audioId) push('b-audio', b.audioId.toUpperCase() + (b.audioAssumed ? '*' : ''), b.audioAssumed ? 'assumed — the title states no audio codec' : 'read from the title')
+  if (b.bitDepth) push('b-depth', '10-bit')
+  if (/dual[\s._-]?audio/i.test(title)) push('b-dual', 'dual audio')
+  if (/(\bHDR10?\+?\b|dolby[\s._-]?vision)/i.test(title)) push('b-hdr', 'HDR')
+
+  const ver = detectReleaseVersion(title, r.parseObject)
+  if (ver > 1) push('b-ver', `v${ver}`)
+  if (r.superseded) push('b-super', 'superseded', 'this group published a higher revision of the same episode')
+
+  if (r.isPack) push('b-pack', 'pack')
+  else if (Number.isFinite(Number(r.episode))) push('b-ep', `ep ${r.episode}`)
+
+  if (r.group) push('b-group', r.group)
+  if (r.seadex) push('b-seadex', 'SeaDex')
+  if (r.trusted) push('b-trusted', 'trusted')
+
+  const seeds = r.seeders == null ? null : Number(r.seeders)
+  if (Number.isFinite(seeds)) push(seeds === 0 ? 'b-dead' : seeds < 5 ? 'b-lowseed' : 'b-seed', `${seeds} seed`)
+
+  return out.join('')
 }
 
-function releaseTable (rows, { picked = null } = {}) {
-  if (!rows?.length) return '<p class="muted">None.</p>'
-  const pickedTitle = picked ? String(picked.title || '') : null
+/** The arithmetic behind one row's position, straight out of the production formatter. */
+function mathTable (r) {
+  let fb
+  try {
+    fb = formatScoreBreakdown(r, {})
+  } catch (error) {
+    return `<p class="muted">Score could not be computed: ${esc(error.message)}</p>`
+  }
+  const rows = fb.rows.map((row) => {
+    const pts = Number(row.points) || 0
+    return `<tr><td>${esc(row.label)}</td><td class="right mono ${pts < 0 ? 'neg' : 'pos'}">${pts > 0 ? '+' : ''}${pts}</td></tr>`
+  }).join('')
+  return `<table class="math"><tbody>${rows}<tr class="tot"><td>total</td><td class="right mono">${fb.total}</td></tr></tbody></table>`
+}
+
+/** Where this exact file would be fetched from, and which query surfaced it. */
+function sourceBlock (r) {
+  const rows = []
+  const line = (label, value) => rows.push(`<div class="row"><span class="lbl">${esc(label)}</span>${value}</div>`)
+  if (r.host) line('Index', `<span class="b b-host b-host-${esc(hostClass(r.host))}">${esc(r.host)}</span>`)
+  if (r.link) line('Download', `<a class="mono" href="${esc(r.link)}" target="_blank" rel="noopener">${esc(r.link)}</a>`)
+  if (r.guid && r.guid !== r.link) {
+    const isUrl = /^https?:/i.test(String(r.guid))
+    line('Page', isUrl
+      ? `<a class="mono" href="${esc(r.guid)}" target="_blank" rel="noopener">${esc(r.guid)}</a>`
+      : `<span class="mono">${esc(r.guid)}</span>`)
+  }
+  if (r.infoHash) {
+    line('Info hash', `<span class="mono">${esc(r.infoHash)}</span> · <a href="${esc(`magnet:?xt=urn:btih:${r.infoHash}`)}">magnet</a>`)
+  }
+  if (r.queryRoles?.length) line('Found by', r.queryRoles.map((q) => `<span class="tag acc">${esc(q)}</span>`).join(''))
+  if (r.episodeAddressed != null) {
+    line('Episode', r.episodeAddressed
+      ? '<span class="tag good">addressed directly</span>'
+      : '<span class="tag warn">covered by a span or pack</span>')
+  }
+  if (r.sourceFiles?.length) line('Files', `<span class="muted">${num(r.sourceFiles.length)} in the torrent</span>`)
+  if (!rows.length) return ''
+  return `<div class="srcbox">${rows.join('')}</div>`
+}
+
+/**
+ * The accepted field in the order the torrent modal would show it.
+ *
+ * Rows arrive from `acceptedLedger` in host-response order, which carries no meaning, so it
+ * is replaced by `compareWithSortEngine` — the modal's own comparator.
+ */
+function rankedTable (rows, pickedTitle) {
+  if (!rows?.length) return '<p class="muted">Nothing was accepted.</p>'
+  let pickSeen = false
   const body = rows.map((r, i) => {
-    const isPick = pickedTitle && String(r.title || '') === pickedTitle
+    let isPick = false
+    if (pickedTitle && !pickSeen && String(r.title || '') === pickedTitle) {
+      isPick = true
+      pickSeen = true
+    }
+    let total = '—'
+    try { total = String(formatScoreBreakdown(r, {}).total) } catch { /* unreadable row still lists */ }
     return `<tr class="${isPick ? 'sel' : ''}">
-      <td class="right muted mono">${i + 1}</td>
-      <td><div class="mono">${esc(r.title)}</div><div>${tagsFor(r)}</div>${isPick ? '<span class="tag pick">production pick</span>' : ''}</td>
-      <td class="right nowrap">${num(r.seeders)}</td>
+      <td class="right rank ${i < 3 ? 'top' : ''}">${i + 1}</td>
+      <td>
+        <div class="mono">${esc(r.title)}</div>
+        <div>${badgesFor(r)}${isPick ? '<span class="b b-pickmark">◆ AutoGrab took this</span>' : ''}</div>
+        <details><summary>score arithmetic and download source</summary>${mathTable(r)}${sourceBlock(r)}</details>
+      </td>
+      <td class="right score nowrap">${esc(total)}</td>
     </tr>`
   }).join('')
-  return `<div class="scroll"><table><thead><tr><th class="right">#</th><th>Release</th><th class="right">Seeders</th></tr></thead><tbody>${body}</tbody></table></div>`
+  return `<div class="scroll"><table><thead><tr>
+      <th class="right">#</th><th>Release</th><th class="right">Score</th>
+    </tr></thead><tbody>${body}</tbody></table></div>`
 }
 
 function rejectTable (rows) {
@@ -153,7 +351,7 @@ function rejectTable (rows) {
     .map(([reason, n]) => `<span class="tag bad">${esc(reason)} × ${n}</span>`).join('')
   const body = rows.map((r, i) => `<tr>
       <td class="right muted mono">${i + 1}</td>
-      <td class="mono">${esc(r.title)}</td>
+      <td><div class="mono">${esc(r.title)}</div><div>${badgesFor(r)}</div></td>
       <td><span class="tag bad">${esc(r.reason || 'unknown')}</span></td>
     </tr>`).join('')
   return `<div style="margin-bottom:9px">${summary}</div>
@@ -167,9 +365,9 @@ function kv (key, value) {
 function queryTable (queries, hits) {
   if (!queries?.length) return '<p class="muted">No queries were built.</p>'
   const hitBy = new Map()
-  for (const h of hits || []) hitBy.set(`${h.role} ${h.q}`, h.count)
+  for (const h of hits || []) hitBy.set(`${h.role} ${h.q}`, h.count)
   const body = queries.map((q, i) => {
-    const count = hitBy.get(`${q.role} ${q.q}`)
+    const count = hitBy.get(`${q.role} ${q.q}`)
     return `<tr>
       <td class="right muted mono">${i + 1}</td>
       <td><span class="tag acc">${esc(q.role)}</span></td>
@@ -180,17 +378,77 @@ function queryTable (queries, hits) {
   return `<div class="scroll"><table><thead><tr><th class="right">#</th><th>Role</th><th>Query sent to the indexer</th><th class="right">Rows</th></tr></thead><tbody>${body}</tbody></table></div>`
 }
 
-function runPage (probe, summary, opts) {
+function navBar (nav) {
+  const prev = nav.prev
+    ? `<a href="${esc(nav.prev.id)}.html" id="navprev" title="${esc(nav.prev.title)}">← ${esc(trim(nav.prev.title, 34))}</a>`
+    : '<span class="dis">← first entry</span>'
+  const next = nav.next
+    ? `<a href="${esc(nav.next.id)}.html" id="navnext" title="${esc(nav.next.title)}">${esc(trim(nav.next.title, 34))} →</a>`
+    : '<span class="dis">last entry →</span>'
+  return `<div class="nav">
+    ${prev}
+    <a href="../index.html">all runs</a>
+    ${next}
+    <span class="spacer"></span>
+    <span class="pos">${num(nav.position)} of ${num(nav.total)} · <kbd>←</kbd> <kbd>→</kbd> to move · <kbd>u</kbd> for the index</span>
+  </div>`
+}
+
+function runPage (probe, summary, nav) {
   const status = STATUS[probe.status] || { label: probe.status || '?', tone: 'muted' }
   const sel = probe.productionSelection || null
   const picked = sel?.selected || null
-  const accepted = probe.acceptedLedger || probe.acceptedSample || []
+  const rawAccepted = probe.acceptedLedger || probe.acceptedSample || []
   const rejects = probe.rejectLedger || probe.rejectSample || []
   const host = probe.hostRows || {}
   const title = probe.title || probe.english || `#${probe.id}`
 
+  // Score and order the field the way the app would. `kind` is what the sort engine tests to
+  // decide whether seeder health applies at all; the ledger omits it because every probed row
+  // is a torrent.
+  const accepted = rawAccepted.map((r) => ({ ...r, kind: r.kind || 'torrent' }))
+  try { markSupersededVersions(accepted) } catch { /* a pool-level nicety, never fatal */ }
+  for (const r of accepted) {
+    try { enrichResultScores(r, {}) } catch { /* a row the detectors cannot read still ranks */ }
+  }
+  const ranked = accepted.slice().sort((a, b) => compareWithSortEngine(a, b, {}))
+
+  const pickedTitle = picked ? String(picked.title || '') : null
+  const modalRank = pickedTitle ? ranked.findIndex((r) => String(r.title || '') === pickedTitle) + 1 : 0
+  const rawRank = pickedTitle ? rawAccepted.findIndex((r) => String(r.title || '') === pickedTitle) + 1 : 0
+  let pickScore = null
+  if (modalRank > 0) {
+    try { pickScore = formatScoreBreakdown(ranked[modalRank - 1], {}).total } catch { /* leave unscored */ }
+  }
+
+  const banner = (() => {
+    const tone = status.tone === 'good' ? 'good' : status.tone === 'bad' ? 'bad' : 'muted'
+    if (!picked) {
+      return `<div class="banner ${tone}">
+        <div class="lead">Verdict</div>
+        <div class="headline">${esc(status.label)} — no release was taken</div>
+        <div class="verdictline">${sel
+          ? `The picker ran and returned <strong>${esc(sel.reason || 'no result')}</strong>.`
+          : 'The production picker was not run for this entry.'}</div>
+      </div>`
+    }
+    const agreement = modalRank === 1
+      ? 'AutoGrab took the release the modal would also list first.'
+      : modalRank > 0
+        ? `AutoGrab took the release ranked <strong>#${modalRank}</strong> of ${num(ranked.length)}. Everything above it is listed below — the modal ranks a whole field for a person browsing, AutoGrab resolves one episode against a target, so the two need not agree.`
+        : 'The taken release does not appear in the accepted ledger.'
+    return `<div class="banner ${tone}">
+      <div class="lead">Verdict · ${esc(status.label)}</div>
+      <div class="headline">Release taken${modalRank ? ` — modal rank #${modalRank}` : ''}${pickScore != null ? ` · score ${pickScore}` : ''}</div>
+      <div class="rel">${esc(picked.title)}</div>
+      <div>${badgesFor({ ...picked, kind: 'torrent' })}</div>
+      ${sourceBlock(picked)}
+      <div class="verdictline">${agreement}</div>
+    </div>`
+  })()
+
   const hostRows = Object.entries(host)
-    .map(([k, v]) => `<tr><td>${esc(k)}</td><td class="right">${num(v)}</td></tr>`).join('')
+    .map(([k, v]) => `<tr><td><span class="b b-host b-host-${esc(hostClass(k))}">${esc(k)}</span></td><td class="right">${num(v)}</td></tr>`).join('')
 
   const official = probe.officialUpload
     ? `<span class="tag good">${esc(official_kind(probe.officialUpload))}</span> ${
@@ -207,53 +465,56 @@ function runPage (probe, summary, opts) {
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>${esc(title)} — run ${esc(probe.id)}</title>
 <link rel="stylesheet" href="../style.css"></head><body><div class="wrap">
-<a class="back" href="../index.html">← all runs</a>
+${navBar(nav)}
 <h1>${esc(title)}</h1>
 <div class="sub">
   ${probe.english && probe.english !== title ? `${esc(probe.english)} · ` : ''}
   ${probe.native ? `${esc(probe.native)} · ` : ''}
   AniList <a href="https://anilist.co/anime/${esc(probe.id)}" target="_blank" rel="noopener">${esc(probe.id)}</a>
   ${summary?.malRank ? ` · MAL rank ${num(summary.malRank)} · ${num(summary.members)} members` : ''}
+  · ${esc(probe.format || '?')} · ${esc(probe.seasonYear ?? '?')}
 </div>
 
-<div class="grid">
-  ${kv('Verdict', `<span class="tag ${status.tone}">${esc(status.label)}</span>`)}
-  ${kv('Miss class', probe.missClass ? `<span class="tag bad">${esc(probe.missClass)}</span>` : '<span class="muted">—</span>')}
-  ${kv('Format', esc(probe.format || '—'))}
-  ${kv('Year', esc(probe.seasonYear ?? '—'))}
-  ${kv('Episodes', esc(probe.episodes ?? '—'))}
-  ${kv('Duration', probe.duration ? `${esc(probe.duration)} min` : '—')}
-  ${kv('Episode probed', esc(probe.episode ?? '—'))}
-  ${kv('Season hint', esc(probe.seasonHint ?? '—'))}
-  ${kv('Absolute episode', esc(probe.absoluteEpisode ?? '—'))}
-  ${kv('Accepted (non-SeaDex)', num(probe.nonSeadexCount))}
-  ${kv('Accepted (SeaDex)', num(probe.seadexAccepted))}
-  ${kv('Rejected', num(rejects.length))}
-</div>
+${banner}
 
-<h2>Choosing strategy</h2>
+<h2>The field, ranked as the modal would list it <span class="n">(${num(ranked.length)})</span></h2>
 <div class="card">
-  ${sel
-    ? `<div class="grid">
-         ${kv('Picker', `<span class="mono">${esc(sel.picker)}</span>`)}
-         ${kv('Policy', `<span class="mono">${esc(sel.policy)}</span>`)}
-         ${kv('Result', sel.ok ? '<span class="tag good">selected</span>' : `<span class="tag bad">${esc(sel.reason || 'no result')}</span>`)}
-         ${kv('File manifest', sel.selectedFileManifestAvailable ? '<span class="tag good">available</span>' : '<span class="muted">title-level only</span>')}
-       </div>
-       ${picked
-         ? `<div style="margin-top:11px"><div class="k muted" style="font-size:11px;text-transform:uppercase;letter-spacing:.06em">Release the production picker took</div>
-            <div class="mono" style="margin-top:5px">${esc(picked.title)}</div><div>${tagsFor(picked)}</div></div>`
-         : ''}
-       ${sel.verification ? `<details><summary>Verification of the selected release</summary><pre class="mono">${esc(JSON.stringify(sel.verification, null, 2))}</pre></details>` : ''}
-       ${sel.error ? `<p><span class="tag bad">picker error</span> <span class="mono">${esc(sel.error)}</span></p>` : ''}`
-    : '<p class="muted">The production picker was not run for this entry.</p>'}
+  <p class="muted" style="margin:0 0 10px">Ordered by <span class="mono">compareWithSortEngine</span> — the comparator the
+  torrent modal sorts with — not the order rows arrived from the hosts${rawRank && rawRank !== modalRank ? `, which had the taken release at <strong>#${rawRank}</strong>` : ''}.
+  Open any row for its arithmetic and the exact file source.</p>
+  ${rankedTable(ranked, pickedTitle)}
 </div>
 
-<h2>Accepted releases, ranked (${accepted.length})</h2>
-<div class="card">${releaseTable(accepted, { picked })}</div>
-
-<h2>Rejected releases (${rejects.length})</h2>
+<h2>Rejected releases <span class="n">(${num(rejects.length)})</span></h2>
 <div class="card">${rejectTable(rejects)}</div>
+
+<h2 style="margin-top:34px">Debug — how the field was gathered</h2>
+
+<div class="card">
+  <div class="grid">
+    ${kv('Verdict', `<span class="tag ${status.tone}">${esc(status.label)}</span>`)}
+    ${kv('Miss class', probe.missClass ? `<span class="tag bad">${esc(probe.missClass)}</span>` : '<span class="muted">—</span>')}
+    ${kv('Episodes', esc(probe.episodes ?? '—'))}
+    ${kv('Duration', probe.duration ? `${esc(probe.duration)} min` : '—')}
+    ${kv('Episode probed', esc(probe.episode ?? '—'))}
+    ${kv('Season hint', esc(probe.seasonHint ?? '—'))}
+    ${kv('Absolute episode', esc(probe.absoluteEpisode ?? '—'))}
+    ${kv('Accepted (non-SeaDex)', num(probe.nonSeadexCount))}
+    ${kv('Accepted (SeaDex)', num(probe.seadexAccepted))}
+    ${kv('Rejected', num(rejects.length))}
+    ${kv('Picker', sel ? `<span class="mono">${esc(sel.picker)}</span>` : '—')}
+    ${kv('Policy', sel ? `<span class="mono">${esc(sel.policy)}</span>` : '—')}
+  </div>
+  <details>
+    <summary>Axes the sort engine weighs that this ledger cannot supply</summary>
+    <table class="math"><tbody>${UNAVAILABLE_AXES.map(([axis, why]) =>
+      `<tr><td><span class="tag warn">${esc(axis)}</span></td><td class="muted">${esc(why)}</td></tr>`).join('')}</tbody></table>
+    <p class="muted" style="font-size:12px">Scores here are therefore comparable to each other but lower than the live
+    app would compute for the same rows.</p>
+  </details>
+  ${sel?.verification ? `<details><summary>Verification of the selected release</summary><pre class="mono">${esc(JSON.stringify(sel.verification, null, 2))}</pre></details>` : ''}
+  ${sel?.error ? `<p><span class="tag bad">picker error</span> <span class="mono">${esc(sel.error)}</span></p>` : ''}
+</div>
 
 <h2>Query plan</h2>
 <div class="card">
@@ -280,8 +541,8 @@ function runPage (probe, summary, opts) {
 <h2>Cross-checks</h2>
 <div class="card">
   <div class="grid">
-    ${kv('Groups the app found', (probe.groups_app || []).map((g) => `<span class="tag">${esc(g)}</span>`).join('') || '—')}
-    ${kv('Groups the reference found', (probe.groups_reference || []).map((g) => `<span class="tag">${esc(g)}</span>`).join('') || '—')}
+    ${kv('Groups the app found', (probe.groups_app || []).map((g) => `<span class="b b-group">${esc(g)}</span>`).join('') || '—')}
+    ${kv('Groups the reference found', (probe.groups_reference || []).map((g) => `<span class="b b-group">${esc(g)}</span>`).join('') || '—')}
     ${kv('Missing vs reference', (probe.groups_missing_from_app || []).map((g) => `<span class="tag bad">${esc(g)}</span>`).join('') || '<span class="tag good">none</span>')}
     ${kv('Precision problems', probe.precisionBad ? `<span class="tag bad">${num(probe.precisionBad)}</span>` : '<span class="tag good">none</span>')}
   </div>
@@ -301,7 +562,18 @@ function runPage (probe, summary, opts) {
   on disk beside it.</p>
 </div>
 
+${navBar(nav)}
 <p class="muted" style="margin-top:20px">Probed ${esc(probe.probedAt || '')} · scope <span class="mono">${esc(probe.benchmarkScope || '')}</span></p>
+<script>
+document.addEventListener('keydown', (e) => {
+  if (e.metaKey || e.ctrlKey || e.altKey) return;
+  if (e.target.closest('input,textarea,select')) return;
+  const go = (id) => { const a = document.getElementById(id); if (a) location.href = a.getAttribute('href'); };
+  if (e.key === 'ArrowRight' || e.key === 'j' || e.key === 'n') go('navnext');
+  else if (e.key === 'ArrowLeft' || e.key === 'k' || e.key === 'p') go('navprev');
+  else if (e.key === 'u') location.href = '../index.html';
+});
+</script>
 </div></body></html>`
 }
 
@@ -331,6 +603,7 @@ function indexPage (rows, meta) {
     <option value="members">members</option>
     <option value="accepted">accepted releases</option>
     <option value="rejected">rejected releases</option>
+    <option value="modalRank">pick furthest down the modal order</option>
     <option value="title">title</option>
   </select>
   <span class="spacer"></span>
@@ -340,7 +613,8 @@ function indexPage (rows, meta) {
 <div class="card" style="padding:0"><div class="scroll" style="max-height:none">
 <table><thead><tr>
   <th class="right">MAL #</th><th>Title</th><th>Format</th><th class="right">Members</th>
-  <th>Verdict</th><th class="right">Acc</th><th class="right">Rej</th><th>Picked</th>
+  <th>Verdict</th><th class="right">Acc</th><th class="right">Rej</th>
+  <th class="right">Modal #</th><th>Picked</th>
 </tr></thead><tbody id="rows"></tbody></table>
 </div></div>
 
@@ -382,11 +656,14 @@ function stats () {
     .filter(([s]) => (STATUS[s] || {}).covered !== null && (STATUS[s] || {}).covered !== undefined)
     .reduce((a, [, n]) => a + n, 0);
   const pct = judged ? (covered / judged * 100).toFixed(2) : '—';
+  const withPick = ROWS.filter(r => r.modalRank > 0).length;
+  const topPick = ROWS.filter(r => r.modalRank === 1).length;
   const cards = [
     ['Entries probed', fmt(total)],
     ['Covered', fmt(covered)],
     ['Coverage', pct + '%'],
-    ['Not a matcher question', fmt(total - judged)]
+    ['Not a matcher question', fmt(total - judged)],
+    ['Pick was modal #1', fmt(topPick) + (withPick ? ' / ' + fmt(withPick) : '')]
   ];
   for (const [s, n] of Object.entries(tally).sort((a, b) => b[1] - a[1])) {
     cards.push([(STATUS[s] || {}).label || s, fmt(n)]);
@@ -407,6 +684,7 @@ function apply () {
     members: (a, b) => (b.members || 0) - (a.members || 0),
     accepted: (a, b) => (b.accepted || 0) - (a.accepted || 0),
     rejected: (a, b) => (b.rejected || 0) - (a.rejected || 0),
+    modalRank: (a, b) => (b.modalRank || 0) - (a.modalRank || 0),
     title: (a, b) => String(a.title).localeCompare(String(b.title))
   }[sort];
   view = view.slice().sort(cmp);
@@ -419,6 +697,9 @@ function render () {
   const slice = view.slice(start, start + PER);
   el('rows').innerHTML = slice.map(r => {
     const s = STATUS[r.status] || { label: r.status, tone: 'muted' };
+    const mr = r.modalRank > 0
+      ? '<span class="b ' + (r.modalRank === 1 ? 'b-trusted' : r.modalRank <= 5 ? 'b-res' : 'b-lowseed') + '">#' + r.modalRank + '</span>'
+      : '<span class="muted">—</span>';
     return '<tr>' +
       '<td class="right mono muted">' + (r.malRank || '—') + '</td>' +
       '<td><a href="runs/' + r.id + '.html">' + escape_(r.title) + '</a></td>' +
@@ -428,7 +709,8 @@ function render () {
         (r.missClass ? ' <span class="tag bad">' + escape_(r.missClass) + '</span>' : '') + '</td>' +
       '<td class="right">' + fmt(r.accepted) + '</td>' +
       '<td class="right">' + fmt(r.rejected) + '</td>' +
-      '<td class="mono muted">' + (r.picked ? escape_(r.picked.slice(0, 60)) : '—') + '</td>' +
+      '<td class="right">' + mr + '</td>' +
+      '<td class="mono muted">' + (r.picked ? escape_(r.picked.slice(0, 52)) : '—') + '</td>' +
       '</tr>';
   }).join('');
   const pages = Math.max(1, Math.ceil(view.length / PER));
@@ -471,10 +753,11 @@ function main () {
     break
   }
 
+  // Two passes: every probe is read and summarised before any page is written, because
+  // prev/next needs the whole ordered list and a page cannot link to a neighbour it has
+  // not met yet.
   const probeFiles = fs.readdirSync(args.dir).filter((n) => /^probe-\d+\.json$/.test(n))
-  const rows = []
-  let written = 0
-
+  const loaded = []
   for (const name of probeFiles) {
     let probe
     try {
@@ -484,12 +767,44 @@ function main () {
     }
     if (!probe?.id) continue
     const entry = corpus.get(Number(probe.id)) || {}
-    const summary = {
-      malRank: entry.malRank ?? entry.rank ?? null,
-      members: entry.members ?? entry.malMembers ?? null
+    loaded.push({
+      probe,
+      summary: {
+        malRank: entry.malRank ?? entry.rank ?? null,
+        members: entry.members ?? entry.malMembers ?? null
+      }
+    })
+  }
+
+  // Reading order is MAL rank, so walking prev/next descends popularity the way the sweep did.
+  loaded.sort((a, b) =>
+    (a.summary.malRank ?? 1e9) - (b.summary.malRank ?? 1e9) || Number(a.probe.id) - Number(b.probe.id))
+
+  const rows = []
+  let written = 0
+  for (const [i, { probe, summary }] of loaded.entries()) {
+    const prev = loaded[i - 1]
+    const next = loaded[i + 1]
+    const nav = {
+      position: i + 1,
+      total: loaded.length,
+      prev: prev ? { id: prev.probe.id, title: prev.probe.title || String(prev.probe.id) } : null,
+      next: next ? { id: next.probe.id, title: next.probe.title || String(next.probe.id) } : null
     }
-    const accepted = probe.acceptedLedger || probe.acceptedSample || []
-    const rejects = probe.rejectLedger || probe.rejectSample || []
+    fs.writeFileSync(path.join(runsOut, `${probe.id}.html`), runPage(probe, summary, nav), 'utf8')
+    written++
+
+    // The index needs the pick's position in modal order too. Recomputed from a fresh copy
+    // rather than shared with `runPage`, so neither can quietly reorder the other's array.
+    const accepted = (probe.acceptedLedger || probe.acceptedSample || [])
+      .map((r) => ({ ...r, kind: r.kind || 'torrent' }))
+    for (const r of accepted) {
+      try { enrichResultScores(r, {}) } catch { /* unreadable row still ranks */ }
+    }
+    const ranked = accepted.slice().sort((a, b) => compareWithSortEngine(a, b, {}))
+    const pickedTitle = probe.productionSelection?.selected?.title || null
+    const modalRank = pickedTitle ? ranked.findIndex((r) => String(r.title || '') === pickedTitle) + 1 : 0
+
     rows.push({
       id: probe.id,
       title: probe.title || probe.english || String(probe.id),
@@ -499,11 +814,10 @@ function main () {
       malRank: summary.malRank,
       members: summary.members,
       accepted: accepted.length,
-      rejected: rejects.length,
-      picked: probe.productionSelection?.selected?.title || null
+      rejected: (probe.rejectLedger || probe.rejectSample || []).length,
+      modalRank,
+      picked: pickedTitle
     })
-    fs.writeFileSync(path.join(runsOut, `${probe.id}.html`), runPage(probe, summary, args), 'utf8')
-    written++
   }
 
   const manifestPath = path.join(args.dir, 'benchmark-manifest.json')
