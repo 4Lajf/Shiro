@@ -103,10 +103,21 @@ Start-Process -FilePath 'powershell.exe' `
   -WorkingDirectory $root
 
 if (-not $NoProgressWindow) {
+  # stats-watch.mjs owns the index and the checkpoints; audit-progress.ps1 only *displays*
+  # the index the watcher maintains. Launching the dashboard without the watcher gives a
+  # window that renders once and then silently freezes, reporting a count that falls further
+  # behind the run for as long as it is left open — it says so in red, but a frozen number
+  # that looks live is exactly the sort of thing that gets believed. They start together.
+  $watchArgs = @(
+    '-NoProfile', '-NoExit', '-ExecutionPolicy', 'Bypass', '-Command',
+    "node `"$(Join-Path $root '.local\scripts\stats-watch.mjs')`" --dir `"$prog`" --every $StatsEvery --interval 10"
+  )
+  Start-Process -FilePath 'powershell.exe' -ArgumentList $watchArgs -WorkingDirectory $root
+
   $progressArgs = @(
-    '-NoProfile', '-ExecutionPolicy', 'Bypass', '-File',
+    '-NoProfile', '-NoExit', '-ExecutionPolicy', 'Bypass', '-File',
     (Join-Path $root '.local\scripts\audit-progress.ps1'),
-    '-Dir', $prog, '-RefreshSec', "$RefreshSec", '-StatsEvery', "$StatsEvery", '-Ranked'
+    '-Dir', $prog, '-RefreshSec', "$RefreshSec", '-Ranked'
   )
   Start-Process -FilePath 'powershell.exe' -ArgumentList $progressArgs -WorkingDirectory $root
 }
