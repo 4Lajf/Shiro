@@ -17,10 +17,12 @@
  * modal ranks for a person browsing a whole field; AutoGrab resolves one episode against a
  * target and takes the first row that satisfies it. A pick below #1 is ordinary, not a bug.
  *
- * Scores are computed from what the probe recorded. The ledger stores no byte size, no
- * upload date and no parse object, so the size-efficiency, freshness and preferred-group
- * axes contribute nothing here; they are named as unavailable on the page rather than
- * silently scored as zero, because a score that quietly omits an axis is a lie.
+ * Scores are computed from what the probe recorded, through `formatScoreBreakdown`, so the
+ * page and the app cannot drift. Whatever the ledger cannot supply is named on the page
+ * rather than silently scored as zero, because a score that quietly omits an axis is a lie —
+ * `unavailableAxes` reports that per corpus, since a ledger written before size and upload
+ * date were recorded scores those two at nothing while a current one scores them exactly as
+ * the app does.
  *
  * Static files, no server and no build step. The index embeds a compact summary of every
  * entry so filtering and sorting are instant, and each entry links out to its own page — so
@@ -99,12 +101,37 @@ const STATUS = {
   miss: { label: 'miss', covered: false, tone: 'bad' }
 }
 
-/** Axes the sort engine weighs that the probe ledger does not record. Named, not faked. */
-const UNAVAILABLE_AXES = [
-  ['Size efficiency', 'the ledger stores no byte size, so GiB-per-episode cannot be scored'],
-  ['Freshness', 'the ledger stores no upload date, so a newer re-upload earns nothing here'],
-  ['Preferred group', 'preference rank resolves against live settings and is not recorded per row']
-]
+/**
+ * Axes the sort engine weighs that *this* ledger cannot supply.
+ *
+ * Size and freshness are real terms in the shipped weights (`sizeEfficiency: 14`,
+ * `freshness: 5`) and nyaa states both on every row, so a ledger recording them scores
+ * exactly as the app does. Older corpora predate that and are reported honestly instead of
+ * being scored as though a zero were a measurement.
+ */
+function unavailableAxes (rows) {
+  const out = []
+  if (!rows.some((r) => Number(r.size) > 0)) {
+    out.push(['Size efficiency', 'this corpus predates size being recorded, so GiB-per-episode cannot be scored'])
+  }
+  if (!rows.some((r) => r.date ?? r.pubDate)) {
+    out.push(['Freshness', 'this corpus predates the upload date being recorded, so a newer re-upload earns nothing'])
+  }
+  // Constant across the corpus rather than missing: the audit runs DEFAULT_SETTINGS, which
+  // pins no groups, so every row scores the same 50 and the term cannot separate anything.
+  out.push(['Preferred group', 'the audit runs with no pinned groups, so this term is flat across every row'])
+  return out
+}
+
+const GIB = 1024 ** 3
+const MIB = 1024 ** 2
+
+/** Byte count as the indexer would show it, for a badge. */
+function formatBytes (bytes) {
+  const n = Number(bytes)
+  if (!Number.isFinite(n) || n <= 0) return ''
+  return n >= GIB ? `${(n / GIB).toFixed(2)} GiB` : `${Math.round(n / MIB)} MiB`
+}
 
 const CSS = `
 :root{
@@ -158,6 +185,7 @@ tbody tr:hover td{background:#1a1f29}
 .b-ver{background:#3d1240;color:#e79bff;border-color:#69216e}
 .b-pack{background:#1d2a5c;color:#9ab0ff;border-color:#31459a}
 .b-ep{background:#232936;color:#b6c0cf;border-color:#39424f}
+.b-size{background:#123044;color:#7cc4e8;border-color:#1d5273}
 .b-group{background:#1a2130;color:#8fa6c8;border-color:#2d3a52}
 .b-seadex{background:#3b1b5e;color:#d0a6ff;border-color:#63309b}
 .b-trusted{background:#12401f;color:#75e08c;border-color:#1f7034}
@@ -259,6 +287,12 @@ function badgesFor (r) {
 
   if (r.isPack) push('b-pack', 'pack')
   else if (Number.isFinite(Number(r.episode))) push('b-ep', `ep ${r.episode}`)
+
+  const bytes = formatBytes(r.size)
+  if (bytes) {
+    const eps = Number(r.episodesCovered)
+    push('b-size', bytes, eps > 1 ? `${eps} episodes — ${formatBytes(Number(r.size) / eps)} per episode` : 'total size')
+  }
 
   if (r.group) push('b-group', r.group)
   if (r.seadex) push('b-seadex', 'SeaDex')
@@ -507,7 +541,7 @@ ${banner}
   </div>
   <details>
     <summary>Axes the sort engine weighs that this ledger cannot supply</summary>
-    <table class="math"><tbody>${UNAVAILABLE_AXES.map(([axis, why]) =>
+    <table class="math"><tbody>${unavailableAxes(accepted).map(([axis, why]) =>
       `<tr><td><span class="tag warn">${esc(axis)}</span></td><td class="muted">${esc(why)}</td></tr>`).join('')}</tbody></table>
     <p class="muted" style="font-size:12px">Scores here are therefore comparable to each other but lower than the live
     app would compute for the same rows.</p>

@@ -86,6 +86,12 @@ const { absoluteFromMappings, extrasParentMedia, mappedEpisodeFromMappings, allo
 const { explicitEpisodeFromTitle } = await import('../common/modules/anime/episodeFromName.js')
 const { resolveReleaseToTarget } = await import('../common/modules/seasonal/grab/resolve.js')
 const { parseEpisodeField } = await import('../common/modules/seasonal/grab/episodeField.js')
+// Size and upload date are real terms in the shipped score (`sizeEfficiency: 14`,
+// `freshness: 5`), and nyaa supplies both on every row. The ledger used to drop them, so
+// anything replaying it — the benchmark browser, any offline re-rank — scored every
+// candidate 0 for size and 0 for freshness and could not reproduce the app's own order.
+const { sizeToBytes } = await import('../common/modules/seasonal/grab/rankCandidates.js')
+const { episodesCovered } = await import('../common/modules/seasonal/grab/sortEngine.js')
 const { acceptCandidate, rankingSettings, rankingTarget } = await import('../common/modules/seasonal/grab/filters.js')
 const { confirmOfficialUpload } = await import('../common/modules/seasonal/grab/officialUpload.js')
 const { parseReleaseTitle } = await import('../common/modules/anime/anitomyParse.js')
@@ -1506,6 +1512,21 @@ async function rankAccept (items, target, settings) {
       trusted: !!item.trusted,
       seeders: item.seeders || 0,
       resolution: String(parsed.videoResolution || '').replace(/p$/i, '') || '',
+      // Bytes, because that is what the size term consumes; nyaa states a display string
+      // ("1.4 GiB") and AnimeTosho a byte count, and `sizeToBytes` is the app's own reader
+      // for both. The display string is kept beside it so a report can show what the
+      // indexer actually said rather than re-deriving it.
+      size: sizeToBytes(item.size),
+      sizeText: item.size ? String(item.size) : null,
+      date: item.pubDate ?? item.date ?? null,
+      // Recorded rather than left to be recomputed downstream: it needs the *original*
+      // parse, whose episode span is overwritten with the resolved episode a few lines up,
+      // and a replay holding only the ledger cannot get that back.
+      episodesCovered: episodesCovered({ title: item.title, parseObject: parsed }, target),
+      // The release's own span, kept beside the resolved single above. `episodesCovered`
+      // falls back to reading this off the row, so a replay divides a pack's bytes by the
+      // episodes it really covers instead of banding the whole batch as one episode.
+      episodeNumber: parsed.episodeNumber ?? null,
       host: item.host || null,
       infoHash: item.infoHash || null,
       guid: item.guid || null,
@@ -1520,7 +1541,7 @@ async function rankAccept (items, target, settings) {
 }
 
 /** Serialize the actual picker outcome using the same evidence shape as the accepted ledger. */
-function selectedCandidateRecord (outcome) {
+function selectedCandidateRecord (outcome, target = null) {
   if (!outcome?.ok || !outcome.item || !outcome.parsed) return null
   const item = outcome.item
   const parsed = outcome.parsed
@@ -1533,6 +1554,11 @@ function selectedCandidateRecord (outcome) {
     trusted: !!item.trusted,
     seeders: item.seeders ?? null,
     resolution: String(parsed.videoResolution || '').replace(/p$/i, '') || '',
+    size: sizeToBytes(item.size),
+    sizeText: item.size ? String(item.size) : null,
+    date: item.pubDate ?? item.date ?? null,
+    episodesCovered: episodesCovered({ title: item.title, parseObject: parsed }, target),
+    episodeNumber: parsed.episodeNumber ?? null,
     host: item.host || null,
     infoHash: item.infoHash || null,
     guid: item.guid || null,
@@ -2192,7 +2218,7 @@ async function probeEntry (entry, { dry = false, resolveMedia = null, progressDi
   let productionSelection
   try {
     const pick = await pickAcceptableRelease(pickerItems, budgetTarget, DEFAULT_SETTINGS, {})
-    const selected = selectedCandidateRecord(pick)
+    const selected = selectedCandidateRecord(pick, budgetTarget)
     // Title-level acceptance is only the first gate. For the one release production would
     // actually queue, parse its .torrent and replay the worker's file selection before the
     // report is allowed to call it a user-delivery match.
