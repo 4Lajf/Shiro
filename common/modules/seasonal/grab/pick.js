@@ -41,7 +41,7 @@ import { hydrateCuratedUnknownSizes } from './curatedSize.js'
  * @property {(string | null)[]} preferredGroups
  * @property {PickWinner} [winner]
  * @property {PickAttempt[]} attempts
- * @property {Array<{ title: string, group: string, seeders: number, trusted: boolean, seadex: boolean, kind: string, qualityScore: number, totalScore: number }>} [ranked]
+ * @property {Array<{ title: string, group: string, seeders: number, trusted: boolean, seadex: boolean, kind: string, qualityScore: number, totalScore: number, ladderSection: string | null }>} [ranked]
  * @property {number} [deadOnly] how many matching releases were refused for having no seeders
  */
 
@@ -628,7 +628,15 @@ export async function pickAcceptableRelease (items, target, settings = getSeason
     seadex: row.seadex,
     kind: row.kind,
     qualityScore: row.qualityScore,
-    totalScore: row.totalScore
+    totalScore: row.totalScore,
+    // Which ladder section claimed this row, or `null` for "the rest, by points".
+    //
+    // Without it the explain list is unreadable in exactly the case it exists for: the
+    // sections above run *after* the comparator and promote on grounds other than score, so
+    // a row can lead the list while several rows below it score higher. Reading that as a
+    // ranking makes the pick look arbitrary. Naming the claiming section is the difference
+    // between "it took a worse release" and "section 3 guaranteed a fansub slot".
+    ladderSection: row.ladderSection ?? null
   }))
   const group = String(parsed.releaseGroup || '')
   /**
