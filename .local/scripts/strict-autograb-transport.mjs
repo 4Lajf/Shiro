@@ -41,13 +41,21 @@ export const STRICT_NYAA_MAX_URL = 1100
 export const STRICT_TRANSPORT_DEFAULT_TIMEOUT_MS = 15_000
 /** Search index responses should be tiny; this prevents a hostile/broken endpoint from growing memory. */
 export const STRICT_TRANSPORT_DEFAULT_MAX_RESPONSE_BYTES = 4 * 1024 * 1024
+/**
+ * Direct torrent metadata is a production runtime input for curated-size hydration.  Keep
+ * its independently bounded evidence ceiling aligned with the selected-torrent verifier's
+ * `TORRENT_METADATA_MAX_BYTES`; a legitimate 4–12 MiB torrent must not become an
+ * artificial strict-benchmark failure merely because its clone is being hashed.
+ */
+export const STRICT_RUNTIME_INPUT_MAX_RESPONSE_BYTES = 12 * 1024 * 1024
+export const STRICT_RUNTIME_INPUTS_VERSION = 'strict_runtime_inputs_v2'
 /** `electron/src/main/seasonal/http.js`: initial try plus two retry attempts. */
 export const STRICT_TRANSPORT_HTTP_RETRIES = 2
 /** `electron/src/main/seasonal/http.js`: 400ms then 800ms. */
 export const STRICT_TRANSPORT_RETRY_DELAY_MS = 400
 /** A shutdown must never leave a logical request open beyond this small local grace period. */
 export const STRICT_TRANSPORT_SHUTDOWN_WAIT_MS = 2_000
-export const STRICT_AUTOGRAB_TRANSPORT_VERSION = 'strict-autograb-transport-v4'
+export const STRICT_AUTOGRAB_TRANSPORT_VERSION = 'strict-autograb-transport-v5'
 
 const USER_AGENT = 'Shiru-Seasonal-AutoGrab/0.1'
 const SECRET_KEY = /(?:api[-_]?key|token|secret|password|authorization|auth)/i
@@ -183,8 +191,8 @@ function globalFetchMethod (input, init) {
   return String(init?.method || input?.method || 'GET').trim().toUpperCase() || 'GET'
 }
 
-/** @param {unknown} rawUrl */
-function runtimeInputKind (rawUrl) {
+/** @param {unknown} rawUrl @param {unknown} method */
+function runtimeInputKind (rawUrl, method) {
   let url
   try { url = new URL(String(rawUrl)) } catch { return 'unknown_global_fetch' }
   const host = url.hostname.toLowerCase().replace(/^www\./, '')
@@ -194,9 +202,16 @@ function runtimeInputKind (rawUrl) {
   // `hydrateCuratedUnknownSizes` deliberately only accepts direct torrent-metadata URLs.
   // Keep the trace classifier equally narrow so an unexpected global fetch cannot masquerade
   // as a permitted size hydrate.
-  if (/\.torrent(?:[?#]|$)/i.test(url.href)) return 'curated_torrent_metadata'
-  if ((host === 'nyaa.si' || host === 'sukebei.nyaa.si') && /^\/download\/\d+\/?$/i.test(url.pathname)) return 'curated_torrent_metadata'
-  if ((host === 'animetosho.xyz' || host === 'animetosho.org') && /^\/download\/\d+\/torrent\/?$/i.test(url.pathname)) return 'curated_torrent_metadata'
+  const isCuratedTorrentMetadata =
+    /\.torrent(?:[?#]|$)/i.test(url.href) ||
+    ((host === 'nyaa.si' || host === 'sukebei.nyaa.si') && /^\/download\/\d+\/?$/i.test(url.pathname)) ||
+    ((host === 'animetosho.xyz' || host === 'animetosho.org') && /^\/download\/\d+\/torrent\/?$/i.test(url.pathname))
+  // Hydration only performs a GET.  A same-looking endpoint used with a mutating or
+  // otherwise unexpected method is not permitted evidence: record it as unknown so the
+  // certificate's untraced-fetch gate fails closed rather than blessing it as metadata.
+  if (isCuratedTorrentMetadata && String(method || 'GET').trim().toUpperCase() === 'GET') {
+    return 'curated_torrent_metadata'
+  }
   return 'unknown_global_fetch'
 }
 
@@ -350,7 +365,8 @@ export function createStrictAutoGrabTransport (opts = {}) {
       maxResponseBytes,
       requests: [],
       runtimeInputs: {
-        version: 'strict_runtime_inputs_v1',
+        version: STRICT_RUNTIME_INPUTS_VERSION,
+        maxResponseBytes: STRICT_RUNTIME_INPUT_MAX_RESPONSE_BYTES,
         requestIds: [],
         untracedFetches: 0
       }
@@ -683,13 +699,14 @@ export function createStrictAutoGrabTransport (opts = {}) {
   /** @param {any} trace @param {unknown} input @param {any} init */
   function runtimeInputRecord (trace, input, init) {
     const rawUrl = globalFetchUrl(input)
-    const kind = runtimeInputKind(rawUrl)
+    const method = globalFetchMethod(input, init)
+    const kind = runtimeInputKind(rawUrl, method)
     let host = 'global-fetch'
     try { host = new URL(rawUrl).hostname.toLowerCase() || host } catch (_) {}
     const record = {
       id: trace.requests.length + 1,
       host,
-      method: globalFetchMethod(input, init),
+      method,
       transportMethod: 'globalFetch',
       source: 'cascade_runtime_input',
       runtimeInput: {
@@ -816,7 +833,11 @@ export function createStrictAutoGrabTransport (opts = {}) {
         attempt.status = Number.isFinite(Number(response?.status)) ? Number(response.status) : null
         const evidenceResponse = response?.clone?.()
         if (!evidenceResponse) throw new Error('response_clone_unavailable')
-        const bytes = await readBoundedResponseBytes(evidenceResponse, maxResponseBytes, controller)
+        const bytes = await readBoundedResponseBytes(
+          evidenceResponse,
+          STRICT_RUNTIME_INPUT_MAX_RESPONSE_BYTES,
+          controller
+        )
         if (state.sealed) throw cascadeDeadlineAbort()
         attempt.byteLength = bytes.byteLength
         attempt.sha256 = sha256Bytes(bytes)
@@ -1342,7 +1363,8 @@ export async function strictAutograbTransportSelftest () {
     const runtimeTrace = await runtimeTransport.endRun(runtimeRun)
     assert.equal(rawFetchCalls, 1)
     assert.deepEqual(runtimeTrace.runtimeInputs, {
-      version: 'strict_runtime_inputs_v1',
+      version: STRICT_RUNTIME_INPUTS_VERSION,
+      maxResponseBytes: STRICT_RUNTIME_INPUT_MAX_RESPONSE_BYTES,
       requestIds: [1],
       untracedFetches: 0
     })
@@ -1369,6 +1391,80 @@ export async function strictAutograbTransportSelftest () {
     assert.equal(curatedTrace.requests[0].runtimeInput.kind, 'curated_torrent_metadata')
   } finally {
     restoreRuntimeFetch()
+  }
+
+  // Curated-size hydration only ever reads metadata.  An endpoint that happens to look
+  // like a torrent URL must not be certified if a caller uses a non-GET method: retain the
+  // request record, but classify it as unknown so the strict report fails closed.
+  const nonGetCuratedTransport = createStrictAutoGrabTransport({
+    fetchImpl: async () => new Response('', { status: 200 }),
+    rawFetchImpl: async () => new Response('not permitted as curated evidence', { status: 200 })
+  })
+  const restoreNonGetCuratedFetch = nonGetCuratedTransport.install({})
+  try {
+    const nonGetCuratedRun = nonGetCuratedTransport.beginRun({ selftest: 'non-get-curated-runtime-input' })
+    const unexpectedMethods = [
+      ['https://metadata.example.invalid/release.torrent', 'POST'],
+      ['https://nyaa.si/download/42', 'HEAD'],
+      ['https://animetosho.xyz/download/42/torrent', 'PUT']
+    ]
+    for (const [url, method] of unexpectedMethods) {
+      const response = await globalThis.fetch(url, { method })
+      assert.equal(response.status, 200)
+    }
+    const nonGetCuratedTrace = await nonGetCuratedTransport.endRun(nonGetCuratedRun)
+    assert.equal(nonGetCuratedTrace.runtimeInputs.untracedFetches, unexpectedMethods.length)
+    assert.deepEqual(
+      nonGetCuratedTrace.requests.map((request) => request.runtimeInput.kind),
+      Array(unexpectedMethods.length).fill('unknown_global_fetch')
+    )
+    assert.deepEqual(
+      nonGetCuratedTrace.requests.map((request) => request.method),
+      unexpectedMethods.map(([, method]) => method)
+    )
+  } finally {
+    restoreNonGetCuratedFetch()
+  }
+
+  // Search-index responses retain their smaller 4 MiB cap, while runtime-input evidence
+  // uses the same 12 MiB ceiling as selected torrent metadata.  Exercise both sides of the
+  // boundary through headers so this contract check stays cheap and offline.
+  const runtimeInputLimitTransport = createStrictAutoGrabTransport({
+    fetchImpl: async () => new Response('', { status: 200 }),
+    rawFetchImpl: async (input) => {
+      const tooLarge = String(input).includes('too-large')
+      return new Response('torrent metadata', {
+        status: 200,
+        headers: {
+          'content-length': String(
+            tooLarge
+              ? STRICT_RUNTIME_INPUT_MAX_RESPONSE_BYTES + 1
+              : STRICT_TRANSPORT_DEFAULT_MAX_RESPONSE_BYTES + 1
+          )
+        }
+      })
+    }
+  })
+  const restoreRuntimeInputLimitFetch = runtimeInputLimitTransport.install({})
+  try {
+    const withinRuntimeInputLimitRun = runtimeInputLimitTransport.beginRun({ selftest: 'runtime-input-12mib-ceiling' })
+    const accepted = await globalThis.fetch('https://metadata.example.invalid/over-search-cap.torrent')
+    assert.equal(await accepted.text(), 'torrent metadata')
+    const withinRuntimeInputLimitTrace = await runtimeInputLimitTransport.endRun(withinRuntimeInputLimitRun)
+    assert.equal(withinRuntimeInputLimitTrace.runtimeInputs.maxResponseBytes, STRICT_RUNTIME_INPUT_MAX_RESPONSE_BYTES)
+    assert.equal(withinRuntimeInputLimitTrace.runtimeInputs.untracedFetches, 0)
+    assert.equal(withinRuntimeInputLimitTrace.requests[0].runtimeInput.kind, 'curated_torrent_metadata')
+
+    const tooLargeRuntimeInputRun = runtimeInputLimitTransport.beginRun({ selftest: 'runtime-input-over-12mib-ceiling' })
+    await assert.rejects(
+      globalThis.fetch('https://metadata.example.invalid/too-large.torrent'),
+      /response_too_large/
+    )
+    const tooLargeRuntimeInputTrace = await runtimeInputLimitTransport.endRun(tooLargeRuntimeInputRun)
+    assert.match(tooLargeRuntimeInputTrace.requests[0].error || '', /^response_too_large:/)
+    assert.equal(tooLargeRuntimeInputTrace.requests[0].byteLength, null)
+  } finally {
+    restoreRuntimeInputLimitFetch()
   }
 
   // `endRun()` leaves the wrapper installed specifically to stop a continuation which
