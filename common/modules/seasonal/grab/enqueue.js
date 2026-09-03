@@ -7,7 +7,7 @@ import { cache, caches } from '@/modules/cache.js'
 import { settings } from '@/modules/settings.js'
 import { SEASONAL } from '@/modules/bridge.js'
 import { getSeasonalSettings } from '../settings.js'
-import { normalizeTorrentId } from './torrentId.js'
+import { directTorrentMetadataUrls, normalizeTorrentId } from './torrentId.js'
 import { resolveVerifiedTorrentStagePayload } from './torrentPayload.js'
 import { deliveryFileIndexHintsForCandidate, seasonalDeliveryPlan, seasonalRuntimeProofForCandidate } from './deliveryPlan.js'
 import { toast } from 'svelte-sonner'
@@ -139,7 +139,11 @@ export async function enqueueCandidate ({ item, target, event, matchedEpisode } 
 
   const hash = String(item.infoHash || '').toLowerCase() || null
   const trackers = settings.value?.trackers || []
-  const torrentID = normalizeTorrentId(item, trackers)
+  // A merged index row can retain more than one direct .torrent mirror for the same hash.
+  // Keep their order here so the resolver exhausts every hash-bound direct option before it
+  // falls back to a magnet for that exact selected hash.
+  const directMetadataUrls = directTorrentMetadataUrls(item)
+  const torrentID = directMetadataUrls[0] || normalizeTorrentId(item, trackers)
 
   if (!torrentID) {
     const detail = {
@@ -242,19 +246,29 @@ export async function enqueueCandidate ({ item, target, event, matchedEpisode } 
       return { ok: false, reason: 'enqueue_failed', detail }
     }
 
-    const resolved = await resolveStagePayload(torrentID, hash)
+    const resolved = await resolveStagePayload(torrentID, hash, {
+      directUrls: directMetadataUrls,
+      trackers,
+      title: item.title,
+      // This IPC route is an exact hash lookup, not a title search. `torrentPayload` still
+      // rejects rows that do not repeat `hash`, and still parses any returned bytes before
+      // staging them, so the main-process response cannot substitute another swarm.
+      indexLookup: (expectedInfoHash) => SEASONAL.toshoByHash([expectedInfoHash])
+    })
     const stageId = resolved.payload
     if (!stageId) {
       const detail = {
         cause: 'torrent_metadata_identity_failed',
-        message: 'Direct torrent metadata did not prove it belongs to the selected release, so it was not queued.',
+        message: 'No metadata route could prove the selected torrent identity, so it was not queued.',
         hash: hash || undefined,
         expectedInfoHash: resolved.expectedInfoHash || hash || undefined,
         observedInfoHash: resolved.observedInfoHash || undefined,
         stageKind: resolved.kind,
         stageError: resolved.error,
         ...(Number.isFinite(resolved.bytes) ? { bytes: resolved.bytes } : {}),
-        ...(resolved.parseError ? { parseError: resolved.parseError } : {})
+        ...(resolved.parseError ? { parseError: resolved.parseError } : {}),
+        ...(Array.isArray(resolved.directAttempts) ? { directAttempts: resolved.directAttempts } : {}),
+        ...(resolved.indexLookup ? { indexLookup: resolved.indexLookup } : {})
       }
       await SEASONAL.upsertGrab({
         anilistId: target.anilistId,
@@ -272,6 +286,7 @@ export async function enqueueCandidate ({ item, target, event, matchedEpisode } 
       toast.error('AutoGrab enqueue rejected', { description: detail.message })
       return { ok: false, reason: 'enqueue_failed', detail }
     }
+    const stageLink = typeof stageId === 'string' ? stageId : torrentID
     const seasonalPath = String(getSeasonalSettings().downloadPath || '').trim()
     const downloadPath = seasonalPath || undefined
     // The benchmark reuses this exact plan against a parsed torrent manifest. Keeping the
@@ -313,7 +328,7 @@ export async function enqueueCandidate ({ item, target, event, matchedEpisode } 
           cause: 'stage_timeout',
           message: `Torrent client did not list hash within ${STAGE_WAIT_MS / 1000}s after stage(). WebTorrent may be down, or the torrent never resolved.`,
           hash,
-          magnetPreview: String(torrentID).slice(0, 140),
+          magnetPreview: String(stageLink).slice(0, 140),
           waitedMs: STAGE_WAIT_MS,
           stageKind: resolved.kind
         }
@@ -325,7 +340,7 @@ export async function enqueueCandidate ({ item, target, event, matchedEpisode } 
           detail,
           hash,
           title: item.title,
-          link: torrentID,
+          link: stageLink,
           displayTitle: target.displayTitle,
           cover: target.cover,
           updatedAt: Date.now()
@@ -342,7 +357,7 @@ export async function enqueueCandidate ({ item, target, event, matchedEpisode } 
       group: event?.group,
       hash: hash || undefined,
       title: item.title,
-      link: torrentID,
+      link: stageLink,
       displayTitle: target.displayTitle,
       cover: target.cover,
       updatedAt: Date.now()

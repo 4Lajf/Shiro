@@ -1,9 +1,13 @@
 import assert from 'node:assert/strict'
 import {
+  expectedInfoHashMagnet,
   normalizeTorrentInfoHash,
   resolveVerifiedTorrentStagePayload,
+  validateAutoGrabStagePayload,
+  validateTorrentMagnetInfoHash,
   validateTorrentPayloadInfoHash
 } from './torrentPayload.js'
+import { directTorrentMetadataUrls } from './torrentId.js'
 
 const EXPECTED = '0123456789abcdef0123456789abcdef01234567'
 const OTHER = '89abcdef0123456789abcdef0123456789abcdef'
@@ -40,6 +44,24 @@ export async function torrentPayloadSelftest () {
 
   let fetches = 0
   const directUrl = 'https://nyaa.si/download/42'
+  const indexUrl = 'https://animetosho.org/download/42/torrent'
+  assert.deepEqual(
+    directTorrentMetadataUrls({
+      link: directUrl,
+      toshoUrl: 'https://animetosho.org/view/42',
+      mirrors: [
+        { url: 'https://animetosho.org/storage/42.torrent' },
+        { url: directUrl }
+      ]
+    }),
+    [directUrl, 'https://animetosho.org/storage/42.torrent'],
+    'enqueue receives every direct metadata mirror, but never a listing page or duplicate'
+  )
+  assert.deepEqual(
+    directTorrentMetadataUrls({ link: 'https://nyaa.si/view/43?comment=1' }),
+    ['https://nyaa.si/download/43.torrent'],
+    'a Nyaa view URL becomes its deterministic metadata endpoint before any index or magnet fallback'
+  )
   const direct = await resolveVerifiedTorrentStagePayload(directUrl, EXPECTED, {
     fetchImpl: async (url, options) => {
       fetches++
@@ -54,14 +76,85 @@ export async function torrentPayloadSelftest () {
   assert.ok(direct.payload instanceof Uint8Array)
   assert.equal(direct.observedInfoHash, EXPECTED)
 
+  const indexBytes = Uint8Array.from({ length: 32 }, (_, index) => index + 64)
+  const directThenIndexOrder = []
+  const directThenIndex = await resolveVerifiedTorrentStagePayload(directUrl, EXPECTED, {
+    fetchImpl: async (url) => {
+      directThenIndexOrder.push(`fetch:${url}`)
+      return new Response(url === directUrl ? bytes : indexBytes, { status: 200 })
+    },
+    indexLookup: async (expectedInfoHash) => {
+      directThenIndexOrder.push(`index:${expectedInfoHash}`)
+      return { ok: true, rows: [{ infoHash: expectedInfoHash, link: indexUrl }] }
+    },
+    validateImpl: (payload, expectedInfoHash) => validateAs(
+      payload[0] === bytes[0] ? OTHER : EXPECTED,
+      payload,
+      expectedInfoHash
+    )
+  })
+  assert.equal(directThenIndex.kind, 'torrent_bytes')
+  assert.deepEqual(
+    directThenIndexOrder,
+    [`fetch:${directUrl}`, `index:${EXPECTED}`, `fetch:${indexUrl}`],
+    'candidate direct metadata is exhausted before exact-hash index metadata'
+  )
+  assert.deepEqual(directThenIndex.directAttempts?.map((attempt) => attempt.source), [
+    'candidate_direct',
+    'animetosho_exact_infohash'
+  ])
+  assert.equal(directThenIndex.indexLookup?.status, 'matched')
+
+  const directIndexMagnetOrder = []
+  const directIndexMagnet = await resolveVerifiedTorrentStagePayload(directUrl, EXPECTED, {
+    fetchImpl: async (url) => {
+      directIndexMagnetOrder.push(`fetch:${url}`)
+      return new Response(bytes, { status: 200 })
+    },
+    indexLookup: async (expectedInfoHash) => {
+      directIndexMagnetOrder.push(`index:${expectedInfoHash}`)
+      return { ok: true, rows: [{ infoHash: expectedInfoHash, link: indexUrl }] }
+    },
+    validateImpl: (payload, expectedInfoHash) => validateAs(OTHER, payload, expectedInfoHash)
+  })
+  assert.equal(directIndexMagnet.kind, 'magnet_fallback')
+  assert.match(String(directIndexMagnet.payload), new RegExp(`^magnet:\\?xt=urn:btih:${EXPECTED}`, 'i'))
+  assert.deepEqual(
+    directIndexMagnetOrder,
+    [`fetch:${directUrl}`, `index:${EXPECTED}`, `fetch:${indexUrl}`],
+    'magnet resolution is reached only after candidate and exact-hash index bytes both fail identity'
+  )
+  assert.notEqual(directIndexMagnet.payload, directUrl, 'a mismatched direct response never falls through as its URL')
+  assert.notEqual(directIndexMagnet.payload, indexUrl, 'a mismatched index response never falls through as its URL')
+
+  let mismatchedIndexUrlFetched = false
+  const mismatchedIndexRow = await resolveVerifiedTorrentStagePayload(directUrl, EXPECTED, {
+    fetchImpl: async (url) => {
+      if (url === indexUrl) mismatchedIndexUrlFetched = true
+      return new Response(bytes, { status: 200 })
+    },
+    indexLookup: async () => ({ ok: true, rows: [{ infoHash: OTHER, link: indexUrl }] }),
+    validateImpl: (payload, expectedInfoHash) => validateAs(OTHER, payload, expectedInfoHash)
+  })
+  assert.equal(mismatchedIndexRow.kind, 'magnet_fallback')
+  assert.equal(mismatchedIndexUrlFetched, false, 'an index row must repeat the selected hash before its URL is fetched')
+
+  const timedOutIndex = await resolveVerifiedTorrentStagePayload('https://example.test/not-torrent', EXPECTED, {
+    indexLookupTimeoutMs: 5,
+    indexLookup: async () => new Promise(() => {})
+  })
+  assert.equal(timedOutIndex.kind, 'magnet_fallback')
+  assert.equal(timedOutIndex.indexLookup?.status, 'unavailable')
+  assert.match(String(timedOutIndex.indexLookup?.error), /torrent_metadata_index_timeout:5ms/)
+
   const swapped = await resolveVerifiedTorrentStagePayload(directUrl, EXPECTED, {
     fetchImpl: async () => new Response(bytes, { status: 200 }),
     validateImpl: (payload, expectedInfoHash) => validateAs(OTHER, payload, expectedInfoHash)
   })
-  assert.equal(swapped.payload, '', 'a swapped direct URL never reaches stage as a URL or bytes')
-  assert.equal(swapped.kind, 'torrent_bytes_rejected')
-  assert.equal(swapped.error, 'torrent_infohash_mismatch')
-  assert.equal(swapped.observedInfoHash, OTHER)
+  assert.match(String(swapped.payload), new RegExp(`^magnet:\\?xt=urn:btih:${EXPECTED}`, 'i'))
+  assert.equal(swapped.kind, 'magnet_fallback')
+  assert.equal(swapped.observedInfoHash, EXPECTED)
+  assert.equal(swapped.directAttempts?.[0]?.error, 'torrent_infohash_mismatch')
 
   let missingIdentityFetches = 0
   const missingIdentity = await resolveVerifiedTorrentStagePayload(directUrl, '', {
@@ -75,6 +168,31 @@ export async function torrentPayloadSelftest () {
   assert.equal(missingIdentityFetches, 0, 'a hashless direct URL is rejected before network/stage')
 
   const magnet = `magnet:?xt=urn:btih:${EXPECTED}`
+  const validatedMagnet = await validateTorrentMagnetInfoHash(magnet, EXPECTED, {
+    parseTorrentImpl: async (received) => {
+      assert.equal(received, magnet, 'magnet identity is parsed locally without a network fetch')
+      return { infoHash: EXPECTED }
+    }
+  })
+  assert.equal(validatedMagnet.ok, true)
+  const mismatchedMagnet = await validateTorrentMagnetInfoHash(
+    `magnet:?xt=urn:btih:${OTHER}`,
+    EXPECTED,
+    { parseTorrentImpl: async () => ({ infoHash: OTHER }) }
+  )
+  assert.equal(mismatchedMagnet.ok, false)
+  assert.equal(mismatchedMagnet.reason, 'magnet_infohash_mismatch')
+  const workerRejectedMagnet = await validateAutoGrabStagePayload(
+    `magnet:?xt=urn:btih:${OTHER}`,
+    EXPECTED,
+    { parseTorrentImpl: async () => ({ infoHash: OTHER }) }
+  )
+  assert.equal(workerRejectedMagnet.ok, false, 'the worker-side seasonal stage guard rejects a mismatched btih')
+  assert.equal(workerRejectedMagnet.kind, 'magnet')
+  assert.equal(workerRejectedMagnet.reason, 'magnet_infohash_mismatch')
+  const workerRejectedUrl = await validateAutoGrabStagePayload(directUrl, EXPECTED)
+  assert.equal(workerRejectedUrl.ok, false, 'the worker-side guard refuses a raw direct URL')
+  assert.equal(workerRejectedUrl.reason, 'stage_payload_unverified')
   const preservedMagnet = await resolveVerifiedTorrentStagePayload(magnet, EXPECTED, {
     fetchImpl: async () => {
       throw new Error('magnets must not be fetched as HTTP metadata')
@@ -83,15 +201,95 @@ export async function torrentPayloadSelftest () {
   assert.equal(preservedMagnet.payload, magnet)
   assert.equal(preservedMagnet.kind, 'magnet')
 
+  let directBeforeMagnetCalls = 0
+  const directBeforeMagnet = await resolveVerifiedTorrentStagePayload(magnet, EXPECTED, {
+    directUrls: [directUrl],
+    fetchImpl: async () => {
+      directBeforeMagnetCalls++
+      return new Response(bytes, { status: 200 })
+    },
+    validateImpl: (payload, expectedInfoHash) => validateAs(EXPECTED, payload, expectedInfoHash)
+  })
+  assert.equal(directBeforeMagnet.kind, 'torrent_bytes', 'a known magnet stays last-resort when direct metadata exists')
+  assert.equal(directBeforeMagnetCalls, 1)
+
+  const rejectedMagnet = await resolveVerifiedTorrentStagePayload(`magnet:?xt=urn:btih:${OTHER}`, EXPECTED, {
+    parseTorrentImpl: async () => ({ infoHash: OTHER })
+  })
+  assert.equal(rejectedMagnet.payload, '')
+  assert.equal(rejectedMagnet.kind, 'magnet_rejected')
+  assert.equal(rejectedMagnet.error, 'magnet_infohash_mismatch')
+
+  let transientCalls = 0
+  const retriedDirect = await resolveVerifiedTorrentStagePayload(directUrl, EXPECTED, {
+    fetchImpl: async () => {
+      transientCalls++
+      return transientCalls === 1
+        ? new Response('busy', { status: 503 })
+        : new Response(bytes, { status: 200 })
+    },
+    validateImpl: (payload, expectedInfoHash) => validateAs(EXPECTED, payload, expectedInfoHash),
+    sleepImpl: async () => {}
+  })
+  assert.equal(retriedDirect.kind, 'torrent_bytes')
+  assert.equal(transientCalls, 2, 'transient direct metadata failures retry before a magnet fallback')
+  assert.equal(retriedDirect.directAttempts?.length, 2)
+  assert.equal(retriedDirect.directAttempts?.[0]?.retryDelayMs, 400)
+
+  const alternateUrl = 'https://nyaa.si/download/43'
+  const alternateDirect = await resolveVerifiedTorrentStagePayload(directUrl, EXPECTED, {
+    directUrls: [alternateUrl],
+    fetchImpl: async (url) => new Response(bytes, { status: url === directUrl ? 404 : 200 }),
+    validateImpl: (payload, expectedInfoHash) => validateAs(EXPECTED, payload, expectedInfoHash)
+  })
+  assert.equal(alternateDirect.kind, 'torrent_bytes')
+  assert.equal(alternateDirect.directAttempts?.length, 2, 'every direct metadata mirror is exhausted before the magnet')
+  assert.equal(alternateDirect.directAttempts?.[1]?.url, alternateUrl)
+
+  const tooLarge = await resolveVerifiedTorrentStagePayload(directUrl, EXPECTED, {
+    fetchImpl: async () => new Response(bytes, { status: 200, headers: { 'content-length': '999' } }),
+    validateImpl: (payload, expectedInfoHash) => validateAs(EXPECTED, payload, expectedInfoHash),
+    maxBytes: 128
+  })
+  assert.equal(tooLarge.kind, 'magnet_fallback')
+  assert.match(String(tooLarge.directAttempts?.[0]?.error), /torrent_metadata_too_large/)
+
+  let timeoutCalls = 0
+  const timedOut = await resolveVerifiedTorrentStagePayload(directUrl, EXPECTED, {
+    timeoutMs: 5,
+    fetchImpl: async (_url, { signal }) => {
+      timeoutCalls++
+      return new Promise((resolve, reject) => {
+        signal.addEventListener('abort', () => reject(signal.reason), { once: true })
+      })
+    },
+    sleepImpl: async () => {}
+  })
+  assert.equal(timedOut.kind, 'magnet_fallback')
+  assert.equal(timeoutCalls, 3, 'timeouts receive only the configured initial attempt plus bounded retries')
+  assert.match(String(timedOut.directAttempts?.[0]?.error), /torrent_metadata_timeout:5ms/)
+
+  const noStream = await resolveVerifiedTorrentStagePayload(directUrl, EXPECTED, {
+    fetchImpl: async () => ({ ok: true, status: 200, headers: { get: () => null }, body: null }),
+    sleepImpl: async () => {}
+  })
+  assert.equal(noStream.kind, 'magnet_fallback')
+  assert.equal(noStream.directAttempts?.[0]?.error, 'torrent_metadata_stream_unavailable')
+
+  const builtMagnet = expectedInfoHashMagnet(EXPECTED, { title: 'Fixture', trackers: ['udp://tracker.example/announce'] })
+  assert.match(builtMagnet, new RegExp(`xt=urn:btih:${EXPECTED}`, 'i'))
+  assert.match(builtMagnet, /dn=Fixture/)
+  assert.match(builtMagnet, /tr=udp%3A%2F%2Ftracker\.example%2Fannounce/)
+
   const unknownHttp = await resolveVerifiedTorrentStagePayload('https://example.test/download?id=42', EXPECTED, {
     fetchImpl: async () => {
       throw new Error('unrecognized HTTP endpoints must never reach the worker fetch fallback')
     }
   })
-  assert.equal(unknownHttp.payload, '')
-  assert.equal(unknownHttp.kind, 'http_unverified_rejected')
+  assert.equal(unknownHttp.kind, 'magnet_expected_hash')
+  assert.match(String(unknownHttp.payload), new RegExp(`^magnet:\\?xt=urn:btih:${EXPECTED}`, 'i'))
 
-  return { matched, mismatched, direct, swapped, preservedMagnet }
+  return { matched, mismatched, direct, swapped, preservedMagnet, retriedDirect, alternateDirect, tooLarge }
 }
 
 if (process.argv[1] && new URL(import.meta.url).pathname === new URL(`file://${process.argv[1].replace(/\\/g, '/')}`).pathname) {

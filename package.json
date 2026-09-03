@@ -11,7 +11,7 @@
     "start": "pnpm -C electron start",
     "build": "pnpm -C electron build",
     "publish": "pnpm -C electron publish",
-    "test:seasonal": "node --import ./scripts/shiru-node-hooks.mjs --experimental-default-type=module common/modules/seasonal/grab/selftest.mjs",
+    "test:seasonal": "node --import ./scripts/shiru-node-hooks.mjs --experimental-default-type=module common/modules/seasonal/grab/selftest.mjs && node --experimental-default-type=module common/modules/seasonal/grab/torrentPayload.selftest.mjs",
     "test:benchmark-report": "node --experimental-default-type=module scripts/benchmark-report-selftest.mjs",
     "test": "pnpm test:seasonal && pnpm test:benchmark-report",
     "report:seasonal-benchmark": "node --experimental-default-type=module scripts/seasonal-benchmark-report.mjs"
