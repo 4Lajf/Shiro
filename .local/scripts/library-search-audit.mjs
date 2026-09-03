@@ -66,8 +66,8 @@ const {
   installmentNumberFromTitles,
   nativeTitlesFor,
   parentSearchStems
-} = await import('../common/modules/seasonal/grab/titleNormalize.js')
-const { shouldSearchUntagged } = await import('../common/modules/seasonal/grab/showAliases.js')
+} = await import('../../common/modules/seasonal/grab/titleNormalize.js')
+const { shouldSearchUntagged } = await import('../../common/modules/seasonal/grab/showAliases.js')
 const {
   buildBaselineOrSearchSpecs,
   buildBaselineOrQuery,
@@ -78,30 +78,30 @@ const {
   pickTitlesForOr,
   rawTitlesFromTarget,
   needsYearDisambiguation
-} = await import('../common/modules/seasonal/grab/baselineOrSearch.js')
+} = await import('../../common/modules/seasonal/grab/baselineOrSearch.js')
 // Refuse to run in an environment that returns empty instead of failing — see
 // harness-selfcheck.mjs. A probe that starts is one whose environment is sound.
 const { assertHarnessReady } = await import('./harness-selfcheck.mjs')
 await assertHarnessReady()
 
-const { absoluteFromMappings, extrasParentMedia, mappedEpisodeFromMappings, allowedSearchEpisodes, resolveAbsoluteEpisodeForTarget, resolveExtrasParentSeasonHint, resolveSeasonHint, resolveTvSlotEpisodeForTarget, priorPartOffset } = await import('../common/modules/seasonal/grab/episodeMapping.js')
-const { explicitEpisodeFromTitle } = await import('../common/modules/anime/episodeFromName.js')
-const { resolveReleaseToTarget } = await import('../common/modules/seasonal/grab/resolve.js')
-const { parseEpisodeField } = await import('../common/modules/seasonal/grab/episodeField.js')
+const { absoluteFromMappings, extrasParentMedia, mappedEpisodeFromMappings, allowedSearchEpisodes, resolveAbsoluteEpisodeForTarget, resolveExtrasParentSeasonHint, resolveSeasonHint, resolveTvSlotEpisodeForTarget, priorPartOffset } = await import('../../common/modules/seasonal/grab/episodeMapping.js')
+const { explicitEpisodeFromTitle } = await import('../../common/modules/anime/episodeFromName.js')
+const { resolveReleaseToTarget } = await import('../../common/modules/seasonal/grab/resolve.js')
+const { parseEpisodeField } = await import('../../common/modules/seasonal/grab/episodeField.js')
 // Size and upload date are real terms in the shipped score (`sizeEfficiency: 14`,
 // `freshness: 5`), and nyaa supplies both on every row. The ledger used to drop them, so
 // anything replaying it — the benchmark browser, any offline re-rank — scored every
 // candidate 0 for size and 0 for freshness and could not reproduce the app's own order.
-const { sizeToBytes } = await import('../common/modules/seasonal/grab/rankCandidates.js')
-const { episodesCovered } = await import('../common/modules/seasonal/grab/sortEngine.js')
-const { acceptCandidate, rankingSettings, rankingTarget } = await import('../common/modules/seasonal/grab/filters.js')
-const { confirmOfficialUpload } = await import('../common/modules/seasonal/grab/officialUpload.js')
-const { parseReleaseTitle } = await import('../common/modules/anime/anitomyParse.js')
-const { flattenUserLists } = await import('../common/modules/library/lists.js')
-const { parseNyaaHtml, nyaaHtmlUrl } = await import('../electron/src/main/seasonal/nyaaHtmlParse.js')
-const { torrentioUrl, mapTorrentioStream } = await import('../electron/src/main/seasonal/torrentioParse.js')
-const { tokyoToshoUrl, parseTokyoToshoFeed } = await import('../electron/src/main/seasonal/tokyotoshoParse.js')
-const { animetoshoRows, mapAnimetoshoRow, archiveWorthAsking } = await import('../electron/src/main/seasonal/animetoshoParse.js')
+const { sizeToBytes } = await import('../../common/modules/seasonal/grab/rankCandidates.js')
+const { episodesCovered } = await import('../../common/modules/seasonal/grab/sortEngine.js')
+const { acceptCandidate, rankingSettings, rankingTarget } = await import('../../common/modules/seasonal/grab/filters.js')
+const { confirmOfficialUpload } = await import('../../common/modules/seasonal/grab/officialUpload.js')
+const { parseReleaseTitle } = await import('../../common/modules/anime/anitomyParse.js')
+const { flattenUserLists } = await import('../../common/modules/library/lists.js')
+const { parseNyaaHtml, nyaaHtmlUrl } = await import('../../electron/src/main/seasonal/nyaaHtmlParse.js')
+const { torrentioUrl, mapTorrentioStream } = await import('../../electron/src/main/seasonal/torrentioParse.js')
+const { tokyoToshoUrl, parseTokyoToshoFeed } = await import('../../electron/src/main/seasonal/tokyotoshoParse.js')
+const { animetoshoRows, mapAnimetoshoRow, archiveWorthAsking } = await import('../../electron/src/main/seasonal/animetoshoParse.js')
 const { precisionViolations } = await import('./precision-rules.mjs')
 const {
   BENCHMARK_FILE_VERIFIER_VERSION,
@@ -110,20 +110,20 @@ const {
   verifyBenchmarkAccepts,
   verifyBenchmarkCandidate,
   verifyBenchmarkTorrentManifest
-} = await import('../common/modules/seasonal/grab/benchmarkVerifier.js')
+} = await import('../../common/modules/seasonal/grab/benchmarkVerifier.js')
 const {
   deliveryFileIndexHintsForCandidate,
   seasonalManifestDeliverySelection
-} = await import('../common/modules/seasonal/grab/deliveryPlan.js')
+} = await import('../../common/modules/seasonal/grab/deliveryPlan.js')
 const { default: parseTorrent } = await import('parse-torrent')
-const { pickAcceptableRelease } = await import('../common/modules/seasonal/grab/pick.js')
-const { mergeByHash: mergeHostRows } = await import('../common/modules/seasonal/grab/mergeByHash.js')
-const { DEFAULT_SEASONAL } = await import('../common/modules/seasonal/defaults.js')
-const { mapTsukihimeTorrent } = await import('../electron/src/main/seasonal/tsukihimeParse.js')
-const { markEpisodeAddressed, tsukihimeRequestLadder } = await import('../common/modules/seasonal/grab/cascadeSearch.js')
-const { classifyNsfwMode } = await import('../common/modules/seasonal/grab/nsfwHosts.js')
-const { detectReleaseLanguage, releaseLanguageLabel } = await import('../common/modules/anime/releaseLanguage.js')
-const { foldGroup, foldGroupFamily } = await import('../common/modules/seasonal/grab/groupFold.js')
+const { pickAcceptableRelease } = await import('../../common/modules/seasonal/grab/pick.js')
+const { mergeByHash: mergeHostRows } = await import('../../common/modules/seasonal/grab/mergeByHash.js')
+const { DEFAULT_SEASONAL } = await import('../../common/modules/seasonal/defaults.js')
+const { mapTsukihimeTorrent } = await import('../../electron/src/main/seasonal/tsukihimeParse.js')
+const { markEpisodeAddressed, tsukihimeRequestLadder } = await import('../../common/modules/seasonal/grab/cascadeSearch.js')
+const { classifyNsfwMode } = await import('../../common/modules/seasonal/grab/nsfwHosts.js')
+const { detectReleaseLanguage, releaseLanguageLabel } = await import('../../common/modules/anime/releaseLanguage.js')
+const { foldGroup, foldGroupFamily } = await import('../../common/modules/seasonal/grab/groupFold.js')
 
 /**
  * Simulcast rippers the harness verifies by name when they are absent from production
