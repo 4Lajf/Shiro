@@ -285,19 +285,57 @@ async function curatedSizeReplaySelftest () {
   resetCuratedSizeCacheForTest()
   const failedUrl = 'https://metadata.example/failed.torrent'
   const measuredUrl = 'https://metadata.example/measured.torrent'
-  const failedKey = `${failedUrl} :: failed.mkv`
-  const measuredKey = `${measuredUrl} :: measured.mkv`
+  const entry = ({ metadataUrl, basename, outcome, status, parsedBytes }) => ({
+    cacheKey: `${metadataUrl} :: ${basename}`,
+    metadataUrl,
+    basename,
+    requestMethod: 'GET',
+    outcome,
+    status,
+    parsedBytes
+  })
   const snapshot = {
     version: CURATED_SIZE_REPLAY_SNAPSHOT_VERSION,
-    // Deliberately unsorted: the exported artifact must be canonical, and zero must survive.
-    entries: [[measuredKey, 987_654_321], [failedKey, 0]]
+    // Deliberately unsorted: the exported artifact must be canonical, and zero must survive
+    // with its concrete direct-metadata outcome rather than as an ambiguous bare number.
+    entries: [
+      entry({
+        metadataUrl: measuredUrl,
+        basename: 'measured.mkv',
+        outcome: 'parsed',
+        status: 200,
+        parsedBytes: 987_654_321
+      }),
+      entry({
+        metadataUrl: failedUrl,
+        basename: 'failed.mkv',
+        outcome: 'http_error',
+        status: 404,
+        parsedBytes: 0
+      })
+    ]
   }
   const installed = installCuratedSizeCacheSnapshotForReplay(JSON.parse(JSON.stringify(snapshot)))
   assert.equal(installed.ok, true)
   assert.deepEqual(snapshotCuratedSizeCacheForReplay(), {
     version: CURATED_SIZE_REPLAY_SNAPSHOT_VERSION,
-    entries: [[failedKey, 0], [measuredKey, 987_654_321]]
-  }, 'failure zeroes are part of the replay artifact')
+    entries: [
+      entry({
+        metadataUrl: failedUrl,
+        basename: 'failed.mkv',
+        outcome: 'http_error',
+        status: 404,
+        parsedBytes: 0
+      }),
+      entry({
+        metadataUrl: measuredUrl,
+        basename: 'measured.mkv',
+        outcome: 'parsed',
+        status: 200,
+        parsedBytes: 987_654_321
+      })
+    ]
+  }, 'failure zeroes retain their direct-metadata provenance in the replay artifact')
 
   let fetchCalls = 0
   const rows = [
@@ -317,10 +355,86 @@ async function curatedSizeReplaySelftest () {
   const beforeInvalidInstall = snapshotCuratedSizeCacheForReplay()
   assert.deepEqual(installCuratedSizeCacheSnapshotForReplay({
     version: CURATED_SIZE_REPLAY_SNAPSHOT_VERSION,
-    entries: [[failedKey, -1]]
+    entries: [entry({
+      metadataUrl: failedUrl,
+      basename: 'failed.mkv',
+      outcome: 'http_error',
+      status: 404,
+      parsedBytes: -1
+    })]
+  }), { ok: false, reason: 'curated_size_snapshot_invalid' })
+  assert.deepEqual(installCuratedSizeCacheSnapshotForReplay({
+    version: CURATED_SIZE_REPLAY_SNAPSHOT_VERSION,
+    entries: [{
+      ...entry({
+        metadataUrl: failedUrl,
+        basename: 'failed.mkv',
+        outcome: 'http_error',
+        status: 404,
+        parsedBytes: 0
+      }),
+      requestMethod: 'POST'
+    }]
   }), { ok: false, reason: 'curated_size_snapshot_invalid' })
   assert.deepEqual(snapshotCuratedSizeCacheForReplay(), beforeInvalidInstall,
     'invalid size input must not poison an adjacent replay row')
+
+  // A live hydrate stores a canonical direct metadata URL plus the actual transport-facing
+  // HTTP result. That gives the report enough information to bind this cache entry to an
+  // allowed candidate route and its traced GET instead of trusting a cache key alone.
+  resetCuratedSizeCacheForTest()
+  const rawLiveUrl = 'HTTPS://METADATA.EXAMPLE:443/releases/../live.torrent?source=curated'
+  const canonicalLiveUrl = 'https://metadata.example/live.torrent?source=curated'
+  let seenLiveUrl = ''
+  await hydrateCuratedUnknownSizes([
+    { seadex: true, title: 'live.mkv', size: '', link: rawLiveUrl }
+  ], {
+    fetch: async (url, init) => {
+      seenLiveUrl = String(url)
+      assert.equal(init?.method || 'GET', 'GET')
+      return { ok: false, status: 503 }
+    }
+  })
+  assert.equal(seenLiveUrl, rawLiveUrl,
+    'the live request spelling stays untouched while the saved receipt is canonical')
+  assert.deepEqual(snapshotCuratedSizeCacheForReplay(), {
+    version: CURATED_SIZE_REPLAY_SNAPSHOT_VERSION,
+    entries: [entry({
+      metadataUrl: canonicalLiveUrl,
+      basename: 'live.mkv',
+      outcome: 'http_error',
+      status: 503,
+      parsedBytes: 0
+    })]
+  })
+
+  // A successful bencoded metadata read retains the exact parsed byte result too. This is
+  // deliberately a minimal valid single-file torrent so the provenance assertion exercises
+  // the production parser rather than a fabricated cache entry.
+  resetCuratedSizeCacheForTest()
+  const parsedUrl = 'https://metadata.example/parsed.torrent'
+  const torrentBytes = new TextEncoder().encode(
+    'd4:infod6:lengthi123e4:name12:measured.mkv12:piece lengthi16384e6:pieces20:aaaaaaaaaaaaaaaaaaaaee'
+  )
+  const parsedRows = [{ seadex: true, title: 'measured.mkv', size: '', link: parsedUrl }]
+  await hydrateCuratedUnknownSizes(parsedRows, {
+    fetch: async () => ({
+      ok: true,
+      status: 200,
+      arrayBuffer: async () => torrentBytes.buffer.slice(torrentBytes.byteOffset, torrentBytes.byteOffset + torrentBytes.byteLength)
+    })
+  })
+  assert.equal(parsedRows[0].size, 123)
+  assert.deepEqual(snapshotCuratedSizeCacheForReplay(), {
+    version: CURATED_SIZE_REPLAY_SNAPSHOT_VERSION,
+    entries: [entry({
+      metadataUrl: parsedUrl,
+      basename: 'measured.mkv',
+      outcome: 'parsed',
+      status: 200,
+      parsedBytes: 123
+    })]
+  })
 
   // Reset/install must also isolate a row that was already awaiting a metadata response.
   // Its eventual failure used to write a zero into whatever cache the next row had restored.
@@ -332,16 +446,27 @@ async function curatedSizeReplaySelftest () {
   })
   assert.equal(typeof rejectLateFetch, 'function')
   resetCuratedSizeCacheForTest()
-  const nextKey = 'https://metadata.example/next.torrent :: next.mkv'
   assert.equal(installCuratedSizeCacheSnapshotForReplay({
     version: CURATED_SIZE_REPLAY_SNAPSHOT_VERSION,
-    entries: [[nextKey, 123]]
+    entries: [entry({
+      metadataUrl: 'https://metadata.example/next.torrent',
+      basename: 'next.mkv',
+      outcome: 'parsed',
+      status: 200,
+      parsedBytes: 123
+    })]
   }).ok, true)
   rejectLateFetch(new Error('late failure from prior replay row'))
   await late
   assert.deepEqual(snapshotCuratedSizeCacheForReplay(), {
     version: CURATED_SIZE_REPLAY_SNAPSHOT_VERSION,
-    entries: [[nextKey, 123]]
+    entries: [entry({
+      metadataUrl: 'https://metadata.example/next.torrent',
+      basename: 'next.mkv',
+      outcome: 'parsed',
+      status: 200,
+      parsedBytes: 123
+    })]
   }, 'a late prior-row failure cannot overwrite a newly installed cache')
 
   resetCuratedSizeCacheForTest()

@@ -12,6 +12,7 @@
  */
 import parseTorrent from 'parse-torrent'
 import { sizeToBytes } from './rankCandidates.js'
+import { isHttpTorrentMetadataUrl } from './torrentId.js'
 import Debug from 'debug'
 
 const debug = Debug('ui:seasonal:curatedSize')
@@ -22,9 +23,28 @@ const HYDRATE_CONCURRENCY = 3
 const HYDRATE_TIMEOUT_MS = 4000
 
 /** JSON wire shape version for the offline picker replay cache. */
-export const CURATED_SIZE_REPLAY_SNAPSHOT_VERSION = 1
+export const CURATED_SIZE_REPLAY_SNAPSHOT_VERSION = 2
+/** A hydrate request is always a bounded metadata read, never a write. */
+export const CURATED_SIZE_REPLAY_REQUEST_METHOD = 'GET'
+/**
+ * Exact outcomes retained in a strict replay receipt.  Zero is significant for every
+ * non-`parsed` result: it means the production picker deliberately left the size unknown
+ * after a bounded attempt, rather than silently treating the cache as empty.
+ */
+export const CURATED_SIZE_REPLAY_OUTCOMES = Object.freeze([
+  'parsed',
+  'parsed_zero',
+  'http_error',
+  'response_invalid',
+  'body_read_error',
+  'metadata_too_small',
+  'parse_error',
+  'fetch_error'
+])
 const MAX_REPLAY_SIZE_CACHE_ENTRIES = 100_000
 const MAX_REPLAY_SIZE_CACHE_KEY_LENGTH = 8_192
+const MAX_REPLAY_SIZE_BASENAME_LENGTH = 4_096
+const CURATED_SIZE_REPLAY_OUTCOME_SET = new Set(CURATED_SIZE_REPLAY_OUTCOMES)
 
 /**
  * Sizes already read out of a `.torrent`, keyed by the URL fetched.
@@ -35,7 +55,15 @@ const MAX_REPLAY_SIZE_CACHE_KEY_LENGTH = 8_192
  * 404s or times out will do it again, and retrying on every poll is how a 4-second timeout
  * turns into a permanent tax on grabbing.
  *
- * @type {Map<string, number>}
+ * @type {Map<string, {
+ *   cacheKey: string,
+ *   metadataUrl: string,
+ *   basename: string,
+ *   requestMethod: 'GET',
+ *   outcome: string,
+ *   status: number | null,
+ *   parsedBytes: number
+ * }>}
  */
 const sizeCache = new Map()
 // A timed-out/aborted hydrate can still settle after a benchmark has moved to its next
@@ -49,6 +77,77 @@ export function resetCuratedSizeCacheForTest () {
   sizeCache.clear()
 }
 
+/**
+ * Canonical request URL retained in an offline receipt.  It intentionally uses the same
+ * URL parser that fetch and the strict transport trace use, so a report can bind this
+ * record to one allowed candidate URL without relying on cache-key string tricks.
+ *
+ * @param {unknown} value
+ * @returns {string}
+ */
+function canonicalMetadataUrl (value) {
+  const raw = String(value || '').trim()
+  if (!raw || !isHttpTorrentMetadataUrl(raw)) return ''
+  try { return new URL(raw).toString() } catch (_) { return '' }
+}
+
+/** @param {string} metadataUrl @param {string} basename */
+function curatedSizeCacheKey (metadataUrl, basename) {
+  return `${metadataUrl} :: ${basename}`
+}
+
+/** @param {unknown} value */
+function canonicalHttpStatus (value) {
+  const status = Number(value)
+  return Number.isSafeInteger(status) && status >= 100 && status <= 599 ? status : null
+}
+
+/** @param {number | null} status */
+function successfulHttpStatus (status) {
+  // A real Fetch Response always has an HTTP status. `null` remains representable so the
+  // application keeps its historical behavior with a deliberately tiny test double; the
+  // strict report separately requires a matching transport status before certification.
+  return status === null || (status >= 200 && status < 300)
+}
+
+/**
+ * @param {{
+ *   metadataUrl: string,
+ *   basename: string,
+ *   outcome: string,
+ *   status: number | null,
+ *   parsedBytes: number
+ * }} value
+ */
+function curatedSizeReplayEntry (value) {
+  return {
+    cacheKey: curatedSizeCacheKey(value.metadataUrl, value.basename),
+    metadataUrl: value.metadataUrl,
+    basename: value.basename,
+    requestMethod: CURATED_SIZE_REPLAY_REQUEST_METHOD,
+    outcome: value.outcome,
+    status: value.status,
+    parsedBytes: value.parsedBytes
+  }
+}
+
+/** @param {any} entry */
+function validCuratedSizeReplayOutcome (entry) {
+  if (!CURATED_SIZE_REPLAY_OUTCOME_SET.has(entry.outcome)) return false
+  if (!Number.isSafeInteger(entry.parsedBytes) || entry.parsedBytes < 0) return false
+  if (!(entry.status === null || (Number.isSafeInteger(entry.status) && entry.status >= 100 && entry.status <= 599))) return false
+
+  const successful = successfulHttpStatus(entry.status)
+  if (entry.outcome === 'parsed') return successful && entry.parsedBytes > 0
+  if (entry.outcome === 'parsed_zero' || entry.outcome === 'body_read_error' ||
+    entry.outcome === 'metadata_too_small' || entry.outcome === 'parse_error') {
+    return successful && entry.parsedBytes === 0
+  }
+  if (entry.outcome === 'http_error') return entry.status !== null && !successful && entry.parsedBytes === 0
+  // A malformed response or rejected fetch has no trustworthy HTTP status to bind.
+  return entry.status === null && entry.parsedBytes === 0
+}
+
 /** @param {unknown} value */
 function canonicalCuratedSizeCacheSnapshot (value) {
   if (!value || typeof value !== 'object' || Array.isArray(value) ||
@@ -56,20 +155,27 @@ function canonicalCuratedSizeCacheSnapshot (value) {
     value.entries.length > MAX_REPLAY_SIZE_CACHE_ENTRIES) return null
 
   const seen = new Set()
-  /** @type {Array<[string, number]>} */
+  /** @type {ReturnType<typeof curatedSizeReplayEntry>[]} */
   const entries = []
   for (const rawEntry of value.entries) {
-    if (!Array.isArray(rawEntry) || rawEntry.length !== 2) return null
-    const [key, bytes] = rawEntry
-    if (typeof key !== 'string' || !key || key.length > MAX_REPLAY_SIZE_CACHE_KEY_LENGTH ||
-      key.includes('\u0000') || seen.has(key) || typeof bytes !== 'number' ||
-      !Number.isSafeInteger(bytes) || bytes < 0) return null
-    seen.add(key)
-    entries.push([key, bytes])
+    if (!rawEntry || typeof rawEntry !== 'object' || Array.isArray(rawEntry)) return null
+    const cacheKey = rawEntry.cacheKey
+    const metadataUrl = rawEntry.metadataUrl
+    const basename = rawEntry.basename
+    if (typeof cacheKey !== 'string' || !cacheKey || cacheKey.length > MAX_REPLAY_SIZE_CACHE_KEY_LENGTH ||
+      cacheKey.includes('\u0000') || seen.has(cacheKey) || typeof metadataUrl !== 'string' ||
+      metadataUrl.length > MAX_REPLAY_SIZE_CACHE_KEY_LENGTH || typeof basename !== 'string' ||
+      basename.length > MAX_REPLAY_SIZE_BASENAME_LENGTH || basename.includes('\u0000') ||
+      rawEntry.requestMethod !== CURATED_SIZE_REPLAY_REQUEST_METHOD ||
+      canonicalMetadataUrl(metadataUrl) !== metadataUrl ||
+      cacheKey !== curatedSizeCacheKey(metadataUrl, basename) ||
+      !validCuratedSizeReplayOutcome(rawEntry)) return null
+    seen.add(cacheKey)
+    entries.push(curatedSizeReplayEntry(rawEntry))
   }
   // A Map's insertion order is an implementation detail of the live process. Sorting makes
   // a captured artifact byte-stable while preserving exactly the same key → size outcome.
-  entries.sort(([a], [b]) => a.localeCompare(b))
+  entries.sort((a, b) => a.cacheKey < b.cacheKey ? -1 : (a.cacheKey > b.cacheKey ? 1 : 0))
   return { version: CURATED_SIZE_REPLAY_SNAPSHOT_VERSION, entries }
 }
 
@@ -81,7 +187,7 @@ function canonicalCuratedSizeCacheSnapshot (value) {
 export function snapshotCuratedSizeCacheForReplay () {
   return canonicalCuratedSizeCacheSnapshot({
     version: CURATED_SIZE_REPLAY_SNAPSHOT_VERSION,
-    entries: [...sizeCache.entries()]
+    entries: [...sizeCache.values()]
   })
 }
 
@@ -91,15 +197,15 @@ export function snapshotCuratedSizeCacheForReplay () {
  * entry so each independent replay row can begin from its own recorded preflight state.
  *
  * @param {unknown} snapshot
- * @returns {{ ok: true, snapshot: { version: number, entries: Array<[string, number]> } } | { ok: false, reason: 'curated_size_snapshot_invalid' }}
+ * @returns {{ ok: true, snapshot: { version: number, entries: ReturnType<typeof curatedSizeReplayEntry>[] } } | { ok: false, reason: 'curated_size_snapshot_invalid' }}
  */
 export function installCuratedSizeCacheSnapshotForReplay (snapshot) {
   const canonical = canonicalCuratedSizeCacheSnapshot(snapshot)
   if (!canonical) return { ok: false, reason: 'curated_size_snapshot_invalid' }
-  const next = new Map(canonical.entries)
+  const next = new Map(canonical.entries.map((entry) => [entry.cacheKey, entry]))
   sizeCacheRevision++
   sizeCache.clear()
-  for (const [key, bytes] of next) sizeCache.set(key, bytes)
+  for (const [key, entry] of next) sizeCache.set(key, entry)
   return { ok: true, snapshot: canonical }
 }
 
@@ -174,9 +280,7 @@ function httpTorrentUrl (item) {
   for (const raw of candidates) {
     const link = String(raw || '')
     if (!link) continue
-    if (/^https?:\/\//i.test(link) && (/\.torrent(\?|#|$)/i.test(link) || /\/download\/\d+/i.test(link))) {
-      return link
-    }
+    if (isHttpTorrentMetadataUrl(link)) return link
     // SeaDex often stores the Nyaa view page; the download endpoint is predictable.
     const view = link.match(/^https?:\/\/(?:www\.)?nyaa\.si\/view\/(\d+)/i)
     if (view) return `https://nyaa.si/download/${view[1]}.torrent`
@@ -193,30 +297,67 @@ function httpTorrentUrl (item) {
 async function sizeFromTorrentUrl (url, title, opts = {}) {
   const doFetch = opts.fetch || globalThis.fetch
   const timeoutMs = opts.timeoutMs ?? HYDRATE_TIMEOUT_MS
-  if (!doFetch || !url) return 0
-  const cacheKey = `${url} :: ${basenameKey(title)}`
-  if (sizeCache.has(cacheKey)) return sizeCache.get(cacheKey)
+  const fetchUrl = String(url || '')
+  const metadataUrl = canonicalMetadataUrl(url)
+  const basename = basenameKey(title)
+  if (!doFetch || !metadataUrl) return 0
+  const cacheKey = curatedSizeCacheKey(metadataUrl, basename)
+  const cached = sizeCache.get(cacheKey)
+  if (cached) return cached.parsedBytes
   const startedAtRevision = sizeCacheRevision
-  const remember = (bytes) => {
-    if (startedAtRevision === sizeCacheRevision) sizeCache.set(cacheKey, bytes)
-    return bytes
+  const remember = (outcome, status, parsedBytes) => {
+    const entry = curatedSizeReplayEntry({
+      metadataUrl,
+      basename,
+      outcome,
+      status,
+      parsedBytes: Number.isFinite(parsedBytes) && parsedBytes > 0 ? parsedBytes : 0
+    })
+    if (startedAtRevision === sizeCacheRevision) sizeCache.set(cacheKey, entry)
+    return entry.parsedBytes
   }
   const ctrl = typeof AbortController !== 'undefined' ? new AbortController() : null
   const timer = ctrl ? setTimeout(() => ctrl.abort(), timeoutMs) : null
+  let res
   try {
-    const res = await doFetch(url, { redirect: 'follow', signal: ctrl?.signal })
-    if (!res?.ok) {
-      return remember(0)
-    }
-    const buf = new Uint8Array(await res.arrayBuffer())
-    if (buf.byteLength < 16) {
-      return remember(0)
-    }
-    const bytes = await parseTorrentTotalLength(buf, title)
-    return remember(bytes)
+    // Keep the production request spelling untouched; only the cache receipt is canonical.
+    // The strict transport applies the same URL canonicalisation to its trace before the
+    // report binds the two pieces of evidence.
+    res = await doFetch(fetchUrl, { redirect: 'follow', signal: ctrl?.signal })
   } catch (e) {
-    debug('torrent size fetch failed', url, e?.message || e)
-    return remember(0)
+    debug('torrent size fetch failed', metadataUrl, e?.message || e)
+    if (timer) clearTimeout(timer)
+    return remember('fetch_error', null, 0)
+  }
+
+  const status = canonicalHttpStatus(res?.status)
+  try {
+    if (!res?.ok) {
+      return remember(status === null ? 'response_invalid' : 'http_error', status, 0)
+    }
+    let buf
+    try {
+      buf = new Uint8Array(await res.arrayBuffer())
+    } catch (e) {
+      debug('torrent size body read failed', metadataUrl, e?.message || e)
+      return remember('body_read_error', status, 0)
+    }
+    if (buf.byteLength < 16) {
+      return remember('metadata_too_small', status, 0)
+    }
+    try {
+      const bytes = await parseTorrentTotalLength(buf, title)
+      return remember(bytes > 0 ? 'parsed' : 'parsed_zero', status, bytes)
+    } catch (e) {
+      debug('torrent size metadata parse failed', metadataUrl, e?.message || e)
+      return remember('parse_error', status, 0)
+    }
+  } catch (e) {
+    // This catches only unexpected response-object access failures. Network and body
+    // failures are labelled separately above so a strict replay can account for exactly
+    // which zero outcome its matching transport trace represents.
+    debug('torrent size response handling failed', metadataUrl, e?.message || e)
+    return remember('response_invalid', null, 0)
   } finally {
     if (timer) clearTimeout(timer)
   }
