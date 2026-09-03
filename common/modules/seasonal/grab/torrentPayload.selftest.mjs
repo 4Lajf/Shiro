@@ -7,7 +7,7 @@ import {
   validateTorrentMagnetInfoHash,
   validateTorrentPayloadInfoHash
 } from './torrentPayload.js'
-import { directTorrentMetadataUrls } from './torrentId.js'
+import { directTorrentMetadataUrls, selectedTorrentV1InfoHash } from './torrentId.js'
 
 const EXPECTED = '0123456789abcdef0123456789abcdef01234567'
 const OTHER = '89abcdef0123456789abcdef0123456789abcdef'
@@ -25,6 +25,16 @@ async function validateAs (infoHash, payload, expectedInfoHash) {
 export async function torrentPayloadSelftest () {
   assert.equal(normalizeTorrentInfoHash(EXPECTED.toUpperCase()), EXPECTED)
   assert.equal(normalizeTorrentInfoHash('not-a-torrent-hash'), null)
+  assert.equal(
+    selectedTorrentV1InfoHash({ link: `magnet:?dn=Fixture&xt=urn:btih:${EXPECTED.toUpperCase()}` }),
+    EXPECTED,
+    'a magnet-only legacy row has the same v1 identity in AutoGrab and the benchmark'
+  )
+  assert.equal(
+    selectedTorrentV1InfoHash({ infoHash: 'not-a-v1-hash', link: `magnet:?xt=urn:btih:${EXPECTED}` }),
+    null,
+    'a malformed explicit identity must not be silently replaced by a different magnet identity'
+  )
 
   const matched = await validateAs(EXPECTED, bytes, EXPECTED)
   assert.equal(matched.ok, true)
@@ -126,6 +136,45 @@ export async function torrentPayloadSelftest () {
   )
   assert.notEqual(directIndexMagnet.payload, directUrl, 'a mismatched direct response never falls through as its URL')
   assert.notEqual(directIndexMagnet.payload, indexUrl, 'a mismatched index response never falls through as its URL')
+
+  const indexMirrorFirstUrl = 'https://animetosho.org/storage/index-mirror-first.torrent'
+  const indexMirrorSecondUrl = 'https://animetosho.org/storage/index-mirror-second.torrent'
+  const indexMirrorOrder = []
+  const indexMirrors = await resolveVerifiedTorrentStagePayload('https://example.test/not-torrent', EXPECTED, {
+    fetchImpl: async (url) => {
+      indexMirrorOrder.push(`fetch:${url}`)
+      return new Response(
+        Uint8Array.from({ length: 32 }, (_, index) => index + (url === indexMirrorFirstUrl ? 1 : 2)),
+        { status: 200 }
+      )
+    },
+    indexLookup: async (expectedInfoHash) => {
+      indexMirrorOrder.push(`index:${expectedInfoHash}`)
+      return {
+        ok: true,
+        rows: [{
+          infoHash: expectedInfoHash,
+          link: indexMirrorFirstUrl,
+          mirrors: [{ url: indexMirrorSecondUrl }]
+        }]
+      }
+    },
+    validateImpl: (payload, expectedInfoHash) => validateAs(
+      payload[0] === 2 ? EXPECTED : OTHER,
+      payload,
+      expectedInfoHash
+    )
+  })
+  assert.equal(indexMirrors.kind, 'torrent_bytes', 'a later exact-hash index mirror must precede magnet fallback')
+  assert.deepEqual(
+    indexMirrorOrder,
+    [`index:${EXPECTED}`, `fetch:${indexMirrorFirstUrl}`, `fetch:${indexMirrorSecondUrl}`],
+    'every exact-infohash index mirror is exhausted in source order before magnet fallback'
+  )
+  assert.deepEqual(indexMirrors.directAttempts?.map((attempt) => attempt.source), [
+    'animetosho_exact_infohash',
+    'animetosho_exact_infohash'
+  ])
 
   let mismatchedIndexUrlFetched = false
   const mismatchedIndexRow = await resolveVerifiedTorrentStagePayload(directUrl, EXPECTED, {

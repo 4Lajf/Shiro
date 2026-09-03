@@ -7,7 +7,7 @@ import { cache, caches } from '@/modules/cache.js'
 import { settings } from '@/modules/settings.js'
 import { SEASONAL } from '@/modules/bridge.js'
 import { getSeasonalSettings } from '../settings.js'
-import { directTorrentMetadataUrls, normalizeTorrentId } from './torrentId.js'
+import { directTorrentMetadataUrls, normalizeTorrentId, selectedTorrentV1InfoHash } from './torrentId.js'
 import { resolveVerifiedTorrentStagePayload } from './torrentPayload.js'
 import { deliveryFileIndexHintsForCandidate, seasonalDeliveryPlan, seasonalRuntimeProofForCandidate } from './deliveryPlan.js'
 import { toast } from 'svelte-sonner'
@@ -137,7 +137,10 @@ export async function enqueueCandidate ({ item, target, event, matchedEpisode } 
     return enqueueNzbCandidate({ item, target, event })
   }
 
-  const hash = String(item.infoHash || '').toLowerCase() || null
+  // Keep the enqueue identity rule identical to the benchmark and payload resolver. A
+  // magnet-only legacy row may still state a literal v1 btih, but an invalid explicit field
+  // remains a fail-closed rejection rather than being silently replaced by URL text.
+  const hash = selectedTorrentV1InfoHash(item)
   const trackers = settings.value?.trackers || []
   // A merged index row can retain more than one direct .torrent mirror for the same hash.
   // Keep their order here so the resolver exhausts every hash-bound direct option before it

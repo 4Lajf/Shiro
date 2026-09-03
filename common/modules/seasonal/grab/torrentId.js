@@ -32,6 +32,29 @@ export function isHttpTorrentMetadataUrl (value) {
   return false
 }
 
+/**
+ * The selected swarm's v1 identity.  Index rows normally carry `infoHash`, but a legacy
+ * magnet-only row may retain its literal btih only in its link/guid.  Treat that as a
+ * recoverable identity only when the explicit field is absent; an explicit malformed hash
+ * is contradictory evidence, not permission to guess a different swarm from a URL.
+ *
+ * This is intentionally hexadecimal-v1 only.  The direct metadata and worker guards bind
+ * Shiru's AutoGrab path to the SHA-1 `info` dictionary, so base32 and v2-only magnets stay
+ * unproven rather than being coerced through a lossy conversion.
+ *
+ * @param {import('./types.js').NyaaItem | any} item
+ * @returns {string | null}
+ */
+export function selectedTorrentV1InfoHash (item) {
+  const explicit = String(item?.infoHash || '').trim()
+  if (explicit) return /^[a-f0-9]{40}$/i.test(explicit) ? explicit.toLowerCase() : null
+  for (const value of [item?.link, item?.guid, item?.magnet, item?.magnetURI]) {
+    const match = String(value || '').match(/[?&]xt=urn:btih:([a-f0-9]{40})(?:[&#]|$)/i)
+    if (match) return match[1].toLowerCase()
+  }
+  return null
+}
+
 /** @param {unknown} value */
 function nyaaViewTorrentMetadataUrl (value) {
   const match = String(value || '').trim().match(/^(https?:\/\/(?:www\.)?(?:sukebei\.)?nyaa\.si)\/view\/(\d+)(?:[?#].*)?$/i)
