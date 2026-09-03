@@ -4,8 +4,16 @@ import Client from 'bittorrent-tracker'
 import { hex2bin, arr2hex, text2arr } from 'uint8-util'
 import { makeHash, fileHashFor, getInfoHash, hasIntegrity, getProgressAndSize, stringifyQuery, errorToString, TMP } from '@client/lib/util.js'
 import { fontRx, sleep, subRx, videoRx, isValidNumber } from '@/modules/util.js'
-import { wantedEpisodeFileIndexes, episodeFromFileName } from '@/modules/anime/episodeFromName.js'
+import { wantedEpisodeFileIndexes } from '@/modules/anime/episodeFromName.js'
 import { describeEpisodeFiles } from '@/modules/anime/episodeFiles.js'
+import {
+  manifestFileIndexHintSelection,
+  normalizeFileIndexHints,
+  normalizeSeasonalRuntimeProof,
+  normalizeSeasonalTargetReference,
+  seasonalManifestTargetFileMappings
+} from '@/modules/seasonal/grab/deliveryPlan.js'
+import { verifySeasonalRuntimeFileMapping } from '@/modules/seasonal/grab/benchmarkVerifier.js'
 import { findDangerousTorrentFiles, formatDangerousFilesMessage } from '@/modules/torrentSafety.js'
 import { SUPPORTS } from '@/modules/support.js'
 import { spawn } from 'node:child_process'
@@ -20,6 +28,217 @@ const DHT_CACHE_KEY = 'dht-nodes.json'
 const DHT_CACHE_LIMIT = 500
 /** How often the DHT routing table is written to disk. */
 const DHT_SAVE_INTERVAL = 300_000
+
+/**
+ * A stage message crosses a renderer-owned MessagePort, so normalize its episode requests
+ * at the worker boundary. Provider file hints get their own path-confirming validator in
+ * `deliveryPlan`; a bare numeric index is deliberately not actionable.
+ * @param {unknown} values
+ * @returns {number[]}
+ */
+function stageEpisodes (values) {
+  if (!Array.isArray(values)) return []
+  return [...new Set(values.flatMap((value) => {
+    if (value == null || (typeof value === 'string' && !value.trim())) return []
+    const index = Number(value)
+    return Number.isInteger(index) && index >= 0 ? [index] : []
+  }))]
+}
+
+function normalizedExtrasKind (value) {
+  const kind = String(value || '').trim()
+  return kind || null
+}
+
+/**
+ * Proof messages are accepted only for the renderer-owned worker session and stage run that
+ * requested them.  Keep tokens deliberately boring/serializable because they cross both an
+ * Electron MessagePort and the torrent cache boundary.
+ * @param {unknown} value
+ * @returns {string}
+ */
+function normalizedSeasonalProofToken (value) {
+  const token = String(value || '').trim()
+  return /^[A-Za-z0-9._:-]{8,160}$/.test(token) ? token : ''
+}
+
+function normalizedSeasonalProofBinding (value) {
+  const sessionId = normalizedSeasonalProofToken(value?.sessionId)
+  const runId = normalizedSeasonalProofToken(value?.runId)
+  return sessionId && runId ? { sessionId, runId } : null
+}
+
+/**
+ * Proof bindings are issued by the main process for one live renderer worker run.  Do not
+ * accept the private binding field from an incoming stage payload: only a successful local
+ * run bind may attach it to an intent.
+ */
+function acceptedSeasonalProofOptions (opts, binding = null) {
+  const { _seasonalProofBinding, ...unbound } = opts || {}
+  return binding ? { ...unbound, _seasonalProofBinding: binding } : unbound
+}
+
+/**
+ * One torrent can be the best source for more than one target. Preserve every independent
+ * staging request rather than flattening all episodes and all provider hints into one
+ * unsafe cross-product (a path hint for OVA 1 must never decide OVA 2).
+ */
+function seasonalDeliveryIntent (episodes, opts = {}) {
+  const wantedEpisodes = stageEpisodes(episodes)
+  const fileIndexHints = normalizeFileIndexHints(opts?.fileIndexHints)
+  const extrasTarget = !!opts?.extrasTarget
+  const extrasKind = normalizedExtrasKind(opts?.extrasKind)
+  const target = normalizeSeasonalTargetReference(opts)
+  const seasonHint = Number(opts?.seasonHint)
+  const runtimeProof = normalizeSeasonalRuntimeProof(opts?.runtimeProof, target)
+  // This is deliberately runtime-only. `serializableDeliveryIntents` strips it before a
+  // torrent cache write, so a restored target must be explicitly bound again this session.
+  const proofBinding = normalizedSeasonalProofBinding(opts?._seasonalProofBinding)
+  if (!wantedEpisodes.length && !fileIndexHints.length) return null
+  return {
+    wantedEpisodes,
+    extrasTarget,
+    ...(extrasKind ? { extrasKind } : {}),
+    ...(target || {}),
+    ...(Number.isFinite(seasonHint) && seasonHint > 0 ? { seasonHint } : {}),
+    ...(runtimeProof ? { runtimeProof } : {}),
+    ...(proofBinding ? { _seasonalProofBinding: proofBinding } : {}),
+    ...(fileIndexHints.length ? { fileIndexHints } : {})
+  }
+}
+
+function intentBaseKey (intent) {
+  const target = normalizeSeasonalTargetReference(intent)
+  return `${target ? `${target.targetMediaId}:${target.targetEpisode}` : 'legacy'}\u0000${intent.wantedEpisodes.join(',')}\u0000${intent.extrasTarget ? 'extra' : 'regular'}\u0000${intent.extrasKind || ''}`
+}
+
+function intentHintKey (intent) {
+  return (intent.fileIndexHints || [])
+    .map((hint) => `${hint.source}\u0000${hint.index}\u0000${String(hint.path || '').replace(/\\/g, '/').toLocaleLowerCase()}`)
+    .sort()
+    .join('\u0001')
+}
+
+function intentRuntimeProofKey (intent) {
+  const target = normalizeSeasonalTargetReference(intent)
+  const proof = normalizeSeasonalRuntimeProof(intent?.runtimeProof, target)
+  return proof ? JSON.stringify(proof) : ''
+}
+
+function normalizeStoredDeliveryIntents (value) {
+  if (!Array.isArray(value)) return []
+  const result = []
+  for (const raw of value) {
+    const intent = seasonalDeliveryIntent(raw?.wantedEpisodes ?? raw?.episodes, raw)
+    if (intent) result.push(intent)
+  }
+  return result
+}
+
+/**
+ * Cache entries can preserve delivery intent but never the source/candidate evidence that
+ * makes an automatic local assertion possible. This also invalidates older cache rows that
+ * were written before runtime proofs became explicitly nonpersistent.
+ */
+function normalizeCachedDeliveryIntents (value) {
+  return normalizeStoredDeliveryIntents(value).map((intent) => {
+    const { runtimeProof, _seasonalProofBinding, ...cached } = intent
+    return cached
+  })
+}
+
+/**
+ * Add/revise one stage request. Repeating the same target can improve a pathless request
+ * with a later path-backed hint; two incompatible path hints instead lose their shortcut
+ * and fall back to filenames. That is intentionally conservative.
+ */
+function mergeDeliveryIntent (intents, incoming) {
+  if (!incoming) return intents
+  const next = [...intents]
+  const at = next.findIndex((intent) => intentBaseKey(intent) === intentBaseKey(incoming))
+  if (at < 0) return [...next, incoming]
+  const previous = next[at]
+  const previousBinding = normalizedSeasonalProofBinding(previous?._seasonalProofBinding)
+  const incomingBinding = normalizedSeasonalProofBinding(incoming?._seasonalProofBinding)
+  // A stale/cache request can still keep the swarm downloadable, but it must not alter a
+  // target that is already attached to this live proof run. Its season/hint/title fields
+  // would otherwise be labelled with the current binding and could influence certification.
+  if (previousBinding && !incomingBinding) return next
+  // Conversely, a current stage deliberately replaces a restored intent wholesale. Retaining
+  // an old runtime proof or provider hint here would let cache evidence borrow new authority.
+  if (!previousBinding && incomingBinding) {
+    next[at] = incoming
+    return next
+  }
+  // One worker torrent can have only one accepted run. Keep the existing intent if an
+  // impossible mixed-run state leaks through rather than combining two proof authorities.
+  if (previousBinding && incomingBinding &&
+    (previousBinding.sessionId !== incomingBinding.sessionId || previousBinding.runId !== incomingBinding.runId)) {
+    return next
+  }
+  const previousHints = previous.fileIndexHints || []
+  const incomingHints = incoming.fileIndexHints || []
+  let fileIndexHints
+  if (!previousHints.length) fileIndexHints = incomingHints
+  else if (!incomingHints.length || intentHintKey(previous) === intentHintKey(incoming)) fileIndexHints = previousHints
+  // Distinct provider claims must not become a two-file request. No hint is safer.
+  else fileIndexHints = []
+  const previousProof = intentRuntimeProofKey(previous)
+  const incomingProof = intentRuntimeProofKey(incoming)
+  // A swarm can be returned by more than one indexer row.  If the two rows freeze different
+  // title evidence, neither is a safe source for a ready assertion; retain only a literal
+  // consensus rather than letting the later query decide the target's proof.
+  const runtimeProof = previousProof && incomingProof && previousProof !== incomingProof
+    ? null
+    : normalizeSeasonalRuntimeProof(incoming.runtimeProof, incoming) || normalizeSeasonalRuntimeProof(previous.runtimeProof, previous)
+  // A current stage can bind a matching restored intent, but an unbound cached repeat must
+  // never erase the live binding already attached to this worker run.
+  const proofBinding = incomingBinding || previousBinding
+  next[at] = {
+    ...previous,
+    ...incoming,
+    ...(runtimeProof ? { runtimeProof } : {}),
+    ...(proofBinding ? { _seasonalProofBinding: proofBinding } : {}),
+    ...(fileIndexHints.length ? { fileIndexHints } : {})
+  }
+  if (!runtimeProof) delete next[at].runtimeProof
+  if (!proofBinding) delete next[at]._seasonalProofBinding
+  if (!fileIndexHints.length) delete next[at].fileIndexHints
+  return next
+}
+
+function applyDeliveryIntents (torrent, cachedIntents, episodes, opts) {
+  const stored = normalizeCachedDeliveryIntents(cachedIntents)
+  const existing = normalizeStoredDeliveryIntents(torrent?._seasonalDeliveryIntents)
+  const legacy = seasonalDeliveryIntent(torrent?._wantedEpisodes, {
+    extrasTarget: torrent?._extrasTarget,
+    extrasKind: torrent?._extrasKind
+  })
+  const incoming = seasonalDeliveryIntent(episodes, opts)
+  let intents = []
+  for (const intent of [...stored, ...existing, ...(legacy ? [legacy] : [])]) intents = mergeDeliveryIntent(intents, intent)
+  intents = mergeDeliveryIntent(intents, incoming)
+  torrent._seasonalDeliveryIntents = intents
+  // Compatibility / user-facing episode labels. Selection below operates on the individual
+  // intents, never on this flattened view.
+  torrent._wantedEpisodes = [...new Set(intents.flatMap((intent) => intent.wantedEpisodes))]
+  torrent._extrasTarget = intents.some((intent) => intent.extrasTarget)
+  torrent._extrasKind = intents.find((intent) => intent.extrasKind)?.extrasKind || null
+  return intents
+}
+
+function serializableDeliveryIntents (torrent) {
+  return normalizeStoredDeliveryIntents(torrent?._seasonalDeliveryIntents).map((intent) => {
+    const { runtimeProof, _seasonalProofBinding, ...serializable } = intent
+    return serializable
+  })
+}
+
+function serializedDroppedFileIndexes (torrent) {
+  const raw = torrent?._seasonalDroppedFileIndexes
+  const values = raw instanceof Set ? [...raw] : raw
+  return stageEpisodes(values)
+}
 
 // HACK: this is https only, but electron doesn't run in https, weird.
 if (!globalThis.FileSystemFileHandle) globalThis.FileSystemFileHandle = false
@@ -57,6 +276,9 @@ export default class TorrentClient extends WebTorrent {
       ...(SUPPORTS.isAndroid && { secure: 0 }) // Currently not supported on Android so we override with 0.
     })
     this.settings = settings
+    // The renderer rotates this id whenever the background worker reconnects. A mapping
+    // emitted by an old worker instance can therefore never certify a file in the new one.
+    this.seasonalProofSessionId = normalizedSeasonalProofToken(settings.seasonalProofSessionId)
     this.player = settings.playerPath
     this.ipc = ipc
     this.TMPDIR = this.settings.TMPDIR
@@ -248,7 +470,7 @@ export default class TorrentClient extends WebTorrent {
     const files = torrent.files.map(file => {
       return {
         infoHash: torrent.infoHash,
-        fileHash: fileHashFor(torrent.infoHash, file.name, file.size),
+        fileHash: fileHashFor(torrent.infoHash, file.name, file.size ?? file.length),
         torrent_name: torrent.name,
         name: file.name,
         type: file.type,
@@ -328,9 +550,37 @@ export default class TorrentClient extends WebTorrent {
    * @param {boolean} [rescan=false]
    * @param {string} [downloadPath] Per-add override; else settings.torrentPathNew
    * @param {number[]} [episodes] Wanted episodes — a batch downloads only these files.
-   * @param {{ extrasTarget?: boolean, extrasKind?: string | null }} [opts] Prefer OVA/Special
-   *   files inside a parent pack; extrasKind narrows mini vs OVA vs special.
+   * @param {{ extrasTarget?: boolean, extrasKind?: string | null, seasonHint?: number, targetMediaId?: number, targetEpisode?: number, runtimeProof?: unknown, seasonalProofSessionId?: string, seasonalProofRunId?: string, fileIndexHints?: Array<{ index: number, path?: string, source?: string }> }} [opts]
+   *   Prefer OVA/Special files inside a parent pack. A provider hint is used only after its
+   *   literal inner path resolves to exactly one video in the torrent manifest.
    */
+  /**
+   * Attach a renderer-issued proof run to this live torrent. A delayed stage message must
+   * not replace a newer run for the same swarm: it may still merge download intent, but it
+   * cannot make its old File#done event authoritative again.
+   * @param {import('webtorrent').Torrent} torrent
+   * @param {any} opts
+   */
+  bindSeasonalProofRun (torrent, opts) {
+    const sessionId = normalizedSeasonalProofToken(opts?.seasonalProofSessionId)
+    const runId = normalizedSeasonalProofToken(opts?.seasonalProofRunId)
+    if (!torrent || !sessionId || !runId || sessionId !== this.seasonalProofSessionId) return false
+    const currentSession = normalizedSeasonalProofToken(torrent._seasonalProofSessionId)
+    const currentRun = normalizedSeasonalProofToken(torrent._seasonalProofRunId)
+    if (currentSession && currentRun && (currentSession !== sessionId || currentRun !== runId)) {
+      debug(`Ignoring stale seasonal proof run for ${torrent.infoHash || 'unresolved'}: ${runId}`)
+      return false
+    }
+    if (currentSession !== sessionId || currentRun !== runId) {
+      // `file.done` can be reconstructed from an old cache bitfield. A fresh run needs a
+      // fresh File#done event, never merely a true property copied from prior state.
+      torrent._seasonalProofDoneFileIndexes = new Set()
+    }
+    torrent._seasonalProofSessionId = sessionId
+    torrent._seasonalProofRunId = runId
+    return true
+  }
+
   async addTorrent(id, cache, current = false, rescan = false, downloadPath, episodes, opts) {
     if (this.destroyed || !id) return
     debug(`${current ? 'Adding' : 'Staging'} torrent: ${!cache ? JSON.stringify(id) : `${cache.infoHash}:${cache.name}`}`)
@@ -341,6 +591,31 @@ export default class TorrentClient extends WebTorrent {
     if (currentTorrent) await this.promoteTorrent(currentTorrent, true, !!existing)
     if (existing && !existing._removal) {
       debug(`Duplicate torrent detected: ${infoHash}, existing state: current=${existing.current}, staging=${existing.staging}, seeding=${existing.seeding}`)
+      // A hash identifies a swarm, not the target episode. Merge this stage request before
+      // returning so a second episode in the same pack is not falsely reported as ready.
+      const bound = this.bindSeasonalProofRun(existing, opts)
+      const acceptedOpts = acceptedSeasonalProofOptions(opts, bound
+        ? normalizedSeasonalProofBinding({
+            sessionId: existing._seasonalProofSessionId,
+            runId: existing._seasonalProofRunId
+          })
+        : null)
+      const before = JSON.stringify(serializableDeliveryIntents(existing))
+      applyDeliveryIntents(existing, null, episodes, acceptedOpts)
+      const deliveryIntentChanged = JSON.stringify(serializableDeliveryIntents(existing)) !== before
+      // A fresh proof run swaps its File#done witness Set. Publish an empty/re-evaluated
+      // payload immediately so a prior run's child mapping cannot remain live while this
+      // torrent resumes; selection/observation then records only new completion events.
+      if (bound && Array.isArray(existing.files)) this.publishSeasonalFileMappings(existing)
+      if (deliveryIntentChanged || bound) {
+        if (Array.isArray(existing.files)) {
+          if (this.settings.torrentStreamedDownload) this.selectWantedFiles(existing)
+          else this.observeSeasonalFileMappings(existing)
+        }
+      }
+      if (deliveryIntentChanged) {
+        await this.persistSeasonalDeliveryState(existing)
+      }
       if (current) {
         existing.staging = false
         existing.seeding = false
@@ -373,9 +648,16 @@ export default class TorrentClient extends WebTorrent {
     torrent.staging = !current
     torrent.date = new Date(Date.now() - 1_000).toUTCString()
     torrent._downloadPriority = torrent._downloadPriority || 'normal'
-    if (episodes?.length) torrent._wantedEpisodes = episodes.map(Number).filter(Boolean)
-    if (opts?.extrasTarget) torrent._extrasTarget = true
-    if (opts?.extrasKind) torrent._extrasKind = opts.extrasKind
+    const bound = this.bindSeasonalProofRun(torrent, opts)
+    const acceptedOpts = acceptedSeasonalProofOptions(opts, bound
+      ? normalizedSeasonalProofBinding({
+          sessionId: torrent._seasonalProofSessionId,
+          runId: torrent._seasonalProofRunId
+        })
+      : null)
+    applyDeliveryIntents(torrent, cache?.seasonalDeliveryIntents, episodes, acceptedOpts)
+    const droppedFromCache = stageEpisodes(cache?.seasonalDroppedFileIndexes)
+    if (droppedFromCache.length) torrent._seasonalDroppedFileIndexes = new Set(droppedFromCache)
     this.bumpTorrent(torrent)
     // Publish staging as soon as the torrent object exists — don't wait for metadata ready.
     // Otherwise AutoGrab/UI never see the hash while magnets/HTTP resolve.
@@ -403,8 +685,9 @@ export default class TorrentClient extends WebTorrent {
       const again = await this.enforceTorrentSafety(torrent)
       if (!again.ok) return
       if (torrent.current && !torrent.ready && torrent.progress < 1 && !cache?.infoHash) this.dispatch('info', 'Detected already downloaded files. Verifying file integrity. This might take a minute...')
-      if (torrent.staging && this.settings.torrentStreamedDownload && (!this.currentFile || this.currentFile.progress === 1)) {
-        this.selectWantedFiles(torrent)
+      if (torrent.staging && (!this.currentFile || this.currentFile.progress === 1)) {
+        if (this.settings.torrentStreamedDownload) this.selectWantedFiles(torrent)
+        else this.observeSeasonalFileMappings(torrent)
       }
       if (!rescan && torrent.progress < 1 && (!this.settings.torrentStreamedDownload || torrent.staging) && (torrent.length > await this.storageQuota(torrent.path))) this.dispatchError('File Too Big! This File Exceeds The Selected Drive\'s Available Space. Change Download Location In Torrent Settings To A Drive With More Space And Restart The App!')
       this.applyDownloadPriorities()
@@ -415,28 +698,42 @@ export default class TorrentClient extends WebTorrent {
     })
     if (this.destroyed || torrent.destroyed) return
 
+    // The selection path also owns File#done listeners and exact-file proof publishing.
+    // Streamed mode narrows the swarm; ordinary background mode intentionally keeps every
+    // file selected, but still needs the same observation path to prove its requested child.
+    if (torrent.staging) {
+      if (this.settings.torrentStreamedDownload) this.selectWantedFiles(torrent)
+      else this.observeSeasonalFileMappings(torrent)
+    }
+
     let interval
     let dataStored = cache
     let torrentProgress = torrent.progress
-    const torrentComplete = torrent.progress === 1
     const torrentStore = this.torrentCache
+    let deliveryState = ''
     const cacheBitfield = async (task = true) => {
       if (torrent.destroyed) clearInterval(interval)
-      if (torrent.destroyed || (task && (torrentProgress === torrent.progress || torrent.progress === 1))) return
+      const intents = serializableDeliveryIntents(torrent)
+      const dropped = serializedDroppedFileIndexes(torrent)
+      const nextDeliveryState = JSON.stringify({ intents, dropped })
+      if (torrent.destroyed || (task && torrentProgress === torrent.progress && deliveryState === nextDeliveryState)) return
       dataStored = {
         info: torrent.info,
         'url-list': torrent.urlList ?? [],
         'announce-list': (torrent.announce ?? []).map(url => [text2arr(url)]),
         _bitfield: torrent.bitfield?.buffer,
+        ...(intents.length ? { seasonalDeliveryIntents: intents } : {}),
+        ...(dropped.length ? { seasonalDroppedFileIndexes: dropped } : {}),
         cachedAt: dataStored?.cachedAt || Date.now(),
         updatedAt: Date.now()
       }
       torrentProgress = torrent.progress
+      deliveryState = nextDeliveryState
       await torrentStore.set(torrent.infoHash, dataStored)
     }
     const wrapTorrent  = async () => {
       clearInterval(interval)
-      await cacheBitfield(torrentComplete)
+      await cacheBitfield(false)
       await this.promoteTorrent(torrent)
     }
     if (torrent.progress === 1) await wrapTorrent()
@@ -444,7 +741,10 @@ export default class TorrentClient extends WebTorrent {
       interval = setInterval(cacheBitfield, 5_000)
       this.intervals.push(interval)
       interval.unref?.()
-      await cacheBitfield()
+      // Persist the stage intent even when no piece has arrived yet. The previous
+      // progress-only cache shortcut discarded it on restart, turning a narrow request
+      // back into a whole-pack download.
+      await cacheBitfield(false)
     }
     this.bindTracker(torrent)
     if (torrent.current) {
@@ -457,6 +757,21 @@ export default class TorrentClient extends WebTorrent {
 
     torrent.once('done', wrapTorrent)
     torrent.once('close', wrapTorrent)
+  }
+
+  /** Persist staged-file intent immediately after a second target joins an active swarm. */
+  async persistSeasonalDeliveryState (torrent) {
+    if (!torrent?.infoHash || torrent.destroyed) return
+    const existing = await this.torrentCache.get(torrent.infoHash)
+    if (!existing?.infoHash) return
+    const intents = serializableDeliveryIntents(torrent)
+    const dropped = serializedDroppedFileIndexes(torrent)
+    await this.torrentCache.set(torrent.infoHash, {
+      ...existing,
+      ...(intents.length ? { seasonalDeliveryIntents: intents } : {}),
+      ...(dropped.length ? { seasonalDroppedFileIndexes: dropped } : {}),
+      updatedAt: Date.now()
+    })
   }
 
   /**
@@ -524,7 +839,8 @@ export default class TorrentClient extends WebTorrent {
    *
    * A batch ranks the same as a single episode, so AutoGrab picks whichever release is
    * actually better — but it must not then pull a 12-episode season to watch one. When
-   * the stage carried wanted episodes and the names resolve, only those files download.
+   * the stage carried a provider file index or wanted episodes and they resolve, only those
+   * files download. Provider indexes use the original torrent.files coordinate system.
    *
    * Falls back to selecting everything whenever the answer is unclear: no wanted list,
    * unreadable names, or nothing matched. Downloading too much is a waste; downloading
@@ -535,34 +851,87 @@ export default class TorrentClient extends WebTorrent {
    */
   selectWantedFiles(torrent) {
     if (!torrent || torrent.destroyed || !Array.isArray(torrent.files)) return false
-    const files = torrent.files.filter(file => !file._destroyed)
-    if (!files.length) return false
+    const indexedFiles = torrent.files
+      .map((file, index) => ({ file, index }))
+      .filter(({ file }) => !file._destroyed)
+    if (!indexedFiles.length) return false
 
-    const names = files.map(file => file.path || file.name || '')
-    const wanted = torrent._wantedEpisodes
-    const indexes = wanted?.length
-      ? wantedEpisodeFileIndexes(names, wanted, torrent._extrasTarget
-        ? { extrasTarget: true, extrasKind: torrent._extrasKind || null }
-        : undefined)
-      : []
-
-    if (!indexes.length) {
-      // Empty selection used to silently select the whole pack — expensive and wrong when
-      // the pack simply does not contain the episode (or the parser missed `01xNN` / ranges).
-      const videoCount = names.filter((n) => videoRx.test(n)).length
-      // Recorded, not just logged. The download list names the episodes it is fetching, and
-      // on this path that list would be a lie of exactly the wrong kind: it would promise a
-      // single episode while the whole pack comes down. The UI reads this flag to say so.
-      torrent._wholePackFallback = !!(wanted?.length && videoCount > 1)
-      if (torrent._wholePackFallback) {
-        debug(`No episode file match for ${wanted.join(',')} in ${videoCount}-file pack ${torrent.infoHash} — selecting all videos (whole-pack fallback)`)
-      }
+    const names = torrent.files.map((file) => file?.path || file?.name || '')
+    const liveIndexes = new Set(indexedFiles.map(({ index }) => index))
+    const videoIndexes = indexedFiles.flatMap(({ file, index }) => videoRx.test(file.path || file.name || '') ? [index] : [])
+    let intents = normalizeStoredDeliveryIntents(torrent._seasonalDeliveryIntents)
+    // Old in-memory sessions had only flattened episode state. Restore that conservatively:
+    // raw `_wantedFileIndexesHint` is intentionally ignored because it carried no path.
+    if (!intents.length && Array.isArray(torrent._wantedEpisodes)) {
+      const legacy = seasonalDeliveryIntent(torrent._wantedEpisodes, {
+        extrasTarget: torrent._extrasTarget,
+        extrasKind: torrent._extrasKind
+      })
+      if (legacy) intents = [legacy]
+    }
+    if (!intents.length) {
+      torrent._wholePackFallback = false
+      torrent._usedFileIndexHint = false
+      torrent._fileIndexHintStatuses = []
       torrent._wantedFileIndexes = null
-      for (const file of files) file.select()
+      for (const { file } of indexedFiles) file.select()
+      this.publishSeasonalFileMappings(torrent)
       return false
     }
-    torrent._wholePackFallback = false
-    const keep = new Set(indexes)
+
+    const dropped = new Set(serializedDroppedFileIndexes(torrent))
+    const keep = new Set()
+    const hintStatuses = []
+    let usedFileIndexHint = false
+    let wholePackFallback = false
+    let fallbackToVideoSet = false
+    for (const intent of intents) {
+      const hint = manifestFileIndexHintSelection(torrent.files, intent.fileIndexHints)
+      if (hint.fileIndexHintStatus !== 'absent') hintStatuses.push(hint.fileIndexHintStatus)
+      let matches = []
+      if (hint.usedFileIndexHint) {
+        usedFileIndexHint = true
+        matches = hint.selectedFileIndexes
+      } else if (intent.wantedEpisodes.length) {
+        matches = wantedEpisodeFileIndexes(
+          names,
+          intent.wantedEpisodes,
+          intent.extrasTarget
+            ? { extrasTarget: true, extrasKind: intent.extrasKind || null }
+            : { seasonHint: intent.seasonHint }
+        )
+      }
+      const liveMatches = matches.filter((index) => liveIndexes.has(index) && videoRx.test(names[index]))
+      if (!liveMatches.length) {
+        // Nothing in this *one* intent resolved. Do not let another request's provider hint
+        // stand in for it; this is exactly the cross-target bug the intent list prevents.
+        // This also covers a path-only provider request whose literal path disappeared from
+        // the manifest. Selecting no video leaves an apparently queued torrent permanently
+        // stuck; one video is still the safe fallback even though it is not a multi-file
+        // "whole pack" for reporting purposes.
+        if ((intent.wantedEpisodes.length || intent.fileIndexHints?.length) && videoIndexes.length) {
+          fallbackToVideoSet = true
+          if (videoIndexes.length > 1) wholePackFallback = true
+        }
+        continue
+      }
+      for (const index of liveMatches) {
+        // A removed row is a user decision about this concrete file, not an episode-number
+        // heuristic. Keeping the raw index prevents a Torrentio S00E02 mapping from being
+        // reselected as target episode 1 after pause/resume.
+        if (!dropped.has(index)) keep.add(index)
+      }
+    }
+
+    if (fallbackToVideoSet) {
+      // A fallback remains visible in activity/reporting. It is a liveness choice, never
+      // evidence that every selected video matches the target.
+      keep.clear()
+      for (const index of videoIndexes) if (!dropped.has(index)) keep.add(index)
+    }
+    torrent._wholePackFallback = wholePackFallback
+    torrent._usedFileIndexHint = usedFileIndexHint
+    torrent._fileIndexHintStatuses = [...new Set(hintStatuses)]
     /**
      * The intent, kept for the download list to report — deliberately not read back off
      * `torrent._selections` later.
@@ -574,15 +943,179 @@ export default class TorrentClient extends WebTorrent {
      * their own download every time something else took the bandwidth.
      */
     torrent._wantedFileIndexes = keep
-    files.forEach((file, i) => {
+    indexedFiles.forEach(({ file, index }) => {
       // Only video files are ever dropped. Fonts and external subtitle tracks carry no
       // episode number and are kilobytes — deselecting them saves nothing and renders
       // the episode we did download without its styling.
-      if (keep.has(i) || !videoRx.test(names[i])) file.select()
+      if (keep.has(index) || !videoRx.test(file.path || file.name || '')) file.select()
       else file.deselect()
     })
-    debug(`Selected ${keep.size}/${files.length} episode files for ${wanted.join(',')}: ${torrent.infoHash}`)
+    this.bindSeasonalFileMappingEvents(torrent)
+    this.publishSeasonalFileMappings(torrent)
+    debug(`Selected ${keep.size}/${indexedFiles.length} ${usedFileIndexHint ? 'provider-path' : 'episode'} file(s) for ${intents.map((intent) => intent.wantedEpisodes.join(',')).join(';')}: ${torrent.infoHash}`)
     return true
+  }
+
+  /**
+   * Background mode does not deselect the rest of a pack, but AutoGrab still needs a
+   * completion listener for the exact files it requested.  Treat all video files as live
+   * candidates here; the target-file helper and independent oracle remain responsible for
+   * rejecting anything other than one explicit, selected target file.
+   *
+   * @param {import('webtorrent').Torrent} torrent
+   */
+  observeSeasonalFileMappings (torrent) {
+    if (!torrent || torrent.destroyed || !Array.isArray(torrent.files)) return
+    const proofBinding = normalizedSeasonalProofBinding({
+      sessionId: torrent._seasonalProofSessionId,
+      runId: torrent._seasonalProofRunId
+    })
+    if (!proofBinding || proofBinding.sessionId !== this.seasonalProofSessionId) return
+    const intents = normalizeStoredDeliveryIntents(torrent._seasonalDeliveryIntents)
+    const hasProofBearingTarget = intents.some((intent) =>
+      normalizedSeasonalProofBinding(intent?._seasonalProofBinding)?.sessionId === proofBinding.sessionId &&
+      normalizedSeasonalProofBinding(intent?._seasonalProofBinding)?.runId === proofBinding.runId &&
+      normalizeSeasonalTargetReference(intent) &&
+      normalizeSeasonalRuntimeProof(intent?.runtimeProof, intent)
+    )
+    if (!hasProofBearingTarget) return
+    if (!(torrent._wantedFileIndexes instanceof Set)) {
+      torrent._wantedFileIndexes = new Set(torrent.files.flatMap((file, index) =>
+        file && !file._destroyed && videoRx.test(file.path || file.name || '') ? [index] : []
+      ))
+    }
+    this.bindSeasonalFileMappingEvents(torrent)
+    this.publishSeasonalFileMappings(torrent)
+  }
+
+  /**
+   * A `File#done` event is the only completion signal that is precise enough for a child
+   * target.  Torrent-level progress can reach one after deselection, while another target in
+   * the same swarm may still have no selected/proven file at all.  One listener per file is
+   * enough for the torrent lifetime; each callback re-reads the current intent/selection.
+   *
+   * @param {import('webtorrent').Torrent} torrent
+   */
+  bindSeasonalFileMappingEvents (torrent) {
+    if (!torrent || !Array.isArray(torrent.files)) return
+    const observed = torrent._seasonalFileMappingObservedFiles || (torrent._seasonalFileMappingObservedFiles = new WeakSet())
+    if (!(torrent._seasonalProofDoneFileIndexes instanceof Set)) torrent._seasonalProofDoneFileIndexes = new Set()
+    for (const [index, file] of torrent.files.entries()) {
+      if (!file || observed.has(file) || typeof file.once !== 'function') continue
+      observed.add(file)
+      file.once('done', () => {
+        // A new proof run swaps the Set to reject `file.done` reconstructed from a cache.
+        // Re-read it here so this listener records the event for the run that is live when
+        // it actually fires, rather than for the run that installed the listener.
+        if (!(torrent._seasonalProofDoneFileIndexes instanceof Set)) torrent._seasonalProofDoneFileIndexes = new Set()
+        torrent._seasonalProofDoneFileIndexes.add(index)
+        if (!this.destroyed && !torrent.destroyed) this.publishSeasonalFileMappings(torrent)
+      })
+    }
+  }
+
+  /**
+   * Send only independently-proven, completed target files to the renderer.  This is a
+   * deliberately narrow bridge: selection liveness (including provider paths and extras)
+   * is allowed to be broader than the identity proof used for `already_local` / `ready`.
+   *
+   * @param {import('webtorrent').Torrent} torrent
+   */
+  publishSeasonalFileMappings (torrent) {
+    if (!torrent?.infoHash || torrent.destroyed || !Array.isArray(torrent.files)) return
+    const proofSessionId = normalizedSeasonalProofToken(torrent._seasonalProofSessionId)
+    const proofRunId = normalizedSeasonalProofToken(torrent._seasonalProofRunId)
+    // Legacy/restored intents remain downloadable, but cannot auto-certify until a current
+    // renderer stage has issued a fresh proof run. This also rejects messages from an old
+    // background worker after a reconnect.
+    if (!proofSessionId || !proofRunId || proofSessionId !== this.seasonalProofSessionId) return
+    const intents = normalizeStoredDeliveryIntents(torrent._seasonalDeliveryIntents)
+    // Selection can retain cached / stale targets for download liveness. They must never
+    // participate in the proof claim graph for this run: otherwise their alternate file
+    // could suppress or borrow the current target's certification.
+    const proofIntents = intents.filter((intent) => {
+      const binding = normalizedSeasonalProofBinding(intent?._seasonalProofBinding)
+      return binding?.sessionId === proofSessionId && binding?.runId === proofRunId
+    })
+    const selected = torrent._wantedFileIndexes instanceof Set ? torrent._wantedFileIndexes : []
+    const doneIndexes = torrent._seasonalProofDoneFileIndexes instanceof Set
+      ? torrent._seasonalProofDoneFileIndexes
+      : new Set()
+    const preliminary = seasonalManifestTargetFileMappings(torrent.files, proofIntents, {
+      selectedFileIndexes: selected
+    }).mappings
+    const intentsByTarget = new Map()
+    for (const intent of proofIntents) {
+      const target = normalizeSeasonalTargetReference(intent)
+      if (!target) continue
+      const key = `${target.targetMediaId}:${target.targetEpisode}`
+      const group = intentsByTarget.get(key) || []
+      group.push(intent)
+      intentsByTarget.set(key, group)
+    }
+    const proofByTarget = new Map()
+    for (const [key, targetIntents] of intentsByTarget) {
+      const proofs = new Map()
+      for (const intent of targetIntents) {
+        const proof = normalizeSeasonalRuntimeProof(intent?.runtimeProof, intent)
+        if (proof) proofs.set(JSON.stringify(proof), proof)
+      }
+      // Two frozen source snapshots for one target are not a consensus. Do not let the
+      // last intent silently choose which title/season evidence certifies its file.
+      if (proofs.size === 1) proofByTarget.set(key, [...proofs.values()][0])
+    }
+    const manifest = {
+      infoHash: torrent.infoHash,
+      name: torrent.name,
+      files: torrent.files.map((file) => ({
+        path: file?.path || file?.name || '',
+        name: file?.name || '',
+        length: file?.size ?? file?.length
+      }))
+    }
+    // `fileHashFor` is legacy basename+size identity. Do not change it globally (that would
+    // invalidate user mappings), but a collision anywhere in this manifest makes that key
+    // incapable of identifying a child. Looking only at preliminary mappings misses the
+    // common S01/S02 case where exactly one of two same-named files is a target today.
+    const manifestFileHashes = new Map()
+    for (const [index, file] of torrent.files.entries()) {
+      if (!file || file._destroyed || !videoRx.test(file.path || file.name || '')) continue
+      const fileHash = fileHashFor(torrent.infoHash, file.name, file.size ?? file.length)
+      const indexes = manifestFileHashes.get(fileHash) || []
+      indexes.push(index)
+      manifestFileHashes.set(fileHash, indexes)
+    }
+    const collidingHashes = new Set([...manifestFileHashes.entries()]
+      .filter(([, indexes]) => indexes.length > 1)
+      .map(([fileHash]) => fileHash))
+    const mappings = []
+    for (const mapping of preliminary) {
+      const file = torrent.files[mapping.fileIndex]
+      // Do not treat a cached bitfield's `file.done` as a new runtime observation. The event
+      // listener records only File#done signals from this worker/run after it was bound.
+      if (!file?.done || !doneIndexes.has(mapping.fileIndex)) continue
+      const proof = proofByTarget.get(`${mapping.targetMediaId}:${mapping.targetEpisode}`)
+      if (!proof) continue
+      const fileHash = fileHashFor(torrent.infoHash, file.name, file.size ?? file.length)
+      if (collidingHashes.has(fileHash)) continue
+      const outcome = verifySeasonalRuntimeFileMapping(proof.candidate, proof.target, manifest, mapping.fileIndex)
+      if (outcome.verdict !== 'verified') continue
+      mappings.push({
+        ...mapping,
+        fileHash,
+        filePath: String(file.path || file.name || '')
+      })
+    }
+    const payload = {
+      infoHash: String(torrent.infoHash).toLowerCase(),
+      proofSessionId,
+      proofRunId,
+      mappings
+    }
+    const signature = JSON.stringify(payload)
+    if (torrent._seasonalFileMappingSignature === signature) return
+    torrent._seasonalFileMappingSignature = signature
+    this.dispatch('seasonalFileMappings', payload)
   }
 
   /**
@@ -816,8 +1349,22 @@ export default class TorrentClient extends WebTorrent {
         const torrentID = data.data && data.data.id
         const downloadPath = data.data && data.data.path
         const episodes = data.data && data.data.episodes
-        const stageOpts = data.data?.extrasTarget
-          ? { extrasTarget: true, ...(data.data.extrasKind ? { extrasKind: data.data.extrasKind } : {}) }
+        const fileIndexHints = normalizeFileIndexHints(data.data?.fileIndexHints)
+        const target = normalizeSeasonalTargetReference(data.data)
+        const seasonHint = Number(data.data?.seasonHint)
+        const runtimeProof = normalizeSeasonalRuntimeProof(data.data?.runtimeProof, target)
+        const seasonalProofSessionId = normalizedSeasonalProofToken(data.data?.seasonalProofSessionId)
+        const seasonalProofRunId = normalizedSeasonalProofToken(data.data?.seasonalProofRunId)
+        const hasProofRun = !!(seasonalProofSessionId && seasonalProofRunId)
+        const stageOpts = data.data?.extrasTarget || fileIndexHints.length || target || runtimeProof || hasProofRun || (Number.isFinite(seasonHint) && seasonHint > 0)
+          ? {
+              ...(data.data?.extrasTarget ? { extrasTarget: true, ...(data.data.extrasKind ? { extrasKind: data.data.extrasKind } : {}) } : {}),
+              ...(target || {}),
+              ...(Number.isFinite(seasonHint) && seasonHint > 0 ? { seasonHint } : {}),
+              ...(runtimeProof ? { runtimeProof } : {}),
+              ...(hasProofRun ? { seasonalProofSessionId, seasonalProofRunId } : {}),
+              ...(fileIndexHints.length ? { fileIndexHints } : {})
+            }
           : undefined
         try {
           const cache = await this.torrentCache.get(hash || (await getInfoHash(torrentID)))
@@ -977,24 +1524,24 @@ export default class TorrentClient extends WebTorrent {
         if (!torrent || torrent.destroyed || !Array.isArray(torrent.files)) break
         const file = torrent.files[index]
         if (!file || file._destroyed) break
-        try { file.deselect() } catch (e) { debug('drop_episode deselect failed', e) }
+        const dropped = new Set(serializedDroppedFileIndexes(torrent))
+        dropped.add(index)
+        torrent._seasonalDroppedFileIndexes = dropped
+        // Re-derive from per-target intents. Do not infer an episode number from the file:
+        // provider numbering may call the first OVA S00E02, and removing "episode 2" would
+        // leave the target-1 request alive to reselect this exact file on resume.
+        this.selectWantedFiles(torrent)
         const keep = torrent._wantedFileIndexes instanceof Set
           ? torrent._wantedFileIndexes
-          : new Set(torrent.files.map((f, i) => videoRx.test(f.path || f.name || '') ? i : -1).filter(i => i >= 0))
-        keep.delete(index)
-        torrent._wantedFileIndexes = keep
-        // A dropped episode must not come back on the next re-select, and the wanted list is
-        // what `selectWantedFiles` re-derives from.
-        if (Array.isArray(torrent._wantedEpisodes)) {
-          const dropped = episodeFromFileName(file.path || file.name || '', { allowContentExtras: !!torrent._extrasTarget })
-          if (dropped != null) torrent._wantedEpisodes = torrent._wantedEpisodes.filter(ep => ep !== dropped)
-        }
+          : new Set(torrent.files.map((f, i) => videoRx.test(f.path || f.name || '') && i !== index ? i : -1).filter(i => i >= 0))
         debug(`Dropped file ${index} from ${hash}; ${keep.size} wanted files left`)
         if (!keep.size) {
           torrent._removal = true
           await this.torrentCache.delete(hash)
           await this.remove(torrent, { destroyStore: false })
           this.dispatch('untrack', hash)
+        } else {
+          await this.persistSeasonalDeliveryState(torrent)
         }
         break
       } case 'untrack': {

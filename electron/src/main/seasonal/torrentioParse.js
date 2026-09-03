@@ -6,6 +6,38 @@
 const BASE = 'https://torrentio.strem.fun'
 
 /**
+ * Stremio uses a zero-based file index. Do not coerce null/blank/fractional values: JavaScript
+ * turns `null` into zero, which would silently select the first file in a multi-file torrent.
+ * @param {unknown} value
+ * @returns {number | undefined}
+ */
+function torrentioFileIndex (value) {
+  if (value == null || (typeof value === 'string' && !value.trim())) return undefined
+  const index = Number(value)
+  return Number.isInteger(index) && index >= 0 ? index : undefined
+}
+
+/**
+ * Torrentio puts the provider-resolved inner file on a later title line. It is the only
+ * evidence that lets us reconcile `fileIdx` with a real torrent manifest: raw torrent-file
+ * and video-only indexes differ whenever a release contains subtitles, fonts, or NFOs.
+ *
+ * Keep the literal path rather than attempting to reinterpret it here. The delivery layer
+ * later requires it to identify exactly one video file in the immutable manifest.
+ * @param {string[]} lines
+ * @returns {string | undefined}
+ */
+function torrentioInnerFilePath (lines) {
+  for (const line of lines.slice(1)) {
+    // The final line is usually `👤 … 💾 …`; it is metadata, not a path. A path can be a
+    // bare filename, hence do not require a slash, but do require a familiar media suffix.
+    if (/👤|💾|⚙️|\bseed(?:er)?s?\b/i.test(line)) continue
+    if (/\.(?:mkv|mp4|avi|webm|m4v|mov|ts|m2ts|wmv|flv|ogv)(?:\s*)$/i.test(line)) return line
+  }
+  return undefined
+}
+
+/**
  * The two id schemes do **not** number episodes the same way, and using one number for
  * both silently returns the wrong cour. Verified against Mushoku Tensei II Part 2
  * (AniList ep 1 = season-continuous ep 13):
@@ -63,6 +95,8 @@ export function mapTorrentioStream (stream) {
   const stats = lines.find((l) => /👤|\bseed/i.test(l)) || ''
   const seeders = Number((stats.match(/👤\s*(\d+)/) || [])[1] || 0) || 0
   const size = (stats.match(/💾\s*([\d.]+\s*[KMGT]i?B)/i) || [])[1] || ''
+  const fileIdx = torrentioFileIndex(stream.fileIdx)
+  const fileIdxPath = torrentioInnerFilePath(lines)
   return {
     title: release || infoHash,
     link: infoHash ? `magnet:?xt=urn:btih:${infoHash}` : '',
@@ -87,8 +121,17 @@ export function mapTorrentioStream (stream) {
     sizeIsPerFile: true,
     kind: 'torrent',
     host: 'torrentio',
-    // Which file inside the torrent holds the episode; the client selects on it.
-    fileIdx: Number.isFinite(Number(stream.fileIdx)) ? Number(stream.fileIdx) : undefined,
+    // Which file inside the torrent holds the provider-resolved episode. The client may use
+    // it to avoid a broad pack, while verification still requires independent evidence.
+    ...(fileIdx !== undefined
+      ? {
+          fileIdx,
+          fileIdxSource: 'torrentio',
+          // A numeric index without this literal path is deliberately not actionable by the
+          // client: it is retained in the audit ledger as an unusable provider claim.
+          ...(fileIdxPath ? { fileIdxPath } : {})
+        }
+      : {}),
     releaseGroup: ''
   }
 }

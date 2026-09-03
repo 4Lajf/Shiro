@@ -9,6 +9,7 @@
 import {
   foldAlnum,
   partSplitNumber,
+  punctuationSeasonMismatch,
   releaseEpisodeSpan,
   releaseSeasonSpan,
   seasonTokenFromReleaseTitle,
@@ -18,9 +19,9 @@ import {
 import { allowedSearchEpisodes } from './episodeMapping.js'
 import { isVideoFilePath } from '../../anime/videoFiles.js'
 
-export const BENCHMARK_VERIFIER_VERSION = 'strict-title-v3'
+export const BENCHMARK_VERIFIER_VERSION = 'strict-title-v4'
 /** Proof derived from the immutable `info` dictionary and its actual file list. */
-export const BENCHMARK_FILE_VERIFIER_VERSION = 'strict-file-v1'
+export const BENCHMARK_FILE_VERIFIER_VERSION = 'strict-file-v4'
 /** Raw `.torrent` evidence is retained so reports can re-derive the saved file manifest. */
 export const BENCHMARK_TORRENT_EVIDENCE_VERSION = 'torrent-evidence-v1'
 
@@ -61,13 +62,20 @@ function targetAliases (target) {
   return out
 }
 
+function allTargetTitles (target) {
+  return [...new Set([
+    ...(Array.isArray(target?.rawSearchTitles) ? target.rawSearchTitles : []),
+    ...(Array.isArray(target?.titles) ? target.titles : [])
+  ].map((title) => String(title || '').trim()).filter(Boolean))]
+}
+
 /**
  * Reduce a release headline to the part that identifies the work. This intentionally leaves
  * ordinary title words intact: a sibling subtitle such as "Side Story" must make the identity
  * differ from its parent series rather than being discarded as release noise.
  */
-function releaseIdentityKey (releaseTitle) {
-  const headline = stripReleaseNoise(releaseTitle)
+function releaseIdentityHeadline (releaseTitle) {
+  return stripReleaseNoise(releaseTitle)
     .replace(/\bS\d{1,2}(?:E\d{1,3})?\b/gi, ' ')
     .replace(/\b(?:seasons?|saison|stagione|temporada|staffel)\s*\d{1,2}\b/gi, ' ')
     .replace(/\b\d{1,2}(?:st|nd|rd|th)\s+season\b/gi, ' ')
@@ -75,7 +83,122 @@ function releaseIdentityKey (releaseTitle) {
     .replace(/\b\d{1,2}x\d{1,3}\b/gi, ' ')
     .replace(/\s[-–—]\s*\d{1,3}(?:v\d+)?\b/gi, ' ')
     .replace(/\b(?:batch|complete(?:\s+(?:series|collection))?|all\s+episodes?)\b/gi, ' ')
-  return foldAlnum(headline)
+    .replace(/\s+/g, ' ')
+    .trim()
+}
+
+/**
+ * An expected OVA/ONA/Special marker is a format fact, not a separately named sibling for
+ * that same target. Remove only that target-owned marker from the literal identity comparison;
+ * marker presence is still required independently by `hasExpectedExtraMarker`, and all other
+ * work markers remain in the key to veto parent/sibling leakage.
+ */
+function stripExpectedExtraMarker (value, target) {
+  const format = String(target?.format || '').toUpperCase()
+  const title = String(value || '')
+  if (format === 'OVA') return title.replace(/\b(?:ova|oad)\b/gi, ' ')
+  if (format === 'ONA') return title.replace(/\bona\b/gi, ' ')
+  if (format === 'SPECIAL') {
+    return title.replace(/\b(?:specials?|ncop|nced|promo(?:tional)?|trailer|preview)\b/gi, ' ')
+  }
+  return title
+}
+
+function identityKeyForTarget (value, target) {
+  return foldAlnum(targetIsExtra(target) ? stripExpectedExtraMarker(value, target) : value)
+}
+
+function releaseIdentityKeyForTarget (releaseTitle, target) {
+  return identityKeyForTarget(releaseIdentityHeadline(releaseTitle), target)
+}
+
+const TECHNICAL_BRACKET_TOKEN = /^(?:\d{3,4}p|\d{1,2}bit|\d+(?:\.\d+)?|bd|bdrip|bluray|web|webrip|webdl|dl|dvd|remux|complete|batch|collection|v\d+|x26[45]|h\.?(?:26[45])|hevc|av1|avc|aac|flac|opus|mp3|dual|multi|audio|eng|english|jpn|japanese|ita|italian|spa|spanish|ger|german|fre|french|sub(?:title)?s?|dub(?:bed)?|lossless|hi10|hdr|dv|10bit|8bit|cc|uncensored|censored|proper|repack|fix|crc)$/i
+
+function isTechnicalBracketContent (value) {
+  const text = String(value || '').trim()
+  if (!text) return true
+  const tokens = text.match(/[\p{L}\p{N}.]+/gu) || []
+  return tokens.length > 0 && tokens.every((token) => TECHNICAL_BRACKET_TOKEN.test(token))
+}
+
+/** A leading group bracket must not hide an explicit alternate-work marker. */
+function bracketNamesSeparateWork (value) {
+  return /\b(?:ova|oad|ona|specials?|side[\s-]*story|spin[\s-]*off|gaiden|recap|movie|film)\b/i.test(String(value || ''))
+}
+
+/**
+ * A relation can be printed in a short leading bracket (`[Side Story] Parent Title`). It is
+ * not safe to assume that text is a fansub group when it is a meaningful suffix of a frozen
+ * related title; the full release line may put the same words in a different order.
+ */
+function bracketMatchesRelatedTitle (value, target) {
+  const key = foldAlnum(value)
+  if (!key || key.length < 4) return false
+  for (const related of Array.isArray(target?.relatedTitles) ? target.relatedTitles : []) {
+    for (const title of related?.titles || []) {
+      const relatedKey = foldAlnum(title)
+      if (relatedKey && (relatedKey === key || relatedKey.includes(key) || key.includes(relatedKey))) return true
+    }
+  }
+  return false
+}
+
+/**
+ * `stripReleaseNoise` correctly removes groups and technical brackets for matching, but that
+ * means `[Side Story]` can disappear and leave a parent title looking exact. Retain a narrow
+ * verifier-only guard for nontechnical bracket/parenthesis content the target does not own.
+ */
+function unaccountedBracketedIdentity (releaseTitle, target) {
+  const line = String(releaseTitle || '')
+  const targetKeys = allTargetTitles(target).map(foldAlnum).filter(Boolean)
+  const matcher = /\[([^\]]+)\]|\(([^)]*)\)/g
+  let match
+  let ordinal = 0
+  let leadingGroupKey = ''
+  while ((match = matcher.exec(line))) {
+    const inner = String(match[1] ?? match[2] ?? '').trim()
+    const startsAt = match.index === 0 || /^\s*$/.test(line.slice(0, match.index))
+    ordinal++
+    // The conventional leading *square* bracket is the release group. Parentheses are often
+    // part of the title itself (`(Side Story) Example Saga`), so treating the first pair of
+    // either kind as a group could hide the only sibling identity from the independent oracle.
+    // Later bracket content is only ignored when it is demonstrably technical rather than a
+    // second work identity.
+    if (
+      ordinal === 1 && startsAt && match[1] != null &&
+      !bracketNamesSeparateWork(inner) &&
+      !bracketMatchesRelatedTitle(inner, target)
+    ) {
+      leadingGroupKey = foldAlnum(inner)
+      continue
+    }
+    if (!inner || isTechnicalBracketContent(inner)) continue
+    const key = foldAlnum(inner)
+    if (!key) continue
+    // Torrent manifests often repeat `[Group]` in both the root folder and the filename.
+    // It is still the release group, not a second work title.
+    if (leadingGroupKey && key === leadingGroupKey) continue
+    if (targetKeys.some((targetKey) => targetKey === key || targetKey.includes(key))) continue
+    // `OVA` is too short for the normal title-word threshold, but it is still a meaningful
+    // identity marker when the frozen target does not name one.
+    if (bracketNamesSeparateWork(inner)) return inner
+    if (key.length < 4) continue
+    if (titleWords(inner).filter((word) => /[\p{L}]/u.test(word)).length) return inner
+  }
+  return null
+}
+
+function explicitTitleYears (releaseTitle) {
+  const years = []
+  const seen = new Set()
+  for (const match of String(releaseTitle || '').matchAll(/(?:^|[^\d])((?:19|20)\d{2})(?!\d)/g)) {
+    const year = Number(match[1])
+    if (!seen.has(year)) {
+      seen.add(year)
+      years.push(year)
+    }
+  }
+  return years
 }
 
 function aliasDeclaresSeason (alias, season) {
@@ -90,13 +213,13 @@ function aliasDeclaresSeason (alias, season) {
 
 function titleEvidence (releaseTitle, target) {
   const aliases = targetAliases(target)
-  const identityKey = releaseIdentityKey(releaseTitle)
+  const identityKey = releaseIdentityKeyForTarget(releaseTitle, target)
   for (const alias of aliases) {
     if (!alias.strong) continue
     // A raw title occurring as a prefix of a longer headline is only a search match.
     // Exact work identity is required here; otherwise `Franchise: Side Story` certifies
     // itself through a generic `Franchise` synonym.
-    if (identityKey === alias.key) {
+    if (identityKey && identityKey === identityKeyForTarget(alias.title, target)) {
       return { kind: 'literal_alias', alias: alias.title }
     }
   }
@@ -105,11 +228,13 @@ function titleEvidence (releaseTitle, target) {
   const statedSeason = seasonTokenFromReleaseTitle(releaseTitle)
   if (Number.isFinite(wantSeason) && wantSeason > 0 && statedSeason === wantSeason) {
     for (const alias of aliases) {
-      if (!alias.bodyStrong || alias.bodyKey === alias.key) continue
+      const aliasKey = identityKeyForTarget(alias.title, target)
+      const aliasBodyKey = identityKeyForTarget(alias.body, target)
+      if (!alias.bodyStrong || aliasBodyKey === aliasKey) continue
       // `Example Saga: Side Story S02E01` contains its parent's base and correct season,
       // but its identity is not `Example Saga`. Containment is search evidence; exact
       // residual identity is verification evidence.
-      if (identityKey === alias.bodyKey) {
+      if (identityKey && identityKey === aliasBodyKey) {
         return { kind: 'literal_base_plus_season', alias: alias.body }
       }
     }
@@ -165,15 +290,42 @@ function statedSeasonFromXNotation (title) {
   return match ? Number(match[1]) : null
 }
 
+function hasNonDefaultExternalEpisodeIdentity (target) {
+  return [target?.tvSlotEpisode, target?.mappedEpisode, target?.absoluteEpisode]
+    .map(Number)
+    .some((episode) => Number.isFinite(episode) && episode > 1)
+}
+
 function isStandaloneTarget (target) {
   const format = String(target?.format || '').toUpperCase()
   const episodes = Number(target?.episodes)
   const latest = Number(target?.latestAired)
+  // `nextEpisode: 1` is a placeholder for many OVA/Special entries. If ani.zip/TVDB
+  // carries a non-default identity (Special 14, OVA mapped to 13), an unnumbered generic
+  // release cannot prove which sibling it is.
+  if (hasNonDefaultExternalEpisodeIdentity(target) || targetPart(target) > 1) return false
   return format === 'MOVIE' || episodes === 1 || (latest === 1 && !(episodes > 1))
 }
 
 function targetIsExtra (target) {
   return ['OVA', 'ONA', 'SPECIAL'].includes(String(target?.format || '').toUpperCase())
+}
+
+/**
+ * OVA/ONA/Special rows often inherit the parent title and start their local numbering at
+ * one. A plain `Show S01E01` therefore cannot identify the extra rather than its parent
+ * episode. Require a literal kind marker at the level being assessed; a selected file can
+ * later supply that missing evidence for a broad tracker or manifest headline.
+ */
+function hasExpectedExtraMarker (value, target) {
+  const format = String(target?.format || '').toUpperCase()
+  const title = String(value || '')
+  if (format === 'OVA') return /\b(?:ova|oad)\b/i.test(title)
+  if (format === 'ONA') return /\bona\b/i.test(title)
+  if (format === 'SPECIAL') {
+    return /\b(?:specials?|ncop|nced|promo(?:tional)?|trailer|preview)\b/i.test(title)
+  }
+  return false
 }
 
 /** The frozen parent association is evidence for an otherwise seasonless one-entry extra. */
@@ -206,6 +358,7 @@ export function verifyBenchmarkCandidate (candidate, target) {
   const uncertainties = []
   const evidence = titleEvidence(title, target)
   const sibling = siblingEvidence(title, target)
+  const bracketedIdentity = unaccountedBracketedIdentity(title, target)
   const allowed = new Set(allowedSearchEpisodes(target).filter((n) => Number.isFinite(n) && n > 0))
   const span = releaseEpisodeSpan(title)
   const pack = !!candidate?.isPack || !!span || /\b(?:batch|complete(?:\s+(?:series|collection))?|all\s+episodes?)\b/i.test(title)
@@ -218,8 +371,14 @@ export function verifyBenchmarkCandidate (candidate, target) {
   const releasePart = partSplitNumber(title)
   const seasonZero = /\bS0*0(?:E\d{1,3}|\b)/i.test(title)
   const hasPositiveSeasonEpisode = /\bS(?:0?[1-9]|[1-9]\d)\s*(?:E|[-–—:]\s*(?:E(?:P(?:ISODE)?)?\.?\s*)?)\d{1,3}\b/i.test(title)
+  const explicitExtraMarker = /\b(?:ova|oad|ona|specials?)\b/i.test(title)
+  const wantedYear = Number(target?.year)
+  const releaseYears = explicitTitleYears(title)
 
   if (sibling) conflicts.push(`wrong_sibling${sibling.id ? `:${sibling.id}` : ''}`)
+  if (!seasonSpan && punctuationSeasonMismatch(releaseIdentityHeadline(title), allTargetTitles(target))) {
+    conflicts.push('wrong_punctuation_season')
+  }
 
   if (
     Number.isFinite(wantedSeason) && wantedSeason > 0 &&
@@ -227,6 +386,22 @@ export function verifyBenchmarkCandidate (candidate, target) {
     !(seasonSpan && wantedSeason >= seasonSpan.lo && wantedSeason <= seasonSpan.hi)
   ) {
     conflicts.push('wrong_season')
+  }
+  if (
+    Number.isFinite(wantedSeason) && wantedSeason > 0 &&
+    seasonSpan && (wantedSeason < seasonSpan.lo || wantedSeason > seasonSpan.hi)
+  ) {
+    conflicts.push('wrong_season_span')
+  }
+  if (
+    targetIsExtra(target) &&
+    Number.isFinite(wantedSeason) && wantedSeason > 0 &&
+    seasonSpan && seasonSpan.lo !== seasonSpan.hi &&
+    wantedSeason >= seasonSpan.lo && wantedSeason <= seasonSpan.hi
+  ) {
+    // `S01 + S02 + OVA` says that an OVA exists, not which season owns a generic OVA
+    // filename. The manifest may later clear this only with an explicit file-level season.
+    uncertainties.push('ambiguous_parent_season_in_multi_season_pack')
   }
   if (
     Number.isFinite(wantedPart) && wantedPart > 1 &&
@@ -237,14 +412,54 @@ export function verifyBenchmarkCandidate (candidate, target) {
   if (seasonZero && !hasPositiveSeasonEpisode && !targetIsExtra(target)) {
     conflicts.push('season_zero_for_non_extra')
   }
+  if (explicitExtraMarker && !targetIsExtra(target) && !pack) {
+    // `S02E01 OVA` is not enough to prove the ordinary TV episode that shares its number.
+    // A mixed batch stays eligible for file-level adjudication, but a one-file extra is never
+    // promoted merely because its season/episode notation overlaps the TV target.
+    uncertainties.push('unproven_extra_for_non_extra')
+  }
+  if (targetIsExtra(target) && !hasExpectedExtraMarker(title, target)) {
+    uncertainties.push('unproven_extra_identity')
+  }
   if (
     (!Number.isFinite(wantedSeason) || wantedSeason < 1) &&
-    Number.isFinite(statedSeason) && statedSeason > 1 &&
+    Number.isFinite(statedSeason) && statedSeason > 0 &&
     !targetAliases(target).some((alias) => aliasDeclaresSeason(alias.title, statedSeason))
   ) {
-    // Season one is commonly implicit. A target whose metadata cannot establish its season
-    // must not receive credit from a release that explicitly claims a later one.
+    // An unstated target season is not evidence for *any* explicit release season, including
+    // S01. Treating S01 as the default recreated the old null-season-as-season-one error.
     uncertainties.push('unproven_season_for_unsuffixed_target')
+  }
+  if (
+    !targetStandalone &&
+    Number.isFinite(wantedSeason) && wantedSeason > 0 &&
+    !Number.isFinite(statedSeason) &&
+    !seasonSpan
+  ) {
+    // A shared raw alias (`Franchise - 01`) does not establish which season owns the
+    // bytes. This is especially visible for a Season 2 target whose search aliases still
+    // include the franchise head, but assuming Season 1 from silence creates the same false
+    // certainty. A benchmark may discover it; it may not certify it without a season fact.
+    uncertainties.push('unproven_missing_release_season')
+  }
+  if (
+    targetIsExtra(target) &&
+    !(Number.isFinite(Number(target?.seasonHint)) && Number(target.seasonHint) > 0) &&
+    !(Number.isFinite(Number(target?.extrasParentSeasonHint)) && Number(target.extrasParentSeasonHint) > 0)
+  ) {
+    // One-entry OVA/Special rows commonly reuse their parent's title. Without a frozen
+    // parent-season association, a generic `Show OVA` cannot distinguish the similarly
+    // named extra from another season. Treat that missing relation as unknown, never S1.
+    uncertainties.push('unproven_extra_parent_season')
+  }
+  if (bracketedIdentity) uncertainties.push('unproven_bracketed_title_identity')
+  if (
+    Number.isFinite(wantedYear) && wantedYear >= 1900 && wantedYear <= 2100 &&
+    releaseYears.length && !releaseYears.includes(wantedYear)
+  ) {
+    // A release title's year can sometimes be a re-encode year rather than production year,
+    // so it is not a contradiction. It is still too strong a remake signal to certify.
+    uncertainties.push('unproven_title_year')
   }
 
   let episodeEvidence = null
@@ -261,6 +476,19 @@ export function verifyBenchmarkCandidate (candidate, target) {
     episodeEvidence = 'pack_without_parseable_span'
   } else {
     episodeEvidence = 'standalone_target'
+  }
+
+  if (
+    Number.isFinite(wantedPart) && wantedPart > 1 &&
+    !Number.isFinite(releasePart) &&
+    episode != null &&
+    Number(episode) === Number(target?.nextEpisode)
+  ) {
+    // A Part 2 entry's plain `- 01` is normally the prior cour's restart. This remains true
+    // when ani.zip has not supplied an absolute/continuous mapping yet: absence of that
+    // mapping cannot turn the shared `E01` label into proof. A literal Part marker or a
+    // season-continuous episode (e.g. 13) is needed before it becomes proof.
+    uncertainties.push('unproven_part_restart_episode')
   }
 
   let verdict = 'ambiguous'
@@ -287,9 +515,12 @@ export function verifyBenchmarkCandidate (candidate, target) {
     evidence: [candidate?.seadex ? 'source_id_pinned' : null, evidence?.kind, episodeEvidence].filter(Boolean),
     matchedAlias: evidence?.alias || null,
     siblingAlias: sibling?.alias || null,
+    bracketedIdentity: bracketedIdentity || null,
+    statedTitleYears: releaseYears,
     statedSeason: Number.isFinite(statedSeason) ? statedSeason : null,
     statedEpisode: Number.isFinite(episode) ? episode : null,
     episodeSpan: span || null,
+    seasonSpan: seasonSpan || null,
     conflicts,
     uncertainties
   }
@@ -308,6 +539,131 @@ function normalizedManifestFiles (manifest) {
   }))
 }
 
+const PATH_CONTEXT_IDENTITY_RE = /\b(?:side[\s-]*story|spin[\s-]*off|gaiden|recap|movie|film|ova|oad|ona|specials?)\b/i
+const NEUTRAL_PATH_SEGMENT_RE = /^(?:video|videos|subs?|subtitles?|fonts?|attachments?|extras?|disc\s*\d+|cd\s*\d+)$/i
+
+/**
+ * Read explicit season declarations from one file-path segment. This deliberately excludes
+ * plain numbers and broad multi-season roots: only a nearest *single* directory label may
+ * veto the selected file's season. That preserves valid `S01 + S02/Show S01E01` packs while
+ * refusing the contradictory `S01 + S02/Season 02/Show S01E01` shape.
+ */
+function explicitSegmentSeasons (value) {
+  const text = String(value || '')
+  const seasons = new Set()
+  const addSeason = (value) => {
+    const season = Number(value)
+    if (Number.isInteger(season) && season > 0 && season <= 99) seasons.add(season)
+  }
+  const addRange = (loValue, hiValue) => {
+    const lo = Number(loValue)
+    const hi = Number(hiValue)
+    if (!Number.isInteger(lo) || !Number.isInteger(hi) || lo < 1 || hi < lo || hi > 99) return
+    for (let season = lo; season <= hi; season++) seasons.add(season)
+  }
+  const patterns = [
+    /\bS0*(\d{1,2})(?=\s*(?:E\d{1,3}|[-–—:]|\b))/gi,
+    /\b(?:seasons?|saison|stagione|temporada|staffel)\s*0*(\d{1,2})\b/gi,
+    /\b0*(\d{1,2})(?:st|nd|rd|th)\s+season\b/gi,
+    /\b0*(\d{1,2})x0*\d{1,3}\b/gi
+  ]
+  for (const pattern of patterns) {
+    for (const match of text.matchAll(pattern)) {
+      addSeason(match[1])
+    }
+  }
+  // `Season 1 & 2` and `Season 1-2` are one broad container, not a single S01 folder.
+  // Expand their literal span before deciding whether a directory makes an ownership claim.
+  const span = releaseSeasonSpan(text)
+  if (span) addRange(span.lo, span.hi)
+  for (const match of text.matchAll(/\b(?:seasons?|saison|stagione|temporada|staffel)\s*0*(\d{1,2})\s*(?:[-–—+&]|to)\s*(?:(?:seasons?|saison|stagione|temporada|staffel)\s*)?0*(\d{1,2})\b/gi)) {
+    addRange(match[1], match[2])
+  }
+  return [...seasons]
+}
+
+/**
+ * Preserve every directory-level season declaration. A broad root may enumerate several
+ * seasons and is neutral by itself, but any single-season child (or outer parent) is an
+ * affirmative ownership claim. Scanning all levels prevents an inner `Season 01/` from
+ * laundering an outer `Season 02/` directory in a repacked tree.
+ */
+function localPathSeasonContext (path) {
+  const parts = String(path || '').replace(/\\/g, '/').split('/').filter(Boolean)
+  const basename = parts.at(-1) || ''
+  const directories = []
+  for (let index = 0; index < parts.length - 1; index++) {
+    const seasons = explicitSegmentSeasons(parts[index])
+    if (seasons.length) directories.push({ segment: parts[index], seasons })
+  }
+  if (!directories.length) return null
+  return {
+    // Retain the former nearest fields for readable reports, alongside the complete chain.
+    ...directories.at(-1),
+    directories,
+    basenameSeasons: explicitSegmentSeasons(basename)
+  }
+}
+
+function pathLocalSeasonVerification (path, target) {
+  const context = localPathSeasonContext(path)
+  if (!context) return { context: null, conflicts: [], uncertainties: [] }
+  const wantedSeason = benchmarkSeasonHint(target)
+  const conflicts = []
+  const uncertainties = []
+  // Multi-season directories describe a broad container, not an owner. Each single-season
+  // directory is different: it asserts where the file belongs, regardless of nesting depth.
+  const singleSeasonClaims = context.directories
+    .filter((directory) => directory.seasons.length === 1)
+    .map((directory) => directory.seasons[0])
+  const claimedSeasons = [...new Set(singleSeasonClaims)]
+  if (Number.isFinite(wantedSeason) && wantedSeason > 0 && claimedSeasons.some((season) => season !== wantedSeason)) {
+    conflicts.push('wrong_path_season')
+  }
+  if (claimedSeasons.length > 1) {
+    // Two nested single-season folders cannot both own one file, even if one matches target.
+    conflicts.push('conflicting_path_season_labels')
+  }
+  if (context.basenameSeasons.length === 1) {
+    const basenameSeason = context.basenameSeasons[0]
+    if (claimedSeasons.some((season) => season !== basenameSeason)) {
+      conflicts.push('conflicting_path_season_labels')
+    }
+  }
+  // A root such as `Season 1 & 2/` remains valid when a selected filename names one of its
+  // declared seasons. An out-of-span basename is not a hard wrong-season assertion but is
+  // too inconsistent to become positive proof.
+  const broadClaims = context.directories.filter((directory) => directory.seasons.length > 1)
+  if (context.basenameSeasons.length === 1 && broadClaims.some((directory) => !directory.seasons.includes(context.basenameSeasons[0]))) {
+    uncertainties.push('unproven_path_season_context')
+  }
+  return { context, conflicts, uncertainties }
+}
+
+/**
+ * A clean basename is not permitted to erase a meaningful work marker in its containing
+ * directory. Neutral container folders and ordinary release-group folders are ignored, while
+ * a sibling/extra marker such as `Side Story/` remains material unless this target owns it.
+ */
+function unaccountedPathContextIdentity (path, target) {
+  const directories = String(path || '').replace(/\\/g, '/').split('/').slice(0, -1)
+  if (!directories.length) return null
+  const targetKeys = allTargetTitles(target).map(foldAlnum).filter(Boolean)
+  const format = String(target?.format || '').toUpperCase()
+  for (const raw of directories) {
+    const segment = String(raw || '').trim()
+    if (!segment || NEUTRAL_PATH_SEGMENT_RE.test(segment) || !PATH_CONTEXT_IDENTITY_RE.test(segment)) continue
+    const key = foldAlnum(segment)
+    if (key && targetKeys.some((targetKey) => targetKey === key || targetKey.includes(key))) continue
+    if (
+      ((format === 'OVA' || format === 'ONA' || format === 'SPECIAL') && /\b(?:ova|oad|ona|specials?)\b/i.test(segment)) ||
+      (format === 'MOVIE' && /\b(?:movie|film)\b/i.test(segment))
+    ) continue
+    return segment
+  }
+  return null
+}
+
 /**
  * File paths can contain a neutral container directory (`Video/`, `Subs/`) that is not part
  * of the release identity. Read both the full path and its basename: the basename can supply
@@ -324,16 +680,60 @@ function verifyManifestFilePath (path, target, infoHash) {
     ? verifyBenchmarkCandidate({ title: basename, isPack: false, infoHash: infoHash || undefined }, target)
     : null
   const readings = [pathVerification, basenameVerification].filter(Boolean)
-  const conflicts = [...new Set(readings.flatMap((reading) => reading.conflicts || []))]
-  const uncertainties = [...new Set(readings.flatMap((reading) => reading.uncertainties || []))]
+  const localSeason = pathLocalSeasonVerification(fullPath, target)
+  const conflicts = [...new Set([
+    ...readings.flatMap((reading) => reading.conflicts || []),
+    ...localSeason.conflicts
+  ])]
+  const pathContext = unaccountedPathContextIdentity(fullPath, target)
+  const uncertainties = [...new Set([
+    ...readings.flatMap((reading) => reading.uncertainties || []),
+    ...(pathContext ? ['unproven_path_context_identity'] : []),
+    ...localSeason.uncertainties
+  ])]
   const verified = readings.find((reading) => reading.verdict === 'verified') || null
   return {
     verdict: conflicts.length ? 'contradicted' : (verified ? 'verified' : 'ambiguous'),
     pathVerification,
     basenameVerification,
+    pathContext,
+    localSeasonContext: localSeason.context,
     conflicts,
     uncertainties
   }
+}
+
+function fileExplicitlyStatesSeason (verification, wantedSeason) {
+  if (!Number.isFinite(wantedSeason) || wantedSeason < 1) return false
+  return [verification?.pathVerification, verification?.basenameVerification]
+    .filter(Boolean)
+    .some((reading) => Number(reading.statedSeason) === wantedSeason)
+}
+
+function needsExplicitParentSeasonProof (...verifications) {
+  return verifications.some((verification) =>
+    verification?.uncertainties?.includes('ambiguous_parent_season_in_multi_season_pack')
+  )
+}
+
+/**
+ * A clean basename cannot erase a material warning carried by its containing folder or
+ * release headline.  For example, `Side Story/Show S02E01.mkv` has a perfectly ordinary
+ * basename, but the folder is still evidence that the bytes may belong to the sibling.
+ *
+ * The one exception is a multi-season parent-extra bundle: a selected file that literally
+ * states the frozen parent season is the additional evidence that warning asks for.  Its
+ * caller decides whether that proof is present before dropping this one uncertainty.
+ *
+ * @param {{ uncertainties?: string[] } | null | undefined} verification
+ * @param {{ clearParentSeason?: boolean, clearExtraIdentity?: boolean }} [opts]
+ * @returns {string[]}
+ */
+function materialUncertainties (verification, opts = {}) {
+  return [...new Set((verification?.uncertainties || []).filter((uncertainty) =>
+    !(opts.clearParentSeason && uncertainty === 'ambiguous_parent_season_in_multi_season_pack') &&
+    !(opts.clearExtraIdentity && uncertainty === 'unproven_extra_identity')
+  ))]
 }
 
 /**
@@ -347,7 +747,7 @@ function verifyManifestFilePath (path, target, infoHash) {
  * @param {{ title?: string, infoHash?: string, guid?: string }} candidate
  * @param {import('./types.js').GrabTarget & { rawSearchTitles?: string[], episodes?: number, partHint?: number }} target
  * @param {{ infoHash?: string, name?: string, files?: Array<{path?: string, name?: string, length?: number}> } | null | undefined} manifest
- * @param {{ selectedFileIndexes?: number[], wholePackFallback?: boolean }} [opts]
+ * @param {{ selectedFileIndexes?: number[], wholePackFallback?: boolean, usedFileIndexHint?: boolean, fileIndexHintStatus?: string | null }} [opts]
  */
 export function verifyBenchmarkTorrentManifest (candidate, target, manifest, opts = {}) {
   const expectedInfoHash = normalizedInfoHash(candidate?.infoHash)
@@ -358,6 +758,8 @@ export function verifyBenchmarkTorrentManifest (candidate, target, manifest, opt
     : []
   const selectedFileIndexes = [...new Set(requestedIndexes.filter(Number.isInteger))]
   const wholePackFallback = !!opts?.wholePackFallback
+  const usedFileIndexHint = !!opts?.usedFileIndexHint
+  const fileIndexHintStatus = String(opts?.fileIndexHintStatus || '').trim() || null
   const conflicts = []
   const uncertainties = []
 
@@ -373,6 +775,8 @@ export function verifyBenchmarkTorrentManifest (candidate, target, manifest, opt
       videoFileCount: 0,
       selectedFileIndexes: [],
       selectedFiles: [],
+      usedFileIndexHint,
+      fileIndexHintStatus,
       candidateVerification: verifyBenchmarkCandidate(candidate, target),
       manifestVerification: null,
       conflicts: [],
@@ -400,6 +804,12 @@ export function verifyBenchmarkTorrentManifest (candidate, target, manifest, opt
   }
   if (!selectedFileIndexes.length) uncertainties.push('delivery_selected_no_files')
   if (wholePackFallback) uncertainties.push('delivery_whole_pack_fallback')
+  if (usedFileIndexHint) {
+    // A path-confirmed provider response can make delivery safer, but it remains an indexer
+    // claim about episode mapping. It may suppress a numbering contradiction only; it can
+    // never promote a file to verified without independent title/season proof.
+    uncertainties.push('delivery_indexer_file_hint_episode_mapping_unverified')
+  }
 
   /** @type {Array<{index: number, path: string, length: number, video: boolean, verification: ReturnType<typeof verifyManifestFilePath> | null}>} */
   const selectedFiles = []
@@ -423,7 +833,7 @@ export function verifyBenchmarkTorrentManifest (candidate, target, manifest, opt
       // A whole-pack fallback deliberately includes episodes other than the requested one.
       // That still cannot certify the delivery, but a different episode alone is not proof
       // that the torrent is from another season or series. Keep the stronger contradictions.
-      const material = wholePackFallback
+      const material = wholePackFallback || usedFileIndexHint
         ? verification.conflicts.filter((conflict) => !['wrong_episode', 'wrong_episode_span'].includes(conflict))
         : verification.conflicts
       conflicts.push(...material.map((conflict) => `selected_file_${conflict}`))
@@ -431,6 +841,46 @@ export function verifyBenchmarkTorrentManifest (candidate, target, manifest, opt
   }
 
   const selectedVideo = selectedFiles.filter((file) => file.video)
+  const wantedSeason = benchmarkSeasonHint(target)
+  const explicitExtraIdentityProven = targetIsExtra(target) && selectedVideo.length > 0 &&
+    selectedVideo.every((file) => hasExpectedExtraMarker(file.path, target))
+  if (targetIsExtra(target) && !explicitExtraIdentityProven) {
+    // A parent `S01E01` and an extra's local `01` are indistinguishable without an
+    // OVA/ONA/Special identity in the actual selected path. A tracker headline or frozen
+    // parent-season association is not a substitute for that file-level fact.
+    uncertainties.push('selected_file_extra_identity_unproven')
+  }
+  const requiresExplicitParentSeason = needsExplicitParentSeasonProof(candidateVerification, manifestVerification)
+  const explicitParentSeasonProven = requiresExplicitParentSeason && selectedVideo.length > 0 &&
+    selectedVideo.every((file) => fileExplicitlyStatesSeason(file.verification, wantedSeason))
+  if (requiresExplicitParentSeason && !explicitParentSeasonProven) {
+    uncertainties.push('selected_file_parent_season_unproven_in_multi_season_pack')
+  }
+  // The report used to look only at contradictions here. That let a clean-looking basename
+  // override an unproven OVA/sibling/remake marker in the selected file's parent directory,
+  // or in the actual torrent headline. A benchmark must not turn that conflict in evidence
+  // into a certified match. Keep every material warning, except the parent-season warning
+  // that the explicit selected-file proof above has genuinely resolved.
+  const inheritedUncertainties = [
+    ...materialUncertainties(candidateVerification, {
+      clearParentSeason: explicitParentSeasonProven,
+      clearExtraIdentity: explicitExtraIdentityProven
+    })
+      .map((uncertainty) => `candidate_${uncertainty}`),
+    ...materialUncertainties(manifestVerification, {
+      clearParentSeason: explicitParentSeasonProven,
+      clearExtraIdentity: explicitExtraIdentityProven
+    })
+      .map((uncertainty) => `manifest_${uncertainty}`),
+    ...selectedVideo.flatMap((file) =>
+      materialUncertainties(file.verification, {
+        clearParentSeason: explicitParentSeasonProven,
+        clearExtraIdentity: explicitExtraIdentityProven
+      })
+        .map((uncertainty) => `selected_file_${uncertainty}`)
+    )
+  ]
+  uncertainties.push(...inheritedUncertainties)
   if (selectedVideo.length && selectedVideo.some((file) => file.verification?.verdict !== 'verified')) {
     uncertainties.push('selected_file_identity_or_episode_unproven')
   }
@@ -451,10 +901,61 @@ export function verifyBenchmarkTorrentManifest (candidate, target, manifest, opt
     videoFileCount,
     selectedFileIndexes,
     selectedFiles,
+    usedFileIndexHint,
+    fileIndexHintStatus,
     candidateVerification,
     manifestVerification,
     conflicts: [...new Set(conflicts)],
     uncertainties: [...new Set(uncertainties)]
+  }
+}
+
+/**
+ * The runtime counterpart of the benchmark's file oracle.
+ *
+ * A completed WebTorrent swarm is not enough to mark an AutoGrab episode ready: several
+ * targets can share the same hash, and a pack can contain identically numbered siblings.
+ * This deliberately reuses the frozen-title/manifest oracle but adds two runtime rules:
+ * parent extras and targets without a direct season fact stay non-certifying, and the file
+ * itself must literally state that direct season. Those cases may download for liveness and
+ * remain visible to the user, but never become an automatic `already_local` assertion.
+ *
+ * @param {{ title?: string, infoHash?: string, guid?: string }} candidate
+ * @param {import('./types.js').GrabTarget & { rawSearchTitles?: string[], episodes?: number, partHint?: number }} target
+ * @param {{ infoHash?: string, name?: string, files?: Array<{path?: string, name?: string, length?: number}> } | null | undefined} manifest
+ * @param {number} fileIndex
+ */
+export function verifySeasonalRuntimeFileMapping (candidate, target, manifest, fileIndex) {
+  const index = Number(fileIndex)
+  const verification = verifyBenchmarkTorrentManifest(candidate, target, manifest, {
+    selectedFileIndexes: Number.isInteger(index) ? [index] : [],
+    wholePackFallback: false,
+    usedFileIndexHint: false
+  })
+  const directSeason = Number(target?.seasonHint)
+  const runtimeUncertainties = []
+  if (targetIsExtra(target)) {
+    runtimeUncertainties.push('runtime_extra_target_requires_relation_proof')
+  }
+  if (!Number.isFinite(directSeason) || directSeason < 1) {
+    runtimeUncertainties.push('runtime_target_direct_season_unproven')
+  } else {
+    const selected = verification.selectedFiles?.find((file) => file.index === index)
+    if (!fileExplicitlyStatesSeason(selected?.verification, directSeason)) {
+      runtimeUncertainties.push('runtime_file_direct_season_unproven')
+    }
+  }
+  const verdict = verification.verdict === 'verified' && runtimeUncertainties.length === 0
+    ? 'verified'
+    : verification.verdict === 'contradicted'
+      ? 'contradicted'
+      : 'ambiguous'
+  return {
+    verdict,
+    fileIndex: Number.isInteger(index) ? index : null,
+    verification,
+    conflicts: verification.conflicts,
+    uncertainties: [...new Set([...verification.uncertainties, ...runtimeUncertainties])]
   }
 }
 

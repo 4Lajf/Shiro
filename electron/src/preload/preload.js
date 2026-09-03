@@ -5,6 +5,12 @@ let _port = null
 let _portConnected = false
 let _resolvePort = null
 let _portReady = new Promise(resolve => { _resolvePort = resolve })
+let _portEpoch = 0
+let _portListener = null
+let _portRequest = null
+let _portRequestEpoch = 0
+let _portRequestListener = null
+let _portRequestReject = null
 
 function addListener(type, callback) {
   if (!listeners[type]) listeners[type] = []
@@ -27,21 +33,106 @@ function once(type, callback) {
   listeners[type].push(wrapper)
 }
 
+function detachPort () {
+  const previous = _port
+  const previousListener = _portListener
+  _portEpoch += 1
+  _port = null
+  _portConnected = false
+  _portListener = null
+  if (previous && previousListener) {
+    try { previous.removeEventListener('message', previousListener) } catch (_) {}
+  }
+  try { previous?.close?.() } catch (_) {}
+  // A reconnect must not let sends await an already-resolved port promise from the old
+  // worker. New callers wait for the newly attached MessagePort instead.
+  _portReady = new Promise(resolve => { _resolvePort = resolve })
+}
+
 function attachPort (port) {
+  if (!port) return
+  if (_port && _port !== port) detachPort()
+  const epoch = ++_portEpoch
   _port = port
   _portConnected = true
-  _port.addEventListener('message', ({ data }) => {
+  const onMessage = ({ data }) => {
+    // Closing a MessagePort does not guarantee a queued event cannot run. Ignore every
+    // event that was registered by an older port incarnation.
+    if (_port !== port || _portEpoch !== epoch || !data || typeof data.type !== 'string') return
     const cbs = listeners[data.type]
     if (cbs) cbs.forEach(callback => callback(data.data))
-  })
+  }
+  _portListener = onMessage
+  _port.addEventListener('message', onMessage)
   _port.start()
   _resolvePort?.()
   _resolvePort = null
 }
 
+function clearPendingPortRequestListener (listener = _portRequestListener) {
+  if (!listener || _portRequestListener !== listener) return
+  ipcRenderer.removeListener('electron:torrentPort', listener)
+  _portRequestListener = null
+}
+
+/**
+ * A crashed worker invalidates both the attached port and a handshake that may be waiting
+ * for its reply. Remove the old IPC listener before a reconnect begins: otherwise Electron
+ * can deliver the new port to the stale listener first. A stale listener deliberately does
+ * not close an arriving port because it may be the new request's shared delivery event.
+ */
+function cancelPendingPortRequest (message = 'WebTorrent port request was superseded') {
+  _portRequestEpoch += 1
+  clearPendingPortRequestListener()
+  const reject = _portRequestReject
+  _portRequestReject = null
+  _portRequest = null
+  reject?.(new Error(message))
+}
+
+function requestTorrentPort (settings) {
+  if (_portRequest) return _portRequest
+  detachPort()
+  const requestEpoch = ++_portRequestEpoch
+  const request = new Promise((resolve, reject) => {
+    const onPort = ({ ports }) => {
+      // It should normally have been removed by cancellation. If an already queued IPC
+      // event still calls it, leave its port alone so a current listener can attach it.
+      if (requestEpoch !== _portRequestEpoch || _portRequestListener !== onPort) return
+      _portRequestListener = null
+      _portRequestReject = null
+      const port = ports?.[0]
+      if (!port) {
+        reject(new Error('WebTorrent port response did not include a MessagePort'))
+        return
+      }
+      attachPort(port)
+      resolve()
+    }
+    _portRequestListener = onPort
+    _portRequestReject = reject
+    ipcRenderer.once('electron:torrentPort', onPort)
+    ipcRenderer.invoke('torrent:portRequest', settings).catch((err) => {
+      if (_portRequestListener !== onPort) return
+      clearPendingPortRequestListener(onPort)
+      _portRequestReject = null
+      reject(err)
+    })
+  })
+  _portRequest = request
+  request.finally(() => {
+    if (_portRequest === request) _portRequest = null
+  }).catch(() => {})
+  return request
+}
+
 contextBridge.exposeInMainWorld('torrent', {
   reload: () => ipcRenderer.send('torrent:reload'),
-  onCrash: (callback) => ipcRenderer.on('torrent:onCrash', callback),
+  onCrash: (callback) => ipcRenderer.on('torrent:onCrash', (...args) => {
+    cancelPendingPortRequest('WebTorrent worker crashed while its port was connecting')
+    detachPort()
+    callback(...args)
+  }),
   onRequest: (callback) => ipcRenderer.on('torrent:onRequest', (event, updateVersion) => callback(updateVersion)),
   debug: (debug) => send('debug', debug),
   rescan: () => new Promise(resolve => {
@@ -59,14 +150,55 @@ contextBridge.exposeInMainWorld('torrent', {
     send('scrape', { id, infoHashes })
   }),
   stream: (id, hash, magnet, base64) => send('torrent', { id, hash, magnet, base64 }),
-  stage: (id, hash, path, episodes, opts) => send('stage', {
-    id,
-    hash,
-    path,
-    episodes,
-    ...(opts?.extrasTarget ? { extrasTarget: true } : {}),
-    ...(opts?.extrasKind ? { extrasKind: opts.extrasKind } : {})
-  }),
+  stage: (id, hash, path, episodes, opts) => {
+    // Do not let `null` coerce to zero across the bridge. A numeric provider index is not
+    // enough to select anything: the worker also requires this literal inner path to map to
+    // exactly one video file in the torrent manifest.
+    const fileIndexHints = Array.isArray(opts?.fileIndexHints)
+      ? [...new Map(opts.fileIndexHints.flatMap((value) => {
+          if (!value || typeof value !== 'object') return []
+          const source = String(value.source || value.fileIdxSource || '').trim().toLowerCase()
+          if (source !== 'torrentio') return []
+          const rawIndex = value.index ?? value.fileIdx
+          if (rawIndex == null || (typeof rawIndex === 'string' && !rawIndex.trim())) return []
+          const index = Number(rawIndex)
+          if (!Number.isInteger(index) || index < 0) return []
+          const filePath = String(value.path ?? value.fileIdxPath ?? '').trim()
+          return [[`${source}\u0000${index}\u0000${filePath.toLocaleLowerCase()}`, { index, path: filePath, source }]]
+        })).entries()].map(([, value]) => value)
+      : []
+    const targetMediaId = Number(opts?.targetMediaId)
+    const targetEpisode = Number(opts?.targetEpisode)
+    const hasTargetReference = Number.isInteger(targetMediaId) && targetMediaId > 0 &&
+      Number.isInteger(targetEpisode) && targetEpisode >= 0
+    const seasonHint = Number(opts?.seasonHint)
+    // The background worker performs the authoritative whitelist/identity normalization.
+    // Keep this bridge permissive enough for a frozen evidence snapshot, but never invent a
+    // target reference through Number(null) or a missing stage field.
+    const runtimeProof = opts?.runtimeProof && typeof opts.runtimeProof === 'object'
+      ? opts.runtimeProof
+      : null
+    const normalizeProofToken = (value) => {
+      const token = String(value || '').trim()
+      return /^[A-Za-z0-9._:-]{8,160}$/.test(token) ? token : ''
+    }
+    const seasonalProofSessionId = normalizeProofToken(opts?.seasonalProofSessionId)
+    const seasonalProofRunId = normalizeProofToken(opts?.seasonalProofRunId)
+    const hasProofRun = !!(seasonalProofSessionId && seasonalProofRunId)
+    send('stage', {
+      id,
+      hash,
+      path,
+      episodes,
+      ...(opts?.extrasTarget ? { extrasTarget: true } : {}),
+      ...(opts?.extrasKind ? { extrasKind: opts.extrasKind } : {}),
+      ...(hasTargetReference ? { targetMediaId, targetEpisode } : {}),
+      ...(Number.isFinite(seasonHint) && seasonHint > 0 ? { seasonHint } : {}),
+      ...(runtimeProof ? { runtimeProof } : {}),
+      ...(hasProofRun ? { seasonalProofSessionId, seasonalProofRunId } : {}),
+      ...(fileIndexHints.length ? { fileIndexHints } : {})
+    })
+  },
   complete: (hash) => send('complete', hash),
   unload: (data) => send('unload', data),
   untrack: (hash) => send('untrack', hash),
@@ -76,6 +208,7 @@ contextBridge.exposeInMainWorld('torrent', {
   reannounce: (hash) => send('reannounce', hash),
   onStats: (callback) => addListener('activity', callback),
   onFiles: (callback) => addListener('files', callback),
+  onSeasonalFileMappings: (callback) => addListener('seasonalFileMappings', callback),
   onMagnet: (callback) => addListener('magnet', callback),
   onTracks: (callback) => addListener('tracks', callback),
   offTracks: () => listeners['tracks'] = [],
@@ -116,17 +249,7 @@ contextBridge.exposeInMainWorld('torrent', {
     addListener('warn', (detail) => callback('warn', detail))
     addListener('error', (detail) => callback('error', detail))
   },
-  portRequest: (settings) => new Promise((resolve, reject) => {
-    const onPort = ({ ports }) => {
-      attachPort(ports[0])
-      resolve()
-    }
-    ipcRenderer.once('electron:torrentPort', onPort)
-    ipcRenderer.invoke('torrent:portRequest', settings).catch((err) => {
-      ipcRenderer.removeListener('electron:torrentPort', onPort)
-      reject(err)
-    })
-  }),
+  portRequest: (settings) => requestTorrentPort(settings),
   isPortReady: () => _portConnected && !!_port,
   whenPortReady: (timeoutMs = 8000) => {
     if (_portConnected && _port) return Promise.resolve(true)

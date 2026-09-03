@@ -15,6 +15,8 @@ const ORPHAN_QUEUED_MS = 12_000
 let unsubs = []
 let started = false
 let syncTimer = null
+let syncInFlight = false
+let syncPending = false
 /** @type {null | { stagingTorrents: any, seedingTorrents: any, completedTorrents: any, loadedTorrent: any, loadingSession: any }} */
 let stores = null
 
@@ -36,15 +38,42 @@ function allTorrents () {
 /**
  * @param {import('./types.js').GrabEvent} ev
  * @param {any} torrent
- * @returns {{ status: string, reason?: string | null } | null}
+ * @returns {Promise<{ status: string, reason?: string | null, detail?: any } | null>}
  */
-function nextState (ev, torrent) {
+async function nextState (ev, torrent) {
   if (!torrent) return null
+  const hasExactDelivery = async () => {
+    try {
+      const { isAlreadyLocal } = await import('./enqueue.js')
+      return await isAlreadyLocal(ev.anilistId, ev.episode, ev.hash)
+    } catch (e) {
+      debug('exact delivery lookup failed', e)
+      return false
+    }
+  }
+  if (await hasExactDelivery()) return { status: 'ready', reason: null }
   const progress = Number(torrent.progress) || 0
-  const done = progress >= 0.999 || (!torrent.incomplete && progress >= 1)
-  if (done) return { status: 'ready', reason: null }
+  // A rounded 99.9% UI progress value is not torrent completion. Only the torrent's own
+  // done signal or a full progress value with no incomplete flag may produce an unverified
+  // completion failure.
+  const done = torrent.done === true || (progress >= 1 && torrent.incomplete !== true)
+  if (done) {
+    // File-done mapping and activity updates cross separate MessagePort messages.  A short
+    // retry prevents their ordinary ordering race from turning a newly proven child into a
+    // permanent false failure; failed delivery rows stay eligible for later reconciliation.
+    await new Promise((resolve) => setTimeout(resolve, 250))
+    if (await hasExactDelivery()) return { status: 'ready', reason: null }
+    return {
+      status: 'failed',
+      reason: 'delivery_unverified',
+      detail: {
+        cause: 'delivery_unverified',
+        message: 'The torrent completed, but Shiru could not independently prove a completed file for this exact season and episode. It was not marked ready.'
+      }
+    }
+  }
 
-  const incomplete = !!torrent.incomplete || progress < 0.999
+  const incomplete = !done && (!!torrent.incomplete || progress < 1)
   // Soft-paused downloads stay in completedTorrents with paused:true
   if (torrent.paused && incomplete) {
     return { status: 'downloading', reason: 'paused' }
@@ -57,15 +86,14 @@ function nextState (ev, torrent) {
 
 /**
  * @param {import('./types.js').GrabEvent} ev
- * @param {{ status: string, reason?: string | null }} next
+ * @param {{ status: string, reason?: string | null, detail?: any }} next
  */
 function needsUpdate (ev, next) {
   if (ev.status !== next.status) return true
   const prevReason = ev.reason || null
   const nextReason = next.reason || null
-  // Only track pause reason flips here — don't clobber filter skip reasons on matched→queued
-  if (nextReason === 'paused' || prevReason === 'paused') return prevReason !== nextReason
-  return false
+  if (prevReason !== nextReason) return true
+  return String(ev.detail?.cause || '') !== String(next.detail?.cause || '')
 }
 
 async function dismissGone (ev, why = 'torrent gone') {
@@ -88,7 +116,6 @@ async function cleanupReadyOrphans (queue, byHash) {
   let dismissed = 0
   for (const ev of readyEvents) {
     const hash = String(ev.hash || '').toLowerCase()
-    if (hash && byHash.has(hash)) continue
     let local = false
     try {
       local = await isAlreadyLocal(ev.anilistId, ev.episode, hash || undefined)
@@ -97,6 +124,21 @@ async function cleanupReadyOrphans (queue, byHash) {
       continue
     }
     if (local) continue
+    if (hash && byHash.has(hash)) {
+      // The swarm is still present, but its root hash is not proof for this target.  Downgrade
+      // stale/legacy ready rows instead of preserving an attractive but false completion.
+      await SEASONAL.upsertGrab({
+        ...ev,
+        status: 'failed',
+        reason: 'delivery_unverified',
+        detail: {
+          cause: 'delivery_unverified',
+          message: 'The torrent is still available, but Shiru has no independently verified completed file for this exact season and episode.'
+        },
+        updatedAt: Date.now()
+      })
+      continue
+    }
     await dismissGone(ev, 'ready orphan')
     dismissed++
   }
@@ -109,6 +151,9 @@ async function cleanupReadyOrphans (queue, byHash) {
 }
 
 async function syncOnce () {
+  // During restore/reconnect the stores are deliberately empty. Do not transition a ledger
+  // row based on a half-restored worker or a stale volatile proof witness.
+  if (!sessionReady()) return
   let queue = []
   try {
     queue = await SEASONAL.getQueue()
@@ -123,44 +168,54 @@ async function syncOnce () {
   const ready = sessionReady()
 
   const active = (queue || []).filter((ev) =>
-    ev?.hash && ['queued', 'downloading', 'matched'].includes(ev.status)
+    ev?.hash && (
+      ['queued', 'downloading', 'matched'].includes(ev.status) ||
+      (ev.status === 'failed' && ev.reason === 'delivery_unverified')
+    )
   )
 
   for (const ev of active) {
     const hash = String(ev.hash || '').toLowerCase()
     const torrent = byHash.get(hash)
     if (torrent) {
+      let next = await nextState(ev, torrent)
+      if (!next) continue
+      // The mapping bridge can revoke a proof while this run awaited a status lookup. Read it
+      // once more immediately before any ready upsert, then let the serialized scheduler
+      // reconcile the newer state instead of allowing an old snapshot to win the race.
+      if (next.status === 'ready') {
+        next = await nextState(ev, torrent)
+        if (!next || !sessionReady()) return
+      }
       // A staged grab that joined a swarm and still moved nothing is abandoned so the
       // next ranked candidate gets a turn — the alternative is an episode that sits
       // queued forever behind a torrent nobody is seeding.
-      const { dead, exhausted } = deadSwarmVerdict(torrent, ev, { now })
-      if (dead) {
-        const deadRetries = (Number(ev.deadRetries) || 0) + 1
-        debug(`${ev.anilistId}:${ev.episode} dead swarm (try ${deadRetries}) → ${exhausted ? 'skipped' : 'failed'}`)
-        await SEASONAL.upsertGrab({
-          ...ev,
-          // `skipped` stops the cycle; `failed` leaves the episode retriable with a
-          // different release. Either way the dead hash stays burned in the ledger.
-          status: exhausted ? 'skipped' : 'failed',
-          reason: 'dead_swarm',
-          deadRetries,
-          updatedAt: now
-        })
-        continue
+      if (next.status !== 'ready' && next.status !== 'failed') {
+        const { dead, exhausted } = deadSwarmVerdict(torrent, ev, { now })
+        if (dead) {
+          const deadRetries = (Number(ev.deadRetries) || 0) + 1
+          debug(`${ev.anilistId}:${ev.episode} dead swarm (try ${deadRetries}) → ${exhausted ? 'skipped' : 'failed'}`)
+          await SEASONAL.upsertGrab({
+            ...ev,
+            // `skipped` stops the cycle; `failed` leaves the episode retriable with a
+            // different release. Either way the dead hash stays burned in the ledger.
+            status: exhausted ? 'skipped' : 'failed',
+            reason: 'dead_swarm',
+            deadRetries,
+            updatedAt: now
+          })
+          continue
+        }
       }
-      const next = nextState(ev, torrent)
-      if (!next || !needsUpdate(ev, next)) continue
+      if (!needsUpdate(ev, next)) continue
       debug(`${ev.anilistId}:${ev.episode} ${ev.status}/${ev.reason || '-'} → ${next.status}/${next.reason || '-'}`)
       /** @type {import('./types.js').GrabEvent} */
       const updated = {
         ...ev,
         status: next.status,
         updatedAt: now,
-        reason: next.reason === 'paused' ? 'paused' : null
-      }
-      // Preserve non-pause reasons when status flips without a pause transition
-      if (updated.reason == null && ev.reason && ev.reason !== 'paused') {
-        updated.reason = ev.reason
+        reason: next.reason || null,
+        ...(next.reason == null ? { detail: undefined } : (next.detail ? { detail: next.detail } : {}))
       }
       await SEASONAL.upsertGrab(updated)
       if (next.status === 'ready') {
@@ -199,11 +254,37 @@ async function syncOnce () {
 }
 
 function scheduleSync () {
+  if (syncInFlight) {
+    syncPending = true
+    return
+  }
   if (syncTimer) return
   syncTimer = setTimeout(() => {
     syncTimer = null
-    syncOnce().catch((e) => debug('sync failed', e))
+    runScheduledSync().catch((e) => debug('sync failed', e))
   }, 400)
+}
+
+async function runScheduledSync () {
+  if (syncInFlight) {
+    syncPending = true
+    return
+  }
+  syncInFlight = true
+  try {
+    do {
+      syncPending = false
+      await syncOnce()
+    } while (syncPending)
+  } finally {
+    syncInFlight = false
+    if (syncPending) scheduleSync()
+  }
+}
+
+/** Request a serialized status reconciliation after an exact-file proof changes. */
+export function requestStatusBridgeSync () {
+  scheduleSync()
 }
 
 /**
@@ -247,5 +328,6 @@ export function stopStatusBridge () {
   stores = null
   if (syncTimer) clearTimeout(syncTimer)
   syncTimer = null
+  syncPending = false
   started = false
 }

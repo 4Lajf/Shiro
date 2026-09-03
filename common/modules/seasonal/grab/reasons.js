@@ -213,6 +213,15 @@ const REASONS = {
       'Retry the grab; if it keeps failing, try opening the torrent modal and picking the release manually.'
     ]
   },
+  delivery_unverified: {
+    label: 'Downloaded file could not be verified',
+    summary: 'The torrent completed, but Shiru could not prove that any completed file is this exact season and episode.',
+    steps: [
+      'The files were kept, but this episode was not marked ready because the identity evidence was ambiguous.',
+      'Open the torrent or episode picker to identify the correct file manually if you can verify it.',
+      'Retry grab to try a release with an explicit season and episode filename.'
+    ]
+  },
   paused: {
     label: 'Paused',
     summary: 'This AutoGrab download is paused in Downloads.',

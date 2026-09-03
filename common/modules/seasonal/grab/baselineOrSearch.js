@@ -713,7 +713,7 @@ const MAX_ANCHORED_TITLES = 6
 const PACK_TOKENS = ['batch', 'complete', 'BD', 'DVD']
 
 /** How a release names an extra, whether it ships alone or inside the series pack. */
-const EXTRAS_TOKENS = ['OVA', 'OVAs', 'OAD', 'Special', 'Specials']
+const EXTRAS_TOKENS = ['OVA', 'OVAs', 'OAD', 'ONA', 'ONAs', 'Special', 'Specials']
 /** Trailing marker that makes an entry an extra of some parent series. */
 const EXTRAS_SUFFIX_RE =
   /[\s:_-]+(?:OVAs?|OADs?|OAVs?|Specials?|SPs?|ONA|Picture Drama|Recap|Mini(?:\s+Anime)?|minis?|ミニ(?:アニメ)?)\s*$/iu
@@ -774,7 +774,7 @@ export function targetCanUseExtrasParent (target) {
  * "Mob Psycho + OVA|Special". The kind decides which pack marker is allowed.
  *
  * @param {string[]} titles
- * @returns {'mini' | 'ova' | 'oad' | 'special' | 'picture_drama' | 'recap' | null}
+ * @returns {'mini' | 'ova' | 'oad' | 'ona' | 'special' | 'picture_drama' | 'recap' | null}
  */
 export function extrasKindFromTitles (titles) {
   for (const title of titles || []) {
@@ -791,6 +791,7 @@ export function extrasKindFromTitles (titles) {
     if (/[\s:_-]+picture\s*dramas?\s*$/i.test(s)) return 'picture_drama'
     if (/[\s:_-]+recaps?\s*$/i.test(s)) return 'recap'
     if (/[\s:_-]+OADs?\s*$/i.test(s)) return 'oad'
+    if (/[\s:_-]+ONAs?\s*$/i.test(s)) return 'ona'
     if (/[\s:_-]+OVAs?\s*$/i.test(s)) return 'ova'
     if (EXTRAS_GAIDEN_RE.test(s) || /\bGaiden\b/i.test(s)) return 'ova'
     if (EXTRAS_INTERLUDE_RE.test(s) || /\bInterlude\b/i.test(s) || /\bKansoukyoku\b/i.test(s)) {
@@ -809,13 +810,13 @@ export function extrasKindFromTitles (titles) {
  * advertises OVA is almost always a different work (REIGEN for Mob Psycho).
  *
  * @param {string} line
- * @param {'mini' | 'ova' | 'oad' | 'special' | 'picture_drama' | 'recap' | null} kind
+ * @param {'mini' | 'ova' | 'oad' | 'ona' | 'special' | 'picture_drama' | 'recap' | null} kind
  * @returns {boolean}
  */
 export function releaseMatchesExtrasKind (line, kind) {
   const s = String(line || '')
   if (!kind) {
-    return /\b(?:OVAs?|OADs?|Specials?|SPs?\b|S00E\d{1,3}|Extras?|minis?)\b/i.test(s)
+    return /\b(?:OVAs?|OADs?|ONAs?|Specials?|SPs?\b|S00E\d{1,3}|Extras?|minis?)\b/i.test(s)
   }
   if (kind === 'mini') {
     if (/\bminis?\b/i.test(s) || /ミニ/.test(s)) return true
@@ -826,10 +827,13 @@ export function releaseMatchesExtrasKind (line, kind) {
   if (kind === 'ova' || kind === 'oad') {
     return /\b(?:OVAs?|OADs?|S00E\d{1,3})\b/i.test(s)
   }
+  if (kind === 'ona') {
+    return /\b(?:ONAs?|S00E\d{1,3}|Specials?|Extras?)\b/i.test(s)
+  }
   if (kind === 'special') {
     // Series packs often label extras as "+ OVA" even when AniList calls the entry
     // Specials (Wandering Son Season 1 + OVA ↔ Hourou Musuko Specials).
-    return /\b(?:Specials?|SPs?\b|S00E\d{1,3}|Extras?|minis?|OVAs?|OADs?)\b/i.test(s)
+    return /\b(?:Specials?|SPs?\b|S00E\d{1,3}|Extras?|minis?|OVAs?|OADs?|ONAs?)\b/i.test(s)
   }
   if (kind === 'picture_drama') {
     return /\bpicture\s*dramas?\b/i.test(s) || /\bSpecials?\b/i.test(s) || /\bS00E\d{1,3}\b/i.test(s)

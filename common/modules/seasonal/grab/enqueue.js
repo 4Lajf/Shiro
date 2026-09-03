@@ -8,7 +8,7 @@ import { settings } from '@/modules/settings.js'
 import { SEASONAL } from '@/modules/bridge.js'
 import { getSeasonalSettings } from '../settings.js'
 import { normalizeTorrentId } from './torrentId.js'
-import { seasonalDeliveryPlan } from './deliveryPlan.js'
+import { deliveryFileIndexHintsForCandidate, seasonalDeliveryPlan, seasonalRuntimeProofForCandidate } from './deliveryPlan.js'
 import { toast } from 'svelte-sonner'
 import Debug from 'debug'
 
@@ -59,16 +59,29 @@ function hashInTorrentCache (hash) {
 }
 
 /**
- * True if Shiru already has this media+episode (or matching infoHash) locally / in queue.
+ * True only if Shiru has a strict child-file proof for this exact media+episode.
+ *
+ * An info hash is a swarm identity, not a file identity: parent packs are routinely shared
+ * by several episodes and extras. Treating an active same-hash torrent as already-local
+ * skipped staging the second target and made the UI claim success for a file never selected.
  * @param {number} anilistId
  * @param {number} episode
- * @param {string} [infoHash]
+ * @param {string} [expectedHash] Restrict a ledger transition to one swarm when known.
  */
-export async function isAlreadyLocal (anilistId, episode, infoHash) {
+export async function isAlreadyLocal (anilistId, episode, expectedHash) {
   try {
     const api = await torrentApi()
-    if (infoHash && (findActiveTorrent(infoHash, api) || hashInTorrentCache(infoHash))) return true
-    return !!api.getHash(anilistId, { episode, client: true, batchGuess: true }, false, true)
+    const found = api.getHash(anilistId, {
+      episode,
+      client: true,
+      fileOnly: true,
+      seasonalRuntimeVerifiedOnly: true
+    }, false, true, true)
+    const hashes = Array.isArray(found) ? found : []
+    const expected = String(expectedHash || '').trim().toLowerCase()
+    return expected
+      ? hashes.some((hash) => String(hash || '').trim().toLowerCase() === expected)
+      : hashes.length > 0
   } catch (e) {
     debug('isAlreadyLocal failed', e)
     return false
@@ -162,7 +175,7 @@ export async function enqueueCandidate ({ item, target, event, matchedEpisode } 
     return { ok: false, reason: 'enqueue_failed', detail }
   }
 
-  if (await isAlreadyLocal(target.anilistId, target.nextEpisode, hash)) {
+  if (await isAlreadyLocal(target.anilistId, target.nextEpisode)) {
     const ready = {
       anilistId: target.anilistId,
       episode: target.nextEpisode,
@@ -252,17 +265,31 @@ export async function enqueueCandidate ({ item, target, event, matchedEpisode } 
     // files than the client is actually asked to download.
     const deliveryPlan = seasonalDeliveryPlan(target, item.title || '', {
       format: media?.format,
-      resolvedEpisode: matchedEpisode
+      resolvedEpisode: matchedEpisode,
+      fileIndexHints: deliveryFileIndexHintsForCandidate(item)
     })
+    const runtimeProof = seasonalRuntimeProofForCandidate({
+      ...target,
+      ...(target.format || media?.format ? { format: target.format || media?.format } : {})
+    }, item)
     await api.stage(
       stageId,
       { media, episode: target.nextEpisode },
       hash || undefined,
       downloadPath,
       deliveryPlan.wantedEpisodes,
-      deliveryPlan.extrasTarget
-        ? { extrasTarget: true, extrasKind: deliveryPlan.extrasKind }
-        : undefined
+      {
+        targetMediaId: target.anilistId,
+        targetEpisode: target.nextEpisode,
+        ...(deliveryPlan.seasonHint ? { seasonHint: deliveryPlan.seasonHint } : {}),
+        ...(runtimeProof ? { runtimeProof } : {}),
+        ...(deliveryPlan.extrasTarget || deliveryPlan.fileIndexHints?.length
+          ? {
+              ...(deliveryPlan.extrasTarget ? { extrasTarget: true, extrasKind: deliveryPlan.extrasKind } : {}),
+              ...(deliveryPlan.fileIndexHints?.length ? { fileIndexHints: deliveryPlan.fileIndexHints } : {})
+            }
+          : {})
+      }
     )
 
     if (hash) {
