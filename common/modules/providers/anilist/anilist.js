@@ -139,7 +139,14 @@ relations {
       genres,
       isAdult,
       seasonYear,
-      episodes
+      episodes,
+      title {
+        romaji,
+        english,
+        native,
+        userPreferred
+      },
+      synonyms
     }
   }
 }`
@@ -223,7 +230,14 @@ relations {
       genres,
       isAdult,
       seasonYear,
-      episodes
+      episodes,
+      title {
+        romaji,
+        english,
+        native,
+        userPreferred
+      },
+      synonyms
     }
   }
 }`

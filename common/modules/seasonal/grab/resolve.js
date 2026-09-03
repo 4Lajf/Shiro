@@ -615,6 +615,83 @@ function targetClaimsJunkExtraWord (titles) {
   return JUNK_EXTRA_OWN_WORDS.some((w) => own.has(w))
 }
 
+/**
+ * A relation alias has to carry enough literal identity to outweigh a franchise-head match.
+ * `One Piece` alone is shared by the TV run, manga and films; `One Piece (Movie)` is not.
+ * Keep this deliberately conservative: missing or short relation metadata is no evidence.
+ * @param {string} title
+ */
+function isSpecificRelatedTitle (title) {
+  const key = foldAlnum(title)
+  if (key.length < 10) return false
+  const informative = String(title || '')
+    .toLowerCase()
+    .match(/[a-z0-9]+/g)?.filter((word) =>
+      word.length >= 3 && !/^(?:the|and|for|with|movie|movies|film|films|ova|oad|oav|ona|special|specials|season|seasons|part|cour|series|tv)$/.test(word)
+    ) || []
+  return informative.length >= 2 || key.length >= 14
+}
+
+/**
+ * Return the direct related entry a release literally names, if it names one instead of
+ * merely sharing a franchise head with the target.
+ * @param {string} releaseTitle
+ * @param {import('./types.js').GrabTarget} target
+ */
+function namedRelatedSibling (releaseTitle, target) {
+  const related = Array.isArray(target?.relatedTitles) ? target.relatedTitles : []
+  if (!related.length) return null
+  const releaseKey = foldAlnum(releaseTitle)
+  if (!releaseKey) return null
+  const targetKeys = [...(target?.titles || []), ...(target?.rawSearchTitles || [])]
+    .map((title) => foldAlnum(title))
+    .filter(Boolean)
+  for (const relation of related) {
+    for (const value of relation?.titles || []) {
+      const title = String(value || '').trim()
+      const key = foldAlnum(title)
+      if (!isSpecificRelatedTitle(title)) continue
+      // A title which is only a shared parent/franchise alias cannot identify a sibling.
+      if (targetKeys.some((targetKey) => targetKey.includes(key))) continue
+      if (releaseKey.includes(key)) return relation
+    }
+  }
+  return null
+}
+
+// Strip a separately catalogued extras/movie pack's own numbering before asking whether
+// the same release explicitly carries normal-series coverage as well. `Movies 01-06` must
+// not masquerade as TV episodes 1-6; `0001-1071 + Movies` must remain eligible.
+const RELATED_FORMAT_PACK_RE = /\b(?:movies?|films?|ovas?|oads?|oavs?|onas?|specials?)\b(?:\s*(?:episodes?|eps?|vol(?:ume)?\.?)?\s*\[?\d{1,4}\]?\s*(?:[~\-–—]\s*\[?\d{1,4}\]?)?)?/gi
+const RELATED_FORMAT_AFTER_RANGE_RE = /\b\d{1,4}\s*(?:[~\-–—]\s*\d{1,4})?\s*(?:movies?|films?|ovas?|oads?|oavs?|onas?|specials?)\b/gi
+
+/**
+ * A relation name is not a veto when the same pack explicitly covers the requested normal
+ * series too. This preserves `S01+S02+OADs` and `0001-1071+Movies` collections while
+ * refusing the sibling-only `Movies 01-06` shape.
+ * @param {string} releaseTitle
+ * @param {import('./types.js').GrabTarget} target
+ */
+function releaseAlsoCarriesTargetSeries (releaseTitle, target) {
+  const withoutRelatedPack = String(releaseTitle || '')
+    .replace(RELATED_FORMAT_PACK_RE, ' ')
+    .replace(RELATED_FORMAT_AFTER_RANGE_RE, ' ')
+  const wantedSeason = Number(target?.seasonHint)
+  const seasons = releaseSeasonSpan(withoutRelatedPack)
+  if (
+    seasons &&
+    Number.isFinite(wantedSeason) && wantedSeason > 0 &&
+    wantedSeason >= seasons.lo && wantedSeason <= seasons.hi
+  ) return true
+
+  const wantedEpisodes = [target?.nextEpisode, target?.absoluteEpisode, target?.tvSlotEpisode, target?.episode]
+    .map(Number)
+    .filter((episode) => Number.isFinite(episode) && episode > 0)
+  const episodes = releaseEpisodeSpan(withoutRelatedPack)
+  if (episodes && wantedEpisodes.some((episode) => episode >= episodes.lo && episode <= episodes.hi)) return true
+  return false
+}
+
 export async function resolveReleaseToTarget (parsed, target, opts = {}) {
   // `host` and `seadex` change the outcome (they relax the episode/season gates), and the
   // parsed title is what everything else keys off, so all three belong in the key.
@@ -1027,6 +1104,19 @@ async function resolveReleaseToTargetUncached (parsed, target, opts = {}) {
     if (kind && releaseMatchesExtrasKind(line, kind)) {
       const epField = parseEpisodeField(parsed.episodeNumber)
       if (epField.single == null && epField.lo == null) extrasMatched = true
+    }
+  }
+
+  // `One Piece` is both the TV series and the shared head of separately catalogued films.
+  // The title matcher correctly keeps that head broad for discovery, but AutoGrab must not
+  // turn a literal sibling identity (`One Piece (Movie)`) into TV episode 1. Direct AniList
+  // relation titles make that distinction affirmative rather than guessed. A collection that
+  // also states normal-series coverage remains eligible; its selected file is still checked
+  // by the delivery layer before it can be marked ready.
+  if (titleOk && !seadex) {
+    const sibling = namedRelatedSibling(fileName || rawTitle, target)
+    if (sibling && !releaseAlsoCarriesTargetSeries(fileName || rawTitle, target)) {
+      return { ok: false, reason: 'wrong_sibling' }
     }
   }
 

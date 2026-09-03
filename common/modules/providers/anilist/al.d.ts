@@ -104,6 +104,14 @@ export type Media = {
         type: string
         format?: string
         seasonYear?: number
+        episodes?: number
+        title?: {
+          romaji?: string
+          english?: string
+          native?: string
+          userPreferred?: string
+        }
+        synonyms?: string[]
       }
     }[]
   }
@@ -173,6 +181,14 @@ export type MediaListMedia = {
         id: number
         type: string
         format?: string
+        episodes?: number
+        title?: {
+          romaji?: string
+          english?: string
+          native?: string
+          userPreferred?: string
+        }
+        synonyms?: string[]
       }
     }[]
   }

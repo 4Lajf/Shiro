@@ -23,7 +23,7 @@ const POSSIBLE_MATCH_CAP = 24
 /** Reject reasons that can still be useful "maybe" rows for the modal fold. */
 // `wrong_season` joins these: the show is right and only the installment is not, which is
 // exactly the shape a user may want to override by hand.
-const POSSIBLE_REJECT_REASONS = new Set(['no_match', 'wrong_episode', 'wrong_season', 'derivative_work'])
+const POSSIBLE_REJECT_REASONS = new Set(['no_match', 'wrong_episode', 'wrong_season', 'wrong_sibling', 'derivative_work'])
 /**
  * The one reject reason that reaches the fold even when the main list is full.
  *
@@ -72,7 +72,7 @@ export async function judgeModalResults (sourceItems, target, settings, opts = {
   /** @type {Array<{ item: import('./types.js').NyaaItem, parsed: any, reject: string }>} */
   const possiblePool = []
   /** @type {Record<string, number>} */
-  const skipCounts = { parse: 0, no_match: 0, wrong_episode: 0, wrong_season: 0, remake: 0, derivative_work: 0, other: 0 }
+  const skipCounts = { parse: 0, no_match: 0, wrong_episode: 0, wrong_season: 0, wrong_sibling: 0, remake: 0, derivative_work: 0, other: 0 }
   /** @type {Array<{ title: string, reason: string, parsedEp?: any, animeTitle?: string, group?: string }>} */
   const rejectSamples = []
 

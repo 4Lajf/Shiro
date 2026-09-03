@@ -24,6 +24,45 @@ const debug = Debug('ui:seasonal:workQueue')
 const DAY_MS = 24 * 60 * 60 * 1000
 
 /**
+ * Preserve only direct, literal anime-relation identities on a grab target.
+ *
+ * The resolver must be able to distinguish a TV show's shared franchise head from a
+ * separately catalogued movie/OVA/season when a release explicitly names the latter. A
+ * relation id or format alone is not enough to make that claim, so old cached list rows
+ * without node titles intentionally contribute no evidence.
+ *
+ * @param {import('@/modules/providers/anilist/al.d.ts').Media} media
+ */
+function relatedTitleEvidence (media) {
+  const seen = new Set()
+  const related = []
+  for (const edge of media?.relations?.edges || []) {
+    const node = edge?.node || {}
+    const id = Number(node.id)
+    if (!Number.isFinite(id) || id === Number(media?.id) || seen.has(id)) continue
+    if (String(node.type || '') !== 'ANIME') continue
+    const titles = [...new Set([
+      node.title?.romaji,
+      node.title?.english,
+      node.title?.userPreferred,
+      ...(node.synonyms || [])
+    ].map((value) => String(value || '').trim()).filter((value) => value.length > 1))]
+    // A relation with no literal title cannot distinguish itself from the franchise head.
+    if (!titles.length) continue
+    seen.add(id)
+    related.push({
+      id,
+      relationType: edge?.relationType || null,
+      format: node.format || null,
+      episodes: Number(node.episodes) || null,
+      year: Number(node.seasonYear) || null,
+      titles
+    })
+  }
+  return related
+}
+
+/**
  * @param {import('@/modules/providers/anilist/al.d.ts').Media} media
  */
 function resolveLatestAired (media) {
@@ -261,6 +300,7 @@ export async function buildGrabWorkQueue (opts = {}) {
         // "no timing", not as "aired long ago".
         airedAt: episodeAiredAt(media, nextEpisode) ?? undefined,
         nativeTitles: nativeTitlesFor(media, mappings),
+        relatedTitles: relatedTitleEvidence(media),
         mediaIsAdult: !!media.isAdult,
         mediaGenres: Array.isArray(media.genres) ? media.genres.slice() : undefined,
         listStatus: listStatus || undefined,

@@ -7967,6 +7967,52 @@ await okAsync('a spanning pack keeps the earlier spelling and is still accepted'
   assert.equal(r.ok, true)
 })
 
+await okAsync('a literal related movie pack cannot win a TV episode, while mixed packs remain eligible', async () => {
+  // The production picker used the broad franchise head `One Piece` to treat Judas's six
+  // films as TV episode 1. The relation title is positive evidence that this is a sibling,
+  // not a fuzzy-name guess. Conversely, a pack that explicitly covers S01-S20 as well as
+  // the films still contains the requested TV episode and must remain in the candidate pool.
+  const target = tgt({
+    nextEpisode: 1,
+    latestAired: 12,
+    episodes: 12,
+    format: 'TV',
+    seasonHint: 1,
+    titles: ['One Piece'],
+    rawSearchTitles: ['One Piece'],
+    relatedTitles: [{
+      id: 459,
+      relationType: 'SIDE_STORY',
+      format: 'MOVIE',
+      titles: ['ONE PIECE (Movie)', 'One Piece: The Movie']
+    }]
+  })
+  const siblingOnly = '[Judas] One Piece - Movies 01-06 [BD 1080p][HEVC][x265][10bit][Eng-Subs]'
+  const numberedSibling = '[Group] One Piece: The Movie - 01 [1080p]'
+  const mixed = '[Group] One Piece Movies 01-06 + S01-S20 [1080p][Batch]'
+
+  assert.deepEqual(
+    await resolveReleaseToTarget(await parseReleaseTitle(siblingOnly), target, { host: 'nyaa', releaseTitle: siblingOnly }),
+    { ok: false, reason: 'wrong_sibling' }
+  )
+  assert.deepEqual(
+    await resolveReleaseToTarget(await parseReleaseTitle(numberedSibling), target, { host: 'nyaa', releaseTitle: numberedSibling }),
+    { ok: false, reason: 'wrong_sibling' }
+  )
+  assert.deepEqual(
+    await resolveReleaseToTarget(await parseReleaseTitle(mixed), target, { host: 'nyaa', releaseTitle: mixed }),
+    { ok: true, episode: 1 }
+  )
+
+  const picked = await pickAcceptableRelease([
+    nyaa({ title: siblingOnly, seeders: 50, infoHash: 'a'.repeat(40), host: 'nyaa' }),
+    nyaa({ title: mixed, seeders: 1, infoHash: 'b'.repeat(40), host: 'nyaa', isBatch: true })
+  ], target, settings({ allowUntrustedDownloads: true }), {})
+  assert.equal(picked.ok, true)
+  assert.equal(picked.pick.winner.title, mixed)
+  assert.ok(picked.skips.some((row) => row.title === siblingOnly && row.reason === 'wrong_sibling'))
+})
+
 console.log('seadex outranks the score but not the user')
 ok('a SeaDex pick beats a higher-scoring release', () => {
   // SeaDex is people comparing releases directly. As a score term a big enough stack of

@@ -52,6 +52,10 @@
  * @property {string[]} [nativeTitles] The show's name in its original script. Match-only —
  *   queries stay latin, since Nyaa indexes the latin line, but rows that arrive named only
  *   in CJK are still this show and have nothing else to match on.
+ * @property {Array<{ id?: number, relationType?: string, format?: string, episodes?: number, year?: number, titles: string[] }>} [relatedTitles]
+ *   Direct AniList anime relations with literal titles. They are optional evidence used to
+ *   refuse a release that names only a separately catalogued sibling; absent relation titles
+ *   never become a guessed franchise veto.
  * @property {boolean} [mediaIsAdult]
  * @property {string[]} [mediaGenres]
  * @property {string} [listStatus]
@@ -59,7 +63,7 @@
  */
 
 /**
- * @typedef {'wrong_group'|'blacklisted_group'|'not_trusted'|'remake'|'wrong_resolution'|'wrong_episode'|'wrong_season'|'duplicate'|'disabled'|'quiet_hours'|'no_result'|'no_match'|'no_seeders'|'over_size_band'|'raw_disc'|'dead_swarm'|'parse_failed'|'already_local'|'enqueue_failed'|'delivery_unverified'|'adult_blocked'|'missing_anidb_eid'|'foreign_only'} SkipReason
+ * @typedef {'wrong_group'|'blacklisted_group'|'not_trusted'|'remake'|'wrong_resolution'|'wrong_episode'|'wrong_season'|'wrong_sibling'|'duplicate'|'disabled'|'quiet_hours'|'no_result'|'no_match'|'no_seeders'|'over_size_band'|'raw_disc'|'dead_swarm'|'parse_failed'|'already_local'|'enqueue_failed'|'delivery_unverified'|'adult_blocked'|'missing_anidb_eid'|'foreign_only'} SkipReason
  */
 
 /**

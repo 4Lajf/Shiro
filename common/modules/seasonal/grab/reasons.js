@@ -72,6 +72,15 @@ const REASONS = {
       'Open debug to see which season each Nyaa title declared.'
     ]
   },
+  wrong_sibling: {
+    label: 'Related movie / side story',
+    summary: 'The release explicitly named a separately catalogued related work, not this entry.',
+    steps: [
+      'Open the torrent search modal to inspect the relation name and choose it manually only if that is what you want.',
+      'If the release is a collection that really contains this episode, choose a file with the correct series and episode name.',
+      'Open debug to see the sibling identity AutoGrab refused.'
+    ]
+  },
   wrong_episode: {
     label: 'Wrong episode number',
     summary: 'Parsed episode numbers did not match the episode AutoGrab wanted.',
