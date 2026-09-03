@@ -3,8 +3,9 @@
   Live certification dashboard for a discovery run (accept / pick / title / files).
 
 .DESCRIPTION
-  Headline % is certified / attempted. An entry only counts when every applicable gate
-  passed. Matcher-found-a-torrent is not enough.
+  Headline % is delivery-certified / attempted. An entry only counts when every applicable
+  gate passed, including a selected-file proof. Matcher-found-a-torrent and title-only
+  evidence are not enough.
 
   stats-watch.mjs owns the index; this window only displays it.
 

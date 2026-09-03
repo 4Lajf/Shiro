@@ -52,6 +52,8 @@ if ($gitDirty.Count -gt 0) {
 $prog = Join-Path $root ".local\downloads\$Name"
 $lib = Join-Path $prog 'library-all.json'
 $log = Join-Path $prog 'probe-all.log'
+$runnerStatePath = Join-Path $prog 'benchmark-runner-state.json'
+$runnerToken = [guid]::NewGuid().ToString('N')
 
 if (-not (Test-Path -LiteralPath $lib)) {
   throw "No frozen library at $lib. Build one with run-top-coverage.ps1 first."
@@ -71,6 +73,38 @@ $jobScript = @"
 `$ErrorActionPreference = 'Continue'
 Set-Location '$root'
 `$host.UI.RawUI.WindowTitle = 'Shiru coverage JOB — $Name (frozen library)'
+`$runnerStatePath = '$runnerStatePath'
+`$runnerStartedAt = (Get-Date).ToUniversalTime().ToString('o')
+function Write-RunnerState([string]`$Status, [string]`$Phase, [int]`$ExitCode = -1) {
+  `$state = [ordered]@{
+    version = 'benchmark-runner-state-v1'
+    status = `$Status
+    phase = `$Phase
+    pid = `$PID
+    progressDir = '$prog'
+    launchToken = '$runnerToken'
+    startedAt = `$runnerStartedAt
+    heartbeatAt = (Get-Date).ToUniversalTime().ToString('o')
+  }
+  if (`$ExitCode -ge 0) { `$state.exitCode = `$ExitCode }
+  `$tmp = "`$runnerStatePath.`$PID.tmp"
+  for (`$attempt = 0; `$attempt -lt 6; `$attempt++) {
+    try {
+      Set-Content -LiteralPath `$tmp -Value (`$state | ConvertTo-Json -Compress) -Encoding UTF8
+      Move-Item -LiteralPath `$tmp -Destination `$runnerStatePath -Force
+      return
+    } catch {
+      Start-Sleep -Milliseconds 80
+    }
+  }
+  try { Remove-Item -LiteralPath `$tmp -Force -ErrorAction SilentlyContinue } catch {}
+}
+trap {
+  Write-RunnerState 'failed' 'powershell_exception' 1
+  Write-Host ("Unhandled launcher error: {0}" -f `$_) -ForegroundColor Red
+  exit 1
+}
+Write-RunnerState 'running' 'starting'
 
 # Same shape as Invoke-Logged in run-coverage.ps1, and for the same reason: under Windows
 # PowerShell a native exe's stderr comes back as ErrorRecords, so ``2>&1 | Tee-Object`` wraps
@@ -95,10 +129,11 @@ Write-Host ''
 `$probeArgs = @(
   '--import', './scripts/shiru-node-hooks.mjs', '--experimental-default-type=module',
   './.local/scripts/library-search-audit.mjs',
-  '--library', '$lib', '--progress', '$prog'
+  '--library', '$lib', '--progress', '$prog', '--mode', 'strict-autograb'
 )
 $resetFlag
 `$probeArgs += '--probe-all'
+Write-RunnerState 'running' 'probing'
 Write-Host ("[{0:HH:mm:ss}] probing — this runs for hours" -f (Get-Date)) -ForegroundColor Yellow
 `$probeCode = Invoke-Logged `$probeArgs
 Write-Host ''
@@ -106,31 +141,109 @@ Write-Host ("[{0:HH:mm:ss}] probe finished (exit {1})" -f (Get-Date), `$probeCod
 
 `$reportPath = Join-Path '$prog' 'benchmark-verification-report.json'
 Write-Host ("[{0:HH:mm:ss}] generating immutable verification report" -f (Get-Date)) -ForegroundColor Cyan
+Write-RunnerState 'running' 'reporting'
 `$reportCode = Invoke-Logged @(
   '--experimental-default-type=module', './scripts/seasonal-benchmark-report.mjs',
   '--dir', '$prog', '--library', '$lib', '--out', `$reportPath, '--require-current-source', '--strict'
 )
 Write-Host ("report exit {0}" -f `$reportCode)
-Write-Host 'Press Enter to close.'; Read-Host | Out-Null
+`$finalCode = if (`$probeCode -ne 0) { `$probeCode } else { `$reportCode }
+if (`$finalCode -eq 0) {
+  Write-RunnerState 'completed' 'finished' 0
+} else {
+  Write-RunnerState 'failed' 'finished' `$finalCode
+}
+exit `$finalCode
 "@
 
 $jobFile = Join-Path $env:TEMP "shiru-coverage-job-$Name.ps1"
 $jobScript | Out-File -FilePath $jobFile -Encoding utf8
-# Hidden: the two windows worth watching are cert and now. The probe still runs.
-Start-Process -FilePath 'powershell.exe' `
-  -ArgumentList @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', $jobFile) `
-  -WorkingDirectory $root `
-  -WindowStyle Hidden
+
+function Start-StrictStatsWatcher([string]$ProgressDir) {
+  $nodeExe = (Get-Command node -ErrorAction Stop).Source
+  $watchScript = Join-Path $root '.local\scripts\stats-watch.mjs'
+  # Start node itself rather than a hidden `powershell -NoExit -Command` wrapper. The PID in
+  # stats-watch-state.json is therefore the actual watcher whose heartbeat the dashboard
+  # renders, and a node startup failure cannot masquerade as an open hidden PowerShell.
+  $watchArgs = "`"$watchScript`" --dir `"$ProgressDir`" --every $StatsEvery --interval 10"
+  $watch = Start-Process -FilePath $nodeExe -ArgumentList $watchArgs -WorkingDirectory $root -WindowStyle Hidden -PassThru
+  $statePath = Join-Path $ProgressDir 'stats-watch-state.json'
+  $expectedDir = (Resolve-Path -LiteralPath $ProgressDir).Path
+  $deadline = (Get-Date).AddSeconds(15)
+  while ((Get-Date) -lt $deadline) {
+    $watch.Refresh()
+    if ($watch.HasExited) {
+      throw "Stats watcher exited before becoming ready (exit $($watch.ExitCode)). See $(Join-Path $ProgressDir 'stats-watch.log')."
+    }
+    if (Test-Path -LiteralPath $statePath) {
+      try {
+        $state = Get-Content -LiteralPath $statePath -Raw | ConvertFrom-Json
+        $stateDir = (Resolve-Path -LiteralPath ([string]$state.progressDir) -ErrorAction Stop).Path
+        if ($state.pid -eq $watch.Id -and $stateDir -eq $expectedDir -and
+          $state.status -in @('starting', 'running', 'waiting_for_library')) {
+          return $watch
+        }
+      } catch { }
+    }
+    Start-Sleep -Milliseconds 150
+  }
+  if (-not $watch.HasExited) { Stop-Process -Id $watch.Id -Force -ErrorAction SilentlyContinue }
+  throw "Stats watcher did not bind to $expectedDir within 15 seconds."
+}
+
+function Wait-ForStrictRunner([System.Diagnostics.Process]$Runner, [string]$ProgressDir, [string]$Token) {
+  $statePath = Join-Path $ProgressDir 'benchmark-runner-state.json'
+  $expectedDir = (Resolve-Path -LiteralPath $ProgressDir).Path
+  $deadline = (Get-Date).AddSeconds(15)
+  while ((Get-Date) -lt $deadline) {
+    $Runner.Refresh()
+    if ($Runner.HasExited) {
+      throw "Benchmark runner exited before becoming ready (exit $($Runner.ExitCode)). See $(Join-Path $ProgressDir 'probe-all.log')."
+    }
+    if (Test-Path -LiteralPath $statePath) {
+      try {
+        $state = Get-Content -LiteralPath $statePath -Raw | ConvertFrom-Json
+        $stateDir = (Resolve-Path -LiteralPath ([string]$state.progressDir) -ErrorAction Stop).Path
+        if ($state.launchToken -eq $Token -and $state.pid -eq $Runner.Id -and $stateDir -eq $expectedDir -and
+          $state.status -in @('starting', 'running')) {
+          return
+        }
+      } catch { }
+    }
+    Start-Sleep -Milliseconds 150
+  }
+  throw "Benchmark runner did not bind to $expectedDir within 15 seconds."
+}
+
+$watchProcess = $null
+if (-not $NoProgressWindow) {
+  Write-Host "Starting stats watcher bound to this run…" -ForegroundColor Cyan
+  $watchProcess = Start-StrictStatsWatcher $prog
+  Write-Host "Stats watcher ready (PID $($watchProcess.Id))." -ForegroundColor Green
+}
+
+# Hidden: the two windows worth watching are cert and now. The process state is persisted
+# before the work begins, so a hidden runner that exits cannot be mistaken for a live one.
+Write-Host "Launching strict probe (hidden)…" -ForegroundColor Cyan
+$jobProcess = $null
+try {
+  $jobProcess = Start-Process -FilePath 'powershell.exe' -ArgumentList @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', $jobFile) `
+    -WorkingDirectory $root -WindowStyle Hidden -PassThru
+  Wait-ForStrictRunner $jobProcess $prog $runnerToken
+} catch {
+  if ($jobProcess -and -not $jobProcess.HasExited) {
+    Stop-Process -Id $jobProcess.Id -Force -ErrorAction SilentlyContinue
+  }
+  # This watcher belongs only to the launch that just failed. Do not leave it holding the
+  # per-corpus lock and make the user's next fresh launch look like a duplicate monitor.
+  if ($watchProcess -and -not $watchProcess.HasExited) {
+    Stop-Process -Id $watchProcess.Id -Force -ErrorAction SilentlyContinue
+  }
+  throw
+}
+Write-Host "Runner ready (PID $($jobProcess.Id))." -ForegroundColor Green
 
 if (-not $NoProgressWindow) {
-  # stats-watch.mjs owns the index and the checkpoints. Hidden, not minimized: a
-  # minimized window still sits on the taskbar.
-  $watchArgs = @(
-    '-NoProfile', '-NoExit', '-ExecutionPolicy', 'Bypass', '-Command',
-    "node `"$(Join-Path $root '.local\scripts\stats-watch.mjs')`" --dir `"$prog`" --every $StatsEvery --interval 10"
-  )
-  Start-Process -FilePath 'powershell.exe' -ArgumentList $watchArgs -WorkingDirectory $root -WindowStyle Hidden
-
   $progressArgs = @(
     '-NoProfile', '-NoExit', '-ExecutionPolicy', 'Bypass', '-File',
     (Join-Path $root '.local\scripts\audit-progress.ps1'),

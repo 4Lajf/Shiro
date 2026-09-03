@@ -19,6 +19,9 @@
  *   … --interval 10   seconds between polls (default 10)
  *   … --once          write one snapshot and exit
  *   … --rebuild       ignore the existing index and re-read every probe file
+ *
+ * `stats-watch-state.json` is its own heartbeat. The certification dashboard uses it rather
+ * than an unchanged probe index to distinguish a healthy idle watcher from a dead one.
  */
 import fs from 'node:fs'
 import path from 'node:path'
@@ -48,10 +51,14 @@ function parseArgs (argv) {
 }
 
 const args = parseArgs(process.argv.slice(2))
+fs.mkdirSync(args.dir, { recursive: true })
 const statsPath = path.join(args.dir, 'stats.jsonl')
 const latestPath = path.join(args.dir, 'stats-latest.json')
 const indexPath = path.join(args.dir, 'probe-index.json')
 const liveNowPath = path.join(args.dir, 'live-now.json')
+const watcherStatePath = path.join(args.dir, 'stats-watch-state.json')
+const watcherLockPath = path.join(args.dir, 'stats-watch.lock')
+const STATS_WATCH_STATE_VERSION = 'stats-watch-state-v1'
 
 // `ok`/`fixed` still mean the matcher found a torrent. The certification dashboards read
 // `gates` instead: an entry only counts toward the headline % when every applicable check
@@ -60,14 +67,99 @@ const OPERATIONAL_TORRENT = new Set(['ok', 'fixed'])
 const BANDS = [100, 1000, 3000, 10000]
 const RECENT_LIMIT = 40
 
+function readJsonFile (file) {
+  try { return JSON.parse(fs.readFileSync(file, 'utf8')) } catch (_) { return null }
+}
+
+/** Paths are case-insensitive on the Windows host that runs the PowerShell launchers. */
+function sameDirectory (left, right) {
+  const a = path.resolve(String(left || ''))
+  const b = path.resolve(String(right || ''))
+  return process.platform === 'win32' ? a.toLowerCase() === b.toLowerCase() : a === b
+}
+
+/** @param {unknown} value */
+function processAlive (value) {
+  const pid = Number(value)
+  if (!Number.isSafeInteger(pid) || pid <= 0) return false
+  try {
+    process.kill(pid, 0)
+    return true
+  } catch (error) {
+    // An inaccessible process is still running; only a definite missing-process result is
+    // evidence that a stale watcher lock can safely be taken over.
+    return error?.code === 'EPERM'
+  }
+}
+
+/** @param {string} file @param {any} value */
+function writeJsonAtomically (file, value) {
+  const text = JSON.stringify(value, null, 2)
+  const tmp = `${file}.${process.pid}.tmp`
+  fs.writeFileSync(tmp, text, 'utf8')
+  for (let attempt = 0; ; attempt++) {
+    try {
+      fs.renameSync(tmp, file)
+      return true
+    } catch (error) {
+      if (attempt >= 5) {
+        try { fs.unlinkSync(tmp) } catch (_) {}
+        return false
+      }
+      Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 80)
+    }
+  }
+}
+
+function acquireWatcherLock () {
+  for (let attempt = 0; attempt < 3; attempt++) {
+    try {
+      const fd = fs.openSync(watcherLockPath, 'wx')
+      fs.writeFileSync(fd, JSON.stringify({
+        version: STATS_WATCH_STATE_VERSION,
+        pid: process.pid,
+        progressDir: args.dir,
+        acquiredAt: new Date().toISOString()
+      }))
+      fs.closeSync(fd)
+      return
+    } catch (error) {
+      if (error?.code !== 'EEXIST') throw error
+      const prior = readJsonFile(watcherLockPath)
+      if (prior && processAlive(prior.pid)) {
+        const priorDir = path.resolve(String(prior.progressDir || ''))
+        if (sameDirectory(priorDir, args.dir)) throw new Error(`stats_watch_already_running:${prior.pid}:${args.dir}`)
+        throw new Error(`stats_watch_lock_owner_mismatch:${prior.pid}:${priorDir}`)
+      }
+      // The process that held this lock is definitively gone (or the file is malformed).
+      // It is safe to remove only this exact per-directory lock and retry the atomic create.
+      try { fs.unlinkSync(watcherLockPath) } catch (_) {}
+    }
+  }
+  throw new Error(`stats_watch_lock_unavailable:${args.dir}`)
+}
+
+function releaseWatcherLock () {
+  const lock = readJsonFile(watcherLockPath)
+  if (!lock || Number(lock.pid) !== process.pid || !sameDirectory(lock.progressDir, args.dir)) return
+  try { fs.unlinkSync(watcherLockPath) } catch (_) {}
+}
+
 /** AniList id → MAL rank. Read once; the library does not change during a run. */
 function loadRanks (dir) {
-  const libs = fs.readdirSync(dir).filter((f) => /^library-.*\.json$/.test(f))
-  if (!libs.length) return new Map()
-  const j = JSON.parse(fs.readFileSync(path.join(dir, libs[0]), 'utf8'))
-  const m = new Map()
-  for (const e of j.entries || []) if (e.malRank != null) m.set(Number(e.id), Number(e.malRank))
-  return m
+  try {
+    const libs = fs.readdirSync(dir).filter((f) => /^library-.*\.json$/.test(f))
+    if (!libs.length) return new Map()
+    const j = JSON.parse(fs.readFileSync(path.join(dir, libs[0]), 'utf8'))
+    const m = new Map()
+    for (const e of j.entries || []) if (e.malRank != null) m.set(Number(e.id), Number(e.malRank))
+    return m
+  } catch (_) {
+    // A fresh launcher starts the watcher before the export finishes atomically publishing
+    // its library. Treat that brief partial-write window as "not ready" and retry next tick
+    // rather than letting the monitor die before the probe ever begins.
+    return new Map()
+  }
 }
 
 const logPath = path.join(args.dir, 'stats-watch.log')
@@ -79,10 +171,6 @@ function log (msg) {
   try { fs.appendFileSync(logPath, line + '\n', 'utf8') } catch { /* logging must never throw */ }
 }
 
-// A watcher whose job is to record a 50-hour run must not be killable by one bad tick.
-process.on('uncaughtException', (e) => log(`uncaught: ${e?.stack || e}`))
-process.on('unhandledRejection', (e) => log(`unhandled rejection: ${e?.stack || e}`))
-
 let ranks = loadRanks(args.dir)
 let total = ranks.size || 0
 /** @type {Map<number, string>} id → status, so a re-probed entry corrects rather than doubles. */
@@ -91,10 +179,60 @@ const seen = new Map()
 const gates = new Map()
 /** @type {Map<number, number>} id → probe file mtime, so re-probes refresh the index. */
 const modified = new Map()
-/** @type {any[]} newest-first certified-view records for the quiet window */
+/** @type {any[]} newest-first delivery-certified records for the quiet window */
 let recent = []
 const started = Date.now()
 let lastMark = 0
+let watcherLastError = null
+
+/** @param {string} status @param {Record<string, unknown>} [extra] */
+function writeWatcherState (status, extra = {}) {
+  try {
+    return writeJsonAtomically(watcherStatePath, {
+      version: STATS_WATCH_STATE_VERSION,
+      status,
+      pid: process.pid,
+      progressDir: args.dir,
+      startedAt: new Date(started).toISOString(),
+      heartbeatAt: new Date().toISOString(),
+      intervalSec: args.interval,
+      checkpointEvery: args.every,
+      total,
+      probed: seen.size,
+      indexPath,
+      lastError: watcherLastError,
+      ...extra
+    })
+  } catch (_) {
+    // The state file is a diagnostic side channel. A transient lock/read collision must not
+    // stop the monitor that is still maintaining the actual progress index.
+    return false
+  }
+}
+
+acquireWatcherLock()
+writeWatcherState('starting')
+
+// A watcher whose job is to record a 50-hour run must not be killable by one bad tick. Its
+// state makes such a hiccup visible as degraded until a later successful tick restores the
+// heartbeat, rather than leaving the dashboard to guess from an old index timestamp.
+process.on('uncaughtException', (e) => {
+  watcherLastError = String(e?.stack || e).slice(0, 600)
+  log(`uncaught: ${watcherLastError}`)
+  writeWatcherState('degraded')
+})
+process.on('unhandledRejection', (e) => {
+  watcherLastError = String(e?.stack || e).slice(0, 600)
+  log(`unhandled rejection: ${watcherLastError}`)
+  writeWatcherState('degraded')
+})
+for (const signal of ['SIGINT', 'SIGTERM']) {
+  process.on(signal, () => process.exit(0))
+}
+process.on('exit', () => {
+  writeWatcherState(watcherLastError ? 'stopped_with_error' : 'stopped')
+  releaseWatcherLock()
+})
 
 // The index makes attaching free. Without it, cold start re-read 2,477 probe files and took
 // 50 seconds; with it, the same start is a single 120 KB read. Gates and mtimes ride along
@@ -205,10 +343,12 @@ function scan () {
   let changed = 0
   let newest = null
   let newestMtime = 0
+  const present = new Set()
   for (const f of fs.readdirSync(args.dir)) {
     if (!f.startsWith('probe-') || !f.endsWith('.json')) continue
     const id = Number(f.slice(6, -5))
     if (!Number.isFinite(id)) continue
+    present.add(id)
     try {
       const probePath = path.join(args.dir, f)
       const mtimeMs = fs.statSync(probePath).mtimeMs
@@ -227,6 +367,20 @@ function scan () {
       changed++
     } catch { /* mid-write; picked up next tick */ }
   }
+  // `--reset` archives/deletes probe files while a watcher may already be attached. The old
+  // index must not survive as fake progress in the fresh run just because this incremental
+  // scanner only used to add files. Remove only IDs that are truly absent from the directory;
+  // a present but mid-write file retains its prior record until the next readable tick.
+  let removed = false
+  for (const id of seen.keys()) {
+    if (present.has(id)) continue
+    seen.delete(id)
+    gates.delete(id)
+    modified.delete(id)
+    changed++
+    removed = true
+  }
+  if (removed) recent = recent.filter((record) => present.has(Number(record?.id)))
   if (newest) writeLiveNow(newest)
   return changed
 }
@@ -326,9 +480,13 @@ function snapshot () {
 function write (snap, why) {
   fs.appendFileSync(statsPath, JSON.stringify(snap) + '\n', 'utf8')
   fs.writeFileSync(latestPath, JSON.stringify(snap, null, 2), 'utf8')
+  const totalLabel = snap.total > 0 ? snap.total : '?'
+  const certificationLabel = snap.attempted > 0
+    ? `certified=${snap.certifiedPct}% (${snap.certified}/${snap.attempted})`
+    : 'certified=— (no attempts yet)'
   console.log(
-    `[${snap.ts.slice(11, 19)}] ${why} probed=${snap.probed}/${snap.total} ` +
-    `certified=${snap.certifiedPct}% (${snap.certified}/${snap.attempted}) ` +
+    `[${snap.ts.slice(11, 19)}] ${why} probed=${snap.probed}/${totalLabel} ` +
+    `${certificationLabel} ` +
     `failed=${snap.gates.failed} unproven=${snap.gates.unproven} ` +
     `rate=${snap.ratePerMin}/min`
   )
@@ -340,12 +498,16 @@ function write (snap, why) {
 // the latest snapshot fresh prevents a healthy watcher from being misreported as dead.
 function heartbeat () {
   fs.writeFileSync(latestPath, JSON.stringify(snapshot(), null, 2), 'utf8')
+  watcherLastError = null
+  writeWatcherState(total > 0 ? 'running' : 'waiting_for_library')
 }
 
 const firstChanged = scan()
 writeIndex()
 if (args.once) {
   write(snapshot(), 'once')
+  watcherLastError = null
+  writeWatcherState('completed_once')
   process.exit(0)
 }
 
@@ -354,6 +516,7 @@ console.log(
   `total ${total} · index ${seen.size} (+${firstChanged} read)`
 )
 write(snapshot(), 'attach')
+heartbeat()
 lastMark = Math.floor(seen.size / args.every) * args.every
 
 setInterval(() => {
@@ -368,6 +531,7 @@ setInterval(() => {
       return
     }
     writeIndex()
+    watcherLastError = null
     const mark = Math.floor(seen.size / args.every) * args.every
     if (mark > lastMark) {
       lastMark = mark
@@ -375,8 +539,11 @@ setInterval(() => {
     } else {
       write(snapshot(), 'refresh')
     }
+    writeWatcherState(total > 0 ? 'running' : 'waiting_for_library')
   } catch (e) {
     // One failed tick is a hiccup; stopping is the actual damage.
-    log(`tick failed, continuing: ${e?.stack || e}`)
+    watcherLastError = String(e?.stack || e).slice(0, 600)
+    log(`tick failed, continuing: ${watcherLastError}`)
+    writeWatcherState('degraded')
   }
 }, args.interval * 1000)

@@ -4,8 +4,8 @@
  * The old progress window counted matcher hits as success. This one shows the four gates
  * that actually have to pass, and the headline % is certified / attempted: an entry only
  * counts when AutoGrab picked a release, the title oracle did not contradict show/season,
- * and the selected torrent files independently prove the delivery (or, with no `.torrent`
- * to open, the title oracle itself verified).
+ * and the selected torrent files independently prove the delivery. A title-only match is
+ * discovery evidence and stays visibly unproven.
  *
  * Usage:
  *   node .local/scripts/audit-cert.mjs --dir .local/downloads/mal-top-10000
@@ -70,6 +70,68 @@ function readJson (file) {
   }
 }
 
+/** @param {unknown} value */
+function processAlive (value) {
+  const pid = Number(value)
+  if (!Number.isSafeInteger(pid) || pid <= 0) return false
+  try {
+    process.kill(pid, 0)
+    return true
+  } catch (error) {
+    return error?.code === 'EPERM'
+  }
+}
+
+/** @param {unknown} value */
+function ageSeconds (value) {
+  const ms = Date.parse(String(value || ''))
+  return Number.isFinite(ms) ? Math.max(0, (Date.now() - ms) / 1000) : null
+}
+
+/** @param {any} state @param {string} expectedDir */
+function boundToDirectory (state, expectedDir) {
+  try {
+    const actual = path.resolve(String(state?.progressDir || ''))
+    return process.platform === 'win32'
+      ? actual.toLowerCase() === expectedDir.toLowerCase()
+      : actual === expectedDir
+  } catch (_) { return false }
+}
+
+/** @param {any} state @param {string} expectedDir */
+function watcherHealth (state, expectedDir) {
+  if (!state) return { color: 'red', text: 'watcher state is missing — monitor did not start or predates this launcher' }
+  if (!boundToDirectory(state, expectedDir)) return { color: 'red', text: 'watcher state points at a different progress directory' }
+  const age = ageSeconds(state.heartbeatAt)
+  const maxAge = Math.max(45, (Number(state.intervalSec) || 10) * 4)
+  const alive = processAlive(state.pid)
+  if (state.status === 'running' || state.status === 'waiting_for_library') {
+    if (!alive) return { color: 'red', text: `watcher PID ${state.pid || '?'} is dead` }
+    if (age == null || age > maxAge) return { color: 'red', text: `watcher PID ${state.pid || '?'} is unresponsive for ${duration(age)}` }
+    const waiting = state.status === 'waiting_for_library'
+    return {
+      color: waiting ? 'yellow' : 'green',
+      text: `${waiting ? 'watcher ready; waiting for library' : 'watcher running'} (PID ${state.pid}, heartbeat ${duration(age)} ago)`
+    }
+  }
+  if (state.status === 'degraded') return { color: 'yellow', text: `watcher degraded: ${state.lastError || 'last tick failed'}` }
+  return { color: 'red', text: `watcher ${state.status || 'stopped'}${state.lastError ? `: ${state.lastError}` : ''}` }
+}
+
+/** @param {any} state @param {string} expectedDir */
+function runnerHealth (state, expectedDir) {
+  if (!state) return { color: 'gray', text: 'runner state is not available yet' }
+  if (!boundToDirectory(state, expectedDir)) return { color: 'red', text: 'runner state points at a different progress directory' }
+  const phase = state.phase ? ` · ${state.phase}` : ''
+  if (state.status === 'running' || state.status === 'starting') {
+    if (processAlive(state.pid)) return { color: 'green', text: `runner ${state.status} (PID ${state.pid})${phase}` }
+    return { color: 'red', text: `runner PID ${state.pid || '?'} stopped unexpectedly${phase}` }
+  }
+  if (state.status === 'completed') return { color: 'cyan', text: `runner completed${phase}` }
+  if (state.status === 'failed') return { color: 'red', text: `runner failed${phase}${state.exitCode != null ? ` (exit ${state.exitCode})` : ''}` }
+  return { color: 'yellow', text: `runner ${state.status || 'unknown'}${phase}` }
+}
+
 function cell (n) {
   if (n == null) return '     —'
   return String(n).padStart(6)
@@ -115,8 +177,12 @@ function bandRows (idx) {
 function render () {
   const indexPath = path.join(args.dir, 'probe-index.json')
   const latestPath = path.join(args.dir, 'stats-latest.json')
+  const watcherStatePath = path.join(args.dir, 'stats-watch-state.json')
+  const runnerStatePath = path.join(args.dir, 'benchmark-runner-state.json')
   const idx = fs.existsSync(indexPath) ? readJson(indexPath) : null
   const latest = fs.existsSync(latestPath) ? readJson(latestPath) : null
+  const watcher = watcherHealth(readJson(watcherStatePath), args.dir)
+  const runner = runnerHealth(readJson(runnerStatePath), args.dir)
   const name = path.basename(args.dir)
   process.stdout.write('\x1bc')
   process.stdout.write(`\x1b]0;Shiru cert · ${name}\x07`)
@@ -130,11 +196,14 @@ function render () {
   console.log('    3 Title    independent oracle: right show / season / episode?')
   console.log('    4 Files    selected file inside the .torrent independently matches')
   console.log(paint('gray', '    Counts only if 1-2 pass, 3 is not a contradiction, and 4 passes.'))
-  console.log(paint('gray', '    No .torrent to open (typical Torrentio magnet): title itself must be verified.'))
+  console.log(paint('gray', '    No .torrent to open (typical Torrentio magnet): unproven, never certified.'))
+  console.log('')
+  console.log(`  monitor  ${paint(watcher.color, watcher.text)}`)
+  console.log(`  runner   ${paint(runner.color, runner.text)}`)
   console.log('')
 
   if (!idx) {
-    console.log(paint('yellow', '  Waiting for probe-index.json (start stats-watch.mjs).'))
+    console.log(paint('yellow', '  Waiting for probe-index.json; no certification denominator is available yet.'))
     return
   }
 
@@ -143,12 +212,19 @@ function render () {
   const pct = certifiedPct(counts)
   const probed = idx.probed || Object.keys(idx.ids || {}).length
   const total = idx.total || 0
+  if (!(Number.isFinite(Number(total)) && Number(total) > 0)) {
+    console.log(paint('yellow', '  Preparing strict corpus — frozen library has not supplied a denominator yet.'))
+    console.log(paint('gray', '  Certification has not started; a denominator is not available yet.'))
+    return
+  }
   const color = pctColor(pct)
 
   console.log(
-    `  CERTIFIED  ${paint(color, bar(pct || 0))}  ` +
+    `  DELIVERY CERTIFIED  ${paint(color, bar(pct || 0))}  ` +
     paint('bold', `${pct == null ? '—' : pct.toFixed(2) + '%'}`) +
-    `   ${counts.certified} / ${attempted || 0} attempted`
+    (attempted > 0
+      ? `   ${counts.certified} / ${attempted} attempted`
+      : '   no certified attempts yet')
   )
   console.log(
     `  failed=${paint('red', String(counts.failed))}   ` +
@@ -196,19 +272,9 @@ function render () {
     (eta != null ? `   ETA ${duration(eta)}` : '')
   )
 
-  if (idx.metric && idx.metric !== 'certified_grab') {
+  if (idx.metric && idx.metric !== 'delivery_certified_grab_v2') {
     console.log('')
     console.log(paint('red', '  Index is still discovery-only. Restart stats-watch.mjs --rebuild.'))
-  }
-
-  let ageSec = 0
-  try {
-    ageSec = (Date.now() - fs.statSync(indexPath).mtimeMs) / 1000
-  } catch {}
-  if (ageSec > Math.max(60, args.refresh * 10)) {
-    console.log('')
-    console.log(paint('red', `  Index is STALE by ${duration(ageSec)} — stats-watch is not running.`))
-    console.log(paint('yellow', `  restart: node .local/scripts/stats-watch.mjs --dir ${args.dir} --every 50`))
   }
 
   console.log('')
