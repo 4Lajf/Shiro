@@ -98,7 +98,7 @@ import {
 } from './titleNormalize.js'
 import { allowedSearchEpisodes, extrasParentMedia, mappedEpisodeFromMappings, preferredSearchEpisode, resolveAbsoluteEpisodeForTarget, resolveExtrasParentSeasonHint, resolveSeasonHint, resolveTvSlotEpisodeForTarget, installmentAbsoluteRange, sumPrequelEpisodes, priorPartOffset } from './episodeMapping.js'
 import { verifyBenchmarkAccepts, verifyBenchmarkCandidate, verifyBenchmarkTorrentManifest, verifySeasonalRuntimeFileMapping } from './benchmarkVerifier.js'
-import { manifestFileIndexHintSelection, normalizeSeasonalRuntimeProof, normalizeSeasonalTargetReference, seasonalDeliveryPlan, seasonalManifestDeliverySelection, seasonalManifestTargetFileMappings, seasonalRuntimeProofForCandidate } from './deliveryPlan.js'
+import { manifestFileIndexHintSelection, normalizeSeasonalRuntimeProof, normalizeSeasonalTargetReference, seasonalDeliveryPlan, seasonalManifestDeliverySelection, seasonalManifestIntentFileSelection, seasonalManifestTargetFileMappings, seasonalRuntimeProofForCandidate, seasonalWantedFileSelection, seasonalWholePackFallbackIsSafe } from './deliveryPlan.js'
 import { DEFAULT_SEASONAL } from '../defaults.js'
 import { anitomyscript, explicitEpisodeFromTitle, isReleaseExtraTitle, parseReleaseTitle, applyIndexerMetadata } from '../../anime/anitomyParse.js'
 import { episodeFromFileName, episodesFromFileName, explicitEpisodesFromTitle, wantedEpisodeFileIndexes, isDedicatedJunkExtraTitle } from '../../anime/episodeFromName.js'
@@ -10967,12 +10967,16 @@ ok('torrent manifests prove the selected video file, not just the tracker headli
     contradictoryTreeCandidate.title,
     contradictoryTreeManifest
   )
-  assert.deepEqual(contradictoryTreeDelivery.selectedFileIndexes, [0])
+  assert.deepEqual(contradictoryTreeDelivery.selectedFileIndexes, [])
+  assert.equal(contradictoryTreeDelivery.selectionVetoed, true)
+  // The delivery planner refuses the contradictory path. Keep the oracle regression
+  // independent by explicitly supplying the unsafe selection a legacy client could have
+  // made, so this remains a hard verifier rejection rather than merely an absent mapping.
   const contradictoryTree = verifyBenchmarkTorrentManifest(
     contradictoryTreeCandidate,
     seasonOneTarget,
     contradictoryTreeManifest,
-    contradictoryTreeDelivery
+    { selectedFileIndexes: [0] }
   )
   assert.equal(contradictoryTree.verdict, 'contradicted')
   assert.ok(contradictoryTree.conflicts.includes('selected_file_wrong_path_season'))
@@ -10999,7 +11003,7 @@ ok('torrent manifests prove the selected video file, not just the tracker headli
     contradictoryTreeCandidate,
     seasonOneTarget,
     nestedContradictoryTreeManifest,
-    seasonalManifestDeliverySelection(seasonOneTarget, contradictoryTreeCandidate.title, nestedContradictoryTreeManifest)
+    { selectedFileIndexes: [0] }
   )
   assert.equal(nestedContradictoryTree.verdict, 'contradicted')
   assert.ok(nestedContradictoryTree.conflicts.includes('selected_file_wrong_path_season'))
@@ -12546,6 +12550,125 @@ await okAsync('the same title parses the same standalone, batched and reversed',
 
   // And repeating it never drifts — the module is reused, not reset, between calls.
   for (let i = 0; i < 3; i++) assert.equal(shape((await anitomyscript([JR_F]))[0]), alone)
+})
+
+ok('shared delivery selection isolates Fairy Tail S1E1 from a broad franchise pack', () => {
+  const target = tgt({
+    anilistId: 6702,
+    nextEpisode: 1,
+    latestAired: 175,
+    episodes: 175,
+    format: 'TV',
+    seasonHint: 1,
+    titles: ['Fairy Tail'],
+    rawSearchTitles: ['Fairy Tail']
+  })
+  const root = '[Anime Time] Fairy Tail Complete Series (Season 01 to 09+Movies+OVAs+OST) [Dual Audio]'
+  const names = [
+    `${root}/[Anime Time] Fairy Tail OP And ED (Plus Full OP And ED MP3)/OP And ED (2009)/001 OP/[Anime Time] Fairy Tail OP 001 Snow fairy.mkv`,
+    `${root}/Movies/[Anime Time] Fairy Tail - Movie 01 - Dragon Cry.mkv`,
+    `${root}/Season 01/[Anime Time] Fairy Tail - 001 - The Fairy Tail.mkv`,
+    `${root}/Season 06/[Anime Time] Fairy Tail - 167 - 100 Against 1.mkv`
+  ]
+  const shared = seasonalWantedFileSelection(names, [1], { seasonHint: 1 })
+  assert.deepEqual(shared.selectedFileIndexes, [2])
+  assert.deepEqual(shared.rejectedFileIndexes, [0, 1, 3])
+  // A movie carries no season ownership claim, so its conventional `Movies/` folder remains
+  // eligible. The veto is deliberately specific to the Season 1 TV request above.
+  assert.deepEqual(
+    seasonalWantedFileSelection(['Movies/Example Film - 01.mkv'], [1]),
+    { selectedFileIndexes: [0], rejectedFileIndexes: [] }
+  )
+
+  // The benchmark replay uses the same selector as WebTorrent, so it records the one file
+  // the client is allowed to queue rather than a mixture of OP/ED, film, and Season 06.
+  const delivery = seasonalManifestDeliverySelection(
+    target,
+    `${root} [1080p] [Batch]`,
+    { files: names.map((path) => ({ path })) }
+  )
+  assert.deepEqual(delivery.selectedFileIndexes, [2])
+  assert.equal(delivery.wholePackFallback, false)
+
+  // A package containing only contradictory apparent E01s must not silently revert to
+  // downloading every video. That is an unsafe selection failure, not missing evidence.
+  const onlyUnsafe = seasonalManifestDeliverySelection(
+    target,
+    `${root} [1080p] [Batch]`,
+    { files: [names[0], names[1], names[3]].map((path) => ({ path })) }
+  )
+  assert.deepEqual(onlyUnsafe.selectedFileIndexes, [])
+  assert.equal(onlyUnsafe.wholePackFallback, false)
+  assert.equal(onlyUnsafe.selectionVetoed, true)
+})
+
+ok('provider paths and shared swarms cannot bypass a seasonal selection veto', () => {
+  const hash = 'd'.repeat(40)
+  const target = tgt({
+    anilistId: 40748,
+    nextEpisode: 1,
+    latestAired: 24,
+    episodes: 24,
+    format: 'TV',
+    seasonHint: 1,
+    titles: ['Jujutsu Kaisen'],
+    rawSearchTitles: ['Jujutsu Kaisen'],
+    relatedTitles: [{ id: 51009, relationType: 'SEQUEL', titles: ['Jujutsu Kaisen 2nd Season'] }]
+  })
+  const candidate = '[Group] Jujutsu Kaisen S01 + S02 | Jujutsu Kaisen 2nd Season [1080p]'
+  const seasonOne = 'Season 1/Jujutsu Kaisen - S01E01 [1080p].mkv'
+  const seasonTwo = 'Season 2/Jujutsu Kaisen 2nd Season - S02E01 [1080p].mkv'
+  const manifest = {
+    infoHash: hash,
+    name: candidate,
+    files: [
+      { path: 'README.txt', length: 10_000 },
+      { path: seasonOne, length: 700_000_000 },
+      { path: seasonTwo, length: 700_000_000 }
+    ]
+  }
+  const targetHint = [{ index: 0, path: seasonOne, source: 'torrentio' }]
+  const safeHint = seasonalManifestDeliverySelection(target, candidate, manifest, { fileIndexHints: targetHint })
+  assert.deepEqual(safeHint.selectedFileIndexes, [1])
+  assert.equal(safeHint.usedFileIndexHint, true)
+  assert.equal(safeHint.fileIndexHintStatus, 'path_confirmed_video_index')
+
+  // A path-confirmed hint remains only delivery guidance. A sibling S02 file loses that
+  // shortcut and ordinary matching selects the actual S01 file instead.
+  const siblingHint = seasonalManifestDeliverySelection(target, candidate, manifest, {
+    fileIndexHints: [{ index: 1, path: seasonTwo, source: 'torrentio' }]
+  })
+  assert.deepEqual(siblingHint.selectedFileIndexes, [1])
+  assert.equal(siblingHint.usedFileIndexHint, undefined)
+  assert.equal(siblingHint.fileIndexHintStatus, 'unsafe_provider_path')
+  assert.equal(siblingHint.providerHintRejected, true)
+
+  // If neither the unsafe provider path nor ordinary matching can supply a target file, the
+  // intent explicitly vetoes whole-pack fallback. A second, merely unparseable intent cannot
+  // override that veto when both requests share one torrent.
+  const onlySibling = {
+    infoHash: hash,
+    name: candidate,
+    files: [{ path: seasonTwo, length: 700_000_000 }]
+  }
+  const vetoed = seasonalManifestIntentFileSelection(onlySibling, {
+    wantedEpisodes: [1],
+    seasonHint: 1,
+    fileIndexHints: [{ index: 0, path: seasonTwo, source: 'torrentio' }]
+  }, {
+    target,
+    candidate: { title: candidate, infoHash: hash }
+  })
+  assert.deepEqual(vetoed.selectedFileIndexes, [])
+  assert.equal(vetoed.selectionVetoed, true)
+  assert.equal(vetoed.fileIndexHintStatus, 'unsafe_provider_path')
+  const unresolved = seasonalManifestIntentFileSelection({
+    infoHash: hash,
+    name: 'Opaque package',
+    files: [{ path: 'Video/opaque-video.mkv', length: 700_000_000 }]
+  }, { wantedEpisodes: [1], seasonHint: 1 })
+  assert.equal(unresolved.selectionVetoed, false)
+  assert.equal(seasonalWholePackFallbackIsSafe([vetoed, unresolved]), false)
 })
 
 await okAsync('Wave E only skips when the primary final picker can actually deliver', async () => {

@@ -9,10 +9,11 @@
  * records it separately and never lets it certify a textually different file.
  */
 import { installmentAbsoluteRange } from './episodeMapping.js'
-import { releaseEpisodeSpan } from './titleNormalize.js'
+import { releaseEpisodeSpan, releaseSeasonSpan } from './titleNormalize.js'
 import { extrasKindFromTitles, extrasParentTitles } from './baselineOrSearch.js'
 import { episodesFromFileName, wantedEpisodeFileIndexes } from '../../anime/episodeFromName.js'
 import { isVideoFilePath } from '../../anime/videoFiles.js'
+import { verifyBenchmarkTorrentManifest } from './benchmarkVerifier.js'
 
 export const SEASONAL_DELIVERY_PLAN_VERSION = 'seasonal-delivery-plan-v3'
 const TORRENTIO_FILE_HINT_SOURCE = 'torrentio'
@@ -264,6 +265,187 @@ export function seasonalDeliveryPlan (target, releaseTitle, opts = {}) {
 }
 
 /**
+ * Normalize a torrent path once before its directory labels are examined.  A pack root can
+ * name many seasons, but a child directory such as `Season 06/` is an ownership claim for
+ * the file beneath it.
+ *
+ * @param {unknown} value
+ * @returns {string[]}
+ */
+function filePathSegments (value) {
+  return String(value || '').replace(/\\/g, '/').split('/').map((part) => part.trim()).filter(Boolean)
+}
+
+/**
+ * Read explicit season declarations from one directory label.  Broad labels deliberately
+ * yield more than one season, making them neutral rather than accidentally assigning all of
+ * their files to the first season written in the root name.
+ *
+ * @param {string} value
+ * @returns {number[]}
+ */
+function explicitDirectorySeasons (value) {
+  const text = String(value || '')
+  const seasons = new Set()
+  const add = (raw) => {
+    const season = Number(raw)
+    if (Number.isInteger(season) && season > 0 && season <= 99) seasons.add(season)
+  }
+  const addRange = (loRaw, hiRaw) => {
+    const lo = Number(loRaw)
+    const hi = Number(hiRaw)
+    if (!Number.isInteger(lo) || !Number.isInteger(hi) || lo < 1 || hi < lo || hi > 99) return
+    for (let season = lo; season <= hi; season++) seasons.add(season)
+  }
+  for (const pattern of [
+    /\bS0*(\d{1,2})(?=\s*(?:E\d{1,3}|[-–—:]|\b))/gi,
+    /\b(?:seasons?|saison|stagione|temporada|staffel)\s*0*(\d{1,2})\b/gi,
+    /\b0*(\d{1,2})(?:st|nd|rd|th)\s+season\b/gi,
+    /\b0*(\d{1,2})x0*\d{1,3}\b/gi
+  ]) {
+    for (const match of text.matchAll(pattern)) add(match[1])
+  }
+  const span = releaseSeasonSpan(text)
+  if (span) addRange(span.lo, span.hi)
+  // `Season 01 to 09` is common in archival pack roots but not in release headlines, so
+  // `releaseSeasonSpan` intentionally does not need to own this spelling.
+  for (const match of text.matchAll(/\b(?:seasons?|saison|stagione|temporada|staffel)\s*0*(\d{1,2})\s*(?:[-–—+&]|to)\s*(?:(?:seasons?|saison|stagione|temporada|staffel)\s*)?0*(\d{1,2})\b/gi)) {
+    addRange(match[1], match[2])
+  }
+  return [...seasons]
+}
+
+/**
+ * A root which enumerates S01 through S09 is intentionally neutral.  Any directory with a
+ * single, different season is not: it tells us exactly where that file lives.
+ *
+ * @param {string} path
+ * @param {number | null | undefined} seasonHint
+ */
+function pathClaimsOtherSeason (path, seasonHint) {
+  const wantedSeason = Number(seasonHint)
+  if (!Number.isFinite(wantedSeason) || wantedSeason <= 0) return false
+  return filePathSegments(path).slice(0, -1).some((segment) => {
+    const seasons = explicitDirectorySeasons(segment)
+    return seasons.length === 1 && seasons[0] !== wantedSeason
+  })
+}
+
+/**
+ * Keep the ordinary-TV selector out of dedicated credits and films.  This is directory
+ * scoped on purpose: `Movie` or `ED` in an episode title is not enough to discard a real
+ * episode, while `Movies/` or `OP And ED (2009)/` is a concrete package partition.
+ *
+ * @param {string} path
+ */
+function pathIsDedicatedNonEpisodeContent (path) {
+  return filePathSegments(path).slice(0, -1).some((segment) =>
+    /^(?:movies?|films?)(?:\s*[-–—:]?\s*0*\d{1,3})?$/i.test(segment) ||
+    /^(?:\d{1,3}\s*)?(?:op|opening|ed|ending)(?:\s*\([^)]*\))?$/i.test(segment) ||
+    /^(?:op|opening)\s*(?:and|&)\s*(?:ed|ending)(?:\s*\([^)]*\))?$/i.test(segment)
+  )
+}
+
+/**
+ * The generic filename parser intentionally accepts a trailing number for loose scene
+ * naming.  In `Show - 167 - 100 Against 1`, that tail is part of the episode title, not an
+ * assertion that the file is episode one.  A plausible short range remains valid.
+ *
+ * @param {string} path
+ * @param {Set<number>} wanted
+ */
+function pathHasIncompatibleEpisodeLead (path, wanted) {
+  const basename = filePathSegments(path).at(-1) || ''
+  const pair = basename.match(/\s[-–—]\s*0*(\d{1,3})(?:v\d+)?\s*[-–—]\s*0*(\d{1,3})(?:v\d+)?(?=\D|$)/i)
+  if (!pair) return false
+  const first = Number(pair[1])
+  const second = Number(pair[2])
+  if (!Number.isFinite(first) || !Number.isFinite(second)) return false
+  if (second > first && second - first <= 12) {
+    for (const episode of wanted) {
+      if (episode >= first && episode <= second) return false
+    }
+  }
+  return !wanted.has(first)
+}
+
+/**
+ * Apply the package-partition vetoes to an already chosen set of file indexes. This is also
+ * used for a provider path hint: a path-confirmed hint identifies a file coordinate, but it
+ * does not make `Movies/` or `Season 06/` appropriate for a Season 1 request.
+ *
+ * @param {string[]} names
+ * @param {number[]} indexes
+ * @param {Array<number | string>} episodes
+ * @param {{ extrasTarget?: boolean, seasonHint?: number | null }} [opts]
+ * @returns {{ selectedFileIndexes: number[], rejectedFileIndexes: number[] }}
+ */
+function seasonallySafeFileIndexes (names, indexes, episodes, opts = {}) {
+  // `Movies/` is a strong contradiction for S01E01, but it is the expected directory for
+  // a movie target. The worker carries a season hint, not a media-format snapshot, so apply
+  // package-partition vetoes only where a positive season gives that distinction meaning.
+  const seasonScoped = Number.isFinite(Number(opts.seasonHint)) && Number(opts.seasonHint) > 0
+  if (opts.extrasTarget || !seasonScoped) {
+    return { selectedFileIndexes: [...indexes], rejectedFileIndexes: [] }
+  }
+  const wanted = new Set((episodes || []).map(Number).filter((episode) => Number.isFinite(episode) && episode > 0))
+  const selectedFileIndexes = []
+  const rejectedFileIndexes = []
+  for (const index of indexes) {
+    const path = String(names?.[index] || '')
+    if (
+      pathClaimsOtherSeason(path, opts.seasonHint) ||
+      pathIsDedicatedNonEpisodeContent(path) ||
+      pathHasIncompatibleEpisodeLead(path, wanted)
+    ) {
+      rejectedFileIndexes.push(index)
+    } else {
+      selectedFileIndexes.push(index)
+    }
+  }
+  return { selectedFileIndexes, rejectedFileIndexes }
+}
+
+/**
+ * Shared, conservative ordinary-TV file selection.  `wantedEpisodeFileIndexes` is rightly
+ * permissive for liveness; this extra pass handles a multi-season package where a broad
+ * root makes OP/ED clips, movies, and another season all look like E01.  Extras retain the
+ * existing dedicated behavior because their numbering namespace is intentionally different.
+ *
+ * `rejectedFileIndexes` lets the live worker distinguish "no readable episode evidence"
+ * (where a whole-pack fallback is still useful) from "the only evidence was contradicting"
+ * (where downloading every video would be unsafe).
+ *
+ * @param {string[]} names
+ * @param {Array<number | string>} episodes
+ * @param {{ extrasTarget?: boolean, extrasKind?: string | null, seasonHint?: number | null }} [opts]
+ * @returns {{ selectedFileIndexes: number[], rejectedFileIndexes: number[] }}
+ */
+export function seasonalWantedFileSelection (names, episodes, opts = {}) {
+  const selected = wantedEpisodeFileIndexes(
+    names,
+    episodes,
+    opts.extrasTarget
+      ? { extrasTarget: true, extrasKind: opts.extrasKind || null }
+      : { seasonHint: opts.seasonHint }
+  )
+  if (!selected.length) {
+    return { selectedFileIndexes: selected, rejectedFileIndexes: [] }
+  }
+  return seasonallySafeFileIndexes(names, selected, episodes, opts)
+}
+
+/**
+ * A whole-pack fallback is a liveness tool, never permission to override a contradictory
+ * filename/path selection from another target sharing this swarm.
+ *
+ * @param {Array<{ selectionVetoed?: boolean } | null | undefined>} selections
+ */
+export function seasonalWholePackFallbackIsSafe (selections) {
+  return !(selections || []).some((selection) => !!selection?.selectionVetoed)
+}
+
+/**
  * Resolve a provider file hint against a parsed torrent manifest.
  *
  * We intentionally do not treat `index` alone as a raw manifest index. Torrentio's public
@@ -319,18 +501,99 @@ export function manifestFileIndexHintSelection (manifest, hints) {
 }
 
 /**
+ * A provider path is useful delivery guidance only while it survives the same package and
+ * frozen-oracle checks as a filename-derived choice. If it points at a wrong season, a film,
+ * or a separately named sibling, fall back to ordinary eligible files; when there are none,
+ * preserve an explicit veto rather than selecting every video in the swarm.
+ *
+ * @param {{ files?: Array<{path?: string, name?: string, length?: number}>, infoHash?: string, name?: string } | Array<{path?: string, name?: string, length?: number}> | null | undefined} manifest
+ * @param {{ wantedEpisodes?: Array<number | string>, extrasTarget?: boolean, extrasKind?: string | null, seasonHint?: number | null, fileIndexHints?: Array<{ index: number, path?: string, source?: string }> }} intent
+ * @param {{ target?: any, candidate?: { title?: string, infoHash?: string, isPack?: boolean } }} [opts]
+ * @returns {{ selectedFileIndexes: number[], rejectedFileIndexes: number[], selectionVetoed: boolean, usedFileIndexHint: boolean, fileIndexHintStatus: string, providerHintRejected?: boolean }}
+ */
+export function seasonalManifestIntentFileSelection (manifest, intent, opts = {}) {
+  const files = Array.isArray(manifest) ? manifest : (manifest?.files || [])
+  const names = files.map((file) => String(file?.path || file?.name || ''))
+  const selectionOpts = {
+    extrasTarget: !!intent?.extrasTarget,
+    extrasKind: intent?.extrasKind || null,
+    seasonHint: intent?.seasonHint
+  }
+  const wantedEpisodes = Array.isArray(intent?.wantedEpisodes) ? intent.wantedEpisodes : []
+  const hint = manifestFileIndexHintSelection(files, intent?.fileIndexHints)
+  if (!hint.usedFileIndexHint) {
+    const filenameSelection = seasonalWantedFileSelection(names, wantedEpisodes, selectionOpts)
+    return {
+      ...filenameSelection,
+      selectionVetoed: filenameSelection.rejectedFileIndexes.length > 0 && !filenameSelection.selectedFileIndexes.length,
+      usedFileIndexHint: false,
+      fileIndexHintStatus: hint.fileIndexHintStatus
+    }
+  }
+
+  const hintedStructural = seasonallySafeFileIndexes(
+    names,
+    hint.selectedFileIndexes,
+    wantedEpisodes,
+    selectionOpts
+  )
+  let hintHasNoOracleConflict = true
+  const target = opts?.target
+  const candidateTitle = String(opts?.candidate?.title || '').trim()
+  if (hintedStructural.rejectedFileIndexes.length === 0 && target && candidateTitle) {
+    const candidate = {
+      title: candidateTitle,
+      // Runtime proofs intentionally retain only a small source snapshot. Reconstruct the
+      // pack fact from the immutable manifest/title so a genuinely broad package can use the
+      // narrow exact-file sibling exception, while a one-file release cannot borrow it.
+      isPack: !!opts?.candidate?.isPack || !!releaseSeasonSpan(candidateTitle) || files.filter((file) => isVideoFilePath(file?.path || file?.name || '')).length > 1,
+      ...(String(opts?.candidate?.infoHash || '').trim() ? { infoHash: String(opts.candidate.infoHash).trim() } : {})
+    }
+    const normalizedManifest = Array.isArray(manifest) ? { files } : manifest
+    const verification = verifyBenchmarkTorrentManifest(candidate, target, normalizedManifest, {
+      selectedFileIndexes: hint.selectedFileIndexes,
+      wholePackFallback: false,
+      usedFileIndexHint: true,
+      fileIndexHintStatus: hint.fileIndexHintStatus
+    })
+    hintHasNoOracleConflict = !(verification.conflicts || []).length
+  }
+  if (hintedStructural.rejectedFileIndexes.length === 0 && hintHasNoOracleConflict) {
+    return {
+      selectedFileIndexes: hintedStructural.selectedFileIndexes,
+      rejectedFileIndexes: [],
+      selectionVetoed: false,
+      usedFileIndexHint: true,
+      fileIndexHintStatus: hint.fileIndexHintStatus
+    }
+  }
+
+  const filenameSelection = seasonalWantedFileSelection(names, wantedEpisodes, selectionOpts)
+  return {
+    ...filenameSelection,
+    // A rejected explicit provider path is positive contrary evidence even if its numbering
+    // does not yield an ordinary filename candidate. Never turn that into a whole-pack grab.
+    selectionVetoed: !filenameSelection.selectedFileIndexes.length,
+    usedFileIndexHint: false,
+    fileIndexHintStatus: 'unsafe_provider_path',
+    providerHintRejected: true
+  }
+}
+
+/**
  * Replay the torrent worker's selected-video set over an immutable torrent manifest.
  *
- * An empty name match has the same semantics as `WebTorrentClient.selectWantedFiles`: the
- * client selects the whole torrent. The audit records just its video subset (the user-facing
- * delivery surface) plus `wholePackFallback`, so a report cannot mistake that fallback for
- * a clean single-file selection.
+ * An empty, non-contradictory name match has the same semantics as
+ * `WebTorrentClient.selectWantedFiles`: the client selects the whole torrent. The audit
+ * records just its video subset (the user-facing delivery surface) plus `wholePackFallback`,
+ * so a report cannot mistake that fallback for a clean single-file selection. An explicit
+ * selection veto is different: it selects no video rather than broadening an unsafe choice.
  *
  * @param {import('./types.js').GrabTarget} target
  * @param {string} releaseTitle
  * @param {{ files?: Array<{path?: string, name?: string}> } | null | undefined} manifest
  * @param {{ format?: string | null, resolvedEpisode?: number | null, fileIndexHints?: Array<{ index: number, path?: string, source?: string }> }} [opts]
- * @returns {{ deliveryPlan: ReturnType<typeof seasonalDeliveryPlan>, selectedFileIndexes: number[], wholePackFallback: boolean, usedFileIndexHint?: boolean, fileIndexHintStatus?: string }}
+ * @returns {{ deliveryPlan: ReturnType<typeof seasonalDeliveryPlan>, selectedFileIndexes: number[], wholePackFallback: boolean, selectionVetoed?: boolean, usedFileIndexHint?: boolean, fileIndexHintStatus?: string, providerHintRejected?: boolean }}
  */
 export function seasonalManifestDeliverySelection (target, releaseTitle, manifest, opts = {}) {
   const deliveryPlan = seasonalDeliveryPlan(target, releaseTitle, opts)
@@ -338,23 +601,21 @@ export function seasonalManifestDeliverySelection (target, releaseTitle, manifes
     return { deliveryPlan, selectedFileIndexes: [], wholePackFallback: false }
   }
   const names = (manifest.files || []).map((file) => String(file?.path || file?.name || ''))
-  const hintSelection = manifestFileIndexHintSelection(manifest, deliveryPlan.fileIndexHints)
-  const matches = hintSelection.usedFileIndexHint
-    ? hintSelection.selectedFileIndexes
-    : wantedEpisodeFileIndexes(
-      names,
-      deliveryPlan.wantedEpisodes,
-      deliveryPlan.extrasTarget
-        ? { extrasTarget: true, extrasKind: deliveryPlan.extrasKind }
-        : { seasonHint: deliveryPlan.seasonHint }
-    )
+  const intentSelection = seasonalManifestIntentFileSelection(manifest, deliveryPlan, {
+    target,
+    candidate: { title: releaseTitle, infoHash: manifest?.infoHash }
+  })
+  const matches = intentSelection.selectedFileIndexes
+  const selectionVetoed = intentSelection.selectionVetoed
   const videoIndexes = names.flatMap((name, index) => isVideoFilePath(name) ? [index] : [])
   return {
     deliveryPlan,
-    selectedFileIndexes: matches.length ? matches : videoIndexes,
-    wholePackFallback: matches.length === 0 && deliveryPlan.wantedEpisodes.length > 0 && videoIndexes.length > 1,
-    ...(hintSelection.fileIndexHintStatus !== 'absent' ? { fileIndexHintStatus: hintSelection.fileIndexHintStatus } : {}),
-    ...(hintSelection.usedFileIndexHint ? { usedFileIndexHint: true } : {})
+    selectedFileIndexes: matches.length ? matches : (selectionVetoed ? [] : videoIndexes),
+    wholePackFallback: !selectionVetoed && matches.length === 0 && deliveryPlan.wantedEpisodes.length > 0 && videoIndexes.length > 1,
+    ...(selectionVetoed ? { selectionVetoed: true } : {}),
+    ...(intentSelection.fileIndexHintStatus !== 'absent' ? { fileIndexHintStatus: intentSelection.fileIndexHintStatus } : {}),
+    ...(intentSelection.usedFileIndexHint ? { usedFileIndexHint: true } : {}),
+    ...(intentSelection.providerHintRejected ? { providerHintRejected: true } : {})
   }
 }
 
@@ -402,9 +663,9 @@ export function seasonalManifestTargetFileMappings (manifest, intents, opts = {}
       suppressed.push({ ...target, reason: 'missing_wanted_episode' })
       continue
     }
-    const normalMatches = wantedEpisodeFileIndexes(names, wanted, {
+    const normalMatches = seasonalWantedFileSelection(names, wanted, {
       seasonHint: intent?.seasonHint
-    })
+    }).selectedFileIndexes
     // `wantedEpisodeFileIndexes` has deliberate liveness fallbacks for extras. Never use a
     // selector result alone as proof: a target mapping requires an explicitly parsed episode
     // number from this exact filename as well.

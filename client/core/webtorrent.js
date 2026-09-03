@@ -4,14 +4,14 @@ import Client from 'bittorrent-tracker'
 import { hex2bin, arr2hex, text2arr } from 'uint8-util'
 import { makeHash, fileHashFor, getInfoHash, hasIntegrity, getProgressAndSize, stringifyQuery, errorToString, TMP } from '@client/lib/util.js'
 import { fontRx, sleep, subRx, videoRx, isValidNumber } from '@/modules/util.js'
-import { wantedEpisodeFileIndexes } from '@/modules/anime/episodeFromName.js'
 import { describeEpisodeFiles } from '@/modules/anime/episodeFiles.js'
 import {
-  manifestFileIndexHintSelection,
   normalizeFileIndexHints,
   normalizeSeasonalRuntimeProof,
   normalizeSeasonalTargetReference,
-  seasonalManifestTargetFileMappings
+  seasonalManifestIntentFileSelection,
+  seasonalManifestTargetFileMappings,
+  seasonalWholePackFallbackIsSafe
 } from '@/modules/seasonal/grab/deliveryPlan.js'
 import { verifySeasonalRuntimeFileMapping } from '@/modules/seasonal/grab/benchmarkVerifier.js'
 import { findDangerousTorrentFiles, formatDangerousFilesMessage } from '@/modules/torrentSafety.js'
@@ -342,7 +342,9 @@ export default class TorrentClient extends WebTorrent {
           eta: currentTorrent?.timeRemaining,
           ratio: currentTorrent?.ratio,
           episodes: currentTorrent ? this.episodeRows(currentTorrent) : [],
-          wholePackFallback: !!currentTorrent?._wholePackFallback
+          wholePackFallback: !!currentTorrent?._wholePackFallback,
+          selectionVetoed: !!currentTorrent?._seasonalSelectionVetoed,
+          selectionVetoReason: currentTorrent?._seasonalSelectionVetoReason || null
         },
         staging: this.torrents.filter(torrent => torrent.staging).map(torrent => ({
           infoHash: torrent.infoHash,
@@ -366,7 +368,9 @@ export default class TorrentClient extends WebTorrent {
           // Staging is where a batch spends its whole download, so this is the list that
           // matters: the pack is one swarm, but the thing being fetched is a set of episodes.
           episodes: this.episodeRows(torrent),
-          wholePackFallback: !!torrent._wholePackFallback
+          wholePackFallback: !!torrent._wholePackFallback,
+          selectionVetoed: !!torrent._seasonalSelectionVetoed,
+          selectionVetoReason: torrent._seasonalSelectionVetoReason || null
         })),
         seeding: this.torrents.filter(torrent => torrent.seeding).map(torrent => ({
           infoHash: torrent.infoHash,
@@ -871,6 +875,8 @@ export default class TorrentClient extends WebTorrent {
     }
     if (!intents.length) {
       torrent._wholePackFallback = false
+      torrent._seasonalSelectionVetoed = false
+      torrent._seasonalSelectionVetoReason = null
       torrent._usedFileIndexHint = false
       torrent._fileIndexHintStatuses = []
       torrent._wantedFileIndexes = null
@@ -885,22 +891,19 @@ export default class TorrentClient extends WebTorrent {
     let usedFileIndexHint = false
     let wholePackFallback = false
     let fallbackToVideoSet = false
+    const intentSelections = []
     for (const intent of intents) {
-      const hint = manifestFileIndexHintSelection(torrent.files, intent.fileIndexHints)
-      if (hint.fileIndexHintStatus !== 'absent') hintStatuses.push(hint.fileIndexHintStatus)
-      let matches = []
-      if (hint.usedFileIndexHint) {
-        usedFileIndexHint = true
-        matches = hint.selectedFileIndexes
-      } else if (intent.wantedEpisodes.length) {
-        matches = wantedEpisodeFileIndexes(
-          names,
-          intent.wantedEpisodes,
-          intent.extrasTarget
-            ? { extrasTarget: true, extrasKind: intent.extrasKind || null }
-            : { seasonHint: intent.seasonHint }
-        )
-      }
+      const proof = normalizeSeasonalRuntimeProof(intent?.runtimeProof, intent)
+      const selection = seasonalManifestIntentFileSelection(
+        { infoHash: torrent.infoHash, name: torrent.name, files: torrent.files },
+        intent,
+        { target: proof?.target, candidate: proof?.candidate }
+      )
+      intentSelections.push(selection)
+      if (selection.fileIndexHintStatus !== 'absent') hintStatuses.push(selection.fileIndexHintStatus)
+      if (selection.usedFileIndexHint) usedFileIndexHint = true
+      const matches = selection.selectedFileIndexes
+      const selectionVetoed = selection.selectionVetoed
       const liveMatches = matches.filter((index) => liveIndexes.has(index) && videoRx.test(names[index]))
       if (!liveMatches.length) {
         // Nothing in this *one* intent resolved. Do not let another request's provider hint
@@ -909,7 +912,7 @@ export default class TorrentClient extends WebTorrent {
         // the manifest. Selecting no video leaves an apparently queued torrent permanently
         // stuck; one video is still the safe fallback even though it is not a multi-file
         // "whole pack" for reporting purposes.
-        if ((intent.wantedEpisodes.length || intent.fileIndexHints?.length) && videoIndexes.length) {
+        if (!selectionVetoed && (intent.wantedEpisodes.length || intent.fileIndexHints?.length) && videoIndexes.length) {
           fallbackToVideoSet = true
           if (videoIndexes.length > 1) wholePackFallback = true
         }
@@ -923,13 +926,22 @@ export default class TorrentClient extends WebTorrent {
       }
     }
 
-    if (fallbackToVideoSet) {
+    const hasSelectionVetoed = !seasonalWholePackFallbackIsSafe(intentSelections)
+    if (fallbackToVideoSet && !hasSelectionVetoed) {
       // A fallback remains visible in activity/reporting. It is a liveness choice, never
       // evidence that every selected video matches the target.
       keep.clear()
       for (const index of videoIndexes) if (!dropped.has(index)) keep.add(index)
+    } else if (hasSelectionVetoed) {
+      // Another intent may have no parseable filename, but it must not turn a target whose
+      // only apparent files were contradictory into a whole-pack download. Keep any valid
+      // sibling intent's files; an all-vetoed swarm remains visibly non-viable and can be
+      // retried when a later stage supplies a valid target/path.
+      wholePackFallback = false
     }
     torrent._wholePackFallback = wholePackFallback
+    torrent._seasonalSelectionVetoed = hasSelectionVetoed && keep.size === 0
+    torrent._seasonalSelectionVetoReason = torrent._seasonalSelectionVetoed ? 'selection_vetoed' : null
     torrent._usedFileIndexHint = usedFileIndexHint
     torrent._fileIndexHintStatuses = [...new Set(hintStatuses)]
     /**
