@@ -47,7 +47,7 @@ export const STRICT_TRANSPORT_HTTP_RETRIES = 2
 export const STRICT_TRANSPORT_RETRY_DELAY_MS = 400
 /** A shutdown must never leave a logical request open beyond this small local grace period. */
 export const STRICT_TRANSPORT_SHUTDOWN_WAIT_MS = 2_000
-export const STRICT_AUTOGRAB_TRANSPORT_VERSION = 'strict-autograb-transport-v3'
+export const STRICT_AUTOGRAB_TRANSPORT_VERSION = 'strict-autograb-transport-v4'
 
 const USER_AGENT = 'Shiru-Seasonal-AutoGrab/0.1'
 const SECRET_KEY = /(?:api[-_]?key|token|secret|password|authorization|auth)/i
@@ -737,9 +737,15 @@ export function createStrictAutoGrabTransport (opts = {}) {
    */
   async function tracedGlobalFetch (input, init) {
     // The wrapper stays installed so late cascade continuations cannot slip through while
-    // a trace is closing, but ordinary non-cascade work outside a run keeps stock fetch
-    // semantics (e.g. post-cascade manifest verification in the audit harness).
-    if (!activeRunId) return rawFetchImpl.call(globalThis, input, init)
+    // a trace is closing.  Once `endRun()` has begun, a raw fallback here would make a
+    // post-deadline continuation both unbounded and invisible to the saved certificate.
+    // Deliberate verification after the cascade must use `fetchPostCascadeVerification`;
+    // keeping that escape hatch named and separate makes accidental use by production
+    // cascade code impossible.
+    if (!activeRunId) {
+      if (!acceptingRequests) throw cascadeDeadlineAbort()
+      return rawFetchImpl.call(globalThis, input, init)
+    }
     const trace = activeTrace()
     const record = runtimeInputRecord(trace, input, init)
     const started = now()
@@ -1227,12 +1233,34 @@ export function createStrictAutoGrabTransport (opts = {}) {
     }
   }
 
+  /**
+   * Explicit, narrowly scoped escape hatch for the benchmark's selected-torrent
+   * verifier.  It is deliberately unavailable while a cascade trace is active: such
+   * work must go through the traced global wrapper instead.  After `endRun()` closes a
+   * cascade, callers may use this only for bounded GET verification requests that they
+   * await before starting another cascade.  It never re-opens a run or mutates a trace.
+   *
+   * This is not a general replacement for global fetch.  Its purpose is to let the audit
+   * resolve the already-selected torrent's direct/index metadata after the production
+   * picker has finished, without allowing stale picker continuations to escape tracing.
+   * @param {unknown} input
+   * @param {any} init
+   */
+  async function fetchPostCascadeVerification (input, init) {
+    if (activeRunId) throw new Error('strict_transport_post_cascade_fetch_during_active_run')
+    if (globalFetchMethod(input, init) !== 'GET') {
+      throw new Error('strict_transport_post_cascade_fetch_get_required')
+    }
+    return rawFetchImpl.call(globalThis, input, init)
+  }
+
   return {
     version: STRICT_AUTOGRAB_TRANSPORT_VERSION,
     seasonal,
     beginRun,
     endRun,
     getTrace,
+    fetchPostCascadeVerification,
     install
   }
 }
@@ -1341,6 +1369,48 @@ export async function strictAutograbTransportSelftest () {
     assert.equal(curatedTrace.requests[0].runtimeInput.kind, 'curated_torrent_metadata')
   } finally {
     restoreRuntimeFetch()
+  }
+
+  // `endRun()` leaves the wrapper installed specifically to stop a continuation which
+  // outlived the cascade deadline from silently reverting to untraced raw fetch.  The
+  // selected-torrent verifier gets a separate, GET-only API after closure; it cannot use
+  // that API to bypass an active cascade.
+  let postCascadeRawCalls = 0
+  const postCascadeTransport = createStrictAutoGrabTransport({
+    fetchImpl: async () => new Response('', { status: 200 }),
+    rawFetchImpl: async () => {
+      postCascadeRawCalls++
+      return new Response('selected metadata', { status: 200 })
+    }
+  })
+  const restorePostCascadeFetch = postCascadeTransport.install({})
+  try {
+    const postCascadeRun = postCascadeTransport.beginRun({ selftest: 'post-cascade-fetch-boundary' })
+    await globalThis.fetch('https://releases.moe/api/collections/entries/records?filter=alID=42')
+    await postCascadeTransport.endRun(postCascadeRun)
+    assert.equal(postCascadeRawCalls, 1)
+    await assert.rejects(
+      globalThis.fetch('https://releases.moe/api/collections/entries/records?filter=alID=42'),
+      /cascade_deadline_aborted/
+    )
+    assert.equal(postCascadeRawCalls, 1, 'late global fetch never falls through to raw transport')
+
+    const selectedMetadata = await postCascadeTransport.fetchPostCascadeVerification('https://nyaa.si/download/42')
+    assert.equal(await selectedMetadata.text(), 'selected metadata')
+    assert.equal(postCascadeRawCalls, 2, 'explicit post-cascade verifier fetch remains available')
+    await assert.rejects(
+      postCascadeTransport.fetchPostCascadeVerification('https://nyaa.si/download/42', { method: 'POST' }),
+      /strict_transport_post_cascade_fetch_get_required/
+    )
+
+    const activePostCascadeRun = postCascadeTransport.beginRun({ selftest: 'post-cascade-fetch-active-run' })
+    await assert.rejects(
+      postCascadeTransport.fetchPostCascadeVerification('https://nyaa.si/download/42'),
+      /strict_transport_post_cascade_fetch_during_active_run/
+    )
+    await postCascadeTransport.endRun(activePostCascadeRun)
+  } finally {
+    restorePostCascadeFetch()
   }
 
   // Runtime inputs intentionally preserve the production callers' one-shot behavior:
