@@ -39,6 +39,9 @@ param(
   [int]$StatsEvery = 50,
   # How long to keep retrying the Jikan crawl before giving up, in minutes.
   [int]$WaitForUpstreamMin = 240,
+  # Optional credential file kept outside an isolated benchmark worktree. Its contents are
+  # read only by the child job and never copied into the corpus or source snapshot.
+  [string]$AniListTokenFile = '',
   [switch]$ExportOnly,
   [switch]$NoProgressWindow
 )
@@ -66,6 +69,14 @@ New-Item -ItemType Directory -Force -Path $prog | Out-Null
 $lib = Join-Path $prog 'library-all.json'
 $log = Join-Path $prog 'probe-all.log'
 
+# A benchmark worktree must not inherit credentials by copying untracked configuration into
+# its source tree.  Permit an explicit, external token file instead; the child reads it into
+# its process environment only.  The generated job records the file path, never its secret.
+$tokenFileForJob = ''
+if ($AniListTokenFile) {
+  $tokenFileForJob = (Resolve-Path -LiteralPath $AniListTokenFile -ErrorAction Stop).Path.Replace("'", "''")
+}
+
 # The job runs in its own process so this launcher returns immediately. Everything it needs
 # is baked in as literals — a child window does not inherit this scope.
 $jobScript = @"
@@ -74,6 +85,14 @@ Set-Location '$root'
 `$host.UI.RawUI.WindowTitle = 'Shiru coverage JOB — $Name (limit $Limit)'
 `$deadline = (Get-Date).AddMinutes($WaitForUpstreamMin)
 `$attempt = 0
+`$tokenFile = '$tokenFileForJob'
+if (-not `$env:AL_TOKEN -and -not `$env:ANILIST_TOKEN -and `$tokenFile) {
+  if (-not (Test-Path -LiteralPath `$tokenFile)) {
+    Write-Host "AniList token file disappeared: `$tokenFile" -ForegroundColor Red
+    exit 1
+  }
+  `$env:AL_TOKEN = [IO.File]::ReadAllText(`$tokenFile).Trim()
+}
 
 # Same shape as Invoke-Logged in run-coverage.ps1, and for the same reason: under Windows
 # PowerShell a native exe's stderr comes back as ErrorRecords, so ``2>&1 | Tee-Object`` wraps
