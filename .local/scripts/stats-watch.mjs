@@ -360,6 +360,10 @@ setInterval(() => {
   try {
     const changed = scan()
     if (!changed) {
+      // The certification dashboard deliberately treats the index timestamp as the watcher
+      // heartbeat, because that is the data it renders. Refresh it even before the first
+      // probe; exporting 10k metadata rows can legitimately take many minutes.
+      writeIndex()
       heartbeat()
       return
     }
