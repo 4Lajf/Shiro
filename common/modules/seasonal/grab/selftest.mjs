@@ -12548,4 +12548,89 @@ await okAsync('the same title parses the same standalone, batched and reversed',
   for (let i = 0; i < 3; i++) assert.equal(shape((await anitomyscript([JR_F]))[0]), alone)
 })
 
+await okAsync('Wave E only skips when the primary final picker can actually deliver', async () => {
+  const { cascadeSearch } = await import('./cascadeSearch.js')
+  const { SEASONAL } = await import('@/modules/bridge.js')
+  const { settings: appSettings } = await import('@/modules/settings.js')
+  const previousNyaa = SEASONAL.searchNyaa
+  const previousTsukihime = SEASONAL.searchTsukihime
+  const previousAppSettings = appSettings.value
+  const target = tgt({
+    nextEpisode: 1,
+    latestAired: 12,
+    titles: ['Gate Show'],
+    searchQueries: ['Gate Show'],
+    displayTitle: 'Gate Show',
+    title: 'Gate Show',
+    format: 'TV',
+    resolution: '1080',
+    mediaIsAdult: true,
+    mediaGenres: ['Hentai']
+  })
+  const cfg = settings({
+    groups: [],
+    allowUntrustedDownloads: true,
+    allowRemake: true,
+    autoGrabSize: 'standard'
+  })
+
+  try {
+    // Hentai routes to Sukebei (C) plus TsukiHime (E), avoiding unrelated ID hosts and
+    // proving that E was actually asked rather than merely represented in the debug shape.
+    appSettings.value = { ...previousAppSettings, adult: 'hentai' }
+
+    const run = async ({ primary, fallback, reason }) => {
+      let tsukihimeCalls = 0
+      SEASONAL.searchNyaa = async () => ({ ok: true, items: [primary] })
+      SEASONAL.searchTsukihime = async () => {
+        tsukihimeCalls++
+        return { ok: true, items: [fallback] }
+      }
+
+      const out = await cascadeSearch(target, cfg, { serial: false, requestGapMs: 0 })
+      assert.equal(out.ok, true)
+      assert.equal(out.item.infoHash, fallback.infoHash, `${reason} primary must not suppress the E fallback`)
+      assert.ok(tsukihimeCalls > 0, `${reason} must run TsukiHime`)
+      assert.equal(out.debug.waveEGate.policy, 'english_primary_final_picker_v1')
+      assert.equal(out.debug.waveEGate.pickable, false)
+      assert.equal(out.debug.waveEGate.reason, reason)
+      assert.ok(out.debug.waves.some((wave) => wave.wave === 'E' && wave.host === 'tsukihime' && !wave.skipped))
+    }
+
+    // Both rows pass the old cheap acceptance gate. Only final-pick rules reject them.
+    await run({
+      primary: nyaa({
+        title: '[Group] Gate Show - 01 BDMV 1080p',
+        infoHash: 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa',
+        size: 1_000_000_000
+      }),
+      fallback: nyaa({
+        title: '[Fallback] Gate Show - 01 [1080p]',
+        infoHash: 'bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb',
+        size: 1_000_000_000,
+        seeders: 10
+      }),
+      reason: 'raw_disc'
+    })
+    await run({
+      primary: nyaa({
+        title: '[Group] Gate Show - 01 [1080p]',
+        infoHash: 'cccccccccccccccccccccccccccccccccccccccc',
+        size: 100_000_000_000
+      }),
+      fallback: nyaa({
+        title: '[Fallback] Gate Show - 01 [1080p]',
+        infoHash: 'dddddddddddddddddddddddddddddddddddddddd',
+        size: 1_000_000_000,
+        seeders: 10
+      }),
+      reason: 'over_size_band'
+    })
+  } finally {
+    SEASONAL.searchNyaa = previousNyaa
+    SEASONAL.searchTsukihime = previousTsukihime
+    appSettings.value = previousAppSettings
+  }
+})
+
 console.log(`\n${passed} assertions passed`)

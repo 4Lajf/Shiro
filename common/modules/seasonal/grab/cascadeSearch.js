@@ -289,6 +289,53 @@ export function tagForeignReleases (list) {
 const englishOnly = (list) => (list || []).filter((it) => !it.fallbackLanguage)
 
 /**
+ * The Wave E gate asks the final picker whether the primary English pool can actually
+ * produce a delivery. `pickAcceptableRelease` hydrates curated sizes in place, so replay
+ * shallow copies of rows here: probing must not alter the pool that the real final pick
+ * later receives. Nested provenance is copied too because merge / file-hint evidence is
+ * part of the candidate identity retained for debug and delivery verification.
+ *
+ * This is intentionally a read-only preflight: it never enqueues, remembers a group, or
+ * marks a ledger entry. Network reads made by the picker (size / swarm hydration) are the
+ * same evidence it needs to make its final decision.
+ *
+ * @param {import('./types.js').NyaaItem[]} items
+ */
+function cloneItemsForPickPreflight (items) {
+  return (items || []).map((item) => ({
+    ...item,
+    ...(Array.isArray(item?.sourceFiles) ? { sourceFiles: item.sourceFiles.slice() } : {}),
+    ...(Array.isArray(item?.fileIdxConflict)
+      ? { fileIdxConflict: item.fileIdxConflict.map((hint) => ({ ...hint })) }
+      : {}),
+    ...(item?._queryRoles instanceof Set ? { _queryRoles: new Set(item._queryRoles) } : {})
+  }))
+}
+
+/**
+ * Compact, serialisable provenance for why Wave E ran or was skipped.
+ * @param {any} pick
+ * @param {number} primaryEnglishCount
+ */
+function waveEGateEvidence (pick, primaryEnglishCount) {
+  const item = pick?.item || null
+  return {
+    policy: 'english_primary_final_picker_v1',
+    primaryEnglishCount,
+    pickable: !!(pick?.ok && item),
+    reason: pick?.ok ? null : (pick?.reason || 'no_result'),
+    candidate: item
+      ? {
+          title: item.title || null,
+          host: item.host || null,
+          kind: item.kind || 'torrent',
+          infoHash: item.infoHash || null
+        }
+      : null
+  }
+}
+
+/**
  * @param {import('./types.js').GrabTarget} target
  * @param {import('../types.js').SeasonalSettings} seasonalSettings
  */
@@ -658,13 +705,36 @@ export async function cascadeSearch (target, seasonalSettings, opts = {}) {
   // covers both host families, since they no longer run in separate waves.
   items = await rematchDeadHashes(items, hosts, usenet, waves, 'A', { serial, requestGapMs })
   items = tagForeignReleases(items)
-  // English only: a foreign release must not satisfy the gate, or the extended hosts get
-  // skipped on the exact shows that need them most.
-  const hasAcceptable = await hasAcceptableRelease(englishOnly(items), target, seasonalSettings, ledgerOpts)
-
-  // —— Wave E (extended / TsukiHime) — only when faster waves found nothing usable ——
   const waveE = hostsInWave(hosts, 'E')
-  if (!hasAcceptable && waveE.length) {
+  const primaryEnglish = englishOnly(items)
+  let waveEGate = {
+    policy: 'english_primary_final_picker_v1',
+    applicable: waveE.length > 0,
+    primaryEnglishCount: primaryEnglish.length,
+    pickable: null,
+    reason: waveE.length ? null : 'no_extended_hosts',
+    candidate: null
+  }
+
+  // Only skip extended hosts when the *same final picker* can turn an English primary
+  // row into a delivery. The former cheap acceptance probe missed final-only rejections
+  // such as raw discs and auto-grab size bands, which left the search empty after E was
+  // incorrectly skipped.
+  if (waveE.length) {
+    const preflight = await pickAcceptableRelease(
+      cloneItemsForPickPreflight(primaryEnglish),
+      target,
+      seasonalSettings,
+      ledgerOpts
+    )
+    waveEGate = {
+      ...waveEGate,
+      ...waveEGateEvidence(preflight, primaryEnglish.length)
+    }
+  }
+
+  // —— Wave E (extended / TsukiHime) — unless the primary final pick is deliverable ——
+  if (waveE.length && !waveEGate.pickable) {
     for (let i = 0; i < waveE.length; i++) {
       if (serial && i > 0 && requestGapMs) await sleep(requestGapMs)
       const host = waveE[i]
@@ -677,7 +747,8 @@ export async function cascadeSearch (target, seasonalSettings, opts = {}) {
       host: waveE.join('|'),
       ok: true,
       count: 0,
-      skipped: 'has_acceptable'
+      skipped: 'primary_final_pickable',
+      gate: waveEGate.policy
     })
   }
 
@@ -738,6 +809,7 @@ export async function cascadeSearch (target, seasonalSettings, opts = {}) {
       queryHits: queryHitLog.slice(),
       missingAnidbEid,
       idPrimarySkipped,
+      waveEGate,
       serial
     }
   }
