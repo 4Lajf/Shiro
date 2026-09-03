@@ -15,6 +15,7 @@ import {
 } from '@/modules/seasonal/grab/deliveryPlan.js'
 import { verifySeasonalRuntimeFileMapping } from '@/modules/seasonal/grab/benchmarkVerifier.js'
 import { findDangerousTorrentFiles, formatDangerousFilesMessage } from '@/modules/torrentSafety.js'
+import { normalizeTorrentInfoHash, validateTorrentPayloadInfoHash } from '@/modules/seasonal/grab/torrentPayload.js'
 import { SUPPORTS } from '@/modules/support.js'
 import { spawn } from 'node:child_process'
 import Metadata from '@client/lib/metadata.js'
@@ -1379,7 +1380,21 @@ export default class TorrentClient extends WebTorrent {
             }
           : undefined
         try {
-          const cache = await this.torrentCache.get(hash || (await getInfoHash(torrentID)))
+          // Renderer-side AutoGrab normally verifies direct metadata before this port
+          // boundary. Keep the same fail-closed check here as the final authority: a
+          // compromised/stale renderer message must not make WebTorrent join a swarm whose
+          // parsed info hash differs from the selected candidate's identity.
+          const isTorrentBytes = torrentID instanceof Uint8Array ||
+            torrentID instanceof ArrayBuffer || ArrayBuffer.isView(torrentID)
+          const expectedInfoHash = normalizeTorrentInfoHash(hash)
+          if (isTorrentBytes) {
+            if (!expectedInfoHash) throw new Error('Refusing staged torrent metadata without a valid expected infoHash')
+            const identity = await validateTorrentPayloadInfoHash(torrentID, expectedInfoHash)
+            if (!identity.ok) {
+              throw new Error(`Refusing staged torrent metadata: ${identity.reason || 'torrent_identity_unverified'}`)
+            }
+          }
+          const cache = await this.torrentCache.get(expectedInfoHash || hash || (await getInfoHash(torrentID)))
           await this.addTorrent(torrentID, cache, false, false, downloadPath, episodes, stageOpts)
         } catch (e) {
           this.dispatchError(e)

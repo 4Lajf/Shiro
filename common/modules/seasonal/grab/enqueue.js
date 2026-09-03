@@ -8,6 +8,7 @@ import { settings } from '@/modules/settings.js'
 import { SEASONAL } from '@/modules/bridge.js'
 import { getSeasonalSettings } from '../settings.js'
 import { normalizeTorrentId } from './torrentId.js'
+import { resolveVerifiedTorrentStagePayload } from './torrentPayload.js'
 import { deliveryFileIndexHintsForCandidate, seasonalDeliveryPlan, seasonalRuntimeProofForCandidate } from './deliveryPlan.js'
 import { toast } from 'svelte-sonner'
 import Debug from 'debug'
@@ -92,30 +93,15 @@ export async function isAlreadyLocal (anilistId, episode, expectedHash) {
 export { normalizeTorrentId }
 
 /**
- * Fetch .torrent bytes in the main renderer (has working net).
- * WebTorrent's background window often fails nyaa HTTP fetch, so stage never lands.
+ * Renderer-facing alias for the pure, fail-closed direct-metadata resolver. Keeping this
+ * export lets focused tests and existing importers exercise the exact stage boundary.
  * @param {string} torrentID
- * @returns {Promise<{ payload: string | Uint8Array, kind: string, bytes?: number, error?: string }>}
+ * @param {string | null | undefined} expectedInfoHash selected item identity
+ * @param {Parameters<typeof resolveVerifiedTorrentStagePayload>[2]} [deps]
+ * @returns {Promise<{ payload: string | Uint8Array, kind: string, bytes?: number, error?: string, expectedInfoHash?: string | null, observedInfoHash?: string | null, parseError?: string }>}
  */
-async function resolveStagePayload (torrentID) {
-  const id = String(torrentID || '')
-  if (!id) return { payload: '', kind: 'empty', error: 'empty_id' }
-  if (!/^https?:\/\//i.test(id) || !(/\.torrent(\?|#|$)/i.test(id) || /\/download\/\d+/i.test(id))) {
-    return { payload: id, kind: id.startsWith('magnet:') ? 'magnet' : 'passthrough' }
-  }
-  try {
-    const res = await fetch(id, { redirect: 'follow' })
-    if (!res.ok) {
-      return { payload: id, kind: 'http_fallback', error: `HTTP ${res.status}`, bytes: 0 }
-    }
-    const buf = new Uint8Array(await res.arrayBuffer())
-    if (buf.byteLength < 16) {
-      return { payload: id, kind: 'http_fallback', error: 'torrent_too_small', bytes: buf.byteLength }
-    }
-    return { payload: buf, kind: 'torrent_bytes', bytes: buf.byteLength }
-  } catch (e) {
-    return { payload: id, kind: 'http_fallback', error: e?.message || String(e) }
-  }
+export async function resolveStagePayload (torrentID, expectedInfoHash, deps = {}) {
+  return resolveVerifiedTorrentStagePayload(torrentID, expectedInfoHash, deps)
 }
 
 /**
@@ -256,8 +242,36 @@ export async function enqueueCandidate ({ item, target, event, matchedEpisode } 
       return { ok: false, reason: 'enqueue_failed', detail }
     }
 
-    const resolved = await resolveStagePayload(torrentID)
+    const resolved = await resolveStagePayload(torrentID, hash)
     const stageId = resolved.payload
+    if (!stageId) {
+      const detail = {
+        cause: 'torrent_metadata_identity_failed',
+        message: 'Direct torrent metadata did not prove it belongs to the selected release, so it was not queued.',
+        hash: hash || undefined,
+        expectedInfoHash: resolved.expectedInfoHash || hash || undefined,
+        observedInfoHash: resolved.observedInfoHash || undefined,
+        stageKind: resolved.kind,
+        stageError: resolved.error,
+        ...(Number.isFinite(resolved.bytes) ? { bytes: resolved.bytes } : {}),
+        ...(resolved.parseError ? { parseError: resolved.parseError } : {})
+      }
+      await SEASONAL.upsertGrab({
+        anilistId: target.anilistId,
+        episode: target.nextEpisode,
+        status: 'failed',
+        reason: 'enqueue_failed',
+        detail,
+        hash: hash || undefined,
+        title: item.title,
+        link: torrentID,
+        displayTitle: target.displayTitle,
+        cover: target.cover,
+        updatedAt: Date.now()
+      })
+      toast.error('AutoGrab enqueue rejected', { description: detail.message })
+      return { ok: false, reason: 'enqueue_failed', detail }
+    }
     const seasonalPath = String(getSeasonalSettings().downloadPath || '').trim()
     const downloadPath = seasonalPath || undefined
     // The benchmark reuses this exact plan against a parsed torrent manifest. Keeping the
