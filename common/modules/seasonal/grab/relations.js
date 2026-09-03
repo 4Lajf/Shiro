@@ -20,6 +20,11 @@ const MAX_REPLAY_TITLE_LENGTH = 2_048
 /** @type {{ rules: Record<string, Array<{ source: any, destination: any }>>, titles: Record<string, string>, fetchedAt: number } | null} */
 let cache = null
 let fetchPromise = null
+// The raw body is retained only for the cache entry that was fetched by this process. A
+// localStorage hit and an explicitly-installed replay snapshot deliberately have no raw
+// provenance to export: treating either as freshly fetched evidence would make a strict
+// replay look more independent than it is.
+let fetchedSourceText = null
 // A saved replay must remain self-contained even when its original fetchedAt is old. This
 // is set only through the explicit installer below; ordinary production cache expiry keeps
 // its existing twelve-hour refresh behavior.
@@ -37,7 +42,111 @@ export function resetRelationsCacheForTest () {
   cacheRevision++
   cache = null
   fetchPromise = null
+  fetchedSourceText = null
   replayCacheInstalled = false
+}
+
+const RELATION_ID_TOKEN = '(?:\\d+|[?~])'
+const EPISODE_END_TOKEN = '(?:\\d+|[?~])'
+const CURRENT_RULE_RE = new RegExp(
+  `^-\\s*(${RELATION_ID_TOKEN})\\|(${RELATION_ID_TOKEN})\\|(${RELATION_ID_TOKEN}):(\\d+)(?:-(${EPISODE_END_TOKEN}))?\\s*->\\s*` +
+  `(${RELATION_ID_TOKEN})\\|(${RELATION_ID_TOKEN})\\|(${RELATION_ID_TOKEN}):(\\d+)(?:-(${EPISODE_END_TOKEN}))?(!)?\\s*$`
+)
+// Shiru used this order before anime-relations 1.3: MAL:ANIList:Kitsu|episodes.
+// Keep accepting it so an existing saved local relation cache does not silently lose its
+// mappings when the parser upgrades.
+const LEGACY_RULE_RE = new RegExp(
+  `^(?:-\\s*)?(${RELATION_ID_TOKEN}):(${RELATION_ID_TOKEN}):(${RELATION_ID_TOKEN})\\|(\\d+)(?:-(${EPISODE_END_TOKEN}))?\\s*->\\s*` +
+  `(${RELATION_ID_TOKEN}):(${RELATION_ID_TOKEN}):(${RELATION_ID_TOKEN})\\|(\\d+)(?:-(${EPISODE_END_TOKEN}))?(!)?\\s*$`
+)
+
+/**
+ * Anime-relations uses `?` for a provider id it does not know. `~` is only meaningful on
+ * a destination endpoint, where it repeats that endpoint's source provider id. Represent
+ * either unknown form as null rather than 0: 0 would look like a real identity to callers.
+ * @param {unknown} token
+ * @returns {number | null}
+ */
+function parseRelationProviderId (token) {
+  if (typeof token !== 'string' || !/^\d+$/.test(token)) return null
+  const value = Number(token)
+  return Number.isSafeInteger(value) && value >= 0 ? value : null
+}
+
+/** @param {number | null} value */
+function usableAniListId (value) {
+  return Number.isSafeInteger(value) && value > 0
+}
+
+/**
+ * The source file spells a single episode as `:13`, not as an open range. A `?` endpoint
+ * is the upstream open/unknown range marker; legacy Shiru cache text also used `~` for it.
+ * @param {string} startToken
+ * @param {string | undefined} endToken
+ */
+function parseRelationEpisodeRange (startToken, endToken) {
+  const start = Number(startToken)
+  if (!Number.isSafeInteger(start) || start < 0) return null
+  if (endToken == null) return { start, end: start, isOpenEnded: false }
+  if (endToken === '?' || endToken === '~') {
+    return { start, end: Number.POSITIVE_INFINITY, isOpenEnded: true }
+  }
+  const end = Number(endToken)
+  if (!Number.isSafeInteger(end) || end < start) return null
+  return { start, end, isOpenEnded: false }
+}
+
+/**
+ * @param {{ mal: string, kitsu: string, anilist: string }} raw
+ * @param {{ malId: number | null, kitsuId: number | null, anilistId: number | null } | null} source
+ */
+function parseRelationEndpoint (raw, source = null) {
+  const resolve = (token, sourceValue) => token === '~' ? sourceValue : parseRelationProviderId(token)
+  return {
+    malId: resolve(raw.mal, source?.malId ?? null),
+    kitsuId: resolve(raw.kitsu, source?.kitsuId ?? null),
+    anilistId: resolve(raw.anilist, source?.anilistId ?? null)
+  }
+}
+
+/**
+ * Append one usable AniList mapping. Unknown AniList identities are intentionally skipped:
+ * guessing that `?` means the same show could certify an unrelated season.
+ * @param {Record<string, Array<{ source: any, destination: any }>>} rules
+ * @param {Record<string, string>} titles
+ * @param {string | null} currentTitle
+ * @param {any} source
+ * @param {any} destination
+ */
+function addRelationRule (rules, titles, currentTitle, source, destination) {
+  if (!usableAniListId(source.anilistId) || !usableAniListId(destination.anilistId)) return
+  const key = String(source.anilistId)
+  if (!rules[key]) rules[key] = []
+  rules[key].push({ source, destination })
+  if (currentTitle) {
+    titles[key] = currentTitle
+    titles[String(destination.anilistId)] = titles[String(destination.anilistId)] || currentTitle
+  }
+
+  // In anime-relations, `!` additionally redirects the destination identity through the
+  // same episode ranges. This matters for a release which labels an already-mapped sequel
+  // with its former continuous episode number. Keep the clone keyed by its own source id so
+  // the replay validator can still prove every map key matches the rule's source identity.
+  if (destination.replace && destination.anilistId !== source.anilistId) {
+    const replacementSource = {
+      malId: destination.malId,
+      kitsuId: destination.kitsuId,
+      anilistId: destination.anilistId,
+      episodes: { ...source.episodes }
+    }
+    const replacementDestination = {
+      ...destination,
+      episodes: { ...destination.episodes }
+    }
+    const replacementKey = String(destination.anilistId)
+    if (!rules[replacementKey]) rules[replacementKey] = []
+    rules[replacementKey].push({ source: replacementSource, destination: replacementDestination })
+  }
 }
 
 /**
@@ -61,41 +170,27 @@ export function parseRelationsText (text) {
       if (title && !title.startsWith('~')) currentTitle = title
       continue
     }
-    // Format: mal:anilist:kitsu|ep-start-ep-end -> mal:anilist:kitsu|ep-start-ep-end[!]?
-    const m = line.match(
-      /^(\d+):(\d+):(\d+)\|(\d+)(?:-(\d+|~|\?))?\s*->\s*(\d+):(\d+):(\d+)\|(\d+)(?:-(\d+|~|\?))?(!)?/
-    )
+    // anime-relations 1.3's order is MAL|Kitsu|AniList:episodes. Shiru's historical
+    // persisted text used MAL:ANIList:Kitsu|episodes, so recognize both unambiguously.
+    const current = line.match(CURRENT_RULE_RE)
+    const legacy = current ? null : line.match(LEGACY_RULE_RE)
+    const m = current || legacy
     if (!m) continue
 
-    const source = {
-      malId: Number(m[1]),
-      anilistId: Number(m[2]),
-      kitsuId: Number(m[3]),
-      episodes: {
-        start: Number(m[4]),
-        end: m[5] === '~' || m[5] === '?' || m[5] == null ? Number.POSITIVE_INFINITY : Number(m[5]),
-        isOpenEnded: m[5] === '~' || m[5] === '?' || m[5] == null
-      }
-    }
-    const destination = {
-      malId: Number(m[6]),
-      anilistId: Number(m[7]),
-      kitsuId: Number(m[8]),
-      episodes: {
-        start: Number(m[9]),
-        end: m[10] === '~' || m[10] === '?' || m[10] == null ? Number.POSITIVE_INFINITY : Number(m[10]),
-        isOpenEnded: m[10] === '~' || m[10] === '?' || m[10] == null
-      },
-      replace: !!m[11]
-    }
+    const source = current
+      ? parseRelationEndpoint({ mal: m[1], kitsu: m[2], anilist: m[3] })
+      : parseRelationEndpoint({ mal: m[1], kitsu: m[3], anilist: m[2] })
+    const sourceEpisodes = parseRelationEpisodeRange(m[4], m[5])
+    const destination = current
+      ? parseRelationEndpoint({ mal: m[6], kitsu: m[7], anilist: m[8] }, source)
+      : parseRelationEndpoint({ mal: m[6], kitsu: m[8], anilist: m[7] }, source)
+    const destinationEpisodes = parseRelationEpisodeRange(m[9], m[10])
+    if (!sourceEpisodes || !destinationEpisodes) continue
 
-    const key = String(source.anilistId)
-    if (!rules[key]) rules[key] = []
-    rules[key].push({ source, destination })
-    if (currentTitle) {
-      titles[key] = currentTitle
-      titles[String(destination.anilistId)] = titles[String(destination.anilistId)] || currentTitle
-    }
+    source.episodes = sourceEpisodes
+    destination.episodes = destinationEpisodes
+    destination.replace = !!m[11]
+    addRelationRule(rules, titles, currentTitle, source, destination)
   }
 
   return { rules, titles }
@@ -142,14 +237,20 @@ function canonicalReplayEpisodes (value) {
   return { start, end, isOpenEnded: false }
 }
 
+/** @param {unknown} value */
+function nullableNonNegativeSafeInteger (value) {
+  return value === null || nonNegativeSafeInteger(value)
+}
+
 /** @param {unknown} value @param {boolean} destination */
 function canonicalReplayEndpoint (value, destination) {
   if (!isRecord(value)) return null
-  const malId = nonNegativeSafeInteger(value.malId)
+  const malId = value.malId
+  const kitsuId = value.kitsuId
   const anilistId = nonNegativeSafeInteger(value.anilistId)
-  const kitsuId = nonNegativeSafeInteger(value.kitsuId)
   const episodes = canonicalReplayEpisodes(value.episodes)
-  if (malId == null || anilistId == null || kitsuId == null || !episodes) return null
+  if (!nullableNonNegativeSafeInteger(malId) || anilistId == null ||
+    !nullableNonNegativeSafeInteger(kitsuId) || !episodes) return null
   if (destination && typeof value.replace !== 'boolean') return null
   return {
     malId,
@@ -250,6 +351,33 @@ export function snapshotRelationsForReplay () {
 }
 
 /**
+ * Parse raw anime-relations text into the same canonical, JSON-safe graph used by a replay
+ * artifact. This is intentionally pure: it does not consult the active cache, localStorage,
+ * or the network.
+ *
+ * @param {unknown} text
+ * @returns {{ version: number, rules: Record<string, Array<{ source: any, destination: any }>>, titles: Record<string, string> } | null}
+ */
+export function relationsReplaySnapshotFromText (text) {
+  if (typeof text !== 'string') return null
+  const parsed = parseRelationsText(text)
+  return canonicalRelationsReplaySnapshot({
+    version: RELATIONS_REPLAY_SNAPSHOT_VERSION,
+    rules: parsed.rules,
+    titles: parsed.titles
+  })
+}
+
+/**
+ * Return the exact successful network body that populated this process's active relation
+ * cache. A localStorage hit or an installed replay snapshot returns null by design: neither
+ * is proof of a fresh, traced source request.
+ */
+export function snapshotRelationsSourceTextForReplay () {
+  return cache && typeof fetchedSourceText === 'string' ? fetchedSourceText : null
+}
+
+/**
  * Install a previously captured relations snapshot without reading localStorage or the
  * network. The installed data is pinned for this process until reset, so an old saved
  * snapshot cannot expire midway through an offline replay and silently refresh from today.
@@ -263,6 +391,7 @@ export function installRelationsSnapshotForReplay (snapshot) {
   cacheRevision++
   cache = relationsCacheFromReplaySnapshot(canonical)
   fetchPromise = null
+  fetchedSourceText = null
   replayCacheInstalled = true
   // `canonical` and the cache have no shared nested objects, so a caller cannot mutate a
   // live replay after installation through the object it passed in or receives back.
@@ -274,8 +403,18 @@ function loadLocalCache () {
     const raw = localStorage.getItem(CACHE_KEY)
     if (!raw) return null
     const parsed = JSON.parse(raw)
-    if (!parsed?.rules) return null
-    return parsed
+    // JSON turns a runtime Infinity endpoint into null. Rebuild through the same strict
+    // replay codec so an old browser cache keeps its open ranges and malformed cached rules
+    // cannot enter the matcher unchecked.
+    const snapshot = canonicalRelationsReplaySnapshot({
+      version: RELATIONS_REPLAY_SNAPSHOT_VERSION,
+      rules: parsed?.rules,
+      titles: parsed?.titles
+    })
+    if (!snapshot) return null
+    const restored = relationsCacheFromReplaySnapshot(snapshot)
+    restored.fetchedAt = Number.isFinite(parsed?.fetchedAt) ? parsed.fetchedAt : 0
+    return restored
   } catch {
     return null
   }
@@ -295,12 +434,16 @@ export async function ensureRelations () {
   const local = loadLocalCache()
   if (local && Date.now() - (local.fetchedAt || 0) < CACHE_TTL_MS) {
     cache = local
+    fetchedSourceText = null
     replayCacheInstalled = false
     return cache
   }
   if (fetchPromise) return fetchPromise
 
   const startedAtRevision = cacheRevision
+  // The old body belongs to the now-expired cache. Do not let a caller capture it while a
+  // replacement request is in flight, then mistakenly bind the new graph to stale bytes.
+  fetchedSourceText = null
   fetchPromise = (async () => {
     try {
       const res = await fetch(RELATIONS_URL, { cache: 'no-cache' })
@@ -313,6 +456,7 @@ export async function ensureRelations () {
       // overwrite it and make two adjacent replay rows see different rules.
       if (startedAtRevision !== cacheRevision) return cache || loaded
       cache = loaded
+      fetchedSourceText = text
       replayCacheInstalled = false
       saveLocalCache(cache)
       debug(`relations loaded (${Object.keys(parsed.rules).length} sources)`)
@@ -324,10 +468,12 @@ export async function ensureRelations () {
       }
       if (local) {
         cache = local
+        fetchedSourceText = null
         replayCacheInstalled = false
         return cache
       }
       cache = { rules: {}, titles: {}, fetchedAt: Date.now() }
+      fetchedSourceText = null
       replayCacheInstalled = false
       return cache
     } finally {
@@ -356,7 +502,15 @@ export async function mapEpisode (anilistId, episodeNumber) {
     const { source, destination } = rule
     if (ep < source.episodes.start || ep > source.episodes.end) continue
     const offset = ep - source.episodes.start
-    const mappedEpisode = destination.episodes.start + offset
+    // A destination written as `:1` is a single target episode, not an omitted/open range.
+    // In that form anime-relations deliberately folds every covered source episode onto 1.
+    // For a real range, preserve the offset but never spill beyond a finite destination.
+    const destinationIsSingle = !destination.episodes.isOpenEnded &&
+      destination.episodes.start === destination.episodes.end
+    const mappedEpisode = destinationIsSingle
+      ? destination.episodes.start
+      : destination.episodes.start + offset
+    if (mappedEpisode > destination.episodes.end) continue
     return {
       anilistId: destination.anilistId,
       episode: mappedEpisode,
@@ -383,6 +537,12 @@ export async function findSourceMappingTo (destAnilistId, destEpisode) {
       const { source, destination } = rule
       if (destination.anilistId !== destAnilistId) continue
       if (destEp < destination.episodes.start || destEp > destination.episodes.end) continue
+      const destinationIsSingle = !destination.episodes.isOpenEnded &&
+        destination.episodes.start === destination.episodes.end
+      // A collapsed destination has multiple possible source episodes. Returning the first
+      // one would falsely bless a release with a different episode number, so only reverse
+      // a singleton source range where the inverse is unambiguous.
+      if (destinationIsSingle && source.episodes.start !== source.episodes.end) continue
       const offset = destEp - destination.episodes.start
       const sourceEpisode = source.episodes.start + offset
       if (sourceEpisode > source.episodes.end) continue

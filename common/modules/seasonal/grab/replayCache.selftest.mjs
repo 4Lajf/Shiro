@@ -6,7 +6,9 @@ import {
   installRelationsSnapshotForReplay,
   mapEpisode,
   parseRelationsText,
+  relationsReplaySnapshotFromText,
   resetRelationsCacheForTest,
+  snapshotRelationsSourceTextForReplay,
   snapshotRelationsForReplay
 } from './relations.js'
 import {
@@ -20,6 +22,144 @@ import {
 function restoreGlobal (key, descriptor) {
   if (descriptor) Object.defineProperty(globalThis, key, descriptor)
   else delete globalThis[key]
+}
+
+async function relationParserSelftest () {
+  const currentText = [
+    '::rules',
+    '# Aikatsu! -> later season',
+    '- ?|7205|15061:51-101 -> ?|7972|20181:1-51',
+    '# Repeat the source provider ids',
+    '- 33820|12478|21898:0 -> ~|~|~:1',
+    '# A bang creates a destination self-rule',
+    '- 41380|43367|116242:13-24 -> 44881|43883|127366:1-12!',
+    '# Source or destination AniList unknown: do not guess a map',
+    '- 1|2|?:1 -> 3|4|900:1',
+    '- 1|2|800:1 -> 3|4|?:1',
+    '# Unknown episode end is open; a no-dash range is exactly one episode',
+    '- 1|2|450:19-? -> 3|4|451:1-?',
+    '- 1|2|500:7 -> 3|4|600:1',
+    '# A many-to-one destination must not invent a reverse source episode',
+    '- 1|2|20595:11-12 -> 3|4|20752:1'
+  ].join('\n')
+  const parsed = parseRelationsText(currentText)
+
+  const aikatsu = parsed.rules[15061]?.[0]
+  assert.deepEqual(aikatsu?.source, {
+    malId: null,
+    kitsuId: 7205,
+    anilistId: 15061,
+    episodes: { start: 51, end: 101, isOpenEnded: false }
+  }, 'current upstream order is MAL|Kitsu|AniList, not Shiru\'s legacy colon order')
+  assert.equal(aikatsu?.destination.anilistId, 20181)
+  assert.equal(aikatsu?.destination.malId, null)
+
+  const repeated = parsed.rules[21898]?.[0]
+  assert.equal(repeated?.destination.anilistId, 21898, '`~` repeats the matching source provider id')
+  assert.equal(repeated?.destination.kitsuId, 12478)
+  assert.equal(parsed.rules[800], undefined, 'an unknown destination AniList id must not be guessed')
+  assert.equal(parsed.rules[900], undefined, 'an unknown source AniList id cannot be keyed safely')
+
+  const replacement = parsed.rules[127366]?.[0]
+  assert.equal(replacement?.source.anilistId, 127366, '`!` creates a replay-valid destination self-rule')
+  assert.deepEqual(replacement?.source.episodes, { start: 13, end: 24, isOpenEnded: false })
+  assert.equal(replacement?.destination.anilistId, 127366)
+
+  assert.deepEqual(parsed.rules[450]?.[0]?.source.episodes, {
+    start: 19,
+    end: Number.POSITIVE_INFINITY,
+    isOpenEnded: true
+  }, 'an unknown endpoint is open-ended')
+  assert.deepEqual(parsed.rules[500]?.[0]?.source.episodes, {
+    start: 7,
+    end: 7,
+    isOpenEnded: false
+  }, 'a single upstream episode is not an open-ended range')
+
+  const legacy = parseRelationsText('1:300:3|1-~ -> 2:400:4|10-~')
+  assert.equal(legacy.rules[300]?.[0]?.source.kitsuId, 3, 'legacy MAL:ANIList:Kitsu text remains supported')
+  assert.equal(legacy.rules[300]?.[0]?.destination.anilistId, 400)
+
+  const canonical = relationsReplaySnapshotFromText(currentText)
+  assert.equal(canonical?.version, RELATIONS_REPLAY_SNAPSHOT_VERSION)
+  assert.equal(canonical?.rules[450]?.[0]?.source.episodes.end, null,
+    'the pure artifact parser makes open source ranges JSON-safe')
+  assert.doesNotMatch(JSON.stringify(canonical), /Infinity/)
+
+  resetRelationsCacheForTest()
+  assert.equal(installRelationsSnapshotForReplay(canonical).ok, true)
+  assert.deepEqual(await mapEpisode(20595, 11), {
+    anilistId: 20752,
+    episode: 1,
+    originalAnilistId: 20595,
+    originalEpisode: 11
+  })
+  assert.deepEqual(await mapEpisode(20595, 12), {
+    anilistId: 20752,
+    episode: 1,
+    originalAnilistId: 20595,
+    originalEpisode: 12
+  }, 'a single destination episode folds the stated source range instead of incrementing past it')
+  assert.equal(await mapEpisode(20595, 13), null)
+  assert.equal(await findSourceMappingTo(20752, 1), null,
+    'a many-to-one range has no safe inverse for release acceptance')
+  assert.deepEqual(await mapEpisode(127366, 13), {
+    anilistId: 127366,
+    episode: 1,
+    originalAnilistId: 127366,
+    originalEpisode: 13
+  }, '`!` self rules apply through the normal lookup path')
+  resetRelationsCacheForTest()
+}
+
+async function relationSourceCaptureSelftest () {
+  resetRelationsCacheForTest()
+  const fetchedText = '# fetched source\n- 1|2|300:1-? -> 3|4|400:1-?\n'
+  const fetchDescriptor = Object.getOwnPropertyDescriptor(globalThis, 'fetch')
+  const storageDescriptor = Object.getOwnPropertyDescriptor(globalThis, 'localStorage')
+  Object.defineProperty(globalThis, 'fetch', {
+    configurable: true,
+    writable: true,
+    value: async () => ({ ok: true, text: async () => fetchedText })
+  })
+  Object.defineProperty(globalThis, 'localStorage', {
+    configurable: true,
+    writable: true,
+    value: { getItem: () => null, setItem: () => {} }
+  })
+  try {
+    await ensureRelations()
+    assert.equal(snapshotRelationsSourceTextForReplay(), fetchedText,
+      'only the exact successful fetch body is exportable as strict-source evidence')
+    assert.deepEqual(snapshotRelationsForReplay(), relationsReplaySnapshotFromText(fetchedText))
+
+    const replay = relationsReplaySnapshotFromText(fetchedText)
+    resetRelationsCacheForTest()
+    assert.equal(installRelationsSnapshotForReplay(replay).ok, true)
+    assert.equal(snapshotRelationsSourceTextForReplay(), null,
+      'an installed artifact must not masquerade as a freshly fetched source')
+
+    // Old browser cache JSON serializes Infinity as null. Loading it through the replay
+    // codec restores the live open endpoint without falsely claiming it was freshly fetched.
+    resetRelationsCacheForTest()
+    globalThis.localStorage.getItem = () => JSON.stringify({
+      rules: replay.rules,
+      titles: replay.titles,
+      fetchedAt: Date.now()
+    })
+    await ensureRelations()
+    assert.equal(snapshotRelationsSourceTextForReplay(), null)
+    assert.deepEqual(await mapEpisode(300, 99), {
+      anilistId: 400,
+      episode: 99,
+      originalAnilistId: 300,
+      originalEpisode: 99
+    }, 'a local JSON cache restores null-ended ranges to live Infinity endpoints')
+  } finally {
+    resetRelationsCacheForTest()
+    restoreGlobal('fetch', fetchDescriptor)
+    restoreGlobal('localStorage', storageDescriptor)
+  }
 }
 
 async function relationReplaySelftest () {
@@ -86,12 +226,14 @@ async function relationReplaySelftest () {
     const installed = installRelationsSnapshotForReplay(JSON.parse(JSON.stringify(snapshot)))
     assert.equal(installed.ok, true)
     assert.deepEqual(snapshotRelationsForReplay(), snapshot, 'open ranges survive JSON round-trip canonically')
-    assert.deepEqual(await mapEpisode(100, 99), {
+    assert.deepEqual(await mapEpisode(100, 12), {
       anilistId: 200,
-      episode: 111,
+      episode: 24,
       originalAnilistId: 100,
-      originalEpisode: 99
-    }, 'installed null-ended ranges must be restored to Infinity for mapping')
+      originalEpisode: 12
+    }, 'installed null-ended source ranges must be restored to Infinity for mapping')
+    assert.equal(await mapEpisode(100, 13), null,
+      'a finite destination range must not spill into invented later episodes')
     assert.deepEqual(await findSourceMappingTo(200, 14), {
       sourceAnilistId: 100,
       sourceEpisode: 2,
@@ -209,6 +351,8 @@ async function curatedSizeReplaySelftest () {
   }, 'per-row reset removes both measured and failed outcomes')
 }
 
+await relationParserSelftest()
+await relationSourceCaptureSelftest()
 await relationReplaySelftest()
 await curatedSizeReplaySelftest()
 console.log('relations and curated-size replay cache self-test passed')
