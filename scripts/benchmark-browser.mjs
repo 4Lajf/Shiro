@@ -9,13 +9,12 @@
  *
  * Ordering is the production comparator, not the probe's insertion order. `acceptedLedger`
  * is written in the order rows arrived from the hosts, which is meaningless to read — the
- * pick routinely sits deep inside it. Rows are re-sorted here with `compareWithSortEngine`,
- * the same function the torrent modal sorts with, so a position on the page means what the
- * same position means in the app. The picker's own choice is called out wherever it lands.
- *
- * **The modal's #1 and AutoGrab's pick are different questions and need not agree.** The
- * modal ranks for a person browsing a whole field; AutoGrab resolves one episode against a
- * target and takes the first row that satisfies it. A pick below #1 is ordinary, not a bug.
+ * pick routinely sits deep inside it. Rows are collapsed by infohash (same torrent found
+ * twice is one row), then re-sorted here with `compareWithSortEngine`, the same function
+ * the torrent modal sorts with, so a position on the page means what the same position
+ * means in the app. AutoGrab then takes that order's first row that clears its unattended
+ * gates (size ceiling, 6-seeder floor, no raw disc). A pick below #1 is still possible
+ * when those gates refuse the modal head; it should not be a different *kind* of winner.
  *
  * Scores are computed from what the probe recorded, through `formatScoreBreakdown`, so the
  * page and the app cannot drift. Whatever the ledger cannot supply is named on the page
@@ -44,6 +43,8 @@ import { fileURLToPath } from 'node:url'
 import { compareWithSortEngine, enrichResultScores, formatScoreBreakdown } from '../common/modules/seasonal/grab/sortEngine.js'
 import { buildQualityBreakdown, detectResolution, detectReleaseVersion } from '../common/modules/seasonal/grab/releaseQuality.js'
 import { markSupersededVersions } from '../common/modules/seasonal/grab/rankCandidates.js'
+import { sizeMeasuresOneFile, dedupeByIdentity } from '../common/modules/seasonal/grab/variety.js'
+import { mergeByHash } from '../common/modules/seasonal/grab/mergeByHash.js'
 
 const here = path.dirname(fileURLToPath(import.meta.url))
 const root = path.resolve(here, '..')
@@ -291,7 +292,10 @@ function badgesFor (r) {
   const bytes = formatBytes(r.size)
   if (bytes) {
     const eps = Number(r.episodesCovered)
-    push('b-size', bytes, eps > 1 ? `${eps} episodes — ${formatBytes(Number(r.size) / eps)} per episode` : 'total size')
+    const hint = sizeMeasuresOneFile(r)
+      ? 'size of the resolved file, not the torrent'
+      : eps > 1 ? `${eps} episodes — ${formatBytes(Number(r.size) / eps)} per episode` : 'total size'
+    push('b-size', bytes, hint)
   }
 
   if (r.group) push('b-group', r.group)
@@ -348,13 +352,48 @@ function sourceBlock (r) {
 /**
  * The accepted field in the order the torrent modal would show it.
  *
- * Rows arrive from `acceptedLedger` in host-response order, which carries no meaning, so it
- * is replaced by `compareWithSortEngine` — the modal's own comparator.
+ * Rows arrive from `acceptedLedger` in host-response order, which carries no meaning.
+ * Same torrent from two queries or two hosts is collapsed first (Nyaa seeder count
+ * wins over AnimeTosho `null`), then scored, then sorted. Title-fold dupes that survived
+ * the hash merge are dropped after the sort so the better-ranked copy stays.
  */
+function rankAcceptedField (rawAccepted) {
+  const merged = mergeByHash(
+    (rawAccepted || []).map((r) => ({ ...r, kind: r.kind || 'torrent' })),
+    []
+  )
+  try { markSupersededVersions(merged) } catch { /* a pool-level nicety, never fatal */ }
+  for (const r of merged) {
+    try { enrichResultScores(r, {}) } catch { /* a row the detectors cannot read still ranks */ }
+  }
+  merged.sort((a, b) => compareWithSortEngine(a, b, {}))
+  return dedupeByIdentity(merged)
+}
+
 function rankedTable (rows, pickedTitle) {
   if (!rows?.length) return '<p class="muted">Nothing was accepted.</p>'
+
+  /**
+   * A revision its own group has already replaced is not a candidate, it is the copy with
+   * the bug in it — so it is folded away rather than occupying a rank. Folded, not dropped:
+   * this is an audit tool, and a row you cannot reach is a row you cannot check.
+   *
+   * Only the *group's own* later revision hides a row. A v1 from another group is a
+   * different release and keeps its place, which is why nothing here reads the version
+   * number itself.
+   */
+  const superseded = rows.filter((r) => r.superseded && String(r.title || '') !== pickedTitle)
+  const visible = rows.filter((r) => !superseded.includes(r))
+
+  const foldedNote = superseded.length
+    ? `<details style="margin-bottom:10px"><summary>${num(superseded.length)} earlier revision${superseded.length === 1 ? '' : 's'} folded away — the same group published a higher one</summary>
+        <div class="scroll" style="max-height:320px"><table><tbody>${superseded.map((r) => `<tr>
+          <td><div class="mono">${esc(r.title)}</div><div>${badgesFor(r)}</div></td>
+        </tr>`).join('')}</tbody></table></div></details>`
+    : ''
+
   let pickSeen = false
-  const body = rows.map((r, i) => {
+  const body = visible.map((r, i) => {
     let isPick = false
     if (pickedTitle && !pickSeen && String(r.title || '') === pickedTitle) {
       isPick = true
@@ -372,7 +411,7 @@ function rankedTable (rows, pickedTitle) {
       <td class="right score nowrap">${esc(total)}</td>
     </tr>`
   }).join('')
-  return `<div class="scroll"><table><thead><tr>
+  return `${foldedNote}<div class="scroll"><table><thead><tr>
       <th class="right">#</th><th>Release</th><th class="right">Score</th>
     </tr></thead><tbody>${body}</tbody></table></div>`
 }
@@ -437,15 +476,7 @@ function runPage (probe, summary, nav) {
   const host = probe.hostRows || {}
   const title = probe.title || probe.english || `#${probe.id}`
 
-  // Score and order the field the way the app would. `kind` is what the sort engine tests to
-  // decide whether seeder health applies at all; the ledger omits it because every probed row
-  // is a torrent.
-  const accepted = rawAccepted.map((r) => ({ ...r, kind: r.kind || 'torrent' }))
-  try { markSupersededVersions(accepted) } catch { /* a pool-level nicety, never fatal */ }
-  for (const r of accepted) {
-    try { enrichResultScores(r, {}) } catch { /* a row the detectors cannot read still ranks */ }
-  }
-  const ranked = accepted.slice().sort((a, b) => compareWithSortEngine(a, b, {}))
+  const ranked = rankAcceptedField(rawAccepted)
 
   const pickedTitle = picked ? String(picked.title || '') : null
   const modalRank = pickedTitle ? ranked.findIndex((r) => String(r.title || '') === pickedTitle) + 1 : 0
@@ -541,7 +572,7 @@ ${banner}
   </div>
   <details>
     <summary>Axes the sort engine weighs that this ledger cannot supply</summary>
-    <table class="math"><tbody>${unavailableAxes(accepted).map(([axis, why]) =>
+    <table class="math"><tbody>${unavailableAxes(ranked).map(([axis, why]) =>
       `<tr><td><span class="tag warn">${esc(axis)}</span></td><td class="muted">${esc(why)}</td></tr>`).join('')}</tbody></table>
     <p class="muted" style="font-size:12px">Scores here are therefore comparable to each other but lower than the live
     app would compute for the same rows.</p>
@@ -830,12 +861,7 @@ function main () {
 
     // The index needs the pick's position in modal order too. Recomputed from a fresh copy
     // rather than shared with `runPage`, so neither can quietly reorder the other's array.
-    const accepted = (probe.acceptedLedger || probe.acceptedSample || [])
-      .map((r) => ({ ...r, kind: r.kind || 'torrent' }))
-    for (const r of accepted) {
-      try { enrichResultScores(r, {}) } catch { /* unreadable row still ranks */ }
-    }
-    const ranked = accepted.slice().sort((a, b) => compareWithSortEngine(a, b, {}))
+    const ranked = rankAcceptedField(probe.acceptedLedger || probe.acceptedSample || [])
     const pickedTitle = probe.productionSelection?.selected?.title || null
     const modalRank = pickedTitle ? ranked.findIndex((r) => String(r.title || '') === pickedTitle) + 1 : 0
 
@@ -847,7 +873,7 @@ function main () {
       missClass: probe.missClass || null,
       malRank: summary.malRank,
       members: summary.members,
-      accepted: accepted.length,
+      accepted: ranked.length,
       rejected: (probe.rejectLedger || probe.rejectSample || []).length,
       modalRank,
       picked: pickedTitle

@@ -74,6 +74,17 @@ export function mapTorrentioStream (stream) {
     remake: false,
     infoHash,
     size,
+    /**
+     * The 💾 figure describes the file `fileIdx` points at, not the torrent.
+     *
+     * Torrentio resolves a specific episode inside a release and reports that episode's
+     * bytes, so a complete-series pack arrives stating one episode's size — measured on
+     * Attack on Titan, `[Trix] … (S01-04 + OVAs) (COMPLETE)` reports 322 MB and
+     * `[Anime Time] … (Complete Collection)` 514 MB. The size-efficiency term then divided
+     * those by the pack's 25-episode span, so the row scored as though it delivered 0.06
+     * GiB an episode and outranked every honestly-measured release.
+     */
+    sizeIsPerFile: true,
     kind: 'torrent',
     host: 'torrentio',
     // Which file inside the torrent holds the episode; the client selects on it.

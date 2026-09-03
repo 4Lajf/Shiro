@@ -13,7 +13,7 @@ import assert from 'node:assert/strict'
 import { acceptCandidate, inQuietHours, groupLadder, configuredGroup, groupLadderRungs, groupLadderAt, groupAdmissibleNow, heldForGroupDetail } from './filters.js'
 import { isAiringOrJustFinished, airingWindowState, finishedCouldAirIn } from './airing.js'
 import { missingEpisodeList, runMissingSequence } from './runMissing.js'
-import { arrangeLadder, varietyProfile, sizeBand, isIdentifiable, crownBestRelease, dedupeByIdentity, episodeMinutesForSize, bytesPerEpisode, filmsCoveredFromTitle, VARIETY_TOP_N } from './variety.js'
+import { arrangeLadder, varietyProfile, sizeBand, isIdentifiable, crownBestRelease, dedupeByIdentity, episodeMinutesForSize, bytesPerEpisode, sizeMeasuresOneFile, filmsCoveredFromTitle, VARIETY_TOP_N } from './variety.js'
 import { isFansubGroup, fansubGroupsForShow, ensureFansubGroups, isValidFansubPayload, resetFansubGroupsForTest } from './fansubTier.js'
 import { detectSourceClass, detectCodec, detectAudio } from './releaseQuality.js'
 import { buildSearchQueries } from './searchQueries.js'
@@ -118,7 +118,7 @@ import { totalReleaseScore, compareReleaseCandidates, seederTier, preferenceRank
 import { classifyNsfwMode, hostsFor, HOST_LABELS, hostLabel } from './nsfwHosts.js'
 import { parseNyaaHtml, parseNyaaRssXml, nyaaHtmlUrl } from '../../../../electron/src/main/seasonal/nyaaHtmlParse.js'
 import { tokyoToshoUrl } from '../../../../electron/src/main/seasonal/tokyotoshoParse.js'
-import { torrentioUrl } from '../../../../electron/src/main/seasonal/torrentioParse.js'
+import { torrentioUrl, mapTorrentioStream } from '../../../../electron/src/main/seasonal/torrentioParse.js'
 import { detectReleaseLanguage, detectGroupLanguage, releaseLanguageLabel } from '../../anime/releaseLanguage.js'
 import { FANSUB_GROUPS } from './fansubGroups.js'
 // Pulls the `@/` alias graph — run this suite via scripts/shiru-node-hooks.mjs.
@@ -135,7 +135,7 @@ import {
 } from './cascadeSearch.js'
 import { collectDeadTorrentHashes, deadSwarmVerdict, DEAD_SWARM_MS, MAX_DEAD_RETRIES } from './hashRematch.js'
 import { toRankCandidate, markSupersededVersions } from './rankCandidates.js'
-import { pickAcceptableRelease, hasAcceptableRelease, listForeignMatches } from './pick.js'
+import { pickAcceptableRelease, hasAcceptableRelease, listForeignMatches, poolNeedsSeederScrape } from './pick.js'
 import { usenetDownloadReady } from './usenetReady.js'
 import {
   torrentSizeFromSeadexFiles,
@@ -1267,7 +1267,7 @@ ok('a revision only supersedes the same group and the same episode', () => {
   assert.deepEqual(rows.map((r) => r.superseded), [true, false, false, false])
 })
 
-ok('version boost beats fresher v1; better encode from another group still wins', () => {
+ok('a revision number scores nothing across groups; the group it belongs to still sinks its own older copy', () => {
   const oldV2 = {
     seeders: 10,
     trusted: true,
@@ -1284,8 +1284,26 @@ ok('version boost beats fresher v1; better encode from another group still wins'
     preferenceRank: 50,
     date: new Date()
   }
-  // Cross-group same encode: mild v2 boost (+8) > freshness cap (+5)
-  assert.ok(compareReleaseCandidates(oldV2, freshV1) < 0, 'v2 should beat fresher same-quality v1')
+  /**
+   * Cross-group, the revision number buys nothing.
+   *
+   * It used to buy +8 a step, which ranked releases from *different* groups on one group's
+   * private history: four attempts outscored getting it right once, for no property a viewer
+   * can see. With `version` at 0 these two are the same encode and freshness — the only term
+   * left between them — decides, so the newer upload wins.
+   */
+  assert.ok(
+    compareReleaseCandidates(freshV1, oldV2) < 0,
+    'with no version award, the fresher of two equal encodes wins regardless of revision'
+  )
+
+  // Within one group it is a real comparison, and that is where it is still spent: the copy
+  // its own group replaced carries `superseded` and sinks below the revision that replaced it.
+  const ownReplacement = { ...oldV2, title: '[Erai-raws] Show - 01v3 [1080p][AVC][AAC]', date: oldV2.date }
+  assert.ok(
+    compareReleaseCandidates(ownReplacement, { ...oldV2, superseded: true }) < 0,
+    'a superseded copy loses to the revision from its own group that replaced it'
+  )
 
   const otherHevc = {
     seeders: 10,
@@ -1299,6 +1317,29 @@ ok('version boost beats fresher v1; better encode from another group still wins'
     compareReleaseCandidates(otherHevc, oldV2) < 0,
     'other group HEVC v1 should still beat Erai AVC v2'
   )
+})
+
+ok('a ledger row still folds the same group\'s earlier revision', () => {
+  // The browse page ranks `acceptedLedger` objects, which store the group at the top
+  // level and the original span on `episodeNumber`. If the superseded pass only reads
+  // `parseObject` / `parsed`, every ledger row looks unattributed and v1 stays ranked.
+  const v1 = { title: '[Anipakku] Show (COMPLETE) [1080p]', group: 'Anipakku', episodeNumber: '' }
+  const v4 = { title: '[Anipakku] Show (COMPLETE) V4 [1080p]', group: 'Anipakku', episodeNumber: '' }
+  const other = { title: '[Trix] Show (COMPLETE) [1080p]', group: 'Trix', episodeNumber: '' }
+  markSupersededVersions([v1, v4, other])
+  assert.equal(v1.superseded, true)
+  assert.equal(v4.superseded, false)
+  assert.equal(other.superseded, false)
+})
+
+ok('a revision number does not appear as a scored axis', () => {
+  assert.equal(DEFAULT_ADVANCED_WEIGHTS.version, 0)
+  const rows = formatScoreBreakdown({
+    title: '[Anipakku] Show V4 [BD 1080p][HEVC x265 10bit]',
+    seeders: 10,
+    kind: 'torrent'
+  }).rows
+  assert.equal(rows.find((r) => /^v\d/.test(r.label)), undefined, JSON.stringify(rows.map((r) => r.label)))
 })
 
 ok('EAC3 scores above AAC and is not labeled AC3', () => {
@@ -2370,6 +2411,12 @@ ok('merging keeps the highest trust, whichever route found the release', () => {
   const [plain] = mergeByHash([{ infoHash: 'bb', kind: 'torrent' }], [{ infoHash: 'bb', kind: 'torrent' }])
   assert.equal(plain.trustLevel, 0)
   assert.equal(plain.trusted, false)
+
+  const [roles] = mergeByHash(
+    [{ infoHash: 'ee', kind: 'torrent', queryRoles: ['or_bare'], seeders: 202 }],
+    [{ infoHash: 'ee', kind: 'torrent', queryRoles: ['or_pack'], seeders: 202 }]
+  )
+  assert.deepEqual([...roles.queryRoles].sort(), ['or_bare', 'or_pack'])
 })
 
 ok('merging prefers an HTTP .torrent link over a magnet', () => {
@@ -7983,36 +8030,81 @@ await okAsync('a zero-seeder release is refused with a reason of its own', async
   assert.equal(r.pick.deadOnly, 1)
   assert.ok(r.skips.some((s) => s.reason === 'no_seeders'), 'the dead row must be reported as a skip')
 })
-await okAsync('an unknown seeder count is not treated as a thin swarm', async () => {
+await okAsync('an unknown seeder count yields to a healthy counted swarm', async () => {
   /**
-   * AnimeTosho, Tokyo Toshokan and SeaDex ship no swarm data at all. `Number(null)` is 0, so
-   * AutoGrab's minimum-seeder floor silently dropped every row from those feeds while the
-   * modal ranked them normally — the two disagreed on exactly those shows.
+   * AnimeTosho, Tokyo Toshokan and SeaDex ship no swarm data at all. Treating `null` as
+   * a strong swarm let AutoGrab take a likely-dead AT fansub over a 200-seed Nyaa row
+   * (Death Note: KamiFS `null` vs a BDRip with 202). Unmeasured stays eligible when it is
+   * the only option — refusing null would still drop every AT-only show.
    */
   const target = tgt({ nextEpisode: 1, latestAired: 1, titles: ['Some Movie'] })
   const mag = (c) => 'magnet:?xt=urn:btih:' + c.repeat(40)
   const items = [
-    // Unknown count, clearly the better release on every quality axis.
     { title: '[Good] Some Movie (BD 1080p FLAC)', seeders: null, infoHash: 'a'.repeat(40), link: mag('a'), host: 'animetosho' },
-    // Same resolution deliberately: the resolution gate sits above the seeder floor, so a
-    // 720p peer here would be filtered out first and the floor would never be exercised.
     { title: '[Meh] Some Movie (WEB 1080p AAC)', seeders: 40, infoHash: 'b'.repeat(40), link: mag('b'), host: 'nyaa' }
   ]
   const r = await pickAcceptableRelease(items, target, settings({ allowUntrustedDownloads: true }), {})
   assert.equal(r.ok, true)
-  assert.equal(r.pick.winner.releaseGroup, 'Good', 'an unmeasured row must stay eligible and win on quality')
+  assert.equal(r.pick.winner.releaseGroup, 'Meh', 'a counted swarm beats an unmeasured peer')
 
-  // Non-vacuous: an explicit 0 is still dead, so this is not simply accepting everything.
+  const onlyUnknown = await pickAcceptableRelease(
+    [items[0]], target, settings({ allowUntrustedDownloads: true }), {}
+  )
+  assert.equal(onlyUnknown.ok, true)
+  assert.equal(onlyUnknown.pick.winner.releaseGroup, 'Good', 'unmeasured stays eligible when nothing counted exists')
+
   const zeroed = await pickAcceptableRelease(
     [{ ...items[0], seeders: 0 }, items[1]], target, settings({ allowUntrustedDownloads: true }), {}
   )
   assert.equal(zeroed.pick.winner.releaseGroup, 'Meh', 'a known-zero swarm is still refused')
 
-  // And a measured-thin row is still passed over for a healthy one, as before.
   const thin = await pickAcceptableRelease(
     [{ ...items[0], seeders: 1 }, items[1]], target, settings({ allowUntrustedDownloads: true }), {}
   )
   assert.equal(thin.pick.winner.releaseGroup, 'Meh', 'the thin-swarm floor still applies to measured rows')
+})
+await okAsync('an unmeasured fansub does not beat a seeded ripper', async () => {
+  // Same shape as Death Note: KamiFS from AnimeTosho (`seeders: null`) claimed the
+  // fansub ladder slot while Erai-raws had 319 seeders.
+  const target = tgt({ nextEpisode: 1, latestAired: 37, titles: ['Death Note'] })
+  const mag = (c) => 'magnet:?xt=urn:btih:' + c.repeat(40)
+  const r = await pickAcceptableRelease([
+    {
+      title: '[KamiFS]_Death_Note_-_Complete_[MP4][1080P][H.264]',
+      seeders: null,
+      infoHash: 'a'.repeat(40),
+      link: mag('a'),
+      host: 'animetosho',
+      isBatch: true,
+      size: 40 * 1024 ** 3
+    },
+    {
+      title: '[Erai-raws] Death Note - 01 ~ 37 [1080p][BATCH]',
+      seeders: 319,
+      infoHash: 'b'.repeat(40),
+      link: mag('b'),
+      host: 'nyaa',
+      isBatch: true,
+      size: 12 * 1024 ** 3
+    }
+  ], target, settings({ allowUntrustedDownloads: true }), {})
+  assert.equal(r.ok, true)
+  assert.equal(r.pick.winner.releaseGroup, 'Erai-raws')
+})
+ok('AutoGrab scrapes blank seeders only when nothing counted remains', () => {
+  // A Nyaa row with a live swarm does not justify scraping every AnimeTosho null beside it.
+  assert.equal(poolNeedsSeederScrape([
+    { kind: 'torrent', seeders: 202 },
+    { kind: 'torrent', seeders: null }
+  ]), false)
+  assert.equal(poolNeedsSeederScrape([
+    { kind: 'torrent', seeders: null },
+    { kind: 'torrent', seeders: null }
+  ]), true)
+  // Counted rows that already failed (explicit 0 is dropped before this) leave only blanks.
+  assert.equal(poolNeedsSeederScrape([{ kind: 'torrent', seeders: null }]), true)
+  assert.equal(poolNeedsSeederScrape([{ kind: 'nzb', seeders: null }]), true)
+  assert.equal(poolNeedsSeederScrape([]), true)
 })
 ok('a pack is banded per episode, a film by its whole file', () => {
   /**
@@ -8302,7 +8394,59 @@ ok('the sort engine counts films the same way the size gate does', () => {
   // with arithmetic that did not produce it.
   const rows = formatScoreBreakdown(collection, { target: film }).rows
   const sizeRow = rows.find((r) => /^Size /.test(r.label))
-  assert.equal(sizeRow?.label, 'Size 2.5GiB/ep', JSON.stringify(rows.map((r) => r.label)))
+  // Two decimals, not one: at one decimal every sub-100 MiB figure printed as "0.1GiB/ep",
+  // which is where a Torrentio pack reporting a single file's bytes hid — the label read
+  // plausible while the division behind it was wrong by a factor of the pack's length.
+  assert.equal(sizeRow?.label, 'Size 2.45GiB/ep', JSON.stringify(rows.map((r) => r.label)))
+})
+
+ok('a Torrentio pack size is already one episode and is not divided again', () => {
+  // Attack on Titan probe-16498: Torrentio reported 322 MB for
+  // `[Trix] Shingeki no Kyojin (S01-04 + OVAs) (COMPLETE)` with episodesCovered 25.
+  // Dividing that by 25 produced 0.06 GiB/ep and +42 for being "efficient".
+  const GiB = 1024 ** 3
+  const fileBytes = 322.93 * 1e6
+  const pack = {
+    title: '[Trix] Shingeki no Kyojin (S01-04 + OVAs) (COMPLETE) [Dual Audio]',
+    size: fileBytes,
+    episodesCovered: 25,
+    sizeIsPerFile: true,
+    host: 'torrentio',
+    kind: 'torrent',
+    seeders: 16
+  }
+  assert.equal(bytesPerEpisode(pack), fileBytes)
+  assert.equal(sizeMeasuresOneFile(pack), true)
+
+  const viaFactory = toRankCandidate(
+    { title: pack.title, size: fileBytes, sizeIsPerFile: true, host: 'torrentio', seeders: 16 },
+    { releaseGroup: 'Trix' },
+    { target: { latestAired: 25 } }
+  )
+  assert.equal(viaFactory.sizeIsPerFile, true)
+  assert.equal(bytesPerEpisode(viaFactory), fileBytes)
+
+  // Old ledger rows recorded host but not the flag. Replay still must not divide.
+  const legacy = { ...pack }
+  delete legacy.sizeIsPerFile
+  assert.equal(sizeMeasuresOneFile(legacy), true)
+  assert.equal(bytesPerEpisode(legacy), fileBytes)
+
+  const nyaaPack = {
+    title: '[Trix] Shingeki no Kyojin (S01-04 + OVAs) (COMPLETE)',
+    size: 25 * 0.4 * GiB,
+    episodesCovered: 25,
+    host: 'nyaa',
+    kind: 'torrent'
+  }
+  assert.equal(sizeMeasuresOneFile(nyaaPack), false)
+  assert.equal(bytesPerEpisode(nyaaPack), 0.4 * GiB)
+
+  const sizeRow = formatScoreBreakdown(pack, { target: { duration: 24, latestAired: 25 } }).rows
+    .find((r) => /^Size /.test(r.label))
+  // 322 MB is one episode, so the label is ~0.30 GiB/ep, not 0.06.
+  assert.ok(sizeRow, JSON.stringify(formatScoreBreakdown(pack).rows.map((r) => r.label)))
+  assert.match(sizeRow.label, /^Size 0\.3\dGiB\/ep$/)
 })
 
 ok('Usenet is off under default AutoGrab settings', () => {
@@ -8912,6 +9056,17 @@ ok('movies drop the episode entirely', () => {
 ok('no id yields no url', () => {
   assert.equal(torrentioUrl({ episode: 1 }), '')
 })
+ok('Torrentio maps the 💾 figure as the resolved file, not the torrent', () => {
+  const item = mapTorrentioStream({
+    infoHash: 'abc',
+    fileIdx: 0,
+    title: '[Trix] Shingeki no Kyojin (S01-04 + OVAs) (COMPLETE)\nepisode.mkv\n👤 12 💾 322.93 MB ⚙️'
+  })
+  assert.equal(item.size, '322.93 MB')
+  assert.equal(item.sizeIsPerFile, true)
+  assert.equal(item.host, 'torrentio')
+  assert.equal(item.fileIdx, 0)
+})
 
 console.log('sort engine defaults')
 ok('the shipped ranking weighs file size, with no preset to supply it', () => {
@@ -9042,7 +9197,7 @@ ok('the fansub list knows groups from re-encoders', () => {
   // The distinction the slot depends on. fansubdb lists translation groups; Erai-raws,
   // SubsPlease and ASW re-mux a streaming service's subtitles and are not fansubs — if they
   // were listed, the reserved slot would go to the rows that already dominate the pool.
-  for (const g of ['Commie', 'Vodes', 'MTBB', 'UTW', 'Doki']) {
+  for (const g of ['Commie', 'Vodes', 'MTBB', 'MiniMTBB', 'UTW', 'Doki']) {
     assert.ok(isFansubGroup(g), `${g} should be a known fansub`)
   }
   for (const g of ['Erai-raws', 'SubsPlease', 'ASW', 'Judas', 'EMBER']) {
@@ -9088,6 +9243,7 @@ await okAsync('a failed refresh keeps the committed fansub list', async () => {
     const fresh = await ensureFansubGroups({ force: true })
     assert.equal(fresh.source, 'network')
     assert.ok(isFansubGroup('TotallyNewGroup'), 'a successful refresh replaces the set')
+    assert.ok(isFansubGroup('MiniMTBB'), 'local extras survive a refresh that never listed them')
 
     // Every way the network can fail must leave the committed list in force. An empty tier
     // does not announce itself — it silently turns the reserved slot off.
@@ -9331,25 +9487,80 @@ await okAsync('each size band steers AutoGrab to a different release', async () 
   assert.ok(manualPick.item.title.startsWith('[UStd]'), `manual+size should prefer standard untrusted, got ${manualPick.item?.title}`)
 })
 
-await okAsync('AutoGrab takes ladder row 1, not the comparator winner', async () => {
-  // The disagreement this whole branch exists to end. The two paths shared a comparator and
-  // then diverged over what they did with its output — the modal rearranged its head while
-  // AutoGrab took the raw winner — so "AutoGrab took something that is not at the top of the
-  // list you were shown" was structural. Both arrange now, and AutoGrab takes the first row.
+await okAsync('AutoGrab takes the sort-engine winner, not a fansub ladder slot', async () => {
+  // The modal rearranges its head so a person can reach a fansub from the first screen.
+  // AutoGrab used to consume that layout and download Commie because section 3 claimed
+  // first, while Erai-raws outscored it on every axis the list already showed.
   const MB = 1000 * 1000
   const target = tgt({ nextEpisode: 4, latestAired: 12, titles: ['Some Show'] })
   const items = [
-    // Outscores the fansub on every axis a comparator can see: more seeders, trusted, a
-    // ripper the score likes. Section 5 is still below section 3.
     nyaa({ title: '[Erai-raws] Some Show - 04 [1080p]', infoHash: 'r1', seeders: 900, size: 1400 * MB }),
-    // Healthy enough for an unattended grab — AutoGrab keeps the seed-health floor that the
-    // modal drops, so a 1-seed fansub is selectable by a person and still not auto-taken.
     nyaa({ title: '[Commie] Some Show - 04 [1080p]', infoHash: 'f1', seeders: 40, size: 1300 * MB }),
     nyaa({ title: '[Other] Some Show - 04 [1080p]', infoHash: 'o1', seeders: 400, size: 1350 * MB })
   ]
   const res = await pickAcceptableRelease(items, target, settings({ autoGrabSize: 'standard' }), {})
   assert.equal(res.ok, true)
-  assert.ok(res.item.title.startsWith('[Commie]'), `ladder should decide, got ${res.item.title}`)
+  assert.ok(res.item.title.startsWith('[Erai-raws]'), `sort winner should decide, got ${res.item.title}`)
+})
+
+await okAsync('the same torrent found twice is one pick', async () => {
+  // Death Note Nyaa 1193069 arrived as or_bare and or_pack, identical hash and score.
+  const GiB = 1024 ** 3
+  const target = tgt({ nextEpisode: 1, latestAired: 37, titles: ['Death Note'] })
+  const hash = '263611b70841a768436e71e6e05c6faa1e78ff29'
+  const body = {
+    title: 'Death Note [BDRip 1080p][HEVC x265 10bit][Dual-Audio]',
+    infoHash: hash,
+    seeders: 202,
+    size: 5.7 * GiB,
+    isBatch: true,
+    host: 'nyaa',
+    link: 'https://nyaa.si/download/1193069.torrent',
+    guid: 'https://nyaa.si/view/1193069'
+  }
+  const res = await pickAcceptableRelease(
+    [
+      { ...body, queryRoles: ['or_bare'] },
+      { ...body, queryRoles: ['or_pack'] }
+    ],
+    target,
+    settings({ allowUntrustedDownloads: true, autoGrabSize: 'standard' }),
+    {}
+  )
+  assert.equal(res.ok, true)
+  assert.equal(res.item.infoHash, hash)
+  assert.equal(res.pick.ranked.filter((r) => r.title === body.title).length, 1)
+})
+
+await okAsync('default size refuses a huge fansub pack in favour of an in-band encode', async () => {
+  // Attack on Titan: MTBB's 98 GiB pack claimed the fansub slot while MiniMTBB sat in
+  // band and outscored it. The shipped default is `standard`; a ceiling that high is
+  // exactly what autoGrabSize is for.
+  const GiB = 1024 ** 3
+  const target = tgt({ nextEpisode: 1, latestAired: 25, titles: ['Some Show'] })
+  const res = await pickAcceptableRelease(
+    [
+      nyaa({
+        title: '[MTBB] Some Show (BD 1080p FLAC)',
+        infoHash: 'mtbb',
+        seeders: 80,
+        size: 98 * GiB,
+        isBatch: true
+      }),
+      nyaa({
+        title: '[MiniMTBB] Some Show (BD 1080p HEVC)',
+        infoHash: 'mini',
+        seeders: 40,
+        size: 5.7 * GiB,
+        isBatch: true
+      })
+    ],
+    target,
+    settings({ autoGrabSize: DEFAULT_SEASONAL.autoGrabSize, allowUntrustedDownloads: true }),
+    {}
+  )
+  assert.equal(res.ok, true)
+  assert.ok(res.item.title.startsWith('[MiniMTBB]'), `default size should take MiniMTBB, got ${res.item.title}`)
 })
 
 await okAsync('AutoGrab refuses everything above the size ceiling rather than downgrading', async () => {

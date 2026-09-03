@@ -92,6 +92,9 @@
  * @property {boolean} remake
  * @property {string} infoHash
  * @property {string} [size]
+ * @property {boolean} [sizeIsPerFile] `size` measures the one episode file inside the
+ *   torrent rather than the whole torrent. Torrentio resolves a specific episode and reports
+ *   that file's bytes, so dividing it by the pack's episode span counts the division twice.
  * @property {'torrent' | 'nzb'} [kind]
  * @property {string} [nzbUrl]
  * @property {string} [toshoUrl] AnimeTosho listing page — carries third-party mirror links

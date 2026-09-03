@@ -9,10 +9,10 @@
  *   - SeaDex, gated on alive
  *   - The group pinned in settings (a standing wish, weaker than either of the above)
  * Soft in the weighted score:
- *   - Mild version + freshness (newer upload) — version step > freshness so fixed
- *     releases beat late re-uploads of older sources; other groups' better v1 can still win
+ *   - Freshness (newer upload). Revision number is not scored: it is one group's private
+ *     history, and `supersededPenalty` already sinks the copy that group replaced.
  * Soft/implicit at the end:
- *   - Higher version → newer date → raw seeder count
+ *   - Same-group higher revision → newer date → raw seeder count
  *
  * There is deliberately **no** "same fansub, higher revision always wins" gate: it made the
  * comparator non-transitive, so `Array.sort` returned different orders for the same rows in
@@ -25,7 +25,7 @@
 import { parseEpisodeField } from './episodeField.js'
 import { releaseSeasonSpan } from './titleNormalize.js'
 // Safe: `variety.js` imports only `releaseQuality.js`, never this module, so no cycle.
-import { sizeBand, bytesPerEpisode, episodeMinutesForSize, sizeBandScale, isFilmTarget, filmsCoveredFromTitle, SIZE_BAND_NAMES } from './variety.js'
+import { sizeBand, bytesPerEpisode, sizeMeasuresOneFile, episodeMinutesForSize, sizeBandScale, isFilmTarget, filmsCoveredFromTitle, SIZE_BAND_NAMES } from './variety.js'
 import { foldGroupFamily } from './groupFold.js'
 import {
   scoreReleaseQuality,
@@ -127,10 +127,19 @@ export const DEFAULT_ADVANCED_WEIGHTS = {
   seeders: 12,
   deadPenalty: -150,
   /**
-   * Per revision above v1 (v2=+N, v3=+2N). Mild — must not beat codec/source gaps,
-   * but should beat freshness / seeder noise so fixed releases win.
+   * Per revision above v1 (v2=+N, v3=+2N). **Zero, deliberately.**
+   *
+   * A revision number is a statement about one group's own history, not about quality: it
+   * says this group published the same release before and corrected it. Scoring it compared
+   * releases across groups on it, so a group that shipped four attempts outranked a group
+   * that got it right once — Attack on Titan handed a v4 `+24` over every v1 in the pool for
+   * no property a viewer can see.
+   *
+   * Within a group the comparison is real, and `supersededPenalty` below already makes it:
+   * the copy its own group replaced sinks. That is the whole of what a version number can
+   * honestly decide, so it is the only place it is spent.
    */
-  version: 8,
+  version: 0,
   /** Cap for newer-upload soft boost (weaker than one version step). */
   freshness: 5,
   /**
@@ -573,9 +582,9 @@ export function compareWithSortEngine (a, b, opts = {}) {
   //   MTBB v1 (102)        >  Sokudo AV1 (51)         [score]
   //   MTBB v2 (3)          <  Sokudo AV1 (51)         [score]  ← cycle
   //
-  // The preference itself is preserved: release version is already a scored term, so a v2
-  // still outranks its own v1 when nothing else separates them. What it no longer does is
-  // beat a release that is better on every other axis.
+  // Same-group revisions are a property of the pool (`supersededPenalty`), not a scored
+  // term and not a cross-group tiebreak. A v4 from one group is not a better encode than
+  // a v1 from another; it is the fourth time that group published the same episode.
 
   let sa = computeRankScore(a, scoreOpts)
   let sb = computeRankScore(b, scoreOpts)
@@ -616,10 +625,15 @@ export function compareWithSortEngine (a, b, opts = {}) {
   }
   if (sb !== sa) return sb - sa
 
-  // Cross-group / equal score: higher revision, then newer upload (newer source signal)
-  const va = detectReleaseVersion(a.title, a.parseObject)
-  const vb = detectReleaseVersion(b.title, b.parseObject)
-  if (va !== vb) return vb - va
+  // Same group only. Across groups a revision number is one group's private history and
+  // must not decide the order; within a group it is the remaining signal once scores tie,
+  // for the case where the pool-level superseded mark did not fire (different episode
+  // keys, missing group on one side).
+  if (releaseGroupKey(a) && releaseGroupKey(a) === releaseGroupKey(b)) {
+    const va = detectReleaseVersion(a.title, a.parseObject)
+    const vb = detectReleaseVersion(b.title, b.parseObject)
+    if (va !== vb) return vb - va
+  }
 
   const dateDelta = releaseDateMs(b) - releaseDateMs(a)
   if (dateDelta) return dateDelta
@@ -678,6 +692,7 @@ function releaseGroupKey (r) {
     r?.parseObject?.release_group ||
     r?.parseObject?.releaseGroup ||
     r?.releaseGroup ||
+    r?.group ||
     // AutoGrab candidates keep the parse under `parsed`. Without this the group-affinity
     // key and the same-group version gate both read empty for every one of them, so a
     // recorded preference could never match anything.
@@ -784,6 +799,30 @@ export function episodesCovered (r, target = null) {
 const GIB = 1024 ** 3
 
 /**
+ * Bytes per episode the size-efficiency term actually scores, so the label cannot state
+ * a different figure.
+ *
+ * Prefers the span the candidate already carries (`toRankCandidate` resolved it from the
+ * original parse). Recomputing from `parseObject` is the fallback for a bare `{ title,
+ * size }` and for film collections whose count lives only in the title. Torrentio sizes
+ * skip the division: they already measure one file.
+ *
+ * @param {any} result
+ * @param {any} [target]
+ * @returns {number}
+ */
+function bytesPerEpisodeForScore (result, target = null) {
+  const bytes = Number(result?.size) || 0
+  if (bytes <= 0) return 0
+  if (sizeMeasuresOneFile(result)) return bytes
+  const carried = Number(result?.episodesCovered)
+  const span = Number.isFinite(carried) && carried > 0
+    ? carried
+    : Math.max(1, episodesCovered(result, target))
+  return bytes / span
+}
+
+/**
  * Reward releases that are small for what they are.
  *
  * Nothing in the score used to look at file size at all, so a 4.2 GiB MTBB encode and an
@@ -804,13 +843,11 @@ export function sizeEfficiencyPoints (result, weights = DEFAULT_ADVANCED_WEIGHTS
   if (!weight) return 0
   const bytes = Number(result?.size) || 0
   if (bytes <= 0) return 0
-  const perEpisode = bytes / Math.max(1, episodesCovered(result, target))
-  // Scale the 24-minute TV ceilings by runtime — a 4 GiB movie encode is efficient, not a remux.
+  const perEpisode = bytesPerEpisodeForScore(result, target)
+  // Scale the 24-minute TV ceilings by runtime. A 4 GiB movie encode is efficient, not a remux.
   const scale = sizeBandScale(episodeMinutesForSize(target))
   // Implausibly small means the metadata is wrong, not that the encode is brilliant.
-  // Torrentio reports pack sizes unreliably — a "1080p S01 batch" came back as 173 MiB,
-  // which is 14 MiB an episode, and the size bonus promoted it straight to the top of the
-  // list. Below this floor the release is scored as if size were unknown.
+  // Below this floor the release is scored as if size were unknown.
   if (perEpisode < 80 * 1024 * 1024 * scale) return 0
   // Bands for a 1080p episode at the media's runtime. An efficient modern encode lands near
   // 0.5 GiB×scale, a WEB rip near 1.4×scale, and anything past 3×scale GiB is a remux.
@@ -965,7 +1002,9 @@ export function formatScoreBreakdown (result, opts = {}) {
   const ver = detectReleaseVersion(result.title, result.parseObject)
   if (ver > 1) {
     const step = Number(w.version) || DEFAULT_ADVANCED_WEIGHTS.version
-    rows.push({ label: `v${ver}`, points: (ver - 1) * step })
+    // Weight is zero on purpose. A 0-point "v4" row on the page would look like the
+    // axis still decides something.
+    if (step) rows.push({ label: `v${ver}`, points: (ver - 1) * step })
   }
 
   const freshCap = Number(w.freshness) || DEFAULT_ADVANCED_WEIGHTS.freshness
@@ -976,9 +1015,10 @@ export function formatScoreBreakdown (result, opts = {}) {
 
   const sizePts = sizeEfficiencyPoints(result, w, opts.target)
   if (sizePts) {
-    const eps = episodesCovered(result, opts.target)
-    const perEp = (Number(result.size) || 0) / Math.max(1, eps) / GIB
-    rows.push({ label: `Size ${perEp.toFixed(1)}GiB/ep`, points: sizePts })
+    // Same division the points were computed from, so the label cannot state a figure the
+    // score did not use.
+    const perEp = bytesPerEpisodeForScore(result, opts.target) / GIB
+    rows.push({ label: `Size ${perEp.toFixed(2)}GiB/ep`, points: sizePts })
   }
 
   const seedPts = seedHealthPoints(result, w)

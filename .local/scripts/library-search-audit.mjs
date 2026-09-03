@@ -27,6 +27,7 @@ import fs from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { createHash } from 'node:crypto'
+import { classifyProbeGates } from './probe-gates.mjs'
 
 const __filename = fileURLToPath(import.meta.url)
 const __dirname = path.dirname(__filename)
@@ -112,6 +113,8 @@ const {
 const { seasonalManifestDeliverySelection } = await import('../common/modules/seasonal/grab/deliveryPlan.js')
 const { default: parseTorrent } = await import('parse-torrent')
 const { pickAcceptableRelease } = await import('../common/modules/seasonal/grab/pick.js')
+const { mergeByHash: mergeHostRows } = await import('../common/modules/seasonal/grab/mergeByHash.js')
+const { DEFAULT_SEASONAL } = await import('../common/modules/seasonal/defaults.js')
 const { mapTsukihimeTorrent } = await import('../electron/src/main/seasonal/tsukihimeParse.js')
 const { markEpisodeAddressed, tsukihimeRequestLadder } = await import('../common/modules/seasonal/grab/cascadeSearch.js')
 const { classifyNsfwMode } = await import('../common/modules/seasonal/grab/nsfwHosts.js')
@@ -172,28 +175,22 @@ const SHORT_TITLE_YEARS = fs.existsSync(SHORT_TITLE_YEARS_PATH)
   : {}
 
 const DEFAULT_SETTINGS = {
+  ...DEFAULT_SEASONAL,
   enabled: true,
-  homeMode: 'seasonal',
-  scheduleView: 'week',
-  listStatuses: ['CURRENT'],
-  groups: ['SubsPlease', 'Erai-raws', 'ASW'],
-  trustedFirst: true,
-  allowRemake: true,
-  allowUntrustedDownloads: true,
-  resolution: '1080',
-  pollIntervalSec: 300,
-  quietHours: null,
   autoGrab: true,
-  perShow: {},
-  blacklistGroups: [],
+  // Library / context-menu grab of a catalogue show: untrusted allowed, size still the
+  // shipped default. Spreading DEFAULT_SEASONAL is how a settings change (autoGrabSize,
+  // sort engine, groups) reaches the pick without this object drifting again.
+  allowUntrustedDownloads: true,
+  listStatuses: ['CURRENT'],
   // Coverage measures findability when the user allows adult/hentai — matches
   // production cascade with adult:hentai, not the blocked-adult empty case.
   adult: 'hentai'
 }
 
-// This probe deliberately measures first-episode search discovery with relaxed filters. It
-// is not an AutoGrab delivery simulation; the immutable label travels with every row so a
-// report cannot silently call it a whole-series or actual-policy benchmark.
+// Discovery still uses relaxed accept. The production picker honours DEFAULT_SEASONAL
+// (autoGrabSize, sort engine, groups) plus the overlays above, so a settings change
+// reaches AutoGrab without this object drifting again.
 const BENCHMARK_SCOPE = 'episode_one_modal_discovery_relaxed'
 const TARGET_BUILDER_VERSION = 'audit-target-v2'
 
@@ -1355,7 +1352,7 @@ async function runOrEscalate (specs, target, { gapMs = GAP_MS, dry = false, doma
   for (let i = 0; i < specs.length; i++) {
     const part = await runQueries([specs[i]], { gapMs: 0, dry, domain, category })
     queryHits.push(...part.queryHits)
-    merged = merged.concat(part.items)
+    merged = mergeByHash(merged, part.items, specs[i].role)
     if (!dry && stoppedAt == null) {
       const ranked = await rankAccept(merged, target, DEFAULT_SETTINGS)
       if (ranked.accepted.filter((a) => !a.isPack).length >= 1) {
@@ -1510,7 +1507,7 @@ async function rankAccept (items, target, settings) {
       // as a batch, which silently drops that show's groups from the coverage count.
       isPack: parseEpisodeField(parsed.episodeNumber).single == null,
       trusted: !!item.trusted,
-      seeders: item.seeders || 0,
+      seeders: item.seeders ?? null,
       resolution: String(parsed.videoResolution || '').replace(/p$/i, '') || '',
       // Bytes, because that is what the size term consumes; nyaa states a display string
       // ("1.4 GiB") and AnimeTosho a byte count, and `sizeToBytes` is the app's own reader
@@ -1518,6 +1515,9 @@ async function rankAccept (items, target, settings) {
       // indexer actually said rather than re-deriving it.
       size: sizeToBytes(item.size),
       sizeText: item.size ? String(item.size) : null,
+      // Torrentio states the bytes of the file it resolved, not of the torrent. Recorded so
+      // a replay does not divide an already-per-episode figure by the pack's length again.
+      sizeIsPerFile: !!item.sizeIsPerFile,
       date: item.pubDate ?? item.date ?? null,
       // Recorded rather than left to be recomputed downstream: it needs the *original*
       // parse, whose episode span is overwritten with the resolved episode a few lines up,
@@ -1556,6 +1556,7 @@ function selectedCandidateRecord (outcome, target = null) {
     resolution: String(parsed.videoResolution || '').replace(/p$/i, '') || '',
     size: sizeToBytes(item.size),
     sizeText: item.size ? String(item.size) : null,
+    sizeIsPerFile: !!item.sizeIsPerFile,
     date: item.pubDate ?? item.date ?? null,
     episodesCovered: episodesCovered({ title: item.title, parseObject: parsed }, target),
     episodeNumber: parsed.episodeNumber ?? null,
@@ -2036,6 +2037,7 @@ async function probeEntry (entry, { dry = false, resolveMedia = null, progressDi
   }
   if (mediaStatus === 'NOT_YET_RELEASED' || mediaStatus === 'CANCELLED') {
     const status = mediaStatus === 'CANCELLED' ? 'cancelled' : 'not_yet_released'
+    console.log(`CHECK ${entry.id} ${entry.title?.romaji || entry.id} SKIP ${status}`)
     console.log(`\n▶ ${entry.id} · ${entry.title?.romaji || entry.id} · ${status} (AniList ${mediaStatus}) — skipped`)
     return {
       id: entry.id,
@@ -2096,6 +2098,7 @@ async function probeEntry (entry, { dry = false, resolveMedia = null, progressDi
   })
   const budgetSpecs = orSpecs
 
+  console.log(`CHECK ${entry.id} ${budgetTarget.displayTitle} ep ${episode}`)
   console.log(`\n▶ ${entry.id} · ${budgetTarget.displayTitle} · ep ${episode} · ${entry.listStatus}`)
   if (nsfwMode !== 'sfw') console.log(`  nsfwMode=${nsfwMode} tracker=${trackerDomain}`)
   console.log(`  stems(budget): ${budgetTarget.searchQueries.join(' | ')}`)
@@ -2208,13 +2211,13 @@ async function probeEntry (entry, { dry = false, resolveMedia = null, progressDi
   // Record the real picker outcome over the same frozen candidate pool. The broader
   // accepted ledger still matters (modal users can choose any row), but this makes the
   // benchmark answer the narrower question "what would this policy actually select?".
-  const pickerItems = [
-    ...(budgetRun.items || []),
-    ...toshoItems,
-    ...torrentioItems,
-    ...extendedItems,
-    ...(seadexNamed.length ? seadexNamed : seadexNyaaShaped)
-  ]
+  const pickerItems = mergeHostRows(
+    mergeHostRows(
+      mergeHostRows(budgetRun.items || [], toshoItems),
+      torrentioItems
+    ),
+    mergeHostRows(extendedItems, seadexNamed.length ? seadexNamed : seadexNyaaShaped)
+  )
   let productionSelection
   try {
     const pick = await pickAcceptableRelease(pickerItems, budgetTarget, DEFAULT_SETTINGS, {})
@@ -2861,7 +2864,13 @@ async function main () {
       JSON.stringify(result, null, 2)
     )
     writeProgressMd(args.progress, lib, catalog)
+    const gate = classifyProbeGates(result)
     console.log(`\nSaved probe-${entry.id}.json · status=${result.status} miss=${result.missClass}`)
+    console.log(
+      `RESULT ${result.id} ${String(gate.outcome).toUpperCase()} ` +
+      `accept=${gate.accept} pick=${gate.pick} title=${gate.title} files=${gate.files} ` +
+      `why=${gate.why}`
+    )
     return result
   }
 

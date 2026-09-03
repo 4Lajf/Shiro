@@ -334,6 +334,27 @@ export function isIdentifiable (candidate) {
 }
 
 /**
+ * Whether `size` is already one episode's bytes.
+ *
+ * Torrentio resolves a specific file inside the torrent and reports that file's size, not
+ * the torrent's. Dividing that figure by the pack span counts the division twice and hands
+ * a complete-series row a per-episode size ~25× better than it earned — measured on Attack
+ * on Titan, `[Trix] … (S01-04 + OVAs) (COMPLETE)` arrived as 322 MB covering 25 episodes.
+ *
+ * The explicit flag is the source of truth (`mapTorrentioStream` sets it). `host ===
+ * 'torrentio'` is the fallback so a ledger written before the flag existed still scores
+ * honestly on replay, which is what the live browse page does with every probe so far.
+ *
+ * @param {any} candidate
+ * @returns {boolean}
+ */
+export function sizeMeasuresOneFile (candidate) {
+  if (candidate?.sizeIsPerFile || candidate?.item?.sizeIsPerFile) return true
+  const host = candidate?.host || candidate?.item?.host
+  return host === 'torrentio'
+}
+
+/**
  * Size per episode — a pack's total divided by what it covers.
  *
  * Exported because `sortEngine.js` needs the same arithmetic for the download-size
@@ -345,6 +366,7 @@ export function isIdentifiable (candidate) {
 export function bytesPerEpisode (candidate) {
   const size = Number(candidate?.size)
   if (!Number.isFinite(size) || size <= 0) return 0
+  if (sizeMeasuresOneFile(candidate)) return size
   const eps = Number(candidate?.episodesCovered)
   return Number.isFinite(eps) && eps > 1 ? size / eps : size
 }
