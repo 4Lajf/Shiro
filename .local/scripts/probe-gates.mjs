@@ -1,0 +1,217 @@
+/**
+ * Gate a probed entry the way the live dashboards count it.
+ *
+ * Discovery `ok` only means the matcher accepted a row. That is not enough for the
+ * percentage on the certification window: an entry counts only when every applicable
+ * gate is PASS — AutoGrab picked something, the independent title oracle does not
+ * contradict show/season/episode, and the selected torrent files independently prove
+ * the delivery (or, when no `.torrent` could be fetched, the title oracle itself is
+ * `verified`).
+ */
+export const GATE_METRIC = 'certified_grab'
+
+const SKIP = new Set(['skipped', 'not_yet_released', 'cancelled'])
+
+function fileVerdict (probe) {
+  const block = probe?.productionSelection?.selectedFileVerification
+  if (!block) return null
+  if (block.verification?.verdict) return block.verification.verdict
+  if (block.fetchStatus === 'unavailable') return 'unavailable'
+  return null
+}
+
+function selectedFileName (probe) {
+  const files = probe?.productionSelection?.selectedFileVerification?.verification?.selectedFiles
+  const hit = Array.isArray(files) ? files.find((f) => f?.video) : null
+  const pathName = String(hit?.path || '')
+  return pathName.split('/').pop() || pathName || null
+}
+
+export function compactGate (gate) {
+  return {
+    outcome: gate.outcome,
+    accept: gate.accept,
+    pick: gate.pick,
+    title: gate.title,
+    files: gate.files,
+    why: gate.why
+  }
+}
+
+/**
+ * @param {any} probe
+ * @returns {{
+ *   outcome: 'certified'|'failed'|'unproven'|'official'|'skipped',
+ *   accept: 'pass'|'fail'|'skip',
+ *   pick: 'pass'|'fail'|'skip',
+ *   title: 'pass'|'fail'|'unproven'|'skip',
+ *   files: 'pass'|'fail'|'unproven'|'unavailable'|'skip',
+ *   titleVerdict: string|null,
+ *   fileVerdict: string|null,
+ *   pickTitle: string|null,
+ *   fileName: string|null,
+ *   conflicts: string[],
+ *   why: string
+ * }}
+ */
+export function classifyProbeGates (probe) {
+  const status = String(probe?.status || 'other')
+  const empty = {
+    titleVerdict: null,
+    fileVerdict: null,
+    pickTitle: null,
+    fileName: null,
+    conflicts: []
+  }
+  if (SKIP.has(status)) {
+    return { outcome: 'skipped', accept: 'skip', pick: 'skip', title: 'skip', files: 'skip', why: status, ...empty }
+  }
+  if (status === 'official_upload') {
+    return {
+      outcome: 'official',
+      accept: 'fail',
+      pick: 'skip',
+      title: 'skip',
+      files: 'skip',
+      why: 'studio upload, no torrent grab',
+      ...empty
+    }
+  }
+
+  const accept = (status === 'ok' || status === 'fixed') ? 'pass' : 'fail'
+  if (accept === 'fail') {
+    return {
+      outcome: 'failed',
+      accept: 'fail',
+      pick: 'fail',
+      title: 'skip',
+      files: 'skip',
+      why: probe?.missClass || status,
+      ...empty
+    }
+  }
+
+  const pickBlock = probe?.productionSelection
+  const pickOk = !!pickBlock?.ok && !!pickBlock?.selected
+  if (!pickOk) {
+    return {
+      outcome: 'failed',
+      accept: 'pass',
+      pick: 'fail',
+      title: 'skip',
+      files: 'skip',
+      why: pickBlock?.reason || 'no AutoGrab pick',
+      ...empty
+    }
+  }
+
+  const pickTitle = String(pickBlock.selected.title || '')
+  const titleVerdict = pickBlock?.verification?.verdict || null
+  const titleConflicts = Array.isArray(pickBlock?.verification?.conflicts) ? pickBlock.verification.conflicts : []
+  const title = titleVerdict === 'contradicted' || titleConflicts.length
+    ? 'fail'
+    : titleVerdict === 'verified' ? 'pass' : 'unproven'
+  const fv = fileVerdict(probe)
+  const fileConflicts = Array.isArray(pickBlock?.selectedFileVerification?.verification?.conflicts)
+    ? pickBlock.selectedFileVerification.verification.conflicts
+    : []
+  const files = fv === 'contradicted' || fileConflicts.length
+    ? 'fail'
+    : fv === 'verified' ? 'pass'
+      : fv === 'unavailable' || !fv ? 'unavailable'
+        : 'unproven'
+  const fileName = selectedFileName(probe)
+  const conflicts = [...new Set([...titleConflicts, ...fileConflicts])]
+
+  let outcome = 'unproven'
+  let why = ''
+  if (title === 'fail') {
+    outcome = 'failed'
+    why = `title ${conflicts.join(',') || 'contradicted'}`
+  } else if (files === 'fail') {
+    outcome = 'failed'
+    why = `files ${conflicts.join(',') || 'contradicted'}`
+  } else if (files === 'pass') {
+    outcome = 'certified'
+    why = title === 'pass' ? 'title + files' : 'files prove delivery'
+  } else if (files === 'unavailable' && title === 'pass') {
+    outcome = 'certified'
+    why = 'title verified, no torrent to open'
+  } else {
+    outcome = 'unproven'
+    why = files === 'unavailable'
+      ? 'no torrent fetched; title did not independently verify'
+      : 'accepted, not independently proven'
+  }
+
+  return {
+    outcome,
+    accept: 'pass',
+    pick: 'pass',
+    title,
+    files,
+    titleVerdict,
+    fileVerdict: fv,
+    pickTitle,
+    fileName,
+    conflicts,
+    why
+  }
+}
+
+export function emptyGateCounts () {
+  return {
+    probed: 0,
+    certified: 0,
+    failed: 0,
+    unproven: 0,
+    official: 0,
+    skipped: 0,
+    accept: { pass: 0, fail: 0, skip: 0 },
+    pick: { pass: 0, fail: 0, skip: 0 },
+    title: { pass: 0, fail: 0, unproven: 0, skip: 0 },
+    files: { pass: 0, fail: 0, unproven: 0, unavailable: 0, skip: 0 }
+  }
+}
+
+export function addGateCounts (counts, gate) {
+  counts.probed++
+  counts[gate.outcome]++
+  counts.accept[gate.accept]++
+  counts.pick[gate.pick]++
+  counts.title[gate.title]++
+  counts.files[gate.files]++
+  return counts
+}
+
+/** Entries that were actually attempted as a torrent grab. Skipped titles do not belong here. */
+export function attemptedCount (counts) {
+  return counts.certified + counts.failed + counts.unproven + counts.official
+}
+
+export function certifiedPct (counts) {
+  const attempted = attemptedCount(counts)
+  if (!attempted) return null
+  return Number((100 * counts.certified / attempted).toFixed(2))
+}
+
+export function liveNowRecord (probe, gate, malRank = null) {
+  return {
+    id: probe?.id ?? null,
+    title: probe?.title || null,
+    episode: probe?.episode ?? null,
+    malRank,
+    probedAt: probe?.probedAt || null,
+    outcome: gate.outcome,
+    accept: gate.accept,
+    pick: gate.pick,
+    titleGate: gate.title,
+    files: gate.files,
+    titleVerdict: gate.titleVerdict,
+    fileVerdict: gate.fileVerdict,
+    why: gate.why,
+    pickTitle: gate.pickTitle,
+    fileName: gate.fileName,
+    conflicts: gate.conflicts
+  }
+}
