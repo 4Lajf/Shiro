@@ -21,6 +21,11 @@ const HYDRATE_CONCURRENCY = 3
 /** Don't hang AutoGrab on a slow mirror. */
 const HYDRATE_TIMEOUT_MS = 4000
 
+/** JSON wire shape version for the offline picker replay cache. */
+export const CURATED_SIZE_REPLAY_SNAPSHOT_VERSION = 1
+const MAX_REPLAY_SIZE_CACHE_ENTRIES = 100_000
+const MAX_REPLAY_SIZE_CACHE_KEY_LENGTH = 8_192
+
 /**
  * Sizes already read out of a `.torrent`, keyed by the URL fetched.
  *
@@ -33,10 +38,69 @@ const HYDRATE_TIMEOUT_MS = 4000
  * @type {Map<string, number>}
  */
 const sizeCache = new Map()
+// A timed-out/aborted hydrate can still settle after a benchmark has moved to its next
+// independent row. Revision-guard every eventual write so a late zero failure cannot poison
+// that later row's restored preflight state.
+let sizeCacheRevision = 0
 
 /** Test seam — the cache is process-lifetime and would leak between cases otherwise. */
 export function resetCuratedSizeCacheForTest () {
+  sizeCacheRevision++
   sizeCache.clear()
+}
+
+/** @param {unknown} value */
+function canonicalCuratedSizeCacheSnapshot (value) {
+  if (!value || typeof value !== 'object' || Array.isArray(value) ||
+    value.version !== CURATED_SIZE_REPLAY_SNAPSHOT_VERSION || !Array.isArray(value.entries) ||
+    value.entries.length > MAX_REPLAY_SIZE_CACHE_ENTRIES) return null
+
+  const seen = new Set()
+  /** @type {Array<[string, number]>} */
+  const entries = []
+  for (const rawEntry of value.entries) {
+    if (!Array.isArray(rawEntry) || rawEntry.length !== 2) return null
+    const [key, bytes] = rawEntry
+    if (typeof key !== 'string' || !key || key.length > MAX_REPLAY_SIZE_CACHE_KEY_LENGTH ||
+      key.includes('\u0000') || seen.has(key) || typeof bytes !== 'number' ||
+      !Number.isSafeInteger(bytes) || bytes < 0) return null
+    seen.add(key)
+    entries.push([key, bytes])
+  }
+  // A Map's insertion order is an implementation detail of the live process. Sorting makes
+  // a captured artifact byte-stable while preserving exactly the same key → size outcome.
+  entries.sort(([a], [b]) => a.localeCompare(b))
+  return { version: CURATED_SIZE_REPLAY_SNAPSHOT_VERSION, entries }
+}
+
+/**
+ * Take a JSON-safe deterministic copy of the in-process curated size cache. Zero-valued
+ * entries are intentionally retained: they record a bounded metadata attempt that failed
+ * and must suppress a retry during an offline replay just like a measured byte count does.
+ */
+export function snapshotCuratedSizeCacheForReplay () {
+  return canonicalCuratedSizeCacheSnapshot({
+    version: CURATED_SIZE_REPLAY_SNAPSHOT_VERSION,
+    entries: [...sizeCache.entries()]
+  })
+}
+
+/**
+ * Install a saved curated-size outcome without fetching any metadata. Validation is atomic:
+ * an invalid artifact leaves the live cache untouched, while a valid install replaces every
+ * entry so each independent replay row can begin from its own recorded preflight state.
+ *
+ * @param {unknown} snapshot
+ * @returns {{ ok: true, snapshot: { version: number, entries: Array<[string, number]> } } | { ok: false, reason: 'curated_size_snapshot_invalid' }}
+ */
+export function installCuratedSizeCacheSnapshotForReplay (snapshot) {
+  const canonical = canonicalCuratedSizeCacheSnapshot(snapshot)
+  if (!canonical) return { ok: false, reason: 'curated_size_snapshot_invalid' }
+  const next = new Map(canonical.entries)
+  sizeCacheRevision++
+  sizeCache.clear()
+  for (const [key, bytes] of next) sizeCache.set(key, bytes)
+  return { ok: true, snapshot: canonical }
 }
 
 /**
@@ -132,26 +196,27 @@ async function sizeFromTorrentUrl (url, title, opts = {}) {
   if (!doFetch || !url) return 0
   const cacheKey = `${url} :: ${basenameKey(title)}`
   if (sizeCache.has(cacheKey)) return sizeCache.get(cacheKey)
+  const startedAtRevision = sizeCacheRevision
+  const remember = (bytes) => {
+    if (startedAtRevision === sizeCacheRevision) sizeCache.set(cacheKey, bytes)
+    return bytes
+  }
   const ctrl = typeof AbortController !== 'undefined' ? new AbortController() : null
   const timer = ctrl ? setTimeout(() => ctrl.abort(), timeoutMs) : null
   try {
     const res = await doFetch(url, { redirect: 'follow', signal: ctrl?.signal })
     if (!res?.ok) {
-      sizeCache.set(cacheKey, 0)
-      return 0
+      return remember(0)
     }
     const buf = new Uint8Array(await res.arrayBuffer())
     if (buf.byteLength < 16) {
-      sizeCache.set(cacheKey, 0)
-      return 0
+      return remember(0)
     }
     const bytes = await parseTorrentTotalLength(buf, title)
-    sizeCache.set(cacheKey, bytes)
-    return bytes
+    return remember(bytes)
   } catch (e) {
     debug('torrent size fetch failed', url, e?.message || e)
-    sizeCache.set(cacheKey, 0)
-    return 0
+    return remember(0)
   } finally {
     if (timer) clearTimeout(timer)
   }
