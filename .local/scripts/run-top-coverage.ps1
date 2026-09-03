@@ -4,10 +4,11 @@
   beside it.
 
 .DESCRIPTION
-  Two windows:
-    JOB      export-mal-top.mjs (crawl + map) then library-search-audit.mjs --probe-all
-    PROGRESS audit-progress.ps1 -Ranked — operational discovery counts, popularity bands,
-             rate and ETA. The immutable verifier report is written after probing.
+  Two windows you actually watch, plus a minimized indexer:
+    CERT     audit-progress.ps1 — certification gates and the % that only counts
+             entries where every applicable check passed
+    NOW      audit-now.ps1 — current title and pass/fail per gate, no query spam
+    JOB      export-mal-top.mjs then library-search-audit.mjs --probe-all
 
   The crawl goes through Jikan, which proxies MyAnimeList live and returns 504 on its list
   routes whenever MAL is unhappy — independently of the rest of the API being fine. Rather
@@ -160,34 +161,41 @@ Write-Host 'Press Enter to close.'; Read-Host | Out-Null
 $jobFile = Join-Path $prog '_job.ps1'
 Set-Content -LiteralPath $jobFile -Value $jobScript -Encoding UTF8
 
-Write-Host "Launching job window…" -ForegroundColor Cyan
-Start-Process powershell -ArgumentList @('-NoProfile', '-NoExit', '-ExecutionPolicy', 'Bypass', '-File', $jobFile) | Out-Null
+Write-Host "Launching probe (hidden)…" -ForegroundColor Cyan
+Start-Process powershell -WindowStyle Hidden -ArgumentList @('-NoProfile', '-NoExit', '-ExecutionPolicy', 'Bypass', '-File', $jobFile) | Out-Null
 
 if (-not $NoProgressWindow) {
-  # stats-watch.mjs owns the index and the checkpoints; the dashboard only displays, reading
-  # the index the watcher maintains. Keeping the two jobs apart is what stopped checkpoints
-  # drifting — the dashboard used to do both and its own slowness starved the stats.
-  Write-Host "Launching stats watcher…" -ForegroundColor Cyan
+  # stats-watch.mjs owns the index and the checkpoints. Hidden, not minimized: a
+  # minimized window still sits on the taskbar. Visible windows are cert and now.
+  Write-Host "Launching stats watcher (hidden)…" -ForegroundColor Cyan
   $watchArgs = @(
     '-NoProfile', '-NoExit', '-ExecutionPolicy', 'Bypass', '-Command',
     "node `"$(Join-Path $root '.local\scripts\stats-watch.mjs')`" --dir `"$prog`" --every $StatsEvery --interval 10"
   )
-  Start-Process powershell -ArgumentList $watchArgs | Out-Null
+  Start-Process powershell -WindowStyle Hidden -ArgumentList $watchArgs | Out-Null
 
-  Write-Host "Launching progress window…" -ForegroundColor Cyan
+  Write-Host "Launching certification window…" -ForegroundColor Cyan
   $progArgs = @(
     '-NoProfile', '-NoExit', '-ExecutionPolicy', 'Bypass',
     '-File', (Join-Path $root '.local\scripts\audit-progress.ps1'),
     '-Dir', $prog, '-RefreshSec', $RefreshSec, '-Ranked'
   )
   Start-Process powershell -ArgumentList $progArgs | Out-Null
+
+  Write-Host "Launching quiet now window…" -ForegroundColor Cyan
+  $nowArgs = @(
+    '-NoProfile', '-NoExit', '-ExecutionPolicy', 'Bypass',
+    '-File', (Join-Path $root '.local\scripts\audit-now.ps1'),
+    '-Dir', $prog, '-RefreshSec', 2
+  )
+  Start-Process powershell -ArgumentList $nowArgs | Out-Null
 }
 
 Write-Host ''
 Write-Host "Job dir : $prog" -ForegroundColor Green
 Write-Host "Log     : $log" -ForegroundColor Green
 Write-Host "Library : $lib" -ForegroundColor Green
-Write-Host ("Stats   : {0} (operational discovery only; every {1} entries)" -f (Join-Path $prog 'stats.jsonl'), $StatsEvery) -ForegroundColor Green
+Write-Host ("Stats   : {0} (certified %; every {1} entries)" -f (Join-Path $prog 'stats.jsonl'), $StatsEvery) -ForegroundColor Green
 Write-Host ("Verify  : {0}" -f (Join-Path $prog 'benchmark-verification-report.json')) -ForegroundColor Green
 Write-Host ''
 Write-Host "The job window retries the crawl every 5 minutes for up to $WaitForUpstreamMin minutes while MAL is unreachable." -ForegroundColor DarkGray

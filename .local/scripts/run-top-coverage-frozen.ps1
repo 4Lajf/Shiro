@@ -98,21 +98,20 @@ Write-Host 'Press Enter to close.'; Read-Host | Out-Null
 
 $jobFile = Join-Path $env:TEMP "shiru-coverage-job-$Name.ps1"
 $jobScript | Out-File -FilePath $jobFile -Encoding utf8
+# Hidden: the two windows worth watching are cert and now. The probe still runs.
 Start-Process -FilePath 'powershell.exe' `
   -ArgumentList @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', $jobFile) `
-  -WorkingDirectory $root
+  -WorkingDirectory $root `
+  -WindowStyle Hidden
 
 if (-not $NoProgressWindow) {
-  # stats-watch.mjs owns the index and the checkpoints; audit-progress.ps1 only *displays*
-  # the index the watcher maintains. Launching the dashboard without the watcher gives a
-  # window that renders once and then silently freezes, reporting a count that falls further
-  # behind the run for as long as it is left open — it says so in red, but a frozen number
-  # that looks live is exactly the sort of thing that gets believed. They start together.
+  # stats-watch.mjs owns the index and the checkpoints. Hidden, not minimized: a
+  # minimized window still sits on the taskbar.
   $watchArgs = @(
     '-NoProfile', '-NoExit', '-ExecutionPolicy', 'Bypass', '-Command',
     "node `"$(Join-Path $root '.local\scripts\stats-watch.mjs')`" --dir `"$prog`" --every $StatsEvery --interval 10"
   )
-  Start-Process -FilePath 'powershell.exe' -ArgumentList $watchArgs -WorkingDirectory $root
+  Start-Process -FilePath 'powershell.exe' -ArgumentList $watchArgs -WorkingDirectory $root -WindowStyle Hidden
 
   $progressArgs = @(
     '-NoProfile', '-NoExit', '-ExecutionPolicy', 'Bypass', '-File',
@@ -120,8 +119,15 @@ if (-not $NoProgressWindow) {
     '-Dir', $prog, '-RefreshSec', "$RefreshSec", '-Ranked'
   )
   Start-Process -FilePath 'powershell.exe' -ArgumentList $progressArgs -WorkingDirectory $root
+
+  $nowArgs = @(
+    '-NoProfile', '-NoExit', '-ExecutionPolicy', 'Bypass', '-File',
+    (Join-Path $root '.local\scripts\audit-now.ps1'),
+    '-Dir', $prog, '-RefreshSec', '2'
+  )
+  Start-Process -FilePath 'powershell.exe' -ArgumentList $nowArgs -WorkingDirectory $root
 }
 
-Write-Host "Launched. JOB window is probing $Name against the frozen library." -ForegroundColor Green
+Write-Host "Launched. Probe is running in the background. Two windows: cert and now." -ForegroundColor Green
 Write-Host "  dir: $prog"
 Write-Host "  log: $log"

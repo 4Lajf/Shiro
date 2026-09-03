@@ -7,11 +7,12 @@
  * measured 14.2 s, and checkpoints meant for every 50 entries drifted to roughly every 1,200.
  * A record of the run is not worth much if its resolution collapses as the run gets bigger.
  *
- * The index is the point. `probe-index.json` holds one `id → status` pair per probed entry —
- * about 120 KB for ten thousand entries, against a 39 MB catalog and 10,000 separate probe
- * files. Everything downstream reads that one file. A tick is then a directory listing plus a
- * read of only the probe files that appeared since the last tick, so cost tracks new work
- * rather than total work, and a restart is instant instead of a 50-second re-read.
+ * The index is the point. `probe-index.json` holds one `id → status` pair plus the four
+ * certification gates per probed entry — still small against a 39 MB catalog and 10,000
+ * separate probe files. Everything downstream reads that one file. A tick is then a directory
+ * listing plus a read of only the probe files that appeared since the last tick, so cost
+ * tracks new work rather than total work, and a restart is instant instead of a 50-second
+ * re-read.
  *
  * Usage (from repo root):
  *   node .local/scripts/stats-watch.mjs --dir .local/downloads/mal-top-coverage --every 50
@@ -21,6 +22,16 @@
  */
 import fs from 'node:fs'
 import path from 'node:path'
+import {
+  GATE_METRIC,
+  addGateCounts,
+  attemptedCount,
+  certifiedPct,
+  classifyProbeGates,
+  compactGate,
+  emptyGateCounts,
+  liveNowRecord
+} from './probe-gates.mjs'
 
 function parseArgs (argv) {
   const out = { dir: '', every: 50, interval: 10, once: false, rebuild: false }
@@ -40,13 +51,14 @@ const args = parseArgs(process.argv.slice(2))
 const statsPath = path.join(args.dir, 'stats.jsonl')
 const latestPath = path.join(args.dir, 'stats-latest.json')
 const indexPath = path.join(args.dir, 'probe-index.json')
+const liveNowPath = path.join(args.dir, 'live-now.json')
 
-// This watcher is deliberately not a correctness oracle. `ok`/`fixed` mean the discovery
-// probe found an operational torrent candidate; an official upload is reported separately.
-// The immutable benchmark-verification report is the only place that may state verified
-// coverage.
+// `ok`/`fixed` still mean the matcher found a torrent. The certification dashboards read
+// `gates` instead: an entry only counts toward the headline % when every applicable check
+// passed. The immutable benchmark-verification report remains the public accuracy claim.
 const OPERATIONAL_TORRENT = new Set(['ok', 'fixed'])
 const BANDS = [100, 1000, 3000, 10000]
+const RECENT_LIMIT = 40
 
 /** AniList id → MAL rank. Read once; the library does not change during a run. */
 function loadRanks (dir) {
@@ -75,21 +87,37 @@ let ranks = loadRanks(args.dir)
 let total = ranks.size || 0
 /** @type {Map<number, string>} id → status, so a re-probed entry corrects rather than doubles. */
 const seen = new Map()
+/** @type {Map<number, ReturnType<typeof compactGate>>} */
+const gates = new Map()
 /** @type {Map<number, number>} id → probe file mtime, so re-probes refresh the index. */
 const modified = new Map()
+/** @type {any[]} newest-first certified-view records for the quiet window */
+let recent = []
 const started = Date.now()
 let lastMark = 0
 
 // The index makes attaching free. Without it, cold start re-read 2,477 probe files and took
-// 50 seconds; with it, the same start is a single 120 KB read.
+// 50 seconds; with it, the same start is a single 120 KB read. Gates and mtimes ride along
+// so a restart does not re-parse every probe just to redraw the certification window.
 if (!args.rebuild && fs.existsSync(indexPath)) {
   try {
     const idx = JSON.parse(fs.readFileSync(indexPath, 'utf8'))
+    const hasGates = idx.metric === GATE_METRIC && idx.gates && typeof idx.gates === 'object'
     for (const [id, st] of Object.entries(idx.ids || {})) seen.set(Number(id), String(st))
+    if (hasGates) {
+      for (const [id, g] of Object.entries(idx.gates)) gates.set(Number(id), g)
+      for (const [id, ms] of Object.entries(idx.mtimes || {})) modified.set(Number(id), Number(ms))
+      if (Array.isArray(idx.recent)) recent = idx.recent.slice(0, RECENT_LIMIT)
+    } else {
+      seen.clear()
+      log('index has no certification gates, re-reading probes')
+    }
     console.log(`loaded index: ${seen.size} entries (${indexPath})`)
   } catch (e) {
     console.warn(`index unreadable, rebuilding: ${e?.message || e}`)
     seen.clear()
+    gates.clear()
+    modified.clear()
   }
 }
 
@@ -98,19 +126,28 @@ if (!args.rebuild && fs.existsSync(indexPath)) {
 function writeIndex () {
   const ids = {}
   const rankMap = {}
+  const gateMap = {}
+  const mtimeMap = {}
   for (const [id, st] of seen) {
     ids[id] = st
     const r = ranks.get(id)
     if (r != null) rankMap[id] = r
+    const g = gates.get(id)
+    if (g) gateMap[id] = g
+    const ms = modified.get(id)
+    if (ms != null) mtimeMap[id] = ms
   }
   const tmp = indexPath + '.tmp'
   fs.writeFileSync(tmp, JSON.stringify({
     updatedAt: new Date().toISOString(),
     corpus: path.basename(args.dir),
-    metric: 'operational_discovery_progress_not_verified_coverage',
+    metric: GATE_METRIC,
     probed: seen.size,
     total,
     ids,
+    gates: gateMap,
+    mtimes: mtimeMap,
+    recent,
     // Ranks ride along so a reader needs nothing but this file — the library is 30 MB and
     // parsing it for a rank lookup was the last thing keeping the dashboard slow.
     ranks: rankMap
@@ -142,10 +179,32 @@ function refreshRanks () {
   total = ranks.size
 }
 
+function rememberRecent (record) {
+  if (!record?.id) return
+  recent = [record, ...recent.filter((r) => r.id !== record.id)]
+    .sort((a, b) => String(b.probedAt || '').localeCompare(String(a.probedAt || '')))
+    .slice(0, RECENT_LIMIT)
+}
+
+function writeLiveNow (record) {
+  if (!record) return
+  const tmp = liveNowPath + '.tmp'
+  try {
+    fs.writeFileSync(tmp, JSON.stringify({
+      updatedAt: new Date().toISOString(),
+      last: record,
+      recent
+    }, null, 2))
+    fs.renameSync(tmp, liveNowPath)
+  } catch { /* dashboard will pick it up next tick */ }
+}
+
 /** @returns {number} how many probe files were read or refreshed this tick */
 function scan () {
   refreshRanks()
   let changed = 0
+  let newest = null
+  let newestMtime = 0
   for (const f of fs.readdirSync(args.dir)) {
     if (!f.startsWith('probe-') || !f.endsWith('.json')) continue
     const id = Number(f.slice(6, -5))
@@ -153,13 +212,22 @@ function scan () {
     try {
       const probePath = path.join(args.dir, f)
       const mtimeMs = fs.statSync(probePath).mtimeMs
-      if (seen.has(id) && modified.get(id) === mtimeMs) continue
+      if (seen.has(id) && gates.has(id) && modified.get(id) === mtimeMs) continue
       const j = JSON.parse(fs.readFileSync(probePath, 'utf8'))
+      const gate = classifyProbeGates(j)
       seen.set(id, String(j.status || 'other'))
+      gates.set(id, compactGate(gate))
       modified.set(id, mtimeMs)
+      const record = liveNowRecord(j, gate, ranks.get(id) ?? null)
+      rememberRecent(record)
+      if (mtimeMs >= newestMtime) {
+        newestMtime = mtimeMs
+        newest = record
+      }
       changed++
     } catch { /* mid-write; picked up next tick */ }
   }
+  if (newest) writeLiveNow(newest)
   return changed
 }
 
@@ -168,10 +236,23 @@ function snapshot () {
     ok: 0, miss: 0, fixed: 0, index_empty: 0, official_upload: 0,
     not_yet_released: 0, cancelled: 0, skipped: 0, other: 0
   }
-  const bands = BANDS.map((to) => ({ to, operationalTorrent: 0, officialUpload: 0, miss: 0, probed: 0 }))
+  const gateCounts = emptyGateCounts()
+  const bands = BANDS.map((to) => ({
+    to,
+    operationalTorrent: 0,
+    officialUpload: 0,
+    miss: 0,
+    probed: 0,
+    certified: 0,
+    failed: 0,
+    unproven: 0,
+    official: 0
+  }))
   for (const [id, st] of seen) {
     if (st in status) status[st]++
     else status.other++
+    const gate = gates.get(id)
+    if (gate) addGateCounts(gateCounts, gate)
     const rank = ranks.get(id)
     if (rank == null) continue
     const b = bands.find((x) => rank <= x.to)
@@ -180,16 +261,24 @@ function snapshot () {
     if (OPERATIONAL_TORRENT.has(st)) b.operationalTorrent++
     else if (st === 'official_upload') b.officialUpload++
     else if (st === 'miss') b.miss++
+    if (gate?.outcome === 'certified') b.certified++
+    else if (gate?.outcome === 'failed') b.failed++
+    else if (gate?.outcome === 'unproven') b.unproven++
+    else if (gate?.outcome === 'official') b.official++
   }
   const operationalTorrent = status.ok + status.fixed
   const officialUpload = status.official_upload
   const decided = operationalTorrent + officialUpload + status.miss
   const probed = seen.size
   const elapsed = (Date.now() - started) / 1000
-  const rate = elapsed > 0 ? probed / elapsed : 0
+  const mtimes = [...modified.values()].filter((n) => Number.isFinite(n)).sort((a, b) => a - b)
+  const paceSlice = mtimes.slice(-Math.min(40, mtimes.length))
+  const paceDt = paceSlice.length >= 2 ? (paceSlice[paceSlice.length - 1] - paceSlice[0]) / 1000 : 0
+  const rate = paceDt > 1 ? (paceSlice.length - 1) / paceDt : (elapsed > 0 ? probed / elapsed : 0)
   let from = 1
   const bandOut = bands.map((b) => {
     const torrentDecided = b.operationalTorrent + b.miss
+    const attempted = b.certified + b.failed + b.unproven + b.official
     const row = {
       from,
       to: b.to,
@@ -197,7 +286,13 @@ function snapshot () {
       officialUpload: b.officialUpload,
       miss: b.miss,
       probed: b.probed,
-      operationalDiscoveryPct: torrentDecided > 0 ? Number((100 * b.operationalTorrent / torrentDecided).toFixed(3)) : null
+      operationalDiscoveryPct: torrentDecided > 0 ? Number((100 * b.operationalTorrent / torrentDecided).toFixed(3)) : null,
+      certified: b.certified,
+      failed: b.failed,
+      unproven: b.unproven,
+      official: b.official,
+      attempted,
+      certifiedPct: attempted > 0 ? Number((100 * b.certified / attempted).toFixed(2)) : null
     }
     from = b.to + 1
     return row
@@ -215,6 +310,10 @@ function snapshot () {
     operationalDiscoveryPct: operationalTorrent + status.miss > 0
       ? Number((100 * operationalTorrent / (operationalTorrent + status.miss)).toFixed(3))
       : null,
+    gates: gateCounts,
+    attempted: attemptedCount(gateCounts),
+    certified: gateCounts.certified,
+    certifiedPct: certifiedPct(gateCounts),
     ratePerMin: Number((rate * 60).toFixed(2)),
     elapsedSec: Math.round(elapsed),
     // Rate is measured from this watcher's own start, so it describes the run's current pace
@@ -229,7 +328,8 @@ function write (snap, why) {
   fs.writeFileSync(latestPath, JSON.stringify(snap, null, 2), 'utf8')
   console.log(
     `[${snap.ts.slice(11, 19)}] ${why} probed=${snap.probed}/${snap.total} ` +
-    `operational-discovery=${snap.operationalDiscoveryPct}% ok=${snap.status.ok} miss=${snap.status.miss} ` +
+    `certified=${snap.certifiedPct}% (${snap.certified}/${snap.attempted}) ` +
+    `failed=${snap.gates.failed} unproven=${snap.gates.unproven} ` +
     `rate=${snap.ratePerMin}/min`
   )
 }
