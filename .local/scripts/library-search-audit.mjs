@@ -24,6 +24,7 @@
  * Auth: AL_TOKEN / ANILIST_TOKEN env, or downloads/library-search-audit/.al-token
  */
 import fs from 'node:fs'
+import os from 'node:os'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { createHash } from 'node:crypto'
@@ -124,6 +125,7 @@ const { markEpisodeAddressed, tsukihimeRequestLadder } = await import('../../com
 const { classifyNsfwMode } = await import('../../common/modules/seasonal/grab/nsfwHosts.js')
 const { detectReleaseLanguage, releaseLanguageLabel } = await import('../../common/modules/anime/releaseLanguage.js')
 const { foldGroup, foldGroupFamily } = await import('../../common/modules/seasonal/grab/groupFold.js')
+const { isHttpTorrentMetadataUrl } = await import('../../common/modules/seasonal/grab/torrentId.js')
 
 /**
  * Simulcast rippers the harness verifies by name when they are absent from production
@@ -163,8 +165,24 @@ const UA = 'Shiru-Library-Search-Audit/1.0'
 const TORRENT_MANIFEST_TIMEOUT_MS = 8000
 const TORRENT_MANIFEST_MAX_BYTES = 12 * 1024 * 1024
 const TORRENT_MANIFEST_GAP_MS = 250
+// AutoGrab gives a magnet 20 seconds to appear in the background client.  Use that
+// same ceiling only after HTTP metadata paths have failed, so the benchmark measures
+// the delivery path the app actually takes without turning every tracker row into a
+// long swarm crawl.
+const TORRENT_MANIFEST_MAGNET_TIMEOUT_MS = 20_000
+const TORRENT_MANIFEST_MAGNET_MAX_CONNS = 20
+const TORRENT_MANIFEST_CACHE_VERSION = 1
+const TORRENT_MANIFEST_CACHE_FILE = 'selected-torrent-metadata-cache.json'
 /** @type {Map<string, Promise<any>>} */
 const selectedTorrentManifestFetches = new Map()
+/** @type {Map<string, Promise<any>>} */
+const selectedTorrentIndexLookups = new Map()
+/** @type {Map<string, Promise<any>>} */
+const selectedTorrentMagnetMetadataFetches = new Map()
+/** @type {Map<string, { version: number, entries: Record<string, any> }>} */
+const selectedTorrentPersistentCaches = new Map()
+let nextTorrentMetadataRequestAt = 0
+let queuedMagnetMetadata = Promise.resolve()
 /** AniList anime formats other than TV (MUSIC excluded unless `--include-music`). */
 const NON_TV_FORMATS = ['TV_SHORT', 'MOVIE', 'SPECIAL', 'OVA', 'ONA']
 /** Mirrors `cascadeSearch.js` — formats worth re-asking sukebei about on an empty result. */
@@ -254,7 +272,8 @@ function parseArgs (argv) {
     nonTv: false,
     /** Include AniList MUSIC format in year / all-format exports. */
     includeMusic: false,
-    probeIds: ''
+    probeIds: '',
+    metadataResolverSelftest: false
   }
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i]
@@ -265,6 +284,7 @@ function parseArgs (argv) {
     else if (a === '--reset') out.reset = true
     else if (a === '--status') out.status = true
     else if (a === '--dry') out.dry = true
+    else if (a === '--metadata-resolver-selftest') out.metadataResolverSelftest = true
     else if (a === '--user') out.user = String(argv[++i] || '').trim()
     else if (a === '--all-formats') out.allFormats = true
     else if (a === '--non-tv') out.nonTv = true
@@ -838,15 +858,13 @@ async function fetchWithDeadline (url, ms = HOST_FETCH_TIMEOUT_MS) {
   }
 }
 
-/** A direct, immutable torrent-metadata URL; magnets require a swarm round-trip and stay unproven. */
+/** A direct, immutable torrent-metadata URL; magnets require a swarm round-trip. */
 function httpTorrentUrl (item) {
   const candidates = [item?.link, item?.toshoUrl, item?.nyaaUrl, item?.guid]
   for (const raw of candidates) {
     const link = String(raw || '').trim()
     if (!link) continue
-    if (/^https?:\/\//i.test(link) && (/\.torrent(?:\?|#|$)/i.test(link) || /\/download\/\d+(?:\?|#|$)/i.test(link))) {
-      return link
-    }
+    if (isHttpTorrentMetadataUrl(link)) return link
     // SeaDex and a few host mappers retain a Nyaa view URL rather than its download link.
     // The download endpoint is deterministic for both Nyaa domains and commits to the
     // same info hash as the visible row.
@@ -854,6 +872,133 @@ function httpTorrentUrl (item) {
     if (nyaaView) return `${nyaaView[1]}/download/${nyaaView[2]}.torrent`
   }
   return ''
+}
+
+/** Only v1 hexadecimal hashes can be safely looked up on AnimeTosho's hash endpoint. */
+function normalizeV1InfoHash (value) {
+  const hash = String(value || '').trim().toLowerCase()
+  return /^[a-f0-9]{40}$/.test(hash) ? hash : null
+}
+
+/**
+ * Index mappers normally set `infoHash`, but a few legacy rows only retain their magnet.
+ * Read a literal hexadecimal btih as a fallback; a base32/multihash value stays unproven
+ * instead of being guessed or coerced into a different torrent identity.
+ */
+function selectedV1InfoHash (selected) {
+  const direct = normalizeV1InfoHash(selected?.infoHash)
+  if (direct) return direct
+  for (const value of [selected?.link, selected?.guid]) {
+    const match = String(value || '').match(/[?&]xt=urn:btih:([a-f0-9]{40})(?:[&#]|$)/i)
+    if (match) return match[1].toLowerCase()
+  }
+  return null
+}
+
+function torrentMetadataCacheKey (expectedInfoHash, url) {
+  return `${expectedInfoHash || 'none'}\u0000${String(url || '')}`
+}
+
+function torrentMetadataCachePath (progressDir) {
+  return path.join(progressDir, TORRENT_MANIFEST_CACHE_FILE)
+}
+
+/**
+ * A successful metadata blob is immutable under its info hash, unlike a target verdict.
+ * Persist only those byte-backed successes: a transient 429/504 must be retried after a
+ * checkpoint resume, not fossilised as an "unavailable" conclusion.
+ */
+function selectedTorrentPersistentCache (progressDir) {
+  const key = path.resolve(progressDir)
+  let cache = selectedTorrentPersistentCaches.get(key)
+  if (cache) return cache
+  cache = { version: TORRENT_MANIFEST_CACHE_VERSION, entries: Object.create(null) }
+  const cachePath = torrentMetadataCachePath(key)
+  try {
+    const parsed = JSON.parse(fs.readFileSync(cachePath, 'utf8'))
+    if (parsed?.version === TORRENT_MANIFEST_CACHE_VERSION && parsed.entries && typeof parsed.entries === 'object' && !Array.isArray(parsed.entries)) {
+      cache.entries = parsed.entries
+    }
+  } catch (_) { /* a missing / partial cache is merely a cold cache */ }
+  selectedTorrentPersistentCaches.set(key, cache)
+  return cache
+}
+
+function saveSelectedTorrentPersistentCache (progressDir) {
+  if (!progressDir) return
+  const root = path.resolve(progressDir)
+  const cache = selectedTorrentPersistentCache(root)
+  const target = torrentMetadataCachePath(root)
+  const staged = `${target}.${process.pid}.${Date.now()}.partial`
+  try {
+    fs.writeFileSync(staged, JSON.stringify(cache, null, 2))
+    fs.renameSync(staged, target)
+  } finally {
+    if (fs.existsSync(staged)) {
+      try { fs.unlinkSync(staged) } catch (_) {}
+    }
+  }
+}
+
+function cachedEvidencePath (progressDir, relativePath) {
+  const stored = String(relativePath || '').replace(/\\/g, '/')
+  if (!stored || path.isAbsolute(stored) || stored.split('/').some((part) => !part || part === '.' || part === '..')) return null
+  const base = path.resolve(progressDir)
+  const resolved = path.resolve(base, ...stored.split('/'))
+  const relative = path.relative(base, resolved)
+  if (!relative || relative.startsWith(`..${path.sep}`) || path.isAbsolute(relative)) return null
+  return resolved
+}
+
+/** Re-parse byte evidence before a checkpoint cache may reuse it for another target. */
+async function cachedTorrentManifest (progressDir, key, expectedInfoHash) {
+  if (!progressDir) return null
+  const record = selectedTorrentPersistentCache(progressDir).entries[key]
+  if (!record || record.fetchStatus !== 'fetched' || normalizeV1InfoHash(record.expectedInfoHash) !== expectedInfoHash) return null
+  if (normalizeV1InfoHash(record?.manifest?.infoHash) !== expectedInfoHash) return null
+  if (record.manifestSha256 !== sha256(JSON.stringify(record.manifest))) return null
+  if (!/^[a-f0-9]{64}$/i.test(String(record.torrentSha256 || ''))) return null
+  const evidencePath = cachedEvidencePath(progressDir, record.torrentEvidencePath)
+  if (!evidencePath || !fs.existsSync(evidencePath) || sha256File(evidencePath) !== record.torrentSha256) return null
+  if (Number(record.torrentBytes) !== fs.statSync(evidencePath).size) return null
+  try {
+    const manifest = normalizeTorrentManifest(await parseTorrent(fs.readFileSync(evidencePath)))
+    if (JSON.stringify(manifest) !== JSON.stringify(record.manifest)) return null
+  } catch (_) {
+    return null
+  }
+  return { ...record, cacheHit: true }
+}
+
+function cacheTorrentManifest (progressDir, key, record) {
+  if (!progressDir || record?.fetchStatus !== 'fetched' || !record.manifest) return
+  const expected = normalizeV1InfoHash(record.expectedInfoHash)
+  if (!expected || normalizeV1InfoHash(record.manifest.infoHash) !== expected) return
+  const cache = selectedTorrentPersistentCache(progressDir)
+  // Do not write target or verifier output here. This cache is only immutable metadata
+  // evidence, and a later target always recomputes its own delivery verdict.
+  cache.entries[key] = {
+    expectedInfoHash: expected,
+    source: record.source,
+    url: record.url || null,
+    fetchStatus: 'fetched',
+    fetchReason: null,
+    manifest: record.manifest,
+    manifestSha256: record.manifestSha256,
+    torrentEvidencePath: record.torrentEvidencePath,
+    torrentSha256: record.torrentSha256,
+    torrentBytes: record.torrentBytes
+  }
+  try { saveSelectedTorrentPersistentCache(progressDir) } catch (error) {
+    console.warn(`  metadata cache checkpoint failed: ${String(error?.message || error).slice(0, 120)}`)
+  }
+}
+
+async function waitForTorrentMetadataSlot () {
+  const now = Date.now()
+  const due = Math.max(now, nextTorrentMetadataRequestAt)
+  nextTorrentMetadataRequestAt = due + TORRENT_MANIFEST_GAP_MS
+  if (due > now) await sleep(due - now)
 }
 
 function normalizeTorrentManifest (parsed) {
@@ -895,27 +1040,81 @@ function persistTorrentEvidence (progressDir, bytes, manifest) {
   return { torrentEvidencePath: relativePath, torrentSha256, torrentBytes: bytes.byteLength }
 }
 
-async function fetchTorrentManifestAt (url, progressDir) {
+function unavailableTorrentManifest (source, url, expectedInfoHash, fetchReason, extra = {}) {
+  return {
+    source,
+    url: url || null,
+    expectedInfoHash: expectedInfoHash || null,
+    fetchStatus: 'unavailable',
+    fetchReason,
+    manifest: null,
+    manifestSha256: null,
+    ...extra
+  }
+}
+
+function metadataResolverAttempt (method, result) {
+  return {
+    method,
+    source: result?.source || null,
+    url: result?.url || null,
+    status: result?.fetchStatus || result?.status || 'unavailable',
+    reason: result?.fetchReason || result?.reason || null,
+    ...(result?.cacheHit ? { cacheHit: true } : {}),
+    ...(result?.observedInfoHash ? { observedInfoHash: result.observedInfoHash } : {}),
+    ...(Number.isFinite(result?.peers) ? { peers: result.peers } : {})
+  }
+}
+
+function withMetadataResolverTrace (result, expectedInfoHash, attempts) {
+  return {
+    ...result,
+    expectedInfoHash: expectedInfoHash || null,
+    metadataResolver: {
+      version: 'selected-torrent-metadata-v2',
+      expectedInfoHash: expectedInfoHash || null,
+      attempts
+    }
+  }
+}
+
+/**
+ * Read direct HTTP metadata, and refuse a successful HTTP status unless the immutable
+ * `info` dictionary hashes to the exact torrent that AutoGrab selected. A tracker mirror
+ * returning a different `.torrent` is evidence of a transport failure, never a substitute.
+ */
+async function fetchTorrentManifestAt (url, progressDir, { source = 'http_torrent', expectedInfoHash = null } = {}) {
+  const expected = normalizeV1InfoHash(expectedInfoHash)
+  if (!expected) return unavailableTorrentManifest(source, url, null, 'candidate_infohash_unavailable')
   try {
     const res = await fetchWithDeadline(url, TORRENT_MANIFEST_TIMEOUT_MS)
     if (!res.ok) {
-      return { source: 'http_torrent', url, fetchStatus: 'http_error', fetchReason: `http_${res.status}`, manifest: null, manifestSha256: null }
+      return { ...unavailableTorrentManifest(source, url, expected, `http_${res.status}`), fetchStatus: 'http_error' }
     }
     const declaredLength = Number(res.headers.get('content-length'))
     if (Number.isFinite(declaredLength) && declaredLength > TORRENT_MANIFEST_MAX_BYTES) {
-      return { source: 'http_torrent', url, fetchStatus: 'too_large', fetchReason: 'torrent_metadata_too_large', manifest: null, manifestSha256: null }
+      return { ...unavailableTorrentManifest(source, url, expected, 'torrent_metadata_too_large'), fetchStatus: 'too_large' }
     }
     const bytes = new Uint8Array(await res.arrayBuffer())
     if (bytes.byteLength < 16) {
-      return { source: 'http_torrent', url, fetchStatus: 'invalid', fetchReason: 'torrent_metadata_too_small', manifest: null, manifestSha256: null }
+      return { ...unavailableTorrentManifest(source, url, expected, 'torrent_metadata_too_small'), fetchStatus: 'invalid' }
     }
     if (bytes.byteLength > TORRENT_MANIFEST_MAX_BYTES) {
-      return { source: 'http_torrent', url, fetchStatus: 'too_large', fetchReason: 'torrent_metadata_too_large', manifest: null, manifestSha256: null }
+      return { ...unavailableTorrentManifest(source, url, expected, 'torrent_metadata_too_large'), fetchStatus: 'too_large' }
     }
     const manifest = normalizeTorrentManifest(await parseTorrent(bytes))
+    const observedInfoHash = normalizeV1InfoHash(manifest.infoHash)
+    if (observedInfoHash !== expected) {
+      return {
+        ...unavailableTorrentManifest(source, url, expected, 'torrent_infohash_mismatch'),
+        fetchStatus: 'invalid',
+        observedInfoHash: manifest.infoHash || null
+      }
+    }
     return {
-      source: 'http_torrent',
+      source,
       url,
+      expectedInfoHash: expected,
       fetchStatus: 'fetched',
       fetchReason: null,
       manifest,
@@ -923,32 +1122,434 @@ async function fetchTorrentManifestAt (url, progressDir) {
       ...persistTorrentEvidence(progressDir, bytes, manifest)
     }
   } catch (error) {
-    return {
-      source: 'http_torrent',
+    return unavailableTorrentManifest(
+      source,
       url,
-      fetchStatus: 'unavailable',
-      fetchReason: String(error?.name || error?.message || 'torrent_metadata_fetch_failed').slice(0, 120),
-      manifest: null,
-      manifestSha256: null
-    }
+      expected,
+      String(error?.name || error?.message || 'torrent_metadata_fetch_failed').slice(0, 120)
+    )
   }
 }
 
-/** Fetch once per immutable URL in a run; a top-1000 benchmark never re-asks a duplicate. */
-async function fetchSelectedTorrentManifest (selected, progressDir) {
-  const url = httpTorrentUrl(selected)
-  if (!url) {
-    return { source: 'none', url: null, fetchStatus: 'unavailable', fetchReason: 'no_direct_torrent_url', manifest: null, manifestSha256: null }
-  }
-  let pending = selectedTorrentManifestFetches.get(url)
+/**
+ * Cache only raw, hash-bound metadata by immutable hash/URL.  The in-memory promise map
+ * prevents duplicate calls during one run; the persisted cache survives a safe resume and
+ * is validated against its raw bytes before use.
+ */
+async function fetchCachedTorrentManifestAt (url, progressDir, { source, expectedInfoHash } = {}) {
+  const expected = normalizeV1InfoHash(expectedInfoHash)
+  if (!expected) return unavailableTorrentManifest(source || 'http_torrent', url, null, 'candidate_infohash_unavailable')
+  const immutableKey = torrentMetadataCacheKey(expected, url)
+  const inflightKey = `${path.resolve(progressDir || '.')}\u0000${immutableKey}`
+  let pending = selectedTorrentManifestFetches.get(inflightKey)
   if (!pending) {
     pending = (async () => {
-      await sleep(TORRENT_MANIFEST_GAP_MS)
-      return fetchTorrentManifestAt(url, progressDir)
+      const cached = await cachedTorrentManifest(progressDir, immutableKey, expected)
+      if (cached) return cached
+      await waitForTorrentMetadataSlot()
+      const fetched = await fetchTorrentManifestAt(url, progressDir, { source, expectedInfoHash: expected })
+      if (fetched.fetchStatus === 'fetched') cacheTorrentManifest(progressDir, immutableKey, fetched)
+      return fetched
     })()
-    selectedTorrentManifestFetches.set(url, pending)
+    selectedTorrentManifestFetches.set(inflightKey, pending)
   }
   return pending
+}
+
+function animetoshoHashRows (payload) {
+  if (Array.isArray(payload)) return payload
+  if (payload && typeof payload === 'object' && (payload.id || payload.info_hash || payload.torrent_hash)) return [payload]
+  if (payload?.torrent && typeof payload.torrent === 'object') return [payload.torrent]
+  return animetoshoRows(payload)
+}
+
+/**
+ * AnimeTosho's hash endpoint is an exact address book, not a title search.  Its returned
+ * row must re-state the requested hash before we derive any download URL from it.
+ */
+async function fetchAnimeToshoMetadataByExactHash (expectedInfoHash) {
+  const expected = normalizeV1InfoHash(expectedInfoHash)
+  if (!expected) return unavailableTorrentManifest('animetosho_hash_lookup', null, null, 'candidate_infohash_unavailable')
+  let pending = selectedTorrentIndexLookups.get(expected)
+  if (!pending) {
+    pending = (async () => {
+      const url = `https://feed.animetosho.xyz/json?show=torrent&hash=${encodeURIComponent(expected)}`
+      await waitForTorrentMetadataSlot()
+      try {
+        const res = await fetchWithDeadline(url, TORRENT_MANIFEST_TIMEOUT_MS)
+        if (!res.ok) return { ...unavailableTorrentManifest('animetosho_hash_lookup', url, expected, `http_${res.status}`), fetchStatus: 'http_error' }
+        const payload = await res.json()
+        let sawMappedRow = false
+        for (const raw of animetoshoHashRows(payload)) {
+          const mapped = mapAnimetoshoRow(raw)
+          if (!mapped) continue
+          sawMappedRow = true
+          if (normalizeV1InfoHash(mapped.infoHash) !== expected) continue
+          return {
+            source: 'animetosho_hash_lookup',
+            url,
+            expectedInfoHash: expected,
+            fetchStatus: 'matched',
+            fetchReason: null,
+            mapped,
+            metadataUrl: httpTorrentUrl(mapped)
+          }
+        }
+        return {
+          ...unavailableTorrentManifest(
+            'animetosho_hash_lookup',
+            url,
+            expected,
+            sawMappedRow ? 'animetosho_hash_mismatch' : 'animetosho_hash_not_found'
+          ),
+          fetchStatus: sawMappedRow ? 'invalid' : 'unavailable'
+        }
+      } catch (error) {
+        return unavailableTorrentManifest(
+          'animetosho_hash_lookup',
+          url,
+          expected,
+          String(error?.name || error?.message || 'animetosho_hash_lookup_failed').slice(0, 120)
+        )
+      }
+    })()
+    selectedTorrentIndexLookups.set(expected, pending)
+  }
+  return pending
+}
+
+// Verbatim app defaults (`common/modules/util.js`). This resolver is benchmark-only and
+// never changes a user's tracker settings; pin util.js in the run fingerprint below so a
+// changed default cannot silently alter a resumed benchmark's magnet reach.
+const SHIRU_DEFAULT_TRACKERS = [
+  'udp://open.stealth.si:80/announce',
+  'udp://tracker.opentrackr.org:1337/announce',
+  'udp://exodus.desync.com:6969/announce',
+  'udp://tracker.coppersurfer.tk:6969/announce',
+  'udp://9.rarbg.to:2710/announce',
+  'udp://tracker.torrent.eu.org:451/announce',
+  'http://open.acgnxtracker.com:80/announce',
+  'http://anidex.moe:6969/announce',
+  'http://nyaa.tracker.wf:7777/announce',
+  'https://tracker.nekobt.to/api/tracker/public/announce',
+  'http://tracker.anirena.com:80/announce',
+  'wss://tracker.openwebtorrent.com',
+  'wss://tracker.webtorrent.dev',
+  'wss://tracker.files.fm:7073/announce',
+  'wss://tracker.btorrent.xyz/'
+]
+
+function selectedMetadataMagnet (selected, expectedInfoHash) {
+  let magnet = `magnet:?xt=urn:btih:${expectedInfoHash}`
+  const title = String(selected?.title || '').trim()
+  if (title) magnet += `&dn=${encodeURIComponent(title)}`
+  for (const tracker of SHIRU_DEFAULT_TRACKERS) magnet += `&tr=${encodeURIComponent(tracker)}`
+  return magnet
+}
+
+function destroyMetadataOnlyClient (client) {
+  return new Promise((resolve) => {
+    let finished = false
+    const finish = () => {
+      if (finished) return
+      finished = true
+      clearTimeout(timer)
+      resolve()
+    }
+    const timer = setTimeout(finish, 2000)
+    timer.unref?.()
+    try { client?.destroy?.(finish) } catch (_) { finish() }
+  })
+}
+
+async function metadataOnlyWebTorrentRuntime () {
+  const [{ default: WebTorrent }, memoryStore] = await Promise.all([
+    import('webtorrent'),
+    import('memory-chunk-store')
+  ])
+  const MemoryChunkStore = memoryStore.default || memoryStore
+  if (typeof WebTorrent !== 'function' || typeof MemoryChunkStore !== 'function') {
+    throw new Error('webtorrent_metadata_runtime_invalid')
+  }
+  return { WebTorrent, MemoryChunkStore }
+}
+
+/**
+ * Last-resort magnet resolution. `deselect:true` is non-negotiable: it causes WebTorrent
+ * to request only BEP-9 metadata.  The in-memory store and immediate destroy guarantee this
+ * audit never writes or downloads media payload bytes.
+ */
+async function fetchTorrentManifestViaMagnet (selected, progressDir, expectedInfoHash) {
+  const expected = normalizeV1InfoHash(expectedInfoHash)
+  const magnet = expected ? selectedMetadataMagnet(selected, expected) : ''
+  if (!expected || !magnet) return unavailableTorrentManifest('magnet_metadata', magnet, null, 'candidate_infohash_unavailable')
+  const immutableKey = torrentMetadataCacheKey(expected, `magnet:btih:${expected}`)
+  const inflightKey = `${path.resolve(progressDir || '.')}\u0000${immutableKey}`
+  let pending = selectedTorrentMagnetMetadataFetches.get(inflightKey)
+  if (!pending) {
+    pending = (async () => {
+      const cached = await cachedTorrentManifest(progressDir, immutableKey, expected)
+      if (cached) return cached
+      const run = async () => {
+        let WebTorrent
+        let MemoryChunkStore
+        try {
+          ({ WebTorrent, MemoryChunkStore } = await metadataOnlyWebTorrentRuntime())
+        } catch (error) {
+          return unavailableTorrentManifest(
+            'magnet_metadata',
+            magnet,
+            expected,
+            `webtorrent_unavailable:${String(error?.message || error).slice(0, 90)}`
+          )
+        }
+        return await new Promise((resolve) => {
+          let client = null
+          let torrent = null
+          let settled = false
+          let metadataReceived = false
+          const finish = (result) => {
+            if (settled) return
+            settled = true
+            clearTimeout(timer)
+            void destroyMetadataOnlyClient(client).then(() => resolve(result))
+          }
+          const timeout = () => {
+            const peers = Number(torrent?.numPeers) || 0
+            finish(unavailableTorrentManifest(
+              'magnet_metadata',
+              magnet,
+              expected,
+              peers ? 'magnet_metadata_timeout' : 'magnet_metadata_timeout_no_peers',
+              { peers }
+            ))
+          }
+          const timer = setTimeout(timeout, TORRENT_MANIFEST_MAGNET_TIMEOUT_MS)
+          timer.unref?.()
+          const fail = (error) => {
+            if (metadataReceived) return
+            const peers = Number(torrent?.numPeers) || 0
+            finish(unavailableTorrentManifest(
+              'magnet_metadata',
+              magnet,
+              expected,
+              String(error?.message || error || 'magnet_metadata_error').slice(0, 120),
+              { peers }
+            ))
+          }
+          try {
+            // DHT is enabled because stock Shiru does so unless the user explicitly disables
+            // it; NAT traversal/LS discovery are intentionally off for this short-lived,
+            // outbound-only audit client.
+            client = new WebTorrent({
+              dht: true,
+              lsd: false,
+              utp: false,
+              natUpnp: false,
+              natPmp: false,
+              maxConns: TORRENT_MANIFEST_MAGNET_MAX_CONNS
+            })
+            client.on('error', fail)
+            torrent = client.add(magnet, {
+              deselect: true,
+              store: MemoryChunkStore,
+              storeCacheSlots: 0,
+              destroyStoreOnDestroy: true,
+              announce: SHIRU_DEFAULT_TRACKERS,
+              uploads: 0
+            })
+            torrent.on('error', fail)
+            torrent.once('metadata', () => {
+              if (settled) return
+              metadataReceived = true
+              clearTimeout(timer)
+              const bytes = torrent?.torrentFile ? new Uint8Array(torrent.torrentFile) : null
+              void (async () => {
+                if (!bytes || bytes.byteLength < 16) {
+                  return finish({ ...unavailableTorrentManifest('magnet_metadata', magnet, expected, 'magnet_metadata_too_small'), fetchStatus: 'invalid' })
+                }
+                if (bytes.byteLength > TORRENT_MANIFEST_MAX_BYTES) {
+                  return finish({ ...unavailableTorrentManifest('magnet_metadata', magnet, expected, 'torrent_metadata_too_large'), fetchStatus: 'too_large' })
+                }
+                try {
+                  const manifest = normalizeTorrentManifest(await parseTorrent(bytes))
+                  const observedInfoHash = normalizeV1InfoHash(manifest.infoHash)
+                  if (observedInfoHash !== expected) {
+                    return finish({
+                      ...unavailableTorrentManifest('magnet_metadata', magnet, expected, 'torrent_infohash_mismatch'),
+                      fetchStatus: 'invalid',
+                      observedInfoHash: manifest.infoHash || null
+                    })
+                  }
+                  return finish({
+                    source: 'magnet_metadata',
+                    url: magnet,
+                    expectedInfoHash: expected,
+                    fetchStatus: 'fetched',
+                    fetchReason: null,
+                    manifest,
+                    manifestSha256: sha256(JSON.stringify(manifest)),
+                    ...persistTorrentEvidence(progressDir, bytes, manifest)
+                  })
+                } catch (error) {
+                  return finish(unavailableTorrentManifest(
+                    'magnet_metadata',
+                    magnet,
+                    expected,
+                    String(error?.message || error || 'magnet_metadata_parse_failed').slice(0, 120)
+                  ))
+                }
+              })()
+            })
+          } catch (error) {
+            fail(error)
+          }
+        })
+      }
+      // One live swarm at a time keeps this metadata probe bounded even if a caller later
+      // parallelises entry probes. A previous error must not poison the next queue slot.
+      const queued = queuedMagnetMetadata.then(run, run)
+      queuedMagnetMetadata = queued.catch(() => {})
+      const fetched = await queued
+      if (fetched.fetchStatus === 'fetched') cacheTorrentManifest(progressDir, immutableKey, fetched)
+      return fetched
+    })()
+    selectedTorrentMagnetMetadataFetches.set(inflightKey, pending)
+  }
+  return pending
+}
+
+/**
+ * Resolve metadata in the same order as AutoGrab can obtain a usable torrent identity:
+ * selected direct URL, then a strictly hash-equal index URL, then a bounded metadata-only
+ * magnet probe.  A later path is never touched after an earlier hash-verified success.
+ */
+async function fetchSelectedTorrentManifest (selected, progressDir) {
+  const expected = selectedV1InfoHash(selected)
+  const directUrl = httpTorrentUrl(selected)
+  const attempts = []
+  if (!expected) {
+    const unavailable = unavailableTorrentManifest('none', directUrl || null, null, 'candidate_infohash_unavailable')
+    attempts.push(metadataResolverAttempt('candidate_direct_http', {
+      source: 'candidate_direct_http',
+      url: directUrl || null,
+      fetchStatus: 'skipped',
+      fetchReason: 'candidate_infohash_unavailable'
+    }))
+    return withMetadataResolverTrace(unavailable, null, attempts)
+  }
+
+  if (directUrl) {
+    const direct = await fetchCachedTorrentManifestAt(directUrl, progressDir, {
+      source: 'http_torrent',
+      expectedInfoHash: expected
+    })
+    attempts.push(metadataResolverAttempt('candidate_direct_http', direct))
+    if (direct.fetchStatus === 'fetched' && direct.manifest) return withMetadataResolverTrace(direct, expected, attempts)
+  } else {
+    attempts.push(metadataResolverAttempt('candidate_direct_http', {
+      source: 'candidate_direct_http',
+      url: null,
+      fetchStatus: 'unavailable',
+      fetchReason: 'no_direct_torrent_url'
+    }))
+  }
+
+  const index = await fetchAnimeToshoMetadataByExactHash(expected)
+  attempts.push(metadataResolverAttempt('animetosho_exact_infohash_lookup', index))
+  if (index.fetchStatus === 'matched' && index.metadataUrl) {
+    const fromIndex = await fetchCachedTorrentManifestAt(index.metadataUrl, progressDir, {
+      source: 'animetosho_hash_http',
+      expectedInfoHash: expected
+    })
+    attempts.push(metadataResolverAttempt('animetosho_exact_infohash_metadata', fromIndex))
+    if (fromIndex.fetchStatus === 'fetched' && fromIndex.manifest) return withMetadataResolverTrace(fromIndex, expected, attempts)
+  } else if (index.fetchStatus === 'matched') {
+    attempts.push(metadataResolverAttempt('animetosho_exact_infohash_metadata', {
+      source: 'animetosho_hash_http',
+      url: null,
+      fetchStatus: 'unavailable',
+      fetchReason: 'animetosho_hash_row_no_direct_torrent_url'
+    }))
+  }
+
+  const magnet = await fetchTorrentManifestViaMagnet(selected, progressDir, expected)
+  attempts.push(metadataResolverAttempt('magnet_metadata_only', magnet))
+  return withMetadataResolverTrace(magnet, expected, attempts)
+}
+
+function metadataResolverAssert (condition, message) {
+  if (!condition) throw new Error(`metadata resolver self-test: ${message}`)
+}
+
+/**
+ * Offline regression seam for the ordered HTTP paths. It proves a direct mismatched torrent
+ * cannot be certified, that an exact hash lookup may recover the selected hash, and that a
+ * cache carries raw metadata only — never a target-specific delivery verdict.
+ */
+async function metadataResolverSelftest () {
+  const fixtureDir = fs.mkdtempSync(path.join(os.tmpdir(), 'shiru-metadata-resolver-'))
+  const originalFetch = globalThis.fetch
+  const goodBytes = Buffer.from('d4:infod6:lengthi1e4:name4:test12:piece lengthi16384e6:pieces20:aaaaaaaaaaaaaaaaaaaaee')
+  const wrongBytes = Buffer.from('d4:infod6:lengthi1e4:name5:wrong12:piece lengthi16384e6:pieces20:bbbbbbbbbbbbbbbbbbbbee')
+  const expected = normalizeV1InfoHash((await parseTorrent(goodBytes)).infoHash)
+  let indexRequests = 0
+  try {
+    globalThis.fetch = async (rawUrl) => {
+      const url = String(rawUrl)
+      if (url.startsWith('https://feed.animetosho.xyz/json?show=torrent&hash=')) {
+        indexRequests++
+        return new Response(JSON.stringify({
+          id: 1,
+          info_hash: expected,
+          title: '[Fixture] Test - 01',
+          torrent_url: 'https://metadata.fixture/good.torrent'
+        }), { status: 200, headers: { 'content-type': 'application/json' } })
+      }
+      if (url === 'https://metadata.fixture/good.torrent') return new Response(goodBytes, { status: 200 })
+      if (url === 'https://metadata.fixture/wrong.torrent') return new Response(wrongBytes, { status: 200 })
+      throw new Error(`unexpected fixture URL: ${url}`)
+    }
+
+    const viaIndex = await fetchSelectedTorrentManifest({
+      title: '[Fixture] Test - 01',
+      infoHash: expected,
+      link: `magnet:?xt=urn:btih:${expected}`
+    }, fixtureDir)
+    metadataResolverAssert(viaIndex.fetchStatus === 'fetched', 'exact hash lookup did not fetch metadata')
+    metadataResolverAssert(viaIndex.source === 'animetosho_hash_http', 'exact hash lookup did not use its direct metadata URL')
+    metadataResolverAssert(viaIndex.manifest?.infoHash === expected, 'index metadata hash was not bound to candidate')
+    metadataResolverAssert(viaIndex.metadataResolver?.attempts?.[0]?.reason === 'no_direct_torrent_url', 'magnet unexpectedly skipped ordered direct check')
+    metadataResolverAssert(viaIndex.metadataResolver?.attempts?.[1]?.status === 'matched', 'exact hash lookup was not recorded')
+
+    const mismatchedDirect = await fetchSelectedTorrentManifest({
+      title: '[Fixture] Test - 01',
+      infoHash: expected,
+      link: 'https://metadata.fixture/wrong.torrent'
+    }, fixtureDir)
+    metadataResolverAssert(mismatchedDirect.fetchStatus === 'fetched', 'exact hash fallback did not recover direct mismatch')
+    metadataResolverAssert(mismatchedDirect.metadataResolver?.attempts?.[0]?.reason === 'torrent_infohash_mismatch', 'wrong direct metadata was not rejected')
+    metadataResolverAssert(mismatchedDirect.metadataResolver?.attempts?.[1]?.status === 'matched', 'wrong direct metadata skipped exact hash lookup')
+
+    const directCached = await fetchSelectedTorrentManifest({
+      title: '[Fixture] Test - 01',
+      infoHash: expected,
+      link: 'https://metadata.fixture/good.torrent'
+    }, fixtureDir)
+    metadataResolverAssert(directCached.fetchStatus === 'fetched', 'cached direct metadata was not usable')
+    metadataResolverAssert(directCached.metadataResolver?.attempts?.length === 1, 'successful direct metadata did not short-circuit fallbacks')
+    metadataResolverAssert(indexRequests === 1, 'a successful direct metadata path still called the index')
+
+    const cache = JSON.parse(fs.readFileSync(torrentMetadataCachePath(fixtureDir), 'utf8'))
+    const cacheEntries = Object.values(cache.entries || {})
+    metadataResolverAssert(cacheEntries.length >= 1, 'immutable metadata cache was not checkpointed')
+    metadataResolverAssert(cacheEntries.every((entry) => !Object.hasOwn(entry, 'verification') && !Object.hasOwn(entry, 'deliveryPlan')), 'target verdict leaked into immutable metadata cache')
+    console.log('metadata resolver self-test: ordered hash-bound HTTP fallback and checkpoint cache passed')
+  } finally {
+    globalThis.fetch = originalFetch
+    selectedTorrentPersistentCaches.delete(path.resolve(fixtureDir))
+    try { fs.rmSync(fixtureDir, { recursive: true, force: true }) } catch (_) {}
+  }
 }
 
 /**
@@ -971,6 +1572,7 @@ async function verifySelectedTorrentFiles (selected, target, { dry = false, prog
     url: fetched.url,
     fetchStatus: fetched.fetchStatus,
     fetchReason: fetched.fetchReason,
+    metadataResolver: fetched.metadataResolver || null,
     manifest: fetched.manifest,
     manifestSha256: fetched.manifestSha256,
     torrentEvidenceVersion: BENCHMARK_TORRENT_EVIDENCE_VERSION,
@@ -2956,6 +3558,8 @@ const BENCHMARK_SOURCE_FILES = [
   'common/modules/seasonal/grab/sortEngine.js',
   'common/modules/seasonal/grab/pick.js',
   'common/modules/seasonal/grab/mergeByHash.js',
+  'common/modules/seasonal/grab/torrentId.js',
+  'common/modules/seasonal/grab/curatedSize.js',
   'common/modules/seasonal/grab/deliveryPlan.js',
   'common/modules/seasonal/grab/benchmarkVerifier.js',
   'common/modules/seasonal/grab/enqueue.js',
@@ -2963,6 +3567,7 @@ const BENCHMARK_SOURCE_FILES = [
   'common/modules/anime/episodeFromName.js',
   'common/modules/anime/videoFiles.js',
   'common/modules/torrent.js',
+  'common/modules/util.js',
   'electron/src/main/seasonal/torrentioParse.js',
   'electron/src/main/seasonal/animetoshoParse.js',
   'electron/src/main/seasonal/nyaaHtmlParse.js',
@@ -3067,6 +3672,10 @@ function nextPending (library, catalog) {
 
 async function main () {
   const args = parseArgs(process.argv.slice(2))
+  if (args.metadataResolverSelftest) {
+    await metadataResolverSelftest()
+    return
+  }
   fs.mkdirSync(args.progress, { recursive: true })
 
   if (args.reset) {
@@ -3079,12 +3688,15 @@ async function main () {
       // match), but it obscures provenance and can make a later audit look like one run.
       const evidenceDirs = ['selected-torrent-metadata']
         .filter((name) => fs.existsSync(path.join(args.progress, name)))
-      if (stale.length || evidenceDirs.length) {
+      const evidenceFiles = [TORRENT_MANIFEST_CACHE_FILE]
+        .filter((name) => fs.existsSync(path.join(args.progress, name)))
+      if (stale.length || evidenceDirs.length || evidenceFiles.length) {
         const dir = path.join(args.progress, 'archive-' + new Date().toISOString().replace(/[:.]/g, '-'))
         fs.mkdirSync(dir, { recursive: true })
         for (const f of stale) fs.renameSync(path.join(args.progress, f), path.join(dir, f))
         for (const name of evidenceDirs) fs.renameSync(path.join(args.progress, name), path.join(dir, name))
-        console.log(`Archived ${stale.length} probe files and ${evidenceDirs.length} evidence directories -> ${path.basename(dir)}`)
+        for (const name of evidenceFiles) fs.renameSync(path.join(args.progress, name), path.join(dir, name))
+        console.log(`Archived ${stale.length} probe files, ${evidenceDirs.length} evidence directories and ${evidenceFiles.length} evidence caches -> ${path.basename(dir)}`)
       }
     } catch (e) {
       console.warn('probe archive failed:', e?.message || e)
@@ -3267,7 +3879,7 @@ Re-probe complete - now ok=${nowOk} still-missing=${stillMissing}`)
       return
     }
   } else {
-    console.log('Usage: --export | --export-years <2020-now> | --reset | --probe-next | --probe-id <id> | --probe-batch <n> | --probe-all | --status')
+    console.log('Usage: --export | --export-years <2020-now> | --reset | --probe-next | --probe-id <id> | --probe-batch <n> | --probe-all | --status | --metadata-resolver-selftest')
     return
   }
 
