@@ -11,10 +11,12 @@ import { resolveReleaseToTarget } from './resolve.js'
 import { parseEpisodeField } from './episodeField.js'
 import { preferenceRank, compareReleaseCandidates, aliveRank, toRankCandidate, markSupersededVersions } from './rankCandidates.js'
 import { matchesPreferredResolution, resolutionLadder } from './releaseQuality.js'
-import { arrangeLadder, sizeBand, bytesPerEpisode, episodeMinutesForSize, SIZE_BAND_NAMES, isIdentifiable } from './variety.js'
-import { sortEngineFromSettings } from './sortEngine.js'
+import { sizeBand, bytesPerEpisode, episodeMinutesForSize, SIZE_BAND_NAMES, isIdentifiable } from './variety.js'
+import { sortEngineFromSettings, enrichResultScores } from './sortEngine.js'
 import { usenetDownloadReady } from './usenetReady.js'
 import { hydrateCuratedUnknownSizes } from './curatedSize.js'
+import { mergeByHash } from './mergeByHash.js'
+import { scrapeSeederCounts } from './hydrateSeeders.js'
 
 /**
  * @typedef {Object} PickAttempt
@@ -165,11 +167,16 @@ export async function pickAcceptableRelease (items, target, settings = getSeason
   // runs. SeaDex usually already published file lengths (filled in cascade); this is the
   // fallback for the few that did not. Non-curated rows are left alone.
   //
+  // Same torrent from two hosts (or two query roles) is one candidate. Concatenating
+  // AnimeTosho `seeders: null` beside the Nyaa twin with 202 left AutoGrab treating them
+  // as rivals — Death Note's Nyaa 1193069 showed twice, `or_bare` and `or_pack`.
+  const pool = mergeByHash(items || [], [])
+
   // Only worth the network when a size preference exists to spend it on — with
   // `autoGrabSize: ''` the band gate below is inert and every fetched byte count would be
   // read by nothing. Results are cached in `curatedSize.js`, so repeated polls of the same
   // show do not re-download the same `.torrent`.
-  if (settings.autoGrabSize) await hydrateCuratedUnknownSizes(items || [])
+  if (settings.autoGrabSize) await hydrateCuratedUnknownSizes(pool)
 
   /** @type {Array<{
    *   item: import('./types.js').NyaaItem,
@@ -352,12 +359,12 @@ export async function pickAcceptableRelease (items, target, settings = getSeason
     }
   }
 
-  await collectAccepted(items, { allowFallbackLanguage: false })
+  await collectAccepted(pool, { allowFallbackLanguage: false })
   // Murder Mystery of the Dead, Watanuki-san Chi no, kids RAW dumps, KR TV-DL: the
   // English-translated category is empty while 1_0 still has downloadable rows.
   // Approving those beats a hard miss — English still wins whenever it exists.
   if (!accepted.length) {
-    await collectAccepted(items, { allowFallbackLanguage: true })
+    await collectAccepted(pool, { allowFallbackLanguage: true })
   }
 
   attempts.push({
@@ -457,39 +464,6 @@ export async function pickAcceptableRelease (items, target, settings = getSeason
     }
   }
 
-  // Prefer non-thin swarms *within* the resolution-gated pool. Applied after resolution so
-  // a lone thin 1080p row is not discarded in favour of a fat 2160p peer. Floor is above
-  // `swarmIsWeak` (≤2); modal ranking keeps the narrower definition.
-  //
-  /**
-   * An absent seeder count is unknown, never zero — the same rule `aliveRank` and
-   * `swarmIsWeak` already apply, now applied here too.
-   *
-   * These filters read `Number(c.seeders)`, and `Number(null)` is 0, so every row from a
-   * feed that ships no swarm data (AnimeTosho, Tokyo Toshokan, SeaDex) failed the floor and
-   * was dropped from AutoGrab's pool outright. The modal ranks those rows normally and lets
-   * the user resolve the count on demand, so the two paths disagreed on exactly the shows
-   * where the best release came from such a feed — measured as 3 of 15 gate cases, every one
-   * of them a `seeders: null` modal top.
-   *
-   * Unmeasured rows now ride with the strong tier and the shared comparator decides, which
-   * is what makes AutoGrab and the display agree. They are still not *claimed* to be strong:
-   * nothing here asserts a count it does not have.
-   */
-  const AUTOGRAB_MIN_SEEDERS = 6
-  const unmeasured = (c) => c?.seeders == null
-  const measuredStrong = accepted.filter(
-    (c) => unmeasured(c) || Number(c.seeders) >= AUTOGRAB_MIN_SEEDERS
-  )
-  const measuredAny = accepted.filter((c) => unmeasured(c) || Number(c.seeders) > 0)
-  const preferredLive = measuredStrong.length
-    ? measuredStrong
-    : (measuredAny.length ? measuredAny : accepted)
-  if (preferredLive.length !== accepted.length) {
-    accepted.length = 0
-    accepted.push(...preferredLive)
-  }
-
   /**
    * The one gate AutoGrab applies and the modal does not: nothing above the size ceiling.
    *
@@ -510,6 +484,9 @@ export async function pickAcceptableRelease (items, target, settings = getSeason
    *
    * And no fallback. If the discard empties the pool, AutoGrab takes nothing and says why —
    * quietly downgrading to a release the user ruled out is the behaviour being removed.
+   *
+   * Runs before the seeder scrape: a 202-seed remux above the ceiling is not "a known
+   * swarm", it is already refused, and the in-band AnimeTosho row still needs a count.
    */
   const sizeCeiling = settings.autoGrabSize || ''
   let overCeiling = 0
@@ -537,6 +514,77 @@ export async function pickAcceptableRelease (items, target, settings = getSeason
     }
     accepted.length = 0
     accepted.push(...inBand)
+  }
+
+  // Tracker scrape is slow. Skip it when a remaining row already has a live count —
+  // Death Note's 202-seed Nyaa row does not need KamiFS scraped beside it. Scrape only
+  // when the pool is all blanks, or when every counted row already failed dead /
+  // resolution / size and the blanks are the only pick left. Node has no TORRENT client
+  // and this is a no-op there.
+  if (poolNeedsSeederScrape(accepted)) {
+    await applyScrapedSeeders(accepted, preferredRes, sortEngine)
+    const deadAfter = accepted.filter((c) => aliveRank(c) === 0)
+    for (const c of deadAfter) {
+      skips.push({
+        anilistId: target.anilistId,
+        episode: target.nextEpisode,
+        status: 'skipped',
+        reason: 'no_seeders',
+        title: c.item.title,
+        group: c.parsed?.releaseGroup,
+        hash: c.item.infoHash,
+        displayTitle: target.displayTitle,
+        cover: target.cover,
+        updatedAt: Date.now()
+      })
+    }
+    const liveAfter = accepted.filter((c) => aliveRank(c) > 0)
+    if (!liveAfter.length) {
+      return {
+        ok: false,
+        reason: /** @type {const} */ ('no_seeders'),
+        skips,
+        pick: /** @type {PickExplain} */ ({
+          preferredGroups: groups,
+          attempts,
+          deadOnly: dead.length + deadAfter.length
+        })
+      }
+    }
+    accepted.length = 0
+    accepted.push(...liveAfter)
+  }
+
+  /**
+   * Prefer a counted swarm. Unmeasured is the fallback, not a peer of a live torrent.
+   *
+   * AnimeTosho / Tokyo Toshokan / SeaDex often ship `seeders: null`. Treating that as
+   * "strong" let AutoGrab take a fansub with no swarm over a Nyaa row with hundreds of
+   * seeders — Death Note: KamiFS from AnimeTosho (`null`) as the fansub slot, while the
+   * modal's #1 had 202. `Number(null)` is 0, so folding unmeasured into the floor also
+   * used to drop every AT-only show; the fallback below still keeps those eligible when
+   * nothing counted exists. The modal is unchanged: it lists unmeasured rows and lets a
+   * person scrape them.
+   *
+   * Floor is above `swarmIsWeak` (≤2). Applied after resolution and size so a lone thin
+   * 1080p row is not discarded in favour of a fat 2160p peer, and a huge counted remux
+   * cannot occupy the 6+ slot then vanish at the ceiling.
+   */
+  const AUTOGRAB_MIN_SEEDERS = 6
+  const unmeasured = (c) => c?.seeders == null
+  const measuredStrong = accepted.filter(
+    (c) => !unmeasured(c) && Number(c.seeders) >= AUTOGRAB_MIN_SEEDERS
+  )
+  const measuredAny = accepted.filter(
+    (c) => !unmeasured(c) && Number(c.seeders) > 0
+  )
+  const unmeasuredRows = accepted.filter(unmeasured)
+  const preferredLive = measuredStrong.length
+    ? measuredStrong
+    : (measuredAny.length ? measuredAny : (unmeasuredRows.length ? unmeasuredRows : accepted))
+  if (preferredLive.length !== accepted.length) {
+    accepted.length = 0
+    accepted.push(...preferredLive)
   }
 
   // The shared comparator decides, then delivery breaks a genuine tie.
@@ -583,38 +631,17 @@ export async function pickAcceptableRelease (items, target, settings = getSeason
   })
 
   /**
-   * The same ladder the modal arranges, and AutoGrab takes its first *guaranteed* row.
+   * Take the comparator's first row. The modal still rearranges its *displayed* head with
+   * `arrangeLadder` so a person can reach a fansub, a remux, and a ripper from the first
+   * screen; that is a list layout, not a judgement of which release is best. Reading it as
+   * a pick is how MTBB's 98 GiB pack beat MiniMTBB on Attack on Titan and how KamiFS (the
+   * fansub slot, AnimeTosho `null` seeders) beat Death Note's 202-seed BDRip.
    *
-   * This is the point of the exercise. The two paths used to share a comparator and then
-   * diverge over what they did with its output — the modal rearranged its head, AutoGrab
-   * took the comparator's raw winner — so "AutoGrab took something that is not at the top of
-   * the list you were shown" was structural rather than a bug to be found. Sections 1–5 now
-   * decide on both sides, from the same two facts the comparator was already given, so
-   * nothing new is decided here; it is only applied in the same order.
-   *
-   * **Section 6 is deliberately not consumed.** It is "the rest, ranked by points", and the
-   * profile fill that orders it is a *display* device: it spreads the head across kinds so
-   * the mini and tiny tier stay reachable, preferring kinds it has not shown yet. Read as a
-   * pick it inverts into nonsense, because "a kind not yet on screen" is a statement about
-   * the list and not about the release — the row it promotes is the best of a kind the
-   * *first five rows* did not happen to cover, which is a reason to show something and never
-   * a reason to download it unattended. Measured on a WEB pool, consuming it handed over a
-   * 450 MB HEVC encode while a 1.4 GB row outranked it. So when no section made a claim, the
-   * ranked order stands, which is what "the rest by points" says.
+   * AutoGrab's job is one unattended download. After the gates above — merge, drop dead
+   * swarms, resolution, size ceiling, scrape only if nothing counted survived, 6-seeder
+   * floor — the shared sort engine is the same order the modal already computed. The pick
+   * is that order's head, not section 3.
    */
-  const arranged = arrangeLadder(accepted.slice(), {
-    episodeMinutes: episodeMinutesForSize(target),
-    lastGroup: groupPrefs.lastPlayedGroup || '',
-    curated: (c) => !!c.seadex && aliveRank(c) > 0
-  })
-  // Reorder the pool only when the ladder actually decided, so the runners-up below always
-  // start at the winner. A debug list whose first row is not the row that was taken is
-  // worse than no list — it reads as a bug in the pick rather than in the report.
-  if (arranged[0]?.ladderSection) {
-    accepted.length = 0
-    accepted.push(...arranged)
-  }
-
   const best = accepted[0]
   const { item, parsed, resolved } = best
   // The runners-up, not just the winner. "Why did it take that one?" is unanswerable from
@@ -629,13 +656,8 @@ export async function pickAcceptableRelease (items, target, settings = getSeason
     kind: row.kind,
     qualityScore: row.qualityScore,
     totalScore: row.totalScore,
-    // Which ladder section claimed this row, or `null` for "the rest, by points".
-    //
-    // Without it the explain list is unreadable in exactly the case it exists for: the
-    // sections above run *after* the comparator and promote on grounds other than score, so
-    // a row can lead the list while several rows below it score higher. Reading that as a
-    // ranking makes the pick look arbitrary. Naming the claiming section is the difference
-    // between "it took a worse release" and "section 3 guaranteed a fansub slot".
+    // Always null on this path. The modal still stamps ladder sections on its displayed
+    // head; AutoGrab no longer rearranges, so the explain list is comparator order.
     ladderSection: row.ladderSection ?? null
   }))
   const group = String(parsed.releaseGroup || '')
@@ -711,4 +733,45 @@ function compareDelivery (a, b, prefer, candA, candB) {
   if (a === 'torrent' && (Number(candA.seeders) || 0) > 0) return -1
   if (b === 'torrent' && (Number(candB.seeders) || 0) > 0) return 1
   return a === 'nzb' ? -1 : 1
+}
+
+/**
+ * Whether AutoGrab should ask the tracker for blank seeder counts.
+ *
+ * A remaining torrent with a live count is enough — scrape is skipped. Explicit 0 is
+ * already dropped before this runs, so "known" here means a swarm that can still be
+ * picked. Unmeasured-only pools, and pools whose counted rows all failed earlier gates,
+ * still scrape.
+ *
+ * @param {Array<{ kind?: string, seeders?: number | null }>} rows
+ */
+export function poolNeedsSeederScrape (rows) {
+  return !(rows || []).some((c) => c?.kind !== 'nzb' && c?.seeders != null && Number(c.seeders) > 0)
+}
+
+/**
+ * @param {any[]} accepted
+ * @param {string} preferredRes
+ * @param {import('../types.js').SortEngineSettings} sortEngine
+ */
+async function applyScrapedSeeders (accepted, preferredRes, sortEngine) {
+  const hashes = accepted
+    .filter((c) => c.kind !== 'nzb' && c.seeders == null)
+    .map((c) => c.item?.infoHash)
+    .filter(Boolean)
+  if (!hashes.length) return
+  const counts = await scrapeSeederCounts(hashes)
+  if (!counts.size) return
+  for (const c of accepted) {
+    const hash = String(c.item?.infoHash || '').toLowerCase().trim()
+    if (!counts.has(hash)) continue
+    const n = counts.get(hash)
+    c.seeders = n
+    if (c.item) c.item = { ...c.item, seeders: n }
+    enrichResultScores(c, {
+      preferredResolution: preferredRes,
+      preferredCodecs: sortEngine.preferredCodecs,
+      seadex: !!c.seadex
+    })
+  }
 }

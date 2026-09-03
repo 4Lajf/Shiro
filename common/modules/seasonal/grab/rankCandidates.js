@@ -113,12 +113,25 @@ export function markSupersededVersions (candidates) {
   const best = new Map()
   const keyOf = (c) => {
     const group = String(
-      c?.parseObject?.release_group || c?.parsed?.releaseGroup || ''
+      c?.parseObject?.release_group ||
+      c?.parsed?.releaseGroup ||
+      // The benchmark ledger stores the group at the top level, not under a parse.
+      // Without this, every accepted row looks unattributed and earlier revisions
+      // stay in the ranked list instead of folding away.
+      c?.group ||
+      c?.releaseGroup ||
+      ''
     ).trim().toLowerCase()
     if (!group) return null
     // Scoped to the episode as well: a group's v2 of episode 5 says nothing about its
     // episode 6, and a batch is not a revision of a single.
-    const ep = JSON.stringify(c?.parsed?.episodeNumber ?? c?.parseObject?.episode_number ?? null)
+    const ep = JSON.stringify(
+      c?.parsed?.episodeNumber ??
+      c?.parseObject?.episode_number ??
+      c?.episodeNumber ??
+      c?.episode ??
+      null
+    )
     return `${group}|${ep}`
   }
   for (const c of candidates) {
@@ -176,6 +189,10 @@ export function toRankCandidate (item, parsed, opts = {}) {
     // the scorer needs bytes; without this the Balanced preset scored every candidate 0
     // for size and behaved exactly like High quality.
     size: sizeToBytes(item?.size),
+    // Copied, not left on `item` alone: `bytesPerEpisode` and the size-efficiency term
+    // both read the candidate, and a nested-only flag is how a Torrentio pack's 322 MB
+    // file size got divided by 25 episodes on any path that did not keep `item`.
+    sizeIsPerFile: !!item?.sizeIsPerFile,
     trusted: !!item?.trusted,
     seadex: !!item?.seadex,
     seadexBest: !!item?.seadexBest,

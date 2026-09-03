@@ -40,8 +40,22 @@ const MIN_PREFIX_KEY = 8
 /** Release titles capitalise and punctuate group names inconsistently. */
 const foldGroup = (name) => String(name || '').toLowerCase().replace(/[^a-z0-9]/g, '')
 
+/**
+ * Groups the archive never listed that still belong in the fansub slot.
+ *
+ * MiniMTBB is MTBB's smaller encode line. fansubdb only has MTBB, so without this the
+ * reserved slot treats the mini encodes as anonymous re-encodes.
+ */
+const EXTRA_FANSUB_GROUPS = ['MiniMTBB']
+
+function foldedSet (groups) {
+  const set = new Set((groups || []).map(foldGroup))
+  for (const g of EXTRA_FANSUB_GROUPS) set.add(foldGroup(g))
+  return set
+}
+
 /** @type {Set<string>} */
-let folded = new Set([...FANSUB_GROUPS].map(foldGroup))
+let folded = foldedSet([...FANSUB_GROUPS])
 /** @type {Record<string, string[]>} */
 let shows = FANSUB_SHOWS
 let fetchedAt = 0
@@ -151,7 +165,7 @@ function loadLocalCache () {
 }
 
 function apply (payload) {
-  folded = new Set(payload.groups.map(foldGroup))
+  folded = foldedSet(payload.groups)
   shows = payload.shows || {}
 }
 
@@ -212,7 +226,7 @@ export async function ensureFansubGroups (opts = {}) {
  * find that cache on the next failure path and never reach the seed.
  */
 export function resetFansubGroupsForTest () {
-  folded = new Set([...FANSUB_GROUPS].map(foldGroup))
+  folded = foldedSet([...FANSUB_GROUPS])
   shows = FANSUB_SHOWS
   fetchedAt = 0
   fetchPromise = null
