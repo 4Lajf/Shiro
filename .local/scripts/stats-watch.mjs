@@ -334,6 +334,14 @@ function write (snap, why) {
   )
 }
 
+// `stats.jsonl` is an evidence-adjacent checkpoint log and should grow only when probes
+// change. `stats-latest.json` is also the dashboard's liveness heartbeat, though: during a
+// long export/mapping phase there are deliberately no probe files for many minutes. Keeping
+// the latest snapshot fresh prevents a healthy watcher from being misreported as dead.
+function heartbeat () {
+  fs.writeFileSync(latestPath, JSON.stringify(snapshot(), null, 2), 'utf8')
+}
+
 const firstChanged = scan()
 writeIndex()
 if (args.once) {
@@ -351,7 +359,10 @@ lastMark = Math.floor(seen.size / args.every) * args.every
 setInterval(() => {
   try {
     const changed = scan()
-    if (!changed) return
+    if (!changed) {
+      heartbeat()
+      return
+    }
     writeIndex()
     const mark = Math.floor(seen.size / args.every) * args.every
     if (mark > lastMark) {
