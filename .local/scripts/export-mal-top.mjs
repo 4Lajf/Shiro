@@ -40,6 +40,7 @@
  */
 import fs from 'node:fs'
 import path from 'node:path'
+import crypto from 'node:crypto'
 import { fileURLToPath } from 'node:url'
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url))
@@ -101,17 +102,27 @@ async function fetchJson (url, { retries = 8, headers = {} } = {}) {
 
 async function alGraphql (token, query, variables = {}, { retries = 8 } = {}) {
   for (let attempt = 0; ; attempt++) {
-    const res = await fetch('https://graphql.anilist.co', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json', Accept: 'application/json', Authorization: token },
-      body: JSON.stringify({ query, variables })
-    })
+    let res
+    try {
+      res = await fetch('https://graphql.anilist.co', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Accept: 'application/json', Authorization: token },
+        body: JSON.stringify({ query, variables })
+      })
+    } catch (e) {
+      if (attempt >= retries) throw e
+      const wait = Math.min(90_000, 2500 * (2 ** attempt))
+      console.warn(`  AniList network error — sleep ${Math.round(wait / 1000)}s (attempt ${attempt + 1}/${retries})`)
+      await sleep(wait)
+      continue
+    }
     let json = null
     try { json = await res.json() } catch { json = null }
     const errMsg = json?.errors?.map((e) => e.message).join('; ') || ''
-    if ((res.status === 429 || /too many requests/i.test(errMsg)) && attempt < retries) {
+    if ((res.status === 429 || res.status >= 500 || /too many requests/i.test(errMsg)) && attempt < retries) {
       const wait = Math.min(90_000, 2500 * (2 ** attempt))
-      console.warn(`  AniList rate-limited — sleep ${Math.round(wait / 1000)}s (attempt ${attempt + 1}/${retries})`)
+      const why = res.status === 429 || /too many requests/i.test(errMsg) ? 'rate-limited' : `HTTP ${res.status}`
+      console.warn(`  AniList ${why} — sleep ${Math.round(wait / 1000)}s (attempt ${attempt + 1}/${retries})`)
       await sleep(wait)
       continue
     }
@@ -321,29 +332,70 @@ async function fetchTopByMembers (limit, onPage, existing = []) {
 }
 
 /**
- * AniList answers `idMal_in` fifty at a time, so the whole mapping is 200 requests.
+ * AniList answers `idMal_in` fifty at a time, so the whole mapping is 200 requests. Each
+ * successful batch is cached independently: an upstream 5xx must never throw away the
+ * first hundred requests of an overnight export.
  * @returns {Promise<Map<number, any>>} keyed by MAL id
  */
-async function fetchAniListByMalIds (token, malIds) {
+function batchCachePath (cacheDir, malIds, batchNumber) {
+  const key = crypto.createHash('sha256').update(malIds.join(',')).digest('hex').slice(0, 16)
+  return path.join(cacheDir, `batch-${String(batchNumber).padStart(3, '0')}-${key}.json`)
+}
+
+function readCachedAniListBatch (file, malIds) {
+  try {
+    const cached = JSON.parse(fs.readFileSync(file, 'utf8'))
+    if (
+      cached?.version !== 1 ||
+      !Array.isArray(cached.malIds) ||
+      cached.malIds.length !== malIds.length ||
+      !cached.malIds.every((id, i) => Number(id) === Number(malIds[i])) ||
+      !Array.isArray(cached.media)
+    ) return null
+    const allowed = new Set(malIds.map(Number))
+    if (!cached.media.every((m) => allowed.has(Number(m?.idMal)))) return null
+    return cached.media
+  } catch {
+    return null
+  }
+}
+
+function writeCachedAniListBatch (file, malIds, media) {
+  const tmp = `${file}.${process.pid}.tmp`
+  fs.mkdirSync(path.dirname(file), { recursive: true })
+  fs.writeFileSync(tmp, JSON.stringify({ version: 1, savedAt: new Date().toISOString(), malIds, media }))
+  fs.renameSync(tmp, file)
+}
+
+async function fetchAniListByMalIds (token, malIds, cacheDir = '') {
   /** @type {Map<number, any>} */
   const byMal = new Map()
   const chunk = 50
   const batches = Math.ceil(malIds.length / chunk)
   for (let i = 0; i < malIds.length; i += chunk) {
     const slice = malIds.slice(i, i + chunk)
-    const res = await alGraphql(token, `
-      query ($ids: [Int]) {
-        Page(page: 1, perPage: 50) {
-          media(idMal_in: $ids, type: ANIME) { ${MEDIA_FIELDS} }
+    const n = Math.floor(i / chunk) + 1
+    const cacheFile = cacheDir ? batchCachePath(cacheDir, slice, n) : ''
+    let media = cacheFile ? readCachedAniListBatch(cacheFile, slice) : null
+    const fromCache = !!media
+    if (!media) {
+      const res = await alGraphql(token, `
+        query ($ids: [Int]) {
+          Page(page: 1, perPage: 50) {
+            media(idMal_in: $ids, type: ANIME) { ${MEDIA_FIELDS} }
+          }
         }
-      }
-    `, { ids: slice })
-    for (const m of res.data?.Page?.media || []) {
+      `, { ids: slice })
+      media = res.data?.Page?.media || []
+      if (cacheFile) writeCachedAniListBatch(cacheFile, slice, media)
+    }
+    for (const m of media) {
       if (m?.idMal) byMal.set(Number(m.idMal), m)
     }
-    const n = Math.floor(i / chunk) + 1
-    if (n % 10 === 0 || n === batches) console.log(`  AniList batch ${n}/${batches} · mapped=${byMal.size}/${malIds.length}`)
-    if (i + chunk < malIds.length) await sleep(700)
+    if (n % 10 === 0 || n === batches) {
+      console.log(`  AniList batch ${n}/${batches} · mapped=${byMal.size}/${malIds.length}${fromCache ? ' (checkpoint)' : ''}`)
+    }
+    if (!fromCache && i + chunk < malIds.length) await sleep(700)
   }
   return byMal
 }
@@ -504,8 +556,10 @@ async function main () {
 
   const byMalPopularity = new Map(top.map((r) => [r.malId, r]))
   const token = readToken()
+  const aniListCacheDir = path.join(args.progress, 'anilist-batches-v1')
+  if (args.refresh) fs.rmSync(aniListCacheDir, { recursive: true, force: true })
   console.log(`Mapping ${top.length} MAL ids through AniList idMal_in…`)
-  const aniByMal = await fetchAniListByMalIds(token, top.map((r) => r.malId))
+  const aniByMal = await fetchAniListByMalIds(token, top.map((r) => r.malId), aniListCacheDir)
 
   const missing = top.filter((r) => !aniByMal.has(r.malId)).map((r) => r.malId)
   console.log(`AniList mapped ${aniByMal.size}/${top.length}; ${missing.length} left for ani.zip`)
