@@ -4,7 +4,9 @@
  * cascade rather than a lookalike search ladder.
  *
  * This module deliberately does only bounded HTTP index requests.  It never opens a
- * torrent client, follows a magnet, writes a payload, or requests torrent content.
+ * torrent client, follows a magnet, writes a payload, or downloads media.  The one
+ * production exception is a bounded direct HTTP `.torrent` metadata read used by the
+ * curated-size gate; it is traced as metadata evidence and never joins a swarm.
  *
  * Install it on `window.seasonal` before dynamically importing cascadeSearch:
  *
@@ -45,7 +47,7 @@ export const STRICT_TRANSPORT_HTTP_RETRIES = 2
 export const STRICT_TRANSPORT_RETRY_DELAY_MS = 400
 /** A shutdown must never leave a logical request open beyond this small local grace period. */
 export const STRICT_TRANSPORT_SHUTDOWN_WAIT_MS = 2_000
-export const STRICT_AUTOGRAB_TRANSPORT_VERSION = 'strict-autograb-transport-v2'
+export const STRICT_AUTOGRAB_TRANSPORT_VERSION = 'strict-autograb-transport-v3'
 
 const USER_AGENT = 'Shiru-Seasonal-AutoGrab/0.1'
 const SECRET_KEY = /(?:api[-_]?key|token|secret|password|authorization|auth)/i
@@ -139,6 +141,10 @@ function sha256Bytes (bytes) {
 function redactUrl (raw) {
   try {
     const url = new URL(String(raw))
+    // A URL can carry credentials independently of its query string.  Preserve the
+    // endpoint shape for replay without letting a malformed/custom mirror leak them.
+    if (url.username) url.username = '[REDACTED]'
+    if (url.password) url.password = '[REDACTED]'
     for (const key of [...url.searchParams.keys()]) {
       if (SECRET_KEY.test(key)) url.searchParams.set(key, '[REDACTED]')
     }
@@ -164,6 +170,64 @@ function redactValue (value, key = '', depth = 0) {
     return Object.fromEntries(Object.entries(value).slice(0, 100).map(([k, v]) => [k, redactValue(v, k, depth + 1)]))
   }
   return String(value)
+}
+
+/** @param {unknown} input */
+function globalFetchUrl (input) {
+  if (input && typeof input === 'object' && typeof input.url === 'string') return input.url
+  return String(input || '')
+}
+
+/** @param {unknown} input @param {any} init */
+function globalFetchMethod (input, init) {
+  return String(init?.method || input?.method || 'GET').trim().toUpperCase() || 'GET'
+}
+
+/** @param {unknown} rawUrl */
+function runtimeInputKind (rawUrl) {
+  let url
+  try { url = new URL(String(rawUrl)) } catch { return 'unknown_global_fetch' }
+  const host = url.hostname.toLowerCase().replace(/^www\./, '')
+  if (host === 'releases.moe' && url.pathname === '/api/collections/entries/records') return 'seadex_api'
+  if (host === 'raw.githubusercontent.com' &&
+      url.pathname === '/erengy/anime-relations/master/anime-relations.txt') return 'anime_relations'
+  // `hydrateCuratedUnknownSizes` deliberately only accepts direct torrent-metadata URLs.
+  // Keep the trace classifier equally narrow so an unexpected global fetch cannot masquerade
+  // as a permitted size hydrate.
+  if (/\.torrent(?:[?#]|$)/i.test(url.href)) return 'curated_torrent_metadata'
+  if ((host === 'nyaa.si' || host === 'sukebei.nyaa.si') && /^\/download\/\d+\/?$/i.test(url.pathname)) return 'curated_torrent_metadata'
+  if ((host === 'animetosho.xyz' || host === 'animetosho.org') && /^\/download\/\d+\/torrent\/?$/i.test(url.pathname)) return 'curated_torrent_metadata'
+  return 'unknown_global_fetch'
+}
+
+/** @param {unknown} headers */
+function traceHeaders (headers) {
+  if (!headers) return undefined
+  try {
+    if (typeof headers.entries === 'function') return Object.fromEntries(headers.entries())
+    if (Array.isArray(headers)) return Object.fromEntries(headers)
+    if (typeof headers === 'object') return headers
+  } catch (_) {}
+  return String(headers)
+}
+
+/** Preserve request intent in a JSON-safe trace without serialising a body or an AbortSignal. */
+function traceGlobalFetchOptions (input, init) {
+  const source = init && typeof init === 'object' ? init : {}
+  const request = input && typeof input === 'object' ? input : {}
+  const options = {
+    method: globalFetchMethod(input, init),
+    ...(source.redirect || request.redirect ? { redirect: source.redirect || request.redirect } : {}),
+    ...(source.cache || request.cache ? { cache: source.cache || request.cache } : {}),
+    ...(source.credentials || request.credentials ? { credentials: source.credentials || request.credentials } : {}),
+    ...(source.mode || request.mode ? { mode: source.mode || request.mode } : {}),
+    ...(source.referrerPolicy || request.referrerPolicy ? { referrerPolicy: source.referrerPolicy || request.referrerPolicy } : {}),
+    ...((source.signal || request.signal) ? { signal: '[AbortSignal]' } : {})
+  }
+  const headers = traceHeaders(source.headers || request.headers)
+  if (headers != null) options.headers = headers
+  if (source.body != null) options.body = `[${typeof source.body}]`
+  return redactValue(options)
 }
 
 /** @param {number} value @param {number} fallback @param {number} max */
@@ -237,6 +301,7 @@ function cloneTrace (trace) {
  *
  * @param {{
  *   fetchImpl?: typeof fetch,
+ *   rawFetchImpl?: typeof fetch,
  *   timeoutMs?: number,
  *   maxResponseBytes?: number,
  *   userAgent?: string,
@@ -244,8 +309,13 @@ function cloneTrace (trace) {
  * }} [opts]
  */
 export function createStrictAutoGrabTransport (opts = {}) {
+  // Capture both before `install()` wraps global fetch. Adapter calls deliberately keep this
+  // reference so their own IPC-shaped requests never recurse through the runtime-input
+  // tracer. `rawFetchImpl` is a separate seam for no-network wrapper self-tests.
   const fetchImpl = opts.fetchImpl || globalThis.fetch
+  const rawFetchImpl = opts.rawFetchImpl || globalThis.fetch
   if (typeof fetchImpl !== 'function') throw new Error('strict_transport_fetch_unavailable')
+  if (typeof rawFetchImpl !== 'function') throw new Error('strict_transport_raw_fetch_unavailable')
   const timeoutMs = boundedPositiveInt(opts.timeoutMs, STRICT_TRANSPORT_DEFAULT_TIMEOUT_MS, 60_000)
   const maxResponseBytes = boundedPositiveInt(
     opts.maxResponseBytes,
@@ -263,6 +333,8 @@ export function createStrictAutoGrabTransport (opts = {}) {
   // fresh implicit trace (or, worse, send a second invisible request).
   let acceptingRequests = true
   let nextRun = 0
+  let installedGlobalFetch = null
+  let globalFetchWrapper = null
 
   function beginRun (meta = {}) {
     if (activeRunId) throw new Error(`strict_transport_run_already_active:${activeRunId}`)
@@ -276,7 +348,12 @@ export function createStrictAutoGrabTransport (opts = {}) {
       meta: redactValue(meta),
       requestDeadlineMs: timeoutMs,
       maxResponseBytes,
-      requests: []
+      requests: [],
+      runtimeInputs: {
+        version: 'strict_runtime_inputs_v1',
+        requestIds: [],
+        untracedFetches: 0
+      }
     }
     runs.set(id, trace)
     pendingByRun.set(id, new Map())
@@ -403,6 +480,10 @@ export function createStrictAutoGrabTransport (opts = {}) {
         if (!state.record.finishedAt) forceFinalizePendingRequest(state, 'cascade_deadline_aborted')
       }
     }
+    // A raw fetch can be launched concurrently by the curated-size pool. Preserve a stable
+    // manifest order independent of completion order, and make every listed ID auditable
+    // against exactly one `source: cascade_runtime_input` request record.
+    trace.runtimeInputs?.requestIds?.sort((a, b) => Number(a) - Number(b))
     if (!trace.endedAt) trace.endedAt = new Date(now()).toISOString()
     if (activeRunId === id) activeRunId = null
     return cloneTrace(trace)
@@ -599,6 +680,176 @@ export function createStrictAutoGrabTransport (opts = {}) {
     }
   }
 
+  /** @param {any} trace @param {unknown} input @param {any} init */
+  function runtimeInputRecord (trace, input, init) {
+    const rawUrl = globalFetchUrl(input)
+    const kind = runtimeInputKind(rawUrl)
+    let host = 'global-fetch'
+    try { host = new URL(rawUrl).hostname.toLowerCase() || host } catch (_) {}
+    const record = {
+      id: trace.requests.length + 1,
+      host,
+      method: globalFetchMethod(input, init),
+      transportMethod: 'globalFetch',
+      source: 'cascade_runtime_input',
+      runtimeInput: {
+        kind,
+        binding: 'strict_cascade_run',
+        runId: trace.runId
+      },
+      url: redactUrl(rawUrl),
+      request: {
+        payload: { caller: 'globalThis.fetch', inputKind: kind },
+        options: traceGlobalFetchOptions(input, init)
+      },
+      startedAt: new Date(now()).toISOString(),
+      finishedAt: null,
+      durationMs: null,
+      status: null,
+      byteLength: null,
+      sha256: null,
+      // Runtime inputs are parsed by their production callers. Their immutable response
+      // evidence is still replayable even where no row-count concept applies.
+      parsedItemCount: 0,
+      ok: false,
+      timeout: false,
+      error: null,
+      retryPolicy: { kind: 'no_retry', retries: 0, baseDelayMs: 0 },
+      attemptCount: 0,
+      attempts: []
+    }
+    trace.requests.push(record)
+    trace.runtimeInputs.requestIds.push(record.id)
+    if (kind === 'unknown_global_fetch') trace.runtimeInputs.untracedFetches += 1
+    return record
+  }
+
+  /**
+   * Trace production code paths that use `globalThis.fetch` rather than the Seasonal IPC
+   * surface. This intentionally performs exactly one forwarded fetch: SeaDex, relations,
+   * and curated manifest hydration do not use Electron's retrying HTTP helper.
+   *
+   * The response is cloned solely for bounded evidence hashing; the original Response is
+   * returned untouched to the production caller. A run-close abort reaches the underlying
+   * socket and the clone, so neither can mutate a completed certificate later.
+   * @param {unknown} input
+   * @param {any} init
+   */
+  async function tracedGlobalFetch (input, init) {
+    // The wrapper stays installed so late cascade continuations cannot slip through while
+    // a trace is closing, but ordinary non-cascade work outside a run keeps stock fetch
+    // semantics (e.g. post-cascade manifest verification in the audit harness).
+    if (!activeRunId) return rawFetchImpl.call(globalThis, input, init)
+    const trace = activeTrace()
+    const record = runtimeInputRecord(trace, input, init)
+    const started = now()
+    const state = {
+      started,
+      attemptStarted: started,
+      record,
+      runId: trace.runId,
+      shutdown: new AbortController(),
+      attemptController: null,
+      promise: null,
+      sealed: false,
+      settled: false
+    }
+
+    const mirrorFinalAttempt = (attempt) => {
+      if (state.sealed) return
+      record.status = attempt.status
+      record.byteLength = attempt.byteLength
+      record.sha256 = attempt.sha256
+      record.ok = attempt.ok
+      record.timeout = attempt.timeout
+      record.error = attempt.error
+      record.attemptCount = record.attempts.length
+    }
+    const finishLogicalRequest = (attempt) => {
+      if (state.sealed) return
+      mirrorFinalAttempt(attempt)
+      record.finishedAt = new Date(now()).toISOString()
+      record.durationMs = Math.max(0, now() - started)
+    }
+
+    const execute = async () => {
+      const attempt = {
+        attempt: 1,
+        maxAttempts: 1,
+        startedAt: new Date(now()).toISOString(),
+        finishedAt: null,
+        durationMs: null,
+        status: null,
+        byteLength: null,
+        sha256: null,
+        ok: false,
+        timeout: false,
+        error: null,
+        retryable: false,
+        retryDelayMs: null
+      }
+      record.attempts.push(attempt)
+      state.attemptStarted = now()
+      const controller = new AbortController()
+      state.attemptController = controller
+      const sourceSignal = init?.signal || (input && typeof input === 'object' ? input.signal : null)
+      const abortForShutdown = () => controller.abort(state.shutdown.signal.reason || cascadeDeadlineAbort())
+      const abortForSource = () => controller.abort(sourceSignal?.reason || new Error('caller_aborted'))
+      state.shutdown.signal.addEventListener('abort', abortForShutdown, { once: true })
+      if (sourceSignal?.aborted) abortForSource()
+      else sourceSignal?.addEventListener?.('abort', abortForSource, { once: true })
+      const timer = setTimeout(() => controller.abort(new Error(`timeout:${timeoutMs}ms`)), timeoutMs)
+      timer.unref?.()
+      try {
+        const forwardedInit = { ...(init && typeof init === 'object' ? init : {}), signal: controller.signal }
+        const response = await abortable(
+          Promise.resolve().then(() => rawFetchImpl.call(globalThis, input, forwardedInit)),
+          controller.signal
+        )
+        if (state.sealed) throw cascadeDeadlineAbort()
+        attempt.status = Number.isFinite(Number(response?.status)) ? Number(response.status) : null
+        const evidenceResponse = response?.clone?.()
+        if (!evidenceResponse) throw new Error('response_clone_unavailable')
+        const bytes = await readBoundedResponseBytes(evidenceResponse, maxResponseBytes, controller)
+        if (state.sealed) throw cascadeDeadlineAbort()
+        attempt.byteLength = bytes.byteLength
+        attempt.sha256 = sha256Bytes(bytes)
+        attempt.ok = !!response?.ok
+        if (!attempt.ok) attempt.error = `HTTP ${response?.status || 0}`
+        finishLogicalRequest(attempt)
+        return response
+      } catch (error) {
+        const cascadeAborted = state.shutdown.signal.aborted || error?.code === 'CASCADE_DEADLINE_ABORTED'
+        const finalError = cascadeAborted ? cascadeDeadlineAbort() : error
+        if (!state.sealed) {
+          const message = errorMessage(finalError)
+          attempt.timeout = cascadeAborted || (controller.signal.aborted && /timeout/i.test(message))
+          attempt.error = message
+          finishLogicalRequest(attempt)
+        }
+        throw finalError
+      } finally {
+        clearTimeout(timer)
+        state.shutdown.signal.removeEventListener('abort', abortForShutdown)
+        sourceSignal?.removeEventListener?.('abort', abortForSource)
+        if (state.attemptController === controller) state.attemptController = null
+        if (!state.sealed && !attempt.finishedAt) {
+          attempt.finishedAt = new Date(now()).toISOString()
+          attempt.durationMs = Math.max(0, now() - state.attemptStarted)
+        }
+      }
+    }
+
+    state.promise = execute()
+    pendingByRun.get(trace.runId)?.set(record.id, state)
+    try {
+      return await state.promise
+    } finally {
+      state.settled = true
+      pendingByRun.get(trace.runId)?.delete(record.id)
+    }
+  }
+
   /** @param {any} record @param {() => any} parser */
   function parseWithTrace (record, parser) {
     try {
@@ -711,14 +962,17 @@ export function createStrictAutoGrabTransport (opts = {}) {
       payload,
       options: {}
     })
-    return parseWithTrace(record, () => animetoshoRows(JSON.parse(text)).map(mapAnimetoshoRow).filter(Boolean))
+    return {
+      items: parseWithTrace(record, () => animetoshoRows(JSON.parse(text)).map(mapAnimetoshoRow).filter(Boolean)),
+      record
+    }
   }
 
   /** @param {unknown} eid */
   async function searchAnimetoshoByEid (eid) {
     const id = Number(eid)
     if (!Number.isFinite(id) || id <= 0) return []
-    const rows = await fetchAnimetoshoItems(`https://feed.animetosho.xyz/json/v1/episodes/${id}`, { route: 'eid', eid: id })
+    const { items: rows } = await fetchAnimetoshoItems(`https://feed.animetosho.xyz/json/v1/episodes/${id}`, { route: 'eid', eid: id })
     return withNzbVariants(rows.map((item) => ({ ...item, episodeAddressed: true })))
   }
 
@@ -727,7 +981,7 @@ export function createStrictAutoGrabTransport (opts = {}) {
     const id = Number(aid)
     if (!Number.isFinite(id) || id <= 0) return []
     const limit = Math.min(Math.max(Number(searchOpts?.limit) || 100, 1), 100)
-    const rows = await fetchAnimetoshoItems(
+    const { items: rows } = await fetchAnimetoshoItems(
       `https://feed.animetosho.xyz/json/v1/anime/${id}?limit=${limit}`,
       { route: 'aid', aid: id, limit }
     )
@@ -741,7 +995,7 @@ export function createStrictAutoGrabTransport (opts = {}) {
     const id = eid || aid
     if (!Number.isFinite(id) || id <= 0) return []
     const param = eid > 0 ? 'eid' : 'aid'
-    const rows = await fetchAnimetoshoItems(
+    const { items: rows } = await fetchAnimetoshoItems(
       `https://feed.animetosho.org/json?${param}=${id}`,
       { route: 'archive', [param]: id }
     )
@@ -758,11 +1012,17 @@ export function createStrictAutoGrabTransport (opts = {}) {
     const params = new URLSearchParams({
       q: [title, episode ? String(episode).padStart(2, '0') : '', resolution].filter(Boolean).join(' ')
     })
-    const flat = await fetchAnimetoshoItems(
+    const { items: flat, record: titleRecord } = await fetchAnimetoshoItems(
       `https://feed.animetosho.xyz/json?${params}`,
       { route: 'title', title, episode: episode || null, resolution: resolution || null }
     )
-    const anidbAid = dominantAid(flat)
+    const inferredAid = Number(dominantAid(flat))
+    // This is the only production cascade response that can mutate the in-memory target.
+    // Persist its safe scalar on the exact response record so the benchmark can prove a
+    // later `target.anidbAid` came from this hash-pinned title lookup rather than a hidden
+    // post-snapshot side effect.
+    const anidbAid = Number.isInteger(inferredAid) && inferredAid > 0 ? inferredAid : null
+    titleRecord.responseFacts = { anidbAid }
     if (anidbAid) {
       const rich = await searchAnimetoshoByAid(anidbAid, { limit: 100 })
       if (rich.length) return { items: rich, anidbAid }
@@ -949,8 +1209,22 @@ export function createStrictAutoGrabTransport (opts = {}) {
   function install (windowTarget = globalThis.window || globalThis) {
     if (!windowTarget || typeof windowTarget !== 'object') throw new Error('strict_transport_window_unavailable')
     const prior = windowTarget.seasonal
+    const priorFetch = globalThis.fetch
+    if (typeof priorFetch !== 'function') throw new Error('strict_transport_global_fetch_unavailable')
+    if (!globalFetchWrapper) globalFetchWrapper = tracedGlobalFetch
+    if (globalThis.fetch !== globalFetchWrapper) {
+      installedGlobalFetch = priorFetch
+      globalThis.fetch = globalFetchWrapper
+    }
     windowTarget.seasonal = seasonal
-    return () => { windowTarget.seasonal = prior }
+    return () => {
+      windowTarget.seasonal = prior
+      // Do not overwrite another owner that intentionally replaced fetch after us.
+      if (globalThis.fetch === globalFetchWrapper && installedGlobalFetch) {
+        globalThis.fetch = installedGlobalFetch
+        installedGlobalFetch = null
+      }
+    }
   }
 
   return {
@@ -1012,6 +1286,139 @@ export async function strictAutograbTransportSelftest () {
   assert.ok(trace.requests.every((request) => /^[a-f0-9]{64}$/.test(request.sha256 || '')))
   assert.ok(trace.requests.every((request) => request.byteLength > 0))
   assert.ok(trace.requests.every((request) => request.attempts.length === 1 && request.attemptCount === 1))
+  const titleAidRecord = trace.requests.find((request) => request.request?.payload?.route === 'title')
+  assert.ok(titleAidRecord?.id, 'AniTosho title request keeps a stable source request id')
+  assert.deepEqual(titleAidRecord.responseFacts, { anidbAid: 42 })
+
+  // SeaDex, anime-relations, and bounded curated manifest hydration call global fetch
+  // directly in production. The strict adapter must preserve their one-shot response while
+  // retaining a replay-bound digest rather than leaving an invisible input to the picker.
+  let rawFetchCalls = 0
+  const runtimeTransport = createStrictAutoGrabTransport({
+    fetchImpl: async () => new Response('', { status: 200 }),
+    rawFetchImpl: async (input, init) => {
+      rawFetchCalls++
+      assert.equal(init.method || 'GET', 'GET')
+      assert.ok(init.signal, 'wrapper adds only a shutdown-capable signal')
+      return new Response(String(input).includes('releases.moe') ? '{"items":[]}' : 'torrent metadata', { status: 200 })
+    }
+  })
+  const restoreRuntimeFetch = runtimeTransport.install({})
+  try {
+    const runtimeRun = runtimeTransport.beginRun({ selftest: 'runtime-inputs' })
+    const runtimeResponse = await globalThis.fetch('https://releases.moe/api/collections/entries/records?filter=alID=42', {
+      method: 'GET',
+      headers: { Accept: 'application/json' }
+    })
+    assert.equal(await runtimeResponse.text(), '{"items":[]}', 'evidence clone never consumes the caller response')
+    const runtimeTrace = await runtimeTransport.endRun(runtimeRun)
+    assert.equal(rawFetchCalls, 1)
+    assert.deepEqual(runtimeTrace.runtimeInputs, {
+      version: 'strict_runtime_inputs_v1',
+      requestIds: [1],
+      untracedFetches: 0
+    })
+    const runtimeRecord = runtimeTrace.requests[0]
+    assert.equal(runtimeRecord.source, 'cascade_runtime_input')
+    assert.equal(runtimeRecord.transportMethod, 'globalFetch')
+    assert.equal(runtimeRecord.runtimeInput.kind, 'seadex_api')
+    assert.equal(runtimeRecord.runtimeInput.binding, 'strict_cascade_run')
+    assert.equal(runtimeRecord.runtimeInput.runId, runtimeRun)
+    assert.equal(runtimeRecord.method, 'GET')
+    assert.equal(runtimeRecord.ok, true)
+    assert.ok(/^[a-f0-9]{64}$/.test(runtimeRecord.sha256 || ''))
+    assert.equal(runtimeRecord.attempts.length, 1)
+    assert.equal(runtimeRecord.attempts[0].maxAttempts, 1)
+    assert.equal(runtimeRecord.attempts[0].retryable, false)
+
+    const curatedRun = runtimeTransport.beginRun({ selftest: 'curated-runtime-input' })
+    const curatedResponse = await globalThis.fetch('https://nyaa.si/download/42')
+    assert.equal(await curatedResponse.text(), 'torrent metadata')
+    const curatedTrace = await runtimeTransport.endRun(curatedRun)
+    assert.equal(rawFetchCalls, 2)
+    assert.deepEqual(curatedTrace.runtimeInputs.requestIds, [1])
+    assert.equal(curatedTrace.runtimeInputs.untracedFetches, 0)
+    assert.equal(curatedTrace.requests[0].runtimeInput.kind, 'curated_torrent_metadata')
+  } finally {
+    restoreRuntimeFetch()
+  }
+
+  // Runtime inputs intentionally preserve the production callers' one-shot behavior:
+  // a 5xx remains a response for the caller to handle, with exactly one audited attempt.
+  let oneShotCalls = 0
+  const oneShotTransport = createStrictAutoGrabTransport({
+    fetchImpl: async () => new Response('', { status: 200 }),
+    rawFetchImpl: async () => {
+      oneShotCalls++
+      return new Response('temporarily unavailable', { status: 503 })
+    }
+  })
+  const restoreOneShotFetch = oneShotTransport.install({})
+  try {
+    const oneShotRun = oneShotTransport.beginRun({ selftest: 'runtime-input-one-shot' })
+    const unavailable = await globalThis.fetch('https://releases.moe/api/collections/entries/records?filter=alID=42')
+    assert.equal(unavailable.status, 503, 'one-shot raw fetch returns the original non-OK response')
+    const oneShotTrace = await oneShotTransport.endRun(oneShotRun)
+    assert.equal(oneShotCalls, 1, 'runtime input does not inherit Electron retry escalation')
+    assert.equal(oneShotTrace.requests[0].status, 503)
+    assert.equal(oneShotTrace.requests[0].ok, false)
+    assert.equal(oneShotTrace.requests[0].error, 'HTTP 503')
+    assert.equal(oneShotTrace.requests[0].attempts.length, 1)
+    assert.equal(oneShotTrace.requests[0].attempts[0].retryable, false)
+  } finally {
+    restoreOneShotFetch()
+  }
+
+  // An unexpected raw endpoint is still recorded, but its explicit nonzero count makes a
+  // certificate fail closed instead of silently treating it as a supported cascade input.
+  const unknownTransport = createStrictAutoGrabTransport({
+    fetchImpl: async () => new Response('', { status: 200 }),
+    rawFetchImpl: async () => new Response('unexpected', { status: 200 })
+  })
+  const restoreUnknownFetch = unknownTransport.install({})
+  try {
+    const unknownRun = unknownTransport.beginRun({ selftest: 'unknown-runtime-input' })
+    await globalThis.fetch('https://example.invalid/unexpected-input')
+    const unknownTrace = await unknownTransport.endRun(unknownRun)
+    assert.equal(unknownTrace.runtimeInputs.untracedFetches, 1)
+    assert.deepEqual(unknownTrace.runtimeInputs.requestIds, [1])
+    assert.equal(unknownTrace.requests[0].runtimeInput.kind, 'unknown_global_fetch')
+  } finally {
+    restoreUnknownFetch()
+  }
+
+  // Raw runtime inputs share the same close barrier as IPC-shaped host requests. A host
+  // deadline must abort the actual forwarded fetch and leave a complete terminal attempt,
+  // not a dangling SeaDex/relations request that can change cache state after reporting.
+  let rawPendingSawAbort = false
+  const rawPendingTransport = createStrictAutoGrabTransport({
+    fetchImpl: async () => new Response('', { status: 200 }),
+    rawFetchImpl: async (_input, init) => new Promise((_resolve, reject) => {
+      init.signal.addEventListener('abort', () => {
+        rawPendingSawAbort = true
+        reject(init.signal.reason || cascadeDeadlineAbort())
+      }, { once: true })
+    })
+  })
+  const restoreRawPendingFetch = rawPendingTransport.install({})
+  try {
+    const rawPendingRun = rawPendingTransport.beginRun({ selftest: 'runtime-input-deadline-close' })
+    const rawPending = globalThis.fetch('https://raw.githubusercontent.com/erengy/anime-relations/master/anime-relations.txt')
+    await Promise.resolve()
+    const rawPendingTrace = await rawPendingTransport.endRun(rawPendingRun)
+    await assert.rejects(rawPending, /cascade_deadline_aborted/)
+    assert.equal(rawPendingSawAbort, true)
+    const rawClosed = rawPendingTrace.requests[0]
+    assert.equal(rawClosed.runtimeInput.kind, 'anime_relations')
+    assert.equal(rawClosed.error, 'cascade_deadline_aborted')
+    assert.equal(rawClosed.timeout, true)
+    assert.ok(rawClosed.finishedAt)
+    assert.equal(rawClosed.attempts.length, 1)
+    assert.equal(rawClosed.attempts[0].error, 'cascade_deadline_aborted')
+    assert.equal(rawClosed.attempts[0].timeout, true)
+  } finally {
+    restoreRawPendingFetch()
+  }
 
   // The shared Electron HTTP helper retries retryable 5xx/429 failures twice, waiting
   // 400ms then 800ms.  Keep all attempts under one logical trace request so reporters
