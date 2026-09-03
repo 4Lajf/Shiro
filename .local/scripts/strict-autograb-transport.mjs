@@ -309,18 +309,58 @@ export function createStrictAutoGrabTransport (opts = {}) {
   }
 
   /** @param {any} state @param {string} reason */
+  function terminalAbortAttempt (state, reason) {
+    const { record } = state
+    const last = record.attempts.at(-1)
+    // An active fetch has a real attempt to close.  Do not manufacture a second record
+    // for it: the terminal result belongs to the request that was actually on the wire.
+    if (last && !last.finishedAt) {
+      const finishedAt = new Date(now()).toISOString()
+      last.ok = false
+      last.timeout = true
+      last.error = reason
+      last.retryable = false
+      last.retryDelayMs = null
+      last.finishedAt = finishedAt
+      last.durationMs = Math.max(0, now() - state.attemptStarted)
+      return last
+    }
+    // A cascade timeout can instead arrive in Electron's 400/800ms retry sleep.  Preserve
+    // the completed 429/5xx response as evidence, then append one explicit non-network
+    // terminal event.  `attempt` means the next attempted slot, not a fabricated request;
+    // reporters can therefore distinguish it from a fourth HTTP retry.
+    if (last?.terminal === reason && last.finishedAt) return last
+    const finishedAt = new Date(now()).toISOString()
+    const maxAttempts = Math.max(1, Number(record.retryPolicy?.retries || 0) + 1)
+    const terminal = {
+      terminal: reason,
+      attempt: record.attempts.length + 1,
+      maxAttempts,
+      startedAt: finishedAt,
+      finishedAt,
+      durationMs: 0,
+      status: null,
+      byteLength: null,
+      sha256: null,
+      ok: false,
+      timeout: true,
+      error: reason,
+      retryable: false,
+      retryDelayMs: null
+    }
+    record.attempts.push(terminal)
+    return terminal
+  }
+
+  /** @param {any} state @param {string} reason */
   function forceFinalizePendingRequest (state, reason) {
     if (state.sealed) return
-    state.sealed = true
     const finishedAt = new Date(now()).toISOString()
-    const attempt = state.record.attempts.at(-1)
-    if (attempt && !attempt.finishedAt) {
-      attempt.ok = false
-      attempt.timeout = true
-      attempt.error = reason
-      attempt.finishedAt = finishedAt
-      attempt.durationMs = Math.max(0, now() - state.attemptStarted)
-    }
+    const attempt = terminalAbortAttempt(state, reason)
+    state.sealed = true
+    state.record.status = attempt.status
+    state.record.byteLength = attempt.byteLength
+    state.record.sha256 = attempt.sha256
     state.record.ok = false
     state.record.timeout = true
     state.record.error = reason
@@ -539,12 +579,7 @@ export function createStrictAutoGrabTransport (opts = {}) {
         // explicitly rather than leaking null terminal fields into a persisted trace.
         if (!record.finishedAt && !state.sealed) {
           if (state.shutdown.signal.aborted || error?.code === 'CASCADE_DEADLINE_ABORTED') {
-            record.ok = false
-            record.timeout = true
-            record.error = 'cascade_deadline_aborted'
-            record.attemptCount = record.attempts.length
-            record.finishedAt = new Date(now()).toISOString()
-            record.durationMs = Math.max(0, now() - started)
+            finishLogicalRequest(terminalAbortAttempt(state, 'cascade_deadline_aborted'))
           } else {
             const attempt = record.attempts.at(-1)
             if (attempt) finishLogicalRequest(attempt)
@@ -1009,6 +1044,50 @@ export async function strictAutograbTransportSelftest () {
   assert.equal(retryTrace.requests[0].timeout, false)
   assert.equal(retryTrace.requests[0].attemptCount, 3)
   assert.ok(retryTrace.requests[0].attempts.every((attempt) => /^[a-f0-9]{64}$/.test(attempt.sha256 || '')))
+
+  // If the cascade deadline lands between attempts, preserve the received 503 and append
+  // one explicit terminal (non-network) abort entry.  A report must never see the 503 as
+  // the logical final result when the run was actually closed during its retry backoff.
+  let retrySleepCalls = 0
+  let firstRetryableResponse
+  const firstRetryableResponseSeen = new Promise((resolve) => { firstRetryableResponse = resolve })
+  const retrySleepTransport = createStrictAutoGrabTransport({
+    fetchImpl: async () => {
+      retrySleepCalls++
+      firstRetryableResponse()
+      return new Response('temporarily unavailable', { status: 503 })
+    }
+  })
+  const retrySleepRun = retrySleepTransport.beginRun({ selftest: 'deadline-during-retry-sleep' })
+  const retrySleepSearch = retrySleepTransport.seasonal.searchTorrentio({ kitsuId: 42, episode: 1 })
+  await firstRetryableResponseSeen
+  // Let `getText` classify the 503 and enter its abortable 400ms sleep.
+  await new Promise((resolve) => setTimeout(resolve, 0))
+  const retrySleepTrace = await retrySleepTransport.endRun(retrySleepRun)
+  const retrySleepResult = await retrySleepSearch
+  assert.equal(retrySleepResult.ok, true)
+  assert.equal(retrySleepCalls, 1, 'deadline abort prevents the scheduled second HTTP attempt')
+  const retrySleepRequest = retrySleepTrace.requests[0]
+  assert.equal(retrySleepRequest.attempts.length, 2)
+  assert.equal(retrySleepRequest.attempts[0].status, 503)
+  const retrySleepTerminal = retrySleepRequest.attempts.at(-1)
+  assert.equal(retrySleepTerminal.terminal, 'cascade_deadline_aborted')
+  assert.equal(retrySleepTerminal.attempt, 2)
+  assert.equal(retrySleepTerminal.maxAttempts, 3)
+  assert.equal(retrySleepTerminal.status, null)
+  assert.equal(retrySleepTerminal.byteLength, null)
+  assert.equal(retrySleepTerminal.sha256, null)
+  assert.equal(retrySleepTerminal.ok, false)
+  assert.equal(retrySleepTerminal.timeout, true)
+  assert.equal(retrySleepTerminal.error, 'cascade_deadline_aborted')
+  assert.equal(retrySleepTerminal.retryable, false)
+  assert.equal(retrySleepTerminal.retryDelayMs, null)
+  assert.equal(retrySleepRequest.status, retrySleepTerminal.status)
+  assert.equal(retrySleepRequest.byteLength, retrySleepTerminal.byteLength)
+  assert.equal(retrySleepRequest.sha256, retrySleepTerminal.sha256)
+  assert.equal(retrySleepRequest.ok, retrySleepTerminal.ok)
+  assert.equal(retrySleepRequest.timeout, retrySleepTerminal.timeout)
+  assert.equal(retrySleepRequest.error, retrySleepTerminal.error)
 
   // `cascadeSearch` can time out a host while a transport fetch is still awaiting the
   // network.  endRun must abort it, await its closure, and persist a terminal result —
