@@ -47,6 +47,20 @@ $ErrorActionPreference = 'Stop'
 $root = Resolve-Path (Join-Path $PSScriptRoot '..\..')
 Set-Location $root
 
+# A top-1000 result is only meaningful for one immutable source state. The audit itself
+# rechecks this before every probe; fail early here so a background job is never launched
+# from the shared, dirty tree that invalidated the historic coverage runs.
+if (-not $ExportOnly) {
+  $gitHead = (& git rev-parse HEAD 2>$null).Trim()
+  if ($LASTEXITCODE -ne 0 -or -not $gitHead) {
+    throw 'Benchmark launch requires a Git worktree with a resolvable HEAD.'
+  }
+  $gitDirty = @(& git status --porcelain=v1 2>$null)
+  if ($gitDirty.Count -gt 0) {
+    throw 'Benchmark launch refused: working tree is dirty. Commit/stash changes and run from a clean pinned worktree so the report has one source revision.'
+  }
+}
+
 $prog = Join-Path $root ".local\downloads\$Name"
 New-Item -ItemType Directory -Force -Path $prog | Out-Null
 $lib = Join-Path $prog 'library-all.json'
@@ -146,7 +160,7 @@ Write-Host ("[{0:HH:mm:ss}] probe finished (exit {1})" -f (Get-Date), `$probeCod
 Write-Host ("[{0:HH:mm:ss}] generating immutable verification report" -f (Get-Date)) -ForegroundColor Cyan
 `$reportCode = Invoke-Logged @(
   '--experimental-default-type=module', './scripts/seasonal-benchmark-report.mjs',
-  '--dir', '$prog', '--library', '$lib', '--expect', '$Limit', '--out', `$reportPath, '--strict'
+  '--dir', '$prog', '--library', '$lib', '--expect', '$Limit', '--out', `$reportPath, '--require-current-source', '--strict'
 )
 if (`$reportCode -eq 0) {
   Write-Host "Verification certification READY → `$reportPath" -ForegroundColor Green

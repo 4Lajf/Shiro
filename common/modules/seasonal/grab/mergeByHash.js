@@ -1,5 +1,38 @@
 import { sizeToBytes } from './rankCandidates.js'
 
+/**
+ * Read provider-backed file hints without accepting arbitrary numeric fields. A merged row
+ * can retain Torrentio provenance even after Nyaa becomes the visible host/link.
+ *
+ * The path is intentionally part of the identity. Two requests that name the same numeric
+ * index but different inner files are a conflict, not corroboration: the index coordinate
+ * is not established by Torrentio's public response shape.
+ * @param {any} item
+ * @returns {Array<{ index: number, path: string }>}
+ */
+function torrentioFileHints (item) {
+  const source = String(item?.fileIdxSource || (item?.host === 'torrentio' ? 'torrentio' : '')).toLowerCase()
+  if (source !== 'torrentio') return []
+  const raw = Array.isArray(item?.fileIdxConflict) && item.fileIdxConflict.length
+    ? item.fileIdxConflict
+    : [{ index: item?.fileIdx, path: item?.fileIdxPath }]
+  const result = []
+  const seen = new Set()
+  for (const value of raw) {
+    const rawIndex = value && typeof value === 'object' ? value.index ?? value.fileIdx : value
+    if (rawIndex == null || (typeof rawIndex === 'string' && !rawIndex.trim())) continue
+    const index = Number(rawIndex)
+    if (!Number.isInteger(index) || index < 0) continue
+    const path = String(value && typeof value === 'object' ? value.path ?? value.fileIdxPath ?? '' : '').trim()
+    const key = `${index}\u0000${path.replace(/\\/g, '/').toLocaleLowerCase()}`
+    if (!seen.has(key)) {
+      seen.add(key)
+      result.push({ index, path })
+    }
+  }
+  return result
+}
+
 /** True when this row's seeder count came from (or is attributable to) a live Nyaa listing. */
 function isNyaaSeederSource (it) {
   if (!it) return false
@@ -77,8 +110,21 @@ export function mergeByHash (a, b) {
       ...(Array.isArray(prev.queryRoles) ? prev.queryRoles : []),
       ...(Array.isArray(it.queryRoles) ? it.queryRoles : [])
     ])]
+    // A Torrentio stream's file hint is target-specific. Retain one consistent claim
+    // regardless of which host supplied the preferred title/link, but never guess when two
+    // requests for the same hash disagree — falling back to filename matching is safer than
+    // downloading a potentially unrelated file.
+    const fileHints = []
+    const seenFileHints = new Set()
+    for (const hint of [...torrentioFileHints(prev), ...torrentioFileHints(it)]) {
+      const key = `${hint.index}\u0000${hint.path.replace(/\\/g, '/').toLocaleLowerCase()}`
+      if (!seenFileHints.has(key)) {
+        seenFileHints.add(key)
+        fileHints.push(hint)
+      }
+    }
     // Keep richer row
-    map.set(key, {
+    const merged = {
       ...prev,
       ...it,
       link,
@@ -102,7 +148,24 @@ export function mergeByHash (a, b) {
       seadex: !!(prev.seadex || it.seadex),
       seadexBest: !!(prev.seadexBest || it.seadexBest),
       nzbUrl: it.nzbUrl || prev.nzbUrl
-    })
+    }
+    // Spread above may have copied an undefined/foreign field over a valid hint. Normalize
+    // after the merge so the result is order-independent.
+    delete merged.fileIdx
+    delete merged.fileIdxPath
+    delete merged.fileIdxSource
+    delete merged.fileIdxConflict
+    if (fileHints.length === 1) {
+      merged.fileIdx = fileHints[0].index
+      if (fileHints[0].path) merged.fileIdxPath = fileHints[0].path
+      merged.fileIdxSource = 'torrentio'
+    } else if (fileHints.length > 1) {
+      // Keep full claims for the audit ledger. This is intentionally not an actionable
+      // hint; `deliveryFileIndexHintsForCandidate` drops all conflicted rows.
+      merged.fileIdxConflict = fileHints
+      merged.fileIdxSource = 'torrentio'
+    }
+    map.set(key, merged)
   }
   return [...map.values()]
 }

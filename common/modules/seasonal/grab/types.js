@@ -59,7 +59,7 @@
  */
 
 /**
- * @typedef {'wrong_group'|'blacklisted_group'|'not_trusted'|'remake'|'wrong_resolution'|'wrong_episode'|'wrong_season'|'duplicate'|'disabled'|'quiet_hours'|'no_result'|'no_match'|'no_seeders'|'over_size_band'|'raw_disc'|'dead_swarm'|'parse_failed'|'already_local'|'enqueue_failed'|'adult_blocked'|'missing_anidb_eid'|'foreign_only'} SkipReason
+ * @typedef {'wrong_group'|'blacklisted_group'|'not_trusted'|'remake'|'wrong_resolution'|'wrong_episode'|'wrong_season'|'duplicate'|'disabled'|'quiet_hours'|'no_result'|'no_match'|'no_seeders'|'over_size_band'|'raw_disc'|'dead_swarm'|'parse_failed'|'already_local'|'enqueue_failed'|'delivery_unverified'|'adult_blocked'|'missing_anidb_eid'|'foreign_only'} SkipReason
  */
 
 /**
@@ -95,6 +95,15 @@
  * @property {boolean} [sizeIsPerFile] `size` measures the one episode file inside the
  *   torrent rather than the whole torrent. Torrentio resolves a specific episode and reports
  *   that file's bytes, so dividing it by the pack's episode span counts the division twice.
+ * @property {number} [fileIdx] Zero-based provider file index selected by an ID-addressed
+ *   provider. It is delivery guidance only; it is never treated as a raw torrent-manifest
+ *   index without the matching literal `fileIdxPath`.
+ * @property {string} [fileIdxPath] Literal inner torrent path emitted alongside `fileIdx`.
+ *   The client may use a hint only when this identifies exactly one manifest video file.
+ * @property {'torrentio'} [fileIdxSource] Provider contract that supplied `fileIdx`.
+ * @property {Array<{ index: number, path: string }>} [fileIdxConflict] Distinct provider
+ *   file claims observed for the same hash. A conflicted row intentionally has no usable
+ *   `fileIdx`.
  * @property {'torrent' | 'nzb'} [kind]
  * @property {string} [nzbUrl]
  * @property {string} [toshoUrl] AnimeTosho listing page — carries third-party mirror links

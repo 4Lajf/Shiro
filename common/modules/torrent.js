@@ -8,7 +8,7 @@ import { writable } from 'simple-store-svelte'
 import { toast } from 'svelte-sonner'
 import { capitalize } from '@/modules/util.js'
 import clipboard from '@/modules/lib/clipboard.js'
-import { setHash } from '@/modules/anime/animehash.js'
+import { clearSeasonalRuntimeProofs, replaceSeasonalFileMappings, setHash } from '@/modules/anime/animehash.js'
 import { TORRENT, ELECTRON } from '@/modules/bridge.js'
 import { get } from 'svelte/store'
 import Debug from 'debug'
@@ -17,6 +17,61 @@ const debug = Debug('ui:torrent')
 const excludedToastMessages = ['no buffer space', 'localDescription']
 const torrentRx = /(^magnet:){1}|(^[A-F\d]{8,40}$){1}|(.*\.torrent$){1}/i
 let _settings
+
+// A seasonal proof is valid only for the background-worker instance and stage run that
+// observed its `File#done` event. These values never enter persistent cache state.
+let seasonalProofSequence = 0
+let seasonalProofSessionId = nextSeasonalProofToken('worker')
+const seasonalProofRuns = new Map()
+const terminalSeasonalProofRuns = new Set()
+
+function nextSeasonalProofToken (prefix) {
+  seasonalProofSequence += 1
+  // A renderer reload resets the sequence, and Date.now alone can repeat across a rapid
+  // crash/reconnect. Add per-process entropy so a buffered old-port message can never look
+  // like the new worker merely because both were created in the same millisecond.
+  const entropy = typeof globalThis.crypto?.randomUUID === 'function'
+    ? globalThis.crypto.randomUUID().replaceAll('-', '')
+    : `${Math.random().toString(36).slice(2)}${Math.random().toString(36).slice(2)}`
+  return `${prefix}-${Date.now().toString(36)}-${seasonalProofSequence.toString(36)}-${entropy}`
+}
+
+function normalizedSeasonalProofHash (value) {
+  const hash = String(value || '').trim().toLowerCase()
+  return /^[a-f0-9]{40,64}$/.test(hash) ? hash : ''
+}
+
+function beginSeasonalProofRun (hash) {
+  const normalizedHash = normalizedSeasonalProofHash(hash)
+  if (!normalizedHash) return null
+  const existing = seasonalProofRuns.get(normalizedHash)
+  // UI stores update asynchronously, so they cannot decide whether a duplicate stage joins
+  // the same worker object. Reuse the renderer's current run until an explicit terminal
+  // worker event/untrack invalidates it; this prevents a rapid second target from creating
+  // a token the worker will correctly reject as stale.
+  if (existing?.sessionId === seasonalProofSessionId && !terminalSeasonalProofRuns.has(normalizedHash)) return existing
+  const run = { sessionId: seasonalProofSessionId, runId: nextSeasonalProofToken('stage') }
+  seasonalProofRuns.set(normalizedHash, run)
+  terminalSeasonalProofRuns.delete(normalizedHash)
+  // A prior worker's File#done observation is not evidence for a new swarm run.
+  clearSeasonalRuntimeProofs(normalizedHash)
+  return run
+}
+
+function forgetSeasonalProofRun (hash) {
+  const normalizedHash = normalizedSeasonalProofHash(hash)
+  if (!normalizedHash) return
+  seasonalProofRuns.delete(normalizedHash)
+  terminalSeasonalProofRuns.delete(normalizedHash)
+  clearSeasonalRuntimeProofs(normalizedHash)
+}
+
+function rotateSeasonalProofSession () {
+  seasonalProofSessionId = nextSeasonalProofToken('worker')
+  seasonalProofRuns.clear()
+  terminalSeasonalProofRuns.clear()
+  clearSeasonalRuntimeProofs()
+}
 
 export const loadingSession = writable(true)
 export const loadedTorrent = writable({})
@@ -56,7 +111,7 @@ function speedLimit (mbps) {
 
 /** @param {typeof settings.value} value */
 function clientSettings (value) {
-  return { userID: cache.cacheID, dht: !value.torrentDHT, torrentUTP: !value.torrentUTP, torrentPeX: !value.torrentPeX, maxConns: value.maxConns, downloadLimit: speedLimit(value.torrentSpeed), uploadLimit: speedLimit(value.torrentSpeed), torrentPort: value.torrentPort || 0, dhtPort: value.dhtPort || 0, torrentPersist: value.torrentPersist, torrentStreamedDownload: value.torrentStreamedDownload, torrentPathNew: value.torrentPathNew, playerPath: value.playerPath, seedingLimit: value.seedingLimit, trackers: value.trackers, debug: get(debugStore) }
+  return { userID: cache.cacheID, dht: !value.torrentDHT, torrentUTP: !value.torrentUTP, torrentPeX: !value.torrentPeX, maxConns: value.maxConns, downloadLimit: speedLimit(value.torrentSpeed), uploadLimit: speedLimit(value.torrentSpeed), torrentPort: value.torrentPort || 0, dhtPort: value.dhtPort || 0, torrentPersist: value.torrentPersist, torrentStreamedDownload: value.torrentStreamedDownload, torrentPathNew: value.torrentPathNew, playerPath: value.playerPath, seedingLimit: value.seedingLimit, trackers: value.trackers, debug: get(debugStore), seasonalProofSessionId }
 }
 
 _settings = clientSettings(settings.value)
@@ -105,6 +160,9 @@ connectTorrentPort().then(() => {
       duration: 15000
     })
     torrentPortReady.value = false
+    // Reject any buffered File#done payload from the crashed worker before reconnecting.
+    rotateSeasonalProofSession()
+    _settings = clientSettings(settings.value)
     connectTorrentPort(5).then(() => setupTorrentClient()).catch(() => {})
   })
   TORRENT.onRequest(opts => {
@@ -124,6 +182,25 @@ connectTorrentPort().then(() => {
     files.set(_files)
   })
 
+  // The worker has the only authoritative `File#done` signal and manifest.  Its payload is
+  // already narrowed by the independent runtime oracle; this layer only persists/reconciles
+  // child mappings, never reassigns the whole swarm to whichever target completed last.
+  TORRENT.onSeasonalFileMappings(detail => {
+    const hash = String(detail?.infoHash || '').trim().toLowerCase()
+    if (!hash) return
+    const run = seasonalProofRuns.get(hash)
+    if (!run || detail?.proofSessionId !== seasonalProofSessionId || detail?.proofSessionId !== run.sessionId || detail?.proofRunId !== run.runId) {
+      debug(`Ignoring stale/unbound seasonal file proof for ${hash}`)
+      return
+    }
+    replaceSeasonalFileMappings(hash, detail?.mappings)
+    // A target may become ready while the rest of its pack still downloads. Store activity
+    // does not necessarily change at the same instant as this precise child proof.
+    import('@/modules/seasonal/grab/statusBridge.js')
+      .then(({ requestStatusBridgeSync }) => requestStatusBridgeSync?.())
+      .catch(() => {})
+  })
+
   TORRENT.onLoaded(detail => {
     cache.setEntry(caches.GENERAL, 'loadedTorrent', detail)
     debug(`Got loaded request for torrent:`, detail?.infoHash)
@@ -132,6 +209,7 @@ connectTorrentPort().then(() => {
 
   TORRENT.onUntrack(detail => {
     debug(`Got untrack request for torrent:`, JSON.stringify(detail))
+    forgetSeasonalProofRun(detail?.hash || detail)
     deduplicate(detail)
   })
 
@@ -156,6 +234,10 @@ connectTorrentPort().then(() => {
 
   TORRENT.onComplete(detail => {
     debug(`Completed torrent:`, JSON.stringify(detail))
+    const completedHash = normalizedSeasonalProofHash(detail?.infoHash)
+    // Keep a proof long enough for the exact target to transition ready, but never reuse its
+    // run token for a later re-stage: the worker object is about to be removed/persisted.
+    if (completedHash) terminalSeasonalProofRuns.add(completedHash)
     const torrents = cache.getEntry(caches.GENERAL, 'completedTorrents') || []
     if (!torrents.includes(detail?.infoHash)) cache.setEntry(caches.GENERAL, 'completedTorrents', Array.from(new Set([...torrents, detail.infoHash])))
     deduplicate(detail?.infoHash, 'stagingTorrents', 'seedingTorrents')
@@ -199,8 +281,9 @@ export async function add(torrentID, search, hash, magnet, base64 = false) {
  * @param {string} [downloadPath] Optional per-stage download folder (AutoGrab seasonal path).
  * @param {number[]} [episodes] Wanted episodes. A batch downloads only these files;
  *   omit to take the whole torrent (manual adds, session restore).
- * @param {{ extrasTarget?: boolean, extrasKind?: string | null }} [opts] Prefer OVA/Special
- *   files inside a parent pack; extrasKind narrows mini vs OVA vs special.
+ * @param {{ extrasTarget?: boolean, extrasKind?: string | null, seasonHint?: number, targetMediaId?: number, targetEpisode?: number, runtimeProof?: unknown, fileIndexHints?: Array<{ index: number, path?: string, source?: string }> }} [opts]
+ *   Prefer OVA/Special files inside a parent pack. The worker validates a provider hint
+ *   against the actual manifest path before it can select anything.
  */
 export async function stage(torrentID, search, hash, downloadPath, episodes, opts) {
   if (torrentID) {
@@ -208,14 +291,49 @@ export async function stage(torrentID, search, hash, downloadPath, episodes, opt
       ? `bytes:${torrentID.byteLength}`
       : (typeof torrentID === 'string' ? torrentID.slice(0, 120) : typeof torrentID)
     debug('Pre-Adding torrent', JSON.stringify({ idKind, search: !!search, hash, downloadPath: downloadPath || null }))
-    if (hash && search) setHash(hash, { mediaId: search.media?.id, episode: search.episode, client: true })
+    // Do not mark an entire swarm as this media+episode before the worker has identified a
+    // concrete file. A season/OVA pack can be staged for several targets; the old root hash
+    // mapping made the next target look already-local and prevented its intent from joining.
     // Pass known infoHash when available (URL/magnet ≠ hash). Old code only passed hash when
     // torrentID === hash (session restore), so new stages never gave the worker the Nyaa hash.
     const wanted = (episodes?.length ? episodes : [search?.episode])
       .map(Number)
       .filter(n => Number.isFinite(n) && n > 0)
-    const stageOpts = opts?.extrasTarget
-      ? { extrasTarget: true, ...(opts.extrasKind ? { extrasKind: opts.extrasKind } : {}) }
+    const fileIndexHints = Array.isArray(opts?.fileIndexHints)
+      ? [...new Map(opts.fileIndexHints.flatMap((value) => {
+          if (!value || typeof value !== 'object') return []
+          const source = String(value.source || value.fileIdxSource || '').trim().toLowerCase()
+          if (source !== 'torrentio') return []
+          const rawIndex = value.index ?? value.fileIdx
+          if (rawIndex == null || (typeof rawIndex === 'string' && !rawIndex.trim())) return []
+          const index = Number(rawIndex)
+          if (!Number.isInteger(index) || index < 0) return []
+          const path = String(value.path ?? value.fileIdxPath ?? '').trim()
+          return [[`${source}\u0000${index}\u0000${path.toLocaleLowerCase()}`, { index, path, source }]]
+        })).entries()].map(([, value]) => value)
+      : []
+    const targetMediaId = Number(opts?.targetMediaId)
+    const targetEpisode = Number(opts?.targetEpisode)
+    const hasTargetReference = Number.isInteger(targetMediaId) && targetMediaId > 0 &&
+      Number.isInteger(targetEpisode) && targetEpisode >= 0
+    const seasonHint = Number(opts?.seasonHint)
+    const runtimeProof = opts?.runtimeProof && typeof opts.runtimeProof === 'object'
+      ? opts.runtimeProof
+      : null
+    // A known infohash is essential for automatic delivery credit. Hashless URLs may still
+    // download, but they cannot bind a later File#done event to this ledger row.
+    const proofRun = (hasTargetReference || runtimeProof)
+      ? beginSeasonalProofRun(hash)
+      : null
+    const stageOpts = opts?.extrasTarget || fileIndexHints.length || hasTargetReference || runtimeProof || proofRun || (Number.isFinite(seasonHint) && seasonHint > 0)
+      ? {
+          ...(opts?.extrasTarget ? { extrasTarget: true, ...(opts.extrasKind ? { extrasKind: opts.extrasKind } : {}) } : {}),
+          ...(hasTargetReference ? { targetMediaId, targetEpisode } : {}),
+          ...(Number.isFinite(seasonHint) && seasonHint > 0 ? { seasonHint } : {}),
+          ...(runtimeProof ? { runtimeProof } : {}),
+          ...(proofRun ? { seasonalProofSessionId: proofRun.sessionId, seasonalProofRunId: proofRun.runId } : {}),
+          ...(fileIndexHints.length ? { fileIndexHints } : {})
+        }
       : undefined
     TORRENT.stage(
       torrentID,
@@ -253,6 +371,9 @@ export async function untrack(hash, opts = {}) {
   if (hash) {
     const destroyStore = opts.destroyStore !== false
     debug('Untracking torrent', hash, { destroyStore })
+    // The command is asynchronous across the MessagePort. Invalidate before posting it so a
+    // buffered old File#done mapping cannot land in the gap before `onUntrack` returns.
+    forgetSeasonalProofRun(hash)
     if (loadedTorrent.value?.infoHash === hash) {
       files.value = []
       media.value = { ...media.value, display: true } // set display to true to allow the 'Last Watched' button to remain on the SideBar.

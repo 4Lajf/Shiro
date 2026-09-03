@@ -109,11 +109,11 @@ const JUNK_EXTRA_RE =
   /(?:^|[\s[(_.-])(?:NCOP|NCED|CM|PV|trailer|preview|menu|creditless)(?:\s*[-#]?\s*\d+)?(?:$|[\s\])_.-])/i
 
 /**
- * Content extras (OVA / Special / season-zero). Skipped when picking ordinary TV
+ * Content extras (OVA / ONA / Special / season-zero). Skipped when picking ordinary TV
  * episodes; kept — and preferred — when the AniList target is itself an extra.
  */
 const CONTENT_EXTRA_TOKEN_RE =
-  /(?:^|[\s[(_.-])(?:OVAs?|OADs?|Specials?|SPs?)(?:\s*[-#]?\s*\d+)?(?:$|[\s\])_.-])/i
+  /(?:^|[\s[(_.-])(?:OVAs?|OADs?|ONAs?|Specials?|SPs?)(?:\s*[-#]?\s*\d+)?(?:$|[\s\])_.-])/i
 
 /**
  * @param {string} sourceTitle
@@ -123,7 +123,7 @@ export function isJunkExtraTitle (sourceTitle) {
 }
 
 /**
- * True when the path/name is an OVA, Special, or TVDB season-zero episode.
+ * True when the path/name is an OVA, ONA, Special, or TVDB season-zero episode.
  * @param {string} sourceTitle
  */
 export function isContentExtraTitle (sourceTitle) {
@@ -131,7 +131,7 @@ export function isContentExtraTitle (sourceTitle) {
   if (!s || isJunkExtraTitle(s)) return false
   if (CONTENT_EXTRA_TOKEN_RE.test(s)) return true
   if (/\bS00E\d{1,3}\b/i.test(s)) return true
-  if (/(?:^|[\\/])(?:OVA|OAD|Specials?|Extras?)(?:$|[\\/\s])/i.test(s)) return true
+  if (/(?:^|[\\/])(?:OVA|OAD|ONAs?|Specials?|Extras?)(?:$|[\\/\s])/i.test(s)) return true
   return false
 }
 
@@ -411,8 +411,11 @@ function matchWantedEpisodes (list, wanted, opts = {}) {
   /** @type {number[]} */
   const hits = []
   let anyParsed = false
+  const wantedSeason = Number(opts?.seasonHint)
+  const hasWantedSeason = Number.isFinite(wantedSeason) && wantedSeason > 0
   for (let i = 0; i < list.length; i++) {
     if (!isVideoFilePath(list[i])) continue
+    if (hasWantedSeason && !fileCanBelongToSeason(list[i], wantedSeason)) continue
     // Multi-episode files (`S01E02E03`) must match on any episode they carry, not just
     // the one they open with, or the second of every pair looks absent and the caller
     // falls back to taking the entire pack.
@@ -426,6 +429,36 @@ function matchWantedEpisodes (list, wanted, opts = {}) {
 }
 
 /**
+ * Positive season labels in a file path are a veto, not an inference.  A plain `- 01.mkv`
+ * may be the requested season when the torrent contains only that season, but an explicit
+ * `S03E01` must not be selected for a Season 2 target merely because both files say episode
+ * one.  Keep every label in a compound root (`S01 + S02/Season 02/01.mkv`) so a later,
+ * path-specific season can still admit the file; an ambiguous compound path is left for the
+ * stricter manifest verifier rather than silently assigned here.
+ *
+ * @param {string} source
+ * @param {number} wantedSeason
+ */
+function fileCanBelongToSeason (source, wantedSeason) {
+  const seasons = new Set()
+  const text = String(source || '')
+  for (const match of text.matchAll(/(?:^|[^A-Za-z0-9])S0*([1-9]\d?)(?:E\d{1,3}|\b)/gi)) {
+    const season = Number(match[1])
+    if (Number.isFinite(season) && season > 0) seasons.add(season)
+  }
+  for (const match of text.matchAll(/(?:^|[^A-Za-z0-9])(?:season|s)[\s._-]*0*([1-9]\d?)(?!\d)/gi)) {
+    const season = Number(match[1])
+    if (Number.isFinite(season) && season > 0) seasons.add(season)
+  }
+  // `02x01` is less common but just as explicit as `S02E01`.
+  for (const match of text.matchAll(/(?:^|[^A-Za-z0-9])0*([1-9]\d?)x0*\d{1,3}(?!\d)/gi)) {
+    const season = Number(match[1])
+    if (Number.isFinite(season) && season > 0) seasons.add(season)
+  }
+  return seasons.size === 0 || seasons.has(wantedSeason)
+}
+
+/**
  * Which files in a release cover the wanted episodes.
  *
  * Returns indexes into `names`. Empty means "no opinion" — callers must treat that as
@@ -434,8 +467,10 @@ function matchWantedEpisodes (list, wanted, opts = {}) {
  *
  * @param {string[]} names
  * @param {Array<number | string>} episodes wanted episode numbers
- * @param {{ extrasTarget?: boolean, extrasKind?: string | null }} [opts] set when the
- *   AniList entry is an OVA/Special being pulled from a parent-series pack
+ * @param {{ extrasTarget?: boolean, extrasKind?: string | null, seasonHint?: number | null }} [opts]
+ *   `seasonHint` rejects explicitly-labelled other-season files for ordinary TV targets;
+ *   it is deliberately ignored for OVA/Special parent-pack lookup because `S00E01` is an
+ *   extra numbering namespace, not the parent's Season 0.
  * @returns {number[]}
  */
 export function wantedEpisodeFileIndexes (names, episodes, opts = {}) {
@@ -448,5 +483,5 @@ export function wantedEpisodeFileIndexes (names, episodes, opts = {}) {
   if (opts.extrasTarget) {
     return wantedExtrasFileIndexes(list, wanted, { extrasKind: opts.extrasKind || null })
   }
-  return matchWantedEpisodes(list, wanted)
+  return matchWantedEpisodes(list, wanted, { seasonHint: opts.seasonHint })
 }

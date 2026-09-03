@@ -18,6 +18,11 @@ import Debug from './debugger.js'
 import { attachSeasonal } from './seasonal/index.js'
 import { attachSyncplay } from './syncplay/index.js'
 
+function normalizedSeasonalProofSessionId (value) {
+  const token = String(value || '').trim()
+  return /^[A-Za-z0-9._:-]{8,160}$/.test(token) ? token : ''
+}
+
 export default class App {
   icon = nativeImage.createFromPath(join(__dirname, process.platform === 'win32' ? '/icon_filled.ico' : '/icon_filled.png'))
   trayIcon = process.platform === 'darwin' ? nativeImage.createFromPath(join(__dirname, '/trayMacOSTemplate.png')) : this.icon
@@ -27,6 +32,13 @@ export default class App {
   stateTimeout = null
 
   torrentLoad = null
+  torrentPortRequest = null
+  torrentPortRequestGeneration = -1
+  torrentPortRequestEpoch = 0
+  torrentPortRequestProofSessionId = ''
+  torrentPortRequestHeartbeatDispatched = false
+  torrentPortRequestCancel = null
+  webtorrentGeneration = 0
   webtorrentWindow = this.makeWebTorrentWindow()
 
   isMinimized = false
@@ -198,24 +210,111 @@ export default class App {
     })
 
     ipcMain.handle('torrent:portRequest', async (event, settings) => {
-      const { port1, port2 } = new MessageChannelMain()
-      // Dev race: webpack may not be ready when background.html first loads.
-      await this.ensureWebTorrentLoaded()
-      return new Promise((resolve, reject) => {
-        const timeout = setTimeout(() => {
-          reject(new Error('WebTorrent heartbeat timeout — background window did not start'))
-        }, 20_000)
-        timeout.unref?.()
-        ipcMain.once('webtorrent-heartbeat', () => {
-          clearTimeout(timeout)
-          this.webtorrentWindow.webContents.postMessage('main-heartbeat', settings)
-          ipcMain.once('torrentRequest', () => {
-            this.webtorrentWindow.webContents.postMessage('torrent:port', null, [port1])
+      if (event.sender !== this.mainWindow.webContents) throw new Error('Torrent port requests are restricted to the main renderer')
+      const proofSessionId = normalizedSeasonalProofSessionId(settings?.seasonalProofSessionId)
+      // Only one renderer exists, so a single-flight handshake prevents retry/timeout
+      // listeners from cross-wiring a later background heartbeat to an older MessagePort.
+      // A worker replacement or renderer proof-session rotation is a different generation:
+      // never make a reconnect wait on an old handshake initialized with another session id.
+      if (
+        this.torrentPortRequest &&
+        this.torrentPortRequestGeneration === this.webtorrentGeneration &&
+        this.torrentPortRequestProofSessionId === proofSessionId
+      ) {
+        return this.torrentPortRequest
+      }
+      // If an old renderer session has already consumed the worker's heartbeat, cancelling
+      // its `torrentRequest` listener leaves the background with a live old client and no
+      // heartbeat interval. The replacement request must explicitly restart that protocol.
+      const restartBackgroundHandshake = !!(
+        this.torrentPortRequest &&
+        this.torrentPortRequestGeneration === this.webtorrentGeneration &&
+        this.torrentPortRequestProofSessionId !== proofSessionId &&
+        this.torrentPortRequestHeartbeatDispatched
+      )
+      this.torrentPortRequestCancel?.(new Error('WebTorrent port request was superseded by a new worker'))
+      const generation = this.webtorrentGeneration
+      const requestEpoch = ++this.torrentPortRequestEpoch
+      const request = (async () => {
+        // Dev race: webpack may not be ready when background.html first loads.
+        await this.ensureWebTorrentLoaded()
+        if (generation !== this.webtorrentGeneration || requestEpoch !== this.torrentPortRequestEpoch) {
+          throw new Error('WebTorrent worker was replaced before its port connected')
+        }
+        const backgroundWindow = this.webtorrentWindow
+        const background = backgroundWindow?.webContents
+        if (!background || background.isDestroyed()) throw new Error('WebTorrent background window is unavailable')
+        const { port1, port2 } = new MessageChannelMain()
+        return new Promise((resolve, reject) => {
+          let settled = false
+          let timeout = null
+          const cleanup = () => {
+            clearTimeout(timeout)
+            ipcMain.removeListener('webtorrent-heartbeat', onHeartbeat)
+            ipcMain.removeListener('torrentRequest', onTorrentRequest)
+            if (this.torrentPortRequestCancel === cancel) this.torrentPortRequestCancel = null
+            if (this.torrentPortRequestEpoch === requestEpoch) this.torrentPortRequestHeartbeatDispatched = false
+          }
+          const fail = (error) => {
+            if (settled) return
+            settled = true
+            cleanup()
+            try { port1.close() } catch (_) {}
+            try { port2.close() } catch (_) {}
+            reject(error)
+          }
+          const cancel = (error = new Error('WebTorrent worker was replaced before its port connected')) => fail(error)
+          this.torrentPortRequestCancel = cancel
+          const onTorrentRequest = (requestEvent) => {
+            if (requestEvent.sender !== background) return
+            if (generation !== this.webtorrentGeneration || requestEpoch !== this.torrentPortRequestEpoch || this.webtorrentWindow !== backgroundWindow) {
+              fail(new Error('WebTorrent worker was replaced before its port connected'))
+              return
+            }
+            if (event.sender.isDestroyed()) {
+              fail(new Error('Main renderer closed before WebTorrent connected'))
+              return
+            }
+            if (settled) return
+            settled = true
+            cleanup()
+            background.postMessage('torrent:port', null, [port1])
             event.sender.postMessage('electron:torrentPort', null, [port2])
             resolve()
-          })
+          }
+          const onHeartbeat = (heartbeatEvent) => {
+            if (heartbeatEvent.sender !== background || settled) return
+            if (generation !== this.webtorrentGeneration || requestEpoch !== this.torrentPortRequestEpoch || this.webtorrentWindow !== backgroundWindow) {
+              fail(new Error('WebTorrent worker was replaced before its port connected'))
+              return
+            }
+            ipcMain.removeListener('webtorrent-heartbeat', onHeartbeat)
+            this.torrentPortRequestHeartbeatDispatched = true
+            ipcMain.on('torrentRequest', onTorrentRequest)
+            background.postMessage('main-heartbeat', settings)
+          }
+          timeout = setTimeout(() => fail(new Error('WebTorrent heartbeat timeout — background window did not start')), 20_000)
+          timeout.unref?.()
+          ipcMain.on('webtorrent-heartbeat', onHeartbeat)
+          // Listener first, restart second: a reloaded worker may resume its heartbeat
+          // immediately, and that signal must belong to this session rather than be lost.
+          if (restartBackgroundHandshake) background.postMessage('torrent:reload', null)
         })
-      })
+      })()
+      this.torrentPortRequest = request
+      this.torrentPortRequestGeneration = generation
+      this.torrentPortRequestProofSessionId = proofSessionId
+      this.torrentPortRequestHeartbeatDispatched = false
+      try {
+        return await request
+      } finally {
+        if (this.torrentPortRequest === request) {
+          this.torrentPortRequest = null
+          this.torrentPortRequestGeneration = -1
+          this.torrentPortRequestProofSessionId = ''
+          this.torrentPortRequestHeartbeatDispatched = false
+        }
+      }
     })
     ipcMain.on('torrent:reload', () => { if (!this.mainWindow?.isDestroyed() && !this.webtorrentWindow?.isDestroyed()) this.webtorrentWindow.webContents.postMessage('torrent:reload', null) })
 
@@ -323,6 +422,17 @@ export default class App {
   setWebTorrentWindow(crashed = false) {
     if (!crashed || ++this.webTorrentCrashes < 5) {
       if (crashed) {
+        // A port handshake is bound to the old hidden window. Reject it before replacing the
+        // window so the renderer immediately retries against the new worker rather than
+        // inheriting an old heartbeat timeout or accepting its late MessagePort.
+        this.webtorrentGeneration += 1
+        this.torrentPortRequestEpoch += 1
+        this.torrentPortRequestCancel?.(new Error('WebTorrent worker crashed while its port was connecting'))
+        this.torrentPortRequestCancel = null
+        this.torrentPortRequest = null
+        this.torrentPortRequestGeneration = -1
+        this.torrentPortRequestProofSessionId = ''
+        this.torrentPortRequestHeartbeatDispatched = false
         const timeout = setTimeout(() => {
           this.timeouts.delete(timeout)
           if (this.webTorrentCrashes < 5) this.webTorrentCrashes = 0

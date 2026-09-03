@@ -2,8 +2,38 @@ import { cache, caches } from '@/modules/cache.js'
 import { loadedTorrent, completedTorrents, seedingTorrents, stagingTorrents } from '@/modules/torrent.js'
 import { writable } from 'simple-store-svelte'
 
-// The cache is structured as an array of objects with the following properties: { hash, mediaId, episodeRange: { first, last }, episode, season, parseObject, files: [{ mediaId, episodeRange: { first, last }, episode, season, parseObject, fileHash, cachedAt, updatedAt, locked, failed }], cachedAt, updatedAt, locked, failed }
+// The cache is structured as an array of objects with the following properties: { hash, mediaId, episodeRange: { first, last }, episode, season, parseObject, files: [{ mediaId, episodeRange: { first, last }, episode, season, parseObject, fileHash, cachedAt, updatedAt, locked, failed, seasonalRuntimeVerified }], cachedAt, updatedAt, locked, failed }
 const hashes = writable(cache.getEntry(caches.HISTORY, 'animeResolvedHash') || [])
+// Persisted seasonal rows describe a past proof.  Only this renderer session has received a
+// live worker `File#done` event, so strict AutoGrab lookups require this volatile witness (or
+// an explicit user lock) instead of trusting a stale cache after files were moved/deleted.
+const liveSeasonalFileMappings = new Set()
+
+function liveSeasonalMappingKey (hash, fileHash) {
+  return `${String(hash || '').trim().toLowerCase()}\u0000${String(fileHash || '').trim()}`
+}
+
+function clearLiveSeasonalMappingsForHash (hash) {
+  const prefix = `${String(hash || '').trim().toLowerCase()}\u0000`
+  for (const key of liveSeasonalFileMappings) {
+    if (key.startsWith(prefix)) liveSeasonalFileMappings.delete(key)
+  }
+}
+
+/**
+ * Forget volatile worker witnesses without deleting the user's persisted mapping history.
+ * A background-worker crash, an explicit untrack, or a new stage run means a past File#done
+ * signal no longer proves the currently active swarm has that child file available.
+ *
+ * @param {string | null | undefined} [hash]
+ */
+export function clearSeasonalRuntimeProofs (hash) {
+  if (hash == null || String(hash).trim() === '') {
+    liveSeasonalFileMappings.clear()
+    return
+  }
+  clearLiveSeasonalMappingsForHash(hash)
+}
 
 function write (data) {
     cache.setEntry(caches.HISTORY, 'animeResolvedHash', data)
@@ -17,6 +47,7 @@ function pushFiles(files, data) {
         ...(data.episode || data.episode === 0 ? { episode: Number.isFinite(Number(data.episode)) ? Number(data.episode) : data.episode } : {}),
         ...(data.season ? { season: Number(data.season) || data.season } : {}),
         parseObject: data.parseObject,
+        ...(data.seasonalRuntimeVerified ? { seasonalRuntimeVerified: true, seasonalFilePath: data.seasonalFilePath } : {}),
         ...(data.locked ? { locked: data.locked } : {}),
         ...(data.failed && !data.locked ? { failed: data.failed } : {}),
         cachedAt: Date.now(),
@@ -30,21 +61,32 @@ export function setHash(hash, data) {
         if (data.fileHash) {
             const files = existing.files || []
             const existingFile = files.find(item => item.fileHash === data.fileHash)
-            if (existingFile) {
+            const protectedRuntimeProof = !!(existingFile?.seasonalRuntimeVerified && !data.locked && !data.seasonalRuntimeVerified)
+            // A runtime-verifed seasonal child is stricter evidence than the filename parser.
+            // Keep it stable across MediaHandler rescans; a user-locked correction remains the
+            // explicit authority that may replace it.
+            if (existingFile?.seasonalRuntimeVerified && !data.locked && !data.seasonalRuntimeVerified) {
+                existing.files = files
+            } else if (existingFile) {
                 Object.assign(existingFile, {
                     mediaId: data.mediaId,
                     ...(data.episodeRange ? { episodeRange: data.episodeRange } : {}),
                     ...(data.episode || data.episode === 0 ? { episode: Number.isFinite(Number(data.episode)) ? Number(data.episode) : data.episode } : {}),
                     ...(data.season ? { season: Number(data.season) || data.season } : {}),
                     parseObject: data.parseObject,
+                    ...(data.seasonalRuntimeVerified ? { seasonalRuntimeVerified: true, seasonalFilePath: data.seasonalFilePath } : {}),
                     ...(data.locked ? { locked: data.locked } : {}),
                     ...(data.failed && !data.locked ? { failed: data.failed } : {}),
                     updatedAt: Date.now()
                 })
+                if (!data.seasonalRuntimeVerified) {
+                    delete existingFile.seasonalRuntimeVerified
+                    delete existingFile.seasonalFilePath
+                }
                 if ((data.locked || !data.failed) && existingFile.failed) delete existingFile.failed
             } else pushFiles(files, data)
             existing.files = files
-            if (!data.failed || data.locked) {
+            if (!protectedRuntimeProof && (!data.failed || data.locked)) {
                 existing.mediaId = data.mediaId
                 existing.updatedAt = Date.now()
             }
@@ -85,7 +127,93 @@ export function setHash(hash, data) {
     write(hashes.value)
 }
 
+function normalizedSeasonalFileMapping (value) {
+  const fileHash = String(value?.fileHash || '').trim()
+  const mediaId = Number(value?.targetMediaId ?? value?.mediaId)
+  const episode = Number(value?.targetEpisode ?? value?.episode)
+  if (!fileHash || !Number.isInteger(mediaId) || mediaId <= 0 || !Number.isInteger(episode) || episode < 0) return null
+  const filePath = String(value?.filePath || '').trim()
+  return { fileHash, mediaId, episode, ...(filePath ? { seasonalFilePath: filePath } : {}) }
+}
+
+/**
+ * Reconcile the independently verified seasonal child mappings for one torrent.
+ *
+ * A root infohash describes a swarm and must never be reassigned to the last target whose
+ * file finished.  These mappings live only on child files, are atomically replaced on every
+ * worker update, and deliberately yield to user-locked corrections.  Non-locked parser
+ * guesses for the same file are replaced by this stronger proof and cannot later overwrite it
+ * through `setHash`.
+ *
+ * @param {string} hash
+ * @param {unknown} mappings
+ */
+export function replaceSeasonalFileMappings (hash, mappings) {
+  const normalizedHash = String(hash || '').trim().toLowerCase()
+  if (!normalizedHash) return
+  const byFileHash = new Map()
+  const conflicting = new Set()
+  for (const raw of Array.isArray(mappings) ? mappings : []) {
+    const mapping = normalizedSeasonalFileMapping(raw)
+    if (!mapping) continue
+    const previous = byFileHash.get(mapping.fileHash)
+    if (previous && (previous.mediaId !== mapping.mediaId || previous.episode !== mapping.episode)) {
+      conflicting.add(mapping.fileHash)
+      continue
+    }
+    byFileHash.set(mapping.fileHash, mapping)
+  }
+  for (const fileHash of conflicting) byFileHash.delete(fileHash)
+
+  let existing = hashes.value.find((item) => String(item?.hash || '').toLowerCase() === normalizedHash)
+  const previousFiles = Array.isArray(existing?.files) ? existing.files : []
+  const lockedFileHashes = new Set(previousFiles.filter((file) => file?.locked).map((file) => file.fileHash))
+  const accepted = [...byFileHash.values()].filter((mapping) => !lockedFileHashes.has(mapping.fileHash))
+  if (!existing && !accepted.length) return
+
+  clearLiveSeasonalMappingsForHash(normalizedHash)
+
+  if (!existing) {
+    existing = {
+      hash: normalizedHash,
+      mediaId: null,
+      cachedAt: Date.now(),
+      updatedAt: Date.now(),
+      files: []
+    }
+    hashes.value.push(existing)
+  }
+
+  const replacing = new Set(accepted.map((mapping) => mapping.fileHash))
+  // Remove every previous seasonal row first (including mappings that became unproven), then
+  // replace only non-locked parser rows for file hashes the current oracle proves.
+  const retained = previousFiles.filter((file) =>
+    !file?.seasonalRuntimeVerified && !replacing.has(file?.fileHash)
+  )
+  existing.hash = normalizedHash
+  existing.files = [
+    ...retained,
+    ...accepted.map((mapping) => ({
+      fileHash: mapping.fileHash,
+      mediaId: mapping.mediaId,
+      episode: mapping.episode,
+      seasonalRuntimeVerified: true,
+      ...(mapping.seasonalFilePath ? { seasonalFilePath: mapping.seasonalFilePath } : {}),
+      cachedAt: Date.now(),
+      updatedAt: Date.now()
+    }))
+  ]
+  for (const mapping of accepted) {
+    liveSeasonalFileMappings.add(liveSeasonalMappingKey(normalizedHash, mapping.fileHash))
+  }
+  existing.updatedAt = Date.now()
+  write(hashes.value)
+}
+
 export function getHash(mediaId, data, ignoreCached = false, ignoreExpiry = false, allHashes = false) {
+  const fileOnly = !!data?.fileOnly
+  const seasonalRuntimeVerifiedOnly = !!data?.seasonalRuntimeVerifiedOnly
+  const requestedEpisode = Number.isFinite(Number(data?.episode)) ? Number(data.episode) : data?.episode
   const loadedHash = loadedTorrent.value?.infoHash
   const seedingHashes = new Set(seedingTorrents.value.map(torrent => torrent.infoHash).filter(Boolean))
   const stagingHashes = new Set(stagingTorrents.value.map(torrent => torrent.infoHash).filter(Boolean))
@@ -104,15 +232,28 @@ export function getHash(mediaId, data, ignoreCached = false, ignoreExpiry = fals
   const filtered = ignoreCached ? hashes.value : hashes.value.filter(item => availableHashes.has(item.hash) || (item.files?.length && item.files.some(file => availableHashes.has(file.fileHash))))
   for (const item of filtered) {
     let matchFound = false
-    if (item.mediaId === mediaId && item.episode === (Number.isFinite(Number(data.episode)) ? Number(data.episode) : data.episode) && (item.parseObject || data.client) && (ignoreExpiry || item.locked || (item.updatedAt >= Date.now() - cacheDuration))) matchFound = true // Root match
+    // A torrent root and the historical "semi file" form only prove a swarm association.
+    // AutoGrab's strict lookup must use an actual child record, optionally one verified by
+    // the runtime oracle (or explicitly locked by the user), so a shared parent pack cannot
+    // stand in for every episode it happens to contain.
+    if (!fileOnly && !seasonalRuntimeVerifiedOnly && item.mediaId === mediaId && item.episode === requestedEpisode && (item.parseObject || data?.client) && (ignoreExpiry || item.locked || (item.updatedAt >= Date.now() - cacheDuration))) matchFound = true // Root match
     else if (Array.isArray(item.files) && item.files?.length) {
-      const semiMatch = item.files.find(file => item.mediaId === mediaId && file.episode === (Number.isFinite(Number(data.episode)) ? Number(data.episode) : data.episode) && (item.parseObject || data.client)) // Semi file-level match: item-level mediaId
+      const semiMatch = !fileOnly && !seasonalRuntimeVerifiedOnly
+        ? item.files.find(file => item.mediaId === mediaId && file.episode === requestedEpisode && (item.parseObject || data?.client)) // Semi file-level match: item-level mediaId
+        : null
       if (semiMatch && (ignoreExpiry || item.locked || (item.updatedAt >= Date.now() - cacheDuration))) matchFound = true
       else {
-        const fullMatch = item.files.find(file => file.mediaId === mediaId && file.episode === (Number.isFinite(Number(data.episode)) ? Number(data.episode) : data.episode) && (file.parseObject || data.client)) // Full file-level match: file-level mediaId
+        const fullMatch = item.files.find(file =>
+          file.mediaId === mediaId &&
+          file.episode === requestedEpisode &&
+          (file.parseObject || data?.client) &&
+          (!seasonalRuntimeVerifiedOnly || file.locked || (
+            file.seasonalRuntimeVerified && liveSeasonalFileMappings.has(liveSeasonalMappingKey(item.hash, file.fileHash))
+          ))
+        ) // Full file-level match: file-level mediaId
         if (fullMatch && (ignoreExpiry || fullMatch.locked || (fullMatch.updatedAt >= Date.now() - cacheDuration))) matchFound = true
       }
-    } else if (data.batchGuess && item.mediaId === mediaId && !item.episode && item.episode !== 0 && (item.parseObject || data.client) && (ignoreExpiry || item.locked || (item.updatedAt >= Date.now() - cacheDuration))) matchFound = true
+    } else if (!fileOnly && !seasonalRuntimeVerifiedOnly && data?.batchGuess && item.mediaId === mediaId && !item.episode && item.episode !== 0 && (item.parseObject || data?.client) && (ignoreExpiry || item.locked || (item.updatedAt >= Date.now() - cacheDuration))) matchFound = true
     if (matchFound) foundHashes.push(item.hash)
   }
 

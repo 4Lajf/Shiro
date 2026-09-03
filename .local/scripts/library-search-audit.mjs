@@ -27,6 +27,7 @@ import fs from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { createHash } from 'node:crypto'
+import { execFileSync } from 'node:child_process'
 import { classifyProbeGates } from './probe-gates.mjs'
 
 const __filename = fileURLToPath(import.meta.url)
@@ -110,7 +111,10 @@ const {
   verifyBenchmarkCandidate,
   verifyBenchmarkTorrentManifest
 } = await import('../common/modules/seasonal/grab/benchmarkVerifier.js')
-const { seasonalManifestDeliverySelection } = await import('../common/modules/seasonal/grab/deliveryPlan.js')
+const {
+  deliveryFileIndexHintsForCandidate,
+  seasonalManifestDeliverySelection
+} = await import('../common/modules/seasonal/grab/deliveryPlan.js')
 const { default: parseTorrent } = await import('parse-torrent')
 const { pickAcceptableRelease } = await import('../common/modules/seasonal/grab/pick.js')
 const { mergeByHash: mergeHostRows } = await import('../common/modules/seasonal/grab/mergeByHash.js')
@@ -138,6 +142,7 @@ const RIPPER_PRESENCE_GROUPS = [
 ]
 
 const ROOT = path.resolve(__dirname, '..')
+const REPOSITORY_ROOT = path.resolve(ROOT, '..')
 const DEFAULT_PROGRESS = path.join(ROOT, 'downloads', 'library-search-audit')
 const SEED_ID = 154745 // Kanojo Okarishimasu 3rd Season
 /** Per-host fetch deadline for the harness — the counterpart to production withHostTimeout. */
@@ -169,10 +174,40 @@ const MAX_PARENT_STEM_QUERIES = 2
 
 /** AniList start/season years for short-title disambiguation when library export omits them. */
 const SHORT_TITLE_YEARS_PATH = path.join(ROOT, 'downloads', 'cyndninja-coverage', 'short-title-years.json')
+const SHORT_TITLE_YEARS_RELATIVE_PATH = path.relative(REPOSITORY_ROOT, SHORT_TITLE_YEARS_PATH).replace(/\\/g, '/')
+
+/**
+ * The short-title table is an ignored local artifact, so Git cannot tell a benchmark that it
+ * changed. Read its bytes together with the values the harness consults; target evidence keeps
+ * the exact id/value plus this byte hash, while corpus provenance re-reads it before and after
+ * every probe.
+ */
+function readShortTitleYearsSnapshot () {
+  if (!fs.existsSync(SHORT_TITLE_YEARS_PATH)) {
+    return {
+      values: {},
+      source: { path: SHORT_TITLE_YEARS_RELATIVE_PATH, present: false, sha256: null }
+    }
+  }
+  const bytes = fs.readFileSync(SHORT_TITLE_YEARS_PATH)
+  const values = JSON.parse(bytes.toString('utf8'))
+  if (!values || typeof values !== 'object' || Array.isArray(values)) {
+    throw new Error(`short-title year table is not an object: ${SHORT_TITLE_YEARS_PATH}`)
+  }
+  return {
+    values,
+    source: {
+      path: SHORT_TITLE_YEARS_RELATIVE_PATH,
+      present: true,
+      sha256: createHash('sha256').update(bytes).digest('hex')
+    }
+  }
+}
+
+const INITIAL_SHORT_TITLE_YEARS = readShortTitleYearsSnapshot()
 /** @type {Record<string, number>} */
-const SHORT_TITLE_YEARS = fs.existsSync(SHORT_TITLE_YEARS_PATH)
-  ? JSON.parse(fs.readFileSync(SHORT_TITLE_YEARS_PATH, 'utf8'))
-  : {}
+const SHORT_TITLE_YEARS = INITIAL_SHORT_TITLE_YEARS.values
+const SHORT_TITLE_YEARS_SOURCE = INITIAL_SHORT_TITLE_YEARS.source
 
 const DEFAULT_SETTINGS = {
   ...DEFAULT_SEASONAL,
@@ -192,7 +227,11 @@ const DEFAULT_SETTINGS = {
 // (autoGrabSize, sort engine, groups) plus the overlays above, so a settings change
 // reaches AutoGrab without this object drifting again.
 const BENCHMARK_SCOPE = 'episode_one_modal_discovery_relaxed'
-const TARGET_BUILDER_VERSION = 'audit-target-v2'
+const TARGET_BUILDER_VERSION = 'audit-target-v4'
+// A target snapshot is an oracle input, not merely a convenient copy of the picker target.
+// Keep the public source facts that produced its season/episode values beside it so the report
+// can replay those derivations without asking mutable AniList or ani.zip services again.
+const TARGET_EVIDENCE_VERSION = 'benchmark-target-evidence-v2'
 
 
 function parseArgs (argv) {
@@ -923,7 +962,8 @@ async function verifySelectedTorrentFiles (selected, target, { dry = false, prog
     ? { source: 'none', url: null, fetchStatus: 'not_fetched_dry', fetchReason: 'dry_run', manifest: null, manifestSha256: null }
     : await fetchSelectedTorrentManifest(selected, progressDir)
   const delivery = seasonalManifestDeliverySelection(target, selected?.title || '', fetched.manifest, {
-    resolvedEpisode: selected?.matchedEpisode
+    resolvedEpisode: selected?.matchedEpisode,
+    fileIndexHints: deliveryFileIndexHintsForCandidate(selected)
   })
   return {
     version: BENCHMARK_FILE_VERIFIER_VERSION,
@@ -940,6 +980,8 @@ async function verifySelectedTorrentFiles (selected, target, { dry = false, prog
     deliveryPlan: delivery.deliveryPlan,
     deliverySelectedFileIndexes: delivery.selectedFileIndexes,
     deliveryWholePackFallback: delivery.wholePackFallback,
+    deliveryUsedFileIndexHint: !!delivery.usedFileIndexHint,
+    deliveryFileIndexHintStatus: delivery.fileIndexHintStatus || null,
     verification: verifyBenchmarkTorrentManifest(selected, target, fetched.manifest, delivery)
   }
 }
@@ -1075,6 +1117,135 @@ function relatedTitleSnapshot (entry) {
   return related
 }
 
+/**
+ * JSON is the on-disk evidence format. Taking this copy now prevents a later in-process
+ * mutation of the library/mapping object from changing a probe's supposedly frozen inputs.
+ * @param {any} value
+ * @returns {any}
+ */
+function frozenJson (value) {
+  if (value == null) return null
+  return JSON.parse(JSON.stringify(value))
+}
+
+/**
+ * `priorPartOffset` may walk a PREQUEL chain through the in-memory library. Persist just the
+ * reachable nodes that its resolver could have returned, rather than serialising a whole
+ * 1,000-entry corpus into every probe. Their relation edges remain intact, so an offline report
+ * can run the exact same walk and notices a forged absolute/continuous episode number.
+ * @param {any} entry
+ * @param {(id: number) => any} [resolveMedia]
+ */
+function frozenPrequelMedia (entry, resolveMedia) {
+  const resolverAvailable = typeof resolveMedia === 'function'
+  if (!resolverAvailable) return { resolverAvailable: false, truncated: false, media: [], unresolvedIds: [] }
+  const rootId = Number(entry?.id)
+  const seen = new Set(Number.isFinite(rootId) ? [rootId] : [])
+  const pending = [entry]
+  const media = []
+  const unresolvedIds = []
+  let truncated = false
+  // A valid season/part chain is tiny. This cap makes a malformed cyclic/branching library
+  // explicit evidence failure instead of silently creating an enormous probe record.
+  const LIMIT = 32
+  while (pending.length) {
+    const current = pending.shift()
+    const format = String(current?.format || '')
+    const edges = (current?.relations?.edges || []).filter(
+      (edge) => edge?.relationType === 'PREQUEL' && String(edge?.node?.format || '') === format
+    )
+    for (const edge of edges) {
+      const id = Number(edge?.node?.id)
+      if (!Number.isFinite(id) || seen.has(id)) continue
+      const next = resolveMedia(id)
+      if (!next) {
+        seen.add(id)
+        unresolvedIds.push(id)
+        continue
+      }
+      if (media.length >= LIMIT) {
+        truncated = true
+        continue
+      }
+      seen.add(id)
+      media.push(frozenJson(next))
+      pending.push(next)
+    }
+  }
+  return { resolverAvailable: true, truncated, media, unresolvedIds }
+}
+
+/**
+ * Return the exact ignored-table record that supplied a target's fallback year.  It is a
+ * source input rather than a derived target convenience: without the id, value, path, and
+ * raw-byte hash a later report cannot distinguish a real override from a hand-written year.
+ */
+function shortTitleYearOverrideFor (entry) {
+  const anilistId = Number(entry?.id)
+  const value = Number(SHORT_TITLE_YEARS[String(anilistId)])
+  if (
+    !Number.isFinite(anilistId) || anilistId <= 0 ||
+    !Number.isFinite(value) || value <= 0 ||
+    !SHORT_TITLE_YEARS_SOURCE.present ||
+    !/^[a-f0-9]{64}$/i.test(String(SHORT_TITLE_YEARS_SOURCE.sha256 || ''))
+  ) return null
+  return {
+    anilistId,
+    value,
+    tablePath: SHORT_TITLE_YEARS_SOURCE.path,
+    tableSha256: SHORT_TITLE_YEARS_SOURCE.sha256
+  }
+}
+
+/**
+ * Record which inspectable source supplied the release-year gate. Most targets use AniList's
+ * season/start year directly; the rare short-title table remains labelled rather than being
+ * disguised as a source response.
+ * @param {any} entry
+ * @param {any} target
+ */
+function frozenYearEvidence (entry, target) {
+  const seasonYear = Number(entry?.seasonYear)
+  if (Number.isFinite(seasonYear) && seasonYear > 0) {
+    return { source: 'media_season_year', value: seasonYear }
+  }
+  const startYear = Number(entry?.startDate?.year)
+  if (Number.isFinite(startYear) && startYear > 0) {
+    return { source: 'media_start_date_year', value: startYear }
+  }
+  const value = Number(target?.year)
+  if (!(Number.isFinite(value) && value > 0)) return { source: 'none', value: null }
+  const override = shortTitleYearOverrideFor(entry)
+  // `buildTarget` has no other fallback year source. Preserve an explicit invalid source if
+  // that invariant ever changes, rather than disguising it as a legitimate table override.
+  if (!override || override.value !== value) return { source: 'unbound_short_title_override', value }
+  return { source: 'short_title_override', value, shortTitleYearOverride: override }
+}
+
+/**
+ * Frozen, human-readable source inputs for the target oracle. `aniZipMapping` is deliberately
+ * the complete response: a hash alone cannot reveal whether a wrong `seasonNumber` / parent
+ * mapping was pinned, while a complete response lets an offline auditor replay the derivation.
+ * @param {any} entry
+ * @param {any} mappings
+ * @param {any} parentMappings
+ * @param {any} target
+ * @param {(id: number) => any} [resolveMedia]
+ */
+function benchmarkTargetEvidence (entry, mappings, parentMappings, target, resolveMedia) {
+  return {
+    version: TARGET_EVIDENCE_VERSION,
+    requestedEpisode: Number(target?.nextEpisode),
+    media: frozenJson(entry),
+    aniZipMapping: frozenJson(mappings),
+    // This is the exact PARENT node selected by extrasParentMedia, not a franchise-stem guess.
+    extrasParentMedia: frozenJson(extrasParentMedia(entry)),
+    parentAniZipMapping: frozenJson(parentMappings),
+    prequelGraph: frozenPrequelMedia(entry, resolveMedia),
+    year: frozenYearEvidence(entry, target)
+  }
+}
+
 /** Coverage tests always use episode 1 (avoids airing next-ep index gaps). */
 function probeEpisode (_entry) {
   return 1
@@ -1182,6 +1353,7 @@ function buildTarget (entry, mappings, episode, { expand = false, resolveMedia =
   const absoluteEpisodePrior = episode > 1 ? absoluteFromMappings(mappings, episode - 1) : null
   const anidbAid = mappings?.mappings?.anidb_id != null ? Number(mappings.mappings.anidb_id) : undefined
   const anidbEid = anidbEidFromMappings(mappings, episode)
+  const shortTitleYearOverride = shortTitleYearOverrideFor(entry)
   // Titles exactly as the metadata sources give them — no createBaselineTitles, no
   // pickTitlesForOr, no locale filter. This is the control set: the reference probe and
   // the cross-show check both run off it, so a bug in the title pipeline cannot hide
@@ -1225,7 +1397,7 @@ function buildTarget (entry, mappings, episode, { expand = false, resolveMedia =
     resolution: '1080',
     year:
       Number(entry.seasonYear || entry.startDate?.year) ||
-      Number(SHORT_TITLE_YEARS[String(entry.id)]) ||
+      shortTitleYearOverride?.value ||
       undefined,
     format: entry.format || undefined,
     episodes: Number(entry.episodes) > 0 ? Number(entry.episodes) : undefined,
@@ -1242,7 +1414,10 @@ function buildTarget (entry, mappings, episode, { expand = false, resolveMedia =
  * AniList or ani.zip data again. Keep this intentionally explicit instead of serializing the
  * entire runtime target, whose shape can drift without notice.
  */
-function benchmarkTargetSnapshot (target, mappings, parentMappings = null) {
+function benchmarkTargetSnapshot (target, mappings, parentMappings = null, { entry = null, resolveMedia = null } = {}) {
+  const targetEvidence = entry
+    ? benchmarkTargetEvidence(entry, mappings, parentMappings, target, resolveMedia)
+    : null
   return {
     builderVersion: TARGET_BUILDER_VERSION,
     anilistId: target.anilistId,
@@ -1275,7 +1450,9 @@ function benchmarkTargetSnapshot (target, mappings, parentMappings = null) {
     relatedTitles: target.relatedTitles || [],
     mappingSha256: mappings ? sha256(JSON.stringify(mappings)) : null,
     parentMappingSha256: parentMappings ? sha256(JSON.stringify(parentMappings)) : null,
-    relationSnapshotSha256: sha256(JSON.stringify(target.relatedTitles || []))
+    relationSnapshotSha256: sha256(JSON.stringify(target.relatedTitles || [])),
+    targetEvidence,
+    targetEvidenceSha256: targetEvidence ? sha256(JSON.stringify(targetEvidence)) : null
   }
 }
 
@@ -1568,6 +1745,10 @@ function selectedCandidateRecord (outcome, target = null) {
     queryRoles: item._queryRoles ? [...item._queryRoles] : [],
     sourceAnilistId: Number(item.sourceAnilistId) || null,
     sourceFiles: Array.isArray(item.sourceFiles) ? item.sourceFiles.slice() : [],
+    ...(Number.isInteger(Number(item.fileIdx)) && Number(item.fileIdx) >= 0 ? { fileIdx: Number(item.fileIdx) } : {}),
+    ...(item.fileIdxPath ? { fileIdxPath: String(item.fileIdxPath) } : {}),
+    ...(item.fileIdxSource ? { fileIdxSource: String(item.fileIdxSource) } : {}),
+    ...(Array.isArray(item.fileIdxConflict) && item.fileIdxConflict.length ? { fileIdxConflict: item.fileIdxConflict } : {}),
     kind: item.kind || 'torrent',
     matchedEpisode: Number.isFinite(matchedEpisode) && matchedEpisode > 0 ? matchedEpisode : null
   }
@@ -2479,7 +2660,10 @@ async function probeEntry (entry, { dry = false, resolveMedia = null, progressDi
       allowRemake: true,
       probeEpisodePolicy: 'episode_one_only'
     },
-    targetSnapshot: benchmarkTargetSnapshot(budgetTarget, mappings, parentMappings),
+    targetSnapshot: benchmarkTargetSnapshot(budgetTarget, mappings, parentMappings, {
+      entry,
+      resolveMedia
+    }),
     title: budgetTarget.displayTitle,
     english: entry.title?.english || null,
     native: entry.title?.native || null,
@@ -2740,6 +2924,140 @@ function sha256File (file) {
   return sha256(fs.readFileSync(file))
 }
 
+// The long top-1000 run is only a measurement of the source that started it. A git commit
+// alone is insufficient here because this harness lives under `.local` and historical runs
+// mixed uncommitted Claude/Cursor edits into one directory. Hash the small, explicit runtime
+// surface as well as recording the clean Git tree.
+const BENCHMARK_SOURCE_FILES = [
+  '.local/scripts/library-search-audit.mjs',
+  // `probe-gates` is deliberately ignored from Git, so `git status` alone cannot notice a
+  // mid-run edit. Keep it and its two result-classification/harness companions in the same
+  // before-and-after source fingerprint.
+  '.local/scripts/probe-gates.mjs',
+  '.local/scripts/harness-selfcheck.mjs',
+  '.local/scripts/precision-rules.mjs',
+  'scripts/shiru-node-hooks.mjs',
+  'scripts/ensure-anitomyscript-vendor.mjs',
+  'scripts/shiru-resolve-hook.mjs',
+  'scripts/ui-stub.mjs',
+  'scripts/settings-stub.mjs',
+  // The report is part of the certification mechanism, not an after-the-fact viewer. Pin it
+  // with the probe runtime so a changed reporter cannot certify a corpus it did not define.
+  'scripts/seasonal-benchmark-report.mjs',
+  'package.json',
+  'pnpm-lock.yaml',
+  'common/modules/seasonal/grab/titleNormalize.js',
+  'common/modules/seasonal/grab/showAliases.js',
+  'common/modules/seasonal/grab/episodeMapping.js',
+  'common/modules/seasonal/grab/baselineOrSearch.js',
+  'common/modules/seasonal/grab/resolve.js',
+  'common/modules/seasonal/grab/filters.js',
+  'common/modules/seasonal/grab/rankCandidates.js',
+  'common/modules/seasonal/grab/sortEngine.js',
+  'common/modules/seasonal/grab/pick.js',
+  'common/modules/seasonal/grab/mergeByHash.js',
+  'common/modules/seasonal/grab/deliveryPlan.js',
+  'common/modules/seasonal/grab/benchmarkVerifier.js',
+  'common/modules/seasonal/grab/enqueue.js',
+  'common/modules/anime/anitomyParse.js',
+  'common/modules/anime/episodeFromName.js',
+  'common/modules/anime/videoFiles.js',
+  'common/modules/torrent.js',
+  'electron/src/main/seasonal/torrentioParse.js',
+  'electron/src/main/seasonal/animetoshoParse.js',
+  'electron/src/main/seasonal/nyaaHtmlParse.js',
+  'electron/src/main/seasonal/tokyotoshoParse.js',
+  'electron/src/main/seasonal/tsukihimeParse.js',
+  'electron/src/preload/preload.js',
+  'client/core/webtorrent.js'
+]
+
+function gitOutput (args) {
+  try {
+    return execFileSync('git', args, { cwd: REPOSITORY_ROOT, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }).trim()
+  } catch {
+    return null
+  }
+}
+
+function currentBenchmarkProvenance (libraryPath, library) {
+  // The year table normally lives under ignored `.local`, so it needs an explicit entry in
+  // the source fingerprint whenever it exists. Record absence too: creating it halfway
+  // through a run is a source change just like editing a tracked matcher module.
+  const shortTitleYears = readShortTitleYearsSnapshot().source
+  const sourcePaths = [
+    ...BENCHMARK_SOURCE_FILES,
+    ...(shortTitleYears.present ? [shortTitleYears.path] : [])
+  ]
+  const sourceFiles = sourcePaths.map((relativePath) => {
+    const absolutePath = path.join(REPOSITORY_ROOT, relativePath)
+    if (!fs.existsSync(absolutePath)) throw new Error(`benchmark source missing: ${relativePath}`)
+    return { path: relativePath.replace(/\\/g, '/'), sha256: sha256File(absolutePath) }
+  })
+  const gitHead = gitOutput(['rev-parse', 'HEAD'])
+  const gitStatus = gitOutput(['status', '--porcelain=v1'])
+  const sourceTreeSha256 = sha256(JSON.stringify(sourceFiles))
+  const immutable = {
+    version: 'benchmark-run-v2',
+    scope: BENCHMARK_SCOPE,
+    targetBuilderVersion: TARGET_BUILDER_VERSION,
+    targetEvidenceVersion: TARGET_EVIDENCE_VERSION,
+    library: {
+      sha256: sha256File(libraryPath),
+      entries: Array.isArray(library?.entries) ? library.entries.length : 0
+    },
+    sources: {
+      gitHead,
+      // Never write paths/content of a dirty tree into the artifact; the boolean is enough
+      // to refuse certification and the explicit source hashes make the exact cause clear.
+      cleanGitTree: gitStatus === '',
+      sourceTreeSha256,
+      files: sourceFiles,
+      shortTitleYears
+    },
+    node: process.version
+  }
+  return { ...immutable, fingerprint: sha256(JSON.stringify(immutable)) }
+}
+
+function readRunManifest (progressDir) {
+  const manifestPath = path.join(progressDir, 'benchmark-manifest.json')
+  if (!fs.existsSync(manifestPath)) return null
+  try {
+    return JSON.parse(fs.readFileSync(manifestPath, 'utf8'))
+  } catch {
+    throw new Error(`invalid benchmark run manifest: ${manifestPath}`)
+  }
+}
+
+function prepareCertifiedRunManifest (args, library) {
+  // One-off probes are development diagnostics; a corpus/batch is a public-measurement
+  // candidate and must have frozen provenance from its first row onward.
+  if (!(args.probeAll || args.probeBatch > 0)) return null
+  const current = currentBenchmarkProvenance(args.library, library)
+  if (!current.sources.gitHead || !current.sources.cleanGitTree) {
+    throw new Error('Refusing a benchmark corpus from a dirty or non-Git source tree. Commit/stash changes and run from a clean pinned worktree.')
+  }
+  const existing = readRunManifest(args.progress)
+  if (existing) {
+    if (existing.fingerprint !== current.fingerprint) {
+      throw new Error('Benchmark provenance differs from the existing corpus. Use a new progress directory or --reset; never resume across source/library changes.')
+    }
+    return existing
+  }
+  const manifest = { ...current, createdAt: new Date().toISOString() }
+  fs.writeFileSync(path.join(args.progress, 'benchmark-manifest.json'), JSON.stringify(manifest, null, 2))
+  return manifest
+}
+
+function assertRunManifestStillCurrent (manifest, args, library) {
+  if (!manifest) return
+  const current = currentBenchmarkProvenance(args.library, library)
+  if (!current.sources.cleanGitTree || current.fingerprint !== manifest.fingerprint) {
+    throw new Error('Benchmark source changed while the corpus was running. Stop here; resume only from the original clean source state or start a new corpus.')
+  }
+}
+
 function nextPending (library, catalog) {
   for (const e of library.entries) {
     if (!entryTerminal(catalog.entries[String(e.id)])) return e
@@ -2775,7 +3093,10 @@ async function main () {
     // dashboard or report to blend the old run into the new one.
     for (const file of [
       'catalog.json', 'entries.jsonl', 'benchmark-manifest.json', 'probe-index.json',
-      'stats.jsonl', 'stats-latest.json', 'PROGRESS.md'
+      'stats.jsonl', 'stats-latest.json', 'PROGRESS.md',
+      // A prior READY report beside a reset / partial probe corpus is worse than no report:
+      // it looks current in the launcher directory even though its evidence was archived.
+      'benchmark-verification-report.json', 'probe-all.log'
     ]) {
       const target = path.join(args.progress, file)
       if (fs.existsSync(target)) fs.unlinkSync(target)
@@ -2842,6 +3163,7 @@ async function main () {
 
   const lib = loadLibrary(args.library)
   const catalog = loadCatalog(args.progress)
+  const runManifest = prepareCertifiedRunManifest(args, lib)
   const mediaById = new Map(lib.entries.map((e) => [Number(e.id), e]))
   const resolveMedia = (id) => mediaById.get(Number(id)) || null
 
@@ -2850,8 +3172,11 @@ async function main () {
    * @param {{ keepFixed?: boolean }} [opts]
    */
   async function probeAndSave (entry, opts = {}) {
+    assertRunManifestStillCurrent(runManifest, args, lib)
     const prev = catalog.entries[String(entry.id)]
     const result = await probeEntry(entry, { dry: args.dry, resolveMedia, progressDir: args.progress })
+    assertRunManifestStillCurrent(runManifest, args, lib)
+    if (runManifest?.fingerprint) result.runManifestFingerprint = runManifest.fingerprint
     if (opts.keepFixed && prev?.status === 'fixed' && result.status === 'ok') {
       result.status = 'fixed'
       result.ruleIds = prev.ruleIds || []

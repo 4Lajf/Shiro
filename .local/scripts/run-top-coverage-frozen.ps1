@@ -37,12 +37,30 @@ $ErrorActionPreference = 'Stop'
 $root = Resolve-Path (Join-Path $PSScriptRoot '..\..')
 Set-Location $root
 
+# Never attach a new measurement to the shared development checkout. The audit records and
+# continuously verifies this exact source fingerprint, but refusing before the child process
+# starts makes the reason actionable instead of discovering it hours into a top-1000 run.
+$gitHead = (& git rev-parse HEAD 2>$null).Trim()
+if ($LASTEXITCODE -ne 0 -or -not $gitHead) {
+  throw 'Benchmark launch requires a Git worktree with a resolvable HEAD.'
+}
+$gitDirty = @(& git status --porcelain=v1 2>$null)
+if ($gitDirty.Count -gt 0) {
+  throw 'Benchmark launch refused: working tree is dirty. Commit/stash changes and run from a clean pinned worktree so the report has one source revision.'
+}
+
 $prog = Join-Path $root ".local\downloads\$Name"
 $lib = Join-Path $prog 'library-all.json'
 $log = Join-Path $prog 'probe-all.log'
 
 if (-not (Test-Path -LiteralPath $lib)) {
   throw "No frozen library at $lib. Build one with run-top-coverage.ps1 first."
+}
+
+$existingProbes = @(Get-ChildItem -LiteralPath $prog -Filter 'probe-*.json' -EA SilentlyContinue).Count
+$manifestPath = Join-Path $prog 'benchmark-manifest.json'
+if ($existingProbes -gt 0 -and -not $Reset -and -not (Test-Path -LiteralPath $manifestPath)) {
+  throw 'Existing probes have no immutable run manifest. Refusing to mix them with this run; choose a new -Name or rerun with -Reset.'
 }
 
 $libHash = (Get-FileHash -LiteralPath $lib -Algorithm SHA256).Hash.ToLower()
@@ -90,7 +108,7 @@ Write-Host ("[{0:HH:mm:ss}] probe finished (exit {1})" -f (Get-Date), `$probeCod
 Write-Host ("[{0:HH:mm:ss}] generating immutable verification report" -f (Get-Date)) -ForegroundColor Cyan
 `$reportCode = Invoke-Logged @(
   '--experimental-default-type=module', './scripts/seasonal-benchmark-report.mjs',
-  '--dir', '$prog', '--library', '$lib', '--out', `$reportPath, '--strict'
+  '--dir', '$prog', '--library', '$lib', '--out', `$reportPath, '--require-current-source', '--strict'
 )
 Write-Host ("report exit {0}" -f `$reportCode)
 Write-Host 'Press Enter to close.'; Read-Host | Out-Null

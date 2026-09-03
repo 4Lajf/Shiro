@@ -20,6 +20,7 @@ const torrentDefaults = {
   reannounce: noopVoid,
   onStats: noopVoid,
   onFiles: noopVoid,
+  onSeasonalFileMappings: noopVoid,
   onMagnet: noopVoid,
   onTracks: noopVoid,
   offTracks: noopVoid,

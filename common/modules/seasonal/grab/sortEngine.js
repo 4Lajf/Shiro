@@ -4,6 +4,7 @@
  *
  * Hard gates before the weighted score — `compareSortPrelude`, in this order:
  *   - Alive (has seeders / playable)
+ *   - An exact extras-entry identity, ahead of a broad parent-series bundle
  *   - An explicitly chosen resolution — gates everything below it
  *   - The group this show was last actually taken from (a decision the user made)
  *   - SeaDex, gated on alive
@@ -23,7 +24,7 @@
  * `localStorage`. Ranking is pure arithmetic over rows; keep it that way.
  */
 import { parseEpisodeField } from './episodeField.js'
-import { releaseSeasonSpan } from './titleNormalize.js'
+import { foldAlnum, releaseSeasonSpan, stripReleaseNoise } from './titleNormalize.js'
 // Safe: `variety.js` imports only `releaseQuality.js`, never this module, so no cycle.
 import { sizeBand, bytesPerEpisode, sizeMeasuresOneFile, episodeMinutesForSize, sizeBandScale, isFilmTarget, filmsCoveredFromTitle, SIZE_BAND_NAMES } from './variety.js'
 import { foldGroupFamily } from './groupFold.js'
@@ -386,6 +387,37 @@ function contradictsTargetSeason (c, target) {
   return true
 }
 
+/**
+ * An extras target is often published in a parent-series bundle, but that bundle is only a
+ * fallback when an exact entry release exists. File selection can safely narrow ordinary
+ * season packs by episode number; it cannot infer which of several S00/OVA siblings belongs
+ * to a particular AniList extra when the pack has no shared numbering map.
+ *
+ * This is deliberately a per-row rank rather than a reject. A broad parent bundle remains
+ * usable when it is the only available source, while an exact `Show OVA` release wins over
+ * `Show S1 + S2 + OVA` before codec or swarm quality can silently choose the wider bundle.
+ *
+ * @param {any} candidate
+ * @param {any} target
+ * @returns {0 | 1}
+ */
+function extrasEntryIdentityRank (candidate, target) {
+  const format = String(target?.format || '').toUpperCase()
+  if (!['OVA', 'ONA', 'SPECIAL'].includes(format)) return 0
+
+  const aliases = [
+    ...(Array.isArray(target?.rawSearchTitles) ? target.rawSearchTitles : []),
+    ...(Array.isArray(target?.titles) ? target.titles : [])
+  ]
+    .map((value) => foldAlnum(stripReleaseNoise(String(value || ''))))
+    // A bare "OVA" / "Special" is a marker, not an identifying title.
+    .filter((key) => key.length >= 8)
+  if (!aliases.length) return 0
+
+  const releaseKey = foldAlnum(stripReleaseNoise(String(candidate?.title || '')))
+  return aliases.includes(releaseKey) ? 0 : 1
+}
+
 export function compareSortPrelude (a, b, opts = {}) {
   // Playable / seeded first — then the same Sum shown in CTRL+ALT
   const alive = aliveRank(b) - aliveRank(a)
@@ -402,6 +434,13 @@ export function compareSortPrelude (a, b, opts = {}) {
     const wa = contradictsTargetSeason(a, opts.target) ? 1 : 0
     const wb = contradictsTargetSeason(b, opts.target) ? 1 : 0
     if (wa !== wb) return wa - wb
+
+    // A direct entry release is a stronger delivery shape than a parent bundle with a
+    // collection of indistinguishable extras. Keep this above quality and curation, but below
+    // liveness: an unavailable exact torrent cannot serve the user at all.
+    const ea = extrasEntryIdentityRank(a, opts.target)
+    const eb = extrasEntryIdentityRank(b, opts.target)
+    if (ea !== eb) return ea - eb
   }
 
   /**
