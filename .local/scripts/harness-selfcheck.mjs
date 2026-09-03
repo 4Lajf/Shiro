@@ -64,7 +64,7 @@ function svelteNamedImports (root) {
  * @param {{ root?: string, skipNetwork?: boolean, allowAniListOutage?: boolean }} [opts]
  */
 export async function assertHarnessReady (opts = {}) {
-  const root = opts.root || new URL('../common', import.meta.url).pathname.replace(/^\/([A-Za-z]:)/, '$1')
+  const root = opts.root || new URL('../../common', import.meta.url).pathname.replace(/^\/([A-Za-z]:)/, '$1')
 
   // --- environment globals the renderer reads at module scope -------------------------
   if (typeof globalThis.window === 'undefined') fail('`window` is not defined')
@@ -82,13 +82,13 @@ export async function assertHarnessReady (opts = {}) {
   if (globalThis.localStorage.getItem(probeKey) !== null) fail('localStorage.removeItem does not clear')
 
   // --- the status store, which is what actually went wrong ----------------------------
-  const { status } = await import('../common/modules/networking.js')
+  const { status } = await import('../../common/modules/networking.js')
   if (status.value !== 'online') {
     fail(`networking status is "${status.value}" — every offline-gated lookup will return empty without throwing`)
   }
 
   // --- the title parser every ranking decision depends on -----------------------------
-  const { parseReleaseTitle } = await import('../common/modules/anime/anitomyParse.js')
+  const { parseReleaseTitle } = await import('../../common/modules/anime/anitomyParse.js')
   const parsed = await parseReleaseTitle('[SubsPlease] Frieren - 04 (1080p) [ABCD1234].mkv')
   // `episodeNumber` keeps its leading zero ("04") — compare numerically, not as a string.
   if (parsed?.releaseGroup !== 'SubsPlease' || Number(parsed?.episodeNumber) !== 4) {
@@ -109,7 +109,7 @@ export async function assertHarnessReady (opts = {}) {
   // fine and simply returned nothing. Only asking a real source for data it certainly has
   // distinguishes "working" from "quietly empty".
   if (!opts.skipNetwork) {
-    const { fetchSeadexTorrents } = await import('../common/modules/anime/seadex.js')
+    const { fetchSeadexTorrents } = await import('../../common/modules/anime/seadex.js')
     const torrents = await fetchSeadexTorrents(11061) // Hunter x Hunter (2011) — known to have entries
     if (!torrents.length) {
       fail('SeaDex returned 0 torrents for a show known to have them — the environment looks online but is not fetching')
