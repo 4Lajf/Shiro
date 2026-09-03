@@ -13,7 +13,7 @@
  *   const { cascadeSearch } = await import('../../common/modules/seasonal/grab/cascadeSearch.js')
  *   const run = transport.beginRun({ targetId: target.anilistId })
  *   const result = await cascadeSearch(target, settings, { serial: true })
- *   const requestTrace = transport.endRun(run)
+ *   const requestTrace = await transport.endRun(run)
  *
  * `bridge.js` captures `window.seasonal` at module evaluation time, so installation must
  * happen before importing the cascade; doing it later would silently benchmark the no-op
@@ -39,7 +39,13 @@ export const STRICT_NYAA_MAX_URL = 1100
 export const STRICT_TRANSPORT_DEFAULT_TIMEOUT_MS = 15_000
 /** Search index responses should be tiny; this prevents a hostile/broken endpoint from growing memory. */
 export const STRICT_TRANSPORT_DEFAULT_MAX_RESPONSE_BYTES = 4 * 1024 * 1024
-export const STRICT_AUTOGRAB_TRANSPORT_VERSION = 'strict-autograb-transport-v1'
+/** `electron/src/main/seasonal/http.js`: initial try plus two retry attempts. */
+export const STRICT_TRANSPORT_HTTP_RETRIES = 2
+/** `electron/src/main/seasonal/http.js`: 400ms then 800ms. */
+export const STRICT_TRANSPORT_RETRY_DELAY_MS = 400
+/** A shutdown must never leave a logical request open beyond this small local grace period. */
+export const STRICT_TRANSPORT_SHUTDOWN_WAIT_MS = 2_000
+export const STRICT_AUTOGRAB_TRANSPORT_VERSION = 'strict-autograb-transport-v2'
 
 const USER_AGENT = 'Shiru-Seasonal-AutoGrab/0.1'
 const SECRET_KEY = /(?:api[-_]?key|token|secret|password|authorization|auth)/i
@@ -47,6 +53,81 @@ const SECRET_KEY = /(?:api[-_]?key|token|secret|password|authorization|auth)/i
 /** @param {unknown} value */
 function errorMessage (value) {
   return String(value?.message || value || 'unknown_error').replace(/\s+/g, ' ').slice(0, 300)
+}
+
+/** Exact retry classification used by Electron's shared seasonal HTTP client. */
+function isElectronRetryableError (error) {
+  // Electron's `net` exposes connection codes in `message`; Node fetch commonly keeps
+  // the same code under `cause`, so include it without widening the production pattern.
+  const message = [
+    error?.message,
+    error?.code,
+    error?.cause?.message,
+    error?.cause?.code,
+    error
+  ].filter(Boolean).map(String).join(' ')
+  if (/timeout/i.test(message)) return true
+  if (/HTTP 5\d\d/.test(message)) return true
+  if (/HTTP 429/.test(message)) return true
+  return /ECONNRESET|ETIMEDOUT|EAI_AGAIN|ENOTFOUND|socket|network/i.test(message)
+}
+
+/** @param {number} ms */
+function sleep (ms) {
+  return new Promise((resolve) => setTimeout(resolve, ms))
+}
+
+function cascadeDeadlineAbort () {
+  const error = new Error('cascade_deadline_aborted')
+  error.code = 'CASCADE_DEADLINE_ABORTED'
+  return error
+}
+
+/**
+ * Race an operation against an AbortSignal even when a test double ignores `signal`.
+ * The real Node fetch also receives the signal, so this actively closes its socket.
+ * @template T
+ * @param {Promise<T>} promise
+ * @param {AbortSignal} signal
+ * @returns {Promise<T>}
+ */
+function abortable (promise, signal) {
+  if (signal.aborted) return Promise.reject(signal.reason || cascadeDeadlineAbort())
+  return new Promise((resolve, reject) => {
+    let settled = false
+    const finish = (fn, value) => {
+      if (settled) return
+      settled = true
+      signal.removeEventListener('abort', onAbort)
+      fn(value)
+    }
+    const onAbort = () => finish(reject, signal.reason || cascadeDeadlineAbort())
+    signal.addEventListener('abort', onAbort, { once: true })
+    Promise.resolve(promise).then(
+      (value) => finish(resolve, value),
+      (error) => finish(reject, error)
+    )
+  })
+}
+
+/** @param {number} ms @param {AbortSignal} signal */
+function sleepAbortable (ms, signal) {
+  return abortable(sleep(ms), signal)
+}
+
+/** @param {Promise<any>[]} promises @param {number} ms */
+function settleWithin (promises, ms) {
+  return new Promise((resolve) => {
+    let done = false
+    const finish = (value) => {
+      if (done) return
+      done = true
+      clearTimeout(timer)
+      resolve(value)
+    }
+    const timer = setTimeout(() => finish(false), ms)
+    Promise.allSettled(promises).then(() => finish(true))
+  })
 }
 
 /** @param {Uint8Array} bytes */
@@ -103,7 +184,7 @@ async function readBoundedResponseBytes (response, maxBytes, controller) {
 
   const reader = response?.body?.getReader?.()
   if (!reader) {
-    const bytes = new Uint8Array(await response.arrayBuffer())
+    const bytes = new Uint8Array(await abortable(response.arrayBuffer(), controller.signal))
     if (bytes.byteLength > maxBytes) {
       const error = new Error(`response_too_large:${bytes.byteLength}>${maxBytes}`)
       error.code = 'response_too_large'
@@ -117,7 +198,7 @@ async function readBoundedResponseBytes (response, maxBytes, controller) {
   let total = 0
   try {
     while (true) {
-      const { done, value } = await reader.read()
+      const { done, value } = await abortable(reader.read(), controller.signal)
       if (done) break
       const chunk = value instanceof Uint8Array ? value : new Uint8Array(value)
       total += chunk.byteLength
@@ -175,7 +256,12 @@ export function createStrictAutoGrabTransport (opts = {}) {
   const now = typeof opts.now === 'function' ? opts.now : Date.now
   /** @type {Map<string, any>} */
   const runs = new Map()
+  /** @type {Map<string, Map<number, any>>} */
+  const pendingByRun = new Map()
   let activeRunId = null
+  // Once a run closes, late work abandoned by cascade's host timeout must not start a
+  // fresh implicit trace (or, worse, send a second invisible request).
+  let acceptingRequests = true
   let nextRun = 0
 
   function beginRun (meta = {}) {
@@ -193,13 +279,20 @@ export function createStrictAutoGrabTransport (opts = {}) {
       requests: []
     }
     runs.set(id, trace)
+    pendingByRun.set(id, new Map())
     activeRunId = id
+    acceptingRequests = true
     return id
   }
 
   function activeTrace () {
-    if (!activeRunId) beginRun({ implicit: true })
-    return runs.get(activeRunId)
+    if (!activeRunId) {
+      if (!acceptingRequests) throw cascadeDeadlineAbort()
+      beginRun({ implicit: true })
+    }
+    const trace = runs.get(activeRunId)
+    if (!trace || trace.closing) throw cascadeDeadlineAbort()
+    return trace
   }
 
   /** @param {string} [runId] */
@@ -208,11 +301,68 @@ export function createStrictAutoGrabTransport (opts = {}) {
     return trace ? cloneTrace(trace) : null
   }
 
-  /** @param {string} [runId] */
-  function endRun (runId = activeRunId || undefined) {
+  /** @param {any} state @param {Error} reason */
+  function abortPendingRequest (state, reason) {
+    if (state.shutdown.signal.aborted) return
+    state.shutdown.abort(reason)
+    try { state.attemptController?.abort(reason) } catch (_) {}
+  }
+
+  /** @param {any} state @param {string} reason */
+  function forceFinalizePendingRequest (state, reason) {
+    if (state.sealed) return
+    state.sealed = true
+    const finishedAt = new Date(now()).toISOString()
+    const attempt = state.record.attempts.at(-1)
+    if (attempt && !attempt.finishedAt) {
+      attempt.ok = false
+      attempt.timeout = true
+      attempt.error = reason
+      attempt.finishedAt = finishedAt
+      attempt.durationMs = Math.max(0, now() - state.attemptStarted)
+    }
+    state.record.ok = false
+    state.record.timeout = true
+    state.record.error = reason
+    state.record.finishedAt = finishedAt
+    state.record.durationMs = Math.max(0, now() - state.started)
+    state.record.attemptCount = state.record.attempts.length
+  }
+
+  /**
+   * Close a trace only after its in-flight transport work has been aborted and settled.
+   * This is asynchronous by design: callers must `await endRun()` before persisting a
+   * certified result, otherwise cascade's own host timeout can leave a live fetch behind.
+   * @param {string} [runId]
+   */
+  async function endRun (runId = activeRunId || undefined) {
     const id = String(runId || '')
     const trace = runs.get(id)
     if (!trace) throw new Error(`strict_transport_unknown_run:${id || '(none)'}`)
+    if (trace.endedAt) return cloneTrace(trace)
+    trace.closing = true
+    acceptingRequests = false
+    const pending = [...(pendingByRun.get(id)?.values() || [])]
+    const reason = cascadeDeadlineAbort()
+    for (const state of pending) abortPendingRequest(state, reason)
+    if (pending.length) {
+      const completed = await settleWithin(
+        pending.map((state) => state.promise),
+        STRICT_TRANSPORT_SHUTDOWN_WAIT_MS
+      )
+      // A compliant Node fetch settles on AbortSignal immediately.  The force path is for
+      // a broken test double/transport; sealing prevents it from mutating a saved trace if
+      // it resolves after this bounded grace period.
+      if (!completed) {
+        for (const state of pending) forceFinalizePendingRequest(state, 'cascade_deadline_aborted')
+      }
+      // An abort can land during a retry delay, after an attempt has already finished.
+      // It still needs a closed logical record even though there is no live HTTP attempt
+      // to receive the timeout result.
+      for (const state of pending) {
+        if (!state.record.finishedAt) forceFinalizePendingRequest(state, 'cascade_deadline_aborted')
+      }
+    }
     if (!trace.endedAt) trace.endedAt = new Date(now()).toISOString()
     if (activeRunId === id) activeRunId = null
     return cloneTrace(trace)
@@ -223,7 +373,7 @@ export function createStrictAutoGrabTransport (opts = {}) {
    * enough to invoke the shared production parser; normal traces retain its digest, never
    * the body itself.
    */
-  async function getText ({ host, transportMethod, url, payload = {}, options = {} }) {
+  async function getText ({ host, transportMethod, url, payload = {}, options = {}, retry = true }) {
     const trace = activeTrace()
     const record = {
       id: trace.requests.length + 1,
@@ -241,41 +391,176 @@ export function createStrictAutoGrabTransport (opts = {}) {
       status: null,
       byteLength: null,
       sha256: null,
-      parsedItemCount: null,
+      // A failed/unparsed index response proves zero usable rows; successful callers
+      // replace this with the shared parser's mapped item count before endRun persists it.
+      parsedItemCount: 0,
       ok: false,
       timeout: false,
-      error: null
+      error: null,
+      retryPolicy: retry
+        ? {
+            kind: 'electron_http_fetchText_v1',
+            retries: STRICT_TRANSPORT_HTTP_RETRIES,
+            baseDelayMs: STRICT_TRANSPORT_RETRY_DELAY_MS
+          }
+        : { kind: 'no_retry', retries: 0, baseDelayMs: 0 },
+      attemptCount: 0,
+      attempts: []
     }
     trace.requests.push(record)
     const started = now()
-    const controller = new AbortController()
-    const timer = setTimeout(() => controller.abort(new Error(`timeout:${timeoutMs}ms`)), timeoutMs)
-    timer.unref?.()
-    try {
-      const response = await fetchImpl(url, {
-        method: 'GET',
-        headers: {
-          'User-Agent': userAgent,
-          Accept: 'application/json, application/rss+xml, application/xml, text/plain, */*'
-        },
-        signal: controller.signal
-      })
-      record.status = Number.isFinite(Number(response?.status)) ? Number(response.status) : null
-      const bytes = await readBoundedResponseBytes(response, maxResponseBytes, controller)
-      record.byteLength = bytes.byteLength
-      record.sha256 = sha256Bytes(bytes)
-      if (!response?.ok) throw new Error(`HTTP ${response?.status || 0}`)
-      record.ok = true
-      return { text: new TextDecoder().decode(bytes), record }
-    } catch (error) {
-      const message = errorMessage(error)
-      record.timeout = controller.signal.aborted && (/timeout/i.test(message) || /abort/i.test(message))
-      record.error = message
-      throw error
-    } finally {
-      clearTimeout(timer)
+    const state = {
+      started,
+      attemptStarted: started,
+      record,
+      runId: trace.runId,
+      shutdown: new AbortController(),
+      attemptController: null,
+      promise: null,
+      sealed: false,
+      settled: false
+    }
+
+    /** @param {any} attempt */
+    const mirrorFinalAttempt = (attempt) => {
+      if (state.sealed) return
+      record.status = attempt.status
+      record.byteLength = attempt.byteLength
+      record.sha256 = attempt.sha256
+      record.ok = attempt.ok
+      record.timeout = attempt.timeout
+      record.error = attempt.error
+      record.attemptCount = record.attempts.length
+    }
+
+    /** @param {any} attempt */
+    const finishLogicalRequest = (attempt) => {
+      if (state.sealed) return
+      mirrorFinalAttempt(attempt)
       record.finishedAt = new Date(now()).toISOString()
       record.durationMs = Math.max(0, now() - started)
+    }
+
+    /** @param {number} number @param {number} maxAttempts */
+    const executeAttempt = async (number, maxAttempts) => {
+      const attempt = {
+        attempt: number,
+        maxAttempts,
+        startedAt: new Date(now()).toISOString(),
+        finishedAt: null,
+        durationMs: null,
+        status: null,
+        byteLength: null,
+        sha256: null,
+        ok: false,
+        timeout: false,
+        error: null,
+        retryable: null,
+        retryDelayMs: null
+      }
+      record.attempts.push(attempt)
+      state.attemptStarted = now()
+      const controller = new AbortController()
+      state.attemptController = controller
+      const abortForShutdown = () => controller.abort(state.shutdown.signal.reason || cascadeDeadlineAbort())
+      state.shutdown.signal.addEventListener('abort', abortForShutdown, { once: true })
+      const timer = setTimeout(() => controller.abort(new Error(`timeout:${timeoutMs}ms`)), timeoutMs)
+      timer.unref?.()
+      try {
+        const response = await abortable(fetchImpl(url, {
+          method: 'GET',
+          headers: {
+            'User-Agent': userAgent,
+            Accept: 'application/json, application/rss+xml, application/xml, text/plain, */*'
+          },
+          signal: controller.signal
+        }), controller.signal)
+        if (state.sealed) throw cascadeDeadlineAbort()
+        attempt.status = Number.isFinite(Number(response?.status)) ? Number(response.status) : null
+        const bytes = await readBoundedResponseBytes(response, maxResponseBytes, controller)
+        if (state.sealed) throw cascadeDeadlineAbort()
+        attempt.byteLength = bytes.byteLength
+        attempt.sha256 = sha256Bytes(bytes)
+        if (!response?.ok) throw new Error(`HTTP ${response?.status || 0}`)
+        attempt.ok = true
+        return { text: new TextDecoder().decode(bytes), attempt }
+      } catch (error) {
+        const cascadeAborted = state.shutdown.signal.aborted || error?.code === 'CASCADE_DEADLINE_ABORTED'
+        const finalError = cascadeAborted ? cascadeDeadlineAbort() : error
+        if (!state.sealed) {
+          const message = errorMessage(finalError)
+          attempt.timeout = cascadeAborted || (controller.signal.aborted && (/timeout/i.test(message) || /abort/i.test(message)))
+          attempt.error = message
+        }
+        throw finalError
+      } finally {
+        clearTimeout(timer)
+        state.shutdown.signal.removeEventListener('abort', abortForShutdown)
+        if (state.attemptController === controller) state.attemptController = null
+        if (!state.sealed) {
+          attempt.finishedAt = new Date(now()).toISOString()
+          attempt.durationMs = Math.max(0, now() - state.attemptStarted)
+        }
+      }
+    }
+
+    const maxAttempts = retry ? STRICT_TRANSPORT_HTTP_RETRIES + 1 : 1
+    const execute = async () => {
+      try {
+        let lastError = null
+        for (let number = 1; number <= maxAttempts; number++) {
+          if (state.shutdown.signal.aborted) throw state.shutdown.signal.reason || cascadeDeadlineAbort()
+          try {
+            const result = await executeAttempt(number, maxAttempts)
+            finishLogicalRequest(result.attempt)
+            return { text: result.text, record }
+          } catch (error) {
+            lastError = error
+            const attempt = record.attempts.at(-1)
+            const retryable = !state.shutdown.signal.aborted && isElectronRetryableError(error)
+            if (attempt && !state.sealed) {
+              attempt.retryable = retryable
+              mirrorFinalAttempt(attempt)
+            }
+            if (retryable && number < maxAttempts) {
+              const delay = STRICT_TRANSPORT_RETRY_DELAY_MS * number
+              if (attempt && !state.sealed) attempt.retryDelayMs = delay
+              await sleepAbortable(delay, state.shutdown.signal)
+              continue
+            }
+            if (attempt) finishLogicalRequest(attempt)
+            throw error
+          }
+        }
+        throw lastError || new Error('strict_transport_request_failed')
+      } catch (error) {
+        // A cascade host timeout can abort during the 400/800ms retry pause.  There is no
+        // active HTTP attempt in that instant, but the logical request must still close
+        // explicitly rather than leaking null terminal fields into a persisted trace.
+        if (!record.finishedAt && !state.sealed) {
+          if (state.shutdown.signal.aborted || error?.code === 'CASCADE_DEADLINE_ABORTED') {
+            record.ok = false
+            record.timeout = true
+            record.error = 'cascade_deadline_aborted'
+            record.attemptCount = record.attempts.length
+            record.finishedAt = new Date(now()).toISOString()
+            record.durationMs = Math.max(0, now() - started)
+          } else {
+            const attempt = record.attempts.at(-1)
+            if (attempt) finishLogicalRequest(attempt)
+          }
+        }
+        throw error
+      }
+    }
+
+    state.promise = execute()
+    pendingByRun.get(trace.runId)?.set(record.id, state)
+    try {
+      return await state.promise
+    } finally {
+      state.settled = true
+      pendingByRun.get(trace.runId)?.delete(record.id)
     }
   }
 
@@ -293,6 +578,7 @@ export function createStrictAutoGrabTransport (opts = {}) {
 
   /** @param {string} host @param {string} transportMethod @param {string} reason @param {any} payload */
   function recordSkipped (host, transportMethod, reason, payload = {}) {
+    if (!activeRunId && !acceptingRequests) return
     const trace = activeTrace()
     trace.requests.push({
       id: trace.requests.length + 1,
@@ -311,7 +597,10 @@ export function createStrictAutoGrabTransport (opts = {}) {
       ok: true,
       skipped: reason,
       timeout: false,
-      error: null
+      error: null,
+      retryPolicy: { kind: 'no_retry', retries: 0, baseDelayMs: 0 },
+      attemptCount: 0,
+      attempts: []
     })
   }
 
@@ -333,7 +622,9 @@ export function createStrictAutoGrabTransport (opts = {}) {
         transportMethod: 'searchNyaa',
         url,
         payload: { query: q },
-        options: searchOpts
+        options: searchOpts,
+        // `electron/src/main/seasonal/nyaa.js` has its own one-shot net.request helper.
+        retry: false
       })
       const items = parseWithTrace(record, () => parseNyaaRssXml(text, { host }))
       return { ok: true, items }
@@ -364,7 +655,9 @@ export function createStrictAutoGrabTransport (opts = {}) {
         transportMethod: 'searchNyaaTop',
         url,
         payload: { query: q },
-        options: searchOpts
+        options: searchOpts,
+        // Same one-shot Nyaa client as the RSS route above.
+        retry: false
       })
       const items = parseWithTrace(record, () => parseNyaaHtml(text, { host }))
       return { ok: true, items }
@@ -642,7 +935,7 @@ export function installStrictAutoGrabTransport (opts = {}, windowTarget = global
   return { transport, restore }
 }
 
-/** A no-network contract check for parsers, title-to-AniDB enrichment, and trace evidence. */
+/** A no-network contract check for parsers, retry policy, deadline closure, and trace evidence. */
 export async function strictAutograbTransportSelftest () {
   const assert = (await import('node:assert/strict')).default
   /** @type {string[]} */
@@ -679,11 +972,75 @@ export async function strictAutograbTransportSelftest () {
   assert.equal(tosho.ok, true)
   assert.equal(tosho.anidbAid, 42)
   assert.equal(tosho.items[0].infoHash, h2, 'title route pivots through rich AID endpoint')
-  const trace = transport.endRun(run)
+  const trace = await transport.endRun(run)
   assert.equal(trace.requests.length, 3)
   assert.ok(trace.requests.every((request) => /^[a-f0-9]{64}$/.test(request.sha256 || '')))
   assert.ok(trace.requests.every((request) => request.byteLength > 0))
-  return trace
+  assert.ok(trace.requests.every((request) => request.attempts.length === 1 && request.attemptCount === 1))
+
+  // The shared Electron HTTP helper retries retryable 5xx/429 failures twice, waiting
+  // 400ms then 800ms.  Keep all attempts under one logical trace request so reporters
+  // retain their stable request IDs while replay evidence stays complete.
+  let retryCalls = 0
+  const retryTransport = createStrictAutoGrabTransport({
+    fetchImpl: async () => {
+      retryCalls++
+      if (retryCalls === 1) return new Response('temporarily unavailable', { status: 503 })
+      if (retryCalls === 2) return new Response('rate limited', { status: 429 })
+      return new Response(JSON.stringify({
+        streams: [{
+          infoHash: h1,
+          title: '[Test] Retry Example - 01\n👤 5 💾 1.0 GB'
+        }]
+      }), { status: 200 })
+    }
+  })
+  const retryRun = retryTransport.beginRun({ selftest: 'retry' })
+  const retried = await retryTransport.seasonal.searchTorrentio({ kitsuId: 42, episode: 1 })
+  assert.equal(retried.ok, true)
+  assert.equal(retried.items.length, 1)
+  const retryTrace = await retryTransport.endRun(retryRun)
+  assert.equal(retryCalls, 3)
+  assert.equal(retryTrace.requests.length, 1)
+  assert.deepEqual(retryTrace.requests[0].attempts.map((attempt) => attempt.status), [503, 429, 200])
+  assert.deepEqual(retryTrace.requests[0].attempts.map((attempt) => attempt.retryDelayMs), [400, 800, null])
+  assert.equal(retryTrace.requests[0].status, 200)
+  assert.equal(retryTrace.requests[0].error, null)
+  assert.equal(retryTrace.requests[0].timeout, false)
+  assert.equal(retryTrace.requests[0].attemptCount, 3)
+  assert.ok(retryTrace.requests[0].attempts.every((attempt) => /^[a-f0-9]{64}$/.test(attempt.sha256 || '')))
+
+  // `cascadeSearch` can time out a host while a transport fetch is still awaiting the
+  // network.  endRun must abort it, await its closure, and persist a terminal result —
+  // never a request with null timing/error fields that later mutates after reporting.
+  let sawAbort = false
+  const pendingTransport = createStrictAutoGrabTransport({
+    fetchImpl: (_url, request) => new Promise((resolve, reject) => {
+      request.signal.addEventListener('abort', () => {
+        sawAbort = true
+        reject(request.signal.reason || cascadeDeadlineAbort())
+      }, { once: true })
+    })
+  })
+  const pendingRun = pendingTransport.beginRun({ selftest: 'deadline-close' })
+  const pendingSearch = pendingTransport.seasonal.searchTorrentio({ kitsuId: 42, episode: 1 })
+  await Promise.resolve()
+  const pendingTrace = await pendingTransport.endRun(pendingRun)
+  const pendingResult = await pendingSearch
+  assert.equal(pendingResult.ok, true, 'host client retains its production empty-result shape')
+  assert.equal(sawAbort, true)
+  assert.equal(pendingTrace.requests.length, 1)
+  const closed = pendingTrace.requests[0]
+  assert.equal(closed.error, 'cascade_deadline_aborted')
+  assert.equal(closed.timeout, true)
+  assert.ok(closed.finishedAt)
+  assert.ok(Number.isFinite(closed.durationMs))
+  assert.equal(closed.attempts.length, 1)
+  assert.equal(closed.attempts[0].error, 'cascade_deadline_aborted')
+  assert.ok(closed.attempts[0].finishedAt)
+  await new Promise((resolve) => setTimeout(resolve, 0))
+  assert.equal(JSON.stringify(pendingTransport.getTrace(pendingRun)), JSON.stringify(pendingTrace), 'closed trace cannot mutate later')
+  return { trace, retryTrace, pendingTrace }
 }
 
 if (process.argv[1] && new URL(import.meta.url).pathname === new URL(`file://${process.argv[1].replace(/\\/g, '/')}`).pathname && process.argv.includes('--strict-autograb-transport-selftest')) {
