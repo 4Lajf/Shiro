@@ -12,6 +12,7 @@ import {
   punctuationSeasonMismatch,
   releaseEpisodeSpan,
   releaseSeasonSpan,
+  releaseAliasSegments,
   seasonTokenFromReleaseTitle,
   stripReleaseNoise,
   stripSeasonWords
@@ -60,6 +61,45 @@ function targetAliases (target) {
     out.push({ title, key, body, bodyKey, strong: isStrongAlias(title), bodyStrong: isStrongAlias(body) })
   }
   return out
+}
+
+/**
+ * A raw search alias can be a franchise head shared with a directly related entry. It remains
+ * useful for discovery, but it cannot by itself be literal identity proof for a certificate:
+ * `Example Saga` is not enough to decide between `Example Saga` and `Example Saga: Side
+ * Story` when the target carries both spellings. Keep this relation-derived set exact rather
+ * than using containment; a longer, target-specific title is positive evidence on its own.
+ */
+function sharedRelatedAliasKeys (target) {
+  const related = new Set()
+  for (const relation of Array.isArray(target?.relatedTitles) ? target.relatedTitles : []) {
+    for (const title of Array.isArray(relation?.titles) ? relation.titles : []) {
+      const key = foldAlnum(title)
+      if (key) related.add(key)
+    }
+  }
+  if (!related.size) return new Set()
+  return new Set(targetAliases(target)
+    .map((alias) => alias.key)
+    .filter((key) => related.has(key)))
+}
+
+/**
+ * Report the exact shared alias a release literally names. The caller uses this only when
+ * `titleEvidence` found no target-specific literal identity, so it explains why the result is
+ * deliberately unproven instead of looking like a generic missing-title row.
+ */
+function sharedRelatedAliasEvidence (releaseTitle, target) {
+  const identityKey = releaseIdentityKeyForTarget(releaseTitle, target)
+  if (!identityKey) return null
+  const shared = sharedRelatedAliasKeys(target)
+  if (!shared.size) return null
+  for (const alias of targetAliases(target)) {
+    if (alias.strong && shared.has(alias.key) && identityKey === identityKeyForTarget(alias.title, target)) {
+      return alias.title
+    }
+  }
+  return null
 }
 
 function allTargetTitles (target) {
@@ -213,9 +253,20 @@ function aliasDeclaresSeason (alias, season) {
 
 function titleEvidence (releaseTitle, target) {
   const aliases = targetAliases(target)
+  const sharedAliases = sharedRelatedAliasKeys(target)
   const identityKey = releaseIdentityKeyForTarget(releaseTitle, target)
+  // `releaseIdentityHeadline` intentionally removes season/episode syntax. Keep a second,
+  // less-normalized reading so `Target Show Season 2 - 01` can prove the full target alias
+  // while bare `Target Show S02E01` cannot borrow that alias merely through the same S02.
+  const literalAliasKeys = new Set([
+    stripReleaseNoise(releaseTitle),
+    ...releaseAliasSegments(releaseTitle)
+  ].map(foldAlnum).filter(Boolean))
   for (const alias of aliases) {
     if (!alias.strong) continue
+    // A related entry explicitly owns this exact spelling too. It is a broad search head,
+    // never sufficient proof that these bytes belong to this target rather than that sibling.
+    if (sharedAliases.has(alias.key)) continue
     // A raw title occurring as a prefix of a longer headline is only a search match.
     // Exact work identity is required here; otherwise `Franchise: Side Story` certifies
     // itself through a generic `Franchise` synonym.
@@ -230,6 +281,12 @@ function titleEvidence (releaseTitle, target) {
     for (const alias of aliases) {
       const aliasKey = identityKeyForTarget(alias.title, target)
       const aliasBodyKey = identityKeyForTarget(alias.body, target)
+      // `Target Show Season 2` can reduce to the shared `Target Show` base here. The
+      // stated S02 is useful search/selection context, but it is not an independent work
+      // identity once a directly related entry explicitly owns that base too. A full,
+      // literal `Target Show Season 2` spelling remains the target-specific proof.
+      if (sharedAliases.has(alias.key)) continue
+      if (sharedAliases.has(alias.bodyKey) && !literalAliasKeys.has(alias.key)) continue
       if (!alias.bodyStrong || aliasBodyKey === aliasKey) continue
       // `Example Saga: Side Story S02E01` contains its parent's base and correct season,
       // but its identity is not `Example Saga`. Containment is search evidence; exact
@@ -357,6 +414,7 @@ export function verifyBenchmarkCandidate (candidate, target) {
   const conflicts = []
   const uncertainties = []
   const evidence = titleEvidence(title, target)
+  const sharedRelationAlias = sharedRelatedAliasEvidence(title, target)
   const sibling = siblingEvidence(title, target)
   const bracketedIdentity = unaccountedBracketedIdentity(title, target)
   const allowed = new Set(allowedSearchEpisodes(target).filter((n) => Number.isFinite(n) && n > 0))
@@ -453,6 +511,9 @@ export function verifyBenchmarkCandidate (candidate, target) {
     uncertainties.push('unproven_extra_parent_season')
   }
   if (bracketedIdentity) uncertainties.push('unproven_bracketed_title_identity')
+  if (sharedRelationAlias && !evidence) {
+    uncertainties.push('unproven_shared_relation_alias')
+  }
   if (
     Number.isFinite(wantedYear) && wantedYear >= 1900 && wantedYear <= 2100 &&
     releaseYears.length && !releaseYears.includes(wantedYear)

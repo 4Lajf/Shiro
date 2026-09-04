@@ -1,7 +1,7 @@
 /**
  * Resolve a parsed Nyaa release against a GrabTarget (title + episode + relations).
  */
-import { releaseMatchesTargetTitles, unaccountedDerivativeMarker, releaseSeasonFromTitle, releaseSeasonSpan, releaseEpisodeSpan, partSplitNumber, numberBelongsToTitle, punctuationSeasonMismatch, explicitSeasonFromTitle, seasonTokenFromReleaseTitle, releaseHeadlineNamesTarget, romanSeasonIsTitleIdentity, arabicSeasonIsTitleIdentity, compoundBrandDigitIsTitleIdentity, movieInstallmentFromRelease, isFranchiseCompleteMoviePack, stripFranchisePackMarkers, stripFilmInstallmentMarkers, franchiseHeadTitles, anthologyListsTargetTitle, releaseAliasNamesTarget, releaseAliasNamesSibling, releaseNamesPartSibling, releaseAliasSegments, releaseNamesInstallmentFilm, releaseCarriesNativeTitle, releaseCarriesNativeInstallmentTitle, releaseIsSharedSubtitleIdentity, releaseNamesCourNativePart, extraInstallmentNumber, foldAlnum, foldedTitleKeys, latinMatchForm, titlesLooselyMatch, stripSeasonWords, decodeHtmlEntities } from './titleNormalize.js'
+import { releaseMatchesTargetTitles, unaccountedDerivativeMarker, releaseSeasonFromTitle, releaseSeasonSpan, releaseEpisodeSpan, partSplitNumber, numberBelongsToTitle, punctuationSeasonMismatch, explicitSeasonFromTitle, seasonTokenFromReleaseTitle, releaseHeadlineNamesTarget, romanSeasonIsTitleIdentity, arabicSeasonIsTitleIdentity, compoundBrandDigitIsTitleIdentity, movieInstallmentFromRelease, isFranchiseCompleteMoviePack, stripFranchisePackMarkers, stripFilmInstallmentMarkers, franchiseHeadTitles, anthologyListsTargetTitle, releaseAliasNamesTarget, releaseAliasNamesSibling, releaseNamesPartSibling, releaseAliasSegments, releaseNamesInstallmentFilm, releaseCarriesNativeTitle, releaseCarriesNativeInstallmentTitle, releaseIsSharedSubtitleIdentity, releaseNamesCourNativePart, extraInstallmentNumber, foldAlnum, foldedTitleKeys, latinMatchForm, titlesLooselyMatch, stripSeasonWords, stripReleaseNoise, decodeHtmlEntities } from './titleNormalize.js'
 import { explicitEpisodeFromTitle, isDedicatedJunkExtraTitle } from '../../anime/episodeFromName.js'
 import { extrasParentTitles, extrasKindFromTitles, releaseMatchesExtrasKind, releaseMatchesExtrasParent, targetCanUseExtrasParent } from './baselineOrSearch.js'
 import { mapEpisode, findSourceMappingTo } from './relations.js'
@@ -659,6 +659,43 @@ function namedRelatedSibling (releaseTitle, target) {
   return null
 }
 
+/**
+ * A shared franchise-head alias is appropriate for searching, not for unattended ownership.
+ * If a related AniList entry explicitly has the same literal title, a release naming only that
+ * title is indeterminate: it might be the target or the related entry. Accept it only when the
+ * release also literally names an alias unique to this target. This is intentionally exact
+ * fold identity; a longer target alias is the positive fact that resolves the ambiguity.
+ */
+function releaseOnlyNamesSharedRelatedAlias (releaseTitle, target) {
+  const relationKeys = new Set()
+  for (const relation of Array.isArray(target?.relatedTitles) ? target.relatedTitles : []) {
+    for (const title of Array.isArray(relation?.titles) ? relation.titles : []) {
+      const key = foldAlnum(title)
+      if (key.length >= 6) relationKeys.add(key)
+    }
+  }
+  if (!relationKeys.size) return false
+
+  const targetKeys = new Set(
+    [...(Array.isArray(target?.titles) ? target.titles : []), ...(Array.isArray(target?.rawSearchTitles) ? target.rawSearchTitles : [])]
+      .map((title) => foldAlnum(title))
+      .filter((key) => key.length >= 6)
+  )
+  const shared = new Set([...targetKeys].filter((key) => relationKeys.has(key)))
+  if (!shared.size) return false
+  const specific = new Set([...targetKeys].filter((key) => !shared.has(key)))
+
+  const texts = [
+    releaseTitle,
+    stripReleaseNoise(releaseTitle),
+    stripSeasonWords(stripReleaseNoise(releaseTitle)).body,
+    ...releaseAliasSegments(releaseTitle)
+  ]
+  const literal = new Set(texts.map((value) => foldAlnum(value)).filter((key) => key.length >= 6))
+  return [...literal].some((key) => shared.has(key)) &&
+    ![...literal].some((key) => specific.has(key))
+}
+
 // Strip a separately catalogued extras/movie pack's own numbering before asking whether
 // the same release explicitly carries normal-series coverage as well. `Movies 01-06` must
 // not masquerade as TV episodes 1-6; `0001-1071 + Movies` must remain eligible.
@@ -1105,6 +1142,13 @@ async function resolveReleaseToTargetUncached (parsed, target, opts = {}) {
       const epField = parseEpisodeField(parsed.episodeNumber)
       if (epField.single == null && epField.lo == null) extrasMatched = true
     }
+  }
+
+  // A release that carries only a literal alias shared with a relation cannot be credited to
+  // either entry. The source title matcher is deliberately broad for discovery; AutoGrab must
+  // wait for a target-specific spelling rather than silently assigning a parent/sibling file.
+  if (titleOk && !extrasMatched && !seadex && releaseOnlyNamesSharedRelatedAlias(fileName || rawTitle, target)) {
+    return { ok: false, reason: 'shared_relation_alias' }
   }
 
   // `One Piece` is both the TV series and the shared head of separately catalogued films.

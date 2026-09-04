@@ -10884,6 +10884,80 @@ ok('benchmark verification only certifies literal target evidence', () => {
   )
   assert.equal(mixedPack.verdict, 'verified')
 })
+await okAsync('a shared relation alias cannot certify a sibling as this target', async () => {
+  // `Target Show` is intentionally retained as a discovery alias for the Side Story, but
+  // an episode named only `Target Show` belongs equally plausibly to the directly related
+  // parent. It must not become an unattended AutoGrab pick or a benchmark certificate.
+  const target = tgt({
+    anilistId: 9201,
+    nextEpisode: 1,
+    latestAired: 12,
+    episodes: 12,
+    format: 'TV',
+    seasonHint: 2,
+    titles: ['Target Show: Side Story', 'Target Show'],
+    rawSearchTitles: ['Target Show: Side Story', 'Target Show'],
+    relatedTitles: [{ id: 9200, relationType: 'SIDE_STORY', titles: ['Target Show'] }]
+  })
+  const genericTitle = '[Group] Target Show S02E01 [1080p]'
+  const specificTitle = '[Group] Target Show: Side Story S02E01 [1080p]'
+
+  assert.deepEqual(
+    await resolveReleaseToTarget(await parseReleaseTitle(genericTitle), target, {
+      host: 'nyaa',
+      releaseTitle: genericTitle
+    }),
+    { ok: false, reason: 'shared_relation_alias' }
+  )
+  assert.deepEqual(
+    await resolveReleaseToTarget(await parseReleaseTitle(specificTitle), target, {
+      host: 'nyaa',
+      releaseTitle: specificTitle
+    }),
+    { ok: true, episode: 1 }
+  )
+
+  const hash = 'e'.repeat(40)
+  const candidate = { title: genericTitle, infoHash: hash }
+  const titleVerification = verifyBenchmarkCandidate(candidate, target)
+  assert.equal(titleVerification.verdict, 'ambiguous')
+  assert.ok(titleVerification.uncertainties.includes('unproven_shared_relation_alias'))
+  assert.equal(verifyBenchmarkCandidate({ ...candidate, title: specificTitle }, target).verdict, 'verified')
+
+  // The `literal_base_plus_season` fallback must not reintroduce the same shared head
+  // through a season-qualified target alias. Only spelling that full target alias is proof.
+  const seasonQualifiedTarget = {
+    ...target,
+    titles: ['Target Show Season 2', 'Target Show'],
+    rawSearchTitles: ['Target Show Season 2', 'Target Show']
+  }
+  const seasonHead = verifyBenchmarkCandidate(candidate, seasonQualifiedTarget)
+  assert.equal(seasonHead.verdict, 'ambiguous')
+  assert.ok(seasonHead.uncertainties.includes('unproven_shared_relation_alias'))
+  assert.equal(
+    verifyBenchmarkCandidate(
+      { ...candidate, title: '[Group] Target Show Season 2 - 01 [1080p]' },
+      seasonQualifiedTarget
+    ).verdict,
+    'verified'
+  )
+
+  const manifest = {
+    infoHash: hash,
+    name: genericTitle,
+    files: [{ path: 'Target Show S02E01.mkv', length: 700_000_000 }]
+  }
+  const delivery = seasonalManifestDeliverySelection(target, genericTitle, manifest, { resolvedEpisode: 1 })
+  assert.deepEqual(delivery.selectedFileIndexes, [0])
+
+  const manifestVerification = verifyBenchmarkTorrentManifest(candidate, target, manifest, delivery)
+  assert.equal(manifestVerification.verdict, 'ambiguous')
+  assert.ok(manifestVerification.uncertainties.includes('candidate_unproven_shared_relation_alias'))
+
+  const runtimeVerification = verifySeasonalRuntimeFileMapping(candidate, target, manifest, 0)
+  assert.equal(runtimeVerification.verdict, 'ambiguous')
+  assert.ok(runtimeVerification.uncertainties.includes('candidate_unproven_shared_relation_alias'))
+})
 ok('torrent manifests prove the selected video file, not just the tracker headline', () => {
   const target = tgt({
     nextEpisode: 1,
