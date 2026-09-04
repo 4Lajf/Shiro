@@ -366,7 +366,7 @@ Write-Host '=== Shiru benchmark: MAL popularity top $Limit ===' -ForegroundColor
 Write-Host 'Target dir: $prog'
 Write-Host ''
 
-`$already = @(Get-ChildItem -LiteralPath '$prog' -Filter 'probe-*.json' -EA SilentlyContinue).Count
+`$already = @(Get-ChildItem -LiteralPath '$prog' -File -Filter 'probe-*.json' -EA SilentlyContinue | Where-Object { `$_.Name -match '^probe-\d+\.json$' }).Count
 `$manifestPath = Join-Path '$prog' 'benchmark-manifest.json'
 if (`$freshReset) {
   `$lockPath = Join-Path '$prog' 'benchmark-run.lock'

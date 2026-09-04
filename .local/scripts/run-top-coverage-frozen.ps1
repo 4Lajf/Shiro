@@ -162,7 +162,7 @@ if ($null -ne $libraryInfo.malRows) {
   Write-Host ("Certified AniList targets: {0}" -f $certifiedEntryCount) -ForegroundColor Cyan
 }
 
-$existingProbes = @(Get-ChildItem -LiteralPath $prog -Filter 'probe-*.json' -EA SilentlyContinue).Count
+$existingProbes = @(Get-ChildItem -LiteralPath $prog -File -Filter 'probe-*.json' -EA SilentlyContinue | Where-Object { $_.Name -match '^probe-\d+\.json$' }).Count
 $manifestPath = Join-Path $prog 'benchmark-manifest.json'
 if ($existingProbes -gt 0 -and -not $Reset -and -not (Test-Path -LiteralPath $manifestPath)) {
   throw 'Existing probes have no immutable run manifest. Refusing to mix them with this run; choose a new -Name or rerun with -Reset.'
