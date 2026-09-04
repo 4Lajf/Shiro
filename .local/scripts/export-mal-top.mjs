@@ -567,6 +567,40 @@ function validAniListBatchMedia (media, ids, { identityField }) {
   })
 }
 
+/**
+ * An `idMal_in` response is a convenience lookup, not an authority to pick one of two
+ * candidates.  Preserve only a unique, complete response for each requested MAL id.
+ * An absent id is an ordinary miss; an ambiguous or incomplete id is deliberately left
+ * unresolved so the pinned ani.zip bridge plus an exact AniList-id fetch can verify it.
+ * A response that cannot be tied to this request is still a protocol failure.
+ */
+function usableAniListByMalMedia (media, ids) {
+  if (!Array.isArray(media)) return null
+  const requested = [...new Set(ids.map(Number))]
+  const allowed = new Set(requested)
+  /** @type {Map<number, any[]>} */
+  const candidatesByMal = new Map()
+  for (const entry of media) {
+    const malId = Number(entry?.idMal)
+    if (!Number.isSafeInteger(malId) || malId <= 0 || !allowed.has(malId)) return null
+    const candidates = candidatesByMal.get(malId) || []
+    candidates.push(entry)
+    candidatesByMal.set(malId, candidates)
+  }
+  const usable = []
+  const rerouteMalIds = []
+  for (const malId of requested) {
+    const candidates = candidatesByMal.get(malId) || []
+    if (!candidates.length) continue
+    if (candidates.length !== 1 || !hasCompleteAniListMedia(candidates[0])) {
+      rerouteMalIds.push(malId)
+      continue
+    }
+    usable.push(candidates[0])
+  }
+  return { media: usable, rerouteMalIds }
+}
+
 function readCachedAniListBatch (file, ids, { kind, identityField }) {
   try {
     const cached = JSON.parse(fs.readFileSync(file, 'utf8'))
@@ -627,9 +661,17 @@ async function fetchAniListByMalIds (token, malIds, cacheDir = '') {
           }
         }
       `, { ids: slice })
-      media = res.data?.Page?.media || []
+      const normalized = usableAniListByMalMedia(res.data?.Page?.media || [], slice)
+      if (!normalized) {
+        throw new Error(`AniList batch ${n}/${batches} returned out-of-request or identity-less media; retry export.`)
+      }
+      media = normalized.media
+      if (normalized.rerouteMalIds.length) {
+        const sample = normalized.rerouteMalIds.slice(0, 8).join(', ')
+        console.warn(`  AniList batch ${n}/${batches} returned ambiguous or incomplete metadata for MAL ${sample}${normalized.rerouteMalIds.length > 8 ? ', …' : ''}; routing only those IDs through ani.zip.`)
+      }
       if (!validAniListBatchMedia(media, slice, cacheOptions)) {
-        throw new Error(`AniList batch ${n}/${batches} returned incomplete, out-of-request, or duplicate strict metadata; retry export.`)
+        throw new Error(`AniList batch ${n}/${batches} produced invalid normalized metadata; retry export.`)
       }
       if (cacheFile) writeCachedAniListBatch(cacheFile, slice, media, cacheOptions)
     }
@@ -804,9 +846,9 @@ function entryFromAni (m, popularity, { malIdentityEvidence = null } = {}) {
     startDate: m.startDate || null,
     endDate: m.endDate || null,
     relations: m.relations || null,
-    // Usually the full AniList record itself carries idMal. When an AniList record no
-    // longer publishes that field, keep the exact ani.zip response which bridged this MAL
-    // row to its immutable AniList id instead of smuggling in a guessed identity.
+    // Any fallback mapping carries the exact ani.zip response which bridged this MAL row to
+    // its immutable AniList id. This remains useful even when the exact AniList record also
+    // publishes idMal: it records the explicit fallback identity path.
     malIdentityEvidence,
     // Kept so a coverage report can bucket by popularity — a miss in the top 100 and a miss
     // at 9,800 are not the same result and should never average together silently.
@@ -913,6 +955,19 @@ function exporterSelftest () {
     const fallbackOptions = { kind: 'anilist', identityField: 'id' }
     assert.equal(validAniListBatchMedia([media], [101], fallbackOptions), true)
     assert.equal(validAniListBatchMedia([media, { ...media, idMal: 303 }], [101], fallbackOptions), false)
+    // A live AniList idMal_in response once returned two distinct records for MAL 24151
+    // while omitting another requested id. Never choose either duplicate: preserve only
+    // the non-ambiguous subset and let the normal pinned fallback resolve 24151.
+    const ambiguousBatch = usableAniListByMalMedia([
+      { ...media, id: 20_837, idMal: 24_151 },
+      { ...media, id: 20_900, idMal: 24_151 }
+    ], [24_151, 60_636])
+    assert.deepEqual(ambiguousBatch?.media, [])
+    assert.deepEqual(ambiguousBatch?.rerouteMalIds, [24_151])
+    const uniqueBatch = usableAniListByMalMedia([{ ...media, id: 185_874, idMal: 60_636 }], [24_151, 60_636])
+    assert.deepEqual(uniqueBatch?.media, [{ ...media, id: 185_874, idMal: 60_636 }])
+    assert.deepEqual(uniqueBatch?.rerouteMalIds, [])
+    assert.equal(usableAniListByMalMedia([{ ...media, idMal: 999 }], [24_151, 60_636]), null)
 
     const rawRows = Array.from({ length: MAL_PAGE_SIZE }, (_, index) => {
       const rawRank = index + 1
@@ -1182,7 +1237,7 @@ async function main () {
     if (reportedMalId != null && reportedMalId !== Number(row.malId)) {
       throw new Error(`AniList fallback MAL identity mismatch for AniList ${media.id}: expected MAL ${row.malId}, got ${String(media.idMal)}`)
     }
-    const malIdentityEvidence = reportedMalId == null ? fallbackMalIdentityEvidence(hit, row, media) : null
+    const malIdentityEvidence = fallbackMalIdentityEvidence(hit, row, media)
     addUniqueEntry(entryFromAni(media, row, { malIdentityEvidence }), row, 'ani_zip_then_anilist_id')
   }
 
