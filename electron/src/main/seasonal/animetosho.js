@@ -46,7 +46,7 @@ export async function searchAnimetoshoByEid (eid) {
     return out
   } catch (e) {
     debug('eid search failed', e?.message || e)
-    return []
+    throw e
   }
 }
 
@@ -85,7 +85,7 @@ export async function searchAnimetoshoByAid (aid, opts = {}) {
     return out
   } catch (e) {
     debug('aid search failed', e?.message || e)
-    return []
+    throw e
   }
 }
 
@@ -136,7 +136,7 @@ export async function searchAnimetoshoByTitle (q) {
     return out
   } catch (e) {
     debug('title search failed', e?.message || e)
-    return { items: [], anidbAid: null }
+    throw e
   }
 }
 
@@ -172,7 +172,7 @@ export async function searchAnimetoshoArchive ({ eid, aid } = {}) {
     return marked
   } catch (e) {
     debug('org archive search failed', e?.message || e)
-    return []
+    throw e
   }
 }
 

@@ -4,7 +4,11 @@
  */
 import Debug from 'debug'
 import { fetchText, createTtlCache } from './http.js'
-import { expandTsukihimeRows as expandRows } from './tsukihimeParse.js'
+import {
+  expandTsukihimeRows as expandRows,
+  tsukihimeLookupId,
+  tsukihimeTorrentRows
+} from './tsukihimeParse.js'
 
 // Re-exported so callers keep one import site; the implementation is Node-safe.
 export { mapTsukihimeTorrent } from './tsukihimeParse.js'
@@ -30,7 +34,7 @@ export async function searchTsukihimeByAnilist (alId, episode, opts = {}) {
     const animeUrl = `${BASE}/v1/animes/anilist/${id}`
     const animeText = await fetchText(animeUrl)
     const anime = JSON.parse(animeText)
-    const internalId = anime?.id || anime?.data?.id
+    const internalId = tsukihimeLookupId(anime)
     if (!internalId) {
       cache.set(cacheKey, [])
       return []
@@ -39,13 +43,12 @@ export async function searchTsukihimeByAnilist (alId, episode, opts = {}) {
     if (opts.adult) epUrl += (epUrl.includes('?') ? '&' : '?') + 'is_adult=1'
     const epText = await fetchText(epUrl)
     const data = JSON.parse(epText)
-    const torrents = data?.torrents || data?.data?.torrents || (Array.isArray(data) ? data : [])
-    const items = expandRows(Array.isArray(torrents) ? torrents : [])
+    const items = expandRows(tsukihimeTorrentRows(data))
     cache.set(cacheKey, items)
     return items
   } catch (e) {
     debug('anilist search failed', e?.message || e)
-    return []
+    throw e
   }
 }
 
@@ -65,7 +68,7 @@ export async function searchTsukihimeByAnidb (aid, episode, opts = {}) {
     const animeUrl = `${BASE}/v1/animes/anidb/${id}`
     const animeText = await fetchText(animeUrl)
     const anime = JSON.parse(animeText)
-    const internalId = anime?.id || anime?.data?.id
+    const internalId = tsukihimeLookupId(anime)
     if (!internalId) {
       cache.set(cacheKey, [])
       return []
@@ -74,13 +77,12 @@ export async function searchTsukihimeByAnidb (aid, episode, opts = {}) {
     if (opts.adult) epUrl += (epUrl.includes('?') ? '&' : '?') + 'is_adult=1'
     const epText = await fetchText(epUrl)
     const data = JSON.parse(epText)
-    const torrents = data?.torrents || data?.data?.torrents || (Array.isArray(data) ? data : [])
-    const items = expandRows(Array.isArray(torrents) ? torrents : [])
+    const items = expandRows(tsukihimeTorrentRows(data))
     cache.set(cacheKey, items)
     return items
   } catch (e) {
     debug('anidb search failed', e?.message || e)
-    return []
+    throw e
   }
 }
 
@@ -100,12 +102,11 @@ export async function searchTsukihimeTorrents (q, opts = {}) {
     const url = `${BASE}/v1/search/torrents?${params}`
     const text = await fetchText(url)
     const data = JSON.parse(text)
-    const rows = data?.torrents || data?.results || data?.data || (Array.isArray(data) ? data : [])
-    const items = expandRows(Array.isArray(rows) ? rows : [])
+    const items = expandRows(tsukihimeTorrentRows(data))
     cache.set(cacheKey, items)
     return items
   } catch (e) {
     debug('torrent search failed', e?.message || e)
-    return []
+    throw e
   }
 }

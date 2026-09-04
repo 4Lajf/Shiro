@@ -53,7 +53,7 @@ export const SEASON_ADJUDICATION_CASES = [
   },
   {
     "id": "16498-1",
-    "why": "TV|wantS1|relNone|multi|refuse:recency_mismatch",
+    "why": "TV|wantS1|relNone|multi|accept",
     "releaseTitle": "Attack on Titan/Shingeki no Kyojin ALL SEASONS 1080p WEBRip 10bits x265-Rapta",
     "target": {
       "titles": [
@@ -73,8 +73,8 @@ export const SEASON_ADJUDICATION_CASES = [
       "latestAired": 25,
       "year": 2013
     },
-    "expect": "refuse",
-    "expectReason": "recency_mismatch"
+    "expect": "accept",
+    "expectReason": null
   },
   {
     "id": "16498-2",
@@ -103,7 +103,7 @@ export const SEASON_ADJUDICATION_CASES = [
   },
   {
     "id": "16498-3",
-    "why": "TV|wantS1|relS3|multi|refuse:recency_mismatch",
+    "why": "TV|wantS1|relS3|multi|refuse:wrong_season",
     "releaseTitle": "[The Scorpion] Shingeki no Kyojin S3 - 01v2 (Attack on Titan - 38) [WEB][720p][Multi-Sub][Dual Audio].mkv",
     "target": {
       "titles": [
@@ -124,7 +124,7 @@ export const SEASON_ADJUDICATION_CASES = [
       "year": 2013
     },
     "expect": "refuse",
-    "expectReason": "recency_mismatch"
+    "expectReason": "wrong_season"
   },
   {
     "id": "16498-4",
@@ -203,7 +203,7 @@ export const SEASON_ADJUDICATION_CASES = [
   },
   {
     "id": "1535-7",
-    "why": "TV|wantS1|relS1|multi|refuse:recency_mismatch",
+    "why": "TV|wantS1|relS1|multi|accept",
     "releaseTitle": "[Ryuuga] - Death Note (2006) S01 - [1080p-AAC LC-x264]-[WEB-DL]",
     "target": {
       "titles": [
@@ -222,8 +222,8 @@ export const SEASON_ADJUDICATION_CASES = [
       "latestAired": 37,
       "year": 2006
     },
-    "expect": "refuse",
-    "expectReason": "recency_mismatch"
+    "expect": "accept",
+    "expectReason": null
   },
   {
     "id": "101922-8",
@@ -277,7 +277,7 @@ export const SEASON_ADJUDICATION_CASES = [
   },
   {
     "id": "21459-10",
-    "why": "TV|wantS1|relS10|multi|refuse:recency_mismatch",
+    "why": "TV|wantS1|relS10|multi|refuse:wrong_season",
     "releaseTitle": "My Hero Academia S10E01 My Hero Academia I am a hero too 1080p CR WEB-DL DUAL AAC2.0 H.264-VARYG (Boku no Hero Academia, Dual-Audio, Multi-Subs)",
     "target": {
       "titles": [
@@ -298,7 +298,7 @@ export const SEASON_ADJUDICATION_CASES = [
       "year": 2016
     },
     "expect": "refuse",
-    "expectReason": "recency_mismatch"
+    "expectReason": "wrong_season"
   },
   {
     "id": "21459-11",
@@ -327,7 +327,7 @@ export const SEASON_ADJUDICATION_CASES = [
   },
   {
     "id": "21459-12",
-    "why": "TV|wantS1|relS8|multi|refuse:recency_mismatch",
+    "why": "TV|wantS1|relS8|multi|refuse:wrong_season",
     "releaseTitle": "[ToonsHub] My Hero Academia S08E01 1080p NF WEB-DL AAC2.0 H.264 (Boku no Hero Academia, Multi-Subs)",
     "target": {
       "titles": [
@@ -348,7 +348,7 @@ export const SEASON_ADJUDICATION_CASES = [
       "year": 2016
     },
     "expect": "refuse",
-    "expectReason": "recency_mismatch"
+    "expectReason": "wrong_season"
   },
   {
     "id": "21459-13",
@@ -377,7 +377,7 @@ export const SEASON_ADJUDICATION_CASES = [
   },
   {
     "id": "21459-14",
-    "why": "TV|wantS1|relS7|multi|refuse:recency_mismatch",
+    "why": "TV|wantS1|relS7|multi|refuse:wrong_season",
     "releaseTitle": "[Yameii] My Hero Academia - S07E01 [English Dub] [CR WEB-DL 1080p] [BD6710C7] (Boku no Hero Academia Season 7 | S7)",
     "target": {
       "titles": [
@@ -398,7 +398,7 @@ export const SEASON_ADJUDICATION_CASES = [
       "year": 2016
     },
     "expect": "refuse",
-    "expectReason": "recency_mismatch"
+    "expectReason": "wrong_season"
   },
   {
     "id": "11757-15",
@@ -470,7 +470,7 @@ export const SEASON_ADJUDICATION_CASES = [
   },
   {
     "id": "21519-18",
-    "why": "MOVIE|wantNone|relS7|single|refuse:recency_mismatch",
+    "why": "MOVIE|wantNone|relS7|single|refuse:wrong_season",
     "releaseTitle": "Natsumes Book of Friends S07E11 Tell Me Your Name 1080p CR WEB-DL AAC2.0 H 264 DUAL-VARYG (Natsume Yuujinchou, Dual-Audio, Multi-Subs)",
     "target": {
       "titles": [
@@ -491,7 +491,7 @@ export const SEASON_ADJUDICATION_CASES = [
       "year": 2016
     },
     "expect": "refuse",
-    "expectReason": "recency_mismatch"
+    "expectReason": "wrong_season"
   },
   {
     "id": "20958-19",
@@ -670,7 +670,7 @@ export const SEASON_ADJUDICATION_CASES = [
   },
   {
     "id": "21856-26",
-    "why": "TV|wantS2|relS7|multi|refuse:recency_mismatch",
+    "why": "TV|wantS2|relS7|multi|refuse:wrong_season",
     "releaseTitle": "[Yameii] My Hero Academia - S07E14 [English Dub] [CR WEB-DL 1080p] [E80E34B4] (Boku no Hero Academia Season 7 | S7)",
     "target": {
       "titles": [
@@ -691,7 +691,7 @@ export const SEASON_ADJUDICATION_CASES = [
       "year": 2017
     },
     "expect": "refuse",
-    "expectReason": "recency_mismatch"
+    "expectReason": "wrong_season"
   },
   {
     "id": "21-27",
@@ -820,7 +820,7 @@ export const SEASON_ADJUDICATION_CASES = [
   },
   {
     "id": "99147-32",
-    "why": "TV|wantS3|relS3|multi|refuse:recency_mismatch",
+    "why": "TV|wantS3|relS3|multi|accept",
     "releaseTitle": "[LostYears] Attack on Titan S03E01 (38) (WEB 1080p Hi10 AAC) [Dual Audio] (Shingeki no Kyojin)",
     "target": {
       "titles": [
@@ -840,12 +840,12 @@ export const SEASON_ADJUDICATION_CASES = [
       "latestAired": 12,
       "year": 2018
     },
-    "expect": "refuse",
-    "expectReason": "recency_mismatch"
+    "expect": "accept",
+    "expectReason": null
   },
   {
     "id": "20954-33",
-    "why": "MOVIE|wantNone|relNone|single|refuse:recency_mismatch",
+    "why": "MOVIE|wantNone|relNone|single|accept",
     "releaseTitle": "[ToonsHub] A Silent Voice (2016) 1080p CR WEB-DL MULTi AAC2.0 H.264 (Multi-Audio, Multi-Subs)",
     "target": {
       "titles": [
@@ -865,8 +865,8 @@ export const SEASON_ADJUDICATION_CASES = [
       "latestAired": 1,
       "year": 2016
     },
-    "expect": "refuse",
-    "expectReason": "recency_mismatch"
+    "expect": "accept",
+    "expectReason": null
   },
   {
     "id": "20954-34",
@@ -1238,7 +1238,7 @@ export const SEASON_ADJUDICATION_CASES = [
   },
   {
     "id": "101291-49",
-    "why": "TV|wantS1|relS2|multi|refuse:recency_mismatch",
+    "why": "TV|wantS1|relS2|multi|refuse:wrong_season",
     "releaseTitle": "Rascal Does Not Dream of Bunny Girl Senpai S02E01 1080p CR WEB-DL AAC2.0 H 264-VARYG (Seishun Buta Yarou wa Bunny Girl Senpai no Yume wo Minai, Multi-Subs)",
     "target": {
       "titles": [
@@ -1259,7 +1259,7 @@ export const SEASON_ADJUDICATION_CASES = [
       "year": 2018
     },
     "expect": "refuse",
-    "expectReason": "recency_mismatch"
+    "expectReason": "wrong_season"
   },
   {
     "id": "104276-50",
@@ -1638,7 +1638,7 @@ export const SEASON_ADJUDICATION_CASES = [
   },
   {
     "id": "20992-65",
-    "why": "TV|wantS2|relS2|multi|refuse:recency_mismatch",
+    "why": "TV|wantS2|relS2|multi|accept",
     "releaseTitle": "Haikyu S02E01 Lets Go To Tokyo 1080p CR WEB-DL DUAL DDP2 0 H 264-Kitsune",
     "target": {
       "titles": [
@@ -1658,12 +1658,12 @@ export const SEASON_ADJUDICATION_CASES = [
       "latestAired": 25,
       "year": 2015
     },
-    "expect": "refuse",
-    "expectReason": "recency_mismatch"
+    "expect": "accept",
+    "expectReason": null
   },
   {
     "id": "20992-66",
-    "why": "TV|wantS2|relS1|multi|refuse:recency_mismatch",
+    "why": "TV|wantS2|relS1|multi|accept",
     "releaseTitle": "Волейбол!! / Haikyuu!! [S01-S04 + OVA] (2014-2020) WEBRip 1080p от AniDub Studio | JAM",
     "target": {
       "titles": [
@@ -1683,8 +1683,8 @@ export const SEASON_ADJUDICATION_CASES = [
       "latestAired": 25,
       "year": 2015
     },
-    "expect": "refuse",
-    "expectReason": "recency_mismatch"
+    "expect": "accept",
+    "expectReason": null
   },
   {
     "id": "20992-67",
@@ -1788,7 +1788,7 @@ export const SEASON_ADJUDICATION_CASES = [
   },
   {
     "id": "98659-71",
-    "why": "TV|wantS1|relS4|multi|refuse:recency_mismatch",
+    "why": "TV|wantS1|relS4|multi|refuse:wrong_season",
     "releaseTitle": "Classroom of the Elite S04E01 Assassin From the White Room 1080p CR WEB-DL AAC2.0 H 264-VARYG (Youkoso Jitsuryoku Shijou Shugi no Kyoushitsu e, Multi-Subs)",
     "target": {
       "titles": [
@@ -1809,7 +1809,7 @@ export const SEASON_ADJUDICATION_CASES = [
       "year": 2017
     },
     "expect": "refuse",
-    "expectReason": "recency_mismatch"
+    "expectReason": "wrong_season"
   },
   {
     "id": "117193-72",
@@ -1938,7 +1938,7 @@ export const SEASON_ADJUDICATION_CASES = [
   },
   {
     "id": "100240-77",
-    "why": "TV|wantS3|relNone|multi|refuse:recency_mismatch",
+    "why": "TV|wantS3|relNone|multi|accept",
     "releaseTitle": "[RH] Tokyo Ghoul Re - 01 (WEB Dual Audio 1080p) [DEF8CE99].mkv",
     "target": {
       "titles": [
@@ -1958,8 +1958,8 @@ export const SEASON_ADJUDICATION_CASES = [
       "latestAired": 12,
       "year": 2018
     },
-    "expect": "refuse",
-    "expectReason": "recency_mismatch"
+    "expect": "accept",
+    "expectReason": null
   },
   {
     "id": "108632-78",
@@ -2105,7 +2105,7 @@ export const SEASON_ADJUDICATION_CASES = [
   },
   {
     "id": "4898-84",
-    "why": "TV|wantS1|relS5|multi|refuse:recency_mismatch",
+    "why": "TV|wantS1|relS5|multi|refuse:wrong_season",
     "releaseTitle": "Black Butler S05E01 His Butler Doing Fieldwork 1080p CR WEB-DL DUAL AAC2.0 H 264-VARYG (Kuroshitsuji, Dual-Audio, Multi-Subs)",
     "target": {
       "titles": [
@@ -2126,7 +2126,7 @@ export const SEASON_ADJUDICATION_CASES = [
       "year": 2008
     },
     "expect": "refuse",
-    "expectReason": "recency_mismatch"
+    "expectReason": "wrong_season"
   },
   {
     "id": "21804-85",
@@ -2176,7 +2176,7 @@ export const SEASON_ADJUDICATION_CASES = [
   },
   {
     "id": "21804-87",
-    "why": "TV_SHORT|wantNone|relS3|multi|refuse:recency_mismatch",
+    "why": "TV_SHORT|wantNone|relS3|multi|refuse:wrong_season",
     "releaseTitle": "[RAI] Saiki Kusuo no Psi-nan - Kanketsu-hen (WEB 1080p x264 E-AC-3) | The Disastrous Life of Saiki K. | Season 3 | Final Arc",
     "target": {
       "titles": [
@@ -2195,11 +2195,11 @@ export const SEASON_ADJUDICATION_CASES = [
       "year": 2016
     },
     "expect": "refuse",
-    "expectReason": "recency_mismatch"
+    "expectReason": "wrong_season"
   },
   {
     "id": "20799-88",
-    "why": "TV|wantS2|relNone|multi|refuse:wrong_episode",
+    "why": "TV|wantS2|relNone|multi|refuse:no_match",
     "releaseTitle": "[hchcsen] JoJo's Bizarre Adventure Part 3 Stardust Crusaders (1080p) (BDRip) (Dual Audio)",
     "target": {
       "titles": [
@@ -2220,7 +2220,7 @@ export const SEASON_ADJUDICATION_CASES = [
       "year": 2015
     },
     "expect": "refuse",
-    "expectReason": "wrong_episode"
+    "expectReason": "no_match"
   },
   {
     "id": "113936-89",
@@ -2249,7 +2249,7 @@ export const SEASON_ADJUDICATION_CASES = [
   },
   {
     "id": "99539-90",
-    "why": "TV|wantS2|relNone|multi|refuse:recency_mismatch",
+    "why": "TV|wantS2|relNone|multi|accept",
     "releaseTitle": "The.Seven.Deadly.Sins.COMPLETE.MULTi.1080p.NF.WEB.H265-THESYNDiCATE",
     "target": {
       "titles": [
@@ -2269,8 +2269,8 @@ export const SEASON_ADJUDICATION_CASES = [
       "latestAired": 24,
       "year": 2018
     },
-    "expect": "refuse",
-    "expectReason": "recency_mismatch"
+    "expect": "accept",
+    "expectReason": null
   },
   {
     "id": "99539-91",
@@ -2349,7 +2349,7 @@ export const SEASON_ADJUDICATION_CASES = [
   },
   {
     "id": "102883-94",
-    "why": "TV|wantS4|relS4|multi|refuse:recency_mismatch",
+    "why": "TV|wantS4|relS4|multi|accept",
     "releaseTitle": "[Ryuuga] - JoJo's Bizarre Adventure: Golden Wind S04 - [1080p-AAC LC-x264]-[WEB-DL] - [Multi-Subs]",
     "target": {
       "titles": [
@@ -2369,8 +2369,8 @@ export const SEASON_ADJUDICATION_CASES = [
       "latestAired": 39,
       "year": 2018
     },
-    "expect": "refuse",
-    "expectReason": "recency_mismatch"
+    "expect": "accept",
+    "expectReason": null
   },
   {
     "id": "19603-95",
@@ -2474,7 +2474,7 @@ export const SEASON_ADJUDICATION_CASES = [
   },
   {
     "id": "21049-99",
-    "why": "ONA|wantNone|relS1|multi|refuse:recency_mismatch",
+    "why": "ONA|wantNone|relS1|multi|accept",
     "releaseTitle": "ReLife.S01.1080p.FUNI.WEBRip.AAC.x264-BTN[rartv]",
     "target": {
       "titles": [
@@ -2489,8 +2489,8 @@ export const SEASON_ADJUDICATION_CASES = [
       "latestAired": 13,
       "year": 2016
     },
-    "expect": "refuse",
-    "expectReason": "recency_mismatch"
+    "expect": "accept",
+    "expectReason": null
   },
   {
     "id": "127720-100",
@@ -3054,7 +3054,7 @@ export const SEASON_ADJUDICATION_CASES = [
   },
   {
     "id": "21861-123",
-    "why": "TV|wantS2|relS4|multi|refuse:recency_mismatch",
+    "why": "TV|wantS2|relS4|multi|refuse:wrong_season",
     "releaseTitle": "Blue Exorcist S04E01 Ambition 1080p CR WEB-DL AAC2.0 H 264 DUAL-VARYG (Ao no Exorcist, Dual-Audio, Multi-Subs)",
     "target": {
       "titles": [
@@ -3075,7 +3075,7 @@ export const SEASON_ADJUDICATION_CASES = [
       "year": 2017
     },
     "expect": "refuse",
-    "expectReason": "recency_mismatch"
+    "expectReason": "wrong_season"
   },
   {
     "id": "100723-124",
@@ -3503,7 +3503,7 @@ export const SEASON_ADJUDICATION_CASES = [
   },
   {
     "id": "17074-141",
-    "why": "TV|wantS3|relS2|multi|refuse:recency_mismatch",
+    "why": "TV|wantS3|relS2|multi|accept",
     "releaseTitle": "MONOGATARI Series OFF and MONSTER Season S01E01 OROKAMONOGATARI Tsukihi Undo 1080p CR WEB-DL AAC2.0 H 264-VARYG (Monogatari Series: Second Season, Multi-Subs)",
     "target": {
       "titles": [
@@ -3523,8 +3523,8 @@ export const SEASON_ADJUDICATION_CASES = [
       "latestAired": 26,
       "year": 2013
     },
-    "expect": "refuse",
-    "expectReason": "recency_mismatch"
+    "expect": "accept",
+    "expectReason": null
   },
   {
     "id": "17074-142",
@@ -3628,7 +3628,7 @@ export const SEASON_ADJUDICATION_CASES = [
   },
   {
     "id": "43-146",
-    "why": "MOVIE|wantNone|relS1|single|refuse:recency_mismatch",
+    "why": "MOVIE|wantNone|relS1|single|accept",
     "releaseTitle": "[Ironclad] THE GHOST IN THE SHELL - S01E01 [WEB.1080p.AV1] | THE GHOST in the SHELL (Multi-Audio, Multi-Subs) (Weekly)",
     "target": {
       "titles": [
@@ -3648,8 +3648,8 @@ export const SEASON_ADJUDICATION_CASES = [
       "latestAired": 1,
       "year": 1995
     },
-    "expect": "refuse",
-    "expectReason": "recency_mismatch"
+    "expect": "accept",
+    "expectReason": null
   },
   {
     "id": "20996-147",
@@ -3678,7 +3678,7 @@ export const SEASON_ADJUDICATION_CASES = [
   },
   {
     "id": "527-148",
-    "why": "TV|wantS1|relS21|multi|refuse:recency_mismatch",
+    "why": "TV|wantS1|relS21|multi|refuse:wrong_season",
     "releaseTitle": "[SHIRT] Pokemon (Pocket Monsters) S21 - Sun & Moon - Ultra Adventures (DSNY Webrip 1280x720 x264 AAC Dub CCs)",
     "target": {
       "titles": [
@@ -3699,7 +3699,7 @@ export const SEASON_ADJUDICATION_CASES = [
       "year": 1997
     },
     "expect": "refuse",
-    "expectReason": "recency_mismatch"
+    "expectReason": "wrong_season"
   },
   {
     "id": "109963-149",
@@ -3728,7 +3728,7 @@ export const SEASON_ADJUDICATION_CASES = [
   },
   {
     "id": "6707-150",
-    "why": "TV|wantS2|relS5|multi|refuse:recency_mismatch",
+    "why": "TV|wantS2|relS5|multi|accept",
     "releaseTitle": "[Judas] Kuroshitsuji (Black Butler) - S05E01 [1080p][HEVC x265 10bit][Multi-Subs] (Weekly)",
     "target": {
       "titles": [
@@ -3748,8 +3748,8 @@ export const SEASON_ADJUDICATION_CASES = [
       "latestAired": 12,
       "year": 2010
     },
-    "expect": "refuse",
-    "expectReason": "recency_mismatch"
+    "expect": "accept",
+    "expectReason": null
   },
   {
     "id": "15689-151",
@@ -3803,7 +3803,7 @@ export const SEASON_ADJUDICATION_CASES = [
   },
   {
     "id": "20811-153",
-    "why": "OVA|wantNone|relNone|multi|refuse:recency_mismatch",
+    "why": "OVA|wantNone|relNone|multi|accept",
     "releaseTitle": "[LostYears] Attack on Titan OAD (01-08) (WEB 1080p x265 10-bit AAC FLAC) [Dual-Audio] | Shingeki no Kyojin OAD (Batch)",
     "target": {
       "titles": [
@@ -3823,8 +3823,8 @@ export const SEASON_ADJUDICATION_CASES = [
       "latestAired": 2,
       "year": 2015
     },
-    "expect": "refuse",
-    "expectReason": "recency_mismatch"
+    "expect": "accept",
+    "expectReason": null
   },
   {
     "id": "20811-154",
@@ -3878,7 +3878,7 @@ export const SEASON_ADJUDICATION_CASES = [
   },
   {
     "id": "20811-156",
-    "why": "OVA|wantNone|relS4|multi|refuse:recency_mismatch",
+    "why": "OVA|wantNone|relS4|multi|refuse:wrong_season",
     "releaseTitle": "[Baws] Attack on Titan - S04E30 v3 - The Final Chapters (Part 2) (WEB 1080p HEVC EAC3 AAC) [Dual-Audio] | Shingeki no Kyojin - E89 - S00E37 - SP02",
     "target": {
       "titles": [
@@ -3899,7 +3899,7 @@ export const SEASON_ADJUDICATION_CASES = [
       "year": 2015
     },
     "expect": "refuse",
-    "expectReason": "recency_mismatch"
+    "expectReason": "wrong_season"
   },
   {
     "id": "99749-157",
@@ -3953,7 +3953,7 @@ export const SEASON_ADJUDICATION_CASES = [
   },
   {
     "id": "97767-159",
-    "why": "TV|wantS4|relNone|multi|refuse:recency_mismatch",
+    "why": "TV|wantS4|relNone|multi|accept",
     "releaseTitle": "[AoD] High School DxD Hero - 01 UNCENSORED [Web 1080p x264 8bit AAC][2ef97197].mkv",
     "target": {
       "titles": [
@@ -3973,8 +3973,8 @@ export const SEASON_ADJUDICATION_CASES = [
       "latestAired": 13,
       "year": 2018
     },
-    "expect": "refuse",
-    "expectReason": "recency_mismatch"
+    "expect": "accept",
+    "expectReason": null
   },
   {
     "id": "146066-160",
@@ -4003,7 +4003,7 @@ export const SEASON_ADJUDICATION_CASES = [
   },
   {
     "id": "100643-161",
-    "why": "MOVIE|wantNone|relS2|single|refuse:wrong_season",
+    "why": "MOVIE|wantNone|relS2|single|refuse:release_year_mismatch",
     "releaseTitle": "Made in Abyss (2017) - S02E04 - 018 - Friend [WEBDL-1080p][8bit][x264][AAC 2.0]-SupaSneed.mkv",
     "target": {
       "titles": [
@@ -4024,7 +4024,7 @@ export const SEASON_ADJUDICATION_CASES = [
       "year": 2020
     },
     "expect": "refuse",
-    "expectReason": "wrong_season"
+    "expectReason": "release_year_mismatch"
   },
   {
     "id": "45-162",
@@ -4553,7 +4553,7 @@ export const SEASON_ADJUDICATION_CASES = [
   },
   {
     "id": "268-183",
-    "why": "OVA|wantNone|relS1|multi|refuse:recency_mismatch",
+    "why": "OVA|wantNone|relS1|multi|accept",
     "releaseTitle": "The.Golden.Boy.S01.COMPLETE.720p.WEBRip.x264-GalaxyTV",
     "target": {
       "titles": [
@@ -4573,12 +4573,12 @@ export const SEASON_ADJUDICATION_CASES = [
       "latestAired": 6,
       "year": 1995
     },
-    "expect": "refuse",
-    "expectReason": "recency_mismatch"
+    "expect": "accept",
+    "expectReason": null
   },
   {
     "id": "6956-184",
-    "why": "TV|wantNone|relS1|multi|refuse:recency_mismatch",
+    "why": "TV|wantNone|relS1|multi|accept",
     "releaseTitle": "Ill Become a Villainess Who Goes Down in History S01E01 The Villainess and Working Out 1080p CR WEB-DL AAC2.0 H 264 DUAL-VARYG (Dual-Audio, Multi-Subs)",
     "target": {
       "titles": [
@@ -4594,8 +4594,8 @@ export const SEASON_ADJUDICATION_CASES = [
       "latestAired": 13,
       "year": 2010
     },
-    "expect": "refuse",
-    "expectReason": "recency_mismatch"
+    "expect": "accept",
+    "expectReason": null
   },
   {
     "id": "21574-185",
@@ -4649,7 +4649,7 @@ export const SEASON_ADJUDICATION_CASES = [
   },
   {
     "id": "21574-187",
-    "why": "OVA|wantNone|relS3|single|refuse:recency_mismatch",
+    "why": "OVA|wantNone|relS3|single|refuse:wrong_season",
     "releaseTitle": "[Erai-raws] Kono Subarashii Sekai ni Shukufuku wo! 3 - OVA 01 [1080p CR WEBRip HEVC EAC3][MultiSub][03309776]",
     "target": {
       "titles": [
@@ -4670,7 +4670,7 @@ export const SEASON_ADJUDICATION_CASES = [
       "year": 2016
     },
     "expect": "refuse",
-    "expectReason": "recency_mismatch"
+    "expectReason": "wrong_season"
   },
   {
     "id": "21574-188",
@@ -4724,7 +4724,7 @@ export const SEASON_ADJUDICATION_CASES = [
   },
   {
     "id": "21574-190",
-    "why": "OVA|wantNone|relNone|single|refuse:recency_mismatch",
+    "why": "OVA|wantNone|relNone|single|accept",
     "releaseTitle": "Kono Subarashii Sekai ni Shukufuku wo! - 11 (OVA) [English Dub][CR 1080p].mkv",
     "target": {
       "titles": [
@@ -4744,12 +4744,12 @@ export const SEASON_ADJUDICATION_CASES = [
       "latestAired": 1,
       "year": 2016
     },
-    "expect": "refuse",
-    "expectReason": "recency_mismatch"
+    "expect": "accept",
+    "expectReason": null
   },
   {
     "id": "21574-191",
-    "why": "OVA|wantNone|relS2|single|refuse:recency_mismatch",
+    "why": "OVA|wantNone|relS2|single|accept",
     "releaseTitle": "Kono Subarashii Sekai ni Shukufuku wo! S2 - 11 (OVA) [Multi-Subs][CR 1080p].mkv",
     "target": {
       "titles": [
@@ -4769,8 +4769,8 @@ export const SEASON_ADJUDICATION_CASES = [
       "latestAired": 1,
       "year": 2016
     },
-    "expect": "refuse",
-    "expectReason": "recency_mismatch"
+    "expect": "accept",
+    "expectReason": null
   },
   {
     "id": "21574-192",
@@ -4799,7 +4799,7 @@ export const SEASON_ADJUDICATION_CASES = [
   },
   {
     "id": "21574-193",
-    "why": "OVA|wantNone|relS1|single|refuse:recency_mismatch",
+    "why": "OVA|wantNone|relS1|single|refuse:wrong_episode",
     "releaseTitle": "Kono Subarashii Sekai ni Shukufuku wo! - S01E07 - MULTi 1080p WEB x264 -NanDesuKa (CR).mkv (Japanese, Portuguese, Spanish, English Dubs)",
     "target": {
       "titles": [
@@ -4820,7 +4820,7 @@ export const SEASON_ADJUDICATION_CASES = [
       "year": 2016
     },
     "expect": "refuse",
-    "expectReason": "recency_mismatch"
+    "expectReason": "wrong_episode"
   },
   {
     "id": "21574-194",
@@ -4949,7 +4949,7 @@ export const SEASON_ADJUDICATION_CASES = [
   },
   {
     "id": "21745-199",
-    "why": "TV|wantS5|relS2|multi|refuse:recency_mismatch",
+    "why": "TV|wantS5|relS2|multi|refuse:wrong_season",
     "releaseTitle": "OWARIMONOGATARI Second Season - 01 (CR 1920x1080).mkv",
     "target": {
       "titles": [
@@ -4970,7 +4970,7 @@ export const SEASON_ADJUDICATION_CASES = [
       "year": 2017
     },
     "expect": "refuse",
-    "expectReason": "recency_mismatch"
+    "expectReason": "wrong_season"
   },
   {
     "id": "159322-200",
@@ -5135,7 +5135,7 @@ export const SEASON_ADJUDICATION_CASES = [
   },
   {
     "id": "98861-207",
-    "why": "ONA|wantNone|relS2|multi|refuse:recency_mismatch",
+    "why": "ONA|wantNone|relS2|multi|refuse:wrong_season",
     "releaseTitle": "The Kings Avatar (Quanzhi Gaoshou) S1 S2 Special Movie [1080p][WebRip ENG SUB]",
     "target": {
       "titles": [
@@ -5156,11 +5156,11 @@ export const SEASON_ADJUDICATION_CASES = [
       "year": 2017
     },
     "expect": "refuse",
-    "expectReason": "recency_mismatch"
+    "expectReason": "wrong_season"
   },
   {
     "id": "98861-208",
-    "why": "ONA|wantNone|relNone|multi|refuse:recency_mismatch",
+    "why": "ONA|wantNone|relNone|multi|accept",
     "releaseTitle": "[Erai-raws] Quanzhi Gaoshou - 01 ~ 12 [1080p CR WEB-DL AVC AAC][MultiSub] [BATCH]",
     "target": {
       "titles": [
@@ -5180,8 +5180,8 @@ export const SEASON_ADJUDICATION_CASES = [
       "latestAired": 12,
       "year": 2017
     },
-    "expect": "refuse",
-    "expectReason": "recency_mismatch"
+    "expect": "accept",
+    "expectReason": null
   },
   {
     "id": "12467-209",
@@ -5481,7 +5481,7 @@ export const SEASON_ADJUDICATION_CASES = [
   },
   {
     "id": "97731-221",
-    "why": "MUSIC|wantNone|relNone|single|refuse:recency_mismatch",
+    "why": "MUSIC|wantNone|relNone|single|accept",
     "releaseTitle": "Shelter.2016.1080p.CR.WEB-DL.AAC2.0.H.264-NOGRP.mkv",
     "target": {
       "titles": [
@@ -5498,8 +5498,8 @@ export const SEASON_ADJUDICATION_CASES = [
       "latestAired": 1,
       "year": 2016
     },
-    "expect": "refuse",
-    "expectReason": "recency_mismatch"
+    "expect": "accept",
+    "expectReason": null
   },
   {
     "id": "97731-222",
@@ -5549,7 +5549,7 @@ export const SEASON_ADJUDICATION_CASES = [
   },
   {
     "id": "98384-224",
-    "why": "MOVIE|wantNone|relS5|single|refuse:recency_mismatch",
+    "why": "MOVIE|wantNone|relS5|single|refuse:wrong_season",
     "releaseTitle": "[LoliHouse] 文豪野犬 第五季 / Bungou Stray Dogs Season 5 [01-11(51-61) 合集][WebRip 1080p HEVC-10bit AAC][未了]",
     "target": {
       "titles": [
@@ -5570,11 +5570,11 @@ export const SEASON_ADJUDICATION_CASES = [
       "year": 2018
     },
     "expect": "refuse",
-    "expectReason": "recency_mismatch"
+    "expectReason": "wrong_season"
   },
   {
     "id": "98384-225",
-    "why": "MOVIE|wantNone|relS4|single|refuse:recency_mismatch",
+    "why": "MOVIE|wantNone|relS4|single|refuse:wrong_season",
     "releaseTitle": "[Yameii] Bungou Stray Dogs S4 - 09 [English Dub] [Funi WEB-DL 720p] [018510C9]",
     "target": {
       "titles": [
@@ -5595,7 +5595,7 @@ export const SEASON_ADJUDICATION_CASES = [
       "year": 2018
     },
     "expect": "refuse",
-    "expectReason": "recency_mismatch"
+    "expectReason": "wrong_season"
   },
   {
     "id": "169755-226",
@@ -5724,7 +5724,7 @@ export const SEASON_ADJUDICATION_CASES = [
   },
   {
     "id": "6811-231",
-    "why": "TV|wantS7|relNone|multi|refuse:recency_mismatch",
+    "why": "TV|wantS7|relNone|multi|accept",
     "releaseTitle": "[Erai-raws] InuYasha: Kanketsu-hen - 01 ~ 26 [1080p NF WEB-DL AVC AAC][MultiSub] [BATCH]",
     "target": {
       "titles": [
@@ -5744,12 +5744,12 @@ export const SEASON_ADJUDICATION_CASES = [
       "latestAired": 26,
       "year": 2009
     },
-    "expect": "refuse",
-    "expectReason": "recency_mismatch"
+    "expect": "accept",
+    "expectReason": null
   },
   {
     "id": "21688-232",
-    "why": "OVA|wantNone|relS2|multi|refuse:recency_mismatch",
+    "why": "OVA|wantNone|relS2|multi|refuse:wrong_season",
     "releaseTitle": "[LostYears] The Ancient Magus' Bride - Season 02 Part 02 (WEB 1080p x264 AAC) [Dual-Audio] | Mahoutsukai no Yome Season 2 | S02 Part 02 | S2 Part 2",
     "target": {
       "titles": [
@@ -5770,7 +5770,7 @@ export const SEASON_ADJUDICATION_CASES = [
       "year": 2016
     },
     "expect": "refuse",
-    "expectReason": "recency_mismatch"
+    "expectReason": "wrong_season"
   },
   {
     "id": "14829-233",
@@ -5821,7 +5821,7 @@ export const SEASON_ADJUDICATION_CASES = [
   },
   {
     "id": "11737-235",
-    "why": "MOVIE|wantNone|relS3|single|refuse:recency_mismatch",
+    "why": "MOVIE|wantNone|relS3|single|refuse:wrong_season",
     "releaseTitle": "[Yameii] Blue Exorcist - S03E01 v2 [English Dub] [CR WEB-DL 1080p] [95F16A93] (Ao no Exorcist: Shimane Illuminati Hen | Shimane Illuminati Saga)",
     "target": {
       "titles": [
@@ -5842,7 +5842,7 @@ export const SEASON_ADJUDICATION_CASES = [
       "year": 2012
     },
     "expect": "refuse",
-    "expectReason": "recency_mismatch"
+    "expectReason": "wrong_season"
   },
   {
     "id": "528-236",
@@ -6492,7 +6492,7 @@ export const SEASON_ADJUDICATION_CASES = [
   },
   {
     "id": "18139-262",
-    "why": "TV_SHORT|wantS1|relS1|multi|refuse:recency_mismatch",
+    "why": "TV_SHORT|wantS1|relS1|multi|accept",
     "releaseTitle": "Tonari no Yokai-san S01E01 Untitled 1080p CR WEB-DL AAC2.0 H 264-VARYG (Tonari no Seki-kun, Multi-Subs)",
     "target": {
       "titles": [
@@ -6512,8 +6512,8 @@ export const SEASON_ADJUDICATION_CASES = [
       "latestAired": 21,
       "year": 2014
     },
-    "expect": "refuse",
-    "expectReason": "recency_mismatch"
+    "expect": "accept",
+    "expectReason": null
   },
   {
     "id": "101972-263",
@@ -6692,7 +6692,7 @@ export const SEASON_ADJUDICATION_CASES = [
   },
   {
     "id": "104580-270",
-    "why": "SPECIAL|wantNone|relS3|single|refuse:recency_mismatch",
+    "why": "SPECIAL|wantNone|relS3|single|accept",
     "releaseTitle": "The Disastrous Life of Saiki K. S03 (WEB 1080p AC3) [HaiveMind]",
     "target": {
       "titles": [
@@ -6712,8 +6712,8 @@ export const SEASON_ADJUDICATION_CASES = [
       "latestAired": 1,
       "year": 2018
     },
-    "expect": "refuse",
-    "expectReason": "recency_mismatch"
+    "expect": "accept",
+    "expectReason": null
   },
   {
     "id": "10067-271",
@@ -6778,7 +6778,7 @@ export const SEASON_ADJUDICATION_CASES = [
   },
   {
     "id": "20159-274",
-    "why": "SPECIAL|wantNone|relNone|multi|refuse:recency_mismatch",
+    "why": "SPECIAL|wantNone|relNone|multi|accept",
     "releaseTitle": "Pokemon Origins Episode 01 English Dubbed 720p WEBRip x264 AAC-CodeDonut",
     "target": {
       "titles": [
@@ -6798,8 +6798,8 @@ export const SEASON_ADJUDICATION_CASES = [
       "latestAired": 4,
       "year": 2013
     },
-    "expect": "refuse",
-    "expectReason": "recency_mismatch"
+    "expect": "accept",
+    "expectReason": null
   },
   {
     "id": "108522-275",
@@ -7003,7 +7003,7 @@ export const SEASON_ADJUDICATION_CASES = [
   },
   {
     "id": "433-283",
-    "why": "MOVIE|wantNone|relS2|single|refuse:recency_mismatch",
+    "why": "MOVIE|wantNone|relS2|single|refuse:wrong_season",
     "releaseTitle": "Sengoku Youko S02E18 Leaping beyond the Clouds 1080p NF WEB-DL AAC2.0 H 264-VARYG (Sengoku Youko: Yonaoshi Kyoudai-hen, Multi-Subs)",
     "target": {
       "titles": [
@@ -7024,7 +7024,7 @@ export const SEASON_ADJUDICATION_CASES = [
       "year": 2004
     },
     "expect": "refuse",
-    "expectReason": "recency_mismatch"
+    "expectReason": "wrong_season"
   },
   {
     "id": "190327-284",
@@ -7078,7 +7078,7 @@ export const SEASON_ADJUDICATION_CASES = [
   },
   {
     "id": "21840-286",
-    "why": "TV|wantS1|relS6|multi|refuse:recency_mismatch",
+    "why": "TV|wantS1|relS6|multi|refuse:wrong_season",
     "releaseTitle": "[ToonsHub] Hitori No Shita The Outcast S06E01 1080p CR WEB-DL AAC2.0 H.264 (Yi Ren Zhi Xia, Multi-Subs)",
     "target": {
       "titles": [
@@ -7099,7 +7099,7 @@ export const SEASON_ADJUDICATION_CASES = [
       "year": 2016
     },
     "expect": "refuse",
-    "expectReason": "recency_mismatch"
+    "expectReason": "wrong_season"
   },
   {
     "id": "105143-287",
@@ -7227,7 +7227,7 @@ export const SEASON_ADJUDICATION_CASES = [
   },
   {
     "id": "13271-292",
-    "why": "MOVIE|wantNone|relS6|single|refuse:recency_mismatch",
+    "why": "MOVIE|wantNone|relS6|single|refuse:wrong_season",
     "releaseTitle": "[ZigZag] Hunter X Hunter (2011) S06 [1080p NF WEB-DL] [Multi-Dub] [Multi-Sub]",
     "target": {
       "titles": [
@@ -7248,7 +7248,7 @@ export const SEASON_ADJUDICATION_CASES = [
       "year": 2013
     },
     "expect": "refuse",
-    "expectReason": "recency_mismatch"
+    "expectReason": "wrong_season"
   },
   {
     "id": "317-293",
@@ -7302,7 +7302,7 @@ export const SEASON_ADJUDICATION_CASES = [
   },
   {
     "id": "130183-295",
-    "why": "OVA|wantNone|relS8|single|refuse:recency_mismatch",
+    "why": "OVA|wantNone|relS8|single|refuse:wrong_season",
     "releaseTitle": "[ToonsHub] My Hero Academia S08E05 1080p NF WEB-DL AAC2.0 H.264 (Boku no Hero Academia, Multi-Subs)",
     "target": {
       "titles": [
@@ -7321,7 +7321,7 @@ export const SEASON_ADJUDICATION_CASES = [
       "year": 2017
     },
     "expect": "refuse",
-    "expectReason": "recency_mismatch"
+    "expectReason": "wrong_season"
   },
   {
     "id": "21000-296",
@@ -7400,7 +7400,7 @@ export const SEASON_ADJUDICATION_CASES = [
   },
   {
     "id": "21710-299",
-    "why": "TV|wantS5|relS5|multi|refuse:recency_mismatch",
+    "why": "TV|wantS5|relS5|multi|accept",
     "releaseTitle": "[Yameii] Natsume's Book of Friends - S05E01 [English Dub] [CR WEB-DL 1080p] [A713F322] (Natsume Yuujinchou Go)",
     "target": {
       "titles": [
@@ -7420,8 +7420,8 @@ export const SEASON_ADJUDICATION_CASES = [
       "latestAired": 11,
       "year": 2016
     },
-    "expect": "refuse",
-    "expectReason": "recency_mismatch"
+    "expect": "accept",
+    "expectReason": null
   },
   {
     "id": "97983-300",
@@ -7525,7 +7525,7 @@ export const SEASON_ADJUDICATION_CASES = [
   },
   {
     "id": "19315-304",
-    "why": "TV_SHORT|wantS1|relNone|multi|refuse:recency_mismatch",
+    "why": "TV_SHORT|wantS1|relNone|multi|accept",
     "releaseTitle": "[RAW-Hereos] Pupa - 01 [CR 720p x264 AAC][76C614DF].mkv",
     "target": {
       "titles": [
@@ -7539,8 +7539,8 @@ export const SEASON_ADJUDICATION_CASES = [
       "latestAired": 12,
       "year": 2014
     },
-    "expect": "refuse",
-    "expectReason": "recency_mismatch"
+    "expect": "accept",
+    "expectReason": null
   },
   {
     "id": "19291-305",
@@ -7594,7 +7594,7 @@ export const SEASON_ADJUDICATION_CASES = [
   },
   {
     "id": "101231-307",
-    "why": "MOVIE|wantNone|relNone|multi|refuse:recency_mismatch",
+    "why": "MOVIE|wantNone|relNone|multi|accept",
     "releaseTitle": "[Kitsune] Flavors of Youth (2018) (NF WEB-DL 1080p DV HEVC 10-bit EAC-3) [Dual Audio] | Shikioriori",
     "target": {
       "titles": [
@@ -7614,8 +7614,8 @@ export const SEASON_ADJUDICATION_CASES = [
       "latestAired": 3,
       "year": 2018
     },
-    "expect": "refuse",
-    "expectReason": "recency_mismatch"
+    "expect": "accept",
+    "expectReason": null
   },
   {
     "id": "87486-308",
@@ -7694,7 +7694,7 @@ export const SEASON_ADJUDICATION_CASES = [
   },
   {
     "id": "87486-311",
-    "why": "OVA|wantNone|relS6|single|refuse:recency_mismatch",
+    "why": "OVA|wantNone|relS6|single|accept",
     "releaseTitle": "My Hero Academia - S06EOVA - U.A. Heroes Battle [English Dub][1080p][CR] (Boku no Hero Academia - Season 6 OVA)",
     "target": {
       "titles": [
@@ -7714,8 +7714,8 @@ export const SEASON_ADJUDICATION_CASES = [
       "latestAired": 1,
       "year": 2017
     },
-    "expect": "refuse",
-    "expectReason": "recency_mismatch"
+    "expect": "accept",
+    "expectReason": null
   },
   {
     "id": "87486-312",
@@ -7794,7 +7794,7 @@ export const SEASON_ADJUDICATION_CASES = [
   },
   {
     "id": "21660-315",
-    "why": "OVA|wantNone|relS5|single|refuse:recency_mismatch",
+    "why": "OVA|wantNone|relS5|single|refuse:wrong_season",
     "releaseTitle": "[Erai-raws] Dungeon ni Deai wo Motomeru no wa Machigatteiru Darou ka: Familia Myth V - 15 [1080p CR WEB-DL AVC EAC3][MultiSub][010AF067]",
     "target": {
       "titles": [
@@ -7815,7 +7815,7 @@ export const SEASON_ADJUDICATION_CASES = [
       "year": 2016
     },
     "expect": "refuse",
-    "expectReason": "recency_mismatch"
+    "expectReason": "wrong_season"
   },
   {
     "id": "21660-316",
@@ -7869,7 +7869,7 @@ export const SEASON_ADJUDICATION_CASES = [
   },
   {
     "id": "21660-318",
-    "why": "OVA|wantNone|relS4|single|refuse:recency_mismatch",
+    "why": "OVA|wantNone|relS4|single|refuse:wrong_season",
     "releaseTitle": "[Anime Time] Dungeon ni Deai wo Motomeru no wa Machigatteiru Darou ka (Season 04) - 01 [1080p][HEVC 10bit x265][AAC][Eng Sub] [Weekly] Danmachi S4",
     "target": {
       "titles": [
@@ -7890,7 +7890,7 @@ export const SEASON_ADJUDICATION_CASES = [
       "year": 2016
     },
     "expect": "refuse",
-    "expectReason": "recency_mismatch"
+    "expectReason": "wrong_season"
   },
   {
     "id": "138-319",
@@ -8111,7 +8111,7 @@ export const SEASON_ADJUDICATION_CASES = [
   },
   {
     "id": "21356-328",
-    "why": "TV|wantS17|relNone|multi|refuse:recency_mismatch",
+    "why": "TV|wantS17|relNone|multi|accept",
     "releaseTitle": "Pokémon (1997-2023) [S01 S17-S26] [1080p] [WEB-DL] [H.264] [Dubbing PL] [kzs]",
     "target": {
       "titles": [
@@ -8131,12 +8131,12 @@ export const SEASON_ADJUDICATION_CASES = [
       "latestAired": 47,
       "year": 2015
     },
-    "expect": "refuse",
-    "expectReason": "recency_mismatch"
+    "expect": "accept",
+    "expectReason": null
   },
   {
     "id": "1462-329",
-    "why": "MOVIE|wantNone|relS1|multi|refuse:recency_mismatch",
+    "why": "MOVIE|wantNone|relS1|multi|accept",
     "releaseTitle": "[EMBER] Boku no Hero Academia: Memories S01E01 [1080p] [HEVC WEBRip]",
     "target": {
       "titles": [
@@ -8156,12 +8156,12 @@ export const SEASON_ADJUDICATION_CASES = [
       "latestAired": 3,
       "year": 1995
     },
-    "expect": "refuse",
-    "expectReason": "recency_mismatch"
+    "expect": "accept",
+    "expectReason": null
   },
   {
     "id": "264-330",
-    "why": "SPECIAL|wantNone|relNone|single|refuse:recency_mismatch",
+    "why": "SPECIAL|wantNone|relNone|single|accept",
     "releaseTitle": "[Erai-raws] Hajime no Ippo - 01 ~ 76 [720p NF WEB-DL AVC AAC][MultiSub] [BATCH]",
     "target": {
       "titles": [
@@ -8181,8 +8181,8 @@ export const SEASON_ADJUDICATION_CASES = [
       "latestAired": 1,
       "year": 2003
     },
-    "expect": "refuse",
-    "expectReason": "recency_mismatch"
+    "expect": "accept",
+    "expectReason": null
   },
   {
     "id": "139-331",
@@ -8261,7 +8261,7 @@ export const SEASON_ADJUDICATION_CASES = [
   },
   {
     "id": "99200-334",
-    "why": "ONA|wantNone|relS3|multi|refuse:recency_mismatch",
+    "why": "ONA|wantNone|relS3|multi|refuse:wrong_season",
     "releaseTitle": "[OZi Works] Quanzhi Fashi (Full-Time Magister) Season 03 [WeTV Web Rips][1080p][ENG SUB]",
     "target": {
       "titles": [
@@ -8282,11 +8282,11 @@ export const SEASON_ADJUDICATION_CASES = [
       "year": 2016
     },
     "expect": "refuse",
-    "expectReason": "recency_mismatch"
+    "expectReason": "wrong_season"
   },
   {
     "id": "99200-335",
-    "why": "ONA|wantNone|relS7|multi|refuse:recency_mismatch",
+    "why": "ONA|wantNone|relS7|multi|refuse:wrong_season",
     "releaseTitle": "[ToonsHub] Full-Time Magister S07E01 1080p CR WEB-DL AAC2.0 H.264 (Quanzhi Fashi, Multi-Subs)",
     "target": {
       "titles": [
@@ -8307,7 +8307,7 @@ export const SEASON_ADJUDICATION_CASES = [
       "year": 2016
     },
     "expect": "refuse",
-    "expectReason": "recency_mismatch"
+    "expectReason": "wrong_season"
   },
   {
     "id": "20845-336",
@@ -8334,7 +8334,7 @@ export const SEASON_ADJUDICATION_CASES = [
   },
   {
     "id": "666-337",
-    "why": "OVA|wantNone|relS6|multi|refuse:recency_mismatch",
+    "why": "OVA|wantNone|relS6|multi|refuse:wrong_season",
     "releaseTitle": "[Judas] JoJo no Kimyou na Bouken (JoJo's Bizarre Adventure) - S06E01 [1080p][HEVC x265 10bit][Dual-Audio][Multi-Subs] (Weekly)",
     "target": {
       "titles": [
@@ -8355,7 +8355,7 @@ export const SEASON_ADJUDICATION_CASES = [
       "year": 1993
     },
     "expect": "refuse",
-    "expectReason": "recency_mismatch"
+    "expectReason": "wrong_season"
   },
   {
     "id": "108945-338",
@@ -8409,7 +8409,7 @@ export const SEASON_ADJUDICATION_CASES = [
   },
   {
     "id": "107912-340",
-    "why": "ONA|wantNone|relS5|multi|refuse:recency_mismatch",
+    "why": "ONA|wantNone|relS5|multi|refuse:wrong_season",
     "releaseTitle": "Scissor Seven S05 REPACK 1080p NF WEB-DL DUAL AAC2.0 H 264-VARYG (Cike Wu Liuqi, Dual-Audio, Multi-Subs)",
     "target": {
       "titles": [
@@ -8430,11 +8430,11 @@ export const SEASON_ADJUDICATION_CASES = [
       "year": 2018
     },
     "expect": "refuse",
-    "expectReason": "recency_mismatch"
+    "expectReason": "wrong_season"
   },
   {
     "id": "107912-341",
-    "why": "ONA|wantNone|relS4|multi|refuse:recency_mismatch",
+    "why": "ONA|wantNone|relS4|multi|refuse:wrong_season",
     "releaseTitle": "Scissor.Seven.S04.1080p.NF.WEB-DL.AAC2.0.x264-GST [Multi-Dub][Multi-Subs] (Cike Wu Liuqi, Anying Suming)",
     "target": {
       "titles": [
@@ -8455,7 +8455,7 @@ export const SEASON_ADJUDICATION_CASES = [
       "year": 2018
     },
     "expect": "refuse",
-    "expectReason": "recency_mismatch"
+    "expectReason": "wrong_season"
   },
   {
     "id": "9366-342",
@@ -8554,7 +8554,7 @@ export const SEASON_ADJUDICATION_CASES = [
   },
   {
     "id": "97634-346",
-    "why": "TV|wantS18|relNone|multi|refuse:recency_mismatch",
+    "why": "TV|wantS18|relNone|multi|accept",
     "releaseTitle": "Pokémon (1997-2023) [S01 S17-S26] [1080p] [WEB-DL] [H.264] [Dubbing PL] [kzs]",
     "target": {
       "titles": [
@@ -8574,8 +8574,8 @@ export const SEASON_ADJUDICATION_CASES = [
       "latestAired": 146,
       "year": 2016
     },
-    "expect": "refuse",
-    "expectReason": "recency_mismatch"
+    "expect": "accept",
+    "expectReason": null
   },
   {
     "id": "97634-347",
@@ -8654,7 +8654,7 @@ export const SEASON_ADJUDICATION_CASES = [
   },
   {
     "id": "21629-350",
-    "why": "ONA|wantNone|relNone|single|refuse:recency_mismatch",
+    "why": "ONA|wantNone|relNone|single|accept",
     "releaseTitle": "[Crunchyroll Rips] Noblesse : Awakening (OAV) [Eng Sub] 720p",
     "target": {
       "titles": [
@@ -8671,8 +8671,8 @@ export const SEASON_ADJUDICATION_CASES = [
       "latestAired": 1,
       "year": 2016
     },
-    "expect": "refuse",
-    "expectReason": "recency_mismatch"
+    "expect": "accept",
+    "expectReason": null
   },
   {
     "id": "21629-351",
@@ -8823,7 +8823,7 @@ export const SEASON_ADJUDICATION_CASES = [
   },
   {
     "id": "6793-357",
-    "why": "SPECIAL|wantNone|relS5|single|refuse:recency_mismatch",
+    "why": "SPECIAL|wantNone|relS5|single|refuse:wrong_season",
     "releaseTitle": "[ToonsHub] Black Butler S05E13 1080p CR WEB-DL AAC2.0 H.264 (Kuroshitsuji, Multi-Audio, Multi-Subs)",
     "target": {
       "titles": [
@@ -8844,11 +8844,11 @@ export const SEASON_ADJUDICATION_CASES = [
       "year": 2009
     },
     "expect": "refuse",
-    "expectReason": "recency_mismatch"
+    "expectReason": "wrong_season"
   },
   {
     "id": "6793-358",
-    "why": "SPECIAL|wantNone|relS4|single|refuse:recency_mismatch",
+    "why": "SPECIAL|wantNone|relS4|single|refuse:wrong_season",
     "releaseTitle": "Black Butler S04E02 His Butler in Disguise 1080p CR WEB-DL AAC2.0 H 264 DUAL-VARYG (Kuroshitsuji, Dual-Audio, Multi-Subs)",
     "target": {
       "titles": [
@@ -8869,11 +8869,11 @@ export const SEASON_ADJUDICATION_CASES = [
       "year": 2009
     },
     "expect": "refuse",
-    "expectReason": "recency_mismatch"
+    "expectReason": "wrong_season"
   },
   {
     "id": "15751-359",
-    "why": "TV_SHORT|wantS1|relS2|multi|refuse:recency_mismatch",
+    "why": "TV_SHORT|wantS1|relS2|multi|refuse:wrong_season",
     "releaseTitle": "Senyu S02 1080p CR WEB-DL AAC2.0 x264-Tsundere-Raws (Multi Subs, Senyuu, Senyu 2, Senyuu S2, Senyu Temporada 2, Senyuu Partie 2, Senyuu 2, Senyuu Teil 2)",
     "target": {
       "titles": [
@@ -8892,7 +8892,7 @@ export const SEASON_ADJUDICATION_CASES = [
       "year": 2013
     },
     "expect": "refuse",
-    "expectReason": "recency_mismatch"
+    "expectReason": "wrong_season"
   },
   {
     "id": "112125-360",
@@ -9267,7 +9267,7 @@ export const SEASON_ADJUDICATION_CASES = [
   },
   {
     "id": "1566-375",
-    "why": "SPECIAL|wantNone|relS1|single|refuse:recency_mismatch",
+    "why": "SPECIAL|wantNone|relS1|single|refuse:release_year_mismatch",
     "releaseTitle": "[Judas] Koukaku Kidoutai (2026) (The Ghost in the Shell) - S01E06 [1080p][HEVC x265 10bit][Dual-Audio][Multi-Subs] (Weekly)",
     "target": {
       "titles": [
@@ -9288,7 +9288,7 @@ export const SEASON_ADJUDICATION_CASES = [
       "year": 2006
     },
     "expect": "refuse",
-    "expectReason": "recency_mismatch"
+    "expectReason": "release_year_mismatch"
   },
   {
     "id": "112153-376",
@@ -9739,7 +9739,7 @@ export const SEASON_ADJUDICATION_CASES = [
   },
   {
     "id": "20478-394",
-    "why": "OVA|wantNone|relS7|single|refuse:recency_mismatch",
+    "why": "OVA|wantNone|relS7|single|refuse:wrong_episode",
     "releaseTitle": "[ToonsHub] Natsumes Book of Friends S07E12 1080p CR WEB-DL AAC2.0 H.264 (Natsume Yuujinchou: Itsuka Yuki no Hi ni, Natsume's Book of Friends OVA, Multi-Subs)",
     "target": {
       "titles": [
@@ -9760,7 +9760,7 @@ export const SEASON_ADJUDICATION_CASES = [
       "year": 2014
     },
     "expect": "refuse",
-    "expectReason": "recency_mismatch"
+    "expectReason": "wrong_episode"
   },
   {
     "id": "20478-395",
@@ -9886,7 +9886,7 @@ export const SEASON_ADJUDICATION_CASES = [
   },
   {
     "id": "19759-400",
-    "why": "SPECIAL|wantNone|relS2|single|refuse:recency_mismatch",
+    "why": "SPECIAL|wantNone|relS2|single|refuse:wrong_episode",
     "releaseTitle": "[RH] Assassination Classroom S2 (Ansatsu Kyoushitsu) - 25 [English Dubbed] [1080p] [WebRip] [h.264] [2.0Ch AAC] [MP4]",
     "target": {
       "titles": [
@@ -9907,11 +9907,11 @@ export const SEASON_ADJUDICATION_CASES = [
       "year": 2013
     },
     "expect": "refuse",
-    "expectReason": "recency_mismatch"
+    "expectReason": "wrong_episode"
   },
   {
     "id": "100294-401",
-    "why": "ONA|wantS2|relS2|multi|refuse:recency_mismatch",
+    "why": "ONA|wantS2|relS2|multi|accept",
     "releaseTitle": "[OZi Works] Quanzhi Fashi (Full-Time Magister) Season 02 [WeTV Web Rips][1080p][ENG SUB]",
     "target": {
       "titles": [
@@ -9931,12 +9931,12 @@ export const SEASON_ADJUDICATION_CASES = [
       "latestAired": 12,
       "year": 2017
     },
-    "expect": "refuse",
-    "expectReason": "recency_mismatch"
+    "expect": "accept",
+    "expectReason": null
   },
   {
     "id": "98574-402",
-    "why": "TV|wantS2|relS6|multi|refuse:recency_mismatch",
+    "why": "TV|wantS2|relS6|multi|refuse:wrong_season",
     "releaseTitle": "[Gecko] Hitori No Shita - The Outcast - S06E25v2 (一人之下; Yi Ren Zhi Xia 6; Hitori no Shita) [WETV.WEB-DL 1920x798 AVC, AAC, M-SUB][62E5B49C]",
     "target": {
       "titles": [
@@ -9957,7 +9957,7 @@ export const SEASON_ADJUDICATION_CASES = [
       "year": 2017
     },
     "expect": "refuse",
-    "expectReason": "recency_mismatch"
+    "expectReason": "wrong_season"
   },
   {
     "id": "19123-403",
@@ -10085,7 +10085,7 @@ export const SEASON_ADJUDICATION_CASES = [
   },
   {
     "id": "15323-408",
-    "why": "SPECIAL|wantNone|relS14|single|refuse:recency_mismatch",
+    "why": "SPECIAL|wantNone|relS14|single|accept",
     "releaseTitle": "[Zoku] One Piece - Season 14 Voyage 11 (1013-1024+Specials) [720p] [English Dub] [CR]",
     "target": {
       "titles": [
@@ -10105,8 +10105,8 @@ export const SEASON_ADJUDICATION_CASES = [
       "latestAired": 1,
       "year": 2012
     },
-    "expect": "refuse",
-    "expectReason": "recency_mismatch"
+    "expect": "accept",
+    "expectReason": null
   },
   {
     "id": "5028-409",
@@ -10635,7 +10635,7 @@ export const SEASON_ADJUDICATION_CASES = [
   },
   {
     "id": "104745-430",
-    "why": "ONA|wantS3|relS3|multi|refuse:recency_mismatch",
+    "why": "ONA|wantS3|relS3|multi|accept",
     "releaseTitle": "[OZi Works] Quanzhi Fashi (Full-Time Magister) Season 03 [WeTV Web Rips][1080p][ENG SUB]",
     "target": {
       "titles": [
@@ -10655,8 +10655,8 @@ export const SEASON_ADJUDICATION_CASES = [
       "latestAired": 12,
       "year": 2018
     },
-    "expect": "refuse",
-    "expectReason": "recency_mismatch"
+    "expect": "accept",
+    "expectReason": null
   },
   {
     "id": "127619-431",
@@ -10710,7 +10710,7 @@ export const SEASON_ADJUDICATION_CASES = [
   },
   {
     "id": "19391-433",
-    "why": "SPECIAL|wantNone|relS4|multi|refuse:recency_mismatch",
+    "why": "SPECIAL|wantNone|relS4|multi|accept",
     "releaseTitle": "Attack on Titan S04 Season 4 The Final Season Specials 1080p WEBRip 10bits x265-Rapta",
     "target": {
       "titles": [
@@ -10730,12 +10730,12 @@ export const SEASON_ADJUDICATION_CASES = [
       "latestAired": 9,
       "year": 2013
     },
-    "expect": "refuse",
-    "expectReason": "recency_mismatch"
+    "expect": "accept",
+    "expectReason": null
   },
   {
     "id": "19391-434",
-    "why": "SPECIAL|wantNone|relS2|multi|refuse:recency_mismatch",
+    "why": "SPECIAL|wantNone|relS2|multi|refuse:wrong_season",
     "releaseTitle": "[ToonsHub] Attack on Titan - Season THE FINAL CHAPTERS Special 2 (AMZN 720p x264 AAC) [Multi-Subs] (Shingeki no Kyojin: The Final Season Part 3 Special 2)",
     "target": {
       "titles": [
@@ -10756,11 +10756,11 @@ export const SEASON_ADJUDICATION_CASES = [
       "year": 2013
     },
     "expect": "refuse",
-    "expectReason": "recency_mismatch"
+    "expectReason": "wrong_season"
   },
   {
     "id": "18523-435",
-    "why": "TV_SHORT|wantS2|relS2|multi|refuse:recency_mismatch",
+    "why": "TV_SHORT|wantS2|relS2|multi|accept",
     "releaseTitle": "Senyu S02 1080p CR WEB-DL AAC2.0 x264-Tsundere-Raws (Multi Subs Senyuu Senyu 2 Senyuu S2 Senyu Temporada 2 Senyuu Partie 2 Senyuu 2 Senyuu Teil 2)",
     "target": {
       "titles": [
@@ -10780,8 +10780,8 @@ export const SEASON_ADJUDICATION_CASES = [
       "latestAired": 13,
       "year": 2013
     },
-    "expect": "refuse",
-    "expectReason": "recency_mismatch"
+    "expect": "accept",
+    "expectReason": null
   },
   {
     "id": "118123-436",
@@ -10985,7 +10985,7 @@ export const SEASON_ADJUDICATION_CASES = [
   },
   {
     "id": "21891-444",
-    "why": "TV_SHORT|wantNone|relNone|multi|refuse:recency_mismatch",
+    "why": "TV_SHORT|wantNone|relNone|multi|accept",
     "releaseTitle": "Re Petit kara Hajimeru Isekai Seikatsu [WEB] [720p] [MX-ES-EN-DE-FR-IT-PT]",
     "target": {
       "titles": [
@@ -11005,8 +11005,8 @@ export const SEASON_ADJUDICATION_CASES = [
       "latestAired": 14,
       "year": 2016
     },
-    "expect": "refuse",
-    "expectReason": "recency_mismatch"
+    "expect": "accept",
+    "expectReason": null
   },
   {
     "id": "136145-445",
@@ -11085,7 +11085,7 @@ export const SEASON_ADJUDICATION_CASES = [
   },
   {
     "id": "100133-448",
-    "why": "TV_SHORT|wantS2|relS1|multi|refuse:recency_mismatch",
+    "why": "TV_SHORT|wantS2|relS1|multi|refuse:wrong_season",
     "releaseTitle": "Studio Apartment Good Lighting Angel Included S01E01 Towa and Shintaro 1080p CR WEB-DL AAC2.0 H 264-VARYG (One Room, Hiatari Futsuu, Tenshi-tsuki., Multi-Subs)",
     "target": {
       "titles": [
@@ -11106,7 +11106,7 @@ export const SEASON_ADJUDICATION_CASES = [
       "year": 2018
     },
     "expect": "refuse",
-    "expectReason": "recency_mismatch"
+    "expectReason": "wrong_season"
   },
   {
     "id": "46-449",
@@ -11135,7 +11135,7 @@ export const SEASON_ADJUDICATION_CASES = [
   },
   {
     "id": "7334-450",
-    "why": "TV|wantS3|relS1|multi|refuse:recency_mismatch",
+    "why": "TV|wantS3|relS1|multi|accept",
     "releaseTitle": "Bakugan.Battle.Brawlers.S01-S15.DUBBED.TUBI.WEB-DL.AAC2.0.x264-JEW",
     "target": {
       "titles": [
@@ -11155,8 +11155,8 @@ export const SEASON_ADJUDICATION_CASES = [
       "latestAired": 39,
       "year": 2010
     },
-    "expect": "refuse",
-    "expectReason": "recency_mismatch"
+    "expect": "accept",
+    "expectReason": null
   },
   {
     "id": "10536-451",
@@ -11585,7 +11585,7 @@ export const SEASON_ADJUDICATION_CASES = [
   },
   {
     "id": "99363-468",
-    "why": "SPECIAL|wantS5|relS7|multi|refuse:recency_mismatch",
+    "why": "SPECIAL|wantS5|relS7|multi|refuse:wrong_season",
     "releaseTitle": "[ToonsHub] Natsumes Book of Friends S07E12 1080p CR WEB-DL AAC2.0 H.264 (Natsume Yuujinchou: Itsuka Yuki no Hi ni, Natsume's Book of Friends OVA, Multi-Subs)",
     "target": {
       "titles": [
@@ -11606,7 +11606,7 @@ export const SEASON_ADJUDICATION_CASES = [
       "year": 2017
     },
     "expect": "refuse",
-    "expectReason": "recency_mismatch"
+    "expectReason": "wrong_season"
   },
   {
     "id": "99363-469",
@@ -11685,7 +11685,7 @@ export const SEASON_ADJUDICATION_CASES = [
   },
   {
     "id": "98231-472",
-    "why": "TV|wantNone|relNone|multi|refuse:recency_mismatch",
+    "why": "TV|wantNone|relNone|multi|accept",
     "releaseTitle": "Yu-Gi-Oh! VRAINS - 1080p - Crunchyroll RIP - All Crunchyroll subtitles [ENG GER SPA POR]",
     "target": {
       "titles": [
@@ -11704,8 +11704,8 @@ export const SEASON_ADJUDICATION_CASES = [
       "latestAired": 120,
       "year": 2017
     },
-    "expect": "refuse",
-    "expectReason": "recency_mismatch"
+    "expect": "accept",
+    "expectReason": null
   },
   {
     "id": "21485-473",
@@ -12126,7 +12126,7 @@ export const SEASON_ADJUDICATION_CASES = [
   },
   {
     "id": "108942-490",
-    "why": "SPECIAL|wantS3|relS4|multi|refuse:recency_mismatch",
+    "why": "SPECIAL|wantS3|relS4|multi|refuse:wrong_season",
     "releaseTitle": "Attack on Titan S04 Season 4 The Final Season Specials 1080p WEBRip 10bits x265-Rapta",
     "target": {
       "titles": [
@@ -12147,11 +12147,11 @@ export const SEASON_ADJUDICATION_CASES = [
       "year": 2018
     },
     "expect": "refuse",
-    "expectReason": "recency_mismatch"
+    "expectReason": "wrong_season"
   },
   {
     "id": "108942-491",
-    "why": "SPECIAL|wantS3|relS2|multi|refuse:recency_mismatch",
+    "why": "SPECIAL|wantS3|relS2|multi|refuse:wrong_season",
     "releaseTitle": "[ToonsHub] Attack on Titan - Season THE FINAL CHAPTERS Special 2 (AMZN 720p x264 AAC) [Multi-Subs] (Shingeki no Kyojin: The Final Season Part 3 Special 2)",
     "target": {
       "titles": [
@@ -12172,7 +12172,7 @@ export const SEASON_ADJUDICATION_CASES = [
       "year": 2018
     },
     "expect": "refuse",
-    "expectReason": "recency_mismatch"
+    "expectReason": "wrong_season"
   },
   {
     "id": "141352-492",
@@ -12301,7 +12301,7 @@ export const SEASON_ADJUDICATION_CASES = [
   },
   {
     "id": "756-497",
-    "why": "ONA|wantNone|relS1|single|refuse:recency_mismatch",
+    "why": "ONA|wantNone|relS1|single|refuse:wrong_episode",
     "releaseTitle": "WANDANCE S01E07 Wandas Pre-High School Days 1080p DSNP WEB-DL MULTi AAC2.0 H 264-VARYG (Multi-Audio, Multi-Subs)",
     "target": {
       "titles": [
@@ -12318,7 +12318,7 @@ export const SEASON_ADJUDICATION_CASES = [
       "year": 2005
     },
     "expect": "refuse",
-    "expectReason": "recency_mismatch"
+    "expectReason": "wrong_episode"
   },
   {
     "id": "12673-498",
@@ -12497,7 +12497,7 @@ export const SEASON_ADJUDICATION_CASES = [
   },
   {
     "id": "18849-505",
-    "why": "SPECIAL|wantNone|relS7|single|refuse:recency_mismatch",
+    "why": "SPECIAL|wantNone|relS7|single|refuse:wrong_season",
     "releaseTitle": "[ToonsHub] Natsumes Book of Friends S07E12 1080p CR WEB-DL AAC2.0 H.264 (Natsume Yuujinchou: Itsuka Yuki no Hi ni, Natsume's Book of Friends OVA, Multi-Subs)",
     "target": {
       "titles": [
@@ -12518,7 +12518,7 @@ export const SEASON_ADJUDICATION_CASES = [
       "year": 2013
     },
     "expect": "refuse",
-    "expectReason": "recency_mismatch"
+    "expectReason": "wrong_season"
   },
   {
     "id": "116147-506",
@@ -12597,7 +12597,7 @@ export const SEASON_ADJUDICATION_CASES = [
   },
   {
     "id": "10834-509",
-    "why": "SPECIAL|wantNone|relS2|multi|refuse:wrong_episode",
+    "why": "SPECIAL|wantNone|relS2|multi|refuse:wrong_season",
     "releaseTitle": "[JacobSwaggedUp] Baka to Test to Shoukanjuu Ni! | Baka & Test – Summon the Beasts 2 [Season 2] (BD 1280x720) [MP4 Batch]",
     "target": {
       "titles": [
@@ -12618,7 +12618,7 @@ export const SEASON_ADJUDICATION_CASES = [
       "year": 2011
     },
     "expect": "refuse",
-    "expectReason": "wrong_episode"
+    "expectReason": "wrong_season"
   },
   {
     "id": "199112-510",
@@ -12843,7 +12843,7 @@ export const SEASON_ADJUDICATION_CASES = [
   },
   {
     "id": "16468-519",
-    "why": "SPECIAL|wantNone|relS1|multi|refuse:recency_mismatch",
+    "why": "SPECIAL|wantNone|relS1|multi|accept",
     "releaseTitle": "[ToonsHub] One Piece S01E01-16 1080p NF WEB-DL MULTi AAC2.0 H.264 (REMASTERED, Multi-Audio, Multi-Subs) [BATCH]",
     "target": {
       "titles": [
@@ -12863,8 +12863,8 @@ export const SEASON_ADJUDICATION_CASES = [
       "latestAired": 2,
       "year": 2012
     },
-    "expect": "refuse",
-    "expectReason": "recency_mismatch"
+    "expect": "accept",
+    "expectReason": null
   },
   {
     "id": "16468-520",
@@ -12893,7 +12893,7 @@ export const SEASON_ADJUDICATION_CASES = [
   },
   {
     "id": "101830-521",
-    "why": "OVA|wantNone|relS10|single|refuse:recency_mismatch",
+    "why": "OVA|wantNone|relS10|single|refuse:wrong_season",
     "releaseTitle": "Golden Kamuy S10E01 The Bodyguard of Barato-Terror The Mysterious Giant Bird 1080p CR WEB-DL AAC2.0 H 264-VARYG (Dual-Audio, Multi-Subs)",
     "target": {
       "titles": [
@@ -12914,7 +12914,7 @@ export const SEASON_ADJUDICATION_CASES = [
       "year": 2018
     },
     "expect": "refuse",
-    "expectReason": "recency_mismatch"
+    "expectReason": "wrong_season"
   },
   {
     "id": "383-522",
@@ -13506,7 +13506,7 @@ export const SEASON_ADJUDICATION_CASES = [
   },
   {
     "id": "97853-546",
-    "why": "ONA|wantS2|relS1|multi|refuse:recency_mismatch",
+    "why": "ONA|wantS2|relS1|multi|refuse:wrong_season",
     "releaseTitle": "[LostYears] Mobile Suit Gundam - The Witch from Mercury - S01E01 (WEB 1080p x265 10-bit AAC E-AC-3) [Dual Audio] | (Kidou Senshi Gundam: Suisei no Majo)",
     "target": {
       "titles": [
@@ -13527,7 +13527,7 @@ export const SEASON_ADJUDICATION_CASES = [
       "year": 2017
     },
     "expect": "refuse",
-    "expectReason": "recency_mismatch"
+    "expectReason": "wrong_season"
   },
   {
     "id": "134413-547",
@@ -13606,7 +13606,7 @@ export const SEASON_ADJUDICATION_CASES = [
   },
   {
     "id": "18099-550",
-    "why": "TV_SHORT|wantS3|relS3|multi|refuse:recency_mismatch",
+    "why": "TV_SHORT|wantS3|relS3|multi|accept",
     "releaseTitle": "[X5-452] Recorder & Randsell Mi☆ - S3 [Webrip][SD][x265][Opus][multisubs en.es.fr.pt][Vostfr]",
     "target": {
       "titles": [
@@ -13626,8 +13626,8 @@ export const SEASON_ADJUDICATION_CASES = [
       "latestAired": 12,
       "year": 2013
     },
-    "expect": "refuse",
-    "expectReason": "recency_mismatch"
+    "expect": "accept",
+    "expectReason": null
   },
   {
     "id": "8348-551",
@@ -13706,7 +13706,7 @@ export const SEASON_ADJUDICATION_CASES = [
   },
   {
     "id": "101743-554",
-    "why": "TV_SHORT|wantS6|relNone|multi|refuse:recency_mismatch",
+    "why": "TV_SHORT|wantS6|relNone|multi|accept",
     "releaseTitle": "[Erai-raws] Yami Shibai 16 - 01 [1080p CR WEBRip HEVC AAC][MultiSub][DD15FAF8]",
     "target": {
       "titles": [
@@ -13726,8 +13726,8 @@ export const SEASON_ADJUDICATION_CASES = [
       "latestAired": 13,
       "year": 2018
     },
-    "expect": "refuse",
-    "expectReason": "recency_mismatch"
+    "expect": "accept",
+    "expectReason": null
   },
   {
     "id": "101743-555",
@@ -13948,7 +13948,7 @@ export const SEASON_ADJUDICATION_CASES = [
   },
   {
     "id": "541-564",
-    "why": "OVA|wantS3|relNone|multi|refuse:recency_mismatch",
+    "why": "OVA|wantS3|relNone|multi|refuse:wrong_season",
     "releaseTitle": "[BYG-RAWS][Tenchi Muyo! Ryo-Ohki S5][01-02][WEB-1080P][CNSUB]",
     "target": {
       "titles": [
@@ -13969,7 +13969,7 @@ export const SEASON_ADJUDICATION_CASES = [
       "year": 2003
     },
     "expect": "refuse",
-    "expectReason": "recency_mismatch"
+    "expectReason": "wrong_season"
   },
   {
     "id": "177634-565",
@@ -14217,7 +14217,7 @@ export const SEASON_ADJUDICATION_CASES = [
   },
   {
     "id": "104371-575",
-    "why": "ONA|wantS2|relNone|multi|refuse:recency_mismatch",
+    "why": "ONA|wantS2|relNone|multi|accept",
     "releaseTitle": "[Rabu] A day before us (Webrip) (Spa-Eng) (Korean anime)",
     "target": {
       "titles": [
@@ -14237,8 +14237,8 @@ export const SEASON_ADJUDICATION_CASES = [
       "latestAired": 15,
       "year": 2018
     },
-    "expect": "refuse",
-    "expectReason": "recency_mismatch"
+    "expect": "accept",
+    "expectReason": null
   },
   {
     "id": "21301-576",
@@ -14719,7 +14719,7 @@ export const SEASON_ADJUDICATION_CASES = [
   },
   {
     "id": "20706-596",
-    "why": "TV_SHORT|wantS2|relNone|multi|refuse:recency_mismatch",
+    "why": "TV_SHORT|wantS2|relNone|multi|accept",
     "releaseTitle": "Strange+ Complete Series - Strange+ & Shin Strange+ (S1 & S2) 1080p Web-DL V2",
     "target": {
       "titles": [
@@ -14739,8 +14739,8 @@ export const SEASON_ADJUDICATION_CASES = [
       "latestAired": 12,
       "year": 2014
     },
-    "expect": "refuse",
-    "expectReason": "recency_mismatch"
+    "expect": "accept",
+    "expectReason": null
   },
   {
     "id": "177879-597",
@@ -14917,7 +14917,7 @@ export const SEASON_ADJUDICATION_CASES = [
   },
   {
     "id": "21003-604",
-    "why": "SPECIAL|wantS2|relNone|multi|refuse:recency_mismatch",
+    "why": "SPECIAL|wantS2|relNone|multi|accept",
     "releaseTitle": "[NC-Raws] 向山进发 回忆的礼物 / Yama no Susume: Omoide Present - 01 (B-Global 1920x1080 HEVC AAC MKV)",
     "target": {
       "titles": [
@@ -14937,8 +14937,8 @@ export const SEASON_ADJUDICATION_CASES = [
       "latestAired": 2,
       "year": 2014
     },
-    "expect": "refuse",
-    "expectReason": "recency_mismatch"
+    "expect": "accept",
+    "expectReason": null
   },
   {
     "id": "21003-605",
@@ -15193,7 +15193,7 @@ export const SEASON_ADJUDICATION_CASES = [
   },
   {
     "id": "100966-615",
-    "why": "TV_SHORT|wantS3|relNone|multi|refuse:recency_mismatch",
+    "why": "TV_SHORT|wantS3|relNone|multi|accept",
     "releaseTitle": "Ниндзя Нобунаги / Nobunaga no Shinobi: Anegawa Ishiyama-hen [S03] (2018) WEBRip 720p | AniMaunt",
     "target": {
       "titles": [
@@ -15213,8 +15213,8 @@ export const SEASON_ADJUDICATION_CASES = [
       "latestAired": 26,
       "year": 2018
     },
-    "expect": "refuse",
-    "expectReason": "recency_mismatch"
+    "expect": "accept",
+    "expectReason": null
   },
   {
     "id": "99733-616",
@@ -15439,7 +15439,7 @@ export const SEASON_ADJUDICATION_CASES = [
   },
   {
     "id": "20747-625",
-    "why": "ONA|wantNone|relS3|single|refuse:recency_mismatch",
+    "why": "ONA|wantNone|relS3|single|refuse:wrong_season",
     "releaseTitle": "[X5-452] Miss Monochrome - S3 [Webrip][1080p][x265][Opus][multisubs ar.de.en.es.fr.it.pt][Vostfr]",
     "target": {
       "titles": [
@@ -15460,11 +15460,11 @@ export const SEASON_ADJUDICATION_CASES = [
       "year": 2014
     },
     "expect": "refuse",
-    "expectReason": "recency_mismatch"
+    "expectReason": "wrong_season"
   },
   {
     "id": "20747-626",
-    "why": "ONA|wantNone|relS2|single|refuse:recency_mismatch",
+    "why": "ONA|wantNone|relS2|single|refuse:wrong_season",
     "releaseTitle": "[X5-452] Miss Monochrome - S2 [Webrip][1080p][x265][Opus][multisubs ar.de.en.es.fr.it.pt][Vostfr]",
     "target": {
       "titles": [
@@ -15485,7 +15485,7 @@ export const SEASON_ADJUDICATION_CASES = [
       "year": 2014
     },
     "expect": "refuse",
-    "expectReason": "recency_mismatch"
+    "expectReason": "wrong_season"
   },
   {
     "id": "210687-627",
@@ -15614,7 +15614,7 @@ export const SEASON_ADJUDICATION_CASES = [
   },
   {
     "id": "8626-632",
-    "why": "MUSIC|wantNone|relS1|single|refuse:recency_mismatch",
+    "why": "MUSIC|wantNone|relS1|single|accept",
     "releaseTitle": "Welcome to Japan Ms Elf S01E01 Good Morning Ms Elf 1080p CR WEB-DL AAC2.0 H 264-VARYG (Nihon e Youkoso Elf-san., Multi-Subs)",
     "target": {
       "titles": [
@@ -15628,8 +15628,8 @@ export const SEASON_ADJUDICATION_CASES = [
       "latestAired": 1,
       "year": 2008
     },
-    "expect": "refuse",
-    "expectReason": "recency_mismatch"
+    "expect": "accept",
+    "expectReason": null
   },
   {
     "id": "3005-633",
@@ -15803,7 +15803,7 @@ export const SEASON_ADJUDICATION_CASES = [
   },
   {
     "id": "711-640",
-    "why": "MOVIE|wantNone|relS14|single|refuse:recency_mismatch",
+    "why": "MOVIE|wantNone|relS14|single|refuse:wrong_season",
     "releaseTitle": "Star Blazers Space Battleship Yamato S14E18 Chain Warp Yamato Cross Over Time 1080p CR WEB-DL AAC2.0 H 264-VARYG (Yamato yo Towa ni: REBEL3199, Multi-Subs)",
     "target": {
       "titles": [
@@ -15824,11 +15824,11 @@ export const SEASON_ADJUDICATION_CASES = [
       "year": 1977
     },
     "expect": "refuse",
-    "expectReason": "recency_mismatch"
+    "expectReason": "wrong_season"
   },
   {
     "id": "711-641",
-    "why": "MOVIE|wantNone|relS13|single|refuse:recency_mismatch",
+    "why": "MOVIE|wantNone|relS13|single|accept",
     "releaseTitle": "Star Blazers Space Battleship Yamato S13E00 Star Blazers Chronicle 2202 1080p CR WEB-DL AAC2.0 H 264-VARYG (Uchuu Senkan Yamato 2199)",
     "target": {
       "titles": [
@@ -15848,8 +15848,8 @@ export const SEASON_ADJUDICATION_CASES = [
       "latestAired": 1,
       "year": 1977
     },
-    "expect": "refuse",
-    "expectReason": "recency_mismatch"
+    "expect": "accept",
+    "expectReason": null
   },
   {
     "id": "166219-642",
@@ -16127,7 +16127,7 @@ export const SEASON_ADJUDICATION_CASES = [
   },
   {
     "id": "106320-653",
-    "why": "OVA|wantS2|relNone|multi|refuse:recency_mismatch",
+    "why": "OVA|wantS2|relNone|multi|accept",
     "releaseTitle": "[Abysswalker] Boku no Yayoi-san (ボクの弥生さん) [1080p][WEB-DL]",
     "target": {
       "titles": [
@@ -16147,8 +16147,8 @@ export const SEASON_ADJUDICATION_CASES = [
       "latestAired": 2,
       "year": 2016
     },
-    "expect": "refuse",
-    "expectReason": "recency_mismatch"
+    "expect": "accept",
+    "expectReason": null
   },
   {
     "id": "21437-654",

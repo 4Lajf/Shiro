@@ -8,6 +8,61 @@
  * numbers describe a pipeline nobody ships.
  */
 
+function invalidTsukihimeResponse (kind) {
+  const error = new Error(`invalid_tsukihime_${kind}_response`)
+  error.code = 'INVALID_PROVIDER_RESPONSE'
+  throw error
+}
+
+function hasExplicitError (payload) {
+  if (!payload || typeof payload !== 'object' || Array.isArray(payload)) return false
+  if (payload.ok === false || payload.success === false) return true
+  for (const key of ['error', 'errors']) {
+    if (!Object.prototype.hasOwnProperty.call(payload, key)) continue
+    const value = payload[key]
+    if (value != null && value !== false && value !== '' &&
+        (!Array.isArray(value) || value.length > 0)) return true
+  }
+  return false
+}
+
+/** Validate an id-lookup response and return its positive internal id, or an explicit miss. */
+export function tsukihimeLookupId (payload) {
+  if (!payload || typeof payload !== 'object' || Array.isArray(payload) || hasExplicitError(payload)) {
+    return invalidTsukihimeResponse('lookup')
+  }
+  const id = Number(payload.id ?? payload.data?.id)
+  if (Number.isSafeInteger(id) && id > 0) return id
+  if (Object.prototype.hasOwnProperty.call(payload, 'data') && payload.data == null) return null
+  return invalidTsukihimeResponse('lookup')
+}
+
+/** Validate a search/episode response and return only its documented torrent row array. */
+export function tsukihimeTorrentRows (payload) {
+  if (Array.isArray(payload)) {
+    if (payload.some((row) => !row || typeof row !== 'object' || Array.isArray(row) ||
+      !(row.btih || row.info_hash || row.hash || row.name || row.title))) {
+      return invalidTsukihimeResponse('torrents')
+    }
+    return payload
+  }
+  if (!payload || typeof payload !== 'object' || hasExplicitError(payload)) {
+    return invalidTsukihimeResponse('torrents')
+  }
+  for (const key of ['torrents', 'results', 'data']) {
+    if (!Object.prototype.hasOwnProperty.call(payload, key)) continue
+    const value = payload[key]
+    if (Array.isArray(value)) return tsukihimeTorrentRows(value)
+    if (value == null) return []
+    if (key === 'data' && typeof value === 'object') {
+      if (Object.keys(value).length === 0) return []
+      return tsukihimeTorrentRows(value)
+    }
+    return invalidTsukihimeResponse('torrents')
+  }
+  return invalidTsukihimeResponse('torrents')
+}
+
 /**
  * @param {any} row
  * @returns {import('../../../../common/modules/seasonal/grab/types.js').NyaaItem | null}

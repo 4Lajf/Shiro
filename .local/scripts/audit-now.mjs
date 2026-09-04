@@ -99,7 +99,7 @@ function parseLog (text) {
   let lastSaved = null
   for (const raw of text.split(/\r?\n/)) {
     const line = raw.replace(/^\s+/, '')
-    const check = line.match(/^CHECK (\d+) (.+?) ep (\d+)\s*$/)
+    const check = line.match(/^CHECK (\d+) (.+?) ep (\d+)(?:\s+(?:·|ﾂｷ)\s+strict AutoGrab replay)?\s*$/)
     if (check) {
       current = { id: Number(check[1]), title: check[2], episode: Number(check[3]) }
       continue
@@ -167,14 +167,24 @@ function render () {
   process.stdout.write('\x1bc')
   process.stdout.write(`\x1b]0;Shiru now · ${name}\x07`)
 
-  const live = readJson(path.join(args.dir, 'live-now.json'))
-  const log = parseLog(readTail(path.join(args.dir, 'probe-all.log')))
+  const watcher = readJson(path.join(args.dir, 'stats-watch-state.json'))
+  const awaitingFreshRun = watcher?.status === 'waiting_for_fresh_run' || watcher?.status === 'waiting_for_library'
+  // During an explicit reset/re-export, the append-only log and old probe files still exist
+  // until the locked runner archives them. Never render that prior corpus as current work.
+  const live = awaitingFreshRun ? null : readJson(path.join(args.dir, 'live-now.json'))
+  const log = awaitingFreshRun
+    ? { current: null, lastSaved: null }
+    : parseLog(readTail(path.join(args.dir, 'probe-all.log')))
   const last = (log.lastSaved ? loadProbeRecord(log.lastSaved) : null) || live?.last || null
   const recent = Array.isArray(live?.recent) ? live.recent : []
 
   console.log(paint('cyan', `=== currently checking · ${name} ===`))
   console.log('')
-  if (log.current) {
+  if (awaitingFreshRun) {
+    console.log(paint('yellow', watcher.status === 'waiting_for_library'
+      ? '  waiting for the source library export'
+      : '  reset/export pending; prior probe history is hidden'))
+  } else if (log.current) {
     console.log(`  ${paint('bold', String(log.current.id))}   ${clip(log.current.title, 64)}`)
     if (log.current.skip) {
       console.log(paint('gray', `  skipped (${log.current.skip})`))

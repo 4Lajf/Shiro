@@ -113,6 +113,7 @@
  * @property {string} [toshoUrl] AnimeTosho listing page — carries third-party mirror links
  * @property {boolean} [seadex]
  * @property {boolean} [seadexBest]
+ * @property {number} [sourceAnilistId] AniList ID used by an ID-addressed source such as SeaDex.
  * @property {string} [host]
  * @property {string} [releaseGroup]
  * @property {string} [videoResolution] stated by the indexer, where it knows

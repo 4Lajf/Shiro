@@ -17,12 +17,7 @@
  * 790 groups and 1571 shows across 66 season pages.
  */
 
-import { readFileSync } from 'fs'
-import { fileURLToPath } from 'url'
-import { dirname, join } from 'path'
-
-const __dirname = dirname(fileURLToPath(import.meta.url))
-const data = JSON.parse(readFileSync(join(__dirname, 'fansubGroups.json'), 'utf-8'))
+import data from './fansubGroups.json' with { type: 'json' }
 
 /** @type {ReadonlySet<string>} */
 export const FANSUB_GROUPS = new Set(data.groups)

@@ -1066,7 +1066,7 @@ async function fetchHost (host, target, ctx) {
 
 async function fetchSeadexAsItems (target) {
   try {
-    const torrents = await fetchSeadexTorrents(target.anilistId)
+    const torrents = await fetchSeadexTorrents(Number(target.anilistId))
     const episodes = allowedSearchEpisodes(target)
     return (torrents || []).map((t) => {
       const picked = pickSeadexFile(t.files, episodes)
@@ -1089,6 +1089,10 @@ async function fetchSeadexAsItems (target) {
         host: 'seadex',
         seadex: true,
         seadexBest: !!t.isBest,
+        // SeaDex is queried by AniList identity rather than by title. Keep that exact
+        // request identity on every resulting row so an independent benchmark can verify
+        // that a curated candidate came from the target-specific lookup it claims.
+        sourceAnilistId: Number(t.sourceAnilistId),
         releaseGroup: t.releaseGroup || ''
       }
     })

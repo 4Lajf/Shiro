@@ -9,7 +9,7 @@
  */
 export const GATE_METRIC = 'delivery_certified_grab_v2'
 
-const SKIP = new Set(['skipped', 'not_yet_released', 'cancelled'])
+const SKIP = new Set(['skipped', 'not_yet_released', 'cancelled', 'unsupported_format_music'])
 
 function fileVerdict (probe) {
   const block = probe?.productionSelection?.selectedFileVerification

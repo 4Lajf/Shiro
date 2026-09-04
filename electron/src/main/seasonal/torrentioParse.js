@@ -5,6 +5,26 @@
 
 const BASE = 'https://torrentio.strem.fun'
 
+/** A successful Stremio stream response always owns an array-valued `streams` field. */
+export function torrentioStreams (payload) {
+  const errorValue = payload && typeof payload === 'object'
+    ? (payload.error ?? payload.errors)
+    : null
+  const explicitError = errorValue != null && errorValue !== false && errorValue !== '' &&
+    (!Array.isArray(errorValue) || errorValue.length > 0)
+  if (!payload || typeof payload !== 'object' || Array.isArray(payload) ||
+      payload.ok === false || payload.success === false || explicitError ||
+      !Object.prototype.hasOwnProperty.call(payload, 'streams') ||
+      !Array.isArray(payload.streams) ||
+      payload.streams.some((stream) => !stream || typeof stream !== 'object' || Array.isArray(stream) ||
+        !(stream.infoHash || stream.title || stream.name))) {
+    const error = new Error('invalid_torrentio_response')
+    error.code = 'INVALID_PROVIDER_RESPONSE'
+    throw error
+  }
+  return payload.streams
+}
+
 /**
  * Stremio uses a zero-based file index. Do not coerce null/blank/fractional values: JavaScript
  * turns `null` into zero, which would silently select the first file in a multi-file torrent.

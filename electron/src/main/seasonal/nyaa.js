@@ -152,7 +152,7 @@ export async function searchNyaaTop (query, opts = {}) {
     return items
   } catch (error) {
     console.error(`[Nyaa] top-seeded failed host=${host} q="${q}"`, error?.message || error)
-    return []
+    throw error
   }
 }
 

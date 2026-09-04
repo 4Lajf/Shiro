@@ -195,12 +195,12 @@ import {
   allowsSoftPackFallback,
   packsAreAcceptable,
   resolveReleaseToTarget,
-  looksLikeRecencyMismatchedRemake,
   releaseYearContradictsTarget,
   releaseContinuesFranchiseNumbering
 } from './resolve.js'
 import { officialUploadFor, confirmOfficialUpload, isLikelyTrailerClip } from './officialUpload.js'
 import { tsukihimeRequestLadder } from './cascadeSearch.js'
+import { seadexTorrentsFromResponse } from '../../anime/seadex.js'
 
 /**
  * @param {Partial<import('./types.js').GrabTarget>} [o]
@@ -1349,7 +1349,7 @@ ok('a revision number scores nothing across groups; the group it belongs to stil
   )
 })
 
-ok('a strict target freezes freshness and remake-recency clocks', () => {
+ok('a strict target freezes the ranking freshness clock', () => {
   const uploadedAt = Date.UTC(2026, 0, 1, 0, 0, 0)
   const beforeFourteenDays = uploadedAt + 14 * 86_400_000 - 1
   const atFourteenDays = uploadedAt + 14 * 86_400_000
@@ -1366,18 +1366,6 @@ ok('a strict target freezes freshness and remake-recency clocks', () => {
   })
   assert.equal(score.rows.find((row) => row.label === 'Newer upload')?.points, 3,
     'the ranked score must consume target.rankingNow, not the wall clock')
-
-  const simulcast = '[Group] Old Show - 01 [WEB 1080p]'
-  assert.equal(
-    looksLikeRecencyMismatchedRemake(simulcast, { airing: false, year: 2020, evaluationYear: 2027 }),
-    false,
-    'the target has not yet crossed the configured eight-year remake boundary'
-  )
-  assert.equal(
-    looksLikeRecencyMismatchedRemake(simulcast, { airing: false, year: 2020, evaluationYear: 2028 }),
-    true,
-    'the frozen evaluation year, not the later report host clock, decides the boundary'
-  )
 })
 
 ok('a ledger row still folds the same group\'s earlier revision', () => {
@@ -1747,7 +1735,9 @@ ok('AnimeTosho rows survive every documented response shape', () => {
   assert.equal(animetoshoRows({ torrents: [{ title: 'C' }] }).length, 1)
   assert.equal(animetoshoRows([{ title: 'D' }]).length, 1)
   assert.equal(animetoshoRows({ ok: true, data: {} }).length, 0)
-  assert.equal(animetoshoRows(null).length, 0)
+  assert.throws(() => animetoshoRows(null), /invalid_animetosho_response/)
+  assert.throws(() => animetoshoRows({ error: 'rate limited' }), /invalid_animetosho_response/)
+  assert.throws(() => animetoshoRows([{ notice: 'maintenance' }]), /invalid_animetosho_response/)
 
   const mapped = mapAnimetoshoRow({
     title: 'Show - 01',
@@ -3261,6 +3251,76 @@ ok('a part number glued onto this entry\'s own name is the sibling\'s', () => {
   assert.equal(releaseNamesPartSibling('[Erai-raws] Yuukoku no Moriarty Part 2 - 01 [1080p][Multiple Subtitle]', ['Yuukoku no Moriarty', 'Moriarty the Patriot']), true)
   assert.equal(releaseNamesPartSibling('[Erai-raws] Tensei shitara Slime Datta Ken 2nd Season Part 2 - 01 [1080p][Multiple Subtitle].mkv', ['Tensei Shitara Slime Datta Ken 2nd Season', 'That Time I Got Reincarnated as a Slime Season 2']), true)
   assert.equal(releaseNamesPartSibling('[RH] LUPIN THE 3rd PART4 - 01 [English Dubbed] [simul] [1080p]', ['Lupin III', 'Lupin the 3rd']), true)
+})
+
+await okAsync('semantic brackets cannot hide a remake or direct related qualifier', async () => {
+  const episodeOne = tgt({
+    nextEpisode: 1,
+    latestAired: 12,
+    episodes: 12,
+    format: 'TV',
+    seasonHint: 1,
+    titles: ['Example Show']
+  })
+  const resolve = async (title, target = episodeOne) =>
+    resolveReleaseToTarget(await parseReleaseTitle(title), target, { releaseTitle: title })
+
+  const leadingRemake = await resolve('[Remake] Example Show S01E01 [1080p]')
+  assert.deepEqual(leadingRemake, { ok: false, reason: 'derivative_work' })
+  const trailingRemake = await resolve('[Group] Example Show S01E01 [Remake] [1080p]')
+  assert.deepEqual(trailingRemake, { ok: false, reason: 'derivative_work' })
+
+  // A word merely occurring inside a real group name is not a semantic marker.
+  assert.deepEqual(
+    await resolve('[RemakeSubs] Example Show S01E01 [1080p]'),
+    { ok: true, episode: 1 }
+  )
+
+  const original = {
+    ...episodeOne,
+    titles: ['Dragon Ball Z'],
+    relatedTitles: [{ id: 223, relationType: 'ALTERNATIVE', titles: ['Dragon Ball Z Kai'] }]
+  }
+  assert.deepEqual(
+    await resolve('[Kai] Dragon Ball Z S01E01 [1080p]', original),
+    { ok: false, reason: 'wrong_sibling' }
+  )
+  // The same short bracket remains an ordinary group when no direct relation gives it
+  // identity meaning.
+  assert.deepEqual(
+    await resolve('[Kai] Example Show S01E01 [1080p]'),
+    { ok: true, episode: 1 }
+  )
+})
+
+await okAsync('explicit Part and Cour mismatches are symmetric', async () => {
+  const partOne = tgt({
+    nextEpisode: 1,
+    latestAired: 12,
+    episodes: 12,
+    format: 'TV',
+    seasonHint: 1,
+    titles: ['Example Show Part 1']
+  })
+  const resolve = async (title, target = partOne) =>
+    resolveReleaseToTarget(await parseReleaseTitle(title), target, { releaseTitle: title })
+
+  assert.deepEqual(
+    await resolve('[Group] Example Show Part 2 - 01 [1080p]'),
+    { ok: false, reason: 'no_match' }
+  )
+  assert.deepEqual(
+    await resolve('[Group] Example Show S01E01 [Part 2] [1080p]'),
+    { ok: false, reason: 'no_match' }
+  )
+  assert.deepEqual(
+    await resolve('[Group] Example Show Cour 2 - 01 [1080p]'),
+    { ok: false, reason: 'no_match' }
+  )
+  assert.deepEqual(
+    await resolve('[Group] Example Show Part 1 - 01 [1080p]'),
+    { ok: true, episode: 1 }
+  )
 })
 
 ok('sci-fi brand years keep remakes from claiming the parent franchise', () => {
@@ -4829,13 +4889,11 @@ ok('colon-subtitle head is still the primary search query for ordinary shows', (
   assert.equal(rakudai.searchQueries[0], 'rakudai kenja no gakuin musou', String(rakudai.searchQueries))
 })
 
-ok('release-stated year that contradicts the target is a recency mismatch', () => {
+ok('release-stated year that contradicts the target is a release-year mismatch', () => {
   // Live-swept against real Nyaa uploads, not synthetic ones: `[Ommex] Doraemon
-  // (2005) Episode 926` satisfied a 1973 Doraemon target with no simulcast/disc tag
-  // for looksLikeRecencyMismatchedRemake to catch — the release states its OWN
-  // production year right in the title, which is stronger, more direct evidence than
-  // inferring recency from source tags, and needs no new data (anitomy already
-  // extracts it as `raw.anime_year`).
+  // (2005) Episode 926` satisfied a 1973 Doraemon target. The release states its own
+  // production year directly, which is stronger than any source tag and needs no new data
+  // (anitomy already extracts it as `raw.anime_year`).
   assert.equal(releaseYearContradictsTarget('2005', { year: 1973 }), true)
   assert.equal(releaseYearContradictsTarget('1995', { year: 2002 }), true, 'GITS 1995 movie vs SAC (2002) target')
   // The entry matching its own target must never trip this.
@@ -4852,7 +4910,61 @@ await okAsync('resolveReleaseToTarget rejects a release whose stated year contra
   const parsed = { animeTitle: 'Doraemon', raw: { anime_year: '2005', file_name: fileName } }
   const resolved = await resolveReleaseToTarget(parsed, target, { host: 'nyaa', releaseTitle: fileName })
   assert.equal(resolved.ok, false)
-  assert.equal(resolved.reason, 'recency_mismatch')
+  assert.equal(resolved.reason, 'release_year_mismatch')
+
+  const webTitle = '[Group] Doraemon (2005) Episode 926 [WEB-DL 1080p]'
+  const webResolved = await resolveReleaseToTarget({
+    animeTitle: 'Doraemon',
+    raw: { anime_year: '2005', file_name: webTitle }
+  }, target, {
+    host: 'nyaa',
+    releaseTitle: webTitle
+  })
+  assert.equal(webResolved.ok, false)
+  assert.equal(webResolved.reason, 'release_year_mismatch', 'an explicit wrong year outranks source-tag uncertainty')
+
+  const oneEntrySpecial = tgt({
+    nextEpisode: 1,
+    latestAired: 1,
+    year: 2006,
+    airing: false,
+    format: 'SPECIAL',
+    titles: ['Ghost in the Shell Stand Alone Complex', 'Koukaku Kidoutai STAND ALONE COMPLEX']
+  })
+  const modernTitle = '[Judas] Ghost in the Shell Stand Alone Complex (2026) - S01E06 [WEB] (Weekly)'
+  const modernResolved = await resolveReleaseToTarget(await parseReleaseTitle(modernTitle), oneEntrySpecial, {
+    host: 'nyaa',
+    releaseTitle: modernTitle
+  })
+  assert.equal(modernResolved.ok, false)
+  assert.equal(modernResolved.reason, 'release_year_mismatch',
+    'an episode above a one-entry target cannot waive an explicit twenty-year contradiction')
+})
+
+await okAsync('online source tags do not invent a production year', async () => {
+  const target = tgt({
+    nextEpisode: 1,
+    latestAired: 26,
+    year: 2002,
+    evaluationYear: 2026,
+    airing: false,
+    seasonHint: 1,
+    titles: ['Ghost in the Shell Stand Alone Complex'],
+    searchQueries: ['ghost in the shell stand alone complex']
+  })
+  const tagOnly = '[Group] Ghost in the Shell Stand Alone Complex S01E01 [WEB-DL 1080p]'
+  const resolved = await resolveReleaseToTarget(await parseReleaseTitle(tagOnly), target, {
+    host: 'nyaa',
+    releaseTitle: tagOnly
+  })
+  assert.equal(resolved.ok, true, JSON.stringify(resolved))
+
+  const yearPinned = '[Group] Ghost in the Shell Stand Alone Complex (2002) S01E01 [WEB-DL 1080p]'
+  const pinned = await resolveReleaseToTarget(await parseReleaseTitle(yearPinned), target, {
+    host: 'nyaa',
+    releaseTitle: yearPinned
+  })
+  assert.equal(pinned.ok, true, JSON.stringify(pinned))
 })
 
 ok('titles-only OR query is never a lone parenthesised group', () => {
@@ -8334,6 +8446,29 @@ ok('SeaDex file lengths sum to a torrent size', () => {
   assert.equal(isCuratedUnknownSize({ host: 'nyaa', size: '' }), false)
 })
 
+ok('SeaDex response rows retain and validate the requested AniList identity', () => {
+  const response = {
+    items: [{
+      alID: 42,
+      expand: {
+        trs: [{
+          infoHash: 'A'.repeat(40),
+          isBest: true,
+          releaseGroup: 'Group',
+          files: [{ name: 'Show S01E01.mkv', length: 700_000_000 }]
+        }]
+      }
+    }]
+  }
+  const rows = seadexTorrentsFromResponse(response, 42)
+  assert.equal(rows.length, 1)
+  assert.equal(rows[0].sourceAnilistId, 42)
+  assert.equal(rows[0].infoHash, 'a'.repeat(40))
+  assert.equal(seadexTorrentsFromResponse(response, 43), null)
+  assert.equal(seadexTorrentsFromResponse({ items: [{ expand: { trs: [] } }] }, 42), null)
+  assert.equal(seadexTorrentsFromResponse({}, 42), null)
+})
+
 ok('merging keeps a known size when the other side is empty', () => {
   // Cascade used to spread SeaDex `size: ''` over a Nyaa row and wipe the measurement.
   const nyaa = { infoHash: 'ee', kind: 'torrent', host: 'nyaa', size: '5.7 GiB', seeders: 10 }
@@ -10540,7 +10675,7 @@ await okAsync('an SxxE00 bonus must spell out the one-entry target', async () =>
     false
   )
 })
-await okAsync('season adjudication corpus: every distilled shape still decides the same way', async () => {
+await okAsync('season adjudication corpus preserves every adjudicated verdict and reason', async () => {
   // The standing gate for the season/episode work. Each case is one *shape* of (release,
   // target) — 551 of them, mined from ~125,000 release titles across the probe corpora and
   // verified against the precision oracle at mining time, so every expectation here is a
@@ -10562,9 +10697,10 @@ await okAsync('season adjudication corpus: every distilled shape still decides t
     })
     const parsed = await parseReleaseTitle(c.releaseTitle)
     const got = await resolveReleaseToTarget(parsed, target, { host: 'nyaa', releaseTitle: c.releaseTitle })
-    const want = c.expect === 'accept'
-    if (!!got.ok !== want) {
-      failures.push(`${c.id} [${c.why}] expected ${c.expect}, got ${got.ok ? 'accept' : 'refuse:' + got.reason}\n      ${c.releaseTitle.slice(0, 96)}`)
+    const want = c.expect === 'accept' ? 'accept' : `refuse:${c.expectReason}`
+    const actual = got.ok ? 'accept' : `refuse:${got.reason}`
+    if (actual !== want) {
+      failures.push(`${c.id} [${c.why}] expected ${want}, got ${actual}\n      ${c.releaseTitle.slice(0, 96)}`)
     }
   }
   assert.equal(failures.length, 0, `${failures.length} of ${SEASON_ADJUDICATION_CASES.length} shapes changed verdict:\n    ${failures.slice(0, 12).join('\n    ')}`)
@@ -10811,6 +10947,54 @@ ok('benchmark verification only certifies literal target evidence', () => {
   assert.equal(leadingBracketSibling.verdict, 'ambiguous')
   assert.ok(leadingBracketSibling.uncertainties.includes('unproven_bracketed_title_identity'))
 
+  const leadingRemake = verifyBenchmarkCandidate(
+    { title: '[Remake] Example Saga S02E01 [1080p]' }, target
+  )
+  assert.equal(leadingRemake.verdict, 'ambiguous')
+  assert.ok(leadingRemake.uncertainties.includes('unproven_bracketed_title_identity'))
+
+  const shortRelatedQualifier = verifyBenchmarkCandidate(
+    { title: '[Kai] Dragon Ball Z S01E01 [1080p]' },
+    tgt({
+      nextEpisode: 1, latestAired: 291, episodes: 291, format: 'TV', seasonHint: 1,
+      titles: ['Dragon Ball Z'], rawSearchTitles: ['Dragon Ball Z'],
+      relatedTitles: [{ id: 223, relationType: 'ALTERNATIVE', titles: ['Dragon Ball Z Kai'] }]
+    })
+  )
+  assert.equal(shortRelatedQualifier.verdict, 'ambiguous')
+  assert.ok(shortRelatedQualifier.uncertainties.includes('unproven_bracketed_title_identity'))
+
+  // Keep the conventional leading release-group interpretation when no semantic or direct
+  // relation evidence gives the short bracket a different meaning.
+  assert.equal(
+    verifyBenchmarkCandidate({ title: '[Kai] Example Saga S02E01 [1080p]' }, target).verdict,
+    'verified'
+  )
+
+  const partOneTarget = tgt({
+    nextEpisode: 1, latestAired: 12, episodes: 12, format: 'TV', seasonHint: 1, partHint: 1,
+    titles: ['Example Show Part 1'], rawSearchTitles: ['Example Show Part 1']
+  })
+  const wrongPartCandidate = {
+    title: '[Group] Example Show S01E01 [Part 2]',
+    infoHash: 'e'.repeat(40)
+  }
+  const wrongPart = verifyBenchmarkCandidate(wrongPartCandidate, partOneTarget)
+  assert.equal(wrongPart.verdict, 'contradicted')
+  assert.ok(wrongPart.conflicts.includes('wrong_part'))
+  assert.equal(
+    verifyBenchmarkTorrentManifest(wrongPartCandidate, partOneTarget, {
+      infoHash: wrongPartCandidate.infoHash,
+      name: wrongPartCandidate.title,
+      files: [{ path: 'Example Show S01E01 [Part 2].mkv', length: 700_000_000 }]
+    }, { selectedFileIndexes: [0] }).verdict,
+    'contradicted'
+  )
+  assert.equal(
+    verifyBenchmarkCandidate({ title: '[Group] Example Show Part 1 S01E01' }, partOneTarget).verdict,
+    'verified'
+  )
+
   // An explicitly labelled OVA can share a season/episode number with the TV run. Without a
   // pack/file proof it is not evidence for the ordinary episode.
   const extraWithTvNumber = verifyBenchmarkCandidate(
@@ -10829,33 +11013,77 @@ ok('benchmark verification only certifies literal target evidence', () => {
   assert.equal(explicitRemakeYear.verdict, 'ambiguous')
   assert.ok(explicitRemakeYear.uncertainties.includes('unproven_title_year'))
 
-  // The independent oracle must retain the same frozen recency veto as production. A modern
-  // weekly/simulcast row can reuse an old title verbatim, so title/season/episode evidence
-  // alone is not enough to certify it as the decades-finished target.
-  const recencyTarget = tgt({
+  const dimensionTarget = tgt({
+    nextEpisode: 1, latestAired: 12, episodes: 12, format: 'TV', seasonHint: 1, year: 2024,
+    titles: ['Dimension Show'], rawSearchTitles: ['Dimension Show']
+  })
+  const dimensionCandidate = {
+    title: '[Group] Dimension Show S01E01 [1920x1080]',
+    infoHash: 'd'.repeat(40)
+  }
+  const dimensionVerification = verifyBenchmarkCandidate(dimensionCandidate, dimensionTarget)
+  assert.equal(dimensionVerification.verdict, 'verified')
+  assert.deepEqual(dimensionVerification.statedTitleYears, [])
+  const dimensionManifest = {
+    infoHash: dimensionCandidate.infoHash,
+    name: dimensionCandidate.title,
+    files: [{ path: 'Dimension Show S01E01 [1920 x 1080].mkv', length: 700_000_000 }]
+  }
+  assert.equal(
+    verifyBenchmarkTorrentManifest(
+      dimensionCandidate,
+      dimensionTarget,
+      dimensionManifest,
+      { selectedFileIndexes: [0] }
+    ).verdict,
+    'verified'
+  )
+
+  const lugerTarget = tgt({
+    nextEpisode: 1, latestAired: 1, episodes: 1, format: 'TV', year: 2016,
+    titles: ['Luger Code 1951'], rawSearchTitles: ['Luger Code 1951']
+  })
+  assert.equal(
+    verifyBenchmarkCandidate({ title: '[Group] Luger Code 1951 [1080p]' }, lugerTarget).verdict,
+    'verified'
+  )
+  const maicoTarget = tgt({
+    nextEpisode: 1, latestAired: 24, episodes: 24, format: 'TV', seasonHint: 1, year: 1998,
+    titles: ['Android Ana MAICO 2010'], rawSearchTitles: ['Android Ana MAICO 2010']
+  })
+  assert.equal(
+    verifyBenchmarkCandidate({ title: '[Group] Android Ana MAICO 2010 S01E01 [1080p]' }, maicoTarget).verdict,
+    'verified'
+  )
+
+  // Distribution tags are not identity or production-year evidence. The independent oracle
+  // must judge the actual title/season/episode statements the same way for WEB and disc rows.
+  const catalogTarget = tgt({
     nextEpisode: 1, latestAired: 26, episodes: 26, format: 'TV', seasonHint: 1,
     airing: false, year: 2002, evaluationYear: 2026,
     titles: ['Ghost in the Shell Stand Alone Complex'],
     rawSearchTitles: ['Ghost in the Shell Stand Alone Complex']
   })
-  const recencyCandidate = {
+  const onlineCandidate = {
     title: '[SubsPlease] Ghost in the Shell Stand Alone Complex S01E01 [WEB 1080p]',
     infoHash: 'a'.repeat(40)
   }
-  const modernSameTitle = verifyBenchmarkCandidate(recencyCandidate, recencyTarget)
-  assert.equal(modernSameTitle.verdict, 'contradicted')
-  assert.ok(modernSameTitle.conflicts.includes('recency_mismatch'))
-  const modernSameTitleManifest = verifyBenchmarkTorrentManifest(recencyCandidate, recencyTarget, {
-    infoHash: recencyCandidate.infoHash,
-    name: recencyCandidate.title,
+  const onlineVerification = verifyBenchmarkCandidate(onlineCandidate, catalogTarget)
+  assert.equal(onlineVerification.verdict, 'verified')
+  const onlineManifest = verifyBenchmarkTorrentManifest(onlineCandidate, catalogTarget, {
+    infoHash: onlineCandidate.infoHash,
+    name: onlineCandidate.title,
     files: [{ path: 'Ghost in the Shell Stand Alone Complex S01E01.mkv', length: 700_000_000 }]
   }, { selectedFileIndexes: [0] })
-  assert.equal(modernSameTitleManifest.verdict, 'contradicted')
-  assert.ok(modernSameTitleManifest.conflicts.includes('candidate_recency_mismatch'))
+  assert.equal(onlineManifest.verdict, 'verified')
   const oldDisc = verifyBenchmarkCandidate({
     title: '[Group] Ghost in the Shell Stand Alone Complex S01E01 [BD 1080p]'
-  }, recencyTarget)
+  }, catalogTarget)
   assert.equal(oldDisc.verdict, 'verified')
+  const catalogWebWithYear = verifyBenchmarkCandidate({
+    title: '[Group] Ghost in the Shell Stand Alone Complex (2002) S01E01 [WEB-DL 1080p]'
+  }, catalogTarget)
+  assert.equal(catalogWebWithYear.verdict, 'verified')
 
   const splitCourTarget = tgt({
     nextEpisode: 1, mappedEpisode: 13, absoluteEpisode: 13, latestAired: 12, episodes: 12,
@@ -10927,7 +11155,21 @@ ok('benchmark verification only certifies literal target evidence', () => {
     target
   )
   assert.equal(opaqueSeadex.verdict, 'ambiguous')
-  assert.ok(opaqueSeadex.evidence.includes('source_id_pinned'))
+  assert.ok(!opaqueSeadex.evidence.includes('source_id_pinned'))
+  assert.ok(opaqueSeadex.uncertainties.includes('unproven_source_id_binding'))
+
+  const idPinnedSeadex = verifyBenchmarkCandidate(
+    { title: right.title, seadex: true, sourceAnilistId: target.anilistId },
+    target
+  )
+  assert.equal(idPinnedSeadex.verdict, 'verified')
+  assert.ok(idPinnedSeadex.evidence.includes('source_id_pinned'))
+  const wrongIdSeadex = verifyBenchmarkCandidate(
+    { title: right.title, seadex: true, sourceAnilistId: target.anilistId + 1 },
+    target
+  )
+  assert.equal(wrongIdSeadex.verdict, 'ambiguous')
+  assert.ok(wrongIdSeadex.uncertainties.includes('unproven_source_id_binding'))
 
   const pack = verifyBenchmarkCandidate(
     { title: '[Group] Example Saga Season 2 - 01-12 [1080p]', isPack: true },
@@ -12303,11 +12545,13 @@ ok('a CJK native title declares the season the romaji digit cannot', () => {
 ok('franchise-absolute episode numbers continue the same production', () => {
   assert.equal(
     releaseContinuesFranchiseNumbering({ single: 56, lo: null, hi: null }, { latestAired: 52 }),
-    true
+    false,
+    'a number beyond the entry length is not proof without a mapped absolute episode'
   )
   assert.equal(
     releaseContinuesFranchiseNumbering({ single: null, lo: 56, hi: 60 }, { latestAired: 52 }),
-    true
+    false,
+    'a high range is not proof without a mapped absolute episode'
   )
   assert.equal(
     releaseContinuesFranchiseNumbering({ single: 5, lo: null, hi: null }, { latestAired: 52 }),
@@ -12316,6 +12560,11 @@ ok('franchise-absolute episode numbers continue the same production', () => {
   assert.equal(
     releaseContinuesFranchiseNumbering({ single: 53, lo: null, hi: null }, { latestAired: 52, absoluteEpisode: 53 }),
     true
+  )
+  assert.equal(
+    releaseContinuesFranchiseNumbering({ single: null, lo: 50, hi: 60 }, { latestAired: 52, absoluteEpisode: 53 }),
+    true,
+    'a range covering the independently mapped absolute episode is evidence'
   )
 })
 await okAsync('a continuous-cour pack dated before the AniList year is not a remake', async () => {

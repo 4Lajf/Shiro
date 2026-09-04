@@ -6211,9 +6211,9 @@ function titleIdentityNumberTokens (s) {
  * the `2199` of `Uchuu Senkan Yamato 2199` against the 1974 show.
  *
  * `titlesLooselyMatch` and `releaseIdentityTokens` both treat `/^\d{3,}$/` as noise, so
- * the remake line collapses to the parent name and neither recency check can help: BD
- * rows are exempt from `looksLikeRecencyMismatchedRemake`, and `2199` is not a plausible
- * premiere year for `releaseYearContradictsTarget`. `unaccountedSequelMarker` only judges
+ * the remake line collapses to the parent name and the general year check cannot help:
+ * `2199` is not a plausible premiere year for `releaseYearContradictsTarget`.
+ * `unaccountedSequelMarker` only judges
  * 1–2 digit markers. This is that missing signal, for the 4-digit brand-year shape.
  *
  * @param {string} releaseTitle

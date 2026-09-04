@@ -21,9 +21,9 @@ import { allowedSearchEpisodes } from './episodeMapping.js'
 import { isVideoFilePath } from '../../anime/videoFiles.js'
 import { findDangerousTorrentFiles } from '../../torrentSafety.js'
 
-export const BENCHMARK_VERIFIER_VERSION = 'strict-title-v6'
+export const BENCHMARK_VERIFIER_VERSION = 'strict-title-v9'
 /** Proof derived from the immutable `info` dictionary and its actual file list. */
-export const BENCHMARK_FILE_VERIFIER_VERSION = 'strict-file-v7'
+export const BENCHMARK_FILE_VERIFIER_VERSION = 'strict-file-v9'
 /** Raw `.torrent` evidence is retained so reports can re-derive the saved file manifest. */
 export const BENCHMARK_TORRENT_EVIDENCE_VERSION = 'torrent-evidence-v1'
 
@@ -31,29 +31,6 @@ const GENERIC_TITLE_WORDS = new Set([
   'a', 'an', 'the', 'anime', 'animation', 'episode', 'episodes', 'film', 'movie',
   'ova', 'oad', 'ona', 'part', 'season', 'series', 'special', 'specials', 'tv'
 ])
-
-// Keep the strict oracle independent from `resolve.js`, but mirror the narrow production
-// remake veto exactly. A title-perfect modern simulcast is not evidence for a finished
-// decades-old target with the same name; the frozen evaluation year keeps that conclusion
-// stable when a report is replayed after New Year.
-const BENCHMARK_SIMULCAST_SOURCE_RE =
-  /\b(?:WEB(?:-?DL|Rip)?|AMZN|Amazon|CR|Crunchyroll|NF|Netflix|HIDIVE|Funimation|VRV|Disney\+?|ADN|B-?Global|iQ(?:iyi)?|Bilibili)\b/i
-const BENCHMARK_WEEKLY_RELEASE_RE = /[[(]\s*weekly\s*[\])]/i
-const BENCHMARK_DISC_SOURCE_RE = /\b(?:BD|BDRip|Blu-?Ray|Remux|DVD|DVDRip|LD|LaserDisc)\b/i
-
-function benchmarkRecencyMismatchedRemake (releaseTitle, target, { minGapYears = 8 } = {}) {
-  if (target?.airing !== false) return false
-  const year = Number(target?.year)
-  if (!Number.isFinite(year) || year <= 0) return false
-  const frozenYear = Number(target?.evaluationYear)
-  const evaluationYear = Number.isFinite(frozenYear) && frozenYear > 0
-    ? Math.trunc(frozenYear)
-    : new Date().getFullYear()
-  if (evaluationYear - year < minGapYears) return false
-  const title = String(releaseTitle || '')
-  if (BENCHMARK_DISC_SOURCE_RE.test(title)) return false
-  return BENCHMARK_SIMULCAST_SOURCE_RE.test(title) || BENCHMARK_WEEKLY_RELEASE_RE.test(title)
-}
 
 function titleWords (title) {
   return String(title || '')
@@ -181,6 +158,7 @@ const TECHNICAL_BRACKET_TOKEN = /^(?:\d{3,4}p|\d{1,2}bit|\d+(?:\.\d+)?|bd|bdrip|
 function isTechnicalBracketContent (value) {
   const text = String(value || '').trim()
   if (!text) return true
+  if (/^\d{3,4}\s*[x×]\s*\d{3,4}$/i.test(text)) return true
   // Scene file names commonly end with an eight-character CRC (`[AB5B4E86]`). It commits
   // to neither show nor season, so treating it as a hidden work title made a manifest's
   // exact `Show S01E01` path needlessly ambiguous.
@@ -191,7 +169,22 @@ function isTechnicalBracketContent (value) {
 
 /** A leading group bracket must not hide an explicit alternate-work marker. */
 function bracketNamesSeparateWork (value) {
-  return /\b(?:ova|oad|ona|specials?|side[\s-]*story|spin[\s-]*off|gaiden|recap|movie|film)\b/i.test(String(value || ''))
+  return /\b(?:ova|oad|ona|specials?|side[\s-]*story|spin[\s-]*off|gaiden|recap|movie|film|remakes?|reboots?|reimagining|reimagined)\b/i.test(String(value || '')) ||
+    /\b(?:part|cour)\s*\d{1,2}\b/i.test(String(value || ''))
+}
+
+/** Does a target title literally own a bracket phrase such as `Part 2` or `Remake`? */
+function targetOwnsBracketIdentity (value, target) {
+  const phrase = String(value || '')
+    .toLocaleLowerCase('en-US')
+    .match(/[\p{L}\p{N}]+/gu)?.join(' ') || ''
+  if (!phrase) return false
+  return allTargetTitles(target).some((title) => {
+    const normalized = String(title || '')
+      .toLocaleLowerCase('en-US')
+      .match(/[\p{L}\p{N}]+/gu)?.join(' ') || ''
+    return normalized === phrase || ` ${normalized} `.includes(` ${phrase} `)
+  })
 }
 
 /**
@@ -201,11 +194,22 @@ function bracketNamesSeparateWork (value) {
  */
 function bracketMatchesRelatedTitle (value, target) {
   const key = foldAlnum(value)
-  if (!key || key.length < 4) return false
+  if (!key) return false
+  const targetKeys = targetAliases(target)
+    .flatMap((alias) => [alias.key, alias.bodyKey])
+    .filter(Boolean)
   for (const related of Array.isArray(target?.relatedTitles) ? target.relatedTitles : []) {
     for (const title of related?.titles || []) {
       const relatedKey = foldAlnum(title)
-      if (relatedKey && (relatedKey === key || relatedKey.includes(key) || key.includes(relatedKey))) return true
+      if (!relatedKey) continue
+      if (key.length >= 4 && (relatedKey === key || relatedKey.includes(key) || key.includes(relatedKey))) return true
+      // A short qualifier can still be decisive when it is exactly the residue between the
+      // target and a direct relation (`Dragon Ball Z` + `[Kai]`). Do not lower the broad
+      // substring threshold: that would make ordinary three-letter group tags match random
+      // syllables inside a sibling title.
+      if (key.length >= 3 && targetKeys.some((targetKey) =>
+        relatedKey === `${targetKey}${key}` || relatedKey === `${key}${targetKey}`
+      )) return true
     }
   }
   return false
@@ -226,6 +230,8 @@ function unaccountedBracketedIdentity (releaseTitle, target) {
   while ((match = matcher.exec(line))) {
     const inner = String(match[1] ?? match[2] ?? '').trim()
     const startsAt = match.index === 0 || /^\s*$/.test(line.slice(0, match.index))
+    const targetOwnsIdentity = targetOwnsBracketIdentity(inner, target)
+    const relatedIdentity = bracketMatchesRelatedTitle(inner, target)
     ordinal++
     // The conventional leading *square* bracket is the release group. Parentheses are often
     // part of the title itself (`(Side Story) Example Saga`), so treating the first pair of
@@ -234,12 +240,14 @@ function unaccountedBracketedIdentity (releaseTitle, target) {
     // second work identity.
     if (
       ordinal === 1 && startsAt && match[1] != null &&
+      !targetOwnsIdentity &&
       !bracketNamesSeparateWork(inner) &&
-      !bracketMatchesRelatedTitle(inner, target)
+      !relatedIdentity
     ) {
       leadingGroupKey = foldAlnum(inner)
       continue
     }
+    if (targetOwnsIdentity) continue
     if (!inner || isTechnicalBracketContent(inner)) continue
     const key = foldAlnum(inner)
     if (!key) continue
@@ -249,7 +257,7 @@ function unaccountedBracketedIdentity (releaseTitle, target) {
     if (targetKeys.some((targetKey) => targetKey === key || targetKey.includes(key))) continue
     // `OVA` is too short for the normal title-word threshold, but it is still a meaningful
     // identity marker when the frozen target does not name one.
-    if (bracketNamesSeparateWork(inner)) return inner
+    if (relatedIdentity || bracketNamesSeparateWork(inner)) return inner
     if (key.length < 4) continue
     if (titleWords(inner).filter((word) => /[\p{L}]/u.test(word)).length) return inner
   }
@@ -257,16 +265,30 @@ function unaccountedBracketedIdentity (releaseTitle, target) {
 }
 
 function explicitTitleYears (releaseTitle) {
+  const title = String(releaseTitle || '')
   const years = []
   const seen = new Set()
-  for (const match of String(releaseTitle || '').matchAll(/(?:^|[^\d])((?:19|20)\d{2})(?!\d)/g)) {
+  for (const match of title.matchAll(/(?:^|[^\d])((?:19|20)\d{2})(?!\d)/g)) {
     const year = Number(match[1])
+    const yearStart = Number(match.index) + match[0].lastIndexOf(match[1])
+    const before = title.slice(Math.max(0, yearStart - 12), yearStart)
+    const after = title.slice(yearStart + match[1].length, yearStart + match[1].length + 12)
+    // Pixel dimensions are technical metadata, not production years. Cover both
+    // `1920x1080` and portrait/reversed `1080x1920`, including spaced/multiplication forms.
+    if (/^\s*[x×]\s*\d{3,4}(?!\d)/i.test(after) || /\d{3,4}\s*[x×]\s*$/i.test(before)) continue
     if (!seen.has(year)) {
       seen.add(year)
       years.push(year)
     }
   }
   return years
+}
+
+function targetTitleOwnsYear (year, target) {
+  const token = String(Number(year))
+  if (!/^(?:19|20)\d{2}$/.test(token)) return false
+  const re = new RegExp(`(?:^|[^0-9])${token}(?:[^0-9]|$)`)
+  return allTargetTitles(target).some((title) => re.test(title))
 }
 
 function aliasDeclaresSeason (alias, season) {
@@ -423,10 +445,10 @@ function benchmarkSeasonHint (target) {
 
 function targetPart (target) {
   const explicit = Number(target?.partHint)
-  if (Number.isFinite(explicit) && explicit > 1) return explicit
+  if (Number.isFinite(explicit) && explicit > 0) return explicit
   for (const alias of targetAliases(target)) {
     const part = partSplitNumber(alias.title)
-    if (Number.isFinite(part) && part > 1) return part
+    if (Number.isFinite(part) && part > 0) return part
   }
   return null
 }
@@ -460,11 +482,20 @@ export function verifyBenchmarkCandidate (candidate, target) {
   const explicitExtraMarker = /\b(?:ova|oad|ona|specials?)\b/i.test(title)
   const wantedYear = Number(target?.year)
   const releaseYears = explicitTitleYears(title)
+  const candidateIsSeadex = !!candidate?.seadex
+  const sourceAnilistId = Number(candidate?.sourceAnilistId)
+  const targetAnilistId = Number(target?.anilistId)
+  const sourceIdPinned = candidateIsSeadex &&
+    Number.isSafeInteger(sourceAnilistId) && sourceAnilistId > 0 &&
+    Number.isSafeInteger(targetAnilistId) && targetAnilistId > 0 &&
+    sourceAnilistId === targetAnilistId
+
+  // SeaDex deliberately relaxes several title/episode gates because its request is keyed by
+  // AniList ID. That exception is safe only when the candidate retains the exact ID used for
+  // this target-specific lookup; a bare `seadex: true` flag is not provenance.
+  if (candidateIsSeadex && !sourceIdPinned) uncertainties.push('unproven_source_id_binding')
 
   if (sibling) conflicts.push(`wrong_sibling${sibling.id ? `:${sibling.id}` : ''}`)
-  if (!candidate?.seadex && benchmarkRecencyMismatchedRemake(title, target)) {
-    conflicts.push('recency_mismatch')
-  }
   if (!seasonSpan && punctuationSeasonMismatch(releaseIdentityHeadline(title), allTargetTitles(target))) {
     conflicts.push('wrong_punctuation_season')
   }
@@ -493,7 +524,7 @@ export function verifyBenchmarkCandidate (candidate, target) {
     uncertainties.push('ambiguous_parent_season_in_multi_season_pack')
   }
   if (
-    Number.isFinite(wantedPart) && wantedPart > 1 &&
+    Number.isFinite(wantedPart) && wantedPart > 0 &&
     Number.isFinite(releasePart) && releasePart > 0 && releasePart !== wantedPart
   ) {
     conflicts.push('wrong_part')
@@ -545,10 +576,8 @@ export function verifyBenchmarkCandidate (candidate, target) {
   if (sharedRelationAlias && !evidence) {
     uncertainties.push('unproven_shared_relation_alias')
   }
-  if (
-    Number.isFinite(wantedYear) && wantedYear >= 1900 && wantedYear <= 2100 &&
-    releaseYears.length && !releaseYears.includes(wantedYear)
-  ) {
+  if (Number.isFinite(wantedYear) && wantedYear >= 1900 && wantedYear <= 2100 &&
+      releaseYears.some((year) => year !== wantedYear && !targetTitleOwnsYear(year, target))) {
     // A release title's year can sometimes be a re-encode year rather than production year,
     // so it is not a contradiction. It is still too strong a remake signal to certify.
     uncertainties.push('unproven_title_year')
@@ -599,12 +628,13 @@ export function verifyBenchmarkCandidate (candidate, target) {
     key: String(candidate?.infoHash || candidate?.guid || title),
     title,
     host: candidate?.host || null,
-    seadex: !!candidate?.seadex,
+    seadex: candidateIsSeadex,
+    sourceAnilistId: Number.isSafeInteger(sourceAnilistId) && sourceAnilistId > 0 ? sourceAnilistId : null,
     isPack: pack,
     verdict,
     // SeaDex's query is pinned to the AniList id, but the benchmark has not yet captured the
     // exact selected file. It is supporting provenance, never sufficient proof by itself.
-    evidence: [candidate?.seadex ? 'source_id_pinned' : null, evidence?.kind, episodeEvidence].filter(Boolean),
+    evidence: [sourceIdPinned ? 'source_id_pinned' : null, evidence?.kind, episodeEvidence].filter(Boolean),
     matchedAlias: evidence?.alias || null,
     siblingAlias: sibling?.alias || null,
     bracketedIdentity: bracketedIdentity || null,

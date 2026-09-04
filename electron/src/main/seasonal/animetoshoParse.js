@@ -9,15 +9,46 @@
  * @returns {any[]}
  */
 export function animetoshoRows (data) {
-  if (Array.isArray(data)) return data
-  for (const value of [data?.releases, data?.torrents, data?.results, data?.data]) {
-    if (Array.isArray(value)) return value
-    if (value && typeof value === 'object') {
-      const nested = animetoshoRows(value)
-      if (nested.length) return nested
-    }
+  const invalid = () => {
+    const error = new Error('invalid_animetosho_response')
+    error.code = 'INVALID_PROVIDER_RESPONSE'
+    throw error
   }
-  return []
+  const explicitError = (value) => {
+    if (!value || typeof value !== 'object' || Array.isArray(value)) return false
+    if (value.ok === false || value.success === false) return true
+    for (const key of ['error', 'errors']) {
+      if (!Object.prototype.hasOwnProperty.call(value, key)) continue
+      const problem = value[key]
+      if (problem != null && problem !== false && problem !== '' &&
+          (!Array.isArray(problem) || problem.length > 0)) return true
+    }
+    return false
+  }
+  const find = (value, depth = 0) => {
+    if (Array.isArray(value)) return { recognized: true, rows: value }
+    if (!value || typeof value !== 'object' || depth > 4 || explicitError(value)) return null
+    if (value.id || value.info_hash || value.torrent_hash) return { recognized: true, rows: [value] }
+    for (const key of ['releases', 'torrents', 'results', 'data']) {
+      if (!Object.prototype.hasOwnProperty.call(value, key)) continue
+      const nestedValue = value[key]
+      if (Array.isArray(nestedValue)) return { recognized: true, rows: nestedValue }
+      if (nestedValue == null) return { recognized: true, rows: [] }
+      if (typeof nestedValue !== 'object') return null
+      if (Object.keys(nestedValue).length === 0) return { recognized: true, rows: [] }
+      const nested = find(nestedValue, depth + 1)
+      if (nested) return nested
+      return null
+    }
+    return null
+  }
+  const found = find(data)
+  if (!found) return invalid()
+  if (found.rows.some((row) => !row || typeof row !== 'object' || Array.isArray(row) ||
+    !(row.title || row.torrent_name || row.name || row.info_hash || row.torrent_hash || row.magnet || row.magnet_uri))) {
+    return invalid()
+  }
+  return found.rows
 }
 
 /**

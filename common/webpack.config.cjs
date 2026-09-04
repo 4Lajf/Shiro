@@ -69,12 +69,15 @@ module.exports = (parentDir, alias = {}, aliasFields = 'browser', filename = 'ap
   },
   resolve: {
     aliasFields: [aliasFields],
+    fallback: {
+      path: require.resolve('path-browserify')
+    },
     alias: {
       ...alias,
       '@': __dirname,
       module: false,
       url: false,
-      debug: resolve(__dirname, './modules/lib/debug.js'),
+      debug: resolve(__dirname, './modules/lib/debug.cjs'),
       'bittorrent-tracker/lib/client/websocket-tracker.js': resolve('../node_modules/bittorrent-tracker/lib/client/websocket-tracker.js')
     },
     extensions: ['.mjs', '.js', '.svelte'],

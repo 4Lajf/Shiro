@@ -31,6 +31,6 @@ export async function searchTokyoTosho (opts = {}) {
     return out
   } catch (e) {
     debug('tokyotosho failed', e?.message || e)
-    return []
+    throw e
   }
 }

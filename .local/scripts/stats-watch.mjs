@@ -59,8 +59,10 @@ const indexPath = path.join(args.dir, 'probe-index.json')
 const liveNowPath = path.join(args.dir, 'live-now.json')
 const watcherStatePath = path.join(args.dir, 'stats-watch-state.json')
 const watcherLockPath = path.join(args.dir, 'stats-watch.lock')
+const watcherRecoveryLockPath = path.join(args.dir, 'stats-watch-recovery.lock')
 const launcherLockPath = path.join(args.dir, 'benchmark-launch.lock')
-const STATS_WATCH_STATE_VERSION = 'stats-watch-state-v1'
+const STATS_WATCH_STATE_VERSION = 'stats-watch-state-v2'
+const STATS_WATCH_SCRIPT_SHA256 = createHash('sha256').update(fs.readFileSync(new URL(import.meta.url))).digest('hex')
 
 // `ok`/`fixed` still mean the matcher found a torrent. The certification dashboards read
 // `gates` instead: an entry only counts toward the headline % when every applicable check
@@ -83,14 +85,16 @@ function sameDirectory (left, right) {
 /** @param {unknown} value */
 function processAlive (value) {
   const pid = Number(value)
-  if (!Number.isSafeInteger(pid) || pid <= 0) return false
+  if (!Number.isSafeInteger(pid) || pid <= 0) return null
   try {
     process.kill(pid, 0)
     return true
   } catch (error) {
     // An inaccessible process is still running; only a definite missing-process result is
     // evidence that a stale watcher lock can safely be taken over.
-    return error?.code === 'EPERM'
+    if (error?.code === 'EPERM') return true
+    if (error?.code === 'ESRCH') return false
+    return null
   }
 }
 
@@ -113,32 +117,89 @@ function writeJsonAtomically (file, value) {
   }
 }
 
+function validWatcherLockRecord (lock) {
+  return lock?.version === STATS_WATCH_STATE_VERSION &&
+    /^[a-f0-9]{64}$/i.test(String(lock?.scriptSha256 || '')) &&
+    Number.isSafeInteger(Number(lock?.pid)) && Number(lock.pid) > 0 &&
+    typeof lock?.progressDir === 'string' && !!lock.progressDir
+}
+
+function waitForWatcherLockPublication () {
+  Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 50)
+}
+
+/**
+ * Serialize stale-lock recovery. Without this second exclusive file, two starters can both
+ * observe the same dead owner; the slower one may then unlink the live lock just published by
+ * the winner. The recovery lease is never evidence of watcher ownership and is held only for
+ * the re-read/unlink operation.
+ */
+function removeDefinitelyStaleWatcherLock () {
+  let recoveryFd
+  try {
+    recoveryFd = fs.openSync(watcherRecoveryLockPath, 'wx')
+  } catch (error) {
+    if (error?.code === 'EEXIST') return false
+    throw error
+  }
+  try {
+    const current = readJsonFile(watcherLockPath)
+    if (!validWatcherLockRecord(current) || !sameDirectory(current.progressDir, args.dir) ||
+        processAlive(current.pid) !== false) return false
+    fs.unlinkSync(watcherLockPath)
+    return true
+  } finally {
+    try { fs.closeSync(recoveryFd) } catch (_) {}
+    try { fs.unlinkSync(watcherRecoveryLockPath) } catch (_) {}
+  }
+}
+
 function acquireWatcherLock () {
-  for (let attempt = 0; attempt < 3; attempt++) {
+  // A just-created `wx` file is briefly empty while its owner publishes JSON. Give that
+  // publication a bounded grace period; unreadable data is never proof of a dead owner.
+  for (let attempt = 0; attempt < 20; attempt++) {
     try {
       const fd = fs.openSync(watcherLockPath, 'wx')
-      fs.writeFileSync(fd, JSON.stringify({
-        version: STATS_WATCH_STATE_VERSION,
-        pid: process.pid,
-        progressDir: args.dir,
-        acquiredAt: new Date().toISOString()
-      }))
-      fs.closeSync(fd)
+      let publicationError = null
+      try {
+        fs.writeFileSync(fd, JSON.stringify({
+          version: STATS_WATCH_STATE_VERSION,
+          scriptSha256: STATS_WATCH_SCRIPT_SHA256,
+          pid: process.pid,
+          progressDir: args.dir,
+          acquiredAt: new Date().toISOString()
+        }))
+        fs.fsyncSync(fd)
+      } catch (error) {
+        publicationError = error
+      } finally {
+        try { fs.closeSync(fd) } catch (_) {}
+      }
+      if (publicationError) {
+        try { fs.unlinkSync(watcherLockPath) } catch (_) {}
+        throw publicationError
+      }
       return
     } catch (error) {
       if (error?.code !== 'EEXIST') throw error
       const prior = readJsonFile(watcherLockPath)
-      if (prior && processAlive(prior.pid)) {
-        const priorDir = path.resolve(String(prior.progressDir || ''))
-        if (sameDirectory(priorDir, args.dir)) throw new Error(`stats_watch_already_running:${prior.pid}:${args.dir}`)
+      if (!validWatcherLockRecord(prior)) {
+        waitForWatcherLockPublication()
+        continue
+      }
+      const alive = processAlive(prior.pid)
+      const priorDir = path.resolve(String(prior.progressDir || ''))
+      if (!sameDirectory(priorDir, args.dir)) {
         throw new Error(`stats_watch_lock_owner_mismatch:${prior.pid}:${priorDir}`)
       }
-      // The process that held this lock is definitively gone (or the file is malformed).
-      // It is safe to remove only this exact per-directory lock and retry the atomic create.
-      try { fs.unlinkSync(watcherLockPath) } catch (_) {}
+      if (alive === true) {
+        throw new Error(`stats_watch_already_running:${prior.pid}:${args.dir}`)
+      }
+      if (alive === false && removeDefinitelyStaleWatcherLock()) continue
+      waitForWatcherLockPublication()
     }
   }
-  throw new Error(`stats_watch_lock_unavailable:${args.dir}`)
+  throw new Error(`stats_watch_lock_unreadable_or_unverifiable:${args.dir}`)
 }
 
 function releaseWatcherLock () {
@@ -188,6 +249,16 @@ function loadRanks (source) {
   }
 }
 
+function manifestFileSignature () {
+  try {
+    const file = path.join(args.dir, 'benchmark-manifest.json')
+    const stat = fs.statSync(file)
+    return stat.isFile() ? `${stat.size}\u0000${stat.mtimeMs}` : null
+  } catch (_) {
+    return null
+  }
+}
+
 const logPath = path.join(args.dir, 'stats-watch.log')
 
 /** Console and file, so a watcher that dies overnight leaves something to read. */
@@ -212,20 +283,19 @@ let recent = []
 const started = Date.now()
 let lastMark = 0
 let watcherLastError = null
-// A library replacement is a new corpus, not a new ranking label for old probe rows. Hold the
-// live index empty until the strict runner has written a manifest for these exact library
-// bytes, so a watcher started before `--reset` cannot briefly resurrect the old 248 probes.
-// The reset launcher creates its lease before it starts this watcher. Remember that fact until
-// the source file itself changes: the old library can still have a self-consistent old manifest
-// at this instant, but it is not the run the user just asked to observe.
-let resetLaunchAwaitingSourceChange = freshResetLaunchPending()
-let waitingForCurrentRun = !rankSnapshot || resetLaunchAwaitingSourceChange || !runManifestMatchesLibrary(rankSnapshot)
+// A probe reset deliberately keeps the source library. Hold the live index empty until the
+// runner replaces/removes the prior manifest; otherwise a watcher started just before
+// `--reset` can briefly resurrect the old probe set as current progress.
+let resetLaunchAwaitingManifestChange = freshResetLaunchPending()
+const resetBaselineManifestSignature = resetLaunchAwaitingManifestChange ? manifestFileSignature() : null
+let waitingForCurrentRun = !rankSnapshot || resetLaunchAwaitingManifestChange || !runManifestMatchesLibrary(rankSnapshot)
 
 /** @param {string} status @param {Record<string, unknown>} [extra] */
 function writeWatcherState (status, extra = {}) {
   try {
     return writeJsonAtomically(watcherStatePath, {
       version: STATS_WATCH_STATE_VERSION,
+      scriptSha256: STATS_WATCH_SCRIPT_SHA256,
       status,
       pid: process.pid,
       progressDir: args.dir,
@@ -366,14 +436,23 @@ function clearObservedCorpus () {
 }
 
 function refreshRanks () {
+  let resetChanged = false
+  if (resetLaunchAwaitingManifestChange) {
+    if (manifestFileSignature() === resetBaselineManifestSignature) return false
+    resetLaunchAwaitingManifestChange = false
+    clearObservedCorpus()
+    waitingForCurrentRun = true
+    resetChanged = true
+    log('probe reset observed -> waiting for its replacement run manifest')
+  }
   const nextFile = rankLibraryFile(args.dir)
   const sourceChanged = (nextFile?.signature || null) !== (rankFile?.signature || null)
   if (!sourceChanged && rankSnapshot) {
-    if (waitingForCurrentRun && !resetLaunchAwaitingSourceChange && runManifestMatchesLibrary(rankSnapshot)) {
+    if (waitingForCurrentRun && runManifestMatchesLibrary(rankSnapshot)) {
       waitingForCurrentRun = false
       log(`accepted fresh run manifest for ${path.basename(rankSnapshot.file)}`)
     }
-    return false
+    return resetChanged
   }
 
   // Retry a briefly partial export even when its stat identity has not changed yet.
@@ -385,7 +464,7 @@ function refreshRanks () {
   ranks = nextSnapshot?.ranks || new Map()
   total = ranks.size
   if (sourceChanged) {
-    resetLaunchAwaitingSourceChange = false
+    resetLaunchAwaitingManifestChange = false
     clearObservedCorpus()
     waitingForCurrentRun = true
     log(nextSnapshot
@@ -396,7 +475,7 @@ function refreshRanks () {
     waitingForCurrentRun = false
     log(`accepted fresh run manifest for ${path.basename(rankSnapshot.file)}`)
   }
-  return sourceChanged
+  return sourceChanged || resetChanged
 }
 
 function rememberRecent (record) {
@@ -419,27 +498,32 @@ function writeLiveNow (record) {
   } catch { /* dashboard will pick it up next tick */ }
 }
 
-/** @returns {number} how many probe files were read or refreshed this tick */
+/** @returns {number} how many corpus/probe changes were observed this tick */
 function scan () {
-  refreshRanks()
+  const corpusChanged = refreshRanks()
   // A source swap must be paired with a strict manifest for the same library bytes before
   // any probe file is allowed back into the live view. This catches the interval between a
   // launcher's source archive/new export and the runner's later `--reset` of old probes.
-  if (waitingForCurrentRun || !rankSnapshot) return 0
-  let changed = 0
+  if (waitingForCurrentRun || !rankSnapshot) return corpusChanged ? 1 : 0
+  let changed = corpusChanged ? 1 : 0
   let newest = null
   let newestMtime = 0
   const present = new Set()
   for (const f of fs.readdirSync(args.dir)) {
-    if (!f.startsWith('probe-') || !f.endsWith('.json')) continue
-    const id = Number(f.slice(6, -5))
-    if (!Number.isFinite(id)) continue
+    const match = /^probe-(\d+)\.json$/.exec(f)
+    if (!match) continue
+    const id = Number(match[1])
+    if (!Number.isSafeInteger(id) || id <= 0 || match[1] !== String(id) || !ranks.has(id)) continue
     present.add(id)
     try {
       const probePath = path.join(args.dir, f)
       const mtimeMs = fs.statSync(probePath).mtimeMs
       if (seen.has(id) && gates.has(id) && modified.get(id) === mtimeMs) continue
       const j = JSON.parse(fs.readFileSync(probePath, 'utf8'))
+      if (Number(j?.id) !== id) {
+        present.delete(id)
+        continue
+      }
       const gate = classifyProbeGates(j)
       seen.set(id, String(j.status || 'other'))
       gates.set(id, compactGate(gate))
@@ -607,7 +691,7 @@ if (args.once) {
 
 console.log(
   `watching ${args.dir} · checkpoint every ${args.every} · poll ${args.interval}s · ` +
-  `total ${total} · index ${seen.size} (+${firstChanged} read)`
+  `total ${total} · index ${seen.size} (+${firstChanged} initial change${firstChanged === 1 ? '' : 's'})`
 )
 write(snapshot(), 'attach')
 heartbeat()
@@ -617,10 +701,8 @@ setInterval(() => {
   try {
     const changed = scan()
     if (!changed) {
-      // The certification dashboard deliberately treats the index timestamp as the watcher
-      // heartbeat, because that is the data it renders. Refresh it even before the first
-      // probe; exporting 10k metadata rows can legitimately take many minutes.
-      writeIndex()
+      // Liveness has its own small heartbeat. Keep the immutable probe index untouched on
+      // idle ticks so its timestamp and contents continue to mean "corpus/probe changed".
       heartbeat()
       return
     }

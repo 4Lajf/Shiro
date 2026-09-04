@@ -31,9 +31,13 @@ import {
   mapAnimetoshoRow,
   withNzbVariants
 } from '../../electron/src/main/seasonal/animetoshoParse.js'
-import { mapTorrentioStream, torrentioUrl } from '../../electron/src/main/seasonal/torrentioParse.js'
+import { mapTorrentioStream, torrentioStreams, torrentioUrl } from '../../electron/src/main/seasonal/torrentioParse.js'
 import { parseTokyoToshoFeed, tokyoToshoUrl } from '../../electron/src/main/seasonal/tokyotoshoParse.js'
-import { expandTsukihimeRows } from '../../electron/src/main/seasonal/tsukihimeParse.js'
+import {
+  expandTsukihimeRows,
+  tsukihimeLookupId,
+  tsukihimeTorrentRows
+} from '../../electron/src/main/seasonal/tsukihimeParse.js'
 
 /** Matches the Electron Nyaa client backstop. */
 export const STRICT_NYAA_MAX_URL = 1100
@@ -55,7 +59,8 @@ export const STRICT_TRANSPORT_HTTP_RETRIES = 2
 export const STRICT_TRANSPORT_RETRY_DELAY_MS = 400
 /** A shutdown must never leave a logical request open beyond this small local grace period. */
 export const STRICT_TRANSPORT_SHUTDOWN_WAIT_MS = 2_000
-export const STRICT_AUTOGRAB_TRANSPORT_VERSION = 'strict-autograb-transport-v5'
+export const STRICT_AUTOGRAB_TRANSPORT_VERSION = 'strict-autograb-transport-v7'
+export const STRICT_SOURCE_HEALTH_VERSION = 'strict-search-source-health-v1'
 
 const USER_AGENT = 'Shiru-Seasonal-AutoGrab/0.1'
 const SECRET_KEY = /(?:api[-_]?key|token|secret|password|authorization|auth)/i
@@ -306,13 +311,95 @@ function cloneTrace (trace) {
   return JSON.parse(JSON.stringify(trace))
 }
 
+const SEARCH_TRANSPORT_METHODS = new Set([
+  'searchNyaa',
+  'searchNyaaTop',
+  'searchAnimetosho',
+  'searchTorrentio',
+  'searchTokyoTosho',
+  'searchTsukihime'
+])
+
+/** @param {any} request */
+function isSearchSourceRequest (request) {
+  return SEARCH_TRANSPORT_METHODS.has(String(request?.transportMethod || '')) ||
+    (request?.source === 'cascade_runtime_input' && request?.runtimeInput?.kind === 'seadex_api')
+}
+
+/**
+ * Validate the target binding inside a successful SeaDex body while its bounded response
+ * bytes are still available. The production caller deliberately fails soft; the benchmark
+ * still needs to distinguish a valid empty result from malformed/wrong-ID input.
+ * @param {string} rawUrl
+ * @param {Uint8Array} bytes
+ */
+function seadexSourceValidation (rawUrl, bytes) {
+  let targetAnilistId = null
+  try {
+    const filters = new URL(rawUrl).searchParams.getAll('filter')
+    const match = filters.length === 1 ? /^alID=(\d+)$/.exec(filters[0]) : null
+    targetAnilistId = match ? Number(match[1]) : null
+    if (!Number.isSafeInteger(targetAnilistId) || targetAnilistId <= 0) {
+      return { version: 'seadex-source-validation-v1', targetAnilistId: null, valid: false, reason: 'request_target_invalid', entryCount: null }
+    }
+    const data = JSON.parse(Buffer.from(bytes).toString('utf8'))
+    if (!Array.isArray(data?.items)) {
+      return { version: 'seadex-source-validation-v1', targetAnilistId, valid: false, reason: 'items_missing', entryCount: null }
+    }
+    if (data.items.some((entry) => Number(entry?.alID) !== targetAnilistId)) {
+      return { version: 'seadex-source-validation-v1', targetAnilistId, valid: false, reason: 'response_target_mismatch', entryCount: data.items.length }
+    }
+    return { version: 'seadex-source-validation-v1', targetAnilistId, valid: true, reason: null, entryCount: data.items.length }
+  } catch (_) {
+    return { version: 'seadex-source-validation-v1', targetAnilistId, valid: false, reason: 'invalid_json', entryCount: null }
+  }
+}
+
+/** @param {any} request */
+function searchSourceFailureReason (request) {
+  if (request?.skipped) return null
+  if (request?.timeout === true) return 'timeout'
+  if (request?.ok !== true) return String(request?.error || `http_${request?.status ?? 'failure'}`)
+  if (String(request?.error || '')) return String(request.error)
+  if (request?.runtimeInput?.kind === 'seadex_api' && request?.sourceValidation?.valid !== true) {
+    return String(request?.sourceValidation?.reason || 'seadex_source_unvalidated')
+  }
+  return null
+}
+
+/**
+ * A healthy empty search is evidence. An empty pool assembled while even one attempted
+ * source failed is not: it is a retryable observation about network health, not the matcher.
+ * @param {any} trace
+ */
+export function strictSearchSourceHealth (trace) {
+  const requests = Array.isArray(trace?.requests)
+    ? trace.requests.filter((request) => isSearchSourceRequest(request) && !request?.skipped)
+    : []
+  const failures = requests.flatMap((request) => {
+    const reason = searchSourceFailureReason(request)
+    return reason == null
+      ? []
+      : [{ requestId: Number(request?.id), host: String(request?.host || ''), reason }]
+  })
+  if (requests.length === 0) {
+    failures.push({ requestId: null, host: null, reason: 'no_search_source_requests' })
+  }
+  return {
+    version: STRICT_SOURCE_HEALTH_VERSION,
+    verdict: failures.length ? 'unproven' : 'healthy',
+    requestIds: requests.map((request) => Number(request.id)),
+    failures
+  }
+}
+
 /**
  * A Node transport object shaped exactly like the seasonal preload search methods.
  *
  * Each method resolves to `{ ok, items }`; `searchAnimetosho` additionally preserves the
- * preload's `anidbAid` enrichment.  Error behaviour follows the Electron clients: Nyaa
- * itself reports `ok:false`; the other host clients convert ordinary network errors into
- * an empty successful response, while the full evidence is retained in `getTrace()`.
+ * preload's `anidbAid` enrichment. Error behaviour follows the Electron IPC boundary:
+ * fetch or parse failures report `ok:false`, while the full evidence is retained in
+ * `getTrace()` for independent source-health replay.
  *
  * @param {{
  *   fetchImpl?: typeof fetch,
@@ -500,6 +587,7 @@ export function createStrictAutoGrabTransport (opts = {}) {
     // manifest order independent of completion order, and make every listed ID auditable
     // against exactly one `source: cascade_runtime_input` request record.
     trace.runtimeInputs?.requestIds?.sort((a, b) => Number(a) - Number(b))
+    trace.sourceHealth = strictSearchSourceHealth(trace)
     if (!trace.endedAt) trace.endedAt = new Date(now()).toISOString()
     if (activeRunId === id) activeRunId = null
     return cloneTrace(trace)
@@ -764,6 +852,7 @@ export function createStrictAutoGrabTransport (opts = {}) {
       return rawFetchImpl.call(globalThis, input, init)
     }
     const trace = activeTrace()
+    const rawUrl = globalFetchUrl(input)
     const record = runtimeInputRecord(trace, input, init)
     const started = now()
     const state = {
@@ -843,6 +932,9 @@ export function createStrictAutoGrabTransport (opts = {}) {
         attempt.sha256 = sha256Bytes(bytes)
         attempt.ok = !!response?.ok
         if (!attempt.ok) attempt.error = `HTTP ${response?.status || 0}`
+        if (record.runtimeInput?.kind === 'seadex_api' && attempt.ok) {
+          record.sourceValidation = seadexSourceValidation(rawUrl, bytes)
+        }
         finishLogicalRequest(attempt)
         return response
       } catch (error) {
@@ -974,9 +1066,8 @@ export function createStrictAutoGrabTransport (opts = {}) {
       })
       const items = parseWithTrace(record, () => parseNyaaHtml(text, { host }))
       return { ok: true, items }
-    } catch (_) {
-      // Electron's searchNyaaTop catches its own host errors before IPC sees them.
-      return { ok: true, items: [] }
+    } catch (error) {
+      return { ok: false, error: errorMessage(error), items: [] }
     }
   }
 
@@ -1071,10 +1162,8 @@ export function createStrictAutoGrabTransport (opts = {}) {
       if (searchOpts?.aid) return { ok: true, items: await searchAnimetoshoByAid(searchOpts.aid, { limit: searchOpts.limit }) }
       const { items, anidbAid } = await searchAnimetoshoByTitle(searchOpts)
       return { ok: true, items, anidbAid }
-    } catch (_) {
-      // Each production AnimeTosho route absorbs fetch/parse failures and IPC then returns
-      // an empty, otherwise successful result.  The trace above retains the failure.
-      return { ok: true, items: [] }
+    } catch (error) {
+      return { ok: false, error: errorMessage(error), items: [] }
     }
   }
 
@@ -1090,15 +1179,13 @@ export function createStrictAutoGrabTransport (opts = {}) {
         options: {}
       })
       const streams = parseWithTrace(record, () => {
-        const payload = JSON.parse(text)
-        return Array.isArray(payload?.streams) ? payload.streams : []
+        return torrentioStreams(JSON.parse(text))
       })
       const items = streams.map(mapTorrentioStream).filter(Boolean)
       record.parsedItemCount = items.length
       return { ok: true, items }
-    } catch (_) {
-      // Mirrors `electron/src/main/seasonal/torrentio.js`.
-      return { ok: true, items: [] }
+    } catch (error) {
+      return { ok: false, error: errorMessage(error), items: [] }
     }
   }
 
@@ -1115,9 +1202,8 @@ export function createStrictAutoGrabTransport (opts = {}) {
       })
       const items = parseWithTrace(record, () => parseTokyoToshoFeed(text))
       return { ok: true, items }
-    } catch (_) {
-      // Mirrors `electron/src/main/seasonal/tokyotosho.js`.
-      return { ok: true, items: [] }
+    } catch (error) {
+      return { ok: false, error: errorMessage(error), items: [] }
     }
   }
 
@@ -1140,8 +1226,10 @@ export function createStrictAutoGrabTransport (opts = {}) {
           payload: { ...searchOpts, route: 'anilist_lookup' },
           options: {}
         })
-        const anime = parseWithTrace(animeResponse.record, () => JSON.parse(animeResponse.text))
-        const internalId = anime?.id || anime?.data?.id
+        const internalId = parseWithTrace(
+          animeResponse.record,
+          () => tsukihimeLookupId(JSON.parse(animeResponse.text))
+        )
         if (!internalId) return { ok: true, items: [] }
         let episodeUrl = `https://api.tsukihime.org/v1/animes/${internalId}/episodes/${episode}`
         if (adult) episodeUrl += '?is_adult=1'
@@ -1152,9 +1240,11 @@ export function createStrictAutoGrabTransport (opts = {}) {
           payload: { ...searchOpts, route: 'anilist_episode', internalId },
           options: {}
         })
-        const data = parseWithTrace(episodeResponse.record, () => JSON.parse(episodeResponse.text))
-        const rows = data?.torrents || data?.data?.torrents || (Array.isArray(data) ? data : [])
-        const items = expandTsukihimeRows(Array.isArray(rows) ? rows : [])
+        const rows = parseWithTrace(
+          episodeResponse.record,
+          () => tsukihimeTorrentRows(JSON.parse(episodeResponse.text))
+        )
+        const items = expandTsukihimeRows(rows)
         episodeResponse.record.parsedItemCount = items.length
         return { ok: true, items }
       }
@@ -1171,8 +1261,10 @@ export function createStrictAutoGrabTransport (opts = {}) {
           payload: { ...searchOpts, route: 'anidb_lookup' },
           options: {}
         })
-        const anime = parseWithTrace(animeResponse.record, () => JSON.parse(animeResponse.text))
-        const internalId = anime?.id || anime?.data?.id
+        const internalId = parseWithTrace(
+          animeResponse.record,
+          () => tsukihimeLookupId(JSON.parse(animeResponse.text))
+        )
         if (!internalId) return { ok: true, items: [] }
         let episodeUrl = `https://api.tsukihime.org/v1/animes/${internalId}/episodes/${episode}`
         if (adult) episodeUrl += '?is_adult=1'
@@ -1183,9 +1275,11 @@ export function createStrictAutoGrabTransport (opts = {}) {
           payload: { ...searchOpts, route: 'anidb_episode', internalId },
           options: {}
         })
-        const data = parseWithTrace(episodeResponse.record, () => JSON.parse(episodeResponse.text))
-        const rows = data?.torrents || data?.data?.torrents || (Array.isArray(data) ? data : [])
-        const items = expandTsukihimeRows(Array.isArray(rows) ? rows : [])
+        const rows = parseWithTrace(
+          episodeResponse.record,
+          () => tsukihimeTorrentRows(JSON.parse(episodeResponse.text))
+        )
+        const items = expandTsukihimeRows(rows)
         episodeResponse.record.parsedItemCount = items.length
         return { ok: true, items }
       }
@@ -1201,14 +1295,12 @@ export function createStrictAutoGrabTransport (opts = {}) {
         payload: { ...searchOpts, route: 'title' },
         options: {}
       })
-      const data = parseWithTrace(record, () => JSON.parse(text))
-      const rows = data?.torrents || data?.results || data?.data || (Array.isArray(data) ? data : [])
-      const items = expandTsukihimeRows(Array.isArray(rows) ? rows : [])
+      const rows = parseWithTrace(record, () => tsukihimeTorrentRows(JSON.parse(text)))
+      const items = expandTsukihimeRows(rows)
       record.parsedItemCount = items.length
       return { ok: true, items }
-    } catch (_) {
-      // The main-process TsukiHime client turns a failed ladder rung into an empty answer.
-      return { ok: true, items: [] }
+    } catch (error) {
+      return { ok: false, error: errorMessage(error), items: [] }
     }
   }
 
@@ -1338,6 +1430,90 @@ export async function strictAutograbTransportSelftest () {
   const titleAidRecord = trace.requests.find((request) => request.request?.payload?.route === 'title')
   assert.ok(titleAidRecord?.id, 'AniTosho title request keeps a stable source request id')
   assert.deepEqual(titleAidRecord.responseFacts, { anidbAid: 42 })
+  assert.deepEqual(trace.sourceHealth, {
+    version: STRICT_SOURCE_HEALTH_VERSION,
+    verdict: 'healthy',
+    requestIds: [1, 2, 3],
+    failures: []
+  })
+
+  // A CDN challenge, maintenance page, or JSON error envelope can still arrive with HTTP
+  // 200. Those bodies are source failures, never proof that AutoGrab genuinely found zero.
+  const softFailures = [
+    ['nyaa-rss', '<html><title>Just a moment...</title></html>',
+      (seasonal) => seasonal.searchNyaa('Example', { domain: 'nyaa.si', category: '1_2' }),
+      /invalid_nyaa_rss_response/],
+    ['nyaa-html', '<html><title>Just a moment...</title></html>',
+      (seasonal) => seasonal.searchNyaaTop('Example', { domain: 'nyaa.si', category: '1_2' }),
+      /invalid_nyaa_html_response/],
+    ['animetosho', '{"error":"rate limited"}',
+      (seasonal) => seasonal.searchAnimetosho({ title: 'Example', episode: 1 }),
+      /invalid_animetosho_response/],
+    ['torrentio', '{"error":"rate limited"}',
+      (seasonal) => seasonal.searchTorrentio({ kitsuId: 42, episode: 1 }),
+      /invalid_torrentio_response/],
+    ['tokyotosho', '<html><title>Maintenance</title></html>',
+      (seasonal) => seasonal.searchTokyoTosho({ q: 'Example' }),
+      /invalid_tokyotosho_rss_response/],
+    ['tsukihime', '{"error":"rate limited"}',
+      (seasonal) => seasonal.searchTsukihime({ q: 'Example' }),
+      /invalid_tsukihime_torrents_response/],
+    ['nyaa-rss-malformed-item', '<rss><channel><item><title>Maintenance</title></item></channel></rss>',
+      (seasonal) => seasonal.searchNyaa('Example', { domain: 'nyaa.si', category: '1_2' }),
+      /invalid_nyaa_rss_response/],
+    ['nyaa-html-schema-drift', '<html><head><title>Nyaa</title></head><table class="torrent-list"><tr class="changed"><td><a href="/view/42">row</a></td></tr></table></html>',
+      (seasonal) => seasonal.searchNyaaTop('Example', { domain: 'nyaa.si', category: '1_2' }),
+      /invalid_nyaa_html_response/],
+    ['animetosho-malformed-row', '[{"notice":"maintenance"}]',
+      (seasonal) => seasonal.searchAnimetosho({ title: 'Example', episode: 1 }),
+      /invalid_animetosho_response/],
+    ['torrentio-malformed-stream', '{"streams":[{"notice":"maintenance"}]}',
+      (seasonal) => seasonal.searchTorrentio({ kitsuId: 42, episode: 1 }),
+      /invalid_torrentio_response/],
+    ['tokyotosho-malformed-item', '<rss><channel><item><title>Maintenance</title></item></channel></rss>',
+      (seasonal) => seasonal.searchTokyoTosho({ q: 'Example' }),
+      /invalid_tokyotosho_rss_response/],
+    ['tsukihime-malformed-row', '{"data":[{"notice":"maintenance"}]}',
+      (seasonal) => seasonal.searchTsukihime({ q: 'Example' }),
+      /invalid_tsukihime_torrents_response/]
+  ]
+  for (const [label, body, invoke, expectedError] of softFailures) {
+    const softTransport = createStrictAutoGrabTransport({
+      fetchImpl: async () => new Response(body, { status: 200 })
+    })
+    const softRun = softTransport.beginRun({ selftest: `soft-http-200-${label}` })
+    const softResult = await invoke(softTransport.seasonal)
+    const softTrace = await softTransport.endRun(softRun)
+    assert.equal(softResult.ok, false, `${label} reports a failed provider response`)
+    assert.equal(softTrace.requests.length, 1, `${label} has one audited request`)
+    assert.match(softTrace.requests[0].error || '', expectedError, `${label} records its soft failure`)
+    assert.equal(softTrace.sourceHealth.verdict, 'unproven', `${label} cannot become a measured miss`)
+  }
+
+  const healthyEmptyResponses = [
+    ['nyaa-rss', '<rss><channel></channel></rss>',
+      (seasonal) => seasonal.searchNyaa('Example', { domain: 'nyaa.si', category: '1_2' })],
+    ['nyaa-html', '<html><head><title>Nyaa - Browse</title></head><body><table class="torrent-list"><tbody></tbody></table></body></html>',
+      (seasonal) => seasonal.searchNyaaTop('Example', { domain: 'nyaa.si', category: '1_2' })],
+    ['animetosho', '{"data":[]}',
+      (seasonal) => seasonal.searchAnimetosho({ title: 'Example', episode: 1 })],
+    ['torrentio', '{"streams":[]}',
+      (seasonal) => seasonal.searchTorrentio({ kitsuId: 42, episode: 1 })],
+    ['tokyotosho', '<rss><channel></channel></rss>',
+      (seasonal) => seasonal.searchTokyoTosho({ q: 'Example' })],
+    ['tsukihime', '{"data":[]}',
+      (seasonal) => seasonal.searchTsukihime({ q: 'Example' })]
+  ]
+  for (const [label, body, invoke] of healthyEmptyResponses) {
+    const emptyTransport = createStrictAutoGrabTransport({
+      fetchImpl: async () => new Response(body, { status: 200 })
+    })
+    const emptyRun = emptyTransport.beginRun({ selftest: `healthy-empty-${label}` })
+    await invoke(emptyTransport.seasonal)
+    const emptyTrace = await emptyTransport.endRun(emptyRun)
+    assert.equal(emptyTrace.requests[0].error, null, `${label} valid empty envelope parses cleanly`)
+    assert.equal(emptyTrace.sourceHealth.verdict, 'healthy', `${label} valid empty remains measured`)
+  }
 
   // SeaDex, anime-relations, and bounded curated manifest hydration call global fetch
   // directly in production. The strict adapter must preserve their one-shot response while
@@ -1380,6 +1556,14 @@ export async function strictAutograbTransportSelftest () {
     assert.equal(runtimeRecord.attempts.length, 1)
     assert.equal(runtimeRecord.attempts[0].maxAttempts, 1)
     assert.equal(runtimeRecord.attempts[0].retryable, false)
+    assert.deepEqual(runtimeRecord.sourceValidation, {
+      version: 'seadex-source-validation-v1',
+      targetAnilistId: 42,
+      valid: true,
+      reason: null,
+      entryCount: 0
+    })
+    assert.equal(runtimeTrace.sourceHealth.verdict, 'healthy')
 
     const curatedRun = runtimeTransport.beginRun({ selftest: 'curated-runtime-input' })
     const curatedResponse = await globalThis.fetch('https://nyaa.si/download/42')
@@ -1531,8 +1715,28 @@ export async function strictAutograbTransportSelftest () {
     assert.equal(oneShotTrace.requests[0].error, 'HTTP 503')
     assert.equal(oneShotTrace.requests[0].attempts.length, 1)
     assert.equal(oneShotTrace.requests[0].attempts[0].retryable, false)
+    assert.deepEqual(oneShotTrace.sourceHealth.failures, [{
+      requestId: 1,
+      host: 'releases.moe',
+      reason: 'HTTP 503'
+    }])
   } finally {
     restoreOneShotFetch()
+  }
+
+  const wrongTargetTransport = createStrictAutoGrabTransport({
+    fetchImpl: async () => new Response('', { status: 200 }),
+    rawFetchImpl: async () => new Response('{"items":[{"alID":99,"expand":{"trs":[]}}]}', { status: 200 })
+  })
+  const restoreWrongTargetFetch = wrongTargetTransport.install({})
+  try {
+    const wrongTargetRun = wrongTargetTransport.beginRun({ selftest: 'seadex-wrong-target' })
+    await globalThis.fetch('https://releases.moe/api/collections/entries/records?filter=alID=42')
+    const wrongTargetTrace = await wrongTargetTransport.endRun(wrongTargetRun)
+    assert.equal(wrongTargetTrace.requests[0].sourceValidation.reason, 'response_target_mismatch')
+    assert.equal(wrongTargetTrace.sourceHealth.verdict, 'unproven')
+  } finally {
+    restoreWrongTargetFetch()
   }
 
   // An unexpected raw endpoint is still recorded, but its explicit nonzero count makes a
@@ -1638,7 +1842,7 @@ export async function strictAutograbTransportSelftest () {
   await new Promise((resolve) => setTimeout(resolve, 0))
   const retrySleepTrace = await retrySleepTransport.endRun(retrySleepRun)
   const retrySleepResult = await retrySleepSearch
-  assert.equal(retrySleepResult.ok, true)
+  assert.equal(retrySleepResult.ok, false)
   assert.equal(retrySleepCalls, 1, 'deadline abort prevents the scheduled second HTTP attempt')
   const retrySleepRequest = retrySleepTrace.requests[0]
   assert.equal(retrySleepRequest.attempts.length, 2)
@@ -1679,7 +1883,7 @@ export async function strictAutograbTransportSelftest () {
   await Promise.resolve()
   const pendingTrace = await pendingTransport.endRun(pendingRun)
   const pendingResult = await pendingSearch
-  assert.equal(pendingResult.ok, true, 'host client retains its production empty-result shape')
+  assert.equal(pendingResult.ok, false, 'host client exposes the production IPC failure shape')
   assert.equal(sawAbort, true)
   assert.equal(pendingTrace.requests.length, 1)
   const closed = pendingTrace.requests[0]
@@ -1690,6 +1894,7 @@ export async function strictAutograbTransportSelftest () {
   assert.equal(closed.attempts.length, 1)
   assert.equal(closed.attempts[0].error, 'cascade_deadline_aborted')
   assert.ok(closed.attempts[0].finishedAt)
+  assert.equal(pendingTrace.sourceHealth.verdict, 'unproven')
   await new Promise((resolve) => setTimeout(resolve, 0))
   assert.equal(JSON.stringify(pendingTransport.getTrace(pendingRun)), JSON.stringify(pendingTrace), 'closed trace cannot mutate later')
   return { trace, retryTrace, pendingTrace }

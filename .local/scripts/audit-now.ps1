@@ -15,7 +15,7 @@ param(
 $ErrorActionPreference = 'Stop'
 $root = Resolve-Path (Join-Path $PSScriptRoot '..\..')
 $dirPath = if ([IO.Path]::IsPathRooted($Dir)) { $Dir } else { Join-Path $root $Dir }
-$host.UI.RawUI.WindowTitle = "Shiru now — $(Split-Path $dirPath -Leaf)"
+$host.UI.RawUI.WindowTitle = "Shiru now - $(Split-Path $dirPath -Leaf)"
 
 $nodeArgs = @(
   '--experimental-default-type=module',

@@ -10,7 +10,7 @@
  *
  * This predates the immutable accepted ledger. Its replay is useful for local regression
  * diagnosis, but it cannot prove that a benchmark's matches are real or that AutoGrab would
- * select the row. Use `pnpm report:seasonal-benchmark -- --dir <run> --expect 1000 --strict`
+ * select the row. Use `pnpm report:seasonal-benchmark -- --dir <run> --require-mal-universe --expect <N>`
  * for the auditable headline; that command rejects capped/legacy rows and independently
  * replays every persisted accepted candidate against its frozen target snapshot.
  *

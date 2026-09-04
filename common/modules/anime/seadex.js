@@ -42,7 +42,51 @@ export function resetSeadexCacheForTest () {
  * @property {string} url
  * @property {string} created
  * @property {{ name: string, length: number }[]} files
+ * @property {number} sourceAnilistId
  */
+
+/**
+ * Validate an ID-filtered SeaDex response and flatten its torrent rows.
+ *
+ * `null` means the response cannot prove it belongs to the requested AniList ID. An empty
+ * array is a valid, identity-bound response with no torrents.
+ *
+ * @param {any} data
+ * @param {number} anilistId
+ * @returns {SeaDexTorrentMeta[] | null}
+ */
+export function seadexTorrentsFromResponse (data, anilistId) {
+  const id = Number(anilistId)
+  if (!Number.isSafeInteger(id) || id <= 0) return null
+  const entries = Array.isArray(data?.items) ? data.items : null
+  // `filter=alID=...` is only a request, not proof that the service honoured it. Reject the
+  // whole response if even one record omits or contradicts that identity; otherwise a bad
+  // upstream/cache response could be relabelled with the requested show by the caller.
+  if (!entries || entries.some((entry) => Number(entry?.alID) !== id)) return null
+
+  /** @type {SeaDexTorrentMeta[]} */
+  const torrents = []
+  for (const entry of entries) {
+    for (const tr of entry?.expand?.trs || []) {
+      const infoHash = String(tr.infoHash || '').toLowerCase().trim()
+      if (!infoHash || infoHash.includes('<redacted>') || infoHash.includes('redacted')) continue
+      torrents.push({
+        infoHash,
+        isBest: !!tr.isBest,
+        releaseGroup: String(tr.releaseGroup || '').trim(),
+        dualAudio: !!tr.dualAudio,
+        tracker: String(tr.tracker || '').trim(),
+        url: String(tr.url || '').trim(),
+        created: String(tr.created || ''),
+        sourceAnilistId: id,
+        files: Array.isArray(tr.files)
+          ? tr.files.map((f) => ({ name: String(f?.name || ''), length: Number(f?.length) || 0 }))
+          : []
+      })
+    }
+  }
+  return torrents
+}
 
 /**
  * @param {number} anilistId
@@ -68,25 +112,10 @@ export async function fetchSeadexTorrents (anilistId) {
       return cached?.torrents || []
     }
     const data = await res.json()
-    /** @type {SeaDexTorrentMeta[]} */
-    const torrents = []
-    for (const entry of data?.items || []) {
-      for (const tr of entry?.expand?.trs || []) {
-        const infoHash = String(tr.infoHash || '').toLowerCase().trim()
-        if (!infoHash || infoHash.includes('<redacted>') || infoHash.includes('redacted')) continue
-        torrents.push({
-          infoHash,
-          isBest: !!tr.isBest,
-          releaseGroup: String(tr.releaseGroup || '').trim(),
-          dualAudio: !!tr.dualAudio,
-          tracker: String(tr.tracker || '').trim(),
-          url: String(tr.url || '').trim(),
-          created: String(tr.created || ''),
-          files: Array.isArray(tr.files)
-            ? tr.files.map((f) => ({ name: String(f?.name || ''), length: Number(f?.length) || 0 }))
-            : []
-        })
-      }
+    const torrents = seadexTorrentsFromResponse(data, id)
+    if (!torrents) {
+      debug(`SeaDex identity mismatch for alID=${id}`)
+      return []
     }
     // A stale continuation must not repopulate an entry that an independent strict replay
     // just cleared. Returning an empty old result is safer than smuggling its SeaDex facts
@@ -215,7 +244,8 @@ export async function searchSeadexTorrentResults (options) {
       trusted: true,
       seadex: true,
       seadexBest: !!tr.isBest,
-      qualityScore: tr.isBest ? 200 : 150
+      qualityScore: tr.isBest ? 200 : 150,
+      sourceAnilistId: tr.sourceAnilistId
     })
 
     if (nyaaUrl) {

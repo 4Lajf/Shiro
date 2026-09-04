@@ -26,15 +26,22 @@ function decode (s) {
     .trim()
 }
 
+function invalidTokyoToshoResponse () {
+  const error = new Error('invalid_tokyotosho_rss_response')
+  error.code = 'INVALID_PROVIDER_RESPONSE'
+  return error
+}
+
 /**
  * @param {string} xml
  * @returns {import('../../../../common/modules/seasonal/grab/types.js').NyaaItem[]}
  */
 export function parseTokyoToshoFeed (xml) {
-  if (!xml || typeof xml !== 'string') return []
+  if (!xml || typeof xml !== 'string') throw invalidTokyoToshoResponse()
   /** @type {any[]} */
   const out = []
-  for (const block of xml.split('<item>').slice(1)) {
+  const blocks = xml.split('<item>').slice(1)
+  for (const block of blocks) {
     const title = decode(tag(block, 'title'))
     if (!title) continue
     const link = decode(tag(block, 'link'))
@@ -45,6 +52,7 @@ export function parseTokyoToshoFeed (xml) {
       (description.match(/\b([0-9a-f]{40})\b/i) || [])[1] ||
       ''
     ).toLowerCase()
+    if (!link && !infoHash) continue
     const size = (description.match(/Size:\s*([\d.]+\s*[KMGT]i?B)/i) || [])[1] || ''
     out.push({
       title,
@@ -63,6 +71,14 @@ export function parseTokyoToshoFeed (xml) {
       host: 'tokyotosho',
       releaseGroup: ''
     })
+  }
+  const validEnvelope = /<rss(?:\s|>)/i.test(xml) &&
+    /<channel(?:\s|>)/i.test(xml) &&
+    /<\/channel\s*>/i.test(xml) &&
+    /<\/rss\s*>/i.test(xml)
+  if (!validEnvelope || out.length !== blocks.length ||
+      (out.length === 0 && /<item(?:\s|>)/i.test(xml))) {
+    throw invalidTokyoToshoResponse()
   }
   return out
 }

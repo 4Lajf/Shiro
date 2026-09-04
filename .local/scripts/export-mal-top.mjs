@@ -26,8 +26,6 @@
  *   … --limit 10000                 how many MAL ids to take (default 10000)
  *   … --progress <dir>              default .local/downloads/mal-top-coverage
  *   … --out <file>                  default <progress>/library-all.json
- *   … --refresh                     re-crawl instead of reusing the cached pages
- *   … --source mal                 direct MAL only
  *
  * Then probe it with the ordinary audit:
  *   node --import ./scripts/shiru-node-hooks.mjs ./.local/scripts/library-search-audit.mjs \
@@ -45,6 +43,7 @@ import crypto from 'node:crypto'
 import assert from 'node:assert/strict'
 import os from 'node:os'
 import { fileURLToPath } from 'node:url'
+import { acquireStrictBenchmarkLock } from './strict-benchmark-lock.mjs'
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url))
 const ROOT = path.resolve(__dirname, '..')
@@ -54,40 +53,52 @@ const UA = 'Shiru-MAL-Top-Export/1.0'
 // Keep this in lockstep with library-search-audit.mjs.  The certified probe refuses an
 // export without typed AniList relations because source material titles cannot safely
 // participate in a torrent sibling oracle.
-const LIBRARY_SCHEMA_VERSION = 'audit-library-v4-certified-mal-universe'
+const LIBRARY_SCHEMA_VERSION = 'audit-library-v5-certified-mal-universe'
 // A response checkpoint is only safe when it proves the exact GraphQL projection that the
-// certified runner consumes.  The v1 cache predates typed relation nodes and end dates, so
-// it must never be silently reused for a strict corpus.
-const ANILIST_BATCH_CACHE_VERSION = 2
+// certified runner consumes. V1 predates typed relations; v2 stored only a normalized first
+// page and could hide a second candidate. V3 retains the exhaustive raw candidate response.
+const ANILIST_BATCH_CACHE_VERSION = 3
 const ANILIST_MEDIA_PROJECTION = 'media-fields-v2-typed-relations-status-end-date'
 const ANILIST_RELEASE_STATUSES = new Set(['FINISHED', 'RELEASING', 'NOT_YET_RELEASED', 'CANCELLED', 'HIATUS'])
+const ANILIST_PAGE_SIZE = 50
+const ANILIST_MAX_MAPPING_PAGES = 20
 const MAL_RANKING_CACHE_VERSION = 3
 const MAL_RANKING_ORDER = 'mal_page_order_first_seen_unique'
 const ANIZIP_FALLBACK_CACHE_VERSION = 1
 const MAL_PAGE_SIZE = 50
 const DEDUP_BUDGET_EXIT_CODE = 4
+const TRANSIENT_UPSTREAM_EXIT_CODE = 75
+const UPSTREAM_REQUEST_TIMEOUT_MS = 45_000
 // A moving page boundary can repeat a handful of IDs. We look beyond the nominal cutoff only
 // enough to replace those repeats; otherwise a bad source could silently turn "top 10k" into an
 // arbitrary deep crawl. Ten percent is deliberately generous for the observed boundary drift.
 const MAL_DEDUP_OVERFETCH_RANKS = (limit) => Math.max(MAL_PAGE_SIZE, Math.ceil(limit * 0.1))
 
 function parseArgs (argv) {
-  const out = { limit: 10_000, progress: '', out: '', refresh: false, source: 'mal', selftest: false }
+  const out = { limit: 10_000, progress: '', out: '', selftest: false }
+  const valueAfter = (flag, index) => {
+    if (index + 1 >= argv.length || String(argv[index + 1]).startsWith('--')) {
+      throw new Error(`${flag} requires a value`)
+    }
+    return argv[index + 1]
+  }
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i]
     if (a === '--limit') {
-      const limit = Number(argv[++i])
+      const limit = Number(valueAfter(a, i))
+      i++
       if (!Number.isSafeInteger(limit) || limit < 1) throw new Error('--limit must be a positive integer')
       out.limit = limit
     }
-    else if (a === '--progress') out.progress = path.resolve(argv[++i] || '')
-    else if (a === '--out') out.out = path.resolve(argv[++i] || '')
-    else if (a === '--refresh') out.refresh = true
-    else if (a === '--source') out.source = String(argv[++i] || 'mal').toLowerCase()
+    else if (a === '--progress') {
+      out.progress = path.resolve(valueAfter(a, i))
+      i++
+    } else if (a === '--out') {
+      out.out = path.resolve(valueAfter(a, i))
+      i++
+    }
     else if (a === '--selftest') out.selftest = true
-  }
-  if (out.source !== 'mal') {
-    throw new Error('--source must be mal (the top benchmark uses direct MyAnimeList only)')
+    else throw new Error(`Unknown argument: ${a}`)
   }
   if (!out.progress) out.progress = path.join(ROOT, 'downloads', 'mal-top-coverage')
   if (!out.out) out.out = path.join(out.progress, 'library-all.json')
@@ -96,6 +107,30 @@ function parseArgs (argv) {
 
 function sleep (ms) {
   return new Promise((r) => setTimeout(r, ms))
+}
+
+function assertExporterLaunchLease (progressDir) {
+  const root = path.resolve(progressDir)
+  const lockPath = path.join(root, 'benchmark-launch.lock')
+  if (!fs.existsSync(lockPath)) return
+  let lock
+  try {
+    lock = JSON.parse(fs.readFileSync(lockPath, 'utf8'))
+  } catch {
+    throw new Error(`MAL export refused: unreadable benchmark launch lease at ${lockPath}`)
+  }
+  const inheritedToken = String(process.env.SHIRU_BENCHMARK_LAUNCH_TOKEN || '')
+  if (lock?.version !== 'benchmark-launch-lock-v1' || lock?.owner !== 'benchmark_job' ||
+      path.resolve(String(lock?.progressDir || '')) !== root || !inheritedToken || lock?.token !== inheritedToken) {
+    throw new Error(`MAL export refused: another benchmark launch owns ${lockPath}`)
+  }
+}
+
+class TransientUpstreamError extends Error {
+  constructor (message, options = {}) {
+    super(message, options)
+    this.name = 'TransientUpstreamError'
+  }
 }
 
 function readToken () {
@@ -111,10 +146,11 @@ async function fetchJson (url, { retries = 8, headers = {}, notFoundReceipt = nu
     let res
     try {
       res = await fetch(url, {
-        headers: { Accept: 'application/json', 'User-Agent': UA, ...headers }
+        headers: { Accept: 'application/json', 'User-Agent': UA, ...headers },
+        signal: AbortSignal.timeout(UPSTREAM_REQUEST_TIMEOUT_MS)
       })
     } catch (error) {
-      if (attempt >= retries) throw new Error(`Network error fetching ${url}: ${error?.message || error}`)
+      if (attempt >= retries) throw new TransientUpstreamError(`Network error fetching ${url}: ${error?.message || error}`, { cause: error })
       const wait = Math.min(90_000, 1500 * (2 ** attempt))
       console.warn(`  network error ${url} — sleep ${Math.round(wait / 1000)}s (attempt ${attempt + 1}/${retries})`)
       await sleep(wait)
@@ -131,12 +167,15 @@ async function fetchJson (url, { retries = 8, headers = {}, notFoundReceipt = nu
     }
     if (!res.ok) {
       const body = await res.text().catch(() => '')
+      if (res.status === 429 || res.status >= 500) {
+        throw new TransientUpstreamError(`HTTP ${res.status} ${url}: ${body.slice(0, 200)}`)
+      }
       throw new Error(`HTTP ${res.status} ${url}: ${body.slice(0, 200)}`)
     }
     try {
       return await res.json()
     } catch (error) {
-      if (attempt >= retries) throw new Error(`Invalid JSON from ${url}: ${error?.message || error}`)
+      if (attempt >= retries) throw new TransientUpstreamError(`Invalid JSON from ${url}: ${error?.message || error}`, { cause: error })
       const wait = Math.min(90_000, 1500 * (2 ** attempt))
       console.warn(`  invalid JSON ${url} — sleep ${Math.round(wait / 1000)}s (attempt ${attempt + 1}/${retries})`)
       await sleep(wait)
@@ -151,10 +190,11 @@ async function alGraphql (token, query, variables = {}, { retries = 8 } = {}) {
       res = await fetch('https://graphql.anilist.co', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json', Accept: 'application/json', Authorization: token },
-        body: JSON.stringify({ query, variables })
+        body: JSON.stringify({ query, variables }),
+        signal: AbortSignal.timeout(UPSTREAM_REQUEST_TIMEOUT_MS)
       })
     } catch (e) {
-      if (attempt >= retries) throw e
+      if (attempt >= retries) throw new TransientUpstreamError(`AniList network error: ${e?.message || e}`, { cause: e })
       const wait = Math.min(90_000, 2500 * (2 ** attempt))
       console.warn(`  AniList network error — sleep ${Math.round(wait / 1000)}s (attempt ${attempt + 1}/${retries})`)
       await sleep(wait)
@@ -170,7 +210,11 @@ async function alGraphql (token, query, variables = {}, { retries = 8 } = {}) {
       await sleep(wait)
       continue
     }
+    if (res.status === 429 || res.status >= 500 || /too many requests/i.test(errMsg)) {
+      throw new TransientUpstreamError(`AniList GraphQL failed: ${errMsg || res.status}`)
+    }
     if (!res.ok || json?.errors?.length) throw new Error(`AniList GraphQL failed: ${errMsg || res.status}`)
+    if (!json || typeof json !== 'object') throw new TransientUpstreamError('AniList GraphQL returned invalid JSON')
     return json
   }
 }
@@ -470,7 +514,10 @@ async function fetchMalTopPage (url, parseOptions) {
   let lastEvidence = null
   for (let attempt = 0; attempt < 5; attempt++) {
     try {
-      const res = await fetch(url, { headers: { 'User-Agent': UA, Accept: 'text/html' } })
+      const res = await fetch(url, {
+        headers: { 'User-Agent': UA, Accept: 'text/html' },
+        signal: AbortSignal.timeout(UPSTREAM_REQUEST_TIMEOUT_MS)
+      })
       const html = await res.text()
       lastEvidence = malResponseEvidence(url, res, html, null)
       if (res.status === 429 || res.status >= 500) throw new Error(`HTTP ${res.status}`)
@@ -556,55 +603,67 @@ function hasCompleteAniListMedia (media) {
   })
 }
 
-/** Every cached/live batch must be a subset of precisely the request it claims to answer. */
-function validAniListBatchMedia (media, ids, { identityField }) {
+/** Every cached/live row must belong to its request; exact-id reads can also require completeness. */
+function validAniListBatchMedia (media, ids, {
+  identityField,
+  allowDuplicateIdentities = false,
+  requireEveryRequestedIdentity = false
+}) {
   if (!Array.isArray(media)) return false
   const allowed = new Set(ids.map(Number))
-  const seen = new Set()
-  return media.every((entry) => {
+  const seenIdentities = new Set()
+  const seenMediaIds = new Set()
+  const valid = media.every((entry) => {
     const identity = Number(entry?.[identityField])
+    const mediaId = Number(entry?.id)
     if (!hasCompleteAniListMedia(entry) || !Number.isSafeInteger(identity) || identity <= 0 ||
-        !allowed.has(identity) || seen.has(identity)) return false
-    seen.add(identity)
+        !allowed.has(identity) || seenMediaIds.has(mediaId) ||
+        (!allowDuplicateIdentities && seenIdentities.has(identity))) return false
+    seenMediaIds.add(mediaId)
+    seenIdentities.add(identity)
     return true
   })
+  return valid && (!requireEveryRequestedIdentity ||
+    (seenIdentities.size === allowed.size && [...allowed].every((id) => seenIdentities.has(id))))
 }
 
 /**
  * An `idMal_in` response is a convenience lookup, not an authority to pick one of two
- * candidates.  Preserve only a unique, complete response for each requested MAL id.
- * An absent id is an ordinary miss; an ambiguous or incomplete id is deliberately left
- * unresolved so the pinned ani.zip bridge plus an exact AniList-id fetch can verify it.
- * A response that cannot be tied to this request is still a protocol failure.
+ * candidates. Preserve a unique result as a target, an absent id as a fallback candidate,
+ * and every 1:N result as an explicit ambiguity. A response that cannot be tied to this
+ * request is still a protocol failure.
  */
 function usableAniListByMalMedia (media, ids) {
-  if (!Array.isArray(media)) return null
+  const validationOptions = { identityField: 'idMal', allowDuplicateIdentities: true }
+  if (!validAniListBatchMedia(media, ids, validationOptions)) return null
   const requested = [...new Set(ids.map(Number))]
-  const allowed = new Set(requested)
   /** @type {Map<number, any[]>} */
   const candidatesByMal = new Map()
   for (const entry of media) {
     const malId = Number(entry?.idMal)
-    if (!Number.isSafeInteger(malId) || malId <= 0 || !allowed.has(malId)) return null
     const candidates = candidatesByMal.get(malId) || []
     candidates.push(entry)
     candidatesByMal.set(malId, candidates)
   }
   const usable = []
-  const rerouteMalIds = []
+  const ambiguous = []
   for (const malId of requested) {
     const candidates = candidatesByMal.get(malId) || []
     if (!candidates.length) continue
-    if (candidates.length !== 1 || !hasCompleteAniListMedia(candidates[0])) {
-      rerouteMalIds.push(malId)
+    if (candidates.length !== 1) {
+      ambiguous.push({
+        malId,
+        candidates: [...candidates].sort((left, right) => Number(left.id) - Number(right.id))
+      })
       continue
     }
     usable.push(candidates[0])
   }
-  return { media: usable, rerouteMalIds }
+  return { media: usable, ambiguous }
 }
 
-function readCachedAniListBatch (file, ids, { kind, identityField }) {
+function readCachedAniListBatch (file, ids, options) {
+  const { kind, identityField, paginated = false } = options
   try {
     const cached = JSON.parse(fs.readFileSync(file, 'utf8'))
     if (
@@ -613,20 +672,27 @@ function readCachedAniListBatch (file, ids, { kind, identityField }) {
       cached?.fieldsSha256 !== ANILIST_MEDIA_FIELDS_SHA256 ||
       cached?.kind !== kind ||
       cached?.identityField !== identityField ||
+      cached?.exhaustive !== true ||
+      !Number.isSafeInteger(cached?.pageCount) || cached.pageCount < 1 ||
       !Array.isArray(cached.ids) ||
       cached.ids.length !== ids.length ||
       !cached.ids.every((id, i) => Number(id) === Number(ids[i])) ||
       !Array.isArray(cached.media)
     ) return null
-    if (!validAniListBatchMedia(cached.media, ids, { identityField })) return null
-    return cached.media
+    if (!validAniListBatchMedia(cached.media, ids, options)) return null
+    if (paginated && cached.pageCount !== Math.floor(cached.media.length / ANILIST_PAGE_SIZE) + 1) return null
+    if (!paginated && cached.pageCount !== 1) return null
+    return { media: cached.media, pageCount: cached.pageCount }
   } catch {
     return null
   }
 }
 
-function writeCachedAniListBatch (file, ids, media, { kind, identityField }) {
-  if (!validAniListBatchMedia(media, ids, { identityField })) {
+function writeCachedAniListBatch (file, ids, media, options, pageCount = 1) {
+  const { kind, identityField, paginated = false } = options
+  if (!validAniListBatchMedia(media, ids, options) || !Number.isSafeInteger(pageCount) || pageCount < 1 ||
+      (paginated && pageCount !== Math.floor(media.length / ANILIST_PAGE_SIZE) + 1) ||
+      (!paginated && pageCount !== 1)) {
     throw new Error(`Refusing to cache malformed AniList ${kind} batch.`)
   }
   const tmp = `${file}.${process.pid}.tmp`
@@ -637,6 +703,8 @@ function writeCachedAniListBatch (file, ids, media, { kind, identityField }) {
     fieldsSha256: ANILIST_MEDIA_FIELDS_SHA256,
     kind,
     identityField,
+    exhaustive: true,
+    pageCount,
     savedAt: new Date().toISOString(),
     ids,
     media
@@ -647,46 +715,67 @@ function writeCachedAniListBatch (file, ids, media, { kind, identityField }) {
 async function fetchAniListByMalIds (token, malIds, cacheDir = '') {
   /** @type {Map<number, any>} */
   const byMal = new Map()
-  const chunk = 50
+  /** @type {Map<number, any[]>} */
+  const ambiguousByMal = new Map()
+  const chunk = ANILIST_PAGE_SIZE
   const batches = Math.ceil(malIds.length / chunk)
   for (let i = 0; i < malIds.length; i += chunk) {
     const slice = malIds.slice(i, i + chunk)
     const n = Math.floor(i / chunk) + 1
-    const cacheOptions = { kind: 'mal', identityField: 'idMal' }
+    const cacheOptions = {
+      kind: 'mal',
+      identityField: 'idMal',
+      allowDuplicateIdentities: true,
+      paginated: true
+    }
     const cacheFile = cacheDir ? batchCachePath(cacheDir, slice, n, cacheOptions.kind) : ''
-    let media = cacheFile ? readCachedAniListBatch(cacheFile, slice, cacheOptions) : null
-    const fromCache = !!media
-    if (!media) {
-      const res = await alGraphql(token, `
-        query ($ids: [Int]) {
-          Page(page: 1, perPage: 50) {
-            media(idMal_in: $ids, type: ANIME) { ${MEDIA_FIELDS} }
+    let cached = cacheFile ? readCachedAniListBatch(cacheFile, slice, cacheOptions) : null
+    const fromCache = !!cached
+    if (!cached) {
+      const media = []
+      let pageCount = 0
+      for (let page = 1; page <= ANILIST_MAX_MAPPING_PAGES; page++) {
+        const res = await alGraphql(token, `
+          query ($ids: [Int], $page: Int!) {
+            Page(page: $page, perPage: ${ANILIST_PAGE_SIZE}) {
+              media(idMal_in: $ids, type: ANIME) { ${MEDIA_FIELDS} }
+            }
           }
+        `, { ids: slice, page })
+        const pageMedia = res?.data?.Page?.media
+        if (!Array.isArray(pageMedia) || pageMedia.length > ANILIST_PAGE_SIZE) {
+          throw new TransientUpstreamError(`AniList batch ${n}/${batches} page ${page} returned a malformed response; retry export.`)
         }
-      `, { ids: slice })
-      const normalized = usableAniListByMalMedia(res.data?.Page?.media || [], slice)
-      if (!normalized) {
-        throw new Error(`AniList batch ${n}/${batches} returned out-of-request or identity-less media; retry export.`)
-      }
-      media = normalized.media
-      if (normalized.rerouteMalIds.length) {
-        const sample = normalized.rerouteMalIds.slice(0, 8).join(', ')
-        console.warn(`  AniList batch ${n}/${batches} returned ambiguous or incomplete metadata for MAL ${sample}${normalized.rerouteMalIds.length > 8 ? ', …' : ''}; routing only those IDs through ani.zip.`)
+        media.push(...pageMedia)
+        pageCount = page
+        if (pageMedia.length < ANILIST_PAGE_SIZE) break
+        if (page === ANILIST_MAX_MAPPING_PAGES) {
+          throw new TransientUpstreamError(`AniList batch ${n}/${batches} exceeded ${ANILIST_MAX_MAPPING_PAGES} mapping pages; refusing a truncated identity set.`)
+        }
+        await sleep(700)
       }
       if (!validAniListBatchMedia(media, slice, cacheOptions)) {
-        throw new Error(`AniList batch ${n}/${batches} produced invalid normalized metadata; retry export.`)
+        throw new TransientUpstreamError(`AniList batch ${n}/${batches} returned incomplete, out-of-request, or duplicate media records; retry export.`)
       }
-      if (cacheFile) writeCachedAniListBatch(cacheFile, slice, media, cacheOptions)
+      cached = { media, pageCount }
+      if (cacheFile) writeCachedAniListBatch(cacheFile, slice, media, cacheOptions, pageCount)
     }
-    for (const m of media) {
+    const normalized = usableAniListByMalMedia(cached.media, slice)
+    if (!normalized) {
+      throw new TransientUpstreamError(`AniList batch ${n}/${batches} contains invalid exhaustive MAL candidates; retry export.`)
+    }
+    for (const m of normalized.media) {
       if (m?.idMal) byMal.set(Number(m.idMal), m)
     }
+    for (const ambiguity of normalized.ambiguous) {
+      ambiguousByMal.set(Number(ambiguity.malId), ambiguity.candidates)
+    }
     if (n % 10 === 0 || n === batches) {
-      console.log(`  AniList batch ${n}/${batches} · mapped=${byMal.size}/${malIds.length}${fromCache ? ' (checkpoint)' : ''}`)
+      console.log(`  AniList batch ${n}/${batches} · mapped=${byMal.size}/${malIds.length} · ambiguous=${ambiguousByMal.size}${fromCache ? ' (checkpoint)' : ''}`)
     }
     if (!fromCache && i + chunk < malIds.length) await sleep(700)
   }
-  return byMal
+  return { mapped: byMal, ambiguous: ambiguousByMal }
 }
 
 /**
@@ -698,30 +787,36 @@ async function fetchAniListByMalIds (token, malIds, cacheDir = '') {
 async function fetchAniListByIds (token, anilistIds, cacheDir = '') {
   /** @type {Map<number, any>} */
   const byId = new Map()
-  const chunk = 50
+  const chunk = ANILIST_PAGE_SIZE
   const batches = Math.ceil(anilistIds.length / chunk)
   for (let i = 0; i < anilistIds.length; i += chunk) {
     const slice = anilistIds.slice(i, i + chunk)
     const n = Math.floor(i / chunk) + 1
-    const cacheOptions = { kind: 'anilist', identityField: 'id' }
+    const cacheOptions = {
+      kind: 'anilist',
+      identityField: 'id',
+      requireEveryRequestedIdentity: true,
+      paginated: false
+    }
     const cacheFile = cacheDir ? batchCachePath(cacheDir, slice, n, cacheOptions.kind) : ''
-    let media = cacheFile ? readCachedAniListBatch(cacheFile, slice, cacheOptions) : null
-    const fromCache = !!media
-    if (!media) {
+    let cached = cacheFile ? readCachedAniListBatch(cacheFile, slice, cacheOptions) : null
+    const fromCache = !!cached
+    if (!cached) {
       const res = await alGraphql(token, `
         query ($ids: [Int]) {
-          Page(page: 1, perPage: 50) {
+          Page(page: 1, perPage: ${ANILIST_PAGE_SIZE}) {
             media(id_in: $ids, type: ANIME) { ${MEDIA_FIELDS} }
           }
         }
       `, { ids: slice })
-      media = res.data?.Page?.media || []
+      const media = res?.data?.Page?.media
       if (!validAniListBatchMedia(media, slice, cacheOptions)) {
-        throw new Error(`AniList fallback-metadata batch ${n}/${batches} returned incomplete, out-of-request, or duplicate strict metadata; retry export.`)
+        throw new TransientUpstreamError(`AniList fallback-metadata batch ${n}/${batches} returned incomplete, out-of-request, or duplicate strict metadata; retry export.`)
       }
-      if (cacheFile) writeCachedAniListBatch(cacheFile, slice, media, cacheOptions)
+      cached = { media, pageCount: 1 }
+      if (cacheFile) writeCachedAniListBatch(cacheFile, slice, media, cacheOptions, 1)
     }
-    for (const mediaEntry of media) {
+    for (const mediaEntry of cached.media) {
       if (mediaEntry?.id) byId.set(Number(mediaEntry.id), mediaEntry)
     }
     console.log(`  AniList fallback metadata batch ${n}/${batches} · pinned=${byId.size}/${anilistIds.length}${fromCache ? ' (checkpoint)' : ''}`)
@@ -814,6 +909,16 @@ function writeCachedAnizipResolution (cacheDir, record) {
   fs.renameSync(tmp, file)
 }
 
+function anizipFallbackTransportError (malId, error) {
+  // fetchJson has already classified exhausted 429/5xx/network/timeout retries. Preserve
+  // that class so the launcher receives exit 75 and resumes the checkpoint later.
+  if (error instanceof TransientUpstreamError) return error
+  return new Error(
+    `ani.zip resolver transport failed for MAL ${malId}; aborting rather than mark it unmapped: ${error?.message || error}`,
+    { cause: error }
+  )
+}
+
 /**
  * Ani.zip is a fallback identity resolver, not an availability hint. Every requested MAL id
  * ends in a hash-pinned mapped/unmapped response, while a transport failure aborts the export
@@ -837,7 +942,7 @@ async function anizipFallback (malIds, cacheDir = '') {
           notFoundReceipt: anizipHttpNotFoundReceipt
         })
       } catch (error) {
-        throw new Error(`ani.zip resolver transport failed for MAL ${malId}; aborting rather than mark it unmapped: ${error?.message || error}`)
+        throw anizipFallbackTransportError(malId, error)
       }
       record = anizipResolutionRecord(malId, response)
       writeCachedAnizipResolution(cacheDir, record)
@@ -862,7 +967,7 @@ async function anizipFallback (malIds, cacheDir = '') {
  * of every entry regardless (`probeEpisode` is a constant), so a synthetic list status only
  * has to be one that means "not started".
  */
-function entryFromAni (m, popularity, { malIdentityEvidence = null } = {}) {
+function entryFromAni (m, popularity, { malMapping = null } = {}) {
   return {
     id: m.id,
     idMal: m.idMal ?? popularity.malId ?? null,
@@ -884,10 +989,8 @@ function entryFromAni (m, popularity, { malIdentityEvidence = null } = {}) {
     startDate: m.startDate || null,
     endDate: m.endDate || null,
     relations: m.relations || null,
-    // Any fallback mapping carries the exact ani.zip response which bridged this MAL row to
-    // its immutable AniList id. This remains useful even when the exact AniList record also
-    // publishes idMal: it records the explicit fallback identity path.
-    malIdentityEvidence,
+    // Every ranked MAL target names the route that established its AniList identity.
+    malMapping,
     // Kept so a coverage report can bucket by popularity — a miss in the top 100 and a miss
     // at 9,800 are not the same result and should never average together silently.
     malRank: popularity.rank,
@@ -897,12 +1000,14 @@ function entryFromAni (m, popularity, { malIdentityEvidence = null } = {}) {
   }
 }
 
-function fallbackMalIdentityEvidence (hit, row, media) {
+function aniZipMappingEvidence (hit, row, media) {
   const response = hit?.mappings
   const malId = Number(row?.malId)
   const anilistId = Number(media?.id)
+  const mappedMalId = Number(response?.mappings?.mal_id)
   const mappedId = Number(response?.mappings?.anilist_id)
-  if (!Number.isSafeInteger(malId) || malId <= 0 || !Number.isSafeInteger(anilistId) || anilistId <= 0 || mappedId !== anilistId) {
+  if (!Number.isSafeInteger(malId) || malId <= 0 || !Number.isSafeInteger(anilistId) || anilistId <= 0 ||
+      mappedMalId !== malId || mappedId !== anilistId) {
     throw new Error(`ani.zip fallback identity malformed for MAL ${String(row?.malId || 'unknown')}`)
   }
   return {
@@ -915,12 +1020,104 @@ function fallbackMalIdentityEvidence (hit, row, media) {
   }
 }
 
+function nativeMalMapping (row, media) {
+  const malId = Number(row?.malId)
+  const anilistId = Number(media?.id)
+  if (!Number.isSafeInteger(malId) || malId <= 0 || !Number.isSafeInteger(anilistId) || anilistId <= 0 ||
+      Number(media?.idMal) !== malId) {
+    throw new Error(`AniList native MAL identity malformed for MAL ${String(row?.malId || 'unknown')}`)
+  }
+  const candidate = { id: anilistId, idMal: Number(media.idMal) }
+  return {
+    version: 'mal-mapping-v1',
+    status: 'mapped',
+    route: 'anilist_idMal_unique',
+    malId,
+    anilistId,
+    evidence: {
+      version: 'anilist-idmal-unique-v1',
+      source: 'anilist_idMal_in_exhaustive',
+      candidate,
+      candidateSha256: crypto.createHash('sha256').update(JSON.stringify(candidate)).digest('hex')
+    }
+  }
+}
+
+function fallbackMalMapping (hit, row, media) {
+  const evidence = aniZipMappingEvidence(hit, row, media)
+  return {
+    version: 'mal-mapping-v1',
+    status: 'mapped',
+    route: 'ani_zip_unique',
+    malId: evidence.malId,
+    anilistId: evidence.anilistId,
+    evidence
+  }
+}
+
+function validMalMapping (mapping, entry) {
+  const malId = Number(entry?.idMal)
+  const anilistId = Number(entry?.id)
+  if (!Number.isSafeInteger(malId) || malId <= 0 || !Number.isSafeInteger(anilistId) || anilistId <= 0 ||
+      mapping?.version !== 'mal-mapping-v1' || mapping?.status !== 'mapped' ||
+      Number(mapping?.malId) !== malId || Number(mapping?.anilistId) !== anilistId) return false
+  const evidence = mapping?.evidence
+  if (mapping?.route === 'anilist_idMal_unique') {
+    const candidate = evidence?.candidate
+    return evidence?.version === 'anilist-idmal-unique-v1' &&
+      evidence?.source === 'anilist_idMal_in_exhaustive' &&
+      Number(candidate?.id) === anilistId && Number(candidate?.idMal) === malId &&
+      evidence?.candidateSha256 === crypto.createHash('sha256').update(JSON.stringify(candidate)).digest('hex')
+  }
+  if (mapping?.route !== 'ani_zip_unique' || evidence?.version !== 'ani-zip-mapping-v1') return false
+  return evidence.endpoint === `${ANIZIP}/mappings?mal_id=${malId}` &&
+    evidence.responseSha256 === crypto.createHash('sha256').update(JSON.stringify(evidence.response)).digest('hex') &&
+    Number(evidence.response?.mappings?.mal_id) === malId &&
+    Number(evidence.response?.mappings?.anilist_id) === anilistId
+}
+
+function anilistAmbiguityRecord (malId, candidates) {
+  const id = Number(malId)
+  const ordered = [...(Array.isArray(candidates) ? candidates : [])]
+    .sort((left, right) => Number(left?.id) - Number(right?.id))
+  if (!Number.isSafeInteger(id) || id <= 0 || ordered.length < 2 ||
+      !validAniListBatchMedia(ordered, [id], { identityField: 'idMal', allowDuplicateIdentities: true })) {
+    throw new Error(`AniList ambiguity evidence malformed for MAL ${String(malId || 'unknown')}`)
+  }
+  return {
+    version: 'anilist-idmal-ambiguity-v1',
+    source: 'anilist_idMal_in_exhaustive',
+    outcome: 'ambiguous',
+    malId: id,
+    reason: 'anilist_idMal_one_to_many',
+    candidateIds: ordered.map((candidate) => Number(candidate.id)),
+    candidatesSha256: crypto.createHash('sha256').update(JSON.stringify(ordered)).digest('hex'),
+    candidates: ordered
+  }
+}
+
+function validAnilistAmbiguityRecord (record, malId) {
+  const candidates = record?.candidates
+  const candidateIds = Array.isArray(candidates) ? candidates.map((candidate) => Number(candidate?.id)) : []
+  return record?.version === 'anilist-idmal-ambiguity-v1' &&
+    record?.source === 'anilist_idMal_in_exhaustive' &&
+    record?.outcome === 'ambiguous' &&
+    Number(record?.malId) === Number(malId) &&
+    record?.reason === 'anilist_idMal_one_to_many' &&
+    Array.isArray(candidates) && candidates.length > 1 &&
+    validAniListBatchMedia(candidates, [malId], { identityField: 'idMal', allowDuplicateIdentities: true }) &&
+    Array.isArray(record?.candidateIds) && record.candidateIds.length === candidateIds.length &&
+    record.candidateIds.every((id, index) => Number(id) === candidateIds[index]) &&
+    record?.candidatesSha256 === crypto.createHash('sha256').update(JSON.stringify(candidates)).digest('hex')
+}
+
 /**
- * A strict top-N certificate must account for every source rank exactly once: either an
- * AniList target or an explicitly pinned no-mapping resolver response. This prevents a
- * convenient smaller `--expect` denominator from hiding a dropped popular title.
+ * A strict top-N certificate must account for every source rank exactly once: an AniList
+ * target, an explicitly pinned no-map response, or a quarantined 1:N mapping. The source
+ * rows themselves are the denominator, so a dropped popular title cannot disappear behind
+ * a second caller-supplied count.
  */
-function topMALUniverseIssues (top, entries, unmapped, fallbackUnmapped) {
+function topMALUniverseIssues (top, entries, unmapped, fallbackUnmapped, ambiguous = []) {
   const issues = []
   if (!validCompactTopRows(top)) issues.push('source_rows_invalid')
   const sourceById = new Map(top.map((row) => [Number(row.malId), row]))
@@ -953,6 +1150,19 @@ function topMALUniverseIssues (top, entries, unmapped, fallbackUnmapped) {
     accountedIds.add(malId)
     accountedRanks.add(rank)
   }
+  for (const row of ambiguous) {
+    const malId = Number(row?.malId)
+    const rank = Number(row?.rank)
+    const rawRank = Number(row?.rawRank)
+    const source = sourceById.get(malId)
+    if (!source || source.rank !== rank || source.rawRank !== rawRank || accountedIds.has(malId) || accountedRanks.has(rank) ||
+        !validAnilistAmbiguityRecord(row?.anilistResolution, malId)) {
+      issues.push(`ambiguous_source_partition_invalid:${malId || 'unknown'}`)
+      continue
+    }
+    accountedIds.add(malId)
+    accountedRanks.add(rank)
+  }
   if (accountedIds.size !== top.length || accountedRanks.size !== top.length ||
       [...sourceById.keys()].some((id) => !accountedIds.has(id)) ||
       [...sourceRanks].some((rank) => !accountedRanks.has(rank))) {
@@ -973,13 +1183,13 @@ function exporterSelftest () {
       relations: { edges: [{ relationType: 'SEQUEL', node: { id: 102, type: 'ANIME' } }] }
     }
     const ids = [202]
-    const options = { kind: 'mal', identityField: 'idMal' }
+    const options = { kind: 'mal', identityField: 'idMal', allowDuplicateIdentities: true, paginated: true }
     const file = batchCachePath(dir, ids, 1, options.kind)
     // A historic cache has matching ids but no status/end-date/type-projection contract.
     fs.writeFileSync(file, JSON.stringify({ version: 1, malIds: ids, media }))
     assert.equal(readCachedAniListBatch(file, ids, options), null)
     writeCachedAniListBatch(file, ids, [media], options)
-    assert.deepEqual(readCachedAniListBatch(file, ids, options), [media])
+    assert.deepEqual(readCachedAniListBatch(file, ids, options), { media: [media], pageCount: 1 })
     const stale = JSON.parse(fs.readFileSync(file, 'utf8'))
     stale.fieldsSha256 = 'not-the-current-projection'
     fs.writeFileSync(file, JSON.stringify(stale))
@@ -989,23 +1199,39 @@ function exporterSelftest () {
     assert.equal(hasCompleteAniListMedia({ ...media, title: {} }), false)
     assert.equal(validAniListBatchMedia([media], ids, options), true)
     assert.equal(validAniListBatchMedia([{ ...media, idMal: 999 }], ids, options), false)
-    assert.equal(validAniListBatchMedia([media, { ...media, id: 102 }], ids, options), false)
-    const fallbackOptions = { kind: 'anilist', identityField: 'id' }
+    assert.equal(validAniListBatchMedia([media, { ...media, id: 103 }], ids, options), true)
+    const fallbackOptions = { kind: 'anilist', identityField: 'id', requireEveryRequestedIdentity: true }
     assert.equal(validAniListBatchMedia([media], [101], fallbackOptions), true)
+    assert.equal(validAniListBatchMedia([media], [101, 102], fallbackOptions), false, 'an exact-id checkpoint cannot omit a requested id')
+    assert.throws(
+      () => writeCachedAniListBatch(path.join(dir, 'partial-exact.json'), [101, 102], [media], fallbackOptions),
+      /Refusing to cache malformed AniList/
+    )
     assert.equal(validAniListBatchMedia([media, { ...media, idMal: 303 }], [101], fallbackOptions), false)
     // A live AniList idMal_in response once returned two distinct records for MAL 24151
-    // while omitting another requested id. Never choose either duplicate: preserve only
-    // the non-ambiguous subset and let the normal pinned fallback resolve 24151.
+    // while omitting another requested id on page one. Never choose either duplicate:
+    // quarantine the complete candidate set, and reserve ani.zip for zero-candidate ids.
     const ambiguousBatch = usableAniListByMalMedia([
       { ...media, id: 20_837, idMal: 24_151 },
       { ...media, id: 20_900, idMal: 24_151 }
     ], [24_151, 60_636])
     assert.deepEqual(ambiguousBatch?.media, [])
-    assert.deepEqual(ambiguousBatch?.rerouteMalIds, [24_151])
+    assert.deepEqual(ambiguousBatch?.ambiguous.map((row) => row.malId), [24_151])
+    assert.deepEqual(ambiguousBatch?.ambiguous[0].candidates.map((candidate) => candidate.id), [20_837, 20_900])
     const uniqueBatch = usableAniListByMalMedia([{ ...media, id: 185_874, idMal: 60_636 }], [24_151, 60_636])
     assert.deepEqual(uniqueBatch?.media, [{ ...media, id: 185_874, idMal: 60_636 }])
-    assert.deepEqual(uniqueBatch?.rerouteMalIds, [])
+    assert.deepEqual(uniqueBatch?.ambiguous, [])
     assert.equal(usableAniListByMalMedia([{ ...media, idMal: 999 }], [24_151, 60_636]), null)
+
+    const pagedIds = Array.from({ length: ANILIST_PAGE_SIZE }, (_, index) => 10_000 + index)
+    const pagedMedia = pagedIds.map((idMal, index) => ({ ...media, id: 30_000 + index, idMal }))
+    pagedMedia.push({ ...media, id: 40_000, idMal: pagedIds[0] })
+    const pagedFile = batchCachePath(dir, pagedIds, 2, options.kind)
+    writeCachedAniListBatch(pagedFile, pagedIds, pagedMedia, options, 2)
+    const pagedCache = readCachedAniListBatch(pagedFile, pagedIds, options)
+    assert.equal(pagedCache?.pageCount, 2)
+    assert.equal(pagedCache?.media.length, 51, 'the v3 cache retains candidates beyond the first 50-row page')
+    assert.equal(usableAniListByMalMedia(pagedCache.media, pagedIds)?.ambiguous.length, 1)
 
     const rawRows = Array.from({ length: MAL_PAGE_SIZE }, (_, index) => {
       const rawRank = index + 1
@@ -1088,18 +1314,33 @@ function exporterSelftest () {
     assert.ok(anomaly.htmlFiles.page)
     assert.ok(fs.existsSync(path.join(path.dirname(anomalyFile), anomaly.htmlFiles.page)))
 
-    const evidence = fallbackMalIdentityEvidence(
-      { mappings: { mappings: { anilist_id: 101 } } },
+    const evidence = aniZipMappingEvidence(
+      { mappings: { mappings: { mal_id: 202, anilist_id: 101 } } },
       { malId: 202 },
       media
     )
     assert.equal(evidence.malId, 202)
     assert.equal(evidence.anilistId, 101)
-    assert.throws(() => fallbackMalIdentityEvidence(
-      { mappings: { mappings: { anilist_id: 999 } } },
+    assert.throws(() => aniZipMappingEvidence(
+      { mappings: { mappings: { mal_id: 202, anilist_id: 999 } } },
       { malId: 202 },
       media
     ))
+    assert.throws(() => aniZipMappingEvidence(
+      { mappings: { mappings: { mal_id: 999, anilist_id: 101 } } },
+      { malId: 202 },
+      media
+    ))
+    const nativeMapping = nativeMalMapping({ malId: 202 }, media)
+    assert.equal(nativeMapping.route, 'anilist_idMal_unique')
+    assert.equal(validMalMapping(nativeMapping, entryFromAni(media, { rank: 1, rawRank: 1, members: 1, type: 'TV' })), true)
+    const fallbackMapping = fallbackMalMapping(
+      { mappings: { mappings: { mal_id: 202, anilist_id: 101 } } },
+      { malId: 202 },
+      media
+    )
+    assert.equal(fallbackMapping.route, 'ani_zip_unique')
+    assert.equal(validMalMapping(fallbackMapping, entryFromAni(media, { rank: 1, rawRank: 1, members: 1, type: 'TV' })), true)
     const unmappedEvidence = anizipResolutionRecord(303, { mappings: { mal_id: 303 } })
     assert.equal(validAnizipResolutionRecord(unmappedEvidence, 303), true)
     const http404Evidence = anizipResolutionRecord(64_847, anizipHttpNotFoundReceipt('"Not Found"'))
@@ -1112,6 +1353,13 @@ function exporterSelftest () {
     }
     assert.equal(validAnizipResolutionRecord(forgedHttpReceipt, 64_847), false)
     assert.throws(() => anizipResolutionRecord(64_847, { httpStatus: 500, body: 'server error' }))
+    const transientAnizipFailure = new TransientUpstreamError('HTTP 503 exhausted')
+    const preservedTransient = anizipFallbackTransportError(64_847, transientAnizipFailure)
+    assert.equal(preservedTransient, transientAnizipFailure)
+    assert.equal(preservedTransient instanceof TransientUpstreamError ? TRANSIENT_UPSTREAM_EXIT_CODE : 1, 75)
+    const permanentAnizipFailure = anizipFallbackTransportError(64_847, new Error('HTTP 400'))
+    assert.equal(permanentAnizipFailure instanceof TransientUpstreamError, false)
+    assert.match(permanentAnizipFailure.message, /ani\.zip resolver transport failed for MAL 64847/)
     const anizipDir = path.join(dir, 'ani.zip')
     writeCachedAnizipResolution(anizipDir, unmappedEvidence)
     assert.deepEqual(readCachedAnizipResolution(anizipDir, 303), unmappedEvidence)
@@ -1125,12 +1373,24 @@ function exporterSelftest () {
     assert.ok(topMALUniverseIssues(sourceRows, [{ ...mappedEntry, malRawRank: 2 }], [sourceRows[1]], new Map([[303, unmappedEvidence]])).includes('entry_source_partition_invalid:101'))
     assert.ok(topMALUniverseIssues(sourceRows, [mappedEntry], [{ ...sourceRows[1], rawRank: 3 }], new Map([[303, unmappedEvidence]])).includes('unmapped_source_partition_invalid:303'))
     assert.ok(topMALUniverseIssues(sourceRows, [mappedEntry], [], new Map()).includes('source_universe_not_exhaustively_partitioned'))
+    const ambiguity = anilistAmbiguityRecord(202, [media, { ...media, id: 102 }])
+    assert.equal(validAnilistAmbiguityRecord(ambiguity, 202), true)
+    assert.deepEqual(topMALUniverseIssues(
+      [sourceRows[0]],
+      [],
+      [],
+      new Map(),
+      [{ ...sourceRows[0], anilistResolution: ambiguity }]
+    ), [])
+    const forgedAmbiguity = structuredClone(ambiguity)
+    forgedAmbiguity.candidateIds[1] = 999
+    assert.equal(validAnilistAmbiguityRecord(forgedAmbiguity, 202), false)
     assert.throws(() => parseArgs(['--limit', '1.5']))
-    assert.equal(parseArgs(['--source', 'mal']).source, 'mal')
-    assert.throws(() => parseArgs(['--source', 'auto']))
-    assert.throws(() => parseArgs(['--source', 'jikan']))
-    assert.throws(() => parseArgs(['--source', 'not-a-source']))
-    console.log('MAL top exporter self-test: direct source, first-seen dedup, cache, batch, and fallback identity guards passed')
+    assert.throws(() => parseArgs(['--source', 'mal']))
+    assert.throws(() => parseArgs(['--refresh']))
+    assert.throws(() => parseArgs(['--progress']))
+    assert.throws(() => parseArgs(['--unknown']))
+    console.log('MAL top exporter self-test: direct source, first-seen dedup, cache, batch, and transient fallback guards passed')
   } finally {
     fs.rmSync(dir, { recursive: true, force: true })
   }
@@ -1143,21 +1403,24 @@ async function main () {
     return
   }
   fs.mkdirSync(args.progress, { recursive: true })
+  const exportLock = acquireStrictBenchmarkLock(args.progress, {
+    command: process.argv.join(' '),
+    mode: 'mal-top-export'
+  })
+  let exportLockReleased = false
+  const releaseExportLock = () => {
+    if (exportLockReleased) return
+    exportLockReleased = true
+    exportLock.release()
+  }
+  process.once('exit', releaseExportLock)
+  try {
+    assertExporterLaunchLease(args.progress)
   const cachePath = path.join(args.progress, `top-members-${args.limit}.json`)
   const anomalyDir = path.join(args.progress, 'mal-source-anomalies-v1')
-  const aniListCacheDir = path.join(args.progress, 'anilist-idmal-batches-v2')
-  const fallbackMetadataCacheDir = path.join(args.progress, 'anilist-id-batches-v2')
+  const aniListCacheDir = path.join(args.progress, 'anilist-idmal-batches-v3')
+  const fallbackMetadataCacheDir = path.join(args.progress, 'anilist-id-batches-v3')
   const anizipFallbackCacheDir = path.join(args.progress, 'anizip-fallback-v1')
-  if (args.refresh) {
-    // Clear the exact source checkpoints before the first fresh request. Otherwise a crash
-    // before the new crawl reaches its first checkpoint lets the next (non-refresh) retry
-    // reuse a previous ranking or mapping snapshot.
-    fs.rmSync(cachePath, { force: true })
-    fs.rmSync(aniListCacheDir, { recursive: true, force: true })
-    fs.rmSync(fallbackMetadataCacheDir, { recursive: true, force: true })
-    fs.rmSync(anizipFallbackCacheDir, { recursive: true, force: true })
-  }
-
   /** @type {Array<{ malId: number, rank: number, rawRank: number, members: number, title: string, type: string }>} */
   let top = []
   /** @type {Array<{ malId: number, rawRank: number, members: number, title: string, type: string }>} */
@@ -1167,7 +1430,7 @@ async function main () {
     try {
       return writeMalSourceAnomaly(anomalyDir, {
         requestedLimit: args.limit,
-        sourcePolicy: args.source,
+        sourcePolicy: 'mal',
         ...event
       })
     } catch (error) {
@@ -1176,7 +1439,7 @@ async function main () {
       return null
     }
   }
-  if (!args.refresh && fs.existsSync(cachePath)) {
+  if (fs.existsSync(cachePath)) {
     const checkpoint = readTopCache(cachePath, args)
     if (checkpoint) {
       rawSourceRows = checkpoint.rawRows
@@ -1229,10 +1492,12 @@ async function main () {
 
   const token = readToken()
   console.log(`Mapping ${top.length} MAL ids through AniList idMal_in…`)
-  const aniByMal = await fetchAniListByMalIds(token, top.map((r) => r.malId), aniListCacheDir)
+  const aniListResolution = await fetchAniListByMalIds(token, top.map((r) => r.malId), aniListCacheDir)
+  const aniByMal = aniListResolution.mapped
+  const ambiguousByMal = aniListResolution.ambiguous
 
-  const missing = top.filter((r) => !aniByMal.has(r.malId)).map((r) => r.malId)
-  console.log(`AniList mapped ${aniByMal.size}/${top.length}; ${missing.length} left for ani.zip`)
+  const missing = top.filter((r) => !aniByMal.has(r.malId) && !ambiguousByMal.has(r.malId)).map((r) => r.malId)
+  console.log(`AniList mapped ${aniByMal.size}/${top.length}; ${ambiguousByMal.size} ambiguous; ${missing.length} left for ani.zip`)
   const fallbackResult = missing.length
     ? await anizipFallback(missing, anizipFallbackCacheDir)
     : { mapped: new Map(), unmapped: new Map() }
@@ -1272,7 +1537,7 @@ async function main () {
       if (Number(m.idMal) !== Number(row.malId)) {
         throw new Error(`AniList idMal_in identity mismatch for MAL ${row.malId}: returned ${String(m.idMal)}`)
       }
-      addUniqueEntry(entryFromAni(m, row), row, 'anilist_idMal_in')
+      addUniqueEntry(entryFromAni(m, row, { malMapping: nativeMalMapping(row, m) }), row, 'anilist_idMal_in')
       continue
     }
     const hit = fallback.get(row.malId)
@@ -1285,8 +1550,8 @@ async function main () {
     if (reportedMalId != null && reportedMalId !== Number(row.malId)) {
       throw new Error(`AniList fallback MAL identity mismatch for AniList ${media.id}: expected MAL ${row.malId}, got ${String(media.idMal)}`)
     }
-    const malIdentityEvidence = fallbackMalIdentityEvidence(hit, row, media)
-    addUniqueEntry(entryFromAni(media, row, { malIdentityEvidence }), row, 'ani_zip_then_anilist_id')
+    const malMapping = fallbackMalMapping(hit, row, media)
+    addUniqueEntry(entryFromAni(media, row, { malMapping }), row, 'ani_zip_then_anilist_id')
   }
 
   // Popularity order, so the report reads top-down and a regression near the head is
@@ -1301,14 +1566,7 @@ async function main () {
         !Number.isSafeInteger(Number(entry?.malRank)) || !Number.isSafeInteger(Number(entry?.malRawRank))) return true
     if (!ANILIST_RELEASE_STATUSES.has(String(entry?.mediaStatus || '').toUpperCase())) return true
     if (!Array.isArray(entry?.relations?.edges)) return true
-    const identity = entry?.malIdentityEvidence
-    if (identity != null) {
-      if (identity?.version !== 'ani-zip-mapping-v1' || Number(identity.malId) !== Number(entry.idMal) ||
-          Number(identity.anilistId) !== Number(entry.id) ||
-          identity.endpoint !== `${ANIZIP}/mappings?mal_id=${Number(entry.idMal)}` ||
-          identity.responseSha256 !== crypto.createHash('sha256').update(JSON.stringify(identity.response)).digest('hex') ||
-          Number(identity.response?.mappings?.anilist_id) !== Number(entry.id)) return true
-    }
+    if (!validMalMapping(entry?.malMapping, entry)) return true
     return entry.relations.edges.some((edge) => {
       const node = edge?.node
       return Number.isFinite(Number(node?.id)) && !String(node?.type || '').trim()
@@ -1322,7 +1580,13 @@ async function main () {
   }
 
   const unmapped = top.filter((r) => !aniByMal.has(r.malId) && fallbackUnmapped.has(r.malId))
-  const universeIssues = topMALUniverseIssues(top, entries, unmapped, fallbackUnmapped)
+  const ambiguousMalRows = top
+    .filter((row) => ambiguousByMal.has(Number(row.malId)))
+    .map((row) => ({
+      ...row,
+      anilistResolution: anilistAmbiguityRecord(row.malId, ambiguousByMal.get(Number(row.malId)))
+    }))
+  const universeIssues = topMALUniverseIssues(top, entries, unmapped, fallbackUnmapped, ambiguousMalRows)
   if (universeIssues.length) {
     throw new Error(`Refusing to publish a non-exhaustive MAL top-${args.limit} universe: ${universeIssues.slice(0, 8).join(', ')}`)
   }
@@ -1330,9 +1594,6 @@ async function main () {
     ...row,
     anizipResolution: fallbackUnmapped.get(Number(row.malId))
   }))
-  const byType = {}
-  for (const e of entries) byType[e.format || '?'] = (byType[e.format || '?'] || 0) + 1
-
   const payload = {
     schemaVersion: LIBRARY_SCHEMA_VERSION,
     exportedAt: new Date().toISOString(),
@@ -1340,9 +1601,7 @@ async function main () {
     seedId: null,
     statuses: ['PLANNING'],
     format: 'ALL',
-    limit: args.limit,
     count: entries.length,
-    malRows: top.length,
     malRanking: {
       version: 'mal-top-members-v3-first-seen-unique',
       source: 'mal',
@@ -1360,32 +1619,30 @@ async function main () {
       rawSourceRows,
       sourceRows: top
     },
-    anilistMapped: aniByMal.size,
-    anizipRecovered: fallback.size,
-    anizipMetadataPinned: fallbackAniById.size,
-    unmappedMalIds: unmapped.map((r) => r.malId),
     unmappedMalRows,
-    membersRange: entries.length
-      ? { top: entries[0]?.malMembers ?? null, bottom: entries[entries.length - 1]?.malMembers ?? null }
-      : null,
-    formatCounts: byType,
+    ambiguousMalRows,
     entries
   }
   fs.mkdirSync(path.dirname(args.out), { recursive: true })
-  fs.writeFileSync(args.out, JSON.stringify(payload, null, 2))
-  fs.writeFileSync(
-    path.join(args.progress, 'mal-unmapped.json'),
-    JSON.stringify({ count: unmappedMalRows.length, rows: unmappedMalRows }, null, 2)
-  )
+  const stagedOutput = `${args.out}.${process.pid}.tmp`
+  try {
+    fs.writeFileSync(stagedOutput, JSON.stringify(payload, null, 2))
+    fs.renameSync(stagedOutput, args.out)
+  } finally {
+    fs.rmSync(stagedOutput, { force: true })
+  }
 
   console.log('')
   console.log(`Wrote ${entries.length} AniList entries → ${args.out}`)
-  console.log(`  members: ${payload.membersRange?.top?.toLocaleString?.() ?? '?'} (rank 1) … ${payload.membersRange?.bottom?.toLocaleString?.() ?? '?'} (rank ${entries.length})`)
-  console.log(`  formats: ${Object.entries(byType).sort((a, b) => b[1] - a[1]).map(([k, v]) => `${k}=${v}`).join(' ')}`)
-  console.log(`  unmapped MAL ids: ${unmapped.length} → ${path.join(args.progress, 'mal-unmapped.json')}`)
+  console.log(`  MAL source rows: ${top.length}; mapped: ${entries.length}; no equivalent: ${unmapped.length}; ambiguous: ${ambiguousMalRows.length}`)
+  if (ambiguousMalRows.length) console.log('  Ambiguous mappings are quarantined; they are not sent to ani.zip or scored.')
+  } finally {
+    process.removeListener('exit', releaseExportLock)
+    releaseExportLock()
+  }
 }
 
 main().catch((e) => {
   console.error(e)
-  process.exit(1)
+  process.exit(e instanceof TransientUpstreamError ? TRANSIENT_UPSTREAM_EXIT_CODE : 1)
 })

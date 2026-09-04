@@ -1,10 +1,11 @@
 /**
- * Preliminary file-proof dashboard for a live discovery run.
+ * Preliminary selected-torrent identity dashboard for a live strict run.
  *
  * The old progress window counted matcher hits as success. This one shows the four gates
- * that establish preliminary file evidence. The final strict report additionally replays
- * the WebTorrent worker's normalized runtime proof, unique target-to-file mapping, and
- * legacy file-identity collision veto. Its headline is therefore intentionally provisional,
+ * that establish a provisional identity signal. The final strict report independently
+ * replays the picker, resolver ordering, hash-bound raw torrent evidence, and selected
+ * filename oracle. WebTorrent runtime placement is reported separately as a diagnostic;
+ * it does not change picker certification. This headline is intentionally provisional,
  * not the public accuracy result.
  *
  * Usage:
@@ -117,7 +118,11 @@ function watcherHealth (state, expectedDir) {
       text: `${waiting ? waitingText : 'watcher running'} (PID ${state.pid}, heartbeat ${duration(age)} ago)`
     }
   }
-  if (state.status === 'degraded') return { color: 'yellow', text: `watcher degraded: ${state.lastError || 'last tick failed'}` }
+  if (state.status === 'degraded') {
+    if (!alive) return { color: 'red', text: `degraded watcher PID ${state.pid || '?'} is dead` }
+    if (age == null || age > maxAge) return { color: 'red', text: `degraded watcher PID ${state.pid || '?'} is unresponsive for ${duration(age)}` }
+    return { color: 'yellow', text: `watcher degraded: ${state.lastError || 'last tick failed'}` }
+  }
   return { color: 'red', text: `watcher ${state.status || 'stopped'}${state.lastError ? `: ${state.lastError}` : ''}` }
 }
 
@@ -197,10 +202,11 @@ function render () {
   console.log('    1 Accept   matcher found at least one torrent')
   console.log('    2 Pick     AutoGrab chose the release that would be queued')
   console.log('    3 Title    independent oracle: right show / season / episode?')
-  console.log('    4 Files    selected file inside the .torrent independently matches')
-  console.log(paint('gray', '    Counts only if 1-2 pass, 3 is not a contradiction, and 4 passes.'))
-  console.log(paint('gray', '    Final report also requires the live worker’s unique runtime file mapping.'))
-  console.log(paint('gray', '    No .torrent to open (typical Torrentio magnet): unproven, never certified.'))
+  console.log('    4 Metadata hash-bound torrent metadata + selected filename independently match')
+  console.log(paint('gray', '    Provisional: 1-2 pass, title has no unresolved contradiction, and 4 passes.'))
+  console.log(paint('gray', '    Final report replays the raw torrent evidence and resolver ordering.'))
+  console.log(paint('gray', '    WebTorrent runtime placement is diagnostic only; it does not block certification.'))
+  console.log(paint('gray', '    Unresolved metadata stays unproven; a release title alone never certifies a pick.'))
   console.log('')
   console.log(`  monitor  ${paint(watcher.color, watcher.text)}`)
   console.log(`  runner   ${paint(runner.color, runner.text)}`)

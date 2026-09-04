@@ -70,6 +70,12 @@ function stripTags (s) {
   return decodeEntities(String(s || '').replace(/<[^>]+>/g, '')).trim()
 }
 
+function invalidNyaaResponse (kind) {
+  const error = new Error(`invalid_nyaa_${kind}_response`)
+  error.code = 'INVALID_PROVIDER_RESPONSE'
+  return error
+}
+
 /**
  * Minimal RSS item extraction for Nyaa / Sukebei.
  *
@@ -82,12 +88,14 @@ function stripTags (s) {
  * @returns {import('../../../../common/modules/seasonal/grab/types.js').NyaaItem[]}
  */
 export function parseNyaaRssXml (xml, meta = {}) {
-  if (!xml || typeof xml !== 'string') return []
+  if (!xml || typeof xml !== 'string') throw invalidNyaaResponse('rss')
   const host = meta.host || 'nyaa'
   const items = []
   const itemRe = /<item>([\s\S]*?)<\/item>/gi
+  let itemBlocks = 0
   let m
   while ((m = itemRe.exec(xml)) !== null) {
+    itemBlocks++
     const block = m[1]
     const tag = (name) => {
       const re = new RegExp(`<${name}[^>]*>(?:<!\\[CDATA\\[([\\s\\S]*?)\\]\\]>|([^<]*))<\\/${name}>`, 'i')
@@ -102,9 +110,9 @@ export function parseNyaaRssXml (xml, meta = {}) {
     }
 
     const title = tag('title')
-    if (!title) continue
     const infoHash = tag('nyaa:infoHash') || ''
     const torrentLink = tag('link')
+    if (!title || (!torrentLink && !/^[a-f0-9]{40}$/i.test(infoHash))) continue
     items.push({
       title,
       link: torrentLink || (infoHash ? `magnet:?xt=urn:btih:${infoHash}` : ''),
@@ -119,6 +127,16 @@ export function parseNyaaRssXml (xml, meta = {}) {
       host
     })
   }
+  const validEnvelope = /<rss(?:\s|>)/i.test(xml) &&
+    /<channel(?:\s|>)/i.test(xml) &&
+    /<\/channel\s*>/i.test(xml) &&
+    /<\/rss\s*>/i.test(xml)
+  // A genuine empty feed still has the RSS/channel envelope. If item tags exist but none
+  // can be decoded into a torrent, the provider schema changed and zero is not evidence.
+  if (!validEnvelope || items.length !== itemBlocks ||
+      (items.length === 0 && /<item(?:\s|>)/i.test(xml))) {
+    throw invalidNyaaResponse('rss')
+  }
   return items
 }
 
@@ -128,15 +146,17 @@ export function parseNyaaRssXml (xml, meta = {}) {
  * @returns {import('../../../../common/modules/seasonal/grab/types.js').NyaaItem[]}
  */
 export function parseNyaaHtml (html, meta = {}) {
-  if (!html || typeof html !== 'string') return []
+  if (!html || typeof html !== 'string') throw invalidNyaaResponse('html')
   const host = meta.host || 'nyaa'
   /** @type {any[]} */
   const out = []
   // `success` marks a trusted upload, `danger` a remake — the same two flags RSS
   // exposes as <nyaa:trusted>/<nyaa:remake>.
   const rowRe = /<tr class="(default|success|danger)">([\s\S]*?)<\/tr>/gi
+  let rowBlocks = 0
   let row
   while ((row = rowRe.exec(html)) !== null) {
+    rowBlocks++
     const rowClass = row[1].toLowerCase()
     const block = row[2]
 
@@ -175,6 +195,16 @@ export function parseNyaaHtml (html, meta = {}) {
       kind: 'torrent',
       host
     })
+  }
+  if (out.length !== rowBlocks) throw invalidNyaaResponse('html')
+  if (out.length === 0) {
+    const listingEnvelope = /<table[^>]*class=["'][^"']*\btorrent-list\b[^"']*["'][^>]*>/i.test(html)
+    const nyaaPage = /<title[^>]*>[^<]*nyaa/i.test(html)
+    const explicitEmpty = /\bno\s+(?:results|torrents)(?:\s+were)?\s+found\b/i.test(stripTags(html))
+    const advertisedTorrent = /<a[^>]+href=["']\/view\/\d+/i.test(html)
+    if (advertisedTorrent || (!listingEnvelope && !(nyaaPage && explicitEmpty))) {
+      throw invalidNyaaResponse('html')
+    }
   }
   return out
 }

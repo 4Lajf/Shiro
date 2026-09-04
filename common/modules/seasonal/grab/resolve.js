@@ -78,56 +78,6 @@ function matchingAliasDeclaresSeason (releaseTitle, targetTitles) {
   return namesTargetSomewhere ? standalone : null
 }
 
-/** Source tags meaning "this file came off a simulcast/current broadcast" — never a
- * disc remux of an old show. */
-const SIMULCAST_SOURCE_RE =
-  /\b(?:WEB(?:-?DL|Rip)?|AMZN|Amazon|CR|Crunchyroll|NF|Netflix|HIDIVE|Funimation|VRV|Disney\+?|ADN|B-?Global|iQ(?:iyi)?|Bilibili)\b/i
-// Nyaa scene convention for "this is a running weekly release", independent of encode
-// source — a BD remux of a decades-finished show is never tagged this way.
-const WEEKLY_RELEASE_RE = /[[(]\s*weekly\s*[\])]/i
-const DISC_SOURCE_RE = /\b(?:BD|BDRip|Blu-?Ray|Remux|DVD|DVDRip|LD|LaserDisc)\b/i
-
-/**
- * A release that reads as a live simulcast pickup for a target that finished airing
- * long ago is very likely a *different, unrelated* show that happens to share (most
- * of) a name with the target — the classic case is a modern remake reusing a classic
- * title verbatim (Ghost in the Shell: Stand Alone Complex, 2002, vs. a 2026 series
- * calling itself plain "THE GHOST IN THE SHELL"). Title-text matching alone cannot
- * separate these: the newer show is *designed* to read as the same name, and it may
- * carry no numeric/word marker at all to key off of. Recency is the generic signal
- * that can, using data the app already has (`GrabTarget.year`/`.airing`) rather than
- * a per-show exception list.
- *
- * Deliberately conservative, to stay clear of ordinary re-releases of the real show:
- * only fires when the target is explicitly known finished (never on unset `airing`,
- * which covers most of the probe/test surface and anything AniList hasn't classified
- * yet), the year gap is wide (default 8 — comfortably past the window where a show
- * still gets fresh BD remuxes of itself), and the release carries simulcast-only
- * tagging with no disc tag also present — a BD remux of the OLD show carries no
- * simulcast tag and is untouched by this check.
- *
- * @param {string} releaseTitle
- * @param {import('./types.js').GrabTarget} target
- * @param {{ minGapYears?: number }} [opts]
- */
-export function looksLikeRecencyMismatchedRemake (releaseTitle, target, opts = {}) {
-  if (target?.airing !== false) return false
-  const year = Number(target?.year)
-  if (!Number.isFinite(year) || year <= 0) return false
-  const minGap = Number.isFinite(opts.minGapYears) ? opts.minGapYears : 8
-  // Strict replay freezes the calendar year together with the target.  Production targets
-  // omit it and retain the live-current-year behaviour, while a saved benchmark cannot
-  // flip this sibling/remake veto merely because a report runs after New Year.
-  const evaluationYear = Number(target?.evaluationYear)
-  const currentYear = Number.isFinite(evaluationYear) && evaluationYear > 0
-    ? Math.trunc(evaluationYear)
-    : new Date().getFullYear()
-  if (currentYear - year < minGap) return false
-  const s = String(releaseTitle || '')
-  if (DISC_SOURCE_RE.test(s)) return false
-  return SIMULCAST_SOURCE_RE.test(s) || WEEKLY_RELEASE_RE.test(s)
-}
-
 /**
  * The release names a production year that contradicts the target's own air year —
  * `Doraemon (2005)` cannot be the 1973 series just because both are called
@@ -136,9 +86,8 @@ export function looksLikeRecencyMismatchedRemake (releaseTitle, target, opts = {
  * year beside the title, so this needs no new data and no tag-guessing at all — the
  * release is making a direct, explicit claim about itself, and it's simply wrong.
  *
- * Broader than `looksLikeRecencyMismatchedRemake`: it doesn't need the target to be
- * known-finished or the gap to be wide, because an explicit year is stronger evidence
- * than an inferred one either direction. Tolerance stays wide (default 2) since a
+ * It does not need the target to be known-finished because the release makes a direct claim
+ * about its production year. Tolerance stays wide (default 2) since a
  * remaster sometimes prints the year of the restoration rather than the original
  * broadcast, and airing dates can straddle a year boundary.
  *
@@ -173,23 +122,20 @@ function yearOwnedByTargetTitles (year, titles) {
 }
 
 /**
- * True when the release's episode numbers keep counting across cours of one continuous
- * production — Absolute ep 56 of a 52-episode AniList "season 5" entry — rather than
- * naming a different remake that happens to share the title.
+ * True when the release's episode numbers match the independently derived franchise-
+ * absolute episode for this target.
  *
  * AniList files long-running donghua as one entry per cour, each with its own start year,
- * while groups name the franchise once and number episodes from the first cour. A 2021
- * pack of episodes 56–60 then looks like a year contradiction against a 2024-stamped
- * season-5 target, even though it is the same production. The episode field is the
- * discriminator: numbers past this entry's own length cannot be seasonal numbering of a
- * remake, only franchise-absolute numbering of the same work.
+ * while groups name the franchise once and number episodes from the first cour. The target
+ * builder resolves that relation graph to `absoluteEpisode`; a merely large release number
+ * is not evidence by itself because an unrelated season/remake can also exceed this entry's
+ * episode count.
  *
  * @param {{ single: number | null, lo: number | null, hi: number | null }} epField
  * @param {import('./types.js').GrabTarget} target
  */
 export function releaseContinuesFranchiseNumbering (epField, target) {
   if (!epField) return false
-  const latest = Number(target?.latestAired)
   const abs = Number(target?.absoluteEpisode)
   const single = epField.single
   const lo = epField.lo
@@ -198,9 +144,6 @@ export function releaseContinuesFranchiseNumbering (epField, target) {
     if (Number.isFinite(single) && single === abs) return true
     if (Number.isFinite(lo) && Number.isFinite(hi) && abs >= lo && abs <= hi) return true
   }
-  if (!(Number.isFinite(latest) && latest > 0)) return false
-  if (Number.isFinite(single) && single > latest) return true
-  if (Number.isFinite(lo) && lo > latest) return true
   return false
 }
 
@@ -431,6 +374,87 @@ function targetPartHint (target) {
     .filter(Boolean)
     .join(' ')
   return partSplitNumber(blob)
+}
+
+const BRACKETED_DERIVATIVE_WORK_RE = /\b(?:remakes?|reboots?|reimagining|reimagined)\b/i
+const BRACKETED_PART_MARKER_RE = /\b(?:part|cour)\s*(?:\d{1,2}|x|ix|viii|vii|vi|v|iv|iii|ii|i)\b/i
+
+function normalizedWordPhrase (value) {
+  return String(value || '')
+    .toLocaleLowerCase('en-US')
+    .match(/[\p{L}\p{N}]+/gu)?.join(' ') || ''
+}
+
+function targetOwnsBracketPhrase (value, targetTitles) {
+  const phrase = normalizedWordPhrase(value)
+  if (!phrase) return false
+  return (targetTitles || []).some((title) => {
+    const normalized = normalizedWordPhrase(title)
+    return normalized === phrase || ` ${normalized} `.includes(` ${phrase} `)
+  })
+}
+
+/**
+ * A conventional leading square bracket is normally a release group. It stops being neutral
+ * when it makes an explicit different-work claim (`[Remake]`) or is exactly the qualifier
+ * separating the target from a direct relation (`Dragon Ball Z` + `[Kai]`). This stays local
+ * to the resolver so ordinary group parsing in `stripReleaseNoise` remains unchanged.
+ */
+function bracketedWorkConflict (releaseTitle, target) {
+  const line = String(releaseTitle || '')
+  const targetTitles = [
+    ...(target?.titles || []),
+    ...(target?.rawSearchTitles || [])
+  ].filter(Boolean)
+  if (!line || !targetTitles.length) return null
+  const targetKeys = [...new Set(targetTitles.flatMap((title) => [
+    foldAlnum(title),
+    foldAlnum(stripSeasonWords(title).body)
+  ]).filter(Boolean))]
+
+  for (const match of line.matchAll(/\[([^\]]+)\]/g)) {
+    const inner = String(match[1] || '').trim()
+    if (!inner || targetOwnsBracketPhrase(inner, targetTitles)) continue
+    if (BRACKETED_DERIVATIVE_WORK_RE.test(inner)) return 'derivative_work'
+
+    const key = foldAlnum(inner)
+    if (key.length < 3) continue
+    for (const relation of Array.isArray(target?.relatedTitles) ? target.relatedTitles : []) {
+      for (const relatedTitle of relation?.titles || []) {
+        const relatedKeys = [
+          foldAlnum(relatedTitle),
+          foldAlnum(stripSeasonWords(relatedTitle).body)
+        ].filter(Boolean)
+        if (relatedKeys.some((relatedKey) =>
+          relatedKey === key || targetKeys.some((targetKey) =>
+            relatedKey === `${targetKey}${key}` || relatedKey === `${key}${targetKey}`
+          )
+        )) return 'wrong_sibling'
+      }
+    }
+  }
+  return null
+}
+
+/**
+ * Put bracketed Part/Cour markers back beside the release identity and remove only episode
+ * syntax. `releaseNamesPartSibling` can then adjudicate `[Group] Show S01E01 [Part 2]`
+ * without teaching the global bracket stripper that ordinary group tags are titles.
+ */
+function partSiblingComparisonLine (releaseTitle) {
+  const bracketedParts = []
+  const outside = String(releaseTitle || '').replace(/\[([^\]]*)\]/g, (_full, inner) => {
+    if (BRACKETED_PART_MARKER_RE.test(String(inner || ''))) bracketedParts.push(String(inner).trim())
+    return ' '
+  })
+  return `${outside} ${bracketedParts.join(' ')}`
+    .replace(/\bS\d{1,2}E\d{1,3}\b/gi, ' ')
+    .replace(/\b(?:EP?|Episode)\.?\s*0*\d{1,3}\b/gi, ' ')
+    .replace(/\b\d{1,2}x\d{1,3}\b/gi, ' ')
+    .replace(/\s[-–—]\s*0*\d{1,3}(?:v\d+)?\b/gi, ' ')
+    .replace(/\.(?:mkv|mp4|m4v|avi|mov|webm|m2ts|mts|ts|wmv|ogv)\b/gi, ' ')
+    .replace(/\s+/g, ' ')
+    .trim()
 }
 
 /**
@@ -789,6 +813,7 @@ async function resolveReleaseToTargetUncached (parsed, target, opts = {}) {
   const fileName =
     decodeHtmlEntities(opts.releaseTitle || '') || parsed.raw?.file_name || parsed.fileName || ''
   const wantPart = targetPartHint(target)
+  const releasePartEarly = partSplitNumber(fileName || rawTitle)
 
   const titles = target.titles || []
   // Passing the wanted episodes lets the title gate discount "- 05" and judge a
@@ -826,7 +851,17 @@ async function resolveReleaseToTargetUncached (parsed, target, opts = {}) {
   // glued on. That pair defeats every gate below — the titles contain one another, the
   // two entries share a season, and the part rules only fire when the target states a
   // part of its own, which the first cour never does.
-  if (titleOk && !seadex && releaseNamesPartSibling(fileName || rawTitle, titles)) {
+  const namesPartSibling =
+    releaseNamesPartSibling(fileName || rawTitle, titles) ||
+    releaseNamesPartSibling(partSiblingComparisonLine(fileName || rawTitle), titles)
+  // Standalone specials/films are themselves often numbered as Part N. Their frozen
+  // absolute installment is positive ownership evidence, not a sibling contradiction.
+  const partNamesTargetInstallment =
+    Number(target.latestAired) <= 1 &&
+    Number.isFinite(Number(target.absoluteEpisode)) &&
+    Number(target.absoluteEpisode) > 1 &&
+    Number(target.absoluteEpisode) === releasePartEarly
+  if (titleOk && !seadex && namesPartSibling && !partNamesTargetInstallment) {
     titleOk = false
   }
   // A row named only in the original script is still this show. `titles` is latin because
@@ -1151,6 +1186,28 @@ async function resolveReleaseToTargetUncached (parsed, target, opts = {}) {
     }
   }
 
+  // Brackets conventionally name the release group, but explicit work semantics inside one
+  // cannot disappear before unattended selection. A direct relation makes short qualifiers
+  // such as `[Kai]` affirmative sibling evidence; ordinary `[Kai]` group tags remain neutral.
+  if (titleOk) {
+    const bracketConflict = bracketedWorkConflict(fileName || rawTitle, target)
+    if (bracketConflict) return { ok: false, reason: bracketConflict }
+  }
+
+  // Part/Cour identity is symmetric once the target states it: Part 2 cannot satisfy Part 1
+  // any more than Part 1 can satisfy Part 2. Episode-addressed rows do not waive an explicit
+  // contradiction, just as they do not waive a release's explicit wrong season.
+  if (
+    Number.isFinite(wantPart) && wantPart > 0 &&
+    Number.isFinite(releasePartEarly) && releasePartEarly > 0 &&
+    releasePartEarly !== wantPart
+  ) {
+    return { ok: false, reason: 'no_match' }
+  }
+  if (titleOk && !seadex && namesPartSibling && !partNamesTargetInstallment) {
+    return { ok: false, reason: 'no_match' }
+  }
+
   // A release that carries only a literal alias shared with a relation cannot be credited to
   // either entry. The source title matcher is deliberately broad for discovery; AutoGrab must
   // wait for a target-specific spelling rather than silently assigning a parent/sibling file.
@@ -1186,10 +1243,8 @@ async function resolveReleaseToTargetUncached (parsed, target, opts = {}) {
     }
   }
 
-  // Title matched, but a finished-decades-ago target should never accept a live
-  // simulcast pickup — that combination means a same-name unrelated remake, not a
-  // fresh copy of the target. SeaDex rows are curated by AniList id, not title text,
-  // so neither of these two checks applies to them.
+  // SeaDex rows are curated by AniList id, so the title-only derivative and era checks do
+  // not apply to them.
   if (!seadex) {
     // A fan re-dub is a different work wearing the show's whole name, and its marker can
     // sit anywhere on the row: inside the parsed title (`Hellsing Ultimate Abridged`) or
@@ -1208,13 +1263,9 @@ async function resolveReleaseToTargetUncached (parsed, target, opts = {}) {
       unaccountedDerivativeMarker(fileName || '', titles) ||
       unaccountedDerivativeMarker(rawTitle || '', titles)
     if (derivative) return { ok: false, reason: 'derivative_work' }
-    if (looksLikeRecencyMismatchedRemake(fileName || rawTitle, target)) {
-      return { ok: false, reason: 'recency_mismatch' }
-    }
     // The release states its own production year (`Doraemon (2005)`, `Ghost in the
     // Shell 1995`) and it contradicts the target's — measured live on real Nyaa
-    // uploads: `[Ommex] Doraemon (2005) Episode 926` satisfied a 1973 Doraemon target
-    // with no simulcast tag for the check above to catch at all.
+    // uploads: `[Ommex] Doraemon (2005) Episode 926` satisfied a 1973 Doraemon target.
     //
     // Continuous-cour donghua are the exception: AniList stamps each cour with its own
     // year while groups keep numbering from the first, so a 2021-dated pack of episodes
@@ -1225,7 +1276,7 @@ async function resolveReleaseToTargetUncached (parsed, target, opts = {}) {
         releaseYearContradictsTarget(parsed.raw?.anime_year, target) &&
         !releaseContinuesFranchiseNumbering(epFieldForYear, target)
       ) {
-        return { ok: false, reason: 'recency_mismatch' }
+        return { ok: false, reason: 'release_year_mismatch' }
       }
     }
   }
@@ -1358,7 +1409,6 @@ async function resolveReleaseToTargetUncached (parsed, target, opts = {}) {
     ? effectiveExtrasSeason
     : Number(target.seasonHint)
   const want = Number.isFinite(wantSeason) && wantSeason > 0 ? wantSeason : 1
-  const releasePartEarly = partSplitNumber(fileName || rawTitle)
   const partAligned =
     wantPart != null &&
     wantPart > 1 &&
@@ -1595,11 +1645,7 @@ async function resolveReleaseToTargetUncached (parsed, target, opts = {}) {
   // Cour 2+ (New World Part 2): unmarked "New World - 01" / "S3 - 01" are prior cour.
   // Require Part/Cour N on the release, or an absolute continuous ep (not seasonal 1).
   if (wantPart != null && wantPart > 1 && !episodeIdMatched) {
-    const releasePart = releasePartEarly
-    if (releasePart != null && releasePart !== wantPart) {
-      return { ok: false, reason: 'no_match' }
-    }
-    if (releasePart == null) {
+    if (releasePartEarly == null) {
       const seasonEp = Number(target.nextEpisode)
       const epField = parseEpisodeField(parsed.episodeNumber)
       const abs = Number(target.absoluteEpisode)

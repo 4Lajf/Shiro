@@ -9,7 +9,7 @@
  * Usage: node scripts/benchmark-report-selftest.mjs
  */
 import { createHash } from 'node:crypto'
-import { execFileSync } from 'node:child_process'
+import { spawnSync } from 'node:child_process'
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
@@ -51,24 +51,30 @@ import {
   relationsReplaySnapshotFromText
 } from '../common/modules/seasonal/grab/relations.js'
 import { writeRelationsArtifact } from '../.local/scripts/strict-relations-artifact.mjs'
+import { strictSearchSourceHealth } from '../.local/scripts/strict-autograb-transport.mjs'
 import { toTorrentFile } from 'parse-torrent'
 
 const here = path.dirname(fileURLToPath(import.meta.url))
 const reportPath = path.join(here, 'seasonal-benchmark-report.mjs')
-const STRICT_SCOPE = 'episode_one_strict_autograb_replay_v7'
+const STRICT_SCOPE = 'episode_one_strict_autograb_replay_v8'
 const STRICT_POLICY_PROFILE = 'stock_autograb_v6'
-const STRICT_REPLAY_VERSION = 'strict-autograb-replay-v7'
-const STRICT_TRANSPORT_VERSION = 'strict-autograb-transport-v5'
+const STRICT_REPLAY_VERSION = 'strict-autograb-replay-v8'
+const STRICT_TRANSPORT_VERSION = 'strict-autograb-transport-v7'
+const STRICT_SOURCE_HEALTH_VERSION = 'strict-search-source-health-v1'
 const STRICT_RUNTIME_INPUTS_VERSION = 'strict_runtime_inputs_v2'
 const STRICT_RUNTIME_INPUT_MAX_RESPONSE_BYTES = 12 * 1024 * 1024
 const LIBRARY_SCHEMA_VERSION = 'audit-library-v4-certified-mal-universe'
+const TOP_MAL_LIBRARY_SCHEMA_VERSION = 'audit-library-v5-certified-mal-universe'
 const CERTIFIED_MAL_RANKING_VERSION = 'mal-top-members-v3-first-seen-unique'
 const CERTIFIED_MAL_RANKING_ORDER = 'mal_page_order_first_seen_unique'
 const CERTIFIED_MAL_DEDUPLICATION_VERSION = 'mal-id-first-seen-v1'
 const ANIZIP_MAPPINGS_ENDPOINT = 'https://api.ani.zip/mappings'
+const ANIZIP_TARGET_MAPPING_FETCH_VERSION = 'ani-zip-target-mapping-fetch-v1'
 const CERTIFIED_MAL_USER_LIST_VERSION = 'mal-user-list-v1'
 const CERTIFIED_MAL_USER_LIST_SOURCE = 'myanimelist-load-json'
 const CERTIFIED_MAL_USER_VIEWER_SOURCE = 'myanimelist+anizip+anilist'
+const SELECTED_TORRENT_METADATA_VERSION = 'selected-torrent-metadata-v7'
+const TORRENT_METADATA_RESOLVER_BUDGET_MS = 45_000
 
 let passed = 0
 const failures = []
@@ -81,6 +87,21 @@ function check (name, condition) {
 
 function sha256 (value) {
   return createHash('sha256').update(value).digest('hex')
+}
+
+function targetMappingFetchReceipt (anilistId, mappings) {
+  const bytes = Buffer.from(JSON.stringify(mappings))
+  return {
+    version: ANIZIP_TARGET_MAPPING_FETCH_VERSION,
+    endpoint: `${ANIZIP_MAPPINGS_ENDPOINT}?anilist_id=${anilistId}`,
+    anilistId,
+    outcome: 'response',
+    httpStatus: 200,
+    attempts: 1,
+    responseSha256: sha256(bytes),
+    responseBytes: bytes.byteLength,
+    parsedMappingSha256: sha256(JSON.stringify(mappings))
+  }
 }
 
 function localDateFor (timestamp, timeZone) {
@@ -146,10 +167,10 @@ function fixtureRuntimeClock () {
 
 function strictRunManifest (libraryPath, policy = strictPolicy(), runtimeClock = fixtureRuntimeClock()) {
   const librarySha256 = sha256(fs.readFileSync(libraryPath))
+  const library = JSON.parse(fs.readFileSync(libraryPath, 'utf8'))
   const immutable = {
     version: 'benchmark-run-v9',
     scope: STRICT_SCOPE,
-    mode: 'strict-autograb',
     strictAutograbProfileVersion: STRICT_POLICY_PROFILE,
     strictAutograbReplayVersion: STRICT_REPLAY_VERSION,
     strictAutograbTransportVersion: STRICT_TRANSPORT_VERSION,
@@ -157,8 +178,8 @@ function strictRunManifest (libraryPath, policy = strictPolicy(), runtimeClock =
     strictAutograbPolicy: policy,
     runtimeClock,
     targetBuilderVersion: 'audit-target-v10',
-    targetEvidenceVersion: 'benchmark-target-evidence-v7',
-    library: { sha256: librarySha256, entries: 1, schemaVersion: LIBRARY_SCHEMA_VERSION },
+    targetEvidenceVersion: 'benchmark-target-evidence-v8',
+    library: { sha256: librarySha256, entries: library.entries.length, schemaVersion: library.schemaVersion },
     // The ordinary report checks this source shape only with --require-current-source.
     sources: { cleanGitTree: true, gitHead: 'selftest', sourceTreeSha256: sha256('[]'), files: [], shortTitleYears: { present: false, path: '.local/downloads/cyndninja-coverage/short-title-years.json', sha256: null } },
     node: process.version
@@ -188,7 +209,7 @@ function strictReplay (selection, candidatePool) {
     retryable: null,
     retryDelayMs: null
   }
-  return {
+  const replay = {
     version: STRICT_REPLAY_VERSION,
     runtimeClock: fixtureRuntimeClock(),
     targetMutations: [],
@@ -294,6 +315,8 @@ function strictReplay (selection, candidatePool) {
       }]
     }
   }
+  replay.transport.sourceHealth = strictSearchSourceHealth(replay.transport)
+  return replay
 }
 
 function attachStrictRuntimeArtifacts (row, dir, manifest) {
@@ -372,7 +395,7 @@ function fixtureTargetSnapshot () {
     relations: { edges: [] }
   }
   const mappings = {
-    mappings: {},
+    mappings: { anilist_id: 1 },
     titles: {},
     episodes: { '1': { seasonNumber: 2, episodeNumber: 1 } }
   }
@@ -403,12 +426,14 @@ function fixtureTargetSnapshot () {
     seasonHint
   })
   const evidence = {
-    version: 'benchmark-target-evidence-v7',
+    version: 'benchmark-target-evidence-v8',
     requestedEpisode: episode,
     media,
     aniZipMapping: mappings,
+    aniZipMappingFetch: targetMappingFetchReceipt(media.id, mappings),
     extrasParentMedia: null,
     parentAniZipMapping: null,
+    parentAniZipMappingFetch: null,
     prequelGraph: { resolverAvailable: true, truncated: false, media: [], unresolvedIds: [] },
     year: { source: 'none', value: null },
     runtimeTarget: {
@@ -528,9 +553,9 @@ function fixtureRuntimeExtraTargetSnapshot () {
     progress: 0,
     relations: { edges: [{ relationType: 'PARENT', node: parent }] }
   }
-  const mappings = { mappings: {}, titles: {}, episodes: {} }
+  const mappings = { mappings: { anilist_id: 1 }, titles: {}, episodes: {} }
   const parentMappings = {
-    mappings: {},
+    mappings: { anilist_id: 2 },
     titles: {},
     episodes: { '1': { seasonNumber: 2, episodeNumber: 1 } }
   }
@@ -571,12 +596,14 @@ function fixtureRuntimeExtraTargetSnapshot () {
     titles: [parent.title.romaji]
   }]
   const evidence = {
-    version: 'benchmark-target-evidence-v7',
+    version: 'benchmark-target-evidence-v8',
     requestedEpisode: episode,
     media,
     aniZipMapping: mappings,
+    aniZipMappingFetch: targetMappingFetchReceipt(media.id, mappings),
     extrasParentMedia: extrasParentMedia(media),
     parentAniZipMapping: parentMappings,
+    parentAniZipMappingFetch: targetMappingFetchReceipt(parent.id, parentMappings),
     prequelGraph: { resolverAvailable: true, truncated: false, media: [], unresolvedIds: [] },
     year: { source: 'none', value: null },
     runtimeTarget: {
@@ -721,6 +748,7 @@ function bindAniDbTitleMutation (row, after = 42) {
     responseFacts: { anidbAid: after }
   }
   transport.requests.push(request)
+  transport.sourceHealth = strictSearchSourceHealth(transport)
   row.strictReplay.targetMutations = [{
     field: 'anidbAid',
     before: null,
@@ -798,6 +826,122 @@ function bindCuratedSizeRuntimeInput (row) {
   return { entry, request }
 }
 
+function bindSeadexCandidate (row, { sourceAnilistId = 1, requestTargetId = 1, duplicateRequest = false } = {}) {
+  const selection = row.productionSelection
+  const selected = selection.selected
+  const input = row.strictReplay.cascade.candidatePool[0]
+  input.host = 'seadex'
+  input.seadex = true
+  input.sourceAnilistId = sourceAnilistId
+  input.size = 700_000_000
+  input.sizeIsPerFile = true
+  row.strictReplay.cascade.candidatePoolSha256 = sha256(JSON.stringify(row.strictReplay.cascade.candidatePool))
+  selected.host = 'seadex'
+  selected.seadex = true
+  selected.sourceAnilistId = sourceAnilistId
+  selected.size = 700_000_000
+  selected.sizeIsPerFile = true
+  selected.strictCandidateInput = input
+  selection.verification = verifyBenchmarkCandidate(selected, row.targetSnapshot)
+  const fileRecord = selection.selectedFileVerification
+  const delivery = seasonalManifestDeliverySelection(row.targetSnapshot, selected.title, fileRecord.manifest, {
+    resolvedEpisode: selected.matchedEpisode,
+    fileIndexHints: deliveryFileIndexHintsForCandidate(selected)
+  })
+  fileRecord.verification = verifyBenchmarkTorrentManifest(selected, row.targetSnapshot, fileRecord.manifest, delivery)
+
+  const transport = row.strictReplay.transport
+  const makeRequest = () => {
+    const request = JSON.parse(JSON.stringify(transport.requests[0]))
+    request.id = transport.requests.length + 1
+    request.host = 'seadex'
+    request.method = 'GET'
+    request.transportMethod = 'globalFetch'
+    request.url = `https://releases.moe/api/collections/entries/records?expand=trs&filter=alID=${requestTargetId}&perPage=50`
+    request.request = { payload: { caller: 'globalThis.fetch', inputKind: 'seadex_api' }, options: { method: 'GET' } }
+    request.source = 'cascade_runtime_input'
+    request.runtimeInput = {
+      kind: 'seadex_api',
+      binding: 'strict_cascade_run',
+      runId: transport.runId
+    }
+    request.sourceValidation = {
+      version: 'seadex-source-validation-v1',
+      targetAnilistId: requestTargetId,
+      valid: true,
+      reason: null,
+      entryCount: 1
+    }
+    transport.requests.push(request)
+    transport.runtimeInputs.requestIds = [...transport.runtimeInputs.requestIds, request.id]
+    return request
+  }
+  const request = makeRequest()
+  const duplicate = duplicateRequest ? makeRequest() : null
+  transport.sourceHealth = strictSearchSourceHealth(transport)
+  return { input, selected, request, duplicate }
+}
+
+function bindNoSelection (row) {
+  const selection = row.productionSelection
+  selection.ok = false
+  selection.reason = 'no_result'
+  selection.selected = null
+  selection.selectedCandidateIndex = null
+  selection.verification = null
+  selection.selectedFileManifestAvailable = false
+  selection.selectedFileVerification = null
+  selection.pick = {
+    preferredGroups: [...row.benchmarkPolicy.settings.groups],
+    attempts: [{
+      group: null,
+      resolution: row.targetSnapshot.resolution || 'any',
+      rejected: 0,
+      reasons: {}
+    }]
+  }
+  selection.skips = []
+  row.strictReplay.cascade.candidatePool = []
+  row.strictReplay.cascade.itemCount = 0
+  row.strictReplay.cascade.candidatePoolCount = 0
+  row.strictReplay.cascade.candidatePoolSha256 = sha256(JSON.stringify([]))
+  row.strictReplay.cascade.debug.itemCount = 0
+  row.strictReplay.cascade.pick = selection.pick
+  row.strictReplay.cascade.skips = selection.skips
+  row.strictReplay.transport.requests[0].parsedItemCount = 0
+}
+
+function bindSearchSourceOutage (row, { declare = true } = {}) {
+  bindNoSelection(row)
+  const transport = row.strictReplay.transport
+  const request = transport.requests[0]
+  const attempt = request.attempts.at(-1)
+  const body = 'temporarily unavailable'
+  const responseSha256 = sha256(body)
+  Object.assign(attempt, {
+    status: 503,
+    byteLength: Buffer.byteLength(body),
+    sha256: responseSha256,
+    ok: false,
+    timeout: false,
+    error: 'HTTP 503',
+    retryable: false,
+    retryDelayMs: null
+  })
+  Object.assign(request, {
+    status: attempt.status,
+    byteLength: attempt.byteLength,
+    sha256: attempt.sha256,
+    parsedItemCount: 0,
+    ok: attempt.ok,
+    timeout: attempt.timeout,
+    error: attempt.error
+  })
+  transport.sourceHealth = strictSearchSourceHealth(transport)
+  row.status = declare ? 'unproven_source_failure' : 'miss'
+  row.missClass = declare ? 'source_failure_retryable' : 'no_result'
+}
+
 /**
  * The top-MAL launcher has a stronger input contract than a personal/year corpus: every
  * ranked MAL row must be represented exactly once by a mappable AniList target or a pinned
@@ -865,12 +1009,15 @@ function topMalLibraryForTarget (target) {
   }
   const noMappingResponse = { mappings: { mal_id: unmappedRow.malId } }
   const sourceRows = [mappedRow, unmappedRow]
+  const nativeCandidate = { id: target.targetEvidence.media.id, idMal: mappedRow.malId }
   return {
-    schemaVersion: LIBRARY_SCHEMA_VERSION,
+    schemaVersion: TOP_MAL_LIBRARY_SCHEMA_VERSION,
     exportedAt: null,
-    limit: sourceRows.length,
+    viewer: { source: 'mal-top-members+anilist+anizip', orderedBy: 'MAL page order; first MAL ID occurrence wins' },
+    seedId: null,
+    statuses: ['PLANNING'],
+    format: 'ALL',
     count: 1,
-    malRows: sourceRows.length,
     malRanking: {
       version: CERTIFIED_MAL_RANKING_VERSION,
       source: 'mal',
@@ -888,7 +1035,6 @@ function topMalLibraryForTarget (target) {
       rawSourceRows,
       sourceRows
     },
-    unmappedMalIds: [unmappedRow.malId],
     unmappedMalRows: [{
       ...unmappedRow,
       anizipResolution: {
@@ -902,13 +1048,27 @@ function topMalLibraryForTarget (target) {
         responseSha256: sha256(JSON.stringify(noMappingResponse))
       }
     }],
+    ambiguousMalRows: [],
     entries: [{
       ...target.targetEvidence.media,
       idMal: mappedRow.malId,
       malRank: mappedRow.rank,
       malRawRank: mappedRow.rawRank,
       malMembers: mappedRow.members,
-      malType: mappedRow.type
+      malType: mappedRow.type,
+      malMapping: {
+        version: 'mal-mapping-v1',
+        status: 'mapped',
+        route: 'anilist_idMal_unique',
+        malId: mappedRow.malId,
+        anilistId: target.targetEvidence.media.id,
+        evidence: {
+          version: 'anilist-idmal-unique-v1',
+          source: 'anilist_idMal_in_exhaustive',
+          candidate: nativeCandidate,
+          candidateSha256: sha256(JSON.stringify(nativeCandidate))
+        }
+      }
     }]
   }
 }
@@ -972,7 +1132,7 @@ function writeMetadataLookupEvidence (dir, kind, url, payload) {
   }
 }
 
-/** Build one complete v6 flat-hash -> EID -> direct-HTTP resolver proof. */
+/** Build one complete flat-hash -> EID -> direct-HTTP resolver proof. */
 function installEidEnrichmentMetadataTrace (row, dir) {
   const fileRecord = row.productionSelection.selectedFileVerification
   const selected = row.productionSelection.selected
@@ -1014,8 +1174,11 @@ function installEidEnrichmentMetadataTrace (row, dir) {
     }]
   }
   fileRecord.metadataResolver = {
-    version: 'selected-torrent-metadata-v6',
+    version: SELECTED_TORRENT_METADATA_VERSION,
     expectedInfoHash: expected,
+    budgetMs: TORRENT_METADATA_RESOLVER_BUDGET_MS,
+    elapsedMs: 100,
+    deadlineExhausted: false,
     attempts: [
       {
         method: 'candidate_direct_http',
@@ -1102,8 +1265,11 @@ function installOverflowedMetadataMagnetTrace (row, dir) {
   }
   const magnet = `magnet:?xt=urn:btih:${expected}`
   fileRecord.metadataResolver = {
-    version: 'selected-torrent-metadata-v6',
+    version: SELECTED_TORRENT_METADATA_VERSION,
     expectedInfoHash: expected,
+    budgetMs: TORRENT_METADATA_RESOLVER_BUDGET_MS,
+    elapsedMs: 100,
+    deadlineExhausted: false,
     attempts: [
       {
         method: 'candidate_direct_http',
@@ -1165,6 +1331,66 @@ function installRetryableEidMagnetFallback (row, dir, httpAttempts) {
   fileRecord.url = magnet
 }
 
+function installDeadlineMetadataTrace (row) {
+  const fileRecord = row.productionSelection.selectedFileVerification
+  const selected = row.productionSelection.selected
+  const expected = selected.infoHash
+  const deadlineReason = 'metadata_resolver_deadline_exhausted'
+  fileRecord.source = 'metadata_resolver'
+  fileRecord.url = null
+  fileRecord.fetchStatus = 'unavailable'
+  fileRecord.fetchReason = deadlineReason
+  fileRecord.manifest = null
+  fileRecord.manifestSha256 = null
+  fileRecord.torrentEvidencePath = null
+  fileRecord.torrentSha256 = null
+  fileRecord.torrentBytes = null
+  fileRecord.metadataResolver = {
+    version: SELECTED_TORRENT_METADATA_VERSION,
+    expectedInfoHash: expected,
+    budgetMs: TORRENT_METADATA_RESOLVER_BUDGET_MS,
+    elapsedMs: 44_800,
+    deadlineExhausted: true,
+    attempts: [
+      {
+        method: 'candidate_direct_http',
+        source: 'http_torrent',
+        url: selected.link,
+        status: 'aborted',
+        reason: deadlineReason
+      },
+      {
+        method: 'animetosho_exact_infohash_lookup',
+        source: 'animetosho_hash_lookup',
+        url: `https://feed.animetosho.xyz/json?show=torrent&hash=${expected}`,
+        status: 'skipped',
+        reason: deadlineReason
+      },
+      {
+        method: 'animetosho_exact_infohash_metadata',
+        source: 'animetosho_hash_http',
+        url: null,
+        status: 'skipped',
+        reason: deadlineReason
+      },
+      {
+        method: 'magnet_metadata_only',
+        source: 'magnet_metadata',
+        url: `magnet:?xt=urn:btih:${expected}`,
+        status: 'skipped',
+        reason: deadlineReason
+      },
+      {
+        method: 'metadata_verification_incomplete',
+        source: 'metadata_resolver',
+        url: null,
+        status: 'unavailable',
+        reason: deadlineReason
+      }
+    ]
+  }
+}
+
 function retryable503Receipts (first = 'http_error') {
   const firstRetryable = first === 'http_error'
   return [
@@ -1178,6 +1404,31 @@ function retryable503Receipts (first = 'http_error') {
     { attempt: 2, maxAttempts: 3, status: 'http_error', reason: 'http_503', retryDelayMs: 800 },
     { attempt: 3, maxAttempts: 3, status: 'http_error', reason: 'http_503', retryDelayMs: null }
   ]
+}
+
+function bindCanonicalExclusion (row, { status, format = null, mediaStatus = null }) {
+  row.status = status
+  row.missClass = status
+  row.format = format
+  row.mediaStatus = mediaStatus
+  row.productionSelection = null
+  delete row.targetSnapshot
+  row.strictReplay = {
+    version: STRICT_REPLAY_VERSION,
+    runtimeClock: fixtureRuntimeClock(),
+    runtimeCache: null,
+    cascade: {
+      modal: false,
+      serial: true,
+      skipped: status,
+      itemCount: 0,
+      candidatePoolVersion: 'strict-candidate-pool-v2',
+      candidatePoolCount: 0,
+      candidatePoolSha256: sha256('[]'),
+      candidatePool: []
+    },
+    transport: null
+  }
 }
 
 /** One fully proven picker row, used to make the report's delivery-proof gate executable. */
@@ -1360,8 +1611,11 @@ function reportFileProof (tamper, opts = {}) {
       fetchStatus: 'fetched',
       fetchReason: null,
       metadataResolver: {
-        version: 'selected-torrent-metadata-v6',
+        version: SELECTED_TORRENT_METADATA_VERSION,
         expectedInfoHash: infoHash,
+        budgetMs: TORRENT_METADATA_RESOLVER_BUDGET_MS,
+        elapsedMs: 100,
+        deadlineExhausted: false,
         attempts: [{
           method: 'candidate_direct_http',
           source: 'http_torrent',
@@ -1377,7 +1631,7 @@ function reportFileProof (tamper, opts = {}) {
         cascadeRunId: 'selftest-1',
         cascadeTargetId: 1,
         expectedInfoHash: infoHash,
-        metadataResolverVersion: 'selected-torrent-metadata-v6'
+        metadataResolverVersion: SELECTED_TORRENT_METADATA_VERSION
       },
       manifest: torrentManifest,
       manifestSha256: sha256(JSON.stringify(torrentManifest)),
@@ -1456,11 +1710,38 @@ function reportFileProof (tamper, opts = {}) {
     }
     fs.writeFileSync(path.join(dir, 'benchmark-manifest.json'), JSON.stringify(manifest, null, 2))
     const outPath = path.join(dir, 'report.json')
+    if (opts.preexistingOutput != null) fs.writeFileSync(outPath, String(opts.preexistingOutput))
     const reportArgs = [reportPath, '--dir', dir, '--out', outPath]
     if (opts.requireCurrentSource) reportArgs.push('--require-current-source')
-    if (opts.requireMalUniverse) reportArgs.push('--require-mal-universe')
-    execFileSync(process.execPath, reportArgs, { stdio: 'ignore' })
-    return JSON.parse(fs.readFileSync(outPath, 'utf8'))
+    else if (!opts.useDefaultSourceMode) reportArgs.push('--allow-stale-source')
+    if (opts.requireMalUniverse) {
+      reportArgs.push('--require-mal-universe')
+      if (!opts.omitExpectedMalRows) {
+        reportArgs.push('--expect', String(opts.expectedMalRows ?? library?.malRanking?.sourceRows?.length ?? 1))
+      }
+    }
+    const env = opts.mutateBeforePublish
+      ? { ...process.env, SHIRU_REPORT_SELFTEST_MUTATE_BEFORE_PUBLISH: '1' }
+      : process.env
+    const reported = spawnSync(process.execPath, reportArgs, { encoding: 'utf8', env })
+    if (opts.expectProcessFailure) {
+      return {
+        status: reported.status,
+        stdout: reported.stdout,
+        stderr: reported.stderr,
+        outputExists: fs.existsSync(outPath),
+        outputText: fs.existsSync(outPath) ? fs.readFileSync(outPath, 'utf8') : null
+      }
+    }
+    if (![0, 2].includes(reported.status)) {
+      throw new Error(`report process failed unexpectedly (${reported.status}): ${reported.stderr || reported.stdout}`)
+    }
+    const report = JSON.parse(fs.readFileSync(outPath, 'utf8'))
+    const expectedStatus = report.strictReady ? 0 : 2
+    if (reported.status !== expectedStatus) {
+      throw new Error(`report exit ${reported.status} disagrees with strictReady=${report.strictReady}`)
+    }
+    return report
   } finally {
     fs.rmSync(dir, { recursive: true, force: true })
   }
@@ -1469,7 +1750,106 @@ function reportFileProof (tamper, opts = {}) {
 console.log('benchmark report evidence checks')
 
 check('a complete top-MAL source universe certifies its mapped and explicitly unmapped rows together',
-  reportFileProof(null, { topMalLibrary: true, requireMalUniverse: true }).strictReady === true)
+  reportFileProof(null, { topMalLibrary: true, requireMalUniverse: true }).frozenEvidenceReady === true)
+
+check('top-MAL certification requires an independently supplied intended row count',
+  (() => {
+    const refused = reportFileProof(null, {
+      topMalLibrary: true,
+      requireMalUniverse: true,
+      omitExpectedMalRows: true,
+      expectProcessFailure: true
+    })
+    return refused.status === 1 && refused.outputExists === false &&
+      /--expect N is required/.test(`${refused.stderr}\n${refused.stdout}`)
+  })())
+
+check('a self-consistent but wrong top-MAL row count cannot certify',
+  (() => {
+    const report = reportFileProof(null, {
+      topMalLibrary: true,
+      requireMalUniverse: true,
+      expectedMalRows: 3
+    })
+    return report.frozenEvidenceReady === false &&
+      report.library.expectedMalRows === 3 &&
+      report.integrity.libraryUniverseIssues.includes('mal_expected_limit_mismatch')
+  })())
+
+check('every mapped top-MAL row carries a hash-pinned MAL-to-AniList route',
+  reportFileProof(null, {
+    topMalLibrary: true,
+    requireMalUniverse: true,
+    libraryMutator: (library) => { delete library.entries[0].malMapping }
+  }).integrity.libraryUniverseIssues.includes('mal_entry_partition_invalid:1'))
+
+check('a top-MAL ani.zip mapping binds both identities even after its response is rehashed',
+  (() => {
+    const fallbackLibrary = (responseMalId) => reportFileProof(null, {
+      topMalLibrary: true,
+      requireMalUniverse: true,
+      libraryMutator: (library) => {
+        const entry = library.entries[0]
+        const response = { mappings: { mal_id: responseMalId, anilist_id: entry.id } }
+        entry.malMapping = {
+          version: 'mal-mapping-v1',
+          status: 'mapped',
+          route: 'ani_zip_unique',
+          malId: entry.idMal,
+          anilistId: entry.id,
+          evidence: {
+            version: 'ani-zip-mapping-v1',
+            endpoint: `${ANIZIP_MAPPINGS_ENDPOINT}?mal_id=${entry.idMal}`,
+            malId: entry.idMal,
+            anilistId: entry.id,
+            response,
+            responseSha256: sha256(JSON.stringify(response))
+          }
+        }
+      }
+    })
+    return fallbackLibrary(101).frozenEvidenceReady === true &&
+      fallbackLibrary(999).integrity.libraryUniverseIssues.includes('mal_entry_partition_invalid:1')
+  })())
+
+check('ambiguous AniList mappings remain source-accounted but block certification',
+  (() => {
+    const makeAmbiguous = (tamperCandidate = false) => reportFileProof(null, {
+      topMalLibrary: true,
+      requireMalUniverse: true,
+      libraryMutator: (library) => {
+        const source = library.malRanking.sourceRows[1]
+        const candidates = [{ id: 2001, idMal: source.malId }, { id: 2002, idMal: source.malId }]
+        if (tamperCandidate) candidates[1].idMal = 999
+        library.unmappedMalRows = []
+        library.ambiguousMalRows = [{
+          ...source,
+          anilistResolution: {
+            version: 'anilist-idmal-ambiguity-v1',
+            source: 'anilist_idMal_in_exhaustive',
+            outcome: 'ambiguous',
+            malId: source.malId,
+            reason: 'anilist_idMal_one_to_many',
+            candidateIds: candidates.map((candidate) => candidate.id),
+            candidatesSha256: sha256(JSON.stringify(candidates)),
+            candidates
+          }
+        }]
+      }
+    })
+    const valid = makeAmbiguous()
+    const forged = makeAmbiguous(true)
+    return valid.frozenEvidenceReady === false &&
+      valid.integrity.libraryUniverseIssues.includes('mal_ambiguous_rows_unresolved') &&
+      valid.library.mappedMalRows === 1 &&
+      valid.library.noEquivalentMalRows === 0 &&
+      valid.library.ambiguousMalRows === 1 &&
+      valid.library.accountedMalRows === 2 &&
+      valid.library.ambiguousMalIdsSha256 === sha256(JSON.stringify([102])) &&
+      valid.metrics.malSourceAccountability?.pct === 100 &&
+      valid.metrics.eligibleTargetCoverage?.denominator === 2 &&
+      forged.integrity.libraryUniverseIssues.includes('mal_ambiguous_partition_invalid:102')
+  })())
 
 check('the top-MAL report gate refuses a generic v4 library without a ranked source universe',
   reportFileProof(null, { requireMalUniverse: true })
@@ -1507,7 +1887,7 @@ check('a top-MAL source universe accepts a hash-pinned ani.zip 404 no-map receip
       evidence.response = response
       evidence.responseSha256 = sha256(JSON.stringify(response))
     }
-  }).strictReady === true)
+  }).frozenEvidenceReady === true)
 
 check('a top-MAL source universe never accepts an ani.zip 500 as no-map evidence',
   reportFileProof(null, {
@@ -1522,11 +1902,21 @@ check('a top-MAL source universe never accepts an ani.zip 500 as no-map evidence
     }
   }).integrity.libraryUniverseIssues.includes('mal_unmapped_partition_invalid:102'))
 
-check('a top-MAL source universe cannot omit an empty-or-nonempty unmapped identity list',
+check('a top-MAL source universe requires its authoritative unmapped row ledger',
   reportFileProof(null, {
     topMalLibrary: true,
     requireMalUniverse: true,
-    libraryMutator: (library) => { delete library.unmappedMalIds }
+    libraryMutator: (library) => { delete library.unmappedMalRows }
+  }).integrity.libraryUniverseIssues.includes('mal_ranking_header_invalid'))
+
+check('a top-MAL source universe rejects removed duplicate counter and ID fields',
+  reportFileProof(null, {
+    topMalLibrary: true,
+    requireMalUniverse: true,
+    libraryMutator: (library) => {
+      library.malRows = library.malRanking.sourceRows.length
+      library.unmappedMalIds = library.unmappedMalRows.map((row) => row.malId)
+    }
   }).integrity.libraryUniverseIssues.includes('mal_ranking_header_invalid'))
 
 check('a top-MAL source universe independently rejects a forged first-seen selection',
@@ -1580,11 +1970,37 @@ check('a generic MAL user-list ledger requires its raw, hash-pinned no-map recei
       userMalLibrary: true,
       libraryMutator: (library) => { delete library.unmappedMalRows[0].anizipResolution }
     })
-    return valid.strictReady === true &&
-      forged.strictReady === false &&
+    return valid.frozenEvidenceReady === true &&
+      forged.frozenEvidenceReady === false &&
       forged.integrity.libraryUserListIssues.includes('mal_user_unmapped_partition_invalid:202') &&
-      missing.strictReady === false &&
+      missing.frozenEvidenceReady === false &&
       missing.integrity.libraryUserListIssues.includes('mal_user_unmapped_partition_invalid:202')
+  })())
+
+check('a mapped ani.zip receipt binds both the MAL source id and AniList target id',
+  (() => {
+    const reportForResponseMalId = (responseMalId) => reportFileProof(null, {
+      libraryMutator: (library) => {
+        const entry = library.entries[0]
+        const malId = 101
+        const response = { mappings: { mal_id: responseMalId, anilist_id: entry.id } }
+        entry.idMal = malId
+        entry.malIdentityEvidence = {
+          version: 'ani-zip-mapping-v1',
+          malId,
+          anilistId: entry.id,
+          endpoint: `${ANIZIP_MAPPINGS_ENDPOINT}?mal_id=${malId}`,
+          response,
+          responseSha256: sha256(JSON.stringify(response))
+        }
+      }
+    })
+    const valid = reportForResponseMalId(101)
+    const wrongSource = reportForResponseMalId(999)
+    return valid.frozenEvidenceReady === true &&
+      wrongSource.frozenEvidenceReady === false &&
+      wrongSource.integrity.libraryCertifiedInputIssues['1']
+        ?.includes('fallback_mal_identity_evidence_invalid')
   })())
 
 check('a legacy manifest is rejected rather than scored as a strict replay',
@@ -1592,10 +2008,44 @@ check('a legacy manifest is rejected rather than scored as a strict replay',
     manifest.scope = 'episode_one_modal_discovery_relaxed'
   }).integrity.runManifestIssues.includes('run_manifest_scope_mismatch'))
 
+check('the strict-only manifest rejects the retired mode discriminator',
+  reportFileProof(({ manifest }) => {
+    manifest.mode = 'strict-autograb'
+  }).integrity.runManifestIssues.includes('run_manifest_legacy_mode_present'))
+
 check('an active benchmark write lease prevents a mid-run corpus from certifying',
-  reportFileProof(({ dir }) => {
-    fs.writeFileSync(path.join(dir, 'benchmark-run.lock'), 'active strict benchmark')
-  }).integrity.runManifestIssues.includes('benchmark_run_lock_present'))
+  (() => {
+    const refused = reportFileProof(({ dir }) => {
+      fs.writeFileSync(path.join(dir, 'benchmark-run.lock'), 'active strict benchmark')
+    }, { expectProcessFailure: true })
+    return refused.status === 1 && refused.outputExists === false &&
+      /benchmark lock/i.test(`${refused.stderr}\n${refused.stdout}`)
+  })())
+
+check('a final corpus mutation aborts publication and preserves the prior atomic report',
+  (() => {
+    const sentinel = '{"sentinel":true}'
+    const refused = reportFileProof(null, {
+      expectProcessFailure: true,
+      mutateBeforePublish: true,
+      preexistingOutput: sentinel
+    })
+    return refused.status !== 0 && refused.outputText === sentinel &&
+      /report_(?:corpus|input)_changed_during_generation/.test(`${refused.stderr}\n${refused.stdout}`)
+  })())
+
+check('the atomic publisher replaces a complete prior report',
+  reportFileProof(null, { preexistingOutput: '{"stale":true}' }).frozenEvidenceReady === true)
+
+check('a noncanonical numeric probe alias is rejected instead of overwriting its identity',
+  (() => {
+    const report = reportFileProof(({ dir }) => {
+      fs.writeFileSync(path.join(dir, 'probe-01.json'), '{}')
+    })
+    return report.frozenEvidenceReady === false &&
+      report.integrity.malformedProbeFiles.some((issue) =>
+        issue.file === 'probe-01.json' && issue.error === 'noncanonical_probe_filename')
+  })())
 
 check('older verifier labels are replayed instead of invalidating the whole corpus',
   (() => {
@@ -1605,12 +2055,19 @@ check('older verifier labels are replayed instead of invalidating the whole corp
       row.productionSelection.selectedFileVerification.torrentEvidenceVersion = 'torrent-evidence-v0'
       row.productionSelection.selectedFileVerification.verification.version = 'strict-file-v0'
     })
-    return report.strictReady === true
+    return report.frozenEvidenceReady === true
   })())
 
-check('current-runtime certification refuses a corpus whose source snapshot is not current',
-  reportFileProof(null, { requireCurrentSource: true })
+check('current-source validation is the default certification mode',
+  reportFileProof(null, { useDefaultSourceMode: true })
     .integrity.currentSourceProvenanceIssues.includes('run_manifest_source_shape_invalid'))
+
+check('explicit stale-source mode remains diagnostic even when frozen evidence is complete',
+  (() => {
+    const report = reportFileProof()
+    return report.frozenEvidenceReady === true && report.strictReady === false &&
+      report.run.sourceFreshnessMode === 'historical_diagnostic_only'
+  })())
 
 check('an incompatible benchmark scope remains rejected',
   reportFileProof(({ row }) => {
@@ -1693,8 +2150,9 @@ check('the top-level transport result must bind its final attempt',
     row.strictReplay.transport.requests[0].attempts[0].sha256 = 'a'.repeat(64)
   }).integrity.strictReplayTransportMismatchIds.includes(1))
 
-check('a bounded retry trace can end in one explicit cascade-deadline closure',
-  reportFileProof(({ row }) => {
+check('a bounded retry trace ending at the cascade deadline is retryable, not measured',
+  (() => {
+    const report = reportFileProof(({ row }) => {
     const transport = row.strictReplay.transport
     const request = {
       ...transport.requests[0],
@@ -1734,7 +2192,14 @@ check('a bounded retry trace can end in one explicit cascade-deadline closure',
     request.ok = terminalAttempt.ok
     request.timeout = terminalAttempt.timeout
     request.error = terminalAttempt.error
-  }).strictReady === true)
+      transport.sourceHealth = strictSearchSourceHealth(transport)
+      row.status = 'unproven_source_failure'
+      row.missClass = 'source_failure_retryable'
+    })
+    return report.integrity.unprovenSourceFailureIds.includes(1) &&
+      !report.integrity.sourceHealthMismatchIds.includes(1) &&
+      report.counts.eligible === 0
+  })())
 
 check('an untraced runtime fetch prevents strict replay certification',
   reportFileProof(({ row }) => {
@@ -1774,7 +2239,7 @@ check('a missing per-entry cache-reset receipt prevents strict replay certificat
 check('a canonical curated-size v2 snapshot binds its exact traced metadata GET',
   reportFileProof(({ row }) => {
     bindCuratedSizeRuntimeInput(row)
-  }).strictReady === true)
+  }).frozenEvidenceReady === true)
 
 check('a curated-size cache entry cannot point to an untraced metadata URL',
   reportFileProof(({ row }) => {
@@ -1809,23 +2274,31 @@ check('a traced SeaDex runtime input is bound to the same sealed cascade run',
       id: 3,
       host: 'seadex',
       transportMethod: 'globalFetch',
-      url: 'https://releases.moe/api/entries',
+      url: 'https://releases.moe/api/collections/entries/records?expand=trs&filter=alID=1&perPage=50',
       request: { payload: { anilistId: 1 }, options: {} },
       source: 'cascade_runtime_input',
       runtimeInput: {
         kind: 'seadex_api',
         binding: 'strict_cascade_run',
         runId: transport.runId
+      },
+      sourceValidation: {
+        version: 'seadex-source-validation-v1',
+        targetAnilistId: 1,
+        valid: true,
+        reason: null,
+        entryCount: 0
       }
     }
     transport.requests.push(runtimeRequest)
     transport.runtimeInputs.requestIds = [2, 3]
-  }).strictReady === true)
+    transport.sourceHealth = strictSearchSourceHealth(transport)
+  }).frozenEvidenceReady === true)
 
 check('a title-route AniDB enrichment is replayed from its hash-pinned transport response',
   reportFileProof(({ row }) => {
     bindAniDbTitleMutation(row)
-  }).strictReady === true)
+  }).frozenEvidenceReady === true)
 
 check('a target mutation cannot point at an unrecorded transport request',
   reportFileProof(({ row }) => {
@@ -1855,6 +2328,42 @@ check('a candidate host must be structurally possible in the sealed transport tr
     row.strictReplay.cascade.candidatePoolSha256 = sha256(JSON.stringify(row.strictReplay.cascade.candidatePool))
   }).integrity.strictReplayCandidatePoolTraceMismatchIds.includes(1))
 
+check('a SeaDex candidate binds its target id to one exact traced API request',
+  reportFileProof(({ row }) => {
+    bindSeadexCandidate(row)
+  }).frozenEvidenceReady === true)
+
+check('a SeaDex candidate cannot omit its source AniList id',
+  (() => {
+    const report = reportFileProof(({ row }) => {
+      const binding = bindSeadexCandidate(row)
+      binding.input.sourceAnilistId = null
+      binding.selected.sourceAnilistId = null
+      row.productionSelection.verification = verifyBenchmarkCandidate(binding.selected, row.targetSnapshot)
+      row.strictReplay.cascade.candidatePoolSha256 = sha256(JSON.stringify(row.strictReplay.cascade.candidatePool))
+    })
+    return report.integrity.strictReplayCandidatePoolTraceMismatchIds.includes(1) &&
+      report.integrity.strictReplayIssues['1']?.includes('candidate_pool_seadex_source_id_mismatch')
+  })())
+
+check('a SeaDex candidate cannot bind a request filtered for another target',
+  (() => {
+    const report = reportFileProof(({ row }) => {
+      bindSeadexCandidate(row, { requestTargetId: 2 })
+    })
+    return report.integrity.strictReplayCandidatePoolTraceMismatchIds.includes(1) &&
+      report.integrity.strictReplayIssues['1']?.includes('candidate_pool_seadex_request_binding_invalid')
+  })())
+
+check('a SeaDex candidate cannot claim two successful source requests',
+  (() => {
+    const report = reportFileProof(({ row }) => {
+      bindSeadexCandidate(row, { duplicateRequest: true })
+    })
+    return report.integrity.strictReplayCandidatePoolTraceMismatchIds.includes(1) &&
+      report.integrity.strictReplayIssues['1']?.includes('candidate_pool_seadex_request_binding_invalid')
+  })())
+
 check('the selected release must occupy its recorded production-cascade pool slot',
   reportFileProof(({ row }) => {
     row.productionSelection.selectedCandidateIndex = 7
@@ -1870,7 +2379,7 @@ check('an absent provider file hint binds null rather than being coerced to file
     delete row.productionSelection.selected.fileIdx
     row.strictReplay.cascade.candidatePool[0].fileIdx = null
     row.strictReplay.cascade.candidatePoolSha256 = sha256(JSON.stringify(row.strictReplay.cascade.candidatePool))
-  }).strictReady === true)
+  }).frozenEvidenceReady === true)
 
 check('a Node-only pick without measured seeder finality cannot certify',
   reportFileProof(({ row }) => {
@@ -1883,55 +2392,131 @@ check('a forged measured-seeder verdict must bind the selected source count',
   }).integrity.selectedOperationalFinalityUnprovenIds.includes(1))
 
 check('a fully hash-pinned selected file can satisfy strict delivery certification',
-  reportFileProof().strictReady === true)
+  reportFileProof().frozenEvidenceReady === true)
 
-check('an OVA file oracle result cannot outrun the worker runtime-proof mapping gate',
+check('the report exposes every rate with its exact numerator and denominator',
+  (() => {
+    const report = reportFileProof(null, { topMalLibrary: true, requireMalUniverse: true })
+    return report.metrics.malSourceMappingCoverage?.numerator === 1 &&
+      report.metrics.malSourceMappingCoverage?.denominator === 2 &&
+      report.metrics.malSourceMappingCoverage?.pct === 50 &&
+      report.metrics.eligibleTargetCoverage?.numerator === 1 &&
+      report.metrics.eligibleTargetCoverage?.denominator === 2 &&
+      report.metrics.eligibleMappedTargetCoverage?.numerator === 1 &&
+      report.metrics.eligibleMappedTargetCoverage?.denominator === 1 &&
+      report.metrics.certifiedPickCoverage?.numerator === 1 &&
+      report.metrics.certifiedPickCoverage?.denominator === 1 &&
+      report.metrics.certifiedSelectionPrecision?.numerator === 1 &&
+      report.metrics.certifiedSelectionPrecision?.denominator === 1
+  })())
+
+check('production-unsupported MUSIC is a named exclusion, not an AutoGrab target',
+  (() => {
+    const report = reportFileProof(
+      ({ row }) => bindCanonicalExclusion(row, {
+        status: 'unsupported_format_music',
+        format: 'MUSIC',
+        mediaStatus: 'FINISHED'
+      }),
+      { libraryMutator: (library) => { library.entries[0].format = 'MUSIC' } }
+    )
+    return report.frozenEvidenceReady === true &&
+      report.counts.excluded === 1 &&
+      report.counts.excludedUnsupportedMusic === 1 &&
+      report.counts.eligible === 0 &&
+      report.metrics.eligibleTargetCoverage?.numerator === 0 &&
+      report.metrics.eligibleTargetCoverage?.denominator === 1
+  })())
+
+check('an excluded library row cannot hide a search or selected release',
+  (() => {
+    const report = reportFileProof(
+      ({ row }) => { row.format = 'MUSIC' },
+      { libraryMutator: (library) => { library.entries[0].format = 'MUSIC' } }
+    )
+    return report.frozenEvidenceReady === false &&
+      report.integrity.excludedProbeInvalidIds.includes(1) &&
+      report.integrity.excludedProbeIssues['1']?.includes('excluded_probe_contains_search_or_selection')
+  })())
+
+check('an OVA file identity can certify while worker placement remains diagnostic',
   (() => {
     const report = reportFileProof(null, { runtimeExtraTarget: true })
-    return report.strictReady === false &&
-      report.integrity.selectedRuntimeFileMappingUnprovenIds.includes(1) &&
-      report.integrity.selectedRuntimeFileMappingIssues['1']
+    return report.frozenEvidenceReady === true &&
+      report.counts.certifiedSelections === 1 &&
+      report.counts.selectedFileAmbiguous === 0 &&
+      report.diagnostics.runtimeFileMappingUnprovenIds.includes(1) &&
+      report.diagnostics.runtimeFileMappingIssues['1']
         ?.includes('runtime_mapping_worker_extra_target_requires_relation_proof')
   })())
 
-check('two individually valid selected encodes cannot become one worker target mapping',
+check('two valid selected encodes certify their identity without claiming unique worker placement',
   (() => {
     const report = reportFileProof(null, { multipleExplicitRuntimeFiles: true })
-    return report.strictReady === false &&
-      report.integrity.selectedRuntimeFileMappingUnprovenIds.includes(1) &&
-      report.integrity.selectedRuntimeFileMappingIssues['1']
+    return report.frozenEvidenceReady === true &&
+      report.counts.certifiedSelections === 1 &&
+      report.diagnostics.runtimeFileMappingUnprovenIds.includes(1) &&
+      report.diagnostics.runtimeFileMappingIssues['1']
         ?.includes('runtime_mapping_worker_multiple_explicit_target_files')
   })())
 
-check('a legacy basename-and-size collision suppresses the worker mapping certificate',
+check('a legacy worker-file collision stays diagnostic after file identity certifies',
   (() => {
     const report = reportFileProof(null, { legacyWorkerFileHashCollision: true })
-    return report.strictReady === false &&
-      report.integrity.selectedRuntimeFileMappingUnprovenIds.includes(1) &&
-      report.integrity.selectedRuntimeFileMappingIssues['1']
+    return report.frozenEvidenceReady === true &&
+      report.counts.certifiedSelections === 1 &&
+      report.diagnostics.runtimeFileMappingUnprovenIds.includes(1) &&
+      report.diagnostics.runtimeFileMappingIssues['1']
         ?.includes('runtime_mapping_worker_legacy_file_hash_collision')
   })())
 
-check('worker proof truncation cannot change a provider-hinted selected file silently',
+check('worker proof truncation does not redefine a hash-pinned provider-selected file',
   (() => {
     const report = reportFileProof(null, { runtimeProofRelationTruncation: true })
-    return report.strictReady === false &&
-      report.integrity.selectedRuntimeFileMappingUnprovenIds.includes(1) &&
-      report.integrity.selectedRuntimeFileMappingIssues['1']
+    return report.frozenEvidenceReady === true &&
+      report.counts.certifiedSelections === 1 &&
+      report.diagnostics.runtimeFileMappingUnprovenIds.includes(1) &&
+      report.diagnostics.runtimeFileMappingIssues['1']
         ?.includes('runtime_mapping_worker_selected_files_mismatch')
   })())
 
 check('a dangerous file anywhere in the raw torrent vetoes an otherwise correct delivery',
   (() => {
     const report = reportFileProof(null, { dangerousTorrent: true })
-    return report.strictReady === false &&
+    return report.frozenEvidenceReady === false &&
       report.integrity.selectedTorrentSafetyRejectedIds.includes(1) &&
       report.counts.selectedTorrentSafetyRejected === 1
   })())
 
-check('selected torrent metadata must retain the v6 production fallback trace',
+check('selected torrent metadata must retain the v7 bounded production fallback trace',
   reportFileProof(({ row }) => {
     row.productionSelection.selectedFileVerification.metadataResolver.version = 'selected-torrent-metadata-v3'
+  }).integrity.selectedMetadataResolverInvalidIds.includes(1))
+
+check('an honestly closed 45-second metadata deadline remains auditable but cannot certify a file',
+  (() => {
+    const report = reportFileProof(({ row }) => installDeadlineMetadataTrace(row))
+    return report.frozenEvidenceReady === false &&
+      !report.integrity.selectedMetadataResolverInvalidIds.includes(1) &&
+      report.counts.selectedFileUnavailable === 1
+  })())
+
+check('a deadline trace cannot omit an untried metadata route',
+  reportFileProof(({ row }) => {
+    installDeadlineMetadataTrace(row)
+    row.productionSelection.selectedFileVerification.metadataResolver.attempts.splice(2, 1)
+  }).integrity.selectedMetadataResolverInvalidIds.includes(1))
+
+check('a deadline trace must pin the one production budget',
+  reportFileProof(({ row }) => {
+    installDeadlineMetadataTrace(row)
+    row.productionSelection.selectedFileVerification.metadataResolver.budgetMs = 60_000
+  }).integrity.selectedMetadataResolverInvalidIds.includes(1))
+
+check('a resolver claiming to exceed its total deadline is rejected',
+  reportFileProof(({ row }) => {
+    installDeadlineMetadataTrace(row)
+    row.productionSelection.selectedFileVerification.metadataResolver.elapsedMs = 45_001
   }).integrity.selectedMetadataResolverInvalidIds.includes(1))
 
 check('selected metadata must bind the explicit post-cascade GET-only transport boundary',
@@ -1955,7 +2540,7 @@ check('a selected torrent cannot skip its candidate-carried direct metadata URL 
 check('a flat exact-hash row must replay its rich EID inventory before direct metadata succeeds',
   reportFileProof(({ row, dir }) => {
     installEidEnrichmentMetadataTrace(row, dir)
-  }).strictReady === true)
+  }).frozenEvidenceReady === true)
 
 check('a flat exact-hash row cannot silently omit an EID enrichment before magnet/direct fallback',
   reportFileProof(({ row, dir }) => {
@@ -1968,13 +2553,22 @@ check('EID and exact-hash direct-route overflow cannot be bypassed with a metada
     const report = reportFileProof(({ row, dir }) => {
       installOverflowedMetadataMagnetTrace(row, dir)
     })
-    return report.strictReady === false && report.integrity.selectedMetadataResolverInvalidIds.includes(1)
+    return report.frozenEvidenceReady === false && report.integrity.selectedMetadataResolverInvalidIds.includes(1)
   })())
 
 check('an explicit bounded EID HTTP failure remains visible before a later magnet fallback',
   reportFileProof(({ row, dir }) => {
     installRetryableEidMagnetFallback(row, dir, retryable503Receipts())
-  }).strictReady === true)
+  }).frozenEvidenceReady === true)
+
+check('a metadata magnet remains bound to the selected info hash',
+  reportFileProof(({ row, dir }) => {
+    installRetryableEidMagnetFallback(row, dir, retryable503Receipts())
+    const fileRecord = row.productionSelection.selectedFileVerification
+    const magnet = fileRecord.metadataResolver.attempts.at(-1)
+    magnet.url = 'magnet:?xt=urn:btih:0000000000000000000000000000000000000000'
+    fileRecord.url = magnet.url
+  }).integrity.selectedMetadataResolverInvalidIds.includes(1))
 
 check('a retryable metadata terminal cannot omit its bounded HTTP retry receipts',
   reportFileProof(({ row, dir }) => {
@@ -2025,12 +2619,43 @@ check('a legacy target snapshot without frozen source facts cannot certify',
     row.targetSnapshot.targetEvidenceSha256 = null
   }).integrity.missingTargetEvidenceIds.includes(1))
 
+check('a non-dry target requires a pinned ani.zip mapping transport receipt',
+  reportFileProof(({ row }) => {
+    delete row.targetSnapshot.targetEvidence.aniZipMappingFetch
+    rehashTargetEvidence(row.targetSnapshot)
+  }).integrity.malformedTargetEvidenceIds.includes(1))
+
+check('the ani.zip mapping receipt binds the exact endpoint, identity, outcome, status, attempts, hash, and size',
+  reportFileProof(({ row }) => {
+    const receipt = row.targetSnapshot.targetEvidence.aniZipMappingFetch
+    receipt.endpoint = `${ANIZIP_MAPPINGS_ENDPOINT}?anilist_id=999`
+    receipt.anilistId = 999
+    receipt.outcome = 'http_404'
+    receipt.httpStatus = 503
+    receipt.attempts = 4
+    receipt.responseSha256 = 'not-a-sha256'
+    receipt.responseBytes = 3 * 1024 * 1024
+    rehashTargetEvidence(row.targetSnapshot)
+  }).integrity.malformedTargetEvidenceIds.includes(1))
+
+check('the parsed ani.zip mapping is hash-bound to its transport receipt',
+  reportFileProof(({ row }) => {
+    row.targetSnapshot.targetEvidence.aniZipMappingFetch.parsedMappingSha256 = '0'.repeat(64)
+    rehashTargetEvidence(row.targetSnapshot)
+  }).integrity.malformedTargetEvidenceIds.includes(1))
+
+check('a required extras-parent mapping has its own identity-bound ani.zip receipt',
+  reportFileProof(({ row }) => {
+    row.targetSnapshot.targetEvidence.parentAniZipMappingFetch = null
+    rehashTargetEvidence(row.targetSnapshot)
+  }, { runtimeExtraTarget: true }).integrity.targetParentEvidenceMismatchIds.includes(1))
+
 check('a short-title year override carries its exact frozen source record',
   reportFileProof(({ row }) => {
     row.targetSnapshot.targetEvidence.year = frozenShortTitleYearOverride()
     row.targetSnapshot.year = 2001
     rehashTargetEvidence(row.targetSnapshot)
-  }).strictReady === true)
+  }).frozenEvidenceReady === true)
 
 check('a bare short-title override cannot certify without its frozen source record',
   reportFileProof(({ row }) => {
@@ -2056,6 +2681,10 @@ check('a changed raw mapping season is replayed instead of trusting the stored s
     row.targetSnapshot.targetEvidence.media.title.romaji = 'Example Saga'
     row.targetSnapshot.targetEvidence.media.title.english = 'Example Saga'
     row.targetSnapshot.targetEvidence.media.title.userPreferred = 'Example Saga'
+    row.targetSnapshot.targetEvidence.aniZipMappingFetch = targetMappingFetchReceipt(
+      row.targetSnapshot.targetEvidence.media.id,
+      row.targetSnapshot.targetEvidence.aniZipMapping
+    )
     rehashTargetEvidence(row.targetSnapshot)
   }).integrity.targetEpisodeEvidenceMismatchIds.includes(1))
 
@@ -2127,33 +2756,31 @@ check('a prequel edge cannot be omitted from frozen absolute-episode evidence',
 check('a real cascade no-result remains a valid measured outcome, not a certification',
   (() => {
     const report = reportFileProof(({ row }) => {
-      const selection = row.productionSelection
-      selection.ok = false
-      selection.reason = 'no_result'
-      selection.selected = null
-      selection.selectedCandidateIndex = null
-      selection.verification = null
-      selection.selectedFileManifestAvailable = false
-      selection.selectedFileVerification = null
-      selection.pick = {
-        preferredGroups: [...row.benchmarkPolicy.settings.groups],
-        attempts: [{
-          group: null,
-          resolution: row.targetSnapshot.resolution || 'any',
-          rejected: 0,
-          reasons: {}
-        }]
-      }
-      selection.skips = []
-      row.strictReplay.cascade.candidatePool = []
-      row.strictReplay.cascade.itemCount = 0
-      row.strictReplay.cascade.candidatePoolCount = 0
-      row.strictReplay.cascade.candidatePoolSha256 = sha256(JSON.stringify([]))
-      row.strictReplay.cascade.debug.itemCount = 0
-      row.strictReplay.cascade.pick = selection.pick
-      row.strictReplay.cascade.skips = selection.skips
+      bindNoSelection(row)
     })
-    return report.strictReady === true && report.counts.noSelection === 1 && report.counts.certifiedSelections === 0
+    return report.frozenEvidenceReady === true && report.counts.noSelection === 1 && report.counts.certifiedSelections === 0
+  })())
+
+check('a declared search-source outage is retryable and excluded from every matcher denominator',
+  (() => {
+    const report = reportFileProof(({ row }) => bindSearchSourceOutage(row))
+    return report.frozenEvidenceReady === false &&
+      report.counts.eligible === 0 &&
+      report.counts.noSelection === 0 &&
+      report.counts.unprovenSourceFailures === 1 &&
+      report.byRank['1-100']?.unprovenSourceFailures === 1 &&
+      report.integrity.unprovenSourceFailureIds.includes(1) &&
+      !report.integrity.sourceHealthMismatchIds.includes(1)
+  })())
+
+check('a swallowed source outage cannot be mislabeled as a measured miss',
+  (() => {
+    const report = reportFileProof(({ row }) => bindSearchSourceOutage(row, { declare: false }))
+    return report.frozenEvidenceReady === false &&
+      report.counts.eligible === 0 &&
+      report.counts.noSelection === 0 &&
+      report.counts.unprovenSourceFailures === 0 &&
+      report.integrity.sourceHealthMismatchIds.includes(1)
   })())
 
 check('a missing selected-file proof is an integrity failure',

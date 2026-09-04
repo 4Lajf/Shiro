@@ -118,7 +118,7 @@ export async function assertHarnessReady (opts = {}) {
     // The coverage and download audits build their targets from AniList. SeaDex alone is
     // therefore not enough: during the 2026 AniList 403 outage every media lookup failed,
     // but the audit still printed a harmless-looking 0/0 summary. Check a stable public
-    // record directly, before any probe can substitute ani.zip/Jikan fallback metadata.
+    // record directly, before any probe can substitute a pinned mapping fallback.
     // Prefer OAuth — public GraphQL is often gated while authenticated calls still work.
     const { anilistGraphql, anilistRequestHeaders } = await import('./anilist-auth.mjs')
     const { auth: alAuth } = anilistRequestHeaders({

@@ -9,7 +9,7 @@
  */
 import Debug from 'debug'
 import { fetchText, createTtlCache } from './http.js'
-import { mapTorrentioStream, torrentioUrl } from './torrentioParse.js'
+import { mapTorrentioStream, torrentioStreams, torrentioUrl } from './torrentioParse.js'
 
 const debug = Debug('ui:seasonal:torrentio')
 const cache = createTtlCache(5 * 60 * 1000)
@@ -27,11 +27,11 @@ export async function searchTorrentio (opts = {}) {
   if (cached) return cached
   try {
     const json = JSON.parse(await fetchText(url))
-    const out = (json?.streams || []).map(mapTorrentioStream).filter(Boolean)
+    const out = torrentioStreams(json).map(mapTorrentioStream).filter(Boolean)
     cache.set(url, out)
     return out
   } catch (e) {
     debug('torrentio failed', e?.message || e)
-    return []
+    throw e
   }
 }
