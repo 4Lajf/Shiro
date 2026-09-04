@@ -133,6 +133,11 @@ class TransientUpstreamError extends Error {
   }
 }
 
+function isRetryableAniListResponse (status, message, sawTransientFailure = false) {
+  return status === 429 || status >= 500 || /too many requests/i.test(message) ||
+    (sawTransientFailure && /invalid token/i.test(message))
+}
+
 function readToken () {
   const env = process.env.AL_TOKEN || process.env.ANILIST_TOKEN
   if (env) return env.trim()
@@ -184,6 +189,7 @@ async function fetchJson (url, { retries = 8, headers = {}, notFoundReceipt = nu
 }
 
 async function alGraphql (token, query, variables = {}, { retries = 8 } = {}) {
+  let sawTransientFailure = false
   for (let attempt = 0; ; attempt++) {
     let res
     try {
@@ -195,6 +201,7 @@ async function alGraphql (token, query, variables = {}, { retries = 8 } = {}) {
       })
     } catch (e) {
       if (attempt >= retries) throw new TransientUpstreamError(`AniList network error: ${e?.message || e}`, { cause: e })
+      sawTransientFailure = true
       const wait = Math.min(90_000, 2500 * (2 ** attempt))
       console.warn(`  AniList network error — sleep ${Math.round(wait / 1000)}s (attempt ${attempt + 1}/${retries})`)
       await sleep(wait)
@@ -203,14 +210,18 @@ async function alGraphql (token, query, variables = {}, { retries = 8 } = {}) {
     let json = null
     try { json = await res.json() } catch { json = null }
     const errMsg = json?.errors?.map((e) => e.message).join('; ') || ''
-    if ((res.status === 429 || res.status >= 500 || /too many requests/i.test(errMsg)) && attempt < retries) {
+    const retryableResponse = isRetryableAniListResponse(res.status, errMsg, sawTransientFailure)
+    if (retryableResponse && attempt < retries) {
+      sawTransientFailure = true
       const wait = Math.min(90_000, 2500 * (2 ** attempt))
-      const why = res.status === 429 || /too many requests/i.test(errMsg) ? 'rate-limited' : `HTTP ${res.status}`
+      const why = res.status === 429 || /too many requests/i.test(errMsg)
+        ? 'rate-limited'
+        : /invalid token/i.test(errMsg) ? 'temporary auth rejection' : `HTTP ${res.status}`
       console.warn(`  AniList ${why} — sleep ${Math.round(wait / 1000)}s (attempt ${attempt + 1}/${retries})`)
       await sleep(wait)
       continue
     }
-    if (res.status === 429 || res.status >= 500 || /too many requests/i.test(errMsg)) {
+    if (retryableResponse) {
       throw new TransientUpstreamError(`AniList GraphQL failed: ${errMsg || res.status}`)
     }
     if (!res.ok || json?.errors?.length) throw new Error(`AniList GraphQL failed: ${errMsg || res.status}`)
@@ -1175,6 +1186,12 @@ function topMALUniverseIssues (top, entries, unmapped, fallbackUnmapped, ambiguo
 function exporterSelftest () {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'shiru-mal-export-selftest-'))
   try {
+    assert.equal(isRetryableAniListResponse(429, '', false), true)
+    assert.equal(isRetryableAniListResponse(502, '', false), true)
+    assert.equal(isRetryableAniListResponse(400, 'Invalid token', false), false,
+      'a token rejected on the first request is a deterministic credential error')
+    assert.equal(isRetryableAniListResponse(400, 'Invalid token', true), true,
+      'a token rejection immediately after a transient response must preserve checkpoint retry')
     const media = {
       id: 101,
       idMal: 202,
