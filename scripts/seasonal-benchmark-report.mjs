@@ -77,6 +77,7 @@ import {
   selectedTorrentV1InfoHash
 } from '../common/modules/seasonal/grab/torrentId.js'
 import { isVideoFilePath } from '../common/modules/anime/videoFiles.js'
+import { animetoshoRows, mapAnimetoshoRow } from '../electron/src/main/seasonal/animetoshoParse.js'
 
 const { default: parseTorrent } = await import('parse-torrent')
 // The production picker uses the renderer alias (`@/`) and Anitomy's WASM glue. The report
@@ -95,7 +96,14 @@ const root = path.resolve(here, '..')
 const BENCHMARK_SCOPE = 'episode_one_strict_autograb_replay_v7'
 const TARGET_BUILDER_VERSION = 'audit-target-v10'
 const TARGET_EVIDENCE_VERSION = 'benchmark-target-evidence-v7'
-const LIBRARY_SCHEMA_VERSION = 'audit-library-v2-relations-node-type'
+const LIBRARY_SCHEMA_VERSION = 'audit-library-v4-certified-mal-universe'
+const CERTIFIED_MEDIA_STATUSES = new Set(['FINISHED', 'RELEASING', 'NOT_YET_RELEASED', 'CANCELLED', 'HIATUS'])
+const ANIZIP_MAPPINGS_ENDPOINT = 'https://api.ani.zip/mappings'
+const CERTIFIED_MAL_RANKING_VERSION = 'mal-top-members-v1'
+const CERTIFIED_MAL_USER_LIST_VERSION = 'mal-user-list-v1'
+const CERTIFIED_MAL_USER_LIST_SOURCE = 'myanimelist-load-json'
+const CERTIFIED_MAL_USER_VIEWER_SOURCE = 'myanimelist+anizip+anilist'
+const CERTIFIED_LIST_STATUSES = new Set(['CURRENT', 'REPEATING', 'PAUSED', 'COMPLETED', 'PLANNING', 'DROPPED'])
 const STRICT_AUTOGRAB_POLICY_MODE = 'strict_autograb_replay'
 const STRICT_AUTOGRAB_PROFILE_VERSION = 'stock_autograb_v6'
 const STRICT_AUTOGRAB_LEDGER = 'neutral'
@@ -118,7 +126,12 @@ const STRICT_GROUP_AFFINITY_STORAGE_KEY = 'shiru:lastGroupByMedia'
 const STRICT_RELATIONS_STORAGE_KEY = 'seasonalAnimeRelations'
 const STRICT_RUNTIME_CACHE_POLICY = 'per_entry_with_pinned_relations_raw_source_v2'
 const STRICT_RUNTIME_CACHE_RECEIPT_VERSION = 'strict-runtime-cache-v3'
-const SELECTED_TORRENT_METADATA_VERSION = 'selected-torrent-metadata-v4'
+const SELECTED_TORRENT_METADATA_VERSION = 'selected-torrent-metadata-v6'
+const SELECTED_TORRENT_LOOKUP_EVIDENCE_VERSION = 'selected-torrent-metadata-lookup-evidence-v1'
+const ANIMETOSHO_HASH_ENRICHMENT_MAX_EIDS = 8
+const TORRENT_METADATA_MAX_DIRECT_URLS = 16
+const TORRENT_METADATA_HTTP_RETRIES = 2
+const TORRENT_METADATA_RETRY_DELAY_MS = 400
 const STRICT_RUNTIME_CACHE_RESETS = [
   'host_breakers',
   'seadex_memory',
@@ -128,7 +141,17 @@ const STRICT_RUNTIME_CACHE_RESETS = [
 ]
 
 function parseArgs (argv) {
-  const out = { dir: '', library: '', expect: 0, out: '', strict: false, requireCurrentSource: false }
+  const out = {
+    dir: '',
+    library: '',
+    expect: 0,
+    out: '',
+    strict: false,
+    requireCurrentSource: false,
+    // User/year libraries share the certified entry schema but have no ranked MAL source
+    // universe.  Top-MAL launchers opt into this stronger, exhaustive partition contract.
+    requireMalUniverse: false
+  }
   for (let i = 0; i < argv.length; i++) {
     const arg = argv[i]
     if (arg === '--dir') out.dir = path.resolve(argv[++i] || '')
@@ -137,6 +160,7 @@ function parseArgs (argv) {
     else if (arg === '--out') out.out = path.resolve(argv[++i] || '')
     else if (arg === '--strict') out.strict = true
     else if (arg === '--require-current-source') out.requireCurrentSource = true
+    else if (arg === '--require-mal-universe') out.requireMalUniverse = true
   }
   if (!out.dir) throw new Error('usage: --dir <benchmark directory> [--library <path>] [--expect N] [--strict]')
   return out
@@ -148,6 +172,11 @@ function sha256File (file) {
 
 function sha256 (value) {
   return createHash('sha256').update(value).digest('hex')
+}
+
+function jsonSha256 (value) {
+  if (value === undefined) return null
+  try { return sha256(JSON.stringify(value)) } catch { return null }
 }
 
 function resolveLibrary (dir, supplied) {
@@ -358,6 +387,261 @@ const libraryTypedRelationIssueIds = entries
     return Number.isFinite(id) && !String(edge?.node?.type || '').trim()
   }))
   .map((entry) => Number(entry.id))
+function certifiedLibraryEntryIssues (entry) {
+  const issues = []
+  const id = Number(entry?.id)
+  if (!Number.isSafeInteger(id) || id <= 0) issues.push('anilist_id_invalid')
+  if (!CERTIFIED_MEDIA_STATUSES.has(String(entry?.mediaStatus || '').toUpperCase())) issues.push('media_status_invalid')
+  if (!Array.isArray(entry?.relations?.edges)) issues.push('relations_missing')
+  const identity = entry?.malIdentityEvidence
+  if (identity != null) {
+    const idMal = Number(entry?.idMal)
+    if (
+      identity?.version !== 'ani-zip-mapping-v1' ||
+      !Number.isSafeInteger(idMal) || idMal <= 0 ||
+      Number(identity.malId) !== idMal ||
+      Number(identity.anilistId) !== id ||
+      identity.endpoint !== `${ANIZIP_MAPPINGS_ENDPOINT}?mal_id=${idMal}` ||
+      identity.responseSha256 !== jsonSha256(identity.response) ||
+      Number(identity.response?.mappings?.anilist_id) !== id
+    ) issues.push('fallback_mal_identity_evidence_invalid')
+  }
+  return issues
+}
+
+/**
+ * Validate the raw ani.zip receipt attached to a MAL user-list item which could not be
+ * mapped to AniList.  A missing map is evidence only when the exact response says that it
+ * has no usable AniList identity; a transport error or a hand-written `unmapped` marker must
+ * not silently shrink the user-list denominator.
+ */
+function validCertifiedUserListNoMapResolution (evidence, malId) {
+  const response = evidence?.response
+  const mappings = response?.mappings
+  return (
+    exactObjectKeys(evidence, [
+      'version', 'endpoint', 'malId', 'outcome', 'anilistId', 'reason', 'responseSha256', 'response'
+    ]) &&
+    evidence?.version === 1 &&
+    evidence?.outcome === 'unmapped' &&
+    Number.isSafeInteger(evidence?.malId) && evidence.malId === malId &&
+    evidence?.endpoint === `${ANIZIP_MAPPINGS_ENDPOINT}?mal_id=${malId}` &&
+    evidence?.anilistId === null &&
+    evidence?.reason === 'ani_zip_no_valid_anilist_id' &&
+    evidence?.responseSha256 === jsonSha256(response) &&
+    mappings && typeof mappings === 'object' && !Array.isArray(mappings) &&
+    mappings.anilist_id == null
+  )
+}
+
+/**
+ * A generic MAL user-list export is unranked, but it still has a fixed source denominator.
+ * Keep this contract separate from the ranked top-MAL universe: ordinary AniList/year
+ * libraries remain valid, while a library that claims the user-list source must account for
+ * every raw MAL row as exactly one mapped entry or one hash-pinned no-map receipt.
+ */
+function certifiedMALUserListIssues (library) {
+  if (library?.malRanking != null) return []
+  const claimsUserMALList =
+    library?.viewer?.source === CERTIFIED_MAL_USER_VIEWER_SOURCE ||
+    library?.malUserList != null ||
+    library?.malRows != null ||
+    library?.malUnique != null
+  if (!claimsUserMALList) return []
+
+  const ledger = library?.malUserList
+  const sourceRows = ledger?.sourceRows
+  if (
+    ledger?.version !== CERTIFIED_MAL_USER_LIST_VERSION ||
+    ledger?.source !== CERTIFIED_MAL_USER_LIST_SOURCE ||
+    !Array.isArray(sourceRows) ||
+    ledger?.sourceRowsSha256 !== jsonSha256(sourceRows) ||
+    !Number.isSafeInteger(library?.malRows) ||
+    !Number.isSafeInteger(library?.malUnique) ||
+    !Number.isSafeInteger(library?.anilistMapped) ||
+    !Array.isArray(library?.unmappedMalIds) ||
+    Number(library.malRows) !== sourceRows?.length ||
+    Number(library.malUnique) !== sourceRows?.length
+  ) return ['mal_user_list_header_invalid']
+
+  const issues = []
+  const sourceByMalId = new Map()
+  for (let index = 0; index < sourceRows.length; index++) {
+    const row = sourceRows[index]
+    const malId = row?.malId
+    if (
+      !exactObjectKeys(row, ['sourceIndex', 'malId', 'listStatus', 'progress']) ||
+      !Number.isSafeInteger(row?.sourceIndex) || row.sourceIndex !== index + 1 ||
+      !Number.isSafeInteger(malId) || malId <= 0 || sourceByMalId.has(malId) ||
+      !CERTIFIED_LIST_STATUSES.has(String(row?.listStatus || '').toUpperCase()) ||
+      !Number.isSafeInteger(row?.progress) || row.progress < 0
+    ) {
+      issues.push(`mal_user_source_row_invalid:${index + 1}`)
+      continue
+    }
+    sourceByMalId.set(malId, row)
+  }
+
+  const accountedMalIds = new Set()
+  const seenAniListIds = new Set()
+  for (const entry of entries) {
+    const anilistId = Number(entry?.id)
+    const malId = entry?.idMal
+    const source = sourceByMalId.get(malId)
+    if (
+      !Number.isSafeInteger(anilistId) || anilistId <= 0 || seenAniListIds.has(anilistId) ||
+      !Number.isSafeInteger(malId) || !source || accountedMalIds.has(malId) ||
+      String(entry?.listStatus || '').toUpperCase() !== source.listStatus ||
+      !Number.isSafeInteger(entry?.progress) || entry.progress !== source.progress
+    ) {
+      issues.push(`mal_user_entry_partition_invalid:${entry?.id ?? 'unknown'}`)
+      continue
+    }
+    seenAniListIds.add(anilistId)
+    accountedMalIds.add(malId)
+  }
+  if (Number(library.anilistMapped) !== seenAniListIds.size) {
+    issues.push('mal_user_anilist_mapped_count_invalid')
+  }
+
+  const unmappedRows = library?.unmappedMalRows
+  if (!Array.isArray(unmappedRows)) return [...issues, 'mal_user_unmapped_rows_missing']
+  const unmappedIds = []
+  let priorSourceIndex = 0
+  for (const row of unmappedRows) {
+    const malId = row?.malId
+    const source = sourceByMalId.get(malId)
+    if (
+      !exactObjectKeys(row, ['sourceIndex', 'malId', 'listStatus', 'progress', 'anizipResolution']) ||
+      !source || row.sourceIndex !== source.sourceIndex || row.sourceIndex <= priorSourceIndex ||
+      row.listStatus !== source.listStatus || row.progress !== source.progress ||
+      accountedMalIds.has(malId) || !validCertifiedUserListNoMapResolution(row.anizipResolution, malId)
+    ) {
+      issues.push(`mal_user_unmapped_partition_invalid:${malId || 'unknown'}`)
+      continue
+    }
+    priorSourceIndex = row.sourceIndex
+    accountedMalIds.add(malId)
+    unmappedIds.push(malId)
+  }
+
+  const declaredUnmapped = library.unmappedMalIds
+  if (
+    declaredUnmapped.length !== unmappedIds.length ||
+    declaredUnmapped.some((malId, index) => !Number.isSafeInteger(malId) || malId !== unmappedIds[index])
+  ) {
+    issues.push('mal_user_unmapped_ids_mismatch')
+  }
+  if (library?.unresolvedMalRows != null && (!Array.isArray(library.unresolvedMalRows) || library.unresolvedMalRows.length !== 0)) {
+    issues.push('mal_user_unresolved_rows_present')
+  }
+  if (
+    accountedMalIds.size !== sourceRows.length ||
+    [...sourceByMalId.keys()].some((malId) => !accountedMalIds.has(malId))
+  ) {
+    issues.push('mal_user_list_not_exhaustively_partitioned')
+  }
+  return issues
+}
+
+function certifiedTopMALUniverseIssues (library, { required = false } = {}) {
+  const ranking = library?.malRanking
+  if (ranking == null) return required ? ['mal_ranking_missing'] : []
+  const sourceRows = ranking?.sourceRows
+  if (
+    ranking?.version !== CERTIFIED_MAL_RANKING_VERSION ||
+    !['mal', 'jikan'].includes(ranking?.source) ||
+    ranking?.ordering !== 'members_desc' ||
+    !Array.isArray(sourceRows) ||
+    !Number.isSafeInteger(Number(ranking?.requestedLimit)) ||
+    Number(ranking.requestedLimit) !== sourceRows.length ||
+    Number(library?.limit) !== sourceRows.length ||
+    Number(library?.malRows) !== sourceRows.length ||
+    !Array.isArray(library?.unmappedMalIds) ||
+    ranking?.sourceRowsSha256 !== jsonSha256(sourceRows)
+  ) return ['mal_ranking_header_invalid']
+  const sourceById = new Map()
+  const sourceRanks = new Set()
+  const issues = []
+  for (let index = 0; index < sourceRows.length; index++) {
+    const row = sourceRows[index]
+    const id = Number(row?.malId)
+    const rank = Number(row?.rank)
+    if (!Number.isSafeInteger(id) || id <= 0 || sourceById.has(id) || rank !== index + 1 || sourceRanks.has(rank) ||
+        !Number.isFinite(Number(row?.members)) || Number(row.members) <= 0 ||
+        !String(row?.title || '').trim() || !String(row?.type || '').trim()) {
+      issues.push(`mal_source_row_invalid:${index + 1}`)
+      continue
+    }
+    sourceById.set(id, row)
+    sourceRanks.add(rank)
+  }
+  const accountedIds = new Set()
+  const accountedRanks = new Set()
+  for (const entry of entries) {
+    const id = Number(entry?.idMal)
+    const rank = Number(entry?.malRank)
+    const source = sourceById.get(id)
+    if (!source || source.rank !== rank || Number(entry?.malMembers) !== Number(source.members) ||
+        String(entry?.malType || '') !== String(source.type || '') || accountedIds.has(id) || accountedRanks.has(rank)) {
+      issues.push(`mal_entry_partition_invalid:${entry?.id ?? 'unknown'}`)
+      continue
+    }
+    accountedIds.add(id)
+    accountedRanks.add(rank)
+  }
+  const unmappedRows = library?.unmappedMalRows
+  if (!Array.isArray(unmappedRows)) return [...issues, 'mal_unmapped_rows_missing']
+  const unmappedIds = []
+  for (const row of unmappedRows) {
+    const id = Number(row?.malId)
+    const rank = Number(row?.rank)
+    const source = sourceById.get(id)
+    const evidence = row?.anizipResolution
+    if (!source || source.rank !== rank || Number(row?.members) !== Number(source.members) ||
+        String(row?.title || '') !== String(source.title || '') || String(row?.type || '') !== String(source.type || '') ||
+        accountedIds.has(id) || accountedRanks.has(rank) ||
+        evidence?.version !== 1 || evidence?.outcome !== 'unmapped' || Number(evidence?.malId) !== id ||
+        evidence?.endpoint !== `${ANIZIP_MAPPINGS_ENDPOINT}?mal_id=${id}` || evidence?.anilistId != null ||
+        evidence?.reason !== 'ani_zip_no_valid_anilist_id' || evidence?.responseSha256 !== jsonSha256(evidence?.response) ||
+        Number(evidence?.response?.mappings?.anilist_id) > 0) {
+      issues.push(`mal_unmapped_partition_invalid:${id || 'unknown'}`)
+      continue
+    }
+    accountedIds.add(id)
+    accountedRanks.add(rank)
+    unmappedIds.push(id)
+  }
+  const declaredUnmapped = Array.isArray(library?.unmappedMalIds) ? library.unmappedMalIds.map(Number) : []
+  if (declaredUnmapped.length !== unmappedIds.length || declaredUnmapped.some((id, index) => id !== unmappedIds[index])) {
+    issues.push('mal_unmapped_ids_mismatch')
+  }
+  if (accountedIds.size !== sourceRows.length || accountedRanks.size !== sourceRows.length ||
+      [...sourceById.keys()].some((id) => !accountedIds.has(id)) ||
+      [...sourceRanks].some((rank) => !accountedRanks.has(rank))) {
+    issues.push('mal_universe_not_exhaustively_partitioned')
+  }
+  return issues
+}
+const libraryCertifiedInputIssues = Object.fromEntries(entries
+  .map((entry) => [Number(entry?.id), certifiedLibraryEntryIssues(entry)])
+  .filter(([id, issues]) => Number.isFinite(id) && issues.length))
+const libraryCertifiedInputIssueIds = Object.keys(libraryCertifiedInputIssues).map(Number)
+const libraryDeclaredCount = library?.count == null ? null : Number(library.count)
+const libraryMalRows = library?.malRows == null ? null : Number(library.malRows)
+const libraryUnmappedMalIds = Array.isArray(library?.unmappedMalIds) ? library.unmappedMalIds.map(Number) : []
+const libraryUniverseIssues = []
+if (libraryDeclaredCount != null && (!Number.isSafeInteger(libraryDeclaredCount) || libraryDeclaredCount !== entries.length)) {
+  libraryUniverseIssues.push('library_count_mismatch')
+}
+if (libraryMalRows != null && (!Number.isSafeInteger(libraryMalRows) || libraryMalRows < entries.length)) {
+  libraryUniverseIssues.push('mal_universe_invalid')
+}
+if (libraryUnmappedMalIds.some((id) => !Number.isSafeInteger(id) || id <= 0) || new Set(libraryUnmappedMalIds).size !== libraryUnmappedMalIds.length) {
+  libraryUniverseIssues.push('unmapped_mal_identity_invalid')
+}
+libraryUniverseIssues.push(...certifiedTopMALUniverseIssues(library, { required: args.requireMalUniverse }))
+const libraryUserListIssues = certifiedMALUserListIssues(library)
 const rows = new Map()
 const malformed = []
 for (const file of fs.readdirSync(args.dir)) {
@@ -373,7 +657,7 @@ for (const file of fs.readdirSync(args.dir)) {
 }
 
 const summary = {
-  schemaVersion: 8,
+  schemaVersion: 10,
   generatedAt: new Date().toISOString(),
   corpus: path.basename(args.dir),
   library: {
@@ -382,11 +666,22 @@ const summary = {
     schemaVersion: library.schemaVersion || null,
     entries: entries.length,
     expected: args.expect || null,
-    sourceExportedAt: library.exportedAt || null
+    sourceExportedAt: library.exportedAt || null,
+    declaredCount: libraryDeclaredCount,
+    malRows: libraryMalRows,
+    unmappedMalIds: libraryUnmappedMalIds.length,
+    mappableMalRows: libraryMalRows == null ? null : libraryMalRows - libraryUnmappedMalIds.length,
+    unmappedMalIdsSha256: library?.unmappedMalIds == null ? null : sha256(JSON.stringify(library.unmappedMalIds)),
+    malRankingSource: library?.malRanking?.source || null,
+    malRankingRowsSha256: library?.malRanking?.sourceRowsSha256 || null,
+    malUserListVersion: library?.malUserList?.version || null,
+    malUserListSource: library?.malUserList?.source || null,
+    malUserListRowsSha256: library?.malUserList?.sourceRowsSha256 || null
   },
   run: {
     scope: BENCHMARK_SCOPE,
     requireCurrentSource: args.requireCurrentSource,
+    requireMalUniverse: args.requireMalUniverse,
     manifestFingerprint: null,
     policySha256: null,
     deliveryScope: null,
@@ -404,6 +699,10 @@ const summary = {
     duplicateLibraryIds,
     librarySchemaMismatch: library.schemaVersion !== LIBRARY_SCHEMA_VERSION,
     libraryTypedRelationIssueIds,
+    libraryCertifiedInputIssueIds,
+    libraryCertifiedInputIssues,
+    libraryUniverseIssues,
+    libraryUserListIssues,
     runManifestIssues: [],
     missingProbeIds: [],
     outOfCorpusProbeIds: [],
@@ -2475,15 +2774,136 @@ function metadataUrlKey (value) {
   return String(value || '').trim().toLowerCase()
 }
 
+function normalizeV1InfoHash (value) {
+  const hash = String(value || '').trim().toLowerCase()
+  return /^[a-f0-9]{40}$/.test(hash) ? hash : null
+}
+
+function animetoshoHashRows (payload) {
+  if (Array.isArray(payload)) return payload
+  if (payload && typeof payload === 'object' && (payload.id || payload.info_hash || payload.torrent_hash)) return [payload]
+  if (payload?.torrent && typeof payload.torrent === 'object') return [payload.torrent]
+  return animetoshoRows(payload)
+}
+
+function exactHashMappedRows (payload, expectedInfoHash) {
+  const rows = []
+  for (const raw of animetoshoHashRows(payload)) {
+    const mapped = mapAnimetoshoRow(raw)
+    if (mapped && normalizeV1InfoHash(mapped.infoHash) === expectedInfoHash) rows.push(mapped)
+  }
+  return rows
+}
+
+function uniqueDirectMetadataUrls (rows) {
+  const urls = []
+  const seen = new Set()
+  for (const row of rows) {
+    for (const rawUrl of directTorrentMetadataUrls(row)) {
+      const url = String(rawUrl || '').trim()
+      const key = metadataUrlKey(url)
+      if (!url || seen.has(key)) continue
+      seen.add(key)
+      urls.push(url)
+    }
+  }
+  return urls
+}
+
+function boundedMetadataUrlPlan (urls) {
+  const all = []
+  const seen = new Set()
+  for (const rawUrl of Array.isArray(urls) ? urls : []) {
+    const url = String(rawUrl || '').trim()
+    const key = metadataUrlKey(url)
+    if (!url || seen.has(key)) continue
+    seen.add(key)
+    all.push(url)
+  }
+  return {
+    urls: all.slice(0, TORRENT_METADATA_MAX_DIRECT_URLS),
+    total: all.length,
+    overflow: all.length > TORRENT_METADATA_MAX_DIRECT_URLS
+  }
+}
+
+function exactHashEnrichmentPlan (rows) {
+  const all = []
+  const seen = new Set()
+  for (const row of rows) {
+    const eid = Number(row?.anidbEid)
+    if (!Number.isSafeInteger(eid) || eid <= 0 || seen.has(eid)) continue
+    seen.add(eid)
+    all.push(eid)
+  }
+  return {
+    eids: all.slice(0, ANIMETOSHO_HASH_ENRICHMENT_MAX_EIDS),
+    total: all.length,
+    overflow: all.length > ANIMETOSHO_HASH_ENRICHMENT_MAX_EIDS
+  }
+}
+
+function sameStringArray (left, right) {
+  return Array.isArray(left) && Array.isArray(right) &&
+    left.length === right.length && left.every((value, index) => value === right[index])
+}
+
+function retryableMetadataOutcome (status, reason) {
+  if (status === 'http_error') return /^http_(?:429|5\d\d)$/i.test(String(reason || ''))
+  if (status !== 'unavailable') return false
+  return /abort|timeout|network|fetch|socket|ECONNRESET|ETIMEDOUT|EAI_AGAIN|ENOTFOUND|TypeError/i.test(String(reason || ''))
+}
+
+function metadataHttpAttemptsIssues (attempts, status, reason, prefix = 'selected_metadata_http_attempts') {
+  const maxAttempts = TORRENT_METADATA_HTTP_RETRIES + 1
+  if (!Array.isArray(attempts) || attempts.length < 2 || attempts.length > maxAttempts) return [`${prefix}_invalid`]
+  for (let index = 0; index < attempts.length; index++) {
+    const http = attempts[index]
+    if (!exactObjectKeys(http, ['attempt', 'maxAttempts', 'status', 'reason', 'retryDelayMs']) ||
+        http.attempt !== index + 1 || http.maxAttempts !== maxAttempts ||
+        typeof http.status !== 'string' || !http.status ||
+        !(http.reason == null || typeof http.reason === 'string') ||
+        (index === attempts.length - 1
+          ? http.retryDelayMs !== null
+          : http.retryDelayMs !== TORRENT_METADATA_RETRY_DELAY_MS * (index + 1))) {
+      return [`${prefix}_invalid`]
+    }
+    if (index < attempts.length - 1 &&
+        (http.status === 'fetched' || !retryableMetadataOutcome(http.status, http.reason))) {
+      return [`${prefix}_intermediate_not_retryable`]
+    }
+  }
+  const finalHttp = attempts.at(-1)
+  return finalHttp.status === status && finalHttp.reason === reason
+    ? []
+    : [`${prefix}_final_mismatch`]
+}
+
+function metadataLookupEvidenceShapeIssues (evidence) {
+  const keys = ['version', 'kind', 'url', 'path', 'sha256', 'bytes']
+  if (!exactObjectKeys(evidence, keys) ||
+      evidence.version !== SELECTED_TORRENT_LOOKUP_EVIDENCE_VERSION ||
+      !['animetosho_exact_hash', 'animetosho_exact_hash_eid'].includes(evidence.kind) ||
+      typeof evidence.url !== 'string' || !evidence.url ||
+      typeof evidence.path !== 'string' || !evidence.path ||
+      !/^[a-f0-9]{64}$/.test(String(evidence.sha256 || '')) ||
+      !Number.isSafeInteger(evidence.bytes) || evidence.bytes < 1 ||
+      evidence.path !== path.posix.join('selected-torrent-metadata-index', `${evidence.kind}-${evidence.sha256}.json`)) {
+    return ['selected_metadata_lookup_evidence_shape_invalid']
+  }
+  return []
+}
+
 function metadataAttemptShapeIssues (attempt) {
   const allowed = [
     'method', 'source', 'url', 'status', 'reason', 'cacheHit', 'observedInfoHash',
-    'peers', 'httpAttempts', 'metadataUrls'
+    'peers', 'httpAttempts', 'metadataUrls', 'sourceEvidence', 'enrichments',
+    'enrichmentOverflow', 'metadataUrlOverflow', 'routingOverflow'
   ]
   if (!isRecord(attempt) || Object.keys(attempt).some((key) => !allowed.includes(key))) {
     return ['selected_metadata_attempt_shape_invalid']
   }
-  if (!['candidate_direct_http', 'animetosho_exact_infohash_lookup', 'animetosho_exact_infohash_metadata', 'magnet_metadata_only'].includes(attempt.method) ||
+  if (!['candidate_direct_http', 'animetosho_exact_infohash_lookup', 'animetosho_exact_infohash_metadata', 'magnet_metadata_only', 'metadata_verification_incomplete'].includes(attempt.method) ||
       !(attempt.source == null || typeof attempt.source === 'string') ||
       !(attempt.url == null || typeof attempt.url === 'string') ||
       typeof attempt.status !== 'string' || !attempt.status ||
@@ -2494,35 +2914,183 @@ function metadataAttemptShapeIssues (attempt) {
     return ['selected_metadata_attempt_value_invalid']
   }
   if (Object.hasOwn(attempt, 'httpAttempts')) {
-    if (!Array.isArray(attempt.httpAttempts) || attempt.httpAttempts.length < 2 || attempt.httpAttempts.length > 3) {
-      return ['selected_metadata_http_attempts_invalid']
-    }
-    for (let index = 0; index < attempt.httpAttempts.length; index++) {
-      const http = attempt.httpAttempts[index]
-      if (!exactObjectKeys(http, ['attempt', 'maxAttempts', 'status', 'reason', 'retryDelayMs']) ||
-          http.attempt !== index + 1 || http.maxAttempts !== 3 ||
-          typeof http.status !== 'string' || !http.status ||
-          !(http.reason == null || typeof http.reason === 'string') ||
-          (index === attempt.httpAttempts.length - 1
-            ? http.retryDelayMs !== null
-            : http.retryDelayMs !== 400 * (index + 1))) {
-        return ['selected_metadata_http_attempts_invalid']
-      }
-    }
-    const finalHttp = attempt.httpAttempts.at(-1)
-    if (finalHttp.status !== attempt.status || finalHttp.reason !== attempt.reason) {
-      return ['selected_metadata_http_attempt_final_mismatch']
+    const issues = metadataHttpAttemptsIssues(attempt.httpAttempts, attempt.status, attempt.reason)
+    if (issues.length) return issues
+  } else if (retryableMetadataOutcome(attempt.status, attempt.reason)) {
+    // The runner always exhausts its bounded retry budget before advancing to a different
+    // route. A bare 503/timeout is therefore not a terminal receipt a report may trust.
+    return ['selected_metadata_http_attempts_missing_for_retryable_outcome']
+  }
+  const lookup = attempt.method === 'animetosho_exact_infohash_lookup'
+  const hasLookupFields = Object.hasOwn(attempt, 'metadataUrls') ||
+    Object.hasOwn(attempt, 'sourceEvidence') || Object.hasOwn(attempt, 'enrichments') ||
+    Object.hasOwn(attempt, 'enrichmentOverflow') || Object.hasOwn(attempt, 'metadataUrlOverflow')
+  if (!lookup && hasLookupFields) return ['selected_metadata_lookup_inventory_invalid']
+  if (attempt.method !== 'metadata_verification_incomplete' && Object.hasOwn(attempt, 'routingOverflow')) {
+    return ['selected_metadata_routing_overflow_invalid']
+  }
+  if (attempt.method === 'metadata_verification_incomplete') {
+    if (attempt.source !== 'metadata_resolver' || attempt.url !== null || attempt.status !== 'unavailable' ||
+        attempt.reason !== 'metadata_routes_not_exhausted' || !Array.isArray(attempt.routingOverflow) ||
+        !attempt.routingOverflow.length || attempt.routingOverflow.some((kind) => !['candidate_direct_urls', 'animetosho_hash_eids', 'animetosho_hash_metadata_urls'].includes(kind)) ||
+        new Set(attempt.routingOverflow).size !== attempt.routingOverflow.length) {
+      return ['selected_metadata_routing_overflow_invalid']
     }
   }
-  if (Object.hasOwn(attempt, 'metadataUrls')) {
-    if (attempt.method !== 'animetosho_exact_infohash_lookup' ||
+  if (lookup) {
+    if (!Object.hasOwn(attempt, 'metadataUrls') || !Object.hasOwn(attempt, 'enrichments') ||
         !Array.isArray(attempt.metadataUrls) ||
         attempt.metadataUrls.some((url) => typeof url !== 'string' || !url.trim() || !isHttpTorrentMetadataUrl(url)) ||
-        new Set(attempt.metadataUrls.map(metadataUrlKey)).size !== attempt.metadataUrls.length) {
+        new Set(attempt.metadataUrls.map(metadataUrlKey)).size !== attempt.metadataUrls.length ||
+        !Array.isArray(attempt.enrichments) || attempt.enrichments.length > ANIMETOSHO_HASH_ENRICHMENT_MAX_EIDS ||
+        (Object.hasOwn(attempt, 'enrichmentOverflow') && (!Number.isSafeInteger(attempt.enrichmentOverflow) || attempt.enrichmentOverflow <= ANIMETOSHO_HASH_ENRICHMENT_MAX_EIDS)) ||
+        (Object.hasOwn(attempt, 'metadataUrlOverflow') && (!Number.isSafeInteger(attempt.metadataUrlOverflow) || attempt.metadataUrlOverflow <= TORRENT_METADATA_MAX_DIRECT_URLS))) {
       return ['selected_metadata_lookup_inventory_invalid']
+    }
+    if (Object.hasOwn(attempt, 'sourceEvidence')) {
+      const issues = metadataLookupEvidenceShapeIssues(attempt.sourceEvidence)
+      if (issues.length) return issues
+    }
+    const seenEids = new Set()
+    for (const enrichment of attempt.enrichments) {
+      const enrichmentAllowed = ['eid', 'url', 'status', 'reason', 'metadataUrls', 'sourceEvidence', 'httpAttempts']
+      if (!isRecord(enrichment) || Object.keys(enrichment).some((key) => !enrichmentAllowed.includes(key)) ||
+          !Number.isSafeInteger(enrichment.eid) || enrichment.eid <= 0 || seenEids.has(enrichment.eid) ||
+          typeof enrichment.url !== 'string' || !enrichment.url ||
+          typeof enrichment.status !== 'string' || !enrichment.status ||
+          !(enrichment.reason == null || typeof enrichment.reason === 'string') ||
+          !Array.isArray(enrichment.metadataUrls) ||
+          enrichment.metadataUrls.some((url) => typeof url !== 'string' || !url.trim() || !isHttpTorrentMetadataUrl(url)) ||
+          new Set(enrichment.metadataUrls.map(metadataUrlKey)).size !== enrichment.metadataUrls.length) {
+        return ['selected_metadata_enrichment_shape_invalid']
+      }
+      seenEids.add(enrichment.eid)
+      if (Object.hasOwn(enrichment, 'sourceEvidence')) {
+        const issues = metadataLookupEvidenceShapeIssues(enrichment.sourceEvidence)
+        if (issues.length) return issues
+      }
+      if (Object.hasOwn(enrichment, 'httpAttempts')) {
+        const issues = metadataHttpAttemptsIssues(enrichment.httpAttempts, enrichment.status, enrichment.reason, 'selected_metadata_enrichment_http_attempts')
+        if (issues.length) return issues
+      } else if (retryableMetadataOutcome(enrichment.status, enrichment.reason)) {
+        return ['selected_metadata_enrichment_http_attempts_missing_for_retryable_outcome']
+      }
     }
   }
   return []
+}
+
+function replayMetadataLookupEvidence (progressDir, evidence, expectedKind, expectedUrl) {
+  const shapeIssues = metadataLookupEvidenceShapeIssues(evidence)
+  if (shapeIssues.length || evidence.kind !== expectedKind || evidence.url !== expectedUrl) {
+    return { ok: false, issue: 'selected_metadata_lookup_evidence_binding_invalid' }
+  }
+  const base = path.resolve(progressDir)
+  const stored = evidence.path.replace(/\\/g, '/')
+  if (path.isAbsolute(stored) || stored.split('/').some((part) => !part || part === '.' || part === '..')) {
+    return { ok: false, issue: 'selected_metadata_lookup_evidence_path_invalid' }
+  }
+  const evidencePath = path.resolve(base, ...stored.split('/'))
+  const relative = path.relative(base, evidencePath)
+  if (!relative || relative.startsWith(`..${path.sep}`) || path.isAbsolute(relative) || !fs.existsSync(evidencePath)) {
+    return { ok: false, issue: 'selected_metadata_lookup_evidence_missing' }
+  }
+  const bytes = fs.readFileSync(evidencePath)
+  if (bytes.byteLength !== evidence.bytes || sha256(bytes) !== evidence.sha256) {
+    return { ok: false, issue: 'selected_metadata_lookup_evidence_hash_invalid' }
+  }
+  try {
+    return { ok: true, payload: JSON.parse(new TextDecoder().decode(bytes)) }
+  } catch (_) {
+    return { ok: false, issue: 'selected_metadata_lookup_evidence_json_invalid' }
+  }
+}
+
+function terminalMetadataLookupWithoutEvidence (status, reason) {
+  if (status === 'http_error') return /^http_\d{3}$/.test(String(reason || ''))
+  if (status === 'too_large') return reason === 'torrent_metadata_too_large'
+  if (status === 'invalid') return reason === 'torrent_metadata_stream_unavailable'
+  if (status !== 'unavailable') return false
+  return /torrent_metadata_timeout|abort|network|fetch|socket|ECONNRESET|ETIMEDOUT|EAI_AGAIN|ENOTFOUND|TypeError/i.test(String(reason || ''))
+}
+
+/**
+ * Rebuild the exact-hash direct-URL inventory from raw lookup evidence. This makes an EID
+ * lookup auditable: every EID exposed by the flat exact row has one explicit terminal
+ * receipt, and only its same-hash rich rows may expand the pre-magnet HTTP ladder.
+ */
+function selectedMetadataLookupInventoryIssues (progressDir, lookup, expectedInfoHash) {
+  const flatUrl = `https://feed.animetosho.xyz/json?show=torrent&hash=${encodeURIComponent(expectedInfoHash)}`
+  if (lookup.url !== flatUrl) return ['selected_metadata_exact_hash_lookup_url_invalid']
+  const inventory = lookup.metadataUrls
+  const enrichments = lookup.enrichments
+  const terminalStatuses = new Set(['unavailable', 'invalid', 'http_error', 'too_large'])
+  if (lookup.status !== 'matched') {
+    if (!terminalStatuses.has(lookup.status) || inventory.length || enrichments.length) {
+      return ['selected_metadata_unmatched_lookup_inventory']
+    }
+    if (!Object.hasOwn(lookup, 'sourceEvidence')) {
+      return terminalMetadataLookupWithoutEvidence(lookup.status, lookup.reason)
+        ? []
+        : ['selected_metadata_lookup_terminal_evidence_missing']
+    }
+    const replay = replayMetadataLookupEvidence(progressDir, lookup.sourceEvidence, 'animetosho_exact_hash', flatUrl)
+    if (!replay.ok) return [replay.issue]
+    return exactHashMappedRows(replay.payload, expectedInfoHash).length
+      ? ['selected_metadata_unmatched_lookup_evidence_mismatch']
+      : []
+  }
+
+  if (!Object.hasOwn(lookup, 'sourceEvidence')) return ['selected_metadata_exact_hash_lookup_evidence_missing']
+  const flatReplay = replayMetadataLookupEvidence(progressDir, lookup.sourceEvidence, 'animetosho_exact_hash', flatUrl)
+  if (!flatReplay.ok) return [flatReplay.issue]
+  const flatRows = exactHashMappedRows(flatReplay.payload, expectedInfoHash)
+  if (!flatRows.length) return ['selected_metadata_exact_hash_lookup_evidence_mismatch']
+  const enrichmentPlan = exactHashEnrichmentPlan(flatRows)
+  if (enrichments.length !== enrichmentPlan.eids.length ||
+      (lookup.enrichmentOverflow ?? null) !== (enrichmentPlan.overflow ? enrichmentPlan.total : null)) {
+    return ['selected_metadata_enrichment_count_invalid']
+  }
+
+  const richRows = []
+  for (let index = 0; index < enrichmentPlan.eids.length; index++) {
+    const eid = enrichmentPlan.eids[index]
+    const enrichment = enrichments[index]
+    const endpoint = `https://feed.animetosho.xyz/json/v1/episodes/${eid}`
+    if (!enrichment || enrichment.eid !== eid || enrichment.url !== endpoint) {
+      return ['selected_metadata_enrichment_order_invalid']
+    }
+    if (enrichment.status === 'matched') {
+      if (!Object.hasOwn(enrichment, 'sourceEvidence')) return ['selected_metadata_enrichment_evidence_missing']
+      const replay = replayMetadataLookupEvidence(progressDir, enrichment.sourceEvidence, 'animetosho_exact_hash_eid', endpoint)
+      if (!replay.ok) return [replay.issue]
+      const rows = exactHashMappedRows(replay.payload, expectedInfoHash)
+      if (!rows.length || !sameStringArray(enrichment.metadataUrls, uniqueDirectMetadataUrls(rows))) {
+        return ['selected_metadata_enrichment_inventory_invalid']
+      }
+      richRows.push(...rows)
+      continue
+    }
+    if (!terminalStatuses.has(enrichment.status) || enrichment.metadataUrls.length) {
+      return ['selected_metadata_enrichment_terminal_invalid']
+    }
+    if (!Object.hasOwn(enrichment, 'sourceEvidence')) {
+      if (!terminalMetadataLookupWithoutEvidence(enrichment.status, enrichment.reason)) {
+        return ['selected_metadata_enrichment_terminal_evidence_missing']
+      }
+      continue
+    }
+    const replay = replayMetadataLookupEvidence(progressDir, enrichment.sourceEvidence, 'animetosho_exact_hash_eid', endpoint)
+    if (!replay.ok) return [replay.issue]
+    if (exactHashMappedRows(replay.payload, expectedInfoHash).length) {
+      return ['selected_metadata_enrichment_terminal_evidence_mismatch']
+    }
+  }
+  const metadataUrlPlan = boundedMetadataUrlPlan(uniqueDirectMetadataUrls([...flatRows, ...richRows]))
+  return sameStringArray(inventory, metadataUrlPlan.urls) &&
+    (lookup.metadataUrlOverflow ?? null) === (metadataUrlPlan.overflow ? metadataUrlPlan.total : null)
+    ? []
+    : ['selected_metadata_exact_hash_inventory_evidence_mismatch']
 }
 
 function selectedMetadataFinalAttemptIssues (fileRecord, finalAttempt) {
@@ -2578,7 +3146,7 @@ function selectedPostCascadeTransportIssues (fileRecord, selected, target, repla
  * and only then a metadata-only magnet. A self-consistent final URL is insufficient; a
  * skipped earlier verifier could otherwise conceal a wrong-season or stale-mirror result.
  */
-function selectedMetadataResolverIssues (fileRecord, selected) {
+function selectedMetadataResolverIssues (fileRecord, selected, progressDir) {
   const resolver = fileRecord?.metadataResolver
   if (!exactObjectKeys(resolver, ['version', 'expectedInfoHash', 'attempts']) ||
       resolver.version !== SELECTED_TORRENT_METADATA_VERSION ||
@@ -2599,7 +3167,8 @@ function selectedMetadataResolverIssues (fileRecord, selected) {
     if (attempts[index].status === 'fetched') return ['selected_metadata_success_followed_by_fallback']
   }
 
-  const directUrls = directTorrentMetadataUrls(strictInput)
+  const candidateUrlPlan = boundedMetadataUrlPlan(directTorrentMetadataUrls(strictInput))
+  const directUrls = candidateUrlPlan.urls
   let cursor = 0
   const requireAttempt = (method) => {
     const attempt = attempts[cursor]
@@ -2633,6 +3202,8 @@ function selectedMetadataResolverIssues (fileRecord, selected) {
   if (!lookup || lookup.source !== 'animetosho_hash_lookup' || !Object.hasOwn(lookup, 'metadataUrls')) {
     return ['selected_metadata_exact_hash_lookup_invalid']
   }
+  const lookupInventoryIssues = selectedMetadataLookupInventoryIssues(progressDir, lookup, expected)
+  if (lookupInventoryIssues.length) return lookupInventoryIssues
   const inventory = lookup.metadataUrls
   const directKeys = new Set(directUrls.map(metadataUrlKey))
   const indexUrls = inventory.filter((url) => !directKeys.has(metadataUrlKey(url)))
@@ -2657,6 +3228,20 @@ function selectedMetadataResolverIssues (fileRecord, selected) {
     }
   } else if (attempts[cursor]?.method === 'animetosho_exact_infohash_metadata') {
     return ['selected_metadata_unmatched_lookup_metadata_attempt']
+  }
+
+  const expectedRoutingOverflow = [
+    ...(candidateUrlPlan.overflow ? ['candidate_direct_urls'] : []),
+    ...(Number.isSafeInteger(lookup.enrichmentOverflow) ? ['animetosho_hash_eids'] : []),
+    ...(Number.isSafeInteger(lookup.metadataUrlOverflow) ? ['animetosho_hash_metadata_urls'] : [])
+  ]
+  if (expectedRoutingOverflow.length) {
+    const incomplete = requireAttempt('metadata_verification_incomplete')
+    if (!incomplete || JSON.stringify(incomplete.routingOverflow) !== JSON.stringify(expectedRoutingOverflow) ||
+        cursor !== attempts.length) {
+      return ['selected_metadata_overflow_not_closed']
+    }
+    return selectedMetadataFinalAttemptIssues(fileRecord, incomplete)
   }
 
   const magnet = requireAttempt('magnet_metadata_only')
@@ -3131,7 +3716,7 @@ for (const entry of entries) {
   if (postCascadeTransportIssues.length) {
     summary.integrity.selectedPostCascadeTransportInvalidIds.push(id)
   }
-  const metadataResolverIssues = selectedMetadataResolverIssues(fileRecord, selected)
+  const metadataResolverIssues = selectedMetadataResolverIssues(fileRecord, selected, args.dir)
   if (metadataResolverIssues.length) {
     summary.integrity.selectedMetadataResolverInvalidIds.push(id)
   }
@@ -3263,6 +3848,9 @@ const integrityFailures =
   summary.integrity.invalidLibraryEntryIndexes.length > 0 ||
   summary.integrity.duplicateLibraryIds.length > 0 ||
   summary.integrity.libraryTypedRelationIssueIds.length > 0 ||
+  summary.integrity.libraryCertifiedInputIssueIds.length > 0 ||
+  summary.integrity.libraryUniverseIssues.length > 0 ||
+  summary.integrity.libraryUserListIssues.length > 0 ||
   summary.integrity.runManifestIssues.length > 0 ||
   summary.integrity.missingProbeIds.length > 0 ||
   summary.integrity.outOfCorpusProbeIds.length > 0 ||
@@ -3331,6 +3919,13 @@ console.log('Shiru strict AutoGrab benchmark verification')
 line('corpus', summary.corpus)
 line('library', `${summary.library.entries} entries · sha256 ${summary.library.sha256.slice(0, 12)}`)
 line('library schema', summary.library.schemaVersion || 'MISSING')
+if (summary.library.malRows != null) {
+  line('MAL source universe', `${summary.library.malRows} rows · ${summary.library.mappableMalRows} mappable AniList rows · ${summary.library.unmappedMalIds} unmapped/excluded`)
+}
+if (summary.library.malUserListSource) {
+  const digest = summary.library.malUserListRowsSha256
+  line('MAL user-list ledger', `${summary.library.malUserListSource} · sha256 ${digest ? digest.slice(0, 12) : 'MISSING'}`)
+}
 line('scope', summary.run.scope || 'MISSING')
 line('delivery scope', summary.run.deliveryScope || 'MISSING')
 line('stock policy digest', summary.run.policySha256 || 'MISSING')
@@ -3365,7 +3960,7 @@ line('production picker replay failures', summary.integrity.strictPickerReplayMi
 line('production picker replay unproven', summary.integrity.strictPickerReplayUnprovenIds.length)
 line('metadata resolver trace failures', summary.integrity.selectedMetadataResolverInvalidIds.length)
 line('post-cascade transport failures', summary.integrity.selectedPostCascadeTransportInvalidIds.length)
-line('library relation-schema failures', Number(summary.integrity.librarySchemaMismatch) + summary.integrity.libraryTypedRelationIssueIds.length)
+line('library input-schema failures', Number(summary.integrity.librarySchemaMismatch) + summary.integrity.libraryTypedRelationIssueIds.length + summary.integrity.libraryCertifiedInputIssueIds.length + summary.integrity.libraryUniverseIssues.length + summary.integrity.libraryUserListIssues.length)
 line(
   'target-source evidence failures',
   summary.integrity.missingTargetEvidenceIds.length +

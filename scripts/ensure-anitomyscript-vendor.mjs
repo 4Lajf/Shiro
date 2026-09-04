@@ -8,7 +8,7 @@
 import { createRequire } from 'node:module'
 import { dirname, join } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
-import { readFileSync, writeFileSync, copyFileSync, existsSync, mkdirSync } from 'node:fs'
+import { readFileSync, writeFileSync, existsSync, mkdirSync, renameSync, unlinkSync } from 'node:fs'
 
 const here = dirname(fileURLToPath(import.meta.url))
 const require = createRequire(join(here, '..', 'common', 'package.json'))
@@ -19,6 +19,48 @@ try {
   packageDir = dirname(createRequire(import.meta.url).resolve('anitomyscript/package.json'))
 }
 const outputDir = join(here, 'vendor-anitomyscript')
+
+/**
+ * A test/benchmark process imports the generated `index.js` immediately after this helper
+ * returns. Rewriting it in place meant a concurrent process could observe a zero-byte or
+ * half-written ESM module and fail with a misleading missing-default-export error. Stage
+ * every file beside its destination, then publish it with one rename; if another process
+ * already published identical bytes, leave its complete file alone.
+ *
+ * @param {string} target
+ * @param {string | Uint8Array | Buffer} value
+ */
+function atomicWriteIfChanged (target, value) {
+  const bytes = Buffer.isBuffer(value) ? value : Buffer.from(value)
+  try {
+    if (existsSync(target) && Buffer.compare(readFileSync(target), bytes) === 0) return
+  } catch {
+    // A concurrently replaced target is retried through the atomic publish path below.
+  }
+  const staged = `${target}.${process.pid}.${Date.now()}.${Math.random().toString(16).slice(2)}.tmp`
+  try {
+    writeFileSync(staged, bytes, { flag: 'wx' })
+    // A sibling may have completed the exact same generation while this process was
+    // staging. Do not replace a valid file needlessly — Windows may reject the replacement
+    // while that sibling is importing it.
+    try {
+      if (existsSync(target) && Buffer.compare(readFileSync(target), bytes) === 0) return
+    } catch {}
+    try {
+      renameSync(staged, target)
+    } catch (error) {
+      // On Windows a rename over an imported file can fail. It is safe only if the winner
+      // already published byte-identical content; otherwise surface the failure rather than
+      // falling back to a truncating write.
+      try {
+        if (existsSync(target) && Buffer.compare(readFileSync(target), bytes) === 0) return
+      } catch {}
+      throw error
+    }
+  } finally {
+    try { if (existsSync(staged)) unlinkSync(staged) } catch {}
+  }
+}
 
 export function ensureAnitomyscriptVendor () {
   mkdirSync(outputDir, { recursive: true })
@@ -39,11 +81,11 @@ const __filename = __anitomyFileURLToPath(import.meta.url);
 const __dirname = require('path').dirname(__filename);
 ${body}
 `
-  writeFileSync(join(outputDir, 'anitomyscript.js'), patched)
-  copyFileSync(distWasm, join(outputDir, 'anitomyscript.wasm'))
+  atomicWriteIfChanged(join(outputDir, 'anitomyscript.js'), patched)
+  atomicWriteIfChanged(join(outputDir, 'anitomyscript.wasm'), readFileSync(distWasm))
 
   // Match node_modules/anitomyscript/index.js, but supply a Node filesystem locateFile.
-  writeFileSync(join(outputDir, 'index.js'), `import AnitomyNative from './anitomyscript.js'
+  atomicWriteIfChanged(join(outputDir, 'index.js'), `import AnitomyNative from './anitomyscript.js'
 import { fileURLToPath } from 'node:url'
 import { dirname, join } from 'node:path'
 const __dirname = dirname(fileURLToPath(import.meta.url))
@@ -121,11 +163,11 @@ function mapVector (vector) {
 }
 `)
 
-  writeFileSync(join(outputDir, 'package.json'), JSON.stringify({
+  atomicWriteIfChanged(join(outputDir, 'package.json'), JSON.stringify({
     name: 'anitomyscript',
     type: 'module',
     main: 'index.js'
-  }, null, 2))
+  }, null, 2) + '\n')
 
   return pathToFileURL(join(outputDir, 'index.js')).href
 }

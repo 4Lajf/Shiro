@@ -1,11 +1,12 @@
 <#
 .SYNOPSIS
-  Live certification dashboard for a discovery run (accept / pick / title / files).
+  Live preliminary file-proof dashboard for a discovery run (accept / pick / title / files).
 
 .DESCRIPTION
-  Headline % is delivery-certified / attempted. An entry only counts when every applicable
-  gate passed, including a selected-file proof. Matcher-found-a-torrent and title-only
-  evidence are not enough.
+  Headline % is preliminary file-proof / attempted. An entry only counts when every
+  applicable pre-download gate passed, including a selected-file proof. The final strict
+  report also replays the WebTorrent worker's unique runtime mapping; matcher-found-a-
+  torrent and title-only evidence are not enough.
 
   stats-watch.mjs owns the index; this window only displays it.
 

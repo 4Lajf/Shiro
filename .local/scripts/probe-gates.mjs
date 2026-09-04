@@ -5,10 +5,9 @@
  * percentage on the certification window: an entry counts only when every applicable
  * gate is PASS — AutoGrab picked something, the independent title oracle does not
  * contradict show/season/episode, and the selected torrent files independently prove
- * the delivery (or, when no `.torrent` could be fetched, the title oracle itself is
- * `verified`).
+ * the delivery. A title-only result is useful discovery evidence, never delivery proof.
  */
-export const GATE_METRIC = 'certified_grab'
+export const GATE_METRIC = 'delivery_certified_grab_v2'
 
 const SKIP = new Set(['skipped', 'not_yet_released', 'cancelled'])
 
@@ -34,6 +33,7 @@ export function compactGate (gate) {
     pick: gate.pick,
     title: gate.title,
     files: gate.files,
+    titleResolution: gate.titleResolution,
     why: gate.why
   }
 }
@@ -48,6 +48,7 @@ export function compactGate (gate) {
  *   files: 'pass'|'fail'|'unproven'|'unavailable'|'skip',
  *   titleVerdict: string|null,
  *   fileVerdict: string|null,
+ *   titleResolution: string|null,
  *   pickTitle: string|null,
  *   fileName: string|null,
  *   conflicts: string[],
@@ -59,6 +60,7 @@ export function classifyProbeGates (probe) {
   const empty = {
     titleVerdict: null,
     fileVerdict: null,
+    titleResolution: null,
     pickTitle: null,
     fileName: null,
     conflicts: []
@@ -108,7 +110,7 @@ export function classifyProbeGates (probe) {
   const pickTitle = String(pickBlock.selected.title || '')
   const titleVerdict = pickBlock?.verification?.verdict || null
   const titleConflicts = Array.isArray(pickBlock?.verification?.conflicts) ? pickBlock.verification.conflicts : []
-  const title = titleVerdict === 'contradicted' || titleConflicts.length
+  const initialTitle = titleVerdict === 'contradicted' || titleConflicts.length
     ? 'fail'
     : titleVerdict === 'verified' ? 'pass' : 'unproven'
   const fv = fileVerdict(probe)
@@ -122,6 +124,15 @@ export function classifyProbeGates (probe) {
         : 'unproven'
   const fileName = selectedFileName(probe)
   const conflicts = [...new Set([...titleConflicts, ...fileConflicts])]
+  const resolvedPackageSiblingConflicts = pickBlock?.selectedFileVerification?.verification?.resolvedPackageSiblingConflicts
+  const titleResolution = initialTitle === 'fail' && files === 'pass' &&
+    Array.isArray(resolvedPackageSiblingConflicts) && resolvedPackageSiblingConflicts.length
+    ? 'selected_file_resolved_package_sibling_conflict'
+    : null
+  // A literal selected path can supersede a package-level sibling mention only when the
+  // strict file oracle recorded that exact narrow resolution. All ordinary title conflicts
+  // continue to fail the title gate.
+  const title = titleResolution ? 'pass' : initialTitle
 
   let outcome = 'unproven'
   let why = ''
@@ -133,10 +144,7 @@ export function classifyProbeGates (probe) {
     why = `files ${conflicts.join(',') || 'contradicted'}`
   } else if (files === 'pass') {
     outcome = 'certified'
-    why = title === 'pass' ? 'title + files' : 'files prove delivery'
-  } else if (files === 'unavailable' && title === 'pass') {
-    outcome = 'certified'
-    why = 'title verified, no torrent to open'
+    why = titleResolution ? 'selected file resolves package sibling conflict' : (title === 'pass' ? 'title + files' : 'files prove delivery')
   } else {
     outcome = 'unproven'
     why = files === 'unavailable'
@@ -152,6 +160,7 @@ export function classifyProbeGates (probe) {
     files,
     titleVerdict,
     fileVerdict: fv,
+    titleResolution,
     pickTitle,
     fileName,
     conflicts,
@@ -209,6 +218,7 @@ export function liveNowRecord (probe, gate, malRank = null) {
     files: gate.files,
     titleVerdict: gate.titleVerdict,
     fileVerdict: gate.fileVerdict,
+    titleResolution: gate.titleResolution,
     why: gate.why,
     pickTitle: gate.pickTitle,
     fileName: gate.fileName,

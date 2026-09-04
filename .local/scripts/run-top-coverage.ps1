@@ -4,16 +4,15 @@
   beside it.
 
 .DESCRIPTION
-  Two windows you actually watch, plus a minimized indexer:
+  Three windows you can actually watch, plus a minimized indexer:
     CERT     audit-progress.ps1 — certification gates and the % that only counts
              entries where every applicable check passed
     NOW      audit-now.ps1 — current title and pass/fail per gate, no query spam
-    JOB      export-mal-top.mjs then library-search-audit.mjs --probe-all
+    JOB      export-mal-top.mjs then library-search-audit.mjs --probe-all (visible retries)
 
-  The crawl goes through Jikan, which proxies MyAnimeList live and returns 504 on its list
-  routes whenever MAL is unhappy — independently of the rest of the API being fine. Rather
-  than fail the launch, the job window waits and retries, so it can be started during an
-  outage and will pick up on its own. Partial crawls are cached and resumed.
+  The crawl reads MyAnimeList's member ranking directly. If direct MAL cannot verify even
+  one page, it may restart from Jikan; after a direct checkpoint exists, the job preserves
+  that same-source checkpoint and retries rather than mixing moving source rankings.
 
   The default 1,000-entry probe is a long job and it leans hard on the indexers. Nothing
   here is throttled beyond what the audit already does; start it deliberately.
@@ -28,6 +27,10 @@
 .EXAMPLE
   # build the library but do not probe
   powershell -NoProfile -File .\.local\scripts\run-top-coverage.ps1 -ExportOnly
+
+.EXAMPLE
+  # archive this run's prior source snapshot and probe ledger, then build a fresh corpus
+  powershell -NoProfile -File .\.local\scripts\run-top-coverage.ps1 -Limit 10000 -Name mal-top-10000 -Reset
 #>
 [CmdletBinding()]
 param(
@@ -37,11 +40,14 @@ param(
   # Snapshot every N probed entries into stats.jsonl. The window's numbers vanish with the
   # window; this is the record that outlives it.
   [int]$StatsEvery = 50,
-  # How long to keep retrying the Jikan crawl before giving up, in minutes.
+  # How long to keep retrying a bounded ranking crawl before giving up, in minutes.
   [int]$WaitForUpstreamMin = 240,
   # Optional credential file kept outside an isolated benchmark worktree. Its contents are
   # read only by the child job and never copied into the corpus or source snapshot.
   [string]$AniListTokenFile = '',
+  # A fresh experiment: retain the former source snapshot under source-archive-*, re-export
+  # with --refresh, validate that new library, then let the strict runner archive old probes.
+  [switch]$Reset,
   [switch]$ExportOnly,
   [switch]$NoProgressWindow
 )
@@ -50,7 +56,19 @@ $ErrorActionPreference = 'Stop'
 $root = Resolve-Path (Join-Path $PSScriptRoot '..\..')
 Set-Location $root
 
-# A top-1000 result is only meaningful for one immutable source state. The audit itself
+# $Name is interpolated into a small child PowerShell program as well as used as a directory
+# component.  Restrict it to a portable slug before either use: quotes, whitespace, slashes,
+# wildcards and `..` would otherwise make a directory escape or alter the generated program.
+function Assert-SafeRunName([string]$RunName) {
+  if ([string]::IsNullOrWhiteSpace($RunName) -or $RunName.Length -gt 80 -or
+      $RunName -notmatch '^[A-Za-z0-9][A-Za-z0-9._-]*$' -or $RunName.Contains('..') -or
+      $RunName.EndsWith('.') -or $RunName -match '^(?i:con|prn|aux|nul|com[1-9]|lpt[1-9])(?:\.|$)') {
+    throw "Invalid -Name '$RunName'. Use a 1-80 character slug beginning with a letter or digit; only letters, digits, '.', '_' and '-' are allowed; '..', trailing dots, and Windows device names are not allowed."
+  }
+}
+Assert-SafeRunName $Name
+
+# A top-N result is only meaningful for one immutable source state. The audit itself
 # rechecks this before every probe; fail early here so a background job is never launched
 # from the shared, dirty tree that invalidated the historic coverage runs.
 if (-not $ExportOnly) {
@@ -70,6 +88,70 @@ $lib = Join-Path $prog 'library-all.json'
 $log = Join-Path $prog 'probe-all.log'
 $runnerStatePath = Join-Path $prog 'benchmark-runner-state.json'
 $runnerToken = [guid]::NewGuid().ToString('N')
+$resetRequestedLiteral = if ($Reset.IsPresent) { '$true' } else { '$false' }
+$launcherLockPath = Join-Path $prog 'benchmark-launch.lock'
+$launcherLockToken = [guid]::NewGuid().ToString('N')
+$launcherLockPathLiteral = $launcherLockPath.Replace("'", "''")
+$launcherLockHandedOff = $false
+$launcherJobStoppedForFailedStartup = $false
+
+# The strict Node lock begins only once source export has completed. Hold a distinct, atomic
+# launch lock across source archive + refresh + the hand-off so two same-name PowerShell
+# windows cannot race through mutable caches before the runner gets its own lock.
+function Acquire-LauncherLock {
+  $payload = [ordered]@{
+    version = 'benchmark-launch-lock-v1'
+    token = $launcherLockToken
+    pid = $PID
+    progressDir = $prog
+    startedAt = (Get-Date).ToUniversalTime().ToString('o')
+    owner = 'launcher_parent'
+    resetRequested = [bool]$Reset.IsPresent
+  }
+  try {
+    $stream = [System.IO.File]::Open(
+      $launcherLockPath,
+      [System.IO.FileMode]::CreateNew,
+      [System.IO.FileAccess]::Write,
+      [System.IO.FileShare]::None
+    )
+  } catch [System.IO.IOException] {
+    $detail = 'unreadable lock'
+    try { $detail = (Get-Content -LiteralPath $launcherLockPath -Raw -ErrorAction Stop).Trim() } catch { }
+    throw "Benchmark launch refused: benchmark-launch.lock already exists at $launcherLockPath. Inspect that owner or use a different -Name; no source files were moved. ($detail)"
+  }
+  try {
+    $bytes = [Text.Encoding]::UTF8.GetBytes(($payload | ConvertTo-Json -Compress))
+    $stream.Write($bytes, 0, $bytes.Length)
+    $stream.Flush($true)
+  } finally {
+    $stream.Dispose()
+  }
+}
+
+function Release-LauncherLock([switch]$AllowJobOwner) {
+  try {
+    if (-not (Test-Path -LiteralPath $launcherLockPath)) { return }
+    $current = Get-Content -LiteralPath $launcherLockPath -Raw | ConvertFrom-Json -ErrorAction Stop
+    if ($current.token -eq $launcherLockToken -and
+      ($current.owner -eq 'launcher_parent' -or $AllowJobOwner)) {
+      Remove-Item -LiteralPath $launcherLockPath -Force -ErrorAction Stop
+    }
+  } catch {
+    # Do not erase an unreadable/replaced lock: the next launch must fail closed and expose it.
+  }
+}
+
+# A reset moves source artifacts before the strict runner acquires its own lock.  Refuse if a
+# runner lock is already present rather than racing an active (or operationally significant
+# stale) corpus.  The strict lock module likewise requires explicit human inspection of stale
+# locks instead of silently recovering them.
+if (Test-Path -LiteralPath (Join-Path $prog 'benchmark-run.lock')) {
+  throw "Cannot launch '$Name' while benchmark-run.lock exists in $prog. Inspect/resolve that lock before starting or resuming a corpus."
+}
+Acquire-LauncherLock
+
+try {
 
 # A benchmark worktree must not inherit credentials by copying untracked configuration into
 # its source tree.  Permit an explicit, external token file instead; the child reads it into
@@ -87,6 +169,49 @@ Set-Location '$root'
 `$host.UI.RawUI.WindowTitle = 'Shiru coverage JOB — $Name (limit $Limit)'
 `$runnerStatePath = '$runnerStatePath'
 `$runnerStartedAt = (Get-Date).ToUniversalTime().ToString('o')
+`$launcherLockPath = '$launcherLockPathLiteral'
+`$launcherLockToken = '$launcherLockToken'
+function Take-LauncherLock {
+  if (-not (Test-Path -LiteralPath `$launcherLockPath)) {
+    throw "Benchmark launch lock disappeared before JOB startup: `$launcherLockPath"
+  }
+  try {
+    `$current = Get-Content -LiteralPath `$launcherLockPath -Raw | ConvertFrom-Json -ErrorAction Stop
+  } catch {
+    throw "Benchmark launch lock is unreadable: `$launcherLockPath"
+  }
+  if (`$current.token -ne `$launcherLockToken -or `$current.owner -ne 'launcher_parent') {
+    throw "Benchmark launch lock is not owned by this parent: `$launcherLockPath"
+  }
+  `$next = [ordered]@{
+    version = 'benchmark-launch-lock-v1'
+    token = `$launcherLockToken
+    pid = `$PID
+    progressDir = '$prog'
+    startedAt = `$current.startedAt
+    owner = 'benchmark_job'
+    resetRequested = $resetRequestedLiteral
+  }
+  `$tmp = "`$launcherLockPath.`$PID.tmp"
+  try {
+    Set-Content -LiteralPath `$tmp -Value (`$next | ConvertTo-Json -Compress) -Encoding UTF8 -ErrorAction Stop
+    # File.Replace keeps a valid lock pathname throughout the ownership transfer. Do not fall
+    # back to remove/move: a missing pathname would let a competing parent CreateNew a lock.
+    [System.IO.File]::Replace(`$tmp, `$launcherLockPath, `$null, `$true)
+  } catch {
+    try { Remove-Item -LiteralPath `$tmp -Force -ErrorAction SilentlyContinue } catch {}
+    throw "Benchmark JOB could not take launch lock: `$(`$_.Exception.Message)"
+  }
+}
+function Release-LauncherLock {
+  try {
+    if (-not (Test-Path -LiteralPath `$launcherLockPath)) { return }
+    `$current = Get-Content -LiteralPath `$launcherLockPath -Raw | ConvertFrom-Json -ErrorAction Stop
+    if (`$current.token -eq `$launcherLockToken -and `$current.owner -eq 'benchmark_job') {
+      Remove-Item -LiteralPath `$launcherLockPath -Force -ErrorAction Stop
+    }
+  } catch { }
+}
 function Write-RunnerState([string]`$Status, [string]`$Phase, [int]`$ExitCode = -1) {
   `$state = [ordered]@{
     version = 'benchmark-runner-state-v1'
@@ -112,11 +237,15 @@ function Write-RunnerState([string]`$Status, [string]`$Phase, [int]`$ExitCode = 
   try { Remove-Item -LiteralPath `$tmp -Force -ErrorAction SilentlyContinue } catch {}
 }
 trap {
+  Release-LauncherLock
   Write-RunnerState 'failed' 'powershell_exception' 1
   Write-Host ("Unhandled launcher error: {0}" -f `$_) -ForegroundColor Red
   exit 1
 }
+Take-LauncherLock
+try {
 Write-RunnerState 'running' 'starting'
+`$freshReset = $resetRequestedLiteral
 `$deadline = (Get-Date).AddMinutes($WaitForUpstreamMin)
 `$attempt = 0
 `$tokenFile = '$tokenFileForJob'
@@ -142,14 +271,110 @@ function Invoke-Logged([string[]]`$ArgsList) {
   return `$LASTEXITCODE
 }
 
+# Validate the exact on-disk export after every fresh build and before the strict runner's
+# --reset can archive a probe/evidence ledger. The recoverable source-artifact move happens
+# before the export; this validator gates the destructive/provenance-changing probe reset.
+# The Node validator owns the schema rules; this wrapper only turns its safe summary into the
+# denominator passed to the final report.
+function Read-CertifiedLibraryInfo {
+  `$validationCode = Invoke-Logged @(
+    '--import', './scripts/shiru-node-hooks.mjs', '--experimental-default-type=module',
+    './.local/scripts/library-search-audit.mjs', '--library', '$lib', '--validate-certified-library', '--require-mal-universe'
+  )
+  if (`$validationCode -ne 0) {
+    throw "Certified-library preflight failed (exit `$validationCode). No probe state was reset."
+  }
+  try {
+    `$library = Get-Content -LiteralPath '$lib' -Raw | ConvertFrom-Json -ErrorAction Stop
+    `$entryCount = @(`$library.entries).Count
+    if (`$entryCount -le 0 -or [int]`$library.count -ne `$entryCount) {
+      throw 'invalid entry count'
+    }
+    return [pscustomobject]@{
+      entries = `$entryCount
+      malRows = if (`$null -eq `$library.malRows) { `$null } else { [int]`$library.malRows }
+      unmappedMalIds = @(`$library.unmappedMalIds).Count
+    }
+  } catch {
+    throw "Certified-library summary could not be read after validation: `$($_.Exception.Message)"
+  }
+}
+
+# A reset preserves the former source snapshot separately from the strict runner's probe/evidence
+# archive.  It deliberately moves only exporter-owned artifacts: probe files remain in place until
+# the freshly exported library has passed Read-CertifiedLibraryInfo and the runner can archive them
+# as one coherent old ledger.  The archive is recoverable even if a later upstream request fails.
+function Archive-SourceArtifactsForFreshExport([string]`$ProgressDir) {
+  `$sourceItems = @(
+    Get-ChildItem -LiteralPath `$ProgressDir -Force -ErrorAction Stop |
+      Where-Object {
+        `$_.Name -eq 'library-all.json' -or
+        `$_.Name -eq 'mal-unmapped.json' -or
+        `$_.Name -like 'top-members-*.json' -or
+        `$_.Name -eq 'anilist-idmal-batches' -or
+        `$_.Name -like 'anilist-idmal-batches-v*' -or
+        `$_.Name -eq 'anilist-id-batches' -or
+        `$_.Name -like 'anilist-id-batches-v*' -or
+        `$_.Name -eq 'anizip-fallback' -or
+        `$_.Name -like 'anizip-fallback-v*'
+      }
+  )
+  if (`$sourceItems.Count -eq 0) { return `$null }
+
+  `$stamp = (Get-Date).ToUniversalTime().ToString('yyyyMMddTHHmmssfffZ')
+  `$archiveDir = Join-Path `$ProgressDir ("source-archive-`$stamp-" + [guid]::NewGuid().ToString('N').Substring(0, 8))
+  New-Item -ItemType Directory -Path `$archiveDir -ErrorAction Stop | Out-Null
+  `$moved = @()
+  try {
+    foreach (`$item in `$sourceItems) {
+      `$destination = Join-Path `$archiveDir `$item.Name
+      Move-Item -LiteralPath `$item.FullName -Destination `$destination -ErrorAction Stop
+      `$moved += [pscustomobject]@{ name = `$item.Name; source = `$item.FullName; archived = `$destination }
+    }
+    `$receipt = [ordered]@{
+      version = 'source-archive-v1'
+      reason = 'regular_launcher_reset_before_fresh_export'
+      createdAt = (Get-Date).ToUniversalTime().ToString('o')
+      items = @(`$moved | ForEach-Object { `$_.name })
+    }
+    Set-Content -LiteralPath (Join-Path `$archiveDir 'archive-manifest.json') -Value (`$receipt | ConvertTo-Json -Depth 4) -Encoding UTF8
+    return `$archiveDir
+  } catch {
+    # Do not start a new export after a partial move.  Best-effort rollback restores the prior
+    # layout; any remaining archive is still explicit, recoverable evidence rather than deletion.
+    for (`$index = `$moved.Count - 1; `$index -ge 0; `$index--) {
+      `$move = `$moved[`$index]
+      try {
+        if ((Test-Path -LiteralPath `$move.archived) -and -not (Test-Path -LiteralPath `$move.source)) {
+          Move-Item -LiteralPath `$move.archived -Destination `$move.source -ErrorAction Stop
+        }
+      } catch { }
+    }
+    throw "Could not archive existing exporter artifacts before reset: `$(`$_.Exception.Message)"
+  }
+}
+
 Write-Host '=== Shiru benchmark: MAL top $Limit by members ===' -ForegroundColor Cyan
 Write-Host 'Target dir: $prog'
 Write-Host ''
 
 `$already = @(Get-ChildItem -LiteralPath '$prog' -Filter 'probe-*.json' -EA SilentlyContinue).Count
 `$manifestPath = Join-Path '$prog' 'benchmark-manifest.json'
-`$resumeFrozen = `$already -gt 0 -and (Test-Path -LiteralPath '$lib') -and (Test-Path -LiteralPath `$manifestPath)
-if (`$already -gt 0 -and -not `$resumeFrozen) {
+if (`$freshReset) {
+  `$lockPath = Join-Path '$prog' 'benchmark-run.lock'
+  if (Test-Path -LiteralPath `$lockPath) {
+    throw "Cannot reset while strict benchmark lock exists: `$lockPath"
+  }
+  Write-RunnerState 'running' 'archiving_source'
+  `$sourceArchive = Archive-SourceArtifactsForFreshExport '$prog'
+  if (`$sourceArchive) {
+    Write-Host "Archived prior exporter source artifacts → `$sourceArchive" -ForegroundColor Yellow
+  } else {
+    Write-Host 'No prior exporter source artifacts to archive.' -ForegroundColor DarkGray
+  }
+}
+`$resumeFrozen = -not `$freshReset -and `$already -gt 0 -and (Test-Path -LiteralPath '$lib') -and (Test-Path -LiteralPath `$manifestPath)
+if (`$already -gt 0 -and -not `$freshReset -and -not `$resumeFrozen) {
   Write-Host 'Existing probes have no complete immutable run manifest/library. Refusing to overwrite or mix them.' -ForegroundColor Red
   Write-Host 'Use a new -Name or run the audit with --reset to archive the old output.' -ForegroundColor Yellow
   Write-RunnerState 'failed' 'manifest' 1
@@ -163,23 +388,37 @@ if (`$resumeFrozen) {
   while (`$true) {
     `$attempt++
     Write-Host ("[{0:HH:mm:ss}] export attempt {1}" -f (Get-Date), `$attempt) -ForegroundColor Yellow
-    `$code = Invoke-Logged @(
+    `$exportArgs = @(
       '--import', './scripts/shiru-node-hooks.mjs',
       './.local/scripts/export-mal-top.mjs',
       '--limit', '$Limit', '--progress', '$prog', '--out', '$lib'
     )
+    # The first fresh-reset attempt must not inherit a moving ranking or AniList checkpoint.
+    # Subsequent attempts intentionally resume this new attempt's checkpoints after an upstream
+    # outage, rather than starting ten thousand mappings from batch one again.
+    if (`$freshReset -and `$attempt -eq 1) { `$exportArgs += '--refresh' }
+    `$code = Invoke-Logged `$exportArgs
     if (`$code -eq 0 -and (Test-Path -LiteralPath '$lib')) { break }
     if ((Get-Date) -gt `$deadline) {
-      Write-Host 'Gave up waiting for Jikan/MyAnimeList.' -ForegroundColor Red
+      Write-Host 'Gave up waiting for a complete verified MAL ranking source.' -ForegroundColor Red
       Write-RunnerState 'failed' 'export' 1
       exit 1
     }
     Write-Host ''
-    Write-Host 'Jikan list routes are refusing (MyAnimeList unreachable through it).' -ForegroundColor DarkYellow
+    Write-Host 'Ranking source incomplete or unavailable; preserving its checkpoint before retry.' -ForegroundColor DarkYellow
     Write-Host 'Any pages already fetched are cached and will be resumed. Retrying in 5 minutes.' -ForegroundColor DarkYellow
     Write-Host ("Waiting until {0:HH:mm} at the latest." -f `$deadline) -ForegroundColor DarkGray
     Start-Sleep -Seconds 300
   }
+}
+
+`$libraryInfo = Read-CertifiedLibraryInfo
+`$certifiedEntryCount = [int]`$libraryInfo.entries
+if (`$null -ne `$libraryInfo.malRows) {
+  Write-Host ("MAL source universe: {0} rows | certified AniList targets: {1} | unmapped/excluded: {2}" -f `
+    `$libraryInfo.malRows, `$certifiedEntryCount, `$libraryInfo.unmappedMalIds) -ForegroundColor Cyan
+} else {
+  Write-Host ("Certified AniList targets: {0}" -f `$certifiedEntryCount) -ForegroundColor Cyan
 }
 
 Write-Host ''
@@ -200,11 +439,15 @@ exit 0
 `$probeArgs = @(
   '--import', './scripts/shiru-node-hooks.mjs', '--experimental-default-type=module',
   './.local/scripts/library-search-audit.mjs',
-  '--library', '$lib', '--progress', '$prog', '--mode', 'strict-autograb'
+  '--library', '$lib', '--progress', '$prog', '--mode', 'strict-autograb', '--require-mal-universe'
 )
-if (`$already -eq 0) {
+if (`$already -eq 0 -or `$freshReset) {
   `$probeArgs += '--reset'
-  Write-Host ("[{0:HH:mm:ss}] probing all entries — this runs for hours" -f (Get-Date)) -ForegroundColor Yellow
+  if (`$freshReset) {
+    Write-Host ("[{0:HH:mm:ss}] fresh reset: certified library validated; archiving old probe ledger before probing" -f (Get-Date)) -ForegroundColor Yellow
+  } else {
+    Write-Host ("[{0:HH:mm:ss}] probing all entries — this runs for hours" -f (Get-Date)) -ForegroundColor Yellow
+  }
 } else {
   Write-Host ("[{0:HH:mm:ss}] resuming — {1} entries already probed, not resetting" -f (Get-Date), `$already) -ForegroundColor Yellow
 }
@@ -218,7 +461,7 @@ Write-Host ("[{0:HH:mm:ss}] generating immutable verification report" -f (Get-Da
 Write-RunnerState 'running' 'reporting'
 `$reportCode = Invoke-Logged @(
   '--experimental-default-type=module', './scripts/seasonal-benchmark-report.mjs',
-  '--dir', '$prog', '--library', '$lib', '--expect', '$Limit', '--out', `$reportPath, '--require-current-source', '--strict'
+  '--dir', '$prog', '--library', '$lib', '--expect', "`$certifiedEntryCount", '--out', `$reportPath, '--require-current-source', '--require-mal-universe', '--strict'
 )
 if (`$reportCode -eq 0) {
   Write-Host "Verification certification READY → `$reportPath" -ForegroundColor Green
@@ -236,8 +479,14 @@ exit `$finalCode
 "@
 }
 
+$jobScript += @"
+} finally {
+  Release-LauncherLock
+}
+"@
+
 $jobFile = Join-Path $prog '_job.ps1'
-Set-Content -LiteralPath $jobFile -Value $jobScript -Encoding UTF8
+Set-Content -LiteralPath $jobFile -Value $jobScript -Encoding UTF8 -ErrorAction Stop
 
 function Start-StrictStatsWatcher([string]$ProgressDir) {
   $nodeExe = (Get-Command node -ErrorAction Stop).Source
@@ -260,7 +509,7 @@ function Start-StrictStatsWatcher([string]$ProgressDir) {
         $state = Get-Content -LiteralPath $statePath -Raw | ConvertFrom-Json
         $stateDir = (Resolve-Path -LiteralPath ([string]$state.progressDir) -ErrorAction Stop).Path
         if ($state.pid -eq $watch.Id -and $stateDir -eq $expectedDir -and
-          $state.status -in @('starting', 'running', 'waiting_for_library')) {
+          $state.status -in @('starting', 'running', 'waiting_for_library', 'waiting_for_fresh_run')) {
           return $watch
         }
       } catch { }
@@ -296,24 +545,34 @@ function Wait-ForStrictRunner([System.Diagnostics.Process]$Runner, [string]$Prog
 }
 
 $watchProcess = $null
-if (-not $NoProgressWindow) {
-  Write-Host "Starting stats watcher bound to this run…" -ForegroundColor Cyan
-  $watchProcess = Start-StrictStatsWatcher $prog
-  Write-Host "Stats watcher ready (PID $($watchProcess.Id))." -ForegroundColor Green
-}
-
-Write-Host "Launching strict probe (hidden)…" -ForegroundColor Cyan
 $jobProcess = $null
 try {
-  $jobProcess = Start-Process -FilePath 'powershell.exe' -WindowStyle Hidden -WorkingDirectory $root -PassThru `
+  if (-not $NoProgressWindow) {
+    Write-Host "Starting stats watcher bound to this run…" -ForegroundColor Cyan
+    $watchProcess = Start-StrictStatsWatcher $prog
+    Write-Host "Stats watcher ready (PID $($watchProcess.Id))." -ForegroundColor Green
+  }
+
+  # The user can watch resolution, retry, and report failures in JOB. The node watcher remains
+  # hidden because CERT and NOW already expose its health and progress.
+  Write-Host "Launching strict probe in a visible JOB window…" -ForegroundColor Cyan
+  $jobProcess = Start-Process -FilePath 'powershell.exe' -WindowStyle Normal -WorkingDirectory $root -PassThru `
     -ArgumentList @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', $jobFile)
   Wait-ForStrictRunner $jobProcess $prog $runnerToken
+  $launcherLockHandedOff = $true
 } catch {
   if ($jobProcess -and -not $jobProcess.HasExited) {
     Stop-Process -Id $jobProcess.Id -Force -ErrorAction SilentlyContinue
+    try { Wait-Process -Id $jobProcess.Id -Timeout 5 -ErrorAction SilentlyContinue } catch { }
   }
-  # This watcher belongs only to the launch that just failed. Do not leave it holding the
-  # per-corpus lock and make the user's next fresh launch look like a duplicate monitor.
+  if ($jobProcess) {
+    try {
+      $jobProcess.Refresh()
+      $launcherJobStoppedForFailedStartup = $jobProcess.HasExited
+    } catch { }
+  }
+  # This watcher belongs only to the launch that just failed. Do not leave a duplicate monitor
+  # behind for the next launch after the parent releases its still-unhanded-off lock.
   if ($watchProcess -and -not $watchProcess.HasExited) {
     Stop-Process -Id $watchProcess.Id -Force -ErrorAction SilentlyContinue
   }
@@ -348,3 +607,17 @@ Write-Host ("Verify  : {0}" -f (Join-Path $prog 'benchmark-verification-report.j
 Write-Host ''
 Write-Host "The job window retries the crawl every 5 minutes for up to $WaitForUpstreamMin minutes while MAL is unreachable." -ForegroundColor DarkGray
 Write-Host "Only the final verifier report may be used for an accuracy claim; the live views are progress diagnostics." -ForegroundColor DarkGray
+Write-Host "Visible windows: JOB (export/probe), CERT (gates), NOW (latest proof)." -ForegroundColor DarkGray
+} finally {
+  # Before the readiness handshake completes the parent is the only safe owner. Once it has
+  # succeeded, the visible JOB owns the same token and releases it in its own finally block.
+  # A Ctrl+C during the narrow hand-off window must not erase a lock that the child already
+  # took; only a child we deliberately stopped after a failed startup is safe to clean up here.
+  if (-not $launcherLockHandedOff) {
+    if ($launcherJobStoppedForFailedStartup) {
+      Release-LauncherLock -AllowJobOwner
+    } else {
+      Release-LauncherLock
+    }
+  }
+}

@@ -61,7 +61,12 @@ const STRICT_REPLAY_VERSION = 'strict-autograb-replay-v7'
 const STRICT_TRANSPORT_VERSION = 'strict-autograb-transport-v5'
 const STRICT_RUNTIME_INPUTS_VERSION = 'strict_runtime_inputs_v2'
 const STRICT_RUNTIME_INPUT_MAX_RESPONSE_BYTES = 12 * 1024 * 1024
-const LIBRARY_SCHEMA_VERSION = 'audit-library-v2-relations-node-type'
+const LIBRARY_SCHEMA_VERSION = 'audit-library-v4-certified-mal-universe'
+const CERTIFIED_MAL_RANKING_VERSION = 'mal-top-members-v1'
+const ANIZIP_MAPPINGS_ENDPOINT = 'https://api.ani.zip/mappings'
+const CERTIFIED_MAL_USER_LIST_VERSION = 'mal-user-list-v1'
+const CERTIFIED_MAL_USER_LIST_SOURCE = 'myanimelist-load-json'
+const CERTIFIED_MAL_USER_VIEWER_SOURCE = 'myanimelist+anizip+anilist'
 
 let passed = 0
 const failures = []
@@ -791,6 +796,334 @@ function bindCuratedSizeRuntimeInput (row) {
   return { entry, request }
 }
 
+/**
+ * The top-MAL launcher has a stronger input contract than a personal/year corpus: every
+ * ranked MAL row must be represented exactly once by a mappable AniList target or a pinned
+ * explicit no-mapping result. Keep a small mixed fixture here so the reporter cannot quietly
+ * regress to scoring only the mappable subset.
+ */
+function topMalLibraryForTarget (target) {
+  const mappedRow = {
+    malId: 101,
+    rank: 1,
+    members: 1_000,
+    title: target.targetEvidence.media.title.romaji,
+    type: target.targetEvidence.media.format
+  }
+  const unmappedRow = {
+    malId: 102,
+    rank: 2,
+    members: 999,
+    title: 'Unmapped Example Movie',
+    type: 'MOVIE'
+  }
+  const noMappingResponse = { mappings: {} }
+  const sourceRows = [mappedRow, unmappedRow]
+  return {
+    schemaVersion: LIBRARY_SCHEMA_VERSION,
+    exportedAt: null,
+    limit: sourceRows.length,
+    count: 1,
+    malRows: sourceRows.length,
+    malRanking: {
+      version: CERTIFIED_MAL_RANKING_VERSION,
+      source: 'mal',
+      requestedLimit: sourceRows.length,
+      ordering: 'members_desc',
+      sourceRowsSha256: sha256(JSON.stringify(sourceRows)),
+      sourceRows
+    },
+    unmappedMalIds: [unmappedRow.malId],
+    unmappedMalRows: [{
+      ...unmappedRow,
+      anizipResolution: {
+        version: 1,
+        outcome: 'unmapped',
+        malId: unmappedRow.malId,
+        anilistId: null,
+        endpoint: `${ANIZIP_MAPPINGS_ENDPOINT}?mal_id=${unmappedRow.malId}`,
+        reason: 'ani_zip_no_valid_anilist_id',
+        response: noMappingResponse,
+        responseSha256: sha256(JSON.stringify(noMappingResponse))
+      }
+    }],
+    entries: [{
+      ...target.targetEvidence.media,
+      idMal: mappedRow.malId,
+      malRank: mappedRow.rank,
+      malMembers: mappedRow.members,
+      malType: mappedRow.type
+    }]
+  }
+}
+
+/** A minimal unranked MAL corpus: one resolved row and one raw ani.zip no-map receipt. */
+function userMalLibraryForTarget (target) {
+  const mappedRow = { sourceIndex: 1, malId: 101, listStatus: 'CURRENT', progress: 0 }
+  const unmappedRow = { sourceIndex: 2, malId: 202, listStatus: 'PLANNING', progress: 0 }
+  const sourceRows = [mappedRow, unmappedRow]
+  const noMapResponse = { mappings: {} }
+  return {
+    schemaVersion: LIBRARY_SCHEMA_VERSION,
+    viewer: { source: CERTIFIED_MAL_USER_VIEWER_SOURCE },
+    count: 1,
+    malRows: sourceRows.length,
+    malUnique: sourceRows.length,
+    anilistMapped: 1,
+    malUserList: {
+      version: CERTIFIED_MAL_USER_LIST_VERSION,
+      source: CERTIFIED_MAL_USER_LIST_SOURCE,
+      sourceRowsSha256: sha256(JSON.stringify(sourceRows)),
+      sourceRows
+    },
+    unmappedMalIds: [unmappedRow.malId],
+    unmappedMalRows: [{
+      ...unmappedRow,
+      anizipResolution: {
+        version: 1,
+        endpoint: `${ANIZIP_MAPPINGS_ENDPOINT}?mal_id=${unmappedRow.malId}`,
+        malId: unmappedRow.malId,
+        outcome: 'unmapped',
+        anilistId: null,
+        reason: 'ani_zip_no_valid_anilist_id',
+        responseSha256: sha256(JSON.stringify(noMapResponse)),
+        response: noMapResponse
+      }
+    }],
+    entries: [{
+      ...target.targetEvidence.media,
+      idMal: mappedRow.malId,
+      listStatus: mappedRow.listStatus,
+      progress: mappedRow.progress
+    }]
+  }
+}
+
+function writeMetadataLookupEvidence (dir, kind, url, payload) {
+  const bytes = Buffer.from(JSON.stringify(payload))
+  const digest = sha256(bytes)
+  const relativePath = `selected-torrent-metadata-index/${kind}-${digest}.json`
+  const evidencePath = path.join(dir, ...relativePath.split('/'))
+  fs.mkdirSync(path.dirname(evidencePath), { recursive: true })
+  fs.writeFileSync(evidencePath, bytes)
+  return {
+    version: 'selected-torrent-metadata-lookup-evidence-v1',
+    kind,
+    url,
+    path: relativePath,
+    sha256: digest,
+    bytes: bytes.byteLength
+  }
+}
+
+/** Build one complete v6 flat-hash -> EID -> direct-HTTP resolver proof. */
+function installEidEnrichmentMetadataTrace (row, dir) {
+  const fileRecord = row.productionSelection.selectedFileVerification
+  const selected = row.productionSelection.selected
+  const expected = selected.infoHash
+  const flatUrl = `https://feed.animetosho.xyz/json?show=torrent&hash=${expected}`
+  const eid = 777
+  const eidUrl = `https://feed.animetosho.xyz/json/v1/episodes/${eid}`
+  const mirrorUrl = 'https://metadata.example.test/eid-enriched.torrent'
+  const flatEvidence = writeMetadataLookupEvidence(dir, 'animetosho_exact_hash', flatUrl, {
+    id: 77,
+    info_hash: expected,
+    anidb_eid: eid,
+    title: selected.title
+  })
+  const eidEvidence = writeMetadataLookupEvidence(dir, 'animetosho_exact_hash_eid', eidUrl, {
+    data: { releases: [{
+      id: 77,
+      info_hash: expected,
+      title: selected.title,
+      series: { anidb_eid: eid },
+      ddl_mirrors: [{ provider: 'Fixture', url: mirrorUrl }]
+    }] }
+  })
+  const lookup = {
+    method: 'animetosho_exact_infohash_lookup',
+    source: 'animetosho_hash_lookup',
+    url: flatUrl,
+    status: 'matched',
+    reason: null,
+    metadataUrls: [mirrorUrl],
+    sourceEvidence: flatEvidence,
+    enrichments: [{
+      eid,
+      url: eidUrl,
+      status: 'matched',
+      reason: null,
+      metadataUrls: [mirrorUrl],
+      sourceEvidence: eidEvidence
+    }]
+  }
+  fileRecord.metadataResolver = {
+    version: 'selected-torrent-metadata-v6',
+    expectedInfoHash: expected,
+    attempts: [
+      {
+        method: 'candidate_direct_http',
+        source: 'http_torrent',
+        url: selected.link,
+        status: 'invalid',
+        reason: 'torrent_infohash_mismatch'
+      },
+      lookup,
+      {
+        method: 'animetosho_exact_infohash_metadata',
+        source: 'animetosho_hash_http',
+        url: mirrorUrl,
+        status: 'fetched',
+        reason: null
+      }
+    ]
+  }
+  fileRecord.source = 'animetosho_hash_http'
+  fileRecord.url = mirrorUrl
+  return lookup
+}
+
+/**
+ * Deliberately take the old unsafe route: exhaust only the bounded portions of a larger
+ * exact-hash inventory, then pretend a magnet is an acceptable final verifier.  The report
+ * must reject this even though the raw torrent itself is perfectly well formed.
+ */
+function installOverflowedMetadataMagnetTrace (row, dir) {
+  const fileRecord = row.productionSelection.selectedFileVerification
+  const selected = row.productionSelection.selected
+  const expected = selected.infoHash
+  const flatUrl = `https://feed.animetosho.xyz/json?show=torrent&hash=${expected}`
+  const eids = Array.from({ length: 9 }, (_, index) => 900 + index)
+  const mirrorUrls = Array.from(
+    { length: 17 },
+    (_, index) => `https://metadata.example.test/overflow-${index + 1}.torrent`
+  )
+  const flatEvidence = writeMetadataLookupEvidence(
+    dir,
+    'animetosho_exact_hash',
+    flatUrl,
+    eids.map((eid) => ({
+      id: eid,
+      info_hash: expected,
+      anidb_eid: eid,
+      title: selected.title
+    }))
+  )
+  const enrichments = eids.slice(0, 8).map((eid, index) => {
+    const url = `https://feed.animetosho.xyz/json/v1/episodes/${eid}`
+    const releases = index === 0
+      ? [{
+          id: eid,
+          info_hash: expected,
+          title: selected.title,
+          series: { anidb_eid: eid },
+          ddl_mirrors: mirrorUrls.map((mirrorUrl) => ({ provider: 'Fixture', url: mirrorUrl }))
+        }]
+      : []
+    const sourceEvidence = writeMetadataLookupEvidence(dir, 'animetosho_exact_hash_eid', url, {
+      data: { releases }
+    })
+    return {
+      eid,
+      url,
+      status: index === 0 ? 'matched' : 'unavailable',
+      reason: index === 0 ? null : 'animetosho_hash_not_found',
+      metadataUrls: index === 0 ? mirrorUrls : [],
+      sourceEvidence
+    }
+  })
+  const lookup = {
+    method: 'animetosho_exact_infohash_lookup',
+    source: 'animetosho_hash_lookup',
+    url: flatUrl,
+    status: 'matched',
+    reason: null,
+    metadataUrls: mirrorUrls.slice(0, 16),
+    sourceEvidence: flatEvidence,
+    enrichments,
+    enrichmentOverflow: eids.length,
+    metadataUrlOverflow: mirrorUrls.length
+  }
+  const magnet = `magnet:?xt=urn:btih:${expected}`
+  fileRecord.metadataResolver = {
+    version: 'selected-torrent-metadata-v6',
+    expectedInfoHash: expected,
+    attempts: [
+      {
+        method: 'candidate_direct_http',
+        source: 'http_torrent',
+        url: selected.link,
+        status: 'invalid',
+        reason: 'torrent_infohash_mismatch'
+      },
+      lookup,
+      ...mirrorUrls.slice(0, 16).map((url) => ({
+        method: 'animetosho_exact_infohash_metadata',
+        source: 'animetosho_hash_http',
+        url,
+        status: 'invalid',
+        reason: 'torrent_infohash_mismatch'
+      })),
+      {
+        method: 'magnet_metadata_only',
+        source: 'magnet_metadata',
+        url: magnet,
+        status: 'fetched',
+        reason: null
+      }
+    ]
+  }
+  fileRecord.source = 'magnet_metadata'
+  fileRecord.url = magnet
+}
+
+function installRetryableEidMagnetFallback (row, dir, httpAttempts) {
+  const lookup = installEidEnrichmentMetadataTrace(row, dir)
+  const fileRecord = row.productionSelection.selectedFileVerification
+  const expected = row.productionSelection.selected.infoHash
+  const magnet = `magnet:?xt=urn:btih:${expected}`
+  lookup.metadataUrls = []
+  lookup.enrichments[0] = {
+    eid: 777,
+    url: 'https://feed.animetosho.xyz/json/v1/episodes/777',
+    status: 'http_error',
+    reason: 'http_503',
+    metadataUrls: [],
+    ...(Array.isArray(httpAttempts) ? { httpAttempts } : {})
+  }
+  fileRecord.metadataResolver.attempts[2] = {
+    method: 'animetosho_exact_infohash_metadata',
+    source: 'animetosho_hash_http',
+    url: null,
+    status: 'unavailable',
+    reason: 'animetosho_hash_row_no_untried_direct_torrent_url'
+  }
+  fileRecord.metadataResolver.attempts.push({
+    method: 'magnet_metadata_only',
+    source: 'magnet_metadata',
+    url: magnet,
+    status: 'fetched',
+    reason: null
+  })
+  fileRecord.source = 'magnet_metadata'
+  fileRecord.url = magnet
+}
+
+function retryable503Receipts (first = 'http_error') {
+  const firstRetryable = first === 'http_error'
+  return [
+    {
+      attempt: 1,
+      maxAttempts: 3,
+      status: first,
+      reason: firstRetryable ? 'http_503' : 'torrent_infohash_mismatch',
+      retryDelayMs: 400
+    },
+    { attempt: 2, maxAttempts: 3, status: 'http_error', reason: 'http_503', retryDelayMs: 800 },
+    { attempt: 3, maxAttempts: 3, status: 'http_error', reason: 'http_503', retryDelayMs: null }
+  ]
+}
+
 /** One fully proven picker row, used to make the report's delivery-proof gate executable. */
 function reportFileProof (tamper, opts = {}) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'shiru-benchmark-file-proof-'))
@@ -800,11 +1133,16 @@ function reportFileProof (tamper, opts = {}) {
       : opts.runtimeProofRelationTruncation
         ? fixtureRuntimeProofRelationTruncationTargetSnapshot()
         : fixtureTargetSnapshot()
-    const library = {
-      schemaVersion: LIBRARY_SCHEMA_VERSION,
-      exportedAt: null,
-      entries: [{ ...target.targetEvidence.media, malRank: 1 }]
-    }
+    const library = opts.topMalLibrary
+      ? topMalLibraryForTarget(target)
+      : opts.userMalLibrary
+        ? userMalLibraryForTarget(target)
+        : {
+            schemaVersion: LIBRARY_SCHEMA_VERSION,
+            exportedAt: null,
+            entries: [{ ...target.targetEvidence.media, malRank: 1 }]
+          }
+    if (typeof opts.libraryMutator === 'function') opts.libraryMutator(library)
     const libraryPath = path.join(dir, 'library-selftest.json')
     fs.writeFileSync(libraryPath, JSON.stringify(library, null, 2))
     const torrentName = opts.runtimeExtraTarget
@@ -966,7 +1304,7 @@ function reportFileProof (tamper, opts = {}) {
       fetchStatus: 'fetched',
       fetchReason: null,
       metadataResolver: {
-        version: 'selected-torrent-metadata-v4',
+        version: 'selected-torrent-metadata-v6',
         expectedInfoHash: infoHash,
         attempts: [{
           method: 'candidate_direct_http',
@@ -983,7 +1321,7 @@ function reportFileProof (tamper, opts = {}) {
         cascadeRunId: 'selftest-1',
         cascadeTargetId: 1,
         expectedInfoHash: infoHash,
-        metadataResolverVersion: 'selected-torrent-metadata-v4'
+        metadataResolverVersion: 'selected-torrent-metadata-v6'
       },
       manifest: torrentManifest,
       manifestSha256: sha256(JSON.stringify(torrentManifest)),
@@ -1064,6 +1402,7 @@ function reportFileProof (tamper, opts = {}) {
     const outPath = path.join(dir, 'report.json')
     const reportArgs = [reportPath, '--dir', dir, '--out', outPath]
     if (opts.requireCurrentSource) reportArgs.push('--require-current-source')
+    if (opts.requireMalUniverse) reportArgs.push('--require-mal-universe')
     execFileSync(process.execPath, reportArgs, { stdio: 'ignore' })
     return JSON.parse(fs.readFileSync(outPath, 'utf8'))
   } finally {
@@ -1072,6 +1411,61 @@ function reportFileProof (tamper, opts = {}) {
 }
 
 console.log('benchmark report evidence checks')
+
+check('a complete top-MAL source universe certifies its mapped and explicitly unmapped rows together',
+  reportFileProof(null, { topMalLibrary: true, requireMalUniverse: true }).strictReady === true)
+
+check('the top-MAL report gate refuses a generic v4 library without a ranked source universe',
+  reportFileProof(null, { requireMalUniverse: true })
+    .integrity.libraryUniverseIssues.includes('mal_ranking_missing'))
+
+check('a source row cannot be rehashed into a different mapped AniList partition',
+  reportFileProof(null, {
+    topMalLibrary: true,
+    requireMalUniverse: true,
+    libraryMutator: (library) => {
+      library.malRanking.sourceRows[0].type = 'MOVIE'
+      library.malRanking.sourceRowsSha256 = sha256(JSON.stringify(library.malRanking.sourceRows))
+    }
+  }).integrity.libraryUniverseIssues.includes('mal_entry_partition_invalid:1'))
+
+check('a top-MAL source universe requires an explicit, pinned no-mapping ledger',
+  reportFileProof(null, {
+    topMalLibrary: true,
+    requireMalUniverse: true,
+    libraryMutator: (library) => {
+      library.unmappedMalRows[0].anizipResolution.reason = 'unverified_absence'
+    }
+  }).integrity.libraryUniverseIssues.includes('mal_unmapped_partition_invalid:102'))
+
+check('a top-MAL source universe cannot omit an empty-or-nonempty unmapped identity list',
+  reportFileProof(null, {
+    topMalLibrary: true,
+    requireMalUniverse: true,
+    libraryMutator: (library) => { delete library.unmappedMalIds }
+  }).integrity.libraryUniverseIssues.includes('mal_ranking_header_invalid'))
+
+check('a generic MAL user-list ledger requires its raw, hash-pinned no-map receipt',
+  (() => {
+    const valid = reportFileProof(null, { userMalLibrary: true })
+    const forged = reportFileProof(null, {
+      userMalLibrary: true,
+      libraryMutator: (library) => {
+        const receipt = library.unmappedMalRows[0].anizipResolution
+        receipt.response.mappings.anilist_id = 303
+        receipt.responseSha256 = sha256(JSON.stringify(receipt.response))
+      }
+    })
+    const missing = reportFileProof(null, {
+      userMalLibrary: true,
+      libraryMutator: (library) => { delete library.unmappedMalRows[0].anizipResolution }
+    })
+    return valid.strictReady === true &&
+      forged.strictReady === false &&
+      forged.integrity.libraryUserListIssues.includes('mal_user_unmapped_partition_invalid:202') &&
+      missing.strictReady === false &&
+      missing.integrity.libraryUserListIssues.includes('mal_user_unmapped_partition_invalid:202')
+  })())
 
 check('a legacy manifest is rejected rather than scored as a strict replay',
   reportFileProof(({ manifest }) => {
@@ -1415,7 +1809,7 @@ check('a dangerous file anywhere in the raw torrent vetoes an otherwise correct 
       report.counts.selectedTorrentSafetyRejected === 1
   })())
 
-check('selected torrent metadata must retain the v4 production fallback trace',
+check('selected torrent metadata must retain the v6 production fallback trace',
   reportFileProof(({ row }) => {
     row.productionSelection.selectedFileVerification.metadataResolver.version = 'selected-torrent-metadata-v3'
   }).integrity.selectedMetadataResolverInvalidIds.includes(1))
@@ -1436,6 +1830,73 @@ check('a selected torrent cannot skip its candidate-carried direct metadata URL 
     }]
     row.productionSelection.selectedFileVerification.source = 'magnet_metadata'
     row.productionSelection.selectedFileVerification.url = 'magnet:?xt=urn:btih:28ac3b9c3a941fb1a34e124419682568ecbcfa5a'
+  }).integrity.selectedMetadataResolverInvalidIds.includes(1))
+
+check('a flat exact-hash row must replay its rich EID inventory before direct metadata succeeds',
+  reportFileProof(({ row, dir }) => {
+    installEidEnrichmentMetadataTrace(row, dir)
+  }).strictReady === true)
+
+check('a flat exact-hash row cannot silently omit an EID enrichment before magnet/direct fallback',
+  reportFileProof(({ row, dir }) => {
+    const lookup = installEidEnrichmentMetadataTrace(row, dir)
+    lookup.enrichments = []
+  }).integrity.selectedMetadataResolverInvalidIds.includes(1))
+
+check('EID and exact-hash direct-route overflow cannot be bypassed with a metadata magnet',
+  (() => {
+    const report = reportFileProof(({ row, dir }) => {
+      installOverflowedMetadataMagnetTrace(row, dir)
+    })
+    return report.strictReady === false && report.integrity.selectedMetadataResolverInvalidIds.includes(1)
+  })())
+
+check('an explicit bounded EID HTTP failure remains visible before a later magnet fallback',
+  reportFileProof(({ row, dir }) => {
+    installRetryableEidMagnetFallback(row, dir, retryable503Receipts())
+  }).strictReady === true)
+
+check('a retryable metadata terminal cannot omit its bounded HTTP retry receipts',
+  reportFileProof(({ row, dir }) => {
+    installRetryableEidMagnetFallback(row, dir)
+  }).integrity.selectedMetadataResolverInvalidIds.includes(1))
+
+check('a non-retryable HTTP intermediate cannot masquerade as a retry before fallback',
+  reportFileProof(({ row, dir }) => {
+    installRetryableEidMagnetFallback(row, dir, retryable503Receipts('invalid'))
+  }).integrity.selectedMetadataResolverInvalidIds.includes(1))
+
+check('a non-matching exact-hash lookup cannot hide a direct mirror before magnet metadata',
+  reportFileProof(({ row }) => {
+    const fileRecord = row.productionSelection.selectedFileVerification
+    const expected = row.productionSelection.selected.infoHash
+    const magnet = `magnet:?xt=urn:btih:${expected}`
+    fileRecord.metadataResolver.attempts = [
+      {
+        method: 'candidate_direct_http',
+        source: 'http_torrent',
+        url: row.productionSelection.selected.link,
+        status: 'invalid',
+        reason: 'torrent_infohash_mismatch'
+      },
+      {
+        method: 'animetosho_exact_infohash_lookup',
+        source: 'animetosho_hash_lookup',
+        url: `https://feed.animetosho.xyz/json?show=torrent&hash=${expected}`,
+        status: 'unavailable',
+        reason: 'animetosho_hash_not_found',
+        metadataUrls: ['https://metadata.example.test/untried.torrent']
+      },
+      {
+        method: 'magnet_metadata_only',
+        source: 'magnet_metadata',
+        url: magnet,
+        status: 'fetched',
+        reason: null
+      }
+    ]
+    fileRecord.source = 'magnet_metadata'
+    fileRecord.url = magnet
   }).integrity.selectedMetadataResolverInvalidIds.includes(1))
 
 check('a legacy target snapshot without frozen source facts cannot certify',

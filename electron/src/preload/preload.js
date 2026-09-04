@@ -346,6 +346,11 @@ contextBridge.exposeInMainWorld('seasonal', {
   searchNyaaFirstHit: (queries, opts) => ipcRenderer.invoke('seasonal:searchNyaaFirstHit', queries, opts),
   fetchNyaaRss: (opts) => ipcRenderer.invoke('seasonal:fetchNyaaRss', opts),
   searchAnimetosho: (opts) => ipcRenderer.invoke('seasonal:searchAnimetosho', opts),
+  // These IPC handlers are part of the AutoGrab cascade's extended wave.  Keep the
+  // renderer bridge complete: an implemented main-process source is no source at all if
+  // the cascade cannot call it through `window.seasonal`.
+  searchTorrentio: (opts) => ipcRenderer.invoke('seasonal:searchTorrentio', opts),
+  searchTokyoTosho: (opts) => ipcRenderer.invoke('seasonal:searchTokyoTosho', opts),
   searchTsukihime: (opts) => ipcRenderer.invoke('seasonal:searchTsukihime', opts),
   searchNewznab: (opts) => ipcRenderer.invoke('seasonal:searchNewznab', opts),
   enqueueNzb: (opts) => ipcRenderer.invoke('seasonal:enqueueNzb', opts),

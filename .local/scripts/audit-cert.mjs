@@ -1,11 +1,11 @@
 /**
- * Certification dashboard for a live discovery run.
+ * Preliminary file-proof dashboard for a live discovery run.
  *
  * The old progress window counted matcher hits as success. This one shows the four gates
- * that actually have to pass, and the headline % is certified / attempted: an entry only
- * counts when AutoGrab picked a release, the title oracle did not contradict show/season,
- * and the selected torrent files independently prove the delivery. A title-only match is
- * discovery evidence and stays visibly unproven.
+ * that establish preliminary file evidence. The final strict report additionally replays
+ * the WebTorrent worker's normalized runtime proof, unique target-to-file mapping, and
+ * legacy file-identity collision veto. Its headline is therefore intentionally provisional,
+ * not the public accuracy result.
  *
  * Usage:
  *   node .local/scripts/audit-cert.mjs --dir .local/downloads/mal-top-10000
@@ -105,13 +105,16 @@ function watcherHealth (state, expectedDir) {
   const age = ageSeconds(state.heartbeatAt)
   const maxAge = Math.max(45, (Number(state.intervalSec) || 10) * 4)
   const alive = processAlive(state.pid)
-  if (state.status === 'running' || state.status === 'waiting_for_library') {
+  if (state.status === 'running' || state.status === 'waiting_for_library' || state.status === 'waiting_for_fresh_run') {
     if (!alive) return { color: 'red', text: `watcher PID ${state.pid || '?'} is dead` }
     if (age == null || age > maxAge) return { color: 'red', text: `watcher PID ${state.pid || '?'} is unresponsive for ${duration(age)}` }
-    const waiting = state.status === 'waiting_for_library'
+    const waiting = state.status === 'waiting_for_library' || state.status === 'waiting_for_fresh_run'
+    const waitingText = state.status === 'waiting_for_fresh_run'
+      ? 'watcher ready; waiting for fresh run manifest'
+      : 'watcher ready; waiting for library'
     return {
       color: waiting ? 'yellow' : 'green',
-      text: `${waiting ? 'watcher ready; waiting for library' : 'watcher running'} (PID ${state.pid}, heartbeat ${duration(age)} ago)`
+      text: `${waiting ? waitingText : 'watcher running'} (PID ${state.pid}, heartbeat ${duration(age)} ago)`
     }
   }
   if (state.status === 'degraded') return { color: 'yellow', text: `watcher degraded: ${state.lastError || 'last tick failed'}` }
@@ -190,12 +193,13 @@ function render () {
   console.log(paint('cyan', `=== Shiru grab certification · ${name} ===`))
   console.log(paint('gray', args.dir))
   console.log('')
-  console.log('  How an entry counts toward the %')
+  console.log('  How an entry counts toward this provisional signal')
   console.log('    1 Accept   matcher found at least one torrent')
   console.log('    2 Pick     AutoGrab chose the release that would be queued')
   console.log('    3 Title    independent oracle: right show / season / episode?')
   console.log('    4 Files    selected file inside the .torrent independently matches')
   console.log(paint('gray', '    Counts only if 1-2 pass, 3 is not a contradiction, and 4 passes.'))
+  console.log(paint('gray', '    Final report also requires the live worker’s unique runtime file mapping.'))
   console.log(paint('gray', '    No .torrent to open (typical Torrentio magnet): unproven, never certified.'))
   console.log('')
   console.log(`  monitor  ${paint(watcher.color, watcher.text)}`)
@@ -220,7 +224,7 @@ function render () {
   const color = pctColor(pct)
 
   console.log(
-    `  DELIVERY CERTIFIED  ${paint(color, bar(pct || 0))}  ` +
+    `  PRELIMINARY FILE PROOF  ${paint(color, bar(pct || 0))}  ` +
     paint('bold', `${pct == null ? '—' : pct.toFixed(2) + '%'}`) +
     (attempted > 0
       ? `   ${counts.certified} / ${attempted} attempted`
@@ -249,14 +253,14 @@ function render () {
 
   const bands = bandRows(idx)
   if (bands.some((b) => b.probed)) {
-    console.log('  by MAL popularity (certified / attempted)')
+    console.log('  by MAL popularity (preliminary file proof / attempted)')
     for (const b of bands) {
       const c = pctColor(b.pct)
       const label = `${String(b.from).padStart(5)}-${String(b.to).padEnd(5)}`
       console.log(
         `  ${label} ${paint(c, bar(b.pct || 0, 20))} ` +
         `${b.pct == null ? '    —' : String(b.pct.toFixed(1)).padStart(6) + '%'}   ` +
-        `cert=${String(b.certified).padEnd(4)} fail=${String(b.failed).padEnd(4)} ` +
+        `proof=${String(b.certified).padEnd(4)} fail=${String(b.failed).padEnd(4)} ` +
         `unproven=${String(b.unproven).padEnd(4)} probed=${b.probed}`
       )
     }

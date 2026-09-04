@@ -759,14 +759,16 @@ function releaseDateMs (r) {
  * Capped below one `version` step so v2 still beats a brand-new v1.
  * @param {any} date
  * @param {number} [cap]
+ * @param {number} [now] epoch milliseconds; strict replay supplies its frozen clock
  * @returns {number}
  */
-export function freshnessPoints (date, cap = DEFAULT_ADVANCED_WEIGHTS.freshness) {
+export function freshnessPoints (date, cap = DEFAULT_ADVANCED_WEIGHTS.freshness, now = Date.now()) {
   const max = Math.max(0, Number(cap) || 0)
   if (!max) return 0
   const t = date != null && date !== '' ? new Date(date).getTime() : NaN
   if (!Number.isFinite(t)) return 0
-  const ageDays = (Date.now() - t) / 86_400_000
+  const referenceNow = Number.isFinite(Number(now)) ? Number(now) : Date.now()
+  const ageDays = (referenceNow - t) / 86_400_000
   if (ageDays < 0) return max
   if (ageDays < 14) return max
   if (ageDays < 45) return Math.round(max * 0.6)
@@ -1047,7 +1049,10 @@ export function formatScoreBreakdown (result, opts = {}) {
   }
 
   const freshCap = Number(w.freshness) || DEFAULT_ADVANCED_WEIGHTS.freshness
-  const fresh = freshnessPoints(result.date ?? result.pubDate, freshCap)
+  // A normal interactive pick observes the current clock.  The benchmark supplies a
+  // frozen target clock so a release sitting on a 14/45/120/400-day threshold cannot win
+  // during the crawl and lose when its saved pool is independently replayed later.
+  const fresh = freshnessPoints(result.date ?? result.pubDate, freshCap, opts.target?.rankingNow)
   if (fresh) {
     rows.push({ label: 'Newer upload', points: fresh })
   }

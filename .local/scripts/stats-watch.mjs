@@ -25,6 +25,7 @@
  */
 import fs from 'node:fs'
 import path from 'node:path'
+import { createHash } from 'node:crypto'
 import {
   GATE_METRIC,
   addGateCounts,
@@ -58,6 +59,7 @@ const indexPath = path.join(args.dir, 'probe-index.json')
 const liveNowPath = path.join(args.dir, 'live-now.json')
 const watcherStatePath = path.join(args.dir, 'stats-watch-state.json')
 const watcherLockPath = path.join(args.dir, 'stats-watch.lock')
+const launcherLockPath = path.join(args.dir, 'benchmark-launch.lock')
 const STATS_WATCH_STATE_VERSION = 'stats-watch-state-v1'
 
 // `ok`/`fixed` still mean the matcher found a torrent. The certification dashboards read
@@ -145,20 +147,44 @@ function releaseWatcherLock () {
   try { fs.unlinkSync(watcherLockPath) } catch (_) {}
 }
 
-/** AniList id → MAL rank. Read once; the library does not change during a run. */
-function loadRanks (dir) {
+/** Cheap identity for the published library; parse/hash only when this changes. */
+function rankLibraryFile (dir) {
   try {
-    const libs = fs.readdirSync(dir).filter((f) => /^library-.*\.json$/.test(f))
-    if (!libs.length) return new Map()
-    const j = JSON.parse(fs.readFileSync(path.join(dir, libs[0]), 'utf8'))
+    const libs = fs.readdirSync(dir).filter((f) => /^library-.*\.json$/.test(f)).sort()
+    const name = libs.includes('library-all.json') ? 'library-all.json' : libs[0]
+    if (!name) return null
+    const file = path.join(dir, name)
+    const stat = fs.statSync(file)
+    if (!stat.isFile()) return null
+    return { file, signature: `${name}\u0000${stat.size}\u0000${stat.mtimeMs}` }
+  } catch (_) {
+    return null
+  }
+}
+
+/** AniList id → MAL rank plus the immutable bytes the strict runner will bind. */
+function loadRanks (source) {
+  if (!source?.file) return null
+  try {
+    const bytes = fs.readFileSync(source.file)
+    // Avoid adopting an in-place write caught between stat and read. The exporter normally
+    // publishes atomically; this is only a defensive retry seam for external/manual writes.
+    const after = fs.statSync(source.file)
+    const expected = path.basename(source.file) + '\u0000' + after.size + '\u0000' + after.mtimeMs
+    if (expected !== source.signature) return null
+    const j = JSON.parse(bytes.toString('utf8'))
     const m = new Map()
     for (const e of j.entries || []) if (e.malRank != null) m.set(Number(e.id), Number(e.malRank))
-    return m
+    return {
+      ...source,
+      ranks: m,
+      sha256: createHash('sha256').update(bytes).digest('hex')
+    }
   } catch (_) {
     // A fresh launcher starts the watcher before the export finishes atomically publishing
     // its library. Treat that brief partial-write window as "not ready" and retry next tick
     // rather than letting the monitor die before the probe ever begins.
-    return new Map()
+    return null
   }
 }
 
@@ -171,7 +197,9 @@ function log (msg) {
   try { fs.appendFileSync(logPath, line + '\n', 'utf8') } catch { /* logging must never throw */ }
 }
 
-let ranks = loadRanks(args.dir)
+let rankFile = rankLibraryFile(args.dir)
+let rankSnapshot = loadRanks(rankFile)
+let ranks = rankSnapshot?.ranks || new Map()
 let total = ranks.size || 0
 /** @type {Map<number, string>} id → status, so a re-probed entry corrects rather than doubles. */
 const seen = new Map()
@@ -184,6 +212,14 @@ let recent = []
 const started = Date.now()
 let lastMark = 0
 let watcherLastError = null
+// A library replacement is a new corpus, not a new ranking label for old probe rows. Hold the
+// live index empty until the strict runner has written a manifest for these exact library
+// bytes, so a watcher started before `--reset` cannot briefly resurrect the old 248 probes.
+// The reset launcher creates its lease before it starts this watcher. Remember that fact until
+// the source file itself changes: the old library can still have a self-consistent old manifest
+// at this instant, but it is not the run the user just asked to observe.
+let resetLaunchAwaitingSourceChange = freshResetLaunchPending()
+let waitingForCurrentRun = !rankSnapshot || resetLaunchAwaitingSourceChange || !runManifestMatchesLibrary(rankSnapshot)
 
 /** @param {string} status @param {Record<string, unknown>} [extra] */
 function writeWatcherState (status, extra = {}) {
@@ -237,7 +273,7 @@ process.on('exit', () => {
 // The index makes attaching free. Without it, cold start re-read 2,477 probe files and took
 // 50 seconds; with it, the same start is a single 120 KB read. Gates and mtimes ride along
 // so a restart does not re-parse every probe just to redraw the certification window.
-if (!args.rebuild && fs.existsSync(indexPath)) {
+if (!args.rebuild && !waitingForCurrentRun && fs.existsSync(indexPath)) {
   try {
     const idx = JSON.parse(fs.readFileSync(indexPath, 'utf8'))
     const hasGates = idx.metric === GATE_METRIC && idx.gates && typeof idx.gates === 'object'
@@ -309,12 +345,58 @@ function writeIndex () {
   }
 }
 
+function runManifestMatchesLibrary (snapshot) {
+  const manifest = readJsonFile(path.join(args.dir, 'benchmark-manifest.json'))
+  return !!snapshot?.sha256 && manifest?.library?.sha256 === snapshot.sha256
+}
+
+/** The launch lease is advisory only for display state; an unreadable lease is fail-closed. */
+function freshResetLaunchPending () {
+  if (!fs.existsSync(launcherLockPath)) return false
+  const lock = readJsonFile(launcherLockPath)
+  return !lock || lock?.resetRequested === true
+}
+
+function clearObservedCorpus () {
+  seen.clear()
+  gates.clear()
+  modified.clear()
+  recent = []
+  try { fs.unlinkSync(liveNowPath) } catch (_) {}
+}
+
 function refreshRanks () {
-  if (ranks.size) return
-  const next = loadRanks(args.dir)
-  if (!next.size) return
-  ranks = next
+  const nextFile = rankLibraryFile(args.dir)
+  const sourceChanged = (nextFile?.signature || null) !== (rankFile?.signature || null)
+  if (!sourceChanged && rankSnapshot) {
+    if (waitingForCurrentRun && !resetLaunchAwaitingSourceChange && runManifestMatchesLibrary(rankSnapshot)) {
+      waitingForCurrentRun = false
+      log(`accepted fresh run manifest for ${path.basename(rankSnapshot.file)}`)
+    }
+    return false
+  }
+
+  // Retry a briefly partial export even when its stat identity has not changed yet.
+  const nextSnapshot = loadRanks(nextFile)
+  if (!sourceChanged && !nextSnapshot) return false
+
+  rankFile = nextFile
+  rankSnapshot = nextSnapshot
+  ranks = nextSnapshot?.ranks || new Map()
   total = ranks.size
+  if (sourceChanged) {
+    resetLaunchAwaitingSourceChange = false
+    clearObservedCorpus()
+    waitingForCurrentRun = true
+    log(nextSnapshot
+      ? `library source changed → waiting for its strict run manifest (${path.basename(nextSnapshot.file)})`
+      : 'library source removed or incomplete → cleared live corpus state')
+  }
+  if (rankSnapshot && waitingForCurrentRun && runManifestMatchesLibrary(rankSnapshot)) {
+    waitingForCurrentRun = false
+    log(`accepted fresh run manifest for ${path.basename(rankSnapshot.file)}`)
+  }
+  return sourceChanged
 }
 
 function rememberRecent (record) {
@@ -340,6 +422,10 @@ function writeLiveNow (record) {
 /** @returns {number} how many probe files were read or refreshed this tick */
 function scan () {
   refreshRanks()
+  // A source swap must be paired with a strict manifest for the same library bytes before
+  // any probe file is allowed back into the live view. This catches the interval between a
+  // launcher's source archive/new export and the runner's later `--reset` of old probes.
+  if (waitingForCurrentRun || !rankSnapshot) return 0
   let changed = 0
   let newest = null
   let newestMtime = 0
@@ -380,7 +466,15 @@ function scan () {
     changed++
     removed = true
   }
-  if (removed) recent = recent.filter((record) => present.has(Number(record?.id)))
+  if (removed) {
+    recent = recent.filter((record) => present.has(Number(record?.id)))
+    // The launcher removes this view during --reset, but make a long-running attached
+    // watcher self-healing too. Otherwise an old title can remain on the quiet dashboard
+    // even after its probe row and index were correctly discarded.
+    if (!recent.length) {
+      try { fs.unlinkSync(liveNowPath) } catch (_) {}
+    }
+  }
   if (newest) writeLiveNow(newest)
   return changed
 }
@@ -499,7 +593,7 @@ function write (snap, why) {
 function heartbeat () {
   fs.writeFileSync(latestPath, JSON.stringify(snapshot(), null, 2), 'utf8')
   watcherLastError = null
-  writeWatcherState(total > 0 ? 'running' : 'waiting_for_library')
+  writeWatcherState(waitingForCurrentRun ? 'waiting_for_fresh_run' : (total > 0 ? 'running' : 'waiting_for_library'))
 }
 
 const firstChanged = scan()
@@ -539,7 +633,7 @@ setInterval(() => {
     } else {
       write(snapshot(), 'refresh')
     }
-    writeWatcherState(total > 0 ? 'running' : 'waiting_for_library')
+    writeWatcherState(waitingForCurrentRun ? 'waiting_for_fresh_run' : (total > 0 ? 'running' : 'waiting_for_library'))
   } catch (e) {
     // One failed tick is a hiccup; stopping is the actual damage.
     watcherLastError = String(e?.stack || e).slice(0, 600)

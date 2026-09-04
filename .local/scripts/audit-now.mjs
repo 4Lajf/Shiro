@@ -1,8 +1,10 @@
 /**
- * Quiet live view for one probe at a time.
+ * Quiet preliminary-evidence view for one probe at a time.
  *
  * The JOB window prints query strings, host dumps, and group lists. This one only shows
- * which title is being checked and whether accept / pick / title / files passed.
+ * which title is being checked and whether accept / pick / title / files passed. The final
+ * strict report additionally replays worker runtime mapping, so this view never presents a
+ * file-level pass as the public accuracy certificate.
  *
  * Usage:
  *   node .local/scripts/audit-now.mjs --dir .local/downloads/mal-top-10000
@@ -66,7 +68,7 @@ function gateMark (v) {
 
 function outcomeLine (outcome) {
   const u = String(outcome || '').toUpperCase()
-  if (u === 'CERTIFIED') return paint('green', 'CERTIFIED')
+  if (u === 'CERTIFIED') return paint('green', 'FILE-PROVEN')
   if (u === 'FAILED') return paint('red', 'FAILED')
   if (u === 'UNPROVEN') return paint('yellow', 'UNPROVEN')
   if (u === 'OFFICIAL') return paint('cyan', 'OFFICIAL')
@@ -177,7 +179,7 @@ function render () {
     if (log.current.skip) {
       console.log(paint('gray', `  skipped (${log.current.skip})`))
     } else {
-      console.log(paint('gray', `  ep ${log.current.episode}   accept → pick → title → files`))
+      console.log(paint('gray', `  ep ${log.current.episode}   accept → pick → title → files (preliminary)`))
     }
   } else {
     console.log(paint('gray', '  idle, waiting for the next entry'))
@@ -192,7 +194,7 @@ function render () {
     console.log(paint('gray', '  (watcher will fill this after the next probe)'))
   } else {
     for (const row of shown) {
-      const tag = String(row.outcome || '').slice(0, 4).toUpperCase().padEnd(4)
+      const tag = (row.outcome === 'certified' ? 'PROOF' : String(row.outcome || '').slice(0, 4).toUpperCase()).padEnd(5)
       const colored = row.outcome === 'certified'
         ? paint('green', tag)
         : row.outcome === 'failed'

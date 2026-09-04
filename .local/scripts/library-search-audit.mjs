@@ -29,6 +29,7 @@ import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { createHash } from 'node:crypto'
 import { execFileSync } from 'node:child_process'
+import assert from 'node:assert/strict'
 import { classifyProbeGates } from './probe-gates.mjs'
 
 const __filename = fileURLToPath(import.meta.url)
@@ -121,11 +122,49 @@ const { pickAcceptableRelease } = await import('../../common/modules/seasonal/gr
 const { mergeByHash: mergeHostRows } = await import('../../common/modules/seasonal/grab/mergeByHash.js')
 const { DEFAULT_SEASONAL } = await import('../../common/modules/seasonal/defaults.js')
 const { mapTsukihimeTorrent } = await import('../../electron/src/main/seasonal/tsukihimeParse.js')
-const { markEpisodeAddressed, tsukihimeRequestLadder } = await import('../../common/modules/seasonal/grab/cascadeSearch.js')
+// Strict benchmarks must execute the real production cascade. `bridge.js` captures
+// `window.seasonal` when it loads, so install the bounded Node IPC adapter *before*
+// importing cascadeSearch. The adapter records only HTTP response hashes/metadata; it never
+// opens a swarm or fetches media content.
+const {
+  createStrictAutoGrabTransport,
+  STRICT_AUTOGRAB_TRANSPORT_VERSION
+} = await import('./strict-autograb-transport.mjs')
+globalThis.window ??= globalThis
+const strictAutoGrabTransport = createStrictAutoGrabTransport()
+strictAutoGrabTransport.install(globalThis.window)
+const { cascadeSearch, markEpisodeAddressed, resetHostBreakers, tsukihimeRequestLadder } = await import('../../common/modules/seasonal/grab/cascadeSearch.js')
+const { settings: strictNodeAppSettings } = await import('@/modules/settings.js')
+const { resetSeadexCacheForTest } = await import('../../common/modules/anime/seadex.js')
+const {
+  RELATIONS_REPLAY_SNAPSHOT_VERSION,
+  resetRelationsCacheForTest,
+  snapshotRelationsForReplay,
+  snapshotRelationsSourceTextForReplay,
+  relationsReplaySnapshotFromText,
+  installRelationsSnapshotForReplay,
+  ensureRelations
+} = await import('../../common/modules/seasonal/grab/relations.js')
+const {
+  CURATED_SIZE_REPLAY_SNAPSHOT_VERSION,
+  resetCuratedSizeCacheForTest,
+  snapshotCuratedSizeCacheForReplay
+} = await import('../../common/modules/seasonal/grab/curatedSize.js')
+const { resetFansubGroupsForTest } = await import('../../common/modules/seasonal/grab/fansubTier.js')
 const { classifyNsfwMode } = await import('../../common/modules/seasonal/grab/nsfwHosts.js')
 const { detectReleaseLanguage, releaseLanguageLabel } = await import('../../common/modules/anime/releaseLanguage.js')
 const { foldGroup, foldGroupFamily } = await import('../../common/modules/seasonal/grab/groupFold.js')
-const { isHttpTorrentMetadataUrl } = await import('../../common/modules/seasonal/grab/torrentId.js')
+const { directTorrentMetadataUrls, selectedTorrentV1InfoHash } = await import('../../common/modules/seasonal/grab/torrentId.js')
+const {
+  STRICT_RELATIONS_ARTIFACT_VERSION: STRICT_RELATIONS_ARTIFACT_VERSION_V2,
+  STRICT_RELATIONS_ARTIFACT_DIRECTORY: STRICT_RELATIONS_ARTIFACT_DIRECTORY_V2,
+  STRICT_RELATIONS_SOURCE_MAX_BYTES: STRICT_RELATIONS_SOURCE_MAX_BYTES_V2,
+  STRICT_RELATIONS_MIN_SOURCE_BYTES: STRICT_RELATIONS_MIN_SOURCE_BYTES_V2,
+  loadRelationsArtifact,
+  writeRelationsArtifact,
+  resetRelationsArtifactLoadCacheForTest
+} = await import('./strict-relations-artifact.mjs')
+const { acquireStrictBenchmarkLock } = await import('./strict-benchmark-lock.mjs')
 
 /**
  * Simulcast rippers the harness verifies by name when they are absent from production
@@ -165,6 +204,22 @@ const UA = 'Shiru-Library-Search-Audit/1.0'
 const TORRENT_MANIFEST_TIMEOUT_MS = 8000
 const TORRENT_MANIFEST_MAX_BYTES = 12 * 1024 * 1024
 const TORRENT_MANIFEST_GAP_MS = 250
+// A metadata mirror may briefly return 429/5xx while the actual immutable .torrent is still
+// available.  Exhaust this small HTTP retry budget before treating that path as failed and
+// escalating to a different verifier, especially the magnet fallback.
+const TORRENT_METADATA_HTTP_RETRIES = 2
+const TORRENT_METADATA_RETRY_DELAY_MS = 400
+// The production hash resolver follows its row's AniDB episode id to the rich endpoint,
+// where direct mirrors live. A hostile/odd flat response must not turn that into an
+// unbounded fan-out. When this cap is exceeded the resolver remains explicitly unproven:
+// it may still use a hash-verified HTTP success from the bounded prefix, but it must never
+// claim that magnet was the final method after silently skipping a known EID.
+const ANIMETOSHO_HASH_ENRICHMENT_MAX_EIDS = 8
+// Apply the same conservative rule to direct metadata mirrors. A selected item or index
+// response can be externally supplied and must not turn one benchmark row into an unbounded
+// sequence of outbound requests. Overflow is a terminal *incomplete verification* state,
+// never permission to escalate to magnet metadata.
+const TORRENT_METADATA_MAX_DIRECT_URLS = 16
 // AutoGrab gives a magnet 20 seconds to appear in the background client.  Use that
 // same ceiling only after HTTP metadata paths have failed, so the benchmark measures
 // the delivery path the app actually takes without turning every tracker row into a
@@ -241,15 +296,143 @@ const DEFAULT_SETTINGS = {
   adult: 'hentai'
 }
 
-// Discovery still uses relaxed accept. The production picker honours DEFAULT_SEASONAL
-// (autoGrabSize, sort engine, groups) plus the overlays above, so a settings change
-// reaches AutoGrab without this object drifting again.
-const BENCHMARK_SCOPE = 'episode_one_modal_discovery_relaxed'
-const TARGET_BUILDER_VERSION = 'audit-target-v4'
+// The old broad probe remains useful for discovering index/query gaps, but it is not a
+// delivery benchmark and must never contribute to the strict percentage.  Certified corpus
+// runs default to the actual AutoGrab cascade under this explicit, stock-like profile.
+const MODAL_DISCOVERY_SCOPE = 'episode_one_modal_discovery_relaxed'
+const STRICT_AUTOGRAB_SCOPE = 'episode_one_strict_autograb_replay_v7'
+const STRICT_AUTOGRAB_PROFILE_VERSION = 'stock_autograb_v6'
+const STRICT_AUTOGRAB_REPLAY_VERSION = 'strict-autograb-replay-v7'
+const STRICT_AUTOGRAB_DELIVERY_SCOPE = 'fresh_isolated_streamed_stage_v1'
+// This is deliberately a projection rather than a handy display row. The independent
+// picker replay must receive every item property that can affect merging, acceptance,
+// hydrate routing, or ranking, without silently normalising an unknown swarm count into a
+// different semantic value. Bump it whenever that replay contract changes.
+const STRICT_CANDIDATE_POOL_VERSION = 'strict-candidate-pool-v2'
+const STRICT_GROUP_AFFINITY_STORAGE_KEY = 'shiru:lastGroupByMedia'
+const STRICT_RELATIONS_STORAGE_KEY = 'seasonalAnimeRelations'
+const STRICT_FANSUB_STORAGE_KEY = 'seasonalFansubGroups'
+const STRICT_RUNTIME_CACHE_POLICY = 'per_entry_with_pinned_relations_raw_source_v2'
+const STRICT_RUNTIME_CACHE_RECEIPT_VERSION = 'strict-runtime-cache-v3'
+const STRICT_AUTOGRAB_SETTINGS = {
+  ...DEFAULT_SEASONAL,
+  enabled: true,
+  autoGrab: true,
+  // This is automatic selection, not the manual/modal coverage overlay above.
+  allowUntrustedDownloads: false,
+  allowRemake: true,
+  autoGrabSize: 'standard',
+  // This frozen corpus has no per-episode schedule snapshot, so it can only represent the
+  // stock equivalent-group picker. A ladder would make `airedAt` part of the winner and is
+  // intentionally a separate, schedule-pinned benchmark profile.
+  groupPriority: 'equivalent',
+  usenet: { ...DEFAULT_SEASONAL.usenet, enabled: false, preferDelivery: 'auto' }
+}
+const STRICT_AUTOGRAB_GLOBAL_SETTINGS = {
+  // Include the adult catalog in the corpus; the exact host routing still follows the
+  // shipped classifier. Usenet is intentionally off because no downloader is configured.
+  adult: 'hentai',
+  // The strict file certificate models a new, isolated AutoGrab stage under Shiru's stock
+  // streamed-download behavior. A pre-existing shared swarm or background mode can merge
+  // other delivery intents and intentionally broaden the file set; those cases need a
+  // worker receipt and are deliberately outside this certificate rather than silently
+  // inheriting an operator's current setting.
+  torrentStreamedDownload: true,
+  usenet: { enabled: false }
+}
+const TARGET_BUILDER_VERSION = 'audit-target-v10'
+// Relation node type is required to distinguish anime siblings from source material.
+// A benchmark must never quietly reuse an export that predates that fact.
+const LIBRARY_SCHEMA_VERSION = 'audit-library-v4-certified-mal-universe'
+const CERTIFIED_MEDIA_STATUSES = new Set(['FINISHED', 'RELEASING', 'NOT_YET_RELEASED', 'CANCELLED', 'HIATUS'])
+const ANIZIP_MAPPINGS_ENDPOINT = 'https://api.ani.zip/mappings'
+const CERTIFIED_MAL_RANKING_VERSION = 'mal-top-members-v1'
+// `export-mal-user` has no ranked public universe. It instead pins the normalized ordered
+// MAL list and makes every row an AniList target or a hash-backed ani.zip no-map receipt.
+const CERTIFIED_MAL_USER_LIST_VERSION = 'mal-user-list-v1'
+const CERTIFIED_MAL_USER_LIST_SOURCE = 'myanimelist-load-json'
+const CERTIFIED_MAL_USER_VIEWER_SOURCE = 'myanimelist+anizip+anilist'
+const CERTIFIED_LIST_STATUSES = new Set(['CURRENT', 'REPEATING', 'PAUSED', 'COMPLETED', 'PLANNING', 'DROPPED'])
 // A target snapshot is an oracle input, not merely a convenient copy of the picker target.
 // Keep the public source facts that produced its season/episode values beside it so the report
 // can replay those derivations without asking mutable AniList or ani.zip services again.
-const TARGET_EVIDENCE_VERSION = 'benchmark-target-evidence-v2'
+const TARGET_EVIDENCE_VERSION = 'benchmark-target-evidence-v7'
+const STRICT_RUNTIME_CLOCK_VERSION = 'strict-runtime-clock-v1'
+
+/** ISO calendar date in the same local zone that production's airing helper reads. */
+function dateInTimeZone (ms, timeZone = 'UTC') {
+  const parts = new Intl.DateTimeFormat('en-CA', {
+    timeZone,
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit'
+  }).formatToParts(new Date(ms))
+  const value = Object.fromEntries(parts.filter((part) => part.type !== 'literal').map((part) => [part.type, part.value]))
+  return `${value.year}-${value.month}-${value.day}`
+}
+
+/** Freeze one full temporal input, rather than relying on a process-local wall clock on resume. */
+function createStrictRuntimeClock (value = {}) {
+  const airingEvaluatedAt = Number(value.airingEvaluatedAt ?? Date.now())
+  const rankingNow = Number(value.rankingNow ?? airingEvaluatedAt)
+  const airingTimeZone = String(value.airingTimeZone || Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC')
+  if (!Number.isSafeInteger(airingEvaluatedAt) || airingEvaluatedAt <= 0 ||
+    !Number.isSafeInteger(rankingNow) || rankingNow <= 0 || rankingNow !== airingEvaluatedAt) {
+    return null
+  }
+  let airingLocalDate
+  let evaluationYear
+  try {
+    airingLocalDate = dateInTimeZone(airingEvaluatedAt, airingTimeZone)
+    evaluationYear = Number(dateInTimeZone(rankingNow, airingTimeZone).slice(0, 4))
+  } catch {
+    return null
+  }
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(airingLocalDate) || !Number.isSafeInteger(evaluationYear) || evaluationYear < 1900 || evaluationYear > 9999) return null
+  if (value.version != null && value.version !== STRICT_RUNTIME_CLOCK_VERSION) return null
+  if (value.airingLocalDate != null && value.airingLocalDate !== airingLocalDate) return null
+  if (value.evaluationYear != null && Number(value.evaluationYear) !== evaluationYear) return null
+  return {
+    version: STRICT_RUNTIME_CLOCK_VERSION,
+    airingEvaluatedAt,
+    rankingNow,
+    airingTimeZone,
+    airingLocalDate,
+    evaluationYear
+  }
+}
+
+let strictRuntimeClock = createStrictRuntimeClock()
+if (!strictRuntimeClock) throw new Error('strict_runtime_clock_initialization_failed')
+
+function strictRuntimeClockSnapshot () {
+  return { ...strictRuntimeClock }
+}
+
+/** Install only a manifest-validated temporal input for a resumed certified corpus. */
+function setStrictRuntimeClock (value) {
+  const canonical = createStrictRuntimeClock(value)
+  if (!canonical) throw new Error('strict_runtime_clock_invalid')
+  strictRuntimeClock = canonical
+  return strictRuntimeClockSnapshot()
+}
+
+/**
+ * Strict replay carries only the immutable bulk-export status/date facts, never a mutable
+ * schedule hydration.  Keep the grace rule deliberately explicit: a partial AniList end
+ * date is not evidence that the finale happened on this frozen local day.  This cannot
+ * broaden the canonical profile (untrusted downloads are disabled), and makes the target
+ * reproducible by the report on a machine in another time zone.
+ */
+function strictPinnedAiring (entry, localDate = strictRuntimeClock.airingLocalDate) {
+  const status = String(entry?.mediaStatus || entry?.status || '').toUpperCase()
+  if (status === 'RELEASING' || entry?.nextAiringEpisode?.episode != null) return true
+  const end = entry?.endDate
+  const endLocalDate = end?.year && end?.month && end?.day
+    ? `${String(end.year).padStart(4, '0')}-${String(end.month).padStart(2, '0')}-${String(end.day).padStart(2, '0')}`
+    : null
+  return status === 'FINISHED' && endLocalDate === localDate
+}
 
 
 function parseArgs (argv) {
@@ -273,7 +456,17 @@ function parseArgs (argv) {
     /** Include AniList MUSIC format in year / all-format exports. */
     includeMusic: false,
     probeIds: '',
-    metadataResolverSelftest: false
+    metadataResolverSelftest: false,
+    strictRuntimeCacheSelftest: false,
+    certifiedLibrarySelftest: false,
+    validateCertifiedLibrary: false,
+    // A generic v4 AniList library can be certified for a user/year corpus.  The MAL-top
+    // launcher asks for this additional contract so it cannot mistake such a library for a
+    // complete, source-pinned popularity universe.
+    requireMalUniverse: false,
+    // Strict is the only mode allowed to create a certified corpus. The legacy broad probe
+    // survives behind an explicit name for query-discovery diagnostics only.
+    mode: 'strict-autograb'
   }
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i]
@@ -285,6 +478,11 @@ function parseArgs (argv) {
     else if (a === '--status') out.status = true
     else if (a === '--dry') out.dry = true
     else if (a === '--metadata-resolver-selftest') out.metadataResolverSelftest = true
+    else if (a === '--strict-runtime-cache-selftest') out.strictRuntimeCacheSelftest = true
+    else if (a === '--certified-library-selftest') out.certifiedLibrarySelftest = true
+    else if (a === '--validate-certified-library') out.validateCertifiedLibrary = true
+    else if (a === '--require-mal-universe') out.requireMalUniverse = true
+    else if (a === '--mode') out.mode = String(argv[++i] || '').trim().toLowerCase()
     else if (a === '--user') out.user = String(argv[++i] || '').trim()
     else if (a === '--all-formats') out.allFormats = true
     else if (a === '--non-tv') out.nonTv = true
@@ -294,6 +492,9 @@ function parseArgs (argv) {
     else if (a === '--probe-batch') out.probeBatch = Math.max(1, Number(argv[++i]) || 1)
     else if (a === '--library') out.library = path.resolve(argv[++i])
     else if (a === '--progress') out.progress = path.resolve(argv[++i])
+  }
+  if (!['strict-autograb', 'modal-discovery-diagnostic'].includes(out.mode)) {
+    throw new Error(`Unknown --mode ${out.mode || '(empty)'}; use strict-autograb or modal-discovery-diagnostic`)
   }
   return out
 }
@@ -327,6 +528,30 @@ function parseYearRange (raw) {
   m = s.match(/^(\d{4})$/)
   if (m) return { start: Number(m[1]), end: nowY }
   throw new Error(`Bad --export-years ${raw}; use 2020-now, 2020-2026, or 2020`)
+}
+
+/**
+ * Resolve the implicit year-coverage directory before acquiring the exclusive benchmark
+ * lock. Previously `--export-years` changed `args.progress` after locking the default
+ * library directory, allowing two year-export runners to mutate the actual corpus under
+ * different, irrelevant locks.
+ */
+function resolveYearCoveragePaths (args) {
+  if (!args?.exportYears) return null
+  const range = parseYearRange(args.exportYears)
+  const mode = yearFormatMode(args)
+  const defaultLibrary = path.join(DEFAULT_PROGRESS, 'library-tv.json')
+  let automaticDirectory = false
+  // Keep year-coverage artifacts out of the personal-library audit dir so a
+  // --probe-all here cannot clobber the existing library catalog/probes.
+  if (path.resolve(args.library) === path.resolve(defaultLibrary) &&
+      path.resolve(args.progress) === path.resolve(DEFAULT_PROGRESS)) {
+    const dirSuffix = mode === 'tv' ? String(range.start) : `${range.start}-${mode}`
+    args.progress = path.join(ROOT, 'downloads', `year-coverage-${dirSuffix}`)
+    args.library = path.join(args.progress, `library-${range.start}-${range.end}-${mode}.json`)
+    automaticDirectory = true
+  }
+  return { range, mode, automaticDirectory }
 }
 
 function sleep (ms) {
@@ -365,8 +590,9 @@ mediaListEntry { progress status score updatedAt }
 nextAiringEpisode { episode timeUntilAiring }
 seasonYear
 startDate { year month day }
+endDate { year month day }
 relations { edges { relationType(version:2) node {
-  id format episodes seasonYear startDate { year month day }
+  id type format episodes seasonYear startDate { year month day }
   title { romaji english native userPreferred }
   synonyms
 } } }
@@ -436,6 +662,9 @@ async function exportLibrary (token, outPath, opts = {}) {
         genres: media.genres || [],
         coverImage: media.coverImage || null,
         nextAiringEpisode: media.nextAiringEpisode || null,
+        seasonYear: media.seasonYear ?? media.startDate?.year ?? null,
+        startDate: media.startDate || null,
+        endDate: media.endDate || null,
         relations: media.relations || null
       })
     }
@@ -454,6 +683,7 @@ async function exportLibrary (token, outPath, opts = {}) {
   })
 
   const payload = {
+    schemaVersion: LIBRARY_SCHEMA_VERSION,
     exportedAt: new Date().toISOString(),
     viewer: { id: userId, name },
     seedId: SEED_ID,
@@ -569,6 +799,7 @@ async function exportYearRange (token, outPath, opts) {
         nextAiringEpisode: m.nextAiringEpisode || null,
         seasonYear: m.seasonYear ?? m.startDate?.year ?? null,
         startDate: m.startDate || null,
+        endDate: m.endDate || null,
         relations: m.relations || null
       })
     }
@@ -593,6 +824,7 @@ async function exportYearRange (token, outPath, opts) {
   })
 
   const payload = {
+    schemaVersion: LIBRARY_SCHEMA_VERSION,
     exportedAt: new Date().toISOString(),
     viewer: null,
     yearRange: { start: startYear, end: endYear },
@@ -858,41 +1090,25 @@ async function fetchWithDeadline (url, ms = HOST_FETCH_TIMEOUT_MS) {
   }
 }
 
-/** A direct, immutable torrent-metadata URL; magnets require a swarm round-trip. */
-function httpTorrentUrl (item) {
-  const candidates = [item?.link, item?.toshoUrl, item?.nyaaUrl, item?.guid]
-  for (const raw of candidates) {
-    const link = String(raw || '').trim()
-    if (!link) continue
-    if (isHttpTorrentMetadataUrl(link)) return link
-    // SeaDex and a few host mappers retain a Nyaa view URL rather than its download link.
-    // The download endpoint is deterministic for both Nyaa domains and commits to the
-    // same info hash as the visible row.
-    const nyaaView = link.match(/^(https?:\/\/(?:www\.)?(?:sukebei\.)?nyaa\.si)\/view\/(\d+)(?:[?#].*)?$/i)
-    if (nyaaView) return `${nyaaView[1]}/download/${nyaaView[2]}.torrent`
-  }
-  return ''
+/**
+ * Direct, immutable torrent-metadata URLs already carried by the selected row.
+ *
+ * A merged row can retain more than one provider URL.  Exhaust every such HTTP path
+ * before asking a third-party index or joining a magnet swarm: a broken first mirror is
+ * not evidence that the selected torrent itself lacks directly retrievable metadata.
+ */
+function httpTorrentUrls (item) {
+  // Production and certification must enumerate the identical direct metadata mirrors,
+  // including a merged row's `mirrors` list. Keeping the ordering in torrentId prevents a
+  // benchmark from certifying an HTTP route AutoGrab would not actually exhaust (or vice
+  // versa) before it reaches the last-resort expected-hash magnet.
+  return directTorrentMetadataUrls(item)
 }
 
 /** Only v1 hexadecimal hashes can be safely looked up on AnimeTosho's hash endpoint. */
 function normalizeV1InfoHash (value) {
   const hash = String(value || '').trim().toLowerCase()
   return /^[a-f0-9]{40}$/.test(hash) ? hash : null
-}
-
-/**
- * Index mappers normally set `infoHash`, but a few legacy rows only retain their magnet.
- * Read a literal hexadecimal btih as a fallback; a base32/multihash value stays unproven
- * instead of being guessed or coerced into a different torrent identity.
- */
-function selectedV1InfoHash (selected) {
-  const direct = normalizeV1InfoHash(selected?.infoHash)
-  if (direct) return direct
-  for (const value of [selected?.link, selected?.guid]) {
-    const match = String(value || '').match(/[?&]xt=urn:btih:([a-f0-9]{40})(?:[&#]|$)/i)
-    if (match) return match[1].toLowerCase()
-  }
-  return null
 }
 
 function torrentMetadataCacheKey (expectedInfoHash, url) {
@@ -1040,6 +1256,40 @@ function persistTorrentEvidence (progressDir, bytes, manifest) {
   return { torrentEvidencePath: relativePath, torrentSha256, torrentBytes: bytes.byteLength }
 }
 
+/**
+ * A flat hash response and each richer episode response decide which HTTP metadata routes
+ * must be exhausted before magnet is allowed. Preserve their raw JSON separately from the
+ * row, so the report can replay the exact same hash/EID inventory instead of trusting a
+ * hand-written list of mirrors.
+ */
+function persistMetadataLookupEvidence (progressDir, kind, url, bytes) {
+  if (!progressDir || !['animetosho_exact_hash', 'animetosho_exact_hash_eid'].includes(kind) ||
+      typeof url !== 'string' || !url || !(bytes instanceof Uint8Array)) {
+    throw new Error('metadata_lookup_evidence_identity_invalid')
+  }
+  const lookupSha256 = sha256(bytes)
+  if (!/^[a-f0-9]{64}$/i.test(lookupSha256)) throw new Error('metadata_lookup_evidence_hash_invalid')
+  const relativePath = path.posix.join('selected-torrent-metadata-index', `${kind}-${lookupSha256}.json`)
+  const evidencePath = path.join(progressDir, ...relativePath.split('/'))
+  fs.mkdirSync(path.dirname(evidencePath), { recursive: true })
+  if (fs.existsSync(evidencePath)) {
+    if (sha256File(evidencePath) !== lookupSha256) throw new Error('metadata_lookup_evidence_hash_collision')
+  } else {
+    const stagedPath = `${evidencePath}.${process.pid}.${Date.now()}.partial`
+    fs.writeFileSync(stagedPath, bytes)
+    if (sha256File(stagedPath) !== lookupSha256) throw new Error('metadata_lookup_evidence_write_hash_mismatch')
+    fs.renameSync(stagedPath, evidencePath)
+  }
+  return {
+    version: 'selected-torrent-metadata-lookup-evidence-v1',
+    kind,
+    url,
+    path: relativePath,
+    sha256: lookupSha256,
+    bytes: bytes.byteLength
+  }
+}
+
 function unavailableTorrentManifest (source, url, expectedInfoHash, fetchReason, extra = {}) {
   return {
     source,
@@ -1062,7 +1312,17 @@ function metadataResolverAttempt (method, result) {
     reason: result?.fetchReason || result?.reason || null,
     ...(result?.cacheHit ? { cacheHit: true } : {}),
     ...(result?.observedInfoHash ? { observedInfoHash: result.observedInfoHash } : {}),
-    ...(Number.isFinite(result?.peers) ? { peers: result.peers } : {})
+    ...(Number.isFinite(result?.peers) ? { peers: result.peers } : {}),
+    ...(Array.isArray(result?.httpAttempts) ? { httpAttempts: result.httpAttempts } : {}),
+    ...(result?.sourceEvidence ? { sourceEvidence: result.sourceEvidence } : {}),
+    ...(Array.isArray(result?.enrichments) ? { enrichments: result.enrichments } : {}),
+    ...(Number.isSafeInteger(result?.enrichmentOverflow) ? { enrichmentOverflow: result.enrichmentOverflow } : {}),
+    ...(Number.isSafeInteger(result?.metadataUrlOverflow) ? { metadataUrlOverflow: result.metadataUrlOverflow } : {}),
+    ...(Array.isArray(result?.routingOverflow) ? { routingOverflow: result.routingOverflow } : {}),
+    // The exact-hash lookup inventory makes the last-resort claim independently auditable:
+    // a reporter can require a later metadata attempt for every URL not already attempted
+    // as candidate-carried metadata before it accepts a magnet-only resolution.
+    ...(Array.isArray(result?.metadataUrls) ? { metadataUrls: result.metadataUrls } : {})
   }
 }
 
@@ -1071,11 +1331,105 @@ function withMetadataResolverTrace (result, expectedInfoHash, attempts) {
     ...result,
     expectedInfoHash: expectedInfoHash || null,
     metadataResolver: {
-      version: 'selected-torrent-metadata-v2',
+      // v6 pins the flat exact-hash response, its bounded rich-EID lookups, and any
+      // overflow that made magnet escalation unsafe. A report can therefore prove a direct
+      // mirror was not omitted before magnet.
+      version: 'selected-torrent-metadata-v6',
       expectedInfoHash: expectedInfoHash || null,
       attempts
     }
   }
+}
+
+/** Only transient transport failures may be retried; wrong/invalid metadata is evidence. */
+function retryableTorrentMetadataResult (result) {
+  if (!result || result.fetchStatus === 'fetched' || result.cacheHit) return false
+  const reason = String(result.fetchReason || result.reason || '')
+  if (result.fetchStatus === 'http_error') return /^http_(?:429|5\d\d)$/i.test(reason)
+  if (result.fetchStatus !== 'unavailable') return false
+  return /abort|timeout|network|fetch|socket|ECONNRESET|ETIMEDOUT|EAI_AGAIN|ENOTFOUND|TypeError/i.test(reason)
+}
+
+/**
+ * Retry a single direct/index metadata operation before the resolver is allowed to advance
+ * to the next method.  The short attempt ledger makes it auditable that magnet metadata was
+ * genuinely the final option, not a shortcut after one transient 503.
+ * @template T
+ * @param {() => Promise<T>} operation
+ * @returns {Promise<T & { httpAttempts?: Array<{ attempt: number, maxAttempts: number, status: string, reason: string|null, retryDelayMs: number|null }> }>}
+ */
+async function retryTorrentMetadataOperation (operation) {
+  const attempts = []
+  const maxAttempts = TORRENT_METADATA_HTTP_RETRIES + 1
+  /** @type {any} */
+  let result = null
+  for (let attempt = 1; attempt <= maxAttempts; attempt++) {
+    result = await operation()
+    const retryable = retryableTorrentMetadataResult(result)
+    const retryDelayMs = retryable && attempt < maxAttempts
+      ? TORRENT_METADATA_RETRY_DELAY_MS * attempt
+      : null
+    attempts.push({
+      attempt,
+      maxAttempts,
+      status: String(result?.fetchStatus || 'unavailable'),
+      reason: result?.fetchReason || result?.reason || null,
+      retryDelayMs
+    })
+    if (retryDelayMs == null) return { ...result, ...(attempts.length > 1 ? { httpAttempts: attempts } : {}) }
+    await sleep(retryDelayMs)
+  }
+  return { ...result, ...(attempts.length > 1 ? { httpAttempts: attempts } : {}) }
+}
+
+function torrentMetadataReadError (code) {
+  const error = new Error(code)
+  error.code = code
+  return error
+}
+
+/**
+ * `Response.arrayBuffer()` allocates and waits without an incremental ceiling.  The
+ * benchmark must apply the same bounded body rule as production before it decides a direct
+ * verifier failed; otherwise an endless metadata response can hang a corpus or consume its
+ * memory before the resolver ever reaches the next safe route.
+ */
+async function readBoundedTorrentManifestBytes (response, controller) {
+  const declaredLength = Number(response?.headers?.get?.('content-length'))
+  if (Number.isFinite(declaredLength) && declaredLength > TORRENT_MANIFEST_MAX_BYTES) {
+    const error = torrentMetadataReadError('torrent_metadata_too_large')
+    try { await response?.body?.cancel?.() } catch (_) {}
+    controller.abort(error)
+    throw error
+  }
+  const reader = response?.body?.getReader?.()
+  if (!reader) throw torrentMetadataReadError('torrent_metadata_stream_unavailable')
+  const chunks = []
+  let total = 0
+  try {
+    while (true) {
+      const { done, value } = await reader.read()
+      if (done) break
+      const chunk = value instanceof Uint8Array ? value : new Uint8Array(value)
+      total += chunk.byteLength
+      if (total > TORRENT_MANIFEST_MAX_BYTES) {
+        const error = torrentMetadataReadError('torrent_metadata_too_large')
+        try { await reader.cancel(error) } catch (_) {}
+        controller.abort(error)
+        throw error
+      }
+      chunks.push(chunk)
+    }
+  } finally {
+    try { reader.releaseLock?.() } catch (_) {}
+  }
+  const bytes = new Uint8Array(total)
+  let offset = 0
+  for (const chunk of chunks) {
+    bytes.set(chunk, offset)
+    offset += chunk.byteLength
+  }
+  return bytes
 }
 
 /**
@@ -1083,24 +1437,26 @@ function withMetadataResolverTrace (result, expectedInfoHash, attempts) {
  * `info` dictionary hashes to the exact torrent that AutoGrab selected. A tracker mirror
  * returning a different `.torrent` is evidence of a transport failure, never a substitute.
  */
-async function fetchTorrentManifestAt (url, progressDir, { source = 'http_torrent', expectedInfoHash = null } = {}) {
+async function fetchTorrentManifestAt (url, progressDir, { source = 'http_torrent', expectedInfoHash = null, fetchImpl = globalThis.fetch } = {}) {
   const expected = normalizeV1InfoHash(expectedInfoHash)
   if (!expected) return unavailableTorrentManifest(source, url, null, 'candidate_infohash_unavailable')
+  if (typeof fetchImpl !== 'function') return unavailableTorrentManifest(source, url, expected, 'torrent_metadata_fetch_unavailable')
+  const controller = new AbortController()
+  let timedOut = false
+  const timer = setTimeout(() => {
+    timedOut = true
+    controller.abort(torrentMetadataReadError('torrent_metadata_timeout'))
+  }, TORRENT_MANIFEST_TIMEOUT_MS)
+  timer.unref?.()
   try {
-    const res = await fetchWithDeadline(url, TORRENT_MANIFEST_TIMEOUT_MS)
+    const res = await fetchImpl(url, { headers: { 'User-Agent': UA }, signal: controller.signal })
     if (!res.ok) {
+      try { await res.body?.cancel?.() } catch (_) {}
       return { ...unavailableTorrentManifest(source, url, expected, `http_${res.status}`), fetchStatus: 'http_error' }
     }
-    const declaredLength = Number(res.headers.get('content-length'))
-    if (Number.isFinite(declaredLength) && declaredLength > TORRENT_MANIFEST_MAX_BYTES) {
-      return { ...unavailableTorrentManifest(source, url, expected, 'torrent_metadata_too_large'), fetchStatus: 'too_large' }
-    }
-    const bytes = new Uint8Array(await res.arrayBuffer())
+    const bytes = await readBoundedTorrentManifestBytes(res, controller)
     if (bytes.byteLength < 16) {
       return { ...unavailableTorrentManifest(source, url, expected, 'torrent_metadata_too_small'), fetchStatus: 'invalid' }
-    }
-    if (bytes.byteLength > TORRENT_MANIFEST_MAX_BYTES) {
-      return { ...unavailableTorrentManifest(source, url, expected, 'torrent_metadata_too_large'), fetchStatus: 'too_large' }
     }
     const manifest = normalizeTorrentManifest(await parseTorrent(bytes))
     const observedInfoHash = normalizeV1InfoHash(manifest.infoHash)
@@ -1122,12 +1478,23 @@ async function fetchTorrentManifestAt (url, progressDir, { source = 'http_torren
       ...persistTorrentEvidence(progressDir, bytes, manifest)
     }
   } catch (error) {
+    const code = String(error?.code || '')
+    if (code === 'torrent_metadata_too_large') {
+      return { ...unavailableTorrentManifest(source, url, expected, code), fetchStatus: 'too_large' }
+    }
+    if (code === 'torrent_metadata_stream_unavailable') {
+      return { ...unavailableTorrentManifest(source, url, expected, code), fetchStatus: 'invalid' }
+    }
     return unavailableTorrentManifest(
       source,
       url,
       expected,
-      String(error?.name || error?.message || 'torrent_metadata_fetch_failed').slice(0, 120)
+      timedOut
+        ? `torrent_metadata_timeout:${TORRENT_MANIFEST_TIMEOUT_MS}ms`
+        : String(error?.name || error?.message || 'torrent_metadata_fetch_failed').slice(0, 120)
     )
+  } finally {
+    clearTimeout(timer)
   }
 }
 
@@ -1136,7 +1503,7 @@ async function fetchTorrentManifestAt (url, progressDir, { source = 'http_torren
  * prevents duplicate calls during one run; the persisted cache survives a safe resume and
  * is validated against its raw bytes before use.
  */
-async function fetchCachedTorrentManifestAt (url, progressDir, { source, expectedInfoHash } = {}) {
+async function fetchCachedTorrentManifestAt (url, progressDir, { source, expectedInfoHash, fetchImpl = globalThis.fetch } = {}) {
   const expected = normalizeV1InfoHash(expectedInfoHash)
   if (!expected) return unavailableTorrentManifest(source || 'http_torrent', url, null, 'candidate_infohash_unavailable')
   const immutableKey = torrentMetadataCacheKey(expected, url)
@@ -1145,13 +1512,31 @@ async function fetchCachedTorrentManifestAt (url, progressDir, { source, expecte
   if (!pending) {
     pending = (async () => {
       const cached = await cachedTorrentManifest(progressDir, immutableKey, expected)
-      if (cached) return cached
-      await waitForTorrentMetadataSlot()
-      const fetched = await fetchTorrentManifestAt(url, progressDir, { source, expectedInfoHash: expected })
+      // The byte evidence is immutable but its *route* belongs to this resolver pass.
+      // Reparse the persisted torrent before reuse, then relabel it for the direct or
+      // exact-index path that actually selected it now. A prior row must not make a later
+      // report appear to have taken a different verification route.
+      if (cached) return {
+        ...cached,
+        source: source || cached.source,
+        url,
+        expectedInfoHash: expected
+      }
+      const fetched = await retryTorrentMetadataOperation(async () => {
+        await waitForTorrentMetadataSlot()
+        return fetchTorrentManifestAt(url, progressDir, { source, expectedInfoHash: expected, fetchImpl })
+      })
       if (fetched.fetchStatus === 'fetched') cacheTorrentManifest(progressDir, immutableKey, fetched)
       return fetched
     })()
     selectedTorrentManifestFetches.set(inflightKey, pending)
+    // Coalesce only overlapping reads. A later resolver must revalidate persisted raw bytes
+    // and attach its own route receipt; keeping a fulfilled promise would retain the first
+    // caller's source label and skip that checkpoint-integrity check.
+    void pending.then(
+      () => selectedTorrentManifestFetches.delete(inflightKey),
+      () => selectedTorrentManifestFetches.delete(inflightKey)
+    )
   }
   return pending
 }
@@ -1164,58 +1549,348 @@ function animetoshoHashRows (payload) {
 }
 
 /**
+ * The hash endpoint can return more than one representation of one immutable swarm.  Keep
+ * every actual metadata URL in source order: magnet metadata is permissible only after
+ * every independently byte-verifiable index mirror has failed.
+ *
+ * @param {unknown[]} rows
+ * @returns {string[]}
+ */
+function uniqueDirectTorrentMetadataUrls (rows) {
+  const urls = []
+  const seen = new Set()
+  for (const row of rows) {
+    for (const rawUrl of httpTorrentUrls(row)) {
+      const url = String(rawUrl || '').trim()
+      const key = url.toLowerCase()
+      if (!url || seen.has(key)) continue
+      seen.add(key)
+      urls.push(url)
+    }
+  }
+  return urls
+}
+
+/**
+ * Bound a deduplicated direct-metadata inventory without concealing that it was truncated.
+ * A successful member of the bounded prefix is independently hash-verified and therefore
+ * useful proof. If none succeeds, the overflow prevents magnet escalation because known
+ * direct paths remain untried.
+ */
+function boundedMetadataUrlPlan (urls) {
+  const all = []
+  const seen = new Set()
+  for (const rawUrl of Array.isArray(urls) ? urls : []) {
+    const url = String(rawUrl || '').trim()
+    const key = url.toLowerCase()
+    if (!url || seen.has(key)) continue
+    seen.add(key)
+    all.push(url)
+  }
+  return {
+    urls: all.slice(0, TORRENT_METADATA_MAX_DIRECT_URLS),
+    total: all.length,
+    overflow: all.length > TORRENT_METADATA_MAX_DIRECT_URLS
+  }
+}
+
+/** AniDB episode ids are positive integer identifiers, not arbitrary JSON values. */
+function exactHashEnrichmentPlan (rows) {
+  const eids = []
+  const seen = new Set()
+  for (const row of rows) {
+    const eid = Number(row?.anidbEid)
+    if (!Number.isSafeInteger(eid) || eid <= 0 || seen.has(eid)) continue
+    seen.add(eid)
+    eids.push(eid)
+  }
+  return {
+    eids: eids.slice(0, ANIMETOSHO_HASH_ENRICHMENT_MAX_EIDS),
+    total: eids.length,
+    overflow: eids.length > ANIMETOSHO_HASH_ENRICHMENT_MAX_EIDS
+  }
+}
+
+function metadataLookupEnrichmentReceipt (eid, result) {
+  return {
+    eid,
+    url: result?.url || `https://feed.animetosho.xyz/json/v1/episodes/${eid}`,
+    status: result?.fetchStatus || result?.status || 'unavailable',
+    reason: result?.fetchReason || result?.reason || null,
+    metadataUrls: Array.isArray(result?.metadataUrls) ? result.metadataUrls : [],
+    ...(result?.sourceEvidence ? { sourceEvidence: result.sourceEvidence } : {}),
+    ...(Array.isArray(result?.httpAttempts) ? { httpAttempts: result.httpAttempts } : {})
+  }
+}
+
+/**
+ * Replay production's rich episode endpoint for one flat exact-hash row. This response is
+ * a routing inventory, not a substitute identity: only rows that repeat the selected v1
+ * hash may add direct metadata URLs.
+ */
+async function fetchAnimeToshoMetadataByExactEid (eid, expectedInfoHash, { fetchImpl = globalThis.fetch, progressDir } = {}) {
+  const expected = normalizeV1InfoHash(expectedInfoHash)
+  if (!expected || !Number.isSafeInteger(eid) || eid <= 0) {
+    return { ...unavailableTorrentManifest('animetosho_hash_eid_lookup', null, expected, 'animetosho_hash_eid_invalid'), metadataUrls: [] }
+  }
+  if (typeof fetchImpl !== 'function') {
+    return { ...unavailableTorrentManifest('animetosho_hash_eid_lookup', null, expected, 'torrent_metadata_fetch_unavailable'), metadataUrls: [] }
+  }
+  const url = `https://feed.animetosho.xyz/json/v1/episodes/${eid}`
+  return retryTorrentMetadataOperation(async () => {
+    await waitForTorrentMetadataSlot()
+    const controller = new AbortController()
+    let timedOut = false
+    const timer = setTimeout(() => {
+      timedOut = true
+      controller.abort(torrentMetadataReadError('torrent_metadata_timeout'))
+    }, TORRENT_MANIFEST_TIMEOUT_MS)
+    timer.unref?.()
+    try {
+      const res = await fetchImpl(url, { headers: { 'User-Agent': UA }, signal: controller.signal })
+      if (!res.ok) {
+        try { await res.body?.cancel?.() } catch (_) {}
+        return { ...unavailableTorrentManifest('animetosho_hash_eid_lookup', url, expected, `http_${res.status}`), fetchStatus: 'http_error', metadataUrls: [] }
+      }
+      const bytes = await readBoundedTorrentManifestBytes(res, controller)
+      let sourceEvidence
+      try {
+        sourceEvidence = persistMetadataLookupEvidence(progressDir, 'animetosho_exact_hash_eid', url, bytes)
+      } catch (error) {
+        return {
+          ...unavailableTorrentManifest('animetosho_hash_eid_lookup', url, expected, String(error?.message || error || 'metadata_lookup_evidence_write_failed').slice(0, 120)),
+          fetchStatus: 'invalid',
+          metadataUrls: []
+        }
+      }
+      let payload
+      try {
+        payload = JSON.parse(new TextDecoder().decode(bytes))
+      } catch (_) {
+        return {
+          ...unavailableTorrentManifest('animetosho_hash_eid_lookup', url, expected, 'animetosho_hash_eid_invalid_json'),
+          fetchStatus: 'invalid',
+          metadataUrls: [],
+          sourceEvidence
+        }
+      }
+      let sawMappedRow = false
+      const matchingRows = []
+      for (const raw of animetoshoHashRows(payload)) {
+        const mapped = mapAnimetoshoRow(raw)
+        if (!mapped) continue
+        sawMappedRow = true
+        if (normalizeV1InfoHash(mapped.infoHash) !== expected) continue
+        matchingRows.push(mapped)
+      }
+      if (matchingRows.length) {
+        return {
+          source: 'animetosho_hash_eid_lookup',
+          url,
+          expectedInfoHash: expected,
+          fetchStatus: 'matched',
+          fetchReason: null,
+          mapped: matchingRows[0],
+          rows: matchingRows,
+          metadataUrls: uniqueDirectTorrentMetadataUrls(matchingRows),
+          sourceEvidence
+        }
+      }
+      return {
+        ...unavailableTorrentManifest(
+          'animetosho_hash_eid_lookup',
+          url,
+          expected,
+          sawMappedRow ? 'animetosho_hash_eid_mismatch' : 'animetosho_hash_eid_not_found'
+        ),
+        fetchStatus: sawMappedRow ? 'invalid' : 'unavailable',
+        metadataUrls: [],
+        sourceEvidence
+      }
+    } catch (error) {
+      const code = String(error?.code || '')
+      if (code === 'torrent_metadata_too_large') {
+        return { ...unavailableTorrentManifest('animetosho_hash_eid_lookup', url, expected, code), fetchStatus: 'too_large', metadataUrls: [] }
+      }
+      if (code === 'torrent_metadata_stream_unavailable') {
+        return { ...unavailableTorrentManifest('animetosho_hash_eid_lookup', url, expected, code), fetchStatus: 'invalid', metadataUrls: [] }
+      }
+      return {
+        ...unavailableTorrentManifest(
+          'animetosho_hash_eid_lookup',
+          url,
+          expected,
+          timedOut
+            ? `torrent_metadata_timeout:${TORRENT_MANIFEST_TIMEOUT_MS}ms`
+            : String(error?.name || error?.message || 'animetosho_hash_eid_lookup_failed').slice(0, 120)
+        ),
+        metadataUrls: []
+      }
+    } finally {
+      clearTimeout(timer)
+    }
+  })
+}
+
+/**
  * AnimeTosho's hash endpoint is an exact address book, not a title search.  Its returned
  * row must re-state the requested hash before we derive any download URL from it.
  */
-async function fetchAnimeToshoMetadataByExactHash (expectedInfoHash) {
+async function fetchAnimeToshoMetadataByExactHash (expectedInfoHash, { fetchImpl = globalThis.fetch, progressDir } = {}) {
   const expected = normalizeV1InfoHash(expectedInfoHash)
-  if (!expected) return unavailableTorrentManifest('animetosho_hash_lookup', null, null, 'candidate_infohash_unavailable')
-  let pending = selectedTorrentIndexLookups.get(expected)
+  if (!expected) return { ...unavailableTorrentManifest('animetosho_hash_lookup', null, null, 'candidate_infohash_unavailable'), metadataUrls: [], enrichments: [] }
+  if (typeof fetchImpl !== 'function') return { ...unavailableTorrentManifest('animetosho_hash_lookup', null, expected, 'torrent_metadata_fetch_unavailable'), metadataUrls: [], enrichments: [] }
+  const inflightKey = `${path.resolve(progressDir || '.')}\u0000${expected}`
+  let pending = selectedTorrentIndexLookups.get(inflightKey)
   if (!pending) {
     pending = (async () => {
       const url = `https://feed.animetosho.xyz/json?show=torrent&hash=${encodeURIComponent(expected)}`
-      await waitForTorrentMetadataSlot()
-      try {
-        const res = await fetchWithDeadline(url, TORRENT_MANIFEST_TIMEOUT_MS)
-        if (!res.ok) return { ...unavailableTorrentManifest('animetosho_hash_lookup', url, expected, `http_${res.status}`), fetchStatus: 'http_error' }
-        const payload = await res.json()
-        let sawMappedRow = false
-        for (const raw of animetoshoHashRows(payload)) {
-          const mapped = mapAnimetoshoRow(raw)
-          if (!mapped) continue
-          sawMappedRow = true
-          if (normalizeV1InfoHash(mapped.infoHash) !== expected) continue
-          return {
-            source: 'animetosho_hash_lookup',
-            url,
-            expectedInfoHash: expected,
-            fetchStatus: 'matched',
-            fetchReason: null,
-            mapped,
-            metadataUrl: httpTorrentUrl(mapped)
+      return retryTorrentMetadataOperation(async () => {
+        await waitForTorrentMetadataSlot()
+        const controller = new AbortController()
+        let timedOut = false
+        const timer = setTimeout(() => {
+          timedOut = true
+          controller.abort(torrentMetadataReadError('torrent_metadata_timeout'))
+        }, TORRENT_MANIFEST_TIMEOUT_MS)
+        timer.unref?.()
+        try {
+          const res = await fetchImpl(url, { headers: { 'User-Agent': UA }, signal: controller.signal })
+          if (!res.ok) {
+            try { await res.body?.cancel?.() } catch (_) {}
+            return { ...unavailableTorrentManifest('animetosho_hash_lookup', url, expected, `http_${res.status}`), fetchStatus: 'http_error' }
           }
-        }
-        return {
-          ...unavailableTorrentManifest(
+          // The exact-hash response is an independent verifier too. Its deadline must
+          // include the response body, otherwise a host that sends only headers prevents
+          // the direct/index/magnet sequence from making a truthful bounded decision.
+          const bytes = await readBoundedTorrentManifestBytes(res, controller)
+          let sourceEvidence
+          try {
+            sourceEvidence = persistMetadataLookupEvidence(progressDir, 'animetosho_exact_hash', url, bytes)
+          } catch (error) {
+            return {
+              ...unavailableTorrentManifest('animetosho_hash_lookup', url, expected, String(error?.message || error || 'metadata_lookup_evidence_write_failed').slice(0, 120)),
+              fetchStatus: 'invalid',
+              metadataUrls: [],
+              enrichments: []
+            }
+          }
+          let payload
+          try {
+            payload = JSON.parse(new TextDecoder().decode(bytes))
+          } catch (_) {
+            return {
+              ...unavailableTorrentManifest('animetosho_hash_lookup', url, expected, 'animetosho_hash_invalid_json'),
+              fetchStatus: 'invalid',
+              metadataUrls: [],
+              enrichments: [],
+              sourceEvidence
+            }
+          }
+          let sawMappedRow = false
+          const matchingRows = []
+          for (const raw of animetoshoHashRows(payload)) {
+            const mapped = mapAnimetoshoRow(raw)
+            if (!mapped) continue
+            sawMappedRow = true
+            if (normalizeV1InfoHash(mapped.infoHash) !== expected) continue
+            matchingRows.push(mapped)
+          }
+          if (matchingRows.length) {
+            const enrichments = []
+            const richRows = []
+            // Production follows the flat row's EID to the richer endpoint. Multiple
+            // flat representations can legitimately carry the same hash, so dedupe and
+            // Exhaust the bounded valid EID prefix rather than letting the first one hide a
+            // direct mirror on another representation. `enrichmentPlan.overflow` remains
+            // explicit below; it blocks magnet if these routes do not produce direct proof.
+            const enrichmentPlan = exactHashEnrichmentPlan(matchingRows)
+            for (const eid of enrichmentPlan.eids) {
+              const enrichment = await fetchAnimeToshoMetadataByExactEid(eid, expected, { fetchImpl, progressDir })
+              enrichments.push(metadataLookupEnrichmentReceipt(eid, enrichment))
+              if (enrichment.fetchStatus === 'matched' && Array.isArray(enrichment.rows)) richRows.push(...enrichment.rows)
+              else if (enrichment.fetchStatus === 'matched' && enrichment.mapped) richRows.push(enrichment.mapped)
+            }
+            const metadataUrlPlan = boundedMetadataUrlPlan(
+              uniqueDirectTorrentMetadataUrls([...matchingRows, ...richRows])
+            )
+            return {
+              source: 'animetosho_hash_lookup',
+              url,
+              expectedInfoHash: expected,
+              fetchStatus: 'matched',
+              fetchReason: null,
+              // Match `torrentPayload` exactly: one hash may retain a primary URL plus
+              // merged/enriched mirrors.  The caller must exhaust all of them before it
+              // is allowed to ask the expected-hash magnet swarm for metadata.
+              mapped: matchingRows[0],
+              // Union only direct routes carried by rows that independently repeated the
+              // candidate hash. This is the complete HTTP inventory before magnet.
+              metadataUrls: metadataUrlPlan.urls,
+              enrichments,
+              ...(enrichmentPlan.overflow ? { enrichmentOverflow: enrichmentPlan.total } : {}),
+              ...(metadataUrlPlan.overflow ? { metadataUrlOverflow: metadataUrlPlan.total } : {}),
+              sourceEvidence
+            }
+          }
+          return {
+            ...unavailableTorrentManifest(
+              'animetosho_hash_lookup',
+              url,
+              expected,
+              sawMappedRow ? 'animetosho_hash_mismatch' : 'animetosho_hash_not_found'
+            ),
+            fetchStatus: sawMappedRow ? 'invalid' : 'unavailable',
+            metadataUrls: [],
+            enrichments: [],
+            sourceEvidence
+          }
+        } catch (error) {
+          const code = String(error?.code || '')
+          if (code === 'torrent_metadata_too_large') {
+            return { ...unavailableTorrentManifest('animetosho_hash_lookup', url, expected, code), fetchStatus: 'too_large', metadataUrls: [], enrichments: [] }
+          }
+          if (code === 'torrent_metadata_stream_unavailable') {
+            return { ...unavailableTorrentManifest('animetosho_hash_lookup', url, expected, code), fetchStatus: 'invalid', metadataUrls: [], enrichments: [] }
+          }
+          return {
+            ...unavailableTorrentManifest(
             'animetosho_hash_lookup',
             url,
             expected,
-            sawMappedRow ? 'animetosho_hash_mismatch' : 'animetosho_hash_not_found'
-          ),
-          fetchStatus: sawMappedRow ? 'invalid' : 'unavailable'
+            timedOut
+              ? `torrent_metadata_timeout:${TORRENT_MANIFEST_TIMEOUT_MS}ms`
+              : String(error?.name || error?.message || 'animetosho_hash_lookup_failed').slice(0, 120)
+            ),
+            metadataUrls: [],
+            enrichments: []
+          }
+        } finally {
+          clearTimeout(timer)
         }
-      } catch (error) {
-        return unavailableTorrentManifest(
-          'animetosho_hash_lookup',
-          url,
-          expected,
-          String(error?.name || error?.message || 'animetosho_hash_lookup_failed').slice(0, 120)
-        )
-      }
+      })
     })()
-    selectedTorrentIndexLookups.set(expected, pending)
+    selectedTorrentIndexLookups.set(inflightKey, pending)
+    // This is coalescing only, not a success cache. The hash endpoint supplies the
+    // complete *current* mirror inventory that must be exhausted before a row is allowed
+    // to use magnet metadata. Reusing a prior row's matched inventory could hide a direct
+    // HTTP mirror that appeared later and make magnet look like the final fallback when
+    // it was not. Raw torrent bytes have a separate immutable cache; this directory does
+    // not, because it is only a routing index rather than file-verification evidence.
+    void pending.then(
+      () => selectedTorrentIndexLookups.delete(inflightKey),
+      () => selectedTorrentIndexLookups.delete(inflightKey)
+    )
   }
-  return pending
+  const result = await pending
+  // The mirror inventory is evidence too. Every terminal lookup outcome must make the
+  // inventory explicit so the strict report can distinguish "no eligible mirrors" from
+  // a malformed/legacy receipt rather than trusting an omitted field.
+  return {
+    ...result,
+    metadataUrls: Array.isArray(result?.metadataUrls) ? result.metadataUrls : [],
+    enrichments: Array.isArray(result?.enrichments) ? result.enrichments : []
+  }
 }
 
 // Verbatim app defaults (`common/modules/util.js`). This resolver is benchmark-only and
@@ -1415,37 +2090,49 @@ async function fetchTorrentManifestViaMagnet (selected, progressDir, expectedInf
       return fetched
     })()
     selectedTorrentMagnetMetadataFetches.set(inflightKey, pending)
+    // As with direct metadata, only coalesce concurrent magnet probes. A later resolver
+    // re-parses the persisted hash-bound metadata evidence instead of inheriting an
+    // arbitrary prior promise/result.
+    void pending.then(
+      () => selectedTorrentMagnetMetadataFetches.delete(inflightKey),
+      () => selectedTorrentMagnetMetadataFetches.delete(inflightKey)
+    )
   }
   return pending
 }
 
 /**
  * Resolve metadata in the same order as AutoGrab can obtain a usable torrent identity:
- * selected direct URL, then a strictly hash-equal index URL, then a bounded metadata-only
- * magnet probe.  A later path is never touched after an earlier hash-verified success.
+ * every selected direct URL, then every strictly hash-equal index URL, then a bounded
+ * metadata-only magnet probe. A later path is never touched after an earlier hash-verified
+ * success.
  */
-async function fetchSelectedTorrentManifest (selected, progressDir) {
-  const expected = selectedV1InfoHash(selected)
-  const directUrl = httpTorrentUrl(selected)
+async function fetchSelectedTorrentManifest (selected, progressDir, { fetchImpl = globalThis.fetch } = {}) {
+  const expected = selectedTorrentV1InfoHash(selected)
+  const candidateUrlPlan = boundedMetadataUrlPlan(httpTorrentUrls(selected))
+  const directUrls = candidateUrlPlan.urls
   const attempts = []
   if (!expected) {
-    const unavailable = unavailableTorrentManifest('none', directUrl || null, null, 'candidate_infohash_unavailable')
+    const unavailable = unavailableTorrentManifest('none', directUrls[0] || null, null, 'candidate_infohash_unavailable')
     attempts.push(metadataResolverAttempt('candidate_direct_http', {
       source: 'candidate_direct_http',
-      url: directUrl || null,
+      url: directUrls[0] || null,
       fetchStatus: 'skipped',
       fetchReason: 'candidate_infohash_unavailable'
     }))
     return withMetadataResolverTrace(unavailable, null, attempts)
   }
 
-  if (directUrl) {
-    const direct = await fetchCachedTorrentManifestAt(directUrl, progressDir, {
-      source: 'http_torrent',
-      expectedInfoHash: expected
-    })
-    attempts.push(metadataResolverAttempt('candidate_direct_http', direct))
-    if (direct.fetchStatus === 'fetched' && direct.manifest) return withMetadataResolverTrace(direct, expected, attempts)
+  if (directUrls.length) {
+    for (const directUrl of directUrls) {
+      const direct = await fetchCachedTorrentManifestAt(directUrl, progressDir, {
+        source: 'http_torrent',
+        expectedInfoHash: expected,
+        fetchImpl
+      })
+      attempts.push(metadataResolverAttempt('candidate_direct_http', direct))
+      if (direct.fetchStatus === 'fetched' && direct.manifest) return withMetadataResolverTrace(direct, expected, attempts)
+    }
   } else {
     attempts.push(metadataResolverAttempt('candidate_direct_http', {
       source: 'candidate_direct_http',
@@ -1455,22 +2142,49 @@ async function fetchSelectedTorrentManifest (selected, progressDir) {
     }))
   }
 
-  const index = await fetchAnimeToshoMetadataByExactHash(expected)
+  const index = await fetchAnimeToshoMetadataByExactHash(expected, { fetchImpl, progressDir })
   attempts.push(metadataResolverAttempt('animetosho_exact_infohash_lookup', index))
-  if (index.fetchStatus === 'matched' && index.metadataUrl) {
-    const fromIndex = await fetchCachedTorrentManifestAt(index.metadataUrl, progressDir, {
-      source: 'animetosho_hash_http',
-      expectedInfoHash: expected
-    })
-    attempts.push(metadataResolverAttempt('animetosho_exact_infohash_metadata', fromIndex))
-    if (fromIndex.fetchStatus === 'fetched' && fromIndex.manifest) return withMetadataResolverTrace(fromIndex, expected, attempts)
+  const attemptedCandidateUrls = new Set(directUrls.map((url) => String(url).toLowerCase()))
+  const indexUrls = (Array.isArray(index.metadataUrls) ? index.metadataUrls : [])
+    .filter((url) => !attemptedCandidateUrls.has(String(url).toLowerCase()))
+  if (index.fetchStatus === 'matched' && indexUrls.length) {
+    for (const indexUrl of indexUrls) {
+      const fromIndex = await fetchCachedTorrentManifestAt(indexUrl, progressDir, {
+        source: 'animetosho_hash_http',
+        expectedInfoHash: expected,
+        fetchImpl
+      })
+      attempts.push(metadataResolverAttempt('animetosho_exact_infohash_metadata', fromIndex))
+      if (fromIndex.fetchStatus === 'fetched' && fromIndex.manifest) return withMetadataResolverTrace(fromIndex, expected, attempts)
+    }
   } else if (index.fetchStatus === 'matched') {
     attempts.push(metadataResolverAttempt('animetosho_exact_infohash_metadata', {
       source: 'animetosho_hash_http',
       url: null,
       fetchStatus: 'unavailable',
-      fetchReason: 'animetosho_hash_row_no_direct_torrent_url'
+      fetchReason: 'animetosho_hash_row_no_untried_direct_torrent_url'
     }))
+  }
+
+  // A successful HTTP path above is enough to prove the selected immutable hash. A magnet is
+  // different: it is allowed only after *every known* direct route was exhausted. Keep the
+  // resolver operationally bounded, but turn any skipped tail into explicit unproven evidence
+  // instead of silently treating a partial inventory as failed.
+  const routingOverflow = [
+    ...(candidateUrlPlan.overflow ? ['candidate_direct_urls'] : []),
+    ...(Number.isSafeInteger(index?.enrichmentOverflow) ? ['animetosho_hash_eids'] : []),
+    ...(Number.isSafeInteger(index?.metadataUrlOverflow) ? ['animetosho_hash_metadata_urls'] : [])
+  ]
+  if (routingOverflow.length) {
+    const incomplete = unavailableTorrentManifest(
+      'metadata_resolver',
+      null,
+      expected,
+      'metadata_routes_not_exhausted',
+      { routingOverflow }
+    )
+    attempts.push(metadataResolverAttempt('metadata_verification_incomplete', incomplete))
+    return withMetadataResolverTrace(incomplete, expected, attempts)
   }
 
   const magnet = await fetchTorrentManifestViaMagnet(selected, progressDir, expected)
@@ -1492,13 +2206,70 @@ async function metadataResolverSelftest () {
   const originalFetch = globalThis.fetch
   const goodBytes = Buffer.from('d4:infod6:lengthi1e4:name4:test12:piece lengthi16384e6:pieces20:aaaaaaaaaaaaaaaaaaaaee')
   const wrongBytes = Buffer.from('d4:infod6:lengthi1e4:name5:wrong12:piece lengthi16384e6:pieces20:bbbbbbbbbbbbbbbbbbbbee')
+  const indexMirrorBytes = Buffer.from('d4:infod6:lengthi1e4:name10:index-good12:piece lengthi16384e6:pieces20:ccccccccccccccccccccee')
+  const wrongIndexMirrorBytes = Buffer.from('d4:infod6:lengthi1e4:name11:index-wrong12:piece lengthi16384e6:pieces20:ddddddddddddddddddddee')
+  const eidMirrorBytes = Buffer.from('d4:infod6:lengthi1e4:name8:eid-good12:piece lengthi16384e6:pieces20:eeeeeeeeeeeeeeeeeeeeee')
+  const eidFailureBytes = Buffer.from('d4:infod6:lengthi1e4:name11:eid-failure12:piece lengthi16384e6:pieces20:ffffffffffffffffffffee')
+  const eidOverflowBytes = Buffer.from('d4:infod6:lengthi1e4:name12:eid-overflow12:piece lengthi16384e6:pieces20:11111111111111111111ee')
   const expected = normalizeV1InfoHash((await parseTorrent(goodBytes)).infoHash)
+  const indexMirrorExpected = normalizeV1InfoHash((await parseTorrent(indexMirrorBytes)).infoHash)
+  const eidMirrorExpected = normalizeV1InfoHash((await parseTorrent(eidMirrorBytes)).infoHash)
+  const eidFailureExpected = normalizeV1InfoHash((await parseTorrent(eidFailureBytes)).infoHash)
+  const eidOverflowExpected = normalizeV1InfoHash((await parseTorrent(eidOverflowBytes)).infoHash)
   let indexRequests = 0
+  let transientDirectRequests = 0
+  let exhaustedDirectRequests = 0
+  let streamedOversizeRequests = 0
+  const indexMirrorRequests = []
+  let eidEnrichmentRequests = 0
+  let eidFailureRequests = 0
+  let eidOverflowRequests = 0
+  const eidMirrorRequests = []
   try {
     globalThis.fetch = async (rawUrl) => {
       const url = String(rawUrl)
       if (url.startsWith('https://feed.animetosho.xyz/json?show=torrent&hash=')) {
         indexRequests++
+        if (url.endsWith(encodeURIComponent(indexMirrorExpected))) {
+          return new Response(JSON.stringify([
+            {
+              id: 2,
+              info_hash: indexMirrorExpected,
+              title: '[Fixture] Index mirrors - 01',
+              ddl_mirrors: [
+                { provider: 'Fixture', url: 'https://metadata.fixture/index-mirror-wrong.torrent' },
+                { provider: 'Fixture', url: 'https://metadata.fixture/index-mirror-good.torrent' }
+              ]
+            }
+          ]), { status: 200, headers: { 'content-type': 'application/json' } })
+        }
+        if (url.endsWith(encodeURIComponent(eidMirrorExpected))) {
+          return new Response(JSON.stringify({
+            id: 3,
+            info_hash: eidMirrorExpected,
+            anidb_eid: 777,
+            title: '[Fixture] EID mirrors - 01'
+          }), { status: 200, headers: { 'content-type': 'application/json' } })
+        }
+        if (url.endsWith(encodeURIComponent(eidFailureExpected))) {
+          return new Response(JSON.stringify({
+            id: 4,
+            info_hash: eidFailureExpected,
+            anidb_eid: 778,
+            title: '[Fixture] EID failure - 01'
+          }), { status: 200, headers: { 'content-type': 'application/json' } })
+        }
+        if (url.endsWith(encodeURIComponent(eidOverflowExpected))) {
+          return new Response(JSON.stringify(Array.from(
+            { length: ANIMETOSHO_HASH_ENRICHMENT_MAX_EIDS + 1 },
+            (_, index) => ({
+              id: 90 + index,
+              info_hash: eidOverflowExpected,
+              anidb_eid: 900 + index,
+              title: `[Fixture] EID overflow ${index + 1}`
+            })
+          )), { status: 200, headers: { 'content-type': 'application/json' } })
+        }
         return new Response(JSON.stringify({
           id: 1,
           info_hash: expected,
@@ -1506,8 +2277,71 @@ async function metadataResolverSelftest () {
           torrent_url: 'https://metadata.fixture/good.torrent'
         }), { status: 200, headers: { 'content-type': 'application/json' } })
       }
+      if (url === 'https://feed.animetosho.xyz/json/v1/episodes/777') {
+        eidEnrichmentRequests++
+        return new Response(JSON.stringify({ data: { releases: [{
+          id: 3,
+          info_hash: eidMirrorExpected,
+          title: '[Fixture] EID mirrors - 01',
+          series: { anidb_eid: 777 },
+          ddl_mirrors: [
+            { provider: 'Fixture', url: 'https://metadata.fixture/eid-mirror-wrong.torrent' },
+            { provider: 'Fixture', url: 'https://metadata.fixture/eid-mirror-good.torrent' }
+          ]
+        }] } }), { status: 200, headers: { 'content-type': 'application/json' } })
+      }
+      if (url === 'https://feed.animetosho.xyz/json/v1/episodes/778') {
+        eidFailureRequests++
+        return new Response('episode endpoint unavailable', { status: 503 })
+      }
+      if (/^https:\/\/feed\.animetosho\.xyz\/json\/v1\/episodes\/9\d\d$/.test(url)) {
+        const eid = Number(url.slice(url.lastIndexOf('/') + 1))
+        eidOverflowRequests++
+        return new Response(JSON.stringify({ data: { releases: [{
+          id: eid,
+          info_hash: eidOverflowExpected,
+          title: `[Fixture] EID overflow ${eid}`,
+          series: { anidb_eid: eid }
+        }] } }), { status: 200, headers: { 'content-type': 'application/json' } })
+      }
       if (url === 'https://metadata.fixture/good.torrent') return new Response(goodBytes, { status: 200 })
       if (url === 'https://metadata.fixture/wrong.torrent') return new Response(wrongBytes, { status: 200 })
+      if (url === 'https://metadata.fixture/index-mirror-wrong.torrent') {
+        indexMirrorRequests.push(url)
+        return new Response(wrongIndexMirrorBytes, { status: 200 })
+      }
+      if (url === 'https://metadata.fixture/index-mirror-good.torrent') {
+        indexMirrorRequests.push(url)
+        return new Response(indexMirrorBytes, { status: 200 })
+      }
+      if (url === 'https://metadata.fixture/eid-mirror-wrong.torrent') {
+        eidMirrorRequests.push(url)
+        return new Response(wrongIndexMirrorBytes, { status: 200 })
+      }
+      if (url === 'https://metadata.fixture/eid-mirror-good.torrent') {
+        eidMirrorRequests.push(url)
+        return new Response(eidMirrorBytes, { status: 200 })
+      }
+      if (url === 'https://metadata.fixture/transient.torrent') {
+        transientDirectRequests++
+        return transientDirectRequests === 1
+          ? new Response('temporarily unavailable', { status: 503 })
+          : new Response(goodBytes, { status: 200 })
+      }
+      if (url === 'https://metadata.fixture/exhausted-then-good.torrent') {
+        exhaustedDirectRequests++
+        return exhaustedDirectRequests <= TORRENT_METADATA_HTTP_RETRIES + 1
+          ? new Response('temporarily unavailable', { status: 503 })
+          : new Response(goodBytes, { status: 200 })
+      }
+      if (url === 'https://metadata.fixture/stream-too-large.torrent') {
+        streamedOversizeRequests++
+        return new Response(new ReadableStream({
+          pull (controller) {
+            controller.enqueue(new Uint8Array(1024 * 1024))
+          }
+        }), { status: 200 })
+      }
       throw new Error(`unexpected fixture URL: ${url}`)
     }
 
@@ -1522,6 +2356,97 @@ async function metadataResolverSelftest () {
     metadataResolverAssert(viaIndex.metadataResolver?.attempts?.[0]?.reason === 'no_direct_torrent_url', 'magnet unexpectedly skipped ordered direct check')
     metadataResolverAssert(viaIndex.metadataResolver?.attempts?.[1]?.status === 'matched', 'exact hash lookup was not recorded')
 
+    const viaIndexMirrors = await fetchSelectedTorrentManifest({
+      title: '[Fixture] Index mirrors - 01',
+      infoHash: indexMirrorExpected,
+      link: `magnet:?xt=urn:btih:${indexMirrorExpected}`
+    }, fixtureDir)
+    metadataResolverAssert(viaIndexMirrors.fetchStatus === 'fetched', 'a later exact-hash index mirror was not tried')
+    metadataResolverAssert(viaIndexMirrors.source === 'animetosho_hash_http', 'index-mirror proof unexpectedly escalated to magnet metadata')
+    metadataResolverAssert(viaIndexMirrors.manifest?.infoHash === indexMirrorExpected, 'later index mirror was not bound to its selected hash')
+    metadataResolverAssert(
+      JSON.stringify(indexMirrorRequests) === JSON.stringify([
+        'https://metadata.fixture/index-mirror-wrong.torrent',
+        'https://metadata.fixture/index-mirror-good.torrent'
+      ]),
+      'magnet/index fallback ran before every exact-hash index metadata mirror failed'
+    )
+    metadataResolverAssert(viaIndexMirrors.metadataResolver?.attempts?.length === 4, 'index mirror ledger did not retain both metadata attempts')
+    metadataResolverAssert(
+      JSON.stringify(viaIndexMirrors.metadataResolver?.attempts?.[1]?.metadataUrls) === JSON.stringify([
+        'https://metadata.fixture/index-mirror-wrong.torrent',
+        'https://metadata.fixture/index-mirror-good.torrent'
+      ]),
+      'exact-hash lookup inventory was not retained for independent certification'
+    )
+    metadataResolverAssert(viaIndexMirrors.metadataResolver?.attempts?.[2]?.reason === 'torrent_infohash_mismatch', 'wrong first index mirror was not rejected')
+
+    const viaEidEnrichment = await fetchSelectedTorrentManifest({
+      title: '[Fixture] EID mirrors - 01',
+      infoHash: eidMirrorExpected,
+      link: `magnet:?xt=urn:btih:${eidMirrorExpected}`
+    }, fixtureDir)
+    metadataResolverAssert(viaEidEnrichment.fetchStatus === 'fetched', 'rich EID lookup did not recover a direct metadata mirror')
+    metadataResolverAssert(viaEidEnrichment.source === 'animetosho_hash_http', 'rich EID lookup unexpectedly escalated to magnet metadata')
+    metadataResolverAssert(eidEnrichmentRequests === 1, 'flat hash row did not trigger its bounded production EID enrichment')
+    metadataResolverAssert(
+      JSON.stringify(eidMirrorRequests) === JSON.stringify([
+        'https://metadata.fixture/eid-mirror-wrong.torrent',
+        'https://metadata.fixture/eid-mirror-good.torrent'
+      ]),
+      'magnet/index fallback ran before every EID-enriched exact-hash mirror failed'
+    )
+    const eidLookup = viaEidEnrichment.metadataResolver?.attempts?.[1]
+    metadataResolverAssert(eidLookup?.enrichments?.length === 1 && eidLookup.enrichments[0]?.eid === 777 && eidLookup.enrichments[0]?.status === 'matched', 'EID enrichment receipt was not retained')
+    metadataResolverAssert(
+      JSON.stringify(eidLookup?.metadataUrls) === JSON.stringify([
+        'https://metadata.fixture/eid-mirror-wrong.torrent',
+        'https://metadata.fixture/eid-mirror-good.torrent'
+      ]),
+      'EID-enriched direct inventory was not merged before metadata fallback'
+    )
+    metadataResolverAssert(fs.existsSync(path.join(fixtureDir, ...String(eidLookup?.sourceEvidence?.path || '').split('/'))), 'flat lookup raw evidence was not checkpointed')
+    metadataResolverAssert(fs.existsSync(path.join(fixtureDir, ...String(eidLookup?.enrichments?.[0]?.sourceEvidence?.path || '').split('/'))), 'EID lookup raw evidence was not checkpointed')
+
+    const eidFailure = await fetchAnimeToshoMetadataByExactHash(eidFailureExpected, { fetchImpl: globalThis.fetch, progressDir: fixtureDir })
+    metadataResolverAssert(eidFailure.fetchStatus === 'matched' && eidFailure.metadataUrls.length === 0, 'a failed EID endpoint changed the exact flat-hash match into an invented mirror inventory')
+    metadataResolverAssert(eidFailureRequests === TORRENT_METADATA_HTTP_RETRIES + 1, 'EID endpoint did not exhaust its bounded transient retry budget')
+    metadataResolverAssert(
+      eidFailure.enrichments?.[0]?.eid === 778 &&
+      eidFailure.enrichments[0]?.status === 'http_error' &&
+      eidFailure.enrichments[0]?.reason === 'http_503' &&
+      eidFailure.enrichments[0]?.httpAttempts?.length === TORRENT_METADATA_HTTP_RETRIES + 1,
+      'EID endpoint failure was collapsed into a no-mirror result'
+    )
+
+    const eidOverflow = await fetchSelectedTorrentManifest({
+      title: '[Fixture] EID overflow - 01',
+      infoHash: eidOverflowExpected,
+      link: `magnet:?xt=urn:btih:${eidOverflowExpected}`
+    }, fixtureDir)
+    metadataResolverAssert(eidOverflow.fetchStatus === 'unavailable' && eidOverflow.source === 'metadata_resolver', 'EID fan-out overflow escalated to a non-direct metadata path')
+    metadataResolverAssert(eidOverflow.fetchReason === 'metadata_routes_not_exhausted', 'EID fan-out overflow did not retain its incomplete-routing reason')
+    metadataResolverAssert(eidOverflowRequests === ANIMETOSHO_HASH_ENRICHMENT_MAX_EIDS, 'EID fan-out overflow did not retain the bounded rich-endpoint budget')
+    metadataResolverAssert(
+      eidOverflow.metadataResolver?.attempts?.[1]?.enrichmentOverflow === ANIMETOSHO_HASH_ENRICHMENT_MAX_EIDS + 1 &&
+      JSON.stringify(eidOverflow.metadataResolver?.attempts?.at(-1)?.routingOverflow) === JSON.stringify(['animetosho_hash_eids']) &&
+      eidOverflow.metadataResolver?.attempts?.at(-1)?.method === 'metadata_verification_incomplete',
+      'EID fan-out overflow was not explicit before magnet fallback'
+    )
+
+    const alternateDirect = await fetchSelectedTorrentManifest({
+      title: '[Fixture] Test - 01',
+      infoHash: expected,
+      link: 'https://metadata.fixture/wrong.torrent',
+      toshoUrl: 'https://metadata.fixture/good.torrent'
+    }, fixtureDir)
+    metadataResolverAssert(alternateDirect.fetchStatus === 'fetched', 'second selected HTTP metadata URL was not tried')
+    metadataResolverAssert(alternateDirect.metadataResolver?.attempts?.length === 2, 'metadata index ran before every selected HTTP URL failed')
+    metadataResolverAssert(alternateDirect.metadataResolver?.attempts?.[0]?.reason === 'torrent_infohash_mismatch', 'first selected HTTP URL mismatch was not retained')
+    // The preceding EID-overflow case performs one deliberate hash lookup; this direct
+    // success must not add another one.
+    metadataResolverAssert(indexRequests === 5, 'metadata index ran despite a later selected HTTP URL proving the hash')
+
     const mismatchedDirect = await fetchSelectedTorrentManifest({
       title: '[Fixture] Test - 01',
       infoHash: expected,
@@ -1530,6 +2455,10 @@ async function metadataResolverSelftest () {
     metadataResolverAssert(mismatchedDirect.fetchStatus === 'fetched', 'exact hash fallback did not recover direct mismatch')
     metadataResolverAssert(mismatchedDirect.metadataResolver?.attempts?.[0]?.reason === 'torrent_infohash_mismatch', 'wrong direct metadata was not rejected')
     metadataResolverAssert(mismatchedDirect.metadataResolver?.attempts?.[1]?.status === 'matched', 'wrong direct metadata skipped exact hash lookup')
+    metadataResolverAssert(
+      indexRequests === 6,
+      'a later resolver reused a prior exact-hash mirror inventory instead of freshly exhausting it before fallback'
+    )
 
     const directCached = await fetchSelectedTorrentManifest({
       title: '[Fixture] Test - 01',
@@ -1537,14 +2466,50 @@ async function metadataResolverSelftest () {
       link: 'https://metadata.fixture/good.torrent'
     }, fixtureDir)
     metadataResolverAssert(directCached.fetchStatus === 'fetched', 'cached direct metadata was not usable')
+    metadataResolverAssert(directCached.source === 'http_torrent', 'cached metadata retained a prior index route instead of the current direct route')
+    metadataResolverAssert(directCached.metadataResolver?.attempts?.[0]?.cacheHit === true, 'cached metadata was not reparsed from its persisted evidence')
     metadataResolverAssert(directCached.metadataResolver?.attempts?.length === 1, 'successful direct metadata did not short-circuit fallbacks')
-    metadataResolverAssert(indexRequests === 1, 'a successful direct metadata path still called the index')
+    metadataResolverAssert(indexRequests === 6, 'a successful direct metadata path still called the index')
+
+    const retriedDirect = await fetchSelectedTorrentManifest({
+      title: '[Fixture] Test - 01',
+      infoHash: expected,
+      link: 'https://metadata.fixture/transient.torrent'
+    }, fixtureDir)
+    metadataResolverAssert(retriedDirect.fetchStatus === 'fetched', 'transient direct HTTP failure did not retry before fallback')
+    metadataResolverAssert(transientDirectRequests === 2, 'direct metadata retry count was not bounded/ordered')
+    metadataResolverAssert(retriedDirect.metadataResolver?.attempts?.[0]?.httpAttempts?.length === 2, 'direct retry attempt trace was not preserved')
+    metadataResolverAssert(indexRequests === 6, 'magnet/index was reached before a transient direct verifier recovered')
+
+    const streamedTooLarge = await fetchSelectedTorrentManifest({
+      title: '[Fixture] Test - 01',
+      infoHash: expected,
+      link: 'https://metadata.fixture/stream-too-large.torrent'
+    }, fixtureDir)
+    metadataResolverAssert(streamedTooLarge.fetchStatus === 'fetched', 'a streamed oversized direct response did not advance to a safe verifier')
+    metadataResolverAssert(streamedTooLarge.source === 'animetosho_hash_http', 'streamed oversized metadata unexpectedly reached magnet verification')
+    metadataResolverAssert(streamedOversizeRequests === 1, 'an oversized streamed response retried instead of being safely rejected')
+    metadataResolverAssert(streamedTooLarge.metadataResolver?.attempts?.[0]?.reason === 'torrent_metadata_too_large', 'streamed byte cap was not retained in the resolver ledger')
+
+    // A completed failure must not remain in the in-memory coalescing map.  The next
+    // checkpointed invocation can re-attempt it and recover instead of being permanently
+    // stuck behind the first 503 sequence.
+    const exhaustedUrl = 'https://metadata.fixture/exhausted-then-good.torrent'
+    const exhausted = await fetchCachedTorrentManifestAt(exhaustedUrl, fixtureDir, {
+      source: 'http_torrent', expectedInfoHash: expected
+    })
+    metadataResolverAssert(exhausted.fetchStatus === 'http_error', 'all bounded transient retries did not report their final failure')
+    const resumed = await fetchCachedTorrentManifestAt(exhaustedUrl, fixtureDir, {
+      source: 'http_torrent', expectedInfoHash: expected
+    })
+    metadataResolverAssert(resumed.fetchStatus === 'fetched', 'failed metadata fetch could not retry from checkpoint state')
+    metadataResolverAssert(exhaustedDirectRequests === TORRENT_METADATA_HTTP_RETRIES + 2, 'resumed metadata request did not begin a fresh bounded attempt')
 
     const cache = JSON.parse(fs.readFileSync(torrentMetadataCachePath(fixtureDir), 'utf8'))
     const cacheEntries = Object.values(cache.entries || {})
     metadataResolverAssert(cacheEntries.length >= 1, 'immutable metadata cache was not checkpointed')
     metadataResolverAssert(cacheEntries.every((entry) => !Object.hasOwn(entry, 'verification') && !Object.hasOwn(entry, 'deliveryPlan')), 'target verdict leaked into immutable metadata cache')
-    console.log('metadata resolver self-test: ordered hash-bound HTTP fallback and checkpoint cache passed')
+    console.log('metadata resolver self-test: ordered hash-bound HTTP fallback, retries, and checkpoint cache passed')
   } finally {
     globalThis.fetch = originalFetch
     selectedTorrentPersistentCaches.delete(path.resolve(fixtureDir))
@@ -1558,10 +2523,15 @@ async function metadataResolverSelftest () {
  * The client selects every file on an empty match; for audit purposes the video subset is
  * the relevant delivery surface, while the explicit fallback flag preserves that fact.
  */
-async function verifySelectedTorrentFiles (selected, target, { dry = false, progressDir = null } = {}) {
+async function verifySelectedTorrentFiles (selected, target, {
+  dry = false,
+  progressDir = null,
+  fetchImpl = globalThis.fetch,
+  postCascadeTransport = null
+} = {}) {
   const fetched = dry
     ? { source: 'none', url: null, fetchStatus: 'not_fetched_dry', fetchReason: 'dry_run', manifest: null, manifestSha256: null }
-    : await fetchSelectedTorrentManifest(selected, progressDir)
+    : await fetchSelectedTorrentManifest(selected, progressDir, { fetchImpl })
   const delivery = seasonalManifestDeliverySelection(target, selected?.title || '', fetched.manifest, {
     resolvedEpisode: selected?.matchedEpisode,
     fileIndexHints: deliveryFileIndexHintsForCandidate(selected)
@@ -1573,6 +2543,21 @@ async function verifySelectedTorrentFiles (selected, target, { dry = false, prog
     fetchStatus: fetched.fetchStatus,
     fetchReason: fetched.fetchReason,
     metadataResolver: fetched.metadataResolver || null,
+    postCascadeTransport: postCascadeTransport && typeof postCascadeTransport === 'object'
+      ? frozenJson({
+          version: 'selected-torrent-post-cascade-verification-v1',
+          binding: 'strict_transport_explicit_get_only',
+          strictTransportVersion: STRICT_AUTOGRAB_TRANSPORT_VERSION,
+          cascadeRunId: String(postCascadeTransport.cascadeRunId || '').trim() || null,
+          cascadeTargetId: Number.isSafeInteger(Number(postCascadeTransport.cascadeTargetId))
+            ? Number(postCascadeTransport.cascadeTargetId)
+            : null,
+          expectedInfoHash: fetched.expectedInfoHash || null,
+          metadataResolverVersion: fetched.metadataResolver && fetched.metadataResolver.version
+            ? fetched.metadataResolver.version
+            : null
+        })
+      : null,
     manifest: fetched.manifest,
     manifestSha256: fetched.manifestSha256,
     torrentEvidenceVersion: BENCHMARK_TORRENT_EVIDENCE_VERSION,
@@ -1699,16 +2684,22 @@ function relatedTitleSnapshot (entry) {
   for (const edge of entry?.relations?.edges || []) {
     const node = edge?.node || {}
     const id = Number(node.id)
+    // Match the real AutoGrab target builder: source material, manga, novels and
+    // characters can share a title with an anime but cannot identify a torrent sibling.
+    // Old exports without `node.type` deliberately contribute no sibling evidence.
+    if (String(node.type || '').toUpperCase() !== 'ANIME') continue
     if (!Number.isFinite(id) || id === Number(entry?.id) || seen.has(id)) continue
-    seen.add(id)
     const titles = [...new Set([
       node.title?.romaji,
       node.title?.english,
       node.title?.userPreferred,
       ...(node.synonyms || [])
     ].map((value) => String(value || '').trim()).filter((value) => value.length > 1))]
+    if (!titles.length) continue
+    seen.add(id)
     related.push({
       id,
+      nodeType: 'ANIME',
       relationType: edge?.relationType || null,
       format: node.format || null,
       episodes: Number(node.episodes) || null,
@@ -1844,7 +2835,38 @@ function benchmarkTargetEvidence (entry, mappings, parentMappings, target, resol
     extrasParentMedia: frozenJson(extrasParentMedia(entry)),
     parentAniZipMapping: frozenJson(parentMappings),
     prequelGraph: frozenPrequelMedia(entry, resolveMedia),
-    year: frozenYearEvidence(entry, target)
+    year: frozenYearEvidence(entry, target),
+    // These are source-derived picker inputs rather than personal settings.  Storing them
+    // with the frozen source row lets the report prove that size and unattended policy did
+    // not drift between the cascade and later certification.
+    runtimeTarget: {
+      // These canonical title fallbacks are read directly by the cascade (SeaDex/parent
+      // stems) and the resolver. They are derivable from the frozen media row, but recording
+      // the exact values makes a report reject any drift in that otherwise easy-to-miss path.
+      displayTitle: target?.displayTitle ?? null,
+      title: target?.title ?? null,
+      english: target?.english ?? null,
+      enabled: target?.enabled !== false,
+      behind: target?.behind ?? null,
+      listStatus: target?.listStatus ?? null,
+      duration: target?.duration ?? null,
+      groupScope: target?.groupScope ?? null,
+      airing: !!target?.airing,
+      airingEvaluatedAt: target?.airingEvaluatedAt ?? null,
+      airingTimeZone: target?.airingTimeZone ?? null,
+      airingLocalDate: target?.airingLocalDate ?? null,
+      rankingNow: target?.rankingNow ?? null,
+      evaluationYear: target?.evaluationYear ?? null,
+      // Host routing is part of the real cascade: hentai goes to a different index, while
+      // an adult flag without that genre remains on the ordinary route. Freeze both inputs
+      // so the reporter cannot replay a SFW candidate pool for an NSFW target (or reverse).
+      mediaIsAdult: !!target?.mediaIsAdult,
+      mediaGenres: Array.isArray(target?.mediaGenres) ? target.mediaGenres.slice() : [],
+      // The stock canonical profile uses `groupPriority: equivalent`, so no group-ladder
+      // clock can influence this benchmark.  Keep the absence explicit rather than
+      // pretending the top-catalog export has per-episode schedule data.
+      airedAt: target?.airedAt ?? null
+    }
   }
 }
 
@@ -1853,7 +2875,14 @@ function probeEpisode (_entry) {
   return 1
 }
 
-function buildTarget (entry, mappings, episode, { expand = false, resolveMedia = null, parentMappings = null } = {}) {
+function buildTarget (entry, mappings, episode, {
+  expand = false,
+  resolveMedia = null,
+  parentMappings = null,
+  airingEvaluatedAt = strictRuntimeClock.airingEvaluatedAt,
+  rankingNow = strictRuntimeClock.rankingNow,
+  airingTimeZone = strictRuntimeClock.airingTimeZone
+} = {}) {
   const mappingTitles = titlesFromAniMappings(mappings)
   const { searchPriority, matchTitles } = collectTitleSources(entry, {}, {
     mappingTitles,
@@ -1956,6 +2985,8 @@ function buildTarget (entry, mappings, episode, { expand = false, resolveMedia =
   const anidbAid = mappings?.mappings?.anidb_id != null ? Number(mappings.mappings.anidb_id) : undefined
   const anidbEid = anidbEidFromMappings(mappings, episode)
   const shortTitleYearOverride = shortTitleYearOverrideFor(entry)
+  // The strict profile uses only pinned bulk-export facts for this input. A live schedule
+  // lookup would make a long corpus change its candidate eligibility underneath the report.
   // Titles exactly as the metadata sources give them — no createBaselineTitles, no
   // pickTitlesForOr, no locale filter. This is the control set: the reference probe and
   // the cross-show check both run off it, so a bug in the title pipeline cannot hide
@@ -1971,6 +3002,8 @@ function buildTarget (entry, mappings, episode, { expand = false, resolveMedia =
       .filter(([lang]) => /^(?:x-jat|en|ja-latn)/i.test(lang))
       .map(([, v]) => v)
   ].map((t) => String(t || '').trim()).filter((t) => t.length > 1))]
+  const frozenRankingNow = Number.isFinite(Number(rankingNow)) ? Number(rankingNow) : strictRuntimeClock.rankingNow
+  const frozenEvaluationYear = Number(dateInTimeZone(frozenRankingNow, airingTimeZone).slice(0, 4))
   return {
     anilistId: entry.id,
     titles: expanded.titles,
@@ -1996,6 +3029,10 @@ function buildTarget (entry, mappings, episode, { expand = false, resolveMedia =
     english: entry.title?.english || undefined,
     listStatus: entry.listStatus || undefined,
     preferredGroup: undefined,
+    // `acceptCandidate` resolves the per-show field differently for the modal.  This probe
+    // is explicitly the unattended path, even though its canonical profile neutralises
+    // personal group preferences.
+    groupScope: 'autograb',
     resolution: '1080',
     year:
       Number(entry.seasonYear || entry.startDate?.year) ||
@@ -2003,7 +3040,19 @@ function buildTarget (entry, mappings, episode, { expand = false, resolveMedia =
       undefined,
     format: entry.format || undefined,
     episodes: Number(entry.episodes) > 0 ? Number(entry.episodes) : undefined,
-    airing: String(entry.mediaStatus || '').toUpperCase() === 'RELEASING',
+    // Size-band ceilings change the actual winning release, particularly for films and
+    // shorts; omitting duration made this harness choose a different AutoGrab candidate.
+    duration: Number(entry.duration) > 0 ? Number(entry.duration) : undefined,
+    airing: strictPinnedAiring(entry, dateInTimeZone(airingEvaluatedAt, airingTimeZone)),
+    airingEvaluatedAt,
+    airingTimeZone,
+    airingLocalDate: dateInTimeZone(airingEvaluatedAt, airingTimeZone),
+    rankingNow: frozenRankingNow,
+    evaluationYear: Number.isFinite(frozenEvaluationYear) ? frozenEvaluationYear : strictRuntimeClock.evaluationYear,
+    // The frozen top-catalog profile uses the stock equivalent group policy, so the ladder
+    // is intentionally non-operative.  Do not fabricate a per-episode timestamp the export
+    // does not carry; a future ladder-profile benchmark must acquire and pin schedule nodes.
+    airedAt: undefined,
     nativeTitles: nativeTitlesFor(entry, mappings),
     mediaIsAdult: !!entry.isAdult,
     mediaGenres: Array.isArray(entry.genres) ? entry.genres.slice() : undefined,
@@ -2023,6 +3072,12 @@ function benchmarkTargetSnapshot (target, mappings, parentMappings = null, { ent
   return {
     builderVersion: TARGET_BUILDER_VERSION,
     anilistId: target.anilistId,
+    displayTitle: target.displayTitle ?? null,
+    title: target.title ?? null,
+    english: target.english ?? null,
+    enabled: target.enabled !== false,
+    behind: target.behind ?? null,
+    listStatus: target.listStatus ?? null,
     rawSearchTitles: target.rawSearchTitles || [],
     titles: target.titles || [],
     mappingTitles: target.mappingTitles || [],
@@ -2046,7 +3101,18 @@ function benchmarkTargetSnapshot (target, mappings, parentMappings = null, { ent
     anidbAid: target.anidbAid ?? null,
     anidbEid: target.anidbEid ?? null,
     year: target.year ?? null,
+    duration: target.duration ?? null,
     airing: !!target.airing,
+    airingEvaluatedAt: target.airingEvaluatedAt ?? null,
+    airingTimeZone: target.airingTimeZone ?? null,
+    airingLocalDate: target.airingLocalDate ?? null,
+    rankingNow: target.rankingNow ?? null,
+    evaluationYear: target.evaluationYear ?? null,
+    mediaIsAdult: !!target.mediaIsAdult,
+    mediaGenres: Array.isArray(target.mediaGenres) ? target.mediaGenres.slice() : [],
+    airedAt: target.airedAt ?? null,
+    groupScope: target.groupScope ?? null,
+    preferredGroup: target.preferredGroup ?? null,
     resolution: target.resolution || null,
     nativeTitles: target.nativeTitles || [],
     relatedTitles: target.relatedTitles || [],
@@ -2324,6 +3390,10 @@ function selectedCandidateRecord (outcome, target = null) {
   if (!outcome?.ok || !outcome.item || !outcome.parsed) return null
   const item = outcome.item
   const parsed = outcome.parsed
+  // Carry the exact replay input alongside the human-facing selection summary. Without it,
+  // a report could prove that a pool row has a similar title/hash while missing an indexer
+  // resolution override, batch flag, or curated metadata route that actually chose it.
+  const strictInput = strictCandidateRecord(item)
   const matchedEpisode = Number(outcome.pick?.winner?.matchedEpisode)
   return {
     title: item.title,
@@ -2347,12 +3417,13 @@ function selectedCandidateRecord (outcome, target = null) {
     queryRoles: item._queryRoles ? [...item._queryRoles] : [],
     sourceAnilistId: Number(item.sourceAnilistId) || null,
     sourceFiles: Array.isArray(item.sourceFiles) ? item.sourceFiles.slice() : [],
-    ...(Number.isInteger(Number(item.fileIdx)) && Number(item.fileIdx) >= 0 ? { fileIdx: Number(item.fileIdx) } : {}),
+    ...(item.fileIdx != null && Number.isInteger(Number(item.fileIdx)) && Number(item.fileIdx) >= 0 ? { fileIdx: Number(item.fileIdx) } : {}),
     ...(item.fileIdxPath ? { fileIdxPath: String(item.fileIdxPath) } : {}),
     ...(item.fileIdxSource ? { fileIdxSource: String(item.fileIdxSource) } : {}),
     ...(Array.isArray(item.fileIdxConflict) && item.fileIdxConflict.length ? { fileIdxConflict: item.fileIdxConflict } : {}),
     kind: item.kind || 'torrent',
-    matchedEpisode: Number.isFinite(matchedEpisode) && matchedEpisode > 0 ? matchedEpisode : null
+    matchedEpisode: Number.isFinite(matchedEpisode) && matchedEpisode > 0 ? matchedEpisode : null,
+    strictCandidateInput: strictInput
   }
 }
 
@@ -2801,7 +3872,7 @@ async function singleEpisodeExistsProbe (target, settings, { dry = false } = {})
 /**
  * Full probe for one library entry.
  */
-async function probeEntry (entry, { dry = false, resolveMedia = null, progressDir = null } = {}) {
+async function probeEntryDiagnostic (entry, { dry = false, resolveMedia = null, progressDir = null } = {}) {
   // AniList release status — not the user's list status. A show that has not come out
   // yet, or was cancelled in production, cannot have a torrent. Scoring them as misses
   // just recreates the same noise every run (Zero Seiki, Megazone 23 SIN/XI, Nidome…).
@@ -2824,7 +3895,7 @@ async function probeEntry (entry, { dry = false, resolveMedia = null, progressDi
     console.log(`\n▶ ${entry.id} · ${entry.title?.romaji || entry.id} · ${status} (AniList ${mediaStatus}) — skipped`)
     return {
       id: entry.id,
-      benchmarkScope: BENCHMARK_SCOPE,
+      benchmarkScope: MODAL_DISCOVERY_SCOPE,
       title: entry.title?.romaji || entry.title?.english || String(entry.id),
       english: entry.title?.english || null,
       listStatus: entry.listStatus,
@@ -3255,7 +4326,7 @@ async function probeEntry (entry, { dry = false, resolveMedia = null, progressDi
 
   const result = {
     id: entry.id,
-    benchmarkScope: BENCHMARK_SCOPE,
+    benchmarkScope: MODAL_DISCOVERY_SCOPE,
     benchmarkPolicy: {
       mode: 'modal_discovery_relaxed',
       allowUntrustedDownloads: true,
@@ -3362,6 +4433,784 @@ async function probeEntry (entry, { dry = false, resolveMedia = null, progressDi
   console.log(`  missing=[${groupsMissingForGap.join(', ')}] miss=${result.missClass || '—'} → ${result.status}`)
 
   return result
+}
+
+/** A JSON-safe nullable scalar without the `Number(null) === 0` trap. */
+function strictCandidateScalar (value) {
+  if (value == null) return null
+  if (typeof value === 'string' || typeof value === 'boolean') return value
+  if (typeof value === 'number') return Number.isFinite(value) ? value : null
+  // Indexers are expected to give primitive values here. Preserve an unexpected primitive
+  // value as the string production code would normally observe, rather than inventing a
+  // numeric score for it. The report's versioned schema rejects unsupported shapes.
+  return String(value)
+}
+
+/** JSON-safe copy for the small provider hint lists the picker or payload resolver reads. */
+function strictCandidateJsonList (value) {
+  if (!Array.isArray(value)) return []
+  try { return JSON.parse(JSON.stringify(value)) } catch { return [] }
+}
+
+/** Preserve both pre-merge and post-merge query-role representations in replay order. */
+function strictCandidateQueryRoles (item) {
+  const values = [
+    ...(Array.isArray(item?.queryRoles) ? item.queryRoles : []),
+    ...(item?._queryRoles instanceof Set ? [...item._queryRoles] : [])
+  ]
+  const seen = new Set()
+  const roles = []
+  for (const value of values) {
+    const role = String(value || '').trim()
+    if (!role || seen.has(role)) continue
+    seen.add(role)
+    roles.push(role)
+  }
+  return roles
+}
+
+/** JSON-safe, order-preserving picker input evidence for one real cascade invocation. */
+function strictCandidateRecord (item) {
+    // Keep raw infoHash semantics for mergeByHash. The canonical v1 form is auxiliary
+    // evidence for binding a selected torrent, never a replacement for the production key.
+    const infoHash = strictCandidateScalar(item?.infoHash)
+    return {
+      title: String(item?.title ?? ''),
+      name: strictCandidateScalar(item?.name),
+      link: String(item?.link ?? ''),
+      guid: String(item?.guid ?? ''),
+      infoHash,
+      infoHashV1: normalizeV1InfoHash(infoHash),
+      host: strictCandidateScalar(item?.host),
+      kind: String(item?.kind || 'torrent'),
+      trusted: !!item?.trusted,
+      trustLevel: strictCandidateScalar(item?.trustLevel),
+      remake: !!item?.remake,
+      // `null` is a real production state: AnimeTosho means unmeasured, not zero/dead.
+      seeders: strictCandidateScalar(item?.seeders),
+      leechers: strictCandidateScalar(item?.leechers),
+      size: strictCandidateScalar(item?.size),
+      sizeIsPerFile: !!item?.sizeIsPerFile,
+      // Both fields are necessary: `pubDate ?? date` is the production precedence, while
+      // collapsing them here would make an offline replay unable to detect a bad source row.
+      pubDate: strictCandidateScalar(item?.pubDate),
+      date: strictCandidateScalar(item?.date),
+      // `isBatch === true`, rather than truthiness, changes the per-episode size divisor.
+      isBatch: item?.isBatch === true,
+      videoResolution: strictCandidateScalar(item?.videoResolution),
+      fallbackLanguage: !!item?.fallbackLanguage,
+      languageLabel: strictCandidateScalar(item?.languageLabel),
+      seadex: !!item?.seadex,
+      seadexBest: !!item?.seadexBest,
+      releaseGroup: strictCandidateScalar(item?.releaseGroup),
+      episodeAddressed: item?.episodeAddressed === true,
+      sourceAnilistId: strictCandidateScalar(item?.sourceAnilistId),
+      // The first three routes can hydrate an unknown curated row. Preserve all direct
+      // metadata routes too, so the report never certifies a picker input that production
+      // would enrich through a different URL.
+      toshoUrl: strictCandidateScalar(item?.toshoUrl),
+      nyaaUrl: strictCandidateScalar(item?.nyaaUrl),
+      nzbUrl: strictCandidateScalar(item?.nzbUrl),
+      mirrors: strictCandidateJsonList(item?.mirrors),
+      queryRoles: strictCandidateQueryRoles(item),
+      sourceFiles: strictCandidateJsonList(item?.sourceFiles),
+      // `Number(null) === 0`: absent Torrentio guidance must remain absent, never become a
+      // forged first-file hint in the trace that the report binds to the selected row.
+      fileIdx: item?.fileIdx != null && Number.isInteger(Number(item.fileIdx)) ? Number(item.fileIdx) : null,
+      fileIdxPath: strictCandidateScalar(item?.fileIdxPath),
+      fileIdxSource: strictCandidateScalar(item?.fileIdxSource),
+      fileIdxConflict: strictCandidateJsonList(item?.fileIdxConflict)
+    }
+}
+
+/** JSON-safe, order-preserving candidate-pool evidence for one real cascade invocation. */
+function strictCandidatePool (items) {
+  const rows = (items || []).map((item) => strictCandidateRecord(item))
+  return {
+    version: STRICT_CANDIDATE_POOL_VERSION,
+    count: rows.length,
+    sha256: sha256(JSON.stringify(rows)),
+    rows
+  }
+}
+
+/** The exact canonical policy used for every strict result and its tamper-evident digest. */
+function strictAutograbPolicy () {
+  const policy = {
+    mode: 'strict_autograb_replay',
+    profileVersion: STRICT_AUTOGRAB_PROFILE_VERSION,
+    settings: frozenJson(STRICT_AUTOGRAB_SETTINGS),
+    globalSettings: frozenJson(STRICT_AUTOGRAB_GLOBAL_SETTINGS),
+    // A real existing swarm can contain other targets, user-dropped files, or background
+    // selection state. This corpus proves the matcher plus file plan for the first, isolated
+    // AutoGrab stage only; it must not be read as a receipt for an arbitrary shared swarm.
+    deliveryScope: STRICT_AUTOGRAB_DELIVERY_SCOPE,
+    // The benchmark asks whether the picker can choose a correct release, independent of
+    // a particular machine's historical seen/claimed ledger.
+    ledger: 'neutral',
+    // `configuredGroup` otherwise reads this UI-only localStorage affinity and can change
+    // ranking even with an empty perShow policy. A corpus needs one declared, reproducible
+    // historical state rather than whatever release a developer last clicked.
+    groupAffinity: 'neutral',
+    // A warm process cache can otherwise change a later target without a corresponding
+    // request in that target's transport trace. Strict runs reset those layers per entry;
+    // relations are the sole shared input and are installed from one source-trace-bound,
+    // content-addressed run artifact. Anything else makes the report fail closed.
+    runtimeCache: STRICT_RUNTIME_CACHE_POLICY
+  }
+  return { ...policy, policySha256: sha256(JSON.stringify(policy)) }
+}
+
+/** Preserve a Node-harness localStorage value without ever serialising it into evidence. */
+function strictStoredValue (store, key) {
+  if (!store || typeof store.getItem !== 'function' ||
+    typeof store.setItem !== 'function' || typeof store.removeItem !== 'function') {
+    throw new Error('strict_runtime_storage_unavailable')
+  }
+  try {
+    return store.getItem(key) ?? null
+  } catch (caught) {
+    throw new Error('strict_runtime_storage_read_failed:' + String(caught?.message || caught).slice(0, 120))
+  }
+}
+
+/** Restore one private localStorage value after the strict per-entry isolation window. */
+function restoreStrictStoredValue (store, key, value) {
+  if (!store || typeof store.setItem !== 'function' || typeof store.removeItem !== 'function') {
+    throw new Error('strict_runtime_storage_unavailable')
+  }
+  try {
+    if (value == null) store.removeItem(key)
+    else store.setItem(key, value)
+  } catch (caught) {
+    throw new Error('strict_runtime_storage_restore_failed:' + String(caught?.message || caught).slice(0, 120))
+  }
+}
+
+/** @param {unknown} value */
+function strictSha256 (value) {
+  return typeof value === 'string' && /^[a-f0-9]{64}$/i.test(value) ? value.toLowerCase() : null
+}
+
+async function strictRuntimeCacheSelftest () {
+  const fixtureDir = fs.mkdtempSync(path.join(os.tmpdir(), 'shiru-strict-runtime-cache-v2-'))
+  const runManifestFingerprint = 'b'.repeat(64)
+  const policySha256 = 'c'.repeat(64)
+  const entryId = 101
+  const lines = []
+  for (let index = 0; index < 108; index++) {
+    const sourceId = 10000 + index
+    const destinationId = 20000 + index
+    lines.push('# Fixture ' + index)
+    lines.push('- ' + sourceId + '|?|' + sourceId + ':1 -> ' +
+      destinationId + '|?|' + destinationId + ':1')
+  }
+  const rawSourceText = lines.join('\n')
+  const snapshot = relationsReplaySnapshotFromText(rawSourceText)
+  assert.ok(snapshot)
+  const source = {
+    entryId,
+    targetId: entryId,
+    runId: 'strict-runtime-cache-selftest-run',
+    requestId: 7,
+    runManifestFingerprint,
+    benchmarkScope: STRICT_AUTOGRAB_SCOPE,
+    policySha256,
+    method: 'GET',
+    responseSha256: sha256(Buffer.from(rawSourceText, 'utf8')),
+    responseByteLength: Buffer.byteLength(rawSourceText, 'utf8'),
+    url: 'https://raw.githubusercontent.com/erengy/anime-relations/master/anime-relations.txt'
+  }
+  const context = {
+    runManifestFingerprint,
+    benchmarkScope: STRICT_AUTOGRAB_SCOPE,
+    policySha256
+  }
+  try {
+    const receipt = writeRelationsArtifact(fixtureDir, snapshot, rawSourceText, source, context)
+    assert.match(receipt.artifactPath,
+      /^evidence\/runtime-inputs\/anime-relations\/[a-f0-9]{64}\/[a-f0-9]{64}\.json$/)
+    assert.equal(loadRelationsArtifact(fixtureDir, context).state, 'orphaned')
+    const probe = {
+      id: entryId,
+      benchmarkScope: STRICT_AUTOGRAB_SCOPE,
+      benchmarkPolicy: { policySha256 },
+      runManifestFingerprint,
+      strictReplay: {
+        runtimeCache: { relations: { mode: 'captured_artifact', ...receipt } },
+        transport: {
+          runId: source.runId,
+          requests: [{
+            id: source.requestId,
+            source: 'cascade_runtime_input',
+            transportMethod: 'globalFetch',
+            runtimeInput: { kind: 'anime_relations', binding: 'strict_cascade_run', runId: source.runId },
+            method: 'GET',
+            ok: true,
+            sha256: source.responseSha256,
+            byteLength: source.responseByteLength,
+            url: source.url
+          }]
+        }
+      }
+    }
+    fs.writeFileSync(path.join(fixtureDir, 'entries.jsonl'), JSON.stringify(probe) + '\n')
+    const loaded = loadRelationsArtifact(fixtureDir, context)
+    assert.equal(loaded.state, 'loaded')
+    assert.equal(loaded.artifact.snapshotSha256, receipt.snapshotSha256)
+    assert.equal(loaded.artifact.rawSourceSha256, receipt.rawSourceSha256)
+    assert.equal(loaded.artifactSha256, receipt.artifactSha256)
+    const installed = installRelationsSnapshotForReplay(loaded.artifact.snapshot)
+    assert.equal(installed.ok, true)
+    assert.equal(
+      JSON.stringify(relationsReplaySnapshotFromText(loaded.artifact.rawSourceText)),
+      JSON.stringify(installed.snapshot)
+    )
+    const repeat = writeRelationsArtifact(fixtureDir, snapshot, rawSourceText, source, context)
+    assert.equal(repeat.artifactSha256, receipt.artifactSha256)
+    console.log('strict runtime cache artifact self-test passed')
+  } finally {
+    resetRelationsArtifactLoadCacheForTest()
+    resetRelationsCacheForTest()
+    fs.rmSync(fixtureDir, { recursive: true, force: true })
+  }
+}
+
+/**
+ * Eliminate process-history inputs before one production cascade.
+ *
+ * The benchmark has a persistent Node process, whereas a saved row must stand on its own.
+ * SeaDex, relations and curated-size caches can all alter a pick while making no network
+ * request on a warm row; host breakers can skip a host because of an earlier row. Clear
+ * them at the entry boundary. The two localStorage cache values are restored afterwards so
+ * this audit harness still behaves as an isolated guest of its Node environment.
+ */
+function resetStrictRuntimeCaches (store) {
+  const previousRelations = strictStoredValue(store, STRICT_RELATIONS_STORAGE_KEY)
+  const previousFansubTier = strictStoredValue(store, STRICT_FANSUB_STORAGE_KEY)
+  resetHostBreakers()
+  resetSeadexCacheForTest()
+  resetRelationsCacheForTest()
+  resetCuratedSizeCacheForTest()
+  // The cascade uses synchronous fansub lookups. Pin them to the committed, source-hashed
+  // seed rather than a refresh a previous activity may have left in memory.
+  resetFansubGroupsForTest()
+  try {
+    store.removeItem(STRICT_RELATIONS_STORAGE_KEY)
+  } catch (caught) {
+    throw new Error('strict_runtime_storage_relations_reset_failed:' + String(caught?.message || caught).slice(0, 120))
+  }
+
+  return {
+    receipt: {
+      version: STRICT_RUNTIME_CACHE_RECEIPT_VERSION,
+      policy: STRICT_RUNTIME_CACHE_POLICY,
+      isolation: 'per_entry',
+      resets: [
+        'host_breakers',
+        'seadex_memory',
+        'relations_memory_and_local_storage_then_pinned_snapshot',
+        'curated_size_memory',
+        'fansub_tier_committed_seed_and_local_storage'
+      ],
+      relations: null,
+      curatedSize: null
+    },
+    restore () {
+      // A strict entry is a guest in a long-lived Node process. Clear every mutable cache
+      // again on exit so an aborted/blocked request cannot affect a non-strict caller or a
+      // later entry that happens to fail before its own reset window opens.
+      resetHostBreakers()
+      resetSeadexCacheForTest()
+      resetRelationsCacheForTest()
+      resetCuratedSizeCacheForTest()
+      resetFansubGroupsForTest()
+      restoreStrictStoredValue(store, STRICT_RELATIONS_STORAGE_KEY, previousRelations)
+      restoreStrictStoredValue(store, STRICT_FANSUB_STORAGE_KEY, previousFansubTier)
+    }
+  }
+}
+
+/*
+ * Build the transport witness consumed by the immutable relations artifact. The relation
+ * module gives us the exact decoded source it parsed; this binds those UTF-8 bytes back to
+ * the one traced GET response rather than trusting an in-memory graph by itself.
+ */
+function strictRelationsTraceSourceV2 (transport, target, context, rawSourceText) {
+  const entryId = Number(context && context.entryId)
+  const targetId = Number(target && target.anilistId)
+  const runManifestFingerprint = strictSha256(context && context.runManifestFingerprint)
+  const policySha256 = strictSha256(context && context.policySha256)
+  if (!Number.isSafeInteger(entryId) || entryId <= 0 ||
+    !Number.isSafeInteger(targetId) || targetId <= 0 ||
+    !runManifestFingerprint || !policySha256 || typeof rawSourceText !== 'string') return null
+  const bytes = Buffer.from(rawSourceText, 'utf8')
+  if (bytes.byteLength < STRICT_RELATIONS_MIN_SOURCE_BYTES_V2 ||
+    bytes.byteLength > STRICT_RELATIONS_SOURCE_MAX_BYTES_V2) return null
+  const records = (transport && transport.requests ? transport.requests : []).filter((request) => {
+    return request &&
+      request.source === 'cascade_runtime_input' &&
+      request.transportMethod === 'globalFetch' &&
+      request.runtimeInput && request.runtimeInput.kind === 'anime_relations' &&
+      request.runtimeInput.binding === 'strict_cascade_run' &&
+      request.runtimeInput.runId === transport.runId &&
+      request.method === 'GET' &&
+      request.ok === true &&
+      strictSha256(request.sha256) === sha256(bytes) &&
+      Number(request.byteLength) === bytes.byteLength &&
+      String(request.url || '').trim()
+  })
+  if (records.length !== 1) return null
+  const record = records[0]
+  return {
+    entryId,
+    targetId,
+    runId: transport.runId,
+    requestId: Number(record.id),
+    runManifestFingerprint,
+    benchmarkScope: STRICT_AUTOGRAB_SCOPE,
+    policySha256,
+    method: 'GET',
+    responseSha256: strictSha256(record.sha256),
+    responseByteLength: Number(record.byteLength),
+    url: String(record.url)
+  }
+}
+
+/** Execute the shipped AutoGrab cascade under the fixed profile and capture its transport trace. */
+async function strictAutograbCascade (target, { dry = false, progressDir = null, runtimeContext = null } = {}) {
+  const runId = strictAutoGrabTransport.beginRun({
+    targetId: target?.anilistId || null,
+    episode: target?.nextEpisode || null,
+    profileVersion: STRICT_AUTOGRAB_PROFILE_VERSION,
+    dry: !!dry
+  })
+  const previousGlobalSettings = strictNodeAppSettings.value
+  const affinityStore = globalThis.localStorage
+  const previousAffinity = strictStoredValue(affinityStore, STRICT_GROUP_AFFINITY_STORAGE_KEY)
+  let cacheIsolation = null
+  let runtimeCache = null
+  let cascade
+  let error = null
+  let transport
+  let relationsArtifactState = null
+  let captureRelationsArtifact = false
+  const artifactContext = runtimeContext && strictSha256(runtimeContext.runManifestFingerprint) &&
+    strictSha256(runtimeContext.policySha256) && Number.isSafeInteger(Number(runtimeContext.entryId)) &&
+    Number(runtimeContext.entryId) > 0
+    ? {
+        entryId: Number(runtimeContext.entryId),
+        runManifestFingerprint: strictSha256(runtimeContext.runManifestFingerprint),
+        benchmarkScope: STRICT_AUTOGRAB_SCOPE,
+        policySha256: strictSha256(runtimeContext.policySha256)
+      }
+    : null
+  try {
+    cacheIsolation = resetStrictRuntimeCaches(affinityStore)
+    runtimeCache = cacheIsolation.receipt
+    if (dry) {
+      runtimeCache.relations = {
+        mode: 'dry_run',
+        artifactDirectory: STRICT_RELATIONS_ARTIFACT_DIRECTORY_V2
+      }
+    } else if (!artifactContext) {
+      // Single diagnostic probes have no immutable corpus manifest. They may exercise the
+      // production loader, but must never create an artifact that looks certifiable later.
+      runtimeCache.relations = {
+        mode: 'standalone_unpinned',
+        reason: 'run_manifest_context_unavailable'
+      }
+      await ensureRelations()
+    } else {
+      relationsArtifactState = loadRelationsArtifact(progressDir, artifactContext)
+      if (relationsArtifactState.state === 'invalid') {
+        throw new Error('strict_relations_artifact_invalid')
+      }
+      if (relationsArtifactState.state === 'loaded') {
+        const installed = installRelationsSnapshotForReplay(relationsArtifactState.artifact.snapshot)
+        if (!installed.ok || sha256(JSON.stringify(installed.snapshot)) !== relationsArtifactState.artifact.snapshotSha256) {
+          throw new Error('strict_relations_artifact_install_invalid')
+        }
+        runtimeCache.relations = {
+          mode: 'pinned_artifact',
+          artifactVersion: STRICT_RELATIONS_ARTIFACT_VERSION_V2,
+          artifactPath: relationsArtifactState.relativePath,
+          artifactSha256: relationsArtifactState.artifactSha256,
+          artifactId: relationsArtifactState.artifact.artifactId,
+          snapshotVersion: RELATIONS_REPLAY_SNAPSHOT_VERSION,
+          snapshotSha256: relationsArtifactState.artifact.snapshotSha256,
+          rawSourceSha256: relationsArtifactState.artifact.rawSourceSha256,
+          rawSourceByteLength: relationsArtifactState.artifact.rawSourceByteLength,
+          quality: relationsArtifactState.artifact.quality,
+          source: relationsArtifactState.artifact.source
+        }
+      } else {
+        // A first row (or a checkpoint orphaned before its source probe was saved) starts
+        // cold, deliberately using the production loader inside this sealed transport run.
+        // The parsed result is only trusted after finally binds it to this successful raw
+        // response and writes a source-backed artifact below.
+        captureRelationsArtifact = true
+        runtimeCache.relations = {
+          mode: 'capturing_fresh',
+          artifactDirectory: STRICT_RELATIONS_ARTIFACT_DIRECTORY_V2,
+          priorArtifactState: relationsArtifactState.state
+        }
+        await ensureRelations()
+      }
+    }
+    // The production picker intentionally remembers a group a user previously chose. That
+    // is correct for a person's season, but unsuitable as invisible benchmark input. Clear
+    // only its one affinity key for this run, then restore it exactly in finally.
+    affinityStore.removeItem(STRICT_GROUP_AFFINITY_STORAGE_KEY)
+    // cascadeSearch reads adult/Usenet routing from the global settings store, while all
+    // picker settings are passed explicitly below. Restore immediately after each entry so
+    // this Node-only benchmark cannot inherit or alter a user's desktop profile.
+    strictNodeAppSettings.value = {
+      ...previousGlobalSettings,
+      ...STRICT_AUTOGRAB_GLOBAL_SETTINGS,
+      usenet: { ...(previousGlobalSettings?.usenet || {}), ...STRICT_AUTOGRAB_GLOBAL_SETTINGS.usenet }
+    }
+    cascade = dry
+      ? {
+          ok: false,
+          reason: 'dry_run',
+          item: null,
+          items: [],
+          pick: null,
+          skips: [],
+          debug: { dry: true, modal: false, serial: true, waves: [], queryHits: [] }
+        }
+      : await cascadeSearch(target, STRICT_AUTOGRAB_SETTINGS, {
+          modal: false,
+          serial: true,
+          // Neutral ledger is deliberate: a historical local queue must never make the
+          // public corpus appear to have no candidate.
+          ledger: {
+            isSeenHash: () => false,
+            isClaimed: () => false
+          },
+          debug: true
+        })
+  } catch (caught) {
+    error = String(caught?.message || caught)
+    cascade = {
+      ok: false,
+      reason: 'cascade_error',
+      item: null,
+      items: [],
+      pick: null,
+      skips: [],
+      debug: { modal: false, serial: true, error }
+    }
+  } finally {
+    try {
+      // Close/abort any raw HTTP work before returning the harness's cached localStorage
+      // values. Otherwise a late relations refresh could overwrite a value after we restored
+      // it and make the next row depend on unseen process history.
+      transport = await strictAutoGrabTransport.endRun(runId)
+    } catch (caught) {
+      transport = {
+        version: STRICT_AUTOGRAB_TRANSPORT_VERSION,
+        error: String(caught?.message || caught),
+        requests: []
+      }
+    }
+    if (runtimeCache) {
+      // The picker may hydrate previously unmeasured curated sizes while the cascade is
+      // active. Its complete per-row cache (including zero-valued failures) is an explicit
+      // replay input; an empty snapshot is meaningful and still suppresses no hidden fetch.
+      const curatedSize = snapshotCuratedSizeCacheForReplay()
+      runtimeCache.curatedSize = {
+        mode: 'per_entry_snapshot',
+        snapshotVersion: CURATED_SIZE_REPLAY_SNAPSHOT_VERSION,
+        snapshotSha256: sha256(JSON.stringify(curatedSize)),
+        snapshot: curatedSize
+      }
+      if (captureRelationsArtifact) {
+        const snapshot = snapshotRelationsForReplay()
+        const rawSourceText = snapshotRelationsSourceTextForReplay()
+        const source = strictRelationsTraceSourceV2(transport, target, artifactContext, rawSourceText)
+        if (!snapshot || !rawSourceText || !source) {
+          runtimeCache.relations = {
+            mode: 'unproven',
+            artifactDirectory: STRICT_RELATIONS_ARTIFACT_DIRECTORY_V2,
+            reason: !snapshot
+              ? 'relations_snapshot_unavailable'
+              : (!rawSourceText ? 'relations_raw_source_unavailable' : 'relations_source_trace_unavailable')
+          }
+        } else {
+          try {
+            const receipt = writeRelationsArtifact(progressDir, snapshot, rawSourceText, source, artifactContext)
+            runtimeCache.relations = {
+              mode: 'captured_artifact',
+              artifactVersion: STRICT_RELATIONS_ARTIFACT_VERSION_V2,
+              snapshotVersion: RELATIONS_REPLAY_SNAPSHOT_VERSION,
+              ...receipt
+            }
+          } catch (caught) {
+            runtimeCache.relations = {
+              mode: 'unproven',
+              artifactDirectory: STRICT_RELATIONS_ARTIFACT_DIRECTORY_V2,
+              reason: `relations_artifact_write_failed:${String(caught?.message || caught).slice(0, 160)}`
+            }
+          }
+        }
+      }
+    }
+    strictNodeAppSettings.value = previousGlobalSettings
+    let cleanupFailure = null
+    try {
+      restoreStrictStoredValue(affinityStore, STRICT_GROUP_AFFINITY_STORAGE_KEY, previousAffinity)
+    } catch (caught) {
+      cleanupFailure = caught
+    }
+    try {
+      cacheIsolation?.restore()
+    } catch (caught) {
+      cleanupFailure = cleanupFailure || caught
+    }
+    if (cleanupFailure) throw cleanupFailure
+  }
+  return { cascade, transport, error, runtimeCache }
+}
+
+/** @param {unknown} value */
+function strictPositiveAniDbAid (value) {
+  const aid = Number(value)
+  return Number.isInteger(aid) && aid > 0 ? aid : null
+}
+
+/**
+ * `cascadeSearch` has one intentional in-run enrichment: a title-only AnimeTosho response
+ * may teach it an AniDB aid. Capture that separately from the immutable target snapshot.
+ * Any mutation without an exact hash-bound title-route trace record remains deliberately
+ * unbound, so the reporter will refuse to certify it rather than letting a response rewrite
+ * the oracle after the search has begun.
+ */
+function strictTargetMutations (initialTarget, effectiveTarget, transport) {
+  const before = strictPositiveAniDbAid(initialTarget?.anidbAid)
+  const after = strictPositiveAniDbAid(effectiveTarget?.anidbAid)
+  if (before === after) return []
+  const sourceRequest = (transport?.requests || []).find((request) =>
+    request?.host === 'animetosho' &&
+    request?.transportMethod === 'searchAnimetosho' &&
+    request?.request?.payload?.route === 'title' &&
+    strictPositiveAniDbAid(request?.responseFacts?.anidbAid) === after
+  )
+  return [{
+    field: 'anidbAid',
+    before,
+    after,
+    source: 'animetosho_title_result',
+    sourceRequestId: Number.isInteger(Number(sourceRequest?.id)) ? Number(sourceRequest.id) : null
+  }]
+}
+
+/**
+ * `cascadeSearch` produces the provisional winner, but the desktop AutoGrab client has one
+ * last torrent-only guard before enqueue: it asks the torrent engine to scrape a winner whose
+ * index row has no seeder count, burns it if the answer is zero, and re-picks.  Node cannot
+ * truthfully emulate that Electron/P2P scrape without turning this metadata benchmark into a
+ * live swarm benchmark.  Preserve the provisional candidate for diagnosis, but never certify
+ * it as the actual AutoGrab delivery unless its liveness was already measured by the source.
+ */
+function strictOperationalFinality (selected) {
+  if (!selected) {
+    return { verdict: 'not_applicable', reason: 'no_cascade_selection', seeders: null }
+  }
+  if (String(selected.kind || 'torrent') !== 'torrent') {
+    return { verdict: 'unproven', reason: 'non_torrent_selection_not_in_strict_profile', seeders: null }
+  }
+  const seeders = Number(selected.seeders)
+  if (!Number.isFinite(seeders)) {
+    return {
+      verdict: 'unproven',
+      reason: 'node_seeder_scrape_unavailable',
+      seeders: null,
+      // This is intentionally a proof boundary, not a claim that the swarm is dead. The
+      // production Electron client may retain it on a scrape failure or burn/re-pick it on 0.
+      productionBehavior: 'scrape_then_maybe_repick'
+    }
+  }
+  if (seeders <= 0) {
+    return { verdict: 'contradicted', reason: 'cascade_selected_non_live_swarm', seeders }
+  }
+  return { verdict: 'verified_measured_seeders', reason: 'source_measured_live_seeders', seeders }
+}
+
+/** Strict counterpart to the legacy modal-discovery probe. */
+async function probeEntryStrictAutograb (entry, {
+  dry = false,
+  resolveMedia = null,
+  progressDir = null,
+  runManifestFingerprint = null
+} = {}) {
+  // Certified target facts are frozen in library-all.json. A live status lookup here used
+  // to make the same corpus choose a different airing/skip path without a recorded input.
+  // Reject incomplete source data instead of silently hydrating it mid-benchmark.
+  const mediaStatus = String(entry.mediaStatus || '').toUpperCase()
+  if (!mediaStatus) {
+    throw new Error(`strict_media_status_missing:${entry?.id ?? 'unknown'}:re-export_before_certification`)
+  }
+
+  const episode = probeEpisode(entry)
+  if (mediaStatus === 'NOT_YET_RELEASED' || mediaStatus === 'CANCELLED') {
+    const status = mediaStatus === 'CANCELLED' ? 'cancelled' : 'not_yet_released'
+    return {
+      id: entry.id,
+      benchmarkScope: STRICT_AUTOGRAB_SCOPE,
+      benchmarkPolicy: strictAutograbPolicy(),
+      title: entry.title?.romaji || entry.title?.english || String(entry.id),
+      english: entry.title?.english || null,
+      native: entry.title?.native || null,
+      format: entry.format || null,
+      mediaStatus,
+      listStatus: entry.listStatus || null,
+      progress: entry.progress || 0,
+      episode,
+      status,
+      missClass: status,
+      productionSelection: null,
+      strictReplay: {
+        version: STRICT_AUTOGRAB_REPLAY_VERSION,
+        runtimeClock: strictRuntimeClockSnapshot(),
+        runtimeCache: null,
+        cascade: {
+          modal: false,
+          serial: true,
+          skipped: status,
+          itemCount: 0,
+          candidatePoolVersion: STRICT_CANDIDATE_POOL_VERSION,
+          candidatePoolCount: 0,
+          candidatePoolSha256: sha256('[]'),
+          candidatePool: []
+        },
+        transport: null
+      },
+      probedAt: new Date().toISOString()
+    }
+  }
+
+  const mappings = dry ? null : await fetchAniMappings(entry.id)
+  const extrasParent = !dry && !resolveSeasonHint(entry, mappings, episode)
+    ? extrasParentMedia(entry)
+    : null
+  const parentMappings = extrasParent?.id ? await fetchAniMappings(extrasParent.id) : null
+  const target = buildTarget(entry, mappings, episode, { resolveMedia, parentMappings })
+  // Snapshot before the production cascade gets a chance to enrich an ID lookup. The
+  // immutable oracle must describe what we actually invoked, not a target rewritten by an
+  // index response halfway through the search.
+  const targetSnapshot = benchmarkTargetSnapshot(target, mappings, parentMappings, { entry, resolveMedia })
+  const initialCascadeTarget = frozenJson(target)
+
+  console.log(`CHECK ${entry.id} ${target.displayTitle} ep ${episode} · strict AutoGrab replay`)
+  const { cascade, transport, error, runtimeCache } = await strictAutograbCascade(target, {
+    dry,
+    progressDir,
+    runtimeContext: {
+      entryId: entry.id,
+      runManifestFingerprint,
+      policySha256: strictAutograbPolicy().policySha256
+    }
+  })
+  const targetMutations = strictTargetMutations(initialCascadeTarget, target, transport)
+  const candidatePool = strictCandidatePool(cascade.items)
+  const selected = selectedCandidateRecord(cascade, target)
+  const selectedInfoHashV1 = normalizeV1InfoHash(selected?.infoHash)
+  const selectedIndex = selected
+    ? candidatePool.rows.findIndex((row) =>
+      (selectedInfoHashV1 && row.infoHashV1 === selectedInfoHashV1) ||
+      (!selectedInfoHashV1 && selected.infoHash && row.infoHash === selected.infoHash) ||
+      (!selected.infoHash && row.guid === String(selected.guid || '') && row.title === selected.title)
+    )
+    : -1
+  const selectedFileVerification = selected
+    // The cascade's global-fetch tracing window has deliberately closed.  Selected torrent
+    // bytes are a separate, hash-bound verifier rather than an untracked continuation of
+    // the picker, so use the transport's explicit GET-only escape hatch.  Magnet metadata
+    // remains the resolver's final fallback after all direct and exact-index HTTP routes.
+    ? await verifySelectedTorrentFiles(selected, target, {
+        dry,
+        progressDir,
+        fetchImpl: strictAutoGrabTransport.fetchPostCascadeVerification,
+        postCascadeTransport: {
+          cascadeRunId: transport && transport.runId,
+          cascadeTargetId: target.anilistId
+        }
+      })
+    : null
+  const operationalFinality = strictOperationalFinality(selected)
+  const productionSelection = {
+    picker: 'cascadeSearch+pickAcceptableRelease',
+    policy: STRICT_AUTOGRAB_PROFILE_VERSION,
+    ok: !!cascade.ok && !!selected,
+    reason: cascade.ok ? null : (cascade.reason || 'no_result'),
+    selected,
+    selectedCandidateIndex: selectedIndex >= 0 ? selectedIndex : null,
+    pick: frozenJson(cascade.pick || null),
+    skips: frozenJson(cascade.skips || []),
+    operationalFinality,
+    selectedFileManifestAvailable: !!selectedFileVerification?.manifest,
+    verification: selected ? verifyBenchmarkCandidate(selected, target) : null,
+    selectedFileVerification
+  }
+  const status = productionSelection.ok ? 'ok' : 'miss'
+  const result = {
+    id: entry.id,
+    benchmarkScope: STRICT_AUTOGRAB_SCOPE,
+    benchmarkPolicy: strictAutograbPolicy(),
+    targetSnapshot,
+    title: target.displayTitle,
+    english: entry.title?.english || null,
+    native: entry.title?.native || null,
+    format: entry.format || null,
+    mediaStatus: entry.mediaStatus || entry.status || null,
+    seasonYear: entry.seasonYear ?? entry.startDate?.year ?? null,
+    episodes: entry.episodes ?? null,
+    duration: entry.duration ?? null,
+    listStatus: entry.listStatus || null,
+    progress: entry.progress || 0,
+    episode,
+    seasonHint: target.seasonHint ?? null,
+    absoluteEpisode: target.absoluteEpisode ?? null,
+    mappingTitles: target.mappingTitles || [],
+    productionSelection,
+    strictReplay: {
+      version: STRICT_AUTOGRAB_REPLAY_VERSION,
+      runtimeClock: strictRuntimeClockSnapshot(),
+      targetMutations,
+      runtimeCache,
+      cascade: {
+        modal: false,
+        serial: true,
+        itemCount: candidatePool.count,
+        candidatePoolVersion: candidatePool.version,
+        candidatePoolCount: candidatePool.count,
+        candidatePoolSha256: candidatePool.sha256,
+        candidatePool: candidatePool.rows,
+        debug: frozenJson(cascade.debug || null),
+        pick: frozenJson(cascade.pick || null),
+        skips: frozenJson(cascade.skips || []),
+        ...(error ? { error } : {})
+      },
+      transport
+    },
+    missClass: status === 'ok' ? null : (cascade.reason || (error ? 'cascade_error' : 'no_result')),
+    status,
+    probedAt: new Date().toISOString()
+  }
+
+  console.log(
+    `  strict cascade items=${candidatePool.count} pick=${productionSelection.ok ? 'yes' : 'no'}` +
+    `${selected ? ` host=${selected.host || 'unknown'} title=${String(selected.title).slice(0, 100)}` : ''}`
+  )
+  return result
+}
+
+/** Dispatch explicitly: broad modal discovery is diagnostic; strict AutoGrab is certifiable. */
+async function probeEntry (entry, opts = {}) {
+  if (opts.mode === 'modal-discovery-diagnostic') return probeEntryDiagnostic(entry, opts)
+  return probeEntryStrictAutograb(entry, opts)
 }
 
 function loadCatalog (progressDir) {
@@ -3518,8 +5367,384 @@ function loadLibrary (libraryPath) {
   return JSON.parse(fs.readFileSync(libraryPath, 'utf8'))
 }
 
+/**
+ * A strict corpus needs the media type on every relation edge it could use.  Without it,
+ * a manga/novel source title can masquerade as a separately catalogued anime and create a
+ * false wrong-sibling result.  Refuse to score an old export rather than silently dropping
+ * those relations and making the picker look safer than it is.
+ */
+function assertCertifiedLibrarySchema (library, { requireMalUniverse = false } = {}) {
+  if (library?.schemaVersion !== LIBRARY_SCHEMA_VERSION) {
+    throw new Error(
+      `Library schema ${String(library?.schemaVersion || 'missing')} lacks typed relation evidence; ` +
+      're-export the corpus with --export before starting a certified benchmark.'
+    )
+  }
+  for (const entry of library?.entries || []) {
+    const id = Number(entry?.id)
+    if (!Number.isSafeInteger(id) || id <= 0) {
+      throw new Error(`Library AniList identity invalid for ${String(entry?.id ?? 'unknown')}; re-export before certification.`)
+    }
+    if (!CERTIFIED_MEDIA_STATUSES.has(String(entry?.mediaStatus || '').toUpperCase())) {
+      throw new Error(`Library media status invalid for AniList ${id}; re-export before certification.`)
+    }
+    if (!Array.isArray(entry?.relations?.edges)) {
+      throw new Error(`Library relations missing for AniList ${id}; re-export before certification.`)
+    }
+    for (const edge of entry.relations.edges) {
+      const node = edge?.node || {}
+      if (node?.id != null && !String(node.type || '').trim()) {
+        throw new Error(`Library relation type missing for AniList ${id}; re-export before certification.`)
+      }
+    }
+    const identity = entry?.malIdentityEvidence
+    if (identity == null) continue
+    if (
+      identity?.version !== 'ani-zip-mapping-v1' ||
+      !Number.isSafeInteger(Number(entry?.idMal)) || Number(entry.idMal) <= 0 ||
+      Number(identity.malId) !== Number(entry.idMal) ||
+      Number(identity.anilistId) !== id ||
+      identity.endpoint !== `${ANIZIP_MAPPINGS_ENDPOINT}?mal_id=${Number(entry.idMal)}` ||
+      identity.responseSha256 !== jsonSha256(identity.response) ||
+      Number(identity.response?.mappings?.anilist_id) !== id
+    ) {
+      throw new Error(`Library fallback MAL identity evidence invalid for AniList ${id}; re-export before certification.`)
+    }
+  }
+  const userListIssues = certifiedMALUserListIssues(library)
+  if (userListIssues.length) {
+    throw new Error(`Library MAL user-list evidence invalid (${userListIssues.slice(0, 4).join(', ')}); re-export before certification.`)
+  }
+  const universeIssues = certifiedTopMALUniverseIssues(library)
+  if (universeIssues.length) {
+    throw new Error(`Library MAL universe evidence invalid (${universeIssues.slice(0, 4).join(', ')}); re-export before certification.`)
+  }
+  if (requireMalUniverse && library?.malRanking == null) {
+    throw new Error('Library lacks the required pinned MAL-top universe evidence; re-export with export-mal-top before certification.')
+  }
+}
+
+/** Validate before a launcher resets or locks a corpus, then expose only non-secret scope facts. */
+function certifiedLibrarySummary (library, { requireMalUniverse = false } = {}) {
+  assertCertifiedLibrarySchema(library, { requireMalUniverse })
+  const entries = Array.isArray(library?.entries) ? library.entries : []
+  if (!entries.length) throw new Error('Certified library has no entries; re-export before certification.')
+  if (library?.count != null && Number(library.count) !== entries.length) {
+    throw new Error(`Library count ${String(library.count)} does not equal ${entries.length} entries; re-export before certification.`)
+  }
+  const malRows = library?.malRows == null ? null : Number(library.malRows)
+  if (malRows != null && (!Number.isSafeInteger(malRows) || malRows < entries.length)) {
+    throw new Error(`Library MAL universe ${String(library.malRows)} is invalid for ${entries.length} entries; re-export before certification.`)
+  }
+  const unmapped = Array.isArray(library?.unmappedMalIds) ? library.unmappedMalIds : []
+  if (malRows != null && unmapped.some((value) => !Number.isSafeInteger(Number(value)) || Number(value) <= 0)) {
+    throw new Error('Library contains invalid unmapped MAL identities; re-export before certification.')
+  }
+  return {
+    schemaVersion: library.schemaVersion,
+    entries: entries.length,
+    malRows,
+    unmappedMalIds: unmapped.length,
+    anilistMapped: Number.isFinite(Number(library?.anilistMapped)) ? Number(library.anilistMapped) : null,
+    anizipRecovered: Number.isFinite(Number(library?.anizipRecovered)) ? Number(library.anizipRecovered) : null
+  }
+}
+
 function sha256 (value) {
   return createHash('sha256').update(value).digest('hex')
+}
+
+function jsonSha256 (value) {
+  if (value === undefined) return null
+  try { return sha256(JSON.stringify(value)) } catch { return null }
+}
+
+function hasExactKeys (value, expected) {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return false
+  const actual = Object.keys(value)
+  return actual.length === expected.length && actual.every((key) => expected.includes(key))
+}
+
+function validCertifiedNoMapResolution (evidence, malId) {
+  const response = evidence?.response
+  const mappings = response?.mappings
+  return (
+    hasExactKeys(evidence, [
+      'version', 'endpoint', 'malId', 'outcome', 'anilistId', 'reason', 'responseSha256', 'response'
+    ]) &&
+    evidence?.version === 1 &&
+    evidence?.outcome === 'unmapped' &&
+    Number.isSafeInteger(evidence?.malId) && evidence.malId === malId &&
+    evidence?.endpoint === `${ANIZIP_MAPPINGS_ENDPOINT}?mal_id=${malId}` &&
+    evidence?.anilistId === null &&
+    evidence?.reason === 'ani_zip_no_valid_anilist_id' &&
+    evidence?.responseSha256 === jsonSha256(response) &&
+    mappings && typeof mappings === 'object' && !Array.isArray(mappings) &&
+    mappings.anilist_id == null
+  )
+}
+
+/**
+ * A user-list export is not ranked, but it still has a real denominator. Only apply this
+ * contract to the dedicated user exporter (or any generic library that declares its MAL
+ * list fields); ordinary AniList/year exports and the separate top-MAL contract remain
+ * unchanged.
+ */
+function certifiedMALUserListIssues (library) {
+  if (library?.malRanking != null) return []
+  const claimsUserMALList =
+    library?.viewer?.source === CERTIFIED_MAL_USER_VIEWER_SOURCE ||
+    library?.malUserList != null ||
+    library?.malRows != null ||
+    library?.malUnique != null
+  if (!claimsUserMALList) return []
+
+  const ledger = library?.malUserList
+  const sourceRows = ledger?.sourceRows
+  if (
+    ledger?.version !== CERTIFIED_MAL_USER_LIST_VERSION ||
+    ledger?.source !== CERTIFIED_MAL_USER_LIST_SOURCE ||
+    !Array.isArray(sourceRows) ||
+    ledger?.sourceRowsSha256 !== jsonSha256(sourceRows) ||
+    !Number.isSafeInteger(library?.malRows) ||
+    !Number.isSafeInteger(library?.malUnique) ||
+    !Number.isSafeInteger(library?.anilistMapped) ||
+    !Array.isArray(library?.unmappedMalIds) ||
+    Number(library.malRows) !== sourceRows?.length ||
+    Number(library.malUnique) !== sourceRows?.length
+  ) return ['mal_user_list_header_invalid']
+
+  const issues = []
+  const sourceByMalId = new Map()
+  for (let index = 0; index < sourceRows.length; index++) {
+    const row = sourceRows[index]
+    const malId = row?.malId
+    if (
+      !hasExactKeys(row, ['sourceIndex', 'malId', 'listStatus', 'progress']) ||
+      !Number.isSafeInteger(row?.sourceIndex) || row.sourceIndex !== index + 1 ||
+      !Number.isSafeInteger(malId) || malId <= 0 || sourceByMalId.has(malId) ||
+      !CERTIFIED_LIST_STATUSES.has(String(row?.listStatus || '').toUpperCase()) ||
+      !Number.isSafeInteger(row?.progress) || row.progress < 0
+    ) {
+      issues.push(`mal_user_source_row_invalid:${index + 1}`)
+      continue
+    }
+    sourceByMalId.set(malId, row)
+  }
+
+  const accountedMalIds = new Set()
+  const seenAniListIds = new Set()
+  for (const entry of library?.entries || []) {
+    const anilistId = Number(entry?.id)
+    const malId = entry?.idMal
+    const source = sourceByMalId.get(malId)
+    if (
+      !Number.isSafeInteger(anilistId) || anilistId <= 0 || seenAniListIds.has(anilistId) ||
+      !Number.isSafeInteger(malId) || !source || accountedMalIds.has(malId) ||
+      String(entry?.listStatus || '').toUpperCase() !== source.listStatus ||
+      !Number.isSafeInteger(entry?.progress) || entry.progress !== source.progress
+    ) {
+      issues.push(`mal_user_entry_partition_invalid:${entry?.id ?? 'unknown'}`)
+      continue
+    }
+    seenAniListIds.add(anilistId)
+    accountedMalIds.add(malId)
+  }
+  if (Number(library.anilistMapped) !== seenAniListIds.size) {
+    issues.push('mal_user_anilist_mapped_count_invalid')
+  }
+
+  const unmappedRows = library?.unmappedMalRows
+  if (!Array.isArray(unmappedRows)) return [...issues, 'mal_user_unmapped_rows_missing']
+  const unmappedIds = []
+  let priorSourceIndex = 0
+  for (const row of unmappedRows) {
+    const malId = row?.malId
+    const source = sourceByMalId.get(malId)
+    if (
+      !hasExactKeys(row, ['sourceIndex', 'malId', 'listStatus', 'progress', 'anizipResolution']) ||
+      !source || row.sourceIndex !== source.sourceIndex || row.sourceIndex <= priorSourceIndex ||
+      row.listStatus !== source.listStatus || row.progress !== source.progress ||
+      accountedMalIds.has(malId) || !validCertifiedNoMapResolution(row.anizipResolution, malId)
+    ) {
+      issues.push(`mal_user_unmapped_partition_invalid:${malId || 'unknown'}`)
+      continue
+    }
+    priorSourceIndex = row.sourceIndex
+    accountedMalIds.add(malId)
+    unmappedIds.push(malId)
+  }
+
+  const declaredUnmapped = library.unmappedMalIds
+  if (
+    declaredUnmapped.length !== unmappedIds.length ||
+    declaredUnmapped.some((malId, index) => !Number.isSafeInteger(malId) || malId !== unmappedIds[index])
+  ) {
+    issues.push('mal_user_unmapped_ids_mismatch')
+  }
+  if (library?.unresolvedMalRows != null && (!Array.isArray(library.unresolvedMalRows) || library.unresolvedMalRows.length !== 0)) {
+    issues.push('mal_user_unresolved_rows_present')
+  }
+  if (
+    accountedMalIds.size !== sourceRows.length ||
+    [...sourceByMalId.keys()].some((malId) => !accountedMalIds.has(malId))
+  ) {
+    issues.push('mal_user_list_not_exhaustively_partitioned')
+  }
+  return issues
+}
+
+/** Focused regression coverage for the non-ranked MAL user-list denominator contract. */
+function certifiedLibrarySelftest () {
+  const sourceRows = [
+    { sourceIndex: 1, malId: 101, listStatus: 'CURRENT', progress: 3 },
+    { sourceIndex: 2, malId: 202, listStatus: 'PLANNING', progress: 0 }
+  ]
+  const noMapResponse = { mappings: {} }
+  const noMapEvidence = {
+    version: 1,
+    endpoint: `${ANIZIP_MAPPINGS_ENDPOINT}?mal_id=202`,
+    malId: 202,
+    outcome: 'unmapped',
+    anilistId: null,
+    reason: 'ani_zip_no_valid_anilist_id',
+    responseSha256: jsonSha256(noMapResponse),
+    response: noMapResponse
+  }
+  const library = {
+    schemaVersion: LIBRARY_SCHEMA_VERSION,
+    viewer: { source: CERTIFIED_MAL_USER_VIEWER_SOURCE },
+    count: 1,
+    malRows: 2,
+    malUnique: 2,
+    anilistMapped: 1,
+    malUserList: {
+      version: CERTIFIED_MAL_USER_LIST_VERSION,
+      source: CERTIFIED_MAL_USER_LIST_SOURCE,
+      sourceRowsSha256: jsonSha256(sourceRows),
+      sourceRows
+    },
+    unmappedMalIds: [202],
+    unmappedMalRows: [{ ...sourceRows[1], anizipResolution: noMapEvidence }],
+    entries: [{
+      id: 1001,
+      idMal: 101,
+      mediaStatus: 'FINISHED',
+      listStatus: 'CURRENT',
+      progress: 3,
+      relations: { edges: [] }
+    }]
+  }
+  assert.deepEqual(certifiedMALUserListIssues(library), [])
+  assert.doesNotThrow(() => assertCertifiedLibrarySchema(library))
+  assert.deepEqual(certifiedLibrarySummary(library), {
+    schemaVersion: LIBRARY_SCHEMA_VERSION,
+    entries: 1,
+    malRows: 2,
+    unmappedMalIds: 1,
+    anilistMapped: 1,
+    anizipRecovered: null
+  })
+
+  const missingLedger = JSON.parse(JSON.stringify(library))
+  delete missingLedger.malUserList
+  assert.ok(certifiedMALUserListIssues(missingLedger).includes('mal_user_list_header_invalid'))
+
+  const missingNoMap = JSON.parse(JSON.stringify(library))
+  missingNoMap.unmappedMalRows = []
+  missingNoMap.unmappedMalIds = []
+  assert.ok(certifiedMALUserListIssues(missingNoMap).includes('mal_user_list_not_exhaustively_partitioned'))
+
+  const forgedNoMap = JSON.parse(JSON.stringify(library))
+  forgedNoMap.unmappedMalRows[0].anizipResolution.response.mappings.anilist_id = 303
+  forgedNoMap.unmappedMalRows[0].anizipResolution.responseSha256 = jsonSha256(
+    forgedNoMap.unmappedMalRows[0].anizipResolution.response
+  )
+  assert.ok(certifiedMALUserListIssues(forgedNoMap).includes('mal_user_unmapped_partition_invalid:202'))
+  assert.throws(() => assertCertifiedLibrarySchema(forgedNoMap), /MAL user-list evidence invalid/)
+  console.log('Certified library self-test: MAL user-list source and no-map partition guards passed')
+}
+
+/** Validate an exhaustive, source-pinned partition only for the top-MAL exporter schema. */
+function certifiedTopMALUniverseIssues (library) {
+  const ranking = library?.malRanking
+  if (ranking == null) return []
+  const issues = []
+  const rows = ranking?.sourceRows
+  if (
+    ranking?.version !== CERTIFIED_MAL_RANKING_VERSION ||
+    !['mal', 'jikan'].includes(ranking?.source) ||
+    ranking?.ordering !== 'members_desc' ||
+    !Array.isArray(rows) ||
+    !Number.isSafeInteger(Number(ranking?.requestedLimit)) ||
+    Number(ranking.requestedLimit) !== rows.length ||
+    Number(library?.limit) !== rows.length ||
+    Number(library?.malRows) !== rows.length ||
+    ranking?.sourceRowsSha256 !== jsonSha256(rows)
+  ) return ['mal_ranking_header_invalid']
+
+  const sourceById = new Map()
+  const sourceRanks = new Set()
+  for (let index = 0; index < rows.length; index++) {
+    const row = rows[index]
+    const id = Number(row?.malId)
+    const rank = Number(row?.rank)
+    if (!Number.isSafeInteger(id) || id <= 0 || sourceById.has(id) || rank !== index + 1 || sourceRanks.has(rank) ||
+        !Number.isFinite(Number(row?.members)) || Number(row.members) <= 0 ||
+        !String(row?.title || '').trim() || !String(row?.type || '').trim()) {
+      issues.push(`mal_source_row_invalid:${index + 1}`)
+      continue
+    }
+    sourceById.set(id, row)
+    sourceRanks.add(rank)
+  }
+  const accountedIds = new Set()
+  const accountedRanks = new Set()
+  for (const entry of library?.entries || []) {
+    const id = Number(entry?.idMal)
+    const rank = Number(entry?.malRank)
+    const source = sourceById.get(id)
+    if (!source || source.rank !== rank || Number(entry?.malMembers) !== Number(source.members) ||
+        String(entry?.malType || '') !== String(source.type || '') || accountedIds.has(id) || accountedRanks.has(rank)) {
+      issues.push(`mal_entry_partition_invalid:${entry?.id ?? 'unknown'}`)
+      continue
+    }
+    accountedIds.add(id)
+    accountedRanks.add(rank)
+  }
+  const unmappedRows = library?.unmappedMalRows
+  if (!Array.isArray(unmappedRows)) return [...issues, 'mal_unmapped_rows_missing']
+  const unmappedIds = []
+  for (const row of unmappedRows) {
+    const id = Number(row?.malId)
+    const rank = Number(row?.rank)
+    const source = sourceById.get(id)
+    const evidence = row?.anizipResolution
+    const evidenceHash = jsonSha256(evidence?.response)
+    if (!source || source.rank !== rank || Number(row?.members) !== Number(source.members) ||
+        String(row?.title || '') !== String(source.title || '') || String(row?.type || '') !== String(source.type || '') ||
+        accountedIds.has(id) || accountedRanks.has(rank) ||
+        evidence?.version !== 1 || evidence?.outcome !== 'unmapped' || Number(evidence?.malId) !== id ||
+        evidence?.endpoint !== `${ANIZIP_MAPPINGS_ENDPOINT}?mal_id=${id}` || evidence?.anilistId != null ||
+        evidence?.reason !== 'ani_zip_no_valid_anilist_id' || evidence?.responseSha256 !== evidenceHash ||
+        Number(evidence?.response?.mappings?.anilist_id) > 0) {
+      issues.push(`mal_unmapped_partition_invalid:${id || 'unknown'}`)
+      continue
+    }
+    accountedIds.add(id)
+    accountedRanks.add(rank)
+    unmappedIds.push(id)
+  }
+  const declaredUnmapped = Array.isArray(library?.unmappedMalIds) ? library.unmappedMalIds.map(Number) : []
+  if (declaredUnmapped.length !== unmappedIds.length || declaredUnmapped.some((id, index) => id !== unmappedIds[index])) {
+    issues.push('mal_unmapped_ids_mismatch')
+  }
+  if (accountedIds.size !== rows.length || accountedRanks.size !== rows.length ||
+      [...sourceById.keys()].some((id) => !accountedIds.has(id)) ||
+      [...sourceRanks].some((rank) => !accountedRanks.has(rank))) {
+    issues.push('mal_universe_not_exhaustively_partitioned')
+  }
+  return issues
 }
 
 function sha256File (file) {
@@ -3532,6 +5757,16 @@ function sha256File (file) {
 // surface as well as recording the clean Git tree.
 const BENCHMARK_SOURCE_FILES = [
   '.local/scripts/library-search-audit.mjs',
+  '.local/scripts/strict-autograb-transport.mjs',
+  '.local/scripts/strict-relations-artifact.mjs',
+  '.local/scripts/strict-benchmark-lock.mjs',
+  '.local/scripts/export-mal-top.mjs',
+  '.local/scripts/export-mal-user.mjs',
+  '.local/scripts/anilist-auth.mjs',
+  '.local/scripts/ui-stub.mjs',
+  // The launch command defines the source/export/reset contract that the report attests.
+  '.local/scripts/run-top-coverage.ps1',
+  '.local/scripts/run-top-coverage-frozen.ps1',
   // `probe-gates` is deliberately ignored from Git, so `git status` alone cannot notice a
   // mid-run edit. Keep it and its two result-classification/harness companions in the same
   // before-and-after source fingerprint.
@@ -3548,9 +5783,14 @@ const BENCHMARK_SOURCE_FILES = [
   'scripts/seasonal-benchmark-report.mjs',
   'package.json',
   'pnpm-lock.yaml',
+  'common/modules/seasonal/defaults.js',
+  'common/modules/seasonal/settings.js',
+  'common/modules/settings.js',
+  'common/modules/networking.js',
   'common/modules/seasonal/grab/titleNormalize.js',
   'common/modules/seasonal/grab/showAliases.js',
   'common/modules/seasonal/grab/episodeMapping.js',
+  'common/modules/seasonal/grab/airing.js',
   'common/modules/seasonal/grab/baselineOrSearch.js',
   'common/modules/seasonal/grab/resolve.js',
   'common/modules/seasonal/grab/filters.js',
@@ -3558,21 +5798,50 @@ const BENCHMARK_SOURCE_FILES = [
   'common/modules/seasonal/grab/sortEngine.js',
   'common/modules/seasonal/grab/pick.js',
   'common/modules/seasonal/grab/mergeByHash.js',
+  'common/modules/seasonal/grab/cascadeSearch.js',
+  'common/modules/seasonal/grab/client.js',
+  'common/modules/seasonal/grab/workQueue.js',
+  'common/modules/seasonal/grab/relations.js',
+  'common/modules/seasonal/grab/searchQueries.js',
+  'common/modules/seasonal/grab/simpleSearchQueries.js',
+  'common/modules/seasonal/grab/nsfwHosts.js',
+  'common/modules/seasonal/grab/hashRematch.js',
+  'common/modules/seasonal/grab/fansubTier.js',
+  'common/modules/seasonal/grab/fansubGroups.js',
+  'common/modules/seasonal/grab/fansubGroups.json',
+  'common/modules/seasonal/grab/groupAffinity.js',
+  'common/modules/seasonal/grab/groupFold.js',
+  'common/modules/seasonal/grab/episodeField.js',
+  'common/modules/seasonal/grab/officialUpload.js',
+  'common/modules/seasonal/grab/releaseQuality.js',
+  'common/modules/seasonal/grab/hydrateSeeders.js',
+  'common/modules/seasonal/grab/usenetReady.js',
+  'common/modules/seasonal/grab/variety.js',
   'common/modules/seasonal/grab/torrentId.js',
   'common/modules/seasonal/grab/curatedSize.js',
   'common/modules/seasonal/grab/deliveryPlan.js',
   'common/modules/seasonal/grab/benchmarkVerifier.js',
+  // `verifyBenchmarkTorrentManifest` replays the worker's all-files executable/script veto.
+  // A source change here changes whether a selected torrent can be certified.
+  'common/modules/torrentSafety.js',
   'common/modules/seasonal/grab/enqueue.js',
+  'common/modules/seasonal/grab/torrentPayload.js',
   'common/modules/anime/anitomyParse.js',
+  'common/modules/anime/anitomyGroup.js',
+  'common/modules/anime/anime.js',
+  'common/modules/anime/seadex.js',
+  'common/modules/anime/releaseLanguage.js',
   'common/modules/anime/episodeFromName.js',
   'common/modules/anime/videoFiles.js',
   'common/modules/torrent.js',
+  'common/modules/library/lists.js',
   'common/modules/util.js',
   'electron/src/main/seasonal/torrentioParse.js',
   'electron/src/main/seasonal/animetoshoParse.js',
   'electron/src/main/seasonal/nyaaHtmlParse.js',
   'electron/src/main/seasonal/tokyotoshoParse.js',
   'electron/src/main/seasonal/tsukihimeParse.js',
+  'common/modules/bridge.js',
   'electron/src/preload/preload.js',
   'client/core/webtorrent.js'
 ]
@@ -3585,7 +5854,22 @@ function gitOutput (args) {
   }
 }
 
-function currentBenchmarkProvenance (libraryPath, library) {
+function benchmarkScopeForMode (mode) {
+  return mode === 'modal-discovery-diagnostic'
+    ? MODAL_DISCOVERY_SCOPE
+    : STRICT_AUTOGRAB_SCOPE
+}
+
+/**
+ * Return the immutable provenance for one certified corpus.
+ *
+ * `runtimeClock` is deliberately an argument rather than a hidden call to `Date.now()`.
+ * The first process captures it and a resumed process installs the manifest's exact value
+ * before it derives either targets or the provenance fingerprint.  Otherwise a checkpoint
+ * taken around midnight (or after a remake-year boundary) could mix two different picker
+ * decisions beneath one apparently stable run manifest.
+ */
+function currentBenchmarkProvenance (libraryPath, library, mode = 'strict-autograb', runtimeClock = strictRuntimeClockSnapshot()) {
   // The year table normally lives under ignored `.local`, so it needs an explicit entry in
   // the source fingerprint whenever it exists. Record absence too: creating it halfway
   // through a run is a source change just like editing a tracked matcher module.
@@ -3602,14 +5886,28 @@ function currentBenchmarkProvenance (libraryPath, library) {
   const gitHead = gitOutput(['rev-parse', 'HEAD'])
   const gitStatus = gitOutput(['status', '--porcelain=v1'])
   const sourceTreeSha256 = sha256(JSON.stringify(sourceFiles))
+  const canonicalRuntimeClock = mode === 'strict-autograb' ? createStrictRuntimeClock(runtimeClock) : null
+  if (mode === 'strict-autograb' && !canonicalRuntimeClock) throw new Error('benchmark_runtime_clock_invalid')
   const immutable = {
-    version: 'benchmark-run-v2',
-    scope: BENCHMARK_SCOPE,
+    version: 'benchmark-run-v9',
+    scope: benchmarkScopeForMode(mode),
+    mode,
+    ...(mode === 'strict-autograb'
+      ? {
+          strictAutograbProfileVersion: STRICT_AUTOGRAB_PROFILE_VERSION,
+          strictAutograbReplayVersion: STRICT_AUTOGRAB_REPLAY_VERSION,
+          strictAutograbTransportVersion: STRICT_AUTOGRAB_TRANSPORT_VERSION,
+          strictAutograbDeliveryScope: STRICT_AUTOGRAB_DELIVERY_SCOPE,
+          strictAutograbPolicy: strictAutograbPolicy(),
+          runtimeClock: canonicalRuntimeClock
+        }
+      : {}),
     targetBuilderVersion: TARGET_BUILDER_VERSION,
     targetEvidenceVersion: TARGET_EVIDENCE_VERSION,
     library: {
       sha256: sha256File(libraryPath),
-      entries: Array.isArray(library?.entries) ? library.entries.length : 0
+      entries: Array.isArray(library?.entries) ? library.entries.length : 0,
+      schemaVersion: library?.schemaVersion || null
     },
     sources: {
       gitHead,
@@ -3639,11 +5937,25 @@ function prepareCertifiedRunManifest (args, library) {
   // One-off probes are development diagnostics; a corpus/batch is a public-measurement
   // candidate and must have frozen provenance from its first row onward.
   if (!(args.probeAll || args.probeBatch > 0)) return null
-  const current = currentBenchmarkProvenance(args.library, library)
+  if (args.mode !== 'strict-autograb') {
+    throw new Error('modal-discovery-diagnostic cannot create a certified corpus; use --mode strict-autograb.')
+  }
+  certifiedLibrarySummary(library, { requireMalUniverse: args.requireMalUniverse })
+  // Read/install a checkpoint's clock *before* calculating its provenance.  The exact
+  // clock is part of the fingerprint, so an invalid/missing legacy clock cannot be quietly
+  // replaced by this process's wall clock on resume.
+  const existing = readRunManifest(args.progress)
+  if (existing) {
+    const installed = createStrictRuntimeClock(existing.runtimeClock)
+    if (!installed || JSON.stringify(installed) !== JSON.stringify(existing.runtimeClock)) {
+      throw new Error('Benchmark manifest has an invalid or non-canonical runtime clock; start a fresh certified corpus.')
+    }
+    setStrictRuntimeClock(installed)
+  }
+  const current = currentBenchmarkProvenance(args.library, library, args.mode, strictRuntimeClockSnapshot())
   if (!current.sources.gitHead || !current.sources.cleanGitTree) {
     throw new Error('Refusing a benchmark corpus from a dirty or non-Git source tree. Commit/stash changes and run from a clean pinned worktree.')
   }
-  const existing = readRunManifest(args.progress)
   if (existing) {
     if (existing.fingerprint !== current.fingerprint) {
       throw new Error('Benchmark provenance differs from the existing corpus. Use a new progress directory or --reset; never resume across source/library changes.')
@@ -3657,7 +5969,12 @@ function prepareCertifiedRunManifest (args, library) {
 
 function assertRunManifestStillCurrent (manifest, args, library) {
   if (!manifest) return
-  const current = currentBenchmarkProvenance(args.library, library)
+  const manifestClock = createStrictRuntimeClock(manifest.runtimeClock)
+  if (!manifestClock || JSON.stringify(manifestClock) !== JSON.stringify(manifest.runtimeClock) ||
+    JSON.stringify(strictRuntimeClockSnapshot()) !== JSON.stringify(manifestClock)) {
+    throw new Error('Benchmark runtime clock changed or is invalid while the corpus was running. Stop here; resume only from the original pinned clock.')
+  }
+  const current = currentBenchmarkProvenance(args.library, library, args.mode, manifestClock)
   if (!current.sources.cleanGitTree || current.fingerprint !== manifest.fingerprint) {
     throw new Error('Benchmark source changed while the corpus was running. Stop here; resume only from the original clean source state or start a new corpus.')
   }
@@ -3676,7 +5993,42 @@ async function main () {
     await metadataResolverSelftest()
     return
   }
-  fs.mkdirSync(args.progress, { recursive: true })
+  if (args.strictRuntimeCacheSelftest) {
+    await strictRuntimeCacheSelftest()
+    return
+  }
+  if (args.certifiedLibrarySelftest) {
+    certifiedLibrarySelftest()
+    return
+  }
+  // A launcher calls this standalone before it opens a watcher or grants --reset authority.
+  // Keep it side-effect free so a stale/legacy library cannot archive a resumable corpus just
+  // before the strict runner correctly discovers that it is unfit for certification.
+  if (args.validateCertifiedLibrary) {
+    console.log(JSON.stringify(certifiedLibrarySummary(loadLibrary(args.library), {
+      requireMalUniverse: args.requireMalUniverse
+    })))
+    return
+  }
+  // Resolve a default year-export directory before taking the lock. All later state writes
+  // must be covered by the lock that names their real directory.
+  const yearCoverage = resolveYearCoveragePaths(args)
+  if (args.mode === 'strict-autograb' && (args.probeAll || args.probeBatch > 0)) {
+    // Defense in depth for callers that do not use the PowerShell launchers: schema/input
+    // validation must precede reset/archive as well as manifest creation later in the run.
+    certifiedLibrarySummary(loadLibrary(args.library), { requireMalUniverse: args.requireMalUniverse })
+  }
+  const benchmarkLock = acquireStrictBenchmarkLock(args.progress, {
+    command: process.argv.slice(2).join(' '),
+    mode: args.mode
+  })
+  const releaseBenchmarkLockOnSignal = () => {
+    benchmarkLock.release()
+    process.exit(130)
+  }
+  process.once('SIGINT', releaseBenchmarkLockOnSignal)
+  process.once('SIGTERM', releaseBenchmarkLockOnSignal)
+  try {
 
   if (args.reset) {
     // Archive rather than leave behind: stale probe-*.json from an earlier run look
@@ -3686,7 +6038,7 @@ async function main () {
       // Raw `.torrent` evidence belongs to the exact probe set it authenticated. Leaving it
       // in place after --reset is not a correctness hole (the raw-byte hash still has to
       // match), but it obscures provenance and can make a later audit look like one run.
-      const evidenceDirs = ['selected-torrent-metadata']
+      const evidenceDirs = ['selected-torrent-metadata', 'selected-torrent-metadata-index', 'evidence']
         .filter((name) => fs.existsSync(path.join(args.progress, name)))
       const evidenceFiles = [TORRENT_MANIFEST_CACHE_FILE]
         .filter((name) => fs.existsSync(path.join(args.progress, name)))
@@ -3699,13 +6051,15 @@ async function main () {
         console.log(`Archived ${stale.length} probe files, ${evidenceDirs.length} evidence directories and ${evidenceFiles.length} evidence caches -> ${path.basename(dir)}`)
       }
     } catch (e) {
-      console.warn('probe archive failed:', e?.message || e)
+      // A partial archive makes a later report indistinguishable from a blended old/new
+      // corpus. Stop before deleting derived views or launching a new run.
+      throw new Error('probe archive failed: ' + String(e?.message || e))
     }
     // These are derived views of the archived probe set. Leaving one behind is enough for a
     // dashboard or report to blend the old run into the new one.
     for (const file of [
       'catalog.json', 'entries.jsonl', 'benchmark-manifest.json', 'probe-index.json',
-      'stats.jsonl', 'stats-latest.json', 'PROGRESS.md',
+      'stats.jsonl', 'stats-latest.json', 'live-now.json', 'PROGRESS.md',
       // A prior READY report beside a reset / partial probe corpus is worse than no report:
       // it looks current in the launcher directory even though its evidence was archived.
       'benchmark-verification-report.json', 'probe-all.log'
@@ -3736,17 +6090,8 @@ async function main () {
   }
 
   if (args.exportYears) {
-    const range = parseYearRange(args.exportYears)
-    const mode = yearFormatMode(args)
-    // Keep year-coverage artifacts out of the personal-library audit dir so a
-    // --probe-all here cannot clobber the existing 3360-entry catalog/probes.
-    const defaultLibrary = path.join(DEFAULT_PROGRESS, 'library-tv.json')
-    if (path.resolve(args.library) === path.resolve(defaultLibrary) &&
-        path.resolve(args.progress) === path.resolve(DEFAULT_PROGRESS)) {
-      const dirSuffix = mode === 'tv' ? String(range.start) : `${range.start}-${mode}`
-      args.progress = path.join(ROOT, 'downloads', `year-coverage-${dirSuffix}`)
-      args.library = path.join(args.progress, `library-${range.start}-${range.end}-${mode}.json`)
-      fs.mkdirSync(args.progress, { recursive: true })
+    const { range, mode, automaticDirectory } = yearCoverage || resolveYearCoveragePaths(args)
+    if (automaticDirectory) {
       console.log(`Using year-coverage progress dir → ${args.progress}`)
     }
     const token = readToken()
@@ -3786,7 +6131,13 @@ async function main () {
   async function probeAndSave (entry, opts = {}) {
     assertRunManifestStillCurrent(runManifest, args, lib)
     const prev = catalog.entries[String(entry.id)]
-    const result = await probeEntry(entry, { dry: args.dry, resolveMedia, progressDir: args.progress })
+    const result = await probeEntry(entry, {
+      dry: args.dry,
+      resolveMedia,
+      progressDir: args.progress,
+      mode: args.mode,
+      runManifestFingerprint: runManifest ? runManifest.fingerprint : null
+    })
     assertRunManifestStillCurrent(runManifest, args, lib)
     if (runManifest?.fingerprint) result.runManifestFingerprint = runManifest.fingerprint
     if (opts.keepFixed && prev?.status === 'fixed' && result.status === 'ok') {
@@ -3879,12 +6230,17 @@ Re-probe complete - now ok=${nowOk} still-missing=${stillMissing}`)
       return
     }
   } else {
-    console.log('Usage: --export | --export-years <2020-now> | --reset | --probe-next | --probe-id <id> | --probe-batch <n> | --probe-all | --status | --metadata-resolver-selftest')
+    console.log('Usage: --export | --export-years <2020-now> | --reset | --probe-next | --probe-id <id> | --probe-batch <n> | --probe-all | --status | --mode strict-autograb|modal-discovery-diagnostic | --validate-certified-library | --metadata-resolver-selftest | --strict-runtime-cache-selftest | --certified-library-selftest')
     return
   }
 
   const result = await probeAndSave(entry, { keepFixed: true })
   process.exitCode = result.status === 'ok' || result.status === 'fixed' ? 0 : 2
+  } finally {
+    process.removeListener('SIGINT', releaseBenchmarkLockOnSignal)
+    process.removeListener('SIGTERM', releaseBenchmarkLockOnSignal)
+    benchmarkLock.release()
+  }
 }
 
 main().catch((e) => {

@@ -60,6 +60,10 @@ let folded = foldedSet([...FANSUB_GROUPS])
 let shows = FANSUB_SHOWS
 let fetchedAt = 0
 let fetchPromise = null
+// A host timeout can leave an older refresh promise settling after a strict audit has reset
+// its cache. Every asynchronous write is revision-bound so that old response can never
+// repopulate memory or localStorage for the next independent target.
+let cacheRevision = 0
 
 /**
  * Is this release group a known fansub group?
@@ -190,12 +194,16 @@ export async function ensureFansubGroups (opts = {}) {
   }
   if (fetchPromise) return fetchPromise
 
+  const startedAtRevision = cacheRevision
   fetchPromise = (async () => {
     try {
       const res = await fetch(FANSUB_URL, { cache: 'no-cache' })
       if (!res.ok) throw new Error(`HTTP ${res.status}`)
       const payload = await res.json()
       if (!isValidFansubPayload(payload)) throw new Error('malformed payload')
+      if (startedAtRevision !== cacheRevision) {
+        return { groups: folded.size, source: /** @type {const} */ ('seed') }
+      }
       apply(payload)
       fetchedAt = Date.now()
       try {
@@ -205,6 +213,9 @@ export async function ensureFansubGroups (opts = {}) {
       return { groups: folded.size, source: /** @type {const} */ ('network') }
     } catch (e) {
       debug('fansub refresh failed, keeping committed list', e)
+      if (startedAtRevision !== cacheRevision) {
+        return { groups: folded.size, source: /** @type {const} */ ('seed') }
+      }
       if (local) {
         apply(local.payload)
         fetchedAt = local.fetchedAt || Date.now()
@@ -213,7 +224,8 @@ export async function ensureFansubGroups (opts = {}) {
       // Committed seed is already in force — nothing to restore, and nothing is lost.
       return { groups: folded.size, source: /** @type {const} */ ('seed') }
     } finally {
-      fetchPromise = null
+      // Do not erase a newer request slot installed after a reset.
+      if (startedAtRevision === cacheRevision) fetchPromise = null
     }
   })()
 
@@ -226,11 +238,13 @@ export async function ensureFansubGroups (opts = {}) {
  * find that cache on the next failure path and never reach the seed.
  */
 export function resetFansubGroupsForTest () {
+  cacheRevision++
   folded = foldedSet([...FANSUB_GROUPS])
   shows = FANSUB_SHOWS
   fetchedAt = 0
   fetchPromise = null
-  try {
-    localStorage.removeItem(CACHE_KEY)
-  } catch (_) {}
+  if (!globalThis.localStorage || typeof globalThis.localStorage.removeItem !== 'function') {
+    throw new Error('fansub_cache_storage_unavailable')
+  }
+  localStorage.removeItem(CACHE_KEY)
 }

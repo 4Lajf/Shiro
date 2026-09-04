@@ -19,10 +19,11 @@ import {
 } from './titleNormalize.js'
 import { allowedSearchEpisodes } from './episodeMapping.js'
 import { isVideoFilePath } from '../../anime/videoFiles.js'
+import { findDangerousTorrentFiles } from '../../torrentSafety.js'
 
-export const BENCHMARK_VERIFIER_VERSION = 'strict-title-v4'
+export const BENCHMARK_VERIFIER_VERSION = 'strict-title-v6'
 /** Proof derived from the immutable `info` dictionary and its actual file list. */
-export const BENCHMARK_FILE_VERIFIER_VERSION = 'strict-file-v4'
+export const BENCHMARK_FILE_VERIFIER_VERSION = 'strict-file-v7'
 /** Raw `.torrent` evidence is retained so reports can re-derive the saved file manifest. */
 export const BENCHMARK_TORRENT_EVIDENCE_VERSION = 'torrent-evidence-v1'
 
@@ -30,6 +31,29 @@ const GENERIC_TITLE_WORDS = new Set([
   'a', 'an', 'the', 'anime', 'animation', 'episode', 'episodes', 'film', 'movie',
   'ova', 'oad', 'ona', 'part', 'season', 'series', 'special', 'specials', 'tv'
 ])
+
+// Keep the strict oracle independent from `resolve.js`, but mirror the narrow production
+// remake veto exactly. A title-perfect modern simulcast is not evidence for a finished
+// decades-old target with the same name; the frozen evaluation year keeps that conclusion
+// stable when a report is replayed after New Year.
+const BENCHMARK_SIMULCAST_SOURCE_RE =
+  /\b(?:WEB(?:-?DL|Rip)?|AMZN|Amazon|CR|Crunchyroll|NF|Netflix|HIDIVE|Funimation|VRV|Disney\+?|ADN|B-?Global|iQ(?:iyi)?|Bilibili)\b/i
+const BENCHMARK_WEEKLY_RELEASE_RE = /[[(]\s*weekly\s*[\])]/i
+const BENCHMARK_DISC_SOURCE_RE = /\b(?:BD|BDRip|Blu-?Ray|Remux|DVD|DVDRip|LD|LaserDisc)\b/i
+
+function benchmarkRecencyMismatchedRemake (releaseTitle, target, { minGapYears = 8 } = {}) {
+  if (target?.airing !== false) return false
+  const year = Number(target?.year)
+  if (!Number.isFinite(year) || year <= 0) return false
+  const frozenYear = Number(target?.evaluationYear)
+  const evaluationYear = Number.isFinite(frozenYear) && frozenYear > 0
+    ? Math.trunc(frozenYear)
+    : new Date().getFullYear()
+  if (evaluationYear - year < minGapYears) return false
+  const title = String(releaseTitle || '')
+  if (BENCHMARK_DISC_SOURCE_RE.test(title)) return false
+  return BENCHMARK_SIMULCAST_SOURCE_RE.test(title) || BENCHMARK_WEEKLY_RELEASE_RE.test(title)
+}
 
 function titleWords (title) {
   return String(title || '')
@@ -152,11 +176,15 @@ function releaseIdentityKeyForTarget (releaseTitle, target) {
   return identityKeyForTarget(releaseIdentityHeadline(releaseTitle), target)
 }
 
-const TECHNICAL_BRACKET_TOKEN = /^(?:\d{3,4}p|\d{1,2}bit|\d+(?:\.\d+)?|bd|bdrip|bluray|web|webrip|webdl|dl|dvd|remux|complete|batch|collection|v\d+|x26[45]|h\.?(?:26[45])|hevc|av1|avc|aac|flac|opus|mp3|dual|multi|audio|eng|english|jpn|japanese|ita|italian|spa|spanish|ger|german|fre|french|sub(?:title)?s?|dub(?:bed)?|lossless|hi10|hdr|dv|10bit|8bit|cc|uncensored|censored|proper|repack|fix|crc)$/i
+const TECHNICAL_BRACKET_TOKEN = /^(?:\d{3,4}p|\d{1,2}bit|\d+(?:\.\d+)?|bd|bdrip|bluray|web|webrip|webdl|dl|dvd|remux|complete|batch|collection|v\d+|x26[45]|h\.?(?:26[45])|hevc|av1|avc|aac|flac|opus|mp3|dual|multi|multiple|audio|eng|english|jpn|japanese|ita|italian|spa|spanish|ger|german|fre|french|sub(?:title)?s?|dub(?:bed)?|lossless|hi10|hdr|dv|10bit|8bit|cc|uncensored|censored|proper|repack|fix|crc)$/i
 
 function isTechnicalBracketContent (value) {
   const text = String(value || '').trim()
   if (!text) return true
+  // Scene file names commonly end with an eight-character CRC (`[AB5B4E86]`). It commits
+  // to neither show nor season, so treating it as a hidden work title made a manifest's
+  // exact `Show S01E01` path needlessly ambiguous.
+  if (/^[a-f0-9]{8}$/i.test(text)) return true
   const tokens = text.match(/[\p{L}\p{N}.]+/gu) || []
   return tokens.length > 0 && tokens.every((token) => TECHNICAL_BRACKET_TOKEN.test(token))
 }
@@ -434,6 +462,9 @@ export function verifyBenchmarkCandidate (candidate, target) {
   const releaseYears = explicitTitleYears(title)
 
   if (sibling) conflicts.push(`wrong_sibling${sibling.id ? `:${sibling.id}` : ''}`)
+  if (!candidate?.seadex && benchmarkRecencyMismatchedRemake(title, target)) {
+    conflicts.push('recency_mismatch')
+  }
   if (!seasonSpan && punctuationSeasonMismatch(releaseIdentityHeadline(title), allTargetTitles(target))) {
     conflicts.push('wrong_punctuation_season')
   }
@@ -797,6 +828,56 @@ function materialUncertainties (verification, opts = {}) {
   ))]
 }
 
+/** A package title may name a sibling while genuinely contain more than one season. */
+function onlySiblingConflicts (verification) {
+  const conflicts = Array.isArray(verification?.conflicts) ? verification.conflicts : []
+  return conflicts.length > 0 && conflicts.every((conflict) => /^wrong_sibling(?::\d+)?$/.test(conflict))
+}
+
+/** A broad pack is not itself proof, but it is the only scope in which a sibling can coexist. */
+function multiSeasonPackCoversTarget (verification, target) {
+  const wantedSeason = benchmarkSeasonHint(target)
+  const span = verification?.seasonSpan
+  return !!verification?.isPack &&
+    Number.isFinite(wantedSeason) && wantedSeason > 0 &&
+    Number.isFinite(span?.lo) && Number.isFinite(span?.hi) && span.lo < span.hi &&
+    wantedSeason >= span.lo && wantedSeason <= span.hi
+}
+
+/**
+ * A provider path may choose a file, but it cannot manufacture file identity. This asks for
+ * both facts: one raw, path-confirmed selected file and literal target/season/episode proof
+ * from that file name itself.
+ */
+function selectedFileIndependentlyProvesTarget (file, target) {
+  const wantedSeason = benchmarkSeasonHint(target)
+  const allowed = new Set(allowedSearchEpisodes(target).filter((n) => Number.isFinite(n) && n > 0))
+  if (!Number.isFinite(wantedSeason) || wantedSeason < 1 || !allowed.size) return false
+  const readings = [file?.verification?.pathVerification, file?.verification?.basenameVerification].filter(Boolean)
+  return readings.some((reading) =>
+    reading.verdict === 'verified' &&
+    !!reading.matchedAlias &&
+    Number(reading.statedSeason) === wantedSeason &&
+    Number.isFinite(reading.statedEpisode) && allowed.has(Number(reading.statedEpisode))
+  )
+}
+
+/**
+ * Resolve a headline-only sibling contradiction only with stronger, immutable file evidence.
+ * This is intentionally narrower than a title override: a wrong season, a wrong file path,
+ * a whole-pack selection, multiple selected videos, or a generic provider hint still vetoes.
+ */
+function resolvedPackageSiblingConflicts (candidateVerification, manifestVerification, selectedVideo, target, opts = {}) {
+  if (opts.wholePackFallback || !opts.usedFileIndexHint || opts.fileIndexHintStatus !== 'path_confirmed_video_index') return []
+  if (selectedVideo.length !== 1 || !selectedFileIndependentlyProvesTarget(selectedVideo[0], target)) return []
+  const scoped = [candidateVerification, manifestVerification]
+    .filter((verification) => Array.isArray(verification?.conflicts) && verification.conflicts.length)
+  if (!scoped.length || !scoped.every((verification) =>
+    onlySiblingConflicts(verification) && multiSeasonPackCoversTarget(verification, target)
+  )) return []
+  return scoped.flatMap((verification) => verification.conflicts)
+}
+
 /**
  * Independently verify the actual files the torrent client will be asked to download.
  *
@@ -834,6 +915,10 @@ export function verifyBenchmarkTorrentManifest (candidate, target, manifest, opt
       manifestName: null,
       fileCount: 0,
       videoFileCount: 0,
+      // The desktop torrent worker cannot make this check until it receives metadata.  A
+      // missing manifest is already non-certifying; preserve that distinct fact so a report
+      // never misstates it as a clean safety pass.
+      torrentSafety: { verdict: 'unavailable', dangerousFiles: [] },
       selectedFileIndexes: [],
       selectedFiles: [],
       usedFileIndexHint,
@@ -851,18 +936,22 @@ export function verifyBenchmarkTorrentManifest (candidate, target, manifest, opt
     ? verifyBenchmarkCandidate({ title: manifestName, isPack: true, infoHash: manifestInfoHash || undefined }, target)
     : null
   const videoFileCount = files.filter((file) => isVideoFilePath(file.path)).length
+  // This is the same all-files veto `TorrentWorker.enforceTorrentSafety` applies before it
+  // stages anything.  It intentionally examines the complete immutable tree, not merely the
+  // selected video: a torrent with a correct episode plus `setup.exe` is not a delivery the
+  // app will accept, even if its file-selection plan would leave the executable deselected.
+  const dangerousFiles = [...new Set(findDangerousTorrentFiles(files.map((file) => file.path)))]
+  const torrentSafety = {
+    verdict: dangerousFiles.length ? 'rejected' : 'accepted',
+    dangerousFiles
+  }
 
   if (!expectedInfoHash) uncertainties.push('candidate_infohash_unavailable')
   if (!manifestInfoHash) conflicts.push('manifest_infohash_invalid')
   else if (expectedInfoHash && manifestInfoHash !== expectedInfoHash) conflicts.push('infohash_mismatch')
   if (!files.length) conflicts.push('manifest_has_no_files')
   if (!videoFileCount) conflicts.push('manifest_has_no_video_files')
-  if (candidateVerification.verdict === 'contradicted') {
-    conflicts.push(...candidateVerification.conflicts.map((conflict) => `candidate_${conflict}`))
-  }
-  if (manifestVerification?.verdict === 'contradicted') {
-    conflicts.push(...manifestVerification.conflicts.map((conflict) => `manifest_${conflict}`))
-  }
+  if (dangerousFiles.length) conflicts.push('torrent_safety_dangerous_files')
   if (!selectedFileIndexes.length) uncertainties.push('delivery_selected_no_files')
   if (wholePackFallback) uncertainties.push('delivery_whole_pack_fallback')
   if (usedFileIndexHint) {
@@ -902,6 +991,29 @@ export function verifyBenchmarkTorrentManifest (candidate, target, manifest, opt
   }
 
   const selectedVideo = selectedFiles.filter((file) => file.video)
+  const resolvedSiblingConflicts = resolvedPackageSiblingConflicts(
+    candidateVerification,
+    manifestVerification,
+    selectedVideo,
+    target,
+    { wholePackFallback, usedFileIndexHint, fileIndexHintStatus }
+  )
+  if (candidateVerification.verdict === 'contradicted') {
+    const unresolved = candidateVerification.conflicts.filter((conflict) => !resolvedSiblingConflicts.includes(conflict))
+    conflicts.push(...unresolved.map((conflict) => `candidate_${conflict}`))
+  }
+  if (manifestVerification?.verdict === 'contradicted') {
+    const unresolved = manifestVerification.conflicts.filter((conflict) => !resolvedSiblingConflicts.includes(conflict))
+    conflicts.push(...unresolved.map((conflict) => `manifest_${conflict}`))
+  }
+  if (resolvedSiblingConflicts.length) {
+    // A path-confirmed hint is normally only an indexer claim. Here the selected file's own
+    // literal identity independently verifies the target, so retaining that generic warning
+    // would make the exact same immutable evidence permanently non-certifying.
+    const hintWarning = 'delivery_indexer_file_hint_episode_mapping_unverified'
+    const hintIndex = uncertainties.indexOf(hintWarning)
+    if (hintIndex >= 0) uncertainties.splice(hintIndex, 1)
+  }
   const wantedSeason = benchmarkSeasonHint(target)
   const explicitExtraIdentityProven = targetIsExtra(target) && selectedVideo.length > 0 &&
     selectedVideo.every((file) => hasExpectedExtraMarker(file.path, target))
@@ -960,12 +1072,14 @@ export function verifyBenchmarkTorrentManifest (candidate, target, manifest, opt
     manifestName,
     fileCount: files.length,
     videoFileCount,
+    torrentSafety,
     selectedFileIndexes,
     selectedFiles,
     usedFileIndexHint,
     fileIndexHintStatus,
     candidateVerification,
     manifestVerification,
+    resolvedPackageSiblingConflicts: resolvedSiblingConflicts,
     conflicts: [...new Set(conflicts)],
     uncertainties: [...new Set(uncertainties)]
   }

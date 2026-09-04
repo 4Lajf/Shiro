@@ -99,6 +99,7 @@ import {
 import { allowedSearchEpisodes, extrasParentMedia, mappedEpisodeFromMappings, preferredSearchEpisode, resolveAbsoluteEpisodeForTarget, resolveExtrasParentSeasonHint, resolveSeasonHint, resolveTvSlotEpisodeForTarget, installmentAbsoluteRange, sumPrequelEpisodes, priorPartOffset } from './episodeMapping.js'
 import { verifyBenchmarkAccepts, verifyBenchmarkCandidate, verifyBenchmarkTorrentManifest, verifySeasonalRuntimeFileMapping } from './benchmarkVerifier.js'
 import { manifestFileIndexHintSelection, normalizeSeasonalRuntimeProof, normalizeSeasonalTargetReference, seasonalDeliveryPlan, seasonalManifestDeliverySelection, seasonalManifestIntentFileSelection, seasonalManifestTargetFileMappings, seasonalRuntimeProofForCandidate, seasonalWantedFileSelection, seasonalWholePackFallbackIsSafe } from './deliveryPlan.js'
+import { isHttpTorrentMetadataUrl } from './torrentId.js'
 import { DEFAULT_SEASONAL } from '../defaults.js'
 import { anitomyscript, explicitEpisodeFromTitle, isReleaseExtraTitle, parseReleaseTitle, applyIndexerMetadata } from '../../anime/anitomyParse.js'
 import { episodeFromFileName, episodesFromFileName, explicitEpisodesFromTitle, wantedEpisodeFileIndexes, isDedicatedJunkExtraTitle } from '../../anime/episodeFromName.js'
@@ -169,6 +170,7 @@ import {
   episodeSpanRank,
   episodesCovered,
   formatScoreBreakdown,
+  freshnessPoints,
   seedHealthPoints,
   sizeEfficiencyPoints,
   swarmIsWeak
@@ -1344,6 +1346,37 @@ ok('a revision number scores nothing across groups; the group it belongs to stil
   assert.ok(
     compareReleaseCandidates(otherHevc, oldV2) < 0,
     'other group HEVC v1 should still beat Erai AVC v2'
+  )
+})
+
+ok('a strict target freezes freshness and remake-recency clocks', () => {
+  const uploadedAt = Date.UTC(2026, 0, 1, 0, 0, 0)
+  const beforeFourteenDays = uploadedAt + 14 * 86_400_000 - 1
+  const atFourteenDays = uploadedAt + 14 * 86_400_000
+  assert.equal(freshnessPoints(uploadedAt, 10, beforeFourteenDays), 10)
+  assert.equal(freshnessPoints(uploadedAt, 10, atFourteenDays), 6)
+
+  const score = formatScoreBreakdown({
+    title: '[Group] Show - 01 [1080p]',
+    seeders: 10,
+    kind: 'torrent',
+    date: uploadedAt
+  }, {
+    target: { rankingNow: atFourteenDays }
+  })
+  assert.equal(score.rows.find((row) => row.label === 'Newer upload')?.points, 3,
+    'the ranked score must consume target.rankingNow, not the wall clock')
+
+  const simulcast = '[Group] Old Show - 01 [WEB 1080p]'
+  assert.equal(
+    looksLikeRecencyMismatchedRemake(simulcast, { airing: false, year: 2020, evaluationYear: 2027 }),
+    false,
+    'the target has not yet crossed the configured eight-year remake boundary'
+  )
+  assert.equal(
+    looksLikeRecencyMismatchedRemake(simulcast, { airing: false, year: 2020, evaluationYear: 2028 }),
+    true,
+    'the frozen evaluation year, not the later report host clock, decides the boundary'
   )
 })
 
@@ -10684,6 +10717,15 @@ ok('benchmark verification only certifies literal target evidence', () => {
     target
   )
   assert.equal(right.verdict, 'verified')
+
+  // `Multiple Subtitle` is release metadata, not an unaccounted second work title.  It
+  // appears on ordinary Erai files, so treating it as identity made an exact selected
+  // SxxEyy path unprovable even when the immutable torrent manifest was otherwise clean.
+  const multiSubtitle = verifyBenchmarkCandidate(
+    { title: '[Erai-raws] Example Saga S02E01 [1080p][Multiple Subtitle]' },
+    target
+  )
+  assert.equal(multiSubtitle.verdict, 'verified')
   assert.ok(right.evidence.includes('literal_base_plus_season'))
 
   const wrongSeason = verifyBenchmarkCandidate(
@@ -10786,6 +10828,34 @@ ok('benchmark verification only certifies literal target evidence', () => {
   )
   assert.equal(explicitRemakeYear.verdict, 'ambiguous')
   assert.ok(explicitRemakeYear.uncertainties.includes('unproven_title_year'))
+
+  // The independent oracle must retain the same frozen recency veto as production. A modern
+  // weekly/simulcast row can reuse an old title verbatim, so title/season/episode evidence
+  // alone is not enough to certify it as the decades-finished target.
+  const recencyTarget = tgt({
+    nextEpisode: 1, latestAired: 26, episodes: 26, format: 'TV', seasonHint: 1,
+    airing: false, year: 2002, evaluationYear: 2026,
+    titles: ['Ghost in the Shell Stand Alone Complex'],
+    rawSearchTitles: ['Ghost in the Shell Stand Alone Complex']
+  })
+  const recencyCandidate = {
+    title: '[SubsPlease] Ghost in the Shell Stand Alone Complex S01E01 [WEB 1080p]',
+    infoHash: 'a'.repeat(40)
+  }
+  const modernSameTitle = verifyBenchmarkCandidate(recencyCandidate, recencyTarget)
+  assert.equal(modernSameTitle.verdict, 'contradicted')
+  assert.ok(modernSameTitle.conflicts.includes('recency_mismatch'))
+  const modernSameTitleManifest = verifyBenchmarkTorrentManifest(recencyCandidate, recencyTarget, {
+    infoHash: recencyCandidate.infoHash,
+    name: recencyCandidate.title,
+    files: [{ path: 'Ghost in the Shell Stand Alone Complex S01E01.mkv', length: 700_000_000 }]
+  }, { selectedFileIndexes: [0] })
+  assert.equal(modernSameTitleManifest.verdict, 'contradicted')
+  assert.ok(modernSameTitleManifest.conflicts.includes('candidate_recency_mismatch'))
+  const oldDisc = verifyBenchmarkCandidate({
+    title: '[Group] Ghost in the Shell Stand Alone Complex S01E01 [BD 1080p]'
+  }, recencyTarget)
+  assert.equal(oldDisc.verdict, 'verified')
 
   const splitCourTarget = tgt({
     nextEpisode: 1, mappedEpisode: 13, absoluteEpisode: 13, latestAired: 12, episodes: 12,
@@ -10989,6 +11059,28 @@ ok('torrent manifests prove the selected video file, not just the tracker headli
   assert.equal(verified.infoHashMatches, true)
   assert.equal(verified.selectedFiles[0].verification?.verdict, 'verified')
   assert.equal(verified.selectedFiles[0].verification?.basenameVerification?.statedEpisode, 1)
+
+  // File identity is necessary but not sufficient for a real AutoGrab delivery.  The
+  // torrent worker rejects the entire swarm before selection if any executable/script is in
+  // its metadata; the benchmark must reproduce that veto rather than certify only the clean
+  // `.mkv` it would otherwise choose.
+  const unsafeManifest = {
+    ...manifest,
+    files: [
+      ...manifest.files,
+      { path: 'Extras/Install Player Setup.EXE', length: 12_345 }
+    ]
+  }
+  const unsafe = verifyBenchmarkTorrentManifest(
+    selected,
+    target,
+    unsafeManifest,
+    seasonalManifestDeliverySelection(target, selected.title, unsafeManifest)
+  )
+  assert.equal(unsafe.verdict, 'contradicted')
+  assert.equal(unsafe.torrentSafety.verdict, 'rejected')
+  assert.deepEqual(unsafe.torrentSafety.dangerousFiles, ['Install Player Setup.EXE'])
+  assert.ok(unsafe.conflicts.includes('torrent_safety_dangerous_files'))
 
   const wrongHash = verifyBenchmarkTorrentManifest(
     { ...selected, infoHash: 'b'.repeat(40) }, target, manifest, delivery
@@ -11276,6 +11368,99 @@ ok('torrent manifests prove the selected video file, not just the tracker headli
   assert.equal(ambiguousPath.fileIndexHintStatus, 'ambiguous_provider_path')
 
   assert.equal(verifyBenchmarkTorrentManifest(selected, target, null).verdict, 'unavailable')
+})
+
+ok('a path-confirmed file can resolve only a mixed-package sibling conflict', () => {
+  const hash = 'c'.repeat(40)
+  const target = tgt({
+    anilistId: 40748,
+    nextEpisode: 1,
+    latestAired: 12,
+    episodes: 12,
+    format: 'TV',
+    seasonHint: 1,
+    titles: ['Jujutsu Kaisen'],
+    rawSearchTitles: ['Jujutsu Kaisen'],
+    relatedTitles: [{ id: 51009, relationType: 'SEQUEL', titles: ['Jujutsu Kaisen 2nd Season'] }]
+  })
+  const candidate = {
+    title: '[RigAV1] Jujutsu Kaisen S01 + S02 | Jujutsu Kaisen 2nd Season [1080p]',
+    infoHash: hash,
+    isPack: true
+  }
+  const manifest = {
+    infoHash: hash,
+    name: candidate.title,
+    files: [
+      { path: 'Season 1/Jujutsu Kaisen - S01E01 [1080p][AB5B4E86].mkv', length: 700_000_000 },
+      { path: 'Season 2/Jujutsu Kaisen 2nd Season - S02E01 [1080p].mkv', length: 700_000_000 }
+    ]
+  }
+  const exact = verifyBenchmarkTorrentManifest(candidate, target, manifest, {
+    selectedFileIndexes: [0],
+    usedFileIndexHint: true,
+    fileIndexHintStatus: 'path_confirmed_video_index'
+  })
+  assert.equal(exact.verdict, 'verified')
+  assert.ok(exact.resolvedPackageSiblingConflicts.every((conflict) => /^wrong_sibling/.test(conflict)))
+  assert.equal(exact.conflicts.length, 0)
+
+  // The waiver is evidence-specific: no hint, a whole-pack plan, an extra selected video,
+  // or the sibling's selected file must all remain non-certifying.
+  const noHint = verifyBenchmarkTorrentManifest(candidate, target, manifest, { selectedFileIndexes: [0] })
+  assert.notEqual(noHint.verdict, 'verified')
+  const wholePack = verifyBenchmarkTorrentManifest(candidate, target, manifest, {
+    selectedFileIndexes: [0], wholePackFallback: true, usedFileIndexHint: true,
+    fileIndexHintStatus: 'path_confirmed_video_index'
+  })
+  assert.notEqual(wholePack.verdict, 'verified')
+  const multiple = verifyBenchmarkTorrentManifest(candidate, target, manifest, {
+    selectedFileIndexes: [0, 1], usedFileIndexHint: true,
+    fileIndexHintStatus: 'path_confirmed_video_index'
+  })
+  assert.notEqual(multiple.verdict, 'verified')
+  const wrongFile = verifyBenchmarkTorrentManifest(candidate, target, manifest, {
+    selectedFileIndexes: [1], usedFileIndexHint: true,
+    fileIndexHintStatus: 'path_confirmed_video_index'
+  })
+  assert.notEqual(wrongFile.verdict, 'verified')
+
+  // A sibling-only movie pack has no multi-season scope to waive, so it remains
+  // non-certifying even where its terse filename cannot name the movie's full sibling alias.
+  const movies = verifyBenchmarkTorrentManifest({
+    title: '[Judas] One Piece - Movies 01-06 [1080p]',
+    infoHash: hash,
+    isPack: true
+  }, tgt({
+    anilistId: 21,
+    nextEpisode: 1,
+    latestAired: 1000,
+    episodes: 1000,
+    format: 'TV',
+    seasonHint: 1,
+    titles: ['One Piece'],
+    rawSearchTitles: ['One Piece'],
+    relatedTitles: [{ id: 459, relationType: 'OTHER', titles: ['One Piece Movie 01: The Great Gold Pirate'] }]
+  }), {
+    infoHash: hash,
+    name: '[Judas] One Piece - Movies 01-06 [1080p]',
+    files: [{ path: 'Movie 01/One Piece Movie 01.mkv', length: 700_000_000 }]
+  }, {
+    selectedFileIndexes: [0], usedFileIndexHint: true,
+    fileIndexHintStatus: 'path_confirmed_video_index'
+  })
+  assert.notEqual(movies.verdict, 'verified')
+  assert.equal(movies.resolvedPackageSiblingConflicts.length, 0)
+  assert.ok(movies.uncertainties.includes('selected_file_unproven_path_context_identity'))
+})
+
+ok('direct torrent metadata URLs include AnimeTosho download endpoints only', () => {
+  assert.equal(isHttpTorrentMetadataUrl('https://nyaa.si/download/123.torrent'), true)
+  assert.equal(isHttpTorrentMetadataUrl('https://nyaa.si/download/123'), true)
+  assert.equal(isHttpTorrentMetadataUrl('https://animetosho.org/download/580969/torrent'), true)
+  assert.equal(isHttpTorrentMetadataUrl('https://animetosho.org/download/580969/html'), false)
+  assert.equal(isHttpTorrentMetadataUrl('https://example.invalid/download/580969'), false)
+  assert.equal(isHttpTorrentMetadataUrl('magnet:?xt=urn:btih:' + 'a'.repeat(40)), false)
 })
 
 ok('seasonal target-file mappings require a unique selected, explicit file', () => {

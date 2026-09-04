@@ -115,7 +115,14 @@ export function looksLikeRecencyMismatchedRemake (releaseTitle, target, opts = {
   const year = Number(target?.year)
   if (!Number.isFinite(year) || year <= 0) return false
   const minGap = Number.isFinite(opts.minGapYears) ? opts.minGapYears : 8
-  if (new Date().getFullYear() - year < minGap) return false
+  // Strict replay freezes the calendar year together with the target.  Production targets
+  // omit it and retain the live-current-year behaviour, while a saved benchmark cannot
+  // flip this sibling/remake veto merely because a report runs after New Year.
+  const evaluationYear = Number(target?.evaluationYear)
+  const currentYear = Number.isFinite(evaluationYear) && evaluationYear > 0
+    ? Math.trunc(evaluationYear)
+    : new Date().getFullYear()
+  if (currentYear - year < minGap) return false
   const s = String(releaseTitle || '')
   if (DISC_SOURCE_RE.test(s)) return false
   return SIMULCAST_SOURCE_RE.test(s) || WEEKLY_RELEASE_RE.test(s)

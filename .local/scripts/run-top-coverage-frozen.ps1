@@ -37,6 +37,18 @@ $ErrorActionPreference = 'Stop'
 $root = Resolve-Path (Join-Path $PSScriptRoot '..\..')
 Set-Location $root
 
+# $Name is embedded into the child PowerShell program and used as a directory component.  Keep
+# it a simple portable slug so it cannot escape the benchmark directory or terminate a quoted
+# literal in the generated job script.
+function Assert-SafeRunName([string]$RunName) {
+  if ([string]::IsNullOrWhiteSpace($RunName) -or $RunName.Length -gt 80 -or
+      $RunName -notmatch '^[A-Za-z0-9][A-Za-z0-9._-]*$' -or $RunName.Contains('..') -or
+      $RunName.EndsWith('.') -or $RunName -match '^(?i:con|prn|aux|nul|com[1-9]|lpt[1-9])(?:\.|$)') {
+    throw "Invalid -Name '$RunName'. Use a 1-80 character slug beginning with a letter or digit; only letters, digits, '.', '_' and '-' are allowed; '..', trailing dots, and Windows device names are not allowed."
+  }
+}
+Assert-SafeRunName $Name
+
 # Never attach a new measurement to the shared development checkout. The audit records and
 # continuously verifies this exact source fingerprint, but refusing before the child process
 # starts makes the reason actionable instead of discovering it hours into a top-1000 run.
@@ -54,9 +66,100 @@ $lib = Join-Path $prog 'library-all.json'
 $log = Join-Path $prog 'probe-all.log'
 $runnerStatePath = Join-Path $prog 'benchmark-runner-state.json'
 $runnerToken = [guid]::NewGuid().ToString('N')
+$resetRequestedLiteral = if ($Reset.IsPresent) { '$true' } else { '$false' }
+$launcherLockPath = Join-Path $prog 'benchmark-launch.lock'
+$launcherLockToken = [guid]::NewGuid().ToString('N')
+$launcherLockPathLiteral = $launcherLockPath.Replace("'", "''")
+$launcherLockHandedOff = $false
+$launcherJobStoppedForFailedStartup = $false
 
 if (-not (Test-Path -LiteralPath $lib)) {
   throw "No frozen library at $lib. Build one with run-top-coverage.ps1 first."
+}
+
+# The strict Node lock begins only once the child starts probing. Hold a distinct, atomic
+# launcher lock from the parent preflight through the child hand-off so two same-name frozen
+# launches cannot race a reset, overwrite runner state, or attach competing watchers.
+function Acquire-LauncherLock {
+  $payload = [ordered]@{
+    version = 'benchmark-launch-lock-v1'
+    token = $launcherLockToken
+    pid = $PID
+    progressDir = $prog
+    startedAt = (Get-Date).ToUniversalTime().ToString('o')
+    owner = 'launcher_parent'
+    resetRequested = [bool]$Reset.IsPresent
+  }
+  try {
+    $stream = [System.IO.File]::Open(
+      $launcherLockPath,
+      [System.IO.FileMode]::CreateNew,
+      [System.IO.FileAccess]::Write,
+      [System.IO.FileShare]::None
+    )
+  } catch [System.IO.IOException] {
+    $detail = 'unreadable lock'
+    try { $detail = (Get-Content -LiteralPath $launcherLockPath -Raw -ErrorAction Stop).Trim() } catch { }
+    throw "Frozen benchmark launch refused: benchmark-launch.lock already exists at $launcherLockPath. Inspect that owner or use a different -Name; no benchmark state was changed. ($detail)"
+  }
+  try {
+    $bytes = [Text.Encoding]::UTF8.GetBytes(($payload | ConvertTo-Json -Compress))
+    $stream.Write($bytes, 0, $bytes.Length)
+    $stream.Flush($true)
+  } finally {
+    $stream.Dispose()
+  }
+}
+
+function Release-LauncherLock([switch]$AllowJobOwner) {
+  try {
+    if (-not (Test-Path -LiteralPath $launcherLockPath)) { return }
+    $current = Get-Content -LiteralPath $launcherLockPath -Raw | ConvertFrom-Json -ErrorAction Stop
+    if ($current.token -eq $launcherLockToken -and
+      ($current.owner -eq 'launcher_parent' -or $AllowJobOwner)) {
+      Remove-Item -LiteralPath $launcherLockPath -Force -ErrorAction Stop
+    }
+  } catch {
+    # Do not erase an unreadable or replaced lock: the next launch must fail closed and show it.
+  }
+}
+
+# Do not let this launcher get far enough to start a child beside an active strict runner.
+# The node-side lock intentionally requires an explicit human decision for stale locks too.
+if (Test-Path -LiteralPath (Join-Path $prog 'benchmark-run.lock')) {
+  throw "Cannot launch '$Name' while benchmark-run.lock exists in $prog. Inspect/resolve that lock before starting or resuming a corpus."
+}
+Acquire-LauncherLock
+
+try {
+
+# This is intentionally before the -Reset branch and before the watcher starts. A legacy
+# library must never get the chance to archive a resumable probe set and only then be rejected
+# by the strict runner for missing source facts.
+function Get-CertifiedLibraryInfo([string]$LibraryPath) {
+  $lines = @(& node --import './scripts/shiru-node-hooks.mjs' --experimental-default-type=module `
+    './.local/scripts/library-search-audit.mjs' --library $LibraryPath --validate-certified-library --require-mal-universe 2>&1)
+  $exit = $LASTEXITCODE
+  foreach ($line in $lines) { Write-Host "$line" }
+  if ($exit -ne 0) {
+    throw "Frozen library failed certified-schema preflight (exit $exit). Re-export it; no benchmark state was changed."
+  }
+  try {
+    $info = ([string]$lines[$lines.Count - 1] | ConvertFrom-Json -ErrorAction Stop)
+  } catch {
+    throw "Frozen library validator returned no readable summary; no benchmark state was changed. $_"
+  }
+  if ([int]$info.entries -le 0) { throw 'Frozen library has no certified entries; no benchmark state was changed.' }
+  return $info
+}
+
+$libraryInfo = Get-CertifiedLibraryInfo $lib
+$certifiedEntryCount = [int]$libraryInfo.entries
+if ($null -ne $libraryInfo.malRows) {
+  Write-Host ("MAL source universe: {0} rows | certified AniList targets: {1} | unmapped/excluded: {2}" -f `
+    $libraryInfo.malRows, $certifiedEntryCount, $libraryInfo.unmappedMalIds) -ForegroundColor Cyan
+} else {
+  Write-Host ("Certified AniList targets: {0}" -f $certifiedEntryCount) -ForegroundColor Cyan
 }
 
 $existingProbes = @(Get-ChildItem -LiteralPath $prog -Filter 'probe-*.json' -EA SilentlyContinue).Count
@@ -75,6 +178,49 @@ Set-Location '$root'
 `$host.UI.RawUI.WindowTitle = 'Shiru coverage JOB — $Name (frozen library)'
 `$runnerStatePath = '$runnerStatePath'
 `$runnerStartedAt = (Get-Date).ToUniversalTime().ToString('o')
+`$launcherLockPath = '$launcherLockPathLiteral'
+`$launcherLockToken = '$launcherLockToken'
+function Take-LauncherLock {
+  if (-not (Test-Path -LiteralPath `$launcherLockPath)) {
+    throw "Benchmark launch lock disappeared before JOB startup: `$launcherLockPath"
+  }
+  try {
+    `$current = Get-Content -LiteralPath `$launcherLockPath -Raw | ConvertFrom-Json -ErrorAction Stop
+  } catch {
+    throw "Benchmark launch lock is unreadable: `$launcherLockPath"
+  }
+  if (`$current.token -ne `$launcherLockToken -or `$current.owner -ne 'launcher_parent') {
+    throw "Benchmark launch lock is not owned by this parent: `$launcherLockPath"
+  }
+  `$next = [ordered]@{
+    version = 'benchmark-launch-lock-v1'
+    token = `$launcherLockToken
+    pid = `$PID
+    progressDir = '$prog'
+    startedAt = `$current.startedAt
+    owner = 'benchmark_job'
+    resetRequested = $resetRequestedLiteral
+  }
+  `$tmp = "`$launcherLockPath.`$PID.tmp"
+  try {
+    Set-Content -LiteralPath `$tmp -Value (`$next | ConvertTo-Json -Compress) -Encoding UTF8 -ErrorAction Stop
+    # File.Replace keeps a valid lock pathname throughout the ownership transfer. Do not fall
+    # back to remove/move: a missing pathname would let a competing parent CreateNew a lock.
+    [System.IO.File]::Replace(`$tmp, `$launcherLockPath, `$null, `$true)
+  } catch {
+    try { Remove-Item -LiteralPath `$tmp -Force -ErrorAction SilentlyContinue } catch {}
+    throw "Benchmark JOB could not take launch lock: `$(`$_.Exception.Message)"
+  }
+}
+function Release-LauncherLock {
+  try {
+    if (-not (Test-Path -LiteralPath `$launcherLockPath)) { return }
+    `$current = Get-Content -LiteralPath `$launcherLockPath -Raw | ConvertFrom-Json -ErrorAction Stop
+    if (`$current.token -eq `$launcherLockToken -and `$current.owner -eq 'benchmark_job') {
+      Remove-Item -LiteralPath `$launcherLockPath -Force -ErrorAction Stop
+    }
+  } catch { }
+}
 function Write-RunnerState([string]`$Status, [string]`$Phase, [int]`$ExitCode = -1) {
   `$state = [ordered]@{
     version = 'benchmark-runner-state-v1'
@@ -100,10 +246,13 @@ function Write-RunnerState([string]`$Status, [string]`$Phase, [int]`$ExitCode = 
   try { Remove-Item -LiteralPath `$tmp -Force -ErrorAction SilentlyContinue } catch {}
 }
 trap {
+  Release-LauncherLock
   Write-RunnerState 'failed' 'powershell_exception' 1
   Write-Host ("Unhandled launcher error: {0}" -f `$_) -ForegroundColor Red
   exit 1
 }
+Take-LauncherLock
+try {
 Write-RunnerState 'running' 'starting'
 
 # Same shape as Invoke-Logged in run-coverage.ps1, and for the same reason: under Windows
@@ -129,7 +278,7 @@ Write-Host ''
 `$probeArgs = @(
   '--import', './scripts/shiru-node-hooks.mjs', '--experimental-default-type=module',
   './.local/scripts/library-search-audit.mjs',
-  '--library', '$lib', '--progress', '$prog', '--mode', 'strict-autograb'
+  '--library', '$lib', '--progress', '$prog', '--mode', 'strict-autograb', '--require-mal-universe'
 )
 $resetFlag
 `$probeArgs += '--probe-all'
@@ -144,7 +293,7 @@ Write-Host ("[{0:HH:mm:ss}] generating immutable verification report" -f (Get-Da
 Write-RunnerState 'running' 'reporting'
 `$reportCode = Invoke-Logged @(
   '--experimental-default-type=module', './scripts/seasonal-benchmark-report.mjs',
-  '--dir', '$prog', '--library', '$lib', '--out', `$reportPath, '--require-current-source', '--strict'
+  '--dir', '$prog', '--library', '$lib', '--expect', '$certifiedEntryCount', '--out', `$reportPath, '--require-current-source', '--require-mal-universe', '--strict'
 )
 Write-Host ("report exit {0}" -f `$reportCode)
 `$finalCode = if (`$probeCode -ne 0) { `$probeCode } else { `$reportCode }
@@ -154,6 +303,9 @@ if (`$finalCode -eq 0) {
   Write-RunnerState 'failed' 'finished' `$finalCode
 }
 exit `$finalCode
+} finally {
+  Release-LauncherLock
+}
 "@
 
 $jobFile = Join-Path $env:TEMP "shiru-coverage-job-$Name.ps1"
@@ -180,7 +332,7 @@ function Start-StrictStatsWatcher([string]$ProgressDir) {
         $state = Get-Content -LiteralPath $statePath -Raw | ConvertFrom-Json
         $stateDir = (Resolve-Path -LiteralPath ([string]$state.progressDir) -ErrorAction Stop).Path
         if ($state.pid -eq $watch.Id -and $stateDir -eq $expectedDir -and
-          $state.status -in @('starting', 'running', 'waiting_for_library')) {
+          $state.status -in @('starting', 'running', 'waiting_for_library', 'waiting_for_fresh_run')) {
           return $watch
         }
       } catch { }
@@ -222,20 +374,28 @@ if (-not $NoProgressWindow) {
   Write-Host "Stats watcher ready (PID $($watchProcess.Id))." -ForegroundColor Green
 }
 
-# Hidden: the two windows worth watching are cert and now. The process state is persisted
-# before the work begins, so a hidden runner that exits cannot be mistaken for a live one.
-Write-Host "Launching strict probe (hidden)…" -ForegroundColor Cyan
+# The JOB window exposes export/retry/ID-resolution errors directly. The watcher remains
+# hidden because CERT and NOW render its state more usefully than a third Node console.
+Write-Host "Launching strict probe in a visible JOB window…" -ForegroundColor Cyan
 $jobProcess = $null
 try {
   $jobProcess = Start-Process -FilePath 'powershell.exe' -ArgumentList @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', $jobFile) `
-    -WorkingDirectory $root -WindowStyle Hidden -PassThru
+    -WorkingDirectory $root -WindowStyle Normal -PassThru
   Wait-ForStrictRunner $jobProcess $prog $runnerToken
+  $launcherLockHandedOff = $true
 } catch {
   if ($jobProcess -and -not $jobProcess.HasExited) {
     Stop-Process -Id $jobProcess.Id -Force -ErrorAction SilentlyContinue
+    try { Wait-Process -Id $jobProcess.Id -Timeout 5 -ErrorAction SilentlyContinue } catch { }
   }
-  # This watcher belongs only to the launch that just failed. Do not leave it holding the
-  # per-corpus lock and make the user's next fresh launch look like a duplicate monitor.
+  if ($jobProcess) {
+    try {
+      $jobProcess.Refresh()
+      $launcherJobStoppedForFailedStartup = $jobProcess.HasExited
+    } catch { }
+  }
+  # This watcher belongs only to the launch that just failed. Do not leave a duplicate monitor
+  # behind for the next launch after the parent releases its still-unhanded-off lock.
   if ($watchProcess -and -not $watchProcess.HasExited) {
     Stop-Process -Id $watchProcess.Id -Force -ErrorAction SilentlyContinue
   }
@@ -259,6 +419,19 @@ if (-not $NoProgressWindow) {
   Start-Process -FilePath 'powershell.exe' -ArgumentList $nowArgs -WorkingDirectory $root
 }
 
-Write-Host "Launched. Probe is running in the background. Two windows: cert and now." -ForegroundColor Green
+Write-Host "Launched. Three windows: job, cert, and now." -ForegroundColor Green
 Write-Host "  dir: $prog"
 Write-Host "  log: $log"
+} finally {
+  # Before the readiness handshake completes the parent is the only safe owner. Once it has
+  # succeeded, the visible JOB owns the same token and releases it in its own finally block.
+  # A Ctrl+C during the narrow hand-off window must not erase a lock that the child already
+  # took; only a child we deliberately stopped after a failed startup is safe to clean up here.
+  if (-not $launcherLockHandedOff) {
+    if ($launcherJobStoppedForFailedStartup) {
+      Release-LauncherLock -AllowJobOwner
+    } else {
+      Release-LauncherLock
+    }
+  }
+}
