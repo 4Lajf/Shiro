@@ -106,7 +106,7 @@ function readToken () {
   throw new Error('Missing AniList token (AL_TOKEN or downloads/library-search-audit/.al-token)')
 }
 
-async function fetchJson (url, { retries = 8, headers = {} } = {}) {
+async function fetchJson (url, { retries = 8, headers = {}, notFoundReceipt = null } = {}) {
   for (let attempt = 0; ; attempt++) {
     let res
     try {
@@ -125,6 +125,9 @@ async function fetchJson (url, { retries = 8, headers = {} } = {}) {
       console.warn(`  ${res.status} ${url} — sleep ${Math.round(wait / 1000)}s (attempt ${attempt + 1}/${retries})`)
       await sleep(wait)
       continue
+    }
+    if (res.status === 404 && typeof notFoundReceipt === 'function') {
+      return notFoundReceipt(await res.text())
     }
     if (!res.ok) {
       const body = await res.text().catch(() => '')
@@ -731,17 +734,44 @@ function anizipFallbackCachePath (cacheDir, malId) {
   return path.join(cacheDir, `${Number(malId)}.json`)
 }
 
+function anizipHttpNotFoundReceipt (body) {
+  return { httpStatus: 404, body: String(body) }
+}
+
+function isAnizipHttpNotFoundReceipt (response) {
+  return !!response && typeof response === 'object' && !Array.isArray(response) &&
+    Object.keys(response).length === 2 && response.httpStatus === 404 && typeof response.body === 'string'
+}
+
+function hasAnizipMappingPayload (response, malId) {
+  const mappings = response?.mappings
+  return !!response && typeof response === 'object' && !Array.isArray(response) &&
+    !Object.prototype.hasOwnProperty.call(response, 'httpStatus') &&
+    !!mappings && typeof mappings === 'object' && !Array.isArray(mappings) &&
+    Number.isSafeInteger(mappings.mal_id) && mappings.mal_id === Number(malId)
+}
+
+function hasAnizipNoMappingPayload (response, malId) {
+  return hasAnizipMappingPayload(response, malId) && response.mappings.anilist_id == null
+}
+
 function anizipResolutionRecord (malId, response) {
+  const httpNotFound = isAnizipHttpNotFoundReceipt(response)
+  const canonicalMappingPayload = hasAnizipMappingPayload(response, malId)
   const id = Number(response?.mappings?.anilist_id)
-  const mapped = Number.isSafeInteger(id) && id > 0
+  const mapped = !httpNotFound && canonicalMappingPayload && Number.isSafeInteger(id) && id > 0
+  if (!mapped && !httpNotFound && !hasAnizipNoMappingPayload(response, malId)) {
+    throw new Error(`ani.zip mapping response for MAL ${Number(malId)} has no canonical mapping or no-map payload`)
+  }
   return {
     version: ANIZIP_FALLBACK_CACHE_VERSION,
     endpoint: `${ANIZIP}/mappings?mal_id=${Number(malId)}`,
     malId: Number(malId),
     outcome: mapped ? 'mapped' : 'unmapped',
     anilistId: mapped ? id : null,
-    // A successful response with no usable id is a named exclusion, not a swallowed 5xx.
-    reason: mapped ? null : 'ani_zip_no_valid_anilist_id',
+    // A successful JSON no-map and the endpoint's canonical 404 are named exclusions,
+    // never swallowed transport or server failures.
+    reason: mapped ? null : (httpNotFound ? 'ani_zip_http_404' : 'ani_zip_no_valid_anilist_id'),
     responseSha256: crypto.createHash('sha256').update(JSON.stringify(response)).digest('hex'),
     response
   }
@@ -755,9 +785,14 @@ function validAnizipResolutionRecord (record, malId) {
     !['mapped', 'unmapped'].includes(record?.outcome) ||
     record?.responseSha256 !== crypto.createHash('sha256').update(JSON.stringify(record?.response)).digest('hex')
   ) return false
+  const httpNotFound = isAnizipHttpNotFoundReceipt(record.response)
   const mappedId = Number(record?.response?.mappings?.anilist_id)
-  if (record.outcome === 'mapped') return Number.isSafeInteger(mappedId) && mappedId > 0 && Number(record.anilistId) === mappedId && record.reason == null
-  return !Number.isSafeInteger(mappedId) && record.anilistId == null && record.reason === 'ani_zip_no_valid_anilist_id'
+  if (record.outcome === 'mapped') {
+    return !httpNotFound && hasAnizipMappingPayload(record.response, malId) &&
+      Number.isSafeInteger(mappedId) && mappedId > 0 && Number(record.anilistId) === mappedId && record.reason == null
+  }
+  if (httpNotFound) return record.anilistId == null && record.reason === 'ani_zip_http_404'
+  return hasAnizipNoMappingPayload(record.response, malId) && record.anilistId == null && record.reason === 'ani_zip_no_valid_anilist_id'
 }
 
 function readCachedAnizipResolution (cacheDir, malId) {
@@ -797,7 +832,10 @@ async function anizipFallback (malIds, cacheDir = '') {
     if (!record) {
       let response
       try {
-        response = await fetchJson(`${ANIZIP}/mappings?mal_id=${malId}`, { retries: 4 })
+        response = await fetchJson(`${ANIZIP}/mappings?mal_id=${malId}`, {
+          retries: 4,
+          notFoundReceipt: anizipHttpNotFoundReceipt
+        })
       } catch (error) {
         throw new Error(`ani.zip resolver transport failed for MAL ${malId}; aborting rather than mark it unmapped: ${error?.message || error}`)
       }
@@ -1062,8 +1100,18 @@ function exporterSelftest () {
       { malId: 202 },
       media
     ))
-    const unmappedEvidence = anizipResolutionRecord(303, { mappings: {} })
+    const unmappedEvidence = anizipResolutionRecord(303, { mappings: { mal_id: 303 } })
     assert.equal(validAnizipResolutionRecord(unmappedEvidence, 303), true)
+    const http404Evidence = anizipResolutionRecord(64_847, anizipHttpNotFoundReceipt('"Not Found"'))
+    assert.equal(http404Evidence.reason, 'ani_zip_http_404')
+    assert.equal(validAnizipResolutionRecord(http404Evidence, 64_847), true)
+    const forgedHttpReceipt = {
+      ...http404Evidence,
+      response: { httpStatus: 500, body: 'server error' },
+      responseSha256: crypto.createHash('sha256').update(JSON.stringify({ httpStatus: 500, body: 'server error' })).digest('hex')
+    }
+    assert.equal(validAnizipResolutionRecord(forgedHttpReceipt, 64_847), false)
+    assert.throws(() => anizipResolutionRecord(64_847, { httpStatus: 500, body: 'server error' }))
     const anizipDir = path.join(dir, 'ani.zip')
     writeCachedAnizipResolution(anizipDir, unmappedEvidence)
     assert.deepEqual(readCachedAnizipResolution(anizipDir, 303), unmappedEvidence)

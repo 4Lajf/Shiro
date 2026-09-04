@@ -413,14 +413,28 @@ function certifiedLibraryEntryIssues (entry) {
 }
 
 /**
- * Validate the raw ani.zip receipt attached to a MAL user-list item which could not be
+ * Validate the raw ani.zip receipt attached to a MAL item which could not be
  * mapped to AniList.  A missing map is evidence only when the exact response says that it
  * has no usable AniList identity; a transport error or a hand-written `unmapped` marker must
  * not silently shrink the user-list denominator.
  */
-function validCertifiedUserListNoMapResolution (evidence, malId) {
-  const response = evidence?.response
+function isAniZipHttpNotFoundReceipt (response) {
+  return !!response && typeof response === 'object' && !Array.isArray(response) &&
+    exactObjectKeys(response, ['httpStatus', 'body']) && response.httpStatus === 404 && typeof response.body === 'string'
+}
+
+function hasAniZipJsonNoMapPayload (response, malId) {
   const mappings = response?.mappings
+  return !!response && typeof response === 'object' && !Array.isArray(response) &&
+    !Object.prototype.hasOwnProperty.call(response, 'httpStatus') &&
+    !!mappings && typeof mappings === 'object' && !Array.isArray(mappings) &&
+    Number.isSafeInteger(mappings.mal_id) && mappings.mal_id === malId && mappings.anilist_id == null
+}
+
+function validCertifiedNoMapResolution (evidence, malId) {
+  const response = evidence?.response
+  const jsonNoMap = hasAniZipJsonNoMapPayload(response, malId)
+  const httpNotFound = isAniZipHttpNotFoundReceipt(response)
   return (
     exactObjectKeys(evidence, [
       'version', 'endpoint', 'malId', 'outcome', 'anilistId', 'reason', 'responseSha256', 'response'
@@ -430,10 +444,9 @@ function validCertifiedUserListNoMapResolution (evidence, malId) {
     Number.isSafeInteger(evidence?.malId) && evidence.malId === malId &&
     evidence?.endpoint === `${ANIZIP_MAPPINGS_ENDPOINT}?mal_id=${malId}` &&
     evidence?.anilistId === null &&
-    evidence?.reason === 'ani_zip_no_valid_anilist_id' &&
     evidence?.responseSha256 === jsonSha256(response) &&
-    mappings && typeof mappings === 'object' && !Array.isArray(mappings) &&
-    mappings.anilist_id == null
+    ((evidence?.reason === 'ani_zip_no_valid_anilist_id' && jsonNoMap) ||
+      (evidence?.reason === 'ani_zip_http_404' && httpNotFound))
   )
 }
 
@@ -518,7 +531,7 @@ function certifiedMALUserListIssues (library) {
       !exactObjectKeys(row, ['sourceIndex', 'malId', 'listStatus', 'progress', 'anizipResolution']) ||
       !source || row.sourceIndex !== source.sourceIndex || row.sourceIndex <= priorSourceIndex ||
       row.listStatus !== source.listStatus || row.progress !== source.progress ||
-      accountedMalIds.has(malId) || !validCertifiedUserListNoMapResolution(row.anizipResolution, malId)
+      accountedMalIds.has(malId) || !validCertifiedNoMapResolution(row.anizipResolution, malId)
     ) {
       issues.push(`mal_user_unmapped_partition_invalid:${malId || 'unknown'}`)
       continue
@@ -685,11 +698,7 @@ function certifiedTopMALUniverseIssues (library, { required = false } = {}) {
     const evidence = row?.anizipResolution
     if (!source || source.rank !== rank || Number(source.rawRank) !== rawRank || Number(row?.members) !== Number(source.members) ||
         String(row?.title || '') !== String(source.title || '') || String(row?.type || '') !== String(source.type || '') ||
-        accountedIds.has(id) || accountedRanks.has(rank) ||
-        evidence?.version !== 1 || evidence?.outcome !== 'unmapped' || Number(evidence?.malId) !== id ||
-        evidence?.endpoint !== `${ANIZIP_MAPPINGS_ENDPOINT}?mal_id=${id}` || evidence?.anilistId != null ||
-        evidence?.reason !== 'ani_zip_no_valid_anilist_id' || evidence?.responseSha256 !== jsonSha256(evidence?.response) ||
-        Number(evidence?.response?.mappings?.anilist_id) > 0) {
+        accountedIds.has(id) || accountedRanks.has(rank) || !validCertifiedNoMapResolution(evidence, id)) {
       issues.push(`mal_unmapped_partition_invalid:${id || 'unknown'}`)
       continue
     }

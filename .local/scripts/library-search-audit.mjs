@@ -5468,9 +5468,23 @@ function hasExactKeys (value, expected) {
   return actual.length === expected.length && actual.every((key) => expected.includes(key))
 }
 
+function isAniZipHttpNotFoundReceipt (response) {
+  return !!response && typeof response === 'object' && !Array.isArray(response) &&
+    hasExactKeys(response, ['httpStatus', 'body']) && response.httpStatus === 404 && typeof response.body === 'string'
+}
+
+function hasAniZipJsonNoMapPayload (response, malId) {
+  const mappings = response?.mappings
+  return !!response && typeof response === 'object' && !Array.isArray(response) &&
+    !Object.prototype.hasOwnProperty.call(response, 'httpStatus') &&
+    !!mappings && typeof mappings === 'object' && !Array.isArray(mappings) &&
+    Number.isSafeInteger(mappings.mal_id) && mappings.mal_id === malId && mappings.anilist_id == null
+}
+
 function validCertifiedNoMapResolution (evidence, malId) {
   const response = evidence?.response
-  const mappings = response?.mappings
+  const jsonNoMap = hasAniZipJsonNoMapPayload(response, malId)
+  const httpNotFound = isAniZipHttpNotFoundReceipt(response)
   return (
     hasExactKeys(evidence, [
       'version', 'endpoint', 'malId', 'outcome', 'anilistId', 'reason', 'responseSha256', 'response'
@@ -5480,10 +5494,9 @@ function validCertifiedNoMapResolution (evidence, malId) {
     Number.isSafeInteger(evidence?.malId) && evidence.malId === malId &&
     evidence?.endpoint === `${ANIZIP_MAPPINGS_ENDPOINT}?mal_id=${malId}` &&
     evidence?.anilistId === null &&
-    evidence?.reason === 'ani_zip_no_valid_anilist_id' &&
     evidence?.responseSha256 === jsonSha256(response) &&
-    mappings && typeof mappings === 'object' && !Array.isArray(mappings) &&
-    mappings.anilist_id == null
+    ((evidence?.reason === 'ani_zip_no_valid_anilist_id' && jsonNoMap) ||
+      (evidence?.reason === 'ani_zip_http_404' && httpNotFound))
   )
 }
 
@@ -5603,7 +5616,7 @@ function certifiedLibrarySelftest () {
     { sourceIndex: 1, malId: 101, listStatus: 'CURRENT', progress: 3 },
     { sourceIndex: 2, malId: 202, listStatus: 'PLANNING', progress: 0 }
   ]
-  const noMapResponse = { mappings: {} }
+  const noMapResponse = { mappings: { mal_id: 202 } }
   const noMapEvidence = {
     version: 1,
     endpoint: `${ANIZIP_MAPPINGS_ENDPOINT}?mal_id=202`,
@@ -5683,7 +5696,7 @@ function certifiedLibrarySelftest () {
     { malId: 101, rank: 1, rawRank: 1, members: 1_000, title: 'Mapped Example', type: 'TV' },
     { malId: 202, rank: 2, rawRank: 3, members: 1_200, title: 'Unmapped Example', type: 'MOVIE' }
   ]
-  const topNoMapResponse = { mappings: {} }
+  const topNoMapResponse = { mappings: { mal_id: 202 } }
   const topLibrary = {
     limit: 2,
     malRows: 2,
@@ -5721,6 +5734,20 @@ function certifiedLibrarySelftest () {
     entries: [{ id: 1001, idMal: 101, malRank: 1, malRawRank: 1, malMembers: 1_000, malType: 'TV' }]
   }
   assert.deepEqual(certifiedTopMALUniverseIssues(topLibrary), [])
+
+  const topHttpNotFound = JSON.parse(JSON.stringify(topLibrary))
+  const httpNotFoundResponse = { httpStatus: 404, body: '"Not Found"' }
+  topHttpNotFound.unmappedMalRows[0].anizipResolution.reason = 'ani_zip_http_404'
+  topHttpNotFound.unmappedMalRows[0].anizipResolution.response = httpNotFoundResponse
+  topHttpNotFound.unmappedMalRows[0].anizipResolution.responseSha256 = jsonSha256(httpNotFoundResponse)
+  assert.deepEqual(certifiedTopMALUniverseIssues(topHttpNotFound), [])
+
+  const forgedTopHttpNotFound = JSON.parse(JSON.stringify(topHttpNotFound))
+  forgedTopHttpNotFound.unmappedMalRows[0].anizipResolution.response.httpStatus = 500
+  forgedTopHttpNotFound.unmappedMalRows[0].anizipResolution.responseSha256 = jsonSha256(
+    forgedTopHttpNotFound.unmappedMalRows[0].anizipResolution.response
+  )
+  assert.ok(certifiedTopMALUniverseIssues(forgedTopHttpNotFound).includes('mal_unmapped_partition_invalid:202'))
 
   const forgedFirstSeen = JSON.parse(JSON.stringify(topLibrary))
   forgedFirstSeen.malRanking.sourceRows[1].rawRank = 2
@@ -5880,14 +5907,9 @@ function certifiedTopMALUniverseIssues (library) {
     const rawRank = Number(row?.rawRank)
     const source = sourceById.get(id)
     const evidence = row?.anizipResolution
-    const evidenceHash = jsonSha256(evidence?.response)
     if (!source || source.rank !== rank || Number(source.rawRank) !== rawRank || Number(row?.members) !== Number(source.members) ||
         String(row?.title || '') !== String(source.title || '') || String(row?.type || '') !== String(source.type || '') ||
-        accountedIds.has(id) || accountedRanks.has(rank) ||
-        evidence?.version !== 1 || evidence?.outcome !== 'unmapped' || Number(evidence?.malId) !== id ||
-        evidence?.endpoint !== `${ANIZIP_MAPPINGS_ENDPOINT}?mal_id=${id}` || evidence?.anilistId != null ||
-        evidence?.reason !== 'ani_zip_no_valid_anilist_id' || evidence?.responseSha256 !== evidenceHash ||
-        Number(evidence?.response?.mappings?.anilist_id) > 0) {
+        accountedIds.has(id) || accountedRanks.has(rank) || !validCertifiedNoMapResolution(evidence, id)) {
       issues.push(`mal_unmapped_partition_invalid:${id || 'unknown'}`)
       continue
     }

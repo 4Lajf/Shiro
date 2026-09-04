@@ -863,7 +863,7 @@ function topMalLibraryForTarget (target) {
     title: 'Unmapped Example Movie',
     type: 'MOVIE'
   }
-  const noMappingResponse = { mappings: {} }
+  const noMappingResponse = { mappings: { mal_id: unmappedRow.malId } }
   const sourceRows = [mappedRow, unmappedRow]
   return {
     schemaVersion: LIBRARY_SCHEMA_VERSION,
@@ -918,7 +918,7 @@ function userMalLibraryForTarget (target) {
   const mappedRow = { sourceIndex: 1, malId: 101, listStatus: 'CURRENT', progress: 0 }
   const unmappedRow = { sourceIndex: 2, malId: 202, listStatus: 'PLANNING', progress: 0 }
   const sourceRows = [mappedRow, unmappedRow]
-  const noMapResponse = { mappings: {} }
+  const noMapResponse = { mappings: { mal_id: unmappedRow.malId } }
   return {
     schemaVersion: LIBRARY_SCHEMA_VERSION,
     viewer: { source: CERTIFIED_MAL_USER_VIEWER_SOURCE },
@@ -1493,6 +1493,32 @@ check('a top-MAL source universe requires an explicit, pinned no-mapping ledger'
     requireMalUniverse: true,
     libraryMutator: (library) => {
       library.unmappedMalRows[0].anizipResolution.reason = 'unverified_absence'
+    }
+  }).integrity.libraryUniverseIssues.includes('mal_unmapped_partition_invalid:102'))
+
+check('a top-MAL source universe accepts a hash-pinned ani.zip 404 no-map receipt',
+  reportFileProof(null, {
+    topMalLibrary: true,
+    requireMalUniverse: true,
+    libraryMutator: (library) => {
+      const response = { httpStatus: 404, body: '"Not Found"' }
+      const evidence = library.unmappedMalRows[0].anizipResolution
+      evidence.reason = 'ani_zip_http_404'
+      evidence.response = response
+      evidence.responseSha256 = sha256(JSON.stringify(response))
+    }
+  }).strictReady === true)
+
+check('a top-MAL source universe never accepts an ani.zip 500 as no-map evidence',
+  reportFileProof(null, {
+    topMalLibrary: true,
+    requireMalUniverse: true,
+    libraryMutator: (library) => {
+      const response = { httpStatus: 500, body: 'server error' }
+      const evidence = library.unmappedMalRows[0].anizipResolution
+      evidence.reason = 'ani_zip_http_404'
+      evidence.response = response
+      evidence.responseSha256 = sha256(JSON.stringify(response))
     }
   }).integrity.libraryUniverseIssues.includes('mal_unmapped_partition_invalid:102'))
 
