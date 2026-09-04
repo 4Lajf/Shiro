@@ -11,8 +11,9 @@
     JOB      export-mal-top.mjs then library-search-audit.mjs --probe-all (visible retries)
 
   The crawl reads MyAnimeList's member ranking directly. If direct MAL cannot verify even
-  one page, it may restart from Jikan; after a direct checkpoint exists, the job preserves
-  that same-source checkpoint and retries rather than mixing moving source rankings.
+  one page, it may restart from Jikan. A transport outage resumes a same-source checkpoint;
+  a direct ranking contradiction archives that candidate and starts a clean rank-1 Jikan
+  fallback instead of mixing moving source rankings.
 
   The default 1,000-entry probe is a long job and it leans hard on the indexers. Nothing
   here is throttled beyond what the audit already does; start it deliberately.

@@ -444,6 +444,40 @@ function archiveSourceCandidateForRestart (cachePath, { args, source, rows, reas
 }
 
 /**
+ * In auto mode a direct-MAL contradiction is not a reason to stitch in Jikan's next page.  It
+ * is a reason to begin a completely independent Jikan attempt.  The archived manifest makes
+ * that source hand-off explicit across the launcher's retry process boundary.
+ */
+function latestContradictedSourceAttempt (progress, args) {
+  if (args.source !== 'auto' || args.refresh) return null
+  let candidates = []
+  try {
+    candidates = fs.readdirSync(progress, { withFileTypes: true })
+      .filter((entry) => entry.isDirectory() && entry.name.startsWith('source-attempt-archive-v1-'))
+      .sort((a, b) => b.name.localeCompare(a.name))
+  } catch {
+    return null
+  }
+  for (const candidate of candidates) {
+    try {
+      const archive = path.join(progress, candidate.name)
+      const manifest = JSON.parse(fs.readFileSync(path.join(archive, 'archive-manifest.json'), 'utf8'))
+      if (
+        manifest?.version === 'source-attempt-archive-v1' &&
+        manifest?.sourcePolicy === args.source &&
+        Number(manifest?.requestedLimit) === args.limit &&
+        ['mal', 'jikan'].includes(manifest?.actualSource) &&
+        /source_anomaly$/.test(String(manifest?.reason || ''))
+      ) return { archive, manifest }
+    } catch {
+      // Archive evidence is diagnostic. A malformed old directory must not prevent a new,
+      // independently verified source observation from starting.
+    }
+  }
+  return null
+}
+
+/**
  * MAL's Most Popular ranking, read from MyAnimeList itself.
  *
  * This is the primary source, and it is the same decision `export-mal-user.mjs` already made
@@ -1282,18 +1316,20 @@ function exporterSelftest () {
       args: rankingArgs,
       source: 'jikan',
       rows: jikanRows,
-      reason: 'boundary_anchor_mismatch',
+      reason: 'crawl_source_anomaly',
       evidenceDir: path.join(dir, 'jikan-source-anomalies-v1')
     })
     assert.ok(restartArchive)
     assert.equal(fs.existsSync(restartCache), false, 'a contradicted prefix must not remain the next retry checkpoint')
     const restartManifest = JSON.parse(fs.readFileSync(path.join(restartArchive, 'archive-manifest.json'), 'utf8'))
-    assert.equal(restartManifest.reason, 'boundary_anchor_mismatch')
+    assert.equal(restartManifest.reason, 'crawl_source_anomaly')
     assert.equal(restartManifest.candidateRowsSha256, sourceRowsSha256(jikanRows))
     assert.deepEqual(
       readTopCache(path.join(restartArchive, path.basename(restartCache)), rankingArgs),
       { rows: jikanRows, complete: false, actualSource: 'jikan' }
     )
+    assert.equal(latestContradictedSourceAttempt(dir, rankingArgs)?.archive, restartArchive)
+    assert.equal(latestContradictedSourceAttempt(dir, { ...rankingArgs, refresh: true }), null)
 
     const malRow = (rankTag) => `<tr class="ranking-list">
       <${rankTag} class="lightLink top-anime-rank-text">1</${rankTag}>
@@ -1419,7 +1455,10 @@ async function main () {
   let top
   /** @type {any[]} */
   let cached = []
-  let rankingSource = args.source === 'jikan' ? 'jikan' : 'mal'
+  const priorContradiction = latestContradictedSourceAttempt(args.progress, args)
+  // `auto` starts with direct MAL, but after a preserved direct contradiction it switches only
+  // to a *clean* Jikan rank-1 attempt. No page from either archived/direct candidate is reused.
+  let rankingSource = args.source === 'jikan' || priorContradiction ? 'jikan' : 'mal'
   const recordMalAnomaly = (event) => {
     try {
       return writeMalSourceAnomaly(anomalyDir, {
@@ -1473,6 +1512,12 @@ async function main () {
     } else {
       console.warn(`Ignoring stale or malformed ranking checkpoint: ${cachePath}`)
     }
+  }
+  if (priorContradiction && cached.length === 0 && rankingSource === 'jikan') {
+    console.warn(
+      `${priorContradiction.manifest.actualSource === 'mal' ? 'Direct MAL' : 'Jikan'} source attempt ${path.basename(priorContradiction.archive)} contradicted its own ranking; ` +
+      'starting a clean Jikan fallback from rank 1 (never mixing source pages).'
+    )
   }
   // A source cache is a resumable candidate, never the answer. Treating it as final is how a
   // 10,000-entry corpus quietly becomes a 25-entry one after an upstream hiccup. Even a full
