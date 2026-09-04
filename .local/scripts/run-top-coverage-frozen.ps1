@@ -202,11 +202,16 @@ function Take-LauncherLock {
     resetRequested = $resetRequestedLiteral
   }
   `$tmp = "`$launcherLockPath.`$PID.tmp"
+  `$backup = "`$launcherLockPath.`$PID.bak"
   try {
     Set-Content -LiteralPath `$tmp -Value (`$next | ConvertTo-Json -Compress) -Encoding UTF8 -ErrorAction Stop
     # File.Replace keeps a valid lock pathname throughout the ownership transfer. Do not fall
     # back to remove/move: a missing pathname would let a competing parent CreateNew a lock.
-    [System.IO.File]::Replace(`$tmp, `$launcherLockPath, `$null, `$true)
+    # Windows requires a non-empty backup pathname. It is only an atomic-replace byproduct,
+    # never a second lock owner, and is removed after the destination has been replaced.
+    try { if (Test-Path -LiteralPath `$backup) { [System.IO.File]::Delete(`$backup) } } catch {}
+    [System.IO.File]::Replace(`$tmp, `$launcherLockPath, `$backup, `$true)
+    try { if (Test-Path -LiteralPath `$backup) { [System.IO.File]::Delete(`$backup) } } catch {}
   } catch {
     try { Remove-Item -LiteralPath `$tmp -Force -ErrorAction SilentlyContinue } catch {}
     throw "Benchmark JOB could not take launch lock: `$(`$_.Exception.Message)"
@@ -246,9 +251,11 @@ function Write-RunnerState([string]`$Status, [string]`$Phase, [int]`$ExitCode = 
   try { Remove-Item -LiteralPath `$tmp -Force -ErrorAction SilentlyContinue } catch {}
 }
 trap {
+  `$trapMessage = "Unhandled launcher error: {0}" -f `$_
+  try { Add-Content -LiteralPath '$log' -Value `$trapMessage -Encoding UTF8 } catch {}
   Release-LauncherLock
   Write-RunnerState 'failed' 'powershell_exception' 1
-  Write-Host ("Unhandled launcher error: {0}" -f `$_) -ForegroundColor Red
+  Write-Host `$trapMessage -ForegroundColor Red
   exit 1
 }
 Take-LauncherLock
