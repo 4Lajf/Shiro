@@ -346,7 +346,10 @@ const TARGET_BUILDER_VERSION = 'audit-target-v10'
 const LIBRARY_SCHEMA_VERSION = 'audit-library-v4-certified-mal-universe'
 const CERTIFIED_MEDIA_STATUSES = new Set(['FINISHED', 'RELEASING', 'NOT_YET_RELEASED', 'CANCELLED', 'HIATUS'])
 const ANIZIP_MAPPINGS_ENDPOINT = 'https://api.ani.zip/mappings'
-const CERTIFIED_MAL_RANKING_VERSION = 'mal-top-members-v2'
+const CERTIFIED_MAL_RANKING_VERSION = 'mal-top-members-v3-first-seen-unique'
+const CERTIFIED_MAL_RANKING_ORDER = 'mal_page_order_first_seen_unique'
+const CERTIFIED_MAL_DEDUPLICATION_VERSION = 'mal-id-first-seen-v1'
+const CERTIFIED_MAL_PAGE_SIZE = 50
 // `export-mal-user` has no ranked public universe. It instead pins the normalized ordered
 // MAL list and makes every row an AniList target or a hash-backed ani.zip no-map receipt.
 const CERTIFIED_MAL_USER_LIST_VERSION = 'mal-user-list-v1'
@@ -5662,60 +5665,206 @@ function certifiedLibrarySelftest () {
   )
   assert.ok(certifiedMALUserListIssues(forgedNoMap).includes('mal_user_unmapped_partition_invalid:202'))
   assert.throws(() => assertCertifiedLibrarySchema(forgedNoMap), /MAL user-list evidence invalid/)
-  console.log('Certified library self-test: MAL user-list source and no-map partition guards passed')
+
+  const rawTopRows = [
+    { malId: 101, rawRank: 1, members: 1_000, title: 'Mapped Example', type: 'TV' },
+    { malId: 101, rawRank: 2, members: 1_001, title: 'Mapped Example', type: 'TV' },
+    { malId: 202, rawRank: 3, members: 1_200, title: 'Unmapped Example', type: 'MOVIE' },
+    { malId: 101, rawRank: 4, members: 1_002, title: 'Mapped Example', type: 'TV' },
+    ...Array.from({ length: 46 }, (_, index) => ({
+      malId: 1_000 + index,
+      rawRank: 5 + index,
+      members: 900 - index,
+      title: `Trailing raw page row ${index + 5}`,
+      type: 'TV'
+    }))
+  ]
+  const selectedTopRows = [
+    { malId: 101, rank: 1, rawRank: 1, members: 1_000, title: 'Mapped Example', type: 'TV' },
+    { malId: 202, rank: 2, rawRank: 3, members: 1_200, title: 'Unmapped Example', type: 'MOVIE' }
+  ]
+  const topNoMapResponse = { mappings: {} }
+  const topLibrary = {
+    limit: 2,
+    malRows: 2,
+    malRanking: {
+      version: CERTIFIED_MAL_RANKING_VERSION,
+      source: 'mal',
+      requestedLimit: 2,
+      ordering: CERTIFIED_MAL_RANKING_ORDER,
+      deduplication: {
+        version: CERTIFIED_MAL_DEDUPLICATION_VERSION,
+        rawFetchedThrough: rawTopRows.length,
+        rawFetchCeiling: 100,
+        rawSelectionThrough: 3,
+        duplicateRowsSkipped: 1,
+        rawRowsSha256: jsonSha256(rawTopRows),
+        selectedRowsSha256: jsonSha256(selectedTopRows)
+      },
+      rawSourceRows: rawTopRows,
+      sourceRows: selectedTopRows
+    },
+    unmappedMalIds: [202],
+    unmappedMalRows: [{
+      ...selectedTopRows[1],
+      anizipResolution: {
+        version: 1,
+        endpoint: `${ANIZIP_MAPPINGS_ENDPOINT}?mal_id=202`,
+        malId: 202,
+        outcome: 'unmapped',
+        anilistId: null,
+        reason: 'ani_zip_no_valid_anilist_id',
+        responseSha256: jsonSha256(topNoMapResponse),
+        response: topNoMapResponse
+      }
+    }],
+    entries: [{ id: 1001, idMal: 101, malRank: 1, malRawRank: 1, malMembers: 1_000, malType: 'TV' }]
+  }
+  assert.deepEqual(certifiedTopMALUniverseIssues(topLibrary), [])
+
+  const forgedFirstSeen = JSON.parse(JSON.stringify(topLibrary))
+  forgedFirstSeen.malRanking.sourceRows[1].rawRank = 2
+  forgedFirstSeen.malRanking.deduplication.selectedRowsSha256 = jsonSha256(forgedFirstSeen.malRanking.sourceRows)
+  forgedFirstSeen.unmappedMalRows[0].rawRank = 2
+  assert.ok(certifiedTopMALUniverseIssues(forgedFirstSeen).includes('mal_source_selection_invalid:2'))
+
+  const missingRawRank = JSON.parse(JSON.stringify(topLibrary))
+  delete missingRawRank.entries[0].malRawRank
+  assert.ok(certifiedTopMALUniverseIssues(missingRawRank).includes('mal_entry_partition_invalid:1001'))
+
+  const retiredSource = JSON.parse(JSON.stringify(topLibrary))
+  retiredSource.malRanking.source = 'jikan'
+  assert.ok(certifiedTopMALUniverseIssues(retiredSource).includes('mal_ranking_header_invalid'))
+
+  const retiredStability = JSON.parse(JSON.stringify(topLibrary))
+  retiredStability.malRanking.sourceStability = { version: 'mal-ranking-stability-v1' }
+  assert.ok(certifiedTopMALUniverseIssues(retiredStability).includes('mal_ranking_header_invalid'))
+  console.log('Certified library self-test: MAL user-list and first-seen top-MAL provenance guards passed')
 }
 
 /** Validate an exhaustive, source-pinned partition only for the top-MAL exporter schema. */
+function certifiedMALRawFetchCeiling (limit) {
+  return Math.ceil((limit + Math.max(CERTIFIED_MAL_PAGE_SIZE, Math.ceil(limit * 0.1))) / CERTIFIED_MAL_PAGE_SIZE) * CERTIFIED_MAL_PAGE_SIZE
+}
+
 function certifiedTopMALUniverseIssues (library) {
   const ranking = library?.malRanking
   if (ranking == null) return []
-  const issues = []
+  const rawSourceRows = ranking?.rawSourceRows
   const rows = ranking?.sourceRows
-  const stability = ranking?.sourceStability
-  const expectedPages = Math.ceil((Array.isArray(rows) ? rows.length : 0) / (ranking?.source === 'mal' ? 50 : 25))
+  const deduplication = ranking?.deduplication
+  const rawFetchedThrough = Number(deduplication?.rawFetchedThrough)
+  const rawFetchCeiling = Number(deduplication?.rawFetchCeiling)
+  const rawSelectionThrough = Number(deduplication?.rawSelectionThrough)
+  const duplicateRowsSkipped = Number(deduplication?.duplicateRowsSkipped)
   if (
+    !hasExactKeys(ranking, [
+      'version', 'source', 'requestedLimit', 'ordering', 'deduplication', 'rawSourceRows', 'sourceRows'
+    ]) ||
     ranking?.version !== CERTIFIED_MAL_RANKING_VERSION ||
-    !['mal', 'jikan'].includes(ranking?.source) ||
-    ranking?.ordering !== 'members_desc' ||
+    ranking?.source !== 'mal' ||
+    ranking?.ordering !== CERTIFIED_MAL_RANKING_ORDER ||
+    !Array.isArray(rawSourceRows) ||
     !Array.isArray(rows) ||
+    !hasExactKeys(deduplication, [
+      'version', 'rawFetchedThrough', 'rawFetchCeiling', 'rawSelectionThrough',
+      'duplicateRowsSkipped', 'rawRowsSha256', 'selectedRowsSha256'
+    ]) ||
+    deduplication?.version !== CERTIFIED_MAL_DEDUPLICATION_VERSION ||
     !Number.isSafeInteger(Number(ranking?.requestedLimit)) ||
     Number(ranking.requestedLimit) !== rows.length ||
     Number(library?.limit) !== rows.length ||
     Number(library?.malRows) !== rows.length ||
-    ranking?.sourceRowsSha256 !== jsonSha256(rows) ||
-    stability?.version !== 'mal-ranking-stability-v1' ||
-    stability?.source !== ranking.source ||
-    Number(stability?.requestedLimit) !== rows.length ||
-    Number(stability?.pages) !== expectedPages ||
-    stability?.sourceRowsSha256 !== jsonSha256(rows) ||
-    !Number.isFinite(Date.parse(String(stability?.verifiedAt || '')))
+    !Array.isArray(library?.unmappedMalIds) ||
+    !Number.isSafeInteger(rawFetchedThrough) || rawFetchedThrough !== rawSourceRows.length || rawFetchedThrough % CERTIFIED_MAL_PAGE_SIZE !== 0 ||
+    !Number.isSafeInteger(rawFetchCeiling) || rawFetchCeiling !== certifiedMALRawFetchCeiling(rows.length) ||
+    rawFetchCeiling < rawFetchedThrough || rawFetchCeiling % CERTIFIED_MAL_PAGE_SIZE !== 0 ||
+    !Number.isSafeInteger(rawSelectionThrough) || rawSelectionThrough < rows.length || rawSelectionThrough > rawFetchedThrough ||
+    !Number.isSafeInteger(duplicateRowsSkipped) || duplicateRowsSkipped < 0 ||
+    rawSelectionThrough !== rows.length + duplicateRowsSkipped ||
+    deduplication?.rawRowsSha256 !== jsonSha256(rawSourceRows) ||
+    deduplication?.selectedRowsSha256 !== jsonSha256(rows)
   ) return ['mal_ranking_header_invalid']
+
+  const issues = []
+  const reconstructedRows = []
+  const seenRawIds = new Set()
+  let derivedDuplicateRowsSkipped = 0
+  for (let index = 0; index < rawSourceRows.length; index++) {
+    const row = rawSourceRows[index]
+    const id = Number(row?.malId)
+    const rawRank = Number(row?.rawRank)
+    if (
+      !hasExactKeys(row, ['malId', 'rawRank', 'members', 'title', 'type']) ||
+      !Number.isSafeInteger(id) || id <= 0 || rawRank !== index + 1 ||
+      !Number.isFinite(Number(row?.members)) || Number(row.members) <= 0 ||
+      !String(row?.title || '').trim() || !String(row?.type || '').trim()
+    ) {
+      issues.push(`mal_raw_source_row_invalid:${index + 1}`)
+      continue
+    }
+    if (seenRawIds.has(id)) {
+      if (rawRank <= rawSelectionThrough) derivedDuplicateRowsSkipped++
+      continue
+    }
+    seenRawIds.add(id)
+    reconstructedRows.push({
+      malId: id,
+      rank: reconstructedRows.length + 1,
+      rawRank,
+      members: row.members,
+      title: row.title,
+      type: row.type
+    })
+  }
 
   const sourceById = new Map()
   const sourceRanks = new Set()
-  let previousMembers = Infinity
   for (let index = 0; index < rows.length; index++) {
     const row = rows[index]
     const id = Number(row?.malId)
     const rank = Number(row?.rank)
-    if (!Number.isSafeInteger(id) || id <= 0 || sourceById.has(id) || rank !== index + 1 || sourceRanks.has(rank) ||
-        !Number.isFinite(Number(row?.members)) || Number(row.members) <= 0 || Number(row.members) > previousMembers ||
-        !String(row?.title || '').trim() || !String(row?.type || '').trim()) {
+    const rawRank = Number(row?.rawRank)
+    const expected = reconstructedRows[index]
+    const sameSelection = expected &&
+      id === expected.malId && rank === expected.rank && rawRank === expected.rawRank &&
+      Number(row?.members) === Number(expected.members) &&
+      String(row?.title || '') === String(expected.title || '') &&
+      String(row?.type || '') === String(expected.type || '')
+    if (
+      !hasExactKeys(row, ['malId', 'rank', 'rawRank', 'members', 'title', 'type']) ||
+      !Number.isSafeInteger(id) || id <= 0 || sourceById.has(id) ||
+      rank !== index + 1 || sourceRanks.has(rank) || !Number.isSafeInteger(rawRank) || rawRank <= 0 ||
+      !Number.isFinite(Number(row?.members)) || Number(row.members) <= 0 ||
+      !String(row?.title || '').trim() || !String(row?.type || '').trim()
+    ) {
       issues.push(`mal_source_row_invalid:${index + 1}`)
+      continue
+    }
+    if (!sameSelection) {
+      issues.push(`mal_source_selection_invalid:${index + 1}`)
       continue
     }
     sourceById.set(id, row)
     sourceRanks.add(rank)
-    previousMembers = Number(row.members)
   }
+  const selectedRawRank = rows.length ? Number(rows.at(-1)?.rawRank) : 0
+  if (reconstructedRows.length < rows.length || selectedRawRank !== rawSelectionThrough) {
+    issues.push('mal_source_selection_through_invalid')
+  }
+  if (derivedDuplicateRowsSkipped !== duplicateRowsSkipped) {
+    issues.push('mal_source_duplicate_count_invalid')
+  }
+
   const accountedIds = new Set()
   const accountedRanks = new Set()
   for (const entry of library?.entries || []) {
     const id = Number(entry?.idMal)
     const rank = Number(entry?.malRank)
     const source = sourceById.get(id)
-    if (!source || source.rank !== rank || Number(entry?.malMembers) !== Number(source.members) ||
-        String(entry?.malType || '') !== String(source.type || '') || accountedIds.has(id) || accountedRanks.has(rank)) {
+    if (!source || source.rank !== rank || Number(entry?.malRawRank) !== Number(source.rawRank) ||
+        Number(entry?.malMembers) !== Number(source.members) || String(entry?.malType || '') !== String(source.type || '') ||
+        accountedIds.has(id) || accountedRanks.has(rank)) {
       issues.push(`mal_entry_partition_invalid:${entry?.id ?? 'unknown'}`)
       continue
     }
@@ -5728,10 +5877,11 @@ function certifiedTopMALUniverseIssues (library) {
   for (const row of unmappedRows) {
     const id = Number(row?.malId)
     const rank = Number(row?.rank)
+    const rawRank = Number(row?.rawRank)
     const source = sourceById.get(id)
     const evidence = row?.anizipResolution
     const evidenceHash = jsonSha256(evidence?.response)
-    if (!source || source.rank !== rank || Number(row?.members) !== Number(source.members) ||
+    if (!source || source.rank !== rank || Number(source.rawRank) !== rawRank || Number(row?.members) !== Number(source.members) ||
         String(row?.title || '') !== String(source.title || '') || String(row?.type || '') !== String(source.type || '') ||
         accountedIds.has(id) || accountedRanks.has(rank) ||
         evidence?.version !== 1 || evidence?.outcome !== 'unmapped' || Number(evidence?.malId) !== id ||
@@ -5745,7 +5895,7 @@ function certifiedTopMALUniverseIssues (library) {
     accountedRanks.add(rank)
     unmappedIds.push(id)
   }
-  const declaredUnmapped = Array.isArray(library?.unmappedMalIds) ? library.unmappedMalIds.map(Number) : []
+  const declaredUnmapped = library.unmappedMalIds.map(Number)
   if (declaredUnmapped.length !== unmappedIds.length || declaredUnmapped.some((id, index) => id !== unmappedIds[index])) {
     issues.push('mal_unmapped_ids_mismatch')
   }

@@ -62,7 +62,9 @@ const STRICT_TRANSPORT_VERSION = 'strict-autograb-transport-v5'
 const STRICT_RUNTIME_INPUTS_VERSION = 'strict_runtime_inputs_v2'
 const STRICT_RUNTIME_INPUT_MAX_RESPONSE_BYTES = 12 * 1024 * 1024
 const LIBRARY_SCHEMA_VERSION = 'audit-library-v4-certified-mal-universe'
-const CERTIFIED_MAL_RANKING_VERSION = 'mal-top-members-v2'
+const CERTIFIED_MAL_RANKING_VERSION = 'mal-top-members-v3-first-seen-unique'
+const CERTIFIED_MAL_RANKING_ORDER = 'mal_page_order_first_seen_unique'
+const CERTIFIED_MAL_DEDUPLICATION_VERSION = 'mal-id-first-seen-v1'
 const ANIZIP_MAPPINGS_ENDPOINT = 'https://api.ani.zip/mappings'
 const CERTIFIED_MAL_USER_LIST_VERSION = 'mal-user-list-v1'
 const CERTIFIED_MAL_USER_LIST_SOURCE = 'myanimelist-load-json'
@@ -803,9 +805,52 @@ function bindCuratedSizeRuntimeInput (row) {
  * regress to scoring only the mappable subset.
  */
 function topMalLibraryForTarget (target) {
+  const rawSourceRows = [
+    {
+      malId: 101,
+      rawRank: 1,
+      members: 1_000,
+      title: target.targetEvidence.media.title.romaji,
+      type: target.targetEvidence.media.format
+    },
+    {
+      // A repeated direct-MAL row is deliberately retained in the raw witness. The selected
+      // universe keeps its first occurrence and continues to the next unique MAL identity.
+      malId: 101,
+      rawRank: 2,
+      members: 1_001,
+      title: target.targetEvidence.media.title.romaji,
+      type: target.targetEvidence.media.format
+    },
+    {
+      malId: 102,
+      rawRank: 3,
+      // Direct page order, not a fabricated atomic members sort, is the pinned ordering.
+      members: 1_200,
+      title: 'Unmapped Example Movie',
+      type: 'MOVIE'
+    },
+    {
+      // A trailing page row is fetched as evidence but does not change the N-row selection
+      // or its duplicate count, which stops at rawSelectionThrough.
+      malId: 101,
+      rawRank: 4,
+      members: 1_002,
+      title: target.targetEvidence.media.title.romaji,
+      type: target.targetEvidence.media.format
+    },
+    ...Array.from({ length: 46 }, (_, index) => ({
+      malId: 1_000 + index,
+      rawRank: 5 + index,
+      members: 900 - index,
+      title: `Trailing raw page row ${index + 5}`,
+      type: 'TV'
+    }))
+  ]
   const mappedRow = {
     malId: 101,
     rank: 1,
+    rawRank: 1,
     members: 1_000,
     title: target.targetEvidence.media.title.romaji,
     type: target.targetEvidence.media.format
@@ -813,7 +858,8 @@ function topMalLibraryForTarget (target) {
   const unmappedRow = {
     malId: 102,
     rank: 2,
-    members: 999,
+    rawRank: 3,
+    members: 1_200,
     title: 'Unmapped Example Movie',
     type: 'MOVIE'
   }
@@ -829,16 +875,17 @@ function topMalLibraryForTarget (target) {
       version: CERTIFIED_MAL_RANKING_VERSION,
       source: 'mal',
       requestedLimit: sourceRows.length,
-      ordering: 'members_desc',
-      sourceRowsSha256: sha256(JSON.stringify(sourceRows)),
-      sourceStability: {
-        version: 'mal-ranking-stability-v1',
-        source: 'mal',
-        requestedLimit: sourceRows.length,
-        pages: 1,
-        verifiedAt: '2026-09-04T00:00:00.000Z',
-        sourceRowsSha256: sha256(JSON.stringify(sourceRows))
+      ordering: CERTIFIED_MAL_RANKING_ORDER,
+      deduplication: {
+        version: CERTIFIED_MAL_DEDUPLICATION_VERSION,
+        rawFetchedThrough: rawSourceRows.length,
+        rawFetchCeiling: 100,
+        rawSelectionThrough: 3,
+        duplicateRowsSkipped: 1,
+        rawRowsSha256: sha256(JSON.stringify(rawSourceRows)),
+        selectedRowsSha256: sha256(JSON.stringify(sourceRows))
       },
+      rawSourceRows,
       sourceRows
     },
     unmappedMalIds: [unmappedRow.malId],
@@ -859,6 +906,7 @@ function topMalLibraryForTarget (target) {
       ...target.targetEvidence.media,
       idMal: mappedRow.malId,
       malRank: mappedRow.rank,
+      malRawRank: mappedRow.rawRank,
       malMembers: mappedRow.members,
       malType: mappedRow.type
     }]
@@ -1432,9 +1480,10 @@ check('a source row cannot be rehashed into a different mapped AniList partition
     topMalLibrary: true,
     requireMalUniverse: true,
     libraryMutator: (library) => {
+      library.malRanking.rawSourceRows[0].type = 'MOVIE'
       library.malRanking.sourceRows[0].type = 'MOVIE'
-      library.malRanking.sourceRowsSha256 = sha256(JSON.stringify(library.malRanking.sourceRows))
-      library.malRanking.sourceStability.sourceRowsSha256 = sha256(JSON.stringify(library.malRanking.sourceRows))
+      library.malRanking.deduplication.rawRowsSha256 = sha256(JSON.stringify(library.malRanking.rawSourceRows))
+      library.malRanking.deduplication.selectedRowsSha256 = sha256(JSON.stringify(library.malRanking.sourceRows))
     }
   }).integrity.libraryUniverseIssues.includes('mal_entry_partition_invalid:1'))
 
@@ -1454,12 +1503,41 @@ check('a top-MAL source universe cannot omit an empty-or-nonempty unmapped ident
     libraryMutator: (library) => { delete library.unmappedMalIds }
   }).integrity.libraryUniverseIssues.includes('mal_ranking_header_invalid'))
 
-check('a top-MAL source universe requires a repeated-source stability receipt',
+check('a top-MAL source universe independently rejects a forged first-seen selection',
   reportFileProof(null, {
     topMalLibrary: true,
     requireMalUniverse: true,
-    libraryMutator: (library) => { delete library.malRanking.sourceStability }
+    libraryMutator: (library) => {
+      library.malRanking.sourceRows[1].rawRank = 2
+      library.malRanking.deduplication.selectedRowsSha256 = sha256(JSON.stringify(library.malRanking.sourceRows))
+      library.unmappedMalRows[0].rawRank = 2
+    }
+  }).integrity.libraryUniverseIssues.includes('mal_source_selection_invalid:2'))
+
+check('a top-MAL source universe rejects a retired Jikan provenance source',
+  reportFileProof(null, {
+    topMalLibrary: true,
+    requireMalUniverse: true,
+    libraryMutator: (library) => {
+      library.malRanking.source = 'jikan'
+    }
   }).integrity.libraryUniverseIssues.includes('mal_ranking_header_invalid'))
+
+check('a top-MAL source universe rejects the retired stability receipt shape',
+  reportFileProof(null, {
+    topMalLibrary: true,
+    requireMalUniverse: true,
+    libraryMutator: (library) => {
+      library.malRanking.sourceStability = { version: 'mal-ranking-stability-v1' }
+    }
+  }).integrity.libraryUniverseIssues.includes('mal_ranking_header_invalid'))
+
+check('a mapped top-MAL entry must carry its selected raw MAL rank',
+  reportFileProof(null, {
+    topMalLibrary: true,
+    requireMalUniverse: true,
+    libraryMutator: (library) => { delete library.entries[0].malRawRank }
+  }).integrity.libraryUniverseIssues.includes('mal_entry_partition_invalid:1'))
 
 check('a generic MAL user-list ledger requires its raw, hash-pinned no-map receipt',
   (() => {

@@ -1,8 +1,7 @@
 /**
  * Export a MyAnimeList user's full anime list into the library-search-audit JSON shape.
  *
- * Flow: MAL load.json → ani.zip mal_id→anilist_id → AniList Media batch → library-*.json
- * (Jikan's user animelist is unreliable; MAL's public load.json is what we use.)
+ * Flow: MAL load.json → ani.zip mal_id→anilist_id → AniList Media batch → library-*.json.
  *
  * Usage (from repo root):
  *   node --import ./.local/scripts/shiru-node-hooks.mjs ./.local/scripts/export-mal-user.mjs --user Goge

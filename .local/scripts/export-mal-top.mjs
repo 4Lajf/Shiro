@@ -1,9 +1,9 @@
 /**
- * Export the top N MyAnimeList anime by member count into the library-search-audit shape.
+ * Export the top N MyAnimeList popularity rows into the library-search-audit shape.
  *
  * This is the headline coverage corpus. The per-user lists (`goge`, `cyndninja`) measure
  * whether the matcher can serve one person's taste; this measures whether it can serve the
- * thing everybody actually watches, ordered by how many people watch it. A miss at rank 40
+ * thing everybody actually watches, in MAL's public popularity page order. A miss at rank 40
  * is a different kind of failure from a miss at rank 9,800, and only this corpus can tell
  * them apart — so entries keep their MAL rank and member count and stay in that order.
  *
@@ -12,8 +12,9 @@
  * dropped here would be a coverage number quietly measured against a smaller denominator.
  *
  * Flow: MAL `topanime.php?type=bypopularity` → AniList `idMal_in` batches → ani.zip for the
- * leftovers → library-*.json. Jikan is a fallback, not the source: it proxies MAL, so using
- * it adds a second service that has to be up, and on 2026-08-15 it was the one that wasn't.
+ * leftovers → library-*.json. The source is direct MAL only. Its paginated page has no
+ * snapshot token, so this exporter records the first occurrence of each MAL id in page order
+ * and skips later duplicate rows instead of pretending those pages form an atomic snapshot.
  *
  * Mapping goes through AniList's own `idMal_in` rather than ani.zip per id, which is the
  * whole difference between three minutes and twenty: 10,000 ids is 200 batched GraphQL
@@ -26,7 +27,7 @@
  *   … --progress <dir>              default .local/downloads/mal-top-coverage
  *   … --out <file>                  default <progress>/library-all.json
  *   … --refresh                     re-crawl instead of reusing the cached pages
- *   … --source mal|jikan|auto       ranking source (default auto: direct MAL, Jikan only for a clean fallback)
+ *   … --source mal                 direct MAL only
  *
  * Then probe it with the ordinary audit:
  *   node --import ./scripts/shiru-node-hooks.mjs ./.local/scripts/library-search-audit.mjs \
@@ -48,7 +49,6 @@ import { fileURLToPath } from 'node:url'
 const __dirname = path.dirname(fileURLToPath(import.meta.url))
 const ROOT = path.resolve(__dirname, '..')
 const DEFAULT_PROGRESS = path.join(ROOT, 'downloads', 'library-search-audit')
-const JIKAN = 'https://api.jikan.moe/v4'
 const ANIZIP = 'https://api.ani.zip'
 const UA = 'Shiru-MAL-Top-Export/1.0'
 // Keep this in lockstep with library-search-audit.mjs.  The certified probe refuses an
@@ -61,44 +61,18 @@ const LIBRARY_SCHEMA_VERSION = 'audit-library-v4-certified-mal-universe'
 const ANILIST_BATCH_CACHE_VERSION = 2
 const ANILIST_MEDIA_PROJECTION = 'media-fields-v2-typed-relations-status-end-date'
 const ANILIST_RELEASE_STATUSES = new Set(['FINISHED', 'RELEASING', 'NOT_YET_RELEASED', 'CANCELLED', 'HIATUS'])
-const MAL_RANKING_CACHE_VERSION = 2
-const MAL_RANKING_ORDER = 'members_desc'
-const MAL_RANKING_STABILITY_VERSION = 'mal-ranking-stability-v1'
-// A source contradiction is materially different from a transport outage.  The launcher
-// resumes a checkpoint after an outage, but must start a new rank-1 attempt after a
-// contradiction so it cannot retry the same incompatible page boundary forever.
-const SOURCE_ANOMALY_EXIT_CODE = 3
+const MAL_RANKING_CACHE_VERSION = 3
+const MAL_RANKING_ORDER = 'mal_page_order_first_seen_unique'
 const ANIZIP_FALLBACK_CACHE_VERSION = 1
 const MAL_PAGE_SIZE = 50
-/** Jikan caps `limit` at 25 per page, so N ids is ceil(N/25) requests. */
-const JIKAN_PAGE_SIZE = 25
-/** Jikan v4 allows 3 req/s and 60 req/min. Each page boundary is re-read for integrity. */
-const JIKAN_SLEEP_MS = 2100
-
-/**
- * Jikan keeps `rank` as MAL's score-weighted rank even when `filter=bypopularity`
- * orders the endpoint by members. The request's actual rank is `popularity`.
- */
-function jikanPopularityRank (entry) {
-  const rank = Number(entry?.popularity)
-  return Number.isSafeInteger(rank) && rank > 0 ? rank : NaN
-}
-
-function jikanRowAtPopularityRank (payload, rank) {
-  const rows = (Array.isArray(payload?.data) ? payload.data : [])
-    .filter((entry) => jikanPopularityRank(entry) === rank)
-  return rows.length === 1 ? rows[0] : null
-}
-
-function jikanTopPageUrl (page) {
-  // Jikan's documented default is 25 items. Its redundant `limit=25` cache key has returned
-  // 504 for page 2 while the canonical default-page-size route returns the same rank window.
-  // We still reject a response whose declared page size is not exactly 25 below.
-  return `${JIKAN}/top/anime?filter=bypopularity&page=${page}`
-}
+const DEDUP_BUDGET_EXIT_CODE = 4
+// A moving page boundary can repeat a handful of IDs. We look beyond the nominal cutoff only
+// enough to replace those repeats; otherwise a bad source could silently turn "top 10k" into an
+// arbitrary deep crawl. Ten percent is deliberately generous for the observed boundary drift.
+const MAL_DEDUP_OVERFETCH_RANKS = (limit) => Math.max(MAL_PAGE_SIZE, Math.ceil(limit * 0.1))
 
 function parseArgs (argv) {
-  const out = { limit: 10_000, progress: '', out: '', refresh: false, source: 'auto', selftest: false }
+  const out = { limit: 10_000, progress: '', out: '', refresh: false, source: 'mal', selftest: false }
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i]
     if (a === '--limit') {
@@ -109,11 +83,11 @@ function parseArgs (argv) {
     else if (a === '--progress') out.progress = path.resolve(argv[++i] || '')
     else if (a === '--out') out.out = path.resolve(argv[++i] || '')
     else if (a === '--refresh') out.refresh = true
-    else if (a === '--source') out.source = String(argv[++i] || 'auto').toLowerCase()
+    else if (a === '--source') out.source = String(argv[++i] || 'mal').toLowerCase()
     else if (a === '--selftest') out.selftest = true
   }
-  if (!['auto', 'mal', 'jikan'].includes(out.source)) {
-    throw new Error('--source must be one of: auto, mal, jikan')
+  if (out.source !== 'mal') {
+    throw new Error('--source must be mal (the top benchmark uses direct MyAnimeList only)')
   }
   if (!out.progress) out.progress = path.join(ROOT, 'downloads', 'mal-top-coverage')
   if (!out.out) out.out = path.join(out.progress, 'library-all.json')
@@ -238,23 +212,78 @@ function decodeEntities (s) {
     .trim()
 }
 
-/** A resumed rank list is source evidence, not a convenience cache. Reject vague old shapes. */
-function validTopRows (rows, limit, pageSize = 0) {
-  if (!Array.isArray(rows) || rows.length > limit) return false
-  // A resumable checkpoint can only end at an upstream page boundary (or at the requested
-  // final rank). Anything else could have skipped an item inside a page before a retry.
-  if (rows.length < limit && pageSize > 0 && rows.length % pageSize !== 0) return false
-  const ids = new Set()
-  let priorMembers = Infinity
-  for (let i = 0; i < rows.length; i++) {
-    const row = rows[i]
+/** Bound direct-MAL de-duplication so a pathological moving page cannot become an unbounded crawl. */
+function rawFetchCeiling (limit) {
+  return Math.ceil((limit + MAL_DEDUP_OVERFETCH_RANKS(limit)) / MAL_PAGE_SIZE) * MAL_PAGE_SIZE
+}
+
+/**
+ * Raw rows preserve MAL's literal page positions.  IDs may repeat when a live page boundary
+ * shifts, but a retry may resume only after a complete, contiguous upstream page.
+ */
+function validRawTopRows (rawRows, rawFetchedThrough) {
+  if (!Array.isArray(rawRows) || !Number.isSafeInteger(rawFetchedThrough) || rawFetchedThrough < 0 ||
+      rawFetchedThrough % MAL_PAGE_SIZE !== 0 || rawRows.length !== rawFetchedThrough) return false
+  for (let i = 0; i < rawRows.length; i++) {
+    const row = rawRows[i]
     const malId = Number(row?.malId)
-    if (!Number.isSafeInteger(malId) || malId <= 0 || ids.has(malId) || Number(row?.rank) !== i + 1) return false
     const members = Number(row?.members)
-    if (!Number.isFinite(members) || members <= 0 || members > priorMembers ||
-        typeof row?.title !== 'string' || typeof row?.type !== 'string') return false
+    if (!Number.isSafeInteger(malId) || malId <= 0 || Number(row?.rawRank) !== i + 1 ||
+        !Number.isFinite(members) || members <= 0 || !String(row?.title || '').trim() || !String(row?.type || '').trim()) return false
+  }
+  return true
+}
+
+/**
+ * The certified universe is deterministic even if MAL repeats an ID: retain its first raw
+ * occurrence, assign compact benchmark ranks, and stop at the requested number of unique IDs.
+ */
+function firstSeenSelection (rawRows, limit) {
+  const firstRawRankById = new Map()
+  const rows = []
+  const duplicateOccurrences = []
+  for (const raw of rawRows) {
+    if (rows.length >= limit) break
+    const malId = Number(raw.malId)
+    const firstRawRank = firstRawRankById.get(malId)
+    if (firstRawRank != null) {
+      duplicateOccurrences.push({ malId, rawRank: Number(raw.rawRank), firstRawRank })
+      continue
+    }
+    firstRawRankById.set(malId, Number(raw.rawRank))
+    rows.push({ ...raw, rank: rows.length + 1 })
+  }
+  return {
+    rows,
+    duplicateOccurrences,
+    rawSelectionThrough: rows.length ? Number(rows.at(-1).rawRank) : 0
+  }
+}
+
+function sameRows (left, right) {
+  return JSON.stringify(left) === JSON.stringify(right)
+}
+
+function validSelectedRows (rows, rawRows, limit) {
+  if (!Array.isArray(rows) || rows.length > limit) return false
+  const selection = firstSeenSelection(rawRows, limit)
+  return sameRows(rows, selection.rows)
+}
+
+function validCompactTopRows (rows) {
+  if (!Array.isArray(rows)) return false
+  const ids = new Set()
+  let priorRawRank = 0
+  for (let index = 0; index < rows.length; index++) {
+    const row = rows[index]
+    const malId = Number(row?.malId)
+    const members = Number(row?.members)
+    const rawRank = Number(row?.rawRank)
+    if (!Number.isSafeInteger(malId) || malId <= 0 || ids.has(malId) || Number(row?.rank) !== index + 1 ||
+        !Number.isSafeInteger(rawRank) || rawRank <= priorRawRank || rawRank < index + 1 ||
+        !Number.isFinite(members) || members <= 0 || !String(row?.title || '').trim() || !String(row?.type || '').trim()) return false
     ids.add(malId)
-    priorMembers = members
+    priorRawRank = rawRank
   }
   return true
 }
@@ -262,36 +291,48 @@ function validTopRows (rows, limit, pageSize = 0) {
 function readTopCache (file, args) {
   try {
     const cached = JSON.parse(fs.readFileSync(file, 'utf8'))
-    const actualSource = cached?.actualSource
-    const pageSize = actualSource === 'mal' ? 50 : actualSource === 'jikan' ? JIKAN_PAGE_SIZE : 0
+    const rawFetchedThrough = Number(cached?.rawFetchedThrough)
+    const rawRows = cached?.rawSourceRows
+    const rows = cached?.sourceRows
+    const selection = firstSeenSelection(rawRows, args.limit)
+    const complete = selection.rows.length === args.limit
     if (
       cached?.version !== MAL_RANKING_CACHE_VERSION ||
       cached?.ordering !== MAL_RANKING_ORDER ||
-      cached?.sourcePolicy !== args.source ||
-      !['mal', 'jikan'].includes(actualSource) ||
+      cached?.sourcePolicy !== 'mal' ||
+      cached?.actualSource !== 'mal' ||
       Number(cached?.limit) !== args.limit ||
-      !validTopRows(cached?.rows, args.limit, pageSize)
+      Number(cached?.rawFetchCeiling) !== rawFetchCeiling(args.limit) ||
+      rawFetchedThrough > rawFetchCeiling(args.limit) ||
+      !validRawTopRows(rawRows, rawFetchedThrough) ||
+      !validSelectedRows(rows, rawRows, args.limit) ||
+      Boolean(cached?.complete) !== complete
     ) return null
-    return { rows: cached.rows, complete: !!cached.complete, actualSource }
+    return { rawRows, rows: selection.rows, selection, complete }
   } catch {
     return null
   }
 }
 
-function writeTopCache (file, args, rows, complete, actualSource) {
-  const pageSize = actualSource === 'mal' ? 50 : actualSource === 'jikan' ? JIKAN_PAGE_SIZE : 0
-  if (!['mal', 'jikan'].includes(actualSource) || !validTopRows(rows, args.limit, pageSize)) {
-    throw new Error('Refusing to checkpoint malformed MAL ranking rows.')
+function writeTopCache (file, args, rawRows) {
+  const rawFetchedThrough = rawRows.length
+  const selection = firstSeenSelection(rawRows, args.limit)
+  if (!validRawTopRows(rawRows, rawFetchedThrough) || rawFetchedThrough > rawFetchCeiling(args.limit) ||
+      !validSelectedRows(selection.rows, rawRows, args.limit)) {
+    throw new Error('Refusing to checkpoint malformed direct-MAL ranking rows.')
   }
   const payload = {
     version: MAL_RANKING_CACHE_VERSION,
-    sourcePolicy: args.source,
-    actualSource,
+    sourcePolicy: 'mal',
+    actualSource: 'mal',
     ordering: MAL_RANKING_ORDER,
     fetchedAt: new Date().toISOString(),
     limit: args.limit,
-    complete: !!complete,
-    rows
+    complete: selection.rows.length === args.limit,
+    rawFetchedThrough,
+    rawFetchCeiling: rawFetchCeiling(args.limit),
+    rawSourceRows: rawRows,
+    sourceRows: selection.rows
   }
   // A source checkpoint is the retry boundary. Keep the preceding complete checkpoint intact
   // until the replacement JSON exists, so an interruption never turns a resumable crawl into a
@@ -303,6 +344,7 @@ function writeTopCache (file, args, rows, complete, actualSource) {
   } finally {
     fs.rmSync(tmp, { force: true })
   }
+  return { ...selection, rawFetchedThrough, rawFetchCeiling: rawFetchCeiling(args.limit), complete: payload.complete }
 }
 
 function malRankFromRow (tr) {
@@ -333,29 +375,21 @@ function sourceRowsSha256 (rows) {
   return crypto.createHash('sha256').update(JSON.stringify(rows)).digest('hex')
 }
 
-function sameRankingRow (left, right) {
-  return Number(left?.malId) === Number(right?.malId) &&
-    Number(left?.rank) === Number(right?.rank) &&
-    Number(left?.members) === Number(right?.members) &&
-    String(left?.title || '') === String(right?.title || '') &&
-    String(left?.type || '') === String(right?.type || '')
-}
-
-/** Preserve direct-MAL contradictions as source evidence; never turn them into a new rank list. */
+/** Preserve a malformed or unavailable direct-MAL page as source evidence; never accept it. */
 function writeMalSourceAnomaly (dir, event) {
   fs.mkdirSync(dir, { recursive: true })
   const detectedAt = new Date().toISOString()
   const fingerprint = crypto.createHash('sha256').update(JSON.stringify({
     kind: event.kind,
     offset: event.offset,
-    checkpointRows: event.checkpointRows,
-    cachedTail: event.cachedTail,
-    anchorSha256: event.anchor?.responseSha256 || null,
-    pageSha256: event.page?.responseSha256 || null
+    rawFetchedThrough: event.rawFetchedThrough,
+    rawFetchCeiling: event.rawFetchCeiling,
+    pageSha256: event.page?.responseSha256 || null,
+    pageError: event.page?.error || null
   })).digest('hex').slice(0, 16)
   const stem = `${detectedAt.replace(/[:.]/g, '')}-${fingerprint}`
   const htmlFiles = {}
-  for (const [label, evidence] of [['anchor', event.anchor], ['page', event.page]]) {
+  for (const [label, evidence] of [['page', event.page]]) {
     if (!evidence?.html) continue
     const file = `${stem}-${label}.html`
     fs.writeFileSync(path.join(dir, file), evidence.html)
@@ -365,22 +399,12 @@ function writeMalSourceAnomaly (dir, event) {
     version: 'mal-ranking-source-anomaly-v1',
     detectedAt,
     ...event,
-    anchor: malEvidenceForReceipt(event.anchor),
     page: malEvidenceForReceipt(event.page),
     htmlFiles
   }
   const file = path.join(dir, `${stem}.json`)
   fs.writeFileSync(file, JSON.stringify(receipt, null, 2))
   return file
-}
-
-function jikanResponseEvidence (url, response) {
-  return {
-    url,
-    fetchedAt: new Date().toISOString(),
-    responseSha256: crypto.createHash('sha256').update(JSON.stringify(response)).digest('hex'),
-    response
-  }
 }
 
 function sourceUnavailableEvidence (url, error) {
@@ -391,120 +415,20 @@ function sourceUnavailableEvidence (url, error) {
   }
 }
 
-function writeJikanSourceAnomaly (dir, event) {
-  fs.mkdirSync(dir, { recursive: true })
-  const detectedAt = new Date().toISOString()
-  const fingerprint = crypto.createHash('sha256').update(JSON.stringify({
-    kind: event.kind,
-    page: event.pageNumber,
-    checkpointRows: event.checkpointRows,
-    cachedTail: event.cachedTail,
-    anchorSha256: event.anchor?.responseSha256 || null,
-    pageSha256: event.page?.responseSha256 || null
-  })).digest('hex').slice(0, 16)
-  const file = path.join(dir, `${detectedAt.replace(/[:.]/g, '')}-${fingerprint}.json`)
-  fs.writeFileSync(file, JSON.stringify({
-    version: 'jikan-ranking-source-anomaly-v1',
-    detectedAt,
-    ...event
-  }, null, 2))
-  return file
-}
-
-/**
- * A source checkpoint is resumable only while the source remains consistent with it.  Once a
- * boundary or replay contradicts it, keep the whole candidate as evidence and remove it from
- * the live retry path.  The next launch then starts a new source observation at rank 1 instead
- * of splicing a newly ordered suffix onto an old prefix forever.
- */
-function archiveSourceCandidateForRestart (cachePath, { args, source, rows, reason, evidenceDir }) {
-  if (!fs.existsSync(cachePath)) return null
-  const archivedAt = new Date().toISOString()
-  const stamp = archivedAt.replace(/[:.]/g, '')
-  const nonce = crypto.randomBytes(5).toString('hex')
-  const archiveDir = path.join(path.dirname(cachePath), `source-attempt-archive-v1-${stamp}-${nonce}`)
-  const archivedCache = path.join(archiveDir, path.basename(cachePath))
-  const manifest = {
-    version: 'source-attempt-archive-v1',
-    archivedAt,
-    reason,
-    sourcePolicy: args.source,
-    actualSource: source,
-    requestedLimit: args.limit,
-    candidateRows: rows.length,
-    candidateRowsSha256: sourceRowsSha256(rows),
-    sourceCheckpoint: path.basename(cachePath),
-    sourceEvidenceDirectory: evidenceDir ? path.basename(evidenceDir) : null
-  }
-  fs.mkdirSync(archiveDir, { recursive: false })
-  try {
-    fs.writeFileSync(path.join(archiveDir, 'archive-manifest.json'), JSON.stringify(manifest, null, 2))
-    fs.renameSync(cachePath, archivedCache)
-  } catch (error) {
-    // If the candidate moved, it is safer to leave that immutable evidence in place than try
-    // to restore it over a potentially new checkpoint.  If it did not move, remove only our
-    // unique empty/manifest directory and let the caller fail closed with the live cache intact.
-    if (!fs.existsSync(archivedCache)) fs.rmSync(archiveDir, { recursive: true, force: true })
-    throw error
-  }
-  return archiveDir
-}
-
-/**
- * In auto mode a direct-MAL contradiction is not a reason to stitch in Jikan's next page.  It
- * is a reason to begin a completely independent Jikan attempt.  The archived manifest makes
- * that source hand-off explicit across the launcher's retry process boundary.
- */
-function latestContradictedSourceAttempt (progress, args) {
-  if (args.source !== 'auto' || args.refresh) return null
-  let candidates = []
-  try {
-    candidates = fs.readdirSync(progress, { withFileTypes: true })
-      .filter((entry) => entry.isDirectory() && entry.name.startsWith('source-attempt-archive-v1-'))
-      .sort((a, b) => b.name.localeCompare(a.name))
-  } catch {
-    return null
-  }
-  for (const candidate of candidates) {
-    try {
-      const archive = path.join(progress, candidate.name)
-      const manifest = JSON.parse(fs.readFileSync(path.join(archive, 'archive-manifest.json'), 'utf8'))
-      if (
-        manifest?.version === 'source-attempt-archive-v1' &&
-        manifest?.sourcePolicy === args.source &&
-        Number(manifest?.requestedLimit) === args.limit &&
-        ['mal', 'jikan'].includes(manifest?.actualSource) &&
-        /source_anomaly$/.test(String(manifest?.reason || ''))
-      ) return { archive, manifest }
-    } catch {
-      // Archive evidence is diagnostic. A malformed old directory must not prevent a new,
-      // independently verified source observation from starting.
-    }
-  }
-  return null
-}
-
 /**
  * MAL's Most Popular ranking, read from MyAnimeList itself.
  *
- * This is the primary source, and it is the same decision `export-mal-user.mjs` already made
- * for its own list ("Jikan's user animelist is unreliable; MAL's public load.json is what we
- * use"). Jikan is a proxy in front of MAL, so it adds a second thing that has to be up: on
- * 2026-08-15 every Jikan list route answered 504 `failed to connect to MyAnimeList` while
- * `topanime.php` served 200 and 244 KB of perfectly good HTML throughout.
+ * `topanime.php?type=bypopularity&limit=<offset>` provides the direct public ranking in
+ * fifty-row pages. Each raw page is retained exactly as received; first-seen de-duplication is
+ * a declared benchmark policy, rather than an attempt to make mutable pagination atomic.
  *
- * `topanime.php?type=bypopularity&limit=<offset>` pages 50 at a time — 200 requests for
- * 10,000, against Jikan's 400 at 25 — and its member counts are fresher than Jikan's cache.
- *
- * @param {number} limit
- * @param {(rows: any[]) => void} [onPage]
- * @param {any[]} [existing]
- * @returns {Promise<{ rows: any[], exhausted: boolean }>}
+ * The parser validates each raw position but intentionally permits repeated MAL IDs. The
+ * caller records the first one and advances past the later occurrence.
  */
-function parseMalTopPage (html, { offset, limit, pageSize }) {
+function parseMalTopPage (html, { offset, pageSize = MAL_PAGE_SIZE }) {
   const fromRank = offset + 1
-  const toRank = Math.min(limit, offset + pageSize)
-  const expected = toRank - fromRank + 1
+  const toRank = offset + pageSize
+  const expected = pageSize
   const trs = html.match(/<tr class="ranking-list">[\s\S]*?<\/tr>/g) || []
   if (!trs.length) {
     // A 200 challenge/maintenance page is not evidence that the popularity ranking ended.
@@ -513,7 +437,6 @@ function parseMalTopPage (html, { offset, limit, pageSize }) {
   const byRank = new Map()
   for (const tr of trs) {
     const rank = malRankFromRow(tr)
-    // Rows beyond a caller's final requested page do not affect the certified universe.
     if (!Number.isSafeInteger(rank) || rank < fromRank || rank > toRank) continue
     const malId = Number((tr.match(/myanimelist\.net\/anime\/(\d+)\//) || [])[1])
     const info = (tr.match(/<div class="information di-ib[^"]*">([\s\S]*?)<\/div>/) || [])[1] || ''
@@ -525,17 +448,15 @@ function parseMalTopPage (html, { offset, limit, pageSize }) {
     if (!Number.isSafeInteger(malId) || malId <= 0 || !Number.isFinite(members) || members <= 0 || !title || !type || byRank.has(rank)) {
       throw new Error(`MAL page ${offset} has malformed or duplicate ranking row ${rank || '?'}`)
     }
-    byRank.set(rank, { malId, rank, members, title, type })
+    byRank.set(rank, { malId, rawRank: rank, members, title, type })
   }
   if (byRank.size !== expected) {
-    throw new Error(`MAL page ${offset} parsed ${byRank.size}/${expected} required ranking rows; refusing a hole in top ${limit}.`)
+    throw new Error(`MAL page ${offset} parsed ${byRank.size}/${expected} required ranking rows; refusing a hole in the raw source page.`)
   }
   const rows = []
-  const ids = new Set()
   for (let rank = fromRank; rank <= toRank; rank++) {
     const row = byRank.get(rank)
-    if (!row || ids.has(row.malId)) throw new Error(`MAL page ${offset} has non-contiguous rank or duplicate MAL id.`)
-    ids.add(row.malId)
+    if (!row) throw new Error(`MAL page ${offset} has a non-contiguous raw rank.`)
     rows.push(row)
   }
   return { rows, exhausted: false }
@@ -563,356 +484,49 @@ async function fetchMalTopPage (url, parseOptions) {
   return { page: null, lastError, evidence: lastEvidence }
 }
 
-async function fetchTopFromMal (limit, onPage, existing = [], onAnomaly = null) {
-  const PAGE = 50
-  const rows = [...existing]
-  const seen = new Set(rows.map((r) => Number(r.malId)))
-  const startOffset = rows.length
-  if (startOffset > 0) console.log(`  resuming direct MAL source from offset ${startOffset} (${rows.length} ids cached)`)
+async function fetchTopFromMal (limit, onPage, existingRawRows = [], onAnomaly = null) {
+  const rawRows = [...existingRawRows]
+  if (!validRawTopRows(rawRows, rawRows.length)) {
+    throw new Error('Direct-MAL checkpoint is not a complete sequence of raw 50-row pages.')
+  }
+  let selection = firstSeenSelection(rawRows, limit)
+  const ceiling = rawFetchCeiling(limit)
+  if (rawRows.length > 0) {
+    console.log(`  resuming direct MAL at raw rank ${rawRows.length + 1} (${selection.rows.length}/${limit} unique ids)`)
+  }
 
-  for (let offset = startOffset; rows.length < limit; offset += PAGE) {
-    const cachedTail = offset > 0 ? rows.at(-1) : null
-    // A page can shift upward at a boundary without producing a duplicate in the next page.
-    // Re-reading the preceding rank makes that silent hole observable before we append anything.
-    if (cachedTail) {
-      const anchorUrl = `https://myanimelist.net/topanime.php?type=bypopularity&limit=${offset - 1}`
-      const anchorResult = await fetchMalTopPage(anchorUrl, { offset: offset - 1, limit: offset, pageSize: PAGE })
-      if (!anchorResult.page) {
-        const receipt = onAnomaly?.({
-          kind: 'boundary_anchor_unparseable',
-          offset,
-          checkpointRows: rows.length,
-          cachedTail,
-          anchor: anchorResult.evidence || sourceUnavailableEvidence(anchorUrl, anchorResult.lastError),
-          page: null
-        })
-        console.error(`  MyAnimeList boundary anchor ${offset} could not be verified. Keeping ${rows.length} fully parsed ids for a same-source resume.${receipt ? ` Evidence: ${receipt}` : ''}`)
-        console.error(`  ${anchorResult.lastError?.message || anchorResult.lastError || 'unknown anchor error'}`)
-        return { rows, exhausted: false, source: 'mal', incompleteReason: anchorResult.evidence ? 'source_anomaly' : 'source_unavailable' }
-      }
-      const anchor = anchorResult.page.rows[0]
-      if (!anchor || Number(anchor.malId) !== Number(cachedTail.malId)) {
-        const receipt = onAnomaly?.({
-          kind: 'boundary_anchor_mismatch',
-          offset,
-          checkpointRows: rows.length,
-          cachedTail,
-          anchor: anchorResult.page.evidence,
-          page: null
-        })
-        console.error(`  MAL direct ranking boundary ${offset} changed from id ${cachedTail.malId} to ${anchor?.malId || 'unknown'}; refusing to splice pages.${receipt ? ` Evidence: ${receipt}` : ''}`)
-        return { rows, exhausted: false, source: 'mal', incompleteReason: 'source_anomaly' }
-      }
-    }
-
+  for (let offset = rawRows.length; selection.rows.length < limit && offset < ceiling; offset += MAL_PAGE_SIZE) {
     const url = `https://myanimelist.net/topanime.php?type=bypopularity&limit=${offset}`
-    const pageRequest = await fetchMalTopPage(url, { offset, limit, pageSize: PAGE })
+    const pageRequest = await fetchMalTopPage(url, { offset, pageSize: MAL_PAGE_SIZE })
     const pageResult = pageRequest.page
     if (!pageResult) {
       const receipt = onAnomaly?.({
         kind: 'page_unparseable',
         offset,
-        checkpointRows: rows.length,
-        cachedTail,
-        anchor: null,
+        rawFetchedThrough: rawRows.length,
         page: pageRequest.evidence || sourceUnavailableEvidence(url, pageRequest.lastError)
       })
-      console.error(`  MyAnimeList page ${offset} could not be verified. Keeping ${rows.length} fully parsed ids for a same-source resume.${receipt ? ` Evidence: ${receipt}` : ''}`)
+      console.error(`  MyAnimeList page at raw offset ${offset} could not be parsed. Keeping ${rawRows.length} complete raw rows for retry.${receipt ? ` Evidence: ${receipt}` : ''}`)
       console.error(`  ${pageRequest.lastError?.message || pageRequest.lastError || 'unknown page error'}`)
-      return { rows, exhausted: false, source: 'mal', incompleteReason: pageRequest.evidence ? 'source_anomaly' : 'source_unavailable' }
+      return { rawRows, selection, exhausted: false, incompleteReason: 'source_unavailable' }
     }
-    for (const row of pageResult.rows) {
-      if (seen.has(row.malId)) {
-        const receipt = onAnomaly?.({
-          kind: 'cross_page_duplicate',
-          offset,
-          checkpointRows: rows.length,
-          cachedTail,
-          duplicate: row,
-          anchor: null,
-          page: pageResult.evidence
-        })
-        console.error(`  MAL direct ranking duplicates id ${row.malId} at rank ${row.rank}; refusing to renumber the universe.${receipt ? ` Evidence: ${receipt}` : ''}`)
-        return { rows, exhausted: false, source: 'mal', incompleteReason: 'source_anomaly' }
-      }
-      seen.add(row.malId)
-      rows.push(row)
+    rawRows.push(...pageResult.rows)
+    selection = firstSeenSelection(rawRows, limit)
+    const page = offset / MAL_PAGE_SIZE + 1
+    const pageDuplicates = selection.duplicateOccurrences.filter((duplicate) => duplicate.rawRank > offset).length
+    if (page % 10 === 0 || selection.rows.length >= limit || pageDuplicates > 0) {
+      console.log(`  MAL page ${page} (raw ${offset + 1}-${offset + MAL_PAGE_SIZE}) · unique=${selection.rows.length}/${limit} · duplicate-skips=${selection.duplicateOccurrences.length}`)
     }
-    const page = offset / PAGE + 1
-    if (page % 10 === 0 || rows.length >= limit) {
-      console.log(`  MAL page ${page} (offset ${offset}) · ids=${rows.length}/${limit}`)
-    }
-    // Persist every fully verified source page. A process crash must not force a fresh
-    // top-10k crawl or accidentally fall back to an older snapshot on the next retry.
-    onPage?.(rows)
-    if (rows.length < limit) await sleep(1000)
-  }
-  return { rows, exhausted: rows.length >= limit, source: 'mal' }
-}
-
-/**
- * MAL exposes paginated HTML, not an opaque snapshot cursor. A completed first pass is therefore
- * still only a candidate universe. Re-read every source page before mapping: only two complete
- * identical observations may become a strict benchmark's ranked input.
- */
-async function verifyMalRankingStability (limit, expectedRows, onAnomaly = null) {
-  if (!validTopRows(expectedRows, limit, MAL_PAGE_SIZE) || expectedRows.length !== limit) {
-    throw new Error('Cannot revalidate a malformed direct-MAL ranking candidate.')
-  }
-  for (let offset = 0; offset < limit; offset += MAL_PAGE_SIZE) {
-    const url = `https://myanimelist.net/topanime.php?type=bypopularity&limit=${offset}`
-    const request = await fetchMalTopPage(url, { offset, limit, pageSize: MAL_PAGE_SIZE })
-    if (!request.page) {
-      const receipt = onAnomaly?.({
-        kind: 'full_revalidation_page_unparseable',
-        offset,
-        checkpointRows: expectedRows.length,
-        cachedTail: expectedRows.at(-1),
-        anchor: null,
-        page: request.evidence || sourceUnavailableEvidence(url, request.lastError)
-      })
-      console.error(`  MAL full revalidation could not read page ${offset}.${receipt ? ` Evidence: ${receipt}` : ''}`)
-      return {
-        stability: null,
-        incompleteReason: request.evidence ? 'source_anomaly' : 'source_unavailable'
-      }
-    }
-    const expectedPage = expectedRows.slice(offset, offset + request.page.rows.length)
-    const mismatch = request.page.rows.findIndex((row, index) => !sameRankingRow(row, expectedPage[index]))
-    if (mismatch >= 0 || expectedPage.length !== request.page.rows.length) {
-      const receipt = onAnomaly?.({
-        kind: 'full_revalidation_mismatch',
-        offset,
-        checkpointRows: expectedRows.length,
-        cachedTail: expectedRows.at(-1),
-        expectedPage,
-        anchor: null,
-        page: request.page.evidence
-      })
-      console.error(`  MAL full revalidation disagreed at rank ${offset + Math.max(0, mismatch) + 1}; refusing to certify a stitched ranking.${receipt ? ` Evidence: ${receipt}` : ''}`)
-      return { stability: null, incompleteReason: 'source_anomaly' }
-    }
-    if (offset + MAL_PAGE_SIZE < limit) await sleep(1000)
+    // Checkpoint only after all fifty raw positions. It carries enough information to derive
+    // both the compact first-seen list and the exact next raw offset after a process failure.
+    onPage?.(rawRows)
+    if (selection.rows.length < limit) await sleep(1000)
   }
   return {
-    stability: {
-      version: MAL_RANKING_STABILITY_VERSION,
-      source: 'mal',
-      requestedLimit: limit,
-      pages: Math.ceil(limit / MAL_PAGE_SIZE),
-      verifiedAt: new Date().toISOString(),
-      sourceRowsSha256: sourceRowsSha256(expectedRows)
-    },
-    incompleteReason: null
-  }
-}
-
-/**
- * MAL's popularity ranking, via Jikan. Fallback only — see fetchTopFromMal.
- *
- * `/top/anime?filter=bypopularity` is MAL's own "Most Popular" page — members descending —
- * and Jikan caches it, so it is both the right list and a bounded fallback. It must not be
- * mixed page-by-page with direct MAL: the two sources update independently.
- *
- * Ordered by *members*, not score. `/top/anime` with no filter is score-ordered, which is a
- * different list — a highly rated 12-episode OVA outranks shows a hundred times more people
- * have seen, and that is not what "headline coverage" should mean.
- *
- * @param {number} limit
- * @param {(rows: any[]) => void} [onPage] called after each page so a long crawl can be resumed
- * @param {any[]} [existing] rows from an interrupted crawl; the next page is derived from them
- * @returns {Promise<{ rows: any[], exhausted: boolean }>} `exhausted` means MAL genuinely ran
- *   out of entries, as opposed to the crawl being cut short — the caller must not treat a
- *   short-because-broken crawl as a finished corpus.
- */
-async function fetchTopByMembers (limit, onPage, existing = [], onAnomaly = null) {
-  /** @type {Array<{ malId: number, rank: number, members: number, title: string, type: string }>} */
-  const rows = [...existing]
-  const seen = new Set(rows.map((r) => Number(r.malId)))
-  const pages = Math.ceil(limit / JIKAN_PAGE_SIZE)
-  const startPage = rows.length / JIKAN_PAGE_SIZE + 1
-  if (!Number.isInteger(startPage)) throw new Error('Jikan checkpoint is not at a page boundary.')
-  if (startPage > 1) console.log(`  resuming Jikan source from page ${startPage} (${rows.length} ids cached)`)
-  for (let page = startPage; page <= pages && rows.length < limit; page++) {
-    const url = jikanTopPageUrl(page)
-    const cachedTail = rows.length ? rows.at(-1) : null
-    if (cachedTail) {
-      const anchorUrl = jikanTopPageUrl(page - 1)
-      try {
-        const anchorPayload = await fetchJson(anchorUrl, { retries: 4 })
-        const anchor = jikanRowAtPopularityRank(anchorPayload, cachedTail.rank)
-        if (!anchor || Number(anchor.mal_id) !== Number(cachedTail.malId)) {
-          const receipt = onAnomaly?.({
-            kind: 'boundary_anchor_mismatch',
-            pageNumber: page,
-            checkpointRows: rows.length,
-            cachedTail,
-            anchor: jikanResponseEvidence(anchorUrl, anchorPayload),
-            page: null
-          })
-          console.error(`  Jikan ranking boundary ${cachedTail.rank}/${cachedTail.rank + 1} changed from id ${cachedTail.malId} to ${anchor?.mal_id || 'unknown'}; refusing to splice pages.${receipt ? ` Evidence: ${receipt}` : ''}`)
-          return { rows, exhausted: false, source: 'jikan', incompleteReason: 'source_anomaly' }
-        }
-      } catch (error) {
-        const receipt = onAnomaly?.({
-          kind: 'boundary_anchor_unavailable',
-          pageNumber: page,
-          checkpointRows: rows.length,
-          cachedTail,
-          anchor: sourceUnavailableEvidence(anchorUrl, error),
-          page: null
-        })
-        console.error(`  Jikan boundary anchor ${cachedTail.rank} could not be verified. Keeping ${rows.length} fully parsed ids for a same-source resume.${receipt ? ` Evidence: ${receipt}` : ''}`)
-        console.error(`  ${error?.message || error}`)
-        return { rows, exhausted: false, source: 'jikan', incompleteReason: 'source_unavailable' }
-      }
-    }
-    let data
-    try {
-      data = await fetchJson(url, { retries: 4 })
-    } catch (error) {
-      // Preserve only complete prior pages. A later retry resumes this same declared Jikan
-      // source; it must never splice a changing fallback page into a direct-MAL snapshot.
-      const receipt = onAnomaly?.({
-        kind: 'page_unavailable',
-        pageNumber: page,
-        checkpointRows: rows.length,
-        cachedTail,
-        anchor: null,
-        page: sourceUnavailableEvidence(url, error)
-      })
-      console.error(`  Jikan page ${page} could not be verified. Keeping ${rows.length} fully parsed ids for a same-source resume.${receipt ? ` Evidence: ${receipt}` : ''}`)
-      console.error(`  ${error?.message || error}`)
-      return { rows, exhausted: false, source: 'jikan', incompleteReason: 'source_unavailable' }
-    }
-    const list = Array.isArray(data?.data) ? data.data : []
-    const reportedPageSize = Number(data?.pagination?.items?.per_page)
-    if (!Number.isSafeInteger(reportedPageSize) || reportedPageSize !== JIKAN_PAGE_SIZE) {
-      const receipt = onAnomaly?.({
-        kind: 'page_size_mismatch',
-        pageNumber: page,
-        checkpointRows: rows.length,
-        cachedTail,
-        anchor: null,
-        page: jikanResponseEvidence(url, data)
-      })
-      console.error(`  Jikan page ${page} declares ${Number.isFinite(reportedPageSize) ? reportedPageSize : 'no'} items per page, not ${JIKAN_PAGE_SIZE}; refusing an unbounded rank window.${receipt ? ` Evidence: ${receipt}` : ''}`)
-      return { rows, exhausted: false, source: 'jikan', incompleteReason: 'source_anomaly' }
-    }
-    const fromRank = rows.length + 1
-    const toRank = Math.min(limit, rows.length + JIKAN_PAGE_SIZE)
-    const expected = toRank - fromRank + 1
-    if (list.length < expected) {
-      const receipt = onAnomaly?.({
-        kind: 'page_short',
-        pageNumber: page,
-        checkpointRows: rows.length,
-        cachedTail,
-        anchor: null,
-        page: jikanResponseEvidence(url, data)
-      })
-      console.error(`  Jikan page ${page} has ${list.length}/${expected} required ranking rows; refusing a hole in top ${limit}.${receipt ? ` Evidence: ${receipt}` : ''}`)
-      return { rows, exhausted: false, source: 'jikan', incompleteReason: 'source_anomaly' }
-    }
-    const pageRows = []
-    const pageIds = new Set()
-    for (const a of list) {
-      const malId = Number(a?.mal_id)
-      const rank = jikanPopularityRank(a)
-      if (rank < fromRank || rank > toRank) continue
-      const members = Number(a?.members)
-      const title = String(a?.title || '').trim()
-      const type = String(a?.type || '').trim()
-      if (!Number.isSafeInteger(malId) || malId <= 0 || seen.has(malId) || pageIds.has(malId) ||
-          !Number.isSafeInteger(rank) || !Number.isFinite(members) || members <= 0 || !title || !type) {
-        const receipt = onAnomaly?.({
-          kind: 'page_malformed_or_duplicate',
-          pageNumber: page,
-          checkpointRows: rows.length,
-          cachedTail,
-          row: a,
-          anchor: null,
-          page: jikanResponseEvidence(url, data)
-        })
-        console.error(`  Jikan page ${page} has malformed or duplicate ranking row ${rank || '?'}.${receipt ? ` Evidence: ${receipt}` : ''}`)
-        return { rows, exhausted: false, source: 'jikan', incompleteReason: 'source_anomaly' }
-      }
-      pageIds.add(malId)
-      pageRows.push({
-        malId,
-        rank,
-        members,
-        title,
-        type
-      })
-    }
-    pageRows.sort((a, b) => a.rank - b.rank)
-    if (pageRows.length !== expected || pageRows.some((row, index) => row.rank !== fromRank + index)) {
-      const receipt = onAnomaly?.({
-        kind: 'page_non_contiguous',
-        pageNumber: page,
-        checkpointRows: rows.length,
-        cachedTail,
-        anchor: null,
-        page: jikanResponseEvidence(url, data)
-      })
-      console.error(`  Jikan page ${page} has non-contiguous popularity ranks; refusing to renumber the universe.${receipt ? ` Evidence: ${receipt}` : ''}`)
-      return { rows, exhausted: false, source: 'jikan', incompleteReason: 'source_anomaly' }
-    }
-    for (const row of pageRows) {
-      seen.add(row.malId)
-      rows.push(row)
-    }
-    if (page % 10 === 0 || page === pages) {
-      console.log(`  Jikan page ${page}/${pages} · ids=${rows.length}`)
-    }
-    // See the direct-MAL counterpart: only complete, rank-contiguous pages checkpoint.
-    onPage?.(rows)
-    if (data?.pagination && data.pagination.has_next_page === false) {
-      if (rows.length < limit) {
-        console.error(`  Jikan reports no further pages at ${page} before rank ${limit}; refusing a short certified universe.`)
-        return { rows, exhausted: false, source: 'jikan' }
-      }
-    }
-    if (page < pages) await sleep(JIKAN_SLEEP_MS)
-  }
-  return { rows, exhausted: rows.length >= limit, source: 'jikan' }
-}
-
-async function verifyJikanRankingStability (limit, expectedRows, onAnomaly = null) {
-  if (!validTopRows(expectedRows, limit, JIKAN_PAGE_SIZE) || expectedRows.length !== limit) {
-    throw new Error('Cannot revalidate a malformed Jikan ranking candidate.')
-  }
-  const replay = await fetchTopByMembers(limit, null, [], onAnomaly)
-  if (!replay.exhausted || replay.rows.length !== expectedRows.length) {
-    console.error('  Jikan full revalidation did not produce a complete independent pass.')
-    return { stability: null, incompleteReason: replay.incompleteReason || 'source_unavailable' }
-  }
-  const mismatch = replay.rows.findIndex((row, index) => !sameRankingRow(row, expectedRows[index]))
-  if (mismatch >= 0) {
-    const receipt = onAnomaly?.({
-      kind: 'full_revalidation_mismatch',
-      pageNumber: Math.floor(mismatch / JIKAN_PAGE_SIZE) + 1,
-      checkpointRows: expectedRows.length,
-      cachedTail: expectedRows.at(-1),
-      expectedRow: expectedRows[mismatch],
-      replayRow: replay.rows[mismatch],
-      anchor: null,
-      page: null
-    })
-    console.error(`  Jikan full revalidation disagreed at rank ${mismatch + 1}; refusing to certify a stitched ranking.${receipt ? ` Evidence: ${receipt}` : ''}`)
-    return { stability: null, incompleteReason: 'source_anomaly' }
-  }
-  return {
-    stability: {
-      version: MAL_RANKING_STABILITY_VERSION,
-      source: 'jikan',
-      requestedLimit: limit,
-      pages: Math.ceil(limit / JIKAN_PAGE_SIZE),
-      verifiedAt: new Date().toISOString(),
-      sourceRowsSha256: sourceRowsSha256(expectedRows)
-    },
-    incompleteReason: null
+    rawRows,
+    selection,
+    exhausted: selection.rows.length >= limit,
+    incompleteReason: selection.rows.length >= limit ? null : 'dedup_budget_exhausted'
   }
 }
 
@@ -1197,6 +811,7 @@ function entryFromAni (m, popularity, { malIdentityEvidence = null } = {}) {
     // Kept so a coverage report can bucket by popularity — a miss in the top 100 and a miss
     // at 9,800 are not the same result and should never average together silently.
     malRank: popularity.rank,
+    malRawRank: popularity.rawRank,
     malMembers: popularity.members,
     malType: popularity.type
   }
@@ -1225,10 +840,9 @@ function fallbackMalIdentityEvidence (hit, row, media) {
  * AniList target or an explicitly pinned no-mapping resolver response. This prevents a
  * convenient smaller `--expect` denominator from hiding a dropped popular title.
  */
-function topMALUniverseIssues (top, entries, unmapped, fallbackUnmapped, rankingSource) {
+function topMALUniverseIssues (top, entries, unmapped, fallbackUnmapped) {
   const issues = []
-  const pageSize = rankingSource === 'mal' ? 50 : JIKAN_PAGE_SIZE
-  if (!validTopRows(top, top.length, pageSize)) issues.push('source_rows_invalid')
+  if (!validCompactTopRows(top)) issues.push('source_rows_invalid')
   const sourceById = new Map(top.map((row) => [Number(row.malId), row]))
   const sourceRanks = new Set(top.map((row) => Number(row.rank)))
   const accountedIds = new Set()
@@ -1236,8 +850,9 @@ function topMALUniverseIssues (top, entries, unmapped, fallbackUnmapped, ranking
   for (const entry of entries) {
     const malId = Number(entry?.idMal)
     const rank = Number(entry?.malRank)
+    const rawRank = Number(entry?.malRawRank)
     const source = sourceById.get(malId)
-    if (!source || source.rank !== rank || accountedIds.has(malId) || accountedRanks.has(rank)) {
+    if (!source || source.rank !== rank || source.rawRank !== rawRank || accountedIds.has(malId) || accountedRanks.has(rank)) {
       issues.push(`entry_source_partition_invalid:${entry?.id ?? 'unknown'}`)
       continue
     }
@@ -1247,9 +862,10 @@ function topMALUniverseIssues (top, entries, unmapped, fallbackUnmapped, ranking
   for (const row of unmapped) {
     const malId = Number(row?.malId)
     const rank = Number(row?.rank)
+    const rawRank = Number(row?.rawRank)
     const source = sourceById.get(malId)
     const evidence = fallbackUnmapped.get(malId)
-    if (!source || source.rank !== rank || accountedIds.has(malId) || accountedRanks.has(rank) ||
+    if (!source || source.rank !== rank || source.rawRank !== rawRank || accountedIds.has(malId) || accountedRanks.has(rank) ||
         !validAnizipResolutionRecord(evidence, malId) || evidence.outcome !== 'unmapped') {
       issues.push(`unmapped_source_partition_invalid:${malId || 'unknown'}`)
       continue
@@ -1298,122 +914,86 @@ function exporterSelftest () {
     assert.equal(validAniListBatchMedia([media], [101], fallbackOptions), true)
     assert.equal(validAniListBatchMedia([media, { ...media, idMal: 303 }], [101], fallbackOptions), false)
 
-    // Jikan's score rank deliberately disagrees with its popularity rank for this real
-    // response shape. The strict ranking must consume only the latter.
-    const jikanPayload = {
-      mal_id: 16498,
-      rank: 126,
-      popularity: 1,
-      members: 4_420_979,
-      title: 'Shingeki no Kyojin',
-      type: 'TV'
-    }
-    assert.equal(jikanPopularityRank(jikanPayload), 1)
-    assert.notEqual(jikanPopularityRank(jikanPayload), jikanPayload.rank)
-    assert.equal(jikanTopPageUrl(2), `${JIKAN}/top/anime?filter=bypopularity&page=2`)
-    assert.equal(jikanRowAtPopularityRank({ data: [jikanPayload] }, 1), jikanPayload)
-    assert.equal(jikanRowAtPopularityRank({ data: [jikanPayload, { ...jikanPayload }] }, 1), null)
-    const jikanRows = [
-      { malId: 16498, rank: jikanPopularityRank(jikanPayload), members: jikanPayload.members, title: jikanPayload.title, type: jikanPayload.type },
-      { malId: 1535, rank: jikanPopularityRank({ popularity: 2 }), members: 4_358_950, title: 'Death Note', type: 'TV' }
-    ]
-    assert.equal(validTopRows(jikanRows, 2, JIKAN_PAGE_SIZE), true)
-    assert.equal(validTopRows(jikanRows.slice(0, 1), 2, JIKAN_PAGE_SIZE), false)
-    assert.equal(validTopRows([
-      { malId: 1, rank: 1, members: 99, title: 'First', type: 'TV' },
-      { malId: 2, rank: 2, members: 100, title: 'Second', type: 'TV' }
-    ], 2, 50), false, 'members_desc cache must not accept an increasing member count')
-    const rankingFile = path.join(dir, 'top-members-2.json')
-    const rankingArgs = { source: 'auto', limit: 2 }
-    writeTopCache(rankingFile, rankingArgs, jikanRows, true, 'jikan')
-    assert.deepEqual(readTopCache(rankingFile, rankingArgs), { rows: jikanRows, complete: true, actualSource: 'jikan' })
-    const staleRanking = JSON.parse(fs.readFileSync(rankingFile, 'utf8'))
-    staleRanking.rows[0].rank = jikanPayload.rank
-    fs.writeFileSync(rankingFile, JSON.stringify(staleRanking))
-    assert.equal(readTopCache(rankingFile, rankingArgs), null)
-    const restartCache = path.join(dir, 'top-members-restart-2.json')
-    writeTopCache(restartCache, rankingArgs, jikanRows, false, 'jikan')
-    const restartArchive = archiveSourceCandidateForRestart(restartCache, {
-      args: rankingArgs,
-      source: 'jikan',
-      rows: jikanRows,
-      reason: 'crawl_source_anomaly',
-      evidenceDir: path.join(dir, 'jikan-source-anomalies-v1')
+    const rawRows = Array.from({ length: MAL_PAGE_SIZE }, (_, index) => {
+      const rawRank = index + 1
+      // A repeated ID at a moving page boundary remains in the raw receipt.  The compact
+      // benchmark list must retain rank 1 and skip only the later occurrence at raw rank 2.
+      const malId = rawRank === 2 ? 1_001 : 1_000 + rawRank
+      return { malId, rawRank, members: 10_000 - rawRank, title: `Raw fixture ${rawRank}`, type: 'TV' }
     })
-    assert.ok(restartArchive)
-    assert.equal(fs.existsSync(restartCache), false, 'a contradicted prefix must not remain the next retry checkpoint')
-    const restartManifest = JSON.parse(fs.readFileSync(path.join(restartArchive, 'archive-manifest.json'), 'utf8'))
-    assert.equal(restartManifest.reason, 'crawl_source_anomaly')
-    assert.equal(restartManifest.candidateRowsSha256, sourceRowsSha256(jikanRows))
-    assert.deepEqual(
-      readTopCache(path.join(restartArchive, path.basename(restartCache)), rankingArgs),
-      { rows: jikanRows, complete: false, actualSource: 'jikan' }
-    )
-    assert.equal(latestContradictedSourceAttempt(dir, rankingArgs)?.archive, restartArchive)
-    assert.equal(latestContradictedSourceAttempt(dir, { ...rankingArgs, refresh: true }), null)
+    assert.equal(validRawTopRows(rawRows, MAL_PAGE_SIZE), true)
+    assert.equal(validRawTopRows(rawRows.slice(0, -1), MAL_PAGE_SIZE), false, 'a raw checkpoint must end on a complete page')
+    const selection = firstSeenSelection(rawRows, 49)
+    assert.deepEqual(selection.rows.slice(0, 2).map((row) => ({ malId: row.malId, rank: row.rank, rawRank: row.rawRank })), [
+      { malId: 1_001, rank: 1, rawRank: 1 },
+      { malId: 1_003, rank: 2, rawRank: 3 }
+    ])
+    assert.deepEqual(selection.duplicateOccurrences, [{ malId: 1_001, rawRank: 2, firstRawRank: 1 }])
+    assert.equal(selection.rows.length, 49)
+    assert.equal(selection.rawSelectionThrough, 50)
+    assert.equal(validCompactTopRows(selection.rows), true)
 
-    const malRow = (rankTag) => `<tr class="ranking-list">
-      <${rankTag} class="lightLink top-anime-rank-text">1</${rankTag}>
-      <a href="https://myanimelist.net/anime/202/Fixture"></a>
-      <div class="detail"><div class="di-ib clearfix"><h3 class="fl-l fs14 fw-b anime_ranking_h3"><a href="#">Fixture</a></h3></div><br>
-      <div class="information di-ib mt4">TV (1 eps)<br>Jan 2000<br>1,000 members</div></div>
+    const rankingFile = path.join(dir, 'top-members-49.json')
+    const rankingArgs = { source: 'mal', limit: 49 }
+    const written = writeTopCache(rankingFile, rankingArgs, rawRows)
+    assert.equal(written.complete, true)
+    const cachedRanking = readTopCache(rankingFile, rankingArgs)
+    assert.deepEqual(cachedRanking?.rawRows, rawRows, 'raw source evidence must retain duplicated MAL IDs')
+    assert.deepEqual(cachedRanking?.rows, selection.rows, 'the certified universe is a deterministic first-seen projection')
+    assert.equal(cachedRanking?.complete, true)
+    const savedRanking = JSON.parse(fs.readFileSync(rankingFile, 'utf8'))
+    assert.equal(savedRanking.version, MAL_RANKING_CACHE_VERSION)
+    assert.equal(savedRanking.sourcePolicy, 'mal')
+    assert.equal(savedRanking.actualSource, 'mal')
+    assert.equal(savedRanking.ordering, MAL_RANKING_ORDER)
+    assert.deepEqual(savedRanking.rawSourceRows.slice(0, 2).map((row) => row.malId), [1_001, 1_001])
+    assert.equal(savedRanking.sourceRows.length, 49)
+    savedRanking.sourceRows[1].rawRank = 2
+    fs.writeFileSync(rankingFile, JSON.stringify(savedRanking))
+    assert.equal(readTopCache(rankingFile, rankingArgs), null, 'a cache cannot rewrite the first-seen projection')
+
+    const malRow = (rankTag, rawRank, malId) => `<tr class="ranking-list">
+      <${rankTag} class="lightLink top-anime-rank-text">${rawRank}</${rankTag}>
+      <a href="https://myanimelist.net/anime/${malId}/Fixture-${rawRank}"></a>
+      <div class="detail"><div class="di-ib clearfix"><h3 class="fl-l fs14 fw-b anime_ranking_h3"><a href="#">Fixture ${rawRank}</a></h3></div><br>
+      <div class="information di-ib mt4">TV (1 eps)<br>Jan 2000<br>${(10_000 - rawRank).toLocaleString('en-US')} members</div></div>
     </tr>`
+    const malPage = (rankTag) => Array.from({ length: MAL_PAGE_SIZE }, (_, index) => {
+      const rawRank = index + 1
+      return malRow(rankTag, rawRank, rawRank === 2 ? 2_001 : 2_000 + rawRank)
+    }).join('\n')
     for (const rankTag of ['i', 'span']) {
-      assert.deepEqual(
-        parseMalTopPage(malRow(rankTag), { offset: 0, limit: 1, pageSize: 50 }).rows,
-        [{ malId: 202, rank: 1, members: 1000, title: 'Fixture', type: 'TV' }],
-        `MAL ${rankTag} rank markup parses exactly`
-      )
+      const parsed = parseMalTopPage(malPage(rankTag), { offset: 0, pageSize: MAL_PAGE_SIZE }).rows
+      assert.equal(parsed.length, MAL_PAGE_SIZE, `MAL ${rankTag} markup parses a full raw page`)
+      assert.deepEqual(parsed.slice(0, 2).map((row) => ({ malId: row.malId, rawRank: row.rawRank })), [
+        { malId: 2_001, rawRank: 1 },
+        { malId: 2_001, rawRank: 2 }
+      ], `MAL ${rankTag} parser permits repeated IDs at continuous raw ranks`)
+      assert.equal(validRawTopRows(parsed, MAL_PAGE_SIZE), true)
     }
     const anomalyEvidence = {
       url: 'https://myanimelist.net/topanime.php?type=bypopularity&limit=50',
       status: 200,
       fetchedAt: '2026-09-04T00:00:00.000Z',
-      responseSha256: crypto.createHash('sha256').update(malRow('span')).digest('hex'),
-      rows: [{ malId: 202, rank: 51, members: 1000, title: 'Fixture', type: 'TV' }],
-      html: malRow('span')
+      responseSha256: crypto.createHash('sha256').update(malPage('span')).digest('hex'),
+      rows: null,
+      html: malPage('span')
     }
     const anomalyFile = writeMalSourceAnomaly(path.join(dir, 'mal-source-anomalies-v1'), {
       requestedLimit: 100,
-      sourcePolicy: 'auto',
-      kind: 'cross_page_duplicate',
+      sourcePolicy: 'mal',
+      kind: 'page_unparseable',
       offset: 50,
       checkpointRows: 50,
-      cachedTail: { malId: 202, rank: 50, members: 1000, title: 'Fixture', type: 'TV' },
-      duplicate: anomalyEvidence.rows[0],
-      anchor: null,
+      cachedTail: rawRows.at(-1),
       page: anomalyEvidence
     })
     const anomaly = JSON.parse(fs.readFileSync(anomalyFile, 'utf8'))
-    assert.equal(anomaly.kind, 'cross_page_duplicate')
+    assert.equal(anomaly.version, 'mal-ranking-source-anomaly-v1')
+    assert.equal(anomaly.kind, 'page_unparseable')
     assert.equal(anomaly.page.html, undefined)
     assert.ok(anomaly.htmlFiles.page)
     assert.ok(fs.existsSync(path.join(path.dirname(anomalyFile), anomaly.htmlFiles.page)))
-    const jikanAnomalyFile = writeJikanSourceAnomaly(path.join(dir, 'jikan-source-anomalies-v1'), {
-      requestedLimit: 100,
-      sourcePolicy: 'auto',
-      kind: 'boundary_anchor_mismatch',
-      pageNumber: 3,
-      checkpointRows: 50,
-      cachedTail: { malId: 202, rank: 50 },
-      anchor: jikanResponseEvidence('https://api.jikan.moe/v4/top/anime?page=2', { data: [jikanPayload] }),
-      page: null
-    })
-    const jikanAnomaly = JSON.parse(fs.readFileSync(jikanAnomalyFile, 'utf8'))
-    assert.equal(jikanAnomaly.version, 'jikan-ranking-source-anomaly-v1')
-    assert.equal(jikanAnomaly.anchor.responseSha256, jikanResponseEvidence('x', { data: [jikanPayload] }).responseSha256)
-    const jikanUnavailableFile = writeJikanSourceAnomaly(path.join(dir, 'jikan-source-anomalies-v1'), {
-      requestedLimit: 100,
-      sourcePolicy: 'auto',
-      kind: 'page_unavailable',
-      pageNumber: 3,
-      checkpointRows: 50,
-      cachedTail: { malId: 202, rank: 50 },
-      anchor: null,
-      page: sourceUnavailableEvidence('https://api.jikan.moe/v4/top/anime?page=3', new Error('HTTP 504'))
-    })
-    const jikanUnavailable = JSON.parse(fs.readFileSync(jikanUnavailableFile, 'utf8'))
-    assert.match(jikanUnavailable.page.error, /HTTP 504/)
 
     const evidence = fallbackMalIdentityEvidence(
       { mappings: { mappings: { anilist_id: 101 } } },
@@ -1429,21 +1009,25 @@ function exporterSelftest () {
     ))
     const unmappedEvidence = anizipResolutionRecord(303, { mappings: {} })
     assert.equal(validAnizipResolutionRecord(unmappedEvidence, 303), true)
-    writeCachedAnizipResolution(path.join(dir, 'ani.zip'), unmappedEvidence)
-    assert.deepEqual(readCachedAnizipResolution(path.join(dir, 'ani.zip'), 303), unmappedEvidence)
+    const anizipDir = path.join(dir, 'ani.zip')
+    writeCachedAnizipResolution(anizipDir, unmappedEvidence)
+    assert.deepEqual(readCachedAnizipResolution(anizipDir, 303), unmappedEvidence)
     const sourceRows = [
-      { malId: 202, rank: 1, members: 1_000, title: 'Fixture', type: 'TV' },
-      { malId: 303, rank: 2, members: 900, title: 'Explicitly unmapped', type: 'OVA' }
+      { malId: 202, rank: 1, rawRank: 1, members: 1_000, title: 'Fixture', type: 'TV' },
+      { malId: 303, rank: 2, rawRank: 4, members: 900, title: 'Explicitly unmapped', type: 'OVA' }
     ]
     const mappedEntry = entryFromAni(media, sourceRows[0])
-    assert.deepEqual(
-      topMALUniverseIssues(sourceRows, [mappedEntry], [sourceRows[1]], new Map([[303, unmappedEvidence]]), 'jikan'),
-      []
-    )
-    assert.ok(topMALUniverseIssues(sourceRows, [mappedEntry], [], new Map(), 'jikan').includes('source_universe_not_exhaustively_partitioned'))
+    assert.equal(mappedEntry.malRawRank, 1)
+    assert.deepEqual(topMALUniverseIssues(sourceRows, [mappedEntry], [sourceRows[1]], new Map([[303, unmappedEvidence]])), [])
+    assert.ok(topMALUniverseIssues(sourceRows, [{ ...mappedEntry, malRawRank: 2 }], [sourceRows[1]], new Map([[303, unmappedEvidence]])).includes('entry_source_partition_invalid:101'))
+    assert.ok(topMALUniverseIssues(sourceRows, [mappedEntry], [{ ...sourceRows[1], rawRank: 3 }], new Map([[303, unmappedEvidence]])).includes('unmapped_source_partition_invalid:303'))
+    assert.ok(topMALUniverseIssues(sourceRows, [mappedEntry], [], new Map()).includes('source_universe_not_exhaustively_partitioned'))
     assert.throws(() => parseArgs(['--limit', '1.5']))
+    assert.equal(parseArgs(['--source', 'mal']).source, 'mal')
+    assert.throws(() => parseArgs(['--source', 'auto']))
+    assert.throws(() => parseArgs(['--source', 'jikan']))
     assert.throws(() => parseArgs(['--source', 'not-a-source']))
-    console.log('MAL top exporter self-test: source rank, cache, batch, and fallback identity guards passed')
+    console.log('MAL top exporter self-test: direct source, first-seen dedup, cache, batch, and fallback identity guards passed')
   } finally {
     fs.rmSync(dir, { recursive: true, force: true })
   }
@@ -1458,7 +1042,6 @@ async function main () {
   fs.mkdirSync(args.progress, { recursive: true })
   const cachePath = path.join(args.progress, `top-members-${args.limit}.json`)
   const anomalyDir = path.join(args.progress, 'mal-source-anomalies-v1')
-  const jikanAnomalyDir = path.join(args.progress, 'jikan-source-anomalies-v1')
   const aniListCacheDir = path.join(args.progress, 'anilist-idmal-batches-v2')
   const fallbackMetadataCacheDir = path.join(args.progress, 'anilist-id-batches-v2')
   const anizipFallbackCacheDir = path.join(args.progress, 'anizip-fallback-v1')
@@ -1472,14 +1055,11 @@ async function main () {
     fs.rmSync(anizipFallbackCacheDir, { recursive: true, force: true })
   }
 
-  /** @type {Array<{ malId: number, rank: number, members: number, title: string, type: string }>} */
-  let top
-  /** @type {any[]} */
-  let cached = []
-  const priorContradiction = latestContradictedSourceAttempt(args.progress, args)
-  // `auto` starts with direct MAL, but after a preserved direct contradiction it switches only
-  // to a *clean* Jikan rank-1 attempt. No page from either archived/direct candidate is reused.
-  let rankingSource = args.source === 'jikan' || priorContradiction ? 'jikan' : 'mal'
+  /** @type {Array<{ malId: number, rank: number, rawRank: number, members: number, title: string, type: string }>} */
+  let top = []
+  /** @type {Array<{ malId: number, rawRank: number, members: number, title: string, type: string }>} */
+  let rawSourceRows = []
+  let selection = firstSeenSelection(rawSourceRows, args.limit)
   const recordMalAnomaly = (event) => {
     try {
       return writeMalSourceAnomaly(anomalyDir, {
@@ -1493,122 +1073,56 @@ async function main () {
       return null
     }
   }
-  const recordJikanAnomaly = (event) => {
-    try {
-      return writeJikanSourceAnomaly(jikanAnomalyDir, {
-        requestedLimit: args.limit,
-        sourcePolicy: args.source,
-        ...event
-      })
-    } catch (error) {
-      console.error(`  Could not persist Jikan source-anomaly evidence: ${error?.message || error}`)
-      return null
-    }
-  }
-  const archiveContradictedCandidate = (source, rows, reason) => {
-    const evidenceDir = source === 'jikan' ? jikanAnomalyDir : anomalyDir
-    const archive = archiveSourceCandidateForRestart(cachePath, {
-      args,
-      source,
-      rows,
-      reason,
-      evidenceDir
-    })
-    if (archive) {
-      console.error(`Archived contradictory ${source} source candidate → ${archive}`)
-      console.error('The next retry will start a new source observation at rank 1; no cached prefix will be spliced into it.')
-    }
-    return archive
-  }
   if (!args.refresh && fs.existsSync(cachePath)) {
     const checkpoint = readTopCache(cachePath, args)
     if (checkpoint) {
-      cached = checkpoint.rows
-      // A source cache is a resumable candidate, never a pre-certified snapshot. Even a full
-      // cache must repeat every page before its rows can be mapped into a strict library.
-      if (checkpoint.complete && cached.length >= args.limit) {
-        console.log(`Revalidating cached ${checkpoint.actualSource} ranking candidate before use: ${cached.length} ids (${cachePath})`)
-      }
-      rankingSource = checkpoint.actualSource
+      rawSourceRows = checkpoint.rawRows
+      selection = checkpoint.selection
+      top = selection.rows
+      console.log(
+        checkpoint.complete
+          ? `Using completed direct-MAL first-seen checkpoint: ${top.length}/${args.limit} unique IDs from ${rawSourceRows.length} raw rows (${cachePath})`
+          : `Resuming direct-MAL checkpoint: ${top.length}/${args.limit} unique IDs from ${rawSourceRows.length} raw rows (${cachePath})`
+      )
     } else {
       console.warn(`Ignoring stale or malformed ranking checkpoint: ${cachePath}`)
     }
   }
-  if (priorContradiction && cached.length === 0 && rankingSource === 'jikan') {
-    console.warn(
-      `${priorContradiction.manifest.actualSource === 'mal' ? 'Direct MAL' : 'Jikan'} source attempt ${path.basename(priorContradiction.archive)} contradicted its own ranking; ` +
-      'starting a clean Jikan fallback from rank 1 (never mixing source pages).'
-    )
+  console.log(top.length ? `Continuing toward ${args.limit} unique direct-MAL IDs…` : `Crawling direct MAL for ${args.limit} unique IDs…`)
+  const writeCache = (rawRows) => writeTopCache(cachePath, args, rawRows)
+  const crawl = selection.rows.length >= args.limit
+    ? { rawRows: rawSourceRows, selection, exhausted: true, incompleteReason: null }
+    : await fetchTopFromMal(args.limit, writeCache, rawSourceRows, recordMalAnomaly)
+  rawSourceRows = crawl.rawRows
+  selection = crawl.selection
+  top = selection.rows
+  writeCache(rawSourceRows)
+  console.log(`Cached ${rawSourceRows.length} raw MAL positions → ${top.length}/${args.limit} unique IDs (${cachePath})`)
+  if (crawl.incompleteReason === 'dedup_budget_exhausted') {
+    const receipt = recordMalAnomaly({
+      kind: 'dedup_budget_exhausted',
+      rawFetchedThrough: rawSourceRows.length,
+      rawFetchCeiling: rawFetchCeiling(args.limit),
+      selectedRows: top.length,
+      duplicateRowsSkipped: selection.duplicateOccurrences.length,
+      rawSelectionThrough: selection.rawSelectionThrough,
+      page: null
+    })
+    console.error(`De-duplication budget exhausted: ${top.length}/${args.limit} unique IDs after ${rawSourceRows.length}/${rawFetchCeiling(args.limit)} raw positions.${receipt ? ` Evidence: ${receipt}` : ''}`)
+    process.exit(DEDUP_BUDGET_EXIT_CODE)
   }
-  // A source cache is a resumable candidate, never the answer. Treating it as final is how a
-  // 10,000-entry corpus quietly becomes a 25-entry one after an upstream hiccup. Even a full
-  // candidate takes the no-op crawl path followed by a complete second source pass below.
-  console.log(
-    cached.length
-      ? `Resuming crawl: ${cached.length}/${args.limit} ids cached`
-      : `Crawling MAL top ${args.limit} by members…`
-  )
-  const writeCache = (rows) => writeTopCache(cachePath, args, rows, false, rankingSource)
-  let crawl
-  if (rankingSource === 'jikan') {
-    crawl = await fetchTopByMembers(args.limit, writeCache, cached, recordJikanAnomaly)
-  } else {
-    console.log('  source: myanimelist.net/topanime.php (direct)')
-    crawl = await fetchTopFromMal(args.limit, writeCache, cached, recordMalAnomaly)
-    if (!crawl.exhausted && crawl.rows.length < args.limit && args.source === 'auto') {
-      if (crawl.rows.length === 0) {
-        // A fallback is safe only before a single direct-MAL row has been accepted. Once
-        // that source has a checkpoint, mixing Jikan's moving pagination would produce an
-        // untraceable hybrid ranking rather than either authoritative source.
-        console.warn('  Direct MAL yielded no verified page — restarting the whole universe from Jikan.')
-        rankingSource = 'jikan'
-        crawl = await fetchTopByMembers(args.limit, writeCache, [], recordJikanAnomaly)
-      } else {
-        console.warn(`  Direct MAL paused after ${crawl.rows.length} verified rows; retaining the candidate until its failure reason decides resume versus fresh restart.`)
-      }
-    }
-  }
-  top = crawl.rows
-  if (crawl.incompleteReason === 'source_anomaly') {
-    archiveContradictedCandidate(rankingSource, top, 'crawl_source_anomaly')
-    // A retryable, distinct code lets a current launcher explain that this was an honest
-    // fresh-attempt rotation rather than a transport checkpoint resume.
-    process.exit(SOURCE_ANOMALY_EXIT_CODE)
-  }
-  writeTopCache(cachePath, args, top, false, rankingSource)
-  console.log(`Cached ${top.length} source-candidate ids → ${cachePath}`)
   if (top.length < args.limit) {
     // Non-zero so a launcher's retry loop keeps waiting instead of probing a stub corpus.
     console.error('')
-    console.error(`Crawl incomplete: ${top.length}/${args.limit}. ${rankingSource} did not produce a complete verified universe.`)
-    console.error('Progress is cached; re-run to resume from the next page.')
+    console.error(`Crawl incomplete: ${top.length}/${args.limit} direct-MAL unique IDs.`)
+    console.error('Progress is cached at a complete raw-page boundary; re-run to resume.')
     process.exit(2)
   }
-  if (!top.length) {
-    throw new Error(
-      'No rows from either ranking source. MAL topanime.php and Jikan both failed — ' +
-      'check myanimelist.net directly. A partial crawl is cached and will be resumed.'
-    )
+  if (top.length !== args.limit || !validCompactTopRows(top) ||
+      selection.rawSelectionThrough !== args.limit + selection.duplicateOccurrences.length) {
+    throw new Error(`Certified direct-MAL universe must contain exactly ${args.limit} deterministic first-seen rows; got ${top.length}.`)
   }
-  if (top.length !== args.limit || !validTopRows(top, args.limit, rankingSource === 'mal' ? MAL_PAGE_SIZE : JIKAN_PAGE_SIZE)) {
-    throw new Error(`Certified MAL universe must contain exactly ${args.limit} contiguous ranking rows; got ${top.length}.`)
-  }
-
-  const stabilityResult = rankingSource === 'mal'
-    ? await verifyMalRankingStability(args.limit, top, recordMalAnomaly)
-    : await verifyJikanRankingStability(args.limit, top, recordJikanAnomaly)
-  if (!stabilityResult.stability) {
-    if (stabilityResult.incompleteReason === 'source_anomaly') {
-      archiveContradictedCandidate(rankingSource, top, 'full_revalidation_source_anomaly')
-      console.error('The contradictory source candidate was archived; the next retry starts a new source observation at rank 1.')
-    } else {
-      console.error('The source candidate remains cached for a same-source retry; no AniList mapping or probe will begin.')
-    }
-    console.error(`Ranking revalidation incomplete: ${rankingSource} did not repeat the complete source universe exactly.`)
-    process.exit(stabilityResult.incompleteReason === 'source_anomaly' ? SOURCE_ANOMALY_EXIT_CODE : 2)
-  }
-  const rankingStability = stabilityResult.stability
-  console.log(`Repeated full ${rankingSource} source pass agrees with all ${top.length} ranking rows.`)
+  console.log(`Selected ${top.length} unique MAL IDs from ${selection.rawSelectionThrough} raw positions; ${selection.duplicateOccurrences.length} duplicate occurrence(s) skipped.`)
 
   const token = readToken()
   console.log(`Mapping ${top.length} MAL ids through AniList idMal_in…`)
@@ -1680,7 +1194,8 @@ async function main () {
   // unknown release status or an untyped relation is worse than a delayed benchmark because
   // it can turn a mutable/unproven fact into a seemingly precise percentage.
   const incomplete = entries.filter((entry) => {
-    if (!Number.isSafeInteger(Number(entry?.id)) || !Number.isSafeInteger(Number(entry?.idMal)) || Number(entry.idMal) <= 0) return true
+    if (!Number.isSafeInteger(Number(entry?.id)) || !Number.isSafeInteger(Number(entry?.idMal)) || Number(entry.idMal) <= 0 ||
+        !Number.isSafeInteger(Number(entry?.malRank)) || !Number.isSafeInteger(Number(entry?.malRawRank))) return true
     if (!ANILIST_RELEASE_STATUSES.has(String(entry?.mediaStatus || '').toUpperCase())) return true
     if (!Array.isArray(entry?.relations?.edges)) return true
     const identity = entry?.malIdentityEvidence
@@ -1704,7 +1219,7 @@ async function main () {
   }
 
   const unmapped = top.filter((r) => !aniByMal.has(r.malId) && fallbackUnmapped.has(r.malId))
-  const universeIssues = topMALUniverseIssues(top, entries, unmapped, fallbackUnmapped, rankingSource)
+  const universeIssues = topMALUniverseIssues(top, entries, unmapped, fallbackUnmapped)
   if (universeIssues.length) {
     throw new Error(`Refusing to publish a non-exhaustive MAL top-${args.limit} universe: ${universeIssues.slice(0, 8).join(', ')}`)
   }
@@ -1718,7 +1233,7 @@ async function main () {
   const payload = {
     schemaVersion: LIBRARY_SCHEMA_VERSION,
     exportedAt: new Date().toISOString(),
-    viewer: { source: `${rankingSource}-top-members+anilist+anizip`, orderedBy: 'members desc' },
+    viewer: { source: 'mal-top-members+anilist+anizip', orderedBy: 'MAL page order; first MAL ID occurrence wins' },
     seedId: null,
     statuses: ['PLANNING'],
     format: 'ALL',
@@ -1726,12 +1241,20 @@ async function main () {
     count: entries.length,
     malRows: top.length,
     malRanking: {
-      version: 'mal-top-members-v2',
-      source: rankingSource,
+      version: 'mal-top-members-v3-first-seen-unique',
+      source: 'mal',
       requestedLimit: args.limit,
       ordering: MAL_RANKING_ORDER,
-      sourceRowsSha256: sourceRowsSha256(top),
-      sourceStability: rankingStability,
+      deduplication: {
+        version: 'mal-id-first-seen-v1',
+        rawFetchedThrough: rawSourceRows.length,
+        rawFetchCeiling: rawFetchCeiling(args.limit),
+        rawSelectionThrough: selection.rawSelectionThrough,
+        duplicateRowsSkipped: selection.duplicateOccurrences.length,
+        rawRowsSha256: sourceRowsSha256(rawSourceRows),
+        selectedRowsSha256: sourceRowsSha256(top)
+      },
+      rawSourceRows,
       sourceRows: top
     },
     anilistMapped: aniByMal.size,

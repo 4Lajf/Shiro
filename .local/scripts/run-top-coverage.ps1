@@ -10,10 +10,9 @@
     NOW      audit-now.ps1 — current title and pass/fail per gate, no query spam
     JOB      export-mal-top.mjs then library-search-audit.mjs --probe-all (visible retries)
 
-  The crawl reads MyAnimeList's member ranking directly. If direct MAL cannot verify even
-  one page, it may restart from Jikan. A transport outage resumes a same-source checkpoint;
-  a direct ranking contradiction archives that candidate and starts a clean rank-1 Jikan
-  fallback instead of mixing moving source rankings.
+  The crawl reads MyAnimeList's member ranking directly. It preserves complete 50-row raw
+  pages and builds the benchmark from each MAL ID's first occurrence, so an interrupted crawl
+  resumes at the next raw page without skipping or double-counting a title.
 
   The default 1,000-entry probe is a long job and it leans hard on the indexers. Nothing
   here is throttled beyond what the audit already does; start it deliberately.
@@ -69,9 +68,8 @@ function Assert-SafeRunName([string]$RunName) {
 }
 Assert-SafeRunName $Name
 
-# A top-N result is only meaningful for one immutable source state. The audit itself
-# rechecks this before every probe; fail early here so a background job is never launched
-# from the shared, dirty tree that invalidated the historic coverage runs.
+# A top-N result is meaningful only with the code revision and raw-MAL provenance captured by
+# its library. Fail early so a background job is never launched from a shared, dirty tree.
 if (-not $ExportOnly) {
   $gitHead = (& git rev-parse HEAD 2>$null).Trim()
   if ($LASTEXITCODE -ne 0 -or -not $gitHead) {
@@ -325,10 +323,7 @@ function Archive-SourceArtifactsForFreshExport([string]`$ProgressDir) {
         `$_.Name -like 'anilist-id-batches-v*' -or
         `$_.Name -eq 'anizip-fallback' -or
         `$_.Name -like 'anizip-fallback-v*' -or
-        `$_.Name -eq 'mal-source-anomalies-v1' -or
-        `$_.Name -like 'mal-source-anomalies-v*' -or
-        `$_.Name -eq 'jikan-source-anomalies-v1' -or
-        `$_.Name -like 'jikan-source-anomalies-v*' -or
+        `$_.Name -like '*source-anomalies-v*' -or
         `$_.Name -like 'source-attempt-archive-v*'
       }
   )
@@ -367,7 +362,7 @@ function Archive-SourceArtifactsForFreshExport([string]`$ProgressDir) {
   }
 }
 
-Write-Host '=== Shiru benchmark: MAL top $Limit by members ===' -ForegroundColor Cyan
+Write-Host '=== Shiru benchmark: MAL popularity top $Limit ===' -ForegroundColor Cyan
 Write-Host 'Target dir: $prog'
 Write-Host ''
 
@@ -412,19 +407,19 @@ if (`$resumeFrozen) {
     if (`$freshReset -and `$attempt -eq 1) { `$exportArgs += '--refresh' }
     `$code = Invoke-Logged `$exportArgs
     if (`$code -eq 0 -and (Test-Path -LiteralPath '$lib')) { break }
+    Write-Host ''
+    if (`$code -eq 4) {
+      Write-Host 'The bounded duplicate-ID budget was exhausted; inspect the saved MAL receipt before changing the budget.' -ForegroundColor Red
+      Write-RunnerState 'failed' 'dedup_budget' 4
+      exit 4
+    }
     if ((Get-Date) -gt `$deadline) {
-      Write-Host 'Gave up waiting for a complete verified MAL ranking source.' -ForegroundColor Red
+      Write-Host 'Gave up waiting for a complete direct-MAL benchmark corpus.' -ForegroundColor Red
       Write-RunnerState 'failed' 'export' 1
       exit 1
     }
-    Write-Host ''
-    if (`$code -eq 3) {
-      Write-Host 'Ranking source contradicted its checkpoint; the candidate was archived for audit.' -ForegroundColor DarkYellow
-      Write-Host 'The next retry starts a clean source pass at rank 1. Retrying in 5 minutes.' -ForegroundColor DarkYellow
-    } else {
-      Write-Host 'Ranking source incomplete or unavailable; preserving its checkpoint before retry.' -ForegroundColor DarkYellow
-      Write-Host 'Any pages already fetched are cached and will be resumed. Retrying in 5 minutes.' -ForegroundColor DarkYellow
-    }
+    Write-Host 'Direct MAL was incomplete or unavailable; preserving its raw-page checkpoint before retry.' -ForegroundColor DarkYellow
+    Write-Host 'Any complete pages already fetched are cached and will be resumed. Retrying in 5 minutes.' -ForegroundColor DarkYellow
     Write-Host ("Waiting until {0:HH:mm} at the latest." -f `$deadline) -ForegroundColor DarkGray
     Start-Sleep -Seconds 300
   }
