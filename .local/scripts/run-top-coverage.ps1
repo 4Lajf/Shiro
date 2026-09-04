@@ -280,8 +280,10 @@ function Invoke-Logged([string[]]`$ArgsList) {
 # Validate the exact on-disk export after every fresh build and before the strict runner's
 # --reset can archive a probe/evidence ledger. The recoverable source-artifact move happens
 # before the export; this validator gates the destructive/provenance-changing probe reset.
-# The Node validator owns the schema rules; this wrapper only turns its safe summary into the
-# denominator passed to the final report.
+# The Node validator owns the schema rules. Read the three aggregate fields with Node too:
+# Windows PowerShell's case-insensitive JSON object conversion rejects legitimate AniList
+# payloads which contain case-variant API keys, then includes the entire input in its error.
+# Keeping the handoff as three scalar fields prevents that false failure and console flood.
 function Read-CertifiedLibraryInfo {
   `$validationCode = Invoke-Logged @(
     '--import', './scripts/shiru-node-hooks.mjs', '--experimental-default-type=module',
@@ -290,16 +292,51 @@ function Read-CertifiedLibraryInfo {
   if (`$validationCode -ne 0) {
     throw "Certified-library preflight failed (exit `$validationCode). No probe state was reset."
   }
+
   try {
-    `$library = Get-Content -LiteralPath '$lib' -Raw | ConvertFrom-Json -ErrorAction Stop
-    `$entryCount = @(`$library.entries).Count
-    if (`$entryCount -le 0 -or [int]`$library.count -ne `$entryCount) {
-      throw 'invalid entry count'
+    `$summaryScript = @'
+const fs = require('node:fs')
+const library = JSON.parse(fs.readFileSync(process.argv[1], 'utf8'))
+const entries = Array.isArray(library.entries) ? library.entries.length : 0
+const declaredCount = Number(library.count)
+if (!Number.isSafeInteger(declaredCount) || declaredCount !== entries || entries <= 0) {
+  throw new Error('invalid entry count')
+}
+const malRows = library.malRows == null ? null : Number(library.malRows)
+if (malRows !== null && (!Number.isSafeInteger(malRows) || malRows < entries)) {
+  throw new Error('invalid MAL row count')
+}
+const unmappedMalIds = Array.isArray(library.unmappedMalIds) ? library.unmappedMalIds.length : -1
+if (!Number.isSafeInteger(unmappedMalIds) || unmappedMalIds < 0) {
+  throw new Error('invalid unmapped MAL ID count')
+}
+process.stdout.write([entries, malRows === null ? 'null' : malRows, unmappedMalIds].join('|'))
+'@
+    `$summaryOutput = @(& node --input-type=commonjs -e `$summaryScript '$lib' 2>&1 | ForEach-Object { "`$_" })
+    if (`$LASTEXITCODE -ne 0) {
+      `$detail = (`$summaryOutput -join ' ').Trim()
+      throw "Certified-library Node summary failed (exit `$LASTEXITCODE): `$detail"
     }
+    `$summaryFields = ((`$summaryOutput -join '')).Split('|')
+    if (`$summaryFields.Count -ne 3 -or
+        `$summaryFields[0] -notmatch '\A\d+\z' -or
+        (`$summaryFields[1] -ne 'null' -and `$summaryFields[1] -notmatch '\A\d+\z') -or
+        `$summaryFields[2] -notmatch '\A\d+\z') {
+      throw 'invalid Node summary shape'
+    }
+    `$entryCount = [int]`$summaryFields[0]
+    `$malRows = if (`$summaryFields[1] -eq 'null') { `$null } else { [int]`$summaryFields[1] }
+    `$unmappedMalIds = [int]`$summaryFields[2]
+    if (`$entryCount -le 0 -or (`$null -ne `$malRows -and `$malRows -lt `$entryCount)) {
+      throw 'invalid Node summary values'
+    }
+    `$summaryLine = "Certified library: entries=`$entryCount | MAL rows=`$malRows | unmapped/excluded=`$unmappedMalIds"
+    Write-Host `$summaryLine
+    Add-Content -LiteralPath '$log' -Value `$summaryLine -Encoding UTF8
     return [pscustomobject]@{
       entries = `$entryCount
-      malRows = if (`$null -eq `$library.malRows) { `$null } else { [int]`$library.malRows }
-      unmappedMalIds = @(`$library.unmappedMalIds).Count
+      malRows = `$malRows
+      unmappedMalIds = `$unmappedMalIds
     }
   } catch {
     throw "Certified-library summary could not be read after validation: `$(`$_.Exception.Message)"
