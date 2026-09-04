@@ -99,7 +99,7 @@ const TARGET_EVIDENCE_VERSION = 'benchmark-target-evidence-v7'
 const LIBRARY_SCHEMA_VERSION = 'audit-library-v4-certified-mal-universe'
 const CERTIFIED_MEDIA_STATUSES = new Set(['FINISHED', 'RELEASING', 'NOT_YET_RELEASED', 'CANCELLED', 'HIATUS'])
 const ANIZIP_MAPPINGS_ENDPOINT = 'https://api.ani.zip/mappings'
-const CERTIFIED_MAL_RANKING_VERSION = 'mal-top-members-v1'
+const CERTIFIED_MAL_RANKING_VERSION = 'mal-top-members-v2'
 const CERTIFIED_MAL_USER_LIST_VERSION = 'mal-user-list-v1'
 const CERTIFIED_MAL_USER_LIST_SOURCE = 'myanimelist-load-json'
 const CERTIFIED_MAL_USER_VIEWER_SOURCE = 'myanimelist+anizip+anilist'
@@ -548,6 +548,8 @@ function certifiedTopMALUniverseIssues (library, { required = false } = {}) {
   const ranking = library?.malRanking
   if (ranking == null) return required ? ['mal_ranking_missing'] : []
   const sourceRows = ranking?.sourceRows
+  const stability = ranking?.sourceStability
+  const expectedPages = Math.ceil((Array.isArray(sourceRows) ? sourceRows.length : 0) / (ranking?.source === 'mal' ? 50 : 25))
   if (
     ranking?.version !== CERTIFIED_MAL_RANKING_VERSION ||
     !['mal', 'jikan'].includes(ranking?.source) ||
@@ -558,23 +560,31 @@ function certifiedTopMALUniverseIssues (library, { required = false } = {}) {
     Number(library?.limit) !== sourceRows.length ||
     Number(library?.malRows) !== sourceRows.length ||
     !Array.isArray(library?.unmappedMalIds) ||
-    ranking?.sourceRowsSha256 !== jsonSha256(sourceRows)
+    ranking?.sourceRowsSha256 !== jsonSha256(sourceRows) ||
+    stability?.version !== 'mal-ranking-stability-v1' ||
+    stability?.source !== ranking.source ||
+    Number(stability?.requestedLimit) !== sourceRows.length ||
+    Number(stability?.pages) !== expectedPages ||
+    stability?.sourceRowsSha256 !== jsonSha256(sourceRows) ||
+    !Number.isFinite(Date.parse(String(stability?.verifiedAt || '')))
   ) return ['mal_ranking_header_invalid']
   const sourceById = new Map()
   const sourceRanks = new Set()
   const issues = []
+  let previousMembers = Infinity
   for (let index = 0; index < sourceRows.length; index++) {
     const row = sourceRows[index]
     const id = Number(row?.malId)
     const rank = Number(row?.rank)
     if (!Number.isSafeInteger(id) || id <= 0 || sourceById.has(id) || rank !== index + 1 || sourceRanks.has(rank) ||
-        !Number.isFinite(Number(row?.members)) || Number(row.members) <= 0 ||
+        !Number.isFinite(Number(row?.members)) || Number(row.members) <= 0 || Number(row.members) > previousMembers ||
         !String(row?.title || '').trim() || !String(row?.type || '').trim()) {
       issues.push(`mal_source_row_invalid:${index + 1}`)
       continue
     }
     sourceById.set(id, row)
     sourceRanks.add(rank)
+    previousMembers = Number(row.members)
   }
   const accountedIds = new Set()
   const accountedRanks = new Set()
@@ -674,6 +684,7 @@ const summary = {
     unmappedMalIdsSha256: library?.unmappedMalIds == null ? null : sha256(JSON.stringify(library.unmappedMalIds)),
     malRankingSource: library?.malRanking?.source || null,
     malRankingRowsSha256: library?.malRanking?.sourceRowsSha256 || null,
+    malRankingStability: library?.malRanking?.sourceStability || null,
     malUserListVersion: library?.malUserList?.version || null,
     malUserListSource: library?.malUserList?.source || null,
     malUserListRowsSha256: library?.malUserList?.sourceRowsSha256 || null

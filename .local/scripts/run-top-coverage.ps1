@@ -323,7 +323,12 @@ function Archive-SourceArtifactsForFreshExport([string]`$ProgressDir) {
         `$_.Name -eq 'anilist-id-batches' -or
         `$_.Name -like 'anilist-id-batches-v*' -or
         `$_.Name -eq 'anizip-fallback' -or
-        `$_.Name -like 'anizip-fallback-v*'
+        `$_.Name -like 'anizip-fallback-v*' -or
+        `$_.Name -eq 'mal-source-anomalies-v1' -or
+        `$_.Name -like 'mal-source-anomalies-v*' -or
+        `$_.Name -eq 'jikan-source-anomalies-v1' -or
+        `$_.Name -like 'jikan-source-anomalies-v*' -or
+        `$_.Name -like 'source-attempt-archive-v*'
       }
   )
   if (`$sourceItems.Count -eq 0) { return `$null }
@@ -412,8 +417,13 @@ if (`$resumeFrozen) {
       exit 1
     }
     Write-Host ''
-    Write-Host 'Ranking source incomplete or unavailable; preserving its checkpoint before retry.' -ForegroundColor DarkYellow
-    Write-Host 'Any pages already fetched are cached and will be resumed. Retrying in 5 minutes.' -ForegroundColor DarkYellow
+    if (`$code -eq 3) {
+      Write-Host 'Ranking source contradicted its checkpoint; the candidate was archived for audit.' -ForegroundColor DarkYellow
+      Write-Host 'The next retry starts a clean source pass at rank 1. Retrying in 5 minutes.' -ForegroundColor DarkYellow
+    } else {
+      Write-Host 'Ranking source incomplete or unavailable; preserving its checkpoint before retry.' -ForegroundColor DarkYellow
+      Write-Host 'Any pages already fetched are cached and will be resumed. Retrying in 5 minutes.' -ForegroundColor DarkYellow
+    }
     Write-Host ("Waiting until {0:HH:mm} at the latest." -f `$deadline) -ForegroundColor DarkGray
     Start-Sleep -Seconds 300
   }

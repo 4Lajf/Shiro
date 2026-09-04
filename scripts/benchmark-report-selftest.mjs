@@ -62,7 +62,7 @@ const STRICT_TRANSPORT_VERSION = 'strict-autograb-transport-v5'
 const STRICT_RUNTIME_INPUTS_VERSION = 'strict_runtime_inputs_v2'
 const STRICT_RUNTIME_INPUT_MAX_RESPONSE_BYTES = 12 * 1024 * 1024
 const LIBRARY_SCHEMA_VERSION = 'audit-library-v4-certified-mal-universe'
-const CERTIFIED_MAL_RANKING_VERSION = 'mal-top-members-v1'
+const CERTIFIED_MAL_RANKING_VERSION = 'mal-top-members-v2'
 const ANIZIP_MAPPINGS_ENDPOINT = 'https://api.ani.zip/mappings'
 const CERTIFIED_MAL_USER_LIST_VERSION = 'mal-user-list-v1'
 const CERTIFIED_MAL_USER_LIST_SOURCE = 'myanimelist-load-json'
@@ -831,6 +831,14 @@ function topMalLibraryForTarget (target) {
       requestedLimit: sourceRows.length,
       ordering: 'members_desc',
       sourceRowsSha256: sha256(JSON.stringify(sourceRows)),
+      sourceStability: {
+        version: 'mal-ranking-stability-v1',
+        source: 'mal',
+        requestedLimit: sourceRows.length,
+        pages: 1,
+        verifiedAt: '2026-09-04T00:00:00.000Z',
+        sourceRowsSha256: sha256(JSON.stringify(sourceRows))
+      },
       sourceRows
     },
     unmappedMalIds: [unmappedRow.malId],
@@ -1426,6 +1434,7 @@ check('a source row cannot be rehashed into a different mapped AniList partition
     libraryMutator: (library) => {
       library.malRanking.sourceRows[0].type = 'MOVIE'
       library.malRanking.sourceRowsSha256 = sha256(JSON.stringify(library.malRanking.sourceRows))
+      library.malRanking.sourceStability.sourceRowsSha256 = sha256(JSON.stringify(library.malRanking.sourceRows))
     }
   }).integrity.libraryUniverseIssues.includes('mal_entry_partition_invalid:1'))
 
@@ -1443,6 +1452,13 @@ check('a top-MAL source universe cannot omit an empty-or-nonempty unmapped ident
     topMalLibrary: true,
     requireMalUniverse: true,
     libraryMutator: (library) => { delete library.unmappedMalIds }
+  }).integrity.libraryUniverseIssues.includes('mal_ranking_header_invalid'))
+
+check('a top-MAL source universe requires a repeated-source stability receipt',
+  reportFileProof(null, {
+    topMalLibrary: true,
+    requireMalUniverse: true,
+    libraryMutator: (library) => { delete library.malRanking.sourceStability }
   }).integrity.libraryUniverseIssues.includes('mal_ranking_header_invalid'))
 
 check('a generic MAL user-list ledger requires its raw, hash-pinned no-map receipt',

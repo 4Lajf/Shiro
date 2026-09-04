@@ -346,7 +346,7 @@ const TARGET_BUILDER_VERSION = 'audit-target-v10'
 const LIBRARY_SCHEMA_VERSION = 'audit-library-v4-certified-mal-universe'
 const CERTIFIED_MEDIA_STATUSES = new Set(['FINISHED', 'RELEASING', 'NOT_YET_RELEASED', 'CANCELLED', 'HIATUS'])
 const ANIZIP_MAPPINGS_ENDPOINT = 'https://api.ani.zip/mappings'
-const CERTIFIED_MAL_RANKING_VERSION = 'mal-top-members-v1'
+const CERTIFIED_MAL_RANKING_VERSION = 'mal-top-members-v2'
 // `export-mal-user` has no ranked public universe. It instead pins the normalized ordered
 // MAL list and makes every row an AniList target or a hash-backed ani.zip no-map receipt.
 const CERTIFIED_MAL_USER_LIST_VERSION = 'mal-user-list-v1'
@@ -5671,6 +5671,8 @@ function certifiedTopMALUniverseIssues (library) {
   if (ranking == null) return []
   const issues = []
   const rows = ranking?.sourceRows
+  const stability = ranking?.sourceStability
+  const expectedPages = Math.ceil((Array.isArray(rows) ? rows.length : 0) / (ranking?.source === 'mal' ? 50 : 25))
   if (
     ranking?.version !== CERTIFIED_MAL_RANKING_VERSION ||
     !['mal', 'jikan'].includes(ranking?.source) ||
@@ -5680,23 +5682,31 @@ function certifiedTopMALUniverseIssues (library) {
     Number(ranking.requestedLimit) !== rows.length ||
     Number(library?.limit) !== rows.length ||
     Number(library?.malRows) !== rows.length ||
-    ranking?.sourceRowsSha256 !== jsonSha256(rows)
+    ranking?.sourceRowsSha256 !== jsonSha256(rows) ||
+    stability?.version !== 'mal-ranking-stability-v1' ||
+    stability?.source !== ranking.source ||
+    Number(stability?.requestedLimit) !== rows.length ||
+    Number(stability?.pages) !== expectedPages ||
+    stability?.sourceRowsSha256 !== jsonSha256(rows) ||
+    !Number.isFinite(Date.parse(String(stability?.verifiedAt || '')))
   ) return ['mal_ranking_header_invalid']
 
   const sourceById = new Map()
   const sourceRanks = new Set()
+  let previousMembers = Infinity
   for (let index = 0; index < rows.length; index++) {
     const row = rows[index]
     const id = Number(row?.malId)
     const rank = Number(row?.rank)
     if (!Number.isSafeInteger(id) || id <= 0 || sourceById.has(id) || rank !== index + 1 || sourceRanks.has(rank) ||
-        !Number.isFinite(Number(row?.members)) || Number(row.members) <= 0 ||
+        !Number.isFinite(Number(row?.members)) || Number(row.members) <= 0 || Number(row.members) > previousMembers ||
         !String(row?.title || '').trim() || !String(row?.type || '').trim()) {
       issues.push(`mal_source_row_invalid:${index + 1}`)
       continue
     }
     sourceById.set(id, row)
     sourceRanks.add(rank)
+    previousMembers = Number(row.members)
   }
   const accountedIds = new Set()
   const accountedRanks = new Set()
