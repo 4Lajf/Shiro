@@ -90,6 +90,13 @@ function jikanRowAtPopularityRank (payload, rank) {
   return rows.length === 1 ? rows[0] : null
 }
 
+function jikanTopPageUrl (page) {
+  // Jikan's documented default is 25 items. Its redundant `limit=25` cache key has returned
+  // 504 for page 2 while the canonical default-page-size route returns the same rank window.
+  // We still reject a response whose declared page size is not exactly 25 below.
+  return `${JIKAN}/top/anime?filter=bypopularity&page=${page}`
+}
+
 function parseArgs (argv) {
   const out = { limit: 10_000, progress: '', out: '', refresh: false, source: 'auto', selftest: false }
   for (let i = 0; i < argv.length; i++) {
@@ -727,10 +734,10 @@ async function fetchTopByMembers (limit, onPage, existing = [], onAnomaly = null
   if (!Number.isInteger(startPage)) throw new Error('Jikan checkpoint is not at a page boundary.')
   if (startPage > 1) console.log(`  resuming Jikan source from page ${startPage} (${rows.length} ids cached)`)
   for (let page = startPage; page <= pages && rows.length < limit; page++) {
-    const url = `${JIKAN}/top/anime?filter=bypopularity&limit=${JIKAN_PAGE_SIZE}&page=${page}`
+    const url = jikanTopPageUrl(page)
     const cachedTail = rows.length ? rows.at(-1) : null
     if (cachedTail) {
-      const anchorUrl = `${JIKAN}/top/anime?filter=bypopularity&limit=${JIKAN_PAGE_SIZE}&page=${page - 1}`
+      const anchorUrl = jikanTopPageUrl(page - 1)
       try {
         const anchorPayload = await fetchJson(anchorUrl, { retries: 4 })
         const anchor = jikanRowAtPopularityRank(anchorPayload, cachedTail.rank)
@@ -779,6 +786,19 @@ async function fetchTopByMembers (limit, onPage, existing = [], onAnomaly = null
       return { rows, exhausted: false, source: 'jikan', incompleteReason: 'source_unavailable' }
     }
     const list = Array.isArray(data?.data) ? data.data : []
+    const reportedPageSize = Number(data?.pagination?.items?.per_page)
+    if (!Number.isSafeInteger(reportedPageSize) || reportedPageSize !== JIKAN_PAGE_SIZE) {
+      const receipt = onAnomaly?.({
+        kind: 'page_size_mismatch',
+        pageNumber: page,
+        checkpointRows: rows.length,
+        cachedTail,
+        anchor: null,
+        page: jikanResponseEvidence(url, data)
+      })
+      console.error(`  Jikan page ${page} declares ${Number.isFinite(reportedPageSize) ? reportedPageSize : 'no'} items per page, not ${JIKAN_PAGE_SIZE}; refusing an unbounded rank window.${receipt ? ` Evidence: ${receipt}` : ''}`)
+      return { rows, exhausted: false, source: 'jikan', incompleteReason: 'source_anomaly' }
+    }
     const fromRank = rows.length + 1
     const toRank = Math.min(limit, rows.length + JIKAN_PAGE_SIZE)
     const expected = toRank - fromRank + 1
@@ -1290,6 +1310,7 @@ function exporterSelftest () {
     }
     assert.equal(jikanPopularityRank(jikanPayload), 1)
     assert.notEqual(jikanPopularityRank(jikanPayload), jikanPayload.rank)
+    assert.equal(jikanTopPageUrl(2), `${JIKAN}/top/anime?filter=bypopularity&page=2`)
     assert.equal(jikanRowAtPopularityRank({ data: [jikanPayload] }, 1), jikanPayload)
     assert.equal(jikanRowAtPopularityRank({ data: [jikanPayload, { ...jikanPayload }] }, 1), null)
     const jikanRows = [
