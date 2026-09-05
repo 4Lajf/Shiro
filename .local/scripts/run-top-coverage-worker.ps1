@@ -217,19 +217,55 @@ function Test-CanonicalProbeFilename([string]$Filename) {
 function Test-VisibleChildLine([string]$Line, [string]$Mode) {
   $text = $Line.Trim()
   if (-not $text) { return $false }
+  if ($Mode -eq 'probe') {
+    # Retry diagnostics are preserved in the file and summarized once by the parent.
+    if ($text -match '^(RETRYABLE_PROBE\b|RetryableUpstreamError:|\(retry later\)|RESULT\s+\d+\s+UNPROVEN.*why=source_failure_retryable)') {
+      return $false
+    }
+    if ($text -match '^\[cascade\]') { return $false }
+    return $text -match '^(CHECK\b|RESULT\b|All entries terminal\.|Probe complete|Re-probe complete|Batch stopped|(?:\w*Error|FATAL|Unhandled):)' -or
+      $text -match '(?i)^(Refusing\b|Fatal\b|Unhandled\b)'
+  }
   # Never hide actionable failures or retry state from the visible JOB window.
   if ($text -match '(?i)(error|failed|fatal|unhandled|refus|invalid|timed? ?out|rate.?limit|retry|warning|warn)') {
     return $true
   }
   switch ($Mode) {
-    'probe' {
-      return $text -match '^(CHECK|RESULT|All entries terminal\.|Probe complete|Re-probe complete|Batch stopped)'
-    }
     'export' {
       return $text -match '^(Fetching|Mapping|Using|Resuming|Wrote|MAL page|AniList batch|AniList fallback|ani\.zip fallback|resuming direct MAL)'
     }
     default { return $true }
   }
+}
+
+function Format-VisibleChildLine([string]$Line, [string]$Mode) {
+  $text = $Line.Trim()
+  if ($Mode -ne 'probe') { return $text }
+  if ($text -match '^CHECK\s+(\d+)\s+(.+?)\s+ep\s+(\d+)\s+') {
+    $title = $Matches[2]
+    if ($title.Length -gt 85) { $title = $title.Substring(0, 82) + '...' }
+    return "CHECK $($Matches[1])  $title | episode $($Matches[3])"
+  }
+  if ($text -match '^RESULT\s+\d+\s+(\w+)\b.*?why=(.*)$') {
+    $outcome = $Matches[1]
+    $reason = $Matches[2]
+    if ($outcome -eq 'CERTIFIED') { return '  CERTIFIED | selected file verified' }
+    $reason = switch -Regex ($reason) {
+      'wrong_named_arc' { 'Release names a different arc'; break }
+      'movie_for_tv_target' { 'Movie selected for a TV episode'; break }
+      'wrong_sibling' { 'Release belongs to a different related title'; break }
+      'wrong_(?:path_)?season' { 'Wrong season'; break }
+      'delivery_selected_no_files' { 'No file selected for the requested episode'; break }
+      'corpus_alias_collision|shared_relation_alias' { 'Title is shared by multiple catalog entries'; break }
+      'season_for_unsuffixed_target|missing_release_season' { 'Season identity not established'; break }
+      'work_context_identity|path_context_identity|bracketed_title_identity' { 'File or folder identity is inconclusive'; break }
+      'metadata unavailable' { 'Selected-file metadata unavailable'; break }
+      default { ($reason -split ',')[0] -replace '_', ' ' }
+    }
+    if ($reason.Length -gt 100) { $reason = $reason.Substring(0, 97) + '...' }
+    return "  $outcome | $reason"
+  }
+  return $text
 }
 
 function Get-VisibleChildLineColor([string]$Line, [string]$Mode) {
@@ -268,6 +304,21 @@ function Invoke-Logged([string[]]$ArgsList, [string]$LogPath, [string]$DisplayMo
     $lineCount = 0
     & node @ArgsList 2>&1 | ForEach-Object {
       $line = "$_"
+      if ($DisplayMode -eq 'probe' -and $line -match '^CHECK\b') {
+        $script:lastSourceIssue = $null
+      }
+      if ($DisplayMode -eq 'probe' -and $line -match '^RESULT\b' -and $line -notmatch 'why=source_failure_retryable') {
+        $script:lastSourceIssue = $null
+      }
+      if ($DisplayMode -eq 'probe' -and $line -match '^RetryableUpstreamError: ani_zip_') {
+        $script:lastSourceIssue = 'episode mapping service unavailable'
+      }
+      if ($DisplayMode -eq 'probe' -and $line -match '^\[cascade\]\s+(\S+)\s+TIMEOUT after (\d+)ms(?:\s+[^\d]+(\d+) partial item\(s\))?') {
+        $hostName = $Matches[1]
+        $elapsedSeconds = [Math]::Round(([double]$Matches[2] / 1000), 1)
+        $partialCount = if ($Matches[3]) { [int]$Matches[3] } else { 0 }
+        $script:lastSourceIssue = "$hostName search budget reached (${elapsedSeconds}s; $partialCount results retained)"
+      }
       if ($DisplayMode -eq 'probe' -and $line -match '^RETRYABLE_PROBE id=(\d+) status=([a-z0-9_]+)$') {
         $script:retryableProbeKey = "$($Matches[1]):$($Matches[2])"
       }
@@ -278,7 +329,8 @@ function Invoke-Logged([string[]]$ArgsList, [string]$LogPath, [string]$DisplayMo
       # retaining buffered writes for noisy diagnostics that only belong in the full log.
       if ($visible -or ($lineCount % 32) -eq 0) { $writer.Flush() }
       if ($visible) {
-        Write-Host $line -ForegroundColor (Get-VisibleChildLineColor $line $DisplayMode)
+        if ($DisplayMode -eq 'probe' -and $line -match '^CHECK\b') { Write-Host '' }
+        Write-Host (Format-VisibleChildLine $line $DisplayMode) -ForegroundColor (Get-VisibleChildLineColor $line $DisplayMode)
       }
     }
     return $LASTEXITCODE
@@ -471,6 +523,7 @@ function Invoke-BenchmarkJob {
   while ($true) {
     Write-RunnerState 'running' 'probing'
     $script:retryableProbeKey = $null
+    $script:lastSourceIssue = $null
     $probeCode = Invoke-Logged $probeArgs $log 'probe'
     # Reset is a one-shot initialization. Reusing it here would archive the checkpoint that
     # tells the resumed runner exactly which entry still needs source or metadata evidence.
@@ -491,8 +544,11 @@ function Invoke-BenchmarkJob {
       break
     }
     Write-RunnerState 'running' 'waiting_for_probe_evidence'
-    Write-Host ("[{0:HH:mm:ss}] probe evidence was incomplete ({1}); preserving checkpoints and retrying in {2}s (attempt {3})" -f
-      (Get-Date), $currentRetryKey, $retryDelaySec, ($retryState.Attempt + 1)) -ForegroundColor DarkYellow
+    $retryReason = if ($script:lastSourceIssue) { $script:lastSourceIssue } else { 'source or metadata evidence unavailable' }
+    $retryId = ($currentRetryKey -split ':')[0]
+    $retryMessage = "  RETRY #$retryId in ${retryDelaySec}s | $retryReason | attempt $($retryState.Attempt + 1)"
+    Write-Host $retryMessage -ForegroundColor Yellow
+    [IO.File]::AppendAllText($log, ($retryMessage + [Environment]::NewLine), $utf8NoBom)
     Start-Sleep -Seconds $retryDelaySec
   }
   Write-Host ''
