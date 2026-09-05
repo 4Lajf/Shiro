@@ -27,19 +27,7 @@ export { mergeByHash, mergeSeeders }
 
 const debug = Debug('ui:seasonal:cascade')
 
-/**
- * Concurrent Nyaa queries in breadth mode.
- *
- * The spec set is deterministic and known before the first request, so there is nothing
- * to stage — a lower cap only splits one wave into two. Measured on a quiet network,
- * lifting 4 → 8 was neutral on shows whose queries are individually fast (Mushoku 2919 →
- * 2498ms) and decisive on ones where they are not (Steins;Gate 8285 → 4810ms, versus
- * 24777ms fully serial). Eight covers the 4–9 specs a search actually builds, so in
- * practice every spec goes out at once.
- *
- * Still a bounded pool rather than an unbounded `Promise.all`: Nyaa is a free public
- * tracker, and the hybrid fallback can append a second family of queries behind these.
- */
+/** Unpaced interactive search cap; background AutoGrab uses two paced workers. */
 const NYAA_BREADTH_CONCURRENCY = 8
 
 /**
@@ -67,12 +55,26 @@ const PHASE_ONE_MAX_MS = 1200
  * @param {T[]} list
  * @param {number} limit
  * @param {(item: T) => Promise<any>} fn
+ * @param {number} [gapMs] Minimum interval between request starts across the pool.
  */
-async function runPooled (list, limit, fn) {
+export async function runPooled (list, limit, fn, gapMs = 0) {
   let cursor = 0
+  let lastStart = 0
+  let startQueue = Promise.resolve()
+  const paceStart = () => {
+    const slot = startQueue.then(async () => {
+      // Pace request starts, not response completions. Two slow responses may
+      // overlap without turning the configured gap into a burst of requests.
+      while (Date.now() < lastStart + gapMs) await sleep(lastStart + gapMs - Date.now())
+      lastStart = Date.now()
+    })
+    startQueue = slot
+    return slot
+  }
   const workers = Array.from({ length: Math.min(limit, list.length) }, async () => {
     while (cursor < list.length) {
       const item = list[cursor++]
+      if (gapMs > 0) await paceStart()
       await fn(item)
     }
   })
@@ -440,10 +442,9 @@ export async function cascadeSearch (target, seasonalSettings, opts = {}) {
     usenet,
     ep,
     seasonalSettings,
-    // Cheap Nyaa wave first; expand only when nothing acceptable
+    // Merge every OR query before ranking; expand to fallback queries only on a miss.
     mergeAllQueries: true,
-    // AutoGrab needs one good release and stops early; the modal is a list the user
-    // picks from, so it runs the whole OR ladder to surface every release group.
+    // Interactive lists also request the second ordering for saturated query results.
     listAll: modal,
     // AutoGrab wants the best release, not the first acceptable one — so its ladder runs
     // to completion as well, and only the ranking decides.
@@ -1537,21 +1538,9 @@ async function fetchTracker (target, ctx, trackerOpts) {
     allowUntrustedDownloads: true
   }
 
-  // The episode query and the titles-only query are complementary, not redundant:
-  // the first reaches releases that tag an episode in any style, the second reaches
-  // batches and season packs that carry no episode number at all. AutoGrab stops as
-  // soon as one acceptable release exists; the modal runs both for breadth, for every
-  // target — packs are eligible everywhere now, so there is no target for which the
-  // titles-only query is dead weight.
-  // Run every spec, for AutoGrab too. The ladder used to stop at the first spec that
-  // produced *an* acceptable release, which is not the same as the best one: the specs
-  // are different query shapes, not a quality order, so `or_episode` answering first says
-  // nothing about whether `or_pack` or `or_episode_head` held something better. Measured
-  // per-spec unique contribution: `or_pack` alone was the sole source of 74 accepted
-  // releases across 8 shows, and it runs last.
-  //
-  // Nobody is waiting on an AutoGrab poll, so the extra requests buy a better pick at no
-  // cost the user can feel. The pick itself already ranks the whole merged pool.
+  // Episode, title-only pack, and alternate-head queries contribute different releases.
+  // Complete the OR set for AutoGrab as well: the first response is not necessarily the
+  // best pick. The shared host deadline bounds the whole search, including fallbacks.
   const listAll = !!ctx.listAll || !!ctx.pickBest
   // Stop the ladder on an actual episode, not on anything that merely satisfies the
   // target. A batch does satisfy it — packs are eligible everywhere now — but stopping
@@ -1562,18 +1551,13 @@ async function fetchTracker (target, ctx, trackerOpts) {
   debug('nyaa OR wave', specs.map((s) => s.role))
   let acceptable = false
 
-  if (listAll && !gap && specs.length > 1) {
-    // Breadth mode runs every spec no matter what, so walking them one at a time buys
-    // nothing and costs the host its whole budget. Measured on Mushoku Tensei II Part 2:
-    // 9 specs, ~100–700ms each, 18.1s serial against a 5s timeout — Nyaa was never slow,
-    // we were just queueing nine round-trips. In parallel the same ladder is 2.5s.
-    //
-    // Early exit is the reason the serial path exists, and it only applies when we are
-    // allowed to stop early — which breadth mode never is. A configured request gap also
-    // keeps the serial path: that gap exists to be polite, and firing concurrently would
-    // defeat it.
-    console.log(`[cascade] nyaa OR breadth ×${specs.length} in parallel → ${specs.map((s) => s.role).join(',')}`)
-    await runPooled(specs, NYAA_BREADTH_CONCURRENCY, runOne)
+  if (listAll && specs.length > 1) {
+    // AutoGrab needs all query shapes to rank the pool. Preserve its pacing while
+    // overlapping at most two requests; adding a gap AFTER every response routinely
+    // exhausted the 15-second host budget on healthy 2–4 second RSS requests.
+    const concurrency = gap ? 2 : NYAA_BREADTH_CONCURRENCY
+    console.log(`[cascade] nyaa OR breadth ×${specs.length}, concurrency=${concurrency}, start-gap=${gap}ms → ${specs.map((s) => s.role).join(',')}`)
+    await runPooled(specs, concurrency, runOne, gap)
     if (saturatedSpecs.length) {
       // The HTML listing is 5–10× slower than RSS — measured 4.6s and 7.2s against
       // 124–633ms for the same queries over the feed. Nyaa renders a full page where the
@@ -1585,11 +1569,11 @@ async function fetchTracker (target, ctx, trackerOpts) {
         console.log(`[cascade] nyaa top-seeded pass skipped — ${Math.max(0, left)}ms left, needs ~${NYAA_TOP_MIN_BUDGET_MS}ms`)
       } else {
         console.log(`[cascade] nyaa top-seeded pass ×${saturatedSpecs.length} → ${saturatedSpecs.map((s) => s.role).join(',')}`)
-        await runPooled(saturatedSpecs.splice(0), NYAA_BREADTH_CONCURRENCY, async (spec) => {
+        await runPooled(saturatedSpecs.splice(0), concurrency, async (spec) => {
           if (typeof ctx.deadlineAt === 'number' && Date.now() > ctx.deadlineAt) return
           await escalateSaturated(spec)
           publishPartial()
-        })
+        }, gap)
       }
     }
   } else {

@@ -79,14 +79,31 @@ export function resolveSeasonHint (media, mappings, episode) {
   const edges = media?.relations?.edges || []
   const serial = (node) => ['TV', 'TV_SHORT', 'ONA'].includes(String(node?.format || '').toUpperCase())
   if (!['TV', 'TV_SHORT'].includes(format) ||
-      edges.some((edge) => ['PREQUEL', 'PARENT'].includes(edge?.relationType) && serial(edge?.node)) ||
+      edges.some((edge) => ['PREQUEL', 'PARENT'].includes(edge?.relationType) &&
+        !['OVA', 'SPECIAL', 'MUSIC'].includes(String(edge?.node?.format || '').toUpperCase())) ||
       partSplitFromTitles([romaji, english]) > 1) return null
   const heads = new Set([romaji, english].map(foldAlnum).filter(Boolean))
-  return edges.some((edge) => edge?.relationType === 'SEQUEL' && serial(edge.node) &&
+  const numberedSequel = edges.some((edge) => edge?.relationType === 'SEQUEL' && serial(edge.node) &&
     [edge.node?.title?.romaji, edge.node?.title?.english].some((title) =>
       (declaredSeasonFromMediaTitle(title || '') || stripSeasonWords(title || '').season) === 2 &&
       heads.has(foldAlnum(stripSeasonWords(title).body))
-    )) ? 1 : null
+    ))
+  if (numberedSequel) return 1
+  // An explicitly recorded adaptation root is different from missing metadata.
+  // Finished TV adaptations with source material, a same-franchise sequel/alternate
+  // adaptation, and no predecessor form their own first run. This also covers
+  // named sequels such as Tokyo Ghoul Root A and alternate adaptations such as FMAB.
+  // Do not infer anything from absent/empty relations, an unnamed later arc with a
+  // predecessor, extras, or a source-less standalone title.
+  const hasSource = edges.some((edge) => edge?.relationType === 'SOURCE' &&
+    ['MANGA', 'NOVEL', 'ONE_SHOT'].includes(String(edge?.node?.format || '').toUpperCase()))
+  const relatedAdaptation = edges.some((edge) => ['SEQUEL', 'ALTERNATIVE'].includes(edge?.relationType) &&
+    serial(edge?.node) && [edge.node?.title?.romaji, edge.node?.title?.english].some((title) => {
+      const key = foldAlnum(stripSeasonWords(title || '').body)
+      return key.length >= 8 && [...heads].some((head) => head.length >= 8 &&
+        (key.startsWith(head) || head.startsWith(key)))
+    }))
+  return (media?.mediaStatus || media?.status) === 'FINISHED' && eps > 1 && hasSource && relatedAdaptation ? 1 : null
 }
 
 /**

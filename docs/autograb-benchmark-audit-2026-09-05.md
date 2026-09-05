@@ -104,3 +104,43 @@ certificate for that ambiguous real entry. Nyaa's serial-query deadline issue re
 separate. Keep these cases explicit in follow-up work, not green by policy relaxation.
 
 The full 10,000-entry benchmark is the subsequent live validation; its completion and coverage percentage cannot be inferred from unit tests or the two saved examples. Future failures should first be reproduced from retained evidence, then classified as a picker/selector bug, verifier bug, source outage, or genuinely insufficient identity proof. Avoid adding a title-specific exception merely to turn a row green.
+
+## Follow-up: six-point remediation
+
+1. **Nyaa scheduling changed, not just the timeout label.** AutoGrab's breadth pass now
+   overlaps at most two requests while pacing request *starts* by the existing 600 ms.
+   It no longer waits for each response before adding that pause. The 15-second host
+   deadline, query set, and final picker remain unchanged. Unit tests exercise both the
+   pool and the real cascade entry point; all queries contribute to the final pick.
+   A genuinely slow/incomplete source can still time out and remains retryable.
+2. **MHA ranges:** remove the complete separated `01~13` range before the general title
+   noise stripper can consume `01` alone. Tests cover tilde, hyphen, en dash, and em dash;
+   episode 13 verifies, while episode 14 remains a contradiction.
+3. **Tokyo Ghoul:** a finished TV adaptation root with source material, a same-title
+   serial sequel/alternative, and no preceding TV/ONA/movie can establish its first run.
+   Supplemental OVA prequels do not count as a preceding TV season. The saved multi-season
+   package now selects one S01 file, rather than every season or nothing.
+4. **FMAB:** the same relation-backed rule reconciles its first-run S01 filenames. This is
+   not a universal null-to-S1 conversion: empty relations, a source-less target, an airing
+   target, and TV/ONA/movie/unknown-format predecessors do not gain this inference.
+   Offline replay of the saved FMAB, Tokyo Ghoul, and MHA selections verifies each using
+   their frozen metadata, without rewriting those old probe files.
+5. **Your Name remains an explicit evidence gap.** Its selected Nyaa listing `/view/1426521`
+   references MAL 32281 and the selected infohash
+   `a5f5c7f8d03da14f8c0b2b1fbcd5328c72cd4772`. This corroborates the film manually, but
+   the automatic report currently has no frozen/replayed listing-reference evidence.
+   Do not waive the shared Suntory-promo aliases or mark this automated result certified.
+   Automating this needs a bounded, hash-bound reference-evidence path shared with the
+   downloader, plus independent report replay; it is not implemented by this patch.
+6. **Broader validation, bounded claims:** regression cases now exercise later episodes,
+   last-episode boundaries, both seasons, wrong-season selections, and S00 extras. A
+   local-only WebTorrent integration transfers synthetic S01E01 bytes through the shared
+   delivery selector and confirms their exact contents and completion; S02E01 is neither
+   downloaded nor complete. Trackers, DHT, local discovery, and NAT mapping are disabled.
+   This does not exercise every Electron worker/UI transition or validate video playback,
+   and the 10,000-entry workload itself still tests episode one only.
+
+Validation for this pass: 629 seasonal checks plus payload/cache tests, 133 report checks,
+and the synthetic local-transfer integration passed. The four saved-case replays yielded
+FMAB `[0]` verified, Tokyo Ghoul `[2]` verified, MHA `[5]` verified, and Your Name `[]`
+ambiguous. These are read-only replays, not a live coverage percentage.

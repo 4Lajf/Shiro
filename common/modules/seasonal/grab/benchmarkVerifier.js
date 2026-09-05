@@ -126,14 +126,17 @@ function allTargetTitles (target) {
  * differ from its parent series rather than being discarded as release noise.
  */
 function releaseIdentityHeadline (releaseTitle) {
-  return stripReleaseNoise(String(releaseTitle || '').replace(/\(((?:19|20)\d{2})\)/g, '$1'))
+  // Remove complete episode ranges before the general noise stripper consumes only
+  // their leading episode and leaves a fake subtitle such as `~13` behind.
+  return stripReleaseNoise(String(releaseTitle || '')
+    .replace(/\(((?:19|20)\d{2})\)/g, '$1')
+    .replace(/\s[-–—]\s*\d{1,3}\s*[-~–—]\s*\d{1,3}(?:v\d+)?\b/gi, ' '))
     .replace(/\bv\d+\s*$/i, ' ')
     .replace(/\bS\d{1,2}(?:E\d{1,3})?\b/gi, ' ')
     .replace(/\b(?:seasons?|saison|stagione|temporada|staffel)\s*\d{1,2}\b/gi, ' ')
     .replace(/\b\d{1,2}(?:st|nd|rd|th)\s+season\b/gi, ' ')
     .replace(/\b(?:EP?|Episode)\.?\s*\d{1,3}\b/gi, ' ')
     .replace(/\b\d{1,2}x\d{1,3}\b/gi, ' ')
-    .replace(/\s[-–—]\s*\d{1,3}\s*[-~–—]\s*\d{1,3}(?:v\d+)?\b/gi, ' ')
     .replace(/\s[-–—]\s*\d{1,3}(?:v\d+)?\b/gi, ' ')
     .replace(/\b(?:batch|complete(?:\s+(?:series|collection))?|all\s+episodes?)\b/gi, ' ')
     .replace(/\s+/g, ' ')

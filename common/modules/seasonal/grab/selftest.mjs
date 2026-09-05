@@ -13569,4 +13569,134 @@ ok('a target-bound standalone film selects one verified unnumbered video, never 
     'do not claim a film proven when another corpus entry owns all its aliases')
 })
 
+await okAsync('paced Nyaa breadth overlaps two requests without bursting starts or losing queries', async () => {
+  const { runPooled } = await import('./cascadeSearch.js')
+  const starts = []
+  const completed = []
+  let inFlight = 0
+  let peak = 0
+  await runPooled([0, 1, 2, 3, 4, 5], 2, async (id) => {
+    starts.push(Date.now())
+    peak = Math.max(peak, ++inFlight)
+    await new Promise((resolve) => setTimeout(resolve, 60))
+    inFlight--
+    completed.push(id)
+  }, 15)
+  assert.equal(peak, 2, 'pacing must not serialize whole round trips')
+  assert.deepEqual(completed.sort(), [0, 1, 2, 3, 4, 5])
+  assert.ok(starts.slice(1).every((start, i) => start - starts[i] >= 15), 'request starts must stay paced')
+})
+
+ok('metadata-backed adaptation roots establish first runs without defaulting unknown seasons', () => {
+  const media = { format: 'TV', episodes: 64, mediaStatus: 'FINISHED',
+    title: { romaji: 'Hagane no Renkinjutsushi: FULLMETAL ALCHEMIST', english: 'Fullmetal Alchemist: Brotherhood' },
+    relations: { edges: [
+      { relationType: 'SOURCE', node: { format: 'MANGA', title: { romaji: 'Hagane no Renkinjutsushi' } } },
+      { relationType: 'ALTERNATIVE', node: { format: 'TV', title: { romaji: 'Hagane no Renkinjutsushi' } } }
+    ] } }
+  assert.equal(resolveSeasonHint(media, null, 1), 1)
+  assert.equal(resolveSeasonHint({ ...media, relations: { edges: [] } }, null, 1), null)
+  assert.equal(resolveSeasonHint({ ...media, mediaStatus: 'RELEASING' }, null, 1), null)
+  for (const format of ['TV', 'ONA', 'MOVIE', undefined]) {
+    assert.equal(resolveSeasonHint({ ...media, relations: { edges: [...media.relations.edges,
+      { relationType: 'PREQUEL', node: { format } }] } }, null, 1), null)
+  }
+  const ghoul = { ...media, episodes: 12, title: { romaji: 'Tokyo Ghoul' }, relations: { edges: [
+    { relationType: 'SOURCE', node: { format: 'MANGA', title: { romaji: 'Tokyo Ghoul' } } },
+    { relationType: 'SEQUEL', node: { format: 'TV', title: { romaji: 'Tokyo Ghoul √A' } } },
+    { relationType: 'PREQUEL', node: { format: 'OVA', title: { romaji: 'Tokyo Ghoul: [JACK]' } } }
+  ] } }
+  assert.equal(resolveSeasonHint(ghoul, null, 1), 1, 'a supplementary OVA is not a preceding TV season')
+})
+
+ok('tilde episode ranges retain identity and still reject out-of-range requests', () => {
+  const hash = 'd'.repeat(40)
+  for (const separator of ['~', '-', '–', '—']) {
+    const title = `[Erai-raws] Boku no Hero Academia - 01${separator}13 [1080p][Multiple Subtitle]`
+    const target = tgt({ format: 'TV', nextEpisode: 13, episodes: 13, latestAired: 13, seasonHint: 1,
+      titles: ['Boku no Hero Academia'], rawSearchTitles: ['Boku no Hero Academia'] })
+    const manifest = { infoHash: hash, name: title, files: [
+      { path: `${title}/[Erai-raws] Boku no Hero Academia - 13 [1080p].mkv`, length: 123456 }
+    ] }
+    assert.equal(verifyBenchmarkTorrentManifest({ title, infoHash: hash }, target, manifest,
+      { selectedFileIndexes: [0] }).verdict, 'verified', separator)
+    assert.equal(verifyBenchmarkCandidate({ title }, { ...target, nextEpisode: 14 }).verdict, 'contradicted')
+  }
+})
+
+ok('delivery and oracle cover later episodes, season boundaries, and extras instead of episode one only', () => {
+  const hash = 'e'.repeat(40)
+  const title = '[Group] Boundary Saga Complete Series S01-S02'
+  const files = [1, 2].flatMap((season) => [1, 2, 12, 13].map((episode) => ({
+    path: `Season ${season}/[Group] Boundary Saga S0${season}E${String(episode).padStart(2, '0')}.mkv`, length: 123456
+  })))
+  files.push({ path: 'Extras/Boundary Saga S00E01 OVA.mkv', length: 123456 })
+  const manifest = { infoHash: hash, name: title, files }
+  for (const season of [1, 2]) {
+    for (const episode of [1, 2, 12, 13]) {
+      const target = tgt({ anilistId: season, format: 'TV', nextEpisode: episode, episodes: 13, latestAired: 13,
+        seasonHint: season, titles: ['Boundary Saga'], rawSearchTitles: ['Boundary Saga'] })
+      const selection = seasonalManifestDeliverySelection(target, title, manifest)
+      assert.equal(selection.selectedFileIndexes.length, 1)
+      const index = selection.selectedFileIndexes[0]
+      assert.ok(files[index].path.includes(`S0${season}E${String(episode).padStart(2, '0')}`))
+      assert.equal(verifyBenchmarkTorrentManifest({ title, infoHash: hash }, target, manifest, selection).verdict, 'verified')
+      const wrong = files.findIndex((file) => file.path.includes(`S0${3 - season}E${String(episode).padStart(2, '0')}`))
+      assert.equal(verifyBenchmarkTorrentManifest({ title, infoHash: hash }, target, manifest,
+        { selectedFileIndexes: [wrong] }).verdict, 'contradicted')
+      assert.notEqual(verifyBenchmarkTorrentManifest({ title, infoHash: hash }, target, manifest,
+        { selectedFileIndexes: [files.length - 1] }).verdict, 'verified')
+    }
+  }
+})
+
+await okAsync('AutoGrab actually uses paced concurrent breadth and keeps the same final pick', async () => {
+  const { cascadeSearch, resetHostBreakers } = await import('./cascadeSearch.js')
+  const { SEASONAL } = await import('@/modules/bridge.js')
+  const { settings: appSettings } = await import('@/modules/settings.js')
+  const previousNyaa = SEASONAL.searchNyaa
+  const previousTsukihime = SEASONAL.searchTsukihime
+  const previousSettings = appSettings.value
+  try {
+    appSettings.value = { ...previousSettings, adult: 'hentai' }
+    SEASONAL.searchTsukihime = async () => ({ ok: true, items: [] })
+    const target = tgt({ titles: ['Boundary Show'], searchQueries: ['Boundary Show'],
+      displayTitle: 'Boundary Show', title: 'Boundary Show', format: 'TV', seasonHint: 1,
+      latestAired: 12, episodes: 12, nextEpisode: 1, resolution: '1080',
+      mediaIsAdult: true, mediaGenres: ['Hentai'] })
+    const cfg = settings({ groups: [], allowUntrustedDownloads: true, allowRemake: true })
+    const run = async (requestGapMs) => {
+      resetHostBreakers()
+      let active = 0
+      let peak = 0
+      const queries = []
+      const starts = []
+      SEASONAL.searchNyaa = async (query) => {
+        queries.push(query)
+        starts.push(Date.now())
+        peak = Math.max(peak, ++active)
+        await new Promise(resolve => setTimeout(resolve, 60))
+        active--
+        return { ok: true, items: [nyaa({ title: '[Group] Boundary Show S01E01 [1080p]',
+          infoHash: 'a'.repeat(40), size: 500_000_000, seeders: 10 })] }
+      }
+      const out = await cascadeSearch(target, cfg, { serial: requestGapMs > 0, requestGapMs })
+      assert.equal(out.ok, true)
+      return { peak, queries, starts, out }
+    }
+    const paced = await run(15)
+    const unpaced = await run(0)
+    assert.equal(paced.peak, 2, 'AutoGrab must overlap requests, not just expose a pool test seam')
+    assert.ok(paced.queries.length > 1)
+    for (let i = 1; i < paced.starts.length; i++) assert.ok(paced.starts[i] - paced.starts[i - 1] >= 15)
+    assert.deepEqual([...paced.queries].sort(), [...unpaced.queries].sort())
+    assert.equal(paced.out.item.infoHash, unpaced.out.item.infoHash)
+  } finally {
+    SEASONAL.searchNyaa = previousNyaa
+    SEASONAL.searchTsukihime = previousTsukihime
+    appSettings.value = previousSettings
+    resetHostBreakers()
+  }
+})
+
 console.log(`\n${passed} assertions passed`)

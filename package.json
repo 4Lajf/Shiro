@@ -13,7 +13,8 @@
     "publish": "pnpm -C electron publish",
     "test:seasonal": "node --import ./scripts/shiru-node-hooks.mjs --experimental-default-type=module common/modules/seasonal/grab/selftest.mjs && node --experimental-default-type=module common/modules/seasonal/grab/torrentPayload.selftest.mjs && node --experimental-default-type=module common/modules/seasonal/grab/replayCache.selftest.mjs",
     "test:benchmark-report": "node --experimental-default-type=module scripts/benchmark-report-selftest.mjs",
-    "test": "pnpm test:seasonal && pnpm test:benchmark-report",
+    "test:autograb-delivery": "node --import ./scripts/shiru-node-hooks.mjs --experimental-default-type=module scripts/autograb-delivery-integration.mjs",
+    "test": "pnpm test:seasonal && pnpm test:benchmark-report && pnpm test:autograb-delivery",
     "report:seasonal-benchmark": "node --experimental-default-type=module scripts/seasonal-benchmark-report.mjs"
   },
   "homepage": "https://github.com/RockinChaos/Shiru#readme",
