@@ -232,6 +232,30 @@ function Test-VisibleChildLine([string]$Line, [string]$Mode) {
   }
 }
 
+function Get-VisibleChildLineColor([string]$Line, [string]$Mode) {
+  $text = $Line.Trim()
+  if ($text -match '(?i)(fatal|unhandled|\berror\b|\brefus(?:e|ed|ing)\b|\binvalid\b|\bcorrupt(?:ed|ion)?\b|\bcontradict(?:ion|ed)?\b)' -or
+      $text -match '^RESULT\s+\d+\s+FAILED\b') {
+    return 'Red'
+  }
+  if ($text -match '(?i)(retry|rate.?limit|timed? ?out|timeout|\bwarning\b|\bwarn\b|\bunproven\b|\bunavailable\b|ambiguous=[1-9])') {
+    return 'Yellow'
+  }
+  if ($text -match '(?i)(^RESULT\s+\d+\s+CERTIFIED\b|\bcertification READY\b|\blibrary ready\b|^Wrote\b|^All entries terminal\.|^Probe complete\b|^Re-probe complete\b)') {
+    return 'Green'
+  }
+  if ($text -match '^CHECK\b' -or
+      $text -match '^(Fetching|Mapping|Using|Resuming|AniList fallback|resuming direct MAL)\b') {
+    return 'Cyan'
+  }
+  if ($text -match '^(MAL page|AniList batch|ani\.zip fallback)\b' -or
+      $text -match '^\[cascade\](?:\s|$)') {
+    return 'DarkCyan'
+  }
+  if ($Mode -eq 'probe') { return 'Gray' }
+  return 'White'
+}
+
 function Invoke-Logged([string[]]$ArgsList, [string]$LogPath, [string]$DisplayMode = 'all') {
   $previousPreference = $ErrorActionPreference
   $ErrorActionPreference = 'Continue'
@@ -252,7 +276,9 @@ function Invoke-Logged([string[]]$ArgsList, [string]$LogPath, [string]$DisplayMo
       # CHECK/RESULT lines drive the live NOW pane, so publish those immediately while
       # retaining buffered writes for noisy diagnostics that only belong in the full log.
       if ($visible -or ($lineCount % 32) -eq 0) { $writer.Flush() }
-      if ($visible) { Write-Host $line }
+      if ($visible) {
+        Write-Host $line -ForegroundColor (Get-VisibleChildLineColor $line $DisplayMode)
+      }
     }
     return $LASTEXITCODE
   } finally {
@@ -278,7 +304,9 @@ function Read-CertifiedLibraryInfo {
     $ErrorActionPreference = $previousPreference
   }
   $textLines = @($lines | ForEach-Object { "$_" })
-  foreach ($text in $textLines) { Write-Host $text }
+  foreach ($text in $textLines) {
+    Write-Host $text -ForegroundColor (Get-VisibleChildLineColor $text 'all')
+  }
   if ($textLines.Count -gt 0) {
     [IO.File]::AppendAllText(
       $exportLog,
