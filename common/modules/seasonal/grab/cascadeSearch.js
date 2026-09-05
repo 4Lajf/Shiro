@@ -80,15 +80,16 @@ async function runPooled (list, limit, fn) {
 }
 
 /**
- * Budget for hosts that issue a *single* request.
+ * Base budget for hosts that issue a *single* request.
  *
- * Deliberately short, and not a latency target: SeaDex, AnimeTosho and Torrentio answer
- * in 50–450ms when they are healthy, so five seconds without a reply means the host is
- * not responding at all rather than being slow. Raising it would only make a dead host
- * hold the search open for longer — the ladder budget below is where a genuinely slow
- * source is given room.
+ * Deliberately short, and not a latency target: SeaDex and Torrentio normally answer fast,
+ * so five seconds bounds a dead host. AnimeTosho has a separate 15-second floor below: its
+ * public feed can take longer under load even though it is one logical host operation.
  */
 export const DEFAULT_HOST_TIMEOUT_MS = 5000
+
+/** AnimeTosho's public feed gets the same bounded headroom as the Nyaa ladder. */
+export const ANIMETOSHO_HOST_TIMEOUT_MS = 15000
 
 /**
  * Budget for hosts that run a query *ladder* rather than a single request.
@@ -171,10 +172,14 @@ export function hostIsTrippedForTest (host) { return hostIsTripped(host) }
  * @param {number} baseTimeoutMs
  */
 function hostBudget (host, baseTimeoutMs) {
-  if (!LADDER_HOSTS.has(String(host))) return baseTimeoutMs
+  const hostId = String(host)
+  if (hostId === 'animetosho') return Math.max(baseTimeoutMs, ANIMETOSHO_HOST_TIMEOUT_MS)
+  if (!LADDER_HOSTS.has(hostId)) return baseTimeoutMs
   // Never shrink an explicitly raised budget (the retry path passes a longer one).
   return Math.max(baseTimeoutMs, LADDER_HOST_TIMEOUT_MS)
 }
+/** Test seam: expose the effective per-host budget without waiting for a real timeout. */
+export function hostBudgetForTest (host, baseTimeoutMs) { return hostBudget(host, baseTimeoutMs) }
 /** Longer wait when the user retries after timeouts. */
 export const LONG_HOST_TIMEOUT_MS = 15000
 /** Gap between serial API calls during automatic AutoGrab polls (ms). */

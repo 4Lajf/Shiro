@@ -126,8 +126,10 @@ import { FANSUB_GROUPS } from './fansubGroups.js'
 import {
   timedFetchHost as timedFetchHostForTest,
   DEFAULT_HOST_TIMEOUT_MS,
+  ANIMETOSHO_HOST_TIMEOUT_MS,
   LONG_HOST_TIMEOUT_MS,
   LADDER_HOST_TIMEOUT_MS,
+  hostBudgetForTest,
   resetHostBreakers,
   hostIsTrippedForTest,
   markEpisodeAddressed,
@@ -9031,17 +9033,21 @@ ok('an unknown host degrades to its id, never to blank', () => {
 })
 
 console.log('host budgets')
-await okAsync('a ladder host gets the longer budget, a single-request host does not', async () => {
-  // Single-request hosts answer in 50–450ms; the ladder issues 4–8 requests and measured
-  // 2.5–10s. One number cannot serve both without either cutting Nyaa off mid-ladder or
-  // letting a hung host stall the modal.
+await okAsync('Nyaa and AnimeTosho get their longer budgets while ordinary single-request hosts do not', async () => {
+  // Nyaa issues a query ladder. AnimeTosho is one logical request, but its public feed has
+  // shown valid responses beyond five seconds. Both receive bounded 15-second headroom;
+  // the other single-request hosts retain the five-second base.
   const slow = (ms) => async () => { await new Promise((r) => setTimeout(r, ms)); return [{ title: 'x' }] }
   // 120ms of work, 40ms base budget: nyaa is lifted to the ladder budget and survives…
   const nyaa = await timedFetchHostForTest('nyaa', slow(120), 40)
   assert.equal(nyaa.timedOut, false)
-  // …while a single-request host on the same base budget is cut off.
   const tosho = await timedFetchHostForTest('animetosho', slow(120), 40)
-  assert.equal(tosho.timedOut, true)
+  assert.equal(tosho.timedOut, false)
+  // …while an ordinary single-request host on the same base budget is cut off.
+  const torrentio = await timedFetchHostForTest('torrentio', slow(120), 40)
+  assert.equal(torrentio.timedOut, true)
+  assert.equal(hostBudgetForTest('animetosho', DEFAULT_HOST_TIMEOUT_MS), ANIMETOSHO_HOST_TIMEOUT_MS)
+  assert.equal(ANIMETOSHO_HOST_TIMEOUT_MS, 15000)
 })
 ok('the ladder budget never shrinks an explicitly raised one', () => {
   // The retry path passes LONG_HOST_TIMEOUT_MS; a ladder host must not be capped down.
@@ -9117,7 +9123,7 @@ await okAsync('a timed-out host keeps the rows it already had', async () => {
   // Driven through a non-ladder host so the budget under test is the one passed in —
   // `nyaa` would be lifted to LADDER_HOST_TIMEOUT_MS and never trip. The sink itself is
   // host-agnostic; Nyaa is simply the host that hits it in practice.
-  const { items, timedOut, ok: hostOk } = await timedFetchHostForTest('animetosho', async (partial) => {
+  const { items, timedOut, ok: hostOk } = await timedFetchHostForTest('torrentio', async (partial) => {
     partial.push({ title: 'a', infoHash: 'h1' })
     partial.push({ title: 'b', infoHash: 'h2' })
     await new Promise((r) => setTimeout(r, 200))
