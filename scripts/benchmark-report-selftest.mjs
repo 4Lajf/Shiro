@@ -55,7 +55,7 @@ import { writeRelationsArtifact } from '../.local/scripts/strict-relations-artif
 import { strictSearchSourceHealth } from '../.local/scripts/strict-autograb-transport.mjs'
 import { toTorrentFile } from 'parse-torrent'
 import bencode from 'bencode'
-import { CATALOG_REFERENCE_VERSION } from '../common/modules/seasonal/grab/catalogReference.js'
+import { CATALOG_REFERENCE_VERSION, ANIMETOSHO_CATALOG_REFERENCE_VERSION, animetoshoCatalogReferenceUrl } from '../common/modules/seasonal/grab/catalogReference.js'
 
 const here = path.dirname(fileURLToPath(import.meta.url))
 const reportPath = path.join(here, 'seasonal-benchmark-report.mjs')
@@ -189,7 +189,7 @@ function strictRunManifest (libraryPath, policy = strictPolicy(), runtimeClock =
     strictAutograbDeliveryScope: 'fresh_isolated_streamed_stage_v1',
     strictAutograbPolicy: policy,
     runtimeClock,
-    targetBuilderVersion: 'audit-target-v12',
+    targetBuilderVersion: 'audit-target-v13',
     targetEvidenceVersion: 'benchmark-target-evidence-v9',
     library: { sha256: librarySha256, entries: library.entries.length, schemaVersion: library.schemaVersion },
     // The ordinary report checks this source shape only with --require-current-source.
@@ -470,7 +470,7 @@ function fixtureTargetSnapshot () {
     }
   }
   const target = {
-    builderVersion: 'audit-target-v12',
+    builderVersion: 'audit-target-v13',
     anilistId: 1,
     collidedAliasKeys: [],
     displayTitle: 'Example Saga Season 2',
@@ -642,7 +642,7 @@ function fixtureRuntimeExtraTargetSnapshot () {
     }
   }
   const target = {
-    builderVersion: 'audit-target-v12',
+    builderVersion: 'audit-target-v13',
     anilistId: 1,
     collidedAliasKeys: [],
     displayTitle: 'Example Saga OVA',
@@ -1504,6 +1504,20 @@ function fixtureCatalogMovieTargetSnapshot () {
   return target
 }
 
+function fixtureSourceCatalogTargetSnapshot () {
+  const target = JSON.parse(JSON.stringify(fixtureTargetSnapshot()).replaceAll('Example Saga', 'Arbor'))
+  const evidence = target.targetEvidence
+  const mappings = evidence.aniZipMapping
+  mappings.mappings.anidb_id = 42
+  const { searchPriority, matchTitles } = collectTitleSources(evidence.media, {}, { mappingTitles: [], localeTitleKeys: [] })
+  const expanded = expandTitleVariants(matchTitles, { forSearch: searchPriority, seasonHint: target.seasonHint })
+  Object.assign(target, { anidbAid: 42, titles: expanded.titles, searchQueries: expanded.searchQueries,
+    searchPriority, mappingSha256: sha256(JSON.stringify(mappings)) })
+  evidence.aniZipMappingFetch = targetMappingFetchReceipt(1, mappings)
+  rehashTargetEvidence(target)
+  return target
+}
+
 function reportFileProof (tamper, opts = {}) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'shiru-benchmark-file-proof-'))
   try {
@@ -1511,7 +1525,8 @@ function reportFileProof (tamper, opts = {}) {
       ? fixtureRuntimeExtraTargetSnapshot()
       : opts.runtimeProofRelationTruncation
         ? fixtureRuntimeProofRelationTruncationTargetSnapshot()
-        : opts.catalogMovie ? fixtureCatalogMovieTargetSnapshot() : fixtureTargetSnapshot()
+        : opts.catalogMovie ? fixtureCatalogMovieTargetSnapshot()
+          : opts.sourceCatalog ? fixtureSourceCatalogTargetSnapshot() : fixtureTargetSnapshot()
     if (opts.topMalLibrary) {
       target.listStatus = 'PLANNING'
       target.progress = 0
@@ -1534,12 +1549,14 @@ function reportFileProof (tamper, opts = {}) {
     fs.writeFileSync(libraryPath, JSON.stringify(library, null, 2))
     const torrentName = opts.runtimeExtraTarget
       ? '[Group] Example Saga OVA Season 2 [1080p]'
-      : opts.catalogMovie ? '[Group] Kimi no Na wa. [1080p]' : '[Group] Example Saga Season 2 [1080p]'
+      : opts.catalogMovie ? '[Group] Kimi no Na wa. [1080p]'
+        : opts.sourceCatalog ? '[Group] Arbor Season 2 [1080p]' : '[Group] Example Saga Season 2 [1080p]'
     const primaryFileName = opts.runtimeExtraTarget
       ? 'Example Saga OVA - 01.mkv'
       : opts.multipleExplicitRuntimeFiles
         ? 'Example Saga S02 - 01 [1080p].mkv'
-        : opts.catalogMovie ? '[Group] Kimi no Na wa..mkv' : 'Example Saga S02 - 01.mkv'
+        : opts.catalogMovie ? '[Group] Kimi no Na wa..mkv'
+          : opts.sourceCatalog ? 'Arbor S02 - 01.mkv' : 'Example Saga S02 - 01.mkv'
     const torrentFiles = opts.legacyWorkerFileHashCollision
       ? [{
           length: 700_000_000,
@@ -1585,7 +1602,8 @@ function reportFileProof (tamper, opts = {}) {
     const selected = {
       title: opts.runtimeExtraTarget
         ? '[Group] Example Saga OVA Season 2 - 01 [1080p]'
-        : opts.catalogMovie ? '[Group] Your Name. (Dual Audio) (BD 1080p) | Kimi no Na wa. (v2)' : '[Group] Example Saga S02E01 [1080p]',
+        : opts.catalogMovie ? '[Group] Your Name. (Dual Audio) (BD 1080p) | Kimi no Na wa. (v2)'
+          : opts.sourceCatalog ? '[Group] Arbor S02E01 [1080p]' : '[Group] Example Saga S02E01 [1080p]',
       infoHash,
       guid: opts.catalogMovie ? 'https://nyaa.si/view/1426521' : infoHash,
       link: 'https://example.test/download/1.torrent',
@@ -1667,8 +1685,11 @@ function reportFileProof (tamper, opts = {}) {
     }
     const referenceHtml = `<div>Info hash:</div><div><kbd>${infoHash}</kbd></div><a href="/download/1426521.torrent">Torrent</a>` +
       '<div id="torrent-description">[Kimi no Na wa.](https://myanimelist.net/anime/32281/Kimi_no_Na_wa)</div>'
+    const sourceJson = JSON.stringify({ info_hash: infoHash, anidb_aid: 42, title: selected.title })
     const catalogReference = opts.catalogMovie ? { version: CATALOG_REFERENCE_VERSION, url: selected.guid,
-      status: 'fetched', html: referenceHtml, sha256: sha256(referenceHtml) } : null
+      status: 'fetched', html: referenceHtml, sha256: sha256(referenceHtml) }
+      : opts.sourceCatalog ? { version: ANIMETOSHO_CATALOG_REFERENCE_VERSION,
+          url: animetoshoCatalogReferenceUrl(selected), status: 'fetched', json: sourceJson, sha256: sha256(sourceJson) } : null
     const delivery = seasonalManifestDeliverySelection(target, selected.title, torrentManifest, {
       candidateGuid: selected.guid,
       catalogReference,
@@ -1850,6 +1871,31 @@ check('a forged target MAL id is checked against frozen catalog metadata', repor
 check('removing catalog evidence cannot leave a shared-alias movie certified', reportFileProof(({ row }) => {
   delete row.productionSelection.selectedFileVerification.catalogReference
 }, { catalogMovie: true }).frozenEvidenceReady === false)
+
+const sourceCatalogReport = reportFileProof(null, { sourceCatalog: true })
+if (!sourceCatalogReport.frozenEvidenceReady) console.log('Source catalog diagnostics:', JSON.stringify(sourceCatalogReport.integrity))
+check('an exact-hash AniDB source reference proves a short TV alias through report and worker replay',
+  sourceCatalogReport.frozenEvidenceReady === true)
+check('source-reference bytes cannot change without their retained digest', reportFileProof(({ row }) => {
+  row.productionSelection.selectedFileVerification.catalogReference.json += ' '
+}, { sourceCatalog: true }).integrity.selectedFileVerificationReplayMismatchIds.includes(1))
+for (const [field, value] of [['anidb_aid', 99], ['info_hash', 'b'.repeat(40)]]) {
+  check(`a rehashed source reference with a different ${field} cannot certify`, reportFileProof(({ row }) => {
+    const reference = row.productionSelection.selectedFileVerification.catalogReference
+    reference.json = JSON.stringify({ ...JSON.parse(reference.json), [field]: value })
+    reference.sha256 = sha256(reference.json)
+  }, { sourceCatalog: true }).frozenEvidenceReady === false)
+}
+check('the source reference must use its exact hash endpoint', reportFileProof(({ row }) => {
+  row.productionSelection.selectedFileVerification.catalogReference.url += '&id=42'
+}, { sourceCatalog: true }).integrity.selectedFileVerificationReplayMismatchIds.includes(1))
+check('target AniDB identity is independently reconstructed from frozen mapping evidence', reportFileProof(({ row }) => {
+  row.targetSnapshot.anidbAid = 99
+  rehashTargetEvidence(row.targetSnapshot)
+}, { sourceCatalog: true }).frozenEvidenceReady === false)
+check('removing source identity proof cannot leave the short TV alias certified', reportFileProof(({ row }) => {
+  delete row.productionSelection.selectedFileVerification.catalogReference
+}, { sourceCatalog: true }).frozenEvidenceReady === false)
 
 if (process.argv.includes('--catalog-only')) {
   if (failures.length) console.error(failures.join('\n'))
@@ -3043,6 +3089,33 @@ check('a short-title year override carries its exact frozen source record',
   reportFileProof(({ row }) => {
     row.targetSnapshot.targetEvidence.year = frozenShortTitleYearOverride()
     row.targetSnapshot.year = 2001
+    rehashTargetEvidence(row.targetSnapshot)
+  }).frozenEvidenceReady === true)
+
+check('release identity uses a December premiere before the next catalog season year',
+  reportFileProof(({ row }) => {
+    row.targetSnapshot.targetEvidence.media.startDate = { year: 2020, month: 12, day: 7 }
+    row.targetSnapshot.targetEvidence.media.seasonYear = 2021
+    row.targetSnapshot.targetEvidence.year = { source: 'media_start_date_year', value: 2020 }
+    row.targetSnapshot.year = 2020
+    rehashTargetEvidence(row.targetSnapshot)
+  }).frozenEvidenceReady === true)
+
+check('a catalog season year cannot override an available premiere year',
+  reportFileProof(({ row }) => {
+    row.targetSnapshot.targetEvidence.media.startDate = { year: 2020, month: 12, day: 7 }
+    row.targetSnapshot.targetEvidence.media.seasonYear = 2021
+    row.targetSnapshot.targetEvidence.year = { source: 'media_season_year', value: 2021 }
+    row.targetSnapshot.year = 2021
+    rehashTargetEvidence(row.targetSnapshot)
+  }).integrity.targetIdentityEvidenceMismatchIds.includes(1))
+
+check('a missing premiere year retains catalog season year as explicit fallback',
+  reportFileProof(({ row }) => {
+    row.targetSnapshot.targetEvidence.media.startDate = { year: null }
+    row.targetSnapshot.targetEvidence.media.seasonYear = 2021
+    row.targetSnapshot.targetEvidence.year = { source: 'media_season_year', value: 2021 }
+    row.targetSnapshot.year = 2021
     rehashTargetEvidence(row.targetSnapshot)
   }).frozenEvidenceReady === true)
 

@@ -251,3 +251,78 @@ raise the percentage.
 
 Fresh validation uses a separate Git worktree so edits in the development checkout cannot
 abort or contaminate a long run. The original probes and source library remain intact.
+
+## Source identity and live selection follow-up
+
+Continued live probing exposed concrete supplementary-file selections: Naruto included
+credit clips, Code Geass included an interview, and Re:Zero included a director's recut.
+Ordinary delivery now excludes dedicated credits/interview/alternate-cut partitions while
+preserving target-owned qualifiers and explicit extras requests. A single-episode intent
+with several apparent matches narrows only when exactly one file independently verifies.
+Multi-episode requests and multiple valid encodes are not silently reduced by that rule.
+
+Mixed bundles now have a bounded evidence rule: a selected episode independently names the
+target, a separate actual video names a catalog-known sibling, and the contents labels
+contain only recognized seasons/siblings. This resolves the saved Demon Slayer and No Game
+No Life bundles without ignoring an arbitrary side-story folder. `(Unofficial Batch)` is
+recognized as technical release metadata, fixing the saved My Hero Academia season-three
+case. Normalized downloader proof retains sanitized relation format/year and AniDB ID so
+these verdicts survive the renderer-to-worker boundary.
+
+The remaining short-name cases had no usable MAL link in their Nyaa descriptions. The
+existing AnimeTosho exact-hash API supplied matching AniDB IDs instead: Naruto 239, Code
+Geass 4521, Re:Zero 11370, and Shippuden 4880. The shared reference path now supports that
+evidence without replacing the production picker winner. It fetches only the canonical
+`feed.animetosho.xyz/json?show=torrent&hash=...` endpoint, validates the returned hash and
+native positive AniDB ID against the manifest and frozen target, and retains the raw JSON
+and SHA-256 for independent report replay. The maximum is one MiB with a six-second
+deadline; the older Nyaa/MAL path retains its 256 KiB cap. The native worker adapter follows
+no redirects and accepts no extra query parameters, credentials, ports, or foreign hosts.
+
+Source identity permits a short literal alias or a substantial whole-word prefix of a
+frozen title to support file proof. It does not turn arbitrary filenames into episodes.
+Wrong episode/season, known siblings, explicit alternate-work markers, dangerous files,
+and unproven selections remain checked. Renderer objects cannot inject a source-trust flag
+or a reference into the worker; the worker obtains its own reference for the current run.
+The title/file verifier versions are now `strict-title-v14` / `strict-file-v16`.
+
+All four retained source-bound cases verify with their actual JSON responses and correct
+selected files. This is diagnostic replay, not a rewritten certificate for the earlier
+run. The report regressions include raw-byte edits, wrong/rehashed IDs and hashes, endpoint
+injection, forged target identity, and removal of required source evidence. The diagnostic
+selection script can optionally fetch references with `--fetch-references`, recording them
+only in its output while leaving the original probes untouched.
+
+### Expanded 70-manifest diagnostic snapshot
+
+The next retained-evidence replay covered 70 manifests: 37 verified, 27 ambiguous,
+6 contradicted. This is a diagnostic replay with newly fetched references, not 37
+fresh certificates. The remaining cases include real wrong-work picks: Another
+selected Loner Life in Another World; JoJo TV selected the older OVA. The source
+hash references correctly reject both. Attack on Titan Final Season's collection
+has no AniDB binding and the selected files include season one and Junior High;
+that selection must remain unproven until corrected.
+
+Across these 70 searches, Tsukihime and TokyoTosho were skipped in every case
+because primary sources already supplied a candidate. Removing them saves zero
+measured time here. SeaDex returned 150 rows in 8.34 seconds total (median 98.5 ms),
+AnimeTosho 13,447 rows in 330.54 seconds (median 3.21 seconds), and Nyaa 9,327 rows
+in 370.14 seconds (median 4.05 seconds). These are per-target row totals, with
+source overlap: 3,306 Nyaa-labelled retained rows also carry AnimeTosho evidence.
+Keep the primary sources; bounded fallback deadlines address the measurable risk
+without losing their coverage. The benchmark runs entries serially because its
+shared runtime caches and transport journal require per-entry isolation; naive
+parallel probes would invalidate evidence attribution.
+
+The subsequent cleanup added standard codec and compact episode filename handling,
+including standalone E01 and S4 60 forms, and excluded numbered bonus material from
+ordinary episode delivery. Another's interior-word match was a matcher defect and
+is now rejected; source mismatches are still rejected independently. The expanded
+seasonal suite passed 642 assertions, and actual local downloader transfer tests
+passed. The independent report suite passed 148 assertions. Production webpack
+compilation passed with minification disabled; a full installer build was not run.
+The old exploration snapshot was stopped at 96 numbered probes before repinning code.
+
+AnimeTosho's source-reference deadline is now 15 seconds, while Nyaa's remains six.
+Three measured exact-hash Naruto requests completed in 14.23, 11.46 and 3.91 seconds,
+so the previous six-second bound discarded valid evidence. No retries were added.

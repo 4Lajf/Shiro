@@ -55,7 +55,7 @@ function relatedTitleEvidence (media) {
       relationType: edge?.relationType || null,
       format: node.format || null,
       episodes: Number(node.episodes) || null,
-      year: Number(node.seasonYear) || null,
+      year: Number(node.startDate?.year) || Number(node.seasonYear) || null,
       titles
     })
   }
@@ -272,7 +272,8 @@ export async function buildGrabWorkQueue (opts = {}) {
         groupScope: 'autograb',
         // Decides whether the older `.org` archive is worth asking — it stopped ingesting
         // around 2020, so for anything newer the request is guaranteed to return nothing.
-        year: Number(media.seasonYear || media.startDate?.year) || undefined,
+        // Release identity follows the premiere, not the catalog's seasonal bucket.
+        year: Number(media.startDate?.year) || Number(media.seasonYear) || undefined,
         // Scales AutoGrab size bands (24-min TV ceilings) to this entry's runtime.
         duration: Number(media.duration) > 0 ? Number(media.duration) : undefined,
         format: media.format || undefined,

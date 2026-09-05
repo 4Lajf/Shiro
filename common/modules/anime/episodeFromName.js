@@ -20,6 +20,8 @@ export function explicitEpisodeFromTitle (sourceTitle) {
   // Death Note-style `01x12` / `1x05` (not codecs like `H.264` / `x264` — those lack the season digits before x).
   const nxn = file.match(/(?:^|[^A-Za-z0-9])(\d{1,2})x(\d{1,3})(?![0-9a-z])/i)
   if (nxn) return { season: Number(nxn[1]), episode: Number(nxn[2]) }
+  const eOnly = file.match(/(?:^|[\s._-])E(?:P(?:isode)?)?[\s._-]*(\d{1,3})(?!\.\d)(?=$|[\s[()._-])/i)
+  if (eOnly) return { episode: Number(eOnly[1]) }
   const dashed = file.match(/\s[-–]\s+(\d{1,3})(?!\.\d)(?:\s*[([.]|\s*$)/)
   if (dashed) return { episode: Number(dashed[1]) }
   return null

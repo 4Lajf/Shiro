@@ -4,10 +4,11 @@ import { readFileSync } from 'node:fs'
 import { EventEmitter } from 'node:events'
 import { fetchCatalogReferencePage } from '../../../../client/lib/catalogReferenceFetch.js'
 import { CATALOG_REFERENCE_VERSION, CATALOG_REFERENCE_MAX_BYTES, fetchCatalogReference,
-  readCatalogReference, needsCatalogReference, standaloneCatalogReferenceEligible } from './catalogReference.js'
+  ANIMETOSHO_CATALOG_REFERENCE_TIMEOUT_MS, readCatalogReference, needsCatalogReference,
+  standaloneCatalogReferenceEligible, sourceCatalogReferenceEligible } from './catalogReference.js'
 import { verifyBenchmarkTorrentManifest, verifySeasonalRuntimeFileMapping } from './benchmarkVerifier.js'
 import { seasonalManifestDeliverySelection, seasonalRuntimeProofForCandidate,
-  normalizeSeasonalRuntimeProof, seasonalManifestTargetFileMappings } from './deliveryPlan.js'
+  normalizeSeasonalRuntimeProof, seasonalManifestTargetFileMappings, seasonalManifestIntentFileSelection } from './deliveryPlan.js'
 
 const hash = 'a'.repeat(40)
 const candidate = { title: '[MTBB] Your Name. (Dual Audio) (BD 1080p) | Kimi no Na wa. (v2)',
@@ -112,10 +113,10 @@ const workerSource = readFileSync(new URL('../../../../client/core/webtorrent.js
 const method = workerSource.match(/  seasonalCatalogReferences \(torrent\) \{[\s\S]*?\n  \}/)?.[0]
 assert.ok(method)
 const Worker = new Function('normalizeStoredDeliveryIntents', 'normalizedSeasonalProofBinding',
-  'normalizeSeasonalRuntimeProof', 'verifyBenchmarkTorrentManifest', 'needsCatalogReference', 'fetchCatalogReference', 'videoRx', 'debug', 'standaloneCatalogReferenceEligible', 'fetchCatalogReferencePage',
+  'normalizeSeasonalRuntimeProof', 'verifyBenchmarkTorrentManifest', 'needsCatalogReference', 'fetchCatalogReference', 'videoRx', 'debug', 'standaloneCatalogReferenceEligible', 'fetchCatalogReferencePage', 'sourceCatalogReferenceEligible', 'seasonalManifestIntentFileSelection',
   `return class { ${method} }`)(value => value, value => value, normalizeSeasonalRuntimeProof,
   verifyBenchmarkTorrentManifest, needsCatalogReference, fetchCatalogReference, /\.mkv$/i, () => {}, standaloneCatalogReferenceEligible,
-  (...args) => globalThis.fetch(...args))
+  (...args) => globalThis.fetch(...args), sourceCatalogReferenceEligible, seasonalManifestIntentFileSelection)
 const previousFetch = globalThis.fetch
 try {
   let finish
@@ -146,6 +147,53 @@ try {
   await new Promise(resolve => setTimeout(resolve, 20))
   assert.equal(reselections, 1, 'A stale response cannot reselect or certify a new proof run')
   assert.equal(worker.seasonalCatalogReferences(torrent).references.size, 0)
+} finally { globalThis.fetch = previousFetch }
+
+// TV source lookup must verify the intent's episode subset, not unrelated videos
+// elsewhere in the same torrent. The target's AniDB mapping reaches the fetcher.
+try {
+  const tvCandidate = { title: '[Group] Boundary Show S01 Complete', infoHash: hash }
+  const tvTarget = { anilistId: 1, anidbAid: 239, nextEpisode: 1, episodes: 12,
+    latestAired: 12, format: 'TV', seasonHint: 1, titles: ['Boundary Show'],
+    rawSearchTitles: ['Boundary Show'], relatedTitles: [{ id: 2, titles: ['Boundary Show'] }] }
+  const tvProof = seasonalRuntimeProofForCandidate(tvTarget, tvCandidate)
+  const worker = new Worker()
+  worker.seasonalProofSessionId = 'session-tv'
+  worker.settings = { torrentStreamedDownload: true }
+  let reselections = 0
+  worker.selectWantedFiles = () => { reselections++ }
+  const torrent = Object.assign(new EventEmitter(), {
+    infoHash: hash, files: [{ path: 'Boundary Show S01E01.mkv', length: 1000 },
+      { path: 'Other Show S02E01.mkv', length: 1000 }],
+    _seasonalProofSessionId: 'session-tv', _seasonalProofRunId: 'run-tv',
+    _seasonalDeliveryIntents: [{ targetMediaId: 1, targetEpisode: 1, wantedEpisodes: [1], seasonHint: 1,
+      runtimeProof: tvProof, _seasonalProofBinding: { sessionId: 'session-tv', runId: 'run-tv' } }]
+  })
+  requests = 0
+  globalThis.fetch = async url => {
+    requests++
+    assert.equal(url, `https://feed.animetosho.xyz/json?show=torrent&hash=${hash}`)
+    const response = new Response(JSON.stringify({ info_hash: hash, anidb_aid: 239 }))
+    Object.defineProperty(response, 'url', { value: url })
+    return response
+  }
+  const originalTimeout = globalThis.setTimeout
+  const deadlines = []
+  globalThis.setTimeout = (callback, ms, ...args) => {
+    deadlines.push(ms)
+    return originalTimeout(callback, ms, ...args)
+  }
+  try { assert.equal(worker.seasonalCatalogReferences(torrent).pending, true) } finally {
+    globalThis.setTimeout = originalTimeout
+  }
+  assert.ok(deadlines.includes(ANIMETOSHO_CATALOG_REFERENCE_TIMEOUT_MS))
+  assert.equal(ANIMETOSHO_CATALOG_REFERENCE_TIMEOUT_MS, 15000)
+  for (let i = 0; i < 100 && !reselections; i++) await new Promise(resolve => setTimeout(resolve, 5))
+  assert.equal(requests, 1)
+  assert.equal(reselections, 1)
+  const reference = worker.seasonalCatalogReferences(torrent).references.get('1:1')
+  assert.equal(reference.status, 'fetched')
+  assert.equal(readCatalogReference(reference, tvCandidate, tvTarget, torrent).status, 'matched')
 } finally { globalThis.fetch = previousFetch }
 
 console.log('Catalog reference tests passed: hash/URL/MAL binding, negative identities, bounded fetch, runtime mapping, deduplication and stale-run isolation.')

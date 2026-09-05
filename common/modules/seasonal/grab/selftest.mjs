@@ -13750,6 +13750,15 @@ await okAsync('a sibling episode batch cannot borrow the parent target through i
   assert.deepEqual(seasonalManifestDeliverySelection(target, title, manifest, { resolvedEpisode: 1 }).selectedFileIndexes, [])
 })
 
+await okAsync('one-word titles cannot match an interior word of an unrelated release', async () => {
+  const target = tgt({ titles: ['Another'], rawSearchTitles: ['Another'], nextEpisode: 1, seasonHint: 1 })
+  const wrong = '[Headpatter] Loner Life in Another World Season 1 v4 (BD 1080p HEVC 10-bit Opus) [Dual Audio] | Hitoribocchi no Isekai Kouryaku'
+  assert.equal((await resolveReleaseToTarget(await parseReleaseTitle(wrong), target, { host: 'nyaa', releaseTitle: wrong })).ok, false)
+  for (const title of ['[Group] Another - 01 [1080p]', '[Group] Another 01-12 Complete [1080p]']) {
+    assert.equal((await resolveReleaseToTarget(await parseReleaseTitle(title), target, { host: 'nyaa', releaseTitle: title })).ok, true)
+  }
+})
+
 await okAsync('explicit scene spin-offs cannot borrow a parent identity absent relation metadata', async () => {
   const parent = tgt({ titles: ['Naruto'], rawSearchTitles: ['Naruto'], format: 'TV',
     nextEpisode: 1, seasonHint: 1, relatedTitles: [] })
@@ -13785,6 +13794,15 @@ ok('mapped batch delivery and runtime completion use one proven file and reject 
   const ambiguous = { ...manifest, files: [...manifest.files, { path: `${candidate.title}/Example Saga - 13.mkv`, length: 1000 }] }
   assert.deepEqual(seasonalManifestDeliverySelection({ ...target, mappedEpisode: 13 }, candidate.title,
     ambiguous, { resolvedEpisode: 1 }).selectedFileIndexes, [])
+  const mixedCandidate = { ...candidate, title: 'Example Saga S1-S2 Complete' }
+  const mixed = { infoHash: candidate.infoHash, name: mixedCandidate.title, files: [
+    { path: 'Example Saga S01E01.mkv', length: 1000 },
+    { path: 'Example Saga S02E26.mkv', length: 1000 }
+  ] }
+  assert.deepEqual(seasonalManifestDeliverySelection(target, mixedCandidate.title, mixed,
+    { resolvedEpisode: 1 }).selectedFileIndexes, [1])
+  assert.deepEqual(seasonalManifestDeliverySelection(target, mixedCandidate.title,
+    { ...mixed, files: [mixed.files[0]] }, { resolvedEpisode: 1 }).selectedFileIndexes, [])
 })
 
 ok('episode title files inherit literal folder identity but unrelated works do not', () => {
@@ -13804,6 +13822,89 @@ ok('provider OR phrases are deduplicated after query-operator stripping', () => 
   const phrases = query.q.match(/"[^"]+"/g) || []
   assert.ok(phrases.length)
   assert.equal(new Set(phrases.map(value => value.toLowerCase())).size, phrases.length)
+})
+
+ok('one-episode delivery narrows numbered extras only to a unique independently verified file', () => {
+  const target = tgt({ anilistId: 123, titles: ['Example Saga'], rawSearchTitles: ['Example Saga'],
+    format: 'TV', seasonHint: 1, nextEpisode: 1 })
+  const candidate = { title: 'Example Saga S01 Complete', infoHash: 'a'.repeat(40) }
+  const files = ['Example Saga S01E01.mkv', 'Unknown Supplement 1.mkv']
+    .map(path => ({ path, length: 1000 }))
+  const select = (files, wantedEpisodes = [1]) => seasonalManifestIntentFileSelection(
+    { infoHash: candidate.infoHash, files }, { wantedEpisodes, seasonHint: 1 }, { target, candidate })
+  assert.deepEqual(select(files).selectedFileIndexes, [0])
+  assert.deepEqual(select([...files, { path: 'Example Saga S01E01.mp4', length: 1000 }]).selectedFileIndexes, [0, 1, 2])
+  assert.deepEqual(select([files[1], { path: 'Opaque - 01.mkv', length: 1000 }]).selectedFileIndexes, [0, 1])
+  assert.deepEqual(select(files, [1, 2]).selectedFileIndexes, [0, 1])
+})
+
+ok('normalized runtime proofs preserve catalog sibling format and year for mixed bundles', () => {
+  const target = tgt({ anilistId: 123, anidbAid: 456, titles: ['Example Saga'], rawSearchTitles: ['Example Saga'],
+    nextEpisode: 1, seasonHint: 1, format: 'TV', relatedTitles: [
+      { id: 124, titles: ['Example Saga Voyage'], format: 'movie', year: '2020' },
+      { id: 125, titles: ['Unknown'], format: 'invalid', year: null }
+    ] })
+  const candidate = { title: 'Example Saga (S01 + Movie)', infoHash: 'a'.repeat(40) }
+  const manifest = { infoHash: candidate.infoHash, name: candidate.title, files: [
+    { path: `${candidate.title}/Example Saga S01E01.mkv`, length: 1000 },
+    { path: `${candidate.title}/Example Saga Voyage (2020).mkv`, length: 1000 }
+  ] }
+  const proof = normalizeSeasonalRuntimeProof(seasonalRuntimeProofForCandidate(target, candidate), target)
+  assert.equal(proof.target.anidbAid, 456)
+  for (const anidbAid of [null, 0, -1, 1.5, '456', Number.MAX_SAFE_INTEGER + 1]) {
+    assert.equal(seasonalRuntimeProofForCandidate({ ...target, anidbAid }, candidate).target.anidbAid, undefined)
+  }
+  assert.deepEqual(proof.target.relatedTitles[0], { id: 124, titles: ['Example Saga Voyage'], format: 'MOVIE', year: 2020 })
+  assert.deepEqual(proof.target.relatedTitles[1], { id: 125, titles: ['Unknown'] })
+  const original = { ...target, relatedTitles: [{ ...target.relatedTitles[0], format: 'MOVIE', year: 2020 }] }
+  assert.equal(verifyBenchmarkTorrentManifest(candidate, original, manifest, { selectedFileIndexes: [0] }).verdict, 'verified')
+  assert.equal(verifyBenchmarkTorrentManifest(proof.candidate, proof.target, manifest, { selectedFileIndexes: [0] }).verdict, 'verified')
+  assert.notEqual(verifyBenchmarkTorrentManifest(proof.candidate, proof.target, manifest, { selectedFileIndexes: [1] }).verdict, 'verified')
+})
+
+ok('ordinary delivery separates numbered interviews and alternate-cut partitions from episode numbers', () => {
+  const paths = ['[CBM]_Example_Saga_English_Interview_1__[HEVC_480p].mkv',
+    'Interviews/Example Saga - 01.mkv', "Director’s Cut/Example Saga - 01.mkv",
+    'Shin Henshuu-ban/Example Saga - EP01.mkv', 'Re-Edited/Example Saga - 01.mkv',
+    'Example Saga - 01.mkv', 'Example Saga - 01 - The Interview.mkv']
+  for (const seasonHint of [undefined, 1]) {
+    assert.deepEqual(seasonalWantedFileSelection(paths, [1], { seasonHint }).selectedFileIndexes, [5, 6])
+    assert.deepEqual(seasonalWantedFileSelection([paths[1]], [1], { seasonHint, targetTitles: ['Example Interviews'] }).selectedFileIndexes, [0])
+    assert.deepEqual(seasonalWantedFileSelection([paths[2]], [1], { seasonHint, targetTitles: ["Example Saga Director’s Cut"] }).selectedFileIndexes, [0])
+  }
+  assert.deepEqual(seasonalWantedFileSelection([paths[1]], [1], { extrasTarget: true }).selectedFileIndexes, [0])
+})
+
+ok('numbered omake, picture dramas and extras cannot become ordinary episode one', () => {
+  const paths = ['[Group]_Example_R2_Omake_1_[1080p].mkv',
+    '[Group]_Example_R2_Picture_Drama_-_09_-_Episode_25.01_[1080p].mkv',
+    '[Group]_Example_-_Extra_01_-_Clean_Opening_[1080p].mkv',
+    '[Group]_Example_-_Extra_02_-_Ending_1_[1080p].mkv',
+    '[Group]_Example_-_01_-_Dog_&_Chainsaw_[1080p].mkv']
+  assert.deepEqual(seasonalWantedFileSelection(paths, [1], { seasonHint: 1 }).selectedFileIndexes, [4])
+  assert.deepEqual(seasonalWantedFileSelection([paths[0]], [1], { extrasTarget: true }).selectedFileIndexes, [0])
+  assert.deepEqual(seasonalWantedFileSelection([paths[0]], [1], { targetTitles: ['Example Omake'] }).selectedFileIndexes, [0])
+  assert.deepEqual(seasonalWantedFileSelection(['Example - 01 - Extra 01.mkv'], [1]).selectedFileIndexes, [0])
+})
+
+ok('standalone E episode markers select the intended file without reading codecs', () => {
+  const paths = ['[Group] Example - E01 [1080p].mkv', '[Group] Example - E02 [1080p].mkv',
+    '[Group] Example - HEVC1080p.mkv', '[Group] Example - E01080p.mkv']
+  assert.deepEqual(seasonalWantedFileSelection(paths, [1]).selectedFileIndexes, [0])
+  assert.equal(explicitEpisodeFromTitle('Example - E01.5.mkv'), null)
+})
+
+ok('ordinary delivery excludes dedicated credits directories without inventing a season', () => {
+  const credits = ['NC/NCED/01 - Wind.mkv', 'NC/NCOP/01 - R★O★C★K★S.mkv',
+    'OP/Show - 01.mkv', 'ED/Show - 01.mkv']
+  const files = [...credits, 'Show/Show - 01.mkv', 'Show/Show - 01 - OP Hero.mkv']
+  for (const seasonHint of [undefined, 1]) {
+    assert.deepEqual(seasonalWantedFileSelection(files, [1], { seasonHint }).selectedFileIndexes, [4, 5])
+    assert.deepEqual(seasonalWantedFileSelection(['OP/Show - 01.mkv'], [1],
+      { seasonHint, targetTitles: ['OP'] }).selectedFileIndexes, [0])
+  }
+  assert.deepEqual(seasonalWantedFileSelection(['OP/Show - 01.mkv'], [1],
+    { extrasTarget: true }).selectedFileIndexes, [0])
 })
 
 console.log(`\n${passed} assertions passed`)

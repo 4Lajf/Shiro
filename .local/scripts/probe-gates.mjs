@@ -150,7 +150,7 @@ export function classifyProbeGates (probe) {
   } else if (files === 'pass') {
     outcome = 'certified'
     why = pickBlock?.selectedFileVerification?.verification?.catalogReference?.status === 'matched'
-      ? 'selected file + hash-bound MAL identity'
+      ? `selected file + hash-bound ${pickBlock.selectedFileVerification.verification.catalogReference.anidbAid ? 'AniDB' : 'MAL'} identity`
       : titleResolution ? 'selected file resolves package sibling conflict' : (title === 'pass' ? 'title + files' : 'files prove delivery')
   } else {
     outcome = 'unproven'

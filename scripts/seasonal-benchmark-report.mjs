@@ -78,7 +78,7 @@ import {
   selectedTorrentV1InfoHash
 } from '../common/modules/seasonal/grab/torrentId.js'
 import { isVideoFilePath } from '../common/modules/anime/videoFiles.js'
-import { CATALOG_REFERENCE_VERSION, CATALOG_REFERENCE_MAX_BYTES, needsCatalogReference, readCatalogReference } from '../common/modules/seasonal/grab/catalogReference.js'
+import { CATALOG_REFERENCE_VERSION, ANIMETOSHO_CATALOG_REFERENCE_VERSION, CATALOG_REFERENCE_MAX_BYTES, ANIMETOSHO_CATALOG_REFERENCE_MAX_BYTES, standaloneCatalogReferenceEligible, needsCatalogReference, readCatalogReference } from '../common/modules/seasonal/grab/catalogReference.js'
 import { animetoshoRows, mapAnimetoshoRow } from '../electron/src/main/seasonal/animetoshoParse.js'
 import { acquireStrictBenchmarkLock } from '../.local/scripts/strict-benchmark-lock.mjs'
 
@@ -97,7 +97,7 @@ const root = path.resolve(here, '..')
 // has useful diagnostic rows, but it did not execute the production AutoGrab cascade and it
 // cannot substantiate a claim about what the app would actually enqueue.
 const BENCHMARK_SCOPE = 'episode_one_catalog_stress_replay_v1'
-const TARGET_BUILDER_VERSION = 'audit-target-v12'
+const TARGET_BUILDER_VERSION = 'audit-target-v13'
 const TARGET_EVIDENCE_VERSION = 'benchmark-target-evidence-v9'
 const LIBRARY_SCHEMA_VERSION = 'audit-library-v4-certified-mal-universe'
 const TOP_MAL_LIBRARY_SCHEMA_VERSION = 'audit-library-v6-certified-mal-universe'
@@ -3114,7 +3114,7 @@ function relatedTitleSnapshotFromEvidence (media) {
       relationType: edge?.relationType || null,
       format: node.format || null,
       episodes: Number(node.episodes) || null,
-      year: Number(node.seasonYear || node.startDate?.year) || null,
+      year: Number(node.startDate?.year) || Number(node.seasonYear) || null,
       titles
     })
   }
@@ -3142,13 +3142,13 @@ function replayYearEvidence (evidence, media, { shortTitleYearsSource = null } =
   if (source === 'media_season_year') {
     return {
       value,
-      issues: seasonYear != null && value === seasonYear ? [] : ['year_evidence_season_year_mismatch']
+      issues: startYear == null && seasonYear != null && value === seasonYear ? [] : ['year_evidence_season_year_mismatch']
     }
   }
   if (source === 'media_start_date_year') {
     return {
       value,
-      issues: seasonYear == null && startYear != null && value === startYear
+      issues: startYear != null && value === startYear
         ? []
         : ['year_evidence_start_date_mismatch']
     }
@@ -4831,16 +4831,25 @@ for (const entry of entries) {
   const catalogReference = fileRecord.catalogReference ?? null
   if (catalogReference) {
     const videoIndexes = fileRecord.manifest.files.flatMap((file, index) => isVideoFilePath(file.path || file.name || '') ? [index] : [])
-    const ordinaryProof = verifyBenchmarkTorrentManifest(selected, effectiveTarget, fileRecord.manifest, { selectedFileIndexes: videoIndexes })
+    const ordinaryDelivery = seasonalManifestDeliverySelection(effectiveTarget, selected.title || '', fileRecord.manifest, {
+      candidateGuid: selected.guid,
+      resolvedEpisode: selected.matchedEpisode,
+      fileIndexHints: deliveryFileIndexHintsForCandidate(selected)
+    })
+    const ordinaryProof = verifyBenchmarkTorrentManifest(selected, effectiveTarget, fileRecord.manifest,
+      standaloneCatalogReferenceEligible(selected, effectiveTarget, fileRecord.manifest)
+        ? { selectedFileIndexes: videoIndexes } : ordinaryDelivery)
     const eligible = needsCatalogReference(selected, effectiveTarget, fileRecord.manifest, ordinaryProof)
     const fetched = catalogReference.status === 'fetched'
-    const shape = fetched ? ['version', 'url', 'status', 'html', 'sha256'] : ['version', 'url', 'status', 'reason']
+    const bodyKey = catalogReference.version === ANIMETOSHO_CATALOG_REFERENCE_VERSION ? 'json' : 'html'
+    const bodyLimit = bodyKey === 'json' ? ANIMETOSHO_CATALOG_REFERENCE_MAX_BYTES : CATALOG_REFERENCE_MAX_BYTES
+    const shape = fetched ? ['version', 'url', 'status', bodyKey, 'sha256'] : ['version', 'url', 'status', 'reason']
     const validBody = fetched
-      ? typeof catalogReference.html === 'string' && Buffer.byteLength(catalogReference.html) <= CATALOG_REFERENCE_MAX_BYTES &&
-        sha256(catalogReference.html) === catalogReference.sha256
+      ? typeof catalogReference[bodyKey] === 'string' && Buffer.byteLength(catalogReference[bodyKey]) <= bodyLimit &&
+        sha256(catalogReference[bodyKey]) === catalogReference.sha256
       : catalogReference.status === 'unavailable' && /^(?:http_\d{3}|body_unavailable|too_large|timeout_or_aborted|fetch_failed)$/.test(catalogReference.reason)
     if (!eligible || !exactObjectKeys(catalogReference, shape) || !validBody ||
-        catalogReference.version !== CATALOG_REFERENCE_VERSION ||
+        ![CATALOG_REFERENCE_VERSION, ANIMETOSHO_CATALOG_REFERENCE_VERSION].includes(catalogReference.version) ||
         readCatalogReference(catalogReference, selected, effectiveTarget, fileRecord.manifest)?.status === 'invalid') {
       summary.integrity.selectedFileVerificationReplayMismatchIds.push(id)
       continue

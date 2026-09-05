@@ -14,7 +14,7 @@ import {
   seasonalWholePackFallbackIsSafe
 } from '@/modules/seasonal/grab/deliveryPlan.js'
 import { verifyBenchmarkTorrentManifest, verifySeasonalRuntimeFileMapping } from '@/modules/seasonal/grab/benchmarkVerifier.js'
-import { standaloneCatalogReferenceEligible, needsCatalogReference, fetchCatalogReference } from '@/modules/seasonal/grab/catalogReference.js'
+import { standaloneCatalogReferenceEligible, sourceCatalogReferenceEligible, needsCatalogReference, fetchCatalogReference } from '@/modules/seasonal/grab/catalogReference.js'
 import { fetchCatalogReferencePage } from '@client/lib/catalogReferenceFetch.js'
 import { findDangerousTorrentFiles, formatDangerousFilesMessage } from '@/modules/torrentSafety.js'
 import { normalizeTorrentInfoHash, validateAutoGrabStagePayload } from '@/modules/seasonal/grab/torrentPayload.js'
@@ -869,18 +869,22 @@ export default class TorrentClient extends WebTorrent {
       if (binding?.sessionId !== sessionId || binding?.runId !== runId) continue
       const proof = normalizeSeasonalRuntimeProof(intent.runtimeProof, intent)
       if (!proof) continue
-      if (!standaloneCatalogReferenceEligible(proof.candidate, proof.target, torrent)) continue
+      if (!standaloneCatalogReferenceEligible(proof.candidate, proof.target, torrent) &&
+          !sourceCatalogReferenceEligible(proof.candidate, proof.target, torrent)) continue
       const key = JSON.stringify([sessionId, runId, proof])
       let entry = cache.get(key)
       if (!entry) {
-        const ordinary = verifyBenchmarkTorrentManifest(proof.candidate, proof.target, torrent, { selectedFileIndexes: videoIndexes })
+        const selectedFileIndexes = standaloneCatalogReferenceEligible(proof.candidate, proof.target, torrent)
+          ? videoIndexes
+          : seasonalManifestIntentFileSelection(torrent, intent, { target: proof.target, candidate: proof.candidate }).selectedFileIndexes
+        const ordinary = verifyBenchmarkTorrentManifest(proof.candidate, proof.target, torrent, { selectedFileIndexes })
         if (!needsCatalogReference(proof.candidate, proof.target, torrent, ordinary)) continue
         entry = { pending: true, reference: null }
         cache.set(key, entry)
         const controller = new AbortController()
         const abort = () => controller.abort()
         torrent.once('close', abort)
-        fetchCatalogReference(proof.candidate, { fetchImpl: fetchCatalogReferencePage, signal: controller.signal }).then(reference => {
+        fetchCatalogReference(proof.candidate, { target: proof.target, fetchImpl: fetchCatalogReferencePage, signal: controller.signal }).then(reference => {
           entry.reference = reference
           entry.pending = false
           if (this.destroyed || torrent.destroyed || torrent._seasonalProofSessionId !== sessionId ||

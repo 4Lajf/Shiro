@@ -338,7 +338,7 @@ const STRICT_CATALOG_STRESS_WORKLOAD = Object.freeze({
   cascade: 'serial_non_modal',
   content: 'all_including_hentai'
 })
-const TARGET_BUILDER_VERSION = 'audit-target-v12'
+const TARGET_BUILDER_VERSION = 'audit-target-v13'
 // Relation node type is required to distinguish anime siblings from source material.
 // A benchmark must never quietly reuse an export that predates that fact.
 const LIBRARY_SCHEMA_VERSION = 'audit-library-v4-certified-mal-universe'
@@ -3016,11 +3016,16 @@ async function verifySelectedTorrentFiles (selected, target, {
   const { standaloneCatalogReferenceEligible, needsCatalogReference, fetchCatalogReference } = await import('../../common/modules/seasonal/grab/catalogReference.js')
   const { isVideoFilePath } = await import('../../common/modules/anime/videoFiles.js')
   const videoIndexes = (fetched.manifest?.files || []).flatMap((file, index) => isVideoFilePath(file.path || file.name || '') ? [index] : [])
+  const ordinaryDelivery = seasonalManifestDeliverySelection(target, selected?.title || '', fetched.manifest, {
+    candidateGuid: selected?.guid,
+    resolvedEpisode: selected?.matchedEpisode,
+    fileIndexHints: deliveryFileIndexHintsForCandidate(selected)
+  })
   const ordinaryProof = standaloneCatalogReferenceEligible(selected, target, fetched.manifest)
     ? verifyBenchmarkTorrentManifest(selected, target, fetched.manifest, { selectedFileIndexes: videoIndexes })
-    : null
+    : verifyBenchmarkTorrentManifest(selected, target, fetched.manifest, ordinaryDelivery)
   const catalogReference = !dry && needsCatalogReference(selected, target, fetched.manifest, ordinaryProof)
-    ? await fetchCatalogReference(selected, { fetchImpl })
+    ? await fetchCatalogReference(selected, { target, fetchImpl })
     : null
   const delivery = seasonalManifestDeliverySelection(target, selected?.title || '', fetched.manifest, {
     candidateGuid: selected?.guid,
@@ -3096,7 +3101,7 @@ function relatedTitleSnapshot (entry) {
       relationType: edge?.relationType || null,
       format: node.format || null,
       episodes: Number(node.episodes) || null,
-      year: Number(node.seasonYear || node.startDate?.year) || null,
+      year: Number(node.startDate?.year) || Number(node.seasonYear) || null,
       titles
     })
   }
@@ -3233,13 +3238,13 @@ function shortTitleYearOverrideFor (entry) {
  * @param {any} target
  */
 function frozenYearEvidence (entry, target) {
-  const seasonYear = Number(entry?.seasonYear)
-  if (Number.isFinite(seasonYear) && seasonYear > 0) {
-    return { source: 'media_season_year', value: seasonYear }
-  }
   const startYear = Number(entry?.startDate?.year)
   if (Number.isFinite(startYear) && startYear > 0) {
     return { source: 'media_start_date_year', value: startYear }
+  }
+  const seasonYear = Number(entry?.seasonYear)
+  if (Number.isFinite(seasonYear) && seasonYear > 0) {
+    return { source: 'media_season_year', value: seasonYear }
   }
   const value = Number(target?.year)
   if (!(Number.isFinite(value) && value > 0)) return { source: 'none', value: null }
@@ -3488,7 +3493,7 @@ function buildTarget (entry, mappings, episode, {
     groupScope: 'autograb',
     resolution: '1080',
     year:
-      Number(entry.seasonYear || entry.startDate?.year) ||
+      Number(entry.startDate?.year) || Number(entry.seasonYear) ||
       shortTitleYearOverride?.value ||
       undefined,
     format: entry.format || undefined,
@@ -5513,6 +5518,14 @@ function aliasCollisionLedgerSelftest () {
   assert.deepEqual(snapshot.targetEvidence.collidedAliasKeys, ['hunterxhunter'])
   assert.notEqual(snapshot.collidedAliasKeys, target.collidedAliasKeys)
   assert.notEqual(snapshot.targetEvidence.collidedAliasKeys, target.collidedAliasKeys)
+  const decemberPremiere = { ...hunter1999, seasonYear: 2021, startDate: { year: 2020, month: 12, day: 7 } }
+  const premiereTarget = buildTarget(decemberPremiere, null, 1, { resolveMedia: () => null })
+  assert.equal(premiereTarget.year, 2020)
+  assert.deepEqual(frozenYearEvidence(decemberPremiere, premiereTarget), { source: 'media_start_date_year', value: 2020 })
+  const unknownPremiere = { ...decemberPremiere, startDate: { year: null } }
+  const fallbackTarget = buildTarget(unknownPremiere, null, 1, { resolveMedia: () => null })
+  assert.equal(fallbackTarget.year, 2021)
+  assert.deepEqual(frozenYearEvidence(unknownPremiere, fallbackTarget), { source: 'media_season_year', value: 2021 })
 }
 
 /** Focused regression coverage for the non-ranked MAL user-list denominator contract. */
@@ -6345,6 +6358,7 @@ const BENCHMARK_COMMON_SOURCE_FILES = [
   'common/modules/anime/anitomyParse.js',
   'common/modules/anime/anitomyGroup.js',
   'common/modules/anime/anime.js',
+  'common/modules/providers/anilist/anilist.js',
   'common/modules/anime/seadex.js',
   'common/modules/anime/releaseLanguage.js',
   'common/modules/anime/episodeFromName.js',

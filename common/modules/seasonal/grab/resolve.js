@@ -1222,6 +1222,16 @@ async function resolveReleaseToTargetUncached (parsed, target, opts = {}) {
   // also states normal-series coverage remains eligible; its selected file is still checked
   // by the delivery layer before it can be marked ready.
   if (titleOk && !seadex) {
+    const literalTitles = (target.rawSearchTitles?.length ? target.rawSearchTitles : titles).filter(Boolean)
+    if (literalTitles.length && literalTitles.every(title => /^[A-Za-z]{3,}$/.test(String(title).trim()))) {
+      const names = new Set(literalTitles.map(foldAlnum))
+      const segments = [fileName || rawTitle, ...releaseAliasSegments(fileName || rawTitle)]
+      const anchored = segments.some(segment => {
+        const head = stripReleaseNoise(segment).trim().match(/^[\p{L}\p{N}]+/u)?.[0]
+        return head && names.has(foldAlnum(head))
+      })
+      if (!anchored) return { ok: false, reason: 'no_match' }
+    }
     const sibling = namedRelatedSibling(fileName || rawTitle, target)
     // A sibling's own episode range is not coverage of the parent. Remove its
     // literal name before looking for a separately named target in a collection.

@@ -185,7 +185,7 @@ export async function searchNyaaTorrentResults (options) {
     groupScope: 'modal',
     enabled: perShow.enabled !== false,
     // Gates the older `.org` archive — see ORG_ARCHIVE_MAX_YEAR.
-    year: Number(media.seasonYear || media.startDate?.year) || undefined,
+    year: Number(media.startDate?.year) || Number(media.seasonYear) || undefined,
     // Scales size bands / size-efficiency for movies and shorts.
     duration: Number(media.duration) > 0 ? Number(media.duration) : undefined,
     format: media.format || undefined,

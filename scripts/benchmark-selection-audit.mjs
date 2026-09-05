@@ -2,11 +2,25 @@
 // saved source seals and production picks are never rewritten.
 import fs from 'node:fs'
 import path from 'node:path'
-import { seasonalManifestDeliverySelection } from '../common/modules/seasonal/grab/deliveryPlan.js'
+import { seasonalManifestDeliverySelection, deliveryFileIndexHintsForCandidate } from '../common/modules/seasonal/grab/deliveryPlan.js'
 import { verifyBenchmarkTorrentManifest } from '../common/modules/seasonal/grab/benchmarkVerifier.js'
+import { fetchCatalogReference, needsCatalogReference, standaloneCatalogReferenceEligible } from '../common/modules/seasonal/grab/catalogReference.js'
+import { isVideoFilePath } from '../common/modules/anime/videoFiles.js'
 
 const directory = process.argv[2]
-if (!directory) throw new Error('Usage: node --experimental-default-type=module scripts/benchmark-selection-audit.mjs <probe-directory>')
+const args = process.argv.slice(3)
+let referenceFile
+for (let i = 0; i < args.length; i++) {
+  if (args[i] === '--references' && args[i + 1]) referenceFile = args[++i]
+  else if (args[i] !== '--fetch-references') throw new Error(`Unknown or incomplete argument: ${args[i]}`)
+}
+if (!directory) throw new Error('Usage: node --experimental-default-type=module scripts/benchmark-selection-audit.mjs <probe-directory> [--fetch-references] [--references <previous-diagnostic.json>]')
+const fetchReferences = process.argv.includes('--fetch-references')
+// References remain untrusted input: the ordinary selector/verifier checks their
+// target, endpoint and exact manifest hash again. Never modify certified probes.
+const references = new Map(referenceFile
+  ? JSON.parse(fs.readFileSync(referenceFile, 'utf8')).rows.map(row => [Number(row.id), row.catalogReference])
+  : [])
 const hosts = {}
 const rows = []
 let probeCount = 0
@@ -49,13 +63,30 @@ for (const filename of fs.readdirSync(directory).filter(name => /^probe-\d+\.jso
   const saved = selection?.selectedFileVerification
   if (!saved?.manifest || !selection.selected) continue
   const candidate = selection.selected
-  const delivery = seasonalManifestDeliverySelection(probe.targetSnapshot, candidate.title, saved.manifest,
-    { resolvedEpisode: candidate.matchedEpisode, candidateGuid: candidate.guid, catalogReference: saved.catalogReference })
+  let catalogReference = references.get(Number(probe.id)) || saved.catalogReference
+  const selectionOptions = { resolvedEpisode: candidate.matchedEpisode, candidateGuid: candidate.guid,
+    fileIndexHints: deliveryFileIndexHintsForCandidate(candidate) }
+  let delivery = seasonalManifestDeliverySelection(probe.targetSnapshot, candidate.title, saved.manifest,
+    { ...selectionOptions, catalogReference })
+  let referenceFetched = false
+  if (fetchReferences && catalogReference?.status !== 'fetched') {
+    const ordinaryProof = verifyBenchmarkTorrentManifest(candidate, probe.targetSnapshot, saved.manifest,
+      standaloneCatalogReferenceEligible(candidate, probe.targetSnapshot, saved.manifest)
+        ? { selectedFileIndexes: saved.manifest.files.flatMap((file, index) => isVideoFilePath(file.path) ? [index] : []) }
+        : delivery)
+    if (needsCatalogReference(candidate, probe.targetSnapshot, saved.manifest, ordinaryProof)) {
+      catalogReference = await fetchCatalogReference(candidate, { target: probe.targetSnapshot })
+      referenceFetched = true
+      delivery = seasonalManifestDeliverySelection(probe.targetSnapshot, candidate.title, saved.manifest,
+        { ...selectionOptions, catalogReference })
+    }
+  }
   const verification = verifyBenchmarkTorrentManifest(candidate, probe.targetSnapshot, saved.manifest,
-    { ...delivery, catalogReference: saved.catalogReference })
+    { ...delivery, catalogReference })
   rows.push({ id: probe.id, title: probe.title, previous: saved.verification?.verdict,
     verdict: verification.verdict, indexes: delivery.selectedFileIndexes,
-    conflicts: verification.conflicts, uncertainties: verification.uncertainties })
+    conflicts: verification.conflicts, uncertainties: verification.uncertainties,
+    ...(catalogReference ? { catalogReference, referenceFetched } : {}) })
 }
 for (const host of Object.values(hosts)) {
   host.durations.sort((a, b) => a - b)
@@ -65,6 +96,10 @@ for (const host of Object.values(hosts)) {
   host.maxMs = host.durations.at(-1) ?? null
   delete host.durations
 }
-console.log(JSON.stringify({ diagnosticOnly: true, probeCount, rows, hosts,
+const verdicts = rows.reduce((counts, row) => {
+  counts[row.verdict] = (counts[row.verdict] || 0) + 1
+  return counts
+}, {})
+console.log(JSON.stringify({ diagnosticOnly: true, probeCount, manifestCount: rows.length, verdicts, rows, hosts,
   sourceAttribution: 'Counts include every probe, even without a manifest. Retained rows and selected use the merged host label, not exclusive provenance. SeaDex and AnimeTosho evidence columns expose known overlap; the snapshot does not retain complete per-host hash sets. Row counts are summed per target, not globally unique hashes.'
 }, null, 2))

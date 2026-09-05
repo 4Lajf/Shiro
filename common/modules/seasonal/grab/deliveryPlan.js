@@ -144,10 +144,14 @@ function runtimeProofRelatedTitles (value) {
   for (const raw of value) {
     const id = Number(raw?.id)
     const titles = runtimeProofStrings(raw?.titles, 16)
+    const format = runtimeProofString(raw?.format, 40).toUpperCase()
+    const year = runtimeProofNumber(raw?.year, 1900)
     const key = `${Number.isInteger(id) && id > 0 ? id : ''}\u0000${titles.map((title) => title.toLocaleLowerCase()).join('\u0001')}`
     if (!titles.length || seen.has(key)) continue
     seen.add(key)
-    out.push({ ...(Number.isInteger(id) && id > 0 ? { id } : {}), titles })
+    out.push({ ...(Number.isInteger(id) && id > 0 ? { id } : {}), titles,
+      ...(['TV', 'TV_SHORT', 'MOVIE', 'SPECIAL', 'OVA', 'ONA', 'MUSIC'].includes(format) ? { format } : {}),
+      ...(Number.isInteger(year) && year <= 2200 ? { year } : {}) })
     if (out.length >= 32) break
   }
   return out
@@ -172,6 +176,7 @@ export function seasonalRuntimeProofForCandidate (target, candidate) {
   const snapshot = {
     anilistId: reference.targetMediaId,
     ...(Number.isSafeInteger(target?.idMal) && target.idMal > 0 ? { idMal: target.idMal } : {}),
+    ...(Number.isSafeInteger(target?.anidbAid) && target.anidbAid > 0 ? { anidbAid: target.anidbAid } : {}),
     nextEpisode: reference.targetEpisode,
     titles: runtimeProofStrings(target?.titles),
     rawSearchTitles: runtimeProofStrings(target?.rawSearchTitles),
@@ -339,12 +344,46 @@ function pathClaimsOtherSeason (path, seasonHint) {
  *
  * @param {string} path
  */
-function pathIsDedicatedNonEpisodeContent (path) {
-  return filePathSegments(path).slice(0, -1).some((segment) =>
+function pathIsDedicatedNonEpisodeContent (path, targetTitles = []) {
+  const owned = new Set(targetTitles.map(title => String(title).trim().toLowerCase()))
+  return filePathSegments(path).slice(0, -1).filter(segment => !owned.has(segment.toLowerCase())).some((segment) =>
     /^(?:movies?|films?)(?:\s*[-–—:]?\s*0*\d{1,3})?$/i.test(segment) ||
     /^(?:\d{1,3}\s*)?(?:op|opening|ed|ending)(?:\s*\([^)]*\))?$/i.test(segment) ||
     /^(?:op|opening)\s*(?:and|&)\s*(?:ed|ending)(?:\s*\([^)]*\))?$/i.test(segment)
   )
+}
+
+function pathIsDedicatedCredits (path, targetTitles = []) {
+  const owned = new Set(targetTitles.map(title => String(title).trim().toLowerCase()))
+  return filePathSegments(path).slice(0, -1).some(segment =>
+    /^(?:nc|ncop|nced|op|ed)$/i.test(segment) && !owned.has(segment.toLowerCase()))
+}
+
+function pathIsSupplementaryContent (path, targetTitles = []) {
+  const parts = filePathSegments(path)
+  const basename = parts.at(-1) || ''
+  const readable = basename.replace(/_/g, ' ')
+  const numberedSupplement = /\b(extras?|omake|picture[ .-]+drama)\s*[-#]?\s*\d{1,3}(?=$|[\s.[(-])/i.exec(readable)
+  if (numberedSupplement) {
+    const marker = numberedSupplement[1].toLowerCase().replace(/[ .-]+/g, ' ').replace(/^extras$/, 'extra')
+    const owned = targetTitles.some(title => {
+      const text = String(title).toLowerCase().replace(/[_.-]+/g, ' ')
+      return marker === 'extra' ? /\bextras?\b/.test(text) : text.includes(marker)
+    })
+    // A supplement label before its number identifies the content. If an ordinary
+    // episode number already precedes it, the words may belong to the subtitle.
+    if (!owned && !/\s[-–—]\s*\d{1,3}\s*[-–—]/.test(readable.slice(0, numberedSupplement.index))) return true
+  }
+  const ownsInterview = targetTitles.some(title => /\binterviews?\b/i.test(String(title)))
+  // A numbered interview is bonus material; "Show - 01 - The Interview" is
+  // an episode title. Do not infer this from an arbitrary mid-title word.
+  if (!ownsInterview && (parts.slice(0, -1).some(part => /^(?:(?:cast|staff|english|japanese)[\s._-]+)?interviews?$/i.test(part)) ||
+      /(?:^|[\s._-])interviews?[\s._-]+\d{1,3}(?=$|[\s._[(-])/i.test(basename))) return true
+  // Re-edits have their own numbering. Dedicated partitions identify that cut
+  // without guessing from an ordinary episode's subtitle or encode tags.
+  const alternateCut = /^(?:director['’]?s?[\s._-]+cut|re[\s._-]*edit(?:ed)?|shin[\s._-]+henshuu?[\s._-]*ban)$/i
+  const ownsCut = targetTitles.some(title => /\b(?:director['’]?s?[\s._-]+cut|re[\s._-]*edit(?:ed)?|shin[\s._-]+henshuu?[\s._-]*ban)\b/i.test(String(title)))
+  return !ownsCut && parts.slice(0, -1).some(part => alternateCut.test(part))
 }
 
 /**
@@ -386,7 +425,7 @@ function seasonallySafeFileIndexes (names, indexes, episodes, opts = {}) {
   // a movie target. The worker carries a season hint, not a media-format snapshot, so apply
   // package-partition vetoes only where a positive season gives that distinction meaning.
   const seasonScoped = Number.isFinite(Number(opts.seasonHint)) && Number(opts.seasonHint) > 0
-  if (opts.extrasTarget || !seasonScoped) {
+  if (opts.extrasTarget) {
     return { selectedFileIndexes: [...indexes], rejectedFileIndexes: [] }
   }
   const wanted = new Set((episodes || []).map(Number).filter((episode) => Number.isFinite(episode) && episode > 0))
@@ -395,9 +434,11 @@ function seasonallySafeFileIndexes (names, indexes, episodes, opts = {}) {
   for (const index of indexes) {
     const path = String(names?.[index] || '')
     if (
-      pathClaimsOtherSeason(path, opts.seasonHint) ||
-      pathIsDedicatedNonEpisodeContent(path) ||
-      pathHasIncompatibleEpisodeLead(path, wanted)
+      pathIsDedicatedCredits(path, opts.targetTitles) ||
+      pathIsSupplementaryContent(path, opts.targetTitles) ||
+      (seasonScoped && (pathClaimsOtherSeason(path, opts.seasonHint) ||
+        pathIsDedicatedNonEpisodeContent(path, opts.targetTitles) ||
+        pathHasIncompatibleEpisodeLead(path, wanted)))
     ) {
       rejectedFileIndexes.push(index)
     } else {
@@ -538,17 +579,33 @@ export function seasonalManifestIntentFileSelection (manifest, intent, opts = {}
   const selectionOpts = {
     extrasTarget: !!intent?.extrasTarget,
     extrasKind: intent?.extrasKind || null,
-    seasonHint: intent?.seasonHint
+    seasonHint: intent?.seasonHint,
+    targetTitles: [...(opts.target?.titles || []), ...(opts.target?.rawSearchTitles || [])]
   }
   const wantedEpisodes = Array.isArray(intent?.wantedEpisodes) ? intent.wantedEpisodes : []
   const targetRequest = normalizeSeasonalTargetReference(opts?.target || intent)
   const hint = manifestFileIndexHintSelection(files, intent?.fileIndexHints)
   if (!hint.usedFileIndexHint) {
     const filenameSelection = seasonalWantedFileSelection(names, wantedEpisodes, selectionOpts)
+    let filenameVerified = false
+    if (wantedEpisodes.length === 1 && filenameSelection.selectedFileIndexes.length > 1 && opts.target && opts.candidate) {
+      // A numbered interview or alternate cut can resemble the requested episode.
+      // Narrow only when exactly one file proves the entire target independently;
+      // duplicate valid encodes and multi-episode requests retain their ambiguity.
+      const proven = filenameSelection.selectedFileIndexes.filter(index =>
+        verifyBenchmarkTorrentManifest(opts.candidate, opts.target,
+          Array.isArray(manifest) ? { files } : manifest,
+          { selectedFileIndexes: [index], wholePackFallback: false, catalogReference: opts.catalogReference }).verdict === 'verified')
+      if (proven.length === 1) {
+        filenameSelection.rejectedFileIndexes.push(...filenameSelection.selectedFileIndexes.filter(index => index !== proven[0]))
+        filenameSelection.selectedFileIndexes = proven
+      }
+    }
     if (filenameSelection.selectedFileIndexes.length && opts.target && opts.candidate) {
       const verification = verifyBenchmarkTorrentManifest(opts.candidate, opts.target,
         Array.isArray(manifest) ? { files } : manifest,
         { selectedFileIndexes: filenameSelection.selectedFileIndexes, wholePackFallback: false, catalogReference: opts.catalogReference })
+      filenameVerified = verification.verdict === 'verified'
       const contradicts = verification.conflicts.some(conflict => {
         // Path-only callers do not have torrent metadata yet. Missing metadata
         // is not a work contradiction; supplied malformed metadata still vetoes.
@@ -558,15 +615,17 @@ export function seasonalManifestIntentFileSelection (manifest, intent, opts = {}
         return true
       })
       if (contradicts) {
-        return { selectedFileIndexes: [],
-          rejectedFileIndexes: [...new Set([...filenameSelection.rejectedFileIndexes, ...filenameSelection.selectedFileIndexes])],
-          selectionVetoed: true, usedFileIndexHint: false, fileIndexHintStatus: hint.fileIndexHintStatus }
+        // A local episode number can point into the wrong season of an absolute
+        // batch. Remove contradicted choices before trying frozen alternatives;
+        // recovery below still requires one fully verified replacement file.
+        filenameSelection.rejectedFileIndexes.push(...filenameSelection.selectedFileIndexes)
+        filenameSelection.selectedFileIndexes = []
       }
     }
     // The resolver reports the catalog episode, which need not be the number
     // printed inside a batch. Try frozen mapping alternatives only when the
-    // original intent found nothing, and require one independently proven file.
-    if (!filenameSelection.selectedFileIndexes.length && opts.target && opts.candidate && !intent?.extrasTarget) {
+    // original intent found nothing safe, and require one independently proven file.
+    if (!filenameVerified && opts.target && opts.candidate && !intent?.extrasTarget) {
       const alternatives = [opts.target.mappedEpisode, opts.target.absoluteEpisode, opts.target.tvSlotEpisode]
         .filter(value => Number.isInteger(value) && value > 0 && !wantedEpisodes.includes(value))
       const mapped = seasonalWantedFileSelection(names, alternatives, selectionOpts)
@@ -575,7 +634,8 @@ export function seasonalManifestIntentFileSelection (manifest, intent, opts = {}
           Array.isArray(manifest) ? { files } : manifest,
           { selectedFileIndexes: mapped.selectedFileIndexes, wholePackFallback: false, catalogReference: opts.catalogReference })
         if (verification.verdict === 'verified') {
-          return { ...mapped, selectionVetoed: false, usedFileIndexHint: false, fileIndexHintStatus: hint.fileIndexHintStatus }
+          return { ...mapped, rejectedFileIndexes: [...new Set([...filenameSelection.rejectedFileIndexes, ...mapped.rejectedFileIndexes])],
+            selectionVetoed: false, usedFileIndexHint: false, fileIndexHintStatus: hint.fileIndexHintStatus }
         }
       }
     }
