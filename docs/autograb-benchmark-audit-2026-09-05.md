@@ -460,3 +460,65 @@ Validation: 648 seasonal assertions and downstream verifier/payload/cache tests;
 preload RPC tests (including no media-piece requests and cleanup races); catalog-cache
 tests; byte-for-byte local delivery integration; production webpack compilation without
 minification. The full packaged installer was not built.
+
+The fresh full-corpus run uses immutable commit `6b75c562` in
+`D:/Projekty/Shiru-benchmark-verified`, progress directory
+`.local/downloads/mal-top-verified-selection-v2`. It started successfully with the new
+profile. Its live gates are provisional until the independent report replays its receipts.
+
+## Follow-up general fixes and budget evidence
+
+An immutable snapshot of 37 actual v2 probes was independently replayed: 35 selections
+certified and two exhausted selections correctly remained unaccepted. There were zero
+integrity, picker, ordered-attempt, metadata or file-proof replay mismatches. This is
+saved-receipt validation, not completion of the still-running corpus. The report is
+`.local/verified-v2-live-fallback-snapshot-report.json`.
+
+A budget-only diagnostic kept the pinned verifier and all original first-three proofs
+unchanged. Increasing the cap from three to four verified 90/100; five reached 91; six
+reached 92; eight reached 93. Across the 14 previously exhausted entries, 38 additional
+inspections and 76 HTTP requests cost 145.6 seconds incrementally. The eighth-candidate
+recovery alone took about 49 seconds. The next production profile therefore tests six
+attempts, with explicit historical version handling in the report, rather than silently
+changing the meaning of old three-attempt receipts.
+
+The verifier now recognizes an exact, non-shared own installment title extending a
+known TV prequel title when a hash-bound catalog receipt also matches the target. This
+removes the redundant demand for a separate broadcast-season token. It also rejects a
+previously unsafe ambiguity: a bare episode in a combined S1+S2 folder cannot inherit
+season ownership unless its own basename or a single-season directory proves it.
+
+Ordinary manifest inspection no longer runs an identical verifier pass twice when no
+catalog reference changes the proof. A paired function-level check produced identical
+complete outputs for 100 manifests: 9,149 ms process CPU before versus 7,561 ms after
+(about 17% less). This excludes discovery, network and media-transfer time. Evidence:
+`.local/inspection-equivalence.json`.
+
+## Final paired 100-entry comparison
+
+On identical saved discovery inputs, the original selection verified 64/100, the first
+shared three-attempt pipeline verified 86/100, and the combined general fixes with a
+six-attempt cap verified 95/100. The 99 entries with healthy discovery scored 64, 85,
+and 94 respectively. No previously verified selection regressed; no original
+contradiction became accepted by the current verifier. All 100 input receipts matched
+and source files remained unchanged during the replay. This is a selection diagnostic,
+not independent certification of the full 10,000-entry corpus.
+
+The final replay took 399.837 seconds versus 258.287 for the intermediate version;
+process CPU was 194.691 versus 166.703 seconds. Cache conditions differed: the final
+arm reused metadata from the budget diagnostic. These timings do not establish a
+production speed improvement. Extra proof attempts and unavailable metadata increased
+latency; JoJo alone took 84.6 seconds. The separately controlled duplicate-proof
+optimization reduced inspection CPU about 17% with identical outputs.
+
+Five entries remain unaccepted: Black Clover, JoJo TV, Kimetsu Yuukaku-hen, Haikyuu
+season two, and Fullmetal Alchemist (2003). Remaining causes include title parsing,
+unavailable metadata, wrong-work catalog evidence, and missing requested coverage.
+No proof requirement was waived to reach the score.
+
+Evidence: `.local/downloads/picker-ab-general-v3-100/analysis.json`, `ab-summary.json`,
+and ordered per-candidate receipts under `attempts/`. Final validation passed 648
+seasonal assertions with downstream suites, 184 report assertions, and production
+webpack compilation without minification. The next immutable full run uses source
+profile `all_content_verified_selection_v3` and selection receipt `verified-selection-v2`
+in `D:/Projekty/Shiru-benchmark-general`.

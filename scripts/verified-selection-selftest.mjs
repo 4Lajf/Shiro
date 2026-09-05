@@ -1,7 +1,9 @@
 import assert from 'node:assert/strict'
-import { classifyDeliveryInspection, selectVerifiedRelease, MAX_DELIVERY_ATTEMPTS } from '../common/modules/seasonal/grab/verifiedSelection.js'
+import { classifyDeliveryInspection, selectVerifiedRelease, MAX_DELIVERY_ATTEMPTS, VERIFIED_SELECTION_VERSION } from '../common/modules/seasonal/grab/verifiedSelection.js'
 
-const items = Array.from({ length: 5 }, (_, i) => ({ title: `Example ${i}`, infoHash: String(i + 1).repeat(40) }))
+const items = Array.from({ length: MAX_DELIVERY_ATTEMPTS + 2 }, (_, i) => ({ title: `Example ${i}`, infoHash: (i + 1).toString(16).padStart(40, '0') }))
+assert.equal(MAX_DELIVERY_ATTEMPTS, 6)
+assert.equal(VERIFIED_SELECTION_VERSION, 'verified-selection-v2')
 const picked = item => ({ ok: true, item })
 const inspected = (verdict, extra = {}) => ({ manifest: { files: [{ path: 'Example S01E01.mkv' }] }, deliverySelectedFileIndexes: [0], deliveryWholePackFallback: false, verification: { verdict }, ...extra })
 const picker = async pool => picked(pool[0])
@@ -36,6 +38,23 @@ assert.equal(limit.reason, 'delivery_attempt_limit')
 assert.equal(calls, MAX_DELIVERY_ATTEMPTS)
 assert.equal(limit.result, null)
 assert.equal(new Set(limit.attempts.map(a => a.result.item.infoHash)).size, MAX_DELIVERY_ATTEMPTS)
+assert.ok(limit.attempts.every(a => a.result.item.infoHash !== items[MAX_DELIVERY_ATTEMPTS].infoHash), 'The seventh candidate must never be inspected')
+
+const inspectedHashes = new Set()
+const lastAllowed = await selectVerifiedRelease({ items: items.flatMap(item => [item, { ...item }]),
+  picker: async pool => {
+    assert.ok(pool.every(item => !inspectedHashes.has(item.infoHash)), 'Every previously inspected hash and its duplicate must be locally excluded')
+    return picked(pool[0])
+  }, inspectCandidate: async item => {
+    inspectedHashes.add(item.infoHash)
+    return inspected(inspectedHashes.size === MAX_DELIVERY_ATTEMPTS ? 'verified' : 'ambiguous')
+  } })
+assert.equal(lastAllowed.ok, true)
+assert.equal(lastAllowed.version, VERIFIED_SELECTION_VERSION)
+assert.equal(lastAllowed.attempts.length, MAX_DELIVERY_ATTEMPTS)
+assert.equal(lastAllowed.result.item.infoHash, items[MAX_DELIVERY_ATTEMPTS - 1].infoHash)
+assert.deepEqual(lastAllowed.attempts.slice(0, -1).map(a => a.decision), Array(MAX_DELIVERY_ATTEMPTS - 1).fill('unproven'))
+assert.equal(inspectedHashes.has(items[MAX_DELIVERY_ATTEMPTS].infoHash), false)
 
 calls = 0
 const transient = await selectVerifiedRelease({ items, picker, inspectCandidate: async () => { if (++calls === 1) throw new Error('source timeout'); return inspected('verified') } })

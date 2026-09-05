@@ -25,6 +25,7 @@ import { catalogReferenceTarget, ANIMETOSHO_CATALOG_REFERENCE_VERSION } from './
 // Only validated, exact-hash source evidence can grant these alias readings. A
 // serializable target flag cannot manufacture this privilege during report replay.
 const sourceBoundTargets = new WeakSet()
+const sourceBoundOriginalTargets = new WeakMap()
 
 export const BENCHMARK_VERIFIER_VERSION = 'strict-title-v15'
 /** Proof derived from the immutable `info` dictionary and its actual file list. */
@@ -383,6 +384,26 @@ function aliasDeclaresSeason (alias, season) {
   ).test(text)
 }
 
+function sourceBoundOwnInstallment (alias, target) {
+  if (!sourceBoundTargets.has(target)) return false
+  const binding = sourceBoundOriginalTargets.get(target)
+  if (!binding || binding.sharedAliases.has(foldAlnum(alias))) return false
+  if (binding.installments.has(alias)) return binding.installments.get(alias)
+  // A catalog entry's literal qualifier can identify its installment without
+  // spelling a broadcast-season number. Require the full own title, a known TV
+  // prequel head, and an additional complete token; an abbreviated parent head
+  // cannot acquire this evidence from the source ID alone.
+  const words = String(alias || '').toLocaleLowerCase('en-US').match(/[\p{L}\p{N}]+/gu) || []
+  const owned = (binding.original.relatedTitles || []).some(related => related.nodeType === 'ANIME' && related.relationType === 'PREQUEL' &&
+    ['TV', 'TV_SHORT'].includes(related.format) && (related.titles || []).some(title => {
+      if (!isStrongAlias(title)) return false
+      const head = String(title).toLocaleLowerCase('en-US').match(/[\p{L}\p{N}]+/gu) || []
+      return head.length >= 2 && words.length > head.length && head.every((word, index) => words[index] === word)
+    }))
+  binding.installments.set(alias, owned)
+  return owned
+}
+
 function titleEvidence (releaseTitle, target) {
   const aliases = targetAliases(target)
   const sharedAliases = sharedRelatedAliasKeys(target)
@@ -426,7 +447,8 @@ function titleEvidence (releaseTitle, target) {
     // Exact work identity is required here; otherwise `Franchise: Side Story` certifies
     // itself through a generic `Franchise` synonym.
     if (identityKey && identityKey === identityKeyForTarget(alias.title, target)) {
-      return { kind: 'literal_alias', alias: alias.title, aliasKey: alias.key }
+      return { kind: 'literal_alias', alias: alias.title, aliasKey: alias.key,
+        ...(sourceBoundOwnInstallment(alias.title, target) ? { sourceBoundInstallment: true } : {}) }
     }
   }
 
@@ -1130,6 +1152,14 @@ function verifyManifestFilePath (path, target, infoHash, opts = {}) {
     ? verifyBenchmarkCandidate({ title: basename, isPack: false, infoHash: infoHash || undefined }, target, opts)
     : null
   const localSeason = pathLocalSeasonVerification(fullPath, target)
+  if (localSeason.context?.directories.some(directory => directory.seasons.length > 1) &&
+      !localSeason.context.directories.some(directory => directory.seasons.length === 1) &&
+      localSeason.context.basenameSeasons.length !== 1 && basenameVerification?.verdict !== 'verified') {
+    // A container listing S01 + S02 cannot assign its bare episode 01 to either
+    // season. Require an independently proven basename or a single-season owner;
+    // the full path's broad season span must not clear the basename's uncertainty.
+    localSeason.uncertainties.push('unproven_path_season_context')
+  }
   // A season folder and its file carry complementary facts. Read them together
   // only when the basename is the same literal series base or conventional SxxExx
   // episode-title syntax; an arbitrary different work cannot borrow the folder.
@@ -1141,9 +1171,12 @@ function verifyManifestFilePath (path, target, infoHash, opts = {}) {
   const basenameKey = releaseIdentityKeyForTarget(basename, target)
   const sameBase = targetAliases(target).some(alias => alias.bodyStrong &&
     basenameKey === identityKeyForTarget(alias.body, target))
+  const sourceBoundSameTitle = sourceBoundTargets.has(target) && parentIdentity?.kind === 'literal_alias' &&
+    localSeason.context?.directories.some(directory => directory.seasons.length === 1 && directory.seasons[0] === benchmarkSeasonHint(target)) &&
+    titleEvidence(basename, target)?.aliasKey === parentIdentity.aliasKey
   const episodeTitle = /^S\d{1,2}E\d{1,3}\s*[-–—]\s*.+\.(?:mkv|mp4|webm)$/i.test(basename)
   const fileEpisode = statedEpisode(basename, target)
-  const contextualVerification = parentIdentity && (sameBase || episodeTitle) && Number.isInteger(fileEpisode)
+  const contextualVerification = parentIdentity && (sameBase || sourceBoundSameTitle || episodeTitle) && Number.isInteger(fileEpisode)
     ? verifyBenchmarkCandidate({ title: `${parent} - ${fileEpisode}.mkv`, isPack: false, infoHash }, target, opts)
     : null
   const readings = [pathVerification, basenameVerification, contextualVerification].filter(Boolean)
@@ -1292,11 +1325,14 @@ function resolvedPackageSiblingConflicts (candidateVerification, manifestVerific
  * @param {{ selectedFileIndexes?: number[], wholePackFallback?: boolean, usedFileIndexHint?: boolean, fileIndexHintStatus?: string | null }} [opts]
  */
 export function verifyBenchmarkTorrentManifest (candidate, target, manifest, opts = {}) {
+  const originalTarget = target
   const reference = catalogReferenceTarget(opts.catalogReference, candidate, target, manifest)
   target = reference.target
   if (reference.proof?.status === 'matched' && reference.proof.version === ANIMETOSHO_CATALOG_REFERENCE_VERSION) {
     target = { ...target }
     sourceBoundTargets.add(target)
+    sourceBoundOriginalTargets.set(target, { original: originalTarget,
+      sharedAliases: sharedRelatedAliasKeys(originalTarget), installments: new Map() })
   }
   const expectedInfoHash = normalizedInfoHash(candidate?.infoHash)
   const manifestInfoHash = normalizedInfoHash(manifest?.infoHash)

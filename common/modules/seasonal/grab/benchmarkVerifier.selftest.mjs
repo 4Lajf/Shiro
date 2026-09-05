@@ -269,3 +269,43 @@ for (const replacement of ['wa', 'wolf', 'other']) assert.notEqual(romanizedProo
   ...romanizedManifest, files: [{ ...romanizedManifest.files[0], path: romanizedManifest.files[0].path.replaceAll(' o ', ` ${replacement} `) }]
 }).verdict, 'verified', 'romanization is not arbitrary word similarity')
 console.log('scene channel and source romanization regressions passed')
+for (const qualifier of ['II', 'Root A', '√A']) {
+  const title = `Arbor Forest ${qualifier}`
+  const ownTarget = { ...sourceTarget, seasonHint: 2, rawSearchTitles: [title], titles: [title],
+    relatedTitles: [{ id: 2, nodeType: 'ANIME', relationType: 'PREQUEL', format: 'TV', titles: ['Arbor Forest'] }] }
+  const ownCandidate = { ...sourceCandidate, title: `[Group] ${title} (01-12) [1080p] (Batch)` }
+  const ownManifest = { ...sourceManifest, name: ownCandidate.title,
+    files: [{ path: `${ownCandidate.title}/[Group] ${title} - 01 [1080p].mkv`, length: 100000000 }] }
+  const verifyOwn = (reference = sourceReference, manifest = ownManifest, inputTarget = ownTarget, candidate = ownCandidate) =>
+    verifyBenchmarkTorrentManifest(candidate, inputTarget, manifest, { selectedFileIndexes: [0], catalogReference: reference })
+  assert.equal(verifyOwn().verdict, 'verified', `source-bound own installment ${qualifier}`)
+  assert.notEqual(verifyOwn(null).verdict, 'verified', 'literal qualifier without source is not a broadcast season fact')
+  assert.equal(verifyOwn({ ...sourceReference, json: JSON.stringify({ info_hash: hash, anidb_aid: 43 }) }).verdict, 'contradicted')
+  assert.notEqual(verifyOwn(sourceReference, { ...ownManifest, files: [{ ...ownManifest.files[0], path: `Arbor Forest - 01.mkv` }] }).verdict, 'verified', 'bare parent file cannot borrow the package source identity')
+  assert.notEqual(verifyOwn(sourceReference, { ...ownManifest, files: [{ ...ownManifest.files[0], path: `${title} S01E01.mkv` }] }).verdict, 'verified', 'explicit wrong season remains a veto')
+  assert.notEqual(verifyOwn(sourceReference, { ...ownManifest, files: [{ ...ownManifest.files[0], path: `${title} - 02.mkv` }] }).verdict, 'verified')
+  assert.notEqual(verifyOwn(sourceReference, { ...ownManifest, files: [{ ...ownManifest.files[0], path: `Wrong Work/${title} - 01.mkv` }] }).verdict, 'verified')
+  for (const related of [
+    { ...ownTarget.relatedTitles[0], nodeType: 'MANGA' },
+    { ...ownTarget.relatedTitles[0], format: 'MOVIE' },
+    { ...ownTarget.relatedTitles[0], relationType: 'SEQUEL' }
+  ]) assert.notEqual(verifyOwn(sourceReference, ownManifest, { ...ownTarget, relatedTitles: [related] }).verdict, 'verified')
+  assert.notEqual(verifyOwn(sourceReference, ownManifest, { ...ownTarget,
+    relatedTitles: [...ownTarget.relatedTitles, { id: 3, nodeType: 'ANIME', format: 'TV', titles: [title] }]
+  }).verdict, 'verified', 'alias shared by another catalog entry is not own identity')
+  const parentPack = { ...ownCandidate, title: 'Arbor Forest S01 + S02' }
+  assert.notEqual(verifyOwn(sourceReference, { ...ownManifest, name: parentPack.title,
+    files: [{ path: 'Arbor Forest S01 + S02/Arbor Forest - 01.mkv', length: 100000000 }]
+  }, ownTarget, parentPack).verdict, 'verified', 'source-bound mixed parent pack still needs a target-specific file')
+  for (const path of [
+    `Arbor Forest S01 + S02/${title} - 01.mkv`,
+    'Arbor Forest S01 + S02/Arbor Forest S02E01.mkv',
+    'Arbor Forest S01 + S02/Arbor Forest S02/Arbor Forest - 01.mkv'
+  ]) assert.equal(verifyOwn(sourceReference, { ...ownManifest, name: parentPack.title,
+    files: [{ path, length: 100000000 }]
+  }, ownTarget, parentPack).verdict, 'verified', `independent installment or single-season file ownership survives a broad container: ${path}`)
+  assert.notEqual(verifyOwn(sourceReference, { ...ownManifest, name: parentPack.title,
+    files: [{ path: `Season 01/Arbor Forest S01 + S02/Arbor Forest S02/${title} - 01.mkv`, length: 100000000 }]
+  }, ownTarget, parentPack).verdict, 'verified', 'an inner season cannot erase an outer conflicting owner')
+}
+console.log('source-bound own installment regressions passed')

@@ -116,8 +116,11 @@ const CERTIFIED_MAL_USER_VIEWER_SOURCE = 'myanimelist+anizip+anilist'
 const CERTIFIED_LIST_STATUSES = new Set(['CURRENT', 'REPEATING', 'PAUSED', 'COMPLETED', 'PLANNING', 'DROPPED'])
 const STRICT_AUTOGRAB_POLICY_MODE = 'catalog_stress_picker_replay'
 const STRICT_AUTOGRAB_PROFILE_VERSION = 'all_content_serial_picker_v1'
-const VERIFIED_AUTOGRAB_PROFILE_VERSION = 'all_content_verified_selection_v2'
-const supportedStrictProfile = value => [STRICT_AUTOGRAB_PROFILE_VERSION, VERIFIED_AUTOGRAB_PROFILE_VERSION].includes(value)
+const VERIFIED_DELIVERY_PROFILES = Object.freeze({
+  all_content_verified_selection_v2: { version: 'verified-selection-v1', maxAttempts: 3 },
+  all_content_verified_selection_v3: { version: 'verified-selection-v2', maxAttempts: 6 }
+})
+const supportedStrictProfile = value => value === STRICT_AUTOGRAB_PROFILE_VERSION || Object.hasOwn(VERIFIED_DELIVERY_PROFILES, value)
 const STRICT_AUTOGRAB_LEDGER = 'neutral'
 const STRICT_AUTOGRAB_REPLAY_VERSION = 'strict-autograb-replay-v8'
 const STRICT_AUTOGRAB_TRANSPORT_VERSION = 'strict-autograb-transport-v8'
@@ -3069,8 +3072,9 @@ async function replayDeliveryInspection (record, selected, target, replay, progr
 
 async function replayVerifiedDeliverySelection (selection, replay, target, cacheEvidence, progressDir) {
   const ledger = selection.deliverySelection
+  const profile = VERIFIED_DELIVERY_PROFILES[selection.policy]
   if (!exactObjectKeys(ledger, ['version', 'initialSelectedCandidateIndex', 'attempts', 'finalAttemptIndex', 'reason']) ||
-      ledger.version !== 'verified-selection-v1' || !Array.isArray(ledger.attempts) || ledger.attempts.length > 3) return ['delivery_ledger_invalid']
+      !profile || ledger.version !== profile.version || !Array.isArray(ledger.attempts) || ledger.attempts.length > profile.maxAttempts) return ['delivery_ledger_invalid']
   const pool = replay.cascade.candidatePool
   const deliveryHash = candidate => {
     const hash = String(candidate?.infoHash || '').trim().toLowerCase()
@@ -3119,7 +3123,7 @@ async function replayVerifiedDeliverySelection (selection, replay, target, cache
   if (last && (!sameJson(selection.selected, last.selected) || selection.selectedCandidateIndex !== last.selectedCandidateIndex ||
       !sameJson(selection.pick, last.pick) || !sameJson(selection.selectedFileVerification, last.selectedFileVerification))) return ['delivery_final_receipt_mismatch']
   if (accepted !== null) return ledger.reason === 'verified_delivery' ? [] : ['delivery_reason_mismatch']
-  if (ledger.attempts.length === 3) return ledger.reason === 'delivery_attempt_limit' ? [] : ['delivery_reason_mismatch']
+  if (ledger.attempts.length === profile.maxAttempts) return ledger.reason === 'delivery_attempt_limit' ? [] : ['delivery_reason_mismatch']
   const remaining = pool.filter(item => {
     const hash = deliveryHash(item)
     return hash && !excluded.has(hash)
@@ -4749,7 +4753,7 @@ for (const entry of entries) {
   summary.byRank[band].eligible++
   const target = row.targetSnapshot
   const selection = row.productionSelection
-  const verifiedDeliveryProfile = row.benchmarkPolicy?.profileVersion === VERIFIED_AUTOGRAB_PROFILE_VERSION
+  const verifiedDeliveryProfile = Object.hasOwn(VERIFIED_DELIVERY_PROFILES, row.benchmarkPolicy?.profileVersion)
   const initialSelection = verifiedDeliveryProfile ? initialDeliverySelection(selection, row.strictReplay) : selection
   let effectiveTarget = target
   const targetEvidenceReplay = target ? replayTargetEvidence(target, entry, {

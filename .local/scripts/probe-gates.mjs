@@ -85,10 +85,14 @@ export function classifyProbeGates (probe) {
       why: probe?.missClass || status, ...empty }
   }
 
+  const pickBlock = probe?.productionSelection
+  const deliveryAttempts = pickBlock?.deliverySelection?.attempts
+  const unresolvedDelivery = !pickBlock?.ok && Array.isArray(deliveryAttempts) &&
+    deliveryAttempts.some(attempt => attempt.decision === 'unproven')
   const accept = (status === 'ok' || status === 'fixed') ? 'pass' : 'fail'
   if (accept === 'fail') {
     return {
-      outcome: 'failed',
+      outcome: unresolvedDelivery ? 'unproven' : 'failed',
       accept: 'fail',
       pick: 'fail',
       title: 'skip',
@@ -98,12 +102,8 @@ export function classifyProbeGates (probe) {
     }
   }
 
-  const pickBlock = probe?.productionSelection
   const pickOk = !!pickBlock?.ok && !!pickBlock?.selected
   if (!pickOk) {
-    const deliveryAttempts = pickBlock?.deliverySelection?.attempts
-    const unresolvedDelivery = Array.isArray(deliveryAttempts) &&
-      deliveryAttempts.some(attempt => attempt.decision === 'unproven')
     return {
       outcome: unresolvedDelivery ? 'unproven' : 'failed',
       accept: 'pass',

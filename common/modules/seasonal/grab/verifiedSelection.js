@@ -1,7 +1,7 @@
 import { pickAcceptableRelease } from './pick.js'
 
-export const VERIFIED_SELECTION_VERSION = 'verified-selection-v1'
-export const MAX_DELIVERY_ATTEMPTS = 3
+export const VERIFIED_SELECTION_VERSION = 'verified-selection-v2'
+export const MAX_DELIVERY_ATTEMPTS = 6
 
 const candidateHash = item => {
   const hash = String(item?.infoHash || '').trim().toLowerCase()

@@ -19,8 +19,9 @@ export async function inspectCandidateManifest (item, target, manifest, {
     fileIndexHints: deliveryFileIndexHintsForCandidate(item)
   }
   const ordinary = seasonalManifestDeliverySelection(target, item?.title || '', manifest, options)
+  const standalone = standaloneCatalogReferenceEligible(item, target, manifest)
   const ordinaryProof = verifyBenchmarkTorrentManifest(item, target, manifest,
-    standaloneCatalogReferenceEligible(item, target, manifest)
+    standalone
       ? { selectedFileIndexes: (manifest?.files || []).flatMap((file, index) =>
           isVideoFilePath(file.path || file.name || '') ? [index] : []) }
       : ordinary)
@@ -38,6 +39,11 @@ export async function inspectCandidateManifest (item, target, manifest, {
     deliveryWholePackFallback: delivery.wholePackFallback,
     deliveryUsedFileIndexHint: !!delivery.usedFileIndexHint,
     deliveryFileIndexHintStatus: delivery.fileIndexHintStatus || null,
-    verification: verifyBenchmarkTorrentManifest(item, target, manifest, { ...delivery, catalogReference })
+    // Without additional catalog evidence, ordinary TV delivery has already passed
+    // this exact check. Standalone films use a hypothetical all-video proof above,
+    // so they still need verification of the actual final selection.
+    verification: !catalogReference && !standalone
+      ? ordinaryProof
+      : verifyBenchmarkTorrentManifest(item, target, manifest, { ...delivery, catalogReference })
   }
 }
