@@ -197,8 +197,13 @@ function identityKeyForTarget (value, target) {
   // Japanese particle; the rest of the literal title must still match.
   if (sourceBoundTargets.has(target)) title = title.replace(/\b(?:ven|vosten|vostfr)\b/gi, ' ').replace(/\bwo\b/gi, 'o')
   const year = Number(target?.year)
-  if (year >= 1900 && year <= 2100 && !targetTitleOwnsYear(year, target)) {
-    title = title.replace(new RegExp(`\\b${year}\\b`, 'g'), ' ')
+  if (year >= 1900 && year <= 2100) {
+    const withoutYear = title.replace(new RegExp(`\\b${year}\\b`, 'g'), ' ')
+    // Another catalog synonym may own the year. That must not prevent a full,
+    // separately listed yearless alias from carrying the matching metadata year.
+    const matchesYearlessAlias = withoutYear !== title && allTargetTitles(target).some(alias =>
+      !new RegExp(`\\b${year}\\b`).test(alias) && foldAlnum(alias) === foldAlnum(withoutYear))
+    if (!targetTitleOwnsYear(year, target) || matchesYearlessAlias) title = withoutYear
   }
   return foldAlnum(targetIsExtra(target) ? stripExpectedExtraMarker(title, target) : title)
 }
@@ -239,6 +244,7 @@ const TECHNICAL_BRACKET_TOKEN = /^(?:\d{3,4}p|\d{1,2}bit|\d+(?:\.\d+)?|bd|bdrip|
 
 function isTechnicalBracketContent (value) {
   const text = String(value || '').trim()
+    .replace(/\b(\d{3,4})\s*[x×]\s*(\d{3,4})p?\b/gi, '$1x$2')
     .replace(/\b(BD|WEB)(\d{3,4}p)\b/gi, '$1 $2')
     .replace(/\b(\d{1,2})[\s-]*bits?\b/gi, '$1bit')
     .replace(/\bE[-\s]*AC[-\s]*3\b/gi, 'eac3')
@@ -250,14 +256,13 @@ function isTechnicalBracketContent (value) {
   if (!text) return true
   if (/^(?:nvenc(?:\s+h\.26[45])?|\d{1,3}(?:\.\d+)?fps)$/i.test(text)) return true
   if (/^unofficial\s+batch$/i.test(text)) return true
-  if (/^(?:complete\s+series|episodes?)\s+\d{1,4}\s*[-~–—]\s*\d{1,4}$/i.test(text)) return true
-  if (/^\d{3,4}\s*[x×]\s*\d{3,4}$/i.test(text)) return true
+  if (/^(?:complete\s+series|episodes?|eps?)\s+\d{1,4}\s*[-~–—]\s*\d{1,4}$/i.test(text)) return true
   // Scene file names commonly end with an eight-character CRC (`[AB5B4E86]`). It commits
   // to neither show nor season, so treating it as a hidden work title made a manifest's
   // exact `Show S01E01` path needlessly ambiguous.
   if (/^[a-f0-9]{8}$/i.test(text)) return true
   const tokens = text.match(/[\p{L}\p{N}.]+/gu) || []
-  return tokens.length > 0 && tokens.every((token) => TECHNICAL_BRACKET_TOKEN.test(token) || /^jap$/i.test(token))
+  return tokens.length > 0 && tokens.every((token) => TECHNICAL_BRACKET_TOKEN.test(token) || /^\d{3,4}x\d{3,4}$/i.test(token) || /^jap$/i.test(token))
 }
 
 // A package listing its contents does not assert that every file is an OVA. Keep this
@@ -424,12 +429,31 @@ function sourceBoundOwnInstallment (alias, target) {
   return !!binding && !binding.sharedAliases.has(foldAlnum(normalizeSeasonOrdinals(alias)))
 }
 
+function sourceBoundNamedExtra (value, target) {
+  if (!sourceBoundTargets.has(target) || !['ONA', 'OVA'].includes(String(target?.format).toUpperCase())) return false
+  // Compare the literal catalog name before the expected extra marker is removed.
+  // A generic Parent OVA alias must never identify a bare Parent episode.
+  const keys = sourceReleaseTypography(value, target).split('/').map(segment => foldAlnum(releaseIdentityHeadline(segment)))
+  return (target.rawSearchTitles || []).some(alias => isStrongAlias(alias) &&
+    !hasExpectedExtraMarker(alias, target) && sourceBoundOwnInstallment(alias, target) && keys.includes(foldAlnum(alias)))
+}
+
 function titleEvidence (releaseTitle, target) {
   releaseTitle = sourceReleaseTypography(releaseTitle, target)
   const aliases = targetAliases(target)
   const sharedAliases = sharedRelatedAliasKeys(target)
   const identityKey = releaseIdentityKeyForTarget(releaseTitle, target)
   if (sourceBoundTargets.has(target)) {
+    // Episode subtitles are descriptive only after the complete, unshared raw
+    // catalog title and explicit episode label have independently identified the file.
+    const titledEpisode = !/[\\/]/.test(releaseTitle) && /\.(?:mkv|mp4|webm)$/i.test(releaseTitle) &&
+      /^(.*?)\s+[-–—]\s*(\d{1,3})(?:v\d+)?\s+[-–—]\s+(.+)$/.exec(releaseTitle)
+    if (titledEpisode && !bracketNamesSeparateWork(titledEpisode[3]) && !bracketMatchesRelatedTitle(titledEpisode[3], target)) {
+      const rawKey = foldAlnum(releaseIdentityHeadline(titledEpisode[1]))
+      const own = aliases.find(alias => alias.strong && sourceBoundOwnInstallment(alias.title, target) &&
+        (target.rawSearchTitles || []).some(raw => foldAlnum(raw) === alias.key) && rawKey === alias.key)
+      if (own) return { kind: 'literal_alias', alias: own.title, aliasKey: own.key, sourceBoundInstallment: true }
+    }
     const bilingual = releaseTitle.split('|')
     if (bilingual.length > 1) {
       const claims = bilingual.map(segment => {
@@ -654,8 +678,14 @@ function benchmarkSeasonHint (target) {
 function targetPart (target) {
   const explicit = Number(target?.partHint)
   if (Number.isFinite(explicit) && explicit > 0) return explicit
+  const primaryHasPart = [target?.title, target?.english, target?.displayTitle, target?.rawSearchTitles?.[0]]
+    .some(title => partSplitNumber(title || '') > 0)
   for (const alias of targetAliases(target)) {
     const part = partSplitNumber(alias.title)
+    // A secondary story-arc ordinal shared by multiple catalog installments is
+    // not evidence that this entry starts at the Nth cour. Keep primary/explicit parts.
+    if (!primaryHasPart && part > 0 && (target?.relatedTitles || []).some(relation =>
+      (relation.titles || []).some(title => partSplitNumber(title) === part))) continue
     if (Number.isFinite(part) && part > 0) return part
   }
   return null
@@ -778,7 +808,7 @@ export function verifyBenchmarkCandidate (candidate, target, opts = {}) {
     // promoted merely because its season/episode notation overlaps the TV target.
     uncertainties.push('unproven_extra_for_non_extra')
   }
-  if (targetIsExtra(target) && !hasExpectedExtraMarker(title, target)) {
+  if (targetIsExtra(target) && !hasExpectedExtraMarker(title, target) && !sourceBoundNamedExtra(title, target)) {
     uncertainties.push('unproven_extra_identity')
   }
   if (
@@ -806,6 +836,7 @@ export function verifyBenchmarkCandidate (candidate, target, opts = {}) {
   }
   if (
     targetIsExtra(target) &&
+    !sourceBoundNamedExtra(title, target) &&
     !(Number.isFinite(Number(target?.seasonHint)) && Number(target.seasonHint) > 0) &&
     !(Number.isFinite(Number(target?.extrasParentSeasonHint)) && Number(target.extrasParentSeasonHint) > 0)
   ) {
@@ -1254,6 +1285,12 @@ function verifyManifestFilePath (path, target, infoHash, opts = {}) {
     ...(pathContext ? ['unproven_path_context_identity'] : []),
     ...localSeason.uncertainties
   ])]
+  const titledEpisode = sourceBoundTargets.has(target) && /^(.*?)\s+[-–—]\s*\d{1,3}(?:v\d+)?\s+[-–—]\s+.+\.(?:mkv|mp4|webm)$/i.exec(basename)
+  if (titledEpisode && sourceBoundOriginalTargets.get(target)?.sharedAliases.has(foldAlnum(releaseIdentityHeadline(titledEpisode[1])))) {
+    // Neither a source-bound root nor a stripped descriptive suffix disambiguates
+    // a filename whose literal work name is shared by another catalog installment.
+    uncertainties.push('unproven_episode_subtitle_file_identity')
+  }
   const verified = readings.find((reading) => reading.verdict === 'verified') || null
   return {
     verdict: conflicts.length ? 'contradicted' : (verified && !uncertainties.length ? 'verified' : 'ambiguous'),
@@ -1381,7 +1418,7 @@ export function verifyBenchmarkTorrentManifest (candidate, target, manifest, opt
       for (const title of relation.titles || []) {
         const normalized = normalizeSeasonOrdinals(title)
         sharedAliases.add(foldAlnum(normalized))
-        sharedAliases.add(foldAlnum(stripSeasonWords(normalized).body || normalized))
+        if (relation.relationType === 'PREQUEL') sharedAliases.add(foldAlnum(stripSeasonWords(normalized).body || normalized))
       }
     }
     sourceBoundOriginalTargets.set(target, { sharedAliases })
@@ -1540,7 +1577,8 @@ export function verifyBenchmarkTorrentManifest (candidate, target, manifest, opt
   }
   const wantedSeason = benchmarkSeasonHint(target)
   const explicitExtraIdentityProven = targetIsExtra(target) && selectedVideo.length > 0 &&
-    selectedVideo.every((file) => hasExpectedExtraMarker(file.path, target))
+    selectedVideo.every((file) => hasExpectedExtraMarker(file.path, target) ||
+      file.path.split('/').some(segment => sourceBoundNamedExtra(segment, target)))
   if (targetIsExtra(target) && !explicitExtraIdentityProven) {
     // A parent `S01E01` and an extra's local `01` are indistinguishable without an
     // OVA/ONA/Special identity in the actual selected path. A tracker headline or frozen

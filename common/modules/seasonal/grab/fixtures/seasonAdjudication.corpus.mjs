@@ -4578,7 +4578,7 @@ export const SEASON_ADJUDICATION_CASES = [
   },
   {
     "id": "6956-184",
-    "why": "TV|wantNone|relS1|multi|accept",
+    "why": "TV|wantNone|relS1|multi|refuse:no_match (unrelated episode subtitle borrows Working)",
     "releaseTitle": "Ill Become a Villainess Who Goes Down in History S01E01 The Villainess and Working Out 1080p CR WEB-DL AAC2.0 H 264 DUAL-VARYG (Dual-Audio, Multi-Subs)",
     "target": {
       "titles": [
@@ -4594,8 +4594,8 @@ export const SEASON_ADJUDICATION_CASES = [
       "latestAired": 13,
       "year": 2010
     },
-    "expect": "accept",
-    "expectReason": null
+    "expect": "refuse",
+    "expectReason": "no_match"
   },
   {
     "id": "21574-185",
@@ -8136,7 +8136,7 @@ export const SEASON_ADJUDICATION_CASES = [
   },
   {
     "id": "1462-329",
-    "why": "MOVIE|wantNone|relS1|multi|accept",
+    "why": "MOVIE|wantNone|relS1|multi|refuse:no_match (MHA recap is not Memories film)",
     "releaseTitle": "[EMBER] Boku no Hero Academia: Memories S01E01 [1080p] [HEVC WEBRip]",
     "target": {
       "titles": [
@@ -8156,8 +8156,8 @@ export const SEASON_ADJUDICATION_CASES = [
       "latestAired": 3,
       "year": 1995
     },
-    "expect": "accept",
-    "expectReason": null
+    "expect": "refuse",
+    "expectReason": "no_match"
   },
   {
     "id": "264-330",

@@ -362,7 +362,8 @@ function mediaStub (target) {
  * }} [opts]  `modal: true` fetches hosts in parallel (excl. extended mirrors).
  *   `extendedOnly` = top-up pass: extended mirrors + AnimeTosho + whatever `retryHosts`
  *   names (the hosts that timed out first time round). Never re-runs the Nyaa ladder.
- *   `serial: true` (automatic AutoGrab polls) runs host/query requests one at a time with an optional gap.
+ *   `serial: true` (automatic polls) preserves per-host query pacing while overlapping
+ *   at most two independent primary hosts. Later fallback waves retain their serial gaps.
  */
 export async function cascadeSearch (target, seasonalSettings, opts = {}) {
   const globalSettings = appSettings.value || {}
@@ -377,7 +378,7 @@ export async function cascadeSearch (target, seasonalSettings, opts = {}) {
   const usenetOn = modal ? !!usenet.enabled : usenetDownloadReady(usenet)
   const extendedOnly = !!opts.extendedOnly
   const includeExtended = !!opts.includeExtended || extendedOnly
-  // Modal / manual grab keep parallel fan-out; only automatic polls opt into serial.
+  // Automatic polls retain paced queries and bounded host concurrency.
   const serial = !modal && !!opts.serial
   const requestGapMs = serial
     ? Math.max(0, Number(opts.requestGapMs) || SERIAL_REQUEST_GAP_MS)
@@ -671,15 +672,24 @@ export async function cascadeSearch (target, seasonalSettings, opts = {}) {
   // release, so both run together and one ranking pass decides.
   const primary = [...hostsInWave(hosts, 'A'), ...hostsInWave(hosts, 'C')]
   if (serial) {
-    for (let i = 0; i < primary.length; i++) {
-      if (i > 0 && requestGapMs) await sleep(requestGapMs)
-      const host = primary[i]
-      const v = await timedFetchHost(
+    const results = new Map()
+    const runHost = async host => {
+      results.set(host, await timedFetchHost(
         host,
         (partial, deadlineAt) => fetchHost(host, target, { ...hostCtx, mergeAllQueries: true, partial, deadlineAt }),
         hostTimeoutMs
-      )
-      recordWave(hostsInWave(hosts, 'C').includes(host) ? 'C' : 'A', v)
+      ))
+    }
+    // Newznab may use the AniDB identity discovered by AnimeTosho's title route.
+    // Finish that dependency first; independent providers retain their own pacing.
+    if (!target.anidbAid && primary.includes('animetosho') &&
+        primary.some(host => host === 'amenzb' || host === 'aninzb')) {
+      await runHost('animetosho')
+    }
+    await runPooled(primary.filter(host => !results.has(host)), 2, runHost)
+    // Completion order cannot change duplicate resolution or the final picker input.
+    for (const host of primary) {
+      recordWave(hostsInWave(hosts, 'C').includes(host) ? 'C' : 'A', results.get(host))
     }
   } else {
     const jobs = primary.map((host) =>

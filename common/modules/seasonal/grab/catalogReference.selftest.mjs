@@ -5,7 +5,7 @@ import { EventEmitter } from 'node:events'
 import { fetchCatalogReferencePage } from '../../../../client/lib/catalogReferenceFetch.js'
 import { CATALOG_REFERENCE_VERSION, CATALOG_REFERENCE_MAX_BYTES, fetchCatalogReference,
   ANIMETOSHO_CATALOG_REFERENCE_TIMEOUT_MS, ANIMETOSHO_CATALOG_REFERENCE_VERSION, readCatalogReference, needsCatalogReference,
-  standaloneCatalogReferenceEligible, sourceCatalogReferenceEligible } from './catalogReference.js'
+  standaloneCatalogReferenceEligible, sourceCatalogReferenceEligible, catalogReferenceTarget } from './catalogReference.js'
 import { verifyBenchmarkTorrentManifest, verifySeasonalRuntimeFileMapping } from './benchmarkVerifier.js'
 import { seasonalManifestDeliverySelection, seasonalRuntimeProofForCandidate,
   normalizeSeasonalRuntimeProof, seasonalManifestTargetFileMappings, seasonalManifestIntentFileSelection } from './deliveryPlan.js'
@@ -27,6 +27,49 @@ const receipt = (body = html()) => ({ version: CATALOG_REFERENCE_VERSION, url: c
   status: 'fetched', html: body, sha256: createHash('sha256').update(body).digest('hex') })
 const reference = receipt()
 const tvTarget = { ...target, format: 'TV', anidbAid: 239 }
+for (const format of ['ONA', 'OVA']) {
+  const episodicTarget = { ...tvTarget, format }
+  const sourceReceipt = { version: ANIMETOSHO_CATALOG_REFERENCE_VERSION,
+    url: `https://feed.animetosho.xyz/json?show=torrent&hash=${hash}`, status: 'fetched',
+    json: JSON.stringify({ info_hash: hash, anidb_aid: 239 }) }
+  assert.equal(sourceCatalogReferenceEligible(candidate, episodicTarget, manifest), true)
+  assert.equal(needsCatalogReference(candidate, episodicTarget, manifest,
+    { verdict: 'ambiguous', conflicts: [] }), true)
+  assert.equal(needsCatalogReference(candidate, episodicTarget, manifest,
+    { verdict: 'contradicted', conflicts: ['wrong_episode'] }), false)
+  assert.equal(readCatalogReference(sourceReceipt, candidate, episodicTarget, manifest).status, 'matched')
+  for (const path of ['../Kimi no Na wa. - 01.mkv', 'Kimi no Na wa. - 02.mkv',
+    'Kimi no Na wa. NCOP.mkv', 'Unrelated Work - 01.mkv']) {
+    const altered = { ...manifest, files: [{ ...manifest.files[0], path }] }
+    assert.notEqual(verifyBenchmarkTorrentManifest(candidate, episodicTarget, altered,
+      { selectedFileIndexes: [0], catalogReference: sourceReceipt }).verdict, 'verified', `${format}: ${path}`)
+  }
+  assert.deepEqual(catalogReferenceTarget(sourceReceipt, candidate, episodicTarget, manifest).target.collidedAliasKeys, [])
+  for (const invalid of [
+    { ...sourceReceipt, url: sourceReceipt.url.replace('animetosho.xyz', 'evil.test') },
+    { ...sourceReceipt, json: JSON.stringify({ info_hash: 'b'.repeat(40), anidb_aid: 239 }) },
+    { ...sourceReceipt, json: JSON.stringify({ info_hash: hash, anidb_aid: '239' }) },
+    { ...sourceReceipt, json: JSON.stringify({ info_hash: hash, anidb_aid: 239, deleted: true }) }
+  ]) {
+    assert.equal(readCatalogReference(invalid, candidate, episodicTarget, manifest).status, 'invalid')
+    assert.equal(catalogReferenceTarget(invalid, candidate, episodicTarget, manifest).target, episodicTarget)
+  }
+  const wrongWork = { ...sourceReceipt, json: JSON.stringify({ info_hash: hash, anidb_aid: 240 }) }
+  assert.equal(readCatalogReference(wrongWork, candidate, episodicTarget, manifest).status, 'mismatch')
+  assert.equal(catalogReferenceTarget(wrongWork, candidate, episodicTarget, manifest).target, episodicTarget)
+  assert.equal(sourceCatalogReferenceEligible(candidate, episodicTarget, { ...manifest, infoHash: 'b'.repeat(40) }), false)
+  const fetchedSource = await fetchCatalogReference(candidate, { target: episodicTarget, fetchImpl: async (url, init) => {
+    assert.equal(url, sourceReceipt.url)
+    assert.equal(init.redirect, 'error')
+    const response = new Response(sourceReceipt.json)
+    Object.defineProperty(response, 'url', { value: url })
+    return response
+  } })
+  assert.equal(readCatalogReference(fetchedSource, candidate, episodicTarget, manifest).status, 'matched')
+}
+for (const format of ['MOVIE', 'SPECIAL', 'MUSIC', 'UNKNOWN', undefined]) {
+  assert.equal(sourceCatalogReferenceEligible(candidate, { ...tvTarget, format }, manifest), false)
+}
 const unassigned = { version: ANIMETOSHO_CATALOG_REFERENCE_VERSION,
   url: `https://feed.animetosho.xyz/json?show=torrent&hash=${hash}`, status: 'fetched',
   json: JSON.stringify({ info_hash: hash, anidb_aid: null, deleted: false }) }

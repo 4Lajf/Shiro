@@ -18,6 +18,8 @@ export function nyaaCatalogReferenceUrl (candidate) {
 
 const hash = value => /^[a-f\d]{40}$/i.test(String(value || '')) ? String(value).toLowerCase() : null
 const positiveId = value => Number.isSafeInteger(value) && value > 0 ? value : null
+const sourceCatalogTargetEligible = target => ['TV', 'TV_SHORT', 'ONA', 'OVA'].includes(target?.format) &&
+  positiveId(target?.anidbAid) != null
 
 export function animetoshoCatalogReferenceUrl (candidate) {
   const infoHash = hash(candidate?.infoHash)
@@ -25,7 +27,7 @@ export function animetoshoCatalogReferenceUrl (candidate) {
 }
 
 export function sourceCatalogReferenceEligible (candidate, target, manifest) {
-  return ['TV', 'TV_SHORT'].includes(target?.format) && positiveId(target?.anidbAid) != null &&
+  return sourceCatalogTargetEligible(target) &&
     hash(candidate?.infoHash) != null && hash(candidate.infoHash) === hash(manifest?.infoHash)
 }
 
@@ -105,7 +107,7 @@ export function catalogReferenceTarget (reference, candidate, target, manifest) 
 
 /** One bounded GET after ordinary file verification. A failure remains visible evidence. */
 export async function fetchCatalogReference (candidate, { target, fetchImpl = globalThis.fetch, signal } = {}) {
-  const source = ['TV', 'TV_SHORT'].includes(target?.format) && positiveId(target?.anidbAid) != null
+  const source = sourceCatalogTargetEligible(target)
   const url = source ? animetoshoCatalogReferenceUrl(candidate) : nyaaCatalogReferenceUrl(candidate)
   if (!url) return null
   const base = { version: source ? ANIMETOSHO_CATALOG_REFERENCE_VERSION : CATALOG_REFERENCE_VERSION, url }

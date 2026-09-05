@@ -653,3 +653,56 @@ the independent report suite passes all 184 assertions.
 The full 10,000-entry goal is not complete. The active v3 corpus continues in its pinned
 worktree. A separate host-concurrency experiment evaluates overlapping independent
 primary hosts without changing per-host query pacing, source coverage or merge order.
+
+## Primary-host scheduling experiment
+
+The bounded two-host implementation preserves per-host pacing, all primary providers,
+original merge order and the AnimeTosho-to-Newznab identity dependency. Portable tests
+cover reversed completion order, concurrency limits and unchanged picker inputs/results.
+The cascade deadline suite and 184 independent report assertions pass.
+
+A corrected live comparison used three frozen targets, alternating arm order and
+resetting source caches between arms. Both arms issued the exact same 27 HTTP requests,
+produced identical hash pools and winners, and all six cascades had healthy sources.
+Observed wall time was 26.516 seconds serial versus 18.857 seconds with overlap (about
+29% less in this pilot); CPU was 6.967 versus 6.375 seconds. Network variability and
+first-arm local WASM initialization limit causal inference and full-corpus extrapolation.
+An earlier pilot with a missed cache reset is retained but excluded from timing claims.
+Evidence: `D:/Projekty/Shiru-benchmark-host-concurrency/.local/experiments/live-primary-comparison-isolated/analysis.json`.
+The tested scheduling change is now in the main working copy with its portable regression.
+
+Pinned E replay of 16 held-out completed probes retained all 12 previous verified
+selections without regression. New failures motivated general mixed-dimension technical
+parsing and alias-specific matching-year handling. These now prove Dororo's first
+candidate and Mononoke's fifth, while unknown bracket identities and the unsafe
+Mononoke torrent remain blocked. All 100 prior proofs remain verified across 149 retained
+manifest receipts, and seasonal 648 assertions pass.
+
+## Held-out picker validation
+
+The final 17-entry comparison outside the original sample improved saved C selections
+from 12/17 to 16/17, with zero regressions or errors. All 17 saved source-health receipts
+are healthy. Gains were Mononoke (fifth candidate), Dororo (first), Stardust Crusaders
+(second) and DEVILMAN (first). All 104 source digests and original probe hashes remained
+unchanged. This warm-cache replay took 47.542 seconds, including 35.266 seconds CPU and
+10.252 summed HTTP seconds; source discovery was not repeated. Evidence:
+`.local/downloads/picker-ab-heldout-g17/analysis.json`.
+
+The remaining MONSTER failure is an actual picker error: it prioritizes Re:Monster,
+Behemoth, My Little Monster and Monogatari instead of the valid MONSTER releases in the
+same pool. Their catalog IDs and manifests consistently identify different works.
+The single-word alias guard is incorrectly disabled by other non-Latin aliases; an
+alias-specific guard is being implemented while retaining pack and bilingual support.
+No catalog contradiction is waived to recover these unrelated candidates.
+
+The diagnostic driver's historical attempt count now uses saved pipeline attempts when
+present, retaining the one-attempt fallback only for legacy single-selection receipts.
+The 17-entry analysis already records the corrected saved counts independently.
+
+### Final combined general fixes and full-run preparation
+
+The final isolated-worktree replay at `.local/downloads/picker-ab-final-g17` improved the separate 17-entry cohort from 12 to 17 verified, with zero errors and no changes to any of its 104 sealed source files. These are paired saved-pool diagnostic results, not fresh full-corpus certification. MONSTER now selects its genuine TACHiKEN pack first and verifies episode index 0 using native catalog identity and file evidence. The title guard is alias-specific and preserves actual multiword catalog heads, season collections, and bilingual titles; no per-anime whitelist was introduced.
+
+The original 100-entry offline regression retained all 100 first picks and all 100 previously verified selections. Focused title tests and 648 seasonal checks passed. General filename proof handles optional-p dimensions, EP ranges, and source-bound exact-title episode subtitles while keeping shared-title, wrong-work, wrong-episode, wrong-season, and extra-content vetoes.
+
+The next full run is prepared in `Shiru-benchmark-general-parallel/.local/downloads/mal-top-general-parallel-v3`. It reuses 563 validated metadata records and their 563 torrent files, with a per-file SHA256 origin inventory. It imports no prior selection verdicts, probes, source receipts, manifest, or journal. The frozen 10,000-row library remains unchanged, including the 345 catalog-unmapped rows; complete certification remains unproven.

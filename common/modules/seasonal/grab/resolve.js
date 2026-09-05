@@ -784,6 +784,47 @@ function releaseHasUnownedTitleSuffix (releaseTitle, target) {
   return false
 }
 
+function releaseHasUnanchoredSingleWordAlias (identityTitle, target) {
+  const identityKey = value => foldAlnum(value) || String(value).normalize('NFKC').toLowerCase().replace(/[^\p{L}\p{N}]/gu, '')
+  const literalTitles = (target.rawSearchTitles?.length ? target.rawSearchTitles : target.titles || []).filter(Boolean)
+  const singleWordAliases = literalTitles.filter(title => /^[A-Za-z]{3,}$/.test(String(title).trim()))
+  if (!singleWordAliases.some(alias => new RegExp(`(?:^|[^A-Za-z])${String(alias).trim()}(?=$|[^A-Za-z])`, 'i').test(identityTitle))) return false
+  // Translated aliases cannot disable this check. Keep the original listing so
+  // parsing cannot erase an unowned prefix such as Re: before identity checks.
+  const segments = [identityTitle, ...releaseAliasSegments(identityTitle), ...identityTitle.split(/\s+\+\s+/)]
+  return !segments.some(segment => {
+    const stripped = stripReleaseNoise(segment).trim()
+    const line = stripSeasonWords(stripped).body || stripped
+    return literalTitles.some(alias => {
+      const catalogHead = String(alias).split(/[:：]/)[0].match(/[\p{L}\p{N}]+/gu) || []
+      const releaseHead = (stripped.match(/[\p{L}\p{N}]+/gu) || []).slice(0, catalogHead.length)
+      // A multiword catalog head may name a parent package (`Code Geass`), even
+      // when a short alternate alias is only its final word (`geass`). Existing
+      // installment checks and file proof still determine eligibility of that pack.
+      if (/[:：]/.test(String(alias)) && catalogHead.length > 1 && releaseHead.length === catalogHead.length &&
+          identityKey(releaseHead.join(' ')) === identityKey(catalogHead.join(' '))) return true
+      const literalWords = String(alias).trim().match(/[\p{L}\p{N}]+/gu) || []
+      const literalHead = (stripped.match(/[\p{L}\p{N}]+/gu) || []).slice(0, literalWords.length)
+      // Preserve catalog-owned Roman numerals and other literal title words.
+      if (literalWords.length > 1 && literalHead.length === literalWords.length &&
+          identityKey(literalHead.join(' ')) === identityKey(literalWords.join(' '))) return true
+      const label = stripSeasonWords(stripReleaseNoise(alias)).body || alias
+      const words = String(label).trim().match(/[\p{L}\p{N}]+/gu) || []
+      if (words.length === 1) {
+        if (identityKey(label) && identityKey(line) === identityKey(label)) return true
+        // Scene metadata and episode subtitles follow an explicit boundary.
+        // A plain next title word (`Monster Eater`) does not create one.
+        const rawSegment = String(segment).replace(/^\s*\[[^\]]*\]\s*/, '').replace(/_/g, ' ').trim()
+        const first = rawSegment.match(/^([\p{L}\p{N}]+)(.*)$/u)
+        if (!first || identityKey(first[1]) !== identityKey(label)) return false
+        return /^(?:\s*[-–—|[(]|[\s.!]*\d|[\s.!]+(?:S\d|E\d|EP\b|seasons?\b|parts?\b|cour\b|complete\b|batch\b|collection\b|OVA\b))/i.test(first[2])
+      }
+      const head = (line.match(/[\p{L}\p{N}]+/gu) || []).slice(0, words.length)
+      return words.length > 0 && head.length === words.length && identityKey(head.join(' ')) === identityKey(words.join(' '))
+    })
+  })
+}
+
 export async function resolveReleaseToTarget (parsed, target, opts = {}) {
   // `host` and `seadex` change the outcome (they relax the episode/season gates), and the
   // parsed title is what everything else keys off, so all three belong in the key.
@@ -803,6 +844,10 @@ export async function resolveReleaseToTarget (parsed, target, opts = {}) {
     if (hit) return hit
   }
   let result = await resolveReleaseToTargetUncached(parsed, target, opts)
+  if (result.ok && !opts.seadex && opts.host !== 'seadex' &&
+      releaseHasUnanchoredSingleWordAlias(decodeHtmlEntities(opts.releaseTitle || '') || parsed.raw?.file_name || parsed.fileName || parsed.animeTitle || '', target)) {
+    result = { ok: false, reason: 'no_match' }
+  }
   // Keep more specific season, episode and catalog sibling refusals intact.
   if (result.ok && !opts.seadex && opts.host !== 'seadex' &&
       releaseHasUnownedTitleSuffix(decodeHtmlEntities(opts.releaseTitle || '') || parsed.raw?.file_name || parsed.fileName || parsed.animeTitle || '', target)) {
@@ -1265,15 +1310,6 @@ async function resolveReleaseToTargetUncached (parsed, target, opts = {}) {
       if (ownedNames.has(identityKey(qualified[2])) && !ownedNames.has(identityKey(qualified[1]))) {
         return { ok: false, reason: 'no_match' }
       }
-    }
-    if (literalTitles.length && literalTitles.every(title => /^[A-Za-z]{3,}$/.test(String(title).trim()))) {
-      const names = new Set(literalTitles.map(foldAlnum))
-      const segments = [fileName || rawTitle, ...releaseAliasSegments(fileName || rawTitle)]
-      const anchored = segments.some(segment => {
-        const head = stripReleaseNoise(segment).trim().match(/^[\p{L}\p{N}]+/u)?.[0]
-        return head && names.has(foldAlnum(head))
-      })
-      if (!anchored) return { ok: false, reason: 'no_match' }
     }
     const sibling = namedRelatedSibling(fileName || rawTitle, target)
     // A sibling's own episode range is not coverage of the parent. Remove its
