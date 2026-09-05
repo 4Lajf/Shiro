@@ -13944,6 +13944,43 @@ ok('a mixed root season-plus-OVA list does not classify the normal episode as an
   assert.deepEqual(seasonalWantedFileSelection(['Example Saga (Season 01 + OVA + Unknown)/Example Saga - 01.mkv'], [1]).selectedFileIndexes, [])
 })
 
+ok('hexadecimal group labels cannot outrank the actual episode marker', () => {
+  const path = '[0x539] Example Saga/[0x539] Example Saga - 01 [1080p].mkv'
+  assert.deepEqual(episodesFromFileName(path), [1])
+  assert.deepEqual(explicitEpisodesFromTitle('[0x539] Example Saga - 01-02 [1080p]'), [1, 2])
+  assert.equal(explicitEpisodeFromTitle('[0x539] Example Saga - 01 [1080p]').episode, 1)
+  assert.deepEqual(explicitEpisodesFromTitle('Example Saga 01x12-13.mkv'), [12, 13])
+  assert.deepEqual(explicitEpisodeFromTitle('Example Saga 0x01.mkv'), { season: 0, episode: 1 })
+  assert.deepEqual(explicitEpisodesFromTitle('[S01E02] Example Saga.mkv'), [2])
+  assert.deepEqual(seasonalWantedFileSelection([path], [1]).selectedFileIndexes, [0])
+})
+
+ok('unbracketed root extra lists preserve explicit ordinary season files only', () => {
+  for (const root of ['Example Saga S1 + S2 + OVA + Movie [BD 1080p]', 'Example Saga (2008) + OVA [BD 1080p]']) {
+    assert.deepEqual(episodesFromFileName(`${root}/Example Saga S01E01.mkv`), [1])
+    assert.deepEqual(episodesFromFileName(`${root}/OVA/Example Saga S01E01.mkv`), [])
+    assert.deepEqual(episodesFromFileName(`${root}/Example Saga OVA S01E01.mkv`), [])
+  }
+  for (const root of ['Example Saga + OVA + Unknown', 'Example Saga (OVA + Unknown)', 'Example Saga OVA + Movie']) {
+    assert.deepEqual(episodesFromFileName(`${root}/Example Saga S01E01.mkv`), [])
+  }
+  assert.deepEqual(episodesFromFileName('Example Saga + OVA [BD]/Example Saga - 01.mkv'), [])
+  assert.deepEqual(episodesFromFileName('Example Saga + OVA/Example Saga S00E01.mkv'), [])
+  const title = 'Example Saga (2008) + OVA'
+  const target = tgt({ anilistId: 1, year: 2008, nextEpisode: 1, format: 'TV', seasonHint: 1,
+    titles: ['Example Saga'], rawSearchTitles: ['Example Saga'],
+    relatedTitles: [{ id: 2, format: 'OVA', titles: ['Example Saga OVA'] }] })
+  const manifest = { infoHash: 'a'.repeat(40), name: title, files: [
+    { path: `${title}/Example Saga S01E01.mkv`, length: 1000 },
+    { path: `${title}/OVA/Example Saga OVA - 01.mkv`, length: 1000 }
+  ] }
+  const delivery = seasonalManifestDeliverySelection(target, title, manifest, { resolvedEpisode: 1 })
+  assert.deepEqual(seasonalWantedFileSelection(manifest.files.map(file => file.path), [1], { seasonHint: 1 }).selectedFileIndexes, [0])
+  // Parsing an ordinary episode is not permission to waive unresolved bundle identity.
+  assert.deepEqual(delivery.selectedFileIndexes, [])
+  assert.equal(delivery.wholePackFallback, false)
+})
+
 ok('ordinary delivery excludes dedicated credits directories without inventing a season', () => {
   const credits = ['NC/NCED/01 - Wind.mkv', 'NC/NCOP/01 - R★O★C★K★S.mkv',
     'OP/Show - 01.mkv', 'ED/Show - 01.mkv']
@@ -13955,6 +13992,29 @@ ok('ordinary delivery excludes dedicated credits directories without inventing a
   }
   assert.deepEqual(seasonalWantedFileSelection(['OP/Show - 01.mkv'], [1],
     { extrasTarget: true }).selectedFileIndexes, [0])
+})
+
+await okAsync('alternate TV cuts cannot borrow the original series catalog identity', async () => {
+  const target = tgt({ titles: ['Re:Zero kara Hajimeru Isekai Seikatsu'],
+    rawSearchTitles: ['Re:Zero kara Hajimeru Isekai Seikatsu'], format: 'TV',
+    nextEpisode: 1, latestAired: 25, seasonHint: 1 })
+  for (const label of ["Director's Cut", 'Director’s Cut', 'Directors.Cut', 'Re-Edit', 'Shin Henshuu-ban']) {
+    const title = `[Group] Re:Zero kara Hajimeru Isekai Seikatsu S01 ${label} 01 [1080p]`
+    const parsed = await parseReleaseTitle(title)
+    for (const seadex of [false, true]) {
+      const result = await resolveReleaseToTarget(parsed, target, { releaseTitle: title, seadex })
+      assert.equal(result.ok, false, title)
+      if (seadex) assert.equal(result.reason, 'alternate_cut', title)
+    }
+    const own = { ...target, titles: [`Re:Zero kara Hajimeru Isekai Seikatsu ${label}`] }
+    assert.notEqual((await resolveReleaseToTarget(parsed, own, { releaseTitle: title, seadex: true })).reason, 'alternate_cut')
+  }
+  for (const title of [
+    '[Directors Cut Subs] Re:Zero kara Hajimeru Isekai Seikatsu S01E01 [1080p]',
+    '[Group] Re:Zero kara Hajimeru Isekai Seikatsu S01 (Original Version + Director\'s Cut) [1080p]',
+    '[Group] Re:Zero kara Hajimeru Isekai Seikatsu S01 (Director\'s Cut + Broadcast Version) [1080p]'
+  ]) assert.notEqual((await resolveReleaseToTarget(await parseReleaseTitle(title), target,
+    { releaseTitle: title, seadex: true })).reason, 'alternate_cut', title)
 })
 
 console.log(`\n${passed} assertions passed`)

@@ -380,9 +380,9 @@ The full report and seasonal suites are running on the frozen next revision.
 
 ### Independent checkpoint and next revision
 
-The stopped519dbcb2 run retained75 probes:71 completed source collections and4 retryable
-source failures. Independent report:41 certified selections,23 unproven file proofs,
-4 contradicted proofs,1 unsafe torrent and1 unavailable seeder-finality measurement.
+The stopped 519dbcb2 run retained 75 probes: 71 completed source collections and 4 retryable
+source failures. Independent report: 41 certified selections, 23 unproven file proofs,
+4 contradicted proofs, 1 unsafe torrent and 1 unavailable seeder-finality measurement.
 Picker, transport, runtime inputs, cache isolation and target-source replay had zero
 integrity failures. The sole file-proof replay mismatch was AoT's valid exact-hash
 response explicitly declaring anidb_aid:null. That now means unavailable corroboration,
@@ -390,8 +390,73 @@ with wrong hashes, missing fields and wrong ID types still invalid. Focused cata
 report tests pass. Human output now separates replay mismatches from readiness failures.
 
 The next snapshot also fixes Mirai's mixed Season+OVA directory selection, rejects
-unowned trailing spin-off titles (the saved Nanatsu pool now selects the original24-episode
-series), and proves FoodWars, MHA4 and Charlotte through the actual selector.645 seasonal
-checks and actual downloader integration pass. All159 full report checks passed before
+unowned trailing spin-off titles (the saved Nanatsu pool now selects the original 24-episode
+series), and proves FoodWars, MHA4 and Charlotte through the actual selector. 645 seasonal
+checks and actual downloader integration pass. All 159 full report checks passed before
 these final bounded grammar fixes; focused reference/deadline regressions cover the
 subsequent source/report change.
+
+## General verified selection and paired A/B
+
+Following the request to fix the picker generally, AutoGrab now ranks the discovery
+pool, inspects metadata, verifies the requested episode, and tries another candidate
+when eligibility is not proved. At most three distinct hashes are inspected. Exclusions
+are local to the request; neither a temporary outage nor an episode-specific rejection
+blacklists the torrent globally. Multi-season packs remain eligible through their exact
+selected episode. NZB delivery remains with its existing external downloader.
+
+`verifiedSelection.js` and `candidateInspection.js` are shared by production and the
+benchmark. The Electron worker obtains metadata without requesting media pieces,
+returns hash-checked bytes for staging, and retains the independent final file gate.
+Temporary metadata torrents cannot be adopted as normal download stores. Accepted,
+worker-fetched catalog receipts are reused for the exact normalized target and hash
+for up to five minutes, avoiding a second network dependency during staging.
+
+The new report profile preserves the original search winner and independently replays
+every inspection and replacement from the original candidate pool. It rejects omitted,
+reordered or fabricated attempts and stops at the first verified delivery. Historical
+single-pick profiles remain explicitly separate.
+
+The final paired test uses the first 100 saved entries from pinned baseline `59b11962`
+in `mal-top-deadline-v8`. Both arms use identical discovery pools, targets and runtime
+cache snapshots. A preserves the original result; B runs the new picker and bounded
+inspection. All B source digests stayed unchanged during the comparison.
+
+| Paired result | Before | After |
+| --- | ---: | ---: |
+| Verified file selections, 100 entries | 64 | 86 |
+| Verified selections with healthy discovery, 99 entries | 64 | 85 |
+| Previously verified entries regressed | — | 0 |
+
+Seventeen gains required alternate candidates, three came from verifier improvements,
+and two from delivery selection or new evidence for the same hash. None of the original
+contradicted selections became verified merely by applying the updated oracle. Fourteen
+entries remain unaccepted after three attempts. One additional entry has a valid file
+proof but incomplete discovery. This paired diagnostic is not full certification.
+
+Artifacts: `.local/downloads/picker-ab-deadline-v8-final100/ab-summary.json`,
+`analysis.json`, and complete per-attempt receipts in `attempts/`. The earlier 75-entry
+pilot used an older baseline and must not be substituted for this final comparison.
+
+B took 258.287 seconds wall time, 166.703 seconds process CPU and 64.158 seconds summed
+HTTP time over 93 requests. Saved metadata was reused. This measures replay and extra
+inspection work, not a controlled before/after measurement of live discovery speed.
+
+The final baseline stopped after 104 probes. Its independent report found 63 certified
+selections from 103 healthy collections, 28 unproven file proofs, eight contradicted
+proofs, one unsafe manifest and three unproven operational-finality measurements
+(categories can overlap). All source, picker and file-proof replay integrity checks
+passed. The full 10,000-entry goal remains unfinished.
+
+Across those 104 searches Tsukihime and TokyoTosho were skipped every time, with zero
+network calls or elapsed host time. Removing them saves nothing in this sample.
+AnimeTosho supplied 19,211 pre-deduplication rows with median host time 3.311 seconds;
+Nyaa supplied 13,338 with median 5.206 seconds. AnimeTosho's archive route contributed
+2,053 parsed rows across 95 calls, median 88 ms, without failure. These are overlapping
+per-target counts, not globally unique source contributions. The archive remains useful.
+
+Validation: 648 seasonal assertions and downstream verifier/payload/cache tests;
+171 full report assertions plus 17 focused retry assertions; native metadata and
+preload RPC tests (including no media-piece requests and cleanup races); catalog-cache
+tests; byte-for-byte local delivery integration; production webpack compilation without
+minification. The full packaged installer was not built.

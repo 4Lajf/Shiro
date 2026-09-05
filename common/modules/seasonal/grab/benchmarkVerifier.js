@@ -177,7 +177,9 @@ function identityKeyForTarget (value, target) {
   // Preserve title-owned years (remake identity), normalize their parentheses, and
   // allow a matching metadata year beside an otherwise yearless literal alias.
   let title = String(value || '').replace(/\(((?:19|20)\d{2})\)/g, '$1')
-  if (sourceBoundTargets.has(target)) title = title.replace(/\b(?:ven|vosten|vostfr)\b/gi, ' ')
+  // Exact source binding also permits the standard wo/o romanization of the
+  // Japanese particle; the rest of the literal title must still match.
+  if (sourceBoundTargets.has(target)) title = title.replace(/\b(?:ven|vosten|vostfr)\b/gi, ' ').replace(/\bwo\b/gi, 'o')
   const year = Number(target?.year)
   if (year >= 1900 && year <= 2100 && !targetTitleOwnsYear(year, target)) {
     title = title.replace(new RegExp(`\\b${year}\\b`, 'g'), ' ')
@@ -190,8 +192,12 @@ function sourceSceneIdentity (value, target) {
   if (!sourceBoundTargets.has(target)) return title
   const stem = title.replace(/\.(?:mkv|mp4|webm)$/i, '')
   const scene = /^(.*?)\.(S\d{1,2}(?:E\d{1,3})?)\.(.+)-([A-Za-z0-9]+)$/i.exec(stem)
+  // Join dotted codec names and separate audio channel suffixes before the
+  // scene separators are tokenized (H.265, Opus2.0, FLAC2.0).
+  const technical = scene?.[3].replace(/\bH\.(26[45])\b/gi, 'h$1')
+    .replace(/\b(Opus|FLAC|AAC|AC3|EAC3|DDP)(\d)/gi, '$1 $2').replace(/\./g, ' ')
   if (!scene || bracketNamesSeparateWork(scene[4]) || bracketMatchesRelatedTitle(scene[4], target) ||
-      !isTechnicalBracketContent(scene[3].replace(/\./g, ' '))) return title
+      !isTechnicalBracketContent(technical)) return title
   return scene[1].replace(/\./g, ' ') + ' ' + scene[2]
 }
 

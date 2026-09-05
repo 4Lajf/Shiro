@@ -101,8 +101,11 @@ export function classifyProbeGates (probe) {
   const pickBlock = probe?.productionSelection
   const pickOk = !!pickBlock?.ok && !!pickBlock?.selected
   if (!pickOk) {
+    const deliveryAttempts = pickBlock?.deliverySelection?.attempts
+    const unresolvedDelivery = Array.isArray(deliveryAttempts) &&
+      deliveryAttempts.some(attempt => attempt.decision === 'unproven')
     return {
-      outcome: 'failed',
+      outcome: unresolvedDelivery ? 'unproven' : 'failed',
       accept: 'pass',
       pick: 'fail',
       title: 'skip',

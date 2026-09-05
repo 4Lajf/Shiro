@@ -116,6 +116,8 @@ const CERTIFIED_MAL_USER_VIEWER_SOURCE = 'myanimelist+anizip+anilist'
 const CERTIFIED_LIST_STATUSES = new Set(['CURRENT', 'REPEATING', 'PAUSED', 'COMPLETED', 'PLANNING', 'DROPPED'])
 const STRICT_AUTOGRAB_POLICY_MODE = 'catalog_stress_picker_replay'
 const STRICT_AUTOGRAB_PROFILE_VERSION = 'all_content_serial_picker_v1'
+const VERIFIED_AUTOGRAB_PROFILE_VERSION = 'all_content_verified_selection_v2'
+const supportedStrictProfile = value => [STRICT_AUTOGRAB_PROFILE_VERSION, VERIFIED_AUTOGRAB_PROFILE_VERSION].includes(value)
 const STRICT_AUTOGRAB_LEDGER = 'neutral'
 const STRICT_AUTOGRAB_REPLAY_VERSION = 'strict-autograb-replay-v8'
 const STRICT_AUTOGRAB_TRANSPORT_VERSION = 'strict-autograb-transport-v8'
@@ -456,7 +458,7 @@ function currentSourceProvenanceIssues (dir, librarySha256) {
   if (manifest?.strictAutograbDeliveryScope !== 'fresh_isolated_streamed_stage_v1') {
     issues.push('run_manifest_strict_delivery_scope_mismatch')
   }
-  if (manifest?.strictAutograbProfileVersion !== STRICT_AUTOGRAB_PROFILE_VERSION) {
+  if (!supportedStrictProfile(manifest?.strictAutograbProfileVersion)) {
     issues.push('run_manifest_strict_profile_version_mismatch')
   }
   if (manifest?.strictAutograbReplayVersion !== STRICT_AUTOGRAB_REPLAY_VERSION) {
@@ -545,7 +547,7 @@ function strictRunManifestEvidence (dir, librarySha256, librarySchemaVersion) {
   if (manifest?.strictAutograbDeliveryScope !== 'fresh_isolated_streamed_stage_v1') {
     issues.push('run_manifest_strict_delivery_scope_mismatch')
   }
-  if (manifest?.strictAutograbProfileVersion !== STRICT_AUTOGRAB_PROFILE_VERSION) {
+  if (!supportedStrictProfile(manifest?.strictAutograbProfileVersion)) {
     issues.push('run_manifest_strict_profile_version_mismatch')
   }
   if (manifest?.strictAutograbReplayVersion !== STRICT_AUTOGRAB_REPLAY_VERSION) {
@@ -2004,7 +2006,7 @@ function strictAutograbPolicyIssues (policy) {
   const issues = []
   const canonical = canonicalStrictAutograbPolicy()
   if (policy.mode !== STRICT_AUTOGRAB_POLICY_MODE) issues.push('policy_mode_invalid')
-  if (policy.profileVersion !== STRICT_AUTOGRAB_PROFILE_VERSION) issues.push('policy_profile_version_invalid')
+  if (!supportedStrictProfile(policy.profileVersion)) issues.push('policy_profile_version_invalid')
   if (!sameJson(policy.workload, canonical.workload)) issues.push('policy_workload_not_canonical')
   if (policy.ledger !== STRICT_AUTOGRAB_LEDGER) issues.push('policy_ledger_not_neutral')
   if (policy.groupAffinity !== 'neutral') issues.push('policy_group_affinity_not_neutral')
@@ -2871,7 +2873,7 @@ function stablePickerEvidence (value) {
  * fall back to stored picker output.
  */
 async function replayStrictPicker (candidatePool, target, selection, cacheEvidence) {
-  if (!Array.isArray(candidatePool) || !isRecord(target) || !isRecord(selection) ||
+  if (!Array.isArray(candidatePool) || !isRecord(target) || (selection != null && !isRecord(selection)) ||
       !isRecord(cacheEvidence) || !isRecord(cacheEvidence.relationsArtifact) ||
       !isRecord(cacheEvidence.curatedSizeSnapshot)) {
     return { kind: 'unproven', issues: ['picker_replay_inputs_malformed'] }
@@ -2979,6 +2981,7 @@ async function replayStrictPicker (candidatePool, target, selection, cacheEviden
   if (attemptedFetches) return { kind: 'unproven', issues: [`picker_replay_unexpected_hydration_fetch:${attemptedFetchUrl || 'unknown'}`] }
   if (replayError || !isRecord(result)) return { kind: 'unproven', issues: ['picker_replay_execution_failed'] }
 
+  if (selection == null) return { kind: 'ok', issues: [], result }
   const issues = []
   const replayOk = result.ok === true
   if (selection.ok !== replayOk) issues.push('picker_replay_selection_outcome_mismatch')
@@ -3004,6 +3007,128 @@ async function replayStrictPicker (candidatePool, target, selection, cacheEviden
     issues.push('picker_replay_unexpected_selection')
   }
   return issues.length ? { kind: 'mismatch', issues } : { kind: 'ok', issues: [] }
+}
+
+// Retry receipts are a distinct profile. Historical single-pick probes retain their
+// original interpretation and can never acquire retry certification implicitly.
+function initialDeliverySelection (selection, replay) {
+  const first = selection?.deliverySelection?.attempts?.[0]
+  if (!first) return selection?.selected != null
+    ? { ...selection, ok: true, reason: null, pick: replay?.cascade?.pick, skips: replay?.cascade?.skips } : selection
+  return { ...selection, ...first, ok: true, reason: null, skips: replay?.cascade?.skips }
+}
+
+async function replayDeliveryInspection (record, selected, target, replay, progressDir) {
+  const issues = []
+  if (!isRecord(record)) return { issues: ['delivery_inspection_missing'] }
+  issues.push(...selectedPostCascadeTransportIssues(record, selected, target, replay),
+    ...selectedMetadataResolverIssues(record, selected, progressDir))
+  if (!record.manifest) {
+    // A failed resolver is admissible evidence of an unproven attempt, never
+    // grounds for rejecting the candidate globally.
+    if (record.fetchStatus === 'fetched' || record.verification?.verdict !== 'unavailable') issues.push('delivery_unavailable_inspection_invalid')
+    return { issues, decision: 'unproven', reason: 'delivery_unavailable' }
+  }
+  if (record.fetchStatus !== 'fetched' || !String(record.source || '').trim() ||
+      record.manifestSha256 !== sha256(JSON.stringify(record.manifest))) issues.push('delivery_manifest_receipt_invalid')
+  const evidence = await replayTorrentEvidence(progressDir, record)
+  if (!evidence.ok) issues.push(`delivery_torrent_evidence_${evidence.issue}`)
+  const reference = record.catalogReference ?? null
+  if (reference) {
+    const ordinary = seasonalManifestDeliverySelection(target, selected.title || '', record.manifest, {
+      candidateGuid: selected.guid, resolvedEpisode: selected.matchedEpisode, fileIndexHints: deliveryFileIndexHintsForCandidate(selected)
+    })
+    const videos = record.manifest.files.flatMap((file, index) => isVideoFilePath(file.path || file.name || '') ? [index] : [])
+    const ordinaryProof = verifyBenchmarkTorrentManifest(selected, target, record.manifest,
+      standaloneCatalogReferenceEligible(selected, target, record.manifest) ? { selectedFileIndexes: videos } : ordinary)
+    const bodyKey = reference.version === ANIMETOSHO_CATALOG_REFERENCE_VERSION ? 'json' : 'html'
+    const cap = bodyKey === 'json' ? ANIMETOSHO_CATALOG_REFERENCE_MAX_BYTES : CATALOG_REFERENCE_MAX_BYTES
+    const fetched = reference.status === 'fetched'
+    const validBody = fetched ? typeof reference[bodyKey] === 'string' && Buffer.byteLength(reference[bodyKey]) <= cap && sha256(reference[bodyKey]) === reference.sha256
+      : reference.status === 'unavailable' && /^(?:http_\d{3}|body_unavailable|too_large|timeout_or_aborted|fetch_failed)$/.test(reference.reason)
+    if (!needsCatalogReference(selected, target, record.manifest, ordinaryProof) || !validBody ||
+        !exactObjectKeys(reference, fetched ? ['version', 'url', 'status', bodyKey, 'sha256'] : ['version', 'url', 'status', 'reason']) ||
+        ![CATALOG_REFERENCE_VERSION, ANIMETOSHO_CATALOG_REFERENCE_VERSION].includes(reference.version) ||
+        readCatalogReference(reference, selected, target, record.manifest)?.status === 'invalid') issues.push('delivery_catalog_receipt_invalid')
+  }
+  const delivery = seasonalManifestDeliverySelection(target, selected.title || '', record.manifest, {
+    candidateGuid: selected.guid, resolvedEpisode: selected.matchedEpisode, fileIndexHints: deliveryFileIndexHintsForCandidate(selected), catalogReference: reference
+  })
+  if (!sameJson(record.deliveryPlan, delivery.deliveryPlan) || !sameJson(record.deliverySelectedFileIndexes, delivery.selectedFileIndexes) ||
+      record.deliveryWholePackFallback !== delivery.wholePackFallback || record.deliveryUsedFileIndexHint !== !!delivery.usedFileIndexHint ||
+      (record.deliveryFileIndexHintStatus ?? null) !== (delivery.fileIndexHintStatus ?? null)) issues.push('delivery_selection_receipt_mismatch')
+  const proof = verifyBenchmarkTorrentManifest(selected, target, record.manifest, { ...delivery, catalogReference: reference })
+  if (!sameVerificationEvidence(record.verification, proof) || torrentSafetyEvidenceIssues(proof.torrentSafety).length) issues.push('delivery_verification_receipt_mismatch')
+  const decision = proof.verdict === 'contradicted' || proof.torrentSafety?.verdict === 'rejected' ? 'rejected'
+    : proof.verdict === 'verified' && delivery.selectedFileIndexes?.length > 0 && delivery.wholePackFallback !== true ? 'accepted' : 'unproven'
+  const reason = decision === 'accepted' ? 'verified_delivery' : decision === 'rejected'
+    ? proof.torrentSafety?.verdict === 'rejected' ? 'unsafe_torrent' : 'contradicted_delivery'
+    : proof.verdict === 'unavailable' ? 'delivery_unavailable' : 'delivery_unproven'
+  return { issues, decision, reason }
+}
+
+async function replayVerifiedDeliverySelection (selection, replay, target, cacheEvidence, progressDir) {
+  const ledger = selection.deliverySelection
+  if (!exactObjectKeys(ledger, ['version', 'initialSelectedCandidateIndex', 'attempts', 'finalAttemptIndex', 'reason']) ||
+      ledger.version !== 'verified-selection-v1' || !Array.isArray(ledger.attempts) || ledger.attempts.length > 3) return ['delivery_ledger_invalid']
+  const pool = replay.cascade.candidatePool
+  const deliveryHash = candidate => {
+    const hash = String(candidate?.infoHash || '').trim().toLowerCase()
+    return /^[a-f0-9]{40}$/.test(hash) ? hash : null
+  }
+  const excluded = new Set()
+  let accepted = null
+  if (ledger.attempts.length === 0 && selection.selected != null) {
+    const initial = await replayStrictPicker(pool, target, null, cacheEvidence)
+    if (initial.kind !== 'ok') return initial.issues
+    return initial.result.ok && !deliveryHash(initial.result.item) && selection.ok === false && ledger.finalAttemptIndex === null &&
+      ledger.reason === 'invalid_candidate_hash' && selectedPoolCandidateMatches(initial.result.item, pool[ledger.initialSelectedCandidateIndex]) &&
+      selection.selectedCandidateIndex === ledger.initialSelectedCandidateIndex
+      ? [] : ['delivery_attempt_omitted']
+  }
+  for (let index = 0; index < ledger.attempts.length; index++) {
+    const attempt = ledger.attempts[index]
+    if (!isRecord(attempt) || !Number.isInteger(attempt.selectedCandidateIndex)) return ['delivery_attempt_invalid']
+    const original = pool[attempt.selectedCandidateIndex]
+    const hash = deliveryHash(attempt.selected)
+    if (!hash || excluded.has(hash) || !sameJson(attempt.selected?.strictCandidateInput, original) ||
+        !selectedOutputMatchesStrictInput(attempt.selected, original)) return ['delivery_attempt_candidate_mismatch']
+    if (index === 0 && (ledger.initialSelectedCandidateIndex !== attempt.selectedCandidateIndex ||
+        !sameJson(attempt.pick, replay.cascade.pick))) return ['delivery_initial_pick_mismatch']
+    const remaining = index === 0 ? pool : pool.filter(item => {
+      const candidateHash = deliveryHash(item)
+      return candidateHash && !excluded.has(candidateHash)
+    })
+    const picker = await replayStrictPicker(remaining, target, null, cacheEvidence)
+    if (picker.kind !== 'ok') return picker.issues
+    const result = picker.result
+    if (!result.ok || !selectedPoolCandidateMatches(result.item, original) ||
+        !sameJson(result.pick?.winner, attempt.pick?.winner) ||
+        !sameJson(stablePickerEvidence(result.skips || []), stablePickerEvidence(attempt.skips || []))) return ['delivery_repick_mismatch']
+    const inspection = await replayDeliveryInspection(attempt.selectedFileVerification, attempt.selected, target, replay, progressDir)
+    if (inspection.issues.length) return inspection.issues
+    if (attempt.decision !== inspection.decision || attempt.reason !== inspection.reason) return ['delivery_decision_mismatch']
+    excluded.add(hash)
+    if (inspection.decision === 'accepted') {
+      accepted = index
+      if (index !== ledger.attempts.length - 1) return ['delivery_continued_after_accepted']
+    }
+  }
+  if (ledger.finalAttemptIndex !== accepted || selection.ok !== (accepted !== null)) return ['delivery_final_attempt_mismatch']
+  const last = ledger.attempts.at(-1)
+  if (last && (!sameJson(selection.selected, last.selected) || selection.selectedCandidateIndex !== last.selectedCandidateIndex ||
+      !sameJson(selection.pick, last.pick) || !sameJson(selection.selectedFileVerification, last.selectedFileVerification))) return ['delivery_final_receipt_mismatch']
+  if (accepted !== null) return ledger.reason === 'verified_delivery' ? [] : ['delivery_reason_mismatch']
+  if (ledger.attempts.length === 3) return ledger.reason === 'delivery_attempt_limit' ? [] : ['delivery_reason_mismatch']
+  const remaining = pool.filter(item => {
+    const hash = deliveryHash(item)
+    return hash && !excluded.has(hash)
+  })
+  if (!remaining.length) return ledger.reason === (last ? 'candidate_pool_exhausted' : 'no_valid_candidates') ? [] : ['delivery_reason_mismatch']
+  const next = await replayStrictPicker(remaining, target, null, cacheEvidence)
+  if (next.kind !== 'ok') return next.issues
+  if (next.result.ok) return ['delivery_attempt_omitted']
+  return ledger.reason === (next.result.reason || 'no_acceptable_release') ? [] : ['delivery_reason_mismatch']
 }
 
 function strictCascadeReplayIssues (replay, selection, targetId, runtimeClock) {
@@ -4581,6 +4706,12 @@ for (const entry of entries) {
     ]
   }
   if (sourceHealthReplay.verdict !== 'healthy' || sourceFailureDeclared || sourceHealthReplay.issues.length) {
+    if (row.productionSelection?.deliverySelection?.attempts?.length) {
+      summary.integrity.sourceHealthMismatchIds.push(id)
+      summary.integrity.strictReplayIssues[String(id)] = [
+        ...(summary.integrity.strictReplayIssues[String(id)] || []), 'delivery_attempts_after_unproven_source'
+      ]
+    }
     // An outage does not excuse a malformed trace. Validate the transport before
     // keeping this row outside matcher denominators, just as for completed searches.
     const transportIssues = strictTransportTraceIssues(row.strictReplay?.transport, id)
@@ -4618,6 +4749,8 @@ for (const entry of entries) {
   summary.byRank[band].eligible++
   const target = row.targetSnapshot
   const selection = row.productionSelection
+  const verifiedDeliveryProfile = row.benchmarkPolicy?.profileVersion === VERIFIED_AUTOGRAB_PROFILE_VERSION
+  const initialSelection = verifiedDeliveryProfile ? initialDeliverySelection(selection, row.strictReplay) : selection
   let effectiveTarget = target
   const targetEvidenceReplay = target ? replayTargetEvidence(target, entry, {
     shortTitleYearsSource: args.requireCurrentSource
@@ -4644,13 +4777,14 @@ for (const entry of entries) {
 
   const selectionShapeValid = isRecord(selection) &&
     selection.picker === STRICT_CASCADE_PICKER &&
-    selection.policy === STRICT_AUTOGRAB_PROFILE_VERSION
+    supportedStrictProfile(selection.policy) && selection.policy === row.benchmarkPolicy?.profileVersion &&
+    (verifiedDeliveryProfile ? isRecord(selection.deliverySelection) || selection.ok === false && selection.selected == null : selection.deliverySelection == null)
   if (!selectionShapeValid) summary.integrity.missingSelectionIds.push(id)
 
   if (!isRecord(row.strictReplay)) {
     summary.integrity.missingStrictReplayIds.push(id)
   } else {
-    const replayIssues = strictCascadeReplayIssues(row.strictReplay, selection, id, manifestRuntimeClock)
+    const replayIssues = strictCascadeReplayIssues(row.strictReplay, initialSelection, id, manifestRuntimeClock)
     if (replayIssues.cascade.length) {
       summary.integrity.strictReplayCascadeMismatchIds.push(id)
       summary.integrity.strictReplayIssues[String(id)] = replayIssues.cascade
@@ -4734,7 +4868,7 @@ for (const entry of entries) {
     summary.integrity.selectionPickerTraceMismatchIds.push(id)
     continue
   }
-  const pickerReplay = await replayStrictPicker(pool, effectiveTarget, selection, {
+  const pickerReplay = await replayStrictPicker(pool, effectiveTarget, initialSelection, {
     relationsArtifact: strictRelationsArtifact.artifact,
     curatedSizeSnapshot: row.strictReplay.runtimeCache.curatedSize.snapshot
   })
@@ -4745,6 +4879,22 @@ for (const entry of entries) {
     ids.push(id)
     summary.integrity.strictPickerReplayIssues[String(id)] = pickerReplay.issues
     continue
+  }
+  if (verifiedDeliveryProfile && selection.deliverySelection) {
+    const deliveryIssues = await replayVerifiedDeliverySelection(selection, row.strictReplay, effectiveTarget, {
+      relationsArtifact: strictRelationsArtifact.artifact,
+      curatedSizeSnapshot: row.strictReplay.runtimeCache.curatedSize.snapshot
+    }, args.dir)
+    if (deliveryIssues.length) {
+      summary.integrity.strictPickerReplayMismatchIds.push(id)
+      summary.integrity.strictPickerReplayIssues[String(id)] = deliveryIssues
+      continue
+    }
+    if (!selection.ok) {
+      summary.counts.noSelection++
+      summary.byRank[band].noSelection++
+      continue
+    }
   }
   if (!selection.ok) {
     if (selection.selected != null || selection.selectedFileVerification != null || selection.verification != null) {

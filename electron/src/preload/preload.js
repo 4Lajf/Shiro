@@ -11,6 +11,36 @@ let _portRequest = null
 let _portRequestEpoch = 0
 let _portRequestListener = null
 let _portRequestReject = null
+let _inspectionSequence = 0
+const _inspections = new Map()
+
+function inspectSeasonalCandidate (request) {
+  const id = `inspection-${Date.now()}-${++_inspectionSequence}`
+  return new Promise((resolve, reject) => {
+    const timer = setTimeout(() => {
+      if (!_inspections.delete(id)) return
+      _port?.postMessage({ type: 'cancel_seasonal_inspection', data: { id } })
+      reject(new Error('Torrent candidate inspection timed out'))
+    }, 100_000)
+    _inspections.set(id, { resolve, reject, timer })
+    _portReady.then(() => {
+      if (!_inspections.has(id)) return
+      try { _port.postMessage({ type: 'inspect_seasonal_candidate', data: { id, request } }) } catch (error) {
+        clearTimeout(timer)
+        _inspections.delete(id)
+        reject(error)
+      }
+    })
+  })
+}
+
+addListener('seasonal_inspection_done', ({ id, result, error }) => {
+  const pending = _inspections.get(id)
+  if (!pending) return
+  clearTimeout(pending.timer)
+  _inspections.delete(id)
+  error ? pending.reject(new Error(error)) : pending.resolve(result)
+})
 
 function addListener(type, callback) {
   if (!listeners[type]) listeners[type] = []
@@ -35,6 +65,12 @@ function once(type, callback) {
 
 function detachPort () {
   const previous = _port
+  for (const [id, pending] of _inspections) {
+    try { previous?.postMessage({ type: 'cancel_seasonal_inspection', data: { id } }) } catch (_) {}
+    clearTimeout(pending.timer)
+    pending.reject(new Error('Torrent worker disconnected during candidate inspection'))
+  }
+  _inspections.clear()
   const previousListener = _portListener
   _portEpoch += 1
   _port = null
@@ -149,6 +185,7 @@ contextBridge.exposeInMainWorld('torrent', {
     listeners['scrape_done'].push(check)
     send('scrape', { id, infoHashes })
   }),
+  inspectSeasonalCandidate,
   stream: (id, hash, magnet, base64) => send('torrent', { id, hash, magnet, base64 }),
   stage: (id, hash, path, episodes, opts) => {
     // Do not let `null` coerce to zero across the bridge. A numeric provider index is not

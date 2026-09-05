@@ -1333,6 +1333,18 @@ async function resolveReleaseToTargetUncached (parsed, target, opts = {}) {
     }
   }
 
+  // An alternate cut can merge/reorder TV episodes while retaining the same catalog id.
+  // Reject its listing before staging, including curated rows. An explicit collection
+  // containing the original/broadcast version can still reach the per-file selector.
+  if (['TV', 'TV_SHORT'].includes(String(target.format || '').toUpperCase())) {
+    const cut = /\b(?:director['’]?s?[\s._-]+cut|re[\s._-]*edit(?:ed)?|shin[\s._-]+henshuu?[\s._-]*ban)\b/i
+    const ownsCut = [...titles, ...(target.rawSearchTitles || [])].some(title => cut.test(String(title)))
+    const line = String(fileName || rawTitle).replace(/^\s*\[[^\]]+\]/, ' ')
+    const includesOriginal = /\b(?:original|broadcast|tv)[\s._-]+(?:cut|version)\b\s*(?:\+|&|and)\s*/i.test(line) ||
+      /(?:\+|&|and)\s*(?:original|broadcast|tv)[\s._-]+(?:cut|version)\b/i.test(line)
+    if (!ownsCut && cut.test(line) && !includesOriginal) return { ok: false, reason: 'alternate_cut' }
+  }
+
   // SeaDex rows are curated by AniList id, so the title-only derivative and era checks do
   // not apply to them.
   if (!seadex) {

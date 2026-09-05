@@ -127,7 +127,7 @@ function fixtureRelationsSourceText () {
   return `${lines.join('\n')}\n`
 }
 
-function strictPolicy () {
+function strictPolicy (profileVersion = STRICT_POLICY_PROFILE) {
   const settings = JSON.parse(JSON.stringify({
     ...DEFAULT_SEASONAL,
     enabled: true,
@@ -140,7 +140,7 @@ function strictPolicy () {
   }))
   const policy = {
     mode: 'catalog_stress_picker_replay',
-    profileVersion: STRICT_POLICY_PROFILE,
+    profileVersion,
     workload: {
       kind: 'synthetic_catalog_stress',
       targetEpisode: 1,
@@ -183,7 +183,7 @@ function strictRunManifest (libraryPath, policy = strictPolicy(), runtimeClock =
   const immutable = {
     version: 'benchmark-run-v9',
     scope: STRICT_SCOPE,
-    strictAutograbProfileVersion: STRICT_POLICY_PROFILE,
+    strictAutograbProfileVersion: policy.profileVersion,
     strictAutograbReplayVersion: STRICT_REPLAY_VERSION,
     strictAutograbTransportVersion: STRICT_TRANSPORT_VERSION,
     strictAutograbDeliveryScope: 'fresh_isolated_streamed_stage_v1',
@@ -1786,7 +1786,56 @@ function reportFileProof (tamper, opts = {}) {
       selectedFileVerification: fileRecord
     }
     const candidatePool = [candidateInput]
-    const policy = strictPolicy()
+    const policy = strictPolicy(opts.verifiedDelivery ? 'all_content_verified_selection_v2' : STRICT_POLICY_PROFILE)
+    if (opts.verifiedDelivery) {
+      selection.policy = policy.profileVersion
+      selection.deliverySelection = {
+        version: 'verified-selection-v1', initialSelectedCandidateIndex: 0,
+        attempts: [{ selected: structuredClone(selected), selectedCandidateIndex: 0, pick: structuredClone(selection.pick),
+          skips: [], selectedFileVerification: structuredClone(fileRecord), decision: 'accepted', reason: 'verified_delivery' }],
+        finalAttemptIndex: 0, reason: 'verified_delivery'
+      }
+    }
+    let initialSelection = selection
+    if (opts.verifiedRetry) {
+      const unsafeInfo = bencode.decode(rawTorrent).info
+      unsafeInfo.files.push({ length: 1, path: [Buffer.from('install.exe')] })
+      const unsafeTorrent = toTorrentFile({ info: unsafeInfo })
+      const unsafeHash = createHash('sha1').update(bencode.encode(unsafeInfo)).digest('hex')
+      const first = JSON.parse(JSON.stringify(selection.deliverySelection.attempts[0]).replaceAll(infoHash, unsafeHash))
+      first.selected.seeders = 20
+      first.selected.strictCandidateInput.seeders = 20
+      first.pick.ranked[0].seeders = 20
+      const record = first.selectedFileVerification
+      record.manifest.files.push({ path: `${torrentName}/install.exe`, length: 1 })
+      record.manifestSha256 = sha256(JSON.stringify(record.manifest))
+      record.torrentSha256 = sha256(unsafeTorrent)
+      record.torrentBytes = unsafeTorrent.byteLength
+      record.torrentEvidencePath = `selected-torrent-metadata/${unsafeHash}-${record.torrentSha256}.torrent`
+      fs.writeFileSync(path.join(dir, ...record.torrentEvidencePath.split('/')), unsafeTorrent)
+      const unsafeDelivery = seasonalManifestDeliverySelection(target, first.selected.title, record.manifest, { candidateGuid: first.selected.guid, resolvedEpisode: first.selected.matchedEpisode })
+      Object.assign(record, { deliveryPlan: unsafeDelivery.deliveryPlan, deliverySelectedFileIndexes: unsafeDelivery.selectedFileIndexes,
+        deliveryWholePackFallback: unsafeDelivery.wholePackFallback, deliveryUsedFileIndexHint: !!unsafeDelivery.usedFileIndexHint,
+        deliveryFileIndexHintStatus: unsafeDelivery.fileIndexHintStatus || null,
+        verification: verifyBenchmarkTorrentManifest(first.selected, target, record.manifest, unsafeDelivery) })
+      first.decision = 'rejected'
+      first.reason = 'unsafe_torrent'
+      candidatePool.unshift(first.selected.strictCandidateInput)
+      selection.selectedCandidateIndex = 1
+      selection.deliverySelection.attempts[0].selectedCandidateIndex = 1
+      selection.deliverySelection.attempts.unshift(first)
+      selection.deliverySelection.finalAttemptIndex = 1
+      initialSelection = { ...selection, ...first }
+    }
+    if (opts.verifiedAllRejected) {
+      selection.deliverySelection.attempts[0].decision = 'rejected'
+      selection.deliverySelection.attempts[0].reason = 'unsafe_torrent'
+      selection.deliverySelection.finalAttemptIndex = null
+      selection.deliverySelection.reason = 'candidate_pool_exhausted'
+      initialSelection = { ...selection, ok: true, reason: null }
+      selection.ok = false
+      selection.reason = 'candidate_pool_exhausted'
+    }
     const row = {
       id: 1,
       benchmarkScope: STRICT_SCOPE,
@@ -1794,9 +1843,10 @@ function reportFileProof (tamper, opts = {}) {
       episode: 1,
       targetSnapshot: target,
       productionSelection: selection,
-      strictReplay: strictReplay(selection, candidatePool),
+      strictReplay: strictReplay(initialSelection, candidatePool),
       status: 'ok'
     }
+    if (opts.verifiedRetry) row.strictReplay.transport.requests[0].parsedItemCount = 2
     const manifest = strictRunManifest(libraryPath, policy)
     row.runManifestFingerprint = manifest.fingerprint
     attachStrictRuntimeArtifacts(row, dir, manifest)
@@ -3442,6 +3492,31 @@ check('a different valid torrent manifest cannot be substituted',
     record.torrentSha256 = sha256(alternate)
     record.torrentBytes = alternate.byteLength
   }).integrity.selectedTorrentEvidenceManifestMismatchIds.includes(1))
+
+check('verified selection profile independently accepts its first delivery',
+  reportFileProof(null, { verifiedDelivery: true }).counts.certifiedSelections === 1)
+check('verified selection rejects an unsafe first swarm and independently accepts the second',
+  reportFileProof(null, { verifiedDelivery: true, verifiedRetry: true }).counts.certifiedSelections === 1)
+const allRejectedReport = reportFileProof(null, { verifiedDelivery: true, verifiedAllRejected: true, dangerousTorrent: true })
+check('exhausted unsafe attempts remain a valid no-selection outcome', allRejectedReport.counts.noSelection === 1 && allRejectedReport.integrity.strictPickerReplayMismatchIds.length === 0)
+for (const [label, mutate] of [
+  ['omitted failed first attempt', ledger => { ledger.attempts.shift(); ledger.initialSelectedCandidateIndex = 1; ledger.finalAttemptIndex = 0 }],
+  ['reordered attempts', ledger => { ledger.attempts.reverse() }],
+  ['relabelled unsafe attempt as unproven', ledger => { ledger.attempts[0].decision = 'unproven'; ledger.attempts[0].reason = 'delivery_unproven' }],
+  ['forged first attempt evidence', ledger => { ledger.attempts[0].selectedFileVerification.torrentSha256 = 'b'.repeat(64) }]
+]) check(`retry proof refuses ${label}`, reportFileProof(({ row }) => mutate(row.productionSelection.deliverySelection), { verifiedDelivery: true, verifiedRetry: true }).counts.certifiedSelections === 0)
+for (const [label, mutate] of [
+  ['missing ledger', selection => { delete selection.deliverySelection }],
+  ['wrong ledger version', selection => { selection.deliverySelection.version = 'future' }],
+  ['omitted first attempt', selection => { selection.deliverySelection.attempts = [] }],
+  ['fabricated candidate index', selection => { selection.deliverySelection.attempts[0].selectedCandidateIndex = 7 }],
+  ['forged rejected decision', selection => { selection.deliverySelection.attempts[0].decision = 'rejected' }],
+  ['continued after a valid first attempt', selection => { selection.deliverySelection.attempts.push(structuredClone(selection.deliverySelection.attempts[0])) }],
+  ['over budget', selection => { selection.deliverySelection.attempts = Array.from({ length: 4 }, () => structuredClone(selection.deliverySelection.attempts[0])) }],
+  ['tampered inspection manifest', selection => { selection.deliverySelection.attempts[0].selectedFileVerification.manifest.files[0].path = 'Wrong Work - 01.mkv' }],
+  ['tampered raw evidence receipt', selection => { selection.deliverySelection.attempts[0].selectedFileVerification.torrentSha256 = 'a'.repeat(64) }],
+  ['incorrect final attempt', selection => { selection.deliverySelection.finalAttemptIndex = null }]
+]) check(`verified delivery refuses ${label}`, reportFileProof(({ row }) => mutate(row.productionSelection), { verifiedDelivery: true }).counts.certifiedSelections === 0)
 
 console.log(`\n${passed} assertions passed`)
 if (failures.length) {

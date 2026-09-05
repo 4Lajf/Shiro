@@ -8,7 +8,7 @@ import { settings } from '@/modules/settings.js'
 import { SEASONAL } from '@/modules/bridge.js'
 import { getSeasonalSettings } from '../settings.js'
 import { directTorrentMetadataUrls, normalizeTorrentId, selectedTorrentV1InfoHash } from './torrentId.js'
-import { resolveVerifiedTorrentStagePayload } from './torrentPayload.js'
+import { resolveVerifiedTorrentStagePayload, validateTorrentPayloadInfoHash } from './torrentPayload.js'
 import { deliveryFileIndexHintsForCandidate, seasonalDeliveryPlan, seasonalRuntimeProofForCandidate } from './deliveryPlan.js'
 import { toast } from 'svelte-sonner'
 import Debug from 'debug'
@@ -124,7 +124,7 @@ async function waitUntilStaged (hash, api, timeoutMs = STAGE_WAIT_MS) {
  * Stage a candidate into Shiru torrents (or SABnzbd/NZBGet for NZB) and claim ledger on success.
  * @param {{ item: import('./types.js').NyaaItem, target: import('./types.js').GrabTarget, event?: import('./types.js').GrabEvent }} opts
  */
-export async function enqueueCandidate ({ item, target, event, matchedEpisode } = {}) {
+export async function enqueueCandidate ({ item, target, event, matchedEpisode, preparedPayload } = {}) {
   if (!item || !target?.anilistId) {
     const detail = {
       cause: 'missing_candidate',
@@ -249,7 +249,12 @@ export async function enqueueCandidate ({ item, target, event, matchedEpisode } 
       return { ok: false, reason: 'enqueue_failed', detail }
     }
 
-    const resolved = await resolveStagePayload(torrentID, hash, {
+    // Reuse the inspected bytes, not a mutable URL. Recheck their swarm identity at
+    // this boundary; the worker still independently verifies the selected child files.
+    const preparedIdentity = preparedPayload == null ? null : await validateTorrentPayloadInfoHash(preparedPayload, hash)
+    const resolved = preparedIdentity
+      ? { ...preparedIdentity, payload: preparedIdentity.ok ? preparedPayload : '', kind: 'prepared_metadata', error: preparedIdentity.reason }
+      : await resolveStagePayload(torrentID, hash, {
       directUrls: directMetadataUrls,
       trackers,
       title: item.title,

@@ -85,10 +85,6 @@ const {
   verifyBenchmarkCandidate,
   verifyBenchmarkTorrentManifest
 } = await import('../../common/modules/seasonal/grab/benchmarkVerifier.js')
-const {
-  deliveryFileIndexHintsForCandidate,
-  seasonalManifestDeliverySelection
-} = await import('../../common/modules/seasonal/grab/deliveryPlan.js')
 const { default: parseTorrent } = await import('parse-torrent')
 const { DEFAULT_SEASONAL } = await import('../../common/modules/seasonal/defaults.js')
 const { expectedInfoHashMagnet } = await import('../../common/modules/seasonal/grab/torrentPayload.js')
@@ -106,6 +102,8 @@ globalThis.window ??= globalThis
 const strictAutoGrabTransport = createStrictAutoGrabTransport()
 strictAutoGrabTransport.install(globalThis.window)
 const { cascadeSearch, resetHostBreakers } = await import('../../common/modules/seasonal/grab/cascadeSearch.js')
+const { selectVerifiedRelease } = await import('../../common/modules/seasonal/grab/verifiedSelection.js')
+const { inspectCandidateManifest } = await import('../../common/modules/seasonal/grab/candidateInspection.js')
 const { settings: strictNodeAppSettings } = await import('@/modules/settings.js')
 const { resetSeadexCacheForTest } = await import('../../common/modules/anime/seadex.js')
 const {
@@ -284,7 +282,7 @@ const SHORT_TITLE_YEARS_SOURCE = INITIAL_SHORT_TITLE_YEARS.source
 
 // Certified probes run the shipped picker under one explicit synthetic catalog stress profile.
 const STRICT_AUTOGRAB_SCOPE = 'episode_one_catalog_stress_replay_v1'
-const STRICT_AUTOGRAB_PROFILE_VERSION = 'all_content_serial_picker_v1'
+const STRICT_AUTOGRAB_PROFILE_VERSION = 'all_content_verified_selection_v2'
 const STRICT_AUTOGRAB_REPLAY_VERSION = 'strict-autograb-replay-v8'
 const STRICT_AUTOGRAB_DELIVERY_SCOPE = 'fresh_isolated_streamed_stage_v1'
 // This is deliberately a projection rather than a handy display row. The independent
@@ -459,6 +457,7 @@ function parseArgs (argv) {
     includeMusic: false,
     probeIds: '',
     metadataResolverSelftest: false,
+    verifiedSelectionSelftest: false,
     strictRuntimeCacheSelftest: false,
     certifiedLibrarySelftest: false,
     validateCertifiedLibrary: false,
@@ -500,6 +499,7 @@ function parseArgs (argv) {
     else if (a === '--status') out.status = true
     else if (a === '--dry') out.dry = true
     else if (a === '--metadata-resolver-selftest') out.metadataResolverSelftest = true
+    else if (a === '--verified-selection-selftest') out.verifiedSelectionSelftest = true
     else if (a === '--strict-runtime-cache-selftest') out.strictRuntimeCacheSelftest = true
     else if (a === '--certified-library-selftest') out.certifiedLibrarySelftest = true
     else if (a === '--validate-certified-library') out.validateCertifiedLibrary = true
@@ -3013,30 +3013,13 @@ async function verifySelectedTorrentFiles (selected, target, {
   const fetched = dry
     ? { source: 'none', url: null, fetchStatus: 'not_fetched_dry', fetchReason: 'dry_run', manifest: null, manifestSha256: null }
     : await fetchSelectedTorrentManifest(selected, progressDir, { fetchImpl })
-  const { standaloneCatalogReferenceEligible, needsCatalogReference, fetchCatalogReference } = await import('../../common/modules/seasonal/grab/catalogReference.js')
-  const { isVideoFilePath } = await import('../../common/modules/anime/videoFiles.js')
-  const videoIndexes = (fetched.manifest?.files || []).flatMap((file, index) => isVideoFilePath(file.path || file.name || '') ? [index] : [])
-  const ordinaryDelivery = seasonalManifestDeliverySelection(target, selected?.title || '', fetched.manifest, {
-    candidateGuid: selected?.guid,
-    resolvedEpisode: selected?.matchedEpisode,
-    fileIndexHints: deliveryFileIndexHintsForCandidate(selected)
-  })
-  const ordinaryProof = standaloneCatalogReferenceEligible(selected, target, fetched.manifest)
-    ? verifyBenchmarkTorrentManifest(selected, target, fetched.manifest, { selectedFileIndexes: videoIndexes })
-    : verifyBenchmarkTorrentManifest(selected, target, fetched.manifest, ordinaryDelivery)
-  const catalogReference = !dry && needsCatalogReference(selected, target, fetched.manifest, ordinaryProof)
-    ? await fetchCatalogReference(selected, { target, fetchImpl })
-    : null
-  const delivery = seasonalManifestDeliverySelection(target, selected?.title || '', fetched.manifest, {
-    candidateGuid: selected?.guid,
-    catalogReference,
-    resolvedEpisode: selected?.matchedEpisode,
-    fileIndexHints: deliveryFileIndexHintsForCandidate(selected)
+  const inspection = await inspectCandidateManifest(selected, target, fetched.manifest, {
+    matchedEpisode: selected?.matchedEpisode,
+    fetchImpl
   })
   return {
     version: BENCHMARK_FILE_VERIFIER_VERSION,
     source: fetched.source,
-    catalogReference,
     url: fetched.url,
     fetchStatus: fetched.fetchStatus,
     fetchReason: fetched.fetchReason,
@@ -3062,12 +3045,7 @@ async function verifySelectedTorrentFiles (selected, target, {
     torrentEvidencePath: fetched.torrentEvidencePath || null,
     torrentSha256: fetched.torrentSha256 || null,
     torrentBytes: Number.isFinite(fetched.torrentBytes) ? fetched.torrentBytes : null,
-    deliveryPlan: delivery.deliveryPlan,
-    deliverySelectedFileIndexes: delivery.selectedFileIndexes,
-    deliveryWholePackFallback: delivery.wholePackFallback,
-    deliveryUsedFileIndexHint: !!delivery.usedFileIndexHint,
-    deliveryFileIndexHintStatus: delivery.fileIndexHintStatus || null,
-    verification: verifyBenchmarkTorrentManifest(selected, target, fetched.manifest, { ...delivery, catalogReference })
+    ...inspection
   }
 }
 
@@ -3978,7 +3956,7 @@ function strictRelationsTraceSourceV2 (transport, target, context, rawSourceText
 }
 
 /** Execute the shipped AutoGrab cascade under the fixed profile and capture its transport trace. */
-async function strictAutograbCascade (target, { dry = false, progressDir = null, runtimeContext = null } = {}) {
+async function strictAutograbCascade (target, { dry = false, progressDir = null, runtimeContext = null, prepareDelivery = null } = {}) {
   const runId = strictAutoGrabTransport.beginRun({
     targetId: target?.anilistId || null,
     episode: target?.nextEpisode || null,
@@ -3993,6 +3971,7 @@ async function strictAutograbCascade (target, { dry = false, progressDir = null,
   let cascade
   let error = null
   let transport
+  let preparedDelivery = null
   let relationsArtifactState = null
   let captureRelationsArtifact = false
   const artifactContext = runtimeContext && strictSha256(runtimeContext.runManifestFingerprint) &&
@@ -4158,12 +4137,17 @@ async function strictAutograbCascade (target, { dry = false, progressDir = null,
         }
       }
     }
-    strictNodeAppSettings.value = previousGlobalSettings
     let cleanupFailure = null
+    try {
+      if (prepareDelivery) preparedDelivery = await prepareDelivery(cascade, transport)
+    } catch (caught) {
+      cleanupFailure = caught
+    }
+    strictNodeAppSettings.value = previousGlobalSettings
     try {
       restoreStrictStoredValue(affinityStore, STRICT_GROUP_AFFINITY_STORAGE_KEY, previousAffinity)
     } catch (caught) {
-      cleanupFailure = caught
+      cleanupFailure = cleanupFailure || caught
     }
     try {
       cacheIsolation?.restore()
@@ -4172,7 +4156,7 @@ async function strictAutograbCascade (target, { dry = false, progressDir = null,
     }
     if (cleanupFailure) throw cleanupFailure
   }
-  return { cascade, transport, error, runtimeCache }
+  return { cascade, transport, error, runtimeCache, preparedDelivery }
 }
 
 /** @param {unknown} value */
@@ -4268,6 +4252,9 @@ function selectedMetadataFailureIsTransient (fileRecord) {
 
 /** A selected torrent whose immutable metadata hit a transient external proof hole. */
 function selectedMetadataProofNeedsRetry (selection) {
+  // A pipeline receipt includes all attempted winners. Legacy metadata-only resume
+  // cannot replace one inspection without replaying and rebinding that full receipt.
+  if (selection?.deliverySelection) return false
   if (!selection?.ok || !selection.selected) return false
   return selectedMetadataFailureIsTransient(selection.selectedFileVerification)
 }
@@ -4356,6 +4343,104 @@ function strictExcludedProbeResult (entry, exclusion) {
   }
 }
 
+function strictSelectionIndex (selected, candidatePool) {
+  const selectedHash = normalizeV1InfoHash(selected?.infoHash)
+  const index = selected ? candidatePool.rows.findIndex(row =>
+    (selectedHash && row.infoHashV1 === selectedHash) ||
+    (!selectedHash && selected.infoHash && row.infoHash === selected.infoHash) ||
+    (!selected.infoHash && row.guid === String(selected.guid || '') && row.title === selected.title)) : -1
+  return index >= 0 ? index : null
+}
+
+/** Capture discovery separately, then serialize the shared production delivery attempts. */
+async function prepareStrictDeliverySelection (cascade, transport, target, {
+  dry = false, progressDir = null, verifyFiles = verifySelectedTorrentFiles
+} = {}) {
+  const candidatePool = strictCandidatePool(cascade.items)
+  const initialCascade = frozenJson({ debug: cascade.debug || null, pick: cascade.pick || null, skips: cascade.skips || [] })
+  const initialSelected = selectedCandidateRecord(cascade, target)
+  const sourceHealth = strictSearchSourceHealth(transport)
+  const sourceHealthy = sourceHealth.verdict === 'healthy' && JSON.stringify(transport?.sourceHealth) === JSON.stringify(sourceHealth)
+  if (!sourceHealthy || !cascade.ok || !initialSelected) {
+    return { candidatePool, initialCascade, result: cascade, selected: initialSelected,
+      selectedFileVerification: null, deliverySelection: null, ok: !!cascade.ok }
+  }
+  const selection = await selectVerifiedRelease({
+    items: cascade.items, target, settings: STRICT_AUTOGRAB_SETTINGS, initialResult: cascade,
+    ledger: { isSeenHash: () => false, isClaimed: () => false },
+    inspectCandidate: async (_item, result) => verifyFiles(
+      selectedMetadataResolverCandidate(selectedCandidateRecord(result, target)), target, {
+        dry, progressDir, fetchImpl: strictAutoGrabTransport.fetchPostCascadeVerification,
+        postCascadeTransport: { cascadeRunId: transport.runId, cascadeTargetId: target.anilistId }
+      })
+  })
+  const attempts = selection.attempts.map(attempt => {
+    const selected = selectedCandidateRecord(attempt.result, target)
+    return {
+      selected, selectedCandidateIndex: strictSelectionIndex(selected, candidatePool),
+      pick: frozenJson(attempt.result.pick || null), skips: frozenJson(attempt.result.skips || []),
+      selectedFileVerification: frozenJson(attempt.inspection), decision: attempt.decision, reason: attempt.reason
+    }
+  })
+  const last = attempts.at(-1)
+  return {
+    candidatePool, initialCascade, ok: selection.ok,
+    result: selection.result || selection.attempts.at(-1)?.result || cascade,
+    selected: last?.selected || initialSelected,
+    selectedFileVerification: last?.selectedFileVerification || null,
+    deliverySelection: {
+      version: selection.version, initialSelectedCandidateIndex: strictSelectionIndex(initialSelected, candidatePool),
+      attempts, finalAttemptIndex: selection.ok ? attempts.length - 1 : null, reason: selection.reason
+    }
+  }
+}
+
+async function verifiedSelectionHarnessSelftest () {
+  const { default: assert } = await import('node:assert/strict')
+  const { pickAcceptableRelease } = await import('../../common/modules/seasonal/grab/pick.js')
+  const target = { anilistId: 1, displayTitle: 'Pipeline Show', titles: ['Pipeline Show'], rawSearchTitles: ['Pipeline Show'],
+    nextEpisode: 1, latestAired: 12, episodes: 12, format: 'TV', seasonHint: 1, resolution: '1080' }
+  const items = ['a', 'b'].map((char, index) => ({ title: '[ASW] Pipeline Show - 01 [1080p]',
+    infoHash: char.repeat(40), host: 'nyaa', guid: `https://nyaa.si/view/${index + 1}`,
+    link: `https://nyaa.si/download/${index + 1}.torrent`, trusted: true, seeders: 100 - index * 50, size: '500 MiB' }))
+  const initial = await pickAcceptableRelease(items, target, STRICT_AUTOGRAB_SETTINGS, { isSeenHash: () => false, isClaimed: () => false })
+  assert.equal(initial.ok, true)
+  const cascade = { ...initial, items, debug: { fixture: true } }
+  const original = JSON.stringify(cascade)
+  const transport = { runId: 'delivery-test', meta: { targetId: 1 },
+    requests: [{ id: 1, transportMethod: 'searchNyaa', ok: true, timeout: false, error: null }] }
+  transport.sourceHealth = strictSearchSourceHealth(transport)
+  let inspections = 0
+  const verifyFiles = async candidate => {
+    inspections++
+    return { manifest: { infoHash: candidate.infoHash, files: [{ path: 'Pipeline Show - 01.mkv', length: 1000 }] },
+      deliverySelectedFileIndexes: [0], deliveryWholePackFallback: false,
+      verification: { verdict: candidate.infoHash === initial.item.infoHash ? 'contradicted' : 'verified' } }
+  }
+  const prepared = await prepareStrictDeliverySelection(cascade, transport, target, { verifyFiles })
+  assert.equal(prepared.ok, true)
+  assert.equal(inspections, 2)
+  assert.equal(prepared.deliverySelection.finalAttemptIndex, 1)
+  assert.deepEqual(prepared.deliverySelection.attempts.map(attempt => attempt.decision), ['rejected', 'accepted'])
+  assert.equal(prepared.deliverySelection.initialSelectedCandidateIndex, 0)
+  assert.equal(prepared.deliverySelection.attempts[1].selectedCandidateIndex, 1)
+  assert.equal(prepared.selected.infoHash, items[1].infoHash)
+  assert.equal(JSON.stringify(cascade), original, 'Preparing alternatives preserves discovery and the original winner')
+  assert.equal(selectedMetadataProofNeedsRetry({ ok: true, selected: prepared.selected,
+    selectedFileVerification: { source: 'metadata_resolver', fetchReason: METADATA_RESOLVER_DEADLINE_REASON },
+    deliverySelection: prepared.deliverySelection }), false)
+  const unavailable = { ...transport, sourceHealth: { verdict: 'failed' } }
+  const blocked = await prepareStrictDeliverySelection(cascade, unavailable, target, { verifyFiles: () => { throw new Error('must not inspect') } })
+  assert.equal(blocked.deliverySelection, null)
+  const exhausted = await prepareStrictDeliverySelection(cascade, transport, target, {
+    verifyFiles: async candidate => ({ ...(await verifyFiles(candidate)), verification: { verdict: 'ambiguous' } })
+  })
+  assert.equal(exhausted.ok, false)
+  assert.equal(exhausted.deliverySelection.finalAttemptIndex, null)
+  assert.equal(exhausted.selected.infoHash, items[1].infoHash)
+  console.log('Verified selection harness self-test passed: original discovery, ordered candidate receipts, source gate and checkpoint isolation')
+}
+
 /** Replay the production AutoGrab path for one certified target. */
 async function probeEntryStrictAutograb (entry, {
   dry = false,
@@ -4411,9 +4496,10 @@ async function probeEntryStrictAutograb (entry, {
   const initialCascadeTarget = frozenJson(target)
 
   console.log(`CHECK ${entry.id} ${target.displayTitle} ep ${episode} · strict AutoGrab replay`)
-  const { cascade, transport, error, runtimeCache } = await strictAutograbCascade(target, {
+  const { cascade, transport, error, runtimeCache, preparedDelivery } = await strictAutograbCascade(target, {
     dry,
     progressDir,
+    prepareDelivery: (cascade, transport) => prepareStrictDeliverySelection(cascade, transport, target, { dry, progressDir }),
     runtimeContext: {
       entryId: entry.id,
       runManifestFingerprint,
@@ -4424,45 +4510,24 @@ async function probeEntryStrictAutograb (entry, {
   const sourceHealthy = JSON.stringify(transport?.sourceHealth) === JSON.stringify(sourceHealth) &&
     sourceHealth.verdict === 'healthy'
   const targetMutations = strictTargetMutations(initialCascadeTarget, target, transport)
-  const candidatePool = strictCandidatePool(cascade.items)
-  const selected = selectedCandidateRecord(cascade, target)
-  const selectedInfoHashV1 = normalizeV1InfoHash(selected?.infoHash)
-  const selectedIndex = selected
-    ? candidatePool.rows.findIndex((row) =>
-      (selectedInfoHashV1 && row.infoHashV1 === selectedInfoHashV1) ||
-      (!selectedInfoHashV1 && selected.infoHash && row.infoHash === selected.infoHash) ||
-      (!selected.infoHash && row.guid === String(selected.guid || '') && row.title === selected.title)
-    )
-    : -1
-  const selectedFileVerification = selected && sourceHealthy
-    // The cascade's global-fetch tracing window has deliberately closed.  Selected torrent
-    // bytes are a separate, hash-bound verifier rather than an untracked continuation of
-    // the picker, so use the transport's explicit GET-only escape hatch.  Magnet metadata
-    // remains the resolver's final fallback after all direct and exact-index HTTP routes.
-    ? await verifySelectedTorrentFiles(selectedMetadataResolverCandidate(selected), target, {
-        dry,
-        progressDir,
-        fetchImpl: strictAutoGrabTransport.fetchPostCascadeVerification,
-        postCascadeTransport: {
-          cascadeRunId: transport && transport.runId,
-          cascadeTargetId: target.anilistId
-        }
-      })
-    : null
+  const { candidatePool, initialCascade, selected, selectedFileVerification, deliverySelection } = preparedDelivery
+  const selectedIndex = strictSelectionIndex(selected, candidatePool)
+  const finalResult = preparedDelivery.result
   const operationalFinality = strictOperationalFinality(selected)
   const productionSelection = {
     picker: 'cascadeSearch+pickAcceptableRelease',
     policy: STRICT_AUTOGRAB_PROFILE_VERSION,
-    ok: !!cascade.ok && !!selected,
-    reason: cascade.ok ? null : (cascade.reason || 'no_result'),
+    ok: preparedDelivery.ok && !!selected,
+    reason: preparedDelivery.ok ? null : (deliverySelection?.reason || cascade.reason || 'no_result'),
     selected,
-    selectedCandidateIndex: selectedIndex >= 0 ? selectedIndex : null,
-    pick: frozenJson(cascade.pick || null),
-    skips: frozenJson(cascade.skips || []),
+    selectedCandidateIndex: selectedIndex,
+    pick: frozenJson(finalResult.pick || null),
+    skips: frozenJson(finalResult.skips || []),
     operationalFinality,
     selectedFileManifestAvailable: !!selectedFileVerification?.manifest,
     verification: selected ? verifyBenchmarkCandidate(selected, target) : null,
-    selectedFileVerification
+    selectedFileVerification,
+    ...(deliverySelection ? { deliverySelection } : {})
   }
   const status = strictProbeOutcomeStatus(sourceHealthy, productionSelection)
   const missClass = status === 'ok'
@@ -4471,7 +4536,7 @@ async function probeEntryStrictAutograb (entry, {
       ? 'source_failure_retryable'
       : status === RETRYABLE_METADATA_FAILURE_STATUS
         ? 'metadata_failure_retryable'
-        : (cascade.reason || (error ? 'cascade_error' : 'no_result'))
+        : (deliverySelection?.reason || cascade.reason || (error ? 'cascade_error' : 'no_result'))
   const result = {
     id: entry.id,
     benchmarkScope: STRICT_AUTOGRAB_SCOPE,
@@ -4505,9 +4570,7 @@ async function probeEntryStrictAutograb (entry, {
         candidatePoolCount: candidatePool.count,
         candidatePoolSha256: candidatePool.sha256,
         candidatePool: candidatePool.rows,
-        debug: frozenJson(cascade.debug || null),
-        pick: frozenJson(cascade.pick || null),
-        skips: frozenJson(cascade.skips || []),
+        ...initialCascade,
         ...(error ? { error } : {})
       },
       transport
@@ -4547,6 +4610,7 @@ async function retrySelectedMetadataCheckpoint (checkpoint, entry, {
 
   const target = checkpoint?.targetSnapshot
   const selection = checkpoint?.productionSelection
+  if (selection?.deliverySelection) throw new Error(`metadata_retry_delivery_pipeline_unsupported:${id}`)
   const selected = selection?.selected
   const replay = checkpoint?.strictReplay
   const pool = replay?.cascade?.candidatePool
@@ -6325,6 +6389,8 @@ const BENCHMARK_COMMON_SOURCE_FILES = [
   'common/modules/seasonal/grab/rankCandidates.js',
   'common/modules/seasonal/grab/sortEngine.js',
   'common/modules/seasonal/grab/pick.js',
+  'common/modules/seasonal/grab/verifiedSelection.js',
+  'common/modules/seasonal/grab/candidateInspection.js',
   'common/modules/seasonal/grab/mergeByHash.js',
   'common/modules/seasonal/grab/cascadeSearch.js',
   'common/modules/seasonal/grab/client.js',
@@ -6377,7 +6443,8 @@ const BENCHMARK_COMMON_SOURCE_FILES = [
   'common/modules/bridge.js',
   'electron/src/preload/preload.js',
   'client/core/webtorrent.js',
-  'client/lib/catalogReferenceFetch.js'
+  'client/lib/catalogReferenceFetch.js',
+  'client/lib/seasonalInspectionCache.js'
 ]
 
 function benchmarkCorpusSourceFiles (library) {
@@ -6593,6 +6660,10 @@ async function main () {
   const args = parseArgs(process.argv.slice(2))
   if (args.metadataResolverSelftest) {
     await metadataResolverSelftest()
+    return
+  }
+  if (args.verifiedSelectionSelftest) {
+    await verifiedSelectionHarnessSelftest()
     return
   }
   if (args.strictRuntimeCacheSelftest) {
@@ -6915,7 +6986,11 @@ Re-probe complete - now ok=${nowOk} still-missing=${stillMissing}`)
   }
 }
 
-main().catch((e) => {
-  console.error(e)
-  process.exit(e instanceof RetryableUpstreamError ? 75 : 1)
-})
+export { verifySelectedTorrentFiles, normalizeTorrentManifest }
+
+if (process.argv[1] && path.resolve(process.argv[1]) === __filename) {
+  main().catch((e) => {
+    console.error(e)
+    process.exit(e instanceof RetryableUpstreamError ? 75 : 1)
+  })
+}

@@ -14,7 +14,8 @@ import { isVideoFilePath } from './videoFiles.js'
  * @returns {{ season?: number, episode: number } | null}
  */
 export function explicitEpisodeFromTitle (sourceTitle) {
-  const file = String(sourceTitle || '')
+  // A leading hexadecimal group tag is not season zero, episode 539.
+  const file = String(sourceTitle || '').replace(/(^|[\\/])\s*\[0x[0-9a-f]+\]/gi, '$1 ')
   const sxe = file.match(/(?:^|[^A-Za-z0-9])S(\d{1,2})E(\d{1,3})(?![0-9])/i)
   if (sxe) return { season: Number(sxe[1]), episode: Number(sxe[2]) }
   // Death Note-style `01x12` / `1x05` (not codecs like `H.264` / `x264` — those lack the season digits before x).
@@ -54,7 +55,8 @@ const MAX_RUN_GAP = 12
  * @returns {number[]}
  */
 export function explicitEpisodesFromTitle (sourceTitle) {
-  const file = String(sourceTitle || '')
+  // A leading hexadecimal group tag is not season zero, episode 539.
+  const file = String(sourceTitle || '').replace(/(^|[\\/])\s*\[0x[0-9a-f]+\]/gi, '$1 ')
   const run = file.match(SXE_RUN_RE)
   if (run) {
     const eps = [Number(run[2])]
@@ -143,6 +145,16 @@ export function isContentExtraTitle (sourceTitle) {
       return terms.length > 1 && terms.some(term => season.test(term)) &&
         terms.every(term => season.test(term) || extra.test(term)) ? ' ' : match
     })
+    // Unbracketed lists use the same package convention (`S1 + S2 + OVA +
+    // Movie`, or `Title (2008) + OVA`). Require a positive season on the actual
+    // file before discounting the root's suffix; dedicated extras below it stay
+    // explicit, and unknown suffix words do not fit this complete grammar.
+    if (Number(explicitEpisodeFromTitle(pathParts.at(-1))?.season) > 0) {
+      pathParts[0] = pathParts[0].replace(
+        /(?:\s*\+\s*(?:S(?:eason\s*)?0*[1-9]\d?|OVAs?|OADs?|Specials?|Extras?|Movies?))+(?=\s*(?:\[[^\]]*\]\s*)*$)/i,
+        ' '
+      )
+    }
     s = pathParts.join('/')
   }
   if (!s || isJunkExtraTitle(s)) return false

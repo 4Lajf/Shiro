@@ -9,6 +9,7 @@ import {
   normalizeFileIndexHints,
   normalizeSeasonalRuntimeProof,
   normalizeSeasonalTargetReference,
+  seasonalRuntimeProofForCandidate,
   seasonalManifestIntentFileSelection,
   seasonalManifestTargetFileMappings,
   seasonalWholePackFallbackIsSafe
@@ -16,6 +17,8 @@ import {
 import { verifyBenchmarkTorrentManifest, verifySeasonalRuntimeFileMapping } from '@/modules/seasonal/grab/benchmarkVerifier.js'
 import { standaloneCatalogReferenceEligible, sourceCatalogReferenceEligible, needsCatalogReference, fetchCatalogReference } from '@/modules/seasonal/grab/catalogReference.js'
 import { fetchCatalogReferencePage } from '@client/lib/catalogReferenceFetch.js'
+import { inspectSeasonalCandidate, waitForSeasonalMetadataInspection } from '@client/lib/seasonalInspection.js'
+import { createSeasonalInspectionReferenceCache } from '@client/lib/seasonalInspectionCache.js'
 import { findDangerousTorrentFiles, formatDangerousFilesMessage } from '@/modules/torrentSafety.js'
 import { normalizeTorrentInfoHash, validateAutoGrabStagePayload } from '@/modules/seasonal/grab/torrentPayload.js'
 import { SUPPORTS } from '@/modules/support.js'
@@ -591,7 +594,14 @@ export default class TorrentClient extends WebTorrent {
     debug(`${current ? 'Adding' : 'Staging'} torrent: ${!cache ? JSON.stringify(id) : `${cache.infoHash}:${cache.name}`}`)
 
     const infoHash = cache?.infoHash || await getInfoHash(id)
-    const existing = infoHash ? this.torrents.find(torrent => torrent.infoHash === infoHash) : await this.get(structuredClone(id))
+    // Inspect after every await: a new preflight may have started while the previous
+    // one was closing. The final lookup and ownership check are synchronous.
+    let existing = infoHash ? this.torrents.find(torrent => torrent.infoHash === infoHash) : await this.get(structuredClone(id))
+    while (existing?._seasonalMetadataInspection) {
+      await waitForSeasonalMetadataInspection(this, infoHash)
+      if (this.destroyed) return
+      existing = this.torrents.find(torrent => torrent.infoHash === infoHash)
+    }
     const currentTorrent = current && this.torrents.find(torrent => torrent.current)
     if (currentTorrent) await this.promoteTorrent(currentTorrent, true, !!existing)
     if (existing && !existing._removal) {
@@ -854,8 +864,9 @@ export default class TorrentClient extends WebTorrent {
    * @param {import('webtorrent').Torrent} torrent
    * @returns {boolean} true when a subset was applied
    */
-  // Ephemeral, current-proof-run evidence only. Renderer/cache objects cannot inject a
-  // catalog reference; the worker fetches it itself after ordinary file proof fails.
+  // Worker-owned evidence only. Renderer/persistent-cache objects cannot inject a
+  // catalog reference. A recent native inspection may supply the same raw receipt;
+  // otherwise the worker fetches it after ordinary file proof fails.
   seasonalCatalogReferences (torrent) {
     const references = new Map()
     const sessionId = torrent._seasonalProofSessionId
@@ -874,6 +885,13 @@ export default class TorrentClient extends WebTorrent {
       const key = JSON.stringify([sessionId, runId, proof])
       let entry = cache.get(key)
       if (!entry) {
+        const inspected = this._seasonalInspectionReferences?.get(proof, torrent)
+        if (inspected) {
+          entry = { pending: false, reference: inspected }
+          cache.set(key, entry)
+          references.set(`${proof.target.anilistId}:${proof.target.nextEpisode}`, inspected)
+          continue
+        }
         const selectedFileIndexes = standaloneCatalogReferenceEligible(proof.candidate, proof.target, torrent)
           ? videoIndexes
           : seasonalManifestIntentFileSelection(torrent, intent, { target: proof.target, candidate: proof.candidate }).selectedFileIndexes
@@ -1279,6 +1297,29 @@ export default class TorrentClient extends WebTorrent {
         break
       } case 'scrape': {
         this._scrape(data.data)
+        break
+      } case 'inspect_seasonal_candidate': {
+        const { id, request } = data.data || {}
+        if (typeof id !== 'string' || !id || !request?.item || !request?.target) break
+        this._seasonalInspections ||= new Map()
+        if (this._seasonalInspections.has(id)) break
+        const controller = new AbortController()
+        this._seasonalInspections.set(id, controller)
+        try {
+          const result = await inspectSeasonalCandidate(this, request, { signal: controller.signal })
+          if (!controller.signal.aborted) {
+            this._seasonalInspectionReferences ||= createSeasonalInspectionReferenceCache()
+            this._seasonalInspectionReferences.remember(seasonalRuntimeProofForCandidate(request.target, request.item), result)
+          }
+          if (!controller.signal.aborted) this.dispatch('seasonal_inspection_done', { id, result })
+        } catch (error) {
+          if (!controller.signal.aborted) this.dispatch('seasonal_inspection_done', { id, error: String(error?.message || error) })
+        } finally {
+          this._seasonalInspections.delete(id)
+        }
+        break
+      } case 'cancel_seasonal_inspection': {
+        this._seasonalInspections?.get(data.data?.id)?.abort()
         break
       } case 'rescan': {
         this.dispatch('info', 'Rescanning the torrent cache, this will take a moment...')
@@ -1869,6 +1910,7 @@ export default class TorrentClient extends WebTorrent {
    * Emits a `destroyed` event via IPC once complete.
    */
   destroy() {
+    for (const controller of this._seasonalInspections?.values() || []) controller.abort()
     debug('Destroying TorrentClient')
     if (this.destroyed) {
       debug('Ooops! TorrentClient is already destroyed!')

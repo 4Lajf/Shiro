@@ -253,3 +253,19 @@ for (const word of ['UnknownWork', 'SideStory']) assert.notEqual(dottedProof({ .
 }).verdict, 'verified')
 assert.equal(dottedProof({ ...dottedManifest, files: [{ ...dottedManifest.files[0], path: dottedManifest.files[0].path.replace('S01E01', 'S02E01') }] }).verdict, 'contradicted')
 console.log('scene and native-relation regressions passed')
+for (const codec of ['Opus2.0.H.265', 'FLAC2.0.H.264', 'AAC5.1.x265']) {
+  const manifest = { ...dottedManifest, files: [{ ...dottedManifest.files[0], path: dottedManifest.files[0].path.replace('FLAC.x265', codec) }] }
+  assert.equal(dottedProof(manifest).verdict, 'verified', codec)
+  assert.notEqual(dottedProof(manifest, null).verdict, 'verified', 'scene proof requires exact source binding')
+  assert.notEqual(dottedProof({ ...manifest, files: [{ ...manifest.files[0], path: manifest.files[0].path.replace(codec, `${codec}.UnknownWork`) }] }).verdict, 'verified')
+}
+const romanizedTarget = { ...sourceTarget, titles: ['Arbor wo Minai'], rawSearchTitles: ['Arbor wo Minai'] }
+const romanizedCandidate = { ...sourceCandidate, title: 'Arbor o Minai S01' }
+const romanizedManifest = { ...sourceManifest, name: romanizedCandidate.title, files: [{ path: 'Arbor o Minai S01/Arbor o Minai - 01.mkv', length: 100000000 }] }
+const romanizedProof = (reference = sourceReference, manifest = romanizedManifest) => verifyBenchmarkTorrentManifest(romanizedCandidate, romanizedTarget, manifest, { selectedFileIndexes: [0], catalogReference: reference })
+assert.equal(romanizedProof().verdict, 'verified')
+assert.notEqual(romanizedProof(null).verdict, 'verified')
+for (const replacement of ['wa', 'wolf', 'other']) assert.notEqual(romanizedProof(sourceReference, {
+  ...romanizedManifest, files: [{ ...romanizedManifest.files[0], path: romanizedManifest.files[0].path.replaceAll(' o ', ` ${replacement} `) }]
+}).verdict, 'verified', 'romanization is not arbitrary word similarity')
+console.log('scene channel and source romanization regressions passed')
