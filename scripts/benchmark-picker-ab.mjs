@@ -23,9 +23,16 @@ if (fs.existsSync(path.join(output, 'ab-summary.json'))) throw new Error('Use a 
 const sha = value => createHash('sha256').update(value).digest('hex')
 const clone = value => JSON.parse(JSON.stringify(value))
 const sourceRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
-const sourceFiles = ['scripts/benchmark-picker-ab.mjs', '.local/scripts/library-search-audit.mjs',
+const baselineManifest = JSON.parse(fs.readFileSync(path.join(baseline, 'benchmark-manifest.json')))
+const manifestSourceFiles = (baselineManifest.sources?.files || []).map(({ path: relative }) => {
+  if (typeof relative !== 'string' || !path.resolve(sourceRoot, relative).startsWith(sourceRoot + path.sep)) {
+    throw new Error('Invalid baseline source path')
+  }
+  return relative
+})
+const sourceFiles = [...new Set(['scripts/benchmark-picker-ab.mjs', '.local/scripts/library-search-audit.mjs', ...manifestSourceFiles,
   ...fs.readdirSync(path.join(sourceRoot, 'common/modules/seasonal/grab'))
-    .filter(name => name.endsWith('.js')).map(name => `common/modules/seasonal/grab/${name}`)]
+    .filter(name => name.endsWith('.js')).map(name => `common/modules/seasonal/grab/${name}`)])].sort()
 const sourceDigests = () => Object.fromEntries(sourceFiles.map(name => [name, sha(fs.readFileSync(path.join(sourceRoot, name)))]))
 const safeRead = (directory, relative) => {
   const file = path.resolve(directory, relative)

@@ -11,7 +11,7 @@
 import { installmentAbsoluteRange } from './episodeMapping.js'
 import { releaseEpisodeSpan, releaseSeasonSpan, seasonTokenFromReleaseTitle } from './titleNormalize.js'
 import { extrasKindFromTitles, extrasParentTitles } from './baselineOrSearch.js'
-import { episodesFromFileName, wantedEpisodeFileIndexes } from '../../anime/episodeFromName.js'
+import { episodesFromFileName, wantedEpisodeFileIndexes, normalizeOrdinalSeasonLabels } from '../../anime/episodeFromName.js'
 import { isVideoFilePath } from '../../anime/videoFiles.js'
 import { verifyBenchmarkTorrentManifest } from './benchmarkVerifier.js'
 
@@ -291,7 +291,7 @@ function filePathSegments (value) {
  * @returns {number[]}
  */
 function explicitDirectorySeasons (value) {
-  const text = String(value || '')
+  const text = normalizeOrdinalSeasonLabels(value)
   const seasons = new Set()
   const add = (raw) => {
     const season = Number(raw)

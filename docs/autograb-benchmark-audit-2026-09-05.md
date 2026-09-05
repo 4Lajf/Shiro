@@ -596,3 +596,60 @@ no production latency improvement is claimed. Evidence:
 The tested 98-entry result is preserved separately in
 `D:/Projekty/Shiru-benchmark-title-proof`. The v3 full-corpus run continues unchanged;
 new verifier improvements do not mutate its source or receipts.
+
+## Live follow-up and remaining identity gaps
+
+The first v3 live Black Clover miss reproduces the saved title-format issue. Replaying
+its four retained manifests through pinned `62d0477c` leaves the first two contradicted,
+the third ambiguous, and verifies the fourth at file index 14, without network requests.
+Evidence: `.local/live-black-clover-title-proof.json`.
+
+A deeper source audit found that the first two Black Clover packs have internally
+inconsistent catalog metadata: their AniDB field differs from the target, while TVDB
+and TMDB match its frozen mapping; one also links the exact target MAL entry. Each
+manifest contains exactly episodes 1–170. This is evidence of a catalog inconsistency,
+not proof that the pack is a different anime. The manifest alone does not resolve the
+shared title identity, so no contradiction is silently waived. Cross-catalog identity
+consistency remains a separate issue to address with explicit evidence.
+
+Fresh mapping requests for all 345 misses recovered zero entries: seven exact AniList
+batches plus 345 ani.zip requests, with 344 null mappings and one 404. The existing
+library hash is unchanged. Evidence: `.local/downloads/mapping-refresh-345-20260906/summary.json`.
+Representing these entries in runtime requires provider-qualified identities, because
+enqueue, file delivery, ledger and list synchronization currently require AniList IDs.
+Substituting MAL IDs into that field would conflate identities and is not a valid fix.
+
+Working-copy live gate messages now retain delivery context, e.g. four inspected
+candidates with two rejected and two unproven, followed by the final picker stop reason.
+The pinned live run's code and receipts remain unchanged.
+
+## Final 100-input selection replay
+
+The final general fixes verify 100/100 selections on the same original search inputs,
+versus 64 originally and 98 in the preceding version. All 99 healthy-source inputs
+verify; one original input still has incomplete source health. Haikyuu and Yuukaku now
+both succeed on the first candidate. No prior verified selection regressed, no original
+contradiction became accepted by the updated oracle, and there were zero errors or
+source changes in the driver's start/end seal. A supplemental 87-file dependency seal
+was captured during the run, with every mtime predating its start, and remained unchanged
+through completion. This supplemental check is distinct from an at-start capture.
+
+The diagnostic driver now includes the baseline manifest's complete source list in
+future at-start/end seals, covering parser dependencies outside the grab directory.
+The completed replay remains preserved under its original driver digest.
+
+Wall time was 341.451 seconds; CPU 206.421 seconds; summed HTTP time 83.324 seconds.
+The replay reused prior metadata and ran alongside other checks, so it does not establish
+an end-to-end speedup. Evidence: `.local/downloads/picker-ab-installment-final-100/analysis.json`,
+`ab-summary.json`, and `supplemental-source-seal-end.json`.
+
+The latest fixes remove the prequel-title-prefix inference and use exact source-bound,
+nonshared catalog aliases to identify installments. Explicit contradictions still veto.
+Ordinal-season parsing now keeps `Second Season_-_01` from becoming season one in the
+actual delivery path. Both original first packs select and prove episode one offline.
+The seasonal 648 assertions, verifier regressions and shared inspection suite pass;
+the independent report suite passes all 184 assertions.
+
+The full 10,000-entry goal is not complete. The active v3 corpus continues in its pinned
+worktree. A separate host-concurrency experiment evaluates overlapping independent
+primary hosts without changing per-host query pacing, source coverage or merge order.

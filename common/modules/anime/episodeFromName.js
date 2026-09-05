@@ -457,6 +457,16 @@ function matchWantedEpisodes (list, wanted, opts = {}) {
   return preferMainOverExtras(list, hits)
 }
 
+/** Normalize complete ordinal-season labels only; bare ordinal title words stay literal. */
+export function normalizeOrdinalSeasonLabels (source) {
+  const ordinals = ['first', 'second', 'third', 'fourth', 'fifth', 'sixth', 'seventh', 'eighth', 'ninth', 'tenth']
+  // Consume the complete label before reading an episode delimiter: in
+  // `Second Season_-_01`, the 01 belongs to the episode, not to "Season".
+  // An ordinal by itself (e.g. "Second Wind") remains part of the title.
+  return String(source || '').replace(/\b(first|second|third|fourth|fifth|sixth|seventh|eighth|ninth|tenth|\d{1,2}(?:st|nd|rd|th))[\s._-]+season(?=$|[^A-Za-z0-9])/gi,
+    (_label, ordinal) => ` S${/^\d/.test(ordinal) ? parseInt(ordinal, 10) : ordinals.indexOf(ordinal.toLowerCase()) + 1} `)
+}
+
 /**
  * Positive season labels in a file path are a veto, not an inference.  A plain `- 01.mkv`
  * may be the requested season when the torrent contains only that season, but an explicit
@@ -470,7 +480,7 @@ function matchWantedEpisodes (list, wanted, opts = {}) {
  */
 function fileCanBelongToSeason (source, wantedSeason) {
   const seasons = new Set()
-  const text = String(source || '')
+  const text = normalizeOrdinalSeasonLabels(source)
   for (const match of text.matchAll(/(?:^|[^A-Za-z0-9])S0*([1-9]\d?)(?:E\d{1,3}|\b)/gi)) {
     const season = Number(match[1])
     if (Number.isFinite(season) && season > 0) seasons.add(season)
