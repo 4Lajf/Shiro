@@ -97,7 +97,7 @@ import {
   releaseAliasNamesTarget
 } from './titleNormalize.js'
 import { allowedSearchEpisodes, extrasParentMedia, mappedEpisodeFromMappings, preferredSearchEpisode, resolveAbsoluteEpisodeForTarget, resolveExtrasParentSeasonHint, resolveSeasonHint, resolveTvSlotEpisodeForTarget, installmentAbsoluteRange, sumPrequelEpisodes, priorPartOffset } from './episodeMapping.js'
-import { verifyBenchmarkAccepts, verifyBenchmarkCandidate, verifyBenchmarkTorrentManifest, verifySeasonalRuntimeFileMapping } from './benchmarkVerifier.js'
+import { strongNormalizedAliasKey, verifyBenchmarkAccepts, verifyBenchmarkCandidate, verifyBenchmarkTorrentManifest, verifySeasonalRuntimeFileMapping } from './benchmarkVerifier.js'
 import { manifestFileIndexHintSelection, normalizeSeasonalRuntimeProof, normalizeSeasonalTargetReference, seasonalDeliveryPlan, seasonalManifestDeliverySelection, seasonalManifestIntentFileSelection, seasonalManifestTargetFileMappings, seasonalRuntimeProofForCandidate, seasonalWantedFileSelection, seasonalWholePackFallbackIsSafe } from './deliveryPlan.js'
 import { isHttpTorrentMetadataUrl } from './torrentId.js'
 import { DEFAULT_SEASONAL } from '../defaults.js'
@@ -9500,12 +9500,17 @@ await okAsync('a failed refresh keeps the committed fansub list', async () => {
     // assertions below are testing the fallback and not an inert code path.
     resetFansubGroupsForTest()
     assert.ok(!isFansubGroup('TotallyNewGroup'))
-    globalThis.fetch = async () => ({
-      ok: true,
-      json: async () => ({ groups: ['Commie', 'TotallyNewGroup'], shows: {} })
-    })
+    let refreshOptions = null
+    globalThis.fetch = async (_url, options) => {
+      refreshOptions = options
+      return {
+        ok: true,
+        json: async () => ({ groups: ['Commie', 'TotallyNewGroup'], shows: {} })
+      }
+    }
     const fresh = await ensureFansubGroups({ force: true })
     assert.equal(fresh.source, 'network')
+    assert.ok(refreshOptions?.signal instanceof AbortSignal, 'the sweep refresh has a bounded abort signal')
     assert.ok(isFansubGroup('TotallyNewGroup'), 'a successful refresh replaces the set')
     assert.ok(isFansubGroup('MiniMTBB'), 'local extras survive a refresh that never listed them')
 
@@ -9542,6 +9547,24 @@ await okAsync('a failed refresh keeps the committed fansub list', async () => {
     const cached = await ensureFansubGroups({ force: true })
     assert.equal(cached.source, 'cache')
     assert.ok(isFansubGroup('StoredGroup'), 'the last good refresh survives a later failure')
+
+    // A stale disk copy should trigger one bounded refresh attempt, then use an in-memory
+    // cooldown. Otherwise every sweep can block on the same offline endpoint.
+    resetFansubGroupsForTest()
+    localStorage.setItem('seasonalFansubGroups', JSON.stringify({
+      payload: { groups: ['Commie', 'StoredGroup'], shows: {} },
+      fetchedAt: Date.now() - (8 * 24 * 60 * 60 * 1000)
+    }))
+    let failedRefreshes = 0
+    globalThis.fetch = async () => {
+      failedRefreshes++
+      throw new Error('offline')
+    }
+    const staleFallback = await ensureFansubGroups()
+    const cooldownFallback = await ensureFansubGroups()
+    assert.equal(staleFallback.source, 'cache')
+    assert.equal(cooldownFallback.source, 'memory')
+    assert.equal(failedRefreshes, 1, 'a failed refresh is attempted only once per in-memory TTL')
   } finally {
     globalThis.fetch = realFetch
     resetFansubGroupsForTest()
@@ -11196,6 +11219,69 @@ ok('benchmark verification only certifies literal target evidence', () => {
   )
   assert.equal(mixedPack.verdict, 'verified')
 })
+ok('corpus-wide alias collisions need an exact source id', () => {
+  const collisionKey = strongNormalizedAliasKey('Hunter x Hunter')
+  assert.equal(collisionKey, 'hunterxhunter')
+  assert.equal(strongNormalizedAliasKey('Final Fantasy'), 'finalfantasy')
+  assert.equal(strongNormalizedAliasKey('Kodomo no Jikan'), 'kodomonojikan')
+  assert.equal(strongNormalizedAliasKey('X'), null)
+
+  const shared = {
+    nextEpisode: 1,
+    latestAired: 62,
+    episodes: 62,
+    format: 'TV',
+    seasonHint: 1,
+    titles: ['Hunter x Hunter'],
+    rawSearchTitles: ['Hunter x Hunter'],
+    collidedAliasKeys: [collisionKey]
+  }
+  const original = tgt({ ...shared, anilistId: 136, year: 1999 })
+  const remake = tgt({ ...shared, anilistId: 11061, year: 2011 })
+  const yearless = { title: '[Group] Hunter x Hunter S01E01 [1080p]' }
+  for (const target of [original, remake]) {
+    const verification = verifyBenchmarkCandidate(yearless, target)
+    assert.equal(verification.verdict, 'ambiguous')
+    assert.ok(verification.uncertainties.includes('unproven_corpus_alias_collision'))
+  }
+
+  const originalYear = verifyBenchmarkCandidate(
+    { title: '[Group] Hunter x Hunter (1999) S01E01 [1080p]' },
+    original
+  )
+  assert.equal(originalYear.verdict, 'ambiguous', 'the same alias can have two owners in one year')
+  assert.ok(originalYear.uncertainties.includes('unproven_corpus_alias_collision'))
+  for (const title of [
+    '[Group 1999] Hunter x Hunter S01E01 [1080p]',
+    '[Group] Hunter x Hunter S01E01 [BDRip 1999]',
+    '[1999] Hunter x Hunter S01E01 [1080p]'
+  ]) {
+    const bracketYear = verifyBenchmarkCandidate({ title }, original)
+    assert.equal(bracketYear.verdict, 'ambiguous', title)
+    assert.ok(bracketYear.uncertainties.includes('unproven_corpus_alias_collision'), title)
+  }
+  const wrongTarget = verifyBenchmarkCandidate(
+    { title: '[Group] Hunter x Hunter (1999) S01E01 [1080p]' },
+    remake
+  )
+  assert.equal(wrongTarget.verdict, 'ambiguous')
+  assert.ok(wrongTarget.uncertainties.includes('unproven_corpus_alias_collision'))
+  assert.ok(wrongTarget.uncertainties.includes('unproven_title_year'))
+
+  const sourcePinned = verifyBenchmarkCandidate({
+    ...yearless,
+    seadex: true,
+    sourceAnilistId: remake.anilistId
+  }, remake)
+  assert.equal(sourcePinned.verdict, 'verified')
+  assert.ok(sourcePinned.evidence.includes('source_id_pinned'))
+
+  const uniqueAlias = verifyBenchmarkCandidate(
+    { title: '[Group] Hunter Association Classic S01E01 [1080p]' },
+    { ...original, rawSearchTitles: ['Hunter x Hunter', 'Hunter Association Classic'] }
+  )
+  assert.equal(uniqueAlias.verdict, 'verified', 'a different non-collided alias remains proof')
+})
 await okAsync('a shared relation alias cannot certify a sibling as this target', async () => {
   // `Target Show` is intentionally retained as a discovery alias for the Side Story, but
   // an episode named only `Target Show` belongs equally plausibly to the directly related
@@ -11610,6 +11696,72 @@ ok('torrent manifests prove the selected video file, not just the tracker headli
   assert.equal(ambiguousPath.fileIndexHintStatus, 'ambiguous_provider_path')
 
   assert.equal(verifyBenchmarkTorrentManifest(selected, target, null).verdict, 'unavailable')
+})
+
+ok('an unrelated manifest or root cannot borrow an exact selected basename', () => {
+  const hash = '9'.repeat(40)
+  const target = tgt({
+    anilistId: 909,
+    nextEpisode: 1,
+    latestAired: 12,
+    episodes: 12,
+    format: 'TV',
+    seasonHint: 1,
+    titles: ['Target Show'],
+    rawSearchTitles: ['Target Show']
+  })
+  const candidate = { title: '[Group] Target Show S01E01 [1080p]', infoHash: hash }
+  const verify = (name, filePath) => verifyBenchmarkTorrentManifest(candidate, target, {
+    infoHash: hash,
+    name,
+    files: [{ path: filePath, length: 700_000_000 }]
+  }, { selectedFileIndexes: [0] })
+
+  const unrelated = verify(
+    'Completely Different Anime S01',
+    'Completely Different Anime S01/Target Show S01E01.mkv'
+  )
+  assert.notEqual(unrelated.verdict, 'verified')
+  assert.ok(unrelated.uncertainties.includes('manifest_unproven_work_context_identity'))
+  assert.ok(unrelated.uncertainties.includes('selected_file_unproven_path_context_identity'))
+  assert.equal(
+    verifySeasonalRuntimeFileMapping(candidate, target, {
+      infoHash: hash,
+      name: 'Completely Different Anime S01',
+      files: [{ path: 'Completely Different Anime S01/Target Show S01E01.mkv', length: 700_000_000 }]
+    }, 0).verdict,
+    'ambiguous'
+  )
+
+  const unrelatedManifestOnly = verify('Completely Different Anime S01', 'Video/Target Show S01E01.mkv')
+  assert.notEqual(unrelatedManifestOnly.verdict, 'verified')
+  assert.ok(unrelatedManifestOnly.uncertainties.includes('manifest_unproven_work_context_identity'))
+  const unrelatedRootOnly = verify(candidate.title, 'Completely Different Anime S01/Target Show S01E01.mkv')
+  assert.notEqual(unrelatedRootOnly.verdict, 'verified')
+  assert.ok(unrelatedRootOnly.uncertainties.includes('selected_file_unproven_path_context_identity'))
+
+  for (const unrelatedRoot of ['Bleach', 'Naruto', 'Evangelion', 'Air', 'X', '86', 'Target']) {
+    const wrongRoot = verify(candidate.title, `${unrelatedRoot}/Target Show S01E01.mkv`)
+    assert.notEqual(wrongRoot.verdict, 'verified', unrelatedRoot)
+    assert.ok(wrongRoot.uncertainties.includes('selected_file_unproven_path_context_identity'), unrelatedRoot)
+  }
+
+  const groupCandidate = { title: '[Lost Years] Target Show S01E01', infoHash: hash }
+  const groupFolder = verifyBenchmarkTorrentManifest(groupCandidate, target, {
+    infoHash: hash,
+    name: groupCandidate.title,
+    files: [{ path: 'Lost Years/Target Show S01E01.mkv', length: 700_000_000 }]
+  }, { selectedFileIndexes: [0] })
+  assert.equal(groupFolder.verdict, 'verified', 'a parent repeating the observed release group is neutral')
+
+  for (const neutralPath of [
+    'Video/Target Show S01E01.mkv',
+    '[Release Group]/Video/Target Show S01E01.mkv',
+    'Release Group/Season 01/Target Show S01E01.mkv',
+    'Target Show S01/Target Show S01E01.mkv'
+  ]) {
+    assert.equal(verify(candidate.title, neutralPath).verdict, 'verified', `${neutralPath} remains a neutral/target-owned container`)
+  }
 })
 
 ok('a path-confirmed file can resolve only a mixed-package sibling conflict', () => {

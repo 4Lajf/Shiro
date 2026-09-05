@@ -21,9 +21,9 @@ import { allowedSearchEpisodes } from './episodeMapping.js'
 import { isVideoFilePath } from '../../anime/videoFiles.js'
 import { findDangerousTorrentFiles } from '../../torrentSafety.js'
 
-export const BENCHMARK_VERIFIER_VERSION = 'strict-title-v9'
+export const BENCHMARK_VERIFIER_VERSION = 'strict-title-v11'
 /** Proof derived from the immutable `info` dictionary and its actual file list. */
-export const BENCHMARK_FILE_VERIFIER_VERSION = 'strict-file-v9'
+export const BENCHMARK_FILE_VERIFIER_VERSION = 'strict-file-v12'
 /** Raw `.torrent` evidence is retained so reports can re-derive the saved file manifest. */
 export const BENCHMARK_TORRENT_EVIDENCE_VERSION = 'torrent-evidence-v1'
 
@@ -44,6 +44,15 @@ function isStrongAlias (title) {
   const words = titleWords(title)
   const informative = words.filter((word) => /[\p{L}]/u.test(word) && word.length >= 3)
   return key.length >= 12 || (key.length >= 8 && informative.length >= 2)
+}
+
+/**
+ * Canonical key used by the frozen-corpus alias ownership ledger. Keeping the strength
+ * threshold beside the verifier prevents the producer and independent report replay from
+ * disagreeing about which short/generic names are capable of proving an identity.
+ */
+export function strongNormalizedAliasKey (title) {
+  return isStrongAlias(title) ? foldAlnum(title) : null
 }
 
 function targetAliases (target) {
@@ -321,7 +330,7 @@ function titleEvidence (releaseTitle, target) {
     // Exact work identity is required here; otherwise `Franchise: Side Story` certifies
     // itself through a generic `Franchise` synonym.
     if (identityKey && identityKey === identityKeyForTarget(alias.title, target)) {
-      return { kind: 'literal_alias', alias: alias.title }
+      return { kind: 'literal_alias', alias: alias.title, aliasKey: alias.key }
     }
   }
 
@@ -342,7 +351,7 @@ function titleEvidence (releaseTitle, target) {
       // but its identity is not `Example Saga`. Containment is search evidence; exact
       // residual identity is verification evidence.
       if (identityKey && identityKey === aliasBodyKey) {
-        return { kind: 'literal_base_plus_season', alias: alias.body }
+        return { kind: 'literal_base_plus_season', alias: alias.body, aliasKey: alias.bodyKey }
       }
     }
   }
@@ -489,11 +498,24 @@ export function verifyBenchmarkCandidate (candidate, target) {
     Number.isSafeInteger(sourceAnilistId) && sourceAnilistId > 0 &&
     Number.isSafeInteger(targetAnilistId) && targetAnilistId > 0 &&
     sourceAnilistId === targetAnilistId
+  const collidedAliasKeys = new Set(
+    (Array.isArray(target?.collidedAliasKeys) ? target.collidedAliasKeys : [])
+      .filter((key) => typeof key === 'string' && key === foldAlnum(key) && key.length > 0)
+  )
+  const matchedAliasCollides = !!evidence?.aliasKey && collidedAliasKeys.has(evidence.aliasKey)
 
   // SeaDex deliberately relaxes several title/episode gates because its request is keyed by
   // AniList ID. That exception is safe only when the candidate retains the exact ID used for
   // this target-specific lookup; a bare `seadex: true` flag is not provenance.
   if (candidateIsSeadex && !sourceIdPinned) uncertainties.push('unproven_source_id_binding')
+  if (matchedAliasCollides && !sourceIdPinned) {
+    // Two unrelated corpus entries can own the same perfectly strong public title. A literal
+    // yearless headline proves that shared spelling, not which AniList work supplied the
+    // bytes. A matching year cannot break the tie either: multiple real AniList works can own
+    // the same alias in the same year. Only an exact target-specific source lookup can do so;
+    // season/episode syntax does not, because both works may have an S01E01.
+    uncertainties.push('unproven_corpus_alias_collision')
+  }
 
   if (sibling) conflicts.push(`wrong_sibling${sibling.id ? `:${sibling.id}` : ''}`)
   if (!seasonSpan && punctuationSeasonMismatch(releaseIdentityHeadline(title), allTargetTitles(target))) {
@@ -634,7 +656,11 @@ export function verifyBenchmarkCandidate (candidate, target) {
     verdict,
     // SeaDex's query is pinned to the AniList id, but the benchmark has not yet captured the
     // exact selected file. It is supporting provenance, never sufficient proof by itself.
-    evidence: [sourceIdPinned ? 'source_id_pinned' : null, evidence?.kind, episodeEvidence].filter(Boolean),
+    evidence: [
+      sourceIdPinned ? 'source_id_pinned' : null,
+      evidence?.kind,
+      episodeEvidence
+    ].filter(Boolean),
     matchedAlias: evidence?.alias || null,
     siblingAlias: sibling?.alias || null,
     bracketedIdentity: bracketedIdentity || null,
@@ -663,6 +689,67 @@ function normalizedManifestFiles (manifest) {
 
 const PATH_CONTEXT_IDENTITY_RE = /\b(?:side[\s-]*story|spin[\s-]*off|gaiden|recap|movie|film|ova|oad|ona|specials?)\b/i
 const NEUTRAL_PATH_SEGMENT_RE = /^(?:video|videos|subs?|subtitles?|fonts?|attachments?|extras?|disc\s*\d+|cd\s*\d+)$/i
+const RELEASE_CONTEXT_WORDS = new Set([
+  'audio', 'bd', 'bdmv', 'bluray', 'complete', 'dub', 'dubbed', 'encode', 'encoded', 'encodes',
+  'encoding', 'fansub', 'fansubs', 'group', 'pack', 'raw', 'raws', 'release', 'releases',
+  'remux', 'rip', 'sub', 'subbed', 'subs', 'torrent', 'video', 'videos', 'web'
+])
+
+/**
+ * Recognize an affirmative, non-target work name without mistaking ordinary release
+ * containers for anime titles. A conventional, evidence-bound group/codec/season folder is
+ * neutral; any remaining non-target identity is enough to stop certification because many
+ * real anime names (`Bleach`, `Air`, `86`) contain only one word or token.
+ */
+function unrelatedWorkContextIdentity (value, target, opts = {}) {
+  const context = String(value || '').trim()
+  if (!context || NEUTRAL_PATH_SEGMENT_RE.test(context)) return null
+  const headline = releaseIdentityHeadline(context)
+  const identity = String(stripSeasonWords(headline).body || headline).replace(/\s+/g, ' ').trim()
+  const key = foldAlnum(identity)
+  if (!key) return null
+  if (opts.neutralContextKeys?.has(key)) return null
+  const aliases = targetAliases(target)
+  if (aliases.some((alias) => alias.key === key || alias.bodyKey === key)) return null
+  const targetNamed = aliases.some((alias) =>
+    (alias.strong && key.includes(alias.key)) || (alias.bodyStrong && key.includes(alias.bodyKey))
+  )
+  const span = releaseSeasonSpan(context)
+  const broadPack = !!(span && span.lo < span.hi) || /[|+&]/.test(context) ||
+    /\b(?:anthology|collection|multi[\s-]*season)\b/i.test(context)
+  if (targetNamed && broadPack) return null
+
+  const informative = titleWords(identity)
+    .filter((word) => !RELEASE_CONTEXT_WORDS.has(word))
+  if (!informative.length) return null
+  // Codec/source-only folders are containers, not work identities. A bare number is not
+  // granted the same exemption: numeric anime titles exist, and an unknown numeric parent is
+  // not evidence that the exact basename belongs to this target.
+  if (isTechnicalBracketContent(identity) && !/^\d+$/u.test(identity)) return null
+  return context
+}
+
+/**
+ * A leading square bracket is the one release-group convention the title verifier already
+ * accepts. When that same group is the torrent's parent directory, bind the exemption to the
+ * observed candidate/manifest text rather than treating arbitrary one- or two-word folders as
+ * groups. Meaningful related-work brackets (`[Side Story]`, `[OVA]`) remain identity evidence.
+ */
+function conventionalLeadingReleaseGroupKey (value, target) {
+  const match = /^\s*\[([^\]]+)\]/u.exec(String(value || ''))
+  if (!match) return null
+  const inner = String(match[1] || '').trim()
+  if (!inner || targetOwnsBracketIdentity(inner, target) ||
+      bracketNamesSeparateWork(inner) || bracketMatchesRelatedTitle(inner, target)) return null
+  return foldAlnum(inner) || null
+}
+
+function boundReleaseGroupContextKeys (candidate, manifestName, target) {
+  return new Set([
+    conventionalLeadingReleaseGroupKey(candidate?.title, target),
+    conventionalLeadingReleaseGroupKey(manifestName, target)
+  ].filter(Boolean))
+}
 
 /**
  * Read explicit season declarations from one file-path segment. This deliberately excludes
@@ -767,21 +854,21 @@ function pathLocalSeasonVerification (path, target) {
  * directory. Neutral container folders and ordinary release-group folders are ignored, while
  * a sibling/extra marker such as `Side Story/` remains material unless this target owns it.
  */
-function unaccountedPathContextIdentity (path, target) {
+function unaccountedPathContextIdentity (path, target, opts = {}) {
   const directories = String(path || '').replace(/\\/g, '/').split('/').slice(0, -1)
   if (!directories.length) return null
   const targetKeys = allTargetTitles(target).map(foldAlnum).filter(Boolean)
   const format = String(target?.format || '').toUpperCase()
   for (const raw of directories) {
     const segment = String(raw || '').trim()
-    if (!segment || NEUTRAL_PATH_SEGMENT_RE.test(segment) || !PATH_CONTEXT_IDENTITY_RE.test(segment)) continue
+    if (!segment || NEUTRAL_PATH_SEGMENT_RE.test(segment)) continue
     const key = foldAlnum(segment)
-    if (key && targetKeys.some((targetKey) => targetKey === key || targetKey.includes(key))) continue
-    if (
+    if (key && targetKeys.some((targetKey) => targetKey === key)) continue
+    if (PATH_CONTEXT_IDENTITY_RE.test(segment) && (
       ((format === 'OVA' || format === 'ONA' || format === 'SPECIAL') && /\b(?:ova|oad|ona|specials?)\b/i.test(segment)) ||
       (format === 'MOVIE' && /\b(?:movie|film)\b/i.test(segment))
-    ) continue
-    return segment
+    )) continue
+    if (PATH_CONTEXT_IDENTITY_RE.test(segment) || unrelatedWorkContextIdentity(segment, target, opts)) return segment
   }
   return null
 }
@@ -791,7 +878,7 @@ function unaccountedPathContextIdentity (path, target) {
  * of the release identity. Read both the full path and its basename: the basename can supply
  * clean target evidence, while the full path still gets to veto a stated wrong season.
  */
-function verifyManifestFilePath (path, target, infoHash) {
+function verifyManifestFilePath (path, target, infoHash, opts = {}) {
   const fullPath = String(path || '')
   const basename = fullPath.split('/').pop() || fullPath
   const pathVerification = verifyBenchmarkCandidate(
@@ -807,7 +894,7 @@ function verifyManifestFilePath (path, target, infoHash) {
     ...readings.flatMap((reading) => reading.conflicts || []),
     ...localSeason.conflicts
   ])]
-  const pathContext = unaccountedPathContextIdentity(fullPath, target)
+  const pathContext = unaccountedPathContextIdentity(fullPath, target, opts)
   const uncertainties = [...new Set([
     ...readings.flatMap((reading) => reading.uncertainties || []),
     ...(pathContext ? ['unproven_path_context_identity'] : []),
@@ -965,6 +1052,10 @@ export function verifyBenchmarkTorrentManifest (candidate, target, manifest, opt
   const manifestVerification = manifestName
     ? verifyBenchmarkCandidate({ title: manifestName, isPack: true, infoHash: manifestInfoHash || undefined }, target)
     : null
+  const neutralContextKeys = boundReleaseGroupContextKeys(candidate, manifestName, target)
+  const manifestWorkContext = manifestName
+    ? unrelatedWorkContextIdentity(manifestName, target, { neutralContextKeys })
+    : null
   const videoFileCount = files.filter((file) => isVideoFilePath(file.path)).length
   // This is the same all-files veto `TorrentWorker.enforceTorrentSafety` applies before it
   // stages anything.  It intentionally examines the complete immutable tree, not merely the
@@ -984,6 +1075,7 @@ export function verifyBenchmarkTorrentManifest (candidate, target, manifest, opt
   if (dangerousFiles.length) conflicts.push('torrent_safety_dangerous_files')
   if (!selectedFileIndexes.length) uncertainties.push('delivery_selected_no_files')
   if (wholePackFallback) uncertainties.push('delivery_whole_pack_fallback')
+  if (manifestWorkContext) uncertainties.push('manifest_unproven_work_context_identity')
   if (usedFileIndexHint) {
     // A path-confirmed provider response can make delivery safer, but it remains an indexer
     // claim about episode mapping. It may suppress a numbering contradiction only; it can
@@ -1000,7 +1092,9 @@ export function verifyBenchmarkTorrentManifest (candidate, target, manifest, opt
       continue
     }
     const video = isVideoFilePath(file.path)
-    const verification = video ? verifyManifestFilePath(file.path, target, manifestInfoHash) : null
+    const verification = video
+      ? verifyManifestFilePath(file.path, target, manifestInfoHash, { neutralContextKeys })
+      : null
     selectedFiles.push({ index, path: file.path, length: file.length, video, verification })
     if (!video) {
       conflicts.push('delivery_selected_non_video_file')

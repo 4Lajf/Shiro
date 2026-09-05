@@ -29,6 +29,7 @@ const debug = Debug('ui:seasonal:fansub')
 const FANSUB_URL = 'https://raw.githubusercontent.com/RockinChaos/Shiru/master/common/modules/seasonal/grab/fansubGroups.json'
 const CACHE_KEY = 'seasonalFansubGroups'
 const CACHE_TTL_MS = 7 * 24 * 60 * 60 * 1000
+const FETCH_TIMEOUT_MS = 10_000
 /**
  * Shortest folded title allowed to prefix-match a show entry. Eight characters is the point
  * where the archive stops producing cross-show hits: at 8, `Nichijou`, `Hunter x Hunter
@@ -197,7 +198,10 @@ export async function ensureFansubGroups (opts = {}) {
   const startedAtRevision = cacheRevision
   fetchPromise = (async () => {
     try {
-      const res = await fetch(FANSUB_URL, { cache: 'no-cache' })
+      const res = await fetch(FANSUB_URL, {
+        cache: 'no-cache',
+        signal: AbortSignal.timeout(FETCH_TIMEOUT_MS)
+      })
       if (!res.ok) throw new Error(`HTTP ${res.status}`)
       const payload = await res.json()
       if (!isValidFansubPayload(payload)) throw new Error('malformed payload')
@@ -218,10 +222,14 @@ export async function ensureFansubGroups (opts = {}) {
       }
       if (local) {
         apply(local.payload)
-        fetchedAt = local.fetchedAt || Date.now()
+        // Back off for this process after a failed refresh. Keep the persisted timestamp
+        // unchanged so a fresh app launch still retries the stale cache, but do not make
+        // every sweep wait for the same unreachable endpoint.
+        fetchedAt = Date.now()
         return { groups: folded.size, source: /** @type {const} */ ('cache') }
       }
       // Committed seed is already in force — nothing to restore, and nothing is lost.
+      fetchedAt = Date.now()
       return { groups: folded.size, source: /** @type {const} */ ('seed') }
     } finally {
       // Do not erase a newer request slot installed after a reset.

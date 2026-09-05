@@ -14,6 +14,7 @@ import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { execFileSync } from 'node:child_process'
 import {
+  strongNormalizedAliasKey,
   verifyBenchmarkAccepts,
   verifyBenchmarkCandidate,
   verifyBenchmarkTorrentManifest,
@@ -33,6 +34,7 @@ import {
   expandTitleVariants,
   localeTitleKeys,
   nativeTitlesFor,
+  stripSeasonWords,
   titlesFromAniMappings
 } from '../common/modules/seasonal/grab/titleNormalize.js'
 import { shouldSearchUntagged } from '../common/modules/seasonal/grab/showAliases.js'
@@ -94,17 +96,17 @@ const root = path.resolve(here, '..')
 // This reporter intentionally does not score the older modal/discovery corpus.  That corpus
 // has useful diagnostic rows, but it did not execute the production AutoGrab cascade and it
 // cannot substantiate a claim about what the app would actually enqueue.
-const BENCHMARK_SCOPE = 'episode_one_strict_autograb_replay_v8'
-const TARGET_BUILDER_VERSION = 'audit-target-v10'
-const TARGET_EVIDENCE_VERSION = 'benchmark-target-evidence-v8'
+const BENCHMARK_SCOPE = 'episode_one_catalog_stress_replay_v1'
+const TARGET_BUILDER_VERSION = 'audit-target-v11'
+const TARGET_EVIDENCE_VERSION = 'benchmark-target-evidence-v9'
 const LIBRARY_SCHEMA_VERSION = 'audit-library-v4-certified-mal-universe'
-const TOP_MAL_LIBRARY_SCHEMA_VERSION = 'audit-library-v5-certified-mal-universe'
+const TOP_MAL_LIBRARY_SCHEMA_VERSION = 'audit-library-v6-certified-mal-universe'
 const CERTIFIED_MEDIA_STATUSES = new Set(['FINISHED', 'RELEASING', 'NOT_YET_RELEASED', 'CANCELLED', 'HIATUS'])
 const ANIZIP_MAPPINGS_ENDPOINT = 'https://api.ani.zip/mappings'
 const ANIZIP_TARGET_MAPPING_FETCH_VERSION = 'ani-zip-target-mapping-fetch-v1'
 const ANIZIP_TARGET_MAPPING_MAX_ATTEMPTS = 3
 const ANIZIP_TARGET_MAPPING_MAX_BYTES = 2 * 1024 * 1024
-const CERTIFIED_MAL_RANKING_VERSION = 'mal-top-members-v3-first-seen-unique'
+const CERTIFIED_MAL_RANKING_VERSION = 'mal-top-members-v4-first-seen-unique'
 const CERTIFIED_MAL_RANKING_ORDER = 'mal_page_order_first_seen_unique'
 const CERTIFIED_MAL_DEDUPLICATION_VERSION = 'mal-id-first-seen-v1'
 const CERTIFIED_MAL_PAGE_SIZE = 50
@@ -112,8 +114,8 @@ const CERTIFIED_MAL_USER_LIST_VERSION = 'mal-user-list-v1'
 const CERTIFIED_MAL_USER_LIST_SOURCE = 'myanimelist-load-json'
 const CERTIFIED_MAL_USER_VIEWER_SOURCE = 'myanimelist+anizip+anilist'
 const CERTIFIED_LIST_STATUSES = new Set(['CURRENT', 'REPEATING', 'PAUSED', 'COMPLETED', 'PLANNING', 'DROPPED'])
-const STRICT_AUTOGRAB_POLICY_MODE = 'strict_autograb_replay'
-const STRICT_AUTOGRAB_PROFILE_VERSION = 'stock_autograb_v6'
+const STRICT_AUTOGRAB_POLICY_MODE = 'catalog_stress_picker_replay'
+const STRICT_AUTOGRAB_PROFILE_VERSION = 'all_content_serial_picker_v1'
 const STRICT_AUTOGRAB_LEDGER = 'neutral'
 const STRICT_AUTOGRAB_REPLAY_VERSION = 'strict-autograb-replay-v8'
 const STRICT_AUTOGRAB_TRANSPORT_VERSION = 'strict-autograb-transport-v7'
@@ -121,6 +123,7 @@ const STRICT_SOURCE_HEALTH_VERSION = 'strict-search-source-health-v1'
 const STRICT_RUNTIME_INPUTS_VERSION = 'strict_runtime_inputs_v2'
 const STRICT_RUNTIME_INPUT_MAX_RESPONSE_BYTES = 12 * 1024 * 1024
 const STRICT_CASCADE_PICKER = 'cascadeSearch+pickAcceptableRelease'
+const RETRYABLE_METADATA_FAILURE_STATUS = 'unproven_metadata_failure'
 const STRICT_CANDIDATE_POOL_VERSION = 'strict-candidate-pool-v2'
 const STRICT_CANDIDATE_POOL_FIELDS = [
   'title', 'name', 'link', 'guid', 'infoHash', 'infoHashV1', 'host', 'kind',
@@ -151,6 +154,33 @@ const STRICT_RUNTIME_CACHE_RESETS = [
   'curated_size_memory',
   'fansub_tier_committed_seed_and_local_storage'
 ]
+const STRICT_CATALOG_STRESS_WORKLOAD = {
+  kind: 'synthetic_catalog_stress',
+  targetEpisode: 1,
+  listState: 'planning_progress_zero',
+  latestAired: 'declared_episode_count_or_one',
+  queueEligibility: 'not_evaluated',
+  cascade: 'serial_non_modal',
+  content: 'all_including_hentai'
+}
+
+/** Independent replay of the producer's bounded retry classification. */
+function selectedMetadataFailureIsTransient (fileRecord) {
+  if (!fileRecord || fileRecord.manifest || fileRecord.fetchStatus === 'fetched') return false
+  const reason = String(fileRecord.fetchReason || '')
+  if (reason === METADATA_RESOLVER_DEADLINE_REASON) return true
+  if (reason === 'magnet_metadata_timeout' || reason === 'magnet_metadata_timeout_no_peers') return true
+  if (fileRecord.source !== 'magnet_metadata' || fileRecord.fetchStatus !== 'unavailable') return false
+  if (
+    !reason ||
+    reason === 'candidate_infohash_unavailable' ||
+    reason === 'magnet_metadata_too_small' ||
+    reason === 'torrent_metadata_too_large' ||
+    reason === 'torrent_infohash_mismatch' ||
+    reason.startsWith('webtorrent_unavailable:')
+  ) return false
+  return true
+}
 
 function parseArgs (argv) {
   const out = {
@@ -567,6 +597,46 @@ function rankBand (rank) {
   return '1001+'
 }
 
+/** Rebuild the verifier-capable alias set directly from the frozen library bytes. */
+function frozenLibraryAliasKeys (entry) {
+  const aliases = [
+    entry?.title?.romaji,
+    entry?.title?.english,
+    entry?.title?.userPreferred,
+    ...(Array.isArray(entry?.synonyms) ? entry.synonyms : [])
+  ]
+  const keys = []
+  for (const alias of aliases) {
+    keys.push(strongNormalizedAliasKey(alias))
+    const body = stripSeasonWords(String(alias || '')).body
+    if (body && body !== alias) keys.push(strongNormalizedAliasKey(body))
+  }
+  return [...new Set(keys.filter(Boolean))].sort()
+}
+
+/** Independent corpus replay of the producer's strong-alias ownership projection. */
+function collidedAliasKeysByMediaId (libraryEntries) {
+  const ownersByAlias = new Map()
+  for (const entry of Array.isArray(libraryEntries) ? libraryEntries : []) {
+    const id = Number(entry?.id)
+    if (!Number.isSafeInteger(id) || id <= 0) continue
+    for (const key of frozenLibraryAliasKeys(entry)) {
+      const owners = ownersByAlias.get(key) || new Set()
+      owners.add(id)
+      ownersByAlias.set(key, owners)
+    }
+  }
+  const collisionsById = new Map()
+  for (const entry of Array.isArray(libraryEntries) ? libraryEntries : []) {
+    const id = Number(entry?.id)
+    if (!Number.isSafeInteger(id) || id <= 0 || collisionsById.has(id)) continue
+    collisionsById.set(id, frozenLibraryAliasKeys(entry)
+      .filter((key) => (ownersByAlias.get(key)?.size || 0) > 1)
+      .sort())
+  }
+  return collisionsById
+}
+
 const args = parseArgs(process.argv.slice(2))
 // Take the same exclusive lease as the benchmark writer. A report is a corpus consumer, not
 // a live-progress view: if the writer is active, run the report again after it finishes
@@ -595,6 +665,7 @@ const reportLockReceipts = [reportDirectoryLease.lockPath, reportCorpusLock.lock
 const library = readJson(libraryPath)
 const entries = Array.isArray(library.entries) ? library.entries : []
 if (!entries.length) throw new Error(`library has no entries: ${libraryPath}`)
+const collidedAliasesById = collidedAliasKeysByMediaId(entries)
 const librarySha256 = sha256File(libraryPath)
 const invalidLibraryEntries = entries
   .map((entry, index) => ({ entry, index }))
@@ -635,27 +706,296 @@ function validAniZipMappedIdentityEvidence (identity, malId, anilistId) {
   return identity?.version === 'ani-zip-mapping-v1' &&
     Number.isSafeInteger(malId) && malId > 0 &&
     Number.isSafeInteger(anilistId) && anilistId > 0 &&
-    Number(identity?.malId) === malId &&
-    Number(identity?.anilistId) === anilistId &&
+    identity?.malId === malId &&
+    identity?.anilistId === anilistId &&
     identity?.endpoint === `${ANIZIP_MAPPINGS_ENDPOINT}?mal_id=${malId}` &&
     identity?.responseSha256 === jsonSha256(identity?.response) &&
-    Number(identity?.response?.mappings?.mal_id) === malId &&
-    Number(identity?.response?.mappings?.anilist_id) === anilistId
+    identity?.response?.mappings?.mal_id === malId &&
+    identity?.response?.mappings?.anilist_id === anilistId
+}
+
+function validNullableMalEpisodes (value) {
+  return value == null || (Number.isSafeInteger(value) && value > 0)
+}
+
+function validNullableMalStartDate (value) {
+  return value == null || (
+    exactObjectKeys(value, ['year', 'month']) &&
+    Number.isSafeInteger(value.year) && value.year >= 1900 && value.year <= 3000 &&
+    Number.isSafeInteger(value.month) && value.month >= 1 && value.month <= 12
+  )
+}
+
+function sameMalStartDate (left, right) {
+  return left == null && right == null
+    ? true
+    : validNullableMalStartDate(left) && validNullableMalStartDate(right) &&
+      left != null && right != null && left.year === right.year && left.month === right.month
+}
+
+// Keep this explicit compatibility table in lockstep with the direct-MAL exporter. MAL
+// display buckets are broader than AniList formats, so unknown types are not date evidence.
+const MAL_TYPE_TO_ANILIST_FORMATS = new Map([
+  ['TV', new Set(['TV', 'TV_SHORT'])],
+  ['TV SPECIAL', new Set(['SPECIAL'])],
+  ['MOVIE', new Set(['MOVIE'])],
+  ['OVA', new Set(['OVA'])],
+  ['ONA', new Set(['ONA'])],
+  ['SPECIAL', new Set(['SPECIAL', 'OVA', 'MUSIC'])],
+  ['MUSIC', new Set(['MUSIC'])],
+  ['CM', new Set(['SPECIAL', 'MUSIC'])],
+  ['PV', new Set(['SPECIAL', 'MUSIC'])]
+])
+
+function normalizedMalType (value) {
+  return typeof value === 'string'
+    ? value.trim().toUpperCase().replace(/[_-]+/g, ' ').replace(/\s+/g, ' ')
+    : ''
+}
+
+function validEpisodeOneRankingSource (source) {
+  return exactObjectKeys(source, ['title', 'type', 'episodes', 'startDate']) &&
+    typeof source.title === 'string' && !!source.title.trim() &&
+    typeof source.type === 'string' && !!source.type.trim() &&
+    MAL_TYPE_TO_ANILIST_FORMATS.has(normalizedMalType(source.type)) &&
+    validNullableMalEpisodes(source.episodes) && source.startDate != null &&
+    validNullableMalStartDate(source.startDate)
+}
+
+function sameEpisodeOneRankingSource (left, right) {
+  return validEpisodeOneRankingSource(left) && validEpisodeOneRankingSource(right) &&
+    left.title === right.title && left.type === right.type && left.episodes === right.episodes &&
+    sameMalStartDate(left.startDate, right.startDate)
+}
+
+function episodeOneSourceCompatible (source, candidates, selected) {
+  if (!validEpisodeOneRankingSource(source) || !Array.isArray(candidates) || candidates.length < 2 || !selected) return false
+  const compatibleFormats = MAL_TYPE_TO_ANILIST_FORMATS.get(normalizedMalType(source.type))
+  if (!compatibleFormats?.has(selected.format)) return false
+  if (source.episodes == null) return true
+  if (selected.episodes != null && selected.episodes > source.episodes) return false
+  if (!candidates.every((candidate) => candidate.status === 'FINISHED' && candidate.episodes != null)) return true
+
+  let aggregateEpisodes = 0
+  for (const candidate of candidates) {
+    if (!Number.isSafeInteger(candidate.episodes) || aggregateEpisodes > Number.MAX_SAFE_INTEGER - candidate.episodes) return false
+    aggregateEpisodes += candidate.episodes
+  }
+  return aggregateEpisodes === source.episodes
+}
+
+function validAniListCandidateTitle (title) {
+  return exactObjectKeys(title, ['romaji', 'english', 'native', 'userPreferred']) &&
+    Object.values(title).every((value) => value == null || typeof value === 'string') &&
+    Object.values(title).some((value) => typeof value === 'string' && value.trim().length > 0)
+}
+
+function validAniListCandidateStartDate (startDate) {
+  if (!exactObjectKeys(startDate, ['year', 'month', 'day'])) return false
+  return [startDate.year, startDate.month, startDate.day]
+    .every((value) => value == null || Number.isSafeInteger(value))
+}
+
+function validFullAniListCandidateStartDate (startDate) {
+  if (!validAniListCandidateStartDate(startDate) || startDate.year == null || startDate.month == null || startDate.day == null ||
+      startDate.year < 1900 || startDate.year > 3000 || startDate.month < 1 || startDate.month > 12 ||
+      startDate.day < 1 || startDate.day > 31) return false
+  const date = new Date(Date.UTC(startDate.year, startDate.month - 1, startDate.day))
+  return date.getUTCFullYear() === startDate.year && date.getUTCMonth() + 1 === startDate.month &&
+    date.getUTCDate() === startDate.day
+}
+
+const MAL_DETAIL_MONTHS = new Map([
+  ['jan', 1], ['feb', 2], ['mar', 3], ['apr', 4], ['may', 5], ['jun', 6],
+  ['jul', 7], ['aug', 8], ['sep', 9], ['oct', 10], ['nov', 11], ['dec', 12]
+])
+
+function decodeMalDetailText (value) {
+  return String(value || '')
+    .replace(/&amp;/gi, '&')
+    .replace(/&nbsp;|&#0*160;/gi, ' ')
+    .replace(/&lt;/gi, '<')
+    .replace(/&gt;/gi, '>')
+    .replace(/&quot;|&#0*34;/gi, '"')
+    .replace(/&#0*39;|&apos;/gi, "'")
+    .replace(/&#(\d+);/g, (_, code) => String.fromCodePoint(Number(code)))
+    .replace(/&#x([a-f\d]+);/gi, (_, code) => String.fromCodePoint(Number.parseInt(code, 16)))
+    .replace(/\s+/g, ' ')
+    .trim()
+}
+
+function htmlTagAttribute (tag, name) {
+  const match = new RegExp(`\\b${name}\\s*=\\s*(?:"([^"]*)"|'([^']*)')`, 'i').exec(tag)
+  return match ? decodeMalDetailText(match[1] ?? match[2] ?? '') : null
+}
+
+function malAnimeIdFromUrl (value) {
+  try {
+    const url = new URL(value)
+    if (url.protocol !== 'https:' || !['myanimelist.net', 'www.myanimelist.net'].includes(url.hostname.toLowerCase()) ||
+        url.username || url.password || url.port) return null
+    const match = /^\/anime\/(\d+)(?:\/|$)/.exec(url.pathname)
+    const id = Number(match?.[1])
+    return Number.isSafeInteger(id) && id > 0 ? id : null
+  } catch {
+    return null
+  }
+}
+
+/** Parse identity and Aired facts again from the frozen bytes; declared fields are not proof. */
+function parseMalDetailResponseBody (responseBody) {
+  if (typeof responseBody !== 'string' || !responseBody) return null
+  const identityIds = []
+  for (const match of responseBody.matchAll(/<link\b[^>]*>/gi)) {
+    const rel = htmlTagAttribute(match[0], 'rel')
+    if (!String(rel || '').split(/\s+/).some((value) => value.toLowerCase() === 'canonical')) continue
+    const id = malAnimeIdFromUrl(htmlTagAttribute(match[0], 'href'))
+    if (id == null) return null
+    identityIds.push(id)
+  }
+  for (const match of responseBody.matchAll(/<meta\b[^>]*>/gi)) {
+    const property = htmlTagAttribute(match[0], 'property') ?? htmlTagAttribute(match[0], 'name')
+    if (String(property || '').toLowerCase() !== 'og:url') continue
+    const id = malAnimeIdFromUrl(htmlTagAttribute(match[0], 'content'))
+    if (id == null) return null
+    identityIds.push(id)
+  }
+  if (!identityIds.length || identityIds.some((id) => id !== identityIds[0])) return null
+
+  const airedLabel = /<span\b(?=[^>]*\bclass=(?:"[^"]*\bdark_text\b[^"]*"|'[^']*\bdark_text\b[^']*'))[^>]*>\s*Aired:\s*<\/span>/i.exec(responseBody)
+  if (!airedLabel) return null
+  const tail = responseBody.slice(airedLabel.index + airedLabel[0].length, airedLabel.index + airedLabel[0].length + 5000)
+  const closingDiv = tail.search(/<\/div\s*>/i)
+  if (closingDiv < 0) return null
+  const airedHtml = tail.slice(0, closingDiv)
+  const airedText = decodeMalDetailText(airedHtml.replace(/<[^>]+>/g, ' '))
+  const month = '(?:Jan(?:uary)?|Feb(?:ruary)?|Mar(?:ch)?|Apr(?:il)?|May|Jun(?:e)?|Jul(?:y)?|Aug(?:ust)?|Sep(?:tember)?|Oct(?:ober)?|Nov(?:ember)?|Dec(?:ember)?)'
+  const start = new RegExp(`^(${month})\\s+(\\d{1,2}),\\s*(\\d{4})(?:\\s+to\\s+(?:${month}\\s+\\d{1,2},\\s*\\d{4}|\\?))?$`, 'i').exec(airedText)
+  if (!start) return null
+  const startDate = {
+    year: Number(start[3]),
+    month: MAL_DETAIL_MONTHS.get(start[1].slice(0, 3).toLowerCase()),
+    day: Number(start[2])
+  }
+  if (!validFullAniListCandidateStartDate(startDate)) return null
+  return { malId: identityIds[0], airedText, startDate }
+}
+
+function validMalDetailStartEvidence (detail, malId) {
+  if (!exactObjectKeys(detail, [
+    'version', 'endpoint', 'malId', 'fetchedAt', 'responseSha256', 'airedText', 'startDate', 'responseBody'
+  ]) ||
+      detail?.version !== 'mal-anime-detail-start-v1' ||
+      detail?.endpoint !== `https://myanimelist.net/anime/${malId}` ||
+      !Number.isSafeInteger(detail?.malId) || detail.malId !== malId ||
+      typeof detail?.fetchedAt !== 'string' ||
+      !/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/.test(detail.fetchedAt) ||
+      !Number.isFinite(Date.parse(detail.fetchedAt)) ||
+      new Date(detail.fetchedAt).toISOString() !== detail.fetchedAt ||
+      typeof detail?.responseBody !== 'string' || !detail.responseBody ||
+      detail?.responseSha256 !== createHash('sha256').update(detail.responseBody).digest('hex')) return false
+  const parsed = parseMalDetailResponseBody(detail.responseBody)
+  return parsed?.malId === malId && parsed.airedText === detail.airedText &&
+    validFullAniListCandidateStartDate(detail?.startDate) &&
+    parsed.startDate.year === detail.startDate.year && parsed.startDate.month === detail.startDate.month &&
+    parsed.startDate.day === detail.startDate.day
+}
+
+/** Re-prove that a 1:N MAL row projects to the one chronologically earliest episode-one record. */
+function validAniListStartDateMappingEvidence (evidence, entry, malId, anilistId) {
+  const candidates = evidence?.candidates
+  const rankingSource = evidence?.rankingSource
+  const sourceStart = evidence?.sourceStart
+  const entrySource = {
+    title: entry?.malTitle,
+    type: entry?.malType,
+    episodes: entry?.malEpisodes,
+    startDate: entry?.malStartDate
+  }
+  if (
+    !exactObjectKeys(evidence, [
+      'version', 'source', 'projection', 'malId', 'selectedId', 'precision', 'rankingSource', 'sourceStart',
+      'detail', 'candidatesSha256', 'candidates'
+    ]) ||
+    evidence?.version !== 'anilist-idmal-episode-one-start-date-v2' ||
+    evidence?.source !== 'anilist_idMal_in_exhaustive' ||
+    evidence?.projection !== 'mal_entry_episode_one' ||
+    !Number.isSafeInteger(evidence?.malId) || evidence.malId !== malId ||
+    !Number.isSafeInteger(evidence?.selectedId) || evidence.selectedId !== anilistId ||
+    !['month', 'day'].includes(evidence?.precision) ||
+    !validEpisodeOneRankingSource(rankingSource) ||
+    !sameEpisodeOneRankingSource(rankingSource, entrySource) ||
+    !validFullAniListCandidateStartDate(sourceStart) ||
+    !Array.isArray(candidates) || candidates.length < 2 ||
+    evidence?.candidatesSha256 !== jsonSha256(candidates)
+  ) return false
+
+  let priorId = 0
+  const fullDatedCandidates = []
+  for (const candidate of candidates) {
+    if (
+      !exactObjectKeys(candidate, ['id', 'idMal', 'title', 'format', 'status', 'episodes', 'startDate']) ||
+      !Number.isSafeInteger(candidate?.id) || candidate.id <= priorId ||
+      !Number.isSafeInteger(candidate?.idMal) || candidate.idMal !== malId ||
+      !validAniListCandidateTitle(candidate?.title) ||
+      !(candidate?.format == null || (typeof candidate.format === 'string' && candidate.format.length > 0)) ||
+      !CERTIFIED_MEDIA_STATUSES.has(candidate?.status) ||
+      !(candidate?.episodes == null || (Number.isSafeInteger(candidate.episodes) && candidate.episodes > 0)) ||
+      !validAniListCandidateStartDate(candidate?.startDate)
+    ) return false
+    priorId = candidate.id
+    const fullyDated = validFullAniListCandidateStartDate(candidate.startDate)
+    if (!fullyDated) {
+      if (candidate.status !== 'NOT_YET_RELEASED') return false
+      continue
+    }
+    fullDatedCandidates.push(candidate)
+  }
+
+  const detail = evidence.detail
+  if (
+    !validMalDetailStartEvidence(detail, malId) ||
+    sourceStart.year !== detail.startDate.year || sourceStart.month !== detail.startDate.month ||
+    sourceStart.day !== detail.startDate.day || rankingSource.startDate.year !== detail.startDate.year ||
+    rankingSource.startDate.month !== detail.startDate.month
+  ) return false
+
+  const timestamps = fullDatedCandidates.map((candidate) => Date.UTC(
+    candidate.startDate.year, candidate.startDate.month - 1, candidate.startDate.day
+  ))
+  const earliestTimestamp = Math.min(...timestamps)
+  const earliestCandidates = fullDatedCandidates.filter((candidate, index) => timestamps[index] === earliestTimestamp)
+  if (earliestCandidates.length !== 1 || earliestCandidates[0].id !== anilistId) return false
+
+  const exactMatches = fullDatedCandidates.filter((candidate) =>
+    candidate.startDate.year === sourceStart.year && candidate.startDate.month === sourceStart.month &&
+    candidate.startDate.day === sourceStart.day)
+  const monthMatches = fullDatedCandidates.filter((candidate) =>
+    candidate.startDate.year === sourceStart.year && candidate.startDate.month === sourceStart.month)
+  const expectedPrecision = exactMatches.length === 1 ? 'day' : (monthMatches.length === 1 ? 'month' : null)
+  const matching = expectedPrecision === 'day' ? exactMatches : monthMatches
+  return expectedPrecision != null && evidence.precision === expectedPrecision &&
+    matching.length === 1 && matching[0].id === anilistId &&
+    episodeOneSourceCompatible(rankingSource, candidates, matching[0])
 }
 
 function validTopMalMapping (mapping, entry) {
-  const malId = Number(entry?.idMal)
-  const anilistId = Number(entry?.id)
+  const malId = entry?.idMal
+  const anilistId = entry?.id
   if (
     !exactObjectKeys(mapping, ['version', 'status', 'route', 'malId', 'anilistId', 'evidence']) ||
     mapping?.version !== 'mal-mapping-v1' || mapping?.status !== 'mapped' ||
     !Number.isSafeInteger(malId) || malId <= 0 ||
     !Number.isSafeInteger(anilistId) || anilistId <= 0 ||
-    Number(mapping?.malId) !== malId || Number(mapping?.anilistId) !== anilistId
+    !Number.isSafeInteger(mapping?.malId) || mapping.malId !== malId ||
+    !Number.isSafeInteger(mapping?.anilistId) || mapping.anilistId !== anilistId
   ) return false
 
   if (mapping.route === 'ani_zip_unique') {
     return validAniZipMappedIdentityEvidence(mapping.evidence, malId, anilistId)
+  }
+  if (mapping.route === 'anilist_idMal_episode_one_start_date') {
+    return validAniListStartDateMappingEvidence(mapping.evidence, entry, malId, anilistId)
   }
   if (mapping.route !== 'anilist_idMal_unique') return false
   const evidence = mapping.evidence
@@ -664,7 +1004,7 @@ function validTopMalMapping (mapping, entry) {
     evidence?.version === 'anilist-idmal-unique-v1' &&
     evidence?.source === 'anilist_idMal_in_exhaustive' &&
     exactObjectKeys(candidate, ['id', 'idMal']) &&
-    Number(candidate?.id) === anilistId && Number(candidate?.idMal) === malId &&
+    candidate?.id === anilistId && candidate?.idMal === malId &&
     evidence?.candidateSha256 === jsonSha256(candidate)
 }
 
@@ -678,7 +1018,7 @@ function validAniListAmbiguityResolution (resolution, malId) {
     resolution?.version !== 'anilist-idmal-ambiguity-v1' ||
     resolution?.source !== 'anilist_idMal_in_exhaustive' ||
     resolution?.outcome !== 'ambiguous' ||
-    Number(resolution?.malId) !== malId ||
+    !Number.isSafeInteger(resolution?.malId) || resolution.malId !== malId ||
     resolution?.reason !== 'anilist_idMal_one_to_many' ||
     !Array.isArray(candidates) || candidates.length < 2 ||
     !Array.isArray(resolution?.candidateIds) || resolution.candidateIds.length !== candidates.length ||
@@ -686,9 +1026,10 @@ function validAniListAmbiguityResolution (resolution, malId) {
   ) return false
   let priorId = 0
   for (let index = 0; index < candidates.length; index++) {
-    const candidateId = Number(candidates[index]?.id)
+    const candidateId = candidates[index]?.id
     if (!Number.isSafeInteger(candidateId) || candidateId <= priorId ||
-        Number(candidates[index]?.idMal) !== malId || Number(resolution.candidateIds[index]) !== candidateId) {
+        !Number.isSafeInteger(candidates[index]?.idMal) || candidates[index].idMal !== malId ||
+        !Number.isSafeInteger(resolution.candidateIds[index]) || resolution.candidateIds[index] !== candidateId) {
       return false
     }
     priorId = candidateId
@@ -854,10 +1195,10 @@ function certifiedTopMALUniverseIssues (library, { required = false } = {}) {
   const rawSourceRows = ranking?.rawSourceRows
   const sourceRows = ranking?.sourceRows
   const deduplication = ranking?.deduplication
-  const rawFetchedThrough = Number(deduplication?.rawFetchedThrough)
-  const rawFetchCeiling = Number(deduplication?.rawFetchCeiling)
-  const rawSelectionThrough = Number(deduplication?.rawSelectionThrough)
-  const duplicateRowsSkipped = Number(deduplication?.duplicateRowsSkipped)
+  const rawFetchedThrough = deduplication?.rawFetchedThrough
+  const rawFetchCeiling = deduplication?.rawFetchCeiling
+  const rawSelectionThrough = deduplication?.rawSelectionThrough
+  const duplicateRowsSkipped = deduplication?.duplicateRowsSkipped
   if (
     !exactObjectKeys(library, [
       'schemaVersion', 'exportedAt', 'viewer', 'seedId', 'statuses', 'format', 'count',
@@ -869,6 +1210,12 @@ function certifiedTopMALUniverseIssues (library, { required = false } = {}) {
     ranking?.version !== CERTIFIED_MAL_RANKING_VERSION ||
     ranking?.source !== 'mal' ||
     ranking?.ordering !== CERTIFIED_MAL_RANKING_ORDER ||
+    !exactObjectKeys(library?.viewer, ['source', 'orderedBy']) ||
+    library.viewer.source !== 'mal-top-members+anilist+anizip' ||
+    library.viewer.orderedBy !== 'MAL page order; first MAL ID occurrence wins' ||
+    library?.seedId !== null ||
+    !Array.isArray(library?.statuses) || library.statuses.length !== 1 || library.statuses[0] !== 'PLANNING' ||
+    library?.format !== 'ALL' ||
     !Array.isArray(rawSourceRows) ||
     !Array.isArray(sourceRows) ||
     !exactObjectKeys(deduplication, [
@@ -876,8 +1223,10 @@ function certifiedTopMALUniverseIssues (library, { required = false } = {}) {
       'duplicateRowsSkipped', 'rawRowsSha256', 'selectedRowsSha256'
     ]) ||
     deduplication?.version !== CERTIFIED_MAL_DEDUPLICATION_VERSION ||
-    !Number.isSafeInteger(Number(ranking?.requestedLimit)) ||
-    Number(ranking.requestedLimit) !== sourceRows.length ||
+    !Number.isSafeInteger(ranking?.requestedLimit) || ranking.requestedLimit <= 0 ||
+    ranking.requestedLimit !== sourceRows.length ||
+    !Number.isSafeInteger(library?.count) || library.count !== entries.length ||
+    entries.some((entry) => entry?.listStatus !== 'PLANNING' || entry?.progress !== 0) ||
     !Array.isArray(library?.unmappedMalRows) ||
     !Array.isArray(library?.ambiguousMalRows) ||
     !Number.isSafeInteger(rawFetchedThrough) || rawFetchedThrough !== rawSourceRows.length || rawFetchedThrough % CERTIFIED_MAL_PAGE_SIZE !== 0 ||
@@ -896,13 +1245,14 @@ function certifiedTopMALUniverseIssues (library, { required = false } = {}) {
   let derivedDuplicateRowsSkipped = 0
   for (let index = 0; index < rawSourceRows.length; index++) {
     const row = rawSourceRows[index]
-    const id = Number(row?.malId)
-    const rawRank = Number(row?.rawRank)
+    const id = row?.malId
+    const rawRank = row?.rawRank
     if (
-      !exactObjectKeys(row, ['malId', 'rawRank', 'members', 'title', 'type']) ||
+      !exactObjectKeys(row, ['malId', 'rawRank', 'members', 'title', 'type', 'episodes', 'startDate']) ||
       !Number.isSafeInteger(id) || id <= 0 || rawRank !== index + 1 ||
-      !Number.isFinite(Number(row?.members)) || Number(row.members) <= 0 ||
-      !String(row?.title || '').trim() || !String(row?.type || '').trim()
+      !Number.isSafeInteger(row?.members) || row.members <= 0 ||
+      typeof row?.title !== 'string' || !row.title.trim() || typeof row?.type !== 'string' || !row.type.trim() ||
+      !validNullableMalEpisodes(row?.episodes) || !validNullableMalStartDate(row?.startDate)
     ) {
       issues.push(`mal_raw_source_row_invalid:${index + 1}`)
       continue
@@ -918,7 +1268,9 @@ function certifiedTopMALUniverseIssues (library, { required = false } = {}) {
       rawRank,
       members: row.members,
       title: row.title,
-      type: row.type
+      type: row.type,
+      episodes: row.episodes,
+      startDate: row.startDate
     })
   }
 
@@ -926,21 +1278,22 @@ function certifiedTopMALUniverseIssues (library, { required = false } = {}) {
   const sourceRanks = new Set()
   for (let index = 0; index < sourceRows.length; index++) {
     const row = sourceRows[index]
-    const id = Number(row?.malId)
-    const rank = Number(row?.rank)
-    const rawRank = Number(row?.rawRank)
+    const id = row?.malId
+    const rank = row?.rank
+    const rawRank = row?.rawRank
     const expected = reconstructedRows[index]
     const sameSelection = expected &&
       id === expected.malId && rank === expected.rank && rawRank === expected.rawRank &&
-      Number(row?.members) === Number(expected.members) &&
-      String(row?.title || '') === String(expected.title || '') &&
-      String(row?.type || '') === String(expected.type || '')
+      row?.members === expected.members &&
+      row?.title === expected.title && row?.type === expected.type &&
+      row?.episodes === expected.episodes && sameMalStartDate(row?.startDate, expected.startDate)
     if (
-      !exactObjectKeys(row, ['malId', 'rank', 'rawRank', 'members', 'title', 'type']) ||
+      !exactObjectKeys(row, ['malId', 'rank', 'rawRank', 'members', 'title', 'type', 'episodes', 'startDate']) ||
       !Number.isSafeInteger(id) || id <= 0 || sourceById.has(id) || rank !== index + 1 || sourceRanks.has(rank) ||
       !Number.isSafeInteger(rawRank) || rawRank <= 0 ||
-      !Number.isFinite(Number(row?.members)) || Number(row.members) <= 0 ||
-      !String(row?.title || '').trim() || !String(row?.type || '').trim()
+      !Number.isSafeInteger(row?.members) || row.members <= 0 ||
+      typeof row?.title !== 'string' || !row.title.trim() || typeof row?.type !== 'string' || !row.type.trim() ||
+      !validNullableMalEpisodes(row?.episodes) || !validNullableMalStartDate(row?.startDate)
     ) {
       issues.push(`mal_source_row_invalid:${index + 1}`)
       continue
@@ -952,7 +1305,7 @@ function certifiedTopMALUniverseIssues (library, { required = false } = {}) {
     sourceById.set(id, row)
     sourceRanks.add(rank)
   }
-  const selectedRawRank = sourceRows.length ? Number(sourceRows.at(-1)?.rawRank) : 0
+  const selectedRawRank = sourceRows.length ? sourceRows.at(-1)?.rawRank : 0
   if (reconstructedRows.length < sourceRows.length || selectedRawRank !== rawSelectionThrough) {
     issues.push('mal_source_selection_through_invalid')
   }
@@ -962,12 +1315,16 @@ function certifiedTopMALUniverseIssues (library, { required = false } = {}) {
   const accountedIds = new Set()
   const accountedRanks = new Set()
   for (const entry of entries) {
-    const id = Number(entry?.idMal)
-    const rank = Number(entry?.malRank)
+    const id = entry?.idMal
+    const rank = entry?.malRank
     const source = sourceById.get(id)
-    if (!source || source.rank !== rank || Number(entry?.malRawRank) !== Number(source.rawRank) ||
-        Number(entry?.malMembers) !== Number(source.members) ||
-        String(entry?.malType || '') !== String(source.type || '') || accountedIds.has(id) || accountedRanks.has(rank) ||
+    if (!Number.isSafeInteger(id) || id <= 0 || !Number.isSafeInteger(rank) || rank <= 0 ||
+        !Number.isSafeInteger(entry?.malRawRank) || !Number.isSafeInteger(entry?.malMembers) || entry.malMembers <= 0 ||
+        !source || source.rank !== rank || entry.malRawRank !== source.rawRank ||
+        entry.malMembers !== source.members ||
+        entry?.malType !== source.type || entry?.malTitle !== source.title || entry?.malEpisodes !== source.episodes ||
+        !sameMalStartDate(entry?.malStartDate, source.startDate) ||
+        accountedIds.has(id) || accountedRanks.has(rank) ||
         !validTopMalMapping(entry?.malMapping, entry)) {
       issues.push(`mal_entry_partition_invalid:${entry?.id ?? 'unknown'}`)
       continue
@@ -979,13 +1336,16 @@ function certifiedTopMALUniverseIssues (library, { required = false } = {}) {
   if (!Array.isArray(unmappedRows)) return [...issues, 'mal_unmapped_rows_missing']
   const unmappedIds = []
   for (const row of unmappedRows) {
-    const id = Number(row?.malId)
-    const rank = Number(row?.rank)
-    const rawRank = Number(row?.rawRank)
+    const id = row?.malId
+    const rank = row?.rank
+    const rawRank = row?.rawRank
     const source = sourceById.get(id)
     const evidence = row?.anizipResolution
-    if (!source || source.rank !== rank || Number(source.rawRank) !== rawRank || Number(row?.members) !== Number(source.members) ||
-        String(row?.title || '') !== String(source.title || '') || String(row?.type || '') !== String(source.type || '') ||
+    if (!Number.isSafeInteger(id) || id <= 0 || !Number.isSafeInteger(rank) || rank <= 0 ||
+        !Number.isSafeInteger(rawRank) || rawRank <= 0 || !Number.isSafeInteger(row?.members) || row.members <= 0 ||
+        !source || source.rank !== rank || source.rawRank !== rawRank || row.members !== source.members ||
+        row?.title !== source.title || row?.type !== source.type ||
+        row?.episodes !== source.episodes || !sameMalStartDate(row?.startDate, source.startDate) ||
         accountedIds.has(id) || accountedRanks.has(rank) || !validCertifiedNoMapResolution(evidence, id)) {
       issues.push(`mal_unmapped_partition_invalid:${id || 'unknown'}`)
       continue
@@ -996,13 +1356,16 @@ function certifiedTopMALUniverseIssues (library, { required = false } = {}) {
   }
   const ambiguousIds = []
   for (const row of library.ambiguousMalRows) {
-    const id = Number(row?.malId)
-    const rank = Number(row?.rank)
-    const rawRank = Number(row?.rawRank)
+    const id = row?.malId
+    const rank = row?.rank
+    const rawRank = row?.rawRank
     const source = sourceById.get(id)
-    if (!source || source.rank !== rank || Number(source.rawRank) !== rawRank ||
-        Number(row?.members) !== Number(source.members) || String(row?.title || '') !== String(source.title || '') ||
-        String(row?.type || '') !== String(source.type || '') || accountedIds.has(id) || accountedRanks.has(rank) ||
+    if (!Number.isSafeInteger(id) || id <= 0 || !Number.isSafeInteger(rank) || rank <= 0 ||
+        !Number.isSafeInteger(rawRank) || rawRank <= 0 || !Number.isSafeInteger(row?.members) || row.members <= 0 ||
+        !source || source.rank !== rank || source.rawRank !== rawRank ||
+        row.members !== source.members || row?.title !== source.title ||
+        row?.type !== source.type || row?.episodes !== source.episodes ||
+        !sameMalStartDate(row?.startDate, source.startDate) || accountedIds.has(id) || accountedRanks.has(rank) ||
         !validAniListAmbiguityResolution(row?.anilistResolution, id)) {
       issues.push(`mal_ambiguous_partition_invalid:${id || 'unknown'}`)
       continue
@@ -1122,6 +1485,7 @@ const summary = {
     requireMalUniverse: args.requireMalUniverse,
     manifestFingerprint: null,
     policySha256: null,
+    workload: null,
     deliveryScope: null,
     relationsArtifactSha256: null,
     runtimeClock: null,
@@ -1177,6 +1541,8 @@ const summary = {
     strictReplayCandidatePoolTraceMismatchIds: [],
     sourceHealthMismatchIds: [],
     unprovenSourceFailureIds: [],
+    unprovenMetadataFailureIds: [],
+    metadataFailureStatusMismatchIds: [],
     strictReplayTargetMutationMismatchIds: [],
     strictPickerReplayMismatchIds: [],
     strictPickerReplayUnprovenIds: [],
@@ -1214,6 +1580,7 @@ const summary = {
     excludedCancelled: 0,
     excludedUnsupportedMusic: 0,
     unprovenSourceFailures: 0,
+    unprovenMetadataFailures: 0,
     eligible: 0,
     selected: 0,
     noSelection: 0,
@@ -1238,6 +1605,7 @@ const summary = {
 const strictRunManifest = strictRunManifestEvidence(args.dir, librarySha256, library.schemaVersion)
 summary.run.manifestFingerprint = strictRunManifest.manifest?.fingerprint || null
 summary.run.deliveryScope = strictRunManifest.manifest?.strictAutograbPolicy?.deliveryScope || null
+summary.run.workload = strictRunManifest.manifest?.strictAutograbPolicy?.workload || null
 summary.run.runtimeClock = strictRunManifest.manifest?.runtimeClock || null
 summary.integrity.runManifestIssues.push(...strictRunManifest.issues)
 if (benchmarkRunLockPresent) summary.integrity.runManifestIssues.push('benchmark_run_lock_present')
@@ -1271,14 +1639,9 @@ function sameJson (left, right) {
   return JSON.stringify(left) === JSON.stringify(right)
 }
 
-/** Compare replayable evidence, not a release label that changed with the verifier code. */
+/** No legacy verifier compatibility: current evidence must match the current replay exactly. */
 function sameVerificationEvidence (left, right) {
-  const withoutVersion = (value) => {
-    if (!value || typeof value !== 'object' || Array.isArray(value)) return value
-    const { version, ...evidence } = value
-    return evidence
-  }
-  return sameJson(withoutVersion(left), withoutVersion(right))
+  return sameJson(left, right)
 }
 
 /**
@@ -1622,6 +1985,7 @@ function canonicalStrictAutograbPolicy () {
   return {
     mode: STRICT_AUTOGRAB_POLICY_MODE,
     profileVersion: STRICT_AUTOGRAB_PROFILE_VERSION,
+    workload: STRICT_CATALOG_STRESS_WORKLOAD,
     settings,
     globalSettings: {
       adult: 'hentai',
@@ -1641,6 +2005,7 @@ function strictAutograbPolicyIssues (policy) {
   const canonical = canonicalStrictAutograbPolicy()
   if (policy.mode !== STRICT_AUTOGRAB_POLICY_MODE) issues.push('policy_mode_invalid')
   if (policy.profileVersion !== STRICT_AUTOGRAB_PROFILE_VERSION) issues.push('policy_profile_version_invalid')
+  if (!sameJson(policy.workload, canonical.workload)) issues.push('policy_workload_not_canonical')
   if (policy.ledger !== STRICT_AUTOGRAB_LEDGER) issues.push('policy_ledger_not_neutral')
   if (policy.groupAffinity !== 'neutral') issues.push('policy_group_affinity_not_neutral')
   if (policy.runtimeCache !== STRICT_RUNTIME_CACHE_POLICY) issues.push('policy_runtime_cache_not_isolated')
@@ -1650,6 +2015,7 @@ function strictAutograbPolicyIssues (policy) {
   const payload = {
     mode: policy.mode,
     profileVersion: policy.profileVersion,
+    workload: policy.workload,
     settings: policy.settings,
     globalSettings: policy.globalSettings,
     deliveryScope: policy.deliveryScope,
@@ -2963,7 +3329,10 @@ function aniZipTargetMappingFetchIssues (receipt, mappings, expectedAnilistId, {
  * from verifier replay: the verifier tells us whether a release matches a target; this tells us
  * whether that target was truthfully derived from the frozen AniList/ani.zip inputs.
  */
-function replayTargetEvidence (target, libraryEntry = null, { shortTitleYearsSource = null } = {}) {
+function replayTargetEvidence (target, libraryEntry = null, {
+  shortTitleYearsSource = null,
+  expectedCollidedAliasKeys = []
+} = {}) {
   const evidence = target?.targetEvidence
   if (!evidence || typeof evidence !== 'object' || Array.isArray(evidence)) {
     return { kinds: ['missing'], issues: ['target_evidence_missing'] }
@@ -2990,6 +3359,9 @@ function replayTargetEvidence (target, libraryEntry = null, { shortTitleYearsSou
   if (issues.length) return { kinds, issues }
   if (libraryEntry && !sameJson(corpusMediaIdentity(media), corpusMediaIdentity(libraryEntry))) {
     add('identity', 'target_media_evidence_not_from_frozen_library_entry')
+  }
+  if (!sameJson(evidence.collidedAliasKeys, expectedCollidedAliasKeys)) {
+    add('identity', 'target_evidence_collided_alias_keys_mismatch')
   }
   const episode = Number(evidence.requestedEpisode)
   if (!Number.isFinite(episode) || episode < 1) {
@@ -3114,6 +3486,7 @@ function replayTargetEvidence (target, libraryEntry = null, { shortTitleYearsSou
       (mediaStatus === 'FINISHED' && endLocalDate === runtimeLocalDate)
     const expected = {
       anilistId: Number(media.id),
+      collidedAliasKeys: expectedCollidedAliasKeys.slice(),
       displayTitle: String(media.title?.romaji || media.title?.english || media.id),
       title: String(media.title?.romaji || '') || null,
       english: String(media.title?.english || '') || null,
@@ -3185,7 +3558,7 @@ function replayTargetEvidence (target, libraryEntry = null, { shortTitleYearsSou
     const sameArray = (field) => Array.isArray(target?.[field]) && sameJson(target[field], expected[field])
     const sameString = (field) => String(target?.[field] || '') === String(expected[field] || '')
     const sameBoolean = (field) => Boolean(target?.[field]) === Boolean(expected[field])
-    const identityFields = ['rawSearchTitles', 'titles', 'mappingTitles', 'searchPriority', 'searchQueries', 'nativeTitles', 'relatedTitles']
+    const identityFields = ['collidedAliasKeys', 'rawSearchTitles', 'titles', 'mappingTitles', 'searchPriority', 'searchQueries', 'nativeTitles', 'relatedTitles']
     for (const field of identityFields) if (!sameArray(field)) add('identity', `target_${field}_mismatch`)
     for (const field of ['anilistId', 'episodes', 'nextEpisode', 'latestAired', 'progress', 'year', 'duration', 'behind', 'airingEvaluatedAt', 'rankingNow', 'evaluationYear', 'airedAt']) {
       if (!sameNumber(field)) add('identity', `target_${field}_mismatch`)
@@ -4124,7 +4497,14 @@ for (const entry of entries) {
   const row = rows.get(id)
   const rank = Number(entry.malRank)
   const band = rankBand(rank)
-  summary.byRank[band] ||= { eligible: 0, selected: 0, certified: 0, noSelection: 0, unprovenSourceFailures: 0 }
+  summary.byRank[band] ||= {
+    eligible: 0,
+    selected: 0,
+    certified: 0,
+    noSelection: 0,
+    unprovenSourceFailures: 0,
+    unprovenMetadataFailures: 0
+  }
   if (!row) {
     summary.integrity.missingProbeIds.push(id)
     continue
@@ -4171,6 +4551,7 @@ for (const entry of entries) {
 
   const sourceHealthReplay = strictSearchSourceHealthReplay(row.strictReplay?.transport)
   const sourceFailureDeclared = row.status === 'unproven_source_failure'
+  const metadataFailureDeclared = row.status === RETRYABLE_METADATA_FAILURE_STATUS
   if (sourceHealthReplay.issues.length) {
     summary.integrity.sourceHealthMismatchIds.push(id)
     summary.integrity.strictReplayIssues[String(id)] = [
@@ -4191,6 +4572,15 @@ for (const entry of entries) {
     continue
   }
 
+  if (metadataFailureDeclared) {
+    // Unlike a source outage, the cascade and its selected candidate are still measured.
+    // Keep them in the diagnostic denominator, but name the retryable file-proof hole and
+    // refuse certification until a later checkpoint attempt obtains immutable metadata.
+    summary.integrity.unprovenMetadataFailureIds.push(id)
+    summary.counts.unprovenMetadataFailures++
+    summary.byRank[band].unprovenMetadataFailures++
+  }
+
   summary.counts.eligible++
   summary.byRank[band].eligible++
   const target = row.targetSnapshot
@@ -4199,7 +4589,8 @@ for (const entry of entries) {
   const targetEvidenceReplay = target ? replayTargetEvidence(target, entry, {
     shortTitleYearsSource: args.requireCurrentSource
       ? currentSourceProvenance.manifest?.sources?.shortTitleYears || null
-      : null
+      : null,
+    expectedCollidedAliasKeys: collidedAliasesById.get(id) || []
   }) : null
   if (!target) summary.integrity.missingTargetSnapshotIds.push(id)
   else if (Number(target.anilistId) !== id || Number(target.nextEpisode) !== Number(row.episode)) {
@@ -4343,7 +4734,14 @@ for (const entry of entries) {
   summary.counts.selected++
   summary.byRank[band].selected++
   const operationalFinality = selection.operationalFinality
-  const selectedSeeders = Number(selected.seeders)
+  // Missing source measurements are not zero-seeder measurements. Production performs a
+  // tracker scrape for null here; the Node replay can only mark that finality unproven.
+  const selectedSeeders = selected.seeders == null ? null : Number(selected.seeders)
+  const fileRecord = selection.selectedFileVerification
+  const metadataProofRetryable = selectedMetadataFailureIsTransient(fileRecord)
+  if (metadataFailureDeclared !== metadataProofRetryable) {
+    summary.integrity.metadataFailureStatusMismatchIds.push(id)
+  }
   if (
     operationalFinality?.verdict !== 'verified_measured_seeders' ||
     operationalFinality?.reason !== 'source_measured_live_seeders' ||
@@ -4380,7 +4778,6 @@ for (const entry of entries) {
   else if (selectionReplay.verdict === 'contradicted') summary.counts.selectedTitleContradicted++
   else summary.counts.selectedTitleAmbiguous++
 
-  const fileRecord = selection.selectedFileVerification
   if (!isRecord(fileRecord)) {
     summary.integrity.missingSelectedFileVerificationIds.push(id)
     continue
@@ -4509,7 +4906,7 @@ summary.metrics = {
   malSourceAccountability: libraryMalRows == null ? null : rate(summary.library.accountedMalRows, libraryMalRows),
   eligibleTargetCoverage: rate(summary.counts.eligible, libraryMalRows ?? entries.length),
   eligibleMappedTargetCoverage: rate(summary.counts.eligible, entries.length),
-  productionSelectionCoverage: rate(summary.counts.selected, summary.counts.eligible),
+  stressProfileSelectionCoverage: rate(summary.counts.selected, summary.counts.eligible),
   noSelectionCoverage: rate(summary.counts.noSelection, summary.counts.eligible),
   // A certified pick is a production cascade selection whose hash-pinned torrent metadata
   // and selected filenames independently match the frozen episode-one target.
@@ -4559,6 +4956,8 @@ const integrityFailures =
   summary.integrity.strictReplayCandidatePoolTraceMismatchIds.length > 0 ||
   summary.integrity.sourceHealthMismatchIds.length > 0 ||
   summary.integrity.unprovenSourceFailureIds.length > 0 ||
+  summary.integrity.unprovenMetadataFailureIds.length > 0 ||
+  summary.integrity.metadataFailureStatusMismatchIds.length > 0 ||
   summary.integrity.strictReplayTargetMutationMismatchIds.length > 0 ||
   summary.integrity.strictPickerReplayMismatchIds.length > 0 ||
   summary.integrity.strictPickerReplayUnprovenIds.length > 0 ||
@@ -4607,7 +5006,7 @@ assertReportInputsUnchanged(initialCorpusSeal, args.dir, libraryPath, args.out, 
 
 const line = (label, value) => console.log(`${label.padEnd(34)} ${value}`)
 const formattedRate = (metric) => `${metric.numerator}/${metric.denominator} (${metric.pct == null ? 'N/A' : `${metric.pct}%`})`
-console.log('Shiru strict AutoGrab episode-one picker verification')
+console.log('Shiru episode-one serial picker catalog-stress verification')
 line('corpus', summary.corpus)
 line('library', `${summary.library.entries} entries · sha256 ${summary.library.sha256.slice(0, 12)}`)
 line('library schema', summary.library.schemaVersion || 'MISSING')
@@ -4624,7 +5023,7 @@ if (summary.library.malUserListSource) {
 }
 line('scope', summary.run.scope || 'MISSING')
 line('delivery scope', summary.run.deliveryScope || 'MISSING')
-line('stock policy digest', summary.run.policySha256 || 'MISSING')
+line('stress-profile digest', summary.run.policySha256 || 'MISSING')
 line('pinned relations artifact', summary.run.relationsArtifactSha256 || 'MISSING')
 line('runtime clock', summary.run.runtimeClock ? `${summary.run.runtimeClock.airingTimeZone} · ${summary.run.runtimeClock.airingLocalDate}` : 'MISSING')
 line('source freshness', summary.run.sourceFreshnessMode)
@@ -4635,9 +5034,10 @@ line('  not yet released', summary.counts.excludedNotYetReleased)
 line('  cancelled', summary.counts.excludedCancelled)
 line('  unsupported format MUSIC', summary.counts.excludedUnsupportedMusic)
 line('retryable source-failure rows', summary.counts.unprovenSourceFailures)
+line('retryable metadata-failure rows', summary.counts.unprovenMetadataFailures)
 line('eligible target coverage', formattedRate(summary.metrics.eligibleTargetCoverage))
 line('eligible mapped-target coverage', formattedRate(summary.metrics.eligibleMappedTargetCoverage))
-line('production selection coverage', formattedRate(summary.metrics.productionSelectionCoverage))
+line('stress-profile selection coverage', formattedRate(summary.metrics.stressProfileSelectionCoverage))
 line('no-selection coverage', formattedRate(summary.metrics.noSelectionCoverage))
 line('certified pick coverage', formattedRate(summary.metrics.certifiedPickCoverage))
 line('certified selection precision', formattedRate(summary.metrics.certifiedSelectionPrecision))
@@ -4661,6 +5061,7 @@ line('runtime-clock replay failures', summary.integrity.strictReplayRuntimeClock
 line('relations-artifact failures', summary.integrity.strictRelationsArtifactIssues.length)
 line('candidate-pool trace failures', summary.integrity.strictReplayCandidatePoolTraceMismatchIds.length)
 line('source-health receipt failures', summary.integrity.sourceHealthMismatchIds.length)
+line('metadata retry-status failures', summary.integrity.metadataFailureStatusMismatchIds.length)
 line('target-mutation trace failures', summary.integrity.strictReplayTargetMutationMismatchIds.length)
 line('production picker replay failures', summary.integrity.strictPickerReplayMismatchIds.length)
 line('production picker replay unproven', summary.integrity.strictPickerReplayUnprovenIds.length)
@@ -4704,10 +5105,10 @@ if (!summary.strictReady) {
   if (args.allowStaleSource && summary.frozenEvidenceReady) {
     console.log('Historical diagnostic only: the frozen evidence is internally ready, but source freshness was explicitly waived, so this is not a current-production certificate.')
   } else {
-    console.log('Do not call this a verified episode-one AutoGrab picker result. Resolve every provenance, release/file-identity, ambiguity, and contradiction failure first.')
+    console.log('Do not call this a verified catalog-stress picker result. Resolve every provenance, release/file-identity, ambiguity, and contradiction failure first.')
   }
 } else {
-  console.log('This certifies the production AutoGrab episode-one release choice and selected-file identity from a bounded picker replay plus hash-pinned torrent metadata and filenames. It does not certify decoded media bytes, a completed download, worker/already-local file placement, an arbitrary shared swarm, or unattended daily-queue behavior.')
+  console.log('This certifies the shipped serial picker and selected-file identity only for the frozen synthetic episode-one catalog-stress workload. It does not certify live queue eligibility, schedules, user settings, decoded media bytes, a completed download, worker placement, a shared swarm, or unattended daily behavior.')
 }
 
 if (args.out) atomicWriteJson(args.out, encodedSummary)

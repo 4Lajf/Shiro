@@ -119,6 +119,7 @@ $exportLog = Join-Path $progressDir 'export.log'
 $runnerStatePath = Join-Path $progressDir 'benchmark-runner-state.json'
 $launcherLockPath = Join-Path $progressDir 'benchmark-launch.lock'
 $runnerStartedAt = (Get-Date).ToUniversalTime().ToString('o')
+$script:retryableProbeKey = $null
 
 function Take-LauncherLock {
   if (-not (Test-Path -LiteralPath $launcherLockPath)) {
@@ -242,6 +243,9 @@ function Invoke-Logged([string[]]$ArgsList, [string]$LogPath, [string]$DisplayMo
     $lineCount = 0
     & node @ArgsList 2>&1 | ForEach-Object {
       $line = "$_"
+      if ($DisplayMode -eq 'probe' -and $line -match '^RETRYABLE_PROBE id=(\d+) status=([a-z0-9_]+)$') {
+        $script:retryableProbeKey = "$($Matches[1]):$($Matches[2])"
+      }
       $writer.WriteLine($line)
       $lineCount++
       $visible = Test-VisibleChildLine $line $DisplayMode
@@ -384,10 +388,17 @@ function Invoke-BenchmarkJob {
   if ([int]$libraryInfo.sourceRows -ne $limit) {
     throw "Certified library contains $($libraryInfo.sourceRows) MAL rows, but this launch requested $limit. Use the matching -Limit/-Name or a new run name."
   }
+  $ambiguousRowCount = [int]$libraryInfo.ambiguousRows
   Write-Host ("MAL source universe: {0} rows | mapped targets: {1} | no equivalent: {2} | ambiguous: {3}" -f
     $libraryInfo.sourceRows, $certifiedEntryCount, $libraryInfo.unmappedRows,
-    $libraryInfo.ambiguousRows) -ForegroundColor Cyan
+    $ambiguousRowCount) -ForegroundColor Cyan
   Write-Host ''
+  if ($ambiguousRowCount -gt 0) {
+    Write-Host ("Source mapping is quarantined: {0} MAL row(s) have multiple AniList candidates." -f $ambiguousRowCount) -ForegroundColor Red
+    Write-Host 'No probe state was reset and no release probing was started. Inspect the saved library/evidence, resolve the ambiguous mappings, then rerun.' -ForegroundColor Yellow
+    Write-RunnerState 'failed' 'source_ambiguity' 3
+    return 3
+  }
   Write-Host ("[{0:HH:mm:ss}] library ready" -f (Get-Date)) -ForegroundColor Green
 
   if ($exportOnly) {
@@ -425,27 +436,34 @@ function Invoke-BenchmarkJob {
     Write-Host ("[{0:HH:mm:ss}] resuming - {1} entries already probed, not resetting" -f (Get-Date), $already) -ForegroundColor Yellow
   }
   $probeArgs += '--probe-all'
-  $probeRetryDeadline = $null
-  $probeAttempt = 0
+  # A retry window belongs to the exact entry/status pair. Remember every key seen during
+  # this run so alternating source/metadata failures cannot reset either deadline forever.
+  $probeRetryStates = @{}
   while ($true) {
-    $probeAttempt++
     Write-RunnerState 'running' 'probing'
+    $script:retryableProbeKey = $null
     $probeCode = Invoke-Logged $probeArgs $log 'probe'
     # Reset is a one-shot initialization. Reusing it here would archive the checkpoint that
-    # tells the resumed runner exactly which entry still needs source evidence.
+    # tells the resumed runner exactly which entry still needs source or metadata evidence.
     $probeArgs = @($probeArgs | Where-Object { $_ -ne '--reset' })
     if ($probeCode -ne 75) { break }
-    if ($null -eq $probeRetryDeadline) {
-      $probeRetryDeadline = (Get-Date).AddMinutes($waitForUpstreamMin)
+    $currentRetryKey = if ($script:retryableProbeKey) { $script:retryableProbeKey } else { 'unknown' }
+    if (-not $probeRetryStates.ContainsKey($currentRetryKey)) {
+      $probeRetryStates[$currentRetryKey] = [pscustomobject]@{
+        Deadline = (Get-Date).AddMinutes($waitForUpstreamMin)
+        Attempt = 0
+      }
     }
-    $retryDelaySec = [int][Math]::Min(60, 15 * [Math]::Pow(2, [Math]::Min(2, $probeAttempt - 1)))
-    if ((Get-Date).AddSeconds($retryDelaySec) -gt $probeRetryDeadline) {
-      Write-Host 'Source verification remained unavailable through the retry deadline; valid checkpoints remain resumable.' -ForegroundColor Red
+    $retryState = $probeRetryStates[$currentRetryKey]
+    $retryState.Attempt++
+    $retryDelaySec = [int][Math]::Min(60, 15 * [Math]::Pow(2, [Math]::Min(2, $retryState.Attempt - 1)))
+    if ((Get-Date).AddSeconds($retryDelaySec) -gt $retryState.Deadline) {
+      Write-Host 'Probe evidence remained unavailable through the retry deadline; valid checkpoints remain resumable.' -ForegroundColor Red
       break
     }
-    Write-RunnerState 'running' 'waiting_for_probe_source'
-    Write-Host ("[{0:HH:mm:ss}] source evidence was incomplete; preserving checkpoints and retrying in {1}s (attempt {2})" -f
-      (Get-Date), $retryDelaySec, ($probeAttempt + 1)) -ForegroundColor DarkYellow
+    Write-RunnerState 'running' 'waiting_for_probe_evidence'
+    Write-Host ("[{0:HH:mm:ss}] probe evidence was incomplete ({1}); preserving checkpoints and retrying in {2}s (attempt {3})" -f
+      (Get-Date), $currentRetryKey, $retryDelaySec, ($retryState.Attempt + 1)) -ForegroundColor DarkYellow
     Start-Sleep -Seconds $retryDelaySec
   }
   Write-Host ''

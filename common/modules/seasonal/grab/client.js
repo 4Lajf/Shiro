@@ -656,10 +656,11 @@ async function runSweep ({ manual = false, anilistId, episode, debug: debugMode 
 
   try {
     await ensureRelations()
-    // Refresh the fansub list alongside relations. Never awaited for correctness — it falls
-    // back to the committed copy on any failure, so a slow or unreachable GitHub delays
-    // nothing and the tier keeps working offline.
-    ensureFansubGroups().catch(() => {})
+    // Settle one bounded refresh before building the queue. Ranking reads this table
+    // synchronously, so allowing it to change halfway through a sweep makes otherwise
+    // identical targets see different candidate tiers. The loader falls back to the bundled
+    // table on timeout or any invalid response.
+    await ensureFansubGroups()
 
     try {
       const entries = await getSeasonalListEntries()

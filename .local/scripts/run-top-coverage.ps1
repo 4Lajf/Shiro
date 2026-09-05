@@ -175,6 +175,78 @@ function Write-AtomicJson([string]$Path, [object]$Value) {
   }
 }
 
+function Test-ExactNativeArgument(
+  [string]$CommandLine,
+  [string]$ArgumentName,
+  [string]$ArgumentValue
+) {
+  if ([string]::IsNullOrWhiteSpace($CommandLine) -or
+      [string]::IsNullOrWhiteSpace($ArgumentValue)) {
+    return $false
+  }
+  $namePattern = if ($ArgumentName) {
+    [regex]::Escape($ArgumentName) + '(?:\s+|:)'
+  } else { '' }
+  $valuePattern = [regex]::Escape($ArgumentValue)
+  return [regex]::IsMatch(
+    $CommandLine,
+    "(?i)(?:^|\s)$namePattern(?:`"$valuePattern`"|$valuePattern)(?=\s|$)"
+  )
+}
+
+function Stop-PriorAuditMonitors([string]$ProgressDir, [object[]]$MonitorSpecs) {
+  $expectedDir = (Resolve-Path -LiteralPath $ProgressDir -ErrorAction Stop).Path
+  $boundMonitorKind = {
+    param([object]$NativeProcess)
+    $processName = [string]$NativeProcess.Name
+    $commandLine = [string]$NativeProcess.CommandLine
+    foreach ($spec in $MonitorSpecs) {
+      if ($processName -in @('powershell.exe', 'pwsh.exe') -and
+          (Test-ExactNativeArgument $commandLine '-File' $spec.PowerShellScript) -and
+          (Test-ExactNativeArgument $commandLine '-Dir' $expectedDir)) { return 'shell' }
+      if ($processName -eq 'node.exe' -and
+          (Test-ExactNativeArgument $commandLine '' $spec.NodeScript) -and
+          (Test-ExactNativeArgument $commandLine '--dir' $expectedDir)) { return 'node' }
+    }
+    return $null
+  }
+  $candidates = @(Get-CimInstance Win32_Process `
+    -Filter "Name = 'powershell.exe' OR Name = 'pwsh.exe' OR Name = 'node.exe'" `
+    -ErrorAction Stop)
+  $matches = @(
+    foreach ($candidate in $candidates) {
+      $kind = & $boundMonitorKind $candidate
+      if ($kind) {
+        [pscustomobject]@{ ProcessId = [int]$candidate.ProcessId; Kind = $kind }
+      }
+    }
+  )
+  # Stop the exact Node dashboards first. Their waiting PowerShell hosts normally exit too;
+  # any host still alive is revalidated and stopped below. JOB/exporter processes cannot
+  # match either monitor script pair and are never selected.
+  $orderedMatches = @($matches | Sort-Object @{ Expression = { if ($_.Kind -eq 'node') { 0 } else { 1 } } }, ProcessId)
+  $stopped = @()
+  foreach ($match in $orderedMatches) {
+    try {
+      # Re-read the command line immediately before Stop-Process so a recycled PID cannot
+      # turn a stale enumeration result into an unrelated process termination.
+      $current = Get-CimInstance Win32_Process -Filter "ProcessId = $($match.ProcessId)" -ErrorAction Stop
+      if (-not $current -or
+          (& $boundMonitorKind $current) -ne $match.Kind) {
+        continue
+      }
+      Stop-Process -Id $match.ProcessId -Force -ErrorAction Stop
+      $stopped += $match.ProcessId
+    } catch {
+      # A monitor may exit after its Node child is stopped. A failure never broadens the match.
+    }
+  }
+  if ($stopped.Count -gt 0) {
+    try { Wait-Process -Id $stopped -Timeout 5 -ErrorAction SilentlyContinue } catch { }
+    Write-Host "Stopped $($stopped.Count) prior CERT/NOW monitor process(es) bound to this run." -ForegroundColor Yellow
+  }
+}
+
 function Find-LiveStatsWatcher([string]$ProgressDir) {
   $statePath = Join-Path $ProgressDir 'stats-watch-state.json'
   $lockPath = Join-Path $ProgressDir 'stats-watch.lock'
@@ -388,21 +460,34 @@ try {
   if (-not $NoProgressWindow) {
     Write-Host 'Launching certification window...' -ForegroundColor Cyan
     $progressScript = (Resolve-Path -LiteralPath (Join-Path $root '.local\scripts\audit-progress.ps1') -ErrorAction Stop).Path
+    $nowScript = (Resolve-Path -LiteralPath (Join-Path $root '.local\scripts\audit-now.ps1') -ErrorAction Stop).Path
+    $monitorSpecs = @(
+      [pscustomobject]@{
+        PowerShellScript = $progressScript
+        NodeScript = (Resolve-Path -LiteralPath (Join-Path $root '.local\scripts\audit-cert.mjs') -ErrorAction Stop).Path
+      },
+      [pscustomobject]@{
+        PowerShellScript = $nowScript
+        NodeScript = (Resolve-Path -LiteralPath (Join-Path $root '.local\scripts\audit-now.mjs') -ErrorAction Stop).Path
+      }
+    )
+    Stop-PriorAuditMonitors $prog $monitorSpecs
     $progressArguments = @(
       '-NoProfile', '-NoExit', '-ExecutionPolicy', 'Bypass',
       '-File', "`"$progressScript`"",
       '-Dir', "`"$prog`"", '-RefreshSec', $RefreshSec
     )
-    Start-Process powershell -ArgumentList $progressArguments | Out-Null
+    Start-Process powershell -WindowStyle Normal -WorkingDirectory $root `
+      -ArgumentList $progressArguments | Out-Null
 
     Write-Host 'Launching quiet now window...' -ForegroundColor Cyan
-    $nowScript = (Resolve-Path -LiteralPath (Join-Path $root '.local\scripts\audit-now.ps1') -ErrorAction Stop).Path
     $nowArguments = @(
       '-NoProfile', '-NoExit', '-ExecutionPolicy', 'Bypass',
       '-File', "`"$nowScript`"",
       '-Dir', "`"$prog`"", '-RefreshSec', 2
     )
-    Start-Process powershell -ArgumentList $nowArguments | Out-Null
+    Start-Process powershell -WindowStyle Normal -WorkingDirectory $root `
+      -ArgumentList $nowArguments | Out-Null
   }
 
   Write-Host ''

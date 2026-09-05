@@ -18,6 +18,7 @@ import {
   BENCHMARK_FILE_VERIFIER_VERSION,
   BENCHMARK_TORRENT_EVIDENCE_VERSION,
   BENCHMARK_VERIFIER_VERSION,
+  strongNormalizedAliasKey,
   verifyBenchmarkCandidate,
   verifyBenchmarkTorrentManifest
 } from '../common/modules/seasonal/grab/benchmarkVerifier.js'
@@ -56,16 +57,16 @@ import { toTorrentFile } from 'parse-torrent'
 
 const here = path.dirname(fileURLToPath(import.meta.url))
 const reportPath = path.join(here, 'seasonal-benchmark-report.mjs')
-const STRICT_SCOPE = 'episode_one_strict_autograb_replay_v8'
-const STRICT_POLICY_PROFILE = 'stock_autograb_v6'
+const STRICT_SCOPE = 'episode_one_catalog_stress_replay_v1'
+const STRICT_POLICY_PROFILE = 'all_content_serial_picker_v1'
 const STRICT_REPLAY_VERSION = 'strict-autograb-replay-v8'
 const STRICT_TRANSPORT_VERSION = 'strict-autograb-transport-v7'
 const STRICT_SOURCE_HEALTH_VERSION = 'strict-search-source-health-v1'
 const STRICT_RUNTIME_INPUTS_VERSION = 'strict_runtime_inputs_v2'
 const STRICT_RUNTIME_INPUT_MAX_RESPONSE_BYTES = 12 * 1024 * 1024
 const LIBRARY_SCHEMA_VERSION = 'audit-library-v4-certified-mal-universe'
-const TOP_MAL_LIBRARY_SCHEMA_VERSION = 'audit-library-v5-certified-mal-universe'
-const CERTIFIED_MAL_RANKING_VERSION = 'mal-top-members-v3-first-seen-unique'
+const TOP_MAL_LIBRARY_SCHEMA_VERSION = 'audit-library-v6-certified-mal-universe'
+const CERTIFIED_MAL_RANKING_VERSION = 'mal-top-members-v4-first-seen-unique'
 const CERTIFIED_MAL_RANKING_ORDER = 'mal_page_order_first_seen_unique'
 const CERTIFIED_MAL_DEDUPLICATION_VERSION = 'mal-id-first-seen-v1'
 const ANIZIP_MAPPINGS_ENDPOINT = 'https://api.ani.zip/mappings'
@@ -136,8 +137,17 @@ function strictPolicy () {
     usenet: { ...DEFAULT_SEASONAL.usenet, enabled: false, preferDelivery: 'auto' }
   }))
   const policy = {
-    mode: 'strict_autograb_replay',
+    mode: 'catalog_stress_picker_replay',
     profileVersion: STRICT_POLICY_PROFILE,
+    workload: {
+      kind: 'synthetic_catalog_stress',
+      targetEpisode: 1,
+      listState: 'planning_progress_zero',
+      latestAired: 'declared_episode_count_or_one',
+      queueEligibility: 'not_evaluated',
+      cascade: 'serial_non_modal',
+      content: 'all_including_hentai'
+    },
     settings,
     globalSettings: {
       adult: 'hentai',
@@ -177,8 +187,8 @@ function strictRunManifest (libraryPath, policy = strictPolicy(), runtimeClock =
     strictAutograbDeliveryScope: 'fresh_isolated_streamed_stage_v1',
     strictAutograbPolicy: policy,
     runtimeClock,
-    targetBuilderVersion: 'audit-target-v10',
-    targetEvidenceVersion: 'benchmark-target-evidence-v8',
+    targetBuilderVersion: 'audit-target-v11',
+    targetEvidenceVersion: 'benchmark-target-evidence-v9',
     library: { sha256: librarySha256, entries: library.entries.length, schemaVersion: library.schemaVersion },
     // The ordinary report checks this source shape only with --require-current-source.
     sources: { cleanGitTree: true, gitHead: 'selftest', sourceTreeSha256: sha256('[]'), files: [], shortTitleYears: { present: false, path: '.local/downloads/cyndninja-coverage/short-title-years.json', sha256: null } },
@@ -426,8 +436,9 @@ function fixtureTargetSnapshot () {
     seasonHint
   })
   const evidence = {
-    version: 'benchmark-target-evidence-v8',
+    version: 'benchmark-target-evidence-v9',
     requestedEpisode: episode,
+    collidedAliasKeys: [],
     media,
     aniZipMapping: mappings,
     aniZipMappingFetch: targetMappingFetchReceipt(media.id, mappings),
@@ -457,8 +468,9 @@ function fixtureTargetSnapshot () {
     }
   }
   const target = {
-    builderVersion: 'audit-target-v10',
+    builderVersion: 'audit-target-v11',
     anilistId: 1,
+    collidedAliasKeys: [],
     displayTitle: 'Example Saga Season 2',
     title: 'Example Saga Season 2',
     english: 'Example Saga Season 2',
@@ -596,8 +608,9 @@ function fixtureRuntimeExtraTargetSnapshot () {
     titles: [parent.title.romaji]
   }]
   const evidence = {
-    version: 'benchmark-target-evidence-v8',
+    version: 'benchmark-target-evidence-v9',
     requestedEpisode: episode,
+    collidedAliasKeys: [],
     media,
     aniZipMapping: mappings,
     aniZipMappingFetch: targetMappingFetchReceipt(media.id, mappings),
@@ -627,8 +640,9 @@ function fixtureRuntimeExtraTargetSnapshot () {
     }
   }
   const target = {
-    builderVersion: 'audit-target-v10',
+    builderVersion: 'audit-target-v11',
     anilistId: 1,
+    collidedAliasKeys: [],
     displayTitle: 'Example Saga OVA',
     title: 'Example Saga OVA',
     english: 'Example Saga OVA',
@@ -720,6 +734,20 @@ function fixtureRuntimeProofRelationTruncationTargetSnapshot () {
 
 function rehashTargetEvidence (target) {
   target.targetEvidenceSha256 = sha256(JSON.stringify(target.targetEvidence))
+}
+
+function addFrozenAliasCollision (library) {
+  const collision = JSON.parse(JSON.stringify(library.entries[0]))
+  collision.id = 2
+  collision.malRank = 2
+  collision.title = {
+    romaji: 'Example Saga',
+    english: 'Example Saga',
+    native: null,
+    userPreferred: 'Example Saga'
+  }
+  collision.synonyms = []
+  library.entries.push(collision)
 }
 
 function frozenShortTitleYearOverride (value = 2001) {
@@ -955,7 +983,9 @@ function topMalLibraryForTarget (target) {
       rawRank: 1,
       members: 1_000,
       title: target.targetEvidence.media.title.romaji,
-      type: target.targetEvidence.media.format
+      type: target.targetEvidence.media.format,
+      episodes: 12,
+      startDate: { year: 2024, month: 1 }
     },
     {
       // A repeated direct-MAL row is deliberately retained in the raw witness. The selected
@@ -964,7 +994,9 @@ function topMalLibraryForTarget (target) {
       rawRank: 2,
       members: 1_001,
       title: target.targetEvidence.media.title.romaji,
-      type: target.targetEvidence.media.format
+      type: target.targetEvidence.media.format,
+      episodes: 12,
+      startDate: { year: 2024, month: 1 }
     },
     {
       malId: 102,
@@ -972,7 +1004,9 @@ function topMalLibraryForTarget (target) {
       // Direct page order, not a fabricated atomic members sort, is the pinned ordering.
       members: 1_200,
       title: 'Unmapped Example Movie',
-      type: 'MOVIE'
+      type: 'MOVIE',
+      episodes: 1,
+      startDate: { year: 2020, month: 2 }
     },
     {
       // A trailing page row is fetched as evidence but does not change the N-row selection
@@ -981,14 +1015,18 @@ function topMalLibraryForTarget (target) {
       rawRank: 4,
       members: 1_002,
       title: target.targetEvidence.media.title.romaji,
-      type: target.targetEvidence.media.format
+      type: target.targetEvidence.media.format,
+      episodes: 12,
+      startDate: { year: 2024, month: 1 }
     },
     ...Array.from({ length: 46 }, (_, index) => ({
       malId: 1_000 + index,
       rawRank: 5 + index,
       members: 900 - index,
       title: `Trailing raw page row ${index + 5}`,
-      type: 'TV'
+      type: 'TV',
+      episodes: 12,
+      startDate: { year: 2000 + (index % 20), month: 1 + (index % 12) }
     }))
   ]
   const mappedRow = {
@@ -997,7 +1035,9 @@ function topMalLibraryForTarget (target) {
     rawRank: 1,
     members: 1_000,
     title: target.targetEvidence.media.title.romaji,
-    type: target.targetEvidence.media.format
+    type: target.targetEvidence.media.format,
+    episodes: 12,
+    startDate: { year: 2024, month: 1 }
   }
   const unmappedRow = {
     malId: 102,
@@ -1005,7 +1045,9 @@ function topMalLibraryForTarget (target) {
     rawRank: 3,
     members: 1_200,
     title: 'Unmapped Example Movie',
-    type: 'MOVIE'
+    type: 'MOVIE',
+    episodes: 1,
+    startDate: { year: 2020, month: 2 }
   }
   const noMappingResponse = { mappings: { mal_id: unmappedRow.malId } }
   const sourceRows = [mappedRow, unmappedRow]
@@ -1056,6 +1098,9 @@ function topMalLibraryForTarget (target) {
       malRawRank: mappedRow.rawRank,
       malMembers: mappedRow.members,
       malType: mappedRow.type,
+      malTitle: mappedRow.title,
+      malEpisodes: mappedRow.episodes,
+      malStartDate: mappedRow.startDate,
       malMapping: {
         version: 'mal-mapping-v1',
         status: 'mapped',
@@ -1440,6 +1485,14 @@ function reportFileProof (tamper, opts = {}) {
       : opts.runtimeProofRelationTruncation
         ? fixtureRuntimeProofRelationTruncationTargetSnapshot()
         : fixtureTargetSnapshot()
+    if (opts.topMalLibrary) {
+      target.listStatus = 'PLANNING'
+      target.progress = 0
+      target.targetEvidence.media.listStatus = 'PLANNING'
+      target.targetEvidence.media.progress = 0
+      target.targetEvidence.runtimeTarget.listStatus = 'PLANNING'
+      rehashTargetEvidence(target)
+    }
     const library = opts.topMalLibrary
       ? topMalLibraryForTarget(target)
       : opts.userMalLibrary
@@ -1449,7 +1502,7 @@ function reportFileProof (tamper, opts = {}) {
             exportedAt: null,
             entries: [{ ...target.targetEvidence.media, malRank: 1 }]
           }
-    if (typeof opts.libraryMutator === 'function') opts.libraryMutator(library)
+    if (typeof opts.libraryMutator === 'function') opts.libraryMutator(library, target)
     const libraryPath = path.join(dir, 'library-selftest.json')
     fs.writeFileSync(libraryPath, JSON.stringify(library, null, 2))
     const torrentName = opts.runtimeExtraTarget
@@ -1752,6 +1805,66 @@ console.log('benchmark report evidence checks')
 check('a complete top-MAL source universe certifies its mapped and explicitly unmapped rows together',
   reportFileProof(null, { topMalLibrary: true, requireMalUniverse: true }).frozenEvidenceReady === true)
 
+check('top-MAL v4 headers reject requested-limit and dedup-counter numeric strings',
+  [
+    (library) => { library.malRanking.requestedLimit = String(library.malRanking.requestedLimit) },
+    ...['rawFetchedThrough', 'rawFetchCeiling', 'rawSelectionThrough', 'duplicateRowsSkipped'].map((field) =>
+      (library) => { library.malRanking.deduplication[field] = String(library.malRanking.deduplication[field]) })
+  ].every((libraryMutator) => reportFileProof(null, {
+    topMalLibrary: true,
+    requireMalUniverse: true,
+    libraryMutator
+  }).integrity.libraryUniverseIssues.includes('mal_ranking_header_invalid')))
+
+check('top-MAL v4 rows reject rehashed numeric strings for MAL ids, ranks, and members',
+  [
+    ...['malId', 'rawRank', 'members'].map((field) => (library) => {
+      library.malRanking.rawSourceRows[0][field] = String(library.malRanking.rawSourceRows[0][field])
+      library.malRanking.deduplication.rawRowsSha256 = sha256(JSON.stringify(library.malRanking.rawSourceRows))
+    }),
+    ...['malId', 'rank', 'rawRank', 'members'].map((field) => (library) => {
+      library.malRanking.sourceRows[0][field] = String(library.malRanking.sourceRows[0][field])
+      library.malRanking.deduplication.selectedRowsSha256 = sha256(JSON.stringify(library.malRanking.sourceRows))
+    })
+  ].every((libraryMutator) => {
+    const report = reportFileProof(null, { topMalLibrary: true, requireMalUniverse: true, libraryMutator })
+    return report.integrity.libraryUniverseIssues.some((issue) =>
+      issue === 'mal_raw_source_row_invalid:1' || issue === 'mal_source_row_invalid:1')
+  }))
+
+check('top-MAL v4 rows enforce exact shape, native text/counts, and bounded integer dates',
+  [
+    (row) => { row.extra = false },
+    (row) => { row.title = 123 },
+    (row) => { row.type = 123 },
+    (row) => { row.members = 1.5 },
+    (row) => { row.startDate.year = '2024' },
+    (row) => { row.startDate.year = 1899 },
+    (row) => { row.startDate.year = 3001 },
+    (row) => { row.startDate.month = 1.5 }
+  ].every((mutate) => {
+    const report = reportFileProof(null, {
+      topMalLibrary: true,
+      requireMalUniverse: true,
+      libraryMutator: (library) => {
+        mutate(library.malRanking.rawSourceRows[0])
+        library.malRanking.deduplication.rawRowsSha256 = sha256(JSON.stringify(library.malRanking.rawSourceRows))
+      }
+    })
+    return report.integrity.libraryUniverseIssues.includes('mal_raw_source_row_invalid:1')
+  }) && reportFileProof(null, {
+    topMalLibrary: true,
+    requireMalUniverse: true,
+    libraryMutator: (library) => {
+      library.malRanking.sourceRows[0].extra = false
+      library.malRanking.deduplication.selectedRowsSha256 = sha256(JSON.stringify(library.malRanking.sourceRows))
+    }
+  }).integrity.libraryUniverseIssues.includes('mal_source_row_invalid:1') && reportFileProof(null, {
+    topMalLibrary: true,
+    requireMalUniverse: true,
+    libraryMutator: (library) => { library.malRanking.deduplication.rawSelectionThrough = 3.5 }
+  }).integrity.libraryUniverseIssues.includes('mal_ranking_header_invalid'))
+
 check('top-MAL certification requires an independently supplied intended row count',
   (() => {
     const refused = reportFileProof(null, {
@@ -1782,6 +1895,177 @@ check('every mapped top-MAL row carries a hash-pinned MAL-to-AniList route',
     requireMalUniverse: true,
     libraryMutator: (library) => { delete library.entries[0].malMapping }
   }).integrity.libraryUniverseIssues.includes('mal_entry_partition_invalid:1'))
+
+check('episode-one mapping binds MAL source facts and rejects incompatible formats, counts, dates, and identities',
+  (() => {
+    const candidateSummary = (id, month, day, title, episodes) => ({
+      id,
+      idMal: 101,
+      title: { romaji: title, english: null, native: null, userPreferred: title },
+      format: 'TV',
+      status: 'FINISHED',
+      episodes,
+      startDate: { year: 2024, month, day }
+    })
+    const run = ({ precision, tamper = null }) => reportFileProof(null, {
+      topMalLibrary: true,
+      requireMalUniverse: true,
+      libraryMutator: (library) => {
+        const entry = library.entries[0]
+        const candidateEpisodes = precision === 'month' ? 6 : 4
+        const candidates = precision === 'month'
+          ? [
+              candidateSummary(entry.id, 1, 10, 'Example', candidateEpisodes),
+              candidateSummary(2002, 2, 10, 'Example Part 2', candidateEpisodes)
+            ]
+          : [
+              candidateSummary(entry.id, 1, 10, 'Example', candidateEpisodes),
+              candidateSummary(2002, 1, 11, 'Example Part 2', candidateEpisodes),
+              candidateSummary(2003, 1, 12, 'Example Part 3', candidateEpisodes)
+            ]
+        const detailDay = precision === 'day' ? 10 : 15
+        const detailResponseBody = `<html><head>
+          <link href="https://myanimelist.net/anime/${entry.idMal}/Example" rel="canonical">
+          <meta content="https://myanimelist.net/anime/${entry.idMal}/Example" property="og:url">
+        </head><div><span class="dark_text">Aired:</span> Jan ${detailDay}, 2024 to Mar 27, 2024 </div></html>`
+        const detail = {
+          version: 'mal-anime-detail-start-v1',
+          endpoint: `https://myanimelist.net/anime/${entry.idMal}`,
+          malId: entry.idMal,
+          fetchedAt: '2026-09-05T00:00:00.000Z',
+          responseSha256: sha256(detailResponseBody),
+          responseBody: detailResponseBody,
+          airedText: `Jan ${detailDay}, 2024 to Mar 27, 2024`,
+          startDate: { year: 2024, month: 1, day: detailDay }
+        }
+        entry.malMapping = {
+          version: 'mal-mapping-v1',
+          status: 'mapped',
+          route: 'anilist_idMal_episode_one_start_date',
+          malId: entry.idMal,
+          anilistId: entry.id,
+          evidence: {
+            version: 'anilist-idmal-episode-one-start-date-v2',
+            source: 'anilist_idMal_in_exhaustive',
+            projection: 'mal_entry_episode_one',
+            malId: entry.idMal,
+            selectedId: entry.id,
+            precision,
+            rankingSource: {
+              title: entry.malTitle,
+              type: entry.malType,
+              episodes: entry.malEpisodes,
+              startDate: entry.malStartDate
+            },
+            sourceStart: { year: 2024, month: 1, day: detailDay },
+            detail,
+            candidatesSha256: sha256(JSON.stringify(candidates)),
+            candidates
+          }
+        }
+        if (tamper === 'tie') {
+          const field = precision === 'month' ? 'month' : 'day'
+          entry.malMapping.evidence.candidates[1].startDate[field] = precision === 'month' ? 1 : 10
+          entry.malMapping.evidence.candidatesSha256 = sha256(JSON.stringify(entry.malMapping.evidence.candidates))
+        } else if (tamper === 'digest') {
+          entry.malMapping.evidence.candidatesSha256 = '0'.repeat(64)
+        } else if (tamper === 'type') {
+          entry.malMapping.evidence.selectedId = String(entry.malMapping.evidence.selectedId)
+        } else if (tamper === 'wrong_precision') {
+          entry.malMapping.evidence.precision = 'month'
+        } else if (tamper === 'detail_digest') {
+          entry.malMapping.evidence.detail.responseBody = entry.malMapping.evidence.detail.responseBody.replace('Jan 10', 'Jan 11')
+        } else if (tamper === 'detail_identity') {
+          const detail = entry.malMapping.evidence.detail
+          detail.responseBody = detail.responseBody.replaceAll(`/anime/${entry.idMal}/`, '/anime/999/')
+          detail.responseSha256 = sha256(detail.responseBody)
+        } else if (tamper === 'detail_aired') {
+          const detail = entry.malMapping.evidence.detail
+          detail.responseBody = detail.responseBody.replace('Jan 10, 2024', 'Jan 11, 2024')
+          detail.responseSha256 = sha256(detail.responseBody)
+        } else if (tamper === 'detail_tail') {
+          const detail = entry.malMapping.evidence.detail
+          detail.responseBody = detail.responseBody.replace('to Mar 27, 2024', 'to Mar 27, 2024 forged-tail')
+          detail.responseSha256 = sha256(detail.responseBody)
+          detail.airedText = `Jan ${detailDay}, 2024 to Mar 27, 2024 forged-tail`
+        } else if (tamper === 'ranking_title') {
+          entry.malMapping.evidence.rankingSource.title = 'Different MAL title'
+        } else if (tamper === 'format') {
+          entry.malMapping.evidence.candidates[0].format = 'OVA'
+          entry.malMapping.evidence.candidatesSha256 = sha256(JSON.stringify(entry.malMapping.evidence.candidates))
+        } else if (tamper === 'selected_episodes') {
+          entry.malMapping.evidence.candidates[0].episodes = 13
+          entry.malMapping.evidence.candidatesSha256 = sha256(JSON.stringify(entry.malMapping.evidence.candidates))
+        } else if (tamper === 'aggregate_episodes' || tamper === 'ongoing_aggregate') {
+          entry.malMapping.evidence.candidates[1].episodes += 1
+          if (tamper === 'ongoing_aggregate') entry.malMapping.evidence.candidates[1].status = 'RELEASING'
+          entry.malMapping.evidence.candidatesSha256 = sha256(JSON.stringify(entry.malMapping.evidence.candidates))
+        } else if (tamper === 'unknown_source_type') {
+          entry.malType = 'Experimental'
+          entry.malMapping.evidence.rankingSource.type = 'Experimental'
+          for (const row of library.malRanking.rawSourceRows) {
+            if (row.malId === entry.idMal) row.type = 'Experimental'
+          }
+          library.malRanking.sourceRows[0].type = 'Experimental'
+          library.malRanking.deduplication.rawRowsSha256 = sha256(JSON.stringify(library.malRanking.rawSourceRows))
+          library.malRanking.deduplication.selectedRowsSha256 = sha256(JSON.stringify(library.malRanking.sourceRows))
+        } else if (tamper === 'later') {
+          entry.malMapping.evidence.candidates[0].startDate.day = 11
+          entry.malMapping.evidence.candidates[1].startDate.day = 10
+          entry.malMapping.evidence.sourceStart.day = 11
+          const detail = entry.malMapping.evidence.detail
+          detail.responseBody = detail.responseBody.replace('Jan 10, 2024', 'Jan 11, 2024')
+          detail.responseSha256 = sha256(detail.responseBody)
+          detail.airedText = detail.airedText.replace('Jan 10, 2024', 'Jan 11, 2024')
+          detail.startDate.day = 11
+          entry.malMapping.evidence.candidatesSha256 = sha256(JSON.stringify(entry.malMapping.evidence.candidates))
+        } else if (tamper === 'unknown_nyr' || tamper === 'unknown_finished') {
+          entry.malMapping.evidence.candidates[2].startDate = { year: null, month: null, day: null }
+          entry.malMapping.evidence.candidates[2].status = tamper === 'unknown_nyr' ? 'NOT_YET_RELEASED' : 'FINISHED'
+          entry.malMapping.evidence.candidatesSha256 = sha256(JSON.stringify(entry.malMapping.evidence.candidates))
+        }
+      }
+    })
+    const month = run({ precision: 'month' })
+    const day = run({ precision: 'day' })
+    const forgedMonth = run({ precision: 'month', tamper: 'tie' })
+    const forgedDay = run({ precision: 'day', tamper: 'tie' })
+    const forgedDigest = run({ precision: 'month', tamper: 'digest' })
+    const forgedType = run({ precision: 'month', tamper: 'type' })
+    const wrongPrecision = run({ precision: 'day', tamper: 'wrong_precision' })
+    const staleDetailDigest = run({ precision: 'day', tamper: 'detail_digest' })
+    const forgedDetailIdentity = run({ precision: 'day', tamper: 'detail_identity' })
+    const forgedDetailAired = run({ precision: 'day', tamper: 'detail_aired' })
+    const forgedDetailTail = run({ precision: 'day', tamper: 'detail_tail' })
+    const forgedRankingTitle = run({ precision: 'day', tamper: 'ranking_title' })
+    const incompatibleFormat = run({ precision: 'day', tamper: 'format' })
+    const selectedEpisodesExceedAggregate = run({ precision: 'day', tamper: 'selected_episodes' })
+    const aggregateEpisodeContradiction = run({ precision: 'day', tamper: 'aggregate_episodes' })
+    const ongoingAggregate = run({ precision: 'day', tamper: 'ongoing_aggregate' })
+    const unknownSourceType = run({ precision: 'day', tamper: 'unknown_source_type' })
+    const laterCandidate = run({ precision: 'day', tamper: 'later' })
+    const unknownNotYetReleased = run({ precision: 'day', tamper: 'unknown_nyr' })
+    const unknownFinished = run({ precision: 'day', tamper: 'unknown_finished' })
+    return month.frozenEvidenceReady === true && day.frozenEvidenceReady === true &&
+      forgedMonth.integrity.libraryUniverseIssues.includes('mal_entry_partition_invalid:1') &&
+      forgedDay.integrity.libraryUniverseIssues.includes('mal_entry_partition_invalid:1') &&
+      forgedDigest.integrity.libraryUniverseIssues.includes('mal_entry_partition_invalid:1') &&
+      forgedType.integrity.libraryUniverseIssues.includes('mal_entry_partition_invalid:1') &&
+      wrongPrecision.integrity.libraryUniverseIssues.includes('mal_entry_partition_invalid:1') &&
+      staleDetailDigest.integrity.libraryUniverseIssues.includes('mal_entry_partition_invalid:1') &&
+      forgedDetailIdentity.integrity.libraryUniverseIssues.includes('mal_entry_partition_invalid:1') &&
+      forgedDetailAired.integrity.libraryUniverseIssues.includes('mal_entry_partition_invalid:1') &&
+      forgedDetailTail.integrity.libraryUniverseIssues.includes('mal_entry_partition_invalid:1') &&
+      forgedRankingTitle.integrity.libraryUniverseIssues.includes('mal_entry_partition_invalid:1') &&
+      incompatibleFormat.integrity.libraryUniverseIssues.includes('mal_entry_partition_invalid:1') &&
+      selectedEpisodesExceedAggregate.integrity.libraryUniverseIssues.includes('mal_entry_partition_invalid:1') &&
+      aggregateEpisodeContradiction.integrity.libraryUniverseIssues.includes('mal_entry_partition_invalid:1') &&
+      ongoingAggregate.frozenEvidenceReady === true &&
+      unknownSourceType.integrity.libraryUniverseIssues.includes('mal_entry_partition_invalid:1') &&
+      laterCandidate.integrity.libraryUniverseIssues.includes('mal_entry_partition_invalid:1') &&
+      unknownNotYetReleased.frozenEvidenceReady === true &&
+      unknownFinished.integrity.libraryUniverseIssues.includes('mal_entry_partition_invalid:1')
+  })())
 
 check('a top-MAL ani.zip mapping binds both identities even after its response is rehashed',
   (() => {
@@ -1939,6 +2223,16 @@ check('a top-MAL source universe rejects a retired Jikan provenance source',
     }
   }).integrity.libraryUniverseIssues.includes('mal_ranking_header_invalid'))
 
+check('a top-MAL source universe rejects a forged synthetic workload header',
+  reportFileProof(null, {
+    topMalLibrary: true,
+    requireMalUniverse: true,
+    libraryMutator: (library) => {
+      library.statuses = ['CURRENT']
+      library.entries[0].progress = 1
+    }
+  }).integrity.libraryUniverseIssues.includes('mal_ranking_header_invalid'))
+
 check('a top-MAL source universe rejects the retired stability receipt shape',
   reportFileProof(null, {
     topMalLibrary: true,
@@ -2047,7 +2341,7 @@ check('a noncanonical numeric probe alias is rejected instead of overwriting its
         issue.file === 'probe-01.json' && issue.error === 'noncanonical_probe_filename')
   })())
 
-check('older verifier labels are replayed instead of invalidating the whole corpus',
+check('older verifier labels cannot certify as current evidence',
   (() => {
     const report = reportFileProof(({ row }) => {
       row.productionSelection.verification.version = 'strict-title-v1'
@@ -2055,7 +2349,8 @@ check('older verifier labels are replayed instead of invalidating the whole corp
       row.productionSelection.selectedFileVerification.torrentEvidenceVersion = 'torrent-evidence-v0'
       row.productionSelection.selectedFileVerification.verification.version = 'strict-file-v0'
     })
-    return report.frozenEvidenceReady === true
+    return report.frozenEvidenceReady === false &&
+      report.integrity.selectionReplayMismatchIds.includes(1)
   })())
 
 check('current-source validation is the default certification mode',
@@ -2080,9 +2375,16 @@ check('the prior v1 strict corpus cannot be relabelled as current evidence',
     manifest.version = 'benchmark-run-v3'
   }).integrity.scopeMismatchIds.includes(1))
 
-check('the canonical AutoGrab policy digest prevents per-row profile drift',
+check('the canonical catalog-stress policy digest prevents per-row profile drift',
   reportFileProof(({ row }) => {
     row.benchmarkPolicy.settings.allowUntrustedDownloads = true
+  }).integrity.strictPolicyMismatchIds.includes(1))
+
+check('the synthetic workload cannot be relabelled even with a recomputed digest',
+  reportFileProof(({ row }) => {
+    row.benchmarkPolicy.workload.queueEligibility = 'live_queue'
+    const { policySha256, ...payload } = row.benchmarkPolicy
+    row.benchmarkPolicy.policySha256 = sha256(JSON.stringify(payload))
   }).integrity.strictPolicyMismatchIds.includes(1))
 
 check('a shared or non-streamed swarm profile cannot certify as isolated AutoGrab delivery',
@@ -2619,6 +2921,29 @@ check('a legacy target snapshot without frozen source facts cannot certify',
     row.targetSnapshot.targetEvidenceSha256 = null
   }).integrity.missingTargetEvidenceIds.includes(1))
 
+check('the report rejects an omitted season-stripped collision found in the complete frozen library',
+  (() => {
+    const report = reportFileProof(null, {
+      libraryMutator: (library) => addFrozenAliasCollision(library)
+    })
+    return report.integrity.targetIdentityEvidenceMismatchIds.includes(1) &&
+      report.integrity.targetEvidenceIssues['1'].includes('target_evidence_collided_alias_keys_mismatch') &&
+      report.integrity.targetEvidenceIssues['1'].includes('target_collidedAliasKeys_mismatch')
+  })())
+
+check('the report rejects a forged collision absent from the complete frozen library',
+  (() => {
+    const report = reportFileProof(({ row }) => {
+      const key = strongNormalizedAliasKey('Example Saga Season 2')
+      row.targetSnapshot.collidedAliasKeys = [key]
+      row.targetSnapshot.targetEvidence.collidedAliasKeys = [key]
+      rehashTargetEvidence(row.targetSnapshot)
+    })
+    return report.integrity.targetIdentityEvidenceMismatchIds.includes(1) &&
+      report.integrity.targetEvidenceIssues['1'].includes('target_evidence_collided_alias_keys_mismatch') &&
+      report.integrity.targetEvidenceIssues['1'].includes('target_collidedAliasKeys_mismatch')
+  })())
+
 check('a non-dry target requires a pinned ani.zip mapping transport receipt',
   reportFileProof(({ row }) => {
     delete row.targetSnapshot.targetEvidence.aniZipMappingFetch
@@ -2783,17 +3108,50 @@ check('a swallowed source outage cannot be mislabeled as a measured miss',
       report.integrity.sourceHealthMismatchIds.includes(1)
   })())
 
+check('an unavailable selected-metadata proof is a named retryable corpus row',
+  (() => {
+    const report = reportFileProof(({ row }) => {
+      const fileRecord = row.productionSelection.selectedFileVerification
+      row.status = 'unproven_metadata_failure'
+      row.missClass = 'metadata_failure_retryable'
+      row.productionSelection.selectedFileManifestAvailable = false
+      fileRecord.fetchStatus = 'unavailable'
+      fileRecord.fetchReason = 'metadata_resolver_deadline_exhausted'
+      fileRecord.manifest = null
+      fileRecord.manifestSha256 = null
+      fileRecord.verification = { verdict: 'unavailable' }
+    })
+    return report.frozenEvidenceReady === false &&
+      report.counts.eligible === 1 &&
+      report.counts.selected === 1 &&
+      report.counts.unprovenMetadataFailures === 1 &&
+      report.byRank['1-100']?.unprovenMetadataFailures === 1 &&
+      report.integrity.unprovenMetadataFailureIds.includes(1) &&
+      !report.integrity.metadataFailureStatusMismatchIds.includes(1)
+  })())
+
+check('a metadata retry status cannot hide a completed selected-file proof',
+  reportFileProof(({ row }) => {
+    row.status = 'unproven_metadata_failure'
+    row.missClass = 'metadata_failure_retryable'
+  }).integrity.metadataFailureStatusMismatchIds.includes(1))
+
 check('a missing selected-file proof is an integrity failure',
   reportFileProof(({ row }) => { row.productionSelection.selectedFileVerification = null })
     .integrity.missingSelectedFileVerificationIds.includes(1))
 
-check('a selected torrent without a raw metadata manifest cannot certify',
-  reportFileProof(({ row }) => {
-    row.productionSelection.selectedFileManifestAvailable = false
-    row.productionSelection.selectedFileVerification.manifest = null
-    row.productionSelection.selectedFileVerification.manifestSha256 = null
-    row.productionSelection.selectedFileVerification.fetchStatus = 'unavailable'
-  }).integrity.selectedFileManifestUnavailableIds.includes(1))
+check('a deterministic unavailable manifest is terminal but still cannot certify',
+  (() => {
+    const report = reportFileProof(({ row }) => {
+      row.productionSelection.selectedFileManifestAvailable = false
+      row.productionSelection.selectedFileVerification.manifest = null
+      row.productionSelection.selectedFileVerification.manifestSha256 = null
+      row.productionSelection.selectedFileVerification.fetchStatus = 'unavailable'
+    })
+    return report.integrity.selectedFileManifestUnavailableIds.includes(1) &&
+      !report.integrity.metadataFailureStatusMismatchIds.includes(1) &&
+      report.frozenEvidenceReady === false
+  })())
 
 check('an edited torrent manifest cannot retain its old proof hash',
   reportFileProof(({ row }) => { row.productionSelection.selectedFileVerification.manifest.files[0].path = 'Video/Example Saga S03 - 01.mkv' })

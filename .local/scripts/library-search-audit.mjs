@@ -79,6 +79,7 @@ const { animetoshoRows, mapAnimetoshoRow } = await import('../../electron/src/ma
 const {
   BENCHMARK_FILE_VERIFIER_VERSION,
   BENCHMARK_TORRENT_EVIDENCE_VERSION,
+  strongNormalizedAliasKey,
   verifyBenchmarkCandidate,
   verifyBenchmarkTorrentManifest
 } = await import('../../common/modules/seasonal/grab/benchmarkVerifier.js')
@@ -88,6 +89,8 @@ const {
 } = await import('../../common/modules/seasonal/grab/deliveryPlan.js')
 const { default: parseTorrent } = await import('parse-torrent')
 const { DEFAULT_SEASONAL } = await import('../../common/modules/seasonal/defaults.js')
+const { expectedInfoHashMagnet } = await import('../../common/modules/seasonal/grab/torrentPayload.js')
+const { defaults: appDefaults } = await import('../../common/modules/util.js')
 // Strict benchmarks must execute the real production cascade. `bridge.js` captures
 // `window.seasonal` when it loads, so install the bounded Node IPC adapter *before*
 // importing cascadeSearch. The adapter records only HTTP response hashes/metadata; it never
@@ -277,9 +280,9 @@ const INITIAL_SHORT_TITLE_YEARS = readShortTitleYearsSnapshot()
 const SHORT_TITLE_YEARS = INITIAL_SHORT_TITLE_YEARS.values
 const SHORT_TITLE_YEARS_SOURCE = INITIAL_SHORT_TITLE_YEARS.source
 
-// Certified probes replay the actual AutoGrab cascade under this explicit stock profile.
-const STRICT_AUTOGRAB_SCOPE = 'episode_one_strict_autograb_replay_v8'
-const STRICT_AUTOGRAB_PROFILE_VERSION = 'stock_autograb_v6'
+// Certified probes run the shipped picker under one explicit synthetic catalog stress profile.
+const STRICT_AUTOGRAB_SCOPE = 'episode_one_catalog_stress_replay_v1'
+const STRICT_AUTOGRAB_PROFILE_VERSION = 'all_content_serial_picker_v1'
 const STRICT_AUTOGRAB_REPLAY_VERSION = 'strict-autograb-replay-v8'
 const STRICT_AUTOGRAB_DELIVERY_SCOPE = 'fresh_isolated_streamed_stage_v1'
 // This is deliberately a projection rather than a handy display row. The independent
@@ -292,6 +295,12 @@ const STRICT_RELATIONS_STORAGE_KEY = 'seasonalAnimeRelations'
 const STRICT_FANSUB_STORAGE_KEY = 'seasonalFansubGroups'
 const STRICT_RUNTIME_CACHE_POLICY = 'per_entry_with_pinned_relations_raw_source_v2'
 const STRICT_RUNTIME_CACHE_RECEIPT_VERSION = 'strict-runtime-cache-v3'
+const RETRYABLE_SOURCE_FAILURE_STATUS = 'unproven_source_failure'
+const RETRYABLE_METADATA_FAILURE_STATUS = 'unproven_metadata_failure'
+const RETRYABLE_PROBE_STATUSES = new Set([
+  RETRYABLE_SOURCE_FAILURE_STATUS,
+  RETRYABLE_METADATA_FAILURE_STATUS
+])
 const STRICT_AUTOGRAB_SETTINGS = {
   ...DEFAULT_SEASONAL,
   enabled: true,
@@ -318,14 +327,23 @@ const STRICT_AUTOGRAB_GLOBAL_SETTINGS = {
   torrentStreamedDownload: true,
   usenet: { enabled: false }
 }
-const TARGET_BUILDER_VERSION = 'audit-target-v10'
+const STRICT_CATALOG_STRESS_WORKLOAD = Object.freeze({
+  kind: 'synthetic_catalog_stress',
+  targetEpisode: 1,
+  listState: 'planning_progress_zero',
+  latestAired: 'declared_episode_count_or_one',
+  queueEligibility: 'not_evaluated',
+  cascade: 'serial_non_modal',
+  content: 'all_including_hentai'
+})
+const TARGET_BUILDER_VERSION = 'audit-target-v11'
 // Relation node type is required to distinguish anime siblings from source material.
 // A benchmark must never quietly reuse an export that predates that fact.
 const LIBRARY_SCHEMA_VERSION = 'audit-library-v4-certified-mal-universe'
-const CERTIFIED_TOP_MAL_LIBRARY_SCHEMA_VERSION = 'audit-library-v5-certified-mal-universe'
+const CERTIFIED_TOP_MAL_LIBRARY_SCHEMA_VERSION = 'audit-library-v6-certified-mal-universe'
 const CERTIFIED_MEDIA_STATUSES = new Set(['FINISHED', 'RELEASING', 'NOT_YET_RELEASED', 'CANCELLED', 'HIATUS'])
 const ANIZIP_MAPPINGS_ENDPOINT = 'https://api.ani.zip/mappings'
-const CERTIFIED_MAL_RANKING_VERSION = 'mal-top-members-v3-first-seen-unique'
+const CERTIFIED_MAL_RANKING_VERSION = 'mal-top-members-v4-first-seen-unique'
 const CERTIFIED_MAL_RANKING_ORDER = 'mal_page_order_first_seen_unique'
 const CERTIFIED_MAL_DEDUPLICATION_VERSION = 'mal-id-first-seen-v1'
 const CERTIFIED_MAL_PAGE_SIZE = 50
@@ -338,7 +356,7 @@ const CERTIFIED_LIST_STATUSES = new Set(['CURRENT', 'REPEATING', 'PAUSED', 'COMP
 // A target snapshot is an oracle input, not merely a convenient copy of the picker target.
 // Keep the public source facts that produced its season/episode values beside it so the report
 // can replay those derivations without asking mutable AniList or ani.zip services again.
-const TARGET_EVIDENCE_VERSION = 'benchmark-target-evidence-v8'
+const TARGET_EVIDENCE_VERSION = 'benchmark-target-evidence-v9'
 const STRICT_RUNTIME_CLOCK_VERSION = 'strict-runtime-clock-v1'
 
 /** ISO calendar date in the same local zone that production's airing helper reads. */
@@ -2097,33 +2115,15 @@ async function fetchAnimeToshoMetadataByExactHash (expectedInfoHash, { fetchImpl
   }
 }
 
-// Verbatim app defaults (`common/modules/util.js`). This resolver is benchmark-only and
-// never changes a user's tracker settings; pin util.js in the run fingerprint below so a
-// changed default cannot silently alter a resumed benchmark's magnet reach.
-const SHIRU_DEFAULT_TRACKERS = [
-  'udp://open.stealth.si:80/announce',
-  'udp://tracker.opentrackr.org:1337/announce',
-  'udp://exodus.desync.com:6969/announce',
-  'udp://tracker.coppersurfer.tk:6969/announce',
-  'udp://9.rarbg.to:2710/announce',
-  'udp://tracker.torrent.eu.org:451/announce',
-  'http://open.acgnxtracker.com:80/announce',
-  'http://anidex.moe:6969/announce',
-  'http://nyaa.tracker.wf:7777/announce',
-  'https://tracker.nekobt.to/api/tracker/public/announce',
-  'http://tracker.anirena.com:80/announce',
-  'wss://tracker.openwebtorrent.com',
-  'wss://tracker.webtorrent.dev',
-  'wss://tracker.files.fm:7073/announce',
-  'wss://tracker.btorrent.xyz/'
-]
+// Use the app's canonical magnet builder and tracker defaults. Both source files are pinned
+// in the run manifest, so a resumed corpus cannot silently change its metadata reach.
+const SHIRU_DEFAULT_TRACKERS = Object.freeze([...(Array.isArray(appDefaults?.trackers) ? appDefaults.trackers : [])])
 
 function selectedMetadataMagnet (selected, expectedInfoHash) {
-  let magnet = `magnet:?xt=urn:btih:${expectedInfoHash}`
-  const title = String(selected?.title || '').trim()
-  if (title) magnet += `&dn=${encodeURIComponent(title)}`
-  for (const tracker of SHIRU_DEFAULT_TRACKERS) magnet += `&tr=${encodeURIComponent(tracker)}`
-  return magnet
+  return expectedInfoHashMagnet(expectedInfoHash, {
+    title: String(selected?.title || '').trim() || undefined,
+    trackers: SHIRU_DEFAULT_TRACKERS
+  })
 }
 
 function destroyMetadataOnlyClient (client) {
@@ -2465,6 +2465,94 @@ function metadataResolverAssert (condition, message) {
   if (!condition) throw new Error(`metadata resolver self-test: ${message}`)
 }
 
+async function metadataCheckpointRetrySelftest () {
+  const id = 4242
+  const fingerprint = 'f'.repeat(64)
+  const strictCandidateInput = {
+    title: '[Fixture] Exact Pick S01E01',
+    infoHash: 'a'.repeat(40),
+    guid: 'fixture-guid',
+    link: 'https://metadata.fixture/selected.torrent',
+    toshoUrl: 'https://metadata.fixture/fallback.torrent',
+    mirrors: [{ url: 'https://metadata.fixture/mirror.torrent' }]
+  }
+  const selected = {
+    title: strictCandidateInput.title,
+    infoHash: strictCandidateInput.infoHash,
+    guid: strictCandidateInput.guid,
+    link: strictCandidateInput.link,
+    kind: 'torrent',
+    strictCandidateInput
+  }
+  const transport = {
+    runId: 'metadata-retry-selftest',
+    meta: { targetId: id },
+    requests: [{ id: 1, transportMethod: 'searchNyaa', ok: true, timeout: false, error: null }]
+  }
+  transport.sourceHealth = strictSearchSourceHealth(transport)
+  const pool = [strictCandidateInput]
+  const checkpoint = {
+    id,
+    benchmarkScope: STRICT_AUTOGRAB_SCOPE,
+    benchmarkPolicy: strictAutograbPolicy(),
+    runManifestFingerprint: fingerprint,
+    targetSnapshot: { anilistId: id, displayTitle: 'Exact Pick', nextEpisode: 1 },
+    title: 'Exact Pick',
+    productionSelection: {
+      picker: 'cascadeSearch+pickAcceptableRelease',
+      policy: STRICT_AUTOGRAB_PROFILE_VERSION,
+      ok: true,
+      selected,
+      selectedCandidateIndex: 0,
+      pick: { winner: { index: 0 } },
+      selectedFileManifestAvailable: false,
+      selectedFileVerification: {
+        source: 'metadata_resolver',
+        fetchStatus: 'unavailable',
+        fetchReason: METADATA_RESOLVER_DEADLINE_REASON,
+        manifest: null,
+        verification: { verdict: 'unavailable' }
+      }
+    },
+    strictReplay: {
+      version: STRICT_AUTOGRAB_REPLAY_VERSION,
+      cascade: {
+        itemCount: 1,
+        candidatePoolVersion: STRICT_CANDIDATE_POOL_VERSION,
+        candidatePoolCount: 1,
+        candidatePoolSha256: sha256(JSON.stringify(pool)),
+        candidatePool: pool
+      },
+      transport
+    },
+    missClass: 'metadata_failure_retryable',
+    status: RETRYABLE_METADATA_FAILURE_STATUS,
+    probedAt: new Date(0).toISOString()
+  }
+  const frozenPicker = JSON.stringify({ selection: checkpoint.productionSelection.selected, replay: checkpoint.strictReplay })
+  let calls = 0
+  const resumed = await retrySelectedMetadataCheckpoint(checkpoint, { id }, {
+    progressDir: os.tmpdir(),
+    runManifestFingerprint: fingerprint,
+    verifyFiles: async (candidate, target) => {
+      calls++
+      metadataResolverAssert(candidate.toshoUrl === strictCandidateInput.toshoUrl && candidate.mirrors.length === 1, 'metadata-only retry dropped frozen provider routes')
+      metadataResolverAssert(candidate.infoHash === strictCandidateInput.infoHash && target.anilistId === id, 'metadata-only retry changed the selected identity')
+      return {
+        source: 'none',
+        fetchStatus: 'unavailable',
+        fetchReason: 'candidate_infohash_unavailable',
+        manifest: null,
+        verification: { verdict: 'unavailable' }
+      }
+    }
+  })
+  metadataResolverAssert(calls === 1, 'metadata checkpoint retry did not run exactly one verifier pass')
+  metadataResolverAssert(resumed.status === 'ok' && resumed.missClass === null, 'deterministic metadata failure incorrectly remained retryable')
+  metadataResolverAssert(JSON.stringify({ selection: resumed.productionSelection.selected, replay: resumed.strictReplay }) === frozenPicker, 'metadata-only retry mutated the original picker evidence')
+  metadataResolverAssert(checkpoint.status === RETRYABLE_METADATA_FAILURE_STATUS, 'metadata-only retry mutated its input checkpoint')
+}
+
 /**
  * Offline regression seam for the ordered HTTP paths. It proves a direct mismatched torrent
  * cannot be certified, that an exact hash lookup may recover the selected hash, and that a
@@ -2472,6 +2560,7 @@ function metadataResolverAssert (condition, message) {
  */
 async function metadataResolverSelftest () {
   await aniZipMappingFetchSelftest()
+  await metadataCheckpointRetrySelftest()
   const fixtureDir = fs.mkdtempSync(path.join(os.tmpdir(), 'shiru-metadata-resolver-'))
   const originalFetch = globalThis.fetch
   const goodBytes = Buffer.from('d4:infod6:lengthi1e4:name4:test12:piece lengthi16384e6:pieces20:aaaaaaaaaaaaaaaaaaaaee')
@@ -2739,6 +2828,20 @@ async function metadataResolverSelftest () {
     metadataResolverAssert(alternateDirect.fetchStatus === 'fetched', 'second selected HTTP metadata URL was not tried')
     metadataResolverAssert(alternateDirect.metadataResolver?.attempts?.length === 2, 'metadata index ran before every selected HTTP URL failed')
     metadataResolverAssert(alternateDirect.metadataResolver?.attempts?.[0]?.reason === 'torrent_infohash_mismatch', 'first selected HTTP URL mismatch was not retained')
+    const mergedSelection = selectedMetadataResolverCandidate({
+      title: '[Fixture] Test - 01',
+      infoHash: expected,
+      link: 'https://metadata.fixture/wrong.torrent',
+      strictCandidateInput: {
+        title: '[Fixture] Test - 01',
+        infoHash: expected,
+        link: 'https://metadata.fixture/stale.torrent',
+        toshoUrl: 'https://metadata.fixture/good.torrent',
+        mirrors: [{ url: 'https://metadata.fixture/mirror.torrent' }]
+      }
+    })
+    metadataResolverAssert(mergedSelection.link === 'https://metadata.fixture/wrong.torrent', 'compact selected identity did not win the metadata retry merge')
+    metadataResolverAssert(mergedSelection.toshoUrl === 'https://metadata.fixture/good.torrent' && mergedSelection.mirrors.length === 1, 'strict picker metadata routes were dropped before verification')
     // The preceding EID-overflow case performs one deliberate hash lookup; this direct
     // success must not add another one.
     metadataResolverAssert(indexRequests === 5, 'metadata index ran despite a later selected HTTP URL proving the hash')
@@ -2978,6 +3081,50 @@ function frozenJson (value) {
   return JSON.parse(JSON.stringify(value))
 }
 
+/** Only aliases present in the frozen library can participate in the corpus ownership seal. */
+function frozenLibraryAliasKeys (entry) {
+  const aliases = [
+    entry?.title?.romaji,
+    entry?.title?.english,
+    entry?.title?.userPreferred,
+    ...(Array.isArray(entry?.synonyms) ? entry.synonyms : [])
+  ]
+  const keys = []
+  for (const alias of aliases) {
+    keys.push(strongNormalizedAliasKey(alias))
+    const body = stripSeasonWords(String(alias || '')).body
+    if (body && body !== alias) keys.push(strongNormalizedAliasKey(body))
+  }
+  return [...new Set(keys.filter(Boolean))].sort()
+}
+
+/**
+ * Build the complete strong-alias ownership index once, before any target is probed. The
+ * per-target projection deliberately contains only collided keys: it exposes the ambiguity
+ * needed by the verifier without copying other corpus identities into every checkpoint.
+ */
+function collidedAliasKeysByMediaId (entries) {
+  const ownersByAlias = new Map()
+  for (const entry of Array.isArray(entries) ? entries : []) {
+    const id = Number(entry?.id)
+    if (!Number.isSafeInteger(id) || id <= 0) continue
+    for (const key of frozenLibraryAliasKeys(entry)) {
+      const owners = ownersByAlias.get(key) || new Set()
+      owners.add(id)
+      ownersByAlias.set(key, owners)
+    }
+  }
+  const collisionsById = new Map()
+  for (const entry of Array.isArray(entries) ? entries : []) {
+    const id = Number(entry?.id)
+    if (!Number.isSafeInteger(id) || id <= 0 || collisionsById.has(id)) continue
+    collisionsById.set(id, frozenLibraryAliasKeys(entry)
+      .filter((key) => (ownersByAlias.get(key)?.size || 0) > 1)
+      .sort())
+  }
+  return collisionsById
+}
+
 /**
  * `priorPartOffset` may walk a PREQUEL chain through the in-memory library. Persist just the
  * reachable nodes that its resolver could have returned, rather than serialising a whole
@@ -3093,6 +3240,7 @@ function benchmarkTargetEvidence (
   return {
     version: TARGET_EVIDENCE_VERSION,
     requestedEpisode: Number(target?.nextEpisode),
+    collidedAliasKeys: Array.isArray(target?.collidedAliasKeys) ? target.collidedAliasKeys.slice() : [],
     media: frozenJson(entry),
     aniZipMapping: frozenJson(mappings),
     aniZipMappingFetch: frozenJson(mappingFetchEvidence),
@@ -3141,10 +3289,20 @@ function probeEpisode () {
   return 1
 }
 
+/** Pure ani.zip episode-id projection; importing the renderer-facing aniIds module loads UI cache state. */
+function anidbEidFromMappings (mappings, episode) {
+  const ep = Number(episode)
+  if (!Number.isFinite(ep) || !mappings?.episodes) return null
+  const row = mappings.episodes[ep] || mappings.episodes[String(ep)]
+  const eid = row?.anidbEid ?? row?.anidb_eid
+  return eid != null ? Number(eid) : null
+}
+
 function buildTarget (entry, mappings, episode, {
   expand = false,
   resolveMedia = null,
   parentMappings = null,
+  collidedAliasKeys = [],
   airingEvaluatedAt = strictRuntimeClock.airingEvaluatedAt,
   rankingNow = strictRuntimeClock.rankingNow,
   airingTimeZone = strictRuntimeClock.airingTimeZone
@@ -3268,6 +3426,7 @@ function buildTarget (entry, mappings, episode, {
   const frozenEvaluationYear = Number(dateInTimeZone(frozenRankingNow, airingTimeZone).slice(0, 4))
   return {
     anilistId: entry.id,
+    collidedAliasKeys: Array.isArray(collidedAliasKeys) ? collidedAliasKeys.slice() : [],
     titles: expanded.titles,
     searchQueries,
     searchPriority,
@@ -3341,6 +3500,7 @@ function benchmarkTargetSnapshot (target, mappings, parentMappings = null, {
   return {
     builderVersion: TARGET_BUILDER_VERSION,
     anilistId: target.anilistId,
+    collidedAliasKeys: Array.isArray(target.collidedAliasKeys) ? target.collidedAliasKeys.slice() : [],
     displayTitle: target.displayTitle ?? null,
     title: target.title ?? null,
     english: target.english ?? null,
@@ -3537,8 +3697,9 @@ function strictCandidatePool (items) {
 /** The exact canonical policy used for every strict result and its tamper-evident digest. */
 function strictAutograbPolicy () {
   const policy = {
-    mode: 'strict_autograb_replay',
+    mode: 'catalog_stress_picker_replay',
     profileVersion: STRICT_AUTOGRAB_PROFILE_VERSION,
+    workload: frozenJson(STRICT_CATALOG_STRESS_WORKLOAD),
     settings: frozenJson(STRICT_AUTOGRAB_SETTINGS),
     globalSettings: frozenJson(STRICT_AUTOGRAB_GLOBAL_SETTINGS),
     // A real existing swarm can contain other targets, user-dropped files, or background
@@ -4021,8 +4182,11 @@ function strictOperationalFinality (selected) {
   if (String(selected.kind || 'torrent') !== 'torrent') {
     return { verdict: 'unproven', reason: 'non_torrent_selection_not_in_strict_profile', seeders: null }
   }
-  const seeders = Number(selected.seeders)
-  if (!Number.isFinite(seeders)) {
+  // `Number(null)` is zero, but a missing source count is exactly the case in which the
+  // desktop client performs its final tracker scrape. Do not turn "not measured" into a
+  // measured dead swarm.
+  const seeders = selected.seeders == null ? null : Number(selected.seeders)
+  if (seeders == null || !Number.isFinite(seeders)) {
     return {
       verdict: 'unproven',
       reason: 'node_seeder_scrape_unavailable',
@@ -4036,6 +4200,60 @@ function strictOperationalFinality (selected) {
     return { verdict: 'contradicted', reason: 'cascade_selected_non_live_swarm', seeders }
   }
   return { verdict: 'verified_measured_seeders', reason: 'source_measured_live_seeders', seeders }
+}
+
+/**
+ * Only failures that can plausibly change without changing the candidate are retryable.
+ * Invalid identities, oversized/malformed metadata, unavailable runtime support, and a
+ * bounded route-plan overflow are complete non-certifying evidence, not outages.
+ */
+function selectedMetadataFailureIsTransient (fileRecord) {
+  if (!fileRecord || fileRecord.manifest || fileRecord.fetchStatus === 'fetched') return false
+  const reason = String(fileRecord.fetchReason || '')
+  if (reason === METADATA_RESOLVER_DEADLINE_REASON) return true
+  if (reason === 'magnet_metadata_timeout' || reason === 'magnet_metadata_timeout_no_peers') return true
+  if (fileRecord.source !== 'magnet_metadata' || fileRecord.fetchStatus !== 'unavailable') return false
+  if (
+    !reason ||
+    reason === 'candidate_infohash_unavailable' ||
+    reason === 'magnet_metadata_too_small' ||
+    reason === 'torrent_metadata_too_large' ||
+    reason === 'torrent_infohash_mismatch' ||
+    reason.startsWith('webtorrent_unavailable:')
+  ) return false
+  // WebTorrent peer/socket errors are transient and the exact same hash may become
+  // resolvable later. The checkpoint retry below never reruns the picker.
+  return true
+}
+
+/** A selected torrent whose immutable metadata hit a transient external proof hole. */
+function selectedMetadataProofNeedsRetry (selection) {
+  if (!selection?.ok || !selection.selected) return false
+  return selectedMetadataFailureIsTransient(selection.selectedFileVerification)
+}
+
+/** Restore every metadata route carried by the frozen picker input. */
+function selectedMetadataResolverCandidate (selected) {
+  const strictInput = selected?.strictCandidateInput
+  if (!strictInput || typeof strictInput !== 'object' || Array.isArray(strictInput)) {
+    throw new Error('selected_metadata_strict_candidate_input_missing')
+  }
+  return frozenJson({ ...strictInput, ...selected })
+}
+
+/** Keep transient search and selected-metadata failures distinct while sharing resume rules. */
+function strictProbeOutcomeStatus (sourceHealthy, selection) {
+  if (!sourceHealthy) return RETRYABLE_SOURCE_FAILURE_STATUS
+  if (!selection?.ok) return 'miss'
+  // A fetched manifest with an ambiguous or contradicted identity is complete evidence and
+  // therefore terminal. Only absence of the metadata proof is retryable.
+  if (selectedMetadataProofNeedsRetry(selection)) return RETRYABLE_METADATA_FAILURE_STATUS
+  return 'ok'
+}
+
+function retryableProbeStatus (recordOrStatus) {
+  const status = typeof recordOrStatus === 'string' ? recordOrStatus : recordOrStatus?.status
+  return RETRYABLE_PROBE_STATUSES.has(status)
 }
 
 /**
@@ -4102,6 +4320,7 @@ function strictExcludedProbeResult (entry, exclusion) {
 async function probeEntryStrictAutograb (entry, {
   dry = false,
   resolveMedia = null,
+  collidedAliasKeys = [],
   progressDir = null,
   runManifestFingerprint = null
 } = {}) {
@@ -4135,7 +4354,11 @@ async function probeEntryStrictAutograb (entry, {
     ? await fetchAniMappings(extrasParent.id)
     : { mappings: null, evidence: null }
   const parentMappings = parentMappingFetch.mappings
-  const target = buildTarget(entry, mappings, episode, { resolveMedia, parentMappings })
+  const target = buildTarget(entry, mappings, episode, {
+    resolveMedia,
+    parentMappings,
+    collidedAliasKeys
+  })
   // Snapshot before the production cascade gets a chance to enrich an ID lookup. The
   // immutable oracle must describe what we actually invoked, not a target rewritten by an
   // index response halfway through the search.
@@ -4176,7 +4399,7 @@ async function probeEntryStrictAutograb (entry, {
     // bytes are a separate, hash-bound verifier rather than an untracked continuation of
     // the picker, so use the transport's explicit GET-only escape hatch.  Magnet metadata
     // remains the resolver's final fallback after all direct and exact-index HTTP routes.
-    ? await verifySelectedTorrentFiles(selected, target, {
+    ? await verifySelectedTorrentFiles(selectedMetadataResolverCandidate(selected), target, {
         dry,
         progressDir,
         fetchImpl: strictAutoGrabTransport.fetchPostCascadeVerification,
@@ -4201,9 +4424,14 @@ async function probeEntryStrictAutograb (entry, {
     verification: selected ? verifyBenchmarkCandidate(selected, target) : null,
     selectedFileVerification
   }
-  const status = sourceHealthy
-    ? (productionSelection.ok ? 'ok' : 'miss')
-    : 'unproven_source_failure'
+  const status = strictProbeOutcomeStatus(sourceHealthy, productionSelection)
+  const missClass = status === 'ok'
+    ? null
+    : status === RETRYABLE_SOURCE_FAILURE_STATUS
+      ? 'source_failure_retryable'
+      : status === RETRYABLE_METADATA_FAILURE_STATUS
+        ? 'metadata_failure_retryable'
+        : (cascade.reason || (error ? 'cascade_error' : 'no_result'))
   const result = {
     id: entry.id,
     benchmarkScope: STRICT_AUTOGRAB_SCOPE,
@@ -4244,11 +4472,7 @@ async function probeEntryStrictAutograb (entry, {
       },
       transport
     },
-    missClass: status === 'ok'
-      ? null
-      : (status === 'unproven_source_failure'
-          ? 'source_failure_retryable'
-          : (cascade.reason || (error ? 'cascade_error' : 'no_result'))),
+    missClass,
     status,
     probedAt: new Date().toISOString()
   }
@@ -4258,6 +4482,83 @@ async function probeEntryStrictAutograb (entry, {
     `${selected ? ` host=${selected.host || 'unknown'} title=${String(selected.title).slice(0, 100)}` : ''}`
   )
   return result
+}
+
+/**
+ * Resume only the missing immutable-metadata proof for an already frozen picker outcome.
+ * Mutable search/index results are deliberately not contacted: a retry may improve proof
+ * availability, but it may never replace or erase the release whose first pick is measured.
+ */
+async function retrySelectedMetadataCheckpoint (checkpoint, entry, {
+  dry = false,
+  progressDir = null,
+  runManifestFingerprint = null,
+  verifyFiles = verifySelectedTorrentFiles
+} = {}) {
+  const id = Number(entry?.id)
+  const fingerprint = checkpoint?.runManifestFingerprint ?? null
+  if (
+    checkpoint?.status !== RETRYABLE_METADATA_FAILURE_STATUS ||
+    Number(checkpoint?.id) !== id ||
+    checkpoint?.benchmarkScope !== STRICT_AUTOGRAB_SCOPE ||
+    fingerprint !== (runManifestFingerprint ?? null) ||
+    JSON.stringify(checkpoint?.benchmarkPolicy) !== JSON.stringify(strictAutograbPolicy())
+  ) throw new Error(`metadata_retry_checkpoint_header_invalid:${id}`)
+
+  const target = checkpoint?.targetSnapshot
+  const selection = checkpoint?.productionSelection
+  const selected = selection?.selected
+  const replay = checkpoint?.strictReplay
+  const pool = replay?.cascade?.candidatePool
+  const selectedIndex = selection?.selectedCandidateIndex
+  const poolRow = Array.isArray(pool) && Number.isInteger(selectedIndex) ? pool[selectedIndex] : null
+  const transport = replay?.transport
+  const sourceHealth = strictSearchSourceHealth(transport)
+  const selectedHash = normalizeV1InfoHash(selected?.infoHash)
+  const poolHash = normalizeV1InfoHash(poolRow?.infoHash)
+  if (
+    !target || Number(target.anilistId) !== id ||
+    !selection?.ok || selection.picker !== 'cascadeSearch+pickAcceptableRelease' ||
+    selection.policy !== STRICT_AUTOGRAB_PROFILE_VERSION ||
+    !selected || !poolRow || selectedIndex < 0 ||
+    replay?.version !== STRICT_AUTOGRAB_REPLAY_VERSION ||
+    replay?.cascade?.candidatePoolVersion !== STRICT_CANDIDATE_POOL_VERSION ||
+    replay?.cascade?.candidatePoolCount !== pool.length ||
+    replay?.cascade?.itemCount !== pool.length ||
+    replay?.cascade?.candidatePoolSha256 !== sha256(JSON.stringify(pool)) ||
+    JSON.stringify(selected.strictCandidateInput) !== JSON.stringify(poolRow) ||
+    !selectedHash || selectedHash !== poolHash ||
+    String(selected.title || '') !== String(poolRow.title || '') ||
+    String(selected.guid || '') !== String(poolRow.guid || '') ||
+    String(selected.link || '') !== String(poolRow.link || '') ||
+    !transport?.runId || Number(transport?.meta?.targetId) !== id ||
+    sourceHealth.verdict !== 'healthy' ||
+    JSON.stringify(transport?.sourceHealth) !== JSON.stringify(sourceHealth)
+  ) throw new Error(`metadata_retry_checkpoint_picker_binding_invalid:${id}`)
+
+  console.log(`CHECK ${id} ${checkpoint.title || target.displayTitle || id} · resume exact selected metadata only`)
+  const next = frozenJson(checkpoint)
+  const fileVerification = await verifyFiles(
+    selectedMetadataResolverCandidate(selected),
+    target,
+    {
+      dry,
+      progressDir,
+      fetchImpl: strictAutoGrabTransport.fetchPostCascadeVerification,
+      postCascadeTransport: {
+        cascadeRunId: transport.runId,
+        cascadeTargetId: target.anilistId
+      }
+    }
+  )
+  next.productionSelection.selectedFileVerification = fileVerification
+  next.productionSelection.selectedFileManifestAvailable = !!fileVerification?.manifest
+  next.status = strictProbeOutcomeStatus(true, next.productionSelection)
+  next.missClass = next.status === RETRYABLE_METADATA_FAILURE_STATUS
+    ? 'metadata_failure_retryable'
+    : null
+  next.probedAt = new Date().toISOString()
+  return next
 }
 
 const probeEntry = probeEntryStrictAutograb
@@ -4345,7 +4646,7 @@ function appendJsonl (progressDir, row) {
 
 function entryTerminal (rec) {
   if (!rec) return false
-  // A strict run records one production result or one explicit source exclusion.
+  // Retryable source/metadata proof holes deliberately stay outside this terminal set.
   return ['ok', 'miss', 'not_yet_released', 'cancelled', 'unsupported_format_music'].includes(rec.status)
 }
 
@@ -4355,6 +4656,21 @@ function writeProbeCheckpoint (progressDir, entryId, result) {
     throw new Error(`probe_checkpoint_identity_invalid:${String(entryId)}`)
   }
   writeJsonAtomically(path.join(progressDir, `probe-${id}.json`), result)
+}
+
+function readProbeCheckpoint (progressDir, entryId) {
+  const id = Number(entryId)
+  if (!Number.isSafeInteger(id) || id <= 0) throw new Error(`probe_checkpoint_identity_invalid:${String(entryId)}`)
+  const file = path.join(progressDir, `probe-${id}.json`)
+  if (!fs.existsSync(file)) return null
+  let record
+  try {
+    record = JSON.parse(fs.readFileSync(file, 'utf8'))
+  } catch (error) {
+    throw new Error(`probe_checkpoint_unreadable:${id}:${String(error?.message || error)}`)
+  }
+  if (Number(record?.id) !== id) throw new Error(`probe_checkpoint_identity_mismatch:${id}`)
+  return record
 }
 
 /**
@@ -4367,15 +4683,8 @@ function reconcileProbeCheckpoints (progressDir, library, catalog, runManifest =
   for (const entry of library?.entries || []) {
     const id = Number(entry?.id)
     if (!Number.isSafeInteger(id) || id <= 0) continue
-    const file = path.join(progressDir, `probe-${id}.json`)
-    if (!fs.existsSync(file)) continue
-    let record
-    try {
-      record = JSON.parse(fs.readFileSync(file, 'utf8'))
-    } catch (error) {
-      throw new Error(`probe_checkpoint_unreadable:${id}:${String(error?.message || error)}`)
-    }
-    if (Number(record?.id) !== id) throw new Error(`probe_checkpoint_identity_mismatch:${id}`)
+    const record = readProbeCheckpoint(progressDir, id)
+    if (!record) continue
     if (runManifest?.fingerprint && record?.runManifestFingerprint !== runManifest.fingerprint) {
       throw new Error(`probe_checkpoint_manifest_mismatch:${id}`)
     }
@@ -4394,14 +4703,15 @@ function reconcileProbeCheckpoints (progressDir, library, catalog, runManifest =
 
 function probeCheckpointSelftest () {
   const progressDir = fs.mkdtempSync(path.join(os.tmpdir(), 'shiru-probe-checkpoint-'))
-  const library = { entries: [{ id: 1 }, { id: 2 }] }
+  const library = { entries: [{ id: 1 }, { id: 2 }, { id: 3 }] }
   const staleCatalogRow = { id: 2, status: 'miss' }
   const catalog = { entries: { 2: staleCatalogRow }, updatedAt: null }
   try {
     // Simulate the safe side of an interrupted commit: the durable probe exists but its
-    // catalog update did not happen. A retryable source failure must not advance the cursor.
+    // catalog update did not happen. Neither retryable proof failure may advance the cursor.
     writeProbeCheckpoint(progressDir, 1, { id: 1, status: 'ok' })
-    writeProbeCheckpoint(progressDir, 2, { id: 2, status: 'unproven_source_failure' })
+    writeProbeCheckpoint(progressDir, 2, { id: 2, status: RETRYABLE_SOURCE_FAILURE_STATUS })
+    writeProbeCheckpoint(progressDir, 3, { id: 3, status: RETRYABLE_METADATA_FAILURE_STATUS })
     assert.equal(reconcileProbeCheckpoints(progressDir, library, catalog), true)
     assert.deepEqual(Object.keys(catalog.entries), ['1'])
     assert.equal(nextPending(library, catalog)?.id, 2)
@@ -4411,6 +4721,10 @@ function probeCheckpointSelftest () {
     writeProbeCheckpoint(progressDir, 2, { id: 2, status: 'miss' })
     assert.equal(reconcileProbeCheckpoints(progressDir, library, catalog), true)
     assert.deepEqual(Object.keys(catalog.entries), ['1', '2'])
+    assert.equal(nextPending(library, catalog)?.id, 3)
+    writeProbeCheckpoint(progressDir, 3, { id: 3, status: 'miss' })
+    assert.equal(reconcileProbeCheckpoints(progressDir, library, catalog), true)
+    assert.deepEqual(Object.keys(catalog.entries), ['1', '2', '3'])
     assert.equal(nextPending(library, catalog), null)
     assert.deepEqual(
       fs.readdirSync(progressDir).filter((name) => name.endsWith('.partial')),
@@ -4422,6 +4736,35 @@ function probeCheckpointSelftest () {
       () => reconcileProbeCheckpoints(progressDir, library, catalog),
       /probe_checkpoint_unreadable:1/
     )
+
+    const unavailableSelection = {
+      ok: true,
+      selected: { kind: 'torrent' },
+      selectedFileVerification: {
+        source: 'metadata_resolver',
+        fetchStatus: 'unavailable',
+        fetchReason: METADATA_RESOLVER_DEADLINE_REASON,
+        manifest: null,
+        verification: { verdict: 'unavailable' }
+      }
+    }
+    assert.equal(strictProbeOutcomeStatus(true, unavailableSelection), RETRYABLE_METADATA_FAILURE_STATUS)
+    const contradictedSelection = {
+      ...unavailableSelection,
+      selectedFileVerification: {
+        fetchStatus: 'fetched',
+        manifest: { infoHash: 'a'.repeat(40), files: [] },
+        verification: { verdict: 'contradicted' }
+      }
+    }
+    assert.equal(strictProbeOutcomeStatus(true, contradictedSelection), 'ok')
+    assert.equal(strictProbeOutcomeStatus(false, unavailableSelection), RETRYABLE_SOURCE_FAILURE_STATUS)
+    const deterministicMetadataFailure = frozenJson(unavailableSelection)
+    deterministicMetadataFailure.selectedFileVerification.fetchReason = 'candidate_infohash_unavailable'
+    assert.equal(strictProbeOutcomeStatus(true, deterministicMetadataFailure), 'ok')
+    assert.equal(strictOperationalFinality({ kind: 'torrent', seeders: null }).verdict, 'unproven')
+    assert.equal(strictOperationalFinality({ kind: 'torrent', seeders: 0 }).verdict, 'contradicted')
+    assert.equal(strictOperationalFinality({ kind: 'torrent', seeders: 4 }).verdict, 'verified_measured_seeders')
   } finally {
     fs.rmSync(progressDir, { recursive: true, force: true })
   }
@@ -4505,29 +4848,298 @@ function validAniZipMappedIdentityEvidence (identity, malId, anilistId) {
   return identity?.version === 'ani-zip-mapping-v1' &&
     Number.isSafeInteger(malId) && malId > 0 &&
     Number.isSafeInteger(anilistId) && anilistId > 0 &&
-    Number(identity?.malId) === malId &&
-    Number(identity?.anilistId) === anilistId &&
+    identity?.malId === malId &&
+    identity?.anilistId === anilistId &&
     identity?.endpoint === `${ANIZIP_MAPPINGS_ENDPOINT}?mal_id=${malId}` &&
     identity?.responseSha256 === jsonSha256(identity?.response) &&
-    Number(identity?.response?.mappings?.mal_id) === malId &&
-    Number(identity?.response?.mappings?.anilist_id) === anilistId
+    identity?.response?.mappings?.mal_id === malId &&
+    identity?.response?.mappings?.anilist_id === anilistId
+}
+
+function validNullableMalEpisodes (value) {
+  return value == null || (Number.isSafeInteger(value) && value > 0)
+}
+
+function validNullableMalStartDate (value) {
+  return value == null || (
+    hasExactKeys(value, ['year', 'month']) &&
+    Number.isSafeInteger(value.year) && value.year >= 1900 && value.year <= 3000 &&
+    Number.isSafeInteger(value.month) && value.month >= 1 && value.month <= 12
+  )
+}
+
+function sameMalStartDate (left, right) {
+  return left == null && right == null
+    ? true
+    : validNullableMalStartDate(left) && validNullableMalStartDate(right) &&
+      left != null && right != null && left.year === right.year && left.month === right.month
+}
+
+// MAL display buckets are not one-to-one with AniList formats. This table is the same
+// conservative producer contract used by export-mal-top.mjs; unknown MAL types cannot be
+// certified from date evidence alone.
+const MAL_TYPE_TO_ANILIST_FORMATS = new Map([
+  ['TV', new Set(['TV', 'TV_SHORT'])],
+  ['TV SPECIAL', new Set(['SPECIAL'])],
+  ['MOVIE', new Set(['MOVIE'])],
+  ['OVA', new Set(['OVA'])],
+  ['ONA', new Set(['ONA'])],
+  ['SPECIAL', new Set(['SPECIAL', 'OVA', 'MUSIC'])],
+  ['MUSIC', new Set(['MUSIC'])],
+  ['CM', new Set(['SPECIAL', 'MUSIC'])],
+  ['PV', new Set(['SPECIAL', 'MUSIC'])]
+])
+
+function normalizedMalType (value) {
+  return typeof value === 'string'
+    ? value.trim().toUpperCase().replace(/[_-]+/g, ' ').replace(/\s+/g, ' ')
+    : ''
+}
+
+function validEpisodeOneRankingSource (source) {
+  return hasExactKeys(source, ['title', 'type', 'episodes', 'startDate']) &&
+    typeof source.title === 'string' && !!source.title.trim() &&
+    typeof source.type === 'string' && !!source.type.trim() &&
+    MAL_TYPE_TO_ANILIST_FORMATS.has(normalizedMalType(source.type)) &&
+    validNullableMalEpisodes(source.episodes) && source.startDate != null &&
+    validNullableMalStartDate(source.startDate)
+}
+
+function sameEpisodeOneRankingSource (left, right) {
+  return validEpisodeOneRankingSource(left) && validEpisodeOneRankingSource(right) &&
+    left.title === right.title && left.type === right.type && left.episodes === right.episodes &&
+    sameMalStartDate(left.startDate, right.startDate)
+}
+
+function episodeOneSourceCompatible (source, candidates, selected) {
+  if (!validEpisodeOneRankingSource(source) || !Array.isArray(candidates) || candidates.length < 2 || !selected) return false
+  const compatibleFormats = MAL_TYPE_TO_ANILIST_FORMATS.get(normalizedMalType(source.type))
+  if (!compatibleFormats?.has(selected.format)) return false
+  if (source.episodes == null) return true
+  if (selected.episodes != null && selected.episodes > source.episodes) return false
+  if (!candidates.every((candidate) => candidate.status === 'FINISHED' && candidate.episodes != null)) return true
+
+  let aggregateEpisodes = 0
+  for (const candidate of candidates) {
+    if (!Number.isSafeInteger(candidate.episodes) || aggregateEpisodes > Number.MAX_SAFE_INTEGER - candidate.episodes) return false
+    aggregateEpisodes += candidate.episodes
+  }
+  return aggregateEpisodes === source.episodes
+}
+
+function validAniListCandidateTitle (title) {
+  return hasExactKeys(title, ['romaji', 'english', 'native', 'userPreferred']) &&
+    Object.values(title).every((value) => value == null || typeof value === 'string') &&
+    Object.values(title).some((value) => typeof value === 'string' && value.trim().length > 0)
+}
+
+function validAniListCandidateStartDate (startDate) {
+  if (!hasExactKeys(startDate, ['year', 'month', 'day'])) return false
+  return [startDate.year, startDate.month, startDate.day]
+    .every((value) => value == null || Number.isSafeInteger(value))
+}
+
+function validFullAniListCandidateStartDate (startDate) {
+  if (!validAniListCandidateStartDate(startDate) || startDate.year == null || startDate.month == null || startDate.day == null ||
+      startDate.year < 1900 || startDate.year > 3000 || startDate.month < 1 || startDate.month > 12 ||
+      startDate.day < 1 || startDate.day > 31) return false
+  const date = new Date(Date.UTC(startDate.year, startDate.month - 1, startDate.day))
+  return date.getUTCFullYear() === startDate.year && date.getUTCMonth() + 1 === startDate.month &&
+    date.getUTCDate() === startDate.day
+}
+
+const MAL_DETAIL_MONTHS = new Map([
+  ['jan', 1], ['feb', 2], ['mar', 3], ['apr', 4], ['may', 5], ['jun', 6],
+  ['jul', 7], ['aug', 8], ['sep', 9], ['oct', 10], ['nov', 11], ['dec', 12]
+])
+
+function decodeMalDetailText (value) {
+  return String(value || '')
+    .replace(/&amp;/gi, '&')
+    .replace(/&nbsp;|&#0*160;/gi, ' ')
+    .replace(/&lt;/gi, '<')
+    .replace(/&gt;/gi, '>')
+    .replace(/&quot;|&#0*34;/gi, '"')
+    .replace(/&#0*39;|&apos;/gi, "'")
+    .replace(/&#(\d+);/g, (_, code) => String.fromCodePoint(Number(code)))
+    .replace(/&#x([a-f\d]+);/gi, (_, code) => String.fromCodePoint(Number.parseInt(code, 16)))
+    .replace(/\s+/g, ' ')
+    .trim()
+}
+
+function malDetailTagAttribute (tag, name) {
+  const match = new RegExp(`\\b${name}\\s*=\\s*(?:"([^"]*)"|'([^']*)')`, 'i').exec(tag)
+  return match ? decodeMalDetailText(match[1] ?? match[2] ?? '') : null
+}
+
+function malDetailAnimeIdFromUrl (value) {
+  try {
+    const url = new URL(value)
+    if (url.protocol !== 'https:' || !['myanimelist.net', 'www.myanimelist.net'].includes(url.hostname.toLowerCase()) ||
+        url.username || url.password || url.port) return null
+    const match = /^\/anime\/(\d+)(?:\/|$)/.exec(url.pathname)
+    const id = Number(match?.[1])
+    return Number.isSafeInteger(id) && id > 0 ? id : null
+  } catch {
+    return null
+  }
+}
+
+/** Derive both MAL identity and Aired facts from the retained response, not its labels. */
+function parseMalDetailResponseBody (responseBody) {
+  if (typeof responseBody !== 'string' || !responseBody) return null
+  const identityIds = []
+  for (const match of responseBody.matchAll(/<link\b[^>]*>/gi)) {
+    const rel = malDetailTagAttribute(match[0], 'rel')
+    if (!String(rel || '').split(/\s+/).some((value) => value.toLowerCase() === 'canonical')) continue
+    const id = malDetailAnimeIdFromUrl(malDetailTagAttribute(match[0], 'href'))
+    if (id == null) return null
+    identityIds.push(id)
+  }
+  for (const match of responseBody.matchAll(/<meta\b[^>]*>/gi)) {
+    const property = malDetailTagAttribute(match[0], 'property') ?? malDetailTagAttribute(match[0], 'name')
+    if (String(property || '').toLowerCase() !== 'og:url') continue
+    const id = malDetailAnimeIdFromUrl(malDetailTagAttribute(match[0], 'content'))
+    if (id == null) return null
+    identityIds.push(id)
+  }
+  if (!identityIds.length || identityIds.some((id) => id !== identityIds[0])) return null
+
+  const airedLabel = /<span\b(?=[^>]*\bclass=(?:"[^"]*\bdark_text\b[^"]*"|'[^']*\bdark_text\b[^']*'))[^>]*>\s*Aired:\s*<\/span>/i.exec(responseBody)
+  if (!airedLabel) return null
+  const tail = responseBody.slice(airedLabel.index + airedLabel[0].length, airedLabel.index + airedLabel[0].length + 5000)
+  const closingDiv = tail.search(/<\/div\s*>/i)
+  if (closingDiv < 0) return null
+  const airedHtml = tail.slice(0, closingDiv)
+  const airedText = decodeMalDetailText(airedHtml.replace(/<[^>]+>/g, ' '))
+  const month = '(?:Jan(?:uary)?|Feb(?:ruary)?|Mar(?:ch)?|Apr(?:il)?|May|Jun(?:e)?|Jul(?:y)?|Aug(?:ust)?|Sep(?:tember)?|Oct(?:ober)?|Nov(?:ember)?|Dec(?:ember)?)'
+  const start = new RegExp(`^(${month})\\s+(\\d{1,2}),\\s*(\\d{4})(?:\\s+to\\s+(?:${month}\\s+\\d{1,2},\\s*\\d{4}|\\?))?$`, 'i').exec(airedText)
+  if (!start) return null
+  const startDate = {
+    year: Number(start[3]),
+    month: MAL_DETAIL_MONTHS.get(start[1].slice(0, 3).toLowerCase()),
+    day: Number(start[2])
+  }
+  if (!validFullAniListCandidateStartDate(startDate)) return null
+  return { malId: identityIds[0], airedText, startDate }
+}
+
+function validMalDetailStartEvidence (detail, malId) {
+  if (!hasExactKeys(detail, [
+    'version', 'endpoint', 'malId', 'fetchedAt', 'responseSha256', 'responseBody', 'airedText', 'startDate'
+  ]) ||
+      detail?.version !== 'mal-anime-detail-start-v1' ||
+      detail?.endpoint !== `https://myanimelist.net/anime/${malId}` ||
+      !Number.isSafeInteger(detail?.malId) || detail.malId !== malId ||
+      typeof detail?.fetchedAt !== 'string' ||
+      !/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/.test(detail.fetchedAt) ||
+      !Number.isFinite(Date.parse(detail.fetchedAt)) || new Date(detail.fetchedAt).toISOString() !== detail.fetchedAt ||
+      typeof detail?.responseBody !== 'string' || !detail.responseBody ||
+      detail?.responseSha256 !== createHash('sha256').update(detail.responseBody).digest('hex')) return false
+  const parsed = parseMalDetailResponseBody(detail.responseBody)
+  return parsed?.malId === malId && parsed.airedText === detail.airedText &&
+    validFullAniListCandidateStartDate(detail?.startDate) &&
+    parsed.startDate.year === detail.startDate.year && parsed.startDate.month === detail.startDate.month &&
+    parsed.startDate.day === detail.startDate.day
+}
+
+/** Re-prove that a 1:N MAL row projects to the one chronologically earliest episode-one record. */
+function validAniListStartDateMappingEvidence (evidence, entry, malId, anilistId) {
+  const candidates = evidence?.candidates
+  const rankingSource = evidence?.rankingSource
+  const sourceStart = evidence?.sourceStart
+  const entrySource = {
+    title: entry?.malTitle,
+    type: entry?.malType,
+    episodes: entry?.malEpisodes,
+    startDate: entry?.malStartDate
+  }
+  if (
+    !hasExactKeys(evidence, [
+      'version', 'source', 'projection', 'malId', 'selectedId', 'precision', 'rankingSource', 'sourceStart',
+      'detail', 'candidatesSha256', 'candidates'
+    ]) ||
+    evidence?.version !== 'anilist-idmal-episode-one-start-date-v2' ||
+    evidence?.source !== 'anilist_idMal_in_exhaustive' ||
+    evidence?.projection !== 'mal_entry_episode_one' ||
+    !Number.isSafeInteger(evidence?.malId) || evidence.malId !== malId ||
+    !Number.isSafeInteger(evidence?.selectedId) || evidence.selectedId !== anilistId ||
+    !['month', 'day'].includes(evidence?.precision) ||
+    !validEpisodeOneRankingSource(rankingSource) ||
+    !sameEpisodeOneRankingSource(rankingSource, entrySource) ||
+    !validFullAniListCandidateStartDate(sourceStart) ||
+    !Array.isArray(candidates) || candidates.length < 2 ||
+    evidence?.candidatesSha256 !== jsonSha256(candidates)
+  ) return false
+
+  let priorId = 0
+  const fullDatedCandidates = []
+  for (const candidate of candidates) {
+    if (
+      !hasExactKeys(candidate, ['id', 'idMal', 'title', 'format', 'status', 'episodes', 'startDate']) ||
+      !Number.isSafeInteger(candidate?.id) || candidate.id <= priorId ||
+      !Number.isSafeInteger(candidate?.idMal) || candidate.idMal !== malId ||
+      !validAniListCandidateTitle(candidate?.title) ||
+      !(candidate?.format == null || (typeof candidate.format === 'string' && candidate.format.length > 0)) ||
+      !CERTIFIED_MEDIA_STATUSES.has(candidate?.status) ||
+      !(candidate?.episodes == null || (Number.isSafeInteger(candidate.episodes) && candidate.episodes > 0)) ||
+      !validAniListCandidateStartDate(candidate?.startDate)
+    ) return false
+    priorId = candidate.id
+    const fullyDated = validFullAniListCandidateStartDate(candidate.startDate)
+    if (!fullyDated) {
+      if (candidate.status !== 'NOT_YET_RELEASED') return false
+      continue
+    }
+    fullDatedCandidates.push(candidate)
+  }
+
+  const detail = evidence.detail
+  if (
+    !validMalDetailStartEvidence(detail, malId) ||
+    sourceStart.year !== detail.startDate.year || sourceStart.month !== detail.startDate.month ||
+    sourceStart.day !== detail.startDate.day || rankingSource.startDate.year !== detail.startDate.year ||
+    rankingSource.startDate.month !== detail.startDate.month
+  ) return false
+
+  const timestamps = fullDatedCandidates.map((candidate) => Date.UTC(
+    candidate.startDate.year, candidate.startDate.month - 1, candidate.startDate.day
+  ))
+  const earliestTimestamp = Math.min(...timestamps)
+  const earliestCandidates = fullDatedCandidates.filter((candidate, index) => timestamps[index] === earliestTimestamp)
+  if (earliestCandidates.length !== 1 || earliestCandidates[0].id !== anilistId) return false
+
+  const exactMatches = fullDatedCandidates.filter((candidate) =>
+    candidate.startDate.year === sourceStart.year && candidate.startDate.month === sourceStart.month &&
+    candidate.startDate.day === sourceStart.day)
+  const monthMatches = fullDatedCandidates.filter((candidate) =>
+    candidate.startDate.year === sourceStart.year && candidate.startDate.month === sourceStart.month)
+  const expectedPrecision = exactMatches.length === 1 ? 'day' : (monthMatches.length === 1 ? 'month' : null)
+  const matching = expectedPrecision === 'day' ? exactMatches : monthMatches
+  return expectedPrecision != null && evidence.precision === expectedPrecision &&
+    matching.length === 1 && matching[0].id === anilistId &&
+    episodeOneSourceCompatible(rankingSource, candidates, matching[0])
 }
 
 /** Every ranked MAL entry must say exactly how its MAL id became this AniList id. */
 function validTopMalMapping (mapping, entry) {
-  const malId = Number(entry?.idMal)
-  const anilistId = Number(entry?.id)
+  const malId = entry?.idMal
+  const anilistId = entry?.id
   if (
     !hasExactKeys(mapping, ['version', 'status', 'route', 'malId', 'anilistId', 'evidence']) ||
     mapping?.version !== 'mal-mapping-v1' || mapping?.status !== 'mapped' ||
     !Number.isSafeInteger(malId) || malId <= 0 ||
     !Number.isSafeInteger(anilistId) || anilistId <= 0 ||
-    Number(mapping?.malId) !== malId || Number(mapping?.anilistId) !== anilistId
+    !Number.isSafeInteger(mapping?.malId) || mapping.malId !== malId ||
+    !Number.isSafeInteger(mapping?.anilistId) || mapping.anilistId !== anilistId
   ) return false
 
   const evidence = mapping.evidence
   if (mapping.route === 'ani_zip_unique') {
     return validAniZipMappedIdentityEvidence(evidence, malId, anilistId)
+  }
+  if (mapping.route === 'anilist_idMal_episode_one_start_date') {
+    return validAniListStartDateMappingEvidence(evidence, entry, malId, anilistId)
   }
   if (mapping.route !== 'anilist_idMal_unique') return false
   const candidate = evidence?.candidate
@@ -4535,7 +5147,7 @@ function validTopMalMapping (mapping, entry) {
     evidence?.version === 'anilist-idmal-unique-v1' &&
     evidence?.source === 'anilist_idMal_in_exhaustive' &&
     hasExactKeys(candidate, ['id', 'idMal']) &&
-    Number(candidate?.id) === anilistId && Number(candidate?.idMal) === malId &&
+    candidate?.id === anilistId && candidate?.idMal === malId &&
     evidence?.candidateSha256 === jsonSha256(candidate)
 }
 
@@ -4549,7 +5161,7 @@ function validAniListAmbiguityResolution (resolution, malId) {
     resolution?.version !== 'anilist-idmal-ambiguity-v1' ||
     resolution?.source !== 'anilist_idMal_in_exhaustive' ||
     resolution?.outcome !== 'ambiguous' ||
-    Number(resolution?.malId) !== malId ||
+    !Number.isSafeInteger(resolution?.malId) || resolution.malId !== malId ||
     resolution?.reason !== 'anilist_idMal_one_to_many' ||
     !Array.isArray(candidates) || candidates.length < 2 ||
     !Array.isArray(resolution?.candidateIds) || resolution.candidateIds.length !== candidates.length ||
@@ -4558,9 +5170,10 @@ function validAniListAmbiguityResolution (resolution, malId) {
   const seen = new Set()
   let priorId = 0
   for (let index = 0; index < candidates.length; index++) {
-    const candidateId = Number(candidates[index]?.id)
+    const candidateId = candidates[index]?.id
     if (!Number.isSafeInteger(candidateId) || candidateId <= priorId || seen.has(candidateId) ||
-        Number(candidates[index]?.idMal) !== malId || Number(resolution.candidateIds[index]) !== candidateId) {
+        !Number.isSafeInteger(candidates[index]?.idMal) || candidates[index].idMal !== malId ||
+        !Number.isSafeInteger(resolution.candidateIds[index]) || resolution.candidateIds[index] !== candidateId) {
       return false
     }
     seen.add(candidateId)
@@ -4818,9 +5431,59 @@ function certifiedMALUserListIssues (library) {
   return issues
 }
 
+function aliasCollisionLedgerSelftest () {
+  const entry = (id, romaji, synonyms = []) => ({
+    id,
+    title: { romaji, english: null, native: null, userPreferred: romaji },
+    synonyms,
+    format: 'TV',
+    episodes: 12,
+    mediaStatus: 'FINISHED',
+    relations: { edges: [] }
+  })
+  const hunter1999 = entry(1, 'Hunter x Hunter')
+  const rows = [
+    hunter1999,
+    entry(2, 'Hunter × Hunter', ['Hunter x Hunter']),
+    entry(3, 'Final Fantasy'),
+    entry(4, 'Final Fantasy: Unlimited', ['Final Fantasy']),
+    entry(5, 'Kodomo no Jikan'),
+    entry(6, 'Kodomo no Jikan: Ni Gakki', ['Kodomo no Jikan']),
+    entry(7, 'X'),
+    entry(8, 'X'),
+    entry(9, 'Example Show Season 2'),
+    entry(10, 'Example Show')
+  ]
+  const collisions = collidedAliasKeysByMediaId(rows)
+  assert.deepEqual(collisions.get(1), ['hunterxhunter'])
+  assert.deepEqual(collisions.get(2), ['hunterxhunter'])
+  assert.deepEqual(collisions.get(3), ['finalfantasy'])
+  assert.deepEqual(collisions.get(4), ['finalfantasy'])
+  assert.deepEqual(collisions.get(5), ['kodomonojikan'])
+  assert.deepEqual(collisions.get(6), ['kodomonojikan'])
+  assert.deepEqual(collisions.get(7), [], 'weak aliases never become verifier ownership facts')
+  assert.ok(collisions.get(9).includes('exampleshow'), 'season-stripped verifier aliases participate in ownership')
+  assert.ok(collisions.get(10).includes('exampleshow'), 'base-title owner collides with a numbered-season alias')
+
+  const target = buildTarget(hunter1999, null, 1, {
+    resolveMedia: () => null,
+    collidedAliasKeys: collisions.get(1)
+  })
+  const snapshot = benchmarkTargetSnapshot(target, null, null, {
+    entry: hunter1999,
+    resolveMedia: () => null
+  })
+  assert.deepEqual(target.collidedAliasKeys, ['hunterxhunter'])
+  assert.deepEqual(snapshot.collidedAliasKeys, ['hunterxhunter'])
+  assert.deepEqual(snapshot.targetEvidence.collidedAliasKeys, ['hunterxhunter'])
+  assert.notEqual(snapshot.collidedAliasKeys, target.collidedAliasKeys)
+  assert.notEqual(snapshot.targetEvidence.collidedAliasKeys, target.collidedAliasKeys)
+}
+
 /** Focused regression coverage for the non-ranked MAL user-list denominator contract. */
 function certifiedLibrarySelftest () {
   cliParserSelftest()
+  aliasCollisionLedgerSelftest()
   assert.deepEqual(strictProbeExclusion({ format: 'music' }), {
     status: 'unsupported_format_music',
     mediaStatus: null
@@ -4900,21 +5563,23 @@ function certifiedLibrarySelftest () {
   assert.throws(() => assertCertifiedLibrarySchema(forgedNoMap), /MAL user-list evidence invalid/)
 
   const rawTopRows = [
-    { malId: 101, rawRank: 1, members: 1_000, title: 'Mapped Example', type: 'TV' },
-    { malId: 101, rawRank: 2, members: 1_001, title: 'Mapped Example', type: 'TV' },
-    { malId: 202, rawRank: 3, members: 1_200, title: 'Unmapped Example', type: 'MOVIE' },
-    { malId: 101, rawRank: 4, members: 1_002, title: 'Mapped Example', type: 'TV' },
+    { malId: 101, rawRank: 1, members: 1_000, title: 'Mapped Example', type: 'TV', episodes: 12, startDate: { year: 2024, month: 1 } },
+    { malId: 101, rawRank: 2, members: 1_001, title: 'Mapped Example', type: 'TV', episodes: 12, startDate: { year: 2024, month: 1 } },
+    { malId: 202, rawRank: 3, members: 1_200, title: 'Unmapped Example', type: 'MOVIE', episodes: 1, startDate: { year: 2020, month: 2 } },
+    { malId: 101, rawRank: 4, members: 1_002, title: 'Mapped Example', type: 'TV', episodes: 12, startDate: { year: 2024, month: 1 } },
     ...Array.from({ length: 46 }, (_, index) => ({
       malId: 1_000 + index,
       rawRank: 5 + index,
       members: 900 - index,
       title: `Trailing raw page row ${index + 5}`,
-      type: 'TV'
+      type: 'TV',
+      episodes: 12,
+      startDate: { year: 2000 + (index % 20), month: 1 + (index % 12) }
     }))
   ]
   const selectedTopRows = [
-    { malId: 101, rank: 1, rawRank: 1, members: 1_000, title: 'Mapped Example', type: 'TV' },
-    { malId: 202, rank: 2, rawRank: 3, members: 1_200, title: 'Unmapped Example', type: 'MOVIE' }
+    { malId: 101, rank: 1, rawRank: 1, members: 1_000, title: 'Mapped Example', type: 'TV', episodes: 12, startDate: { year: 2024, month: 1 } },
+    { malId: 202, rank: 2, rawRank: 3, members: 1_200, title: 'Unmapped Example', type: 'MOVIE', episodes: 1, startDate: { year: 2020, month: 2 } }
   ]
   const topNoMapResponse = { mappings: { mal_id: 202 } }
   const nativeCandidate = { id: 1001, idMal: 101 }
@@ -4964,7 +5629,12 @@ function certifiedLibrarySelftest () {
       malRawRank: 1,
       malMembers: 1_000,
       malType: 'TV',
+      malTitle: 'Mapped Example',
+      malEpisodes: 12,
+      malStartDate: { year: 2024, month: 1 },
       mediaStatus: 'FINISHED',
+      listStatus: 'PLANNING',
+      progress: 0,
       relations: { edges: [] },
       malMapping: {
         version: 'mal-mapping-v1',
@@ -4982,6 +5652,17 @@ function certifiedLibrarySelftest () {
     }]
   }
   assert.deepEqual(certifiedTopMALUniverseIssues(topLibrary), [])
+  for (const mutate of [
+    (library) => { library.viewer.source = 'other' },
+    (library) => { library.seedId = 1 },
+    (library) => { library.statuses = ['CURRENT'] },
+    (library) => { library.format = 'TV' },
+    (library) => { library.entries[0].progress = 1 }
+  ]) {
+    const forgedHeader = JSON.parse(JSON.stringify(topLibrary))
+    mutate(forgedHeader)
+    assert.ok(certifiedTopMALUniverseIssues(forgedHeader).includes('mal_ranking_header_invalid'))
+  }
   assert.deepEqual(certifiedLibrarySummary(topLibrary), {
     schemaVersion: CERTIFIED_TOP_MAL_LIBRARY_SCHEMA_VERSION,
     sourceRows: 2,
@@ -4990,6 +5671,64 @@ function certifiedLibrarySelftest () {
     ambiguousRows: 0
   })
 
+  for (const field of ['requestedLimit']) {
+    const forged = JSON.parse(JSON.stringify(topLibrary))
+    forged.malRanking[field] = String(forged.malRanking[field])
+    assert.ok(certifiedTopMALUniverseIssues(forged).includes('mal_ranking_header_invalid'), `${field} numeric strings must fail`)
+  }
+  for (const field of ['rawFetchedThrough', 'rawFetchCeiling', 'rawSelectionThrough', 'duplicateRowsSkipped']) {
+    const forged = JSON.parse(JSON.stringify(topLibrary))
+    forged.malRanking.deduplication[field] = String(forged.malRanking.deduplication[field])
+    assert.ok(certifiedTopMALUniverseIssues(forged).includes('mal_ranking_header_invalid'), `${field} numeric strings must fail`)
+  }
+  const stringCount = JSON.parse(JSON.stringify(topLibrary))
+  stringCount.count = String(stringCount.count)
+  assert.ok(certifiedTopMALUniverseIssues(stringCount).includes('mal_ranking_header_invalid'))
+  for (const field of ['malId', 'rawRank', 'members']) {
+    const forged = JSON.parse(JSON.stringify(topLibrary))
+    forged.malRanking.rawSourceRows[0][field] = String(forged.malRanking.rawSourceRows[0][field])
+    forged.malRanking.deduplication.rawRowsSha256 = jsonSha256(forged.malRanking.rawSourceRows)
+    assert.ok(certifiedTopMALUniverseIssues(forged).includes('mal_raw_source_row_invalid:1'), `raw ${field} numeric strings must fail after rehash`)
+  }
+  for (const field of ['malId', 'rank', 'rawRank', 'members']) {
+    const forged = JSON.parse(JSON.stringify(topLibrary))
+    forged.malRanking.sourceRows[0][field] = String(forged.malRanking.sourceRows[0][field])
+    forged.malRanking.deduplication.selectedRowsSha256 = jsonSha256(forged.malRanking.sourceRows)
+    assert.ok(certifiedTopMALUniverseIssues(forged).includes('mal_source_row_invalid:1'), `selected ${field} numeric strings must fail after rehash`)
+  }
+  for (const field of ['idMal', 'malRank', 'malRawRank', 'malMembers']) {
+    const forged = JSON.parse(JSON.stringify(topLibrary))
+    forged.entries[0][field] = String(forged.entries[0][field])
+    assert.ok(certifiedTopMALUniverseIssues(forged).includes('mal_entry_partition_invalid:1001'), `entry ${field} numeric strings must fail`)
+  }
+  for (const field of ['malId', 'rank', 'rawRank', 'members']) {
+    const forged = JSON.parse(JSON.stringify(topLibrary))
+    forged.unmappedMalRows[0][field] = String(forged.unmappedMalRows[0][field])
+    assert.ok(certifiedTopMALUniverseIssues(forged).some((issue) => issue.startsWith('mal_unmapped_partition_invalid:')), `unmapped ${field} numeric strings must fail`)
+  }
+  for (const mutate of [
+    (row) => { row.extra = false },
+    (row) => { row.title = 123 },
+    (row) => { row.type = 123 },
+    (row) => { row.members = 1.5 },
+    (row) => { row.startDate.year = '2024' },
+    (row) => { row.startDate.year = 1899 },
+    (row) => { row.startDate.year = 3001 },
+    (row) => { row.startDate.month = 1.5 }
+  ]) {
+    const forged = JSON.parse(JSON.stringify(topLibrary))
+    mutate(forged.malRanking.rawSourceRows[0])
+    forged.malRanking.deduplication.rawRowsSha256 = jsonSha256(forged.malRanking.rawSourceRows)
+    assert.ok(certifiedTopMALUniverseIssues(forged).includes('mal_raw_source_row_invalid:1'))
+  }
+  const extraSelectedKey = JSON.parse(JSON.stringify(topLibrary))
+  extraSelectedKey.malRanking.sourceRows[0].extra = false
+  extraSelectedKey.malRanking.deduplication.selectedRowsSha256 = jsonSha256(extraSelectedKey.malRanking.sourceRows)
+  assert.ok(certifiedTopMALUniverseIssues(extraSelectedKey).includes('mal_source_row_invalid:1'))
+  const fractionalCounter = JSON.parse(JSON.stringify(topLibrary))
+  fractionalCounter.malRanking.deduplication.rawSelectionThrough = 3.5
+  assert.ok(certifiedTopMALUniverseIssues(fractionalCounter).includes('mal_ranking_header_invalid'))
+
   const staleDuplicateCounters = JSON.parse(JSON.stringify(topLibrary))
   staleDuplicateCounters.malRows = 2
   assert.deepEqual(certifiedTopMALUniverseIssues(staleDuplicateCounters), ['mal_library_shape_invalid'])
@@ -4997,6 +5736,208 @@ function certifiedLibrarySelftest () {
   const missingMappedProvenance = JSON.parse(JSON.stringify(topLibrary))
   delete missingMappedProvenance.entries[0].malMapping
   assert.ok(certifiedTopMALUniverseIssues(missingMappedProvenance).includes('mal_entry_partition_invalid:1001'))
+
+  const candidateSummary = (id, year, month, day, title, episodes) => ({
+    id,
+    idMal: 101,
+    title: { romaji: title, english: null, native: null, userPreferred: title },
+    format: 'TV',
+    status: 'FINISHED',
+    episodes,
+    startDate: { year, month, day }
+  })
+  const malDetailFixture = (day) => {
+    const airedText = `Jan ${day}, 2024 to Mar 27, 2024`
+    const responseBody = `<html><head>
+      <link href="https://myanimelist.net/anime/101/Mapped_Example" rel="canonical">
+      <meta content="https://myanimelist.net/anime/101/Mapped_Example" property="og:url">
+    </head><div><span class="dark_text">Aired:</span> ${airedText} </div></html>`
+    return {
+      version: 'mal-anime-detail-start-v1',
+      endpoint: 'https://myanimelist.net/anime/101',
+      malId: 101,
+      fetchedAt: '2026-09-05T00:00:00.000Z',
+      responseSha256: sha256(responseBody),
+      responseBody,
+      airedText,
+      startDate: { year: 2024, month: 1, day }
+    }
+  }
+  const monthCandidates = [
+    candidateSummary(1001, 2024, 1, 10, 'Mapped Example', 6),
+    candidateSummary(1002, 2024, 2, 10, 'Mapped Example Part 2', 6)
+  ]
+  const startMonthMapped = JSON.parse(JSON.stringify(topLibrary))
+  startMonthMapped.entries[0].malMapping = {
+    version: 'mal-mapping-v1',
+    status: 'mapped',
+    route: 'anilist_idMal_episode_one_start_date',
+    malId: 101,
+    anilistId: 1001,
+    evidence: {
+      version: 'anilist-idmal-episode-one-start-date-v2',
+      source: 'anilist_idMal_in_exhaustive',
+      projection: 'mal_entry_episode_one',
+      malId: 101,
+      selectedId: 1001,
+      precision: 'month',
+      rankingSource: {
+        title: startMonthMapped.entries[0].malTitle,
+        type: startMonthMapped.entries[0].malType,
+        episodes: startMonthMapped.entries[0].malEpisodes,
+        startDate: startMonthMapped.entries[0].malStartDate
+      },
+      sourceStart: { year: 2024, month: 1, day: 15 },
+      detail: malDetailFixture(15),
+      candidatesSha256: jsonSha256(monthCandidates),
+      candidates: monthCandidates
+    }
+  }
+  assert.deepEqual(certifiedTopMALUniverseIssues(startMonthMapped), [])
+
+  const forgedMonthChoice = JSON.parse(JSON.stringify(startMonthMapped))
+  forgedMonthChoice.entries[0].malMapping.evidence.candidates[1].startDate.month = 1
+  forgedMonthChoice.entries[0].malMapping.evidence.candidatesSha256 = jsonSha256(
+    forgedMonthChoice.entries[0].malMapping.evidence.candidates
+  )
+  assert.ok(certifiedTopMALUniverseIssues(forgedMonthChoice).includes('mal_entry_partition_invalid:1001'))
+
+  const forgedMonthIdType = JSON.parse(JSON.stringify(startMonthMapped))
+  forgedMonthIdType.entries[0].malMapping.evidence.selectedId = '1001'
+  assert.ok(certifiedTopMALUniverseIssues(forgedMonthIdType).includes('mal_entry_partition_invalid:1001'))
+
+  const dayCandidates = [
+    candidateSummary(1001, 2024, 1, 10, 'Mapped Example', 4),
+    candidateSummary(1002, 2024, 1, 11, 'Mapped Example Part 2', 4),
+    candidateSummary(1003, 2024, 1, 12, 'Mapped Example Part 3', 4)
+  ]
+  const startDayMapped = JSON.parse(JSON.stringify(topLibrary))
+  startDayMapped.entries[0].malMapping = {
+    version: 'mal-mapping-v1',
+    status: 'mapped',
+    route: 'anilist_idMal_episode_one_start_date',
+    malId: 101,
+    anilistId: 1001,
+    evidence: {
+      version: 'anilist-idmal-episode-one-start-date-v2',
+      source: 'anilist_idMal_in_exhaustive',
+      projection: 'mal_entry_episode_one',
+      malId: 101,
+      selectedId: 1001,
+      precision: 'day',
+      rankingSource: {
+        title: startDayMapped.entries[0].malTitle,
+        type: startDayMapped.entries[0].malType,
+        episodes: startDayMapped.entries[0].malEpisodes,
+        startDate: startDayMapped.entries[0].malStartDate
+      },
+      sourceStart: { year: 2024, month: 1, day: 10 },
+      detail: malDetailFixture(10),
+      candidatesSha256: jsonSha256(dayCandidates),
+      candidates: dayCandidates
+    }
+  }
+  assert.deepEqual(certifiedTopMALUniverseIssues(startDayMapped), [])
+
+  const staleDetailDigest = JSON.parse(JSON.stringify(startDayMapped))
+  staleDetailDigest.entries[0].malMapping.evidence.detail.responseBody =
+    staleDetailDigest.entries[0].malMapping.evidence.detail.responseBody.replace('Jan 10, 2024', 'Jan 11, 2024')
+  assert.ok(certifiedTopMALUniverseIssues(staleDetailDigest).includes('mal_entry_partition_invalid:1001'))
+
+  const forgedDetailIdentity = JSON.parse(JSON.stringify(startDayMapped))
+  const forgedIdentityDetail = forgedDetailIdentity.entries[0].malMapping.evidence.detail
+  forgedIdentityDetail.responseBody = forgedIdentityDetail.responseBody.replaceAll('/anime/101/', '/anime/999/')
+  forgedIdentityDetail.responseSha256 = sha256(forgedIdentityDetail.responseBody)
+  assert.ok(certifiedTopMALUniverseIssues(forgedDetailIdentity).includes('mal_entry_partition_invalid:1001'))
+
+  const forgedDetailAired = JSON.parse(JSON.stringify(startDayMapped))
+  const forgedAiredDetail = forgedDetailAired.entries[0].malMapping.evidence.detail
+  forgedAiredDetail.responseBody = forgedAiredDetail.responseBody.replace('Jan 10, 2024', 'Jan 11, 2024')
+  forgedAiredDetail.responseSha256 = sha256(forgedAiredDetail.responseBody)
+  assert.ok(certifiedTopMALUniverseIssues(forgedDetailAired).includes('mal_entry_partition_invalid:1001'))
+
+  const forgedDetailTail = JSON.parse(JSON.stringify(startDayMapped))
+  const forgedTailDetail = forgedDetailTail.entries[0].malMapping.evidence.detail
+  forgedTailDetail.responseBody = forgedTailDetail.responseBody.replace('to Mar 27, 2024', 'to Mar 27, 2024 forged-tail')
+  forgedTailDetail.responseSha256 = sha256(forgedTailDetail.responseBody)
+  forgedTailDetail.airedText = 'Jan 10, 2024 to Mar 27, 2024 forged-tail'
+  assert.ok(certifiedTopMALUniverseIssues(forgedDetailTail).includes('mal_entry_partition_invalid:1001'))
+
+  const forgedRankingTitle = JSON.parse(JSON.stringify(startDayMapped))
+  forgedRankingTitle.entries[0].malMapping.evidence.rankingSource.title = 'Different MAL title'
+  assert.ok(certifiedTopMALUniverseIssues(forgedRankingTitle).includes('mal_entry_partition_invalid:1001'))
+
+  const incompatibleSelectedFormat = JSON.parse(JSON.stringify(startDayMapped))
+  incompatibleSelectedFormat.entries[0].malMapping.evidence.candidates[0].format = 'OVA'
+  incompatibleSelectedFormat.entries[0].malMapping.evidence.candidatesSha256 = jsonSha256(
+    incompatibleSelectedFormat.entries[0].malMapping.evidence.candidates
+  )
+  assert.ok(certifiedTopMALUniverseIssues(incompatibleSelectedFormat).includes('mal_entry_partition_invalid:1001'))
+
+  const selectedEpisodesExceedAggregate = JSON.parse(JSON.stringify(startDayMapped))
+  selectedEpisodesExceedAggregate.entries[0].malMapping.evidence.candidates[0].episodes = 13
+  selectedEpisodesExceedAggregate.entries[0].malMapping.evidence.candidatesSha256 = jsonSha256(
+    selectedEpisodesExceedAggregate.entries[0].malMapping.evidence.candidates
+  )
+  assert.ok(certifiedTopMALUniverseIssues(selectedEpisodesExceedAggregate).includes('mal_entry_partition_invalid:1001'))
+
+  const aggregateEpisodeContradiction = JSON.parse(JSON.stringify(startDayMapped))
+  aggregateEpisodeContradiction.entries[0].malMapping.evidence.candidates[1].episodes = 5
+  aggregateEpisodeContradiction.entries[0].malMapping.evidence.candidatesSha256 = jsonSha256(
+    aggregateEpisodeContradiction.entries[0].malMapping.evidence.candidates
+  )
+  assert.ok(certifiedTopMALUniverseIssues(aggregateEpisodeContradiction).includes('mal_entry_partition_invalid:1001'))
+  aggregateEpisodeContradiction.entries[0].malMapping.evidence.candidates[1].status = 'RELEASING'
+  aggregateEpisodeContradiction.entries[0].malMapping.evidence.candidatesSha256 = jsonSha256(
+    aggregateEpisodeContradiction.entries[0].malMapping.evidence.candidates
+  )
+  assert.deepEqual(certifiedTopMALUniverseIssues(aggregateEpisodeContradiction), [],
+    'an ongoing aggregate is not rejected from a provisional component sum')
+
+  const unknownMalType = JSON.parse(JSON.stringify(startDayMapped))
+  unknownMalType.entries[0].malType = 'Experimental'
+  unknownMalType.entries[0].malMapping.evidence.rankingSource.type = 'Experimental'
+  for (const row of unknownMalType.malRanking.rawSourceRows) {
+    if (row.malId === 101) row.type = 'Experimental'
+  }
+  unknownMalType.malRanking.sourceRows[0].type = 'Experimental'
+  unknownMalType.malRanking.deduplication.rawRowsSha256 = jsonSha256(unknownMalType.malRanking.rawSourceRows)
+  unknownMalType.malRanking.deduplication.selectedRowsSha256 = jsonSha256(unknownMalType.malRanking.sourceRows)
+  assert.ok(certifiedTopMALUniverseIssues(unknownMalType).includes('mal_entry_partition_invalid:1001'))
+
+  const forgedDayChoice = JSON.parse(JSON.stringify(startDayMapped))
+  forgedDayChoice.entries[0].malMapping.evidence.candidates[1].startDate.day = 10
+  forgedDayChoice.entries[0].malMapping.evidence.candidatesSha256 = jsonSha256(
+    forgedDayChoice.entries[0].malMapping.evidence.candidates
+  )
+  assert.ok(certifiedTopMALUniverseIssues(forgedDayChoice).includes('mal_entry_partition_invalid:1001'))
+
+  const wrongMonthPrecision = JSON.parse(JSON.stringify(startDayMapped))
+  wrongMonthPrecision.entries[0].malMapping.evidence.precision = 'month'
+  assert.ok(certifiedTopMALUniverseIssues(wrongMonthPrecision).includes('mal_entry_partition_invalid:1001'))
+
+  const laterCandidate = JSON.parse(JSON.stringify(startDayMapped))
+  laterCandidate.entries[0].id = 1002
+  laterCandidate.entries[0].malMapping.anilistId = 1002
+  laterCandidate.entries[0].malMapping.evidence.selectedId = 1002
+  laterCandidate.entries[0].malMapping.evidence.sourceStart = { year: 2024, month: 1, day: 11 }
+  laterCandidate.entries[0].malMapping.evidence.detail = malDetailFixture(11)
+  assert.ok(certifiedTopMALUniverseIssues(laterCandidate).includes('mal_entry_partition_invalid:1002'))
+
+  const unknownNotYetReleased = JSON.parse(JSON.stringify(startDayMapped))
+  unknownNotYetReleased.entries[0].malMapping.evidence.candidates[2].startDate = { year: null, month: null, day: null }
+  unknownNotYetReleased.entries[0].malMapping.evidence.candidates[2].status = 'NOT_YET_RELEASED'
+  unknownNotYetReleased.entries[0].malMapping.evidence.candidatesSha256 = jsonSha256(
+    unknownNotYetReleased.entries[0].malMapping.evidence.candidates
+  )
+  assert.deepEqual(certifiedTopMALUniverseIssues(unknownNotYetReleased), [])
+
+  const unknownFinished = JSON.parse(JSON.stringify(unknownNotYetReleased))
+  unknownFinished.entries[0].malMapping.evidence.candidates[2].status = 'FINISHED'
+  unknownFinished.entries[0].malMapping.evidence.candidatesSha256 = jsonSha256(
+    unknownFinished.entries[0].malMapping.evidence.candidates
+  )
+  assert.ok(certifiedTopMALUniverseIssues(unknownFinished).includes('mal_entry_partition_invalid:1001'))
 
   const fallbackMapped = JSON.parse(JSON.stringify(topLibrary))
   const fallbackMappedResponse = { mappings: { mal_id: 101, anilist_id: 1001 } }
@@ -5117,10 +6058,10 @@ function certifiedTopMALUniverseIssues (library) {
   const unmappedRows = library?.unmappedMalRows
   const ambiguousRows = library?.ambiguousMalRows
   const deduplication = ranking?.deduplication
-  const rawFetchedThrough = Number(deduplication?.rawFetchedThrough)
-  const rawFetchCeiling = Number(deduplication?.rawFetchCeiling)
-  const rawSelectionThrough = Number(deduplication?.rawSelectionThrough)
-  const duplicateRowsSkipped = Number(deduplication?.duplicateRowsSkipped)
+  const rawFetchedThrough = deduplication?.rawFetchedThrough
+  const rawFetchCeiling = deduplication?.rawFetchCeiling
+  const rawSelectionThrough = deduplication?.rawSelectionThrough
+  const duplicateRowsSkipped = deduplication?.duplicateRowsSkipped
   if (
     !hasExactKeys(ranking, [
       'version', 'source', 'requestedLimit', 'ordering', 'deduplication', 'rawSourceRows', 'sourceRows'
@@ -5128,6 +6069,12 @@ function certifiedTopMALUniverseIssues (library) {
     ranking?.version !== CERTIFIED_MAL_RANKING_VERSION ||
     ranking?.source !== 'mal' ||
     ranking?.ordering !== CERTIFIED_MAL_RANKING_ORDER ||
+    !hasExactKeys(library?.viewer, ['source', 'orderedBy']) ||
+    library.viewer.source !== 'mal-top-members+anilist+anizip' ||
+    library.viewer.orderedBy !== 'MAL page order; first MAL ID occurrence wins' ||
+    library?.seedId !== null ||
+    !Array.isArray(library?.statuses) || library.statuses.length !== 1 || library.statuses[0] !== 'PLANNING' ||
+    library?.format !== 'ALL' ||
     !Array.isArray(rawSourceRows) ||
     !Array.isArray(rows) ||
     !hasExactKeys(deduplication, [
@@ -5135,12 +6082,13 @@ function certifiedTopMALUniverseIssues (library) {
       'duplicateRowsSkipped', 'rawRowsSha256', 'selectedRowsSha256'
     ]) ||
     deduplication?.version !== CERTIFIED_MAL_DEDUPLICATION_VERSION ||
-    !Number.isSafeInteger(Number(ranking?.requestedLimit)) ||
-    Number(ranking.requestedLimit) !== rows.length ||
+    !Number.isSafeInteger(ranking?.requestedLimit) || ranking.requestedLimit <= 0 ||
+    ranking.requestedLimit !== rows.length ||
     !Array.isArray(entries) ||
     !Array.isArray(unmappedRows) ||
     !Array.isArray(ambiguousRows) ||
-    !Number.isSafeInteger(Number(library?.count)) || Number(library.count) !== entries.length ||
+    !Number.isSafeInteger(library?.count) || library.count !== entries.length ||
+    entries.some((entry) => entry?.listStatus !== 'PLANNING' || entry?.progress !== 0) ||
     !Number.isSafeInteger(rawFetchedThrough) || rawFetchedThrough !== rawSourceRows.length || rawFetchedThrough % CERTIFIED_MAL_PAGE_SIZE !== 0 ||
     !Number.isSafeInteger(rawFetchCeiling) || rawFetchCeiling !== certifiedMALRawFetchCeiling(rows.length) ||
     rawFetchCeiling < rawFetchedThrough || rawFetchCeiling % CERTIFIED_MAL_PAGE_SIZE !== 0 ||
@@ -5157,13 +6105,14 @@ function certifiedTopMALUniverseIssues (library) {
   let derivedDuplicateRowsSkipped = 0
   for (let index = 0; index < rawSourceRows.length; index++) {
     const row = rawSourceRows[index]
-    const id = Number(row?.malId)
-    const rawRank = Number(row?.rawRank)
+    const id = row?.malId
+    const rawRank = row?.rawRank
     if (
-      !hasExactKeys(row, ['malId', 'rawRank', 'members', 'title', 'type']) ||
+      !hasExactKeys(row, ['malId', 'rawRank', 'members', 'title', 'type', 'episodes', 'startDate']) ||
       !Number.isSafeInteger(id) || id <= 0 || rawRank !== index + 1 ||
-      !Number.isFinite(Number(row?.members)) || Number(row.members) <= 0 ||
-      !String(row?.title || '').trim() || !String(row?.type || '').trim()
+      !Number.isSafeInteger(row?.members) || row.members <= 0 ||
+      typeof row?.title !== 'string' || !row.title.trim() || typeof row?.type !== 'string' || !row.type.trim() ||
+      !validNullableMalEpisodes(row?.episodes) || !validNullableMalStartDate(row?.startDate)
     ) {
       issues.push(`mal_raw_source_row_invalid:${index + 1}`)
       continue
@@ -5179,7 +6128,9 @@ function certifiedTopMALUniverseIssues (library) {
       rawRank,
       members: row.members,
       title: row.title,
-      type: row.type
+      type: row.type,
+      episodes: row.episodes,
+      startDate: row.startDate
     })
   }
 
@@ -5187,21 +6138,22 @@ function certifiedTopMALUniverseIssues (library) {
   const sourceRanks = new Set()
   for (let index = 0; index < rows.length; index++) {
     const row = rows[index]
-    const id = Number(row?.malId)
-    const rank = Number(row?.rank)
-    const rawRank = Number(row?.rawRank)
+    const id = row?.malId
+    const rank = row?.rank
+    const rawRank = row?.rawRank
     const expected = reconstructedRows[index]
     const sameSelection = expected &&
       id === expected.malId && rank === expected.rank && rawRank === expected.rawRank &&
-      Number(row?.members) === Number(expected.members) &&
-      String(row?.title || '') === String(expected.title || '') &&
-      String(row?.type || '') === String(expected.type || '')
+      row?.members === expected.members &&
+      row?.title === expected.title && row?.type === expected.type &&
+      row?.episodes === expected.episodes && sameMalStartDate(row?.startDate, expected.startDate)
     if (
-      !hasExactKeys(row, ['malId', 'rank', 'rawRank', 'members', 'title', 'type']) ||
+      !hasExactKeys(row, ['malId', 'rank', 'rawRank', 'members', 'title', 'type', 'episodes', 'startDate']) ||
       !Number.isSafeInteger(id) || id <= 0 || sourceById.has(id) ||
       rank !== index + 1 || sourceRanks.has(rank) || !Number.isSafeInteger(rawRank) || rawRank <= 0 ||
-      !Number.isFinite(Number(row?.members)) || Number(row.members) <= 0 ||
-      !String(row?.title || '').trim() || !String(row?.type || '').trim()
+      !Number.isSafeInteger(row?.members) || row.members <= 0 ||
+      typeof row?.title !== 'string' || !row.title.trim() || typeof row?.type !== 'string' || !row.type.trim() ||
+      !validNullableMalEpisodes(row?.episodes) || !validNullableMalStartDate(row?.startDate)
     ) {
       issues.push(`mal_source_row_invalid:${index + 1}`)
       continue
@@ -5213,7 +6165,7 @@ function certifiedTopMALUniverseIssues (library) {
     sourceById.set(id, row)
     sourceRanks.add(rank)
   }
-  const selectedRawRank = rows.length ? Number(rows.at(-1)?.rawRank) : 0
+  const selectedRawRank = rows.length ? rows.at(-1)?.rawRank : 0
   if (reconstructedRows.length < rows.length || selectedRawRank !== rawSelectionThrough) {
     issues.push('mal_source_selection_through_invalid')
   }
@@ -5224,11 +6176,15 @@ function certifiedTopMALUniverseIssues (library) {
   const accountedIds = new Set()
   const accountedRanks = new Set()
   for (const entry of entries) {
-    const id = Number(entry?.idMal)
-    const rank = Number(entry?.malRank)
+    const id = entry?.idMal
+    const rank = entry?.malRank
     const source = sourceById.get(id)
-    if (!source || source.rank !== rank || Number(entry?.malRawRank) !== Number(source.rawRank) ||
-        Number(entry?.malMembers) !== Number(source.members) || String(entry?.malType || '') !== String(source.type || '') ||
+    if (!Number.isSafeInteger(id) || id <= 0 || !Number.isSafeInteger(rank) || rank <= 0 ||
+        !Number.isSafeInteger(entry?.malRawRank) || !Number.isSafeInteger(entry?.malMembers) || entry.malMembers <= 0 ||
+        !source || source.rank !== rank || entry.malRawRank !== source.rawRank ||
+        entry.malMembers !== source.members || entry?.malType !== source.type ||
+        entry?.malTitle !== source.title || entry?.malEpisodes !== source.episodes ||
+        !sameMalStartDate(entry?.malStartDate, source.startDate) ||
         accountedIds.has(id) || accountedRanks.has(rank) || !validTopMalMapping(entry?.malMapping, entry)) {
       issues.push(`mal_entry_partition_invalid:${entry?.id ?? 'unknown'}`)
       continue
@@ -5237,13 +6193,16 @@ function certifiedTopMALUniverseIssues (library) {
     accountedRanks.add(rank)
   }
   for (const row of unmappedRows) {
-    const id = Number(row?.malId)
-    const rank = Number(row?.rank)
-    const rawRank = Number(row?.rawRank)
+    const id = row?.malId
+    const rank = row?.rank
+    const rawRank = row?.rawRank
     const source = sourceById.get(id)
     const evidence = row?.anizipResolution
-    if (!source || source.rank !== rank || Number(source.rawRank) !== rawRank || Number(row?.members) !== Number(source.members) ||
-        String(row?.title || '') !== String(source.title || '') || String(row?.type || '') !== String(source.type || '') ||
+    if (!Number.isSafeInteger(id) || id <= 0 || !Number.isSafeInteger(rank) || rank <= 0 ||
+        !Number.isSafeInteger(rawRank) || rawRank <= 0 || !Number.isSafeInteger(row?.members) || row.members <= 0 ||
+        !source || source.rank !== rank || source.rawRank !== rawRank || row.members !== source.members ||
+        row?.title !== source.title || row?.type !== source.type ||
+        row?.episodes !== source.episodes || !sameMalStartDate(row?.startDate, source.startDate) ||
         accountedIds.has(id) || accountedRanks.has(rank) || !validCertifiedNoMapResolution(evidence, id)) {
       issues.push(`mal_unmapped_partition_invalid:${id || 'unknown'}`)
       continue
@@ -5252,12 +6211,15 @@ function certifiedTopMALUniverseIssues (library) {
     accountedRanks.add(rank)
   }
   for (const row of ambiguousRows) {
-    const id = Number(row?.malId)
-    const rank = Number(row?.rank)
-    const rawRank = Number(row?.rawRank)
+    const id = row?.malId
+    const rank = row?.rank
+    const rawRank = row?.rawRank
     const source = sourceById.get(id)
-    if (!source || source.rank !== rank || Number(source.rawRank) !== rawRank || Number(row?.members) !== Number(source.members) ||
-        String(row?.title || '') !== String(source.title || '') || String(row?.type || '') !== String(source.type || '') ||
+    if (!Number.isSafeInteger(id) || id <= 0 || !Number.isSafeInteger(rank) || rank <= 0 ||
+        !Number.isSafeInteger(rawRank) || rawRank <= 0 || !Number.isSafeInteger(row?.members) || row.members <= 0 ||
+        !source || source.rank !== rank || source.rawRank !== rawRank || row.members !== source.members ||
+        row?.title !== source.title || row?.type !== source.type ||
+        row?.episodes !== source.episodes || !sameMalStartDate(row?.startDate, source.startDate) ||
         accountedIds.has(id) || accountedRanks.has(rank) || !validAniListAmbiguityResolution(row?.anilistResolution, id)) {
       issues.push(`mal_ambiguous_partition_invalid:${id || 'unknown'}`)
       continue
@@ -5720,11 +6682,12 @@ async function main () {
 
   const lib = loadLibrary(args.library)
   const catalog = loadCatalog(args.progress)
-  const runManifest = prepareCertifiedRunManifest(args, lib)
+  const runManifest = prepareCertifiedRunManifest(args, lib) || readRunManifest(args.progress)
   reconcileProbeCheckpoints(args.progress, lib, catalog, runManifest || readRunManifest(args.progress))
   const runSourceStatSeal = createBenchmarkSourceStatSeal(runManifest, args.library)
   const mediaById = new Map(lib.entries.map((e) => [Number(e.id), e]))
   const resolveMedia = (id) => mediaById.get(Number(id)) || null
+  const collidedAliasesById = collidedAliasKeysByMediaId(lib.entries)
   let pendingDerivedViewUpdates = 0
   const flushDerivedViews = () => {
     saveCatalog(args.progress, catalog)
@@ -5736,12 +6699,28 @@ async function main () {
    * @param {any} entry
    */
   async function probeAndSave (entry) {
-    const result = await probeEntry(entry, {
-      dry: args.dry,
-      resolveMedia,
-      progressDir: args.progress,
-      runManifestFingerprint: runManifest ? runManifest.fingerprint : null
-    })
+    let result
+    try {
+      const checkpoint = readProbeCheckpoint(args.progress, entry.id)
+      result = checkpoint?.status === RETRYABLE_METADATA_FAILURE_STATUS
+        ? await retrySelectedMetadataCheckpoint(checkpoint, entry, {
+            dry: args.dry,
+            progressDir: args.progress,
+            runManifestFingerprint: runManifest ? runManifest.fingerprint : null
+          })
+        : await probeEntry(entry, {
+            dry: args.dry,
+            resolveMedia,
+            collidedAliasKeys: collidedAliasesById.get(Number(entry.id)) || [],
+            progressDir: args.progress,
+            runManifestFingerprint: runManifest ? runManifest.fingerprint : null
+          })
+    } catch (error) {
+      if (error instanceof RetryableUpstreamError) {
+        console.log(`RETRYABLE_PROBE id=${Number(entry.id)} status=${RETRYABLE_SOURCE_FAILURE_STATUS}`)
+      }
+      throw error
+    }
     assertBenchmarkSourceStatSealStillCurrent(runSourceStatSeal)
     if (runManifest?.fingerprint) result.runManifestFingerprint = runManifest.fingerprint
     // The per-entry artifact is the resume checkpoint and the report's evidence. Publish it
@@ -5776,8 +6755,9 @@ async function main () {
       }
       const result = await probeAndSave(entry)
       done++
-      if (result.status === 'unproven_source_failure') {
-        console.log(`  (retry later) source evidence failed for id=${result.id}; checkpoint remains pending`)
+      if (retryableProbeStatus(result)) {
+        console.log(`RETRYABLE_PROBE id=${result.id} status=${result.status}`)
+        console.log(`  (retry later) ${result.missClass} for id=${result.id}; checkpoint remains pending`)
         flushDerivedViews()
         assertRunManifestStillCurrent(runManifest, args, lib)
         process.exitCode = 75
@@ -5817,20 +6797,20 @@ async function main () {
     console.log(`Re-probing ${targets.length} of ${ids.length} requested ids`)
     let nowOk = 0
     let stillMissing = 0
-    let sourceFailures = 0
+    let retryableFailures = 0
     for (const target of targets) {
       const r = await probeAndSave(target)
       if (r.status === 'ok') nowOk++
       else {
         stillMissing++
-        if (r.status === 'unproven_source_failure') sourceFailures++
+        if (retryableProbeStatus(r)) retryableFailures++
       }
     }
     flushDerivedViews()
     console.log(`
 Re-probe complete - now ok=${nowOk} still-missing=${stillMissing}`)
     assertRunManifestStillCurrent(runManifest, args, lib)
-    process.exitCode = sourceFailures > 0 ? 75 : (stillMissing > 0 ? 2 : 0)
+    process.exitCode = retryableFailures > 0 ? 75 : (stillMissing > 0 ? 2 : 0)
     return
   }
 
@@ -5852,7 +6832,7 @@ Re-probe complete - now ok=${nowOk} still-missing=${stillMissing}`)
   const result = await probeAndSave(entry)
   flushDerivedViews()
   assertRunManifestStillCurrent(runManifest, args, lib)
-  process.exitCode = result.status === 'unproven_source_failure' ? 75 : (result.status === 'ok' ? 0 : 2)
+  process.exitCode = retryableProbeStatus(result) ? 75 : (result.status === 'ok' ? 0 : 2)
   } finally {
     process.removeListener('SIGINT', releaseBenchmarkLockOnSignal)
     process.removeListener('SIGTERM', releaseBenchmarkLockOnSignal)
