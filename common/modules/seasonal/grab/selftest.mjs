@@ -4558,10 +4558,9 @@ ok('a later season offsets by the prequel length, like a second cour', () => {
   assert.equal(resolveAbsoluteEpisodeForTarget({ ...s2, seasonHint: 2, priorPartEpisodes: 39 }), 40)
   // No prequel length, no offset — guessing one is worse than leaving it unknown.
   assert.equal(resolveAbsoluteEpisodeForTarget({ ...s2, seasonHint: 2 }), null)
-  // Season 3+ uses the same immediate-prequel offset: one prequel length is what
-  // relations give, and continuous-numbered donghua packs (Perfect World S5 → abs 53
-  // after a 52-episode S4) need it or the year gate rejects them as remakes.
-  assert.equal(resolveAbsoluteEpisodeForTarget({ ...s2, seasonHint: 3, priorPartEpisodes: 27 }), 28)
+  // Season 3 needs the complete preceding chain; S2's length alone is not an absolute.
+  assert.equal(resolveAbsoluteEpisodeForTarget({ ...s2, seasonHint: 3, priorPartEpisodes: 27 }), null)
+  assert.equal(resolveAbsoluteEpisodeForTarget({ ...s2, seasonHint: 3, priorPartEpisodes: 54, priorChainComplete: true }), 55)
   // A first season is not offset from anything.
   assert.equal(resolveAbsoluteEpisodeForTarget({ ...s2, seasonHint: 1, priorPartEpisodes: 27 }), null)
 })
@@ -4576,10 +4575,13 @@ ok('a named later ONA arc offsets by the prequel without Part/seasonHint', () =>
       titles: ['Fanren Xiu Xian Zhuan: Yanjiabao Pu Zhan'],
       format: 'ONA',
       episodes: 4,
-      priorPartEpisodes: 17
+      priorPartEpisodes: 17,
+      priorChainComplete: true
     }),
     18
   )
+  assert.equal(resolveAbsoluteEpisodeForTarget({ episode: 1, titles: ['A Named Later Arc'],
+    format: 'TV', episodes: 12, priorPartEpisodes: 17, priorChainComplete: false }), null)
   // A first cour must not invent an offset from a spurious prior.
   assert.equal(
     resolveAbsoluteEpisodeForTarget({
@@ -4639,6 +4641,10 @@ ok('prequel chain sum covers Part 3 when earlier cours are resolvable', () => {
   ])
   const walked = sumPrequelEpisodes(part3, { resolveMedia: (id) => byId.get(id) })
   assert.deepEqual(walked, { episodes: 25, complete: true, depth: 2 })
+  assert.equal(sumPrequelEpisodes(part3, { resolveMedia: () => ({ ...part2, relations: undefined }) }).complete, false)
+  assert.deepEqual(sumPrequelEpisodes({ ...part3, relations: { edges: [
+    ...part3.relations.edges, { relationType: 'PREQUEL', node: { id: 999, format: 'TV_SHORT', episodes: 12 } }
+  ] } }), { episodes: null, complete: false, depth: 0 })
   const offset = priorPartOffset(part3, {
     resolveMedia: (id) => byId.get(id),
     titles: ['SHIBUYA♡HACHI Part 3']
@@ -9123,7 +9129,9 @@ await okAsync('a timed-out host keeps the rows it already had', async () => {
   // Driven through a non-ladder host so the budget under test is the one passed in —
   // `nyaa` would be lifted to LADDER_HOST_TIMEOUT_MS and never trip. The sink itself is
   // host-agnostic; Nyaa is simply the host that hits it in practice.
+  let latePartial
   const { items, timedOut, ok: hostOk } = await timedFetchHostForTest('torrentio', async (partial) => {
+    latePartial = partial
     partial.push({ title: 'a', infoHash: 'h1' })
     partial.push({ title: 'b', infoHash: 'h2' })
     await new Promise((r) => setTimeout(r, 200))
@@ -9133,6 +9141,8 @@ await okAsync('a timed-out host keeps the rows it already had', async () => {
   assert.equal(items.length, 2)
   // Salvaged rows make the host a contributor, so callers merge them.
   assert.equal(hostOk, true)
+  latePartial.push({ title: 'too late', infoHash: 'h3' })
+  assert.equal(items.length, 2, 'late requests cannot mutate the already-returned ranking pool')
 })
 await okAsync('a host that fails outright salvages nothing', async () => {
   // Only a timeout is safe to salvage from: a thrown error may mean the rows collected
@@ -12111,7 +12121,7 @@ ok('the strict oracle retains missing relation and path-context uncertainty', ()
   assert.notEqual(cleanFileUnderSiblingFolder.verdict, 'verified')
 })
 
-ok('the runtime file oracle only certifies an exact normal-season file', () => {
+ok('the runtime file oracle uses file identity proof and preserves unresolved extras', () => {
   const hash = 'd'.repeat(40)
   const target = tgt({
     anilistId: 202,
@@ -12138,8 +12148,8 @@ ok('the runtime file oracle only certifies an exact normal-season file', () => {
     manifest,
     0
   )
+  assert.equal(noDirectSeason.verdict, noDirectSeason.verification.verdict)
   assert.notEqual(noDirectSeason.verdict, 'verified')
-  assert.ok(noDirectSeason.uncertainties.includes('runtime_target_direct_season_unproven'))
 
   const seasonlessFile = verifySeasonalRuntimeFileMapping(
     candidate,
@@ -12148,7 +12158,7 @@ ok('the runtime file oracle only certifies an exact normal-season file', () => {
     0
   )
   assert.notEqual(seasonlessFile.verdict, 'verified')
-  assert.ok(seasonlessFile.uncertainties.includes('runtime_file_direct_season_unproven'))
+  assert.ok(seasonlessFile.uncertainties.some((reason) => reason.includes('missing_release_season')))
 
   const ona = verifySeasonalRuntimeFileMapping(
     { title: '[Group] Example Saga ONA S02E01 [1080p]', infoHash: hash },
@@ -13216,6 +13226,62 @@ await okAsync('the same title parses the same standalone, batched and reversed',
 
   // And repeating it never drifts — the module is reused, not reset, between calls.
   for (let i = 0; i < 3; i++) assert.equal(shape((await anitomyscript([JR_F]))[0]), alone)
+})
+
+ok('file evidence resolves omitted container seasons and conventional numbered filenames', () => {
+  const hash = 'a'.repeat(40)
+  const target = tgt({ anilistId: 16498, format: 'TV', episodes: 25, nextEpisode: 1,
+    seasonHint: 1, titles: ['Shingeki no Kyojin'], rawSearchTitles: ['Shingeki no Kyojin'] })
+  const candidate = { title: '[Trix] Shingeki no Kyojin (Complete Series + OVAs) [Subbed]', infoHash: hash, isPack: true }
+  const manifest = { infoHash: hash, name: '[Trix] Shingeki no Kyojin', files: [
+    { path: '[Trix] Shingeki no Kyojin/Season 1/[Trix] Shingeki no Kyojin S01E01.mkv', length: 700000000 },
+    { path: '[Trix] Shingeki no Kyojin/Season 2/[Trix] Shingeki no Kyojin S02E01.mkv', length: 700000000 }
+  ] }
+  assert.equal(verifyBenchmarkTorrentManifest(candidate, target, manifest, { selectedFileIndexes: [0] }).verdict, 'verified')
+  assert.equal(verifyBenchmarkTorrentManifest(candidate, target, manifest, { selectedFileIndexes: [1] }).verdict, 'contradicted')
+  for (const invalid of [null, '0', 0.5, -1]) {
+    assert.equal(verifyBenchmarkTorrentManifest(candidate, target, manifest, { selectedFileIndexes: [0, invalid] }).verdict, 'contradicted')
+  }
+  assert.equal(verifyBenchmarkTorrentManifest(candidate, target, { ...manifest, name: 'Unrelated Show' }, { selectedFileIndexes: [0] }).verdict, 'ambiguous')
+  const deathNote = { ...target, seasonHint: null, titles: ['Death Note'], rawSearchTitles: ['Death Note'] }
+  assert.equal(verifyBenchmarkCandidate({ title: '[Nep_Blanc] Death Note 01 .mkv' }, deathNote).verdict, 'verified')
+  assert.equal(verifySeasonalRuntimeFileMapping({ title: '[Nep_Blanc] Death Note [Subbed]', infoHash: hash }, deathNote,
+    { infoHash: hash, name: 'Death Note', files: [{ path: 'Death Note 01 .mkv', length: 700000000 }] }, 0).verdict, 'verified')
+  assert.equal(verifyBenchmarkCandidate({ title: '[Nep_Blanc] Death Note 02 .mkv' }, deathNote).verdict, 'contradicted')
+  assert.equal(verifyBenchmarkCandidate({ title: '[Nep_Blanc] Death Note [Side Story] 01 .mkv' }, deathNote).verdict, 'ambiguous')
+  assert.notEqual(verifyBenchmarkCandidate({ title: 'Death Note 01' }, deathNote).verdict, 'verified')
+})
+
+ok('base-season relations and unknown seasons cannot select every E01 in a franchise pack', () => {
+  const media = {
+    id: 16498, format: 'TV', episodes: 25,
+    title: { romaji: 'Shingeki no Kyojin', english: 'Attack on Titan' },
+    relations: { edges: [
+      { relationType: 'SEQUEL', node: { id: 20958, format: 'TV', title: { romaji: 'Shingeki no Kyojin Season 2' } } },
+      { relationType: 'PREQUEL', node: { id: 20811, format: 'OVA', title: { romaji: 'Attack on Titan: No Regrets' } } }
+    ] }
+  }
+  const seasonHint = resolveSeasonHint(media, null, 1)
+  assert.equal(seasonHint, 1)
+  assert.equal(resolveSeasonHint({ ...media, relations: { edges: [] } }, null, 1), null)
+  assert.equal(resolveSeasonHint({ ...media, relations: { edges: [...media.relations.edges,
+    { relationType: 'PREQUEL', node: { format: 'TV', title: { romaji: 'Earlier Arc' } } }
+  ] } }, null, 1), null)
+  const names = [1, 2, 3, 4].map((s) => `Season ${s}/Shingeki no Kyojin S0${s}E01.mkv`)
+  const target = tgt({ anilistId: 16498, format: 'TV', episodes: 25, nextEpisode: 1,
+    titles: ['Shingeki no Kyojin'], rawSearchTitles: ['Shingeki no Kyojin'], seasonHint })
+  const manifest = { files: names.map((path) => ({ path })) }
+  assert.deepEqual(seasonalManifestDeliverySelection(target, 'Shingeki no Kyojin Complete Series', manifest).selectedFileIndexes, [0])
+  const unknown = seasonalManifestDeliverySelection({ ...target, seasonHint: null }, 'Shingeki no Kyojin Complete Series', manifest)
+  assert.deepEqual(unknown.selectedFileIndexes, [])
+  assert.equal(unknown.selectionVetoed, true)
+  const opaque = seasonalManifestDeliverySelection(target, 'Shingeki no Kyojin Complete Series', { files: [{ path: 'a.mkv' }, { path: 'b.mkv' }] })
+  assert.deepEqual(opaque.selectedFileIndexes, [])
+  assert.equal(opaque.wholePackFallback, false)
+  assert.equal(opaque.selectionVetoed, true)
+  const proof = seasonalRuntimeProofForCandidate({ ...target, year: null, episodeOffset: null }, { title: 'Shingeki no Kyojin', infoHash: 'a'.repeat(40) })
+  assert.equal(Object.hasOwn(proof.target, 'year'), false)
+  assert.equal(Object.hasOwn(proof.target, 'episodeOffset'), false)
 })
 
 ok('shared delivery selection isolates Fairy Tail S1E1 from a broad franchise pack', () => {

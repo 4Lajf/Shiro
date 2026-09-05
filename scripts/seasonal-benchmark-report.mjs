@@ -34,7 +34,6 @@ import {
   expandTitleVariants,
   localeTitleKeys,
   nativeTitlesFor,
-  stripSeasonWords,
   titlesFromAniMappings
 } from '../common/modules/seasonal/grab/titleNormalize.js'
 import { shouldSearchUntagged } from '../common/modules/seasonal/grab/showAliases.js'
@@ -608,8 +607,6 @@ function frozenLibraryAliasKeys (entry) {
   const keys = []
   for (const alias of aliases) {
     keys.push(strongNormalizedAliasKey(alias))
-    const body = stripSeasonWords(String(alias || '')).body
-    if (body && body !== alias) keys.push(strongNormalizedAliasKey(body))
   }
   return [...new Set(keys.filter(Boolean))].sort()
 }

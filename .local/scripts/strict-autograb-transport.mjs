@@ -481,6 +481,13 @@ export function createStrictAutoGrabTransport (opts = {}) {
     return trace ? cloneTrace(trace) : null
   }
 
+  function releaseRun (runId) {
+    const trace = runs.get(runId)
+    if (!trace?.endedAt) throw new Error('strict_transport_release_requires_closed_run')
+    runs.delete(runId)
+    pendingByRun.delete(runId)
+  }
+
   /** @param {any} state @param {Error} reason */
   function abortPendingRequest (state, reason) {
     if (state.shutdown.signal.aborted) return
@@ -1373,6 +1380,7 @@ export function createStrictAutoGrabTransport (opts = {}) {
     beginRun,
     endRun,
     getTrace,
+    releaseRun,
     fetchPostCascadeVerification,
     install
   }
@@ -1689,6 +1697,9 @@ export async function strictAutograbTransportSelftest () {
       /strict_transport_post_cascade_fetch_during_active_run/
     )
     await postCascadeTransport.endRun(activePostCascadeRun)
+    postCascadeTransport.releaseRun(postCascadeRun)
+    assert.equal(postCascadeTransport.getTrace(postCascadeRun), null, 'persisted traces do not accumulate across 10000 targets')
+    assert.ok(postCascadeTransport.getTrace(activePostCascadeRun), 'releasing one trace preserves the other')
   } finally {
     restorePostCascadeFetch()
   }

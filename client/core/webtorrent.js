@@ -211,16 +211,12 @@ function mergeDeliveryIntent (intents, incoming) {
 function applyDeliveryIntents (torrent, cachedIntents, episodes, opts) {
   const stored = normalizeCachedDeliveryIntents(cachedIntents)
   const existing = normalizeStoredDeliveryIntents(torrent?._seasonalDeliveryIntents)
-  const legacy = seasonalDeliveryIntent(torrent?._wantedEpisodes, {
-    extrasTarget: torrent?._extrasTarget,
-    extrasKind: torrent?._extrasKind
-  })
   const incoming = seasonalDeliveryIntent(episodes, opts)
   let intents = []
-  for (const intent of [...stored, ...existing, ...(legacy ? [legacy] : [])]) intents = mergeDeliveryIntent(intents, intent)
+  for (const intent of [...stored, ...existing]) intents = mergeDeliveryIntent(intents, intent)
   intents = mergeDeliveryIntent(intents, incoming)
   torrent._seasonalDeliveryIntents = intents
-  // Compatibility / user-facing episode labels. Selection below operates on the individual
+  // User-facing episode labels. Selection below operates on the individual
   // intents, never on this flattened view.
   torrent._wantedEpisodes = [...new Set(intents.flatMap((intent) => intent.wantedEpisodes))]
   torrent._extrasTarget = intents.some((intent) => intent.extrasTarget)
@@ -345,6 +341,7 @@ export default class TorrentClient extends WebTorrent {
           episodes: currentTorrent ? this.episodeRows(currentTorrent) : [],
           wholePackFallback: !!currentTorrent?._wholePackFallback,
           selectionVetoed: !!currentTorrent?._seasonalSelectionVetoed,
+          selectionVetoedTargets: currentTorrent?._seasonalSelectionVetoedTargets || [],
           selectionVetoReason: currentTorrent?._seasonalSelectionVetoReason || null
         },
         staging: this.torrents.filter(torrent => torrent.staging).map(torrent => ({
@@ -371,6 +368,7 @@ export default class TorrentClient extends WebTorrent {
           episodes: this.episodeRows(torrent),
           wholePackFallback: !!torrent._wholePackFallback,
           selectionVetoed: !!torrent._seasonalSelectionVetoed,
+          selectionVetoedTargets: torrent._seasonalSelectionVetoedTargets || [],
           selectionVetoReason: torrent._seasonalSelectionVetoReason || null
         })),
         seeding: this.torrents.filter(torrent => torrent.seeding).map(torrent => ({
@@ -864,19 +862,11 @@ export default class TorrentClient extends WebTorrent {
     const names = torrent.files.map((file) => file?.path || file?.name || '')
     const liveIndexes = new Set(indexedFiles.map(({ index }) => index))
     const videoIndexes = indexedFiles.flatMap(({ file, index }) => videoRx.test(file.path || file.name || '') ? [index] : [])
-    let intents = normalizeStoredDeliveryIntents(torrent._seasonalDeliveryIntents)
-    // Old in-memory sessions had only flattened episode state. Restore that conservatively:
-    // raw `_wantedFileIndexesHint` is intentionally ignored because it carried no path.
-    if (!intents.length && Array.isArray(torrent._wantedEpisodes)) {
-      const legacy = seasonalDeliveryIntent(torrent._wantedEpisodes, {
-        extrasTarget: torrent._extrasTarget,
-        extrasKind: torrent._extrasKind
-      })
-      if (legacy) intents = [legacy]
-    }
+    const intents = normalizeStoredDeliveryIntents(torrent._seasonalDeliveryIntents)
     if (!intents.length) {
       torrent._wholePackFallback = false
       torrent._seasonalSelectionVetoed = false
+      torrent._seasonalSelectionVetoedTargets = []
       torrent._seasonalSelectionVetoReason = null
       torrent._usedFileIndexHint = false
       torrent._fileIndexHintStatuses = []
@@ -942,6 +932,8 @@ export default class TorrentClient extends WebTorrent {
     }
     torrent._wholePackFallback = wholePackFallback
     torrent._seasonalSelectionVetoed = hasSelectionVetoed && keep.size === 0
+    torrent._seasonalSelectionVetoedTargets = intents.flatMap((intent, index) =>
+      intentSelections[index]?.selectionVetoed ? [normalizeSeasonalTargetReference(intent)].filter(Boolean) : [])
     torrent._seasonalSelectionVetoReason = torrent._seasonalSelectionVetoed ? 'selection_vetoed' : null
     torrent._usedFileIndexHint = usedFileIndexHint
     torrent._fileIndexHintStatuses = [...new Set(hintStatuses)]

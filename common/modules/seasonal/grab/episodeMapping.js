@@ -3,6 +3,7 @@
  */
 import {
   declaredSeasonFromMediaTitle,
+  foldAlnum,
   installmentNumberFromTitles,
   partSplitFromTitles,
   seasonHintFromTrailingDigit,
@@ -71,7 +72,20 @@ export function resolveSeasonHint (media, mappings, episode) {
   }
   if (fromMap) return fromMap
   if (fromTitle) return fromTitle
-  return seasonHintFromTrailingDigit(media)
+  const trailing = seasonHintFromTrailingDigit(media)
+  if (trailing) return trailing
+  // A direct, explicitly numbered Season 2 of the same title establishes the base TV
+  // season. Mere absence of a number does not: named later arcs must stay unresolved.
+  const edges = media?.relations?.edges || []
+  const serial = (node) => ['TV', 'TV_SHORT', 'ONA'].includes(String(node?.format || '').toUpperCase())
+  if (!['TV', 'TV_SHORT'].includes(format) ||
+      edges.some((edge) => ['PREQUEL', 'PARENT'].includes(edge?.relationType) && serial(edge?.node)) ||
+      partSplitFromTitles([romaji, english]) > 1) return null
+  const heads = new Set([romaji, english].map(foldAlnum).filter(Boolean))
+  return edges.some((edge) => edge?.relationType === 'SEQUEL' && serial(edge.node) &&
+    [edge.node?.title?.romaji, edge.node?.title?.english].some((title) =>
+      declaredSeasonFromMediaTitle(title || '') === 2 && heads.has(foldAlnum(stripSeasonWords(title).body))
+    )) ? 1 : null
 }
 
 /**
@@ -141,6 +155,9 @@ export function sumPrequelEpisodes (media, opts = {}) {
   const seen = new Set()
 
   while (current) {
+    if (!Array.isArray(current?.relations?.edges)) {
+      return { episodes: depth > 0 ? sum : null, complete: false, depth }
+    }
     const id = Number(current.id)
     if (Number.isFinite(id)) {
       if (seen.has(id)) return { episodes: null, complete: false, depth }
@@ -156,6 +173,8 @@ export function sumPrequelEpisodes (media, opts = {}) {
         : { episodes: null, complete: false, depth: 0 }
     }
 
+    // Equal durations do not disambiguate two different prequels.
+    if (edges.length !== 1) return { episodes: null, complete: false, depth }
     const counts = new Set(
       edges.map((e) => Number(e?.node?.episodes)).filter((n) => Number.isFinite(n) && n > 0)
     )
@@ -168,11 +187,6 @@ export function sumPrequelEpisodes (media, opts = {}) {
     const eps = [...counts][0]
     sum += eps
     depth++
-
-    // Several same-length prequels: safe for a single hop, not for deepening.
-    if (edges.length > 1) {
-      return { episodes: sum, complete: true, depth }
-    }
 
     const nextId = Number(edges[0]?.node?.id)
     if (!resolveMedia || !Number.isFinite(nextId)) {
@@ -269,39 +283,9 @@ export function resolveAbsoluteEpisodeForTarget (opts = {}) {
       return null
     }
     if (fromMap != null) return fromMap
-    // Cour 2 with no ani.zip absolute: fansubs keep counting across the split, so
-    // `Bing Zhu Qi Hun Part 2` episode 1 ships as `- 13`. That offset is the prequel's
-    // length and nothing else — assuming both cours are the same size gets 13 for a
-    // 13+12 split whose real answer is 14, and a wrong absolute is worse than none
-    // because `allowedSearchEpisodes` hands it to the wrong-episode gate as acceptable.
-    // So it is computed from the prior part's own episode count or not at all.
-    //
-    // Cour 3+ needs every earlier part's length. A single immediate prequel undercounts
-    // (SHIBUYA Part 3 → 12 instead of 13+12); callers pass `priorChainComplete` only when
-    // `sumPrequelEpisodes` walked to the franchise root.
-    //
-    // A *later season* is the same arithmetic. Nothing about the offset cares whether
-    // the split was billed as a cour or a season: groups that keep counting across it
-    // ship season 2 episode 1 as "- 28", and the offset is again the prequel's own
-    // length. `seasonHint` is used rather than a fresh reading of the titles because it
-    // is already the resolved answer — it weighs ani.zip's season, a worded declaration
-    // and a trailing digit, with the Roman/identity guards ("Macross 7" is not season 7)
-    // that a local regex here would not have.
-    //
-    // One prequel length is the best figure relations give without walking the chain.
-    // For season 3+ that undercounts when earlier seasons exist beyond the immediate
-    // prequel, but a missing absolute leaves continuous-numbered donghua packs failing
-    // the year gate as remakes (Perfect World season 5's 53–60 packs dated 2021), which
-    // is worse — the immediate prequel offset matches how those groups actually number.
-    //
-    // Measured on Youkoso Japari Park 2 (Erai-raws ships its episode 1 as "- 28", after
-    // a 27-episode season 1) and Mamekichi Mameko NEET no Nichijou 2 ("- 40" after 39).
-    // Both entries missed with every episode of them sitting on the index.
-    //
-    // Named later arcs without Part/seasonHint (Fanren Yanjiabao after a 17-ep prequel)
-    // use the same offset when a same-format prequel length is known — otherwise abs
-    // stays null and continuous S01E18 is refused while mis-tagged late-franchise E173
-    // samples look like the only near-misses.
+    // Continuous numbering uses preceding episode counts, never the current season's
+    // length. Season/cour 3+ requires the complete chain: S2's length alone would point
+    // S3E01 back into an earlier season. Explicit mapping data above takes precedence.
     const part = partSplitFromTitles(titles || [])
     const season = Number(seasonHint)
     const prior = Number(priorPartEpisodes)
@@ -309,12 +293,13 @@ export function resolveAbsoluteEpisodeForTarget (opts = {}) {
     const unnamedLaterArc =
       part == null &&
       !(Number.isFinite(season) && season >= 1) &&
+      priorChainComplete &&
       Number.isFinite(prior) &&
       prior > 0
     const laterInstallment =
       part === 2 ||
       (Number.isFinite(part) && part > 2 && priorChainComplete) ||
-      (Number.isFinite(season) && season >= 2) ||
+      (season === 2 || (Number.isFinite(season) && season > 2 && priorChainComplete)) ||
       unnamedLaterArc
     if (laterInstallment && Number.isFinite(prior) && prior > 0 && Number.isFinite(ep) && ep >= 1) {
       return prior + ep

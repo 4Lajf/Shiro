@@ -80,6 +80,11 @@ export function classifyProbeGates (probe) {
     }
   }
 
+  if (status === 'unproven_source_failure') {
+    return { outcome: 'unproven', accept: 'skip', pick: 'skip', title: 'skip', files: 'skip',
+      why: probe?.missClass || status, ...empty }
+  }
+
   const accept = (status === 'ok' || status === 'fixed') ? 'pass' : 'fail'
   if (accept === 'fail') {
     return {

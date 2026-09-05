@@ -247,7 +247,7 @@ export async function timedFetchHost (host, fn, baseTimeoutMs) {
     const ms = Date.now() - started
     const timedOut = e?.code === 'HOST_TIMEOUT'
     noteHostResult(host, timedOut)
-    const salvaged = timedOut ? partial : []
+    const salvaged = timedOut ? partial.slice() : []
     console.warn(
       `[cascade] ${host} ${timedOut ? 'TIMEOUT' : 'failed'} after ${ms}ms` +
       `${salvaged.length ? ` — kept ${salvaged.length} partial item(s)` : ''}`,
@@ -1418,6 +1418,7 @@ async function fetchTracker (target, ctx, trackerOpts) {
   const specs = buildSearchQueries(target, querySettings, { wave: 'or' })
   const mergeAll = ctx.mergeAllQueries !== false
   const gap = Math.max(0, Number(ctx.requestGapMs) || 0)
+  const deadlineExpired = () => Number.isFinite(ctx.deadlineAt) && Date.now() >= ctx.deadlineAt
 
   /** @type {Array<{ q: string, role: string, count: number }>} */
   const queryHits = []
@@ -1454,9 +1455,11 @@ async function fetchTracker (target, ctx, trackerOpts) {
    * @param {{ q: string, role: string }} spec
    */
   const escalateSaturated = async (spec) => {
+    if (deadlineExpired()) return 0
     if (typeof SEASONAL.searchNyaaTop !== 'function') return 0
     try {
       const r = await SEASONAL.searchNyaaTop(spec.q, trackerOpts)
+      if (deadlineExpired()) return 0
       const hit = Array.isArray(r) ? r : (r?.ok !== false ? r?.items : null)
       if (!hit?.length) return 0
       const before = merged.length
@@ -1474,8 +1477,10 @@ async function fetchTracker (target, ctx, trackerOpts) {
    * @param {{ q: string, role: string, wave?: string }} spec
    */
   const runOne = async (spec) => {
+    if (deadlineExpired()) return 0
     try {
       const r = await SEASONAL.searchNyaa(spec.q, trackerOpts)
+      if (deadlineExpired()) return 0
       const hit = Array.isArray(r) ? r : (r?.ok !== false ? r?.items : null)
       const count = hit?.length || 0
       if (count) {
@@ -1511,6 +1516,7 @@ async function fetchTracker (target, ctx, trackerOpts) {
   if (!mergeAll) {
     for (let i = 0; i < specs.length; i++) {
       if (i > 0 && gap) await sleep(gap)
+      if (deadlineExpired()) break
       await runOne(specs[i])
       if (merged.length) {
         if (ctx.queryHitLog && Array.isArray(ctx.queryHitLog)) ctx.queryHitLog.push(...queryHits)
@@ -1593,6 +1599,7 @@ async function fetchTracker (target, ctx, trackerOpts) {
 
     for (let i = 1; i < specs.length && !acceptable; i++) {
       if (gap) await sleep(gap)
+      if (deadlineExpired()) break
       console.log(`[cascade] nyaa OR ${listAll ? 'breadth' : 'escalate'} → ${specs[i].role}`)
       await runOne(specs[i])
       acceptable = !listAll &&
@@ -1603,6 +1610,7 @@ async function fetchTracker (target, ctx, trackerOpts) {
   // Hybrid miss-fallback: 2–3 serial cheap stems when OR found nothing acceptable.
   // Breadth mode still only pays for these on a genuine miss. The hybrid gate is the
   // plain question — a pack in hand is enough to skip a second family of queries.
+  if (deadlineExpired()) return merged
   acceptable = await hasAcceptableRelease(merged, target, ladderProbeSettings, ledgerOpts)
 
   // Before spending a new family of queries, drain the ones we already know were
@@ -1612,6 +1620,7 @@ async function fetchTracker (target, ctx, trackerOpts) {
   if (!acceptable && !ctx.listAll) {
     for (const hitLog of queryHits.filter((h) => h.count >= NYAA_FEED_CAP)) {
       if (gap) await sleep(gap)
+      if (deadlineExpired()) break
       await escalateSaturated(hitLog)
       publishPartial()
       acceptable = await hasAcceptableRelease(merged, target, ladderProbeSettings, ledgerOpts)
@@ -1619,13 +1628,14 @@ async function fetchTracker (target, ctx, trackerOpts) {
     }
   }
 
-  if (!acceptable) {
+  if (!acceptable && !deadlineExpired()) {
     const hybrid = buildSearchQueries(target, querySettings, { wave: 'hybrid' })
       .filter((s) => s?.q && !specs.some((o) => o.q === s.q))
     if (hybrid.length) {
       console.log(`[cascade] nyaa hybrid fallback → ${hybrid.map((s) => s.role).join(',')}`)
       for (const spec of hybrid) {
         if (gap) await sleep(gap)
+        if (deadlineExpired()) break
         await runOne({ q: spec.q, role: `hybrid_${spec.role}`, wave: 'hybrid' })
         acceptable = await hasAcceptableRelease(merged, target, ladderProbeSettings, ledgerOpts)
         if (acceptable) break

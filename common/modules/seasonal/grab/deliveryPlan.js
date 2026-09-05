@@ -9,7 +9,7 @@
  * records it separately and never lets it certify a textually different file.
  */
 import { installmentAbsoluteRange } from './episodeMapping.js'
-import { releaseEpisodeSpan, releaseSeasonSpan } from './titleNormalize.js'
+import { releaseEpisodeSpan, releaseSeasonSpan, seasonTokenFromReleaseTitle } from './titleNormalize.js'
 import { extrasKindFromTitles, extrasParentTitles } from './baselineOrSearch.js'
 import { episodesFromFileName, wantedEpisodeFileIndexes } from '../../anime/episodeFromName.js'
 import { isVideoFilePath } from '../../anime/videoFiles.js'
@@ -132,6 +132,7 @@ function runtimeProofStrings (value, limit = 32) {
 }
 
 function runtimeProofNumber (value, min = 0) {
+  if (value == null || value === '') return null
   const number = Number(value)
   return Number.isFinite(number) && number >= min ? number : null
 }
@@ -258,8 +259,6 @@ export function seasonalDeliveryPlan (target, releaseTitle, opts = {}) {
     // A positive filename season is a veto for an ordinary target. It prevents a combined
     // S01/S02 pack from selecting both E01 files merely because their episode numbers match.
     ...(seasonHint != null ? { seasonHint } : {}),
-    // Omit the additive field when absent so historical no-hint run artifacts can still be
-    // replayed byte-for-byte. A nonempty value changes delivery behavior and is persisted.
     ...(fileIndexHints.length ? { fileIndexHints } : {})
   }
 }
@@ -432,6 +431,21 @@ export function seasonalWantedFileSelection (names, episodes, opts = {}) {
   if (!selected.length) {
     return { selectedFileIndexes: selected, rejectedFileIndexes: [] }
   }
+  if (!opts.extrasTarget && !(Number(opts.seasonHint) > 0)) {
+    const seasons = new Set()
+    for (const index of selected) {
+      const parts = filePathSegments(names[index])
+      const filenameSeason = seasonTokenFromReleaseTitle(parts.at(-1) || '')
+      if (filenameSeason) seasons.add(filenameSeason)
+      for (const part of parts.slice(0, -1)) {
+        const stated = explicitDirectorySeasons(part)
+        if (stated.length === 1) seasons.add(stated[0])
+      }
+    }
+    // Several E01 files in distinct seasons cannot be resolved by episode alone. Preserve
+    // the veto so neither the worker nor benchmark expands this into a whole-pack download.
+    if (seasons.size > 1) return { selectedFileIndexes: [], rejectedFileIndexes: selected }
+  }
   return seasonallySafeFileIndexes(names, selected, episodes, opts)
 }
 
@@ -520,12 +534,14 @@ export function seasonalManifestIntentFileSelection (manifest, intent, opts = {}
     seasonHint: intent?.seasonHint
   }
   const wantedEpisodes = Array.isArray(intent?.wantedEpisodes) ? intent.wantedEpisodes : []
+  const targetRequest = normalizeSeasonalTargetReference(opts?.target || intent)
   const hint = manifestFileIndexHintSelection(files, intent?.fileIndexHints)
   if (!hint.usedFileIndexHint) {
     const filenameSelection = seasonalWantedFileSelection(names, wantedEpisodes, selectionOpts)
     return {
       ...filenameSelection,
-      selectionVetoed: filenameSelection.rejectedFileIndexes.length > 0 && !filenameSelection.selectedFileIndexes.length,
+      selectionVetoed: !filenameSelection.selectedFileIndexes.length &&
+        (filenameSelection.rejectedFileIndexes.length > 0 || !!targetRequest),
       usedFileIndexHint: false,
       fileIndexHintStatus: hint.fileIndexHintStatus
     }

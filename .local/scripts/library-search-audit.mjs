@@ -64,7 +64,9 @@ const { shouldSearchUntagged } = await import('../../common/modules/seasonal/gra
 // Refuse to run in an environment that returns empty instead of failing — see
 // harness-selfcheck.mjs. A probe that starts is one whose environment is sound.
 const { assertHarnessReady } = await import('./harness-selfcheck.mjs')
-await assertHarnessReady()
+// Check the runtime locally. Each real cascade already records source health; unrelated
+// live canaries add network dependencies to checkpoint inspection and offline selftests.
+await assertHarnessReady({ skipNetwork: true })
 
 const { absoluteFromMappings, extrasParentMedia, mappedEpisodeFromMappings, allowedSearchEpisodes, resolveAbsoluteEpisodeForTarget, resolveExtrasParentSeasonHint, resolveSeasonHint, resolveTvSlotEpisodeForTarget, priorPartOffset } = await import('../../common/modules/seasonal/grab/episodeMapping.js')
 const { parseEpisodeField } = await import('../../common/modules/seasonal/grab/episodeField.js')
@@ -904,7 +906,9 @@ async function exportYearRange (token, outPath, opts) {
 }
 
 async function fetchAniMappings (anilistId, {
-  fetchImpl = globalThis.fetch,
+  // Target preparation happens between cascades. The global wrapper deliberately rejects
+  // late cascade work after endRun; using it here made every second entry fail locally.
+  fetchImpl = strictAutoGrabTransport.fetchPostCascadeVerification,
   sleepImpl = sleep,
   timeoutMs = ANIZIP_TARGET_MAPPING_TIMEOUT_MS,
   retries = ANIZIP_TARGET_MAPPING_RETRIES
@@ -1013,6 +1017,23 @@ async function aniZipMappingFetchSelftest () {
   const seenSignals = []
   let attempts = 0
   const body = JSON.stringify({ mappings: { anilist_id: 42, anidb_id: 7 }, titles: { en: 'Fixture' } })
+  const previousGlobalFetch = globalThis.fetch
+  const previousPreparationFetch = strictAutoGrabTransport.fetchPostCascadeVerification
+  try {
+    globalThis.fetch = async () => { throw new Error('cascade_deadline_aborted') }
+    let preparations = 0
+    strictAutoGrabTransport.fetchPostCascadeVerification = async () => {
+      preparations++
+      return response(200, body)
+    }
+    for (let entry = 0; entry < 2; entry++) {
+      assert.equal((await fetchAniMappings(42)).mappings.mappings.anilist_id, 42)
+    }
+    assert.equal(preparations, 2, 'successive target lookups must bypass the closed cascade wrapper')
+  } finally {
+    globalThis.fetch = previousGlobalFetch
+    strictAutoGrabTransport.fetchPostCascadeVerification = previousPreparationFetch
+  }
   const recovered = await fetchAniMappings(42, {
     fetchImpl: async (_url, options) => {
       attempts++
@@ -3092,8 +3113,6 @@ function frozenLibraryAliasKeys (entry) {
   const keys = []
   for (const alias of aliases) {
     keys.push(strongNormalizedAliasKey(alias))
-    const body = stripSeasonWords(String(alias || '')).body
-    if (body && body !== alias) keys.push(strongNormalizedAliasKey(body))
   }
   return [...new Set(keys.filter(Boolean))].sort()
 }
@@ -4069,6 +4088,7 @@ async function strictAutograbCascade (target, { dry = false, progressDir = null,
       // values. Otherwise a late relations refresh could overwrite a value after we restored
       // it and make the next row depend on unseen process history.
       transport = await strictAutoGrabTransport.endRun(runId)
+      strictAutoGrabTransport.releaseRun(runId)
     } catch (caught) {
       transport = {
         version: STRICT_AUTOGRAB_TRANSPORT_VERSION,
@@ -5462,8 +5482,8 @@ function aliasCollisionLedgerSelftest () {
   assert.deepEqual(collisions.get(5), ['kodomonojikan'])
   assert.deepEqual(collisions.get(6), ['kodomonojikan'])
   assert.deepEqual(collisions.get(7), [], 'weak aliases never become verifier ownership facts')
-  assert.ok(collisions.get(9).includes('exampleshow'), 'season-stripped verifier aliases participate in ownership')
-  assert.ok(collisions.get(10).includes('exampleshow'), 'base-title owner collides with a numbered-season alias')
+  assert.deepEqual(collisions.get(9), [], 'a search stem is not a literal alias owned by Season 2')
+  assert.deepEqual(collisions.get(10), [], 'explicit seasons are adjudicated by season evidence')
 
   const target = buildTarget(hunter1999, null, 1, {
     resolveMedia: () => null,

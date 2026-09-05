@@ -52,6 +52,17 @@ async function nextState (ev, torrent) {
     }
   }
   if (await hasExactDelivery()) return { status: 'ready', reason: null }
+  if (torrent.selectionVetoed || (torrent.selectionVetoedTargets || []).some((target) =>
+    Number(target.targetMediaId) === Number(ev.anilistId) && Number(target.targetEpisode) === Number(ev.episode))) {
+    return {
+      status: 'failed',
+      reason: 'delivery_unverified',
+      detail: {
+        cause: 'file_selection_vetoed',
+        message: 'Shiru could not safely select the requested episode from this torrent. No video was selected; inspect the release or choose another one.'
+      }
+    }
+  }
   const progress = Number(torrent.progress) || 0
   // A rounded 99.9% UI progress value is not torrent completion. Only the torrent's own
   // done signal or a full progress value with no incomplete flag may produce an unverified

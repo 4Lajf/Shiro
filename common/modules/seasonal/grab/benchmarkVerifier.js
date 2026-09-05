@@ -162,7 +162,7 @@ function releaseIdentityKeyForTarget (releaseTitle, target) {
   return identityKeyForTarget(releaseIdentityHeadline(releaseTitle), target)
 }
 
-const TECHNICAL_BRACKET_TOKEN = /^(?:\d{3,4}p|\d{1,2}bit|\d+(?:\.\d+)?|bd|bdrip|bluray|web|webrip|webdl|dl|dvd|remux|complete|batch|collection|v\d+|x26[45]|h\.?(?:26[45])|hevc|av1|avc|aac|flac|opus|mp3|dual|multi|multiple|audio|eng|english|jpn|japanese|ita|italian|spa|spanish|ger|german|fre|french|sub(?:title)?s?|dub(?:bed)?|lossless|hi10|hdr|dv|10bit|8bit|cc|uncensored|censored|proper|repack|fix|crc)$/i
+const TECHNICAL_BRACKET_TOKEN = /^(?:\d{3,4}p|\d{1,2}bit|\d+(?:\.\d+)?|bd|bdrip|bluray|web|webrip|webdl|dl|dvd|remux|complete|batch|collection|v\d+|x26[45]|h\.?(?:26[45])|hevc|av1|avc|aac|ac3|eac3|dts|flac|opus|mp3|dual|multi|multiple|audio|eng|english|jpn|japanese|ita|italian|spa|spanish|ger|german|fre|french|sub(?:title)?s?|subbed|dub(?:bed)?|lossless|hi10|hdr|dv|10bit|8bit|cc|uncensored|censored|proper|repack|fix|crc)$/i
 
 function isTechnicalBracketContent (value) {
   const text = String(value || '').trim()
@@ -174,6 +174,12 @@ function isTechnicalBracketContent (value) {
   if (/^[a-f0-9]{8}$/i.test(text)) return true
   const tokens = text.match(/[\p{L}\p{N}.]+/gu) || []
   return tokens.length > 0 && tokens.every((token) => TECHNICAL_BRACKET_TOKEN.test(token))
+}
+
+// A package listing its contents does not assert that every file is an OVA. Keep this
+// grammar narrow: [OVA] and [Side Story] still carry their identity warnings.
+function isMixedPackageContents (value) {
+  return /^(?:complete\s+)?series\s*\+\s*(?:ovas?|oads?|specials?)(?:\s*\+\s*(?:ovas?|oads?|specials?))*$/i.test(String(value || '').trim())
 }
 
 /** A leading group bracket must not hide an explicit alternate-work marker. */
@@ -257,7 +263,7 @@ function unaccountedBracketedIdentity (releaseTitle, target) {
       continue
     }
     if (targetOwnsIdentity) continue
-    if (!inner || isTechnicalBracketContent(inner)) continue
+    if (!inner || isTechnicalBracketContent(inner) || isMixedPackageContents(inner)) continue
     const key = foldAlnum(inner)
     if (!key) continue
     // Torrent manifests often repeat `[Group]` in both the root folder and the filename.
@@ -383,7 +389,13 @@ function siblingEvidence (releaseTitle, target) {
 }
 
 /** Strictly literal episode syntax; parser guesses are not benchmark proof. */
-function statedEpisode (title) {
+function numberedFileClaim (title) {
+  const basename = String(title || '').replace(/\\/g, '/').split('/').at(-1)
+  const match = /^(.*?)\s+0*(\d{1,3})(?:v\d+)?\s*\.(?:mkv|mp4|m4v|avi|mov|webm|m2ts|mts|ts|wmv|ogv)$/i.exec(basename)
+  return match ? { title: match[1], episode: Number(match[2]) } : null
+}
+
+function statedEpisode (title, target) {
   const line = String(title || '')
   const sxe = /(?:^|[^A-Za-z0-9])S\d{1,2}E(\d{1,3})(?![0-9])/i.exec(line)
   if (sxe) return Number(sxe[1])
@@ -398,7 +410,12 @@ function statedEpisode (title) {
   // delimiter. Accept that shape explicitly; a loose `- 1080` would otherwise turn a
   // resolution suffix into an episode, so the extension is part of the proof.
   const dash = /\s[-–—]\s*0*(\d{1,3})(?:v\d+)?(?=\s*(?:[[(]|$|\.(?:mkv|mp4|m4v|avi|mov|webm|m2ts|mts|ts|wmv|ogv)\b))/i.exec(line)
-  return dash ? Number(dash[1]) : null
+  if (dash) return Number(dash[1])
+  // Real files commonly use "Death Note 01 .mkv". Accept the terminal number only when
+  // removing it leaves a literal target alias; a title numeral or arbitrary tail cannot
+  // become episode evidence. This rule is deliberately unavailable for tracker headlines.
+  const terminal = numberedFileClaim(line)
+  return terminal && target && titleEvidence(terminal.title, target) ? terminal.episode : null
 }
 
 function statedSeasonFromXNotation (title) {
@@ -472,14 +489,15 @@ export function verifyBenchmarkCandidate (candidate, target) {
   const title = String(candidate?.title || '')
   const conflicts = []
   const uncertainties = []
-  const evidence = titleEvidence(title, target)
+  const fileClaim = numberedFileClaim(title)
+  const evidence = titleEvidence(title, target) || (fileClaim ? titleEvidence(fileClaim.title, target) : null)
   const sharedRelationAlias = sharedRelatedAliasEvidence(title, target)
   const sibling = siblingEvidence(title, target)
   const bracketedIdentity = unaccountedBracketedIdentity(title, target)
   const allowed = new Set(allowedSearchEpisodes(target).filter((n) => Number.isFinite(n) && n > 0))
   const span = releaseEpisodeSpan(title)
   const pack = !!candidate?.isPack || !!span || /\b(?:batch|complete(?:\s+(?:series|collection))?|all\s+episodes?)\b/i.test(title)
-  const episode = statedEpisode(title)
+  const episode = statedEpisode(title, target)
   const targetStandalone = isStandaloneTarget(target)
   const wantedSeason = benchmarkSeasonHint(target)
   const statedSeason = seasonTokenFromReleaseTitle(title) ?? statedSeasonFromXNotation(title)
@@ -941,7 +959,8 @@ function needsExplicitParentSeasonProof (...verifications) {
 function materialUncertainties (verification, opts = {}) {
   return [...new Set((verification?.uncertainties || []).filter((uncertainty) =>
     !(opts.clearParentSeason && uncertainty === 'ambiguous_parent_season_in_multi_season_pack') &&
-    !(opts.clearExtraIdentity && uncertainty === 'unproven_extra_identity')
+    !(opts.clearExtraIdentity && uncertainty === 'unproven_extra_identity') &&
+    !(opts.clearMissingSeason && uncertainty === 'unproven_missing_release_season')
   ))]
 }
 
@@ -1013,7 +1032,7 @@ export function verifyBenchmarkTorrentManifest (candidate, target, manifest, opt
   const manifestInfoHash = normalizedInfoHash(manifest?.infoHash)
   const files = normalizedManifestFiles(manifest)
   const requestedIndexes = Array.isArray(opts?.selectedFileIndexes)
-    ? opts.selectedFileIndexes.map(Number)
+    ? opts.selectedFileIndexes
     : []
   const selectedFileIndexes = [...new Set(requestedIndexes.filter(Number.isInteger))]
   const wholePackFallback = !!opts?.wholePackFallback
@@ -1047,6 +1066,9 @@ export function verifyBenchmarkTorrentManifest (candidate, target, manifest, opt
     }
   }
 
+  if (requestedIndexes.some((index) => !Number.isInteger(index) || index < 0)) {
+    conflicts.push('delivery_selected_invalid_file_index')
+  }
   const candidateVerification = verifyBenchmarkCandidate(candidate, target)
   const manifestName = String(manifest?.name || '').trim() || null
   const manifestVerification = manifestName
@@ -1153,6 +1175,9 @@ export function verifyBenchmarkTorrentManifest (candidate, target, manifest, opt
   if (requiresExplicitParentSeason && !explicitParentSeasonProven) {
     uncertainties.push('selected_file_parent_season_unproven_in_multi_season_pack')
   }
+  const explicitSelectedSeason = !wholePackFallback && selectedVideo.length > 0 &&
+    selectedVideo.every((file) => file.verification?.verdict === 'verified' &&
+      fileExplicitlyStatesSeason(file.verification, wantedSeason))
   // The report used to look only at contradictions here. That let a clean-looking basename
   // override an unproven OVA/sibling/remake marker in the selected file's parent directory,
   // or in the actual torrent headline. A benchmark must not turn that conflict in evidence
@@ -1160,11 +1185,13 @@ export function verifyBenchmarkTorrentManifest (candidate, target, manifest, opt
   // that the explicit selected-file proof above has genuinely resolved.
   const inheritedUncertainties = [
     ...materialUncertainties(candidateVerification, {
+      clearMissingSeason: explicitSelectedSeason,
       clearParentSeason: explicitParentSeasonProven,
       clearExtraIdentity: explicitExtraIdentityProven
     })
       .map((uncertainty) => `candidate_${uncertainty}`),
     ...materialUncertainties(manifestVerification, {
+      clearMissingSeason: explicitSelectedSeason,
       clearParentSeason: explicitParentSeasonProven,
       clearExtraIdentity: explicitExtraIdentityProven
     })
@@ -1214,10 +1241,9 @@ export function verifyBenchmarkTorrentManifest (candidate, target, manifest, opt
  *
  * A completed WebTorrent swarm is not enough to mark an AutoGrab episode ready: several
  * targets can share the same hash, and a pack can contain identically numbered siblings.
- * This deliberately reuses the frozen-title/manifest oracle but adds two runtime rules:
- * parent extras and targets without a direct season fact stay non-certifying, and the file
- * itself must literally state that direct season. Those cases may download for liveness and
- * remain visible to the user, but never become an automatic `already_local` assertion.
+ * It reuses the file oracle's identity proof. Parent extras still need the richer relation
+ * mapping before an automatic local association can be published. Ordinary entries do not
+ * require a redundant season token once their own file identity has been verified.
  *
  * @param {{ title?: string, infoHash?: string, guid?: string }} candidate
  * @param {import('./types.js').GrabTarget & { rawSearchTitles?: string[], episodes?: number, partHint?: number }} target
@@ -1225,24 +1251,15 @@ export function verifyBenchmarkTorrentManifest (candidate, target, manifest, opt
  * @param {number} fileIndex
  */
 export function verifySeasonalRuntimeFileMapping (candidate, target, manifest, fileIndex) {
-  const index = Number(fileIndex)
+  const index = fileIndex
   const verification = verifyBenchmarkTorrentManifest(candidate, target, manifest, {
     selectedFileIndexes: Number.isInteger(index) ? [index] : [],
     wholePackFallback: false,
     usedFileIndexHint: false
   })
-  const directSeason = Number(target?.seasonHint)
   const runtimeUncertainties = []
   if (targetIsExtra(target)) {
     runtimeUncertainties.push('runtime_extra_target_requires_relation_proof')
-  }
-  if (!Number.isFinite(directSeason) || directSeason < 1) {
-    runtimeUncertainties.push('runtime_target_direct_season_unproven')
-  } else {
-    const selected = verification.selectedFiles?.find((file) => file.index === index)
-    if (!fileExplicitlyStatesSeason(selected?.verification, directSeason)) {
-      runtimeUncertainties.push('runtime_file_direct_season_unproven')
-    }
   }
   const verdict = verification.verdict === 'verified' && runtimeUncertainties.length === 0
     ? 'verified'

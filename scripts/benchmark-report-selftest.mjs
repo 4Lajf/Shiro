@@ -746,7 +746,7 @@ function addFrozenAliasCollision (library) {
     native: null,
     userPreferred: 'Example Saga'
   }
-  collision.synonyms = []
+  collision.synonyms = ['Example Saga Season 2']
   library.entries.push(collision)
 }
 
@@ -2921,7 +2921,7 @@ check('a legacy target snapshot without frozen source facts cannot certify',
     row.targetSnapshot.targetEvidenceSha256 = null
   }).integrity.missingTargetEvidenceIds.includes(1))
 
-check('the report rejects an omitted season-stripped collision found in the complete frozen library',
+check('the report rejects an omitted literal alias collision found in the complete frozen library',
   (() => {
     const report = reportFileProof(null, {
       libraryMutator: (library) => addFrozenAliasCollision(library)
