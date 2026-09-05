@@ -1078,12 +1078,13 @@ function foldVsVersus (title) {
 }
 
 /**
- * Mid-title series ordinal: `Beast Wars Second …` ↔ `Beast Wars II …`.
- * Leaves `Second Season` alone — `stripSeasonWords` already owns that shape.
+ * Known mid-title series alias: `Beast Wars Second …` / `Strike the Blood Second`
+ * ↔ their Roman-numeral release spellings. Ordinary words such as `Second Raid`,
+ * `Second Plate`, and `Second Life` are never rewritten.
  * @param {string} title
  */
 function foldSecondIi (title) {
-  return foldPunctuation(title).replace(/\bSecond\b(?!\s+Season\b)/gi, 'II')
+  return foldPunctuation(title).replace(/^(beast wars|strike the blood) second\b/i, '$1 II')
 }
 
 /**
@@ -2032,59 +2033,14 @@ export function searchSpellingVariants (stem) {
   if (/\bRobot\b/i.test(s)) {
     push(s.replace(/\bRobot\b/gi, 'Robo'))
   }
-  // Mid-title Second ↔ II (`Beast Wars Second` ↔ scene `Beast Wars II`).
-  // Only Second → II for search: the reverse turns every `Overlord II` stem into
-  // `Overlord Second` and crowds out the glued scene forms Nyaa actually indexes.
-  if (/\bSecond\b(?!\s+Season\b)/i.test(s)) {
-    push(s.replace(/\bSecond\b(?!\s+Season\b)/gi, 'II'))
+  // Keep the alias allow-list narrow: a generic Second → II rewrite corrupts real names.
+  if (/^(beast wars|strike the blood) second\b/i.test(s)) {
+    push(s.replace(/^(beast wars|strike the blood) second\b/i, '$1 II'))
   }
-  // Soft English plurals on long multi-token stems that already use of/the
-  // (≥3 content words, ≥2 pluralised): `transformers legend of micron` →
-  // `transformers legends of the microns`. Only the preposition's noun
-  // (`legend` before `of`, and the final content token after of/the) — never the
-  // brand head or mid-phrase adjectives (`balala`/`hungry` → `balalas`/`hungrys`).
-  {
-    const FILLER = /^(?:of|the|a|an|and|to|no|wa|ga|wo|o|ni|de)$/i
-    const toks = s.split(/\s+/).filter(Boolean)
-    const content = toks.filter((t) => !FILLER.test(t))
-    if (content.length >= 3 && toks.some((t) => /^(?:of|the)$/i.test(t))) {
-      let lastContentIdx = -1
-      for (let j = toks.length - 1; j >= 0; j--) {
-        if (!FILLER.test(toks[j])) {
-          lastContentIdx = j
-          break
-        }
-      }
-      let pluralised = 0
-      const outToks = toks.map((t, i) => {
-        if (FILLER.test(t)) return t
-        const afterOfThe = toks.slice(0, i).some((x) => /^(?:of|the)$/i.test(x))
-        const beforeOf = toks[i + 1] && /^of$/i.test(toks[i + 1])
-        const nounOfPhrase = beforeOf || (afterOfThe && i === lastContentIdx)
-        if (
-          nounOfPhrase &&
-          t.length >= 5 &&
-          !/s$/i.test(t) &&
-          !/(?:ss|us|is|os|as)$/i.test(t)
-        ) {
-          pluralised++
-          return `${t}s`
-        }
-        return t
-      })
-      if (pluralised >= 2) {
-        push(outToks.join(' '))
-        // Scene English often inserts `the` after `of` (`Legends of the Microns`).
-        const withThe = []
-        for (let i = 0; i < outToks.length; i++) {
-          withThe.push(outToks[i])
-          if (/^of$/i.test(outToks[i]) && outToks[i + 1] && !/^the$/i.test(outToks[i + 1])) {
-            withThe.push('the')
-          }
-        }
-        if (withThe.length !== outToks.length) push(withThe.join(' '))
-      }
-    }
+  // Known release alias, not a general English pluralization rule.
+  if (/^transformers legend of micron$/i.test(s)) {
+    push('transformers legends of microns')
+    push('transformers legends of the microns')
   }
   // Restore title decimals lost to foldPunctuation ("2 5 dimensional…" → "2.5 dimensional…")
   const spacedDec = /^(\d+)\s+(\d)\s+(.+)$/.exec(s)
@@ -2983,6 +2939,8 @@ export function expandTitleVariants (rawTitles, opts = {}) {
 
   const searchList = (opts.forSearch?.length ? opts.forSearch : rawTitles)
     .filter(isLatinSearchable)
+    // Redundant catalog translations are one season, not two (Shana II (Second)).
+    .map(t => t.replace(/\bII\s*\(Second\)/gi, 'II'))
   // Dash-English may be fold-deduped out of forSearch ("Bear Punch!" vs "Bear - Punch!")
   // but match titles still carry the dash form Erai/named-arc detection needs.
   const namedArcTails = seasonKnown
@@ -3669,6 +3627,13 @@ export function expandTitleVariants (rawTitles, opts = {}) {
       })
       .filter((q) => q.length >= 5)
   }
+
+  // Generated season syntax must never repeat a season already in the stem.
+  // Literal catalog names remain available to provider-specific title queries.
+  searchQueries = searchQueries.filter(q => {
+    const markers = q.match(/\b(?:S\d{1,2}|\d{1,2}(?:st|nd|rd|th)\s+Season|Season\s+\d{1,2}|II|III|IV|VI|VII|VIII|IX)\b/gi) || []
+    return markers.length <= 1
+  })
 
   // Drop compound-suffix crumbs from match titles (Ore Monogatari ⊈ via "Monogatari").
   const titleList = [...titles]

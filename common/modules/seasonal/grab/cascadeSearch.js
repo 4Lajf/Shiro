@@ -1210,11 +1210,15 @@ export function tsukihimeRequestLadder (target, ctx = {}) {
   return out
 }
 
-function titleQueries (target) {
+export function titleQueries (target) {
   const seen = new Set()
   /** @type {string[]} */
   const out = []
   for (const raw of [
+    target.title,
+    target.english,
+    target.displayTitle,
+    ...(target.rawSearchTitles || []),
     ...(target.searchQueries || []),
     ...(target.titles || []),
     target.displayTitle

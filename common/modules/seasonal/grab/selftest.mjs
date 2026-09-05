@@ -17,6 +17,7 @@ import { arrangeLadder, varietyProfile, sizeBand, isIdentifiable, crownBestRelea
 import { isFansubGroup, fansubGroupsForShow, ensureFansubGroups, isValidFansubPayload, resetFansubGroupsForTest } from './fansubTier.js'
 import { detectSourceClass, detectCodec, detectAudio } from './releaseQuality.js'
 import { buildSearchQueries } from './searchQueries.js'
+import { titleQueries as literalTitleQueries } from './cascadeSearch.js'
 import {
   createSimpleTitles,
   buildCheapSearchQueries,
@@ -888,7 +889,7 @@ ok('Caramelise search also emits Carameliser spelling', () => {
   const { searchQueries } = expandTitleVariants(['Otome Kaijuu Caramelise'])
   assert.ok(searchQueries.some((q) => /carameliser/i.test(q)), String(searchQueries))
 })
-ok('long multi-token stems emit English plural search forms', () => {
+ok('known Transformers alias is retained without general plural invention', () => {
   const variants = searchSpellingVariants('transformers legend of micron')
   assert.ok(
     variants.some((v) => /legends/i.test(v) && /microns/i.test(v)),
@@ -902,6 +903,25 @@ ok('long multi-token stems emit English plural search forms', () => {
   assert.ok(!searchSpellingVariants('Girls und Panzer').some((v) => /Panzers/i.test(v)))
   // of/the-less compounds must not invent Mazingers/Mazinkaizers search forms.
   assert.ok(!searchSpellingVariants('Mazinger Mazinkaizer SKL').some((v) => /Mazingers/i.test(v)))
+  assert.ok(!searchSpellingVariants('Classroom of the Elite Season').some(v => /classrooms|seasons/i.test(v)))
+  assert.ok(!searchSpellingVariants('Code Realize Guardian of Rebirth Set a thief to catch a thief').some(v => /thiefs|guardians/i.test(v)))
+})
+
+ok('literal titles survive the query pipeline without ordinal corruption', () => {
+  for (const title of ['5 Centimeters per Second', 'Full Metal Panic! The Second Raid', 'Kaiko sareta Ankoku Heishi no Slow na Second Life']) {
+    const expanded = expandTitleVariants([title])
+    assert.ok(!expanded.searchQueries.some(q => /\bII\b/.test(q)), JSON.stringify(expanded))
+    assert.ok(expanded.searchQueries.some(q => /second/i.test(q)))
+    const queries = literalTitleQueries({ title, ...expanded, searchQueries: ['corrupted II name', ...expanded.searchQueries] })
+    assert.equal(queries[0], title)
+    const specs = buildBaselineOrSearchSpecs({ title, displayTitle: title, ...expanded, nextEpisode: 1 })
+    assert.ok(specs.some(spec => /second/i.test(spec.q)), JSON.stringify(specs))
+    assert.ok(!specs.some(spec => /\bII\b/.test(spec.q)), JSON.stringify(specs))
+  }
+  const shana = expandTitleVariants(['Shakugan no Shana II (Second)'])
+  assert.ok(shana.searchQueries.length > 0)
+  assert.ok(!shana.searchQueries.some(q => /II\s+(?:II|S2|2nd)/i.test(q)))
+  assert.ok(searchSpellingVariants('Beast Wars Second Chou Seimeitai Transformers').includes('Beast Wars II Chou Seimeitai Transformers'))
 })
 
 ok('modal OR includes season-tagged stem and bare titles', () => {
@@ -6329,7 +6349,7 @@ ok('TsukiHime falls back to its text search when the ids are unmapped', () => {
   // is a last resort and never a replacement.
   assert.ok(ladder[0].anilistId && !ladder[0].q, JSON.stringify(ladder))
   assert.ok(ladder[1].anidbAid && !ladder[1].q, JSON.stringify(ladder))
-  assert.equal(ladder[2].q, 'gintama dai hanseikai')
+  assert.equal(ladder[2].q, 'Gintama: Dai Hanseikai')
   assert.equal(ladder[2].adult, false)
 
   // Missing aid just drops that rung.

@@ -181,3 +181,17 @@ the audiovisual contents; the earlier report limitations still apply.
 Validation: 629 seasonal checks plus payload/cache tests, 139 report checks, the local
 transfer integration, and dedicated reference/parser/worker-lifecycle tests passed.
 The native HTTPS adapter also fetched the actual selected Nyaa page successfully.
+
+## Query-integrity follow-up
+
+An audit of the title funnel found that speculative normalization could change ordinary
+titles before provider search. Examples included `Byousoku 5 Centimeter` becoming
+`Byousoku 5th Season Centimeter`, `5 Centimeters per Second` becoming `... per II`, and
+`The Second Raid` becoming `The II Raid`. Generic English pluralization also fabricated
+forms such as `Classrooms ... Seasons`.
+
+The funnel now preserves literal catalog titles as the first provider inputs, limits Roman
+numeral aliases to known release families, removes the general pluralization rewrite, and
+rejects duplicate season markers. TokyoTosho receives literal catalog titles specifically.
+Regression checks exercise the generated queries and provider-facing title order, not only
+the pure normalizer output.
