@@ -434,6 +434,7 @@ export async function cascadeSearch (target, seasonalSettings, opts = {}) {
     usenet,
     ep,
     seasonalSettings,
+    hostTimeoutMs,
     // Merge every OR query before ranking; expand to fallback queries only on a miss.
     mergeAllQueries: true,
     // Interactive lists also request the second ordering for saturated query results.
@@ -601,12 +602,15 @@ export async function cascadeSearch (target, seasonalSettings, opts = {}) {
     if (hosts.includes('nyaa')) {
       const beforeF = items.length
       const fansub = await fetchFansubFollowUp(items, target, { ...hostCtx })
+      if (fansub.timedOut && !timedOutHosts.includes('nyaa')) timedOutHosts.push('nyaa')
       if (fansub.specs.length) {
         if (fansub.items.length) items = tagForeignReleases(mergeByHash(items, fansub.items))
         waves.push({
           wave: 'F',
           host: 'nyaa',
-          ok: true,
+          ok: !fansub.timedOut || fansub.items.length > 0,
+          timedOut: !!fansub.timedOut,
+          ms: fansub.ms,
           count: fansub.items.length,
           added: items.length - beforeF,
           queries: fansub.specs.map((s) => s.q),
@@ -754,12 +758,15 @@ export async function cascadeSearch (target, seasonalSettings, opts = {}) {
   if (hosts.includes('nyaa')) {
     const before = items.length
     const fansub = await fetchFansubFollowUp(items, target, { ...hostCtx })
+    if (fansub.timedOut && !timedOutHosts.includes('nyaa')) timedOutHosts.push('nyaa')
     if (fansub.specs.length) {
       if (fansub.items.length) items = mergeByHash(items, fansub.items)
       waves.push({
         wave: 'F',
         host: 'nyaa',
-        ok: true,
+        ok: !fansub.timedOut || fansub.items.length > 0,
+        timedOut: !!fansub.timedOut,
+        ms: fansub.ms,
         count: fansub.items.length,
         added: items.length - before,
         queries: fansub.specs.map((s) => s.q),
@@ -983,6 +990,7 @@ async function fetchHost (host, target, ctx) {
         markEpisodeAddressed(archive?.items || [], target, ep)
       )
       if (items.length) return items
+      if (deadlineExpired()) return []
 
       // Only when both id routes came back empty is there anything left for a title search
       // to add. Reached when the show has no AniDB mapping at all.
@@ -1352,22 +1360,36 @@ export async function fetchFansubFollowUp (items, target, ctx) {
   if (!specs.length) return { items: [], specs: [], skipped: 'no_usable_query' }
 
   const gap = Math.max(0, Number(ctx?.requestGapMs) || 0)
+  const started = Date.now()
+  const deadlineAt = ctx?.deadlineAt ?? started + hostBudget('nyaa',
+    Number(ctx?.hostTimeoutMs) || Number(ctx?.seasonalSettings?.hostTimeoutMs) || DEFAULT_HOST_TIMEOUT_MS)
+  const deadlineExpired = () => Date.now() >= deadlineAt
   /** @type {import('./types.js').NyaaItem[]} */
   let found = []
-  for (const [i, spec] of specs.entries()) {
-    if (i > 0 && gap) await sleep(gap)
-    try {
-      const r = await SEASONAL.searchNyaa(spec.q, { domain: 'nyaa.si', category: '1_2' })
-      const hit = Array.isArray(r) ? r : (r?.ok !== false ? r?.items : null)
-      console.log(`[cascade] fansub follow-up groups=${spec.groups.join(',')} → ${hit?.length || 0}`)
-      if (hit?.length) found = mergeByHash(found, hit)
-    } catch (e) {
-      // One bad query must not cost the others — the phrase passes exist precisely because
-      // the alternation cannot carry those names.
-      debug('fansub follow-up failed', spec.groups, e)
+  const runQueries = async () => {
+    for (const [i, spec] of specs.entries()) {
+      if (i > 0 && gap) await sleep(gap)
+      if (deadlineExpired()) break
+      try {
+        const r = await SEASONAL.searchNyaa(spec.q, { domain: 'nyaa.si', category: '1_2' })
+        if (deadlineExpired()) break
+        const hit = Array.isArray(r) ? r : (r?.ok !== false ? r?.items : null)
+        console.log(`[cascade] fansub follow-up groups=${spec.groups.join(',')} → ${hit?.length || 0}`)
+        if (hit?.length) found = mergeByHash(found, hit)
+      } catch (e) {
+        debug('fansub follow-up failed', spec.groups, e)
+      }
     }
   }
-  return { items: found, specs }
+  let timedOut = false
+  try {
+    await withHostTimeout(runQueries(), Math.max(1, deadlineAt - started), 'nyaa')
+    timedOut = deadlineExpired()
+  } catch (e) {
+    if (e?.code !== 'HOST_TIMEOUT') throw e
+    timedOut = true
+  }
+  return { items: found.slice(), specs, timedOut, ms: Date.now() - started }
 }
 
 /**
@@ -1394,6 +1416,7 @@ async function fetchNewznab (indexer, target, ctx) {
 
   for (let i = 0; i < Math.max(1, queries.length); i++) {
     if (i > 0 && gap) await sleep(gap)
+    if (Number.isFinite(ctx.deadlineAt) && Date.now() >= ctx.deadlineAt) break
     const res = await SEASONAL.searchNewznab({
       indexer,
       apikey,

@@ -11836,10 +11836,10 @@ ok('a path-confirmed file can resolve only a mixed-package sibling conflict', ()
   assert.ok(exact.resolvedPackageSiblingConflicts.every((conflict) => /^wrong_sibling/.test(conflict)))
   assert.equal(exact.conflicts.length, 0)
 
-  // The waiver is evidence-specific: no hint, a whole-pack plan, an extra selected video,
-  // or the sibling's selected file must all remain non-certifying.
+  // The exact file supplies the same evidence without a provider hint. Whole-pack,
+  // extra-video and wrong-sibling selections must remain non-certifying.
   const noHint = verifyBenchmarkTorrentManifest(candidate, target, manifest, { selectedFileIndexes: [0] })
-  assert.notEqual(noHint.verdict, 'verified')
+  assert.equal(noHint.verdict, 'verified')
   const wholePack = verifyBenchmarkTorrentManifest(candidate, target, manifest, {
     selectedFileIndexes: [0], wholePackFallback: true, usedFileIndexHint: true,
     fileIndexHintStatus: 'path_confirmed_video_index'
@@ -13748,6 +13748,20 @@ await okAsync('a sibling episode batch cannot borrow the parent target through i
     { host: 'nyaa', releaseTitle: withExtras })).reason, 'wrong_sibling')
   const manifest = { infoHash: 'a'.repeat(40), files: [{ path: 'Naruto Shippuden - 01.mkv', length: 1000 }] }
   assert.deepEqual(seasonalManifestDeliverySelection(target, title, manifest, { resolvedEpisode: 1 }).selectedFileIndexes, [])
+})
+
+await okAsync('explicit scene spin-offs cannot borrow a parent identity absent relation metadata', async () => {
+  const parent = tgt({ titles: ['Naruto'], rawSearchTitles: ['Naruto'], format: 'TV',
+    nextEpisode: 1, seasonHint: 1, relatedTitles: [] })
+  for (const marker of ['Spin-Off', 'Spin.Off', 'Spin_Off', 'Spinoff']) {
+    const title = `NARUTO.${marker}.Rock.Lee.and.His.Ninja.Pals.S01E01.1080p.WEB-DL`
+    assert.equal((await resolveReleaseToTarget(await parseReleaseTitle(title), parent,
+      { host: 'nyaa', releaseTitle: title })).reason, 'derivative_work')
+  }
+  const title = 'Example Saga Spin Off - 01 [1080p]'
+  const own = tgt({ titles: ['Example Saga Spin Off'], rawSearchTitles: ['Example Saga Spin Off'], nextEpisode: 1 })
+  assert.equal((await resolveReleaseToTarget(await parseReleaseTitle(title), own,
+    { host: 'nyaa', releaseTitle: title })).ok, true)
 })
 
 ok('mapped batch delivery and runtime completion use one proven file and reject competing numbers', () => {

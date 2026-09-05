@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import { cascadeSearch, resetHostBreakers } from '../common/modules/seasonal/grab/cascadeSearch.js'
+import { cascadeSearch, fetchFansubFollowUp, resetHostBreakers } from '../common/modules/seasonal/grab/cascadeSearch.js'
 import { SEASONAL } from '../common/modules/bridge.js'
 import { settings } from '@/modules/settings.js'
 
@@ -8,7 +8,9 @@ const originalSettings = settings.value
 const originalHosts = {
   searchNyaa: SEASONAL.searchNyaa,
   searchTsukihime: SEASONAL.searchTsukihime,
-  searchTokyoTosho: SEASONAL.searchTokyoTosho
+  searchTokyoTosho: SEASONAL.searchTokyoTosho,
+  searchNewznab: SEASONAL.searchNewznab,
+  searchAnimetosho: SEASONAL.searchAnimetosho
 }
 const target = {
   titles: ['Deadline Show', 'Alternate Show'], displayTitle: 'Deadline Show',
@@ -38,6 +40,51 @@ try {
     assert.equal(calls, 1, `${host} must not continue its query ladder after its deadline`)
     SEASONAL[key] = originalHosts[key]
     resetHostBreakers()
+  }
+  let clock = originalNow()
+  Date.now = () => clock
+  let newznabCalls = 0
+  SEASONAL.searchNewznab = async () => {
+    newznabCalls++
+    clock += 30_000
+    return { ok: true, items: [] }
+  }
+  await cascadeSearch({ ...target, mediaIsAdult: true, mediaGenres: ['Hentai'] }, {
+    groups: [], usenet: { enabled: true, amenzbApiKey: 'test', aninzb: false }
+  }, { modal: true })
+  assert.equal(newznabCalls, 1, 'Newznab must not start a second title after its deadline')
+
+  clock = originalNow()
+  let titleCalls = 0
+  SEASONAL.searchAnimetosho = async (payload) => {
+    if (payload.title) titleCalls++
+    clock += 30_000
+    return { ok: true, items: [] }
+  }
+  await cascadeSearch({ ...target, anidbAid: 2 }, {
+    groups: [], usenet: { enabled: false }
+  }, { modal: true })
+  assert.equal(titleCalls, 0, 'AnimeTosho must not start its title fallback after its deadline')
+
+  Date.now = originalNow
+  let finishSlowQuery
+  let fansubCalls = 0
+  SEASONAL.searchNyaa = async () => {
+    if (++fansubCalls === 1) return { items: [{ title: 'First result', infoHash: 'a'.repeat(40) }] }
+    return new Promise(resolve => { finishSlowQuery = resolve })
+  }
+  const keepAlive = setTimeout(() => {}, 1000)
+  try {
+    const result = await fetchFansubFollowUp([], {
+      ...target, titles: ['Steins;Gate'], displayTitle: 'Steins;Gate'
+    }, { deadlineAt: Date.now() + 40 })
+    assert.equal(result.timedOut, true, 'fansub follow-up must be bounded even when transport hangs')
+    assert.equal(result.items.length, 1, 'finished fansub results survive a subsequent timeout')
+    finishSlowQuery({ items: [{ title: 'Late result', infoHash: 'b'.repeat(40) }] })
+    await new Promise(resolve => setTimeout(resolve, 0))
+    assert.equal(result.items.length, 1, 'late transport completion cannot mutate returned partial results')
+  } finally {
+    clearTimeout(keepAlive)
   }
 } finally {
   Date.now = originalNow

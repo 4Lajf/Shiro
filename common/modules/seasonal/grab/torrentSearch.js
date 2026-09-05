@@ -16,7 +16,7 @@ import { judgeModalResults } from './modalJudge.js'
 import { nyaaLog } from './searchLog.js'
 import { effectivePreferredGroup, lastGroupFor } from './groupAffinity.js'
 import { absoluteFromMappings, extrasParentMedia, pickEpisodeRules, mappedEpisodeFromMappings, priorPartOffset, resolveAbsoluteEpisodeForTarget, resolveExtrasParentSeasonHint, resolveSeasonHint, resolveTvSlotEpisodeForTarget } from './episodeMapping.js'
-import { cascadeSearch, mergeByHash, DEFAULT_HOST_TIMEOUT_MS, LONG_HOST_TIMEOUT_MS } from './cascadeSearch.js'
+import { cascadeSearch, mergeByHash, DEFAULT_HOST_TIMEOUT_MS } from './cascadeSearch.js'
 import { writable } from 'simple-store-svelte'
 import Debug from 'debug'
 
@@ -24,11 +24,6 @@ const debug = Debug('ui:seasonal:torrentSearch')
 const SEARCH_GAP_MS = 500
 /** Stop further Nyaa queries once we have enough unique hits to rank. */
 const EARLY_STOP_HITS = 20
-
-/** One-shot longer timeout for the next modal cascade (retry after timeouts). */
-let pendingHostTimeoutMs = null
-/** Next modal cascade should also hit extended hosts (TsukiHime) + retry timed-out sources. */
-let pendingIncludeExtended = false
 
 /**
  * Meta from the last modal cascade — timeouts / timings for the torrent UI.
@@ -76,31 +71,6 @@ export const torrentSearchPhase = writable(null)
 
 /** Monotonic id so a late phase-1 from an abandoned search is ignored. */
 let searchToken = 0
-
-/** Ask the next modal search to wait longer per host. */
-export function requestLongerHostTimeout (ms = LONG_HOST_TIMEOUT_MS) {
-  pendingHostTimeoutMs = Math.max(DEFAULT_HOST_TIMEOUT_MS, Number(ms) || LONG_HOST_TIMEOUT_MS)
-}
-
-/** Ask the next modal search to include extended (slow) hosts. */
-export function requestIncludeExtended () {
-  pendingIncludeExtended = true
-}
-
-function takeHostTimeoutMs (settings) {
-  const next = pendingHostTimeoutMs
-  pendingHostTimeoutMs = null
-  return Math.max(
-    1000,
-    Number(next) || Number(settings?.hostTimeoutMs) || DEFAULT_HOST_TIMEOUT_MS
-  )
-}
-
-function takeIncludeExtended () {
-  const next = pendingIncludeExtended
-  pendingIncludeExtended = false
-  return next
-}
 
 /**
  * Extended search — a top-up over the results already on screen, not a second full run.
@@ -278,8 +248,7 @@ export async function searchNyaaTorrentResults (options) {
   }
 
   const extendedAvailable = !!(target.anilistId || target.anidbAid)
-  const hostTimeoutMs = takeHostTimeoutMs(settings)
-  const includeExtended = extendedOnly || takeIncludeExtended()
+  const hostTimeoutMs = Math.max(1000, Number(settings?.hostTimeoutMs) || DEFAULT_HOST_TIMEOUT_MS)
   if (!extendedOnly) {
     torrentSearchMeta.value = {
       timedOutHosts: [],
@@ -317,7 +286,6 @@ export async function searchNyaaTorrentResults (options) {
     hostTimeoutMs,
     extendedOnly,
     retryHosts: options?.retryHosts,
-    includeExtended,
     // Extended is its own user-initiated pass, so it stays single-phase — the user
     // already has a full list on screen and is waiting for a specific addition.
     onPhase: extendedOnly
@@ -348,7 +316,7 @@ export async function searchNyaaTorrentResults (options) {
       : (cascade.debug?.timings || []),
     hostTimeoutMs: cascade.debug?.hostTimeoutMs || hostTimeoutMs,
     at: Date.now(),
-    extendedDone: includeExtended || extendedOnly || torrentSearchMeta.value.extendedDone,
+    extendedDone: extendedOnly || torrentSearchMeta.value.extendedDone,
     extendedAvailable
   }
   nyaaLog(extendedOnly ? 'extended_cascade' : 'cascade', {

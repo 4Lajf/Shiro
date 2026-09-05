@@ -1283,6 +1283,15 @@ async function resolveReleaseToTargetUncached (parsed, target, opts = {}) {
   // SeaDex rows are curated by AniList id, so the title-only derivative and era checks do
   // not apply to them.
   if (!seadex) {
+    // An explicit spin-off is a separate entry even when the frozen relation graph
+    // omits it. Scene dots and underscores are word separators, too. A target
+    // whose own catalog title claims that qualifier remains eligible.
+    const spinOffMarker = /\bspin[\s._-]*off\b/i
+    const ownsSpinOff = [...titles, ...(target.rawSearchTitles || [])].some(title => spinOffMarker.test(title))
+    if (!ownsSpinOff && [fileName, rawTitle].some(title =>
+      spinOffMarker.test(String(title || '').replace(/^\s*\[[^\]]+\]/, ' ')))) {
+      return { ok: false, reason: 'derivative_work' }
+    }
     // A fan re-dub is a different work wearing the show's whole name, and its marker can
     // sit anywhere on the row: inside the parsed title (`Hellsing Ultimate Abridged`) or
     // in a bracket anitomy strips before the title gate ever sees it (`[TaruCha

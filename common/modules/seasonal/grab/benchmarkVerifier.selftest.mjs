@@ -60,4 +60,29 @@ assert.ok(sampleManifest('Shomin Sample S01/Sample/Shomin Sample - 01.mkv')
 assert.equal(verify('Example Saga - 01.mkv', {}, { selectedFileIndexes: [-1] }).verdict, 'contradicted')
 assert.notEqual(verify('Example Saga - 01.mkv', {}, { wholePackFallback: true }).verdict, 'verified')
 
+// Selecting the exact season from a multi-season package must use the same proof
+// with or without a provider hint. A conflicting or unconfirmed hint adds no proof.
+const bundleTarget = {
+  ...target,
+  relatedTitles: [{ id: 2, titles: ['Example Saga 2nd Season'], format: 'TV' }]
+}
+const bundle = { title: '[Group] Example Saga S01 + S02 | Example Saga 2nd Season [1080p]', infoHash: hash, isPack: true }
+const bundleManifest = {
+  infoHash: hash,
+  name: 'Example Saga S01 + S02',
+  files: [
+    { path: 'Season 1/Example Saga - S01E01.mkv', length: 100000000 },
+    { path: 'Season 2/Example Saga 2nd Season - S02E01.mkv', length: 100000000 }
+  ]
+}
+const verifyBundle = options => verifyBenchmarkTorrentManifest(bundle, bundleTarget, bundleManifest, {
+  selectedFileIndexes: [0], ...options
+})
+assert.equal(verifyBundle({}).verdict, 'verified')
+assert.equal(verifyBundle({ usedFileIndexHint: true, fileIndexHintStatus: 'path_confirmed_video_index' }).verdict, 'verified')
+assert.notEqual(verifyBundle({ usedFileIndexHint: true }).verdict, 'verified')
+assert.equal(verifyBundle({ selectedFileIndexes: [1] }).verdict, 'contradicted')
+assert.notEqual(verifyBundle({ wholePackFallback: true }).verdict, 'verified')
+assert.notEqual(verifyBundle({ selectedFileIndexes: [0, 1] }).verdict, 'verified')
+
 console.log('benchmark verifier regressions passed')

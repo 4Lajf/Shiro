@@ -195,3 +195,59 @@ numeral aliases to known release families, removes the general pluralization rew
 rejects duplicate season markers. TokyoTosho receives literal catalog titles specifically.
 Regression checks exercise the generated queries and provider-facing title order, not only
 the pure normalizer output.
+
+## Live-run audit: stopped after 21 targets
+
+The runner ended at 2026-09-05 17:41:58 UTC with exit code 1 after detecting a change to
+`titleNormalize.js`. The remaining stats watcher was alive, but the benchmark was not.
+Its saved operational gates were 11 certified, one failed, and nine unproven out of 21.
+These are historical dashboard results, not a certificate for the changed checkout.
+
+The final report also had an independent bug: all 21 candidate pools failed SeaDex request
+binding because global fetch records `releases.moe` while the report expected `seadex`.
+The report now accepts the real transport hostname and historical logical label, with the
+same exact endpoint, target filter, successful request, run identity, and uniqueness checks.
+Tests use the real hostname and retain wrong-host/target and duplicate-request negatives.
+
+Delivery fallback now runs the complete ordinary selector when a provider file hint fails.
+It previously returned raw filename matches that could bypass file contradictions. The
+standalone movie mapping branch now shares the normal selector instead of duplicating it.
+The verifier explicitly rejects selected samples/previews; movie and later-series identity
+conflicts remain failures. Existing mapped-episode and folder-context fixes are included
+in the combined validated snapshot, with focused negative regressions.
+
+### Source value in the stopped run
+
+| Source | Calls | Rows before merge | Sum of host times | Median |
+| --- | ---: | ---: | ---: | ---: |
+| SeaDex | 21 | 54 | 2.35 s | 101 ms |
+| AnimeTosho | 21 | 4,395 | 50.72 s | 2,084 ms |
+| Nyaa | 21 | 2,956 | 131.71 s | 5,337 ms |
+| Tsukihime | 0 | 0 | 0 | — |
+| TokyoTosho | 0 | 0 | 0 | — |
+
+Tsukihime and TokyoTosho were skipped because primary sources already supplied a pick.
+Removing either saves no time in this sample. An archived 187-entry sample invoked
+Tsukihime twice for zero rows and 702 ms total; TokyoTosho twice for one row and 9.27 s.
+That is too little evidence for a global source removal. AnimeTosho contributes 3,336
+retained host-labelled rows, and 1,059 Nyaa-labelled rows retain AnimeTosho evidence.
+Merged host labels do not establish exclusive source provenance; counts are per target,
+not globally unique hashes. The diagnostic script now states these limits explicitly and
+includes calls from probes without a usable manifest.
+
+Search ladders now stop at their existing deadlines before issuing another request.
+Language and Sukebei fallback results publish their partial rows for timeout recovery.
+This bounds wasted work without reducing source coverage or increasing request pressure.
+
+### Certification target and remaining design gap
+
+All 10,000 MAL rows are accounted for, but only 9,655 have mapped targets; 345 have no
+equivalent. A 100% file-certification claim over all 10,000 is therefore not supported.
+The production picker can also choose an ambiguous mixed bundle over a provable release.
+A future bounded delivery retry must be a production feature, retaining each rejected
+attempt and the independent proof; the report must not replace a failed pick after the fact.
+Opaque group tags and a root that explicitly names another film are not erased merely to
+raise the percentage.
+
+Fresh validation uses a separate Git worktree so edits in the development checkout cannot
+abort or contaminate a long run. The original probes and source library remain intact.

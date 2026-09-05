@@ -616,10 +616,7 @@ export function seasonalManifestIntentFileSelection (manifest, intent, opts = {}
     const candidate = {
       title: candidateTitle,
       guid: opts.candidate?.guid,
-      // Runtime proofs intentionally retain only a small source snapshot. Reconstruct the
-      // pack fact from the immutable manifest/title so a genuinely broad package can use the
-      // narrow exact-file sibling exception, while a one-file release cannot borrow it.
-      isPack: !!opts?.candidate?.isPack || !!releaseSeasonSpan(candidateTitle) || files.filter((file) => isVideoFilePath(file?.path || file?.name || '')).length > 1,
+      isPack: !!opts.candidate.isPack,
       ...(String(opts?.candidate?.infoHash || '').trim() ? { infoHash: String(opts.candidate.infoHash).trim() } : {})
     }
     const normalizedManifest = Array.isArray(manifest) ? { files } : manifest

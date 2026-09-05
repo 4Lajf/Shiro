@@ -1080,7 +1080,10 @@ function selectedFileIndependentlyProvesTarget (file, target) {
  * a whole-pack selection, multiple selected videos, or a generic provider hint still vetoes.
  */
 function resolvedPackageSiblingConflicts (candidateVerification, manifestVerification, selectedVideo, target, opts = {}) {
-  if (opts.wholePackFallback || !opts.usedFileIndexHint || opts.fileIndexHintStatus !== 'path_confirmed_video_index') return []
+  if (opts.wholePackFallback) return []
+  // Direct selection has the same immutable filename proof as a confirmed provider
+  // hint. A hint is not a prerequisite; when used, it must still be path-confirmed.
+  if (opts.usedFileIndexHint && opts.fileIndexHintStatus !== 'path_confirmed_video_index') return []
   if (selectedVideo.length !== 1 || !selectedFileIndependentlyProvesTarget(selectedVideo[0], target)) return []
   const scoped = [candidateVerification, manifestVerification]
     .filter((verification) => Array.isArray(verification?.conflicts) && verification.conflicts.length)
