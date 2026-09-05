@@ -522,3 +522,77 @@ seasonal assertions with downstream suites, 184 report assertions, and productio
 webpack compilation without minification. The next immutable full run uses source
 profile `all_content_verified_selection_v3` and selection receipt `verified-selection-v2`
 in `D:/Projekty/Shiru-benchmark-general`.
+
+The first immutable v3 snapshot independently certified all 12 captured selections,
+with zero source, picker, ordered-attempt or file-proof integrity mismatches. It leaves
+9,643 mapped entries unprobed in that snapshot and retains the full 10,000 MAL denominator.
+Evidence: `.local/general-v3-live-snapshot-report.json`. The live v3 runner is pinned at
+commit `5af089f6`; later fixes are developed only in the main workspace.
+
+A separate five-failure fallback diagnostic returned 381 TokyoTosho rows in 53.489 summed
+host seconds and 121 Tsukihime rows in 21.702 seconds, with one timeout per provider.
+No hashed candidate rescued a selection under the current policy. However, 380 Tokyo
+rows lacked parsed hashes despite Base32 magnets being present in the retained RSS.
+This is a parser defect, so the diagnostic cannot establish that Tokyo has no useful
+coverage. The Tokyo host budget is 20 seconds, including when the base budget is 15.
+Evidence: `.local/downloads/extended-rescue-five/analysis.json` and raw responses.
+
+Tokyo's scoped parser fix recovers all 381 hashes from the same retained responses;
+previously only one was recognized. The Base32 conversion, malformed/conflicting-token
+fixtures and strict transport regression pass. `test:providers` now runs the parser
+fixtures as part of the main test command. Actual delivery rescues are measured separately
+using the immutable v3 inspector so concurrent verifier work cannot affect that comparison.
+
+The JoJo latency audit found no duplicate metadata URL requests. Two unavailable swarms
+spent a combined 40 seconds waiting for peers in the diagnostic. Native desktop budgets
+are longer (30 seconds direct plus 45 seconds peer) than benchmark metadata budgets;
+therefore replay timings must not be presented as desktop latency. Shortening the idle
+peer window is deferred until delayed-peer coverage can be measured.
+
+The next general verifier fixes cover equivalent corner brackets, technical suffixes
+following an exact source-bound work title, and explicitly numbered episode titles under
+a literal source-bound series directory. The exact Black Clover and FMA receipts now
+verify. An offline replay of 164 retained manifest receipts preserves all 95 previous
+verified selections and finds an additional JoJo proof; the complete picker rerun is
+still pending. The 648 seasonal assertions and verifier regression suite pass.
+Evidence: `.local/typography-oracle-regression.json`.
+
+The corrected Tokyo parser's separate pinned-v3 replay inspected ten candidates among
+272 novel merged hashes and recovered no verified selections. It spent no new source
+requests. Several candidates were manga archives; others had unavailable metadata or
+proved the wrong installment. This does not support enabling extra fallback requests
+for every search. Evidence: `.local/downloads/extended-rescue-base32-pinned-replay/summary.json`.
+
+Tokyo now excludes only explicit non-anime RSS categories. The retained-response check
+keeps 336/381 rows: all 242 Anime, 16 Batch, 45 Raws, 32 Non-English and one Hentai row.
+It removes 10 Manga, 29 Music, two Music Video, two Drama and two Hentai (Games) rows;
+unknown and absent categories remain. This excludes all five manga archives that wasted
+metadata attempts in the fallback diagnostic. Parser and strict transport suites pass.
+Evidence: `.local/tokyo-category-filter-analysis.json`.
+
+The follow-up independent report regression suite passes all 184 assertions, including
+historical three-attempt and current six-attempt receipt boundaries. The latest full
+100-input picker rerun is ongoing in `.local/downloads/picker-ab-title-proof-100`.
+
+The 345 unmapped MAL rows comprise 344 explicit null AniList mappings and one canonical
+404. Of these, 247 are special/promotional formats. Existing title overlaps generally
+refer to compilation segments, not one-to-one identities; none proves a safe mapping.
+A separate refresh of only the misses is being prepared. The full denominator remains
+10,000 and unchanged saved negative mapping responses are not treated as permanent truth.
+
+## Completed follow-up paired comparison
+
+The same 100 original inputs now yield 98 verified selections, versus 64 originally and
+95 in v3. The 99 healthy-source entries yield 97 verified selections. Black Clover,
+JoJo TV and FMA are the three gains. There are zero regressions, zero original
+contradictions accepted by the updated oracle, zero errors and no source changes during
+the replay. Haikyuu season two and Yuukaku-hen remain unaccepted at the six-attempt cap.
+
+Replay wall time was 427.731 seconds, CPU 194.298 seconds and summed HTTP time 199.293
+seconds. This arm reused C metadata and ran alongside report/full-benchmark processes;
+no production latency improvement is claimed. Evidence:
+`.local/downloads/picker-ab-title-proof-100/analysis.json` and `ab-summary.json`.
+
+The tested 98-entry result is preserved separately in
+`D:/Projekty/Shiru-benchmark-title-proof`. The v3 full-corpus run continues unchanged;
+new verifier improvements do not mutate its source or receipts.

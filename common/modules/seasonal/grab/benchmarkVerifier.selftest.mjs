@@ -309,3 +309,43 @@ for (const qualifier of ['II', 'Root A', '√A']) {
   }, ownTarget, parentPack).verdict, 'verified', 'an inner season cannot erase an outer conflicting owner')
 }
 console.log('source-bound own installment regressions passed')
+const cornerCandidate = { ...sourceCandidate, title: '「Group」 「Arbor」 「01-12」 「NVENC H.265」 「60fps」 「Batch」' }
+const cornerManifest = { ...sourceManifest, name: cornerCandidate.title,
+  files: [{ path: `${cornerCandidate.title}/「Group」 Arbor - 01 「H.265」 「60fps」.mkv`, length: 100000000 }] }
+const cornerProof = (candidate = cornerCandidate, manifest = cornerManifest, reference = sourceReference) =>
+  verifyBenchmarkTorrentManifest(candidate, sourceTarget, manifest, { selectedFileIndexes: [0], catalogReference: reference })
+assert.equal(cornerProof().verdict, 'verified')
+assert.notEqual(cornerProof(cornerCandidate, cornerManifest, null).verdict, 'verified')
+for (const marker of ['Wrong Work', 'Side Story', 'OVA']) {
+  assert.notEqual(cornerProof({ ...cornerCandidate, title: `${cornerCandidate.title} 「${marker}」` }).verdict, 'verified', 'corner brackets retain work-marker vetoes')
+}
+assert.notEqual(cornerProof(cornerCandidate, { ...cornerManifest,
+  name: `${cornerCandidate.title} Unrelated Subtitle`, files: [{ ...cornerManifest.files[0],
+    path: cornerManifest.files[0].path.replace(cornerCandidate.title, `${cornerCandidate.title} Unrelated Subtitle`) }]
+}).verdict, 'verified')
+const descriptiveTarget = { ...sourceTarget, year: 2020,
+  relatedTitles: [{ id: 2, nodeType: 'ANIME', format: 'TV', titles: ['Arbor Other'] }] }
+const descriptiveCandidate = { ...sourceCandidate, title: 'Arbor (2020) Dual Audio 1080p' }
+const descriptiveManifest = { ...sourceManifest, name: 'Arbor (2020)',
+  files: [{ path: 'Arbor (2020)/01. Those Who Challenge the Sun.mkv', length: 100000000 }] }
+const descriptiveProof = (path = descriptiveManifest.files[0].path, reference = sourceReference, candidate = descriptiveCandidate) =>
+  verifyBenchmarkTorrentManifest(candidate, descriptiveTarget, { ...descriptiveManifest,
+    files: [{ ...descriptiveManifest.files[0], path }]
+  }, { selectedFileIndexes: [0], catalogReference: reference })
+assert.equal(descriptiveProof().verdict, 'verified')
+assert.equal(descriptiveProof('Arbor (2020)/Episode 01 - A New Beginning.mkv').verdict, 'verified')
+assert.notEqual(descriptiveProof(descriptiveManifest.files[0].path, null).verdict, 'verified')
+for (const path of [
+  'Arbor (2020)/An Unrelated Adventure.mkv',
+  'Arbor (2020)/02. A New Beginning.mkv',
+  'Arbor (2020)/01. Arbor Other.mkv',
+  'Arbor (2020)/01. Side Story.mkv',
+  'Arbor (2020)/OVA/01. A New Beginning.mkv',
+  'Unknown Work/01. A New Beginning.mkv',
+  'Arbor S01 + S02/01. A New Beginning.mkv'
+]) assert.notEqual(descriptiveProof(path).verdict, 'verified', path)
+assert.notEqual(descriptiveProof('Arbor (2020) Dual Audio Unknown Work 1080p/01. A New Beginning.mkv', sourceReference,
+  { ...descriptiveCandidate, title: 'Arbor (2020) Dual Audio Unknown Work 1080p' }).verdict, 'verified')
+assert.equal(descriptiveProof(descriptiveManifest.files[0].path, { ...sourceReference,
+  json: JSON.stringify({ info_hash: hash, anidb_aid: 43 }) }).verdict, 'contradicted')
+console.log('release typography and source-bound episode-title regressions passed')

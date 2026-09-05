@@ -32,6 +32,32 @@ function invalidTokyoToshoResponse () {
   return error
 }
 
+function magnetInfoHash (text) {
+  const hashes = new Set()
+  for (const match of text.matchAll(/\bbtih:([a-z0-9]+)/gi)) {
+    const token = match[1].toLowerCase()
+    if (/^[a-f0-9]{40}$/.test(token)) hashes.add(token)
+    else if (/^[a-z2-7]{32}$/.test(token)) {
+      let bits = 0, value = 0, hex = ''
+      for (const char of token) {
+        value = (value << 5) | 'abcdefghijklmnopqrstuvwxyz234567'.indexOf(char)
+        bits += 5
+        if (bits >= 8) {
+          bits -= 8
+          hex += ((value >>> bits) & 255).toString(16).padStart(2, '0')
+          value &= (1 << bits) - 1
+        }
+      }
+      hashes.add(hex)
+    }
+  }
+  return hashes.size === 1 ? [...hashes][0] : ''
+}
+
+// The feed can include other media even when its URL requests anime. Exclude
+// only explicit non-anime categories; absent or unfamiliar categories remain usable.
+const NON_ANIME_CATEGORIES = new Set(['music', 'music video', 'manga', 'drama', 'hentai (games)'])
+
 /**
  * @param {string} xml
  * @returns {import('../../../../common/modules/seasonal/grab/types.js').NyaaItem[]}
@@ -40,6 +66,7 @@ export function parseTokyoToshoFeed (xml) {
   if (!xml || typeof xml !== 'string') throw invalidTokyoToshoResponse()
   /** @type {any[]} */
   const out = []
+  let validItems = 0
   const blocks = xml.split('<item>').slice(1)
   for (const block of blocks) {
     const title = decode(tag(block, 'title'))
@@ -47,12 +74,16 @@ export function parseTokyoToshoFeed (xml) {
     const link = decode(tag(block, 'link'))
     // The description carries "Size: 1.4GB | Authorized: Yes" and sometimes the hash.
     const description = decode(tag(block, 'description'))
-    const infoHash = (
-      (link.match(/btih:([0-9a-f]{40})/i) || [])[1] ||
-      (description.match(/\b([0-9a-f]{40})\b/i) || [])[1] ||
-      ''
-    ).toLowerCase()
+    // Tokyo's RSS embeds base32 BTIH magnets in its description alongside direct
+    // torrent URLs. They encode the same 20-byte SHA-1 as ordinary 40-digit hashes.
+    const magnetText = `${link} ${description}`
+    const infoHash = /\bbtih:/i.test(magnetText)
+      ? magnetInfoHash(magnetText)
+      : ((description.match(/\b([0-9a-f]{40})\b/i) || [])[1] || '').toLowerCase()
     if (!link && !infoHash) continue
+    validItems++
+    const category = decode(tag(block, 'category')).toLowerCase().replace(/\s+/g, ' ')
+    if (NON_ANIME_CATEGORIES.has(category)) continue
     const size = (description.match(/Size:\s*([\d.]+\s*[KMGT]i?B)/i) || [])[1] || ''
     out.push({
       title,
@@ -76,8 +107,8 @@ export function parseTokyoToshoFeed (xml) {
     /<channel(?:\s|>)/i.test(xml) &&
     /<\/channel\s*>/i.test(xml) &&
     /<\/rss\s*>/i.test(xml)
-  if (!validEnvelope || out.length !== blocks.length ||
-      (out.length === 0 && /<item(?:\s|>)/i.test(xml))) {
+  if (!validEnvelope || validItems !== blocks.length ||
+      (validItems === 0 && /<item(?:\s|>)/i.test(xml))) {
     throw invalidTokyoToshoResponse()
   }
   return out

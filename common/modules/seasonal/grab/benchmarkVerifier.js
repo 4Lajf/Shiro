@@ -38,6 +38,10 @@ const GENERIC_TITLE_WORDS = new Set([
   'ova', 'oad', 'ona', 'part', 'season', 'series', 'special', 'specials', 'tv'
 ])
 
+function normalizeReleaseBrackets (value) {
+  return String(value || '').replace(/[「『]/g, '[').replace(/[」』]/g, ']')
+}
+
 function titleWords (title) {
   return String(title || '')
     .toLocaleLowerCase('en-US')
@@ -141,7 +145,7 @@ function allTargetTitles (target) {
 function releaseIdentityHeadline (releaseTitle) {
   // Remove complete episode ranges before the general noise stripper consumes only
   // their leading episode and leaves a fake subtitle such as `~13` behind.
-  return stripReleaseNoise(String(releaseTitle || '')
+  return stripReleaseNoise(normalizeReleaseBrackets(releaseTitle)
     .replace(/\(((?:19|20)\d{2})\)/g, '$1')
     .replace(/\s+\d{1,3}[-~–—]\d{1,3}(?:v\d+)?(?=\s*(?:[[(]|$|complete\b|batch\b))/gi, ' ')
     .replace(/\s[-–—]\s*\d{1,3}\s*[-~–—]\s*\d{1,3}(?:v\d+)?\b/gi, ' '))
@@ -203,7 +207,21 @@ function sourceSceneIdentity (value, target) {
 }
 
 function releaseIdentityKeyForTarget (releaseTitle, target) {
-  return identityKeyForTarget(releaseIdentityHeadline(sourceSceneIdentity(releaseTitle, target)), target)
+  const headline = releaseIdentityHeadline(sourceSceneIdentity(normalizeReleaseBrackets(releaseTitle), target))
+  const key = identityKeyForTarget(headline, target)
+  if (sourceBoundTargets.has(target)) {
+    const binding = sourceBoundOriginalTargets.get(target)
+    const ownKeys = binding.identityKeys ||= new Set(targetAliases(target).filter(alias => alias.strong).map(alias => identityKeyForTarget(alias.title, target)))
+    if (ownKeys.has(key)) return key
+    for (const boundary of headline.matchAll(/\s+/g)) {
+      const prefix = identityKeyForTarget(headline.slice(0, boundary.index), target)
+      if (!ownKeys.has(prefix)) continue
+      const suffix = headline.slice(boundary.index).trim()
+      if (suffix.split(/\s+/).length < 2 || !isTechnicalBracketContent(suffix)) continue
+      return prefix
+    }
+  }
+  return key
 }
 
 const TECHNICAL_BRACKET_TOKEN = /^(?:\d{3,4}p|\d{1,2}bit|\d+(?:\.\d+)?|bd|bdrip|bluray|web|webrip|webdl|dl|dvd|remux|complete|batch|collection|v\d+|x26[45]|h\.?(?:26[45])|hevc|av1|avc|aac|ac3|eac3|dts|flac|opus|mp3|dual|multi|multiple|audio|eng|english|jpn|japanese|ita|italian|spa|spanish|ger|german|fre|french|sub(?:title)?s?|subbed|dub(?:bed)?|lossless|hi10|hdr|dv|10bit|8bit|cc|uncensored|censored|proper|repack|fix|crc)$/i
@@ -218,6 +236,7 @@ function isTechnicalBracketContent (value) {
     .replace(/\bMa10P\b/gi, '10bit')
     .replace(/\bDD\b/gi, 'ac3')
   if (!text) return true
+  if (/^(?:nvenc(?:\s+h\.26[45])?|\d{1,3}(?:\.\d+)?fps)$/i.test(text)) return true
   if (/^unofficial\s+batch$/i.test(text)) return true
   if (/^(?:complete\s+series|episodes?)\s+\d{1,4}\s*[-~–—]\s*\d{1,4}$/i.test(text)) return true
   if (/^\d{3,4}\s*[x×]\s*\d{3,4}$/i.test(text)) return true
@@ -289,7 +308,7 @@ function bracketMatchesRelatedTitle (value, target) {
  * verifier-only guard for nontechnical bracket/parenthesis content the target does not own.
  */
 function unaccountedBracketedIdentity (releaseTitle, target, opts = {}) {
-  const line = String(releaseTitle || '')
+  const line = normalizeReleaseBrackets(releaseTitle)
   // Each path segment has its own conventional leading group. A root without a
   // group must not turn the basename's `[Kaya]` into a supposed anime title.
   if (line.includes('/')) {
@@ -405,10 +424,22 @@ function sourceBoundOwnInstallment (alias, target) {
 }
 
 function titleEvidence (releaseTitle, target) {
+  releaseTitle = normalizeReleaseBrackets(releaseTitle)
   const aliases = targetAliases(target)
   const sharedAliases = sharedRelatedAliasKeys(target)
   const identityKey = releaseIdentityKeyForTarget(releaseTitle, target)
   if (sourceBoundTargets.has(target)) {
+    // Fully bracketed release headings can carry the literal work in one segment.
+    // Require no unbracketed subtitle; the independent bracket guard still vetoes
+    // every unexplained work marker beside that identity.
+    if (!releaseTitle.replace(/\[[^\]]*\]/g, '').trim()) {
+      for (const match of releaseTitle.matchAll(/\[([^\]]+)\]/g)) {
+        const key = identityKeyForTarget(releaseIdentityHeadline(match[1]), target)
+        const own = aliases.find(alias => alias.strong && !sharedAliases.has(alias.key) && key === identityKeyForTarget(alias.title, target))
+        if (own) return { kind: 'literal_alias', alias: own.title, aliasKey: own.key,
+          ...(sourceBoundOwnInstallment(own.title, target) ? { sourceBoundInstallment: true } : {}) }
+      }
+    }
     // The source establishes the work ID; a substantial literal prefix still ties
     // an abbreviated filename to the frozen title. Never accept arbitrary names.
     const sourceLine = String(releaseTitle || '').replace(/_/g, ' ')
@@ -628,7 +659,8 @@ function targetPart (target) {
  * @param {import('./types.js').GrabTarget & { rawSearchTitles?: string[], episodes?: number, partHint?: number }} target
  */
 export function verifyBenchmarkCandidate (candidate, target, opts = {}) {
-  const title = sourceBoundTargets.has(target) ? String(candidate?.title || '').replace(/_/g, ' ') : String(candidate?.title || '')
+  const rawTitle = normalizeReleaseBrackets(candidate?.title)
+  const title = sourceBoundTargets.has(target) ? rawTitle.replace(/_/g, ' ') : rawTitle
   const conflicts = []
   const uncertainties = []
   const fileClaim = numberedFileClaim(title) || seasonNumberedFileClaim(title) || seasonEpisodeNamedFileClaim(title) || prefixNumberedFileClaim(title)
@@ -889,7 +921,7 @@ function seasonFolderIdentity (value, opts = {}) {
 }
 
 function unrelatedWorkContextIdentity (value, target, opts = {}) {
-  const context = String(value || '').trim()
+  const context = normalizeReleaseBrackets(value).trim()
   if (!context || NEUTRAL_PATH_SEGMENT_RE.test(context)) return null
   if (sourceBoundTargets.has(target) && titleEvidence(context, target)) return null
   const headline = releaseIdentityHeadline(seasonFolderIdentity(context, opts))
@@ -932,7 +964,7 @@ function unrelatedWorkContextIdentity (value, target, opts = {}) {
  * groups. Meaningful related-work brackets (`[Side Story]`, `[OVA]`) remain identity evidence.
  */
 function conventionalLeadingReleaseGroupKey (value, target) {
-  const match = /^\s*\[([^\]]+)\]/u.exec(String(value || ''))
+  const match = /^\s*\[([^\]]+)\]/u.exec(normalizeReleaseBrackets(value))
   if (!match) return null
   const inner = String(match[1] || '').trim()
   if (!inner || targetOwnsBracketIdentity(inner, target) ||
@@ -1142,7 +1174,7 @@ function unaccountedPathContextIdentity (path, target, opts = {}) {
  * clean target evidence, while the full path still gets to veto a stated wrong season.
  */
 function verifyManifestFilePath (path, target, infoHash, opts = {}) {
-  const fullPath = String(path || '')
+  const fullPath = normalizeReleaseBrackets(path)
   const basename = fullPath.split('/').pop() || fullPath
   const pathVerification = verifyBenchmarkCandidate(
     { title: fullPath, isPack: false, infoHash: infoHash || undefined },
@@ -1175,8 +1207,12 @@ function verifyManifestFilePath (path, target, infoHash, opts = {}) {
     localSeason.context?.directories.some(directory => directory.seasons.length === 1 && directory.seasons[0] === benchmarkSeasonHint(target)) &&
     titleEvidence(basename, target)?.aliasKey === parentIdentity.aliasKey
   const episodeTitle = /^S\d{1,2}E\d{1,3}\s*[-–—]\s*.+\.(?:mkv|mp4|webm)$/i.test(basename)
-  const fileEpisode = statedEpisode(basename, target)
-  const contextualVerification = parentIdentity && (sameBase || sourceBoundSameTitle || episodeTitle) && Number.isInteger(fileEpisode)
+  const labelledEpisodeTitle = sourceBoundTargets.has(target) && parentIdentity?.kind === 'literal_alias' &&
+    !bracketNamesSeparateWork(basename) &&
+    !localSeason.context?.directories.some(directory => directory.seasons.length > 1) &&
+    /^(?:Episode\s+)?(\d{1,3})(?:\s*[-–—]\s+|\.\s+).+\.(?:mkv|mp4|webm)$/i.exec(basename)
+  const fileEpisode = labelledEpisodeTitle ? Number(labelledEpisodeTitle[1]) : statedEpisode(basename, target)
+  const contextualVerification = parentIdentity && (sameBase || sourceBoundSameTitle || episodeTitle || labelledEpisodeTitle) && Number.isInteger(fileEpisode)
     ? verifyBenchmarkCandidate({ title: `${parent} - ${fileEpisode}.mkv`, isPack: false, infoHash }, target, opts)
     : null
   const readings = [pathVerification, basenameVerification, contextualVerification].filter(Boolean)
@@ -1204,7 +1240,7 @@ function verifyManifestFilePath (path, target, infoHash, opts = {}) {
   const uncertainties = [...new Set([
     ...readings.flatMap((reading) => (reading.uncertainties || []).filter((warning) =>
       !(warning === 'unproven_missing_release_season' &&
-        ((reading === pathVerification && basenameVerification?.verdict === 'verified') ||
+        (((reading === pathVerification || reading === contextualVerification) && basenameVerification?.verdict === 'verified') ||
           contextualVerification?.verdict === 'verified')))),
     ...(pathContext ? ['unproven_path_context_identity'] : []),
     ...localSeason.uncertainties
