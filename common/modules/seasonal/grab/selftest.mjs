@@ -12360,6 +12360,10 @@ ok('a season ordinal inside a title gets the spelling releases actually use', ()
   assert.ok(v.includes('Kuroko no Basket II NG-shuu'))
   // A tail that is itself a season word means the ordinary expansion already owns it.
   assert.deepEqual(midTitleSeasonVariants('Show 2 Season'), [])
+  assert.deepEqual(midTitleSeasonVariants('Byousoku 5 Centimeter'), [])
+  assert.deepEqual(midTitleSeasonVariants('Macross 7 Plus'), [])
+  assert.equal(hostBudgetForTest('tokyotosho', 5000), 20000)
+  assert.equal(hostBudgetForTest('tokyotosho', 30000), 30000)
   // No digit, or too short a head to be a franchise name.
   assert.deepEqual(midTitleSeasonVariants('Kuroko no Basket NG-shuu'), [])
   assert.deepEqual(midTitleSeasonVariants('AB 2 X'), [])

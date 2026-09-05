@@ -841,6 +841,9 @@ export function midTitleSeasonVariants (title) {
   if (!m) return []
   const [, head, digit, tail] = m
   if (foldAlnum(head).length < 6) return []
+  // A number inside a name is identity, not season evidence. Only the explicit
+  // blooper-collection suffix motivating this expansion supports this convention.
+  if (!/^NG[- ]shuu\b/i.test(tail)) return []
   // A tail that is itself a season word means the number was already the season marker and
   // the ordinary expansion owns it (`Show 2 Season`).
   if (/^(?:season|cour|part|nd|rd|st|th)\b/i.test(tail)) return []

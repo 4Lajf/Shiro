@@ -175,6 +175,7 @@ export function hostIsTrippedForTest (host) { return hostIsTripped(host) }
  */
 function hostBudget (host, baseTimeoutMs) {
   const hostId = String(host)
+  if (hostId === 'tokyotosho') return Math.max(baseTimeoutMs, 20000)
   if (hostId === 'animetosho') return Math.max(baseTimeoutMs, ANIMETOSHO_HOST_TIMEOUT_MS)
   if (!LADDER_HOSTS.has(hostId)) return baseTimeoutMs
   // Never shrink an explicitly raised budget (the retry path passes a longer one).
@@ -1029,7 +1030,13 @@ async function fetchHost (host, target, ctx) {
       // type=1 is the anime category (often fansubbed). When that is empty, type=10
       // (raws) is the same idea as Nyaa `1_0` — RAW / non-English rows, tagged so pick
       // only takes them after English fails.
-      const queries = titleQueries(target).slice(0, TOKYOTOSHO_MAX_QUERIES)
+      // This provider ANDs literal words. Prefer catalog names, not generated
+      // scene variants (for example "Second" in a movie name is not season II).
+      const queries = titleQueries({
+        ...target,
+        searchQueries: [],
+        titles: [target.displayTitle, ...(target.rawSearchTitles || []), ...(target.titles || [])]
+      }).slice(0, TOKYOTOSHO_MAX_QUERIES)
       for (const q of queries) {
         const res = await SEASONAL.searchTokyoTosho({ q })
         if (res?.items?.length) return res.items

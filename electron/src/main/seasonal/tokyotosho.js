@@ -26,7 +26,7 @@ export async function searchTokyoTosho (opts = {}) {
   const cached = cache.get(url)
   if (cached) return cached
   try {
-    const out = parseTokyoToshoFeed(await fetchText(url))
+    const out = parseTokyoToshoFeed(await fetchText(url, { timeoutMs: 20000, retries: 0 }))
     cache.set(url, out)
     return out
   } catch (e) {

@@ -606,6 +606,7 @@ export function createStrictAutoGrabTransport (opts = {}) {
    * the body itself.
    */
   async function getText ({ host, transportMethod, url, payload = {}, options = {}, retry = true }) {
+    const requestTimeoutMs = host === 'tokyotosho' ? Math.max(timeoutMs, 20000) : timeoutMs
     const trace = activeTrace()
     const record = {
       id: trace.requests.length + 1,
@@ -696,7 +697,7 @@ export function createStrictAutoGrabTransport (opts = {}) {
       state.attemptController = controller
       const abortForShutdown = () => controller.abort(state.shutdown.signal.reason || cascadeDeadlineAbort())
       state.shutdown.signal.addEventListener('abort', abortForShutdown, { once: true })
-      const timer = setTimeout(() => controller.abort(new Error(`timeout:${timeoutMs}ms`)), timeoutMs)
+      const timer = setTimeout(() => controller.abort(new Error(`timeout:${requestTimeoutMs}ms`)), requestTimeoutMs)
       timer.unref?.()
       try {
         const response = await abortable(fetchImpl(url, {
@@ -1203,6 +1204,7 @@ export function createStrictAutoGrabTransport (opts = {}) {
       const { text, record } = await getText({
         host: 'tokyotosho',
         transportMethod: 'searchTokyoTosho',
+        retry: false,
         url,
         payload: searchOpts,
         options: {}

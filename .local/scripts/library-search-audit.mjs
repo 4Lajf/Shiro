@@ -6565,9 +6565,9 @@ function benchmarkSourceStatSealSelftest () {
   }
 }
 
-function nextPending (library, catalog) {
+function nextPending (library, catalog, deferred = new Set()) {
   for (const e of library.entries) {
-    if (!entryTerminal(catalog.entries[String(e.id)])) return e
+    if (!deferred.has(Number(e.id)) && !entryTerminal(catalog.entries[String(e.id)])) return e
   }
   return null
 }
@@ -6785,14 +6785,34 @@ async function main () {
     let done = 0
     let misses = 0
     let oks = 0
+    const deferred = new Set()
     while (done < limit) {
-      const entry = nextPending(lib, catalog)
+      const entry = nextPending(lib, catalog, deferred)
       if (!entry) {
-        console.log('All entries terminal.')
+        console.log(deferred.size ? `Scan finished; ${deferred.size} entries deferred with unresolved evidence.` : 'All entries terminal.')
         break
       }
-      const result = await probeAndSave(entry)
+      let result
+      for (let attempt = 1; attempt <= (args.probeAll ? 3 : 1); attempt++) {
+        try {
+          result = await probeAndSave(entry)
+          if (!retryableProbeStatus(result)) break
+        } catch (error) {
+          if (!args.probeAll || !(error instanceof RetryableUpstreamError)) throw error
+        }
+        if (args.probeAll && attempt < 3) {
+          console.log(`RETRY #${entry.id} in ${attempt * 15}s | evidence unavailable | attempt ${attempt + 1}/3`)
+          await sleep(attempt * 15000)
+        }
+      }
       done++
+      if (args.probeAll && (!result || retryableProbeStatus(result))) {
+        deferred.add(Number(entry.id))
+        misses++
+        flushDerivedViews()
+        console.log(`UNPROVEN #${entry.id} | deferred after 3 attempts; checkpoint remains pending; continuing catalog`)
+        continue
+      }
       if (retryableProbeStatus(result)) {
         console.log(`RETRYABLE_PROBE id=${result.id} status=${result.status}`)
         console.log(`  (retry later) ${result.missClass} for id=${result.id}; checkpoint remains pending`)
