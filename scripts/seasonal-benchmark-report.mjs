@@ -78,6 +78,7 @@ import {
   selectedTorrentV1InfoHash
 } from '../common/modules/seasonal/grab/torrentId.js'
 import { isVideoFilePath } from '../common/modules/anime/videoFiles.js'
+import { CATALOG_REFERENCE_VERSION, CATALOG_REFERENCE_MAX_BYTES, needsCatalogReference, readCatalogReference } from '../common/modules/seasonal/grab/catalogReference.js'
 import { animetoshoRows, mapAnimetoshoRow } from '../electron/src/main/seasonal/animetoshoParse.js'
 import { acquireStrictBenchmarkLock } from '../.local/scripts/strict-benchmark-lock.mjs'
 
@@ -96,7 +97,7 @@ const root = path.resolve(here, '..')
 // has useful diagnostic rows, but it did not execute the production AutoGrab cascade and it
 // cannot substantiate a claim about what the app would actually enqueue.
 const BENCHMARK_SCOPE = 'episode_one_catalog_stress_replay_v1'
-const TARGET_BUILDER_VERSION = 'audit-target-v11'
+const TARGET_BUILDER_VERSION = 'audit-target-v12'
 const TARGET_EVIDENCE_VERSION = 'benchmark-target-evidence-v9'
 const LIBRARY_SCHEMA_VERSION = 'audit-library-v4-certified-mal-universe'
 const TOP_MAL_LIBRARY_SCHEMA_VERSION = 'audit-library-v6-certified-mal-universe'
@@ -1702,7 +1703,7 @@ function seasonalWorkerCollidingVideoFileIndexes (manifest) {
  * A strict certificate must never attribute the renderer's safer static selection to files
  * the worker would actually select.
  */
-function replaySeasonalWorkerFileSelection (manifest, stageIntent, proof, delivery) {
+function replaySeasonalWorkerFileSelection (manifest, stageIntent, proof, delivery, catalogReference) {
   const files = Array.isArray(manifest?.files) ? manifest.files : []
   const videoIndexes = files.flatMap((file, index) =>
     isVideoFilePath(file?.path || file?.name || '') ? [index] : []
@@ -1711,7 +1712,8 @@ function replaySeasonalWorkerFileSelection (manifest, stageIntent, proof, delive
   try {
     selection = seasonalManifestIntentFileSelection(manifest, stageIntent, {
       target: proof?.target,
-      candidate: proof?.candidate
+      candidate: proof?.candidate,
+      catalogReference
     })
   } catch {
     return { ok: false, issues: ['runtime_mapping_worker_file_selection_replay_error'], selectedFileIndexes: [], wholePackFallback: false }
@@ -1757,7 +1759,7 @@ function replaySeasonalWorkerFileSelection (manifest, stageIntent, proof, delive
  * This evidence is recomputed from the immutable target, selected candidate, raw manifest,
  * and exact delivery plan.  It is never inferred from the report host's current media cache.
  */
-function replaySeasonalRuntimeFileMapping (selected, target, manifest, delivery) {
+function replaySeasonalRuntimeFileMapping (selected, target, manifest, delivery, catalogReference) {
   const issues = []
   const targetMediaId = Number(target?.anilistId)
   const targetEpisode = Number(target?.nextEpisode)
@@ -1803,7 +1805,7 @@ function replaySeasonalRuntimeFileMapping (selected, target, manifest, delivery)
     runtimeProof: proof
   }
 
-  const workerSelection = replaySeasonalWorkerFileSelection(manifest, stageIntent, proof, delivery)
+  const workerSelection = replaySeasonalWorkerFileSelection(manifest, stageIntent, proof, delivery, catalogReference)
   issues.push(...workerSelection.issues)
   // Use the post-normalization worker set for mapping/oracle replay even when it differs
   // from the renderer's static plan. The mismatch is independently fail-closed above, but
@@ -1812,7 +1814,8 @@ function replaySeasonalRuntimeFileMapping (selected, target, manifest, delivery)
 
   let mapping
   try {
-    mapping = seasonalManifestTargetFileMappings(manifest, [stageIntent], { selectedFileIndexes })
+    mapping = seasonalManifestTargetFileMappings(manifest, [stageIntent], { selectedFileIndexes,
+      catalogReferences: new Map([[`${targetMediaId}:${targetEpisode}`, catalogReference]]) })
   } catch {
     return { ok: false, issues: [...new Set([...issues, 'runtime_mapping_worker_replay_error'])], proof, mapping: null, perFile: [] }
   }
@@ -1847,7 +1850,7 @@ function replaySeasonalRuntimeFileMapping (selected, target, manifest, delivery)
   const perFile = []
   for (const index of selectedFileIndexes) {
     try {
-      const outcome = verifySeasonalRuntimeFileMapping(proof.candidate, proof.target, manifest, index)
+      const outcome = verifySeasonalRuntimeFileMapping(proof.candidate, proof.target, manifest, index, { catalogReference })
       perFile.push({ index, outcome })
       if (outcome?.verdict !== 'verified') {
         issues.push(`runtime_mapping_file_${index}_${String(outcome?.verdict || 'unavailable')}`)
@@ -3483,6 +3486,7 @@ function replayTargetEvidence (target, libraryEntry = null, {
       (mediaStatus === 'FINISHED' && endLocalDate === runtimeLocalDate)
     const expected = {
       anilistId: Number(media.id),
+      idMal: Number.isSafeInteger(media.idMal) && media.idMal > 0 ? media.idMal : null,
       collidedAliasKeys: expectedCollidedAliasKeys.slice(),
       displayTitle: String(media.title?.romaji || media.title?.english || media.id),
       title: String(media.title?.romaji || '') || null,
@@ -3537,6 +3541,8 @@ function replayTargetEvidence (target, libraryEntry = null, {
     expected.relationSnapshotSha256 = sha256(JSON.stringify(expected.relatedTitles))
 
     if (!sameNullableNumber(runtimeTarget.duration, expected.duration)) add('identity', 'runtime_target_duration_mismatch')
+    if ((runtimeTarget.idMal ?? null) !== expected.idMal) add('identity', 'runtime_target_mal_id_mismatch')
+    if ((target.idMal ?? null) !== expected.idMal) add('identity', 'target_mal_id_mismatch')
     for (const field of ['displayTitle', 'title', 'english', 'enabled', 'behind', 'listStatus']) {
       if (!sameJson(runtimeTarget[field] ?? null, expected[field])) add('identity', `runtime_target_${field}_mismatch`)
     }
@@ -4821,7 +4827,27 @@ for (const entry of entries) {
     else summary.integrity.selectedTorrentEvidenceParseFailureIds.push(id)
     continue
   }
+  const catalogReference = fileRecord.catalogReference ?? null
+  if (catalogReference) {
+    const videoIndexes = fileRecord.manifest.files.flatMap((file, index) => isVideoFilePath(file.path || file.name || '') ? [index] : [])
+    const ordinaryProof = verifyBenchmarkTorrentManifest(selected, effectiveTarget, fileRecord.manifest, { selectedFileIndexes: videoIndexes })
+    const eligible = needsCatalogReference(selected, effectiveTarget, fileRecord.manifest, ordinaryProof)
+    const fetched = catalogReference.status === 'fetched'
+    const shape = fetched ? ['version', 'url', 'status', 'html', 'sha256'] : ['version', 'url', 'status', 'reason']
+    const validBody = fetched
+      ? typeof catalogReference.html === 'string' && Buffer.byteLength(catalogReference.html) <= CATALOG_REFERENCE_MAX_BYTES &&
+        sha256(catalogReference.html) === catalogReference.sha256
+      : catalogReference.status === 'unavailable' && /^(?:http_\d{3}|body_unavailable|too_large|timeout_or_aborted|fetch_failed)$/.test(catalogReference.reason)
+    if (!eligible || !exactObjectKeys(catalogReference, shape) || !validBody ||
+        catalogReference.version !== CATALOG_REFERENCE_VERSION ||
+        readCatalogReference(catalogReference, selected, effectiveTarget, fileRecord.manifest)?.status === 'invalid') {
+      summary.integrity.selectedFileVerificationReplayMismatchIds.push(id)
+      continue
+    }
+  }
   const delivery = seasonalManifestDeliverySelection(effectiveTarget, selected.title || '', fileRecord.manifest, {
+    candidateGuid: selected.guid,
+    catalogReference,
     resolvedEpisode: selected.matchedEpisode,
     fileIndexHints: deliveryFileIndexHintsForCandidate(selected)
   })
@@ -4840,7 +4866,7 @@ for (const entry of entries) {
     summary.integrity.selectedFileDeliveryHintMismatchIds.push(id)
     continue
   }
-  const fileReplay = verifyBenchmarkTorrentManifest(selected, effectiveTarget, fileRecord.manifest, delivery)
+  const fileReplay = verifyBenchmarkTorrentManifest(selected, effectiveTarget, fileRecord.manifest, { ...delivery, catalogReference })
   if (!sameVerificationEvidence(fileRecord.verification, fileReplay)) {
     summary.integrity.selectedFileVerificationReplayMismatchIds.push(id)
     continue
@@ -4872,7 +4898,7 @@ for (const entry of entries) {
   if (postCascadeTransportIssues.length || metadataResolverIssues.length) continue
   if (fileReplay.verdict === 'verified') {
     summary.counts.selectedFileManifestVerified++
-    const runtimeMapping = replaySeasonalRuntimeFileMapping(selected, effectiveTarget, fileRecord.manifest, delivery)
+    const runtimeMapping = replaySeasonalRuntimeFileMapping(selected, effectiveTarget, fileRecord.manifest, delivery, catalogReference)
     if (!runtimeMapping.ok) {
       // The metadata/filename oracle and worker placement answer different questions. A
       // verified release remains a verified picker result even if the worker cannot establish

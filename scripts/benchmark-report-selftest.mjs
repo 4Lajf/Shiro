@@ -54,6 +54,8 @@ import {
 import { writeRelationsArtifact } from '../.local/scripts/strict-relations-artifact.mjs'
 import { strictSearchSourceHealth } from '../.local/scripts/strict-autograb-transport.mjs'
 import { toTorrentFile } from 'parse-torrent'
+import bencode from 'bencode'
+import { CATALOG_REFERENCE_VERSION } from '../common/modules/seasonal/grab/catalogReference.js'
 
 const here = path.dirname(fileURLToPath(import.meta.url))
 const reportPath = path.join(here, 'seasonal-benchmark-report.mjs')
@@ -187,7 +189,7 @@ function strictRunManifest (libraryPath, policy = strictPolicy(), runtimeClock =
     strictAutograbDeliveryScope: 'fresh_isolated_streamed_stage_v1',
     strictAutograbPolicy: policy,
     runtimeClock,
-    targetBuilderVersion: 'audit-target-v11',
+    targetBuilderVersion: 'audit-target-v12',
     targetEvidenceVersion: 'benchmark-target-evidence-v9',
     library: { sha256: librarySha256, entries: library.entries.length, schemaVersion: library.schemaVersion },
     // The ordinary report checks this source shape only with --require-current-source.
@@ -468,7 +470,7 @@ function fixtureTargetSnapshot () {
     }
   }
   const target = {
-    builderVersion: 'audit-target-v11',
+    builderVersion: 'audit-target-v12',
     anilistId: 1,
     collidedAliasKeys: [],
     displayTitle: 'Example Saga Season 2',
@@ -640,7 +642,7 @@ function fixtureRuntimeExtraTargetSnapshot () {
     }
   }
   const target = {
-    builderVersion: 'audit-target-v11',
+    builderVersion: 'audit-target-v12',
     anilistId: 1,
     collidedAliasKeys: [],
     displayTitle: 'Example Saga OVA',
@@ -1477,6 +1479,30 @@ function bindCanonicalExclusion (row, { status, format = null, mediaStatus = nul
 }
 
 /** One fully proven picker row, used to make the report's delivery-proof gate executable. */
+function fixtureCatalogMovieTargetSnapshot () {
+  const target = fixtureTargetSnapshot()
+  const evidence = target.targetEvidence
+  const media = evidence.media
+  Object.assign(media, { idMal: 32281, format: 'MOVIE', episodes: 1, duration: 106,
+    title: { romaji: 'Kimi no Na wa.', english: 'Your Name.', userPreferred: 'Kimi no Na wa.', native: null },
+    relations: { edges: [{ relationType: 'CHARACTER', node: { id: 2, type: 'ANIME', format: 'SPECIAL', episodes: 3,
+      title: { romaji: 'Suntory Promotional Anime' }, synonyms: ['Kimi no Na wa.', 'Your Name.'] } }] } })
+  const mappings = { mappings: { anilist_id: 1 }, titles: {}, episodes: { '1': { episodeNumber: 1 } } }
+  const { searchPriority, matchTitles } = collectTitleSources(media, {}, { mappingTitles: [], localeTitleKeys: [] })
+  const expanded = expandTitleVariants(matchTitles, { forSearch: searchPriority })
+  const relatedTitles = [{ id: 2, nodeType: 'ANIME', relationType: 'CHARACTER', format: 'SPECIAL', episodes: 3, year: null,
+    titles: ['Suntory Promotional Anime', 'Kimi no Na wa.', 'Your Name.'] }]
+  Object.assign(target, { idMal: 32281, title: media.title.romaji, english: media.title.english, displayTitle: media.title.romaji,
+    format: 'MOVIE', episodes: 1, latestAired: 1, duration: 106, seasonHint: null, mappedEpisode: 1, absoluteEpisode: null,
+    rawSearchTitles: ['Kimi no Na wa.', 'Your Name.'], titles: expanded.titles, searchQueries: expanded.searchQueries,
+    searchPriority, relatedTitles, relationSnapshotSha256: sha256(JSON.stringify(relatedTitles)), mappingSha256: sha256(JSON.stringify(mappings)) })
+  Object.assign(evidence.runtimeTarget, { idMal: 32281, title: target.title, english: target.english, displayTitle: target.displayTitle, duration: 106 })
+  evidence.aniZipMapping = mappings
+  evidence.aniZipMappingFetch = targetMappingFetchReceipt(1, mappings)
+  rehashTargetEvidence(target)
+  return target
+}
+
 function reportFileProof (tamper, opts = {}) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'shiru-benchmark-file-proof-'))
   try {
@@ -1484,7 +1510,7 @@ function reportFileProof (tamper, opts = {}) {
       ? fixtureRuntimeExtraTargetSnapshot()
       : opts.runtimeProofRelationTruncation
         ? fixtureRuntimeProofRelationTruncationTargetSnapshot()
-        : fixtureTargetSnapshot()
+        : opts.catalogMovie ? fixtureCatalogMovieTargetSnapshot() : fixtureTargetSnapshot()
     if (opts.topMalLibrary) {
       target.listStatus = 'PLANNING'
       target.progress = 0
@@ -1507,12 +1533,12 @@ function reportFileProof (tamper, opts = {}) {
     fs.writeFileSync(libraryPath, JSON.stringify(library, null, 2))
     const torrentName = opts.runtimeExtraTarget
       ? '[Group] Example Saga OVA Season 2 [1080p]'
-      : '[Group] Example Saga Season 2 [1080p]'
+      : opts.catalogMovie ? '[Group] Kimi no Na wa. [1080p]' : '[Group] Example Saga Season 2 [1080p]'
     const primaryFileName = opts.runtimeExtraTarget
       ? 'Example Saga OVA - 01.mkv'
       : opts.multipleExplicitRuntimeFiles
         ? 'Example Saga S02 - 01 [1080p].mkv'
-        : 'Example Saga S02 - 01.mkv'
+        : opts.catalogMovie ? '[Group] Kimi no Na wa..mkv' : 'Example Saga S02 - 01.mkv'
     const torrentFiles = opts.legacyWorkerFileHashCollision
       ? [{
           length: 700_000_000,
@@ -1554,23 +1580,13 @@ function reportFileProof (tamper, opts = {}) {
     })
     // Derived once from the fixture's immutable `info` dictionary. The report subsequently
     // parses rawTorrent itself, so a drift here turns the ready fixture red immediately.
-    const infoHash = opts.dangerousTorrent
-      ? 'ba31ab6b9b9bc667a911c7058cc1f1da5bc1cea0'
-      : opts.runtimeExtraTarget
-        ? '74e9cb9bb2e309dd629884af6085ec7ec55b5c73'
-        : opts.runtimeProofRelationTruncation
-          ? '87b2e13d87a486f9086e24a7d2429ed46ceac6b2'
-        : opts.legacyWorkerFileHashCollision
-          ? 'b6d7a1427c5054cfe63894eea2c455771b8e96cf'
-        : opts.multipleExplicitRuntimeFiles
-          ? 'cd698a6d7d5e596a70e96257094e6aa937d92904'
-          : '28ac3b9c3a941fb1a34e124419682568ecbcfa5a'
+    const infoHash = createHash('sha1').update(bencode.encode(bencode.decode(rawTorrent).info)).digest('hex')
     const selected = {
       title: opts.runtimeExtraTarget
         ? '[Group] Example Saga OVA Season 2 - 01 [1080p]'
-        : '[Group] Example Saga S02E01 [1080p]',
+        : opts.catalogMovie ? '[Group] Your Name. (Dual Audio) (BD 1080p) | Kimi no Na wa. (v2)' : '[Group] Example Saga S02E01 [1080p]',
       infoHash,
-      guid: infoHash,
+      guid: opts.catalogMovie ? 'https://nyaa.si/view/1426521' : infoHash,
       link: 'https://example.test/download/1.torrent',
       host: 'nyaa',
       group: 'Group',
@@ -1590,7 +1606,7 @@ function reportFileProof (tamper, opts = {}) {
       title: selected.title,
       name: null,
       link: selected.link,
-      guid: selected.infoHash,
+      guid: selected.guid,
       infoHash: selected.infoHash,
       infoHashV1: selected.infoHash,
       host: selected.host,
@@ -1648,7 +1664,13 @@ function reportFileProof (tamper, opts = {}) {
         ...(opts.dangerousTorrent ? [{ path: `${torrentName}/install.exe`, length: 1 }] : [])
       ]
     }
+    const referenceHtml = `<div>Info hash:</div><div><kbd>${infoHash}</kbd></div><a href="/download/1426521.torrent">Torrent</a>` +
+      '<div id="torrent-description">[Kimi no Na wa.](https://myanimelist.net/anime/32281/Kimi_no_Na_wa)</div>'
+    const catalogReference = opts.catalogMovie ? { version: CATALOG_REFERENCE_VERSION, url: selected.guid,
+      status: 'fetched', html: referenceHtml, sha256: sha256(referenceHtml) } : null
     const delivery = seasonalManifestDeliverySelection(target, selected.title, torrentManifest, {
+      candidateGuid: selected.guid,
+      catalogReference,
       resolvedEpisode: selected.matchedEpisode,
       fileIndexHints: deliveryFileIndexHintsForCandidate(selected)
     })
@@ -1659,6 +1681,7 @@ function reportFileProof (tamper, opts = {}) {
     fs.writeFileSync(evidencePath, rawTorrent)
     const fileRecord = {
       version: BENCHMARK_FILE_VERIFIER_VERSION,
+      catalogReference,
       source: 'http_torrent',
       url: selected.link,
       fetchStatus: 'fetched',
@@ -1697,7 +1720,7 @@ function reportFileProof (tamper, opts = {}) {
       deliveryWholePackFallback: delivery.wholePackFallback,
       deliveryUsedFileIndexHint: !!delivery.usedFileIndexHint,
       deliveryFileIndexHintStatus: delivery.fileIndexHintStatus || null,
-      verification: verifyBenchmarkTorrentManifest(selected, target, torrentManifest, delivery)
+      verification: verifyBenchmarkTorrentManifest(selected, target, torrentManifest, { ...delivery, catalogReference })
     }
     const selection = {
       picker: 'cascadeSearch+pickAcceptableRelease',
@@ -1801,6 +1824,36 @@ function reportFileProof (tamper, opts = {}) {
 }
 
 console.log('benchmark report evidence checks')
+
+const catalogReport = reportFileProof(null, { catalogMovie: true })
+if (!catalogReport.frozenEvidenceReady) console.log('Catalog fixture diagnostics:', JSON.stringify(catalogReport.integrity))
+check('a hash-bound MAL description resolves a shared movie alias through report and worker replay', catalogReport.frozenEvidenceReady === true)
+check('catalog page edits without the retained byte digest are rejected', reportFileProof(({ row }) => {
+  row.productionSelection.selectedFileVerification.catalogReference.html += 'edited'
+}, { catalogMovie: true }).integrity.selectedFileVerificationReplayMismatchIds.includes(1))
+check('a rehashed reference to another MAL work cannot retain a movie certificate', reportFileProof(({ row }) => {
+  const reference = row.productionSelection.selectedFileVerification.catalogReference
+  reference.html = reference.html.replace('/anime/32281/', '/anime/100/')
+  reference.sha256 = sha256(reference.html)
+}, { catalogMovie: true }).frozenEvidenceReady === false)
+check('a rehashed reference for another torrent cannot retain a movie certificate', reportFileProof(({ row }) => {
+  const reference = row.productionSelection.selectedFileVerification.catalogReference
+  reference.html = reference.html.replace(row.productionSelection.selected.infoHash, 'b'.repeat(40))
+  reference.sha256 = sha256(reference.html)
+}, { catalogMovie: true }).integrity.selectedFileVerificationReplayMismatchIds.includes(1))
+check('a forged target MAL id is checked against frozen catalog metadata', reportFileProof(({ row }) => {
+  row.targetSnapshot.idMal = 100
+  row.targetSnapshot.targetEvidence.runtimeTarget.idMal = 100
+  rehashTargetEvidence(row.targetSnapshot)
+}, { catalogMovie: true }).integrity.targetIdentityEvidenceMismatchIds.includes(1))
+check('removing catalog evidence cannot leave a shared-alias movie certified', reportFileProof(({ row }) => {
+  delete row.productionSelection.selectedFileVerification.catalogReference
+}, { catalogMovie: true }).frozenEvidenceReady === false)
+
+if (process.argv.includes('--catalog-only')) {
+  if (failures.length) console.error(failures.join('\n'))
+  process.exit(failures.length ? 1 : 0)
+}
 
 check('a complete top-MAL source universe certifies its mapped and explicitly unmapped rows together',
   reportFileProof(null, { topMalLibrary: true, requireMalUniverse: true }).frozenEvidenceReady === true)

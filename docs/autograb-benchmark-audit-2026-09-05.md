@@ -144,3 +144,40 @@ Validation for this pass: 629 seasonal checks plus payload/cache tests, 133 repo
 and the synthetic local-transfer integration passed. The four saved-case replays yielded
 FMAB `[0]` verified, Tokyo Ghoul `[2]` verified, MHA `[5]` verified, and Your Name `[]`
 ambiguous. These are read-only replays, not a live coverage percentage.
+
+## Catalog-reference follow-up after `42793182`
+
+The Your Name ambiguity now has a shared implementation, not a title-specific exception.
+After ordinary file proof fails on shared aliases, a single-video, episode-one MOVIE may
+use one GET to its selected Nyaa listing (six-second deadline, 256 KiB maximum, no redirects).
+The listing's site-owned infohash header and download ID must agree with the selected
+torrent; its uploader description must reference exactly one MAL anime ID, matching the
+target's frozen catalog identity. Comment links, lookalike domains, embedded foreign URLs,
+multiple MAL IDs, and mismatched torrents cannot establish the binding.
+
+This resolves shared-alias ownership only. Wrong sibling, episode, year, dangerous file,
+and other material evidence remains checked. Multi-video packages and TV/special targets
+do not gain this exception. A mismatching MAL reference vetoes delivery.
+
+The downloader obtains its own reference after ordinary proof fails; renderer/cache
+payloads cannot supply one. Concurrent callbacks share one request per frozen proof/run,
+streamed selection waits for that bounded request, and stale responses cannot certify a
+later run. The same evidence is used for unnumbered movie selection and exact-file runtime
+completion mapping.
+
+The production worker's BrowserWindow keeps web security enabled. Its restricted native
+HTTPS adapter fetches only the selected Nyaa page, because that page has no CORS allowance.
+It sends no credentials, follows no redirects, and shares the same deadline and body cap.
+
+The benchmark retains the raw page and its SHA-256 beside the selected-file evidence.
+The report checks the bytes and independently replays the reference parser, delivery
+selector, and normalized worker proof. It also derives the expected MAL ID from the frozen
+catalog row. The console distinguishes this as `selected file + hash-bound MAL identity`.
+
+The real saved MTBB Your Name manifest replays as a single verified file with MAL 32281.
+This is corroborated metadata identity, not a guarantee that the uploader truthfully labeled
+the audiovisual contents; the earlier report limitations still apply.
+
+Validation: 629 seasonal checks plus payload/cache tests, 139 report checks, the local
+transfer integration, and dedicated reference/parser/worker-lifecycle tests passed.
+The native HTTPS adapter also fetched the actual selected Nyaa page successfully.

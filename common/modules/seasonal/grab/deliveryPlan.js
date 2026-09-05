@@ -171,6 +171,7 @@ export function seasonalRuntimeProofForCandidate (target, candidate) {
 
   const snapshot = {
     anilistId: reference.targetMediaId,
+    ...(Number.isSafeInteger(target?.idMal) && target.idMal > 0 ? { idMal: target.idMal } : {}),
     nextEpisode: reference.targetEpisode,
     titles: runtimeProofStrings(target?.titles),
     rawSearchTitles: runtimeProofStrings(target?.rawSearchTitles),
@@ -186,7 +187,8 @@ export function seasonalRuntimeProofForCandidate (target, candidate) {
       ? { episodeNumbering: target.episodeNumbering }
       : {})
   }
-  return { candidate: { title, infoHash }, target: snapshot }
+  const guid = runtimeProofString(candidate?.guid)
+  return { candidate: { title, infoHash, ...(guid ? { guid } : {}) }, target: snapshot }
 }
 
 /**
@@ -541,8 +543,8 @@ export function seasonalManifestIntentFileSelection (manifest, intent, opts = {}
     if (filenameSelection.selectedFileIndexes.length && opts.target && opts.candidate) {
       const verification = verifyBenchmarkTorrentManifest(opts.candidate, opts.target,
         Array.isArray(manifest) ? { files } : manifest,
-        { selectedFileIndexes: filenameSelection.selectedFileIndexes, wholePackFallback: false })
-      if (verification.conflicts.some((conflict) => /(?:^|_)(?:movie_for_tv_target|wrong_named_arc)$/.test(conflict))) {
+        { selectedFileIndexes: filenameSelection.selectedFileIndexes, wholePackFallback: false, catalogReference: opts.catalogReference })
+      if (verification.conflicts.some((conflict) => /(?:^|_)(?:movie_for_tv_target|wrong_named_arc|catalog_reference_wrong_work)$/.test(conflict))) {
         return { selectedFileIndexes: [],
           rejectedFileIndexes: [...new Set([...filenameSelection.rejectedFileIndexes, ...filenameSelection.selectedFileIndexes])],
           selectionVetoed: true, usedFileIndexHint: false, fileIndexHintStatus: hint.fileIndexHintStatus }
@@ -557,7 +559,7 @@ export function seasonalManifestIntentFileSelection (manifest, intent, opts = {}
         Number(opts.target?.nextEpisode) === 1 && opts.candidate) {
       const verification = verifyBenchmarkTorrentManifest(opts.candidate, opts.target,
         Array.isArray(manifest) ? { files } : manifest,
-        { selectedFileIndexes: videoIndexes, wholePackFallback: false })
+        { selectedFileIndexes: videoIndexes, wholePackFallback: false, catalogReference: opts.catalogReference })
       if (verification.verdict === 'verified') {
         return { selectedFileIndexes: videoIndexes, rejectedFileIndexes: [], selectionVetoed: false,
           usedFileIndexHint: false, fileIndexHintStatus: hint.fileIndexHintStatus }
@@ -584,6 +586,7 @@ export function seasonalManifestIntentFileSelection (manifest, intent, opts = {}
   if (hintedStructural.rejectedFileIndexes.length === 0 && target && candidateTitle) {
     const candidate = {
       title: candidateTitle,
+      guid: opts.candidate?.guid,
       // Runtime proofs intentionally retain only a small source snapshot. Reconstruct the
       // pack fact from the immutable manifest/title so a genuinely broad package can use the
       // narrow exact-file sibling exception, while a one-file release cannot borrow it.
@@ -592,6 +595,7 @@ export function seasonalManifestIntentFileSelection (manifest, intent, opts = {}
     }
     const normalizedManifest = Array.isArray(manifest) ? { files } : manifest
     const verification = verifyBenchmarkTorrentManifest(candidate, target, normalizedManifest, {
+      catalogReference: opts.catalogReference,
       selectedFileIndexes: hint.selectedFileIndexes,
       wholePackFallback: false,
       usedFileIndexHint: true,
@@ -644,7 +648,8 @@ export function seasonalManifestDeliverySelection (target, releaseTitle, manifes
   const names = (manifest.files || []).map((file) => String(file?.path || file?.name || ''))
   const intentSelection = seasonalManifestIntentFileSelection(manifest, deliveryPlan, {
     target,
-    candidate: { title: releaseTitle, infoHash: manifest?.infoHash }
+    candidate: { title: releaseTitle, infoHash: manifest?.infoHash, guid: opts.candidateGuid },
+    catalogReference: opts.catalogReference
   })
   const matches = intentSelection.selectedFileIndexes
   const selectionVetoed = intentSelection.selectionVetoed
@@ -722,7 +727,8 @@ export function seasonalManifestTargetFileMappings (manifest, intents, opts = {}
     if (!explicitSelected.length && proof?.target?.format === 'MOVIE' &&
         proof.target.nextEpisode === 1 && videoIndexes.length === 1 && selected.has(videoIndexes[0])) {
       const verification = verifyBenchmarkTorrentManifest(proof.candidate, proof.target,
-        { infoHash: proof.candidate.infoHash, files }, { selectedFileIndexes: videoIndexes })
+        { infoHash: proof.candidate.infoHash, files }, { selectedFileIndexes: videoIndexes,
+          catalogReference: opts.catalogReferences?.get(`${target.targetMediaId}:${target.targetEpisode}`) })
       if (verification.verdict === 'verified') explicitSelected.push(videoIndexes[0])
     }
     if (explicitSelected.length !== 1) {

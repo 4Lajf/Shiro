@@ -20,10 +20,11 @@ import {
 import { allowedSearchEpisodes } from './episodeMapping.js'
 import { isVideoFilePath } from '../../anime/videoFiles.js'
 import { findDangerousTorrentFiles } from '../../torrentSafety.js'
+import { catalogReferenceTarget } from './catalogReference.js'
 
 export const BENCHMARK_VERIFIER_VERSION = 'strict-title-v12'
 /** Proof derived from the immutable `info` dictionary and its actual file list. */
-export const BENCHMARK_FILE_VERIFIER_VERSION = 'strict-file-v13'
+export const BENCHMARK_FILE_VERIFIER_VERSION = 'strict-file-v14'
 /** Raw `.torrent` evidence is retained so reports can re-derive the saved file manifest. */
 export const BENCHMARK_TORRENT_EVIDENCE_VERSION = 'torrent-evidence-v1'
 
@@ -1068,6 +1069,8 @@ function resolvedPackageSiblingConflicts (candidateVerification, manifestVerific
  * @param {{ selectedFileIndexes?: number[], wholePackFallback?: boolean, usedFileIndexHint?: boolean, fileIndexHintStatus?: string | null }} [opts]
  */
 export function verifyBenchmarkTorrentManifest (candidate, target, manifest, opts = {}) {
+  const reference = catalogReferenceTarget(opts.catalogReference, candidate, target, manifest)
+  target = reference.target
   const expectedInfoHash = normalizedInfoHash(candidate?.infoHash)
   const manifestInfoHash = normalizedInfoHash(manifest?.infoHash)
   const files = normalizedManifestFiles(manifest)
@@ -1080,6 +1083,9 @@ export function verifyBenchmarkTorrentManifest (candidate, target, manifest, opt
   const fileIndexHintStatus = String(opts?.fileIndexHintStatus || '').trim() || null
   const conflicts = []
   const uncertainties = []
+
+  if (reference.proof?.status === 'mismatch') conflicts.push('catalog_reference_wrong_work')
+  else if (reference.proof && reference.proof.status !== 'matched') uncertainties.push(`catalog_reference_${reference.proof.status}`)
 
   if (!manifest) {
     return {
@@ -1258,6 +1264,7 @@ export function verifyBenchmarkTorrentManifest (candidate, target, manifest, opt
     version: BENCHMARK_FILE_VERIFIER_VERSION,
     verdict,
     expectedInfoHash,
+    ...(reference.proof ? { catalogReference: reference.proof } : {}),
     manifestInfoHash,
     infoHashMatches: expectedInfoHash && manifestInfoHash ? expectedInfoHash === manifestInfoHash : null,
     manifestName,
@@ -1290,9 +1297,10 @@ export function verifyBenchmarkTorrentManifest (candidate, target, manifest, opt
  * @param {{ infoHash?: string, name?: string, files?: Array<{path?: string, name?: string, length?: number}> } | null | undefined} manifest
  * @param {number} fileIndex
  */
-export function verifySeasonalRuntimeFileMapping (candidate, target, manifest, fileIndex) {
+export function verifySeasonalRuntimeFileMapping (candidate, target, manifest, fileIndex, opts = {}) {
   const index = fileIndex
   const verification = verifyBenchmarkTorrentManifest(candidate, target, manifest, {
+    catalogReference: opts.catalogReference,
     selectedFileIndexes: Number.isInteger(index) ? [index] : [],
     wholePackFallback: false,
     usedFileIndexHint: false

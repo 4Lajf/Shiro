@@ -149,7 +149,9 @@ export function classifyProbeGates (probe) {
     why = `files ${conflicts.join(',') || 'contradicted'}`
   } else if (files === 'pass') {
     outcome = 'certified'
-    why = titleResolution ? 'selected file resolves package sibling conflict' : (title === 'pass' ? 'title + files' : 'files prove delivery')
+    why = pickBlock?.selectedFileVerification?.verification?.catalogReference?.status === 'matched'
+      ? 'selected file + hash-bound MAL identity'
+      : titleResolution ? 'selected file resolves package sibling conflict' : (title === 'pass' ? 'title + files' : 'files prove delivery')
   } else {
     outcome = 'unproven'
     const uncertainties = pickBlock?.selectedFileVerification?.verification?.uncertainties || []

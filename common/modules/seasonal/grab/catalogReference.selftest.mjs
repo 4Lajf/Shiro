@@ -1,0 +1,151 @@
+import assert from 'node:assert/strict'
+import { createHash } from 'node:crypto'
+import { readFileSync } from 'node:fs'
+import { EventEmitter } from 'node:events'
+import { fetchCatalogReferencePage } from '../../../../client/lib/catalogReferenceFetch.js'
+import { CATALOG_REFERENCE_VERSION, CATALOG_REFERENCE_MAX_BYTES, fetchCatalogReference,
+  readCatalogReference, needsCatalogReference, standaloneCatalogReferenceEligible } from './catalogReference.js'
+import { verifyBenchmarkTorrentManifest, verifySeasonalRuntimeFileMapping } from './benchmarkVerifier.js'
+import { seasonalManifestDeliverySelection, seasonalRuntimeProofForCandidate,
+  normalizeSeasonalRuntimeProof, seasonalManifestTargetFileMappings } from './deliveryPlan.js'
+
+const hash = 'a'.repeat(40)
+const candidate = { title: '[MTBB] Your Name. (Dual Audio) (BD 1080p) | Kimi no Na wa. (v2)',
+  infoHash: hash, guid: 'https://nyaa.si/view/1426521' }
+const target = { anilistId: 21519, idMal: 32281, nextEpisode: 1, episodes: 1, latestAired: 1,
+  format: 'MOVIE', year: 2016, titles: ['Kimi no Na wa.', 'Your Name.'], rawSearchTitles: ['Kimi no Na wa.', 'Your Name.'],
+  collidedAliasKeys: ['kiminonawa', 'yourname'], relatedTitles: [{ id: 97962,
+    titles: ['Suntory Minami Alps no Tennen Mizu', 'Kimi no Na wa.', 'Your Name.'] }] }
+const manifest = { infoHash: hash, name: '[MTBB] Kimi no Na wa. (2016) v2 [97681524].mkv', files: [
+  { path: '[MTBB] Kimi no Na wa. (2016) v2 [97681524].mkv', length: 4506431742 }
+] }
+const html = (id = 32281) => `<div>Info hash:</div><div><kbd>${hash}</kbd></div>
+<a href="/download/1426521.torrent">Download Torrent</a>
+<div markdown-text id="torrent-description">[Kimi no Na wa.](https://myanimelist.net/anime/${id}/Kimi_no_Na_wa)&#10;Release notes</div>`
+const receipt = (body = html()) => ({ version: CATALOG_REFERENCE_VERSION, url: candidate.guid,
+  status: 'fetched', html: body, sha256: createHash('sha256').update(body).digest('hex') })
+const reference = receipt()
+const before = verifyBenchmarkTorrentManifest(candidate, target, manifest, { selectedFileIndexes: [0] })
+assert.equal(before.verdict, 'ambiguous')
+assert.equal(needsCatalogReference(candidate, target, manifest, before), true)
+assert.equal(needsCatalogReference(candidate, target, manifest, { ...before, verdict: 'verified' }), false)
+const original = JSON.stringify(target)
+const delivery = seasonalManifestDeliverySelection(target, candidate.title, manifest,
+  { candidateGuid: candidate.guid, catalogReference: reference })
+assert.deepEqual(delivery.selectedFileIndexes, [0])
+assert.equal(verifyBenchmarkTorrentManifest(candidate, target, manifest, { ...delivery, catalogReference: reference }).verdict, 'verified')
+assert.equal(JSON.stringify(target), original, 'Reference proof must not rewrite target metadata')
+const proof = seasonalRuntimeProofForCandidate(target, { ...candidate, catalogReference: reference })
+assert.equal(proof.target.idMal, 32281)
+assert.equal(proof.candidate.guid, candidate.guid)
+assert.equal(proof.candidate.catalogReference, undefined, 'A renderer cannot inject reference evidence into the worker')
+assert.equal(verifySeasonalRuntimeFileMapping(proof.candidate, proof.target, manifest, 0, { catalogReference: reference }).verdict, 'verified')
+const mappings = seasonalManifestTargetFileMappings(manifest, [{ targetMediaId: 21519, targetEpisode: 1,
+  wantedEpisodes: [1], runtimeProof: proof }], { selectedFileIndexes: [0], catalogReferences: new Map([['21519:1', reference]]) })
+assert.deepEqual(mappings.mappings, [{ fileIndex: 0, targetMediaId: 21519, targetEpisode: 1 }])
+
+for (const bad of [receipt(html().replace(hash, 'b'.repeat(40))), { ...reference, url: 'https://nyaa.si/view/2' },
+  { ...reference, url: 'https://nyaa.si.evil.test/view/1426521' }, receipt(html() + html()),
+  receipt(html().replace('/download/1426521.torrent', '/download/2.torrent'))]) {
+  assert.equal(readCatalogReference(bad, candidate, target, manifest).status, 'invalid')
+  assert.notEqual(verifyBenchmarkTorrentManifest(candidate, target, manifest, { selectedFileIndexes: [0], catalogReference: bad }).verdict, 'verified')
+}
+assert.equal(readCatalogReference(receipt(html(100)), candidate, target, manifest).status, 'mismatch')
+assert.equal(verifyBenchmarkTorrentManifest(candidate, target, manifest,
+  { selectedFileIndexes: [0], catalogReference: receipt(html(100)) }).verdict, 'contradicted')
+assert.deepEqual(seasonalManifestDeliverySelection(target, candidate.title,
+  { ...manifest, files: [{ path: 'Kimi no Na wa. - 01.mkv', length: 1000000 }] },
+  { candidateGuid: candidate.guid, catalogReference: receipt(html(100)) }).selectedFileIndexes, [])
+assert.equal(readCatalogReference(receipt(html().replace('Release notes', 'https://myanimelist.net/anime/100/Other')),
+  candidate, target, manifest).status, 'ambiguous')
+const commentOnly = html().replace('https://myanimelist.net/anime/32281/Kimi_no_Na_wa', 'No catalog reference') +
+  '<div id="comments">https://myanimelist.net/anime/32281/Kimi_no_Na_wa</div>'
+assert.equal(readCatalogReference(receipt(commentOnly), candidate, target, manifest).status, 'ambiguous')
+for (const url of ['https://myanimelist.net.evil.test/anime/32281/Kimi_no_Na_wa',
+  'https://evil.test/https://myanimelist.net/anime/32281/Kimi_no_Na_wa',
+  'https://evil.test/?next=https://myanimelist.net/anime/32281/Kimi_no_Na_wa']) {
+  assert.equal(readCatalogReference(receipt(html().replace('https://myanimelist.net/anime/32281/Kimi_no_Na_wa', url)),
+    candidate, target, manifest).status, 'ambiguous', url)
+}
+for (const path of ['Suntory Minami Alps no Tennen Mizu - 01.mkv', 'Kimi no Na wa. - 02.mkv',
+  'Kimi no Na wa. S02E01.mkv', 'Kimi no Na wa. (2000).mkv', 'Opaque.mkv']) {
+  const altered = { ...manifest, files: [{ ...manifest.files[0], path }] }
+  assert.notEqual(verifyBenchmarkTorrentManifest(candidate, target, altered,
+    { selectedFileIndexes: [0], catalogReference: reference }).verdict, 'verified', path)
+}
+for (const changed of [{ ...target, format: 'SPECIAL', episodes: 3 }, { ...target, format: 'TV' },
+  { ...target, idMal: '32281' }, { ...target, idMal: null }]) {
+  assert.equal(needsCatalogReference(candidate, changed, manifest, before), false)
+}
+assert.equal(needsCatalogReference(candidate, target, { ...manifest, files: [...manifest.files, ...manifest.files] }, before), false)
+assert.equal(needsCatalogReference(candidate, target, manifest, { ...before, conflicts: ['wrong_episode'] }), false)
+
+let requests = 0
+const respond = body => {
+  const response = new Response(body, { status: 200 })
+  Object.defineProperty(response, 'url', { value: candidate.guid })
+  return response
+}
+const fetched = await fetchCatalogReference(candidate, { fetchImpl: async (url, init) => {
+  requests++
+  assert.equal(url, candidate.guid)
+  assert.equal(init.redirect, 'error')
+  return respond(html())
+} })
+assert.equal(requests, 1)
+assert.equal(fetched.sha256, reference.sha256)
+assert.equal(fetched.html, reference.html)
+const bom = await fetchCatalogReference(candidate, { fetchImpl: async () => respond('\ufeff' + html()) })
+assert.equal(createHash('sha256').update(bom.html).digest('hex'), bom.sha256, 'Preserve raw UTF-8 evidence, including a BOM')
+assert.equal((await fetchCatalogReference(candidate, { fetchImpl: async () => respond('x'.repeat(CATALOG_REFERENCE_MAX_BYTES + 1)) })).reason, 'too_large')
+assert.equal(await fetchCatalogReference({ ...candidate, guid: 'http://localhost/private' }), null)
+await assert.rejects(fetchCatalogReferencePage('https://example.test/private'), /Invalid catalog reference URL/)
+const controller = new AbortController()
+controller.abort()
+assert.equal((await fetchCatalogReference(candidate, { signal: controller.signal, fetchImpl: async (_, init) => {
+  init.signal.throwIfAborted()
+} })).reason, 'timeout_or_aborted')
+
+// Exercise the actual worker method without constructing a desktop client or opening
+// network discovery. Its shared proof normalizer and oracle are real; only fetch is mocked.
+const workerSource = readFileSync(new URL('../../../../client/core/webtorrent.js', import.meta.url), 'utf8')
+const method = workerSource.match(/  seasonalCatalogReferences \(torrent\) \{[\s\S]*?\n  \}/)?.[0]
+assert.ok(method)
+const Worker = new Function('normalizeStoredDeliveryIntents', 'normalizedSeasonalProofBinding',
+  'normalizeSeasonalRuntimeProof', 'verifyBenchmarkTorrentManifest', 'needsCatalogReference', 'fetchCatalogReference', 'videoRx', 'debug', 'standaloneCatalogReferenceEligible', 'fetchCatalogReferencePage',
+  `return class { ${method} }`)(value => value, value => value, normalizeSeasonalRuntimeProof,
+  verifyBenchmarkTorrentManifest, needsCatalogReference, fetchCatalogReference, /\.mkv$/i, () => {}, standaloneCatalogReferenceEligible,
+  (...args) => globalThis.fetch(...args))
+const previousFetch = globalThis.fetch
+try {
+  let finish
+  requests = 0
+  globalThis.fetch = async () => { requests++; return await new Promise(resolve => { finish = () => resolve(respond(html())) }) }
+  const worker = new Worker()
+  worker.seasonalProofSessionId = 'session-test'
+  worker.settings = { torrentStreamedDownload: true }
+  let reselections = 0
+  worker.selectWantedFiles = () => { reselections++ }
+  const torrent = Object.assign(new EventEmitter(), manifest, {
+    _seasonalProofSessionId: 'session-test', _seasonalProofRunId: 'run-test',
+    _seasonalDeliveryIntents: [{ targetMediaId: 21519, targetEpisode: 1, wantedEpisodes: [1], runtimeProof: proof,
+      _seasonalProofBinding: { sessionId: 'session-test', runId: 'run-test' } }]
+  })
+  assert.equal(worker.seasonalCatalogReferences(torrent).pending, true)
+  assert.equal(worker.seasonalCatalogReferences(torrent).pending, true)
+  assert.equal(requests, 1, 'Concurrent selection/completion callbacks share one bounded request')
+  finish()
+  for (let i = 0; i < 100 && !reselections; i++) await new Promise(resolve => setTimeout(resolve, 5))
+  assert.equal(reselections, 1)
+  assert.equal(worker.seasonalCatalogReferences(torrent).references.get('21519:1').status, 'fetched')
+  assert.equal(requests, 1)
+  delete torrent._seasonalCatalogReferences
+  assert.equal(worker.seasonalCatalogReferences(torrent).pending, true)
+  torrent._seasonalProofRunId = 'different-run'
+  finish()
+  await new Promise(resolve => setTimeout(resolve, 20))
+  assert.equal(reselections, 1, 'A stale response cannot reselect or certify a new proof run')
+  assert.equal(worker.seasonalCatalogReferences(torrent).references.size, 0)
+} finally { globalThis.fetch = previousFetch }
+
+console.log('Catalog reference tests passed: hash/URL/MAL binding, negative identities, bounded fetch, runtime mapping, deduplication and stale-run isolation.')

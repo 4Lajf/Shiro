@@ -338,7 +338,7 @@ const STRICT_CATALOG_STRESS_WORKLOAD = Object.freeze({
   cascade: 'serial_non_modal',
   content: 'all_including_hentai'
 })
-const TARGET_BUILDER_VERSION = 'audit-target-v11'
+const TARGET_BUILDER_VERSION = 'audit-target-v12'
 // Relation node type is required to distinguish anime siblings from source material.
 // A benchmark must never quietly reuse an export that predates that fact.
 const LIBRARY_SCHEMA_VERSION = 'audit-library-v4-certified-mal-universe'
@@ -3013,13 +3013,25 @@ async function verifySelectedTorrentFiles (selected, target, {
   const fetched = dry
     ? { source: 'none', url: null, fetchStatus: 'not_fetched_dry', fetchReason: 'dry_run', manifest: null, manifestSha256: null }
     : await fetchSelectedTorrentManifest(selected, progressDir, { fetchImpl })
+  const { standaloneCatalogReferenceEligible, needsCatalogReference, fetchCatalogReference } = await import('../../common/modules/seasonal/grab/catalogReference.js')
+  const { isVideoFilePath } = await import('../../common/modules/anime/videoFiles.js')
+  const videoIndexes = (fetched.manifest?.files || []).flatMap((file, index) => isVideoFilePath(file.path || file.name || '') ? [index] : [])
+  const ordinaryProof = standaloneCatalogReferenceEligible(selected, target, fetched.manifest)
+    ? verifyBenchmarkTorrentManifest(selected, target, fetched.manifest, { selectedFileIndexes: videoIndexes })
+    : null
+  const catalogReference = !dry && needsCatalogReference(selected, target, fetched.manifest, ordinaryProof)
+    ? await fetchCatalogReference(selected, { fetchImpl })
+    : null
   const delivery = seasonalManifestDeliverySelection(target, selected?.title || '', fetched.manifest, {
+    candidateGuid: selected?.guid,
+    catalogReference,
     resolvedEpisode: selected?.matchedEpisode,
     fileIndexHints: deliveryFileIndexHintsForCandidate(selected)
   })
   return {
     version: BENCHMARK_FILE_VERIFIER_VERSION,
     source: fetched.source,
+    catalogReference,
     url: fetched.url,
     fetchStatus: fetched.fetchStatus,
     fetchReason: fetched.fetchReason,
@@ -3050,7 +3062,7 @@ async function verifySelectedTorrentFiles (selected, target, {
     deliveryWholePackFallback: delivery.wholePackFallback,
     deliveryUsedFileIndexHint: !!delivery.usedFileIndexHint,
     deliveryFileIndexHintStatus: delivery.fileIndexHintStatus || null,
-    verification: verifyBenchmarkTorrentManifest(selected, target, fetched.manifest, delivery)
+    verification: verifyBenchmarkTorrentManifest(selected, target, fetched.manifest, { ...delivery, catalogReference })
   }
 }
 
@@ -3273,6 +3285,7 @@ function benchmarkTargetEvidence (
     // with the frozen source row lets the report prove that size and unattended policy did
     // not drift between the cascade and later certification.
     runtimeTarget: {
+      idMal: target?.idMal ?? null,
       // These canonical title fallbacks are read directly by the cascade (SeaDex/parent
       // stems) and the resolver. They are derivable from the frozen media row, but recording
       // the exact values makes a report reject any drift in that otherwise easy-to-miss path.
@@ -3445,6 +3458,7 @@ function buildTarget (entry, mappings, episode, {
   const frozenEvaluationYear = Number(dateInTimeZone(frozenRankingNow, airingTimeZone).slice(0, 4))
   return {
     anilistId: entry.id,
+    idMal: Number.isSafeInteger(entry.idMal) && entry.idMal > 0 ? entry.idMal : null,
     collidedAliasKeys: Array.isArray(collidedAliasKeys) ? collidedAliasKeys.slice() : [],
     titles: expanded.titles,
     searchQueries,
@@ -3519,6 +3533,7 @@ function benchmarkTargetSnapshot (target, mappings, parentMappings = null, {
   return {
     builderVersion: TARGET_BUILDER_VERSION,
     anilistId: target.anilistId,
+    idMal: target.idMal ?? null,
     collidedAliasKeys: Array.isArray(target.collidedAliasKeys) ? target.collidedAliasKeys.slice() : [],
     displayTitle: target.displayTitle ?? null,
     title: target.title ?? null,
@@ -6321,6 +6336,7 @@ const BENCHMARK_COMMON_SOURCE_FILES = [
   'common/modules/seasonal/grab/curatedSize.js',
   'common/modules/seasonal/grab/deliveryPlan.js',
   'common/modules/seasonal/grab/benchmarkVerifier.js',
+  'common/modules/seasonal/grab/catalogReference.js',
   // `verifyBenchmarkTorrentManifest` replays the worker's all-files executable/script veto.
   // A source change here changes whether a selected torrent can be certified.
   'common/modules/torrentSafety.js',
@@ -6343,7 +6359,8 @@ const BENCHMARK_COMMON_SOURCE_FILES = [
   'electron/src/main/seasonal/tsukihimeParse.js',
   'common/modules/bridge.js',
   'electron/src/preload/preload.js',
-  'client/core/webtorrent.js'
+  'client/core/webtorrent.js',
+  'client/lib/catalogReferenceFetch.js'
 ]
 
 function benchmarkCorpusSourceFiles (library) {
