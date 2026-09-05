@@ -185,6 +185,7 @@ import {
   anchoredEpisodePhrases,
   chunkPhraseQueries,
   parentSeasonTitles,
+  buildBaselineOrQuery,
   buildBaselineOrSearchSpecs,
   extrasParentTitles,
   extrasKindFromTitles,
@@ -13399,6 +13400,18 @@ ok('provider paths and shared swarms cannot bypass a seasonal selection veto', (
   assert.equal(siblingHint.fileIndexHintStatus, 'unsafe_provider_path')
   assert.equal(siblingHint.providerHintRejected, true)
 
+  // Rejecting a provider's wrong-season path must still check the ordinary
+  // fallback. A correctly numbered zero-length video is not deliverable.
+  const brokenFallback = seasonalManifestDeliverySelection(target, candidate, {
+    ...manifest,
+    files: manifest.files.map((file, index) => index === 1 ? { ...file, length: 0 } : file)
+  }, {
+    fileIndexHints: [{ index: 1, path: seasonTwo, source: 'torrentio' }]
+  })
+  assert.deepEqual(brokenFallback.selectedFileIndexes, [])
+  assert.equal(brokenFallback.selectionVetoed, true)
+  assert.equal(brokenFallback.providerHintRejected, true)
+
   // If neither the unsafe provider path nor ordinary matching can supply a target file, the
   // intent explicitly vetoes whole-pack fallback. A second, merely unparseable intent cannot
   // override that veto when both requests share one torrent.
@@ -13721,6 +13734,62 @@ await okAsync('AutoGrab actually uses paced concurrent breadth and keeps the sam
     appSettings.value = previousSettings
     resetHostBreakers()
   }
+})
+
+await okAsync('a sibling episode batch cannot borrow the parent target through its range', async () => {
+  const target = tgt({ titles: ['Naruto'], rawSearchTitles: ['Naruto'], format: 'TV',
+    episodes: 220, latestAired: 220, nextEpisode: 1, seasonHint: 1,
+    relatedTitles: [{ id: 1735, titles: ['Naruto Shippuden', 'Naruto Shippuuden'] }] })
+  const title = 'Naruto Shippuden 001-250 1080p AV1 BD+WEB Dual Audio'
+  assert.equal((await resolveReleaseToTarget(await parseReleaseTitle(title), target,
+    { host: 'nyaa', releaseTitle: title })).reason, 'wrong_sibling')
+  const withExtras = 'Naruto Shippuden 001-250 + OVAs 1080p'
+  assert.equal((await resolveReleaseToTarget(await parseReleaseTitle(withExtras), target,
+    { host: 'nyaa', releaseTitle: withExtras })).reason, 'wrong_sibling')
+  const manifest = { infoHash: 'a'.repeat(40), files: [{ path: 'Naruto Shippuden - 01.mkv', length: 1000 }] }
+  assert.deepEqual(seasonalManifestDeliverySelection(target, title, manifest, { resolvedEpisode: 1 }).selectedFileIndexes, [])
+})
+
+ok('mapped batch delivery and runtime completion use one proven file and reject competing numbers', () => {
+  const target = tgt({ anilistId: 123, titles: ['Example Saga Season 2'], rawSearchTitles: ['Example Saga Season 2'],
+    format: 'TV', seasonHint: 2, nextEpisode: 1, absoluteEpisode: 26, mappedEpisode: 1,
+    episodes: 12, latestAired: 12 })
+  const candidate = { title: '[Group] Example Saga S2 (BD 1080p)', infoHash: 'a'.repeat(40) }
+  const manifest = { infoHash: candidate.infoHash, name: candidate.title,
+    files: [26, 27].map(ep => ({ path: `${candidate.title}/[Group] Example Saga - ${ep}.mkv`, length: 1000 })) }
+  const selection = seasonalManifestDeliverySelection(target, candidate.title, manifest, { resolvedEpisode: 1 })
+  assert.deepEqual(selection.selectedFileIndexes, [0])
+  assert.equal(verifyBenchmarkTorrentManifest(candidate, target, manifest, selection).verdict, 'verified')
+  const intent = { ...selection.deliveryPlan, targetMediaId: 123, targetEpisode: 1,
+    runtimeProof: seasonalRuntimeProofForCandidate(target, candidate) }
+  assert.deepEqual(seasonalManifestTargetFileMappings(manifest, [intent], { selectedFileIndexes: [0] }).mappings,
+    [{ fileIndex: 0, targetMediaId: 123, targetEpisode: 1 }])
+  assert.deepEqual(seasonalManifestDeliverySelection(target, candidate.title,
+    { ...manifest, files: [manifest.files[1]] }, { resolvedEpisode: 1 }).selectedFileIndexes, [])
+  const conflicting = { ...manifest, files: [{ path: 'Example Saga S03/Example Saga - 26.mkv', length: 1000 }] }
+  assert.deepEqual(seasonalManifestDeliverySelection(target, candidate.title, conflicting, { resolvedEpisode: 1 }).selectedFileIndexes, [])
+  const ambiguous = { ...manifest, files: [...manifest.files, { path: `${candidate.title}/Example Saga - 13.mkv`, length: 1000 }] }
+  assert.deepEqual(seasonalManifestDeliverySelection({ ...target, mappedEpisode: 13 }, candidate.title,
+    ambiguous, { resolvedEpisode: 1 }).selectedFileIndexes, [])
+})
+
+ok('episode title files inherit literal folder identity but unrelated works do not', () => {
+  const target = tgt({ titles: ['Steins;Gate'], rawSearchTitles: ['Steins;Gate'], format: 'TV', seasonHint: 1, nextEpisode: 1 })
+  const candidate = { title: 'Steins;Gate S01 [Dual Audio Eng AC3 5.1 + Jap AAC]', infoHash: 'a'.repeat(40) }
+  const verify = path => verifyBenchmarkTorrentManifest(candidate, target,
+    { infoHash: candidate.infoHash, name: 'Steins;Gate S01', files: [{ path, length: 1000 }] }, { selectedFileIndexes: [0] })
+  assert.equal(verify('Steins;Gate S01/S01E01 - Turning Point.mkv').verdict, 'verified')
+  assert.notEqual(verify('Steins;Gate S01/S01E02 - Turning Point.mkv').verdict, 'verified')
+  assert.notEqual(verify('Steins;Gate S02/S01E01 - Turning Point.mkv').verdict, 'verified')
+  assert.notEqual(verify('Steins;Gate S01/Unrelated Work - 01.mkv').verdict, 'verified')
+  assert.deepEqual(seasonalWantedFileSelection(['AnimeRG Sample/Sample - 01.mkv', 'Naruto Shippuden - 001.mkv'], [1]).selectedFileIndexes, [1])
+})
+
+ok('provider OR phrases are deduplicated after query-operator stripping', () => {
+  const query = buildBaselineOrQuery(['Example Saga', 'Example Saga', 'Example (Saga)'])
+  const phrases = query.q.match(/"[^"]+"/g) || []
+  assert.ok(phrases.length)
+  assert.equal(new Set(phrases.map(value => value.toLowerCase())).size, phrases.length)
 })
 
 console.log(`\n${passed} assertions passed`)

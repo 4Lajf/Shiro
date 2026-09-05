@@ -119,7 +119,8 @@ const CONTENT_EXTRA_TOKEN_RE =
  * @param {string} sourceTitle
  */
 export function isJunkExtraTitle (sourceTitle) {
-  return JUNK_EXTRA_RE.test(String(sourceTitle || ''))
+  const title = String(sourceTitle || '')
+  return JUNK_EXTRA_RE.test(title) || /(?:^|[\\/])(?:[^\\/]*\s)?samples?(?:[\\/]|\s*[-_.]\s*\d)/i.test(title)
 }
 
 /**

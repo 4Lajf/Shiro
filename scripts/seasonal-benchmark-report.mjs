@@ -2694,7 +2694,8 @@ function strictCandidatePoolTraceIssues (replay, targetId) {
   )
   const target = Number(targetId)
   const seadexRequests = requests.filter((request) => {
-    if (!isRecord(request) || request.ok !== true || request.skipped || request.host !== 'seadex' ||
+    if (!isRecord(request) || request.ok !== true || request.skipped ||
+        !['seadex', 'releases.moe'].includes(request.host) ||
         request.method !== 'GET' || request.source !== 'cascade_runtime_input' ||
         request.transportMethod !== 'globalFetch' || request.runtimeInput?.kind !== 'seadex_api' ||
         request.runtimeInput?.binding !== 'strict_cascade_run' ||

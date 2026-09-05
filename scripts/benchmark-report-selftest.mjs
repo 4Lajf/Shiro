@@ -884,7 +884,8 @@ function bindSeadexCandidate (row, { sourceAnilistId = 1, requestTargetId = 1, d
   const makeRequest = () => {
     const request = JSON.parse(JSON.stringify(transport.requests[0]))
     request.id = transport.requests.length + 1
-    request.host = 'seadex'
+    // globalFetch records the URL hostname, unlike named provider bridge calls.
+    request.host = 'releases.moe'
     request.method = 'GET'
     request.transportMethod = 'globalFetch'
     request.url = `https://releases.moe/api/collections/entries/records?expand=trs&filter=alID=${requestTargetId}&perPage=50`
@@ -2687,6 +2688,16 @@ check('a SeaDex candidate binds its target id to one exact traced API request',
   reportFileProof(({ row }) => {
     bindSeadexCandidate(row)
   }).frozenEvidenceReady === true)
+
+check('a SeaDex candidate accepts the historical logical provider host',
+  reportFileProof(({ row }) => {
+    bindSeadexCandidate(row).request.host = 'seadex'
+  }).frozenEvidenceReady === true)
+
+check('a SeaDex candidate cannot bind an unrelated transport host',
+  reportFileProof(({ row }) => {
+    bindSeadexCandidate(row).request.host = 'unrelated.example'
+  }).integrity.strictReplayCandidatePoolTraceMismatchIds.includes(1))
 
 check('a SeaDex candidate cannot omit its source AniList id',
   (() => {

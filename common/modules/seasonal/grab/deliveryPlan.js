@@ -529,6 +529,11 @@ export function manifestFileIndexHintSelection (manifest, hints) {
  */
 export function seasonalManifestIntentFileSelection (manifest, intent, opts = {}) {
   const files = Array.isArray(manifest) ? manifest : (manifest?.files || [])
+  if (opts.candidate) {
+    opts = { ...opts, candidate: { ...opts.candidate,
+      isPack: !!opts.candidate.isPack || !!releaseSeasonSpan(opts.candidate.title || '') ||
+        files.filter(file => isVideoFilePath(file?.path || file?.name || '')).length > 1 } }
+  }
   const names = files.map((file) => String(file?.path || file?.name || ''))
   const selectionOpts = {
     extrasTarget: !!intent?.extrasTarget,
@@ -544,10 +549,34 @@ export function seasonalManifestIntentFileSelection (manifest, intent, opts = {}
       const verification = verifyBenchmarkTorrentManifest(opts.candidate, opts.target,
         Array.isArray(manifest) ? { files } : manifest,
         { selectedFileIndexes: filenameSelection.selectedFileIndexes, wholePackFallback: false, catalogReference: opts.catalogReference })
-      if (verification.conflicts.some((conflict) => /(?:^|_)(?:movie_for_tv_target|wrong_named_arc|catalog_reference_wrong_work)$/.test(conflict))) {
+      const contradicts = verification.conflicts.some(conflict => {
+        // Path-only callers do not have torrent metadata yet. Missing metadata
+        // is not a work contradiction; supplied malformed metadata still vetoes.
+        if (conflict === 'manifest_infohash_invalid' && !opts.candidate.infoHash && !manifest?.infoHash) return false
+        if (conflict === 'delivery_selected_video_has_invalid_length' &&
+            filenameSelection.selectedFileIndexes.every(index => files[index]?.length == null)) return false
+        return true
+      })
+      if (contradicts) {
         return { selectedFileIndexes: [],
           rejectedFileIndexes: [...new Set([...filenameSelection.rejectedFileIndexes, ...filenameSelection.selectedFileIndexes])],
           selectionVetoed: true, usedFileIndexHint: false, fileIndexHintStatus: hint.fileIndexHintStatus }
+      }
+    }
+    // The resolver reports the catalog episode, which need not be the number
+    // printed inside a batch. Try frozen mapping alternatives only when the
+    // original intent found nothing, and require one independently proven file.
+    if (!filenameSelection.selectedFileIndexes.length && opts.target && opts.candidate && !intent?.extrasTarget) {
+      const alternatives = [opts.target.mappedEpisode, opts.target.absoluteEpisode, opts.target.tvSlotEpisode]
+        .filter(value => Number.isInteger(value) && value > 0 && !wantedEpisodes.includes(value))
+      const mapped = seasonalWantedFileSelection(names, alternatives, selectionOpts)
+      if (mapped.selectedFileIndexes.length === 1) {
+        const verification = verifyBenchmarkTorrentManifest(opts.candidate, opts.target,
+          Array.isArray(manifest) ? { files } : manifest,
+          { selectedFileIndexes: mapped.selectedFileIndexes, wholePackFallback: false, catalogReference: opts.catalogReference })
+        if (verification.verdict === 'verified') {
+          return { ...mapped, selectionVetoed: false, usedFileIndexHint: false, fileIndexHintStatus: hint.fileIndexHintStatus }
+        }
       }
     }
     // Films commonly have no episode label. Select a sole video only when the
@@ -613,7 +642,10 @@ export function seasonalManifestIntentFileSelection (manifest, intent, opts = {}
     }
   }
 
-  const filenameSelection = seasonalWantedFileSelection(names, wantedEpisodes, selectionOpts)
+  // Reuse the complete ordinary path, including oracle vetoes and verified mapped
+  // episode/movie recovery. A rejected hint must not bypass those checks.
+  const filenameSelection = seasonalManifestIntentFileSelection(manifest,
+    { ...intent, fileIndexHints: [] }, opts)
   return {
     ...filenameSelection,
     // A rejected explicit provider path is positive contrary evidence even if its numbering
@@ -720,16 +752,18 @@ export function seasonalManifestTargetFileMappings (manifest, intents, opts = {}
       const episodes = episodesFromFileName(names[index])
       return episodes.some((episode) => wanted.includes(episode))
     })
-    // The same verified standalone-film exception used for selection also needs a
-    // target mapping; otherwise an unnumbered film downloads but never becomes ready.
+    // Replay verified mapping/movie recovery with the same catalog evidence used
+    // for selection, so a delivered file can become ready without a second policy.
     const proof = normalizeSeasonalRuntimeProof(intent?.runtimeProof, target)
-    const videoIndexes = names.flatMap((name, index) => isVideoFilePath(name) ? [index] : [])
-    if (!explicitSelected.length && proof?.target?.format === 'MOVIE' &&
-        proof.target.nextEpisode === 1 && videoIndexes.length === 1 && selected.has(videoIndexes[0])) {
-      const verification = verifyBenchmarkTorrentManifest(proof.candidate, proof.target,
-        { infoHash: proof.candidate.infoHash, files }, { selectedFileIndexes: videoIndexes,
-          catalogReference: opts.catalogReferences?.get(`${target.targetMediaId}:${target.targetEpisode}`) })
-      if (verification.verdict === 'verified') explicitSelected.push(videoIndexes[0])
+    if (!explicitSelected.length && proof) {
+      const catalogReference = opts.catalogReferences?.get(`${target.targetMediaId}:${target.targetEpisode}`)
+      const mapped = seasonalManifestIntentFileSelection({ infoHash: proof.candidate.infoHash, files }, intent,
+        { target: proof.target, candidate: proof.candidate, catalogReference })
+      if (mapped.selectedFileIndexes.length === 1 && selected.has(mapped.selectedFileIndexes[0])) {
+        const verification = verifyBenchmarkTorrentManifest(proof.candidate, proof.target,
+          { infoHash: proof.candidate.infoHash, files }, { selectedFileIndexes: mapped.selectedFileIndexes, catalogReference })
+        if (verification.verdict === 'verified') explicitSelected.push(mapped.selectedFileIndexes[0])
+      }
     }
     if (explicitSelected.length !== 1) {
       suppressed.push({

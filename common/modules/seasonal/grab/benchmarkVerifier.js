@@ -22,9 +22,9 @@ import { isVideoFilePath } from '../../anime/videoFiles.js'
 import { findDangerousTorrentFiles } from '../../torrentSafety.js'
 import { catalogReferenceTarget } from './catalogReference.js'
 
-export const BENCHMARK_VERIFIER_VERSION = 'strict-title-v12'
+export const BENCHMARK_VERIFIER_VERSION = 'strict-title-v13'
 /** Proof derived from the immutable `info` dictionary and its actual file list. */
-export const BENCHMARK_FILE_VERIFIER_VERSION = 'strict-file-v14'
+export const BENCHMARK_FILE_VERIFIER_VERSION = 'strict-file-v15'
 /** Raw `.torrent` evidence is retained so reports can re-derive the saved file manifest. */
 export const BENCHMARK_TORRENT_EVIDENCE_VERSION = 'torrent-evidence-v1'
 
@@ -68,7 +68,13 @@ function targetAliases (target) {
     const key = foldAlnum(title)
     if (!key || seen.has(key)) continue
     seen.add(key)
-    const body = stripSeasonWords(title).body || title
+    let body = stripSeasonWords(title).body || title
+    // A bare sequel digit is season syntax only with a frozen season fact and
+    // another literal catalog alias spelling that season explicitly.
+    const season = Number(target?.seasonHint)
+    if (body === title && season > 1 && raw.some(value => stripSeasonWords(value).season === season)) {
+      body = title.replace(new RegExp(`\\s+${season}$`), '').trim()
+    }
     const bodyKey = foldAlnum(body)
     out.push({ title, key, body, bodyKey, strong: isStrongAlias(title), bodyStrong: isStrongAlias(body) })
   }
@@ -131,6 +137,7 @@ function releaseIdentityHeadline (releaseTitle) {
   // their leading episode and leaves a fake subtitle such as `~13` behind.
   return stripReleaseNoise(String(releaseTitle || '')
     .replace(/\(((?:19|20)\d{2})\)/g, '$1')
+    .replace(/\s+\d{1,3}[-~–—]\d{1,3}(?:v\d+)?(?=\s*(?:[[(]|$))/gi, ' ')
     .replace(/\s[-–—]\s*\d{1,3}\s*[-~–—]\s*\d{1,3}(?:v\d+)?\b/gi, ' '))
     .replace(/\bv\d+\s*$/i, ' ')
     .replace(/\bS\d{1,2}(?:E\d{1,3})?\b/gi, ' ')
@@ -181,13 +188,14 @@ const TECHNICAL_BRACKET_TOKEN = /^(?:\d{3,4}p|\d{1,2}bit|\d+(?:\.\d+)?|bd|bdrip|
 function isTechnicalBracketContent (value) {
   const text = String(value || '').trim()
   if (!text) return true
+  if (/^(?:complete\s+series|episodes?)\s+\d{1,4}\s*[-~–—]\s*\d{1,4}$/i.test(text)) return true
   if (/^\d{3,4}\s*[x×]\s*\d{3,4}$/i.test(text)) return true
   // Scene file names commonly end with an eight-character CRC (`[AB5B4E86]`). It commits
   // to neither show nor season, so treating it as a hidden work title made a manifest's
   // exact `Show S01E01` path needlessly ambiguous.
   if (/^[a-f0-9]{8}$/i.test(text)) return true
   const tokens = text.match(/[\p{L}\p{N}.]+/gu) || []
-  return tokens.length > 0 && tokens.every((token) => TECHNICAL_BRACKET_TOKEN.test(token))
+  return tokens.length > 0 && tokens.every((token) => TECHNICAL_BRACKET_TOKEN.test(token) || /^jap$/i.test(token))
 }
 
 // A package listing its contents does not assert that every file is an OVA. Keep this
@@ -945,17 +953,43 @@ function verifyManifestFilePath (path, target, infoHash, opts = {}) {
   const basenameVerification = basename !== fullPath
     ? verifyBenchmarkCandidate({ title: basename, isPack: false, infoHash: infoHash || undefined }, target, opts)
     : null
-  const readings = [pathVerification, basenameVerification].filter(Boolean)
   const localSeason = pathLocalSeasonVerification(fullPath, target)
+  // A season folder and its file carry complementary facts. Read them together
+  // only when the basename is the same literal series base or conventional SxxExx
+  // episode-title syntax; an arbitrary different work cannot borrow the folder.
+  const parent = fullPath.split('/').slice(0, -1).at(-1)
+  const parentIdentity = parent && titleEvidence(parent, target)
+  const basenameKey = releaseIdentityKeyForTarget(basename, target)
+  const sameBase = targetAliases(target).some(alias => alias.bodyStrong &&
+    basenameKey === identityKeyForTarget(alias.body, target))
+  const episodeTitle = /^S\d{1,2}E\d{1,3}\s*[-–—]\s+.+\.(?:mkv|mp4|webm)$/i.test(basename)
+  const fileEpisode = statedEpisode(basename, target)
+  const contextualVerification = parentIdentity && (sameBase || episodeTitle) && Number.isInteger(fileEpisode)
+    ? verifyBenchmarkCandidate({ title: `${parent} - ${fileEpisode}.mkv`, isPack: false, infoHash }, target, opts)
+    : null
+  const readings = [pathVerification, basenameVerification, contextualVerification].filter(Boolean)
   const conflicts = [...new Set([
     ...readings.flatMap((reading) => reading.conflicts || []),
     ...localSeason.conflicts
   ])]
+  // A sample is affirmative evidence of a preview, even when its series and episode
+  // labels are otherwise exact. Keep title-owned words (e.g. Shomin Sample) intact;
+  // only an additional sample label in the immutable path vetoes full-episode proof.
+  const sampleContext = fullPath.split('/').some((segment) => {
+    let remaining = segment
+    for (const title of allTargetTitles(target).filter((title) => /\bsamples?\b/i.test(title))) {
+      const escaped = title.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+      remaining = remaining.replace(new RegExp(escaped, 'gi'), ' ')
+    }
+    return /\bsamples?\b/i.test(remaining)
+  })
+  if (sampleContext) conflicts.push('sample_instead_of_episode')
   const pathContext = unaccountedPathContextIdentity(fullPath, target, opts)
   const uncertainties = [...new Set([
     ...readings.flatMap((reading) => (reading.uncertainties || []).filter((warning) =>
-      !(reading === pathVerification && basenameVerification?.verdict === 'verified' &&
-        warning === 'unproven_missing_release_season'))),
+      !(warning === 'unproven_missing_release_season' &&
+        ((reading === pathVerification && basenameVerification?.verdict === 'verified') ||
+          contextualVerification?.verdict === 'verified')))),
     ...(pathContext ? ['unproven_path_context_identity'] : []),
     ...localSeason.uncertainties
   ])]
@@ -964,6 +998,7 @@ function verifyManifestFilePath (path, target, infoHash, opts = {}) {
     verdict: conflicts.length ? 'contradicted' : (verified && !uncertainties.length ? 'verified' : 'ambiguous'),
     pathVerification,
     basenameVerification,
+    contextualVerification,
     pathContext,
     localSeasonContext: localSeason.context,
     conflicts,
@@ -1223,7 +1258,8 @@ export function verifyBenchmarkTorrentManifest (candidate, target, manifest, opt
   }
   const explicitSelectedSeason = !wholePackFallback && selectedVideo.length > 0 &&
     selectedVideo.every((file) => file.verification?.verdict === 'verified' &&
-      fileExplicitlyStatesSeason(file.verification, wantedSeason))
+      (fileExplicitlyStatesSeason(file.verification, wantedSeason) ||
+        (wantedSeason === 1 && file.verification.basenameVerification?.evidence?.includes('literal_alias'))))
   // The report used to look only at contradictions here. That let a clean-looking basename
   // override an unproven OVA/sibling/remake marker in the selected file's parent directory,
   // or in the actual torrent headline. A benchmark must not turn that conflict in evidence

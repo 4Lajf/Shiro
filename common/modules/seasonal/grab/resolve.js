@@ -1223,7 +1223,20 @@ async function resolveReleaseToTargetUncached (parsed, target, opts = {}) {
   // by the delivery layer before it can be marked ready.
   if (titleOk && !seadex) {
     const sibling = namedRelatedSibling(fileName || rawTitle, target)
-    if (sibling && !releaseAlsoCarriesTargetSeries(fileName || rawTitle, target)) {
+    // A sibling's own episode range is not coverage of the parent. Remove its
+    // literal name before looking for a separately named target in a collection.
+    const line = fileName || rawTitle
+    const targetKeys = [...new Set([...(target.rawSearchTitles || []), ...titles].map(foldAlnum).filter(Boolean))]
+    const withoutSibling = sibling ? (sibling.titles || []).map(foldAlnum)
+      .filter(key => key && !targetKeys.some(title => title.includes(key)))
+      .sort((a, b) => b.length - a.length)
+      .reduce((text, key) => text.split(key).join(' '), foldAlnum(line)) : ''
+    const separatelyNamesTarget = sibling && targetKeys.some(title => title.length >= 4 && withoutSibling.includes(title))
+    // A film collection can share its franchise name with explicit TV coverage.
+    // A serial sibling plus its own OVAs cannot borrow this exception.
+    const formatCollection = ['MOVIE', 'OVA', 'SPECIAL'].includes(String(sibling?.format || '').toUpperCase()) &&
+      /[+&]/.test(line) && /\b(?:movies?|ovas?|specials?)\b/i.test(line)
+    if (sibling && !((separatelyNamesTarget || formatCollection) && releaseAlsoCarriesTargetSeries(line, target))) {
       return { ok: false, reason: 'wrong_sibling' }
     }
   }

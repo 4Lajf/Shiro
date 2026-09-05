@@ -220,13 +220,8 @@ function withHostTimeout (promise, ms, host) {
 
 /**
  * @param {import('./nsfwHosts.js').HostId | string} host
- * @param {() => Promise<import('./types.js').NyaaItem[]>} fn
- * @param {number} timeoutMs
- */
-/**
- * @param {import('./nsfwHosts.js').HostId | string} host
  * @param {(partial: import('./types.js').NyaaItem[], deadlineAt: number) => Promise<import('./types.js').NyaaItem[]>} fn
- * @param {number} timeoutMs
+ * @param {number} baseTimeoutMs
  */
 export async function timedFetchHost (host, fn, baseTimeoutMs) {
   const timeoutMs = hostBudget(host, baseTimeoutMs)
@@ -269,10 +264,6 @@ export async function timedFetchHost (host, fn, baseTimeoutMs) {
   }
 }
 
-/**
- * @param {import('./types.js').NyaaItem[]} a
- * @param {import('./types.js').NyaaItem[]} b
- */
 /**
  * Tag every non-English row so the UI can fold it into its own labelled section.
  *
@@ -947,6 +938,7 @@ export function markEpisodeAddressed (items, target, episode) {
  * @param {any} ctx
  */
 async function fetchHost (host, target, ctx) {
+  const deadlineExpired = () => Number.isFinite(ctx.deadlineAt) && Date.now() >= ctx.deadlineAt
   switch (host) {
     case 'seadex':
       return fetchSeadexAsItems(target)
@@ -1038,10 +1030,12 @@ async function fetchHost (host, target, ctx) {
         titles: [target.displayTitle, ...(target.rawSearchTitles || []), ...(target.titles || [])]
       }).slice(0, TOKYOTOSHO_MAX_QUERIES)
       for (const q of queries) {
+        if (deadlineExpired()) return []
         const res = await SEASONAL.searchTokyoTosho({ q })
         if (res?.items?.length) return res.items
       }
       for (const q of queries) {
+        if (deadlineExpired()) return []
         const res = await SEASONAL.searchTokyoTosho({ q, raws: true })
         const items = res?.items || []
         if (!items.length) continue
@@ -1057,6 +1051,7 @@ async function fetchHost (host, target, ctx) {
       /** @type {any} */
       let res = null
       for (const payload of tsukihimeRequestLadder(target, ctx)) {
+        if (deadlineExpired()) break
         res = await SEASONAL.searchTsukihime(payload)
         if (res?.items?.length) break
       }
@@ -1645,8 +1640,10 @@ async function fetchTracker (target, ctx, trackerOpts) {
   if (!acceptable && trackerOpts.category === '1_2') {
     for (const { q, role } of buildLanguageFallbackQueries(target, specs)) {
       if (gap) await sleep(gap)
+      if (deadlineExpired()) break
       try {
         const r = await SEASONAL.searchNyaa(q, { ...trackerOpts, category: '1_0' })
+        if (deadlineExpired()) break
         const rows = Array.isArray(r) ? r : (r?.ok !== false ? r?.items : null)
         const seen = new Set(merged.map((it) => it.infoHash || it.guid || it.title))
         const foreign = (rows || [])
@@ -1660,6 +1657,7 @@ async function fetchTracker (target, ctx, trackerOpts) {
           console.log(`[cascade] nyaa language fallback → ${foreign.length} non-English row(s)`)
           queryHits.push({ q, role, count: foreign.length })
           merged = mergeByHash(merged, foreign)
+          publishPartial()
           break
         }
       } catch (e) {
@@ -1678,12 +1676,14 @@ async function fetchTracker (target, ctx, trackerOpts) {
     const stems = parentSearchStems(target.titles || []).slice(0, MAX_PARENT_STEM_QUERIES)
     for (const stem of stems) {
       if (gap) await sleep(gap)
+      if (deadlineExpired()) break
       try {
         // Unparenthesised phrase, the `or_bare` shape. The parentheses are not optional
         // styling: nyaa returns zero rows for a parenthesised group of phrases with
         // nothing AND'd after it, so `("stem")` would silently find nothing.
         const q = `"${stem.replace(/"/g, '')}"`
         const r = await SEASONAL.searchNyaa(q, trackerOpts)
+        if (deadlineExpired()) break
         const rows = Array.isArray(r) ? r : (r?.ok !== false ? r?.items : null)
         if (!rows?.length) continue
         console.log(`[cascade] nyaa parent-stem "${stem}" → ${rows.length} row(s)`)
@@ -1718,8 +1718,10 @@ async function fetchTracker (target, ctx, trackerOpts) {
   ) {
     for (const spec of specs.slice(0, SUKEBEI_ESCALATION_MAX_QUERIES)) {
       if (gap) await sleep(gap)
+      if (deadlineExpired()) break
       try {
         const r = await SEASONAL.searchNyaa(spec.q, { domain: 'sukebei.nyaa.si', category: '1_1' })
+        if (deadlineExpired()) break
         const rows = Array.isArray(r) ? r : (r?.ok !== false ? r?.items : null)
         if (!rows?.length) continue
         const seen = new Set(merged.map((it) => it.infoHash || it.guid || it.title))
@@ -1730,6 +1732,7 @@ async function fetchTracker (target, ctx, trackerOpts) {
         console.log(`[cascade] sukebei escalation role=${spec.role} → ${fresh.length} row(s)`)
         queryHits.push({ q: spec.q, role: `sukebei_${spec.role}`, count: fresh.length })
         merged = mergeByHash(merged, fresh)
+        publishPartial()
         break
       } catch (e) {
         debug('sukebei escalation failed', spec.role, e)
