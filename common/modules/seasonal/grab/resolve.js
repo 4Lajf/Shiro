@@ -1228,6 +1228,30 @@ async function resolveReleaseToTargetUncached (parsed, target, opts = {}) {
     }
   }
 
+  // Movie numbering is not TV episode numbering. This must also work without a
+  // direct movie relation in the target snapshot; mixed series packs remain eligible.
+  if (titleOk && ['TV', 'TV_SHORT'].includes(String(target?.format || '').toUpperCase())) {
+    const line = fileName || rawTitle
+    const ownTitles = [...(target.rawSearchTitles || []), ...titles]
+    if (/\b(?:movies?|films?)\b/i.test(stripReleaseNoise(line)) &&
+        !ownTitles.some((title) => /\b(?:movies?|films?)\b/i.test(title)) &&
+        !releaseAlsoCarriesTargetSeries(line, target)) {
+      return { ok: false, reason: 'movie_for_tv_target' }
+    }
+  }
+  // A later named arc may be absent from the immediate relation list. Never let a
+  // parent-title prefix alone swallow an explicit, unowned arc subtitle.
+  if (titleOk) {
+    const headline = stripReleaseNoise(String(fileName || rawTitle).split('|')[0])
+      .replace(/\s[-–—]\s*\d{1,3}(?:v\d+)?\s*$/i, '').trim()
+    const arc = /(?:\s[-–—:]\s*|:\s*)([^:–—]+?\b(?:hen|arc))\s*$/i.exec(headline)
+    if (arc && ![...(target.rawSearchTitles || []), ...titles]
+      .some((title) => foldAlnum(title).includes(foldAlnum(arc[1])) ||
+        (/\b(?:hen|arc)\b/i.test(title) && foldAlnum(headline).includes(foldAlnum(title))))) {
+      return { ok: false, reason: 'wrong_named_arc' }
+    }
+  }
+
   // SeaDex rows are keyed by AniList id directly — allow a missing/weak title parse.
   if (!titleOk && !seadex) return { ok: false, reason: 'no_match' }
 

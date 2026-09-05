@@ -6756,7 +6756,8 @@ async function main () {
     console.log(`\nSaved probe-${entry.id}.json · status=${result.status} miss=${result.missClass}`)
     console.log(
       `RESULT ${result.id} ${String(gate.outcome).toUpperCase()} ` +
-      `accept=${gate.accept} pick=${gate.pick} title=${gate.title} files=${gate.files} ` +
+      `accept=${gate.accept} pick=${gate.pick} listing=${gate.title === 'unproven' ? 'inconclusive' : gate.title} ` +
+      `selected-file=${gate.files === 'pass' ? 'verified' : gate.files === 'unproven' ? 'inconclusive' : gate.files} ` +
       `why=${gate.why}`
     )
     return result

@@ -2,8 +2,8 @@
  * Gate a probed entry the way the live dashboards count it.
  *
  * Discovery `ok` only means the matcher accepted a row. That is not enough for the
- * percentage on the certification window: an entry counts only when every applicable
- * gate is PASS — AutoGrab picked something, the independent title oracle does not
+ * percentage on the certification window: an entry counts only when AutoGrab picked
+ * something, the independent listing-title oracle does not
  * contradict show/season/episode, and the selected torrent files independently prove
  * the delivery. A title-only result is useful discovery evidence, never delivery proof.
  */
@@ -152,9 +152,10 @@ export function classifyProbeGates (probe) {
     why = titleResolution ? 'selected file resolves package sibling conflict' : (title === 'pass' ? 'title + files' : 'files prove delivery')
   } else {
     outcome = 'unproven'
+    const uncertainties = pickBlock?.selectedFileVerification?.verification?.uncertainties || []
     why = files === 'unavailable'
-      ? 'no torrent fetched; title did not independently verify'
-      : 'accepted, not independently proven'
+      ? 'selected-file metadata unavailable'
+      : (uncertainties.length ? uncertainties.join(', ') : 'selected-file identity or episode inconclusive')
   }
 
   return {

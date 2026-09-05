@@ -84,7 +84,8 @@ export function resolveSeasonHint (media, mappings, episode) {
   const heads = new Set([romaji, english].map(foldAlnum).filter(Boolean))
   return edges.some((edge) => edge?.relationType === 'SEQUEL' && serial(edge.node) &&
     [edge.node?.title?.romaji, edge.node?.title?.english].some((title) =>
-      declaredSeasonFromMediaTitle(title || '') === 2 && heads.has(foldAlnum(stripSeasonWords(title).body))
+      (declaredSeasonFromMediaTitle(title || '') || stripSeasonWords(title || '').season) === 2 &&
+      heads.has(foldAlnum(stripSeasonWords(title).body))
     )) ? 1 : null
 }
 

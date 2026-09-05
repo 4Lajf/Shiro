@@ -538,6 +538,31 @@ export function seasonalManifestIntentFileSelection (manifest, intent, opts = {}
   const hint = manifestFileIndexHintSelection(files, intent?.fileIndexHints)
   if (!hint.usedFileIndexHint) {
     const filenameSelection = seasonalWantedFileSelection(names, wantedEpisodes, selectionOpts)
+    if (filenameSelection.selectedFileIndexes.length && opts.target && opts.candidate) {
+      const verification = verifyBenchmarkTorrentManifest(opts.candidate, opts.target,
+        Array.isArray(manifest) ? { files } : manifest,
+        { selectedFileIndexes: filenameSelection.selectedFileIndexes, wholePackFallback: false })
+      if (verification.conflicts.some((conflict) => /(?:^|_)(?:movie_for_tv_target|wrong_named_arc)$/.test(conflict))) {
+        return { selectedFileIndexes: [],
+          rejectedFileIndexes: [...new Set([...filenameSelection.rejectedFileIndexes, ...filenameSelection.selectedFileIndexes])],
+          selectionVetoed: true, usedFileIndexHint: false, fileIndexHintStatus: hint.fileIndexHintStatus }
+      }
+    }
+    // Films commonly have no episode label. Select a sole video only when the
+    // frozen movie target and the independent manifest oracle actually verify it.
+    // Never turn an empty TV selection or a multi-video pack into this fallback.
+    const videoIndexes = names.flatMap((name, index) => isVideoFilePath(name) ? [index] : [])
+    if (!filenameSelection.selectedFileIndexes.length && videoIndexes.length === 1 &&
+        String(opts.target?.format || '').toUpperCase() === 'MOVIE' &&
+        Number(opts.target?.nextEpisode) === 1 && opts.candidate) {
+      const verification = verifyBenchmarkTorrentManifest(opts.candidate, opts.target,
+        Array.isArray(manifest) ? { files } : manifest,
+        { selectedFileIndexes: videoIndexes, wholePackFallback: false })
+      if (verification.verdict === 'verified') {
+        return { selectedFileIndexes: videoIndexes, rejectedFileIndexes: [], selectionVetoed: false,
+          usedFileIndexHint: false, fileIndexHintStatus: hint.fileIndexHintStatus }
+      }
+    }
     return {
       ...filenameSelection,
       selectionVetoed: !filenameSelection.selectedFileIndexes.length &&
@@ -690,6 +715,16 @@ export function seasonalManifestTargetFileMappings (manifest, intents, opts = {}
       const episodes = episodesFromFileName(names[index])
       return episodes.some((episode) => wanted.includes(episode))
     })
+    // The same verified standalone-film exception used for selection also needs a
+    // target mapping; otherwise an unnumbered film downloads but never becomes ready.
+    const proof = normalizeSeasonalRuntimeProof(intent?.runtimeProof, target)
+    const videoIndexes = names.flatMap((name, index) => isVideoFilePath(name) ? [index] : [])
+    if (!explicitSelected.length && proof?.target?.format === 'MOVIE' &&
+        proof.target.nextEpisode === 1 && videoIndexes.length === 1 && selected.has(videoIndexes[0])) {
+      const verification = verifyBenchmarkTorrentManifest(proof.candidate, proof.target,
+        { infoHash: proof.candidate.infoHash, files }, { selectedFileIndexes: videoIndexes })
+      if (verification.verdict === 'verified') explicitSelected.push(videoIndexes[0])
+    }
     if (explicitSelected.length !== 1) {
       suppressed.push({
         ...target,

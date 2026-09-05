@@ -21,9 +21,9 @@ import { allowedSearchEpisodes } from './episodeMapping.js'
 import { isVideoFilePath } from '../../anime/videoFiles.js'
 import { findDangerousTorrentFiles } from '../../torrentSafety.js'
 
-export const BENCHMARK_VERIFIER_VERSION = 'strict-title-v11'
+export const BENCHMARK_VERIFIER_VERSION = 'strict-title-v12'
 /** Proof derived from the immutable `info` dictionary and its actual file list. */
-export const BENCHMARK_FILE_VERIFIER_VERSION = 'strict-file-v12'
+export const BENCHMARK_FILE_VERIFIER_VERSION = 'strict-file-v13'
 /** Raw `.torrent` evidence is retained so reports can re-derive the saved file manifest. */
 export const BENCHMARK_TORRENT_EVIDENCE_VERSION = 'torrent-evidence-v1'
 
@@ -43,7 +43,8 @@ function isStrongAlias (title) {
   const key = foldAlnum(title)
   const words = titleWords(title)
   const informative = words.filter((word) => /[\p{L}]/u.test(word) && word.length >= 3)
-  return key.length >= 12 || (key.length >= 8 && informative.length >= 2)
+  return key.length >= 12 || (key.length >= 8 && (informative.length >= 2 ||
+    words.filter((word) => /[\p{L}]/u.test(word) && word.length >= 2).length >= 3))
 }
 
 /**
@@ -125,12 +126,14 @@ function allTargetTitles (target) {
  * differ from its parent series rather than being discarded as release noise.
  */
 function releaseIdentityHeadline (releaseTitle) {
-  return stripReleaseNoise(releaseTitle)
+  return stripReleaseNoise(String(releaseTitle || '').replace(/\(((?:19|20)\d{2})\)/g, '$1'))
+    .replace(/\bv\d+\s*$/i, ' ')
     .replace(/\bS\d{1,2}(?:E\d{1,3})?\b/gi, ' ')
     .replace(/\b(?:seasons?|saison|stagione|temporada|staffel)\s*\d{1,2}\b/gi, ' ')
     .replace(/\b\d{1,2}(?:st|nd|rd|th)\s+season\b/gi, ' ')
     .replace(/\b(?:EP?|Episode)\.?\s*\d{1,3}\b/gi, ' ')
     .replace(/\b\d{1,2}x\d{1,3}\b/gi, ' ')
+    .replace(/\s[-–—]\s*\d{1,3}\s*[-~–—]\s*\d{1,3}(?:v\d+)?\b/gi, ' ')
     .replace(/\s[-–—]\s*\d{1,3}(?:v\d+)?\b/gi, ' ')
     .replace(/\b(?:batch|complete(?:\s+(?:series|collection))?|all\s+episodes?)\b/gi, ' ')
     .replace(/\s+/g, ' ')
@@ -155,7 +158,14 @@ function stripExpectedExtraMarker (value, target) {
 }
 
 function identityKeyForTarget (value, target) {
-  return foldAlnum(targetIsExtra(target) ? stripExpectedExtraMarker(value, target) : value)
+  // Preserve title-owned years (remake identity), normalize their parentheses, and
+  // allow a matching metadata year beside an otherwise yearless literal alias.
+  let title = String(value || '').replace(/\(((?:19|20)\d{2})\)/g, '$1')
+  const year = Number(target?.year)
+  if (year >= 1900 && year <= 2100 && !targetTitleOwnsYear(year, target)) {
+    title = title.replace(new RegExp(`\\b${year}\\b`, 'g'), ' ')
+  }
+  return foldAlnum(targetIsExtra(target) ? stripExpectedExtraMarker(title, target) : title)
 }
 
 function releaseIdentityKeyForTarget (releaseTitle, target) {
@@ -235,8 +245,13 @@ function bracketMatchesRelatedTitle (value, target) {
  * means `[Side Story]` can disappear and leave a parent title looking exact. Retain a narrow
  * verifier-only guard for nontechnical bracket/parenthesis content the target does not own.
  */
-function unaccountedBracketedIdentity (releaseTitle, target) {
+function unaccountedBracketedIdentity (releaseTitle, target, opts = {}) {
   const line = String(releaseTitle || '')
+  // Each path segment has its own conventional leading group. A root without a
+  // group must not turn the basename's `[Kaya]` into a supposed anime title.
+  if (line.includes('/')) {
+    return line.split('/').map((segment) => unaccountedBracketedIdentity(segment, target, opts)).find(Boolean) || null
+  }
   const targetKeys = allTargetTitles(target).map(foldAlnum).filter(Boolean)
   const matcher = /\[([^\]]+)\]|\(([^)]*)\)/g
   let match
@@ -266,6 +281,7 @@ function unaccountedBracketedIdentity (releaseTitle, target) {
     if (!inner || isTechnicalBracketContent(inner) || isMixedPackageContents(inner)) continue
     const key = foldAlnum(inner)
     if (!key) continue
+    if (opts.neutralContextKeys?.has(key)) continue
     // Torrent manifests often repeat `[Group]` in both the root folder and the filename.
     // It is still the release group, not a second work title.
     if (leadingGroupKey && key === leadingGroupKey) continue
@@ -485,7 +501,7 @@ function targetPart (target) {
  * @param {{ title?: string, isPack?: boolean, seadex?: boolean, host?: string, infoHash?: string, guid?: string }} candidate
  * @param {import('./types.js').GrabTarget & { rawSearchTitles?: string[], episodes?: number, partHint?: number }} target
  */
-export function verifyBenchmarkCandidate (candidate, target) {
+export function verifyBenchmarkCandidate (candidate, target, opts = {}) {
   const title = String(candidate?.title || '')
   const conflicts = []
   const uncertainties = []
@@ -493,10 +509,10 @@ export function verifyBenchmarkCandidate (candidate, target) {
   const evidence = titleEvidence(title, target) || (fileClaim ? titleEvidence(fileClaim.title, target) : null)
   const sharedRelationAlias = sharedRelatedAliasEvidence(title, target)
   const sibling = siblingEvidence(title, target)
-  const bracketedIdentity = unaccountedBracketedIdentity(title, target)
+  const bracketedIdentity = unaccountedBracketedIdentity(title, target, opts)
   const allowed = new Set(allowedSearchEpisodes(target).filter((n) => Number.isFinite(n) && n > 0))
   const span = releaseEpisodeSpan(title)
-  const pack = !!candidate?.isPack || !!span || /\b(?:batch|complete(?:\s+(?:series|collection))?|all\s+episodes?)\b/i.test(title)
+  const pack = !!candidate?.isPack || !!span || !!releaseSeasonSpan(title) || /\b(?:batch|complete(?:\s+(?:series|collection))?|all\s+episodes?)\b/i.test(title)
   const episode = statedEpisode(title, target)
   const targetStandalone = isStandaloneTarget(target)
   const wantedSeason = benchmarkSeasonHint(target)
@@ -507,6 +523,20 @@ export function verifyBenchmarkCandidate (candidate, target) {
   const seasonZero = /\bS0*0(?:E\d{1,3}|\b)/i.test(title)
   const hasPositiveSeasonEpisode = /\bS(?:0?[1-9]|[1-9]\d)\s*(?:E|[-–—:]\s*(?:E(?:P(?:ISODE)?)?\.?\s*)?)\d{1,3}\b/i.test(title)
   const explicitExtraMarker = /\b(?:ova|oad|ona|specials?)\b/i.test(title)
+  const identityHeadline = releaseIdentityHeadline(title.split('|')[0])
+  const ordinaryTv = ['TV', 'TV_SHORT'].includes(String(target?.format || '').toUpperCase())
+  if (ordinaryTv && /\b(?:movies?|films?)\b/i.test(identityHeadline) &&
+      !allTargetTitles(target).some((alias) => /\b(?:movies?|films?)\b/i.test(alias)) &&
+      !seasonSpan && !/\b(?:complete\s+series|TV\s*\+|episodes?\s*\d)/i.test(title)) {
+    conflicts.push('movie_for_tv_target')
+  }
+  // A separately named arc is affirmative identity, even when it is not a direct
+  // relation in the frozen graph (later arcs are often several hops away).
+  const arc = /(?:\s[-–—:]\s*|:\s*)([^:–—]+?\b(?:hen|arc))\s*$/i.exec(identityHeadline)
+  if (arc && !allTargetTitles(target).some((alias) => foldAlnum(alias).includes(foldAlnum(arc[1])) ||
+    (/\b(?:hen|arc)\b/i.test(alias) && foldAlnum(identityHeadline).includes(foldAlnum(alias))))) {
+    conflicts.push('wrong_named_arc')
+  }
   const wantedYear = Number(target?.year)
   const releaseYears = explicitTitleYears(title)
   const candidateIsSeadex = !!candidate?.seadex
@@ -520,7 +550,10 @@ export function verifyBenchmarkCandidate (candidate, target) {
     (Array.isArray(target?.collidedAliasKeys) ? target.collidedAliasKeys : [])
       .filter((key) => typeof key === 'string' && key === foldAlnum(key) && key.length > 0)
   )
-  const matchedAliasCollides = !!evidence?.aliasKey && collidedAliasKeys.has(evidence.aliasKey)
+  // A mismatched year may prevent identity proof, but cannot erase an independently
+  // known alias collision. This secondary reading supplies warnings only.
+  const collisionAlias = evidence || titleEvidence(title.replace(/\b(?:19|20)\d{2}\b/g, ''), target)
+  const matchedAliasCollides = !!collisionAlias?.aliasKey && collidedAliasKeys.has(collisionAlias.aliasKey)
 
   // SeaDex deliberately relaxes several title/episode gates because its request is keyed by
   // AniList ID. That exception is safe only when the candidate retains the exact ID used for
@@ -594,7 +627,8 @@ export function verifyBenchmarkCandidate (candidate, target) {
     !targetStandalone &&
     Number.isFinite(wantedSeason) && wantedSeason > 0 &&
     !Number.isFinite(statedSeason) &&
-    !seasonSpan
+    !seasonSpan &&
+    !(wantedSeason === 1 && evidence?.kind === 'literal_alias')
   ) {
     // A shared raw alias (`Franchise - 01`) does not establish which season owns the
     // bytes. This is especially visible for a Season 2 target whose search aliases still
@@ -728,7 +762,8 @@ function unrelatedWorkContextIdentity (value, target, opts = {}) {
   if (!key) return null
   if (opts.neutralContextKeys?.has(key)) return null
   const aliases = targetAliases(target)
-  if (aliases.some((alias) => alias.key === key || alias.bodyKey === key)) return null
+  if (aliases.some((alias) => identityKeyForTarget(alias.title, target) === identityKeyForTarget(identity, target) ||
+      identityKeyForTarget(alias.body, target) === identityKeyForTarget(identity, target))) return null
   const targetNamed = aliases.some((alias) =>
     (alias.strong && key.includes(alias.key)) || (alias.bodyStrong && key.includes(alias.bodyKey))
   )
@@ -901,10 +936,10 @@ function verifyManifestFilePath (path, target, infoHash, opts = {}) {
   const basename = fullPath.split('/').pop() || fullPath
   const pathVerification = verifyBenchmarkCandidate(
     { title: fullPath, isPack: false, infoHash: infoHash || undefined },
-    target
+    target, opts
   )
   const basenameVerification = basename !== fullPath
-    ? verifyBenchmarkCandidate({ title: basename, isPack: false, infoHash: infoHash || undefined }, target)
+    ? verifyBenchmarkCandidate({ title: basename, isPack: false, infoHash: infoHash || undefined }, target, opts)
     : null
   const readings = [pathVerification, basenameVerification].filter(Boolean)
   const localSeason = pathLocalSeasonVerification(fullPath, target)
@@ -914,13 +949,15 @@ function verifyManifestFilePath (path, target, infoHash, opts = {}) {
   ])]
   const pathContext = unaccountedPathContextIdentity(fullPath, target, opts)
   const uncertainties = [...new Set([
-    ...readings.flatMap((reading) => reading.uncertainties || []),
+    ...readings.flatMap((reading) => (reading.uncertainties || []).filter((warning) =>
+      !(reading === pathVerification && basenameVerification?.verdict === 'verified' &&
+        warning === 'unproven_missing_release_season'))),
     ...(pathContext ? ['unproven_path_context_identity'] : []),
     ...localSeason.uncertainties
   ])]
   const verified = readings.find((reading) => reading.verdict === 'verified') || null
   return {
-    verdict: conflicts.length ? 'contradicted' : (verified ? 'verified' : 'ambiguous'),
+    verdict: conflicts.length ? 'contradicted' : (verified && !uncertainties.length ? 'verified' : 'ambiguous'),
     pathVerification,
     basenameVerification,
     pathContext,
@@ -1071,10 +1108,10 @@ export function verifyBenchmarkTorrentManifest (candidate, target, manifest, opt
   }
   const candidateVerification = verifyBenchmarkCandidate(candidate, target)
   const manifestName = String(manifest?.name || '').trim() || null
-  const manifestVerification = manifestName
-    ? verifyBenchmarkCandidate({ title: manifestName, isPack: true, infoHash: manifestInfoHash || undefined }, target)
-    : null
   const neutralContextKeys = boundReleaseGroupContextKeys(candidate, manifestName, target)
+  const manifestVerification = manifestName
+    ? verifyBenchmarkCandidate({ title: manifestName, isPack: true, infoHash: manifestInfoHash || undefined }, target, { neutralContextKeys })
+    : null
   const manifestWorkContext = manifestName
     ? unrelatedWorkContextIdentity(manifestName, target, { neutralContextKeys })
     : null

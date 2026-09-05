@@ -13488,4 +13488,85 @@ await okAsync('Wave E only skips when the primary final picker can actually deli
   }
 })
 
+await okAsync('live benchmark wrong movie and transitive arc picks are rejected before delivery', async () => {
+  for (const [titles, release, reason] of [
+    [['Naruto'], '[Judas] Naruto - Movies 01-03 [BD 1080p][HEVC x265 10bit][Dual-Audio][Eng-Subs]', 'movie_for_tv_target'],
+    [['Kimetsu no Yaiba', 'Demon Slayer'], '[Erai-raws] Kimetsu no Yaiba - Hashira Geiko Hen - 01 [1080p][HEVC]', 'wrong_named_arc']
+  ]) {
+    const target = tgt({ anilistId: 1, format: 'TV', nextEpisode: 1, latestAired: 26, episodes: 26,
+      titles, rawSearchTitles: titles, relatedTitles: [] })
+    const parsed = await parseReleaseTitle(release)
+    const resolved = await resolveReleaseToTarget(parsed, target, { host: 'nyaa', releaseTitle: release })
+    assert.equal(resolved.ok, false, release)
+    assert.equal(resolved.reason, reason)
+    const oracle = verifyBenchmarkCandidate({ title: release }, target)
+    assert.equal(oracle.verdict, 'contradicted')
+    assert.ok(oracle.conflicts.includes(reason))
+    const hash = 'a'.repeat(40)
+    const manifest = { infoHash: hash, name: release, files: [{ path: `${release}.mkv`, length: 123456 }] }
+    const selection = seasonalManifestDeliverySelection(target, release, manifest)
+    assert.deepEqual(selection.selectedFileIndexes, [])
+    assert.equal(selection.selectionVetoed, true)
+  }
+})
+
+ok('Roman-numbered direct sequel establishes SAO first season, not a generic default', () => {
+  const media = { id: 11757, format: 'TV', episodes: 25, title: { romaji: 'Sword Art Online' },
+    relations: { edges: [{ relationType: 'SEQUEL', node: { id: 20594, format: 'TV', title: { romaji: 'Sword Art Online II' } } }] } }
+  assert.equal(resolveSeasonHint(media, null, 1), 1)
+  assert.equal(resolveSeasonHint({ ...media, relations: { edges: [] } }, null, 1), null)
+  assert.equal(resolveSeasonHint({ ...media, relations: { edges: [...media.relations.edges,
+    { relationType: 'PREQUEL', node: { format: 'TV' } }] } }, null, 1), null)
+  const hash = 'a'.repeat(40)
+  const target = tgt({ format: 'TV', nextEpisode: 1, episodes: 25, latestAired: 25, seasonHint: 1,
+    titles: ['Sword Art Online'], rawSearchTitles: ['Sword Art Online'] })
+  const candidate = { title: '[Breeze] Sword Art Online S1 [1080p BD][AV1][dual audio]', infoHash: hash }
+  const manifest = { infoHash: hash, name: '[Breeze] Sword Art Online', files: [
+    { path: '[Breeze] Sword Art Online/[Breeze] Sword Art Online - 01 [1080p BD].mkv', length: 123456 }
+  ] }
+  assert.equal(verifyBenchmarkTorrentManifest(candidate, target, manifest, { selectedFileIndexes: [0] }).verdict, 'verified')
+  manifest.files[0].path = 'Season 2/[Breeze] Sword Art Online - 01 [1080p BD].mkv'
+  assert.equal(verifyBenchmarkTorrentManifest(candidate, target, manifest, { selectedFileIndexes: [0] }).verdict, 'contradicted')
+})
+
+ok('bound groups and parenthesized remake years do not invent path identity warnings', () => {
+  const hash = 'b'.repeat(40)
+  const target = tgt({ format: 'TV', nextEpisode: 1, episodes: 148, latestAired: 148, year: 2011,
+    titles: ['Hunter x Hunter (2011)'], rawSearchTitles: ['Hunter x Hunter (2011)'] })
+  const candidate = { title: '[Kaya] Hunter x Hunter 2011 1-148 (BD 1080P X265 AAC)', infoHash: hash }
+  const manifest = { infoHash: hash, name: 'Hunter x Hunter (2011)', files: [
+    { path: 'Hunter x Hunter (2011)/[Kaya] Hunter x Hunter 2011 - 01 (BD 1080P X265 AAC)[D63FE8E2].mkv', length: 123456 }
+  ] }
+  const result = verifyBenchmarkTorrentManifest(candidate, target, manifest, { selectedFileIndexes: [0] })
+  assert.equal(result.verdict, 'verified')
+  assert.deepEqual(result.selectedFiles[0].verification.uncertainties, [])
+  manifest.files[0].path = 'Side Story/[Kaya] Hunter x Hunter 2011 - 01.mkv'
+  assert.notEqual(verifyBenchmarkTorrentManifest(candidate, target, manifest, { selectedFileIndexes: [0] }).verdict, 'verified')
+})
+
+ok('a target-bound standalone film selects one verified unnumbered video, never an opaque or mixed pack', () => {
+  const target = tgt({ anilistId: 21519, format: 'MOVIE', nextEpisode: 1, episodes: 1, latestAired: 1, year: 2016,
+    titles: ['Kimi no Na wa.', 'Your Name.'], rawSearchTitles: ['Kimi no Na wa.', 'Your Name.'] })
+  const hash = 'c'.repeat(40)
+  const title = '[MTBB] Your Name. (Dual Audio) (BD 1080p) | Kimi no Na wa. (v2)'
+  const path = '[MTBB] Kimi no Na wa. (2016) v2 [97681524].mkv'
+  const manifest = { infoHash: hash, name: path, files: [{ path, length: 123456 }] }
+  const selection = seasonalManifestDeliverySelection(target, title, manifest)
+  assert.deepEqual(selection.selectedFileIndexes, [0])
+  assert.equal(verifyBenchmarkTorrentManifest({ title, infoHash: hash }, target, manifest, selection).verdict, 'verified')
+  const intent = { targetMediaId: 21519, targetEpisode: 1, wantedEpisodes: [1],
+    runtimeProof: seasonalRuntimeProofForCandidate(target, { title, infoHash: hash }) }
+  assert.deepEqual(seasonalManifestTargetFileMappings(manifest.files, [intent], { selectedFileIndexes: [0] }).mappings,
+    [{ fileIndex: 0, targetMediaId: 21519, targetEpisode: 1 }])
+  assert.deepEqual(seasonalManifestTargetFileMappings(manifest.files, [{ ...intent, runtimeProof: null }],
+    { selectedFileIndexes: [0] }).mappings, [])
+  for (const files of [[{ path: 'Opaque.mkv', length: 123456 }],
+    [...manifest.files, { path: 'Unrelated Movie.mkv', length: 123456 }]]) {
+    assert.deepEqual(seasonalManifestDeliverySelection(target, title, { ...manifest, files }).selectedFileIndexes, [])
+  }
+  const collided = { ...target, collidedAliasKeys: ['kiminonawa', 'yourname'] }
+  assert.deepEqual(seasonalManifestDeliverySelection(collided, title, manifest).selectedFileIndexes, [],
+    'do not claim a film proven when another corpus entry owns all its aliases')
+})
+
 console.log(`\n${passed} assertions passed`)

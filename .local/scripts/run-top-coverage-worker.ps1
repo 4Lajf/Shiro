@@ -234,6 +234,7 @@ function Test-VisibleChildLine([string]$Line, [string]$Mode) {
 
 function Get-VisibleChildLineColor([string]$Line, [string]$Mode) {
   $text = $Line.Trim()
+  if ($text -match '^RESULT\s+\d+\s+CERTIFIED\b') { return 'Green' }
   if ($text -match '(?i)(fatal|unhandled|\berror\b|\brefus(?:e|ed|ing)\b|\binvalid\b|\bcorrupt(?:ed|ion)?\b|\bcontradict(?:ion|ed)?\b)' -or
       $text -match '^RESULT\s+\d+\s+FAILED\b') {
     return 'Red'

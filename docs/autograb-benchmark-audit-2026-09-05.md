@@ -60,4 +60,47 @@ Final regression results: 620 seasonal checks and the payload/cache suites passe
 
 The final production build passed, including webpack compilation, the signed Windows installer, and the signed portable package.
 
+## Follow-up: the predominantly unproven live results
+
+The subsequent screenshot exposed further defects; the earlier validation was not evidence
+that all real catalog selections were correct. This follow-up fixes:
+
+- Movie-only packages being accepted for TV episode one, including Naruto Movies 01-03.
+- A parent-title match swallowing an explicit, unowned named arc, including Demon Slayer's
+  Hashira Geiko Hen. Both the production matcher and independent oracle reject these;
+  delivery selection also vetoes the two explicit identity conflicts.
+- Release groups at the start of a basename, or repeated later in a manifest, being treated
+  as work titles. A trailing group exemption is bound to the candidate's conventional
+  leading group; meaningful side-story/OVA identities remain protected.
+- File verdicts claiming verified while retaining material uncertainty.
+- Parenthesized remake years and release revision suffixes breaking literal identity.
+- Roman-numbered direct sequels not establishing their base season (SAO II -> SAO S1).
+  Missing metadata still does not default every target to season one.
+- Unnumbered standalone film selection and runtime target association, but only for a sole
+  independently verified video with frozen movie identity. Ambiguous or opaque films and
+  multiple-video packages do not gain a blanket fallback.
+
+Console result lines now distinguish `listing=inconclusive` from `selected-file=verified`,
+show specific uncertainty reasons, and color overall CERTIFIED outcomes green regardless
+of weaker listing evidence. The internal evidence verdicts are not rewritten for display.
+
+Validation: 624 seasonal checks plus payload/cache tests, 133 report checks, four PowerShell
+color-routing cases and parser validation, and direct gate-reason checks passed. Two standing
+negative corpus cases retain rejection with the more specific `wrong_named_arc` reason;
+no accepted corpus case was changed to a rejection. The exact saved Naruto and Demon Slayer
+targets were also replayed through the production resolver and rejected.
+
+Read-only replay of 12 saved selections, refreshing only the changed season-hint derivation
+from their frozen input evidence: six verified (AoT, Death Note, One Punch Man, SAO, HxH
+2011, Jujutsu Kaisen), two contradicted and vetoed (Naruto movies, Demon Slayer later arc),
+four still unproven. This is a targeted replay, not a new coverage percentage or a live
+search of replacement candidates. Old probe files were not rewritten.
+
+Remaining: FMAB has no frozen season fact for its S01 filename; MHA's tilde-range root
+still leaves title-context uncertainty; Tokyo Ghoul's multi-season package selects no
+file with its unknown target season; Your Name shares aliases with a Suntory promotional
+anime in the frozen catalog. The standalone-film selector fix does not manufacture a
+certificate for that ambiguous real entry. Nyaa's serial-query deadline issue remains
+separate. Keep these cases explicit in follow-up work, not green by policy relaxation.
+
 The full 10,000-entry benchmark is the subsequent live validation; its completion and coverage percentage cannot be inferred from unit tests or the two saved examples. Future failures should first be reproduced from retained evidence, then classified as a picker/selector bug, verifier bug, source outage, or genuinely insufficient identity proof. Avoid adding a title-specific exception merely to turn a row green.
