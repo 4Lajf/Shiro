@@ -326,3 +326,72 @@ The old exploration snapshot was stopped at 96 numbered probes before repinning 
 AnimeTosho's source-reference deadline is now 15 seconds, while Nyaa's remains six.
 Three measured exact-hash Naruto requests completed in 14.23, 11.46 and 3.91 seconds,
 so the previous six-second bound discarded valid evidence. No retries were added.
+
+### Fresh certified-run snapshot
+
+The next full run uses isolated commit 519dbcb2 and result directory
+D:/Projekty/Shiru-benchmark-audit/.local/downloads/mal-top-source-verified.
+Release identity now uses the actual premiere year before the catalog season year,
+with the same precedence independently reconstructed by the report. Ranking time
+and catalog sort fields are unchanged. AniList relation queries include premiere
+year, and the query module is included in the benchmark source seal.
+
+The first three entries passed the runtime certification gates. This is an early
+live checkpoint, not final independent corpus certification: the reporter correctly
+refuses to acquire the lock while the runner is active. The run covers 9,655 mapped
+entries and preserves 345 unmapped MAL rows in the 10,000-row source universe. The
+100% objective remains unfinished.
+
+### Follow-up profiling and package proof
+
+Controlled retained-evidence replay produced identical decisions for all 96 manifests
+with normalization caching enabled and disabled. A bounded pure-string cache cuts
+repeated foldPunctuation work: its sampled CPU share fell from 40.3% in the uncached
+control to 2.0% in the cached run. Wall-clock totals are not a clean end-to-end speed
+estimate because diagnostic loader overhead and concurrent work differ. The cache
+holds at most 1,024 strings of at most 2,048 characters; it stores no provider evidence.
+The seasonal regressions still pass.
+
+Further verifier fixes prove bilingual collection roots only when every title segment
+is catalog-owned, handle installment suffixes and additive OVA packages using actual
+selected-file evidence, and avoid interpreting a sequel number as the prefix of 2019.
+The future revision uses strict-title-v15 and strict-file-v17. The pinned running
+revision remains unchanged. Its first 20 completed source collections passed; two later
+entries encountered repeated AnimeTosho search deadlines and remain pending.
+
+### Coordinated source deadlines
+
+AnimeTosho now carries the same absolute host deadline through production IPC and
+all episode, series, archive and title-to-series routes. Shared HTTP requests abort
+at the remaining deadline, retry sleeps are clipped, and no retry starts afterward.
+The strict transport mirrors this behavior with explicit host_deadline_aborted
+closure, including expiration before the first network attempt and during a retry
+pause. The report validates deadline binding and rejects post-deadline attempts or
+fabricated early closures. Failed sources still prevent certification. This revision
+uses strict-autograb-transport-v8 and seals the production HTTP/provider/IPC modules.
+Focused runtime and strict transport tests pass; report regressions are running.
+
+The new deadline report tests uncovered and fixed an existing audit gap: source-failure
+rows returned before transport validation. Outage rows now undergo transport and raw
+runtime-input trace validation before being partitioned as unresolved. All eight focused
+host-deadline report checks pass, including malformed timing and zero-network closure
+negatives. Production webpack compilation passed with minification disabled (129 seconds).
+The full report and seasonal suites are running on the frozen next revision.
+
+### Independent checkpoint and next revision
+
+The stopped519dbcb2 run retained75 probes:71 completed source collections and4 retryable
+source failures. Independent report:41 certified selections,23 unproven file proofs,
+4 contradicted proofs,1 unsafe torrent and1 unavailable seeder-finality measurement.
+Picker, transport, runtime inputs, cache isolation and target-source replay had zero
+integrity failures. The sole file-proof replay mismatch was AoT's valid exact-hash
+response explicitly declaring anidb_aid:null. That now means unavailable corroboration,
+with wrong hashes, missing fields and wrong ID types still invalid. Focused catalog
+report tests pass. Human output now separates replay mismatches from readiness failures.
+
+The next snapshot also fixes Mirai's mixed Season+OVA directory selection, rejects
+unowned trailing spin-off titles (the saved Nanatsu pool now selects the original24-episode
+series), and proves FoodWars, MHA4 and Charlotte through the actual selector.645 seasonal
+checks and actual downloader integration pass. All159 full report checks passed before
+these final bounded grammar fixes; focused reference/deadline regressions cover the
+subsequent source/report change.

@@ -118,7 +118,7 @@ const STRICT_AUTOGRAB_POLICY_MODE = 'catalog_stress_picker_replay'
 const STRICT_AUTOGRAB_PROFILE_VERSION = 'all_content_serial_picker_v1'
 const STRICT_AUTOGRAB_LEDGER = 'neutral'
 const STRICT_AUTOGRAB_REPLAY_VERSION = 'strict-autograb-replay-v8'
-const STRICT_AUTOGRAB_TRANSPORT_VERSION = 'strict-autograb-transport-v7'
+const STRICT_AUTOGRAB_TRANSPORT_VERSION = 'strict-autograb-transport-v8'
 const STRICT_SOURCE_HEALTH_VERSION = 'strict-search-source-health-v1'
 const STRICT_RUNTIME_INPUTS_VERSION = 'strict_runtime_inputs_v2'
 const STRICT_RUNTIME_INPUT_MAX_RESPONSE_BYTES = 12 * 1024 * 1024
@@ -2224,13 +2224,24 @@ function strictTransportTraceIssues (trace, targetId) {
       continue
     }
     const maxAttempts = expectedRetries + 1
+    const hostDeadline = request.request?.options?.deadlineAt
+    const hasHostDeadline = hostDeadline != null
+    if (request.host === 'animetosho' && request.transportMethod === 'searchAnimetosho' && !hasHostDeadline) {
+      issues.push('transport_host_deadline_missing')
+      break
+    }
+    if (hasHostDeadline && (request.host !== 'animetosho' || request.transportMethod !== 'searchAnimetosho' ||
+        typeof hostDeadline !== 'number' || !Number.isFinite(hostDeadline) || hostDeadline <= 0)) {
+      issues.push('transport_host_deadline_invalid')
+      break
+    }
     const terminalAttempt = request.attempts.at(-1)
-    const hasTerminalAbort = isRecord(terminalAttempt) && terminalAttempt.terminal === 'cascade_deadline_aborted'
+    const hasTerminalAbort = isRecord(terminalAttempt) && ['cascade_deadline_aborted', 'host_deadline_aborted'].includes(terminalAttempt.terminal)
     const networkAttemptCount = request.attempts.length - (hasTerminalAbort ? 1 : 0)
     // `endRun()` may land during a retry delay, where no HTTP attempt is alive to record
     // the abort. In that one case the transport appends a final synthetic closure. It is
     // not a fourth retry: all preceding attempts remain the bounded 1/3 network attempts.
-    if (!networkAttemptCount || networkAttemptCount > maxAttempts || request.attempts.length > maxAttempts + 1) {
+    if ((!networkAttemptCount && !(hasHostDeadline && terminalAttempt?.terminal === 'host_deadline_aborted')) || networkAttemptCount > maxAttempts || request.attempts.length > maxAttempts + 1) {
       issues.push('transport_attempts_missing_or_excessive')
       break
     }
@@ -2239,7 +2250,7 @@ function strictTransportTraceIssues (trace, targetId) {
         issues.push('transport_attempt_malformed')
         break
       }
-      const terminal = attempt.terminal === 'cascade_deadline_aborted'
+      const terminal = ['cascade_deadline_aborted', 'host_deadline_aborted'].includes(attempt.terminal)
       if (Number(attempt.attempt) !== attemptIndex + 1 || Number(attempt.maxAttempts) !== maxAttempts) {
         issues.push('transport_attempt_sequence_invalid')
         break
@@ -2259,13 +2270,19 @@ function strictTransportTraceIssues (trace, targetId) {
         issues.push('transport_attempt_outcome_invalid')
         break
       }
+      if ((attempt.error === 'host_deadline_aborted' && (!hasHostDeadline ||
+          Date.parse(attempt.finishedAt) < hostDeadline || attempt.ok || !attempt.timeout || attempt.retryable !== false)) ||
+          (hasHostDeadline && !terminal && Date.parse(attempt.startedAt) >= hostDeadline)) {
+        issues.push('transport_host_deadline_mismatch')
+        break
+      }
       if (terminal) {
         if (
           !hasTerminalAbort ||
           attemptIndex !== request.attempts.length - 1 ||
           networkAttemptCount >= maxAttempts ||
           attempt.status != null || attempt.byteLength != null || attempt.sha256 != null ||
-          attempt.ok !== false || attempt.timeout !== true || attempt.error !== 'cascade_deadline_aborted' ||
+          attempt.ok !== false || attempt.timeout !== true || attempt.error !== attempt.terminal ||
           attempt.retryable !== false || attempt.retryDelayMs != null
         ) {
           issues.push('transport_terminal_abort_invalid')
@@ -4564,7 +4581,19 @@ for (const entry of entries) {
     ]
   }
   if (sourceHealthReplay.verdict !== 'healthy' || sourceFailureDeclared || sourceHealthReplay.issues.length) {
-    if (sourceHealthReplay.verdict === 'unproven' && sourceFailureDeclared && !sourceHealthReplay.issues.length) {
+    // An outage does not excuse a malformed trace. Validate the transport before
+    // keeping this row outside matcher denominators, just as for completed searches.
+    const transportIssues = strictTransportTraceIssues(row.strictReplay?.transport, id)
+    const runtimeInputIssues = strictRuntimeInputTraceIssues(row.strictReplay?.transport)
+    if (transportIssues.length) summary.integrity.strictReplayTransportMismatchIds.push(id)
+    if (runtimeInputIssues.length) summary.integrity.strictReplayRuntimeInputMismatchIds.push(id)
+    if (transportIssues.length || runtimeInputIssues.length) {
+      summary.integrity.strictReplayIssues[String(id)] = [...new Set([
+        ...(summary.integrity.strictReplayIssues[String(id)] || []), ...transportIssues, ...runtimeInputIssues
+      ])]
+    }
+    if (sourceHealthReplay.verdict === 'unproven' && sourceFailureDeclared && !sourceHealthReplay.issues.length &&
+        !transportIssues.length && !runtimeInputIssues.length) {
       summary.integrity.unprovenSourceFailureIds.push(id)
       summary.counts.unprovenSourceFailures++
       summary.byRank[band].unprovenSourceFailures++
@@ -5110,8 +5139,9 @@ line(
     summary.integrity.targetEpisodeEvidenceMismatchIds.length +
     summary.integrity.targetParentEvidenceMismatchIds.length
 )
+line('file-proof replay mismatches', summary.integrity.selectedFileVerificationReplayMismatchIds.length)
 line(
-  'file-proof replay failures',
+  'file-proof readiness failures',
   summary.integrity.selectedOperationalFinalityUnprovenIds.length +
     summary.integrity.selectedWithoutTorrentIds.length +
     summary.integrity.missingSelectedFileVerificationIds.length +

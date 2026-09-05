@@ -760,6 +760,30 @@ function releaseAlsoCarriesTargetSeries (releaseTitle, target) {
   return false
 }
 
+function releaseHasUnownedTitleSuffix (releaseTitle, target) {
+  if (!['TV', 'TV_SHORT'].includes(String(target.format || '').toUpperCase())) return false
+  const titles = target.titles || []
+  const literalTitles = (target.rawSearchTitles?.length ? target.rawSearchTitles : titles).filter(Boolean)
+  const suffixKey = title => foldAlnum(stripSeasonWords(stripReleaseNoise(title)).body.replace(/^the\s+/i, ''))
+  const ownedSuffixTitles = new Set([...literalTitles, ...titles].map(suffixKey).filter(Boolean))
+  for (const segment of [releaseTitle, ...releaseAliasSegments(releaseTitle)]) {
+    if (segment.includes('|')) continue
+    const qualified = /^(.+?)\s*(?::|\s[-–—]\s)\s*(.+)$/.exec(segment)
+    if (!qualified || /\bS\d+E\d+|\bEP?\d+|\d\s*$/i.test(qualified[1]) ||
+        /^\s*(?:\d|(?:S\d+)?E(?:P(?:isode)?)?\s*\d|(?:Episode|Season)\b)/i.test(qualified[2])) continue
+    if (!ownedSuffixTitles.has(suffixKey(qualified[1])) || ownedSuffixTitles.has(suffixKey(segment)) ||
+        ownedSuffixTitles.has(suffixKey(qualified[2]))) continue
+    const tail = stripSeasonWords(stripReleaseNoise(qualified[2])).body.trim()
+    // A named continuation before episode numbering is work identity, not a
+    // subtitle of episode 01. Known bilingual aliases and pure season/technical
+    // suffixes remain eligible; a parent name cannot swallow a new title phrase.
+    if (/^[A-Za-z]/.test(tail) && (tail.match(/[A-Za-z]{2,}/g) || []).length >= 2) {
+      return true
+    }
+  }
+  return false
+}
+
 export async function resolveReleaseToTarget (parsed, target, opts = {}) {
   // `host` and `seadex` change the outcome (they relax the episode/season gates), and the
   // parsed title is what everything else keys off, so all three belong in the key.
@@ -778,7 +802,12 @@ export async function resolveReleaseToTarget (parsed, target, opts = {}) {
     const hit = perTarget?.get(cacheKey)
     if (hit) return hit
   }
-  const result = await resolveReleaseToTargetUncached(parsed, target, opts)
+  let result = await resolveReleaseToTargetUncached(parsed, target, opts)
+  // Keep more specific season, episode and catalog sibling refusals intact.
+  if (result.ok && !opts.seadex && opts.host !== 'seadex' &&
+      releaseHasUnownedTitleSuffix(decodeHtmlEntities(opts.releaseTitle || '') || parsed.raw?.file_name || parsed.fileName || parsed.animeTitle || '', target)) {
+    result = { ok: false, reason: 'wrong_title_qualifier' }
+  }
   if (cacheKey) {
     let perTarget = RESOLVE_CACHE.get(target)
     if (!perTarget) { perTarget = new Map(); RESOLVE_CACHE.set(target, perTarget) }
@@ -1223,6 +1252,20 @@ async function resolveReleaseToTargetUncached (parsed, target, opts = {}) {
   // by the delivery layer before it can be marked ready.
   if (titleOk && !seadex) {
     const literalTitles = (target.rawSearchTitles?.length ? target.rawSearchTitles : titles).filter(Boolean)
+    const identityKey = title => foldAlnum(stripReleaseNoise(title).replace(/^the\s+/i, ''))
+    const ownedNames = new Set(literalTitles.map(identityKey).filter(key => key.length >= 4))
+    for (const segment of [fileName || rawTitle, ...releaseAliasSegments(fileName || rawTitle)]) {
+      const line = stripReleaseNoise(segment).trim()
+      const qualified = /^([^:：]+)[:：]\s*(.+)$/.exec(line)
+      if (!qualified || /\|/.test(qualified[1]) || ownedNames.has(identityKey(line)) ||
+          ['MOVIE', 'SPECIAL', 'OVA', 'ONA', 'MUSIC'].includes(String(target.format || '').toUpperCase())) continue
+      // `Sin: Nanatsu no Taizai` names a different title from `Nanatsu no Taizai`.
+      // A known bilingual alias (`English Title: Japanese Title`) remains valid;
+      // technical/group prefixes have already been removed by the noise parser.
+      if (ownedNames.has(identityKey(qualified[2])) && !ownedNames.has(identityKey(qualified[1]))) {
+        return { ok: false, reason: 'no_match' }
+      }
+    }
     if (literalTitles.length && literalTitles.every(title => /^[A-Za-z]{3,}$/.test(String(title).trim()))) {
       const names = new Set(literalTitles.map(foldAlnum))
       const segments = [fileName || rawTitle, ...releaseAliasSegments(fileName || rawTitle)]

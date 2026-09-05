@@ -15,19 +15,21 @@ export { animetoshoRows, mapAnimetoshoRow } from './animetoshoParse.js'
 
 /**
  * @param {string} url
+ * @param {number} [deadlineAt]
  * @returns {Promise<import('../../../../common/modules/seasonal/grab/types.js').NyaaItem[]>}
  */
-async function fetchAnimetoshoItems (url) {
+async function fetchAnimetoshoItems (url, deadlineAt) {
   debug(`fetch ${url}`)
-  const text = await fetchText(url)
+  const text = await fetchText(url, { deadlineAt })
   return animetoshoRows(JSON.parse(text)).map(mapAnimetoshoRow).filter(Boolean)
 }
 
 /**
  * @param {number} eid
+ * @param {{ deadlineAt?: number }} [opts]
  * @returns {Promise<import('../../../../common/modules/seasonal/grab/types.js').NyaaItem[]>}
  */
-export async function searchAnimetoshoByEid (eid) {
+export async function searchAnimetoshoByEid (eid, opts = {}) {
   const id = Number(eid)
   if (!Number.isFinite(id) || id <= 0) return []
   const cacheKey = `eid|${id}`
@@ -36,7 +38,7 @@ export async function searchAnimetoshoByEid (eid) {
 
   try {
     // Also emit NZB peers when nzb_url present.
-    const rows = await fetchAnimetoshoItems(`https://feed.animetosho.xyz/json/v1/episodes/${id}`)
+    const rows = await fetchAnimetoshoItems(`https://feed.animetosho.xyz/json/v1/episodes/${id}`, opts.deadlineAt)
     // Every row here is filtered to one AniDB episode by the endpoint itself, so the
     // resolver may tolerate numbering drift on it. That is a property of *this request*,
     // not of the host: the same host answers `?aid=` with the entire series, where the
@@ -67,7 +69,7 @@ export async function searchAnimetoshoByEid (eid) {
  * recent releases, which is harmless because old episodes there are served by their eid.
  *
  * @param {number} aid AniDB anime id
- * @param {{ limit?: number }} [opts]
+ * @param {{ limit?: number, deadlineAt?: number }} [opts]
  * @returns {Promise<import('../../../../common/modules/seasonal/grab/types.js').NyaaItem[]>}
  */
 export async function searchAnimetoshoByAid (aid, opts = {}) {
@@ -79,7 +81,7 @@ export async function searchAnimetoshoByAid (aid, opts = {}) {
   if (cached) return cached
   try {
     const out = withNzbVariants(
-      await fetchAnimetoshoItems(`https://feed.animetosho.xyz/json/v1/anime/${id}?limit=${limit}`)
+      await fetchAnimetoshoItems(`https://feed.animetosho.xyz/json/v1/anime/${id}?limit=${limit}`, opts.deadlineAt)
     )
     cache.set(cacheKey, out)
     return out
@@ -107,7 +109,7 @@ export async function searchAnimetoshoByAid (aid, opts = {}) {
  * The flat rows are still returned when no id can be read, since for the search modal a
  * poorly described result beats no result.
  *
- * @param {{ title: string, episode?: number, resolution?: string }} q
+ * @param {{ title: string, episode?: number, resolution?: string, deadlineAt?: number }} q
  * @returns {Promise<{ items: import('../../../../common/modules/seasonal/grab/types.js').NyaaItem[], anidbAid: number | null }>}
  */
 export async function searchAnimetoshoByTitle (q) {
@@ -120,10 +122,10 @@ export async function searchAnimetoshoByTitle (q) {
   if (cached) return cached
   const params = new URLSearchParams({ q: [title, ep ? String(ep).padStart(2, '0') : '', res].filter(Boolean).join(' ') })
   try {
-    const flat = await fetchAnimetoshoItems(`https://feed.animetosho.xyz/json?${params}`)
+    const flat = await fetchAnimetoshoItems(`https://feed.animetosho.xyz/json?${params}`, q.deadlineAt)
     const anidbAid = dominantAid(flat)
     if (anidbAid) {
-      const rich = await searchAnimetoshoByAid(anidbAid, { limit: 100 })
+      const rich = await searchAnimetoshoByAid(anidbAid, { limit: 100, deadlineAt: q.deadlineAt })
       if (rich.length) {
         const out = { items: rich, anidbAid }
         debug(`title "${title}" resolved to aid ${anidbAid} (${rich.length} rows)`)
@@ -152,10 +154,10 @@ export async function searchAnimetoshoByTitle (q) {
  * Callers must gate on {@link ORG_ARCHIVE_MAX_YEAR}; this does not check the year itself,
  * because only the caller knows the show.
  *
- * @param {{ eid?: number, aid?: number }} opts
+ * @param {{ eid?: number, aid?: number, deadlineAt?: number }} opts
  * @returns {Promise<import('../../../../common/modules/seasonal/grab/types.js').NyaaItem[]>}
  */
-export async function searchAnimetoshoArchive ({ eid, aid } = {}) {
+export async function searchAnimetoshoArchive ({ eid, aid, deadlineAt } = {}) {
   const id = Number(eid) || Number(aid)
   if (!Number.isFinite(id) || id <= 0) return []
   const param = Number(eid) > 0 ? 'eid' : 'aid'
@@ -164,7 +166,7 @@ export async function searchAnimetoshoArchive ({ eid, aid } = {}) {
   if (cached) return cached
   try {
     const out = withNzbVariants(
-      await fetchAnimetoshoItems(`https://feed.animetosho.org/json?${param}=${id}`)
+      await fetchAnimetoshoItems(`https://feed.animetosho.org/json?${param}=${id}`, deadlineAt)
     )
     // An `?eid=` response is filtered to one episode by the endpoint, exactly as on `.xyz`.
     const marked = param === 'eid' ? out.map((it) => ({ ...it, episodeAddressed: true })) : out

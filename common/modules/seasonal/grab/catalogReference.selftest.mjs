@@ -4,7 +4,7 @@ import { readFileSync } from 'node:fs'
 import { EventEmitter } from 'node:events'
 import { fetchCatalogReferencePage } from '../../../../client/lib/catalogReferenceFetch.js'
 import { CATALOG_REFERENCE_VERSION, CATALOG_REFERENCE_MAX_BYTES, fetchCatalogReference,
-  ANIMETOSHO_CATALOG_REFERENCE_TIMEOUT_MS, readCatalogReference, needsCatalogReference,
+  ANIMETOSHO_CATALOG_REFERENCE_TIMEOUT_MS, ANIMETOSHO_CATALOG_REFERENCE_VERSION, readCatalogReference, needsCatalogReference,
   standaloneCatalogReferenceEligible, sourceCatalogReferenceEligible } from './catalogReference.js'
 import { verifyBenchmarkTorrentManifest, verifySeasonalRuntimeFileMapping } from './benchmarkVerifier.js'
 import { seasonalManifestDeliverySelection, seasonalRuntimeProofForCandidate,
@@ -26,6 +26,15 @@ const html = (id = 32281) => `<div>Info hash:</div><div><kbd>${hash}</kbd></div>
 const receipt = (body = html()) => ({ version: CATALOG_REFERENCE_VERSION, url: candidate.guid,
   status: 'fetched', html: body, sha256: createHash('sha256').update(body).digest('hex') })
 const reference = receipt()
+const tvTarget = { ...target, format: 'TV', anidbAid: 239 }
+const unassigned = { version: ANIMETOSHO_CATALOG_REFERENCE_VERSION,
+  url: `https://feed.animetosho.xyz/json?show=torrent&hash=${hash}`, status: 'fetched',
+  json: JSON.stringify({ info_hash: hash, anidb_aid: null, deleted: false }) }
+assert.equal(readCatalogReference(unassigned, candidate, tvTarget, manifest).status, 'unavailable')
+for (const json of [JSON.stringify({ info_hash: 'b'.repeat(40), anidb_aid: null }),
+  JSON.stringify({ info_hash: hash }), JSON.stringify({ info_hash: hash, anidb_aid: '239' })]) {
+  assert.equal(readCatalogReference({ ...unassigned, json }, candidate, tvTarget, manifest).status, 'invalid')
+}
 const before = verifyBenchmarkTorrentManifest(candidate, target, manifest, { selectedFileIndexes: [0] })
 assert.equal(before.verdict, 'ambiguous')
 assert.equal(needsCatalogReference(candidate, target, manifest, before), true)

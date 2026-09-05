@@ -59,7 +59,7 @@ export const STRICT_TRANSPORT_HTTP_RETRIES = 2
 export const STRICT_TRANSPORT_RETRY_DELAY_MS = 400
 /** A shutdown must never leave a logical request open beyond this small local grace period. */
 export const STRICT_TRANSPORT_SHUTDOWN_WAIT_MS = 2_000
-export const STRICT_AUTOGRAB_TRANSPORT_VERSION = 'strict-autograb-transport-v7'
+export const STRICT_AUTOGRAB_TRANSPORT_VERSION = 'strict-autograb-transport-v8'
 export const STRICT_SOURCE_HEALTH_VERSION = 'strict-search-source-health-v1'
 
 const USER_AGENT = 'Shiru-Seasonal-AutoGrab/0.1'
@@ -607,6 +607,9 @@ export function createStrictAutoGrabTransport (opts = {}) {
    */
   async function getText ({ host, transportMethod, url, payload = {}, options = {}, retry = true }) {
     const requestTimeoutMs = host === 'tokyotosho' ? Math.max(timeoutMs, 20000) : timeoutMs
+    const deadlineAt = host === 'animetosho' && Number.isFinite(options.deadlineAt)
+      ? options.deadlineAt : null
+    const hostDeadlineAbort = () => Object.assign(new Error('host_deadline_aborted'), { code: 'HOST_DEADLINE_ABORTED' })
     const trace = activeTrace()
     const record = {
       id: trace.requests.length + 1,
@@ -712,17 +715,23 @@ export function createStrictAutoGrabTransport (opts = {}) {
         attempt.status = Number.isFinite(Number(response?.status)) ? Number(response.status) : null
         const bytes = await readBoundedResponseBytes(response, maxResponseBytes, controller)
         if (state.sealed) throw cascadeDeadlineAbort()
+        if (deadlineAt != null && now() >= deadlineAt) {
+          abortPendingRequest(state, hostDeadlineAbort())
+          throw hostDeadlineAbort()
+        }
         attempt.byteLength = bytes.byteLength
         attempt.sha256 = sha256Bytes(bytes)
         if (!response?.ok) throw new Error(`HTTP ${response?.status || 0}`)
         attempt.ok = true
         return { text: new TextDecoder().decode(bytes), attempt }
       } catch (error) {
-        const cascadeAborted = state.shutdown.signal.aborted || error?.code === 'CASCADE_DEADLINE_ABORTED'
-        const finalError = cascadeAborted ? cascadeDeadlineAbort() : error
+        const shutdownError = state.shutdown.signal.aborted ? state.shutdown.signal.reason : error
+        const cascadeAborted = shutdownError?.code === 'CASCADE_DEADLINE_ABORTED'
+        const hostAborted = shutdownError?.code === 'HOST_DEADLINE_ABORTED'
+        const finalError = hostAborted ? hostDeadlineAbort() : cascadeAborted ? cascadeDeadlineAbort() : error
         if (!state.sealed) {
           const message = errorMessage(finalError)
-          attempt.timeout = cascadeAborted || (controller.signal.aborted && (/timeout/i.test(message) || /abort/i.test(message)))
+          attempt.timeout = hostAborted || cascadeAborted || (controller.signal.aborted && (/timeout/i.test(message) || /abort/i.test(message)))
           attempt.error = message
         }
         throw finalError
@@ -742,6 +751,7 @@ export function createStrictAutoGrabTransport (opts = {}) {
       try {
         let lastError = null
         for (let number = 1; number <= maxAttempts; number++) {
+          if (deadlineAt != null && now() >= deadlineAt && !state.shutdown.signal.aborted) abortPendingRequest(state, hostDeadlineAbort())
           if (state.shutdown.signal.aborted) throw state.shutdown.signal.reason || cascadeDeadlineAbort()
           try {
             const result = await executeAttempt(number, maxAttempts)
@@ -772,7 +782,8 @@ export function createStrictAutoGrabTransport (opts = {}) {
         // explicitly rather than leaking null terminal fields into a persisted trace.
         if (!record.finishedAt && !state.sealed) {
           if (state.shutdown.signal.aborted || error?.code === 'CASCADE_DEADLINE_ABORTED') {
-            finishLogicalRequest(terminalAbortAttempt(state, 'cascade_deadline_aborted'))
+            finishLogicalRequest(terminalAbortAttempt(state, state.shutdown.signal.reason?.code === 'HOST_DEADLINE_ABORTED'
+              ? 'host_deadline_aborted' : 'cascade_deadline_aborted'))
           } else {
             const attempt = record.attempts.at(-1)
             if (attempt) finishLogicalRequest(attempt)
@@ -782,11 +793,14 @@ export function createStrictAutoGrabTransport (opts = {}) {
       }
     }
 
+    const hostTimer = deadlineAt == null ? null : setTimeout(() => abortPendingRequest(state, hostDeadlineAbort()), Math.max(0, deadlineAt - now()))
+    hostTimer?.unref?.()
     state.promise = execute()
     pendingByRun.get(trace.runId)?.set(record.id, state)
     try {
       return await state.promise
     } finally {
+      clearTimeout(hostTimer)
       state.settled = true
       pendingByRun.get(trace.runId)?.delete(record.id)
     }
@@ -1080,13 +1094,13 @@ export function createStrictAutoGrabTransport (opts = {}) {
   }
 
   /** @param {string} url @param {any} payload */
-  async function fetchAnimetoshoItems (url, payload) {
+  async function fetchAnimetoshoItems (url, payload, searchOpts = {}) {
     const { text, record } = await getText({
       host: 'animetosho',
       transportMethod: 'searchAnimetosho',
       url,
       payload,
-      options: {}
+      options: Number.isFinite(searchOpts.deadlineAt) ? { deadlineAt: searchOpts.deadlineAt } : {}
     })
     return {
       items: parseWithTrace(record, () => animetoshoRows(JSON.parse(text)).map(mapAnimetoshoRow).filter(Boolean)),
@@ -1095,10 +1109,10 @@ export function createStrictAutoGrabTransport (opts = {}) {
   }
 
   /** @param {unknown} eid */
-  async function searchAnimetoshoByEid (eid) {
+  async function searchAnimetoshoByEid (eid, searchOpts = {}) {
     const id = Number(eid)
     if (!Number.isFinite(id) || id <= 0) return []
-    const { items: rows } = await fetchAnimetoshoItems(`https://feed.animetosho.xyz/json/v1/episodes/${id}`, { route: 'eid', eid: id })
+    const { items: rows } = await fetchAnimetoshoItems(`https://feed.animetosho.xyz/json/v1/episodes/${id}`, { route: 'eid', eid: id }, searchOpts)
     return withNzbVariants(rows.map((item) => ({ ...item, episodeAddressed: true })))
   }
 
@@ -1109,7 +1123,7 @@ export function createStrictAutoGrabTransport (opts = {}) {
     const limit = Math.min(Math.max(Number(searchOpts?.limit) || 100, 1), 100)
     const { items: rows } = await fetchAnimetoshoItems(
       `https://feed.animetosho.xyz/json/v1/anime/${id}?limit=${limit}`,
-      { route: 'aid', aid: id, limit }
+      { route: 'aid', aid: id, limit }, searchOpts
     )
     return withNzbVariants(rows)
   }
@@ -1123,7 +1137,7 @@ export function createStrictAutoGrabTransport (opts = {}) {
     const param = eid > 0 ? 'eid' : 'aid'
     const { items: rows } = await fetchAnimetoshoItems(
       `https://feed.animetosho.org/json?${param}=${id}`,
-      { route: 'archive', [param]: id }
+      { route: 'archive', [param]: id }, searchOpts
     )
     const out = withNzbVariants(rows)
     return param === 'eid' ? out.map((item) => ({ ...item, episodeAddressed: true })) : out
@@ -1140,7 +1154,7 @@ export function createStrictAutoGrabTransport (opts = {}) {
     })
     const { items: flat, record: titleRecord } = await fetchAnimetoshoItems(
       `https://feed.animetosho.xyz/json?${params}`,
-      { route: 'title', title, episode: episode || null, resolution: resolution || null }
+      { route: 'title', title, episode: episode || null, resolution: resolution || null }, searchOpts
     )
     const inferredAid = Number(dominantAid(flat))
     // This is the only production cascade response that can mutate the in-memory target.
@@ -1150,7 +1164,7 @@ export function createStrictAutoGrabTransport (opts = {}) {
     const anidbAid = Number.isInteger(inferredAid) && inferredAid > 0 ? inferredAid : null
     titleRecord.responseFacts = { anidbAid }
     if (anidbAid) {
-      const rich = await searchAnimetoshoByAid(anidbAid, { limit: 100 })
+      const rich = await searchAnimetoshoByAid(anidbAid, { ...searchOpts, limit: 100 })
       if (rich.length) return { items: rich, anidbAid }
     }
     return { items: withNzbVariants(flat), anidbAid }
@@ -1166,8 +1180,8 @@ export function createStrictAutoGrabTransport (opts = {}) {
         }
         return { ok: true, items: await searchAnimetoshoArchive(searchOpts) }
       }
-      if (searchOpts?.eid) return { ok: true, items: await searchAnimetoshoByEid(searchOpts.eid) }
-      if (searchOpts?.aid) return { ok: true, items: await searchAnimetoshoByAid(searchOpts.aid, { limit: searchOpts.limit }) }
+      if (searchOpts?.eid) return { ok: true, items: await searchAnimetoshoByEid(searchOpts.eid, searchOpts) }
+      if (searchOpts?.aid) return { ok: true, items: await searchAnimetoshoByAid(searchOpts.aid, searchOpts) }
       const { items, anidbAid } = await searchAnimetoshoByTitle(searchOpts)
       return { ok: true, items, anidbAid }
     } catch (error) {
@@ -1428,12 +1442,15 @@ export async function strictAutograbTransportSelftest () {
   assert.equal(nyaa.ok, true)
   assert.equal(nyaa.items.length, 1)
   assert.equal(urls.filter((url) => url.includes('nyaa.si')).length, 1, 'RSS does not auto-escalate to HTML')
-  const tosho = await transport.seasonal.searchAnimetosho({ title: 'Example', episode: 1 })
+  const toshoDeadline = Date.now() + 10000
+  const tosho = await transport.seasonal.searchAnimetosho({ title: 'Example', episode: 1, deadlineAt: toshoDeadline })
   assert.equal(tosho.ok, true)
   assert.equal(tosho.anidbAid, 42)
   assert.equal(tosho.items[0].infoHash, h2, 'title route pivots through rich AID endpoint')
   const trace = await transport.endRun(run)
   assert.equal(trace.requests.length, 3)
+  assert.ok(trace.requests.filter(request => request.host === 'animetosho')
+    .every(request => request.request.options.deadlineAt === toshoDeadline), 'title and inferred series share the same host deadline')
   assert.ok(trace.requests.every((request) => /^[a-f0-9]{64}$/.test(request.sha256 || '')))
   assert.ok(trace.requests.every((request) => request.byteLength > 0))
   assert.ok(trace.requests.every((request) => request.attempts.length === 1 && request.attemptCount === 1))
@@ -1910,6 +1927,28 @@ export async function strictAutograbTransportSelftest () {
   assert.equal(pendingTrace.sourceHealth.verdict, 'unproven')
   await new Promise((resolve) => setTimeout(resolve, 0))
   assert.equal(JSON.stringify(pendingTransport.getTrace(pendingRun)), JSON.stringify(pendingTrace), 'closed trace cannot mutate later')
+  for (const mode of ['expired', 'active', 'retry-delay']) {
+    let calls = 0
+    const deadlineAt = Date.now() + (mode === 'expired' ? -1 : 40)
+    const bounded = createStrictAutoGrabTransport({ fetchImpl: async () => {
+      calls++
+      if (mode === 'active') await sleep(80)
+      return new Response('[]', { status: mode === 'retry-delay' ? 503 : 200 })
+    } })
+    const run = bounded.beginRun({ selftest: `host-deadline-${mode}` })
+    const result = await bounded.seasonal.searchAnimetosho({ aid: 42, deadlineAt })
+    const trace = await bounded.endRun(run)
+    assert.equal(result.ok, false)
+    assert.equal(result.error, 'host_deadline_aborted')
+    assert.equal(calls, mode === 'expired' ? 0 : 1, 'no request or retry may start after the host deadline')
+    assert.equal(trace.sourceHealth.verdict, 'unproven')
+    const request = trace.requests[0]
+    assert.equal(request.request.options.deadlineAt, deadlineAt)
+    assert.equal(request.error, 'host_deadline_aborted')
+    assert.ok(Date.parse(request.finishedAt) >= deadlineAt)
+    assert.equal(request.attempts.at(-1).retryable, false)
+    assert.equal(request.attempts.at(-1).terminal, mode === 'active' ? undefined : 'host_deadline_aborted')
+  }
   return { trace, retryTrace, pendingTrace }
 }
 

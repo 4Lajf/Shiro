@@ -243,7 +243,7 @@ export async function timedFetchHost (host, fn, baseTimeoutMs) {
     return { host, ok: true, timedOut: false, count: items.length, items, ms }
   } catch (e) {
     const ms = Date.now() - started
-    const timedOut = e?.code === 'HOST_TIMEOUT'
+    const timedOut = e?.code === 'HOST_TIMEOUT' || e?.code === 'HOST_DEADLINE_ABORTED'
     noteHostResult(host, timedOut)
     const salvaged = timedOut ? partial.slice() : []
     console.warn(
@@ -951,6 +951,30 @@ async function fetchHost (host, target, ctx) {
       return fetchSeadexAsItems(target)
     case 'animetosho': {
       const ep = ctx.ep || target.nextEpisode
+      const completed = {}
+      const routeFailure = error => {
+        if (error?.code === 'HOST_DEADLINE_ABORTED') throw error
+        return null
+      }
+      // Keep each finished route while its peers are still in flight. The archive
+      // can answer in 100ms while .xyz exhausts the host budget; those rows remain
+      // useful to production, with the host still explicitly marked timed out.
+      const keepPartial = route => response => {
+        if (response?.ok === false && response.error === 'host_deadline_aborted') {
+          const error = new Error('host_deadline_aborted')
+          error.code = 'HOST_DEADLINE_ABORTED'
+          throw error
+        }
+        completed[route] = response
+        if (Array.isArray(ctx.partial) && !deadlineExpired()) {
+          const rows = mergeByHash(
+            mergeByHash(completed.eid?.items || [], markEpisodeAddressed(completed.aid?.items || [], target, ep)),
+            markEpisodeAddressed(completed.archive?.items || [], target, ep)
+          )
+          ctx.partial.splice(0, ctx.partial.length, ...rows)
+        }
+        return response
+      }
       /**
        * The episode and series endpoints return disjoint sets, so both are asked every
        * time rather than one falling back to the other.
@@ -962,10 +986,10 @@ async function fetchHost (host, target, ctx) {
        */
       const [byEid, byAid, archive] = await Promise.all([
         target.anidbEid
-          ? SEASONAL.searchAnimetosho({ eid: target.anidbEid }).catch(() => null)
+          ? SEASONAL.searchAnimetosho({ eid: target.anidbEid, deadlineAt: ctx.deadlineAt }).then(keepPartial('eid')).catch(routeFailure)
           : null,
         target.anidbAid
-          ? SEASONAL.searchAnimetosho({ aid: target.anidbAid, limit: 100 }).catch(() => null)
+          ? SEASONAL.searchAnimetosho({ aid: target.anidbAid, limit: 100, deadlineAt: ctx.deadlineAt }).then(keepPartial('aid')).catch(routeFailure)
           : null,
         /**
          * The older `.org` archive, which is a separate catalogue holding releases `.xyz`
@@ -979,8 +1003,9 @@ async function fetchHost (host, target, ctx) {
             archive: true,
             eid: target.anidbEid,
             aid: target.anidbAid,
-            year: target.year
-          }).catch(() => null)
+            year: target.year,
+            deadlineAt: ctx.deadlineAt
+          }).then(keepPartial('archive')).catch(routeFailure)
           : null
       ])
       // Archive rows are flat-shape and cap at trust level 1; `mergeByHash` keeps the richer
@@ -996,7 +1021,7 @@ async function fetchHost (host, target, ctx) {
       // to add. Reached when the show has no AniDB mapping at all.
       const title = titleQueries(target)[0]
       if (!title) return []
-      const byTitle = await SEASONAL.searchAnimetosho({ title, episode: ep })
+      const byTitle = await SEASONAL.searchAnimetosho({ title, episode: ep, deadlineAt: ctx.deadlineAt }).then(keepPartial('title'))
       // The title search reads the AniDB anime id off its own results and answers through
       // the id path. Recording it means the hosts that were skipped for want of an aid can
       // use it, rather than each rediscovering the mapping ani.zip did not have.

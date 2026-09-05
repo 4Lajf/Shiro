@@ -697,12 +697,19 @@ export function foldDiacritics (title) {
     .replace(/[\u0300-\u036f]/g, '')
 }
 
+const punctuationCache = new Map()
+
 /**
  * @param {string} title
  * @returns {string}
  */
 export function foldPunctuation (title) {
-  return foldDiacritics(title)
+  const text = String(title || '')
+  // Candidate and file verification repeatedly folds the same frozen aliases.
+  // Cache only pure string results, with bounded entry count and key length.
+  const cacheable = text.length <= 2048
+  if (cacheable && punctuationCache.has(text)) return punctuationCache.get(text)
+  const folded = foldDiacritics(text)
     .normalize('NFKD')
     .toLowerCase()
     // Season markers ×× / × (Kakegurui ××) → xx / x for Nyaa latin search
@@ -721,6 +728,11 @@ export function foldPunctuation (title) {
     .replace(/&/g, ' and ')
     .replace(/\s+/g, ' ')
     .trim()
+  if (cacheable) {
+    if (punctuationCache.size >= 1024) punctuationCache.delete(punctuationCache.keys().next().value)
+    punctuationCache.set(text, folded)
+  }
+  return folded
 }
 
 /**

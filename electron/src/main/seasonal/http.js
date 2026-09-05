@@ -10,6 +10,14 @@ function sleep (ms) {
   return new Promise((resolve) => setTimeout(resolve, ms))
 }
 
+function hostDeadlineError () {
+  const error = new Error('host_deadline_aborted')
+  error.code = 'HOST_DEADLINE_ABORTED'
+  return error
+}
+
+const remainingHostTime = opts => Number.isFinite(opts.deadlineAt) ? opts.deadlineAt - Date.now() : Infinity
+
 /**
  * @param {any} err
  * @returns {boolean}
@@ -26,7 +34,7 @@ function isRetryableError (err) {
 /**
  * @template T
  * @param {() => Promise<T>} fn
- * @param {{ retries?: number, delayMs?: number }} [opts]
+ * @param {{ retries?: number, delayMs?: number, deadlineAt?: number }} [opts]
  * @returns {Promise<T>}
  */
 async function withRetries (fn, opts = {}) {
@@ -34,12 +42,15 @@ async function withRetries (fn, opts = {}) {
   const delayMs = opts.delayMs ?? 400
   let last
   for (let attempt = 0; attempt <= retries; attempt++) {
+    if (remainingHostTime(opts) <= 0) throw hostDeadlineError()
     try {
       return await fn()
     } catch (e) {
       last = e
+      if (remainingHostTime(opts) <= 0 || e?.code === 'HOST_DEADLINE_ABORTED') throw hostDeadlineError()
       if (attempt >= retries || !isRetryableError(e)) throw e
-      await sleep(delayMs * (attempt + 1))
+      const delay = delayMs * (attempt + 1)
+      await sleep(Math.min(delay, remainingHostTime(opts)))
     }
   }
   throw last
@@ -47,11 +58,14 @@ async function withRetries (fn, opts = {}) {
 
 /**
  * @param {string} url
- * @param {{ headers?: Record<string, string>, timeoutMs?: number }} [opts]
+ * @param {{ headers?: Record<string, string>, timeoutMs?: number, deadlineAt?: number }} [opts]
  * @returns {Promise<string>}
  */
 function fetchTextOnce (url, opts = {}) {
   const timeoutMs = opts.timeoutMs ?? 15000
+  const remaining = remainingHostTime(opts)
+  if (remaining <= 0) return Promise.reject(hostDeadlineError())
+  const deadlineLimited = remaining <= timeoutMs
   return new Promise((resolve, reject) => {
     const request = net.request({ url, method: 'GET' })
     request.setHeader('User-Agent', 'Shiru-Seasonal-AutoGrab/0.1')
@@ -64,8 +78,8 @@ function fetchTextOnce (url, opts = {}) {
       if (settled) return
       settled = true
       try { request.abort() } catch (_) {}
-      reject(new Error(`timeout ${timeoutMs}ms`))
-    }, timeoutMs)
+      reject(deadlineLimited ? hostDeadlineError() : new Error(`timeout ${timeoutMs}ms`))
+    }, Math.min(timeoutMs, remaining))
 
     request.on('response', (response) => {
       if (response.statusCode && response.statusCode >= 400) {
@@ -76,12 +90,13 @@ function fetchTextOnce (url, opts = {}) {
         }
         return
       }
-      response.on('data', (chunk) => { body += chunk.toString() })
+      response.on('data', (chunk) => { if (!settled) body += chunk.toString() })
       response.on('end', () => {
         if (settled) return
         settled = true
         clearTimeout(timer)
-        resolve(body)
+        if (remainingHostTime(opts) <= 0) reject(hostDeadlineError())
+        else resolve(body)
       })
       response.on('error', (err) => {
         if (settled) return
@@ -102,12 +117,12 @@ function fetchTextOnce (url, opts = {}) {
 
 /**
  * @param {string} url
- * @param {{ headers?: Record<string, string>, timeoutMs?: number, retries?: number }} [opts]
+ * @param {{ headers?: Record<string, string>, timeoutMs?: number, retries?: number, deadlineAt?: number }} [opts]
  * @returns {Promise<string>}
  */
 export function fetchText (url, opts = {}) {
   const retries = opts.retries ?? 2
-  return withRetries(() => fetchTextOnce(url, opts), { retries })
+  return withRetries(() => fetchTextOnce(url, opts), { retries, deadlineAt: opts.deadlineAt })
 }
 
 /**

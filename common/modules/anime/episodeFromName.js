@@ -130,7 +130,21 @@ export function isJunkExtraTitle (sourceTitle) {
  * @param {string} sourceTitle
  */
 export function isContentExtraTitle (sourceTitle) {
-  const s = String(sourceTitle || '')
+  let s = String(sourceTitle || '')
+  const pathParts = s.split(/[\\/]/)
+  if (pathParts.length > 1) {
+    // A root contents list describes a mixed package, not each file's identity.
+    // Only a complete season-plus-extras grammar is neutral; unknown qualifiers,
+    // nested OVA directories and the basename retain their ordinary extra checks.
+    pathParts[0] = pathParts[0].replace(/\(([^()]*)\)|\[([^\[\]]*)\]/g, (match, round, square) => {
+      const terms = String(round || square).split('+').map(term => term.trim())
+      const season = /^(?:S|Season\s*)0*[1-9]\d?$/i
+      const extra = /^(?:OVAs?|OADs?|Specials?|Extras?)$/i
+      return terms.length > 1 && terms.some(term => season.test(term)) &&
+        terms.every(term => season.test(term) || extra.test(term)) ? ' ' : match
+    })
+    s = pathParts.join('/')
+  }
   if (!s || isJunkExtraTitle(s)) return false
   if (CONTENT_EXTRA_TOKEN_RE.test(s)) return true
   if (/\bS00E\d{1,3}\b/i.test(s)) return true

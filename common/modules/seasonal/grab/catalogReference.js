@@ -56,7 +56,11 @@ export function readCatalogReference (reference, candidate, target, manifest) {
     if (typeof reference.json !== 'string' || new TextEncoder().encode(reference.json).length > ANIMETOSHO_CATALOG_REFERENCE_MAX_BYTES) return invalid
     let row
     try { row = JSON.parse(reference.json) } catch { return invalid }
-    if (!row || Array.isArray(row) || hash(row.info_hash) !== hash(manifest.infoHash) || !positiveId(row.anidb_aid) || row.deleted === true) return invalid
+    if (!row || Array.isArray(row) || hash(row.info_hash) !== hash(manifest.infoHash) || row.deleted === true) return invalid
+    // A catalogued torrent may explicitly have no series assignment. Its raw
+    // response is valid evidence of missing corroboration, not a malformed receipt.
+    if (row.anidb_aid === null) return { status: 'unavailable' }
+    if (!positiveId(row.anidb_aid)) return invalid
     return { version: ANIMETOSHO_CATALOG_REFERENCE_VERSION,
       status: row.anidb_aid === target.anidbAid ? 'matched' : 'mismatch',
       anidbAid: row.anidb_aid, infoHash: hash(row.info_hash), url: reference.url }

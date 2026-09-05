@@ -12,7 +12,7 @@
     "build": "pnpm -C electron build",
     "publish": "pnpm -C electron publish",
     "test:seasonal": "node --import ./scripts/shiru-node-hooks.mjs --experimental-default-type=module common/modules/seasonal/grab/selftest.mjs && node --experimental-default-type=module common/modules/seasonal/grab/benchmarkVerifier.selftest.mjs && node --experimental-default-type=module common/modules/seasonal/grab/torrentPayload.selftest.mjs && node --experimental-default-type=module common/modules/seasonal/grab/replayCache.selftest.mjs",
-    "test:benchmark-report": "node --import ./scripts/shiru-node-hooks.mjs --experimental-default-type=module scripts/cascade-deadline-selftest.mjs && node scripts/benchmark-retry-selftest.mjs && node --experimental-default-type=module scripts/benchmark-report-selftest.mjs",
+    "test:benchmark-report": "node --import ./scripts/shiru-node-hooks.mjs --experimental-default-type=module scripts/cascade-deadline-selftest.mjs && node --experimental-default-type=module scripts/animetosho-http-deadline-selftest.mjs && node scripts/benchmark-retry-selftest.mjs && node --experimental-default-type=module scripts/benchmark-report-selftest.mjs",
     "test:catalog-reference": "node --import ./scripts/shiru-node-hooks.mjs --experimental-default-type=module common/modules/seasonal/grab/catalogReference.selftest.mjs && node --experimental-default-type=module client/lib/catalogReferenceFetch.selftest.mjs",
     "test:autograb-delivery": "node --import ./scripts/shiru-node-hooks.mjs --experimental-default-type=module scripts/autograb-delivery-integration.mjs",
     "test": "pnpm test:seasonal && pnpm test:catalog-reference && pnpm test:benchmark-report && pnpm test:autograb-delivery",

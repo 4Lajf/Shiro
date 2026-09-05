@@ -26,9 +26,9 @@ import { catalogReferenceTarget, ANIMETOSHO_CATALOG_REFERENCE_VERSION } from './
 // serializable target flag cannot manufacture this privilege during report replay.
 const sourceBoundTargets = new WeakSet()
 
-export const BENCHMARK_VERIFIER_VERSION = 'strict-title-v14'
+export const BENCHMARK_VERIFIER_VERSION = 'strict-title-v15'
 /** Proof derived from the immutable `info` dictionary and its actual file list. */
-export const BENCHMARK_FILE_VERIFIER_VERSION = 'strict-file-v16'
+export const BENCHMARK_FILE_VERIFIER_VERSION = 'strict-file-v17'
 /** Raw `.torrent` evidence is retained so reports can re-derive the saved file manifest. */
 export const BENCHMARK_TORRENT_EVIDENCE_VERSION = 'torrent-evidence-v1'
 
@@ -142,7 +142,7 @@ function releaseIdentityHeadline (releaseTitle) {
   // their leading episode and leaves a fake subtitle such as `~13` behind.
   return stripReleaseNoise(String(releaseTitle || '')
     .replace(/\(((?:19|20)\d{2})\)/g, '$1')
-    .replace(/\s+\d{1,3}[-~–—]\d{1,3}(?:v\d+)?(?=\s*(?:[[(]|$))/gi, ' ')
+    .replace(/\s+\d{1,3}[-~–—]\d{1,3}(?:v\d+)?(?=\s*(?:[[(]|$|complete\b|batch\b))/gi, ' ')
     .replace(/\s[-–—]\s*\d{1,3}\s*[-~–—]\s*\d{1,3}(?:v\d+)?\b/gi, ' '))
     .replace(/\bv\d+\s*$/i, ' ')
     .replace(/\bS\d{1,2}(?:E\d{1,3})?\b/gi, ' ')
@@ -185,8 +185,18 @@ function identityKeyForTarget (value, target) {
   return foldAlnum(targetIsExtra(target) ? stripExpectedExtraMarker(title, target) : title)
 }
 
+function sourceSceneIdentity (value, target) {
+  const title = String(value || '')
+  if (!sourceBoundTargets.has(target)) return title
+  const stem = title.replace(/\.(?:mkv|mp4|webm)$/i, '')
+  const scene = /^(.*?)\.(S\d{1,2}(?:E\d{1,3})?)\.(.+)-([A-Za-z0-9]+)$/i.exec(stem)
+  if (!scene || bracketNamesSeparateWork(scene[4]) || bracketMatchesRelatedTitle(scene[4], target) ||
+      !isTechnicalBracketContent(scene[3].replace(/\./g, ' '))) return title
+  return scene[1].replace(/\./g, ' ') + ' ' + scene[2]
+}
+
 function releaseIdentityKeyForTarget (releaseTitle, target) {
-  return identityKeyForTarget(releaseIdentityHeadline(releaseTitle), target)
+  return identityKeyForTarget(releaseIdentityHeadline(sourceSceneIdentity(releaseTitle, target)), target)
 }
 
 const TECHNICAL_BRACKET_TOKEN = /^(?:\d{3,4}p|\d{1,2}bit|\d+(?:\.\d+)?|bd|bdrip|bluray|web|webrip|webdl|dl|dvd|remux|complete|batch|collection|v\d+|x26[45]|h\.?(?:26[45])|hevc|av1|avc|aac|ac3|eac3|dts|flac|opus|mp3|dual|multi|multiple|audio|eng|english|jpn|japanese|ita|italian|spa|spanish|ger|german|fre|french|sub(?:title)?s?|subbed|dub(?:bed)?|lossless|hi10|hdr|dv|10bit|8bit|cc|uncensored|censored|proper|repack|fix|crc)$/i
@@ -198,6 +208,8 @@ function isTechnicalBracketContent (value) {
     .replace(/\bDD\+|\bDDP\b/gi, 'eac3')
     .replace(/\bHi10P\b/gi, 'hi10')
     .replace(/\bBlu-ray\b/gi, 'bluray')
+    .replace(/\bMa10P\b/gi, '10bit')
+    .replace(/\bDD\b/gi, 'ac3')
   if (!text) return true
   if (/^unofficial\s+batch$/i.test(text)) return true
   if (/^(?:complete\s+series|episodes?)\s+\d{1,4}\s*[-~–—]\s*\d{1,4}$/i.test(text)) return true
@@ -251,7 +263,7 @@ function bracketMatchesRelatedTitle (value, target) {
     for (const title of related?.titles || []) {
       const relatedKey = foldAlnum(title)
       if (!relatedKey) continue
-      if (key.length >= 4 && (relatedKey === key || relatedKey.includes(key) || key.includes(relatedKey))) return true
+      if (key.length >= 4 && relatedKey.length >= 4 && (relatedKey === key || relatedKey.includes(key) || key.includes(relatedKey))) return true
       // A short qualifier can still be decisive when it is exactly the residue between the
       // target and a direct relation (`Dragon Ball Z` + `[Kai]`). Do not lower the broad
       // substring threshold: that would make ordinary three-letter group tags match random
@@ -382,6 +394,14 @@ function titleEvidence (releaseTitle, target) {
       const alias = aliases.find(alias => alias.key.startsWith(key) && alias.key !== key &&
         titleWords(alias.title).slice(0, words.length).join(' ') === words.join(' '))
       if (alias) return { kind: 'literal_alias', alias: alias.title, aliasKey: alias.key }
+      const installment = /^(.*?)\s+(R\d{1,2})$/i.exec(prefix)
+      if (installment && titleWords(installment[1]).length >= 2) {
+        const head = foldAlnum(installment[1])
+        const tail = foldAlnum(installment[2])
+        const owned = aliases.find(alias => alias.key.startsWith(head) && alias.key.endsWith(tail) &&
+          titleWords(alias.title).slice(0, titleWords(installment[1]).length).join(' ') === titleWords(installment[1]).join(' '))
+        if (owned) return { kind: 'literal_alias', alias: owned.title, aliasKey: owned.key, sourceBoundInstallment: true }
+      }
     }
   }
   // `releaseIdentityHeadline` intentionally removes season/episode syntax. Keep a second,
@@ -444,7 +464,10 @@ function siblingEvidence (releaseTitle, target) {
       // Skip a relation alias that is only the target's shared head. A relation title that
       // extends the target with its own subtitle is precisely the positive sibling evidence.
       if (targetKeys.some((targetKey) => targetKey.includes(key))) continue
-      if (forms.some((form) => form.includes(key))) {
+      // A sequel digit must not match the prefix of a year or a larger number:
+      // `Stone 2` is not literal sibling evidence in `Stone (2019)`.
+      const pattern = new RegExp(`${/^\d/.test(key) ? '(?<![0-9])' : ''}${key}${/\d$/.test(key) ? '(?![0-9])' : ''}`)
+      if (forms.some((form) => pattern.test(form))) {
         return { id: Number(relatedTarget.id) || null, alias }
       }
     }
@@ -466,6 +489,18 @@ function seasonNumberedFileClaim (title) {
   return match ? { title: match[1] + match[3], episode: Number(match[2]) } : null
 }
 
+function seasonEpisodeNamedFileClaim (title) {
+  const basename = String(title || '').split('/').at(-1)
+  const match = /^(.*?\bS\d{1,2}E\d{1,3})\s*[-–—]\s*.+\.(?:mkv|mp4|webm)$/i.exec(basename)
+  return match ? { title: match[1] } : null
+}
+
+function prefixNumberedFileClaim (title) {
+  const basename = String(title || '').split('/').at(-1)
+  const match = /^0*(\d{1,3})\.\s+(.+\.(?:mkv|mp4|webm))$/i.exec(basename)
+  return match ? { title: match[2], episode: Number(match[1]) } : null
+}
+
 function statedEpisode (title, target) {
   const line = String(title || '').replace(/_/g, ' ')
   if (sourceBoundTargets.has(target)) {
@@ -476,6 +511,8 @@ function statedEpisode (title, target) {
   if (sxe) return Number(sxe[1])
   const seasonFile = seasonNumberedFileClaim(line)
   if (seasonFile && titleEvidence(seasonFile.title, target)) return seasonFile.episode
+  const prefixFile = prefixNumberedFileClaim(line)
+  if (prefixFile && titleEvidence(prefixFile.title, target)) return prefixFile.episode
   const labelled = /(?:^|[^A-Za-z0-9])(?:EP?|Episode)\.?\s*0*(\d{1,3})(?![0-9])/i.exec(line)
   if (labelled) return Number(labelled[1])
   // Require a real, positive season on the left. Release groups such as `[0x539]` are
@@ -566,14 +603,14 @@ export function verifyBenchmarkCandidate (candidate, target, opts = {}) {
   const title = sourceBoundTargets.has(target) ? String(candidate?.title || '').replace(/_/g, ' ') : String(candidate?.title || '')
   const conflicts = []
   const uncertainties = []
-  const fileClaim = numberedFileClaim(title) || seasonNumberedFileClaim(title)
+  const fileClaim = numberedFileClaim(title) || seasonNumberedFileClaim(title) || seasonEpisodeNamedFileClaim(title) || prefixNumberedFileClaim(title)
   const evidence = titleEvidence(title, target) || (fileClaim ? titleEvidence(fileClaim.title, target) : null)
   const sharedRelationAlias = sharedRelatedAliasEvidence(title, target)
   const sibling = siblingEvidence(title, target)
   const bracketedIdentity = unaccountedBracketedIdentity(title, target, opts)
   const allowed = new Set(allowedSearchEpisodes(target).filter((n) => Number.isFinite(n) && n > 0))
   const span = releaseEpisodeSpan(title)
-  const pack = !!candidate?.isPack || !!span || !!releaseSeasonSpan(title) || /\b(?:batch|complete(?:\s+(?:series|collection))?|all\s+episodes?)\b/i.test(title)
+  const pack = !!candidate?.isPack || !!span || !!releaseSeasonSpan(title) || /\b(?:batch|complete(?:\s+(?:series|collection))?|all\s+episodes?)\b/i.test(title) || /\+\s*(?:OVAs?|OADs?|specials?)\b/i.test(title)
   const episode = statedEpisode(title, target)
   const targetStandalone = isStandaloneTarget(target)
   const wantedSeason = benchmarkSeasonHint(target)
@@ -689,7 +726,8 @@ export function verifyBenchmarkCandidate (candidate, target, opts = {}) {
     Number.isFinite(wantedSeason) && wantedSeason > 0 &&
     !Number.isFinite(statedSeason) &&
     !seasonSpan &&
-    !(wantedSeason === 1 && evidence?.kind === 'literal_alias')
+    !(wantedSeason === 1 && evidence?.kind === 'literal_alias') &&
+    !evidence?.sourceBoundInstallment
   ) {
     // A shared raw alias (`Franchise - 01`) does not establish which season owns the
     // bytes. This is especially visible for a Season 2 target whose search aliases still
@@ -814,16 +852,31 @@ const RELEASE_CONTEXT_WORDS = new Set([
  * neutral; any remaining non-target identity is enough to stop certification because many
  * real anime names (`Bleach`, `Air`, `86`) contain only one word or token.
  */
+function seasonFolderIdentity (value, opts = {}) {
+  let title = String(value || '').replace(/-([A-Za-z0-9][A-Za-z0-9_-]*)$/, (suffix, group) =>
+    opts.neutralContextKeys?.has(foldAlnum(group)) ? '' : suffix)
+  const tail = /^(.*?\bS\d{1,2}\b)\s+(.+)$/i.exec(title)
+  if (tail && isTechnicalBracketContent(tail[2])) title = tail[1]
+  return title
+}
+
 function unrelatedWorkContextIdentity (value, target, opts = {}) {
   const context = String(value || '').trim()
   if (!context || NEUTRAL_PATH_SEGMENT_RE.test(context)) return null
   if (sourceBoundTargets.has(target) && titleEvidence(context, target)) return null
-  const headline = releaseIdentityHeadline(context)
+  const headline = releaseIdentityHeadline(seasonFolderIdentity(context, opts))
   const identity = String(stripSeasonWords(headline).body || headline).replace(/\s+/g, ' ').trim()
   const key = foldAlnum(identity)
   if (!key) return null
   if (opts.neutralContextKeys?.has(key)) return null
   const aliases = targetAliases(target)
+  // A collection may print two literal names for the same series. Every side
+  // must be an exact frozen alias/base; a new subtitle cannot borrow its prefix.
+  const bilingual = identity.replace(/\s+series$/i, '').split(/[~～|]/).map(value => foldAlnum(value.trim()))
+  if (bilingual.length > 1 && bilingual.every(key => aliases.some(alias =>
+    (alias.strong && alias.key === key) || (alias.bodyStrong && alias.bodyKey === key)))) return null
+  const ordinal = /^\d{1,2}\.\s+(.+)$/.exec(context)
+  if (ordinal && titleEvidence(ordinal[1], target)) return null
   if (aliases.some((alias) => identityKeyForTarget(alias.title, target) === identityKeyForTarget(identity, target) ||
       identityKeyForTarget(alias.body, target) === identityKeyForTarget(identity, target))) return null
   const targetNamed = aliases.some((alias) =>
@@ -904,7 +957,9 @@ function provenPackageContexts (candidate, manifestName, files, indexes, target,
     return siblings.some(relation => (relation.titles || []).some(title => {
       const relatedKey = foldAlnum(title)
       return relatedKey === key || aliases.some(alias => relatedKey === alias.key + key)
-    })) || (/^movies?$/i.test(value.trim()) && siblings.some(relation => relation.format === 'MOVIE'))
+    })) || (/^movies?$/i.test(value.trim()) && siblings.some(relation => relation.format === 'MOVIE')) ||
+      (/^(?:OVAs?|OADs?)$/i.test(value.trim()) && siblings.some(relation => relation.format === 'OVA')) ||
+      (/^specials?$/i.test(value.trim()) && siblings.some(relation => relation.format === 'SPECIAL'))
   }
   const wantedSeason = benchmarkSeasonHint(target)
   for (const line of headlines) {
@@ -1075,10 +1130,7 @@ function verifyManifestFilePath (path, target, infoHash, opts = {}) {
   const parentSegment = fullPath.split('/').slice(0, -1).at(-1)
   // Scene encodes append the same release group to the folder after codec tags.
   // Bind that suffix to the observed leading group, never discard arbitrary text.
-  let parent = parentSegment?.replace(/-([A-Za-z0-9][A-Za-z0-9_-]*)$/, (suffix, group) =>
-    opts.neutralContextKeys?.has(foldAlnum(group)) ? '' : suffix)
-  const technicalTail = /^(.*?\bS\d{1,2}\b)\s+(.+)$/i.exec(parent || '')
-  if (technicalTail && isTechnicalBracketContent(technicalTail[2])) parent = technicalTail[1]
+  const parent = parentSegment && seasonFolderIdentity(parentSegment, opts)
   const parentIdentity = parent && titleEvidence(parent, target)
   const basenameKey = releaseIdentityKeyForTarget(basename, target)
   const sameBase = targetAliases(target).some(alias => alias.bodyStrong &&
@@ -1175,10 +1227,12 @@ function onlySiblingConflicts (verification) {
 function multiSeasonPackCoversTarget (verification, target) {
   const wantedSeason = benchmarkSeasonHint(target)
   const span = verification?.seasonSpan
+  const extrasBundle = /\+\s*(?:OVAs?|OADs?|specials?)\b/i.test(verification?.title || '') &&
+    verification?.statedSeason === wantedSeason && ['TV', 'TV_SHORT'].includes(target?.format)
   return !!verification?.isPack &&
     Number.isFinite(wantedSeason) && wantedSeason > 0 &&
-    Number.isFinite(span?.lo) && Number.isFinite(span?.hi) && span.lo < span.hi &&
-    wantedSeason >= span.lo && wantedSeason <= span.hi
+    (extrasBundle || (Number.isFinite(span?.lo) && Number.isFinite(span?.hi) && span.lo < span.hi &&
+    wantedSeason >= span.lo && wantedSeason <= span.hi))
 }
 
 /**

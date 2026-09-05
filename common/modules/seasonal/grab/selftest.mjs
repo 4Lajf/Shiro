@@ -13750,6 +13750,39 @@ await okAsync('a sibling episode batch cannot borrow the parent target through i
   assert.deepEqual(seasonalManifestDeliverySelection(target, title, manifest, { resolvedEpisode: 1 }).selectedFileIndexes, [])
 })
 
+await okAsync('an unowned trailing title before episode numbering cannot borrow a franchise parent', async () => {
+  const target = tgt({ titles: ['Nanatsu no Taizai', 'The Seven Deadly Sins'],
+    rawSearchTitles: ['Nanatsu no Taizai', 'The Seven Deadly Sins'], format: 'TV', nextEpisode: 1 })
+  for (const title of [
+    'The Seven Deadly Sins Four Knights of the Apocalypse S01E01-E11 1080p REPACK NF WEB-DL AAC2.0 H 264-VARYG (Nanatsu no Taizai: Mokushiroku no Yonkishi, Dual-Audio, Multi-Subs)',
+    '[Erai-raws] Nanatsu no Taizai - Mokushiroku no Yonkishi - 01 ~ 11 [1080p][HEVC][BATCH]',
+    '[Erai-raws] Nanatsu no Taizai - Kamigami no Gekirin - 01 [1080p]'
+  ]) assert.equal((await resolveReleaseToTarget(await parseReleaseTitle(title), target, { host: 'nyaa', releaseTitle: title })).ok, false)
+  for (const title of [
+    '[NewbSubs] Nanatsu no Taizai 01-24 (1080p Blu-ray x265 Dual Audio) [NoobSubs]',
+    '[Group] Nanatsu no Taizai - The Seven Deadly Sins S1 - 01 [1080p]',
+    '[Group] Nanatsu no Taizai - 01 - The Seven Deadly Knights [1080p]',
+    '[Group] Nanatsu no Taizai S01E01 - The Seven Deadly Knights [1080p]'
+  ]) assert.equal((await resolveReleaseToTarget(await parseReleaseTitle(title), target, { host: 'nyaa', releaseTitle: title })).ok, true, title)
+})
+
+await okAsync('an unowned leading title qualifier cannot borrow the unqualified work', async () => {
+  const target = tgt({ titles: ['Nanatsu no Taizai', 'The Seven Deadly Sins'],
+    rawSearchTitles: ['Nanatsu no Taizai', 'The Seven Deadly Sins'], nextEpisode: 1 })
+  const wrong = '[AOmundson] Sin: Nanatsu no Taizai | Seven Mortal Sins (BD 1080p x264 Hi10P FLAC Dual Audio)'
+  assert.equal((await resolveReleaseToTarget(await parseReleaseTitle(wrong), target, { host: 'nyaa', releaseTitle: wrong })).ok, false)
+  for (const title of ['[Group] Nanatsu no Taizai - 01 [1080p]',
+    '[Group] Nanatsu no Taizai | The Seven Deadly Sins - 01 [1080p]',
+    '[Group] The Seven Deadly Sins: Nanatsu no Taizai - 01 [1080p]',
+    '[Group] BD: Nanatsu no Taizai - 01 [1080p]']) {
+    assert.equal((await resolveReleaseToTarget(await parseReleaseTitle(title), target, { host: 'nyaa', releaseTitle: title })).ok, true, title)
+  }
+  const own = tgt({ titles: ['Sin: Nanatsu no Taizai', 'Seven Mortal Sins'],
+    rawSearchTitles: ['Sin: Nanatsu no Taizai', 'Seven Mortal Sins'], nextEpisode: 1 })
+  const ownRelease = '[Group] Sin: Nanatsu no Taizai - 01 [1080p]'
+  assert.equal((await resolveReleaseToTarget(await parseReleaseTitle(ownRelease), own, { host: 'nyaa', releaseTitle: ownRelease })).ok, true)
+})
+
 await okAsync('one-word titles cannot match an interior word of an unrelated release', async () => {
   const target = tgt({ titles: ['Another'], rawSearchTitles: ['Another'], nextEpisode: 1, seasonHint: 1 })
   const wrong = '[Headpatter] Loner Life in Another World Season 1 v4 (BD 1080p HEVC 10-bit Opus) [Dual Audio] | Hitoribocchi no Isekai Kouryaku'
@@ -13892,6 +13925,23 @@ ok('standalone E episode markers select the intended file without reading codecs
     '[Group] Example - HEVC1080p.mkv', '[Group] Example - E01080p.mkv']
   assert.deepEqual(seasonalWantedFileSelection(paths, [1]).selectedFileIndexes, [0])
   assert.equal(explicitEpisodeFromTitle('Example - E01.5.mkv'), null)
+})
+
+ok('a mixed root season-plus-OVA list does not classify the normal episode as an extra', () => {
+  const root = 'Example Saga (Season 01 + OVA)'
+  const target = tgt({ anilistId: 1, nextEpisode: 1, format: 'TV', seasonHint: 1,
+    titles: ['Example Saga'], rawSearchTitles: ['Example Saga'],
+    relatedTitles: [{ id: 2, format: 'OVA', titles: ['Example Saga OVA'] }] })
+  const manifest = { infoHash: 'a'.repeat(40), name: root, files: [
+    { path: `${root}/Example Saga S01E01.mkv`, length: 1000 },
+    { path: `${root}/OVA/Example Saga OVA - 01.mkv`, length: 1000 }
+  ] }
+  const delivery = seasonalManifestDeliverySelection(target, root, manifest, { resolvedEpisode: 1 })
+  assert.deepEqual(delivery.selectedFileIndexes, [0])
+  assert.equal(delivery.wholePackFallback, false)
+  assert.deepEqual(seasonalWantedFileSelection([`${root}/OVA/Example Saga - 01.mkv`], [1]).selectedFileIndexes, [])
+  assert.deepEqual(seasonalWantedFileSelection([`${root}/Example Saga OVA - 01.mkv`], [1]).selectedFileIndexes, [])
+  assert.deepEqual(seasonalWantedFileSelection(['Example Saga (Season 01 + OVA + Unknown)/Example Saga - 01.mkv'], [1]).selectedFileIndexes, [])
 })
 
 ok('ordinary delivery excludes dedicated credits directories without inventing a season', () => {

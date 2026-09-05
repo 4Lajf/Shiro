@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import { verifyBenchmarkTorrentManifest } from './benchmarkVerifier.js'
+import { verifyBenchmarkCandidate, verifyBenchmarkTorrentManifest } from './benchmarkVerifier.js'
 import { ANIMETOSHO_CATALOG_REFERENCE_VERSION, animetoshoCatalogReferenceUrl, readCatalogReference } from './catalogReference.js'
 
 const hash = '0123456789abcdef0123456789abcdef01234567'
@@ -32,7 +32,7 @@ assert.notEqual(verify('Example Saga S01/Another Work - 01.mkv').verdict, 'verif
 assert.notEqual(verify('Side Story/Example Saga S01/Example Saga - 01.mkv').verdict, 'verified')
 assert.equal(verify('Example Saga S01 (Unofficial Batch)/Example Saga - 01.mkv').verdict, 'verified')
 assert.notEqual(verify('Example Saga S01 (Unofficial Side Story)/Example Saga - 01.mkv').verdict, 'verified')
-for (const codec of ['10-bit', '10 bits DDP', 'E-AC-3', 'Hi10P FLAC 2.0', '1080p Blu-ray x265 Dual Audio']) {
+for (const codec of ['10-bit', '10 bits DDP', 'E-AC-3', 'Hi10P FLAC 2.0', '1080p Blu-ray x265 Dual Audio', 'BD 1080p Ma10P AAC']) {
   assert.equal(verify(`Example Saga S01/Example Saga - 01 [${codec}].mkv`).verdict, 'verified')
   assert.notEqual(verify(`Example Saga S01/Example Saga - 01 [${codec} Side Story].mkv`).verdict, 'verified')
 }
@@ -40,6 +40,25 @@ assert.equal(verify('Example Saga S1 01 [1080p].mkv').verdict, 'verified')
 assert.equal(verify('Example Saga S1 02 [1080p].mkv').verdict, 'contradicted')
 assert.notEqual(verify('Another Saga S1 01 [1080p].mkv').verdict, 'verified')
 assert.notEqual(verify('Example Saga S1 01 [Side Story].mkv').verdict, 'verified')
+assert.equal(verify('01. Example Saga [1080p].mkv').verdict, 'verified')
+assert.equal(verify('02. Example Saga [1080p].mkv').verdict, 'contradicted')
+assert.notEqual(verify('01. Unknown Saga [1080p].mkv').verdict, 'verified')
+assert.notEqual(verify('01. Example Saga [Side Story].mkv').verdict, 'verified')
+assert.equal(verify('Example Saga 1-12 Complete [1080p]/Example Saga - 01.mkv').verdict, 'verified')
+const bilingualTarget = { ...target, titles: ['Example Saga Season 2', 'Another Name Season 2'], rawSearchTitles: ['Example Saga Season 2', 'Another Name Season 2'], seasonHint: 2 }
+const bilingualManifest = {
+  infoHash: hash, name: 'Example Saga~Another Name Series',
+  files: [{ path: 'Example Saga~Another Name Series/2. Example Saga S02/Example Saga S02E01.mkv', length: 100000000 }]
+}
+const bilingualCandidate = { title: 'Example Saga S01-S02', infoHash: hash, isPack: true }
+assert.equal(verifyBenchmarkTorrentManifest(bilingualCandidate, bilingualTarget, bilingualManifest, { selectedFileIndexes: [0] }).verdict, 'verified')
+for (const path of [
+  'Example Saga~Unknown Work Series/2. Example Saga S02/Example Saga S02E01.mkv',
+  'Example Saga~Another Name Series/2. Unknown Work S02/Example Saga S02E01.mkv',
+  'Example Saga~Another Name Series/2. Example Saga S01/Example Saga S02E01.mkv'
+]) assert.notEqual(verifyBenchmarkTorrentManifest(bilingualCandidate, bilingualTarget, {
+  ...bilingualManifest, files: [{ path, length: 100000000 }]
+}, { selectedFileIndexes: [0] }).verdict, 'verified')
 const sceneManifest = {
   infoHash: hash, name: 'Example Saga S01 1080p Dual Audio BDRip 10 bits DD+ x265-Group',
   files: [{ path: 'Example Saga S01 1080p Dual Audio BDRip 10 bits DD+ x265-Group/S01E01-Turning Point.mkv', length: 100000000 }]
@@ -119,6 +138,19 @@ assert.notEqual(verifyBundle({ usedFileIndexHint: true }).verdict, 'verified')
 assert.equal(verifyBundle({ selectedFileIndexes: [1] }).verdict, 'contradicted')
 assert.notEqual(verifyBundle({ wholePackFallback: true }).verdict, 'verified')
 assert.notEqual(verifyBundle({ selectedFileIndexes: [0, 1] }).verdict, 'verified')
+const numberedSiblingTarget = { ...target, relatedTitles: [{ id: 2, titles: ['Example Saga ภาค 2'] }] }
+assert.ok(!verifyBenchmarkCandidate({ title: 'Example Saga (2019) S01E01' }, numberedSiblingTarget).conflicts.includes('wrong_sibling:2'))
+assert.ok(verifyBenchmarkCandidate({ title: 'Example Saga 2 S01E01' }, numberedSiblingTarget).conflicts.includes('wrong_sibling:2'))
+const extrasBundleTarget = { ...target, rawSearchTitles: ['Example Saga Season 2'], titles: ['Example Saga Season 2'], seasonHint: 2,
+  relatedTitles: [{ id: 2, titles: ['Example Saga Season 2 OVA'], format: 'OVA' }] }
+const extrasBundleManifest = { infoHash: hash, name: 'Example Saga S02', files: [{ path: 'Example Saga S02/Example Saga S02E01.mkv', length: 100000000 }] }
+assert.equal(verifyBenchmarkTorrentManifest({ title: 'Example Saga Season 2 + OVA', infoHash: hash }, extrasBundleTarget, extrasBundleManifest, { selectedFileIndexes: [0] }).verdict, 'verified')
+assert.notEqual(verifyBenchmarkTorrentManifest({ title: 'Example Saga Season 2 OVA', infoHash: hash }, extrasBundleTarget, extrasBundleManifest, { selectedFileIndexes: [0] }).verdict, 'verified')
+assert.notEqual(verifyBenchmarkTorrentManifest({ title: 'Example Saga Season 2 + OVA', infoHash: hash }, extrasBundleTarget, {
+  ...extrasBundleManifest, files: [{ path: 'Example Saga Season 2 OVA S02E01.mkv', length: 100000000 }]
+}, { selectedFileIndexes: [0] }).verdict, 'verified')
+assert.equal(verify('Example Saga S01/Example Saga S01E01 - Turning Point.mkv').verdict, 'verified')
+assert.notEqual(verify('Example Saga S01/Another Saga S01E01 - Turning Point.mkv').verdict, 'verified')
 
 const collectionTarget = {
   ...target,
@@ -143,6 +175,10 @@ for (const name of ['Example Saga (S01 + S02 + Zero + Movie)', 'Example Saga (Se
 assert.notEqual(verifyCollection('Example Saga (S01 + Unknown Arc + Movie)', [
   'Example Saga - S01E01.mkv', 'Example Saga Zero.mkv'
 ]).verdict, 'verified', 'unknown contents cannot borrow known movie evidence')
+const ovaCollectionTarget = { ...target, relatedTitles: [{ id: 2, titles: ['Example Saga Redial OVA'], format: 'OVA' }] }
+assert.equal(verifyCollection('Example Saga (Season 1 + OVA)', ['Example Saga - 01.mkv', 'Example Saga Redial OVA.mkv'], {}, ovaCollectionTarget).verdict, 'verified')
+assert.notEqual(verifyCollection('Example Saga (Season 1 + OVA)', ['Example Saga - 01.mkv'], {}, ovaCollectionTarget).verdict, 'verified')
+assert.notEqual(verifyCollection('Example Saga (Season 1 + Unknown OVA)', ['Example Saga - 01.mkv', 'Example Saga Redial OVA.mkv'], {}, ovaCollectionTarget).verdict, 'verified')
 
 console.log('benchmark verifier regressions passed')
 
@@ -185,4 +221,35 @@ assert.equal(verifyBenchmarkTorrentManifest(prefixCandidate, prefixTarget, prefi
 assert.notEqual(verifyBenchmarkTorrentManifest(prefixCandidate, prefixTarget, {
   ...prefixManifest, files: [{ path: 'Arbor Fores S01/Arbor Fores - 01.mkv', length: 100000000 }]
 }, { selectedFileIndexes: [0], catalogReference: sourceReference }).verdict, 'verified', 'partial word is not a literal title prefix')
+const installmentTarget = { ...prefixTarget, seasonHint: 2, titles: ['Arbor Forest: The Return R2'], rawSearchTitles: ['Arbor Forest: The Return R2'] }
+const installmentManifest = {
+  ...prefixManifest, name: 'Arbor Forest Season 2',
+  files: [{ path: 'Arbor Forest Season 2/Arbor Forest R2 - 01 - Turning Point.mkv', length: 100000000 }]
+}
+const installmentCandidate = { ...prefixCandidate, title: 'Arbor Forest Season 2' }
+assert.equal(verifyBenchmarkTorrentManifest(installmentCandidate, installmentTarget, installmentManifest, { selectedFileIndexes: [0], catalogReference: sourceReference }).verdict, 'verified')
+assert.notEqual(verifyBenchmarkTorrentManifest(installmentCandidate, installmentTarget, {
+  ...installmentManifest, files: [{ ...installmentManifest.files[0], path: installmentManifest.files[0].path.replace('R2', 'R3') }]
+}, { selectedFileIndexes: [0], catalogReference: sourceReference }).verdict, 'verified')
 console.log('source-bound verifier regressions passed')
+
+// A non-Latin sibling alias can normalize to a lone season digit. That digit
+// cannot turn an unrelated release group into the sibling's title.
+const nativeDigitTarget = { ...target, relatedTitles: [{ id: 2, titles: ['ภาค 2'] }] }
+assert.equal(verifyBenchmarkTorrentManifest({ title: '[crane0922] Example Saga S01', infoHash: hash }, nativeDigitTarget, {
+  infoHash: hash, name: 'Example Saga S01', files: [{ path: '[crane0922] Example Saga S01E01.mkv', length: 100000000 }]
+}, { selectedFileIndexes: [0] }).verdict, 'verified')
+assert.notEqual(verifyBenchmarkTorrentManifest({ title: '[Other] Example Saga S01', infoHash: hash }, {
+  ...target, relatedTitles: [{ id: 2, titles: ['Other'] }]
+}, { infoHash: hash, name: 'Example Saga S01', files: [{ path: '[Other] Example Saga S01E01.mkv', length: 100000000 }] }, { selectedFileIndexes: [0] }).verdict, 'verified')
+assert.equal(verify('Example Saga S01/Example Saga - 01 [10 bits DD].mkv').verdict, 'verified')
+const dottedCandidate = { ...sourceCandidate, title: 'Arbor.S01.1080p.Blu-Ray.10-Bit.Dual-Audio.FLAC.x265-Group' }
+const dottedManifest = { infoHash: hash, name: dottedCandidate.title, files: [{ path: `${dottedCandidate.title}/Arbor.S01E01.1080p.Blu-Ray.10-Bit.Dual-Audio.FLAC.x265-Group.mkv`, length: 100000000 }] }
+const dottedProof = (manifest = dottedManifest, reference = sourceReference) => verifyBenchmarkTorrentManifest(dottedCandidate, sourceTarget, manifest, { selectedFileIndexes: [0], catalogReference: reference })
+assert.equal(dottedProof().verdict, 'verified')
+assert.notEqual(dottedProof(dottedManifest, null).verdict, 'verified')
+for (const word of ['UnknownWork', 'SideStory']) assert.notEqual(dottedProof({ ...dottedManifest,
+  files: [{ ...dottedManifest.files[0], path: dottedManifest.files[0].path.replace('FLAC.x265-Group.mkv', `FLAC.${word}.x265-Group.mkv`) }]
+}).verdict, 'verified')
+assert.equal(dottedProof({ ...dottedManifest, files: [{ ...dottedManifest.files[0], path: dottedManifest.files[0].path.replace('S01E01', 'S02E01') }] }).verdict, 'contradicted')
+console.log('scene and native-relation regressions passed')

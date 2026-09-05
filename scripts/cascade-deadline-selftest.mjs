@@ -67,6 +67,29 @@ try {
   assert.equal(titleCalls, 0, 'AnimeTosho must not start its title fallback after its deadline')
 
   Date.now = originalNow
+  const originalTimeout = globalThis.setTimeout
+  let completeSlowAnimeTosho
+  const archiveItem = { title: '[Group] Deadline Show - 01 [1080p]', infoHash: 'c'.repeat(40) }
+  SEASONAL.searchAnimetosho = async payload => payload.archive
+    ? { items: [archiveItem] }
+    : new Promise(resolve => { completeSlowAnimeTosho = resolve })
+  const partialKeepAlive = originalTimeout(() => {}, 1000)
+  // Exercise the actual host timeout and partial-result path without a 15s test.
+  globalThis.setTimeout = (callback, ms, ...args) => originalTimeout(callback, ms === 15000 ? 20 : ms, ...args)
+  try {
+    const partial = await cascadeSearch({ ...target, anidbAid: 2 }, {
+      groups: [], usenet: { enabled: false }
+    }, { modal: true })
+    assert.equal(partial.debug.timings.find(row => row.host === 'animetosho').timedOut, true)
+    assert.ok(partial.items.some(row => row.infoHash === archiveItem.infoHash), 'Completed archive rows survive a hung primary route')
+    const count = partial.items.length
+    completeSlowAnimeTosho({ items: [{ title: 'Late primary row', infoHash: 'd'.repeat(40) }] })
+    await new Promise(resolve => originalTimeout(resolve, 0))
+    assert.equal(partial.items.length, count, 'Late primary rows cannot rewrite the timed-out candidate pool')
+  } finally {
+    globalThis.setTimeout = originalTimeout
+    clearTimeout(partialKeepAlive)
+  }
   let finishSlowQuery
   let fansubCalls = 0
   SEASONAL.searchNyaa = async () => {

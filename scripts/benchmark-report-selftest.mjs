@@ -62,7 +62,7 @@ const reportPath = path.join(here, 'seasonal-benchmark-report.mjs')
 const STRICT_SCOPE = 'episode_one_catalog_stress_replay_v1'
 const STRICT_POLICY_PROFILE = 'all_content_serial_picker_v1'
 const STRICT_REPLAY_VERSION = 'strict-autograb-replay-v8'
-const STRICT_TRANSPORT_VERSION = 'strict-autograb-transport-v7'
+const STRICT_TRANSPORT_VERSION = 'strict-autograb-transport-v8'
 const STRICT_SOURCE_HEALTH_VERSION = 'strict-search-source-health-v1'
 const STRICT_RUNTIME_INPUTS_VERSION = 'strict_runtime_inputs_v2'
 const STRICT_RUNTIME_INPUT_MAX_RESPONSE_BYTES = 12 * 1024 * 1024
@@ -774,7 +774,8 @@ function bindAniDbTitleMutation (row, after = 42) {
     host: 'animetosho',
     transportMethod: 'searchAnimetosho',
     url: 'https://feed.animetosho.xyz/json?q=Example',
-    request: { payload: { route: 'title', title: 'Example Saga Season 2', episode: 1 }, options: {} },
+    request: { payload: { route: 'title', title: 'Example Saga Season 2', episode: 1 },
+      options: { deadlineAt: Date.parse(base.startedAt) + 15_000 } },
     responseFacts: { anidbAid: after }
   }
   transport.requests.push(request)
@@ -1685,7 +1686,7 @@ function reportFileProof (tamper, opts = {}) {
     }
     const referenceHtml = `<div>Info hash:</div><div><kbd>${infoHash}</kbd></div><a href="/download/1426521.torrent">Torrent</a>` +
       '<div id="torrent-description">[Kimi no Na wa.](https://myanimelist.net/anime/32281/Kimi_no_Na_wa)</div>'
-    const sourceJson = JSON.stringify({ info_hash: infoHash, anidb_aid: 42, title: selected.title })
+    const sourceJson = JSON.stringify({ info_hash: infoHash, anidb_aid: opts.sourceCatalogUnassigned ? null : 42, title: selected.title })
     const catalogReference = opts.catalogMovie ? { version: CATALOG_REFERENCE_VERSION, url: selected.guid,
       status: 'fetched', html: referenceHtml, sha256: sha256(referenceHtml) }
       : opts.sourceCatalog ? { version: ANIMETOSHO_CATALOG_REFERENCE_VERSION,
@@ -1847,6 +1848,18 @@ function reportFileProof (tamper, opts = {}) {
 
 console.log('benchmark report evidence checks')
 
+if (process.argv.includes('--year-only')) {
+  checkPremiereYearEvidence()
+  console.log(`${passed} year evidence checks passed`)
+  process.exit(failures.length ? 1 : 0)
+}
+
+if (process.argv.includes('--host-deadline-only')) {
+  checkHostDeadlineEvidence()
+  console.log(`${passed} host deadline evidence checks passed`)
+  process.exit(failures.length ? 1 : 0)
+}
+
 const catalogReport = reportFileProof(null, { catalogMovie: true })
 if (!catalogReport.frozenEvidenceReady) console.log('Catalog fixture diagnostics:', JSON.stringify(catalogReport.integrity))
 check('a hash-bound MAL description resolves a shared movie alias through report and worker replay', catalogReport.frozenEvidenceReady === true)
@@ -1873,6 +1886,10 @@ check('removing catalog evidence cannot leave a shared-alias movie certified', r
 }, { catalogMovie: true }).frozenEvidenceReady === false)
 
 const sourceCatalogReport = reportFileProof(null, { sourceCatalog: true })
+const unassignedSourceReport = reportFileProof(null, { sourceCatalog: true, sourceCatalogUnassigned: true })
+check('an explicitly unassigned catalog ID remains unproven without claiming malformed evidence',
+  unassignedSourceReport.frozenEvidenceReady === false &&
+  unassignedSourceReport.integrity.selectedFileVerificationReplayMismatchIds.length === 0)
 if (!sourceCatalogReport.frozenEvidenceReady) console.log('Source catalog diagnostics:', JSON.stringify(sourceCatalogReport.integrity))
 check('an exact-hash AniDB source reference proves a short TV alias through report and worker replay',
   sourceCatalogReport.frozenEvidenceReady === true)
@@ -2552,6 +2569,84 @@ check('the top-level transport result must bind its final attempt',
     row.strictReplay.transport.requests[0].attempts[0].sha256 = 'a'.repeat(64)
   }).integrity.strictReplayTransportMismatchIds.includes(1))
 
+function hostDeadlineReport (kind = 'active', mutate) {
+  return reportFileProof(({ row }) => {
+    const transport = row.strictReplay.transport
+    const base = transport.requests[0]
+    const start = Date.parse(base.startedAt)
+    const deadline = start + 500
+    const synthetic = kind !== 'active'
+    const attempt = {
+      ...base.attempts[0],
+      attempt: kind === 'retry' ? 2 : 1,
+      maxAttempts: kind === 'retry' ? 3 : 1,
+      startedAt: new Date(synthetic ? deadline : start).toISOString(),
+      finishedAt: new Date(synthetic ? deadline : start + 1000).toISOString(),
+      durationMs: synthetic ? 0 : 1000,
+      status: null, byteLength: null, sha256: null,
+      ok: false, timeout: true, error: 'host_deadline_aborted',
+      retryable: false, retryDelayMs: null,
+      ...(synthetic ? { terminal: 'host_deadline_aborted' } : {})
+    }
+    const attempts = kind === 'retry' ? [{
+      ...base.attempts[0], attempt: 1, maxAttempts: 3,
+      finishedAt: new Date(start + 100).toISOString(), durationMs: 100,
+      status: 503, ok: false, error: 'HTTP 503', retryable: true, retryDelayMs: 400
+    }, attempt] : [attempt]
+    const request = {
+      ...base, id: transport.requests.length + 1, host: 'animetosho',
+      transportMethod: 'searchAnimetosho', url: 'https://feed.animetosho.xyz/json?q=Example',
+      request: { payload: { route: 'title', title: 'Example Saga Season 2', episode: 1 }, options: { deadlineAt: deadline } },
+      finishedAt: attempt.finishedAt, durationMs: Date.parse(attempt.finishedAt) - start,
+      status: null, byteLength: null, sha256: null, parsedItemCount: 0,
+      ok: false, timeout: true, error: 'host_deadline_aborted',
+      retryPolicy: kind === 'retry'
+        ? { kind: 'electron_http_fetchText_v1', retries: 2, baseDelayMs: 400 }
+        : { kind: 'no_retry', retries: 0, baseDelayMs: 0 },
+      attempts, attemptCount: attempts.length
+    }
+    if (mutate) mutate(request, attempt, deadline)
+    transport.requests.push(request)
+    transport.sourceHealth = strictSearchSourceHealth(transport)
+    row.status = 'unproven_source_failure'
+    row.missClass = 'source_failure_retryable'
+  })
+}
+
+function checkHostDeadlineEvidence () {
+  for (const kind of ['active', 'synthetic', 'retry']) {
+    const report = hostDeadlineReport(kind)
+    check(`an AnimeTosho ${kind} host deadline is an auditable unproven source failure`,
+      report.integrity.unprovenSourceFailureIds.includes(1) &&
+      !report.integrity.strictReplayTransportMismatchIds.includes(1) &&
+      !report.integrity.sourceHealthMismatchIds.includes(1) && report.counts.eligible === 0)
+  }
+  const invalid = [
+    ['wrong host', request => { request.host = 'nyaa' }],
+    ['missing deadline', request => { delete request.request.options.deadlineAt }],
+    ['early abort', (request, attempt, deadline) => {
+      attempt.finishedAt = request.finishedAt = new Date(deadline - 1).toISOString()
+      attempt.durationMs = request.durationMs = 499
+    }],
+    ['post-deadline network start', (request, attempt, deadline) => {
+      attempt.startedAt = new Date(deadline).toISOString()
+      attempt.durationMs = 500
+    }]
+  ]
+  for (const [name, mutate] of invalid) {
+    const report = hostDeadlineReport('active', mutate)
+    if (!report.integrity.strictReplayTransportMismatchIds.includes(1)) console.log(name, JSON.stringify(report.integrity.strictReplayIssues))
+    check(`host deadline evidence rejects ${name}`,
+      report.integrity.strictReplayTransportMismatchIds.includes(1))
+  }
+  check('a cascade terminal cannot replace the sole zero-network host closure',
+    hostDeadlineReport('synthetic', (request, attempt) => {
+      attempt.terminal = attempt.error = request.error = 'cascade_deadline_aborted'
+    }).integrity.strictReplayTransportMismatchIds.includes(1))
+}
+
+checkHostDeadlineEvidence()
+
 check('a bounded retry trace ending at the cascade deadline is retryable, not measured',
   (() => {
     const report = reportFileProof(({ row }) => {
@@ -3092,6 +3187,7 @@ check('a short-title year override carries its exact frozen source record',
     rehashTargetEvidence(row.targetSnapshot)
   }).frozenEvidenceReady === true)
 
+function checkPremiereYearEvidence () {
 check('release identity uses a December premiere before the next catalog season year',
   reportFileProof(({ row }) => {
     row.targetSnapshot.targetEvidence.media.startDate = { year: 2020, month: 12, day: 7 }
@@ -3099,7 +3195,10 @@ check('release identity uses a December premiere before the next catalog season 
     row.targetSnapshot.targetEvidence.year = { source: 'media_start_date_year', value: 2020 }
     row.targetSnapshot.year = 2020
     rehashTargetEvidence(row.targetSnapshot)
-  }).frozenEvidenceReady === true)
+  }, { libraryMutator: library => {
+    library.entries[0].startDate = { year: 2020, month: 12, day: 7 }
+    library.entries[0].seasonYear = 2021
+  } }).frozenEvidenceReady === true)
 
 check('a catalog season year cannot override an available premiere year',
   reportFileProof(({ row }) => {
@@ -3108,7 +3207,10 @@ check('a catalog season year cannot override an available premiere year',
     row.targetSnapshot.targetEvidence.year = { source: 'media_season_year', value: 2021 }
     row.targetSnapshot.year = 2021
     rehashTargetEvidence(row.targetSnapshot)
-  }).integrity.targetIdentityEvidenceMismatchIds.includes(1))
+  }, { libraryMutator: library => {
+    library.entries[0].startDate = { year: 2020, month: 12, day: 7 }
+    library.entries[0].seasonYear = 2021
+  } }).integrity.targetIdentityEvidenceMismatchIds.includes(1))
 
 check('a missing premiere year retains catalog season year as explicit fallback',
   reportFileProof(({ row }) => {
@@ -3117,7 +3219,13 @@ check('a missing premiere year retains catalog season year as explicit fallback'
     row.targetSnapshot.targetEvidence.year = { source: 'media_season_year', value: 2021 }
     row.targetSnapshot.year = 2021
     rehashTargetEvidence(row.targetSnapshot)
-  }).frozenEvidenceReady === true)
+  }, { libraryMutator: library => {
+    library.entries[0].startDate = { year: null }
+    library.entries[0].seasonYear = 2021
+  } }).frozenEvidenceReady === true)
+}
+
+checkPremiereYearEvidence()
 
 check('a bare short-title override cannot certify without its frozen source record',
   reportFileProof(({ row }) => {
