@@ -1,6 +1,9 @@
 import assert from 'node:assert/strict'
 import { pickAcceptableRelease } from '../common/modules/seasonal/grab/pick.js'
 import { resolveReleaseToTarget } from '../common/modules/seasonal/grab/resolve.js'
+import { parseReleaseTitle } from '../common/modules/anime/anitomyParse.js'
+import { toRankCandidate } from '../common/modules/seasonal/grab/rankCandidates.js'
+import { bytesPerEpisode } from '../common/modules/seasonal/grab/variety.js'
 
 const target = { anilistId: 1, nextEpisode: 1, enabled: true, format: 'TV', seasonHint: 1,
   titles: ['Monster', 'モンスター', 'Монстр', '怪物'], rawSearchTitles: ['Monster', 'モンスター', 'Монстр', '怪物'],
@@ -49,3 +52,48 @@ try {
   assert.equal((await pickAcceptableRelease([wrong, correct], target, settings, {})).item.infoHash, correct.infoHash)
 } finally { globalThis.fetch = originalFetch }
 console.log('PASS alias-specific anchoring: multilingual names, original qualifiers, bilingual and collection segments, and actual picker ranking')
+
+const rangeTarget = { ...target, year: null, seasonHint: 2, mappedEpisode: 25, absoluteEpisode: 51,
+  titles: ['Example Saga: Star Crusaders 2nd Season', 'Example Saga: Star Crusaders', 'Example Saga'],
+  rawSearchTitles: ['Example Saga: Star Crusaders 2nd Season'] }
+for (const delimiter of ['~', '-', '–']) {
+  const title = `[Group] Example Saga - Star Crusaders (2nd Season) - 25 ${delimiter} 48 [1080p]`
+  assert.equal((await resolveReleaseToTarget(await parseReleaseTitle(title), rangeTarget, { releaseTitle: title })).ok, true, title)
+}
+for (const title of [
+  '[Group] Example Saga - Other Story (2nd Season) - 25 ~ 48 [1080p]',
+  '[Group] Example Saga - Star Crusaders (2nd Season) - 26 ~ 48 [1080p]'
+]) {
+  assert.equal((await resolveReleaseToTarget(await parseReleaseTitle(title), rangeTarget, { releaseTitle: title })).ok, false, title)
+}
+console.log('PASS title ownership across explicit episode ranges, with wrong-title and wrong-episode negatives')
+
+const rangeCandidate = (title, extra = {}, movie = false) => toRankCandidate(
+  { title, size: 24 * 1024 ** 3, ...extra }, { episodeNumber: '25' },
+  { target: movie ? { ...rangeTarget, format: 'MOVIE' } : rangeTarget })
+for (const delimiter of ['~', '-', '–']) {
+  const title = `Example Saga - 25 ${delimiter} 48 [1080p]`
+  const ranked = rangeCandidate(title)
+  assert.equal(ranked.episodesCovered, 24, title)
+  assert.equal(bytesPerEpisode(ranked), 1024 ** 3)
+  assert.equal(bytesPerEpisode(rangeCandidate(title, { sizeIsPerFile: true })), 24 * 1024 ** 3)
+  assert.equal(rangeCandidate(title, {}, true).episodesCovered, 1)
+}
+for (const title of [
+  'Example Saga - 48 ~ 25 [1080p]',
+  'Example Saga - 2004 ~ 2005 [1080p]',
+  'Example Saga - 1920x1080 [BD]',
+  'Example Saga - 25 - 48 Hours Later [1080p]',
+  'Example Saga Season 1-2 [1080p]',
+  'Example Saga - 25 ~ unknown [1080p]'
+]) assert.equal(rangeCandidate(title).episodesCovered, 1, title)
+for (const title of ['Example Saga - 48-25 [1080p]', 'Example Saga - 48 ~ 25 [1080p]', 'Example Saga - 0-0 [1080p]']) {
+  const parsed = await parseReleaseTitle(title)
+  assert.equal(toRankCandidate({ title, size: 24 * 1024 ** 3 }, parsed, { target: rangeTarget }).episodesCovered, 1, title)
+}
+for (const title of ['Example Saga - 0-24 [1080p]', 'Example Saga - 00 ~ 25 [1080p]']) {
+  const parsed = await parseReleaseTitle(title)
+  assert.equal(toRankCandidate({ title, size: 24 * 1024 ** 3 }, parsed, { target: rangeTarget }).episodesCovered,
+    title.includes('25') ? 25 : 24, title)
+}
+console.log('PASS explicit range size counting: lossy parser, per-file sizes, films, malformed ranges, years and dimensions')

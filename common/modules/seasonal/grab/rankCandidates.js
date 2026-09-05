@@ -46,6 +46,22 @@ function episodeSpanForSize (parsed, item, target) {
    * nothing the episode field does not read better, so it falls through.
    */
   if (film && films > 1) return films
+  // Anitomy sometimes keeps only the opener of `- 25 ~ 48 [720p]`.
+  // The complete explicit range is stronger than that lossy single number.
+  // Require the episode delimiter and a metadata/end boundary, excluding years,
+  // pixel dimensions and numeric episode subtitles. Films retain their own count.
+  if (!film) {
+    const range = String(item?.title || '').match(/\s[-–—]\s+(\d{1,3})\s*[-–—~〜～]\s*(\d{1,3})(?=\s*(?:$|[\[(]))/)
+    if (range) {
+      const lo = Number(range[1])
+      const hi = Number(range[2])
+      // An explicitly invalid range is not an unlabelled season pack. Do not
+      // fall through to the target-length guess when Anitomy drops that field.
+      // Zero may be a prologue/bonus. Count only the positive episodes the range
+      // guarantees, rather than treating a valid 00-25 pack as one giant file.
+      return hi > lo ? hi - Math.max(1, lo) + 1 : 1
+    }
+  }
   const raw = parsed?.episode_number ?? parsed?.episodeNumber
   const field = parseEpisodeField(raw)
   if (field.lo != null && field.hi != null && field.hi >= field.lo) return field.hi - field.lo + 1
