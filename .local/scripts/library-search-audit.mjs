@@ -26,6 +26,7 @@ import { fileURLToPath } from 'node:url'
 import { createHash } from 'node:crypto'
 import { execFileSync } from 'node:child_process'
 import assert from 'node:assert/strict'
+import { catalogSummary, continuationSummaries } from '../../scripts/benchmark-catalog-state.mjs'
 import { classifyProbeGates } from './probe-gates.mjs'
 import { fetchSeederScrape, validateSeederScrapeReceipt } from '../../common/modules/seasonal/grab/seederScrape.js'
 import { hydrateSeeders } from '../../common/modules/seasonal/grab/hydrateSeeders.js'
@@ -4745,6 +4746,7 @@ function loadCatalog (progressDir) {
         !catalog.entries || typeof catalog.entries !== 'object' || Array.isArray(catalog.entries)) {
       throw new Error('invalid catalog shape')
     }
+    catalog.entries = Object.fromEntries(Object.entries(catalog.entries).map(([id, row]) => [id, catalogSummary(row)]))
     return catalog
   } catch (error) {
     // `catalog.json` is only a derived convenience view. The atomically published probe
@@ -4819,7 +4821,7 @@ function readProbeCheckpoint (progressDir, entryId) {
  * the catalog first used to make the entry look terminal while its report evidence was absent.
  */
 function reconcileProbeCheckpoints (progressDir, library, catalog, runManifest = null) {
-  const entries = {}
+  const entries = continuationSummaries(library)
   for (const entry of library?.entries || []) {
     const id = Number(entry?.id)
     if (!Number.isSafeInteger(id) || id <= 0) continue
@@ -4830,7 +4832,7 @@ function reconcileProbeCheckpoints (progressDir, library, catalog, runManifest =
     }
     // A recorded source outage is useful diagnostic evidence but is deliberately retryable.
     // Only final picker outcomes and explicit source exclusions advance the resume cursor.
-    if (entryTerminal(record)) entries[String(id)] = record
+    if (entryTerminal(record)) entries[String(id)] = catalogSummary(record)
   }
   const priorEntries = catalog?.entries && typeof catalog.entries === 'object' && !Array.isArray(catalog.entries)
     ? catalog.entries
@@ -4841,7 +4843,7 @@ function reconcileProbeCheckpoints (progressDir, library, catalog, runManifest =
   return changed
 }
 
-function probeCheckpointSelftest () {
+async function probeCheckpointSelftest () {
   const progressDir = fs.mkdtempSync(path.join(os.tmpdir(), 'shiru-probe-checkpoint-'))
   const library = { entries: [{ id: 1 }, { id: 2 }, { id: 3 }] }
   const staleCatalogRow = { id: 2, status: 'miss' }
@@ -4902,9 +4904,9 @@ function probeCheckpointSelftest () {
     const deterministicMetadataFailure = frozenJson(unavailableSelection)
     deterministicMetadataFailure.selectedFileVerification.fetchReason = 'candidate_infohash_unavailable'
     assert.equal(strictProbeOutcomeStatus(true, deterministicMetadataFailure), 'ok')
-    assert.equal(strictOperationalFinality({ kind: 'torrent', seeders: null }).verdict, 'unproven')
-    assert.equal(strictOperationalFinality({ kind: 'torrent', seeders: 0 }).verdict, 'contradicted')
-    assert.equal(strictOperationalFinality({ kind: 'torrent', seeders: 4 }).verdict, 'verified_measured_seeders')
+    assert.equal((await strictOperationalFinality({ kind: 'torrent', seeders: null })).verdict, 'unproven')
+    assert.equal((await strictOperationalFinality({ kind: 'torrent', seeders: 0 })).verdict, 'contradicted')
+    assert.equal((await strictOperationalFinality({ kind: 'torrent', seeders: 4 })).verdict, 'verified_measured_seeders')
   } finally {
     fs.rmSync(progressDir, { recursive: true, force: true })
   }
@@ -5629,7 +5631,7 @@ function aliasCollisionLedgerSelftest () {
 }
 
 /** Focused regression coverage for the non-ranked MAL user-list denominator contract. */
-function certifiedLibrarySelftest () {
+async function certifiedLibrarySelftest () {
   cliParserSelftest()
   aliasCollisionLedgerSelftest()
   assert.deepEqual(strictProbeExclusion({ format: 'music' }), {
@@ -6182,7 +6184,7 @@ function certifiedLibrarySelftest () {
   } finally {
     fs.rmSync(probeDir, { recursive: true, force: true })
   }
-  probeCheckpointSelftest()
+  await probeCheckpointSelftest()
   benchmarkLaunchLeaseSelftest()
   strictBenchmarkLockSelftest()
   console.log('Certified library self-test: MUSIC exclusion, MAL partitions, launch lease, mapping provenance, and atomic probe checkpoints passed')
@@ -6396,6 +6398,7 @@ const BENCHMARK_COMMON_SOURCE_FILES = [
   '.local/scripts/strict-autograb-transport.mjs',
   '.local/scripts/strict-relations-artifact.mjs',
   '.local/scripts/strict-benchmark-lock.mjs',
+  'scripts/benchmark-catalog-state.mjs',
   '.local/scripts/anilist-auth.mjs',
   '.local/scripts/ui-stub.mjs',
   // Keep the gate classifier and harness self-check in the same before-and-after source
@@ -6713,7 +6716,7 @@ async function main () {
   }
   if (args.certifiedLibrarySelftest) {
     benchmarkSourceStatSealSelftest()
-    certifiedLibrarySelftest()
+    await certifiedLibrarySelftest()
     return
   }
   // A launcher calls this standalone before it opens a watcher or grants --reset authority.
@@ -6893,7 +6896,7 @@ async function main () {
     // atomically before touching either derived catalog view, so a crash can never advance
     // the resume cursor past a missing probe file.
     writeProbeCheckpoint(args.progress, entry.id, result)
-    if (entryTerminal(result)) catalog.entries[String(entry.id)] = result
+    if (entryTerminal(result)) catalog.entries[String(entry.id)] = catalogSummary(result)
     else delete catalog.entries[String(entry.id)]
     appendJsonl(args.progress, result)
     pendingDerivedViewUpdates++
