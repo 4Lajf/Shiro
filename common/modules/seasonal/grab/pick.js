@@ -153,6 +153,13 @@ export async function hasAcceptableRelease (items, target, settings = getSeasona
  * @param {{ isSeenHash?: (h: string) => boolean, isClaimed?: (id: number, ep: number) => boolean, preferDelivery?: 'auto' | 'torrent' | 'usenet' }} [ledger]
  */
 export async function pickAcceptableRelease (items, target, settings = getSeasonalSettings(), ledger = {}) {
+  const seederScrapes = []
+  const result = await pickRelease(items, target, settings, ledger, seederScrapes)
+  if (seederScrapes.length) result.pick = { ...result.pick, seederScrapes }
+  return result
+}
+
+async function pickRelease (items, target, settings, ledger, seederScrapes) {
   /** @type {import('./types.js').GrabEvent[]} */
   const skips = []
   const groups = groupLadder(target, settings)
@@ -490,7 +497,7 @@ export async function pickAcceptableRelease (items, target, settings = getSeason
    */
   const sizeCeiling = settings.autoGrabSize || ''
   let overCeiling = 0
-  if (sizeCeiling && SIZE_BAND_NAMES.includes(/** @type {any} */ (sizeCeiling))) {
+  if (accepted.length && sizeCeiling && SIZE_BAND_NAMES.includes(/** @type {any} */ (sizeCeiling))) {
     const minutes = episodeMinutesForSize(target)
     const want = SIZE_BAND_NAMES.indexOf(/** @type {any} */ (sizeCeiling))
     const inBand = accepted.filter((c) => {
@@ -522,7 +529,8 @@ export async function pickAcceptableRelease (items, target, settings = getSeason
   // resolution / size and the blanks are the only pick left. Node has no TORRENT client
   // and this is a no-op there.
   if (poolNeedsSeederScrape(accepted)) {
-    await applyScrapedSeeders(accepted, preferredRes, sortEngine)
+    const receipt = await applyScrapedSeeders(accepted, preferredRes, sortEngine, ledger.scrapeSeeders)
+    if (receipt) seederScrapes.push(receipt)
     const deadAfter = accepted.filter((c) => aliveRank(c) === 0)
     for (const c of deadAfter) {
       skips.push({
@@ -754,24 +762,26 @@ export function poolNeedsSeederScrape (rows) {
  * @param {string} preferredRes
  * @param {import('../types.js').SortEngineSettings} sortEngine
  */
-async function applyScrapedSeeders (accepted, preferredRes, sortEngine) {
+async function applyScrapedSeeders (accepted, preferredRes, sortEngine, scrape) {
   const hashes = accepted
     .filter((c) => c.kind !== 'nzb' && c.seeders == null)
     .map((c) => c.item?.infoHash)
     .filter(Boolean)
   if (!hashes.length) return
-  const counts = await scrapeSeederCounts(hashes)
-  if (!counts.size) return
+  const counts = await scrapeSeederCounts(hashes, { scrape })
+  if (!counts.size) return counts.receipt
   for (const c of accepted) {
     const hash = String(c.item?.infoHash || '').toLowerCase().trim()
     if (!counts.has(hash)) continue
     const n = counts.get(hash)
     c.seeders = n
-    if (c.item) c.item = { ...c.item, seeders: n }
+    // Ranking uses the measurement, while the immutable discovery item retains its source count.
+    if (c.item && counts.receipt) c.item = { ...c.item, seederScrape: counts.receipt }
     enrichResultScores(c, {
       preferredResolution: preferredRes,
       preferredCodecs: sortEngine.preferredCodecs,
       seadex: !!c.seadex
     })
   }
+  return counts.receipt
 }

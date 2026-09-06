@@ -1786,11 +1786,11 @@ function reportFileProof (tamper, opts = {}) {
       selectedFileVerification: fileRecord
     }
     const candidatePool = [candidateInput]
-    const policy = strictPolicy(opts.verifiedDelivery ? opts.verifiedSix ? 'all_content_verified_selection_v3' : 'all_content_verified_selection_v2' : STRICT_POLICY_PROFILE)
+    const policy = strictPolicy(opts.seederProfile ? 'all_content_verified_selection_v4' : opts.verifiedDelivery ? opts.verifiedSix ? 'all_content_verified_selection_v3' : 'all_content_verified_selection_v2' : STRICT_POLICY_PROFILE)
     if (opts.verifiedDelivery) {
       selection.policy = policy.profileVersion
       selection.deliverySelection = {
-        version: opts.verifiedSix ? 'verified-selection-v2' : 'verified-selection-v1', initialSelectedCandidateIndex: 0,
+        version: opts.seederProfile ? 'verified-selection-v3' : opts.verifiedSix ? 'verified-selection-v2' : 'verified-selection-v1', initialSelectedCandidateIndex: 0,
         attempts: [{ selected: structuredClone(selected), selectedCandidateIndex: 0, pick: structuredClone(selection.pick),
           skips: [], selectedFileVerification: structuredClone(fileRecord), decision: 'accepted', reason: 'verified_delivery' }],
         finalAttemptIndex: 0, reason: 'verified_delivery'
@@ -1843,6 +1843,41 @@ function reportFileProof (tamper, opts = {}) {
       selection.ok = false
       selection.reason = 'candidate_pool_exhausted'
     }
+    if (opts.seederProfile) {
+      selection.deliverySelection.terminalPick = null
+      const receiptFor = (value, count) => {
+        const hashes = (Array.isArray(value) ? value : [value]).sort()
+        const body = bencode.encode({ files: Object.fromEntries(hashes.map(hash => [hash, count == null ? {} : { complete: count }])) })
+        const startedAt = '2026-09-01T00:00:02.000Z'
+        const finishedAt = '2026-09-01T00:00:02.100Z'
+        const endpoint = 'http://nyaa.tracker.wf:7777/scrape'
+        return { version: 'seeder-scrape-v1', hashes, endpoint, budgetMs: 8000, startedAt, finishedAt,
+          requests: [{ hashes, url: `${endpoint}?${hashes.map(hash => `info_hash=${hash.match(/../g).map(byte => `%${byte.toUpperCase()}`).join('')}`).join('&')}`,
+            startedAt, finishedAt, status: 'fetched', httpStatus: 200,
+            bodyBase64: Buffer.from(body).toString('base64'), bodySha256: sha256(body), reason: null }] }
+      }
+      const winner = selection.deliverySelection.attempts.at(-1)
+      selected.seeders = candidateInput.seeders = selected.strictCandidateInput.seeders = null
+      winner.selected.seeders = winner.selected.strictCandidateInput.seeders = null
+      selection.pick.ranked[0].seeders = winner.pick.ranked[0].seeders = null
+      const count = opts.seederUnknown ? null : 7
+      fileRecord.seederScrape = receiptFor(infoHash, count)
+      winner.selectedFileVerification.seederScrape = structuredClone(fileRecord.seederScrape)
+      selection.pick.seederScrapes = winner.pick.seederScrapes = [structuredClone(fileRecord.seederScrape)]
+      selection.operationalFinality = count == null
+        ? { verdict: 'unproven', reason: 'node_seeder_scrape_unavailable', seeders: null, productionBehavior: 'scrape_then_maybe_repick' }
+        : { verdict: 'verified_tracker_seeders', reason: 'tracker_measured_live_seeders', seeders: count }
+      if (opts.seederZeroFirst) {
+        const first = selection.deliverySelection.attempts[0]
+        first.selectedFileVerification = { fetchReason: 'no_seeders', verification: { verdict: 'unavailable' }, seederScrape: receiptFor(first.selected.infoHash, 0) }
+        first.decision = 'rejected'
+        first.reason = 'dead_swarm'
+        first.selected.seeders = first.selected.strictCandidateInput.seeders = null
+        first.pick.ranked[0].seeders = null
+        candidatePool[0].seeders = null
+        first.pick.seederScrapes = [receiptFor(candidatePool.map(candidate => candidate.infoHash), null)]
+      }
+    }
     const row = {
       id: 1,
       benchmarkScope: STRICT_SCOPE,
@@ -1854,6 +1889,24 @@ function reportFileProof (tamper, opts = {}) {
       status: 'ok'
     }
     if (opts.verifiedRetry) row.strictReplay.transport.requests[0].parsedItemCount = candidatePool.length
+    if (opts.seederProfile) {
+      const transport = row.strictReplay.transport
+      transport.context = { ...transport.context, profileVersion: policy.profileVersion }
+      const receipt = row.strictReplay.cascade.pick.seederScrapes[0]
+      const request = receipt.requests[0]
+      const trace = structuredClone(transport.requests[1])
+      Object.assign(trace, { id: 3, host: 'nyaa.tracker.wf', url: request.url,
+        runtimeInput: { kind: 'seeder_scrape', binding: 'strict_cascade_run', runId: transport.runId },
+        request: { payload: { inputKind: 'seeder_scrape', caller: 'globalThis.fetch' }, options: {} },
+        startedAt: request.startedAt, finishedAt: request.finishedAt, durationMs: 100,
+        byteLength: Buffer.from(request.bodyBase64, 'base64').length, sha256: request.bodySha256 })
+      Object.assign(trace.attempts[0], { startedAt: trace.startedAt, finishedAt: trace.finishedAt, durationMs: 100,
+        byteLength: trace.byteLength, sha256: trace.sha256 })
+      transport.requests.push(trace)
+      transport.runtimeInputs.requestIds.push(3)
+      transport.endedAt = request.finishedAt
+      transport.sourceHealth = strictSearchSourceHealth(transport)
+    }
     const manifest = strictRunManifest(libraryPath, policy)
     row.runManifestFingerprint = manifest.fingerprint
     attachStrictRuntimeArtifacts(row, dir, manifest)
@@ -1904,6 +1957,55 @@ function reportFileProof (tamper, opts = {}) {
 }
 
 console.log('benchmark report evidence checks')
+
+function checkSeederProfileEvidence () {
+  const opts = { verifiedDelivery: true, seederProfile: true }
+  const diagnostics = report => Object.fromEntries(Object.entries(report.integrity).filter(([, value]) =>
+    Array.isArray(value) ? value.length : value && (typeof value !== 'object' || Object.keys(value).length)))
+  const positive = reportFileProof(null, opts)
+  if (positive.counts.certifiedSelections !== 1) console.log('Seeder profile diagnostics:', JSON.stringify(diagnostics(positive)))
+  check('v4 raw tracker measurement certifies an originally unknown source count', positive.counts.certifiedSelections === 1)
+  const zero = reportFileProof(null, { ...opts, verifiedRetry: true, seederZeroFirst: true })
+  if (zero.counts.certifiedSelections !== 1) console.log('Zero-swarm diagnostics:', JSON.stringify(diagnostics(zero)))
+  check('v4 measured zero records dead_swarm before a verified repick', zero.counts.certifiedSelections === 1)
+  const unknown = reportFileProof(null, { ...opts, seederUnknown: true })
+  check('v4 omitted tracker complete field remains unproven', unknown.counts.certifiedSelections === 0 &&
+    unknown.integrity.selectedOperationalFinalityUnprovenIds.includes(1) &&
+    unknown.integrity.strictPickerReplayMismatchIds.length === 0 && unknown.integrity.strictPickerReplayUnprovenIds.length === 0)
+  for (const [label, mutate] of [
+    ['changed raw response digest', r => { r.requests[0].bodySha256 = '0'.repeat(64) }],
+    ['changed requested hash', r => { r.hashes[0] = 'b'.repeat(40) }],
+    ['changed tracker URL', r => { r.requests[0].url = 'https://example.test/scrape' }],
+    ['omitted request receipt', r => { r.requests.pop() }],
+    ['extra request receipt', r => { r.requests.push(structuredClone(r.requests[0])) }]
+  ]) {
+    check(`v4 refuses ${label}`, reportFileProof(({ row }) => {
+      const selection = row.productionSelection
+      mutate(selection.selectedFileVerification.seederScrape)
+      selection.deliverySelection.attempts[0].selectedFileVerification.seederScrape = structuredClone(selection.selectedFileVerification.seederScrape)
+    }, opts).counts.certifiedSelections === 0)
+  }
+  for (const [label, mutate] of [
+    ['missing terminal pick field', d => { delete d.terminalPick }],
+    ['extra terminal picker receipt after acceptance', d => { d.terminalPick = structuredClone(d.attempts[0].pick) }],
+    ['omitted attempt receipt', d => { d.attempts = [] }],
+    ['extra attempt receipt after acceptance', d => { d.attempts.push(structuredClone(d.attempts[0])) }]
+  ]) check(`v4 refuses ${label}`, reportFileProof(({ row }) => mutate(row.productionSelection.deliverySelection), opts).counts.certifiedSelections === 0)
+  for (const [label, mutate] of [
+    ['omitted initial picker scrape', pick => { delete pick.seederScrapes }],
+    ['unused extra initial picker scrape', pick => { pick.seederScrapes.push(structuredClone(pick.seederScrapes[0])) }]
+  ]) check(`v4 refuses ${label}`, reportFileProof(({ row }) => {
+    mutate(row.strictReplay.cascade.pick)
+    row.productionSelection.pick = structuredClone(row.strictReplay.cascade.pick)
+    row.productionSelection.deliverySelection.attempts[0].pick = structuredClone(row.strictReplay.cascade.pick)
+  }, opts).counts.certifiedSelections === 0)
+}
+
+if (process.argv.includes('--seeder-profile-only')) {
+  checkSeederProfileEvidence()
+  console.log(`${passed} seeder profile evidence checks passed`)
+  process.exit(failures.length ? 1 : 0)
+}
 
 if (process.argv.includes('--year-only')) {
   checkPremiereYearEvidence()
@@ -3538,6 +3640,8 @@ for (const [label, mutate] of [
   ['continuing after a verified first attempt', selection => { selection.deliverySelection.attempts.push(structuredClone(selection.deliverySelection.attempts[0])) }],
   ['the historical receipt version under the new profile', selection => { selection.deliverySelection.version = 'verified-selection-v1' }]
 ]) check(`six-attempt profile refuses ${label}`, reportFileProof(({ row }) => mutate(row.productionSelection), { verifiedDelivery: true, verifiedSix: true }).counts.certifiedSelections === 0)
+
+checkSeederProfileEvidence()
 
 console.log(`\n${passed} assertions passed`)
 if (failures.length) {

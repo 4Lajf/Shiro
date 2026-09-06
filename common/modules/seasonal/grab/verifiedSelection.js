@@ -1,6 +1,7 @@
 import { pickAcceptableRelease } from './pick.js'
+import { validateSeederScrapeReceipt } from './seederScrape.js'
 
-export const VERIFIED_SELECTION_VERSION = 'verified-selection-v2'
+export const VERIFIED_SELECTION_VERSION = 'verified-selection-v3'
 export const MAX_DELIVERY_ATTEMPTS = 6
 
 const candidateHash = item => {
@@ -35,6 +36,7 @@ export async function selectVerifiedRelease ({ items, target, settings, initialR
   let result = initialResult
   let inspection = null
   let reason = 'no_verified_release'
+  let terminalResult = null
   while (attempts.length < MAX_DELIVERY_ATTEMPTS) {
     if (!result) {
       const remaining = pool.filter(item => {
@@ -45,7 +47,7 @@ export async function selectVerifiedRelease ({ items, target, settings, initialR
       result = await picker(remaining, target, settings, ledger)
       if (firstResult == null) firstResult = result
     }
-    if (!result?.ok || !result.item) { reason = result?.reason || 'no_acceptable_release'; break }
+    if (!result?.ok || !result.item) { terminalResult = result; reason = result?.reason || 'no_acceptable_release'; break }
     const hash = candidateHash(result.item)
     if (!hash) { reason = 'invalid_candidate_hash'; break }
     if (attempted.has(hash)) { reason = 'repeated_candidate_hash'; break }
@@ -55,15 +57,22 @@ export async function selectVerifiedRelease ({ items, target, settings, initialR
     } catch (error) {
       inspection = { verification: { verdict: 'unavailable' }, reason: 'inspection_failed', error: String(error?.message || error) }
     }
-    const decision = classifyDeliveryInspection(inspection)
-    const attemptReason = decision === 'accepted' ? 'verified_delivery'
+    let deadSwarm = false
+    if (inspection?.seederScrape) {
+      const measurement = await validateSeederScrapeReceipt(inspection.seederScrape, inspection.seederScrape.hashes)
+      if (!measurement.ok || !inspection.seederScrape.hashes.includes(hash)) {
+        inspection = { ...inspection, verification: { verdict: 'unavailable' }, fetchReason: 'invalid_seeder_scrape' }
+      } else deadSwarm = measurement.counts.get(hash) === 0
+    }
+    const decision = deadSwarm ? 'rejected' : classifyDeliveryInspection(inspection)
+    const attemptReason = deadSwarm ? 'dead_swarm' : decision === 'accepted' ? 'verified_delivery'
       : decision === 'rejected' ? (inspection?.verification?.torrentSafety?.verdict === 'rejected' ? 'unsafe_torrent' : 'contradicted_delivery')
         : inspection?.verification?.verdict === 'unavailable' ? 'delivery_unavailable' : 'delivery_unproven'
     attempts.push({ result, inspection, decision, reason: attemptReason })
-    if (decision === 'accepted') return { version: VERIFIED_SELECTION_VERSION, ok: true, reason: 'verified_delivery', result, inspection, attempts, initialResult: firstResult }
+    if (decision === 'accepted') return { version: VERIFIED_SELECTION_VERSION, ok: true, reason: 'verified_delivery', result, inspection, attempts, initialResult: firstResult, terminalResult: null }
     result = null
     inspection = null
   }
   if (attempts.length === MAX_DELIVERY_ATTEMPTS) reason = 'delivery_attempt_limit'
-  return { version: VERIFIED_SELECTION_VERSION, ok: false, reason, result: null, inspection: null, attempts, initialResult: firstResult ?? null }
+  return { version: VERIFIED_SELECTION_VERSION, ok: false, reason, result: null, inspection: null, attempts, initialResult: firstResult ?? null, terminalResult }
 }

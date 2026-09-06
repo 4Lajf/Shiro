@@ -9,6 +9,50 @@ export const CATALOG_REFERENCE_TIMEOUT_MS = 6000
 // Exact-hash AnimeTosho responses can wait 11–14s even for a 1.3KB record.
 // Match the existing AnimeTosho search budget without adding another request.
 export const ANIMETOSHO_CATALOG_REFERENCE_TIMEOUT_MS = 15000
+export const BASE_SERIES_MAPPING_VERSION = 'ani-zip-base-series-mapping-v1'
+
+function baseSeriesPrequel (target) {
+  const prequels = (target?.relatedTitles || []).filter(relation => relation.relationType === 'PREQUEL' &&
+    ['TV', 'TV_SHORT'].includes(relation.format) && positiveId(relation.id))
+  return prequels.length === 1 ? prequels[0] : null
+}
+
+/** Lookup eligibility is not proof that the selected file belongs to either member. */
+export function needsBaseSeriesMapping (reference, candidate, target, manifest) {
+  if (!['TV', 'TV_SHORT'].includes(target?.format) || !baseSeriesPrequel(target) ||
+      readCatalogReference(reference, candidate, target, manifest)?.status !== 'mismatch') return false
+  const broad = value => /\b(?:S|Seasons?\s*)0*\d{1,2}\s*(?:[-–—]|to|\+)\s*(?:S|Seasons?\s*)?0*\d{1,2}\b/i.test(String(value || '')) ||
+    /\bcomplete\s+series\s*\+\s*(?:OVAs?|specials?)\b/i.test(String(value || ''))
+  return broad(candidate?.title) || broad(manifest?.name)
+}
+
+export function readBaseSeriesMapping (reference, candidate, target, manifest) {
+  const receipt = reference?.baseSeriesMapping
+  if (!receipt) return null
+  const invalid = { status: 'invalid' }
+  const prequel = baseSeriesPrequel(target)
+  if (!needsBaseSeriesMapping(reference, candidate, target, manifest) ||
+      receipt.version !== BASE_SERIES_MAPPING_VERSION ||
+      receipt.url !== `https://api.ani.zip/mappings?anilist_id=${prequel?.id}`) return invalid
+  if (receipt.status === 'unavailable') return { status: 'unavailable' }
+  if (receipt.status !== 'fetched' || typeof receipt.json !== 'string' ||
+      new TextEncoder().encode(receipt.json).length > ANIMETOSHO_CATALOG_REFERENCE_MAX_BYTES) return invalid
+  let row
+  try { row = JSON.parse(receipt.json) } catch { return invalid }
+  const proof = readCatalogReference(reference, candidate, target, manifest)
+  if (positiveId(row?.mappings?.anilist_id) !== prequel.id || !positiveId(row?.mappings?.anidb_id)) return invalid
+  return { status: row.mappings.anidb_id === proof.anidbAid ? 'matched' : 'mismatch',
+    baseAnilistId: prequel.id, baseAnidbAid: row.mappings.anidb_id }
+}
+
+export async function enrichBaseSeriesMapping (reference, candidate, target, manifest, options = {}) {
+  if (reference?.baseSeriesMapping || !needsBaseSeriesMapping(reference, candidate, target, manifest)) return reference
+  const prequel = baseSeriesPrequel(target)
+  const baseSeriesMapping = await fetchReferenceBody({ version: BASE_SERIES_MAPPING_VERSION,
+    url: `https://api.ani.zip/mappings?anilist_id=${prequel.id}` }, 'json', ANIMETOSHO_CATALOG_REFERENCE_MAX_BYTES,
+  CATALOG_REFERENCE_TIMEOUT_MS, options)
+  return { ...reference, baseSeriesMapping }
+}
 
 /** Only the selected Nyaa listing, never a URL supplied by its description. */
 export function nyaaCatalogReferenceUrl (candidate) {
@@ -112,11 +156,17 @@ export async function fetchCatalogReference (candidate, { target, fetchImpl = gl
   if (!url) return null
   const base = { version: source ? ANIMETOSHO_CATALOG_REFERENCE_VERSION : CATALOG_REFERENCE_VERSION, url }
   const maxBytes = source ? ANIMETOSHO_CATALOG_REFERENCE_MAX_BYTES : CATALOG_REFERENCE_MAX_BYTES
+  return fetchReferenceBody(base, source ? 'json' : 'html', maxBytes,
+    source ? ANIMETOSHO_CATALOG_REFERENCE_TIMEOUT_MS : CATALOG_REFERENCE_TIMEOUT_MS, { fetchImpl, signal })
+}
+
+async function fetchReferenceBody (base, bodyKey, maxBytes, timeoutMs, { fetchImpl = globalThis.fetch, signal } = {}) {
+  const url = base.url
   const controller = new AbortController()
   const abort = () => controller.abort()
   signal?.addEventListener('abort', abort, { once: true })
   if (signal?.aborted) abort()
-  const timer = setTimeout(abort, source ? ANIMETOSHO_CATALOG_REFERENCE_TIMEOUT_MS : CATALOG_REFERENCE_TIMEOUT_MS)
+  const timer = setTimeout(abort, timeoutMs)
   let reader
   try {
     const response = await fetchImpl(url, { method: 'GET', redirect: 'error', signal: controller.signal })
@@ -137,7 +187,7 @@ export async function fetchCatalogReference (candidate, { target, fetchImpl = gl
     for (const chunk of chunks) { bytes.set(chunk, offset); offset += chunk.byteLength }
     const sha256 = [...new Uint8Array(await crypto.subtle.digest('SHA-256', bytes))]
       .map(byte => byte.toString(16).padStart(2, '0')).join('')
-    return { ...base, status: 'fetched', [source ? 'json' : 'html']: new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(bytes), sha256 }
+    return { ...base, status: 'fetched', [bodyKey]: new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(bytes), sha256 }
   } catch (error) {
     return { ...base, status: 'unavailable', reason: controller.signal.aborted ? 'timeout_or_aborted' : 'fetch_failed' }
   } finally {

@@ -1,6 +1,6 @@
 import { deliveryFileIndexHintsForCandidate, seasonalManifestDeliverySelection } from './deliveryPlan.js'
 import { verifyBenchmarkTorrentManifest } from './benchmarkVerifier.js'
-import { standaloneCatalogReferenceEligible, needsCatalogReference, fetchCatalogReference } from './catalogReference.js'
+import { standaloneCatalogReferenceEligible, needsCatalogReference, fetchCatalogReference, enrichBaseSeriesMapping } from './catalogReference.js'
 import { isVideoFilePath } from '../../anime/videoFiles.js'
 
 /** Shared eligibility check after transport has supplied hash-bound torrent metadata.
@@ -28,6 +28,7 @@ export async function inspectCandidateManifest (item, target, manifest, {
   if (!catalogReference && needsCatalogReference(item, target, manifest, ordinaryProof)) {
     catalogReference = await fetchCatalogReference(item, { target, fetchImpl, signal })
   }
+  catalogReference = await enrichBaseSeriesMapping(catalogReference, item, target, manifest, { fetchImpl, signal })
   const delivery = catalogReference
     ? seasonalManifestDeliverySelection(target, item?.title || '', manifest, { ...options, catalogReference })
     : ordinary

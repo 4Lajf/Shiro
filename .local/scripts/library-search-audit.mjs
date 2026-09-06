@@ -27,6 +27,8 @@ import { createHash } from 'node:crypto'
 import { execFileSync } from 'node:child_process'
 import assert from 'node:assert/strict'
 import { classifyProbeGates } from './probe-gates.mjs'
+import { fetchSeederScrape, validateSeederScrapeReceipt } from '../../common/modules/seasonal/grab/seederScrape.js'
+import { hydrateSeeders } from '../../common/modules/seasonal/grab/hydrateSeeders.js'
 
 const __filename = fileURLToPath(import.meta.url)
 const __dirname = path.dirname(__filename)
@@ -282,7 +284,7 @@ const SHORT_TITLE_YEARS_SOURCE = INITIAL_SHORT_TITLE_YEARS.source
 
 // Certified probes run the shipped picker under one explicit synthetic catalog stress profile.
 const STRICT_AUTOGRAB_SCOPE = 'episode_one_catalog_stress_replay_v1'
-const STRICT_AUTOGRAB_PROFILE_VERSION = 'all_content_verified_selection_v3'
+const STRICT_AUTOGRAB_PROFILE_VERSION = 'all_content_verified_selection_v4'
 const STRICT_AUTOGRAB_REPLAY_VERSION = 'strict-autograb-replay-v8'
 const STRICT_AUTOGRAB_DELIVERY_SCOPE = 'fresh_isolated_streamed_stage_v1'
 // This is deliberately a projection rather than a handy display row. The independent
@@ -4066,7 +4068,8 @@ async function strictAutograbCascade (target, { dry = false, progressDir = null,
           // public corpus appear to have no candidate.
           ledger: {
             isSeenHash: () => false,
-            isClaimed: () => false
+            isClaimed: () => false,
+            scrapeSeeders: hashes => fetchSeederScrape(hashes)
           },
           debug: true
         })
@@ -4199,7 +4202,7 @@ function strictTargetMutations (initialTarget, effectiveTarget, transport) {
  * live swarm benchmark.  Preserve the provisional candidate for diagnosis, but never certify
  * it as the actual AutoGrab delivery unless its liveness was already measured by the source.
  */
-function strictOperationalFinality (selected) {
+async function strictOperationalFinality (selected, inspection) {
   if (!selected) {
     return { verdict: 'not_applicable', reason: 'no_cascade_selection', seeders: null }
   }
@@ -4209,7 +4212,16 @@ function strictOperationalFinality (selected) {
   // `Number(null)` is zero, but a missing source count is exactly the case in which the
   // desktop client performs its final tracker scrape. Do not turn "not measured" into a
   // measured dead swarm.
-  const seeders = selected.seeders == null ? null : Number(selected.seeders)
+  let seeders = selected.seeders == null ? null : Number(selected.seeders)
+  let trackerMeasured = false
+  if (seeders == null && inspection?.seederScrape) {
+    const receipt = inspection.seederScrape
+    const measurement = await validateSeederScrapeReceipt(receipt, receipt.hashes)
+    if (measurement.ok && measurement.counts.has(String(selected.infoHash).toLowerCase())) {
+      seeders = measurement.counts.get(String(selected.infoHash).toLowerCase())
+      trackerMeasured = true
+    }
+  }
   if (seeders == null || !Number.isFinite(seeders)) {
     return {
       verdict: 'unproven',
@@ -4223,7 +4235,8 @@ function strictOperationalFinality (selected) {
   if (seeders <= 0) {
     return { verdict: 'contradicted', reason: 'cascade_selected_non_live_swarm', seeders }
   }
-  return { verdict: 'verified_measured_seeders', reason: 'source_measured_live_seeders', seeders }
+  return { verdict: trackerMeasured ? 'verified_tracker_seeders' : 'verified_measured_seeders',
+    reason: trackerMeasured ? 'tracker_measured_live_seeders' : 'source_measured_live_seeders', seeders }
 }
 
 /**
@@ -4367,12 +4380,21 @@ async function prepareStrictDeliverySelection (cascade, transport, target, {
   }
   const selection = await selectVerifiedRelease({
     items: cascade.items, target, settings: STRICT_AUTOGRAB_SETTINGS, initialResult: cascade,
-    ledger: { isSeenHash: () => false, isClaimed: () => false },
-    inspectCandidate: async (_item, result) => verifyFiles(
-      selectedMetadataResolverCandidate(selectedCandidateRecord(result, target)), target, {
+    ledger: { isSeenHash: () => false, isClaimed: () => false,
+      scrapeSeeders: hashes => fetchSeederScrape(hashes, { fetchImpl: strictAutoGrabTransport.fetchPostCascadeVerification }) },
+    inspectCandidate: async (item, result) => {
+      const hydrated = dry ? item : await hydrateSeeders(item, {
+        scrape: hashes => fetchSeederScrape(hashes, { fetchImpl: strictAutoGrabTransport.fetchPostCascadeVerification })
+      })
+      if (hydrated.seeders === 0 && hydrated.seederScrape) return {
+        fetchReason: 'no_seeders', verification: { verdict: 'unavailable' }, seederScrape: hydrated.seederScrape
+      }
+      const inspection = await verifyFiles(selectedMetadataResolverCandidate(selectedCandidateRecord(result, target)), target, {
         dry, progressDir, fetchImpl: strictAutoGrabTransport.fetchPostCascadeVerification,
         postCascadeTransport: { cascadeRunId: transport.runId, cascadeTargetId: target.anilistId }
       })
+      return { ...inspection, ...(hydrated.seederScrape ? { seederScrape: hydrated.seederScrape } : {}) }
+    }
   })
   const attempts = selection.attempts.map(attempt => {
     const selected = selectedCandidateRecord(attempt.result, target)
@@ -4390,7 +4412,8 @@ async function prepareStrictDeliverySelection (cascade, transport, target, {
     selectedFileVerification: last?.selectedFileVerification || null,
     deliverySelection: {
       version: selection.version, initialSelectedCandidateIndex: strictSelectionIndex(initialSelected, candidatePool),
-      attempts, finalAttemptIndex: selection.ok ? attempts.length - 1 : null, reason: selection.reason
+      attempts, finalAttemptIndex: selection.ok ? attempts.length - 1 : null, reason: selection.reason,
+      terminalPick: selection.terminalResult?.pick ? frozenJson(selection.terminalResult.pick) : null
     }
   }
 }
@@ -4438,8 +4461,8 @@ async function verifiedSelectionHarnessSelftest () {
   assert.equal(exhausted.ok, false)
   assert.equal(exhausted.deliverySelection.finalAttemptIndex, null)
   assert.equal(exhausted.selected.infoHash, items[1].infoHash)
-  assert.equal(STRICT_AUTOGRAB_PROFILE_VERSION, 'all_content_verified_selection_v3')
-  assert.equal(prepared.deliverySelection.version, 'verified-selection-v2')
+  assert.equal(STRICT_AUTOGRAB_PROFILE_VERSION, 'all_content_verified_selection_v4')
+  assert.equal(prepared.deliverySelection.version, 'verified-selection-v3')
   const boundedItems = ['a', 'b', 'c', 'd', 'e', 'f', '1'].map((char, index) => ({ ...items[0],
     infoHash: char.repeat(40), guid: `https://nyaa.si/view/${index + 1}`,
     link: `https://nyaa.si/download/${index + 1}.torrent`, seeders: 100 - index }))
@@ -4527,7 +4550,7 @@ async function probeEntryStrictAutograb (entry, {
   const { candidatePool, initialCascade, selected, selectedFileVerification, deliverySelection } = preparedDelivery
   const selectedIndex = strictSelectionIndex(selected, candidatePool)
   const finalResult = preparedDelivery.result
-  const operationalFinality = strictOperationalFinality(selected)
+  const operationalFinality = await strictOperationalFinality(selected, selectedFileVerification)
   const productionSelection = {
     picker: 'cascadeSearch+pickAcceptableRelease',
     policy: STRICT_AUTOGRAB_PROFILE_VERSION,
@@ -6369,6 +6392,7 @@ function sha256File (file) {
 // is insufficient because historical runs mixed uncommitted edits into one directory. Hash
 // the explicit runtime surface as well as recording the clean Git tree.
 const BENCHMARK_COMMON_SOURCE_FILES = [
+  'common/package.json',
   '.local/scripts/library-search-audit.mjs',
   '.local/scripts/strict-autograb-transport.mjs',
   '.local/scripts/strict-relations-artifact.mjs',
@@ -6387,6 +6411,7 @@ const BENCHMARK_COMMON_SOURCE_FILES = [
   // The report is part of the certification mechanism, not an after-the-fact viewer. Pin it
   // with the probe runtime so a changed reporter cannot certify a corpus it did not define.
   'scripts/seasonal-benchmark-report.mjs',
+  'scripts/benchmark-seeder-trace.mjs',
   'package.json',
   'pnpm-lock.yaml',
   'common/modules/seasonal/defaults.js',
@@ -6423,6 +6448,9 @@ const BENCHMARK_COMMON_SOURCE_FILES = [
   'common/modules/seasonal/grab/officialUpload.js',
   'common/modules/seasonal/grab/releaseQuality.js',
   'common/modules/seasonal/grab/hydrateSeeders.js',
+  'common/modules/seasonal/grab/seederScrape.js',
+  'client/lib/seederScrapeFetch.js',
+  'capacitor/src/preload/preload.js',
   'common/modules/seasonal/grab/usenetReady.js',
   'common/modules/seasonal/grab/variety.js',
   'common/modules/seasonal/grab/torrentId.js',

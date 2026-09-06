@@ -15,8 +15,10 @@ import {
   seasonalWholePackFallbackIsSafe
 } from '@/modules/seasonal/grab/deliveryPlan.js'
 import { verifyBenchmarkTorrentManifest, verifySeasonalRuntimeFileMapping } from '@/modules/seasonal/grab/benchmarkVerifier.js'
-import { standaloneCatalogReferenceEligible, sourceCatalogReferenceEligible, needsCatalogReference, fetchCatalogReference } from '@/modules/seasonal/grab/catalogReference.js'
+import { standaloneCatalogReferenceEligible, sourceCatalogReferenceEligible, needsCatalogReference, fetchCatalogReference, enrichBaseSeriesMapping } from '@/modules/seasonal/grab/catalogReference.js'
 import { fetchCatalogReferencePage } from '@client/lib/catalogReferenceFetch.js'
+import { fetchSeederScrape } from '@/modules/seasonal/grab/seederScrape.js'
+import { fetchSeederScrapeResponse } from '@client/lib/seederScrapeFetch.js'
 import { inspectSeasonalCandidate, waitForSeasonalMetadataInspection } from '@client/lib/seasonalInspection.js'
 import { createSeasonalInspectionReferenceCache } from '@client/lib/seasonalInspectionCache.js'
 import { findDangerousTorrentFiles, formatDangerousFilesMessage } from '@/modules/torrentSafety.js'
@@ -902,7 +904,9 @@ export default class TorrentClient extends WebTorrent {
         const controller = new AbortController()
         const abort = () => controller.abort()
         torrent.once('close', abort)
-        fetchCatalogReference(proof.candidate, { target: proof.target, fetchImpl: fetchCatalogReferencePage, signal: controller.signal }).then(reference => {
+        fetchCatalogReference(proof.candidate, { target: proof.target, fetchImpl: fetchCatalogReferencePage, signal: controller.signal })
+          .then(reference => enrichBaseSeriesMapping(reference, proof.candidate, proof.target, torrent,
+            { fetchImpl: fetchCatalogReferencePage, signal: controller.signal })).then(reference => {
           entry.reference = reference
           entry.pending = false
           if (this.destroyed || torrent.destroyed || torrent._seasonalProofSessionId !== sessionId ||
@@ -1765,7 +1769,12 @@ export default class TorrentClient extends WebTorrent {
    * @param {{id: string, infoHashes: string[]}} opts - Scrape request containing ID and info hashes.
    * @returns {Promise<{id: string, result: object[]}>} Scrape results keyed by info hash.
    */
-  async _scrape({ id, infoHashes }) {
+  async _scrape({ id, infoHashes, receipt = false }) {
+    if (receipt) {
+      const result = await fetchSeederScrape(infoHashes, { fetchImpl: fetchSeederScrapeResponse })
+      this.dispatch('scrape_done', { id, result })
+      return { id, result }
+    }
     debug(`Scraping ${infoHashes.length} hashes, id: ${id}`)
     const MAX_ANNOUNCE_LENGTH = 1300 // it's likely 2048, but let's undercut it
     const RATE_LIMIT = 200 // ms

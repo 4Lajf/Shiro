@@ -764,7 +764,11 @@ function releaseHasUnownedTitleSuffix (releaseTitle, target) {
   if (!['TV', 'TV_SHORT'].includes(String(target.format || '').toUpperCase())) return false
   const titles = target.titles || []
   const literalTitles = (target.rawSearchTitles?.length ? target.rawSearchTitles : titles).filter(Boolean)
-  const suffixKey = title => foldAlnum(stripSeasonWords(stripReleaseNoise(title)).body.replace(/^the\s+/i, ''))
+  // Remove the whole explicit episode range before noise stripping. Otherwise
+  // `- 25 ~ 48` leaves `~ 48` behind and changes an already-owned title's key.
+  const suffixKey = title => foldAlnum(stripSeasonWords(stripReleaseNoise(String(title).replace(
+    /\s[-–—]\s+\d{1,3}\s*[-–—~〜～]\s*\d{1,3}(?=$|[\s[(])/g, ' '
+  ))).body.replace(/^the\s+/i, ''))
   const ownedSuffixTitles = new Set([...literalTitles, ...titles].map(suffixKey).filter(Boolean))
   for (const segment of [releaseTitle, ...releaseAliasSegments(releaseTitle)]) {
     if (segment.includes('|')) continue

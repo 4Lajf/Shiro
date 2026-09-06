@@ -201,6 +201,16 @@ function runtimeInputKind (rawUrl, method) {
   let url
   try { url = new URL(String(rawUrl)) } catch { return 'unknown_global_fetch' }
   const host = url.hostname.toLowerCase().replace(/^www\./, '')
+  if (host === 'nyaa.tracker.wf') {
+    const value = String(rawUrl)
+    const canonical = value.length <= 1300 &&
+      /^http:\/\/nyaa\.tracker\.wf:7777\/scrape\?info_hash=(?:%[A-F\d]{2}){20}(?:&info_hash=(?:%[A-F\d]{2}){20})*$/.test(value)
+    if (canonical && String(method || 'GET').trim().toUpperCase() === 'GET') {
+      const hashes = value.slice(value.indexOf('?') + 1).split('&').map(term => term.slice('info_hash='.length).replace(/%/g, ''))
+      if (hashes.every((hash, index) => index === 0 || hashes[index - 1] < hash)) return 'seeder_scrape'
+    }
+    return 'unknown_global_fetch'
+  }
   if (host === 'releases.moe' && url.pathname === '/api/collections/entries/records') return 'seadex_api'
   if (host === 'raw.githubusercontent.com' &&
       url.pathname === '/erengy/anime-relations/master/anime-relations.txt') return 'anime_relations'
@@ -1767,6 +1777,46 @@ export async function strictAutograbTransportSelftest () {
     assert.equal(wrongTargetTrace.sourceHealth.verdict, 'unproven')
   } finally {
     restoreWrongTargetFetch()
+  }
+
+  // Tracker keys are arbitrary twenty-byte strings: UTF-8 round-tripping would
+  // corrupt valid bencoded responses. The tracer must hash the original binary clone.
+  const scrapeHashA = '%00'.repeat(20)
+  const scrapeHashB = '%FF'.repeat(20)
+  const scrapeUrl = `http://nyaa.tracker.wf:7777/scrape?info_hash=${scrapeHashA}&info_hash=${scrapeHashB}`
+  const scrapeBytes = Uint8Array.from([100, 53, 58, 102, 105, 108, 101, 115, 100, 50, 48, 58,
+    ...Array(20).fill(255), 100, 56, 58, 99, 111, 109, 112, 108, 101, 116, 101, 105, 49, 101, 101, 101, 101])
+  const scrapeTransport = createStrictAutoGrabTransport({
+    fetchImpl: async () => new Response('', { status: 200 }),
+    rawFetchImpl: async () => new Response(scrapeBytes, { status: 200 })
+  })
+  const restoreScrapeFetch = scrapeTransport.install({})
+  try {
+    const scrapeRun = scrapeTransport.beginRun({ selftest: 'seeder-scrape-binary-runtime-input' })
+    const scrapeResponse = await globalThis.fetch(scrapeUrl, { method: 'GET' })
+    assert.deepEqual(new Uint8Array(await scrapeResponse.arrayBuffer()), scrapeBytes)
+    const scrapeTrace = await scrapeTransport.endRun(scrapeRun)
+    const record = scrapeTrace.requests[0]
+    assert.equal(record.runtimeInput.kind, 'seeder_scrape')
+    assert.equal(record.url, scrapeUrl, 'binary query bytes remain canonical and unchanged')
+    assert.equal(record.byteLength, scrapeBytes.byteLength)
+    assert.equal(record.sha256, sha256Bytes(scrapeBytes))
+    assert.equal(record.attempts[0].sha256, record.sha256)
+    assert.notEqual(record.sha256, sha256Bytes(Buffer.from(Buffer.from(scrapeBytes).toString('utf8'))))
+    assert.equal(scrapeTrace.runtimeInputs.untracedFetches, 0)
+    assert.equal(scrapeTrace.sourceHealth.verdict, 'unproven', 'tracker counts cannot establish search source health')
+    assert.deepEqual(scrapeTrace.sourceHealth.failures, [{ requestId: null, host: null, reason: 'no_search_source_requests' }])
+    for (const [url, method] of [
+      [scrapeUrl, 'POST'], [scrapeUrl.replace('http:', 'https:'), 'GET'],
+      [scrapeUrl.replace(':7777', ':7778'), 'GET'], [scrapeUrl.replace('/scrape?', '/announce?'), 'GET'],
+      [scrapeUrl.replace('nyaa.tracker.wf', 'www.nyaa.tracker.wf'), 'GET'],
+      [scrapeUrl.replace('%FF', '%ff'), 'GET'], [`${scrapeUrl}&token=x`, 'GET'],
+      [`http://nyaa.tracker.wf:7777/scrape?info_hash=${scrapeHashA}&info_hash=${scrapeHashA}`, 'GET'],
+      [`http://nyaa.tracker.wf:7777/scrape?info_hash=${scrapeHashB}&info_hash=${scrapeHashA}`, 'GET'],
+      [`http://nyaa.tracker.wf:7777/scrape?info_hash=${'%00'.repeat(19)}`, 'GET']
+    ]) assert.equal(runtimeInputKind(url, method), 'unknown_global_fetch', `${method} ${url}`)
+  } finally {
+    restoreScrapeFetch()
   }
 
   // An unexpected raw endpoint is still recorded, but its explicit nonzero count makes a

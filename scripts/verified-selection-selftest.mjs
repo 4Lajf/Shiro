@@ -3,7 +3,7 @@ import { classifyDeliveryInspection, selectVerifiedRelease, MAX_DELIVERY_ATTEMPT
 
 const items = Array.from({ length: MAX_DELIVERY_ATTEMPTS + 2 }, (_, i) => ({ title: `Example ${i}`, infoHash: (i + 1).toString(16).padStart(40, '0') }))
 assert.equal(MAX_DELIVERY_ATTEMPTS, 6)
-assert.equal(VERIFIED_SELECTION_VERSION, 'verified-selection-v2')
+assert.equal(VERIFIED_SELECTION_VERSION, 'verified-selection-v3')
 const picked = item => ({ ok: true, item })
 const inspected = (verdict, extra = {}) => ({ manifest: { files: [{ path: 'Example S01E01.mkv' }] }, deliverySelectedFileIndexes: [0], deliveryWholePackFallback: false, verification: { verdict }, ...extra })
 const picker = async pool => picked(pool[0])

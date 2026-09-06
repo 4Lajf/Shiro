@@ -513,7 +513,7 @@ async function processTargetBody (target, settings, opts, stats) {
       inspectCandidate: async (item, pick) => {
         const hydrated = item.seeders == null ? await hydrateSeeders(item) : item
         if (hydrated.seeders != null && aliveRank(hydrated) === 0) {
-          return { fetchReason: 'no_seeders', verification: { verdict: 'unavailable' } }
+          return { fetchReason: 'no_seeders', verification: { verdict: 'unavailable' }, seederScrape: hydrated.seederScrape }
         }
         const inspection = await TORRENT.inspectSeasonalCandidate({
           item: hydrated,
@@ -523,7 +523,8 @@ async function processTargetBody (target, settings, opts, stats) {
         if (inspection?.verification?.verdict === 'verified' && !(inspection.preparedPayload instanceof Uint8Array)) {
           return { fetchReason: 'inspected_payload_missing', verification: { verdict: 'unavailable' } }
         }
-        return { ...inspection, hydratedItem: hydrated }
+        return { ...inspection, hydratedItem: hydrated,
+          ...(hydrated.seederScrape ? { seederScrape: hydrated.seederScrape } : {}) }
       }
     })
     const attempts = verified.attempts.map(attempt => ({

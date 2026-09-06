@@ -451,3 +451,137 @@ for (const path of [
 assert.notEqual(subtitleProof(subtitleManifest.files[0].path, sourceReference, { ...subtitleTarget,
   relatedTitles: [{ id: 2, relationType: 'SEQUEL', titles: ['Arbor Forest'] }] }).verdict, 'verified', 'shared raw title cannot grant episode-subtitle interpretation')
 console.log('source-bound complete-title episode subtitle regressions passed')
+for (const technical of ['Upscaled', '1080p AI Upscale x265', 'AIUpscale', 'HEVC10 AAC2.0', 'AVC8 OPUS7.1']) {
+  assert.equal(verify(`Example Saga S01/Example Saga S01E01 [${technical}].mkv`).verdict, 'verified', technical)
+  assert.notEqual(verify(`Example Saga S01/Example Saga S01E01 [${technical} Unknown Work].mkv`).verdict, 'verified')
+}
+const rangeCandidate = { title: 'Example Saga 001-24 (Seasons 1-2) [1080p]', infoHash: hash, isPack: true }
+const rangeProof = (path, candidate = rangeCandidate) => verifyBenchmarkTorrentManifest(candidate, target, {
+  infoHash: hash, name: candidate.title, files: [{ path: `${candidate.title}/${path}`, length: 100000000 }]
+}, { selectedFileIndexes: [0] })
+assert.equal(rangeProof('Example Saga S01/Example Saga S01E01.mkv').verdict, 'verified')
+assert.notEqual(rangeProof('Example Saga - 01.mkv').verdict, 'verified', 'range cannot assign a bare file to its requested season')
+assert.notEqual(rangeProof('Example Saga S02/Example Saga S01E01.mkv').verdict, 'verified')
+assert.notEqual(rangeProof('Example Saga S01E02.mkv').verdict, 'verified')
+assert.notEqual(rangeProof('Example Saga S01E01.mkv', { ...rangeCandidate, title: 'Example Saga (Seasons 1-2 Unknown Work)' }).verdict, 'verified')
+assert.notEqual(rangeProof('Example Saga S01E01 [OVA].mkv').verdict, 'verified')
+console.log('technical encode metadata and witnessed season-range regressions passed')
+for (const title of ['Rebirth', 'Dawn']) {
+  const shortExtraTarget = { ...sourceTarget, format: 'ONA', seasonHint: null, extrasParentSeasonHint: null,
+    rawSearchTitles: [title], titles: [title], relatedTitles: [{ id: 2, relationType: 'SEQUEL', titles: [`${title} Final Arc`] }] }
+  const shortExtraCandidate = { ...sourceCandidate, title: `[Group] ${title} [1080p]` }
+  const shortExtraManifest = { ...sourceManifest, name: shortExtraCandidate.title,
+    files: [{ path: `${shortExtraCandidate.title}/[Group] ${title} - 01.mkv`, length: 100000000 }] }
+  const shortExtraProof = (inputTarget = shortExtraTarget, reference = sourceReference) =>
+    verifyBenchmarkTorrentManifest(shortExtraCandidate, inputTarget, shortExtraManifest, { selectedFileIndexes: [0], catalogReference: reference })
+  assert.equal(shortExtraProof().verdict, 'verified', 'native full literal aliases use the same strength threshold across TV and ONA')
+  assert.notEqual(shortExtraProof(shortExtraTarget, null).verdict, 'verified')
+  assert.notEqual(shortExtraProof({ ...shortExtraTarget, relatedTitles: [{ id: 2, relationType: 'SEQUEL', titles: [title] }] }).verdict, 'verified', 'common four-character shared name remains ambiguous')
+  assert.notEqual(verifyBenchmarkTorrentManifest({ ...shortExtraCandidate, title: 'ABC [1080p]' },
+    { ...shortExtraTarget, rawSearchTitles: ['ABC'], titles: ['ABC'], relatedTitles: [] },
+    { ...shortExtraManifest, name: 'ABC [1080p]', files: [{ path: 'ABC [1080p]/ABC - 01.mkv', length: 100000000 }] },
+    { selectedFileIndexes: [0], catalogReference: sourceReference }).verdict, 'verified', 'a matching three-character common alias remains insufficient even with native source')
+}
+console.log('source-bound named-extra alias strength regressions passed')
+const contentsTarget = { ...sourceTarget, year: 2020, rawSearchTitles: ['Example Saga'], titles: ['Example Saga'],
+  relatedTitles: [{ id: 2, format: 'MOVIE', titles: ['Example Saga Moon Journey'] },
+    { id: 3, format: 'OVA', titles: ['Example Saga Lost Chronicle'] },
+    { id: 4, format: 'SPECIAL', titles: ['Example Saga Ancient Promise'] }] }
+const contentsCandidate = { ...sourceCandidate, title: 'Example Saga Complete Series (Season 01 to 03+Movies+Specials+OVAs)' }
+const contentsManifest = { ...sourceManifest, name: contentsCandidate.title,
+  files: ['Season 01/Example Saga - 01.mkv', 'Movies/Example Saga Movie 1 - A Film.mkv',
+    'Specials/Example Saga Special 1 - A Special.mkv', 'OVAs/Example Saga OVA 1 - An Extra.mkv']
+    .map(path => ({ path: `${contentsCandidate.title}/${path}`, length: 100000000 })) }
+const contentsProof = (manifest = contentsManifest, options = {}, candidate = contentsCandidate) =>
+  verifyBenchmarkTorrentManifest(candidate, contentsTarget, manifest, { selectedFileIndexes: [0], catalogReference: sourceReference, ...options })
+assert.equal(contentsProof().verdict, 'verified', 'unselected category witnesses prove container contents, not their individual catalog identity')
+assert.notEqual(contentsProof(contentsManifest, { catalogReference: null }).verdict, 'verified')
+assert.notEqual(contentsProof(contentsManifest, { wholePackFallback: true }).verdict, 'verified')
+assert.notEqual(contentsProof(contentsManifest, { selectedFileIndexes: [3] }).verdict, 'verified', 'category witnesses are never selected-episode proof')
+assert.notEqual(contentsProof({ ...contentsManifest, files: contentsManifest.files.slice(0, 3) }).verdict, 'verified', 'every listed category needs an actual video witness')
+for (const first of ['Season 02/Example Saga - 01.mkv', 'Example Saga - 01.mkv', 'Season 01/Other Work - 01.mkv', 'Season 01/Example Saga - 02.mkv']) {
+  assert.notEqual(contentsProof({ ...contentsManifest, files: [{ ...contentsManifest.files[0], path: `${contentsCandidate.title}/${first}` }, ...contentsManifest.files.slice(1)] }).verdict, 'verified', first)
+}
+assert.notEqual(contentsProof({ ...contentsManifest, files: contentsManifest.files.map((file, index) => index === 3 ? { ...file, path: file.path.replace('OVAs/Example Saga', 'OVAs/Other Work') } : file) }).verdict, 'verified', 'unrelated extras cannot witness this franchise contents')
+assert.notEqual(contentsProof(contentsManifest, {}, { ...contentsCandidate, title: contentsCandidate.title.replace('+OVAs', '+Unknown Work') }).verdict, 'verified')
+console.log('source-bound witnessed category range regressions passed')
+const descriptorManifest = { ...contentsManifest, files: contentsManifest.files.map((file, index) => index ? file : {
+  ...file, path: file.path.replace('Season 01/', 'Season 01 - Dawn Saga/')
+}) }
+assert.equal(contentsProof(descriptorManifest).verdict, 'verified')
+assert.notEqual(contentsProof(descriptorManifest, { catalogReference: null }).verdict, 'verified')
+for (const descriptor of ['Season 02 - Dawn Saga', 'Season 01 - Example Saga Moon Journey', 'Season 01 - OVA', 'Season 01 - Dawn Saga [Unknown Work]', 'Season 01 - Dawn Saga (1999)']) {
+  assert.notEqual(contentsProof({ ...descriptorManifest, files: descriptorManifest.files.map((file, index) => index ? file : {
+    ...file, path: file.path.replace('Season 01 - Dawn Saga', descriptor)
+  }) }).verdict, 'verified', descriptor)
+}
+assert.notEqual(contentsProof({ ...descriptorManifest, files: descriptorManifest.files.map((file, index) => index ? file : {
+  ...file, path: file.path.replace('/Example Saga - 01.mkv', '/Example - 01.mkv')
+}) }).verdict, 'verified', 'a short prefix cannot borrow a descriptive season folder')
+console.log('source-bound labelled season descriptor regressions passed')
+{
+const collectionTarget = { ...sourceTarget, anidbAid: 43, seasonHint: 2,
+  rawSearchTitles: ['Arbor Forest Next'], titles: ['Arbor Forest Next'],
+  relatedTitles: [{ id: 2, nodeType: 'ANIME', relationType: 'PREQUEL', format: 'TV', year: 2019, titles: ['Arbor Forest'] }] }
+const collectionCandidate = { ...sourceCandidate, title: 'Arbor Forest S01 + S02', isPack: true }
+const collectionManifest = { ...sourceManifest, name: collectionCandidate.title,
+  files: [{ path: 'Arbor Forest S01 + S02/Arbor Forest S01E01.mkv', length: 100000000 },
+    { path: 'Arbor Forest S01 + S02/Arbor Forest Next S02E01.mkv', length: 100000000 }] }
+const collectionReference = { ...sourceReference, baseSeriesMapping: { version: 'ani-zip-base-series-mapping-v1',
+  status: 'fetched', url: 'https://api.ani.zip/mappings?anilist_id=2', json: JSON.stringify({ mappings: { anilist_id: 2, anidb_id: 42 } }) } }
+const collectionProof = (manifest = collectionManifest, reference = collectionReference, options = {}, candidate = collectionCandidate, inputTarget = collectionTarget) =>
+  verifyBenchmarkTorrentManifest(candidate, inputTarget, manifest, { selectedFileIndexes: [1], catalogReference: reference, ...options })
+const collectionResult = collectionProof()
+assert.equal(collectionResult.verdict, 'verified')
+assert.equal(collectionResult.catalogReference.status, 'mismatch', 'raw native assignment is never rewritten')
+assert.equal(collectionResult.collectionReference.status, 'matched')
+assert.equal(collectionResult.collectionReference.baseMemberFileIndex, 0)
+assert.equal(collectionResult.collectionReference.targetMemberFileIndex, 1)
+assert.equal(collectionProof(collectionManifest, sourceReference).verdict, 'contradicted')
+assert.equal(collectionProof({ ...collectionManifest, files: [collectionManifest.files[1]] }, collectionReference, { selectedFileIndexes: [0] }).verdict, 'contradicted', 'target-only misassignment is not a collection')
+assert.equal(collectionProof(collectionManifest, collectionReference, { selectedFileIndexes: [0] }).verdict, 'contradicted', 'base episode cannot become requested sequel')
+assert.equal(collectionProof(collectionManifest, collectionReference, { wholePackFallback: true }).verdict, 'contradicted')
+assert.equal(collectionProof(collectionManifest, collectionReference, { usedFileIndexHint: true }).verdict, 'contradicted')
+assert.equal(collectionProof({ ...collectionManifest, name: 'Arbor Forest Next' }, collectionReference, {},
+  { ...collectionCandidate, title: 'Arbor Forest Next' }).verdict, 'contradicted', 'flat mislabeled releases do not reconcile')
+assert.equal(collectionProof({ ...collectionManifest, files: [{ ...collectionManifest.files[0], path: 'OVA/OVA/Arbor Forest S01E01.mkv' }, collectionManifest.files[1]] }).verdict, 'contradicted', 'an extra cannot witness ordinary prequel membership')
+assert.equal(collectionProof(collectionManifest, { ...collectionReference, baseSeriesMapping: { ...collectionReference.baseSeriesMapping,
+  json: JSON.stringify({ mappings: { anilist_id: 2, anidb_id: 99 } }) } }).verdict, 'contradicted')
+assert.equal(collectionProof(collectionManifest, collectionReference, {}, collectionCandidate,
+  { ...collectionTarget, relatedTitles: collectionTarget.relatedTitles.map(relation => ({ ...relation, relationType: 'SEQUEL' })) }).verdict, 'contradicted')
+assert.equal(collectionProof(collectionManifest, collectionReference, {}, { ...collectionCandidate, title: 'Arbor Forest Next' }).collectionReference?.status, 'matched', 'broad immutable root remains collection evidence')
+for (const path of ['Arbor Forest S01 + S02/Arbor Forest Next S02E02.mkv', 'Arbor Forest S01 + S02/Arbor Forest S02E01.mkv',
+  'Arbor Forest S01 + S02/OVA/Arbor Forest Next S02E01.mkv']) {
+  assert.notEqual(collectionProof({ ...collectionManifest, files: [collectionManifest.files[0], { ...collectionManifest.files[1], path }] }).verdict, 'verified', path)
+}
+const collectionContentsCandidate = { ...collectionCandidate, title: 'Arbor Forest (Season 1 + Season 2 + OVA)' }
+const collectionContentsTarget = { ...collectionTarget, relatedTitles: [...collectionTarget.relatedTitles,
+  { id: 3, format: 'OVA', relationType: 'SIDE_STORY', titles: ['Arbor Forest Extra Chronicle'] }] }
+const collectionContentsManifest = { ...collectionManifest, name: collectionContentsCandidate.title,
+  files: [...collectionManifest.files.map(file => ({ ...file, path: file.path.replace(collectionCandidate.title, collectionContentsCandidate.title) })),
+    { path: `${collectionContentsCandidate.title}/Arbor Forest OVA/Arbor Forest OVA.mkv`, length: 100000000 }] }
+assert.equal(collectionProof(collectionContentsManifest, collectionReference, {}, collectionContentsCandidate, collectionContentsTarget).verdict, 'verified')
+assert.notEqual(collectionProof(collectionContentsManifest, collectionReference, {}, { ...collectionContentsCandidate,
+  title: `${collectionContentsCandidate.title} Unknown Work` }, collectionContentsTarget).verdict, 'verified', 'collection membership cannot erase an unrelated trailing root subtitle')
+console.log('base-bound collection membership regressions passed')
+}
+{
+const entryTarget = { ...sourceTarget, title: 'Arbor Forest: Diamond Dawn', english: 'Forest Chronicle: Diamond Dawn',
+  displayTitle: 'Arbor Forest: Diamond Dawn', seasonHint: 3,
+  rawSearchTitles: ['Arbor Forest: Diamond Dawn', 'Forest Chronicle: Diamond Dawn', 'Arbor Forest Part 4: Diamond Dawn'],
+  titles: ['Arbor Forest: Diamond Dawn'], relatedTitles: [] }
+const entryCandidate = { ...sourceCandidate, title: 'Arbor Forest: Diamond Dawn [1080p]' }
+const entryManifest = { ...sourceManifest, name: entryCandidate.title,
+  files: [{ path: `${entryCandidate.title}/Arbor Forest: Diamond Dawn - 01.mkv`, length: 100000000 }] }
+const entryProof = (inputTarget = entryTarget, manifest = entryManifest, reference = sourceReference) =>
+  verifyBenchmarkTorrentManifest(entryCandidate, inputTarget, manifest, { selectedFileIndexes: [0], catalogReference: reference })
+assert.equal(entryProof().verdict, 'verified', 'native unique own entry is not a fourth cour merely because of a secondary arc alias')
+assert.notEqual(entryProof(entryTarget, entryManifest, null).verdict, 'verified')
+assert.notEqual(entryProof({ ...entryTarget, partHint: 2 }).verdict, 'verified', 'explicit cour remains authoritative')
+assert.notEqual(entryProof({ ...entryTarget, english: 'Forest Chronicle: Diamond Dawn Part 2' }).verdict, 'verified', 'primary English cour remains authoritative')
+assert.notEqual(entryProof({ ...entryTarget, rawSearchTitles: ['Arbor Forest Part 2: Diamond Dawn', ...entryTarget.rawSearchTitles] }).verdict, 'verified', 'primary raw cour remains authoritative')
+assert.notEqual(entryProof({ ...entryTarget, relatedTitles: [{ id: 2, relationType: 'PREQUEL', titles: ['Arbor Forest: Diamond Dawn'] }] }).verdict, 'verified', 'shared cour identity remains ambiguous')
+assert.notEqual(entryProof(entryTarget, { ...entryManifest, files: [{ ...entryManifest.files[0], path: `${entryCandidate.title}/Arbor Forest Part 2: Diamond Dawn - 01.mkv` }] }).verdict, 'verified', 'explicit incompatible release part is not erased')
+assert.notEqual(entryProof(entryTarget, { ...entryManifest, files: [{ ...entryManifest.files[0], path: `${entryCandidate.title}/Arbor Forest - 01.mkv` }] }).verdict, 'verified', 'abbreviated prefix is not exact own entry proof')
+console.log('source-bound primary versus secondary part regressions passed')
+}

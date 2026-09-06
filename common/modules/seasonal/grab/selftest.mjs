@@ -9887,6 +9887,15 @@ await okAsync('default size refuses a huge fansub pack in favour of an in-band e
   assert.ok(res.item.title.startsWith('[MiniMTBB]'), `default size should take MiniMTBB, got ${res.item.title}`)
 })
 
+await okAsync('an empty or wrong-episode pool is not reported as above the size ceiling', async () => {
+  const target = tgt({ nextEpisode: 4, latestAired: 12, titles: ['Some Show'] })
+  for (const pool of [[], [nyaa({ title: '[Group] Some Show - 05 [1080p]', seeders: 30, size: 9000 * 1000 * 1000 })]]) {
+    const result = await pickAcceptableRelease(pool, target, settings({ autoGrabSize: 'mini' }), {})
+    assert.equal(result.ok, false)
+    assert.notEqual(result.reason, 'over_size_band')
+  }
+})
+
 await okAsync('AutoGrab refuses everything above the size ceiling rather than downgrading', async () => {
   // The modal shows these rows; AutoGrab may not take them. A stated size preference is a
   // statement about what must not be downloaded, and the old soft ordering degraded to

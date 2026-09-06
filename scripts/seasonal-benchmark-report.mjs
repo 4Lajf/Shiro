@@ -78,7 +78,20 @@ import {
   selectedTorrentV1InfoHash
 } from '../common/modules/seasonal/grab/torrentId.js'
 import { isVideoFilePath } from '../common/modules/anime/videoFiles.js'
-import { CATALOG_REFERENCE_VERSION, ANIMETOSHO_CATALOG_REFERENCE_VERSION, CATALOG_REFERENCE_MAX_BYTES, ANIMETOSHO_CATALOG_REFERENCE_MAX_BYTES, standaloneCatalogReferenceEligible, needsCatalogReference, readCatalogReference } from '../common/modules/seasonal/grab/catalogReference.js'
+import { CATALOG_REFERENCE_VERSION, ANIMETOSHO_CATALOG_REFERENCE_VERSION, CATALOG_REFERENCE_MAX_BYTES, ANIMETOSHO_CATALOG_REFERENCE_MAX_BYTES, standaloneCatalogReferenceEligible, needsCatalogReference, readCatalogReference, readBaseSeriesMapping } from '../common/modules/seasonal/grab/catalogReference.js'
+
+function validBaseSeriesMappingReceipt (reference, candidate, target, manifest) {
+  if (!Object.hasOwn(reference, 'baseSeriesMapping')) return true
+  const receipt = reference.baseSeriesMapping
+  if (!isRecord(receipt)) return false
+  const fetched = receipt.status === 'fetched'
+  const shape = fetched ? ['version', 'url', 'status', 'json', 'sha256'] : ['version', 'url', 'status', 'reason']
+  const validBody = fetched
+    ? typeof receipt.json === 'string' && Buffer.byteLength(receipt.json) <= ANIMETOSHO_CATALOG_REFERENCE_MAX_BYTES && sha256(receipt.json) === receipt.sha256
+    : receipt.status === 'unavailable' && /^(?:http_\d{3}|body_unavailable|too_large|timeout_or_aborted|fetch_failed)$/.test(receipt.reason)
+  return exactObjectKeys(receipt, shape) && validBody &&
+    ['matched', 'mismatch', 'unavailable'].includes(readBaseSeriesMapping(reference, candidate, target, manifest)?.status)
+}
 import { animetoshoRows, mapAnimetoshoRow } from '../electron/src/main/seasonal/animetoshoParse.js'
 import { acquireStrictBenchmarkLock } from '../.local/scripts/strict-benchmark-lock.mjs'
 
@@ -88,6 +101,8 @@ const { default: parseTorrent } = await import('parse-torrent')
 // importing it rather than swapping in a lookalike ranker for certification.
 await import('./shiru-node-hooks.mjs')
 const { pickAcceptableRelease } = await import('../common/modules/seasonal/grab/pick.js')
+const { replaySeederScrapeReceipt, validateSeederScrapeReceipt } = await import('../common/modules/seasonal/grab/seederScrape.js')
+const { validateBenchmarkSeederTrace } = await import('./benchmark-seeder-trace.mjs')
 const { parseReleaseTitle } = await import('../common/modules/anime/anitomyParse.js')
 const { DEFAULT_SEASONAL } = await import('../common/modules/seasonal/defaults.js')
 
@@ -118,7 +133,8 @@ const STRICT_AUTOGRAB_POLICY_MODE = 'catalog_stress_picker_replay'
 const STRICT_AUTOGRAB_PROFILE_VERSION = 'all_content_serial_picker_v1'
 const VERIFIED_DELIVERY_PROFILES = Object.freeze({
   all_content_verified_selection_v2: { version: 'verified-selection-v1', maxAttempts: 3 },
-  all_content_verified_selection_v3: { version: 'verified-selection-v2', maxAttempts: 6 }
+  all_content_verified_selection_v3: { version: 'verified-selection-v2', maxAttempts: 6 },
+  all_content_verified_selection_v4: { version: 'verified-selection-v3', maxAttempts: 6, seederScrapes: true }
 })
 const supportedStrictProfile = value => value === STRICT_AUTOGRAB_PROFILE_VERSION || Object.hasOwn(VERIFIED_DELIVERY_PROFILES, value)
 const STRICT_AUTOGRAB_LEDGER = 'neutral'
@@ -2368,7 +2384,8 @@ function strictRuntimeInputTraceIssues (trace) {
     }
     const input = request.runtimeInput
     if (!isRecord(input) ||
-        !['seadex_api', 'anime_relations', 'curated_torrent_metadata'].includes(input.kind) ||
+        !['seadex_api', 'anime_relations', 'curated_torrent_metadata',
+          ...(trace.context?.profileVersion === 'all_content_verified_selection_v4' ? ['seeder_scrape'] : [])].includes(input.kind) ||
         input.binding !== 'strict_cascade_run' ||
         input.runId !== trace.runId) {
       issues.push('runtime_input_binding_invalid')
@@ -2875,7 +2892,7 @@ function stablePickerEvidence (value) {
  * to establish either isolation boundary is evidence we cannot certify, not permission to
  * fall back to stored picker output.
  */
-async function replayStrictPicker (candidatePool, target, selection, cacheEvidence) {
+async function replayStrictPicker (candidatePool, target, selection, cacheEvidence, seederReceipts = null) {
   if (!Array.isArray(candidatePool) || !isRecord(target) || (selection != null && !isRecord(selection)) ||
       !isRecord(cacheEvidence) || !isRecord(cacheEvidence.relationsArtifact) ||
       !isRecord(cacheEvidence.curatedSizeSnapshot)) {
@@ -2953,10 +2970,26 @@ async function replayStrictPicker (candidatePool, target, selection, cacheEviden
       affinityPrepared = true
     }
     const canonical = canonicalStrictAutograbPolicy()
+    let scrapeIndex = 0
+    let scrapeError = null
+    if (seederReceipts !== null && !Array.isArray(seederReceipts)) throw new Error('picker_scrape_receipts_malformed')
     result = await pickAcceptableRelease(candidates, target, canonical.settings, {
       isSeenHash: () => false,
-      isClaimed: () => false
+      isClaimed: () => false,
+      ...(seederReceipts === null ? {} : { scrapeSeeders: async hashes => {
+        try {
+          if (scrapeIndex >= seederReceipts.length) throw new Error('picker_scrape_receipt_missing')
+          const receipt = seederReceipts[scrapeIndex++]
+          await replaySeederScrapeReceipt(receipt, hashes)
+          return receipt
+        } catch (error) {
+          scrapeError = error
+          throw error
+        }
+      } })
     })
+    if (scrapeError) throw scrapeError
+    if (seederReceipts !== null && scrapeIndex !== seederReceipts.length) throw new Error('picker_scrape_receipt_unused')
   } catch (error) {
     replayError = String(error?.message || error)
   } finally {
@@ -3021,9 +3054,23 @@ function initialDeliverySelection (selection, replay) {
   return { ...selection, ...first, ok: true, reason: null, skips: replay?.cascade?.skips }
 }
 
-async function replayDeliveryInspection (record, selected, target, replay, progressDir) {
+async function replayDeliveryInspection (record, selected, target, replay, progressDir, seederScrapes = false, pickerItem = null) {
   const issues = []
   if (!isRecord(record)) return { issues: ['delivery_inspection_missing'] }
+  if (seederScrapes && selected.seeders == null && !record.seederScrape) return { issues: ['delivery_scrape_receipt_missing'] }
+  if (record.seederScrape) {
+    const receipt = record.seederScrape
+    const hash = String(selected.infoHash || '').toLowerCase()
+    const reused = pickerItem?.seederScrape
+    const measured = await validateSeederScrapeReceipt(receipt, reused ? reused.hashes : [hash])
+    if (!seederScrapes || selected.seeders != null || !measured.ok || !receipt.hashes.includes(hash) ||
+        (reused && !sameJson(receipt, reused))) return { issues: ['delivery_scrape_receipt_invalid'] }
+    if (measured.counts.get(hash) === 0) {
+      if (!exactObjectKeys(record, ['fetchReason', 'verification', 'seederScrape']) || record.fetchReason !== 'no_seeders' ||
+          !sameJson(record.verification, { verdict: 'unavailable' })) return { issues: ['delivery_dead_swarm_receipt_invalid'] }
+      return { issues, decision: 'rejected', reason: 'dead_swarm' }
+    }
+  }
   issues.push(...selectedPostCascadeTransportIssues(record, selected, target, replay),
     ...selectedMetadataResolverIssues(record, selected, progressDir))
   if (!record.manifest) {
@@ -3050,7 +3097,9 @@ async function replayDeliveryInspection (record, selected, target, replay, progr
     const validBody = fetched ? typeof reference[bodyKey] === 'string' && Buffer.byteLength(reference[bodyKey]) <= cap && sha256(reference[bodyKey]) === reference.sha256
       : reference.status === 'unavailable' && /^(?:http_\d{3}|body_unavailable|too_large|timeout_or_aborted|fetch_failed)$/.test(reference.reason)
     if (!needsCatalogReference(selected, target, record.manifest, ordinaryProof) || !validBody ||
-        !exactObjectKeys(reference, fetched ? ['version', 'url', 'status', bodyKey, 'sha256'] : ['version', 'url', 'status', 'reason']) ||
+        !exactObjectKeys(reference, [...(fetched ? ['version', 'url', 'status', bodyKey, 'sha256'] : ['version', 'url', 'status', 'reason']),
+          ...(Object.hasOwn(reference, 'baseSeriesMapping') ? ['baseSeriesMapping'] : [])]) ||
+        !validBaseSeriesMappingReceipt(reference, selected, target, record.manifest) ||
         ![CATALOG_REFERENCE_VERSION, ANIMETOSHO_CATALOG_REFERENCE_VERSION].includes(reference.version) ||
         readCatalogReference(reference, selected, target, record.manifest)?.status === 'invalid') issues.push('delivery_catalog_receipt_invalid')
   }
@@ -3073,7 +3122,8 @@ async function replayDeliveryInspection (record, selected, target, replay, progr
 async function replayVerifiedDeliverySelection (selection, replay, target, cacheEvidence, progressDir) {
   const ledger = selection.deliverySelection
   const profile = VERIFIED_DELIVERY_PROFILES[selection.policy]
-  if (!exactObjectKeys(ledger, ['version', 'initialSelectedCandidateIndex', 'attempts', 'finalAttemptIndex', 'reason']) ||
+  if (!exactObjectKeys(ledger, ['version', 'initialSelectedCandidateIndex', 'attempts', 'finalAttemptIndex', 'reason',
+    ...(profile?.seederScrapes ? ['terminalPick'] : [])]) ||
       !profile || ledger.version !== profile.version || !Array.isArray(ledger.attempts) || ledger.attempts.length > profile.maxAttempts) return ['delivery_ledger_invalid']
   const pool = replay.cascade.candidatePool
   const deliveryHash = candidate => {
@@ -3083,7 +3133,8 @@ async function replayVerifiedDeliverySelection (selection, replay, target, cache
   const excluded = new Set()
   let accepted = null
   if (ledger.attempts.length === 0 && selection.selected != null) {
-    const initial = await replayStrictPicker(pool, target, null, cacheEvidence)
+    const initial = await replayStrictPicker(pool, target, null, cacheEvidence,
+      profile.seederScrapes ? replay.cascade.pick?.seederScrapes || [] : null)
     if (initial.kind !== 'ok') return initial.issues
     return initial.result.ok && !deliveryHash(initial.result.item) && selection.ok === false && ledger.finalAttemptIndex === null &&
       ledger.reason === 'invalid_candidate_hash' && selectedPoolCandidateMatches(initial.result.item, pool[ledger.initialSelectedCandidateIndex]) &&
@@ -3103,13 +3154,14 @@ async function replayVerifiedDeliverySelection (selection, replay, target, cache
       const candidateHash = deliveryHash(item)
       return candidateHash && !excluded.has(candidateHash)
     })
-    const picker = await replayStrictPicker(remaining, target, null, cacheEvidence)
+    const picker = await replayStrictPicker(remaining, target, null, cacheEvidence,
+      profile.seederScrapes ? attempt.pick?.seederScrapes || [] : null)
     if (picker.kind !== 'ok') return picker.issues
     const result = picker.result
     if (!result.ok || !selectedPoolCandidateMatches(result.item, original) ||
         !sameJson(result.pick?.winner, attempt.pick?.winner) ||
         !sameJson(stablePickerEvidence(result.skips || []), stablePickerEvidence(attempt.skips || []))) return ['delivery_repick_mismatch']
-    const inspection = await replayDeliveryInspection(attempt.selectedFileVerification, attempt.selected, target, replay, progressDir)
+    const inspection = await replayDeliveryInspection(attempt.selectedFileVerification, attempt.selected, target, replay, progressDir, !!profile.seederScrapes, result.item)
     if (inspection.issues.length) return inspection.issues
     if (attempt.decision !== inspection.decision || attempt.reason !== inspection.reason) return ['delivery_decision_mismatch']
     excluded.add(hash)
@@ -3122,6 +3174,7 @@ async function replayVerifiedDeliverySelection (selection, replay, target, cache
   const last = ledger.attempts.at(-1)
   if (last && (!sameJson(selection.selected, last.selected) || selection.selectedCandidateIndex !== last.selectedCandidateIndex ||
       !sameJson(selection.pick, last.pick) || !sameJson(selection.selectedFileVerification, last.selectedFileVerification))) return ['delivery_final_receipt_mismatch']
+  if ((accepted !== null || ledger.attempts.length === profile.maxAttempts) && profile.seederScrapes && ledger.terminalPick !== null) return ['delivery_unexpected_terminal_pick']
   if (accepted !== null) return ledger.reason === 'verified_delivery' ? [] : ['delivery_reason_mismatch']
   if (ledger.attempts.length === profile.maxAttempts) return ledger.reason === 'delivery_attempt_limit' ? [] : ['delivery_reason_mismatch']
   const remaining = pool.filter(item => {
@@ -3129,8 +3182,10 @@ async function replayVerifiedDeliverySelection (selection, replay, target, cache
     return hash && !excluded.has(hash)
   })
   if (!remaining.length) return ledger.reason === (last ? 'candidate_pool_exhausted' : 'no_valid_candidates') ? [] : ['delivery_reason_mismatch']
-  const next = await replayStrictPicker(remaining, target, null, cacheEvidence)
+  const next = await replayStrictPicker(remaining, target, null, cacheEvidence,
+    profile.seederScrapes ? ledger.terminalPick?.seederScrapes || [] : null)
   if (next.kind !== 'ok') return next.issues
+  if (profile.seederScrapes && !sameJson(next.result.pick ?? null, ledger.terminalPick)) return ['delivery_terminal_pick_mismatch']
   if (next.result.ok) return ['delivery_attempt_omitted']
   return ledger.reason === (next.result.reason || 'no_acceptable_release') ? [] : ['delivery_reason_mismatch']
 }
@@ -4858,6 +4913,13 @@ for (const entry of entries) {
     continue
   }
   const pool = row.strictReplay.cascade.candidatePool
+  const scrapeTraceIssues = await validateBenchmarkSeederTrace(row.strictReplay.transport,
+    row.strictReplay.cascade.pick?.seederScrapes || [], selection.policy)
+  if (scrapeTraceIssues.length) {
+    summary.integrity.strictPickerReplayMismatchIds.push(id)
+    summary.integrity.strictPickerReplayIssues[String(id)] = scrapeTraceIssues
+    continue
+  }
   if (selection.ok &&
       (!Number.isInteger(selection.selectedCandidateIndex) ||
        selection.selectedCandidateIndex < 0 ||
@@ -4875,7 +4937,7 @@ for (const entry of entries) {
   const pickerReplay = await replayStrictPicker(pool, effectiveTarget, initialSelection, {
     relationsArtifact: strictRelationsArtifact.artifact,
     curatedSizeSnapshot: row.strictReplay.runtimeCache.curatedSize.snapshot
-  })
+  }, VERIFIED_DELIVERY_PROFILES[selection.policy]?.seederScrapes ? row.strictReplay.cascade.pick?.seederScrapes || [] : null)
   if (pickerReplay.kind !== 'ok') {
     const ids = pickerReplay.kind === 'unproven'
       ? summary.integrity.strictPickerReplayUnprovenIds
@@ -4923,15 +4985,25 @@ for (const entry of entries) {
   const operationalFinality = selection.operationalFinality
   // Missing source measurements are not zero-seeder measurements. Production performs a
   // tracker scrape for null here; the Node replay can only mark that finality unproven.
-  const selectedSeeders = selected.seeders == null ? null : Number(selected.seeders)
+  let selectedSeeders = selected.seeders == null ? null : Number(selected.seeders)
   const fileRecord = selection.selectedFileVerification
+  let trackerMeasured = false
+  if (selectedSeeders == null && VERIFIED_DELIVERY_PROFILES[selection.policy]?.seederScrapes && fileRecord?.seederScrape) {
+    const receipt = fileRecord.seederScrape
+    const measurement = await validateSeederScrapeReceipt(receipt, receipt.hashes)
+    const hash = String(selected.infoHash || '').toLowerCase()
+    if (measurement.ok && measurement.counts.has(hash)) {
+      selectedSeeders = measurement.counts.get(hash)
+      trackerMeasured = true
+    }
+  }
   const metadataProofRetryable = selectedMetadataFailureIsTransient(fileRecord)
   if (metadataFailureDeclared !== metadataProofRetryable) {
     summary.integrity.metadataFailureStatusMismatchIds.push(id)
   }
   if (
-    operationalFinality?.verdict !== 'verified_measured_seeders' ||
-    operationalFinality?.reason !== 'source_measured_live_seeders' ||
+    operationalFinality?.verdict !== (trackerMeasured ? 'verified_tracker_seeders' : 'verified_measured_seeders') ||
+    operationalFinality?.reason !== (trackerMeasured ? 'tracker_measured_live_seeders' : 'source_measured_live_seeders') ||
     !(Number.isFinite(selectedSeeders) && selectedSeeders > 0) ||
     Number(operationalFinality?.seeders) !== selectedSeeders
   ) {
@@ -5027,11 +5099,13 @@ for (const entry of entries) {
     const bodyKey = catalogReference.version === ANIMETOSHO_CATALOG_REFERENCE_VERSION ? 'json' : 'html'
     const bodyLimit = bodyKey === 'json' ? ANIMETOSHO_CATALOG_REFERENCE_MAX_BYTES : CATALOG_REFERENCE_MAX_BYTES
     const shape = fetched ? ['version', 'url', 'status', bodyKey, 'sha256'] : ['version', 'url', 'status', 'reason']
+    if (Object.hasOwn(catalogReference, 'baseSeriesMapping')) shape.push('baseSeriesMapping')
     const validBody = fetched
       ? typeof catalogReference[bodyKey] === 'string' && Buffer.byteLength(catalogReference[bodyKey]) <= bodyLimit &&
         sha256(catalogReference[bodyKey]) === catalogReference.sha256
       : catalogReference.status === 'unavailable' && /^(?:http_\d{3}|body_unavailable|too_large|timeout_or_aborted|fetch_failed)$/.test(catalogReference.reason)
     if (!eligible || !exactObjectKeys(catalogReference, shape) || !validBody ||
+        !validBaseSeriesMappingReceipt(catalogReference, selected, effectiveTarget, fileRecord.manifest) ||
         ![CATALOG_REFERENCE_VERSION, ANIMETOSHO_CATALOG_REFERENCE_VERSION].includes(catalogReference.version) ||
         readCatalogReference(catalogReference, selected, effectiveTarget, fileRecord.manifest)?.status === 'invalid') {
       summary.integrity.selectedFileVerificationReplayMismatchIds.push(id)

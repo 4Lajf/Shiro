@@ -7,7 +7,7 @@
  * contradict show/season/episode, and the selected torrent files independently prove
  * the delivery. A title-only result is useful discovery evidence, never delivery proof.
  */
-export const GATE_METRIC = 'delivery_certified_grab_v2'
+export const GATE_METRIC = 'delivery_certified_grab_v3'
 
 const SKIP = new Set(['skipped', 'not_yet_released', 'cancelled', 'unsupported_format_music'])
 
@@ -90,7 +90,17 @@ export function classifyProbeGates (probe) {
   const unresolvedDelivery = !pickBlock?.ok && Array.isArray(deliveryAttempts) &&
     deliveryAttempts.some(attempt => attempt.decision === 'unproven')
   const selectionFailureReason = fallback => {
-    if (!Array.isArray(deliveryAttempts) || !deliveryAttempts.length) return fallback
+    if (!Array.isArray(deliveryAttempts) || !deliveryAttempts.length) {
+      const reasons = new Map()
+      for (const attempt of pickBlock?.pick?.attempts || []) {
+        for (const [reason, count] of Object.entries(attempt.reasons || {})) {
+          if (Number.isSafeInteger(count) && count > 0) reasons.set(reason, (reasons.get(reason) || 0) + count)
+        }
+      }
+      const summary = [...reasons].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]))
+        .slice(0, 4).map(([reason, count]) => `${reason} ${count}`).join(', ')
+      return summary ? `no delivery candidate; picker rejections: ${summary}; stopped: ${fallback}` : fallback
+    }
     const rejected = deliveryAttempts.filter(attempt => attempt.decision === 'rejected').length
     const unproven = deliveryAttempts.filter(attempt => attempt.decision === 'unproven').length
     return `delivery not verified after ${deliveryAttempts.length} candidates (${rejected} rejected, ${unproven} unproven); stopped: ${fallback}`
@@ -157,10 +167,24 @@ export function classifyProbeGates (probe) {
     outcome = 'failed'
     why = `files ${conflicts.join(',') || 'contradicted'}`
   } else if (files === 'pass') {
-    outcome = 'certified'
-    why = pickBlock?.selectedFileVerification?.verification?.catalogReference?.status === 'matched'
-      ? `selected file + hash-bound ${pickBlock.selectedFileVerification.verification.catalogReference.anidbAid ? 'AniDB' : 'MAL'} identity`
-      : titleResolution ? 'selected file resolves package sibling conflict' : (title === 'pass' ? 'title + files' : 'files prove delivery')
+    const finality = pickBlock?.operationalFinality
+    const seeders = pickBlock?.selected?.seeders == null ? null : Number(pickBlock.selected.seeders)
+    const sourceFinality = finality?.verdict === 'verified_measured_seeders' &&
+      finality?.reason === 'source_measured_live_seeders' && Number.isFinite(seeders) && seeders > 0 &&
+      Number(finality.seeders) === seeders
+    // Live counts are provisional. The independent report re-decodes and binds the raw
+    // receipt; this gate requires the harness's validated measurement and its evidence.
+    const receipt = pickBlock?.selectedFileVerification?.seederScrape
+    const trackerFinality = pickBlock?.policy === 'all_content_verified_selection_v4' && seeders == null &&
+      finality?.verdict === 'verified_tracker_seeders' && finality?.reason === 'tracker_measured_live_seeders' &&
+      Number.isSafeInteger(finality.seeders) && finality.seeders > 0 && receipt?.version === 'seeder-scrape-v1' &&
+      Array.isArray(receipt.hashes) && receipt.hashes.includes(String(pickBlock.selected.infoHash || '').toLowerCase())
+    const measuredFinality = sourceFinality || trackerFinality
+    outcome = measuredFinality ? 'certified' : 'unproven'
+    why = !measuredFinality ? 'files verified; final selection unproven without measured live seeders'
+      : pickBlock?.selectedFileVerification?.verification?.catalogReference?.status === 'matched'
+        ? `selected file + hash-bound ${pickBlock.selectedFileVerification.verification.catalogReference.anidbAid ? 'AniDB' : 'MAL'} identity`
+        : titleResolution ? 'selected file resolves package sibling conflict' : (title === 'pass' ? 'title + files' : 'files prove delivery')
   } else {
     outcome = 'unproven'
     const uncertainties = pickBlock?.selectedFileVerification?.verification?.uncertainties || []
