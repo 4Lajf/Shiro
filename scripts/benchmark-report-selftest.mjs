@@ -1891,7 +1891,7 @@ function reportFileProof (tamper, opts = {}) {
     if (opts.verifiedRetry) row.strictReplay.transport.requests[0].parsedItemCount = candidatePool.length
     if (opts.seederProfile) {
       const transport = row.strictReplay.transport
-      transport.context = { ...transport.context, profileVersion: policy.profileVersion }
+      transport.meta = { ...transport.meta, profileVersion: policy.profileVersion }
       const receipt = row.strictReplay.cascade.pick.seederScrapes[0]
       const request = receipt.requests[0]
       const trace = structuredClone(transport.requests[1])
@@ -1902,8 +1902,21 @@ function reportFileProof (tamper, opts = {}) {
         byteLength: Buffer.from(request.bodyBase64, 'base64').length, sha256: request.bodySha256 })
       Object.assign(trace.attempts[0], { startedAt: trace.startedAt, finishedAt: trace.finishedAt, durationMs: 100,
         byteLength: trace.byteLength, sha256: trace.sha256 })
+      if (opts.seederPreflight) {
+        const preflightReceipt = structuredClone(receipt)
+        preflightReceipt.startedAt = '2026-09-01T00:00:01.500Z'
+        preflightReceipt.finishedAt = '2026-09-01T00:00:01.600Z'
+        Object.assign(preflightReceipt.requests[0], { startedAt: preflightReceipt.startedAt, finishedAt: preflightReceipt.finishedAt })
+        row.strictReplay.cascade.debug.waveEGate.seederScrapes = [preflightReceipt]
+        const preflightTrace = structuredClone(trace)
+        Object.assign(preflightTrace, { startedAt: preflightReceipt.startedAt, finishedAt: preflightReceipt.finishedAt })
+        Object.assign(preflightTrace.attempts[0], { startedAt: preflightReceipt.startedAt, finishedAt: preflightReceipt.finishedAt })
+        transport.requests.push(preflightTrace)
+        transport.runtimeInputs.requestIds.push(3)
+        trace.id = 4
+      }
       transport.requests.push(trace)
-      transport.runtimeInputs.requestIds.push(3)
+      transport.runtimeInputs.requestIds.push(trace.id)
       transport.endedAt = request.finishedAt
       transport.sourceHealth = strictSearchSourceHealth(transport)
     }
@@ -1965,6 +1978,11 @@ function checkSeederProfileEvidence () {
   const positive = reportFileProof(null, opts)
   if (positive.counts.certifiedSelections !== 1) console.log('Seeder profile diagnostics:', JSON.stringify(diagnostics(positive)))
   check('v4 raw tracker measurement certifies an originally unknown source count', positive.counts.certifiedSelections === 1)
+  check('v4 binds distinct preliminary and final picker scrape calls',
+    reportFileProof(null, { ...opts, seederPreflight: true }).counts.certifiedSelections === 1)
+  check('v4 refuses an omitted preliminary picker scrape receipt', reportFileProof(({ row }) => {
+    delete row.strictReplay.cascade.debug.waveEGate.seederScrapes
+  }, { ...opts, seederPreflight: true }).counts.certifiedSelections === 0)
   const zero = reportFileProof(null, { ...opts, verifiedRetry: true, seederZeroFirst: true })
   if (zero.counts.certifiedSelections !== 1) console.log('Zero-swarm diagnostics:', JSON.stringify(diagnostics(zero)))
   check('v4 measured zero records dead_swarm before a verified repick', zero.counts.certifiedSelections === 1)

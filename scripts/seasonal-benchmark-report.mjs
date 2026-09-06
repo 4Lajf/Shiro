@@ -2385,7 +2385,7 @@ function strictRuntimeInputTraceIssues (trace) {
     const input = request.runtimeInput
     if (!isRecord(input) ||
         !['seadex_api', 'anime_relations', 'curated_torrent_metadata',
-          ...(trace.context?.profileVersion === 'all_content_verified_selection_v4' ? ['seeder_scrape'] : [])].includes(input.kind) ||
+          ...(trace.meta?.profileVersion === 'all_content_verified_selection_v4' ? ['seeder_scrape'] : [])].includes(input.kind) ||
         input.binding !== 'strict_cascade_run' ||
         input.runId !== trace.runId) {
       issues.push('runtime_input_binding_invalid')
@@ -4914,7 +4914,7 @@ for (const entry of entries) {
   }
   const pool = row.strictReplay.cascade.candidatePool
   const scrapeTraceIssues = await validateBenchmarkSeederTrace(row.strictReplay.transport,
-    row.strictReplay.cascade.pick?.seederScrapes || [], selection.policy)
+    [...(row.strictReplay.cascade.debug?.waveEGate?.seederScrapes || []), ...(row.strictReplay.cascade.pick?.seederScrapes || [])], selection.policy)
   if (scrapeTraceIssues.length) {
     summary.integrity.strictPickerReplayMismatchIds.push(id)
     summary.integrity.strictPickerReplayIssues[String(id)] = scrapeTraceIssues
@@ -4984,7 +4984,8 @@ for (const entry of entries) {
   summary.byRank[band].selected++
   const operationalFinality = selection.operationalFinality
   // Missing source measurements are not zero-seeder measurements. Production performs a
-  // tracker scrape for null here; the Node replay can only mark that finality unproven.
+  // tracker scrape for null here. Only the versioned profile with validated raw tracker
+  // evidence can establish finality for those candidates; older receipts stay unproven.
   let selectedSeeders = selected.seeders == null ? null : Number(selected.seeders)
   const fileRecord = selection.selectedFileVerification
   let trackerMeasured = false

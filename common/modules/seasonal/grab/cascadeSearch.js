@@ -741,7 +741,8 @@ export async function cascadeSearch (target, seasonalSettings, opts = {}) {
     )
     waveEGate = {
       ...waveEGate,
-      ...waveEGateEvidence(preflight, primaryEnglish.length)
+      ...waveEGateEvidence(preflight, primaryEnglish.length),
+      ...(preflight.pick?.seederScrapes ? { seederScrapes: preflight.pick.seederScrapes } : {})
     }
   }
 

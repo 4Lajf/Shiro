@@ -4197,10 +4197,9 @@ function strictTargetMutations (initialTarget, effectiveTarget, transport) {
 /**
  * `cascadeSearch` produces the provisional winner, but the desktop AutoGrab client has one
  * last torrent-only guard before enqueue: it asks the torrent engine to scrape a winner whose
- * index row has no seeder count, burns it if the answer is zero, and re-picks.  Node cannot
- * truthfully emulate that Electron/P2P scrape without turning this metadata benchmark into a
- * live swarm benchmark.  Preserve the provisional candidate for diagnosis, but never certify
- * it as the actual AutoGrab delivery unless its liveness was already measured by the source.
+ * index row has no seeder count, rejects a measured zero, and re-picks. The benchmark uses
+ * the shared bounded HTTP tracker scraper and retains its raw response. Missing measurements
+ * remain unproven; file identity alone cannot establish the final production selection.
  */
 async function strictOperationalFinality (selected, inspection) {
   if (!selected) {

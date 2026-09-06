@@ -33,6 +33,17 @@ for (const [label, mutate] of [
   ['wrong attempt', (t) => { t.requests[0].attempts[0].sha256 = '0'.repeat(64) }],
   ['omitted receipt', (_t, r) => { r.length = 0 }],
   ['hidden successful response', (_t, r) => { Object.assign(r[0].requests[0], { status: 'unavailable', reason: 'deadline', httpStatus: null, bodyBase64: null, bodySha256: null }) }],
+  ...['too_large', 'body_unavailable'].map(reason => [`hidden response as ${reason}`, (_t, r) => { Object.assign(r[0].requests[0], { status: 'unavailable', reason, bodyBase64: null, bodySha256: null }) }]),
+  ['padded deadline', (_t, r) => {
+    const finishedAt = new Date(Date.parse(r[0].startedAt) + 8000).toISOString()
+    Object.assign(r[0].requests[0], { status: 'unavailable', reason: 'deadline', httpStatus: null, bodyBase64: null, bodySha256: null, finishedAt })
+    r[0].finishedAt = finishedAt
+  }],
+  ['padded receipt within longer run', (t, r) => {
+    const finishedAt = new Date(Date.parse(r[0].startedAt) + 8000).toISOString()
+    Object.assign(r[0].requests[0], { status: 'unavailable', reason: 'deadline', httpStatus: null, bodyBase64: null, bodySha256: null, finishedAt })
+    r[0].finishedAt = t.endedAt = finishedAt
+  }],
   ['noncanonical receipt', (_t, r) => { r[0].requests[0].url += '&extra=1' }]
 ]) {
   const t = structuredClone(trace), r = [structuredClone(receipt)]
@@ -46,7 +57,7 @@ const batch = deadline.requests[0]
 Object.assign(batch, { status: 'unavailable', reason: 'deadline', httpStatus: null, bodyBase64: null, bodySha256: null })
 const deadlineAt = new Date(Date.parse(deadline.startedAt) + deadline.budgetMs).toISOString()
 batch.startedAt = batch.finishedAt = deadline.finishedAt = deadlineAt
-assert.deepEqual(await validateBenchmarkSeederTrace({ requests: [] }, [deadline], profile), [])
+assert.ok((await validateBenchmarkSeederTrace({ ...trace, requests: [] }, [deadline], profile)).length, 'elapsed receipt timestamp alone cannot prove a request was never started')
 batch.startedAt = batch.finishedAt = deadline.finishedAt = deadline.startedAt
 assert.ok((await validateBenchmarkSeederTrace({ requests: [] }, [deadline], profile)).length, 'early missing request cannot masquerade as expired batch')
 
@@ -71,4 +82,34 @@ try {
   orderedTrace.requests.reverse()
   assert.ok((await validateBenchmarkSeederTrace(orderedTrace, receipts, profile)).length)
 } finally { restoreOrdered() }
+
+const failuresTransport = createStrictAutoGrabTransport({ rawFetchImpl: async url => {
+  const response = new Response(String(url).includes('%DD') ? new Uint8Array(1024 * 1024 + 1) : null)
+  Object.defineProperty(response, 'url', { value: String(url) })
+  return response
+} })
+const restoreFailures = failuresTransport.install({})
+try {
+  const run = failuresTransport.beginRun({ selftest: 'witnessed-body-failures' })
+  const receipts = [await fetchSeederScrape(['dd'.repeat(20)]), await fetchSeederScrape(['cc'.repeat(20)])]
+  const failureTrace = await failuresTransport.endRun(run)
+  assert.deepEqual(receipts.map(r => r.requests[0].reason), ['too_large', 'body_unavailable'])
+  assert.deepEqual(await validateBenchmarkSeederTrace(failureTrace, receipts, profile), [])
+} finally { restoreFailures() }
+
+const abortController = new AbortController()
+const abortedTransport = createStrictAutoGrabTransport({ rawFetchImpl: async (_url, { signal }) => new Promise((_resolve, reject) => {
+  signal.addEventListener('abort', () => reject(new DOMException('Aborted', 'AbortError')), { once: true })
+  setTimeout(() => abortController.abort(), 1)
+}) })
+const restoreAborted = abortedTransport.install({})
+try {
+  const run = abortedTransport.beginRun({ selftest: 'unstarted-batches-after-witnessed-abort' })
+  const hashes = Array.from({ length: 25 }, (_, index) => index.toString(16).padStart(40, '0'))
+  const receipt = await fetchSeederScrape(hashes, { signal: abortController.signal })
+  const abortTrace = await abortedTransport.endRun(run)
+  assert.equal(abortTrace.requests.length, 1)
+  assert.ok(receipt.requests.length > 1)
+  assert.deepEqual(await validateBenchmarkSeederTrace(abortTrace, [receipt], profile), [])
+} finally { restoreAborted() }
 console.log('benchmark seeder trace self-test passed')
