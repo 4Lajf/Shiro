@@ -4821,7 +4821,10 @@ function readProbeCheckpoint (progressDir, entryId) {
  * the catalog first used to make the entry look terminal while its report evidence was absent.
  */
 function reconcileProbeCheckpoints (progressDir, library, catalog, runManifest = null) {
-  const entries = continuationSummaries(library)
+  const continuationPath = path.join(progressDir, 'continuation.json')
+  const receipt = fs.existsSync(continuationPath) ? JSON.parse(fs.readFileSync(continuationPath, 'utf8')) : null
+  if (receipt && runManifest?.continuation?.sha256 !== sha256File(continuationPath)) throw new Error('continuation_receipt_changed')
+  const entries = continuationSummaries(library, receipt)
   for (const entry of library?.entries || []) {
     const id = Number(entry?.id)
     if (!Number.isSafeInteger(id) || id <= 0) continue
@@ -6547,6 +6550,9 @@ function currentBenchmarkProvenance (libraryPath, library, runtimeClock = strict
   if (!canonicalRuntimeClock) throw new Error('benchmark_runtime_clock_invalid')
   const immutable = {
     version: 'benchmark-run-v9',
+    ...(fs.existsSync(path.join(path.dirname(libraryPath), 'continuation.json')) ? {
+      continuation: { version: 'benchmark-continuation-v1', sha256: sha256File(path.join(path.dirname(libraryPath), 'continuation.json')) }
+    } : {}),
     scope: STRICT_AUTOGRAB_SCOPE,
     strictAutograbProfileVersion: STRICT_AUTOGRAB_PROFILE_VERSION,
     strictAutograbReplayVersion: STRICT_AUTOGRAB_REPLAY_VERSION,

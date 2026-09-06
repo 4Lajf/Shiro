@@ -11,8 +11,7 @@ export function catalogSummary (record) {
 
 // A continuation references the old evidence in its original directory. It does
 // not copy/relabel old probes as though the new source revision produced them.
-export function continuationSummaries (library) {
-  const receipt = library.continuation
+export function continuationSummaries (library, receipt = null) {
   if (!receipt) return {}
   if (receipt.version !== 'benchmark-continuation-v1') throw Error('invalid_continuation_version')
   const root = path.resolve(receipt.directory)
