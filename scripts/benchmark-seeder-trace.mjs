@@ -1,0 +1,65 @@
+import { validateSeederScrapeReceipt } from '../common/modules/seasonal/grab/seederScrape.js'
+
+/** Bind the initial picker's raw scrape receipts to its independently captured HTTP ledger. */
+export async function validateBenchmarkSeederTrace (trace, receipts, profileVersion) {
+  const issues = []
+  const requests = (trace?.requests || []).filter(row => row?.runtimeInput?.kind === 'seeder_scrape')
+  if (!['all_content_verified_selection_v4', 'all_content_verified_selection_v5'].includes(profileVersion)) {
+    return requests.length || receipts?.length ? ['seeder_trace_unsupported_profile'] : []
+  }
+  if (!Array.isArray(receipts)) return ['seeder_trace_receipts_invalid']
+  const runStart = Date.parse(trace?.startedAt)
+  const runEnd = Date.parse(trace?.endedAt)
+  let cursor = 0
+  let previousReceiptEnd = -Infinity
+  for (const receipt of receipts) {
+    const validated = await validateSeederScrapeReceipt(receipt, receipt?.hashes)
+    if (!validated.ok) { issues.push(`seeder_trace_${validated.reason}`); continue }
+    const receiptStart = Date.parse(receipt.startedAt)
+    const receiptEnd = Date.parse(receipt.finishedAt)
+    if (!Number.isFinite(runStart) || !Number.isFinite(runEnd) || receiptStart < runStart || receiptEnd > runEnd) issues.push('seeder_trace_receipt_outside_run')
+    if (receiptStart < previousReceiptEnd) issues.push('seeder_trace_receipt_order')
+    previousReceiptEnd = Date.parse(receipt.finishedAt)
+    let deadlineObserved = false
+    for (const batch of receipt.requests) {
+      const start = Date.parse(batch.startedAt)
+      const end = Date.parse(batch.finishedAt)
+      const row = requests[cursor]
+      const rowStart = Date.parse(row?.startedAt)
+      const rowEnd = Date.parse(row?.finishedAt)
+      const matches = row?.url === batch.url && rowStart >= start && rowEnd <= end
+      // After the shared deadline fires, the scraper records remaining batches without
+      // invoking fetch. Never treat an arbitrary missing early request as such a batch.
+      if (!matches && batch.status === 'unavailable' && batch.reason === 'deadline' &&
+          batch.httpStatus === null && batch.bodyBase64 === null && batch.bodySha256 === null &&
+          deadlineObserved) continue
+      if (!matches) { issues.push('seeder_trace_request_missing_or_reordered'); continue }
+      cursor++
+      if (row.source !== 'cascade_runtime_input' || row.transportMethod !== 'globalFetch' ||
+          row.method !== 'GET' || row.runtimeInput.binding !== 'strict_cascade_run' ||
+          row.runtimeInput.runId !== trace.runId || row.request?.payload?.inputKind !== 'seeder_scrape' ||
+          row.request?.payload?.caller !== 'globalThis.fetch' || rowEnd < rowStart ||
+          row.attemptCount !== 1 || row.attempts?.length !== 1) issues.push('seeder_trace_request_binding')
+      const attempt = row.attempts?.[0]
+      if (!attempt || attempt.status !== row.status || attempt.sha256 !== row.sha256 ||
+          attempt.byteLength !== row.byteLength) issues.push('seeder_trace_attempt_mismatch')
+      if (batch.httpStatus !== null && batch.httpStatus !== row.status) issues.push('seeder_trace_status_mismatch')
+      if (batch.httpStatus === null && row.status !== null && batch.reason !== 'deadline') issues.push('seeder_trace_status_mismatch')
+      if (batch.bodyBase64 !== null && (row.sha256 !== batch.bodySha256 ||
+          row.byteLength !== Buffer.from(batch.bodyBase64, 'base64').length)) issues.push('seeder_trace_body_mismatch')
+      if (batch.status === 'fetched' && (row.ok !== true || row.error !== null || row.status !== 200)) issues.push('seeder_trace_success_mismatch')
+      if (batch.reason === 'too_large' && !(row.byteLength > 1024 * 1024)) issues.push('seeder_trace_size_failure_unwitnessed')
+      // The tracer reads a clone before returning the original response. A nonempty
+      // successfully captured body cannot then be described as unavailable by its caller.
+      if (batch.reason === 'body_unavailable' && !(row.byteLength === 0 ||
+          (row.ok === false && /body|clone/i.test(row.error || '')))) issues.push('seeder_trace_body_failure_unwitnessed')
+      if (batch.reason === 'deadline') {
+        const witnessed = rowEnd >= receiptStart + receipt.budgetMs || row.timeout === true || /abort|deadline/i.test(row.error || '')
+        if (!witnessed) issues.push('seeder_trace_deadline_unwitnessed')
+        deadlineObserved ||= witnessed
+      }
+    }
+  }
+  if (cursor !== requests.length) issues.push('seeder_trace_unclaimed_request')
+  return [...new Set(issues)]
+}

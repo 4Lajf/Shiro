@@ -697,12 +697,19 @@ export function foldDiacritics (title) {
     .replace(/[\u0300-\u036f]/g, '')
 }
 
+const punctuationCache = new Map()
+
 /**
  * @param {string} title
  * @returns {string}
  */
 export function foldPunctuation (title) {
-  return foldDiacritics(title)
+  const text = String(title || '')
+  // Candidate and file verification repeatedly folds the same frozen aliases.
+  // Cache only pure string results, with bounded entry count and key length.
+  const cacheable = text.length <= 2048
+  if (cacheable && punctuationCache.has(text)) return punctuationCache.get(text)
+  const folded = foldDiacritics(text)
     .normalize('NFKD')
     .toLowerCase()
     // Season markers ×× / × (Kakegurui ××) → xx / x for Nyaa latin search
@@ -721,6 +728,11 @@ export function foldPunctuation (title) {
     .replace(/&/g, ' and ')
     .replace(/\s+/g, ' ')
     .trim()
+  if (cacheable) {
+    if (punctuationCache.size >= 1024) punctuationCache.delete(punctuationCache.keys().next().value)
+    punctuationCache.set(text, folded)
+  }
+  return folded
 }
 
 /**
@@ -2170,6 +2182,12 @@ export function elidedSegmentTitles (title) {
 export function releaseEpisodeSpan (title) {
   const t = String(title || '')
   if (!t) return null
+  // Explicit season/episode ranges bind the first E to its season, unlike the
+  // free-number grammar below. A range-ending codec/resolution is not an episode.
+  const seasonRun = /(?:^|[^A-Za-z0-9])(?:S\d{1,2}E|\d{1,2}x)(\d{1,3})(?:v\d{1,2})?\s*[-–—~]\s*E?(\d{1,3})(?:v\d{1,2})?(?=$|[^A-Za-z0-9])/i.exec(t)
+  if (seasonRun && Number(seasonRun[1]) > 0 && Number(seasonRun[2]) > Number(seasonRun[1])) {
+    return { lo: Number(seasonRun[1]), hi: Number(seasonRun[2]) }
+  }
   const re = /(?:^|[[(\s_-])(?:(?:E|EP|Ep|ep)\.?)?\s?(\d{1,4})(?:v\d{1,2})?\s*(?:~|-|–|—|to)\s*(?:(?:E|EP|Ep|ep)\.?)?\s?(\d{1,4})(?:v\d{1,2})?(?![\d.])/g
   let best = null
   let m

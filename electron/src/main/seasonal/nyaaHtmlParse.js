@@ -15,6 +15,7 @@
  */
 
 /** Rows per listing page. Same cap as RSS, but here it is per page, not per query. */
+import { measuredSeederCount } from './providerSeeders.js'
 export const NYAA_HTML_PAGE_SIZE = 75
 
 /**
@@ -118,7 +119,7 @@ export function parseNyaaRssXml (xml, meta = {}) {
       link: torrentLink || (infoHash ? `magnet:?xt=urn:btih:${infoHash}` : ''),
       guid: attrTag('guid', 'isPermaLink') || tag('guid') || torrentLink || infoHash,
       pubDate: tag('pubDate'),
-      seeders: Number(tag('nyaa:seeders') || 0) || 0,
+      seeders: measuredSeederCount(tag('nyaa:seeders')),
       trusted: /^yes$/i.test(tag('nyaa:trusted')),
       remake: /^yes$/i.test(tag('nyaa:remake')),
       infoHash,
@@ -175,7 +176,8 @@ export function parseNyaaHtml (html, meta = {}) {
     // Trailing columns are fixed: … size, date, seeders, leechers, completed.
     const seedersCell = cells.at(-3)
     const sizeCell = cells.at(-5)
-    const seeders = Number(String(seedersCell || '').replace(/[^\d]/g, ''))
+    const seederText = String(seedersCell || '').trim()
+    const seeders = /^(?:\d+|\d{1,3}(?:,\d{3})+)$/.test(seederText) ? Number(seederText.replace(/,/g, '')) : null
 
     const timestamp = Number((/data-timestamp="(\d+)"/i.exec(block) || [])[1] || 0)
 
@@ -187,7 +189,7 @@ export function parseNyaaHtml (html, meta = {}) {
       magnet,
       guid: viewId,
       pubDate: timestamp ? new Date(timestamp * 1000).toUTCString() : '',
-      seeders: Number.isFinite(seeders) ? seeders : 0,
+      seeders: measuredSeederCount(seeders),
       trusted: rowClass === 'success',
       remake: rowClass === 'danger',
       infoHash,

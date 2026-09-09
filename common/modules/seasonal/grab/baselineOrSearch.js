@@ -1121,12 +1121,14 @@ export function buildBaselineOrQuery (titles, opts = {}) {
 
   /** @type {string[]} */
   const quoted = []
+  const seenPhrases = new Set()
   /** @type {string[]} */
   const picked = []
   // Least noisy titles first, so a length cutoff drops the weakest alternatives.
   for (const title of ranked) {
     const phrase = quoteOrTitle(title)
-    if (!phrase) continue
+    if (!phrase || seenPhrases.has(phrase.toLowerCase())) continue
+    seenPhrases.add(phrase.toLowerCase())
     if (quoted.length && encodeURIComponent(assemble([...quoted, phrase])).length > MAX_ENCODED_QUERY) {
       break
     }

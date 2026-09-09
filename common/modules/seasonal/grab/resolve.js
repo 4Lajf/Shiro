@@ -246,8 +246,10 @@ function looksLikeWholeSeriesRelease (title, targetTitles = []) {
     const m = String(name || '').match(/^(.*[A-Za-z])\s+(\d{1,2})$/)
     if (!m) continue
     const head = m[1].trim()
-    const headToks = head.split(/\s+/).filter(Boolean).length
-    if (/[:：]/.test(String(name)) || headToks >= 3) continue
+    // Full literal ownership is independent of the number of words in the name.
+    // `Muteki Koujin Daitarn 3` is the same title-number grammar as `Daitarn 3`.
+    // Explicit episode forms were refused above and unowned numbers remain below.
+    if (/[:：]/.test(String(name))) continue
     const esc = head.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
     withoutTitleDigits = withoutTitleDigits.replace(
       new RegExp(`\\b${esc}\\s+${m[2]}\\b`, 'ig'),
@@ -760,6 +762,75 @@ function releaseAlsoCarriesTargetSeries (releaseTitle, target) {
   return false
 }
 
+function releaseHasUnownedTitleSuffix (releaseTitle, target) {
+  if (!['TV', 'TV_SHORT'].includes(String(target.format || '').toUpperCase())) return false
+  const titles = target.titles || []
+  const literalTitles = (target.rawSearchTitles?.length ? target.rawSearchTitles : titles).filter(Boolean)
+  // Remove the whole explicit episode range before noise stripping. Otherwise
+  // `- 25 ~ 48` leaves `~ 48` behind and changes an already-owned title's key.
+  const suffixKey = title => foldAlnum(stripSeasonWords(stripReleaseNoise(String(title).replace(
+    /\s[-–—]\s+\d{1,3}\s*[-–—~〜～]\s*\d{1,3}(?=$|[\s[(])/g, ' '
+  ))).body.replace(/^the\s+/i, ''))
+  const ownedSuffixTitles = new Set([...literalTitles, ...titles].map(suffixKey).filter(Boolean))
+  for (const segment of [releaseTitle, ...releaseAliasSegments(releaseTitle)]) {
+    if (segment.includes('|')) continue
+    const qualified = /^(.+?)\s*(?::|\s[-–—]\s)\s*(.+)$/.exec(segment)
+    if (!qualified || /\bS\d+E\d+|\bEP?\d+|\d\s*$/i.test(qualified[1]) ||
+        /^\s*(?:\d|(?:S\d+)?E(?:P(?:isode)?)?\s*\d|(?:Episode|Season)\b)/i.test(qualified[2])) continue
+    if (!ownedSuffixTitles.has(suffixKey(qualified[1])) || ownedSuffixTitles.has(suffixKey(segment)) ||
+        ownedSuffixTitles.has(suffixKey(qualified[2]))) continue
+    const tail = stripSeasonWords(stripReleaseNoise(qualified[2])).body.trim()
+    // A named continuation before episode numbering is work identity, not a
+    // subtitle of episode 01. Known bilingual aliases and pure season/technical
+    // suffixes remain eligible; a parent name cannot swallow a new title phrase.
+    if (/^[A-Za-z]/.test(tail) && (tail.match(/[A-Za-z]{2,}/g) || []).length >= 2) {
+      return true
+    }
+  }
+  return false
+}
+
+function releaseHasUnanchoredSingleWordAlias (identityTitle, target) {
+  const identityKey = value => foldAlnum(value) || String(value).normalize('NFKC').toLowerCase().replace(/[^\p{L}\p{N}]/gu, '')
+  const literalTitles = (target.rawSearchTitles?.length ? target.rawSearchTitles : target.titles || []).filter(Boolean)
+  const singleWordAliases = literalTitles.filter(title => /^[A-Za-z]{3,}$/.test(String(title).trim()))
+  if (!singleWordAliases.some(alias => new RegExp(`(?:^|[^A-Za-z])${String(alias).trim()}(?=$|[^A-Za-z])`, 'i').test(identityTitle))) return false
+  // Translated aliases cannot disable this check. Keep the original listing so
+  // parsing cannot erase an unowned prefix such as Re: before identity checks.
+  const segments = [identityTitle, ...releaseAliasSegments(identityTitle), ...identityTitle.split(/\s+\+\s+/)]
+  return !segments.some(segment => {
+    const stripped = stripReleaseNoise(segment).trim()
+    const line = stripSeasonWords(stripped).body || stripped
+    return literalTitles.some(alias => {
+      const catalogHead = String(alias).split(/[:：]/)[0].match(/[\p{L}\p{N}]+/gu) || []
+      const releaseHead = (stripped.match(/[\p{L}\p{N}]+/gu) || []).slice(0, catalogHead.length)
+      // A multiword catalog head may name a parent package (`Code Geass`), even
+      // when a short alternate alias is only its final word (`geass`). Existing
+      // installment checks and file proof still determine eligibility of that pack.
+      if (/[:：]/.test(String(alias)) && catalogHead.length > 1 && releaseHead.length === catalogHead.length &&
+          identityKey(releaseHead.join(' ')) === identityKey(catalogHead.join(' '))) return true
+      const literalWords = String(alias).trim().match(/[\p{L}\p{N}]+/gu) || []
+      const literalHead = (stripped.match(/[\p{L}\p{N}]+/gu) || []).slice(0, literalWords.length)
+      // Preserve catalog-owned Roman numerals and other literal title words.
+      if (literalWords.length > 1 && literalHead.length === literalWords.length &&
+          identityKey(literalHead.join(' ')) === identityKey(literalWords.join(' '))) return true
+      const label = stripSeasonWords(stripReleaseNoise(alias)).body || alias
+      const words = String(label).trim().match(/[\p{L}\p{N}]+/gu) || []
+      if (words.length === 1) {
+        if (identityKey(label) && identityKey(line) === identityKey(label)) return true
+        // Scene metadata and episode subtitles follow an explicit boundary.
+        // A plain next title word (`Monster Eater`) does not create one.
+        const rawSegment = String(segment).replace(/^\s*\[[^\]]*\]\s*/, '').replace(/_/g, ' ').trim()
+        const first = rawSegment.match(/^([\p{L}\p{N}]+)(.*)$/u)
+        if (!first || identityKey(first[1]) !== identityKey(label)) return false
+        return /^(?:\s*[-–—|[(]|[\s.!]*\d|[\s.!]+(?:S\d|E\d|EP\b|seasons?\b|parts?\b|cour\b|complete\b|batch\b|collection\b|OVA\b))/i.test(first[2])
+      }
+      const head = (line.match(/[\p{L}\p{N}]+/gu) || []).slice(0, words.length)
+      return words.length > 0 && head.length === words.length && identityKey(head.join(' ')) === identityKey(words.join(' '))
+    })
+  })
+}
+
 export async function resolveReleaseToTarget (parsed, target, opts = {}) {
   // `host` and `seadex` change the outcome (they relax the episode/season gates), and the
   // parsed title is what everything else keys off, so all three belong in the key.
@@ -778,7 +849,16 @@ export async function resolveReleaseToTarget (parsed, target, opts = {}) {
     const hit = perTarget?.get(cacheKey)
     if (hit) return hit
   }
-  const result = await resolveReleaseToTargetUncached(parsed, target, opts)
+  let result = await resolveReleaseToTargetUncached(parsed, target, opts)
+  if (result.ok && !opts.seadex && opts.host !== 'seadex' &&
+      releaseHasUnanchoredSingleWordAlias(decodeHtmlEntities(opts.releaseTitle || '') || parsed.raw?.file_name || parsed.fileName || parsed.animeTitle || '', target)) {
+    result = { ok: false, reason: 'no_match' }
+  }
+  // Keep more specific season, episode and catalog sibling refusals intact.
+  if (result.ok && !opts.seadex && opts.host !== 'seadex' &&
+      releaseHasUnownedTitleSuffix(decodeHtmlEntities(opts.releaseTitle || '') || parsed.raw?.file_name || parsed.fileName || parsed.animeTitle || '', target)) {
+    result = { ok: false, reason: 'wrong_title_qualifier' }
+  }
   if (cacheKey) {
     let perTarget = RESOLVE_CACHE.get(target)
     if (!perTarget) { perTarget = new Map(); RESOLVE_CACHE.set(target, perTarget) }
@@ -1222,8 +1302,36 @@ async function resolveReleaseToTargetUncached (parsed, target, opts = {}) {
   // also states normal-series coverage remains eligible; its selected file is still checked
   // by the delivery layer before it can be marked ready.
   if (titleOk && !seadex) {
+    const literalTitles = (target.rawSearchTitles?.length ? target.rawSearchTitles : titles).filter(Boolean)
+    const identityKey = title => foldAlnum(stripReleaseNoise(title).replace(/^the\s+/i, ''))
+    const ownedNames = new Set(literalTitles.map(identityKey).filter(key => key.length >= 4))
+    for (const segment of [fileName || rawTitle, ...releaseAliasSegments(fileName || rawTitle)]) {
+      const line = stripReleaseNoise(segment).trim()
+      const qualified = /^([^:：]+)[:：]\s*(.+)$/.exec(line)
+      if (!qualified || /\|/.test(qualified[1]) || ownedNames.has(identityKey(line)) ||
+          ['MOVIE', 'SPECIAL', 'OVA', 'ONA', 'MUSIC'].includes(String(target.format || '').toUpperCase())) continue
+      // `Sin: Nanatsu no Taizai` names a different title from `Nanatsu no Taizai`.
+      // A known bilingual alias (`English Title: Japanese Title`) remains valid;
+      // technical/group prefixes have already been removed by the noise parser.
+      if (ownedNames.has(identityKey(qualified[2])) && !ownedNames.has(identityKey(qualified[1]))) {
+        return { ok: false, reason: 'no_match' }
+      }
+    }
     const sibling = namedRelatedSibling(fileName || rawTitle, target)
-    if (sibling && !releaseAlsoCarriesTargetSeries(fileName || rawTitle, target)) {
+    // A sibling's own episode range is not coverage of the parent. Remove its
+    // literal name before looking for a separately named target in a collection.
+    const line = fileName || rawTitle
+    const targetKeys = [...new Set([...(target.rawSearchTitles || []), ...titles].map(foldAlnum).filter(Boolean))]
+    const withoutSibling = sibling ? (sibling.titles || []).map(foldAlnum)
+      .filter(key => key && !targetKeys.some(title => title.includes(key)))
+      .sort((a, b) => b.length - a.length)
+      .reduce((text, key) => text.split(key).join(' '), foldAlnum(line)) : ''
+    const separatelyNamesTarget = sibling && targetKeys.some(title => title.length >= 4 && withoutSibling.includes(title))
+    // A film collection can share its franchise name with explicit TV coverage.
+    // A serial sibling plus its own OVAs cannot borrow this exception.
+    const formatCollection = ['MOVIE', 'OVA', 'SPECIAL'].includes(String(sibling?.format || '').toUpperCase()) &&
+      /[+&]/.test(line) && /\b(?:movies?|ovas?|specials?)\b/i.test(line)
+    if (sibling && !((separatelyNamesTarget || formatCollection) && releaseAlsoCarriesTargetSeries(line, target))) {
       return { ok: false, reason: 'wrong_sibling' }
     }
   }
@@ -1267,9 +1375,30 @@ async function resolveReleaseToTargetUncached (parsed, target, opts = {}) {
     }
   }
 
+  // An alternate cut can merge/reorder TV episodes while retaining the same catalog id.
+  // Reject its listing before staging, including curated rows. An explicit collection
+  // containing the original/broadcast version can still reach the per-file selector.
+  if (['TV', 'TV_SHORT'].includes(String(target.format || '').toUpperCase())) {
+    const cut = /\b(?:director['’]?s?[\s._-]+cut|re[\s._-]*edit(?:ed)?|shin[\s._-]+henshuu?[\s._-]*ban)\b/i
+    const ownsCut = [...titles, ...(target.rawSearchTitles || [])].some(title => cut.test(String(title)))
+    const line = String(fileName || rawTitle).replace(/^\s*\[[^\]]+\]/, ' ')
+    const includesOriginal = /\b(?:original|broadcast|tv)[\s._-]+(?:cut|version)\b\s*(?:\+|&|and)\s*/i.test(line) ||
+      /(?:\+|&|and)\s*(?:original|broadcast|tv)[\s._-]+(?:cut|version)\b/i.test(line)
+    if (!ownsCut && cut.test(line) && !includesOriginal) return { ok: false, reason: 'alternate_cut' }
+  }
+
   // SeaDex rows are curated by AniList id, so the title-only derivative and era checks do
   // not apply to them.
   if (!seadex) {
+    // An explicit spin-off is a separate entry even when the frozen relation graph
+    // omits it. Scene dots and underscores are word separators, too. A target
+    // whose own catalog title claims that qualifier remains eligible.
+    const spinOffMarker = /\bspin[\s._-]*off\b/i
+    const ownsSpinOff = [...titles, ...(target.rawSearchTitles || [])].some(title => spinOffMarker.test(title))
+    if (!ownsSpinOff && [fileName, rawTitle].some(title =>
+      spinOffMarker.test(String(title || '').replace(/^\s*\[[^\]]+\]/, ' ')))) {
+      return { ok: false, reason: 'derivative_work' }
+    }
     // A fan re-dub is a different work wearing the show's whole name, and its marker can
     // sit anywhere on the row: inside the parsed title (`Hellsing Ultimate Abridged`) or
     // in a bracket anitomy strips before the title gate ever sees it (`[TaruCha

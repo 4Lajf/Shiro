@@ -204,6 +204,9 @@ importers:
       anitomyscript:
         specifier: github:ThaUnknown/anitomyscript#42290c4b3f256893be08a4e89051f448ff5e9d00
         version: https://codeload.github.com/ThaUnknown/anitomyscript/tar.gz/42290c4b3f256893be08a4e89051f448ff5e9d00
+      bencode:
+        specifier: ^4.0.1
+        version: 4.0.1
       bottleneck:
         specifier: ^2.19.5
         version: 2.19.5
@@ -267,6 +270,9 @@ importers:
       tldts:
         specifier: ^7.4.7
         version: 7.4.7
+      uint8-util:
+        specifier: ^2.2.6
+        version: 2.2.6
       video-deband:
         specifier: ^1.0.9
         version: 1.0.9

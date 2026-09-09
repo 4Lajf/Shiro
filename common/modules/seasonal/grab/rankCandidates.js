@@ -46,9 +46,29 @@ function episodeSpanForSize (parsed, item, target) {
    * nothing the episode field does not read better, so it falls through.
    */
   if (film && films > 1) return films
+  // Anitomy sometimes keeps only the opener of `- 25 ~ 48 [720p]`.
+  // The complete explicit range is stronger than that lossy single number.
+  // Require the episode delimiter and a metadata/end boundary, excluding years,
+  // pixel dimensions and numeric episode subtitles. Films retain their own count.
+  if (!film) {
+    const range = String(item?.title || '').match(/\s[-–—]\s+(\d{1,3})\s*[-–—~〜～]\s*(\d{1,3})(?=\s*(?:$|[\[(]))/)
+    if (range) {
+      const lo = Number(range[1])
+      const hi = Number(range[2])
+      // An explicitly invalid range is not an unlabelled season pack. Do not
+      // fall through to the target-length guess when Anitomy drops that field.
+      // Zero may be a prologue/bonus. Count only the positive episodes the range
+      // guarantees, rather than treating a valid 00-25 pack as one giant file.
+      return hi > lo ? hi - Math.max(1, lo) + 1 : 1
+    }
+  }
   const raw = parsed?.episode_number ?? parsed?.episodeNumber
   const field = parseEpisodeField(raw)
-  if (field.lo != null && field.hi != null && field.hi >= field.lo) return field.hi - field.lo + 1
+  if (field.lo != null && field.hi != null && field.hi >= field.lo) {
+    // Episode zero and fractional recaps do not prove another full-length TV
+    // episode's worth of bytes. Keep the denominator positive and integral.
+    return Math.max(1, Math.floor(field.hi) - Math.max(1, Math.ceil(field.lo)) + 1)
+  }
   if (field.single != null) return 1
   /**
    * No episode number. That is either a pack or a film, and the target settles it: a show
@@ -68,7 +88,10 @@ function episodeSpanForSize (parsed, item, target) {
   if (film) return films
   const aired = Number(target?.latestAired ?? target?.episodes)
   const isSeries = Number.isFinite(aired) && aired > 1
-  if (item?.isBatch === true) return isSeries ? aired : 12
+  if (item?.isBatch === true) return isSeries ? aired : 1
+  // Episode-addressed metadata can name an unnumbered single. Its missing title
+  // token does not establish that it contains the whole target season.
+  if (item?.episodeAddressed === true) return 1
   return isSeries ? aired : 1
 }
 

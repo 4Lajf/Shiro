@@ -4,10 +4,12 @@ import { readFileSync } from 'node:fs'
 import { EventEmitter } from 'node:events'
 import { fetchCatalogReferencePage } from '../../../../client/lib/catalogReferenceFetch.js'
 import { CATALOG_REFERENCE_VERSION, CATALOG_REFERENCE_MAX_BYTES, fetchCatalogReference,
-  readCatalogReference, needsCatalogReference, standaloneCatalogReferenceEligible } from './catalogReference.js'
+  ANIMETOSHO_CATALOG_REFERENCE_TIMEOUT_MS, ANIMETOSHO_CATALOG_REFERENCE_VERSION, readCatalogReference, needsCatalogReference,
+  standaloneCatalogReferenceEligible, sourceCatalogReferenceEligible, catalogReferenceTarget,
+  needsBaseSeriesMapping, enrichBaseSeriesMapping, readBaseSeriesMapping } from './catalogReference.js'
 import { verifyBenchmarkTorrentManifest, verifySeasonalRuntimeFileMapping } from './benchmarkVerifier.js'
 import { seasonalManifestDeliverySelection, seasonalRuntimeProofForCandidate,
-  normalizeSeasonalRuntimeProof, seasonalManifestTargetFileMappings } from './deliveryPlan.js'
+  normalizeSeasonalRuntimeProof, seasonalManifestTargetFileMappings, seasonalManifestIntentFileSelection } from './deliveryPlan.js'
 
 const hash = 'a'.repeat(40)
 const candidate = { title: '[MTBB] Your Name. (Dual Audio) (BD 1080p) | Kimi no Na wa. (v2)',
@@ -25,6 +27,121 @@ const html = (id = 32281) => `<div>Info hash:</div><div><kbd>${hash}</kbd></div>
 const receipt = (body = html()) => ({ version: CATALOG_REFERENCE_VERSION, url: candidate.guid,
   status: 'fetched', html: body, sha256: createHash('sha256').update(body).digest('hex') })
 const reference = receipt()
+const tvTarget = { ...target, format: 'TV', anidbAid: 239 }
+const collection = { ...candidate, title: 'Boundary Show (Season 1+2+OVA)' }
+const collectionTarget = { ...tvTarget, relatedTitles: [{ id: 42, format: 'TV', relationType: 'PREQUEL' }] }
+const mismatch = { version: ANIMETOSHO_CATALOG_REFERENCE_VERSION,
+  url: `https://feed.animetosho.xyz/json?show=torrent&hash=${hash}`, status: 'fetched',
+  json: JSON.stringify({ info_hash: hash, anidb_aid: 238 }) }
+let mappingRequests = 0
+const mappingFetch = async (url, init) => {
+  mappingRequests++
+  assert.equal(url, 'https://api.ani.zip/mappings?anilist_id=42')
+  assert.equal(init.redirect, 'error')
+  const response = new Response(JSON.stringify({ mappings: { anilist_id: 42, anidb_id: 238 } }))
+  Object.defineProperty(response, 'url', { value: url })
+  return response
+}
+const enriched = await enrichBaseSeriesMapping(mismatch, collection, collectionTarget, manifest, { fetchImpl: mappingFetch })
+assert.equal(mappingRequests, 1)
+assert.equal(readCatalogReference(enriched, collection, collectionTarget, manifest).status, 'mismatch')
+assert.deepEqual(readBaseSeriesMapping(enriched, collection, collectionTarget, manifest),
+  { status: 'matched', baseAnilistId: 42, baseAnidbAid: 238 })
+assert.equal(await enrichBaseSeriesMapping(enriched, collection, collectionTarget, manifest, { fetchImpl: mappingFetch }), enriched)
+for (const [item, changedTarget, changedManifest, reference] of [
+  [candidate, collectionTarget, manifest, mismatch],
+  [collection, { ...collectionTarget, relatedTitles: [] }, manifest, mismatch],
+  [collection, { ...collectionTarget, relatedTitles: [...collectionTarget.relatedTitles, { id: 43, format: 'TV', relationType: 'PREQUEL' }] }, manifest, mismatch],
+  [collection, { ...collectionTarget, relatedTitles: [{ id: 42, format: 'TV', relationType: 'SEQUEL' }] }, manifest, mismatch],
+  [collection, collectionTarget, { ...manifest, infoHash: 'b'.repeat(40) }, mismatch],
+  [collection, collectionTarget, manifest, { ...mismatch, json: JSON.stringify({ info_hash: hash, anidb_aid: 239 }) }]
+]) {
+  assert.equal(needsBaseSeriesMapping(reference, item, changedTarget, changedManifest), false)
+  await enrichBaseSeriesMapping(reference, item, changedTarget, changedManifest, { fetchImpl: mappingFetch })
+}
+assert.equal(mappingRequests, 1, 'Normal, unrelated and ambiguous relation flows do not add requests')
+for (const url of ['https://api.ani.zip.evil.test/mappings?anilist_id=42',
+  'https://api.ani.zip/mappings?anilist_id=42&extra=1', 'https://api.ani.zip/mappings?anilist_id=0',
+  'https://api.ani.zip/mappings?anilist_id=999999999999999999999']) {
+  await assert.rejects(fetchCatalogReferencePage(url), /Invalid catalog reference URL/)
+}
+const stoppedMapping = new AbortController()
+stoppedMapping.abort()
+await assert.rejects(fetchCatalogReferencePage('https://api.ani.zip/mappings?anilist_id=42',
+  { signal: stoppedMapping.signal }), /abort/i)
+for (const changed of [
+  { ...enriched.baseSeriesMapping, url: 'https://api.ani.zip.evil.test/mappings?anilist_id=42' },
+  { ...enriched.baseSeriesMapping, json: '{' },
+  { ...enriched.baseSeriesMapping, json: JSON.stringify({ mappings: { anilist_id: 43, anidb_id: 238 } }) },
+  { ...enriched.baseSeriesMapping, json: JSON.stringify({ mappings: { anilist_id: 42, anidb_id: '238' } }) }
+]) assert.equal(readBaseSeriesMapping({ ...enriched, baseSeriesMapping: changed }, collection, collectionTarget, manifest).status, 'invalid')
+
+// Exercise the independent report envelope validator with raw-body digest tampering.
+const reportSource = readFileSync(new URL('../../../../scripts/seasonal-benchmark-report.mjs', import.meta.url), 'utf8')
+const reportMethod = reportSource.match(/function validBaseSeriesMappingReceipt \([\s\S]*?\n\}/)?.[0]
+assert.ok(reportMethod)
+const reportValidate = new Function('isRecord', 'exactObjectKeys', 'sha256', 'ANIMETOSHO_CATALOG_REFERENCE_MAX_BYTES', 'readBaseSeriesMapping',
+  `${reportMethod}; return validBaseSeriesMappingReceipt`)(v => !!v && typeof v === 'object' && !Array.isArray(v),
+  (v, keys) => Object.keys(v).sort().join() === [...keys].sort().join(), v => createHash('sha256').update(v).digest('hex'), 1024 * 1024, readBaseSeriesMapping)
+assert.equal(reportValidate(enriched, collection, collectionTarget, manifest), true)
+const unrelatedMappingJson = JSON.stringify({ mappings: { anilist_id: 42, anidb_id: 999 } })
+const unrelatedMapping = { ...enriched, baseSeriesMapping: { ...enriched.baseSeriesMapping, json: unrelatedMappingJson,
+  sha256: createHash('sha256').update(unrelatedMappingJson).digest('hex') } }
+assert.equal(readBaseSeriesMapping(unrelatedMapping, collection, collectionTarget, manifest).status, 'mismatch')
+assert.equal(reportValidate(unrelatedMapping, collection, collectionTarget, manifest), true, 'A valid but contrary mapping stays auditable negative evidence')
+assert.equal(reportValidate({ ...enriched, baseSeriesMapping: { ...enriched.baseSeriesMapping, sha256: '0'.repeat(64) } }, collection, collectionTarget, manifest), false)
+assert.equal(reportValidate({ ...enriched, baseSeriesMapping: { ...enriched.baseSeriesMapping, unexpected: true } }, collection, collectionTarget, manifest), false)
+for (const format of ['ONA', 'OVA']) {
+  const episodicTarget = { ...tvTarget, format }
+  const sourceReceipt = { version: ANIMETOSHO_CATALOG_REFERENCE_VERSION,
+    url: `https://feed.animetosho.xyz/json?show=torrent&hash=${hash}`, status: 'fetched',
+    json: JSON.stringify({ info_hash: hash, anidb_aid: 239 }) }
+  assert.equal(sourceCatalogReferenceEligible(candidate, episodicTarget, manifest), true)
+  assert.equal(needsCatalogReference(candidate, episodicTarget, manifest,
+    { verdict: 'ambiguous', conflicts: [] }), true)
+  assert.equal(needsCatalogReference(candidate, episodicTarget, manifest,
+    { verdict: 'contradicted', conflicts: ['wrong_episode'] }), false)
+  assert.equal(readCatalogReference(sourceReceipt, candidate, episodicTarget, manifest).status, 'matched')
+  for (const path of ['../Kimi no Na wa. - 01.mkv', 'Kimi no Na wa. - 02.mkv',
+    'Kimi no Na wa. NCOP.mkv', 'Unrelated Work - 01.mkv']) {
+    const altered = { ...manifest, files: [{ ...manifest.files[0], path }] }
+    assert.notEqual(verifyBenchmarkTorrentManifest(candidate, episodicTarget, altered,
+      { selectedFileIndexes: [0], catalogReference: sourceReceipt }).verdict, 'verified', `${format}: ${path}`)
+  }
+  assert.deepEqual(catalogReferenceTarget(sourceReceipt, candidate, episodicTarget, manifest).target.collidedAliasKeys, [])
+  for (const invalid of [
+    { ...sourceReceipt, url: sourceReceipt.url.replace('animetosho.xyz', 'evil.test') },
+    { ...sourceReceipt, json: JSON.stringify({ info_hash: 'b'.repeat(40), anidb_aid: 239 }) },
+    { ...sourceReceipt, json: JSON.stringify({ info_hash: hash, anidb_aid: '239' }) },
+    { ...sourceReceipt, json: JSON.stringify({ info_hash: hash, anidb_aid: 239, deleted: true }) }
+  ]) {
+    assert.equal(readCatalogReference(invalid, candidate, episodicTarget, manifest).status, 'invalid')
+    assert.equal(catalogReferenceTarget(invalid, candidate, episodicTarget, manifest).target, episodicTarget)
+  }
+  const wrongWork = { ...sourceReceipt, json: JSON.stringify({ info_hash: hash, anidb_aid: 240 }) }
+  assert.equal(readCatalogReference(wrongWork, candidate, episodicTarget, manifest).status, 'mismatch')
+  assert.equal(catalogReferenceTarget(wrongWork, candidate, episodicTarget, manifest).target, episodicTarget)
+  assert.equal(sourceCatalogReferenceEligible(candidate, episodicTarget, { ...manifest, infoHash: 'b'.repeat(40) }), false)
+  const fetchedSource = await fetchCatalogReference(candidate, { target: episodicTarget, fetchImpl: async (url, init) => {
+    assert.equal(url, sourceReceipt.url)
+    assert.equal(init.redirect, 'error')
+    const response = new Response(sourceReceipt.json)
+    Object.defineProperty(response, 'url', { value: url })
+    return response
+  } })
+  assert.equal(readCatalogReference(fetchedSource, candidate, episodicTarget, manifest).status, 'matched')
+}
+for (const format of ['MOVIE', 'SPECIAL', 'MUSIC', 'UNKNOWN', undefined]) {
+  assert.equal(sourceCatalogReferenceEligible(candidate, { ...tvTarget, format }, manifest), false)
+}
+const unassigned = { version: ANIMETOSHO_CATALOG_REFERENCE_VERSION,
+  url: `https://feed.animetosho.xyz/json?show=torrent&hash=${hash}`, status: 'fetched',
+  json: JSON.stringify({ info_hash: hash, anidb_aid: null, deleted: false }) }
+assert.equal(readCatalogReference(unassigned, candidate, tvTarget, manifest).status, 'unavailable')
+for (const json of [JSON.stringify({ info_hash: 'b'.repeat(40), anidb_aid: null }),
+  JSON.stringify({ info_hash: hash }), JSON.stringify({ info_hash: hash, anidb_aid: '239' })]) {
+  assert.equal(readCatalogReference({ ...unassigned, json }, candidate, tvTarget, manifest).status, 'invalid')
+}
 const before = verifyBenchmarkTorrentManifest(candidate, target, manifest, { selectedFileIndexes: [0] })
 assert.equal(before.verdict, 'ambiguous')
 assert.equal(needsCatalogReference(candidate, target, manifest, before), true)
@@ -111,11 +228,11 @@ assert.equal((await fetchCatalogReference(candidate, { signal: controller.signal
 const workerSource = readFileSync(new URL('../../../../client/core/webtorrent.js', import.meta.url), 'utf8')
 const method = workerSource.match(/  seasonalCatalogReferences \(torrent\) \{[\s\S]*?\n  \}/)?.[0]
 assert.ok(method)
-const Worker = new Function('normalizeStoredDeliveryIntents', 'normalizedSeasonalProofBinding',
-  'normalizeSeasonalRuntimeProof', 'verifyBenchmarkTorrentManifest', 'needsCatalogReference', 'fetchCatalogReference', 'videoRx', 'debug', 'standaloneCatalogReferenceEligible', 'fetchCatalogReferencePage',
-  `return class { ${method} }`)(value => value, value => value, normalizeSeasonalRuntimeProof,
+const Worker = new Function('enrichBaseSeriesMapping', 'normalizeStoredDeliveryIntents', 'normalizedSeasonalProofBinding',
+  'normalizeSeasonalRuntimeProof', 'verifyBenchmarkTorrentManifest', 'needsCatalogReference', 'fetchCatalogReference', 'videoRx', 'debug', 'standaloneCatalogReferenceEligible', 'fetchCatalogReferencePage', 'sourceCatalogReferenceEligible', 'seasonalManifestIntentFileSelection',
+  `return class { ${method} }`)(enrichBaseSeriesMapping, value => value, value => value, normalizeSeasonalRuntimeProof,
   verifyBenchmarkTorrentManifest, needsCatalogReference, fetchCatalogReference, /\.mkv$/i, () => {}, standaloneCatalogReferenceEligible,
-  (...args) => globalThis.fetch(...args))
+  (...args) => globalThis.fetch(...args), sourceCatalogReferenceEligible, seasonalManifestIntentFileSelection)
 const previousFetch = globalThis.fetch
 try {
   let finish
@@ -146,6 +263,53 @@ try {
   await new Promise(resolve => setTimeout(resolve, 20))
   assert.equal(reselections, 1, 'A stale response cannot reselect or certify a new proof run')
   assert.equal(worker.seasonalCatalogReferences(torrent).references.size, 0)
+} finally { globalThis.fetch = previousFetch }
+
+// TV source lookup must verify the intent's episode subset, not unrelated videos
+// elsewhere in the same torrent. The target's AniDB mapping reaches the fetcher.
+try {
+  const tvCandidate = { title: '[Group] Boundary Show S01 Complete', infoHash: hash }
+  const tvTarget = { anilistId: 1, anidbAid: 239, nextEpisode: 1, episodes: 12,
+    latestAired: 12, format: 'TV', seasonHint: 1, titles: ['Boundary Show'],
+    rawSearchTitles: ['Boundary Show'], relatedTitles: [{ id: 2, titles: ['Boundary Show'] }] }
+  const tvProof = seasonalRuntimeProofForCandidate(tvTarget, tvCandidate)
+  const worker = new Worker()
+  worker.seasonalProofSessionId = 'session-tv'
+  worker.settings = { torrentStreamedDownload: true }
+  let reselections = 0
+  worker.selectWantedFiles = () => { reselections++ }
+  const torrent = Object.assign(new EventEmitter(), {
+    infoHash: hash, files: [{ path: 'Boundary Show S01E01.mkv', length: 1000 },
+      { path: 'Other Show S02E01.mkv', length: 1000 }],
+    _seasonalProofSessionId: 'session-tv', _seasonalProofRunId: 'run-tv',
+    _seasonalDeliveryIntents: [{ targetMediaId: 1, targetEpisode: 1, wantedEpisodes: [1], seasonHint: 1,
+      runtimeProof: tvProof, _seasonalProofBinding: { sessionId: 'session-tv', runId: 'run-tv' } }]
+  })
+  requests = 0
+  globalThis.fetch = async url => {
+    requests++
+    assert.equal(url, `https://feed.animetosho.xyz/json?show=torrent&hash=${hash}`)
+    const response = new Response(JSON.stringify({ info_hash: hash, anidb_aid: 239 }))
+    Object.defineProperty(response, 'url', { value: url })
+    return response
+  }
+  const originalTimeout = globalThis.setTimeout
+  const deadlines = []
+  globalThis.setTimeout = (callback, ms, ...args) => {
+    deadlines.push(ms)
+    return originalTimeout(callback, ms, ...args)
+  }
+  try { assert.equal(worker.seasonalCatalogReferences(torrent).pending, true) } finally {
+    globalThis.setTimeout = originalTimeout
+  }
+  assert.ok(deadlines.includes(ANIMETOSHO_CATALOG_REFERENCE_TIMEOUT_MS))
+  assert.equal(ANIMETOSHO_CATALOG_REFERENCE_TIMEOUT_MS, 15000)
+  for (let i = 0; i < 100 && !reselections; i++) await new Promise(resolve => setTimeout(resolve, 5))
+  assert.equal(requests, 1)
+  assert.equal(reselections, 1)
+  const reference = worker.seasonalCatalogReferences(torrent).references.get('1:1')
+  assert.equal(reference.status, 'fetched')
+  assert.equal(readCatalogReference(reference, tvCandidate, tvTarget, torrent).status, 'matched')
 } finally { globalThis.fetch = previousFetch }
 
 console.log('Catalog reference tests passed: hash/URL/MAL binding, negative identities, bounded fetch, runtime mapping, deduplication and stale-run isolation.')

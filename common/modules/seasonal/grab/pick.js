@@ -11,7 +11,7 @@ import { resolveReleaseToTarget } from './resolve.js'
 import { parseEpisodeField } from './episodeField.js'
 import { preferenceRank, compareReleaseCandidates, aliveRank, toRankCandidate, markSupersededVersions } from './rankCandidates.js'
 import { matchesPreferredResolution, resolutionLadder } from './releaseQuality.js'
-import { sizeBand, bytesPerEpisode, episodeMinutesForSize, SIZE_BAND_NAMES, isIdentifiable } from './variety.js'
+import { sizeBand, bytesPerEpisode, episodeMinutesForSize, SIZE_BAND_NAMES, isIdentifiable, deliveryAttemptFamily } from './variety.js'
 import { sortEngineFromSettings, enrichResultScores } from './sortEngine.js'
 import { usenetDownloadReady } from './usenetReady.js'
 import { hydrateCuratedUnknownSizes } from './curatedSize.js'
@@ -136,6 +136,11 @@ export async function hasAcceptableRelease (items, target, settings = getSeasona
       claimedEpisode: !!ledger.isClaimed?.(target.anilistId, target.nextEpisode)
     })
     if (!verdict.ok) continue
+    if (settings.autoGrabSize && SIZE_BAND_NAMES.includes(settings.autoGrabSize)) {
+      const candidate = toRankCandidate(item, parsedForFilter, { target, originalParsed: parsed })
+      const band = sizeBand(bytesPerEpisode(candidate), episodeMinutesForSize(target))
+      if (band !== 'unknown' && SIZE_BAND_NAMES.indexOf(band) > SIZE_BAND_NAMES.indexOf(settings.autoGrabSize)) continue
+    }
     // A row the picker is going to hold must not stop the search. This gate exists to end
     // the cascade early once the episode is in hand, and a closed ladder rung means it is
     // not: stopping here would abandon exactly the later waves that might carry the group
@@ -153,6 +158,13 @@ export async function hasAcceptableRelease (items, target, settings = getSeasona
  * @param {{ isSeenHash?: (h: string) => boolean, isClaimed?: (id: number, ep: number) => boolean, preferDelivery?: 'auto' | 'torrent' | 'usenet' }} [ledger]
  */
 export async function pickAcceptableRelease (items, target, settings = getSeasonalSettings(), ledger = {}) {
+  const seederScrapes = []
+  const result = await pickRelease(items, target, settings, ledger, seederScrapes)
+  if (seederScrapes.length) result.pick = { ...result.pick, seederScrapes }
+  return result
+}
+
+async function pickRelease (items, target, settings, ledger, seederScrapes) {
   /** @type {import('./types.js').GrabEvent[]} */
   const skips = []
   const groups = groupLadder(target, settings)
@@ -430,41 +442,6 @@ export async function pickAcceptableRelease (items, target, settings = getSeason
   accepted.push(...live)
 
   /**
-   * Rank only releases at the chosen resolution — the same gate the displayed list applies.
-   *
-   * The two used to disagree: the modal *filters* on resolution before rendering, while
-   * AutoGrab merely *ranked* by it, so AutoGrab could commit to a row the user could never
-   * see. Measured over 30 shows, that accounted for most of the cases where its pick was
-   * absent from the visible top 10 — it had chosen `[HnY] Bakugan … 854x480` and
-   * `[Some-Stuffs] Evangelion … 2160p`.
-   *
-   * The fallback is a judgement call, stated rather than hidden: when *nothing* matches, a
-   * strict gate would mean downloading nothing at all for shows that simply have no release
-   * at that resolution. Grabbing the best of what exists is the better failure, but it must
-   * be visible — so the reason is recorded on the event rather than left to be inferred from
-   * a surprising filename later.
-   */
-  let resolutionFallback = false
-  let resolutionUsed = preferredRes
-  if (preferredRes) {
-    for (const step of resolutionLadder(preferredRes)) {
-      const atRes = accepted.filter((c) => matchesPreferredResolution(c.title || c.item?.title, c.parseObject || c.parsed, step))
-      if (!atRes.length) continue
-      accepted.length = 0
-      accepted.push(...atRes)
-      resolutionUsed = step
-      resolutionFallback = step !== preferredRes
-      break
-    }
-    // Nothing matched any known resolution — the pool is releases we cannot read a
-    // resolution from at all. Rank them rather than grabbing nothing.
-    if (resolutionUsed === preferredRes && !accepted.some((c) => matchesPreferredResolution(c.title || c.item?.title, c.parseObject || c.parsed, preferredRes))) {
-      resolutionFallback = true
-      resolutionUsed = ''
-    }
-  }
-
-  /**
    * The one gate AutoGrab applies and the modal does not: nothing above the size ceiling.
    *
    * Below, `preferredSizeBand` orders the pool by how close each row sits to the ceiling.
@@ -490,14 +467,23 @@ export async function pickAcceptableRelease (items, target, settings = getSeason
    */
   const sizeCeiling = settings.autoGrabSize || ''
   let overCeiling = 0
-  if (sizeCeiling && SIZE_BAND_NAMES.includes(/** @type {any} */ (sizeCeiling))) {
+  if (accepted.length && sizeCeiling && SIZE_BAND_NAMES.includes(/** @type {any} */ (sizeCeiling))) {
     const minutes = episodeMinutesForSize(target)
     const want = SIZE_BAND_NAMES.indexOf(/** @type {any} */ (sizeCeiling))
     const inBand = accepted.filter((c) => {
       const band = sizeBand(bytesPerEpisode(c), minutes)
       if (band === 'unknown') return true
       const i = SIZE_BAND_NAMES.indexOf(band)
-      return i >= 0 && i <= want
+      const allowed = i >= 0 && i <= want
+      if (!allowed) skips.push({
+        anilistId: target.anilistId, episode: target.nextEpisode, status: 'skipped',
+        reason: 'over_size_band', title: c.item.title, group: c.parsed?.releaseGroup,
+        hash: c.item.infoHash, updatedAt: Date.now(),
+        sizePolicy: { ceiling: sizeCeiling, band, bytes: c.size,
+          bytesPerEpisode: bytesPerEpisode(c), episodesCovered: c.episodesCovered,
+          sizeIsPerFile: !!c.sizeIsPerFile, episodeMinutes: minutes }
+      })
+      return allowed
     })
     overCeiling = accepted.length - inBand.length
     if (!inBand.length) {
@@ -516,13 +502,35 @@ export async function pickAcceptableRelease (items, target, settings = getSeason
     accepted.push(...inBand)
   }
 
+  // Resolution is a preference with an existing fallback ladder. Apply its first
+  // nonempty rung to candidates that satisfy the hard size policy: an oversized
+  // 1080p release must not hide an allowed 720p release. The ceiling is unchanged.
+  let resolutionFallback = false
+  let resolutionUsed = preferredRes
+  if (preferredRes) {
+    for (const step of resolutionLadder(preferredRes)) {
+      const atRes = accepted.filter((c) => matchesPreferredResolution(c.title || c.item?.title, c.parseObject || c.parsed, step))
+      if (!atRes.length) continue
+      accepted.length = 0
+      accepted.push(...atRes)
+      resolutionUsed = step
+      resolutionFallback = step !== preferredRes
+      break
+    }
+    if (resolutionUsed === preferredRes && !accepted.some((c) => matchesPreferredResolution(c.title || c.item?.title, c.parseObject || c.parsed, preferredRes))) {
+      resolutionFallback = true
+      resolutionUsed = ''
+    }
+  }
+
   // Tracker scrape is slow. Skip it when a remaining row already has a live count —
   // Death Note's 202-seed Nyaa row does not need KamiFS scraped beside it. Scrape only
   // when the pool is all blanks, or when every counted row already failed dead /
   // resolution / size and the blanks are the only pick left. Node has no TORRENT client
   // and this is a no-op there.
   if (poolNeedsSeederScrape(accepted)) {
-    await applyScrapedSeeders(accepted, preferredRes, sortEngine)
+    const receipt = await applyScrapedSeeders(accepted, preferredRes, sortEngine, ledger.scrapeSeeders)
+    if (receipt) seederScrapes.push(receipt)
     const deadAfter = accepted.filter((c) => aliveRank(c) === 0)
     for (const c of deadAfter) {
       skips.push({
@@ -594,6 +602,13 @@ export async function pickAcceptableRelease (items, target, settings = getSeason
   // the shared score (weight 320, above SeaDex-best), so this only added a way for
   // AutoGrab to order candidates the modal never would.
   accepted.sort((a, b) => {
+    // After file identity fails, spend the next bounded inspection on a different
+    // release before another codec/checksum variant. All policy, group, resolution
+    // and liveness gates above still apply; deferred variants remain reachable.
+    const familyAttempts = ledger.deliveryAttemptedFamilies
+    const diversity = (familyAttempts?.[deliveryAttemptFamily(a)] || 0) -
+      (familyAttempts?.[deliveryAttemptFamily(b)] || 0)
+    if (diversity) return diversity
     const cmp = compareReleaseCandidates(a, b, {
       trustedFirst,
       sortEngine,
@@ -649,6 +664,8 @@ export async function pickAcceptableRelease (items, target, settings = getSeason
   // is also the only way to check the pick agrees with the list the modal shows.
   const ranked = accepted.slice(0, RANKED_EXPLAIN_ROWS).map((row) => ({
     title: row.item.title,
+    hash: row.item.infoHash,
+    ...(ledger.deliveryAttemptedFamilies ? { priorFamilyAttempts: ledger.deliveryAttemptedFamilies[deliveryAttemptFamily(row)] || 0 } : {}),
     group: row.parsed?.releaseGroup || '',
     seeders: row.seeders,
     trusted: row.trusted,
@@ -686,7 +703,8 @@ export async function pickAcceptableRelease (items, target, settings = getSeason
       matchedEpisode: Number(resolved.episode),
       title: item.title,
       hash: item.infoHash,
-      kind: best.kind
+      kind: best.kind,
+      resolutionUsed: resolutionUsed || 'unknown'
     },
     attempts
   }
@@ -754,24 +772,26 @@ export function poolNeedsSeederScrape (rows) {
  * @param {string} preferredRes
  * @param {import('../types.js').SortEngineSettings} sortEngine
  */
-async function applyScrapedSeeders (accepted, preferredRes, sortEngine) {
+async function applyScrapedSeeders (accepted, preferredRes, sortEngine, scrape) {
   const hashes = accepted
     .filter((c) => c.kind !== 'nzb' && c.seeders == null)
     .map((c) => c.item?.infoHash)
     .filter(Boolean)
   if (!hashes.length) return
-  const counts = await scrapeSeederCounts(hashes)
-  if (!counts.size) return
+  const counts = await scrapeSeederCounts(hashes, { scrape })
+  if (!counts.size) return counts.receipt
   for (const c of accepted) {
     const hash = String(c.item?.infoHash || '').toLowerCase().trim()
     if (!counts.has(hash)) continue
     const n = counts.get(hash)
     c.seeders = n
-    if (c.item) c.item = { ...c.item, seeders: n }
+    // Ranking uses the measurement, while the immutable discovery item retains its source count.
+    if (c.item && counts.receipt) c.item = { ...c.item, seederScrape: counts.receipt }
     enrichResultScores(c, {
       preferredResolution: preferredRes,
       preferredCodecs: sortEngine.preferredCodecs,
       seadex: !!c.seadex
     })
   }
+  return counts.receipt
 }

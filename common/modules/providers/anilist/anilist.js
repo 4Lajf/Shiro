@@ -139,6 +139,7 @@ relations {
       genres,
       isAdult,
       seasonYear,
+      startDate { year },
       episodes,
       title {
         romaji,
@@ -230,6 +231,7 @@ relations {
       genres,
       isAdult,
       seasonYear,
+      startDate { year },
       episodes,
       title {
         romaji,

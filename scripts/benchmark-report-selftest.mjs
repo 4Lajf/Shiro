@@ -55,14 +55,15 @@ import { writeRelationsArtifact } from '../.local/scripts/strict-relations-artif
 import { strictSearchSourceHealth } from '../.local/scripts/strict-autograb-transport.mjs'
 import { toTorrentFile } from 'parse-torrent'
 import bencode from 'bencode'
-import { CATALOG_REFERENCE_VERSION } from '../common/modules/seasonal/grab/catalogReference.js'
+import { CATALOG_REFERENCE_VERSION, ANIMETOSHO_CATALOG_REFERENCE_VERSION, animetoshoCatalogReferenceUrl } from '../common/modules/seasonal/grab/catalogReference.js'
+import { createBenchmarkSubset } from './benchmark-scope.mjs'
 
 const here = path.dirname(fileURLToPath(import.meta.url))
-const reportPath = path.join(here, 'seasonal-benchmark-report.mjs')
+const reportPath = process.env.SHIRU_REPORT_PATH ? path.resolve(process.env.SHIRU_REPORT_PATH) : path.join(here, 'seasonal-benchmark-report.mjs')
 const STRICT_SCOPE = 'episode_one_catalog_stress_replay_v1'
 const STRICT_POLICY_PROFILE = 'all_content_serial_picker_v1'
 const STRICT_REPLAY_VERSION = 'strict-autograb-replay-v8'
-const STRICT_TRANSPORT_VERSION = 'strict-autograb-transport-v7'
+const STRICT_TRANSPORT_VERSION = 'strict-autograb-transport-v8'
 const STRICT_SOURCE_HEALTH_VERSION = 'strict-search-source-health-v1'
 const STRICT_RUNTIME_INPUTS_VERSION = 'strict_runtime_inputs_v2'
 const STRICT_RUNTIME_INPUT_MAX_RESPONSE_BYTES = 12 * 1024 * 1024
@@ -127,7 +128,7 @@ function fixtureRelationsSourceText () {
   return `${lines.join('\n')}\n`
 }
 
-function strictPolicy () {
+function strictPolicy (profileVersion = STRICT_POLICY_PROFILE) {
   const settings = JSON.parse(JSON.stringify({
     ...DEFAULT_SEASONAL,
     enabled: true,
@@ -140,7 +141,7 @@ function strictPolicy () {
   }))
   const policy = {
     mode: 'catalog_stress_picker_replay',
-    profileVersion: STRICT_POLICY_PROFILE,
+    profileVersion,
     workload: {
       kind: 'synthetic_catalog_stress',
       targetEpisode: 1,
@@ -183,13 +184,13 @@ function strictRunManifest (libraryPath, policy = strictPolicy(), runtimeClock =
   const immutable = {
     version: 'benchmark-run-v9',
     scope: STRICT_SCOPE,
-    strictAutograbProfileVersion: STRICT_POLICY_PROFILE,
+    strictAutograbProfileVersion: policy.profileVersion,
     strictAutograbReplayVersion: STRICT_REPLAY_VERSION,
     strictAutograbTransportVersion: STRICT_TRANSPORT_VERSION,
     strictAutograbDeliveryScope: 'fresh_isolated_streamed_stage_v1',
     strictAutograbPolicy: policy,
     runtimeClock,
-    targetBuilderVersion: 'audit-target-v12',
+    targetBuilderVersion: 'audit-target-v13',
     targetEvidenceVersion: 'benchmark-target-evidence-v9',
     library: { sha256: librarySha256, entries: library.entries.length, schemaVersion: library.schemaVersion },
     // The ordinary report checks this source shape only with --require-current-source.
@@ -470,7 +471,7 @@ function fixtureTargetSnapshot () {
     }
   }
   const target = {
-    builderVersion: 'audit-target-v12',
+    builderVersion: 'audit-target-v13',
     anilistId: 1,
     collidedAliasKeys: [],
     displayTitle: 'Example Saga Season 2',
@@ -642,7 +643,7 @@ function fixtureRuntimeExtraTargetSnapshot () {
     }
   }
   const target = {
-    builderVersion: 'audit-target-v12',
+    builderVersion: 'audit-target-v13',
     anilistId: 1,
     collidedAliasKeys: [],
     displayTitle: 'Example Saga OVA',
@@ -774,7 +775,8 @@ function bindAniDbTitleMutation (row, after = 42) {
     host: 'animetosho',
     transportMethod: 'searchAnimetosho',
     url: 'https://feed.animetosho.xyz/json?q=Example',
-    request: { payload: { route: 'title', title: 'Example Saga Season 2', episode: 1 }, options: {} },
+    request: { payload: { route: 'title', title: 'Example Saga Season 2', episode: 1 },
+      options: { deadlineAt: Date.parse(base.startedAt) + 15_000 } },
     responseFacts: { anidbAid: after }
   }
   transport.requests.push(request)
@@ -884,7 +886,8 @@ function bindSeadexCandidate (row, { sourceAnilistId = 1, requestTargetId = 1, d
   const makeRequest = () => {
     const request = JSON.parse(JSON.stringify(transport.requests[0]))
     request.id = transport.requests.length + 1
-    request.host = 'seadex'
+    // globalFetch records the URL hostname, unlike named provider bridge calls.
+    request.host = 'releases.moe'
     request.method = 'GET'
     request.transportMethod = 'globalFetch'
     request.url = `https://releases.moe/api/collections/entries/records?expand=trs&filter=alID=${requestTargetId}&perPage=50`
@@ -1503,6 +1506,20 @@ function fixtureCatalogMovieTargetSnapshot () {
   return target
 }
 
+function fixtureSourceCatalogTargetSnapshot () {
+  const target = JSON.parse(JSON.stringify(fixtureTargetSnapshot()).replaceAll('Example Saga', 'Arbor'))
+  const evidence = target.targetEvidence
+  const mappings = evidence.aniZipMapping
+  mappings.mappings.anidb_id = 42
+  const { searchPriority, matchTitles } = collectTitleSources(evidence.media, {}, { mappingTitles: [], localeTitleKeys: [] })
+  const expanded = expandTitleVariants(matchTitles, { forSearch: searchPriority, seasonHint: target.seasonHint })
+  Object.assign(target, { anidbAid: 42, titles: expanded.titles, searchQueries: expanded.searchQueries,
+    searchPriority, mappingSha256: sha256(JSON.stringify(mappings)) })
+  evidence.aniZipMappingFetch = targetMappingFetchReceipt(1, mappings)
+  rehashTargetEvidence(target)
+  return target
+}
+
 function reportFileProof (tamper, opts = {}) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'shiru-benchmark-file-proof-'))
   try {
@@ -1510,7 +1527,8 @@ function reportFileProof (tamper, opts = {}) {
       ? fixtureRuntimeExtraTargetSnapshot()
       : opts.runtimeProofRelationTruncation
         ? fixtureRuntimeProofRelationTruncationTargetSnapshot()
-        : opts.catalogMovie ? fixtureCatalogMovieTargetSnapshot() : fixtureTargetSnapshot()
+        : opts.catalogMovie ? fixtureCatalogMovieTargetSnapshot()
+          : opts.sourceCatalog ? fixtureSourceCatalogTargetSnapshot() : fixtureTargetSnapshot()
     if (opts.topMalLibrary) {
       target.listStatus = 'PLANNING'
       target.progress = 0
@@ -1533,12 +1551,14 @@ function reportFileProof (tamper, opts = {}) {
     fs.writeFileSync(libraryPath, JSON.stringify(library, null, 2))
     const torrentName = opts.runtimeExtraTarget
       ? '[Group] Example Saga OVA Season 2 [1080p]'
-      : opts.catalogMovie ? '[Group] Kimi no Na wa. [1080p]' : '[Group] Example Saga Season 2 [1080p]'
+      : opts.catalogMovie ? '[Group] Kimi no Na wa. [1080p]'
+        : opts.sourceCatalog ? '[Group] Arbor Season 2 [1080p]' : '[Group] Example Saga Season 2 [1080p]'
     const primaryFileName = opts.runtimeExtraTarget
       ? 'Example Saga OVA - 01.mkv'
       : opts.multipleExplicitRuntimeFiles
         ? 'Example Saga S02 - 01 [1080p].mkv'
-        : opts.catalogMovie ? '[Group] Kimi no Na wa..mkv' : 'Example Saga S02 - 01.mkv'
+        : opts.catalogMovie ? '[Group] Kimi no Na wa..mkv'
+          : opts.sourceCatalog ? 'Arbor S02 - 01.mkv' : 'Example Saga S02 - 01.mkv'
     const torrentFiles = opts.legacyWorkerFileHashCollision
       ? [{
           length: 700_000_000,
@@ -1584,7 +1604,8 @@ function reportFileProof (tamper, opts = {}) {
     const selected = {
       title: opts.runtimeExtraTarget
         ? '[Group] Example Saga OVA Season 2 - 01 [1080p]'
-        : opts.catalogMovie ? '[Group] Your Name. (Dual Audio) (BD 1080p) | Kimi no Na wa. (v2)' : '[Group] Example Saga S02E01 [1080p]',
+        : opts.catalogMovie ? '[Group] Your Name. (Dual Audio) (BD 1080p) | Kimi no Na wa. (v2)'
+          : opts.sourceCatalog ? '[Group] Arbor S02E01 [1080p]' : '[Group] Example Saga S02E01 [1080p]',
       infoHash,
       guid: opts.catalogMovie ? 'https://nyaa.si/view/1426521' : infoHash,
       link: 'https://example.test/download/1.torrent',
@@ -1666,8 +1687,11 @@ function reportFileProof (tamper, opts = {}) {
     }
     const referenceHtml = `<div>Info hash:</div><div><kbd>${infoHash}</kbd></div><a href="/download/1426521.torrent">Torrent</a>` +
       '<div id="torrent-description">[Kimi no Na wa.](https://myanimelist.net/anime/32281/Kimi_no_Na_wa)</div>'
+    const sourceJson = JSON.stringify({ info_hash: infoHash, anidb_aid: opts.sourceCatalogUnassigned ? null : 42, title: selected.title })
     const catalogReference = opts.catalogMovie ? { version: CATALOG_REFERENCE_VERSION, url: selected.guid,
-      status: 'fetched', html: referenceHtml, sha256: sha256(referenceHtml) } : null
+      status: 'fetched', html: referenceHtml, sha256: sha256(referenceHtml) }
+      : opts.sourceCatalog ? { version: ANIMETOSHO_CATALOG_REFERENCE_VERSION,
+          url: animetoshoCatalogReferenceUrl(selected), status: 'fetched', json: sourceJson, sha256: sha256(sourceJson) } : null
     const delivery = seasonalManifestDeliverySelection(target, selected.title, torrentManifest, {
       candidateGuid: selected.guid,
       catalogReference,
@@ -1743,10 +1767,12 @@ function reportFileProof (tamper, opts = {}) {
           matchedEpisode: 1,
           title: selected.title,
           hash: infoHash,
-          kind: 'torrent'
+          kind: 'torrent',
+          resolutionUsed: '1080'
         },
         ranked: [{
           title: selected.title,
+          hash: infoHash,
           group: 'Group',
           seeders: 10,
           trusted: false,
@@ -1763,7 +1789,102 @@ function reportFileProof (tamper, opts = {}) {
       selectedFileVerification: fileRecord
     }
     const candidatePool = [candidateInput]
-    const policy = strictPolicy()
+    const policy = strictPolicy(opts.v5Profile ? 'all_content_verified_selection_v5' : opts.seederProfile ? 'all_content_verified_selection_v4' : opts.verifiedDelivery ? opts.verifiedSix ? 'all_content_verified_selection_v3' : 'all_content_verified_selection_v2' : STRICT_POLICY_PROFILE)
+    if (opts.verifiedDelivery) {
+      selection.policy = policy.profileVersion
+      selection.deliverySelection = {
+        version: opts.v5Profile ? 'verified-selection-v4' : opts.seederProfile ? 'verified-selection-v3' : opts.verifiedSix ? 'verified-selection-v2' : 'verified-selection-v1', initialSelectedCandidateIndex: 0,
+        attempts: [{ selected: structuredClone(selected), selectedCandidateIndex: 0, pick: structuredClone(selection.pick),
+          skips: [], selectedFileVerification: structuredClone(fileRecord), decision: 'accepted', reason: 'verified_delivery' }],
+        finalAttemptIndex: 0, reason: 'verified_delivery'
+      }
+    }
+    let initialSelection = selection
+    if (opts.verifiedRetry) {
+      const rejectedAttempts = []
+      const rejectedCount = opts.verifiedRetryCount || 1
+      for (let index = 0; index < rejectedCount; index++) {
+        const unsafeInfo = bencode.decode(rawTorrent).info
+        const executable = `install-${index}.exe`
+        unsafeInfo.files.push({ length: 1, path: [Buffer.from(executable)] })
+        const unsafeTorrent = toTorrentFile({ info: unsafeInfo })
+        const unsafeHash = createHash('sha1').update(bencode.encode(unsafeInfo)).digest('hex')
+        const first = JSON.parse(JSON.stringify(selection.deliverySelection.attempts[0]).replaceAll(infoHash, unsafeHash))
+        first.selectedCandidateIndex = index
+        first.selected.seeders = 20 + rejectedCount - index
+        first.selected.strictCandidateInput.seeders = first.selected.seeders
+        first.pick.ranked[0].seeders = first.selected.seeders
+        const record = first.selectedFileVerification
+        record.manifest.files.push({ path: `${torrentName}/${executable}`, length: 1 })
+        record.manifestSha256 = sha256(JSON.stringify(record.manifest))
+        record.torrentSha256 = sha256(unsafeTorrent)
+        record.torrentBytes = unsafeTorrent.byteLength
+        record.torrentEvidencePath = `selected-torrent-metadata/${unsafeHash}-${record.torrentSha256}.torrent`
+        fs.writeFileSync(path.join(dir, ...record.torrentEvidencePath.split('/')), unsafeTorrent)
+        const unsafeDelivery = seasonalManifestDeliverySelection(target, first.selected.title, record.manifest, { candidateGuid: first.selected.guid, resolvedEpisode: first.selected.matchedEpisode })
+        Object.assign(record, { deliveryPlan: unsafeDelivery.deliveryPlan, deliverySelectedFileIndexes: unsafeDelivery.selectedFileIndexes,
+          deliveryWholePackFallback: unsafeDelivery.wholePackFallback, deliveryUsedFileIndexHint: !!unsafeDelivery.usedFileIndexHint,
+          deliveryFileIndexHintStatus: unsafeDelivery.fileIndexHintStatus || null,
+          verification: verifyBenchmarkTorrentManifest(first.selected, target, record.manifest, unsafeDelivery) })
+        first.decision = 'rejected'
+        first.reason = 'unsafe_torrent'
+        rejectedAttempts.push(first)
+      }
+      candidatePool.unshift(...rejectedAttempts.map(attempt => attempt.selected.strictCandidateInput))
+      selection.selectedCandidateIndex = rejectedCount
+      selection.deliverySelection.attempts[0].selectedCandidateIndex = rejectedCount
+      selection.deliverySelection.attempts.unshift(...rejectedAttempts)
+      selection.deliverySelection.finalAttemptIndex = rejectedCount
+      initialSelection = { ...selection, ...rejectedAttempts[0] }
+    }
+    if (opts.verifiedAllRejected) {
+      selection.deliverySelection.attempts[0].decision = 'rejected'
+      selection.deliverySelection.attempts[0].reason = 'unsafe_torrent'
+      selection.deliverySelection.finalAttemptIndex = null
+      selection.deliverySelection.reason = 'candidate_pool_exhausted'
+      initialSelection = { ...selection, ok: true, reason: null }
+      selection.ok = false
+      selection.reason = 'candidate_pool_exhausted'
+    }
+    if (opts.seederProfile) {
+      selection.deliverySelection.terminalPick = null
+      const receiptFor = (value, count) => {
+        const hashes = (Array.isArray(value) ? value : [value]).sort()
+        const body = bencode.encode({ files: Object.fromEntries(hashes.map(hash => [hash, count == null ? {} : { complete: count }])) })
+        const startedAt = '2026-09-01T00:00:02.000Z'
+        const finishedAt = '2026-09-01T00:00:02.100Z'
+        const endpoint = 'http://nyaa.tracker.wf:7777/scrape'
+        return { version: 'seeder-scrape-v1', hashes, endpoint, budgetMs: 8000, startedAt, finishedAt,
+          requests: [{ hashes, url: `${endpoint}?${hashes.map(hash => `info_hash=${hash.match(/../g).map(byte => `%${byte.toUpperCase()}`).join('')}`).join('&')}`,
+            startedAt, finishedAt, status: 'fetched', httpStatus: 200,
+            bodyBase64: Buffer.from(body).toString('base64'), bodySha256: sha256(body), reason: null }] }
+      }
+      const winner = selection.deliverySelection.attempts.at(-1)
+      selected.seeders = candidateInput.seeders = selected.strictCandidateInput.seeders = null
+      winner.selected.seeders = winner.selected.strictCandidateInput.seeders = null
+      selection.pick.ranked[0].seeders = winner.pick.ranked[0].seeders = null
+      const count = opts.seederUnknown ? null : 7
+      fileRecord.seederScrape = receiptFor(infoHash, count)
+      winner.selectedFileVerification.seederScrape = structuredClone(fileRecord.seederScrape)
+      selection.pick.seederScrapes = winner.pick.seederScrapes = [structuredClone(fileRecord.seederScrape)]
+      // The production picker projects a validated tracker measurement into its ranked
+      // winner while preserving the original listing's unknown count. Keep that distinction
+      // in the fixture so the report can verify both fields against the raw receipt.
+      if (count != null) selection.pick.ranked[0].seeders = winner.pick.ranked[0].seeders = count
+      selection.operationalFinality = count == null
+        ? { verdict: 'unproven', reason: 'node_seeder_scrape_unavailable', seeders: null, productionBehavior: 'scrape_then_maybe_repick' }
+        : { verdict: 'verified_tracker_seeders', reason: 'tracker_measured_live_seeders', seeders: count }
+      if (opts.seederZeroFirst) {
+        const first = selection.deliverySelection.attempts[0]
+        first.selectedFileVerification = { fetchReason: 'no_seeders', verification: { verdict: 'unavailable' }, seederScrape: receiptFor(first.selected.infoHash, 0) }
+        first.decision = 'rejected'
+        first.reason = 'dead_swarm'
+        first.selected.seeders = first.selected.strictCandidateInput.seeders = null
+        first.pick.ranked[0].seeders = null
+        candidatePool[0].seeders = null
+        first.pick.seederScrapes = [receiptFor(candidatePool.map(candidate => candidate.infoHash), null)]
+      }
+    }
     const row = {
       id: 1,
       benchmarkScope: STRICT_SCOPE,
@@ -1771,10 +1892,62 @@ function reportFileProof (tamper, opts = {}) {
       episode: 1,
       targetSnapshot: target,
       productionSelection: selection,
-      strictReplay: strictReplay(selection, candidatePool),
+      strictReplay: strictReplay(initialSelection, candidatePool),
       status: 'ok'
     }
+    if (opts.verifiedRetry) row.strictReplay.transport.requests[0].parsedItemCount = candidatePool.length
+    if (opts.seederProfile) {
+      const transport = row.strictReplay.transport
+      transport.meta = { ...transport.meta, profileVersion: policy.profileVersion }
+      const receipt = row.strictReplay.cascade.pick.seederScrapes[0]
+      const request = receipt.requests[0]
+      const trace = structuredClone(transport.requests[1])
+      Object.assign(trace, { id: 3, host: 'nyaa.tracker.wf', url: request.url,
+        runtimeInput: { kind: 'seeder_scrape', binding: 'strict_cascade_run', runId: transport.runId },
+        request: { payload: { inputKind: 'seeder_scrape', caller: 'globalThis.fetch' }, options: {} },
+        startedAt: request.startedAt, finishedAt: request.finishedAt, durationMs: 100,
+        byteLength: Buffer.from(request.bodyBase64, 'base64').length, sha256: request.bodySha256 })
+      Object.assign(trace.attempts[0], { startedAt: trace.startedAt, finishedAt: trace.finishedAt, durationMs: 100,
+        byteLength: trace.byteLength, sha256: trace.sha256 })
+      if (opts.seederPreflight) {
+        const preflightReceipt = structuredClone(receipt)
+        preflightReceipt.startedAt = '2026-09-01T00:00:01.500Z'
+        preflightReceipt.finishedAt = '2026-09-01T00:00:01.600Z'
+        Object.assign(preflightReceipt.requests[0], { startedAt: preflightReceipt.startedAt, finishedAt: preflightReceipt.finishedAt })
+        row.strictReplay.cascade.debug.waveEGate.seederScrapes = [preflightReceipt]
+        const preflightTrace = structuredClone(trace)
+        Object.assign(preflightTrace, { startedAt: preflightReceipt.startedAt, finishedAt: preflightReceipt.finishedAt })
+        Object.assign(preflightTrace.attempts[0], { startedAt: preflightReceipt.startedAt, finishedAt: preflightReceipt.finishedAt })
+        transport.requests.push(preflightTrace)
+        transport.runtimeInputs.requestIds.push(3)
+        trace.id = 4
+      }
+      transport.requests.push(trace)
+      transport.runtimeInputs.requestIds.push(trace.id)
+      transport.endedAt = request.finishedAt
+      transport.sourceHealth = strictSearchSourceHealth(transport)
+    }
+    if (opts.degradedSource) {
+      const transport = row.strictReplay.transport
+      const failed = structuredClone(transport.requests[0])
+      Object.assign(failed, { id: transport.requests.length + 1, host: 'tokyotosho', transportMethod: 'searchTokyoTosho',
+        url: 'https://www.tokyotosho.info/rss.php?terms=Example&type=1', parsedItemCount: 0,
+        status: 500, error: 'HTTP 500', ok: false, retryPolicy: { kind: 'no_retry', retries: 0, baseDelayMs: 0 } })
+      Object.assign(failed.attempts[0], { maxAttempts: 1, status: 500, error: 'HTTP 500', ok: false, retryable: true })
+      transport.requests.push(failed)
+      transport.sourceHealth = strictSearchSourceHealth(transport)
+      selection.sourceDeliveryHealth = { version: 'source-delivery-health-v1', verdict: 'optional_source_degraded', discoveryComplete: false,
+        failures: transport.sourceHealth.failures, fileProven: true, measuredSeeders: true }
+    }
     const manifest = strictRunManifest(libraryPath, policy)
+    if (opts.tvSubset) {
+      const subset = createBenchmarkSubset(fs.readFileSync(libraryPath), 'TV')
+      const subsetBytes = JSON.stringify(subset)
+      fs.writeFileSync(path.join(dir, 'benchmark-subset.json'), subsetBytes)
+      manifest.subset = { version: subset.version, format: subset.format, sha256: sha256(subsetBytes), count: subset.count, sourceLibrarySha256: subset.sourceLibrarySha256 }
+      const { fingerprint, ...immutable } = manifest
+      manifest.fingerprint = sha256(JSON.stringify(immutable))
+    }
     row.runManifestFingerprint = manifest.fingerprint
     attachStrictRuntimeArtifacts(row, dir, manifest)
     if (tamper) tamper({ row, dir, manifest, library })
@@ -1788,6 +1961,7 @@ function reportFileProof (tamper, opts = {}) {
     const outPath = path.join(dir, 'report.json')
     if (opts.preexistingOutput != null) fs.writeFileSync(outPath, String(opts.preexistingOutput))
     const reportArgs = [reportPath, '--dir', dir, '--out', outPath]
+    if (opts.tvSubset) reportArgs.push('--format', 'TV')
     if (opts.requireCurrentSource) reportArgs.push('--require-current-source')
     else if (!opts.useDefaultSourceMode) reportArgs.push('--allow-stale-source')
     if (opts.requireMalUniverse) {
@@ -1825,6 +1999,145 @@ function reportFileProof (tamper, opts = {}) {
 
 console.log('benchmark report evidence checks')
 
+function checkMetadataLedgerEvidence () {
+  const unavailableMagnet = (row, dir) => {
+    installRetryableEidMagnetFallback(row, dir, retryable503Receipts())
+    const selection = row.productionSelection
+    const record = selection.selectedFileVerification
+    const attempt = record.metadataResolver.attempts.at(-1)
+    Object.assign(attempt, { status: 'unavailable', reason: 'magnet_metadata_timeout_no_peers', peers: 0 })
+    Object.assign(record, { fetchStatus: attempt.status, fetchReason: attempt.reason,
+      manifest: null, manifestSha256: null, torrentEvidencePath: null, torrentSha256: null,
+      torrentBytes: null, verification: { verdict: 'unavailable' } })
+    selection.selectedFileManifestAvailable = false
+    row.status = 'unproven_metadata_failure'
+    row.missClass = 'metadata_failure_retryable'
+  }
+  const magnet = reportFileProof(({ row, dir }) => unavailableMagnet(row, dir))
+  check('bounded magnet timeout does not require an HTTP retry ledger',
+    !magnet.integrity.selectedMetadataResolverInvalidIds.includes(1))
+  check('magnet timeout still has no verified file evidence',
+    magnet.counts.certifiedSelections === 0 && magnet.counts.unprovenMetadataFailures === 1)
+  const missingHttp = reportFileProof(({ row, dir }) => {
+    unavailableMagnet(row, dir)
+    Object.assign(row.productionSelection.selectedFileVerification.metadataResolver.attempts[0],
+      { status: 'unavailable', reason: 'torrent_metadata_timeout:8000ms' })
+  })
+  check('an actual HTTP timeout without retry receipts remains invalid',
+    missingHttp.integrity.selectedMetadataResolverInvalidIds.includes(1) &&
+    missingHttp.integrity.selectedMetadataResolverIssues['1'].includes('selected_metadata_http_attempts_missing_for_retryable_outcome'))
+  const invalidBudget = reportFileProof(({ row, dir }) => {
+    unavailableMagnet(row, dir)
+    row.productionSelection.selectedFileVerification.metadataResolver.budgetMs = 1
+  })
+  check('magnet timeout still requires the exact bounded resolver receipt',
+    invalidBudget.integrity.selectedMetadataResolverInvalidIds.includes(1))
+}
+if (process.argv.includes('--metadata-ledger-only')) {
+  checkMetadataLedgerEvidence()
+  console.log(`${passed} metadata ledger evidence checks passed`)
+  process.exit(failures.length ? 1 : 0)
+}
+
+if (process.argv.includes('--tv-remediation-only')) {
+  const opts = { v5Profile: true, verifiedDelivery: true, seederProfile: true }
+  const positive = reportFileProof(null, opts)
+  if (positive.counts.certifiedSelections !== 1) console.log(JSON.stringify(positive.integrity))
+  check('v5 exact tracker and file evidence certifies', positive.counts.certifiedSelections === 1)
+  check('v5 retains separate availability proof', positive.counts.selectedAvailabilityVerified === 1)
+  const degraded = reportFileProof(null, { ...opts, degradedSource: true })
+  if (degraded.counts.certifiedSelections !== 1) console.log(JSON.stringify(degraded.integrity))
+  check('optional provider outage retains independently proven v5 delivery', degraded.counts.certifiedSelections === 1 && degraded.counts.optionalSourceDegraded === 1)
+  check('degraded source cannot certify absent file evidence', reportFileProof(({ row }) => {
+    delete row.productionSelection.selectedFileVerification
+  }, { ...opts, degradedSource: true }).counts.certifiedSelections === 0)
+  check('degraded source cannot certify unmeasured availability', reportFileProof(({ row }) => {
+    row.productionSelection.operationalFinality.seeders = null
+  }, { ...opts, degradedSource: true }).counts.certifiedSelections === 0)
+  check('degraded source receipt is independently recomputed', reportFileProof(({ row }) => {
+    row.productionSelection.sourceDeliveryHealth.fileProven = false
+  }, { ...opts, degradedSource: true }).integrity.sourceHealthMismatchIds.includes(1))
+  check('malformed source trace cannot use optional degradation', reportFileProof(({ row }) => {
+    row.strictReplay.transport.sourceHealth.failures = []
+  }, { ...opts, degradedSource: true }).counts.certifiedSelections === 0)
+  const subset = reportFileProof(null, { ...opts, tvSubset: true })
+  check('sealed TV subset preserves full-library evidence and certifies', subset.counts.certifiedSelections === 1 && subset.cohort.format === 'TV' && subset.cohort.entries === 1)
+  const tampered = reportFileProof(({ dir }) => {
+    const file = path.join(dir, 'benchmark-subset.json')
+    const subset = JSON.parse(fs.readFileSync(file)); subset.ids = []
+    fs.writeFileSync(file, JSON.stringify(subset))
+  }, { ...opts, tvSubset: true, expectProcessFailure: true })
+  check('subset omissions are rejected before publishing', tampered.status === 1 && !tampered.outputExists)
+  console.log(`${passed} TV remediation evidence checks passed`)
+  process.exit(failures.length ? 1 : 0)
+}
+
+function checkSeederProfileEvidence () {
+  const opts = { verifiedDelivery: true, seederProfile: true }
+  const diagnostics = report => Object.fromEntries(Object.entries(report.integrity).filter(([, value]) =>
+    Array.isArray(value) ? value.length : value && (typeof value !== 'object' || Object.keys(value).length)))
+  const positive = reportFileProof(null, opts)
+  if (positive.counts.certifiedSelections !== 1) console.log('Seeder profile diagnostics:', JSON.stringify(diagnostics(positive)))
+  check('v4 raw tracker measurement certifies an originally unknown source count', positive.counts.certifiedSelections === 1)
+  check('v4 binds distinct preliminary and final picker scrape calls',
+    reportFileProof(null, { ...opts, seederPreflight: true }).counts.certifiedSelections === 1)
+  check('v4 refuses an omitted preliminary picker scrape receipt', reportFileProof(({ row }) => {
+    delete row.strictReplay.cascade.debug.waveEGate.seederScrapes
+  }, { ...opts, seederPreflight: true }).counts.certifiedSelections === 0)
+  const zero = reportFileProof(null, { ...opts, verifiedRetry: true, seederZeroFirst: true })
+  if (zero.counts.certifiedSelections !== 1) console.log('Zero-swarm diagnostics:', JSON.stringify(diagnostics(zero)))
+  check('v4 measured zero records dead_swarm before a verified repick', zero.counts.certifiedSelections === 1)
+  const unknown = reportFileProof(null, { ...opts, seederUnknown: true })
+  check('v4 omitted tracker complete field remains unproven', unknown.counts.certifiedSelections === 0 &&
+    unknown.integrity.selectedOperationalFinalityUnprovenIds.includes(1) &&
+    unknown.integrity.strictPickerReplayMismatchIds.length === 0 && unknown.integrity.strictPickerReplayUnprovenIds.length === 0)
+  for (const [label, mutate] of [
+    ['changed raw response digest', r => { r.requests[0].bodySha256 = '0'.repeat(64) }],
+    ['changed requested hash', r => { r.hashes[0] = 'b'.repeat(40) }],
+    ['changed tracker URL', r => { r.requests[0].url = 'https://example.test/scrape' }],
+    ['omitted request receipt', r => { r.requests.pop() }],
+    ['extra request receipt', r => { r.requests.push(structuredClone(r.requests[0])) }]
+  ]) {
+    check(`v4 refuses ${label}`, reportFileProof(({ row }) => {
+      const selection = row.productionSelection
+      mutate(selection.selectedFileVerification.seederScrape)
+      selection.deliverySelection.attempts[0].selectedFileVerification.seederScrape = structuredClone(selection.selectedFileVerification.seederScrape)
+    }, opts).counts.certifiedSelections === 0)
+  }
+  for (const [label, mutate] of [
+    ['missing terminal pick field', d => { delete d.terminalPick }],
+    ['extra terminal picker receipt after acceptance', d => { d.terminalPick = structuredClone(d.attempts[0].pick) }],
+    ['omitted attempt receipt', d => { d.attempts = [] }],
+    ['extra attempt receipt after acceptance', d => { d.attempts.push(structuredClone(d.attempts[0])) }]
+  ]) check(`v4 refuses ${label}`, reportFileProof(({ row }) => mutate(row.productionSelection.deliverySelection), opts).counts.certifiedSelections === 0)
+  for (const [label, mutate] of [
+    ['omitted initial picker scrape', pick => { delete pick.seederScrapes }],
+    ['unused extra initial picker scrape', pick => { pick.seederScrapes.push(structuredClone(pick.seederScrapes[0])) }]
+  ]) check(`v4 refuses ${label}`, reportFileProof(({ row }) => {
+    mutate(row.strictReplay.cascade.pick)
+    row.productionSelection.pick = structuredClone(row.strictReplay.cascade.pick)
+    row.productionSelection.deliverySelection.attempts[0].pick = structuredClone(row.strictReplay.cascade.pick)
+  }, opts).counts.certifiedSelections === 0)
+}
+
+if (process.argv.includes('--seeder-profile-only')) {
+  checkSeederProfileEvidence()
+  console.log(`${passed} seeder profile evidence checks passed`)
+  process.exit(failures.length ? 1 : 0)
+}
+
+if (process.argv.includes('--year-only')) {
+  checkPremiereYearEvidence()
+  console.log(`${passed} year evidence checks passed`)
+  process.exit(failures.length ? 1 : 0)
+}
+
+if (process.argv.includes('--host-deadline-only')) {
+  checkHostDeadlineEvidence()
+  console.log(`${passed} host deadline evidence checks passed`)
+  process.exit(failures.length ? 1 : 0)
+}
+
 const catalogReport = reportFileProof(null, { catalogMovie: true })
 if (!catalogReport.frozenEvidenceReady) console.log('Catalog fixture diagnostics:', JSON.stringify(catalogReport.integrity))
 check('a hash-bound MAL description resolves a shared movie alias through report and worker replay', catalogReport.frozenEvidenceReady === true)
@@ -1849,6 +2162,35 @@ check('a forged target MAL id is checked against frozen catalog metadata', repor
 check('removing catalog evidence cannot leave a shared-alias movie certified', reportFileProof(({ row }) => {
   delete row.productionSelection.selectedFileVerification.catalogReference
 }, { catalogMovie: true }).frozenEvidenceReady === false)
+
+const sourceCatalogReport = reportFileProof(null, { sourceCatalog: true })
+const unassignedSourceReport = reportFileProof(null, { sourceCatalog: true, sourceCatalogUnassigned: true })
+check('an explicitly unassigned catalog ID remains unproven without claiming malformed evidence',
+  unassignedSourceReport.frozenEvidenceReady === false &&
+  unassignedSourceReport.integrity.selectedFileVerificationReplayMismatchIds.length === 0)
+if (!sourceCatalogReport.frozenEvidenceReady) console.log('Source catalog diagnostics:', JSON.stringify(sourceCatalogReport.integrity))
+check('an exact-hash AniDB source reference proves a short TV alias through report and worker replay',
+  sourceCatalogReport.frozenEvidenceReady === true)
+check('source-reference bytes cannot change without their retained digest', reportFileProof(({ row }) => {
+  row.productionSelection.selectedFileVerification.catalogReference.json += ' '
+}, { sourceCatalog: true }).integrity.selectedFileVerificationReplayMismatchIds.includes(1))
+for (const [field, value] of [['anidb_aid', 99], ['info_hash', 'b'.repeat(40)]]) {
+  check(`a rehashed source reference with a different ${field} cannot certify`, reportFileProof(({ row }) => {
+    const reference = row.productionSelection.selectedFileVerification.catalogReference
+    reference.json = JSON.stringify({ ...JSON.parse(reference.json), [field]: value })
+    reference.sha256 = sha256(reference.json)
+  }, { sourceCatalog: true }).frozenEvidenceReady === false)
+}
+check('the source reference must use its exact hash endpoint', reportFileProof(({ row }) => {
+  row.productionSelection.selectedFileVerification.catalogReference.url += '&id=42'
+}, { sourceCatalog: true }).integrity.selectedFileVerificationReplayMismatchIds.includes(1))
+check('target AniDB identity is independently reconstructed from frozen mapping evidence', reportFileProof(({ row }) => {
+  row.targetSnapshot.anidbAid = 99
+  rehashTargetEvidence(row.targetSnapshot)
+}, { sourceCatalog: true }).frozenEvidenceReady === false)
+check('removing source identity proof cannot leave the short TV alias certified', reportFileProof(({ row }) => {
+  delete row.productionSelection.selectedFileVerification.catalogReference
+}, { sourceCatalog: true }).frozenEvidenceReady === false)
 
 if (process.argv.includes('--catalog-only')) {
   if (failures.length) console.error(failures.join('\n'))
@@ -2505,6 +2847,84 @@ check('the top-level transport result must bind its final attempt',
     row.strictReplay.transport.requests[0].attempts[0].sha256 = 'a'.repeat(64)
   }).integrity.strictReplayTransportMismatchIds.includes(1))
 
+function hostDeadlineReport (kind = 'active', mutate) {
+  return reportFileProof(({ row }) => {
+    const transport = row.strictReplay.transport
+    const base = transport.requests[0]
+    const start = Date.parse(base.startedAt)
+    const deadline = start + 500
+    const synthetic = kind !== 'active'
+    const attempt = {
+      ...base.attempts[0],
+      attempt: kind === 'retry' ? 2 : 1,
+      maxAttempts: kind === 'retry' ? 3 : 1,
+      startedAt: new Date(synthetic ? deadline : start).toISOString(),
+      finishedAt: new Date(synthetic ? deadline : start + 1000).toISOString(),
+      durationMs: synthetic ? 0 : 1000,
+      status: null, byteLength: null, sha256: null,
+      ok: false, timeout: true, error: 'host_deadline_aborted',
+      retryable: false, retryDelayMs: null,
+      ...(synthetic ? { terminal: 'host_deadline_aborted' } : {})
+    }
+    const attempts = kind === 'retry' ? [{
+      ...base.attempts[0], attempt: 1, maxAttempts: 3,
+      finishedAt: new Date(start + 100).toISOString(), durationMs: 100,
+      status: 503, ok: false, error: 'HTTP 503', retryable: true, retryDelayMs: 400
+    }, attempt] : [attempt]
+    const request = {
+      ...base, id: transport.requests.length + 1, host: 'animetosho',
+      transportMethod: 'searchAnimetosho', url: 'https://feed.animetosho.xyz/json?q=Example',
+      request: { payload: { route: 'title', title: 'Example Saga Season 2', episode: 1 }, options: { deadlineAt: deadline } },
+      finishedAt: attempt.finishedAt, durationMs: Date.parse(attempt.finishedAt) - start,
+      status: null, byteLength: null, sha256: null, parsedItemCount: 0,
+      ok: false, timeout: true, error: 'host_deadline_aborted',
+      retryPolicy: kind === 'retry'
+        ? { kind: 'electron_http_fetchText_v1', retries: 2, baseDelayMs: 400 }
+        : { kind: 'no_retry', retries: 0, baseDelayMs: 0 },
+      attempts, attemptCount: attempts.length
+    }
+    if (mutate) mutate(request, attempt, deadline)
+    transport.requests.push(request)
+    transport.sourceHealth = strictSearchSourceHealth(transport)
+    row.status = 'unproven_source_failure'
+    row.missClass = 'source_failure_retryable'
+  })
+}
+
+function checkHostDeadlineEvidence () {
+  for (const kind of ['active', 'synthetic', 'retry']) {
+    const report = hostDeadlineReport(kind)
+    check(`an AnimeTosho ${kind} host deadline is an auditable unproven source failure`,
+      report.integrity.unprovenSourceFailureIds.includes(1) &&
+      !report.integrity.strictReplayTransportMismatchIds.includes(1) &&
+      !report.integrity.sourceHealthMismatchIds.includes(1) && report.counts.eligible === 0)
+  }
+  const invalid = [
+    ['wrong host', request => { request.host = 'nyaa' }],
+    ['missing deadline', request => { delete request.request.options.deadlineAt }],
+    ['early abort', (request, attempt, deadline) => {
+      attempt.finishedAt = request.finishedAt = new Date(deadline - 1).toISOString()
+      attempt.durationMs = request.durationMs = 499
+    }],
+    ['post-deadline network start', (request, attempt, deadline) => {
+      attempt.startedAt = new Date(deadline).toISOString()
+      attempt.durationMs = 500
+    }]
+  ]
+  for (const [name, mutate] of invalid) {
+    const report = hostDeadlineReport('active', mutate)
+    if (!report.integrity.strictReplayTransportMismatchIds.includes(1)) console.log(name, JSON.stringify(report.integrity.strictReplayIssues))
+    check(`host deadline evidence rejects ${name}`,
+      report.integrity.strictReplayTransportMismatchIds.includes(1))
+  }
+  check('a cascade terminal cannot replace the sole zero-network host closure',
+    hostDeadlineReport('synthetic', (request, attempt) => {
+      attempt.terminal = attempt.error = request.error = 'cascade_deadline_aborted'
+    }).integrity.strictReplayTransportMismatchIds.includes(1))
+}
+
+checkHostDeadlineEvidence()
+
 check('a bounded retry trace ending at the cascade deadline is retryable, not measured',
   (() => {
     const report = reportFileProof(({ row }) => {
@@ -2687,6 +3107,16 @@ check('a SeaDex candidate binds its target id to one exact traced API request',
   reportFileProof(({ row }) => {
     bindSeadexCandidate(row)
   }).frozenEvidenceReady === true)
+
+check('a SeaDex candidate accepts the historical logical provider host',
+  reportFileProof(({ row }) => {
+    bindSeadexCandidate(row).request.host = 'seadex'
+  }).frozenEvidenceReady === true)
+
+check('a SeaDex candidate cannot bind an unrelated transport host',
+  reportFileProof(({ row }) => {
+    bindSeadexCandidate(row).request.host = 'unrelated.example'
+  }).integrity.strictReplayCandidatePoolTraceMismatchIds.includes(1))
 
 check('a SeaDex candidate cannot omit its source AniList id',
   (() => {
@@ -3035,6 +3465,46 @@ check('a short-title year override carries its exact frozen source record',
     rehashTargetEvidence(row.targetSnapshot)
   }).frozenEvidenceReady === true)
 
+function checkPremiereYearEvidence () {
+check('release identity uses a December premiere before the next catalog season year',
+  reportFileProof(({ row }) => {
+    row.targetSnapshot.targetEvidence.media.startDate = { year: 2020, month: 12, day: 7 }
+    row.targetSnapshot.targetEvidence.media.seasonYear = 2021
+    row.targetSnapshot.targetEvidence.year = { source: 'media_start_date_year', value: 2020 }
+    row.targetSnapshot.year = 2020
+    rehashTargetEvidence(row.targetSnapshot)
+  }, { libraryMutator: library => {
+    library.entries[0].startDate = { year: 2020, month: 12, day: 7 }
+    library.entries[0].seasonYear = 2021
+  } }).frozenEvidenceReady === true)
+
+check('a catalog season year cannot override an available premiere year',
+  reportFileProof(({ row }) => {
+    row.targetSnapshot.targetEvidence.media.startDate = { year: 2020, month: 12, day: 7 }
+    row.targetSnapshot.targetEvidence.media.seasonYear = 2021
+    row.targetSnapshot.targetEvidence.year = { source: 'media_season_year', value: 2021 }
+    row.targetSnapshot.year = 2021
+    rehashTargetEvidence(row.targetSnapshot)
+  }, { libraryMutator: library => {
+    library.entries[0].startDate = { year: 2020, month: 12, day: 7 }
+    library.entries[0].seasonYear = 2021
+  } }).integrity.targetIdentityEvidenceMismatchIds.includes(1))
+
+check('a missing premiere year retains catalog season year as explicit fallback',
+  reportFileProof(({ row }) => {
+    row.targetSnapshot.targetEvidence.media.startDate = { year: null }
+    row.targetSnapshot.targetEvidence.media.seasonYear = 2021
+    row.targetSnapshot.targetEvidence.year = { source: 'media_season_year', value: 2021 }
+    row.targetSnapshot.year = 2021
+    rehashTargetEvidence(row.targetSnapshot)
+  }, { libraryMutator: library => {
+    library.entries[0].startDate = { year: null }
+    library.entries[0].seasonYear = 2021
+  } }).frozenEvidenceReady === true)
+}
+
+checkPremiereYearEvidence()
+
 check('a bare short-title override cannot certify without its frozen source record',
   reportFileProof(({ row }) => {
     row.targetSnapshot.targetEvidence.year = { source: 'short_title_override', value: 2001 }
@@ -3250,6 +3720,48 @@ check('a different valid torrent manifest cannot be substituted',
     record.torrentSha256 = sha256(alternate)
     record.torrentBytes = alternate.byteLength
   }).integrity.selectedTorrentEvidenceManifestMismatchIds.includes(1))
+
+check('verified selection profile independently accepts its first delivery',
+  reportFileProof(null, { verifiedDelivery: true }).counts.certifiedSelections === 1)
+check('verified selection rejects an unsafe first swarm and independently accepts the second',
+  reportFileProof(null, { verifiedDelivery: true, verifiedRetry: true }).counts.certifiedSelections === 1)
+const allRejectedReport = reportFileProof(null, { verifiedDelivery: true, verifiedAllRejected: true, dangerousTorrent: true })
+check('exhausted unsafe attempts remain a valid no-selection outcome', allRejectedReport.counts.noSelection === 1 && allRejectedReport.integrity.strictPickerReplayMismatchIds.length === 0)
+for (const [label, mutate] of [
+  ['omitted failed first attempt', ledger => { ledger.attempts.shift(); ledger.initialSelectedCandidateIndex = 1; ledger.finalAttemptIndex = 0 }],
+  ['reordered attempts', ledger => { ledger.attempts.reverse() }],
+  ['relabelled unsafe attempt as unproven', ledger => { ledger.attempts[0].decision = 'unproven'; ledger.attempts[0].reason = 'delivery_unproven' }],
+  ['forged first attempt evidence', ledger => { ledger.attempts[0].selectedFileVerification.torrentSha256 = 'b'.repeat(64) }]
+]) check(`retry proof refuses ${label}`, reportFileProof(({ row }) => mutate(row.productionSelection.deliverySelection), { verifiedDelivery: true, verifiedRetry: true }).counts.certifiedSelections === 0)
+for (const [label, mutate] of [
+  ['missing ledger', selection => { delete selection.deliverySelection }],
+  ['wrong ledger version', selection => { selection.deliverySelection.version = 'future' }],
+  ['omitted first attempt', selection => { selection.deliverySelection.attempts = [] }],
+  ['fabricated candidate index', selection => { selection.deliverySelection.attempts[0].selectedCandidateIndex = 7 }],
+  ['forged rejected decision', selection => { selection.deliverySelection.attempts[0].decision = 'rejected' }],
+  ['continued after a valid first attempt', selection => { selection.deliverySelection.attempts.push(structuredClone(selection.deliverySelection.attempts[0])) }],
+  ['over budget', selection => { selection.deliverySelection.attempts = Array.from({ length: 4 }, () => structuredClone(selection.deliverySelection.attempts[0])) }],
+  ['tampered inspection manifest', selection => { selection.deliverySelection.attempts[0].selectedFileVerification.manifest.files[0].path = 'Wrong Work - 01.mkv' }],
+  ['tampered raw evidence receipt', selection => { selection.deliverySelection.attempts[0].selectedFileVerification.torrentSha256 = 'a'.repeat(64) }],
+  ['incorrect final attempt', selection => { selection.deliverySelection.finalAttemptIndex = null }]
+]) check(`verified delivery refuses ${label}`, reportFileProof(({ row }) => mutate(row.productionSelection), { verifiedDelivery: true }).counts.certifiedSelections === 0)
+
+check('six-attempt profile independently accepts its first verified release',
+  reportFileProof(null, { verifiedDelivery: true, verifiedSix: true }).counts.certifiedSelections === 1)
+check('six-attempt profile independently rejects five unsafe swarms before accepting the sixth',
+  reportFileProof(null, { verifiedDelivery: true, verifiedSix: true, verifiedRetry: true, verifiedRetryCount: 5 }).counts.certifiedSelections === 1)
+check('historical three-attempt profile still accepts its third verified release',
+  reportFileProof(null, { verifiedDelivery: true, verifiedRetry: true, verifiedRetryCount: 2 }).counts.certifiedSelections === 1)
+check('historical three-attempt profile cannot adopt the six-attempt receipt version',
+  reportFileProof(({ row }) => { row.productionSelection.deliverySelection.version = 'verified-selection-v2' }, { verifiedDelivery: true }).counts.certifiedSelections === 0)
+for (const [label, mutate] of [
+  ['a seventh attempt', selection => { selection.deliverySelection.attempts = Array.from({ length: 7 }, () => structuredClone(selection.deliverySelection.attempts[0])) }],
+  ['continuing after a verified first attempt', selection => { selection.deliverySelection.attempts.push(structuredClone(selection.deliverySelection.attempts[0])) }],
+  ['the historical receipt version under the new profile', selection => { selection.deliverySelection.version = 'verified-selection-v1' }]
+]) check(`six-attempt profile refuses ${label}`, reportFileProof(({ row }) => mutate(row.productionSelection), { verifiedDelivery: true, verifiedSix: true }).counts.certifiedSelections === 0)
+
+checkSeederProfileEvidence()
+checkMetadataLedgerEvidence()
 
 console.log(`\n${passed} assertions passed`)
 if (failures.length) {

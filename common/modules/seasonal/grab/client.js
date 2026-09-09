@@ -1,5 +1,5 @@
 import { writable } from 'simple-store-svelte'
-import { SEASONAL } from '@/modules/bridge.js'
+import { SEASONAL, TORRENT } from '@/modules/bridge.js'
 import { getSeasonalSettings, seasonalSettings } from '../settings.js'
 import { buildGrabWorkQueue } from './workQueue.js'
 import { inQuietHours } from './filters.js'
@@ -16,7 +16,8 @@ import { tryPriorEpisodeProbe } from './priorProbe.js'
 import { cascadeSearch } from './cascadeSearch.js'
 import { classifyNsfwMode } from './nsfwHosts.js'
 import { rememberGroup } from './groupAffinity.js'
-import { listForeignMatches, pickAcceptableRelease } from './pick.js'
+import { listForeignMatches } from './pick.js'
+import { selectVerifiedRelease } from './verifiedSelection.js'
 import { hydrateSeeders } from './hydrateSeeders.js'
 import { aliveRank } from './rankCandidates.js'
 import { settings as appSettings } from '@/modules/settings.js'
@@ -494,40 +495,55 @@ async function processTargetBody (target, settings, opts, stats) {
   }
 
   const result = pass.result
-  // AnimeTosho (and similar) arrive with seeders: null. Let the pick win, then scrape
-  // trackers before enqueue — same measurement as the modal Radio button — so aliveRank
-  // / no_seeders logic sees a live count. Dead after scrape → burn hash and try next.
   let activeResult = result
   let activeItem = result.item
-  const hydrateBurned = new Set()
-  for (let attempt = 0; attempt < 3 && activeItem; attempt++) {
-    if (activeItem.kind === 'nzb' || activeItem.seeders != null) break
-    const hydrated = await hydrateSeeders(activeItem)
-    activeItem = hydrated
-    if (activeItem.seeders == null) break
-    if (aliveRank(activeItem) > 0) break
-    const deadHash = String(activeItem.infoHash || '').toLowerCase()
-    if (deadHash) {
-      hydrateBurned.add(deadHash)
-      seenSet.add(deadHash)
-    }
-    debug(`hydrate seeders=0 for ${deadHash || activeItem.title} — trying next candidate`)
-    const next = await pickAcceptableRelease(
-      pass.items || cascade.items || [],
-      activeTarget,
+  let preparedPayload
+  // NZB delivery is owned by the external Usenet downloader. Torrent candidates must
+  // prove the requested episode before staging; failed hashes are excluded only here.
+  if (activeItem.kind !== 'nzb') {
+    const verified = await selectVerifiedRelease({
+      items: (pass.items || cascade.items || []).filter(item => item.kind !== 'nzb'),
+      target: activeTarget,
       settings,
-      {
-        isSeenHash: (h) => (opts.manual ? false : seenSet.has(h) || hydrateBurned.has(String(h || '').toLowerCase())),
+      initialResult: result,
+      ledger: {
+        isSeenHash: h => opts.manual ? false : seenSet.has(h),
         isClaimed: () => false
+      },
+      inspectCandidate: async (item, pick) => {
+        const hydrated = item.seeders == null ? await hydrateSeeders(item) : item
+        if (hydrated.seeders != null && aliveRank(hydrated) === 0) {
+          return { fetchReason: 'no_seeders', verification: { verdict: 'unavailable' }, seederScrape: hydrated.seederScrape }
+        }
+        const inspection = await TORRENT.inspectSeasonalCandidate({
+          item: hydrated,
+          target: activeTarget,
+          matchedEpisode: pick.pick?.winner?.matchedEpisode
+        })
+        if (inspection?.verification?.verdict === 'verified' && !(inspection.preparedPayload instanceof Uint8Array)) {
+          return { fetchReason: 'inspected_payload_missing', verification: { verdict: 'unavailable' } }
+        }
+        return { ...inspection, hydratedItem: hydrated,
+          ...(hydrated.seederScrape ? { seederScrape: hydrated.seederScrape } : {}) }
       }
-    )
-    if (!next.ok || !next.item) {
+    })
+    const attempts = verified.attempts.map(attempt => ({
+      hash: attempt.result.item.infoHash,
+      title: attempt.result.item.title,
+      decision: attempt.decision,
+      reason: attempt.inspection?.fetchReason || attempt.reason,
+      conflicts: attempt.inspection?.verification?.conflicts || [],
+      uncertainties: attempt.inspection?.verification?.uncertainties || []
+    }))
+    if (dbg) dbg.deliveryAttempts = attempts
+    if (!verified.ok) {
       stats.skipped++
       await SEASONAL.upsertGrab({
         anilistId: activeTarget.anilistId,
         episode: activeTarget.nextEpisode,
-        status: 'skipped',
-        reason: 'no_seeders',
+        status: 'failed',
+        reason: 'delivery_unverified',
+        detail: { cause: verified.reason, attempts },
         title: activeItem.title,
         hash: activeItem.infoHash,
         displayTitle: activeTarget.displayTitle,
@@ -535,16 +551,17 @@ async function processTargetBody (target, settings, opts, stats) {
         updatedAt: Date.now()
       })
       if (dbg) {
-        dbg.outcome = 'no_seeders'
-        dbg.reason = 'tracker scrape reported 0 seeders after unmeasured pick'
+        dbg.outcome = 'delivery_unverified'
+        dbg.reason = verified.reason
         dbg.pickedTitle = activeItem.title
         dbg.pickedHash = activeItem.infoHash
         activeDebugTargets?.push(dbg)
       }
       return
     }
-    activeResult = next
-    activeItem = next.item
+    activeResult = verified.result
+    activeItem = verified.inspection.hydratedItem || activeResult.item
+    preparedPayload = verified.inspection.preparedPayload
   }
 
   stats.matched++
@@ -552,7 +569,7 @@ async function processTargetBody (target, settings, opts, stats) {
     ...(activeResult.event || result.event),
     title: activeItem.title,
     hash: activeItem.infoHash,
-    group: activeResult.event?.group || result.event?.group
+    group: (activeResult.event || result.event)?.group
   }
   await SEASONAL.upsertGrab(event)
   if (dbg) {
@@ -580,9 +597,10 @@ async function processTargetBody (target, settings, opts, stats) {
     item: activeItem,
     target: activeTarget,
     event,
+    preparedPayload,
     // `resolveReleaseToTarget` selected this exact accepted number. Delivery must use it
     // rather than downloading every alternate numbering a target can legally search for.
-    matchedEpisode: activeResult.pick?.winner?.matchedEpisode ?? result.pick?.winner?.matchedEpisode
+    matchedEpisode: activeResult.pick?.winner?.matchedEpisode
   })
   if (enq.ok) {
     stats.enqueued++

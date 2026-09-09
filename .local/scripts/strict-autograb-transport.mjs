@@ -23,6 +23,8 @@
  */
 
 import { createHash } from 'node:crypto'
+import { createProviderBackoff, tsukihimeRoute, tsukihimeSemantic404 } from '../../electron/src/main/seasonal/providerHealth.js'
+import { createTsukihimeTextRequester, validTsukihimeRouteProof } from '../../electron/src/main/seasonal/tsukihimeResponse.js'
 import { parseNyaaHtml, parseNyaaRssXml, nyaaHtmlUrl } from '../../electron/src/main/seasonal/nyaaHtmlParse.js'
 import {
   animetoshoRows,
@@ -59,7 +61,7 @@ export const STRICT_TRANSPORT_HTTP_RETRIES = 2
 export const STRICT_TRANSPORT_RETRY_DELAY_MS = 400
 /** A shutdown must never leave a logical request open beyond this small local grace period. */
 export const STRICT_TRANSPORT_SHUTDOWN_WAIT_MS = 2_000
-export const STRICT_AUTOGRAB_TRANSPORT_VERSION = 'strict-autograb-transport-v7'
+export const STRICT_AUTOGRAB_TRANSPORT_VERSION = 'strict-autograb-transport-v8'
 export const STRICT_SOURCE_HEALTH_VERSION = 'strict-search-source-health-v1'
 
 const USER_AGENT = 'Shiru-Seasonal-AutoGrab/0.1'
@@ -201,6 +203,16 @@ function runtimeInputKind (rawUrl, method) {
   let url
   try { url = new URL(String(rawUrl)) } catch { return 'unknown_global_fetch' }
   const host = url.hostname.toLowerCase().replace(/^www\./, '')
+  if (host === 'nyaa.tracker.wf') {
+    const value = String(rawUrl)
+    const canonical = value.length <= 1300 &&
+      /^http:\/\/nyaa\.tracker\.wf:7777\/scrape\?info_hash=(?:%[A-F\d]{2}){20}(?:&info_hash=(?:%[A-F\d]{2}){20})*$/.test(value)
+    if (canonical && String(method || 'GET').trim().toUpperCase() === 'GET') {
+      const hashes = value.slice(value.indexOf('?') + 1).split('&').map(term => term.slice('info_hash='.length).replace(/%/g, ''))
+      if (hashes.every((hash, index) => index === 0 || hashes[index - 1] < hash)) return 'seeder_scrape'
+    }
+    return 'unknown_global_fetch'
+  }
   if (host === 'releases.moe' && url.pathname === '/api/collections/entries/records') return 'seadex_api'
   if (host === 'raw.githubusercontent.com' &&
       url.pathname === '/erengy/anime-relations/master/anime-relations.txt') return 'anime_relations'
@@ -358,6 +370,11 @@ function seadexSourceValidation (rawUrl, bytes) {
 /** @param {any} request */
 function searchSourceFailureReason (request) {
   if (request?.skipped) return null
+  if (request?.semanticNotFound?.version === 'tsukihime-semantic-not-found-v1' && typeof request.semanticNotFound.body === 'string' &&
+      validTsukihimeRouteProof(request.semanticNotFound.control, request.semanticNotFound.observedAt) &&
+      request.status === 404 && request.semanticNotFound.url === request.url &&
+      sha256Bytes(Buffer.from(request.semanticNotFound.body)) === request.sha256 &&
+      tsukihimeSemantic404(request.url, request.status, request.semanticNotFound.body, { route: tsukihimeRoute(request.url), valid: true })) return null
   if (request?.timeout === true) return 'timeout'
   if (request?.ok !== true) return String(request?.error || `http_${request?.status ?? 'failure'}`)
   if (String(request?.error || '')) return String(request.error)
@@ -426,6 +443,7 @@ export function createStrictAutoGrabTransport (opts = {}) {
   )
   const userAgent = String(opts.userAgent || USER_AGENT)
   const now = typeof opts.now === 'function' ? opts.now : Date.now
+  const providerBackoff = createProviderBackoff({ now })
   /** @type {Map<string, any>} */
   const runs = new Map()
   /** @type {Map<string, Map<number, any>>} */
@@ -605,8 +623,11 @@ export function createStrictAutoGrabTransport (opts = {}) {
    * enough to invoke the shared production parser; normal traces retain its digest, never
    * the body itself.
    */
-  async function getText ({ host, transportMethod, url, payload = {}, options = {}, retry = true }) {
+  async function getText ({ host, transportMethod, url, payload = {}, options = {}, retry = true, allowHttp404 = false }) {
     const requestTimeoutMs = host === 'tokyotosho' ? Math.max(timeoutMs, 20000) : timeoutMs
+    const deadlineAt = host === 'animetosho' && Number.isFinite(options.deadlineAt)
+      ? options.deadlineAt : null
+    const hostDeadlineAbort = () => Object.assign(new Error('host_deadline_aborted'), { code: 'HOST_DEADLINE_ABORTED' })
     const trace = activeTrace()
     const record = {
       id: trace.requests.length + 1,
@@ -700,6 +721,7 @@ export function createStrictAutoGrabTransport (opts = {}) {
       const timer = setTimeout(() => controller.abort(new Error(`timeout:${requestTimeoutMs}ms`)), requestTimeoutMs)
       timer.unref?.()
       try {
+        if (host === 'tokyotosho') providerBackoff.enter(host)
         const response = await abortable(fetchImpl(url, {
           method: 'GET',
           headers: {
@@ -712,17 +734,28 @@ export function createStrictAutoGrabTransport (opts = {}) {
         attempt.status = Number.isFinite(Number(response?.status)) ? Number(response.status) : null
         const bytes = await readBoundedResponseBytes(response, maxResponseBytes, controller)
         if (state.sealed) throw cascadeDeadlineAbort()
+        if (deadlineAt != null && now() >= deadlineAt) {
+          abortPendingRequest(state, hostDeadlineAbort())
+          throw hostDeadlineAbort()
+        }
         attempt.byteLength = bytes.byteLength
         attempt.sha256 = sha256Bytes(bytes)
+        if (allowHttp404 && response?.status === 404) {
+          attempt.error = 'HTTP 404'
+          return { text: new TextDecoder().decode(bytes), attempt }
+        }
         if (!response?.ok) throw new Error(`HTTP ${response?.status || 0}`)
         attempt.ok = true
         return { text: new TextDecoder().decode(bytes), attempt }
       } catch (error) {
-        const cascadeAborted = state.shutdown.signal.aborted || error?.code === 'CASCADE_DEADLINE_ABORTED'
-        const finalError = cascadeAborted ? cascadeDeadlineAbort() : error
+        if (error?.providerBackoff) record.providerBackoff = error.providerBackoff
+        const shutdownError = state.shutdown.signal.aborted ? state.shutdown.signal.reason : error
+        const cascadeAborted = shutdownError?.code === 'CASCADE_DEADLINE_ABORTED'
+        const hostAborted = shutdownError?.code === 'HOST_DEADLINE_ABORTED'
+        const finalError = hostAborted ? hostDeadlineAbort() : cascadeAborted ? cascadeDeadlineAbort() : error
         if (!state.sealed) {
           const message = errorMessage(finalError)
-          attempt.timeout = cascadeAborted || (controller.signal.aborted && (/timeout/i.test(message) || /abort/i.test(message)))
+          attempt.timeout = hostAborted || cascadeAborted || (controller.signal.aborted && (/timeout/i.test(message) || /abort/i.test(message)))
           attempt.error = message
         }
         throw finalError
@@ -742,6 +775,7 @@ export function createStrictAutoGrabTransport (opts = {}) {
       try {
         let lastError = null
         for (let number = 1; number <= maxAttempts; number++) {
+          if (deadlineAt != null && now() >= deadlineAt && !state.shutdown.signal.aborted) abortPendingRequest(state, hostDeadlineAbort())
           if (state.shutdown.signal.aborted) throw state.shutdown.signal.reason || cascadeDeadlineAbort()
           try {
             const result = await executeAttempt(number, maxAttempts)
@@ -772,7 +806,8 @@ export function createStrictAutoGrabTransport (opts = {}) {
         // explicitly rather than leaking null terminal fields into a persisted trace.
         if (!record.finishedAt && !state.sealed) {
           if (state.shutdown.signal.aborted || error?.code === 'CASCADE_DEADLINE_ABORTED') {
-            finishLogicalRequest(terminalAbortAttempt(state, 'cascade_deadline_aborted'))
+            finishLogicalRequest(terminalAbortAttempt(state, state.shutdown.signal.reason?.code === 'HOST_DEADLINE_ABORTED'
+              ? 'host_deadline_aborted' : 'cascade_deadline_aborted'))
           } else {
             const attempt = record.attempts.at(-1)
             if (attempt) finishLogicalRequest(attempt)
@@ -782,14 +817,31 @@ export function createStrictAutoGrabTransport (opts = {}) {
       }
     }
 
+    const hostTimer = deadlineAt == null ? null : setTimeout(() => abortPendingRequest(state, hostDeadlineAbort()), Math.max(0, deadlineAt - now()))
+    hostTimer?.unref?.()
     state.promise = execute()
     pendingByRun.get(trace.runId)?.set(record.id, state)
     try {
       return await state.promise
     } finally {
+      clearTimeout(hostTimer)
       state.settled = true
       pendingByRun.get(trace.runId)?.delete(record.id)
     }
+  }
+
+  const tsukihimeText = createTsukihimeTextRequester({ now,
+    request: async (url, context) => {
+      const result = await getText({ ...context, url, host: 'tsukihime', allowHttp404: true,
+        payload: { ...context.payload, ...(context.routeProofControl ? { routeProofControl: true } : {}) } })
+      return { status: result.record.status, body: result.text, record: result.record }
+    },
+    onSemantic404: (response, receipt) => { response.record.semanticNotFound = receipt }
+  })
+  async function getTsukihimeText (context) {
+    const text = await tsukihimeText(context.url, context)
+    const record = activeTrace().requests.findLast(request => request.url === context.url && request.host === 'tsukihime')
+    return { text, record }
   }
 
   /** @param {any} trace @param {unknown} input @param {any} init */
@@ -1080,13 +1132,13 @@ export function createStrictAutoGrabTransport (opts = {}) {
   }
 
   /** @param {string} url @param {any} payload */
-  async function fetchAnimetoshoItems (url, payload) {
+  async function fetchAnimetoshoItems (url, payload, searchOpts = {}) {
     const { text, record } = await getText({
       host: 'animetosho',
       transportMethod: 'searchAnimetosho',
       url,
       payload,
-      options: {}
+      options: Number.isFinite(searchOpts.deadlineAt) ? { deadlineAt: searchOpts.deadlineAt } : {}
     })
     return {
       items: parseWithTrace(record, () => animetoshoRows(JSON.parse(text)).map(mapAnimetoshoRow).filter(Boolean)),
@@ -1095,10 +1147,10 @@ export function createStrictAutoGrabTransport (opts = {}) {
   }
 
   /** @param {unknown} eid */
-  async function searchAnimetoshoByEid (eid) {
+  async function searchAnimetoshoByEid (eid, searchOpts = {}) {
     const id = Number(eid)
     if (!Number.isFinite(id) || id <= 0) return []
-    const { items: rows } = await fetchAnimetoshoItems(`https://feed.animetosho.xyz/json/v1/episodes/${id}`, { route: 'eid', eid: id })
+    const { items: rows } = await fetchAnimetoshoItems(`https://feed.animetosho.xyz/json/v1/episodes/${id}`, { route: 'eid', eid: id }, searchOpts)
     return withNzbVariants(rows.map((item) => ({ ...item, episodeAddressed: true })))
   }
 
@@ -1109,7 +1161,7 @@ export function createStrictAutoGrabTransport (opts = {}) {
     const limit = Math.min(Math.max(Number(searchOpts?.limit) || 100, 1), 100)
     const { items: rows } = await fetchAnimetoshoItems(
       `https://feed.animetosho.xyz/json/v1/anime/${id}?limit=${limit}`,
-      { route: 'aid', aid: id, limit }
+      { route: 'aid', aid: id, limit }, searchOpts
     )
     return withNzbVariants(rows)
   }
@@ -1123,7 +1175,7 @@ export function createStrictAutoGrabTransport (opts = {}) {
     const param = eid > 0 ? 'eid' : 'aid'
     const { items: rows } = await fetchAnimetoshoItems(
       `https://feed.animetosho.org/json?${param}=${id}`,
-      { route: 'archive', [param]: id }
+      { route: 'archive', [param]: id }, searchOpts
     )
     const out = withNzbVariants(rows)
     return param === 'eid' ? out.map((item) => ({ ...item, episodeAddressed: true })) : out
@@ -1140,7 +1192,7 @@ export function createStrictAutoGrabTransport (opts = {}) {
     })
     const { items: flat, record: titleRecord } = await fetchAnimetoshoItems(
       `https://feed.animetosho.xyz/json?${params}`,
-      { route: 'title', title, episode: episode || null, resolution: resolution || null }
+      { route: 'title', title, episode: episode || null, resolution: resolution || null }, searchOpts
     )
     const inferredAid = Number(dominantAid(flat))
     // This is the only production cascade response that can mutate the in-memory target.
@@ -1150,7 +1202,7 @@ export function createStrictAutoGrabTransport (opts = {}) {
     const anidbAid = Number.isInteger(inferredAid) && inferredAid > 0 ? inferredAid : null
     titleRecord.responseFacts = { anidbAid }
     if (anidbAid) {
-      const rich = await searchAnimetoshoByAid(anidbAid, { limit: 100 })
+      const rich = await searchAnimetoshoByAid(anidbAid, { ...searchOpts, limit: 100 })
       if (rich.length) return { items: rich, anidbAid }
     }
     return { items: withNzbVariants(flat), anidbAid }
@@ -1166,8 +1218,8 @@ export function createStrictAutoGrabTransport (opts = {}) {
         }
         return { ok: true, items: await searchAnimetoshoArchive(searchOpts) }
       }
-      if (searchOpts?.eid) return { ok: true, items: await searchAnimetoshoByEid(searchOpts.eid) }
-      if (searchOpts?.aid) return { ok: true, items: await searchAnimetoshoByAid(searchOpts.aid, { limit: searchOpts.limit }) }
+      if (searchOpts?.eid) return { ok: true, items: await searchAnimetoshoByEid(searchOpts.eid, searchOpts) }
+      if (searchOpts?.aid) return { ok: true, items: await searchAnimetoshoByAid(searchOpts.aid, searchOpts) }
       const { items, anidbAid } = await searchAnimetoshoByTitle(searchOpts)
       return { ok: true, items, anidbAid }
     } catch (error) {
@@ -1210,8 +1262,10 @@ export function createStrictAutoGrabTransport (opts = {}) {
         options: {}
       })
       const items = parseWithTrace(record, () => parseTokyoToshoFeed(text))
+      providerBackoff.success('tokyotosho')
       return { ok: true, items }
     } catch (error) {
+      providerBackoff.failure('tokyotosho', error)
       return { ok: false, error: errorMessage(error), items: [] }
     }
   }
@@ -1228,7 +1282,7 @@ export function createStrictAutoGrabTransport (opts = {}) {
         const episode = Number(searchOpts.episode)
         if (!Number.isFinite(id) || !Number.isFinite(episode)) return { ok: true, items: [] }
         const animeUrl = `https://api.tsukihime.org/v1/animes/anilist/${id}`
-        const animeResponse = await getText({
+        const animeResponse = await getTsukihimeText({
           host: 'tsukihime',
           transportMethod: 'searchTsukihime',
           url: animeUrl,
@@ -1242,7 +1296,7 @@ export function createStrictAutoGrabTransport (opts = {}) {
         if (!internalId) return { ok: true, items: [] }
         let episodeUrl = `https://api.tsukihime.org/v1/animes/${internalId}/episodes/${episode}`
         if (adult) episodeUrl += '?is_adult=1'
-        const episodeResponse = await getText({
+        const episodeResponse = await getTsukihimeText({
           host: 'tsukihime',
           transportMethod: 'searchTsukihime',
           url: episodeUrl,
@@ -1263,7 +1317,7 @@ export function createStrictAutoGrabTransport (opts = {}) {
         const episode = Number(searchOpts.episode)
         if (!Number.isFinite(id) || !Number.isFinite(episode)) return { ok: true, items: [] }
         const animeUrl = `https://api.tsukihime.org/v1/animes/anidb/${id}`
-        const animeResponse = await getText({
+        const animeResponse = await getTsukihimeText({
           host: 'tsukihime',
           transportMethod: 'searchTsukihime',
           url: animeUrl,
@@ -1277,7 +1331,7 @@ export function createStrictAutoGrabTransport (opts = {}) {
         if (!internalId) return { ok: true, items: [] }
         let episodeUrl = `https://api.tsukihime.org/v1/animes/${internalId}/episodes/${episode}`
         if (adult) episodeUrl += '?is_adult=1'
-        const episodeResponse = await getText({
+        const episodeResponse = await getTsukihimeText({
           host: 'tsukihime',
           transportMethod: 'searchTsukihime',
           url: episodeUrl,
@@ -1297,7 +1351,7 @@ export function createStrictAutoGrabTransport (opts = {}) {
       if (!query) return { ok: true, items: [] }
       const params = new URLSearchParams({ q: query })
       if (adult) params.set('is_adult', '1')
-      const { text, record } = await getText({
+      const { text, record } = await getTsukihimeText({
         host: 'tsukihime',
         transportMethod: 'searchTsukihime',
         url: `https://api.tsukihime.org/v1/search/torrents?${params}`,
@@ -1428,12 +1482,15 @@ export async function strictAutograbTransportSelftest () {
   assert.equal(nyaa.ok, true)
   assert.equal(nyaa.items.length, 1)
   assert.equal(urls.filter((url) => url.includes('nyaa.si')).length, 1, 'RSS does not auto-escalate to HTML')
-  const tosho = await transport.seasonal.searchAnimetosho({ title: 'Example', episode: 1 })
+  const toshoDeadline = Date.now() + 10000
+  const tosho = await transport.seasonal.searchAnimetosho({ title: 'Example', episode: 1, deadlineAt: toshoDeadline })
   assert.equal(tosho.ok, true)
   assert.equal(tosho.anidbAid, 42)
   assert.equal(tosho.items[0].infoHash, h2, 'title route pivots through rich AID endpoint')
   const trace = await transport.endRun(run)
   assert.equal(trace.requests.length, 3)
+  assert.ok(trace.requests.filter(request => request.host === 'animetosho')
+    .every(request => request.request.options.deadlineAt === toshoDeadline), 'title and inferred series share the same host deadline')
   assert.ok(trace.requests.every((request) => /^[a-f0-9]{64}$/.test(request.sha256 || '')))
   assert.ok(trace.requests.every((request) => request.byteLength > 0))
   assert.ok(trace.requests.every((request) => request.attempts.length === 1 && request.attemptCount === 1))
@@ -1752,6 +1809,46 @@ export async function strictAutograbTransportSelftest () {
     restoreWrongTargetFetch()
   }
 
+  // Tracker keys are arbitrary twenty-byte strings: UTF-8 round-tripping would
+  // corrupt valid bencoded responses. The tracer must hash the original binary clone.
+  const scrapeHashA = '%00'.repeat(20)
+  const scrapeHashB = '%FF'.repeat(20)
+  const scrapeUrl = `http://nyaa.tracker.wf:7777/scrape?info_hash=${scrapeHashA}&info_hash=${scrapeHashB}`
+  const scrapeBytes = Uint8Array.from([100, 53, 58, 102, 105, 108, 101, 115, 100, 50, 48, 58,
+    ...Array(20).fill(255), 100, 56, 58, 99, 111, 109, 112, 108, 101, 116, 101, 105, 49, 101, 101, 101, 101])
+  const scrapeTransport = createStrictAutoGrabTransport({
+    fetchImpl: async () => new Response('', { status: 200 }),
+    rawFetchImpl: async () => new Response(scrapeBytes, { status: 200 })
+  })
+  const restoreScrapeFetch = scrapeTransport.install({})
+  try {
+    const scrapeRun = scrapeTransport.beginRun({ selftest: 'seeder-scrape-binary-runtime-input' })
+    const scrapeResponse = await globalThis.fetch(scrapeUrl, { method: 'GET' })
+    assert.deepEqual(new Uint8Array(await scrapeResponse.arrayBuffer()), scrapeBytes)
+    const scrapeTrace = await scrapeTransport.endRun(scrapeRun)
+    const record = scrapeTrace.requests[0]
+    assert.equal(record.runtimeInput.kind, 'seeder_scrape')
+    assert.equal(record.url, scrapeUrl, 'binary query bytes remain canonical and unchanged')
+    assert.equal(record.byteLength, scrapeBytes.byteLength)
+    assert.equal(record.sha256, sha256Bytes(scrapeBytes))
+    assert.equal(record.attempts[0].sha256, record.sha256)
+    assert.notEqual(record.sha256, sha256Bytes(Buffer.from(Buffer.from(scrapeBytes).toString('utf8'))))
+    assert.equal(scrapeTrace.runtimeInputs.untracedFetches, 0)
+    assert.equal(scrapeTrace.sourceHealth.verdict, 'unproven', 'tracker counts cannot establish search source health')
+    assert.deepEqual(scrapeTrace.sourceHealth.failures, [{ requestId: null, host: null, reason: 'no_search_source_requests' }])
+    for (const [url, method] of [
+      [scrapeUrl, 'POST'], [scrapeUrl.replace('http:', 'https:'), 'GET'],
+      [scrapeUrl.replace(':7777', ':7778'), 'GET'], [scrapeUrl.replace('/scrape?', '/announce?'), 'GET'],
+      [scrapeUrl.replace('nyaa.tracker.wf', 'www.nyaa.tracker.wf'), 'GET'],
+      [scrapeUrl.replace('%FF', '%ff'), 'GET'], [`${scrapeUrl}&token=x`, 'GET'],
+      [`http://nyaa.tracker.wf:7777/scrape?info_hash=${scrapeHashA}&info_hash=${scrapeHashA}`, 'GET'],
+      [`http://nyaa.tracker.wf:7777/scrape?info_hash=${scrapeHashB}&info_hash=${scrapeHashA}`, 'GET'],
+      [`http://nyaa.tracker.wf:7777/scrape?info_hash=${'%00'.repeat(19)}`, 'GET']
+    ]) assert.equal(runtimeInputKind(url, method), 'unknown_global_fetch', `${method} ${url}`)
+  } finally {
+    restoreScrapeFetch()
+  }
+
   // An unexpected raw endpoint is still recorded, but its explicit nonzero count makes a
   // certificate fail closed instead of silently treating it as a supported cascade input.
   const unknownTransport = createStrictAutoGrabTransport({
@@ -1910,6 +2007,28 @@ export async function strictAutograbTransportSelftest () {
   assert.equal(pendingTrace.sourceHealth.verdict, 'unproven')
   await new Promise((resolve) => setTimeout(resolve, 0))
   assert.equal(JSON.stringify(pendingTransport.getTrace(pendingRun)), JSON.stringify(pendingTrace), 'closed trace cannot mutate later')
+  for (const mode of ['expired', 'active', 'retry-delay']) {
+    let calls = 0
+    const deadlineAt = Date.now() + (mode === 'expired' ? -1 : 40)
+    const bounded = createStrictAutoGrabTransport({ fetchImpl: async () => {
+      calls++
+      if (mode === 'active') await sleep(80)
+      return new Response('[]', { status: mode === 'retry-delay' ? 503 : 200 })
+    } })
+    const run = bounded.beginRun({ selftest: `host-deadline-${mode}` })
+    const result = await bounded.seasonal.searchAnimetosho({ aid: 42, deadlineAt })
+    const trace = await bounded.endRun(run)
+    assert.equal(result.ok, false)
+    assert.equal(result.error, 'host_deadline_aborted')
+    assert.equal(calls, mode === 'expired' ? 0 : 1, 'no request or retry may start after the host deadline')
+    assert.equal(trace.sourceHealth.verdict, 'unproven')
+    const request = trace.requests[0]
+    assert.equal(request.request.options.deadlineAt, deadlineAt)
+    assert.equal(request.error, 'host_deadline_aborted')
+    assert.ok(Date.parse(request.finishedAt) >= deadlineAt)
+    assert.equal(request.attempts.at(-1).retryable, false)
+    assert.equal(request.attempts.at(-1).terminal, mode === 'active' ? undefined : 'host_deadline_aborted')
+  }
   return { trace, retryTrace, pendingTrace }
 }
 

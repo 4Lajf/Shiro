@@ -111,8 +111,8 @@ export function registerSeasonalIpc (appCtx) {
       // Three addressing modes, picked by what the caller knows. eid and aid are separate
       // requests rather than one merged call because the caller fans them out in parallel
       // and merges by hash itself.
-      if (opts.eid) return { ok: true, items: await searchAnimetoshoByEid(opts.eid) }
-      if (opts.aid) return { ok: true, items: await searchAnimetoshoByAid(opts.aid, { limit: opts.limit }) }
+      if (opts.eid) return { ok: true, items: await searchAnimetoshoByEid(opts.eid, { deadlineAt: opts.deadlineAt }) }
+      if (opts.aid) return { ok: true, items: await searchAnimetoshoByAid(opts.aid, { limit: opts.limit, deadlineAt: opts.deadlineAt }) }
       // The title route also reports the AniDB anime id it read off the results, which is
       // the id ani.zip failed to supply — the caller can reuse it for the other
       // id-addressed hosts instead of discovering it twice.

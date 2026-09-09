@@ -11,7 +11,7 @@ for (const throws of [false, true]) {
   const calls = []
   const catalog = new Set()
   const context = {
-    args: { probeAll: true }, lib: {}, catalog, runManifest: {},
+    args: { probeAll: true }, lib: {}, workload: {}, catalog, runManifest: {},
     console: { log () {} }, process: {},
     RetryableUpstreamError: class extends Error {},
     retryableProbeStatus: r => r.status === 'retry',
@@ -31,6 +31,6 @@ for (const throws of [false, true]) {
   await vm.runInNewContext(`(async () => {${loop}})()`, context)
   assert.deepEqual(calls, [1, 1, 1, 2])
   assert.equal(catalog.has(1), false, 'outage must stay pending')
-  assert.equal(context.process.exitCode, 2, 'incomplete scan must not report success')
+  assert.equal(context.process.exitCode, 75, 'deferred scan must report retryable completion')
 }
 console.log('Retry regression passed: three attempts, continue next entry, unresolved stays pending (returned and thrown failures).')

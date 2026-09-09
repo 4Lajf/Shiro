@@ -15,6 +15,7 @@
 import { allowedSearchEpisodes } from './episodeMapping.js'
 import { matchesPreferredResolution } from './releaseQuality.js'
 import { lastGroupFor, foldGroup, foldGroupFamily } from './groupAffinity.js'
+import { maskLiteralTargetTitles } from '../../anime/titleOwnedTokens.js'
 
 /**
  * OVA/ONA/OAD / Bonus Stage lines must not satisfy a TV episode grab.
@@ -163,7 +164,9 @@ export function acceptCandidate (item, parsed, target, settings, ledgerFlags = {
   // is something an OVA line could be lying about. See MARKER_IS_TARGET_IDENTITY_RE.
   if (
     !MARKER_IS_TARGET_IDENTITY_RE.test(String(target?.format || '')) &&
-    isOvaOrSpecialReleaseTitle(item?.title || item?.name || '')
+    isOvaOrSpecialReleaseTitle(target?.format === 'TV'
+      ? maskLiteralTargetTitles(item?.title || item?.name || '', target)
+      : item?.title || item?.name || '')
   ) {
     return { ok: false, reason: 'wrong_episode' }
   }

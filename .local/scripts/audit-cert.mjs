@@ -15,7 +15,7 @@
  */
 import fs from 'node:fs'
 import path from 'node:path'
-import { addGateCounts, attemptedCount, certifiedPct, emptyGateCounts } from './probe-gates.mjs'
+import { GATE_METRIC, addGateCounts, attemptedCount, certifiedPct, emptyGateCounts } from './probe-gates.mjs'
 
 function parseArgs (argv) {
   const out = { dir: '', refresh: 4, once: false }
@@ -282,9 +282,9 @@ function render () {
     (eta != null ? `   ETA ${duration(eta)}` : '')
   )
 
-  if (idx.metric && idx.metric !== 'delivery_certified_grab_v2') {
+  if (idx.metric && idx.metric !== GATE_METRIC) {
     console.log('')
-    console.log(paint('red', '  Index is still discovery-only. Restart stats-watch.mjs --rebuild.'))
+    console.log(paint('red', '  Index uses older certification gates. Restart stats-watch.mjs --rebuild.'))
   }
 
   console.log('')

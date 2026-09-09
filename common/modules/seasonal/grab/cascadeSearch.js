@@ -220,13 +220,8 @@ function withHostTimeout (promise, ms, host) {
 
 /**
  * @param {import('./nsfwHosts.js').HostId | string} host
- * @param {() => Promise<import('./types.js').NyaaItem[]>} fn
- * @param {number} timeoutMs
- */
-/**
- * @param {import('./nsfwHosts.js').HostId | string} host
  * @param {(partial: import('./types.js').NyaaItem[], deadlineAt: number) => Promise<import('./types.js').NyaaItem[]>} fn
- * @param {number} timeoutMs
+ * @param {number} baseTimeoutMs
  */
 export async function timedFetchHost (host, fn, baseTimeoutMs) {
   const timeoutMs = hostBudget(host, baseTimeoutMs)
@@ -248,7 +243,7 @@ export async function timedFetchHost (host, fn, baseTimeoutMs) {
     return { host, ok: true, timedOut: false, count: items.length, items, ms }
   } catch (e) {
     const ms = Date.now() - started
-    const timedOut = e?.code === 'HOST_TIMEOUT'
+    const timedOut = e?.code === 'HOST_TIMEOUT' || e?.code === 'HOST_DEADLINE_ABORTED'
     noteHostResult(host, timedOut)
     const salvaged = timedOut ? partial.slice() : []
     console.warn(
@@ -269,10 +264,6 @@ export async function timedFetchHost (host, fn, baseTimeoutMs) {
   }
 }
 
-/**
- * @param {import('./types.js').NyaaItem[]} a
- * @param {import('./types.js').NyaaItem[]} b
- */
 /**
  * Tag every non-English row so the UI can fold it into its own labelled section.
  *
@@ -371,7 +362,8 @@ function mediaStub (target) {
  * }} [opts]  `modal: true` fetches hosts in parallel (excl. extended mirrors).
  *   `extendedOnly` = top-up pass: extended mirrors + AnimeTosho + whatever `retryHosts`
  *   names (the hosts that timed out first time round). Never re-runs the Nyaa ladder.
- *   `serial: true` (automatic AutoGrab polls) runs host/query requests one at a time with an optional gap.
+ *   `serial: true` (automatic polls) preserves per-host query pacing while overlapping
+ *   at most two independent primary hosts. Later fallback waves retain their serial gaps.
  */
 export async function cascadeSearch (target, seasonalSettings, opts = {}) {
   const globalSettings = appSettings.value || {}
@@ -386,7 +378,7 @@ export async function cascadeSearch (target, seasonalSettings, opts = {}) {
   const usenetOn = modal ? !!usenet.enabled : usenetDownloadReady(usenet)
   const extendedOnly = !!opts.extendedOnly
   const includeExtended = !!opts.includeExtended || extendedOnly
-  // Modal / manual grab keep parallel fan-out; only automatic polls opt into serial.
+  // Automatic polls retain paced queries and bounded host concurrency.
   const serial = !modal && !!opts.serial
   const requestGapMs = serial
     ? Math.max(0, Number(opts.requestGapMs) || SERIAL_REQUEST_GAP_MS)
@@ -443,6 +435,7 @@ export async function cascadeSearch (target, seasonalSettings, opts = {}) {
     usenet,
     ep,
     seasonalSettings,
+    hostTimeoutMs,
     // Merge every OR query before ranking; expand to fallback queries only on a miss.
     mergeAllQueries: true,
     // Interactive lists also request the second ordering for saturated query results.
@@ -610,12 +603,15 @@ export async function cascadeSearch (target, seasonalSettings, opts = {}) {
     if (hosts.includes('nyaa')) {
       const beforeF = items.length
       const fansub = await fetchFansubFollowUp(items, target, { ...hostCtx })
+      if (fansub.timedOut && !timedOutHosts.includes('nyaa')) timedOutHosts.push('nyaa')
       if (fansub.specs.length) {
         if (fansub.items.length) items = tagForeignReleases(mergeByHash(items, fansub.items))
         waves.push({
           wave: 'F',
           host: 'nyaa',
-          ok: true,
+          ok: !fansub.timedOut || fansub.items.length > 0,
+          timedOut: !!fansub.timedOut,
+          ms: fansub.ms,
           count: fansub.items.length,
           added: items.length - beforeF,
           queries: fansub.specs.map((s) => s.q),
@@ -676,15 +672,24 @@ export async function cascadeSearch (target, seasonalSettings, opts = {}) {
   // release, so both run together and one ranking pass decides.
   const primary = [...hostsInWave(hosts, 'A'), ...hostsInWave(hosts, 'C')]
   if (serial) {
-    for (let i = 0; i < primary.length; i++) {
-      if (i > 0 && requestGapMs) await sleep(requestGapMs)
-      const host = primary[i]
-      const v = await timedFetchHost(
+    const results = new Map()
+    const runHost = async host => {
+      results.set(host, await timedFetchHost(
         host,
         (partial, deadlineAt) => fetchHost(host, target, { ...hostCtx, mergeAllQueries: true, partial, deadlineAt }),
         hostTimeoutMs
-      )
-      recordWave(hostsInWave(hosts, 'C').includes(host) ? 'C' : 'A', v)
+      ))
+    }
+    // Newznab may use the AniDB identity discovered by AnimeTosho's title route.
+    // Finish that dependency first; independent providers retain their own pacing.
+    if (!target.anidbAid && primary.includes('animetosho') &&
+        primary.some(host => host === 'amenzb' || host === 'aninzb')) {
+      await runHost('animetosho')
+    }
+    await runPooled(primary.filter(host => !results.has(host)), 2, runHost)
+    // Completion order cannot change duplicate resolution or the final picker input.
+    for (const host of primary) {
+      recordWave(hostsInWave(hosts, 'C').includes(host) ? 'C' : 'A', results.get(host))
     }
   } else {
     const jobs = primary.map((host) =>
@@ -736,7 +741,8 @@ export async function cascadeSearch (target, seasonalSettings, opts = {}) {
     )
     waveEGate = {
       ...waveEGate,
-      ...waveEGateEvidence(preflight, primaryEnglish.length)
+      ...waveEGateEvidence(preflight, primaryEnglish.length),
+      ...(preflight.pick?.seederScrapes ? { seederScrapes: preflight.pick.seederScrapes } : {})
     }
   }
 
@@ -763,12 +769,15 @@ export async function cascadeSearch (target, seasonalSettings, opts = {}) {
   if (hosts.includes('nyaa')) {
     const before = items.length
     const fansub = await fetchFansubFollowUp(items, target, { ...hostCtx })
+    if (fansub.timedOut && !timedOutHosts.includes('nyaa')) timedOutHosts.push('nyaa')
     if (fansub.specs.length) {
       if (fansub.items.length) items = mergeByHash(items, fansub.items)
       waves.push({
         wave: 'F',
         host: 'nyaa',
-        ok: true,
+        ok: !fansub.timedOut || fansub.items.length > 0,
+        timedOut: !!fansub.timedOut,
+        ms: fansub.ms,
         count: fansub.items.length,
         added: items.length - before,
         queries: fansub.specs.map((s) => s.q),
@@ -947,11 +956,36 @@ export function markEpisodeAddressed (items, target, episode) {
  * @param {any} ctx
  */
 async function fetchHost (host, target, ctx) {
+  const deadlineExpired = () => Number.isFinite(ctx.deadlineAt) && Date.now() >= ctx.deadlineAt
   switch (host) {
     case 'seadex':
       return fetchSeadexAsItems(target)
     case 'animetosho': {
       const ep = ctx.ep || target.nextEpisode
+      const completed = {}
+      const routeFailure = error => {
+        if (error?.code === 'HOST_DEADLINE_ABORTED') throw error
+        return null
+      }
+      // Keep each finished route while its peers are still in flight. The archive
+      // can answer in 100ms while .xyz exhausts the host budget; those rows remain
+      // useful to production, with the host still explicitly marked timed out.
+      const keepPartial = route => response => {
+        if (response?.ok === false && response.error === 'host_deadline_aborted') {
+          const error = new Error('host_deadline_aborted')
+          error.code = 'HOST_DEADLINE_ABORTED'
+          throw error
+        }
+        completed[route] = response
+        if (Array.isArray(ctx.partial) && !deadlineExpired()) {
+          const rows = mergeByHash(
+            mergeByHash(completed.eid?.items || [], markEpisodeAddressed(completed.aid?.items || [], target, ep)),
+            markEpisodeAddressed(completed.archive?.items || [], target, ep)
+          )
+          ctx.partial.splice(0, ctx.partial.length, ...rows)
+        }
+        return response
+      }
       /**
        * The episode and series endpoints return disjoint sets, so both are asked every
        * time rather than one falling back to the other.
@@ -963,10 +997,10 @@ async function fetchHost (host, target, ctx) {
        */
       const [byEid, byAid, archive] = await Promise.all([
         target.anidbEid
-          ? SEASONAL.searchAnimetosho({ eid: target.anidbEid }).catch(() => null)
+          ? SEASONAL.searchAnimetosho({ eid: target.anidbEid, deadlineAt: ctx.deadlineAt }).then(keepPartial('eid')).catch(routeFailure)
           : null,
         target.anidbAid
-          ? SEASONAL.searchAnimetosho({ aid: target.anidbAid, limit: 100 }).catch(() => null)
+          ? SEASONAL.searchAnimetosho({ aid: target.anidbAid, limit: 100, deadlineAt: ctx.deadlineAt }).then(keepPartial('aid')).catch(routeFailure)
           : null,
         /**
          * The older `.org` archive, which is a separate catalogue holding releases `.xyz`
@@ -980,8 +1014,9 @@ async function fetchHost (host, target, ctx) {
             archive: true,
             eid: target.anidbEid,
             aid: target.anidbAid,
-            year: target.year
-          }).catch(() => null)
+            year: target.year,
+            deadlineAt: ctx.deadlineAt
+          }).then(keepPartial('archive')).catch(routeFailure)
           : null
       ])
       // Archive rows are flat-shape and cap at trust level 1; `mergeByHash` keeps the richer
@@ -991,12 +1026,13 @@ async function fetchHost (host, target, ctx) {
         markEpisodeAddressed(archive?.items || [], target, ep)
       )
       if (items.length) return items
+      if (deadlineExpired()) return []
 
       // Only when both id routes came back empty is there anything left for a title search
       // to add. Reached when the show has no AniDB mapping at all.
       const title = titleQueries(target)[0]
       if (!title) return []
-      const byTitle = await SEASONAL.searchAnimetosho({ title, episode: ep })
+      const byTitle = await SEASONAL.searchAnimetosho({ title, episode: ep, deadlineAt: ctx.deadlineAt }).then(keepPartial('title'))
       // The title search reads the AniDB anime id off its own results and answers through
       // the id path. Recording it means the hosts that were skipped for want of an aid can
       // use it, rather than each rediscovering the mapping ani.zip did not have.
@@ -1038,10 +1074,12 @@ async function fetchHost (host, target, ctx) {
         titles: [target.displayTitle, ...(target.rawSearchTitles || []), ...(target.titles || [])]
       }).slice(0, TOKYOTOSHO_MAX_QUERIES)
       for (const q of queries) {
+        if (deadlineExpired()) return []
         const res = await SEASONAL.searchTokyoTosho({ q })
         if (res?.items?.length) return res.items
       }
       for (const q of queries) {
+        if (deadlineExpired()) return []
         const res = await SEASONAL.searchTokyoTosho({ q, raws: true })
         const items = res?.items || []
         if (!items.length) continue
@@ -1057,6 +1095,7 @@ async function fetchHost (host, target, ctx) {
       /** @type {any} */
       let res = null
       for (const payload of tsukihimeRequestLadder(target, ctx)) {
+        if (deadlineExpired()) break
         res = await SEASONAL.searchTsukihime(payload)
         if (res?.items?.length) break
       }
@@ -1357,22 +1396,36 @@ export async function fetchFansubFollowUp (items, target, ctx) {
   if (!specs.length) return { items: [], specs: [], skipped: 'no_usable_query' }
 
   const gap = Math.max(0, Number(ctx?.requestGapMs) || 0)
+  const started = Date.now()
+  const deadlineAt = ctx?.deadlineAt ?? started + hostBudget('nyaa',
+    Number(ctx?.hostTimeoutMs) || Number(ctx?.seasonalSettings?.hostTimeoutMs) || DEFAULT_HOST_TIMEOUT_MS)
+  const deadlineExpired = () => Date.now() >= deadlineAt
   /** @type {import('./types.js').NyaaItem[]} */
   let found = []
-  for (const [i, spec] of specs.entries()) {
-    if (i > 0 && gap) await sleep(gap)
-    try {
-      const r = await SEASONAL.searchNyaa(spec.q, { domain: 'nyaa.si', category: '1_2' })
-      const hit = Array.isArray(r) ? r : (r?.ok !== false ? r?.items : null)
-      console.log(`[cascade] fansub follow-up groups=${spec.groups.join(',')} → ${hit?.length || 0}`)
-      if (hit?.length) found = mergeByHash(found, hit)
-    } catch (e) {
-      // One bad query must not cost the others — the phrase passes exist precisely because
-      // the alternation cannot carry those names.
-      debug('fansub follow-up failed', spec.groups, e)
+  const runQueries = async () => {
+    for (const [i, spec] of specs.entries()) {
+      if (i > 0 && gap) await sleep(gap)
+      if (deadlineExpired()) break
+      try {
+        const r = await SEASONAL.searchNyaa(spec.q, { domain: 'nyaa.si', category: '1_2' })
+        if (deadlineExpired()) break
+        const hit = Array.isArray(r) ? r : (r?.ok !== false ? r?.items : null)
+        console.log(`[cascade] fansub follow-up groups=${spec.groups.join(',')} → ${hit?.length || 0}`)
+        if (hit?.length) found = mergeByHash(found, hit)
+      } catch (e) {
+        debug('fansub follow-up failed', spec.groups, e)
+      }
     }
   }
-  return { items: found, specs }
+  let timedOut = false
+  try {
+    await withHostTimeout(runQueries(), Math.max(1, deadlineAt - started), 'nyaa')
+    timedOut = deadlineExpired()
+  } catch (e) {
+    if (e?.code !== 'HOST_TIMEOUT') throw e
+    timedOut = true
+  }
+  return { items: found.slice(), specs, timedOut, ms: Date.now() - started }
 }
 
 /**
@@ -1399,6 +1452,7 @@ async function fetchNewznab (indexer, target, ctx) {
 
   for (let i = 0; i < Math.max(1, queries.length); i++) {
     if (i > 0 && gap) await sleep(gap)
+    if (Number.isFinite(ctx.deadlineAt) && Date.now() >= ctx.deadlineAt) break
     const res = await SEASONAL.searchNewznab({
       indexer,
       apikey,
@@ -1645,8 +1699,10 @@ async function fetchTracker (target, ctx, trackerOpts) {
   if (!acceptable && trackerOpts.category === '1_2') {
     for (const { q, role } of buildLanguageFallbackQueries(target, specs)) {
       if (gap) await sleep(gap)
+      if (deadlineExpired()) break
       try {
         const r = await SEASONAL.searchNyaa(q, { ...trackerOpts, category: '1_0' })
+        if (deadlineExpired()) break
         const rows = Array.isArray(r) ? r : (r?.ok !== false ? r?.items : null)
         const seen = new Set(merged.map((it) => it.infoHash || it.guid || it.title))
         const foreign = (rows || [])
@@ -1660,6 +1716,7 @@ async function fetchTracker (target, ctx, trackerOpts) {
           console.log(`[cascade] nyaa language fallback → ${foreign.length} non-English row(s)`)
           queryHits.push({ q, role, count: foreign.length })
           merged = mergeByHash(merged, foreign)
+          publishPartial()
           break
         }
       } catch (e) {
@@ -1678,12 +1735,14 @@ async function fetchTracker (target, ctx, trackerOpts) {
     const stems = parentSearchStems(target.titles || []).slice(0, MAX_PARENT_STEM_QUERIES)
     for (const stem of stems) {
       if (gap) await sleep(gap)
+      if (deadlineExpired()) break
       try {
         // Unparenthesised phrase, the `or_bare` shape. The parentheses are not optional
         // styling: nyaa returns zero rows for a parenthesised group of phrases with
         // nothing AND'd after it, so `("stem")` would silently find nothing.
         const q = `"${stem.replace(/"/g, '')}"`
         const r = await SEASONAL.searchNyaa(q, trackerOpts)
+        if (deadlineExpired()) break
         const rows = Array.isArray(r) ? r : (r?.ok !== false ? r?.items : null)
         if (!rows?.length) continue
         console.log(`[cascade] nyaa parent-stem "${stem}" → ${rows.length} row(s)`)
@@ -1718,8 +1777,10 @@ async function fetchTracker (target, ctx, trackerOpts) {
   ) {
     for (const spec of specs.slice(0, SUKEBEI_ESCALATION_MAX_QUERIES)) {
       if (gap) await sleep(gap)
+      if (deadlineExpired()) break
       try {
         const r = await SEASONAL.searchNyaa(spec.q, { domain: 'sukebei.nyaa.si', category: '1_1' })
+        if (deadlineExpired()) break
         const rows = Array.isArray(r) ? r : (r?.ok !== false ? r?.items : null)
         if (!rows?.length) continue
         const seen = new Set(merged.map((it) => it.infoHash || it.guid || it.title))
@@ -1730,6 +1791,7 @@ async function fetchTracker (target, ctx, trackerOpts) {
         console.log(`[cascade] sukebei escalation role=${spec.role} → ${fresh.length} row(s)`)
         queryHits.push({ q: spec.q, role: `sukebei_${spec.role}`, count: fresh.length })
         merged = mergeByHash(merged, fresh)
+        publishPartial()
         break
       } catch (e) {
         debug('sukebei escalation failed', spec.role, e)
