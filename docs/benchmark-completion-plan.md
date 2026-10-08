@@ -1,0 +1,240 @@
+# Completing the frozen benchmark
+
+The active baseline is `D:/Projekty/Shiru-benchmark-seeder-proof`, commit
+`f2fab7fbcb6e0d892f16901b5e04afdb91e0cf07`, with progress in
+`.local/downloads/mal-top-seeder-proof-v4`. Keep this checkout unchanged and let
+the run traverse all 9,655 mapped entries. The 345 unmapped MAL entries remain
+explicitly accounted for in the 10,000-entry source universe.
+
+Passing the first 100 is a regression milestone, not a prerequisite for continuing
+and not a reason to restart. Retain failed and unproven probes. Changes in the main
+checkout are candidates for the next batch, not changes to the running baseline.
+
+Release selection and selection of files inside a torrent now also have separate
+offline component benchmarks. See [benchmark-stages.md](benchmark-stages.md).
+Use these for isolated iteration; the frozen run remains the integration baseline.
+
+## Pending batch validated during takeover
+
+The streaming metadata grammar in `benchmarkVerifier.js` recognizes distributor
+tags with technical context. Bare distributor labels and catalog-known sibling
+identities remain insufficient evidence. The final working-code replay retains
+100/100 previously verified selections. The saved Bleach pool selects the first
+Erai pack and verifies only episode one, index 0, in one attempt. These are offline
+diagnostics; they do not change Bleach's result in the frozen baseline.
+
+Evidence: `.local/streaming-original100-finalproofs-v4.json` and
+`.local/streaming-269-selection.json`.
+
+Takeover validation completed on 2026-09-06: `pnpm test` and
+`pnpm -C electron web:build` both exited successfully. The full test command
+includes matcher/verifier, catalog references, benchmark replay, shared selection,
+providers, and a local byte-for-byte episode transfer. Logs are retained in
+`.local/takeover-full-tests.log` and `.local/takeover-build.log`. This validates
+the working checkout, not completion of the full catalog or universal accuracy.
+
+## Reviewing the completed run
+
+1. Generate the independent report with the frozen checkout's report tool and
+   original full library. A live dashboard count is provisional.
+2. Generate a read-only miss inventory:
+
+   ```powershell
+   node --experimental-default-type=module scripts/benchmark-miss-ledger.mjs D:/Projekty/Shiru-benchmark-seeder-proof/.local/downloads/mal-top-seeder-proof-v4 > .local/benchmark-misses.json
+   ```
+
+3. Review groups of shared causes. The inventory retains both candidate proof
+   failures and terminal selection reasons because an entry can have both. For
+   example, Horimiya 124080 has a rejected collection candidate followed by a
+   `no_seeders` stop. This does not establish that the app downloaded a wrong file.
+4. Separate wrong identity/episode selections, insufficient proof, source failures,
+   unavailable torrents, and mapping gaps. Preserve refusals where the available
+   evidence cannot establish identity.
+5. Apply general fixes in a bounded batch, replay saved failures and regressions,
+   then evaluate a separately labeled sample not used to develop those fixes.
+   Include later episodes and extras; this catalog workload tests episode one.
+6. Only then launch a new full validation run. Keep each run's source revision,
+   inputs, and results distinct.
+
+The miss inventory is diagnostic, not an atomic snapshot or an independent
+certificate. Counts of overlapping reason groups must not be summed into an
+accuracy percentage. Certification checks metadata and selected filenames; it
+does not establish audiovisual ground truth or completed playback.
+
+## Current 10,000-row continuation (2026-09-25)
+
+The authoritative ledger is `D:/Projekty/Shiru/.local/tv-remediation-2026-09-09/full-mal-ledger-after-oversize-nonext4-v1.json`
+(SHA-256 `e48cd008313cde0e8eb8031af53a7cdf3bd677c48ba7cd256ed530192c0f2796`).
+It contains 3,950 retained historical selection/file proofs, 4,062 unproven,
+1,318 no-selection, eight saved passes awaiting independent evidence, 345
+unmapped, and 317 explicit exclusions. None is a full current-source or
+completed-download certificate. In the top 1,000, 878 are retained historical
+proofs, 71 unproven, 47 no-selection, three unmapped, and one excluded.
+
+The next iterations should follow the missing proof, in this order:
+
+1. Work the highest-ranked unresolved entries, then repeat the same triage on
+   lower ranks. For each entry retain the exact candidate hash, raw manifest,
+   selected file index/path/size, catalog identity, fresh availability, and
+   runtime mapping. Correct wrong picks before seeking more releases.
+2. Fix common picker/verifier causes in bounded cohorts: no selected file,
+   bracketed work identity, extra ownership, missing season, and wrong-work
+   catalog references. A general fix needs both positive and sibling/wrong-work
+   negatives. Compare old and new source against cached faulty rows and the
+   affected retained controls, then strict-replay only changed faulty matches
+   and relevant regressions. Keep unchanged historical rows historical.
+3. For the 70 remaining rows of the 122-row availability-only cohort and eight
+   saved pending rows, refresh exact hashes in batches with a known-live
+   control and preserve raw
+   tracker receipts. A tracker omission is unknown, not zero. Try independently
+   attributable exact-hash source evidence where available; do not substitute
+   stale listing counts. Do not repeat broad metadata work when a cached raw
+   torrent remains hash-valid.
+4. Treat the 345 unmapped rows as a separate identity problem. Seek direct
+   MAL-to-AniList/AniDB bindings and record no-map receipts. Do not map a
+   special, movie, or ONA to its parent by title. An unreleased row may be
+   identity-mapped without becoming release-certified.
+5. Prioritize source and runtime improvements by measured yield per wall time.
+   Keep Nyaa and AnimeTosho; Nyaa supplies most verified winner labels.
+   TokyoTosho has four verified fallback labels. Tsukihime cost 1.391% of
+   recorded fresh-TV discovery time and no final winner label, so test an
+   attributable provider-off ablation on its 251 affected pools before any
+   removal. Use bounded concurrency, raw-manifest reuse, checkpointing, and
+   automatic retry for transient errors, without changing the evidence gate.
+6. Reconcile only strict current-source passes through guarded, hash-pinned
+   scripts. Report historical retained evidence, current-source selected-file
+   proof, live availability, runtime ownership, and completed-download proof as
+   separate fields. Publish every unresolved reason; never convert absence of
+   evidence into a positive certificate to improve the percentage.
+
+Success is measured by more defensible verified rows and fewer wrong matches,
+not by forcing all 10,000 into a positive status. The 317 excluded entries
+need an explicit policy disposition; unavailable releases, missing mappings,
+and ambiguous ownership remain unresolved until new evidence exists.
+
+A 2026-09-25 triage of the preceding no-files-three ledger found 1,321
+`unproven` rows whose top-level `reasons` list is empty but whose latest faulty
+replay records a
+terminal reason. Of these, 711 ended at `over_size_band`, 334 at `no_seeders`,
+and 116 at `no_match`; these are replay stop reasons, not automatically matcher
+defects. The over-size group has 411 rows with all attempted raw manifests
+already available and 300 with one to five missing raw manifests. Recover
+those missing exact manifests before considering any size-policy change, and
+keep the configured size preference intact unless the user changes it.
+
+The bounded top-1,000 attempt-cap A/B inspected all 80 mapped unresolved rows
+that exhausted six delivery attempts. Only three saved next picks had validated
+raw manifests; none passed the existing identity and file gates. The apparent
+*Dr. Stone: Stone Wars* season pack is hash-bound to the season-one AniDB work,
+while the other two picks cover the wrong episodes or work. Three retained TV
+controls stayed accepted. The diagnostic report SHA-256 is
+`a317f883ac2a241bd4cd991fc6b6d36da9c24d797210d39943fc484adf270617`.
+Raising the attempt limit on the three originally cached next picks had no
+demonstrated certification yield. A later exact-hash acquisition recovered 66
+of the 72 missing raw manifests; six direct paths still returned 404. An
+offline manifest/catalog A/B then found 15 possible correct next picks, 22
+unproven, 29 rejected, and six lacking raw metadata. Two wrong-work controls
+remained rejected and three retained TV controls remained accepted. Its report
+SHA-256 is `555d788be0ce44da52930ac2dad44d27b933291bfa416edc89af3aa2fffd875e`.
+Fresh exact-hash scrapes then measured 12 positive, two zero on the observed
+trackers, and one unknown. A versioned one-extra-attempt policy is under
+targeted strict evaluation. The current-source offline A/B report SHA-256 is
+`c812259b446f83642af8a14dceec79ec9cf6f8bbe3d73c17ac782697555acf1c`;
+it confirms 15 file-accepted next picks, three retained TV controls accepted,
+and two wrong-work controls rejected, but produces no certificate by itself.
+
+The allowlisted opentrackr fallback then gave a measured 49/49 strict
+selected-file, live-availability, and runtime-mapping pass on a sealed source
+snapshot. Forty-seven selections used fresh raw UDP receipts, while two
+selected different releases with positive source seeder counts. Guarded
+reconciliation promoted exactly those 49 previously unproven rows. The
+remaining availability-only cases need their own direct tracker or source
+evidence; a zero on one alternate tracker is not a negative certificate.
+
+One additional availability-only row, MAL 8536 *Fortune Arterial: Akai
+Yakusoku*, passed a separate sealed strict replay with the exact nominated
+hash, one episode-1 file, a fresh two-seeder UDP receipt, and runtime mapping.
+Its report SHA-256 is `ac846add040dffef40499208bcc795b05563e57f40c34696e1c9b79ffbf3bd60`.
+The guarded overlay changed only that MAL row; the latest ledger SHA-256 above
+includes this fiftieth promotion from the 122-row availability cohort.
+
+The 49-row strict replay took 474.2 seconds. Measured discovery accounted for
+289.8 seconds and two stalled metadata fetches for 66.3 seconds; all 47 UDP
+fallback checks together took 2.75 seconds. No row reached the TokyoTosho or
+Tsukihime wave, so this cohort cannot support a source-cut claim. A seventh
+delivery attempt on all 80 top-1,000 cap stops is modeled at about 51–389
+additional seconds depending on metadata tails, not yet measured by a causal
+max-six/max-seven run. Keep long-tail metadata resolution and bounded
+concurrency ahead of broad source removal as performance priorities.
+
+The versioned seventh-attempt picker was sealed and strictly replayed after an
+offline A/B on all 80 capped top-1,000 faults. The first report had a reporter
+trace bug for post-cascade tracker checks; guarded per-row reconciliation kept
+only four independently clean faulty rows and three passing controls. The
+corrected reporter selftest passed 219 assertions, and a new sealed targeted
+run verified seven more faulty rows plus three retained controls with
+`strictReady=true` (report SHA-256
+`09ec3ffac91731f9f76de1c4148a4dc36f50548a1d80beef6e27097f4668136c`).
+A separate sealed availability replay promoted MAL 3420, while MAL 28221 was
+one of the seven corrected-run promotions. No failed row was inferred from
+the read-only diagnostic.
+
+The first 600 of 913 lower-ranked capped faults were triaged in four bounded
+150-row batches. Exact raw torrent, catalog identity, file, and controlled
+availability checks produced 41 positive strict targets; the cumulative
+diagnostic SHA-256 is
+`5a7a1c82f17411e72438558be9700414fb8f4e5ddac06a296d6326760a2e8b9d`.
+Their sealed strict report (SHA-256
+`31602b75925ac15d4db2132fbbae9fb4691b9227cf5743af0660294a8648c22e`)
+passed 34 of those 41, four retained controls, and left seven unselected.
+An additional size-band movie target also stayed unselected. Guarded
+reconciliation promoted only the 34 verified faulty rows. A separate
+five-entry saved-pending strict report (SHA-256
+`fb76085ffb8a8b8e5877bc34a81a3afacf880c955f9fc9ddd361b974956ad864`)
+promoted MAL 36198. MAL 8918 remains pending: its file and availability pass,
+but runtime ownership of the extra is ambiguous without hash-bound catalog
+proof. The authoritative ledger at the start of this section includes those
+promotions and the subsequent targeted replay below.
+
+Catalog acquisition, not tracker checking, now dominates lower-rank triage:
+four batches spent 614 of 762 seconds there. A same-hash A/B with eight
+workers returned HTTP 429 for 33 of 40 requests in each repeat, whereas four
+workers returned 40 of 40 valid, byte-identical responses. Keep four workers
+and bounded retry/backoff for transient catalog responses; do not raise
+concurrency merely to shorten apparent wall time. A separate exact-raw size
+audit found that some true season packs were counted as one episode because
+title ordinals such as “2nd Season” and “Samurai 7” were parsed as episode
+numbers. A narrow pack-coverage fix corrected seven exact manifests, kept
+wrong-season, single-episode, and film controls unchanged, and passed the full
+test suite and Electron build. A new sealed strict replay was then required
+before promoting affected ledger rows.
+
+The completed 913-row capped-fault triage produced 53 distinct offline-safe
+saved picks with fresh positive availability. A final 163-row batch used a
+paced catalog worker with no HTTP 429s, compared with 94 rate-limit responses
+when an earlier batch overlapped other live replays. The cumulative target
+artifact is `lower-postcap-first913-anilist-targets-v1.json`; its explicit
+`aniListIds` are the strict CLI scope, while MAL IDs are only references.
+The 24-ID sealed replay of the remaining positives, pack-size fix, and
+movie/special ownership fix had `strictReady=true` (report SHA-256
+`dfb8c8758ac1349b14d61dc1078eb47d7297ee12c6077642b3d09a81f356d9a8`).
+All four retained controls passed. Guarded reconciliation promoted 15 faulty
+rows, while three selected files lacked unambiguous runtime mapping and the
+wrong-season and wrong-episode negatives stayed unselected. Of the 53 capped
+saved picks, 48 now have retained historical selection/file proofs, one has
+no selection, and four remain unproven. None of these figures claims a
+completed download or a current certificate for all 10,000 rows.
+
+A separate bounded audit of the first 100 high-ranked missing-raw-manifest
+size-band cases recovered 133 exact torrents from 182 distinct hashes. Only
+two releases passed offline identity/file checks with fresh positive
+availability. Two further candidates came from current search of the capped
+rows whose post-cap alternative had been omitted from the diagnostic. A
+seven-ID sealed strict report (SHA-256
+`f6005c57c233dd664a946621376970fa336e0ea6a469f9b472299e8c2a0ba51e`)
+passed three retained controls and promoted three of those four candidates.
+MAL 32323 has a verified selected file but unresolved runtime mapping and
+remains unproven. The earlier `no_next_pick` label for six capped rows was a
+measurement coverage error: their historical baseline was marked certified,
+so the diagnostic never computed `afterSavedAttempts`. The full capped
+inventory is being recalculated after that coverage fix.
