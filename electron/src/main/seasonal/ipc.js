@@ -1,6 +1,8 @@
 import { ipcMain } from 'electron'
 import { searchNyaa, searchNyaaTop, fetchNyaaAnimeRss, searchNyaaFirstHit } from './nyaa.js'
 import { searchAnimetoshoByEid, searchAnimetoshoByAid, searchAnimetoshoByTitle, searchAnimetoshoArchive, archiveWorthAsking, fetchAnimetoshoMirrors, fetchAnimetoshoByHash, findAnimetoshoRelease } from './animetosho.js'
+import { searchTorrentio } from './torrentio.js'
+import { searchTokyoTosho } from './tokyotosho.js'
 import { searchTsukihimeByAnilist, searchTsukihimeByAnidb, searchTsukihimeTorrents } from './tsukihime.js'
 import { searchNewznab, fetchNzbContent, AMENZB_BASE, ANINZB_BASE } from './newznab.js'
 import { enqueueNzb } from './sabnzbd.js'
