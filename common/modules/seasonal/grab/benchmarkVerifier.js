@@ -42,6 +42,16 @@ function normalizeReleaseBrackets (value) {
   return String(value || '').replace(/[「『]/g, '[').replace(/[」』]/g, ']')
 }
 
+const SEASON_ORDINALS = { first: '1st', second: '2nd', third: '3rd', fourth: '4th', fifth: '5th', sixth: '6th', seventh: '7th', eighth: '8th', ninth: '9th', tenth: '10th' }
+function normalizeSeasonOrdinals (value) {
+  return String(value || '').replace(/\b(first|second|third|fourth|fifth|sixth|seventh|eighth|ninth|tenth)(?=\s+season\b)/gi,
+    word => SEASON_ORDINALS[word.toLowerCase()])
+}
+function sourceReleaseTypography (value, target) {
+  const title = normalizeReleaseBrackets(value)
+  return sourceBoundTargets.has(target) ? normalizeSeasonOrdinals(title.replace(/_/g, ' ')) : title
+}
+
 function titleWords (title) {
   return String(title || '')
     .toLocaleLowerCase('en-US')
@@ -182,6 +192,7 @@ function identityKeyForTarget (value, target) {
   // Preserve title-owned years (remake identity), normalize their parentheses, and
   // allow a matching metadata year beside an otherwise yearless literal alias.
   let title = String(value || '').replace(/\(((?:19|20)\d{2})\)/g, '$1')
+  if (sourceBoundTargets.has(target)) title = normalizeSeasonOrdinals(title)
   // Exact source binding also permits the standard wo/o romanization of the
   // Japanese particle; the rest of the literal title must still match.
   if (sourceBoundTargets.has(target)) title = title.replace(/\b(?:ven|vosten|vostfr)\b/gi, ' ').replace(/\bwo\b/gi, 'o')
@@ -207,7 +218,7 @@ function sourceSceneIdentity (value, target) {
 }
 
 function releaseIdentityKeyForTarget (releaseTitle, target) {
-  const headline = releaseIdentityHeadline(sourceSceneIdentity(normalizeReleaseBrackets(releaseTitle), target))
+  const headline = releaseIdentityHeadline(sourceSceneIdentity(sourceReleaseTypography(releaseTitle, target), target))
   const key = identityKeyForTarget(headline, target)
   if (sourceBoundTargets.has(target)) {
     const binding = sourceBoundOriginalTargets.get(target)
@@ -228,6 +239,7 @@ const TECHNICAL_BRACKET_TOKEN = /^(?:\d{3,4}p|\d{1,2}bit|\d+(?:\.\d+)?|bd|bdrip|
 
 function isTechnicalBracketContent (value) {
   const text = String(value || '').trim()
+    .replace(/\b(BD|WEB)(\d{3,4}p)\b/gi, '$1 $2')
     .replace(/\b(\d{1,2})[\s-]*bits?\b/gi, '$1bit')
     .replace(/\bE[-\s]*AC[-\s]*3\b/gi, 'eac3')
     .replace(/\bDD\+|\bDDP\b/gi, 'eac3')
@@ -406,29 +418,26 @@ function aliasDeclaresSeason (alias, season) {
 function sourceBoundOwnInstallment (alias, target) {
   if (!sourceBoundTargets.has(target)) return false
   const binding = sourceBoundOriginalTargets.get(target)
-  if (!binding || binding.sharedAliases.has(foldAlnum(alias))) return false
-  if (binding.installments.has(alias)) return binding.installments.get(alias)
-  // A catalog entry's literal qualifier can identify its installment without
-  // spelling a broadcast-season number. Require the full own title, a known TV
-  // prequel head, and an additional complete token; an abbreviated parent head
-  // cannot acquire this evidence from the source ID alone.
-  const words = String(alias || '').toLocaleLowerCase('en-US').match(/[\p{L}\p{N}]+/gu) || []
-  const owned = (binding.original.relatedTitles || []).some(related => related.nodeType === 'ANIME' && related.relationType === 'PREQUEL' &&
-    ['TV', 'TV_SHORT'].includes(related.format) && (related.titles || []).some(title => {
-      if (!isStrongAlias(title)) return false
-      const head = String(title).toLocaleLowerCase('en-US').match(/[\p{L}\p{N}]+/gu) || []
-      return head.length >= 2 && words.length > head.length && head.every((word, index) => words[index] === word)
-    }))
-  binding.installments.set(alias, owned)
-  return owned
+  // Exact native work identity plus a nonshared literal catalog name identifies
+  // the entry. Installments need not repeat the name of their prequel. Original
+  // shared names and season-stripped franchise heads remain insufficient.
+  return !!binding && !binding.sharedAliases.has(foldAlnum(normalizeSeasonOrdinals(alias)))
 }
 
 function titleEvidence (releaseTitle, target) {
-  releaseTitle = normalizeReleaseBrackets(releaseTitle)
+  releaseTitle = sourceReleaseTypography(releaseTitle, target)
   const aliases = targetAliases(target)
   const sharedAliases = sharedRelatedAliasKeys(target)
   const identityKey = releaseIdentityKeyForTarget(releaseTitle, target)
   if (sourceBoundTargets.has(target)) {
+    const bilingual = releaseTitle.split('|')
+    if (bilingual.length > 1) {
+      const claims = bilingual.map(segment => {
+        const key = releaseIdentityKeyForTarget(segment, target)
+        return aliases.find(alias => alias.strong && key === identityKeyForTarget(alias.title, target) && sourceBoundOwnInstallment(alias.title, target))
+      })
+      if (claims.every(Boolean)) return { kind: 'literal_alias', alias: claims[0].title, aliasKey: claims[0].key, sourceBoundInstallment: true }
+    }
     // Fully bracketed release headings can carry the literal work in one segment.
     // Require no unbracketed subtitle; the independent bracket guard still vetoes
     // every unexplained work marker beside that identity.
@@ -458,7 +467,7 @@ function titleEvidence (releaseTitle, target) {
         const tail = foldAlnum(installment[2])
         const owned = aliases.find(alias => alias.key.startsWith(head) && alias.key.endsWith(tail) &&
           titleWords(alias.title).slice(0, titleWords(installment[1]).length).join(' ') === titleWords(installment[1]).join(' '))
-        if (owned) return { kind: 'literal_alias', alias: owned.title, aliasKey: owned.key, sourceBoundInstallment: true }
+        if (owned) return { kind: 'literal_alias', alias: owned.title, aliasKey: owned.key, sourceBoundInstallment: sourceBoundOwnInstallment(owned.title, target) }
       }
     }
   }
@@ -659,7 +668,7 @@ function targetPart (target) {
  * @param {import('./types.js').GrabTarget & { rawSearchTitles?: string[], episodes?: number, partHint?: number }} target
  */
 export function verifyBenchmarkCandidate (candidate, target, opts = {}) {
-  const rawTitle = normalizeReleaseBrackets(candidate?.title)
+  const rawTitle = sourceReleaseTypography(candidate?.title, target)
   const title = sourceBoundTargets.has(target) ? rawTitle.replace(/_/g, ' ') : rawTitle
   const conflicts = []
   const uncertainties = []
@@ -1174,7 +1183,7 @@ function unaccountedPathContextIdentity (path, target, opts = {}) {
  * clean target evidence, while the full path still gets to veto a stated wrong season.
  */
 function verifyManifestFilePath (path, target, infoHash, opts = {}) {
-  const fullPath = normalizeReleaseBrackets(path)
+  const fullPath = sourceReleaseTypography(path, target)
   const basename = fullPath.split('/').pop() || fullPath
   const pathVerification = verifyBenchmarkCandidate(
     { title: fullPath, isPack: false, infoHash: infoHash || undefined },
@@ -1367,8 +1376,15 @@ export function verifyBenchmarkTorrentManifest (candidate, target, manifest, opt
   if (reference.proof?.status === 'matched' && reference.proof.version === ANIMETOSHO_CATALOG_REFERENCE_VERSION) {
     target = { ...target }
     sourceBoundTargets.add(target)
-    sourceBoundOriginalTargets.set(target, { original: originalTarget,
-      sharedAliases: sharedRelatedAliasKeys(originalTarget), installments: new Map() })
+    const sharedAliases = sharedRelatedAliasKeys(originalTarget)
+    for (const relation of originalTarget.relatedTitles || []) {
+      for (const title of relation.titles || []) {
+        const normalized = normalizeSeasonOrdinals(title)
+        sharedAliases.add(foldAlnum(normalized))
+        sharedAliases.add(foldAlnum(stripSeasonWords(normalized).body || normalized))
+      }
+    }
+    sourceBoundOriginalTargets.set(target, { sharedAliases })
   }
   const expectedInfoHash = normalizedInfoHash(candidate?.infoHash)
   const manifestInfoHash = normalizedInfoHash(manifest?.infoHash)

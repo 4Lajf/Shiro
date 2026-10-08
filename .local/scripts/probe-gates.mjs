@@ -89,6 +89,12 @@ export function classifyProbeGates (probe) {
   const deliveryAttempts = pickBlock?.deliverySelection?.attempts
   const unresolvedDelivery = !pickBlock?.ok && Array.isArray(deliveryAttempts) &&
     deliveryAttempts.some(attempt => attempt.decision === 'unproven')
+  const selectionFailureReason = fallback => {
+    if (!Array.isArray(deliveryAttempts) || !deliveryAttempts.length) return fallback
+    const rejected = deliveryAttempts.filter(attempt => attempt.decision === 'rejected').length
+    const unproven = deliveryAttempts.filter(attempt => attempt.decision === 'unproven').length
+    return `delivery not verified after ${deliveryAttempts.length} candidates (${rejected} rejected, ${unproven} unproven); stopped: ${fallback}`
+  }
   const accept = (status === 'ok' || status === 'fixed') ? 'pass' : 'fail'
   if (accept === 'fail') {
     return {
@@ -97,7 +103,7 @@ export function classifyProbeGates (probe) {
       pick: 'fail',
       title: 'skip',
       files: 'skip',
-      why: probe?.missClass || status,
+      why: selectionFailureReason(probe?.missClass || status),
       ...empty
     }
   }
@@ -110,7 +116,7 @@ export function classifyProbeGates (probe) {
       pick: 'fail',
       title: 'skip',
       files: 'skip',
-      why: pickBlock?.reason || 'no AutoGrab pick',
+      why: selectionFailureReason(pickBlock?.reason || 'no AutoGrab pick'),
       ...empty
     }
   }

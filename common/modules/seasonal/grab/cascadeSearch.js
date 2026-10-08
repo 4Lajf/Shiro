@@ -671,15 +671,24 @@ export async function cascadeSearch (target, seasonalSettings, opts = {}) {
   // release, so both run together and one ranking pass decides.
   const primary = [...hostsInWave(hosts, 'A'), ...hostsInWave(hosts, 'C')]
   if (serial) {
-    for (let i = 0; i < primary.length; i++) {
-      if (i > 0 && requestGapMs) await sleep(requestGapMs)
-      const host = primary[i]
-      const v = await timedFetchHost(
+    const results = new Map()
+    const runHost = async host => {
+      results.set(host, await timedFetchHost(
         host,
         (partial, deadlineAt) => fetchHost(host, target, { ...hostCtx, mergeAllQueries: true, partial, deadlineAt }),
         hostTimeoutMs
-      )
-      recordWave(hostsInWave(hosts, 'C').includes(host) ? 'C' : 'A', v)
+      ))
+    }
+    // Newznab may use the AniDB identity discovered by AnimeTosho's title route.
+    // Finish that dependency first; independent providers retain their own pacing.
+    if (!target.anidbAid && primary.includes('animetosho') &&
+        primary.some(host => host === 'amenzb' || host === 'aninzb')) {
+      await runHost('animetosho')
+    }
+    await runPooled(primary.filter(host => !results.has(host)), 2, runHost)
+    // Completion order cannot change duplicate resolution or the final picker input.
+    for (const host of primary) {
+      recordWave(hostsInWave(hosts, 'C').includes(host) ? 'C' : 'A', results.get(host))
     }
   } else {
     const jobs = primary.map((host) =>

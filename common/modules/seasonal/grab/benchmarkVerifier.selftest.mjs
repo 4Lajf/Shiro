@@ -289,7 +289,7 @@ for (const qualifier of ['II', 'Root A', '√A']) {
     { ...ownTarget.relatedTitles[0], nodeType: 'MANGA' },
     { ...ownTarget.relatedTitles[0], format: 'MOVIE' },
     { ...ownTarget.relatedTitles[0], relationType: 'SEQUEL' }
-  ]) assert.notEqual(verifyOwn(sourceReference, ownManifest, { ...ownTarget, relatedTitles: [related] }).verdict, 'verified')
+  ]) assert.equal(verifyOwn(sourceReference, ownManifest, { ...ownTarget, relatedTitles: [related] }).verdict, 'verified', 'exact source and own literal identity do not require guessed ancestry')
   assert.notEqual(verifyOwn(sourceReference, ownManifest, { ...ownTarget,
     relatedTitles: [...ownTarget.relatedTitles, { id: 3, nodeType: 'ANIME', format: 'TV', titles: [title] }]
   }).verdict, 'verified', 'alias shared by another catalog entry is not own identity')
@@ -349,3 +349,34 @@ assert.notEqual(descriptiveProof('Arbor (2020) Dual Audio Unknown Work 1080p/01.
 assert.equal(descriptiveProof(descriptiveManifest.files[0].path, { ...sourceReference,
   json: JSON.stringify({ info_hash: hash, anidb_aid: 43 }) }).verdict, 'contradicted')
 console.log('release typography and source-bound episode-title regressions passed')
+const arcTarget = { ...sourceTarget, seasonHint: 3,
+  rawSearchTitles: ['Arbor Forest: Rain Arc', 'Forest Chronicle: Rain District'],
+  titles: ['Arbor Forest: Rain Arc', 'Forest Chronicle: Rain District'],
+  relatedTitles: [{ id: 2, nodeType: 'ANIME', relationType: 'PREQUEL', format: 'TV', titles: ['Arbor Forest: Train Arc'] }] }
+const arcCandidate = { ...sourceCandidate, title: 'Arbor Forest: Rain Arc | Forest Chronicle: Rain District [Dual Audio 10bit BD1080p]' }
+const arcManifest = { ...sourceManifest, name: 'Arbor Forest Rain Arc', files: [{ path: 'Arbor Forest Rain Arc/Arbor Forest Rain Arc - 01.mkv', length: 100000000 }] }
+const arcProof = (manifest = arcManifest, reference = sourceReference, candidate = arcCandidate) =>
+  verifyBenchmarkTorrentManifest(candidate, arcTarget, manifest, { selectedFileIndexes: [0], catalogReference: reference })
+assert.equal(arcProof().verdict, 'verified', 'a source-bound full arc title needs no guessed textual ancestry')
+assert.notEqual(arcProof(arcManifest, null).verdict, 'verified')
+for (const path of ['Arbor Forest - 01.mkv', 'Arbor Forest Train Arc - 01.mkv', 'Arbor Forest Rain Arc S02E01.mkv', 'Arbor Forest Rain Arc - 01 OVA.mkv']) {
+  assert.notEqual(arcProof({ ...arcManifest, files: [{ path, length: 100000000 }] }).verdict, 'verified', path)
+}
+assert.notEqual(arcProof(arcManifest, sourceReference, { ...arcCandidate, title: 'Arbor Forest: Rain Arc | Unrelated Work' }).verdict, 'verified')
+assert.equal(arcProof(arcManifest, { ...sourceReference, json: JSON.stringify({ info_hash: hash, anidb_aid: 43 }) }).verdict, 'contradicted')
+const sharedBodyTarget = { ...sourceTarget, seasonHint: 2, rawSearchTitles: ['Arbor Forest'], titles: ['Arbor Forest'],
+  relatedTitles: [{ id: 2, nodeType: 'ANIME', relationType: 'PREQUEL', format: 'TV', titles: ['Arbor Forest First Season'] }] }
+assert.notEqual(verifyBenchmarkTorrentManifest({ ...sourceCandidate, title: 'Arbor Forest' }, sharedBodyTarget, {
+  ...sourceManifest, name: 'Arbor Forest', files: [{ path: 'Arbor Forest/Arbor Forest - 01.mkv', length: 100000000 }]
+}, { selectedFileIndexes: [0], catalogReference: sourceReference }).verdict, 'verified', 'season-stripped shared franchise names remain ambiguous')
+const ordinalTarget = { ...sourceTarget, seasonHint: 2, rawSearchTitles: ['Arbor Forest 2nd Season'], titles: ['Arbor Forest 2nd Season'] }
+const ordinalCandidate = { ...sourceCandidate, title: '[DB] Arbor Forest Second Season [Dual Audio 10bit BD1080p]' }
+const ordinalManifest = { ...sourceManifest, name: 'Arbor Forest Second Season',
+  files: [{ path: 'Arbor Forest Second Season/[DB]Arbor_Forest_Second_Season_-_01_(Dual_Audio_10bit_BD1080p_x265).mkv', length: 100000000 }] }
+const ordinalProof = (manifest = ordinalManifest, reference = sourceReference) => verifyBenchmarkTorrentManifest(ordinalCandidate, ordinalTarget, manifest,
+  { selectedFileIndexes: [0], catalogReference: reference })
+assert.equal(ordinalProof().verdict, 'verified')
+assert.notEqual(ordinalProof(ordinalManifest, null).verdict, 'verified', 'ordinal identity expansion is source-bound')
+assert.notEqual(ordinalProof({ ...ordinalManifest, files: [{ ...ordinalManifest.files[0], path: `First Season/${ordinalManifest.files[0].path}` }] }).verdict, 'verified', 'spelled ordinal outer season cannot be erased')
+assert.notEqual(ordinalProof({ ...ordinalManifest, files: [{ ...ordinalManifest.files[0], path: ordinalManifest.files[0].path.replace('BD1080p_x265', 'BD1080p_Unknown_Work_x265') }] }).verdict, 'verified')
+console.log('source entry identity, shared season-body and ordinal regressions passed')
