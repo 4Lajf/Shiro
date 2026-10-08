@@ -82,12 +82,6 @@ export function isSeenHash (hash) {
   return !!cache.seenHashes[hash]
 }
 
-export function isSeenGuid (guid) {
-  if (!guid) return false
-  loadLedger()
-  return !!cache.seenGuids[guid]
-}
-
 export function isClaimed (anilistId, episode) {
   loadLedger()
   const ev = cache.grabs[`${anilistId}:${episode}`]

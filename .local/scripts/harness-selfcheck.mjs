@@ -27,7 +27,7 @@ function fail (msg) {
 /**
  * Named exports the renderer imports from `.svelte` modules, re-derived from source.
  *
- * ESM resolves named exports statically, so `ui-stub.mjs` must export every name any module
+ * ESM resolves named exports statically, so `scripts/ui-stub.mjs` must export every name any module
  * imports from a component — a Proxy cannot cover them. Missing one makes an entire module
  * unloadable under Node, which is how `common/modules/torrent.js` importing `files` kept
  * three seasonal modules out of every load check without anyone noticing.
@@ -97,7 +97,7 @@ export async function assertHarnessReady (opts = {}) {
 
   // --- the svelte stub must cover every name the source imports -----------------------
   const needed = svelteNamedImports(root)
-  const stub = await import('./ui-stub.mjs')
+  const stub = await import('../../scripts/ui-stub.mjs')
   const missing = needed.filter((n) => !(n in stub))
   if (missing.length) {
     fail(`scripts/ui-stub.mjs is missing named export(s) imported from .svelte modules: ${missing.join(', ')}\n  ` +

@@ -11,9 +11,6 @@ import {
   tsukihimeTorrentRows
 } from './tsukihimeParse.js'
 
-// Re-exported so callers keep one import site; the implementation is Node-safe.
-export { mapTsukihimeTorrent } from './tsukihimeParse.js'
-
 const debug = Debug('ui:seasonal:tsukihime')
 const cache = createTtlCache(5 * 60 * 1000)
 const BASE = 'https://api.tsukihime.org'

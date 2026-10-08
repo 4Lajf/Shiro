@@ -16,8 +16,6 @@ const debug = Debug('ui:seasonal:tokyotosho')
 const cache = createTtlCache(5 * 60 * 1000)
 const providerBackoff = createProviderBackoff()
 
-export { parseTokyoToshoFeed, tokyoToshoUrl } from './tokyotoshoParse.js'
-
 /**
  * @param {{ q?: string, raws?: boolean }} opts
  * @returns {Promise<import('../../../../common/modules/seasonal/grab/types.js').NyaaItem[]>}

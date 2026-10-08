@@ -5,7 +5,7 @@ import { buildGrabWorkQueue } from './workQueue.js'
 import { inQuietHours } from './filters.js'
 import { missingEpisodeList, runMissingSequence } from './runMissing.js'
 import { enqueueCandidate, isAlreadyLocal } from './enqueue.js'
-import { startStatusBridge, stopStatusBridge } from './statusBridge.js'
+import { startStatusBridge } from './statusBridge.js'
 import { ensureRelations, mapEpisode } from './relations.js'
 import { ensureFansubGroups } from './fansubTier.js'
 import { overrideTitlesFor } from './titleOverrides.js'
@@ -84,8 +84,6 @@ export function openGrabDebug ({ anilistId = null } = {}) {
 
 let pollTimer = null
 let sweepPromise = null
-let unsubSettings = null
-let unsubQueue = null
 let started = false
 /** @type {null | any[]} */
 let activeDebugTargets = null
@@ -798,11 +796,11 @@ export function startGrabClient () {
   refreshGrabQueue()
   startStatusBridge()
 
-  unsubQueue = SEASONAL.onQueueUpdated((queue) => {
+  SEASONAL.onQueueUpdated((queue) => {
     grabQueue.value = Array.isArray(queue) ? queue : []
   })
 
-  unsubSettings = seasonalSettings.subscribe((s) => {
+  seasonalSettings.subscribe((s) => {
     syncSettingsToMain(s)
     if (s.autoGrab && s.enabled) scheduleNextPoll()
     else {
@@ -810,23 +808,6 @@ export function startGrabClient () {
       grabMeta.value = { ...grabMeta.value, nextPollAt: null, running: false }
     }
   })
-}
-
-export function stopGrabClient () {
-  clearPollTimer()
-  unsubSettings?.()
-  unsubQueue?.()
-  unsubSettings = null
-  unsubQueue = null
-  // `startGrabClient` starts this; not stopping it left an IPC listener running after
-  // teardown. `stopStatusBridge` was written and exported for exactly this and had no
-  // caller at all.
-  //
-  // `stopLocalDiskWatch` is deliberately *not* called here: the watcher is started by
-  // `seasonal/stores.js`, which owns no teardown of its own, and stopping something this
-  // module never started would be the same mistake in the other direction.
-  stopStatusBridge()
-  started = false
 }
 
 /**
@@ -868,25 +849,6 @@ export async function grabMissing ({ anilistId, progress = 0, latestAired = 0, m
   )
   const enqueued = results.filter((r) => r?.ok && (r.enqueued > 0 || r.matched > 0)).length
   return { ok: true, episodes: eps, results, enqueued, group, debug: results[0]?.debug }
-}
-
-/**
- * Grab the latest aired episode for a show.
- * @param {{ anilistId: number, latestAired: number, debug?: boolean }} opts
- */
-export async function grabLatest ({ anilistId, latestAired, debug = false } = {}) {
-  if (anilistId == null || !latestAired) return { ok: false, reason: 'bad_args' }
-  return grabShow({ anilistId, episode: latestAired, debug })
-}
-
-/**
- * All ledger events for one AniList id (newest first).
- * @param {number} anilistId
- */
-export function grabEventsForShow (anilistId) {
-  return (grabQueue.value || [])
-    .filter((ev) => ev?.anilistId === anilistId)
-    .sort((a, b) => (b.updatedAt || 0) - (a.updatedAt || 0))
 }
 
 /**

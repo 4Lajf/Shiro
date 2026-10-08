@@ -17,7 +17,6 @@ let scanTimer = null
 let scanning = false
 /** @type {Array<{ media?: { id?: number }, nextEpisode?: number, progress?: number, latestAired?: number, behind?: number }>} */
 let lastCards = []
-let torrentUnsubs = []
 let torrentWatchStarted = false
 
 /**
@@ -159,24 +158,12 @@ export async function startLocalDiskWatch () {
   try {
     const mod = await import('@/modules/torrent.js')
     const bump = () => scheduleLocalDiskScan()
-    torrentUnsubs = [
-      mod.stagingTorrents.subscribe(bump),
-      mod.seedingTorrents.subscribe(bump),
-      mod.completedTorrents.subscribe(bump),
-      mod.loadedTorrent.subscribe(bump)
-    ]
+    mod.stagingTorrents.subscribe(bump)
+    mod.seedingTorrents.subscribe(bump)
+    mod.completedTorrents.subscribe(bump)
+    mod.loadedTorrent.subscribe(bump)
   } catch (e) {
     torrentWatchStarted = false
     debug('local disk watch failed', e)
   }
-}
-
-export function stopLocalDiskWatch () {
-  for (const u of torrentUnsubs) {
-    try { u() } catch (_) {}
-  }
-  torrentUnsubs = []
-  torrentWatchStarted = false
-  if (scanTimer) clearTimeout(scanTimer)
-  scanTimer = null
 }

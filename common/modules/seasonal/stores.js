@@ -11,9 +11,6 @@ export const airingCards = writable([])
 /** @type {import('simple-store-svelte').Writable<import('./types.js').MissedCard[]>} */
 export const catchUpCards = writable([])
 
-/** Flat union kept for older callers */
-export const missedCards = writable([])
-
 /** @type {import('simple-store-svelte').Writable<'idle' | 'loading' | 'ready' | 'error'>} */
 export const missedStatus = writable('idle')
 
@@ -55,7 +52,6 @@ export async function refreshMissedCards ({ force = false } = {}) {
       const { airing, catchUp } = await buildSeasonalHomeCards()
       airingCards.value = airing
       catchUpCards.value = catchUp
-      missedCards.value = [...airing.filter((c) => c.behind > 0), ...catchUp]
       missedStatus.value = 'ready'
       scheduleLocalDiskScan([...airing, ...catchUp, ...(todayCards.value || [])])
       startLocalDiskWatch().catch(() => {})
@@ -67,7 +63,6 @@ export async function refreshMissedCards ({ force = false } = {}) {
       missedStatus.value = 'error'
       airingCards.value = []
       catchUpCards.value = []
-      missedCards.value = []
       return { airing: [], catchUp: [] }
     } finally {
       refreshPromise = null

@@ -4,7 +4,6 @@
  */
 import { handlePlay } from '@/modules/anime/anime.js'
 import { modal } from '@/modules/navigation.js'
-import { anilistClient } from '@/modules/providers/anilist/anilist.js'
 
 /**
  * Open anime details modal.
@@ -44,20 +43,4 @@ export function playMissedEpisode (card) {
     return
   }
   openAnimeDetails(card.media)
-}
-
-/**
- * Display title using AniList client preference.
- * @param {import('@/modules/providers/anilist/al.d.ts').Media} media
- */
-export function mediaTitle (media) {
-  return anilistClient.title(media) || media?.title?.userPreferred || media?.title?.romaji || 'Unknown'
-}
-
-/**
- * Cover image URL for poster cards.
- * @param {import('@/modules/providers/anilist/al.d.ts').Media} media
- */
-export function mediaCover (media) {
-  return media?.coverImage?.extraLarge || media?.coverImage?.large || media?.coverImage?.medium || ''
 }

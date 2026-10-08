@@ -89,9 +89,6 @@ export async function isAlreadyLocal (anilistId, episode, expectedHash) {
   }
 }
 
-/** Re-exported so existing importers of this module are unaffected by the split. */
-export { normalizeTorrentId }
-
 /**
  * Renderer-facing alias for the pure, fail-closed direct-metadata resolver. Keeping this
  * export lets focused tests and existing importers exercise the exact stage boundary.

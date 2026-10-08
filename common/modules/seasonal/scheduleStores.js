@@ -24,23 +24,15 @@ export const weekError = writable(null)
  */
 export const weekListMode = writable(Helper.isAuthorized() ? 'show' : 'all')
 
-/** @deprecated use weekListMode — true when mode is 'show' */
-export const weekListOnly = {
-  get value () { return weekListMode.value === 'show' },
-  set value (v) { weekListMode.value = v ? 'show' : 'all' },
-  subscribe: weekListMode.subscribe
-}
-
 let weekPromise = null
 
 /**
- * @param {{ force?: boolean, weekAnchor?: Date | number, listMode?: ScheduleListMode, listOnly?: boolean }} [opts]
+ * @param {{ force?: boolean, weekAnchor?: Date | number, listMode?: ScheduleListMode }} [opts]
  */
-export async function refreshWeekSchedule ({ force = false, weekAnchor, listMode, listOnly } = {}) {
-  if (weekPromise && !force && weekAnchor == null && listMode == null && listOnly == null) return weekPromise
+export async function refreshWeekSchedule ({ force = false, weekAnchor, listMode } = {}) {
+  if (weekPromise && !force && weekAnchor == null && listMode == null) return weekPromise
 
   if (listMode != null) weekListMode.value = listMode
-  else if (listOnly != null) weekListMode.value = listOnly ? 'show' : 'all'
 
   const anchor = weekAnchor != null ? weekAnchor : weekStart.value
   const start = startOfWeekMonday(anchor)

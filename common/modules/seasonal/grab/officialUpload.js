@@ -300,12 +300,6 @@ export function isLikelyTrailerClip (clip = {}) {
 /** @type {Map<string, Promise<{ title: string, seconds: number | null } | null> | { title: string, seconds: number | null } | null>} */
 const clipCache = new Map()
 
-/** @param {string} [id] */
-export function resetYoutubeClipCacheForTest (id) {
-  if (id) clipCache.delete(id)
-  else clipCache.clear()
-}
-
 /**
  * YouTube title + duration via the innertube player endpoint. No API key.
  * Fail-soft: network / age-gate / parse errors return null and the caller

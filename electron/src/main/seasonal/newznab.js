@@ -5,7 +5,7 @@ import Debug from 'debug'
 import { fetchText, createTtlCache } from './http.js'
 import { parseNewznabXml, mapNewznabItem, newznabSearchUrl } from './newznabParse.js'
 
-export { parseNewznabXml, mapNewznabItem, AMENZB_BASE, ANINZB_BASE } from './newznabParse.js'
+export { AMENZB_BASE, ANINZB_BASE } from './newznabParse.js'
 
 const debug = Debug('ui:seasonal:newznab')
 const cache = createTtlCache(5 * 60 * 1000)

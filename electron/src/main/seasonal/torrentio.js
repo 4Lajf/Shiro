@@ -14,8 +14,6 @@ import { mapTorrentioStream, torrentioStreams, torrentioUrl } from './torrentioP
 const debug = Debug('ui:seasonal:torrentio')
 const cache = createTtlCache(5 * 60 * 1000)
 
-export { mapTorrentioStream, torrentioUrl } from './torrentioParse.js'
-
 /**
  * @param {{ kitsuId?: number|string, imdbId?: string, episode?: number, mappedEpisode?: number, season?: number, movie?: boolean }} opts
  * @returns {Promise<import('../../../../common/modules/seasonal/grab/types.js').NyaaItem[]>}

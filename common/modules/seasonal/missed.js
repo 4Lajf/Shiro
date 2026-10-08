@@ -192,12 +192,3 @@ export async function buildSeasonalHomeCards () {
     catchUp: catchUp.sort(sortByBehind)
   }
 }
-
-/**
- * @deprecated Prefer buildSeasonalHomeCards
- * @returns {Promise<import('./types.js').MissedCard[]>}
- */
-export async function buildMissedCards () {
-  const { airing, catchUp } = await buildSeasonalHomeCards()
-  return [...airing.filter((c) => c.behind > 0), ...catchUp]
-}

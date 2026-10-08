@@ -107,14 +107,6 @@ export function dismissDecision (anilistId, episode) {
   recompute()
 }
 
-/** Forget every dismissal — the "show them all again" escape hatch. */
-export function restoreDismissed () {
-  dismissedDecisions.value = []
-  writeDismissed([])
-  recompute()
-}
-
-let unsubs = []
 let started = false
 
 /**
@@ -127,34 +119,23 @@ export function startDecisionQueue () {
   if (started) return
   started = true
   dismissedDecisions.value = readDismissed()
-  unsubs = [
-    grabQueue.subscribe(($queue) => {
-      // A dismissal is only meaningful while its row is still a miss. Once the episode is
-      // grabbed or drops out of the ledger, keeping the key would silence a *future* miss of
-      // the same episode — the one case where the user would genuinely want asking again.
-      const current = dismissedDecisions.value
-      if (current.length) {
-        const kept = pruneDismissed(current, $queue)
-        if (kept.length !== current.length) {
-          debug(`pruned ${current.length - kept.length} stale dismissals`)
-          dismissedDecisions.value = kept
-          writeDismissed(kept)
-        }
+  grabQueue.subscribe(($queue) => {
+    // A dismissal is only meaningful while its row is still a miss. Once the episode is
+    // grabbed or drops out of the ledger, keeping the key would silence a *future* miss of
+    // the same episode — the one case where the user would genuinely want asking again.
+    const current = dismissedDecisions.value
+    if (current.length) {
+      const kept = pruneDismissed(current, $queue)
+      if (kept.length !== current.length) {
+        debug(`pruned ${current.length - kept.length} stale dismissals`)
+        dismissedDecisions.value = kept
+        writeDismissed(kept)
       }
-      recompute()
-    })
-  ]
-  if (mediaCache?.subscribe) unsubs.push(mediaCache.subscribe(recompute))
+    }
+    recompute()
+  })
+  if (mediaCache?.subscribe) mediaCache.subscribe(recompute)
   const tick = setInterval(recompute, CLOCK_TICK_MS)
   tick.unref?.()
-  unsubs.push(() => clearInterval(tick))
   recompute()
-}
-
-export function stopDecisionQueue () {
-  for (const u of unsubs) {
-    try { u() } catch (_) {}
-  }
-  unsubs = []
-  started = false
 }

@@ -7,7 +7,7 @@
 import { groupLadder } from './filters.js'
 import { foldGroupFamily } from './groupFold.js'
 import { scoreReleaseQuality, scoreSeedHealth } from './releaseQuality.js'
-import { compareWithSortEngine, sortEngineFromSettings, aliveRank, seadexRank, enrichResultScores, detectReleaseVersion } from './sortEngine.js'
+import { compareWithSortEngine, sortEngineFromSettings, aliveRank, enrichResultScores, detectReleaseVersion } from './sortEngine.js'
 import { parseEpisodeField } from './episodeField.js'
 import { isFilmTarget, filmsCoveredFromTitle } from './variety.js'
 import { explicitEpisodeFromTitle } from '../../anime/episodeFromName.js'
@@ -110,7 +110,7 @@ function episodeSpanForSize (parsed, item, target) {
   return isSeries ? aired : 1
 }
 
-export { aliveRank, seadexRank }
+export { aliveRank }
 
 /**
  * Build the one shape the comparator understands.
