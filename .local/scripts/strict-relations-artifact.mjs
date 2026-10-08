@@ -6,6 +6,7 @@
  * contract in one place so the runner and report cannot quietly drift.
  */
 import fs from 'node:fs'
+import { someJournalLine } from '../../scripts/benchmark-streaming-io.mjs'
 import path from 'node:path'
 import { createHash } from 'node:crypto'
 import {
@@ -193,8 +194,7 @@ function sourcePersisted (progressDir, artifact, relativePath, artifactSha256) {
   const entriesPath = path.join(path.resolve(String(progressDir || '')), 'entries.jsonl')
   if (!fs.existsSync(entriesPath)) return false
   try {
-    const lines = fs.readFileSync(entriesPath, 'utf8').split(/\r?\n/)
-    return lines.some((line) => {
+    return someJournalLine(entriesPath, (line) => {
       if (!line.trim()) return false
       let row
       try {

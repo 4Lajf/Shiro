@@ -3,6 +3,7 @@
  * run it under plain Node, same reason `animetoshoParse.js` and `newznabParse.js` exist.
  */
 
+import { measuredSeederCount } from './providerSeeders.js'
 const BASE = 'https://torrentio.strem.fun'
 
 /** A successful Stremio stream response always owns an array-valued `streams` field. */
@@ -113,7 +114,8 @@ export function mapTorrentioStream (stream) {
   if (!release && !infoHash) return null
   // "👤 42 💾 1.4 GB ⚙️ …" — seeders live in the stats line, not in a field.
   const stats = lines.find((l) => /👤|\bseed/i.test(l)) || ''
-  const seeders = Number((stats.match(/👤\s*(\d+)/) || [])[1] || 0) || 0
+  const seederText = (stats.match(/👤\s*(\d+)/) || [])[1]
+  const seeders = measuredSeederCount(seederText)
   const size = (stats.match(/💾\s*([\d.]+\s*[KMGT]i?B)/i) || [])[1] || ''
   const fileIdx = torrentioFileIndex(stream.fileIdx)
   const fileIdxPath = torrentioInnerFilePath(lines)

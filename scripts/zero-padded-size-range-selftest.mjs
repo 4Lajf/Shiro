@@ -1,0 +1,37 @@
+import assert from 'node:assert/strict'
+import {toRankCandidate} from '../common/modules/seasonal/grab/rankCandidates.js'
+import {bytesPerEpisode,sizeBand} from '../common/modules/seasonal/grab/variety.js'
+import { explicitEpisodeFromTitle, episodesFromFileName, wantedEpisodeFileIndexes } from '../common/modules/anime/episodeFromName.js'
+const target={format:'TV',latestAired:1,duration:25}
+const rank=(title,options={})=>toRankCandidate({title,size:100931731456,...options.item},{episode_number:'0001'}, {target,...options})
+assert.equal(rank('[Group] Show - 0001 ~ 0123 [720p]').episodesCovered,123)
+assert.equal(rank('[Group] Show - 1 ~ 123 [720p]').episodesCovered,123)
+assert.equal(rank('Show - 0000 ~ 0025 [720p]').episodesCovered,25)
+assert.equal(rank('Show - 0012 – 0024 (BD)').episodesCovered,13)
+for(const title of ['Show - 0123 ~ 0001 [720p]','Show - 0001 ~ 0001 [720p]','Show - 0000 ~ 0000'])assert.equal(rank(title).episodesCovered,1)
+for(const title of ['Show - 2001 ~ 2023 [720p]','Show - 0002001 ~ 0002023 [720p]','Show - 1920x1080','Show - 0001 ~ 0123px','Show - 0001 ~ 0123ABC.mkv','Show - 0001 ~ 0123 - subtitle','Show [0001ABCD ~ 0123ABCD]'])assert.equal(rank(title).episodesCovered,1,title)
+const candidate=rank('[Group] Show - 0001 ~ 0123 [720p]')
+assert.equal(bytesPerEpisode(candidate),100931731456/123)
+assert.equal(sizeBand(bytesPerEpisode(candidate),25),'standard')
+assert.equal(bytesPerEpisode(rank('Show - 0001 ~ 0123',{item:{sizeIsPerFile:true}})),100931731456)
+assert.equal(rank('Film - 0001 ~ 0123',{target:{format:'MOVIE',duration:100}}).episodesCovered,1)
+const files = [
+  '[Group] Detective Conan - 0001 [720p].mkv',
+  '[Group] Detective Conan - 0002 [720p].mkv',
+  '[Group] Detective Conan S02E0001 [720p].mkv',
+  '[Group] Detective Conan - 2021 [720p].mkv',
+  '[Group] Detective Conan - 0000 [720p].mkv',
+  '[Group] Detective Conan - 0001 NCOP.mkv'
+]
+assert.deepEqual(explicitEpisodeFromTitle(files[0]), { episode: 1 })
+assert.deepEqual(explicitEpisodeFromTitle('Show S01E0001.mkv'), { season: 1, episode: 1 })
+assert.deepEqual(explicitEpisodeFromTitle('Show EP0001.mkv'), { episode: 1 })
+assert.deepEqual(explicitEpisodeFromTitle('Show - 0001v2 [720p].mkv'), { episode: 1 })
+assert.deepEqual(episodesFromFileName(files[0]), [1])
+assert.deepEqual(episodesFromFileName(files[1]), [2])
+assert.deepEqual(wantedEpisodeFileIndexes(files, [1], { seasonHint: 1 }), [0])
+for (const title of [files[3], files[4], 'Show - 1000 [720p].mkv', 'Show - 1080p.mkv']) {
+  assert.equal(explicitEpisodeFromTitle(title), null, title)
+}
+assert.deepEqual(episodesFromFileName('Show 0001.mkv'), [])
+console.log('Zero-padded size and file selection passed: range measurement, anchored episode selection, wrong-episode/season/year and extras controls')

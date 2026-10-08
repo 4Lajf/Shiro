@@ -2,8 +2,57 @@ import { foldAlnum } from './titleNormalize.js'
 import { isVideoFilePath } from '../../anime/videoFiles.js'
 
 export const CATALOG_REFERENCE_VERSION = 'nyaa-description-mal-v1'
+export const ANIMETOSHO_CATALOG_REFERENCE_VERSION = 'animetosho-hash-anidb-v1'
 export const CATALOG_REFERENCE_MAX_BYTES = 256 * 1024
+export const ANIMETOSHO_CATALOG_REFERENCE_MAX_BYTES = 1024 * 1024
 export const CATALOG_REFERENCE_TIMEOUT_MS = 6000
+// Exact-hash AnimeTosho responses can wait 11–14s even for a 1.3KB record.
+// Match the existing AnimeTosho search budget without adding another request.
+export const ANIMETOSHO_CATALOG_REFERENCE_TIMEOUT_MS = 15000
+export const BASE_SERIES_MAPPING_VERSION = 'ani-zip-base-series-mapping-v1'
+
+function baseSeriesPrequel (target) {
+  const prequels = (target?.relatedTitles || []).filter(relation => relation.relationType === 'PREQUEL' &&
+    ['TV', 'TV_SHORT'].includes(relation.format) && positiveId(relation.id))
+  return prequels.length === 1 ? prequels[0] : null
+}
+
+/** Lookup eligibility is not proof that the selected file belongs to either member. */
+export function needsBaseSeriesMapping (reference, candidate, target, manifest) {
+  if (!['TV', 'TV_SHORT'].includes(target?.format) || !baseSeriesPrequel(target) ||
+      readCatalogReference(reference, candidate, target, manifest)?.status !== 'mismatch') return false
+  const broad = value => /\b(?:S|Seasons?\s*)0*\d{1,2}\s*(?:[-–—]|to|\+)\s*(?:S|Seasons?\s*)?0*\d{1,2}\b/i.test(String(value || '')) ||
+    /\bcomplete\s+series\s*\+\s*(?:OVAs?|specials?)\b/i.test(String(value || ''))
+  return broad(candidate?.title) || broad(manifest?.name)
+}
+
+export function readBaseSeriesMapping (reference, candidate, target, manifest) {
+  const receipt = reference?.baseSeriesMapping
+  if (!receipt) return null
+  const invalid = { status: 'invalid' }
+  const prequel = baseSeriesPrequel(target)
+  if (!needsBaseSeriesMapping(reference, candidate, target, manifest) ||
+      receipt.version !== BASE_SERIES_MAPPING_VERSION ||
+      receipt.url !== `https://api.ani.zip/mappings?anilist_id=${prequel?.id}`) return invalid
+  if (receipt.status === 'unavailable') return { status: 'unavailable' }
+  if (receipt.status !== 'fetched' || typeof receipt.json !== 'string' ||
+      new TextEncoder().encode(receipt.json).length > ANIMETOSHO_CATALOG_REFERENCE_MAX_BYTES) return invalid
+  let row
+  try { row = JSON.parse(receipt.json) } catch { return invalid }
+  const proof = readCatalogReference(reference, candidate, target, manifest)
+  if (positiveId(row?.mappings?.anilist_id) !== prequel.id || !positiveId(row?.mappings?.anidb_id)) return invalid
+  return { status: row.mappings.anidb_id === proof.anidbAid ? 'matched' : 'mismatch',
+    baseAnilistId: prequel.id, baseAnidbAid: row.mappings.anidb_id }
+}
+
+export async function enrichBaseSeriesMapping (reference, candidate, target, manifest, options = {}) {
+  if (reference?.baseSeriesMapping || !needsBaseSeriesMapping(reference, candidate, target, manifest)) return reference
+  const prequel = baseSeriesPrequel(target)
+  const baseSeriesMapping = await fetchReferenceBody({ version: BASE_SERIES_MAPPING_VERSION,
+    url: `https://api.ani.zip/mappings?anilist_id=${prequel.id}` }, 'json', ANIMETOSHO_CATALOG_REFERENCE_MAX_BYTES,
+  CATALOG_REFERENCE_TIMEOUT_MS, options)
+  return { ...reference, baseSeriesMapping }
+}
 
 /** Only the selected Nyaa listing, never a URL supplied by its description. */
 export function nyaaCatalogReferenceUrl (candidate) {
@@ -13,6 +62,44 @@ export function nyaaCatalogReferenceUrl (candidate) {
 
 const hash = value => /^[a-f\d]{40}$/i.test(String(value || '')) ? String(value).toLowerCase() : null
 const positiveId = value => Number.isSafeInteger(value) && value > 0 ? value : null
+const nonNegativeSize = value => Number.isSafeInteger(value) && value >= 0 ? value : null
+// The exact-hash AniTosho record can bind a standalone film or special to its
+// AniDB work too. Keep the selected-file and extra-identity gates in the verifier.
+const sourceCatalogTargetEligible = target => ['TV', 'TV_SHORT', 'ONA', 'OVA', 'MOVIE', 'SPECIAL'].includes(target?.format) &&
+  positiveId(target?.anidbAid) != null
+
+// AniTosho's episode ID applies to its catalogued file. It can identify a raw
+// torrent selection only when both sides contain the same sole video file.
+function animetoshoEpisodeProof (row, target, manifest) {
+  const expectedEid = positiveId(target?.anidbEid)
+  const catalogEid = positiveId(row?.anidb_eid)
+  if (!expectedEid || !catalogEid) return { status: 'unavailable' }
+  const rawVideos = (manifest?.files || []).map((file, index) => ({ file, index }))
+    .filter(({ file }) => isVideoFilePath(file?.path || file?.name || ''))
+  const catalogFiles = row?.files
+  if (rawVideos.length !== 1 || !Array.isArray(catalogFiles) || catalogFiles.length !== 1) return { status: 'unavailable' }
+  const { file, index } = rawVideos[0]
+  const rawPath = file.path || file.name
+  const catalogPath = catalogFiles[0]?.filename
+  if (typeof rawPath !== 'string' || typeof catalogPath !== 'string' ||
+      rawPath.replace(/\\/g, '/') !== catalogPath.replace(/\\/g, '/') ||
+      !isVideoFilePath(catalogPath) || nonNegativeSize(file.length) === null) return { status: 'unavailable' }
+  // A present but malformed size is contrary evidence, never an omitted size.
+  if (catalogFiles[0].size !== undefined && catalogFiles[0].size !== null &&
+      nonNegativeSize(catalogFiles[0].size) !== file.length) return { status: 'unavailable' }
+  if (catalogEid !== expectedEid) return { status: 'mismatch', anidbEid: catalogEid }
+  return { status: 'matched', anidbEid: catalogEid, fileIndex: index, filePath: rawPath, fileLength: file.length }
+}
+
+export function animetoshoCatalogReferenceUrl (candidate) {
+  const infoHash = hash(candidate?.infoHash)
+  return infoHash ? `https://feed.animetosho.xyz/json?show=torrent&hash=${infoHash}` : null
+}
+
+export function sourceCatalogReferenceEligible (candidate, target, manifest) {
+  return sourceCatalogTargetEligible(target) &&
+    hash(candidate?.infoHash) != null && hash(candidate.infoHash) === hash(manifest?.infoHash)
+}
 
 export function standaloneCatalogReferenceEligible (candidate, target, manifest) {
   return target?.format === 'MOVIE' && target?.nextEpisode === 1 && Number(target?.episodes) === 1 &&
@@ -23,16 +110,68 @@ export function standaloneCatalogReferenceEligible (candidate, target, manifest)
 
 /** Fetch only when the sole possible file has an alias ambiguity, not contrary evidence. */
 export function needsCatalogReference (candidate, target, manifest, verification) {
+  if (sourceCatalogReferenceEligible(candidate, target, manifest)) {
+    return verification?.verdict === 'ambiguous' && verification.conflicts?.length === 0
+  }
   return standaloneCatalogReferenceEligible(candidate, target, manifest) &&
     verification?.verdict === 'ambiguous' && verification.conflicts?.length === 0 &&
     verification.uncertainties?.some(reason => /unproven_(?:shared_relation_alias|corpus_alias_collision)$/.test(reason))
+}
+
+// Runtime placement may require stronger ownership evidence than filename-only
+// download selection. Keep this separate so ordinary picker acquisition is unchanged.
+const runtimeSourceTargetEligible = target => ['TV', 'TV_SHORT', 'ONA', 'OVA', 'SPECIAL', 'MOVIE'].includes(target?.format) &&
+  positiveId(target?.anidbAid) != null
+function runtimeSourceEligible (candidate, target, manifest) {
+  return runtimeSourceTargetEligible(target) && hash(candidate?.infoHash) != null &&
+    hash(candidate.infoHash) === hash(manifest?.infoHash)
+}
+function runtimeNyaaEligible (candidate, target, manifest) {
+  return ['ONA', 'OVA', 'SPECIAL', 'MOVIE'].includes(target?.format) &&
+    target?.nextEpisode === 1 && Number(target?.episodes) === 1 && positiveId(target?.idMal) != null &&
+    nyaaCatalogReferenceUrl(candidate) != null && hash(candidate?.infoHash) != null &&
+    hash(candidate.infoHash) === hash(manifest?.infoHash) &&
+    (manifest?.files || []).filter(file => isVideoFilePath(file?.path || file?.name || '')).length === 1
+}
+export function runtimeOwnershipCatalogReferenceEligible (candidate, target, manifest) {
+  return runtimeSourceEligible(candidate, target, manifest) || runtimeNyaaEligible(candidate, target, manifest)
+}
+export function needsRuntimeOwnershipCatalogReference (candidate, target, manifest, verification) {
+  return runtimeOwnershipCatalogReferenceEligible(candidate, target, manifest) &&
+    verification?.verdict === 'verified' && verification.infoHashMatches === true &&
+    verification.selectedFileIndexes?.length === 1 && verification.conflicts?.length === 0
+}
+export async function fetchRuntimeOwnershipCatalogReference (candidate, { target, manifest, fetchImpl = globalThis.fetch, signal } = {}) {
+  if (!runtimeOwnershipCatalogReferenceEligible(candidate, target, manifest)) return null
+  const source = runtimeSourceEligible(candidate, target, manifest)
+  const url = source ? animetoshoCatalogReferenceUrl(candidate) : nyaaCatalogReferenceUrl(candidate)
+  return fetchReferenceBody({ version: source ? ANIMETOSHO_CATALOG_REFERENCE_VERSION : CATALOG_REFERENCE_VERSION, url },
+    source ? 'json' : 'html', source ? ANIMETOSHO_CATALOG_REFERENCE_MAX_BYTES : CATALOG_REFERENCE_MAX_BYTES,
+    source ? ANIMETOSHO_CATALOG_REFERENCE_TIMEOUT_MS : CATALOG_REFERENCE_TIMEOUT_MS, { fetchImpl, signal })
 }
 
 /** Parse the site-owned hash header and uploader description, excluding comments. */
 export function readCatalogReference (reference, candidate, target, manifest) {
   if (!reference) return null
   const invalid = { status: 'invalid' }
-  if (!standaloneCatalogReferenceEligible(candidate, target, manifest) ||
+  if (reference.version === ANIMETOSHO_CATALOG_REFERENCE_VERSION) {
+    if (!runtimeSourceEligible(candidate, target, manifest) || reference.url !== animetoshoCatalogReferenceUrl(candidate)) return invalid
+    if (reference.status !== 'fetched') return { status: 'unavailable' }
+    if (typeof reference.json !== 'string' || new TextEncoder().encode(reference.json).length > ANIMETOSHO_CATALOG_REFERENCE_MAX_BYTES) return invalid
+    let row
+    try { row = JSON.parse(reference.json) } catch { return invalid }
+    if (!row || Array.isArray(row) || hash(row.info_hash) !== hash(manifest.infoHash) || row.deleted === true) return invalid
+    // A catalogued torrent may explicitly have no series assignment. Its raw
+    // response is valid evidence of missing corroboration, not a malformed receipt.
+    if (row.anidb_aid === null) return { status: 'unavailable' }
+    if (!positiveId(row.anidb_aid)) return invalid
+    const status = row.anidb_aid === target.anidbAid ? 'matched' : 'mismatch'
+    return { version: ANIMETOSHO_CATALOG_REFERENCE_VERSION, status,
+      anidbAid: row.anidb_aid, infoHash: hash(row.info_hash), url: reference.url,
+      ...(status === 'matched' && positiveId(target?.anidbEid)
+        ? { episodeProof: animetoshoEpisodeProof(row, target, manifest) } : {}) }
+  }
+  if ((!standaloneCatalogReferenceEligible(candidate, target, manifest) && !runtimeNyaaEligible(candidate, target, manifest)) ||
       reference.version !== CATALOG_REFERENCE_VERSION || reference.url !== nyaaCatalogReferenceUrl(candidate)) return invalid
   if (reference.status !== 'fetched') return { status: 'unavailable' }
   const html = reference.html
@@ -71,18 +210,28 @@ export function catalogReferenceTarget (reference, candidate, target, manifest) 
 }
 
 /** One bounded GET after ordinary file verification. A failure remains visible evidence. */
-export async function fetchCatalogReference (candidate, { fetchImpl = globalThis.fetch, signal } = {}) {
-  const url = nyaaCatalogReferenceUrl(candidate)
+export async function fetchCatalogReference (candidate, { target, fetchImpl = globalThis.fetch, signal } = {}) {
+  const source = sourceCatalogTargetEligible(target)
+  const url = source ? animetoshoCatalogReferenceUrl(candidate) : nyaaCatalogReferenceUrl(candidate)
   if (!url) return null
-  const base = { version: CATALOG_REFERENCE_VERSION, url }
+  const base = { version: source ? ANIMETOSHO_CATALOG_REFERENCE_VERSION : CATALOG_REFERENCE_VERSION, url }
+  const maxBytes = source ? ANIMETOSHO_CATALOG_REFERENCE_MAX_BYTES : CATALOG_REFERENCE_MAX_BYTES
+  return fetchReferenceBody(base, source ? 'json' : 'html', maxBytes,
+    source ? ANIMETOSHO_CATALOG_REFERENCE_TIMEOUT_MS : CATALOG_REFERENCE_TIMEOUT_MS, { fetchImpl, signal })
+}
+
+async function fetchReferenceBody (base, bodyKey, maxBytes, timeoutMs, { fetchImpl = globalThis.fetch, signal } = {}) {
+  const url = base.url
   const controller = new AbortController()
   const abort = () => controller.abort()
   signal?.addEventListener('abort', abort, { once: true })
   if (signal?.aborted) abort()
-  const timer = setTimeout(abort, CATALOG_REFERENCE_TIMEOUT_MS)
+  const timer = setTimeout(abort, timeoutMs)
   let reader
   try {
+    controller.signal.throwIfAborted()
     const response = await fetchImpl(url, { method: 'GET', redirect: 'error', signal: controller.signal })
+    controller.signal.throwIfAborted()
     if (response.status !== 200 || response.url !== url) return { ...base, status: 'unavailable', reason: `http_${response.status}` }
     if (!response.body?.getReader) return { ...base, status: 'unavailable', reason: 'body_unavailable' }
     reader = response.body.getReader()
@@ -90,9 +239,10 @@ export async function fetchCatalogReference (candidate, { fetchImpl = globalThis
     let length = 0
     while (true) {
       const { value, done } = await reader.read()
+      controller.signal.throwIfAborted()
       if (done) break
       length += value.byteLength
-      if (length > CATALOG_REFERENCE_MAX_BYTES) return { ...base, status: 'unavailable', reason: 'too_large' }
+      if (length > maxBytes) return { ...base, status: 'unavailable', reason: 'too_large' }
       chunks.push(value)
     }
     const bytes = new Uint8Array(length)
@@ -100,7 +250,8 @@ export async function fetchCatalogReference (candidate, { fetchImpl = globalThis
     for (const chunk of chunks) { bytes.set(chunk, offset); offset += chunk.byteLength }
     const sha256 = [...new Uint8Array(await crypto.subtle.digest('SHA-256', bytes))]
       .map(byte => byte.toString(16).padStart(2, '0')).join('')
-    return { ...base, status: 'fetched', html: new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(bytes), sha256 }
+    controller.signal.throwIfAborted()
+    return { ...base, status: 'fetched', [bodyKey]: new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(bytes), sha256 }
   } catch (error) {
     return { ...base, status: 'unavailable', reason: controller.signal.aborted ? 'timeout_or_aborted' : 'fetch_failed' }
   } finally {

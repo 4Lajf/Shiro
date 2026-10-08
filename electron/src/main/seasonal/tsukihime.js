@@ -3,7 +3,8 @@
  * @see https://api.tsukihime.org/v1/docs
  */
 import Debug from 'debug'
-import { fetchText, createTtlCache } from './http.js'
+import { fetchRaw, createTtlCache } from './http.js'
+import { createTsukihimeTextRequester } from './tsukihimeResponse.js'
 import {
   expandTsukihimeRows as expandRows,
   tsukihimeLookupId,
@@ -16,6 +17,7 @@ export { mapTsukihimeTorrent } from './tsukihimeParse.js'
 const debug = Debug('ui:seasonal:tsukihime')
 const cache = createTtlCache(5 * 60 * 1000)
 const BASE = 'https://api.tsukihime.org'
+const fetchText = createTsukihimeTextRequester({ request: url => fetchRaw(url, { maxResponseBytes: 2 * 1024 * 1024 }) })
 
 /**
  * @param {number} alId

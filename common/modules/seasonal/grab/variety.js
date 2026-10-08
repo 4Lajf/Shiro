@@ -422,6 +422,26 @@ export function releaseIdentity (candidate) {
   return { kind, hash, title: foldAlnum(candidate?.title || '') }
 }
 
+/** Same named release across codec/resolution/checksum variants. This is an
+ * inspection-order hint, never identity proof or a reason to discard a torrent.
+ * Episode/season spans, work words, sources and audio labels remain distinct.
+ */
+export function deliveryAttemptFamily (candidate) {
+  const title = String(candidate?.title || '')
+  const explicitGroup = candidate?.parsed?.releaseGroup || candidate?.parseObject?.release_group ||
+    candidate?.releaseGroup || candidate?.group || title.match(/^\s*\[([^\]]+)\]/)?.[1] || ''
+  const group = foldAlnum(explicitGroup)
+  if (!group || /^(?:nogroup|unknown|1080p|720p|480p|hevc|avc|av1|bd|raw)$/.test(group)) return null
+  const stem = title
+    .replace(/\[[a-f\d]{8}\]/gi, '')
+    .replace(/\b\d{3,4}\s*[x×]\s*\d{3,4}\b/gi, '')
+    .replace(/\b(?:2160|1080|720|576|540|480|360)[pi]\b/gi, '')
+    .replace(/\b(?:HEVC|AVC|AV1|[xh][ .]?26[45]|Hi10|(?:8|10|12)[ -]?bits?)\b/gi, '')
+    .replace(/\bv\d+\b/gi, '')
+    .replace(/\.(?:mkv|mp4|avi|m4v|webm)$/i, '')
+  return `${candidate?.kind || 'torrent'}:${group}:${foldAlnum(stem)}`
+}
+
 /**
  * Drop repeats, keeping the first occurrence of each release.
  *

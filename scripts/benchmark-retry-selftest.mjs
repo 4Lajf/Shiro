@@ -4,14 +4,15 @@ import assert from 'node:assert/strict'
 
 // Exercise the actual full-scan loop with no network or real delays.
 const source = fs.readFileSync(new URL('../.local/scripts/library-search-audit.mjs', import.meta.url), 'utf8')
-const start = source.indexOf('    const limit = args.probeAll ? Infinity : args.probeBatch')
+const start = source.indexOf('    const completeScan = args.probeAll || !!args.certifiedProbeIds')
 const end = source.indexOf('\n  let entry = null', start)
+assert.ok(start >= 0 && end > start, 'full-scan loop anchors changed')
 const loop = source.slice(start, end).replace(/\n  }\s*$/, '')
 for (const throws of [false, true]) {
   const calls = []
   const catalog = new Set()
   const context = {
-    args: { probeAll: true }, lib: {}, catalog, runManifest: {},
+    args: { probeAll: true }, lib: {}, workload: {}, catalog, runManifest: {},
     console: { log () {} }, process: {},
     RetryableUpstreamError: class extends Error {},
     retryableProbeStatus: r => r.status === 'retry',
@@ -31,6 +32,6 @@ for (const throws of [false, true]) {
   await vm.runInNewContext(`(async () => {${loop}})()`, context)
   assert.deepEqual(calls, [1, 1, 1, 2])
   assert.equal(catalog.has(1), false, 'outage must stay pending')
-  assert.equal(context.process.exitCode, 2, 'incomplete scan must not report success')
+  assert.equal(context.process.exitCode, 75, 'deferred scan must report retryable completion')
 }
 console.log('Retry regression passed: three attempts, continue next entry, unresolved stays pending (returned and thrown failures).')

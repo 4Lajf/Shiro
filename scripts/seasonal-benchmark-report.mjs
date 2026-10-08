@@ -7,12 +7,19 @@
  *
  * Usage:
  *   node scripts/seasonal-benchmark-report.mjs --dir .local/downloads/mal-top-1000 --require-mal-universe --expect 1000
+ *   # Diagnostic repeat-read mode (never certifies; skips only the global corpus seal):
+ *   node scripts/seasonal-benchmark-report.mjs --dir <corpus> --read-only --allow-stale-source --fast-read
  */
 import { createHash } from 'node:crypto'
 import fs from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { execFileSync } from 'node:child_process'
+import { sourceDeliveryHealth, tsukihimeRoute, tsukihimeSemantic404 } from '../electron/src/main/seasonal/providerHealth.js'
+import { validTsukihimeRouteProof } from '../electron/src/main/seasonal/tsukihimeResponse.js'
+import { loadBenchmarkSubset } from './benchmark-scope.mjs'
+import { targetedScopeIssues, assertTargetedProbeIds } from './benchmark-targeted-scope.mjs'
+import { streamedFileSeal } from './benchmark-streaming-io.mjs'
 import {
   strongNormalizedAliasKey,
   verifyBenchmarkAccepts,
@@ -78,7 +85,42 @@ import {
   selectedTorrentV1InfoHash
 } from '../common/modules/seasonal/grab/torrentId.js'
 import { isVideoFilePath } from '../common/modules/anime/videoFiles.js'
-import { CATALOG_REFERENCE_VERSION, CATALOG_REFERENCE_MAX_BYTES, needsCatalogReference, readCatalogReference } from '../common/modules/seasonal/grab/catalogReference.js'
+import { CATALOG_REFERENCE_VERSION, ANIMETOSHO_CATALOG_REFERENCE_VERSION, CATALOG_REFERENCE_MAX_BYTES, ANIMETOSHO_CATALOG_REFERENCE_MAX_BYTES, standaloneCatalogReferenceEligible, needsCatalogReference, needsRuntimeOwnershipCatalogReference, readCatalogReference, readBaseSeriesMapping } from '../common/modules/seasonal/grab/catalogReference.js'
+
+function validBaseSeriesMappingReceipt (reference, candidate, target, manifest) {
+  if (!Object.hasOwn(reference, 'baseSeriesMapping')) return true
+  const receipt = reference.baseSeriesMapping
+  if (!isRecord(receipt)) return false
+  const fetched = receipt.status === 'fetched'
+  const shape = fetched ? ['version', 'url', 'status', 'json', 'sha256'] : ['version', 'url', 'status', 'reason']
+  const validBody = fetched
+    ? typeof receipt.json === 'string' && Buffer.byteLength(receipt.json) <= ANIMETOSHO_CATALOG_REFERENCE_MAX_BYTES && sha256(receipt.json) === receipt.sha256
+    : receipt.status === 'unavailable' && /^(?:http_\d{3}|body_unavailable|too_large|timeout_or_aborted|fetch_failed)$/.test(receipt.reason)
+  return exactObjectKeys(receipt, shape) && validBody &&
+    ['matched', 'mismatch', 'unavailable'].includes(readBaseSeriesMapping(reference, candidate, target, manifest)?.status)
+}
+
+function validRuntimeOwnershipCatalogReceipt (record, candidate, target) {
+  if (!Object.hasOwn(record, 'runtimeOwnershipCatalogReference')) return true
+  const reference = record.runtimeOwnershipCatalogReference
+  const manifest = record.manifest
+  if (record.catalogReference || !record.deliveryPlan?.extrasTarget ||
+      !needsRuntimeOwnershipCatalogReference(candidate, target, manifest, record.verification) ||
+      !isRecord(reference)) return false
+  const fetched = reference.status === 'fetched'
+  const bodyKey = reference.version === ANIMETOSHO_CATALOG_REFERENCE_VERSION ? 'json' : 'html'
+  const cap = bodyKey === 'json' ? ANIMETOSHO_CATALOG_REFERENCE_MAX_BYTES : CATALOG_REFERENCE_MAX_BYTES
+  const shape = fetched ? ['version', 'url', 'status', bodyKey, 'sha256'] : ['version', 'url', 'status', 'reason']
+  if (Object.hasOwn(reference, 'baseSeriesMapping')) shape.push('baseSeriesMapping')
+  const validBody = fetched
+    ? typeof reference[bodyKey] === 'string' && Buffer.byteLength(reference[bodyKey]) <= cap &&
+      sha256(reference[bodyKey]) === reference.sha256
+    : reference.status === 'unavailable' && /^(?:http_\d{3}|body_unavailable|too_large|timeout_or_aborted|fetch_failed)$/.test(reference.reason)
+  return exactObjectKeys(reference, shape) && validBody &&
+    validBaseSeriesMappingReceipt(reference, candidate, target, manifest) &&
+    [CATALOG_REFERENCE_VERSION, ANIMETOSHO_CATALOG_REFERENCE_VERSION].includes(reference.version) &&
+    readCatalogReference(reference, candidate, target, manifest)?.status !== 'invalid'
+}
 import { animetoshoRows, mapAnimetoshoRow } from '../electron/src/main/seasonal/animetoshoParse.js'
 import { acquireStrictBenchmarkLock } from '../.local/scripts/strict-benchmark-lock.mjs'
 
@@ -88,8 +130,11 @@ const { default: parseTorrent } = await import('parse-torrent')
 // importing it rather than swapping in a lookalike ranker for certification.
 await import('./shiru-node-hooks.mjs')
 const { pickAcceptableRelease } = await import('../common/modules/seasonal/grab/pick.js')
+const { replaySeederScrapeReceipt, validateSeederScrapeReceipt, seederAvailability, OPENTRACKR_SCRAPE_VERSION } = await import('../common/modules/seasonal/grab/seederScrape.js')
+const { validateBenchmarkSeederTrace } = await import('./benchmark-seeder-trace.mjs')
 const { parseReleaseTitle } = await import('../common/modules/anime/anitomyParse.js')
 const { DEFAULT_SEASONAL } = await import('../common/modules/seasonal/defaults.js')
+const { deliveryAttemptFamily } = await import('../common/modules/seasonal/grab/variety.js')
 
 const here = path.dirname(fileURLToPath(import.meta.url))
 const root = path.resolve(here, '..')
@@ -97,7 +142,7 @@ const root = path.resolve(here, '..')
 // has useful diagnostic rows, but it did not execute the production AutoGrab cascade and it
 // cannot substantiate a claim about what the app would actually enqueue.
 const BENCHMARK_SCOPE = 'episode_one_catalog_stress_replay_v1'
-const TARGET_BUILDER_VERSION = 'audit-target-v12'
+const TARGET_BUILDER_VERSION = 'audit-target-v13'
 const TARGET_EVIDENCE_VERSION = 'benchmark-target-evidence-v9'
 const LIBRARY_SCHEMA_VERSION = 'audit-library-v4-certified-mal-universe'
 const TOP_MAL_LIBRARY_SCHEMA_VERSION = 'audit-library-v6-certified-mal-universe'
@@ -116,9 +161,18 @@ const CERTIFIED_MAL_USER_VIEWER_SOURCE = 'myanimelist+anizip+anilist'
 const CERTIFIED_LIST_STATUSES = new Set(['CURRENT', 'REPEATING', 'PAUSED', 'COMPLETED', 'PLANNING', 'DROPPED'])
 const STRICT_AUTOGRAB_POLICY_MODE = 'catalog_stress_picker_replay'
 const STRICT_AUTOGRAB_PROFILE_VERSION = 'all_content_serial_picker_v1'
+const VERIFIED_DELIVERY_PROFILES = Object.freeze({
+  all_content_verified_selection_v2: { version: 'verified-selection-v1', maxAttempts: 3 },
+  all_content_verified_selection_v3: { version: 'verified-selection-v2', maxAttempts: 6 },
+  all_content_verified_selection_v4: { version: 'verified-selection-v3', maxAttempts: 6, seederScrapes: true },
+  all_content_verified_selection_v5: { version: 'verified-selection-v4', maxAttempts: 6, seederScrapes: true },
+  all_content_verified_selection_v6: { version: 'verified-selection-v5', maxAttempts: 6, seederScrapes: true, availabilityContinuation: true },
+  all_content_verified_selection_v7: { version: 'verified-selection-v6', maxAttempts: 7, seederScrapes: true, availabilityContinuation: true }
+})
+const supportedStrictProfile = value => value === STRICT_AUTOGRAB_PROFILE_VERSION || Object.hasOwn(VERIFIED_DELIVERY_PROFILES, value)
 const STRICT_AUTOGRAB_LEDGER = 'neutral'
 const STRICT_AUTOGRAB_REPLAY_VERSION = 'strict-autograb-replay-v8'
-const STRICT_AUTOGRAB_TRANSPORT_VERSION = 'strict-autograb-transport-v7'
+const STRICT_AUTOGRAB_TRANSPORT_VERSION = 'strict-autograb-transport-v8'
 const STRICT_SOURCE_HEALTH_VERSION = 'strict-search-source-health-v1'
 const STRICT_RUNTIME_INPUTS_VERSION = 'strict_runtime_inputs_v2'
 const STRICT_RUNTIME_INPUT_MAX_RESPONSE_BYTES = 12 * 1024 * 1024
@@ -188,6 +242,13 @@ function parseArgs (argv) {
     library: '',
     expect: null,
     out: '',
+    readOnly: false,
+    idsFile: '',
+    format: null,
+    // Diagnostic-only acceleration for repeated offline reads. This skips the global
+    // corpus root seal while retaining receipts for every file actually read. It can
+    // never produce a frozen/strict certificate.
+    fastRead: false,
     // A READY certificate describes the current checkout by default. Historical corpora can
     // still be inspected explicitly, but that diagnostic mode is never allowed to certify.
     requireCurrentSource: true,
@@ -229,6 +290,13 @@ function parseArgs (argv) {
       out.requireCurrentSource = false
       out.allowStaleSource = true
     }
+    else if (arg === '--read-only') out.readOnly = true
+    else if (arg === '--fast-read') out.fastRead = true
+    else if (arg === '--ids-file') { out.idsFile = path.resolve(valueAfter(arg, i)); i++ }
+    else if (arg === '--format') {
+      out.format = valueAfter(arg, i).toUpperCase(); i++
+      if (out.format !== 'TV') throw new Error('Only --format TV is supported for the current remediation cohort')
+    }
     else if (arg === '--require-mal-universe') out.requireMalUniverse = true
     else throw new Error(`Unknown argument: ${arg}`)
   }
@@ -238,6 +306,9 @@ function parseArgs (argv) {
   }
   if (out.requireMalUniverse && out.expect == null) {
     throw new Error('--expect N is required with --require-mal-universe')
+  }
+  if (out.fastRead && (!out.readOnly || !out.allowStaleSource)) {
+    throw new Error('--fast-read requires --read-only --allow-stale-source')
   }
   delete out.currentSourceExplicit
   return out
@@ -355,7 +426,7 @@ function reportCorpusRootSeal (dir, libraryPath, outPath) {
   }
   for (const name of fs.readdirSync(rootDir)) {
     if (/^library-.*\.json$/i.test(name) || /^probe-.*\.json$/i.test(name) ||
-        name === 'benchmark-manifest.json' || name === 'entries.jsonl') {
+        name === 'benchmark-manifest.json' || name === 'benchmark-subset.json' || name === 'entries.jsonl') {
       addIfFile(path.join(rootDir, name))
     }
   }
@@ -372,16 +443,23 @@ function reportCorpusRootSeal (dir, libraryPath, outPath) {
     }
   }
   walkRelations(relationsRoot)
-  return [...paths].sort().map((file) => {
-    const bytes = fs.readFileSync(file)
-    return { path: file, bytes: bytes.byteLength, sha256: sha256(bytes) }
+  const ordered = [...paths].sort()
+  reportProgress('sealing', { files: ordered.length, completed: 0 }, true)
+  const seals = ordered.map((file, index) => {
+    const seal = streamedFileSeal(file)
+    reportProgress('sealing', { files: ordered.length, completed: index + 1 })
+    return seal
   })
+  reportProgress('sealed', { files: seals.length }, true)
+  return seals
 }
 
 function assertReportInputsUnchanged (initialCorpusSeal, dir, libraryPath, outPath, lockReceipts) {
-  const currentCorpusSeal = reportCorpusRootSeal(dir, libraryPath, outPath)
-  if (JSON.stringify(currentCorpusSeal) !== JSON.stringify(initialCorpusSeal)) {
-    throw new Error('report_corpus_changed_during_generation')
+  if (initialCorpusSeal) {
+    const currentCorpusSeal = reportCorpusRootSeal(dir, libraryPath, outPath)
+    if (JSON.stringify(currentCorpusSeal) !== JSON.stringify(initialCorpusSeal)) {
+      throw new Error('report_corpus_changed_during_generation')
+    }
   }
   for (const [file, receipt] of reportReadReceipts) {
     if (!fs.existsSync(file)) throw new Error(`report_input_removed_during_generation:${file}`)
@@ -456,7 +534,7 @@ function currentSourceProvenanceIssues (dir, librarySha256) {
   if (manifest?.strictAutograbDeliveryScope !== 'fresh_isolated_streamed_stage_v1') {
     issues.push('run_manifest_strict_delivery_scope_mismatch')
   }
-  if (manifest?.strictAutograbProfileVersion !== STRICT_AUTOGRAB_PROFILE_VERSION) {
+  if (!supportedStrictProfile(manifest?.strictAutograbProfileVersion)) {
     issues.push('run_manifest_strict_profile_version_mismatch')
   }
   if (manifest?.strictAutograbReplayVersion !== STRICT_AUTOGRAB_REPLAY_VERSION) {
@@ -538,6 +616,12 @@ function strictRunManifestEvidence (dir, librarySha256, librarySchemaVersion) {
     issues.push('run_manifest_fingerprint_invalid')
   }
   if (manifest?.version !== 'benchmark-run-v9') issues.push('run_manifest_version_mismatch')
+  if (Object.hasOwn(manifest, 'targetedScope')) {
+    issues.push(...targetedScopeIssues(manifest.targetedScope, {
+      library, librarySha256, ids: selectedIds, idsFileSha256: args.idsFile ? sha256File(args.idsFile) : null
+    }))
+    if (!args.requireMalUniverse || args.expect !== 10000 || args.format || benchmarkSubset) issues.push('targeted_scope_report_contract_invalid')
+  }
   if (Object.prototype.hasOwnProperty.call(manifest || {}, 'mode')) issues.push('run_manifest_legacy_mode_present')
   if (manifest?.scope !== BENCHMARK_SCOPE) issues.push('run_manifest_scope_mismatch')
   if (manifest?.targetBuilderVersion !== TARGET_BUILDER_VERSION) issues.push('run_manifest_target_builder_version_mismatch')
@@ -545,7 +629,7 @@ function strictRunManifestEvidence (dir, librarySha256, librarySchemaVersion) {
   if (manifest?.strictAutograbDeliveryScope !== 'fresh_isolated_streamed_stage_v1') {
     issues.push('run_manifest_strict_delivery_scope_mismatch')
   }
-  if (manifest?.strictAutograbProfileVersion !== STRICT_AUTOGRAB_PROFILE_VERSION) {
+  if (!supportedStrictProfile(manifest?.strictAutograbProfileVersion)) {
     issues.push('run_manifest_strict_profile_version_mismatch')
   }
   if (manifest?.strictAutograbReplayVersion !== STRICT_AUTOGRAB_REPLAY_VERSION) {
@@ -564,6 +648,9 @@ function strictRunManifestEvidence (dir, librarySha256, librarySchemaVersion) {
   if (String(manifest?.library?.schemaVersion || '') !== String(librarySchemaVersion || '')) {
     issues.push('run_manifest_library_schema_mismatch')
   }
+  const subset = benchmarkSubset ? { version: benchmarkSubset.version, format: benchmarkSubset.format, sha256: benchmarkSubset.sha256,
+    count: benchmarkSubset.count, sourceLibrarySha256: benchmarkSubset.sourceLibrarySha256 } : null
+  if (JSON.stringify(manifest.subset ?? null) !== JSON.stringify(subset)) issues.push('run_manifest_subset_mismatch')
   return { issues, manifest }
 }
 
@@ -635,11 +722,24 @@ function collidedAliasKeysByMediaId (libraryEntries) {
   return collisionsById
 }
 
+const reportStartedAt = Date.now()
+let reportProgressAt = 0
+function reportProgress (phase, details = {}, force = false) {
+  const now = Date.now()
+  if (!force && now - reportProgressAt < 5000) return
+  reportProgressAt = now
+  console.error(JSON.stringify({ event: 'benchmark_report_progress', phase, pid: process.pid,
+    at: new Date(now).toISOString(), elapsedMs: now - reportStartedAt,
+    rssBytes: process.memoryUsage().rss, ...details }))
+}
 const args = parseArgs(process.argv.slice(2))
+reportProgress('startup', { input: args.dir }, true)
 // Take the same exclusive lease as the benchmark writer. A report is a corpus consumer, not
 // a live-progress view: if the writer is active, run the report again after it finishes
 // rather than reading a mixture of checkpoints from different instants.
-const reportDirectoryLease = acquireReportDirectoryLease(args.dir)
+if (args.readOnly && !args.allowStaleSource) throw new Error('--read-only requires --allow-stale-source; it never issues a current-production certificate')
+if (args.readOnly && args.out && !path.relative(args.dir, args.out).startsWith('..')) throw new Error('read_only_report_output_inside_corpus')
+const reportDirectoryLease = args.readOnly ? { release () {} } : acquireReportDirectoryLease(args.dir)
 let reportLeasesReleased = false
 let reportCorpusLock = null
 const releaseReportLeases = () => {
@@ -649,19 +749,32 @@ const releaseReportLeases = () => {
   reportDirectoryLease.release()
 }
 process.once('exit', releaseReportLeases)
-reportCorpusLock = acquireStrictBenchmarkLock(args.dir, {
+reportCorpusLock = args.readOnly ? null : acquireStrictBenchmarkLock(args.dir, {
   command: process.argv.join(' '),
   mode: 'verification-report'
 })
-const benchmarkRunLockPresent = false
+const benchmarkRunLockPresent = args.readOnly && ['benchmark-run.lock', 'benchmark-launch.lock'].some(name => fs.existsSync(path.join(args.dir, name)))
+if (benchmarkRunLockPresent) throw new Error('read_only_report_requires_quiescent_corpus')
 const libraryPath = resolveLibrary(args.dir, args.library)
-const initialCorpusSeal = reportCorpusRootSeal(args.dir, libraryPath, args.out)
-const reportLockReceipts = [reportDirectoryLease.lockPath, reportCorpusLock.lockPath].map((lockPath) => {
+reportProgress('initial_corpus_seal', {}, true)
+const initialCorpusSeal = args.fastRead ? null : reportCorpusRootSeal(args.dir, libraryPath, args.out)
+const reportLockReceipts = (args.readOnly ? [] : [reportDirectoryLease.lockPath, reportCorpusLock.lockPath]).map((lockPath) => {
   const bytes = fs.readFileSync(lockPath)
   return { path: lockPath, bytes: bytes.byteLength, sha256: sha256(bytes) }
 })
 const library = readJson(libraryPath)
+const benchmarkSubset = loadBenchmarkSubset(libraryPath, library)
+if (benchmarkSubset) {
+  sealedReadFile(benchmarkSubset.path)
+  if (args.format !== benchmarkSubset.format) throw new Error('TV subset report requires --format TV')
+}
 const entries = Array.isArray(library.entries) ? library.entries : []
+const selectedIds = args.idsFile ? readJson(args.idsFile) : null
+if (selectedIds && (!Array.isArray(selectedIds) || selectedIds.some(id => !Number.isSafeInteger(id) || id <= 0) || new Set(selectedIds).size !== selectedIds.length)) throw new Error('invalid_report_ids')
+const reportIds = selectedIds ? new Set(selectedIds) : null
+const reportEntries = entries.filter(entry => (!reportIds || reportIds.has(Number(entry.id))) && (!args.format || entry.format === args.format))
+const reportEntryIds = new Set(reportEntries.map(entry => Number(entry.id)))
+if (reportIds && [...reportIds].some(id => !entries.some(entry => Number(entry.id) === id))) throw new Error('report_id_outside_library')
 if (!entries.length) throw new Error(`library has no entries: ${libraryPath}`)
 const collidedAliasesById = collidedAliasKeysByMediaId(entries)
 const librarySha256 = sha256File(libraryPath)
@@ -1423,27 +1536,46 @@ if (isTopMALLibrary && libraryAmbiguousMalIds.length > 0) {
   libraryUniverseIssues.push('mal_ambiguous_rows_unresolved')
 }
 const libraryUserListIssues = certifiedMALUserListIssues(library)
-const rows = new Map()
+// Inventory probe paths without retaining every parsed JSON object. A full TV replay has
+// thousands of multi-megabyte evidence rows; keeping them all alive before replay caused
+// multi-gigabyte heaps and made parallel workers page heavily. Each row is parsed just before
+// its independent replay, while the filename inventory still supports corpus accounting.
+const probeFiles = new Map()
+const allNumericProbeIds = []
+const targetedProbeFilenameIssues = []
 const malformed = []
+reportProgress('indexing_probes', { targets: reportEntries.length }, true)
 for (const file of fs.readdirSync(args.dir).sort()) {
+  const targetedIdentity = /^probe-(.+)\.json$/i.exec(file)
+  if (targetedIdentity) {
+    const targetedId = Number(targetedIdentity[1])
+    allNumericProbeIds.push(targetedId)
+    if (!Number.isSafeInteger(targetedId) || targetedId <= 0 || file !== `probe-${targetedId}.json`) targetedProbeFilenameIssues.push(file)
+  }
   const match = /^probe-(\d+)\.json$/i.exec(file)
   if (!match) continue
   const id = Number(match[1])
+  if (reportIds && !reportIds.has(id)) continue
+  if (args.format && !reportEntryIds.has(id)) continue
   if (!Number.isSafeInteger(id) || id <= 0 || match[1] !== String(id) || file !== `probe-${id}.json`) {
     malformed.push({ file, error: 'noncanonical_probe_filename' })
     continue
   }
-  if (rows.has(id)) {
+  if (probeFiles.has(id)) {
     malformed.push({ file, error: `duplicate_probe_identity:${id}` })
     continue
   }
-  try {
-    const row = readJson(path.join(args.dir, file))
-    rows.set(id, row)
-  } catch (error) {
-    malformed.push({ file, error: String(error?.message || error) })
+  // Out-of-roster inputs never reach the replay loop, but malformed ones must retain
+  // the same diagnostic as the eager reader rather than being silently treated as rows.
+  if (!reportEntryIds.has(id)) {
+    try { readJson(path.join(args.dir, file)) } catch (error) {
+      malformed.push({ file, error: String(error?.message || error) })
+      continue
+    }
   }
+  probeFiles.set(id, path.join(args.dir, file))
 }
+reportProgress('probes_indexed', { files: probeFiles.size, malformed: malformed.length }, true)
 
 const summary = {
   schemaVersion: 12,
@@ -1572,13 +1704,15 @@ const summary = {
     scopeMismatchIds: []
   },
   counts: {
-    total: entries.length,
+    total: reportEntries.length,
     excluded: 0,
     excludedNotYetReleased: 0,
     excludedCancelled: 0,
     excludedUnsupportedMusic: 0,
     unprovenSourceFailures: 0,
     unprovenMetadataFailures: 0,
+    optionalSourceDegraded: 0,
+    selectedAvailabilityVerified: 0,
     eligible: 0,
     selected: 0,
     noSelection: 0,
@@ -1597,6 +1731,8 @@ const summary = {
     selectedFileWholePackFallback: 0
   },
   byRank: {},
+  rows: [],
+  cohort: { format: args.format, idsFile: args.idsFile || null, entries: reportEntries.length, fullLibraryEntries: entries.length },
   strictReady: false
 }
 
@@ -1605,7 +1741,9 @@ summary.run.manifestFingerprint = strictRunManifest.manifest?.fingerprint || nul
 summary.run.deliveryScope = strictRunManifest.manifest?.strictAutograbPolicy?.deliveryScope || null
 summary.run.workload = strictRunManifest.manifest?.strictAutograbPolicy?.workload || null
 summary.run.runtimeClock = strictRunManifest.manifest?.runtimeClock || null
+if (strictRunManifest.manifest?.targetedScope) summary.run.targetedScope = strictRunManifest.manifest.targetedScope
 summary.integrity.runManifestIssues.push(...strictRunManifest.issues)
+if (args.fastRead) summary.integrity.runManifestIssues.push('fast_read_root_seal_skipped')
 if (benchmarkRunLockPresent) summary.integrity.runManifestIssues.push('benchmark_run_lock_present')
 const currentSourceProvenance = args.requireCurrentSource
   ? currentSourceProvenanceIssues(args.dir, librarySha256)
@@ -1631,7 +1769,12 @@ summary.run.relationsArtifactSha256 = strictRelationsArtifact.artifactSha256
 
 // A strict corpus is bound to one frozen library. Extra rows usually mean an old run was
 // mixed into this directory; report them rather than quietly treating them as harmless.
-for (const id of rows.keys()) if (!expectedIds.has(id)) summary.integrity.outOfCorpusProbeIds.push(id)
+for (const id of probeFiles.keys()) if (!expectedIds.has(id)) summary.integrity.outOfCorpusProbeIds.push(id)
+if (strictRunManifest.manifest?.targetedScope) {
+  if (targetedProbeFilenameIssues.length) summary.integrity.runManifestIssues.push('targeted_scope_invalid_probe_filename')
+  try { assertTargetedProbeIds(strictRunManifest.manifest.targetedScope, allNumericProbeIds, { requireComplete: true }) }
+  catch (error) { summary.integrity.runManifestIssues.push(error.message) }
+}
 
 function sameJson (left, right) {
   return JSON.stringify(left) === JSON.stringify(right)
@@ -1814,7 +1957,7 @@ function replaySeasonalRuntimeFileMapping (selected, target, manifest, delivery,
 
   let mapping
   try {
-    mapping = seasonalManifestTargetFileMappings(manifest, [stageIntent], { selectedFileIndexes,
+    mapping = seasonalManifestTargetFileMappings(manifest, [stageIntent], { selectedFileIndexes, infoHash: manifest.infoHash,
       catalogReferences: new Map([[`${targetMediaId}:${targetEpisode}`, catalogReference]]) })
   } catch {
     return { ok: false, issues: [...new Set([...issues, 'runtime_mapping_worker_replay_error'])], proof, mapping: null, perFile: [] }
@@ -2004,7 +2147,7 @@ function strictAutograbPolicyIssues (policy) {
   const issues = []
   const canonical = canonicalStrictAutograbPolicy()
   if (policy.mode !== STRICT_AUTOGRAB_POLICY_MODE) issues.push('policy_mode_invalid')
-  if (policy.profileVersion !== STRICT_AUTOGRAB_PROFILE_VERSION) issues.push('policy_profile_version_invalid')
+  if (!supportedStrictProfile(policy.profileVersion)) issues.push('policy_profile_version_invalid')
   if (!sameJson(policy.workload, canonical.workload)) issues.push('policy_workload_not_canonical')
   if (policy.ledger !== STRICT_AUTOGRAB_LEDGER) issues.push('policy_ledger_not_neutral')
   if (policy.groupAffinity !== 'neutral') issues.push('policy_group_affinity_not_neutral')
@@ -2062,6 +2205,11 @@ function isSearchSourceRequest (request) {
 
 function searchSourceFailureReason (request) {
   if (request?.skipped) return null
+  const absence = request?.semanticNotFound
+  if (absence?.version === 'tsukihime-semantic-not-found-v1' && typeof absence.body === 'string' &&
+      validTsukihimeRouteProof(absence.control, absence.observedAt) && request.status === 404 && absence.url === request.url &&
+      sha256(Buffer.from(absence.body)) === request.sha256 &&
+      tsukihimeSemantic404(request.url, request.status, absence.body, { route: tsukihimeRoute(request.url), valid: true })) return null
   if (request?.timeout === true) return 'timeout'
   if (request?.ok !== true) return String(request?.error || `http_${request?.status ?? 'failure'}`)
   if (String(request?.error || '')) return String(request.error)
@@ -2112,7 +2260,7 @@ function strictSearchSourceHealthReplay (trace) {
     failures
   }
   if (!sameJson(trace.sourceHealth, expected)) issues.push('source_health_receipt_mismatch')
-  return { verdict: expected.verdict, issues }
+  return { verdict: expected.verdict, issues, sourceHealth: expected }
 }
 
 /** The transport keeps response digests, not content, but the trace must still be replayable. */
@@ -2224,13 +2372,24 @@ function strictTransportTraceIssues (trace, targetId) {
       continue
     }
     const maxAttempts = expectedRetries + 1
+    const hostDeadline = request.request?.options?.deadlineAt
+    const hasHostDeadline = hostDeadline != null
+    if (request.host === 'animetosho' && request.transportMethod === 'searchAnimetosho' && !hasHostDeadline) {
+      issues.push('transport_host_deadline_missing')
+      break
+    }
+    if (hasHostDeadline && (request.host !== 'animetosho' || request.transportMethod !== 'searchAnimetosho' ||
+        typeof hostDeadline !== 'number' || !Number.isFinite(hostDeadline) || hostDeadline <= 0)) {
+      issues.push('transport_host_deadline_invalid')
+      break
+    }
     const terminalAttempt = request.attempts.at(-1)
-    const hasTerminalAbort = isRecord(terminalAttempt) && terminalAttempt.terminal === 'cascade_deadline_aborted'
+    const hasTerminalAbort = isRecord(terminalAttempt) && ['cascade_deadline_aborted', 'host_deadline_aborted'].includes(terminalAttempt.terminal)
     const networkAttemptCount = request.attempts.length - (hasTerminalAbort ? 1 : 0)
     // `endRun()` may land during a retry delay, where no HTTP attempt is alive to record
     // the abort. In that one case the transport appends a final synthetic closure. It is
     // not a fourth retry: all preceding attempts remain the bounded 1/3 network attempts.
-    if (!networkAttemptCount || networkAttemptCount > maxAttempts || request.attempts.length > maxAttempts + 1) {
+    if ((!networkAttemptCount && !(hasHostDeadline && terminalAttempt?.terminal === 'host_deadline_aborted')) || networkAttemptCount > maxAttempts || request.attempts.length > maxAttempts + 1) {
       issues.push('transport_attempts_missing_or_excessive')
       break
     }
@@ -2239,7 +2398,7 @@ function strictTransportTraceIssues (trace, targetId) {
         issues.push('transport_attempt_malformed')
         break
       }
-      const terminal = attempt.terminal === 'cascade_deadline_aborted'
+      const terminal = ['cascade_deadline_aborted', 'host_deadline_aborted'].includes(attempt.terminal)
       if (Number(attempt.attempt) !== attemptIndex + 1 || Number(attempt.maxAttempts) !== maxAttempts) {
         issues.push('transport_attempt_sequence_invalid')
         break
@@ -2259,13 +2418,19 @@ function strictTransportTraceIssues (trace, targetId) {
         issues.push('transport_attempt_outcome_invalid')
         break
       }
+      if ((attempt.error === 'host_deadline_aborted' && (!hasHostDeadline ||
+          Date.parse(attempt.finishedAt) < hostDeadline || attempt.ok || !attempt.timeout || attempt.retryable !== false)) ||
+          (hasHostDeadline && !terminal && Date.parse(attempt.startedAt) >= hostDeadline)) {
+        issues.push('transport_host_deadline_mismatch')
+        break
+      }
       if (terminal) {
         if (
           !hasTerminalAbort ||
           attemptIndex !== request.attempts.length - 1 ||
           networkAttemptCount >= maxAttempts ||
           attempt.status != null || attempt.byteLength != null || attempt.sha256 != null ||
-          attempt.ok !== false || attempt.timeout !== true || attempt.error !== 'cascade_deadline_aborted' ||
+          attempt.ok !== false || attempt.timeout !== true || attempt.error !== attempt.terminal ||
           attempt.retryable !== false || attempt.retryDelayMs != null
         ) {
           issues.push('transport_terminal_abort_invalid')
@@ -2346,7 +2511,8 @@ function strictRuntimeInputTraceIssues (trace) {
     }
     const input = request.runtimeInput
     if (!isRecord(input) ||
-        !['seadex_api', 'anime_relations', 'curated_torrent_metadata'].includes(input.kind) ||
+        !['seadex_api', 'anime_relations', 'curated_torrent_metadata',
+          ...(VERIFIED_DELIVERY_PROFILES[trace.meta?.profileVersion]?.seederScrapes ? ['seeder_scrape'] : [])].includes(input.kind) ||
         input.binding !== 'strict_cascade_run' ||
         input.runId !== trace.runId) {
       issues.push('runtime_input_binding_invalid')
@@ -2694,7 +2860,8 @@ function strictCandidatePoolTraceIssues (replay, targetId) {
   )
   const target = Number(targetId)
   const seadexRequests = requests.filter((request) => {
-    if (!isRecord(request) || request.ok !== true || request.skipped || request.host !== 'seadex' ||
+    if (!isRecord(request) || request.ok !== true || request.skipped ||
+        !['seadex', 'releases.moe'].includes(request.host) ||
         request.method !== 'GET' || request.source !== 'cascade_runtime_input' ||
         request.transportMethod !== 'globalFetch' || request.runtimeInput?.kind !== 'seadex_api' ||
         request.runtimeInput?.binding !== 'strict_cascade_run' ||
@@ -2852,11 +3019,18 @@ function stablePickerEvidence (value) {
  * to establish either isolation boundary is evidence we cannot certify, not permission to
  * fall back to stored picker output.
  */
-async function replayStrictPicker (candidatePool, target, selection, cacheEvidence) {
-  if (!Array.isArray(candidatePool) || !isRecord(target) || !isRecord(selection) ||
+async function replayStrictPicker (candidatePool, target, selection, cacheEvidence, seederReceipts = null, deliveryAttemptedFamilies = null, validatedReplay = null) {
+  if (!Array.isArray(candidatePool) || !isRecord(target) || (selection != null && !isRecord(selection)) ||
       !isRecord(cacheEvidence) || !isRecord(cacheEvidence.relationsArtifact) ||
       !isRecord(cacheEvidence.curatedSizeSnapshot)) {
     return { kind: 'unproven', issues: ['picker_replay_inputs_malformed'] }
+  }
+  const replayKey = jsonSha256([candidatePool, target, cacheEvidence, seederReceipts,
+    deliveryAttemptedFamilies && Object.keys(deliveryAttemptedFamilies).length ? deliveryAttemptedFamilies : null])
+  // Only the already independently replayed first pick of this same row can be reused.
+  // The full inputs, including tracker receipts and fallback-family state, must match.
+  if (selection == null && replayKey && validatedReplay?.kind === 'ok' && validatedReplay.replayKey === replayKey && validatedReplay.result) {
+    return { kind: 'ok', issues: [], result: structuredClone(validatedReplay.result), replayKey }
   }
   let candidates
   try {
@@ -2930,10 +3104,27 @@ async function replayStrictPicker (candidatePool, target, selection, cacheEviden
       affinityPrepared = true
     }
     const canonical = canonicalStrictAutograbPolicy()
+    let scrapeIndex = 0
+    let scrapeError = null
+    if (seederReceipts !== null && !Array.isArray(seederReceipts)) throw new Error('picker_scrape_receipts_malformed')
     result = await pickAcceptableRelease(candidates, target, canonical.settings, {
       isSeenHash: () => false,
-      isClaimed: () => false
+      isClaimed: () => false,
+      ...(deliveryAttemptedFamilies && Object.keys(deliveryAttemptedFamilies).length ? { deliveryAttemptedFamilies } : {}),
+      ...(seederReceipts === null ? {} : { scrapeSeeders: async hashes => {
+        try {
+          if (scrapeIndex >= seederReceipts.length) throw new Error('picker_scrape_receipt_missing')
+          const receipt = seederReceipts[scrapeIndex++]
+          await replaySeederScrapeReceipt(receipt, hashes)
+          return receipt
+        } catch (error) {
+          scrapeError = error
+          throw error
+        }
+      } })
     })
+    if (scrapeError) throw scrapeError
+    if (seederReceipts !== null && scrapeIndex !== seederReceipts.length) throw new Error('picker_scrape_receipt_unused')
   } catch (error) {
     replayError = String(error?.message || error)
   } finally {
@@ -2961,6 +3152,7 @@ async function replayStrictPicker (candidatePool, target, selection, cacheEviden
   if (attemptedFetches) return { kind: 'unproven', issues: [`picker_replay_unexpected_hydration_fetch:${attemptedFetchUrl || 'unknown'}`] }
   if (replayError || !isRecord(result)) return { kind: 'unproven', issues: ['picker_replay_execution_failed'] }
 
+  if (selection == null) return { kind: 'ok', issues: [], result, replayKey }
   const issues = []
   const replayOk = result.ok === true
   if (selection.ok !== replayOk) issues.push('picker_replay_selection_outcome_mismatch')
@@ -2985,7 +3177,210 @@ async function replayStrictPicker (candidatePool, target, selection, cacheEviden
   } else if (result.item != null || selection.selected != null) {
     issues.push('picker_replay_unexpected_selection')
   }
-  return issues.length ? { kind: 'mismatch', issues } : { kind: 'ok', issues: [] }
+  return issues.length ? { kind: 'mismatch', issues } : { kind: 'ok', issues: [], result, replayKey }
+}
+
+// Retry receipts are a distinct profile. Historical single-pick probes retain their
+// original interpretation and can never acquire retry certification implicitly.
+function initialDeliverySelection (selection, replay) {
+  const first = selection?.deliverySelection?.attempts?.[0]
+  if (!first) return selection?.selected != null
+    ? { ...selection, ok: true, reason: null, pick: replay?.cascade?.pick, skips: replay?.cascade?.skips } : selection
+  return { ...selection, ...first, ok: true, reason: null, skips: replay?.cascade?.skips }
+}
+
+async function replayDeliveryInspection (record, selected, target, replay, progressDir, seederScrapes = false, pickerItem = null) {
+  const issues = []
+  if (!isRecord(record)) return { issues: ['delivery_inspection_missing'] }
+  if (seederScrapes && selected.seeders == null && !record.seederScrape) return { issues: ['delivery_scrape_receipt_missing'] }
+  if (record.seederScrape) {
+    const receipt = record.seederScrape
+    const hash = String(selected.infoHash || '').toLowerCase()
+    const reused = pickerItem?.seederScrape
+    const alternate = receipt.version === OPENTRACKR_SCRAPE_VERSION
+    const measured = await validateSeederScrapeReceipt(receipt, alternate ? [hash] : reused ? reused.hashes : [hash],
+      { torrentPayload: alternate ? udpTorrentPayload(progressDir, record) : null })
+    if (!seederScrapes || selected.seeders != null || !measured.ok || !receipt.hashes.includes(hash) ||
+        (reused && !alternate && !sameJson(receipt, reused))) return { issues: ['delivery_scrape_receipt_invalid'] }
+    if (alternate && reused && !['unmeasured', 'measurement_missing', 'scrape_failed'].includes(
+      (await seederAvailability(pickerItem, reused)).status)) return { issues: ['delivery_alternate_without_unknown_primary'] }
+    if (measured.counts.get(hash) === 0 && !alternate) {
+      if (!exactObjectKeys(record, ['fetchReason', 'verification', 'seederScrape']) || record.fetchReason !== 'no_seeders' ||
+          !sameJson(record.verification, { verdict: 'unavailable' })) return { issues: ['delivery_dead_swarm_receipt_invalid'] }
+      return { issues, decision: 'rejected', reason: 'dead_swarm' }
+    }
+  }
+  issues.push(...selectedPostCascadeTransportIssues(record, selected, target, replay),
+    ...selectedMetadataResolverIssues(record, selected, progressDir))
+  if (!record.manifest) {
+    // A failed resolver is admissible evidence of an unproven attempt, never
+    // grounds for rejecting the candidate globally.
+    if (record.fetchStatus === 'fetched' || record.verification?.verdict !== 'unavailable') issues.push('delivery_unavailable_inspection_invalid')
+    return { issues, decision: 'unproven', reason: 'delivery_unavailable' }
+  }
+  if (record.fetchStatus !== 'fetched' || !String(record.source || '').trim() ||
+      record.manifestSha256 !== sha256(JSON.stringify(record.manifest))) issues.push('delivery_manifest_receipt_invalid')
+  const evidence = await replayTorrentEvidence(progressDir, record)
+  if (!evidence.ok) issues.push(`delivery_torrent_evidence_${evidence.issue}`)
+  const reference = record.catalogReference ?? null
+  let ordinaryDelivery = null
+  let ordinaryProof = null
+  if (reference) {
+    ordinaryDelivery = seasonalManifestDeliverySelection(target, selected.title || '', record.manifest, {
+      candidateGuid: selected.guid, resolvedEpisode: selected.matchedEpisode, fileIndexHints: deliveryFileIndexHintsForCandidate(selected)
+    })
+    const videos = record.manifest.files.flatMap((file, index) => isVideoFilePath(file.path || file.name || '') ? [index] : [])
+    ordinaryProof = verifyBenchmarkTorrentManifest(selected, target, record.manifest,
+      standaloneCatalogReferenceEligible(selected, target, record.manifest) ? { selectedFileIndexes: videos } : ordinaryDelivery)
+    const bodyKey = reference.version === ANIMETOSHO_CATALOG_REFERENCE_VERSION ? 'json' : 'html'
+    const cap = bodyKey === 'json' ? ANIMETOSHO_CATALOG_REFERENCE_MAX_BYTES : CATALOG_REFERENCE_MAX_BYTES
+    const fetched = reference.status === 'fetched'
+    const validBody = fetched ? typeof reference[bodyKey] === 'string' && Buffer.byteLength(reference[bodyKey]) <= cap && sha256(reference[bodyKey]) === reference.sha256
+      : reference.status === 'unavailable' && /^(?:http_\d{3}|body_unavailable|too_large|timeout_or_aborted|fetch_failed)$/.test(reference.reason)
+    if (!needsCatalogReference(selected, target, record.manifest, ordinaryProof) || !validBody ||
+        !exactObjectKeys(reference, [...(fetched ? ['version', 'url', 'status', bodyKey, 'sha256'] : ['version', 'url', 'status', 'reason']),
+          ...(Object.hasOwn(reference, 'baseSeriesMapping') ? ['baseSeriesMapping'] : [])]) ||
+        !validBaseSeriesMappingReceipt(reference, selected, target, record.manifest) ||
+        ![CATALOG_REFERENCE_VERSION, ANIMETOSHO_CATALOG_REFERENCE_VERSION].includes(reference.version) ||
+        readCatalogReference(reference, selected, target, record.manifest)?.status === 'invalid') issues.push('delivery_catalog_receipt_invalid')
+  }
+  if (!validRuntimeOwnershipCatalogReceipt(record, selected, target)) {
+    issues.push('delivery_runtime_ownership_catalog_receipt_invalid')
+  }
+  const delivery = seasonalManifestDeliverySelection(target, selected.title || '', record.manifest, {
+    candidateGuid: selected.guid, resolvedEpisode: selected.matchedEpisode, fileIndexHints: deliveryFileIndexHintsForCandidate(selected), catalogReference: reference
+  })
+  if (!sameJson(record.deliveryPlan, delivery.deliveryPlan) || !sameJson(record.deliverySelectedFileIndexes, delivery.selectedFileIndexes) ||
+      record.deliveryWholePackFallback !== delivery.wholePackFallback || record.deliveryUsedFileIndexHint !== !!delivery.usedFileIndexHint ||
+      (record.deliveryFileIndexHintStatus ?? null) !== (delivery.fileIndexHintStatus ?? null)) issues.push('delivery_selection_receipt_mismatch')
+  const proof = verifyBenchmarkTorrentManifest(selected, target, record.manifest, { ...delivery, catalogReference: reference })
+  if (!sameVerificationEvidence(record.verification, proof) || torrentSafetyEvidenceIssues(proof.torrentSafety).length) issues.push('delivery_verification_receipt_mismatch')
+  const decision = proof.verdict === 'contradicted' || proof.torrentSafety?.verdict === 'rejected' ? 'rejected'
+    : proof.verdict === 'verified' && delivery.selectedFileIndexes?.length > 0 && delivery.wholePackFallback !== true ? 'accepted' : 'unproven'
+  const reason = decision === 'accepted' ? 'verified_delivery' : decision === 'rejected'
+    ? proof.torrentSafety?.verdict === 'rejected' ? 'unsafe_torrent' : 'contradicted_delivery'
+    : proof.verdict === 'unavailable' ? 'delivery_unavailable' : 'delivery_unproven'
+  return { issues, decision, reason, delivery, proof, evidence, ordinaryDelivery, ordinaryProof }
+}
+
+async function replayVerifiedDeliverySelection (selection, replay, target, cacheEvidence, progressDir, validatedInitialPicker = null, finalInspection = null) {
+  const ledger = selection.deliverySelection
+  const profile = VERIFIED_DELIVERY_PROFILES[selection.policy]
+  const attemptedFamilies = ['verified-selection-v4', 'verified-selection-v5', 'verified-selection-v6'].includes(profile?.version) ? Object.create(null) : null
+  if (!exactObjectKeys(ledger, ['version', 'initialSelectedCandidateIndex', 'attempts', 'finalAttemptIndex', 'reason',
+    ...(profile?.seederScrapes ? ['terminalPick'] : []), ...(profile?.availabilityContinuation ? ['continuationReason'] : [])]) ||
+      !profile || ledger.version !== profile.version || !Array.isArray(ledger.attempts) || ledger.attempts.length > profile.maxAttempts) return ['delivery_ledger_invalid']
+  const pool = replay.cascade.candidatePool
+  const deliveryHash = candidate => {
+    const hash = String(candidate?.infoHash || '').trim().toLowerCase()
+    return /^[a-f0-9]{40}$/.test(hash) ? hash : null
+  }
+  const excluded = new Set()
+  let accepted = null
+  let acceptedInspection = null
+  let fallback = null
+  let fallbackInspection = null
+  if (ledger.attempts.length === 0 && selection.selected != null) {
+    const initial = await replayStrictPicker(pool, target, null, cacheEvidence,
+      profile.seederScrapes ? replay.cascade.pick?.seederScrapes || [] : null, null, validatedInitialPicker)
+    if (initial.kind !== 'ok') return initial.issues
+    return initial.result.ok && !deliveryHash(initial.result.item) && selection.ok === false && ledger.finalAttemptIndex === null &&
+      ledger.reason === 'invalid_candidate_hash' && (!profile.availabilityContinuation || (ledger.continuationReason === null && ledger.terminalPick === null)) && selectedPoolCandidateMatches(initial.result.item, pool[ledger.initialSelectedCandidateIndex]) &&
+      selection.selectedCandidateIndex === ledger.initialSelectedCandidateIndex
+      ? [] : ['delivery_attempt_omitted']
+  }
+  for (let index = 0; index < ledger.attempts.length; index++) {
+    const attempt = ledger.attempts[index]
+    if (!isRecord(attempt) || !Number.isInteger(attempt.selectedCandidateIndex)) return ['delivery_attempt_invalid']
+    const original = pool[attempt.selectedCandidateIndex]
+    const hash = deliveryHash(attempt.selected)
+    if (!hash || excluded.has(hash) || !sameJson(attempt.selected?.strictCandidateInput, original) ||
+        !selectedOutputMatchesStrictInput(attempt.selected, original)) return ['delivery_attempt_candidate_mismatch']
+    if (index === 0 && (ledger.initialSelectedCandidateIndex !== attempt.selectedCandidateIndex ||
+        !sameJson(attempt.pick, replay.cascade.pick))) return ['delivery_initial_pick_mismatch']
+    const remaining = index === 0 ? pool : pool.filter(item => {
+      const candidateHash = deliveryHash(item)
+      return candidateHash && !excluded.has(candidateHash)
+    })
+    const picker = await replayStrictPicker(remaining, target, null, cacheEvidence,
+      profile.seederScrapes ? attempt.pick?.seederScrapes || [] : null, attemptedFamilies, index === 0 ? validatedInitialPicker : null)
+    if (picker.kind !== 'ok') return picker.issues
+    const result = picker.result
+    if (!result.ok || !selectedPoolCandidateMatches(result.item, original) ||
+        !sameJson(result.pick?.winner, attempt.pick?.winner) ||
+        !sameJson(stablePickerEvidence(result.skips || []), stablePickerEvidence(attempt.skips || []))) return ['delivery_repick_mismatch']
+    const inspection = await replayDeliveryInspection(attempt.selectedFileVerification, attempt.selected, target, replay, progressDir, !!profile.seederScrapes, result.item)
+    if (inspection.issues.length) return inspection.issues
+    if (profile.availabilityContinuation) {
+      const receipt = attempt.selectedFileVerification?.seederScrape || result.item?.seederScrape
+      const availability = await seederAvailability(result.item, receipt,
+        udpTorrentPayload(progressDir, attempt.selectedFileVerification),
+        { asOfMs: receipt?.version === OPENTRACKR_SCRAPE_VERSION ? Date.parse(receipt.finishedAt) : Date.now() })
+      if (inspection.decision === 'accepted' && ['unmeasured', 'measurement_missing', 'scrape_failed'].includes(availability.status)) {
+        if (fallback === null) { fallback = index; fallbackInspection = inspection }
+        inspection.decision = 'unproven'
+        inspection.reason = 'availability_unproven'
+      } else if (availability.status === 'invalid_evidence') {
+        inspection.decision = 'unproven'
+        inspection.reason = 'availability_invalid'
+      } else if (availability.status === 'measured_zero') {
+        inspection.decision = 'rejected'
+        inspection.reason = 'dead_swarm'
+      }
+    }
+    if (attempt.decision !== inspection.decision || attempt.reason !== inspection.reason) return ['delivery_decision_mismatch']
+    if (attemptedFamilies && inspection.reason !== 'dead_swarm' && attempt.selectedFileVerification?.manifest &&
+        ['ambiguous', 'contradicted'].includes(attempt.selectedFileVerification?.verification?.verdict)) {
+      const family = deliveryAttemptFamily({ ...result.item, parsed: result.parsed })
+      if (family) attemptedFamilies[family] = (attemptedFamilies[family] || 0) + 1
+    }
+    excluded.add(hash)
+    if (inspection.decision === 'accepted') {
+      accepted = index
+      acceptedInspection = inspection
+      if (index !== ledger.attempts.length - 1) return ['delivery_continued_after_accepted']
+    }
+  }
+  const finalIndex = accepted ?? fallback
+  if (ledger.finalAttemptIndex !== finalIndex || selection.ok !== (finalIndex !== null)) return ['delivery_final_attempt_mismatch']
+  const last = ledger.attempts.at(-1)
+  const finalAttempt = finalIndex !== null ? ledger.attempts[finalIndex] : last
+  if (finalAttempt && (!sameJson(selection.selected, finalAttempt.selected) || selection.selectedCandidateIndex !== finalAttempt.selectedCandidateIndex ||
+      !sameJson(selection.pick, finalAttempt.pick) || !sameJson(selection.selectedFileVerification, finalAttempt.selectedFileVerification))) return ['delivery_final_receipt_mismatch']
+  if ((accepted !== null || ledger.attempts.length === profile.maxAttempts) && profile.seederScrapes && ledger.terminalPick !== null) return ['delivery_unexpected_terminal_pick']
+  if (accepted !== null) {
+    if (ledger.reason !== 'verified_delivery' || (profile.availabilityContinuation && ledger.continuationReason !== null)) return ['delivery_reason_mismatch']
+    if (finalInspection) {
+      finalInspection.value = { inputKey: jsonSha256([selection.selected, target, selection.selectedFileVerification]),
+        ...structuredClone(acceptedInspection) }
+    }
+    return []
+  }
+  if (profile.availabilityContinuation && ((fallback !== null && ledger.reason !== 'verified_delivery_availability_unknown') ||
+      (fallback === null && ledger.continuationReason !== null))) return ['delivery_reason_mismatch']
+  const stopReason = fallback !== null ? ledger.continuationReason : ledger.reason
+  const finish = expected => {
+    if (stopReason !== expected) return ['delivery_reason_mismatch']
+    if (fallbackInspection && finalInspection) finalInspection.value = {
+      inputKey: jsonSha256([selection.selected, target, selection.selectedFileVerification]), ...structuredClone(fallbackInspection)
+    }
+    return []
+  }
+  if (ledger.attempts.length === profile.maxAttempts) return finish('delivery_attempt_limit')
+  const remaining = pool.filter(item => {
+    const hash = deliveryHash(item)
+    return hash && !excluded.has(hash)
+  })
+  if (!remaining.length) {
+    if (profile.availabilityContinuation && ledger.terminalPick !== null) return ['delivery_unexpected_terminal_pick']
+    return finish(last ? 'candidate_pool_exhausted' : 'no_valid_candidates')
+  }
+  const next = await replayStrictPicker(remaining, target, null, cacheEvidence,
+    profile.seederScrapes ? ledger.terminalPick?.seederScrapes || [] : null, attemptedFamilies)
+  if (next.kind !== 'ok') return next.issues
+  if (profile.seederScrapes && !sameJson(next.result.pick ?? null, ledger.terminalPick)) return ['delivery_terminal_pick_mismatch']
+  if (next.result.ok) return ['delivery_attempt_omitted']
+  return finish(next.result.reason || 'no_acceptable_release')
 }
 
 function strictCascadeReplayIssues (replay, selection, targetId, runtimeClock) {
@@ -3113,7 +3508,7 @@ function relatedTitleSnapshotFromEvidence (media) {
       relationType: edge?.relationType || null,
       format: node.format || null,
       episodes: Number(node.episodes) || null,
-      year: Number(node.seasonYear || node.startDate?.year) || null,
+      year: Number(node.startDate?.year) || Number(node.seasonYear) || null,
       titles
     })
   }
@@ -3141,13 +3536,13 @@ function replayYearEvidence (evidence, media, { shortTitleYearsSource = null } =
   if (source === 'media_season_year') {
     return {
       value,
-      issues: seasonYear != null && value === seasonYear ? [] : ['year_evidence_season_year_mismatch']
+      issues: startYear == null && seasonYear != null && value === seasonYear ? [] : ['year_evidence_season_year_mismatch']
     }
   }
   if (source === 'media_start_date_year') {
     return {
       value,
-      issues: seasonYear == null && startYear != null && value === startYear
+      issues: startYear != null && value === startYear
         ? []
         : ['year_evidence_start_date_mismatch']
     }
@@ -3642,7 +4037,7 @@ function sameNullableNumber (left, right) {
  * generated by the real picker at probe time. Keep that small provenance chain intact: a
  * report must not accept a hand-substituted safe-looking torrent as though the app chose it.
  */
-function pickerSelectionTraceMatches (selection) {
+async function pickerSelectionTraceMatches (selection) {
   if (!selection?.ok || !selection?.selected) return true
   const selected = selection.selected
   const winner = selection?.pick?.winner
@@ -3659,7 +4054,18 @@ function pickerSelectionTraceMatches (selection) {
   if (String(head.title || '') !== String(selected.title || '')) return false
   if (normalizedPickerKind(head.kind) !== normalizedPickerKind(selected.kind)) return false
   if (String(head.group || '').trim() !== String(selected.group || '').trim()) return false
-  if (!sameNullableNumber(head.seeders, selected.seeders)) return false
+  if (!sameNullableNumber(head.seeders, selected.seeders)) {
+    // The ranked candidate uses a tracker measurement while the selected input retains
+    // the provider's original unknown count. Require the raw picker receipt to bind it.
+    if (selected.seeders != null || !Number.isFinite(head.seeders) || !Array.isArray(selection.pick.seederScrapes)) return false
+    let measured = null
+    for (const receipt of selection.pick.seederScrapes) {
+      const replay = await validateSeederScrapeReceipt(receipt, receipt?.hashes)
+      if (!replay.ok) return false
+      if (replay.counts.has(selectedHash)) measured = replay.counts.get(selectedHash)
+    }
+    if (measured !== head.seeders) return false
+  }
   return true
 }
 
@@ -3746,6 +4152,19 @@ function normalizeTorrentManifest (parsed) {
     name: String(parsed?.name || '').trim() || null,
     files
   }
+}
+
+/** Read an exact saved torrent only for the alternate UDP receipt's announce binding. */
+function udpTorrentPayload (progressDir, record) {
+  if (record?.seederScrape?.version !== OPENTRACKR_SCRAPE_VERSION) return null
+  const stored = String(record.torrentEvidencePath || '').replace(/\\/g, '/')
+  if (!stored || path.isAbsolute(stored) || stored.split('/').some(part => !part || part === '.' || part === '..')) return null
+  const base = path.resolve(progressDir)
+  const file = path.resolve(base, ...stored.split('/'))
+  const relative = path.relative(base, file)
+  if (!relative || relative.startsWith(`..${path.sep}`) || path.isAbsolute(relative) || !fs.existsSync(file)) return null
+  const bytes = sealedReadFile(file)
+  return bytes.length === Number(record.torrentBytes) && sha256(bytes) === record.torrentSha256 ? bytes : null
 }
 
 /** Re-derive the persisted manifest from raw metadata instead of trusting a JSON projection. */
@@ -3924,10 +4343,12 @@ function metadataAttemptShapeIssues (attempt) {
       !(attempt.method === 'metadata_verification_incomplete' && attempt.status === 'unavailable' && deadlineAttempt)) {
     return ['selected_metadata_deadline_attempt_invalid']
   }
+  const httpMethod = ['candidate_direct_http', 'animetosho_exact_infohash_lookup', 'animetosho_exact_infohash_metadata'].includes(attempt.method)
   if (Object.hasOwn(attempt, 'httpAttempts')) {
+    if (!httpMethod) return ['selected_metadata_http_attempts_on_non_http_method']
     const issues = metadataHttpAttemptsIssues(attempt.httpAttempts, attempt.status, attempt.reason)
     if (issues.length) return issues
-  } else if (retryableMetadataOutcome(attempt.status, attempt.reason)) {
+  } else if (httpMethod && retryableMetadataOutcome(attempt.status, attempt.reason)) {
     // The runner always exhausts its bounded retry budget before advancing to a different
     // route. A bare 503/timeout is therefore not a terminal receipt a report may trust.
     return ['selected_metadata_http_attempts_missing_for_retryable_outcome']
@@ -4495,9 +4916,24 @@ function selectedMetadataResolverIssues (fileRecord, selected, progressDir) {
 const manifestPolicySha256 = strictRunManifest.manifest?.strictAutograbPolicy?.policySha256 || null
 const manifestRuntimeClock = strictRunManifest.manifest?.runtimeClock || null
 let canonicalPolicySha256 = null
-for (const entry of entries) {
+reportProgress('replaying', { completed: 0, total: reportEntries.length }, true)
+for (const entry of reportEntries) {
   const id = Number(entry.id)
-  const row = rows.get(id)
+  reportProgress('replaying', { completed: summary.rows.length, total: reportEntries.length, id })
+  let row = null
+  const probePath = probeFiles.get(id)
+  if (probePath) {
+    try {
+      row = readJson(probePath)
+    } catch (error) {
+      const file = path.basename(probePath)
+      if (!malformed.some((item) => item.file === file)) {
+        malformed.push({ file, error: String(error?.message || error) })
+      }
+    }
+  }
+  const beforeCounts = { ...summary.counts }
+  try {
   const rank = Number(entry.malRank)
   const band = rankBand(rank)
   summary.byRank[band] ||= {
@@ -4554,6 +4990,17 @@ for (const entry of entries) {
 
   const sourceHealthReplay = strictSearchSourceHealthReplay(row.strictReplay?.transport)
   const sourceFailureDeclared = row.status === 'unproven_source_failure'
+  const deliveryHealth = await sourceDeliveryHealth(sourceHealthReplay.sourceHealth, row.productionSelection,
+    { torrentPayload: udpTorrentPayload(args.dir, row.productionSelection?.selectedFileVerification) })
+  const degradedDelivery = !sourceHealthReplay.issues.length && !sourceFailureDeclared &&
+    ['all_content_verified_selection_v5', 'all_content_verified_selection_v6', 'all_content_verified_selection_v7'].includes(row.benchmarkPolicy?.profileVersion) &&
+    deliveryHealth.verdict === 'optional_source_degraded' && sameJson(row.productionSelection?.sourceDeliveryHealth, deliveryHealth)
+  // v5 inspects available candidates even when discovery is incomplete. Unsuccessful
+  // attempts remain deferred, but must pass the same independent replay as a delivery.
+  const deferredDelivery = !sourceHealthReplay.issues.length && sourceFailureDeclared &&
+    sourceHealthReplay.verdict === 'unproven' && ['all_content_verified_selection_v5', 'all_content_verified_selection_v6', 'all_content_verified_selection_v7'].includes(row.benchmarkPolicy?.profileVersion) &&
+    row.productionSelection?.ok === false && isRecord(row.productionSelection?.deliverySelection) &&
+    deliveryHealth.verdict === 'unproven' && sameJson(row.productionSelection.sourceDeliveryHealth, deliveryHealth)
   const metadataFailureDeclared = row.status === RETRYABLE_METADATA_FAILURE_STATUS
   if (sourceHealthReplay.issues.length) {
     summary.integrity.sourceHealthMismatchIds.push(id)
@@ -4562,8 +5009,26 @@ for (const entry of entries) {
       ...sourceHealthReplay.issues
     ]
   }
-  if (sourceHealthReplay.verdict !== 'healthy' || sourceFailureDeclared || sourceHealthReplay.issues.length) {
-    if (sourceHealthReplay.verdict === 'unproven' && sourceFailureDeclared && !sourceHealthReplay.issues.length) {
+  if (!degradedDelivery && (sourceHealthReplay.verdict !== 'healthy' || sourceFailureDeclared || sourceHealthReplay.issues.length)) {
+    if (!deferredDelivery && row.productionSelection?.deliverySelection?.attempts?.length) {
+      summary.integrity.sourceHealthMismatchIds.push(id)
+      summary.integrity.strictReplayIssues[String(id)] = [
+        ...(summary.integrity.strictReplayIssues[String(id)] || []), 'delivery_attempts_after_unproven_source'
+      ]
+    }
+    // An outage does not excuse a malformed trace. Validate the transport before
+    // keeping this row outside matcher denominators, just as for completed searches.
+    const transportIssues = strictTransportTraceIssues(row.strictReplay?.transport, id)
+    const runtimeInputIssues = strictRuntimeInputTraceIssues(row.strictReplay?.transport)
+    if (transportIssues.length) summary.integrity.strictReplayTransportMismatchIds.push(id)
+    if (runtimeInputIssues.length) summary.integrity.strictReplayRuntimeInputMismatchIds.push(id)
+    if (transportIssues.length || runtimeInputIssues.length) {
+      summary.integrity.strictReplayIssues[String(id)] = [...new Set([
+        ...(summary.integrity.strictReplayIssues[String(id)] || []), ...transportIssues, ...runtimeInputIssues
+      ])]
+    }
+    if (sourceHealthReplay.verdict === 'unproven' && sourceFailureDeclared && !sourceHealthReplay.issues.length &&
+        !transportIssues.length && !runtimeInputIssues.length) {
       summary.integrity.unprovenSourceFailureIds.push(id)
       summary.counts.unprovenSourceFailures++
       summary.byRank[band].unprovenSourceFailures++
@@ -4572,7 +5037,7 @@ for (const entry of entries) {
     }
     // An outage is a retryable corpus hole, not an AutoGrab miss or selection. Keep it out
     // of every truthful matcher denominator and keep the report NOT READY until it recovers.
-    continue
+    if (!deferredDelivery) continue
   }
 
   if (metadataFailureDeclared) {
@@ -4584,10 +5049,14 @@ for (const entry of entries) {
     summary.byRank[band].unprovenMetadataFailures++
   }
 
-  summary.counts.eligible++
-  summary.byRank[band].eligible++
+  if (!deferredDelivery) {
+    summary.counts.eligible++
+    summary.byRank[band].eligible++
+  }
   const target = row.targetSnapshot
   const selection = row.productionSelection
+  const verifiedDeliveryProfile = Object.hasOwn(VERIFIED_DELIVERY_PROFILES, row.benchmarkPolicy?.profileVersion)
+  const initialSelection = verifiedDeliveryProfile ? initialDeliverySelection(selection, row.strictReplay) : selection
   let effectiveTarget = target
   const targetEvidenceReplay = target ? replayTargetEvidence(target, entry, {
     shortTitleYearsSource: args.requireCurrentSource
@@ -4614,13 +5083,14 @@ for (const entry of entries) {
 
   const selectionShapeValid = isRecord(selection) &&
     selection.picker === STRICT_CASCADE_PICKER &&
-    selection.policy === STRICT_AUTOGRAB_PROFILE_VERSION
+    supportedStrictProfile(selection.policy) && selection.policy === row.benchmarkPolicy?.profileVersion &&
+    (verifiedDeliveryProfile ? isRecord(selection.deliverySelection) || selection.ok === false && selection.selected == null : selection.deliverySelection == null)
   if (!selectionShapeValid) summary.integrity.missingSelectionIds.push(id)
 
   if (!isRecord(row.strictReplay)) {
     summary.integrity.missingStrictReplayIds.push(id)
   } else {
-    const replayIssues = strictCascadeReplayIssues(row.strictReplay, selection, id, manifestRuntimeClock)
+    const replayIssues = strictCascadeReplayIssues(row.strictReplay, initialSelection, id, manifestRuntimeClock)
     if (replayIssues.cascade.length) {
       summary.integrity.strictReplayCascadeMismatchIds.push(id)
       summary.integrity.strictReplayIssues[String(id)] = replayIssues.cascade
@@ -4690,6 +5160,17 @@ for (const entry of entries) {
     continue
   }
   const pool = row.strictReplay.cascade.candidatePool
+  // The transport run closes before delivery retries. Their tracker receipts use
+  // the explicit post-cascade GET boundary and are validated when replaying each
+  // picker; they cannot appear in the earlier cascade transport trace.
+  const scrapeTraceIssues = await validateBenchmarkSeederTrace(row.strictReplay.transport,
+    [...(row.strictReplay.cascade.debug?.waveEGate?.seederScrapes || []),
+      ...(row.strictReplay.cascade.pick?.seederScrapes || [])], selection.policy)
+  if (scrapeTraceIssues.length) {
+    summary.integrity.strictPickerReplayMismatchIds.push(id)
+    summary.integrity.strictPickerReplayIssues[String(id)] = scrapeTraceIssues
+    continue
+  }
   if (selection.ok &&
       (!Number.isInteger(selection.selectedCandidateIndex) ||
        selection.selectedCandidateIndex < 0 ||
@@ -4700,14 +5181,14 @@ for (const entry of entries) {
   // Bind the stored production outcome to its own picker explanation before doing an
   // independent replay. Otherwise a forged `pick.winner` can be self-consistent with the
   // cascade trace yet only show up as a vague replay mismatch later.
-  if (selection.ok && !pickerSelectionTraceMatches(selection)) {
+  if (selection.ok && !await pickerSelectionTraceMatches(selection)) {
     summary.integrity.selectionPickerTraceMismatchIds.push(id)
     continue
   }
-  const pickerReplay = await replayStrictPicker(pool, effectiveTarget, selection, {
+  const pickerReplay = await replayStrictPicker(pool, effectiveTarget, initialSelection, {
     relationsArtifact: strictRelationsArtifact.artifact,
     curatedSizeSnapshot: row.strictReplay.runtimeCache.curatedSize.snapshot
-  })
+  }, VERIFIED_DELIVERY_PROFILES[selection.policy]?.seederScrapes ? row.strictReplay.cascade.pick?.seederScrapes || [] : null)
   if (pickerReplay.kind !== 'ok') {
     const ids = pickerReplay.kind === 'unproven'
       ? summary.integrity.strictPickerReplayUnprovenIds
@@ -4715,6 +5196,24 @@ for (const entry of entries) {
     ids.push(id)
     summary.integrity.strictPickerReplayIssues[String(id)] = pickerReplay.issues
     continue
+  }
+  const finalInspection = {}
+  if (verifiedDeliveryProfile && selection.deliverySelection) {
+    const deliveryIssues = await replayVerifiedDeliverySelection(selection, row.strictReplay, effectiveTarget, {
+      relationsArtifact: strictRelationsArtifact.artifact,
+      curatedSizeSnapshot: row.strictReplay.runtimeCache.curatedSize.snapshot
+    }, args.dir, pickerReplay, finalInspection)
+    if (deliveryIssues.length) {
+      summary.integrity.strictPickerReplayMismatchIds.push(id)
+      summary.integrity.strictPickerReplayIssues[String(id)] = deliveryIssues
+      continue
+    }
+    if (!selection.ok) {
+      if (deferredDelivery) continue
+      summary.counts.noSelection++
+      summary.byRank[band].noSelection++
+      continue
+    }
   }
   if (!selection.ok) {
     if (selection.selected != null || selection.selectedFileVerification != null || selection.verification != null) {
@@ -4738,23 +5237,36 @@ for (const entry of entries) {
   summary.byRank[band].selected++
   const operationalFinality = selection.operationalFinality
   // Missing source measurements are not zero-seeder measurements. Production performs a
-  // tracker scrape for null here; the Node replay can only mark that finality unproven.
-  const selectedSeeders = selected.seeders == null ? null : Number(selected.seeders)
+  // tracker scrape for null here. Only the versioned profile with validated raw tracker
+  // evidence can establish finality for those candidates; older receipts stay unproven.
+  let selectedSeeders = selected.seeders == null ? null : Number(selected.seeders)
   const fileRecord = selection.selectedFileVerification
+  let trackerMeasured = false
+  if (selectedSeeders == null && VERIFIED_DELIVERY_PROFILES[selection.policy]?.seederScrapes && fileRecord?.seederScrape) {
+    const receipt = fileRecord.seederScrape
+    const measurement = await validateSeederScrapeReceipt(receipt, receipt.hashes,
+      { torrentPayload: udpTorrentPayload(args.dir, fileRecord) })
+    const hash = String(selected.infoHash || '').toLowerCase()
+    if (measurement.ok && measurement.counts.has(hash) &&
+        (receipt.version !== OPENTRACKR_SCRAPE_VERSION || measurement.counts.get(hash) > 0)) {
+      selectedSeeders = measurement.counts.get(hash)
+      trackerMeasured = true
+    }
+  }
   const metadataProofRetryable = selectedMetadataFailureIsTransient(fileRecord)
   if (metadataFailureDeclared !== metadataProofRetryable) {
     summary.integrity.metadataFailureStatusMismatchIds.push(id)
   }
-  if (
-    operationalFinality?.verdict !== 'verified_measured_seeders' ||
-    operationalFinality?.reason !== 'source_measured_live_seeders' ||
+  const operationalFinalityVerified = !(
+    operationalFinality?.verdict !== (trackerMeasured ? 'verified_tracker_seeders' : 'verified_measured_seeders') ||
+    operationalFinality?.reason !== (trackerMeasured ? 'tracker_measured_live_seeders' : 'source_measured_live_seeders') ||
     !(Number.isFinite(selectedSeeders) && selectedSeeders > 0) ||
     Number(operationalFinality?.seeders) !== selectedSeeders
-  ) {
+  )
+  if (!operationalFinalityVerified) {
     summary.integrity.selectedOperationalFinalityUnprovenIds.push(id)
     summary.counts.selectedOperationalFinalityUnproven++
-    continue
-  }
+  } else summary.counts.selectedAvailabilityVerified++
   const selectedIndex = Number(selection.selectedCandidateIndex)
   const selectedPoolRow = Array.isArray(pool) && Number.isInteger(selectedIndex) ? pool[selectedIndex] : null
   // The harness serialises an exact v2 picker input beside the selected output. This closes
@@ -4772,7 +5284,7 @@ for (const entry of entries) {
     summary.integrity.selectionReplayMismatchIds.push(id)
     continue
   }
-  if (!pickerSelectionTraceMatches(selection)) {
+  if (!await pickerSelectionTraceMatches(selection)) {
     summary.integrity.selectionPickerTraceMismatchIds.push(id)
     continue
   }
@@ -4812,7 +5324,9 @@ for (const entry of entries) {
     summary.integrity.selectedFileTransportMismatchIds.push(id)
     continue
   }
-  const evidenceReplay = await replayTorrentEvidence(args.dir, fileRecord)
+  const validatedInspection = finalInspection.value?.inputKey && finalInspection.value.inputKey === jsonSha256([selected, effectiveTarget, fileRecord])
+    ? finalInspection.value : null
+  const evidenceReplay = validatedInspection?.evidence || await replayTorrentEvidence(args.dir, fileRecord)
   if (!evidenceReplay.ok) {
     const issueList = {
       missing: summary.integrity.missingSelectedTorrentEvidenceIds,
@@ -4830,22 +5344,37 @@ for (const entry of entries) {
   const catalogReference = fileRecord.catalogReference ?? null
   if (catalogReference) {
     const videoIndexes = fileRecord.manifest.files.flatMap((file, index) => isVideoFilePath(file.path || file.name || '') ? [index] : [])
-    const ordinaryProof = verifyBenchmarkTorrentManifest(selected, effectiveTarget, fileRecord.manifest, { selectedFileIndexes: videoIndexes })
+    const ordinaryDelivery = validatedInspection?.ordinaryDelivery || seasonalManifestDeliverySelection(effectiveTarget, selected.title || '', fileRecord.manifest, {
+      candidateGuid: selected.guid,
+      resolvedEpisode: selected.matchedEpisode,
+      fileIndexHints: deliveryFileIndexHintsForCandidate(selected)
+    })
+    const ordinaryProof = validatedInspection?.ordinaryProof || verifyBenchmarkTorrentManifest(selected, effectiveTarget, fileRecord.manifest,
+      standaloneCatalogReferenceEligible(selected, effectiveTarget, fileRecord.manifest)
+        ? { selectedFileIndexes: videoIndexes } : ordinaryDelivery)
     const eligible = needsCatalogReference(selected, effectiveTarget, fileRecord.manifest, ordinaryProof)
     const fetched = catalogReference.status === 'fetched'
-    const shape = fetched ? ['version', 'url', 'status', 'html', 'sha256'] : ['version', 'url', 'status', 'reason']
+    const bodyKey = catalogReference.version === ANIMETOSHO_CATALOG_REFERENCE_VERSION ? 'json' : 'html'
+    const bodyLimit = bodyKey === 'json' ? ANIMETOSHO_CATALOG_REFERENCE_MAX_BYTES : CATALOG_REFERENCE_MAX_BYTES
+    const shape = fetched ? ['version', 'url', 'status', bodyKey, 'sha256'] : ['version', 'url', 'status', 'reason']
+    if (Object.hasOwn(catalogReference, 'baseSeriesMapping')) shape.push('baseSeriesMapping')
     const validBody = fetched
-      ? typeof catalogReference.html === 'string' && Buffer.byteLength(catalogReference.html) <= CATALOG_REFERENCE_MAX_BYTES &&
-        sha256(catalogReference.html) === catalogReference.sha256
+      ? typeof catalogReference[bodyKey] === 'string' && Buffer.byteLength(catalogReference[bodyKey]) <= bodyLimit &&
+        sha256(catalogReference[bodyKey]) === catalogReference.sha256
       : catalogReference.status === 'unavailable' && /^(?:http_\d{3}|body_unavailable|too_large|timeout_or_aborted|fetch_failed)$/.test(catalogReference.reason)
     if (!eligible || !exactObjectKeys(catalogReference, shape) || !validBody ||
-        catalogReference.version !== CATALOG_REFERENCE_VERSION ||
+        !validBaseSeriesMappingReceipt(catalogReference, selected, effectiveTarget, fileRecord.manifest) ||
+        ![CATALOG_REFERENCE_VERSION, ANIMETOSHO_CATALOG_REFERENCE_VERSION].includes(catalogReference.version) ||
         readCatalogReference(catalogReference, selected, effectiveTarget, fileRecord.manifest)?.status === 'invalid') {
       summary.integrity.selectedFileVerificationReplayMismatchIds.push(id)
       continue
     }
   }
-  const delivery = seasonalManifestDeliverySelection(effectiveTarget, selected.title || '', fileRecord.manifest, {
+  if (!validRuntimeOwnershipCatalogReceipt(fileRecord, selected, effectiveTarget)) {
+    summary.integrity.selectedFileVerificationReplayMismatchIds.push(id)
+    continue
+  }
+  const delivery = validatedInspection?.delivery || seasonalManifestDeliverySelection(effectiveTarget, selected.title || '', fileRecord.manifest, {
     candidateGuid: selected.guid,
     catalogReference,
     resolvedEpisode: selected.matchedEpisode,
@@ -4866,7 +5395,7 @@ for (const entry of entries) {
     summary.integrity.selectedFileDeliveryHintMismatchIds.push(id)
     continue
   }
-  const fileReplay = verifyBenchmarkTorrentManifest(selected, effectiveTarget, fileRecord.manifest, { ...delivery, catalogReference })
+  const fileReplay = validatedInspection?.proof || verifyBenchmarkTorrentManifest(selected, effectiveTarget, fileRecord.manifest, { ...delivery, catalogReference })
   if (!sameVerificationEvidence(fileRecord.verification, fileReplay)) {
     summary.integrity.selectedFileVerificationReplayMismatchIds.push(id)
     continue
@@ -4898,7 +5427,8 @@ for (const entry of entries) {
   if (postCascadeTransportIssues.length || metadataResolverIssues.length) continue
   if (fileReplay.verdict === 'verified') {
     summary.counts.selectedFileManifestVerified++
-    const runtimeMapping = replaySeasonalRuntimeFileMapping(selected, effectiveTarget, fileRecord.manifest, delivery, catalogReference)
+    const runtimeMapping = replaySeasonalRuntimeFileMapping(selected, effectiveTarget, fileRecord.manifest, delivery,
+      fileRecord.runtimeOwnershipCatalogReference ?? catalogReference)
     if (!runtimeMapping.ok) {
       // The metadata/filename oracle and worker placement answer different questions. A
       // verified release remains a verified picker result even if the worker cannot establish
@@ -4910,8 +5440,11 @@ for (const entry of entries) {
   }
   if (fileReplay.verdict === 'verified') {
     summary.counts.selectedFileVerified++
-    summary.counts.certifiedSelections++
-    summary.byRank[band].certified++
+    if (operationalFinalityVerified) {
+      summary.counts.certifiedSelections++
+      summary.byRank[band].certified++
+      if (degradedDelivery) summary.counts.optionalSourceDegraded++
+    }
   } else if (fileReplay.verdict === 'contradicted') {
     summary.counts.selectedFileContradicted++
   } else if (fileReplay.verdict === 'unavailable') {
@@ -4920,6 +5453,13 @@ for (const entry of entries) {
     summary.counts.selectedFileAmbiguous++
   }
   if (fileRecord.deliveryWholePackFallback) summary.counts.selectedFileWholePackFallback++
+  } finally {
+    const delta = Object.fromEntries(Object.entries(summary.counts).filter(([key, value]) => value !== beforeCounts[key]).map(([key, value]) => [key, value - beforeCounts[key]]))
+    const issues = Object.entries(summary.integrity).filter(([key, value]) => key.endsWith('Ids') && Array.isArray(value) && value.includes(id)).map(([key]) => key)
+    summary.rows.push({ id, format: entry.format, status: row?.status || 'missing', counts: delta, issues,
+      independentVerdict: delta.certifiedSelections ? 'verified' : delta.excluded ? 'excluded' : delta.noSelection ? 'no_selection' : 'unproven' })
+    reportProgress('replaying', { completed: summary.rows.length, total: reportEntries.length, id }, summary.rows.length % 25 === 0)
+  }
 }
 
 summary.metrics = {
@@ -4928,7 +5468,7 @@ summary.metrics = {
   malSourceMappingCoverage: libraryMalRows == null ? null : rate(entries.length, libraryMalRows),
   malSourceAccountability: libraryMalRows == null ? null : rate(summary.library.accountedMalRows, libraryMalRows),
   eligibleTargetCoverage: rate(summary.counts.eligible, libraryMalRows ?? entries.length),
-  eligibleMappedTargetCoverage: rate(summary.counts.eligible, entries.length),
+  eligibleMappedTargetCoverage: rate(summary.counts.eligible, reportEntries.length),
   stressProfileSelectionCoverage: rate(summary.counts.selected, summary.counts.eligible),
   noSelectionCoverage: rate(summary.counts.noSelection, summary.counts.eligible),
   // A certified pick is a production cascade selection whose hash-pinned torrent metadata
@@ -5025,7 +5565,9 @@ if (process.env.SHIRU_REPORT_SELFTEST_MUTATE_BEFORE_PUBLISH === '1') {
   if (!firstProbe) throw new Error('report_seal_selftest_probe_missing')
   fs.appendFileSync(path.join(args.dir, firstProbe), ' ')
 }
+reportProgress('final_input_validation', { completed: summary.rows.length, total: reportEntries.length }, true)
 assertReportInputsUnchanged(initialCorpusSeal, args.dir, libraryPath, args.out, reportLockReceipts)
+reportProgress('validated', { completed: summary.rows.length, total: reportEntries.length }, true)
 
 const line = (label, value) => console.log(`${label.padEnd(34)} ${value}`)
 const formattedRate = (metric) => `${metric.numerator}/${metric.denominator} (${metric.pct == null ? 'N/A' : `${metric.pct}%`})`
@@ -5100,8 +5642,9 @@ line(
     summary.integrity.targetEpisodeEvidenceMismatchIds.length +
     summary.integrity.targetParentEvidenceMismatchIds.length
 )
+line('file-proof replay mismatches', summary.integrity.selectedFileVerificationReplayMismatchIds.length)
 line(
-  'file-proof replay failures',
+  'file-proof readiness failures',
   summary.integrity.selectedOperationalFinalityUnprovenIds.length +
     summary.integrity.selectedWithoutTorrentIds.length +
     summary.integrity.missingSelectedFileVerificationIds.length +

@@ -6,6 +6,7 @@
  * background window just to answer "which file in this batch is episode 3".
  */
 import { isVideoFilePath } from './videoFiles.js'
+import { maskLiteralTargetTitles } from './titleOwnedTokens.js'
 
 /**
  * Explicit episode marker only — `S01E02`, `01x12`, or ` - 02 `. Deliberately strict: it is
@@ -14,12 +15,26 @@ import { isVideoFilePath } from './videoFiles.js'
  * @returns {{ season?: number, episode: number } | null}
  */
 export function explicitEpisodeFromTitle (sourceTitle) {
-  const file = String(sourceTitle || '')
+  // A leading hexadecimal group tag is not season zero, episode 539.
+  const file = String(sourceTitle || '').replace(/(^|[\\/])\s*\[0x[0-9a-f]+\]/gi, '$1 ')
+  // Some long-running shows pad episode numbers to four digits. Only an
+  // explicit episode anchor admits the extra digit; a bare year or resolution
+  // must never become an episode number.
+  const paddedSxe = file.match(/(?:^|[^A-Za-z0-9])S(\d{1,2})E0(\d{3})(?!\d)/i)
+  if (paddedSxe && Number(paddedSxe[2]) > 0) return { season: Number(paddedSxe[1]), episode: Number(paddedSxe[2]) }
+  const paddedNxn = file.match(/(?:^|[^A-Za-z0-9])(\d{1,2})x0(\d{3})(?![0-9a-z])/i)
+  if (paddedNxn && Number(paddedNxn[2]) > 0) return { season: Number(paddedNxn[1]), episode: Number(paddedNxn[2]) }
+  const paddedE = file.match(/(?:^|[\s._-])E(?:P(?:isode)?)?[\s._-]*0(\d{3})(?:v\d+)?(?!\.\d)(?=$|[\s[()._-])/i)
+  if (paddedE && Number(paddedE[1]) > 0) return { episode: Number(paddedE[1]) }
+  const paddedDashed = file.match(/\s[-–]\s+0(\d{3})(?:v\d+)?(?!\.\d)(?:\s*[([.]|\s*$)/)
+  if (paddedDashed && Number(paddedDashed[1]) > 0) return { episode: Number(paddedDashed[1]) }
   const sxe = file.match(/(?:^|[^A-Za-z0-9])S(\d{1,2})E(\d{1,3})(?![0-9])/i)
   if (sxe) return { season: Number(sxe[1]), episode: Number(sxe[2]) }
   // Death Note-style `01x12` / `1x05` (not codecs like `H.264` / `x264` — those lack the season digits before x).
   const nxn = file.match(/(?:^|[^A-Za-z0-9])(\d{1,2})x(\d{1,3})(?![0-9a-z])/i)
   if (nxn) return { season: Number(nxn[1]), episode: Number(nxn[2]) }
+  const eOnly = file.match(/(?:^|[\s._-])E(?:P(?:isode)?)?[\s._-]*(\d{1,3})(?!\.\d)(?=$|[\s[()._-])/i)
+  if (eOnly) return { episode: Number(eOnly[1]) }
   const dashed = file.match(/\s[-–]\s+(\d{1,3})(?!\.\d)(?:\s*[([.]|\s*$)/)
   if (dashed) return { episode: Number(dashed[1]) }
   return null
@@ -52,15 +67,19 @@ const MAX_RUN_GAP = 12
  * @returns {number[]}
  */
 export function explicitEpisodesFromTitle (sourceTitle) {
-  const file = String(sourceTitle || '')
+  // A leading hexadecimal group tag is not season zero, episode 539.
+  const file = String(sourceTitle || '').replace(/(^|[\\/])\s*\[0x[0-9a-f]+\]/gi, '$1 ')
   const run = file.match(SXE_RUN_RE)
   if (run) {
     const eps = [Number(run[2])]
-    for (const m of String(run[3] || '').matchAll(/\d{1,3}/g)) {
-      const n = Number(m[0])
+    for (const m of String(run[3] || '').matchAll(/([-._\s]*E?)(\d{1,3})/g)) {
+      const n = Number(m[2])
       // A continuation has to read as the next episode. Without this, `S01E02-720p`
       // hands back episode 720 — the resolution, wearing the range's clothes.
       if (!Number.isFinite(n) || n <= eps[eps.length - 1] || n - eps[eps.length - 1] > MAX_RUN_GAP) break
+      if (m[1].includes('-')) {
+        for (let episode = eps.at(-1) + 1; episode < n; episode++) eps.push(episode)
+      }
       eps.push(n)
     }
     return dedupeEpisodes(eps)
@@ -68,9 +87,12 @@ export function explicitEpisodesFromTitle (sourceTitle) {
   const nxn = file.match(NXN_RUN_RE)
   if (nxn) {
     const eps = [Number(nxn[2])]
-    for (const m of String(nxn[3] || '').matchAll(/\d{1,3}/g)) {
-      const n = Number(m[0])
+    for (const m of String(nxn[3] || '').matchAll(/([-._\s]*)(\d{1,3})/g)) {
+      const n = Number(m[2])
       if (!Number.isFinite(n) || n <= eps[eps.length - 1] || n - eps[eps.length - 1] > MAX_RUN_GAP) break
+      if (m[1].includes('-')) {
+        for (let episode = eps.at(-1) + 1; episode < n; episode++) eps.push(episode)
+      }
       eps.push(n)
     }
     return dedupeEpisodes(eps)
@@ -119,7 +141,8 @@ const CONTENT_EXTRA_TOKEN_RE =
  * @param {string} sourceTitle
  */
 export function isJunkExtraTitle (sourceTitle) {
-  return JUNK_EXTRA_RE.test(String(sourceTitle || ''))
+  const title = String(sourceTitle || '')
+  return JUNK_EXTRA_RE.test(title) || /(?:^|[\\/])(?:[^\\/]*\s)?samples?(?:[\\/]|\s*[-_.]\s*\d)/i.test(title)
 }
 
 /**
@@ -127,7 +150,31 @@ export function isJunkExtraTitle (sourceTitle) {
  * @param {string} sourceTitle
  */
 export function isContentExtraTitle (sourceTitle) {
-  const s = String(sourceTitle || '')
+  let s = String(sourceTitle || '')
+  const pathParts = s.split(/[\\/]/)
+  if (pathParts.length > 1) {
+    // A root contents list describes a mixed package, not each file's identity.
+    // Only a complete season-plus-extras grammar is neutral; unknown qualifiers,
+    // nested OVA directories and the basename retain their ordinary extra checks.
+    pathParts[0] = pathParts[0].replace(/\(([^()]*)\)|\[([^\[\]]*)\]/g, (match, round, square) => {
+      const terms = String(round || square).split('+').map(term => term.trim())
+      const season = /^(?:S|Season\s*)0*[1-9]\d?$/i
+      const extra = /^(?:OVAs?|OADs?|Specials?|Extras?)$/i
+      return terms.length > 1 && terms.some(term => season.test(term)) &&
+        terms.every(term => season.test(term) || extra.test(term)) ? ' ' : match
+    })
+    // Unbracketed lists use the same package convention (`S1 + S2 + OVA +
+    // Movie`, or `Title (2008) + OVA`). Require a positive season on the actual
+    // file before discounting the root's suffix; dedicated extras below it stay
+    // explicit, and unknown suffix words do not fit this complete grammar.
+    if (Number(explicitEpisodeFromTitle(pathParts.at(-1))?.season) > 0) {
+      pathParts[0] = pathParts[0].replace(
+        /(?:\s*\+\s*(?:S(?:eason\s*)?0*[1-9]\d?|OVAs?|OADs?|Specials?|Extras?|Movies?))+(?=\s*(?:\[[^\]]*\]\s*)*$)/i,
+        ' '
+      )
+    }
+    s = pathParts.join('/')
+  }
   if (!s || isJunkExtraTitle(s)) return false
   if (CONTENT_EXTRA_TOKEN_RE.test(s)) return true
   if (/\bS00E\d{1,3}\b/i.test(s)) return true
@@ -253,12 +300,26 @@ export function episodesFromFileName (name, opts = {}) {
   const base = full.split(/[\\/]/).pop() || ''
   if (!base) return []
   if (isJunkExtraTitle(base) || isJunkExtraTitle(full)) return []
-  if (!opts.allowContentExtras && (isContentExtraTitle(base) || isContentExtraTitle(full))) {
+  const contentIdentity = String(opts.target?.format || '').toUpperCase() === 'TV'
+    ? full.split(/[\\/]/).map(segment => maskLiteralTargetTitles(segment, opts.target)).join('/') : full
+  if (!opts.allowContentExtras && isContentExtraTitle(contentIdentity)) {
     return []
   }
 
-  const explicit = pickEpisodeRun(base, full)
+  // Directory episode ranges describe a batch. Only the basename can say which
+  // episode these bytes contain; a root's E01 must not override a file's E07.
+  const explicit = explicitEpisodesFromTitle(base)
   if (explicit.length) return explicit
+
+  // A numbered subtitle begins with its episode. Numbers inside the subtitle
+  // ("167 - 100 Against 1") must not replace that lead during the loose scan.
+  const subtitleBase = base.replace(/^\s*\[[^\]]+\]\s*/, '')
+  const episodeSubtitle = subtitleBase.match(
+    /\s[-–—]\s(\d{1,3})(?:v\d+)?\s+[-–—]\s+.+\.(?:mkv|mp4|m4v|avi|mov|webm|m2ts|mts|ts|wmv|ogv)$/i
+  ) || subtitleBase.match(
+    /^(\d{1,3})(?:v\d+)?\s+[-–—]\s+.+\.(?:mkv|mp4|m4v|avi|mov|webm|m2ts|mts|ts|wmv|ogv)$/i
+  )
+  if (episodeSubtitle && Number(episodeSubtitle[1]) > 0) return [Number(episodeSubtitle[1])]
 
   // Scene OVA naming: `Wolfs.Rain.Ova. E29.Multi.mkv` — the number sits after the
   // OVA token with no SxxExx / dashed form.
@@ -317,18 +378,6 @@ export function episodesFromFileName (name, opts = {}) {
     found = n
   }
   return found == null ? [] : [found]
-}
-
-/**
- * Full path before basename, matching the single-value parser this replaced.
- * @param {string} base
- * @param {string} full
- * @returns {number[]}
- */
-function pickEpisodeRun (base, full) {
-  const fromFull = explicitEpisodesFromTitle(full)
-  if (fromFull.length) return fromFull
-  return explicitEpisodesFromTitle(base)
 }
 
 /**
@@ -428,6 +477,16 @@ function matchWantedEpisodes (list, wanted, opts = {}) {
   return preferMainOverExtras(list, hits)
 }
 
+/** Normalize complete ordinal-season labels only; bare ordinal title words stay literal. */
+export function normalizeOrdinalSeasonLabels (source) {
+  const ordinals = ['first', 'second', 'third', 'fourth', 'fifth', 'sixth', 'seventh', 'eighth', 'ninth', 'tenth']
+  // Consume the complete label before reading an episode delimiter: in
+  // `Second Season_-_01`, the 01 belongs to the episode, not to "Season".
+  // An ordinal by itself (e.g. "Second Wind") remains part of the title.
+  return String(source || '').replace(/\b(first|second|third|fourth|fifth|sixth|seventh|eighth|ninth|tenth|\d{1,2}(?:st|nd|rd|th))[\s._-]+season(?=$|[^A-Za-z0-9])/gi,
+    (_label, ordinal) => ` S${/^\d/.test(ordinal) ? parseInt(ordinal, 10) : ordinals.indexOf(ordinal.toLowerCase()) + 1} `)
+}
+
 /**
  * Positive season labels in a file path are a veto, not an inference.  A plain `- 01.mkv`
  * may be the requested season when the torrent contains only that season, but an explicit
@@ -441,7 +500,7 @@ function matchWantedEpisodes (list, wanted, opts = {}) {
  */
 function fileCanBelongToSeason (source, wantedSeason) {
   const seasons = new Set()
-  const text = String(source || '')
+  const text = normalizeOrdinalSeasonLabels(source)
   for (const match of text.matchAll(/(?:^|[^A-Za-z0-9])S0*([1-9]\d?)(?:E\d{1,3}|\b)/gi)) {
     const season = Number(match[1])
     if (Number.isFinite(season) && season > 0) seasons.add(season)
@@ -483,5 +542,5 @@ export function wantedEpisodeFileIndexes (names, episodes, opts = {}) {
   if (opts.extrasTarget) {
     return wantedExtrasFileIndexes(list, wanted, { extrasKind: opts.extrasKind || null })
   }
-  return matchWantedEpisodes(list, wanted, { seasonHint: opts.seasonHint })
+  return matchWantedEpisodes(list, wanted, { seasonHint: opts.seasonHint, target: opts.target })
 }

@@ -1,0 +1,224 @@
+import assert from 'node:assert/strict'
+import { fetchSeederScrape } from '../common/modules/seasonal/grab/seederScrape.js'
+import { classifyDeliveryInspection, selectVerifiedRelease, MAX_DELIVERY_ATTEMPTS, VERIFIED_SELECTION_VERSION } from '../common/modules/seasonal/grab/verifiedSelection.js'
+
+const items = Array.from({ length: MAX_DELIVERY_ATTEMPTS + 2 }, (_, i) => ({ title: `Example ${i}`, seeders: 10, infoHash: (i + 1).toString(16).padStart(40, '0') }))
+assert.equal(MAX_DELIVERY_ATTEMPTS, 7)
+assert.equal(VERIFIED_SELECTION_VERSION, 'verified-selection-v6')
+const picked = item => ({ ok: true, item })
+const inspected = (verdict, extra = {}) => ({ manifest: { files: [{ path: 'Example S01E01.mkv' }] }, deliverySelectedFileIndexes: [0], deliveryWholePackFallback: false, verification: { verdict }, ...extra })
+const picker = async pool => picked(pool[0])
+assert.equal(classifyDeliveryInspection(inspected('verified')), 'accepted')
+for (const extra of [{ deliverySelectedFileIndexes: [] }, { deliverySelectedFileIndexes: [1] }, { deliverySelectedFileIndexes: [0, 0] }, { deliverySelectedFileIndexes: [-1] }, { deliveryWholePackFallback: true }, { manifest: null }]) {
+  assert.equal(classifyDeliveryInspection(inspected('verified', extra)), 'unproven')
+}
+assert.equal(classifyDeliveryInspection(inspected('verified', { verification: { verdict: 'verified', torrentSafety: { verdict: 'rejected' } } })), 'rejected')
+assert.equal(classifyDeliveryInspection(inspected('contradicted')), 'rejected')
+assert.equal(classifyDeliveryInspection(inspected('ambiguous')), 'unproven')
+assert.equal(classifyDeliveryInspection(inspected('unavailable')), 'unproven')
+
+const initialResult = picked(items[0])
+let calls = 0
+const poolBefore = JSON.stringify(items)
+const ledger = Object.freeze({ isSeenHash: () => false })
+const success = await selectVerifiedRelease({ items: [items[0], { ...items[0], title: 'Duplicate source', infoHash: items[0].infoHash.toUpperCase() }, ...items.slice(1)], initialResult, ledger, picker: async (pool, target, settings, receivedLedger) => {
+  assert.equal(receivedLedger, ledger)
+  assert.ok(pool.every(item => item.infoHash !== items[0].infoHash))
+  return picked(pool[0])
+}, inspectCandidate: async () => inspected(++calls === 1 ? 'contradicted' : 'verified') })
+assert.equal(success.ok, true)
+assert.equal(success.result.item.infoHash, items[1].infoHash)
+assert.equal(success.initialResult, initialResult)
+assert.deepEqual(success.attempts.map(a => a.decision), ['rejected', 'accepted'])
+assert.equal(JSON.stringify(items), poolBefore)
+
+calls = 0
+const limit = await selectVerifiedRelease({ items, picker, inspectCandidate: async () => { calls++; return inspected('ambiguous') } })
+assert.equal(limit.ok, false)
+assert.equal(limit.reason, 'delivery_attempt_limit')
+assert.equal(calls, MAX_DELIVERY_ATTEMPTS)
+assert.equal(limit.result, null)
+assert.equal(new Set(limit.attempts.map(a => a.result.item.infoHash)).size, MAX_DELIVERY_ATTEMPTS)
+assert.ok(limit.attempts.every(a => a.result.item.infoHash !== items[MAX_DELIVERY_ATTEMPTS].infoHash), 'The eighth candidate must never be inspected')
+
+const inspectedHashes = new Set()
+const lastAllowed = await selectVerifiedRelease({ items: items.flatMap(item => [item, { ...item }]),
+  picker: async pool => {
+    assert.ok(pool.every(item => !inspectedHashes.has(item.infoHash)), 'Every previously inspected hash and its duplicate must be locally excluded')
+    return picked(pool[0])
+  }, inspectCandidate: async item => {
+    inspectedHashes.add(item.infoHash)
+    return inspected(inspectedHashes.size === MAX_DELIVERY_ATTEMPTS ? 'verified' : 'ambiguous')
+  } })
+assert.equal(lastAllowed.ok, true)
+assert.equal(lastAllowed.version, VERIFIED_SELECTION_VERSION)
+assert.equal(lastAllowed.attempts.length, MAX_DELIVERY_ATTEMPTS)
+assert.equal(lastAllowed.result.item.infoHash, items[MAX_DELIVERY_ATTEMPTS - 1].infoHash)
+assert.deepEqual(lastAllowed.attempts.slice(0, -1).map(a => a.decision), Array(MAX_DELIVERY_ATTEMPTS - 1).fill('unproven'))
+assert.equal(inspectedHashes.has(items[MAX_DELIVERY_ATTEMPTS].infoHash), false)
+
+calls = 0
+const transient = await selectVerifiedRelease({ items, picker, inspectCandidate: async () => { if (++calls === 1) throw new Error('source timeout'); return inspected('verified') } })
+assert.equal(transient.ok, true)
+assert.equal(transient.attempts[0].reason, 'delivery_unavailable')
+assert.equal(transient.attempts[0].inspection.reason, 'inspection_failed')
+assert.equal((await selectVerifiedRelease({ items, picker, inspectCandidate: async () => inspected('verified') })).result.item, items[0])
+
+const exhausted = await selectVerifiedRelease({ items: items.slice(0, 1), picker, inspectCandidate: async () => inspected('unavailable') })
+assert.equal(exhausted.reason, 'candidate_pool_exhausted')
+const invalid = await selectVerifiedRelease({ items, initialResult: picked({ infoHash: 'bad' }), picker, inspectCandidate: async () => { throw new Error('must not inspect malformed hash') } })
+assert.equal(invalid.reason, 'invalid_candidate_hash')
+assert.equal(invalid.attempts.length, 0)
+const repeat = await selectVerifiedRelease({ items, picker: async () => initialResult, inspectCandidate: async () => inspected('ambiguous') })
+assert.equal(repeat.reason, 'repeated_candidate_hash')
+assert.equal(repeat.attempts.length, 1)
+const none = await selectVerifiedRelease({ items, picker: async () => ({ ok: false, reason: 'no_match' }), inspectCandidate: async () => { throw new Error('must not inspect no winner') } })
+assert.equal(none.reason, 'no_match')
+// Exercise the real production ranking path, not just the injected orchestration seam.
+const liveFetch = globalThis.fetch
+globalThis.fetch = async () => { throw new Error('This regression is offline') }
+try {
+  const realItems = items.slice(0, 3).map((item, i) => ({ ...item,
+    title: `[SubsPlease] Example Saga - 01 (1080p) [${i + 1}AAAAAAA].mkv`,
+    trusted: true, remake: false, seeders: 100 - i * 10, size: 1024 ** 3,
+    link: '', guid: '', pubDate: '' }))
+  let inspectedCount = 0
+  const actual = await selectVerifiedRelease({ items: realItems,
+    target: { anilistId: 1, nextEpisode: 1, enabled: true, titles: ['Example Saga'],
+      rawSearchTitles: ['Example Saga'], searchQueries: [], progress: 0, latestAired: 1,
+      behind: 0, seasonHint: 1, format: 'TV' },
+    settings: { enabled: true, groups: ['SubsPlease'], trustedFirst: true, allowRemake: false,
+      resolution: '1080', autoGrab: true, perShow: {} },
+    inspectCandidate: async () => inspected(++inspectedCount === 1 ? 'contradicted' : 'verified') })
+  assert.equal(actual.ok, true)
+  assert.equal(actual.attempts.length, 2)
+  assert.notEqual(actual.attempts[0].result.item.infoHash, actual.result.item.infoHash)
+} finally { globalThis.fetch = liveFetch }
+console.log('Verified selection: real picker, bounded retry, proof subset, duplicate hashes, exhaustion, and transient recovery passed.')
+
+// Availability is independent of file proof. Unknown is kept as an explicit fallback;
+// it never suppresses a later measured-live release that also proves the requested files.
+const unknownItems = items.map(item => ({ ...item, seeders: null }))
+const liveAlternative = { ...unknownItems[1], seeders: 7 }
+const recovered = await selectVerifiedRelease({ items: [unknownItems[0], liveAlternative], picker,
+  inspectCandidate: async () => inspected('verified') })
+assert.equal(recovered.result.item, liveAlternative)
+assert.equal(recovered.finalAttemptIndex, 1)
+assert.deepEqual(recovered.attempts.map(a => a.reason), ['availability_unproven', 'verified_delivery'])
+assert.equal(recovered.attempts[0].availability.status, 'unmeasured')
+assert.equal(recovered.attempts[0].inspection.verification.verdict, 'verified')
+const unknownOnly = await selectVerifiedRelease({ items: unknownItems, picker,
+  inspectCandidate: async () => inspected('verified') })
+assert.equal(unknownOnly.ok, true)
+assert.equal(unknownOnly.reason, 'verified_delivery_availability_unknown')
+assert.equal(unknownOnly.continuationReason, 'delivery_attempt_limit')
+assert.equal(unknownOnly.attempts.length, 7)
+assert.equal(unknownOnly.finalAttemptIndex, 0)
+assert.equal(unknownOnly.result.item, unknownItems[0])
+assert.equal(unknownOnly.inspection, unknownOnly.attempts[0].inspection)
+assert.ok(unknownOnly.attempts.every(a => a.decision === 'unproven'))
+const unsafeAlternative = await selectVerifiedRelease({ items: [unknownItems[0], liveAlternative], picker,
+  inspectCandidate: async item => inspected(item === liveAlternative ? 'contradicted' : 'verified') })
+assert.equal(unsafeAlternative.result.item, unknownItems[0])
+assert.equal(unsafeAlternative.finalAttemptIndex, 0)
+assert.equal(unsafeAlternative.continuationReason, 'candidate_pool_exhausted')
+assert.equal(unsafeAlternative.attempts[1].decision, 'rejected')
+let retryCalls = 0
+const unavailablePicker = await selectVerifiedRelease({ items: unknownItems,
+  picker: async pool => { if (++retryCalls === 2) throw new Error('source unavailable'); return picked(pool[0]) },
+  inspectCandidate: async () => inspected('verified') })
+assert.equal(unavailablePicker.result.item, unknownItems[0])
+assert.equal(unavailablePicker.continuationReason, 'picker_unavailable')
+const zeroThenLive = await selectVerifiedRelease({ items: [{ ...items[0], seeders: 0 }, liveAlternative], picker,
+  inspectCandidate: async () => inspected('verified') })
+assert.equal(zeroThenLive.result.item, liveAlternative)
+assert.equal(zeroThenLive.attempts[0].reason, 'dead_swarm')
+const finalSlotLive = await selectVerifiedRelease({ items: unknownItems.map((item, i) => i === 6 ? { ...item, seeders: 3 } : item), picker,
+  inspectCandidate: async () => inspected('verified') })
+assert.equal(finalSlotLive.finalAttemptIndex, 6)
+assert.equal(finalSlotLive.reason, 'verified_delivery')
+const emptyProof = await selectVerifiedRelease({ items: unknownItems.slice(0, 1), picker,
+  inspectCandidate: async () => inspected('verified', { deliverySelectedFileIndexes: [] }) })
+assert.equal(emptyProof.ok, false)
+assert.equal(emptyProof.finalAttemptIndex, null)
+console.log('Availability continuation: measured-live recovery, explicit unknown fallback, seven-attempt cap, unsafe alternatives and failures passed.')
+
+const terminalPick = { winner: null, attempts: [{ reason: 'over_size_band' }] }
+let terminalCalls = 0
+const terminalFallback = await selectVerifiedRelease({ items: unknownItems,
+  picker: async pool => ++terminalCalls === 1 ? picked(pool[0]) : { ok: false, reason: 'over_size_band', pick: terminalPick },
+  inspectCandidate: async () => inspected('verified') })
+assert.equal(terminalFallback.result.item, unknownItems[0])
+assert.equal(terminalFallback.finalAttemptIndex, 0)
+assert.equal(terminalFallback.continuationReason, 'over_size_band')
+assert.equal(terminalFallback.terminalResult.pick, terminalPick)
+assert.equal(recovered.continuationReason, null)
+assert.equal(recovered.terminalResult, null)
+assert.equal(emptyProof.continuationReason, null)
+const singleUnknown = await selectVerifiedRelease({ items: unknownItems.slice(0, 1), picker,
+  inspectCandidate: async () => inspected('verified') })
+assert.equal(singleUnknown.continuationReason, 'candidate_pool_exhausted')
+assert.equal(singleUnknown.finalAttemptIndex, 0)
+assert.equal(singleUnknown.terminalResult, null)
+const chosenPayload = new Uint8Array([1, 2, 3])
+const payloadFallback = await selectVerifiedRelease({ items: [unknownItems[0], liveAlternative], picker,
+  inspectCandidate: async item => item === unknownItems[0] ? inspected('verified', { preparedPayload: chosenPayload }) : inspected('unavailable') })
+assert.equal(payloadFallback.inspection.preparedPayload, chosenPayload)
+assert.equal(payloadFallback.inspection, payloadFallback.attempts[0].inspection)
+console.log('V6 terminal picker, stop reasons, explicit selected index and prepared payload contract passed.')
+
+const mockTracker = (hash, count) => async url => {
+  const body = count == null ? Buffer.from('d5:filesdee') : Buffer.concat([
+    Buffer.from('d5:filesd20:'), Buffer.from(hash, 'hex'), Buffer.from(`d8:completei${count}eeee`)])
+  const response = new Response(body)
+  Object.defineProperty(response, 'url', { value: url })
+  return response
+}
+const missingMeasurement = await fetchSeederScrape([unknownItems[0].infoHash], { fetchImpl: mockTracker(unknownItems[0].infoHash, null) })
+const zeroMeasurement = await fetchSeederScrape([unknownItems[0].infoHash], { fetchImpl: mockTracker(unknownItems[0].infoHash, 0) })
+const positiveMeasurement = await fetchSeederScrape([unknownItems[1].infoHash], { fetchImpl: mockTracker(unknownItems[1].infoHash, 4) })
+const measuredZeroRecovery = await selectVerifiedRelease({ items: unknownItems.slice(0, 2), picker,
+  inspectCandidate: async item => inspected('verified', { seederScrape: item === unknownItems[0] ? zeroMeasurement : positiveMeasurement }) })
+assert.equal(measuredZeroRecovery.result.item, unknownItems[1])
+assert.equal(measuredZeroRecovery.attempts[0].reason, 'dead_swarm')
+assert.equal(measuredZeroRecovery.attempts[0].availability.status, 'measured_zero')
+assert.equal(measuredZeroRecovery.attempts[1].availability.status, 'measured_live')
+const measuredRecovery = await selectVerifiedRelease({ items: unknownItems.slice(0, 2), picker,
+  inspectCandidate: async item => inspected('verified', { seederScrape: item === unknownItems[0] ? missingMeasurement : positiveMeasurement }) })
+assert.equal(measuredRecovery.result.item, unknownItems[1])
+assert.equal(measuredRecovery.attempts[0].availability.status, 'measurement_missing')
+assert.equal(measuredRecovery.attempts[1].availability.status, 'measured_live')
+assert.equal(measuredRecovery.attempts[1].availability.seeders, 4)
+const failedMeasurement = await fetchSeederScrape([unknownItems[0].infoHash], { fetchImpl: async () => { throw new Error('offline simulated timeout') } })
+const transportFallback = await selectVerifiedRelease({ items: unknownItems.slice(0, 1), picker,
+  inspectCandidate: async () => inspected('verified', { seederScrape: failedMeasurement }) })
+assert.equal(transportFallback.reason, 'verified_delivery_availability_unknown')
+assert.equal(transportFallback.attempts[0].availability.status, 'scrape_failed')
+const invalidMeasurement = structuredClone(missingMeasurement)
+invalidMeasurement.requests[0].bodySha256 = '0'.repeat(64)
+const invalidAvailability = await selectVerifiedRelease({ items: unknownItems.slice(0, 1), picker,
+  inspectCandidate: async () => inspected('verified', { seederScrape: invalidMeasurement }) })
+assert.equal(invalidAvailability.ok, false)
+assert.equal(invalidAvailability.finalAttemptIndex, null)
+assert.equal(invalidAvailability.attempts[0].availability.status, 'invalid_evidence')
+assert.equal(invalidAvailability.attempts[0].inspection.fetchReason, 'invalid_seeder_scrape')
+assert.equal(invalidAvailability.attempts[0].inspection.verification.verdict, 'unavailable')
+console.log('V6 raw receipt recovery, missing measurement, failed scrape and forged receipt refusal passed.')
+
+const productionFetch = globalThis.fetch
+globalThis.fetch = async () => { throw new Error('No network in production availability regression') }
+try {
+  const preferredUnknown = { ...unknownItems[0], title: '[SubsPlease] Example Saga - 01 (1080p)', trusted: true, size: 1024 ** 3 }
+  const lowerResolutionLive = { ...items[1], title: '[SubsPlease] Example Saga - 01 (720p)', seeders: 9, trusted: true, size: 512 * 1024 ** 2 }
+  const result = await selectVerifiedRelease({ items: [preferredUnknown, lowerResolutionLive],
+    target: { anilistId: 1, nextEpisode: 1, enabled: true, titles: ['Example Saga'], rawSearchTitles: ['Example Saga'], searchQueries: [], progress: 0, latestAired: 1, behind: 0, seasonHint: 1, format: 'TV' },
+    settings: { enabled: true, groups: ['SubsPlease'], trustedFirst: true, allowRemake: false, resolution: '1080', autoGrab: true, perShow: {} },
+    inspectCandidate: async () => inspected('verified') })
+  assert.equal(result.attempts.length, 2)
+  assert.equal(result.attempts[0].result.item.infoHash, preferredUnknown.infoHash)
+  assert.equal(result.attempts[0].reason, 'availability_unproven')
+  assert.equal(result.result.item.infoHash, lowerResolutionLive.infoHash)
+  assert.equal(result.finalAttemptIndex, 1)
+  assert.equal(result.reason, 'verified_delivery')
+} finally { globalThis.fetch = productionFetch }
+console.log('Production picker preserves resolution policy while finding a live lower-resolution fallback.')

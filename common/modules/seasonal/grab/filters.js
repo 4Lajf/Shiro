@@ -15,6 +15,51 @@
 import { allowedSearchEpisodes } from './episodeMapping.js'
 import { matchesPreferredResolution } from './releaseQuality.js'
 import { lastGroupFor, foldGroup, foldGroupFamily } from './groupAffinity.js'
+import { maskLiteralTargetTitles } from '../../anime/titleOwnedTokens.js'
+import { foldAlnum } from './titleNormalize.js'
+
+/**
+ * A movie with its own subtitle must not spend a metadata/delivery attempt on an episode
+ * of the bare parent series. AniList movie aliases often share the franchise head with TV
+ * releases; the resolver may accept that head as a search match, especially for E01 or an
+ * AniDB mapped episode. This check only acts on an explicit episodic/season release and
+ * leaves a named film or a pack advertising movies eligible for file-level verification.
+ */
+function qualifiedMovieAliases (target) {
+  const aliases = [target?.title, target?.english, target?.displayTitle,
+    ...(target?.titles || []), ...(target?.rawSearchTitles || [])]
+  return aliases.map(value => String(value || '').trim()).filter(Boolean).map(alias => {
+    const split = alias.match(/^(.+?)(?:\s*[:：]\s*|\s+[-–—]\s+|\s+(?:the\s+)?(?:movie|film)\b)/i)
+    return split && foldAlnum(split[1]).length >= 8 ? {
+      alias, head: foldAlnum(split[1]), subtitle: foldAlnum(alias.slice(split[0].length))
+    } : null
+  }).filter(Boolean)
+}
+
+/** A title that states the film identity can still use episode-shaped installment numbers. */
+function movieTitleNamesTarget (releaseTitle, target) {
+  if (String(target?.format || '').toUpperCase() !== 'MOVIE') return false
+  const line = String(releaseTitle || '')
+  const key = foldAlnum(line)
+  return qualifiedMovieAliases(target).some(({ alias, head, subtitle }) =>
+    key.includes(foldAlnum(alias)) ||
+    (subtitle.length >= 6 && /\b(?:movies?|films?|gekijou(?:ban)?)\b|劇場版/i.test(line) &&
+      key.includes(head) && key.includes(subtitle)))
+}
+
+function isEpisodicMovieParentOnly (releaseTitle, parsed, target) {
+  if (String(target?.format || '').toUpperCase() !== 'MOVIE') return false
+  const line = String(releaseTitle || '')
+  if (/\b(?:movies?|films?|gekijou(?:ban)?)\b|劇場版/i.test(line)) return false
+  if (!/(?:\bS\d{1,2}E\d{1,3}\b|\bE(?:P(?:ISODE)?)?\.?\s*0*\d{1,3}\b|\s[-–—]\s*0*\d{1,3}(?:v\d+)?\b|\b0*\d{1,3}\s*[-–~]\s*0*\d{1,3}\b|\b(?:seasons?|cours?)\s*0*\d{1,2}\b|\bS\d{1,2}\s*[+&]\s*S\d{1,2}\b)/i.test(line)) return false
+  const parsedHead = foldAlnum(parsed?.animeTitle || '')
+  if (parsedHead.length < 8) return false
+  const qualified = qualifiedMovieAliases(target)
+  // If the row states the film's own qualified title, its episode-shaped numbering could be
+  // a movie installment or an indexer's encoding. Let the file verifier adjudicate it.
+  if (movieTitleNamesTarget(line, target)) return false
+  return qualified.some(({ head }) => head === parsedHead)
+}
 
 /**
  * OVA/ONA/OAD / Bonus Stage lines must not satisfy a TV episode grab.
@@ -159,11 +204,27 @@ function allowsUntrustedDownloads (target, settings) {
 export function acceptCandidate (item, parsed, target, settings, ledgerFlags = {}) {
   if (target.enabled === false) return { ok: false, reason: 'disabled' }
 
+  const releaseTitle = item?.title || item?.name || ''
+  if (isEpisodicMovieParentOnly(releaseTitle, parsed, target)) {
+    return { ok: false, reason: 'wrong_episode' }
+  }
+  if (String(target?.format || '').toUpperCase() === 'MOVIE' &&
+      /\b(?:OAV|OVA|OAD)\b/i.test(releaseTitle) &&
+      !/\b(?:movies?|films?)\b/i.test(releaseTitle) &&
+      ![...(target?.titles || []), ...(target?.rawSearchTitles || []), target?.title]
+        .some(alias => /\b(?:OAV|OVA|OAD)\b/i.test(String(alias || '')))) {
+    // A bare extra-work label cannot satisfy a film target. Reject it before
+    // torrent metadata fetches consume the bounded delivery-attempt budget.
+    return { ok: false, reason: 'wrong_episode' }
+  }
+
   // TV episode grabs: OVA1 / Bonus Stage must not count as ep 01 — but only when the target
   // is something an OVA line could be lying about. See MARKER_IS_TARGET_IDENTITY_RE.
   if (
     !MARKER_IS_TARGET_IDENTITY_RE.test(String(target?.format || '')) &&
-    isOvaOrSpecialReleaseTitle(item?.title || item?.name || '')
+    isOvaOrSpecialReleaseTitle(target?.format === 'TV'
+      ? maskLiteralTargetTitles(item?.title || item?.name || '', target)
+      : item?.title || item?.name || '')
   ) {
     return { ok: false, reason: 'wrong_episode' }
   }

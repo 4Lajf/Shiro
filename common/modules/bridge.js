@@ -9,6 +9,7 @@ const torrentDefaults = {
   debug: noopVoid,
   rescan: noopAsyncVoid,
   scrape: noopAsyncVoid,
+  inspectSeasonalCandidate: async () => ({ verification: { verdict: 'unavailable' }, reason: 'torrent_inspection_unavailable' }),
   stream: noopVoid,
   stage: noopVoid,
   complete: noopVoid,

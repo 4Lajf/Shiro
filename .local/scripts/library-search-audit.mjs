@@ -27,6 +27,13 @@ import { createHash } from 'node:crypto'
 import { execFileSync } from 'node:child_process'
 import assert from 'node:assert/strict'
 import { classifyProbeGates } from './probe-gates.mjs'
+import { sourceDeliveryHealth } from '../../electron/src/main/seasonal/providerHealth.js'
+import { benchmarkSubsetPath, loadBenchmarkSubset, scopedBenchmarkLibrary, compactCatalogRecord } from '../../scripts/benchmark-scope.mjs'
+import { readTargetedScope, assertTargetedProbeIds } from '../../scripts/benchmark-targeted-scope.mjs'
+import '../../scripts/windows-fs-retry.mjs'
+import { fetchSeederScrape, validateSeederScrapeReceipt, OPENTRACKR_SCRAPE_VERSION, seederAvailability } from '../../common/modules/seasonal/grab/seederScrape.js'
+import { hydrateSeeders } from '../../common/modules/seasonal/grab/hydrateSeeders.js'
+import { fetchAnnouncedOpentrackrScrape } from '../../client/lib/opentrackrScrape.js'
 
 const __filename = fileURLToPath(import.meta.url)
 const __dirname = path.dirname(__filename)
@@ -85,10 +92,6 @@ const {
   verifyBenchmarkCandidate,
   verifyBenchmarkTorrentManifest
 } = await import('../../common/modules/seasonal/grab/benchmarkVerifier.js')
-const {
-  deliveryFileIndexHintsForCandidate,
-  seasonalManifestDeliverySelection
-} = await import('../../common/modules/seasonal/grab/deliveryPlan.js')
 const { default: parseTorrent } = await import('parse-torrent')
 const { DEFAULT_SEASONAL } = await import('../../common/modules/seasonal/defaults.js')
 const { expectedInfoHashMagnet } = await import('../../common/modules/seasonal/grab/torrentPayload.js')
@@ -106,6 +109,10 @@ globalThis.window ??= globalThis
 const strictAutoGrabTransport = createStrictAutoGrabTransport()
 strictAutoGrabTransport.install(globalThis.window)
 const { cascadeSearch, resetHostBreakers } = await import('../../common/modules/seasonal/grab/cascadeSearch.js')
+const { selectVerifiedRelease } = await import('../../common/modules/seasonal/grab/verifiedSelection.js')
+const { inspectCandidateManifest } = await import('../../common/modules/seasonal/grab/candidateInspection.js')
+const { needsRuntimeOwnershipCatalogReference, fetchRuntimeOwnershipCatalogReference, enrichBaseSeriesMapping } =
+  await import('../../common/modules/seasonal/grab/catalogReference.js')
 const { settings: strictNodeAppSettings } = await import('@/modules/settings.js')
 const { resetSeadexCacheForTest } = await import('../../common/modules/anime/seadex.js')
 const {
@@ -284,7 +291,7 @@ const SHORT_TITLE_YEARS_SOURCE = INITIAL_SHORT_TITLE_YEARS.source
 
 // Certified probes run the shipped picker under one explicit synthetic catalog stress profile.
 const STRICT_AUTOGRAB_SCOPE = 'episode_one_catalog_stress_replay_v1'
-const STRICT_AUTOGRAB_PROFILE_VERSION = 'all_content_serial_picker_v1'
+const STRICT_AUTOGRAB_PROFILE_VERSION = 'all_content_verified_selection_v7'
 const STRICT_AUTOGRAB_REPLAY_VERSION = 'strict-autograb-replay-v8'
 const STRICT_AUTOGRAB_DELIVERY_SCOPE = 'fresh_isolated_streamed_stage_v1'
 // This is deliberately a projection rather than a handy display row. The independent
@@ -338,7 +345,7 @@ const STRICT_CATALOG_STRESS_WORKLOAD = Object.freeze({
   cascade: 'serial_non_modal',
   content: 'all_including_hentai'
 })
-const TARGET_BUILDER_VERSION = 'audit-target-v12'
+const TARGET_BUILDER_VERSION = 'audit-target-v13'
 // Relation node type is required to distinguish anime siblings from source material.
 // A benchmark must never quietly reuse an export that predates that fact.
 const LIBRARY_SCHEMA_VERSION = 'audit-library-v4-certified-mal-universe'
@@ -458,14 +465,17 @@ function parseArgs (argv) {
     /** Include AniList MUSIC format in year / all-format exports. */
     includeMusic: false,
     probeIds: '',
+    certifiedProbeIds: '',
     metadataResolverSelftest: false,
+    verifiedSelectionSelftest: false,
     strictRuntimeCacheSelftest: false,
     certifiedLibrarySelftest: false,
     validateCertifiedLibrary: false,
     // A generic v4 AniList library can be certified for a user/year corpus.  The MAL-top
     // launcher asks for this additional contract so it cannot mistake such a library for a
     // complete, source-pinned popularity universe.
-    requireMalUniverse: false
+    requireMalUniverse: false,
+    targetFormat: null
   }
   const seen = new Set()
   const mark = (flag) => {
@@ -500,15 +510,21 @@ function parseArgs (argv) {
     else if (a === '--status') out.status = true
     else if (a === '--dry') out.dry = true
     else if (a === '--metadata-resolver-selftest') out.metadataResolverSelftest = true
+    else if (a === '--verified-selection-selftest') out.verifiedSelectionSelftest = true
     else if (a === '--strict-runtime-cache-selftest') out.strictRuntimeCacheSelftest = true
     else if (a === '--certified-library-selftest') out.certifiedLibrarySelftest = true
     else if (a === '--validate-certified-library') out.validateCertifiedLibrary = true
     else if (a === '--require-mal-universe') out.requireMalUniverse = true
+    else if (a === '--target-format') {
+      out.targetFormat = readValue(a, i++)
+      if (out.targetFormat !== 'TV') throw new Error('Only exact TV format is supported for this benchmark subset')
+    }
     else if (a === '--user') out.user = readValue(a, i++)
     else if (a === '--all-formats') out.allFormats = true
     else if (a === '--non-tv') out.nonTv = true
     else if (a === '--include-music') out.includeMusic = true
     else if (a === '--probe-ids') out.probeIds = readValue(a, i++)
+    else if (a === '--certified-probe-ids') out.certifiedProbeIds = path.resolve(readValue(a, i++))
     else if (a === '--probe-id') out.probeId = positiveInteger(a, readValue(a, i++))
     else if (a === '--probe-batch') out.probeBatch = positiveInteger(a, readValue(a, i++))
     else if (a === '--library') out.library = path.resolve(readValue(a, i++))
@@ -521,9 +537,12 @@ function parseArgs (argv) {
       throw new Error('Invalid value for --probe-ids: expected an existing file or positive integer IDs')
     }
   }
-  const probeSelectors = [out.probeNext, out.probeId != null, out.probeBatch > 0, out.probeAll, !!out.probeIds]
+  const probeSelectors = [out.probeNext, out.probeId != null, out.probeBatch > 0, out.probeAll, !!out.probeIds, !!out.certifiedProbeIds]
     .filter(Boolean).length
   if (probeSelectors > 1) throw new Error('Conflicting probe selectors; choose exactly one probe command')
+  if (out.certifiedProbeIds && (!out.requireMalUniverse || out.targetFormat || out.export || out.exportYears || out.dry || out.status)) {
+    throw new Error('--certified-probe-ids requires --require-mal-universe and an unchanged full library, without export, format, dry or status selectors')
+  }
   if (out.export && out.exportYears) throw new Error('Conflicting exports; choose --export or --export-years')
   if (out.allFormats && out.nonTv) throw new Error('Conflicting format scopes; choose --all-formats or --non-tv')
   return out
@@ -550,6 +569,23 @@ function cliParserSelftest () {
   assert.throws(() => parseArgs(['--probe-ids', '1,nope']), /Invalid value for --probe-ids/)
   assert.throws(() => parseArgs(['--probe-all', '--probe-all']), /Duplicate argument --probe-all/)
   assert.throws(() => parseArgs(['--probe-id', '1', '--probe-all']), /Conflicting probe selectors/)
+  assert.throws(() => parseArgs(['--certified-probe-ids', 'ids.json']), /requires --require-mal-universe/)
+  assert.throws(() => parseArgs(['--certified-probe-ids', 'ids.json', '--require-mal-universe', '--probe-all']), /Conflicting probe selectors/)
+  assert.throws(() => parseArgs(['--certified-probe-ids', 'ids.json', '--require-mal-universe', '--dry']), /without export, format, dry or status/)
+  assert.throws(() => parseArgs(['--certified-probe-ids', 'ids.json', '--require-mal-universe', '--target-format', 'TV']), /without export, format, dry or status/)
+  assert.equal(parseArgs(['--certified-probe-ids', 'ids.json', '--require-mal-universe']).certifiedProbeIds, path.resolve('ids.json'))
+  const targetScope = { ids: [1, 3] }
+  const targetedWorkload = { entries: targetScope.ids.map(id => ({ id })) }
+  const resumed = { entries: { 1: { status: 'ok' }, 2: { status: 'ok' } } }
+  assert.equal(nextPending(targetedWorkload, resumed).id, 3)
+  assert.equal(nextPending(targetedWorkload, resumed, new Set([3])), null)
+  resumed.entries[3] = { status: 'miss' }
+  assert.equal(nextPending(targetedWorkload, resumed), null)
+  resumed.entries[3] = { status: RETRYABLE_SOURCE_FAILURE_STATUS }
+  assert.equal(nextPending(targetedWorkload, resumed).id, 3)
+  const inventory = ['probe-1.json', 'probe-3.json', 'catalog.json'].map(file => numericProbeFilename(file)?.id).filter(id => id != null)
+  assert.doesNotThrow(() => assertTargetedProbeIds(targetScope, inventory, { requireComplete: true }))
+  assert.throws(() => assertTargetedProbeIds(targetScope, [...inventory, 2]), /extra_probe/)
   assert.throws(() => parseArgs(['--export', '--export-years', '2020-now']), /Conflicting exports/)
   assert.throws(() => parseArgs(['--all-formats', '--non-tv']), /Conflicting format scopes/)
   assert.throws(() => parseArgs(['--export-years', 'later']), /Bad --export-years/)
@@ -615,14 +651,12 @@ function sleep (ms) {
 }
 
 function readToken () {
-  const env = process.env.AL_TOKEN || process.env.ANILIST_TOKEN
-  if (env) return env.trim()
-  const p = path.join(DEFAULT_PROGRESS, '.al-token')
-  if (fs.existsSync(p)) return fs.readFileSync(p, 'utf8').trim()
-  throw new Error('No AL_TOKEN / ANILIST_TOKEN / .al-token found')
+  const loaded = loadAniListToken()
+  if (loaded?.token) return loaded.token
+  throw new Error('No AniList token found in the configured environment, audit token file, or Shiru login storage')
 }
 
-const { anilistGraphql } = await import('./anilist-auth.mjs')
+const { anilistGraphql, loadAniListToken } = await import('./anilist-auth.mjs')
 
 async function alGraphql (token, query, variables = {}) {
   return anilistGraphql(query, variables, { token })
@@ -3013,25 +3047,23 @@ async function verifySelectedTorrentFiles (selected, target, {
   const fetched = dry
     ? { source: 'none', url: null, fetchStatus: 'not_fetched_dry', fetchReason: 'dry_run', manifest: null, manifestSha256: null }
     : await fetchSelectedTorrentManifest(selected, progressDir, { fetchImpl })
-  const { standaloneCatalogReferenceEligible, needsCatalogReference, fetchCatalogReference } = await import('../../common/modules/seasonal/grab/catalogReference.js')
-  const { isVideoFilePath } = await import('../../common/modules/anime/videoFiles.js')
-  const videoIndexes = (fetched.manifest?.files || []).flatMap((file, index) => isVideoFilePath(file.path || file.name || '') ? [index] : [])
-  const ordinaryProof = standaloneCatalogReferenceEligible(selected, target, fetched.manifest)
-    ? verifyBenchmarkTorrentManifest(selected, target, fetched.manifest, { selectedFileIndexes: videoIndexes })
-    : null
-  const catalogReference = !dry && needsCatalogReference(selected, target, fetched.manifest, ordinaryProof)
-    ? await fetchCatalogReference(selected, { fetchImpl })
-    : null
-  const delivery = seasonalManifestDeliverySelection(target, selected?.title || '', fetched.manifest, {
-    candidateGuid: selected?.guid,
-    catalogReference,
-    resolvedEpisode: selected?.matchedEpisode,
-    fileIndexHints: deliveryFileIndexHintsForCandidate(selected)
+  const inspection = await inspectCandidateManifest(selected, target, fetched.manifest, {
+    matchedEpisode: selected?.matchedEpisode,
+    fetchImpl
   })
+  // The real worker may need a second, hash-bound ownership receipt after the
+  // selected file already passed its ordinary download proof. Retain that
+  // separate lookup without changing the picker or file-verification verdict.
+  const runtimeOwnershipCatalogReference = !dry && fetched.manifest &&
+    !inspection.catalogReference && inspection.deliveryPlan?.extrasTarget &&
+    needsRuntimeOwnershipCatalogReference(selected, target, fetched.manifest, inspection.verification)
+    ? await enrichBaseSeriesMapping(
+        await fetchRuntimeOwnershipCatalogReference(selected, { target, manifest: fetched.manifest, fetchImpl }),
+        selected, target, fetched.manifest, { fetchImpl })
+    : null
   return {
     version: BENCHMARK_FILE_VERIFIER_VERSION,
     source: fetched.source,
-    catalogReference,
     url: fetched.url,
     fetchStatus: fetched.fetchStatus,
     fetchReason: fetched.fetchReason,
@@ -3057,12 +3089,8 @@ async function verifySelectedTorrentFiles (selected, target, {
     torrentEvidencePath: fetched.torrentEvidencePath || null,
     torrentSha256: fetched.torrentSha256 || null,
     torrentBytes: Number.isFinite(fetched.torrentBytes) ? fetched.torrentBytes : null,
-    deliveryPlan: delivery.deliveryPlan,
-    deliverySelectedFileIndexes: delivery.selectedFileIndexes,
-    deliveryWholePackFallback: delivery.wholePackFallback,
-    deliveryUsedFileIndexHint: !!delivery.usedFileIndexHint,
-    deliveryFileIndexHintStatus: delivery.fileIndexHintStatus || null,
-    verification: verifyBenchmarkTorrentManifest(selected, target, fetched.manifest, { ...delivery, catalogReference })
+    ...inspection,
+    ...(runtimeOwnershipCatalogReference ? { runtimeOwnershipCatalogReference } : {})
   }
 }
 
@@ -3096,7 +3124,7 @@ function relatedTitleSnapshot (entry) {
       relationType: edge?.relationType || null,
       format: node.format || null,
       episodes: Number(node.episodes) || null,
-      year: Number(node.seasonYear || node.startDate?.year) || null,
+      year: Number(node.startDate?.year) || Number(node.seasonYear) || null,
       titles
     })
   }
@@ -3233,13 +3261,13 @@ function shortTitleYearOverrideFor (entry) {
  * @param {any} target
  */
 function frozenYearEvidence (entry, target) {
-  const seasonYear = Number(entry?.seasonYear)
-  if (Number.isFinite(seasonYear) && seasonYear > 0) {
-    return { source: 'media_season_year', value: seasonYear }
-  }
   const startYear = Number(entry?.startDate?.year)
   if (Number.isFinite(startYear) && startYear > 0) {
     return { source: 'media_start_date_year', value: startYear }
+  }
+  const seasonYear = Number(entry?.seasonYear)
+  if (Number.isFinite(seasonYear) && seasonYear > 0) {
+    return { source: 'media_season_year', value: seasonYear }
   }
   const value = Number(target?.year)
   if (!(Number.isFinite(value) && value > 0)) return { source: 'none', value: null }
@@ -3488,7 +3516,7 @@ function buildTarget (entry, mappings, episode, {
     groupScope: 'autograb',
     resolution: '1080',
     year:
-      Number(entry.seasonYear || entry.startDate?.year) ||
+      Number(entry.startDate?.year) || Number(entry.seasonYear) ||
       shortTitleYearOverride?.value ||
       undefined,
     format: entry.format || undefined,
@@ -3973,7 +4001,7 @@ function strictRelationsTraceSourceV2 (transport, target, context, rawSourceText
 }
 
 /** Execute the shipped AutoGrab cascade under the fixed profile and capture its transport trace. */
-async function strictAutograbCascade (target, { dry = false, progressDir = null, runtimeContext = null } = {}) {
+async function strictAutograbCascade (target, { dry = false, progressDir = null, runtimeContext = null, prepareDelivery = null } = {}) {
   const runId = strictAutoGrabTransport.beginRun({
     targetId: target?.anilistId || null,
     episode: target?.nextEpisode || null,
@@ -3988,6 +4016,7 @@ async function strictAutograbCascade (target, { dry = false, progressDir = null,
   let cascade
   let error = null
   let transport
+  let preparedDelivery = null
   let relationsArtifactState = null
   let captureRelationsArtifact = false
   const artifactContext = runtimeContext && strictSha256(runtimeContext.runManifestFingerprint) &&
@@ -4082,7 +4111,8 @@ async function strictAutograbCascade (target, { dry = false, progressDir = null,
           // public corpus appear to have no candidate.
           ledger: {
             isSeenHash: () => false,
-            isClaimed: () => false
+            isClaimed: () => false,
+            scrapeSeeders: (hashes, { source } = {}) => fetchSeederScrape(hashes, { source })
           },
           debug: true
         })
@@ -4153,12 +4183,17 @@ async function strictAutograbCascade (target, { dry = false, progressDir = null,
         }
       }
     }
-    strictNodeAppSettings.value = previousGlobalSettings
     let cleanupFailure = null
+    try {
+      if (prepareDelivery) preparedDelivery = await prepareDelivery(cascade, transport)
+    } catch (caught) {
+      cleanupFailure = caught
+    }
+    strictNodeAppSettings.value = previousGlobalSettings
     try {
       restoreStrictStoredValue(affinityStore, STRICT_GROUP_AFFINITY_STORAGE_KEY, previousAffinity)
     } catch (caught) {
-      cleanupFailure = caught
+      cleanupFailure = cleanupFailure || caught
     }
     try {
       cacheIsolation?.restore()
@@ -4167,7 +4202,7 @@ async function strictAutograbCascade (target, { dry = false, progressDir = null,
     }
     if (cleanupFailure) throw cleanupFailure
   }
-  return { cascade, transport, error, runtimeCache }
+  return { cascade, transport, error, runtimeCache, preparedDelivery }
 }
 
 /** @param {unknown} value */
@@ -4205,12 +4240,11 @@ function strictTargetMutations (initialTarget, effectiveTarget, transport) {
 /**
  * `cascadeSearch` produces the provisional winner, but the desktop AutoGrab client has one
  * last torrent-only guard before enqueue: it asks the torrent engine to scrape a winner whose
- * index row has no seeder count, burns it if the answer is zero, and re-picks.  Node cannot
- * truthfully emulate that Electron/P2P scrape without turning this metadata benchmark into a
- * live swarm benchmark.  Preserve the provisional candidate for diagnosis, but never certify
- * it as the actual AutoGrab delivery unless its liveness was already measured by the source.
+ * index row has no seeder count, rejects a measured zero, and re-picks. The benchmark uses
+ * the shared bounded HTTP tracker scraper and retains its raw response. Missing measurements
+ * remain unproven; file identity alone cannot establish the final production selection.
  */
-function strictOperationalFinality (selected) {
+async function strictOperationalFinality (selected, inspection, progressDir = null) {
   if (!selected) {
     return { verdict: 'not_applicable', reason: 'no_cascade_selection', seeders: null }
   }
@@ -4220,7 +4254,18 @@ function strictOperationalFinality (selected) {
   // `Number(null)` is zero, but a missing source count is exactly the case in which the
   // desktop client performs its final tracker scrape. Do not turn "not measured" into a
   // measured dead swarm.
-  const seeders = selected.seeders == null ? null : Number(selected.seeders)
+  let seeders = selected.seeders == null ? null : Number(selected.seeders)
+  let trackerMeasured = false
+  if (seeders == null && inspection?.seederScrape) {
+    const receipt = inspection.seederScrape
+    const torrentPayload = receipt.version === OPENTRACKR_SCRAPE_VERSION && progressDir && inspection.torrentEvidencePath
+      ? fs.readFileSync(path.join(progressDir, inspection.torrentEvidencePath)) : null
+    const measurement = await validateSeederScrapeReceipt(receipt, receipt.hashes, { torrentPayload })
+    if (measurement.ok && measurement.counts.has(String(selected.infoHash).toLowerCase())) {
+      seeders = measurement.counts.get(String(selected.infoHash).toLowerCase())
+      trackerMeasured = true
+    }
+  }
   if (seeders == null || !Number.isFinite(seeders)) {
     return {
       verdict: 'unproven',
@@ -4232,9 +4277,13 @@ function strictOperationalFinality (selected) {
     }
   }
   if (seeders <= 0) {
+    if (inspection?.seederScrape?.version === OPENTRACKR_SCRAPE_VERSION) {
+      return { verdict: 'unproven', reason: 'alternate_tracker_zero', seeders: null }
+    }
     return { verdict: 'contradicted', reason: 'cascade_selected_non_live_swarm', seeders }
   }
-  return { verdict: 'verified_measured_seeders', reason: 'source_measured_live_seeders', seeders }
+  return { verdict: trackerMeasured ? 'verified_tracker_seeders' : 'verified_measured_seeders',
+    reason: trackerMeasured ? 'tracker_measured_live_seeders' : 'source_measured_live_seeders', seeders }
 }
 
 /**
@@ -4263,6 +4312,9 @@ function selectedMetadataFailureIsTransient (fileRecord) {
 
 /** A selected torrent whose immutable metadata hit a transient external proof hole. */
 function selectedMetadataProofNeedsRetry (selection) {
+  // A pipeline receipt includes all attempted winners. Legacy metadata-only resume
+  // cannot replace one inspection without replaying and rebinding that full receipt.
+  if (selection?.deliverySelection) return false
   if (!selection?.ok || !selection.selected) return false
   return selectedMetadataFailureIsTransient(selection.selectedFileVerification)
 }
@@ -4277,8 +4329,8 @@ function selectedMetadataResolverCandidate (selected) {
 }
 
 /** Keep transient search and selected-metadata failures distinct while sharing resume rules. */
-function strictProbeOutcomeStatus (sourceHealthy, selection) {
-  if (!sourceHealthy) return RETRYABLE_SOURCE_FAILURE_STATUS
+function strictProbeOutcomeStatus (sourceHealthy, selection, verifiedDegradedDelivery = false) {
+  if (!sourceHealthy && !verifiedDegradedDelivery) return RETRYABLE_SOURCE_FAILURE_STATUS
   if (!selection?.ok) return 'miss'
   // A fetched manifest with an ambiguous or contradicted identity is complete evidence and
   // therefore terminal. Only absence of the metadata proof is retryable.
@@ -4351,6 +4403,177 @@ function strictExcludedProbeResult (entry, exclusion) {
   }
 }
 
+function strictSelectionIndex (selected, candidatePool) {
+  const selectedHash = normalizeV1InfoHash(selected?.infoHash)
+  const index = selected ? candidatePool.rows.findIndex(row =>
+    (selectedHash && row.infoHashV1 === selectedHash) ||
+    (!selectedHash && selected.infoHash && row.infoHash === selected.infoHash) ||
+    (!selected.infoHash && row.guid === String(selected.guid || '') && row.title === selected.title)) : -1
+  return index >= 0 ? index : null
+}
+
+/** Capture discovery separately, then serialize the shared production delivery attempts. */
+async function prepareStrictDeliverySelection (cascade, transport, target, {
+  dry = false, progressDir = null, verifyFiles = verifySelectedTorrentFiles
+} = {}) {
+  const candidatePool = strictCandidatePool(cascade.items)
+  const initialCascade = frozenJson({ debug: cascade.debug || null, pick: cascade.pick || null, skips: cascade.skips || [] })
+  const initialSelected = selectedCandidateRecord(cascade, target)
+  const sourceHealth = strictSearchSourceHealth(transport)
+  const sourceRecorded = JSON.stringify(transport?.sourceHealth) === JSON.stringify(sourceHealth)
+  // A failed optional search does not prevent inspecting an existing candidate. A corrupt
+  // source receipt still does; only a fully proved live delivery may settle degraded search.
+  if (!sourceRecorded || !cascade.ok || !initialSelected) {
+    return { candidatePool, initialCascade, result: cascade, selected: initialSelected,
+      selectedFileVerification: null, deliverySelection: null, ok: !!cascade.ok }
+  }
+  const selection = await selectVerifiedRelease({
+    items: cascade.items, target, settings: STRICT_AUTOGRAB_SETTINGS, initialResult: cascade,
+    ledger: { isSeenHash: () => false, isClaimed: () => false,
+      scrapeSeeders: (hashes, { source } = {}) => fetchSeederScrape(hashes, {
+        source, fetchImpl: strictAutoGrabTransport.fetchPostCascadeVerification }) },
+    inspectCandidate: async (item, result) => {
+      const hydrated = dry ? item : await hydrateSeeders(item, {
+        scrape: (hashes, { source } = {}) => fetchSeederScrape(hashes, {
+          source, fetchImpl: strictAutoGrabTransport.fetchPostCascadeVerification })
+      })
+      if (hydrated.seeders === 0 && hydrated.seederScrape) return {
+        fetchReason: 'no_seeders', verification: { verdict: 'unavailable' }, seederScrape: hydrated.seederScrape
+      }
+      const inspection = await verifyFiles(selectedMetadataResolverCandidate(selectedCandidateRecord(result, target)), target, {
+        dry, progressDir, fetchImpl: strictAutoGrabTransport.fetchPostCascadeVerification,
+        postCascadeTransport: { cascadeRunId: transport.runId, cascadeTargetId: target.anilistId }
+      })
+      let alternateReceipt = null
+      let preparedPayload = null
+      if (!dry && progressDir && inspection.verification?.verdict === 'verified' && hydrated.seeders == null &&
+          inspection.torrentEvidencePath) {
+        const prior = await seederAvailability(hydrated, hydrated.seederScrape)
+        if (['unmeasured', 'measurement_missing', 'scrape_failed'].includes(prior.status)) {
+          try {
+            preparedPayload = fs.readFileSync(path.join(progressDir, inspection.torrentEvidencePath))
+            alternateReceipt = await fetchAnnouncedOpentrackrScrape(preparedPayload, item.infoHash)
+          } catch { preparedPayload = null }
+        }
+      }
+      return { ...inspection, ...(preparedPayload ? { preparedPayload } : {}),
+        ...((alternateReceipt || hydrated.seederScrape) ? { seederScrape: alternateReceipt || hydrated.seederScrape } : {}) }
+    }
+  })
+  const attempts = selection.attempts.map(attempt => {
+    const selected = selectedCandidateRecord(attempt.result, target)
+    return {
+      selected, selectedCandidateIndex: strictSelectionIndex(selected, candidatePool),
+      pick: frozenJson(attempt.result.pick || null), skips: frozenJson(attempt.result.skips || []),
+      selectedFileVerification: frozenJson((({ preparedPayload, ...record }) => record)(attempt.inspection || {})),
+      decision: attempt.decision, reason: attempt.reason
+    }
+  })
+  const finalAttempt = selection.finalAttemptIndex == null ? attempts.at(-1) : attempts[selection.finalAttemptIndex]
+  return {
+    candidatePool, initialCascade, ok: selection.ok,
+    result: selection.result || selection.attempts.at(-1)?.result || cascade,
+    selected: finalAttempt?.selected || initialSelected,
+    selectedFileVerification: finalAttempt?.selectedFileVerification || null,
+    deliverySelection: {
+      version: selection.version, initialSelectedCandidateIndex: strictSelectionIndex(initialSelected, candidatePool),
+      attempts, finalAttemptIndex: selection.finalAttemptIndex, reason: selection.reason,
+      continuationReason: selection.continuationReason,
+      terminalPick: selection.terminalResult?.pick ? frozenJson(selection.terminalResult.pick) : null
+    }
+  }
+}
+
+async function verifiedSelectionHarnessSelftest () {
+  const { default: assert } = await import('node:assert/strict')
+  const { pickAcceptableRelease } = await import('../../common/modules/seasonal/grab/pick.js')
+  const target = { anilistId: 1, displayTitle: 'Pipeline Show', titles: ['Pipeline Show'], rawSearchTitles: ['Pipeline Show'],
+    nextEpisode: 1, latestAired: 12, episodes: 12, format: 'TV', seasonHint: 1, resolution: '1080' }
+  const items = ['a', 'b'].map((char, index) => ({ title: '[ASW] Pipeline Show - 01 [1080p]',
+    infoHash: char.repeat(40), host: 'nyaa', guid: `https://nyaa.si/view/${index + 1}`,
+    link: `https://nyaa.si/download/${index + 1}.torrent`, trusted: true, seeders: 100 - index * 50, size: '500 MiB' }))
+  const initial = await pickAcceptableRelease(items, target, STRICT_AUTOGRAB_SETTINGS, { isSeenHash: () => false, isClaimed: () => false })
+  assert.equal(initial.ok, true)
+  const cascade = { ...initial, items, debug: { fixture: true } }
+  const original = JSON.stringify(cascade)
+  const transport = { runId: 'delivery-test', meta: { targetId: 1 },
+    requests: [{ id: 1, transportMethod: 'searchNyaa', ok: true, timeout: false, error: null }] }
+  transport.sourceHealth = strictSearchSourceHealth(transport)
+  let inspections = 0
+  const verifyFiles = async candidate => {
+    inspections++
+    return { manifest: { infoHash: candidate.infoHash, files: [{ path: 'Pipeline Show - 01.mkv', length: 1000 }] },
+      deliverySelectedFileIndexes: [0], deliveryWholePackFallback: false,
+      verification: { verdict: candidate.infoHash === initial.item.infoHash ? 'contradicted' : 'verified' } }
+  }
+  const prepared = await prepareStrictDeliverySelection(cascade, transport, target, { verifyFiles })
+  assert.equal(prepared.ok, true)
+  assert.equal(inspections, 2)
+  assert.equal(prepared.deliverySelection.finalAttemptIndex, 1)
+  assert.deepEqual(prepared.deliverySelection.attempts.map(attempt => attempt.decision), ['rejected', 'accepted'])
+  assert.equal(prepared.deliverySelection.initialSelectedCandidateIndex, 0)
+  assert.equal(prepared.deliverySelection.attempts[1].selectedCandidateIndex, 1)
+  assert.equal(prepared.selected.infoHash, items[1].infoHash)
+  assert.equal(JSON.stringify(cascade), original, 'Preparing alternatives preserves discovery and the original winner')
+  assert.equal(selectedMetadataProofNeedsRetry({ ok: true, selected: prepared.selected,
+    selectedFileVerification: { source: 'metadata_resolver', fetchReason: METADATA_RESOLVER_DEADLINE_REASON },
+    deliverySelection: prepared.deliverySelection }), false)
+  const unavailable = { ...transport, sourceHealth: { verdict: 'failed' } }
+  const blocked = await prepareStrictDeliverySelection(cascade, unavailable, target, { verifyFiles: () => { throw new Error('must not inspect') } })
+  assert.equal(blocked.deliverySelection, null)
+  const degradedTransport = frozenJson(transport)
+  degradedTransport.requests.push({ id: 2, host: 'tokyotosho', transportMethod: 'searchTokyoTosho', ok: false, timeout: true, error: 'timeout' })
+  degradedTransport.sourceHealth = strictSearchSourceHealth(degradedTransport)
+  const degraded = await prepareStrictDeliverySelection(cascade, degradedTransport, target, { verifyFiles })
+  assert.equal(degraded.ok, true, 'A recorded optional timeout must not suppress inspection of an available candidate')
+  assert.equal(strictProbeOutcomeStatus(false, degraded), RETRYABLE_SOURCE_FAILURE_STATUS,
+    'Inspection alone cannot bypass required independent file and seeder evidence')
+  const provedSelection = { ...degraded, operationalFinality: await strictOperationalFinality(degraded.selected),
+    selectedFileVerification: { ...degraded.selectedFileVerification, fetchStatus: 'fetched',
+      torrentSha256: 'a'.repeat(64), manifestSha256: 'b'.repeat(64) } }
+  const health = await sourceDeliveryHealth(degradedTransport.sourceHealth, provedSelection)
+  assert.equal(health.verdict, 'optional_source_degraded')
+  assert.equal(strictProbeOutcomeStatus(false, provedSelection, health.verdict === 'optional_source_degraded'), 'ok')
+  assert.equal((await sourceDeliveryHealth(degradedTransport.sourceHealth,
+    { ...provedSelection, selectedFileVerification: null })).verdict, 'unproven')
+  const exhausted = await prepareStrictDeliverySelection(cascade, transport, target, {
+    verifyFiles: async candidate => ({ ...(await verifyFiles(candidate)), verification: { verdict: 'ambiguous' } })
+  })
+  assert.equal(exhausted.ok, false)
+  assert.equal(exhausted.deliverySelection.finalAttemptIndex, null)
+  assert.equal(exhausted.selected.infoHash, items[1].infoHash)
+  assert.equal(STRICT_AUTOGRAB_PROFILE_VERSION, 'all_content_verified_selection_v7')
+  assert.equal(prepared.deliverySelection.version, 'verified-selection-v6')
+  const boundedItems = ['a', 'b', 'c', 'd', 'e', 'f', '1'].map((char, index) => ({ ...items[0],
+    infoHash: char.repeat(40), guid: `https://nyaa.si/view/${index + 1}`,
+    link: `https://nyaa.si/download/${index + 1}.torrent`, seeders: 100 - index }))
+  const boundedInitial = await pickAcceptableRelease(boundedItems, target, STRICT_AUTOGRAB_SETTINGS,
+    { isSeenHash: () => false, isClaimed: () => false })
+  const bounded = await prepareStrictDeliverySelection({ ...boundedInitial, items: boundedItems, debug: {} }, transport, target, {
+    verifyFiles: async candidate => ({ ...(await verifyFiles(candidate)), verification: { verdict: 'ambiguous' } })
+  })
+  assert.equal(bounded.deliverySelection.attempts.length, 7)
+  assert.equal(bounded.deliverySelection.attempts.at(-1).selectedCandidateIndex, 6)
+  assert.equal(bounded.deliverySelection.finalAttemptIndex, null)
+  assert.equal(bounded.selected.infoHash, boundedItems[6].infoHash)
+  const unknownItems = items.map((item, index) => index === 0 ? { ...item, seeders: null } : item)
+  const unknownCascade = { ...cascade, item: unknownItems[0], items: unknownItems }
+  const fallback = await prepareStrictDeliverySelection(unknownCascade, transport, target, {
+    dry: true,
+    verifyFiles: async candidate => ({ ...(await verifyFiles(candidate)),
+      verification: { verdict: candidate.infoHash === unknownItems[0].infoHash ? 'verified' : 'contradicted' } })
+  })
+  assert.equal(fallback.ok, true)
+  assert.equal(fallback.deliverySelection.attempts.length, 2)
+  assert.equal(fallback.deliverySelection.finalAttemptIndex, 0)
+  assert.equal(fallback.deliverySelection.reason, 'verified_delivery_availability_unknown')
+  assert.equal(fallback.deliverySelection.continuationReason, 'candidate_pool_exhausted')
+  assert.equal(fallback.selected.infoHash, unknownItems[0].infoHash)
+  assert.equal(fallback.selectedFileVerification.manifest.infoHash, unknownItems[0].infoHash,
+    'An earlier fallback must retain its own file proof, not the final rejected attempt')
+  console.log('Verified selection harness self-test passed: original discovery, ordered candidate receipts, source gate and checkpoint isolation')
+}
+
 /** Replay the production AutoGrab path for one certified target. */
 async function probeEntryStrictAutograb (entry, {
   dry = false,
@@ -4406,9 +4629,10 @@ async function probeEntryStrictAutograb (entry, {
   const initialCascadeTarget = frozenJson(target)
 
   console.log(`CHECK ${entry.id} ${target.displayTitle} ep ${episode} · strict AutoGrab replay`)
-  const { cascade, transport, error, runtimeCache } = await strictAutograbCascade(target, {
+  const { cascade, transport, error, runtimeCache, preparedDelivery } = await strictAutograbCascade(target, {
     dry,
     progressDir,
+    prepareDelivery: (cascade, transport) => prepareStrictDeliverySelection(cascade, transport, target, { dry, progressDir }),
     runtimeContext: {
       entryId: entry.id,
       runManifestFingerprint,
@@ -4419,54 +4643,40 @@ async function probeEntryStrictAutograb (entry, {
   const sourceHealthy = JSON.stringify(transport?.sourceHealth) === JSON.stringify(sourceHealth) &&
     sourceHealth.verdict === 'healthy'
   const targetMutations = strictTargetMutations(initialCascadeTarget, target, transport)
-  const candidatePool = strictCandidatePool(cascade.items)
-  const selected = selectedCandidateRecord(cascade, target)
-  const selectedInfoHashV1 = normalizeV1InfoHash(selected?.infoHash)
-  const selectedIndex = selected
-    ? candidatePool.rows.findIndex((row) =>
-      (selectedInfoHashV1 && row.infoHashV1 === selectedInfoHashV1) ||
-      (!selectedInfoHashV1 && selected.infoHash && row.infoHash === selected.infoHash) ||
-      (!selected.infoHash && row.guid === String(selected.guid || '') && row.title === selected.title)
-    )
-    : -1
-  const selectedFileVerification = selected && sourceHealthy
-    // The cascade's global-fetch tracing window has deliberately closed.  Selected torrent
-    // bytes are a separate, hash-bound verifier rather than an untracked continuation of
-    // the picker, so use the transport's explicit GET-only escape hatch.  Magnet metadata
-    // remains the resolver's final fallback after all direct and exact-index HTTP routes.
-    ? await verifySelectedTorrentFiles(selectedMetadataResolverCandidate(selected), target, {
-        dry,
-        progressDir,
-        fetchImpl: strictAutoGrabTransport.fetchPostCascadeVerification,
-        postCascadeTransport: {
-          cascadeRunId: transport && transport.runId,
-          cascadeTargetId: target.anilistId
-        }
-      })
-    : null
-  const operationalFinality = strictOperationalFinality(selected)
+  const { candidatePool, initialCascade, selected, selectedFileVerification, deliverySelection } = preparedDelivery
+  const selectedIndex = strictSelectionIndex(selected, candidatePool)
+  const finalResult = preparedDelivery.result
+  const operationalFinality = await strictOperationalFinality(selected, selectedFileVerification, progressDir)
   const productionSelection = {
     picker: 'cascadeSearch+pickAcceptableRelease',
     policy: STRICT_AUTOGRAB_PROFILE_VERSION,
-    ok: !!cascade.ok && !!selected,
-    reason: cascade.ok ? null : (cascade.reason || 'no_result'),
+    ok: preparedDelivery.ok && !!selected,
+    reason: preparedDelivery.ok ? null : (deliverySelection?.reason || cascade.reason || 'no_result'),
     selected,
-    selectedCandidateIndex: selectedIndex >= 0 ? selectedIndex : null,
-    pick: frozenJson(cascade.pick || null),
-    skips: frozenJson(cascade.skips || []),
+    selectedCandidateIndex: selectedIndex,
+    pick: frozenJson(finalResult.pick || null),
+    skips: frozenJson(finalResult.skips || []),
     operationalFinality,
     selectedFileManifestAvailable: !!selectedFileVerification?.manifest,
     verification: selected ? verifyBenchmarkCandidate(selected, target) : null,
-    selectedFileVerification
+    selectedFileVerification,
+    ...(deliverySelection ? { deliverySelection } : {})
   }
-  const status = strictProbeOutcomeStatus(sourceHealthy, productionSelection)
+  const discoveryPayload = selectedFileVerification?.seederScrape?.version === OPENTRACKR_SCRAPE_VERSION &&
+    progressDir && selectedFileVerification.torrentEvidencePath
+    ? fs.readFileSync(path.join(progressDir, selectedFileVerification.torrentEvidencePath)) : null
+  const discovery = await sourceDeliveryHealth(sourceHealth, productionSelection, { torrentPayload: discoveryPayload })
+  productionSelection.sourceDeliveryHealth = discovery
+  const verifiedDegradedDelivery = JSON.stringify(transport?.sourceHealth) === JSON.stringify(sourceHealth) &&
+    discovery.verdict === 'optional_source_degraded'
+  const status = strictProbeOutcomeStatus(sourceHealthy, productionSelection, verifiedDegradedDelivery)
   const missClass = status === 'ok'
     ? null
     : status === RETRYABLE_SOURCE_FAILURE_STATUS
       ? 'source_failure_retryable'
       : status === RETRYABLE_METADATA_FAILURE_STATUS
         ? 'metadata_failure_retryable'
-        : (cascade.reason || (error ? 'cascade_error' : 'no_result'))
+        : (deliverySelection?.reason || cascade.reason || (error ? 'cascade_error' : 'no_result'))
   const result = {
     id: entry.id,
     benchmarkScope: STRICT_AUTOGRAB_SCOPE,
@@ -4500,9 +4710,7 @@ async function probeEntryStrictAutograb (entry, {
         candidatePoolCount: candidatePool.count,
         candidatePoolSha256: candidatePool.sha256,
         candidatePool: candidatePool.rows,
-        debug: frozenJson(cascade.debug || null),
-        pick: frozenJson(cascade.pick || null),
-        skips: frozenJson(cascade.skips || []),
+        ...initialCascade,
         ...(error ? { error } : {})
       },
       transport
@@ -4542,6 +4750,7 @@ async function retrySelectedMetadataCheckpoint (checkpoint, entry, {
 
   const target = checkpoint?.targetSnapshot
   const selection = checkpoint?.productionSelection
+  if (selection?.deliverySelection) throw new Error(`metadata_retry_delivery_pipeline_unsupported:${id}`)
   const selected = selection?.selected
   const replay = checkpoint?.strictReplay
   const pool = replay?.cascade?.candidatePool
@@ -4640,6 +4849,7 @@ function loadCatalog (progressDir) {
         !catalog.entries || typeof catalog.entries !== 'object' || Array.isArray(catalog.entries)) {
       throw new Error('invalid catalog shape')
     }
+    catalog.entries = Object.fromEntries(Object.entries(catalog.entries).map(([id, record]) => [id, compactCatalogRecord(record)]))
     return catalog
   } catch (error) {
     // `catalog.json` is only a derived convenience view. The atomically published probe
@@ -4725,7 +4935,7 @@ function reconcileProbeCheckpoints (progressDir, library, catalog, runManifest =
     }
     // A recorded source outage is useful diagnostic evidence but is deliberately retryable.
     // Only final picker outcomes and explicit source exclusions advance the resume cursor.
-    if (entryTerminal(record)) entries[String(id)] = record
+    if (entryTerminal(record)) entries[String(id)] = compactCatalogRecord(record)
   }
   const priorEntries = catalog?.entries && typeof catalog.entries === 'object' && !Array.isArray(catalog.entries)
     ? catalog.entries
@@ -4736,7 +4946,7 @@ function reconcileProbeCheckpoints (progressDir, library, catalog, runManifest =
   return changed
 }
 
-function probeCheckpointSelftest () {
+async function probeCheckpointSelftest () {
   const progressDir = fs.mkdtempSync(path.join(os.tmpdir(), 'shiru-probe-checkpoint-'))
   const library = { entries: [{ id: 1 }, { id: 2 }, { id: 3 }] }
   const staleCatalogRow = { id: 2, status: 'miss' }
@@ -4797,9 +5007,9 @@ function probeCheckpointSelftest () {
     const deterministicMetadataFailure = frozenJson(unavailableSelection)
     deterministicMetadataFailure.selectedFileVerification.fetchReason = 'candidate_infohash_unavailable'
     assert.equal(strictProbeOutcomeStatus(true, deterministicMetadataFailure), 'ok')
-    assert.equal(strictOperationalFinality({ kind: 'torrent', seeders: null }).verdict, 'unproven')
-    assert.equal(strictOperationalFinality({ kind: 'torrent', seeders: 0 }).verdict, 'contradicted')
-    assert.equal(strictOperationalFinality({ kind: 'torrent', seeders: 4 }).verdict, 'verified_measured_seeders')
+    assert.equal((await strictOperationalFinality({ kind: 'torrent', seeders: null })).verdict, 'unproven')
+    assert.equal((await strictOperationalFinality({ kind: 'torrent', seeders: 0 })).verdict, 'contradicted')
+    assert.equal((await strictOperationalFinality({ kind: 'torrent', seeders: 4 })).verdict, 'verified_measured_seeders')
   } finally {
     fs.rmSync(progressDir, { recursive: true, force: true })
   }
@@ -5513,10 +5723,18 @@ function aliasCollisionLedgerSelftest () {
   assert.deepEqual(snapshot.targetEvidence.collidedAliasKeys, ['hunterxhunter'])
   assert.notEqual(snapshot.collidedAliasKeys, target.collidedAliasKeys)
   assert.notEqual(snapshot.targetEvidence.collidedAliasKeys, target.collidedAliasKeys)
+  const decemberPremiere = { ...hunter1999, seasonYear: 2021, startDate: { year: 2020, month: 12, day: 7 } }
+  const premiereTarget = buildTarget(decemberPremiere, null, 1, { resolveMedia: () => null })
+  assert.equal(premiereTarget.year, 2020)
+  assert.deepEqual(frozenYearEvidence(decemberPremiere, premiereTarget), { source: 'media_start_date_year', value: 2020 })
+  const unknownPremiere = { ...decemberPremiere, startDate: { year: null } }
+  const fallbackTarget = buildTarget(unknownPremiere, null, 1, { resolveMedia: () => null })
+  assert.equal(fallbackTarget.year, 2021)
+  assert.deepEqual(frozenYearEvidence(unknownPremiere, fallbackTarget), { source: 'media_season_year', value: 2021 })
 }
 
 /** Focused regression coverage for the non-ranked MAL user-list denominator contract. */
-function certifiedLibrarySelftest () {
+async function certifiedLibrarySelftest () {
   cliParserSelftest()
   aliasCollisionLedgerSelftest()
   assert.deepEqual(strictProbeExclusion({ format: 'music' }), {
@@ -6069,7 +6287,7 @@ function certifiedLibrarySelftest () {
   } finally {
     fs.rmSync(probeDir, { recursive: true, force: true })
   }
-  probeCheckpointSelftest()
+  await probeCheckpointSelftest()
   benchmarkLaunchLeaseSelftest()
   strictBenchmarkLockSelftest()
   console.log('Certified library self-test: MUSIC exclusion, MAL partitions, launch lease, mapping provenance, and atomic probe checkpoints passed')
@@ -6278,6 +6496,9 @@ function sha256File (file) {
 // is insufficient because historical runs mixed uncommitted edits into one directory. Hash
 // the explicit runtime surface as well as recording the clean Git tree.
 const BENCHMARK_COMMON_SOURCE_FILES = [
+  'scripts/benchmark-targeted-scope.mjs',
+  'scripts/windows-fs-retry.mjs',
+  'common/package.json',
   '.local/scripts/library-search-audit.mjs',
   '.local/scripts/strict-autograb-transport.mjs',
   '.local/scripts/strict-relations-artifact.mjs',
@@ -6296,6 +6517,12 @@ const BENCHMARK_COMMON_SOURCE_FILES = [
   // The report is part of the certification mechanism, not an after-the-fact viewer. Pin it
   // with the probe runtime so a changed reporter cannot certify a corpus it did not define.
   'scripts/seasonal-benchmark-report.mjs',
+  'scripts/benchmark-seeder-trace.mjs',
+  'scripts/benchmark-scope.mjs',
+  'scripts/benchmark-streaming-io.mjs',
+  'electron/src/main/seasonal/providerHealth.js',
+  'electron/src/main/seasonal/providerSeeders.js',
+  'electron/src/main/seasonal/tsukihimeResponse.js',
   'package.json',
   'pnpm-lock.yaml',
   'common/modules/seasonal/defaults.js',
@@ -6312,6 +6539,8 @@ const BENCHMARK_COMMON_SOURCE_FILES = [
   'common/modules/seasonal/grab/rankCandidates.js',
   'common/modules/seasonal/grab/sortEngine.js',
   'common/modules/seasonal/grab/pick.js',
+  'common/modules/seasonal/grab/verifiedSelection.js',
+  'common/modules/seasonal/grab/candidateInspection.js',
   'common/modules/seasonal/grab/mergeByHash.js',
   'common/modules/seasonal/grab/cascadeSearch.js',
   'common/modules/seasonal/grab/client.js',
@@ -6330,6 +6559,9 @@ const BENCHMARK_COMMON_SOURCE_FILES = [
   'common/modules/seasonal/grab/officialUpload.js',
   'common/modules/seasonal/grab/releaseQuality.js',
   'common/modules/seasonal/grab/hydrateSeeders.js',
+  'common/modules/seasonal/grab/seederScrape.js',
+  'client/lib/seederScrapeFetch.js',
+  'capacitor/src/preload/preload.js',
   'common/modules/seasonal/grab/usenetReady.js',
   'common/modules/seasonal/grab/variety.js',
   'common/modules/seasonal/grab/torrentId.js',
@@ -6345,6 +6577,7 @@ const BENCHMARK_COMMON_SOURCE_FILES = [
   'common/modules/anime/anitomyParse.js',
   'common/modules/anime/anitomyGroup.js',
   'common/modules/anime/anime.js',
+  'common/modules/providers/anilist/anilist.js',
   'common/modules/anime/seadex.js',
   'common/modules/anime/releaseLanguage.js',
   'common/modules/anime/episodeFromName.js',
@@ -6354,13 +6587,19 @@ const BENCHMARK_COMMON_SOURCE_FILES = [
   'common/modules/util.js',
   'electron/src/main/seasonal/torrentioParse.js',
   'electron/src/main/seasonal/animetoshoParse.js',
+  'electron/src/main/seasonal/animetosho.js',
+  'electron/src/main/seasonal/http.js',
+  'electron/src/main/seasonal/ipc.js',
   'electron/src/main/seasonal/nyaaHtmlParse.js',
   'electron/src/main/seasonal/tokyotoshoParse.js',
   'electron/src/main/seasonal/tsukihimeParse.js',
   'common/modules/bridge.js',
   'electron/src/preload/preload.js',
   'client/core/webtorrent.js',
-  'client/lib/catalogReferenceFetch.js'
+  'client/lib/catalogReferenceFetch.js',
+  'client/lib/seasonalInspection.js',
+  'client/lib/opentrackrScrape.js',
+  'client/lib/seasonalInspectionCache.js'
 ]
 
 function benchmarkCorpusSourceFiles (library) {
@@ -6398,7 +6637,7 @@ function gitOutput (args) {
  * taken around midnight (or after a remake-year boundary) could mix two different picker
  * decisions beneath one apparently stable run manifest.
  */
-function currentBenchmarkProvenance (libraryPath, library, runtimeClock = strictRuntimeClockSnapshot()) {
+function currentBenchmarkProvenance (libraryPath, library, runtimeClock = strictRuntimeClockSnapshot(), targetedScope = null) {
   // The year table normally lives under ignored `.local`, so it needs an explicit entry in
   // the source fingerprint whenever it exists. Record absence too: creating it halfway
   // through a run is a source change just like editing a tracked matcher module.
@@ -6417,8 +6656,11 @@ function currentBenchmarkProvenance (libraryPath, library, runtimeClock = strict
   const sourceTreeSha256 = sha256(JSON.stringify(sourceFiles))
   const canonicalRuntimeClock = createStrictRuntimeClock(runtimeClock)
   if (!canonicalRuntimeClock) throw new Error('benchmark_runtime_clock_invalid')
+  const subset = loadBenchmarkSubset(libraryPath, library)
   const immutable = {
     version: 'benchmark-run-v9',
+    ...(targetedScope ? { targetedScope } : {}),
+    ...(subset ? { subset: { version: subset.version, format: subset.format, sha256: subset.sha256, count: subset.count, sourceLibrarySha256: subset.sourceLibrarySha256 } } : {}),
     scope: STRICT_AUTOGRAB_SCOPE,
     strictAutograbProfileVersion: STRICT_AUTOGRAB_PROFILE_VERSION,
     strictAutograbReplayVersion: STRICT_AUTOGRAB_REPLAY_VERSION,
@@ -6460,7 +6702,7 @@ function readRunManifest (progressDir) {
 function prepareCertifiedRunManifest (args, library) {
   // One-off probes are development diagnostics; a corpus/batch is a public-measurement
   // candidate and must have frozen provenance from its first row onward.
-  if (!(args.probeAll || args.probeBatch > 0)) return null
+  if (!(args.probeAll || args.probeBatch > 0 || args.certifiedProbeIds)) return null
   certifiedLibrarySummary(library, { requireMalUniverse: args.requireMalUniverse })
   // Read/install a checkpoint's clock *before* calculating its provenance.  The exact
   // clock is part of the fingerprint, so an invalid/missing legacy clock cannot be quietly
@@ -6473,7 +6715,8 @@ function prepareCertifiedRunManifest (args, library) {
     }
     setStrictRuntimeClock(installed)
   }
-  const current = currentBenchmarkProvenance(args.library, library, strictRuntimeClockSnapshot())
+  const targetedScope = args.certifiedProbeIds ? readTargetedScope(args.certifiedProbeIds, args.library, library) : null
+  const current = currentBenchmarkProvenance(args.library, library, strictRuntimeClockSnapshot(), targetedScope)
   if (!current.sources.gitHead || !current.sources.cleanGitTree) {
     throw new Error('Refusing a benchmark corpus from a dirty or non-Git source tree. Commit/stash changes and run from a clean pinned worktree.')
   }
@@ -6495,7 +6738,8 @@ function assertRunManifestStillCurrent (manifest, args, library) {
     JSON.stringify(strictRuntimeClockSnapshot()) !== JSON.stringify(manifestClock)) {
     throw new Error('Benchmark runtime clock changed or is invalid while the corpus was running. Stop here; resume only from the original pinned clock.')
   }
-  const current = currentBenchmarkProvenance(args.library, library, manifestClock)
+  const targetedScope = args.certifiedProbeIds ? readTargetedScope(args.certifiedProbeIds, args.library, library) : null
+  const current = currentBenchmarkProvenance(args.library, library, manifestClock, targetedScope)
   if (!current.sources.cleanGitTree || current.fingerprint !== manifest.fingerprint) {
     throw new Error('Benchmark source changed while the corpus was running. Stop here; resume only from the original clean source state or start a new corpus.')
   }
@@ -6517,13 +6761,15 @@ function benchmarkSourceStatSignature (absolutePath) {
  * boundaries and the independent report still recalculate every SHA-256 and Git state. The
  * seal only avoids doing that expensive work twice for every one of ten thousand targets.
  */
-function createBenchmarkSourceStatSeal (manifest, libraryPath) {
+function createBenchmarkSourceStatSeal (manifest, libraryPath, targetedIdsPath = null) {
   if (!manifest) return null
   const relativePaths = new Set((manifest?.sources?.files || []).map((row) => String(row?.path || '')))
   const shortTitleYearsPath = String(manifest?.sources?.shortTitleYears?.path || '')
   if (shortTitleYearsPath) relativePaths.add(shortTitleYearsPath)
   const absolutePaths = [
     path.resolve(libraryPath),
+    ...(targetedIdsPath ? [path.resolve(targetedIdsPath)] : []),
+    benchmarkSubsetPath(libraryPath),
     ...[...relativePaths].filter(Boolean).map((relativePath) => path.join(REPOSITORY_ROOT, relativePath))
   ]
   return absolutePaths.map((absolutePath) => ({
@@ -6578,31 +6824,43 @@ async function main () {
     await metadataResolverSelftest()
     return
   }
+  if (args.verifiedSelectionSelftest) {
+    await verifiedSelectionHarnessSelftest()
+    return
+  }
   if (args.strictRuntimeCacheSelftest) {
     await strictRuntimeCacheSelftest()
     return
   }
   if (args.certifiedLibrarySelftest) {
     benchmarkSourceStatSealSelftest()
-    certifiedLibrarySelftest()
+    await certifiedLibrarySelftest()
     return
   }
   // A launcher calls this standalone before it opens a watcher or grants --reset authority.
   // Keep it side-effect free so a stale/legacy library cannot archive a resumable corpus just
   // before the strict runner correctly discovers that it is unfit for certification.
   if (args.validateCertifiedLibrary) {
-    console.log(JSON.stringify(certifiedLibrarySummary(loadLibrary(args.library), {
+    const validationLibrary = loadLibrary(args.library)
+    const workload = scopedBenchmarkLibrary(args.library, validationLibrary, args.targetFormat)
+    console.log(JSON.stringify({ ...certifiedLibrarySummary(validationLibrary, {
       requireMalUniverse: args.requireMalUniverse
-    })))
+    }), workloadEntries: workload.entries.length, targetFormat: args.targetFormat }))
     return
   }
   // Resolve a default year-export directory before taking the lock. All later state writes
   // must be covered by the lock that names their real directory.
   const yearCoverage = resolveYearCoveragePaths(args)
-  if (args.probeAll || args.probeBatch > 0) {
+  if (args.probeAll || args.probeBatch > 0 || args.certifiedProbeIds) {
     // Defense in depth for callers that do not use the PowerShell launchers: schema/input
     // validation must precede reset/archive as well as manifest creation later in the run.
     certifiedLibrarySummary(loadLibrary(args.library), { requireMalUniverse: args.requireMalUniverse })
+    scopedBenchmarkLibrary(args.library, loadLibrary(args.library), args.targetFormat)
+    if (args.certifiedProbeIds) {
+      const library = loadLibrary(args.library)
+      if (loadBenchmarkSubset(args.library, library)) throw new Error('targeted_scope_requires_full_library')
+      readTargetedScope(args.certifiedProbeIds, args.library, library)
+    }
   }
   assertBenchmarkLaunchLease(args.progress)
   const benchmarkLock = acquireStrictBenchmarkLock(args.progress, {
@@ -6671,7 +6929,7 @@ async function main () {
       }
     }
     console.log(`Reset audit state under ${args.progress}`)
-    if (!args.export && !args.probeAll && !args.probeBatch && !args.probeNext && !args.probeId && !args.status) {
+    if (!args.export && !args.probeAll && !args.probeBatch && !args.probeNext && !args.probeId && !args.probeIds && !args.certifiedProbeIds && !args.status) {
       return
     }
   }
@@ -6709,26 +6967,35 @@ async function main () {
 
   if (args.status) {
     const lib = loadLibrary(args.library)
+    const workload = scopedBenchmarkLibrary(args.library, lib, args.targetFormat)
     const catalog = loadCatalog(args.progress)
     reconcileProbeCheckpoints(args.progress, lib, catalog, readRunManifest(args.progress))
-    writeProgressMd(args.progress, lib, catalog)
-    const pending = lib.entries.filter((e) => !entryTerminal(catalog.entries[String(e.id)])).length
-    console.log(`total=${lib.entries.length} pending=${pending} terminal=${lib.entries.length - pending}`)
+    writeProgressMd(args.progress, workload, catalog)
+    const pending = workload.entries.filter((e) => !entryTerminal(catalog.entries[String(e.id)])).length
+    console.log(`total=${workload.entries.length} pending=${pending} terminal=${workload.entries.length - pending}`)
     return
   }
 
   const lib = loadLibrary(args.library)
   const catalog = loadCatalog(args.progress)
   const runManifest = prepareCertifiedRunManifest(args, lib) || readRunManifest(args.progress)
+  if (runManifest?.targetedScope) {
+    if (!args.certifiedProbeIds) throw new Error('targeted_scope_requires_explicit_selector')
+    assertTargetedProbeIds(runManifest.targetedScope, fs.readdirSync(args.progress).map(file => numericProbeFilename(file)?.id).filter(id => id != null))
+  }
   reconcileProbeCheckpoints(args.progress, lib, catalog, runManifest || readRunManifest(args.progress))
-  const runSourceStatSeal = createBenchmarkSourceStatSeal(runManifest, args.library)
+  const runSourceStatSeal = createBenchmarkSourceStatSeal(runManifest, args.library, args.certifiedProbeIds)
+  const scopedLibrary = scopedBenchmarkLibrary(args.library, lib, args.targetFormat)
+  const workload = runManifest?.targetedScope
+    ? { ...scopedLibrary, entries: runManifest.targetedScope.ids.map(id => scopedLibrary.entries.find(entry => entry.id === id)) }
+    : scopedLibrary
   const mediaById = new Map(lib.entries.map((e) => [Number(e.id), e]))
   const resolveMedia = (id) => mediaById.get(Number(id)) || null
   const collidedAliasesById = collidedAliasKeysByMediaId(lib.entries)
   let pendingDerivedViewUpdates = 0
   const flushDerivedViews = () => {
     saveCatalog(args.progress, catalog)
-    writeProgressMd(args.progress, lib, catalog)
+    writeProgressMd(args.progress, workload, catalog)
     pendingDerivedViewUpdates = 0
   }
 
@@ -6764,7 +7031,7 @@ async function main () {
     // atomically before touching either derived catalog view, so a crash can never advance
     // the resume cursor past a missing probe file.
     writeProbeCheckpoint(args.progress, entry.id, result)
-    if (entryTerminal(result)) catalog.entries[String(entry.id)] = result
+    if (entryTerminal(result)) catalog.entries[String(entry.id)] = compactCatalogRecord(result)
     else delete catalog.entries[String(entry.id)]
     appendJsonl(args.progress, result)
     pendingDerivedViewUpdates++
@@ -6780,33 +7047,34 @@ async function main () {
     return result
   }
 
-  if (args.probeAll || args.probeBatch > 0) {
-    const limit = args.probeAll ? Infinity : args.probeBatch
+  if (args.probeAll || args.probeBatch > 0 || args.certifiedProbeIds) {
+    const completeScan = args.probeAll || !!args.certifiedProbeIds
+    const limit = completeScan ? Infinity : args.probeBatch
     let done = 0
     let misses = 0
     let oks = 0
     const deferred = new Set()
     while (done < limit) {
-      const entry = nextPending(lib, catalog, deferred)
+      const entry = nextPending(workload, catalog, deferred)
       if (!entry) {
         console.log(deferred.size ? `Scan finished; ${deferred.size} entries deferred with unresolved evidence.` : 'All entries terminal.')
         break
       }
       let result
-      for (let attempt = 1; attempt <= (args.probeAll ? 3 : 1); attempt++) {
+      for (let attempt = 1; attempt <= (completeScan ? 3 : 1); attempt++) {
         try {
           result = await probeAndSave(entry)
           if (!retryableProbeStatus(result)) break
         } catch (error) {
-          if (!args.probeAll || !(error instanceof RetryableUpstreamError)) throw error
+          if (!completeScan || !(error instanceof RetryableUpstreamError)) throw error
         }
-        if (args.probeAll && attempt < 3) {
+        if (completeScan && attempt < 3) {
           console.log(`RETRY #${entry.id} in ${attempt * 15}s | evidence unavailable | attempt ${attempt + 1}/3`)
           await sleep(attempt * 15000)
         }
       }
       done++
-      if (args.probeAll && (!result || retryableProbeStatus(result))) {
+      if (completeScan && (!result || retryableProbeStatus(result))) {
         deferred.add(Number(entry.id))
         misses++
         flushDerivedViews()
@@ -6827,7 +7095,7 @@ async function main () {
       }
       misses++
       // --probe-all continues through misses (full library test). Batch stops.
-      if (!args.probeAll) {
+      if (!completeScan) {
         flushDerivedViews()
         console.log(`\nBatch stopped on miss id=${result.id} class=${result.missClass}`)
         assertRunManifestStillCurrent(runManifest, args, lib)
@@ -6839,7 +7107,9 @@ async function main () {
     flushDerivedViews()
     console.log(`\nProbe complete · probed ${done} ok=${oks} miss=${misses}`)
     assertRunManifestStillCurrent(runManifest, args, lib)
-    process.exitCode = misses > 0 ? 2 : 0
+    if (args.certifiedProbeIds) assertTargetedProbeIds(runManifest.targetedScope,
+      fs.readdirSync(args.progress).map(file => numericProbeFilename(file)?.id).filter(id => id != null), { requireComplete: deferred.size === 0 })
+    process.exitCode = deferred.size > 0 ? 75 : (misses > 0 ? 2 : 0)
     return
   }
 
@@ -6851,7 +7121,7 @@ async function main () {
       ? fs.readFileSync(args.probeIds, 'utf8')
       : args.probeIds
     const ids = [...new Set(raw.split(/[\s,]+/).map(Number).filter((n) => Number.isFinite(n) && n > 0))]
-    const targets = ids.map((id) => lib.entries.find((e) => e.id === id)).filter(Boolean)
+    const targets = ids.map((id) => workload.entries.find((e) => e.id === id)).filter(Boolean)
     console.log(`Re-probing ${targets.length} of ${ids.length} requested ids`)
     let nowOk = 0
     let stillMissing = 0
@@ -6873,10 +7143,10 @@ Re-probe complete - now ok=${nowOk} still-missing=${stillMissing}`)
   }
 
   if (args.probeId) {
-    entry = lib.entries.find((e) => e.id === args.probeId)
+    entry = workload.entries.find((e) => e.id === args.probeId)
     if (!entry) throw new Error(`id ${args.probeId} not in library`)
   } else if (args.probeNext) {
-    entry = nextPending(lib, catalog)
+    entry = nextPending(workload, catalog)
     if (!entry) {
       console.log('All entries terminal.')
       writeProgressMd(args.progress, lib, catalog)
@@ -6898,7 +7168,11 @@ Re-probe complete - now ok=${nowOk} still-missing=${stillMissing}`)
   }
 }
 
-main().catch((e) => {
-  console.error(e)
-  process.exit(e instanceof RetryableUpstreamError ? 75 : 1)
-})
+export { verifySelectedTorrentFiles, normalizeTorrentManifest }
+
+if (process.argv[1] && path.resolve(process.argv[1]) === __filename) {
+  main().catch((e) => {
+    console.error(e)
+    process.exit(e instanceof RetryableUpstreamError ? 75 : 1)
+  })
+}

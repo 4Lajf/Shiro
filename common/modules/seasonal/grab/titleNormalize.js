@@ -108,7 +108,8 @@ function cjkNumber (raw) {
  * @returns {string}
  */
 export function normalizeSeasonScript (title) {
-  return String(title || '')
+  const text = String(title || '')
+  return memoTitle(seasonScriptCache, text, () => text
     .replace(UNICODE_ROMAN_RE, (ch) => ` ${UNICODE_ROMAN[ch]} `)
     // Half seasons before the integer form so `第2.5季` / `Season 2.5` are not eaten
     // as season 2. Fansubs number those cours as S03.
@@ -129,7 +130,7 @@ export function normalizeSeasonScript (title) {
       return Number.isFinite(v) && v > 0 ? ` Season ${v} ` : m
     })
     .replace(/\s{2,}/g, ' ')
-    .trim()
+    .trim())
 }
 
 /**
@@ -697,12 +698,41 @@ export function foldDiacritics (title) {
     .replace(/[\u0300-\u036f]/g, '')
 }
 
+const punctuationCache = new Map()
+// These folds are pure and are called repeatedly for the same frozen aliases, release
+// headlines, and manifest paths during independent replay. Keep the caches bounded so a
+// long-lived desktop process cannot retain an unbounded catalogue. Set
+// SHIRU_NO_TITLE_CACHE=1 when running the semantic A/B self-check.
+const alnumCache = new Map()
+const seasonScriptCache = new Map()
+const seasonWordsCache = new Map()
+const configuredTitleCacheMax = Number(typeof process !== 'undefined' ? process.env?.SHIRU_TITLE_CACHE_MAX : NaN)
+const TITLE_CACHE_MAX = Number.isSafeInteger(configuredTitleCacheMax) && configuredTitleCacheMax >= 128
+  ? Math.min(configuredTitleCacheMax, 32768)
+  : 1024
+const TITLE_CACHE_OFF = typeof process !== 'undefined' && !!process.env?.SHIRU_NO_TITLE_CACHE
+
+function memoTitle (cache, key, build) {
+  if (TITLE_CACHE_OFF || key.length > 2048) return build()
+  const hit = cache.get(key)
+  if (hit !== undefined) return hit
+  const value = build()
+  if (cache.size >= TITLE_CACHE_MAX) cache.clear()
+  cache.set(key, value)
+  return value
+}
+
 /**
  * @param {string} title
  * @returns {string}
  */
 export function foldPunctuation (title) {
-  return foldDiacritics(title)
+  const text = String(title || '')
+  // Candidate and file verification repeatedly folds the same frozen aliases.
+  // Cache only pure string results, with bounded entry count and key length.
+  const cacheable = text.length <= 2048
+  if (cacheable && punctuationCache.has(text)) return punctuationCache.get(text)
+  const folded = foldDiacritics(text)
     .normalize('NFKD')
     .toLowerCase()
     // Season markers ×× / × (Kakegurui ××) → xx / x for Nyaa latin search
@@ -721,6 +751,11 @@ export function foldPunctuation (title) {
     .replace(/&/g, ' and ')
     .replace(/\s+/g, ' ')
     .trim()
+  if (cacheable) {
+    if (punctuationCache.size >= 1024) punctuationCache.delete(punctuationCache.keys().next().value)
+    punctuationCache.set(text, folded)
+  }
+  return folded
 }
 
 /**
@@ -728,7 +763,8 @@ export function foldPunctuation (title) {
  * @returns {string}
  */
 export function foldAlnum (title) {
-  return foldPunctuation(title).replace(/[^a-z0-9]+/g, '')
+  const text = String(title || '')
+  return memoTitle(alnumCache, text, () => foldPunctuation(text).replace(/[^a-z0-9]+/g, ''))
 }
 
 /**
@@ -1368,6 +1404,11 @@ export function stripEpisodeLabelInfix (title) {
  * @returns {{ body: string, season: number | null }}
  */
 export function stripSeasonWords (title) {
+  const text = String(title || '')
+  if (!TITLE_CACHE_OFF && text.length <= 2048) {
+    const cached = seasonWordsCache.get(text)
+    if (cached !== undefined) return { ...cached }
+  }
   let season = null
   // Part/Cour N are arc/cour subdivisions (New World Part 2), not AL season numbers —
   // strip from the body but never treat them as season.
@@ -1421,7 +1462,12 @@ export function stripSeasonWords (title) {
       body = body.replace(ROMAN_SEASON_RE, '').replace(/\s+/g, ' ').trim()
     }
   }
-  return { body, season }
+  const result = { body, season }
+  if (!TITLE_CACHE_OFF && text.length <= 2048) {
+    if (seasonWordsCache.size >= TITLE_CACHE_MAX) seasonWordsCache.clear()
+    seasonWordsCache.set(text, { ...result })
+  }
+  return result
 }
 
 /**
@@ -2170,6 +2216,12 @@ export function elidedSegmentTitles (title) {
 export function releaseEpisodeSpan (title) {
   const t = String(title || '')
   if (!t) return null
+  // Explicit season/episode ranges bind the first E to its season, unlike the
+  // free-number grammar below. A range-ending codec/resolution is not an episode.
+  const seasonRun = /(?:^|[^A-Za-z0-9])(?:S\d{1,2}E|\d{1,2}x)(\d{1,3})(?:v\d{1,2})?\s*[-–—~]\s*E?(\d{1,3})(?:v\d{1,2})?(?=$|[^A-Za-z0-9])/i.exec(t)
+  if (seasonRun && Number(seasonRun[1]) > 0 && Number(seasonRun[2]) > Number(seasonRun[1])) {
+    return { lo: Number(seasonRun[1]), hi: Number(seasonRun[2]) }
+  }
   const re = /(?:^|[[(\s_-])(?:(?:E|EP|Ep|ep)\.?)?\s?(\d{1,4})(?:v\d{1,2})?\s*(?:~|-|–|—|to)\s*(?:(?:E|EP|Ep|ep)\.?)?\s?(\d{1,4})(?:v\d{1,2})?(?![\d.])/g
   let best = null
   let m
@@ -5098,7 +5150,31 @@ export function hasPossibleTitleOverlap (releaseTitle, targetTitles) {
   return false
 }
 
+const looseMatchCache = new Map()
+const LOOSE_MATCH_CACHE_MAX = Math.max(256, Math.min(16384, TITLE_CACHE_MAX * 4))
+const LOOSE_MATCH_CACHE_OFF = TITLE_CACHE_OFF || (typeof process !== 'undefined' && !!process.env?.SHIRU_NO_LOOSE_MATCH_CACHE)
+
+/**
+ * The matcher is pure for a given pair of strings, but the report replays the same release
+ * against overlapping title sets several times. Cache only bounded, short keys so this does
+ * not turn a long-lived desktop process into an unbounded catalogue.
+ */
 export function titlesLooselyMatch (a, b) {
+  const left = String(a || '')
+  const right = String(b || '')
+  const key = JSON.stringify([left, right])
+  if (!LOOSE_MATCH_CACHE_OFF && key.length <= 4096) {
+    const cached = looseMatchCache.get(key)
+    if (cached !== undefined) return cached
+    const result = titlesLooselyMatchUncached(left, right)
+    if (looseMatchCache.size >= LOOSE_MATCH_CACHE_MAX) looseMatchCache.clear()
+    looseMatchCache.set(key, result)
+    return result
+  }
+  return titlesLooselyMatchUncached(left, right)
+}
+
+function titlesLooselyMatchUncached (a, b) {
   const fa = matchForms(a)
   const fb = matchForms(b)
   const la = fa.latin
@@ -5161,10 +5237,10 @@ export function titlesLooselyMatch (a, b) {
   // leftover tails on *both* sides so a shorter parent title ("Chuunibyou…Shitai!")
   // cannot claim the Ren OVA release via prefix alone.
   {
-    const fa = softHepburnFold(la)
-    const fb = softHepburnFold(lb)
-    const prefix = commonFoldPrefixLen(fa, fb)
-    if (prefix >= 20 && fa.length > prefix + 3 && fb.length > prefix + 3) {
+    const foldedA = softHepburnFold(la)
+    const foldedB = softHepburnFold(lb)
+    const prefix = commonFoldPrefixLen(foldedA, foldedB)
+    if (prefix >= 20 && foldedA.length > prefix + 3 && foldedB.length > prefix + 3) {
       if (seasonsConflict()) return false
       if (divergentBrandWords(la, lb, prefix)) return false
       return true

@@ -10,6 +10,7 @@ import { scoreReleaseQuality, scoreSeedHealth } from './releaseQuality.js'
 import { compareWithSortEngine, sortEngineFromSettings, aliveRank, seadexRank, enrichResultScores, detectReleaseVersion } from './sortEngine.js'
 import { parseEpisodeField } from './episodeField.js'
 import { isFilmTarget, filmsCoveredFromTitle } from './variety.js'
+import { explicitEpisodeFromTitle } from '../../anime/episodeFromName.js'
 
 /**
  * Episodes a release covers, for judging size per episode.
@@ -46,9 +47,43 @@ function episodeSpanForSize (parsed, item, target) {
    * nothing the episode field does not read better, so it falls through.
    */
   if (film && films > 1) return films
+  // Anitomy sometimes keeps only the opener of `- 25 ~ 48 [720p]`.
+  // The complete explicit range is stronger than that lossy single number.
+  // Require the episode delimiter and a metadata/end boundary, excluding years,
+  // pixel dimensions and numeric episode subtitles. Films retain their own count.
+  if (!film) {
+    // Scene packs pad episode fields (0001 ~ 0123). Padding must not turn
+    // their explicit span into one giant episode. Keep at most three significant
+    // digits so an unlabelled four-digit year range cannot become a divisor.
+    const range = String(item?.title || '').match(/\s[-–—]\s+(0*\d{1,3})\s*[-–—~〜～]\s*(0*\d{1,3})(?=\s*(?:$|[\[(]))/)
+    if (range) {
+      const lo = Number(range[1])
+      const hi = Number(range[2])
+      // An explicitly invalid range is not an unlabelled season pack. Do not
+      // fall through to the target-length guess when Anitomy drops that field.
+      // Zero may be a prologue/bonus. Count only the positive episodes the range
+      // guarantees, rather than treating a valid 00-25 pack as one giant file.
+      return hi > lo ? hi - Math.max(1, lo) + 1 : 1
+    }
+  }
+  // Anitomy reads series/season ordinals in real batch titles as episode numbers:
+  // "Samurai 7 (Complete)" becomes episode 7 and "2nd Season" becomes episode 2.
+  // The saved exact torrents for both contain full seasons, yet the old single-number
+  // branch below divided their total size by one and rejected them as huge. A known
+  // batch without an explicit single-episode address must use the target's aired span;
+  // an explicit S01E07 / Ep 07 / "- 07" still takes the single-file path below.
+  if (!film && item?.isBatch === true && item?.episodeAddressed !== true &&
+      !explicitEpisodeFromTitle(item?.title || '')) {
+    const aired = Number(target?.latestAired ?? target?.episodes)
+    if (Number.isFinite(aired) && aired > 1) return aired
+  }
   const raw = parsed?.episode_number ?? parsed?.episodeNumber
   const field = parseEpisodeField(raw)
-  if (field.lo != null && field.hi != null && field.hi >= field.lo) return field.hi - field.lo + 1
+  if (field.lo != null && field.hi != null && field.hi >= field.lo) {
+    // Episode zero and fractional recaps do not prove another full-length TV
+    // episode's worth of bytes. Keep the denominator positive and integral.
+    return Math.max(1, Math.floor(field.hi) - Math.max(1, Math.ceil(field.lo)) + 1)
+  }
   if (field.single != null) return 1
   /**
    * No episode number. That is either a pack or a film, and the target settles it: a show
@@ -68,7 +103,10 @@ function episodeSpanForSize (parsed, item, target) {
   if (film) return films
   const aired = Number(target?.latestAired ?? target?.episodes)
   const isSeries = Number.isFinite(aired) && aired > 1
-  if (item?.isBatch === true) return isSeries ? aired : 12
+  if (item?.isBatch === true) return isSeries ? aired : 1
+  // Episode-addressed metadata can name an unnumbered single. Its missing title
+  // token does not establish that it contains the whole target season.
+  if (item?.episodeAddressed === true) return 1
   return isSeries ? aired : 1
 }
 
@@ -134,17 +172,20 @@ export function markSupersededVersions (candidates) {
     )
     return `${group}|${ep}`
   }
-  for (const c of candidates) {
+  // A picker and the modal both run this over every accepted release. Parse each
+  // title's revision and serialize its episode only once; the second pass needs
+  // the frozen values, not another round of title/episode parsing.
+  const metadata = candidates.map(c => {
     const k = keyOf(c)
-    if (!k) continue
-    const v = detectReleaseVersion(c.title, c.parseObject)
-    if (!best.has(k) || v > best.get(k)) best.set(k, v)
-  }
-  for (const c of candidates) {
-    const k = keyOf(c)
-    if (!k) { c.superseded = false; continue }
-    c.superseded = detectReleaseVersion(c.title, c.parseObject) < best.get(k)
-  }
+    if (!k) return { key: null, version: null }
+    const version = detectReleaseVersion(c.title, c.parseObject)
+    if (!best.has(k) || version > best.get(k)) best.set(k, version)
+    return { key: k, version }
+  })
+  candidates.forEach((candidate, index) => {
+    const { key, version } = metadata[index]
+    candidate.superseded = key ? version < best.get(key) : false
+  })
   return candidates
 }
 

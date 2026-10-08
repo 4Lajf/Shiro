@@ -8,6 +8,8 @@
  * numbers describe a pipeline nobody ships.
  */
 
+import { measuredSeederCount } from './providerSeeders.js'
+
 function invalidTsukihimeResponse (kind) {
   const error = new Error(`invalid_tsukihime_${kind}_response`)
   error.code = 'INVALID_PROVIDER_RESPONSE'
@@ -79,7 +81,7 @@ export function mapTsukihimeTorrent (row) {
     link: btih ? `magnet:?xt=urn:btih:${btih}` : String(row.link || ''),
     guid: String(row.id || row.nyaa_id || btih || title),
     pubDate: String(row.created_at || row.date || ''),
-    seeders: Number(row.seeders || 0) || 0,
+    seeders: measuredSeederCount(row.seeders),
     trusted: !!(row.is_trusted || row.trusted),
     remake: !!(row.is_remake || row.remake),
     infoHash: btih,

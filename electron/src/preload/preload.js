@@ -11,6 +11,36 @@ let _portRequest = null
 let _portRequestEpoch = 0
 let _portRequestListener = null
 let _portRequestReject = null
+let _inspectionSequence = 0
+const _inspections = new Map()
+
+function inspectSeasonalCandidate (request) {
+  const id = `inspection-${Date.now()}-${++_inspectionSequence}`
+  return new Promise((resolve, reject) => {
+    const timer = setTimeout(() => {
+      if (!_inspections.delete(id)) return
+      _port?.postMessage({ type: 'cancel_seasonal_inspection', data: { id } })
+      reject(new Error('Torrent candidate inspection timed out'))
+    }, 100_000)
+    _inspections.set(id, { resolve, reject, timer })
+    _portReady.then(() => {
+      if (!_inspections.has(id)) return
+      try { _port.postMessage({ type: 'inspect_seasonal_candidate', data: { id, request } }) } catch (error) {
+        clearTimeout(timer)
+        _inspections.delete(id)
+        reject(error)
+      }
+    })
+  })
+}
+
+addListener('seasonal_inspection_done', ({ id, result, error }) => {
+  const pending = _inspections.get(id)
+  if (!pending) return
+  clearTimeout(pending.timer)
+  _inspections.delete(id)
+  error ? pending.reject(new Error(error)) : pending.resolve(result)
+})
 
 function addListener(type, callback) {
   if (!listeners[type]) listeners[type] = []
@@ -35,6 +65,12 @@ function once(type, callback) {
 
 function detachPort () {
   const previous = _port
+  for (const [id, pending] of _inspections) {
+    try { previous?.postMessage({ type: 'cancel_seasonal_inspection', data: { id } }) } catch (_) {}
+    clearTimeout(pending.timer)
+    pending.reject(new Error('Torrent worker disconnected during candidate inspection'))
+  }
+  _inspections.clear()
   const previousListener = _portListener
   _portEpoch += 1
   _port = null
@@ -139,16 +175,27 @@ contextBridge.exposeInMainWorld('torrent', {
     once('rescan_done', resolve)
     send('rescan')
   }),
-  scrape: (id, infoHashes) => new Promise(resolve => {
+  scrape: (id, infoHashes, options = {}) => new Promise(resolve => {
+    const source = options?.source === undefined ? 'nyaa' : options.source
+    if (source !== 'nyaa' && source !== 'sukebei') throw new Error('Invalid seeder scrape source')
+    if (source === 'sukebei' && options.receipt !== true) throw new Error('Sukebei seeder scrape requires a receipt')
+    let timer
+    const finish = result => {
+      clearTimeout(timer)
+      listeners['scrape_done'] = (listeners['scrape_done'] || []).filter(fn => fn !== check)
+      resolve(result)
+    }
     function check(detail) {
       if (detail.id !== id) return
-      resolve(detail.result)
-      listeners['scrape_done'] = listeners['scrape_done'].filter(fn => fn !== check)
+      finish(detail.result)
     }
     if (!listeners['scrape_done']) listeners['scrape_done'] = []
     listeners['scrape_done'].push(check)
-    send('scrape', { id, infoHashes })
+    if (options.receipt === true) timer = setTimeout(() => finish(null), 9000)
+    send('scrape', { id, infoHashes, receipt: options.receipt === true,
+      ...(source === 'sukebei' ? { source } : {}) })
   }),
+  inspectSeasonalCandidate,
   stream: (id, hash, magnet, base64) => send('torrent', { id, hash, magnet, base64 }),
   stage: (id, hash, path, episodes, opts) => {
     // Do not let `null` coerce to zero across the bridge. A numeric provider index is not

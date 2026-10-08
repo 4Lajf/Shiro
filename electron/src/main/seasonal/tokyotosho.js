@@ -10,9 +10,11 @@
 import Debug from 'debug'
 import { fetchText, createTtlCache } from './http.js'
 import { parseTokyoToshoFeed, tokyoToshoUrl } from './tokyotoshoParse.js'
+import { createProviderBackoff } from './providerHealth.js'
 
 const debug = Debug('ui:seasonal:tokyotosho')
 const cache = createTtlCache(5 * 60 * 1000)
+const providerBackoff = createProviderBackoff()
 
 export { parseTokyoToshoFeed, tokyoToshoUrl } from './tokyotoshoParse.js'
 
@@ -26,10 +28,13 @@ export async function searchTokyoTosho (opts = {}) {
   const cached = cache.get(url)
   if (cached) return cached
   try {
+    providerBackoff.enter('tokyotosho')
     const out = parseTokyoToshoFeed(await fetchText(url, { timeoutMs: 20000, retries: 0 }))
+    providerBackoff.success('tokyotosho')
     cache.set(url, out)
     return out
   } catch (e) {
+    providerBackoff.failure('tokyotosho', e)
     debug('tokyotosho failed', e?.message || e)
     throw e
   }

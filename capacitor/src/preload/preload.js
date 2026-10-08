@@ -77,15 +77,25 @@ window.torrent = {
     once('rescan_done', resolve)
     send('rescan')
   }),
-  scrape: (id, infoHashes) => new Promise(resolve => {
+  scrape: (id, infoHashes, options = {}) => new Promise(resolve => {
+    const source = options?.source === undefined ? 'nyaa' : options.source
+    if (source !== 'nyaa' && source !== 'sukebei') throw new Error('Invalid seeder scrape source')
+    if (source === 'sukebei' && options.receipt !== true) throw new Error('Sukebei seeder scrape requires a receipt')
+    let timer
+    const finish = result => {
+      clearTimeout(timer)
+      listeners['scrape_done'] = (listeners['scrape_done'] || []).filter(fn => fn !== check)
+      resolve(result)
+    }
     function check(detail) {
       if (detail.id !== id) return
-      resolve(detail.result)
-      listeners['scrape_done'] = listeners['scrape_done'].filter(fn => fn !== check)
+      finish(detail.result)
     }
     if (!listeners['scrape_done']) listeners['scrape_done'] = []
     listeners['scrape_done'].push(check)
-    send('scrape', { id, infoHashes })
+    if (options.receipt === true) timer = setTimeout(() => finish(null), 9000)
+    send('scrape', { id, infoHashes, receipt: options.receipt === true,
+      ...(source === 'sukebei' ? { source } : {}) })
   }),
   stream: (id, hash, magnet, base64) => send('torrent', { id, hash, magnet, base64 }),
   stage: (id, hash, path, episodes, opts) => send('stage', {

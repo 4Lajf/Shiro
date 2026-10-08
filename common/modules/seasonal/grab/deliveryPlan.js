@@ -8,12 +8,13 @@
  * concrete in-torrent file. That is delivery guidance, not episode proof: the benchmark
  * records it separately and never lets it certify a textually different file.
  */
-import { installmentAbsoluteRange } from './episodeMapping.js'
+import { installmentAbsoluteRange, allowedSearchEpisodes } from './episodeMapping.js'
 import { releaseEpisodeSpan, releaseSeasonSpan, seasonTokenFromReleaseTitle } from './titleNormalize.js'
-import { extrasKindFromTitles, extrasParentTitles } from './baselineOrSearch.js'
-import { episodesFromFileName, wantedEpisodeFileIndexes } from '../../anime/episodeFromName.js'
+import { extrasKindFromTitles } from './baselineOrSearch.js'
+import { episodesFromFileName, wantedEpisodeFileIndexes, normalizeOrdinalSeasonLabels } from '../../anime/episodeFromName.js'
 import { isVideoFilePath } from '../../anime/videoFiles.js'
-import { verifyBenchmarkTorrentManifest } from './benchmarkVerifier.js'
+import { seasonalTargetIsExtra, verifyBenchmarkTorrentManifest, verifySeasonalRuntimeFileMapping } from './benchmarkVerifier.js'
+import { readCatalogReference, ANIMETOSHO_CATALOG_REFERENCE_VERSION } from './catalogReference.js'
 
 export const SEASONAL_DELIVERY_PLAN_VERSION = 'seasonal-delivery-plan-v3'
 const TORRENTIO_FILE_HINT_SOURCE = 'torrentio'
@@ -144,10 +145,19 @@ function runtimeProofRelatedTitles (value) {
   for (const raw of value) {
     const id = Number(raw?.id)
     const titles = runtimeProofStrings(raw?.titles, 16)
+    const format = runtimeProofString(raw?.format, 40).toUpperCase()
+    const relationType = runtimeProofString(raw?.relationType, 40).toUpperCase()
+    const episodes = runtimeProofNumber(raw?.episodes, 1)
+    const year = runtimeProofNumber(raw?.year, 1900)
     const key = `${Number.isInteger(id) && id > 0 ? id : ''}\u0000${titles.map((title) => title.toLocaleLowerCase()).join('\u0001')}`
     if (!titles.length || seen.has(key)) continue
     seen.add(key)
-    out.push({ ...(Number.isInteger(id) && id > 0 ? { id } : {}), titles })
+    out.push({ ...(Number.isInteger(id) && id > 0 ? { id } : {}), titles,
+      ...(['TV', 'TV_SHORT', 'MOVIE', 'SPECIAL', 'OVA', 'ONA', 'MUSIC'].includes(format) ? { format } : {}),
+      ...(['SEQUEL', 'PREQUEL', 'PARENT', 'ALTERNATIVE', 'SIDE_STORY', 'SPIN_OFF', 'OTHER'].includes(relationType)
+        ? { relationType } : {}),
+      ...(Number.isInteger(episodes) && episodes <= 1000 ? { episodes } : {}),
+      ...(Number.isInteger(year) && year <= 2200 ? { year } : {}) })
     if (out.length >= 32) break
   }
   return out
@@ -172,9 +182,12 @@ export function seasonalRuntimeProofForCandidate (target, candidate) {
   const snapshot = {
     anilistId: reference.targetMediaId,
     ...(Number.isSafeInteger(target?.idMal) && target.idMal > 0 ? { idMal: target.idMal } : {}),
+    ...(Number.isSafeInteger(target?.anidbAid) && target.anidbAid > 0 ? { anidbAid: target.anidbAid } : {}),
+    ...(Number.isSafeInteger(target?.anidbEid) && target.anidbEid > 0 ? { anidbEid: target.anidbEid } : {}),
     nextEpisode: reference.targetEpisode,
     titles: runtimeProofStrings(target?.titles),
     rawSearchTitles: runtimeProofStrings(target?.rawSearchTitles),
+    nativeTitles: runtimeProofStrings(target?.nativeTitles),
     relatedTitles: runtimeProofRelatedTitles(target?.relatedTitles),
     ...(runtimeProofString(target?.format, 40) ? { format: runtimeProofString(target.format, 40).toUpperCase() } : {}),
     ...([['episodes', 0], ['latestAired', 0], ['seasonHint', 1], ['extrasParentSeasonHint', 1], ['mappedEpisode', 1], ['absoluteEpisode', 1], ['tvSlotEpisode', 1], ['year', 0], ['partHint', 1], ['episodeOffset', -1000000]]
@@ -188,7 +201,10 @@ export function seasonalRuntimeProofForCandidate (target, candidate) {
       : {})
   }
   const guid = runtimeProofString(candidate?.guid)
-  return { candidate: { title, infoHash, ...(guid ? { guid } : {}) }, target: snapshot }
+  const published = runtimeProofString(candidate?.pubDate || candidate?.date, 100)
+  const publishedAt = Number.isFinite(Date.parse(published)) ? new Date(published).toISOString() : null
+  return { candidate: { title, infoHash, ...(guid ? { guid } : {}),
+    ...(publishedAt ? { date: publishedAt } : {}) }, target: snapshot }
 }
 
 /**
@@ -243,11 +259,7 @@ export function seasonalDeliveryPlan (target, releaseTitle, opts = {}) {
       .map(Number)
       .filter((n) => Number.isFinite(n) && n > 0)
   const fmt = String(target?.format || opts?.format || '').toUpperCase()
-  const extrasTarget =
-    extrasParentTitles(target?.titles || []).length > 0 ||
-    fmt === 'OVA' ||
-    fmt === 'ONA' ||
-    fmt === 'SPECIAL'
+  const extrasTarget = seasonalTargetIsExtra({ ...target, format: fmt })
   const targetSeason = Number(target?.seasonHint)
   const seasonHint = !extrasTarget && Number.isFinite(targetSeason) && targetSeason > 0
     ? targetSeason
@@ -286,7 +298,7 @@ function filePathSegments (value) {
  * @returns {number[]}
  */
 function explicitDirectorySeasons (value) {
-  const text = String(value || '')
+  const text = normalizeOrdinalSeasonLabels(value)
   const seasons = new Set()
   const add = (raw) => {
     const season = Number(raw)
@@ -339,12 +351,53 @@ function pathClaimsOtherSeason (path, seasonHint) {
  *
  * @param {string} path
  */
-function pathIsDedicatedNonEpisodeContent (path) {
-  return filePathSegments(path).slice(0, -1).some((segment) =>
+function pathIsDedicatedNonEpisodeContent (path, targetTitles = []) {
+  const owned = new Set(targetTitles.map(title => String(title).trim().toLowerCase()))
+  return filePathSegments(path).slice(0, -1).filter(segment => !owned.has(segment.toLowerCase())).some((segment) =>
     /^(?:movies?|films?)(?:\s*[-–—:]?\s*0*\d{1,3})?$/i.test(segment) ||
     /^(?:\d{1,3}\s*)?(?:op|opening|ed|ending)(?:\s*\([^)]*\))?$/i.test(segment) ||
     /^(?:op|opening)\s*(?:and|&)\s*(?:ed|ending)(?:\s*\([^)]*\))?$/i.test(segment)
   )
+}
+
+function pathIsDedicatedCredits (path, targetTitles = []) {
+  const owned = new Set(targetTitles.map(title => String(title).trim().toLowerCase()))
+  return filePathSegments(path).slice(0, -1).some(segment =>
+    /^(?:nc|ncop|nced|op|ed)$/i.test(segment) && !owned.has(segment.toLowerCase()))
+}
+
+function pathIsSupplementaryContent (path, targetTitles = []) {
+  const parts = filePathSegments(path)
+  const basename = parts.at(-1) || ''
+  const readable = basename.replace(/_/g, ' ')
+  const numberedSupplement = /\b(extras?|omake|picture[ .-]+drama)\s*[-#]?\s*\d{1,3}(?=$|[\s.[(-])/i.exec(readable)
+  if (numberedSupplement) {
+    const marker = numberedSupplement[1].toLowerCase().replace(/[ .-]+/g, ' ').replace(/^extras$/, 'extra')
+    const owned = targetTitles.some(title => {
+      const text = String(title).toLowerCase().replace(/[_.-]+/g, ' ')
+      return marker === 'extra' ? /\bextras?\b/.test(text) : text.includes(marker)
+    })
+    // A supplement label before its number identifies the content. If an ordinary
+    // episode number already precedes it, the words may belong to the subtitle.
+    if (!owned && !/\s[-–—]\s*\d{1,3}\s*[-–—]/.test(readable.slice(0, numberedSupplement.index))) return true
+  }
+  const ownsInterview = targetTitles.some(title => /\binterviews?\b/i.test(String(title)))
+  // A numbered interview is bonus material; "Show - 01 - The Interview" is
+  // an episode title. Do not infer this from an arbitrary mid-title word.
+  if (!ownsInterview && (parts.slice(0, -1).some(part => /^(?:(?:cast|staff|english|japanese)[\s._-]+)?interviews?$/i.test(part)) ||
+      /(?:^|[\s._-])interviews?[\s._-]+\d{1,3}(?=$|[\s._[(-])/i.test(basename))) return true
+  // Re-edits have their own numbering. Dedicated partitions identify that cut
+  // without guessing from an ordinary episode's subtitle or encode tags.
+  const alternateCut = /^(?:director['’]?s?[\s._-]+cut|re[\s._-]*edit(?:ed)?|shin[\s._-]+henshuu?[\s._-]*ban)$/i
+  const ownsCut = targetTitles.some(title => /\b(?:director['’]?s?[\s._-]+cut|re[\s._-]*edit(?:ed)?|shin[\s._-]+henshuu?[\s._-]*ban)\b/i.test(String(title)))
+  return !ownsCut && parts.slice(0, -1).some(part => alternateCut.test(part))
+}
+
+// A film torrent may include playable menus, trailers and promos. Their dedicated
+// directories make them safe to leave deselected; another film at the root does not.
+function pathIsDedicatedMovieSupplement (path) {
+  return filePathSegments(path).slice(0, -1).some(segment =>
+    /^(?:menus?(?:\s*(?:\+|&|and)\s*pvs?)?|pvs?|promos?|trailers?|teasers?|extras?|bonus(?:\s+features?)?|special\s+features?)$/i.test(segment))
 }
 
 /**
@@ -386,7 +439,7 @@ function seasonallySafeFileIndexes (names, indexes, episodes, opts = {}) {
   // a movie target. The worker carries a season hint, not a media-format snapshot, so apply
   // package-partition vetoes only where a positive season gives that distinction meaning.
   const seasonScoped = Number.isFinite(Number(opts.seasonHint)) && Number(opts.seasonHint) > 0
-  if (opts.extrasTarget || !seasonScoped) {
+  if (opts.extrasTarget) {
     return { selectedFileIndexes: [...indexes], rejectedFileIndexes: [] }
   }
   const wanted = new Set((episodes || []).map(Number).filter((episode) => Number.isFinite(episode) && episode > 0))
@@ -395,9 +448,11 @@ function seasonallySafeFileIndexes (names, indexes, episodes, opts = {}) {
   for (const index of indexes) {
     const path = String(names?.[index] || '')
     if (
-      pathClaimsOtherSeason(path, opts.seasonHint) ||
-      pathIsDedicatedNonEpisodeContent(path) ||
-      pathHasIncompatibleEpisodeLead(path, wanted)
+      pathIsDedicatedCredits(path, opts.targetTitles) ||
+      pathIsSupplementaryContent(path, opts.targetTitles) ||
+      (seasonScoped && (pathClaimsOtherSeason(path, opts.seasonHint) ||
+        pathIsDedicatedNonEpisodeContent(path, opts.targetTitles) ||
+        pathHasIncompatibleEpisodeLead(path, wanted)))
     ) {
       rejectedFileIndexes.push(index)
     } else {
@@ -428,7 +483,7 @@ export function seasonalWantedFileSelection (names, episodes, opts = {}) {
     episodes,
     opts.extrasTarget
       ? { extrasTarget: true, extrasKind: opts.extrasKind || null }
-      : { seasonHint: opts.seasonHint }
+      : { seasonHint: opts.seasonHint, target: opts.target }
   )
   if (!selected.length) {
     return { selectedFileIndexes: selected, rejectedFileIndexes: [] }
@@ -529,40 +584,108 @@ export function manifestFileIndexHintSelection (manifest, hints) {
  */
 export function seasonalManifestIntentFileSelection (manifest, intent, opts = {}) {
   const files = Array.isArray(manifest) ? manifest : (manifest?.files || [])
+  if (opts.candidate) {
+    opts = { ...opts, candidate: { ...opts.candidate,
+      isPack: !!opts.candidate.isPack || !!releaseSeasonSpan(opts.candidate.title || '') ||
+        files.filter(file => isVideoFilePath(file?.path || file?.name || '')).length > 1 } }
+  }
   const names = files.map((file) => String(file?.path || file?.name || ''))
   const selectionOpts = {
-    extrasTarget: !!intent?.extrasTarget,
+    extrasTarget: !!intent?.extrasTarget && (!opts.target || seasonalTargetIsExtra(opts.target)),
     extrasKind: intent?.extrasKind || null,
-    seasonHint: intent?.seasonHint
+    seasonHint: intent?.seasonHint,
+    target: opts.target,
+    targetTitles: [...(opts.target?.titles || []), ...(opts.target?.rawSearchTitles || [])]
   }
   const wantedEpisodes = Array.isArray(intent?.wantedEpisodes) ? intent.wantedEpisodes : []
   const targetRequest = normalizeSeasonalTargetReference(opts?.target || intent)
   const hint = manifestFileIndexHintSelection(files, intent?.fileIndexHints)
   if (!hint.usedFileIndexHint) {
     const filenameSelection = seasonalWantedFileSelection(names, wantedEpisodes, selectionOpts)
+    let filenameVerified = false
+    if (wantedEpisodes.length === 1 && filenameSelection.selectedFileIndexes.length > 1 && opts.target && opts.candidate) {
+      // A numbered interview or alternate cut can resemble the requested episode.
+      // Narrow only when exactly one file proves the entire target independently;
+      // duplicate valid encodes and multi-episode requests retain their ambiguity.
+      const proven = filenameSelection.selectedFileIndexes.filter(index =>
+        verifyBenchmarkTorrentManifest(opts.candidate, opts.target,
+          Array.isArray(manifest) ? { files } : manifest,
+          { selectedFileIndexes: [index], wholePackFallback: false, catalogReference: opts.catalogReference }).verdict === 'verified')
+      if (proven.length === 1) {
+        filenameSelection.rejectedFileIndexes.push(...filenameSelection.selectedFileIndexes.filter(index => index !== proven[0]))
+        filenameSelection.selectedFileIndexes = proven
+      }
+    }
     if (filenameSelection.selectedFileIndexes.length && opts.target && opts.candidate) {
       const verification = verifyBenchmarkTorrentManifest(opts.candidate, opts.target,
         Array.isArray(manifest) ? { files } : manifest,
         { selectedFileIndexes: filenameSelection.selectedFileIndexes, wholePackFallback: false, catalogReference: opts.catalogReference })
-      if (verification.conflicts.some((conflict) => /(?:^|_)(?:movie_for_tv_target|wrong_named_arc|catalog_reference_wrong_work)$/.test(conflict))) {
-        return { selectedFileIndexes: [],
-          rejectedFileIndexes: [...new Set([...filenameSelection.rejectedFileIndexes, ...filenameSelection.selectedFileIndexes])],
-          selectionVetoed: true, usedFileIndexHint: false, fileIndexHintStatus: hint.fileIndexHintStatus }
+      filenameVerified = verification.verdict === 'verified'
+      const contradicts = verification.conflicts.some(conflict => {
+        // Path-only callers do not have torrent metadata yet. Missing metadata
+        // is not a work contradiction; supplied malformed metadata still vetoes.
+        if (conflict === 'manifest_infohash_invalid' && !opts.candidate.infoHash && !manifest?.infoHash) return false
+        if (conflict === 'delivery_selected_video_has_invalid_length' &&
+            filenameSelection.selectedFileIndexes.every(index => files[index]?.length == null)) return false
+        return true
+      })
+      if (contradicts) {
+        // A local episode number can point into the wrong season of an absolute
+        // batch. Remove contradicted choices before trying frozen alternatives;
+        // recovery below still requires one fully verified replacement file.
+        filenameSelection.rejectedFileIndexes.push(...filenameSelection.selectedFileIndexes)
+        filenameSelection.selectedFileIndexes = []
       }
     }
-    // Films commonly have no episode label. Select a sole video only when the
-    // frozen movie target and the independent manifest oracle actually verify it.
+    // The resolver reports the catalog episode, which need not be the number
+    // printed inside a batch. Try frozen mapping alternatives only when the
+    // original intent found nothing safe, and require one independently proven file.
+    if (!filenameVerified && opts.target && opts.candidate && !selectionOpts.extrasTarget) {
+      const alternatives = [opts.target.mappedEpisode, opts.target.absoluteEpisode, opts.target.tvSlotEpisode]
+        .filter(value => Number.isInteger(value) && value > 0 && !wantedEpisodes.includes(value))
+      const mapped = seasonalWantedFileSelection(names, alternatives, selectionOpts)
+      if (mapped.selectedFileIndexes.length === 1) {
+        const verification = verifyBenchmarkTorrentManifest(opts.candidate, opts.target,
+          Array.isArray(manifest) ? { files } : manifest,
+          { selectedFileIndexes: mapped.selectedFileIndexes, wholePackFallback: false, catalogReference: opts.catalogReference })
+        if (verification.verdict === 'verified') {
+          return { ...mapped, rejectedFileIndexes: [...new Set([...filenameSelection.rejectedFileIndexes, ...mapped.rejectedFileIndexes])],
+            selectionVetoed: false, usedFileIndexHint: false, fileIndexHintStatus: hint.fileIndexHintStatus }
+        }
+      }
+    }
+    // Standalone films and some one-file OVAs/ONAs have no episode label. For
+    // extras, require an exact-hash native-work catalog binding in addition to
+    // the full manifest oracle: a parent's unnumbered file is not enough.
     // Never turn an empty TV selection or a multi-video pack into this fallback.
     const videoIndexes = names.flatMap((name, index) => isVideoFilePath(name) ? [index] : [])
+    const format = String(opts.target?.format || '').toUpperCase()
+    const movie = format === 'MOVIE'
+    const standaloneExtra = ['OVA', 'ONA'].includes(format) && Number(opts.target?.episodes) === 1
     if (!filenameSelection.selectedFileIndexes.length && videoIndexes.length === 1 &&
-        String(opts.target?.format || '').toUpperCase() === 'MOVIE' &&
+        (movie || standaloneExtra) &&
         Number(opts.target?.nextEpisode) === 1 && opts.candidate) {
       const verification = verifyBenchmarkTorrentManifest(opts.candidate, opts.target,
         Array.isArray(manifest) ? { files } : manifest,
         { selectedFileIndexes: videoIndexes, wholePackFallback: false, catalogReference: opts.catalogReference })
-      if (verification.verdict === 'verified') {
+      if (verification.verdict === 'verified' && (movie ||
+          (verification.catalogReference?.version === ANIMETOSHO_CATALOG_REFERENCE_VERSION &&
+           verification.catalogReference?.status === 'matched'))) {
         return { selectedFileIndexes: videoIndexes, rejectedFileIndexes: [], selectionVetoed: false,
           usedFileIndexHint: false, fileIndexHintStatus: hint.fileIndexHintStatus }
+      }
+    }
+    if (!filenameSelection.selectedFileIndexes.length && movie &&
+        Number(opts.target?.nextEpisode) === 1 && opts.candidate && videoIndexes.length > 1) {
+      const mainVideos = videoIndexes.filter(index => !pathIsDedicatedMovieSupplement(names[index]))
+      if (mainVideos.length === 1) {
+        const verification = verifyBenchmarkTorrentManifest(opts.candidate, opts.target,
+          Array.isArray(manifest) ? { files } : manifest,
+          { selectedFileIndexes: mainVideos, wholePackFallback: false, catalogReference: opts.catalogReference })
+        if (verification.verdict === 'verified') {
+          return { selectedFileIndexes: mainVideos, rejectedFileIndexes: videoIndexes.filter(index => index !== mainVideos[0]),
+            selectionVetoed: false, usedFileIndexHint: false, fileIndexHintStatus: hint.fileIndexHintStatus }
+        }
       }
     }
     return {
@@ -587,10 +710,7 @@ export function seasonalManifestIntentFileSelection (manifest, intent, opts = {}
     const candidate = {
       title: candidateTitle,
       guid: opts.candidate?.guid,
-      // Runtime proofs intentionally retain only a small source snapshot. Reconstruct the
-      // pack fact from the immutable manifest/title so a genuinely broad package can use the
-      // narrow exact-file sibling exception, while a one-file release cannot borrow it.
-      isPack: !!opts?.candidate?.isPack || !!releaseSeasonSpan(candidateTitle) || files.filter((file) => isVideoFilePath(file?.path || file?.name || '')).length > 1,
+      isPack: !!opts.candidate.isPack,
       ...(String(opts?.candidate?.infoHash || '').trim() ? { infoHash: String(opts.candidate.infoHash).trim() } : {})
     }
     const normalizedManifest = Array.isArray(manifest) ? { files } : manifest
@@ -613,7 +733,10 @@ export function seasonalManifestIntentFileSelection (manifest, intent, opts = {}
     }
   }
 
-  const filenameSelection = seasonalWantedFileSelection(names, wantedEpisodes, selectionOpts)
+  // Reuse the complete ordinary path, including oracle vetoes and verified mapped
+  // episode/movie recovery. A rejected hint must not bypass those checks.
+  const filenameSelection = seasonalManifestIntentFileSelection(manifest,
+    { ...intent, fileIndexHints: [] }, opts)
   return {
     ...filenameSelection,
     // A rejected explicit provider path is positive contrary evidence even if its numbering
@@ -674,7 +797,9 @@ export function seasonalManifestDeliverySelection (target, releaseTitle, manifes
  *
  * @param {{ files?: Array<{path?: string, name?: string}> } | Array<{path?: string, name?: string}> | null | undefined} manifest
  * @param {unknown} intents
- * @param {{ selectedFileIndexes?: Iterable<number> | number[] }} [opts]
+ * @param {{ selectedFileIndexes?: Iterable<number> | number[], infoHash?: string, catalogReferences?: Map<string, any> }} [opts]
+ * `infoHash` is the worker's actual torrent hash when `manifest` is a files array;
+ * it is never inferred from an intent. Catalog references are keyed by mediaId:episode.
  * @returns {{ mappings: Array<{ fileIndex: number, targetMediaId: number, targetEpisode: number }>, suppressed: Array<{ targetMediaId: number, targetEpisode: number, reason: string, fileIndexes?: number[] }> }}
  */
 export function seasonalManifestTargetFileMappings (manifest, intents, opts = {}) {
@@ -697,10 +822,46 @@ export function seasonalManifestTargetFileMappings (manifest, intents, opts = {}
   for (const intent of rawIntents) {
     const target = normalizeSeasonalTargetReference(intent)
     if (!target) continue // Targetless legacy cache may still download, never certify local.
-    if (intent?.extrasTarget) {
-      // Parent-extra relation proof is richer than an episode label. Preserve liveness, but
-      // do not turn a generic S00/OVA filename into an automatic local/ready assertion.
-      suppressed.push({ ...target, reason: 'extra_target_requires_relation_proof' })
+    const extraProof = intent?.extrasTarget ? normalizeSeasonalRuntimeProof(intent.runtimeProof, target) : null
+    if (intent?.extrasTarget && (!extraProof || String(extraProof.target?.format).toUpperCase() !== 'ONA' ||
+        seasonalTargetIsExtra(extraProof.target))) {
+      const proof = extraProof
+      const actualHash = runtimeProofHash(Array.isArray(manifest) ? opts.infoHash : manifest?.infoHash)
+      const catalogReference = opts.catalogReferences?.get(`${target.targetMediaId}:${target.targetEpisode}`)
+      const allowed = proof ? allowedSearchEpisodes(proof.target) : []
+      const requested = intent.wantedEpisodes
+      const validIntent = Array.isArray(requested) && requested.length > 0 &&
+        requested.every(episode => Number.isInteger(episode) && episode > 0 && allowed.includes(episode)) &&
+        intent.wholePackFallback !== true
+      const catalogProof = proof && readCatalogReference(catalogReference, proof.candidate, proof.target,
+        { infoHash: actualHash, files })
+      const referenceMatched = catalogProof?.status === 'matched'
+      const soleVideoIndex = files.flatMap((file, index) => isVideoFilePath(names[index]) ? [index] : [])
+      const unnumberedStandaloneExtra = ['OVA', 'ONA'].includes(String(proof?.target?.format || '').toUpperCase()) &&
+        Number(proof?.target?.episodes) === 1 && Number(proof?.target?.nextEpisode) === 1 &&
+        soleVideoIndex.length === 1
+      // A selector hint or candidate hash cannot stand in for the worker's actual
+      // torrent identity. Consider every video so duplicate target files still veto.
+      // Filter impossible episode labels first: the full oracle walks the manifest,
+      // so running it for every unrelated episode in a large pack would be quadratic.
+      // A target can allow both seasonal and absolute episode labels. The worker
+      // may only claim files for the numbering actually requested by this stage
+      // intent; the other allowed label is not a duplicate of the requested one.
+      const catalogEpisode = catalogProof?.episodeProof
+      const owned = proof && validIntent && referenceMatched && actualHash === proof.candidate.infoHash
+        ? files.flatMap((file, index) => isVideoFilePath(names[index]) &&
+          (proof.target.format === 'MOVIE' ||
+            episodesFromFileName(names[index].replace(/\\/g, '/').split('/').at(-1), { allowContentExtras: true })
+              .some(episode => requested.includes(episode) && episode > 0) ||
+            (unnumberedStandaloneExtra && index === soleVideoIndex[0]) ||
+            (catalogEpisode?.status === 'matched' && catalogEpisode.fileIndex === index &&
+              catalogEpisode.filePath === names[index] && catalogEpisode.fileLength === file?.length)) &&
+          verifySeasonalRuntimeFileMapping(proof.candidate, proof.target,
+            { infoHash: actualHash, name: Array.isArray(manifest) ? undefined : manifest.name, files }, index,
+            { catalogReference }).verdict === 'verified' ? [index] : []) : []
+      if (owned.length === 1 && selected.has(owned[0])) claims.push({ fileIndex: owned[0], ...target })
+      else suppressed.push({ ...target, reason: owned.length > 1 ? 'multiple_explicit_target_files' : 'extra_target_requires_relation_proof',
+        ...(owned.length > 1 ? { fileIndexes: owned } : {}) })
       continue
     }
     const wanted = [...new Set((intent?.wantedEpisodes || []).map(Number)
@@ -720,16 +881,35 @@ export function seasonalManifestTargetFileMappings (manifest, intents, opts = {}
       const episodes = episodesFromFileName(names[index])
       return episodes.some((episode) => wanted.includes(episode))
     })
-    // The same verified standalone-film exception used for selection also needs a
-    // target mapping; otherwise an unnumbered film downloads but never becomes ready.
+    // Replay verified mapping/movie recovery with the same catalog evidence used
+    // for selection, so a delivered file can become ready without a second policy.
     const proof = normalizeSeasonalRuntimeProof(intent?.runtimeProof, target)
-    const videoIndexes = names.flatMap((name, index) => isVideoFilePath(name) ? [index] : [])
-    if (!explicitSelected.length && proof?.target?.format === 'MOVIE' &&
-        proof.target.nextEpisode === 1 && videoIndexes.length === 1 && selected.has(videoIndexes[0])) {
-      const verification = verifyBenchmarkTorrentManifest(proof.candidate, proof.target,
-        { infoHash: proof.candidate.infoHash, files }, { selectedFileIndexes: videoIndexes,
-          catalogReference: opts.catalogReferences?.get(`${target.targetMediaId}:${target.targetEpisode}`) })
-      if (verification.verdict === 'verified') explicitSelected.push(videoIndexes[0])
+    if (!explicitSelected.length && proof) {
+      const catalogReference = opts.catalogReferences?.get(`${target.targetMediaId}:${target.targetEpisode}`)
+      const actualHash = runtimeProofHash(Array.isArray(manifest) ? opts.infoHash : manifest?.infoHash)
+      const replayManifest = { infoHash: actualHash, name: Array.isArray(manifest) ? undefined : manifest?.name, files }
+      const mapped = actualHash === proof.candidate.infoHash
+        ? seasonalManifestIntentFileSelection(replayManifest, intent,
+          { target: proof.target, candidate: proof.candidate, catalogReference })
+        : { selectedFileIndexes: [] }
+      if (mapped.selectedFileIndexes.length === 1 && selected.has(mapped.selectedFileIndexes[0])) {
+        const verification = verifyBenchmarkTorrentManifest(proof.candidate, proof.target,
+          replayManifest, { selectedFileIndexes: mapped.selectedFileIndexes, catalogReference })
+        if (verification.verdict === 'verified') explicitSelected.push(mapped.selectedFileIndexes[0])
+      }
+    }
+    if (proof && String(proof.target?.format).toUpperCase() === 'ONA' &&
+        !seasonalTargetIsExtra(proof.target)) {
+      // A primary ONA uses ordinary episode selection, but its worker mapping
+      // still needs the same work/season/file proof as the benchmark. A filename
+      // number alone can belong to a sibling ONA in a shared pack.
+      const actualHash = runtimeProofHash(Array.isArray(manifest) ? opts.infoHash : manifest?.infoHash)
+      const catalogReference = opts.catalogReferences?.get(`${target.targetMediaId}:${target.targetEpisode}`)
+      const owned = actualHash === proof.candidate.infoHash && intent.wholePackFallback !== true
+        ? explicitSelected.filter(index => verifySeasonalRuntimeFileMapping(proof.candidate, proof.target,
+          { infoHash: actualHash, name: Array.isArray(manifest) ? undefined : manifest.name, files }, index,
+          { catalogReference }).verdict === 'verified') : []
+      explicitSelected.splice(0, explicitSelected.length, ...owned)
     }
     if (explicitSelected.length !== 1) {
       suppressed.push({

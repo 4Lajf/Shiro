@@ -185,6 +185,7 @@ import {
   anchoredEpisodePhrases,
   chunkPhraseQueries,
   parentSeasonTitles,
+  buildBaselineOrQuery,
   buildBaselineOrSearchSpecs,
   extrasParentTitles,
   extrasKindFromTitles,
@@ -1317,6 +1318,38 @@ ok('a revision only supersedes the same group and the same episode', () => {
   ]
   markSupersededVersions(rows)
   assert.deepEqual(rows.map((r) => r.superseded), [true, false, false, false])
+})
+
+ok('supersession pass preserves the original two-pass verdicts', () => {
+  const rows = [
+    { title: '[G] Show - 05 [1080p]', parsed: { episodeNumber: 5, releaseGroup: 'G' } },
+    { title: '[G] Show - 05v2 [1080p]', parsed: { episodeNumber: 5, releaseGroup: 'G' } },
+    { title: '[G] Show - 06 [1080p]', parsed: { episodeNumber: 6, releaseGroup: 'G' } },
+    { title: '[H] Show - 05v3 [1080p]', parsed: { episodeNumber: 5, releaseGroup: 'H' } },
+    { title: '[G] Show - 01-12 [1080p]', parsed: { episodeNumber: [1, 12], releaseGroup: 'G' } },
+    { title: '[G] Show - 01-12v2 [1080p]', parsed: { episodeNumber: [1, 12], releaseGroup: 'G' } },
+    { title: 'Show - 05v5 [1080p]', parsed: { episodeNumber: 5 } }
+  ]
+  const key = c => c.parsed.releaseGroup ? `${c.parsed.releaseGroup.toLowerCase()}|${JSON.stringify(c.parsed.episodeNumber)}` : null
+  const baseline = input => {
+    const best = new Map()
+    for (const c of input) {
+      const k = key(c)
+      if (!k) continue
+      const version = detectReleaseVersion(c.title)
+      if (!best.has(k) || version > best.get(k)) best.set(k, version)
+    }
+    return input.map(c => {
+      const k = key(c)
+      return k ? detectReleaseVersion(c.title) < best.get(k) : false
+    })
+  }
+  for (const order of [rows, [...rows].reverse(), [rows[6], ...rows.slice(0, 6)]]) {
+    const expected = baseline(order)
+    const actual = structuredClone(order)
+    assert.equal(markSupersededVersions(actual), actual)
+    assert.deepEqual(actual.map(c => c.superseded), expected)
+  }
 })
 
 ok('a revision number scores nothing across groups; the group it belongs to still sinks its own older copy', () => {
@@ -8403,6 +8436,38 @@ ok('a pack is banded per episode, a film by its whole file', () => {
   assert.equal(band({ title: '[G] Film [BD Remux]', size: 8 * GiB }, { releaseGroup: 'G' }, { duration: 110 }), 'huge')
   assert.equal(band({ title: '[G] Show - 04 [1080p]', size: 900 * 1024 * 1024 }, { episodeNumber: '04', releaseGroup: 'G' }, series), 'standard')
 })
+ok('known season packs survive Anitomy mistaking series and season ordinals for episodes', () => {
+  const GiB = 1024 ** 3
+  const samurai = toRankCandidate({
+    title: '[Anime Time] Samurai 7 (Complete) [1080p] [Batch]',
+    size: 17.3 * GiB, isBatch: true, host: 'nyaa'
+  }, { animeTitle: 'Samurai', episodeNumber: '7' }, { target: { format: 'TV', episodes: 26 } })
+  assert.equal(samurai.episodesCovered, 26)
+  assert.equal(sizeBand(bytesPerEpisode(samurai), 24), 'standard')
+  const seasonTwo = toRankCandidate({
+    title: '[DB] Akagami no Shirayuki-hime 2nd Season [BD 1080p]',
+    size: 2.9 * GiB, isBatch: true, host: 'nyaa'
+  }, { animeTitle: 'Akagami no Shirayuki-hime', animeSeason: '2', episodeNumber: '2' },
+  { target: { format: 'TV', episodes: 12 } })
+  assert.equal(seasonTwo.episodesCovered, 12)
+  assert.equal(sizeBand(bytesPerEpisode(seasonTwo), 24), 'tiny')
+  // Explicit episode addresses remain one file even if an indexer mislabeled them as batches.
+  const episode = toRankCandidate({
+    title: '[Group] Samurai 7 - 07 [1080p] [Batch]', size: 1.8 * GiB,
+    isBatch: true, host: 'nyaa'
+  }, { episodeNumber: '07' }, { target: { format: 'TV', episodes: 26 } })
+  assert.equal(episode.episodesCovered, 1)
+  const file = toRankCandidate({
+    title: '[Group] Samurai 7 [Batch]', size: 0.8 * GiB,
+    isBatch: true, sizeIsPerFile: true, host: 'torrentio'
+  }, { episodeNumber: '7' }, { target: { format: 'TV', episodes: 26 } })
+  assert.equal(bytesPerEpisode(file), file.size, 'per-file sizes are never divided')
+  const film = toRankCandidate({
+    title: '[Group] Film [BD Remux]', size: 8 * GiB, isBatch: true, host: 'nyaa'
+  }, { episodeNumber: '7' }, { target: { format: 'MOVIE', episodes: 1, duration: 110 } })
+  assert.equal(film.episodesCovered, 1)
+  assert.equal(sizeBand(bytesPerEpisode(film), 110), 'huge')
+})
 ok('the size band is a ceiling, and the closest one under it wins', () => {
   /**
    * The band names a limit, not an exact match. Hellsing Ultimate had only a `huge` remux
@@ -9884,6 +9949,99 @@ await okAsync('default size refuses a huge fansub pack in favour of an in-band e
   )
   assert.equal(res.ok, true)
   assert.ok(res.item.title.startsWith('[MiniMTBB]'), `default size should take MiniMTBB, got ${res.item.title}`)
+})
+
+await okAsync('an empty or wrong-episode pool is not reported as above the size ceiling', async () => {
+  const target = tgt({ nextEpisode: 4, latestAired: 12, titles: ['Some Show'] })
+  for (const pool of [[], [nyaa({ title: '[Group] Some Show - 05 [1080p]', seeders: 30, size: 9000 * 1000 * 1000 })]]) {
+    const result = await pickAcceptableRelease(pool, target, settings({ autoGrabSize: 'mini' }), {})
+    assert.equal(result.ok, false)
+    assert.notEqual(result.reason, 'over_size_band')
+  }
+})
+
+ok('a film skips bare OAV releases before delivery attempts', () => {
+  const parsed = { episodeNumber: 1, releaseGroup: 'Exiled-Destiny', videoResolution: '1080' }
+  const movie = tgt({ format: 'MOVIE', title: 'Project Eden', titles: ['Project Eden'],
+    rawSearchTitles: ['Project Eden'], nextEpisode: 1 })
+  assert.equal(acceptCandidate(nyaa({ title: '[Exiled-Destiny] Dirty Pair OAV [Dual Audio]' }),
+    parsed, movie, settings()).reason, 'wrong_episode')
+  assert.equal(acceptCandidate(nyaa({ title: '[Exiled-Destiny] Dirty Pair Movie + OAV [Dual Audio]' }),
+    parsed, movie, settings()).ok, true)
+  const namedOav = tgt({ ...movie, title: 'Project Eden OAV', titles: ['Project Eden OAV'],
+    rawSearchTitles: ['Project Eden OAV'] })
+  assert.equal(acceptCandidate(nyaa({ title: 'Project Eden OAV [Dual Audio]' }),
+    parsed, namedOav, settings()).ok, true)
+})
+
+ok('a movie with its own title does not accept numbered episodes of the bare parent series', () => {
+  const movie = tgt({ format: 'MOVIE', title: 'Sword Art Online: Ordinal Scale',
+    english: 'Sword Art Online the Movie: Ordinal Scale',
+    titles: ['Sword Art Online: Ordinal Scale', 'Sword Art Online the Movie: Ordinal Scale', 'Sword Art Online'],
+    rawSearchTitles: ['Sword Art Online: Ordinal Scale'], nextEpisode: 1, latestAired: 1,
+    allowedEpisodes: [1, 22] })
+  const parsedParent = { animeTitle: 'Sword Art Online', episodeNumber: 1,
+    releaseGroup: 'Group', videoResolution: '1080' }
+  for (const title of [
+    '[Group] Sword Art Online - 01 [1080p].mkv',
+    '[Group] Sword Art Online - 22 [1080p].mkv',
+    '[Group] Sword Art Online 01-25 (1080p Blu-ray)',
+    '[Group] Sword Art Online S01+S02 [BD 1080p]'
+  ]) assert.equal(acceptCandidate(nyaa({ title }), parsedParent, movie, settings(),
+    { episodeResolved: true }).reason, 'wrong_episode', title)
+
+  for (const title of [
+    '[Group] Sword Art Online Ordinal Scale [BD 1080p]',
+    '[Group] Sword Art Online the Movie: Ordinal Scale [BD 1080p]',
+    '[Group] Sword Art Online S01+S02+Movie [BD 1080p]'
+  ]) assert.equal(acceptCandidate(nyaa({ title }), parsedParent, movie, settings(),
+    { episodeResolved: true }).ok, true, title)
+
+  const tv = tgt({ format: 'TV', title: 'Sword Art Online', titles: ['Sword Art Online'],
+    nextEpisode: 1, latestAired: 25 })
+  assert.equal(acceptCandidate(nyaa({ title: '[Group] Sword Art Online - 01 [1080p].mkv' }),
+    parsedParent, tv, settings(), { episodeResolved: true }).ok, true)
+  const unqualifiedMovie = tgt({ format: 'MOVIE', title: 'Project Eden',
+    titles: ['Project Eden'], nextEpisode: 1, latestAired: 1 })
+  assert.equal(acceptCandidate(nyaa({ title: '[Group] Project Eden - 01 [1080p].mkv' }),
+    { ...parsedParent, animeTitle: 'Project Eden' }, unqualifiedMovie, settings(),
+    { episodeResolved: true }).ok, true)
+
+  const anotherFilm = tgt({ format: 'MOVIE', title: 'Starlight Saga: Final Journey',
+    titles: ['Starlight Saga: Final Journey', 'Starlight Saga'], nextEpisode: 1,
+    latestAired: 1, allowedEpisodes: [1] })
+  const anotherParsed = { ...parsedParent, animeTitle: 'Starlight Saga' }
+  for (const title of ['[Group] Starlight Saga E01 [1080p]',
+    '[Group] Starlight Saga Season 1 - 01 [BD 1080p]',
+    '[Group] Starlight Saga 01-12 Complete [BD 1080p]']) {
+    assert.equal(acceptCandidate(nyaa({ title }), anotherParsed, anotherFilm, settings(),
+      { episodeResolved: true }).reason, 'wrong_episode', title)
+  }
+  for (const title of ['[Group] Starlight Saga: Final Journey - 01 [BD 1080p]',
+    '[Group] Starlight Saga Season 1 + Final Journey Movie [BD 1080p]']) {
+    assert.equal(acceptCandidate(nyaa({ title }), anotherParsed, anotherFilm, settings(),
+      { episodeResolved: true }).ok, true, title)
+  }
+})
+
+await okAsync('movie picker keeps the film ahead of high-seeder base-series episodes', async () => {
+  const movie = tgt({ format: 'MOVIE', title: 'Sword Art Online: Ordinal Scale',
+    english: 'Sword Art Online the Movie: Ordinal Scale',
+    titles: ['Sword Art Online: Ordinal Scale', 'Sword Art Online the Movie: Ordinal Scale'],
+    rawSearchTitles: ['Sword Art Online: Ordinal Scale'], nextEpisode: 1, latestAired: 1,
+    allowedEpisodes: [1, 22] })
+  const baseEpisode = nyaa({ title: '[Group] Sword Art Online - 01 [1080p].mkv',
+    infoHash: 'base01', seeders: 500, size: 900 * 1000 * 1000 })
+  const baseMappedEpisode = nyaa({ title: '[Group] Sword Art Online - 22 [1080p].mkv',
+    infoHash: 'base22', seeders: 400, size: 900 * 1000 * 1000 })
+  const film = nyaa({ title: '[Group] Sword Art Online: Ordinal Scale [BD 1080p].mkv',
+    infoHash: 'film01', seeders: 5, size: 2 * 1024 ** 3 })
+  const result = await pickAcceptableRelease([baseEpisode, baseMappedEpisode, film], movie,
+    settings({ autoGrabSize: '', allowUntrustedDownloads: true }), {})
+  assert.equal(result.ok, true)
+  assert.equal(result.item.title, film.title)
+  assert.ok(result.pick.ranked.every(row => row.title !== baseEpisode.title &&
+    row.title !== baseMappedEpisode.title))
 })
 
 await okAsync('AutoGrab refuses everything above the size ceiling rather than downgrading', async () => {
@@ -11835,10 +11993,10 @@ ok('a path-confirmed file can resolve only a mixed-package sibling conflict', ()
   assert.ok(exact.resolvedPackageSiblingConflicts.every((conflict) => /^wrong_sibling/.test(conflict)))
   assert.equal(exact.conflicts.length, 0)
 
-  // The waiver is evidence-specific: no hint, a whole-pack plan, an extra selected video,
-  // or the sibling's selected file must all remain non-certifying.
+  // The exact file supplies the same evidence without a provider hint. Whole-pack,
+  // extra-video and wrong-sibling selections must remain non-certifying.
   const noHint = verifyBenchmarkTorrentManifest(candidate, target, manifest, { selectedFileIndexes: [0] })
-  assert.notEqual(noHint.verdict, 'verified')
+  assert.equal(noHint.verdict, 'verified')
   const wholePack = verifyBenchmarkTorrentManifest(candidate, target, manifest, {
     selectedFileIndexes: [0], wholePackFallback: true, usedFileIndexHint: true,
     fileIndexHintStatus: 'path_confirmed_video_index'
@@ -13328,7 +13486,9 @@ ok('shared delivery selection isolates Fairy Tail S1E1 from a broad franchise pa
   ]
   const shared = seasonalWantedFileSelection(names, [1], { seasonHint: 1 })
   assert.deepEqual(shared.selectedFileIndexes, [2])
-  assert.deepEqual(shared.rejectedFileIndexes, [0, 1, 3])
+  // Episode 167 is filtered by its filename before structural vetoes; the final
+  // "1" belongs to its subtitle, so it never enters the episode-one candidates.
+  assert.deepEqual(shared.rejectedFileIndexes, [0, 1])
   // A movie carries no season ownership claim, so its conventional `Movies/` folder remains
   // eligible. The veto is deliberately specific to the Season 1 TV request above.
   assert.deepEqual(
@@ -13398,6 +13558,18 @@ ok('provider paths and shared swarms cannot bypass a seasonal selection veto', (
   assert.equal(siblingHint.usedFileIndexHint, undefined)
   assert.equal(siblingHint.fileIndexHintStatus, 'unsafe_provider_path')
   assert.equal(siblingHint.providerHintRejected, true)
+
+  // Rejecting a provider's wrong-season path must still check the ordinary
+  // fallback. A correctly numbered zero-length video is not deliverable.
+  const brokenFallback = seasonalManifestDeliverySelection(target, candidate, {
+    ...manifest,
+    files: manifest.files.map((file, index) => index === 1 ? { ...file, length: 0 } : file)
+  }, {
+    fileIndexHints: [{ index: 1, path: seasonTwo, source: 'torrentio' }]
+  })
+  assert.deepEqual(brokenFallback.selectedFileIndexes, [])
+  assert.equal(brokenFallback.selectionVetoed, true)
+  assert.equal(brokenFallback.providerHintRejected, true)
 
   // If neither the unsafe provider path nor ordinary matching can supply a target file, the
   // intent explicitly vetoes whole-pack fallback. A second, merely unparseable intent cannot
@@ -13580,10 +13752,22 @@ ok('a target-bound standalone film selects one verified unnumbered video, never 
   assert.equal(verifyBenchmarkTorrentManifest({ title, infoHash: hash }, target, manifest, selection).verdict, 'verified')
   const intent = { targetMediaId: 21519, targetEpisode: 1, wantedEpisodes: [1],
     runtimeProof: seasonalRuntimeProofForCandidate(target, { title, infoHash: hash }) }
-  assert.deepEqual(seasonalManifestTargetFileMappings(manifest.files, [intent], { selectedFileIndexes: [0] }).mappings,
+  assert.deepEqual(seasonalManifestTargetFileMappings(manifest.files, [intent], { selectedFileIndexes: [0], infoHash: hash }).mappings,
     [{ fileIndex: 0, targetMediaId: 21519, targetEpisode: 1 }])
+  assert.deepEqual(seasonalManifestTargetFileMappings(manifest.files, [intent], { selectedFileIndexes: [0] }).mappings, [],
+    'an array-backed worker manifest requires its independent actual torrent hash')
   assert.deepEqual(seasonalManifestTargetFileMappings(manifest.files, [{ ...intent, runtimeProof: null }],
     { selectedFileIndexes: [0] }).mappings, [])
+  const withBonuses = { ...manifest, files: [
+    ...manifest.files,
+    { path: 'Your Name./MENU + PV/MENU.mkv', length: 123456 },
+    { path: 'Your Name./MENU + PV/PV.mkv', length: 123456 }
+  ] }
+  const bonusSelection = seasonalManifestDeliverySelection(target, title, withBonuses)
+  assert.deepEqual(bonusSelection.selectedFileIndexes, [0], 'select only the independently verified film')
+  assert.equal(bonusSelection.wholePackFallback, false)
+  assert.equal(verifyBenchmarkTorrentManifest({ title, infoHash: hash }, target, withBonuses,
+    bonusSelection).verdict, 'verified')
   for (const files of [[{ path: 'Opaque.mkv', length: 123456 }],
     [...manifest.files, { path: 'Unrelated Movie.mkv', length: 123456 }]]) {
     assert.deepEqual(seasonalManifestDeliverySelection(target, title, { ...manifest, files }).selectedFileIndexes, [])
@@ -13721,6 +13905,287 @@ await okAsync('AutoGrab actually uses paced concurrent breadth and keeps the sam
     appSettings.value = previousSettings
     resetHostBreakers()
   }
+})
+
+await okAsync('a sibling episode batch cannot borrow the parent target through its range', async () => {
+  const target = tgt({ titles: ['Naruto'], rawSearchTitles: ['Naruto'], format: 'TV',
+    episodes: 220, latestAired: 220, nextEpisode: 1, seasonHint: 1,
+    relatedTitles: [{ id: 1735, titles: ['Naruto Shippuden', 'Naruto Shippuuden'] }] })
+  const title = 'Naruto Shippuden 001-250 1080p AV1 BD+WEB Dual Audio'
+  assert.equal((await resolveReleaseToTarget(await parseReleaseTitle(title), target,
+    { host: 'nyaa', releaseTitle: title })).reason, 'wrong_sibling')
+  const withExtras = 'Naruto Shippuden 001-250 + OVAs 1080p'
+  assert.equal((await resolveReleaseToTarget(await parseReleaseTitle(withExtras), target,
+    { host: 'nyaa', releaseTitle: withExtras })).reason, 'wrong_sibling')
+  const manifest = { infoHash: 'a'.repeat(40), files: [{ path: 'Naruto Shippuden - 01.mkv', length: 1000 }] }
+  assert.deepEqual(seasonalManifestDeliverySelection(target, title, manifest, { resolvedEpisode: 1 }).selectedFileIndexes, [])
+})
+
+await okAsync('an unowned trailing title before episode numbering cannot borrow a franchise parent', async () => {
+  const target = tgt({ titles: ['Nanatsu no Taizai', 'The Seven Deadly Sins'],
+    rawSearchTitles: ['Nanatsu no Taizai', 'The Seven Deadly Sins'], format: 'TV', nextEpisode: 1 })
+  for (const title of [
+    'The Seven Deadly Sins Four Knights of the Apocalypse S01E01-E11 1080p REPACK NF WEB-DL AAC2.0 H 264-VARYG (Nanatsu no Taizai: Mokushiroku no Yonkishi, Dual-Audio, Multi-Subs)',
+    '[Erai-raws] Nanatsu no Taizai - Mokushiroku no Yonkishi - 01 ~ 11 [1080p][HEVC][BATCH]',
+    '[Erai-raws] Nanatsu no Taizai - Kamigami no Gekirin - 01 [1080p]'
+  ]) assert.equal((await resolveReleaseToTarget(await parseReleaseTitle(title), target, { host: 'nyaa', releaseTitle: title })).ok, false)
+  for (const title of [
+    '[NewbSubs] Nanatsu no Taizai 01-24 (1080p Blu-ray x265 Dual Audio) [NoobSubs]',
+    '[Group] Nanatsu no Taizai - The Seven Deadly Sins S1 - 01 [1080p]',
+    '[Group] Nanatsu no Taizai - 01 - The Seven Deadly Knights [1080p]',
+    '[Group] Nanatsu no Taizai S01E01 - The Seven Deadly Knights [1080p]'
+  ]) assert.equal((await resolveReleaseToTarget(await parseReleaseTitle(title), target, { host: 'nyaa', releaseTitle: title })).ok, true, title)
+})
+
+await okAsync('an unowned leading title qualifier cannot borrow the unqualified work', async () => {
+  const target = tgt({ titles: ['Nanatsu no Taizai', 'The Seven Deadly Sins'],
+    rawSearchTitles: ['Nanatsu no Taizai', 'The Seven Deadly Sins'], nextEpisode: 1 })
+  const wrong = '[AOmundson] Sin: Nanatsu no Taizai | Seven Mortal Sins (BD 1080p x264 Hi10P FLAC Dual Audio)'
+  assert.equal((await resolveReleaseToTarget(await parseReleaseTitle(wrong), target, { host: 'nyaa', releaseTitle: wrong })).ok, false)
+  for (const title of ['[Group] Nanatsu no Taizai - 01 [1080p]',
+    '[Group] Nanatsu no Taizai | The Seven Deadly Sins - 01 [1080p]',
+    '[Group] The Seven Deadly Sins: Nanatsu no Taizai - 01 [1080p]',
+    '[Group] BD: Nanatsu no Taizai - 01 [1080p]']) {
+    assert.equal((await resolveReleaseToTarget(await parseReleaseTitle(title), target, { host: 'nyaa', releaseTitle: title })).ok, true, title)
+  }
+  const own = tgt({ titles: ['Sin: Nanatsu no Taizai', 'Seven Mortal Sins'],
+    rawSearchTitles: ['Sin: Nanatsu no Taizai', 'Seven Mortal Sins'], nextEpisode: 1 })
+  const ownRelease = '[Group] Sin: Nanatsu no Taizai - 01 [1080p]'
+  assert.equal((await resolveReleaseToTarget(await parseReleaseTitle(ownRelease), own, { host: 'nyaa', releaseTitle: ownRelease })).ok, true)
+})
+
+await okAsync('one-word titles cannot match an interior word of an unrelated release', async () => {
+  const target = tgt({ titles: ['Another'], rawSearchTitles: ['Another'], nextEpisode: 1, seasonHint: 1 })
+  const wrong = '[Headpatter] Loner Life in Another World Season 1 v4 (BD 1080p HEVC 10-bit Opus) [Dual Audio] | Hitoribocchi no Isekai Kouryaku'
+  assert.equal((await resolveReleaseToTarget(await parseReleaseTitle(wrong), target, { host: 'nyaa', releaseTitle: wrong })).ok, false)
+  for (const title of ['[Group] Another - 01 [1080p]', '[Group] Another 01-12 Complete [1080p]']) {
+    assert.equal((await resolveReleaseToTarget(await parseReleaseTitle(title), target, { host: 'nyaa', releaseTitle: title })).ok, true)
+  }
+})
+
+await okAsync('explicit scene spin-offs cannot borrow a parent identity absent relation metadata', async () => {
+  const parent = tgt({ titles: ['Naruto'], rawSearchTitles: ['Naruto'], format: 'TV',
+    nextEpisode: 1, seasonHint: 1, relatedTitles: [] })
+  for (const marker of ['Spin-Off', 'Spin.Off', 'Spin_Off', 'Spinoff']) {
+    const title = `NARUTO.${marker}.Rock.Lee.and.His.Ninja.Pals.S01E01.1080p.WEB-DL`
+    assert.equal((await resolveReleaseToTarget(await parseReleaseTitle(title), parent,
+      { host: 'nyaa', releaseTitle: title })).reason, 'derivative_work')
+  }
+  const title = 'Example Saga Spin Off - 01 [1080p]'
+  const own = tgt({ titles: ['Example Saga Spin Off'], rawSearchTitles: ['Example Saga Spin Off'], nextEpisode: 1 })
+  assert.equal((await resolveReleaseToTarget(await parseReleaseTitle(title), own,
+    { host: 'nyaa', releaseTitle: title })).ok, true)
+})
+
+ok('mapped batch delivery and runtime completion use one proven file and reject competing numbers', () => {
+  const target = tgt({ anilistId: 123, titles: ['Example Saga Season 2'], rawSearchTitles: ['Example Saga Season 2'],
+    format: 'TV', seasonHint: 2, nextEpisode: 1, absoluteEpisode: 26, mappedEpisode: 1,
+    episodes: 12, latestAired: 12 })
+  const candidate = { title: '[Group] Example Saga S2 (BD 1080p)', infoHash: 'a'.repeat(40) }
+  const manifest = { infoHash: candidate.infoHash, name: candidate.title,
+    files: [26, 27].map(ep => ({ path: `${candidate.title}/[Group] Example Saga - ${ep}.mkv`, length: 1000 })) }
+  const selection = seasonalManifestDeliverySelection(target, candidate.title, manifest, { resolvedEpisode: 1 })
+  assert.deepEqual(selection.selectedFileIndexes, [0])
+  assert.equal(verifyBenchmarkTorrentManifest(candidate, target, manifest, selection).verdict, 'verified')
+  const intent = { ...selection.deliveryPlan, targetMediaId: 123, targetEpisode: 1,
+    runtimeProof: seasonalRuntimeProofForCandidate(target, candidate) }
+  assert.deepEqual(seasonalManifestTargetFileMappings(manifest, [intent], { selectedFileIndexes: [0] }).mappings,
+    [{ fileIndex: 0, targetMediaId: 123, targetEpisode: 1 }])
+  assert.deepEqual(seasonalManifestDeliverySelection(target, candidate.title,
+    { ...manifest, files: [manifest.files[1]] }, { resolvedEpisode: 1 }).selectedFileIndexes, [])
+  const conflicting = { ...manifest, files: [{ path: 'Example Saga S03/Example Saga - 26.mkv', length: 1000 }] }
+  assert.deepEqual(seasonalManifestDeliverySelection(target, candidate.title, conflicting, { resolvedEpisode: 1 }).selectedFileIndexes, [])
+  const ambiguous = { ...manifest, files: [...manifest.files, { path: `${candidate.title}/Example Saga - 13.mkv`, length: 1000 }] }
+  assert.deepEqual(seasonalManifestDeliverySelection({ ...target, mappedEpisode: 13 }, candidate.title,
+    ambiguous, { resolvedEpisode: 1 }).selectedFileIndexes, [])
+  const mixedCandidate = { ...candidate, title: 'Example Saga S1-S2 Complete' }
+  const mixed = { infoHash: candidate.infoHash, name: mixedCandidate.title, files: [
+    { path: 'Example Saga S01E01.mkv', length: 1000 },
+    { path: 'Example Saga S02E26.mkv', length: 1000 }
+  ] }
+  assert.deepEqual(seasonalManifestDeliverySelection(target, mixedCandidate.title, mixed,
+    { resolvedEpisode: 1 }).selectedFileIndexes, [1])
+  assert.deepEqual(seasonalManifestDeliverySelection(target, mixedCandidate.title,
+    { ...mixed, files: [mixed.files[0]] }, { resolvedEpisode: 1 }).selectedFileIndexes, [])
+})
+
+ok('episode title files inherit literal folder identity but unrelated works do not', () => {
+  const target = tgt({ titles: ['Steins;Gate'], rawSearchTitles: ['Steins;Gate'], format: 'TV', seasonHint: 1, nextEpisode: 1 })
+  const candidate = { title: 'Steins;Gate S01 [Dual Audio Eng AC3 5.1 + Jap AAC]', infoHash: 'a'.repeat(40) }
+  const verify = path => verifyBenchmarkTorrentManifest(candidate, target,
+    { infoHash: candidate.infoHash, name: 'Steins;Gate S01', files: [{ path, length: 1000 }] }, { selectedFileIndexes: [0] })
+  assert.equal(verify('Steins;Gate S01/S01E01 - Turning Point.mkv').verdict, 'verified')
+  assert.notEqual(verify('Steins;Gate S01/S01E02 - Turning Point.mkv').verdict, 'verified')
+  assert.notEqual(verify('Steins;Gate S02/S01E01 - Turning Point.mkv').verdict, 'verified')
+  assert.notEqual(verify('Steins;Gate S01/Unrelated Work - 01.mkv').verdict, 'verified')
+  assert.deepEqual(seasonalWantedFileSelection(['AnimeRG Sample/Sample - 01.mkv', 'Naruto Shippuden - 001.mkv'], [1]).selectedFileIndexes, [1])
+})
+
+ok('provider OR phrases are deduplicated after query-operator stripping', () => {
+  const query = buildBaselineOrQuery(['Example Saga', 'Example Saga', 'Example (Saga)'])
+  const phrases = query.q.match(/"[^"]+"/g) || []
+  assert.ok(phrases.length)
+  assert.equal(new Set(phrases.map(value => value.toLowerCase())).size, phrases.length)
+})
+
+ok('one-episode delivery narrows numbered extras only to a unique independently verified file', () => {
+  const target = tgt({ anilistId: 123, titles: ['Example Saga'], rawSearchTitles: ['Example Saga'],
+    format: 'TV', seasonHint: 1, nextEpisode: 1 })
+  const candidate = { title: 'Example Saga S01 Complete', infoHash: 'a'.repeat(40) }
+  const files = ['Example Saga S01E01.mkv', 'Unknown Supplement 1.mkv']
+    .map(path => ({ path, length: 1000 }))
+  const select = (files, wantedEpisodes = [1]) => seasonalManifestIntentFileSelection(
+    { infoHash: candidate.infoHash, files }, { wantedEpisodes, seasonHint: 1 }, { target, candidate })
+  assert.deepEqual(select(files).selectedFileIndexes, [0])
+  assert.deepEqual(select([...files, { path: 'Example Saga S01E01.mp4', length: 1000 }]).selectedFileIndexes, [0, 1, 2])
+  assert.deepEqual(select([files[1], { path: 'Opaque - 01.mkv', length: 1000 }]).selectedFileIndexes, [0, 1])
+  assert.deepEqual(select(files, [1, 2]).selectedFileIndexes, [0, 1])
+})
+
+ok('normalized runtime proofs preserve catalog sibling format and year for mixed bundles', () => {
+  const target = tgt({ anilistId: 123, anidbAid: 456, titles: ['Example Saga'], rawSearchTitles: ['Example Saga'],
+    nextEpisode: 1, seasonHint: 1, format: 'TV', relatedTitles: [
+      { id: 124, titles: ['Example Saga Voyage'], format: 'movie', year: '2020' },
+      { id: 125, titles: ['Unknown'], format: 'invalid', year: null }
+    ] })
+  const candidate = { title: 'Example Saga (S01 + Movie)', infoHash: 'a'.repeat(40) }
+  const manifest = { infoHash: candidate.infoHash, name: candidate.title, files: [
+    { path: `${candidate.title}/Example Saga S01E01.mkv`, length: 1000 },
+    { path: `${candidate.title}/Example Saga Voyage (2020).mkv`, length: 1000 }
+  ] }
+  const proof = normalizeSeasonalRuntimeProof(seasonalRuntimeProofForCandidate(target, candidate), target)
+  assert.equal(proof.target.anidbAid, 456)
+  for (const anidbAid of [null, 0, -1, 1.5, '456', Number.MAX_SAFE_INTEGER + 1]) {
+    assert.equal(seasonalRuntimeProofForCandidate({ ...target, anidbAid }, candidate).target.anidbAid, undefined)
+  }
+  assert.deepEqual(proof.target.relatedTitles[0], { id: 124, titles: ['Example Saga Voyage'], format: 'MOVIE', year: 2020 })
+  assert.deepEqual(proof.target.relatedTitles[1], { id: 125, titles: ['Unknown'] })
+  const original = { ...target, relatedTitles: [{ ...target.relatedTitles[0], format: 'MOVIE', year: 2020 }] }
+  assert.equal(verifyBenchmarkTorrentManifest(candidate, original, manifest, { selectedFileIndexes: [0] }).verdict, 'verified')
+  assert.equal(verifyBenchmarkTorrentManifest(proof.candidate, proof.target, manifest, { selectedFileIndexes: [0] }).verdict, 'verified')
+  assert.notEqual(verifyBenchmarkTorrentManifest(proof.candidate, proof.target, manifest, { selectedFileIndexes: [1] }).verdict, 'verified')
+})
+
+ok('ordinary delivery separates numbered interviews and alternate-cut partitions from episode numbers', () => {
+  const paths = ['[CBM]_Example_Saga_English_Interview_1__[HEVC_480p].mkv',
+    'Interviews/Example Saga - 01.mkv', "Director’s Cut/Example Saga - 01.mkv",
+    'Shin Henshuu-ban/Example Saga - EP01.mkv', 'Re-Edited/Example Saga - 01.mkv',
+    'Example Saga - 01.mkv', 'Example Saga - 01 - The Interview.mkv']
+  for (const seasonHint of [undefined, 1]) {
+    assert.deepEqual(seasonalWantedFileSelection(paths, [1], { seasonHint }).selectedFileIndexes, [5, 6])
+    assert.deepEqual(seasonalWantedFileSelection([paths[1]], [1], { seasonHint, targetTitles: ['Example Interviews'] }).selectedFileIndexes, [0])
+    assert.deepEqual(seasonalWantedFileSelection([paths[2]], [1], { seasonHint, targetTitles: ["Example Saga Director’s Cut"] }).selectedFileIndexes, [0])
+  }
+  assert.deepEqual(seasonalWantedFileSelection([paths[1]], [1], { extrasTarget: true }).selectedFileIndexes, [0])
+})
+
+ok('numbered omake, picture dramas and extras cannot become ordinary episode one', () => {
+  const paths = ['[Group]_Example_R2_Omake_1_[1080p].mkv',
+    '[Group]_Example_R2_Picture_Drama_-_09_-_Episode_25.01_[1080p].mkv',
+    '[Group]_Example_-_Extra_01_-_Clean_Opening_[1080p].mkv',
+    '[Group]_Example_-_Extra_02_-_Ending_1_[1080p].mkv',
+    '[Group]_Example_-_01_-_Dog_&_Chainsaw_[1080p].mkv']
+  assert.deepEqual(seasonalWantedFileSelection(paths, [1], { seasonHint: 1 }).selectedFileIndexes, [4])
+  assert.deepEqual(seasonalWantedFileSelection([paths[0]], [1], { extrasTarget: true }).selectedFileIndexes, [0])
+  assert.deepEqual(seasonalWantedFileSelection([paths[0]], [1], { targetTitles: ['Example Omake'] }).selectedFileIndexes, [0])
+  assert.deepEqual(seasonalWantedFileSelection(['Example - 01 - Extra 01.mkv'], [1]).selectedFileIndexes, [0])
+})
+
+ok('standalone E episode markers select the intended file without reading codecs', () => {
+  const paths = ['[Group] Example - E01 [1080p].mkv', '[Group] Example - E02 [1080p].mkv',
+    '[Group] Example - HEVC1080p.mkv', '[Group] Example - E01080p.mkv']
+  assert.deepEqual(seasonalWantedFileSelection(paths, [1]).selectedFileIndexes, [0])
+  assert.equal(explicitEpisodeFromTitle('Example - E01.5.mkv'), null)
+})
+
+ok('a mixed root season-plus-OVA list does not classify the normal episode as an extra', () => {
+  const root = 'Example Saga (Season 01 + OVA)'
+  const target = tgt({ anilistId: 1, nextEpisode: 1, format: 'TV', seasonHint: 1,
+    titles: ['Example Saga'], rawSearchTitles: ['Example Saga'],
+    relatedTitles: [{ id: 2, format: 'OVA', titles: ['Example Saga OVA'] }] })
+  const manifest = { infoHash: 'a'.repeat(40), name: root, files: [
+    { path: `${root}/Example Saga S01E01.mkv`, length: 1000 },
+    { path: `${root}/OVA/Example Saga OVA - 01.mkv`, length: 1000 }
+  ] }
+  const delivery = seasonalManifestDeliverySelection(target, root, manifest, { resolvedEpisode: 1 })
+  assert.deepEqual(delivery.selectedFileIndexes, [0])
+  assert.equal(delivery.wholePackFallback, false)
+  assert.deepEqual(seasonalWantedFileSelection([`${root}/OVA/Example Saga - 01.mkv`], [1]).selectedFileIndexes, [])
+  assert.deepEqual(seasonalWantedFileSelection([`${root}/Example Saga OVA - 01.mkv`], [1]).selectedFileIndexes, [])
+  assert.deepEqual(seasonalWantedFileSelection(['Example Saga (Season 01 + OVA + Unknown)/Example Saga - 01.mkv'], [1]).selectedFileIndexes, [])
+})
+
+ok('hexadecimal group labels cannot outrank the actual episode marker', () => {
+  const path = '[0x539] Example Saga/[0x539] Example Saga - 01 [1080p].mkv'
+  assert.deepEqual(episodesFromFileName(path), [1])
+  assert.deepEqual(explicitEpisodesFromTitle('[0x539] Example Saga - 01-02 [1080p]'), [1, 2])
+  assert.equal(explicitEpisodeFromTitle('[0x539] Example Saga - 01 [1080p]').episode, 1)
+  assert.deepEqual(explicitEpisodesFromTitle('Example Saga 01x12-13.mkv'), [12, 13])
+  assert.deepEqual(explicitEpisodeFromTitle('Example Saga 0x01.mkv'), { season: 0, episode: 1 })
+  assert.deepEqual(explicitEpisodesFromTitle('[S01E02] Example Saga.mkv'), [2])
+  assert.deepEqual(seasonalWantedFileSelection([path], [1]).selectedFileIndexes, [0])
+})
+
+ok('unbracketed root extra lists preserve explicit ordinary season files only', () => {
+  for (const root of ['Example Saga S1 + S2 + OVA + Movie [BD 1080p]', 'Example Saga (2008) + OVA [BD 1080p]']) {
+    assert.deepEqual(episodesFromFileName(`${root}/Example Saga S01E01.mkv`), [1])
+    assert.deepEqual(episodesFromFileName(`${root}/OVA/Example Saga S01E01.mkv`), [])
+    assert.deepEqual(episodesFromFileName(`${root}/Example Saga OVA S01E01.mkv`), [])
+  }
+  for (const root of ['Example Saga + OVA + Unknown', 'Example Saga (OVA + Unknown)', 'Example Saga OVA + Movie']) {
+    assert.deepEqual(episodesFromFileName(`${root}/Example Saga S01E01.mkv`), [])
+  }
+  assert.deepEqual(episodesFromFileName('Example Saga + OVA [BD]/Example Saga - 01.mkv'), [])
+  assert.deepEqual(episodesFromFileName('Example Saga + OVA/Example Saga S00E01.mkv'), [])
+  const title = 'Example Saga (2008) + OVA'
+  const target = tgt({ anilistId: 1, year: 2008, nextEpisode: 1, format: 'TV', seasonHint: 1,
+    titles: ['Example Saga'], rawSearchTitles: ['Example Saga'],
+    relatedTitles: [{ id: 2, format: 'OVA', titles: ['Example Saga OVA'] }] })
+  const manifest = { infoHash: 'a'.repeat(40), name: title, files: [
+    { path: `${title}/Example Saga S01E01.mkv`, length: 1000 },
+    { path: `${title}/OVA/Example Saga OVA - 01.mkv`, length: 1000 }
+  ] }
+  const delivery = seasonalManifestDeliverySelection(target, title, manifest, { resolvedEpisode: 1 })
+  assert.deepEqual(seasonalWantedFileSelection(manifest.files.map(file => file.path), [1], { seasonHint: 1 }).selectedFileIndexes, [0])
+  // Parsing an ordinary episode is not permission to waive unresolved bundle identity.
+  assert.deepEqual(delivery.selectedFileIndexes, [])
+  assert.equal(delivery.wholePackFallback, false)
+})
+
+ok('ordinary delivery excludes dedicated credits directories without inventing a season', () => {
+  const credits = ['NC/NCED/01 - Wind.mkv', 'NC/NCOP/01 - R★O★C★K★S.mkv',
+    'OP/Show - 01.mkv', 'ED/Show - 01.mkv']
+  const files = [...credits, 'Show/Show - 01.mkv', 'Show/Show - 01 - OP Hero.mkv']
+  for (const seasonHint of [undefined, 1]) {
+    assert.deepEqual(seasonalWantedFileSelection(files, [1], { seasonHint }).selectedFileIndexes, [4, 5])
+    assert.deepEqual(seasonalWantedFileSelection(['OP/Show - 01.mkv'], [1],
+      { seasonHint, targetTitles: ['OP'] }).selectedFileIndexes, [0])
+  }
+  assert.deepEqual(seasonalWantedFileSelection(['OP/Show - 01.mkv'], [1],
+    { extrasTarget: true }).selectedFileIndexes, [0])
+})
+
+await okAsync('alternate TV cuts cannot borrow the original series catalog identity', async () => {
+  const target = tgt({ titles: ['Re:Zero kara Hajimeru Isekai Seikatsu'],
+    rawSearchTitles: ['Re:Zero kara Hajimeru Isekai Seikatsu'], format: 'TV',
+    nextEpisode: 1, latestAired: 25, seasonHint: 1 })
+  for (const label of ["Director's Cut", 'Director’s Cut', 'Directors.Cut', 'Re-Edit', 'Shin Henshuu-ban']) {
+    const title = `[Group] Re:Zero kara Hajimeru Isekai Seikatsu S01 ${label} 01 [1080p]`
+    const parsed = await parseReleaseTitle(title)
+    for (const seadex of [false, true]) {
+      const result = await resolveReleaseToTarget(parsed, target, { releaseTitle: title, seadex })
+      assert.equal(result.ok, false, title)
+      if (seadex) assert.equal(result.reason, 'alternate_cut', title)
+    }
+    const own = { ...target, titles: [`Re:Zero kara Hajimeru Isekai Seikatsu ${label}`] }
+    assert.notEqual((await resolveReleaseToTarget(parsed, own, { releaseTitle: title, seadex: true })).reason, 'alternate_cut')
+  }
+  for (const title of [
+    '[Directors Cut Subs] Re:Zero kara Hajimeru Isekai Seikatsu S01E01 [1080p]',
+    '[Group] Re:Zero kara Hajimeru Isekai Seikatsu S01 (Original Version + Director\'s Cut) [1080p]',
+    '[Group] Re:Zero kara Hajimeru Isekai Seikatsu S01 (Director\'s Cut + Broadcast Version) [1080p]'
+  ]) assert.notEqual((await resolveReleaseToTarget(await parseReleaseTitle(title), target,
+    { releaseTitle: title, seadex: true })).reason, 'alternate_cut', title)
 })
 
 console.log(`\n${passed} assertions passed`)
