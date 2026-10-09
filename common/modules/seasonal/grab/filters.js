@@ -69,7 +69,9 @@ function isEpisodicMovieParentOnly (releaseTitle, parsed, target) {
  * @param {string} title
  */
 function isOvaOrSpecialReleaseTitle (title) {
-  const t = String(title || '')
+  // Underscore-era names (`[G]_Show_OVA_-_01_[DVD]`) spell every space as `_`, which is a
+  // word character to `\b` — read as written, no marker below could ever match them.
+  const t = String(title || '').replace(/_/g, ' ')
   if (/\bBonus\s+Stage\b/i.test(t)) return true
   if (/\b(?:OVA|ONA|OAD)\s*-?\s*\d{1,2}\b/i.test(t)) return true
   if (/\b(?:OVA|ONA|OAD)\d{1,2}\b/i.test(t)) return true
@@ -208,9 +210,17 @@ export function acceptCandidate (item, parsed, target, settings, ledgerFlags = {
   if (isEpisodicMovieParentOnly(releaseTitle, parsed, target)) {
     return { ok: false, reason: 'wrong_episode' }
   }
+  // Same marker words whether the row spells its spaces as spaces or as underscores — but
+  // the film-word exception is read in the spelling the OVA marker was found in. A spaced
+  // `OVA` row is answered by a spaced `Movie`/`Film`, never by an underscore-glued tag
+  // (`[BD Film_Grain]`, `[Movie_Subs]`), so reading `_` as a space never lets a row past
+  // this veto that the raw spelling refused.
+  const extraMarkerTitle = /\b(?:OAV|OVA|OAD)\b/i.test(releaseTitle)
+    ? releaseTitle
+    : String(releaseTitle).replace(/_/g, ' ')
   if (String(target?.format || '').toUpperCase() === 'MOVIE' &&
-      /\b(?:OAV|OVA|OAD)\b/i.test(releaseTitle) &&
-      !/\b(?:movies?|films?)\b/i.test(releaseTitle) &&
+      /\b(?:OAV|OVA|OAD)\b/i.test(extraMarkerTitle) &&
+      !/\b(?:movies?|films?)\b/i.test(extraMarkerTitle) &&
       ![...(target?.titles || []), ...(target?.rawSearchTitles || []), target?.title]
         .some(alias => /\b(?:OAV|OVA|OAD)\b/i.test(String(alias || '')))) {
     // A bare extra-work label cannot satisfy a film target. Reject it before

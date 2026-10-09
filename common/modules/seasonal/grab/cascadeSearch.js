@@ -967,6 +967,44 @@ export function markEpisodeAddressed (items, target, episode) {
 }
 
 /**
+ * AnimeTosho's title route, asked once both id routes came back empty.
+ *
+ * The first request names the episode, the way it always has. When that finds nothing, one
+ * more asks for the title alone. A finished show's releases are mostly batches that carry no
+ * episode number, and AnimeTosho sometimes files them under a related entry's AniDB id —
+ * the Comic Party Revolution TV batches sit under the 2003 OVA's aid 1225, not the TV
+ * series' 3068 — so neither our own id nor `title 01` reaches them, while the bare title
+ * does, and resolves through that other id's listing. Those rows are leads like any other
+ * title-search row: nothing marks them episode-addressed, and the usual identity checks
+ * decide them.
+ *
+ * Only the episode-qualified answer may teach the target an AniDB id. A series-wide title
+ * search is exactly where a related entry's id wins the vote, and writing that into the
+ * target would send every id-addressed host after the wrong work.
+ *
+ * @param {import('./types.js').GrabTarget} target
+ * @param {number | undefined} ep
+ * @param {{ deadlineAt?: number, onResponse?: (response: any) => any }} [opts]
+ * @returns {Promise<import('./types.js').NyaaItem[]>}
+ */
+export async function fetchAnimetoshoTitleRoute (target, ep, opts = {}) {
+  const deadlineExpired = () => Number.isFinite(opts.deadlineAt) && Date.now() >= opts.deadlineAt
+  const settle = opts.onResponse || ((response) => response)
+  const title = titleQueries(target)[0]
+  if (!title) return []
+  const byTitle = await SEASONAL.searchAnimetosho({ title, episode: ep, deadlineAt: opts.deadlineAt }).then(settle)
+  // The title search reads the AniDB anime id off its own results and answers through
+  // the id path. Recording it means the hosts that were skipped for want of an aid can
+  // use it, rather than each rediscovering the mapping ani.zip did not have.
+  if (byTitle?.anidbAid && !target.anidbAid) target.anidbAid = byTitle.anidbAid
+  if (byTitle?.items?.length) return byTitle.items
+  if (ep == null || deadlineExpired()) return []
+  const seriesWide = await SEASONAL.searchAnimetosho({ title, deadlineAt: opts.deadlineAt }).then(settle)
+  if (deadlineExpired()) return []
+  return seriesWide?.items || []
+}
+
+/**
  * @param {import('./nsfwHosts.js').HostId} host
  * @param {import('./types.js').GrabTarget} target
  * @param {any} ctx
@@ -1045,15 +1083,12 @@ async function fetchHost (host, target, ctx) {
       if (deadlineExpired()) return []
 
       // Only when both id routes came back empty is there anything left for a title search
-      // to add. Reached when the show has no AniDB mapping at all.
-      const title = titleQueries(target)[0]
-      if (!title) return []
-      const byTitle = await SEASONAL.searchAnimetosho({ title, episode: ep, deadlineAt: ctx.deadlineAt }).then(keepPartial('title'))
-      // The title search reads the AniDB anime id off its own results and answers through
-      // the id path. Recording it means the hosts that were skipped for want of an aid can
-      // use it, rather than each rediscovering the mapping ani.zip did not have.
-      if (byTitle?.anidbAid && !target.anidbAid) target.anidbAid = byTitle.anidbAid
-      return byTitle?.items || []
+      // to add. Reached when the show has no AniDB mapping at all, or when AnimeTosho filed
+      // its releases under a different anime id than ours.
+      return fetchAnimetoshoTitleRoute(target, ep, {
+        deadlineAt: ctx.deadlineAt,
+        onResponse: keepPartial('title')
+      })
     }
     case 'torrentio': {
       const ep = ctx.ep || target.nextEpisode

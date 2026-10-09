@@ -76,6 +76,7 @@ export function mapTsukihimeTorrent (row) {
   if (!title && !btih) return null
   const group = row.group?.name || row.release_group || ''
   const nzbUrl = row.nzb_url ? String(row.nzb_url) : undefined
+  const nyaaUrl = tsukihimeNyaaViewUrl(row)
   return {
     title: title || btih,
     link: btih ? `magnet:?xt=urn:btih:${btih}` : String(row.link || ''),
@@ -88,9 +89,35 @@ export function mapTsukihimeTorrent (row) {
     size: row.totalsize != null ? String(row.totalsize) : String(row.size || ''),
     kind: 'torrent',
     nzbUrl,
+    ...(nyaaUrl ? { nyaaUrl } : {}),
     host: 'tsukihime',
     releaseGroup: String(group)
   }
+}
+
+/**
+ * The Nyaa (or sukebei) listing a TsukiHime row mirrors, when the row names one.
+ *
+ * TsukiHime answers with a magnet, and a magnet's metadata has to come from peers — for an
+ * old, thinly seeded release that wait is where inspection times out. Most rows also carry
+ * `nyaa_id` (or `sukebei_id`), and that listing's `/download/<id>.torrent` serves the same
+ * metadata over HTTP. The view URL is what the metadata path already turns into that
+ * download (`directTorrentMetadataUrls`), and it is never trusted blindly: the bytes are
+ * parsed and must carry this row's info hash before anything is staged.
+ *
+ * @param {any} row
+ * @returns {string}
+ */
+function tsukihimeNyaaViewUrl (row) {
+  const id = (/** @type {unknown} */ value) => {
+    const n = Number(value)
+    return Number.isSafeInteger(n) && n > 0 ? n : null
+  }
+  const nyaa = id(row?.nyaa_id)
+  if (nyaa) return `https://nyaa.si/view/${nyaa}`
+  const sukebei = id(row?.sukebei_id)
+  if (sukebei) return `https://sukebei.nyaa.si/view/${sukebei}`
+  return ''
 }
 
 /**
@@ -106,8 +133,11 @@ export function expandTsukihimeRows (rows) {
     out.push(it)
     // Only emit NZB when we have a real NZB URL (has_nzb alone is not enough)
     if (it.nzbUrl) {
+      // The Nyaa listing names the torrent, not the NZB — it does not come along.
+      const nzb = { ...it }
+      delete nzb.nyaaUrl
       out.push({
-        ...it,
+        ...nzb,
         kind: 'nzb',
         link: it.nzbUrl,
         guid: `nzb:${it.guid}`,

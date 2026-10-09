@@ -111,6 +111,8 @@
  * @property {'torrent' | 'nzb'} [kind]
  * @property {string} [nzbUrl]
  * @property {string} [toshoUrl] AnimeTosho listing page — carries third-party mirror links
+ * @property {string} [nyaaUrl] Nyaa / sukebei listing page of the same swarm, from an index
+ *   that mirrors it (SeaDex, TsukiHime). Names a direct `.torrent` endpoint for metadata.
  * @property {boolean} [seadex]
  * @property {boolean} [seadexBest]
  * @property {number} [sourceAnilistId] AniList ID used by an ID-addressed source such as SeaDex.
