@@ -47,3 +47,60 @@ measured end-to-end speedup under live network contention. The artifact is
 `.local/tv-remediation-2026-09-09/extended-overlap-ab-2026-09-25-v1.json`.
 Seasonal, AutoGrab delivery, benchmark report, and focused scheduling tests
 passed after the change.
+
+## Warm replay workers for the unresolved queue (9 October)
+
+`benchmark-unresolved-run.mjs` used to spawn one Node process per ledger row. Profiling
+(sample of 60 non-holdout `faulty_match_verification` rows) showed about 61% of row wall time
+was per-process overhead: Node start and hook registration, importing the matcher graph,
+and exit. Only about 39% was the replay itself.
+
+The runner now keeps one warm worker per concurrency slot
+(`scripts/tv-selection-replay-worker.mjs`). Each worker imports the graph once and replays
+rows one at a time through the same `replayRoster` function the CLI runs. It writes the same
+`replay.json`, journal, `stdout.log` and `stderr.log` that a fresh process would.
+`--per-process` restores the old executor. The manifest identity records `executor` so a run
+cannot be resumed under the other one.
+
+Exactness rules:
+
+- The one real difference is Anitomy. A fresh process boots its WASM on the first parse, and
+  Emscripten first tries the replay's blocked `fetch` for the `.wasm` file. That attempt
+  counts toward `blockedRequests` on any row that parses at all. The worker boots Anitomy
+  once, uncounted, outside any row. A resolve hook that only the worker registers maps
+  `anitomyscript` to `scripts/anitomyscript-counting-shim.mjs`, and each row adds back 1 if
+  it made a parse that would have booted the WASM. Every other row field comes straight from
+  the replay.
+- Any row the worker cannot vouch for is replayed in its own process from a cleaned
+  directory. This covers a throw out of `replayRoster`, an uncaught error or rejection, a
+  process warning, a crash, or OOM.
+- A row that writes to stderr is also re-run in its own process. If that process's stderr
+  differs, warm mode is switched off for the rest of the run. Output outside a job switches
+  it off too.
+- A timeout kills the worker, so the close code and signal match a killed replay process.
+- Workers are recycled after 200 rows or 450 MB of heap.
+- `SHIRU_WORKER_SELFCHECK=1` replays every 20th warm row in its own process under
+  `<out>/selfcheck` and stops the run on any difference other than timing.
+
+Validation used the same normalisation as the profiling `compare.mjs`. Only timestamps,
+temp paths, elapsed times, pids and code-identity hashes are dropped; every verdict, reason,
+hash, title, attempt, file index, availability count and `blockedRequests` must match. All
+of the following were identical:
+
+- sample-60 against the unmodified 51e0b46b baseline at concurrency 1, 2 and 4;
+- the same 60 rows pushed through a single worker in forward, reverse and two shuffled
+  orders;
+- a SELFCHECK run (60 warm rows, 0 fallbacks, 3 in-run process comparisons);
+- a separate 300-row non-holdout sample at concurrency 4, with both warm runs matching both
+  old runs.
+
+Interleaved timings (ABBA order, medians, on a shared machine with the live replay running):
+
+| Sample | Old | Warm | Speedup |
+|---|---|---|---|
+| 60 rows, concurrency 2 | 559.9 s (6.4 rows/min) | 75.6 s (47.7 rows/min) | 7.4x |
+| 300 rows, concurrency 4 | 1,484 s (12.1 rows/min) | 157.6 s (115 rows/min) | 9.4x |
+
+Warm concurrency sweep on 60 rows (two runs each): c1 137.6 s, c2 72.8 s, c4 44.8 s.
+Concurrency 4 is the best setting. At the 300-row rate, the 5,380-row queue drops from
+about 7.4 h to about 47 min, though the absolute figures depend heavily on machine load.

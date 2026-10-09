@@ -5,6 +5,7 @@ import path from 'node:path'
 import { createHash } from 'node:crypto'
 import { spawn } from 'node:child_process'
 import { fileURLToPath, pathToFileURL } from 'node:url'
+import { isDeepStrictEqual } from 'node:util'
 const here = path.dirname(fileURLToPath(import.meta.url))
 const sha = value => createHash('sha256').update(value).digest('hex')
 const read = file => JSON.parse(fs.readFileSync(file, 'utf8'))
@@ -36,10 +37,10 @@ export function sourceSeal(workspace) {
 }
 function args(argv) {
  const out={workspace:path.resolve(here,'..'),timeoutMs:180000,concurrency:2}
- for(let i=0;i<argv.length;i++){const a=argv[i];if(['--resume','--dry-run'].includes(a))out[a.slice(2)]=true
+ for(let i=0;i<argv.length;i++){const a=argv[i];if(['--resume','--dry-run','--per-process'].includes(a))out[a.slice(2)]=true
  else if(['--ledger','--out','--workspace','--timeout-ms','--concurrency','--ids-file'].includes(a)){const v=argv[++i];if(!v||v.startsWith('--'))throw new Error('missing_argument:'+a);out[a.slice(2)]=v}
  else throw new Error('unknown_argument:'+a)}
- if(!out.ledger||!out.out)throw new Error('Usage: node scripts/benchmark-unresolved-run.mjs --ledger <ledger.json> --out <new-directory> [--resume] [--dry-run] [--timeout-ms 180000] [--concurrency 2]')
+ if(!out.ledger||!out.out)throw new Error('Usage: node scripts/benchmark-unresolved-run.mjs --ledger <ledger.json> --out <new-directory> [--resume] [--dry-run] [--timeout-ms 180000] [--concurrency 2] [--per-process]')
  out.workspace=path.resolve(out.workspace);out.ledger=path.resolve(out.ledger);out.out=path.resolve(out.out);out.timeoutMs=Number(out['timeout-ms']||out.timeoutMs);out.concurrency=Number(out.concurrency)
  if(!Number.isSafeInteger(out.timeoutMs)||out.timeoutMs<100||!Number.isSafeInteger(out.concurrency)||out.concurrency<1||out.concurrency>4)throw new Error('invalid_limits')
  return out
@@ -57,7 +58,9 @@ export async function run(argv) {
  fs.writeFileSync(lock,JSON.stringify({pid:process.pid,startedAt:new Date().toISOString()}),{flag:'wx'});owned=true
  try {
  const seal=sourceSeal(opts.workspace),replay=path.join(opts.workspace,'scripts/tv-selection-replay.mjs'),hook=path.join(opts.workspace,'scripts/shiru-node-hooks.mjs')
- const identity={version:'unresolved-retained-run-v1',diagnosticOnly:true,ledgerSha256:sha(ledgerBytes),planSha256:sha(JSON.stringify(plan)),fullQueueCount,sourceSha256:seal.sha256,runnerSha256:sha(fs.readFileSync(fileURLToPath(import.meta.url))),replaySha256:sha(fs.readFileSync(replay)),workspace:opts.workspace,timeoutMs:opts.timeoutMs,concurrency:opts.concurrency}
+ // Rows replay in warm workers unless --per-process is given or the workspace has no worker.
+ const warmScript=path.join(opts.workspace,'scripts/tv-selection-replay-worker.mjs'),warmEnabled=!opts['per-process']&&fs.existsSync(warmScript)
+ const identity={version:'unresolved-retained-run-v1',diagnosticOnly:true,ledgerSha256:sha(ledgerBytes),planSha256:sha(JSON.stringify(plan)),fullQueueCount,sourceSha256:seal.sha256,runnerSha256:sha(fs.readFileSync(fileURLToPath(import.meta.url))),replaySha256:sha(fs.readFileSync(replay)),workspace:opts.workspace,timeoutMs:opts.timeoutMs,concurrency:opts.concurrency,executor:warmEnabled?'warm-worker-v1':'process-per-row'}
  const manifest=path.join(opts.out,'manifest.json'),resultDir=path.join(opts.out,'rows'),workDir=path.join(opts.out,'work')
  if(fs.existsSync(manifest)){if(!opts.resume)throw new Error('existing_run_requires_resume');if(JSON.stringify(read(manifest).identity)!==JSON.stringify(identity))throw new Error('resume_inputs_changed')}
  else{if(opts.resume)throw new Error('resume_manifest_missing');atomic(manifest,{identity,createdAt:new Date().toISOString(),plan,sourceFiles:seal.files})}
@@ -74,7 +77,82 @@ export async function run(argv) {
  const summary={diagnosticOnly:true,certified:false,state,pid:process.pid,total:plan.length,completed:results.size,active,pending:plan.length-results.size,elapsedMs:Date.now()-started,counts,updatedAt:new Date().toISOString()};atomic(path.join(opts.out,'progress.json'),summary);return summary}
  const timer=setInterval(()=>{try{console.log(JSON.stringify(progress(stop?'stopping':'running')))}catch(error){progressError=error;interrupt()}},15000)
  const interrupt=()=>{stop=true;for(const child of children)child.kill()};process.once('SIGINT',interrupt);process.once('SIGTERM',interrupt)
- async function execute(entry){const result={malId:entry.malId,id:entry.id,diagnosticOnly:true,certified:false,identitySha256:sha(JSON.stringify(identity)),evidence:entry.evidence,startedAt:new Date().toISOString()}
+ const childArgs=['--max-old-space-size=768','--import',pathToFileURL(hook).href,'--experimental-default-type=module']
+ const replayArgs=(roster,output)=>[opts.workspace,roster,output,'1/1','--all-formats','--validate-raw-metadata']
+ function perProcess(dir,roster,output){return new Promise(resolve=>{const stdout=fs.openSync(path.join(dir,'stdout.log'),'w'),stderr=fs.openSync(path.join(dir,'stderr.log'),'w');let timeout=false,done=false
+ const child=spawn(process.execPath,[...childArgs,replay,...replayArgs(roster,output)],{cwd:opts.workspace,windowsHide:true,stdio:['ignore',stdout,stderr]});children.add(child)
+ const kill=setTimeout(()=>{timeout=true;child.kill()},opts.timeoutMs)
+ const finish=value=>{if(done)return;done=true;clearTimeout(kill);children.delete(child);fs.closeSync(stdout);fs.closeSync(stderr);resolve(value)}
+ child.once('error',e=>finish({error:e.message}));child.once('close',(code,signal)=>finish({code,signal,timeout}))})}
+ const warm=createWarmPool()
+ /**
+  * Warm workers (tv-selection-replay-worker.mjs), one per concurrency slot, each replaying
+  * one row at a time and writing the files a fresh replay process would. Process startup and
+  * module loading used to cost more than most rows, so a worker pays them once.
+  *
+  * A row comes out of a worker only on the clean path: the job finished, nothing faulted and
+  * nothing was printed outside it. Anything else (a throw, a crash, a process warning) clears
+  * the row's partial files and replays it in its own process, today's path, so its outcome
+  * is whatever that process gives. A timeout kills the worker, which closes the same way a
+  * killed replay process does. Rows that wrote to stderr are re-run per process too, and if
+  * that output differs the warm path is switched off for the rest of the run.
+  * SHIRU_WORKER_SELFCHECK=1 also replays every 20th warm row in its own process under
+  * <out>/selfcheck and stops the run if anything but timing differs.
+  */
+ function createWarmPool(){
+ const RECYCLE_ROWS=200,RECYCLE_HEAP=450*1024*1024,START_FAILURES=2,LOGS=['replay.json','replay.json.rows.ndjson','stdout.log','stderr.log']
+ const pool={enabled:warmEnabled,selfcheck:process.env.SHIRU_WORKER_SELFCHECK==='1',fatal:null,stats:{workersStarted:0,warmRows:0,fallbackRows:0,timeouts:0,selfchecked:0,disabled:null},slots:Array.from({length:opts.concurrency},()=>({worker:null,failures:0}))}
+ const quiet=out=>!out||(!out.stdout&&!out.stderr)
+ const disable=reason=>{if(pool.enabled){pool.enabled=false;pool.stats.disabled=reason;console.error(JSON.stringify({warmWorkersDisabled:reason}))}}
+ function start(){const child=spawn(process.execPath,[...childArgs,warmScript,opts.workspace],{cwd:opts.workspace,windowsHide:true,stdio:['ignore','pipe','pipe','ipc']});children.add(child);pool.stats.workersStarted++
+ const w={child,rows:0,listener:null,closed:null,diagnostic:''},note=d=>{w.diagnostic=(w.diagnostic+d).slice(-4000)}
+ child.stdout.on('data',note);child.stderr.on('data',note)
+ w.ready=new Promise(resolve=>{child.on('message',m=>{if(m?.type==='ready'){if(m.ok!==true)note(String(m.error));resolve(m.ok===true&&quiet(m.idleOutput))}else if(m?.type==='done')w.listener?.(m)})
+ const gone=(code,signal)=>{if(w.closed)return;w.closed={code,signal};children.delete(child);resolve(false);w.listener?.({type:'closed',code,signal})}
+ child.once('error',e=>{note(String(e?.message));gone(null,null)});child.once('close',gone)})
+ return w}
+ function retire(slot){const w=slot.worker;slot.worker=null;if(!w||w.closed)return;try{w.child.disconnect()}catch{};setTimeout(()=>{if(!w.closed)w.child.kill()},5000).unref()}
+ function job(w,argv){return new Promise(resolve=>{let timedOut=false
+ const kill=setTimeout(()=>{timedOut=true;pool.stats.timeouts++;w.child.kill()},opts.timeoutMs)
+ w.listener=m=>{if(timedOut&&m.type!=='closed')return;clearTimeout(kill);w.listener=null;resolve({...m,timeout:timedOut})}
+ if(w.closed)return w.listener({type:'closed',...w.closed})
+ try{w.child.send({type:'job',argv},e=>{if(e)w.child.kill()})}catch{w.child.kill()}})}
+ const clear=dir=>{for(const name of LOGS)try{fs.unlinkSync(path.join(dir,name))}catch(e){if(e.code!=='ENOENT')throw e}}
+ const fallback=async(dir,roster,output)=>{clear(dir);pool.stats.fallbackRows++;return perProcess(dir,roster,output)}
+ const stdoutLines=file=>fs.readFileSync(file,'utf8').split('\n').filter(Boolean).map(line=>{try{const {output,elapsedMs,...rest}=JSON.parse(line);return rest}catch{return line}})
+ async function selfcheck(malId,dir,roster){const base=path.join(opts.out,'selfcheck');fs.mkdirSync(base,{recursive:true})
+ const other=fs.mkdtempSync(path.join(base,malId+'-')),otherRoster=path.join(other,'roster.json');fs.copyFileSync(roster,otherRoster)
+ const child=await perProcess(other,otherRoster,path.join(other,'replay.json'));pool.stats.selfchecked++
+ const report=d=>{const {elapsedMs,...rest}=read(path.join(d,'replay.json'));return rest}
+ const same=isDeepStrictEqual(child,{code:0,signal:null,timeout:false})&&isDeepStrictEqual(report(dir),report(other))
+ &&fs.readFileSync(path.join(dir,'replay.json.rows.ndjson'),'utf8')===fs.readFileSync(path.join(other,'replay.json.rows.ndjson'),'utf8')
+ &&isDeepStrictEqual(stdoutLines(path.join(dir,'stdout.log')),stdoutLines(path.join(other,'stdout.log')))
+ &&fs.readFileSync(path.join(dir,'stderr.log')).equals(fs.readFileSync(path.join(other,'stderr.log')))
+ if(!same){pool.fatal=new Error('warm_worker_selfcheck_mismatch:'+malId+':'+other);interrupt()}}
+ /** @returns {Promise<object|null>} the child result, or null when the row must be replayed in its own process. */
+ async function execute(slotIndex,malId,dir,roster,output){
+ if(!pool.enabled||stop)return null
+ const slot=pool.slots[slotIndex]
+ if(!slot.worker){if(slot.failures>=START_FAILURES)return null;slot.worker=start()}
+ const w=slot.worker
+ if(!await w.ready){slot.failures++;retire(slot);console.error(JSON.stringify({warmWorkerStartFailed:w.closed||true,diagnostic:w.diagnostic.slice(-1000)}));return null}
+ const m=await job(w,replayArgs(roster,output))
+ if(m.type==='closed'){slot.worker=null
+ if(m.timeout||stop){for(const name of ['stdout.log','stderr.log'])if(!fs.existsSync(path.join(dir,name)))fs.writeFileSync(path.join(dir,name),'');return {code:m.code,signal:m.signal,timeout:m.timeout}}
+ return fallback(dir,roster,output)}
+ w.rows++
+ if(!quiet(m.idleOutput)){disable('worker_output_outside_job');retire(slot);return fallback(dir,roster,output)}
+ if(!m.ok){retire(slot);return fallback(dir,roster,output)}
+ if(w.rows>=RECYCLE_ROWS||m.heapUsed>RECYCLE_HEAP)retire(slot)
+ const stdout=Buffer.from(m.stdout,'base64'),stderr=Buffer.from(m.stderr,'base64')
+ if(stderr.length){const child=await fallback(dir,roster,output);if(!fs.readFileSync(path.join(dir,'stderr.log')).equals(stderr))disable('worker_stderr_differs_from_process');return child}
+ fs.writeFileSync(path.join(dir,'stdout.log'),stdout);fs.writeFileSync(path.join(dir,'stderr.log'),stderr)
+ pool.stats.warmRows++
+ if(pool.selfcheck&&pool.stats.warmRows%20===1)await selfcheck(malId,dir,roster)
+ return {code:0,signal:null,timeout:false}}
+ return {execute,stats:pool.stats,get fatal(){return pool.fatal},close(){for(const slot of pool.slots)retire(slot)}}
+ }
+ async function execute(entry,slotIndex){const result={malId:entry.malId,id:entry.id,diagnosticOnly:true,certified:false,identitySha256:sha(JSON.stringify(identity)),evidence:entry.evidence,startedAt:new Date().toISOString()}
  try {
  if(!entry.id||!entry.file)throw new Error('missing_probe_identity')
  const bytes=fs.readFileSync(entry.file);result.probeSha256=sha(bytes);if(entry.expectedSha256&&entry.expectedSha256!==result.probeSha256)throw new Error('probe_digest_mismatch')
@@ -83,11 +161,7 @@ export async function run(argv) {
  if(!probe.targetSnapshot||!Array.isArray(probe.strictReplay?.cascade?.candidatePool)||!probe.strictReplay?.runtimeCache)throw new Error('retained_replay_inputs_missing')
  const dir=fs.mkdtempSync(path.join(workDir,entry.malId+'-')),roster=path.join(dir,'roster.json'),output=path.join(dir,'replay.json')
  atomic(roster,{rows:[{id:entry.id,format:entry.format,outcome:entry.baseline||'unproven',partition:'unresolved',file:entry.file,sha256:result.probeSha256,sourceDirectory:path.dirname(entry.file)}]})
- const childResult=await new Promise(resolve=>{const stdout=fs.openSync(path.join(dir,'stdout.log'),'w'),stderr=fs.openSync(path.join(dir,'stderr.log'),'w');let timeout=false,done=false
- const child=spawn(process.execPath,['--max-old-space-size=768','--import',pathToFileURL(hook).href,'--experimental-default-type=module',replay,opts.workspace,roster,output,'1/1','--all-formats','--validate-raw-metadata'],{cwd:opts.workspace,windowsHide:true,stdio:['ignore',stdout,stderr]});children.add(child)
- const kill=setTimeout(()=>{timeout=true;child.kill()},opts.timeoutMs)
- const finish=value=>{if(done)return;done=true;clearTimeout(kill);children.delete(child);fs.closeSync(stdout);fs.closeSync(stderr);resolve(value)}
- child.once('error',e=>finish({error:e.message}));child.once('close',(code,signal)=>finish({code,signal,timeout}))})
+ const childResult=await warm.execute(slotIndex,entry.malId,dir,roster,output)||await perProcess(dir,roster,output)
  result.child=childResult;result.artifact=output
  if(stop){result.status='interrupted';result.finishedAt=new Date().toISOString();return result}
  if(childResult.timeout){result.status='timeout';result.finishedAt=new Date().toISOString();return result}
@@ -99,15 +173,18 @@ export async function run(argv) {
  }catch(e){result.status='blocked';result.error=String(e.message).slice(0,500)}
  result.finishedAt=new Date().toISOString();return result}
  try {
- async function worker(){while(!stop&&cursor<plan.length){const entry=plan[cursor++];if(results.has(entry.malId))continue;active++
- const result=await execute(entry);active--;if(result.status==='interrupted')continue
+ async function worker(slotIndex){while(!stop&&cursor<plan.length){const entry=plan[cursor++];if(results.has(entry.malId))continue;active++
+ const result=await execute(entry,slotIndex);active--;if(result.status==='interrupted')continue
  result.checkpointSha256=sha(JSON.stringify(result));atomic(path.join(resultDir,entry.malId+'.json'),result);results.set(entry.malId,result);progress('running')}}
- const workers=await Promise.allSettled(Array.from({length:opts.concurrency},()=>worker().catch(error=>{interrupt();throw error})))
+ const workers=await Promise.allSettled(Array.from({length:opts.concurrency},(_,slotIndex)=>worker(slotIndex).catch(error=>{interrupt();throw error})))
+ warm.close()
  const failure=workers.find(r=>r.status==='rejected');if(failure)throw failure.reason
+ if(warm.fatal)throw warm.fatal
+ if(warmEnabled)console.log(JSON.stringify({warmWorkers:warm.stats}))
  if(progressError)throw progressError
  if(sourceSeal(opts.workspace).sha256!==identity.sourceSha256){progress('invalid_source_changed');throw new Error('source_changed_during_run_results_not_valid')}
  console.log(JSON.stringify(progress(stop?'interrupted':'complete')))
- }finally{clearInterval(timer);process.removeListener('SIGINT',interrupt);process.removeListener('SIGTERM',interrupt)}
+ }finally{warm.close();clearInterval(timer);process.removeListener('SIGINT',interrupt);process.removeListener('SIGTERM',interrupt)}
  }finally{if(owned)fs.unlinkSync(lock)}
 }
 if(process.argv[1]&&path.resolve(process.argv[1])===fileURLToPath(import.meta.url))run(process.argv.slice(2)).catch(e=>{console.error(e.message);process.exitCode=1})
