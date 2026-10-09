@@ -35,7 +35,9 @@ assert.equal(BENCHMARK_FILE_VERIFIER_VERSION, 'strict-file-v25')
 const copyTags = ['Engsub', 'EngSub', 'EngSubs', 'Eng Softsubs', 'Soft Eng Subs', 'Sub only', 'Subs Only', 'SOFTSUBS ENG',
   'English-Sub', 'EN,JP', 'DE,EN,JP', 'ES,EN', 'PT-BR', 'POR-BR', 'Sub Español & English', 'ENG CHI subs',
   'UNCEN', 'uncen', 'Uncensored', 'BD UNCEN 1920x1080 HEVC FLAC', 'DualAudio-Engsub-Uncen',
-  'HD', '20th', 'Weekly', 'weekly', 'Weekly 1080p', 'WEB Weekly', 'US BD, 1080p', 'UK.BD', 'US DVD', 'R1 US DVD',
+  'HD', '20th', 'Weekly', 'weekly', 'Weekly 1080p', 'WEB Weekly', 'US BD, 1080p', 'UK.BD', 'US DVD',
+  // A DVD region is copy provenance only directly beside its disc word (alone or in a run of regions).
+  'R1 US DVD', 'DVD R2', 'R2 BD 1080p', 'R2JP DVD',
   'BD_1080p_x265_ACC', 'Dual Audio_10bit_BD1080p_x265', 'DVDRip 720x480p x265 HEVC AC3x2 2.0x2',
   'BD 1080P X.265 AAC', 'BDRip 1080p HEVC QAAC', '1080p H264 Hi10P TrueHD 5.1', '1080p 60fps',
   'WEB 1080p YT VP9 AAC 2.0', 'R2JP DVD-Remux ENG', 'R2JP DVD-Encode ENG', 'Uncensor', 'Triple Audio', 'ES,EN,RU,CN', 'DVDR-720p-HEVC-AC3', 'Optional Dual Audio', 'Mini-Batch']
@@ -48,6 +50,8 @@ for (const tag of copyTags) {
 for (const tag of ['Other-Work-2', 'Side Story', 'EngSub Side Story', 'Remastered Other Work', 'Kuro', '21st', '20th Anniversary',
   'Remaster', 'Remastered', 'HD Remaster', 'Remaster 1080p', 'Remastered BD 1080p', 'HD Remaster BDRip 1080p', 'US version', 'US Cut', 'UK Edit',
   '20th Anniversary PV', 'Ultimate Batch 2018', 'Weekly Shonen Sunday',
+  // A region away from any disc word can name a cut or a sequel (`Code Geass R2`).
+  'R2 1080p', '1080p R2', 'R2 x264 BD', 'R2JP 1080p', 'US 1080p', 'R2 WEB',
   // Video-grade words are edition claims as often as copy grades (Gundam SEED Destiny HD
   // Remaster is catalogued separately and recorded nowhere in its snapshot), so beside other
   // words they stay identity. Only a bare 2-letter `[HD]` or `[4K]` falls under the key-length rule.
@@ -334,5 +338,59 @@ const remakeSeries = { ...tv, anilistId: 11061, year: 2011, episodes: 148, rawSe
 rejected('[Grp] Example Saga - 01 [1080p].mkv', remakeSeries, 'yearless title on a same-format remake')
 rejected('[Grp] Example Saga (1999) - 01.mkv', remakeSeries, 'original-series year on the remake')
 verified('[Grp] Example Saga (2011) - 01 [1080p].mkv', remakeSeries, 'remake with its own year')
+
+// 6. A bracket word that distinguishes a frozen related title from the target (target title +
+// `R2`, `Kai`, `tri`; `Zoku` + target title) claims that related work in any company and any
+// bracket position, so the copy grammar (DVD regions, `Tri` audio) cannot absorb it. Code Geass
+// R2 has 25 episodes like the first season, so only the bracket separates them.
+const codeGeass = { ...tv, anilistId: 1575, year: 2006, episodes: 25, allowedEpisodes: [1],
+  rawSearchTitles: ['Code Geass: Hangyaku no Lelouch', 'Code Geass: Lelouch of the Rebellion'],
+  titles: ['Code Geass: Hangyaku no Lelouch', 'Code Geass: Lelouch of the Rebellion'],
+  relatedTitles: [{ id: 2904, relationType: 'SEQUEL', format: 'TV', episodes: 25, year: 2008,
+    titles: ['Code Geass: Hangyaku no Lelouch R2', 'Code Geass: Lelouch of the Rebellion R2'] }] }
+for (const tag of ['[R2]', '[R2 1080p]', '[R2 BD 1080p]', '(R2 BDRip 1080p x264 FLAC)', '[R2JP DVD]', '[1080p R2]', '[DVD R2]', '[BD.R2.1080p]']) {
+  flagged(`[Grp] Code Geass - Hangyaku no Lelouch - 01 ${tag}.mkv`, codeGeass, `sequel suffix ${tag}`)
+  flagged(`[Grp] Code Geass - Lelouch of the Rebellion - 01 ${tag}.mkv`, codeGeass, `sequel suffix ${tag} on the English title`)
+}
+rejected('[R2] Code Geass - Hangyaku no Lelouch - 01 [1080p].mkv', codeGeass, 'sequel suffix in the group slot')
+rejected('[Grp] Code Geass - Hangyaku no Lelouch - 01 [R2 BD 1080p] [Grp].mkv', codeGeass, 'sequel suffix before a trailing group')
+// Controls: the first season itself, and a region that is not the sequel's suffix.
+for (const tag of ['[BD 1080p]', '[R1 DVD]', '[R1 US DVD]']) {
+  verified(`[Grp] Code Geass - Hangyaku no Lelouch - 01 ${tag}.mkv`, codeGeass, `first season ${tag}`)
+}
+{
+  const single = name => verifyBenchmarkTorrentManifest({ title: name.replace(/\.mkv$/, ''), infoHash: hash }, codeGeass,
+    { infoHash: hash, name, files: [{ path: name, length: 400e6 }] }, { selectedFileIndexes: [0] })
+  for (const name of ['[Grp] Code Geass - Hangyaku no Lelouch - 01 [R2 BD 1080p].mkv',
+    '[Grp] Code Geass - Hangyaku no Lelouch - 01 (R2 BDRip 1080p x264 FLAC).mkv',
+    '[Grp] Code Geass - Lelouch of the Rebellion - 01 [R2 1080p].mkv', '[Grp] Code Geass - Hangyaku no Lelouch - 01 [R2JP DVD].mkv']) {
+    assert.notEqual(single(name).verdict, 'verified', `single-file sequel suffix ${name}`)
+  }
+  assert.equal(single('[Grp] Code Geass - Hangyaku no Lelouch - 01 [BD 1080p].mkv').verdict, 'verified', 'single-file first season control')
+  const pack = (root, file, folder = root) => verifyBenchmarkTorrentManifest({ title: `[Grp] ${root}`, infoHash: hash, isPack: true }, codeGeass,
+    { infoHash: hash, name: root, files: Array.from({ length: 25 }, (_, index) => ({ path: `${folder}/${file(String(index + 1).padStart(2, '0'))}`, length: 1e9 })) },
+    { selectedFileIndexes: [0] })
+  for (const [root, file, folder] of [
+    ['Code Geass - Hangyaku no Lelouch - 01-25 [R2 1080p]', n => `[Grp] Code Geass - Hangyaku no Lelouch - ${n} [R2 1080p].mkv`],
+    ['Code Geass - Hangyaku no Lelouch (R2 BD 1080p)', n => `Code Geass - Hangyaku no Lelouch - ${n} (R2 BD 1080p).mkv`],
+    ['Code Geass - Hangyaku no Lelouch [R2JP DVD]', n => `Code Geass - Hangyaku no Lelouch - ${n} [R2JP DVD].mkv`],
+    ['Code Geass - Hangyaku no Lelouch [BD 1080p]', n => `Code Geass - Hangyaku no Lelouch - ${n}.mkv`, 'Code Geass - Hangyaku no Lelouch [BD 1080p]/R2 BD']]) {
+    assert.notEqual(pack(root, file, folder).verdict, 'verified', `25-file sequel pack ${folder || root}`)
+  }
+  assert.equal(pack('Code Geass - Hangyaku no Lelouch (BD 1080p)', n => `Code Geass - Hangyaku no Lelouch - ${n} (BD 1080p).mkv`).verdict,
+    'verified', '25-file first season pack control')
+}
+// The same residue rule for a word suffix, an audio-looking suffix and a prefix.
+const withRelation = (base, relatedTitle) => ({ ...tv, rawSearchTitles: [base], titles: [base],
+  relatedTitles: [{ id: 9, relationType: 'SEQUEL', format: 'TV', titles: [relatedTitle] }] })
+flagged('[Grp] Dragon Ball Z - 01 [Kai BD 1080p].mkv', withRelation('Dragon Ball Z', 'Dragon Ball Z Kai'), 'Kai suffix')
+flagged('[Grp] Digimon Adventure - 01 [Tri 1080p].mkv', withRelation('Digimon Adventure', 'Digimon Adventure tri.'), 'tri suffix beside Tri audio')
+flagged('[Grp] Natsume Yuujinchou - 01 [Zoku 1080p].mkv', withRelation('Natsume Yuujinchou', 'Zoku Natsume Yuujinchou'), 'Zoku prefix')
+verified('[Grp] Digimon Adventure - 01 [Tri Audio 1080p].mkv', withRelation('Digimon Adventure', 'Digimon Adventure 02'), 'Tri audio without a tri relation')
+// A one-letter residue does not collide with the letters of a dotted codec name.
+verified('[Grp] Example Saga - 01 [BD 1080p H.264 E-AC-3].mkv', withRelation('Example Saga', 'Example Saga H'), 'H.264 beside an `H` relation')
+flagged('[Grp] Example Saga - 01 [H 1080p].mkv', withRelation('Example Saga', 'Example Saga H'), 'one-letter residue')
+// A residue without a letter is left to the numeric gates; it must not swallow `AAC 2.0`.
+verified('[Grp] Example Saga - 01 [1080p AAC 2.0].mkv', withRelation('Example Saga', 'Example Saga 2'), 'numeric residue is not a bracket word')
 
 console.log('bracket grammar, kind markers, packaging, release-group registry and shared-alias selftests passed')
