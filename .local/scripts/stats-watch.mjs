@@ -608,7 +608,7 @@ function snapshot () {
     if (verdict === 'PASS') b.pass++
     else if (verdict === 'NOT_PASS') b.notPass++
     else if (verdict === 'UNREACHABLE') b.unreachable++
-    else if (verdict === 'RETRYING' || verdict === 'CHECKING') b.retrying++
+    else if (verdict === 'RETRYING') b.retrying++
   }
   const headline = passHeadline(gateCounts)
   const operationalTorrent = status.ok + status.fixed
@@ -638,13 +638,15 @@ function snapshot () {
       official: b.official,
       attempted,
       certifiedPct: attempted > 0 ? Number((100 * b.certified / attempted).toFixed(2)) : null,
-      // The binary headline per band: PASS / reachable (PASS + NOT PASS).
+      // The binary headline per band: PASS / reachable (PASS + NOT PASS + RETRYING; a
+      // pending retry is reachable and not yet a PASS, so it can only lower the band).
       pass: b.pass,
       notPass: b.notPass,
       unreachable: b.unreachable,
       retrying: b.retrying,
-      reachable: b.pass + b.notPass,
-      passPct: b.pass + b.notPass > 0 ? Number((100 * b.pass / (b.pass + b.notPass)).toFixed(2)) : null
+      reachable: b.pass + b.notPass + b.retrying,
+      passPct: b.pass + b.notPass + b.retrying > 0
+        ? Number((100 * b.pass / (b.pass + b.notPass + b.retrying)).toFixed(2)) : null
     }
     from = b.to + 1
     return row

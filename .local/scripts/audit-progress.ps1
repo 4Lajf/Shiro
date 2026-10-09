@@ -3,11 +3,12 @@
   Live preliminary PASS / NOT PASS dashboard (binary verdict, gates as diagnostics).
 
 .DESCRIPTION
-  Headline % is PASS / reachable, where reachable = PASS + NOT PASS. An entry is PASS when
+  Headline % is PASS / reachable, where reachable = PASS + NOT PASS + RETRYING. An entry is PASS when
   AutoGrab chose a torrent, the title evidence has no unresolved contradiction, hash-bound
   torrent metadata shows that a selected filename matches the target, and live seeders
   were measured. UNREACHABLE (unmapped, unaired, cancelled, music, freshly measured
-  all-dead) and RETRYING entries are listed beside the headline, never inside it. The
+  all-dead) entries are listed beside the headline, never inside it; RETRYING entries are
+  reachable and count as not PASS until a retry proves them. The
   final strict report replays the raw torrent evidence and resolver ledger independently.
   Matcher-found-a-torrent and title-only evidence are not enough.
 

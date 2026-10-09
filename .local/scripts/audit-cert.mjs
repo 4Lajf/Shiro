@@ -174,11 +174,12 @@ function bandRows (idx) {
     if (state === 'PASS') row.pass++
     else if (state === 'NOT_PASS') row.notPass++
     else if (state === 'UNREACHABLE') row.unreachable++
-    else if (state === 'RETRYING' || state === 'CHECKING') row.retrying++
+    else if (state === 'RETRYING') row.retrying++
   }
   let from = 1
   return rows.map((r) => {
-    const reachable = r.pass + r.notPass
+    // A pending retry is reachable and not yet a PASS (scripts/benchmark-verdict.mjs).
+    const reachable = r.pass + r.notPass + r.retrying
     const out = { from, ...r, reachable, pct: reachable ? Number((100 * r.pass / reachable).toFixed(2)) : null }
     from = r.to + 1
     return out
@@ -205,8 +206,8 @@ function render () {
   console.log(`    ${paint('green', 'PASS')}         picked release; hash-bound files prove this episode; live seeders measured`)
   console.log(`    ${paint('red', 'NOT PASS')}     reachable, but no proven pick (one reason; wrong series wins)`)
   console.log(`    ${paint('gray', 'UNREACHABLE')}  unmapped, unaired, cancelled, music, or freshly measured all-dead`)
-  console.log(`    ${paint('cyan', 'RETRYING')}     source or metadata hole; the checkpoint is still pending`)
-  console.log(paint('gray', '    Headline = PASS / reachable (PASS + NOT PASS). Unreachable and retrying are outside it.'))
+  console.log(`    ${paint('cyan', 'RETRYING')}     source or metadata hole; reachable, not PASS; NOT PASS once retries are spent`)
+  console.log(paint('gray', '    Headline = PASS / reachable (PASS + NOT PASS + RETRYING). Only unreachable is outside it.'))
   console.log(paint('gray', '    Preliminary: the final report replays the raw torrent evidence and resolver ordering.'))
   console.log(paint('gray', '    Unmeasured seeders are NOT PASS (insufficient evidence), never unreachable.'))
   console.log('')
@@ -241,7 +242,7 @@ function render () {
   console.log(
     `  NOT PASS=${paint('red', String(headline.notPass))}   ` +
     `UNREACHABLE=${paint('gray', String(headline.unreachableTotal))}   ` +
-    `RETRYING=${paint('cyan', String(headline.retrying))}`
+    `RETRYING=${paint('cyan', String(headline.retrying))} (in reachable, not PASS)`
   )
   console.log('')
   console.log('  Unreachable (not in %)')

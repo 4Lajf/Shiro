@@ -99,7 +99,8 @@ function deadSwarmProbe ({ receipts, attempts, skips } = {}) {
     skips: skips || [
       { reason: 'no_seeders', hash: H('b') },
       { reason: 'no_seeders', hash: H('c') },
-      { reason: 'wrong_group', hash: H('d') }
+      // Refused by acceptCandidate itself: never matcher-accepted, so it does not count.
+      { reason: 'not_trusted', hash: H('d') }
     ],
     pick: { attempts: [], deadOnly: 2, seederScrapes: receipts || [receipt([H('b'), H('c')])] },
     ...(attempts ? { deliverySelection: { attempts, reason: 'no_seeders' } } : {})
@@ -236,6 +237,66 @@ check('an accepted candidate that was alive (delivery unproven) keeps the entry 
   assert.equal(verdictOf(probe).state, STATE.NOT_PASS)
 })
 
+check('Finding: an alive over-size candidate plus an in-band copy measured dead is NOT PASS blocked by size', () => {
+  // The picker refuses the 200-seed remux at the size ceiling (before any scrape), then
+  // scrapes the in-band copy to zero and stops at no_seeders. The remux is matcher-accepted
+  // and was never measured dead, so the entry must stay in the denominator.
+  const probe = deadSwarmProbe({
+    skips: [
+      { reason: 'over_size_band', hash: H('a'), sizePolicy: { ceiling: 'standard', band: 'remux' } },
+      { reason: 'no_seeders', hash: H('b') }
+    ],
+    receipts: [receipt([H('b')])]
+  })
+  assert.equal(noSeedersFreshlyMeasuredDead(probe.productionSelection, probe.probedAt), false)
+  const gate = classifyProbeGates(probe)
+  for (const v of [gate.verdict, gateVerdict(gate, probe, { final: true }),
+    reportRowVerdict({ delta: { noSelection: 1 }, issues: [], probe })]) {
+    assert.notEqual(v.state, STATE.UNREACHABLE)
+    assert.deepEqual([v.state, v.reason, v.group], [STATE.NOT_PASS, 'over_size_band', 'blocked_by_size'])
+  }
+  // Control: the same over-size row on its own is the same verdict.
+  const alone = verdictOf(noPickProbe('over_size_band', { skips: [{ reason: 'over_size_band', hash: H('a') }] }))
+  assert.deepEqual([alone.state, alone.group], [STATE.NOT_PASS, 'blocked_by_size'])
+})
+
+check('Finding: a multi-season batch over the ceiling plus a dead single is never UNREACHABLE', () => {
+  const probe = deadSwarmProbe({
+    skips: [
+      { reason: 'no_seeders', hash: H('c') },
+      { reason: 'over_size_band', hash: H('e'), sizePolicy: { ceiling: 'standard', band: 'remux', episodesCovered: 24 } }
+    ],
+    receipts: [receipt([H('c')])]
+  })
+  const v = verdictOf(probe)
+  assert.deepEqual([v.state, v.group], [STATE.NOT_PASS, 'blocked_by_size'])
+})
+
+check('Finding: post-acceptance refusals recorded on a delivery attempt also keep the entry reachable', () => {
+  const probe = deadSwarmProbe({
+    skips: [{ reason: 'no_seeders', hash: H('c') }],
+    receipts: [receipt([H('c')])],
+    attempts: [{ decision: 'rejected', reason: 'dead_swarm', selected: { infoHash: H('b') },
+      skips: [{ reason: 'over_size_band', hash: H('a') }],
+      selectedFileVerification: { seederScrape: receipt([H('b')]) } }]
+  })
+  assert.equal(verdictOf(probe).state, STATE.NOT_PASS)
+  // A pick that recorded an over-ceiling count is the same signal without the skip list.
+  const counted = deadSwarmProbe()
+  counted.productionSelection.pick.overCeiling = 1
+  assert.equal(verdictOf(counted).state, STATE.NOT_PASS)
+})
+
+check('a held-group (usable, waiting) or raw-disc candidate is not measured dead', () => {
+  for (const reason of ['wrong_group', 'raw_disc']) {
+    const probe = deadSwarmProbe({
+      skips: [{ reason: 'no_seeders', hash: H('b') }, { reason: 'no_seeders', hash: H('c') }, { reason, hash: H('d') }]
+    })
+    assert.equal(verdictOf(probe).state, STATE.NOT_PASS, reason)
+    assert.equal(verdictOf(probe).reason, 'no_seeders_unconfirmed', reason)
+  }
+})
+
 check('wrong series beats a later all-dead stop', () => {
   const probe = deadSwarmProbe({
     attempts: [{ decision: 'rejected', reason: 'dead_swarm', selected: { infoHash: H('b') },
@@ -342,7 +403,7 @@ check('report rows: final verdicts from row deltas', () => {
 
 // --- headline arithmetic and partition ------------------------------------------------
 
-check('headline: every entry lands in exactly one state; PASS / (PASS + NOT PASS)', () => {
+check('headline: every entry lands in exactly one state; PASS / (PASS + NOT PASS + RETRYING)', () => {
   const verdicts = [
     verdictOf(certifiedProbe()),
     verdictOf(certifiedProbe()),
@@ -357,14 +418,37 @@ check('headline: every entry lands in exactly one state; PASS / (PASS + NOT PASS
   for (const v of verdicts) addVerdict(tally, v)
   const h = verdictHeadline(tally)
   assert.equal(Object.values(tally.states).reduce((a, b) => a + b, 0), verdicts.length)
-  assert.deepEqual([h.pass, h.notPass, h.reachable, h.pct], [2, 2, 4, 50])
+  assert.deepEqual([h.pass, h.notPass, h.reachable, h.pct], [2, 2, 5, 40])
   assert.deepEqual(h.unreachable, { unmapped: 1, unaired: 1, no_seeders: 1 })
   assert.equal(h.retrying, 1)
   assert.equal(h.total, verdicts.length)
   const lines = formatHeadline(h, { compact: true })
   assert.equal(lines.length, 2)
-  assert.equal(lines[0], 'PASS 2 / reachable 4 = 50.00%   in flight: 1 retrying, 0 checking')
-  assert.match(lines[1], /^UNREACHABLE 3 \(not in %\): unmapped 1, unaired 1, no seeders 1 \| NOT PASS 2: blocked by size 1, no acceptable release 1$/)
+  assert.equal(lines[0], 'PASS 2 / reachable 5 = 40.00%   in flight: 1 retrying (in reachable, not PASS), 0 checking')
+  assert.match(lines[1], /^UNREACHABLE 3 \(not in %\): unmapped 1, unaired 1, no seeders 1 \| NOT PASS 2: blocked by size 1, no acceptable release 1 \| RETRYING 1 \(in reachable\)$/)
+})
+
+check('Finding: retried, deferred and deadline-expired rows stay in the live denominator', () => {
+  // One PASS, two source timeouts whose retries are spent (still status
+  // unproven_source_failure on disk), one metadata hole, one no_match. Master counted
+  // certified / attempted = 1 / 5; the live headline must not shrink the denominator to 2.
+  const counts = emptyGateCounts()
+  const probes = [
+    certifiedProbe(),
+    { id: 1, status: 'unproven_source_failure', missClass: 'source_failure_retryable' },
+    { id: 2, status: 'unproven_source_failure', missClass: 'source_failure_retryable' },
+    certifiedProbe(p => { p.status = 'unproven_metadata_failure'; p.productionSelection.selectedFileVerification = { fetchStatus: 'unavailable' } }),
+    noPickProbe('no_match')
+  ]
+  for (const probe of probes) addGateCounts(counts, compactGate(classifyProbeGates(probe)))
+  const live = passHeadline(counts)
+  assert.deepEqual([live.pass, live.reachable, live.pct, live.retrying], [1, 5, 20, 3])
+  // The final report (retries spent) turns the same rows into NOT PASS with the same denominator.
+  const final = emptyVerdictTally()
+  for (const probe of probes) addVerdict(final, gateVerdict(classifyProbeGates(probe), probe, { final: true }))
+  const fh = verdictHeadline(final)
+  assert.deepEqual([fh.pass, fh.reachable, fh.pct, fh.retrying], [1, 5, 20, 0])
+  assert.equal(fh.notPassByGroup.source_timeout.total, 2)
 })
 
 check('headline: extra unreachable rows and report rows', () => {
@@ -380,7 +464,7 @@ check('gate counts carry the verdict tally through the compact index form', () =
     addGateCounts(counts, compactGate(classifyProbeGates(probe)))
   }
   const h = passHeadline(counts)
-  assert.deepEqual([h.pass, h.notPass, h.unreachableTotal, h.retrying], [1, 1, 1, 1])
+  assert.deepEqual([h.pass, h.notPass, h.unreachableTotal, h.retrying, h.reachable], [1, 1, 1, 1, 3])
   assert.equal(gateVerdictOf({ verdict: 'PASS' }).state, 'PASS')
   assert.equal(gateVerdictOf({ outcome: 'certified' }), null)
 })
@@ -432,6 +516,104 @@ check('NOW pane: a final verdict or the next CHECK ends a retry', () => {
   assert.equal(parseLog(`${retry}\n  NOT PASS #900007 reason=source_timeout | retry deadline reached`).current, null)
   assert.equal(parseLog(`${retry}\nRESULT 900007 NOT PASS reason=no_match | No matching release`).current, null)
   assert.equal(parseLog(`${retry}\nCHECK 900008 Other ep 1 · strict AutoGrab replay`).current.state, 'CHECKING')
+})
+
+// --- the real picker, offline: over-size alive + in-band receipt-dead ------------------
+// Runs pickAcceptableRelease under the strict size ceiling with an offline fake tracker
+// (a fetched seeder-scrape receipt saying complete=0). Needs scripts/shiru-node-hooks.mjs.
+
+async function realPickerCheck (name, fn) {
+  try {
+    await fn()
+    console.log(`ok   ${name}`)
+  } catch (error) {
+    failures++
+    console.log(`FAIL ${name}\n     ${error?.stack || error}`)
+  }
+}
+
+const deadTrackerFetch = async url => {
+  const hashes = [...url.matchAll(/info_hash=((?:%[0-9A-F]{2}){20})/gi)].map(m => m[1].replace(/%/g, '').toLowerCase())
+  const parts = [Buffer.from('d5:filesd')]
+  for (const h of hashes.sort()) {
+    parts.push(Buffer.from('20:'), Buffer.from(h, 'hex'), Buffer.from('d8:completei0e10:downloadedi10e10:incompletei0ee'))
+  }
+  parts.push(Buffer.from('ee'))
+  const body = Buffer.concat(parts)
+  let sent = false
+  return {
+    status: 200,
+    url,
+    body: {
+      getReader: () => ({
+        read: async () => sent ? { done: true } : (sent = true, { value: new Uint8Array(body), done: false }),
+        cancel: async () => {}
+      })
+    }
+  }
+}
+
+async function realPickerProbe (items) {
+  const { pickAcceptableRelease } = await import('../common/modules/seasonal/grab/pick.js')
+  const { fetchSeederScrape } = await import('../common/modules/seasonal/grab/seederScrape.js')
+  const { DEFAULT_SEASONAL } = await import('../common/modules/seasonal/defaults.js')
+  const settings = {
+    ...DEFAULT_SEASONAL, enabled: true, autoGrab: true, allowUntrustedDownloads: false, allowRemake: true,
+    autoGrabSize: 'standard', groupPriority: 'equivalent',
+    usenet: { ...DEFAULT_SEASONAL.usenet, enabled: false, preferDelivery: 'auto' }
+  }
+  const target = { anilistId: 1, displayTitle: 'Pipeline Show', titles: ['Pipeline Show'], rawSearchTitles: ['Pipeline Show'],
+    nextEpisode: 1, latestAired: 12, episodes: 12, format: 'TV', seasonHint: 1, resolution: '1080', duration: 24 }
+  const ledger = { isSeenHash: () => false, isClaimed: () => false,
+    scrapeSeeders: (hashes, { source } = {}) => fetchSeederScrape(hashes, { source, fetchImpl: deadTrackerFetch }) }
+  const result = await pickAcceptableRelease(items, target, settings, ledger)
+  return {
+    result,
+    probe: {
+      id: 900010,
+      status: 'miss',
+      missClass: result.reason,
+      probedAt: new Date(Date.now() + 1000).toISOString(),
+      productionSelection: { ok: false, reason: result.reason, selected: null, pick: result.pick, skips: result.skips,
+        deliverySelection: { attempts: [], reason: result.reason, terminalPick: null } }
+    }
+  }
+}
+
+const MB = 1000 * 1000
+const inBandUnmeasured = { title: '[ASW] Pipeline Show - 01 [1080p]', infoHash: H('b'), host: 'nyaa',
+  guid: 'https://nyaa.si/view/2', link: 'https://nyaa.si/download/2.torrent', trusted: true, seeders: null, size: 500 * MB }
+const threeVerdicts = probe => {
+  const gate = classifyProbeGates(probe)
+  return [gate.verdict, gateVerdict(gate, probe, { final: true }), reportRowVerdict({ delta: { noSelection: 1 }, issues: [], probe })]
+}
+
+await realPickerCheck('real picker: alive over-size remux + in-band copy scraped dead is NOT PASS blocked by size on every path', async () => {
+  const { result, probe } = await realPickerProbe([
+    { title: '[BigRemux] Pipeline Show - 01 [BD 1080p FLAC REMUX]', infoHash: H('a'), host: 'nyaa', guid: 'https://nyaa.si/view/1',
+      link: 'https://nyaa.si/download/1.torrent', trusted: true, seeders: 200, size: 9000 * MB },
+    inBandUnmeasured
+  ])
+  assert.equal(result.reason, 'no_seeders')
+  assert.deepEqual(result.skips.map(skip => skip.reason), ['over_size_band', 'no_seeders'])
+  for (const v of threeVerdicts(probe)) assert.deepEqual([v.state, v.reason, v.group], [STATE.NOT_PASS, 'over_size_band', 'blocked_by_size'])
+})
+
+await realPickerCheck('real picker: a multi-season batch over the ceiling + a dead single is NOT PASS, never UNREACHABLE', async () => {
+  const { result, probe } = await realPickerProbe([
+    { title: '[BigBatch] Pipeline Show Season 1 [BD 1080p FLAC REMUX] (Batch)', infoHash: H('e'), host: 'nyaa', guid: 'https://nyaa.si/view/5',
+      link: 'https://nyaa.si/download/5.torrent', trusted: true, seeders: 80, size: 200000 * MB },
+    inBandUnmeasured
+  ])
+  // The batch is matcher-accepted and refused only at the ceiling; the single scrapes dead.
+  assert.deepEqual([result.reason, result.skips.map(skip => skip.reason)], ['no_seeders', ['over_size_band', 'no_seeders']])
+  for (const v of threeVerdicts(probe)) assert.deepEqual([v.state, v.group], [STATE.NOT_PASS, 'blocked_by_size'])
+})
+
+await realPickerCheck('real picker control: only the in-band copy, scraped dead by a fresh receipt, is UNREACHABLE no seeders', async () => {
+  const { result, probe } = await realPickerProbe([inBandUnmeasured])
+  assert.equal(result.reason, 'no_seeders')
+  for (const v of threeVerdicts(probe)) assert.deepEqual([v.state, v.reason], [STATE.UNREACHABLE, 'no_seeders'])
 })
 
 if (failures) {

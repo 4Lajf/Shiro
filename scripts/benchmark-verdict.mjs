@@ -8,8 +8,12 @@
  *   NOT PASS     reachable, but no proven pick (always carries one reason code)
  *   UNREACHABLE  outside the denominator, for a named reason only
  *
- * The headline is PASS / reachable, where reachable = PASS + NOT PASS. CHECKING and
- * RETRYING are in flight and belong to neither side yet. UNREACHABLE is deliberately
+ * The headline is PASS / reachable, where reachable is every classified entry that is not
+ * UNREACHABLE: PASS + NOT PASS + RETRYING. A RETRYING row is reachable and not (yet) a
+ * PASS, so a pending retry can only lower the live percentage, never inflate it; once its
+ * retries are spent it becomes NOT PASS and the denominator does not move. CHECKING is not
+ * classified yet (it may still turn out unaired or music) and is reported beside the
+ * headline only. UNREACHABLE is deliberately
  * narrow: unmapped, unaired (NOT_YET_RELEASED), cancelled, MUSIC, and no seeders — the
  * last only when a fresh, receipt-backed measurement shows every matcher-accepted
  * candidate dead. An unmeasured or historical seeder answer is NOT PASS (insufficient
@@ -213,12 +217,46 @@ function receiptCoverage (receipts, probedAtMs, maxAgeMs) {
 }
 
 /**
+ * Skip reasons `pickAcceptableRelease` emits AFTER `resolveReleaseToTarget` and
+ * `acceptCandidate` admitted the row (pick.js: raw_disc, wrong_group, then the size
+ * ceiling, which runs before the seeder scrape). Such a candidate is matcher-accepted but
+ * was never measured, so it may be alive: its presence means "every matcher-accepted
+ * candidate is dead" is unproven. `wrong_group` in particular is the app's "usable, only
+ * held" reason.
+ */
+const POST_ACCEPTANCE_REFUSALS = new Set(['over_size_band', 'raw_disc', 'wrong_group'])
+
+function selectionSkips (selection) {
+  const delivery = selection?.deliverySelection || null
+  const attempts = Array.isArray(delivery?.attempts) ? delivery.attempts : []
+  return [
+    ...(selection?.skips || []),
+    ...(delivery?.terminalSkips || []),
+    ...(delivery?.terminalPick?.skips || []),
+    ...attempts.flatMap(attempt => [...(attempt?.skips || []), ...(attempt?.result?.skips || [])])
+  ]
+}
+
+/** A matcher-accepted candidate was refused at the size ceiling (skip list or pick count). */
+function sizeRefusedAcceptedCandidate (selection) {
+  if (selectionSkips(selection).some(skip => normalizeReasonCode(skip?.reason) === 'over_size_band')) return true
+  const delivery = selection?.deliverySelection || null
+  const attempts = Array.isArray(delivery?.attempts) ? delivery.attempts : []
+  const picks = [selection?.pick, delivery?.terminalPick, delivery?.terminalResult?.pick, ...attempts.map(attempt => attempt?.pick)]
+  return picks.some(pick => Number(pick?.overCeiling) > 0)
+}
+
+/**
  * True only when the picker stopped at `no_seeders` AND every candidate the matcher
  * accepted is a measured dead swarm with a fresh tracker receipt for its exact hash.
  *
  * - A listing's own zero is not a receipt; a tracker that did not answer is unknown.
  * - A delivery attempt that was not refused as a dead swarm proves some accepted
  *   candidate was alive (or unproven), so the entry stays reachable.
+ * - A matcher-accepted candidate refused afterwards without being measured (over the size
+ *   ceiling, raw disc, held group) is not known dead, so the entry stays reachable. A
+ *   worse in-band copy measured dead must never lift an over-size entry out of the
+ *   denominator.
  *
  * This is the structural check the live gate already uses for tracker finality; the
  * independent report re-decodes the raw receipt bytes.
@@ -228,8 +266,11 @@ export function noSeedersFreshlyMeasuredDead (selection, probedAt, { maxAgeMs = 
   const delivery = selection.deliverySelection || null
   const attempts = Array.isArray(delivery?.attempts) ? delivery.attempts : []
   if (attempts.some(attempt => attempt?.decision !== 'rejected' || attempt?.reason !== 'dead_swarm')) return false
+  const skips = selectionSkips(selection)
+  if (skips.some(skip => POST_ACCEPTANCE_REFUSALS.has(normalizeReasonCode(skip?.reason)))) return false
+  if (sizeRefusedAcceptedCandidate(selection)) return false
   const dead = new Set()
-  for (const skip of [...(selection.skips || []), ...(delivery?.terminalSkips || [])]) {
+  for (const skip of skips) {
     if (skip?.reason === 'no_seeders' && skip.hash) dead.add(String(skip.hash).toLowerCase())
   }
   for (const attempt of attempts) {
@@ -248,6 +289,21 @@ export function noSeedersFreshlyMeasuredDead (selection, probedAt, { maxAgeMs = 
   ]
   const covered = receiptCoverage(receipts, Date.parse(String(probedAt || '')), maxAgeMs)
   return [...dead].every(hash => covered.has(hash))
+}
+
+/**
+ * The verdict for a picker stop at `no_seeders`. UNREACHABLE only when every
+ * matcher-accepted candidate is freshly measured dead. Otherwise NOT PASS: when an
+ * accepted candidate was refused at the size ceiling (the picker drops listing zeros
+ * before that gate, so that row was alive or unmeasured), the honest stop is the size
+ * ceiling — exactly what the same entry says without the dead in-band copy. Anything else
+ * is an unconfirmed dead pool. A wrong-series code in `otherCodes` still wins.
+ */
+export function noSeedersVerdict (selection, probedAt, otherCodes = []) {
+  if (!(otherCodes || []).some(isWrongSeriesCode) && noSeedersFreshlyMeasuredDead(selection, probedAt)) {
+    return unreachableVerdict('no_seeders')
+  }
+  return notPassVerdict(sizeRefusedAcceptedCandidate(selection) ? 'over_size_band' : 'no_seeders_unconfirmed', otherCodes)
 }
 
 const SKIPPED_STATUS_REASON = Object.freeze({
@@ -277,11 +333,7 @@ export function gateVerdict (gate, probe, { final = false } = {}) {
   if (gate.outcome === 'certified') return passVerdict()
   const terminal = gate.reason || 'no_pick'
   if (normalizeReasonCode(terminal) === 'no_seeders') {
-    if (!(gate.reasons || []).some(isWrongSeriesCode) &&
-        noSeedersFreshlyMeasuredDead(probe?.productionSelection, probe?.probedAt)) {
-      return unreachableVerdict('no_seeders')
-    }
-    return notPassVerdict('no_seeders_unconfirmed', gate.reasons)
+    return noSeedersVerdict(probe?.productionSelection, probe?.probedAt, gate.reasons)
   }
   return notPassVerdict(terminal, gate.reasons)
 }
@@ -345,11 +397,8 @@ export function reportRowVerdict ({ delta = {}, issues = [], probe = null, libra
   if (delta.unprovenMetadataFailures) return notPassVerdict('metadata_unavailable', conflicts)
   if (delta.noSelection) {
     const terminal = selection?.reason || probe?.missClass || 'no_pick'
-    if (normalizeReasonCode(terminal) === 'no_seeders' && !conflicts.some(isWrongSeriesCode) &&
-        noSeedersFreshlyMeasuredDead(selection, probe?.probedAt)) {
-      return unreachableVerdict('no_seeders')
-    }
-    return notPassVerdict(normalizeReasonCode(terminal) === 'no_seeders' ? 'no_seeders_unconfirmed' : terminal, conflicts)
+    if (normalizeReasonCode(terminal) === 'no_seeders') return noSeedersVerdict(selection, probe?.probedAt, conflicts)
+    return notPassVerdict(terminal, conflicts)
   }
   if (delta.selectedFileContradicted || delta.selectedTitleContradicted) {
     return notPassVerdict(conflicts.find(isWrongSeriesCode) || 'files_contradicted', conflicts)
@@ -407,13 +456,16 @@ export function mergeVerdictTallies (tallies) {
 const pct2 = (numerator, denominator) => denominator > 0 ? Number((100 * numerator / denominator).toFixed(2)) : null
 
 /**
- * PASS / reachable. Reachable = PASS + NOT PASS; in-flight rows are reported beside it.
+ * PASS / reachable. Reachable = PASS + NOT PASS + RETRYING: a pending retry sits in the
+ * denominator as a not-yet-PASS, so the live headline matches what the final report (where
+ * the same row is NOT PASS) will say. CHECKING is reported beside it.
  * `extraUnreachable` adds rows the tally never saw (e.g. MAL rows with no library entry).
  */
 export function verdictHeadline (tally, { extraUnreachable = {} } = {}) {
   const pass = tally.states.PASS
   const notPass = tally.states.NOT_PASS
-  const reachable = pass + notPass
+  const retrying = tally.states.RETRYING
+  const reachable = pass + notPass + retrying
   const unreachable = { ...tally.unreachable }
   for (const [reason, n] of Object.entries(extraUnreachable)) {
     if (n > 0) unreachable[reason] = (unreachable[reason] || 0) + n
@@ -433,9 +485,10 @@ export function verdictHeadline (tally, { extraUnreachable = {} } = {}) {
     unreachable: Object.fromEntries(Object.entries(unreachable).sort((a, b) =>
       orderOf(a[0]) - orderOf(b[0]) || b[1] - a[1])),
     notPassByGroup,
-    retrying: tally.states.RETRYING,
+    retrying,
+    retryingReasons: { ...tally.retrying },
     checking: tally.states.CHECKING,
-    total: reachable + unreachableTotal + tally.states.RETRYING + tally.states.CHECKING
+    total: reachable + unreachableTotal + tally.states.CHECKING
   }
 }
 
@@ -466,7 +519,7 @@ const reasonText = reason => reason.replace(/_/g, ' ')
 export function formatHeadline (headline, { compact = false, passNote = '' } = {}) {
   const pct = headline.pct == null ? 'N/A' : `${headline.pct.toFixed(2)}%`
   const inFlight = headline.retrying || headline.checking
-    ? `   in flight: ${headline.retrying} retrying, ${headline.checking} checking` : ''
+    ? `   in flight: ${headline.retrying} retrying (in reachable, not PASS), ${headline.checking} checking` : ''
   const first = `PASS ${headline.pass} / reachable ${headline.reachable} = ${pct}${passNote ? ` (${passNote})` : ''}${inFlight}`
   const unreachableParts = Object.entries(headline.unreachable).map(([reason, n]) => `${reasonText(reason)} ${n}`)
   const groupParts = NOT_PASS_GROUPS.filter(group => headline.notPassByGroup[group].total)
@@ -475,7 +528,8 @@ export function formatHeadline (headline, { compact = false, passNote = '' } = {
     return [
       first,
       `UNREACHABLE ${headline.unreachableTotal} (not in %): ${unreachableParts.join(', ') || 'none'} | ` +
-        `NOT PASS ${headline.notPass}: ${groupParts.join(', ') || 'none'}`
+        `NOT PASS ${headline.notPass}: ${groupParts.join(', ') || 'none'}` +
+        (headline.retrying ? ` | RETRYING ${headline.retrying} (in reachable)` : '')
     ]
   }
   const lines = [first, '', `UNREACHABLE ${headline.unreachableTotal} (outside the denominator)`]
@@ -489,6 +543,12 @@ export function formatHeadline (headline, { compact = false, passNote = '' } = {
     lines.push(`  ${String(bucket.total).padStart(6)}  ${GROUP_LABEL[group]}`)
     for (const [reason, n] of Object.entries(bucket.reasons)) {
       lines.push(`  ${String(n).padStart(12)}  ${reason.padEnd(42)} ${verdictLabel(reason)}`)
+    }
+  }
+  if (headline.retrying) {
+    lines.push('', `RETRYING ${headline.retrying} (in reachable, not PASS; NOT PASS once retries are spent)`)
+    for (const [reason, n] of Object.entries(headline.retryingReasons || {})) {
+      lines.push(`  ${String(n).padStart(6)}  ${reason.padEnd(22)} ${verdictLabel(reason)}`)
     }
   }
   return lines

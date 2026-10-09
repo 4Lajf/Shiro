@@ -71,13 +71,19 @@ headline. The console vocabulary is in `docs/benchmark-watchdog.md`.
 
 - **PASS**: AutoGrab picked a release, its hash-bound files prove the episode,
   and live seeders were measured.
-- **Reachable** = PASS + NOT PASS. CHECKING and RETRYING entries are on neither
-  side. The legacy `official` outcome is not in the denominator.
+- **Reachable** = PASS + NOT PASS + RETRYING: everything classified that is not
+  UNREACHABLE. A RETRYING row counts as reachable and not PASS, so the live
+  headline is never inflated by retries; the final report turns it into NOT PASS
+  (source timeout / metadata unavailable) without moving the denominator.
+  CHECKING (not classified yet) is shown beside the headline only. The legacy `official` outcome is not in the denominator.
 - **UNREACHABLE** (listed under the headline by reason, never in the
   percentage): unmapped, unaired (NOT_YET_RELEASED), cancelled, music, and no
   seeders. No seeders counts only when a fresh, receipt-backed measurement shows
   every matcher-accepted candidate dead. An unmeasured, unknown, stale or
-  listing-only seeder answer is NOT PASS (insufficient evidence). RELEASING
+  listing-only seeder answer is NOT PASS (insufficient evidence). A
+  matcher-accepted candidate refused before measurement (over the size ceiling,
+  raw disc, held group) means the pool is not all dead: over-size gives NOT PASS
+  blocked by size, the others NOT PASS insufficient evidence. RELEASING
   entries are reachable.
 - **NOT PASS** (listed after the unreachable block, by reason). The groups are
   wrong series, source timeout (after retries are spent), blocked by size
