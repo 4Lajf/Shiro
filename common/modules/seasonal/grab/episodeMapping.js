@@ -439,13 +439,35 @@ const MIN_CONTINUOUS_PREQUEL_EPISODES = 4
 // The file oracle re-reads the same manifest once per candidate file; parse each path once.
 const continuousPackPathReadings = new Map()
 
+/**
+ * The show title a release name or file basename spells, folded to letters and digits:
+ * leading `[Group]` tags dropped, then cut at the stated episode number (when given), at the
+ * first remaining bracket and at a spaced dash, with a trailing `EP` / `Episode` label
+ * removed. `[HorribleSubs] Tokyo Ghoul re - 01 [1080p]` reads `tokyoghoulre`. It is only
+ * ever compared for equality, so a reading that keeps stray words fails closed.
+ *
+ * @param {string} text
+ * @param {number} [episode]
+ */
+function continuousPackTitleKey (text, episode) {
+  let stem = String(text || '').replace(/^(?:\s*(?:\[[^\]]*\]|\([^)]*\)|【[^】]*】))+/, '')
+  if (Number.isInteger(episode)) {
+    const at = new RegExp(`(?:^|[\\s_.#-])(?:e(?:p(?:isode)?)?\\.?\\s*)?0*${episode}(?:v\\d+)?(?=$|[\\s_.\\[(-])`, 'i').exec(stem)
+    if (at) stem = stem.slice(0, at.index)
+  }
+  stem = stem.split(/[[(【]/)[0].split(/\s+[-–~]\s+/)[0]
+  stem = stem.replace(/[_.]+/g, ' ').replace(/(?:^|\s)(?:ep|episode)\.?\s*$/i, '').trim()
+  return foldAlnum(stem)
+}
+
 function continuousPackPathReading (name, statesSeason) {
   if (!isVideoFilePath(name)) return null
   let reading = continuousPackPathReadings.get(name)
   if (!reading) {
     const basename = name.replace(/\\/g, '/').split('/').at(-1) || ''
     const episodes = episodesFromFileName(name)
-    reading = { episodes, season: episodes.length > 0 && statesSeason(basename) }
+    reading = { episodes, season: episodes.length > 0 && statesSeason(basename),
+      titleKey: episodes.length ? continuousPackTitleKey(basename.replace(/\.[a-z0-9]{2,4}$/i, ''), episodes[0]) : '' }
     if (continuousPackPathReadings.size >= 20000) continuousPackPathReadings.clear()
     continuousPackPathReadings.set(name, reading)
   }
@@ -466,7 +488,11 @@ function continuousPackPathReading (name, statesSeason) {
  * - the pack's episode-numbered videos are exactly `1..P+N` — every number present, none
  *   past the end — so it is longer than the target alone could number locally;
  * - no headline or video basename states a season or season span. `Show S2 (01-24)` is a
- *   season-local run of a 24-episode season, not this shape.
+ *   season-local run of a 24-episode season, not this shape;
+ * - every numbered video basename spells one of the prequel's titles and none of the
+ *   target's (`Tokyo Ghoul re - 13`), and no headline spells a target title. A target-only
+ *   BD pack `Show - 01..16` whose 13-16 are numbered extras fits `1..P+N` for a four-episode
+ *   prequel, but its files name the target, so its local numbers stand.
  *
  * A pack of only the later season numbered `01-12` never reaches `P+N` and is untouched.
  * ani.zip absolutes play no part: they count the whole franchise (`:re 2` episode 1 is 37,
@@ -507,10 +533,13 @@ export function prequelContinuousPackMapping (target, paths, opts = {}) {
   }
 
   const numbers = new Set()
+  /** @type {string[]} */
+  const fileTitleKeys = []
   for (const path of paths || []) {
     const reading = continuousPackPathReading(String(path || ''), statesSeason)
     if (!reading) continue
     if (reading.season) return null
+    fileTitleKeys.push(reading.titleKey)
     for (const episode of reading.episodes) {
       if (episode > hi) return null
       numbers.add(episode)
@@ -520,6 +549,20 @@ export function prequelContinuousPackMapping (target, paths, opts = {}) {
   for (let episode = 1; episode <= hi; episode++) {
     if (!numbers.has(episode)) return null
   }
+
+  // The numbers alone fit a target-only pack that numbers its own extras on (N+1..N+P)
+  // just as well. What separates the shapes is whose title the files carry: the prequel's
+  // (`Tokyo Ghoul re - 13` for `:re 2`, whose prequel is `Tokyo Ghoul:re`), never one the
+  // target owns. A title both entries share proves neither, and bare `01.mkv` files prove
+  // nothing: the folder name alone is how a target-only pack is usually labelled too.
+  const foldTitles = (titles) => new Set(titles.filter(title => typeof title === 'string')
+    .map(title => foldAlnum(title)).filter(Boolean))
+  const list = (value) => Array.isArray(value) ? value : []
+  const targetKeys = foldTitles([target?.title, ...list(target?.titles), ...list(target?.rawSearchTitles)])
+  const prequelKeys = foldTitles(list(prequels[0].titles))
+  if (headlines.some(headline => targetKeys.has(continuousPackTitleKey(headline)))) return null
+  if (!fileTitleKeys.length) return null
+  if (!fileTitleKeys.every(key => prequelKeys.has(key) && !targetKeys.has(key))) return null
 
   const sequels = related.filter(relation => relation?.relationType === 'SEQUEL' && serial(relation))
   const ambiguous = sequels.some(relation => {

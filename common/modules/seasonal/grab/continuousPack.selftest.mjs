@@ -136,10 +136,10 @@ assert.equal(prequelContinuousPackMapping(reSeason2, paths(animeLand), { headlin
 assert.deepEqual(deliver(reSeason2, animeLand).selectedFileIndexes, [fileIndex(animeLand, 1)])
 assert.ok(!verifyFile(reSeason2, animeLand, fileIndex(animeLand, 1)).conflicts.includes('selected_file_wrong_season'))
 
-// The first :re season against the same 01-24 batch: its own episode 1 *is* file 01. Its
-// prequel (√A) and its sequel (:re 2) are both 12 episodes, so 1..24 reads equally as
-// prequel + target and target + sequel. Nothing is remapped and nothing is vetoed as another
-// season: the files' own title evidence decides, exactly as before.
+// The first :re season against the same 01-24 batch: its own episode 1 *is* file 01. The
+// files spell `Tokyo Ghoul re`, which is this season's own title, not its prequel's (√A):
+// nothing is remapped and nothing is vetoed as another season. (Its sequel is also 12
+// episodes, so 1..24 would read equally as target + sequel even without that.)
 {
   const reFirst = {
     anilistId: 100240, title: 'Tokyo Ghoul:re', rawSearchTitles: ['Tokyo Ghoul:re'],
@@ -150,13 +150,13 @@ assert.ok(!verifyFile(reSeason2, animeLand, fileIndex(animeLand, 1)).conflicts.i
       { id: 102351, relationType: 'SEQUEL', format: 'TV', episodes: 12, year: 2018, titles: ['Tokyo Ghoul:re 2'] }
     ]
   }
-  assert.equal(prequelContinuousPackMapping(reFirst, paths(horrible), { headlines: [horrible.name] }).status, 'ambiguous')
+  assert.equal(prequelContinuousPackMapping(reFirst, paths(horrible), { headlines: [horrible.name] }), null)
   assert.deepEqual(deliver(reFirst, horrible).selectedFileIndexes, [fileIndex(horrible, 1)])
   const local = verifyFile(reFirst, horrible, fileIndex(horrible, 1))
   assert.ok(!local.conflicts.includes('selected_file_wrong_season'))
   // `Tokyo Ghoul re - 01` literally names this season: it keeps its certification.
   assert.equal(local.verdict, 'verified', `${local.conflicts} ${local.uncertainties}`)
-  assert.equal(local.continuousPack.status, 'ambiguous')
+  assert.equal(local.continuousPack, undefined)
   // Its own episode 13 is the sequel's first episode: still a different episode.
   assert.equal(verifyFile(reFirst, horrible, fileIndex(horrible, 13)).verdict, 'contradicted')
   // A sequel of unknown length is the same doubt.
@@ -219,6 +219,64 @@ for (const [label, target, manifest, headlines] of [
     { selectedFileIndexes: horrible.files.flatMap((file, index) => /\.mkv$/.test(file.path) ? [index] : []), wholePackFallback: true })
   assert.equal(whole.continuousPack, undefined)
   assert.notEqual(whole.verdict, 'verified')
+}
+
+// 8. Whose title the files carry. `1..P+N` alone also fits a target-only pack that numbers its
+// own extras on: a 12-episode season with a 4-episode ONA prequel, delivered as
+// `Mahou Gakuen - 01..16` where 13-16 are BD extras. Every file names the target, none the
+// prequel (`Mahou Gakuen Zero`), so the local numbers stand everywhere.
+{
+  const pad = (n) => String(n).padStart(2, '0')
+  const name = '[Group] Mahou Gakuen [BD 1080p]'
+  const extrasPack = { infoHash: '3'.repeat(40), name,
+    files: Array.from({ length: 16 }, (_, i) => ({ path: `${name}/Mahou Gakuen - ${pad(i + 1)} [BD 1080p].mkv`, length: 5e8 + i })) }
+  const mahou = { anilistId: 900001, title: 'Mahou Gakuen', rawSearchTitles: ['Mahou Gakuen'], titles: ['Mahou Gakuen'],
+    format: 'TV', episodes: 12, latestAired: 12, nextEpisode: 1, seasonHint: 1, year: 2020,
+    relatedTitles: [{ id: 900000, relationType: 'PREQUEL', format: 'ONA', episodes: 4, year: 2019, titles: ['Mahou Gakuen Zero'] }] }
+  assert.equal(prequelContinuousPackMapping(mahou, paths(extrasPack), { headlines: [name] }), null)
+  for (const episode of [1, 3, 12]) {
+    const target = { ...mahou, nextEpisode: episode }
+    const selection = deliver(target, extrasPack)
+    assert.deepEqual(selection.selectedFileIndexes, [episode - 1], `extras pack episode ${episode}`)
+    const verification = verifyFile(target, extrasPack, episode - 1)
+    assert.equal(verification.verdict, 'verified', `extras pack episode ${episode}: ${verification.conflicts} ${verification.uncertainties}`)
+    assert.equal(verification.continuousPack, undefined)
+    // The extra numbered P+n is still not this episode.
+    assert.equal(verifyFile(target, extrasPack, episode + 3).verdict, 'contradicted')
+  }
+  // A correct provider path is kept, and a downloaded file 01 still publishes as episode 1.
+  const hinted = seasonalManifestIntentFileSelection(extrasPack, { wantedEpisodes: [1], seasonHint: 1,
+    fileIndexHints: [{ index: 0, path: extrasPack.files[0].path.split('/').at(-1), source: 'torrentio' }] },
+  { target: mahou, candidate: candidateOf(extrasPack) })
+  assert.deepEqual(hinted.selectedFileIndexes, [0])
+  assert.equal(hinted.usedFileIndexHint, true)
+  const intent = { targetMediaId: 900001, targetEpisode: 1, wantedEpisodes: [1], seasonHint: 1,
+    runtimeProof: seasonalRuntimeProofForCandidate(mahou, candidateOf(extrasPack)) }
+  assert.deepEqual(seasonalManifestTargetFileMappings(extrasPack, [intent], { selectedFileIndexes: [0] }).mappings,
+    [{ fileIndex: 0, targetMediaId: 900001, targetEpisode: 1 }])
+  // A title both entries carry proves neither.
+  const shared = { ...mahou, titles: ['Mahou Gakuen', 'Mahou Gakuen 2'],
+    relatedTitles: [{ ...mahou.relatedTitles[0], titles: ['Mahou Gakuen Zero', 'Mahou Gakuen'] }] }
+  assert.equal(prequelContinuousPackMapping(shared, paths(extrasPack), { headlines: [name] }), null)
+}
+{
+  const rename = (fn, label = horrible.name) => ({ ...horrible, name: label,
+    files: horrible.files.map(file => ({ ...file, path: fn(file.path) })) })
+  const rebased = (fn) => (path) => path.replace(/\[HorribleSubs\] Tokyo Ghoul re - (\d\d) \[1080p\]\.mkv$/, (_, n) => fn(n))
+  // Other spellings of the prequel's title still map...
+  for (const style of [(n) => `[Group] Tokyo Ghoul re - EP ${n} [720p].mkv`, (n) => `Tokyo_Ghoul_re_${n}_[1080p].mkv`, (n) => `Tokyo Ghoul re E${n}.mkv`]) {
+    const variant = rename(rebased(style))
+    assert.equal(prequelContinuousPackMapping(reSeason2, paths(variant), { headlines: [variant.name] })?.packEpisode, 13, basename(variant, 0))
+  }
+  // ...but files that name nothing, the target, or a different work do not.
+  for (const [label, variant] of [
+    ['bare numbered files', rename(rebased((n) => `${n}.mkv`))],
+    ['second half names the target', rename(rebased((n) => Number(n) > 12 ? `Tokyo Ghoul re 2 - ${n}.mkv` : `Tokyo Ghoul re - ${n}.mkv`))],
+    ['files name the franchise head', rename(rebased((n) => `Tokyo Ghoul - ${n}.mkv`))],
+    ['headline names the target', rename((path) => path, '[Group] Tokyo Ghoul:re Vol.2 (01-24) [1080p]')]
+  ]) {
+    assert.equal(prequelContinuousPackMapping(reSeason2, paths(variant), { headlines: [variant.name] }), null, label)
+  }
 }
 
 console.log('prequel-continuous pack episode mapping regressions passed')
