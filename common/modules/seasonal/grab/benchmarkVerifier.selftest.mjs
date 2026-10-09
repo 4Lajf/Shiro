@@ -456,7 +456,16 @@ for (const qualifier of ['II', 'Root A', '√A']) {
   const verifyOwn = (reference = sourceReference, manifest = ownManifest, inputTarget = ownTarget, candidate = ownCandidate) =>
     verifyBenchmarkTorrentManifest(candidate, inputTarget, manifest, { selectedFileIndexes: [0], catalogReference: reference })
   assert.equal(verifyOwn().verdict, 'verified', `source-bound own installment ${qualifier}`)
-  assert.notEqual(verifyOwn(null).verdict, 'verified', 'literal qualifier without source is not a broadcast season fact')
+  if (qualifier === 'Root A') {
+    // `Root` names this installment and no related entry carries it: an unshared
+    // literal subtitle is the season fact even without a source binding.
+    assert.equal(verifyOwn(null).verdict, 'verified', 'unshared literal installment subtitle is a season fact')
+    assert.notEqual(verifyOwn(null, ownManifest, { ...ownTarget, relatedTitles: [...ownTarget.relatedTitles,
+      { id: 3, nodeType: 'ANIME', relationType: 'SEQUEL', format: 'TV', titles: ['Arbor Forest Root B'] }] }).verdict,
+    'verified', 'a subtitle word shared with a sibling installment is not a season fact')
+    assert.notEqual(verifyOwn(null, ownManifest, { ...ownTarget, relatedTitles: [] }).verdict, 'verified',
+      'without a relation graph an unshared subtitle proves nothing')
+  } else assert.notEqual(verifyOwn(null).verdict, 'verified', 'literal qualifier without source is not a broadcast season fact')
   assert.equal(verifyOwn({ ...sourceReference, json: JSON.stringify({ info_hash: hash, anidb_aid: 43 }) }).verdict, 'contradicted')
   assert.notEqual(verifyOwn(sourceReference, { ...ownManifest, files: [{ ...ownManifest.files[0], path: `Arbor Forest - 01.mkv` }] }).verdict, 'verified', 'bare parent file cannot borrow the package source identity')
   assert.notEqual(verifyOwn(sourceReference, { ...ownManifest, files: [{ ...ownManifest.files[0], path: `${title} S01E01.mkv` }] }).verdict, 'verified', 'explicit wrong season remains a veto')
@@ -975,4 +984,124 @@ console.log('selected extra versus related-series regressions passed')
   assert.notEqual(check(parentOna).verdict, 'verified')
   assert.equal(seasonalTargetIsExtra({ ...ona, episodes: 1 }), true)
   console.log('primary serialized ONA and parent-bound controls passed')
+}
+{
+  // Season evidence for later installments: an unshared literal subtitle is a season fact,
+  // and a catalog row that files the installment under its validated TV prequel is set
+  // aside only when the selected file independently proves the installment.
+  const septem = { anilistId: 300, format: 'TV', seasonHint: 3, nextEpisode: 1, episodes: 24, allowedEpisodes: [1], year: 2019,
+    rawSearchTitles: ['Septem Peccata: Divina Ira', 'The Seven Sins: Wrath of the Gods'],
+    titles: ['Septem Peccata: Divina Ira', 'The Seven Sins: Wrath of the Gods'],
+    relatedTitles: [
+      { id: 200, nodeType: 'ANIME', relationType: 'PREQUEL', format: 'TV', year: 2018, titles: ['Septem Peccata: Mandatorum Reditus', 'The Seven Sins: Revival of the Commandments'] },
+      { id: 400, nodeType: 'ANIME', relationType: 'SEQUEL', format: 'TV', year: 2021, titles: ['Septem Peccata: Iudicium Draconis', 'The Seven Sins: Dragon Judgement'] }
+    ] }
+  const one = (title, inputTarget = septem) => verifyBenchmarkCandidate({ title, infoHash: hash }, inputTarget)
+  const named = one('[Grp] Septem Peccata - Divina Ira - 01 [1080p].mkv')
+  assert.equal(named.verdict, 'verified', 'unshared installment subtitle is season evidence')
+  assert.ok(named.evidence.includes('distinctive_installment_alias'))
+  assert.equal(one('[Grp] The Seven Sins - Wrath of the Gods - 01 [1080p].mkv').verdict, 'verified', 'any unshared alias spelling')
+  assert.ok(one('[Grp] Septem Peccata - 01 [1080p].mkv').uncertainties.includes('unproven_missing_release_season'), 'bare franchise head')
+  assert.notEqual(one('[Grp] Septem Peccata - Divina Ira - 02 [1080p].mkv').verdict, 'verified', 'wrong episode')
+  assert.notEqual(one('[Grp] Septem Peccata - Iudicium Draconis - 01 [1080p].mkv').verdict, 'verified', 'sibling season subtitle')
+  assert.notEqual(one('[Grp] Septem Peccata - Mandatorum Reditus - 01 [1080p].mkv').verdict, 'verified', 'prequel subtitle')
+  assert.notEqual(one('[Grp] Septem Peccata - Divina Ira S01E01 [1080p].mkv').verdict, 'verified', 'explicit wrong season stays a veto')
+  assert.notEqual(one('[Grp] Septem Peccata - Divina Ira Movie [1080p].mkv').verdict, 'verified', 'movie for TV target')
+  assert.notEqual(one('[Grp] Septem Peccata - Divina Ira OVA - 01 [1080p].mkv').verdict, 'verified', 'OVA for TV target')
+  assert.notEqual(one('[Grp] Septem Peccata - Divina Ira (2009) - 01 [1080p].mkv').verdict, 'verified', 'same title, different year')
+  // Absolute alternative 14 is S3E01 only when the entry cannot have a local episode 14.
+  const absolute = { ...septem, allowedEpisodes: [1, 14], absoluteEpisode: 14 }
+  assert.equal(one('[Grp] Septem Peccata - Divina Ira - 14 [1080p].mkv', { ...absolute, episodes: 12 }).verdict, 'verified', 'absolute number beyond the entry')
+  assert.ok(one('[Grp] Septem Peccata - Divina Ira - 14 [1080p].mkv', absolute).uncertainties.includes('unproven_missing_release_season'),
+    'a 24-episode entry has its own local episode 14')
+  assert.ok(one('[Grp] Septem Peccata - Divina Ira - 14 [1080p].mkv', { ...absolute, episodes: null }).uncertainties.includes('unproven_missing_release_season'),
+    'unknown episode count cannot settle the numbering')
+  for (const [label, relatedTitles] of [
+    ['subtitle words shared with a side story', [...septem.relatedTitles, { id: 500, relationType: 'SIDE_STORY', format: 'ONA', titles: ['Septem Peccata: Divina Ira Minor'] }]],
+    ['subtitle shared by a film', [...septem.relatedTitles, { id: 501, relationType: 'ALTERNATIVE', format: 'MOVIE', titles: ['Divina Ira'] }]],
+    ['no relation graph', []]
+  ]) {
+    assert.ok(one('[Grp] Septem Peccata - Divina Ira - 01 [1080p].mkv', { ...septem, relatedTitles })
+      .uncertainties.includes('unproven_missing_release_season'), label)
+  }
+  // The OVA of the same installment keeps its own extra gates.
+  assert.notEqual(one('[Grp] Septem Peccata - Divina Ira - 01 [1080p].mkv', { ...septem, format: 'OVA', episodes: 1 }).verdict, 'verified', 'OVA target')
+  // TV arc that shares its exact alias with a film (`Mugen Ressha-hen` TV vs movie).
+  const arcTv = { anilistId: 600, format: 'TV', seasonHint: 2, nextEpisode: 1, episodes: 7, allowedEpisodes: [1], year: 2021,
+    rawSearchTitles: ['Kimetsu no Yaiba: Mugen Ressha-hen'], titles: ['Kimetsu no Yaiba: Mugen Ressha-hen'],
+    relatedTitles: [{ id: 601, relationType: 'PREQUEL', format: 'TV', titles: ['Kimetsu no Yaiba'] },
+      { id: 602, relationType: 'ALTERNATIVE', format: 'MOVIE', titles: ['Kimetsu no Yaiba: Mugen Ressha-hen'] }] }
+  const arc = one('[Grp] Kimetsu no Yaiba - Mugen Ressha-hen - 01 [1080p].mkv', arcTv)
+  assert.notEqual(arc.verdict, 'verified', 'movie/TV shared arc name')
+  assert.ok(arc.uncertainties.includes('unproven_shared_relation_alias'))
+  assert.notEqual(one('[Grp] Kimetsu no Yaiba - Mugen Ressha-hen (TV) - 01 [1080p].mkv', { ...arcTv,
+    rawSearchTitles: ['Kimetsu no Yaiba: Mugen Ressha-hen (TV)'], titles: ['Kimetsu no Yaiba: Mugen Ressha-hen (TV)'] }).verdict,
+  'verified', 'a TV suffix does not make a shared arc subtitle distinctive')
+  // Remakes: the shared work name is never an installment subtitle.
+  const remake = { anilistId: 700, format: 'TV', seasonHint: null, nextEpisode: 1, episodes: 148, allowedEpisodes: [1], year: 2011,
+    rawSearchTitles: ['HUNTER×HUNTER (2011)'], titles: ['HUNTER×HUNTER (2011)'],
+    relatedTitles: [{ id: 701, relationType: 'ALTERNATIVE', format: 'TV', year: 1999, titles: ['HUNTER×HUNTER'] }] }
+  assert.notEqual(one('[Grp] Hunter x Hunter S01E01 [1080p].mkv', remake).verdict, 'verified', 'remake season claim')
+  assert.notEqual(one('[Grp] Hunter x Hunter (2011) S02E01 [1080p].mkv', remake).verdict, 'verified', 'remake year plus season')
+  const fruits = { anilistId: 800, format: 'TV', seasonHint: 2, nextEpisode: 1, episodes: 25, allowedEpisodes: [1], year: 2020,
+    rawSearchTitles: ['Fruits Basket 2nd Season'], titles: ['Fruits Basket 2nd Season'],
+    relatedTitles: [{ id: 801, relationType: 'PREQUEL', format: 'TV', year: 2019, titles: ['Fruits Basket (2019)', 'Fruits Basket 1st Season'] },
+      { id: 802, relationType: 'ALTERNATIVE', format: 'TV', year: 2001, titles: ['Fruits Basket'] }] }
+  assert.notEqual(one('[Grp] Fruits Basket - 01 [1080p].mkv', fruits).verdict, 'verified', 'remake franchise head')
+  // An unsuffixed serialized target may accept a release's own scene season only through
+  // the same unshared subtitle; never a standalone film.
+  const unsuffixed = { ...septem, seasonHint: null }
+  assert.equal(one('[Grp] Septem Peccata Divina Ira S03E01 [1080p].mkv', unsuffixed).verdict, 'verified', 'named installment with scene season')
+  assert.ok(one('[Grp] Septem Peccata S03E01 [1080p].mkv', unsuffixed).uncertainties.includes('unproven_season_for_unsuffixed_target'))
+  assert.notEqual(one('[Grp] Septem Peccata Divina Ira S01-S03 [1080p]', unsuffixed).verdict, 'verified', 'season span')
+  assert.ok(one('Divina Ira S02E01.mkv', { ...unsuffixed, format: 'MOVIE', episodes: 1, rawSearchTitles: ['Divina Ira'], titles: ['Divina Ira'] })
+    .uncertainties.includes('unproven_season_for_unsuffixed_target'), 'film never takes a scene season')
+
+  // Catalog row filed under the validated TV prequel.
+  const wars = { anilistId: 113, format: 'TV', seasonHint: 2, nextEpisode: 1, episodes: 11, allowedEpisodes: [1], year: 2021, anidbAid: 15305,
+    rawSearchTitles: ['Petra Doctor: Bella Petrae', 'Petra Doctor Season 2'], titles: ['Petra Doctor: Bella Petrae', 'Petra Doctor Season 2'],
+    relatedTitles: [{ id: 105, nodeType: 'ANIME', relationType: 'PREQUEL', format: 'TV', year: 2019, titles: ['Petra Doctor'] },
+      { id: 142, nodeType: 'ANIME', relationType: 'SEQUEL', format: 'SPECIAL', year: 2022, titles: ['Petra Doctor: Navigator'] }] }
+  const aid = value => ({ version: ANIMETOSHO_CATALOG_REFERENCE_VERSION, url: animetoshoCatalogReferenceUrl({ infoHash: hash }),
+    status: 'fetched', json: JSON.stringify({ info_hash: hash.toUpperCase(), anidb_aid: value }) })
+  const mapping = (anilistId, anidbId) => ({ version: 'ani-zip-base-series-mapping-v1', status: 'fetched',
+    url: `https://api.ani.zip/mappings?anilist_id=${anilistId}`, json: JSON.stringify({ mappings: { anilist_id: anilistId, anidb_id: anidbId } }) })
+  const prequelFiled = { ...aid(14491), baseSeriesMapping: mapping(105, 14491) }
+  const filed = (path, reference = prequelFiled, inputTarget = wars, options = {}) => verifyBenchmarkTorrentManifest(
+    { title: path, infoHash: hash }, inputTarget, { name: path, infoHash: hash, files: [{ path, length: 100000000 }] },
+    { selectedFileIndexes: [0], catalogReference: reference, ...options })
+  const downgraded = filed('[Grp] Petra Doctor - Bella Petrae - 01 [1080p].mkv')
+  assert.equal(downgraded.verdict, 'verified', 'named installment sets aside a validated prequel filing')
+  assert.equal(downgraded.catalogReference.status, 'mismatch', 'raw native assignment is never rewritten')
+  assert.deepEqual(downgraded.catalogConflict, { status: 'unavailable', reason: 'validated_prequel_catalog_assignment',
+    anidbAid: 14491, baseAnilistId: 105, baseAnidbAid: 14491 })
+  assert.equal(filed('[Grp] Petra Doctor Season 2 - 01 [1080p].mkv').verdict, 'verified', 'explicit later season sets aside a validated prequel filing')
+  for (const [label, path, reference, inputTarget, options] of [
+    ['no mapping receipt', '[Grp] Petra Doctor - Bella Petrae - 01 [1080p].mkv', aid(14491)],
+    ['prequel maps to another AID', '[Grp] Petra Doctor - Bella Petrae - 01 [1080p].mkv', { ...aid(14491), baseSeriesMapping: mapping(105, 999) }],
+    ['catalog names a non-prequel AID', '[Grp] Petra Doctor - Bella Petrae - 01 [1080p].mkv', { ...aid(17000), baseSeriesMapping: mapping(105, 14491) }],
+    ['receipt for another anime', '[Grp] Petra Doctor - Bella Petrae - 01 [1080p].mkv', { ...aid(14491), baseSeriesMapping: mapping(142, 14491) }],
+    ['base-season pack file', '[Grp] Petra Doctor - 01 [1080p].mkv', prequelFiled],
+    ['explicit prequel season', '[Grp] Petra Doctor S01E01 [1080p].mkv', prequelFiled],
+    ['wrong episode', '[Grp] Petra Doctor - Bella Petrae - 02 [1080p].mkv', prequelFiled],
+    ['sibling special', '[Grp] Petra Doctor - Navigator - 01 [1080p].mkv', prequelFiled],
+    ['no target season', '[Grp] Petra Doctor - Bella Petrae - 01 [1080p].mkv', prequelFiled, { ...wars, seasonHint: null }],
+    ['two TV prequels', '[Grp] Petra Doctor - Bella Petrae - 01 [1080p].mkv', prequelFiled,
+      { ...wars, relatedTitles: [...wars.relatedTitles, { id: 106, relationType: 'PREQUEL', format: 'TV', titles: ['Petra Doctor Zero'] }] }],
+    ['split cour sharing the season', '[Grp] Petra Doctor Season 2 - 13 [1080p].mkv', prequelFiled,
+      { ...wars, partHint: 2, allowedEpisodes: [13], relatedTitles: [{ ...wars.relatedTitles[0], titles: ['Petra Doctor Season 2'] }] }],
+    ['prequel claims the same season', '[Grp] Petra Doctor Season 2 - 01 [1080p].mkv', prequelFiled,
+      { ...wars, relatedTitles: [{ ...wars.relatedTitles[0], titles: ['Petra Doctor', 'Petra Doctor Season 2 Part 1'] }] }],
+    ['indexer file hint', '[Grp] Petra Doctor - Bella Petrae - 01 [1080p].mkv', prequelFiled, wars, { usedFileIndexHint: true }],
+    ['whole pack fallback', '[Grp] Petra Doctor - Bella Petrae - 01 [1080p].mkv', prequelFiled, wars, { wholePackFallback: true }],
+    ['absolute number that is also a local episode', '[Grp] Petra Doctor - Bella Petrae - 12 [1080p].mkv', prequelFiled,
+      { ...wars, episodes: 24, allowedEpisodes: [1, 12], absoluteEpisode: 12 }]
+  ]) {
+    const result = filed(path, reference, inputTarget, options)
+    assert.notEqual(result.verdict, 'verified', label)
+    assert.equal(result.catalogConflict, undefined, label)
+  }
+  const sibling = filed('[Grp] Petra Doctor - Navigator - 01 [1080p].mkv')
+  assert.ok(sibling.conflicts.includes('catalog_reference_wrong_work'), 'unproven installment keeps the native contradiction')
+  console.log('later-installment season evidence and prequel catalog filing regressions passed')
 }

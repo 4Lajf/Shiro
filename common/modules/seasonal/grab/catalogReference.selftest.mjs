@@ -6,7 +6,8 @@ import { fetchCatalogReferencePage } from '../../../../client/lib/catalogReferen
 import { CATALOG_REFERENCE_VERSION, CATALOG_REFERENCE_MAX_BYTES, fetchCatalogReference,
   ANIMETOSHO_CATALOG_REFERENCE_TIMEOUT_MS, ANIMETOSHO_CATALOG_REFERENCE_VERSION, readCatalogReference, needsCatalogReference,
   standaloneCatalogReferenceEligible, sourceCatalogReferenceEligible, catalogReferenceTarget,
-  needsBaseSeriesMapping, enrichBaseSeriesMapping, readBaseSeriesMapping } from './catalogReference.js'
+  needsBaseSeriesMapping, enrichBaseSeriesMapping, readBaseSeriesMapping,
+  needsPrequelBaseMapping, readPrequelBaseMapping } from './catalogReference.js'
 import { verifyBenchmarkTorrentManifest, verifySeasonalRuntimeFileMapping } from './benchmarkVerifier.js'
 import { seasonalManifestDeliverySelection, seasonalRuntimeProofForCandidate,
   normalizeSeasonalRuntimeProof, seasonalManifestTargetFileMappings, seasonalManifestIntentFileSelection } from './deliveryPlan.js'
@@ -80,9 +81,9 @@ for (const changed of [
 const reportSource = readFileSync(new URL('../../../../scripts/seasonal-benchmark-report.mjs', import.meta.url), 'utf8')
 const reportMethod = reportSource.match(/function validBaseSeriesMappingReceipt \([\s\S]*?\n\}/)?.[0]
 assert.ok(reportMethod)
-const reportValidate = new Function('isRecord', 'exactObjectKeys', 'sha256', 'ANIMETOSHO_CATALOG_REFERENCE_MAX_BYTES', 'readBaseSeriesMapping',
+const reportValidate = new Function('isRecord', 'exactObjectKeys', 'sha256', 'ANIMETOSHO_CATALOG_REFERENCE_MAX_BYTES', 'readBaseSeriesMapping', 'readPrequelBaseMapping',
   `${reportMethod}; return validBaseSeriesMappingReceipt`)(v => !!v && typeof v === 'object' && !Array.isArray(v),
-  (v, keys) => Object.keys(v).sort().join() === [...keys].sort().join(), v => createHash('sha256').update(v).digest('hex'), 1024 * 1024, readBaseSeriesMapping)
+  (v, keys) => Object.keys(v).sort().join() === [...keys].sort().join(), v => createHash('sha256').update(v).digest('hex'), 1024 * 1024, readBaseSeriesMapping, readPrequelBaseMapping)
 assert.equal(reportValidate(enriched, collection, collectionTarget, manifest), true)
 const unrelatedMappingJson = JSON.stringify({ mappings: { anilist_id: 42, anidb_id: 999 } })
 const unrelatedMapping = { ...enriched, baseSeriesMapping: { ...enriched.baseSeriesMapping, json: unrelatedMappingJson,
@@ -91,6 +92,40 @@ assert.equal(readBaseSeriesMapping(unrelatedMapping, collection, collectionTarge
 assert.equal(reportValidate(unrelatedMapping, collection, collectionTarget, manifest), true, 'A valid but contrary mapping stays auditable negative evidence')
 assert.equal(reportValidate({ ...enriched, baseSeriesMapping: { ...enriched.baseSeriesMapping, sha256: '0'.repeat(64) } }, collection, collectionTarget, manifest), false)
 assert.equal(reportValidate({ ...enriched, baseSeriesMapping: { ...enriched.baseSeriesMapping, unexpected: true } }, collection, collectionTarget, manifest), false)
+// A later season's AniTosho row may name its TV prequel's AID. Only a sequel with a frozen
+// season fact and exactly one TV prequel asks for that prequel's ani.zip mapping.
+const sequelTarget = { ...collectionTarget, seasonHint: 2 }
+assert.equal(needsBaseSeriesMapping(mismatch, candidate, sequelTarget, manifest), false)
+assert.equal(needsPrequelBaseMapping(mismatch, candidate, sequelTarget, manifest), true)
+const prequelEnriched = await enrichBaseSeriesMapping(mismatch, candidate, sequelTarget, manifest, { fetchImpl: mappingFetch })
+assert.equal(mappingRequests, 2)
+assert.equal(readBaseSeriesMapping(prequelEnriched, candidate, sequelTarget, manifest).status, 'invalid', 'not a collection receipt')
+assert.deepEqual(readPrequelBaseMapping(prequelEnriched, candidate, sequelTarget, manifest),
+  { status: 'matched', baseAnilistId: 42, baseAnidbAid: 238 })
+assert.equal(reportValidate(prequelEnriched, candidate, sequelTarget, manifest), true, 'report accepts the prequel receipt')
+assert.equal(reportValidate({ ...prequelEnriched, baseSeriesMapping: { ...prequelEnriched.baseSeriesMapping, sha256: '0'.repeat(64) } },
+  candidate, sequelTarget, manifest), false)
+for (const [label, item, changedTarget, reference] of [
+  ['no season fact', candidate, collectionTarget, mismatch],
+  ['first season', candidate, { ...sequelTarget, seasonHint: 1 }, mismatch],
+  ['two TV prequels', candidate, { ...sequelTarget, relatedTitles: [...sequelTarget.relatedTitles, { id: 43, format: 'TV', relationType: 'PREQUEL' }] }, mismatch],
+  ['movie prequel', candidate, { ...sequelTarget, relatedTitles: [{ id: 42, format: 'MOVIE', relationType: 'PREQUEL' }] }, mismatch],
+  ['OVA target', candidate, { ...sequelTarget, format: 'OVA' }, mismatch],
+  ['matched row', candidate, sequelTarget, { ...mismatch, json: JSON.stringify({ info_hash: hash, anidb_aid: 239 }) }],
+  ['unassigned row', candidate, sequelTarget, { ...mismatch, json: JSON.stringify({ info_hash: hash, anidb_aid: null }) }]
+]) {
+  assert.equal(needsPrequelBaseMapping(reference, item, changedTarget, manifest), false, label)
+  assert.equal(readPrequelBaseMapping({ ...reference, baseSeriesMapping: prequelEnriched.baseSeriesMapping }, item, changedTarget, manifest), null, label)
+  await enrichBaseSeriesMapping(reference, item, changedTarget, manifest, { fetchImpl: mappingFetch })
+}
+assert.equal(mappingRequests, 2, 'Ineligible prequel flows do not add requests')
+for (const changed of [
+  { ...prequelEnriched.baseSeriesMapping, url: 'https://api.ani.zip/mappings?anilist_id=43' },
+  { ...prequelEnriched.baseSeriesMapping, json: JSON.stringify({ mappings: { anilist_id: 43, anidb_id: 238 } }) },
+  { ...prequelEnriched.baseSeriesMapping, version: 'other' }
+]) assert.equal(readPrequelBaseMapping({ ...prequelEnriched, baseSeriesMapping: changed }, candidate, sequelTarget, manifest).status, 'invalid')
+assert.equal(readPrequelBaseMapping({ ...prequelEnriched, baseSeriesMapping: { ...prequelEnriched.baseSeriesMapping,
+  json: JSON.stringify({ mappings: { anilist_id: 42, anidb_id: 999 } }) } }, candidate, sequelTarget, manifest).status, 'mismatch')
 for (const format of ['ONA', 'OVA']) {
   const episodicTarget = { ...tvTarget, format }
   const sourceReceipt = { version: ANIMETOSHO_CATALOG_REFERENCE_VERSION,
