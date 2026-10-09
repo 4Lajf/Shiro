@@ -536,3 +536,105 @@ try {
   assert.ok(rawOversizeOnly.result.ok && rawOversizeOnly.result.result.pick.sizeFallback, 'a walk that sees the whole pool takes it as the picker does')
 } finally { globalThis.fetch = productionFetch }
 console.log('A narrowed re-pick on the RAW pass keeps the oversized tier shut when the full pool held an English release.')
+
+globalThis.fetch = async () => { throw new Error('No network in production oversize health regression') }
+try {
+  // Nothing fits the ceiling. The oversized tier's health override takes a release at most
+  // 1.25x the smallest with a far healthier swarm over a thin smallest one; every re-pick
+  // re-runs it over the rows still alive, and a release measured dead (in the pool, or by the
+  // walk's own inspection) is never picked again. A release measured below the seeder floor
+  // is picked only once no floor-passing release is left (something rather than nothing).
+  const sizeTarget = { anilistId: 1, nextEpisode: 1, enabled: true, titles: ['Example Saga'], rawSearchTitles: ['Example Saga'], searchQueries: [], progress: 0, latestAired: 1, behind: 0, seasonHint: 1, format: 'TV', duration: 24 }
+  const sizeSettings = { enabled: true, groups: [], trustedFirst: true, allowRemake: false, resolution: '1080', autoGrab: true, perShow: {}, allowUntrustedDownloads: true, autoGrabSize: 'standard' }
+  const row = (group, hashByte, seeders, size) => ({ title: `[${group}] Example Saga - 01 (1080p)`, seeders, trusted: true, size, infoHash: hashByte.repeat(20) })
+  const small = row('Small', 'a1', 7, 1600e6)
+  const near = row('Near', 'b1', 300, 1900e6)
+  const far = row('Far', 'c1', 900, 2600e6)
+  const dead = row('Dead', 'd1', 0, 1550e6)
+  const thin = row('Thin', 'e1', 2, 1560e6)
+  const pool = () => [far, dead, small, thin, near].map(item => ({ ...item }))
+  const zeroFor = async hash => fetchSeederScrape([hash], { fetchImpl: mockTracker(hash, 0) })
+  const walk = async verdicts => {
+    const order = []
+    const result = await selectVerifiedRelease({ items: pool(), target: sizeTarget, settings: sizeSettings,
+      inspectCandidate: async item => {
+        order.push(item.infoHash)
+        const verdict = verdicts[item.infoHash] || 'verified'
+        return verdict === 'dead' ? inspected('verified', { seederScrape: await zeroFor(item.infoHash) }) : inspected(verdict)
+      } })
+    return { order, result }
+  }
+  // The healthier release within 1.25x is the first inspection. The dead row was dropped
+  // before the size split, so four rows measured over the ceiling.
+  const first = await walk({})
+  assert.deepEqual(first.order, [near.infoHash])
+  assert.equal(first.result.reason, 'verified_delivery')
+  const evidenceRow = (item, group) => ({ title: item.title, hash: item.infoHash, group, bytesPerEpisode: item.size,
+    seeders: item.seeders, trusted: true, seadexBest: false })
+  assert.deepEqual(first.result.result.pick.sizeFallback, { ceiling: 'standard', overCeiling: 4, band: 'huge', bytesPerEpisode: 1900e6,
+    episodesCovered: 1, ceilingBytesPerEpisode: 1500e6, healthOverride: 'seeders', smallest: evidenceRow(small, 'Small'), chosen: evidenceRow(near, 'Near') })
+  // Its swarm measures dead at inspection: the re-pick takes the smallest live release; the
+  // 900-seed release at 1.625x is out of the override's reach.
+  const deadNear = await walk({ [near.infoHash]: 'dead' })
+  assert.deepEqual(deadNear.order, [near.infoHash, small.infoHash])
+  assert.deepEqual(deadNear.result.attempts.map(a => a.reason), ['dead_swarm', 'verified_delivery'])
+  assert.equal(deadNear.result.result.pick.sizeFallback.healthOverride, null)
+  assert.equal(deadNear.result.result.pick.sizeFallback.chosen.hash, small.infoHash)
+  // Both near rows fail: the next larger release, still never the dead one.
+  const both = await walk({ [near.infoHash]: 'dead', [small.infoHash]: 'contradicted' })
+  assert.deepEqual(both.order, [near.infoHash, small.infoHash, far.infoHash])
+  assert.equal(both.result.result.item.infoHash, far.infoHash)
+  // Every floor-passing row fails: only then is the thin (2-seeder) swarm tried, as master
+  // does — the floor is a preference, not a refusal. The measured-dead row never is.
+  const exhausted = await walk({ [near.infoHash]: 'dead', [small.infoHash]: 'contradicted', [far.infoHash]: 'contradicted' })
+  assert.deepEqual(exhausted.order, [near.infoHash, small.infoHash, far.infoHash, thin.infoHash])
+  assert.equal(exhausted.result.reason, 'verified_delivery')
+  assert.equal(exhausted.result.result.item.infoHash, thin.infoHash)
+  assert.equal(exhausted.result.result.pick.sizeFallback.healthOverride, null)
+  for (const outcome of [first, deadNear, both, exhausted]) {
+    assert.ok(!outcome.order.includes(dead.infoHash), 'a release measured dead in the pool is never inspected')
+    assert.ok(outcome.result.attempts.every(a => a.result.pick.sizeFallback), 'every attempt came from the oversized tier')
+    assert.ok(outcome.result.attempts.every(a => !a.result.pick.ranked.some(r => r.hash === dead.infoHash)), 'the dead row is never even ranked')
+  }
+  for (const outcome of [first, deadNear, both]) {
+    assert.ok(!outcome.order.includes(thin.infoHash), 'a below-floor release is never inspected while a floor-passing one is left')
+    assert.ok(outcome.result.attempts.every(a => !a.result.pick.ranked.some(r => r.hash === thin.infoHash)), 'nor ranked')
+  }
+} finally { globalThis.fetch = productionFetch }
+console.log('The oversized-tier health override prefers a far healthier release within 1.25x, and re-picks never return to a dead one.')
+
+globalThis.fetch = async () => { throw new Error('tracker unreachable at pick time') }
+try {
+  // The picker could not measure the oversized rows (its own scrape failed). The inspection's
+  // tracker receipt is the first count, and a live 1-5 seeder count there is a live swarm in
+  // both tiers: the oversized pick is delivered exactly as master delivers it. (That receipt
+  // is often an alternate tracker that undercounts; its zero is not even evidence.)
+  const sizeTarget = { anilistId: 1, nextEpisode: 1, enabled: true, titles: ['Example Saga'], rawSearchTitles: ['Example Saga'], searchQueries: [], progress: 0, latestAired: 1, behind: 0, seasonHint: 1, format: 'TV', duration: 24 }
+  const sizeSettings = { enabled: true, groups: [], trustedFirst: true, allowRemake: false, resolution: '1080', autoGrab: true, perShow: {}, allowUntrustedDownloads: true, autoGrabSize: 'standard' }
+  const row = (group, hashByte, size) => ({ title: `[${group}] Example Saga - 01 (1080p)`, seeders: null, trusted: true, size, infoHash: hashByte.repeat(20) })
+  const small = row('Small', 'a1', 1600e6)
+  const big = row('Big', 'c1', 2600e6)
+  const walk = async (items, counts) => {
+    const order = []
+    const result = await selectVerifiedRelease({ items: items.map(item => ({ ...item })), target: sizeTarget, settings: sizeSettings,
+      inspectCandidate: async item => {
+        order.push(item.infoHash)
+        return inspected('verified', { seederScrape: await fetchSeederScrape([item.infoHash], { fetchImpl: mockTracker(item.infoHash, counts[item.infoHash]) }) })
+      } })
+    return { order, result }
+  }
+  for (const count of [1, 3, 5, 6]) {
+    const thinSmall = await walk([small, big], { [small.infoHash]: count, [big.infoHash]: 40 })
+    assert.deepEqual(thinSmall.order, [small.infoHash], `a ${count}-seeder oversized release is delivered`)
+    assert.deepEqual(thinSmall.result.attempts.map(a => [a.decision, a.reason, a.availability.seeders]),
+      [['accepted', 'verified_delivery', count]])
+    assert.ok(thinSmall.result.result.pick.sizeFallback)
+  }
+  // In band, unchanged: a 3-seeder count at inspection is a live swarm, and it is delivered.
+  const inBand = row('Band', 'd1', 1200e6)
+  const inBandThin = await walk([inBand, big], { [inBand.infoHash]: 3, [big.infoHash]: 40 })
+  assert.deepEqual(inBandThin.order, [inBand.infoHash])
+  assert.equal(inBandThin.result.reason, 'verified_delivery')
+  assert.equal(inBandThin.result.result.pick.sizeFallback, undefined)
+} finally { globalThis.fetch = productionFetch }
+console.log('An oversized release whose delivery-time count is live but below the seeder floor is still delivered, as in band.')

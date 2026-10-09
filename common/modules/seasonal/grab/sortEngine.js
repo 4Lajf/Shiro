@@ -470,7 +470,24 @@ function extrasEntryIdentityRank (candidate, target) {
   return aliases.includes(releaseKey) ? 0 : 1
 }
 
-export function compareSortPrelude (a, b, opts = {}) {
+/**
+ * The identity half of the prelude: the terms that say whether a row answers *this* request
+ * at all, or answers the request the user already committed to — liveness, a season the
+ * target did not ask for, an extras bundle versus the exact entry release, the chosen
+ * resolution, and the season's run lock (`lastPlayedGroup`).
+ *
+ * Split out of `compareSortPrelude` so AutoGrab's oversized-tier health override
+ * (`oversizeHealthOverride` in the picker) can require that a replacement is identity-equal
+ * to the release it replaces: the override is a judgement about health among rows identity
+ * cannot separate, never a way for a better-seeded wrong-season row to lead. Every term is a
+ * per-row key, so equality here is an equivalence.
+ *
+ * @param {any} a
+ * @param {any} b
+ * @param {{ settings?: any, target?: any, lastPlayedGroup?: string }} [opts]
+ * @returns {number}
+ */
+export function compareIdentityPrelude (a, b, opts = {}) {
   // Playable / seeded first — then the same Sum shown in CTRL+ALT
   const alive = aliveRank(b) - aliveRank(a)
   if (alive) return alive
@@ -548,6 +565,12 @@ export function compareSortPrelude (a, b, opts = {}) {
     const pb = identifiedAsThePrequel(b, opts.target)
     if (pa !== pb) return pa - pb
   }
+  return 0
+}
+
+export function compareSortPrelude (a, b, opts = {}) {
+  const identity = compareIdentityPrelude(a, b, opts)
+  if (identity) return identity
 
   /**
    * Download-size preference — above SeaDex, only when the caller set one.

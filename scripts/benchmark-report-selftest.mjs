@@ -1522,6 +1522,31 @@ function fixtureSourceCatalogTargetSnapshot () {
   return target
 }
 
+const isPlainCountRecord = value => value != null && typeof value === 'object' && !Array.isArray(value)
+
+/**
+ * The picker's `sizeFallback` for a lone oversized pick in these fixtures: no health
+ * override, so the release that overshoots least is the one taken. Seeders are the count the
+ * picker ranked it on; `syncOversizeEvidence` keeps them in step with the fixture's ranked row.
+ */
+function oversizeFallbackEvidence (bytes, { title, hash, seeders = null }) {
+  const row = { title, hash, group: 'Group', bytesPerEpisode: bytes, seeders, trusted: false, seadexBest: false }
+  return { ceiling: 'standard', overCeiling: 1, band: 'huge', bytesPerEpisode: bytes, episodesCovered: 1,
+    ceilingBytesPerEpisode: 1_500_000_000, healthOverride: null, smallest: { ...row }, chosen: { ...row } }
+}
+
+/** With no override both evidence rows are the winner, so they carry its ranked count. */
+function syncOversizeEvidence (pick) {
+  const head = Array.isArray(pick?.ranked) ? pick.ranked[0] : null
+  if (!head) return
+  for (const evidence of [pick.sizeFallback, pick.winner?.sizeFallback]) {
+    if (!evidence || evidence.healthOverride !== null) continue
+    for (const key of ['smallest', 'chosen']) {
+      if (evidence[key]?.hash === head.hash) evidence[key] = { ...evidence[key], seeders: head.seeders ?? null }
+    }
+  }
+}
+
 function reportFileProof (tamper, opts = {}) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'shiru-benchmark-file-proof-'))
   try {
@@ -1832,12 +1857,29 @@ function reportFileProof (tamper, opts = {}) {
         title: selected.title, group: 'Group', hash: infoHash,
         sizePolicy: { ceiling: 'standard', band: 'huge', bytes: 3_000_000_000, bytesPerEpisode: 3_000_000_000,
           episodesCovered: 1, sizeIsPerFile: false, episodeMinutes: 24 } }]
-      const sizeFallback = { ceiling: 'standard', overCeiling: 1, band: 'huge', bytesPerEpisode: 3_000_000_000,
-        episodesCovered: 1, ceilingBytesPerEpisode: 1_500_000_000 }
+      const sizeFallback = oversizeFallbackEvidence(3_000_000_000, { title: selected.title, hash: infoHash, seeders: selected.seeders })
+      if (opts.oversizeNearPeer != null) {
+        // A second oversized release 1.2x the selected one's size: within the health
+        // override's reach. A peer short of the override's seeder bar leaves the smaller
+        // selected release in place; a clearly healthier one makes the v8 picker take the
+        // peer, and a recorded smallest-first pick no longer replays.
+        selection.skips.push({ anilistId: target.anilistId, episode: 1, status: 'skipped', reason: 'over_size_band',
+          title: selected.title.replace(/^\[Group\]/, '[Peer]'), group: 'Peer', hash: 'c'.repeat(40),
+          sizePolicy: { ceiling: 'standard', band: 'huge', bytes: 3_600_000_000, bytesPerEpisode: 3_600_000_000,
+            episodesCovered: 1, sizeIsPerFile: false, episodeMinutes: 24 } })
+        sizeFallback.overCeiling = 2
+      }
       selection.pick.winner.sizeFallback = { ...sizeFallback }
       selection.pick.sizeFallback = { ...sizeFallback }
     }
     const candidatePool = [candidateInput]
+    if (opts.oversizeSelected && opts.oversizeNearPeer != null) {
+      // Another group's release: the override never chooses between two releases of one group.
+      candidatePool.push({ ...structuredClone(candidateInput), title: candidateInput.title.replace(/^\[Group\]/, '[Peer]'),
+        infoHash: 'c'.repeat(40), infoHashV1: 'c'.repeat(40),
+        guid: 'https://nyaa.si/view/998', link: 'https://nyaa.si/download/998.torrent', size: 3_600_000_000,
+        seeders: opts.oversizeNearPeer })
+    }
     const policy = strictPolicy(opts.v8Profile ? 'all_content_verified_selection_v8' : opts.v7Profile ? 'all_content_verified_selection_v7' : opts.v6Profile ? 'all_content_verified_selection_v6' : opts.v5Profile ? 'all_content_verified_selection_v5' : opts.seederProfile ? 'all_content_verified_selection_v4' : opts.verifiedDelivery ? opts.verifiedSix ? 'all_content_verified_selection_v3' : 'all_content_verified_selection_v2' : STRICT_POLICY_PROFILE)
     if (opts.verifiedDelivery) {
       selection.policy = policy.profileVersion
@@ -1901,7 +1943,9 @@ function reportFileProof (tamper, opts = {}) {
       selection.deliverySelection.terminalPick = null
       const receiptFor = (value, count) => {
         const hashes = (Array.isArray(value) ? value : [value]).sort()
-        const body = bencode.encode({ files: Object.fromEntries(hashes.map(hash => [hash, count == null ? {} : { complete: count }])) })
+        // `count` is one figure for every hash, or a { hash: figure } record.
+        const countOf = hash => isPlainCountRecord(count) ? count[hash] : count
+        const body = bencode.encode({ files: Object.fromEntries(hashes.map(hash => [hash, countOf(hash) == null ? {} : { complete: countOf(hash) }])) })
         const startedAt = '2026-09-01T00:00:02.000Z'
         const finishedAt = '2026-09-01T00:00:02.100Z'
         const endpoint = 'http://nyaa.tracker.wf:7777/scrape'
@@ -1922,9 +1966,42 @@ function reportFileProof (tamper, opts = {}) {
       // winner while preserving the original listing's unknown count. Keep that distinction
       // in the fixture so the report can verify both fields against the raw receipt.
       if (count != null) selection.pick.ranked[0].seeders = winner.pick.ranked[0].seeders = count
+      if (opts.oversizeSelected && opts.oversizeNearPeer != null) {
+        // The peer is unmeasured in the listing too, so the picker scrapes both oversized rows
+        // in one request and the override is judged on the tracker's counts.
+        const peerHash = candidatePool[1].infoHash
+        candidatePool[1].seeders = null
+        const pickReceipt = receiptFor([infoHash, peerHash], { [infoHash]: count, [peerHash]: opts.oversizeNearPeer })
+        selection.pick.seederScrapes = winner.pick.seederScrapes = [structuredClone(pickReceipt)]
+        // Delivery reuses the picker's measurement, so the inspection carries the same receipt.
+        fileRecord.seederScrape = structuredClone(pickReceipt)
+        winner.selectedFileVerification.seederScrape = structuredClone(pickReceipt)
+      }
       selection.operationalFinality = count == null
         ? { verdict: 'unproven', reason: 'node_seeder_scrape_unavailable', seeders: null, productionBehavior: 'scrape_then_maybe_repick' }
         : { verdict: 'verified_tracker_seeders', reason: 'tracker_measured_live_seeders', seeders: count }
+      if (opts.oversizeSelected && opts.oversizeDeliveryCount != null) {
+        // The picker's own scrape returned no count for the oversized row; the inspection's
+        // fresh tracker receipt is the first count. A live count below the seeder floor is
+        // still a live swarm, so verified delivery accepts it in both tiers. The 'rejected'
+        // variant records a rejection the verified manifest and live count do not support,
+        // which the replay must refuse.
+        selection.pick.seederScrapes = winner.pick.seederScrapes = [receiptFor(infoHash, null)]
+        selection.pick.ranked[0].seeders = winner.pick.ranked[0].seeders = null
+        fileRecord.seederScrape = receiptFor(infoHash, opts.oversizeDeliveryCount)
+        winner.selectedFileVerification.seederScrape = structuredClone(fileRecord.seederScrape)
+        selection.operationalFinality = { verdict: 'verified_tracker_seeders', reason: 'tracker_measured_live_seeders', seeders: opts.oversizeDeliveryCount }
+        if (opts.oversizeDeliveryRecorded === 'rejected') {
+          winner.decision = 'rejected'
+          winner.reason = 'contradicted_delivery'
+          selection.deliverySelection.finalAttemptIndex = null
+          selection.deliverySelection.reason = 'candidate_pool_exhausted'
+          if (opts.v8Profile) selection.deliverySelection.continuationReason = null
+          initialSelection = { ...selection, ok: true, reason: null }
+          selection.ok = false
+          selection.reason = 'candidate_pool_exhausted'
+        }
+      }
       if (opts.seederZeroFirst) {
         const first = selection.deliverySelection.attempts[0]
         first.selectedFileVerification = { fetchReason: 'no_seeders', verification: { verdict: 'unavailable' }, seederScrape: receiptFor(first.selected.infoHash, 0) }
@@ -2095,8 +2172,7 @@ function reportFileProof (tamper, opts = {}) {
         initialSelection = { ...selection }
         ledger.continuationReason = null
         if (opts.tailOutcome === 'taken') {
-          const sizeFallback = { ceiling: 'standard', overCeiling: 1, band: 'huge', bytesPerEpisode: 30_000_000_000,
-            episodesCovered: 1, ceilingBytesPerEpisode: 1_500_000_000 }
+          const sizeFallback = oversizeFallbackEvidence(30_000_000_000, { title: tailSelected.title, hash: tailHash, seeders: 30 })
           const tailPick = JSON.parse(JSON.stringify(selection.pick).replaceAll(infoHash, tailHash))
           tailPick.winner.sizeFallback = { ...sizeFallback }
           tailPick.ranked = [{ ...tailPick.ranked[0], seeders: 30 }]
@@ -2156,8 +2232,7 @@ function reportFileProof (tamper, opts = {}) {
         displacing.selected = { ...displacing.selected, infoHash: tailHash, infoHashV1: tailHash, guid: tail.guid,
           link: tail.link, size: tail.size, seeders: tail.seeders, strictCandidateInput: structuredClone(tail) }
         displacing.selectedCandidateIndex = 1
-        const sizeFallback = { ceiling: 'standard', overCeiling: 1, band: 'huge', bytesPerEpisode: 30_000_000_000,
-          episodesCovered: 1, ceilingBytesPerEpisode: 1_500_000_000 }
+        const sizeFallback = oversizeFallbackEvidence(30_000_000_000, { title: tail.title, hash: tailHash, seeders: tail.seeders })
         displacing.pick = { ...displacing.pick, winner: { ...displacing.pick.winner, hash: tailHash, sizeFallback: { ...sizeFallback } },
           ranked: [{ ...displacing.pick.ranked[0], seeders: tail.seeders }], seederScrapes: [], sizeFallback: { ...sizeFallback } }
         displacing.decision = 'accepted'
@@ -2172,6 +2247,8 @@ function reportFileProof (tamper, opts = {}) {
         initialSelection = { ...selection, ...structuredClone(held) }
       } else initialSelection = selection
     }
+    for (const pick of [selection.pick, initialSelection?.pick, selection.deliverySelection?.terminalPick,
+      ...(selection.deliverySelection?.attempts || []).map(attempt => attempt.pick)]) syncOversizeEvidence(pick)
     const row = {
       id: 1,
       benchmarkScope: STRICT_SCOPE,
@@ -2420,6 +2497,54 @@ function checkOversizeHoldEvidence () {
       : 'v8 replay refuses a strict refusal on an all-RAW pool after a contradicted in-band release',
     tailOutcome === 'taken' ? !allRawIssues.length && allRaw.counts.selected === 1 : allRawIssues.length > 0)
   }
+}
+// Replay parity for the oversized-tier health override: the report replays through the same
+// picker, so a recorded pick stands only if the override would make it. A peer 1.2x the size
+// short of the override's seeder bar (10 tracker seeders against the selected release's 7,
+// which needs 17) leaves the smaller release in place; a clearly healthier one (300) takes the
+// pick, and the recorded smallest-first selection is refused as a winner mismatch.
+function checkOversizeNearBandReplay () {
+  const base = { verifiedDelivery: true, seederProfile: true, v8Profile: true, oversizeSelected: true }
+  const tie = reportFileProof(null, { ...base, oversizeNearPeer: 10 })
+  if (tie.counts.certifiedSelections !== 1) console.log('v8 near-band tie diagnostics:', JSON.stringify(tie.integrity.strictPickerReplayIssues))
+  check('v8 profile replays a peer short of the override bar to the smaller oversized release', tie.counts.certifiedSelections === 1)
+  const healthier = reportFileProof(null, { ...base, oversizeNearPeer: 300 })
+  const issues = Object.values(healthier.integrity.strictPickerReplayIssues || {}).flat()
+  if (!issues.includes('picker_replay_winner_mismatch')) console.log('v8 near-band healthier diagnostics:', JSON.stringify(issues))
+  check('v8 profile refuses a smallest-first pick the health override would not make',
+    healthier.counts.certifiedSelections === 0 && issues.includes('picker_replay_winner_mismatch'))
+}
+// Replay parity for a thin oversized delivery: an oversized pick the picker could not count,
+// whose inspection receipt then measures 3 seeders. The seeder floor is a preference in both
+// tiers, never a delivery-time refusal, so the report replays that delivery clean and refuses
+// a ledger that rejected it on the count alone. At the floor it is delivered too.
+function checkOversizeThinDeliveryReplay () {
+  const base = { verifiedDelivery: true, seederProfile: true, v8Profile: true, oversizeSelected: true }
+  const issuesOf = report => Object.values(report.integrity.strictPickerReplayIssues || {}).flat()
+  const delivered = reportFileProof(null, { ...base, oversizeDeliveryCount: 3 })
+  if (delivered.counts.certifiedSelections !== 1) console.log('v8 thin delivered diagnostics:', JSON.stringify(issuesOf(delivered)))
+  check('v8 profile replays an oversized delivery whose own receipt counts a live swarm below the floor',
+    delivered.counts.certifiedSelections === 1 && !issuesOf(delivered).length)
+  const rejected = reportFileProof(null, { ...base, oversizeDeliveryCount: 3, oversizeDeliveryRecorded: 'rejected' })
+  if (!issuesOf(rejected).includes('delivery_decision_mismatch')) console.log('v8 thin rejected diagnostics:', JSON.stringify(issuesOf(rejected)), JSON.stringify(rejected.counts))
+  check('v8 profile refuses a ledger that rejected a live thin oversized swarm on its count alone',
+    issuesOf(rejected).includes('delivery_decision_mismatch'))
+  const atFloor = reportFileProof(null, { ...base, oversizeDeliveryCount: 6 })
+  if (atFloor.counts.certifiedSelections !== 1) console.log('v8 at-floor diagnostics:', JSON.stringify(issuesOf(atFloor)))
+  check('v8 profile delivers an oversized release whose receipt counts it at the floor', atFloor.counts.certifiedSelections === 1)
+  const relabelled = reportFileProof(null, { ...base, oversizeDeliveryCount: 6, oversizeDeliveryRecorded: 'rejected' })
+  check('v8 profile refuses a ledger that rejected a live oversized swarm at the floor',
+    issuesOf(relabelled).includes('delivery_decision_mismatch'))
+}
+if (process.argv.includes('--oversize-thin-delivery-only')) {
+  checkOversizeThinDeliveryReplay()
+  console.log(`${passed} oversize thin delivery replay checks passed`)
+  process.exit(failures.length ? 1 : 0)
+}
+if (process.argv.includes('--oversize-near-band-only')) {
+  checkOversizeNearBandReplay()
+  console.log(`${passed} oversize near-band replay checks passed`)
+  process.exit(failures.length ? 1 : 0)
 }
 if (process.argv.includes('--oversize-hold-only')) {
   checkOversizeHoldEvidence()
@@ -4422,6 +4547,8 @@ check('v8 profile independently accepts its first verified release',
 const v8Oversize = reportFileProof(null, { verifiedDelivery: true, seederProfile: true, v8Profile: true, oversizeSelected: true })
 if (v8Oversize.counts.certifiedSelections !== 1) console.log('v8 oversize diagnostics:', JSON.stringify(v8Oversize.integrity))
 check('v8 profile independently replays its smallest-oversize fallback pick', v8Oversize.counts.certifiedSelections === 1)
+checkOversizeNearBandReplay()
+checkOversizeThinDeliveryReplay()
 const v8HoldOpts = { verifiedDelivery: true, seederProfile: true, v8Profile: true, seederUnknown: true }
 // Availability stays unknown, so finality (not the replay) keeps these rows uncertified; the
 // replay must still reproduce the held selection exactly as it does with no oversized row.

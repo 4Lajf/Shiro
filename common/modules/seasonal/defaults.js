@@ -59,8 +59,11 @@ export const DEFAULT_SEASONAL = {
    * and choose.
    *
    * A ceiling, then a fallback: when no torrent at or under it can be downloaded (none
-   * exists, or every one is dead), the smallest release above it per episode is taken
-   * rather than nothing. NZB downloads are never taken above it. There is deliberately no
+   * exists, or every one is dead), the smallest healthy release above it per episode is
+   * taken rather than nothing — or one at most 1.25x that size with a far healthier swarm,
+   * or from a SeaDex-best / trusted uploader that outranks the smallest's own curation
+   * (`oversizeHealthOverride` in the picker).
+   * NZB downloads are never taken above it. There is deliberately no
    * separate on/off setting for that fallback: a new key here would change the canonical
    * benchmark settings and their digest. The picker's `oversizeFallback` call option covers
    * the places (discovery probes, historical replays) that need the strict refusal.
