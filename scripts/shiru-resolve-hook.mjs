@@ -4,6 +4,7 @@
  *
  * `anitomyscript` -> the Node-bootstrapped vendor copy (WASM glue expects require).
  * `@/…`           -> `common/…`, the same alias Vite gives the renderer.
+ * `cross-fetch-ponyfill` -> a fetch-only stub, only when SHIRU_BENCHMARK_STUBS=1.
  */
 function redirect (specifier) {
   if (specifier === 'anitomyscript') {
@@ -18,6 +19,13 @@ function redirect (specifier) {
   // Settings builds IndexedDB-backed stores at import time. Search only reads defaults here.
   if (specifier === '@/modules/settings.js') {
     return { shortCircuit: true, url: process.env.SHIRU_SETTINGS_STUB }
+  }
+  // Benchmark replay children only (SHIRU_BENCHMARK_STUBS=1): parse-torrent's ponyfill pulls
+  // node-fetch and undici into every process for a remote() path the replay never calls.
+  if (specifier === 'cross-fetch-ponyfill' && process.env.SHIRU_BENCHMARK_STUBS === '1') {
+    const url = process.env.SHIRU_CROSS_FETCH_STUB
+    if (!url) throw new Error('SHIRU_CROSS_FETCH_STUB not set — load via shiru-node-hooks.mjs')
+    return { shortCircuit: true, url }
   }
   if (specifier.startsWith('@/')) {
     const root = process.env.SHIRU_COMMON_ROOT

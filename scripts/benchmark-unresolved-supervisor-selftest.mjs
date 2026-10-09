@@ -15,6 +15,6 @@ try{
  fs.writeFileSync(runner,`console.error('resume_inputs_changed');process.exitCode=1`)
  const fatalOut=path.join(root,'fatal');const fatalArgs=[...args];fatalArgs[fatalArgs.indexOf('--out')+1]=fatalOut
  const fatal=spawnSync(process.execPath,fatalArgs,{encoding:'utf8',timeout:30000,windowsHide:true});assert.notEqual(fatal.status,0);const final=JSON.parse(fs.readFileSync(path.join(fatalOut,'supervisor.json')));assert.equal(final.state,'fatal_error');assert.equal(final.restarts,0)
- assert.equal(fatalFailure('checkpoint_artifact_changed:123'),true);assert.equal(fatalFailure('EBUSY rename temporary'),false)
+ assert.equal(fatalFailure('checkpoint_artifact_changed:123'),true);assert.equal(fatalFailure('invalid_boot'),true);assert.equal(fatalFailure('prelink_file_changed:file:///x'),true);assert.equal(fatalFailure('EBUSY rename temporary'),false)
  console.log('Supervisor tests passed: transient restart, exact resume CLI, receipt/log persistence, completion, fatal integrity stop and lease cleanup')
 }finally{assert.ok(root.startsWith(path.join(os.tmpdir(),'shiru-supervisor-test-')));fs.rmSync(root,{recursive:true,force:true})}

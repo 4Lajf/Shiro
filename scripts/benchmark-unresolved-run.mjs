@@ -6,6 +6,7 @@ import { createHash } from 'node:crypto'
 import { spawn } from 'node:child_process'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { isDeepStrictEqual } from 'node:util'
+import { buildReplayPrelink, verifyReplayPrelink } from './benchmark-prelink.mjs'
 const here = path.dirname(fileURLToPath(import.meta.url))
 const sha = value => createHash('sha256').update(value).digest('hex')
 const read = file => JSON.parse(fs.readFileSync(file, 'utf8'))
@@ -40,13 +41,19 @@ export function sourceSeal(workspace) {
 function dropCompileCache(dir){try{if(!fs.existsSync(dir))return;for(const e of fs.readdirSync(dir,{withFileTypes:true})){const sub=path.join(dir,e.name)
  if(e.isDirectory()){for(const f of fs.readdirSync(sub))fs.unlinkSync(path.join(sub,f));fs.rmdirSync(sub)}else fs.unlinkSync(sub)}fs.rmdirSync(dir)}catch(error){console.error(JSON.stringify({event:'compile_cache_cleanup_skipped',code:error.code||error.message}))}}
 function args(argv) {
- const out={workspace:path.resolve(here,'..'),timeoutMs:180000,concurrency:2}
+ const out={workspace:path.resolve(here,'..'),timeoutMs:180000,concurrency:2,boot:'stock'}
  for(let i=0;i<argv.length;i++){const a=argv[i];if(['--resume','--dry-run','--per-process'].includes(a))out[a.slice(2)]=true
- else if(['--ledger','--out','--workspace','--timeout-ms','--concurrency','--ids-file'].includes(a)){const v=argv[++i];if(!v||v.startsWith('--'))throw new Error('missing_argument:'+a);out[a.slice(2)]=v}
+ else if(['--ledger','--out','--workspace','--timeout-ms','--concurrency','--ids-file','--boot'].includes(a)){const v=argv[++i];if(!v||v.startsWith('--'))throw new Error('missing_argument:'+a);out[a.slice(2)]=v}
  else throw new Error('unknown_argument:'+a)}
- if(!out.ledger||!out.out)throw new Error('Usage: node scripts/benchmark-unresolved-run.mjs --ledger <ledger.json> --out <new-directory> [--resume] [--dry-run] [--timeout-ms 180000] [--concurrency 2] [--per-process]')
+ if(!out.ledger||!out.out)throw new Error('Usage: node scripts/benchmark-unresolved-run.mjs --ledger <ledger.json> --out <new-directory> [--resume] [--dry-run] [--timeout-ms 180000] [--concurrency 2] [--per-process] [--boot stock|stubs|prelink]')
  out.workspace=path.resolve(out.workspace);out.ledger=path.resolve(out.ledger);out.out=path.resolve(out.out);out.timeoutMs=Number(out['timeout-ms']||out.timeoutMs);out.concurrency=Number(out.concurrency)
  if(!Number.isSafeInteger(out.timeoutMs)||out.timeoutMs<100||!Number.isSafeInteger(out.concurrency)||out.concurrency<1||out.concurrency>8)throw new Error('invalid_limits')
+ // Child boot (diagnostic speed only; verdicts must not depend on it). stock: in-thread loader hooks.
+ // stubs: + SHIRU_BENCHMARK_STUBS=1 (parse-torrent's unused node-fetch chain is not loaded).
+ // prelink: stubs, resolved once per run into hook-free copies (benchmark-prelink.mjs). Prelinked
+ // copies bypass the warm worker's Anitomy counting shim, so prelink needs --per-process.
+ if(!['stock','stubs','prelink'].includes(out.boot))throw new Error('invalid_boot')
+ if(out.boot==='prelink'&&!out['per-process'])throw new Error('invalid_boot:prelink_requires_per_process')
  return out
 }
 export async function run(argv) {
@@ -64,15 +71,20 @@ export async function run(argv) {
  const seal=sourceSeal(opts.workspace),replay=path.join(opts.workspace,'scripts/tv-selection-replay.mjs'),hook=path.join(opts.workspace,'scripts/shiru-node-hooks-sync.mjs')
  // Rows replay in warm workers unless --per-process is given or the workspace has no worker.
  const warmScript=path.join(opts.workspace,'scripts/tv-selection-replay-worker.mjs'),warmEnabled=!opts['per-process']&&fs.existsSync(warmScript)
- const identity={version:'unresolved-retained-run-v1',diagnosticOnly:true,ledgerSha256:sha(ledgerBytes),planSha256:sha(JSON.stringify(plan)),fullQueueCount,sourceSha256:seal.sha256,runnerSha256:sha(fs.readFileSync(fileURLToPath(import.meta.url))),replaySha256:sha(fs.readFileSync(replay)),workspace:opts.workspace,timeoutMs:opts.timeoutMs,concurrency:opts.concurrency,executor:warmEnabled?'warm-worker-v1':'process-per-row'}
+ const identity={version:'unresolved-retained-run-v1',diagnosticOnly:true,ledgerSha256:sha(ledgerBytes),planSha256:sha(JSON.stringify(plan)),fullQueueCount,sourceSha256:seal.sha256,runnerSha256:sha(fs.readFileSync(fileURLToPath(import.meta.url))),replaySha256:sha(fs.readFileSync(replay)),workspace:opts.workspace,timeoutMs:opts.timeoutMs,concurrency:opts.concurrency,executor:warmEnabled?'warm-worker-v1':'process-per-row',
+ ...(opts.boot==='stock'?{}:{boot:opts.boot})}
  const manifest=path.join(opts.out,'manifest.json'),resultDir=path.join(opts.out,'rows'),workDir=path.join(opts.out,'work'),compileCache=path.join(opts.out,'.node-compile-cache')
- const childEnv={...process.env,NODE_COMPILE_CACHE:compileCache}
  if(fs.existsSync(manifest)){if(!opts.resume)throw new Error('existing_run_requires_resume');if(JSON.stringify(read(manifest).identity)!==JSON.stringify(identity))throw new Error('resume_inputs_changed')}
  else{if(opts.resume)throw new Error('resume_manifest_missing');atomic(manifest,{identity,createdAt:new Date().toISOString(),nodeVersion:process.version,plan,sourceFiles:seal.files})}
  fs.mkdirSync(resultDir,{recursive:true});fs.mkdirSync(workDir,{recursive:true})
  // Dispatch heaviest probes first so long rows overlap instead of finishing alone; plan/planSha256 keep ledger order.
  const size=file=>{try{return file?fs.statSync(file).size:0}catch{return 0}}
  const sizes=plan.map(r=>size(r.file)),order=plan.map((_,i)=>i).sort((a,b)=>sizes[b]-sizes[a]||plan[a].malId-plan[b].malId)
+ const childEnv={...process.env,NODE_COMPILE_CACHE:compileCache};for(const key of ['SHIRU_BENCHMARK_STUBS','SHIRU_REPLAY_PRELINK'])delete childEnv[key]
+ let childPreload=hook,prelinkFile=null
+ if(opts.boot!=='stock')childEnv.SHIRU_BENCHMARK_STUBS='1'
+ if(opts.boot==='prelink'){const dir=path.join(opts.out,'prelink',seal.sha256.slice(0,16)+'-'+process.pid+'-'+Date.now());prelinkFile=(await buildReplayPrelink({workspace:opts.workspace,dir,sealSha256:seal.sha256})).file
+ verifyReplayPrelink(prelinkFile,seal.sha256);childPreload=path.join(opts.workspace,'scripts/benchmark-replay-boot.mjs');childEnv.SHIRU_REPLAY_PRELINK=prelinkFile}
  const results=new Map();let active=0,cursor=0,stop=false,progressError=null;const children=new Set();const started=Date.now()
  for(const row of plan){const file=path.join(resultDir,row.malId+'.json');if(!fs.existsSync(file))continue;const saved=read(file)
  const {checkpointSha256,...checkpointBody}=saved
@@ -85,7 +97,7 @@ export async function run(argv) {
  const summary={diagnosticOnly:true,certified:false,state,pid:process.pid,total:plan.length,completed:results.size,active,pending:plan.length-results.size,elapsedMs:Date.now()-started,counts,updatedAt:new Date().toISOString()};atomic(path.join(opts.out,'progress.json'),summary);return summary}
  const timer=setInterval(()=>{try{console.log(JSON.stringify(progress(stop?'stopping':'running')))}catch(error){progressError=error;interrupt()}},15000)
  const interrupt=()=>{stop=true;for(const child of children)child.kill()};process.once('SIGINT',interrupt);process.once('SIGTERM',interrupt)
- const childArgs=['--max-old-space-size=768','--import',pathToFileURL(hook).href,'--experimental-default-type=module']
+ const childArgs=['--max-old-space-size=768','--import',pathToFileURL(childPreload).href,'--experimental-default-type=module']
  const replayArgs=(roster,output)=>[opts.workspace,roster,output,'1/1','--all-formats','--validate-raw-metadata']
  function perProcess(dir,roster,output){return new Promise(resolve=>{const stdout=fs.openSync(path.join(dir,'stdout.log'),'w'),stderr=fs.openSync(path.join(dir,'stderr.log'),'w');let timeout=false,done=false
  const child=spawn(process.execPath,[...childArgs,replay,...replayArgs(roster,output)],{cwd:opts.workspace,env:childEnv,windowsHide:true,stdio:['ignore',stdout,stderr]});children.add(child)
@@ -111,11 +123,12 @@ export async function run(argv) {
  const RECYCLE_ROWS=200,RECYCLE_HEAP=450*1024*1024,START_FAILURES=2,LOGS=['replay.json','replay.json.rows.ndjson','stdout.log','stderr.log']
  const pool={enabled:warmEnabled,selfcheck:process.env.SHIRU_WORKER_SELFCHECK==='1',fatal:null,stats:{workersStarted:0,warmRows:0,fallbackRows:0,timeouts:0,selfchecked:0,disabled:null},slots:Array.from({length:opts.concurrency},()=>({worker:null,failures:0}))}
  // Every worker not yet exited, retired ones included: the compile cache is dropped only after they are gone.
+ // ('exit', not 'close': a child the runner disconnected exits without ever emitting 'close'.)
  const live=new Set()
  const quiet=out=>!out||(!out.stdout&&!out.stderr)
  const disable=reason=>{if(pool.enabled){pool.enabled=false;pool.stats.disabled=reason;console.error(JSON.stringify({warmWorkersDisabled:reason}))}}
  function start(){const child=spawn(process.execPath,[...childArgs,warmScript,opts.workspace],{cwd:opts.workspace,env:childEnv,windowsHide:true,stdio:['ignore','pipe','pipe','ipc']});children.add(child);pool.stats.workersStarted++
- const w={child,rows:0,listener:null,closed:null,diagnostic:''};w.exited=new Promise(r=>{child.once('close',r);child.once('error',r)});live.add(w);w.exited.then(()=>live.delete(w));const note=d=>{w.diagnostic=(w.diagnostic+d).slice(-4000)}
+ const w={child,rows:0,listener:null,closed:null,diagnostic:''};w.exited=new Promise(r=>{child.once('exit',r);child.once('error',r)});live.add(w);w.exited.then(()=>live.delete(w));const note=d=>{w.diagnostic=(w.diagnostic+d).slice(-4000)}
  child.stdout.on('data',note);child.stderr.on('data',note)
  w.ready=new Promise(resolve=>{child.on('message',m=>{if(m?.type==='ready'){if(m.ok!==true)note(String(m.error));resolve(m.ok===true&&quiet(m.idleOutput))}else if(m?.type==='done')w.listener?.(m)})
  const gone=(code,signal)=>{if(w.closed)return;w.closed={code,signal};children.delete(child);resolve(false);w.listener?.({type:'closed',code,signal})}
@@ -192,6 +205,7 @@ export async function run(argv) {
  if(warm.fatal)throw warm.fatal
  if(warmEnabled)console.log(JSON.stringify({warmWorkers:warm.stats}))
  if(progressError)throw progressError
+ if(prelinkFile){try{verifyReplayPrelink(prelinkFile,identity.sourceSha256)}catch(error){progress('invalid_prelink_changed');throw new Error('prelink_changed_during_run_results_not_valid:'+error.message)}}
  if(sourceSeal(opts.workspace).sha256!==identity.sourceSha256){progress('invalid_source_changed');throw new Error('source_changed_during_run_results_not_valid')}
  if(!stop)dropCompileCache(compileCache)
  console.log(JSON.stringify(progress(stop?'interrupted':'complete')))

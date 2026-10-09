@@ -15,17 +15,20 @@
  * error or rejection, a process warning — is reported as a failed job, and the runner replays
  * that row in its own process instead.
  *
- * Launch: node --import <ws>/scripts/shiru-node-hooks.mjs scripts/tv-selection-replay-worker.mjs <ws>
+ * Launch: node --import <ws>/scripts/shiru-node-hooks-sync.mjs scripts/tv-selection-replay-worker.mjs <ws>
  * Messages in:  { type: 'job', argv }   (argv as for tv-selection-replay.mjs)
  * Messages out: { type: 'ready', ok, error? }
  *               { type: 'done', ok, error?, stdout, stderr (base64), heapUsed, idleOutput }
  * Exits when the IPC channel closes.
  */
 import path from 'node:path'
-import { register } from 'node:module'
+import { registerHooks } from 'node:module'
+import { resolveSync } from './tv-selection-replay-worker-resolve.mjs'
 
 // Before any import that could reach `anitomyscript`: the shim must be what the matcher loads.
-register(new URL('./tv-selection-replay-worker-resolve.mjs', import.meta.url))
+// In-thread hooks run last-registered first, so this one answers before the preload's
+// (shiru-node-hooks-sync.mjs) mapping of `anitomyscript` to the vendor wrapper.
+registerHooks({ resolve: resolveSync })
 
 if (typeof process.send !== 'function') throw new Error('tv-selection-replay-worker.mjs must be spawned with an IPC channel')
 const workspace = path.resolve(process.argv[2] || '')

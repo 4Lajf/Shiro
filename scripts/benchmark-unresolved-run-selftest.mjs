@@ -20,10 +20,13 @@ try {
  const ledger=path.join(root,'ledger.json'),out=path.join(root,'output');fs.writeFileSync(ledger,JSON.stringify({rows}))
  const base=[runner,'--ledger',ledger,'--out',out,'--workspace',root,'--timeout-ms','15000','--concurrency','2']
  const call=extra=>spawnSync(process.execPath,[...base,...extra],{encoding:'utf8',timeout:120000,windowsHide:true})
+ const badBoot=call(['--boot','bogus']);assert.notEqual(badBoot.status,0);assert.match(badBoot.stderr,/invalid_boot/);assert.equal(fs.existsSync(out),false)
  const dry=call(['--dry-run']);assert.equal(dry.status,0,dry.stderr);assert.equal(fs.existsSync(out),false)
  const wide=call(['--dry-run','--concurrency','8']);assert.equal(wide.status,0,wide.stderr);const over=call(['--dry-run','--concurrency','9']);assert.notEqual(over.status,0);assert.match(over.stderr,/invalid_limits/)
  const first=call([]);assert.equal(first.status,0,first.stderr)
  const summary=JSON.parse(fs.readFileSync(path.join(out,'progress.json')));assert.equal(summary.completed,3);assert.equal(summary.certified,false);assert.equal(summary.counts.timeout,1);assert.equal(summary.counts.replay_error,1);assert.equal(summary.counts.retained_delivery_diagnostic_ok,1)
+ assert.equal('boot' in JSON.parse(fs.readFileSync(path.join(out,'manifest.json'))).identity,false,'stock boot keeps the historical run identity')
+ const otherBoot=call(['--resume','--boot','stubs']);assert.notEqual(otherBoot.status,0);assert.match(otherBoot.stderr,/resume_inputs_changed/)
  const saved=fs.readFileSync(path.join(out,'rows/1.json'),'utf8');const resumed=call(['--resume']);assert.equal(resumed.status,0,resumed.stderr);assert.equal(fs.readFileSync(path.join(out,'rows/1.json'),'utf8'),saved)
  fs.appendFileSync(path.join(root,'scripts/shiru-node-hooks-sync.mjs'),'\n');const changed=call(['--resume']);assert.notEqual(changed.status,0);assert.match(changed.stderr,/resume_inputs_changed/)
  // Warm workers: row 1 is served warm, row 2 hangs until the worker is killed, row 3 crashes the
@@ -36,6 +39,8 @@ try {
  const stats=warm.stdout.split('\n').filter(Boolean).map(l=>JSON.parse(l)).find(l=>l.warmWorkers)?.warmWorkers;assert.equal(stats.warmRows,1);assert.equal(stats.fallbackRows,1);assert.equal(stats.timeouts,1)
  const workOf=id=>path.join(warmOut,'work',fs.readdirSync(path.join(warmOut,'work')).find(d=>d.startsWith(id+'-')))
  assert.equal(fs.readFileSync(path.join(workOf(1),'stdout.log'),'utf8'),'warm\n');assert.equal(fs.existsSync(path.join(workOf(3),'replay.json.rows.ndjson')),false)
+ const warmPrelink=call(['--boot','prelink','--dry-run']);assert.notEqual(warmPrelink.status,0);assert.match(warmPrelink.stderr,/prelink_requires_per_process/)
+ assert.equal(fs.existsSync(path.join(warmOut,'.node-compile-cache')),false,'compile cache removed after a completed run')
  const perProcess=spawnSync(process.execPath,[runner,'--ledger',ledger,'--out',path.join(root,'per-process'),'--workspace',root,'--timeout-ms','15000','--concurrency','2','--per-process','--dry-run'],{encoding:'utf8',timeout:120000,windowsHide:true});assert.equal(perProcess.status,0,perProcess.stderr)
- console.log('Unresolved runner tests passed: queue exclusion, duplicate refusal, dry-run, all-format children, timeout, errors, atomic resume, source binding and warm workers with process fallback')
+ console.log('Unresolved runner tests passed: queue exclusion, duplicate refusal, dry-run, all-format children, timeout, errors, atomic resume, boot validation and binding, source binding and warm workers with process fallback')
 } finally {assert.ok(root.startsWith(path.join(os.tmpdir(),'shiru-unresolved-test-')));fs.rmSync(root,{recursive:true,force:true})}

@@ -3,8 +3,18 @@ import fs from 'node:fs'
 import path from 'node:path'
 import { pathToFileURL, fileURLToPath } from 'node:url'
 import { createHash } from 'node:crypto'
-import { readRetainedManifest } from './tv-retained-metadata-index.mjs'
 import { shouldDiagnoseSavedExclusions } from './tv-selection-replay-post-cap.mjs'
+
+// benchmark-unresolved-run.mjs --boot prelink sets SHIRU_REPLAY_PRELINK to a manifest whose
+// `entries` map each module this script imports to a copy with hook-resolved specifiers (see
+// benchmark-prelink.mjs); the child then runs without loader hooks. Otherwise import normally.
+const prelinkedEntries = process.env.SHIRU_REPLAY_PRELINK ? JSON.parse(fs.readFileSync(process.env.SHIRU_REPLAY_PRELINK, 'utf8')).entries : null
+const importModule = specifier => {
+  if (!prelinkedEntries) return import(specifier)
+  if (!Object.hasOwn(prelinkedEntries, specifier)) throw new Error('prelink_entry_missing:' + specifier)
+  return import(prelinkedEntries[specifier])
+}
+const { readRetainedManifest } = await importModule(new URL('./tv-retained-metadata-index.mjs', import.meta.url).href)
 
 const sha = bytes => createHash('sha256').update(bytes).digest('hex')
 let blocked = 0
@@ -21,7 +31,7 @@ export function loadReplayRuntime (workspace) {
   globalThis.fetch = blockedFetch
   let pending = runtimes.get(workspace)
   if (!pending) {
-    const moduleAt = relative => import(pathToFileURL(path.join(workspace, relative)).href)
+    const moduleAt = relative => importModule(pathToFileURL(path.join(workspace, relative)).href)
     pending = (async () => {
       const { pickAcceptableRelease } = await moduleAt('common/modules/seasonal/grab/pick.js')
       const { selectVerifiedRelease } = await moduleAt('common/modules/seasonal/grab/verifiedSelection.js')
@@ -30,7 +40,7 @@ export function loadReplayRuntime (workspace) {
       const { validateSeederScrapeReceipt } = await moduleAt('common/modules/seasonal/grab/seederScrape.js')
       const { installRelationsSnapshotForReplay, resetRelationsCacheForTest } = await moduleAt('common/modules/seasonal/grab/relations.js')
       const { installCuratedSizeCacheSnapshotForReplay, resetCuratedSizeCacheForTest } = await moduleAt('common/modules/seasonal/grab/curatedSize.js')
-      const { settings: globalSettings } = await import('@/modules/settings.js')
+      const { settings: globalSettings } = await importModule('@/modules/settings.js')
       return {
         moduleAt,
         pickAcceptableRelease,
