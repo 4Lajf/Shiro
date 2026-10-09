@@ -574,8 +574,9 @@ export function compareSortPrelude (a, b, opts = {}) {
      *
      * A row its own group has revised goes behind every other row first: a group's `- 04` is
      * the copy its `- 04v2` replaced, and being a few MB smaller is no reason to download
-     * it. That reads `revisedAway` (`markOwnRevisions` in the picker: same group, same
-     * *stated* episode), not the pool-level `superseded` mark, which keys every row of a
+     * it. That reads `revisedAway` (`markOwnRevisions` in the picker: same group, and the
+     * same *stated* episode or the same title once its version marker is removed — so a
+     * pack's `v1` trails its `v2` too), not the pool-level `superseded` mark, which keys every row of a
      * group on one episode — so a `v2` of anything marks its OVA bundle or season pack too.
      * As a hard key that reordered unrelated works on retained evidence (a Specials entry
      * went from the group's OVA bundle to a 60 GB TV batch).
@@ -702,9 +703,10 @@ export function compareWithSortEngine (a, b, opts = {}) {
   // - The pool-level `superseded` mark. It keys every row of a group on the resolved episode,
   //   so a v2 the group published of *anything* in the pool — a dead or 108 GB season pack —
   //   sank its unrelated live single by 120 points and handed the band to a thinner,
-  //   untrusted release. The oversized tier's own revision key (`revisedAway`, same group and
-  //   same stated episode) already ran in the prelude, for the same reason it replaced this
-  //   mark there.
+  //   untrusted release. The oversized tier's own revision key (`revisedAway`: same group,
+  //   and the same stated episode or the same unversioned title, packs included) already ran
+  //   in the prelude, for the same reason it replaced this mark there, so a group's real v1
+  //   still trails its v2 however healthy it is.
   // - Freshness. An upload's age is neither health nor quality, yet its 5 points outweighed
   //   the 4 between a 7-seed and a 60-seed swarm, and with the live clock the pick for a
   //   fixed pool changed as uploads aged past a threshold.

@@ -139,7 +139,7 @@ import {
 } from './cascadeSearch.js'
 import { collectDeadTorrentHashes, deadSwarmVerdict, DEAD_SWARM_MS, MAX_DEAD_RETRIES } from './hashRematch.js'
 import { toRankCandidate, markSupersededVersions } from './rankCandidates.js'
-import { pickAcceptableRelease, hasAcceptableRelease, listForeignMatches, poolNeedsSeederScrape } from './pick.js'
+import { pickAcceptableRelease, hasAcceptableRelease, listForeignMatches, poolNeedsSeederScrape, unversionedTitleKey } from './pick.js'
 import { usenetDownloadReady } from './usenetReady.js'
 import {
   torrentSizeFromSeadexFiles,
@@ -10682,6 +10682,123 @@ await okAsync('the oversize tier never takes a release measured below the seeder
   const mixed = await pickAcceptableRelease([{ ...thinA }, { ...scrapedOk }], target, cfg, { scrapeSeeders })
   assert.equal(mixed.ok, true, mixed.reason)
   assert.equal(mixed.item.infoHash, hOk)
+})
+
+await okAsync('the oversize tier: a thin preferred-resolution rung refuses the tier, never another resolution of any size', async () => {
+  // The seeder floor runs after the rung is chosen. Dropping a thin 1080p row inside the rung
+  // walk emptied the rung, and the walk went on to 2160p (5x), an unlabelled remux (19x) or
+  // 480p — none of them "a bit larger" than the user's size, and none at their resolution.
+  const MB = 1000 * 1000
+  const H = c => c.repeat(40)
+  const target = tgt({ nextEpisode: 4, latestAired: 12, episodes: 12, titles: ['Some Show'] })
+  const cfg = settings({ autoGrabSize: 'standard', groups: [], allowUntrustedDownloads: true })
+  const thin1080 = nyaa({ title: '[Grp] Some Show - 04 [1080p]', infoHash: H('a'), seeders: 4, size: 1600 * MB })
+  const others = [
+    nyaa({ title: '[Grp] Some Show - 04 [2160p]', infoHash: H('b'), seeders: 50, size: 8000 * MB }),
+    nyaa({ title: '[Grp] Some Show - 04 [BD Remux]', infoHash: H('c'), seeders: 50, size: 30000 * MB }),
+    nyaa({ title: '[Grp] Some Show - 04 [480p]', infoHash: H('d'), seeders: 50, size: 1550 * MB }),
+    nyaa({ title: '[Grp] Some Show - 04 [720p]', infoHash: H('e'), seeders: 50, size: 1700 * MB })
+  ]
+  const noNet = async () => { throw new Error('no network in selftest') }
+  for (const other of others) {
+    for (const pool of [[thin1080, other], [other, thin1080]]) {
+      const res = await pickAcceptableRelease(pool.map(row => ({ ...row })), target, cfg, { scrapeSeeders: noNet })
+      assert.equal(res.ok, false, `${other.title}: took ${res.item?.title}`)
+      assert.equal(res.reason, 'no_seeders')
+      assert.equal(res.pick.belowSeederFloor, 1)
+    }
+  }
+  const all = await pickAcceptableRelease([thin1080, ...others].map(row => ({ ...row })), target, cfg, { scrapeSeeders: noNet })
+  assert.equal(all.ok, false, `took ${all.item?.title}`)
+  // Control: a floor-passing preferred row keeps the pick against every healthier rung.
+  const ok1080 = { ...thin1080, seeders: 7 }
+  for (const pool of [[ok1080, ...others], [...others, ok1080]]) {
+    const res = await pickAcceptableRelease(pool.map(row => ({ ...row })), target, cfg, { scrapeSeeders: noNet })
+    assert.equal(res.item?.infoHash, ok1080.infoHash, `got ${res.item?.title}`)
+  }
+  // Liveness still walks the rungs exactly as before: a preferred row measured dead leaves
+  // the rung, and the next live resolution is measured on its own.
+  const dead1080 = { ...thin1080, seeders: 0 }
+  const res720 = await pickAcceptableRelease([dead1080, others[3]].map(row => ({ ...row })), target, cfg, { scrapeSeeders: noNet })
+  assert.equal(res720.item?.infoHash, others[3].infoHash, `got ${res720.item?.title}`)
+  // A thin row in the preferred rung does not stand in for an unmeasured peer there: the
+  // peer is scraped, and taken when it clears the floor, refused when it does not.
+  const { fetchSeederScrape } = await import('./seederScrape.js')
+  const hPeer = '51'.repeat(20)
+  const scrapeWith = count => async hashes => fetchSeederScrape(hashes, { fetchImpl: async url => {
+    const body = Buffer.concat([Buffer.from('d5:filesd'), ...hashes.flatMap(hash => [
+      Buffer.from('20:'), Buffer.from(hash, 'hex'), Buffer.from(`d8:completei${count}ee`)
+    ]), Buffer.from('ee')])
+    const response = new Response(body)
+    Object.defineProperty(response, 'url', { value: url })
+    return response
+  } })
+  const peer = nyaa({ title: '[Peer] Some Show - 04 [1080p]', infoHash: hPeer, seeders: null, size: 1900 * MB, host: 'nyaa' })
+  const healthyPeer = await pickAcceptableRelease([thin1080, peer, others[0]].map(row => ({ ...row })), target, cfg, { scrapeSeeders: scrapeWith(40) })
+  assert.equal(healthyPeer.item?.infoHash, hPeer, `got ${healthyPeer.item?.title}`)
+  const thinPeer = await pickAcceptableRelease([thin1080, peer, others[0]].map(row => ({ ...row })), target, cfg, { scrapeSeeders: scrapeWith(3) })
+  assert.equal(thinPeer.ok, false, `got ${thinPeer.item?.title}`)
+  assert.equal(thinPeer.pick.belowSeederFloor, 2)
+})
+
+await okAsync('the oversize near-smallest band never takes a copy its own group replaced, packs included', async () => {
+  // The band nets the pool-level `superseded` penalty out of the score, so the oversized
+  // tier's own revision key has to catch every real v1/v2 pair: packs, `[Batch] [v2]` and
+  // `S01E04v2` included, whatever their health and whichever is smaller.
+  const MB = 1000 * 1000
+  const target = tgt({ nextEpisode: 4, latestAired: 12, episodes: 12, titles: ['Some Show'] })
+  const cfg = settings({ autoGrabSize: 'standard', groups: [], allowUntrustedDownloads: true })
+  const pairs = [
+    ['[Grp] Some Show (01-12) [1080p]', '[Grp] Some Show (01-12) v2 [1080p]', 12],
+    ['[Grp] Some Show [1080p] [Batch]', '[Grp] Some Show [1080p] [Batch] [v2]', 12],
+    ['[Grp] Some Show S01E04 [1080p]', '[Grp] Some Show S01E04v2 [1080p]', 1],
+    ['[Grp] Some Show - 04 [1080p]', '[Grp] Some Show - 04 [1080p] (v2)', 1],
+    ['[Grp] Some Show - 04 [1080p][ABCD1234]', '[Grp] Some Show - 04v2 [1080p][1234ABCD]', 1]
+  ]
+  for (const [v1Title, v2Title, eps] of pairs) {
+    for (const [v1Size, v2Size] of [[2000, 2000], [2000, 2100], [2100, 2000]]) {
+      const v1 = nyaa({ title: v1Title, infoHash: '1'.repeat(40), seeders: 300, size: eps * v1Size * MB })
+      const v2 = nyaa({ title: v2Title, infoHash: '2'.repeat(40), seeders: 25, size: eps * v2Size * MB })
+      for (const pool of [[v1, v2], [v2, v1]]) {
+        const res = await pickAcceptableRelease(pool.map(row => ({ ...row })), target, cfg, {})
+        assert.equal(res.ok, true, `${v2Title}: ${res.reason}`)
+        assert.ok(res.pick.sizeFallback, `${v2Title}: expected the oversized tier`)
+        assert.equal(res.item.infoHash, v2.infoHash, `${v2Title} at ${v1Size}/${v2Size}: took ${res.item.title}`)
+        assert.equal(res.pick.sizeFallback.smallestBytesPerEpisode, v2Size * MB, `${v2Title}: the replaced copy does not anchor the band`)
+      }
+    }
+  }
+  // Negative controls: another group's same-named v2, and the group's v2 of a different
+  // pack, are not revisions — health decides as for any two releases in the band.
+  const own = nyaa({ title: '[Grp] Some Show (01-12) [1080p]', infoHash: '3'.repeat(40), seeders: 300, size: 12 * 2000 * MB })
+  for (const stranger of [
+    nyaa({ title: '[Other] Some Show (01-12) v2 [1080p]', infoHash: '4'.repeat(40), seeders: 7, size: 12 * 2000 * MB }),
+    nyaa({ title: '[Grp] Some Show (01-06) v2 [1080p]', infoHash: '5'.repeat(40), seeders: 7, size: 6 * 2000 * MB })
+  ]) {
+    for (const pool of [[own, stranger], [stranger, own]]) {
+      const res = await pickAcceptableRelease(pool.map(row => ({ ...row })), target, cfg, {})
+      assert.equal(res.item?.infoHash, own.infoHash, `${stranger.title} is not a revision of ${own.title}; took ${res.item?.title}`)
+    }
+  }
+})
+
+ok('unversionedTitleKey pairs exactly the versions of one release', () => {
+  const pairs = [
+    ['[Grp] Some Show (01-12) [1080p]', '[Grp] Some Show (01-12) v2 [1080p]'],
+    ['[Grp] Some Show [1080p] [Batch]', '[Grp] Some Show [1080p] [Batch] [v2]'],
+    ['[Grp] Some Show S01E04 [1080p]', '[Grp] Some Show S01E04v2 [1080p]'],
+    ['[Grp] Some Show - 04 [1080p]', '[Grp] Some Show - 04v3 [1080p]'],
+    ['[Grp] Some Show - 04 [1080p][ABCD1234]', '[Grp] Some Show - 04v2 [1080p][1234ABCD]']
+  ]
+  for (const [a, b] of pairs) assert.equal(unversionedTitleKey(a), unversionedTitleKey(b), `${a} / ${b}`)
+  const distinct = [
+    ['[Grp] Some Show (01-12) [1080p]', '[Grp] Some Show (01-06) v2 [1080p]'],
+    ['[Grp] Some Show (01-12) v2 [1080p]', '[Grp] Some Show OVA [1080p]'],
+    ['[Grp] Some Show - 04 [1080p]', '[Grp] Some Show - 05v2 [1080p]'],
+    ['[Grp] Some Show - 04 [1080p] [x265]', '[Grp] Some Show - 04 [1080p] [AV1]'],
+    ['[Grp] Some Show S01E04 [1080p]', '[Grp] Some Show S02E04v2 [1080p]']
+  ]
+  for (const [a, b] of distinct) assert.notEqual(unversionedTitleKey(a), unversionedTitleKey(b), `${a} / ${b}`)
 })
 
 await okAsync('AutoGrab refuses a raw disc dump even when it scores first', async () => {

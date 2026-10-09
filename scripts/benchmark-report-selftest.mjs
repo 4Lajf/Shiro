@@ -1957,6 +1957,26 @@ function reportFileProof (tamper, opts = {}) {
       selection.operationalFinality = count == null
         ? { verdict: 'unproven', reason: 'node_seeder_scrape_unavailable', seeders: null, productionBehavior: 'scrape_then_maybe_repick' }
         : { verdict: 'verified_tracker_seeders', reason: 'tracker_measured_live_seeders', seeders: count }
+      if (opts.oversizeSelected && opts.oversizeDeliveryCount != null) {
+        // The picker's own scrape returned no count for the oversized row, so the seeder floor
+        // could not run at pick time; the inspection's fresh tracker receipt is the first
+        // count. Below the floor, verified delivery rejects it (thin_oversize_swarm).
+        selection.pick.seederScrapes = winner.pick.seederScrapes = [receiptFor(infoHash, null)]
+        selection.pick.ranked[0].seeders = winner.pick.ranked[0].seeders = null
+        fileRecord.seederScrape = receiptFor(infoHash, opts.oversizeDeliveryCount)
+        winner.selectedFileVerification.seederScrape = structuredClone(fileRecord.seederScrape)
+        selection.operationalFinality = { verdict: 'verified_tracker_seeders', reason: 'tracker_measured_live_seeders', seeders: opts.oversizeDeliveryCount }
+        if (opts.oversizeDeliveryRecorded === 'rejected') {
+          winner.decision = 'rejected'
+          winner.reason = 'thin_oversize_swarm'
+          selection.deliverySelection.finalAttemptIndex = null
+          selection.deliverySelection.reason = 'candidate_pool_exhausted'
+          if (opts.v8Profile) selection.deliverySelection.continuationReason = null
+          initialSelection = { ...selection, ok: true, reason: null }
+          selection.ok = false
+          selection.reason = 'candidate_pool_exhausted'
+        }
+      }
       if (opts.seederZeroFirst) {
         const first = selection.deliverySelection.attempts[0]
         first.selectedFileVerification = { fetchReason: 'no_seeders', verification: { verdict: 'unavailable' }, seederScrape: receiptFor(first.selected.infoHash, 0) }
@@ -2470,6 +2490,33 @@ function checkOversizeNearBandReplay () {
   if (!issues.includes('picker_replay_winner_mismatch')) console.log('v8 near-band healthier diagnostics:', JSON.stringify(issues))
   check('v8 profile refuses a smallest-first pick the near-smallest band would not make',
     healthier.counts.certifiedSelections === 0 && issues.includes('picker_replay_winner_mismatch'))
+}
+// Replay parity for the delivery-time seeder floor: an oversized pick the picker could not
+// count, whose inspection receipt then measures 3 seeders. The report re-decides that attempt
+// from the raw receipt, so a ledger that delivered it is refused, and one that rejected it
+// (thin_oversize_swarm) and ran out of candidates replays clean. At the floor it is delivered.
+function checkOversizeThinDeliveryReplay () {
+  const base = { verifiedDelivery: true, seederProfile: true, v8Profile: true, oversizeSelected: true }
+  const issuesOf = report => Object.values(report.integrity.strictPickerReplayIssues || {}).flat()
+  const delivered = reportFileProof(null, { ...base, oversizeDeliveryCount: 3 })
+  if (!issuesOf(delivered).includes('delivery_decision_mismatch')) console.log('v8 thin delivered diagnostics:', JSON.stringify(issuesOf(delivered)))
+  check('v8 profile refuses an oversized delivery whose own receipt counts it below the seeder floor',
+    delivered.counts.certifiedSelections === 0 && issuesOf(delivered).includes('delivery_decision_mismatch'))
+  const rejected = reportFileProof(null, { ...base, oversizeDeliveryCount: 3, oversizeDeliveryRecorded: 'rejected' })
+  if (issuesOf(rejected).length || rejected.counts.noSelection !== 1) console.log('v8 thin rejected diagnostics:', JSON.stringify(issuesOf(rejected)), JSON.stringify(rejected.counts))
+  check('v8 profile replays a thin_oversize_swarm rejection as a clean no-selection outcome',
+    rejected.counts.noSelection === 1 && !issuesOf(rejected).length && !rejected.integrity.strictPickerReplayMismatchIds.length)
+  const atFloor = reportFileProof(null, { ...base, oversizeDeliveryCount: 6 })
+  if (atFloor.counts.certifiedSelections !== 1) console.log('v8 at-floor diagnostics:', JSON.stringify(issuesOf(atFloor)))
+  check('v8 profile delivers an oversized release whose receipt counts it at the floor', atFloor.counts.certifiedSelections === 1)
+  const relabelled = reportFileProof(null, { ...base, oversizeDeliveryCount: 6, oversizeDeliveryRecorded: 'rejected' })
+  check('v8 profile refuses a thin_oversize_swarm label on a swarm at the floor',
+    issuesOf(relabelled).includes('delivery_decision_mismatch'))
+}
+if (process.argv.includes('--oversize-thin-delivery-only')) {
+  checkOversizeThinDeliveryReplay()
+  console.log(`${passed} oversize thin delivery replay checks passed`)
+  process.exit(failures.length ? 1 : 0)
 }
 if (process.argv.includes('--oversize-near-band-only')) {
   checkOversizeNearBandReplay()
@@ -4457,6 +4504,7 @@ const v8Oversize = reportFileProof(null, { verifiedDelivery: true, seederProfile
 if (v8Oversize.counts.certifiedSelections !== 1) console.log('v8 oversize diagnostics:', JSON.stringify(v8Oversize.integrity))
 check('v8 profile independently replays its smallest-oversize fallback pick', v8Oversize.counts.certifiedSelections === 1)
 checkOversizeNearBandReplay()
+checkOversizeThinDeliveryReplay()
 const v8HoldOpts = { verifiedDelivery: true, seederProfile: true, v8Profile: true, seederUnknown: true }
 // Availability stays unknown, so finality (not the replay) keeps these rows uncertified; the
 // replay must still reproduce the held selection exactly as it does with no oversized row.

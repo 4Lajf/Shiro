@@ -134,7 +134,7 @@ const { default: parseTorrent } = await import('parse-torrent')
 // is deliberately runnable on its own, so install the project's existing Node seam before
 // importing it rather than swapping in a lookalike ranker for certification.
 await import('./shiru-node-hooks.mjs')
-const { pickAcceptableRelease } = await import('../common/modules/seasonal/grab/pick.js')
+const { pickAcceptableRelease, AUTOGRAB_MIN_SEEDERS } = await import('../common/modules/seasonal/grab/pick.js')
 const { replaySeederScrapeReceipt, validateSeederScrapeReceipt, seederAvailability, OPENTRACKR_SCRAPE_VERSION } = await import('../common/modules/seasonal/grab/seederScrape.js')
 const { validateBenchmarkSeederTrace } = await import('./benchmark-seeder-trace.mjs')
 const { parseReleaseTitle } = await import('../common/modules/anime/anitomyParse.js')
@@ -3389,11 +3389,17 @@ async function replayVerifiedDeliverySelection (selection, replay, target, cache
       } else if (availability.status === 'measured_zero') {
         inspection.decision = 'rejected'
         inspection.reason = 'dead_swarm'
+      } else if (result.pick?.sizeFallback && availability.status === 'measured_live' &&
+          Number.isFinite(availability.seeders) && availability.seeders < AUTOGRAB_MIN_SEEDERS) {
+        // Mirrors thinOversizeSwarm: an oversized pick the delivery-time count puts below the
+        // seeder floor is rejected, never accepted, whatever its manifest proved.
+        inspection.decision = 'rejected'
+        inspection.reason = 'thin_oversize_swarm'
       }
     }
     if (attempt.decision !== inspection.decision || attempt.reason !== inspection.reason) return ['delivery_decision_mismatch']
     if (!result.pick?.sizeFallback && !inBandUnusable.includes(inspection.reason)) holdSizeBand = true
-    if (attemptedFamilies && inspection.reason !== 'dead_swarm' && attempt.selectedFileVerification?.manifest &&
+    if (attemptedFamilies && !['dead_swarm', 'thin_oversize_swarm'].includes(inspection.reason) && attempt.selectedFileVerification?.manifest &&
         ['ambiguous', 'contradicted'].includes(attempt.selectedFileVerification?.verification?.verdict)) {
       const family = deliveryAttemptFamily({ ...result.item, parsed: result.parsed })
       if (family) attemptedFamilies[family] = (attemptedFamilies[family] || 0) + 1

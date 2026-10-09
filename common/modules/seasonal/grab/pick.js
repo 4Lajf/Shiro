@@ -68,7 +68,7 @@ export const OVERSIZE_NEAR_SMALLEST_RATIO = 1.25
  * only when nothing counted at or above it survives). In the oversized tier it is a hard
  * gate: see `belowOversizeFloor`.
  */
-const AUTOGRAB_MIN_SEEDERS = 6
+export const AUTOGRAB_MIN_SEEDERS = 6
 
 /**
  * An oversized row whose swarm was *measured* below the floor — by the listing or by the
@@ -504,7 +504,11 @@ async function pickRelease (items, target, settings, ledger, seederScrapes) {
    * Health inside the second tier is stricter than in the first: rows measured dead are gone
    * before the tiers are built, unmeasured ones are scraped per tier and dropped on a zero,
    * and a row measured below the 6-seeder floor leaves the tier outright
-   * (`belowOversizeFloor`) — in band the floor is only a preference. Only then is the
+   * (`belowOversizeFloor`) — in band the floor is only a preference. The floor runs after
+   * the resolution rung is chosen, so a thin preferred-resolution rung refuses the tier
+   * rather than handing it to another resolution of any size. A row still unmeasured at
+   * pick time is measured again at delivery, and verified delivery rejects it there when
+   * that count is below the floor (`thin_oversize_swarm`). Only then is the
    * near-smallest band measured (`markOversizeNearSmallest`): rows within
    * OVERSIZE_NEAR_SMALLEST_RATIO of the smallest survivor rank by the shared comparator
    * (seed health, trust, SeaDex, encode quality) instead of raw size; rows above it follow,
@@ -608,10 +612,14 @@ async function pickRelease (items, target, settings, ledger, seederScrapes) {
   let scrapedDead = 0
   let belowSeederFloor = 0
   let sizeFallbackUsed = false
-  // Oversized tier only: measured below-floor rows leave the tier, before the scrape (so a
-  // counted thin row does not stand in for the unmeasured ones that still need a count) and
-  // after it (a scrape can return 1-5 too). They are never picked and never anchor the
-  // near-smallest band; the in-band tier keeps its floor as a preference, unchanged.
+  // Oversized tier only: measured below-floor rows leave the tier once its resolution rung is
+  // settled, never earlier. They are never picked and never anchor the near-smallest band.
+  // Dropping them inside the rung walk instead turned a thin preferred-resolution rung into
+  // an empty one, so the walk went on to 720p, 480p, 2160p or an unlabelled remux with no
+  // size limit at all — a 5x or 19x download where the user asked for "a bit larger". A
+  // rung chosen by liveness that holds nothing above the floor ends the tier: the pick is
+  // refused, exactly as the in-band tier never trades the user's resolution for seeders.
+  // The in-band tier keeps its floor as a preference, unchanged.
   const dropBelowFloor = (tier) => {
     if (tier !== oversizeTier) return
     const thin = accepted.filter(belowOversizeFloor)
@@ -639,9 +647,11 @@ async function pickRelease (items, target, settings, ledger, seederScrapes) {
       accepted.push(...rung.rows)
       resolutionUsed = rung.step
       resolutionFallback = rung.step !== preferredRes
-      dropBelowFloor(tier)
-      // A counted live preferred rung wins without scraping other resolutions.
-      if (accepted.length && poolNeedsSeederScrape(accepted)) {
+      // A counted live preferred rung wins without scraping other resolutions. In the
+      // oversized tier a counted row below the floor does not count as that: it is about to
+      // leave the tier, so it must not stand in for unmeasured rows that still need a count.
+      const scrapeBasis = tier === oversizeTier ? accepted.filter(c => !belowOversizeFloor(c)) : accepted
+      if (scrapeBasis.length && poolNeedsSeederScrape(scrapeBasis)) {
         seederScrapes.push(...await applyScrapedSeeders(accepted, preferredRes, sortEngine, ledger.scrapeSeeders))
         const deadAfter = accepted.filter(c => aliveRank(c) === 0)
         scrapedDead += deadAfter.length
@@ -662,10 +672,10 @@ async function pickRelease (items, target, settings, ledger, seederScrapes) {
         const liveAfter = accepted.filter(c => aliveRank(c) > 0)
         accepted.length = 0
         accepted.push(...liveAfter)
-        dropBelowFloor(tier)
       }
       if (accepted.length) break
     }
+    dropBelowFloor(tier)
     if (accepted.length) {
       sizeFallbackUsed = tier === oversizeTier
       break
@@ -1023,27 +1033,81 @@ function compareText (a, b) {
 
 /**
  * The oversized tier's stricter revision mark: `revisedAway` is set only when the same
- * group published a higher version of the *same stated episode* (the release's own parse,
- * not the resolved one) in this pool.
+ * group published a higher version of the *same release* in this pool — the same stated
+ * episode (the release's own parse, not the resolved one), or the same title once its
+ * version marker and checksum are taken out.
  *
  * `superseded` cannot carry that weight. It keys on the resolved episode, so every row a
  * group has in the pool shares one key and a `v2` of anything — another episode, a TV
  * batch — marks the group's OVA bundle or its season pack superseded too. That is tolerable
  * as a score term; as a hard key above size it reordered unrelated works on retained
- * evidence. Packs (no single stated episode) are never marked. Per-row over the whole pool,
+ * evidence, and the oversized near-smallest band nets it out of the score altogether.
+ *
+ * So this mark has to catch every real v1/v2 pair on its own. The stated-episode key alone
+ * did not: a pack has no single stated episode, and some `S01E04v2` spellings parse without
+ * one, so a group's `(01-12)` stayed level with its own `(01-12) v2` and seed health handed
+ * the band to the copy the group had replaced. The title key closes that: `(01-12)` and
+ * `(01-12) v2`, `[Batch]` and `[Batch] [v2]`, `S01E04` and `S01E04v2` are each one release
+ * in two versions, while a group's OVA bundle and its season pack never share a title. A
+ * row is revised away when either key finds a higher version. Per-row over the whole pool,
  * so the comparator stays transitive.
  *
  * @param {any[]} candidates
  */
 function markOwnRevisions (candidates) {
-  const keyOf = (c) => {
-    const group = String(c?.parsed?.releaseGroup || c?.parseObject?.release_group || '').trim().toLowerCase()
+  const groupOf = (c) => String(c?.parsed?.releaseGroup || c?.parseObject?.release_group || '').trim().toLowerCase()
+  const keysOf = (c) => {
+    const group = groupOf(c)
+    if (!group) return []
+    const keys = []
     const ep = c?.releaseEpisode
-    return group && Number.isFinite(ep) ? `${group}|${ep}` : null
+    if (Number.isFinite(ep)) keys.push(`${group}|e:${ep}`)
+    const title = unversionedTitleKey(c?.title || c?.item?.title)
+    if (title) keys.push(`${group}|t:${title}`)
+    return keys
   }
   /** @type {Map<string, number>} */
   const newest = new Map()
-  const rows = candidates.map((c) => ({ c, key: keyOf(c), version: detectReleaseVersion(c.title, c.parseObject) }))
-  for (const { key, version } of rows) if (key && !(newest.get(key) >= version)) newest.set(key, version)
-  for (const { c, key, version } of rows) c.revisedAway = !!key && version < /** @type {number} */ (newest.get(key))
+  const rows = candidates.map((c) => ({ c, keys: keysOf(c), version: ownRevisionVersion(c) }))
+  for (const { keys, version } of rows) {
+    for (const key of keys) if (!(newest.get(key) >= version)) newest.set(key, version)
+  }
+  for (const { c, keys, version } of rows) {
+    c.revisedAway = keys.some((key) => version < /** @type {number} */ (newest.get(key)))
+  }
+}
+
+/**
+ * The revision number `markOwnRevisions` compares. `detectReleaseVersion` first; when it
+ * finds none, a version glued to any number — `S01E04v2`, where its word-boundary pattern
+ * cannot see the `04v2` inside `E04v2`. Read only here, and only ever compared between two
+ * rows of one group that share an unversioned title or a stated episode, so a stray match
+ * cannot reorder unrelated releases.
+ * @param {any} c
+ * @returns {number}
+ */
+function ownRevisionVersion (c) {
+  const version = detectReleaseVersion(c?.title, c?.parseObject)
+  if (version > 1) return version
+  const glued = /\dv(\d{1,2})(?![A-Za-z0-9])/i.exec(String(c?.title || c?.item?.title || ''))
+  const n = glued ? parseInt(glued[1], 10) : NaN
+  return Number.isFinite(n) && n >= 1 && n <= 99 ? n : version
+}
+
+/**
+ * A release title with its revision marker and checksum removed, folded to lowercase
+ * alphanumerics: the identity two versions of one release share. Strips exactly the shapes
+ * `detectReleaseVersion` reads — a version glued to a number (`04v2`, `E04v2`) and a
+ * standalone `v2` / `[v2]` / `(v2)` — plus an 8-hex CRC, which differs between versions.
+ * @param {string | undefined} title
+ * @returns {string}
+ */
+export function unversionedTitleKey (title) {
+  return String(title || '')
+    .replace(/(\d)v\d{1,2}(?![A-Za-z0-9])/gi, '$1')
+    .replace(/(^|[\s[(_./-])v\d{1,2}(?=[\s\])_./-]|$)/gi, '$1')
+    .replace(/[[(][0-9a-f]{8}[\])]/gi, ' ')
+    .toLowerCase()
+    .replace(/[^\p{L}\p{N}]+/gu, ' ')
+    .trim()
 }

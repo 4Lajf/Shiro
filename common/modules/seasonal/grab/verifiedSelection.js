@@ -1,4 +1,4 @@
-import { pickAcceptableRelease } from './pick.js'
+import { pickAcceptableRelease, AUTOGRAB_MIN_SEEDERS } from './pick.js'
 import { seederAvailability } from './seederScrape.js'
 import { deliveryAttemptFamily } from './variety.js'
 
@@ -6,7 +6,9 @@ import { deliveryAttemptFamily } from './variety.js'
 // band survives — the smallest live one, or one within 1.25x of it with clearly better health
 // or quality (the near-smallest band, see markOversizeNearSmallest in pick.js) — so attempts
 // can carry sizeFallback. Each re-pick re-measures that band over the rows still alive, so a
-// release the walk measured dead is never re-picked and never anchors the band. Once an in-band attempt ends
+// release the walk measured dead is never re-picked and never anchors the band. An oversized
+// attempt whose delivery-time count is below the seeder floor is rejected
+// (thin_oversize_swarm, see thinOversizeSwarm). Once an in-band attempt ends
 // in anything but a proven-unusable outcome (see IN_BAND_UNUSABLE_REASONS), re-picks run
 // with the strict ceiling. So do they when the pool holds an in-band row this walk can never
 // deliver (an NZB, or a torrent without a v1 infoHash) that the picker still accepts
@@ -26,6 +28,22 @@ export const MAX_DELIVERY_ATTEMPTS = 7
  * loop retries, instead of committing the episode to a far larger download.
  */
 export const IN_BAND_UNUSABLE_REASONS = Object.freeze(['dead_swarm', 'contradicted_delivery', 'unsafe_torrent'])
+
+/**
+ * An oversized pick whose swarm the delivery-time measurement put below AutoGrab's seeder
+ * floor. The picker drops a row measured below the floor from its oversized tier, but a row
+ * it could not measure (its own scrape failed) stays eligible, and the inspection's tracker
+ * receipt is the first count it gets. A 1-5 seeder release above the user's size is the one
+ * the oversized tier exists to refuse, so the walk rejects it here on that count and moves
+ * on: the same rule, applied at the first moment it can be. In-band attempts are untouched;
+ * there the floor is a preference and only a measured zero rejects.
+ * @param {any} sizeFallback the attempt's pick.sizeFallback
+ * @param {{ status?: string, seeders?: number | null }} availability
+ */
+export function thinOversizeSwarm (sizeFallback, availability) {
+  return !!sizeFallback && availability?.status === 'measured_live' &&
+    Number.isFinite(availability.seeders) && /** @type {number} */ (availability.seeders) < AUTOGRAB_MIN_SEEDERS
+}
 
 /** True when this attempt keeps the band alive, i.e. later re-picks must stay strict. */
 export function attemptHoldsSizeBand (sizeFallback, reason) {
@@ -157,12 +175,13 @@ export async function selectVerifiedRelease ({ items, target, settings, initialR
       inspection = { ...inspection, verification: { verdict: 'unavailable' }, fetchReason: 'invalid_seeder_scrape' }
     }
     const deadSwarm = availability.status === 'measured_zero'
+    const thinSwarm = thinOversizeSwarm(result.pick?.sizeFallback, availability)
     const fileDecision = classifyDeliveryInspection(inspection)
     const availabilityUnknown = ['unmeasured', 'measurement_missing', 'scrape_failed'].includes(availability.status)
     const pendingAvailability = fileDecision === 'accepted' && availabilityUnknown
-    const decision = deadSwarm ? 'rejected'
+    const decision = deadSwarm || thinSwarm ? 'rejected'
       : pendingAvailability || availability.status === 'invalid_evidence' ? 'unproven' : fileDecision
-    const attemptReason = deadSwarm ? 'dead_swarm' : pendingAvailability ? 'availability_unproven'
+    const attemptReason = deadSwarm ? 'dead_swarm' : thinSwarm ? 'thin_oversize_swarm' : pendingAvailability ? 'availability_unproven'
       : availability.status === 'invalid_evidence' ? 'availability_invalid'
         : decision === 'accepted' ? 'verified_delivery'
           : decision === 'rejected' ? (inspection?.verification?.torrentSafety?.verdict === 'rejected' ? 'unsafe_torrent' : 'contradicted_delivery')
@@ -176,7 +195,7 @@ export async function selectVerifiedRelease ({ items, target, settings, initialR
     // Only an inspected manifest teaches us about naming similarity. Missing
     // metadata and a measured dead swarm do not implicate a different torrent's
     // file identity, so those failures retain the ordinary ranking order.
-    if (!deadSwarm && inspection?.manifest && ['ambiguous', 'contradicted'].includes(inspection?.verification?.verdict)) {
+    if (!deadSwarm && !thinSwarm && inspection?.manifest && ['ambiguous', 'contradicted'].includes(inspection?.verification?.verdict)) {
       const itemFamily = deliveryAttemptFamily({ ...result.item, parsed: result.parsed })
       if (itemFamily) attemptedFamilies[itemFamily] = (attemptedFamilies[itemFamily] || 0) + 1
     }
