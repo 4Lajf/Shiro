@@ -1202,38 +1202,106 @@ function ownCatalogTitles (target) {
 }
 
 /**
- * The entry's own name, for a sequel whose own name carries no season marker.
+ * Lowercase latin words of a title, apostrophes folded away ("King's" -> "kings").
+ * @param {string} title
+ * @returns {string[]}
+ */
+function headWords (title) {
+  return String(title || '')
+    .normalize('NFKD')
+    .replace(/\p{M}+/gu, '')
+    .toLowerCase()
+    .replace(/['’`]+/g, '')
+    .split(/[^a-z0-9]+/)
+    .filter(Boolean)
+}
+
+/** Words that name an extra work of a title rather than a different one. */
+const EXTRA_WORK_WORDS = new Set(['ova', 'ovas', 'oav', 'oad', 'ona', 'special', 'specials', 'sp', 'movie', 'film'])
+const ROMAN_NUMERAL = /^(?:i{1,3}|iv|v|vi{1,3}|ix|x)$/
+
+/**
+ * A word that only numbers or labels an installment: `2`, `II`, `OVA`, `Season`.
+ * @param {string} word
+ */
+function isInstallmentWord (word) {
+  return /^\d+(?:st|nd|rd|th)?$/.test(word) || ROMAN_NUMERAL.test(word) ||
+    EXTRA_WORK_WORDS.has(word) || /^(?:season|seasons|part|cour|chapter|final|zoku|tv)$/.test(word)
+}
+
+/**
+ * `longer` is `shorter` plus at least one more word.
+ * @param {string[]} longer
+ * @param {string[]} shorter
+ */
+function extendsWords (longer, shorter) {
+  return shorter.length > 0 && longer.length > shorter.length && shorter.every((w, i) => longer[i] === w)
+}
+
+/**
+ * The entry's own name, for a finished sequel whose own name carries no season marker.
  *
  * `pickTitlesForOr` drops an unmarked head whenever a season-marked spelling of it exists,
  * because a franchise head matches every season. But the marked spelling can be one the
  * target builder synthesised: "Comic Party Revolution" is the second Comic Party series and
  * is searched as `comic party revolution S2` / `… 2nd Season`, names nobody released it
  * under — so its only English release (`[Exiled-Destiny] Comic Party Revolution v2`) was
- * never asked for. Only the entry's own catalogue names qualify, never a generated one, and
- * a name that folds to a related entry's title is the franchise head itself and stays out.
+ * never asked for.
+ *
+ * Only a name the entry's relations prove distinct qualifies. A related entry's title must
+ * be a strict word prefix of it ("Comic Party" -> "Comic Party Revolution"), so the related
+ * list provably holds a shorter franchise name and this one adds its own words. Without
+ * that proof an unmarked own name may be the franchise head itself: the English name of
+ * Captain Tsubasa: Road to 2002 is "Captain Tsubasa", and its related list never names the
+ * 1983 root. So:
+ *  - no related list (the manual-search target carries none), no head;
+ *  - a live or unclassified show, no head — its own episodes fill the feed already;
+ *  - the added words must not merely number or label an installment (`Senran Kagura 2`,
+ *    `Yami Shibai 8`, `… OVA`): a bare trailing number is no season marker to
+ *    `hasSeasonMarker` but is one to every release name;
+ *  - a related title that extends the name with a work of its own (`… Season 2`, a sequel
+ *    subtitle) makes it a head again; only an extra-work label (`… OVA`) is let through,
+ *    because the identity checks already part OVA from TV;
+ *  - the phrase must be two Nyaa tokens or more, since a one-token phrase prefix-matches
+ *    (nyaa-query-semantics).
  * @param {import('./types.js').GrabTarget} target
  * @param {string[]} titles
  * @returns {string[]}
  */
 export function ownNameSequelHeads (target, titles) {
   if (!(Number(target?.seasonHint) > 1)) return []
+  if (target?.airing !== false) return []
+  if (!Array.isArray(target?.relatedTitles) || !target.relatedTitles.length) return []
+  const relatedNames = target.relatedTitles
+    .flatMap((r) => r?.titles || [])
+    .map((t) => String(t || ''))
+    .filter(Boolean)
+  const related = new Set(relatedNames.map((t) => foldAlnum(t)).filter(Boolean))
+  const relatedWords = relatedNames.map(headWords).filter((w) => w.length)
   const own = ownCatalogTitles(target)
-  const related = new Set(
-    (target.relatedTitles || [])
-      .flatMap((r) => r?.titles || [])
-      .map((t) => foldAlnum(t))
-      .filter(Boolean)
-  )
   const pool = [...new Set([...(titles || []), ...own])]
   const seen = new Set()
   const heads = own.filter((t) => {
     if (hasSeasonMarker(t) || hasPartMarker(t) || hasYearSearchTag(t)) return false
+    if (!isLatinSearchable(t)) return false
     const k = foldAlnum(t)
     if (!k || related.has(k)) return false
     if (!isUnmarkedSequelHead(t, pool)) return false
+    const words = headWords(t)
+    // A one- or two-letter tail (`… Revenge R`) may not survive Nyaa's tokenizer, which would
+    // leave the related name itself as the phrase — so a three-letter word must carry it.
+    const proven = relatedWords.some((rw) => {
+      if (!extendsWords(words, rw)) return false
+      const tail = words.slice(rw.length)
+      return !tail.some(isInstallmentWord) && tail.some((w) => w.length >= 3)
+    })
+    if (!proven) return false
+    const headOfRelated = relatedWords.some((rw) =>
+      extendsWords(rw, words) && !rw.slice(words.length).every((w) => EXTRA_WORK_WORDS.has(w)))
+    if (headOfRelated) return false
     // "Welcome home, Minami-ke!" and "Welcome home, Minami-ke" are one phrase to Nyaa.
     const key = nyaaPhraseKey(t)
-    if (!key || seen.has(key)) return false
+    if (!key || key.split(' ').length < 2 || seen.has(key)) return false
     seen.add(key)
     return true
   })
@@ -1264,10 +1332,18 @@ export function buildBareAltSpellingQuery (target, titles, bare) {
   if (Number.isFinite(y) && y >= 1960 && y <= UNDERSCORE_ERA_MAX_YEAR) {
     // Own names first. A sequel's `or_bare` titles are mostly generated season spellings
     // ("… 2nd Season"), which no underscore-era release was ever named after.
+    //
+    // A sequel's own unmarked names are its franchise head as often as not ("K-ON!!" is
+    // `K_ON` to Nyaa, and `[Chihiro]_K-ON!_` is the first season), so for a sequel only a
+    // name the spaced queries already ask is joined: a proven own-name head, or a title
+    // `or_bare` itself carries. The underscore spelling never asks for a name nobody did.
+    const bareTitles = (bare?.titles || []).filter((t) => !hasSeasonMarker(t))
+    const bareKeys = new Set(bareTitles.map((t) => foldAlnum(t)).filter(Boolean))
+    const sequel = Number(target?.seasonHint) > 1
     const sources = [
       ...heads,
-      ...ownCatalogTitles(target),
-      ...(bare?.titles || []).filter((t) => !hasSeasonMarker(t))
+      ...ownCatalogTitles(target).filter((t) => !sequel || bareKeys.has(foldAlnum(t))),
+      ...bareTitles
     ]
     const seen = new Set()
     for (const t of sources) {
@@ -1465,7 +1541,9 @@ export function buildBaselineOrSearchSpecs (target, opts = {}) {
   const withUnderscores = bare.q && alt.q && !alt.heads ? `${bare.q}|${alt.q}` : ''
   const foldIntoBare = !!withUnderscores && encodeURIComponent(withUnderscores).length <= MAX_ENCODED_QUERY
   push(foldIntoBare ? { ...bare, q: withUnderscores } : bare, 'or_bare', 'Baseline OR titles only', ep)
-  if (!foldIntoBare) {
+  // Its own request only for a show classified as finished: the manual-search target carries
+  // no `airing`, and an unclassified long-runner is no reason to spend a request.
+  if (!foldIntoBare && target.airing === false) {
     push(alt, 'or_bare_alt', 'Own-name heads of a finished sequel + underscore-joined spellings', ep)
   }
   // Last resort: titles AND'd with pack vocabulary.

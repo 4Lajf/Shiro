@@ -14768,6 +14768,105 @@ await okAsync('rows the new spellings reach still face every identity check', as
     { ...film, resolution: undefined }, { ...s, resolution: undefined }, { episodeResolved: true })
   assert.equal(filmVerdict('[G]_Some_Story_OVA_[DVD]').reason, 'wrong_episode')
   assert.equal(filmVerdict('[G]_Some_Story_OVA_Movie_[DVD]').ok, true)
+  // Reading `_` as a space never loosens the veto: a spaced OVA row is not let through by an
+  // underscore-glued tag that merely contains the film word.
+  for (const title of [
+    '[G] Some Story OVA [DVD]',
+    '[G] Some Story OVA [BD 1080p Film_Grain]',
+    '[Movie_Subs] Some Story OVA [DVD]',
+    '[G] Some Story OVA [DVD][Movie_Extras]'
+  ]) {
+    assert.equal(filmVerdict(title).reason, 'wrong_episode', title)
+    assert.equal(await judge({ ...film, resolution: undefined }, row(title, { size: '4.2 GiB' })), false, title)
+  }
+  assert.equal(filmVerdict('[G] Some Story OVA Movie [DVD]').ok, true)
+})
+
+ok('an own-name head needs its relations to prove it is not the franchise head', () => {
+  const headsOf = (t) => ownNameSequelHeads(t, t.titles)
+  const altOf = (t) => buildBaselineOrSearchSpecs(t, {}).find((s) => s.role === 'or_bare_alt')
+  // Phrases asked with nothing AND'd after them (no episode, year or pack word).
+  const allPhrases = (t) => buildBaselineOrSearchSpecs(t, {})
+    .filter((s) => s.role === 'or_bare' || s.role === 'or_bare_alt')
+    .flatMap((s) => orPhrases(s.q)).map((p) => p.toLowerCase())
+  // The manual-search target carries neither `relatedTitles` nor `airing`. K-On!! built the
+  // way the modal builds it: no extra request, and no bare franchise head in any spelling —
+  // its feed holds `[Chihiro]_K-ON!_` and `[Tsundere] K-On!` first-season packs.
+  const konTitles = ['K-On!!', 'K-ON! Season 2', 'K-ON! 2', 'Keion! 2']
+  const konExpanded = expandTitleVariants(konTitles, { forSearch: konTitles, seasonHint: 2 })
+  const konModal = tgt({ anilistId: 7791, displayTitle: 'K-On!!', title: 'K-On!!', english: 'K-ON! Season 2',
+    titles: konExpanded.titles, searchQueries: konExpanded.searchQueries, rawSearchTitles: konTitles,
+    searchPriority: konTitles, nextEpisode: 1, latestAired: 1, seasonHint: 2, year: 2010, format: 'TV', episodes: 26 })
+  const konRelated = [
+    { id: 5680, relationType: 'PREQUEL', format: 'TV', episodes: 13, year: 2009, titles: ['K-On!', 'K-ON!', 'Keion!'] },
+    { id: 9617, relationType: 'SEQUEL', format: 'MOVIE', episodes: 1, year: 2011, titles: ['K-On! Movie', 'K-ON! The Movie'] }
+  ]
+  for (const t of [konModal, { ...konModal, airing: false, relatedTitles: konRelated }, { ...konModal, relatedTitles: konRelated }]) {
+    assert.deepEqual(headsOf(t), [])
+    assert.ok(!altOf(t), JSON.stringify(altOf(t)))
+    for (const p of allPhrases(t)) assert.ok(!['k-on', 'k on', 'k_on', 'k-on!', 'keion', 'k-on!!'].includes(p), p)
+  }
+  // Gintama' in the modal: "Gintama'" is the one-word `gintama*` prefix — every season.
+  const ginModal = tgt({ displayTitle: "Gintama'", title: "Gintama'", searchPriority: ["Gintama'", 'Gintama 2'],
+    titles: ["Gintama'", 'gintama', 'Gin Tama\'', 'gintama S2', 'gintama 2nd Season', 'gintama II'],
+    nextEpisode: 1, latestAired: 1, seasonHint: 2, year: 2011, format: 'TV' })
+  assert.deepEqual(headsOf(ginModal), [])
+  assert.ok(!altOf(ginModal))
+  // A sequel nobody classified as finished, or one with no related list, asks nothing extra.
+  assert.ok(!altOf(comicPartyRevolution({ airing: undefined })))
+  assert.deepEqual(headsOf(comicPartyRevolution({ relatedTitles: undefined })), [])
+  assert.deepEqual(headsOf(comicPartyRevolution({ relatedTitles: [] })), [])
+
+  // Captain Tsubasa: Road to 2002. Its English name is the franchise name, and its related
+  // list holds only "Captain Tsubasa J" — nothing proves "Captain Tsubasa" is its own.
+  const tsubasaRaw = ['Captain Tsubasa: Road to 2002', 'Captain Tsubasa', 'Captain Tsubasa: Road to Dream',
+    'Holly & Benji Forever', 'CT2001']
+  const tsubasa = tgt({ anilistId: 1614, displayTitle: 'Captain Tsubasa: Road to 2002', title: 'Captain Tsubasa: Road to 2002',
+    english: 'Captain Tsubasa', searchPriority: tsubasaRaw, mappingTitles: ['Captain Tsubasa: Road to Dream', 'CT2001'],
+    rawSearchTitles: tsubasaRaw,
+    titles: ['Captain Tsubasa Road to 2002', 'captain tsubasa 7th Season', 'captain tsubasa S7', 'Captain Tsubasa',
+      'captain tsubasa', 'Captain Tsubasa Road to Dream', 'Holly & Benji Forever', 'holly and benji forever S7', 'CT2001', 'ct2001 S7'],
+    nextEpisode: 1, latestAired: 52, episodes: 52, seasonHint: 7, year: 2001, format: 'TV', airing: false,
+    relatedTitles: [{ id: 1674, relationType: 'ALTERNATIVE', format: 'TV', episodes: 47, year: 1994, titles: ['Captain Tsubasa J'] }] })
+  assert.deepEqual(headsOf(tsubasa), [])
+  assert.ok(!altOf(tsubasa))
+  assert.ok(!allPhrases(tsubasa).includes('captain tsubasa'), String(allPhrases(tsubasa)))
+
+  // Shapes the proof refuses, each with a related title that is a prefix of the own name.
+  const sequel = (own, related, o = {}) => tgt({
+    displayTitle: own,
+    title: own,
+    searchPriority: [own],
+    titles: [own, `${own} 2nd Season`, `${own} S2`],
+    nextEpisode: 1,
+    latestAired: 12,
+    episodes: 12,
+    seasonHint: 2,
+    year: 2015,
+    format: 'TV',
+    airing: false,
+    relatedTitles: [{ id: 2, relationType: 'PREQUEL', format: 'TV', titles: related }],
+    ...o
+  })
+  for (const [own, related, why] of [
+    ['Senran Kagura 2', ['Senran Kagura'], 'a bare trailing number'],
+    ['Yami Shibai 8', ['Yami Shibai'], 'a bare trailing number'],
+    ['Last Exile II', ['Last Exile'], 'a roman numeral'],
+    ['Record of Lodoss War TV', ['Record of Lodoss War'], 'a format label'],
+    ['Foo Bar OVA', ['Foo Bar'], 'an extra-work label'],
+    ['Masamune-kun no Revenge R', ['Masamune-kun no Revenge'], 'a tail Nyaa may not index'],
+    ['Nukunuku', ['Nuku'], 'one word'],
+    ['Major2', ['Major'], 'one Nyaa token, which prefix-matches'],
+    ['Captain Tsubasa', ['Captain Tsubasa J'], 'the head of a related entry'],
+    ['Foo Bar', ['Foo', 'Foo Bar Zeta'], 'the head of a related sequel']
+  ]) {
+    assert.deepEqual(headsOf(sequel(own, related)), [], `${own}: ${why}`)
+  }
+  // The one shape it lets through: a related title is a word prefix, the added words are a
+  // name, and the only related title extending it is that work's own OVA.
+  assert.deepEqual(headsOf(sequel('Foo Bar', ['Foo', 'Foo Bar OVA'])), ['Foo Bar'])
+  assert.deepEqual(headsOf(sequel('Foo Bar', ['Foo'], { airing: true })), [])
+  assert.deepEqual(headsOf(sequel('Foo Bar', ['Foo'], { seasonHint: 1 })), [])
 })
 
 await okAsync('AnimeTosho asks for the bare title once when the episode search is empty', async () => {
