@@ -6575,6 +6575,8 @@ const BENCHMARK_COMMON_SOURCE_FILES = [
   'common/modules/seasonal/grab/curatedSize.js',
   'common/modules/seasonal/grab/deliveryPlan.js',
   'common/modules/seasonal/grab/benchmarkVerifier.js',
+  // The witnessed release-group spellings and catalogued edition bases decide bracket verdicts.
+  'common/modules/seasonal/grab/releaseGroupRegistry.js',
   'common/modules/seasonal/grab/catalogReference.js',
   // `verifyBenchmarkTorrentManifest` replays the worker's all-files executable/script veto.
   // A source change here changes whether a selected torrent can be certified.
