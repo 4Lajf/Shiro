@@ -11,7 +11,7 @@ import { resolveReleaseToTarget } from './resolve.js'
 import { parseEpisodeField } from './episodeField.js'
 import { preferenceRank, compareReleaseCandidates, aliveRank, toRankCandidate, markSupersededVersions } from './rankCandidates.js'
 import { matchesPreferredResolution, resolutionLadder } from './releaseQuality.js'
-import { sizeBand, bytesPerEpisode, episodeMinutesForSize, SIZE_BAND_NAMES, isIdentifiable, deliveryAttemptFamily } from './variety.js'
+import { sizeBand, sizeBandCeilingBytes, bytesPerEpisode, episodeMinutesForSize, SIZE_BAND_NAMES, isIdentifiable, deliveryAttemptFamily } from './variety.js'
 import { sortEngineFromSettings, enrichResultScores } from './sortEngine.js'
 import { usenetDownloadReady } from './usenetReady.js'
 import { hydrateCuratedUnknownSizes } from './curatedSize.js'
@@ -45,6 +45,9 @@ import { scrapeSeederCounts } from './hydrateSeeders.js'
  * @property {PickAttempt[]} attempts
  * @property {Array<{ title: string, group: string, seeders: number, trusted: boolean, seadex: boolean, kind: string, qualityScore: number, totalScore: number, ladderSection: string | null }>} [ranked]
  * @property {number} [deadOnly] how many matching releases were refused for having no seeders
+ * @property {number} [overCeiling] how many matching releases measured above the size ceiling
+ * @property {{ ceiling: string, overCeiling: number, band: string, bytesPerEpisode: number, episodesCovered: number, ceilingBytesPerEpisode: number | null }} [sizeFallback]
+ *   set only when nothing at or under the ceiling survived and the smallest oversized release was taken
  */
 
 /** How many runners-up to carry in the explain payload — enough to see the near-misses. */
@@ -136,6 +139,9 @@ export async function hasAcceptableRelease (items, target, settings = getSeasona
       claimedEpisode: !!ledger.isClaimed?.(target.anilistId, target.nextEpisode)
     })
     if (!verdict.ok) continue
+    // Deliberately strict: a measured-oversize row never ends discovery, even though the
+    // final picker may later fall back to the smallest oversized release. Stopping here would
+    // skip the later waves that might still carry an in-band copy.
     if (settings.autoGrabSize && SIZE_BAND_NAMES.includes(settings.autoGrabSize)) {
       const candidate = toRankCandidate(item, parsedForFilter, { target, originalParsed: parsed })
       const band = sizeBand(bytesPerEpisode(candidate), episodeMinutesForSize(target))
@@ -442,40 +448,69 @@ async function pickRelease (items, target, settings, ledger, seederScrapes) {
   accepted.push(...live)
 
   /**
-   * The one gate AutoGrab applies and the modal does not: nothing above the size ceiling.
+   * The one gate AutoGrab applies and the modal does not: the size ceiling, as two tiers.
    *
    * Below, `preferredSizeBand` orders the pool by how close each row sits to the ceiling.
    * That is the right rule for a list a person is reading — they can see the sizes and
    * decide — but as the *only* rule for an unattended grab it degrades to "take the biggest
-   * thing that survived the other gates" whenever nothing fits, which is the failure this
-   * whole branch exists to stop. A stated size preference is a statement about what must
-   * not be downloaded, so above the ceiling is refused rather than deprioritised.
+   * thing that survived the other gates" whenever nothing fits: every oversized row bands
+   * `huge`, they tie, and the raw score hands over the largest remux in the pool.
    *
-   * Two deliberate limits on the discard:
+   * So the pool is split. Rows at or under the ceiling (and `unknown`) form the first tier.
+   * Only when that tier yields nothing alive — none exists, or every in-band row scrapes
+   * dead — does the second tier run: the oversized rows, taken **smallest per episode
+   * first**. A stated size is a preference, not a reason to download nothing; when it cannot
+   * be met, the release that overshoots it least is the one that honours it best.
    *
-   * - **Only measured overflow is discarded.** `unknown` is not "probably too big", it is a
-   *   byte count we failed to obtain, and refusing on it would invent a fact. It stays, and
-   *   the prelude keeps ranking it behind everything measured and in-band.
+   * Deliberate limits:
+   *
+   * - **Only measured overflow is oversized.** `unknown` is not "probably too big", it is a
+   *   byte count we failed to obtain, and treating it as overflow would invent a fact. It
+   *   stays in the first tier, ranked behind everything measured and in-band.
    * - **The band is a ceiling, not an exact match.** Someone who asks for Standard plainly
    *   accepts a mini encode; only rows *above* the ceiling are outside the preference.
+   * - **No identity check is relaxed.** Both tiers are drawn from rows that already passed
+   *   the resolve, accept, raw-disc and group gates above; the second tier only changes which
+   *   *size* is acceptable. Resolution rungs, the seeder scrape and the 6-seeder floor apply
+   *   within each tier exactly as before.
+   * - **Usenet is not eligible for the second tier.** An NZB downloads every file it names,
+   *   with no file selection and no manifest verification, so an oversized one would land
+   *   its whole size. Torrents deselect the files they do not need.
+   * - **Opt-out per call.** `ledger.oversizeFallback === false` restores the strict refusal.
+   *   Discovery probes (the cascade's Wave E preflight) pass it so finding only oversized
+   *   rows still keeps searching for an in-band one, and historical benchmark profiles
+   *   replay with it so their recorded refusals stay reproducible.
    *
-   * And no fallback. If the discard empties the pool, AutoGrab takes nothing and says why —
-   * quietly downgrading to a release the user ruled out is the behaviour being removed.
+   * Every oversized row is still reported as an `over_size_band` skip with its measurement,
+   * whether or not the fallback then takes one of them. A pick from the second tier carries
+   * `sizeFallback` evidence on the pick, the winner and the event.
    *
-   * Runs before the seeder scrape: a 202-seed remux above the ceiling is not "a known
-   * swarm", it is already refused, and the in-band AnimeTosho row still needs a count.
+   * Runs before the seeder scrape: the in-band AnimeTosho row still needs a count before a
+   * 202-seed remux above the ceiling is even considered.
    */
   const sizeCeiling = settings.autoGrabSize || ''
+  const oversizeFallback = ledger.oversizeFallback !== false
   let overCeiling = 0
+  let sizeMinutes = null
+  /** @type {any[][]} */
+  const tiers = [accepted.slice()]
+  /** @type {any[] | null} */
+  let oversizeTier = null
   if (accepted.length && sizeCeiling && SIZE_BAND_NAMES.includes(/** @type {any} */ (sizeCeiling))) {
     const minutes = episodeMinutesForSize(target)
+    sizeMinutes = minutes
     const want = SIZE_BAND_NAMES.indexOf(/** @type {any} */ (sizeCeiling))
-    const inBand = accepted.filter((c) => {
+    const inBand = []
+    const oversized = []
+    for (const c of accepted) {
       const band = sizeBand(bytesPerEpisode(c), minutes)
-      if (band === 'unknown') return true
-      const i = SIZE_BAND_NAMES.indexOf(band)
-      const allowed = i >= 0 && i <= want
-      if (!allowed) skips.push({
+      const i = SIZE_BAND_NAMES.indexOf(/** @type {any} */ (band))
+      if (band === 'unknown' || (i >= 0 && i <= want)) {
+        inBand.push(c)
+        continue
+      }
+      oversized.push(c)
+      skips.push({
         anilistId: target.anilistId, episode: target.nextEpisode, status: 'skipped',
         reason: 'over_size_band', title: c.item.title, group: c.parsed?.releaseGroup,
         hash: c.item.infoHash, updatedAt: Date.now(),
@@ -483,10 +518,10 @@ async function pickRelease (items, target, settings, ledger, seederScrapes) {
           bytesPerEpisode: bytesPerEpisode(c), episodesCovered: c.episodesCovered,
           sizeIsPerFile: !!c.sizeIsPerFile, episodeMinutes: minutes }
       })
-      return allowed
-    })
-    overCeiling = accepted.length - inBand.length
-    if (!inBand.length) {
+    }
+    overCeiling = oversized.length
+    const fallbackRows = oversizeFallback ? oversized.filter((c) => c.kind !== 'nzb') : []
+    if (!inBand.length && !fallbackRows.length) {
       return {
         ok: false,
         reason: /** @type {const} */ ('over_size_band'),
@@ -498,56 +533,68 @@ async function pickRelease (items, target, settings, ledger, seederScrapes) {
         })
       }
     }
-    accepted.length = 0
-    accepted.push(...inBand)
+    tiers.length = 0
+    if (inBand.length) tiers.push(inBand)
+    if (fallbackRows.length) {
+      oversizeTier = fallbackRows
+      tiers.push(fallbackRows)
+    }
   }
 
   // Keep hard-policy survivors until availability is known. A preferred rung
-  // that scrapes entirely dead must not hide an eligible fallback release.
+  // that scrapes entirely dead must not hide an eligible fallback release, and an
+  // in-band tier that scrapes entirely dead must not hide the oversized tier.
   let resolutionFallback = false
   let resolutionUsed = preferredRes
-  const eligible = accepted.slice()
-  const rungs = preferredRes
-    ? resolutionLadder(preferredRes).map(step => ({ step, rows: eligible.filter(c => matchesPreferredResolution(c.title || c.item?.title, c.parseObject || c.parsed, step)) })).filter(rung => rung.rows.length)
-    : []
-  // Unlabelled releases were eligible when alone; keep them reachable after
-  // every labelled rung has been measured dead too.
-  if (rungs.length) {
-    const labelled = new Set(rungs.flatMap(rung => rung.rows))
-    const unlabelled = eligible.filter(row => !labelled.has(row))
-    if (unlabelled.length) rungs.push({ step: '', rows: unlabelled })
-  }
-  if (!rungs.length) rungs.push({ step: preferredRes ? '' : preferredRes, rows: eligible })
   let scrapedDead = 0
-  for (const rung of rungs) {
-    accepted.length = 0
-    accepted.push(...rung.rows)
-    resolutionUsed = rung.step
-    resolutionFallback = rung.step !== preferredRes
-    // A counted live preferred rung wins without scraping other resolutions.
-    if (poolNeedsSeederScrape(accepted)) {
-      seederScrapes.push(...await applyScrapedSeeders(accepted, preferredRes, sortEngine, ledger.scrapeSeeders))
-      const deadAfter = accepted.filter(c => aliveRank(c) === 0)
-      scrapedDead += deadAfter.length
-      for (const c of deadAfter) {
-        skips.push({
-          anilistId: target.anilistId,
-          episode: target.nextEpisode,
-          status: 'skipped',
-          reason: 'no_seeders',
-          title: c.item.title,
-          group: c.parsed?.releaseGroup,
-          hash: c.item.infoHash,
-          displayTitle: target.displayTitle,
-          cover: target.cover,
-          updatedAt: Date.now()
-        })
-      }
-      const liveAfter = accepted.filter(c => aliveRank(c) > 0)
-      accepted.length = 0
-      accepted.push(...liveAfter)
+  let sizeFallbackUsed = false
+  for (const tier of tiers) {
+    const eligible = tier.slice()
+    const rungs = preferredRes
+      ? resolutionLadder(preferredRes).map(step => ({ step, rows: eligible.filter(c => matchesPreferredResolution(c.title || c.item?.title, c.parseObject || c.parsed, step)) })).filter(rung => rung.rows.length)
+      : []
+    // Unlabelled releases were eligible when alone; keep them reachable after
+    // every labelled rung has been measured dead too.
+    if (rungs.length) {
+      const labelled = new Set(rungs.flatMap(rung => rung.rows))
+      const unlabelled = eligible.filter(row => !labelled.has(row))
+      if (unlabelled.length) rungs.push({ step: '', rows: unlabelled })
     }
-    if (accepted.length) break
+    if (!rungs.length) rungs.push({ step: preferredRes ? '' : preferredRes, rows: eligible })
+    for (const rung of rungs) {
+      accepted.length = 0
+      accepted.push(...rung.rows)
+      resolutionUsed = rung.step
+      resolutionFallback = rung.step !== preferredRes
+      // A counted live preferred rung wins without scraping other resolutions.
+      if (poolNeedsSeederScrape(accepted)) {
+        seederScrapes.push(...await applyScrapedSeeders(accepted, preferredRes, sortEngine, ledger.scrapeSeeders))
+        const deadAfter = accepted.filter(c => aliveRank(c) === 0)
+        scrapedDead += deadAfter.length
+        for (const c of deadAfter) {
+          skips.push({
+            anilistId: target.anilistId,
+            episode: target.nextEpisode,
+            status: 'skipped',
+            reason: 'no_seeders',
+            title: c.item.title,
+            group: c.parsed?.releaseGroup,
+            hash: c.item.infoHash,
+            displayTitle: target.displayTitle,
+            cover: target.cover,
+            updatedAt: Date.now()
+          })
+        }
+        const liveAfter = accepted.filter(c => aliveRank(c) > 0)
+        accepted.length = 0
+        accepted.push(...liveAfter)
+      }
+      if (accepted.length) break
+    }
+    if (accepted.length) {
+      sizeFallbackUsed = tier === oversizeTier
+      break
+    }
   }
   if (!accepted.length) {
     return {
@@ -557,7 +604,9 @@ async function pickRelease (items, target, settings, ledger, seederScrapes) {
       pick: /** @type {PickExplain} */ ({
         preferredGroups: groups,
         attempts,
-        deadOnly: dead.length + scrapedDead
+        deadOnly: dead.length + scrapedDead,
+        // Only when the oversized tier was actually tried, so the strict shape is unchanged.
+        ...(oversizeTier ? { overCeiling } : {})
       })
     }
   }
@@ -608,6 +657,14 @@ async function pickRelease (items, target, settings, ledger, seederScrapes) {
     const diversity = (familyAttempts?.[deliveryAttemptFamily(a)] || 0) -
       (familyAttempts?.[deliveryAttemptFamily(b)] || 0)
     if (diversity) return diversity
+    // Oversized tier only: the release that overshoots the stated size least comes first.
+    // Every row here bands `huge` and ties in `preferredSizeBand`, so without this key the
+    // raw score would pick — and its answer is usually the biggest remux. Ties (identical
+    // bytes per episode) fall through to the comparator, which keeps the order total.
+    if (sizeFallbackUsed) {
+      const bytes = bytesPerEpisode(a) - bytesPerEpisode(b)
+      if (bytes) return bytes
+    }
     const cmp = compareReleaseCandidates(a, b, {
       trustedFirst,
       sortEngine,
@@ -634,7 +691,9 @@ async function pickRelease (items, target, settings, ledger, seederScrapes) {
        * Shared by automatic AutoGrab (airing polls) and the context-menu / library download
        * actions that commit without opening the modal. Ranks *above* SeaDex in the prelude
        * so a curated remux is not taken when the preference is Standard (or mini/tiny).
-       * Soft prefer: if nothing in the band exists, SeaDex / score still decide.
+       * Within the in-band tier it orders closest-to-ceiling first; in the oversized tier
+       * every row is `huge` and ties here, so the explicit bytes-per-episode key above
+       * has already decided (smallest first) before this runs.
        *
        * In the modal this is left unset — SeaDex stays first and the person can see sizes.
        */
@@ -652,12 +711,25 @@ async function pickRelease (items, target, settings, ledger, seederScrapes) {
    * fansub slot, AnimeTosho `null` seeders) beat Death Note's 202-seed BDRip.
    *
    * AutoGrab's job is one unattended download. After the gates above — merge, drop dead
-   * swarms, resolution, size ceiling, scrape only if nothing counted survived, 6-seeder
-   * floor — the shared sort engine is the same order the modal already computed. The pick
-   * is that order's head, not section 3.
+   * swarms, size tier, resolution, scrape only if nothing counted survived, 6-seeder
+   * floor — the shared sort engine is the same order the modal already computed (with the
+   * smallest-first key in front when the oversized tier is in use). The pick is that
+   * order's head, not section 3.
    */
   const best = accepted[0]
   const { item, parsed, resolved } = best
+  // Only on a pick from the oversized tier, so an in-band pick is byte-identical to the
+  // strict picker's and historical receipts replay unchanged.
+  const sizeFallback = sizeFallbackUsed
+    ? {
+        ceiling: sizeCeiling,
+        overCeiling,
+        band: sizeBand(bytesPerEpisode(best), sizeMinutes),
+        bytesPerEpisode: bytesPerEpisode(best),
+        episodesCovered: best.episodesCovered,
+        ceilingBytesPerEpisode: sizeBandCeilingBytes(sizeCeiling, sizeMinutes)
+      }
+    : null
   // The runners-up, not just the winner. "Why did it take that one?" is unanswerable from
   // the winner alone — the useful information is what it beat and by how much, and that
   // is also the only way to check the pick agrees with the list the modal shows.
@@ -703,9 +775,11 @@ async function pickRelease (items, target, settings, ledger, seederScrapes) {
       title: item.title,
       hash: item.infoHash,
       kind: best.kind,
-      resolutionUsed: resolutionUsed || 'unknown'
+      resolutionUsed: resolutionUsed || 'unknown',
+      ...(sizeFallback ? { sizeFallback: { ...sizeFallback } } : {})
     },
-    attempts
+    attempts,
+    ...(sizeFallback ? { sizeFallback: { ...sizeFallback } } : {})
   }
 
   return {
@@ -727,6 +801,9 @@ async function pickRelease (items, target, settings, ledger, seederScrapes) {
       // to avoid downloading nothing. Recorded so a surprising resolution in the library is
       // traceable to a decision rather than looking like a bug.
       ...(resolutionFallback ? { resolutionFallback: true } : {}),
+      // Same idea for size: nothing at or under the stated ceiling could be downloaded, so
+      // the smallest release above it was taken. Carries the measurement that justified it.
+      ...(sizeFallback ? { sizeFallback: { ...sizeFallback } } : {}),
       updatedAt: Date.now()
     }),
     skips,

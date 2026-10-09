@@ -10044,29 +10044,45 @@ await okAsync('movie picker keeps the film ahead of high-seeder base-series epis
     row.title !== baseMappedEpisode.title))
 })
 
-await okAsync('AutoGrab refuses everything above the size ceiling rather than downgrading', async () => {
-  // The modal shows these rows; AutoGrab may not take them. A stated size preference is a
-  // statement about what must not be downloaded, and the old soft ordering degraded to
-  // "take the biggest thing that survived the other gates" exactly when nothing fitted.
+await okAsync('AutoGrab takes the smallest release above the ceiling when nothing fits, and refuses on request', async () => {
+  // The modal shows these rows and a person picks. Unattended, a stated size is a
+  // preference: when nothing at or under it exists, the release that overshoots it least is
+  // the one that honours it best — never the biggest thing that survived the other gates,
+  // which is what the old soft ordering degraded to.
   const MB = 1000 * 1000
   const target = tgt({ nextEpisode: 4, latestAired: 12, titles: ['Some Show'] })
   const oversized = [
     nyaa({ title: '[BigA] Some Show - 04 [BD 1080p FLAC]', infoHash: 'b1', seeders: 90, size: 9000 * MB }),
     nyaa({ title: '[BigB] Some Show - 04 [BD 1080p]', infoHash: 'b2', seeders: 50, size: 6000 * MB })
   ]
-  const refused = await pickAcceptableRelease(oversized, target, settings({ autoGrabSize: 'mini' }), {})
+  const fallback = await pickAcceptableRelease(oversized, target, settings({ autoGrabSize: 'mini' }), {})
+  assert.equal(fallback.ok, true, `expected the smallest oversized release, got ${fallback.reason}`)
+  assert.ok(fallback.item.title.startsWith('[BigB]'), `smallest per episode must win, got ${fallback.item.title}`)
+  const evidence = { ceiling: 'mini', overCeiling: 2, band: 'huge', bytesPerEpisode: 6000 * MB, episodesCovered: 1, ceilingBytesPerEpisode: 500 * MB }
+  assert.deepEqual(fallback.pick.sizeFallback, evidence)
+  assert.deepEqual(fallback.pick.winner.sizeFallback, evidence)
+  assert.deepEqual(fallback.event.sizeFallback, evidence)
+  // Every oversized row is still reported with its measurement, taken or not.
+  assert.deepEqual(fallback.skips.filter(s => s.reason === 'over_size_band').map(s => s.hash), ['b1', 'b2'])
+
+  // The strict refusal is still one flag away, for discovery probes and historical replays.
+  const refused = await pickAcceptableRelease(oversized, target, settings({ autoGrabSize: 'mini' }), { oversizeFallback: false })
   assert.equal(refused.ok, false, `expected a refusal, got ${refused.item?.title}`)
   assert.equal(refused.reason, 'over_size_band')
+  assert.equal(refused.pick.overCeiling, 2)
+  assert.equal(refused.pick.sizeFallback, undefined)
   // The refusal has to be explainable, not a silent nothing — it is what the banner reads.
   assert.ok(eventReasonInfo('over_size_band')?.label, 'the reason needs user-facing copy')
 
-  // Same pool with the ceiling raised: taken, so the refusal is the gate and not an
-  // unrelated failure to match.
+  // Same pool with the ceiling raised: an ordinary in-band pick, with no fallback evidence.
   const taken = await pickAcceptableRelease(oversized, target, settings({ autoGrabSize: 'huge' }), {})
   assert.equal(taken.ok, true)
+  assert.equal(taken.pick.sizeFallback, undefined)
+  assert.equal(taken.pick.winner.sizeFallback, undefined)
+  assert.equal(taken.event.sizeFallback, undefined)
 
-  // Unmeasured is not "too big". A byte count we failed to obtain must not be refused on,
-  // or every row from a feed that ships no size disappears from unattended grabbing.
+  // Unmeasured is not "too big": a row whose size we failed to obtain stays in the first
+  // tier, so the fallback never runs while it is alive.
   const unmeasured = await pickAcceptableRelease(
     [...oversized, nyaa({ title: '[NoSize] Some Show - 04 [1080p]', infoHash: 'n1', seeders: 30, size: '' })],
     target,
@@ -10075,6 +10091,187 @@ await okAsync('AutoGrab refuses everything above the size ceiling rather than do
   )
   assert.equal(unmeasured.ok, true)
   assert.ok(unmeasured.item.title.startsWith('[NoSize]'), `got ${unmeasured.item?.title}`)
+  assert.equal(unmeasured.pick.sizeFallback, undefined)
+})
+
+await okAsync('the oversize fallback takes the smallest over score, SeaDex-best and trust', async () => {
+  const MB = 1000 * 1000
+  const target = tgt({ nextEpisode: 4, latestAired: 12, titles: ['Some Show'] })
+  const curated = nyaa({ title: '[Curated] Some Show - 04 [BD 1080p FLAC]', infoHash: 'c1', seeders: 120, size: 9000 * MB,
+    seadex: true, seadexBest: true, trusted: true })
+  const small = nyaa({ title: '[Small] Some Show - 04 [1080p]', infoHash: 's1', seeders: 12, size: 1600 * MB, trusted: false })
+  const cfg = (autoGrabSize) => settings({ autoGrabSize, allowUntrustedDownloads: true })
+  // Control: with no size preference the curated, trusted, better-seeded remux wins, so the
+  // fallback below is overriding every one of those signals rather than agreeing with them.
+  assert.equal((await pickAcceptableRelease([curated, small], target, cfg(''), {})).item.infoHash, 'c1')
+  for (const pool of [[curated, small], [small, curated]]) {
+    const res = await pickAcceptableRelease(pool, target, cfg('standard'), {})
+    assert.equal(res.ok, true)
+    assert.equal(res.item.infoHash, 's1', `smallest oversized must win, got ${res.item.title}`)
+    assert.equal(res.pick.sizeFallback.bytesPerEpisode, 1600 * MB)
+  }
+})
+
+await okAsync('the oversize fallback judges a pack per episode, not by its total', async () => {
+  const MB = 1000 * 1000
+  const target = tgt({ nextEpisode: 4, latestAired: 12, episodes: 12, titles: ['Some Show'] })
+  const pack = nyaa({ title: '[Pack] Some Show 01-12 [BD 1080p]', infoHash: 'p1', seeders: 40, size: 24000 * MB })
+  const single = nyaa({ title: '[Single] Some Show - 04 [1080p]', infoHash: 'e1', seeders: 40, size: 2500 * MB })
+  const res = await pickAcceptableRelease([single, pack], target, settings({ autoGrabSize: 'standard' }), {})
+  assert.equal(res.ok, true)
+  assert.equal(res.item.infoHash, 'p1', `2 GB/episode beats 2.5 GB/episode, got ${res.item.title}`)
+  assert.equal(res.pick.sizeFallback.episodesCovered, 12)
+  assert.equal(res.pick.sizeFallback.bytesPerEpisode, 2000 * MB)
+})
+
+await okAsync('the oversize fallback still refuses raw disc dumps and Usenet', async () => {
+  const MB = 1000 * 1000
+  const target = tgt({ nextEpisode: 4, latestAired: 12, titles: ['Some Show'] })
+  const dump = nyaa({ title: '[Dump] Some Show - 04 [BDMV]', infoHash: 'd1', seeders: 200, size: 2000 * MB })
+  const encode = nyaa({ title: '[Enc] Some Show - 04 [BD 1080p]', infoHash: 'e2', seeders: 20, size: 5000 * MB })
+  const withEncode = await pickAcceptableRelease([dump, encode], target, settings({ autoGrabSize: 'standard' }), {})
+  assert.equal(withEncode.ok, true)
+  assert.equal(withEncode.item.infoHash, 'e2', 'the smaller disc dump must not be the fallback')
+  const onlyDump = await pickAcceptableRelease([dump], target, settings({ autoGrabSize: 'standard' }), {})
+  assert.equal(onlyDump.ok, false)
+  assert.equal(onlyDump.reason, 'raw_disc')
+
+  // An NZB has no file selection or manifest check, so above the ceiling it would land its
+  // whole size. It stays refused there even when it is the smallest; in band it is still fine.
+  const usenet = { enabled: true, clientApiKey: 'key', clientUrl: 'http://sab.test' }
+  const nzb = nyaa({ title: '[Usenet] Some Show - 04 [1080p]', infoHash: 'z1', kind: 'nzb', seeders: null, size: 2000 * MB })
+  const cfg = settings({ autoGrabSize: 'standard', usenet })
+  const nzbOnly = await pickAcceptableRelease([nzb], target, cfg, {})
+  assert.equal(nzbOnly.ok, false)
+  assert.equal(nzbOnly.reason, 'over_size_band')
+  const nzbAndTorrent = await pickAcceptableRelease([nzb, encode], target, cfg, {})
+  assert.equal(nzbAndTorrent.ok, true)
+  assert.equal(nzbAndTorrent.item.infoHash, 'e2')
+  assert.equal(nzbAndTorrent.kind, 'torrent')
+  const inBandNzb = await pickAcceptableRelease([{ ...nzb, size: 1000 * MB }], target, cfg, {})
+  assert.equal(inBandNzb.ok, true)
+  assert.equal(inBandNzb.kind, 'nzb')
+})
+
+await okAsync('the oversize fallback never relaxes identity', async () => {
+  // Wrong work, sibling season, wrong episode, same title from another year, a film for a
+  // TV entry and an OVA: each stays refused whether it is the only oversized row, sits in
+  // band beside a correct oversized row, or is smaller than every correct row.
+  const MB = 1000 * 1000
+  const target = tgt({ nextEpisode: 4, latestAired: 12, episodes: 12, titles: ['Some Show'], rawSearchTitles: ['Some Show'],
+    format: 'TV', seasonHint: 1, year: 2023, duration: 24 })
+  const wrong = [
+    '[G] Other Show - 04 [1080p]',
+    '[G] Some Show S02E04 [1080p]',
+    '[G] Some Show - 05 [1080p]',
+    '[G] Some Show (2009) - 04 [1080p]',
+    '[G] Some Show Movie [BD 1080p]',
+    '[G] Some Show OVA - 04 [1080p]'
+  ]
+  const cfg = settings({ autoGrabSize: 'standard', allowUntrustedDownloads: true })
+  for (const [index, title] of wrong.entries()) {
+    const hash = `w${index}`
+    const alone = await pickAcceptableRelease([nyaa({ title, infoHash: hash, seeders: 90, size: 2000 * MB })], target, cfg, {})
+    assert.equal(alone.ok, false, `${title} must stay refused above the ceiling`)
+    assert.notEqual(alone.reason, 'over_size_band', title)
+  }
+  const correct = nyaa({ title: '[Right] Some Show - 04 [1080p]', infoHash: 'r1', seeders: 10, size: 9000 * MB })
+  for (const size of [1000 * MB, 2000 * MB]) {
+    const pool = [correct, ...wrong.map((title, index) => nyaa({ title, infoHash: `x${index}`, seeders: 90, size }))]
+    const res = await pickAcceptableRelease(pool, target, cfg, {})
+    assert.equal(res.ok, true)
+    assert.equal(res.item.infoHash, 'r1', `only the correct release may be taken, got ${res.item.title}`)
+    assert.ok(res.pick.sizeFallback)
+    assert.ok(res.pick.ranked.every(row => row.hash === 'r1'))
+  }
+  // A film target, too: a TV episode of the parent series is not the film at any size.
+  const film = tgt({ format: 'MOVIE', nextEpisode: 1, latestAired: 1, episodes: 1, duration: 110,
+    titles: ['Some Film'], rawSearchTitles: ['Some Film'] })
+  const episode = nyaa({ title: '[G] Some Film - 03 [1080p]', infoHash: 'f3', seeders: 90, size: 7000 * MB })
+  assert.equal((await pickAcceptableRelease([episode], film, cfg, {})).ok, false)
+})
+
+await okAsync('when every in-band row scrapes dead the oversized tier is scraped next, in order', async () => {
+  const { fetchSeederScrape } = await import('./seederScrape.js')
+  const MB = 1000 * 1000
+  const target = tgt({ nextEpisode: 4, latestAired: 12, titles: ['Some Show'] })
+  const h1 = '11'.repeat(20)
+  const h2 = '22'.repeat(20)
+  const fit = nyaa({ title: '[Fit] Some Show - 04 [1080p]', infoHash: h1, seeders: null, size: 1000 * MB, host: 'nyaa' })
+  const big = nyaa({ title: '[Big] Some Show - 04 [1080p]', infoHash: h2, seeders: null, size: 3000 * MB, host: 'nyaa' })
+  const counts = { [h1]: 0, [h2]: 14 }
+  const body = rows => Buffer.concat([Buffer.from('d5:filesd'), ...rows.flatMap(([hash, count]) => [
+    Buffer.from('20:'), Buffer.from(hash, 'hex'), Buffer.from(`d8:completei${count}ee`)
+  ]), Buffer.from('ee')])
+  const run = async (extra = {}) => {
+    const scraped = []
+    const res = await pickAcceptableRelease([big, fit], target, settings({ autoGrabSize: 'standard' }), {
+      ...extra,
+      scrapeSeeders: async hashes => {
+        scraped.push(hashes)
+        return fetchSeederScrape(hashes, { fetchImpl: async url => {
+          const response = new Response(body(hashes.map(hash => [hash, counts[hash]])))
+          Object.defineProperty(response, 'url', { value: url })
+          return response
+        } })
+      }
+    })
+    return { res, scraped }
+  }
+  const { res, scraped } = await run()
+  assert.equal(res.ok, true, res.reason)
+  assert.equal(res.item.infoHash, h2)
+  assert.deepEqual(scraped, [[h1], [h2]], 'the in-band tier is measured before the oversized one')
+  assert.deepEqual(res.pick.seederScrapes.map(receipt => receipt.hashes), [[h1], [h2]])
+  assert.ok(res.skips.some(row => row.hash === h1 && row.reason === 'no_seeders'))
+  assert.equal(res.pick.sizeFallback.bytesPerEpisode, 3000 * MB)
+
+  const strict = await run({ oversizeFallback: false })
+  assert.equal(strict.res.ok, false)
+  assert.equal(strict.res.reason, 'no_seeders')
+  assert.deepEqual(strict.scraped, [[h1]], 'the strict picker never measures a release it refuses')
+})
+
+await okAsync('a film uses its runtime-scaled ceiling and takes the smaller oversized encode', async () => {
+  const MB = 1000 * 1000
+  const film = tgt({ format: 'MOVIE', nextEpisode: 1, latestAired: 1, episodes: 1, duration: 110,
+    titles: ['Some Film'], rawSearchTitles: ['Some Film'] })
+  const remux = nyaa({ title: '[Remux] Some Film [BD 1080p FLAC]', infoHash: 'm1', seeders: 80, size: 13000 * MB })
+  const encode = nyaa({ title: '[Enc] Some Film [BD 1080p]', infoHash: 'm2', seeders: 20, size: 8000 * MB })
+  const res = await pickAcceptableRelease([remux, encode], film, settings({ autoGrabSize: 'standard', allowUntrustedDownloads: true }), {})
+  assert.equal(res.ok, true)
+  assert.equal(res.item.infoHash, 'm2')
+  // 1500 MB × 110/24 — the 8 GB encode is above it, so this is the fallback, not the band.
+  assert.equal(res.pick.sizeFallback.ceilingBytesPerEpisode, 6875 * MB)
+  assert.equal(res.pick.sizeFallback.band, 'huge')
+})
+
+await okAsync('equal oversized sizes fall to the shared comparator, deterministically', async () => {
+  const MB = 1000 * 1000
+  const target = tgt({ nextEpisode: 4, latestAired: 12, titles: ['Some Show'] })
+  const fewer = nyaa({ title: '[Fewer] Some Show - 04 [1080p]', infoHash: 't1', seeders: 8, size: 3000 * MB })
+  const more = nyaa({ title: '[More] Some Show - 04 [1080p]', infoHash: 't2', seeders: 400, size: 3000 * MB })
+  const picks = []
+  for (const pool of [[fewer, more], [more, fewer]]) {
+    picks.push((await pickAcceptableRelease(pool, target, settings({ autoGrabSize: 'standard' }), {})).item.infoHash)
+  }
+  assert.deepEqual(picks, ['t2', 't2'])
+})
+
+await okAsync('family diversity still orders oversized re-picks ahead of size', async () => {
+  const { deliveryAttemptFamily } = await import('./variety.js')
+  const MB = 1000 * 1000
+  const target = tgt({ nextEpisode: 4, latestAired: 12, titles: ['Some Show'] })
+  const smaller = nyaa({ title: '[North] Some Show - 04 [1080p]', infoHash: 'g1', seeders: 40, size: 2000 * MB })
+  const larger = nyaa({ title: '[South] Some Show - 04 [1080p]', infoHash: 'g2', seeders: 40, size: 3000 * MB })
+  const first = await pickAcceptableRelease([larger, smaller], target, settings({ autoGrabSize: 'standard' }), {})
+  assert.equal(first.item.infoHash, 'g1')
+  const family = deliveryAttemptFamily({ ...first.item, parsed: first.parsed })
+  assert.ok(family)
+  const again = await pickAcceptableRelease([larger, smaller], target, settings({ autoGrabSize: 'standard' }),
+    { deliveryAttemptedFamilies: { [family]: 1 } })
+  assert.equal(again.item.infoHash, 'g2', 'a family whose files already failed yields to a different release first')
+  assert.ok(again.pick.sizeFallback)
 })
 
 await okAsync('AutoGrab refuses a raw disc dump even when it scores first', async () => {
@@ -13677,6 +13874,55 @@ await okAsync('Wave E only skips when the primary final picker can actually deli
       }),
       reason: 'over_size_band'
     })
+  } finally {
+    SEASONAL.searchNyaa = previousNyaa
+    SEASONAL.searchTsukihime = previousTsukihime
+    appSettings.value = previousAppSettings
+  }
+})
+
+await okAsync('an oversize-only primary still asks Wave E, then the final pick falls back to the smallest', async () => {
+  const { cascadeSearch } = await import('./cascadeSearch.js')
+  const { SEASONAL } = await import('@/modules/bridge.js')
+  const { settings: appSettings } = await import('@/modules/settings.js')
+  const previousNyaa = SEASONAL.searchNyaa
+  const previousTsukihime = SEASONAL.searchTsukihime
+  const previousAppSettings = appSettings.value
+  const target = tgt({
+    nextEpisode: 1,
+    latestAired: 12,
+    titles: ['Gate Show'],
+    searchQueries: ['Gate Show'],
+    displayTitle: 'Gate Show',
+    title: 'Gate Show',
+    format: 'TV',
+    resolution: '1080',
+    mediaIsAdult: true,
+    mediaGenres: ['Hentai']
+  })
+  const cfg = settings({ groups: [], allowUntrustedDownloads: true, allowRemake: true, autoGrabSize: 'standard' })
+  const larger = nyaa({ title: '[Larger] Gate Show - 01 [1080p]', infoHash: 'e'.repeat(40), size: 9_000_000_000, seeders: 60 })
+  const smaller = nyaa({ title: '[Smaller] Gate Show - 01 [1080p]', infoHash: 'f'.repeat(40), size: 3_000_000_000, seeders: 10 })
+  try {
+    appSettings.value = { ...previousAppSettings, adult: 'hentai' }
+    let tsukihimeCalls = 0
+    SEASONAL.searchNyaa = async () => ({ ok: true, items: [larger, smaller] })
+    SEASONAL.searchTsukihime = async () => {
+      tsukihimeCalls++
+      return { ok: true, items: [] }
+    }
+    const out = await cascadeSearch(target, cfg, { serial: false, requestGapMs: 0 })
+    // Discovery stayed strict: the preflight refused, so the extended host was asked for an
+    // in-band release before anything oversized was taken.
+    assert.ok(tsukihimeCalls > 0, 'an oversize-only primary must not skip Wave E')
+    assert.equal(out.debug.waveEGate.pickable, false)
+    assert.equal(out.debug.waveEGate.reason, 'over_size_band')
+    assert.ok(out.debug.waves.some((wave) => wave.wave === 'E' && wave.host === 'tsukihime' && !wave.skipped))
+    // Nothing in band came back, so the final pick is the smallest oversized release.
+    assert.equal(out.ok, true)
+    assert.equal(out.item.infoHash, smaller.infoHash)
+    assert.equal(out.pick.sizeFallback.bytesPerEpisode, 3_000_000_000)
+    assert.ok(out.event.sizeFallback)
   } finally {
     SEASONAL.searchNyaa = previousNyaa
     SEASONAL.searchTsukihime = previousTsukihime

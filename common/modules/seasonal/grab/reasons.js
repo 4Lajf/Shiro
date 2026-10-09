@@ -142,11 +142,11 @@ const REASONS = {
   },
   over_size_band: {
     label: 'All releases too large',
-    summary: 'Matching releases were found, but every one is bigger per episode than the download size you asked for.',
+    summary: 'Matching releases were found, but every one is bigger per episode than the download size you asked for, and none of them could be taken in its place.',
     steps: [
+      'When nothing fits, AutoGrab normally takes the smallest release above your size instead. It could not here: the larger releases were Usenet downloads (which cannot skip unwanted files), or the check ran while still searching for a smaller copy.',
       'Open the search modal — the releases are all there, with their sizes, and you can start one yourself.',
-      'Raise Settings → Seasonal → Download size if this show simply has no smaller encode (films and Blu-ray-only shows often do not).',
-      'AutoGrab will not quietly take a larger release instead: a size preference is a statement about what should not be downloaded.'
+      'Raise Settings → Seasonal → Download size if this show simply has no smaller encode (films and Blu-ray-only shows often do not).'
     ]
   },
   raw_disc: {

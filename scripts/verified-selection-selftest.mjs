@@ -4,7 +4,7 @@ import { classifyDeliveryInspection, selectVerifiedRelease, MAX_DELIVERY_ATTEMPT
 
 const items = Array.from({ length: MAX_DELIVERY_ATTEMPTS + 2 }, (_, i) => ({ title: `Example ${i}`, seeders: 10, infoHash: (i + 1).toString(16).padStart(40, '0') }))
 assert.equal(MAX_DELIVERY_ATTEMPTS, 7)
-assert.equal(VERIFIED_SELECTION_VERSION, 'verified-selection-v6')
+assert.equal(VERIFIED_SELECTION_VERSION, 'verified-selection-v7')
 const picked = item => ({ ok: true, item })
 const inspected = (verdict, extra = {}) => ({ manifest: { files: [{ path: 'Example S01E01.mkv' }] }, deliverySelectedFileIndexes: [0], deliveryWholePackFallback: false, verification: { verdict }, ...extra })
 const picker = async pool => picked(pool[0])
@@ -222,3 +222,30 @@ try {
   assert.equal(result.reason, 'verified_delivery')
 } finally { globalThis.fetch = productionFetch }
 console.log('Production picker preserves resolution policy while finding a live lower-resolution fallback.')
+
+globalThis.fetch = async () => { throw new Error('No network in production oversize regression') }
+try {
+  const sizeTarget = { anilistId: 1, nextEpisode: 1, enabled: true, titles: ['Example Saga'], rawSearchTitles: ['Example Saga'], searchQueries: [], progress: 0, latestAired: 1, behind: 0, seasonHint: 1, format: 'TV', duration: 24 }
+  const sizeSettings = { enabled: true, groups: [], trustedFirst: true, allowRemake: false, resolution: '1080', autoGrab: true, perShow: {}, autoGrabSize: 'standard' }
+  const inBand = { ...items[2], title: '[Fit] Example Saga - 01 (1080p)', seeders: 30, trusted: true, size: 1000e6 }
+  const smallOver = { ...items[3], title: '[Over] Example Saga - 01 (1080p)', seeders: 9, trusted: true, size: 2500e6 }
+  const bigOver = { ...items[4], title: '[Huge] Example Saga - 01 (1080p)', seeders: 90, trusted: true, size: 9000e6 }
+  const wrongWork = { ...items[5], title: '[Fit] Other Saga - 01 (1080p)', seeders: 90, trusted: true, size: 1000e6 }
+  const order = []
+  const result = await selectVerifiedRelease({ items: [bigOver, wrongWork, smallOver, inBand], target: sizeTarget, settings: sizeSettings,
+    inspectCandidate: async item => { order.push(item.infoHash); return inspected(item === inBand ? 'contradicted' : 'verified') } })
+  assert.deepEqual(order, [inBand.infoHash, smallOver.infoHash], 'In band first; after it fails, the smallest oversized release, never the wrong work')
+  assert.equal(result.ok, true)
+  assert.equal(result.reason, 'verified_delivery')
+  assert.equal(result.version, 'verified-selection-v7')
+  assert.equal(result.finalAttemptIndex, 1)
+  assert.equal(result.attempts[0].result.pick.sizeFallback, undefined)
+  assert.equal(result.attempts[1].result.pick.sizeFallback.bytesPerEpisode, 2500e6)
+  // With the strict opt-out the same failure ends at the refusal, as v2–v7 recorded it.
+  const strict = await selectVerifiedRelease({ items: [bigOver, wrongWork, smallOver, inBand], target: sizeTarget, settings: sizeSettings,
+    ledger: { oversizeFallback: false }, inspectCandidate: async item => inspected(item === inBand ? 'contradicted' : 'verified') })
+  assert.equal(strict.ok, false)
+  assert.equal(strict.reason, 'over_size_band')
+  assert.equal(strict.attempts.length, 1)
+} finally { globalThis.fetch = productionFetch }
+console.log('Production picker falls back to the smallest oversized release only after the in-band release fails.')

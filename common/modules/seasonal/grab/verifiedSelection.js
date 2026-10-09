@@ -2,7 +2,9 @@ import { pickAcceptableRelease } from './pick.js'
 import { seederAvailability } from './seederScrape.js'
 import { deliveryAttemptFamily } from './variety.js'
 
-export const VERIFIED_SELECTION_VERSION = 'verified-selection-v6'
+// v7: no selector logic change. The picker it drives may now take the smallest release
+// above the size ceiling when nothing in band survives, so attempts can carry sizeFallback.
+export const VERIFIED_SELECTION_VERSION = 'verified-selection-v7'
 export const MAX_DELIVERY_ATTEMPTS = 7
 
 const candidateHash = item => {

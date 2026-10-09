@@ -167,8 +167,13 @@ const VERIFIED_DELIVERY_PROFILES = Object.freeze({
   all_content_verified_selection_v4: { version: 'verified-selection-v3', maxAttempts: 6, seederScrapes: true },
   all_content_verified_selection_v5: { version: 'verified-selection-v4', maxAttempts: 6, seederScrapes: true },
   all_content_verified_selection_v6: { version: 'verified-selection-v5', maxAttempts: 6, seederScrapes: true, availabilityContinuation: true },
-  all_content_verified_selection_v7: { version: 'verified-selection-v6', maxAttempts: 7, seederScrapes: true, availabilityContinuation: true }
+  all_content_verified_selection_v7: { version: 'verified-selection-v6', maxAttempts: 7, seederScrapes: true, availabilityContinuation: true },
+  // v8: the picker may take the smallest release above the size ceiling when nothing in band
+  // survives. Only this profile replays with that fallback; v2–v7 replay the strict refusal
+  // they were recorded under.
+  all_content_verified_selection_v8: { version: 'verified-selection-v7', maxAttempts: 7, seederScrapes: true, availabilityContinuation: true, oversizeFallback: true }
 })
+const profileOversizeFallback = profileVersion => VERIFIED_DELIVERY_PROFILES[profileVersion]?.oversizeFallback === true
 const supportedStrictProfile = value => value === STRICT_AUTOGRAB_PROFILE_VERSION || Object.hasOwn(VERIFIED_DELIVERY_PROFILES, value)
 const STRICT_AUTOGRAB_LEDGER = 'neutral'
 const STRICT_AUTOGRAB_REPLAY_VERSION = 'strict-autograb-replay-v8'
@@ -3019,14 +3024,15 @@ function stablePickerEvidence (value) {
  * to establish either isolation boundary is evidence we cannot certify, not permission to
  * fall back to stored picker output.
  */
-async function replayStrictPicker (candidatePool, target, selection, cacheEvidence, seederReceipts = null, deliveryAttemptedFamilies = null, validatedReplay = null) {
+async function replayStrictPicker (candidatePool, target, selection, cacheEvidence, seederReceipts = null, deliveryAttemptedFamilies = null, validatedReplay = null, oversizeFallback = false) {
   if (!Array.isArray(candidatePool) || !isRecord(target) || (selection != null && !isRecord(selection)) ||
       !isRecord(cacheEvidence) || !isRecord(cacheEvidence.relationsArtifact) ||
       !isRecord(cacheEvidence.curatedSizeSnapshot)) {
     return { kind: 'unproven', issues: ['picker_replay_inputs_malformed'] }
   }
   const replayKey = jsonSha256([candidatePool, target, cacheEvidence, seederReceipts,
-    deliveryAttemptedFamilies && Object.keys(deliveryAttemptedFamilies).length ? deliveryAttemptedFamilies : null])
+    deliveryAttemptedFamilies && Object.keys(deliveryAttemptedFamilies).length ? deliveryAttemptedFamilies : null,
+    ...(oversizeFallback ? ['oversizeFallback'] : [])])
   // Only the already independently replayed first pick of this same row can be reused.
   // The full inputs, including tracker receipts and fallback-family state, must match.
   if (selection == null && replayKey && validatedReplay?.kind === 'ok' && validatedReplay.replayKey === replayKey && validatedReplay.result) {
@@ -3110,6 +3116,9 @@ async function replayStrictPicker (candidatePool, target, selection, cacheEviden
     result = await pickAcceptableRelease(candidates, target, canonical.settings, {
       isSeenHash: () => false,
       isClaimed: () => false,
+      // The profile, not the current code default, decides: historical profiles were
+      // recorded under the strict size refusal and must replay under it.
+      oversizeFallback: !!oversizeFallback,
       ...(deliveryAttemptedFamilies && Object.keys(deliveryAttemptedFamilies).length ? { deliveryAttemptedFamilies } : {}),
       ...(seederReceipts === null ? {} : { scrapeSeeders: async hashes => {
         try {
@@ -3266,7 +3275,8 @@ async function replayDeliveryInspection (record, selected, target, replay, progr
 async function replayVerifiedDeliverySelection (selection, replay, target, cacheEvidence, progressDir, validatedInitialPicker = null, finalInspection = null) {
   const ledger = selection.deliverySelection
   const profile = VERIFIED_DELIVERY_PROFILES[selection.policy]
-  const attemptedFamilies = ['verified-selection-v4', 'verified-selection-v5', 'verified-selection-v6'].includes(profile?.version) ? Object.create(null) : null
+  const attemptedFamilies = ['verified-selection-v4', 'verified-selection-v5', 'verified-selection-v6', 'verified-selection-v7'].includes(profile?.version) ? Object.create(null) : null
+  const oversizeFallback = profile?.oversizeFallback === true
   if (!exactObjectKeys(ledger, ['version', 'initialSelectedCandidateIndex', 'attempts', 'finalAttemptIndex', 'reason',
     ...(profile?.seederScrapes ? ['terminalPick'] : []), ...(profile?.availabilityContinuation ? ['continuationReason'] : [])]) ||
       !profile || ledger.version !== profile.version || !Array.isArray(ledger.attempts) || ledger.attempts.length > profile.maxAttempts) return ['delivery_ledger_invalid']
@@ -3282,7 +3292,7 @@ async function replayVerifiedDeliverySelection (selection, replay, target, cache
   let fallbackInspection = null
   if (ledger.attempts.length === 0 && selection.selected != null) {
     const initial = await replayStrictPicker(pool, target, null, cacheEvidence,
-      profile.seederScrapes ? replay.cascade.pick?.seederScrapes || [] : null, null, validatedInitialPicker)
+      profile.seederScrapes ? replay.cascade.pick?.seederScrapes || [] : null, null, validatedInitialPicker, oversizeFallback)
     if (initial.kind !== 'ok') return initial.issues
     return initial.result.ok && !deliveryHash(initial.result.item) && selection.ok === false && ledger.finalAttemptIndex === null &&
       ledger.reason === 'invalid_candidate_hash' && (!profile.availabilityContinuation || (ledger.continuationReason === null && ledger.terminalPick === null)) && selectedPoolCandidateMatches(initial.result.item, pool[ledger.initialSelectedCandidateIndex]) &&
@@ -3303,7 +3313,7 @@ async function replayVerifiedDeliverySelection (selection, replay, target, cache
       return candidateHash && !excluded.has(candidateHash)
     })
     const picker = await replayStrictPicker(remaining, target, null, cacheEvidence,
-      profile.seederScrapes ? attempt.pick?.seederScrapes || [] : null, attemptedFamilies, index === 0 ? validatedInitialPicker : null)
+      profile.seederScrapes ? attempt.pick?.seederScrapes || [] : null, attemptedFamilies, index === 0 ? validatedInitialPicker : null, oversizeFallback)
     if (picker.kind !== 'ok') return picker.issues
     const result = picker.result
     if (!result.ok || !selectedPoolCandidateMatches(result.item, original) ||
@@ -3376,7 +3386,7 @@ async function replayVerifiedDeliverySelection (selection, replay, target, cache
     return finish(last ? 'candidate_pool_exhausted' : 'no_valid_candidates')
   }
   const next = await replayStrictPicker(remaining, target, null, cacheEvidence,
-    profile.seederScrapes ? ledger.terminalPick?.seederScrapes || [] : null, attemptedFamilies)
+    profile.seederScrapes ? ledger.terminalPick?.seederScrapes || [] : null, attemptedFamilies, null, oversizeFallback)
   if (next.kind !== 'ok') return next.issues
   if (profile.seederScrapes && !sameJson(next.result.pick ?? null, ledger.terminalPick)) return ['delivery_terminal_pick_mismatch']
   if (next.result.ok) return ['delivery_attempt_omitted']
@@ -4993,12 +5003,12 @@ for (const entry of reportEntries) {
   const deliveryHealth = await sourceDeliveryHealth(sourceHealthReplay.sourceHealth, row.productionSelection,
     { torrentPayload: udpTorrentPayload(args.dir, row.productionSelection?.selectedFileVerification) })
   const degradedDelivery = !sourceHealthReplay.issues.length && !sourceFailureDeclared &&
-    ['all_content_verified_selection_v5', 'all_content_verified_selection_v6', 'all_content_verified_selection_v7'].includes(row.benchmarkPolicy?.profileVersion) &&
+    ['all_content_verified_selection_v5', 'all_content_verified_selection_v6', 'all_content_verified_selection_v7', 'all_content_verified_selection_v8'].includes(row.benchmarkPolicy?.profileVersion) &&
     deliveryHealth.verdict === 'optional_source_degraded' && sameJson(row.productionSelection?.sourceDeliveryHealth, deliveryHealth)
   // v5 inspects available candidates even when discovery is incomplete. Unsuccessful
   // attempts remain deferred, but must pass the same independent replay as a delivery.
   const deferredDelivery = !sourceHealthReplay.issues.length && sourceFailureDeclared &&
-    sourceHealthReplay.verdict === 'unproven' && ['all_content_verified_selection_v5', 'all_content_verified_selection_v6', 'all_content_verified_selection_v7'].includes(row.benchmarkPolicy?.profileVersion) &&
+    sourceHealthReplay.verdict === 'unproven' && ['all_content_verified_selection_v5', 'all_content_verified_selection_v6', 'all_content_verified_selection_v7', 'all_content_verified_selection_v8'].includes(row.benchmarkPolicy?.profileVersion) &&
     row.productionSelection?.ok === false && isRecord(row.productionSelection?.deliverySelection) &&
     deliveryHealth.verdict === 'unproven' && sameJson(row.productionSelection.sourceDeliveryHealth, deliveryHealth)
   const metadataFailureDeclared = row.status === RETRYABLE_METADATA_FAILURE_STATUS
@@ -5185,10 +5195,13 @@ for (const entry of reportEntries) {
     summary.integrity.selectionPickerTraceMismatchIds.push(id)
     continue
   }
+  const initialSeederReceipts = VERIFIED_DELIVERY_PROFILES[selection.policy]?.seederScrapes
+    ? row.strictReplay.cascade.pick?.seederScrapes || []
+    : null
   const pickerReplay = await replayStrictPicker(pool, effectiveTarget, initialSelection, {
     relationsArtifact: strictRelationsArtifact.artifact,
     curatedSizeSnapshot: row.strictReplay.runtimeCache.curatedSize.snapshot
-  }, VERIFIED_DELIVERY_PROFILES[selection.policy]?.seederScrapes ? row.strictReplay.cascade.pick?.seederScrapes || [] : null)
+  }, initialSeederReceipts, null, null, profileOversizeFallback(selection.policy))
   if (pickerReplay.kind !== 'ok') {
     const ids = pickerReplay.kind === 'unproven'
       ? summary.integrity.strictPickerReplayUnprovenIds

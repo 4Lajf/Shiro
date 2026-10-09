@@ -231,12 +231,27 @@ for (const seeders of [0, null, 100]) {
 for (const forbidden of [
   { ...low, title: '[SubsPlease] Unrelated Work - 01 (720p)' },
   { ...low, title: '[SubsPlease] Boundary Show - 02 (720p)' },
-  { ...low, size: '20 GiB' },
+  { ...low, title: '[SubsPlease] Unrelated Work - 01 (720p)', size: '20 GiB' },
+  { ...low, size: '20 GiB', seeders: 0 },
   { ...low, seeders: 0 }
 ]) {
   const { result } = await pickRungs([high, forbidden])
   assert.equal(result.ok, false, `Fallback cannot bypass gates: ${forbidden.title} / ${forbidden.size} / ${forbidden.seeders}`)
 }
+// Above the size ceiling is the one gate with a second tier: once the in-band row is measured
+// dead, the live oversized row is taken (smallest first) and says so; strict callers still refuse.
+const oversizedLow = { ...low, size: '20 GiB' }
+const sizeFallback = await pickRungs([high, oversizedLow])
+assert.equal(sizeFallback.result.item?.infoHash, h2, 'A dead in-band rung falls through to the live oversized tier')
+assert.equal(sizeFallback.calls, 1, 'The in-band rung is measured before an oversized row is considered')
+assert.equal(sizeFallback.result.pick.sizeFallback.ceiling, 'standard')
+let strictCalls = 0
+const strictSize = await pickAcceptableRelease([high, oversizedLow], target, fallbackSettings, {
+  oversizeFallback: false,
+  scrapeSeeders: async hashes => { strictCalls++; return fetchSeederScrape(hashes, { fetchImpl: mock([[h1, 0], [h2, 0]]) }) }
+})
+assert.equal(strictSize.ok, false, 'The strict picker still refuses the oversized row')
+assert.equal(strictCalls, 1)
 const allDeadRungs = await pickRungs([high, { ...low, seeders: null }])
 assert.equal(allDeadRungs.result.ok, false)
 assert.equal(allDeadRungs.result.reason, 'no_seeders')

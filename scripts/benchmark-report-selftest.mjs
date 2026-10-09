@@ -1824,17 +1824,30 @@ function reportFileProof (tamper, opts = {}) {
       verification: verifyBenchmarkCandidate(selected, target),
       selectedFileVerification: fileRecord
     }
+    if (opts.oversizeSelected) {
+      // A 3 GB single above the 1.5 GB standard ceiling with nothing in band: the v8 picker
+      // takes it as the smallest oversized release and records why; v2–v7 refuse it.
+      candidateInput.size = 3_000_000_000
+      selection.skips = [{ anilistId: target.anilistId, episode: 1, status: 'skipped', reason: 'over_size_band',
+        title: selected.title, group: 'Group', hash: infoHash,
+        sizePolicy: { ceiling: 'standard', band: 'huge', bytes: 3_000_000_000, bytesPerEpisode: 3_000_000_000,
+          episodesCovered: 1, sizeIsPerFile: false, episodeMinutes: 24 } }]
+      const sizeFallback = { ceiling: 'standard', overCeiling: 1, band: 'huge', bytesPerEpisode: 3_000_000_000,
+        episodesCovered: 1, ceilingBytesPerEpisode: 1_500_000_000 }
+      selection.pick.winner.sizeFallback = { ...sizeFallback }
+      selection.pick.sizeFallback = { ...sizeFallback }
+    }
     const candidatePool = [candidateInput]
-    const policy = strictPolicy(opts.v7Profile ? 'all_content_verified_selection_v7' : opts.v6Profile ? 'all_content_verified_selection_v6' : opts.v5Profile ? 'all_content_verified_selection_v5' : opts.seederProfile ? 'all_content_verified_selection_v4' : opts.verifiedDelivery ? opts.verifiedSix ? 'all_content_verified_selection_v3' : 'all_content_verified_selection_v2' : STRICT_POLICY_PROFILE)
+    const policy = strictPolicy(opts.v8Profile ? 'all_content_verified_selection_v8' : opts.v7Profile ? 'all_content_verified_selection_v7' : opts.v6Profile ? 'all_content_verified_selection_v6' : opts.v5Profile ? 'all_content_verified_selection_v5' : opts.seederProfile ? 'all_content_verified_selection_v4' : opts.verifiedDelivery ? opts.verifiedSix ? 'all_content_verified_selection_v3' : 'all_content_verified_selection_v2' : STRICT_POLICY_PROFILE)
     if (opts.verifiedDelivery) {
       selection.policy = policy.profileVersion
       selection.deliverySelection = {
-        version: opts.v7Profile ? 'verified-selection-v6' : opts.v6Profile ? 'verified-selection-v5' : opts.v5Profile ? 'verified-selection-v4' : opts.seederProfile ? 'verified-selection-v3' : opts.verifiedSix ? 'verified-selection-v2' : 'verified-selection-v1', initialSelectedCandidateIndex: 0,
+        version: opts.v8Profile ? 'verified-selection-v7' : opts.v7Profile ? 'verified-selection-v6' : opts.v6Profile ? 'verified-selection-v5' : opts.v5Profile ? 'verified-selection-v4' : opts.seederProfile ? 'verified-selection-v3' : opts.verifiedSix ? 'verified-selection-v2' : 'verified-selection-v1', initialSelectedCandidateIndex: 0,
         attempts: [{ selected: structuredClone(selected), selectedCandidateIndex: 0, pick: structuredClone(selection.pick),
-          skips: [], selectedFileVerification: structuredClone(fileRecord), decision: 'accepted', reason: 'verified_delivery' }],
+          skips: structuredClone(selection.skips), selectedFileVerification: structuredClone(fileRecord), decision: 'accepted', reason: 'verified_delivery' }],
         finalAttemptIndex: 0, reason: 'verified_delivery'
       }
-      if (opts.v6Profile || opts.v7Profile) selection.deliverySelection.continuationReason = null
+      if (opts.v6Profile || opts.v7Profile || opts.v8Profile) selection.deliverySelection.continuationReason = null
     }
     let initialSelection = selection
     if (opts.verifiedRetry) {
@@ -1922,11 +1935,11 @@ function reportFileProof (tamper, opts = {}) {
         candidatePool[0].seeders = null
         first.pick.seederScrapes = [receiptFor(candidatePool.map(candidate => candidate.infoHash), null)]
       }
-      if ((opts.v6Profile || opts.v7Profile) && opts.seederUnknown) {
+      if ((opts.v6Profile || opts.v7Profile || opts.v8Profile) && opts.seederUnknown) {
         winner.decision = 'unproven'
         winner.reason = 'availability_unproven'
         selection.deliverySelection.reason = 'verified_delivery_availability_unknown'
-        selection.deliverySelection.continuationReason = candidatePool.length >= (opts.v7Profile ? 7 : 6) ? 'delivery_attempt_limit' : 'candidate_pool_exhausted'
+        selection.deliverySelection.continuationReason = candidatePool.length >= (opts.v7Profile || opts.v8Profile ? 7 : 6) ? 'delivery_attempt_limit' : 'candidate_pool_exhausted'
       }
       if (opts.availabilityRetry) {
         for (const first of selection.deliverySelection.attempts.slice(0, -1)) {
@@ -4080,6 +4093,25 @@ check('seven-attempt profile independently rejects six unsafe swarms before acce
 check('seven-attempt profile rejects a forged post-cascade tracker receipt', reportFileProof(({ row }) => {
   row.productionSelection.deliverySelection.attempts.at(-1).pick.seederScrapes[0].requests[0].bodySha256 = '0'.repeat(64)
 }, sevenRetryOpts).counts.certifiedSelections === 0)
+check('v8 profile independently accepts its first verified release',
+  reportFileProof(null, { verifiedDelivery: true, seederProfile: true, v8Profile: true }).counts.certifiedSelections === 1)
+const v8Oversize = reportFileProof(null, { verifiedDelivery: true, seederProfile: true, v8Profile: true, oversizeSelected: true })
+if (v8Oversize.counts.certifiedSelections !== 1) console.log('v8 oversize diagnostics:', JSON.stringify(v8Oversize.integrity))
+check('v8 profile independently replays its smallest-oversize fallback pick', v8Oversize.counts.certifiedSelections === 1)
+const v7Oversize = reportFileProof(null, { verifiedDelivery: true, seederProfile: true, v7Profile: true, oversizeSelected: true })
+// Under v7 the strict picker refuses before the recorded tracker scrape, so the receipt the
+// oversized pick consumed is left unused and the replay cannot reproduce the selection.
+check('v7 profile replays the strict size refusal, so the same oversized pick cannot certify under it',
+  v7Oversize.counts.certifiedSelections === 0 &&
+  v7Oversize.integrity.strictPickerReplayMismatchIds.length + v7Oversize.integrity.strictPickerReplayUnprovenIds.length === 1)
+check('v8 profile cannot certify an oversized pick that omits its fallback evidence', reportFileProof(({ row }) => {
+  delete row.productionSelection.pick.winner.sizeFallback
+  delete row.productionSelection.deliverySelection.attempts[0].pick.winner.sizeFallback
+}, { verifiedDelivery: true, seederProfile: true, v8Profile: true, oversizeSelected: true }).counts.certifiedSelections === 0)
+const v8WrongVersion = reportFileProof(({ row }) => { row.productionSelection.deliverySelection.version = 'verified-selection-v6' },
+  { verifiedDelivery: true, seederProfile: true, v8Profile: true })
+check('v8 profile cannot adopt the v7 profile receipt version', v8WrongVersion.counts.certifiedSelections === 0 &&
+  JSON.stringify(v8WrongVersion.integrity.strictPickerReplayIssues).includes('delivery_ledger_invalid'))
 check('historical six-attempt availability profile still accepts its first verified release',
   reportFileProof(null, { verifiedDelivery: true, seederProfile: true, v6Profile: true }).counts.certifiedSelections === 1)
 check('historical six-attempt availability profile rejects a seventh attempt',

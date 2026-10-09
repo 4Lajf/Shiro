@@ -493,8 +493,11 @@ export function compareSortPrelude (a, b, opts = {}) {
    * huge remux is not taken just because SeaDex curated it. The search modal leaves this
    * unset: SeaDex stays first there, and the person can see sizes and choose.
    *
-   * Soft prefer, not a hard filter — if nothing in the wanted band exists, SeaDex / score
-   * still decide among what remains.
+   * This is only the ranking half. The picker (`pick.js`) does the tiering: it takes from
+   * rows at or under the ceiling first, and only when none survive does it fall back to the
+   * oversized rows — which all band `huge` and tie here, so it orders those by bytes per
+   * episode (smallest first) *before* calling this comparator. Two different rules by
+   * design: closest-to-ceiling within the band, least-overshoot above it.
    *
    * Sits below resolution and last-played group (things the user stated about *this*
    * show/season) and above curation (a stranger's quality pick that ignores download size).

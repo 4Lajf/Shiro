@@ -118,9 +118,18 @@ replay records a
 terminal reason. Of these, 711 ended at `over_size_band`, 334 at `no_seeders`,
 and 116 at `no_match`; these are replay stop reasons, not automatically matcher
 defects. The over-size group has 411 rows with all attempted raw manifests
-already available and 300 with one to five missing raw manifests. Recover
-those missing exact manifests before considering any size-policy change, and
-keep the configured size preference intact unless the user changes it.
+already available and 300 with one to five missing raw manifests.
+
+The user has since decided the size policy: `standard` stays the preference,
+but when no in-band release survives (none exists, or every in-band row
+scrapes dead) AutoGrab takes the smallest oversized torrent by bytes per
+episode that passes every identity and policy check. NZB rows are never
+eligible above the ceiling. This ships as `verified-selection-v7` under the
+runner profile `all_content_verified_selection_v8`; v2–v7 probes still replay
+with the strict refusal (`oversizeFallback:false`), as do `hasAcceptableRelease`
+and the cascade's Wave E preflight, so discovery still searches for in-band
+rows. Recovering missing exact manifests is still needed to certify any of the
+new oversized picks.
 
 The bounded top-1,000 attempt-cap A/B inspected all 80 mapped unresolved rows
 that exhausted six delivery attempts. Only three saved next picks had validated

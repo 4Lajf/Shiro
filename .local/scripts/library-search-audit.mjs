@@ -291,7 +291,9 @@ const SHORT_TITLE_YEARS_SOURCE = INITIAL_SHORT_TITLE_YEARS.source
 
 // Certified probes run the shipped picker under one explicit synthetic catalog stress profile.
 const STRICT_AUTOGRAB_SCOPE = 'episode_one_catalog_stress_replay_v1'
-const STRICT_AUTOGRAB_PROFILE_VERSION = 'all_content_verified_selection_v7'
+// v8: the shipped picker falls back to the smallest release above the size ceiling when
+// nothing in band survives (verified-selection-v7). The report replays v2-v7 strictly.
+const STRICT_AUTOGRAB_PROFILE_VERSION = 'all_content_verified_selection_v8'
 const STRICT_AUTOGRAB_REPLAY_VERSION = 'strict-autograb-replay-v8'
 const STRICT_AUTOGRAB_DELIVERY_SCOPE = 'fresh_isolated_streamed_stage_v1'
 // This is deliberately a projection rather than a handy display row. The independent
@@ -4542,8 +4544,8 @@ async function verifiedSelectionHarnessSelftest () {
   assert.equal(exhausted.ok, false)
   assert.equal(exhausted.deliverySelection.finalAttemptIndex, null)
   assert.equal(exhausted.selected.infoHash, items[1].infoHash)
-  assert.equal(STRICT_AUTOGRAB_PROFILE_VERSION, 'all_content_verified_selection_v7')
-  assert.equal(prepared.deliverySelection.version, 'verified-selection-v6')
+  assert.equal(STRICT_AUTOGRAB_PROFILE_VERSION, 'all_content_verified_selection_v8')
+  assert.equal(prepared.deliverySelection.version, 'verified-selection-v7')
   const boundedItems = ['a', 'b', 'c', 'd', 'e', 'f', '1'].map((char, index) => ({ ...items[0],
     infoHash: char.repeat(40), guid: `https://nyaa.si/view/${index + 1}`,
     link: `https://nyaa.si/download/${index + 1}.torrent`, seeders: 100 - index }))
