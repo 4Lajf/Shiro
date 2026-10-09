@@ -193,7 +193,10 @@ import {
   releaseMatchesExtrasParent,
   targetCanUseExtrasParent,
   needsYearDisambiguation,
-  withYearAnchoredTitles
+  withYearAnchoredTitles,
+  buildBareAltSpellingQuery,
+  ownNameSequelHeads,
+  underscoreJoinedTitle
 } from './baselineOrSearch.js'
 import {
   allowsSoftPackFallback,
@@ -203,7 +206,8 @@ import {
   releaseContinuesFranchiseNumbering
 } from './resolve.js'
 import { officialUploadFor, confirmOfficialUpload, isLikelyTrailerClip } from './officialUpload.js'
-import { tsukihimeRequestLadder } from './cascadeSearch.js'
+import { tsukihimeRequestLadder, fetchAnimetoshoTitleRoute } from './cascadeSearch.js'
+import { SEASONAL } from '../../bridge.js'
 import { seadexTorrentsFromResponse } from '../../anime/seadex.js'
 
 /**
@@ -14565,6 +14569,350 @@ await okAsync('alternate TV cuts cannot borrow the original series catalog ident
     '[Group] Re:Zero kara Hajimeru Isekai Seikatsu S01 (Director\'s Cut + Broadcast Version) [1080p]'
   ]) assert.notEqual((await resolveReleaseToTarget(await parseReleaseTitle(title), target,
     { releaseTitle: title, seadex: true })).reason, 'alternate_cut', title)
+})
+
+console.log('search coverage: spellings the bare query cannot reach')
+/** Comic Party Revolution (AniList 706) as the AutoGrab target builder hands it over. */
+const comicPartyRevolution = (o = {}) => tgt({
+  anilistId: 706,
+  displayTitle: 'Comic Party Revolution',
+  title: 'Comic Party Revolution',
+  english: 'Comic Party Revolution',
+  rawSearchTitles: ['Comic Party Revolution', 'Comic Party: Revolution', 'Comic Party Revolution TV', 'Comic Party Revolution (2005)'],
+  titles: ['Comic Party Revolution TV', 'comic party revolution tv', 'comic party revolution tv 2nd Season',
+    'comic party revolution tv Season 2', 'comic party revolution tv S2', 'comic party revolution tv II',
+    'comic party revolution 2nd Season', 'comic party revolution Season 2', 'comic party revolution S2',
+    'comic party revolution II', 'Comic Party Revolution (2005)', 'comic party revolution 2005',
+    'comic party revolution 2005 2nd Season', 'comic party revolution 2005 Season 2', 'comic party revolution 2005 S2',
+    'comic party revolution 2005 II', 'Comic Party Revolution', 'comic party revolution', 'comic party 2nd Season',
+    'comic party Season 2', 'comic party S2', 'comic party II', 'Comic Party: Revolution'],
+  mappingTitles: ['Comic Party Revolution TV', 'Comic Party Revolution (2005)'],
+  searchPriority: ['Comic Party Revolution TV', 'Comic Party Revolution (2005)', 'Comic Party Revolution'],
+  searchQueries: ['comic party revolution 2005 S2', 'comic party revolution 2005 2nd Season', 'comic party revolution 2005 II',
+    'comic party revolution S2', 'comic party revolution tv S2', 'comic party revolution 2nd Season',
+    'comic party revolution tv 2nd Season', 'comic party revolution II'],
+  format: 'TV', episodes: 13, nextEpisode: 1, latestAired: 13, progress: 0, mappedEpisode: 1, absoluteEpisode: 14,
+  allowedEpisodes: [1, 14], seasonHint: 2, year: 2005, duration: 24, airing: false, anidbAid: 3068, anidbEid: 35842,
+  relatedTitles: [
+    { id: 289, relationType: 'PREQUEL', format: 'TV', episodes: 13, year: 2001, titles: ['Comic Party', 'comipa, cp'] },
+    { id: 5147, relationType: 'ALTERNATIVE', format: 'OVA', episodes: 4, year: 2003, titles: ['Comic Party Revolution OVA', 'Comic Party OVA'] }
+  ],
+  ...o
+})
+/** Mai-Otome (AniList 99) as the AutoGrab target builder hands it over. */
+const maiOtome = (o = {}) => tgt({
+  anilistId: 99,
+  displayTitle: 'Mai-Otome',
+  title: 'Mai-Otome',
+  english: 'My-Otome',
+  rawSearchTitles: ['Mai-Otome', 'My-Otome', 'Mai Oto-Hime', 'Mai-OtoHiME', 'Dancing Maiden', 'My ZHiME', 'maiotome', 'My-OTOME'],
+  titles: ['Mai-Otome', 'mai otome', 'maiotome', 'Mai Oto-Hime', 'mai oto hime', 'Dancing Maiden', 'dancing maiden',
+    'My ZHiME', 'my zhime', 'My-OTOME', 'my otome', 'myotome', 'My-Otome', 'Mai-OtoHiME', 'mai otohime', 'maiotohime'],
+  mappingTitles: ['maiotome', 'My-OTOME'],
+  searchPriority: ['Mai-Otome', 'Mai Oto-Hime', 'Dancing Maiden', 'My ZHiME'],
+  searchQueries: ['mai otome', 'mai-otome', 'mai oto hime', 'mai oto-hime', 'dancing maiden', 'my zhime'],
+  format: 'TV', episodes: 26, nextEpisode: 1, latestAired: 26, progress: 0, mappedEpisode: 1, absoluteEpisode: 1,
+  allowedEpisodes: [1], seasonHint: 1, year: 2005, duration: 24, airing: false, anidbAid: 3216, anidbEid: 41774,
+  relatedTitles: [
+    { id: 3268, relationType: 'PREQUEL', format: 'OVA', episodes: 3, year: 2008, titles: ['Mai-Otome 0: S.ifr', 'My-Otome 0: S.ifr', 'Mai-Otome Zero', 'My-Otome Zero', 'My ZHiME 0: S.ifr'] },
+    { id: 1609, relationType: 'SEQUEL', format: 'OVA', episodes: 4, year: 2006, titles: ['Mai-Otome ZWEI', 'My-Otome Zwei', 'My ZHiME Zwei'] },
+    { id: 1659, relationType: 'SIDE_STORY', format: 'SPECIAL', episodes: 9, year: 2006, titles: ['Mai-Otome Specials'] },
+    { id: 98, relationType: 'ALTERNATIVE', format: 'TV', episodes: 26, year: 2004, titles: ['Mai-HiME', 'My-HiME', 'My Princess'] }
+  ],
+  ...o
+})
+/** The phrases of an unparenthesised phrase-OR query. */
+const orPhrases = (q) => String(q || '').split('|').map((p) => p.trim().replace(/^"|"$/g, ''))
+
+ok('a finished sequel asks for its own unmarked name, once', () => {
+  // Every query for Comic Party Revolution carried a generated season spelling
+  // ("… 2nd Season", "… S2") or an episode number, so its only English release —
+  // "[Exiled-Destiny] Comic Party Revolution v2 [Dual Audio]", a batch — was never asked for.
+  const specs = buildBaselineOrSearchSpecs(comicPartyRevolution(), {})
+  const roles = specs.map((s) => s.role)
+  const alt = specs.find((s) => s.role === 'or_bare_alt')
+  assert.ok(alt, String(roles))
+  assert.ok(roles.indexOf('or_bare_alt') === roles.indexOf('or_bare') + 1, String(roles))
+  assert.equal(roles[roles.length - 1], 'or_pack', 'pack vocabulary stays the last resort')
+  // Unparenthesised: a parenthesised group of bare phrases matches zero rows on Nyaa.
+  assert.ok(!/[()]/.test(alt.q), alt.q)
+  assert.deepEqual(orQueryEpisodeTokens(alt.q), [])
+  const phrases = orPhrases(alt.q)
+  assert.ok(phrases.some((p) => p.toLowerCase() === 'comic party revolution'), alt.q)
+  // Own catalogue names only: no generated season spelling, and never the prequel's head.
+  for (const p of phrases) {
+    assert.ok(!/\b(?:S2|II|2nd Season|Season 2)\b/i.test(p), p)
+    // Every phrase names this entry, so none can bring in a bare "Comic Party - 01" row of
+    // the prequel (a row the matcher does not refuse on its own today).
+    assert.match(p, /revolution/i)
+  }
+  assert.ok(encodeURIComponent(alt.q).length <= 820, String(encodeURIComponent(alt.q).length))
+  // `or_bare` itself is unchanged — the franchise-head rule still holds there.
+  const bare = specs.find((s) => s.role === 'or_bare')
+  assert.ok(!orPhrases(bare.q).some((p) => p.toLowerCase() === 'comic party revolution'), bare.q)
+  // Exactly one request more than before, and none for a live show.
+  const live = buildBaselineOrSearchSpecs(comicPartyRevolution({ airing: true }), {})
+  assert.ok(!live.some((s) => s.role === 'or_bare_alt'))
+  assert.equal(specs.length, live.length + 1)
+})
+
+ok('a sequel whose own name is the franchise head gets no bare head query', () => {
+  // "Gintama'" folds to the prequel's own title: as a bare phrase it is every season at
+  // once, which is exactly what the sequel-head rule exists to keep out of the feed.
+  const target = tgt({
+    displayTitle: "Gintama'", title: "Gintama'", searchPriority: ["Gintama'"],
+    titles: ["Gintama'", 'gintama', 'gintama S2', 'gintama 2nd Season', 'gintama II'],
+    nextEpisode: 1, latestAired: 51, episodes: 51, seasonHint: 2, year: 2011, airing: false,
+    relatedTitles: [{ id: 918, relationType: 'PREQUEL', format: 'TV', titles: ['Gintama'] }]
+  })
+  assert.deepEqual(ownNameSequelHeads(target, target.titles), [])
+  assert.ok(!buildBaselineOrSearchSpecs(target, {}).some((s) => s.role === 'or_bare_alt'))
+  // A first season never takes the head path at all.
+  assert.deepEqual(ownNameSequelHeads(maiOtome(), maiOtome().titles), [])
+})
+
+ok('an underscore-era show is asked by its underscore-joined spelling', () => {
+  // "[Coalgirls]_Mai_Otome_(960x720_Blu-Ray_FLAC)" is one token to Nyaa: the phrase
+  // "mai otome" never returns it, the phrase "Mai_Otome" does.
+  const specs = buildBaselineOrSearchSpecs(maiOtome(), {})
+  const alt = buildBareAltSpellingQuery(maiOtome(), maiOtome().titles, { titles: [] })
+  const phrases = orPhrases(alt.q)
+  assert.ok(phrases.some((p) => p.toLowerCase() === 'mai_otome'), alt.q)
+  assert.ok(phrases.length <= 3, alt.q)
+  assert.equal(alt.heads, 0)
+  for (const p of phrases) {
+    assert.ok(p.includes('_') && !/\s/.test(p), p)
+    assert.ok(!/\b(?:19|20)\d{2}\b/.test(p), p)
+  }
+  // Underscore spellings alone ride along in `or_bare` when they fit: no extra request.
+  const bare = specs.find((s) => s.role === 'or_bare')
+  assert.ok(orPhrases(bare.q).some((p) => p.toLowerCase() === 'mai_otome'), bare.q)
+  assert.ok(orPhrases(bare.q).some((p) => p.toLowerCase() === 'mai otome'), bare.q)
+  assert.ok(!/[()]/.test(bare.q), bare.q)
+  assert.ok(encodeURIComponent(bare.q).length <= 820)
+  assert.ok(!specs.some((s) => s.role === 'or_bare_alt'), String(specs.map((s) => s.role)))
+  assert.equal(specs[specs.length - 1].role, 'or_pack')
+  // Era-bound and evidence-bound: a newer show, an unknown year or a live show is untouched.
+  for (const o of [{ year: 2018 }, { year: undefined }, { airing: true }]) {
+    const plain = buildBaselineOrSearchSpecs(maiOtome(o), {})
+    assert.ok(!plain.some((s) => s.role === 'or_bare_alt'), JSON.stringify(o))
+    assert.ok(!plain.some((s) => s.q.includes('_')), JSON.stringify(o))
+    // (No year also means no `or_year`, so only the dated variants keep the same count.)
+    if (o.year !== undefined || o.airing) assert.equal(plain.length, specs.length, JSON.stringify(o))
+  }
+  // When the bare query has no room left, the spellings still get asked, on their own.
+  const longTitles = Array.from({ length: 14 }, (_, i) => `mai otome extraordinarily long alternate title number ${i}`)
+  const crowded = buildBaselineOrSearchSpecs(tgt({ displayTitle: 'Mai-Otome', title: 'Mai-Otome', english: 'My-Otome',
+    searchPriority: ['Mai-Otome'], titles: ['Mai-Otome', 'mai otome', ...longTitles], nextEpisode: 1, year: 2005, airing: false }), {})
+  const crowdedBare = crowded.find((s) => s.role === 'or_bare')
+  const crowdedAlt = crowded.find((s) => s.role === 'or_bare_alt')
+  assert.ok(encodeURIComponent(crowdedBare.q).length <= 820)
+  assert.ok(crowdedAlt && orPhrases(crowdedAlt.q).every((p) => p.includes('_')), String(crowded.map((s) => s.role)))
+  assert.equal(underscoreJoinedTitle('Mai-Otome'), 'Mai_Otome')
+  assert.equal(underscoreJoinedTitle('mai otome'), 'mai_otome')
+  assert.equal(underscoreJoinedTitle('Fate/stay night'), 'Fate_stay_night')
+  assert.equal(underscoreJoinedTitle("Hell's Angels"), 'Hells_Angels')
+  assert.equal(underscoreJoinedTitle('Pokémon Advanced'), 'Pokemon_Advanced')
+  for (const none of ['Windaria', 'Mai-Otome (2005)', '舞-乙HiME', '', '1999']) {
+    assert.equal(underscoreJoinedTitle(none), '', none)
+  }
+  // One-word titles have no underscore spelling, so they never buy the extra request.
+  const windaria = tgt({ displayTitle: 'Windaria', titles: ['Windaria'], searchPriority: ['Windaria'],
+    nextEpisode: 1, latestAired: 1, year: 1986, airing: false })
+  const windariaAlt = buildBareAltSpellingQuery(windaria, ['Windaria'], { titles: ['Windaria'] })
+  assert.equal(windariaAlt.q, '')
+})
+
+await okAsync('rows the new spellings reach still face every identity check', async () => {
+  const s = settings({ allowUntrustedDownloads: true })
+  const row = (title, o = {}) => ({ title, infoHash: 'a'.repeat(40), link: 'https://nyaa.si/download/1.torrent',
+    guid: 'https://nyaa.si/view/1', seeders: 5, trusted: false, remake: false, size: '350 MiB', kind: 'torrent', host: 'nyaa', ...o })
+  const judge = async (target, item) => hasAcceptableRelease([item], target, s)
+  const cpr = comicPartyRevolution()
+  assert.equal(await judge(cpr, row('[Exiled-Destiny] Comic Party Revolution v2 [Dual Audio]', { size: '4.2 GiB' })), true)
+  assert.equal(await judge(cpr, row('[G] Comic Party Revolution - 01 [DVD]')), true)
+  for (const [why, item] of [
+    ['wrong work', row('[G] Comic Girls - 01 [DVD]')],
+    ['sibling season (the prequel)', row('[G] Comic Party S01E01 [DVD]')],
+    ['sibling season by year', row('[G] Comic Party (2001) - 01 [DVD]')],
+    ['remake by year', row('[G] Comic Party Revolution (2025) - 01 [1080p]')],
+    ['OVA for a TV target', row('[G] Comic Party Revolution OVA - 01 [DVD]')],
+    ['OVA for a TV target, underscored', row('[G]_Comic_Party_Revolution_OVA_-_01_[DVD]')],
+    ['wrong episode', row('[G] Comic Party Revolution - 05 [DVD]')],
+    ['wrong episode, underscored', row('[G]_Comic_Party_Revolution_-_05_[DVD]')],
+    ['movie for a TV target', row('[G] Comic Party Revolution Movie [BD]', { size: '4.2 GiB' })],
+    ['flagged remake', row('[G] Comic Party Revolution - 01 [DVD]', { remake: true })]
+  ]) assert.equal(await judge(cpr, item), false, why)
+
+  const mai = maiOtome()
+  assert.equal(await judge(mai, row('[Coalgirls]_Mai_Otome_(960x720_Blu-Ray_FLAC)', { size: '14.7 GiB' })), true)
+  assert.equal(await judge(mai, row('[G]_Mai_Otome_-_01_[DVD]')), true)
+  for (const [why, item] of [
+    ['sibling sequel', row('[G]_Mai_Otome_Zwei_-_01_[DVD]')],
+    ['sibling sequel pack', row('[Coalgirls]_Mai_Otome_Zwei_(960x720_Blu-Ray_FLAC)', { size: '3 GiB' })],
+    ['wrong work (the sister series)', row('[G]_Mai_HiME_-_01_[DVD]')],
+    ['wrong episode', row('[G]_Mai_Otome_-_05_[DVD]')],
+    ['OVA for a TV target', row('[G]_Mai_Otome_OVA_-_01_[DVD]')],
+    ['movie for a TV target', row('[G]_Mai_Otome_Movie_[BD]', { size: '4.2 GiB' })],
+    ['flagged remake', row('[G]_Mai_Otome_-_01_[DVD]', { remake: true })]
+  ]) assert.equal(await judge(mai, item), false, why)
+  // The extra-work guard reads underscores as the spaces they stand for, both ways round.
+  for (const title of ['[G]_Mai_Otome_OVA_-_01_[DVD]', '[G]_Mai_Otome_OVA01_[DVD]', '[G]_Mai_Otome_Specials_-_01_[DVD]']) {
+    const verdict = acceptCandidate(row(title), { episodeNumber: 1, releaseGroup: 'G' }, mai, s, { episodeResolved: true })
+    assert.equal(verdict.reason, 'wrong_episode', title)
+  }
+  assert.equal(acceptCandidate(row('[G]_Mai_Otome_-_01_[DVD]'), { episodeNumber: 1, releaseGroup: 'G' },
+    { ...mai, resolution: undefined }, { ...s, resolution: undefined }, { episodeResolved: true }).ok, true)
+  const film = tgt({ format: 'MOVIE', title: 'Some Story', titles: ['Some Story'], nextEpisode: 1, latestAired: 1 })
+  const filmVerdict = (title) => acceptCandidate(row(title), { episodeNumber: 1, releaseGroup: 'G' },
+    { ...film, resolution: undefined }, { ...s, resolution: undefined }, { episodeResolved: true })
+  assert.equal(filmVerdict('[G]_Some_Story_OVA_[DVD]').reason, 'wrong_episode')
+  assert.equal(filmVerdict('[G]_Some_Story_OVA_Movie_[DVD]').ok, true)
+  // Reading `_` as a space never loosens the veto: a spaced OVA row is not let through by an
+  // underscore-glued tag that merely contains the film word.
+  for (const title of [
+    '[G] Some Story OVA [DVD]',
+    '[G] Some Story OVA [BD 1080p Film_Grain]',
+    '[Movie_Subs] Some Story OVA [DVD]',
+    '[G] Some Story OVA [DVD][Movie_Extras]'
+  ]) {
+    assert.equal(filmVerdict(title).reason, 'wrong_episode', title)
+    assert.equal(await judge({ ...film, resolution: undefined }, row(title, { size: '4.2 GiB' })), false, title)
+  }
+  assert.equal(filmVerdict('[G] Some Story OVA Movie [DVD]').ok, true)
+})
+
+ok('an own-name head needs its relations to prove it is not the franchise head', () => {
+  const headsOf = (t) => ownNameSequelHeads(t, t.titles)
+  const altOf = (t) => buildBaselineOrSearchSpecs(t, {}).find((s) => s.role === 'or_bare_alt')
+  // Phrases asked with nothing AND'd after them (no episode, year or pack word).
+  const allPhrases = (t) => buildBaselineOrSearchSpecs(t, {})
+    .filter((s) => s.role === 'or_bare' || s.role === 'or_bare_alt')
+    .flatMap((s) => orPhrases(s.q)).map((p) => p.toLowerCase())
+  // The manual-search target carries neither `relatedTitles` nor `airing`. K-On!! built the
+  // way the modal builds it: no extra request, and no bare franchise head in any spelling —
+  // its feed holds `[Chihiro]_K-ON!_` and `[Tsundere] K-On!` first-season packs.
+  const konTitles = ['K-On!!', 'K-ON! Season 2', 'K-ON! 2', 'Keion! 2']
+  const konExpanded = expandTitleVariants(konTitles, { forSearch: konTitles, seasonHint: 2 })
+  const konModal = tgt({ anilistId: 7791, displayTitle: 'K-On!!', title: 'K-On!!', english: 'K-ON! Season 2',
+    titles: konExpanded.titles, searchQueries: konExpanded.searchQueries, rawSearchTitles: konTitles,
+    searchPriority: konTitles, nextEpisode: 1, latestAired: 1, seasonHint: 2, year: 2010, format: 'TV', episodes: 26 })
+  const konRelated = [
+    { id: 5680, relationType: 'PREQUEL', format: 'TV', episodes: 13, year: 2009, titles: ['K-On!', 'K-ON!', 'Keion!'] },
+    { id: 9617, relationType: 'SEQUEL', format: 'MOVIE', episodes: 1, year: 2011, titles: ['K-On! Movie', 'K-ON! The Movie'] }
+  ]
+  for (const t of [konModal, { ...konModal, airing: false, relatedTitles: konRelated }, { ...konModal, relatedTitles: konRelated }]) {
+    assert.deepEqual(headsOf(t), [])
+    assert.ok(!altOf(t), JSON.stringify(altOf(t)))
+    for (const p of allPhrases(t)) assert.ok(!['k-on', 'k on', 'k_on', 'k-on!', 'keion', 'k-on!!'].includes(p), p)
+  }
+  // Gintama' in the modal: "Gintama'" is the one-word `gintama*` prefix — every season.
+  const ginModal = tgt({ displayTitle: "Gintama'", title: "Gintama'", searchPriority: ["Gintama'", 'Gintama 2'],
+    titles: ["Gintama'", 'gintama', 'Gin Tama\'', 'gintama S2', 'gintama 2nd Season', 'gintama II'],
+    nextEpisode: 1, latestAired: 1, seasonHint: 2, year: 2011, format: 'TV' })
+  assert.deepEqual(headsOf(ginModal), [])
+  assert.ok(!altOf(ginModal))
+  // A sequel nobody classified as finished, or one with no related list, asks nothing extra.
+  assert.ok(!altOf(comicPartyRevolution({ airing: undefined })))
+  assert.deepEqual(headsOf(comicPartyRevolution({ relatedTitles: undefined })), [])
+  assert.deepEqual(headsOf(comicPartyRevolution({ relatedTitles: [] })), [])
+
+  // Captain Tsubasa: Road to 2002. Its English name is the franchise name, and its related
+  // list holds only "Captain Tsubasa J" — nothing proves "Captain Tsubasa" is its own.
+  const tsubasaRaw = ['Captain Tsubasa: Road to 2002', 'Captain Tsubasa', 'Captain Tsubasa: Road to Dream',
+    'Holly & Benji Forever', 'CT2001']
+  const tsubasa = tgt({ anilistId: 1614, displayTitle: 'Captain Tsubasa: Road to 2002', title: 'Captain Tsubasa: Road to 2002',
+    english: 'Captain Tsubasa', searchPriority: tsubasaRaw, mappingTitles: ['Captain Tsubasa: Road to Dream', 'CT2001'],
+    rawSearchTitles: tsubasaRaw,
+    titles: ['Captain Tsubasa Road to 2002', 'captain tsubasa 7th Season', 'captain tsubasa S7', 'Captain Tsubasa',
+      'captain tsubasa', 'Captain Tsubasa Road to Dream', 'Holly & Benji Forever', 'holly and benji forever S7', 'CT2001', 'ct2001 S7'],
+    nextEpisode: 1, latestAired: 52, episodes: 52, seasonHint: 7, year: 2001, format: 'TV', airing: false,
+    relatedTitles: [{ id: 1674, relationType: 'ALTERNATIVE', format: 'TV', episodes: 47, year: 1994, titles: ['Captain Tsubasa J'] }] })
+  assert.deepEqual(headsOf(tsubasa), [])
+  assert.ok(!altOf(tsubasa))
+  assert.ok(!allPhrases(tsubasa).includes('captain tsubasa'), String(allPhrases(tsubasa)))
+
+  // Shapes the proof refuses, each with a related title that is a prefix of the own name.
+  const sequel = (own, related, o = {}) => tgt({
+    displayTitle: own,
+    title: own,
+    searchPriority: [own],
+    titles: [own, `${own} 2nd Season`, `${own} S2`],
+    nextEpisode: 1,
+    latestAired: 12,
+    episodes: 12,
+    seasonHint: 2,
+    year: 2015,
+    format: 'TV',
+    airing: false,
+    relatedTitles: [{ id: 2, relationType: 'PREQUEL', format: 'TV', titles: related }],
+    ...o
+  })
+  for (const [own, related, why] of [
+    ['Senran Kagura 2', ['Senran Kagura'], 'a bare trailing number'],
+    ['Yami Shibai 8', ['Yami Shibai'], 'a bare trailing number'],
+    ['Last Exile II', ['Last Exile'], 'a roman numeral'],
+    ['Record of Lodoss War TV', ['Record of Lodoss War'], 'a format label'],
+    ['Foo Bar OVA', ['Foo Bar'], 'an extra-work label'],
+    ['Masamune-kun no Revenge R', ['Masamune-kun no Revenge'], 'a tail Nyaa may not index'],
+    ['Nukunuku', ['Nuku'], 'one word'],
+    ['Major2', ['Major'], 'one Nyaa token, which prefix-matches'],
+    ['Captain Tsubasa', ['Captain Tsubasa J'], 'the head of a related entry'],
+    ['Foo Bar', ['Foo', 'Foo Bar Zeta'], 'the head of a related sequel']
+  ]) {
+    assert.deepEqual(headsOf(sequel(own, related)), [], `${own}: ${why}`)
+  }
+  // The one shape it lets through: a related title is a word prefix, the added words are a
+  // name, and the only related title extending it is that work's own OVA.
+  assert.deepEqual(headsOf(sequel('Foo Bar', ['Foo', 'Foo Bar OVA'])), ['Foo Bar'])
+  assert.deepEqual(headsOf(sequel('Foo Bar', ['Foo'], { airing: true })), [])
+  assert.deepEqual(headsOf(sequel('Foo Bar', ['Foo'], { seasonHint: 1 })), [])
+})
+
+await okAsync('AnimeTosho asks for the bare title once when the episode search is empty', async () => {
+  const original = SEASONAL.searchAnimetosho
+  /** @type {any[]} */
+  let calls = []
+  const answer = (byCall) => async (opts) => {
+    calls.push(opts)
+    return byCall[calls.length - 1] || { ok: true, items: [], anidbAid: null }
+  }
+  const tvBatch = { title: '[Exiled-Destiny] Comic Party Revolution v2 [Dual Audio]', infoHash: 'd'.repeat(40), host: 'animetosho' }
+  try {
+    // AnimeTosho files these TV batches under the 2003 OVA's aid (1225), not the TV aid.
+    SEASONAL.searchAnimetosho = answer([{ ok: true, items: [], anidbAid: null }, { ok: true, items: [tvBatch], anidbAid: 1225 }])
+    const target = comicPartyRevolution()
+    const rows = await fetchAnimetoshoTitleRoute(target, 1, {})
+    assert.deepEqual(rows, [tvBatch])
+    assert.equal(calls.length, 2)
+    assert.equal(calls[0].episode, 1)
+    assert.equal(calls[1].episode, undefined)
+    assert.equal(calls[1].title, calls[0].title)
+    assert.equal(target.anidbAid, 3068, 'a related entry\'s aid never replaces our own')
+    // Nor is it learned by a target that has none: a series-wide vote is where it wins.
+    calls = []
+    const unmapped = comicPartyRevolution({ anidbAid: undefined })
+    SEASONAL.searchAnimetosho = answer([{ ok: true, items: [], anidbAid: null }, { ok: true, items: [tvBatch], anidbAid: 1225 }])
+    await fetchAnimetoshoTitleRoute(unmapped, 1, {})
+    assert.equal(unmapped.anidbAid, undefined)
+    // An episode-qualified answer still teaches the id, and ends the route in one request.
+    calls = []
+    SEASONAL.searchAnimetosho = answer([{ ok: true, items: [tvBatch], anidbAid: 3068 }])
+    const learned = comicPartyRevolution({ anidbAid: undefined })
+    assert.deepEqual(await fetchAnimetoshoTitleRoute(learned, 1, {}), [tvBatch])
+    assert.equal(calls.length, 1)
+    assert.equal(learned.anidbAid, 3068)
+    // Bounded: no episode to drop, or no time left, means no second request.
+    calls = []
+    SEASONAL.searchAnimetosho = answer([])
+    await fetchAnimetoshoTitleRoute(comicPartyRevolution(), undefined, {})
+    assert.equal(calls.length, 1)
+    calls = []
+    await fetchAnimetoshoTitleRoute(comicPartyRevolution(), 1, { deadlineAt: Date.now() - 1 })
+    assert.equal(calls.length, 1)
+  } finally {
+    SEASONAL.searchAnimetosho = original
+  }
 })
 
 console.log(`\n${passed} assertions passed`)

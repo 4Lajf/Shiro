@@ -22,9 +22,7 @@ import { isVideoFilePath } from '../../anime/videoFiles.js'
 import { maskLiteralTargetTitles } from '../../anime/titleOwnedTokens.js'
 import { findDangerousTorrentFiles } from '../../torrentSafety.js'
 import { catalogReferenceTarget, readCatalogReference, readBaseSeriesMapping, readPrequelBaseMapping, ANIMETOSHO_CATALOG_REFERENCE_VERSION } from './catalogReference.js'
-import { episodesFromFileName } from '../../anime/episodeFromName.js'
 import { extrasParentTitles } from './baselineOrSearch.js'
-import { extraBaseKey, extraBaseTokens, extraFamilyKey, extraLikeFormat, standaloneExtraAliasOwners, standaloneExtraBaseExtensionOwners, standaloneExtraIndexGeneration, standaloneExtraRelationFacts } from './standaloneExtraIndex.js'
 import { RELEASE_GROUP_SPELLINGS, EDITION_WORK_BASE_KEYS } from './releaseGroupRegistry.js'
 
 // Only validated, exact-hash source evidence can grant these alias readings. A
@@ -996,165 +994,6 @@ function sourceBoundNamedExtra (value, target) {
     !hasExpectedExtraMarker(alias, target) && sourceBoundOwnInstallment(alias, target) && keys.includes(foldAlnum(alias)))
 }
 
-const standaloneExtraProofs = new WeakMap()
-
-/**
- * Relation-proven standalone extra: an OVA/ONA/Special that is nobody's child and whose
- * every name is its own across the frozen corpus.
- *
- * `unproven_extra_parent_season` exists because `Show OVA` usually means "the OVA of some
- * season of Show". That question has no answer to find when the frozen library records the
- * extra's relations, none of them is a PARENT, no related entry spells any of its names, and
- * no other corpus work (any format) owns the same installment-insensitive name, nor any other
- * extra-like work (OVA/ONA/Special/Movie/Music) the same installment- and format-insensitive
- * name. Each of those facts must be positively present: no installed index, a library entry
- * without a relation record, untyped or unreciprocated edges, an unknown episode count, or a
- * target name the index cannot vet all leave the row unproven.
- *
- * "Cannot vet" includes every name the library itself does not attest for this entry. The
- * index is built from the frozen library's AniList titles and synonyms; per-target mapping
- * titles (ani.zip/AniDB) are fetched per probe and are absent from it, so another entry may
- * own the same mapping title without the index seeing it. A name whose index owners do not
- * include the target is therefore unknown, never unique.
- *
- * This proof only removes the parent-season question. It never substitutes for the
- * OVA/ONA/Special marker (`unproven_extra_identity`): corpus uniqueness says nothing about
- * same-name works outside the corpus (live-action dramas, Western cartoons, other anime).
- *
- * For the same reason uniqueness alone is not enough even with the marker. The corpus is the
- * frozen library plus one relation hop, so a same-name work outside it reads as absent, not
- * unknown: the 1995 OVA `Tobira wo Akete (1995)` / `Open the Door` (AniList 1979, no
- * relations) is corpus-unique, yet the unrelated 1986 film `Tobira wo Akete` / `Open the Door`
- * (AniList 3192, no relations, outside the library) answers to the same names. The proof
- * therefore also needs the release line itself to state the target's own production year
- * (checked by the caller). That is a fact the line asserts, not one inferred from what the
- * corpus happens to contain; a line stating another year is already `unproven_title_year`.
- * The year never breaks a tie the corpus does see (same-name remakes stay unproven).
- *
- * Returns `{ episodes, year }` (the target's known episode count, for overrun checks, and
- * its production year, which the release line must state) or `null`.
- */
-function standaloneExtraProof (target) {
-  if (!target || typeof target !== 'object') return null
-  const generation = standaloneExtraIndexGeneration()
-  const cached = standaloneExtraProofs.get(target)
-  if (cached?.generation === generation) return cached.proof
-  const proof = computeStandaloneExtraProof(target)
-  standaloneExtraProofs.set(target, { generation, proof })
-  return proof
-}
-
-function computeStandaloneExtraProof (target) {
-  const format = String(target?.format || '').toUpperCase()
-  if (!['OVA', 'ONA', 'SPECIAL'].includes(format) || !targetIsExtra(target)) return null
-  // A season the catalog itself states is handled by the ordinary season checks.
-  if (Number(target?.seasonHint) > 0 || Number(target?.extrasParentSeasonHint) > 0) return null
-  // An unknown episode count cannot bound a release's episode range (see the overrun checks).
-  const episodes = Number(target?.episodes)
-  if (!Number.isSafeInteger(episodes) || episodes < 1) return null
-  // Without a known production year no release line can state it (see above).
-  const year = Number(target?.year)
-  if (!Number.isSafeInteger(year) || year < 1900 || year > 2100) return null
-  const anilistId = Number(target?.anilistId)
-  const facts = standaloneExtraRelationFacts(anilistId)
-  if (!facts || facts.relations !== 'standalone' || facts.format !== format) return null
-  const related = Array.isArray(target?.relatedTitles) ? target.relatedTitles : []
-  if (related.some(relation => relation?.relationType === 'PARENT')) return null
-  if (sharedRelatedAliasKeys(target).size) return null
-  if (Array.isArray(target?.collidedAliasKeys) && target.collidedAliasKeys.length) return null
-  const names = [...new Set([...allTargetTitles(target), target?.title, target?.english, target?.displayTitle,
-    ...(Array.isArray(target?.mappingTitles) ? target.mappingTitles : [])]
-    .map(title => String(title || '').trim()).filter(title => foldAlnum(title).length >= 4))]
-  if (!names.some(isStrongAlias)) return null
-  const relatedFamily = new Set()
-  const relatedBase = new Set()
-  const relatedBaseWords = []
-  for (const relation of related) {
-    for (const title of relation?.titles || []) {
-      relatedFamily.add(extraFamilyKey(title))
-      if (extraLikeFormat(relation?.format)) relatedBase.add(extraBaseKey(title))
-      relatedBaseWords.push(extraBaseTokens(title))
-    }
-  }
-  for (const name of names) {
-    const owners = standaloneExtraAliasOwners(name)
-    if (!owners || owners.familyKey.length < 4 || owners.baseKey.length < 4) return null
-    // Unattested by the library for this entry (e.g. a mapping-only title): unknown.
-    if (!owners.familyOwners.some(owner => owner.id === anilistId)) return null
-    if (relatedFamily.has(owners.familyKey) || relatedBase.has(owners.baseKey)) return null
-    // A related work whose name extends this one word for word (`Show: Next`, `Show R`) is
-    // often released under the shorter name, and its own mapping titles may spell exactly
-    // this name where the library cannot see them.
-    const words = extraBaseTokens(name)
-    if (relatedBaseWords.some(other => other.length > words.length && words.every((word, i) => other[i] === word))) return null
-    if (owners.familyOwners.some(owner => owner.id !== anilistId)) return null
-    if (owners.baseOwners.some(owner => owner.id !== anilistId && extraLikeFormat(owner.format))) return null
-    // Franchise-generic names: `Ao Haru Ride OVA` (20837, unwritten) reduces to the same base
-    // as the TV, and the franchise's other OVA `Ao Haru Ride PAGE.13` (20900) sits two
-    // relation hops away (both hang off the TV). Groups release either one as `Ao Haru Ride
-    // OVA`. Any other extra-like work anywhere in the corpus whose base extends this name's
-    // base makes the name generic, so it is not unique evidence.
-    const extensions = standaloneExtraBaseExtensionOwners(owners.baseKey)
-    if (!extensions || extensions.some(owner => owner.id !== anilistId && extraLikeFormat(owner.format))) return null
-  }
-  return Object.freeze({ episodes, year })
-}
-
-// Non-episode extras of some other work: creditless OP/ED, trailers, promos, previews, CMs,
-// menus. A SPECIAL target's marker set accepts NCOP/NCED/promo/trailer/preview, so the TV's
-// own creditless opening (`Akuma no Riddle - NCOP`) carries "the" special's marker once the
-// matcher strips it from `Akuma no Riddle Special`. Such a line is never evidence that the
-// standalone extra itself is meant, so the standalone proof does not apply to it.
-const NON_EPISODE_EXTRA_WORDS = /(?:^|[^\p{L}\p{N}])(?:nc(?:op|ed)?\d*|creditless|clean\s*(?:op|ed)|op\d*|ed\d*|openings?|endings?|promo(?:tional)?s?|trailers?|teasers?|previews?|pvs?\d*|cms?\d*|commercials?|menus?|extras?|bonus|omake|making|interviews?|samples?)(?=$|[^\p{L}\p{N}])/iu
-
-function standaloneProofApplies (title) {
-  return !NON_EPISODE_EXTRA_WORDS.test(String(title || ''))
-}
-
-/**
- * Bare integers (and ranges) written in brackets or parentheses in a line's last path segment:
- * `OVA (2)`, `OVA [02]`, `[01-02]`. The episode parser drops these as noise, but for a
- * standalone extra a bracketed number beyond its episode count is the franchise's second OVA
- * or a longer pack. Four-digit years and tagged numbers (`1080p`, `10bit`) never match.
- */
-function bracketedBareNumbers (title) {
-  const segment = String(title || '').split(/[\\/]/).at(-1)
-  const values = []
-  for (const match of segment.matchAll(/[[(]\s*0*(\d{1,3})(?:\s*[-~]\s*0*(\d{1,3}))?\s*[\])]/g)) {
-    values.push(Number(match[1]))
-    if (match[2] != null) values.push(Number(match[2]))
-  }
-  return values
-}
-
-/**
- * Highest episode a release line states, from an explicit episode, a per-file episode set,
- * an episode span or a bracketed bare number. `null` when none is stated.
- */
-function statedEpisodeCeiling (title, episode, fileEpisodes, span) {
-  const values = [episode, ...(fileEpisodes || []), span?.hi, ...bracketedBareNumbers(title)].map(Number).filter(Number.isFinite)
-  return values.length ? Math.max(...values) : null
-}
-
-/**
- * The standalone proof cleared the parent-season question for the headline; the package's
- * own videos that carry the target's extra marker must still fit the extra's episode count.
- * Overrun when any of them states an episode beyond it (parsed, or a bracketed bare number),
- * or when more of them exist than the extra has episodes, numbered or not: a 26-file
- * `Show OVA/Show - 01..26` folder is a TV series' shape, and two `Show OVA [01]`/`[02]` files
- * are not a one-episode OVA. Labelled non-episode extras (NCOP, trailer, ...) are not counted
- * as episodes; they never carry the proof themselves (`standaloneProofApplies`).
- */
-function standaloneExtraManifestOverrun (files, target, episodes) {
-  const marked = files.filter(file => isVideoFilePath(file.path) && hasExpectedExtraMarker(file.path, target))
-  const episodic = marked.filter(file => standaloneProofApplies(file.path.split('/').at(-1)))
-  if (episodic.length > episodes) return true
-  return marked.some(file => {
-    const name = file.path.split('/').at(-1)
-    return [...episodesFromFileName(name, { allowContentExtras: true }), ...bracketedBareNumbers(name)].some(value => value > episodes)
-  })
-}
-
 function titleEvidence (releaseTitle, target, contextYears = []) {
   releaseTitle = sourceReleaseTypography(releaseTitle, target)
   const aliases = targetAliases(target)
@@ -1821,19 +1660,7 @@ export function verifyBenchmarkCandidate (candidate, target, opts = {}) {
     // One-entry OVA/Special rows commonly reuse their parent's title. Without a frozen
     // parent-season association, a generic `Show OVA` cannot distinguish the similarly
     // named extra from another season. Treat that missing relation as unknown, never S1.
-    // A relation-proven standalone extra (no PARENT, corpus-unique names) has no parent
-    // season to distinguish, unless the release states more episodes than the extra has:
-    // `Show OVA 01-26` for a 2-episode OVA is some other work's shape.
-    // Nor does it apply to a line labelled as a non-episode extra (NCOP, trailer, promo):
-    // that is the parent's material carrying a SPECIAL target's marker. And the line must
-    // state the extra's own production year: corpus uniqueness cannot see a same-name work
-    // outside the frozen corpus (`Open the Door` OVA 1995 vs the unlisted 1986 film).
-    const standalone = standaloneExtraProof(target)
-    const ceiling = statedEpisodeCeiling(title, episode, fileEpisodes, span)
-    if (!standalone || !standaloneProofApplies(title) || !releaseYears.includes(standalone.year) ||
-        (ceiling != null && ceiling > standalone.episodes)) {
-      uncertainties.push('unproven_extra_parent_season')
-    }
+    uncertainties.push('unproven_extra_parent_season')
   }
   if (bracketedIdentity) uncertainties.push('unproven_bracketed_title_identity')
   if (sharedRelationAlias && !evidence) {
@@ -3119,12 +2946,6 @@ export function verifyBenchmarkTorrentManifest (candidate, target, manifest, opt
     // OVA/ONA/Special identity in the actual selected path. A tracker headline or frozen
     // parent-season association is not a substitute for that file-level fact.
     uncertainties.push('selected_file_extra_identity_unproven')
-  }
-  const standaloneExtra = targetIsExtra(target) && standaloneExtraProof(target)
-  if (standaloneExtra && standaloneExtraManifestOverrun(files, target, standaloneExtra.episodes)) {
-    // The standalone proof cleared the parent-season question for the headline; the
-    // package's own episode-numbered extras must still fit the extra's episode count.
-    uncertainties.push('manifest_standalone_extra_episode_overrun')
   }
   const requiresExplicitParentSeason = needsExplicitParentSeasonProof(candidateVerification, manifestVerification)
   const explicitParentSeasonProven = requiresExplicitParentSeason && selectedVideo.length > 0 &&

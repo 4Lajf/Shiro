@@ -52,8 +52,7 @@ export function replayPrelinkEntries (workspace) {
     at('common/modules/seasonal/grab/seederScrape.js'),
     at('common/modules/seasonal/grab/relations.js'),
     at('common/modules/seasonal/grab/curatedSize.js'),
-    '@/modules/settings.js',
-    at('scripts/standalone-extra-index.mjs')
+    '@/modules/settings.js'
   ]
 }
 
