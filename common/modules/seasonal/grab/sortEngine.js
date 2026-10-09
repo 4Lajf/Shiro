@@ -4,10 +4,7 @@
  *
  * Hard gates before the weighted score — `compareSortPrelude`, in this order:
  *   - Alive (has seeders / playable)
- *   - A release naming the target's season, ahead of one naming a different season
  *   - An exact extras-entry identity, ahead of a broad parent-series bundle
- *     (these three are `compareIdentityPrelude`; AutoGrab's oversized-tier size key sits
- *     directly below them, never above)
  *   - An explicitly chosen resolution — gates everything below it
  *   - The group this show was last actually taken from (a decision the user made)
  *   - SeaDex, gated on alive
@@ -356,7 +353,8 @@ export function sortEngineFromSettings (settings) {
  *   target?: import('./types.js').GrabTarget | null,
  *   lastPlayedGroup?: string,
  *   preferredGroup?: string,
- *   preferredSizeBand?: string
+ *   preferredSizeBand?: string,
+ *   oversizeSmallestFirst?: boolean
  * }} [opts]
  * @returns {number}
  */
@@ -421,20 +419,7 @@ function extrasEntryIdentityRank (candidate, target) {
   return aliases.includes(releaseKey) ? 0 : 1
 }
 
-/**
- * The identity head of `compareSortPrelude`: liveness, then the two "is this an answer to
- * the right question" terms (season contradiction, exact extras entry). Exported so a caller
- * that inserts its own key ahead of quality and curation — AutoGrab's oversized tier sorts
- * smallest-per-episode first — can do so *below* identity rather than above it. A smaller
- * row naming the wrong season, or a smaller parent bundle, must never lead the correct
- * release: each one spends a bounded delivery inspection.
- *
- * @param {any} a
- * @param {any} b
- * @param {{ target?: any }} [opts]
- * @returns {number}
- */
-export function compareIdentityPrelude (a, b, opts = {}) {
+export function compareSortPrelude (a, b, opts = {}) {
   // Playable / seeded first — then the same Sum shown in CTRL+ALT
   const alive = aliveRank(b) - aliveRank(a)
   if (alive) return alive
@@ -458,12 +443,6 @@ export function compareIdentityPrelude (a, b, opts = {}) {
     const eb = extrasEntryIdentityRank(b, opts.target)
     if (ea !== eb) return ea - eb
   }
-  return 0
-}
-
-export function compareSortPrelude (a, b, opts = {}) {
-  const identity = compareIdentityPrelude(a, b, opts)
-  if (identity) return identity
 
   /**
    * Resolution gates everything below it.
@@ -517,9 +496,8 @@ export function compareSortPrelude (a, b, opts = {}) {
    *
    * This is only the ranking half. The picker (`pick.js`) does the tiering: it takes from
    * rows at or under the ceiling first, and only when none survive does it fall back to the
-   * oversized rows — which all band `huge` and tie here, so it orders those by bytes per
-   * episode (smallest first) *before* calling this comparator. Two different rules by
-   * design: closest-to-ceiling within the band, least-overshoot above it.
+   * oversized rows, passing `oversizeSmallestFirst` so those order by bytes per episode
+   * below. Two rules by design: closest-to-ceiling within the band, least-overshoot above.
    *
    * Sits below resolution and last-played group (things the user stated about *this*
    * show/season) and above curation (a stranger's quality pick that ignores download size).
@@ -572,6 +550,26 @@ export function compareSortPrelude (a, b, opts = {}) {
     const ra = rank(bandA)
     const rb = rank(bandB)
     if (ra !== rb) return ra - rb
+
+    /**
+     * AutoGrab's oversized tier only (`oversizeSmallestFirst`): both rows measured above the
+     * ceiling because nothing in band survived, and the picker takes the release that
+     * overshoots least. Bands are too coarse for that (every such row is `huge`), so order
+     * by exact bytes per episode — here, at the size preference's own height, so identity,
+     * resolution and the last-played group above still decide first. Placed above them, a
+     * slightly smaller release from another group broke the season's run lock.
+     *
+     * A superseded revision goes behind every non-superseded row first: a group's v1 is the
+     * copy it replaced, and being a few MB smaller than its v2 is no reason to download it.
+     * Both are per-row keys within one rank, so the order stays transitive.
+     */
+    if (opts.oversizeSmallestFirst && ra > SIZE_BAND_NAMES.length) {
+      const sa = a?.superseded ? 1 : 0
+      const sb = b?.superseded ? 1 : 0
+      if (sa !== sb) return sa - sb
+      const bytes = bytesPerEpisode(a) - bytesPerEpisode(b)
+      if (bytes) return bytes
+    }
   }
 
   // A curated release that can actually be downloaded heads the list.
@@ -619,7 +617,8 @@ export function compareSortPrelude (a, b, opts = {}) {
  *   target?: import('./types.js').GrabTarget | null,
  *   lastPlayedGroup?: string,
  *   preferredGroup?: string,
- *   preferredSizeBand?: string
+ *   preferredSizeBand?: string,
+ *   oversizeSmallestFirst?: boolean
  * }} [opts]
  */
 export function compareWithSortEngine (a, b, opts = {}) {

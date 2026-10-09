@@ -12,7 +12,7 @@ import { parseEpisodeField } from './episodeField.js'
 import { preferenceRank, compareReleaseCandidates, aliveRank, toRankCandidate, markSupersededVersions } from './rankCandidates.js'
 import { matchesPreferredResolution, resolutionLadder } from './releaseQuality.js'
 import { sizeBand, sizeBandCeilingBytes, bytesPerEpisode, episodeMinutesForSize, SIZE_BAND_NAMES, isIdentifiable, deliveryAttemptFamily } from './variety.js'
-import { sortEngineFromSettings, enrichResultScores, compareIdentityPrelude } from './sortEngine.js'
+import { sortEngineFromSettings, enrichResultScores } from './sortEngine.js'
 import { usenetDownloadReady } from './usenetReady.js'
 import { hydrateCuratedUnknownSizes } from './curatedSize.js'
 import { mergeByHash } from './mergeByHash.js'
@@ -657,22 +657,6 @@ async function pickRelease (items, target, settings, ledger, seederScrapes) {
     const diversity = (familyAttempts?.[deliveryAttemptFamily(a)] || 0) -
       (familyAttempts?.[deliveryAttemptFamily(b)] || 0)
     if (diversity) return diversity
-    // Oversized tier only: the release that overshoots the stated size least comes first.
-    // Every row here bands `huge` and ties in `preferredSizeBand`, so without this key the
-    // raw score would pick — and its answer is usually the biggest remux. Ties (identical
-    // bytes per episode) fall through to the comparator, which keeps the order total.
-    //
-    // Size sits *below* identity: liveness, a stated season contradicting the target, and
-    // an exact extras entry over a parent bundle are decided first, exactly where the
-    // shared prelude decides them. Size above them let a smaller wrong-season row (or a
-    // smaller bundle) lead and burn the bounded delivery inspections before the correct
-    // release was ever tried. Identity re-runs inside the comparator below and ties there.
-    if (sizeFallbackUsed) {
-      const identity = compareIdentityPrelude(a, b, { target })
-      if (identity) return identity
-      const bytes = bytesPerEpisode(a) - bytesPerEpisode(b)
-      if (bytes) return bytes
-    }
     const cmp = compareReleaseCandidates(a, b, {
       trustedFirst,
       sortEngine,
@@ -699,14 +683,20 @@ async function pickRelease (items, target, settings, ledger, seederScrapes) {
        * Shared by automatic AutoGrab (airing polls) and the context-menu / library download
        * actions that commit without opening the modal. Ranks *above* SeaDex in the prelude
        * so a curated remux is not taken when the preference is Standard (or mini/tiny).
-       * Within the in-band tier it orders closest-to-ceiling first; in the oversized tier
-       * every row is `huge` and ties here, so the explicit bytes-per-episode key above
-       * (placed below the identity terms, above everything else) has already decided
-       * smallest first before this runs.
+       * Within the in-band tier it orders closest-to-ceiling first.
        *
        * In the modal this is left unset — SeaDex stays first and the person can see sizes.
        */
-      preferredSizeBand: settings.autoGrabSize || ''
+      preferredSizeBand: settings.autoGrabSize || '',
+      /**
+       * Oversized tier only: the release that overshoots the stated size least comes first.
+       * Every row here bands `huge` and ties on band, so without this the raw score would
+       * pick — and its answer is usually the biggest remux. The key sits at the size
+       * preference's own height in the prelude: identity, resolution and the last-played
+       * group (the season's run lock) still decide first, and a superseded revision never
+       * leads its replacement for being a few MB smaller.
+       */
+      oversizeSmallestFirst: sizeFallbackUsed
     })
     if (cmp) return cmp
     return compareDelivery(a.kind, b.kind, preferDelivery, a, b)
@@ -722,9 +712,8 @@ async function pickRelease (items, target, settings, ledger, seederScrapes) {
    * AutoGrab's job is one unattended download. After the gates above — merge, drop dead
    * swarms, size tier, resolution, scrape only if nothing counted survived, 6-seeder
    * floor — the shared sort engine is the same order the modal already computed (with the
-   * smallest-first key inserted just below the identity terms when the oversized tier is
-   * in use). The pick is that
-   * order's head, not section 3.
+   * smallest-first key switched on at the size preference's height when the oversized tier
+   * is in use). The pick is that order's head, not section 3.
    */
   const best = accepted[0]
   const { item, parsed, resolved } = best

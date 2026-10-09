@@ -2,8 +2,9 @@ import { pickAcceptableRelease } from './pick.js'
 import { seederAvailability } from './seederScrape.js'
 import { deliveryAttemptFamily } from './variety.js'
 
-// v7: no selector logic change. The picker it drives may now take the smallest release
-// above the size ceiling when nothing in band survives, so attempts can carry sizeFallback.
+// v7: the picker it drives may now take the smallest release above the size ceiling when
+// nothing in band survives, so attempts can carry sizeFallback. Once an in-band release is
+// held as the availability-unknown fallback, re-picks run with the strict ceiling.
 export const VERIFIED_SELECTION_VERSION = 'verified-selection-v7'
 export const MAX_DELIVERY_ATTEMPTS = 7
 
@@ -49,9 +50,19 @@ export async function selectVerifiedRelease ({ items, target, settings, initialR
         return hash && !attempted.has(hash)
       })
       if (!remaining.length) { reason = attempts.length ? 'candidate_pool_exhausted' : 'no_valid_candidates'; break }
+      let pickLedger = ledger
+      if (Object.keys(attemptedFamilies).length) {
+        pickLedger = { ...ledger, deliveryAttemptedFamilies: { ...attemptedFamilies } }
+      }
+      // An in-band release already passed manifest verification; only its swarm is
+      // unmeasured. Unmeasured is not dead, so the band still has a survivor and the
+      // picker's oversized tier must not run: keep looking for a better-evidenced in-band
+      // copy, never an oversized one that would displace it.
+      if (unknownFallback && !unknownFallback.result?.pick?.sizeFallback) {
+        pickLedger = { ...pickLedger, oversizeFallback: false }
+      }
       try {
-        result = await picker(remaining, target, settings, Object.keys(attemptedFamilies).length
-          ? { ...ledger, deliveryAttemptedFamilies: { ...attemptedFamilies } } : ledger)
+        result = await picker(remaining, target, settings, pickLedger)
       } catch (error) {
         if (!unknownFallback) throw error
         reason = 'picker_unavailable'

@@ -275,3 +275,44 @@ try {
   }
 } finally { globalThis.fetch = productionFetch }
 console.log('Oversized tier ranks identity above size: smaller wrong-season rows cannot exhaust the inspection budget.')
+
+globalThis.fetch = async () => { throw new Error('No network in production oversize availability regression') }
+try {
+  // An in-band release passes manifest verification but its swarm is unmeasured (AnimeTosho
+  // row, scrape unavailable). Unmeasured is not dead: the band still has a survivor, so the
+  // continuation must not drop into the oversized tier and let a measured-live oversized
+  // release displace it. Strict (v6) delivered the in-band release with availability unknown.
+  const sizeTarget = { anilistId: 1, nextEpisode: 1, enabled: true, titles: ['Example Saga'], rawSearchTitles: ['Example Saga'], searchQueries: [], progress: 0, latestAired: 1, behind: 0, seasonHint: 1, format: 'TV', duration: 24 }
+  const sizeSettings = { enabled: true, groups: [], trustedFirst: true, allowRemake: false, resolution: '1080', autoGrab: true, perShow: {}, autoGrabSize: 'standard' }
+  const fitUnknown = { ...unknownItems[2], title: '[Fit] Example Saga - 01 (1080p)', trusted: true, size: 1200e6 }
+  const bigLive = { ...items[3], title: '[Big] Example Saga - 01 (1080p)', seeders: 40, trusted: true, size: 9000e6 }
+  const order = []
+  const inspectCandidate = async item => { order.push(item.infoHash); return inspected('verified') }
+  for (const ledger of [{}, { oversizeFallback: false }]) {
+    order.length = 0
+    const result = await selectVerifiedRelease({ items: [bigLive, fitUnknown], target: sizeTarget, settings: sizeSettings, ledger, inspectCandidate })
+    assert.equal(result.ok, true)
+    assert.equal(result.reason, 'verified_delivery_availability_unknown')
+    assert.equal(result.result.item.infoHash, fitUnknown.infoHash, 'the verified in-band release stays the delivery')
+    assert.deepEqual(order, [fitUnknown.infoHash], 'no oversized release is inspected while an in-band one is held')
+    assert.equal(result.terminalResult.reason, 'over_size_band')
+    assert.ok(result.attempts.every(a => !a.result.pick.sizeFallback))
+  }
+  // The hold is in-band only: a second in-band row with a measured swarm still replaces it.
+  const fitLive = { ...items[4], title: '[Fit2] Example Saga - 01 (1080p)', seeders: 9, trusted: true, size: 1100e6 }
+  order.length = 0
+  const better = await selectVerifiedRelease({ items: [bigLive, fitUnknown, fitLive], target: sizeTarget, settings: sizeSettings, inspectCandidate })
+  assert.equal(better.reason, 'verified_delivery')
+  assert.equal(better.result.item.infoHash, fitLive.infoHash)
+  assert.ok(!order.includes(bigLive.infoHash))
+  // The hold applies only to an in-band fallback. When nothing is in band at all, a held
+  // oversized fallback does not switch the oversized tier off for the next re-pick.
+  const overUnknownA = { ...unknownItems[5], title: '[OverA] Example Saga - 01 (1080p)', trusted: true, size: 2500e6 }
+  const overUnknownB = { ...unknownItems[6], title: '[OverB] Example Saga - 01 (1080p)', trusted: true, size: 3000e6 }
+  const overOnly = await selectVerifiedRelease({ items: [overUnknownB, overUnknownA], target: sizeTarget, settings: sizeSettings, inspectCandidate: async () => inspected('verified') })
+  assert.deepEqual(overOnly.attempts.map(a => a.result.item.infoHash), [overUnknownA.infoHash, overUnknownB.infoHash])
+  assert.ok(overOnly.attempts.every(a => a.reason === 'availability_unproven' && a.result.pick.sizeFallback))
+  assert.equal(overOnly.reason, 'verified_delivery_availability_unknown')
+  assert.equal(overOnly.result.item.infoHash, overUnknownA.infoHash)
+} finally { globalThis.fetch = productionFetch }
+console.log('A verified in-band release with an unmeasured swarm is never displaced by an oversized one.')

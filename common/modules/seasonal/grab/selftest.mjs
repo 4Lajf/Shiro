@@ -10329,6 +10329,55 @@ await okAsync('family diversity still orders oversized re-picks ahead of size', 
   assert.ok(again.pick.sizeFallback)
 })
 
+await okAsync('the oversize size key sits below the season run lock: a smaller other-group row never breaks it', async () => {
+  // The run lock (target.preferredGroup -> lastPlayedGroup) outranks the size preference in
+  // band and with no ceiling. The oversized tier must keep that order: its smallest-first
+  // key belongs at the size preference's height, not above the last-played group.
+  const MB = 1000 * 1000
+  const target = tgt({ nextEpisode: 4, latestAired: 12, titles: ['Some Show'], preferredGroup: 'Keep' })
+  const s = (autoGrabSize) => settings({ autoGrabSize, groups: [], allowUntrustedDownloads: true })
+  for (const [keepMB, otherMB] of [[3000, 2000], [1600, 1550]]) {
+    const keep = nyaa({ title: '[Keep] Some Show - 04 [1080p]', infoHash: 'k'.repeat(40), seeders: 40, size: keepMB * MB })
+    const other = nyaa({ title: '[Other] Some Show - 04 [1080p]', infoHash: 'o'.repeat(40), seeders: 40, size: otherMB * MB })
+    for (const pool of [[other, keep], [keep, other]]) {
+      const res = await pickAcceptableRelease(pool.map(row => ({ ...row })), target, s('standard'), {})
+      assert.equal(res.ok, true, res.reason)
+      assert.ok(res.pick.sizeFallback, 'both rows are above the ceiling')
+      assert.ok(res.item.title.startsWith('[Keep]'), `${keepMB}/${otherMB}: run-locked group must win, got ${res.item.title}`)
+    }
+    const free = await pickAcceptableRelease([other, keep].map(row => ({ ...row })), target, s(''), {})
+    assert.ok(free.item.title.startsWith('[Keep]'), 'same answer with no ceiling')
+  }
+  // Without a lock, size decides between the same two rows.
+  const unlocked = await pickAcceptableRelease([
+    nyaa({ title: '[Keep] Some Show - 04 [1080p]', infoHash: 'k'.repeat(40), seeders: 40, size: 3000 * MB }),
+    nyaa({ title: '[Other] Some Show - 04 [1080p]', infoHash: 'o'.repeat(40), seeders: 40, size: 2000 * MB })
+  ], tgt({ nextEpisode: 4, latestAired: 12, titles: ['Some Show'] }), s('standard'), {})
+  assert.ok(unlocked.item.title.startsWith('[Other]'), `smallest wins absent a lock, got ${unlocked.item.title}`)
+})
+
+await okAsync('the oversize size key never puts a superseded revision ahead of its replacement', async () => {
+  const MB = 1000 * 1000
+  const target = tgt({ nextEpisode: 4, latestAired: 12, titles: ['Some Show'] })
+  const v1 = nyaa({ title: '[Grp] Some Show - 04 [1080p]', infoHash: '1'.repeat(40), seeders: 40, size: 2000 * MB })
+  const v2 = nyaa({ title: '[Grp] Some Show - 04v2 [1080p]', infoHash: '2'.repeat(40), seeders: 40, size: 2010 * MB })
+  for (const autoGrabSize of ['', 'huge', 'standard']) {
+    for (const pool of [[v1, v2], [v2, v1]]) {
+      const res = await pickAcceptableRelease(pool.map(row => ({ ...row })), target,
+        settings({ autoGrabSize, groups: [], allowUntrustedDownloads: true }), {})
+      assert.equal(res.ok, true, res.reason)
+      assert.equal(res.item.infoHash, v2.infoHash, `${autoGrabSize || 'no ceiling'}: v2 replaces v1, got ${res.item.title}`)
+      assert.equal(!!res.pick.sizeFallback, autoGrabSize === 'standard')
+    }
+  }
+  // A superseded revision only yields to its replacement; between unrelated rows size still
+  // decides, and the v2 itself is still taken over a bigger release from another group.
+  const bigger = nyaa({ title: '[Else] Some Show - 04 [1080p]', infoHash: 'e'.repeat(40), seeders: 40, size: 2500 * MB })
+  const res = await pickAcceptableRelease([bigger, v1, v2].map(row => ({ ...row })), target,
+    settings({ autoGrabSize: 'standard', groups: [], allowUntrustedDownloads: true }), {})
+  assert.equal(res.item.infoHash, v2.infoHash)
+})
+
 await okAsync('AutoGrab refuses a raw disc dump even when it scores first', async () => {
   // The residual §2 named after the untagged-is-AVC fix: when ranked #1 is a BDMV/ISO dump,
   // the modal pushes it down the head but AutoGrab used to take it. Gate on isIdentifiable
