@@ -1671,8 +1671,8 @@ function reportFileProof (tamper, opts = {}) {
       date: null,
       isBatch: false,
       videoResolution: null,
-      fallbackLanguage: false,
-      languageLabel: null,
+      fallbackLanguage: !!opts.rawPool,
+      languageLabel: opts.rawPool ? 'RAW' : null,
       seadex: false,
       seadexBest: false,
       releaseGroup: null,
@@ -2011,7 +2011,10 @@ function reportFileProof (tamper, opts = {}) {
           comment: Buffer.from('oversized-tail') }
         const tailTorrent = toTorrentFile({ info: tailInfo })
         const tailHash = createHash('sha1').update(bencode.encode(bencode.decode(tailTorrent).info)).digest('hex')
-        const tailInput = { ...JSON.parse(JSON.stringify(candidateInput).replaceAll(infoHash, tailHash)), size: 30_000_000_000, seeders: 30 }
+        const tailInput = { ...JSON.parse(JSON.stringify(candidateInput).replaceAll(infoHash, tailHash)), size: 30_000_000_000, seeders: 30,
+          // opts.tailFallbackLanguage: the oversized row is a RAW (non-English) release while the
+          // in-band winner is English, so the full-pool picker never reaches the RAW pass.
+          ...(opts.tailFallbackLanguage ? { fallbackLanguage: true, languageLabel: 'RAW' } : {}) }
         const tailSelected = { ...JSON.parse(JSON.stringify(first.selected).replaceAll(infoHash, tailHash)), seeders: 30,
           strictCandidateInput: structuredClone(tailInput) }
         const tailRecord = JSON.parse(JSON.stringify(fileRecord).replaceAll(infoHash, tailHash))
@@ -2042,7 +2045,9 @@ function reportFileProof (tamper, opts = {}) {
           title: tailInput.title, group: 'Group', hash: tailHash,
           sizePolicy: { ceiling: 'standard', band: 'huge', bytes: 30_000_000_000, bytesPerEpisode: 30_000_000_000,
             episodesCovered: 1, sizeIsPerFile: false, episodeMinutes: 24 } }
-        first.skips = [structuredClone(skip)]
+        // A RAW tail never enters the full-pool pick's accepted set (English rows exist), so
+        // it is not even reported over the ceiling there.
+        first.skips = opts.tailFallbackLanguage && !opts.rawPool ? [] : [structuredClone(skip)]
         if (opts.hashlessInBand && opts.hashlessSeeders === 0) {
           // The picker's zero-seed gate runs before the size tiers, so its skip comes first.
           const hashless = candidatePool.at(-1)
@@ -2392,6 +2397,28 @@ function checkOversizeHoldEvidence () {
     check(tailOutcome === 'taken'
       ? 'v8 replay opens the oversized tier when the only hashless in-band row is listed dead'
       : 'v8 replay refuses a strict refusal held only by a dead hashless row', tailOutcome === 'taken' ? clean : replayIssues(dead).some(issue => issue.startsWith('delivery_')))
+  }
+  // A narrowed re-pick falls through to the RAW pass once the English in-band row is gone, a
+  // pass the full-pool pick never reaches while it holds an English row. The oversized tier
+  // stays shut there: a RAW tail taken after a contradicted English winner is refused, the
+  // strict refusal replays clean. When the whole pool is RAW (the full-pool pick itself came
+  // from that pass) the tier opens exactly as for English.
+  for (const tailOutcome of ['taken', 'refused']) {
+    const raw = run('contradicted', { primaryFileName: OVERSIZE_HOLD_CONTRADICTED_FILE, tailFallbackLanguage: true }, tailOutcome)
+    const issues = replayIssues(raw)
+    if (tailOutcome === 'taken' ? !issues.includes('delivery_repick_mismatch') : issues.length) diagnose(`raw tail ${tailOutcome}`, raw)
+    check(tailOutcome === 'taken'
+      ? 'v8 replay refuses an oversized RAW release taken after the English in-band release was contradicted'
+      : 'v8 replay keeps the strict ceiling on the RAW pass when the full pool held an English release',
+    tailOutcome === 'taken' ? issues.includes('delivery_repick_mismatch') && raw.counts.certifiedSelections === 0
+      : !issues.length && raw.counts.selected === 0)
+    const allRaw = run('contradicted', { primaryFileName: OVERSIZE_HOLD_CONTRADICTED_FILE, tailFallbackLanguage: true, rawPool: true }, tailOutcome)
+    const allRawIssues = replayIssues(allRaw)
+    if ((tailOutcome === 'taken') === (allRawIssues.length > 0)) diagnose(`all-raw ${tailOutcome}`, allRaw)
+    check(tailOutcome === 'taken'
+      ? 'v8 replay opens the oversized tier on the RAW pass when the full-pool pick came from it'
+      : 'v8 replay refuses a strict refusal on an all-RAW pool after a contradicted in-band release',
+    tailOutcome === 'taken' ? !allRawIssues.length && allRaw.counts.selected === 1 : allRawIssues.length > 0)
   }
 }
 if (process.argv.includes('--oversize-hold-only')) {

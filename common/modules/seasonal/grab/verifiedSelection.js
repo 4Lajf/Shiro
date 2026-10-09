@@ -7,7 +7,9 @@ import { deliveryAttemptFamily } from './variety.js'
 // in anything but a proven-unusable outcome (see IN_BAND_UNUSABLE_REASONS), re-picks run
 // with the strict ceiling. So do they when the pool holds an in-band row this walk can never
 // deliver (an NZB, or a torrent without a v1 infoHash) that the picker still accepts
-// (see bandSurvivesOutsideWalk).
+// (see bandSurvivesOutsideWalk). And a narrowed re-pick that lands on the RAW /
+// non-English pass keeps the oversized tier shut unless the full-pool pick itself came from
+// that pass (see fullPoolFallbackLanguage).
 export const VERIFIED_SELECTION_VERSION = 'verified-selection-v7'
 export const MAX_DELIVERY_ATTEMPTS = 7
 
@@ -84,6 +86,15 @@ export async function selectVerifiedRelease ({ items, target, settings, initialR
   let terminalResult = null
   let unknownFallback = null
   let holdSizeBand = false
+  // Which language pass the full pool's pick came from. Every re-pick here is drawn from a
+  // narrower pool (deliverable rows minus attempted hashes), so once the English rows are
+  // gone it falls through to the RAW / non-English pass, which the full pool never reaches
+  // while it holds an accepted English row. Opening the oversized tier there would download
+  // a release the full-pool picker refuses outright (it reports no_seeders). Only when the
+  // full-pool pick itself came from that pass may a narrowed re-pick open it there. The
+  // caller's initialResult is the full-pool pick; without one, the walk's own first pick is
+  // the reference only when it saw the whole pool (no undeliverable rows), else it holds.
+  let fullPoolFallbackLanguage = initialResult ? !!(initialResult.ok && initialResult.item?.fallbackLanguage) : null
   while (attempts.length < MAX_DELIVERY_ATTEMPTS) {
     if (!result) {
       const remaining = pool.filter(item => {
@@ -111,6 +122,10 @@ export async function selectVerifiedRelease ({ items, target, settings, initialR
         }
       }
       if (holdSizeBand) pickLedger = { ...pickLedger, oversizeFallback: false }
+      const narrowed = attempts.length > 0 || undeliverable.length > 0
+      if (narrowed && fullPoolFallbackLanguage !== true && !holdSizeBand && settings?.autoGrabSize && ledger.oversizeFallback !== false) {
+        pickLedger = { ...pickLedger, fallbackLanguageOversize: false }
+      }
       try {
         result = await picker(remaining, target, settings, pickLedger)
       } catch (error) {
@@ -118,6 +133,7 @@ export async function selectVerifiedRelease ({ items, target, settings, initialR
         reason = 'picker_unavailable'
         break
       }
+      if (fullPoolFallbackLanguage == null) fullPoolFallbackLanguage = !narrowed && !!(result?.ok && result.item?.fallbackLanguage)
       if (firstResult == null) firstResult = result
     }
     if (!result?.ok || !result.item) { terminalResult = result; reason = result?.reason || 'no_acceptable_release'; break }

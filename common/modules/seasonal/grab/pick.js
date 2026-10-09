@@ -384,7 +384,9 @@ async function pickRelease (items, target, settings, ledger, seederScrapes) {
   // Murder Mystery of the Dead, Watanuki-san Chi no, kids RAW dumps, KR TV-DL: the
   // English-translated category is empty while 1_0 still has downloadable rows.
   // Approving those beats a hard miss — English still wins whenever it exists.
+  let fallbackLanguagePass = false
   if (!accepted.length) {
+    fallbackLanguagePass = true
     await collectAccepted(pool, { allowFallbackLanguage: true })
   }
 
@@ -488,6 +490,11 @@ async function pickRelease (items, target, settings, ledger, seederScrapes) {
    *   unusable (see IN_BAND_UNUSABLE_REASONS in verifiedSelection.js), and when the pool
    *   holds an in-band NZB or hashless torrent its re-picks cannot attempt but this picker
    *   still accepts (bandSurvivesOutsideWalk).
+   * - **Opt-out for the fallback-language pass.** `ledger.fallbackLanguageOversize === false`
+   *   keeps the second tier shut when the accepted set came from the RAW / non-English pass.
+   *   Verified delivery passes it on a narrowed re-pick whenever the full pool had English
+   *   rows: there the full-pool pick never reaches the RAW pass at all, so a dead English
+   *   release excluded from the re-pick must not turn an oversized RAW row into a pick.
    *
    * Every oversized row is still reported as an `over_size_band` skip with its measurement,
    * whether or not the fallback then takes one of them. A pick from the second tier carries
@@ -497,7 +504,8 @@ async function pickRelease (items, target, settings, ledger, seederScrapes) {
    * 202-seed remux above the ceiling is even considered.
    */
   const sizeCeiling = settings.autoGrabSize || ''
-  const oversizeFallback = ledger.oversizeFallback !== false
+  const oversizeFallback = ledger.oversizeFallback !== false &&
+    !(fallbackLanguagePass && ledger.fallbackLanguageOversize === false)
   let overCeiling = 0
   let sizeMinutes = null
   /** @type {any[][]} */

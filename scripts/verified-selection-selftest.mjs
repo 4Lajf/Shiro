@@ -472,3 +472,67 @@ try {
   assert.equal(throwing.reason, 'over_size_band')
 } finally { globalThis.fetch = productionFetch }
 console.log('An in-band NZB or hashless torrent the picker accepts keeps the oversized tier shut after an in-band torrent dies.')
+
+globalThis.fetch = async () => { throw new Error('No network in production fallback-language oversize regression') }
+try {
+  // Once the English in-band torrent is gone, a narrowed re-pick falls through to the RAW /
+  // non-English pass, which the full-pool picker never reaches while it holds an accepted
+  // English row (it reports no_seeders instead). The oversized tier must stay shut there, or
+  // the walk downloads a 9 GB RAW release no full-pool pick would take.
+  const sizeTarget = { anilistId: 1, nextEpisode: 1, enabled: true, titles: ['Example Saga'], rawSearchTitles: ['Example Saga'], searchQueries: [], progress: 0, latestAired: 1, behind: 0, seasonHint: 1, format: 'TV', duration: 24 }
+  const sizeSettings = { enabled: true, groups: [], trustedFirst: true, allowRemake: false, resolution: '1080', autoGrab: true, perShow: {}, autoGrabSize: 'standard', usenet: { enabled: false } }
+  const fitHash = 'f1'.repeat(20)
+  const rawHash = 'a7'.repeat(20)
+  const rawFitHash = 'a8'.repeat(20)
+  const bigHash = 'b9'.repeat(20)
+  const fit = { title: '[Fit] Example Saga - 01 (1080p)', seeders: 30, trusted: true, size: 1200e6, infoHash: fitHash }
+  const rawBig = { title: '[Ohys-Raws] Example Saga - 01 (BS11 1920x1080 x264 AAC)', seeders: 40, trusted: true, size: 9000e6, infoHash: rawHash, fallbackLanguage: true, languageLabel: 'RAW' }
+  const rawFit = { title: '[Ohys-Raws] Example Saga - 01 (TX 1920x1080 x264 AAC)', seeders: 20, trusted: true, size: 1100e6, infoHash: rawFitHash, fallbackLanguage: true, languageLabel: 'RAW' }
+  const big = { title: '[Big] Example Saga - 01 (1080p)', seeders: 40, trusted: true, size: 9000e6, infoHash: bigHash }
+  const deadOn = deadHashes => async item => deadHashes.includes(item.infoHash)
+    ? inspected('verified', { seederScrape: await fetchSeederScrape([item.infoHash], { fetchImpl: mockTracker(item.infoHash, 0) }) })
+    : inspected('verified')
+  const walk = async (rows, deadHashes, { withInitial = true } = {}) => {
+    const items = rows.map(row => ({ ...row }))
+    const initialResult = withInitial ? await pickAcceptableRelease(items.map(row => ({ ...row })), sizeTarget, sizeSettings, {}) : undefined
+    const order = []
+    const inspect = deadOn(deadHashes)
+    const result = await selectVerifiedRelease({ items, target: sizeTarget, settings: sizeSettings, initialResult, ledger: {},
+      inspectCandidate: async item => { order.push(item.infoHash); return inspect(item) } })
+    return { order, result, initialResult }
+  }
+  // The picker itself: the opt-out shuts the tier only on the fallback-language pass.
+  const rawOnly = await pickAcceptableRelease([{ ...rawBig }], sizeTarget, sizeSettings, { fallbackLanguageOversize: false })
+  assert.equal(rawOnly.ok, false)
+  assert.equal(rawOnly.reason, 'over_size_band')
+  assert.ok((await pickAcceptableRelease([{ ...rawBig }], sizeTarget, sizeSettings, {})).pick.sizeFallback)
+  assert.ok((await pickAcceptableRelease([{ ...big }], sizeTarget, sizeSettings, { fallbackLanguageOversize: false })).pick.sizeFallback,
+    'the English pass is untouched by the fallback-language opt-out')
+  // The review repro, with and without the caller's full-pool pick.
+  for (const withInitial of [true, false]) {
+    const { order, result, initialResult } = await walk([fit, rawBig], [fitHash], { withInitial })
+    if (initialResult) assert.ok(initialResult.item.infoHash === fitHash && !initialResult.pick.sizeFallback)
+    assert.deepEqual(order, [fitHash], `withInitial=${withInitial}: the oversized RAW release is never inspected`)
+    assert.deepEqual(result.attempts.map(a => a.reason), ['dead_swarm'])
+    assert.equal(result.ok, false)
+    assert.equal(result.reason, 'over_size_band')
+  }
+  const fullPool = await pickAcceptableRelease([{ ...fit, seeders: 0 }, { ...rawBig }], sizeTarget, sizeSettings, {})
+  assert.equal(fullPool.reason, 'no_seeders', 'the full-pool picker never reaches the RAW pass')
+  // Unchanged: an in-band RAW row after the English one dies, and an oversized English row.
+  const rawInBand = await walk([fit, rawFit, rawBig], [fitHash])
+  assert.deepEqual(rawInBand.order, [fitHash, rawFitHash])
+  assert.ok(rawInBand.result.ok && !rawInBand.result.result.pick.sizeFallback)
+  const english = await walk([fit, rawBig, big], [fitHash])
+  assert.deepEqual(english.order, [fitHash, bigHash], 'an oversized English row still opens the tier on the English pass')
+  assert.ok(english.result.ok && english.result.result.pick.sizeFallback)
+  // An all-RAW pool: the full-pool pick came from the RAW pass, so the tier opens there.
+  for (const withInitial of [true, false]) {
+    const allRaw = await walk([rawFit, rawBig], [rawFitHash], { withInitial })
+    assert.deepEqual(allRaw.order, [rawFitHash, rawHash], `withInitial=${withInitial}: all-RAW pool opens the tier`)
+    assert.ok(allRaw.result.ok && allRaw.result.result.pick.sizeFallback)
+  }
+  const rawOversizeOnly = await walk([rawBig], [], { withInitial: false })
+  assert.ok(rawOversizeOnly.result.ok && rawOversizeOnly.result.result.pick.sizeFallback, 'a walk that sees the whole pool takes it as the picker does')
+} finally { globalThis.fetch = productionFetch }
+console.log('A narrowed re-pick on the RAW pass keeps the oversized tier shut when the full pool held an English release.')

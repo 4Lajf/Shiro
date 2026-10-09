@@ -3024,7 +3024,7 @@ function stablePickerEvidence (value) {
  * to establish either isolation boundary is evidence we cannot certify, not permission to
  * fall back to stored picker output.
  */
-async function replayStrictPicker (candidatePool, target, selection, cacheEvidence, seederReceipts = null, deliveryAttemptedFamilies = null, validatedReplay = null, oversizeFallback = false) {
+async function replayStrictPicker (candidatePool, target, selection, cacheEvidence, seederReceipts = null, deliveryAttemptedFamilies = null, validatedReplay = null, oversizeFallback = false, fallbackLanguageOversize = true) {
   if (!Array.isArray(candidatePool) || !isRecord(target) || (selection != null && !isRecord(selection)) ||
       !isRecord(cacheEvidence) || !isRecord(cacheEvidence.relationsArtifact) ||
       !isRecord(cacheEvidence.curatedSizeSnapshot)) {
@@ -3032,7 +3032,8 @@ async function replayStrictPicker (candidatePool, target, selection, cacheEviden
   }
   const replayKey = jsonSha256([candidatePool, target, cacheEvidence, seederReceipts,
     deliveryAttemptedFamilies && Object.keys(deliveryAttemptedFamilies).length ? deliveryAttemptedFamilies : null,
-    ...(oversizeFallback ? ['oversizeFallback'] : [])])
+    ...(oversizeFallback ? ['oversizeFallback'] : []),
+    ...(oversizeFallback && !fallbackLanguageOversize ? ['fallbackLanguageOversize:false'] : [])])
   // Only the already independently replayed first pick of this same row can be reused.
   // The full inputs, including tracker receipts and fallback-family state, must match.
   if (selection == null && replayKey && validatedReplay?.kind === 'ok' && validatedReplay.replayKey === replayKey && validatedReplay.result) {
@@ -3119,6 +3120,7 @@ async function replayStrictPicker (candidatePool, target, selection, cacheEviden
       // The profile, not the current code default, decides: historical profiles were
       // recorded under the strict size refusal and must replay under it.
       oversizeFallback: !!oversizeFallback,
+      ...(fallbackLanguageOversize ? {} : { fallbackLanguageOversize: false }),
       ...(deliveryAttemptedFamilies && Object.keys(deliveryAttemptedFamilies).length ? { deliveryAttemptedFamilies } : {}),
       ...(seederReceipts === null ? {} : { scrapeSeeders: async hashes => {
         try {
@@ -3300,6 +3302,10 @@ async function replayVerifiedDeliverySelection (selection, replay, target, cache
   const inBandUnusable = ['dead_swarm', 'contradicted_delivery', 'unsafe_torrent']
   let holdSizeBand = false
   const repickOversize = () => oversizeFallback && !holdSizeBand
+  // Mirrors fullPoolFallbackLanguage: attempt 0 is the full-pool pick. A later re-pick (in-loop
+  // and terminal) that lands on the RAW / non-English pass may open the oversized tier only
+  // when that full-pool pick itself came from that pass.
+  let fullPoolFallbackLanguage = false
   // Mirrors bandSurvivesOutsideWalk: re-picks see only deliverable rows, so before the first
   // re-pick that may open the oversized tier, the strict picker is asked whether a row the
   // walk can never attempt (NZB, hashless torrent) is an in-band survivor. Those rows carry
@@ -3343,9 +3349,11 @@ async function replayVerifiedDeliverySelection (selection, replay, target, cache
       if (probeIssues.length) return probeIssues
     }
     const picker = await replayStrictPicker(remaining, target, null, cacheEvidence,
-      profile.seederScrapes ? attempt.pick?.seederScrapes || [] : null, attemptedFamilies, index === 0 ? validatedInitialPicker : null, repickOversize())
+      profile.seederScrapes ? attempt.pick?.seederScrapes || [] : null, attemptedFamilies, index === 0 ? validatedInitialPicker : null, repickOversize(),
+      index === 0 || fullPoolFallbackLanguage)
     if (picker.kind !== 'ok') return picker.issues
     const result = picker.result
+    if (index === 0) fullPoolFallbackLanguage = !!(result.ok && result.item?.fallbackLanguage)
     if (!result.ok || !selectedPoolCandidateMatches(result.item, original) ||
         !sameJson(result.pick?.winner, attempt.pick?.winner) ||
         !sameJson(stablePickerEvidence(result.skips || []), stablePickerEvidence(attempt.skips || []))) return ['delivery_repick_mismatch']
@@ -3419,7 +3427,8 @@ async function replayVerifiedDeliverySelection (selection, replay, target, cache
   const probeIssues = await probeUndeliverable()
   if (probeIssues.length) return probeIssues
   const next = await replayStrictPicker(remaining, target, null, cacheEvidence,
-    profile.seederScrapes ? ledger.terminalPick?.seederScrapes || [] : null, attemptedFamilies, null, repickOversize())
+    profile.seederScrapes ? ledger.terminalPick?.seederScrapes || [] : null, attemptedFamilies, null, repickOversize(),
+    fullPoolFallbackLanguage)
   if (next.kind !== 'ok') return next.issues
   if (profile.seederScrapes && !sameJson(next.result.pick ?? null, ledger.terminalPick)) return ['delivery_terminal_pick_mismatch']
   if (next.result.ok) return ['delivery_attempt_omitted']
