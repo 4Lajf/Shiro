@@ -691,14 +691,26 @@ export function compareWithSortEngine (a, b, opts = {}) {
 
   let sa = computeRankScore(a, scoreOpts)
   let sb = computeRankScore(b, scoreOpts)
-  // AutoGrab's oversized near-smallest band: the band has already judged size — every row in
-  // it overshoots the ceiling by about as much as the smallest live release — so the
-  // size-efficiency term must not argue it again. Left in, its 1.8 / 3 GiB step boundaries
-  // decided between a 7-seed 1.6 GB release and a 300-seed 2 GB one, which is raw size by
-  // another name. Both rows in the band or neither, so the order stays transitive.
+  // AutoGrab's oversized near-smallest band: inside it only health and quality may buy a
+  // larger file, so three score terms that are neither are netted out (both rows in the band
+  // or neither, so the order stays transitive):
+  //
+  // - Size efficiency. The band has already judged size — every row in it overshoots the
+  //   ceiling by about as much as the smallest live release — and left in, its 1.8 / 3 GiB
+  //   step boundaries decided between a 7-seed 1.6 GB release and a 300-seed 2 GB one, which
+  //   is raw size by another name.
+  // - The pool-level `superseded` mark. It keys every row of a group on the resolved episode,
+  //   so a v2 the group published of *anything* in the pool — a dead or 108 GB season pack —
+  //   sank its unrelated live single by 120 points and handed the band to a thinner,
+  //   untrusted release. The oversized tier's own revision key (`revisedAway`, same group and
+  //   same stated episode) already ran in the prelude, for the same reason it replaced this
+  //   mark there.
+  // - Freshness. An upload's age is neither health nor quality, yet its 5 points outweighed
+  //   the 4 between a 7-seed and a 60-seed swarm, and with the live clock the pick for a
+  //   fixed pool changed as uploads aged past a threshold.
   if (opts.oversizeSmallestFirst && a?.oversizeNearSmallest === true && b?.oversizeNearSmallest === true) {
-    sa -= sizeEfficiencyPoints(a, engine.weights, opts.target)
-    sb -= sizeEfficiencyPoints(b, engine.weights, opts.target)
+    sa -= nearSmallestNeutralPoints(a, engine.weights, opts.target)
+    sb -= nearSmallestNeutralPoints(b, engine.weights, opts.target)
   }
   // Usenet has no swarm, so seed health cannot be compared across delivery kinds — the
   // same reason `seedersDelta` refuses to. Netting it out keeps equal-quality rows tied,
@@ -981,6 +993,24 @@ export function sizeEfficiencyPoints (result, weights = DEFAULT_ADVANCED_WEIGHTS
   else if (perEpisode <= 6 * GIB * scale) base = -2
   else base = -4
   return Math.round(base * weight)
+}
+
+/**
+ * The score terms AutoGrab's oversized near-smallest band does not let decide: size
+ * efficiency, the pool-level superseded penalty and freshness. Exactly the points
+ * `formatScoreBreakdown` adds for them, so netting them out leaves seed health, trust,
+ * curation, the preferred group and encode quality.
+ * @param {any} result
+ * @param {any} [weights]
+ * @param {any} [target]
+ * @returns {number}
+ */
+function nearSmallestNeutralPoints (result, weights = DEFAULT_ADVANCED_WEIGHTS, target = null) {
+  const w = weights || DEFAULT_ADVANCED_WEIGHTS
+  const superseded = result?.superseded ? (Number(w.supersededPenalty) || DEFAULT_ADVANCED_WEIGHTS.supersededPenalty) : 0
+  const freshCap = Number(w.freshness) || DEFAULT_ADVANCED_WEIGHTS.freshness
+  const fresh = freshnessPoints(result?.date ?? result?.pubDate, freshCap, target?.rankingNow)
+  return sizeEfficiencyPoints(result, w, target) + superseded + fresh
 }
 
 export function seedHealthPoints (result, weights = DEFAULT_ADVANCED_WEIGHTS) {

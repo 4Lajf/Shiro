@@ -240,7 +240,11 @@ for (const forbidden of [
 }
 // Above the size ceiling is the one gate with a second tier: once the in-band row is measured
 // dead, the live oversized row is taken (smallest first) and says so; strict callers still refuse.
-const oversizedLow = { ...low, size: '20 GiB' }
+// Above the ceiling the 6-seeder floor is a gate: the same row with 5 seeders is refused.
+const thinOversized = await pickRungs([high, { ...low, size: '20 GiB' }])
+assert.equal(thinOversized.result.ok, false, 'A below-floor oversized row is never taken')
+assert.equal(thinOversized.result.pick.belowSeederFloor, 1)
+const oversizedLow = { ...low, size: '20 GiB', seeders: 9 }
 const sizeFallback = await pickRungs([high, oversizedLow])
 assert.equal(sizeFallback.result.item?.infoHash, h2, 'A dead in-band rung falls through to the live oversized tier')
 assert.equal(sizeFallback.calls, 1, 'The in-band rung is measured before an oversized row is considered')

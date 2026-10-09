@@ -542,8 +542,7 @@ try {
   // Nothing fits the ceiling. The oversized tier takes a slightly larger release with a far
   // healthier swarm over the smallest one; every re-pick re-measures the band over the rows
   // still alive, and a release measured dead (in the pool, or by the walk's own inspection)
-  // is never picked again. Below-floor rows are reached only once every floor-passing row
-  // has been tried.
+  // is never picked again. A release measured below the seeder floor is never picked at all.
   const sizeTarget = { anilistId: 1, nextEpisode: 1, enabled: true, titles: ['Example Saga'], rawSearchTitles: ['Example Saga'], searchQueries: [], progress: 0, latestAired: 1, behind: 0, seasonHint: 1, format: 'TV', duration: 24 }
   const sizeSettings = { enabled: true, groups: [], trustedFirst: true, allowRemake: false, resolution: '1080', autoGrab: true, perShow: {}, allowUntrustedDownloads: true, autoGrabSize: 'standard' }
   const row = (group, hashByte, seeders, size) => ({ title: `[${group}] Example Saga - 01 (1080p)`, seeders, trusted: true, size, infoHash: hashByte.repeat(20) })
@@ -581,18 +580,19 @@ try {
   const both = await walk({ [near.infoHash]: 'dead', [small.infoHash]: 'contradicted' })
   assert.deepEqual(both.order, [near.infoHash, small.infoHash, far.infoHash])
   assert.equal(both.result.result.item.infoHash, far.infoHash)
-  // Every floor-passing row fails: only then is the thin swarm tried, and the measured-dead
-  // row never is.
+  // Every floor-passing row fails: the walk ends there. Neither the thin swarm nor the
+  // measured-dead row is ever tried.
   const exhausted = await walk({ [near.infoHash]: 'dead', [small.infoHash]: 'contradicted', [far.infoHash]: 'contradicted' })
-  assert.deepEqual(exhausted.order, [near.infoHash, small.infoHash, far.infoHash, thin.infoHash])
+  assert.deepEqual(exhausted.order, [near.infoHash, small.infoHash, far.infoHash])
+  assert.equal(exhausted.result.ok, false)
+  assert.equal(exhausted.result.reason, 'no_seeders')
+  assert.equal(exhausted.result.terminalResult.pick.belowSeederFloor, 1)
   for (const outcome of [first, deadNear, both, exhausted]) {
     assert.ok(!outcome.order.includes(dead.infoHash), 'a release measured dead in the pool is never inspected')
+    assert.ok(!outcome.order.includes(thin.infoHash), 'a release measured below the seeder floor is never inspected')
     assert.ok(outcome.result.attempts.every(a => a.result.pick.sizeFallback), 'every attempt came from the oversized tier')
-    assert.ok(outcome.result.attempts.every(a => !a.result.pick.ranked.some(r => r.hash === dead.infoHash)))
-  }
-  for (const outcome of [first, deadNear, both]) {
-    assert.ok(outcome.result.attempts.every(a => !a.result.pick.ranked.some(r => r.hash === thin.infoHash)),
-      'a below-floor release is not even ranked while a floor-passing one survives')
+    assert.ok(outcome.result.attempts.every(a => !a.result.pick.ranked.some(r => r.hash === dead.infoHash || r.hash === thin.infoHash)),
+      'neither is even ranked')
   }
 } finally { globalThis.fetch = productionFetch }
 console.log('The oversized tier prefers a healthier near-smallest release, and re-picks never return to a dead one.')

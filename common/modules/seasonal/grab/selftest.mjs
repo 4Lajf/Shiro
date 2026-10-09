@@ -10581,6 +10581,109 @@ await okAsync('the oversize near-smallest band breaks every tie deterministicall
   assert.deepEqual([...seen], [['b', 'a', 'c'].map(c => c.repeat(40)).join(',')], 'one order, whatever the arrival order')
 })
 
+await okAsync('the oversize near-smallest band: a pool-level v2 elsewhere never sinks a healthier smallest release', async () => {
+  // The pool-level `superseded` mark keys a group's rows on the resolved episode, so a v2
+  // the group published of anything — here a 108 GB season pack — marks its unrelated
+  // single too. Inside the band only health and quality may decide; the oversized tier's
+  // own revision key (same stated episode) already ran in the prelude.
+  const MB = 1000 * 1000
+  const target = tgt({ nextEpisode: 4, latestAired: 12, episodes: 12, titles: ['Some Show'] })
+  const cfg = settings({ autoGrabSize: 'standard', groups: [], allowUntrustedDownloads: true })
+  const single = nyaa({ title: '[Grp] Some Show - 04 [1080p]', infoHash: 'a'.repeat(40), seeders: 300, trusted: true, size: 2000 * MB })
+  const thinner = nyaa({ title: '[Oth] Some Show - 04 [1080p]', infoHash: 'c'.repeat(40), seeders: 7, trusted: false, size: 2400 * MB })
+  for (const packSeeders of [300, 0]) {
+    const packV2 = nyaa({ title: '[Grp] Some Show (01-12) v2 [1080p]', infoHash: 'b'.repeat(40), seeders: packSeeders, trusted: true, size: 12 * 9000 * MB })
+    for (const pool of [[single, packV2, thinner], [thinner, packV2, single], [packV2, thinner, single]]) {
+      const res = await pickAcceptableRelease(pool.map(row => ({ ...row })), target, cfg, {})
+      assert.equal(res.ok, true, res.reason)
+      assert.equal(res.item.infoHash, single.infoHash, `pack v2 with ${packSeeders} seeders: the healthy smallest single must win, got ${res.item.title}`)
+      assert.equal(res.pick.sizeFallback.chosenRatioToSmallest, 1)
+    }
+  }
+  // Equal health and trust: a group's 04v2 single (outside the band) marks its own season
+  // pack; the pack is still the smallest release and nothing else is clearly better.
+  const pack = nyaa({ title: '[Grp] Some Show (01-12) [1080p]', infoHash: 'd'.repeat(40), seeders: 40, size: 24000 * MB })
+  const v2 = nyaa({ title: '[Grp] Some Show - 04v2 [1080p]', infoHash: 'e'.repeat(40), seeders: 40, size: 9000 * MB })
+  const other = nyaa({ title: '[Oth] Some Show - 04 [1080p]', infoHash: 'f'.repeat(40), seeders: 40, size: 2300 * MB })
+  for (const pool of [[pack, v2, other], [other, v2, pack]]) {
+    const res = await pickAcceptableRelease(pool.map(row => ({ ...row })), target, cfg, {})
+    assert.equal(res.item.infoHash, pack.infoHash, `an unrelated v2 must not hand the band to a larger release, got ${res.item.title}`)
+  }
+})
+
+await okAsync('the oversize near-smallest band: a newer upload is not health — it never beats a healthier smallest release', async () => {
+  const MB = 1000 * 1000
+  const now = Date.parse('2026-10-09T12:00:00Z')
+  const target = tgt({ nextEpisode: 4, latestAired: 12, episodes: 12, titles: ['Some Show'], rankingNow: now })
+  const cfg = settings({ autoGrabSize: 'standard', groups: [], allowUntrustedDownloads: true })
+  const old = new Date(now - 500 * 86400000).toISOString()
+  const healthy = nyaa({ title: '[Grp] Some Show - 04 [1080p]', infoHash: 'a'.repeat(40), seeders: 60, trusted: true, size: 2000 * MB, pubDate: old, date: old })
+  for (const days of [2, 30, 100, 300]) {
+    const fresh = new Date(now - days * 86400000).toISOString()
+    const newer = nyaa({ title: '[Oth] Some Show - 04 [1080p]', infoHash: 'c'.repeat(40), seeders: 7, trusted: true, size: 2450 * MB, pubDate: fresh, date: fresh })
+    for (const pool of [[healthy, newer], [newer, healthy]]) {
+      const res = await pickAcceptableRelease(pool.map(row => ({ ...row })), target, cfg, {})
+      assert.equal(res.item.infoHash, healthy.infoHash, `${days}-day-old thinner upload must lose, got ${res.item.title}`)
+    }
+    // The age gap alone, at equal health: still the smaller release.
+    const peer = { ...newer, seeders: 60 }
+    for (const pool of [[healthy, peer], [peer, healthy]]) {
+      const res = await pickAcceptableRelease(pool.map(row => ({ ...row })), target, cfg, {})
+      assert.equal(res.item.infoHash, healthy.infoHash, `${days}-day-old equal peer must not buy a larger file, got ${res.item.title}`)
+    }
+  }
+})
+
+await okAsync('the oversize tier never takes a release measured below the seeder floor', async () => {
+  // In band the 6-seeder floor is a preference; above the size it is a gate. A thin swarm
+  // above the user's size is never downloaded, whether the listing or the picker's own
+  // scrape measured it, and whatever else in the tier failed.
+  const MB = 1000 * 1000
+  const target = tgt({ nextEpisode: 4, latestAired: 12, titles: ['Some Show'] })
+  const cfg = settings({ autoGrabSize: 'standard', groups: [], allowUntrustedDownloads: true })
+  const thinA = nyaa({ title: '[ThinA] Some Show - 04 [1080p]', infoHash: 'a'.repeat(40), seeders: 2, size: 1600 * MB, trusted: true, seadex: true, seadexBest: true })
+  const thinB = nyaa({ title: '[ThinB] Some Show - 04 [1080p]', infoHash: 'b'.repeat(40), seeders: 5, size: 1700 * MB })
+  const onlyThin = await pickAcceptableRelease([{ ...thinA }, { ...thinB }], target, cfg, {})
+  assert.equal(onlyThin.ok, false, `a below-floor oversized release was taken: ${onlyThin.item?.title}`)
+  assert.equal(onlyThin.reason, 'no_seeders')
+  assert.equal(onlyThin.pick.belowSeederFloor, 2)
+  assert.equal(onlyThin.skips.filter(row => row.reason === 'over_size_band').length, 2, 'each oversized row is still reported')
+  // The in-band tier is unchanged: a lone thin in-band release is still taken.
+  const thinInBand = nyaa({ title: '[ThinC] Some Show - 04 [1080p]', infoHash: 'c'.repeat(40), seeders: 2, size: 1200 * MB })
+  const inBand = await pickAcceptableRelease([{ ...thinInBand }, { ...thinA }], target, cfg, {})
+  assert.equal(inBand.ok, true, inBand.reason)
+  assert.equal(inBand.item.infoHash, thinInBand.infoHash)
+  assert.equal(inBand.pick.sizeFallback, undefined)
+  // Measured by the picker's own scrape: 3 seeders is dropped, 9 is kept.
+  const { fetchSeederScrape } = await import('./seederScrape.js')
+  const hThin = '41'.repeat(20)
+  const hOk = '42'.repeat(20)
+  const counts = { [hThin]: 3, [hOk]: 9 }
+  const body = rows => Buffer.concat([Buffer.from('d5:filesd'), ...rows.flatMap(([hash, count]) => [
+    Buffer.from('20:'), Buffer.from(hash, 'hex'), Buffer.from(`d8:completei${count}ee`)
+  ]), Buffer.from('ee')])
+  const scrapeSeeders = async hashes => fetchSeederScrape(hashes, { fetchImpl: async url => {
+    const response = new Response(body(hashes.map(hash => [hash, counts[hash]])))
+    Object.defineProperty(response, 'url', { value: url })
+    return response
+  } })
+  const scrapedThin = nyaa({ title: '[Thin] Some Show - 04 [1080p]', infoHash: hThin, seeders: null, size: 1600 * MB, host: 'nyaa', trusted: true })
+  const scrapedOk = nyaa({ title: '[Ok] Some Show - 04 [1080p]', infoHash: hOk, seeders: null, size: 3000 * MB, host: 'nyaa' })
+  for (const pool of [[scrapedThin, scrapedOk], [scrapedOk, scrapedThin]]) {
+    const res = await pickAcceptableRelease(pool.map(row => ({ ...row })), target, cfg, { scrapeSeeders })
+    assert.equal(res.ok, true, res.reason)
+    assert.equal(res.item.infoHash, hOk)
+    assert.equal(res.pick.sizeFallback.smallestBytesPerEpisode, 3000 * MB, 'a below-floor row does not anchor the band')
+    assert.ok(res.pick.ranked.every(row => row.hash !== hThin))
+  }
+  const scrapedOnlyThin = await pickAcceptableRelease([{ ...scrapedThin }], target, cfg, { scrapeSeeders })
+  assert.equal(scrapedOnlyThin.ok, false)
+  // A counted thin row does not stand in for an unmeasured one that still needs a count.
+  const mixed = await pickAcceptableRelease([{ ...thinA }, { ...scrapedOk }], target, cfg, { scrapeSeeders })
+  assert.equal(mixed.ok, true, mixed.reason)
+  assert.equal(mixed.item.infoHash, hOk)
+})
+
 await okAsync('AutoGrab refuses a raw disc dump even when it scores first', async () => {
   // The residual §2 named after the untagged-is-AVC fix: when ranked #1 is a BDMV/ISO dump,
   // the modal pushes it down the head but AutoGrab used to take it. Gate on isIdentifiable

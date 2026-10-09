@@ -64,6 +64,28 @@ const RANKED_EXPLAIN_ROWS = 8
 export const OVERSIZE_NEAR_SMALLEST_RATIO = 1.25
 
 /**
+ * AutoGrab's seeder floor. In the in-band tier it is a preference (a thin swarm is taken
+ * only when nothing counted at or above it survives). In the oversized tier it is a hard
+ * gate: see `belowOversizeFloor`.
+ */
+const AUTOGRAB_MIN_SEEDERS = 6
+
+/**
+ * An oversized row whose swarm was *measured* below the floor — by the listing or by the
+ * picker's own scrape. The oversized tier exists to download something rather than nothing,
+ * and a 1-5 seeder release above the user's size is the worst of both: more bytes than they
+ * asked for, from a swarm that may never finish them. Unmeasured rows are not below the floor
+ * (nothing was measured); they stay behind every counted one, exactly as in band. Usenet has
+ * no swarm and never reaches this tier.
+ * @param {any} c
+ */
+function belowOversizeFloor (c) {
+  if (c?.kind === 'nzb' || c?.seeders == null) return false
+  const n = Number(c.seeders) || 0
+  return n > 0 && n < AUTOGRAB_MIN_SEEDERS
+}
+
+/**
  * Foreign / RAW rows that still resolve to this target.
  *
  * Prefer English when it exists. When the English-translated category is empty,
@@ -479,9 +501,10 @@ async function pickRelease (items, target, settings, ledger, seederScrapes) {
    * is a preference, not a reason to download nothing; when it cannot be met, a release that
    * overshoots it least is the one that honours it best — provided it will actually finish.
    *
-   * Health inside the second tier is the same machinery as in the first: rows measured dead
-   * are gone before the tiers are built, unmeasured ones are scraped per tier and dropped on
-   * a zero, and the 6-seeder floor below runs on the tier that survived. Only then is the
+   * Health inside the second tier is stricter than in the first: rows measured dead are gone
+   * before the tiers are built, unmeasured ones are scraped per tier and dropped on a zero,
+   * and a row measured below the 6-seeder floor leaves the tier outright
+   * (`belowOversizeFloor`) — in band the floor is only a preference. Only then is the
    * near-smallest band measured (`markOversizeNearSmallest`): rows within
    * OVERSIZE_NEAR_SMALLEST_RATIO of the smallest survivor rank by the shared comparator
    * (seed health, trust, SeaDex, encode quality) instead of raw size; rows above it follow,
@@ -583,7 +606,21 @@ async function pickRelease (items, target, settings, ledger, seederScrapes) {
   let resolutionFallback = false
   let resolutionUsed = preferredRes
   let scrapedDead = 0
+  let belowSeederFloor = 0
   let sizeFallbackUsed = false
+  // Oversized tier only: measured below-floor rows leave the tier, before the scrape (so a
+  // counted thin row does not stand in for the unmeasured ones that still need a count) and
+  // after it (a scrape can return 1-5 too). They are never picked and never anchor the
+  // near-smallest band; the in-band tier keeps its floor as a preference, unchanged.
+  const dropBelowFloor = (tier) => {
+    if (tier !== oversizeTier) return
+    const thin = accepted.filter(belowOversizeFloor)
+    if (!thin.length) return
+    belowSeederFloor += thin.length
+    const kept = accepted.filter(c => !belowOversizeFloor(c))
+    accepted.length = 0
+    accepted.push(...kept)
+  }
   for (const tier of tiers) {
     const eligible = tier.slice()
     const rungs = preferredRes
@@ -602,8 +639,9 @@ async function pickRelease (items, target, settings, ledger, seederScrapes) {
       accepted.push(...rung.rows)
       resolutionUsed = rung.step
       resolutionFallback = rung.step !== preferredRes
+      dropBelowFloor(tier)
       // A counted live preferred rung wins without scraping other resolutions.
-      if (poolNeedsSeederScrape(accepted)) {
+      if (accepted.length && poolNeedsSeederScrape(accepted)) {
         seederScrapes.push(...await applyScrapedSeeders(accepted, preferredRes, sortEngine, ledger.scrapeSeeders))
         const deadAfter = accepted.filter(c => aliveRank(c) === 0)
         scrapedDead += deadAfter.length
@@ -624,6 +662,7 @@ async function pickRelease (items, target, settings, ledger, seederScrapes) {
         const liveAfter = accepted.filter(c => aliveRank(c) > 0)
         accepted.length = 0
         accepted.push(...liveAfter)
+        dropBelowFloor(tier)
       }
       if (accepted.length) break
     }
@@ -642,7 +681,8 @@ async function pickRelease (items, target, settings, ledger, seederScrapes) {
         attempts,
         deadOnly: dead.length + scrapedDead,
         // Only when the oversized tier was actually tried, so the strict shape is unchanged.
-        ...(oversizeTier ? { overCeiling } : {})
+        ...(oversizeTier ? { overCeiling } : {}),
+        ...(belowSeederFloor ? { belowSeederFloor } : {})
       })
     }
   }
@@ -662,7 +702,6 @@ async function pickRelease (items, target, settings, ledger, seederScrapes) {
    * 1080p row is not discarded in favour of a fat 2160p peer, and a huge counted remux
    * cannot occupy the 6+ slot then vanish at the ceiling.
    */
-  const AUTOGRAB_MIN_SEEDERS = 6
   const unmeasured = (c) => c?.seeders == null
   const measuredStrong = accepted.filter(
     (c) => !unmeasured(c) && Number(c.seeders) >= AUTOGRAB_MIN_SEEDERS

@@ -187,8 +187,10 @@ scrapes dead) AutoGrab takes the smallest oversized torrent by bytes per
 episode that passes every identity and policy check — or, among rows within
 1.25x of that smallest live release (the near-smallest band), the one the
 shared comparator ranks best on seed health, trust, SeaDex and encode quality.
-Rows above the band follow smallest first; dead and below-floor rows are gone
-before the band is measured, and identity still ranks above it. NZB rows are never
+Upload age, the pool-level superseded mark and size efficiency do not score
+inside the band. Rows above the band follow smallest first. Measured-dead rows
+and rows measured below the 6-seeder floor never enter the oversized tier (in
+band the floor stays a preference), and identity still ranks above the band. NZB rows are never
 eligible above the ceiling. This ships as `verified-selection-v7` under the
 runner profile `all_content_verified_selection_v8`; v2–v7 probes still replay
 with the strict refusal (`oversizeFallback:false`), as do `hasAcceptableRelease`
