@@ -94,8 +94,17 @@ function receipt (hashes, { minutes = 1, status = 'fetched', version = 'seeder-s
   }
 }
 
-function deadSwarmProbe ({ receipts, attempts, skips } = {}) {
-  return noPickProbe('no_seeders', {
+/** A strict candidate pool row, as `strictCandidatePool` records it. */
+const poolRow = (hash, title = `[G${String(hash).slice(0, 1)}] Synthetic Show - 01 [1080p].mkv`, extra = {}) =>
+  ({ title, infoHash: hash, infoHashV1: hash, host: 'nyaa', kind: 'torrent', fallbackLanguage: false, ...extra })
+
+function withPool (probe, rows) {
+  probe.strictReplay = { cascade: { candidatePool: rows } }
+  return probe
+}
+
+function deadSwarmProbe ({ receipts, attempts, skips, pool } = {}) {
+  return withPool(noPickProbe('no_seeders', {
     skips: skips || [
       { reason: 'no_seeders', hash: H('b') },
       { reason: 'no_seeders', hash: H('c') },
@@ -104,7 +113,7 @@ function deadSwarmProbe ({ receipts, attempts, skips } = {}) {
     ],
     pick: { attempts: [], deadOnly: 2, seederScrapes: receipts || [receipt([H('b'), H('c')])] },
     ...(attempts ? { deliverySelection: { attempts, reason: 'no_seeders' } } : {})
-  })
+  }), pool || [poolRow(H('b')), poolRow(H('c')), poolRow(H('d'))])
 }
 
 const verdictOf = probe => classifyProbeGates(probe).verdict
@@ -201,8 +210,63 @@ check('RELEASING is reachable like any other airing status', () => {
 
 check('every accepted candidate freshly measured dead by receipt is UNREACHABLE no seeders', () => {
   const probe = deadSwarmProbe()
-  assert.equal(noSeedersFreshlyMeasuredDead(probe.productionSelection, probe.probedAt), true)
+  assert.equal(noSeedersFreshlyMeasuredDead(probe.productionSelection, probe.probedAt,
+    { candidatePool: probe.strictReplay.cascade.candidatePool }), true)
   assert.deepEqual([verdictOf(probe).state, verdictOf(probe).reason], [STATE.UNREACHABLE, 'no_seeders'])
+})
+
+check('Finding r2: without the candidate pool, "every candidate is dead" is unproven', () => {
+  const probe = deadSwarmProbe()
+  delete probe.strictReplay
+  assert.equal(noSeedersFreshlyMeasuredDead(probe.productionSelection, probe.probedAt), false)
+  for (const v of [verdictOf(probe), reportRowVerdict({ delta: { noSelection: 1 }, probe })]) {
+    assert.deepEqual([v.state, v.reason], [STATE.NOT_PASS, 'no_seeders_unconfirmed'])
+  }
+  assert.equal(verdictOf(deadSwarmProbe({ pool: [] })).state, STATE.NOT_PASS)
+})
+
+check('Finding r2: a pool row the picker never evaluated (RAW behind a dead English copy) keeps the entry reachable', () => {
+  // The fallback-language pass runs only when the English pass accepted nothing, before
+  // the seeder filter; the live RAW row leaves no skip record at all.
+  const raw = poolRow(H('e'), '[Ohys-Raws] Synthetic Show - 01 (BS11 1920x1080 x264 AAC).mp4', { fallbackLanguage: true, languageLabel: 'RAW' })
+  const probe = deadSwarmProbe({ pool: [poolRow(H('b')), poolRow(H('c')), poolRow(H('d')), raw] })
+  for (const v of [verdictOf(probe), gateVerdict(classifyProbeGates(probe), probe, { final: true }),
+    reportRowVerdict({ delta: { noSelection: 1 }, probe })]) {
+    assert.deepEqual([v.state, v.reason, v.group], [STATE.NOT_PASS, 'no_seeders_unconfirmed', 'insufficient_evidence'])
+  }
+  // Same for a Usenet row dropped silently because Usenet is not pickable.
+  const nzb = poolRow('', '[G] Synthetic Show - 01 [1080p].nzb', { infoHash: '', infoHashV1: '', kind: 'nzb' })
+  assert.equal(verdictOf(deadSwarmProbe({ pool: [poolRow(H('b')), poolRow(H('c')), nzb] })).state, STATE.NOT_PASS)
+})
+
+check('Finding r2: a hashless pre-acceptance refusal accounts for exactly one pool row of that title', () => {
+  const title = '[Other] Different Show - 01 [1080p].mkv'
+  const skips = [{ reason: 'no_seeders', hash: H('b') }, { reason: 'title_mismatch', title }]
+  const receipts = [receipt([H('b')])]
+  const one = deadSwarmProbe({ skips, receipts, pool: [poolRow(H('b')), poolRow(H('f'), title)] })
+  assert.deepEqual([verdictOf(one).state, verdictOf(one).reason], [STATE.UNREACHABLE, 'no_seeders'])
+  // Two rows share the title but only one refusal was recorded: the other was never evaluated.
+  const two = deadSwarmProbe({ skips, receipts, pool: [poolRow(H('b')), poolRow(H('f'), title), poolRow(H('9'), title)] })
+  assert.equal(verdictOf(two).state, STATE.NOT_PASS)
+})
+
+check('Finding r2: malformed probe lists never throw; the verdict stays conservative', () => {
+  const bad = deadSwarmProbe()
+  bad.productionSelection.verification = { conflicts: 1 }
+  bad.productionSelection.selectedFileVerification = { verification: { conflicts: 'x' } }
+  bad.productionSelection.pick.seederScrapes = 7
+  const v = reportRowVerdict({ delta: { noSelection: 1 }, issues: 3, probe: bad })
+  assert.deepEqual([v.state, v.reason], [STATE.NOT_PASS, 'no_seeders_unconfirmed'])
+  assert.equal(verdictOf(deadSwarmProbe({ skips: 5 })).state, STATE.NOT_PASS)
+  const attemptsBad = deadSwarmProbe({ attempts: [{ decision: 'rejected', reason: 'dead_swarm', skips: 1,
+    result: { skips: true }, pick: { seederScrapes: 'x' }, selectedFileVerification: { verification: { conflicts: 2 } } }] })
+  assert.doesNotThrow(() => reportRowVerdict({ delta: { noSelection: 1 }, probe: attemptsBad }))
+  assert.doesNotThrow(() => verdictOf(attemptsBad))
+  const receiptBad = deadSwarmProbe({ receipts: [{ ...receipt([H('b'), H('c')]), requests: [{ status: 'fetched', hashes: 4 }] }] })
+  assert.equal(verdictOf(receiptBad).state, STATE.NOT_PASS)
+  const selected = reportRowVerdict({ delta: { selected: 1, selectedFileContradicted: 1 },
+    probe: certifiedProbe(p => { p.productionSelection.verification.conflicts = 1 }) })
+  assert.deepEqual([selected.state, selected.reason], [STATE.NOT_PASS, 'files_contradicted'])
 })
 
 check('a dead swarm refused during delivery with its own receipt still counts as measured dead', () => {
@@ -210,7 +274,8 @@ check('a dead swarm refused during delivery with its own receipt still counts as
     skips: [{ reason: 'no_seeders', hash: H('c') }],
     receipts: [receipt([H('c')])],
     attempts: [{ decision: 'rejected', reason: 'dead_swarm', selected: { infoHash: H('b') },
-      selectedFileVerification: { seederScrape: receipt([H('b')]) } }]
+      selectedFileVerification: { seederScrape: receipt([H('b')]) } }],
+    pool: [poolRow(H('b')), poolRow(H('c'))]
   })
   assert.equal(verdictOf(probe).state, STATE.UNREACHABLE)
 })
@@ -246,9 +311,12 @@ check('Finding: an alive over-size candidate plus an in-band copy measured dead 
       { reason: 'over_size_band', hash: H('a'), sizePolicy: { ceiling: 'standard', band: 'remux' } },
       { reason: 'no_seeders', hash: H('b') }
     ],
-    receipts: [receipt([H('b')])]
+    receipts: [receipt([H('b')])],
+    // Every pool row is accounted for, so only the post-acceptance rule can refuse.
+    pool: [poolRow(H('a')), poolRow(H('b'))]
   })
-  assert.equal(noSeedersFreshlyMeasuredDead(probe.productionSelection, probe.probedAt), false)
+  assert.equal(noSeedersFreshlyMeasuredDead(probe.productionSelection, probe.probedAt,
+    { candidatePool: probe.strictReplay.cascade.candidatePool }), false)
   const gate = classifyProbeGates(probe)
   for (const v of [gate.verdict, gateVerdict(gate, probe, { final: true }),
     reportRowVerdict({ delta: { noSelection: 1 }, issues: [], probe })]) {
@@ -266,7 +334,8 @@ check('Finding: a multi-season batch over the ceiling plus a dead single is neve
       { reason: 'no_seeders', hash: H('c') },
       { reason: 'over_size_band', hash: H('e'), sizePolicy: { ceiling: 'standard', band: 'remux', episodesCovered: 24 } }
     ],
-    receipts: [receipt([H('c')])]
+    receipts: [receipt([H('c')])],
+    pool: [poolRow(H('c')), poolRow(H('e'))]
   })
   const v = verdictOf(probe)
   assert.deepEqual([v.state, v.group], [STATE.NOT_PASS, 'blocked_by_size'])
@@ -278,7 +347,8 @@ check('Finding: post-acceptance refusals recorded on a delivery attempt also kee
     receipts: [receipt([H('c')])],
     attempts: [{ decision: 'rejected', reason: 'dead_swarm', selected: { infoHash: H('b') },
       skips: [{ reason: 'over_size_band', hash: H('a') }],
-      selectedFileVerification: { seederScrape: receipt([H('b')]) } }]
+      selectedFileVerification: { seederScrape: receipt([H('b')]) } }],
+    pool: [poolRow(H('a')), poolRow(H('b')), poolRow(H('c'))]
   })
   assert.equal(verdictOf(probe).state, STATE.NOT_PASS)
   // A pick that recorded an over-ceiling count is the same signal without the skip list.
@@ -575,7 +645,10 @@ async function realPickerProbe (items) {
       missClass: result.reason,
       probedAt: new Date(Date.now() + 1000).toISOString(),
       productionSelection: { ok: false, reason: result.reason, selected: null, pick: result.pick, skips: result.skips,
-        deliverySelection: { attempts: [], reason: result.reason, terminalPick: null } }
+        deliverySelection: { attempts: [], reason: result.reason, terminalPick: null } },
+      // The runner records the exact picker input as the strict candidate pool.
+      strictReplay: { cascade: { candidatePool: items.map(item => ({ ...item, infoHashV1: item.infoHash,
+        kind: item.kind || 'torrent', fallbackLanguage: !!item.fallbackLanguage })) } }
     }
   }
 }
@@ -614,6 +687,24 @@ await realPickerCheck('real picker control: only the in-band copy, scraped dead 
   const { result, probe } = await realPickerProbe([inBandUnmeasured])
   assert.equal(result.reason, 'no_seeders')
   for (const v of threeVerdicts(probe)) assert.deepEqual([v.state, v.reason], [STATE.UNREACHABLE, 'no_seeders'])
+})
+
+const rawLive = { title: '[Ohys-Raws] Pipeline Show - 01 (BS11 1920x1080 x264 AAC).mp4', infoHash: H('a'), host: 'nyaa',
+  guid: 'https://nyaa.si/view/1', fallbackLanguage: true, languageLabel: 'RAW', link: 'https://nyaa.si/download/1.torrent',
+  trusted: true, seeders: 50, size: 700 * MB }
+
+await realPickerCheck('Finding r2 real picker: a live RAW release behind an English copy scraped dead is NOT PASS on every path', async () => {
+  const { result, probe } = await realPickerProbe([rawLive, inBandUnmeasured])
+  // The picker never evaluates the RAW row: the English pass accepted the dead copy.
+  assert.deepEqual([result.ok, result.reason, result.skips.map(skip => skip.reason)], [false, 'no_seeders', ['no_seeders']])
+  for (const v of threeVerdicts(probe)) {
+    assert.deepEqual([v.state, v.reason, v.group], [STATE.NOT_PASS, 'no_seeders_unconfirmed', 'insufficient_evidence'])
+  }
+})
+
+await realPickerCheck('Finding r2 real picker control: the RAW release alone is picked', async () => {
+  const { result } = await realPickerProbe([rawLive])
+  assert.equal(result.ok, true)
 })
 
 if (failures) {

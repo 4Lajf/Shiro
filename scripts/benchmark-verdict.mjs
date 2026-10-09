@@ -195,6 +195,12 @@ export function notPassVerdict (terminal, otherCodes = []) {
   return build(STATE.NOT_PASS, primary, notPassGroup(primary))
 }
 
+/**
+ * Probe rows are untrusted data: a malformed field must make the verdict conservative, never
+ * throw. Every list read from a probe goes through this.
+ */
+const asList = value => Array.isArray(value) ? value : []
+
 function receiptCoverage (receipts, probedAtMs, maxAgeMs) {
   const covered = new Set()
   for (const receipt of receipts) {
@@ -207,10 +213,10 @@ function receiptCoverage (receipts, probedAtMs, maxAgeMs) {
     if (requests) {
       for (const request of requests) {
         if (request?.status !== 'fetched') continue
-        for (const hash of request.hashes || []) covered.add(String(hash).toLowerCase())
+        for (const hash of asList(request.hashes)) covered.add(String(hash).toLowerCase())
       }
     } else if (receipt.version === 'seeder-scrape-v3' && receipt.status === 'fetched') {
-      for (const hash of receipt.hashes || []) covered.add(String(hash).toLowerCase())
+      for (const hash of asList(receipt.hashes)) covered.add(String(hash).toLowerCase())
     }
   }
   return covered
@@ -230,10 +236,10 @@ function selectionSkips (selection) {
   const delivery = selection?.deliverySelection || null
   const attempts = Array.isArray(delivery?.attempts) ? delivery.attempts : []
   return [
-    ...(selection?.skips || []),
-    ...(delivery?.terminalSkips || []),
-    ...(delivery?.terminalPick?.skips || []),
-    ...attempts.flatMap(attempt => [...(attempt?.skips || []), ...(attempt?.result?.skips || [])])
+    ...asList(selection?.skips),
+    ...asList(delivery?.terminalSkips),
+    ...asList(delivery?.terminalPick?.skips),
+    ...attempts.flatMap(attempt => [...asList(attempt?.skips), ...asList(attempt?.result?.skips)])
   ]
 }
 
@@ -247,8 +253,40 @@ function sizeRefusedAcceptedCandidate (selection) {
 }
 
 /**
+ * True when every row of the strict candidate pool left a trace in the picker: its hash is
+ * in `dead` (a measured dead swarm) or a skip record names it (by hash, else by title, one
+ * record per row). A row with no trace was never evaluated — `pickAcceptableRelease` runs
+ * the fallback-language (RAW) pass only when the English pass accepted nothing, BEFORE the
+ * seeder filter, so a dead English copy hides a live RAW release that the picker would
+ * take on its own; Usenet rows are dropped silently when Usenet is not pickable. Such a
+ * row may be alive, so "every candidate is dead" is unproven. No pool, no proof.
+ */
+function everyPoolRowAccounted (candidatePool, dead, skips) {
+  if (!Array.isArray(candidatePool) || !candidatePool.length) return false
+  const skipHashes = new Set()
+  const skipTitles = new Map()
+  for (const skip of skips) {
+    const hash = String(skip?.hash || '').trim().toLowerCase()
+    if (hash) skipHashes.add(hash)
+    else if (skip?.title) skipTitles.set(String(skip.title), (skipTitles.get(String(skip.title)) || 0) + 1)
+  }
+  for (const row of candidatePool) {
+    if (!row || typeof row !== 'object') return false
+    const hashes = [row.infoHashV1, row.infoHash].map(h => String(h || '').trim().toLowerCase()).filter(Boolean)
+    if (hashes.some(hash => dead.has(hash) || skipHashes.has(hash))) continue
+    const title = String(row.title || '')
+    const left = skipTitles.get(title) || 0
+    if (!title || left < 1) return false
+    skipTitles.set(title, left - 1)
+  }
+  return true
+}
+
+/**
  * True only when the picker stopped at `no_seeders` AND every candidate the matcher
- * accepted is a measured dead swarm with a fresh tracker receipt for its exact hash.
+ * accepted is a measured dead swarm with a fresh tracker receipt for its exact hash, AND
+ * every row of the candidate pool (`candidatePool`, the probe's
+ * `strictReplay.cascade.candidatePool`) was evaluated by the picker.
  *
  * - A listing's own zero is not a receipt; a tracker that did not answer is unknown.
  * - A delivery attempt that was not refused as a dead swarm proves some accepted
@@ -257,11 +295,14 @@ function sizeRefusedAcceptedCandidate (selection) {
  *   ceiling, raw disc, held group) is not known dead, so the entry stays reachable. A
  *   worse in-band copy measured dead must never lift an over-size entry out of the
  *   denominator.
+ * - A pool row the picker never evaluated (a RAW fallback-language row behind a dead
+ *   English copy, a skipped Usenet row) is not known dead either; without the pool the
+ *   claim is unproven.
  *
  * This is the structural check the live gate already uses for tracker finality; the
  * independent report re-decodes the raw receipt bytes.
  */
-export function noSeedersFreshlyMeasuredDead (selection, probedAt, { maxAgeMs = FRESH_SEEDER_RECEIPT_MAX_AGE_MS } = {}) {
+export function noSeedersFreshlyMeasuredDead (selection, probedAt, { maxAgeMs = FRESH_SEEDER_RECEIPT_MAX_AGE_MS, candidatePool = null } = {}) {
   if (!selection || selection.ok || normalizeReasonCode(selection.reason) !== 'no_seeders') return false
   const delivery = selection.deliverySelection || null
   const attempts = Array.isArray(delivery?.attempts) ? delivery.attempts : []
@@ -278,12 +319,13 @@ export function noSeedersFreshlyMeasuredDead (selection, probedAt, { maxAgeMs = 
     if (hash) dead.add(String(hash).toLowerCase())
   }
   if (!dead.size) return false
+  if (!everyPoolRowAccounted(candidatePool, dead, skips)) return false
   const receipts = [
-    ...(selection.pick?.seederScrapes || []),
-    ...(delivery?.terminalPick?.seederScrapes || []),
-    ...(delivery?.terminalResult?.pick?.seederScrapes || []),
+    ...asList(selection.pick?.seederScrapes),
+    ...asList(delivery?.terminalPick?.seederScrapes),
+    ...asList(delivery?.terminalResult?.pick?.seederScrapes),
     ...attempts.flatMap(attempt => [
-      ...(attempt?.pick?.seederScrapes || []),
+      ...asList(attempt?.pick?.seederScrapes),
       ...(attempt?.selectedFileVerification?.seederScrape ? [attempt.selectedFileVerification.seederScrape] : [])
     ])
   ]
@@ -299,11 +341,17 @@ export function noSeedersFreshlyMeasuredDead (selection, probedAt, { maxAgeMs = 
  * ceiling — exactly what the same entry says without the dead in-band copy. Anything else
  * is an unconfirmed dead pool. A wrong-series code in `otherCodes` still wins.
  */
-export function noSeedersVerdict (selection, probedAt, otherCodes = []) {
-  if (!(otherCodes || []).some(isWrongSeriesCode) && noSeedersFreshlyMeasuredDead(selection, probedAt)) {
+export function noSeedersVerdict (selection, probedAt, otherCodes = [], { candidatePool = null } = {}) {
+  if (!asList(otherCodes).some(isWrongSeriesCode) && noSeedersFreshlyMeasuredDead(selection, probedAt, { candidatePool })) {
     return unreachableVerdict('no_seeders')
   }
   return notPassVerdict(sizeRefusedAcceptedCandidate(selection) ? 'over_size_band' : 'no_seeders_unconfirmed', otherCodes)
+}
+
+/** The strict replay's recorded candidate pool, or null when the probe carries none. */
+export function probeCandidatePool (probe) {
+  const pool = probe?.strictReplay?.cascade?.candidatePool
+  return Array.isArray(pool) ? pool : null
 }
 
 const SKIPPED_STATUS_REASON = Object.freeze({
@@ -333,7 +381,7 @@ export function gateVerdict (gate, probe, { final = false } = {}) {
   if (gate.outcome === 'certified') return passVerdict()
   const terminal = gate.reason || 'no_pick'
   if (normalizeReasonCode(terminal) === 'no_seeders') {
-    return noSeedersVerdict(probe?.productionSelection, probe?.probedAt, gate.reasons)
+    return noSeedersVerdict(probe?.productionSelection, probe?.probedAt, gate.reasons, { candidatePool: probeCandidatePool(probe) })
   }
   return notPassVerdict(terminal, gate.reasons)
 }
@@ -389,15 +437,17 @@ export function reportRowVerdict ({ delta = {}, issues = [], probe = null, libra
   const selection = probe?.productionSelection || null
   const attempts = Array.isArray(selection?.deliverySelection?.attempts) ? selection.deliverySelection.attempts : []
   const conflicts = [
-    ...(selection?.verification?.conflicts || []),
-    ...(selection?.selectedFileVerification?.verification?.conflicts || []),
-    ...attempts.flatMap(attempt => attempt?.selectedFileVerification?.verification?.conflicts || [])
+    ...asList(selection?.verification?.conflicts),
+    ...asList(selection?.selectedFileVerification?.verification?.conflicts),
+    ...attempts.flatMap(attempt => asList(attempt?.selectedFileVerification?.verification?.conflicts))
   ]
   if (delta.unprovenSourceFailures) return notPassVerdict('source_timeout', conflicts)
   if (delta.unprovenMetadataFailures) return notPassVerdict('metadata_unavailable', conflicts)
   if (delta.noSelection) {
     const terminal = selection?.reason || probe?.missClass || 'no_pick'
-    if (normalizeReasonCode(terminal) === 'no_seeders') return noSeedersVerdict(selection, probe?.probedAt, conflicts)
+    if (normalizeReasonCode(terminal) === 'no_seeders') {
+      return noSeedersVerdict(selection, probe?.probedAt, conflicts, { candidatePool: probeCandidatePool(probe) })
+    }
     return notPassVerdict(terminal, conflicts)
   }
   if (delta.selectedFileContradicted || delta.selectedTitleContradicted) {
@@ -407,7 +457,7 @@ export function reportRowVerdict ({ delta = {}, issues = [], probe = null, libra
   if (delta.selectedFileUnavailable) return notPassVerdict('selected_file_metadata_unavailable', conflicts)
   if (delta.selectedFileAmbiguous) return notPassVerdict('selected_file_identity_unproven', conflicts)
   if (delta.selectedOperationalFinalityUnproven) return notPassVerdict('seeders_unmeasured', conflicts)
-  if ((issues || []).length) return notPassVerdict('integrity_issue', conflicts)
+  if (asList(issues).length) return notPassVerdict('integrity_issue', conflicts)
   return notPassVerdict(selection?.reason || 'no_pick', conflicts)
 }
 

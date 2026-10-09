@@ -123,7 +123,7 @@ function validRuntimeOwnershipCatalogReceipt (record, candidate, target) {
 }
 import { animetoshoRows, mapAnimetoshoRow } from '../electron/src/main/seasonal/animetoshoParse.js'
 import { acquireStrictBenchmarkLock } from '../.local/scripts/strict-benchmark-lock.mjs'
-import { formatHeadline, reportRowVerdict, rowsVerdictHeadline } from './benchmark-verdict.mjs'
+import { formatHeadline, notPassVerdict, reportRowVerdict, rowsVerdictHeadline } from './benchmark-verdict.mjs'
 
 const { default: parseTorrent } = await import('parse-torrent')
 // The production picker uses the renderer alias (`@/`) and Anitomy's WASM glue. The report
@@ -1642,6 +1642,7 @@ const summary = {
     libraryUserListIssues,
     runManifestIssues: [],
     missingProbeIds: [],
+    verdictComputationFailureIds: [],
     outOfCorpusProbeIds: [],
     malformedProbeFiles: malformed,
     rowIdMismatchIds: [],
@@ -5458,8 +5459,17 @@ for (const entry of reportEntries) {
     const delta = Object.fromEntries(Object.entries(summary.counts).filter(([key, value]) => value !== beforeCounts[key]).map(([key, value]) => [key, value - beforeCounts[key]]))
     const issues = Object.entries(summary.integrity).filter(([key, value]) => key.endsWith('Ids') && Array.isArray(value) && value.includes(id)).map(([key]) => key)
     // Binary verdict beside the legacy independentVerdict: the report is final, so a source
-    // or metadata hole here is NOT PASS (retries spent), never RETRYING.
-    const binary = reportRowVerdict({ delta, issues, probe: row, libraryExclusion: exclusionStatus(entry) })
+    // or metadata hole here is NOT PASS (retries spent), never RETRYING. This runs in the
+    // row's `finally`, so it must never throw over the row's own integrity handling: a probe
+    // the verdict cannot read is NOT PASS integrity_issue and keeps the report NOT READY.
+    let binary
+    try {
+      binary = reportRowVerdict({ delta, issues, probe: row, libraryExclusion: exclusionStatus(entry) })
+    } catch {
+      if (!summary.integrity.verdictComputationFailureIds.includes(id)) summary.integrity.verdictComputationFailureIds.push(id)
+      issues.push('verdictComputationFailureIds')
+      binary = notPassVerdict('integrity_issue')
+    }
     summary.rows.push({ id, format: entry.format, status: row?.status || 'missing', counts: delta, issues,
       independentVerdict: delta.certifiedSelections ? 'verified' : delta.excluded ? 'excluded' : delta.noSelection ? 'no_selection' : 'unproven',
       verdict: binary.state,
@@ -5575,7 +5585,8 @@ const integrityFailures =
   summary.integrity.selectedTorrentSafetyRejectedIds.length > 0 ||
   summary.integrity.currentSourceProvenanceIssues.length > 0 ||
   summary.integrity.runManifestRowMismatchIds.length > 0 ||
-  summary.integrity.scopeMismatchIds.length > 0
+  summary.integrity.scopeMismatchIds.length > 0 ||
+  summary.integrity.verdictComputationFailureIds.length > 0
 const truthFailures =
   summary.counts.selectedFileAmbiguous > 0 ||
   summary.counts.selectedFileContradicted > 0 ||

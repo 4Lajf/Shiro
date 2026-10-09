@@ -3965,6 +3965,22 @@ check('a declared search-source outage is retryable and excluded from every matc
       !report.integrity.sourceHealthMismatchIds.includes(1)
   })())
 
+check('a malformed conflicts / skips list finishes the report (written, NOT PASS row), never crashes it',
+  (() => {
+    // Base behaviour: the row is flagged and the report finishes. The per-row binary verdict
+    // runs in a `finally`; a non-iterable list must not replace that handling with a
+    // TypeError and exit 1 without a report.
+    const results = [
+      ({ row }) => { bindSearchSourceOutage(row); row.productionSelection.verification = { conflicts: 1 } },
+      ({ row }) => { bindNoSelection(row); row.productionSelection.reason = 'no_seeders'; row.productionSelection.skips = 1 }
+    ].map(tamper => reportFileProof(tamper, { expectProcessFailure: true }))
+    return results.every(result => {
+      if (![0, 2].includes(result.status) || !result.outputExists || /TypeError/.test(result.stderr)) return false
+      const row = JSON.parse(result.outputText).rows.find(r => Number(r.id) === 1)
+      return row?.verdict === 'NOT_PASS'
+    })
+  })())
+
 check('a swallowed source outage cannot be mislabeled as a measured miss',
   (() => {
     const report = reportFileProof(({ row }) => bindSearchSourceOutage(row, { declare: false }))

@@ -27,7 +27,7 @@ import { createHash } from 'node:crypto'
 import { execFileSync } from 'node:child_process'
 import assert from 'node:assert/strict'
 import { classifyProbeGates } from './probe-gates.mjs'
-import { addVerdict, emptyVerdictTally, formatHeadline, formatResultLine, verdictHeadline } from '../../scripts/benchmark-verdict.mjs'
+import { addVerdict, emptyVerdictTally, formatHeadline, formatResultLine, retryingVerdict, verdictHeadline } from '../../scripts/benchmark-verdict.mjs'
 import { sourceDeliveryHealth } from '../../electron/src/main/seasonal/providerHealth.js'
 import { benchmarkSubsetPath, loadBenchmarkSubset, scopedBenchmarkLibrary, compactCatalogRecord } from '../../scripts/benchmark-scope.mjs'
 import { readTargetedScope, assertTargetedProbeIds } from '../../scripts/benchmark-targeted-scope.mjs'
@@ -7098,6 +7098,10 @@ async function main () {
       if (completeScan && (!result || retryableProbeStatus(result))) {
         deferred.add(Number(entry.id))
         misses++
+        // Every attempt threw before a checkpoint was saved, so probeAndSave recorded no
+        // verdict. The entry is still reachable and not PASS: count it as RETRYING, or the
+        // "Probe complete" headline would leave it out of reachable and inflate the %.
+        if (!result) printedVerdicts.set(Number(entry.id), retryingVerdict('source_timeout'))
         flushDerivedViews()
         console.log(`RETRYING #${entry.id} | deferred after 3 attempts; checkpoint remains pending; continuing catalog`)
         continue
