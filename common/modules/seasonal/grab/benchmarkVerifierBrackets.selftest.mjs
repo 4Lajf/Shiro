@@ -9,6 +9,7 @@ import { verifyBenchmarkCandidate, verifyBenchmarkTorrentManifest, BENCHMARK_VER
 import { RELEASE_GROUP_SPELLINGS, RELEASE_GROUP_REGISTRY_SHA256, RELEASE_GROUP_REGISTRY_VERSION, RELEASE_GROUP_REGISTRY_PROVENANCE,
   EDITION_WORK_BASE_KEYS, EDITION_WORK_BASE_SHA256 } from './releaseGroupRegistry.js'
 import { foldAlnum } from './titleNormalize.js'
+import { ANIMETOSHO_CATALOG_REFERENCE_VERSION } from './catalogReference.js'
 
 const hash = '0123456789abcdef0123456789abcdef01234567'
 const tv = {
@@ -29,7 +30,7 @@ const flagged = (value, target = tv, message = value) => {
 const rejected = (value, target = tv, message = value) => assert.notEqual(title(value, target).verdict, 'verified', message)
 
 assert.equal(BENCHMARK_VERIFIER_VERSION, 'strict-title-v21')
-assert.equal(BENCHMARK_FILE_VERIFIER_VERSION, 'strict-file-v26')
+assert.equal(BENCHMARK_FILE_VERIFIER_VERSION, 'strict-file-v27')
 
 // 1. Release-copy vocabulary: language/subtitle, censorship, remaster, cadence, encodes.
 const copyTags = ['Engsub', 'EngSub', 'EngSubs', 'Eng Softsubs', 'Soft Eng Subs', 'Sub only', 'Subs Only', 'SOFTSUBS ENG',
@@ -420,5 +421,46 @@ verified('[Grp] Example Saga - 01 [BD 1080p H.264 E-AC-3].mkv', withRelation('Ex
 flagged('[Grp] Example Saga - 01 [H 1080p].mkv', withRelation('Example Saga', 'Example Saga H'), 'one-letter residue')
 // A residue without a letter is left to the numeric gates; it must not swallow `AAC 2.0`.
 verified('[Grp] Example Saga - 01 [1080p AAC 2.0].mkv', withRelation('Example Saga', 'Example Saga 2'), 'numeric residue is not a bracket word')
+
+// Language tags are bracket vocabulary, not unbracketed title text. MAL 63376 ships as
+// `[SubsPlease] Yuusha no Rokkotsu de - 01`: the trailing `de` of its own native title must
+// not read as a German tag that shrinks the line to the short alias `Yuusha no Rokkotsu`.
+// That misreading skipped the exact-hash first-season catalog proof and left the manifest's
+// work context unexplained. The line stays a title-ambiguous reading that only the exact
+// catalog hash, work and episode can bind.
+{
+  const ribHash = 'ab'.repeat(20)
+  const ribTitles = ['Megami "Isekai Tensei Nani ni Naritai Desu ka" Ore "Yuusha no Rokkotsu de"',
+    'My Ribdiculous Reincarnation', 'Yuusha no Rokkotsu']
+  const rib = { anilistId: 206951, format: 'TV', seasonHint: 1, nextEpisode: 1, episodes: 12, latestAired: 12,
+    allowedEpisodes: [1], anidbAid: 19862, anidbEid: 310301, year: 2026, rawSearchTitles: ribTitles, titles: ribTitles, relatedTitles: [] }
+  const ribFile = '[SubsPlease] Yuusha no Rokkotsu de - 01 (1080p) [542415CF].mkv'
+  const receipt = (name, aid = 19862, eid = 310301) => ({ version: ANIMETOSHO_CATALOG_REFERENCE_VERSION,
+    url: `https://feed.animetosho.xyz/json?show=torrent&hash=${ribHash}`, status: 'fetched',
+    json: JSON.stringify({ info_hash: ribHash, anidb_aid: aid, anidb_eid: eid, files: [{ filename: name, size: 1394544498 }] }) })
+  const proof = (name, target = rib, reference = receipt(name)) => verifyBenchmarkTorrentManifest({ title: name, infoHash: ribHash },
+    target, { infoHash: ribHash, name, files: [{ path: name, length: 1394544498 }] }, { selectedFileIndexes: [0], catalogReference: reference })
+  const reading = (name, target, reference) => proof(name, target, reference).candidateVerification.evidence
+  assert.equal(proof(ribFile).verdict, 'verified', 'exact catalog hash, work and episode bind the sole episode-1 file')
+  for (const tail of ['de', 'es', 'fr', 'en', 'de en']) {
+    const name = `[SubsPlease] Yuusha no Rokkotsu ${tail} - 01 (1080p).mkv`
+    assert.ok(!reading(name).includes('literal_alias'), `bare ${tail} is not a language tag after an own alias`)
+    assert.notEqual(proof(name, rib, null).verdict, 'verified', `${tail} without catalog proof`)
+  }
+  // Control: a real multiword copy suffix still reduces to the own alias.
+  assert.ok(reading('[SubsPlease] Yuusha no Rokkotsu BD 1080p - 01.mkv').includes('literal_alias'), 'BD 1080p suffix')
+  for (const [label, reference] of [['no catalog', null], ['other catalog work', receipt(ribFile, 19863)],
+    ['other catalog episode', receipt(ribFile, 19862, 310302)]]) {
+    assert.notEqual(proof(ribFile, rib, reference).verdict, 'verified', `short title with ${label}`)
+  }
+  // A short title that is ALSO a different work's title stays unproven without the exact
+  // catalog binding, whether the file prints the bare short title or the `de` spelling.
+  for (const [name, other] of [['[SubsPlease] Yuusha no Rokkotsu - 01 (1080p).mkv', 'Yuusha no Rokkotsu'],
+    [ribFile, 'Yuusha no Rokkotsu de']]) {
+    const shared = { ...rib, relatedTitles: [{ id: 9, relationType: 'SIDE_STORY', format: 'TV', titles: [other] }] }
+    assert.notEqual(proof(name, shared, null).verdict, 'verified', `${other} shared with another work, no catalog`)
+    assert.notEqual(proof(name, shared, receipt(name, 19863)).verdict, 'verified', `${other} shared with another work, other catalog work`)
+  }
+}
 
 console.log('bracket grammar, kind markers, packaging, release-group registry and shared-alias selftests passed')
