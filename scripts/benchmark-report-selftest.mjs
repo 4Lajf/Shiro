@@ -1997,6 +1997,53 @@ function reportFileProof (tamper, opts = {}) {
         }
       }
     }
+    if (opts.oversizeTail) {
+      // A second, oversized row left behind by an in-band winner whose swarm is unmeasured.
+      // Production holds that verified in-band release and re-picks with the strict size
+      // ceiling, so the oversized row ends the walk as a terminal over_size_band refusal.
+      // opts.oversizeTail === 'displaced' instead records the ledger production no longer
+      // writes: the oversized row taken as a second attempt over the held in-band release.
+      const tailHash = 'b'.repeat(40)
+      const tail = { ...structuredClone(candidatePool[0]), infoHash: tailHash, infoHashV1: tailHash,
+        guid: 'https://nyaa.si/view/999', link: 'https://nyaa.si/download/999.torrent', size: 30_000_000_000, seeders: 30 }
+      candidatePool.push(tail)
+      const skip = { anilistId: target.anilistId, episode: 1, status: 'skipped', reason: 'over_size_band',
+        title: tail.title, group: 'Group', hash: tailHash,
+        sizePolicy: { ceiling: 'standard', band: 'huge', bytes: 30_000_000_000, bytesPerEpisode: 30_000_000_000,
+          episodesCovered: 1, sizeIsPerFile: false, episodeMinutes: 24 } }
+      selection.skips = [structuredClone(skip)]
+      for (const attempt of selection.deliverySelection.attempts) attempt.skips = [structuredClone(skip)]
+      selection.deliverySelection.continuationReason = 'over_size_band'
+      selection.deliverySelection.terminalPick = {
+        preferredGroups: [...policy.settings.groups],
+        attempts: [{ group: null, resolution: target.resolution || 'any', rejected: 0, reasons: {} }],
+        overCeiling: 1
+      }
+      if (opts.oversizeTail === 'displaced') {
+        // The pre-9d192569 ledger: the oversized row re-picked over the held in-band release
+        // and accepted as a second attempt.
+        const ledger = selection.deliverySelection
+        const held = ledger.attempts[0]
+        const displacing = structuredClone(held)
+        displacing.selected = { ...displacing.selected, infoHash: tailHash, infoHashV1: tailHash, guid: tail.guid,
+          link: tail.link, size: tail.size, seeders: tail.seeders, strictCandidateInput: structuredClone(tail) }
+        displacing.selectedCandidateIndex = 1
+        const sizeFallback = { ceiling: 'standard', overCeiling: 1, band: 'huge', bytesPerEpisode: 30_000_000_000,
+          episodesCovered: 1, ceilingBytesPerEpisode: 1_500_000_000 }
+        displacing.pick = { ...displacing.pick, winner: { ...displacing.pick.winner, hash: tailHash, sizeFallback: { ...sizeFallback } },
+          ranked: [{ ...displacing.pick.ranked[0], seeders: tail.seeders }], seederScrapes: [], sizeFallback: { ...sizeFallback } }
+        displacing.decision = 'accepted'
+        displacing.reason = 'verified_delivery'
+        ledger.attempts.push(displacing)
+        ledger.finalAttemptIndex = 1
+        ledger.reason = 'verified_delivery'
+        ledger.continuationReason = null
+        ledger.terminalPick = null
+        Object.assign(selection, { selected: structuredClone(displacing.selected), selectedCandidateIndex: 1,
+          pick: structuredClone(displacing.pick), selectedFileVerification: structuredClone(displacing.selectedFileVerification) })
+        initialSelection = { ...selection, ...structuredClone(held) }
+      } else initialSelection = selection
+    }
     const row = {
       id: 1,
       benchmarkScope: STRICT_SCOPE,
@@ -4098,6 +4145,24 @@ check('v8 profile independently accepts its first verified release',
 const v8Oversize = reportFileProof(null, { verifiedDelivery: true, seederProfile: true, v8Profile: true, oversizeSelected: true })
 if (v8Oversize.counts.certifiedSelections !== 1) console.log('v8 oversize diagnostics:', JSON.stringify(v8Oversize.integrity))
 check('v8 profile independently replays its smallest-oversize fallback pick', v8Oversize.counts.certifiedSelections === 1)
+const v8HoldOpts = { verifiedDelivery: true, seederProfile: true, v8Profile: true, seederUnknown: true }
+// Availability stays unknown, so finality (not the replay) keeps these rows uncertified; the
+// replay must still reproduce the held selection exactly as it does with no oversized row.
+const v8HoldClean = report => report.counts.selected === 1 && report.counts.selectedFileVerified === 1 &&
+  !Object.keys(report.integrity.strictPickerReplayIssues).length && !report.integrity.strictPickerReplayMismatchIds.length
+const v8Hold = reportFileProof(null, { ...v8HoldOpts, oversizeTail: true })
+if (!v8HoldClean(v8Hold)) console.log('v8 in-band hold diagnostics:', JSON.stringify(v8Hold.integrity.strictPickerReplayIssues))
+check('v8 profile replays the strict ceiling once a verified in-band release is held (terminal over_size_band)',
+  v8HoldClean(reportFileProof(null, v8HoldOpts)) && v8HoldClean(v8Hold))
+// Negative: the ledger 9d192569 removed, where the oversized row displaced the held in-band
+// release, must fail at the re-pick itself, because the replay runs it under the strict ceiling.
+const v8Displaced = reportFileProof(null, { ...v8HoldOpts, oversizeTail: 'displaced' })
+check('v8 profile refuses an oversized release that displaced a held verified in-band release',
+  v8Displaced.counts.certifiedSelections === 0 &&
+  JSON.stringify(v8Displaced.integrity.strictPickerReplayIssues).includes('delivery_repick_mismatch'))
+check('v8 profile refuses a hold ledger whose terminal pick omits the strict refusal', !v8HoldClean(reportFileProof(({ row }) => {
+  delete row.productionSelection.deliverySelection.terminalPick.overCeiling
+}, { ...v8HoldOpts, oversizeTail: true })))
 const v7Oversize = reportFileProof(null, { verifiedDelivery: true, seederProfile: true, v7Profile: true, oversizeSelected: true })
 // Under v7 the strict picker refuses before the recorded tracker scrape, so the receipt the
 // oversized pick consumed is left unused and the replay cannot reproduce the selection.

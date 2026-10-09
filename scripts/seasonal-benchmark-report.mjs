@@ -3290,6 +3290,12 @@ async function replayVerifiedDeliverySelection (selection, replay, target, cache
   let acceptedInspection = null
   let fallback = null
   let fallbackInspection = null
+  // Mirrors verifiedSelection.js: once a verified in-band release is held as the
+  // availability-unknown fallback, every later re-pick (in-loop and terminal) runs with the
+  // strict size ceiling, so an oversized row can never displace it. Derived from the
+  // replay's own re-pick, not the ledger's claim about the held pick.
+  let fallbackInBand = false
+  const repickOversize = () => oversizeFallback && !fallbackInBand
   if (ledger.attempts.length === 0 && selection.selected != null) {
     const initial = await replayStrictPicker(pool, target, null, cacheEvidence,
       profile.seederScrapes ? replay.cascade.pick?.seederScrapes || [] : null, null, validatedInitialPicker, oversizeFallback)
@@ -3313,7 +3319,7 @@ async function replayVerifiedDeliverySelection (selection, replay, target, cache
       return candidateHash && !excluded.has(candidateHash)
     })
     const picker = await replayStrictPicker(remaining, target, null, cacheEvidence,
-      profile.seederScrapes ? attempt.pick?.seederScrapes || [] : null, attemptedFamilies, index === 0 ? validatedInitialPicker : null, oversizeFallback)
+      profile.seederScrapes ? attempt.pick?.seederScrapes || [] : null, attemptedFamilies, index === 0 ? validatedInitialPicker : null, repickOversize())
     if (picker.kind !== 'ok') return picker.issues
     const result = picker.result
     if (!result.ok || !selectedPoolCandidateMatches(result.item, original) ||
@@ -3327,7 +3333,7 @@ async function replayVerifiedDeliverySelection (selection, replay, target, cache
         udpTorrentPayload(progressDir, attempt.selectedFileVerification),
         { asOfMs: receipt?.version === OPENTRACKR_SCRAPE_VERSION ? Date.parse(receipt.finishedAt) : Date.now() })
       if (inspection.decision === 'accepted' && ['unmeasured', 'measurement_missing', 'scrape_failed'].includes(availability.status)) {
-        if (fallback === null) { fallback = index; fallbackInspection = inspection }
+        if (fallback === null) { fallback = index; fallbackInspection = inspection; fallbackInBand = !result.pick?.sizeFallback }
         inspection.decision = 'unproven'
         inspection.reason = 'availability_unproven'
       } else if (availability.status === 'invalid_evidence') {
@@ -3386,7 +3392,7 @@ async function replayVerifiedDeliverySelection (selection, replay, target, cache
     return finish(last ? 'candidate_pool_exhausted' : 'no_valid_candidates')
   }
   const next = await replayStrictPicker(remaining, target, null, cacheEvidence,
-    profile.seederScrapes ? ledger.terminalPick?.seederScrapes || [] : null, attemptedFamilies, null, oversizeFallback)
+    profile.seederScrapes ? ledger.terminalPick?.seederScrapes || [] : null, attemptedFamilies, null, repickOversize())
   if (next.kind !== 'ok') return next.issues
   if (profile.seederScrapes && !sameJson(next.result.pick ?? null, ledger.terminalPick)) return ['delivery_terminal_pick_mismatch']
   if (next.result.ok) return ['delivery_attempt_omitted']
