@@ -35,6 +35,10 @@ export function sourceSeal(workspace) {
   for(const name of ['package.json','pnpm-lock.yaml']) {const file=path.join(workspace,name);if(fs.existsSync(file))files.push([name,sha(fs.readFileSync(file))])}
   return {sha256:sha(JSON.stringify(files)),files}
 }
+// Children share one V8 compile cache inside the run directory; Node validates every entry
+// against the module source, and the directory is removed once the run completes.
+function dropCompileCache(dir){try{if(!fs.existsSync(dir))return;for(const e of fs.readdirSync(dir,{withFileTypes:true})){const sub=path.join(dir,e.name)
+ if(e.isDirectory()){for(const f of fs.readdirSync(sub))fs.unlinkSync(path.join(sub,f));fs.rmdirSync(sub)}else fs.unlinkSync(sub)}fs.rmdirSync(dir)}catch(error){console.error(JSON.stringify({event:'compile_cache_cleanup_skipped',code:error.code||error.message}))}}
 function args(argv) {
  const out={workspace:path.resolve(here,'..'),timeoutMs:180000,concurrency:2}
  for(let i=0;i<argv.length;i++){const a=argv[i];if(['--resume','--dry-run','--per-process'].includes(a))out[a.slice(2)]=true
@@ -57,13 +61,14 @@ export async function run(argv) {
  if(live)throw new Error('runner_already_live:'+prior.pid);if(!opts.resume)throw new Error('stale_lock_requires_resume');fs.unlinkSync(lock)}
  fs.writeFileSync(lock,JSON.stringify({pid:process.pid,startedAt:new Date().toISOString()}),{flag:'wx'});owned=true
  try {
- const seal=sourceSeal(opts.workspace),replay=path.join(opts.workspace,'scripts/tv-selection-replay.mjs'),hook=path.join(opts.workspace,'scripts/shiru-node-hooks.mjs')
+ const seal=sourceSeal(opts.workspace),replay=path.join(opts.workspace,'scripts/tv-selection-replay.mjs'),hook=path.join(opts.workspace,'scripts/shiru-node-hooks-sync.mjs')
  // Rows replay in warm workers unless --per-process is given or the workspace has no worker.
  const warmScript=path.join(opts.workspace,'scripts/tv-selection-replay-worker.mjs'),warmEnabled=!opts['per-process']&&fs.existsSync(warmScript)
  const identity={version:'unresolved-retained-run-v1',diagnosticOnly:true,ledgerSha256:sha(ledgerBytes),planSha256:sha(JSON.stringify(plan)),fullQueueCount,sourceSha256:seal.sha256,runnerSha256:sha(fs.readFileSync(fileURLToPath(import.meta.url))),replaySha256:sha(fs.readFileSync(replay)),workspace:opts.workspace,timeoutMs:opts.timeoutMs,concurrency:opts.concurrency,executor:warmEnabled?'warm-worker-v1':'process-per-row'}
- const manifest=path.join(opts.out,'manifest.json'),resultDir=path.join(opts.out,'rows'),workDir=path.join(opts.out,'work')
+ const manifest=path.join(opts.out,'manifest.json'),resultDir=path.join(opts.out,'rows'),workDir=path.join(opts.out,'work'),compileCache=path.join(opts.out,'.node-compile-cache')
+ const childEnv={...process.env,NODE_COMPILE_CACHE:compileCache}
  if(fs.existsSync(manifest)){if(!opts.resume)throw new Error('existing_run_requires_resume');if(JSON.stringify(read(manifest).identity)!==JSON.stringify(identity))throw new Error('resume_inputs_changed')}
- else{if(opts.resume)throw new Error('resume_manifest_missing');atomic(manifest,{identity,createdAt:new Date().toISOString(),plan,sourceFiles:seal.files})}
+ else{if(opts.resume)throw new Error('resume_manifest_missing');atomic(manifest,{identity,createdAt:new Date().toISOString(),nodeVersion:process.version,plan,sourceFiles:seal.files})}
  fs.mkdirSync(resultDir,{recursive:true});fs.mkdirSync(workDir,{recursive:true})
  const results=new Map();let active=0,cursor=0,stop=false,progressError=null;const children=new Set();const started=Date.now()
  for(const row of plan){const file=path.join(resultDir,row.malId+'.json');if(!fs.existsSync(file))continue;const saved=read(file)
@@ -80,7 +85,7 @@ export async function run(argv) {
  const childArgs=['--max-old-space-size=768','--import',pathToFileURL(hook).href,'--experimental-default-type=module']
  const replayArgs=(roster,output)=>[opts.workspace,roster,output,'1/1','--all-formats','--validate-raw-metadata']
  function perProcess(dir,roster,output){return new Promise(resolve=>{const stdout=fs.openSync(path.join(dir,'stdout.log'),'w'),stderr=fs.openSync(path.join(dir,'stderr.log'),'w');let timeout=false,done=false
- const child=spawn(process.execPath,[...childArgs,replay,...replayArgs(roster,output)],{cwd:opts.workspace,windowsHide:true,stdio:['ignore',stdout,stderr]});children.add(child)
+ const child=spawn(process.execPath,[...childArgs,replay,...replayArgs(roster,output)],{cwd:opts.workspace,env:childEnv,windowsHide:true,stdio:['ignore',stdout,stderr]});children.add(child)
  const kill=setTimeout(()=>{timeout=true;child.kill()},opts.timeoutMs)
  const finish=value=>{if(done)return;done=true;clearTimeout(kill);children.delete(child);fs.closeSync(stdout);fs.closeSync(stderr);resolve(value)}
  child.once('error',e=>finish({error:e.message}));child.once('close',(code,signal)=>finish({code,signal,timeout}))})}
@@ -102,10 +107,12 @@ export async function run(argv) {
  function createWarmPool(){
  const RECYCLE_ROWS=200,RECYCLE_HEAP=450*1024*1024,START_FAILURES=2,LOGS=['replay.json','replay.json.rows.ndjson','stdout.log','stderr.log']
  const pool={enabled:warmEnabled,selfcheck:process.env.SHIRU_WORKER_SELFCHECK==='1',fatal:null,stats:{workersStarted:0,warmRows:0,fallbackRows:0,timeouts:0,selfchecked:0,disabled:null},slots:Array.from({length:opts.concurrency},()=>({worker:null,failures:0}))}
+ // Every worker not yet exited, retired ones included: the compile cache is dropped only after they are gone.
+ const live=new Set()
  const quiet=out=>!out||(!out.stdout&&!out.stderr)
  const disable=reason=>{if(pool.enabled){pool.enabled=false;pool.stats.disabled=reason;console.error(JSON.stringify({warmWorkersDisabled:reason}))}}
- function start(){const child=spawn(process.execPath,[...childArgs,warmScript,opts.workspace],{cwd:opts.workspace,windowsHide:true,stdio:['ignore','pipe','pipe','ipc']});children.add(child);pool.stats.workersStarted++
- const w={child,rows:0,listener:null,closed:null,diagnostic:''},note=d=>{w.diagnostic=(w.diagnostic+d).slice(-4000)}
+ function start(){const child=spawn(process.execPath,[...childArgs,warmScript,opts.workspace],{cwd:opts.workspace,env:childEnv,windowsHide:true,stdio:['ignore','pipe','pipe','ipc']});children.add(child);pool.stats.workersStarted++
+ const w={child,rows:0,listener:null,closed:null,diagnostic:''};w.exited=new Promise(r=>{child.once('close',r);child.once('error',r)});live.add(w);w.exited.then(()=>live.delete(w));const note=d=>{w.diagnostic=(w.diagnostic+d).slice(-4000)}
  child.stdout.on('data',note);child.stderr.on('data',note)
  w.ready=new Promise(resolve=>{child.on('message',m=>{if(m?.type==='ready'){if(m.ok!==true)note(String(m.error));resolve(m.ok===true&&quiet(m.idleOutput))}else if(m?.type==='done')w.listener?.(m)})
  const gone=(code,signal)=>{if(w.closed)return;w.closed={code,signal};children.delete(child);resolve(false);w.listener?.({type:'closed',code,signal})}
@@ -150,7 +157,7 @@ export async function run(argv) {
  pool.stats.warmRows++
  if(pool.selfcheck&&pool.stats.warmRows%20===1)await selfcheck(malId,dir,roster)
  return {code:0,signal:null,timeout:false}}
- return {execute,stats:pool.stats,get fatal(){return pool.fatal},close(){for(const slot of pool.slots)retire(slot)}}
+ return {execute,stats:pool.stats,get fatal(){return pool.fatal},close(){for(const slot of pool.slots)retire(slot);return Promise.all([...live].map(w=>w.exited))}}
  }
  async function execute(entry,slotIndex){const result={malId:entry.malId,id:entry.id,diagnosticOnly:true,certified:false,identitySha256:sha(JSON.stringify(identity)),evidence:entry.evidence,startedAt:new Date().toISOString()}
  try {
@@ -177,12 +184,13 @@ export async function run(argv) {
  const result=await execute(entry,slotIndex);active--;if(result.status==='interrupted')continue
  result.checkpointSha256=sha(JSON.stringify(result));atomic(path.join(resultDir,entry.malId+'.json'),result);results.set(entry.malId,result);progress('running')}}
  const workers=await Promise.allSettled(Array.from({length:opts.concurrency},(_,slotIndex)=>worker(slotIndex).catch(error=>{interrupt();throw error})))
- warm.close()
+ await warm.close()
  const failure=workers.find(r=>r.status==='rejected');if(failure)throw failure.reason
  if(warm.fatal)throw warm.fatal
  if(warmEnabled)console.log(JSON.stringify({warmWorkers:warm.stats}))
  if(progressError)throw progressError
  if(sourceSeal(opts.workspace).sha256!==identity.sourceSha256){progress('invalid_source_changed');throw new Error('source_changed_during_run_results_not_valid')}
+ if(!stop)dropCompileCache(compileCache)
  console.log(JSON.stringify(progress(stop?'interrupted':'complete')))
  }finally{warm.close();clearInterval(timer);process.removeListener('SIGINT',interrupt);process.removeListener('SIGTERM',interrupt)}
  }finally{if(owned)fs.unlinkSync(lock)}

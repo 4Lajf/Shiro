@@ -104,3 +104,45 @@ Interleaved timings (ABBA order, medians, on a shared machine with the live repl
 Warm concurrency sweep on 60 rows (two runs each): c1 137.6 s, c2 72.8 s, c4 44.8 s.
 Concurrency 4 is the best setting. At the 300-row rate, the 5,380-row queue drops from
 about 7.4 h to about 47 min, though the absolute figures depend heavily on machine load.
+
+## In-thread module hooks for the unresolved runner (9 October)
+
+`scripts/benchmark-unresolved-run.mjs` boots one Node child per ledger row, and
+profiling showed about 61% of a row's wall time was fixed per-process cost.
+The largest piece was `module.register()` in `shiru-node-hooks.mjs`: it starts
+Node's off-thread loader worker, and every later resolve is a cross-thread
+round trip. Under a saturated CPU each of those waits also pays a scheduler
+wake-up.
+
+The runner's children now load `scripts/shiru-node-hooks-sync.mjs`. It installs
+the same resolve decisions in-thread with `module.registerHooks`. Both entry
+points share `shiru-node-env.mjs` (vendor wrapper, stub paths, browser globals),
+and both take their resolve decisions from `shiru-resolve-hook.mjs`, which
+exports async `resolve` and sync `resolveSync` around one `redirect` table.
+Tests and other scripts keep the async hooks.
+
+Children also get `NODE_COMPILE_CACHE=<out>/.node-compile-cache`, one V8 code
+cache per run. Node checks each entry against the module source, so stale code
+cannot be served. The runner deletes the directory after a completed run and
+keeps it across `--resume`. `manifest.json` now records `nodeVersion`. This is
+informational only and not part of the resume identity.
+
+The supervisor is unchanged. Its `--preload` is the runner's own preload
+(`windows-fs-retry.mjs`), and the runner process needs no module hooks.
+
+Validation was on 60 sampled `faulty_match_verification` rows, with no holdout
+IDs. Every run (old and new, concurrency 2 and 4) was compared with a pristine
+51e0b46b run. All of them matched exactly once timing fields, temp paths and
+code-identity hashes were removed: rows, replay artifacts, journals, rosters,
+stdout and stderr. Runs alternated old and new on a machine that was saturated
+throughout:
+
+| Concurrency | Old median wall | New median wall | Rows/min old → new |
+|---|---|---|---|
+| 2 (ABBA, 2 each) | 521.3 s | 241.0 s | 6.9 → 15.0 |
+| 4 (ABC-CBA, 2 each) | 281.3 s | 170.1 s | 12.8 → 21.5 |
+
+On a lightly loaded machine, an earlier 12-row A/B measured a 17% gain. The gain
+is larger under load because the async loader thread competes for CPU.
+`--max-semi-space-size=32` measured 148.0 s at concurrency 4, but the spread
+was too wide to tell it apart from the plain change, so it was not adopted.
