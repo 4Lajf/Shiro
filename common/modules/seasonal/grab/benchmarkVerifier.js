@@ -586,7 +586,18 @@ const standaloneExtraProofs = new WeakMap()
  * OVA/ONA/Special marker (`unproven_extra_identity`): corpus uniqueness says nothing about
  * same-name works outside the corpus (live-action dramas, Western cartoons, other anime).
  *
- * Returns `{ episodes }` (the target's known episode count, for overrun checks) or `null`.
+ * For the same reason uniqueness alone is not enough even with the marker. The corpus is the
+ * frozen library plus one relation hop, so a same-name work outside it reads as absent, not
+ * unknown: the 1995 OVA `Tobira wo Akete (1995)` / `Open the Door` (AniList 1979, no
+ * relations) is corpus-unique, yet the unrelated 1986 film `Tobira wo Akete` / `Open the Door`
+ * (AniList 3192, no relations, outside the library) answers to the same names. The proof
+ * therefore also needs the release line itself to state the target's own production year
+ * (checked by the caller). That is a fact the line asserts, not one inferred from what the
+ * corpus happens to contain; a line stating another year is already `unproven_title_year`.
+ * The year never breaks a tie the corpus does see (same-name remakes stay unproven).
+ *
+ * Returns `{ episodes, year }` (the target's known episode count, for overrun checks, and
+ * its production year, which the release line must state) or `null`.
  */
 function standaloneExtraProof (target) {
   if (!target || typeof target !== 'object') return null
@@ -606,6 +617,9 @@ function computeStandaloneExtraProof (target) {
   // An unknown episode count cannot bound a release's episode range (see the overrun checks).
   const episodes = Number(target?.episodes)
   if (!Number.isSafeInteger(episodes) || episodes < 1) return null
+  // Without a known production year no release line can state it (see above).
+  const year = Number(target?.year)
+  if (!Number.isSafeInteger(year) || year < 1900 || year > 2100) return null
   const anilistId = Number(target?.anilistId)
   const facts = standaloneExtraRelationFacts(anilistId)
   if (!facts || facts.relations !== 'standalone' || facts.format !== format) return null
@@ -648,7 +662,7 @@ function computeStandaloneExtraProof (target) {
     const extensions = standaloneExtraBaseExtensionOwners(owners.baseKey)
     if (!extensions || extensions.some(owner => owner.id !== anilistId && extraLikeFormat(owner.format))) return null
   }
-  return Object.freeze({ episodes })
+  return Object.freeze({ episodes, year })
 }
 
 // Non-episode extras of some other work: creditless OP/ED, trailers, promos, previews, CMs,
@@ -1245,10 +1259,13 @@ export function verifyBenchmarkCandidate (candidate, target, opts = {}) {
     // season to distinguish, unless the release states more episodes than the extra has:
     // `Show OVA 01-26` for a 2-episode OVA is some other work's shape.
     // Nor does it apply to a line labelled as a non-episode extra (NCOP, trailer, promo):
-    // that is the parent's material carrying a SPECIAL target's marker.
+    // that is the parent's material carrying a SPECIAL target's marker. And the line must
+    // state the extra's own production year: corpus uniqueness cannot see a same-name work
+    // outside the frozen corpus (`Open the Door` OVA 1995 vs the unlisted 1986 film).
     const standalone = standaloneExtraProof(target)
     const ceiling = statedEpisodeCeiling(title, episode, fileEpisodes, span)
-    if (!standalone || !standaloneProofApplies(title) || (ceiling != null && ceiling > standalone.episodes)) {
+    if (!standalone || !standaloneProofApplies(title) || !releaseYears.includes(standalone.year) ||
+        (ceiling != null && ceiling > standalone.episodes)) {
       uncertainties.push('unproven_extra_parent_season')
     }
   }
