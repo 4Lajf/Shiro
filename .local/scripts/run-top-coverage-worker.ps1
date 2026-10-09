@@ -218,12 +218,13 @@ function Test-VisibleChildLine([string]$Line, [string]$Mode) {
   $text = $Line.Trim()
   if (-not $text) { return $false }
   if ($Mode -eq 'probe') {
-    # Retry diagnostics are preserved in the file and summarized once by the parent.
-    if ($text -match '^(RETRYABLE_PROBE\b|RetryableUpstreamError:|\(retry later\)|RESULT\s+\d+\s+UNPROVEN.*why=source_failure_retryable)') {
+    # Machine retry markers stay in the file; the RETRYING lines below are the visible form.
+    if ($text -match '^(RETRYABLE_PROBE\b|RetryableUpstreamError:|\(retry later\))') {
       return $false
     }
     if ($text -match '^\[cascade\]') { return $false }
-    return $text -match '^(CHECK\b|RESULT\b|All entries terminal\.|Probe complete|Re-probe complete|Batch stopped|(?:\w*Error|FATAL|Unhandled):)' -or
+    # The binary verdict headline under Probe complete starts with PASS / UNREACHABLE.
+    return $text -match '^(CHECK\b|RESULT\b|RETRYING\b|NOT PASS #|PASS \d+ / reachable|UNREACHABLE \d+ \(not in %\)|All entries terminal\.|Probe complete|Re-probe complete|Batch stopped|(?:\w*Error|FATAL|Unhandled):)' -or
       $text -match '(?i)^(Refusing\b|Fatal\b|Unhandled\b)'
   }
   # Never hide actionable failures or retry state from the visible JOB window.
@@ -244,41 +245,58 @@ function Format-VisibleChildLine([string]$Line, [string]$Mode) {
   if ($text -match '^CHECK\s+(\d+)\s+(.+?)\s+ep\s+(\d+)\s+') {
     $title = $Matches[2]
     if ($title.Length -gt 85) { $title = $title.Substring(0, 82) + '...' }
-    return "CHECK $($Matches[1])  $title | episode $($Matches[3])"
+    return "CHECKING $($Matches[1])  $title | episode $($Matches[3])"
   }
-  if ($text -match '^RESULT\s+\d+\s+(\w+)\b.*?why=(.*)$') {
-    $outcome = $Matches[1]
-    $reason = $Matches[2]
-    if ($outcome -eq 'CERTIFIED') { return '  CERTIFIED | selected file verified' }
-    $reason = switch -Regex ($reason) {
-      'wrong_named_arc' { 'Release names a different arc'; break }
-      'movie_for_tv_target' { 'Movie selected for a TV episode'; break }
-      'wrong_sibling' { 'Release belongs to a different related title'; break }
-      'wrong_(?:path_)?season' { 'Wrong season'; break }
-      'delivery_selected_no_files' { 'No file selected for the requested episode'; break }
-      'corpus_alias_collision|shared_relation_alias' { 'Title is shared by multiple catalog entries'; break }
-      'season_for_unsuffixed_target|missing_release_season' { 'Season identity not established'; break }
-      'work_context_identity|path_context_identity|bracketed_title_identity' { 'File or folder identity is inconclusive'; break }
-      'metadata unavailable' { 'Selected-file metadata unavailable'; break }
-      default { ($reason -split ',')[0] -replace '_', ' ' }
-    }
-    if ($reason.Length -gt 100) { $reason = $reason.Substring(0, 97) + '...' }
-    return "  $outcome | $reason"
+  if ($text -match '^RETRYING\s+(\d+)\s+(.+?)\s+\S+\s+resume exact selected metadata only') {
+    $title = $Matches[2]
+    if ($title.Length -gt 85) { $title = $title.Substring(0, 82) + '...' }
+    return "RETRYING $($Matches[1])  $title | resuming torrent metadata"
+  }
+  # Runner verdict lines (scripts/benchmark-verdict.mjs formatResultLine):
+  #   RESULT <id> PASS | RESULT <id> NOT PASS reason=<code> | <label> | UNREACHABLE … | RETRYING …
+  if ($text -match '^RESULT\s+\d+\s+PASS\b') { return '  PASS | selected file verified, live seeders measured' }
+  if ($text -match '^RESULT\s+\d+\s+(NOT PASS|UNREACHABLE|RETRYING)\s+reason=(\S+)\s+\|\s+(.*)$') {
+    $state = $Matches[1]
+    $code = $Matches[2]
+    $label = $Matches[3]
+    if ($label.Length -gt 100) { $label = $label.Substring(0, 97) + '...' }
+    $group = if ($state -eq 'NOT PASS') { " [$(Get-NotPassGroup $code)]" } else { '' }
+    return "  $state$group`n      $label ($code)"
   }
   return $text
 }
 
+# Mirrors notPassGroup in scripts/benchmark-verdict.mjs, only to pick a colour.
+function Get-NotPassGroup([string]$Code) {
+  $stem = ($Code -split ':')[0]
+  if ($stem -match '^(wrong_sibling|wrong_named_arc|movie_for_tv_target|release_year_mismatch|wrong_title_qualifier|catalog_reference_wrong_work|title_contradicted|files_contradicted)$' -or
+      $stem -match '^(wrong_episode|wrong_season|candidate_wrong_|manifest_wrong_)') { return 'wrong series' }
+  if ($stem -match '^(source_timeout|unproven_source_failure|source_failure_retryable)$') { return 'source timeout' }
+  if ($stem -eq 'over_size_band') { return 'blocked by size' }
+  if ($stem -match '^(no_result|no_match|candidate_pool_exhausted|not_trusted|raw_disc|junk_extra|invalid_candidate_hash|torrent_safety_dangerous_files)$') { return 'no acceptable release' }
+  return 'insufficient evidence'
+}
+
 function Get-VisibleChildLineColor([string]$Line, [string]$Mode) {
   $text = $Line.Trim()
-  if ($text -match '^RESULT\s+\d+\s+CERTIFIED\b') { return 'Green' }
-  if ($text -match '(?i)(fatal|unhandled|\berror\b|\brefus(?:e|ed|ing)\b|\binvalid\b|\bcorrupt(?:ed|ion)?\b|\bcontradict(?:ion|ed)?\b)' -or
-      $text -match '^RESULT\s+\d+\s+FAILED\b') {
+  # Binary verdict colours first: PASS green, NOT PASS red (yellow when only evidence is
+  # missing), UNREACHABLE gray, and in-flight CHECKING / RETRYING cyan.
+  if ($text -match '^RESULT\s+\d+\s+PASS\b') { return 'Green' }
+  if ($text -match '^RESULT\s+\d+\s+NOT PASS\s+reason=(\S+)') {
+    if ((Get-NotPassGroup $Matches[1]) -eq 'insufficient evidence') { return 'Yellow' }
+    return 'Red'
+  }
+  if ($text -match '^NOT PASS #') { return 'Red' }
+  if ($text -match '^RESULT\s+\d+\s+UNREACHABLE\b') { return 'Gray' }
+  if ($text -match '^(RESULT\s+\d+\s+RETRYING\b|RETRYING\b|CHECK\b)') { return 'Cyan' }
+  if ($text -match '^PASS \d+ / reachable') { return 'Green' }
+  if ($text -match '(?i)(fatal|unhandled|\berror\b|\brefus(?:e|ed|ing)\b|\binvalid\b|\bcorrupt(?:ed|ion)?\b|\bcontradict(?:ion|ed)?\b)') {
     return 'Red'
   }
   if ($text -match '(?i)(retry|rate.?limit|timed? ?out|timeout|\bwarning\b|\bwarn\b|\bunproven\b|\bunavailable\b|ambiguous=[1-9])') {
     return 'Yellow'
   }
-  if ($text -match '(?i)(^RESULT\s+\d+\s+CERTIFIED\b|\bcertification READY\b|\blibrary ready\b|^Wrote\b|^All entries terminal\.|^Probe complete\b|^Re-probe complete\b)') {
+  if ($text -match '(?i)(\bcertification READY\b|\blibrary ready\b|^Wrote\b|^All entries terminal\.|^Probe complete\b|^Re-probe complete\b)') {
     return 'Green'
   }
   if ($text -match '^CHECK\b' -or
@@ -304,10 +322,11 @@ function Invoke-Logged([string[]]$ArgsList, [string]$LogPath, [string]$DisplayMo
     $lineCount = 0
     & node @ArgsList 2>&1 | ForEach-Object {
       $line = "$_"
-      if ($DisplayMode -eq 'probe' -and $line -match '^CHECK\b') {
+      if ($DisplayMode -eq 'probe' -and $line -match '^(CHECK|RETRYING)\s+\d+\s') {
         $script:lastSourceIssue = $null
       }
-      if ($DisplayMode -eq 'probe' -and $line -match '^RESULT\b' -and $line -notmatch 'why=source_failure_retryable') {
+      # A RETRYING verdict keeps the source issue for the parent's RETRYING summary line.
+      if ($DisplayMode -eq 'probe' -and $line -match '^RESULT\b' -and $line -notmatch '^RESULT\s+\d+\s+RETRYING\b') {
         $script:lastSourceIssue = $null
       }
       if ($DisplayMode -eq 'probe' -and $line -match '^RetryableUpstreamError: ani_zip_') {
@@ -329,7 +348,7 @@ function Invoke-Logged([string[]]$ArgsList, [string]$LogPath, [string]$DisplayMo
       # retaining buffered writes for noisy diagnostics that only belong in the full log.
       if ($visible -or ($lineCount % 32) -eq 0) { $writer.Flush() }
       if ($visible) {
-        if ($DisplayMode -eq 'probe' -and $line -match '^CHECK\b') { Write-Host '' }
+        if ($DisplayMode -eq 'probe' -and $line -match '^(CHECK|RETRYING)\s+\d+\s') { Write-Host '' }
         Write-Host (Format-VisibleChildLine $line $DisplayMode) -ForegroundColor (Get-VisibleChildLineColor $line $DisplayMode)
       }
     }
@@ -539,15 +558,21 @@ function Invoke-BenchmarkJob {
     $retryState = $probeRetryStates[$currentRetryKey]
     $retryState.Attempt++
     $retryDelaySec = [int][Math]::Min(60, 15 * [Math]::Pow(2, [Math]::Min(2, $retryState.Attempt - 1)))
+    $retryId = ($currentRetryKey -split ':')[0]
     if ((Get-Date).AddSeconds($retryDelaySec) -gt $retryState.Deadline) {
+      # Retries are spent: this is the point a source or metadata hole becomes NOT PASS.
+      $retryStatus = ($currentRetryKey -split ':', 2)[1]
+      $verdictCode = if ($retryStatus -eq 'unproven_metadata_failure') { 'metadata_unavailable' } else { 'source_timeout' }
+      $verdictMessage = "  NOT PASS #$retryId reason=$verdictCode | retry deadline reached; checkpoint stays resumable"
+      Write-Host $verdictMessage -ForegroundColor Red
+      [IO.File]::AppendAllText($log, ($verdictMessage + [Environment]::NewLine), $utf8NoBom)
       Write-Host 'Probe evidence remained unavailable through the retry deadline; valid checkpoints remain resumable.' -ForegroundColor Red
       break
     }
     Write-RunnerState 'running' 'waiting_for_probe_evidence'
     $retryReason = if ($script:lastSourceIssue) { $script:lastSourceIssue } else { 'source or metadata evidence unavailable' }
-    $retryId = ($currentRetryKey -split ':')[0]
-    $retryMessage = "  RETRY #$retryId in ${retryDelaySec}s | $retryReason | attempt $($retryState.Attempt + 1)"
-    Write-Host $retryMessage -ForegroundColor Yellow
+    $retryMessage = "  RETRYING #$retryId in ${retryDelaySec}s | $retryReason | attempt $($retryState.Attempt + 1)"
+    Write-Host $retryMessage -ForegroundColor Cyan
     [IO.File]::AppendAllText($log, ($retryMessage + [Environment]::NewLine), $utf8NoBom)
     Start-Sleep -Seconds $retryDelaySec
   }

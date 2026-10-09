@@ -18,6 +18,55 @@ Completion is no longer inferred as success from file count. The observer distin
 
 To stop monitoring, create an empty `STOP` file in the watchdog log directory. This leaves an already-running benchmark alone. Remove that file and launch the script with PowerShell 7 to resume monitoring. To disable sign-in startup, remove only `Shiru MAL Benchmark Watchdog.lnk` from the current user's Startup folder.
 
+## Console vocabulary
+
+Every entry is in exactly one state. The rules are in `scripts/benchmark-verdict.mjs`, which the runner, the JOB, CERT and NOW windows, `stats-watch.mjs`, the final report and `scripts/benchmark-ledger-headline.mjs` all share. Labels for app-level reason codes come from `common/modules/seasonal/grab/reasons.js`.
+
+| State | Meaning | Colour |
+|---|---|---|
+| `CHECKING` | The runner is probing the entry now. | cyan |
+| `RETRYING` | A source timeout or missing torrent metadata. The checkpoint is still pending and the entry will be retried. | cyan |
+| `PASS` | AutoGrab picked a release, its hash-bound files prove this episode, and live seeders were measured. | green |
+| `NOT PASS <reason>` | The entry is reachable but has no proven pick. Every NOT PASS carries one reason code. | red; yellow when only evidence is missing |
+| `UNREACHABLE <reason>` | Outside the denominator: `unmapped`, `unaired` (NOT_YET_RELEASED), `cancelled`, `music`, or `no_seeders`. | gray |
+
+`no_seeders` counts as unreachable only when a fresh tracker receipt for this probe shows every candidate the matcher accepted is dead. A listing's own zero, a tracker that did not answer, a stale receipt, or any accepted candidate that was alive or unproven leaves the entry NOT PASS (`no_seeders_unconfirmed`, insufficient evidence). A matcher-accepted candidate the picker refused before measuring it (over the size ceiling, raw disc, held group) also keeps the entry reachable; when it was over the size ceiling the verdict is NOT PASS `over_size_band` (blocked by size), the same as without the dead in-band copy. Every row of the probe's recorded candidate pool (`strictReplay.cascade.candidatePool`) must also have left a picker trace (measured dead, or a skip record naming it). A row the picker never evaluated, such as a live RAW (fallback-language) release behind an English copy that scraped dead, or a Usenet row skipped because Usenet is not pickable, keeps the entry NOT PASS `no_seeders_unconfirmed`. A probe without a recorded pool cannot be UNREACHABLE `no_seeders`. RELEASING entries are reachable.
+
+NOT PASS reasons fall into five groups. When reasons conflict, wrong series wins.
+
+| Group | Codes |
+|---|---|
+| wrong series | `wrong_sibling`, `wrong_season*`, `wrong_episode*`, `wrong_named_arc`, `movie_for_tv_target`, `release_year_mismatch`, `wrong_title_qualifier`, `catalog_reference_wrong_work`, `candidate_wrong_*`, `manifest_wrong_*`, and a title or file contradiction with no narrower code |
+| source timeout | `source_timeout`, once the retries are spent |
+| blocked by size | `over_size_band` |
+| no acceptable release | `no_result`, `no_match`, `candidate_pool_exhausted`, `not_trusted`, `raw_disc`, `junk_extra`, `invalid_candidate_hash`, `torrent_safety_dangerous_files` |
+| insufficient evidence | everything else that is unproven, including `delivery_attempt_limit`, `verified_delivery_availability_unknown`, `seeders_unmeasured`, `no_seeders_unconfirmed`, `metadata_unavailable` and `saved_gate_pass_pending_independent` |
+
+Runner lines (`.local/scripts/library-search-audit.mjs`):
+
+```text
+CHECK <id> <title> ep <n> · strict AutoGrab replay
+RESULT <id> PASS
+RESULT <id> NOT PASS reason=<code> | <label>
+RESULT <id> UNREACHABLE reason=<code> | <label>
+RESULT <id> RETRYING reason=<code> | <label>
+  gates outcome=<outcome> accept=… pick=… listing=… selected-file=… why=…
+RETRYING #<id> in <s>s | evidence unavailable | attempt <k>/3
+RETRYING #<id> | deferred after 3 attempts; checkpoint remains pending; continuing catalog
+RETRYING <id> <title> · resume exact selected metadata only
+Probe complete · probed <n> ok=… miss=… · PASS=… NOT PASS=… UNREACHABLE=… RETRYING=… deferred=…
+```
+
+The JOB window (`run-top-coverage-worker.ps1`) prints its own `RETRYING #<id> in <s>s | <reason> | attempt <n>` between runner passes. When the retry deadline is reached it prints `NOT PASS #<id> reason=source_timeout` (or `metadata_unavailable`): retries are spent. The NOW window reads all of these lines, so a retried entry shows RETRYING and never idle.
+
+The headline is **PASS / reachable**, where reachable = PASS + NOT PASS + RETRYING: every classified entry that is not UNREACHABLE. A RETRYING entry is reachable and not (yet) a PASS, so a pending or spent retry can only lower the live percentage, never inflate it; once retries are spent the final report counts the same row as NOT PASS and the denominator does not move. CHECKING (not classified yet) is shown beside the headline only. Below it come the unreachable counts by reason, then the NOT PASS counts by group and reason, then the RETRYING count. The legacy `official` outcome is not in the denominator. The final report prints this headline in addition to `strict certification: READY/NOT READY`. Its exit code is still tied to strict certification. The report JSON carries `metrics.passOfReachable`, `unreachable`, `verdicts`, and a `verdict` / `notPassReason` on every row. `GATE_METRIC` is `binary_pass_reachable_v1`, so `stats-watch.mjs` rebuilds any older index on attach.
+
+For a reconciled ledger:
+
+```powershell
+node scripts/benchmark-ledger-headline.mjs --ledger <ledger.json> --library <the ledger's frozen library-all.json>
+```
+
 ## Recovery and evidence
 
 The offline continuation reporter validates the original 638 checkpoints and recovery 9,017 checkpoints against their sealed continuation and source manifests, then independently replays the TV subset with each segment's original production modules. It writes only to a new output directory in the working checkout:

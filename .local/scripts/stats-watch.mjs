@@ -34,7 +34,9 @@ import {
   classifyProbeGates,
   compactGate,
   emptyGateCounts,
-  liveNowRecord
+  gateVerdictOf,
+  liveNowRecord,
+  passHeadline
 } from './probe-gates.mjs'
 
 function parseArgs (argv) {
@@ -566,7 +568,8 @@ function scan () {
 function snapshot () {
   const status = {
     ok: 0, miss: 0, fixed: 0, index_empty: 0, official_upload: 0,
-    not_yet_released: 0, cancelled: 0, skipped: 0, other: 0
+    not_yet_released: 0, cancelled: 0, skipped: 0, unsupported_format_music: 0,
+    unproven_source_failure: 0, unproven_metadata_failure: 0, other: 0
   }
   const gateCounts = emptyGateCounts()
   const bands = BANDS.map((to) => ({
@@ -578,7 +581,11 @@ function snapshot () {
     certified: 0,
     failed: 0,
     unproven: 0,
-    official: 0
+    official: 0,
+    pass: 0,
+    notPass: 0,
+    unreachable: 0,
+    retrying: 0
   }))
   for (const [id, st] of seen) {
     if (st in status) status[st]++
@@ -597,7 +604,13 @@ function snapshot () {
     else if (gate?.outcome === 'failed') b.failed++
     else if (gate?.outcome === 'unproven') b.unproven++
     else if (gate?.outcome === 'official') b.official++
+    const verdict = gateVerdictOf(gate)?.state
+    if (verdict === 'PASS') b.pass++
+    else if (verdict === 'NOT_PASS') b.notPass++
+    else if (verdict === 'UNREACHABLE') b.unreachable++
+    else if (verdict === 'RETRYING') b.retrying++
   }
+  const headline = passHeadline(gateCounts)
   const operationalTorrent = status.ok + status.fixed
   const officialUpload = status.official_upload
   const decided = operationalTorrent + officialUpload + status.miss
@@ -624,7 +637,16 @@ function snapshot () {
       unproven: b.unproven,
       official: b.official,
       attempted,
-      certifiedPct: attempted > 0 ? Number((100 * b.certified / attempted).toFixed(2)) : null
+      certifiedPct: attempted > 0 ? Number((100 * b.certified / attempted).toFixed(2)) : null,
+      // The binary headline per band: PASS / reachable (PASS + NOT PASS + RETRYING; a
+      // pending retry is reachable and not yet a PASS, so it can only lower the band).
+      pass: b.pass,
+      notPass: b.notPass,
+      unreachable: b.unreachable,
+      retrying: b.retrying,
+      reachable: b.pass + b.notPass + b.retrying,
+      passPct: b.pass + b.notPass + b.retrying > 0
+        ? Number((100 * b.pass / (b.pass + b.notPass + b.retrying)).toFixed(2)) : null
     }
     from = b.to + 1
     return row
@@ -643,6 +665,16 @@ function snapshot () {
       ? Number((100 * operationalTorrent / (operationalTorrent + status.miss)).toFixed(3))
       : null,
     gates: gateCounts,
+    // Binary headline (scripts/benchmark-verdict.mjs): PASS / reachable.
+    pass: headline.pass,
+    notPass: headline.notPass,
+    reachable: headline.reachable,
+    passPct: headline.pct,
+    retrying: headline.retrying,
+    unreachable: headline.unreachable,
+    unreachableTotal: headline.unreachableTotal,
+    notPassReasons: headline.notPassByGroup,
+    // Deprecated: certified / attempted still counts the legacy official outcome.
     attempted: attemptedCount(gateCounts),
     certified: gateCounts.certified,
     certifiedPct: certifiedPct(gateCounts),
@@ -659,13 +691,13 @@ function write (snap, why) {
   fs.appendFileSync(statsPath, JSON.stringify(snap) + '\n', 'utf8')
   fs.writeFileSync(latestPath, JSON.stringify(snap, null, 2), 'utf8')
   const totalLabel = snap.total > 0 ? snap.total : '?'
-  const certificationLabel = snap.attempted > 0
-    ? `certified=${snap.certifiedPct}% (${snap.certified}/${snap.attempted})`
-    : 'certified=— (no attempts yet)'
+  const passLabel = snap.reachable > 0
+    ? `PASS=${snap.passPct}% (${snap.pass}/${snap.reachable} reachable)`
+    : 'PASS=— (nothing reachable yet)'
   console.log(
     `[${snap.ts.slice(11, 19)}] ${why} probed=${snap.probed}/${totalLabel} ` +
-    `${certificationLabel} ` +
-    `failed=${snap.gates.failed} unproven=${snap.gates.unproven} ` +
+    `${passLabel} ` +
+    `notPass=${snap.notPass} unreachable=${snap.unreachableTotal} retrying=${snap.retrying} ` +
     `rate=${snap.ratePerMin}/min`
   )
 }

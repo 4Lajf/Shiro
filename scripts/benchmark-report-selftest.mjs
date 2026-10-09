@@ -3511,6 +3511,31 @@ check('the report exposes every rate with its exact numerator and denominator',
       report.metrics.certifiedSelectionPrecision?.denominator === 1
   })())
 
+check('the binary headline is PASS / reachable; the unmapped MAL row is unreachable, not a miss',
+  (() => {
+    const report = reportFileProof(null, { topMalLibrary: true, requireMalUniverse: true })
+    return report.metrics.passOfReachable?.numerator === 1 &&
+      report.metrics.passOfReachable?.denominator === 1 &&
+      report.unreachable?.unmapped === 1 &&
+      report.verdicts?.pass === 1 && report.verdicts?.notPass === 0 &&
+      report.rows[0]?.verdict === 'PASS' && report.rows[0]?.notPassReason === null &&
+      // The binary headline is additive: strict certification keeps its own verdict.
+      report.frozenEvidenceReady === true
+  })())
+
+check('a pick without measured seeders is NOT PASS (insufficient evidence) and strict stays NOT READY',
+  (() => {
+    const report = reportFileProof(({ row }) => {
+      row.productionSelection.operationalFinality = { verdict: 'unproven' }
+    })
+    return report.rows[0]?.verdict === 'NOT_PASS' &&
+      report.rows[0]?.notPassReason === 'seeders_unmeasured' &&
+      report.rows[0]?.verdictGroup === 'insufficient_evidence' &&
+      report.metrics.passOfReachable?.numerator === 0 &&
+      report.metrics.passOfReachable?.denominator === 1 &&
+      report.strictReady === false
+  })())
+
 check('production-unsupported MUSIC is a named exclusion, not an AutoGrab target',
   (() => {
     const report = reportFileProof(
@@ -3526,7 +3551,10 @@ check('production-unsupported MUSIC is a named exclusion, not an AutoGrab target
       report.counts.excludedUnsupportedMusic === 1 &&
       report.counts.eligible === 0 &&
       report.metrics.eligibleTargetCoverage?.numerator === 0 &&
-      report.metrics.eligibleTargetCoverage?.denominator === 1
+      report.metrics.eligibleTargetCoverage?.denominator === 1 &&
+      report.rows[0]?.verdict === 'UNREACHABLE' &&
+      report.rows[0]?.verdictReason === 'music' &&
+      report.metrics.passOfReachable?.denominator === 0
   })())
 
 check('an excluded library row cannot hide a search or selected release',
@@ -3935,6 +3963,22 @@ check('a declared search-source outage is retryable and excluded from every matc
       report.byRank['1-100']?.unprovenSourceFailures === 1 &&
       report.integrity.unprovenSourceFailureIds.includes(1) &&
       !report.integrity.sourceHealthMismatchIds.includes(1)
+  })())
+
+check('a malformed conflicts / skips list finishes the report (written, NOT PASS row), never crashes it',
+  (() => {
+    // Base behaviour: the row is flagged and the report finishes. The per-row binary verdict
+    // runs in a `finally`; a non-iterable list must not replace that handling with a
+    // TypeError and exit 1 without a report.
+    const results = [
+      ({ row }) => { bindSearchSourceOutage(row); row.productionSelection.verification = { conflicts: 1 } },
+      ({ row }) => { bindNoSelection(row); row.productionSelection.reason = 'no_seeders'; row.productionSelection.skips = 1 }
+    ].map(tamper => reportFileProof(tamper, { expectProcessFailure: true }))
+    return results.every(result => {
+      if (![0, 2].includes(result.status) || !result.outputExists || /TypeError/.test(result.stderr)) return false
+      const row = JSON.parse(result.outputText).rows.find(r => Number(r.id) === 1)
+      return row?.verdict === 'NOT_PASS'
+    })
   })())
 
 check('a swallowed source outage cannot be mislabeled as a measured miss',

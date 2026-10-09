@@ -14,6 +14,7 @@ import fs from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { spawn } from 'node:child_process'
+import { formatHeadline, rowsVerdictHeadline } from './benchmark-verdict.mjs'
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
 const reportScript = path.join(root, 'scripts', 'seasonal-benchmark-report.mjs')
@@ -92,6 +93,13 @@ function mergeReports (reports, workerIds) {
   }
   const integrity = reports.slice(1).reduce((merged, report) => mergePartitionValues(merged, report.integrity, 'integrity'), reports[0].integrity)
   const diagnostics = reports.slice(1).reduce((merged, report) => mergePartitionValues(merged, report.diagnostics, 'diagnostics'), reports[0].diagnostics)
+  // Recompute the binary headline from the merged rows; per-worker headlines cannot be summed
+  // because unmapped MAL rows belong to the library, not to any partition.
+  const headline = rowsVerdictHeadline(rows, {
+    unmapped: first.library?.malRows != null && rows.length === Number(first.library?.entries)
+      ? Number(first.library.noEquivalentMalRows || 0) + Number(first.library.ambiguousMalRows || 0)
+      : 0
+  })
   const merged = {
     ...first,
     generatedAt: new Date().toISOString(),
@@ -114,7 +122,18 @@ function mergeReports (reports, workerIds) {
       stressProfileSelectionCoverage: rate(counts.selected, counts.eligible),
       noSelectionCoverage: rate(counts.noSelection, counts.eligible),
       certifiedPickCoverage: rate(counts.certifiedSelections, counts.eligible),
-      certifiedSelectionPrecision: rate(counts.certifiedSelections, counts.selected)
+      certifiedSelectionPrecision: rate(counts.certifiedSelections, counts.selected),
+      passOfReachable: rate(headline.pass, headline.reachable)
+    },
+    unreachable: headline.unreachable,
+    verdicts: {
+      version: headline.version,
+      pass: headline.pass,
+      notPass: headline.notPass,
+      reachable: headline.reachable,
+      unreachableTotal: headline.unreachableTotal,
+      unmappedMalRows: headline.unreachable.unmapped || 0,
+      notPassByGroup: headline.notPassByGroup
     },
     // A worker can only preserve readiness if every worker did. The explicit fast-read marker
     // is already present in integrity.runManifestIssues, so this can never silently certify.
@@ -164,6 +183,9 @@ try {
   fs.writeFileSync(staged, JSON.stringify(merged, null, 2))
   fs.renameSync(staged, args.out)
   console.log(`parallel diagnostic report written: ${args.out}`)
+  for (const headlineLine of formatHeadline(rowsVerdictHeadline(merged.rows, { unmapped: merged.verdicts.unmappedMalRows }), { compact: true })) {
+    console.log(headlineLine)
+  }
   console.log(`rows: ${merged.rows.length}; workers: ${results.length}; strict certification: NOT READY`)
   process.exitCode = 2
 } finally {
