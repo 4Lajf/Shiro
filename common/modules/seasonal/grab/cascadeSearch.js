@@ -306,8 +306,10 @@ export function tagForeignReleases (list) {
  * than lose to an unseeded raw (Comic Party Revolution, Bakuten Shoot Beyblade 2002). Each
  * row is judged on Nyaa's own category where the feed states it (`1_2` English, anything else
  * not), and only without one on explicit in-title English evidence or a known English fansub
- * group (see `sourceBucketLanguageLabel`); a title naming another language stays foreign
- * whatever else it says. Tokyo Toshokan's non-English listing is that row's stated category.
+ * group (see `sourceBucketLanguageLabel`). A title naming another language stays foreign —
+ * in `1_2` only when it names nothing English beside it (English in a sub list, a multi-sub
+ * pack), the reading the `1_2` ladder's own rows get. Tokyo Toshokan's non-English listing is
+ * that row's stated category.
  *
  * A tag that rests on the row's own classification — a known Nyaa category other than `1_2`,
  * Tokyo Toshokan's listing, or a language named in the title — also carries
@@ -327,7 +329,7 @@ export function tagSourceBucket (list, opts = {}) {
       isEnglishGroup: isFansubGroup
     })
     if (!label) return it
-    const stated = !!opts.statedForeign || (!!category && category !== '1_2') || !!statedReleaseLanguage(it.title)
+    const stated = !!opts.statedForeign || (!!category && category !== '1_2') || !!statedReleaseLanguage(it.title, { category })
     return { ...it, fallbackLanguage: true, languageLabel: label, ...(stated ? { languageStated: true } : {}) }
   })
 }

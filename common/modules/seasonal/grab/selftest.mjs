@@ -9447,8 +9447,18 @@ ok('in Nyaa 1_2 only an outright subtitle claim overturns the category', () => {
     ['[Grp] Show - 01 [GB]', 'Chinese'],
     ['[Grp] Show - 01 [Russian Subs]', 'Russian'],
     ['[Grp] Show (Dual Audio) [Sub Indo]', 'Non-English'],
+    // A French-only service's "Multi-Subs" is French and German, not English.
     ['Sailor Moon S04 -Tsundere-Raws (ADN) (VF, FRENCH, VOSTFR, Multi-Subs)', 'French'],
-    ['[Diogo4D-PT-Fansub] Show - 01', 'Portuguese']
+    // "Dual Audio" names no language: the second track here is the claim.
+    ['Byousoku 5 Centimeter [1280x720 XviD] [DualAudio JAP-RUS] [9D239610]', 'Russian'],
+    ['[anon] Tower of God 01-08 [Judas] [Squirrel] [Dual Audio KOR+JPN]', 'Korean'],
+    ['Cutey Honey Flash ep 01-34 (Dual Audio - Jpn,Ger) [h264 10-bit | 720x480 | AC3 2.0]', 'German'],
+    ['Lupin III The First (2019) BD 1080p.x264.Dual-Audio.Ita.Jap  [Rady]', 'Italian'],
+    ['[Rurōni] Made in Abyss ։ Dawn of the Deep Soul (ITA BD 1080p - 5.1ch Dual Audio)', 'Italian'],
+    ['[Lumen] Sewayaki Kitsune no Senko san [720p AV1][BD][Dual Audio vostfr]', 'French'],
+    // A mixed-case code is still a claim alone in a bracket or as the last word.
+    ['Detective Conan Movie 16 The Eleventh Striker (Rus)', 'Russian'],
+    ['Kaitou Joker [S02] / Mysterious Joker (2015) 720 Rus', 'Russian']
   ]) {
     assert.equal(sourceBucketLanguageLabel(title, { category: '1_2' }), label, title)
   }
@@ -9456,6 +9466,51 @@ ok('in Nyaa 1_2 only an outright subtitle claim overturns the category', () => {
   assert.equal(sourceBucketLanguageLabel('[Erai-raws] Show - 01 [1080p][Multiple Subtitle][ENG][POR-BR][SPA-LA][SPA][ARA][FRE][GER][ITA][RUS]', { category: '1_2' }), null)
   // A mecha's model number is not a French tag.
   assert.equal(subtitleLanguageClaim('[Grp] Macross VF-25 - 01 [1080p]'), null)
+})
+ok('in Nyaa 1_2 English anywhere in a list, or a multi-sub pack, keeps the row English', () => {
+  // Review round 2: every one of these was folded when the `1_0` fallback found it, and
+  // counted as English when the `1_2` ladder found the same row.
+  for (const title of [
+    // A Japanese word ("there was"), not Italian; a multi-sub CR rip.
+    '[Erai-raws] Yuusha Party ni Kawaii Ko ga Ita node, Kokuhaku shitemita - 10 [1080p CR WEB-DL AVC AAC][MultiSub][7AB2475F]',
+    // An English group whose name splits into "de" + "us": the group is not read in `1_2`.
+    '[De.us] Suzumiya Haruhi no Shoushitsu (1920x1080 h.264 Dual-Audio FLAC 10-bit) [017CB24D].mkv',
+    '[Diogo4D-PT-Fansub] Show - 01',
+    // The leading bracket is the group, not a language word.
+    '[GB] Dominion Tank Police + New Dominion Tank Police -Complete-Remastered- 480p H264 DUAL-AUDIO (2022)',
+    // Multi-sub packs that also name French.
+    '[Trix] Spy x Family - Season 1 (Part 1 + 2) (BD 1080p AV1) [Dual Audio] [Multi Subs] - SPY×FAMILY (VOSTFR)',
+    'Code Geass Roze of the Recapture S01E01 720p WEB H.264 E-AC-3 -Tsundere-Raws (DSNP) (Multi-Subs, VOSTFR, Code Geass: Dakkan no Rozé)',
+    '[Erai-raws] Kakegurui Twin - 01 ~ 06 [1080p][Multiple Subtitle] [US][BR][MX][ES][SA][FR][DE][IT][RU][JP][PT][PL]',
+    // English as one item of a list.
+    '[Kamigami] Perfect Blue [BD x264 1080P FLAC(5.1ch) Sub(GB,BIG5,JP,EN)].mkv',
+    '[224] Tokyo Ravens [BDRip 1080p x265 FLAC][sub:eng,fre]',
+    '[seba609] Ozma [BD 1920x1080][H264 AAC 10bit][PL&ENG subs]',
+    '[Saiko-Animes] Death Note - 01 (BD 1920x1080) [JP, PT-BR, EN, SP, FR]',
+    '[sono1998] Trigun (DVD R2J 704x480 x264 aac +eng&rus softsub) rev1',
+    '[Trix] Slam Dunk (1-101) (EN|VOSTFR) (BD 1080p AV1)',
+    '[MeruMeruSubs] Rockman Irregular Hunter X - The Day of Sigma v2 [Dual-Audio] [En-Fr Sub]',
+    '[Mabors Sub] K MISSING KINGS [ENG&GB&BIG5](BDrip_1080_AVC_yuv420p10_FLAC)'
+  ]) {
+    assert.equal(statedReleaseLanguage(title, { category: '1_2' }), null, title)
+    assert.equal(sourceBucketLanguageLabel(title, { category: '1_2' }), null, title)
+  }
+  // The same row through the `1_0` fallback, with Nyaa's category on it, competes as English.
+  const rows = tagSourceBucket([
+    nyaa({ title: '[Kamigami] Perfect Blue [BD x264 1080P FLAC(5.1ch) Sub(GB,BIG5,JP,EN)].mkv', infoHash: '5'.repeat(40), category: '1_2' }),
+    nyaa({ title: '[De.us] Suzumiya Haruhi no Shoushitsu (1280x720 h.264 Dual-Audio FLAC)', infoHash: '6'.repeat(40), category: '1_2' }),
+    nyaa({ title: '[Kamigami] Perfect Blue [BD x264 1080P FLAC(5.1ch) Sub(GB,BIG5,JP,EN)].mkv', infoHash: '7'.repeat(40), category: '1_3' })
+  ])
+  assert.deepEqual(rows.map((r) => !!r.fallbackLanguage), [false, false, true])
+  // The French "en" of a title is not an English list item.
+  assert.equal(sourceBucketLanguageLabel('Death Note Kaï Films 1 à 6 en VOSTFR', { category: '1_2' }), 'French')
+  // English list items are English evidence without a category too — the readings agree.
+  assert.equal(hasEnglishReleaseMarker('[224] Tokyo Ravens [BDRip 1080p x265 FLAC][sub:eng,fre]'), true)
+  assert.equal(hasEnglishReleaseMarker('[sono1998] Trigun (DVD R2J 704x480 x264 aac +eng&rus softsub) rev1'), true)
+  assert.equal(statedReleaseLanguage('[Saiko-Animes] Death Note - 01 (BD 1920x1080) [JP, PT-BR, EN, SP, FR]'), null)
+  // …but without a category a foreign tag the general badge reader sees still comes first.
+  assert.equal(statedReleaseLanguage('[Grp] Show - 01 VOSTFR (EN|FR)'), 'fr')
+  assert.equal(statedReleaseLanguage('[Grp] Show - 01 VOSTFR (EN|FR)', { category: '1_2' }), null)
 })
 ok('a source bucket labels a row only when the row itself does not say English', () => {
   const isEnglishGroup = (g) => ['hny', 'exileddestiny'].includes(g.toLowerCase().replace(/[^a-z0-9]/g, ''))
@@ -9568,6 +9623,23 @@ ok('mergeByHash: a bucket guess never overrides English evidence on another copy
   const espGuess = { title: '[Golumpa] Tokyo ESP (Dual Audio) [BD 1080p]', infoHash: hash, host: 'animetosho', seeders: null, fallbackLanguage: true, languageLabel: 'Spanish' }
   for (const [a, b] of [[esp12, espGuess], [espGuess, esp12]]) {
     assert.equal(mergeByHash([a], [b])[0].fallbackLanguage, undefined)
+  }
+  // Nor is a French tag beside "Multi Subs", or English inside a sub list: the `1_2` copy's
+  // own reading carries the merge.
+  for (const t of [
+    '[Trix] Hyouka (+ OVA) [Dual Audio] [Multi Subs] (BD 720p AV1) - VOSTFR',
+    '[Kamigami] Perfect Blue [BD x264 720P AAC Sub(GB,BIG5,JP,EN)].mkv'
+  ]) {
+    const c12 = { title: t, infoHash: hash, host: 'nyaa', seeders: 4, category: '1_2' }
+    const guess = { title: t, infoHash: hash, host: 'animetosho', seeders: null, fallbackLanguage: true, languageLabel: 'Non-English' }
+    for (const [a, b] of [[c12, guess], [guess, c12]]) {
+      assert.equal(mergeByHash([a], [b])[0].fallbackLanguage, undefined, t)
+    }
+    // A `1_3` copy of the same torrent is positive non-English evidence and still wins.
+    const c13 = { ...c12, category: '1_3', fallbackLanguage: true, languageLabel: 'Non-English', languageStated: true }
+    for (const [a, b] of [[c12, c13], [c13, c12]]) {
+      assert.equal(mergeByHash([a], [b])[0].fallbackLanguage, true, t)
+    }
   }
 })
 ok('mergeByHash: a stated non-English listing survives any duplicate', () => {
