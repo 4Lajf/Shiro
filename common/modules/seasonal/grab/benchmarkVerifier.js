@@ -145,34 +145,41 @@ function sharedRelatedAliasKeys (target) {
 const RELATION_FORMAT_QUALIFIER = /^(.*?\S)\s*[([]\s*(?:tv|tv series|movie|film|ova|ona|special)\s*[)\]]\s*$/i
 
 /**
- * Aliases that differ from a related work's title only by a catalog qualifier, and so are
- * shared with that work unless the release names the target's year:
+ * On a MOVIE target, aliases that differ from a related work's title only by a catalog
+ * qualifier, and so are shared with that work unless the release names the target's year:
  * - the target's own metadata year (`Dragon Ball Z 2013` and `DBZ (2013)` on the 2013 film
  *   beside the PARENT series `Dragon Ball Z`/`DBZ`, `Lupin III (2019)` beside the PARENT
  *   `Lupin III`). `identityKeyForTarget` removes that year from both sides, so a yearless
  *   headline reaches the alias without naming anything the relation does not also own;
- * - on a MOVIE target, the relation's format qualifier (the film `Piano no Mori` beside the
- *   series `Piano no Mori (TV)`, the special `Ongaku Shoujo` beside `Ongaku Shoujo (TV)`): a
- *   series release names the base title, never the qualifier, and a film has no episode
- *   structure of its own to tell the two apart. A series target keeps its literal title
- *   (`One Piece` beside `ONE PIECE (Movie)`): its releases carry episode numbers.
- * A sequel-season target (`Gurazeni (2018)` on Season 2 beside the PREQUEL `Gurazeni`) is left
- * to the independent season, part and absolute-episode gates, which separate installments
- * of one title exactly as before.
+ * - the relation's format qualifier (the film `Piano no Mori` beside the series
+ *   `Piano no Mori (TV)`, the special `Ongaku Shoujo` beside `Ongaku Shoujo (TV)`): a series
+ *   release names the base title, never the qualifier.
+ * Only a film is left without a second discriminator: it has no episode structure of its own
+ * to tell it from a same-named series, so a yearless `Dragon Ball Z` cannot be told from its
+ * PARENT. A series target keeps its literal and year aliases exactly as before: its releases
+ * carry episode numbers and ranges that a different-format relation does not own (`Green
+ * Green 1-12` beside the 1-episode OVA `Green Green`, `Kemurikusa (TV) - 01 ~ 12` beside the
+ * 2-episode ONA `Kemurikusa`), a same-format remake is held by `unproven_remake_identity`, and
+ * a sequel season (`Gurazeni (2018)` on Season 2 beside the PREQUEL `Gurazeni`) by the
+ * season, part and absolute-episode gates. A series target also keeps its literal title
+ * beside a qualified film (`One Piece` beside `ONE PIECE (Movie)`).
  */
 const qualifierSharedCache = new WeakMap()
 function qualifierSharedAliasKeys (target) {
   if (!target || typeof target !== 'object') return new Set()
   if (qualifierSharedCache.has(target)) return qualifierSharedCache.get(target)
   const out = new Set()
+  if (String(target.format || '').toUpperCase() !== 'MOVIE') {
+    qualifierSharedCache.set(target, out)
+    return out
+  }
   const exact = new Set()
   const qualified = new Set()
-  const movie = String(target.format || '').toUpperCase() === 'MOVIE'
   for (const relation of Array.isArray(target.relatedTitles) ? target.relatedTitles : []) {
     for (const title of Array.isArray(relation?.titles) ? relation.titles : []) {
       const key = foldAlnum(title)
       if (key) exact.add(key)
-      const base = movie && RELATION_FORMAT_QUALIFIER.exec(String(title || '').trim())
+      const base = RELATION_FORMAT_QUALIFIER.exec(String(title || '').trim())
       if (base && foldAlnum(base[1])) qualified.add(foldAlnum(base[1]))
     }
   }
@@ -190,10 +197,19 @@ function qualifierSharedAliasKeys (target) {
   return out
 }
 
-/** Every alias this release cannot use as proof: exact relation titles, plus qualifier-only ones without the target year. */
-function sharedAliasKeysForRelease (releaseTitle, target) {
+/**
+ * Every alias this release cannot use as proof: exact relation titles, plus qualifier-only ones
+ * without the target year. `contextYears` are the years stated by the immutable directories
+ * that contain a manifest file (`[Drag] Piano no Mori (2007) (BD)/[Drag] Piano no Mori (BD).mkv`);
+ * they count only when the file itself states no other year.
+ */
+function sharedAliasKeysForRelease (releaseTitle, target, contextYears = []) {
   const shared = sharedRelatedAliasKeys(target)
-  if (!explicitTitleYears(releaseTitle).includes(Number(target?.year))) {
+  const year = Number(target?.year)
+  const ownYears = explicitTitleYears(releaseTitle)
+  const statesYear = ownYears.includes(year) ||
+    (contextYears.includes(year) && ownYears.every(value => value === year))
+  if (!statesYear) {
     for (const key of qualifierSharedAliasKeys(target)) shared.add(key)
   }
   return shared
@@ -204,10 +220,10 @@ function sharedAliasKeysForRelease (releaseTitle, target) {
  * `titleEvidence` found no target-specific literal identity, so it explains why the result is
  * deliberately unproven instead of looking like a generic missing-title row.
  */
-function sharedRelatedAliasEvidence (releaseTitle, target) {
+function sharedRelatedAliasEvidence (releaseTitle, target, contextYears = []) {
   const identityKey = releaseIdentityKeyForTarget(releaseTitle, target)
   if (!identityKey) return null
-  const shared = sharedAliasKeysForRelease(releaseTitle, target)
+  const shared = sharedAliasKeysForRelease(releaseTitle, target, contextYears)
   if (!shared.size) return null
   for (const alias of targetAliases(target)) {
     if (alias.strong && shared.has(alias.key) && identityKey === identityKeyForTarget(alias.title, target)) {
@@ -843,12 +859,12 @@ function sourceBoundNamedExtra (value, target) {
     !hasExpectedExtraMarker(alias, target) && sourceBoundOwnInstallment(alias, target) && keys.includes(foldAlnum(alias)))
 }
 
-function titleEvidence (releaseTitle, target) {
+function titleEvidence (releaseTitle, target, contextYears = []) {
   releaseTitle = sourceReleaseTypography(releaseTitle, target)
   const aliases = targetAliases(target)
   // `Dragon Ball Z 2013` proves the 2013 film only beside a stated 2013; a yearless
   // `Dragon Ball Z` names its PARENT series just as literally.
-  const sharedAliases = sharedAliasKeysForRelease(releaseTitle, target)
+  const sharedAliases = sharedAliasKeysForRelease(releaseTitle, target, contextYears)
   const identityKey = releaseIdentityKeyForTarget(releaseTitle, target)
   // Scene film headings sometimes put an installment label between the series
   // name and the film's own subtitle: `Series - Movie 01 (Subtitle)`. Treat
@@ -1221,8 +1237,9 @@ export function verifyBenchmarkCandidate (candidate, target, opts = {}) {
   const conflicts = []
   const uncertainties = []
   const fileClaim = numberedFileClaim(title, target) || seasonNumberedFileClaim(title) || seasonEpisodeNamedFileClaim(title) || prefixNumberedFileClaim(title)
-  const evidence = titleEvidence(title, target) || (fileClaim ? titleEvidence(fileClaim.title, target) : null)
-  const sharedRelationAlias = sharedRelatedAliasEvidence(title, target)
+  const contextYears = Array.isArray(opts.contextTitleYears) ? opts.contextTitleYears : []
+  const evidence = titleEvidence(title, target, contextYears) || (fileClaim ? titleEvidence(fileClaim.title, target, contextYears) : null)
+  const sharedRelationAlias = sharedRelatedAliasEvidence(title, target, contextYears)
   const sibling = siblingEvidence(title, target)
   const bracketedIdentity = unaccountedBracketedIdentity(title, target, opts)
   const allowed = new Set(allowedSearchEpisodes(target).filter((n) => Number.isFinite(n) && n > 0))
@@ -1947,8 +1964,14 @@ function verifyManifestFilePath (path, target, infoHash, opts = {}) {
     { title: fullPath, isPack: false, infoHash: infoHash || undefined },
     target, opts
   )
+  // The basename is read on its own, but the immutable directories above it are part of the
+  // same path: a single stated year there (`Piano no Mori (2007) (BD)/Piano no Mori (BD).mkv`)
+  // is the same film-year proof the full-path reading already sees. Two or more directory
+  // years (a `2007 + 2018` collection) name no single work and are not passed down.
+  const directoryYears = [...new Set(fullPath.split('/').slice(0, -1).flatMap(explicitTitleYears))]
   const basenameVerification = basename !== fullPath
-    ? verifyBenchmarkCandidate({ title: basename, isPack: false, infoHash: infoHash || undefined }, target, opts)
+    ? verifyBenchmarkCandidate({ title: basename, isPack: false, infoHash: infoHash || undefined }, target,
+      directoryYears.length === 1 ? { ...opts, contextTitleYears: directoryYears } : opts)
     : null
   const localSeason = pathLocalSeasonVerification(fullPath, target)
   if (localSeason.context?.directories.some(directory => directory.seasons.length > 1) &&

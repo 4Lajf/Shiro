@@ -268,6 +268,29 @@ for (const value of ['[NoobSubs] Piano no Mori 01-24 (720p 8bit AAC MP4)', '[Noo
   rejected(value, pianoFilm, `format-qualified series title on the film: ${value}`)
 }
 verified('[Drag] Piano no Mori (2007) (BD 1080p x264 10-bit FLAC)', pianoFilm, 'film with its own year')
+// The film year may be stated by the immutable directory that holds the file (MAL 2594's
+// `[Drag]` torrent), never by a directory naming another or a second year, and never over a
+// file that names another year, episode or the series' own qualifier.
+{
+  const film = (paths, message, expected = 'verified') => {
+    const root = paths[0].split('/')[0]
+    const result = verifyBenchmarkTorrentManifest({ title: root, infoHash: hash }, pianoFilm,
+      { infoHash: hash, name: root, files: paths.map(path => ({ path, length: 9e9 })) }, { selectedFileIndexes: [0] })
+    if (expected === 'verified') assert.equal(result.verdict, 'verified', `${message}: ${result.uncertainties.join(',')} ${result.conflicts.join(',')}`)
+    else assert.notEqual(result.verdict, 'verified', message)
+  }
+  film(['[Drag] Piano no Mori (2007) (BD 1080p x264 10-bit FLAC)/[Drag] Piano no Mori (BD 1080p x264 10-bit FLAC) [5CDC73C1].mkv'],
+    'yearless film file inside its year-stated root')
+  film(['[Drag] Piano no Mori (BD 1080p x264 10-bit FLAC)/[Drag] Piano no Mori (BD 1080p x264 10-bit FLAC) [5CDC73C1].mkv'],
+    'yearless film file inside a yearless root', 'rejected')
+  film(['Piano no Mori (2018)/Piano no Mori.mkv'], 'root stating the series year', 'rejected')
+  film(['Piano no Mori (2007) + TV (2018)/Piano no Mori.mkv', 'Piano no Mori (2007) + TV (2018)/Piano no Mori - 01.mkv'],
+    'root stating two years', 'rejected')
+  film(['Piano no Mori (2007)/Piano no Mori (2018).mkv'], 'file stating another year inside the film root', 'rejected')
+  film(['Piano no Mori (2007)/Piano no Mori - 05.mkv'], 'series episode number inside the film root', 'rejected')
+  film(['Piano no Mori (2007)/Piano no Mori (TV) - 01.mkv'], 'series-qualified file inside the film root', 'rejected')
+  film(['Piano no Mori (2007)/Extras/Piano no Mori (TV)/Piano no Mori - 01.mkv'], 'series folder below the film root', 'rejected')
+}
 // Shape of MAL 29511 Ongaku Shoujo (2015 short film) beside `Ongaku Shoujo (TV)` (2018): the
 // series' simulcast episode is not the film.
 const ongakuFilm = { ...kamiToKami, anilistId: 21402, year: 2015, rawSearchTitles: ['Ongaku Shoujo', 'Anime Mirai 2015'], titles: ['Ongaku Shoujo'],
@@ -283,5 +306,33 @@ rejected('[Grp] Gurazeni - 01 [1080p].mkv', gurazeni2, 'bare prequel title on th
 const seriesBesideFilm = { ...tv, rawSearchTitles: ['One Piece'], titles: ['One Piece'], episodes: null, year: 1999,
   relatedTitles: [{ id: 459, relationType: 'SIDE_STORY', format: 'MOVIE', year: 2000, titles: ['ONE PIECE (Movie)'] }] }
 verified('[Grp] One Piece - 01 [1080p].mkv', seriesBesideFilm, 'series beside its qualified first film')
+// A series target keeps its year alias too: its episode numbering separates it from a
+// different-format relation of the same name. Shape of MAL 133 Green Green (TV 2003, 12 eps;
+// ALTERNATIVE 1-episode OVA `Green Green`) and MAL 37302 Kemurikusa (TV 2019; PARENT 2-episode
+// ONA `Kemurikusa`). Their extra markers, other years and out-of-range episodes stay vetoed.
+const greenGreen = { ...tv, anilistId: 133, year: 2003, rawSearchTitles: ['Green Green', 'GGTV', 'Green Green (2003)'], titles: ['Green Green'],
+  relatedTitles: [{ id: 881, relationType: 'ALTERNATIVE', format: 'OVA', episodes: 1, year: 2002, titles: ['Green Green OVA', 'Green Green'] }] }
+for (const value of ['[Exiled-Destiny] Green Green 1-12 (Dual Audio)', '[Exiled-Destiny]_Green_Green_Ep01_(02B3658D).mkv', '[Grp] Green Green - 01 [1080p].mkv']) {
+  verified(value, greenGreen, `series beside a same-named one-episode OVA: ${value}`)
+}
+for (const value of ['[Grp] Green Green OVA [1080p].mkv', '[Grp] Green Green [OVA] [1080p].mkv', '[Grp] Green Green (2002) [1080p].mkv']) {
+  rejected(value, greenGreen, `OVA reading on the series: ${value}`)
+}
+assert.equal(title('[Grp] Green Green - 13 [1080p].mkv', greenGreen).verdict, 'contradicted', 'episode beyond the series')
+const kemurikusa = { ...tv, anilistId: 101123, year: 2019, rawSearchTitles: ['Kemurikusa', 'kemurikusa.', 'Kemurikusa (2019)'], titles: ['Kemurikusa'],
+  relatedTitles: [{ id: 104156, relationType: 'PARENT', format: 'ONA', episodes: 2, year: 2012, titles: ['Kemurikusa'] },
+    { id: 108937, relationType: 'PREQUEL', format: 'ONA', episodes: 7, year: 2018, titles: ['Kemurikusa (2018)'] }] }
+for (const value of ['[Erai-raws] Kemurikusa (TV) - 01 ~ 12 [1080p][Multiple Subtitle]', '[Erai-raws] Kemurikusa (TV) - 01 [1080p][Multiple Subtitle].mkv']) {
+  verified(value, kemurikusa, `series beside same-named ONAs: ${value}`)
+}
+for (const value of ['[Grp] Kemurikusa (2018) - 01 [1080p].mkv', '[Grp] Kemurikusa (2012) - 01.mkv', '[Grp] Kemurikusa [ONA] - 01.mkv']) {
+  rejected(value, kemurikusa, `ONA reading on the series: ${value}`)
+}
+// A same-format remake is still held by the remake gate, not by the film-only shared alias.
+const remakeSeries = { ...tv, anilistId: 11061, year: 2011, episodes: 148, rawSearchTitles: ['Example Saga (2011)'], titles: ['Example Saga (2011)'],
+  relatedTitles: [{ id: 136, relationType: 'ALTERNATIVE', format: 'TV', episodes: 62, year: 1999, titles: ['Example Saga'] }] }
+rejected('[Grp] Example Saga - 01 [1080p].mkv', remakeSeries, 'yearless title on a same-format remake')
+rejected('[Grp] Example Saga (1999) - 01.mkv', remakeSeries, 'original-series year on the remake')
+verified('[Grp] Example Saga (2011) - 01 [1080p].mkv', remakeSeries, 'remake with its own year')
 
 console.log('bracket grammar, kind markers, packaging, release-group registry and shared-alias selftests passed')
