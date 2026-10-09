@@ -34,6 +34,10 @@ export function sourceSeal(workspace) {
   for(const name of ['package.json','pnpm-lock.yaml']) {const file=path.join(workspace,name);if(fs.existsSync(file))files.push([name,sha(fs.readFileSync(file))])}
   return {sha256:sha(JSON.stringify(files)),files}
 }
+// Children share one V8 compile cache inside the run directory; Node validates every entry
+// against the module source, and the directory is removed once the run completes.
+function dropCompileCache(dir){try{if(!fs.existsSync(dir))return;for(const e of fs.readdirSync(dir,{withFileTypes:true})){const sub=path.join(dir,e.name)
+ if(e.isDirectory()){for(const f of fs.readdirSync(sub))fs.unlinkSync(path.join(sub,f));fs.rmdirSync(sub)}else fs.unlinkSync(sub)}fs.rmdirSync(dir)}catch(error){console.error(JSON.stringify({event:'compile_cache_cleanup_skipped',code:error.code||error.message}))}}
 function args(argv) {
  const out={workspace:path.resolve(here,'..'),timeoutMs:180000,concurrency:2}
  for(let i=0;i<argv.length;i++){const a=argv[i];if(['--resume','--dry-run'].includes(a))out[a.slice(2)]=true
@@ -56,11 +60,12 @@ export async function run(argv) {
  if(live)throw new Error('runner_already_live:'+prior.pid);if(!opts.resume)throw new Error('stale_lock_requires_resume');fs.unlinkSync(lock)}
  fs.writeFileSync(lock,JSON.stringify({pid:process.pid,startedAt:new Date().toISOString()}),{flag:'wx'});owned=true
  try {
- const seal=sourceSeal(opts.workspace),replay=path.join(opts.workspace,'scripts/tv-selection-replay.mjs'),hook=path.join(opts.workspace,'scripts/shiru-node-hooks.mjs')
+ const seal=sourceSeal(opts.workspace),replay=path.join(opts.workspace,'scripts/tv-selection-replay.mjs'),hook=path.join(opts.workspace,'scripts/shiru-node-hooks-sync.mjs')
  const identity={version:'unresolved-retained-run-v1',diagnosticOnly:true,ledgerSha256:sha(ledgerBytes),planSha256:sha(JSON.stringify(plan)),fullQueueCount,sourceSha256:seal.sha256,runnerSha256:sha(fs.readFileSync(fileURLToPath(import.meta.url))),replaySha256:sha(fs.readFileSync(replay)),workspace:opts.workspace,timeoutMs:opts.timeoutMs,concurrency:opts.concurrency}
- const manifest=path.join(opts.out,'manifest.json'),resultDir=path.join(opts.out,'rows'),workDir=path.join(opts.out,'work')
+ const manifest=path.join(opts.out,'manifest.json'),resultDir=path.join(opts.out,'rows'),workDir=path.join(opts.out,'work'),compileCache=path.join(opts.out,'.node-compile-cache')
+ const childEnv={...process.env,NODE_COMPILE_CACHE:compileCache}
  if(fs.existsSync(manifest)){if(!opts.resume)throw new Error('existing_run_requires_resume');if(JSON.stringify(read(manifest).identity)!==JSON.stringify(identity))throw new Error('resume_inputs_changed')}
- else{if(opts.resume)throw new Error('resume_manifest_missing');atomic(manifest,{identity,createdAt:new Date().toISOString(),plan,sourceFiles:seal.files})}
+ else{if(opts.resume)throw new Error('resume_manifest_missing');atomic(manifest,{identity,createdAt:new Date().toISOString(),nodeVersion:process.version,plan,sourceFiles:seal.files})}
  fs.mkdirSync(resultDir,{recursive:true});fs.mkdirSync(workDir,{recursive:true})
  const results=new Map();let active=0,cursor=0,stop=false,progressError=null;const children=new Set();const started=Date.now()
  for(const row of plan){const file=path.join(resultDir,row.malId+'.json');if(!fs.existsSync(file))continue;const saved=read(file)
@@ -84,7 +89,7 @@ export async function run(argv) {
  const dir=fs.mkdtempSync(path.join(workDir,entry.malId+'-')),roster=path.join(dir,'roster.json'),output=path.join(dir,'replay.json')
  atomic(roster,{rows:[{id:entry.id,format:entry.format,outcome:entry.baseline||'unproven',partition:'unresolved',file:entry.file,sha256:result.probeSha256,sourceDirectory:path.dirname(entry.file)}]})
  const childResult=await new Promise(resolve=>{const stdout=fs.openSync(path.join(dir,'stdout.log'),'w'),stderr=fs.openSync(path.join(dir,'stderr.log'),'w');let timeout=false,done=false
- const child=spawn(process.execPath,['--max-old-space-size=768','--import',pathToFileURL(hook).href,'--experimental-default-type=module',replay,opts.workspace,roster,output,'1/1','--all-formats','--validate-raw-metadata'],{cwd:opts.workspace,windowsHide:true,stdio:['ignore',stdout,stderr]});children.add(child)
+ const child=spawn(process.execPath,['--max-old-space-size=768','--import',pathToFileURL(hook).href,'--experimental-default-type=module',replay,opts.workspace,roster,output,'1/1','--all-formats','--validate-raw-metadata'],{cwd:opts.workspace,env:childEnv,windowsHide:true,stdio:['ignore',stdout,stderr]});children.add(child)
  const kill=setTimeout(()=>{timeout=true;child.kill()},opts.timeoutMs)
  const finish=value=>{if(done)return;done=true;clearTimeout(kill);children.delete(child);fs.closeSync(stdout);fs.closeSync(stderr);resolve(value)}
  child.once('error',e=>finish({error:e.message}));child.once('close',(code,signal)=>finish({code,signal,timeout}))})
@@ -106,6 +111,7 @@ export async function run(argv) {
  const failure=workers.find(r=>r.status==='rejected');if(failure)throw failure.reason
  if(progressError)throw progressError
  if(sourceSeal(opts.workspace).sha256!==identity.sourceSha256){progress('invalid_source_changed');throw new Error('source_changed_during_run_results_not_valid')}
+ if(!stop)dropCompileCache(compileCache)
  console.log(JSON.stringify(progress(stop?'interrupted':'complete')))
  }finally{clearInterval(timer);process.removeListener('SIGINT',interrupt);process.removeListener('SIGTERM',interrupt)}
  }finally{if(owned)fs.unlinkSync(lock)}
