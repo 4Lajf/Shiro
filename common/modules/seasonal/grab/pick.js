@@ -17,7 +17,7 @@ import { usenetDownloadReady } from './usenetReady.js'
 import { hydrateCuratedUnknownSizes } from './curatedSize.js'
 import { mergeByHash } from './mergeByHash.js'
 import { foldGroupFamily } from './groupFold.js'
-import { foldAlnum, releaseEpisodeSpan, releaseSeasonFromTitle, stripSeasonWords } from './titleNormalize.js'
+import { declaredSeasonFromMediaTitle, foldAlnum, partSplitFromTitles, releaseEpisodeSpan, releaseSeasonFromTitle, stripSeasonWords } from './titleNormalize.js'
 import { scrapeSeederCounts } from './hydrateSeeders.js'
 import { allowedSearchEpisodes } from './episodeMapping.js'
 
@@ -967,6 +967,12 @@ function markOwnRevisions (candidates) {
  *     the absolute one is a within-season continuation — `Hataraku Maou-sama!! 2nd
  *     Season` is the second cour of S2, its episode 1 is SubsPlease's `S2 - 13`, and that
  *     line's `S2 - 01` is the first cour's, not a restart.
+ *   - Never for a later cour of a season the prequel already carries (the target's titles
+ *     state Part/Cour 2+, or a PREQUEL's title states the target's season in words). There
+ *     the prequel shares the stated season, so the line's `S2 - 01` is positively the
+ *     prequel cour's, and without ani.zip the work queue's `absoluteEpisode` is the
+ *     within-season `prior cour + ep` (13 for Hataraku Maou-sama!! 2nd Season), which the
+ *     check above cannot tell from a franchise-absolute number.
  * Pool-level, like `markSupersededVersions`, so the comparator stays a total order. It
  * only ever removes rows, and never the last row of an episode: the contradicting row is
  * itself accepted.
@@ -976,6 +982,9 @@ function markOwnRevisions (candidates) {
  * @returns {Set<any>}
  */
 export function numberingContradictedRows (candidates, target) {
+  /** @type {Set<any>} */
+  const out = new Set()
+  if (seasonSharedWithPrequel(target)) return out
   const absolute = Number(target?.absoluteEpisode)
   // Derived from the fields every built target carries (`mappedEpisode`, `tvSlotEpisode`,
   // the numbering rule), never from a benchmark snapshot's precomputed `allowedEpisodes`.
@@ -1009,8 +1018,6 @@ export function numberingContradictedRows (candidates, target) {
     if (!ownNumbers.has(key)) ownNumbers.set(key, new Set())
     ownNumbers.get(key)?.add(ep)
   }
-  /** @type {Set<any>} */
-  const out = new Set()
   if (!ownNumbers.size) return out
   for (const c of candidates) {
     const single = singleOf(c)
@@ -1020,4 +1027,22 @@ export function numberingContradictedRows (candidates, target) {
     if (key && ownNumbers.get(key)?.has(ep)) out.add(c)
   }
   return out
+}
+
+/**
+ * The target is a later cour of a season its prequel already carries: its own titles state
+ * Part/Cour 2+, or a PREQUEL relation's title states the target's season in words
+ * (`The Devil is a Part-Timer! Season 2` before `Hataraku Maou-sama!! 2nd Season`). Reads
+ * only `titles`, `seasonHint` and `relatedTitles`, which every built target carries.
+ *
+ * @param {any} target
+ * @returns {boolean}
+ */
+function seasonSharedWithPrequel (target) {
+  if (partSplitFromTitles(Array.isArray(target?.titles) ? target.titles : []) != null) return true
+  const season = Number(target?.seasonHint)
+  if (!Number.isFinite(season) || season < 1) return false
+  return (Array.isArray(target?.relatedTitles) ? target.relatedTitles : [])
+    .filter((r) => String(r?.relationType || '').toUpperCase() === 'PREQUEL')
+    .some((r) => (r.titles || []).some((t) => declaredSeasonFromMediaTitle(String(t || '')) === season))
 }

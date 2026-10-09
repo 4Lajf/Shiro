@@ -14885,6 +14885,21 @@ await okAsync('a continued-numbering reading loses to the same line restarting a
   const cour2Pick = await pickAcceptableRelease([s2e13, s2e01], { ...cour2Target, resolution: '1080' }, base, {})
   assert.equal(cour2Pick.item?.infoHash, '1'.repeat(40))
   assert.ok(!cour2Pick.skips.some((x) => x.title === s2e13.title))
+  // Without ani.zip the work queue builds `absoluteEpisode` as prior cour + ep (13) and no
+  // `mappedEpisode`, so 13 reads as the absolute number. The prequel shares season 2 —
+  // its title says so, or the target's own says Part 2 — and the line's `S2 - 01` is
+  // positively the first cour's: it never vetoes `S2 - 13`.
+  const noZip = { ...cour2Target, mappedEpisode: undefined, absoluteEpisode: 13, resolution: '1080' }
+  const sharedSeason = { ...noZip, relatedTitles: [{ ...cour2Target.relatedTitles[0], titles: ['Hataraku Maou-sama!!', 'The Devil is a Part-Timer! Season 2'] }] }
+  const statedPart = { ...noZip, titles: [...cour2Target.titles, 'The Devil is a Part-Timer! Season 2 Part 2'] }
+  for (const t of [sharedSeason, statedPart]) {
+    assert.equal(numberingContradictedRows(cour2, t).size, 0)
+    const p = await pickAcceptableRelease([s2e13, s2e01], t, base, {})
+    assert.equal(p.item?.infoHash, '1'.repeat(40))
+  }
+  // A prequel that is the previous season (no shared season) keeps the rule.
+  assert.equal(numberingContradictedRows(absolute, { nextEpisode: 1, absoluteEpisode: 14, seasonHint: 2, titles: ['Hataraku Maou-sama!!'],
+    relatedTitles: [{ relationType: 'PREQUEL', titles: ['Hataraku Maou-sama!', 'The Devil is a Part-Timer!'] }] }).size, 1)
 })
 
 console.log(`\n${passed} assertions passed`)
