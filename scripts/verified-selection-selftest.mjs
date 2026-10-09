@@ -316,3 +316,95 @@ try {
   assert.equal(overOnly.result.item.infoHash, overUnknownA.infoHash)
 } finally { globalThis.fetch = productionFetch }
 console.log('A verified in-band release with an unmeasured swarm is never displaced by an oversized one.')
+
+globalThis.fetch = async () => { throw new Error('No network in production oversize outcome-class regression') }
+try {
+  // The oversized tier stands in for the band only when no in-band release can work. An
+  // in-band attempt that failed transiently (metadata unavailable or timed out, inspection
+  // threw, manifest unproven, availability evidence invalid) is not dead, so every later
+  // re-pick stays strict and the walk ends at over_size_band (production retries next poll).
+  // Only a fresh measured-zero swarm or a contradicted/unsafe manifest opens the tier.
+  const sizeTarget = { anilistId: 1, nextEpisode: 1, enabled: true, titles: ['Example Saga'], rawSearchTitles: ['Example Saga'], searchQueries: [], progress: 0, latestAired: 1, behind: 0, seasonHint: 1, format: 'TV', duration: 24 }
+  const sizeSettings = { enabled: true, groups: [], trustedFirst: true, allowRemake: false, resolution: '1080', autoGrab: true, perShow: {}, autoGrabSize: 'standard' }
+  const fitHash = 'f1'.repeat(20)
+  const fit2Hash = 'f2'.repeat(20)
+  const bigHash = 'b9'.repeat(20)
+  const fit = { title: '[Fit] Example Saga - 01 (1080p)', seeders: 30, trusted: true, size: 1200e6, infoHash: fitHash }
+  const fit2 = { title: '[Fit2] Example Saga - 01 (1080p)', seeders: 25, trusted: true, size: 1100e6, infoHash: fit2Hash }
+  const big = { title: '[Big] Example Saga - 01 (1080p)', seeders: 40, trusted: true, size: 9000e6, infoHash: bigHash }
+  const zeroFor = async hash => fetchSeederScrape([hash], { fetchImpl: mockTracker(hash, 0) })
+  const invalidFor = async hash => {
+    const receipt = await fetchSeederScrape([hash], { fetchImpl: mockTracker(hash, null) })
+    receipt.requests[0].bodySha256 = '0'.repeat(64)
+    return receipt
+  }
+  const holdClasses = {
+    delivery_unavailable: async () => ({ verification: { verdict: 'unavailable' }, reason: 'metadata_fetch_timeout' }),
+    inspection_failed: async () => { const error = new Error('connect ETIMEDOUT'); error.code = 'ETIMEDOUT'; throw error },
+    payload_missing: async () => ({ fetchReason: 'inspected_payload_missing', verification: { verdict: 'unavailable' } }),
+    delivery_unproven_ambiguous: async () => inspected('ambiguous'),
+    delivery_unproven_no_subset: async () => inspected('verified', { deliverySelectedFileIndexes: [] }),
+    availability_invalid: async item => inspected('verified', { seederScrape: await invalidFor(item.infoHash) })
+  }
+  const expectedHoldReason = { delivery_unavailable: 'delivery_unavailable', inspection_failed: 'delivery_unavailable',
+    payload_missing: 'delivery_unavailable', delivery_unproven_ambiguous: 'delivery_unproven',
+    delivery_unproven_no_subset: 'delivery_unproven', availability_invalid: 'availability_invalid' }
+  for (const [name, inBandInspect] of Object.entries(holdClasses)) {
+    for (const ledger of [{}, { oversizeFallback: false }]) {
+      const order = []
+      const inBand = name === 'availability_invalid' ? { ...fit, seeders: null } : { ...fit }
+      const result = await selectVerifiedRelease({ items: [{ ...big }, inBand], target: sizeTarget, settings: sizeSettings, ledger,
+        inspectCandidate: async item => { order.push(item.infoHash); return item.infoHash === fitHash ? inBandInspect(item) : inspected('verified') } })
+      assert.deepEqual(order, [fitHash], `${name}: the oversized release is never inspected`)
+      assert.equal(result.attempts[0].reason, expectedHoldReason[name], name)
+      if (name === 'inspection_failed') assert.equal(result.attempts[0].inspection.reason, 'inspection_failed')
+      assert.equal(result.ok, false, name)
+      assert.equal(result.reason, 'over_size_band', name)
+      assert.equal(result.terminalResult.reason, 'over_size_band', name)
+      assert.equal(result.result, null)
+    }
+  }
+  const openClasses = {
+    dead_swarm: async item => inspected('verified', { seederScrape: await zeroFor(item.infoHash) }),
+    contradicted_delivery: async () => inspected('contradicted'),
+    unsafe_torrent: async () => inspected('verified', { verification: { verdict: 'verified', torrentSafety: { verdict: 'rejected' } } })
+  }
+  for (const [name, inBandInspect] of Object.entries(openClasses)) {
+    const order = []
+    const inBand = name === 'dead_swarm' ? { ...fit, seeders: null } : { ...fit }
+    const result = await selectVerifiedRelease({ items: [{ ...big }, inBand], target: sizeTarget, settings: sizeSettings,
+      inspectCandidate: async item => { order.push(item.infoHash); return item.infoHash === fitHash ? inBandInspect(item) : inspected('verified') } })
+    assert.deepEqual(order, [fitHash, bigHash], `${name}: the oversized tier opens`)
+    assert.deepEqual(result.attempts.map(a => a.reason), [name, 'verified_delivery'])
+    assert.equal(result.attempts[0].decision, 'rejected')
+    assert.ok(!result.attempts[0].result.pick.sizeFallback && result.attempts[1].result.pick.sizeFallback)
+    assert.equal(result.ok, true)
+    assert.equal(result.result.item.infoHash, bigHash)
+  }
+  // One transient in-band failure keeps the band open even when the other in-band row is
+  // measured dead, in either order.
+  for (const [deadHash, transientHash] of [[fitHash, fit2Hash], [fit2Hash, fitHash]]) {
+    const order = []
+    const result = await selectVerifiedRelease({ items: [{ ...big }, { ...fit, seeders: fitHash === deadHash ? null : fit.seeders },
+      { ...fit2, seeders: fit2Hash === deadHash ? null : fit2.seeders }], target: sizeTarget, settings: sizeSettings,
+    inspectCandidate: async item => {
+      order.push(item.infoHash)
+      if (item.infoHash === deadHash) return inspected('verified', { seederScrape: await zeroFor(item.infoHash) })
+      if (item.infoHash === transientHash) return { verification: { verdict: 'unavailable' }, reason: 'metadata_fetch_timeout' }
+      return inspected('verified')
+    } })
+    assert.equal(order.length, 2)
+    assert.ok(!order.includes(bigHash), 'a dead in-band sibling does not open the tier while another only failed transiently')
+    assert.deepEqual(result.attempts.map(a => a.reason).sort(), ['dead_swarm', 'delivery_unavailable'])
+    assert.equal(result.ok, false)
+    assert.equal(result.reason, 'over_size_band')
+  }
+  // Both in-band rows proven unusable: the tier opens.
+  const bothDead = await selectVerifiedRelease({ items: [{ ...big }, { ...fit, seeders: null }, { ...fit2 }], target: sizeTarget, settings: sizeSettings,
+    inspectCandidate: async item => item.infoHash === fitHash ? inspected('verified', { seederScrape: await zeroFor(item.infoHash) })
+      : item.infoHash === fit2Hash ? inspected('contradicted') : inspected('verified') })
+  assert.deepEqual(bothDead.attempts.map(a => a.result.item.infoHash).slice(-1), [bigHash])
+  assert.equal(bothDead.ok, true)
+  assert.ok(bothDead.result.pick.sizeFallback)
+} finally { globalThis.fetch = productionFetch }
+console.log('The oversized tier opens only after in-band dead, contradicted or unsafe outcomes; transient failures keep the strict ceiling.')

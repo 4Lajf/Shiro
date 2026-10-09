@@ -128,8 +128,14 @@ eligible above the ceiling. This ships as `verified-selection-v7` under the
 runner profile `all_content_verified_selection_v8`; v2–v7 probes still replay
 with the strict refusal (`oversizeFallback:false`), as do `hasAcceptableRelease`
 and the cascade's Wave E preflight, so discovery still searches for in-band
-rows. Recovering missing exact manifests is still needed to certify any of the
-new oversized picks.
+rows. Inside verified delivery, an in-band attempt counts as gone only when it
+ends `dead_swarm` (a fresh measured-zero scrape), `contradicted_delivery` or
+`unsafe_torrent`. Any other in-band outcome (metadata unavailable or timed out,
+inspection failed, manifest unproven, availability unmeasured or invalid) keeps
+every later re-pick strict, so the walk ends at `over_size_band` and production
+retries on the next poll instead of committing to a far larger download. The
+report replay derives the same hold from its own decisions. Recovering missing
+exact manifests is still needed to certify any of the new oversized picks.
 
 The bounded top-1,000 attempt-cap A/B inspected all 80 mapped unresolved rows
 that exhausted six delivery attempts. Only three saved next picks had validated

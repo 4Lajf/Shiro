@@ -1580,7 +1580,7 @@ function reportFileProof (tamper, opts = {}) {
       ? '[Group] Example Saga OVA Season 2 [1080p]'
       : opts.catalogMovie ? '[Group] Kimi no Na wa. [1080p]'
         : opts.sourceCatalog ? '[Group] Arbor Season 2 [1080p]' : '[Group] Example Saga Season 2 [1080p]'
-    const primaryFileName = runtimeExtra
+    const primaryFileName = opts.primaryFileName ? opts.primaryFileName : runtimeExtra
       ? 'Example Saga OVA - 01.mkv'
       : opts.multipleExplicitRuntimeFiles
         ? 'Example Saga S02 - 01 [1080p].mkv'
@@ -1996,6 +1996,115 @@ function reportFileProof (tamper, opts = {}) {
           selection.operationalFinality = { verdict: 'verified_tracker_seeders', reason: 'tracker_measured_live_seeders', seeders: 7 }
         }
       }
+      if (opts.inBandOutcome) {
+        // v8 in-band outcome classes. The in-band winner's attempt ends in opts.inBandOutcome;
+        // a real, verifiable 30 GB single of the same episode sits above the standard ceiling.
+        // opts.tailOutcome says what the ledger records next: 'taken' (the oversized row is
+        // re-picked with sizeFallback and verified) or 'refused' (the strict re-pick ends at
+        // over_size_band, so the walk stops and production retries next poll). Production opens
+        // the oversized tier only after a dead swarm or a contradicted/unsafe manifest.
+        const ledger = selection.deliverySelection
+        const first = ledger.attempts[0]
+        const tailFileName = 'Example Saga S02 - 01.mkv'
+        const tailInfo = { name: Buffer.from(torrentName), 'piece length': 16_384, pieces: Buffer.alloc(20),
+          files: [{ length: 700_000_000, path: [Buffer.from('Video'), Buffer.from(tailFileName)] }],
+          comment: Buffer.from('oversized-tail') }
+        const tailTorrent = toTorrentFile({ info: tailInfo })
+        const tailHash = createHash('sha1').update(bencode.encode(bencode.decode(tailTorrent).info)).digest('hex')
+        const tailInput = { ...JSON.parse(JSON.stringify(candidateInput).replaceAll(infoHash, tailHash)), size: 30_000_000_000, seeders: 30 }
+        const tailSelected = { ...JSON.parse(JSON.stringify(first.selected).replaceAll(infoHash, tailHash)), seeders: 30,
+          strictCandidateInput: structuredClone(tailInput) }
+        const tailRecord = JSON.parse(JSON.stringify(fileRecord).replaceAll(infoHash, tailHash))
+        delete tailRecord.seederScrape
+        tailRecord.manifest = { infoHash: tailHash, name: torrentName,
+          files: [{ path: `${torrentName}/Video/${tailFileName}`, length: 700_000_000 }] }
+        tailRecord.manifestSha256 = sha256(JSON.stringify(tailRecord.manifest))
+        tailRecord.torrentSha256 = sha256(tailTorrent)
+        tailRecord.torrentBytes = tailTorrent.byteLength
+        tailRecord.torrentEvidencePath = `selected-torrent-metadata/${tailHash}-${tailRecord.torrentSha256}.torrent`
+        fs.writeFileSync(path.join(dir, ...tailRecord.torrentEvidencePath.split('/')), tailTorrent)
+        const tailDelivery = seasonalManifestDeliverySelection(target, tailSelected.title, tailRecord.manifest,
+          { candidateGuid: tailSelected.guid, resolvedEpisode: tailSelected.matchedEpisode, fileIndexHints: deliveryFileIndexHintsForCandidate(tailSelected) })
+        Object.assign(tailRecord, { deliveryPlan: tailDelivery.deliveryPlan, deliverySelectedFileIndexes: tailDelivery.selectedFileIndexes,
+          deliveryWholePackFallback: tailDelivery.wholePackFallback, deliveryUsedFileIndexHint: !!tailDelivery.usedFileIndexHint,
+          deliveryFileIndexHintStatus: tailDelivery.fileIndexHintStatus || null,
+          verification: verifyBenchmarkTorrentManifest(tailSelected, target, tailRecord.manifest, { ...tailDelivery, catalogReference: null }) })
+        candidatePool.push(tailInput)
+        const skip = { anilistId: target.anilistId, episode: 1, status: 'skipped', reason: 'over_size_band',
+          title: tailInput.title, group: 'Group', hash: tailHash,
+          sizePolicy: { ceiling: 'standard', band: 'huge', bytes: 30_000_000_000, bytesPerEpisode: 30_000_000_000,
+            episodesCovered: 1, sizeIsPerFile: false, episodeMinutes: 24 } }
+        first.skips = [structuredClone(skip)]
+        const outcome = opts.inBandOutcome
+        if (outcome === 'deadline') {
+          // A metadata timeout: the bounded resolver closed its 45 s deadline with no manifest.
+          installDeadlineMetadataTrace({ productionSelection: { selectedFileVerification: first.selectedFileVerification, selected: first.selected } })
+          first.selectedFileVerification.verification = { verdict: 'unavailable' }
+        } else if (outcome === 'unavailable') {
+          // Metadata unavailable: every route tried, the magnet found no peers in its window.
+          const holder = { productionSelection: { selectedFileVerification: first.selectedFileVerification, selected: first.selected } }
+          installRetryableEidMagnetFallback(holder, dir, retryable503Receipts())
+          const record = first.selectedFileVerification
+          const last = record.metadataResolver.attempts.at(-1)
+          Object.assign(last, { status: 'unavailable', reason: 'magnet_metadata_timeout_no_peers', peers: 0 })
+          Object.assign(record, { fetchStatus: last.status, fetchReason: last.reason, manifest: null, manifestSha256: null,
+            torrentEvidencePath: null, torrentSha256: null, torrentBytes: null, verification: { verdict: 'unavailable' } })
+        } else if (outcome === 'dead') {
+          // Unknown at pick time, a fresh scrape at inspection measured zero seeders.
+          first.pick.seederScrapes = [receiptFor(candidatePool.filter(c => c.seeders == null).map(c => c.infoHash), null)]
+          first.pick.ranked[0].seeders = null
+          first.selectedFileVerification = { fetchReason: 'no_seeders', verification: { verdict: 'unavailable' }, seederScrape: receiptFor(infoHash, 0) }
+        }
+        const expected = { deadline: 'delivery_unavailable', unavailable: 'delivery_unavailable', dead: 'dead_swarm',
+          unproven: 'delivery_unproven', contradicted: 'contradicted_delivery', unsafe: 'unsafe_torrent' }[outcome]
+        // 'unproven', 'contradicted' and 'unsafe' come from the in-band torrent's own files
+        // (opts.primaryFileName, opts.dangerousTorrent); derive the class from that real
+        // manifest proof exactly as the replay will, so the fixture cannot drift silently.
+        if (['unproven', 'contradicted', 'unsafe'].includes(outcome)) {
+          const proof = first.selectedFileVerification.verification
+          const actual = proof.torrentSafety?.verdict === 'rejected' ? 'unsafe_torrent'
+            : proof.verdict === 'contradicted' ? 'contradicted_delivery'
+            : proof.verdict === 'verified' && first.selectedFileVerification.deliverySelectedFileIndexes?.length > 0 &&
+              first.selectedFileVerification.deliveryWholePackFallback !== true ? 'verified_delivery' : 'delivery_unproven'
+          if (actual !== expected) throw new Error(`inBandOutcome fixture ${outcome} produced ${actual} (${proof.verdict})`)
+        }
+        first.decision = ['dead_swarm', 'contradicted_delivery', 'unsafe_torrent'].includes(expected) ? 'rejected' : 'unproven'
+        first.reason = expected
+        Object.assign(selection, structuredClone(first))
+        delete selection.decision
+        selection.reason = null
+        initialSelection = { ...selection }
+        ledger.continuationReason = null
+        if (opts.tailOutcome === 'taken') {
+          const sizeFallback = { ceiling: 'standard', overCeiling: 1, band: 'huge', bytesPerEpisode: 30_000_000_000,
+            episodesCovered: 1, ceilingBytesPerEpisode: 1_500_000_000 }
+          const tailPick = JSON.parse(JSON.stringify(selection.pick).replaceAll(infoHash, tailHash))
+          tailPick.winner.sizeFallback = { ...sizeFallback }
+          tailPick.ranked = [{ ...tailPick.ranked[0], seeders: 30 }]
+          tailPick.seederScrapes = []
+          tailPick.sizeFallback = { ...sizeFallback }
+          const tailAttempt = { selected: tailSelected, selectedCandidateIndex: 1, pick: tailPick, skips: [structuredClone(skip)],
+            selectedFileVerification: tailRecord, decision: 'accepted', reason: 'verified_delivery' }
+          ledger.attempts.push(tailAttempt)
+          ledger.finalAttemptIndex = 1
+          ledger.reason = 'verified_delivery'
+          ledger.terminalPick = null
+          Object.assign(selection, { selected: structuredClone(tailSelected), selectedCandidateIndex: 1, pick: structuredClone(tailPick),
+            skips: [structuredClone(skip)], selectedFileVerification: structuredClone(tailRecord), selectedFileManifestAvailable: true,
+            verification: verifyBenchmarkCandidate(tailSelected, target),
+            operationalFinality: { verdict: 'verified_measured_seeders', reason: 'source_measured_live_seeders', seeders: 30 } })
+        } else {
+          ledger.finalAttemptIndex = null
+          ledger.reason = 'over_size_band'
+          ledger.terminalPick = {
+            preferredGroups: [...policy.settings.groups],
+            attempts: [{ group: null, resolution: target.resolution || 'any', rejected: 0, reasons: {} }],
+            overCeiling: 1
+          }
+          selection.ok = false
+          selection.reason = 'over_size_band'
+        }
+      }
     }
     if (opts.oversizeTail) {
       // A second, oversized row left behind by an in-band winner whose swarm is unmeasured.
@@ -2054,7 +2163,7 @@ function reportFileProof (tamper, opts = {}) {
       strictReplay: strictReplay(initialSelection, candidatePool),
       status: 'ok'
     }
-    if (opts.verifiedRetry) row.strictReplay.transport.requests[0].parsedItemCount = candidatePool.length
+    if (opts.verifiedRetry || opts.inBandOutcome) row.strictReplay.transport.requests[0].parsedItemCount = candidatePool.length
     if (opts.seederProfile) {
       const transport = row.strictReplay.transport
       transport.meta = { ...transport.meta, profileVersion: policy.profileVersion }
@@ -2215,6 +2324,46 @@ function checkMetadataLedgerEvidence () {
   })
   check('magnet attempts cannot claim fabricated HTTP retry receipts', fabricatedHttp.integrity.selectedMetadataResolverInvalidIds.includes(1))
 }
+// verified-selection-v7 opens the oversized tier only when no in-band release can work: an
+// in-band attempt that ended dead (fresh measured zero), contradicted or unsafe. Any other in-band
+// outcome (metadata unavailable or timed out, manifest unproven) keeps every later re-pick
+// strict, so the walk ends at over_size_band. The replay must reproduce both, and refuse
+// each ledger that swaps them.
+const OVERSIZE_HOLD_UNPROVEN_FILE = 'Example Saga S02 - NCOP.mkv'
+// The only file the delivery plan can select is not a video: a contradicted manifest.
+const OVERSIZE_HOLD_CONTRADICTED_FILE = 'Example Saga S02 - 01.txt'
+function checkOversizeHoldEvidence () {
+  const base = { verifiedDelivery: true, seederProfile: true, v8Profile: true }
+  const replayIssues = report => [...Object.values(report.integrity.strictReplayIssues || {}).flat(),
+    ...Object.values(report.integrity.strictPickerReplayIssues || {}).flat()]
+  const run = (outcome, extra, tailOutcome) => reportFileProof(null, { ...base, ...extra, inBandOutcome: outcome, tailOutcome })
+  const diagnose = (name, report) => console.log(`${name}:`, JSON.stringify(replayIssues(report)), JSON.stringify(report.counts))
+  for (const [outcome, extra] of [['deadline', {}], ['unavailable', {}], ['unproven', { primaryFileName: OVERSIZE_HOLD_UNPROVEN_FILE }]]) {
+    const held = run(outcome, extra, 'refused')
+    if (replayIssues(held).length) diagnose(`hold ${outcome}`, held)
+    check(`v8 replay keeps the strict ceiling after an in-band ${outcome} attempt (terminal over_size_band)`,
+      !replayIssues(held).length && held.counts.selected === 0)
+    const displaced = run(outcome, extra, 'taken')
+    if (!replayIssues(displaced).includes('delivery_repick_mismatch')) diagnose(`displaced ${outcome}`, displaced)
+    check(`v8 replay refuses an oversized release taken after an in-band ${outcome} attempt`,
+      replayIssues(displaced).includes('delivery_repick_mismatch') && displaced.counts.certifiedSelections === 0)
+  }
+  for (const [outcome, extra] of [['dead', {}], ['contradicted', { primaryFileName: OVERSIZE_HOLD_CONTRADICTED_FILE }], ['unsafe', { dangerousTorrent: true }]]) {
+    const taken = run(outcome, extra, 'taken')
+    if (replayIssues(taken).length) diagnose(`taken ${outcome}`, taken)
+    check(`v8 replay opens the oversized tier after an in-band ${outcome} attempt`,
+      !replayIssues(taken).length && taken.counts.selected === 1 && taken.counts.selectedFileVerified === 1)
+    const refused = run(outcome, extra, 'refused')
+    if (!replayIssues(refused).length) diagnose(`refused ${outcome}`, refused)
+    check(`v8 replay refuses a strict refusal recorded after an in-band ${outcome} attempt`, replayIssues(refused).length > 0)
+  }
+}
+if (process.argv.includes('--oversize-hold-only')) {
+  checkOversizeHoldEvidence()
+  console.log(`${passed} oversize hold evidence checks passed`)
+  process.exit(failures.length ? 1 : 0)
+}
+
 if (process.argv.includes('--metadata-ledger-only')) {
   checkMetadataLedgerEvidence()
   console.log(`${passed} metadata ledger evidence checks passed`)
@@ -4163,6 +4312,7 @@ check('v8 profile refuses an oversized release that displaced a held verified in
 check('v8 profile refuses a hold ledger whose terminal pick omits the strict refusal', !v8HoldClean(reportFileProof(({ row }) => {
   delete row.productionSelection.deliverySelection.terminalPick.overCeiling
 }, { ...v8HoldOpts, oversizeTail: true })))
+checkOversizeHoldEvidence()
 const v7Oversize = reportFileProof(null, { verifiedDelivery: true, seederProfile: true, v7Profile: true, oversizeSelected: true })
 // Under v7 the strict picker refuses before the recorded tracker scrape, so the receipt the
 // oversized pick consumed is left unused and the replay cannot reproduce the selection.

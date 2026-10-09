@@ -483,7 +483,9 @@ async function pickRelease (items, target, settings, ledger, seederScrapes) {
    * - **Opt-out per call.** `ledger.oversizeFallback === false` restores the strict refusal.
    *   Discovery probes (the cascade's Wave E preflight) pass it so finding only oversized
    *   rows still keeps searching for an in-band one, and historical benchmark profiles
-   *   replay with it so their recorded refusals stay reproducible.
+   *   replay with it so their recorded refusals stay reproducible. Verified delivery passes
+   *   it on every re-pick once an in-band attempt failed without proving the release
+   *   unusable (see IN_BAND_UNUSABLE_REASONS in verifiedSelection.js).
    *
    * Every oversized row is still reported as an `over_size_band` skip with its measurement,
    * whether or not the fallback then takes one of them. A pick from the second tier carries

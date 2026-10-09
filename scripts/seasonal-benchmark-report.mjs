@@ -3290,12 +3290,15 @@ async function replayVerifiedDeliverySelection (selection, replay, target, cache
   let acceptedInspection = null
   let fallback = null
   let fallbackInspection = null
-  // Mirrors verifiedSelection.js: once a verified in-band release is held as the
-  // availability-unknown fallback, every later re-pick (in-loop and terminal) runs with the
-  // strict size ceiling, so an oversized row can never displace it. Derived from the
-  // replay's own re-pick, not the ledger's claim about the held pick.
-  let fallbackInBand = false
-  const repickOversize = () => oversizeFallback && !fallbackInBand
+  // Mirrors verifiedSelection.js (IN_BAND_UNUSABLE_REASONS): once an in-band attempt ends
+  // in anything but a fresh measured-zero swarm, a contradicted manifest or an unsafe
+  // torrent (metadata unavailable, inspection failed, manifest unproven, availability
+  // unmeasured or invalid), every later re-pick (in-loop and terminal) runs with the strict
+  // size ceiling, so an oversized row can never displace a band that still has a survivor.
+  // Derived from the replay's own re-pick and its own decision, not the ledger's claims.
+  const inBandUnusable = ['dead_swarm', 'contradicted_delivery', 'unsafe_torrent']
+  let holdSizeBand = false
+  const repickOversize = () => oversizeFallback && !holdSizeBand
   if (ledger.attempts.length === 0 && selection.selected != null) {
     const initial = await replayStrictPicker(pool, target, null, cacheEvidence,
       profile.seederScrapes ? replay.cascade.pick?.seederScrapes || [] : null, null, validatedInitialPicker, oversizeFallback)
@@ -3333,7 +3336,7 @@ async function replayVerifiedDeliverySelection (selection, replay, target, cache
         udpTorrentPayload(progressDir, attempt.selectedFileVerification),
         { asOfMs: receipt?.version === OPENTRACKR_SCRAPE_VERSION ? Date.parse(receipt.finishedAt) : Date.now() })
       if (inspection.decision === 'accepted' && ['unmeasured', 'measurement_missing', 'scrape_failed'].includes(availability.status)) {
-        if (fallback === null) { fallback = index; fallbackInspection = inspection; fallbackInBand = !result.pick?.sizeFallback }
+        if (fallback === null) { fallback = index; fallbackInspection = inspection }
         inspection.decision = 'unproven'
         inspection.reason = 'availability_unproven'
       } else if (availability.status === 'invalid_evidence') {
@@ -3345,6 +3348,7 @@ async function replayVerifiedDeliverySelection (selection, replay, target, cache
       }
     }
     if (attempt.decision !== inspection.decision || attempt.reason !== inspection.reason) return ['delivery_decision_mismatch']
+    if (!result.pick?.sizeFallback && !inBandUnusable.includes(inspection.reason)) holdSizeBand = true
     if (attemptedFamilies && inspection.reason !== 'dead_swarm' && attempt.selectedFileVerification?.manifest &&
         ['ambiguous', 'contradicted'].includes(attempt.selectedFileVerification?.verification?.verdict)) {
       const family = deliveryAttemptFamily({ ...result.item, parsed: result.parsed })

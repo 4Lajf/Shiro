@@ -3,10 +3,27 @@ import { seederAvailability } from './seederScrape.js'
 import { deliveryAttemptFamily } from './variety.js'
 
 // v7: the picker it drives may now take the smallest release above the size ceiling when
-// nothing in band survives, so attempts can carry sizeFallback. Once an in-band release is
-// held as the availability-unknown fallback, re-picks run with the strict ceiling.
+// nothing in band survives, so attempts can carry sizeFallback. Once an in-band attempt ends
+// in anything but a proven-unusable outcome (see IN_BAND_UNUSABLE_REASONS), re-picks run
+// with the strict ceiling.
 export const VERIFIED_SELECTION_VERSION = 'verified-selection-v7'
 export const MAX_DELIVERY_ATTEMPTS = 7
+
+/**
+ * In-band attempt outcomes that prove the release cannot work: a freshly measured dead
+ * swarm, or a manifest that contradicts the target or fails torrent safety. Only these let
+ * the picker's oversized tier stand in for the band. Every other outcome (metadata
+ * unavailable or timed out, inspection threw, manifest unproven or ambiguous, availability
+ * unmeasured or invalid) is not evidence the release is unusable, so the band still has a
+ * survivor: re-picks keep the strict ceiling and end at over_size_band, which the poll
+ * loop retries, instead of committing the episode to a far larger download.
+ */
+export const IN_BAND_UNUSABLE_REASONS = Object.freeze(['dead_swarm', 'contradicted_delivery', 'unsafe_torrent'])
+
+/** True when this attempt keeps the band alive, i.e. later re-picks must stay strict. */
+export function attemptHoldsSizeBand (sizeFallback, reason) {
+  return !sizeFallback && !IN_BAND_UNUSABLE_REASONS.includes(reason)
+}
 
 const candidateHash = item => {
   const hash = String(item?.infoHash || '').trim().toLowerCase()
@@ -43,6 +60,7 @@ export async function selectVerifiedRelease ({ items, target, settings, initialR
   let reason = 'no_verified_release'
   let terminalResult = null
   let unknownFallback = null
+  let holdSizeBand = false
   while (attempts.length < MAX_DELIVERY_ATTEMPTS) {
     if (!result) {
       const remaining = pool.filter(item => {
@@ -54,13 +72,11 @@ export async function selectVerifiedRelease ({ items, target, settings, initialR
       if (Object.keys(attemptedFamilies).length) {
         pickLedger = { ...ledger, deliveryAttemptedFamilies: { ...attemptedFamilies } }
       }
-      // An in-band release already passed manifest verification; only its swarm is
-      // unmeasured. Unmeasured is not dead, so the band still has a survivor and the
-      // picker's oversized tier must not run: keep looking for a better-evidenced in-band
-      // copy, never an oversized one that would displace it.
-      if (unknownFallback && !unknownFallback.result?.pick?.sizeFallback) {
-        pickLedger = { ...pickLedger, oversizeFallback: false }
-      }
+      // An in-band attempt failed without proving the release unusable (transient
+      // metadata failure, unproven manifest, unmeasured swarm). Unmeasured is not dead,
+      // so the band still has a survivor and the picker's oversized tier must not run:
+      // keep looking for a better-evidenced in-band copy, never an oversized one.
+      if (holdSizeBand) pickLedger = { ...pickLedger, oversizeFallback: false }
       try {
         result = await picker(remaining, target, settings, pickLedger)
       } catch (error) {
@@ -99,6 +115,7 @@ export async function selectVerifiedRelease ({ items, target, settings, initialR
           : decision === 'rejected' ? (inspection?.verification?.torrentSafety?.verdict === 'rejected' ? 'unsafe_torrent' : 'contradicted_delivery')
             : inspection?.verification?.verdict === 'unavailable' ? 'delivery_unavailable' : 'delivery_unproven'
     attempts.push({ result, inspection, decision, reason: attemptReason, availability })
+    if (attemptHoldsSizeBand(result.pick?.sizeFallback, attemptReason)) holdSizeBand = true
     if (pendingAvailability && !unknownFallback) {
       unknownFallback = { result, inspection, finalAttemptIndex: attempts.length - 1 }
     }
