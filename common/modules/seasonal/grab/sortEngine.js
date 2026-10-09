@@ -4,7 +4,10 @@
  *
  * Hard gates before the weighted score — `compareSortPrelude`, in this order:
  *   - Alive (has seeders / playable)
+ *   - A release naming the target's season, ahead of one naming a different season
  *   - An exact extras-entry identity, ahead of a broad parent-series bundle
+ *     (these three are `compareIdentityPrelude`; AutoGrab's oversized-tier size key sits
+ *     directly below them, never above)
  *   - An explicitly chosen resolution — gates everything below it
  *   - The group this show was last actually taken from (a decision the user made)
  *   - SeaDex, gated on alive
@@ -418,7 +421,20 @@ function extrasEntryIdentityRank (candidate, target) {
   return aliases.includes(releaseKey) ? 0 : 1
 }
 
-export function compareSortPrelude (a, b, opts = {}) {
+/**
+ * The identity head of `compareSortPrelude`: liveness, then the two "is this an answer to
+ * the right question" terms (season contradiction, exact extras entry). Exported so a caller
+ * that inserts its own key ahead of quality and curation — AutoGrab's oversized tier sorts
+ * smallest-per-episode first — can do so *below* identity rather than above it. A smaller
+ * row naming the wrong season, or a smaller parent bundle, must never lead the correct
+ * release: each one spends a bounded delivery inspection.
+ *
+ * @param {any} a
+ * @param {any} b
+ * @param {{ target?: any }} [opts]
+ * @returns {number}
+ */
+export function compareIdentityPrelude (a, b, opts = {}) {
   // Playable / seeded first — then the same Sum shown in CTRL+ALT
   const alive = aliveRank(b) - aliveRank(a)
   if (alive) return alive
@@ -442,6 +458,12 @@ export function compareSortPrelude (a, b, opts = {}) {
     const eb = extrasEntryIdentityRank(b, opts.target)
     if (ea !== eb) return ea - eb
   }
+  return 0
+}
+
+export function compareSortPrelude (a, b, opts = {}) {
+  const identity = compareIdentityPrelude(a, b, opts)
+  if (identity) return identity
 
   /**
    * Resolution gates everything below it.

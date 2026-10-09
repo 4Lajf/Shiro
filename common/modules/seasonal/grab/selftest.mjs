@@ -10191,6 +10191,61 @@ await okAsync('the oversize fallback never relaxes identity', async () => {
   assert.equal((await pickAcceptableRelease([episode], film, cfg, {})).ok, false)
 })
 
+await okAsync('the oversize size key sits below identity: a smaller wrong-season row never leads', async () => {
+  // Season 2 numbered absolutely: `S01E16` resolves (it is the same episode in continuous
+  // numbering) but names season 1, which the shared prelude ranks below a row naming season 2.
+  // The smallest-first key must not lift it over that term — each such row costs one of the
+  // bounded delivery inspections, and the correct release may never be reached.
+  const MB = 1000 * 1000
+  const s2 = tgt({ anilistId: 910003, format: 'TV', nextEpisode: 4, latestAired: 12, episodes: 12, duration: 24, seasonHint: 2,
+    titles: ['Some Show Season 2', 'Some Show 2nd Season'], rawSearchTitles: ['Some Show Season 2'],
+    searchQueries: ['Some Show Season 2'], displayTitle: 'Some Show Season 2', year: 2021, absoluteEpisode: 16 })
+  const right = nyaa({ title: '[Right] Some Show S02E04 [1080p]', infoHash: 'sr1', seeders: 40, size: 5000 * MB })
+  const rightSmaller = nyaa({ title: '[Other] Some Show S02E04 [1080p]', infoHash: 'sr2', seeders: 40, size: 4000 * MB })
+  const contradicting = ['Ga', 'Gb', 'Gc'].map((g, i) =>
+    nyaa({ title: `[${g}] Some Show S01E16 [1080p]`, infoHash: `sc${i}`, seeders: 90, size: (2000 + i * 10) * MB }))
+  const cfg = (autoGrabSize) => settings({ autoGrabSize, allowUntrustedDownloads: true })
+  // Precondition: the contradicting rows really are reachable on their own, so the
+  // ordering — not the resolver — is what this test exercises.
+  const alone = await pickAcceptableRelease([contradicting[0]], s2, cfg('standard'), {})
+  assert.equal(alone.ok, true, `precondition: S01E16 resolves for the absolute-16 target, got ${alone.reason}`)
+  assert.ok(alone.pick.sizeFallback)
+  for (const pool of [[...contradicting, right], [right, ...contradicting]]) {
+    const res = await pickAcceptableRelease(pool, s2, cfg('standard'), {})
+    assert.equal(res.ok, true)
+    assert.equal(res.item.infoHash, 'sr1', `the row naming the right season must lead, got ${res.item.title}`)
+    assert.ok(res.pick.sizeFallback, 'every row is above the ceiling, so this is the fallback tier')
+    assert.equal(res.pick.ranked[0].hash, 'sr1')
+  }
+  // Size still decides among rows identity cannot separate: the smaller correct release wins.
+  const both = await pickAcceptableRelease([...contradicting, right, rightSmaller], s2, cfg('standard'), {})
+  assert.equal(both.item.infoHash, 'sr2', `smallest among identity-equal rows, got ${both.item.title}`)
+  assert.deepEqual(both.pick.ranked.slice(0, 2).map(row => row.hash), ['sr2', 'sr1'])
+  // Control: with no ceiling the same pool already ranks the correct row first.
+  assert.equal((await pickAcceptableRelease([...contradicting, right], s2, cfg(''), {})).item.infoHash, 'sr1')
+})
+
+await okAsync('the oversize size key sits below identity: a smaller parent bundle never leads the exact extras release', async () => {
+  const MB = 1000 * 1000
+  const ova = tgt({ anilistId: 910001, format: 'OVA', nextEpisode: 1, latestAired: 1, episodes: 1, duration: 24,
+    titles: ['Some Show OVA'], rawSearchTitles: ['Some Show OVA'], searchQueries: ['Some Show OVA'],
+    displayTitle: 'Some Show OVA', year: 2016 })
+  const exact = nyaa({ title: '[sam] Some Show OVA (BD 1080p HEVC x265)', infoHash: 'oe1', seeders: 40, size: 4000 * MB })
+  // Three OVAs in 6 GB: 2 GB per episode, smaller than the exact release, both above the ceiling.
+  const bundle = nyaa({ title: '[Breeze] Some Show OVA 01-03 [1080p BD]', infoHash: 'ob1', seeders: 90, size: 6000 * MB })
+  const cfg = (autoGrabSize) => settings({ autoGrabSize, allowUntrustedDownloads: true })
+  const bundleAlone = await pickAcceptableRelease([bundle], ova, cfg('standard'), {})
+  assert.equal(bundleAlone.ok, true, `precondition: the bundle is a usable fallback alone, got ${bundleAlone.reason}`)
+  assert.ok(bundleAlone.pick.sizeFallback)
+  assert.ok(bundleAlone.pick.sizeFallback.bytesPerEpisode < 4000 * MB, 'precondition: the bundle is smaller per episode')
+  for (const pool of [[bundle, exact], [exact, bundle]]) {
+    const res = await pickAcceptableRelease(pool, ova, cfg('standard'), {})
+    assert.equal(res.ok, true)
+    assert.equal(res.item.infoHash, 'oe1', `the exact extras release must lead the smaller bundle, got ${res.item.title}`)
+    assert.ok(res.pick.sizeFallback)
+  }
+})
+
 await okAsync('when every in-band row scrapes dead the oversized tier is scraped next, in order', async () => {
   const { fetchSeederScrape } = await import('./seederScrape.js')
   const MB = 1000 * 1000

@@ -249,3 +249,29 @@ try {
   assert.equal(strict.attempts.length, 1)
 } finally { globalThis.fetch = productionFetch }
 console.log('Production picker falls back to the smallest oversized release only after the in-band release fails.')
+
+globalThis.fetch = async () => { throw new Error('No network in production oversize identity regression') }
+try {
+  // Seven smaller rows that resolve (absolute numbering) but name the wrong season, against
+  // one correct row; every row is above the ceiling. If size outranked the season term the
+  // seven would spend every bounded inspection and the correct release would never be tried.
+  const { inspectCandidateManifest } = await import('../common/modules/seasonal/grab/candidateInspection.js')
+  const s2 = { anilistId: 910003, format: 'TV', nextEpisode: 4, latestAired: 12, episodes: 12, duration: 24, seasonHint: 2, enabled: true,
+    titles: ['Some Show Season 2', 'Some Show 2nd Season'], rawSearchTitles: ['Some Show Season 2'], searchQueries: ['Some Show Season 2'],
+    displayTitle: 'Some Show Season 2', year: 2021, absoluteEpisode: 16, progress: 0, behind: 0 }
+  const rowFor = (title, size, n) => ({ title, size, seeders: 50, trusted: true, remake: false, infoHash: (0xd00 + n).toString(16).padStart(40, 'd'), link: '', guid: '', pubDate: '' })
+  const pool = [rowFor('[Right] Some Show S02E04 [1080p]', 5e9, 0)]
+  for (const [i, g] of ['Ga', 'Gb', 'Gc', 'Gd', 'Ge', 'Gf', 'Gg'].entries()) pool.push(rowFor(`[${g}] Some Show S01E16 [1080p]`, 2e9 + i * 1e7, i + 1))
+  const inspectCandidate = async (item, pick) => inspectCandidateManifest(item, s2,
+    { infoHash: item.infoHash, name: item.title, files: [{ path: item.title + '.mkv', length: item.size }] },
+    { matchedEpisode: pick.pick?.winner?.matchedEpisode, fetchImpl: async () => { throw new Error('offline') } })
+  for (const autoGrabSize of ['', 'standard']) {
+    const s = { enabled: true, groups: [], trustedFirst: true, allowRemake: false, resolution: '1080', autoGrab: true, perShow: {}, allowUntrustedDownloads: true, autoGrabSize }
+    const result = await selectVerifiedRelease({ items: pool.map(row => ({ ...row })), target: s2, settings: s, ledger: {}, inspectCandidate })
+    assert.equal(result.ok, true, `${autoGrabSize || 'no ceiling'}: ${result.reason}`)
+    assert.equal(result.result.item.title, '[Right] Some Show S02E04 [1080p]')
+    assert.equal(result.attempts.length, 1, `${autoGrabSize || 'no ceiling'}: the correct release is the first inspection`)
+    if (autoGrabSize) assert.ok(result.result.pick.sizeFallback)
+  }
+} finally { globalThis.fetch = productionFetch }
+console.log('Oversized tier ranks identity above size: smaller wrong-season rows cannot exhaust the inspection budget.')
