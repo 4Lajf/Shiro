@@ -300,6 +300,53 @@ for (const [label, target, manifest, headlines] of [
   assert.deepEqual(seasonalManifestTargetFileMappings(dashPack, [intent], { selectedFileIndexes: [0] }).mappings,
     [{ fileIndex: 0, targetMediaId: 900011, targetEpisode: 1 }])
 }
+// 8c. The same extras pack when only a bracketed qualifier separates the target from its
+// prequel: `Mahou Gakuen (2020)` / `Mahou Gakuen (TV)` after `Mahou Gakuen`. The qualifier is
+// part of the title the files spell, not the start of a release tag, so they name the target.
+// Files that drop it cannot say which entry they are, and that is no proof either.
+{
+  const pad = (n) => String(n).padStart(2, '0')
+  const prequel = { id: 900020, relationType: 'PREQUEL', format: 'ONA', episodes: 4, year: 2019, titles: ['Mahou Gakuen'] }
+  const base = { format: 'TV', episodes: 12, latestAired: 12, nextEpisode: 1, seasonHint: 1, year: 2020, relatedTitles: [prequel] }
+  const year = { ...base, anilistId: 900031, title: 'Mahou Gakuen (2020)', rawSearchTitles: ['Mahou Gakuen (2020)'], titles: ['Mahou Gakuen (2020)'] }
+  const tv = { ...base, anilistId: 900021, title: 'Mahou Gakuen (TV)', rawSearchTitles: ['Mahou Gakuen (TV)'], titles: ['Mahou Gakuen (TV)', 'Mahou Gakuen TV'] }
+  const packOf = (name, fileName) => ({ infoHash: '5'.repeat(40), name,
+    files: Array.from({ length: 16 }, (_, i) => ({ path: `${name}/${fileName(pad(i + 1))}`, length: 5e8 + i })) })
+  for (const [target, name, fileName] of [
+    [year, '[Group] Mahou Gakuen (2020) [BD 1080p]', (n) => `[Group] Mahou Gakuen (2020) - ${n} [BD 1080p].mkv`],
+    [year, '[Group] Mahou Gakuen [BD 1080p]', (n) => `[Group] Mahou Gakuen (2020) - ${n} [BD 1080p].mkv`],
+    [year, '[Group] Mahou Gakuen [BD 1080p]', (n) => `[Group] Mahou Gakuen [2020] - ${n} [BD 1080p].mkv`],
+    [tv, '[Group] Mahou Gakuen (TV) [BD 1080p]', (n) => `[Group] Mahou Gakuen (TV) - ${n} [BD 1080p].mkv`],
+    [tv, '[Group] Mahou Gakuen [BD 1080p]', (n) => `[Group] Mahou Gakuen (TV) - ${n} [BD 1080p].mkv`],
+    // Prequel-looking files under a headline that carries the target's qualifier.
+    [year, '[Group] Mahou Gakuen (2020) [BD 1080p]', (n) => `[Group] Mahou Gakuen - ${n} [BD 1080p].mkv`],
+    // Files and headline both without the qualifier: the bare title is the target's too.
+    [year, '[Group] Mahou Gakuen [BD 1080p]', (n) => `[Group] Mahou Gakuen - ${n} [BD 1080p].mkv`],
+    [tv, '[Group] Mahou Gakuen [BD 1080p]', (n) => `[Group] Mahou Gakuen - ${n} [BD 1080p].mkv`]
+  ]) {
+    const pack = packOf(name, fileName)
+    assert.equal(prequelContinuousPackMapping(target, paths(pack), { headlines: [name] }), null, `${target.title}: ${name} / ${basename(pack, 0)}`)
+  }
+  const name = '[Group] Mahou Gakuen (2020) [BD 1080p]'
+  const yearPack = packOf(name, (n) => `[Group] Mahou Gakuen (2020) - ${n} [BD 1080p].mkv`)
+  for (const episode of [1, 3, 12]) {
+    const target = { ...year, nextEpisode: episode }
+    assert.deepEqual(deliver(target, yearPack).selectedFileIndexes, [episode - 1], `year pack episode ${episode}`)
+    const verification = verifyFile(target, yearPack, episode - 1)
+    assert.equal(verification.verdict, 'verified', `year pack episode ${episode}: ${verification.conflicts} ${verification.uncertainties}`)
+    assert.equal(verification.continuousPack, undefined)
+    assert.equal(verifyFile(target, yearPack, episode + 3).verdict, 'contradicted')
+  }
+  const hinted = seasonalManifestIntentFileSelection(yearPack, { wantedEpisodes: [1], seasonHint: 1,
+    fileIndexHints: [{ index: 0, path: basename(yearPack, 0), source: 'torrentio' }] },
+  { target: year, candidate: candidateOf(yearPack) })
+  assert.deepEqual(hinted.selectedFileIndexes, [0])
+  assert.equal(hinted.usedFileIndexHint, true)
+  const intent = { targetMediaId: 900031, targetEpisode: 1, wantedEpisodes: [1], seasonHint: 1,
+    runtimeProof: seasonalRuntimeProofForCandidate(year, candidateOf(yearPack)) }
+  assert.deepEqual(seasonalManifestTargetFileMappings(yearPack, [intent], { selectedFileIndexes: [0] }).mappings,
+    [{ fileIndex: 0, targetMediaId: 900031, targetEpisode: 1 }])
+}
 {
   const rename = (fn, label = horrible.name) => ({ ...horrible, name: label,
     files: horrible.files.map(file => ({ ...file, path: fn(file.path) })) })
@@ -316,10 +363,18 @@ for (const [label, target, manifest, headlines] of [
     ['bare numbered files', rename(rebased((n) => `${n}.mkv`))],
     ['second half names the target', rename(rebased((n) => Number(n) > 12 ? `Tokyo Ghoul re 2 - ${n}.mkv` : `Tokyo Ghoul re - ${n}.mkv`))],
     ['files name the franchise head', rename(rebased((n) => `Tokyo Ghoul - ${n}.mkv`))],
-    ['headline names the target', rename((path) => path, '[Group] Tokyo Ghoul:re Vol.2 (01-24) [1080p]')]
+    ['headline names the target', rename((path) => path, '[Group] Tokyo Ghoul:re Vol.2 (01-24) [1080p]')],
+    // A bracketed qualifier the prequel's titles do not carry makes the files someone else's.
+    ['files carry an unknown qualifier', rename(rebased((n) => `Tokyo Ghoul re (2018) - ${n}.mkv`))]
   ]) {
     assert.equal(prequelContinuousPackMapping(reSeason2, paths(variant), { headlines: [variant.name] }), null, label)
   }
+  // The qualifier is matched, not dropped: a prequel title that carries it still maps.
+  const qualified = { ...reSeason2, relatedTitles: reSeason2.relatedTitles.map(relation => relation.relationType === 'PREQUEL'
+    ? { ...relation, titles: [...relation.titles, 'Tokyo Ghoul:re (2018)'] }
+    : relation) }
+  const yearFiles = rename(rebased((n) => `Tokyo Ghoul re (2018) - ${n}.mkv`))
+  assert.equal(prequelContinuousPackMapping(qualified, paths(yearFiles), { headlines: [yearFiles.name] })?.packEpisode, 13)
 }
 
 console.log('prequel-continuous pack episode mapping regressions passed')

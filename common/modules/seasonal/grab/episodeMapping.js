@@ -440,15 +440,17 @@ const MIN_CONTINUOUS_PREQUEL_EPISODES = 4
 const continuousPackPathReadings = new Map()
 
 /**
- * The show title a release name or file basename spells, folded to letters and digits:
- * leading `[Group]` tags dropped, then cut at the stated episode number (when given) and at
- * the first remaining bracket, with a trailing `EP` / `Episode` label removed.
- * `[HorribleSubs] Tokyo Ghoul re - 01 [1080p]` reads `tokyoghoulre`.
+ * The show title a file basename spells, folded to letters and digits: leading `[Group]`
+ * tags dropped, then cut at the stated episode number, with a trailing `EP` / `Episode`
+ * label removed. `[HorribleSubs] Tokyo Ghoul re - 01 [1080p]` reads `tokyoghoulre`.
  *
- * A spaced dash is not a cut: fansub names spell a colon that way, so
- * `Mahou Gakuen - Kiseki - 05` reads `mahougakuenkiseki` (the title `Mahou Gakuen: Kiseki`),
- * never its prefix `Mahou Gakuen`. The key is only ever compared for equality, so a reading
- * that keeps stray words fails closed.
+ * Neither a spaced dash nor a later bracket is a cut. Fansub names spell a colon as a
+ * dash, so `Mahou Gakuen - Kiseki - 05` reads `mahougakuenkiseki` (the title
+ * `Mahou Gakuen: Kiseki`), never its prefix `Mahou Gakuen`. A bracketed qualifier is often
+ * all that separates a season from its prequel, so `Mahou Gakuen (2020) - 05` reads
+ * `mahougakuen2020`, never the prequel's `mahougakuen`. The key is only ever compared for
+ * equality, so a reading that keeps stray words (a tag before the episode number) fails
+ * closed.
  *
  * @param {string} text
  * @param {number} [episode]
@@ -467,25 +469,41 @@ function continuousPackTitleStem (text, episode) {
     const at = new RegExp(`(?:^|[\\s_.#-])(?:e(?:p(?:isode)?)?\\.?\\s*)?0*${episode}(?:v\\d+)?(?=$|[\\s_.\\[(-])`, 'i').exec(stem)
     if (at) stem = stem.slice(0, at.index)
   }
-  stem = stem.split(/[[(【]/)[0]
   return stem.replace(/[_.]+/g, ' ').replace(/(?:^|\s)(?:ep|episode)\.?\s*$/i, '').trim()
 }
 
 /**
- * Every title a release headline could be spelling: the whole stem plus each prefix that
- * ends at a spaced dash (`Show - Batch` names `Show`; `Base - Subtitle - Batch` names
- * `Base: Subtitle`). Used only to refuse a mapping, so reading too many titles fails closed.
+ * Every title a release headline could be spelling: the stem cut before each later bracket
+ * (`Show (2020) [BD]` names `Show`, `Show (2020)` and the whole line) and, within each of
+ * those, every prefix that ends at a spaced dash (`Show - Batch` names `Show`;
+ * `Base - Subtitle - Batch` names `Base: Subtitle`). Used only to refuse a mapping, so
+ * reading too many titles fails closed.
  *
  * @param {string} text
  */
 function continuousPackHeadlineKeys (text) {
-  const parts = continuousPackTitleStem(text).split(/\s+[-–~]\s+/)
-  const keys = []
-  for (let end = 1; end <= parts.length; end++) {
-    const key = foldAlnum(parts.slice(0, end).join(' '))
-    if (key) keys.push(key)
+  const stem = continuousPackTitleStem(text)
+  const cuts = [...stem.matchAll(/[[(【]/g)].map(match => match.index)
+  const keys = new Set()
+  for (const cut of [...cuts, stem.length]) {
+    const parts = stem.slice(0, cut).split(/\s+[-–~]\s+/)
+    for (let end = 1; end <= parts.length; end++) {
+      const key = foldAlnum(parts.slice(0, end).join(' '))
+      if (key) keys.add(key)
+    }
   }
-  return keys
+  return [...keys]
+}
+
+/**
+ * A title's folded key, plus the same title with its bracketed qualifiers removed:
+ * releases of `Mahou Gakuen (2020)` often spell it `Mahou Gakuen`.
+ *
+ * @param {string} title
+ */
+function continuousPackTitleKeys (title) {
+  const bare = title.replace(/\([^)]*\)|\[[^\]]*\]|【[^】]*】/g, ' ')
+  return [foldAlnum(title), foldAlnum(bare)].filter(Boolean)
 }
 
 function continuousPackPathReading (name, statesSeason) {
@@ -583,11 +601,16 @@ export function prequelContinuousPackMapping (target, paths, opts = {}) {
   // (`Tokyo Ghoul re - 13` for `:re 2`, whose prequel is `Tokyo Ghoul:re`), never one the
   // target owns. A title both entries share proves neither, and bare `01.mkv` files prove
   // nothing: the folder name alone is how a target-only pack is usually labelled too.
-  const foldTitles = (titles) => new Set(titles.filter(title => typeof title === 'string')
-    .map(title => foldAlnum(title)).filter(Boolean))
+  //
+  // A target title read without its bracketed qualifier is still the target's: when
+  // `Mahou Gakuen (2020)` follows `Mahou Gakuen`, files named `Mahou Gakuen - 05` cannot say
+  // which entry they are, so the numbering is not re-read. Prequel titles keep their exact
+  // key only; dropping a qualifier there would widen what counts as the prequel.
   const list = (value) => Array.isArray(value) ? value : []
-  const targetKeys = foldTitles([target?.title, ...list(target?.titles), ...list(target?.rawSearchTitles)])
-  const prequelKeys = foldTitles(list(prequels[0].titles))
+  const strings = (titles) => titles.filter(title => typeof title === 'string')
+  const targetKeys = new Set(strings([target?.title, ...list(target?.titles), ...list(target?.rawSearchTitles)])
+    .flatMap(continuousPackTitleKeys))
+  const prequelKeys = new Set(strings(list(prequels[0].titles)).map(title => foldAlnum(title)).filter(Boolean))
   if (headlines.some(headline => continuousPackHeadlineKeys(headline).some(key => targetKeys.has(key)))) return null
   if (!fileTitleKeys.length) return null
   if (!fileTitleKeys.every(key => prequelKeys.has(key) && !targetKeys.has(key))) return null
