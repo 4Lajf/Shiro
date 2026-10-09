@@ -6532,18 +6532,36 @@ function wordedBareTrailingSeason (title, season) {
 }
 
 /**
- * Part/Cour index in any form a release spells it: `Part 2`, `Cour II`, `2nd Cour`,
- * `2nd Part`. Null when none is stated.
+ * Part/Cour index in any form a release spells it: `Part 2`, `Part.2`, `Part-2`, `Part_2`,
+ * `Part2`, `Part 02`, `Part.II`, `Cour.2`, `2nd Cour`, `2nd.Part`, `Second Half`,
+ * `Part Two`, `第2クール`. Null when none is stated.
+ *
+ * Deliberately wider than `statedPartNumber`, which reads only the whitespace-separated
+ * form: this one gates a rewrite that would otherwise hand the next cour's episode 1 to
+ * the cour-1 entry, so a spelling it misses is a wrong episode, while a spelling it
+ * over-reads only leaves a row where it was before the rewrite existed.
  * @param {string} title
  * @returns {number | null}
  */
 export function releaseStatedPartAnyForm (title) {
-  const stated = statedPartNumber(title)
-  if (stated != null) return stated
-  const m = /\b(\d{1,2})(?:st|nd|rd|th)\s+(?:part|cour)\b/i.exec(String(title || ''))
-  const n = m ? Number(m[1]) : NaN
-  return Number.isFinite(n) && n > 0 ? n : null
+  const s = String(title || '')
+  /** @type {number[]} */
+  const found = []
+  // One separator at most — a space run, or a single `.`, `_` or `-` — so the episode
+  // dash of `2nd Cour - 01` is never read as `Cour 01`.
+  for (const m of s.matchAll(/(?:^|[^a-z])(?:part|cour)(?:\s+|[._-])?(\d{1,2}|x|ix|viii|vii|vi|v|iv|iii|ii|i)(?![a-z0-9])/gi)) {
+    const v = String(m[1]).toLowerCase()
+    found.push(/\d/.test(v) ? Number(v) : PART_ROMAN[v])
+  }
+  for (const m of s.matchAll(/(?:^|[^a-z0-9])(\d{1,2})(?:st|nd|rd|th)(?:\s+|[._-])?(?:part|cour|half)(?![a-z])/gi)) found.push(Number(m[1]))
+  for (const m of s.matchAll(/(?:^|[^a-z])(first|second|third|fourth|fifth)(?:\s+|[._-])?(?:part|cour|half)(?![a-z])/gi)) found.push(PART_WORDS[m[1].toLowerCase()])
+  for (const m of s.matchAll(/(?:^|[^a-z])(?:part|cour)(?:\s+|[._-])?(one|two|three|four|five)(?![a-z])/gi)) found.push(PART_WORDS[m[1].toLowerCase()])
+  for (const m of s.matchAll(/第\s*(\d{1,2})\s*クール/g)) found.push(Number(m[1]))
+  const valid = found.filter((n) => Number.isFinite(n) && n > 0)
+  return valid.length ? Math.max(...valid) : null
 }
+
+const PART_WORDS = /** @type {Record<string, number>} */ ({ one: 1, first: 1, two: 2, second: 2, three: 3, third: 3, four: 4, fourth: 4, five: 5, fifth: 5 })
 
 export function releaseMatchesTargetTitles (releaseTitle, targetTitles, opts = {}) {
   if (!releaseTitle || !targetTitles?.length) return false
@@ -6632,8 +6650,10 @@ export function releaseMatchesTargetTitles (releaseTitle, targetTitles, opts = {
     // tags only for cour-2+ targets, so this path refuses them itself, which leaves such
     // rows exactly where they were before the rewrite existed (`no_match`).
     // The caller's fuller line too: anitomy folds `Season 3 Part 2` into `S3`.
-    const statedPart = Number(opts.statedPart) > 0 ? Number(opts.statedPart) : releaseStatedPartAnyForm(releaseTitle)
-    const partBeyondTarget = statedPart != null && statedPart > 1 && statedPart !== wantPart
+    // Both readings count, and any part past 1 the target does not declare refuses.
+    const statedParts = [Number(opts.statedPart), releaseStatedPartAnyForm(releaseTitle)]
+      .filter((n) => Number.isFinite(n) && n > 0)
+    const partBeyondTarget = statedParts.some((n) => n > 1 && n !== wantPart)
     if (!matched && !partBeyondTarget && Number.isFinite(releaseSeason) && releaseSeason > 1 && releaseSeason === wantSeason) {
       const worded = wordedBareTrailingSeason(t, releaseSeason)
       if (worded) matched = titlesLooselyMatch(releaseTitle, worded)

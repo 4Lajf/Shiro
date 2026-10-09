@@ -95,7 +95,8 @@ import {
   releaseNamesInstallmentFilm,
   releaseNamesCourNativePart,
   releaseIsTitleConcatenation,
-  releaseAliasNamesTarget
+  releaseAliasNamesTarget,
+  releaseStatedPartAnyForm
 } from './titleNormalize.js'
 import { allowedSearchEpisodes, extrasParentMedia, mappedEpisodeFromMappings, preferredSearchEpisode, resolveAbsoluteEpisodeForTarget, resolveExtrasParentSeasonHint, resolveSeasonHint, resolveTvSlotEpisodeForTarget, installmentAbsoluteRange, sumPrequelEpisodes, priorPartOffset } from './episodeMapping.js'
 import { strongNormalizedAliasKey, verifyBenchmarkAccepts, verifyBenchmarkCandidate, verifyBenchmarkTorrentManifest, verifySeasonalRuntimeFileMapping } from './benchmarkVerifier.js'
@@ -139,7 +140,7 @@ import {
 } from './cascadeSearch.js'
 import { collectDeadTorrentHashes, deadSwarmVerdict, DEAD_SWARM_MS, MAX_DEAD_RETRIES } from './hashRematch.js'
 import { toRankCandidate, markSupersededVersions } from './rankCandidates.js'
-import { pickAcceptableRelease, hasAcceptableRelease, listForeignMatches, poolNeedsSeederScrape } from './pick.js'
+import { pickAcceptableRelease, hasAcceptableRelease, listForeignMatches, poolNeedsSeederScrape, numberingContradictedRows } from './pick.js'
 import { usenetDownloadReady } from './usenetReady.js'
 import {
   torrentSizeFromSeadexFiles,
@@ -14646,8 +14647,26 @@ await okAsync('a bare season digit with no part never matches a later cour of th
     '[X] Bungou Stray Dogs Season 2 Part 2 - 01 [1080p].mkv',
     '[X] Bungou Stray Dogs S2 Cour 2 - 01 [1080p].mkv',
     '[X] Bungou Stray Dogs S2 2nd Cour - 01 [1080p].mkv',
-    '[X] Bungou Stray Dogs S2 Part II - 01 [1080p].mkv'
+    '[X] Bungou Stray Dogs S2 Part II - 01 [1080p].mkv',
+    '[X] Bungou Stray Dogs Season 2 Part.2 - 01 [1080p].mkv',
+    '[X] Bungou Stray Dogs 2nd Season Part.2 - 01 [1080p].mkv',
+    '[X] Bungou Stray Dogs Season 2 Part2 - 01 [1080p].mkv'
   ]) assert.equal((await resolve(title, bsd2)).ok, false, title)
+  // Punctuated and glued part markers, which the whitespace-only reader misses.
+  for (const title of [
+    '[X] Shingeki no Kyojin Season 3 Part.2 - 01 [1080p].mkv',
+    '[X] Shingeki no Kyojin 3rd Season Part.2 - 01 [1080p].mkv',
+    '[X] Shingeki no Kyojin Season 3 Part-2 - 01 [1080p].mkv',
+    '[X] Shingeki no Kyojin Season 3 Part_2 - 01 [1080p].mkv',
+    '[X] Shingeki no Kyojin Season 3 Part 02 - 01 [1080p].mkv',
+    '[X] Shingeki no Kyojin Season 3 Part.II - 01 [1080p].mkv',
+    '[X] Shingeki no Kyojin Season 3 Cour.2 - 01 [1080p].mkv',
+    '[X] Shingeki no Kyojin Season 3 2nd Cour - 01 [1080p].mkv',
+    '[X] Shingeki no Kyojin Season 3 Second Half - 01 [1080p].mkv'
+  ]) assert.equal((await resolve(title, aot3)).ok, false, title)
+  for (const [title, n] of [['Season 3 Part.2 - 01', 2], ['Part_2', 2], ['Part2', 2], ['Part.II', 2], ['Cour.2', 2],
+    ['2nd Cour - 01', 2], ['Part Two', 2], ['第2クール', 2], ['Part 1 - 02', 1], ['Cour - 01', null],
+    ['Counterpart 2', null], ['Season 2 - 01', null]]) assert.equal(releaseStatedPartAnyForm(title), n, title)
   // The cour-1 rows themselves still match, `Part 1` included.
   for (const title of [
     '[X] Shingeki no Kyojin S3 - 01 [1080p].mkv',
@@ -14671,6 +14690,15 @@ await okAsync('a bare season digit with no part never matches a later cour of th
   ], { ...aot3, resolution: '1080' }, settings({ allowUntrustedDownloads: true, trustedFirst: false, groups: [] }), {})
   assert.equal(pick.ok, true)
   assert.equal(pick.item?.infoHash, 'a'.repeat(40))
+  const punctuated = await pickAcceptableRelease([
+    row('[Y] Shingeki no Kyojin S3 - 01 [1080p].mkv', 'a'.repeat(40), 40),
+    row('[Z] Shingeki no Kyojin Season 3 Part.2 - 01 [1080p].mkv', 'd'.repeat(40), 300)
+  ], { ...aot3, resolution: '1080' }, settings({ allowUntrustedDownloads: true, trustedFirst: false, groups: [] }), {})
+  assert.equal(punctuated.item?.infoHash, 'a'.repeat(40))
+  const onlyPunctuated = await pickAcceptableRelease([
+    row('[Z] Shingeki no Kyojin Season 3 Part.2 - 01 [1080p].mkv', 'd'.repeat(40), 300)
+  ], { ...aot3, resolution: '1080' }, settings({ allowUntrustedDownloads: true, trustedFirst: false, groups: [] }), {})
+  assert.notEqual(onlyPunctuated.item?.infoHash, 'd'.repeat(40))
   const onlyPart2 = await pickAcceptableRelease([
     row('[B] Bungou Stray Dogs 2nd Season Part 2 - 01 [1080p].mkv', 'c'.repeat(40), 300)
   ], { ...bsd2, resolution: '1080' }, settings({ allowUntrustedDownloads: true, trustedFirst: false, groups: [] }), {})
@@ -14685,11 +14713,13 @@ ok('a sequel row named only as its prequel ranks behind rows that cannot be the 
   const unnumbered = row('[Ranger] Tokyo Ghoul:re [Dual Audio 10bit 1080p][HEVC-x265]', 'Tokyo Ghoul:re')
   const aliased = row('[DB] Tokyo Ghoul:re | Tokyo Ghoul Re [Dual Audio 10bit BD1080p][HEVC-x265]', 'Tokyo Ghoul:re | Tokyo Ghoul Re')
   const stated = row('[Erai-raws] Tokyo Ghoul - re 2nd Season - 01 [1080p].mkv', 'Tokyo Ghoul re S2', { parse: { animeSeason: '2' }, row: { seeders: 3 } })
-  const continuing = row('[HorribleSubs] Tokyo Ghoul Re (01-24) [1080p] (Unofficial batch)', 'Tokyo Ghoul Re')
+  const continuing = row('[HorribleSubs] Tokyo Ghoul Re (13-24) [1080p]', 'Tokyo Ghoul Re')
+  // A span that opens inside the prequel's run carries the prequel too: still ambiguous.
+  const combined = row('[HorribleSubs] Tokyo Ghoul Re (01-24) [1080p] (Unofficial batch)', 'Tokyo Ghoul Re')
   const single13 = row('[HorribleSubs] Tokyo Ghoul re - 13 [1080p].mkv', 'Tokyo Ghoul re', { row: { releaseEpisode: 13 } })
   const subtitled = row('[Group] Tokyo Ghoul re - Saishuushou - 01 [1080p].mkv', 'Tokyo Ghoul re - Saishuushou', { row: { releaseEpisode: 1 } })
   const curated = row('[UDF] Tokyo Ghoul Re (BDRip 1080p)', 'Tokyo Ghoul Re', { row: { seadex: true } })
-  for (const loser of [ambiguous, unnumbered, aliased]) {
+  for (const loser of [ambiguous, unnumbered, aliased, combined]) {
     for (const winner of [stated, continuing, single13, subtitled, curated]) {
       assert.ok(compareSortPrelude(loser, winner, { target: s2 }) > 0, `${loser.title} vs ${winner.title}`)
       assert.ok(compareSortPrelude(winner, loser, { target: s2 }) < 0, `${winner.title} vs ${loser.title}`)
@@ -14697,6 +14727,7 @@ ok('a sequel row named only as its prequel ranks behind rows that cannot be the 
   }
   // Ambiguous rows among themselves, and non-ambiguous rows among themselves, are untouched.
   assert.equal(compareSortPrelude(ambiguous, unnumbered, { target: s2 }), 0)
+  assert.equal(compareSortPrelude(ambiguous, combined, { target: s2 }), 0)
   assert.equal(compareSortPrelude(stated, continuing, { target: s2 }), 0)
   // Inert for a first season, without relation evidence, and for an unrelated name.
   assert.equal(compareSortPrelude(ambiguous, continuing, { target: { seasonHint: 1, relatedTitles: [prequel] } }), 0)
@@ -14713,6 +14744,93 @@ ok('a sequel row named only as its prequel ranks behind rows that cannot be the 
   const priorBatch = row('[Erai-raws] Hataraku Maou-sama! - 01 ~ 13 [1080p] [ENG]', 'Hataraku Maou-sama!')
   assert.ok(compareSortPrelude(priorBatch, ownBatch, { target: maou }) > 0)
   assert.ok(compareSortPrelude(ownBatch, priorBatch, { target: maou }) < 0)
+  // The season's run lock decides first: an ambiguous row from the last-played group keeps
+  // its place over another group's row that names the season.
+  const locked = row('[Anime Land] Tokyo Ghoul Re - 02 [BS11 1080p Hi10P AAC]', 'Tokyo Ghoul Re', { parse: { releaseGroup: 'Anime Land', release_group: 'Anime Land' } })
+  const other = row('[Erai-raws] Tokyo Ghoul - re 2nd Season - 02 [1080p].mkv', 'Tokyo Ghoul re S2', { parse: { animeSeason: '2', releaseGroup: 'Erai-raws', release_group: 'Erai-raws' } })
+  assert.ok(compareSortPrelude(locked, other, { target: s2, lastPlayedGroup: 'Anime Land' }) < 0)
+  assert.ok(compareSortPrelude(other, locked, { target: s2, lastPlayedGroup: 'Anime Land' }) > 0)
+  assert.ok(compareSortPrelude(locked, other, { target: s2 }) > 0)
+})
+
+await okAsync('sequel picks: the run lock holds and a combined S1+S2 batch never displaces the episode', async () => {
+  const s2 = tgt({ titles: ['Shinigami Bocchan to Kuro Maid 2nd Season'], format: 'TV', episodes: 12,
+    nextEpisode: 3, latestAired: 12, seasonHint: 2, year: 2023,
+    relatedTitles: [{ id: 1, relationType: 'PREQUEL', format: 'TV', episodes: 12, year: 2021, titles: ['Shinigami Bocchan to Kuro Maid'] }] })
+  const row = (title, infoHash, seeders, extra = {}) => ({ title, infoHash, seeders, trusted: false, remake: false,
+    link: '', guid: infoHash, pubDate: '', host: 'nyaa', size: 1400000000, ...extra })
+  const subsplease = row('[SubsPlease] Shinigami Bocchan to Kuro Maid - 03 (1080p) [ABCDEF01].mkv', 'a'.repeat(40), 200, { trusted: true })
+  const erai = row('[Erai-raws] Shinigami Bocchan to Kuro Maid 2nd Season - 03 [1080p][Multiple Subtitle].mkv', 'b'.repeat(40), 20, { trusted: true })
+  const combined = row('[HorribleSubs] Shinigami Bocchan to Kuro Maid (01-24) [1080p] (Unofficial batch)', 'c'.repeat(40), 20, { size: 28000000000 })
+  const base = settings({ allowUntrustedDownloads: true, trustedFirst: false, groups: [] })
+  // Mid-season with SubsPlease locked: no switch to the group that names the season.
+  const locked = await pickAcceptableRelease([subsplease, erai],
+    { ...s2, latestAired: 3, preferredGroup: 'SubsPlease', resolution: '1080' }, base, {})
+  assert.equal(locked.item?.infoHash, 'a'.repeat(40))
+  // Without the lock the season-naming row wins over the ambiguous one.
+  const unlocked = await pickAcceptableRelease([subsplease, erai], { ...s2, resolution: '1080' }, base, {})
+  assert.equal(unlocked.item?.infoHash, 'b'.repeat(40))
+  // A 24-episode S1+S2 pack is as ambiguous as the restarted single: the episode wins.
+  for (const extra of [{}, { autoGrabSize: 'standard' }]) {
+    const pick = await pickAcceptableRelease([subsplease, combined], { ...s2, resolution: '1080' },
+      settings({ allowUntrustedDownloads: true, trustedFirst: false, groups: [], ...extra }), {})
+    assert.equal(pick.item?.infoHash, 'a'.repeat(40), JSON.stringify(extra))
+  }
+})
+
+await okAsync('a continued-numbering reading loses to the same line restarting at the requested episode', async () => {
+  // ani.zip puts episode 1 at absolute 14, so the resolver allows `- 14` as episode 1.
+  const maou = tgt({ titles: ['Hataraku Maou-sama!!', 'hataraku maou sama S2'], format: 'TV', episodes: 12, nextEpisode: 1, latestAired: 12,
+    seasonHint: 2, year: 2022, absoluteEpisode: 14, allowedEpisodes: [1, 14],
+    relatedTitles: [{ id: 15809, relationType: 'PREQUEL', format: 'TV', episodes: 13, year: 2013, titles: ['Hataraku Maou-sama!'] }] })
+  const row = (title, infoHash, seeders) => ({ title, infoHash, seeders, trusted: false, remake: false,
+    link: '', guid: infoHash, pubDate: '', host: 'nyaa', size: 1400000000 })
+  const base = settings({ allowUntrustedDownloads: true, trustedFirst: false, groups: [] })
+  const ep14 = row('[SubsPlease] Hataraku Maou-sama S2 - 14 (1080p) [6BCA86F4].mkv', 'a'.repeat(40), 25)
+  const ep01 = row('[SubsPlease] Hataraku Maou-sama S2 - 01 (1080p) [9A121B15].mkv', 'b'.repeat(40), 16)
+  const resolve = async (title) => resolveReleaseToTarget(await parseReleaseTitle(title), maou, { releaseTitle: title, host: 'nyaa' })
+  // Precondition: the resolver alone reads both rows as episode 1.
+  assert.deepEqual(await resolve(ep14.title), { ok: true, episode: 1 })
+  assert.deepEqual(await resolve(ep01.title), { ok: true, episode: 1 })
+  const pick = await pickAcceptableRelease([ep14, ep01], { ...maou, resolution: '1080' }, base, {})
+  assert.equal(pick.item?.infoHash, 'b'.repeat(40))
+  assert.ok(pick.skips.some((x) => x.reason === 'wrong_episode' && x.title === ep14.title))
+  // The group's own season batch is the same evidence.
+  const batch = row('[SubsPlease] Hataraku Maou-sama S2 (01-12) (1080p) [Batch]', 'c'.repeat(40), 7)
+  const withBatch = await pickAcceptableRelease([ep14, batch], { ...maou, resolution: '1080' }, base, {})
+  assert.equal(withBatch.item?.infoHash, 'c'.repeat(40))
+  // Alone, or beside another group's restart, the continued reading still stands.
+  const alone = await pickAcceptableRelease([ep14], { ...maou, resolution: '1080' }, base, {})
+  assert.equal(alone.item?.infoHash, 'a'.repeat(40))
+  const otherGroup = await pickAcceptableRelease([ep14, row('[ASW] Hataraku Maou-sama S2 - 01 [1080p HEVC x265 10Bit][AAC]', 'd'.repeat(40), 1)],
+    { ...maou, resolution: '1080' }, base, {})
+  assert.ok(!otherGroup.skips.some((x) => x.title === ep14.title))
+  // A seasonless `- 01` may be the prequel's: it never vetoes the continuing `- 14`.
+  const joker = tgt({ titles: ['Kaitou Joker 2nd Season', 'kaitou joker S2'], format: 'TV', episodes: 13, nextEpisode: 1, latestAired: 13,
+    seasonHint: 2, year: 2015, absoluteEpisode: 14, allowedEpisodes: [1, 14],
+    relatedTitles: [{ id: 1, relationType: 'PREQUEL', format: 'TV', episodes: 13, year: 2014, titles: ['Kaitou Joker'] }] })
+  const seasonless = await pickAcceptableRelease([
+    row('[G] Kaitou Joker - 14 [1080p].mkv', 'e'.repeat(40), 5),
+    row('[G] Kaitou Joker - 01 [1080p].mkv', 'f'.repeat(40), 50)
+  ], { ...joker, resolution: '1080' }, base, {})
+  assert.equal(seasonless.ok, true)
+  assert.ok(!seasonless.skips.some((x) => /- 14/.test(x.title)))
+
+  // A number the mapping offers besides the franchise-absolute one is a within-season
+  // continuation: for the second cour of S2, SubsPlease's `S2 - 13` is episode 1 and the
+  // line's `S2 - 01` is the first cour's. The rule keeps its hands off.
+  const cand = (title, releaseEpisode) => ({ title, releaseEpisode, resolved: { ok: true, episode: 1 },
+    parsed: { releaseGroup: 'SubsPlease', animeTitle: 'Hataraku Maou-sama S2', animeSeason: '' } })
+  const cour2 = [cand('[SubsPlease] Hataraku Maou-sama S2 - 13 (1080p).mkv', 13), cand('[SubsPlease] Hataraku Maou-sama S2 - 01 (1080p).mkv', 1)]
+  assert.equal(numberingContradictedRows(cour2, { absoluteEpisode: 26, allowedEpisodes: [1, 13, 26] }).size, 0)
+  // The same pair against the franchise-absolute offset is contradicted.
+  const absolute = [cand('[SubsPlease] Hataraku Maou-sama S2 - 14 (1080p).mkv', 14), cand('[SubsPlease] Hataraku Maou-sama S2 - 01 (1080p).mkv', 1)]
+  assert.deepEqual([...numberingContradictedRows(absolute, { absoluteEpisode: 14, allowedEpisodes: [1, 14] })].map((c) => c.releaseEpisode), [14])
+  // Another group, or no stated season, is no evidence.
+  assert.equal(numberingContradictedRows([absolute[0], { ...absolute[1], parsed: { ...absolute[1].parsed, releaseGroup: 'ASW' } }],
+    { absoluteEpisode: 14, allowedEpisodes: [1, 14] }).size, 0)
+  const bare = absolute.map((c) => ({ ...c, title: c.title.replace(' S2', ''), parsed: { ...c.parsed, animeTitle: 'Hataraku Maou-sama' } }))
+  assert.equal(numberingContradictedRows(bare, { absoluteEpisode: 14, allowedEpisodes: [1, 14] }).size, 0)
 })
 
 console.log(`\n${passed} assertions passed`)

@@ -397,8 +397,11 @@ function contradictsTargetSeason (c, target) {
  *   - The name must equal a PREQUEL/PARENT relation's title, every `|` alias included. A
  *     season subtitle the prequel does not carry is the season's own name, not ambiguity.
  *   - A stated season, a season span, or SeaDex (keyed by AniList id) is never ambiguous.
- *   - Numbering past the prequel's episode count continues the franchise (`Kaitou Joker -
- *     14` after a 13-episode prequel, `Tokyo Ghoul Re (01-24)`), so it cannot be the prequel.
+ *   - Numbering wholly past the prequel's episode count continues the franchise
+ *     (`Kaitou Joker - 14` after a 13-episode prequel, `Tokyo Ghoul Re (13-24)`), so it
+ *     cannot be the prequel. A span that starts inside the prequel's run (`Tokyo Ghoul Re
+ *     (01-24)`) carries the prequel too: it stays ambiguous, so a combined S1+S2 batch
+ *     never outranks a release of the requested episode on this key.
  *
  * Per-row rank, so the comparator stays transitive; among rows that are all ambiguous (or
  * none) nothing changes, and an entry whose only releases are ambiguous still gets one.
@@ -435,8 +438,8 @@ function namesOnlyThePrequel (c, target) {
   if (Number.isFinite(priorEpisodes) && priorEpisodes > 0) {
     const span = releaseEpisodeSpan(title)
     const single = c?.releaseEpisode != null && Number.isFinite(Number(c.releaseEpisode)) ? Number(c.releaseEpisode) : null
-    const last = span ? span.hi : single
-    if (last != null && last > priorEpisodes) return 0
+    const first = span ? span.lo : single
+    if (first != null && first > priorEpisodes) return 0
   }
   return 1
 }
@@ -516,15 +519,6 @@ export function compareSortPrelude (a, b, opts = {}) {
     if (ra !== rb) return rb - ra
   }
 
-  // A sequel's row that could equally be its prequel goes behind every row that cannot —
-  // see `namesOnlyThePrequel`. Below resolution (a statement about what the display can
-  // show), above every group, size and curation preference.
-  if (opts.target) {
-    const pa = namesOnlyThePrequel(a, opts.target)
-    const pb = namesOnlyThePrequel(b, opts.target)
-    if (pa !== pb) return pa - pb
-  }
-
   /**
    * The group this show was last actually taken from — above SeaDex.
    *
@@ -547,6 +541,17 @@ export function compareSortPrelude (a, b, opts = {}) {
     const la = foldGroupFamily(releaseGroupKey(a)) === lastKey ? 1 : 0
     const lb = foldGroupFamily(releaseGroupKey(b)) === lastKey ? 1 : 0
     if (la !== lb) return lb - la
+  }
+
+  // A sequel's row that could equally be its prequel goes behind every row that cannot —
+  // see `namesOnlyThePrequel`. Below resolution (a statement about what the display can
+  // show) and below the last-played group: that group is the season's run lock, and the
+  // resolver has already accepted its row as this episode, so a group switch mid-season
+  // on naming alone is the wrong trade. Above every size and curation preference.
+  if (opts.target) {
+    const pa = namesOnlyThePrequel(a, opts.target)
+    const pb = namesOnlyThePrequel(b, opts.target)
+    if (pa !== pb) return pa - pb
   }
 
   /**

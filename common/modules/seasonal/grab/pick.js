@@ -16,6 +16,8 @@ import { sortEngineFromSettings, enrichResultScores, detectReleaseVersion } from
 import { usenetDownloadReady } from './usenetReady.js'
 import { hydrateCuratedUnknownSizes } from './curatedSize.js'
 import { mergeByHash } from './mergeByHash.js'
+import { foldGroupFamily } from './groupFold.js'
+import { foldAlnum, releaseEpisodeSpan, releaseSeasonFromTitle, stripSeasonWords } from './titleNormalize.js'
 import { scrapeSeederCounts } from './hydrateSeeders.js'
 
 /**
@@ -414,6 +416,30 @@ async function pickRelease (items, target, settings, ledger, seederScrapes) {
   // over the whole pool, so the comparator itself stays a total order.
   markSupersededVersions(accepted)
   markOwnRevisions(accepted)
+
+  // A continued-numbering reading its own group's line has already contradicted: that
+  // group restarted this season at 01, so its `S2 - 14` is not this entry's episode 1.
+  const contradicted = numberingContradictedRows(accepted, target)
+  if (contradicted.size) {
+    for (const c of contradicted) {
+      rejected++
+      reasons.wrong_episode = (reasons.wrong_episode || 0) + 1
+      skips.push({
+        anilistId: target.anilistId,
+        episode: target.nextEpisode,
+        status: 'skipped',
+        reason: 'wrong_episode',
+        title: c.item.title,
+        group: c.parsed?.releaseGroup,
+        hash: c.item.infoHash,
+        displayTitle: target.displayTitle,
+        cover: target.cover,
+        updatedAt: Date.now()
+      })
+    }
+    for (let i = accepted.length - 1; i >= 0; i--) if (contradicted.has(accepted[i])) accepted.splice(i, 1)
+    attempts[attempts.length - 1].rejected = rejected
+  }
 
   // A torrent with zero seeders cannot be downloaded, so it is never a pick. It would sit
   // in the queue at 0% indefinitely and, worse, count as "handled" — the episode would
@@ -913,4 +939,82 @@ function markOwnRevisions (candidates) {
   const rows = candidates.map((c) => ({ c, key: keyOf(c), version: detectReleaseVersion(c.title, c.parseObject) }))
   for (const { key, version } of rows) if (key && !(newest.get(key) >= version)) newest.set(key, version)
   for (const { c, key, version } of rows) c.revisedAway = !!key && version < /** @type {number} */ (newest.get(key))
+}
+
+/**
+ * Rows whose episode was reached only through a continued-numbering offset that the same
+ * release line contradicts in this very pool.
+ *
+ * The resolver may read `[SubsPlease] Hataraku Maou-sama S2 - 14` as episode 1 of a
+ * season-2 entry after a 13-episode prequel, or `[Erai-raws] Oshi no Ko 2nd Season - 12`
+ * as episode 1 after an 11-episode one — some groups do number a sequel on from the
+ * prequel. But when the *same* group, under the same title and the same stated season,
+ * also has a row numbered with the requested episode itself (`S2 - 01`, or a
+ * `S2 (01-12)` batch), that group restarted its numbering for this season, and the offset
+ * reading names a different episode (`S2 - 14` is the next cour's second, `- 12` is this
+ * season's twelfth). Measured on retained sequel pools: once the prequel's batch stopped
+ * winning, these rows were the picks.
+ *
+ * Narrow on purpose:
+ *   - Only single-episode rows whose own number differs from the resolved episode.
+ *   - The contradicting row must state the same season (> 1) under the same folded title
+ *     and group family, and use the resolved episode as its own number. A seasonless
+ *     `Show - 01` proves nothing — it may be the prequel's first episode, and then the
+ *     continuing `Show - 14` is the right row.
+ *   - Only an offset to the franchise-absolute number (`target.absoluteEpisode`) or to a
+ *     number the target's mapping never offered. A number the mapping offers *besides*
+ *     the absolute one is a within-season continuation — `Hataraku Maou-sama!! 2nd
+ *     Season` is the second cour of S2, its episode 1 is SubsPlease's `S2 - 13`, and that
+ *     line's `S2 - 01` is the first cour's, not a restart.
+ * Pool-level, like `markSupersededVersions`, so the comparator stays a total order. It
+ * only ever removes rows, and never the last row of an episode: the contradicting row is
+ * itself accepted.
+ *
+ * @param {any[]} candidates
+ * @param {any} target
+ * @returns {Set<any>}
+ */
+export function numberingContradictedRows (candidates, target) {
+  const absolute = Number(target?.absoluteEpisode)
+  const offered = new Set((Array.isArray(target?.allowedEpisodes) ? target.allowedEpisodes : []).map(Number))
+  const seasonContinuation = (n) => offered.has(n) && n !== absolute
+  const lineOf = (c) => {
+    const group = foldGroupFamily(String(c?.parsed?.releaseGroup || c?.parseObject?.release_group || ''))
+    const name = String(c?.parsed?.animeTitle ?? c?.parseObject?.animeTitle ?? c?.parseObject?.anime_title ?? '')
+    const title = foldAlnum(stripSeasonWords(name).body || name)
+    const declared = Number(c?.parsed?.animeSeason ?? c?.parseObject?.animeSeason ?? c?.parseObject?.anime_season)
+    const season = Number.isFinite(declared) && declared > 0 ? declared : releaseSeasonFromTitle(String(c?.title || ''))
+    if (!group || !title || !(Number(season) > 1)) return null
+    return `${group}|${title}|${season}`
+  }
+  const resolvedOf = (c) => {
+    const n = Number(c?.resolved?.episode)
+    return Number.isFinite(n) && n > 0 ? n : null
+  }
+  // `releaseEpisode` is null for a pack, and `Number(null)` is a finite 0.
+  const singleOf = (c) => (c?.releaseEpisode == null ? NaN : Number(c.releaseEpisode))
+  /** @type {Map<string, Set<number>>} */
+  const ownNumbers = new Map()
+  for (const c of candidates) {
+    const key = lineOf(c)
+    const ep = resolvedOf(c)
+    if (!key || ep == null) continue
+    const single = singleOf(c)
+    const span = Number.isFinite(single) ? null : releaseEpisodeSpan(String(c?.title || ''))
+    const numbersItself = Number.isFinite(single) ? single === ep : !!span && span.lo <= ep && ep <= span.hi
+    if (!numbersItself) continue
+    if (!ownNumbers.has(key)) ownNumbers.set(key, new Set())
+    ownNumbers.get(key)?.add(ep)
+  }
+  /** @type {Set<any>} */
+  const out = new Set()
+  if (!ownNumbers.size) return out
+  for (const c of candidates) {
+    const single = singleOf(c)
+    const ep = resolvedOf(c)
+    if (!Number.isFinite(single) || ep == null || single === ep || seasonContinuation(single)) continue
+    const key = lineOf(c)
+    if (key && ownNumbers.get(key)?.has(ep)) out.add(c)
+  }
+  return out
 }
