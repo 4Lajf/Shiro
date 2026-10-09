@@ -6,11 +6,16 @@ import {
   foldAlnum,
   installmentNumberFromTitles,
   partSplitFromTitles,
+  releaseEpisodeSpan,
+  releaseSeasonSpan,
   seasonHintFromTrailingDigit,
+  seasonTokenFromReleaseTitle,
   stripSeasonWords,
   titleNumeralIsShowName,
   tvSlotEpisodeFromTitles
 } from './titleNormalize.js'
+import { episodesFromFileName } from '../../anime/episodeFromName.js'
+import { isVideoFilePath } from '../../anime/videoFiles.js'
 
 /**
  * @typedef {'seasonal' | 'absolute' | 'offset'} EpisodeNumbering
@@ -400,6 +405,202 @@ export function installmentAbsoluteRange ({ installment, episodesPerInstallment,
   if (hi / per < n) return null
   const start = (n - 1) * per + 1
   return { lo: start, hi: start + per - 1 }
+}
+
+const SERIAL_FORMATS = new Set(['TV', 'TV_SHORT', 'ONA'])
+const MIN_CONTINUOUS_PREQUEL_EPISODES = 4
+// The file oracle re-reads the same manifest once per candidate file; parse each path once.
+const continuousPackPathReadings = new Map()
+
+/**
+ * The show title a file basename spells, folded to letters and digits: leading `[Group]`
+ * tags dropped, then cut at the stated episode number, with a trailing `EP` / `Episode`
+ * label removed. `[HorribleSubs] Tokyo Ghoul re - 01 [1080p]` reads `tokyoghoulre`.
+ *
+ * Neither a spaced dash nor a later bracket is a cut. Fansub names spell a colon as a
+ * dash, so `Mahou Gakuen - Kiseki - 05` reads `mahougakuenkiseki` (the title
+ * `Mahou Gakuen: Kiseki`), never its prefix `Mahou Gakuen`. A bracketed qualifier is often
+ * all that separates a season from its prequel, so `Mahou Gakuen (2020) - 05` reads
+ * `mahougakuen2020`, never the prequel's `mahougakuen`. The key is only ever compared for
+ * equality, so a reading that keeps stray words (a tag before the episode number) fails
+ * closed.
+ *
+ * @param {string} text
+ * @param {number} [episode]
+ */
+function continuousPackTitleKey (text, episode) {
+  return foldAlnum(continuousPackTitleStem(text, episode))
+}
+
+/**
+ * @param {string} text
+ * @param {number} [episode]
+ */
+function continuousPackTitleStem (text, episode) {
+  let stem = String(text || '').replace(/^(?:\s*(?:\[[^\]]*\]|\([^)]*\)|【[^】]*】))+/, '')
+  if (Number.isInteger(episode)) {
+    const at = new RegExp(`(?:^|[\\s_.#-])(?:e(?:p(?:isode)?)?\\.?\\s*)?0*${episode}(?:v\\d+)?(?=$|[\\s_.\\[(-])`, 'i').exec(stem)
+    if (at) stem = stem.slice(0, at.index)
+  }
+  return stem.replace(/[_.]+/g, ' ').replace(/(?:^|\s)(?:ep|episode)\.?\s*$/i, '').trim()
+}
+
+/**
+ * Every title a release headline could be spelling: the stem cut before each later bracket
+ * (`Show (2020) [BD]` names `Show`, `Show (2020)` and the whole line) and, within each of
+ * those, every prefix that ends at a spaced dash (`Show - Batch` names `Show`;
+ * `Base - Subtitle - Batch` names `Base: Subtitle`). Used only to refuse a mapping, so
+ * reading too many titles fails closed.
+ *
+ * @param {string} text
+ */
+function continuousPackHeadlineKeys (text) {
+  const stem = continuousPackTitleStem(text)
+  const cuts = [...stem.matchAll(/[[(【]/g)].map(match => match.index)
+  const keys = new Set()
+  for (const cut of [...cuts, stem.length]) {
+    const parts = stem.slice(0, cut).split(/\s+[-–~]\s+/)
+    for (let end = 1; end <= parts.length; end++) {
+      const key = foldAlnum(parts.slice(0, end).join(' '))
+      if (key) keys.add(key)
+    }
+  }
+  return [...keys]
+}
+
+/**
+ * A title's folded key, plus the same title with its bracketed qualifiers removed:
+ * releases of `Mahou Gakuen (2020)` often spell it `Mahou Gakuen`.
+ *
+ * @param {string} title
+ */
+function continuousPackTitleKeys (title) {
+  const bare = title.replace(/\([^)]*\)|\[[^\]]*\]|【[^】]*】/g, ' ')
+  return [foldAlnum(title), foldAlnum(bare)].filter(Boolean)
+}
+
+function continuousPackPathReading (name, statesSeason) {
+  if (!isVideoFilePath(name)) return null
+  let reading = continuousPackPathReadings.get(name)
+  if (!reading) {
+    const basename = name.replace(/\\/g, '/').split('/').at(-1) || ''
+    const episodes = episodesFromFileName(name)
+    reading = { episodes, season: episodes.length > 0 && statesSeason(basename),
+      titleKey: episodes.length ? continuousPackTitleKey(basename.replace(/\.[a-z0-9]{2,4}$/i, ''), episodes[0]) : '' }
+    if (continuousPackPathReadings.size >= 20000) continuousPackPathReadings.clear()
+    continuousPackPathReadings.set(name, reading)
+  }
+  return reading.episodes.length ? reading : null
+}
+
+/**
+ * A later season delivered inside a pack that numbers its direct prequel and itself as one
+ * continuous run.
+ *
+ * `[HorribleSubs] Tokyo Ghoul Re (01-24)` holds `Tokyo Ghoul:re` (12 episodes) as files
+ * 01-12 and `Tokyo Ghoul:re 2nd Season` as files 13-24. For the second season, file 01 is
+ * its prequel's first episode and its own episode 1 is file 13. Nothing in either filename
+ * says so; the file list and the relation record do, together:
+ *
+ * - the target has exactly one serial (TV/TV_SHORT/ONA) PREQUEL, and both its own and that
+ *   prequel's episode counts are known (`P` and `N`, with `P` at least four);
+ * - the pack's episode-numbered videos are exactly `1..P+N` — every number present, none
+ *   past the end — so it is longer than the target alone could number locally;
+ * - no headline or video basename states a season or season span. `Show S2 (01-24)` is a
+ *   season-local run of a 24-episode season, not this shape;
+ * - every numbered video basename spells one of the prequel's titles and none of the
+ *   target's (`Tokyo Ghoul re - 13`), and no headline spells a target title. A target-only
+ *   BD pack `Show - 01..16` whose 13-16 are numbered extras fits `1..P+N` for a four-episode
+ *   prequel, but its files name the target, so its local numbers stand.
+ *
+ * A pack of only the later season numbered `01-12` never reaches `P+N` and is untouched.
+ * ani.zip absolutes play no part: they count the whole franchise (`:re 2` episode 1 is 37,
+ * not 13) and are unreliable even on first seasons.
+ *
+ * When the target has a serial SEQUEL of the prequel's length, or one of unknown length,
+ * `1..P+N` equally reads as target + sequel. The result is then `ambiguous`: the numbering
+ * settles nothing, and callers leave the files to their own title evidence.
+ *
+ * @param {{ format?: string, episodes?: number | null, nextEpisode?: number, relatedTitles?: Array<{ relationType?: string, format?: string, episodes?: number | null }> } | null | undefined} target
+ * @param {string[]} paths Every path in the torrent, in manifest order.
+ * @param {{ headlines?: string[] }} [opts] Release title and torrent name.
+ * @returns {{ status: 'mapped' | 'ambiguous', prequelEpisodes: number, episodes: number, span: { lo: number, hi: number }, localEpisode: number, packEpisode: number } | null}
+ */
+export function prequelContinuousPackMapping (target, paths, opts = {}) {
+  const format = String(target?.format || '').toUpperCase()
+  if (!SERIAL_FORMATS.has(format)) return null
+  const episodes = Number(target?.episodes)
+  const local = Number(target?.nextEpisode)
+  if (!Number.isInteger(episodes) || episodes < 1) return null
+  if (!Number.isInteger(local) || local < 1 || local > episodes) return null
+  const related = Array.isArray(target?.relatedTitles) ? target.relatedTitles : []
+  const serial = (relation) => SERIAL_FORMATS.has(String(relation?.format || '').toUpperCase())
+  const prequels = related.filter(relation => relation?.relationType === 'PREQUEL' && serial(relation))
+  if (prequels.length !== 1) return null
+  const prequelEpisodes = Number(prequels[0].episodes)
+  // A very short prequel is indistinguishable from a season's own bonus numbers: a
+  // 12-episode season with BD extras 13-14 also spans `1..P+N` when P is 2.
+  if (!Number.isInteger(prequelEpisodes) || prequelEpisodes < MIN_CONTINUOUS_PREQUEL_EPISODES) return null
+  const hi = prequelEpisodes + episodes
+
+  const headlines = (opts.headlines || []).map(value => String(value || '')).filter(Boolean)
+  const statesSeason = (text) => seasonTokenFromReleaseTitle(text) != null || !!releaseSeasonSpan(text)
+  if (headlines.some(statesSeason)) return null
+  for (const headline of headlines) {
+    const span = releaseEpisodeSpan(headline)
+    if (span && (span.lo !== 1 || span.hi !== hi)) return null
+  }
+
+  const numbers = new Set()
+  /** @type {string[]} */
+  const fileTitleKeys = []
+  for (const path of paths || []) {
+    const reading = continuousPackPathReading(String(path || ''), statesSeason)
+    if (!reading) continue
+    if (reading.season) return null
+    fileTitleKeys.push(reading.titleKey)
+    for (const episode of reading.episodes) {
+      if (episode > hi) return null
+      numbers.add(episode)
+    }
+  }
+  if (numbers.size !== hi) return null
+  for (let episode = 1; episode <= hi; episode++) {
+    if (!numbers.has(episode)) return null
+  }
+
+  // The numbers alone fit a target-only pack that numbers its own extras on (N+1..N+P)
+  // just as well. What separates the shapes is whose title the files carry: the prequel's
+  // (`Tokyo Ghoul re - 13` for `:re 2`, whose prequel is `Tokyo Ghoul:re`), never one the
+  // target owns. A title both entries share proves neither, and bare `01.mkv` files prove
+  // nothing: the folder name alone is how a target-only pack is usually labelled too.
+  //
+  // A target title read without its bracketed qualifier is still the target's: when
+  // `Mahou Gakuen (2020)` follows `Mahou Gakuen`, files named `Mahou Gakuen - 05` cannot say
+  // which entry they are, so the numbering is not re-read. Prequel titles keep their exact
+  // key only; dropping a qualifier there would widen what counts as the prequel.
+  const list = (value) => Array.isArray(value) ? value : []
+  const strings = (titles) => titles.filter(title => typeof title === 'string')
+  const targetKeys = new Set(strings([target?.title, ...list(target?.titles), ...list(target?.rawSearchTitles)])
+    .flatMap(continuousPackTitleKeys))
+  const prequelKeys = new Set(strings(list(prequels[0].titles)).map(title => foldAlnum(title)).filter(Boolean))
+  if (headlines.some(headline => continuousPackHeadlineKeys(headline).some(key => targetKeys.has(key)))) return null
+  if (!fileTitleKeys.length) return null
+  if (!fileTitleKeys.every(key => prequelKeys.has(key) && !targetKeys.has(key))) return null
+
+  const sequels = related.filter(relation => relation?.relationType === 'SEQUEL' && serial(relation))
+  const ambiguous = sequels.some(relation => {
+    const count = Number(relation.episodes)
+    return !Number.isInteger(count) || count < 1 || count === prequelEpisodes
+  })
+  return {
+    status: ambiguous ? 'ambiguous' : 'mapped',
+    prequelEpisodes,
+    episodes,
+    span: { lo: 1, hi },
+    localEpisode: local,
+    packEpisode: prequelEpisodes + local
+  }
 }
 
 /**

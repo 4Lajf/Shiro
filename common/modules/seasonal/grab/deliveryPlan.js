@@ -8,7 +8,7 @@
  * concrete in-torrent file. That is delivery guidance, not episode proof: the benchmark
  * records it separately and never lets it certify a textually different file.
  */
-import { installmentAbsoluteRange, allowedSearchEpisodes } from './episodeMapping.js'
+import { installmentAbsoluteRange, allowedSearchEpisodes, prequelContinuousPackMapping } from './episodeMapping.js'
 import { releaseEpisodeSpan, releaseSeasonSpan, seasonTokenFromReleaseTitle } from './titleNormalize.js'
 import { extrasKindFromTitles } from './baselineOrSearch.js'
 import { episodesFromFileName, wantedEpisodeFileIndexes, normalizeOrdinalSeasonLabels } from '../../anime/episodeFromName.js'
@@ -597,7 +597,15 @@ export function seasonalManifestIntentFileSelection (manifest, intent, opts = {}
     target: opts.target,
     targetTitles: [...(opts.target?.titles || []), ...(opts.target?.rawSearchTitles || [])]
   }
-  const wantedEpisodes = Array.isArray(intent?.wantedEpisodes) ? intent.wantedEpisodes : []
+  const intentEpisodes = Array.isArray(intent?.wantedEpisodes) ? intent.wantedEpisodes : []
+  // A later season in a pack numbered on from its direct prequel: its episode n is file
+  // P+n, and the local number n is the prequel's. The verifier vetoes the local file;
+  // asking for the offset number here is what lets delivery find the right one.
+  const continuousPack = opts.target && !selectionOpts.extrasTarget && intentEpisodes.length
+    ? prequelContinuousPackMapping(opts.target, names,
+      { headlines: [opts.candidate?.title, Array.isArray(manifest) ? null : manifest?.name] })
+    : null
+  const wantedEpisodes = continuousPack?.status === 'mapped' ? [continuousPack.packEpisode] : intentEpisodes
   const targetRequest = normalizeSeasonalTargetReference(opts?.target || intent)
   const hint = manifestFileIndexHintSelection(files, intent?.fileIndexHints)
   if (!hint.usedFileIndexHint) {
@@ -884,6 +892,16 @@ export function seasonalManifestTargetFileMappings (manifest, intents, opts = {}
     // Replay verified mapping/movie recovery with the same catalog evidence used
     // for selection, so a delivered file can become ready without a second policy.
     const proof = normalizeSeasonalRuntimeProof(intent?.runtimeProof, target)
+    const continuousPack = proof
+      ? prequelContinuousPackMapping(proof.target, names,
+        { headlines: [proof.candidate.title, Array.isArray(manifest) ? null : manifest?.name] })
+      : null
+    if (continuousPack?.status === 'mapped') {
+      // The intent's local number names the prequel's file in this pack; only the offset
+      // file can belong to the target, and only once the oracle below verifies it.
+      explicitSelected.splice(0, explicitSelected.length, ...explicitSelected.filter(index =>
+        episodesFromFileName(names[index]).includes(continuousPack.packEpisode)))
+    }
     if (!explicitSelected.length && proof) {
       const catalogReference = opts.catalogReferences?.get(`${target.targetMediaId}:${target.targetEpisode}`)
       const actualHash = runtimeProofHash(Array.isArray(manifest) ? opts.infoHash : manifest?.infoHash)
