@@ -24,7 +24,7 @@ import { findDangerousTorrentFiles } from '../../torrentSafety.js'
 import { catalogReferenceTarget, readCatalogReference, readBaseSeriesMapping, ANIMETOSHO_CATALOG_REFERENCE_VERSION } from './catalogReference.js'
 import { episodesFromFileName } from '../../anime/episodeFromName.js'
 import { extrasParentTitles } from './baselineOrSearch.js'
-import { RELEASE_GROUP_KEYS } from './releaseGroupRegistry.js'
+import { RELEASE_GROUP_SPELLINGS, EDITION_WORK_BASE_KEYS } from './releaseGroupRegistry.js'
 
 // Only validated, exact-hash source evidence can grant these alias readings. A
 // serializable target flag cannot manufacture this privilege during report replay.
@@ -308,16 +308,72 @@ const TECHNICAL_BRACKET_TOKEN = /^(?:\d{3,4}p|\d{1,2}bit|\d+(?:\.\d+)?|bd|bdrip|
 /**
  * Release-copy vocabulary (strict-title-v20). These words say how a copy of a work was
  * packaged, never which work it is: subtitle and language tags (`EngSub`, `Sub only`,
- * `SOFTSUBS ENG`, `EN,JP`, `PT-BR`, `Sub Español & English`), censorship (`UNCEN`), the
- * remaster edition (`Remaster`, `Remastered`, `HD`, `4K`), the `Weekly` cadence tag and a
- * few more encode spellings (`ACC`, `QAAC`, `TrueHD`, `VP9`, `DVDR`, `R2JP`, `rerip`).
- * A word such as `Anniversary` is deliberately absent: catalogued anniversary specials are
- * separate works. A bracket naming a frozen relation (`… Remastered Edition`) is vetoed by
- * `bracketMatchesRelatedTitle` before this grammar is consulted.
+ * `SOFTSUBS ENG`, `EN,JP`, `PT-BR`, `Sub Español & English`), censorship (`UNCEN`), video
+ * grade (`HD`, `4K`), the `Weekly` cadence tag and a few more encode spellings (`ACC`,
+ * `QAAC`, `TrueHD`, `VP9`, `DVDR`, `R2JP`, `rerip`).
+ * Deliberately absent: `Anniversary` (catalogued anniversary specials are separate works),
+ * `Remaster`/`Remastered` (HD remasters are often catalogued as separate works, and neither
+ * the frozen snapshot nor the catalog export reliably records that relation, e.g. Gundam
+ * SEED Destiny HD Remaster), and bare region words `US`/`UK` (a regional release can be a
+ * different cut; a region is copy provenance only beside its disc, `US BD`/`UK.BD`).
+ * The edition words that are present (`HD`, `4K`, `Weekly`, `[20th]`) are
+ * neutral only on a target with no separately catalogued edition; see `bracketEditionIdentity`.
  */
-const EDITION_BRACKET_TOKEN = /^(?:uncen|uncensor|weekly|remaster(?:ed|s)?|hd|fhd|uhd|4k|acc|qaac|truehd|vp9|mp4|mkv|dvdr|r[1-6](?:jp|us|uk|eu)?|rerip|encode[ds]?|rev\d|\d\.?\d?ch|tri|triple|soft|hard|softsubs?|hardsubs?|hardsubbed|softsubbed|en|jp|ja|pt|es|fr|de|ru|pl|chi|chs|cht|cn|esp|español|espanol|latino|castellano|portuguese|brazilian|russian|polish|chinese|arabic|vostfr|vf|us|uk)$/iu
+const EDITION_BRACKET_TOKEN = /^(?:uncen|uncensor|weekly|hd|fhd|uhd|4k|acc|qaac|truehd|vp9|mp4|mkv|dvdr|r[1-6](?:jp|us|uk|eu)?|rerip|encode[ds]?|rev\d|\d\.?\d?ch|tri|triple|soft|hard|softsubs?|hardsubs?|hardsubbed|softsubbed|en|jp|ja|pt|es|fr|de|ru|pl|chi|chs|cht|cn|esp|español|espanol|latino|castellano|portuguese|brazilian|russian|polish|chinese|arabic|vostfr|vf)$/iu
 /** `[20th]` beside a full title: an anniversary-edition marker, not an installment number. */
 const ANNIVERSARY_ORDINAL_BRACKET = /^(?:[1-9][05])th$/i
+/** Bracket words that name an edition of a work rather than a copy of it. */
+const EDITION_CLAIM_TOKEN = /^(?:remaster(?:ed|s)?|hd|fhd|uhd|4k|weekly|[1-9][05]th)$/i
+/** Words in a related title that make it an edition (`Remastered Edition`, `Chongzhi Ban`). */
+// A bare ordinal is not here: `4th Season` is an installment, not an edition.
+const RELATED_EDITION_WORD = /^(?:remaster(?:ed|s)?|hd|fhd|uhd|4k|weekly|chongzhi|edition|anniversary)$/i
+/** Must equal EDITION_NOISE in scripts/build-release-group-registry.mjs. */
+const EDITION_NOISE_WORD = /^(?:remaster(?:ed|s)?|hd|fhd|uhd|4k|weekly|chongzhi|edition|ban|version|ver|anniversary|\d+(?:st|nd|rd|th)|the)$/
+const EDITION_WORK_BASE_KEY_SET = new Set(EDITION_WORK_BASE_KEYS)
+const editionSensitiveTargets = new WeakMap()
+
+/** Folded base titles of an edition title: without its edition words, whole and before a colon. */
+function editionTitleBases (title) {
+  const text = String(title || '').normalize('NFKC').toLocaleLowerCase('en-US')
+  const words = part => part.match(/[\p{L}\p{N}]+/gu) || []
+  if (!words(text).some(word => RELATED_EDITION_WORD.test(word))) return []
+  const base = part => foldAlnum(words(part).filter(word => !EDITION_NOISE_WORD.test(word)).join(' '))
+  return [base(text), text.includes(':') ? base(text.split(':')[0]) : ''].filter(key => key.length >= 4)
+}
+
+/**
+ * Does the target have a separately catalogued edition of ITSELF? Either a frozen relation
+ * is the target's own title plus edition words (`Zhen Hun Jie 2 Remastered Edition`,
+ * `Fanren Xiu Xian Zhuan: … Chongzhi Ban`), or the catalog-derived edition index
+ * (`releaseGroupRegistry.js`, built the same way from every catalog title) lists one of the
+ * target's titles. A relation that merely carries an edition word for another work (a
+ * franchise `50th Anniversary` film beside a new series) does not count.
+ */
+function targetHasCataloguedEdition (target) {
+  if (!target || typeof target !== 'object') return false
+  if (editionSensitiveTargets.has(target)) return editionSensitiveTargets.get(target)
+  const ownKeys = new Set([
+    ...allTargetTitles(target).map(foldAlnum),
+    ...targetAliases(target).flatMap(alias => [alias.key, alias.bodyKey])
+  ].filter(Boolean))
+  const sensitive = [...ownKeys].some(key => EDITION_WORK_BASE_KEY_SET.has(key)) ||
+    (Array.isArray(target.relatedTitles) ? target.relatedTitles : []).some(relation =>
+      (relation?.titles || []).some(title => editionTitleBases(title).some(base => ownKeys.has(base))))
+  editionSensitiveTargets.set(target, sensitive)
+  return sensitive
+}
+
+/**
+ * An edition word in any spelling or company (`[Remastered]`, `[Remaster 1080p]`,
+ * `(HD Remaster BDRip 1080p)`, `[WEB Weekly]`, `[20th]`) claims a separately catalogued
+ * edition when the target has one, so it stays identity-bearing there instead of being
+ * absorbed into the technical grammar. Comparing the whole bracket phrase with relation
+ * titles is not enough: an added codec or a different word form defeats that comparison.
+ */
+function bracketEditionIdentity (value, target) {
+  const tokens = String(value || '').replace(/[_.]/g, ' ').match(/[\p{L}\p{N}]+/gu) || []
+  return tokens.some(token => EDITION_CLAIM_TOKEN.test(token)) && targetHasCataloguedEdition(target)
+}
 
 export function isTechnicalBracketContent (value) {
   const text = String(value || '').trim()
@@ -377,6 +433,9 @@ export function isTechnicalBracketContent (value) {
     /^(?:\d{3,4}p|web|webdl|webrip|bd|bdrip|bluray|hevc|avc|av1|x26[45]|aac|flac)$/i.test(token))) return false
   return tokens.length > 0 && tokens.every((token) => TECHNICAL_BRACKET_TOKEN.test(token) ||
     EDITION_BRACKET_TOKEN.test(token) ||
+    // A region names the disc a copy came from (`US BD`, `UK.BD`, `US DVD`) only beside that
+    // disc; alone (`[US]`, `US version`) it can name a different cut.
+    (/^(?:us|uk)$/i.test(token) && tokens.some(other => /^(?:bd|bdrip|bluray|dvd|dvdrip|dvdr|remux)$/i.test(other))) ||
     serviceToken.test(token) || /^\d{3,4}x\d{3,4}$/i.test(token) || /^jap$/i.test(token))
 }
 
@@ -472,8 +531,11 @@ function targetOwnFormatMarker (value, target) {
  * Tracker packaging such as `ep. 1-2 of 2` (also `ep.1-3 of 3`, `ep 1 of 1`, `ep. 1-2 of ?`,
  * `Ep.1-2`) states which local episodes a torrent holds. It is neutral only when it agrees
  * with every independent fact available: a stated total equals the target's frozen episode
- * count, the range covers a wanted episode, and, once the immutable manifest is known, its
- * video-file count equals the stated range. Any disagreement keeps it as unexplained text.
+ * count, the range covers a wanted episode and stays within the frozen episode count, and,
+ * once the immutable manifest is known, its video-file count equals the stated range. With
+ * no frozen episode count the manifest is the only bound, so a bare title stays unexplained
+ * (`Ep.1-26` on a 12-episode remake target, or on a target of unknown length, is a claim
+ * about another version, not packaging). Any disagreement keeps it as unexplained text.
  */
 function consistentEpisodePackaging (value, target, opts = {}) {
   const match = /^(?:ep|eps|episodes?)\.?\s*(\d{1,4})(?:\s*[-~–—]\s*(\d{1,4}))?(?:\s*of\s*(\d{1,4}|\?))?$/i.exec(String(value || '').trim())
@@ -483,29 +545,71 @@ function consistentEpisodePackaging (value, target, opts = {}) {
   const total = match[3] == null || match[3] === '?' ? null : Number(match[3])
   if (!(lo >= 1 && hi >= lo && (total == null || hi <= total))) return false
   const episodes = Number(target?.episodes)
-  if (total != null && Number.isInteger(episodes) && episodes > 0 && total !== episodes) return false
+  const knownEpisodes = Number.isInteger(episodes) && episodes > 0
+  const manifestKnown = Number.isInteger(opts.manifestVideoFileCount)
+  if (!knownEpisodes && !manifestKnown) return false
+  if (knownEpisodes && (hi > episodes || (total != null && total !== episodes))) return false
   const allowed = allowedSearchEpisodes(target).filter(episode => Number.isFinite(episode) && episode > 0)
   if (allowed.length && !allowed.some(episode => episode >= lo && episode <= hi)) return false
-  if (Number.isInteger(opts.manifestVideoFileCount) && opts.manifestVideoFileCount !== hi - lo + 1) return false
+  if (manifestKnown && opts.manifestVideoFileCount !== hi - lo + 1) return false
   return true
 }
 
-const RELEASE_GROUP_KEY_SET = new Set(RELEASE_GROUP_KEYS)
+const RELEASE_GROUP_SPELLING_SET = new Set(RELEASE_GROUP_SPELLINGS)
 const BRACKET_RUN = /^(?:[\s_.\-–—]*(?:\[[^\]]*\]|\([^)]*\)))*[\s_.\-–—]*$/u
+/** Must equal `normalizeGroupSpelling` in scripts/build-release-group-registry.mjs. */
+const groupSpelling = value => String(value || '').normalize('NFKC').toLocaleLowerCase('en-US').replace(/\s+/g, ' ').trim()
+const FAMILY_STOPWORDS = new Set(['the', 'and', 'of', 'no', 'to', 'wo', 'ga', 'wa', 'de', 'ni', 'na', 'mo', 'in', 'on',
+  'at', 'for', 'with', 'from', 'season', 'part', 'movie', 'film', 'ova', 'ona', 'special', 'specials', 'tv'])
+const familyWordCache = new WeakMap()
+
+/** Words (3+ letters) and leading-word initialisms (`db`, `dbz`, `op`) of the target and its relations. */
+function targetFamilyWords (target) {
+  if (familyWordCache.has(target)) return familyWordCache.get(target)
+  const out = new Set()
+  const titles = [...allTargetTitles(target), ...(Array.isArray(target?.relatedTitles) ? target.relatedTitles : [])
+    .flatMap(relation => relation?.titles || [])]
+  for (const title of titles) {
+    const words = (String(title || '').normalize('NFKC').toLocaleLowerCase('en-US').match(/[\p{L}\p{N}]+/gu) || [])
+    for (const word of words) if (word.length >= 3 && !/^\d+$/.test(word) && !FAMILY_STOPWORDS.has(word)) out.add(word)
+    let initials = ''
+    for (const word of words) {
+      initials += word[0]
+      if (initials.length >= 2) out.add(initials)
+    }
+  }
+  familyWordCache.set(target, out)
+  return out
+}
+
+/** `DBZRenaissance` -> dbz, renaissance; `One_Pace` -> one, pace; `GoldenKai` -> golden, kai. */
+function groupNameWords (value) {
+  return String(value || '').normalize('NFKC')
+    .replace(/(\p{Ll})(\p{Lu})/gu, '$1 $2')
+    .replace(/(\p{Lu}+)(\p{Lu}\p{Ll})/gu, '$1 $2')
+    .replace(/(\p{L})(\p{N})|(\p{N})(\p{L})/gu, (all, a, b, c, d) => a ? `${a} ${b}` : `${c} ${d}`)
+    .toLocaleLowerCase('en-US').match(/[\p{L}\p{N}]+/gu) || []
+}
 
 /**
- * A corpus-witnessed release group (`releaseGroupRegistry.js`): the folded bracket was the
- * leading group bracket in at least three works' retained candidate pools and equals no
- * catalog alias or alias word of any work. It is neutral only in a group slot: within the
- * bracket run before the title or the bracket run after it. A registry key never overrides
- * a target-owned, related-title or separate-work reading, which are decided earlier.
+ * A corpus-witnessed release group (`releaseGroupRegistry.js`): the bracket, spelled as
+ * witnessed (case-insensitive, never folded), led candidate titles in at least three works'
+ * retained candidate pools and equals no catalog alias or alias word of any work. It is
+ * neutral only in a group slot: within the bracket run before the title or the bracket run
+ * after it. A registry spelling whose words or initialisms overlap the target's own or
+ * related titles (`DBSuper` on Dragon Ball, `GoldenKai` on Dragon Ball Z, `One Pace` on One
+ * Piece) stays identity-bearing: there a group name cannot be told from a sibling or a
+ * fan-edit claim. A registry spelling never overrides a target-owned, related-title,
+ * edition or separate-work reading, which are decided earlier.
  */
-function corpusWitnessedReleaseGroup (key, line, match) {
-  if (!RELEASE_GROUP_KEY_SET.has(key)) return false
+function corpusWitnessedReleaseGroup (inner, line, match, target) {
+  if (!RELEASE_GROUP_SPELLING_SET.has(groupSpelling(inner))) return false
   const before = line.slice(0, match.index)
   const after = line.slice(match.index + match[0].length)
     .replace(/\.(?:mkv|mp4|m4v|avi|mov|webm|m2ts|mts|ts|wmv|ogv)$/i, '')
-  return BRACKET_RUN.test(before) || BRACKET_RUN.test(after)
+  if (!BRACKET_RUN.test(before) && !BRACKET_RUN.test(after)) return false
+  const family = targetFamilyWords(target)
+  return !groupNameWords(inner).some(word => word.length >= 2 && family.has(word))
 }
 
 /**
@@ -537,6 +641,7 @@ function unaccountedBracketedIdentity (releaseTitle, target, opts = {}) {
     const ownAliasKeys = new Set([...allTargetTitles(target), ...(target?.nativeTitles || [])].map(aliasKey))
     const ownedAliasList = aliasTerms.length > 1 && aliasTerms.every(key => key && ownAliasKeys.has(key))
     const relatedIdentity = bracketMatchesRelatedTitle(inner, target)
+    const editionIdentity = bracketEditionIdentity(inner, target)
     ordinal++
     // The conventional leading *square* bracket is the release group. Parentheses are often
     // part of the title itself (`(Side Story) Example Saga`), so treating the first pair of
@@ -547,12 +652,16 @@ function unaccountedBracketedIdentity (releaseTitle, target, opts = {}) {
       ordinal === 1 && startsAt && match[1] != null &&
       !targetOwnsIdentity &&
       !bracketNamesSeparateWork(inner) &&
-      !relatedIdentity
+      !relatedIdentity &&
+      !editionIdentity
     ) {
       leadingGroupKey = foldAlnum(inner)
       continue
     }
     if (targetOwnsIdentity || ownedAliasList) continue
+    // A catalogued edition (`HD Remaster`, `Remastered Edition`) is a separate work, whatever
+    // technical words accompany its edition word.
+    if (editionIdentity) return inner
     if (aliasTerms.length > 1 && !relatedIdentity && isTechnicalBracketContent(inner)) continue
     // The Latin search fold deliberately drops native script. It must not erase
     // an unknown second work from a bilingual bracket and leave a known first term.
@@ -582,7 +691,7 @@ function unaccountedBracketedIdentity (releaseTitle, target, opts = {}) {
     // `OVA` is too short for the normal title-word threshold, but it is still a meaningful
     // identity marker when the frozen target does not name one.
     if (bracketNamesSeparateWork(inner)) return inner
-    if (corpusWitnessedReleaseGroup(key, line, match)) continue
+    if (corpusWitnessedReleaseGroup(inner, line, match, target)) continue
     if (key.length < 4) continue
     if (titleWords(inner).filter((word) => /[\p{L}]/u.test(word)).length) return inner
   }
