@@ -8,7 +8,7 @@ import { SEASONAL } from '@/modules/bridge.js'
 import { settings as appSettings } from '@/modules/settings.js'
 import { fetchSeadexTorrents } from '@/modules/anime/seadex.js'
 import { explicitEpisodeFromTitle, isReleaseExtraTitle } from '@/modules/anime/anitomyParse.js'
-import { releaseLanguageLabel, detectReleaseLanguage } from '@/modules/anime/releaseLanguage.js'
+import { releaseLanguageLabel, detectReleaseLanguage, sourceBucketLanguageLabel } from '@/modules/anime/releaseLanguage.js'
 import { classifyNsfwMode, hostsFor, hostsInWave } from './nsfwHosts.js'
 import { buildSearchQueries } from './searchQueries.js'
 import { pickAcceptableRelease, hasAcceptableRelease } from './pick.js'
@@ -294,6 +294,33 @@ export function tagForeignReleases (list) {
     const lang = detectReleaseLanguage(it.title)
     if (!lang) return it
     return { ...it, fallbackLanguage: true, languageLabel: releaseLanguageLabel(it.title) }
+  })
+}
+
+/**
+ * Tag rows that arrived through a non-English *source bucket* — Nyaa's all-anime `1_0`
+ * fallback, Tokyo Toshokan's non-English listing — where the bucket alone used to decide.
+ *
+ * The bucket is a search scope, not a property of the release: the `1_0` fallback returns
+ * English-translated rows the `1_2` ladder missed, and those must compete as English rather
+ * than lose to an unseeded raw (Comic Party Revolution, Bakuten Shoot Beyblade 2002). Each
+ * row is judged on Nyaa's own category where the feed states it (`1_2` English, anything else
+ * not), and only without one on explicit in-title English evidence or a known English fansub
+ * group (see `sourceBucketLanguageLabel`); a title naming another language stays foreign
+ * whatever else it says. Tokyo Toshokan's non-English listing is that row's stated category.
+ *
+ * @param {import('./types.js').NyaaItem[]} list
+ * @param {{ statedForeign?: boolean }} [opts] the source listing itself is non-English
+ */
+export function tagSourceBucket (list, opts = {}) {
+  return (list || []).map((it) => {
+    if (it.fallbackLanguage) return it
+    const label = sourceBucketLanguageLabel(it.title, {
+      category: /** @type {any} */ (it).category,
+      statedForeign: !!opts.statedForeign,
+      isEnglishGroup: isFansubGroup
+    })
+    return label ? { ...it, fallbackLanguage: true, languageLabel: label } : it
   })
 }
 
@@ -1099,11 +1126,7 @@ async function fetchHost (host, target, ctx) {
         const res = await SEASONAL.searchTokyoTosho({ q, raws: true })
         const items = res?.items || []
         if (!items.length) continue
-        return items.map((it) => ({
-          ...it,
-          fallbackLanguage: true,
-          languageLabel: releaseLanguageLabel(it.title) || 'RAW'
-        }))
+        return tagSourceBucket(items, { statedForeign: true })
       }
       return []
     }
@@ -1721,17 +1744,17 @@ async function fetchTracker (target, ctx, trackerOpts) {
         if (deadlineExpired()) break
         const rows = Array.isArray(r) ? r : (r?.ok !== false ? r?.items : null)
         const seen = new Set(merged.map((it) => it.infoHash || it.guid || it.title))
-        const foreign = (rows || [])
-          .filter((it) => !seen.has(it.infoHash || it.guid || it.title))
-          .map((it) => ({
-            ...it,
-            fallbackLanguage: true,
-            languageLabel: releaseLanguageLabel(it.title)
-          }))
-        if (foreign.length) {
-          console.log(`[cascade] nyaa language fallback → ${foreign.length} non-English row(s)`)
-          queryHits.push({ q, role, count: foreign.length })
-          merged = mergeByHash(merged, foreign)
+        const fresh = tagSourceBucket(
+          (rows || []).filter((it) => !seen.has(it.infoHash || it.guid || it.title))
+        )
+        if (fresh.length) {
+          const foreignCount = fresh.filter((it) => it.fallbackLanguage).length
+          console.log(
+            `[cascade] nyaa language fallback → ${foreignCount} non-English row(s)` +
+            (fresh.length > foreignCount ? `, ${fresh.length - foreignCount} English` : '')
+          )
+          queryHits.push({ q, role, count: fresh.length })
+          merged = mergeByHash(merged, fresh)
           publishPartial()
           break
         }

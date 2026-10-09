@@ -118,10 +118,10 @@ import { countOnDiskEpisodes, countBehindDisk, localDiskKey } from './localDisk.
 import { scoreReleaseQuality, scoreSeedHealth, matchesPreferredResolution, buildQualityBreakdown, detectReleaseVersion, resolutionLadder } from './releaseQuality.js'
 import { totalReleaseScore, compareReleaseCandidates, seederTier, preferenceRank, aliveRank, sizeToBytes } from './rankCandidates.js'
 import { classifyNsfwMode, hostsFor, HOST_LABELS, hostLabel } from './nsfwHosts.js'
-import { parseNyaaHtml, parseNyaaRssXml, nyaaHtmlUrl } from '../../../../electron/src/main/seasonal/nyaaHtmlParse.js'
+import { parseNyaaHtml, parseNyaaRssXml, nyaaHtmlUrl, nyaaCategory } from '../../../../electron/src/main/seasonal/nyaaHtmlParse.js'
 import { tokyoToshoUrl } from '../../../../electron/src/main/seasonal/tokyotoshoParse.js'
 import { torrentioUrl, mapTorrentioStream } from '../../../../electron/src/main/seasonal/torrentioParse.js'
-import { detectReleaseLanguage, detectGroupLanguage, releaseLanguageLabel } from '../../anime/releaseLanguage.js'
+import { detectReleaseLanguage, detectGroupLanguage, releaseLanguageLabel, hasEnglishReleaseMarker, sourceBucketLanguageLabel, statedReleaseLanguage } from '../../anime/releaseLanguage.js'
 import { FANSUB_GROUPS } from './fansubGroups.js'
 // Pulls the `@/` alias graph — run this suite via scripts/shiru-node-hooks.mjs.
 import {
@@ -135,7 +135,8 @@ import {
   hostIsTrippedForTest,
   markEpisodeAddressed,
   mergeByHash,
-  seadexRowSize
+  seadexRowSize,
+  tagSourceBucket
 } from './cascadeSearch.js'
 import { collectDeadTorrentHashes, deadSwarmVerdict, DEAD_SWARM_MS, MAX_DEAD_RETRIES } from './hashRematch.js'
 import { toRankCandidate, markSupersededVersions } from './rankCandidates.js'
@@ -5904,6 +5905,38 @@ ok('reads size and seeders from the trailing columns', () => {
   // Thousands separators appear once a torrent is popular enough to matter.
   assert.equal(trusted.seeders, 1204)
 })
+ok('carries the row\'s own Nyaa category, independent of the search scope', () => {
+  const [remake, trusted] = parseNyaaHtml(NYAA_ROW_HTML)
+  assert.equal(remake.category, '1_2')
+  assert.equal(trusted.category, '1_2')
+  const xml = `<rss><channel><item>
+    <title>[Exiled-Destiny] Comic Party: Revolution Complete (Dual Audio)</title>
+    <link>https://nyaa.si/download/124406.torrent</link>
+    <nyaa:infoHash>44edfc7247d8aadd112734fcd79682473a6c109e</nyaa:infoHash>
+    <nyaa:seeders>7</nyaa:seeders>
+    <nyaa:categoryId>1_2</nyaa:categoryId>
+    <nyaa:category>Anime - English-translated</nyaa:category>
+  </item><item>
+    <title>[Grp] Show - 01 VOSTFR</title>
+    <link>https://nyaa.si/download/2.torrent</link>
+    <nyaa:infoHash>bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb</nyaa:infoHash>
+    <nyaa:categoryId>1_3</nyaa:categoryId>
+  </item><item>
+    <title>[Grp] Show - 02</title>
+    <link>https://nyaa.si/download/3.torrent</link>
+    <nyaa:infoHash>cccccccccccccccccccccccccccccccccccccccc</nyaa:infoHash>
+  </item></channel></rss>`
+  const [english, french, unstated] = parseNyaaRssXml(xml, { host: 'nyaa' })
+  assert.equal(english.category, '1_2')
+  assert.equal(french.category, '1_3')
+  // No category stated: nothing invented, and the field is absent rather than empty.
+  assert.equal('category' in unstated, false)
+  assert.equal(nyaaCategory('Anime - English'), '')
+  // sukebei reuses the ids for other things (`1_2` is doujinshi there): no category at all.
+  assert.equal('category' in parseNyaaRssXml(xml, { host: 'sukebei' })[0], false)
+  assert.equal('category' in parseNyaaHtml(NYAA_ROW_HTML, { host: 'sukebei' })[0], false)
+  assert.equal(nyaaCategory(' 1_4 '), '1_4')
+})
 ok('lowercases the infoHash out of the magnet', () => {
   const [row] = parseNyaaHtml(NYAA_ROW_HTML)
   assert.equal(row.infoHash, 'fbc22eee1d56d57a6f8d6f105151fb4c94915852')
@@ -9306,6 +9339,245 @@ ok('a group named for a language is evidence the title never gave', () => {
 ok('labels resolve for the badge', () => {
   assert.equal(releaseLanguageLabel('[Grp] Show - 01 (1987 ITA/FRA)'), 'Italian')
   assert.equal(releaseLanguageLabel('[Grp] Show - 01', 'other'), 'Non-English')
+})
+ok('in-title English evidence: subs, Dual Audio, Multi-Sub, [EN]', () => {
+  for (const title of [
+    '[Exiled-Destiny] Comic Party: Revolution Complete (Dual Audio)',
+    '[Exiled-Destiny] Comic Party Revolution v2 [Dual Audio]',
+    'Show.S01.1080p.BluRay.Dual-Audio.x265',
+    '[Grp] Show - 01 [EngSubs]',
+    '[Grp] Show - 01 [Eng Sub]',
+    '[Grp] Show - 01 (English Subbed)',
+    '[Grp] Show - 01 [EN]',
+    '[Grp] Show - 01 [Sub ENG]',
+    '[Grp] Show - 01 [JPN+ENG]',
+    '[Grp] Show - 01 [Multi-Subs]',
+    '[PSP]Comic Party Revolution eng dub'
+  ]) {
+    assert.equal(hasEnglishReleaseMarker(title), true, title)
+  }
+  // No marker at all is not evidence of English — it is the absence of evidence.
+  for (const title of [
+    '[HnY] Bakuten Shoot Beyblade 2002 1-11',
+    '[Grp] Show - 01 [1080p]',
+    '[Grp] Garden - 01',
+    '[Grp] Show - 01 [Engage]',
+    '[Grp] Ending Story - 01'
+  ]) {
+    assert.equal(hasEnglishReleaseMarker(title), false, title)
+  }
+})
+ok('a Dual Audio title that names another language is that language', () => {
+  // Japanese + Spanish/Italian/Portuguese packs say so; they are not English releases.
+  assert.equal(statedReleaseLanguage('[Grp] Show [Dual Audio][Sub Esp]'), 'es')
+  assert.equal(statedReleaseLanguage('[Grp] Show [Dual Audio Latino] 1080p'), 'es')
+  assert.equal(statedReleaseLanguage('[Grp] Show - 01 [Dual Audio] ITA'), 'it')
+  assert.equal(statedReleaseLanguage('[Grp] Show - 01 [Dual Audio] VOSTFR'), 'fr')
+  assert.equal(statedReleaseLanguage('[Grp] Show - 01 [Dual Audio] PT-BR'), 'pt')
+  assert.equal(statedReleaseLanguage('[Grp] Show - 01 [Dual Audio] [RUS]'), 'ru')
+  assert.equal(statedReleaseLanguage('[Grp] Show - 01 [Dual Audio] [CHS]'), 'zh')
+  assert.equal(statedReleaseLanguage('[Diogo4D-PT-Fansub] Show [Dual Audio]'), 'pt')
+  for (const title of ['[Grp] Show [Dual Audio][Sub Esp]', '[Grp] Show - 01 [Dual Audio] VOSTFR']) {
+    assert.equal(hasEnglishReleaseMarker(title), false, title)
+  }
+  // …but the Japanese track, and a Japanese title in kanji, are not "another language".
+  assert.equal(statedReleaseLanguage('[Grp] Show - 01 [Dual Audio] [JPN]'), null)
+  assert.equal(statedReleaseLanguage('[Grp] 魔法少女 Show [Dual Audio]'), null)
+  // English named outright still wins over a paired foreign tag.
+  assert.equal(statedReleaseLanguage('[Grp] Show [Dual Audio][Eng/Spa Subs]'), null)
+  // "Multi-Sub" does not say which languages either: a French service's multi-sub pack that
+  // names French in a comma list is French, and is no English evidence.
+  const adn = 'Sailor Moon S04 MULTi 1080p WEB x264 AAC -Tsundere-Raws (ADN) (VF, FRENCH, VOSTFR, Multi-Subs, Multi-Audio, Sailor Moon SuperS)'
+  assert.equal(statedReleaseLanguage(adn), 'fr')
+  assert.equal(hasEnglishReleaseMarker(adn), false)
+  assert.equal(statedReleaseLanguage('[Trix] Show S01E05 [WEBRip 1080p AV1 Opus] (Multi Subs, VOSTFR)'), 'fr')
+  assert.equal(hasEnglishReleaseMarker('[Trix] Show S01E05 [WEBRip 1080p AV1 Opus] (Multi Subs, VOSTFR)'), false)
+  // …unless English is named outright among them.
+  assert.equal(statedReleaseLanguage('[Trix] Show S01E05 [Multi Subs] (EN|DE|ES|FR) [Eng subs - VOSTFR]'), null)
+  // Native-script titles are not a subtitle claim on a multi-track release.
+  assert.equal(statedReleaseLanguage('[Grp] Шоу Show [Multi-Sub]'), null)
+  // Scope: only the source-bucket reading changes. The label every host gets is untouched.
+  assert.equal(detectReleaseLanguage('[Grp] Show [Dual Audio][Sub Esp]'), null)
+  assert.equal(detectReleaseLanguage('[Grp] Show - 01 [Dual Audio] VOSTFR'), null)
+  assert.equal(detectReleaseLanguage('[Grp] Show - 01 [Multi Subs] VOSTFR'), 'fr')
+})
+ok('a source bucket labels a row only when the row itself does not say English', () => {
+  const isEnglishGroup = (g) => ['hny', 'exileddestiny'].includes(g.toLowerCase().replace(/[^a-z0-9]/g, ''))
+  const label = (title, opts = {}) => sourceBucketLanguageLabel(title, { isEnglishGroup, ...opts })
+  // Nyaa's own English-translated classification is English, whatever bucket found it.
+  assert.equal(label('[HnY] Bakuten Shoot Beyblade 2002 1-11', { category: '1_2' }), null)
+  assert.equal(label('[Unheard] Show - 01', { category: '1_2' }), null)
+  // The row's own stated classification wins over an English marker in its title: uploaders
+  // file `[Eng Sub]` packs under raw, and the category is the curated of the two.
+  assert.equal(label('[Exiled-Destiny] Comic Party: Revolution Complete (Dual Audio)', { category: '1_3' }), 'Non-English')
+  assert.equal(label('[Grp] Show - 01 [Eng Subs]', { category: '1_4' }), 'RAW')
+  assert.equal(label('[Grp] Show - 01 [Multi-Sub]', { statedForeign: true }), 'Non-English')
+  assert.equal(label('[Grp] Show - 01 [Eng Subs]', { category: '1_1' }), 'Non-English', 'AMV is not English-translated')
+  // With no classification, explicit English in the title decides…
+  assert.equal(label('[Exiled-Destiny] Comic Party: Revolution Complete (Dual Audio)'), null)
+  assert.equal(label('[Unheard] Show - 01 [Eng Subs]'), null)
+  assert.equal(label('[Unheard] Show - 01 [Multi-Sub]'), null)
+  // …and so does a known English fansub group.
+  assert.equal(label('[HnY] Bakuten Shoot Beyblade 2002 1-11'), null)
+  assert.equal(label('[HnY] Bakuten Shoot Beyblade 2002 1-11', { category: '1_3' }), 'Non-English')
+  assert.equal(label('[HnY] Bakuten Shoot Beyblade 2002 1-11', { category: '1_4' }), 'RAW')
+  assert.equal(label('[HnY] Bakuten Shoot Beyblade 2002 1-11', { statedForeign: true }), 'Non-English')
+  // Generic uploader names are in the archive too, and say nothing about who subbed.
+  assert.equal(sourceBucketLanguageLabel('[Anonymous] Show - 01', { isEnglishGroup: () => true }), 'Non-English')
+  // A title stating another subtitle language stays foreign — even in `1_2`, even from a
+  // known group, even with Dual Audio.
+  assert.equal(label('[Grp] Show - 01 VOSTFR', { category: '1_2' }), 'French')
+  assert.equal(label('[Grp] Show - 01 Legendado'), 'Portuguese')
+  assert.equal(label('[Grp] Show - 01 [Sub ITA]'), 'Italian')
+  assert.equal(label('[Grp] Show - 01 [RUS]'), 'Russian')
+  assert.equal(label('[Grp] Show - 01 PT-BR', { category: '1_2' }), 'Portuguese')
+  assert.equal(label('[HnY] Show - 01 [Dual Audio] VOSTFR'), 'French')
+  // No evidence either way keeps the bucket's label.
+  assert.equal(label('[Unheard] Show - 01'), 'Non-English')
+  assert.equal(label('[Unheard] Show - 01', { category: '1_3' }), 'Non-English')
+  assert.equal(label('[Unheard] Show - 01', { category: '1_4' }), 'RAW')
+})
+ok('tagSourceBucket leaves English rows untagged and keeps prior tags', () => {
+  const rows = tagSourceBucket([
+    nyaa({ title: '[Exiled-Destiny] Comic Party: Revolution Complete (Dual Audio)', infoHash: 'a'.repeat(40), category: '1_2' }),
+    nyaa({ title: '[HnY] Bakuten Shoot Beyblade 2002 1-11', infoHash: 'b'.repeat(40) }),
+    nyaa({ title: '[l33t-raws] Comic Party Revolution Complete', infoHash: 'c'.repeat(40), category: '1_4' }),
+    nyaa({ title: '[Pikari-Teshima Fansub] Bakuten Shoot Beyblade 2002 01 VOSTFR DVD', infoHash: 'd'.repeat(40), category: '1_3' }),
+    nyaa({ title: '[Grp] Show - 01', infoHash: 'e'.repeat(40), fallbackLanguage: true, languageLabel: 'Polish' })
+  ])
+  assert.equal(rows[0].fallbackLanguage, undefined)
+  assert.equal(rows[1].fallbackLanguage, undefined, 'HnY is in the committed fansub archive')
+  assert.deepEqual([rows[2].fallbackLanguage, rows[2].languageLabel], [true, 'RAW'])
+  assert.deepEqual([rows[3].fallbackLanguage, rows[3].languageLabel], [true, 'French'])
+  assert.equal(rows[4].languageLabel, 'Polish')
+  // Tokyo Toshokan's non-English listing is the row's stated classification: neither a group
+  // name nor an English marker overturns it.
+  const tt = tagSourceBucket([
+    nyaa({ title: '[HnY] Bakuten Shoot Beyblade 2002 1-11', infoHash: 'f'.repeat(40) }),
+    nyaa({ title: '[Exiled-Destiny] Comic Party Revolution [Dual Audio]', infoHash: '1'.repeat(40) })
+  ], { statedForeign: true })
+  assert.deepEqual([tt[0].fallbackLanguage, tt[0].languageLabel], [true, 'Non-English'])
+  assert.deepEqual([tt[1].fallbackLanguage, tt[1].languageLabel], [true, 'Non-English'])
+  // A `1_3` row with an English marker stays folded; an unclassified one with it does not.
+  const marked = tagSourceBucket([
+    nyaa({ title: '[Grp] Show - 01 [Eng Sub]', infoHash: '2'.repeat(40), category: '1_3' }),
+    nyaa({ title: '[Grp] Show - 01 [Eng Sub]', infoHash: '3'.repeat(40) })
+  ])
+  assert.equal(marked[0].fallbackLanguage, true)
+  assert.equal(marked[1].fallbackLanguage, undefined)
+})
+ok('mergeByHash: a bucket guess never overrides English evidence on another copy', () => {
+  const hash = '44edfc7247d8aadd112734fcd79682473a6c109e'
+  const title = '[Exiled-Destiny] Comic Party: Revolution Complete (Dual Audio)'
+  const guessed = { title: '[Exiled-Destiny] Comic Party Revolution Complete', infoHash: hash, host: 'tokyotosho', seeders: null, fallbackLanguage: true, languageLabel: 'Non-English' }
+  const nyaa12 = { title: '[Exiled-Destiny] Comic Party Revolution Complete', infoHash: hash, host: 'nyaa', seeders: 7, category: '1_2' }
+  const marked = { title, infoHash: hash, host: 'animetosho', seeders: null }
+  const plain = { title: '[Exiled-Destiny] Comic Party Revolution Complete', infoHash: hash, host: 'animetosho', seeders: null }
+  // Own `1_2` category on either side, in either order, unfolds the merged row.
+  for (const [a, b] of [[guessed, nyaa12], [nyaa12, guessed]]) {
+    const [row] = mergeByHash([a], [b])
+    assert.equal(row.fallbackLanguage, undefined)
+    assert.equal(row.languageLabel, undefined)
+    assert.equal(row.category, '1_2')
+  }
+  // So does an explicit English marker on the other copy's title.
+  for (const [a, b] of [[guessed, marked], [marked, guessed]]) {
+    assert.equal(mergeByHash([a], [b])[0].fallbackLanguage, undefined)
+  }
+  // An untagged copy with no evidence is not English: the tag survives either order.
+  for (const [a, b] of [[guessed, plain], [plain, guessed]]) {
+    const [row] = mergeByHash([a], [b])
+    assert.deepEqual([row.fallbackLanguage, row.languageLabel], [true, 'Non-English'])
+  }
+  // A positive non-English classification on any copy beats English evidence elsewhere.
+  const raw14 = { title: '[Grp] Show Complete [Eng Sub]', infoHash: hash, host: 'nyaa', seeders: 1, category: '1_4', fallbackLanguage: true, languageLabel: 'RAW' }
+  const markedAt = { title: '[Grp] Show Complete [Eng Sub]', infoHash: hash, host: 'animetosho', seeders: null }
+  for (const [a, b] of [[raw14, markedAt], [markedAt, raw14]]) {
+    const [row] = mergeByHash([a], [b])
+    assert.deepEqual([row.fallbackLanguage, row.languageLabel], [true, 'RAW'])
+  }
+  // …and so does a title that names another language, even beside a `1_2` copy.
+  const vostfr = { title: '[Grp] Show - 01 VOSTFR', infoHash: hash, host: 'tokyotosho', seeders: null, fallbackLanguage: true, languageLabel: 'French' }
+  const nyaaPlain = { title: '[Grp] Show - 01', infoHash: hash, host: 'nyaa', seeders: 3, category: '1_2' }
+  for (const [a, b] of [[vostfr, nyaaPlain], [nyaaPlain, vostfr]]) {
+    const [row] = mergeByHash([a], [b])
+    assert.deepEqual([row.fallbackLanguage, row.languageLabel], [true, 'French'])
+  }
+  // Untagged on both sides stays untagged — the merge never invents a fold.
+  assert.equal(mergeByHash([nyaa12], [plain])[0].fallbackLanguage, undefined)
+})
+
+await okAsync('an English row found by the language fallback beats an unseeded raw', async () => {
+  // Comic Party Revolution: the only English release was reached through `1_0`, labelled
+  // "Non-English" by the bucket, and lost to a raw nobody seeds.
+  const target = tgt({
+    nextEpisode: 1,
+    latestAired: 13,
+    episodes: 13,
+    format: 'TV',
+    titles: ['Comic Party Revolution'],
+    searchQueries: ['Comic Party Revolution']
+  })
+  const pool = tagSourceBucket([
+    nyaa({
+      title: '[l33t-raws] Comic Party Revolution 01-13 Complete (DVD 480p)',
+      infoHash: '4'.repeat(40),
+      seeders: 0,
+      trusted: false,
+      size: '3.9 GiB',
+      host: 'nyaa',
+      kind: 'torrent',
+      category: '1_4'
+    }),
+    nyaa({
+      title: '[Exiled-Destiny] Comic Party: Revolution Complete (Dual Audio)',
+      infoHash: '44edfc7247d8aadd112734fcd79682473a6c109e',
+      seeders: 7,
+      trusted: false,
+      size: '4.3 GiB',
+      host: 'nyaa',
+      kind: 'torrent',
+      category: '1_2'
+    })
+  ])
+  const pick = await pickAcceptableRelease(pool, target, settings({ allowUntrustedDownloads: true }), {})
+  assert.equal(pick.ok, true)
+  assert.equal(pick.item?.infoHash, '44edfc7247d8aadd112734fcd79682473a6c109e')
+  assert.ok(!pick.item?.fallbackLanguage)
+})
+
+await okAsync('an English label from the bucket fix never lifts an identity veto', async () => {
+  // The language fix only moves rows between the English and fallback passes. Every one of
+  // these is English by category and title — and still the wrong release.
+  const target = tgt({
+    nextEpisode: 1,
+    latestAired: 1,
+    episodes: 13,
+    format: 'TV',
+    year: 2003,
+    titles: ['Comic Party Revolution'],
+    searchQueries: ['Comic Party Revolution']
+  })
+  const cfg = settings({ allowUntrustedDownloads: true })
+  const wrong = [
+    ['wrong work', '[Exiled-Destiny] Comic Party Revelation - 01 (Dual Audio)'],
+    ['sibling season', '[Exiled-Destiny] Comic Party Revolution Season 2 - 01 (Dual Audio)'],
+    ['wrong episode', '[Exiled-Destiny] Comic Party Revolution - 05 (Dual Audio)'],
+    ['movie for TV', '[Exiled-Destiny] Comic Party Revolution The Movie (Dual Audio)'],
+    ['OVA for TV', '[Exiled-Destiny] Comic Party Revolution - OVA 01 (Dual Audio)'],
+    ['remake', '[Exiled-Destiny] Comic Party Revolution (2024) - 01 (Dual Audio)']
+  ]
+  for (const [why, title] of wrong) {
+    const pool = tagSourceBucket([nyaa({ title, infoHash: '9'.repeat(40), seeders: 50, size: '300 MiB', category: '1_2', host: 'nyaa', kind: 'torrent' })])
+    assert.ok(!pool[0].fallbackLanguage, `${why}: precondition — the row is English`)
+    const pick = await pickAcceptableRelease(pool, target, cfg, {})
+    assert.equal(pick.ok, false, `${why} must stay rejected: ${title}`)
+  }
+  // Non-vacuous: the right episode under the same name, group and category is taken.
+  const right = tagSourceBucket([nyaa({ title: '[Exiled-Destiny] Comic Party Revolution - 01 (Dual Audio)', infoHash: '8'.repeat(40), seeders: 50, size: '300 MiB', category: '1_2', host: 'nyaa', kind: 'torrent' })])
+  const control = await pickAcceptableRelease(right, target, cfg, {})
+  assert.equal(control.ok, true)
+  assert.ok(!control.item?.fallbackLanguage)
 })
 
 await okAsync('foreign-only matches resolve; AutoGrab takes them when English is empty', async () => {

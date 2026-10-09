@@ -1,4 +1,5 @@
 import { sizeToBytes } from './rankCandidates.js'
+import { statedReleaseLanguage, hasEnglishReleaseMarker } from '../../anime/releaseLanguage.js'
 
 /**
  * Read provider-backed file hints without accepting arbitrary numeric fields. A merged row
@@ -60,6 +61,46 @@ export function mergeSeeders (prev, it) {
   if (prev.seeders == null) return it.seeders
   if (it.seeders == null) return prev.seeders
   return Math.max(Number(prev.seeders) || 0, Number(it.seeders) || 0)
+}
+
+/** Nyaa's own non-English classifications: `1_3` non-English-translated, `1_4` raw. */
+const NYAA_FOREIGN_CATEGORIES = new Set(['1_3', '1_4'])
+
+/**
+ * Language fields for two copies of one torrent, or `null` when the merge should carry none.
+ *
+ * A `fallbackLanguage` tag is often a *guess*: the cascade tags whatever a non-English
+ * search scope returned (Nyaa's `1_0` fallback, Tokyo Toshokan's non-English listing), and
+ * the spread in `mergeByHash` used to let that tag ride over an untagged copy from another
+ * host whatever the copies themselves said. Here the copies' own evidence decides:
+ *
+ *  1. Positive non-English evidence on either copy — Nyaa `1_3`/`1_4`, or a title that names
+ *     another language — keeps the row folded. A guess never beats it either way.
+ *  2. Otherwise positive English evidence on either copy — Nyaa's own `1_2`, or an explicit
+ *     English marker in the title — drops the tag: a blanket bucket label is not evidence.
+ *  3. Otherwise the tag survives. An untagged copy is the absence of a tag, not proof of
+ *     English, and absence of evidence never unfolds.
+ *
+ * @param {any} prev
+ * @param {any} it
+ * @returns {{ fallbackLanguage: true, languageLabel?: string } | null}
+ */
+function mergedLanguage (prev, it) {
+  const tagged = [it, prev].filter((c) => c?.fallbackLanguage)
+  if (!tagged.length) return null
+  const copies = [prev, it]
+  const foreign = copies.find((c) => NYAA_FOREIGN_CATEGORIES.has(String(c?.category || '')) ||
+    !!statedReleaseLanguage(c?.title))
+  if (!foreign) {
+    const english = copies.some((c) => String(c?.category || '') === '1_2' || hasEnglishReleaseMarker(c?.title))
+    if (english) return null
+  }
+  // Prefer the label of the copy that carries the evidence, then the later copy's.
+  const source = (foreign?.fallbackLanguage && foreign) || tagged[0]
+  return {
+    fallbackLanguage: true,
+    ...(source.languageLabel ? { languageLabel: source.languageLabel } : {})
+  }
 }
 
 /**
@@ -149,6 +190,10 @@ export function mergeByHash (a, b) {
       seadexBest: !!(prev.seadexBest || it.seadexBest),
       nzbUrl: it.nzbUrl || prev.nzbUrl
     }
+    delete merged.fallbackLanguage
+    delete merged.languageLabel
+    const language = mergedLanguage(prev, it)
+    if (language) Object.assign(merged, language)
     // Spread above may have copied an undefined/foreign field over a valid hint. Normalize
     // after the merge so the result is order-independent.
     delete merged.fileIdx

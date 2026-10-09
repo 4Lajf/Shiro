@@ -69,6 +69,23 @@ function stripTags (s) {
   return decodeEntities(String(s || '').replace(/<[^>]+>/g, '')).trim()
 }
 
+/**
+ * Nyaa's own category id for a row (`1_2` English-translated, `1_3` non-English, `1_4` raw).
+ *
+ * A search scope is not a classification: the all-anime `1_0` fallback returns every one of
+ * these, and only the row's own id says which it is. Anything not shaped like an id is
+ * dropped rather than passed on as evidence.
+ *
+ * nyaa.si only: sukebei reuses the same ids for unrelated things (`1_2` is doujinshi there,
+ * not English-translated), so its rows carry no category at all.
+ * @param {string | undefined} value
+ * @returns {string}
+ */
+export function nyaaCategory (value) {
+  const id = String(value || '').trim()
+  return /^\d_\d$/.test(id) ? id : ''
+}
+
 function invalidNyaaResponse (kind) {
   const error = new Error(`invalid_nyaa_${kind}_response`)
   error.code = 'INVALID_PROVIDER_RESPONSE'
@@ -110,6 +127,7 @@ export function parseNyaaRssXml (xml, meta = {}) {
 
     const title = tag('title')
     const infoHash = tag('nyaa:infoHash') || ''
+    const category = host === 'nyaa' ? nyaaCategory(tag('nyaa:categoryId')) : ''
     const torrentLink = tag('link')
     if (!title || (!torrentLink && !/^[a-f0-9]{40}$/i.test(infoHash))) continue
     items.push({
@@ -123,7 +141,8 @@ export function parseNyaaRssXml (xml, meta = {}) {
       infoHash,
       size: tag('nyaa:size') || '',
       kind: 'torrent',
-      host
+      host,
+      ...(category ? { category } : {})
     })
   }
   const validEnvelope = /<rss(?:\s|>)/i.test(xml) &&
@@ -178,6 +197,8 @@ export function parseNyaaHtml (html, meta = {}) {
     const seeders = /^(?:\d+|\d{1,3}(?:,\d{3})+)$/.test(seederText) ? Number(seederText.replace(/,/g, '')) : null
 
     const timestamp = Number((/data-timestamp="(\d+)"/i.exec(block) || [])[1] || 0)
+    // The first cell links the row's own category (`/?c=1_2`), the same id RSS states.
+    const category = host === 'nyaa' ? nyaaCategory((/href="\/\?c=(\d+_\d+)"/i.exec(block) || [])[1]) : ''
 
     out.push({
       title,
@@ -193,7 +214,8 @@ export function parseNyaaHtml (html, meta = {}) {
       infoHash,
       size: sizeCell || '',
       kind: 'torrent',
-      host
+      host,
+      ...(category ? { category } : {})
     })
   }
   if (out.length !== rowBlocks) throw invalidNyaaResponse('html')
