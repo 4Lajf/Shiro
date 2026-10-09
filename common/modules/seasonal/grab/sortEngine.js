@@ -7,6 +7,7 @@
  *   - An exact extras-entry identity, ahead of a broad parent-series bundle
  *   - An explicitly chosen resolution — gates everything below it
  *   - The group this show was last actually taken from (a decision the user made)
+ *   - A sequel's row positively identified as its prequel, behind every other row
  *   - SeaDex, gated on alive
  *   - The group pinned in settings (a standing wish, weaker than either of the above)
  * Soft in the weighted score:
@@ -24,7 +25,7 @@
  * `localStorage`. Ranking is pure arithmetic over rows; keep it that way.
  */
 import { parseEpisodeField } from './episodeField.js'
-import { foldAlnum, releaseSeasonSpan, stripReleaseNoise } from './titleNormalize.js'
+import { foldAlnum, releaseEpisodeSpan, releaseSeasonFromTitle, releaseSeasonSpan, stripReleaseNoise, stripSeasonWords } from './titleNormalize.js'
 // Safe: `variety.js` imports only `releaseQuality.js`, never this module, so no cycle.
 import { sizeBand, bytesPerEpisode, sizeMeasuresOneFile, episodeMinutesForSize, sizeBandScale, isFilmTarget, filmsCoveredFromTitle, SIZE_BAND_NAMES } from './variety.js'
 import { foldGroupFamily } from './groupFold.js'
@@ -380,6 +381,65 @@ function contradictsTargetSeason (c, target) {
 }
 
 /**
+ * The release is positively the sequel target's prequel (or carries it) — for sequel
+ * targets only (`seasonHint` > 1).
+ *
+ * A sequel's pool mixes rows that name the season (`Tokyo Ghoul:re 2nd Season`) with rows
+ * that carry nothing but the franchise name the sequel shares with the season before it.
+ * The resolver has to keep the latter: a group that restarted its numbering for the new
+ * season names its episodes exactly that way. Most such rows stay ambiguous, and ambiguity
+ * alone moves nothing here — promoting every row that states a season put Part 2, recap,
+ * mini-series and dub rows the resolver let through above a trusted release of the
+ * requested episode. Only a row the prequel's own facts identify is demoted:
+ *   - A pack whose stated run starts inside the prequel's episode count and ends past this
+ *     entry's own count: `Tokyo Ghoul Re (01-24)` for a 12-episode sequel after a
+ *     12-episode prequel, `Hataraku Maou-sama! - 01 ~ 13` for a 12-episode sequel after a
+ *     13-episode one. A restarted-numbering batch of this entry cannot run past this
+ *     entry's length, and a continued one (`13-24`) does not start inside the prequel.
+ *   - A row published more than a month before the requested episode aired. It was the
+ *     prequel's when it went up. Only when the target carries that airing time.
+ * And only a row whose name equals a PREQUEL/PARENT relation's title, every `|` alias
+ * included, that states no season or season span and is not SeaDex (keyed by AniList id).
+ *
+ * Per-row rank, so the comparator stays transitive; among rows that are all identified (or
+ * none) nothing changes, and an entry whose only releases are identified still gets one.
+ *
+ * @param {any} c
+ * @param {any} target
+ * @returns {0 | 1}
+ */
+function identifiedAsThePrequel (c, target) {
+  const want = Number(target?.seasonHint)
+  if (!Number.isFinite(want) || want <= 1) return 0
+  if (c?.seadex || c?.seadexBest || c?.item?.seadex || c?.item?.seadexBest) return 0
+  const prior = (Array.isArray(target?.relatedTitles) ? target.relatedTitles : [])
+    .filter((r) => ['PREQUEL', 'PARENT'].includes(String(r?.relationType || '').toUpperCase()))
+  if (!prior.length) return 0
+  const declared = Number(c?.parseObject?.anime_season ?? c?.parseObject?.animeSeason)
+  if (Number.isFinite(declared) && declared > 0) return 0
+  const title = String(c?.title || c?.item?.title || '')
+  if (releaseSeasonFromTitle(title) != null || releaseSeasonSpan(title)) return 0
+  const name = String(c?.parseObject?.animeTitle ?? c?.parseObject?.anime_title ?? '')
+  const segments = name.split('|').map((seg) => foldAlnum(seg)).filter(Boolean)
+  if (!segments.length) return 0
+  const key = (t) => foldAlnum(stripSeasonWords(String(t || '')).body || String(t || ''))
+  const owner = prior.find((r) => segments.every((seg) => (r.titles || []).some((t) => key(t) === seg)))
+  if (!owner) return 0
+  const priorEpisodes = Number(owner.episodes)
+  const ownEpisodes = Number(target.episodes)
+  const span = releaseEpisodeSpan(title)
+  if (span && priorEpisodes > 0 && ownEpisodes > 0 &&
+      span.lo <= priorEpisodes && span.hi > ownEpisodes) return 1
+  const airedAt = Number(target.airedAt)
+  const published = releaseDateMs(c) || releaseDateMs(c?.item)
+  if (airedAt > 0 && published > 0 && published < airedAt - PREQUEL_UPLOAD_MARGIN_MS) return 1
+  return 0
+}
+
+/** A month: wider than any pre-air leak or early streaming drop seen ahead of a broadcast. */
+const PREQUEL_UPLOAD_MARGIN_MS = 30 * 24 * 60 * 60 * 1000
+
+/**
  * An extras target is often published in a parent-series bundle, but that bundle is only a
  * fallback when an exact entry release exists. File selection can safely narrow ordinary
  * season packs by episode number; it cannot infer which of several S00/OVA siblings belongs
@@ -476,6 +536,17 @@ export function compareSortPrelude (a, b, opts = {}) {
     const la = foldGroupFamily(releaseGroupKey(a)) === lastKey ? 1 : 0
     const lb = foldGroupFamily(releaseGroupKey(b)) === lastKey ? 1 : 0
     if (la !== lb) return lb - la
+  }
+
+  // A sequel's row that is positively its prequel goes behind every row that is not — see
+  // `identifiedAsThePrequel`. Below resolution (a statement about what the display can
+  // show) and below the last-played group: that group is the season's run lock, and the
+  // resolver has already accepted its row as this episode. Above every size and curation
+  // preference.
+  if (opts.target) {
+    const pa = identifiedAsThePrequel(a, opts.target)
+    const pb = identifiedAsThePrequel(b, opts.target)
+    if (pa !== pb) return pa - pb
   }
 
   /**

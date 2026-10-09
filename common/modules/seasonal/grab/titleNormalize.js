@@ -6513,6 +6513,56 @@ function releaseNamesMiniAnimeBookends (releaseTitle, targetTitle) {
   return foldAlnum(line).includes(head)
 }
 
+/**
+ * `Tokyo Ghoul:re 2` → `Tokyo Ghoul:re Season 2`, but only when the bare trailing digit is
+ * the season `releaseSeasonFromTitle` already reads off that title, equals `season`, and the
+ * title states no worded season of its own. The same 2–9 window that reader uses, so
+ * `86`, `Ranma 1/2` and year-branded names never qualify.
+ * @param {string} title
+ * @param {number} season
+ * @returns {string | null}
+ */
+function wordedBareTrailingSeason (title, season) {
+  const m = /^(.*\S)\s+([2-9])$/.exec(String(title || '').trim())
+  if (!m || Number(m[2]) !== season) return null
+  if (stripSeasonWords(m[1]).season != null || partSplitNumber(m[1]) != null) return null
+  if (releaseSeasonFromTitle(String(title).trim()) !== season) return null
+  if (foldAlnum(m[1]).length < 4) return null
+  return `${m[1]} Season ${season}`
+}
+
+/**
+ * Part/Cour index in any form a release spells it: `Part 2`, `Part.2`, `Part-2`, `Part_2`,
+ * `Part2`, `Part 02`, `Part.II`, `Cour.2`, `2nd Cour`, `2nd.Part`, `Second Half`,
+ * `Part Two`, `第2クール`. Null when none is stated.
+ *
+ * Deliberately wider than `statedPartNumber`, which reads only the whitespace-separated
+ * form: this one gates a rewrite that would otherwise hand the next cour's episode 1 to
+ * the cour-1 entry, so a spelling it misses is a wrong episode, while a spelling it
+ * over-reads only leaves a row where it was before the rewrite existed.
+ * @param {string} title
+ * @returns {number | null}
+ */
+export function releaseStatedPartAnyForm (title) {
+  const s = String(title || '')
+  /** @type {number[]} */
+  const found = []
+  // One separator at most — a space run, or a single `.`, `_` or `-` — so the episode
+  // dash of `2nd Cour - 01` is never read as `Cour 01`.
+  for (const m of s.matchAll(/(?:^|[^a-z])(?:part|cour)(?:\s+|[._-])?(\d{1,2}|x|ix|viii|vii|vi|v|iv|iii|ii|i)(?![a-z0-9])/gi)) {
+    const v = String(m[1]).toLowerCase()
+    found.push(/\d/.test(v) ? Number(v) : PART_ROMAN[v])
+  }
+  for (const m of s.matchAll(/(?:^|[^a-z0-9])(\d{1,2})(?:st|nd|rd|th)(?:\s+|[._-])?(?:part|cour|half)(?![a-z])/gi)) found.push(Number(m[1]))
+  for (const m of s.matchAll(/(?:^|[^a-z])(first|second|third|fourth|fifth)(?:\s+|[._-])?(?:part|cour|half)(?![a-z])/gi)) found.push(PART_WORDS[m[1].toLowerCase()])
+  for (const m of s.matchAll(/(?:^|[^a-z])(?:part|cour)(?:\s+|[._-])?(one|two|three|four|five)(?![a-z])/gi)) found.push(PART_WORDS[m[1].toLowerCase()])
+  for (const m of s.matchAll(/第\s*(\d{1,2})\s*クール/g)) found.push(Number(m[1]))
+  const valid = found.filter((n) => Number.isFinite(n) && n > 0)
+  return valid.length ? Math.max(...valid) : null
+}
+
+const PART_WORDS = /** @type {Record<string, number>} */ ({ one: 1, first: 1, two: 2, second: 2, three: 3, third: 3, four: 4, fourth: 4, five: 5, fifth: 5 })
+
 export function releaseMatchesTargetTitles (releaseTitle, targetTitles, opts = {}) {
   if (!releaseTitle || !targetTitles?.length) return false
   const wantSeason = Number(opts.seasonHint)
@@ -6579,6 +6629,34 @@ export function releaseMatchesTargetTitles (releaseTitle, targetTitles, opts = {
           matched = titlesLooselyMatch(cleaned, head)
         }
       }
+    }
+    // The entry's own name states its season as a bare trailing digit (`Tokyo Ghoul:re 2`,
+    // AniList's only title for that season) while the release spells the same season out
+    // (`Tokyo Ghoul:re 2nd Season`, `… S2`). `stripSeasonWords` reads only the worded form,
+    // so the two bodies differ by that digit and every release naming the season refused as
+    // `no_match` — while a seasonless `Tokyo Ghoul Re (01-24)`, which the digit-bearing name
+    // contains, still matched. Only the identical season counts: the digit is rewritten into
+    // the worded form and the whole comparison, season conflict veto included, runs again.
+    //
+    // Only when the target itself declares that season (`seasonHint`): the caller derives it
+    // from the same trailing digit for multi-episode non-film entries only
+    // (`seasonHintFromTrailingDigit`), so a film's installment number — `Show 2` the movie —
+    // never turns a TV season-2 episode into a match.
+    //
+    // Never for a release that states a Part/Cour past 1 the target does not declare. A
+    // bare-digit name with no part (`Shingeki no Kyojin 3`, `Bungou Stray Dogs 2`) is
+    // AniList's cour-1 entry whenever the season was split, and `S3 Part 2 - 01` is
+    // episode 1 of the *next* entry, not this one's. The comparison below polices Part/Cour
+    // tags only for cour-2+ targets, so this path refuses them itself, which leaves such
+    // rows exactly where they were before the rewrite existed (`no_match`).
+    // The caller's fuller line too: anitomy folds `Season 3 Part 2` into `S3`.
+    // Both readings count, and any part past 1 the target does not declare refuses.
+    const statedParts = [Number(opts.statedPart), releaseStatedPartAnyForm(releaseTitle)]
+      .filter((n) => Number.isFinite(n) && n > 0)
+    const partBeyondTarget = statedParts.some((n) => n > 1 && n !== wantPart)
+    if (!matched && !partBeyondTarget && Number.isFinite(releaseSeason) && releaseSeason > 1 && releaseSeason === wantSeason) {
+      const worded = wordedBareTrailingSeason(t, releaseSeason)
+      if (worded) matched = titlesLooselyMatch(releaseTitle, worded)
     }
     if (!matched) return false
     const partAligned =

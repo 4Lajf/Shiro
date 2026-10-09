@@ -7769,7 +7769,7 @@ export const SEASON_ADJUDICATION_CASES = [
   },
   {
     "id": "126357-314",
-    "why": "ONA|wantS2|relS2|multi|refuse:no_match",
+    "why": "ONA|wantS2|relS2|multi|accept",
     "releaseTitle": "[Yameii] Xian Wang de Richang Shenghuo S2 - 01 | The Daily Life of the Immortal King S2 [English Dub] [Funi WEB-DL 1080p] [9934A754]",
     "target": {
       "titles": [
@@ -7789,8 +7789,8 @@ export const SEASON_ADJUDICATION_CASES = [
       "latestAired": 12,
       "year": 2021
     },
-    "expect": "refuse",
-    "expectReason": "no_match"
+    "expect": "accept",
+    "expectReason": null
   },
   {
     "id": "21660-315",
@@ -16227,7 +16227,7 @@ export const SEASON_ADJUDICATION_CASES = [
   },
   {
     "id": "206354-657",
-    "why": "ONA|wantS7|relS7|multi|refuse:no_match",
+    "why": "ONA|wantS7|relS7|multi|accept",
     "releaseTitle": "[ASW] Quanzhi Fashi S7 - 01 [1080p HEVC x265 10Bit][AAC]",
     "target": {
       "titles": [
@@ -16247,8 +16247,8 @@ export const SEASON_ADJUDICATION_CASES = [
       "latestAired": 12,
       "year": 2026
     },
-    "expect": "refuse",
-    "expectReason": "no_match"
+    "expect": "accept",
+    "expectReason": null
   },
   {
     "id": "143145-658",
