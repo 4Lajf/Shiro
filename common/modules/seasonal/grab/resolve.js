@@ -1,7 +1,7 @@
 /**
  * Resolve a parsed Nyaa release against a GrabTarget (title + episode + relations).
  */
-import { releaseMatchesTargetTitles, unaccountedDerivativeMarker, releaseSeasonFromTitle, releaseSeasonSpan, releaseEpisodeSpan, partSplitNumber, numberBelongsToTitle, punctuationSeasonMismatch, explicitSeasonFromTitle, seasonTokenFromReleaseTitle, releaseHeadlineNamesTarget, romanSeasonIsTitleIdentity, arabicSeasonIsTitleIdentity, compoundBrandDigitIsTitleIdentity, movieInstallmentFromRelease, isFranchiseCompleteMoviePack, stripFranchisePackMarkers, stripFilmInstallmentMarkers, franchiseHeadTitles, anthologyListsTargetTitle, releaseAliasNamesTarget, releaseAliasNamesSibling, releaseNamesPartSibling, releaseAliasSegments, releaseNamesInstallmentFilm, releaseCarriesNativeTitle, releaseCarriesNativeInstallmentTitle, releaseIsSharedSubtitleIdentity, releaseNamesCourNativePart, extraInstallmentNumber, foldAlnum, foldedTitleKeys, latinMatchForm, titlesLooselyMatch, stripSeasonWords, stripReleaseNoise, decodeHtmlEntities } from './titleNormalize.js'
+import { releaseMatchesTargetTitles, unaccountedDerivativeMarker, releaseSeasonFromTitle, releaseSeasonSpan, releaseEpisodeSpan, partSplitNumber, releaseStatedPartAnyForm, numberBelongsToTitle, punctuationSeasonMismatch, explicitSeasonFromTitle, seasonTokenFromReleaseTitle, releaseHeadlineNamesTarget, romanSeasonIsTitleIdentity, arabicSeasonIsTitleIdentity, compoundBrandDigitIsTitleIdentity, movieInstallmentFromRelease, isFranchiseCompleteMoviePack, stripFranchisePackMarkers, stripFilmInstallmentMarkers, franchiseHeadTitles, anthologyListsTargetTitle, releaseAliasNamesTarget, releaseAliasNamesSibling, releaseNamesPartSibling, releaseAliasSegments, releaseNamesInstallmentFilm, releaseCarriesNativeTitle, releaseCarriesNativeInstallmentTitle, releaseIsSharedSubtitleIdentity, releaseNamesCourNativePart, extraInstallmentNumber, foldAlnum, foldedTitleKeys, latinMatchForm, titlesLooselyMatch, stripSeasonWords, stripReleaseNoise, decodeHtmlEntities } from './titleNormalize.js'
 import { explicitEpisodeFromTitle, isDedicatedJunkExtraTitle } from '../../anime/episodeFromName.js'
 import { extrasParentTitles, extrasKindFromTitles, releaseMatchesExtrasKind, releaseMatchesExtrasParent, targetCanUseExtrasParent } from './baselineOrSearch.js'
 import { mapEpisode, findSourceMappingTo } from './relations.js'
@@ -912,7 +912,10 @@ async function resolveReleaseToTargetUncached (parsed, target, opts = {}) {
     // Read off the fullest text available. The title gate that needs it runs against
     // `rawTitle`, which anitomy has already stripped of the "- 01 ~ 12" run the batch
     // declares, so deriving it there would always come back empty.
-    episodeSpan: releaseEpisodeSpan(fileName || rawTitle)
+    episodeSpan: releaseEpisodeSpan(fileName || rawTitle),
+    // Same reason: anitomy folds `Season 3 Part 2` into `S3`, so the part is gone from
+    // `rawTitle` and the gate that refuses a later cour has to be told what the line said.
+    statedPart: releaseStatedPartAnyForm(fileName || rawTitle)
   }
   let titleOk =
     releaseMatchesTargetTitles(rawTitle, titles, matchOpts) ||

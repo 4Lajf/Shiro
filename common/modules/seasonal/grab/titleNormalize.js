@@ -6531,6 +6531,20 @@ function wordedBareTrailingSeason (title, season) {
   return `${m[1]} Season ${season}`
 }
 
+/**
+ * Part/Cour index in any form a release spells it: `Part 2`, `Cour II`, `2nd Cour`,
+ * `2nd Part`. Null when none is stated.
+ * @param {string} title
+ * @returns {number | null}
+ */
+export function releaseStatedPartAnyForm (title) {
+  const stated = statedPartNumber(title)
+  if (stated != null) return stated
+  const m = /\b(\d{1,2})(?:st|nd|rd|th)\s+(?:part|cour)\b/i.exec(String(title || ''))
+  const n = m ? Number(m[1]) : NaN
+  return Number.isFinite(n) && n > 0 ? n : null
+}
+
 export function releaseMatchesTargetTitles (releaseTitle, targetTitles, opts = {}) {
   if (!releaseTitle || !targetTitles?.length) return false
   const wantSeason = Number(opts.seasonHint)
@@ -6610,7 +6624,17 @@ export function releaseMatchesTargetTitles (releaseTitle, targetTitles, opts = {
     // from the same trailing digit for multi-episode non-film entries only
     // (`seasonHintFromTrailingDigit`), so a film's installment number — `Show 2` the movie —
     // never turns a TV season-2 episode into a match.
-    if (!matched && Number.isFinite(releaseSeason) && releaseSeason > 1 && releaseSeason === wantSeason) {
+    //
+    // Never for a release that states a Part/Cour past 1 the target does not declare. A
+    // bare-digit name with no part (`Shingeki no Kyojin 3`, `Bungou Stray Dogs 2`) is
+    // AniList's cour-1 entry whenever the season was split, and `S3 Part 2 - 01` is
+    // episode 1 of the *next* entry, not this one's. The comparison below polices Part/Cour
+    // tags only for cour-2+ targets, so this path refuses them itself, which leaves such
+    // rows exactly where they were before the rewrite existed (`no_match`).
+    // The caller's fuller line too: anitomy folds `Season 3 Part 2` into `S3`.
+    const statedPart = Number(opts.statedPart) > 0 ? Number(opts.statedPart) : releaseStatedPartAnyForm(releaseTitle)
+    const partBeyondTarget = statedPart != null && statedPart > 1 && statedPart !== wantPart
+    if (!matched && !partBeyondTarget && Number.isFinite(releaseSeason) && releaseSeason > 1 && releaseSeason === wantSeason) {
       const worded = wordedBareTrailingSeason(t, releaseSeason)
       if (worded) matched = titlesLooselyMatch(releaseTitle, worded)
     }

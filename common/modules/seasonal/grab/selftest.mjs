@@ -14621,6 +14621,62 @@ await okAsync('a bare trailing season digit in the entry name matches the worded
   assert.equal(pick.item?.infoHash, 'b'.repeat(40))
 })
 
+await okAsync('a bare season digit with no part never matches a later cour of that season', async () => {
+  // `Shingeki no Kyojin 3` is AniList's cour-1 entry; `… Part 2 - 01` is episode 1 of the
+  // next entry. The digit rewrite must not hand those rows to the cour-1 target in any
+  // spelling, including the ones anitomy folds to a bare `S3` and the parenthesis-free
+  // ordinal and Roman forms.
+  const aot3 = tgt({ anilistId: 99147, titles: ['Shingeki no Kyojin 3'], format: 'TV', episodes: 12,
+    nextEpisode: 1, latestAired: 12, seasonHint: 3, year: 2018,
+    relatedTitles: [{ id: 104578, relationType: 'SEQUEL', format: 'TV', episodes: 10, year: 2019,
+      titles: ['Shingeki no Kyojin 3 Part 2', 'Attack on Titan Season 3 Part 2'] }] })
+  const bsd2 = tgt({ titles: ['Bungou Stray Dogs 2'], format: 'TV', episodes: 12,
+    nextEpisode: 1, latestAired: 12, seasonHint: 2, year: 2016 })
+  const resolve = async (title, target) =>
+    resolveReleaseToTarget(await parseReleaseTitle(title), target, { releaseTitle: title, host: 'nyaa' })
+  for (const title of [
+    '[X] Shingeki no Kyojin S3 Part 2 - 01 [1080p].mkv',
+    '[X] Shingeki no Kyojin Season 3 Part 2 - 01 [1080p].mkv',
+    '[X] Shingeki no Kyojin 3rd Season Part 2 - 01 [1080p].mkv',
+    '[X] Shingeki no Kyojin S3 Cour 2 - 01 [1080p].mkv'
+  ]) assert.equal((await resolve(title, aot3)).ok, false, title)
+  for (const title of [
+    '[X] Bungou Stray Dogs S2 Part 2 - 01 [1080p].mkv',
+    '[X] Bungou Stray Dogs 2nd Season Part 2 - 01 [1080p].mkv',
+    '[X] Bungou Stray Dogs Season 2 Part 2 - 01 [1080p].mkv',
+    '[X] Bungou Stray Dogs S2 Cour 2 - 01 [1080p].mkv',
+    '[X] Bungou Stray Dogs S2 2nd Cour - 01 [1080p].mkv',
+    '[X] Bungou Stray Dogs S2 Part II - 01 [1080p].mkv'
+  ]) assert.equal((await resolve(title, bsd2)).ok, false, title)
+  // The cour-1 rows themselves still match, `Part 1` included.
+  for (const title of [
+    '[X] Shingeki no Kyojin S3 - 01 [1080p].mkv',
+    '[X] Shingeki no Kyojin Season 3 - 01 [1080p].mkv'
+  ]) assert.deepEqual(await resolve(title, aot3), { ok: true, episode: 1 }, title)
+  for (const title of [
+    '[X] Bungou Stray Dogs 2nd Season - 01 [1080p].mkv',
+    '[X] Bungou Stray Dogs S2 Part 1 - 01 [1080p].mkv'
+  ]) assert.deepEqual(await resolve(title, bsd2), { ok: true, episode: 1 }, title)
+  // The title gate on the folded headline, told the part through `statedPart`.
+  assert.equal(releaseMatchesTargetTitles('Shingeki no Kyojin S3', ['Shingeki no Kyojin 3'], { seasonHint: 3 }), true)
+  assert.equal(releaseMatchesTargetTitles('Shingeki no Kyojin S3', ['Shingeki no Kyojin 3'], { seasonHint: 3, statedPart: 2 }), false)
+  assert.equal(releaseMatchesTargetTitles('Shingeki no Kyojin S3', ['Shingeki no Kyojin 3'], { seasonHint: 3, statedPart: 1 }), true)
+
+  // Picker: a better-seeded Part 2 episode does not displace the target's own episode 1.
+  const row = (title, infoHash, seeders) => ({ title, infoHash, seeders, trusted: false, remake: false,
+    link: '', guid: infoHash, pubDate: '', host: 'nyaa', size: 0 })
+  const pick = await pickAcceptableRelease([
+    row('[Y] Shingeki no Kyojin S3 - 01 [1080p].mkv', 'a'.repeat(40), 40),
+    row('[Erai-raws] Shingeki no Kyojin Season 3 Part 2 - 01 [1080p][Multiple Subtitle].mkv', 'b'.repeat(40), 300)
+  ], { ...aot3, resolution: '1080' }, settings({ allowUntrustedDownloads: true, trustedFirst: false, groups: [] }), {})
+  assert.equal(pick.ok, true)
+  assert.equal(pick.item?.infoHash, 'a'.repeat(40))
+  const onlyPart2 = await pickAcceptableRelease([
+    row('[B] Bungou Stray Dogs 2nd Season Part 2 - 01 [1080p].mkv', 'c'.repeat(40), 300)
+  ], { ...bsd2, resolution: '1080' }, settings({ allowUntrustedDownloads: true, trustedFirst: false, groups: [] }), {})
+  assert.notEqual(onlyPart2.item?.infoHash, 'c'.repeat(40))
+})
+
 ok('a sequel row named only as its prequel ranks behind rows that cannot be the prequel', () => {
   const prequel = { relationType: 'PREQUEL', format: 'TV', episodes: 12, titles: ['Tokyo Ghoul:re'] }
   const s2 = { seasonHint: 2, relatedTitles: [prequel] }
