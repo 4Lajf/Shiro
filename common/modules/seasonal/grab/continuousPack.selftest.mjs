@@ -259,12 +259,55 @@ for (const [label, target, manifest, headlines] of [
     relatedTitles: [{ ...mahou.relatedTitles[0], titles: ['Mahou Gakuen Zero', 'Mahou Gakuen'] }] }
   assert.equal(prequelContinuousPackMapping(shared, paths(extrasPack), { headlines: [name] }), null)
 }
+// 8b. The same target-only extras pack when the target's own title has a colon subtitle that
+// the files spell with a spaced dash: `Mahou Gakuen - Kiseki - 01..16` for `Mahou Gakuen: Kiseki`
+// (prequel `Mahou Gakuen`). The dash is the colon, not the end of the title, so the files
+// name the target and nothing is remapped onto the prequel's numbering.
+{
+  const pad = (n) => String(n).padStart(2, '0')
+  const kiseki = { anilistId: 900011, title: 'Mahou Gakuen: Kiseki', rawSearchTitles: ['Mahou Gakuen: Kiseki'],
+    titles: ['Mahou Gakuen: Kiseki', 'Mahou Gakuen Kiseki'], format: 'TV', episodes: 12, latestAired: 12, nextEpisode: 1,
+    seasonHint: 1, year: 2020,
+    relatedTitles: [{ id: 900010, relationType: 'PREQUEL', format: 'ONA', episodes: 4, year: 2019, titles: ['Mahou Gakuen'] }] }
+  for (const [name, fileName] of [
+    ['[Group] Mahou Gakuen - Kiseki [BD 1080p]', (n) => `[Group] Mahou Gakuen - Kiseki - ${n} [BD 1080p].mkv`],
+    ['[Group] Mahou Gakuen [BD 1080p]', (n) => `[Group] Mahou Gakuen - Kiseki - ${n} [BD 1080p].mkv`],
+    // Files that read as the prequel, under a headline that spells the target with a dash.
+    ['[Group] Mahou Gakuen - Kiseki [BD 1080p]', (n) => `[Group] Mahou Gakuen - ${n} [BD 1080p].mkv`]
+  ]) {
+    const pack = { infoHash: '4'.repeat(40), name,
+      files: Array.from({ length: 16 }, (_, i) => ({ path: `${name}/${fileName(pad(i + 1))}`, length: 5e8 + i })) }
+    assert.equal(prequelContinuousPackMapping(kiseki, paths(pack), { headlines: [name] }), null, `${name} / ${basename(pack, 0)}`)
+  }
+  const name = '[Group] Mahou Gakuen - Kiseki [BD 1080p]'
+  const dashPack = { infoHash: '4'.repeat(40), name,
+    files: Array.from({ length: 16 }, (_, i) => ({ path: `${name}/[Group] Mahou Gakuen - Kiseki - ${pad(i + 1)} [BD 1080p].mkv`, length: 5e8 + i })) }
+  for (const episode of [1, 3, 12]) {
+    const target = { ...kiseki, nextEpisode: episode }
+    assert.deepEqual(deliver(target, dashPack).selectedFileIndexes, [episode - 1], `dash pack episode ${episode}`)
+    const verification = verifyFile(target, dashPack, episode - 1)
+    assert.equal(verification.verdict, 'verified', `dash pack episode ${episode}: ${verification.conflicts} ${verification.uncertainties}`)
+    assert.equal(verification.continuousPack, undefined)
+    assert.equal(verifyFile(target, dashPack, episode + 3).verdict, 'contradicted')
+  }
+  const hinted = seasonalManifestIntentFileSelection(dashPack, { wantedEpisodes: [1], seasonHint: 1,
+    fileIndexHints: [{ index: 0, path: basename(dashPack, 0), source: 'torrentio' }] },
+  { target: kiseki, candidate: candidateOf(dashPack) })
+  assert.deepEqual(hinted.selectedFileIndexes, [0])
+  assert.equal(hinted.usedFileIndexHint, true)
+  const intent = { targetMediaId: 900011, targetEpisode: 1, wantedEpisodes: [1], seasonHint: 1,
+    runtimeProof: seasonalRuntimeProofForCandidate(kiseki, candidateOf(dashPack)) }
+  assert.deepEqual(seasonalManifestTargetFileMappings(dashPack, [intent], { selectedFileIndexes: [0] }).mappings,
+    [{ fileIndex: 0, targetMediaId: 900011, targetEpisode: 1 }])
+}
 {
   const rename = (fn, label = horrible.name) => ({ ...horrible, name: label,
     files: horrible.files.map(file => ({ ...file, path: fn(file.path) })) })
   const rebased = (fn) => (path) => path.replace(/\[HorribleSubs\] Tokyo Ghoul re - (\d\d) \[1080p\]\.mkv$/, (_, n) => fn(n))
   // Other spellings of the prequel's title still map...
-  for (const style of [(n) => `[Group] Tokyo Ghoul re - EP ${n} [720p].mkv`, (n) => `Tokyo_Ghoul_re_${n}_[1080p].mkv`, (n) => `Tokyo Ghoul re E${n}.mkv`]) {
+  for (const style of [(n) => `[Group] Tokyo Ghoul re - EP ${n} [720p].mkv`, (n) => `Tokyo_Ghoul_re_${n}_[1080p].mkv`, (n) => `Tokyo Ghoul re E${n}.mkv`,
+    // The prequel's colon spelled as a spaced dash is still the prequel's title.
+    (n) => `[Group] Tokyo Ghoul - re - ${n} [1080p].mkv`]) {
     const variant = rename(rebased(style))
     assert.equal(prequelContinuousPackMapping(reSeason2, paths(variant), { headlines: [variant.name] })?.packEpisode, 13, basename(variant, 0))
   }

@@ -441,23 +441,51 @@ const continuousPackPathReadings = new Map()
 
 /**
  * The show title a release name or file basename spells, folded to letters and digits:
- * leading `[Group]` tags dropped, then cut at the stated episode number (when given), at the
- * first remaining bracket and at a spaced dash, with a trailing `EP` / `Episode` label
- * removed. `[HorribleSubs] Tokyo Ghoul re - 01 [1080p]` reads `tokyoghoulre`. It is only
- * ever compared for equality, so a reading that keeps stray words fails closed.
+ * leading `[Group]` tags dropped, then cut at the stated episode number (when given) and at
+ * the first remaining bracket, with a trailing `EP` / `Episode` label removed.
+ * `[HorribleSubs] Tokyo Ghoul re - 01 [1080p]` reads `tokyoghoulre`.
+ *
+ * A spaced dash is not a cut: fansub names spell a colon that way, so
+ * `Mahou Gakuen - Kiseki - 05` reads `mahougakuenkiseki` (the title `Mahou Gakuen: Kiseki`),
+ * never its prefix `Mahou Gakuen`. The key is only ever compared for equality, so a reading
+ * that keeps stray words fails closed.
  *
  * @param {string} text
  * @param {number} [episode]
  */
 function continuousPackTitleKey (text, episode) {
+  return foldAlnum(continuousPackTitleStem(text, episode))
+}
+
+/**
+ * @param {string} text
+ * @param {number} [episode]
+ */
+function continuousPackTitleStem (text, episode) {
   let stem = String(text || '').replace(/^(?:\s*(?:\[[^\]]*\]|\([^)]*\)|【[^】]*】))+/, '')
   if (Number.isInteger(episode)) {
     const at = new RegExp(`(?:^|[\\s_.#-])(?:e(?:p(?:isode)?)?\\.?\\s*)?0*${episode}(?:v\\d+)?(?=$|[\\s_.\\[(-])`, 'i').exec(stem)
     if (at) stem = stem.slice(0, at.index)
   }
-  stem = stem.split(/[[(【]/)[0].split(/\s+[-–~]\s+/)[0]
-  stem = stem.replace(/[_.]+/g, ' ').replace(/(?:^|\s)(?:ep|episode)\.?\s*$/i, '').trim()
-  return foldAlnum(stem)
+  stem = stem.split(/[[(【]/)[0]
+  return stem.replace(/[_.]+/g, ' ').replace(/(?:^|\s)(?:ep|episode)\.?\s*$/i, '').trim()
+}
+
+/**
+ * Every title a release headline could be spelling: the whole stem plus each prefix that
+ * ends at a spaced dash (`Show - Batch` names `Show`; `Base - Subtitle - Batch` names
+ * `Base: Subtitle`). Used only to refuse a mapping, so reading too many titles fails closed.
+ *
+ * @param {string} text
+ */
+function continuousPackHeadlineKeys (text) {
+  const parts = continuousPackTitleStem(text).split(/\s+[-–~]\s+/)
+  const keys = []
+  for (let end = 1; end <= parts.length; end++) {
+    const key = foldAlnum(parts.slice(0, end).join(' '))
+    if (key) keys.push(key)
+  }
+  return keys
 }
 
 function continuousPackPathReading (name, statesSeason) {
@@ -560,7 +588,7 @@ export function prequelContinuousPackMapping (target, paths, opts = {}) {
   const list = (value) => Array.isArray(value) ? value : []
   const targetKeys = foldTitles([target?.title, ...list(target?.titles), ...list(target?.rawSearchTitles)])
   const prequelKeys = foldTitles(list(prequels[0].titles))
-  if (headlines.some(headline => targetKeys.has(continuousPackTitleKey(headline)))) return null
+  if (headlines.some(headline => continuousPackHeadlineKeys(headline).some(key => targetKeys.has(key)))) return null
   if (!fileTitleKeys.length) return null
   if (!fileTitleKeys.every(key => prequelKeys.has(key) && !targetKeys.has(key))) return null
 
