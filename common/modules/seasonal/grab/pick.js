@@ -18,6 +18,7 @@ import { hydrateCuratedUnknownSizes } from './curatedSize.js'
 import { mergeByHash } from './mergeByHash.js'
 import { scrapeSeederCounts } from './hydrateSeeders.js'
 import { detectReleaseLanguage } from '@/modules/anime/releaseLanguage.js'
+import { foldGroupFamily } from './groupFold.js'
 
 /**
  * @typedef {Object} PickAttempt
@@ -806,6 +807,7 @@ async function pickRelease (items, target, settings, ledger, seederScrapes) {
       settings,
       target,
       lastPlayedGroup: groupPrefs.lastPlayedGroup,
+      preferredGroup: groupPrefs.preferredGroup,
       attemptedFamilies: ledger.deliveryAttemptedFamilies
     })
     : { index: 0, reason: null }
@@ -989,6 +991,33 @@ async function applyScrapedSeeders (accepted, preferredRes, sortEngine, scrape) 
 }
 
 /**
+ * Language words the override reads on top of `detectReleaseLanguage`.
+ *
+ * In production the English pass has already lost every row that detector names
+ * (`tagForeignReleases` in the cascade), so the detector alone separates nothing there. What
+ * still reaches the pass is the spelled-out or regional tag it deliberately leaves alone —
+ * `[Latino]`, `[Sub Indo]`, `[Spanish]`, `[Vietsub]`, `[Turkish]`, `[Portuguese]`,
+ * `[Hindi Dub]` — and a dub or a hardsub is a different product from a soft sub whatever its
+ * language. This list never labels or drops a release: it only refuses the override when X
+ * and Y do not carry the same set, so a false positive costs a health swap, never a download.
+ */
+const OVERRIDE_LANGUAGE_WORDS = /(?:^|[^\p{L}])(latino|latin|spanish|castellano|espa[nñ]ol|indo|indonesian?|vietsub|viet|vietnamese|turkish|t[uü]rk[cç]e|portuguese|portugu[eê]s|brazilian|hindi|tamil|telugu|bengali|urdu|thai|malay|arabic|french|german|italian|russian|polish|chinese|korean|persian|farsi|hebrew|greek|dutch|czech|hungarian|romanian|ukrainian|filipino|tagalog|dub|dubbed|dublado|doblado|dubbing|hard[\s_-]?subs?|hardsubbed)(?=$|[^\p{L}])/giu
+
+/**
+ * What a title says about its subtitle language, for the override's sameness test only.
+ * @param {string} title
+ */
+function overrideLanguageKey (title) {
+  const t = String(title || '')
+  const words = new Set()
+  for (const m of t.matchAll(OVERRIDE_LANGUAGE_WORDS)) {
+    const w = m[1].toLowerCase().replace(/[\s_-]/g, '')
+    words.add(w.startsWith('hardsub') ? 'hardsub' : w)
+  }
+  return `${detectReleaseLanguage(t) || ''}|${[...words].sort().join(',')}`
+}
+
+/**
  * The oversized tier's one health override, applied to the comparator's finished order.
  *
  * The oversized tier takes the release that overshoots the user's size least (`ordered[0]`,
@@ -1003,21 +1032,28 @@ async function applyScrapedSeeders (accepted, preferredRes, sortEngine, scrape) 
  * - Y is identity-equal to X (`compareIdentityPrelude`: liveness, season, extras identity,
  *   resolution, the season's run lock) and has had exactly as many delivery attempts in its
  *   family, so no rule above size is ever overturned;
- * - Y is from another release group than X, and is a torrent its own group has not
- *   replaced: neither `revisedAway` nor `superseded`. Two releases of one group are often
- *   two versions of one release, and not every version spelling is detected (`S01E04v2`),
- *   so the override never chooses between them; the comparator's version handling does.
- *   These are only ever reasons *not* to override, so the pool-level mark can keep today's
- *   pick but never move it;
- * - Y reads as the same subtitle language as X (`detectReleaseLanguage` on the title, the
- *   provider's `fallbackLanguage` flag, and a stated hardsub): a CHS/RUS hardsub that
- *   slipped into the English pass is never a healthier copy of the English release;
+ * - X and Y each carry a parsed release group, and they are different groups (folded, so
+ *   one group's spellings are one group); Y is a torrent its own group has not replaced:
+ *   neither `revisedAway` nor `superseded`. Two releases of one group are often two versions
+ *   of one release, and not every version spelling is detected (`S01E04v2`, `REPACK`,
+ *   `PROPER`), so the override never chooses between them; the comparator's version
+ *   handling does. A row with no parsed group (a bracketless name, a scene `…-GRP` name)
+ *   cannot be shown to be another group's release, so it never replaces X, and an ungrouped
+ *   X is never replaced. These are only ever reasons *not* to override, so the pool-level
+ *   mark can keep today's pick but never move it;
+ * - Y reads as the same subtitle language as X (`overrideLanguageKey`: the detector plus the
+ *   spelled-out tags and dub / hardsub markers it leaves alone, and the provider's
+ *   `fallbackLanguage` flag): a Latino or Vietsub copy that reached the English pass is
+ *   never a healthier copy of the English release;
+ * - Y is not behind X on the user's own group wishes: when X is from the pinned per-show
+ *   group or the preferred-groups list and Y is not, only SeaDex-best may replace it — the
+ *   one signal the comparator already ranks above both;
  * - and one of two measured reasons:
  *   - `seeders`: X's swarm was counted below `OVERSIZE_HEALTHY_SEEDERS` (20) and Y's count is
  *     at least twice X's and at least ten more — a swarm that is clearly, not marginally,
  *     healthier;
- *   - `curated`: Y is SeaDex-best or from a trusted uploader, X is neither, and Y's swarm was
- *     counted at or above the seeder floor.
+ *   - `curated`: Y is SeaDex-best, or trusted while the user ranks trust first
+ *     (`trustedFirst`), X is neither, and Y's swarm was counted at or above the seeder floor.
  *
  * The first qualifying row in the comparator's order wins (the smallest, as rows are already
  * ordered by size). Nothing else — upload age, encode-quality points, size-efficiency steps,
@@ -1026,7 +1062,7 @@ async function applyScrapedSeeders (accepted, preferredRes, sortEngine, scrape) 
  * survived the dead-row drop, the per-tier scrape and the seeder floor.
  *
  * @param {any[]} ordered the oversized tier's rows, in final comparator order
- * @param {{ settings?: any, target?: any, lastPlayedGroup?: string, attemptedFamilies?: Record<string, number> | null }} opts
+ * @param {{ settings?: any, target?: any, lastPlayedGroup?: string, preferredGroup?: string, attemptedFamilies?: Record<string, number> | null }} opts
  * @param {number} [ratio]
  * @returns {{ index: number, reason: 'seeders' | 'curated' | null }}
  */
@@ -1036,26 +1072,37 @@ export function oversizeHealthOverride (ordered, opts = {}, ratio = OVERSIZE_NEA
   if (!x) return none
   const xBytes = bytesPerEpisode(x)
   if (!Number.isFinite(xBytes) || xBytes <= 0) return none
+  const groupOf = (c) => {
+    const g = String(c?.parsed?.releaseGroup || c?.parseObject?.release_group || '').trim().toLowerCase()
+    return !g || g === 'no group' || g === 'nogroup' ? '' : foldGroupFamily(g)
+  }
+  const xGroup = groupOf(x)
+  if (!xGroup) return none
   const measured = (c) => c?.kind !== 'nzb' && c?.seeders != null && Number.isFinite(Number(c.seeders))
-  const curated = (c) => c?.seadexBest === true || c?.trusted === true
+  const trustCounts = opts.settings?.trustedFirst !== false
+  const curated = (c) => c?.seadexBest === true || (trustCounts && c?.trusted === true)
+  const pinnedKey = foldGroupFamily(String(opts.preferredGroup || '').trim())
+  // The user's own group wishes: the pinned per-show group, and the preferred-groups list as
+  // the score reads it (`preferenceRank` under 40; an empty list ranks every row alike).
+  const wanted = (c) => (!!pinnedKey && groupOf(c) === pinnedKey) || Number(c?.preferenceRank ?? 50) < 40
   const familyAttempts = (c) => opts.attemptedFamilies?.[deliveryAttemptFamily(c)] || 0
   const identityOpts = { settings: opts.settings, target: opts.target, lastPlayedGroup: opts.lastPlayedGroup }
-  const titleOf = (c) => String(c?.title || c?.item?.title || '')
-  const language = (c) => `${c?.fallbackLanguage ? 'fallback' : 'primary'}|${detectReleaseLanguage(titleOf(c)) || ''}|` +
-    `${/hard[\s_-]?sub/i.test(titleOf(c)) ? 'hardsub' : ''}`
-  const groupOf = (c) => String(c?.parsed?.releaseGroup || c?.parseObject?.release_group || '').trim().toLowerCase()
-  const xGroup = groupOf(x)
+  const titleOf = (c) => String(c?.item?.title || c?.title || '')
+  const language = (c) => `${(c?.item?.fallbackLanguage || c?.fallbackLanguage) ? 'fallback' : 'primary'}|${overrideLanguageKey(titleOf(c))}`
+  const xLanguage = language(x)
   const xSeeders = measured(x) ? Number(x.seeders) : null
   for (let i = 1; i < ordered.length; i++) {
     const y = ordered[i]
     if (y?.kind === 'nzb' || y?.revisedAway === true || y?.superseded === true) continue
-    if (xGroup && groupOf(y) === xGroup) continue
+    const yGroup = groupOf(y)
+    if (!yGroup || yGroup === xGroup) continue
     const yBytes = bytesPerEpisode(y)
     if (!Number.isFinite(yBytes) || yBytes <= 0 || yBytes > xBytes * ratio) continue
     if (familyAttempts(y) !== familyAttempts(x)) continue
-    if (language(y) !== language(x)) continue
+    if (language(y) !== xLanguage) continue
     if (compareIdentityPrelude(x, y, identityOpts) !== 0) continue
     if (!measured(y)) continue
+    if (wanted(x) && !wanted(y) && y.seadexBest !== true) continue
     const ySeeders = Number(y.seeders)
     if (xSeeders != null && xSeeders < OVERSIZE_HEALTHY_SEEDERS &&
         ySeeders >= Math.max(2 * xSeeders, xSeeders + 10)) {

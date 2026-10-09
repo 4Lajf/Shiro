@@ -10665,6 +10665,78 @@ await okAsync('the oversize health override: reviewers\' repro pools take the pl
   }
 })
 
+await okAsync('the oversize health override: round-2 review pools keep the plain smallest-first pick', async () => {
+  const MB = 1000 * 1000
+  // Untrusted unless stated: `nyaa` defaults to trusted, which is itself a curated reason.
+  const row = (o) => nyaa({ trusted: false, ...o })
+  const target = tgt({ nextEpisode: 4, latestAired: 12, episodes: 12, titles: ['Some Show'] })
+  const cfg = settings({ autoGrabSize: 'standard', groups: [], allowUntrustedDownloads: true })
+  const expectPick = async (name, rows, want, opts = {}) => {
+    const orders = [rows, [...rows].reverse(), [...rows.slice(1), rows[0]]]
+    for (const pool of orders) {
+      const res = await pickAcceptableRelease(pool.map(row => ({ ...row })), opts.target || target, opts.cfg || cfg, {})
+      assert.equal(res.ok, true, `${name}: ${res.reason}`)
+      assert.equal(res.item.infoHash, want.infoHash, `${name}: got ${res.item.title}`)
+      assert.equal(res.pick.sizeFallback.healthOverride, opts.reason ?? null, name)
+      assert.equal(res.pick.sizeFallback.smallest.hash, (opts.smallest || want).infoHash, name)
+    }
+  }
+  // A release with no parsed group (bracketless, or scene `…-GRP`) cannot be shown to be
+  // another group's release: its older, healthier copy never replaces the v2 / REPACK /
+  // PROPER the order put first.
+  for (const [v1Title, v2Title] of [
+    ['Some Show - 04 [1080p]', 'Some Show - 04v2 [1080p]'],
+    ['Some Show S01E04 1080p WEB-DL', 'Some Show S01E04v2 1080p WEB-DL'],
+    ['Some.Show.S01E04.1080p.WEB.H264-GRP', 'Some.Show.S01E04.REPACK.1080p.WEB.H264-GRP'],
+    ['Some.Show.S01E04.1080p.WEB.H264-GRP', 'Some.Show.S01E04.PROPER.1080p.WEB.H264-GRP'],
+    ['[Grp] Some Show - 04 [1080p]', '[Grp] Some Show - 04 [1080p] REPACK']
+  ]) {
+    const v1 = row({ title: v1Title, infoHash: '1'.repeat(40), seeders: 300, size: 1900 * MB })
+    const v2 = row({ title: v2Title, infoHash: '2'.repeat(40), seeders: 8, size: 1600 * MB })
+    await expectPick(`groupless ${v2Title}`, [v1, v2], v2)
+  }
+  // An ungrouped smallest is never replaced, and an ungrouped peer never replaces.
+  const grouped = row({ title: '[Good] Some Show - 04 [1080p]', infoHash: '3'.repeat(40), seeders: 7, size: 1600 * MB })
+  const ungrouped = row({ title: 'Some Show - 04 [1080p]', infoHash: '4'.repeat(40), seeders: 300, size: 1900 * MB })
+  await expectPick('ungrouped peer', [grouped, ungrouped], grouped)
+  await expectPick('ungrouped smallest', [{ ...ungrouped, seeders: 7, size: 1600 * MB }, { ...grouped, seeders: 300, size: 1900 * MB }],
+    { ...ungrouped })
+  // Spelled-out and regional language tags the detector leaves alone (so they reach the
+  // English pass in production), and dubs: never a healthier copy of the English release.
+  const english = row({ title: '[Good] Some Show - 04 [1080p]', infoHash: 'g'.repeat(40), seeders: 7, size: 1600 * MB })
+  for (const tag of ['Latino', 'Sub Indo', 'Spanish', 'Vietsub', 'Turkish', 'Portuguese', 'Hindi Dub', 'English Dub', 'Hardsubbed']) {
+    const foreign = row({ title: `[Fan] Some Show - 04 [1080p] [${tag}]`, infoHash: 'h'.repeat(40), seeders: 300, size: 1900 * MB })
+    await expectPick(`language ${tag}`, [english, foreign], english)
+    await expectPick(`language ${tag}, trusted`, [english, { ...foreign, trusted: true }], english)
+  }
+  // The same tag on both sides is no difference: the override still applies.
+  const dubX = row({ title: '[Good] Some Show - 04 [1080p] [Dub]', infoHash: 'g'.repeat(40), seeders: 7, size: 1600 * MB })
+  const dubY = row({ title: '[Fan] Some Show - 04 [1080p] [Dub]', infoHash: 'h'.repeat(40), seeders: 300, size: 1900 * MB })
+  await expectPick('dub to dub', [dubX, dubY], dubY, { reason: 'seeders', smallest: dubX })
+  // The user's own group wishes: a trusted or far healthier release from another group never
+  // replaces the pinned group's or a listed group's smallest; SeaDex-best still may, exactly
+  // as it outranks both in band.
+  const good = row({ title: '[Good] Some Show - 04 [1080p]', infoHash: 'a'.repeat(40), seeders: 500, size: 1600 * MB })
+  const thinGood = { ...good, seeders: 7 }
+  const trustedPeer = row({ title: '[Tr] Some Show - 04 [1080p]', infoHash: 'b'.repeat(40), seeders: 6, trusted: true, size: 1990 * MB })
+  const swarmPeer = row({ title: '[Swarm] Some Show - 04 [1080p]', infoHash: 'c'.repeat(40), seeders: 400, size: 1990 * MB })
+  const bestPeer = row({ title: '[Curated] Some Show - 04 [1080p]', infoHash: 'd'.repeat(40), seeders: 6, seadex: true, seadexBest: true, size: 1990 * MB })
+  const pinTarget = { ...target, groupScope: 'autograb' }
+  const wishes = [
+    ['pinned', pinTarget, settings({ autoGrabSize: 'standard', allowUntrustedDownloads: true, perShow: { 1: { preferredGroup: 'Good', autoGrabGroup: 'Good' } } })],
+    ['listed', target, settings({ autoGrabSize: 'standard', allowUntrustedDownloads: true, groups: ['Good'] })]
+  ]
+  for (const [name, t, c] of wishes) {
+    await expectPick(`${name} vs trusted`, [good, trustedPeer], good, { target: t, cfg: c })
+    await expectPick(`${name} vs swarm`, [thinGood, swarmPeer], thinGood, { target: t, cfg: c })
+    await expectPick(`${name} vs SeaDex-best`, [good, bestPeer], bestPeer, { target: t, cfg: c, reason: 'curated', smallest: good })
+  }
+  // Without group wishes the spec's trusted reason stands; with trust ranked off it does not.
+  await expectPick('trusted, no wishes', [good, trustedPeer], trustedPeer, { reason: 'curated', smallest: good })
+  await expectPick('trusted, trustedFirst off', [good, trustedPeer], good,
+    { cfg: settings({ autoGrabSize: 'standard', groups: [], allowUntrustedDownloads: true, trustedFirst: false }) })
+})
+
 await okAsync('the oversize health override: a dead or below-floor smallest neither wins nor anchors the 1.25x reach', async () => {
   const MB = 1000 * 1000
   const target = tgt({ nextEpisode: 4, latestAired: 12, titles: ['Some Show'] })

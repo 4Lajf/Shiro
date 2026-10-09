@@ -187,10 +187,13 @@ scrapes dead) AutoGrab takes the smallest oversized torrent by bytes per
 episode that passes every identity and policy check, in the order the picker
 has always used (family diversity, identity, the group's own revisions, bytes per
 episode). One explicit health override may replace that pick X with a row Y
-at most 1.25x its size, identity-equal, from another group, not superseded or
-revised away, in the same subtitle language: when X's counted swarm is under
-20 and Y's is at least max(2X, X+10) (`seeders`), or when Y is trusted or
-SeaDex-best, X is neither, and Y's count clears the floor (`curated`). Nothing
+at most 1.25x its size, identity-equal, from another parsed group (an
+ungrouped X or Y never takes part), not superseded or revised away, with the
+same subtitle-language and dub/hardsub tags, and not behind X on the user's
+pinned group or preferred-groups list (SeaDex-best excepted): when X's counted
+swarm is under 20 and Y's is at least max(2X, X+10) (`seeders`), or when Y is
+SeaDex-best or (with `trustedFirst` on) trusted, X is neither, and Y's count
+clears the floor (`curated`). Nothing
 else — upload age, encode-quality points, size-efficiency steps, the
 pool-level superseded mark — moves the pick; `pick.sizeFallback` records
 `healthOverride`, `smallest` and `chosen`. Measured-dead rows and rows measured below the 6-seeder floor
