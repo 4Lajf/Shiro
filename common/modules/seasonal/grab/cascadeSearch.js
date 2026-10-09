@@ -8,7 +8,7 @@ import { SEASONAL } from '@/modules/bridge.js'
 import { settings as appSettings } from '@/modules/settings.js'
 import { fetchSeadexTorrents } from '@/modules/anime/seadex.js'
 import { explicitEpisodeFromTitle, isReleaseExtraTitle } from '@/modules/anime/anitomyParse.js'
-import { releaseLanguageLabel, detectReleaseLanguage, sourceBucketLanguageLabel } from '@/modules/anime/releaseLanguage.js'
+import { releaseLanguageLabel, detectReleaseLanguage, sourceBucketLanguageLabel, statedReleaseLanguage } from '@/modules/anime/releaseLanguage.js'
 import { classifyNsfwMode, hostsFor, hostsInWave } from './nsfwHosts.js'
 import { buildSearchQueries } from './searchQueries.js'
 import { pickAcceptableRelease, hasAcceptableRelease } from './pick.js'
@@ -309,18 +309,26 @@ export function tagForeignReleases (list) {
  * group (see `sourceBucketLanguageLabel`); a title naming another language stays foreign
  * whatever else it says. Tokyo Toshokan's non-English listing is that row's stated category.
  *
+ * A tag that rests on the row's own classification — a known Nyaa category other than `1_2`,
+ * Tokyo Toshokan's listing, or a language named in the title — also carries
+ * `languageStated`, so `mergeByHash` can tell it from the bare bucket guess (unknown category,
+ * no evidence either way) and never let a duplicate's English marker overturn it.
+ *
  * @param {import('./types.js').NyaaItem[]} list
  * @param {{ statedForeign?: boolean }} [opts] the source listing itself is non-English
  */
 export function tagSourceBucket (list, opts = {}) {
   return (list || []).map((it) => {
     if (it.fallbackLanguage) return it
+    const category = String(/** @type {any} */ (it).category || '')
     const label = sourceBucketLanguageLabel(it.title, {
-      category: /** @type {any} */ (it).category,
+      category,
       statedForeign: !!opts.statedForeign,
       isEnglishGroup: isFansubGroup
     })
-    return label ? { ...it, fallbackLanguage: true, languageLabel: label } : it
+    if (!label) return it
+    const stated = !!opts.statedForeign || (!!category && category !== '1_2') || !!statedReleaseLanguage(it.title)
+    return { ...it, fallbackLanguage: true, languageLabel: label, ...(stated ? { languageStated: true } : {}) }
   })
 }
 

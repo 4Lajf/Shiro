@@ -121,7 +121,7 @@ import { classifyNsfwMode, hostsFor, HOST_LABELS, hostLabel } from './nsfwHosts.
 import { parseNyaaHtml, parseNyaaRssXml, nyaaHtmlUrl, nyaaCategory } from '../../../../electron/src/main/seasonal/nyaaHtmlParse.js'
 import { tokyoToshoUrl } from '../../../../electron/src/main/seasonal/tokyotoshoParse.js'
 import { torrentioUrl, mapTorrentioStream } from '../../../../electron/src/main/seasonal/torrentioParse.js'
-import { detectReleaseLanguage, detectGroupLanguage, releaseLanguageLabel, hasEnglishReleaseMarker, sourceBucketLanguageLabel, statedReleaseLanguage } from '../../anime/releaseLanguage.js'
+import { detectReleaseLanguage, detectGroupLanguage, releaseLanguageLabel, hasEnglishReleaseMarker, sourceBucketLanguageLabel, statedReleaseLanguage, subtitleLanguageClaim } from '../../anime/releaseLanguage.js'
 import { FANSUB_GROUPS } from './fansubGroups.js'
 // Pulls the `@/` alias graph — run this suite via scripts/shiru-node-hooks.mjs.
 import {
@@ -9401,6 +9401,62 @@ ok('a Dual Audio title that names another language is that language', () => {
   assert.equal(detectReleaseLanguage('[Grp] Show - 01 [Dual Audio] VOSTFR'), null)
   assert.equal(detectReleaseLanguage('[Grp] Show - 01 [Multi Subs] VOSTFR'), 'fr')
 })
+ok('a Dual Audio / Multi-Sub title naming a language without a badge is not English', () => {
+  // These have no badge of their own, but "Dual Audio" must not promote them to English.
+  for (const [title, code] of [
+    ['[Group] Show - 01 [1080p] [Dual Audio] [Sub Indo]', 'id'],
+    ['[Group] Show - 01 [Dual Audio] [Indonesian]', 'id'],
+    ['[Group] Show - 01 [1080p] [Dual Audio] [Vietsub]', 'vi'],
+    ['[Group] Show - 01 [Multi-Sub] [Türkçe]', 'tr'],
+    ['[Group] Show - 01 [Multi-Sub] [Türkçe Altyazılı]', 'tr'],
+    ['[Group] Show - 01 [Multi-Sub] [Magyar felirat]', 'hu'],
+    ['[Group] Show - 01 [Dual Audio] [Thai Sub]', 'th']
+  ]) {
+    assert.equal(statedReleaseLanguage(title), code, title)
+    assert.equal(hasEnglishReleaseMarker(title), false, title)
+    assert.equal(sourceBucketLanguageLabel(title), 'Non-English', title)
+  }
+  // English named outright still wins over them.
+  assert.equal(hasEnglishReleaseMarker('[Group] Show - 01 [Eng Sub] [Sub Indo]'), true)
+  // The general badge reader is unchanged.
+  assert.equal(detectReleaseLanguage('[Group] Show - 01 [1080p] [Dual Audio] [Sub Indo]'), null)
+})
+ok('in Nyaa 1_2 only an outright subtitle claim overturns the category', () => {
+  // Words of a show's name, a size, and Japanese are not claims: Nyaa's English-translated
+  // classification stands.
+  for (const title of [
+    '[Exiled-Destiny] Alya Sometimes Hides Her Feelings in Russian (Dual Audio) [BD 1080p]',
+    '[HorribleSubs] Alya Sometimes Hides Her Feelings in Russian - 01 [1080p]',
+    '[Golumpa] Tokyo ESP (Dual Audio) [BD 1080p]',
+    '[Group] Tokyo ESP - 01 (Multi-Sub)',
+    '[Group] Polar Bear Cafe (Dual Audio) [10.2 GB]',
+    '[Group] Russian Doll Hearts [Multi-Subs]',
+    '[Group] Show - 01 [JPN] [1080p]',
+    '[Group] Kowloon Generic Romance - 01 [Italian Job Edition]'
+  ]) {
+    assert.equal(subtitleLanguageClaim(title), null, title)
+    assert.equal(sourceBucketLanguageLabel(title, { category: '1_2' }), null, title)
+  }
+  // Without the category the broad reading keeps them foreign — the safe side of a guess.
+  assert.equal(sourceBucketLanguageLabel('[Golumpa] Tokyo ESP (Dual Audio) [BD 1080p]'), 'Spanish')
+  // An outright claim still keeps a `1_2` row foreign: a tag, a bracket of its own, a group.
+  for (const [title, label] of [
+    ['[Grp] Show - 01 VOSTFR', 'French'],
+    ['[Grp] Show - 01 [Russian]', 'Russian'],
+    ['[Grp] Show - 01 (ESP)', 'Spanish'],
+    ['[Grp] Show - 01 [GB]', 'Chinese'],
+    ['[Grp] Show - 01 [Russian Subs]', 'Russian'],
+    ['[Grp] Show (Dual Audio) [Sub Indo]', 'Non-English'],
+    ['Sailor Moon S04 -Tsundere-Raws (ADN) (VF, FRENCH, VOSTFR, Multi-Subs)', 'French'],
+    ['[Diogo4D-PT-Fansub] Show - 01', 'Portuguese']
+  ]) {
+    assert.equal(sourceBucketLanguageLabel(title, { category: '1_2' }), label, title)
+  }
+  // English named outright in a multi-language list still wins, as it does without a category.
+  assert.equal(sourceBucketLanguageLabel('[Erai-raws] Show - 01 [1080p][Multiple Subtitle][ENG][POR-BR][SPA-LA][SPA][ARA][FRE][GER][ITA][RUS]', { category: '1_2' }), null)
+  // A mecha's model number is not a French tag.
+  assert.equal(subtitleLanguageClaim('[Grp] Macross VF-25 - 01 [1080p]'), null)
+})
 ok('a source bucket labels a row only when the row itself does not say English', () => {
   const isEnglishGroup = (g) => ['hny', 'exileddestiny'].includes(g.toLowerCase().replace(/[^a-z0-9]/g, ''))
   const label = (title, opts = {}) => sourceBucketLanguageLabel(title, { isEnglishGroup, ...opts })
@@ -9469,7 +9525,9 @@ ok('tagSourceBucket leaves English rows untagged and keeps prior tags', () => {
 ok('mergeByHash: a bucket guess never overrides English evidence on another copy', () => {
   const hash = '44edfc7247d8aadd112734fcd79682473a6c109e'
   const title = '[Exiled-Destiny] Comic Party: Revolution Complete (Dual Audio)'
-  const guessed = { title: '[Exiled-Destiny] Comic Party Revolution Complete', infoHash: hash, host: 'tokyotosho', seeders: null, fallbackLanguage: true, languageLabel: 'Non-English' }
+  // A guess: an unclassified row the `1_0` fallback tagged for want of any evidence.
+  const [guessed] = tagSourceBucket([{ title: '[Exiled-Destiny] Comic Party Revolution Complete', infoHash: hash, host: 'nyaa', seeders: null }])
+  assert.deepEqual([guessed.fallbackLanguage, guessed.languageLabel, guessed.languageStated], [true, 'Non-English', undefined])
   const nyaa12 = { title: '[Exiled-Destiny] Comic Party Revolution Complete', infoHash: hash, host: 'nyaa', seeders: 7, category: '1_2' }
   const marked = { title, infoHash: hash, host: 'animetosho', seeders: null }
   const plain = { title: '[Exiled-Destiny] Comic Party Revolution Complete', infoHash: hash, host: 'animetosho', seeders: null }
@@ -9505,6 +9563,41 @@ ok('mergeByHash: a bucket guess never overrides English evidence on another copy
   }
   // Untagged on both sides stays untagged — the merge never invents a fold.
   assert.equal(mergeByHash([nyaa12], [plain])[0].fallbackLanguage, undefined)
+  // In `1_2`, a word of the show's name in a title is no foreign evidence either.
+  const esp12 = { title: '[Golumpa] Tokyo ESP (Dual Audio) [BD 1080p]', infoHash: hash, host: 'nyaa', seeders: 4, category: '1_2' }
+  const espGuess = { title: '[Golumpa] Tokyo ESP (Dual Audio) [BD 1080p]', infoHash: hash, host: 'animetosho', seeders: null, fallbackLanguage: true, languageLabel: 'Spanish' }
+  for (const [a, b] of [[esp12, espGuess], [espGuess, esp12]]) {
+    assert.equal(mergeByHash([a], [b])[0].fallbackLanguage, undefined)
+  }
+})
+ok('mergeByHash: a stated non-English listing survives any duplicate', () => {
+  // Review repro: the row alone stays folded on its listing/category, English marker in the
+  // title notwithstanding. A duplicate copy — another host's, or the same listing's under
+  // another guid — must not turn it English.
+  const hash = 'b'.repeat(40)
+  const title = '[Raws] Show - 01 (TBS 1280x720) [Eng Sub]'
+  const [tt] = tagSourceBucket([{ title, link: 'l1', guid: 'g1', infoHash: hash, host: 'tokyotosho', seeders: 1 }], { statedForeign: true })
+  const [amv] = tagSourceBucket([{ title, link: 'l2', guid: 'g2', infoHash: hash, host: 'nyaa', seeders: 3, category: '1_1' }])
+  const [raw] = tagSourceBucket([{ title, link: 'l5', guid: 'g5', infoHash: hash, host: 'nyaa', seeders: 3, category: '1_4' }])
+  const at = { title, link: 'l3', guid: 'g3', infoHash: hash, host: 'animetosho', seeders: null }
+  for (const stated of [tt, amv, raw]) {
+    assert.equal(stated.fallbackLanguage, true, stated.host + ' alone')
+    assert.equal(stated.languageStated, true, stated.host + ' alone')
+    for (const [a, b] of [[stated, at], [at, stated], [stated, { ...stated, guid: 'g4', link: 'l4' }]]) {
+      const [row] = mergeByHash([a], [b])
+      assert.equal(row.fallbackLanguage, true, `${a.host}+${b.host}`)
+      assert.equal(row.languageLabel, stated.languageLabel)
+      assert.equal(row.languageStated, true)
+    }
+  }
+  // …and keeps that standing through a further merge with an English-marked copy.
+  const twice = mergeByHash(mergeByHash([tt], [at]), [{ ...at, guid: 'g6', host: 'torrentio' }])
+  assert.equal(twice[0].fallbackLanguage, true)
+  // The TT listing beats a guess too, and a `1_2` copy on Nyaa does not unfold it: stated
+  // non-English on any copy wins, the conservative side of a conflict.
+  const [guess] = tagSourceBucket([{ title: '[Raws] Show - 01 (TBS 1280x720)', link: 'l7', guid: 'g7', infoHash: hash, host: 'nyaa', seeders: 2 }])
+  assert.equal(mergeByHash([guess], [tt])[0].fallbackLanguage, true)
+  assert.equal(mergeByHash([{ ...at, category: '1_2', host: 'nyaa' }], [tt])[0].fallbackLanguage, true)
 })
 
 await okAsync('an English row found by the language fallback beats an unseeded raw', async () => {

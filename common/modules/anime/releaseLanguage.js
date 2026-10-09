@@ -183,6 +183,89 @@ const CJK_SUB_TOKEN_RX = /(?:^|[\s[(_./-])(?:CHS|CHT|BIG5|简体|繁体|简繁|�
 /** Cyrillic, CJK ideographs, Hangul: script, not a language claim, once tokens are read. */
 const BARE_SCRIPT_RX = /[\u0400-\u04FF\u4E00-\u9FFF\uAC00-\uD7AF]/g
 
+const CLAIM_OPEN = String.raw`(?:^|[\s[(_./+,|&;-])`
+const CLAIM_CLOSE = String.raw`(?:$|[\s\])_./+,|&;-])`
+const SUB = String.raw`[\s_.-]?(?:Subs?|Subbed|Subtitles?|Dub(?:bed)?)`
+/** @param {string} body */
+const claim = (body) => new RegExp(CLAIM_OPEN + '(?:' + body + ')' + CLAIM_CLOSE, 'i')
+
+/**
+ * Subtitle / dub *claims*: tokens that only ever mean "this release is in language X", never
+ * a word of a show's name. `Russian` alone is "Alya Sometimes Hides Her Feelings in Russian",
+ * `ESP` is "Tokyo ESP", `GB` is a size — those are left to the bracket reading below. A
+ * language word paired with "Sub"/"Dub", a scene tag (`VOSTFR`, `PT-BR`, `Legendado`), or a
+ * language's own word for subtitles (`Napisy`, `Felirat`, `Altyazı`) is a claim.
+ *
+ * The last five languages have no badge of their own and read as "Non-English"; they are
+ * here because "Dual Audio [Sub Indo]" is an Indonesian release, not an English one.
+ */
+const SUBTITLE_CLAIM_TAGS = [
+  ['fr', claim(String.raw`VOSTFR|VOSTA|VFF|VFQ|VF(?!-\d)|TRUEFRENCH|Sub[\s_.-]?FR|Fran[cç]ais|(?:French|FR)` + SUB)],
+  ['pt', claim(String.raw`PT[\s_.-]?BR|Legendado|Dublado|Portugu[eê]s|Sub[\s_.-]?PT|(?:Portuguese|PT)` + SUB)],
+  ['it', claim(String.raw`ITA|SubITA|Sub[\s_.-]?ITA|Italian` + SUB)],
+  ['es', claim(String.raw`SubEsp|Sub[\s_.-]?(?:Esp|Spa)|Castellano|Espa[nñ]ol|Latino|(?:Spanish|Esp|Spa)` + SUB)],
+  ['de', claim(String.raw`GER|Deutsch|GerSub|DUB[\s_.-]?GER|(?:German|Ger)` + SUB)],
+  ['pl', claim(String.raw`Napisy|Lektor|Dubbing[\s_.-]?PL|Sub[\s_.-]?PL|(?:Polish|PL)` + SUB)],
+  ['ru', claim(String.raw`RUS|Субтитры|Озвучка|(?:Russian|Rus)` + SUB)],
+  ['zh', claim(String.raw`CHS|CHT|BIG5|简体|繁体|简繁|中文|Chinese` + SUB)],
+  ['ko', claim(String.raw`KOR|Korean` + SUB)],
+  ['ar', claim(String.raw`Arabic|مترجم`)],
+  ['id', claim(String.raw`SubIndo|Sub[\s_.-]?Indo|Indonesian?|Bahasa|Indo` + SUB)],
+  ['vi', claim(String.raw`Vietsub|Vietnamese|Viet` + SUB)],
+  ['tr', claim(String.raw`T[üu]rk[cç]e|Altyaz[ıi]l?[ıi]?|(?:Turkish|TR)` + SUB)],
+  ['hu', claim(String.raw`Magyar|Felirat(?:os)?|Hungarian`)],
+  ['th', claim(String.raw`ซับไทย|Thai` + SUB)]
+]
+
+/**
+ * A language word standing alone as one element of a bracket — `[Russian]`, `(ESP)`, `[GB]`,
+ * `(VF, FRENCH, …)` — is a tag; the same word inside a show's name is not.
+ */
+const BRACKET_LANGUAGE_WORDS = [
+  ['it', /^(?:ITA|Italian)$/i],
+  ['fr', /^(?:FRENCH|FRE|FRA)$/i],
+  ['es', /^(?:ESP|SPA|Spanish)$/i],
+  ['pt', /^(?:POR|Portuguese)$/i],
+  ['de', /^(?:German)$/i],
+  ['pl', /^(?:PL|POL|Polish)$/i],
+  ['ru', /^(?:RU|Russian)$/i],
+  ['zh', /^(?:GB|Chinese)$/i],
+  ['ko', /^(?:Korean)$/i],
+  ['ar', /^(?:ARA)$/i],
+  ['tr', /^(?:TUR|Turkish)$/i],
+  ['vi', /^(?:VIE)$/i],
+  ['th', /^(?:THA|Thai)$/i]
+]
+
+/**
+ * A subtitle or dub language the title *claims*, or `null`: a claim token anywhere, a
+ * language word standing alone in a bracket, or a group named for its language.
+ *
+ * This is the reading for a row Nyaa itself files as English-translated (`1_2`): the
+ * classification stands unless the title says otherwise in so many words. Words that are as
+ * often part of a show's name — "Russian", "ESP", "GB" outside a bracket of their own — do
+ * not overturn it. Japanese and RAW are not read at all: they name the original track.
+ *
+ * @param {string} title
+ * @returns {string | null}
+ */
+export function subtitleLanguageClaim (title) {
+  const t = String(title || '')
+  if (!t) return null
+  for (const [code, re] of SUBTITLE_CLAIM_TAGS) {
+    if (re.test(t)) return code
+  }
+  for (const [, inner] of t.matchAll(/[[(]([^\])[(]*)[\])]/g)) {
+    for (const piece of inner.split(/[,+|&;/]/)) {
+      const word = piece.trim()
+      for (const [code, re] of BRACKET_LANGUAGE_WORDS) {
+        if (re.test(word)) return code
+      }
+    }
+  }
+  return detectGroupLanguage(t)
+}
+
 /**
  * A language the title *names* other than English, read harder than `detectReleaseLanguage`
  * reads it, or `null`.
@@ -213,7 +296,7 @@ function namedForeignLanguage (t) {
   }
   if (LATINO_RX.test(spaced)) return 'es'
   if (CJK_SUB_TOKEN_RX.test(spaced)) return 'zh'
-  return detectGroupLanguage(t)
+  return subtitleLanguageClaim(t)
 }
 
 /**
@@ -236,15 +319,24 @@ export function hasEnglishReleaseMarker (title) {
 /**
  * Language a title *states* for a row whose English-ness is in question, or `null`.
  *
- * `detectReleaseLanguage`, then — unless the title names English outright — the harder
- * reading of `namedForeignLanguage`, which catches comma-listed tags and the foreign
- * "Multi-Sub" / "Dual Audio" packs that `detectReleaseLanguage` waves through as English.
+ * With no classification: `detectReleaseLanguage`, then — unless the title names English
+ * outright — the harder reading of `namedForeignLanguage`, which catches comma-listed tags,
+ * the claims `detectReleaseLanguage` has no vocabulary for (`Sub Indo`, `Vietsub`, `Türkçe`),
+ * and the foreign "Multi-Sub" / "Dual Audio" packs it waves through as English. Its errors
+ * keep a row foreign, the safe side.
+ *
+ * For a row Nyaa files `1_2` (`opts.category`), English named outright returns `null` as
+ * above, and otherwise only an outright claim counts (`subtitleLanguageClaim`): the
+ * classification is English evidence already, and "Tokyo ESP
+ * (Dual Audio)" or "… Hides Her Feelings in Russian" must not fold on a word of the show's name.
  *
  * @param {string} title
+ * @param {{ category?: string }} [opts]
  * @returns {string | null}
  */
-export function statedReleaseLanguage (title) {
+export function statedReleaseLanguage (title, opts = {}) {
   const t = String(title || '')
+  if (String(opts.category || '') === '1_2') return EXPLICIT_ENGLISH_RX.test(t) ? null : subtitleLanguageClaim(t)
   const code = detectReleaseLanguage(t)
   if (code) return code
   if (EXPLICIT_ENGLISH_RX.test(t)) return null
@@ -268,7 +360,8 @@ const GENERIC_GROUP_NAMES = new Set(['anon', 'anonymous', 'unknown', 'nogroup', 
  * is judged on its own evidence, strongest first:
  *
  *  1. A title that names a foreign language keeps it — `VOSTFR`, `Sub ITA`, `PT-BR`, `[RUS]`
- *     — whatever its category says.
+ *     — whatever its category says. In `1_2` only an outright claim counts, not a word that
+ *     may be the show's name (see `statedReleaseLanguage`).
  *  2. The row's own classification wins when the source states one. Nyaa `1_2`
  *     (English-translated) is English; `1_3` (non-English), `1_4` (raw), any other Nyaa
  *     category, and Tokyo Toshokan's non-English listing (`statedForeign`) stay non-English
@@ -285,9 +378,9 @@ const GENERIC_GROUP_NAMES = new Set(['anon', 'anonymous', 'unknown', 'nogroup', 
  * @returns {string | null}
  */
 export function sourceBucketLanguageLabel (title, opts = {}) {
-  const code = statedReleaseLanguage(title)
-  if (code) return LANGUAGE_LABELS[code] || LANGUAGE_LABELS.other
   const category = String(opts.category || '')
+  const code = statedReleaseLanguage(title, { category })
+  if (code) return LANGUAGE_LABELS[code] || LANGUAGE_LABELS.other
   if (category === '1_2') return null
   if (category === '1_4') return LANGUAGE_LABELS.raw
   if (category || opts.statedForeign) return LANGUAGE_LABELS.other
