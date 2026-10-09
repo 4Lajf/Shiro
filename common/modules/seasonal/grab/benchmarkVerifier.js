@@ -399,8 +399,43 @@ const TECHNICAL_BRACKET_TOKEN = /^(?:\d{3,4}p|\d{1,2}bit|\d+(?:\.\d+)?|bd|bdrip|
  * no separately catalogued edition; see `bracketEditionIdentity`.
  */
 const EDITION_BRACKET_TOKEN = /^(?:uncen|uncensor|weekly|acc|qaac|truehd|vp9|mp4|mkv|dvdr|rerip|encode[ds]?|rev\d|\d\.?\d?ch|tri|triple|soft|hard|softsubs?|hardsubs?|hardsubbed|softsubbed|en|jp|ja|pt|es|fr|de|ru|pl|chi|chs|cht|cn|esp|español|espanol|latino|castellano|portuguese|brazilian|russian|polish|chinese|arabic|vostfr|vf)$/iu
-/** `[20th]` beside a full title: an anniversary-edition marker, not an installment number. */
-const ANNIVERSARY_ORDINAL_BRACKET = /^(?:[1-9][05])th$/i
+/**
+ * A bare `[10th]`..`[95th]` is an installment claim by default: long-running series catalogue
+ * their 10th or 15th season as separate works (Yami Shibai 10, Yami Shibai 15) that a season-1
+ * snapshot does not relate. See `anniversaryOrdinalOnOwnFilm` for the one reading as an edition.
+ */
+const ANNIVERSARY_ORDINAL_BRACKET = /^([1-9][05])th$/i
+/** Words that put an installment number on a film (`Movie 02`, `Vol. 13`). */
+const FILM_INSTALLMENT_WORD = /^(?:movie|film|gekijouban|vol|volume)$/
+/**
+ * `[20th]` on a numbered film is an anniversary re-release (`Detective Conan Movie 02 - The
+ * Fourteenth Target (1998) [20th]`) only when everything else rules out the installment
+ * reading: the target is a MOVIE, the release line outside its brackets states the target's
+ * own film installment (`Movie 02`, the same word and number as a target title), and no
+ * frozen relation title carries that number or ordinal. Anywhere else the ordinal stays a
+ * work claim (`Yami Shibai - 01 [10th]` against Yami Shibai season 1).
+ */
+function anniversaryOrdinalOnOwnFilm (inner, line, target) {
+  const ordinal = ANNIVERSARY_ORDINAL_BRACKET.exec(String(inner || '').trim())
+  if (!ordinal || target?.format !== 'MOVIE') return false
+  const number = Number(ordinal[1])
+  const words = text => String(text || '').normalize('NFKC').toLocaleLowerCase('en-US').match(/[\p{L}\p{N}]+/gu) || []
+  const claimsNumber = word => word === `${number}th` || (/^\d{1,3}$/.test(word) && Number(word) === number)
+  if ((Array.isArray(target.relatedTitles) ? target.relatedTitles : []).some(relation =>
+    (relation?.titles || []).some(title => words(title).some(claimsNumber)))) return false
+  const installments = list => {
+    const found = new Set()
+    for (let index = 1; index < list.length; index++) {
+      if (FILM_INSTALLMENT_WORD.test(list[index - 1]) && /^\d{1,3}$/.test(list[index])) found.add(`${list[index - 1]} ${Number(list[index])}`)
+    }
+    return found
+  }
+  const own = new Set(allTargetTitles(target).flatMap(title => [...installments(words(title))]))
+  if (!own.size) return false
+  const stated = installments(words(String(line || '').replace(/\[[^\]]*\]|\([^)]*\)/g, ' ')))
+  return [...stated].some(phrase => own.has(phrase))
+}
+
 /** Bracket words that name an edition of a work rather than a copy of it. */
 const EDITION_CLAIM_TOKEN = /^(?:remaster(?:ed|s)?|hd|fhd|uhd|4k|weekly|[1-9][05]th)$/i
 /** Words in a related title that make it an edition (`Remastered Edition`, `Chongzhi Ban`). */
@@ -508,7 +543,6 @@ export function isTechnicalBracketContent (value, target = null) {
   // to neither show nor season, so treating it as a hidden work title made a manifest's
   // exact `Show S01E01` path needlessly ambiguous.
   if (/^[a-f0-9]{8}$/i.test(text)) return true
-  if (ANNIVERSARY_ORDINAL_BRACKET.test(text)) return true
   const tokens = text.match(/[\p{L}\p{N}.]+/gu) || []
   const serviceToken = /^(?:DSNP|SHAHID|Netflix|NF|AMZN|CR|Hulu|Funimation|YT)$/i
   // A distributor name alone can be identity-bearing. Require accompanying
@@ -879,6 +913,7 @@ function unaccountedBracketedIdentity (releaseTitle, target, opts = {}) {
     if (opts.catalogWorkMatched && sourceBoundTargets.has(target) &&
         catalogBoundTechnicalBracket(inner, target)) continue
     if (!inner || isTechnicalBracketContent(inner, target) || isMixedPackageContents(inner)) continue
+    if (anniversaryOrdinalOnOwnFilm(inner, line, target)) continue
     if (consistentEpisodePackaging(inner, target, opts)) continue
     const key = foldAlnum(inner)
     if (!key) continue

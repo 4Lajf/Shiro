@@ -35,7 +35,7 @@ assert.equal(BENCHMARK_FILE_VERIFIER_VERSION, 'strict-file-v25')
 const copyTags = ['Engsub', 'EngSub', 'EngSubs', 'Eng Softsubs', 'Soft Eng Subs', 'Sub only', 'Subs Only', 'SOFTSUBS ENG',
   'English-Sub', 'EN,JP', 'DE,EN,JP', 'ES,EN', 'PT-BR', 'POR-BR', 'Sub Español & English', 'ENG CHI subs',
   'UNCEN', 'uncen', 'Uncensored', 'BD UNCEN 1920x1080 HEVC FLAC', 'DualAudio-Engsub-Uncen',
-  'HD', '20th', 'Weekly', 'weekly', 'Weekly 1080p', 'WEB Weekly', 'US BD, 1080p', 'UK.BD', 'US DVD',
+  'HD', 'Weekly', 'weekly', 'Weekly 1080p', 'WEB Weekly', 'US BD, 1080p', 'UK.BD', 'US DVD',
   // A DVD region is copy provenance only directly beside its disc word (alone or in a run of regions).
   'R1 US DVD', 'DVD R2', 'R2 BD 1080p', 'R2JP DVD',
   'BD_1080p_x265_ACC', 'Dual Audio_10bit_BD1080p_x265', 'DVDRip 720x480p x265 HEVC AC3x2 2.0x2',
@@ -47,7 +47,7 @@ for (const tag of copyTags) {
   if (tag !== '1080p 60fps') verified(`[Grp] Example Saga - 01 (${tag}).mkv`, tv, `parenthesized copy tag ${tag}`)
 }
 // Copy words never rescue an unexplained or work-bearing bracket.
-for (const tag of ['Other-Work-2', 'Side Story', 'EngSub Side Story', 'Remastered Other Work', 'Kuro', '21st', '20th Anniversary',
+for (const tag of ['Other-Work-2', 'Side Story', 'EngSub Side Story', 'Remastered Other Work', 'Kuro', '21st', '20th', '10th', '15th', '20th Anniversary',
   'Remaster', 'Remastered', 'HD Remaster', 'Remaster 1080p', 'Remastered BD 1080p', 'HD Remaster BDRip 1080p', 'US version', 'US Cut', 'UK Edit',
   '20th Anniversary PV', 'Ultimate Batch 2018', 'Weekly Shonen Sunday',
   // A region away from any disc word can name a cut or a sequel (`Code Geass R2`).
@@ -57,6 +57,34 @@ for (const tag of ['Other-Work-2', 'Side Story', 'EngSub Side Story', 'Remastere
   // words they stay identity. Only a bare 2-letter `[HD]` or `[4K]` falls under the key-length rule.
   'HD 1080p', 'HD BDRip 1080p', 'HD BD 1080p x264 FLAC', 'FHD WEB', 'UHD 2160p', '4K HEVC']) {
   flagged(`[Grp] Example Saga - 01 [${tag}].mkv`, tv, `unexplained ${tag}`)
+}
+// A bare `[10th]`..`[95th]` is an installment claim on a series: Yami Shibai 10 and 15 are
+// separately catalogued 13-episode works that the season-1 snapshot does not relate.
+{
+  const yami = { anilistId: 19383, rawSearchTitles: ['Yami Shibai', 'Theatre of Darkness: Yamishibai'], titles: ['Yami Shibai', 'Theatre of Darkness: Yamishibai'],
+    format: 'TV_SHORT', seasonHint: 1, nextEpisode: 1, episodes: 13, allowedEpisodes: [1], year: 2013,
+    relatedTitles: [{ id: 2, relationType: 'SEQUEL', format: 'TV_SHORT', titles: ['Yami Shibai 2'] }] }
+  for (const ord of ['10th', '15th']) {
+    flagged(`[Grp] Yami Shibai - 01 [${ord}].mkv`, yami, `series ordinal ${ord}`)
+    flagged(`[Grp] Yami Shibai [${ord}] - 01 [1080p].mkv`, yami, `series ordinal ${ord} before the episode`)
+    flagged(`[Grp] Theatre of Darkness Yamishibai - 01 [${ord}] [1080p].mkv`, yami, `series ordinal ${ord} on an alias`)
+    const root = `[Grp] Yami Shibai [${ord}] [1080p]`
+    const files = Array.from({ length: 13 }, (_, index) => ({ path: `${root}/[Grp] Yami Shibai [${ord}] - ${String(index + 1).padStart(2, '0')} [1080p].mkv`, length: 1.5e8 }))
+    assert.notEqual(verifyBenchmarkTorrentManifest({ title: root, infoHash: hash, isPack: true }, structuredClone(yami),
+      { infoHash: hash, name: root, files }, { selectedFileIndexes: [0] }).verdict, 'verified', `series ordinal ${ord} pack`)
+  }
+  // The only edition reading: a MOVIE whose own film installment (`Movie 13`) the release
+  // states outside its brackets, with no relation carrying the ordinal's number.
+  const film = { anilistId: 5460, rawSearchTitles: ['Detective Conan Movie 13: The Raven Chaser', 'Detective Conan: The Raven Chaser'],
+    titles: ['Detective Conan Movie 13: The Raven Chaser', 'Detective Conan: The Raven Chaser'], format: 'MOVIE', seasonHint: null,
+    nextEpisode: 1, episodes: 1, allowedEpisodes: [1], year: 2009, relatedTitles: [{ id: 3, relationType: 'PARENT', format: 'TV', titles: ['Detective Conan'] }] }
+  verified('[Grp] Detective Conan Movie 13 - The Raven Chaser (2009) [20th] [1080p] [AV1].mkv', film, 'anniversary ordinal on the stated own film')
+  flagged('[Grp] Detective Conan - The Raven Chaser (2009) [20th] [1080p].mkv', film, 'film installment not stated')
+  flagged('[Grp] Detective Conan Movie 13 - The Raven Chaser (2009) [20th] [1080p].mkv',
+    { ...film, relatedTitles: [...film.relatedTitles, { id: 4, relationType: 'OTHER', format: 'MOVIE', titles: ['Detective Conan Movie 20: The Darkest Nightmare'] }] },
+    'a relation carries the ordinal number')
+  flagged('[Grp] Detective Conan Movie 13 - The Raven Chaser (2009) [20th] [1080p].mkv', { ...film, format: 'TV' }, 'not a film')
+  flagged('[Grp] Detective Conan Movie 13 - The Raven Chaser (2009) [21st] [1080p].mkv', film, 'not an anniversary ordinal')
 }
 // A separately catalogued edition keeps every edition word as identity, in any word form and
 // whatever technical words accompany it: the whole-phrase relation comparison alone is not enough.
