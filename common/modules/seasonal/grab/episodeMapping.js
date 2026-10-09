@@ -133,33 +133,6 @@ export function extrasParentMedia (media) {
 }
 
 /**
- * What a one-entry extra's own relation record says about a parent season.
- *
- * - `parent`: AniList records at least one PARENT edge (anime or not). The parent decides
- *   the season; `resolveExtrasParentSeasonHint` is the only source of that fact.
- * - `standalone`: the relation record is present, every edge is typed, and none of them is a
- *   PARENT. The entry is not a child of any season, so there is no parent season to prove.
- * - `unknown`: the record is missing (older exports, cached objects without `relations`) or
- *   carries untyped edges. Absence of evidence is never read as "no parent".
- *
- * Callers that act on `standalone` must still prove that no other work shares the extra's
- * name; this helper only reads the entry's own edges.
- *
- * @param {any} media
- * @returns {'parent' | 'standalone' | 'unknown' | null} `null` for non-extra formats
- */
-export function extrasRelationStatus (media) {
-  const format = String(media?.format || '').toUpperCase()
-  if (!['OVA', 'ONA', 'SPECIAL'].includes(format)) return null
-  const edges = media?.relations?.edges
-  if (!Array.isArray(edges)) return 'unknown'
-  if (edges.some((edge) => edge?.relationType === 'PARENT')) return 'parent'
-  if (edges.some((edge) => !edge?.relationType || !Number.isFinite(Number(edge?.node?.id)) ||
-    !String(edge?.node?.type || '').trim())) return 'unknown'
-  return 'standalone'
-}
-
-/**
  * Season associated with a one-entry OVA/ONA/SPECIAL through its AniList parent.
  *
  * This is intentionally `null` when the parent mapping cannot establish a season. A guessed

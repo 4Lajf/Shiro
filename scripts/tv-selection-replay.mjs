@@ -6,6 +6,9 @@ import { createHash } from 'node:crypto'
 import { readRetainedManifest } from './tv-retained-metadata-index.mjs'
 import { shouldDiagnoseSavedExclusions } from './tv-selection-replay-post-cap.mjs'
 
+// The standalone-extra corpus alias index was retired; refuse the old flag rather than
+// silently replaying without what the caller asked for.
+if (process.argv.some(arg => arg.startsWith('--standalone-extra-index'))) throw new Error('standalone_extra_index_retired')
 const [workspaceArg, rosterArg, outputArg, cohortArg = '1/1'] = process.argv.slice(2)
 if (!workspaceArg || !rosterArg || !outputArg) throw new Error('Usage: node --import <workspace>/scripts/shiru-node-hooks.mjs scripts/tv-selection-replay.mjs <workspace> <roster.json> <new-output.json>')
 const workspace = path.resolve(workspaceArg)
@@ -33,13 +36,8 @@ const runnerSha256 = sha(fs.readFileSync(fileURLToPath(import.meta.url)))
 const scopePolicySha256 = sha(fs.readFileSync(new URL('./tv-selection-replay-post-cap.mjs', import.meta.url)))
 const targetIdsSha256 = targetIdsBytes ? sha(targetIdsBytes) : null
 const allFormats = process.argv.includes('--all-formats')
-// Optional corpus alias index for the relation-proven standalone-extra rule. Only the bytes
-// pinned in scripts/standalone-extra-index.pin.json are accepted; absent, extras stay unproven.
-const standaloneExtraIndexArg = process.argv.find(arg => arg.startsWith('--standalone-extra-index='))?.slice('--standalone-extra-index='.length)
-const standaloneExtraIndexSha256 = standaloneExtraIndexArg ? sha(fs.readFileSync(standaloneExtraIndexArg)) : null
 const runIdentity = { type: 'run', workspace, sourceManifestSha256, runnerSha256, scopePolicySha256,
-  rosterSha256: sha(rosterBytes), cohort: cohortArg, metadataIndexSha256, targetIdsSha256, allFormats,
-  ...(standaloneExtraIndexSha256 ? { standaloneExtraIndexSha256 } : {}) }
+  rosterSha256: sha(rosterBytes), cohort: cohortArg, metadataIndexSha256, targetIdsSha256, allFormats }
 const resume = process.argv.includes('--resume')
 let resumedRows = []
 fs.mkdirSync(path.dirname(output), { recursive: true })
@@ -64,10 +62,6 @@ const { validateSeederScrapeReceipt } = await moduleAt('common/modules/seasonal/
 const { installRelationsSnapshotForReplay, resetRelationsCacheForTest } = await moduleAt('common/modules/seasonal/grab/relations.js')
 const { installCuratedSizeCacheSnapshotForReplay, resetCuratedSizeCacheForTest } = await moduleAt('common/modules/seasonal/grab/curatedSize.js')
 const { settings: globalSettings } = await import('@/modules/settings.js')
-if (standaloneExtraIndexArg) {
-  const { installPinnedStandaloneExtraIndexFile } = await moduleAt('scripts/standalone-extra-index.mjs')
-  if (installPinnedStandaloneExtraIndexFile(standaloneExtraIndexArg).sha256 !== standaloneExtraIndexSha256) throw new Error('standalone_extra_index_changed')
-}
 const rows = [...resumedRows]
 const started = Date.now()
 const counts = {}
@@ -218,7 +212,7 @@ for (const entry of entries) {
 }
 const report = { diagnosticOnly: true, stage: `${allFormats ? 'All-format' : 'TV'} release selection, fixed saved exclusions and bounded delivery with retained manifests`,
   workspace, sourceManifestSha256, runnerSha256, scopePolicySha256,
-  metadataIndexSha256, targetIdsSha256, standaloneExtraIndexSha256, cohort: cohortArg, rosterSha256: sha(rosterBytes), counts, elapsedMs: Date.now() - started,
+  metadataIndexSha256, targetIdsSha256, cohort: cohortArg, rosterSha256: sha(rosterBytes), counts, elapsedMs: Date.now() - started,
   methodology: 'Release coverage and saved-manifest delivery diagnostics, not certification or labeled accuracy. All raw validated saved tracker observations supplement only missing listing counts; no fresh liveness. Unknown remains unknown. All retained attempts listed, rejected attempts included. Fixed original exclusions diagnose saved terminal policies, including current capped failures with historically certified baselines. Huge size is diagnostic only. A newly selected hash without retained metadata remains unproven.', rows }
 fs.mkdirSync(path.dirname(output), { recursive: true })
 fs.writeFileSync(output, JSON.stringify(report, null, 2), { flag: 'wx' })
