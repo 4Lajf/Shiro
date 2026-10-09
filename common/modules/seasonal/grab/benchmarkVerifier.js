@@ -53,7 +53,7 @@ function bindNativeIdentity (originalTarget, resolvedTarget = originalTarget) {
 
 export const BENCHMARK_VERIFIER_VERSION = 'strict-title-v21'
 /** Proof derived from the immutable `info` dictionary and its actual file list. */
-export const BENCHMARK_FILE_VERIFIER_VERSION = 'strict-file-v26'
+export const BENCHMARK_FILE_VERIFIER_VERSION = 'strict-file-v27'
 /** Raw `.torrent` evidence is retained so reports can re-derive the saved file manifest. */
 export const BENCHMARK_TORRENT_EVIDENCE_VERSION = 'torrent-evidence-v1'
 
@@ -376,7 +376,14 @@ function releaseIdentityKeyForTarget (releaseTitle, target) {
       const prefix = identityKeyForTarget(headline.slice(0, boundary.index), target)
       if (!ownKeys.has(prefix)) continue
       const suffix = headline.slice(boundary.index).trim()
-      if (suffix.split(/\s+/).length < 2 || !isTechnicalBracketContent(suffix, target)) continue
+      // Two-letter language codes (`de`, `es`, `fr`) are copy tags only inside a bracket.
+      // Unbracketed they read as title particles as often as tags, so they never make a
+      // suffix technical here: `Yuusha no Rokkotsu de -` keeps its own identity instead of
+      // shrinking to the alias `Yuusha no Rokkotsu`.
+      const words = suffix.match(/[\p{L}\p{N}]+/gu) || []
+      if (suffix.split(/\s+/).length < 2 ||
+          words.some(word => /^\p{L}{2}$/u.test(word) && EDITION_BRACKET_TOKEN.test(word)) ||
+          !isTechnicalBracketContent(suffix, target)) continue
       return prefix
     }
   }
