@@ -747,7 +747,8 @@ export async function cascadeSearch (target, seasonalSettings, opts = {}) {
   // The preflight keeps the strict size refusal (`oversizeFallback: false`): an oversize-only
   // primary pool is not "deliverable" for this question, so the extended hosts still get a
   // chance to supply an in-band copy. The final pick below may then fall back to the
-  // smallest oversized release if none arrived.
+  // oversized tier (the smallest healthy release, or a near-smallest healthier one) if none
+  // arrived.
   if (waveE.length) {
     const preflight = await pickAcceptableRelease(
       cloneItemsForPickPreflight(primaryEnglish),

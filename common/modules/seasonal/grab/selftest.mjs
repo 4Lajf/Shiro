@@ -10058,7 +10058,8 @@ await okAsync('AutoGrab takes the smallest release above the ceiling when nothin
   const fallback = await pickAcceptableRelease(oversized, target, settings({ autoGrabSize: 'mini' }), {})
   assert.equal(fallback.ok, true, `expected the smallest oversized release, got ${fallback.reason}`)
   assert.ok(fallback.item.title.startsWith('[BigB]'), `smallest per episode must win, got ${fallback.item.title}`)
-  const evidence = { ceiling: 'mini', overCeiling: 2, band: 'huge', bytesPerEpisode: 6000 * MB, episodesCovered: 1, ceilingBytesPerEpisode: 500 * MB }
+  const evidence = { ceiling: 'mini', overCeiling: 2, band: 'huge', bytesPerEpisode: 6000 * MB, episodesCovered: 1, ceilingBytesPerEpisode: 500 * MB,
+    smallestBytesPerEpisode: 6000 * MB, nearSmallestRatio: 1.25, chosenRatioToSmallest: 1 }
   assert.deepEqual(fallback.pick.sizeFallback, evidence)
   assert.deepEqual(fallback.pick.winner.sizeFallback, evidence)
   assert.deepEqual(fallback.event.sizeFallback, evidence)
@@ -10405,6 +10406,179 @@ await okAsync('the oversize tier orders by a revision of the same stated episode
     assert.equal(res.ok, true, res.reason)
     assert.equal(res.item.infoHash, small.infoHash, `pack vs another release's v2: size decides, got ${res.item.title}`)
   }
+})
+
+await okAsync('the oversize near-smallest band: a slightly larger release with clearly better health, trust or curation beats the smallest', async () => {
+  // The user's rule: when nothing fits, take the smallest healthy release above the size —
+  // or a slightly larger one our own measurements rank clearly better. "Slightly" is
+  // OVERSIZE_NEAR_SMALLEST_RATIO of the smallest live release, per episode.
+  const { OVERSIZE_NEAR_SMALLEST_RATIO } = await import('./pick.js')
+  assert.equal(OVERSIZE_NEAR_SMALLEST_RATIO, 1.25)
+  const MB = 1000 * 1000
+  const target = tgt({ nextEpisode: 4, latestAired: 12, titles: ['Some Show'] })
+  const cfg = settings({ autoGrabSize: 'standard', groups: [], allowUntrustedDownloads: true })
+  const smallest = nyaa({ title: '[Small] Some Show - 04 [1080p]', infoHash: 'a'.repeat(40), seeders: 7, size: 1600 * MB })
+  const cases = [
+    ['far more seeders', nyaa({ title: '[Swarm] Some Show - 04 [1080p]', infoHash: 'b'.repeat(40), seeders: 300, size: 1900 * MB })],
+    ['trusted over untrusted', nyaa({ title: '[Trust] Some Show - 04 [1080p]', infoHash: 'c'.repeat(40), seeders: 7, size: 1900 * MB, trusted: true })],
+    ['SeaDex-best', nyaa({ title: '[Curated] Some Show - 04 [1080p]', infoHash: 'd'.repeat(40), seeders: 7, size: 1900 * MB, seadex: true, seadexBest: true })],
+    // The band is inclusive: exactly 1.25x is still "slightly larger".
+    ['the band edge', nyaa({ title: '[Edge] Some Show - 04 [1080p]', infoHash: 'e'.repeat(40), seeders: 300, size: 2000 * MB })]
+  ]
+  for (const [name, better] of cases) {
+    const small = name === 'trusted over untrusted' ? { ...smallest, trusted: false } : smallest
+    for (const pool of [[small, better], [better, small]]) {
+      const res = await pickAcceptableRelease(pool.map(row => ({ ...row })), target, cfg, {})
+      assert.equal(res.ok, true, `${name}: ${res.reason}`)
+      assert.equal(res.item.infoHash, better.infoHash, `${name}: the clearly better near-smallest release must win, got ${res.item.title}`)
+      const bpe = Number(better.size)
+      const evidence = { ceiling: 'standard', overCeiling: 2, band: res.pick.sizeFallback.band, bytesPerEpisode: bpe, episodesCovered: 1,
+        ceilingBytesPerEpisode: 1500 * MB, smallestBytesPerEpisode: 1600 * MB, nearSmallestRatio: 1.25,
+        chosenRatioToSmallest: Math.round(bpe / (1600 * MB) * 1000) / 1000 }
+      assert.deepEqual(res.pick.sizeFallback, evidence, name)
+      assert.deepEqual(res.pick.winner.sizeFallback, evidence, name)
+      assert.deepEqual(res.event.sizeFallback, evidence, name)
+    }
+  }
+  // Control: when the larger row is not clearly better, the band changes nothing — the
+  // comparator ties on health and quality, and the smaller release is taken.
+  // A few more raw seeders inside the same health bucket is not "clearly better" either:
+  // the raw-count tie-break ranks below size inside the band.
+  const peer = nyaa({ title: '[Peer] Some Show - 04 [1080p]', infoHash: 'f'.repeat(40), seeders: 15, size: 1900 * MB })
+  for (const pool of [[smallest, peer], [peer, smallest]]) {
+    const res = await pickAcceptableRelease(pool.map(row => ({ ...row })), target, cfg, {})
+    assert.equal(res.item.infoHash, smallest.infoHash, `an equal peer inside the band never beats the smaller release, got ${res.item.title}`)
+    assert.equal(res.pick.sizeFallback.chosenRatioToSmallest, 1)
+  }
+})
+
+await okAsync('the oversize near-smallest band: a healthy release above 1.25x never beats a live smallest', async () => {
+  const MB = 1000 * 1000
+  const target = tgt({ nextEpisode: 4, latestAired: 12, titles: ['Some Show'] })
+  const cfg = settings({ autoGrabSize: 'standard', groups: [], allowUntrustedDownloads: true })
+  const smallest = nyaa({ title: '[Small] Some Show - 04 [1080p]', infoHash: 'a'.repeat(40), seeders: 7, size: 1600 * MB, trusted: false })
+  const far = nyaa({ title: '[Far] Some Show - 04 [BD 1080p FLAC]', infoHash: 'b'.repeat(40), seeders: 900, size: 2010 * MB,
+    trusted: true, seadex: true, seadexBest: true })
+  for (const pool of [[smallest, far], [far, smallest]]) {
+    const res = await pickAcceptableRelease(pool.map(row => ({ ...row })), target, cfg, {})
+    assert.equal(res.ok, true, res.reason)
+    assert.equal(res.item.infoHash, smallest.infoHash, `just past the band, size decides again, got ${res.item.title}`)
+    assert.equal(res.pick.sizeFallback.smallestBytesPerEpisode, 1600 * MB)
+    assert.equal(res.pick.sizeFallback.chosenRatioToSmallest, 1)
+  }
+  // Rows above the band follow smallest first, behind every row in it.
+  const mid = nyaa({ title: '[Mid] Some Show - 04 [1080p]', infoHash: 'c'.repeat(40), seeders: 50, size: 2500 * MB })
+  const res = await pickAcceptableRelease([far, mid, smallest].map(row => ({ ...row })), target, cfg, {})
+  assert.deepEqual(res.pick.ranked.map(row => row.hash), [smallest.infoHash, far.infoHash, mid.infoHash])
+})
+
+await okAsync('the oversize near-smallest band: a dead or below-floor smallest neither wins nor anchors the band', async () => {
+  const MB = 1000 * 1000
+  const target = tgt({ nextEpisode: 4, latestAired: 12, titles: ['Some Show'] })
+  const cfg = settings({ autoGrabSize: 'standard', groups: [], allowUntrustedDownloads: true })
+  const live = nyaa({ title: '[Live] Some Show - 04 [1080p]', infoHash: 'b'.repeat(40), seeders: 40, size: 3000 * MB })
+  const larger = nyaa({ title: '[Larger] Some Show - 04 [1080p]', infoHash: 'c'.repeat(40), seeders: 500, size: 3600 * MB })
+  for (const [name, smallest] of [
+    ['measured dead', nyaa({ title: '[Dead] Some Show - 04 [1080p]', infoHash: 'a'.repeat(40), seeders: 0, size: 1600 * MB })],
+    ['below the seeder floor', nyaa({ title: '[Thin] Some Show - 04 [1080p]', infoHash: 'a'.repeat(40), seeders: 3, size: 1600 * MB })]
+  ]) {
+    for (const pool of [[smallest, live, larger], [larger, live, smallest]]) {
+      const res = await pickAcceptableRelease(pool.map(row => ({ ...row })), target, cfg, {})
+      assert.equal(res.ok, true, `${name}: ${res.reason}`)
+      // The band is anchored on the smallest *surviving* release: 3600 MB is 1.2x of it.
+      assert.equal(res.item.infoHash, larger.infoHash, `${name}: got ${res.item.title}`)
+      assert.equal(res.pick.sizeFallback.smallestBytesPerEpisode, 3000 * MB, name)
+      assert.equal(res.pick.sizeFallback.chosenRatioToSmallest, 1.2, name)
+      assert.ok(res.pick.ranked.every(row => row.hash !== smallest.infoHash), `${name}: never ranked`)
+    }
+  }
+  // A smallest release measured dead by the tracker scrape is dropped the same way.
+  const { fetchSeederScrape } = await import('./seederScrape.js')
+  const hDead = '31'.repeat(20)
+  const hLive = '32'.repeat(20)
+  const counts = { [hDead]: 0, [hLive]: 14 }
+  const body = rows => Buffer.concat([Buffer.from('d5:filesd'), ...rows.flatMap(([hash, count]) => [
+    Buffer.from('20:'), Buffer.from(hash, 'hex'), Buffer.from(`d8:completei${count}ee`)
+  ]), Buffer.from('ee')])
+  const scrapeSeeders = async hashes => fetchSeederScrape(hashes, { fetchImpl: async url => {
+    const response = new Response(body(hashes.map(hash => [hash, counts[hash]])))
+    Object.defineProperty(response, 'url', { value: url })
+    return response
+  } })
+  const scrapedDead = nyaa({ title: '[Dead] Some Show - 04 [1080p]', infoHash: hDead, seeders: null, size: 1600 * MB, host: 'nyaa' })
+  const scrapedLive = nyaa({ title: '[Live] Some Show - 04 [1080p]', infoHash: hLive, seeders: null, size: 3000 * MB, host: 'nyaa' })
+  for (const pool of [[scrapedDead, scrapedLive], [scrapedLive, scrapedDead]]) {
+    const res = await pickAcceptableRelease(pool.map(row => ({ ...row })), target, cfg, { scrapeSeeders })
+    assert.equal(res.ok, true, res.reason)
+    assert.equal(res.item.infoHash, hLive)
+    assert.equal(res.pick.sizeFallback.smallestBytesPerEpisode, 3000 * MB)
+    assert.ok(res.skips.some(row => row.hash === hDead && row.reason === 'no_seeders'))
+  }
+  // Every oversized row dead: nothing is taken.
+  const allDead = await pickAcceptableRelease([{ ...scrapedDead }, { ...live, seeders: 0 }], target, cfg, { scrapeSeeders })
+  assert.equal(allDead.ok, false)
+  assert.equal(allDead.reason, 'no_seeders')
+})
+
+await okAsync('the oversize near-smallest band never lifts a wrong-season, sibling or locked-out row', async () => {
+  // Season 2 numbered absolutely: `S01E16` resolves but names season 1. A smaller, far
+  // healthier wrong-season row must neither lead nor narrow the right season's band.
+  const MB = 1000 * 1000
+  const s2 = tgt({ anilistId: 910003, format: 'TV', nextEpisode: 4, latestAired: 12, episodes: 12, duration: 24, seasonHint: 2,
+    titles: ['Some Show Season 2', 'Some Show 2nd Season'], rawSearchTitles: ['Some Show Season 2'],
+    searchQueries: ['Some Show Season 2'], displayTitle: 'Some Show Season 2', year: 2021, absoluteEpisode: 16 })
+  const cfg = settings({ autoGrabSize: 'standard', groups: [], allowUntrustedDownloads: true })
+  const right = nyaa({ title: '[Right] Some Show S02E04 [1080p]', infoHash: 'r'.repeat(40), seeders: 8, size: 5000 * MB })
+  const rightHealthy = nyaa({ title: '[Other] Some Show S02E04 [1080p]', infoHash: 's'.repeat(40), seeders: 400, size: 6000 * MB })
+  const wrong = nyaa({ title: '[Wrong] Some Show S01E16 [1080p]', infoHash: 'w'.repeat(40), seeders: 900, size: 4100 * MB,
+    seadex: true, seadexBest: true })
+  for (const pool of [[wrong, right, rightHealthy], [rightHealthy, right, wrong], [right, wrong, rightHealthy]]) {
+    const res = await pickAcceptableRelease(pool.map(row => ({ ...row })), s2, cfg, {})
+    assert.equal(res.ok, true, res.reason)
+    // 6000 is 1.2x the right season's smallest (5000), not 1.46x the wrong season's 4100.
+    assert.equal(res.item.infoHash, rightHealthy.infoHash, `got ${res.item.title}`)
+    assert.equal(res.pick.sizeFallback.smallestBytesPerEpisode, 5000 * MB)
+    assert.equal(res.pick.ranked[res.pick.ranked.length - 1].hash, wrong.infoHash, 'the wrong season trails')
+  }
+  // The season run lock stays above health: a far healthier other-group row inside the band
+  // does not break it.
+  const locked = tgt({ nextEpisode: 4, latestAired: 12, titles: ['Some Show'], preferredGroup: 'Keep' })
+  const keep = nyaa({ title: '[Keep] Some Show - 04 [1080p]', infoHash: 'k'.repeat(40), seeders: 8, size: 2000 * MB })
+  const other = nyaa({ title: '[Other] Some Show - 04 [1080p]', infoHash: 'o'.repeat(40), seeders: 600, size: 1900 * MB,
+    seadex: true, seadexBest: true })
+  for (const pool of [[other, keep], [keep, other]]) {
+    const res = await pickAcceptableRelease(pool.map(row => ({ ...row })), locked, cfg, {})
+    assert.equal(res.item.infoHash, keep.infoHash, `the run lock outranks health, got ${res.item.title}`)
+    assert.equal(res.pick.sizeFallback.smallestBytesPerEpisode, 2000 * MB, 'the lock class anchors its own band')
+  }
+  // A group's revised-away copy stays behind its replacement even when far healthier.
+  const plain = tgt({ nextEpisode: 4, latestAired: 12, titles: ['Some Show'] })
+  const v1 = nyaa({ title: '[Grp] Some Show - 04 [1080p]', infoHash: '1'.repeat(40), seeders: 900, size: 2000 * MB })
+  const v2 = nyaa({ title: '[Grp] Some Show - 04v2 [1080p]', infoHash: '2'.repeat(40), seeders: 8, size: 2100 * MB })
+  for (const pool of [[v1, v2], [v2, v1]]) {
+    const res = await pickAcceptableRelease(pool.map(row => ({ ...row })), plain, cfg, {})
+    assert.equal(res.item.infoHash, v2.infoHash, `v2 replaces v1, got ${res.item.title}`)
+    assert.equal(res.pick.sizeFallback.smallestBytesPerEpisode, 2100 * MB, 'a revised-away copy does not anchor the band')
+  }
+})
+
+await okAsync('the oversize near-smallest band breaks every tie deterministically', async () => {
+  const MB = 1000 * 1000
+  const target = tgt({ nextEpisode: 4, latestAired: 12, titles: ['Some Show'] })
+  const cfg = settings({ autoGrabSize: 'standard', groups: [], allowUntrustedDownloads: true })
+  const rows = [
+    nyaa({ title: '[Alpha] Some Show - 04 [1080p]', infoHash: 'c'.repeat(40), seeders: 30, size: 1800 * MB }),
+    nyaa({ title: '[Beta] Some Show - 04 [1080p]', infoHash: 'a'.repeat(40), seeders: 30, size: 1800 * MB }),
+    nyaa({ title: '[Gamma] Some Show - 04 [1080p]', infoHash: 'b'.repeat(40), seeders: 30, size: 1700 * MB })
+  ]
+  const orders = [[0, 1, 2], [2, 1, 0], [1, 0, 2], [1, 2, 0], [0, 2, 1], [2, 0, 1]]
+  const seen = new Set()
+  for (const order of orders) {
+    const res = await pickAcceptableRelease(order.map(i => ({ ...rows[i] })), target, cfg, {})
+    seen.add(res.pick.ranked.map(row => row.hash).join(','))
+    assert.equal(res.item.infoHash, 'b'.repeat(40), 'an unsplittable near-band tie goes to the smaller release')
+  }
+  assert.deepEqual([...seen], [['b', 'a', 'c'].map(c => c.repeat(40)).join(',')], 'one order, whatever the arrival order')
 })
 
 await okAsync('AutoGrab refuses a raw disc dump even when it scores first', async () => {

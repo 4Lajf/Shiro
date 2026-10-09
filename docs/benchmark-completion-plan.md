@@ -184,7 +184,11 @@ already available and 300 with one to five missing raw manifests.
 The user has since decided the size policy: `standard` stays the preference,
 but when no in-band release survives (none exists, or every in-band row
 scrapes dead) AutoGrab takes the smallest oversized torrent by bytes per
-episode that passes every identity and policy check. NZB rows are never
+episode that passes every identity and policy check — or, among rows within
+1.25x of that smallest live release (the near-smallest band), the one the
+shared comparator ranks best on seed health, trust, SeaDex and encode quality.
+Rows above the band follow smallest first; dead and below-floor rows are gone
+before the band is measured, and identity still ranks above it. NZB rows are never
 eligible above the ceiling. This ships as `verified-selection-v7` under the
 runner profile `all_content_verified_selection_v8`; v2–v7 probes still replay
 with the strict refusal (`oversizeFallback:false`), as do `hasAcceptableRelease`

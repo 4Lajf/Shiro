@@ -410,7 +410,24 @@ function extrasEntryIdentityRank (candidate, target) {
   return aliases.includes(releaseKey) ? 0 : 1
 }
 
-export function compareSortPrelude (a, b, opts = {}) {
+/**
+ * The identity half of the prelude: the terms that say whether a row answers *this* request
+ * at all, or answers the request the user already committed to — liveness, a season the
+ * target did not ask for, an extras bundle versus the exact entry release, the chosen
+ * resolution, and the season's run lock (`lastPlayedGroup`).
+ *
+ * Split out of `compareSortPrelude` so AutoGrab's oversized tier can partition its pool on
+ * exactly these terms before it measures the near-smallest band (`markOversizeNearSmallest`
+ * in the picker): the band is a judgement about size and health among rows identity cannot
+ * separate, never a way for a better-seeded wrong-season row to lead. Every term is a per-row
+ * key, so equality here is an equivalence and the full prelude stays transitive.
+ *
+ * @param {any} a
+ * @param {any} b
+ * @param {{ settings?: any, target?: any, lastPlayedGroup?: string }} [opts]
+ * @returns {number}
+ */
+export function compareIdentityPrelude (a, b, opts = {}) {
   // Playable / seeded first — then the same Sum shown in CTRL+ALT
   const alive = aliveRank(b) - aliveRank(a)
   if (alive) return alive
@@ -478,6 +495,13 @@ export function compareSortPrelude (a, b, opts = {}) {
     if (la !== lb) return lb - la
   }
 
+  return 0
+}
+
+export function compareSortPrelude (a, b, opts = {}) {
+  const identity = compareIdentityPrelude(a, b, opts)
+  if (identity) return identity
+
   /**
    * Download-size preference — above SeaDex, only when the caller set one.
    *
@@ -487,8 +511,9 @@ export function compareSortPrelude (a, b, opts = {}) {
    *
    * This is only the ranking half. The picker (`pick.js`) does the tiering: it takes from
    * rows at or under the ceiling first, and only when none survive does it fall back to the
-   * oversized rows, passing `oversizeSmallestFirst` so those order by bytes per episode
-   * below. Two rules by design: closest-to-ceiling within the band, least-overshoot above.
+   * oversized rows, passing `oversizeSmallestFirst` so those order by the near-smallest band
+   * and then bytes per episode below. Two rules by design: closest-to-ceiling within the
+   * band; above it, least overshoot among releases that will download well.
    *
    * Sits below resolution and last-played group (things the user stated about *this*
    * show/season) and above curation (a stranger's quality pick that ignores download size).
@@ -540,15 +565,12 @@ export function compareSortPrelude (a, b, opts = {}) {
     }
     const ra = rank(bandA)
     const rb = rank(bandB)
-    if (ra !== rb) return ra - rb
 
     /**
      * AutoGrab's oversized tier only (`oversizeSmallestFirst`): both rows measured above the
-     * ceiling because nothing in band survived, and the picker takes the release that
-     * overshoots least. Bands are too coarse for that (every such row is `huge`), so order
-     * by exact bytes per episode — here, at the size preference's own height, so identity,
-     * resolution and the last-played group above still decide first. Placed above them, a
-     * slightly smaller release from another group broke the season's run lock.
+     * ceiling because nothing in band survived. Here, at the size preference's own height, so
+     * identity, resolution and the last-played group above still decide first. Placed above
+     * them, a slightly smaller release from another group broke the season's run lock.
      *
      * A row its own group has revised goes behind every other row first: a group's `- 04` is
      * the copy its `- 04v2` replaced, and being a few MB smaller is no reason to download
@@ -556,15 +578,37 @@ export function compareSortPrelude (a, b, opts = {}) {
      * *stated* episode), not the pool-level `superseded` mark, which keys every row of a
      * group on one episode — so a `v2` of anything marks its OVA bundle or season pack too.
      * As a hard key that reordered unrelated works on retained evidence (a Specials entry
-     * went from the group's OVA bundle to a 60 GB TV batch). Both are per-row keys within
-     * one rank, so the order stays transitive.
+     * went from the group's OVA bundle to a 60 GB TV batch).
+     *
+     * Then the near-smallest band (`oversizeNearSmallest`, stamped per row by the picker's
+     * `markOversizeNearSmallest`): rows within OVERSIZE_NEAR_SMALLEST_RATIO of the smallest
+     * live, identity-equal oversized release lead, and *among them* size gives way to the rest
+     * of the comparator — SeaDex, the pinned group, then the score with seed health, trust and
+     * encode quality. A 1.6 GB release with seven seeders is a worse answer to "the smallest
+     * thing above my size" than a 1.8 GB one with three hundred: the user has already accepted
+     * an overshoot, and a few percent more of it buys a download that actually finishes. Rows
+     * above the band follow, smallest first, so health never buys an arbitrarily large file.
+     * Bands are too coarse for any of this (every such row is usually `huge`), so the band rank
+     * itself is skipped here and exact bytes per episode decide outside the near band.
+     *
+     * A row the picker did not mark is outside the band, which degrades to the plain
+     * smallest-first order. All are per-row keys within one rank, so the order stays
+     * transitive.
      */
-    if (opts.oversizeSmallestFirst && ra > SIZE_BAND_NAMES.length) {
+    const overflow = SIZE_BAND_NAMES.length
+    if (opts.oversizeSmallestFirst && ra > overflow && rb > overflow) {
       const sa = a?.revisedAway === true ? 1 : 0
       const sb = b?.revisedAway === true ? 1 : 0
       if (sa !== sb) return sa - sb
-      const bytes = bytesPerEpisode(a) - bytesPerEpisode(b)
-      if (bytes) return bytes
+      const na = a?.oversizeNearSmallest === true ? 0 : 1
+      const nb = b?.oversizeNearSmallest === true ? 0 : 1
+      if (na !== nb) return na - nb
+      if (na) {
+        const bytes = bytesPerEpisode(a) - bytesPerEpisode(b)
+        if (bytes) return bytes
+      }
+    } else if (ra !== rb) {
+      return ra - rb
     }
   }
 
@@ -647,6 +691,15 @@ export function compareWithSortEngine (a, b, opts = {}) {
 
   let sa = computeRankScore(a, scoreOpts)
   let sb = computeRankScore(b, scoreOpts)
+  // AutoGrab's oversized near-smallest band: the band has already judged size — every row in
+  // it overshoots the ceiling by about as much as the smallest live release — so the
+  // size-efficiency term must not argue it again. Left in, its 1.8 / 3 GiB step boundaries
+  // decided between a 7-seed 1.6 GB release and a 300-seed 2 GB one, which is raw size by
+  // another name. Both rows in the band or neither, so the order stays transitive.
+  if (opts.oversizeSmallestFirst && a?.oversizeNearSmallest === true && b?.oversizeNearSmallest === true) {
+    sa -= sizeEfficiencyPoints(a, engine.weights, opts.target)
+    sb -= sizeEfficiencyPoints(b, engine.weights, opts.target)
+  }
   // Usenet has no swarm, so seed health cannot be compared across delivery kinds — the
   // same reason `seedersDelta` refuses to. Netting it out keeps equal-quality rows tied,
   // which is what lets the caller's delivery preference decide instead of a number that
@@ -683,6 +736,14 @@ export function compareWithSortEngine (a, b, opts = {}) {
     }
   }
   if (sb !== sa) return sb - sa
+
+  // Near-smallest band, scores equal: nothing measured makes the larger release *clearly*
+  // better, so the smaller one is taken. The tie-breaks below (a newer upload, a few more raw
+  // seeders inside one health bucket) are not reasons to download a bigger file.
+  if (opts.oversizeSmallestFirst && a?.oversizeNearSmallest === true && b?.oversizeNearSmallest === true) {
+    const bytes = bytesPerEpisode(a) - bytesPerEpisode(b)
+    if (bytes) return bytes
+  }
 
   // Same group only. Across groups a revision number is one group's private history and
   // must not decide the order; within a group it is the remaining signal once scores tie,

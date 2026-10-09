@@ -2,8 +2,11 @@ import { pickAcceptableRelease } from './pick.js'
 import { seederAvailability } from './seederScrape.js'
 import { deliveryAttemptFamily } from './variety.js'
 
-// v7: the picker it drives may now take the smallest release above the size ceiling when
-// nothing in band survives, so attempts can carry sizeFallback. Once an in-band attempt ends
+// v7: the picker it drives may now take a release above the size ceiling when nothing in
+// band survives — the smallest live one, or one within 1.25x of it with clearly better health
+// or quality (the near-smallest band, see markOversizeNearSmallest in pick.js) — so attempts
+// can carry sizeFallback. Each re-pick re-measures that band over the rows still alive, so a
+// release the walk measured dead is never re-picked and never anchors the band. Once an in-band attempt ends
 // in anything but a proven-unusable outcome (see IN_BAND_UNUSABLE_REASONS), re-picks run
 // with the strict ceiling. So do they when the pool holds an in-band row this walk can never
 // deliver (an NZB, or a torrent without a v1 infoHash) that the picker still accepts

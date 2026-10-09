@@ -12,7 +12,7 @@ import { parseEpisodeField } from './episodeField.js'
 import { preferenceRank, compareReleaseCandidates, aliveRank, toRankCandidate, markSupersededVersions } from './rankCandidates.js'
 import { matchesPreferredResolution, resolutionLadder } from './releaseQuality.js'
 import { sizeBand, sizeBandCeilingBytes, bytesPerEpisode, episodeMinutesForSize, SIZE_BAND_NAMES, isIdentifiable, deliveryAttemptFamily } from './variety.js'
-import { sortEngineFromSettings, enrichResultScores, detectReleaseVersion } from './sortEngine.js'
+import { sortEngineFromSettings, enrichResultScores, detectReleaseVersion, compareIdentityPrelude } from './sortEngine.js'
 import { usenetDownloadReady } from './usenetReady.js'
 import { hydrateCuratedUnknownSizes } from './curatedSize.js'
 import { mergeByHash } from './mergeByHash.js'
@@ -46,12 +46,22 @@ import { scrapeSeederCounts } from './hydrateSeeders.js'
  * @property {Array<{ title: string, group: string, seeders: number, trusted: boolean, seadex: boolean, kind: string, qualityScore: number, totalScore: number, ladderSection: string | null }>} [ranked]
  * @property {number} [deadOnly] how many matching releases were refused for having no seeders
  * @property {number} [overCeiling] how many matching releases measured above the size ceiling
- * @property {{ ceiling: string, overCeiling: number, band: string, bytesPerEpisode: number, episodesCovered: number, ceilingBytesPerEpisode: number | null }} [sizeFallback]
- *   set only when nothing at or under the ceiling survived and the smallest oversized release was taken
+ * @property {{ ceiling: string, overCeiling: number, band: string, bytesPerEpisode: number, episodesCovered: number, ceilingBytesPerEpisode: number | null, smallestBytesPerEpisode: number | null, nearSmallestRatio: number, chosenRatioToSmallest: number | null }} [sizeFallback]
+ *   set only when nothing at or under the ceiling survived and an oversized release was taken:
+ *   the smallest healthy one, or one at most `nearSmallestRatio` times its size with clearly
+ *   better health or quality. `smallestBytesPerEpisode` is that smallest live release's size
+ *   among rows identity could not separate from the winner; `chosenRatioToSmallest` is the
+ *   winner's size over it (1 when the smallest itself was taken).
  */
 
 /** How many runners-up to carry in the explain payload — enough to see the near-misses. */
 const RANKED_EXPLAIN_ROWS = 8
+
+/**
+ * How far above the smallest live oversized release AutoGrab's oversized tier still lets
+ * health and quality decide. See `markOversizeNearSmallest`.
+ */
+export const OVERSIZE_NEAR_SMALLEST_RATIO = 1.25
 
 /**
  * Foreign / RAW rows that still resolve to this target.
@@ -140,7 +150,7 @@ export async function hasAcceptableRelease (items, target, settings = getSeasona
     })
     if (!verdict.ok) continue
     // Deliberately strict: a measured-oversize row never ends discovery, even though the
-    // final picker may later fall back to the smallest oversized release. Stopping here would
+    // final picker may later fall back to the oversized tier. Stopping here would
     // skip the later waves that might still carry an in-band copy.
     if (settings.autoGrabSize && SIZE_BAND_NAMES.includes(settings.autoGrabSize)) {
       const candidate = toRankCandidate(item, parsedForFilter, { target, originalParsed: parsed })
@@ -464,9 +474,19 @@ async function pickRelease (items, target, settings, ledger, seederScrapes) {
    *
    * So the pool is split. Rows at or under the ceiling (and `unknown`) form the first tier.
    * Only when that tier yields nothing alive — none exists, or every in-band row scrapes
-   * dead — does the second tier run: the oversized rows, taken **smallest per episode
-   * first**. A stated size is a preference, not a reason to download nothing; when it cannot
-   * be met, the release that overshoots it least is the one that honours it best.
+   * dead — does the second tier run: the oversized rows, taken **smallest healthy release
+   * first, or a slightly larger one with clearly better health or quality**. A stated size
+   * is a preference, not a reason to download nothing; when it cannot be met, a release that
+   * overshoots it least is the one that honours it best — provided it will actually finish.
+   *
+   * Health inside the second tier is the same machinery as in the first: rows measured dead
+   * are gone before the tiers are built, unmeasured ones are scraped per tier and dropped on
+   * a zero, and the 6-seeder floor below runs on the tier that survived. Only then is the
+   * near-smallest band measured (`markOversizeNearSmallest`): rows within
+   * OVERSIZE_NEAR_SMALLEST_RATIO of the smallest survivor rank by the shared comparator
+   * (seed health, trust, SeaDex, encode quality) instead of raw size; rows above it follow,
+   * smallest first. A dead or below-floor smallest release therefore neither wins nor sets
+   * the band.
    *
    * Deliberate limits:
    *
@@ -659,6 +679,12 @@ async function pickRelease (items, target, settings, ledger, seederScrapes) {
     accepted.push(...preferredLive)
   }
 
+  // Oversized tier only, and only over the rows that survived every liveness gate above,
+  // so the band is anchored on a release that can actually be downloaded.
+  if (sizeFallbackUsed) {
+    markOversizeNearSmallest(accepted, { settings, target, lastPlayedGroup: groupPrefs.lastPlayedGroup })
+  }
+
   // The shared comparator decides, then delivery breaks a genuine tie.
   //
   // There used to be a resolution pre-sort here, ahead of the comparator. It was both
@@ -705,17 +731,23 @@ async function pickRelease (items, target, settings, ledger, seederScrapes) {
        */
       preferredSizeBand: settings.autoGrabSize || '',
       /**
-       * Oversized tier only: the release that overshoots the stated size least comes first.
-       * Every row here bands `huge` and ties on band, so without this the raw score would
-       * pick — and its answer is usually the biggest remux. The key sits at the size
-       * preference's own height in the prelude: identity, resolution and the last-played
-       * group (the season's run lock) still decide first, and a superseded revision never
-       * leads its replacement for being a few MB smaller.
+       * Oversized tier only: the near-smallest band first (`markOversizeNearSmallest`), ranked
+       * by the rest of this comparator, then everything larger, smallest first. Every row
+       * here bands `huge` and ties on band, so without this the raw score would pick — and
+       * its answer is usually the biggest remux. The key sits at the size preference's own
+       * height in the prelude: identity, resolution and the last-played group (the season's
+       * run lock) still decide first, and a superseded revision never leads its replacement
+       * for being a few MB smaller.
        */
       oversizeSmallestFirst: sizeFallbackUsed
     })
     if (cmp) return cmp
-    return compareDelivery(a.kind, b.kind, preferDelivery, a, b)
+    const delivery = compareDelivery(a.kind, b.kind, preferDelivery, a, b)
+    if (delivery || !sizeFallbackUsed) return delivery
+    // Oversized tier: a near-band tie the comparator cannot split goes to the smaller
+    // release, then to the hash, so the pick never depends on the order rows arrived in.
+    return (bytesPerEpisode(a) - bytesPerEpisode(b)) ||
+      compareText(String(a.item?.infoHash || '').toLowerCase(), String(b.item?.infoHash || '').toLowerCase())
   })
 
   /**
@@ -728,13 +760,14 @@ async function pickRelease (items, target, settings, ledger, seederScrapes) {
    * AutoGrab's job is one unattended download. After the gates above — merge, drop dead
    * swarms, size tier, resolution, scrape only if nothing counted survived, 6-seeder
    * floor — the shared sort engine is the same order the modal already computed (with the
-   * smallest-first key switched on at the size preference's height when the oversized tier
-   * is in use). The pick is that order's head, not section 3.
+   * near-smallest band and smallest-first key switched on at the size preference's height
+   * when the oversized tier is in use). The pick is that order's head, not section 3.
    */
   const best = accepted[0]
   const { item, parsed, resolved } = best
   // Only on a pick from the oversized tier, so an in-band pick is byte-identical to the
   // strict picker's and historical receipts replay unchanged.
+  const smallestBytesPerEpisode = sizeFallbackUsed ? best.oversizeSmallestBytesPerEpisode ?? null : null
   const sizeFallback = sizeFallbackUsed
     ? {
         ceiling: sizeCeiling,
@@ -742,7 +775,13 @@ async function pickRelease (items, target, settings, ledger, seederScrapes) {
         band: sizeBand(bytesPerEpisode(best), sizeMinutes),
         bytesPerEpisode: bytesPerEpisode(best),
         episodesCovered: best.episodesCovered,
-        ceilingBytesPerEpisode: sizeBandCeilingBytes(sizeCeiling, sizeMinutes)
+        ceilingBytesPerEpisode: sizeBandCeilingBytes(sizeCeiling, sizeMinutes),
+        // Why this one and not the smallest: the band it was judged in, and how far into it.
+        smallestBytesPerEpisode,
+        nearSmallestRatio: OVERSIZE_NEAR_SMALLEST_RATIO,
+        chosenRatioToSmallest: smallestBytesPerEpisode
+          ? Math.round(bytesPerEpisode(best) / smallestBytesPerEpisode * 1000) / 1000
+          : null
       }
     : null
   // The runners-up, not just the winner. "Why did it take that one?" is unanswerable from
@@ -817,7 +856,8 @@ async function pickRelease (items, target, settings, ledger, seederScrapes) {
       // traceable to a decision rather than looking like a bug.
       ...(resolutionFallback ? { resolutionFallback: true } : {}),
       // Same idea for size: nothing at or under the stated ceiling could be downloaded, so
-      // the smallest release above it was taken. Carries the measurement that justified it.
+      // the smallest healthy release above it — or a slightly larger, clearly healthier or
+      // better one — was taken. Carries the measurement that justified it.
       ...(sizeFallback ? { sizeFallback: { ...sizeFallback } } : {}),
       updatedAt: Date.now()
     }),
@@ -886,6 +926,60 @@ async function applyScrapedSeeders (accepted, preferredRes, sortEngine, scrape) 
     }
   }
   return receipts
+}
+
+/**
+ * The oversized tier's near-smallest band, stamped per row.
+ *
+ * "The smallest release above your size" is the right rule only between releases that will
+ * all download well. Taking a 1.60 GB release with seven seeders over a 1.75 GB one with
+ * three hundred, or over the SeaDex-best encode at 1.9 GB, honours the size preference by a
+ * few percent and pays for it with a download that crawls or a worse encode. So the smallest
+ * live survivor S anchors a band: every row with bytes per episode at most S * `ratio` is
+ * `oversizeNearSmallest`, and the comparator ranks those by health, trust, curation and
+ * quality instead of size. Rows above the band keep the smallest-first order, so a healthy
+ * release twice the size never beats a live smallest one.
+ *
+ * S is measured per identity class — rows `compareIdentityPrelude` cannot separate (season,
+ * extras identity, resolution, run lock) — because the comparator only ever compares sizes
+ * inside one class: a smaller wrong-season row must not narrow the band of the right one,
+ * and it cannot lead it whatever its band. A row its own group revised away does not anchor
+ * S either (it always sorts behind its class), unless the whole class is revised away.
+ *
+ * Callers run this only over rows that already survived the dead-row drop, the per-tier
+ * seeder scrape and the seeder floor, so S is always a release that can be downloaded.
+ * Every flag is a per-row key, so the comparator stays transitive.
+ *
+ * @param {any[]} rows
+ * @param {{ settings?: any, target?: any, lastPlayedGroup?: string }} identityOpts
+ * @param {number} [ratio]
+ */
+export function markOversizeNearSmallest (rows, identityOpts, ratio = OVERSIZE_NEAR_SMALLEST_RATIO) {
+  const ordered = rows.slice().sort((a, b) => compareIdentityPrelude(a, b, identityOpts))
+  /** @type {any[][]} */
+  const classes = []
+  for (const row of ordered) {
+    const current = classes[classes.length - 1]
+    if (current && compareIdentityPrelude(current[0], row, identityOpts) === 0) current.push(row)
+    else classes.push([row])
+  }
+  for (const members of classes) {
+    const unrevised = members.filter((c) => c.revisedAway !== true)
+    const sizes = (unrevised.length ? unrevised : members)
+      .map((c) => bytesPerEpisode(c))
+      .filter((n) => Number.isFinite(n) && n > 0)
+    const smallest = sizes.length ? Math.min(...sizes) : null
+    for (const c of members) {
+      const bytes = bytesPerEpisode(c)
+      c.oversizeSmallestBytesPerEpisode = smallest
+      c.oversizeNearSmallest = smallest != null && Number.isFinite(bytes) && bytes > 0 && bytes <= smallest * ratio
+    }
+  }
+}
+
+/** Plain code-unit order, for a tie-break that must not depend on locale. */
+function compareText (a, b) {
+  return a < b ? -1 : a > b ? 1 : 0
 }
 
 /**

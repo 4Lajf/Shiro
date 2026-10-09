@@ -27,14 +27,15 @@ assert.equal(await hasAcceptableRelease([small], target, settings), true)
 const fitting = item('[North] Cobalt Journey - 01 [1080p]', 1e9)
 assert.equal((await pickAcceptableRelease([fitting, small], target, settings)).item.infoHash, fitting.infoHash)
 // The strict refusal is the opt-out (discovery probes, historical replays); the default picker
-// falls back to the smallest oversized release, keeping the preferred-resolution rung first.
+// falls back to the oversized tier, keeping the preferred-resolution rung first.
 const strict = { oversizeFallback: false }
 const bothOver = [large, item('[South] Cobalt Journey - 01 [720p]', 2e9)]
 assert.equal((await pickAcceptableRelease(bothOver, target, settings, strict)).reason, 'over_size_band')
 const bothOverFallback = await pickAcceptableRelease(bothOver, target, settings)
 assert.equal(bothOverFallback.item.infoHash, large.infoHash, 'Equal oversize keeps the preferred-resolution rung first')
 assert.deepEqual(bothOverFallback.pick.sizeFallback, { ceiling: 'standard', overCeiling: 2, band: 'huge',
-  bytesPerEpisode: 2e9, episodesCovered: 1, ceilingBytesPerEpisode: 1.5e9 })
+  bytesPerEpisode: 2e9, episodesCovered: 1, ceilingBytesPerEpisode: 1.5e9,
+  smallestBytesPerEpisode: 2e9, nearSmallestRatio: 1.25, chosenRatioToSmallest: 1 })
 for (const title of ['Other Work - 01 [720p]', 'Cobalt Journey - 02 [720p]', 'Cobalt Journey S02E01 [720p]', 'Cobalt Journey NCOP [720p]']) {
   const wrong = item(title, 500e6)
   assert.equal((await pickAcceptableRelease([large, wrong], target, settings, strict)).ok, false, title)

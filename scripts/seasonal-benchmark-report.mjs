@@ -173,9 +173,12 @@ const VERIFIED_DELIVERY_PROFILES = Object.freeze({
   all_content_verified_selection_v5: { version: 'verified-selection-v4', maxAttempts: 6, seederScrapes: true },
   all_content_verified_selection_v6: { version: 'verified-selection-v5', maxAttempts: 6, seederScrapes: true, availabilityContinuation: true },
   all_content_verified_selection_v7: { version: 'verified-selection-v6', maxAttempts: 7, seederScrapes: true, availabilityContinuation: true },
-  // v8: the picker may take the smallest release above the size ceiling when nothing in band
-  // survives. Only this profile replays with that fallback; v2–v7 replay the strict refusal
-  // they were recorded under.
+  // v8: the picker may take a release above the size ceiling when nothing in band survives:
+  // the smallest live one, or one within 1.25x of it with clearly better health or quality
+  // (the near-smallest band). No recorded run used v8 before the band landed, so the name
+  // and version are unchanged; the replay runs the same picker and so reproduces the band.
+  // Only this profile replays with that fallback; v2–v7 replay the strict refusal they were
+  // recorded under.
   all_content_verified_selection_v8: { version: 'verified-selection-v7', maxAttempts: 7, seederScrapes: true, availabilityContinuation: true, oversizeFallback: true }
 })
 const profileOversizeFallback = profileVersion => VERIFIED_DELIVERY_PROFILES[profileVersion]?.oversizeFallback === true
