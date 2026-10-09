@@ -24,6 +24,7 @@ import { findDangerousTorrentFiles } from '../../torrentSafety.js'
 import { catalogReferenceTarget, readCatalogReference, readBaseSeriesMapping, ANIMETOSHO_CATALOG_REFERENCE_VERSION } from './catalogReference.js'
 import { episodesFromFileName } from '../../anime/episodeFromName.js'
 import { extrasParentTitles } from './baselineOrSearch.js'
+import { RELEASE_GROUP_KEYS } from './releaseGroupRegistry.js'
 
 // Only validated, exact-hash source evidence can grant these alias readings. A
 // serializable target flag cannot manufacture this privilege during report replay.
@@ -45,9 +46,9 @@ function bindNativeIdentity (originalTarget, resolvedTarget = originalTarget) {
   return target
 }
 
-export const BENCHMARK_VERIFIER_VERSION = 'strict-title-v19'
+export const BENCHMARK_VERIFIER_VERSION = 'strict-title-v20'
 /** Proof derived from the immutable `info` dictionary and its actual file list. */
-export const BENCHMARK_FILE_VERIFIER_VERSION = 'strict-file-v24'
+export const BENCHMARK_FILE_VERIFIER_VERSION = 'strict-file-v25'
 /** Raw `.torrent` evidence is retained so reports can re-derive the saved file manifest. */
 export const BENCHMARK_TORRENT_EVIDENCE_VERSION = 'torrent-evidence-v1'
 
@@ -304,14 +305,39 @@ function releaseIdentityKeyForTarget (releaseTitle, target) {
 }
 
 const TECHNICAL_BRACKET_TOKEN = /^(?:\d{3,4}p|\d{1,2}bit|\d+(?:\.\d+)?|bd|bdrip|bluray|web|webrip|webdl|dl|dvd|dvdrip|remux|complete|batch|collection|v\d+|x26[45]|h\.?(?:26[45])|hevc|av1|avc|aac|ac3|eac3|dts|flac|opus|mp3|dual|multi|multiple|audio|eng|english|jpn|japanese|ita|italian|spa|spanish|ger|german|fre|french|por|ara|rus|sub(?:title)?s?|subbed|dub(?:bed)?|lossless|hi10|hdr|dv|10bit|8bit|cc|uncensored|censored|proper|repack|fix|crc)$/i
+/**
+ * Release-copy vocabulary (strict-title-v20). These words say how a copy of a work was
+ * packaged, never which work it is: subtitle and language tags (`EngSub`, `Sub only`,
+ * `SOFTSUBS ENG`, `EN,JP`, `PT-BR`, `Sub Español & English`), censorship (`UNCEN`), the
+ * remaster edition (`Remaster`, `Remastered`, `HD`, `4K`), the `Weekly` cadence tag and a
+ * few more encode spellings (`ACC`, `QAAC`, `TrueHD`, `VP9`, `DVDR`, `R2JP`, `rerip`).
+ * A word such as `Anniversary` is deliberately absent: catalogued anniversary specials are
+ * separate works. A bracket naming a frozen relation (`… Remastered Edition`) is vetoed by
+ * `bracketMatchesRelatedTitle` before this grammar is consulted.
+ */
+const EDITION_BRACKET_TOKEN = /^(?:uncen|uncensor|weekly|remaster(?:ed|s)?|hd|fhd|uhd|4k|acc|qaac|truehd|vp9|mp4|mkv|dvdr|r[1-6](?:jp|us|uk|eu)?|rerip|encode[ds]?|rev\d|\d\.?\d?ch|tri|triple|soft|hard|softsubs?|hardsubs?|hardsubbed|softsubbed|en|jp|ja|pt|es|fr|de|ru|pl|chi|chs|cht|cn|esp|español|espanol|latino|castellano|portuguese|brazilian|russian|polish|chinese|arabic|vostfr|vf|us|uk)$/iu
+/** `[20th]` beside a full title: an anniversary-edition marker, not an installment number. */
+const ANNIVERSARY_ORDINAL_BRACKET = /^(?:[1-9][05])th$/i
 
-function isTechnicalBracketContent (value) {
+export function isTechnicalBracketContent (value) {
   const text = String(value || '').trim()
     // Scene separators may join technical tokens; retain decimal points such
     // as H.264 and 5.1 while separating H264.AAC or DVDRip.480p.
     .replace(/_/g, ' ')
     .replace(/\.(?=[A-Za-z])/g, ' ')
     .replace(/(?<=[A-Za-z])\.(?=\d{3,4}p\b)/gi, ' ')
+    // Joined subtitle/language spellings: EngSub, Eng-Subs, English Softsubs, Sub only.
+    .replace(/\b(?:Eng?|English)[\s-]?(?:Soft|Hard)?[\s-]?Sub(?:s|bed|titles?|titled)?\b/gi, 'eng sub')
+    .replace(/\b(subs?|subtitles?|subbed|raws?|dub(?:bed)?)\s+only\b/gi, '$1')
+    .replace(/\bPT[-\s]?BR\b/gi, 'por')
+    .replace(/\bDual[-\s]?Audio\b/gi, 'dual audio')
+    .replace(/\bOptional\s+(?=(?:dual|multi)\s+audio\b)/gi, ' ')
+    .replace(/\bMini[-\s]?Batch\b/gi, 'batch')
+    .replace(/\bX\.(26[45])\b/gi, 'x$1')
+    // Track multiplicity suffixes (`AC3x2`, `2.0x2`, `FLACx2`).
+    .replace(/\b(AAC|FLAC|OPUS|AC3|EAC3|DTS|TrueHD)x\d\b/gi, '$1')
+    .replace(/\b(\d\.\d)x\d\b/g, '$1')
+    .replace(/\b\d{2,3}\s*fps\b/gi, ' ')
     // Exact distribution metadata, not arbitrary text containing a service name.
     // Keep the plus in Disney+ meaningful: plain Disney can name a collection.
     .replace(/\bDisney\+(?=$|[\s,;])/gi, 'dsnp')
@@ -342,13 +368,15 @@ function isTechnicalBracketContent (value) {
   // to neither show nor season, so treating it as a hidden work title made a manifest's
   // exact `Show S01E01` path needlessly ambiguous.
   if (/^[a-f0-9]{8}$/i.test(text)) return true
+  if (ANNIVERSARY_ORDINAL_BRACKET.test(text)) return true
   const tokens = text.match(/[\p{L}\p{N}.]+/gu) || []
-  const serviceToken = /^(?:DSNP|SHAHID|Netflix|NF|AMZN|CR|Hulu|Funimation)$/i
+  const serviceToken = /^(?:DSNP|SHAHID|Netflix|NF|AMZN|CR|Hulu|Funimation|YT)$/i
   // A distributor name alone can be identity-bearing. Require accompanying
   // resolution/source/codec evidence before treating it as technical metadata.
   if (tokens.some(token => serviceToken.test(token)) && !tokens.some(token =>
     /^(?:\d{3,4}p|web|webdl|webrip|bd|bdrip|bluray|hevc|avc|av1|x26[45]|aac|flac)$/i.test(token))) return false
   return tokens.length > 0 && tokens.every((token) => TECHNICAL_BRACKET_TOKEN.test(token) ||
+    EDITION_BRACKET_TOKEN.test(token) ||
     serviceToken.test(token) || /^\d{3,4}x\d{3,4}$/i.test(token) || /^jap$/i.test(token))
 }
 
@@ -359,7 +387,7 @@ function isMixedPackageContents (value) {
 }
 
 /** A leading group bracket must not hide an explicit alternate-work marker. */
-function bracketNamesSeparateWork (value) {
+export function bracketNamesSeparateWork (value) {
   return /\b(?:ova|oad|ona|specials?|side[\s-]*story|spin[\s-]*off|gaiden|recap|movie|film|remakes?|reboots?|reimagining|reimagined)\b/i.test(String(value || '')) ||
     /\b(?:part|cour)\s*\d{1,2}\b/i.test(String(value || ''))
 }
@@ -427,6 +455,60 @@ function bracketMatchesRelatedTitle (value, target) {
 }
 
 /**
+ * The target's own format word is a kind marker, not a second work title: `[OVA]` on an
+ * OVA target and `[Movie]` on a MOVIE target. Every other format keeps the marker as an
+ * identity claim (`[OVA]` on TV, `[Movie]` on an OVA or ONA), and the extra-identity and
+ * movie/extra conflicts are still evaluated independently.
+ */
+function targetOwnFormatMarker (value, target) {
+  const format = String(target?.format || '').toUpperCase()
+  const text = String(value || '').trim()
+  if (format === 'OVA') return /^(?:ova|oad|oav)$/i.test(text)
+  if (format === 'MOVIE') return /^(?:the\s+)?(?:movie|film)$/i.test(text)
+  return false
+}
+
+/**
+ * Tracker packaging such as `ep. 1-2 of 2` (also `ep.1-3 of 3`, `ep 1 of 1`, `ep. 1-2 of ?`,
+ * `Ep.1-2`) states which local episodes a torrent holds. It is neutral only when it agrees
+ * with every independent fact available: a stated total equals the target's frozen episode
+ * count, the range covers a wanted episode, and, once the immutable manifest is known, its
+ * video-file count equals the stated range. Any disagreement keeps it as unexplained text.
+ */
+function consistentEpisodePackaging (value, target, opts = {}) {
+  const match = /^(?:ep|eps|episodes?)\.?\s*(\d{1,4})(?:\s*[-~–—]\s*(\d{1,4}))?(?:\s*of\s*(\d{1,4}|\?))?$/i.exec(String(value || '').trim())
+  if (!match || (match[3] == null && !/^eps?\./i.test(value.trim()))) return false
+  const lo = Number(match[1])
+  const hi = Number(match[2] ?? match[1])
+  const total = match[3] == null || match[3] === '?' ? null : Number(match[3])
+  if (!(lo >= 1 && hi >= lo && (total == null || hi <= total))) return false
+  const episodes = Number(target?.episodes)
+  if (total != null && Number.isInteger(episodes) && episodes > 0 && total !== episodes) return false
+  const allowed = allowedSearchEpisodes(target).filter(episode => Number.isFinite(episode) && episode > 0)
+  if (allowed.length && !allowed.some(episode => episode >= lo && episode <= hi)) return false
+  if (Number.isInteger(opts.manifestVideoFileCount) && opts.manifestVideoFileCount !== hi - lo + 1) return false
+  return true
+}
+
+const RELEASE_GROUP_KEY_SET = new Set(RELEASE_GROUP_KEYS)
+const BRACKET_RUN = /^(?:[\s_.\-–—]*(?:\[[^\]]*\]|\([^)]*\)))*[\s_.\-–—]*$/u
+
+/**
+ * A corpus-witnessed release group (`releaseGroupRegistry.js`): the folded bracket was the
+ * leading group bracket in at least three works' retained candidate pools and equals no
+ * catalog alias or alias word of any work. It is neutral only in a group slot: within the
+ * bracket run before the title or the bracket run after it. A registry key never overrides
+ * a target-owned, related-title or separate-work reading, which are decided earlier.
+ */
+function corpusWitnessedReleaseGroup (key, line, match) {
+  if (!RELEASE_GROUP_KEY_SET.has(key)) return false
+  const before = line.slice(0, match.index)
+  const after = line.slice(match.index + match[0].length)
+    .replace(/\.(?:mkv|mp4|m4v|avi|mov|webm|m2ts|mts|ts|wmv|ogv)$/i, '')
+  return BRACKET_RUN.test(before) || BRACKET_RUN.test(after)
+}
+
+/**
  * `stripReleaseNoise` correctly removes groups and technical brackets for matching, but that
  * means `[Side Story]` can disappear and leave a parent title looking exact. Retain a narrow
  * verifier-only guard for nontechnical bracket/parenthesis content the target does not own.
@@ -488,6 +570,7 @@ function unaccountedBracketedIdentity (releaseTitle, target, opts = {}) {
     if (opts.catalogWorkMatched && sourceBoundTargets.has(target) &&
         catalogBoundTechnicalBracket(inner, target)) continue
     if (!inner || isTechnicalBracketContent(inner) || isMixedPackageContents(inner)) continue
+    if (consistentEpisodePackaging(inner, target, opts)) continue
     const key = foldAlnum(inner)
     if (!key) continue
     if (opts.neutralContextKeys?.has(key)) continue
@@ -495,9 +578,11 @@ function unaccountedBracketedIdentity (releaseTitle, target, opts = {}) {
     // It is still the release group, not a second work title.
     if (leadingGroupKey && key === leadingGroupKey) continue
     if (targetKeys.some((targetKey) => targetKey === key || targetKey.includes(key))) continue
+    if (targetOwnFormatMarker(inner, target)) continue
     // `OVA` is too short for the normal title-word threshold, but it is still a meaningful
     // identity marker when the frozen target does not name one.
     if (bracketNamesSeparateWork(inner)) return inner
+    if (corpusWitnessedReleaseGroup(key, line, match)) continue
     if (key.length < 4) continue
     if (titleWords(inner).filter((word) => /[\p{L}]/u.test(word)).length) return inner
   }
@@ -2158,7 +2243,9 @@ export function verifyBenchmarkTorrentManifest (candidate, target, manifest, opt
   for (const key of packageProof.brackets) neutralContextKeys.add(key)
   const verificationOptions = { neutralContextKeys, packageContexts: packageProof.contexts,
     catalogWorkMatched: reference.proof?.status === 'matched' &&
-      reference.proof.version === ANIMETOSHO_CATALOG_REFERENCE_VERSION }
+      reference.proof.version === ANIMETOSHO_CATALOG_REFERENCE_VERSION,
+    // Packaging text such as `ep. 1-2 of 2` must agree with the immutable file tree.
+    manifestVideoFileCount: files.filter((file) => isVideoFilePath(file.path)).length }
   if (sourceBoundTargets.has(target) && selectedFileIndexes.length === 1 && !wholePackFallback && !usedFileIndexHint) {
     const selected = files[selectedFileIndexes[0]]
     const basename = selected?.path.split('/').at(-1)
