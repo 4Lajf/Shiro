@@ -6513,6 +6513,24 @@ function releaseNamesMiniAnimeBookends (releaseTitle, targetTitle) {
   return foldAlnum(line).includes(head)
 }
 
+/**
+ * `Tokyo Ghoul:re 2` → `Tokyo Ghoul:re Season 2`, but only when the bare trailing digit is
+ * the season `releaseSeasonFromTitle` already reads off that title, equals `season`, and the
+ * title states no worded season of its own. The same 2–9 window that reader uses, so
+ * `86`, `Ranma 1/2` and year-branded names never qualify.
+ * @param {string} title
+ * @param {number} season
+ * @returns {string | null}
+ */
+function wordedBareTrailingSeason (title, season) {
+  const m = /^(.*\S)\s+([2-9])$/.exec(String(title || '').trim())
+  if (!m || Number(m[2]) !== season) return null
+  if (stripSeasonWords(m[1]).season != null || partSplitNumber(m[1]) != null) return null
+  if (releaseSeasonFromTitle(String(title).trim()) !== season) return null
+  if (foldAlnum(m[1]).length < 4) return null
+  return `${m[1]} Season ${season}`
+}
+
 export function releaseMatchesTargetTitles (releaseTitle, targetTitles, opts = {}) {
   if (!releaseTitle || !targetTitles?.length) return false
   const wantSeason = Number(opts.seasonHint)
@@ -6579,6 +6597,22 @@ export function releaseMatchesTargetTitles (releaseTitle, targetTitles, opts = {
           matched = titlesLooselyMatch(cleaned, head)
         }
       }
+    }
+    // The entry's own name states its season as a bare trailing digit (`Tokyo Ghoul:re 2`,
+    // AniList's only title for that season) while the release spells the same season out
+    // (`Tokyo Ghoul:re 2nd Season`, `… S2`). `stripSeasonWords` reads only the worded form,
+    // so the two bodies differ by that digit and every release naming the season refused as
+    // `no_match` — while a seasonless `Tokyo Ghoul Re (01-24)`, which the digit-bearing name
+    // contains, still matched. Only the identical season counts: the digit is rewritten into
+    // the worded form and the whole comparison, season conflict veto included, runs again.
+    //
+    // Only when the target itself declares that season (`seasonHint`): the caller derives it
+    // from the same trailing digit for multi-episode non-film entries only
+    // (`seasonHintFromTrailingDigit`), so a film's installment number — `Show 2` the movie —
+    // never turns a TV season-2 episode into a match.
+    if (!matched && Number.isFinite(releaseSeason) && releaseSeason > 1 && releaseSeason === wantSeason) {
+      const worded = wordedBareTrailingSeason(t, releaseSeason)
+      if (worded) matched = titlesLooselyMatch(releaseTitle, worded)
     }
     if (!matched) return false
     const partAligned =
