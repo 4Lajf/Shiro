@@ -6,7 +6,7 @@ import {createHash} from 'node:crypto'
 import {fileURLToPath,pathToFileURL} from 'node:url'
 const sha=file=>createHash('sha256').update(fs.readFileSync(file)).digest('hex')
 const alive=pid=>{if(!Number.isSafeInteger(pid)||pid<1)return false;try{process.kill(pid,0);return true}catch(e){return e.code!=='ESRCH'}}
-export function fatalFailure(text){return /(?:resume_inputs_changed|checkpoint_(?:digest_mismatch|evidence_changed|artifact_changed)|invalid_checkpoint|source_changed_during_run|invalid_source_changed|runner_already_live|resume_manifest_missing|invalid_or_duplicate_queue_id|invalid_queue_subset|invalid_limits|invalid_boot|prelink_|unknown_argument|missing_argument|Usage:|ERR_MODULE_NOT_FOUND|Cannot find module|SyntaxError)/i.test(text)}
+export function fatalFailure(text){return /(?:resume_inputs_changed|checkpoint_(?:digest_mismatch|evidence_changed|artifact_changed)|invalid_checkpoint|source_changed_during_run|invalid_source_changed|runner_already_live|resume_manifest_missing|invalid_or_duplicate_queue_id|invalid_queue_subset|invalid_limits|invalid_boot|prelink_|all_rows_blocked|workspace_missing_|unknown_argument|missing_argument|Usage:|ERR_MODULE_NOT_FOUND|Cannot find module|SyntaxError)/i.test(text)}
 function tail(file){const fd=fs.openSync(file,'r');try{const size=fs.fstatSync(fd).size,n=Math.min(size,65536),b=Buffer.alloc(n);fs.readSync(fd,b,0,n,size-n);return b.toString('utf8')}finally{fs.closeSync(fd)}}
 export async function supervise(argv){
  const opts={concurrency:'2','timeout-ms':'180000'}

@@ -12,13 +12,22 @@
  *     its first Anitomy parse (see anitomyscript-counting-shim.mjs).
  *
  * Anything a fresh process would not explain — a throw out of `replayRoster`, an uncaught
- * error or rejection, a process warning — is reported as a failed job, and the runner replays
- * that row in its own process instead.
+ * error or rejection, a process warning, a non-zero `process.exitCode` — is reported as a
+ * failed job, and the runner replays that row in its own process and recycles this worker.
+ *
+ * A fresh process exits only once its event loop is empty, so work a row leaves pending (a
+ * timer, an fs request) still decides that process's exit code. A job therefore ends only when
+ * every ref'd resource the row added is gone (`settle`), and the runner accepts the row only
+ * after a second settle on its `ack`. A fault that arrives after the ack belongs to no row:
+ * the previous row had settled, so a fresh process for it would already have exited. The next
+ * job is refused instead of being run in a worker that is no longer a clean process.
  *
  * Launch: node --import <ws>/scripts/shiru-node-hooks-sync.mjs scripts/tv-selection-replay-worker.mjs <ws>
  * Messages in:  { type: 'job', argv }   (argv as for tv-selection-replay.mjs)
+ *               { type: 'ack' }         (after a clean 'done': settle again and confirm)
  * Messages out: { type: 'ready', ok, error? }
  *               { type: 'done', ok, error?, stdout, stderr (base64), heapUsed, idleOutput }
+ *               { type: 'acked', ok, error? }
  * Exits when the IPC channel closes.
  */
 import path from 'node:path'
@@ -61,6 +70,34 @@ const takeIdle = () => {
   return out
 }
 
+/** Ref'd event-loop resources by kind: what would keep a fresh process from exiting. */
+const resources = () => {
+  const counts = new Map()
+  for (const kind of process.getActiveResourcesInfo()) counts.set(kind, (counts.get(kind) || 0) + 1)
+  return counts
+}
+/** What the idle worker itself holds (IPC channel, pipes); taken once the runtime is loaded. */
+let baseline = new Map()
+const pendingWork = () => [...resources()].some(([kind, count]) => count > (baseline.get(kind) || 0))
+const tick = () => new Promise(resolve => setImmediate(resolve))
+/**
+ * Run what the row left pending until nothing would keep a fresh process alive, then give
+ * already-rejected promises and queued warnings another turn to surface. The poll timer is
+ * unref'd so it does not count itself. A row that never settles is ended by the runner's
+ * timeout, as a fresh process that never exits would be.
+ */
+async function settle () {
+  await tick()
+  while (pendingWork()) {
+    await new Promise(resolve => setTimeout(resolve, 5).unref())
+    await tick()
+  }
+  await tick()
+}
+/** A fresh process that set a non-zero exitCode exits with it. */
+const exitFault = () => process.exitCode ? `exitCode: ${process.exitCode}` : null
+const currentFault = () => fault || exitFault()
+
 let replayRoster
 let shim
 try {
@@ -71,8 +108,9 @@ try {
   await replay.loadReplayRuntime(workspace)
   // Boot the parser through the blocked fetch, as a fresh process does, but outside any row.
   await shim.bootAnitomy()
-  await new Promise(resolve => setImmediate(resolve))
-  if (fault) throw new Error(fault)
+  await tick()
+  baseline = resources()
+  if (currentFault()) throw new Error(currentFault())
   replayRoster = replay.replayRoster
   process.send({ type: 'ready', ok: true, pid: process.pid, idleOutput: takeIdle() })
 } catch (error) {
@@ -93,28 +131,42 @@ const processEmulation = () => {
 }
 
 let busy = false
+/** Set after a clean 'done' until the runner's 'ack' has been answered. */
+let awaitingAck = false
 process.on('message', async message => {
+  if (message?.type === 'ack' && awaitingAck) {
+    await settle()
+    awaitingAck = false
+    const error = currentFault()
+    process.send({ type: 'acked', ok: !error, error: error && error.slice(0, 2000) })
+    return
+  }
   if (message?.type !== 'job' || !replayRoster) return
-  if (busy) throw new Error('worker_job_overlap')
+  if (busy || awaitingAck) throw new Error('worker_job_overlap')
   busy = true
   const idleOutput = takeIdle()
   capture = { stdout: [], stderr: [] }
-  fault = null
   let ok = false
   let error = null
-  try {
-    if (!Array.isArray(message.argv) || path.resolve(String(message.argv[0])) !== workspace) throw new Error('worker_workspace_mismatch')
-    await replayRoster(message.argv, { log: console.log, processEmulation })
-    // Let rejections that were already pending surface before the job is called clean.
-    await new Promise(resolve => setImmediate(resolve))
-    ok = !fault
-    if (fault) error = fault
-  } catch (e) {
-    error = String(e?.stack || e)
+  // Faults are never cleared: one left over from between jobs means this is no longer a clean process.
+  const stale = currentFault()
+  if (stale) error = `fault_between_jobs: ${stale}`
+  else {
+    try {
+      if (!Array.isArray(message.argv) || path.resolve(String(message.argv[0])) !== workspace) throw new Error('worker_workspace_mismatch')
+      await replayRoster(message.argv, { log: console.log, processEmulation })
+      // As a fresh process would before exiting: run what the row left pending, then judge it.
+      await settle()
+      error = currentFault()
+      ok = !error
+    } catch (e) {
+      error = String(e?.stack || e)
+    }
   }
   const taken = capture
   capture = null
   busy = false
+  awaitingAck = ok
   process.send({
     type: 'done',
     ok,

@@ -56,23 +56,40 @@ function args(argv) {
  if(out.boot==='prelink'&&!out['per-process'])throw new Error('invalid_boot:prelink_requires_per_process')
  return out
 }
+/**
+ * Which child boot a workspace supports. A tree from before the in-thread hooks
+ * (no scripts/shiru-node-hooks-sync.mjs) runs the way the runner it shipped with did:
+ * one process per row preloading the async shiru-node-hooks.mjs. Anything else that is
+ * missing is refused before the first row, so a wrong --workspace cannot turn every row
+ * into `blocked`.
+ */
+export function workspaceBoot(workspace,opts){
+ const at=name=>path.join(workspace,'scripts',name),need=(name,reason)=>{if(!fs.existsSync(at(name)))throw new Error(reason+':'+at(name))}
+ need('tv-selection-replay.mjs','workspace_missing_replay')
+ const legacy=!fs.existsSync(at('shiru-node-hooks-sync.mjs'))
+ if(legacy){need('shiru-node-hooks.mjs','workspace_missing_hooks');if(opts.boot!=='stock')throw new Error('invalid_boot:workspace_without_sync_hooks:'+opts.boot)}
+ if(opts.boot==='prelink')need('benchmark-replay-boot.mjs','invalid_boot:workspace_missing_prelink_boot')
+ const warmScript=at('tv-selection-replay-worker.mjs')
+ return {legacy,hook:at(legacy?'shiru-node-hooks.mjs':'shiru-node-hooks-sync.mjs'),warmScript,warm:!legacy&&!opts['per-process']&&fs.existsSync(warmScript)}
+}
 export async function run(argv) {
  const opts=args(argv),ledgerBytes=fs.readFileSync(opts.ledger),ledger=JSON.parse(ledgerBytes)
+ const boot=workspaceBoot(opts.workspace,opts)
  let plan=planQueue(ledger,ledger.inputs?.library?path.dirname(ledger.inputs.library):null)
  const fullQueueCount=plan.length
  if(opts['ids-file']){const subset=read(opts['ids-file']);const ids=new Set(subset.malIds);if(!Array.isArray(subset.malIds)||ids.size!==subset.malIds.length||[...ids].some(id=>!plan.some(r=>r.malId===id)))throw new Error('invalid_queue_subset');plan=plan.filter(r=>ids.has(r.malId))}
- if(opts['dry-run']){console.log(JSON.stringify({diagnosticOnly:true,total:plan.length,excludedOtherQueues:ledger.rows.length-plan.length,formats:plan.reduce((a,r)=>(a[r.format]=(a[r.format]||0)+1,a),{}),concurrency:opts.concurrency,timeoutMs:opts.timeoutMs}));return}
+ if(opts['dry-run']){console.log(JSON.stringify({diagnosticOnly:true,total:plan.length,excludedOtherQueues:ledger.rows.length-plan.length,formats:plan.reduce((a,r)=>(a[r.format]=(a[r.format]||0)+1,a),{}),concurrency:opts.concurrency,timeoutMs:opts.timeoutMs,executor:boot.warm?'warm-worker':'process-per-row',hooks:boot.legacy?'async':'sync'}));return}
  fs.mkdirSync(opts.out,{recursive:true})
  const lock=path.join(opts.out,'runner.lock.json');let owned=false
  if(fs.existsSync(lock)){const prior=read(lock);let live=true;try{process.kill(prior.pid,0)}catch(e){if(e.code==='ESRCH')live=false}
  if(live)throw new Error('runner_already_live:'+prior.pid);if(!opts.resume)throw new Error('stale_lock_requires_resume');fs.unlinkSync(lock)}
  fs.writeFileSync(lock,JSON.stringify({pid:process.pid,startedAt:new Date().toISOString()}),{flag:'wx'});owned=true
  try {
- const seal=sourceSeal(opts.workspace),replay=path.join(opts.workspace,'scripts/tv-selection-replay.mjs'),hook=path.join(opts.workspace,'scripts/shiru-node-hooks-sync.mjs')
- // Rows replay in warm workers unless --per-process is given or the workspace has no worker.
- const warmScript=path.join(opts.workspace,'scripts/tv-selection-replay-worker.mjs'),warmEnabled=!opts['per-process']&&fs.existsSync(warmScript)
- const identity={version:'unresolved-retained-run-v1',diagnosticOnly:true,ledgerSha256:sha(ledgerBytes),planSha256:sha(JSON.stringify(plan)),fullQueueCount,sourceSha256:seal.sha256,runnerSha256:sha(fs.readFileSync(fileURLToPath(import.meta.url))),replaySha256:sha(fs.readFileSync(replay)),workspace:opts.workspace,timeoutMs:opts.timeoutMs,concurrency:opts.concurrency,executor:warmEnabled?'warm-worker-v1':'process-per-row',
- ...(opts.boot==='stock'?{}:{boot:opts.boot})}
+ const seal=sourceSeal(opts.workspace),replay=path.join(opts.workspace,'scripts/tv-selection-replay.mjs'),hook=boot.hook
+ // Rows replay in warm workers unless --per-process is given or the workspace has no worker (or only the async hooks).
+ const warmScript=boot.warmScript,warmEnabled=boot.warm
+ const identity={version:'unresolved-retained-run-v1',diagnosticOnly:true,ledgerSha256:sha(ledgerBytes),planSha256:sha(JSON.stringify(plan)),fullQueueCount,sourceSha256:seal.sha256,runnerSha256:sha(fs.readFileSync(fileURLToPath(import.meta.url))),replaySha256:sha(fs.readFileSync(replay)),workspace:opts.workspace,timeoutMs:opts.timeoutMs,concurrency:opts.concurrency,executor:warmEnabled?'warm-worker-v2':'process-per-row',
+ ...(opts.boot==='stock'?{}:{boot:opts.boot}),...(boot.legacy?{hooks:'async'}:{})}
  const manifest=path.join(opts.out,'manifest.json'),resultDir=path.join(opts.out,'rows'),workDir=path.join(opts.out,'work'),compileCache=path.join(opts.out,'.node-compile-cache')
  if(fs.existsSync(manifest)){if(!opts.resume)throw new Error('existing_run_requires_resume');if(JSON.stringify(read(manifest).identity)!==JSON.stringify(identity))throw new Error('resume_inputs_changed')}
  else{if(opts.resume)throw new Error('resume_manifest_missing');atomic(manifest,{identity,createdAt:new Date().toISOString(),nodeVersion:process.version,plan,sourceFiles:seal.files})}
@@ -113,33 +130,51 @@ export async function run(argv) {
   * A row comes out of a worker only on the clean path: the job finished, nothing faulted and
   * nothing was printed outside it. Anything else (a throw, a crash, a process warning) clears
   * the row's partial files and replays it in its own process, today's path, so its outcome
-  * is whatever that process gives. A timeout kills the worker, which closes the same way a
-  * killed replay process does. Rows that wrote to stderr are re-run per process too, and if
-  * that output differs the warm path is switched off for the rest of the run.
+  * is whatever that process gives, and the worker is recycled. The worker reports a job only
+  * once everything the row left pending has run (the worker's `settle`), and the row is
+  * accepted only after the worker answers a second check (`ack`) clean, so late rejections
+  * and a non-zero exitCode count against the row as they would in its own process.
+  *
+  * Timeouts match a process per row, whose --timeout-ms covers Node start, hooks, imports,
+  * the replay and exit. A worker that is not ready within --timeout-ms is killed and the row
+  * runs in its own process (a slot whose worker fails to start twice stays per-process). A
+  * warm job may use --timeout-ms minus that worker's measured boot time; past that, the worker
+  * is killed and the row is replayed in its own process with the full --timeout-ms, so the
+  * `timeout` status, code and signal always come from a fresh process, as before. A hanging
+  * row therefore costs up to twice --timeout-ms. Rows that wrote to stderr are re-run per
+  * process too, and if that output differs the warm path is switched off for the rest of the run.
   * SHIRU_WORKER_SELFCHECK=1 also replays every 20th warm row in its own process under
   * <out>/selfcheck and stops the run if anything but timing differs.
   */
  function createWarmPool(){
  const RECYCLE_ROWS=200,RECYCLE_HEAP=450*1024*1024,START_FAILURES=2,LOGS=['replay.json','replay.json.rows.ndjson','stdout.log','stderr.log']
- const pool={enabled:warmEnabled,selfcheck:process.env.SHIRU_WORKER_SELFCHECK==='1',fatal:null,stats:{workersStarted:0,warmRows:0,fallbackRows:0,timeouts:0,selfchecked:0,disabled:null},slots:Array.from({length:opts.concurrency},()=>({worker:null,failures:0}))}
+ const pool={enabled:warmEnabled,selfcheck:process.env.SHIRU_WORKER_SELFCHECK==='1',fatal:null,stats:{workersStarted:0,bootTimeouts:0,warmRows:0,fallbackRows:0,timeouts:0,lateFaults:0,selfchecked:0,disabled:null},slots:Array.from({length:opts.concurrency},()=>({worker:null,failures:0}))}
  // Every worker not yet exited, retired ones included: the compile cache is dropped only after they are gone.
  // ('exit', not 'close': a child the runner disconnected exits without ever emitting 'close'.)
  const live=new Set()
  const quiet=out=>!out||(!out.stdout&&!out.stderr)
  const disable=reason=>{if(pool.enabled){pool.enabled=false;pool.stats.disabled=reason;console.error(JSON.stringify({warmWorkersDisabled:reason}))}}
  function start(){const child=spawn(process.execPath,[...childArgs,warmScript,opts.workspace],{cwd:opts.workspace,env:childEnv,windowsHide:true,stdio:['ignore','pipe','pipe','ipc']});children.add(child);pool.stats.workersStarted++
- const w={child,rows:0,listener:null,closed:null,diagnostic:''};w.exited=new Promise(r=>{child.once('exit',r);child.once('error',r)});live.add(w);w.exited.then(()=>live.delete(w));const note=d=>{w.diagnostic=(w.diagnostic+d).slice(-4000)}
+ const w={child,rows:0,listener:null,closed:null,diagnostic:'',spawnedAt:Date.now(),bootMs:null};w.exited=new Promise(r=>{child.once('exit',r);child.once('error',r)});live.add(w);w.exited.then(()=>live.delete(w));const note=d=>{w.diagnostic=(w.diagnostic+d).slice(-4000)}
  child.stdout.on('data',note);child.stderr.on('data',note)
- w.ready=new Promise(resolve=>{child.on('message',m=>{if(m?.type==='ready'){if(m.ok!==true)note(String(m.error));resolve(m.ok===true&&quiet(m.idleOutput))}else if(m?.type==='done')w.listener?.(m)})
- const gone=(code,signal)=>{if(w.closed)return;w.closed={code,signal};children.delete(child);resolve(false);w.listener?.({type:'closed',code,signal})}
+ // Boot gets the budget a fresh process has for everything; a worker that never says 'ready' is killed, never waited on.
+ w.ready=new Promise(resolve=>{const boot=setTimeout(()=>{pool.stats.bootTimeouts++;note('boot_timeout_after_ms:'+opts.timeoutMs);resolve(false);child.kill()},opts.timeoutMs)
+ child.on('message',m=>{if(m?.type==='ready'){clearTimeout(boot);w.bootMs=Date.now()-w.spawnedAt;if(m.ok!==true)note(String(m.error));resolve(m.ok===true&&quiet(m.idleOutput))}else if(m?.type==='done'||m?.type==='acked')w.listener?.(m)})
+ const gone=(code,signal)=>{if(w.closed)return;clearTimeout(boot);w.closed={code,signal};children.delete(child);resolve(false);w.listener?.({type:'closed',code,signal})}
  child.once('error',e=>{note(String(e?.message));gone(null,null)});child.once('close',gone)})
  return w}
  function retire(slot){const w=slot.worker;slot.worker=null;if(!w||w.closed)return;try{w.child.disconnect()}catch{};setTimeout(()=>{if(!w.closed)w.child.kill()},5000).unref()}
- function job(w,argv){return new Promise(resolve=>{let timedOut=false
- const kill=setTimeout(()=>{timedOut=true;pool.stats.timeouts++;w.child.kill()},opts.timeoutMs)
- w.listener=m=>{if(timedOut&&m.type!=='closed')return;clearTimeout(kill);w.listener=null;resolve({...m,timeout:timedOut})}
+ /** Resolves with the clean 'done' once acknowledged, a failed 'done' or 'acked', 'closed', or 'timeout' (worker being killed). */
+ function job(w,argv){return new Promise(resolve=>{let settled=false,done=null
+ const send=message=>{try{w.child.send(message,e=>{if(e)w.child.kill()})}catch{w.child.kill()}}
+ const finish=m=>{if(settled)return;settled=true;clearTimeout(kill);w.listener=null;resolve(m)}
+ const kill=setTimeout(()=>{pool.stats.timeouts++;finish({type:'timeout'});w.child.kill()},Math.max(1,opts.timeoutMs-w.bootMs))
+ w.listener=m=>{
+ if(m.type==='done'){if(!m.ok||done)return finish({...m,ok:false});done=m;return send({type:'ack'})}
+ if(m.type==='acked'){if(!done)return finish({type:'done',ok:false,error:'unexpected_ack'});if(!m.ok)pool.stats.lateFaults++;return finish(m.ok?done:{...done,ok:false,error:m.error})}
+ finish(m)}
  if(w.closed)return w.listener({type:'closed',...w.closed})
- try{w.child.send({type:'job',argv},e=>{if(e)w.child.kill()})}catch{w.child.kill()}})}
+ send({type:'job',argv})})}
  const clear=dir=>{for(const name of LOGS)try{fs.unlinkSync(path.join(dir,name))}catch(e){if(e.code!=='ENOENT')throw e}}
  const fallback=async(dir,roster,output)=>{clear(dir);pool.stats.fallbackRows++;return perProcess(dir,roster,output)}
  const stdoutLines=file=>fs.readFileSync(file,'utf8').split('\n').filter(Boolean).map(line=>{try{const {output,elapsedMs,...rest}=JSON.parse(line);return rest}catch{return line}})
@@ -160,8 +195,9 @@ export async function run(argv) {
  const w=slot.worker
  if(!await w.ready){slot.failures++;retire(slot);console.error(JSON.stringify({warmWorkerStartFailed:w.closed||true,diagnostic:w.diagnostic.slice(-1000)}));return null}
  const m=await job(w,replayArgs(roster,output))
- if(m.type==='closed'){slot.worker=null
- if(m.timeout||stop){for(const name of ['stdout.log','stderr.log'])if(!fs.existsSync(path.join(dir,name)))fs.writeFileSync(path.join(dir,name),'');return {code:m.code,signal:m.signal,timeout:m.timeout}}
+ if(m.type==='closed'||m.type==='timeout'){slot.worker=null
+ // Interrupted: the row is not saved, so no process is started for it.
+ if(stop){for(const name of ['stdout.log','stderr.log'])if(!fs.existsSync(path.join(dir,name)))fs.writeFileSync(path.join(dir,name),'');return {code:m.code??null,signal:m.signal??null,timeout:false}}
  return fallback(dir,roster,output)}
  w.rows++
  if(!quiet(m.idleOutput)){disable('worker_output_outside_job');retire(slot);return fallback(dir,roster,output)}
@@ -207,6 +243,9 @@ export async function run(argv) {
  if(progressError)throw progressError
  if(prelinkFile){try{verifyReplayPrelink(prelinkFile,identity.sourceSha256)}catch(error){progress('invalid_prelink_changed');throw new Error('prelink_changed_during_run_results_not_valid:'+error.message)}}
  if(sourceSeal(opts.workspace).sha256!==identity.sourceSha256){progress('invalid_source_changed');throw new Error('source_changed_during_run_results_not_valid')}
+ // Every row blocked is a broken setup (workspace, hooks, evidence paths), never a finished run.
+ if(!stop&&results.size&&[...results.values()].every(r=>r.status==='blocked')){const errors=[...new Set([...results.values()].map(r=>r.error))].slice(0,3)
+ console.log(JSON.stringify(progress('failed_all_rows_blocked')));throw new Error('all_rows_blocked:'+errors.join('|'))}
  if(!stop)dropCompileCache(compileCache)
  console.log(JSON.stringify(progress(stop?'interrupted':'complete')))
  }finally{warm.close();clearInterval(timer);process.removeListener('SIGINT',interrupt);process.removeListener('SIGTERM',interrupt)}
