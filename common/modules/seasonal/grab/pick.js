@@ -19,6 +19,7 @@ import { mergeByHash } from './mergeByHash.js'
 import { foldGroupFamily } from './groupFold.js'
 import { foldAlnum, releaseEpisodeSpan, releaseSeasonFromTitle, stripSeasonWords } from './titleNormalize.js'
 import { scrapeSeederCounts } from './hydrateSeeders.js'
+import { allowedSearchEpisodes } from './episodeMapping.js'
 
 /**
  * @typedef {Object} PickAttempt
@@ -976,7 +977,9 @@ function markOwnRevisions (candidates) {
  */
 export function numberingContradictedRows (candidates, target) {
   const absolute = Number(target?.absoluteEpisode)
-  const offered = new Set((Array.isArray(target?.allowedEpisodes) ? target.allowedEpisodes : []).map(Number))
+  // Derived from the fields every built target carries (`mappedEpisode`, `tvSlotEpisode`,
+  // the numbering rule), never from a benchmark snapshot's precomputed `allowedEpisodes`.
+  const offered = new Set(target ? allowedSearchEpisodes(target) : [])
   const seasonContinuation = (n) => offered.has(n) && n !== absolute
   const lineOf = (c) => {
     const group = foldGroupFamily(String(c?.parsed?.releaseGroup || c?.parseObject?.release_group || ''))
