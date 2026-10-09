@@ -64,7 +64,16 @@ const library = [
   media(20, 'TV', 'Ivory Lantern (TV)', []),
   // Unique ONA one-shot and a unique special.
   media(21, 'ONA', 'Tidal Arcade Kanojo', [], { episodes: 1 }),
-  media(22, 'SPECIAL', 'Ember Quay Specials', [])
+  media(22, 'SPECIAL', 'Ember Quay Specials', []),
+  // Mapping-title collisions the library cannot see: a SEQUEL pair and an unrelated pair whose
+  // per-probe mapping titles (ani.zip/AniDB) share a name that no AniList title field carries.
+  media(23, 'OVA', 'Aster Kaidashi', [edge('SEQUEL', node(24, 'OVA', 'Aster Kaidashi: Quiet Cafe'))]),
+  media(24, 'OVA', 'Aster Kaidashi: Quiet Cafe', [edge('PREQUEL', node(23, 'OVA', 'Aster Kaidashi'))]),
+  media(25, 'OVA', 'Haru no Kagerou', []),
+  media(26, 'OVA', 'Fuyu no Tsurara', []),
+  // A sequel whose name extends the target's word for word; releases often drop the suffix.
+  media(27, 'OVA', 'Lunar Kanbu: Full Night', [edge('SEQUEL', node(28, 'OVA', 'Lunar Kanbu: Full Night R'))]),
+  media(28, 'OVA', 'Lunar Kanbu: Full Night R', [edge('PREQUEL', node(27, 'OVA', 'Lunar Kanbu: Full Night'))])
 ]
 
 const index = buildStandaloneExtraIndex(library)
@@ -131,7 +140,6 @@ assert.deepEqual(installStandaloneExtraIndex(index), { ok: true })
 
 // ---- positives ---------------------------------------------------------------------------
 verified('[Grp] Foobar Kanojo OVA - 01.mkv', target(1))
-verified('[Grp] Foobar Kanojo - 01 [1080p].mkv', target(1))
 verified('[Grp] Foobar Kanojo OVA [BD 1080p]', target(1, { episodes: 1, latestAired: 1 }))
 verified('[Grp] Zephyr Academy OVA - 01.mkv', target(2))
 verified('[Grp] Garnet Shore OVA - 01.mkv', target(11))
@@ -139,6 +147,35 @@ verified('[Grp] Tidal Arcade Kanojo ONA [1080p].mkv', target(21))
 verified('[Grp] Ember Quay Specials - 01.mkv', target(22))
 
 // ---- negatives ---------------------------------------------------------------------------
+// Corpus uniqueness never stands in for the OVA marker: same-name works outside the corpus
+// (a live-action drama, a Western TV cartoon) share the bare name and the episode numbers.
+notVerified('[Grp] Foobar Kanojo - 01 [1080p].mkv', target(1), 'unproven_extra_identity')
+notVerified('[Grp] Foobar Kanojo - 01-02 [1080p]', target(1), 'unproven_extra_identity')
+notVerified('[Grp] Tidal Arcade Kanojo [1080p].mkv', target(21), 'unproven_extra_identity')
+// Episode overrun: a range or episode beyond the extra's own count is another work's shape.
+notVerified('[Grp] Foobar Kanojo - 01-12 [Batch].mkv', target(1))
+notVerified('[Grp] Foobar Kanojo OVA - 01-26 [Batch]', target(1), 'unproven_extra_parent_season')
+notVerified('[Grp] Foobar Kanojo OVA (01-12) [1080p]', target(1), 'unproven_extra_parent_season')
+// An unknown episode count cannot bound a range: no standalone proof.
+notVerified('[Grp] Foobar Kanojo OVA - 01.mkv', target(1, { episodes: null }), 'unproven_extra_parent_season')
+// A name the library does not attest for the target (a mapping-only title) is unknown, never
+// unique: another entry may own it through its own mapping. This blocks the whole proof, so
+// even the library-attested spelling stays unproven. SEQUEL-related pair, then unrelated pair.
+const mapped = (id, name) => {
+  const base = target(id)
+  return target(id, { mappingTitles: [name], titles: [...base.titles, name], rawSearchTitles: [...base.rawSearchTitles, name] })
+}
+for (const id of [23, 24]) {
+  notVerified('[Grp] Aster Shopping Diary OVA - 01.mkv', mapped(id, 'Aster Shopping Diary'), 'unproven_extra_parent_season')
+}
+notVerified('[Grp] Aster Kaidashi OVA - 01.mkv', mapped(23, 'Aster Shopping Diary'), 'unproven_extra_parent_season')
+for (const id of [25, 26]) {
+  notVerified('[Grp] Embracing Gale OVA - 01 [DVD].mkv', mapped(id, 'Embracing Gale'), 'unproven_extra_parent_season')
+  notVerified('[Grp] Embracing Gale - 01 [DVD].mkv', mapped(id, 'Embracing Gale'), 'unproven_extra_identity')
+}
+verified('[Grp] Haru no Kagerou OVA - 01.mkv', target(25))
+// The sequel extending the name word for word keeps the shorter name unproven.
+notVerified('[Grp] Lunar Kanbu Full Night OVA - 01.mkv', target(27), 'unproven_extra_parent_season')
 // Wrong work, wrong episode, movie/TV readings of a standalone OVA.
 notVerified('[Grp] Foobar Kanojo Next - 01.mkv', target(1))
 notVerified('[Grp] Foobar Kanojo OVA - 05.mkv', target(1), 'wrong_episode')
@@ -189,8 +226,21 @@ const hash = 'a'.repeat(40)
 const manifest = (files) => ({ infoHash: hash, name: 'Foobar Kanojo', files: files.map((path) => ({ path, length: 500_000_000 })) })
 const deliver = (files, index, t = target(1)) => verifyBenchmarkTorrentManifest({ title: '[Grp] Foobar Kanojo OVA [1080p]', infoHash: hash, isPack: true },
   t, manifest(files), { selectedFileIndexes: [index] })
-const ok = deliver(['Foobar Kanojo/[Grp] Foobar Kanojo - 01 [1080p].mkv', 'Foobar Kanojo/[Grp] Foobar Kanojo - 02 [1080p].mkv'], 0)
+const ok = deliver(['[Grp] Foobar Kanojo OVA - 01 [1080p].mkv', '[Grp] Foobar Kanojo OVA - 02 [1080p].mkv'], 0)
 assert.equal(ok.verdict, 'verified', JSON.stringify(ok.uncertainties))
+const markerless = deliver(['Foobar Kanojo/[Grp] Foobar Kanojo - 01 [1080p].mkv', 'Foobar Kanojo/[Grp] Foobar Kanojo - 02 [1080p].mkv'], 0)
+assert.notEqual(markerless.verdict, 'verified', 'a markerless file of a corpus-unique OVA name stays unproven')
+assert.ok(markerless.uncertainties.includes('selected_file_extra_identity_unproven'))
+// A 26-file series under an OVA-named folder is not a 2-episode OVA.
+const overrun = verifyBenchmarkTorrentManifest({ title: '[Grp] Foobar Kanojo OVA [1080p]', infoHash: hash, isPack: true }, target(1),
+  { infoHash: hash, name: 'Foobar Kanojo OVA', files: Array.from({ length: 26 }, (_, i) => ({ path: `Foobar Kanojo OVA/[Grp] Foobar Kanojo - ${String(i + 1).padStart(2, '0')} [1080p].mkv`, length: 500_000_000 })) },
+  { selectedFileIndexes: [0] })
+assert.notEqual(overrun.verdict, 'verified')
+assert.ok(overrun.uncertainties.includes('manifest_standalone_extra_episode_overrun'), JSON.stringify(overrun.uncertainties))
+const markerlessPack = verifyBenchmarkTorrentManifest({ title: '[Grp] Foobar Kanojo [1080p]', infoHash: hash, isPack: true }, target(1),
+  { infoHash: hash, name: 'Foobar Kanojo', files: Array.from({ length: 10 }, (_, i) => ({ path: `Foobar Kanojo/[Grp] Foobar Kanojo - ${String(i + 1).padStart(2, '0')} [1080p].mkv`, length: 500_000_000 })) },
+  { selectedFileIndexes: [0] })
+assert.notEqual(markerlessPack.verdict, 'verified', 'a markerless same-name 10-episode pack stays unproven')
 const tvFile = deliver(['Foobar Kanojo/[Grp] Foobar Kanojo (TV) - 01 [1080p].mkv', 'Foobar Kanojo/[Grp] Foobar Kanojo - 02 [1080p].mkv'], 0)
 assert.notEqual(tvFile.verdict, 'verified')
 assert.ok(tvFile.uncertainties.includes('selected_file_extra_identity_unproven'))
@@ -217,7 +267,24 @@ try {
 } finally { fs.rmSync(scratch, { recursive: true, force: true }) }
 assert.throws(() => installStandaloneExtraIndexFromLibrary(library, pin.librarySha256), /rebuild_differs_from_pin/,
   'the pinned library digest cannot be paired with other entries')
-assert.equal(installStandaloneExtraIndexFromLibrary(library, '0'.repeat(64)).pinned, false)
+// Any library other than the pinned one installs nothing (and uninstalls what was there):
+// uniqueness measured on a smaller corpus is weaker evidence.
+verified('[Grp] Foobar Kanojo OVA - 01.mkv', target(1))
+assert.deepEqual(installStandaloneExtraIndexFromLibrary(library, '0'.repeat(64)),
+  { installed: false, pinned: false, sha256: null, librarySha256: '0'.repeat(64) })
+notVerified('[Grp] Foobar Kanojo OVA - 01.mkv', target(1), 'unproven_extra_parent_season')
+
+// ---- strict report integrity replay ------------------------------------------------------
+// The probe runner records verifications without the index. A replay with the index installed
+// would differ for an affected extra, so the report must refuse to replay with one installed.
+resetStandaloneExtraIndexForTest()
+const recorded = verdict('[Grp] Foobar Kanojo OVA - 01.mkv', target(1))
+assert.deepEqual(verdict('[Grp] Foobar Kanojo OVA - 01.mkv', target(1)), recorded, 'index-free replay equals the index-free record')
+assert.deepEqual(installStandaloneExtraIndex(index), { ok: true })
+assert.notDeepEqual(verdict('[Grp] Foobar Kanojo OVA - 01.mkv', target(1)), recorded, 'an installed index changes the affected extra')
+const reportSource = fs.readFileSync(new URL('./seasonal-benchmark-report.mjs', import.meta.url), 'utf8')
+assert.ok(!/installStandaloneExtraIndex|installPinnedStandaloneExtraIndexFile/.test(reportSource), 'the strict report never installs the index')
+assert.ok(reportSource.includes("if (standaloneExtraIndexInstalled()) throw new Error('standalone_extra_index_must_not_be_installed_for_integrity_replay')"))
 
 resetStandaloneExtraIndexForTest()
 console.log('standalone extra selftest: ok')

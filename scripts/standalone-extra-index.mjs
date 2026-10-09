@@ -13,7 +13,8 @@ import { fileURLToPath } from 'node:url'
 import {
   STANDALONE_EXTRA_INDEX_VERSION,
   buildStandaloneExtraIndex,
-  installStandaloneExtraIndex
+  installStandaloneExtraIndex,
+  clearStandaloneExtraIndex
 } from '../common/modules/seasonal/grab/standaloneExtraIndex.js'
 
 const here = path.dirname(fileURLToPath(import.meta.url))
@@ -48,19 +49,29 @@ export function installPinnedStandaloneExtraIndexFile (file) {
 }
 
 /**
- * Build from already-sealed library entries and install. When the library is the pinned one,
- * the rebuilt bytes must equal the pinned digest (a builder change cannot drift silently).
+ * Build from already-sealed library entries and install, but only for the pinned library.
+ *
+ * Name uniqueness is relative to the corpus the index is built from: a smaller or different
+ * library (a user-list export, a top-N subset) makes more names look unique, and the rule was
+ * never measured there. Any library other than the pinned one therefore installs nothing and
+ * resets whatever was installed, so extras stay unproven. For the pinned library the rebuilt
+ * bytes must equal the pinned digest (a builder change cannot drift silently).
  * @param {any[]} entries
  * @param {string} librarySha256
+ * @returns {{ installed: boolean, pinned: boolean, sha256: string | null, librarySha256: string }}
  */
 export function installStandaloneExtraIndexFromLibrary (entries, librarySha256) {
+  const pin = readStandaloneExtraIndexPin()
+  if (librarySha256 !== pin.librarySha256) {
+    clearStandaloneExtraIndex()
+    return { installed: false, pinned: false, sha256: null, librarySha256 }
+  }
   const index = buildStandaloneExtraIndex(entries)
   const digest = sha256(serializeStandaloneExtraIndex(index))
-  const pin = readStandaloneExtraIndexPin()
-  if (librarySha256 === pin.librarySha256 && digest !== pin.indexSha256) throw new Error('standalone_extra_index_rebuild_differs_from_pin')
+  if (digest !== pin.indexSha256) throw new Error('standalone_extra_index_rebuild_differs_from_pin')
   const installed = installStandaloneExtraIndex(index)
   if (!installed.ok) throw new Error(`standalone_extra_index_invalid:${installed.reason}`)
-  return { sha256: digest, librarySha256, pinned: librarySha256 === pin.librarySha256 }
+  return { installed: true, pinned: true, sha256: digest, librarySha256 }
 }
 
 function main (argv) {

@@ -64,7 +64,16 @@ export function extraFamilyKey (title) {
  * @param {string} title
  */
 export function extraBaseKey (title) {
-  return tokens(title).filter((key) => !FORMAT_TOKENS.has(key)).join('')
+  return extraBaseTokens(title).join('')
+}
+
+/**
+ * The words behind `extraBaseKey`, for word-boundary comparisons: `Show: Next` extends `Show`,
+ * `Showdown` does not.
+ * @param {string} title
+ */
+export function extraBaseTokens (title) {
+  return tokens(title).filter((key) => !FORMAT_TOKENS.has(key))
 }
 
 function aliasesOf (media) {
@@ -202,10 +211,13 @@ export function installStandaloneExtraIndex (index) {
   return { ok: true }
 }
 
-export function resetStandaloneExtraIndexForTest () {
+/** Uninstall: every extra reads as unproven again, and cached readings are dropped. */
+export function clearStandaloneExtraIndex () {
   generation++
   installed = null
 }
+
+export const resetStandaloneExtraIndexForTest = clearStandaloneExtraIndex
 
 export function standaloneExtraIndexInstalled () {
   return !!installed
