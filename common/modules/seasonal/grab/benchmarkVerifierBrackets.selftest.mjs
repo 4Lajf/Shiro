@@ -35,7 +35,7 @@ assert.equal(BENCHMARK_FILE_VERIFIER_VERSION, 'strict-file-v25')
 const copyTags = ['Engsub', 'EngSub', 'EngSubs', 'Eng Softsubs', 'Soft Eng Subs', 'Sub only', 'Subs Only', 'SOFTSUBS ENG',
   'English-Sub', 'EN,JP', 'DE,EN,JP', 'ES,EN', 'PT-BR', 'POR-BR', 'Sub Español & English', 'ENG CHI subs',
   'UNCEN', 'uncen', 'Uncensored', 'BD UNCEN 1920x1080 HEVC FLAC', 'DualAudio-Engsub-Uncen',
-  'HD', 'HD 1080p', '4K', '20th', 'Weekly', 'weekly', 'Weekly 1080p', 'WEB Weekly', 'US BD, 1080p', 'UK.BD', 'US DVD', 'R1 US DVD',
+  'HD', '20th', 'Weekly', 'weekly', 'Weekly 1080p', 'WEB Weekly', 'US BD, 1080p', 'UK.BD', 'US DVD', 'R1 US DVD',
   'BD_1080p_x265_ACC', 'Dual Audio_10bit_BD1080p_x265', 'DVDRip 720x480p x265 HEVC AC3x2 2.0x2',
   'BD 1080P X.265 AAC', 'BDRip 1080p HEVC QAAC', '1080p H264 Hi10P TrueHD 5.1', '1080p 60fps',
   'WEB 1080p YT VP9 AAC 2.0', 'R2JP DVD-Remux ENG', 'R2JP DVD-Encode ENG', 'Uncensor', 'Triple Audio', 'ES,EN,RU,CN', 'DVDR-720p-HEVC-AC3', 'Optional Dual Audio', 'Mini-Batch']
@@ -47,7 +47,11 @@ for (const tag of copyTags) {
 // Copy words never rescue an unexplained or work-bearing bracket.
 for (const tag of ['Other-Work-2', 'Side Story', 'EngSub Side Story', 'Remastered Other Work', 'Kuro', '21st', '20th Anniversary',
   'Remaster', 'Remastered', 'HD Remaster', 'Remaster 1080p', 'Remastered BD 1080p', 'HD Remaster BDRip 1080p', 'US version', 'US Cut', 'UK Edit',
-  '20th Anniversary PV', 'Ultimate Batch 2018', 'Weekly Shonen Sunday']) {
+  '20th Anniversary PV', 'Ultimate Batch 2018', 'Weekly Shonen Sunday',
+  // Video-grade words are edition claims as often as copy grades (Gundam SEED Destiny HD
+  // Remaster is catalogued separately and recorded nowhere in its snapshot), so beside other
+  // words they stay identity. Only a bare 2-letter `[HD]` or `[4K]` falls under the key-length rule.
+  'HD 1080p', 'HD BDRip 1080p', 'HD BD 1080p x264 FLAC', 'FHD WEB', 'UHD 2160p', '4K HEVC']) {
   flagged(`[Grp] Example Saga - 01 [${tag}].mkv`, tv, `unexplained ${tag}`)
 }
 // A separately catalogued edition keeps every edition word as identity, in any word form and
@@ -87,7 +91,8 @@ verified('[Grp] Example Saga - 01 [HD].mkv', relatedEdition('Other Saga HD Remas
   for (const root of ['Example Saga [Remastered] [BD 1080p]', 'Example Saga [HD 1080p]', 'Example Saga (HD Remaster BDRip 1080p)', 'Example Saga [Weekly 1080p]']) {
     assert.notEqual(proof(root, remasterTarget).verdict, 'verified', `edition manifest ${root}`)
   }
-  assert.equal(proof('Example Saga [HD 1080p]', tv).verdict, 'verified', 'HD manifest without a catalogued edition')
+  assert.notEqual(proof('Example Saga [HD 1080p]', tv).verdict, 'verified', 'HD manifest without a catalogued edition')
+  assert.notEqual(proof('Example Saga (HD BD 1080p x264 FLAC)', tv).verdict, 'verified', 'HD pack root without a catalogued edition')
   assert.notEqual(proof('Example Saga [Remastered] [BD 1080p]', tv).verdict, 'verified', 'Remastered is never copy vocabulary')
 }
 // Identity negatives with otherwise neutral copy tags.
@@ -185,8 +190,30 @@ for (const tag of ['One Pace', 'One_Pace', 'OnePace']) {
   flagged(`[Grp] One Piece - 001 [${tag}] [1080p].mkv`, onePiece, `fan edit ${tag} on its source`)
   flagged(`[Grp] [${tag}] One Piece - 001.mkv`, onePiece, `fan edit ${tag} as a second leading bracket`)
 }
-for (const tag of ['DBSuper', 'DB Super', 'DBZRenaissance']) flagged(`[Grp] Dragon Ball - 001 [${tag}].mkv`, dragonBall, `${tag} on Dragon Ball`)
-for (const tag of ['GoldenKai', 'Golden Kai', 'DBZRenaissance']) flagged(`[Grp] Dragon Ball Z - 01 [${tag}].mkv`, dragonBallZ, `${tag} on Dragon Ball Z`)
+// The registry lookup ignores case, so the family check must too: all-caps and all-lowercase
+// spellings have no case boundary to split words on.
+const dbSpellings = ['DBSuper', 'DB Super', 'DBZRenaissance', 'DBSUPER', 'dbsuper', 'DBZRENAISSANCE', 'dbzrenaissance']
+const dbzSpellings = ['GoldenKai', 'Golden Kai', 'DBZRenaissance', 'GOLDENKAI', 'goldenkai', 'DBZIMRAN', 'dbzimran', 'DBZRENAISSANCE']
+for (const tag of dbSpellings) flagged(`[Grp] Dragon Ball - 001 [${tag}].mkv`, dragonBall, `${tag} on Dragon Ball`)
+for (const tag of dbzSpellings) flagged(`[Grp] Dragon Ball Z - 01 [${tag}].mkv`, dragonBallZ, `${tag} on Dragon Ball Z`)
+for (const tag of ['ONE PACE', 'one pace', 'ONE_PACE']) flagged(`[Grp] One Piece - 001 [${tag}] [1080p].mkv`, onePiece, `fan edit ${tag} on its source`)
+{
+  const single = (name, target) => verifyBenchmarkTorrentManifest({ title: name.replace(/\.mkv$/, ''), infoHash: hash }, target,
+    { infoHash: hash, name, files: [{ path: name, length: 400e6 }] }, { selectedFileIndexes: [0] })
+  for (const [name, target] of [['[Grp] Dragon Ball - 01 [DBSUPER].mkv', dragonBall], ['[Grp] Dragon Ball - 01 [dbsuper].mkv', dragonBall],
+    ['[Grp] Dragon Ball Z - 01 [GOLDENKAI].mkv', dragonBallZ], ['[Grp] Dragon Ball Z - 01 [DBZIMRAN].mkv', dragonBallZ],
+    ['[Grp] Example Saga - 01 [HD 1080p].mkv', tv]]) {
+    assert.notEqual(single(name, target).verdict, 'verified', `single-file manifest ${name}`)
+  }
+  assert.equal(single('[Grp] Example Saga - 01 [DBSUPER].mkv', tv).verdict, 'verified', 'all-caps witnessed group on an unrelated target')
+}
+verified('[Grp] Example Saga - 01 [DBSUPER].mkv', tv, 'all-caps witnessed group unrelated to the target stays a group')
+// A family initialism with no second name after it is not a franchise claim.
+const porcoRosso = { ...tv, rawSearchTitles: ['Porco Rosso'], titles: ['Porco Rosso'] }
+for (const tag of ['Prof', 'PROF']) verified(`[Grp] Porco Rosso - 01 [${tag}].mkv`, porcoRosso, `${tag} beside the initialism pr`)
+// A 3-letter family word inside a group name is a fragment, not a franchise claim.
+verified('[Grp] Example Saga - 01 [HorribleSubs].mkv', relatedEdition('Example Saga Les Liens', 'SIDE_STORY', 'MOVIE'), '`les` inside HorribleSubs')
+verified('[Grp] My Teen Romantic Comedy - 01 [MTBB].mkv', { ...tv, rawSearchTitles: ['My Teen Romantic Comedy'], titles: ['My Teen Romantic Comedy'] }, 'MTBB beside the initialism mt')
 verified('[Grp] Example Saga - 01 [Judas].mkv', tv, 'trailing witnessed group')
 verified('[Grp] Example Saga - 01 [1080p] [SubDesu-H] [ABCD1234].mkv', tv, 'witnessed group inside the trailing run')
 verified('Example Saga - 01 (BD 1080p)(Dual Audio)[Judas](v2).mkv', tv, 'witnessed group before a version bracket')
@@ -204,4 +231,57 @@ rejected('[Grp] Example Saga (1999) - 01 [Judas].mkv', tv, 'registry group with 
 rejected('[Grp] Example Saga - 01 [OVA] [Judas].mkv', tv, 'registry group beside an OVA marker on TV')
 rejected('[Grp] Example Saga [Movie] [Judas].mkv', tv, 'registry group beside a movie marker on TV')
 
-console.log('bracket grammar, kind markers, packaging and release-group registry selftests passed')
+// 5. An alias whose only distinction from a related work's title is a catalog qualifier is
+// shared with that work. Copy vocabulary must never be the last guard against it.
+// Shape of MAL 14837 Dragon Ball Z: Kami to Kami (2013 film; PARENT TV `Dragon Ball Z`).
+const kamiToKami = { anilistId: 16498, format: 'MOVIE', year: 2013, episodes: 1, allowedEpisodes: [1], seasonHint: null, nextEpisode: 1,
+  rawSearchTitles: ['Dragon Ball Z: Kami to Kami', 'Dragon Ball Z: Battle of Gods', 'Dragon Ball Z 2013', 'DBZ (2013)'],
+  titles: ['Dragon Ball Z: Kami to Kami', 'Dragon Ball Z: Battle of Gods', 'Dragon Ball Z 2013', 'DBZ (2013)', 'Dragon Ball Z'],
+  relatedTitles: [{ id: 813, relationType: 'PARENT', format: 'TV', year: 1989, titles: ['Dragon Ball Z', 'DBZ', 'Dragonball Z'] }] }
+for (const value of ['[MKV] Dragon Ball Z [PT-BR] [DVDRip] [x264] [AAC]', '[TekkenQ8] DRAGON BALL Z [Dual Audio] [BD 720p] [ English & Arabic Sub ]',
+  '[Grp] Dragon Ball Z - 01 [EngSub] [1080p].mkv', '[MKV] Dragon Ball Z [DVDRip] [x264] [AAC]', '[Grp] Dragon Ball Z [Movie] [BD 1080p].mkv',
+  '[Grp] DBZ [BD 1080p].mkv']) {
+  rejected(value, kamiToKami, `yearless parent title on the 2013 film: ${value}`)
+}
+{
+  const name = '[MKV] Dragon Ball Z [PT-BR] [DVDRip] [x264] [AAC]'
+  const manifest = { infoHash: hash, name, files: [{ path: `${name}/Dragon Ball Z [PT-BR] - 01.mkv`, length: 400e6 }] }
+  assert.notEqual(verifyBenchmarkTorrentManifest({ title: name, infoHash: hash }, kamiToKami, manifest, { selectedFileIndexes: [0] }).verdict,
+    'verified', 'yearless parent title manifest on the 2013 film')
+}
+for (const value of ['[Grp] Dragon Ball Z 2013 [1080p].mkv', '[Grp] Dragon Ball Z (2013) [PT-BR] [1080p].mkv',
+  '[Grp] Dragon Ball Z - Battle of Gods [1080p].mkv', '[Grp] Dragon Ball Z Kami to Kami [EngSub].mkv']) {
+  verified(value, kamiToKami, `film named by its own title or year: ${value}`)
+}
+// Shape of MAL 39487 (2019 film, alias `Lupin III (2019)`, PARENT TV `Lupin III`).
+const fujikoLie = { ...kamiToKami, anilistId: 104454, year: 2019, rawSearchTitles: ['LUPIN THE IIIRD: Mine Fujiko no Uso', 'Lupin III (2019)'],
+  titles: ['LUPIN THE IIIRD: Mine Fujiko no Uso', 'Lupin III (2019)', 'Lupin III'],
+  relatedTitles: [{ id: 1412, relationType: 'PARENT', format: 'TV', year: 1971, titles: ['Lupin III', 'Lupin the 3rd'] }] }
+rejected('[Grp] Lupin III [Movie] [BD 1080p].mkv', fujikoLie, 'own-format marker beside the parent title')
+rejected('[Grp] Lupin III [BD 1080p].mkv', fujikoLie, 'parent title on the 2019 film')
+verified('[Grp] Lupin III (2019) [BD 1080p].mkv', fujikoLie, 'parent title with the film year')
+// Shape of MAL 2594 Piano no Mori (2007 film; ALTERNATIVE TV `Piano no Mori (TV)`).
+const pianoFilm = { ...kamiToKami, anilistId: 2594, year: 2007, rawSearchTitles: ['Piano no Mori', 'pnm'], titles: ['Piano no Mori'],
+  relatedTitles: [{ id: 100401, relationType: 'ALTERNATIVE', format: 'TV', year: 2018, titles: ['Piano no Mori (TV)', 'Forest of Piano'] }] }
+for (const value of ['[NoobSubs] Piano no Mori 01-24 (720p 8bit AAC MP4)', '[NoobSubs] Piano no Mori 01-11 (720p 8bit AAC MP4)',
+  '[NoobSubs] Piano no Mori 01-24 (720p 8bit AAC)']) {
+  rejected(value, pianoFilm, `format-qualified series title on the film: ${value}`)
+}
+verified('[Drag] Piano no Mori (2007) (BD 1080p x264 10-bit FLAC)', pianoFilm, 'film with its own year')
+// Shape of MAL 29511 Ongaku Shoujo (2015 short film) beside `Ongaku Shoujo (TV)` (2018): the
+// series' simulcast episode is not the film.
+const ongakuFilm = { ...kamiToKami, anilistId: 21402, year: 2015, rawSearchTitles: ['Ongaku Shoujo', 'Anime Mirai 2015'], titles: ['Ongaku Shoujo'],
+  relatedTitles: [{ id: 100388, relationType: 'OTHER', format: 'TV', year: 2018, titles: ['Ongaku Shoujo (TV)', 'Music Girls'] }] }
+rejected('[HorribleSubs] Ongaku Shoujo - 01 [1080p].mkv', ongakuFilm, 'series simulcast episode on the same-named film')
+// A sequel season is separated from its same-named prequel by the season gates, not the year.
+const gurazeni2 = { ...tv, anilistId: 101990, year: 2018, seasonHint: 2, rawSearchTitles: ['Gurazeni 2nd Season', 'Gurazeni (2018)'],
+  titles: ['Gurazeni 2nd Season', 'Gurazeni (2018)', 'Gurazeni'],
+  relatedTitles: [{ id: 100181, relationType: 'PREQUEL', format: 'TV', year: 2018, titles: ['Gurazeni', 'Gurazeni: Money Pitch'] }] }
+verified('[Erai-raws] Gurazeni 2nd Season - 01 [1080p].mkv', gurazeni2, 'sequel season stated beside the prequel title')
+rejected('[Grp] Gurazeni - 01 [1080p].mkv', gurazeni2, 'bare prequel title on the sequel season')
+// A series target keeps its literal title beside a same-named, qualified film.
+const seriesBesideFilm = { ...tv, rawSearchTitles: ['One Piece'], titles: ['One Piece'], episodes: null, year: 1999,
+  relatedTitles: [{ id: 459, relationType: 'SIDE_STORY', format: 'MOVIE', year: 2000, titles: ['ONE PIECE (Movie)'] }] }
+verified('[Grp] One Piece - 01 [1080p].mkv', seriesBesideFilm, 'series beside its qualified first film')
+
+console.log('bracket grammar, kind markers, packaging, release-group registry and shared-alias selftests passed')
