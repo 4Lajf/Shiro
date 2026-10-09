@@ -19,6 +19,7 @@ import {
 } from './titleNormalize.js'
 import { allowedSearchEpisodes, prequelContinuousPackMapping } from './episodeMapping.js'
 import { isVideoFilePath } from '../../anime/videoFiles.js'
+import { episodesFromFileName } from '../../anime/episodeFromName.js'
 import { maskLiteralTargetTitles } from '../../anime/titleOwnedTokens.js'
 import { findDangerousTorrentFiles } from '../../torrentSafety.js'
 import { catalogReferenceTarget, readCatalogReference, readBaseSeriesMapping, readPrequelBaseMapping, ANIMETOSHO_CATALOG_REFERENCE_VERSION } from './catalogReference.js'
