@@ -6,11 +6,16 @@ import {
   foldAlnum,
   installmentNumberFromTitles,
   partSplitFromTitles,
+  releaseEpisodeSpan,
+  releaseSeasonSpan,
   seasonHintFromTrailingDigit,
+  seasonTokenFromReleaseTitle,
   stripSeasonWords,
   titleNumeralIsShowName,
   tvSlotEpisodeFromTitles
 } from './titleNormalize.js'
+import { episodesFromFileName } from '../../anime/episodeFromName.js'
+import { isVideoFilePath } from '../../anime/videoFiles.js'
 
 /**
  * @typedef {'seasonal' | 'absolute' | 'offset'} EpisodeNumbering
@@ -427,6 +432,108 @@ export function installmentAbsoluteRange ({ installment, episodesPerInstallment,
   if (hi / per < n) return null
   const start = (n - 1) * per + 1
   return { lo: start, hi: start + per - 1 }
+}
+
+const SERIAL_FORMATS = new Set(['TV', 'TV_SHORT', 'ONA'])
+const MIN_CONTINUOUS_PREQUEL_EPISODES = 4
+// The file oracle re-reads the same manifest once per candidate file; parse each path once.
+const continuousPackPathReadings = new Map()
+
+function continuousPackPathReading (name, statesSeason) {
+  if (!isVideoFilePath(name)) return null
+  let reading = continuousPackPathReadings.get(name)
+  if (!reading) {
+    const basename = name.replace(/\\/g, '/').split('/').at(-1) || ''
+    const episodes = episodesFromFileName(name)
+    reading = { episodes, season: episodes.length > 0 && statesSeason(basename) }
+    if (continuousPackPathReadings.size >= 20000) continuousPackPathReadings.clear()
+    continuousPackPathReadings.set(name, reading)
+  }
+  return reading.episodes.length ? reading : null
+}
+
+/**
+ * A later season delivered inside a pack that numbers its direct prequel and itself as one
+ * continuous run.
+ *
+ * `[HorribleSubs] Tokyo Ghoul Re (01-24)` holds `Tokyo Ghoul:re` (12 episodes) as files
+ * 01-12 and `Tokyo Ghoul:re 2nd Season` as files 13-24. For the second season, file 01 is
+ * its prequel's first episode and its own episode 1 is file 13. Nothing in either filename
+ * says so; the file list and the relation record do, together:
+ *
+ * - the target has exactly one serial (TV/TV_SHORT/ONA) PREQUEL, and both its own and that
+ *   prequel's episode counts are known (`P` and `N`, with `P` at least four);
+ * - the pack's episode-numbered videos are exactly `1..P+N` — every number present, none
+ *   past the end — so it is longer than the target alone could number locally;
+ * - no headline or video basename states a season or season span. `Show S2 (01-24)` is a
+ *   season-local run of a 24-episode season, not this shape.
+ *
+ * A pack of only the later season numbered `01-12` never reaches `P+N` and is untouched.
+ * ani.zip absolutes play no part: they count the whole franchise (`:re 2` episode 1 is 37,
+ * not 13) and are unreliable even on first seasons.
+ *
+ * When the target has a serial SEQUEL of the prequel's length, or one of unknown length,
+ * `1..P+N` equally reads as target + sequel. The result is then `ambiguous`: the numbering
+ * settles nothing, and callers leave the files to their own title evidence.
+ *
+ * @param {{ format?: string, episodes?: number | null, nextEpisode?: number, relatedTitles?: Array<{ relationType?: string, format?: string, episodes?: number | null }> } | null | undefined} target
+ * @param {string[]} paths Every path in the torrent, in manifest order.
+ * @param {{ headlines?: string[] }} [opts] Release title and torrent name.
+ * @returns {{ status: 'mapped' | 'ambiguous', prequelEpisodes: number, episodes: number, span: { lo: number, hi: number }, localEpisode: number, packEpisode: number } | null}
+ */
+export function prequelContinuousPackMapping (target, paths, opts = {}) {
+  const format = String(target?.format || '').toUpperCase()
+  if (!SERIAL_FORMATS.has(format)) return null
+  const episodes = Number(target?.episodes)
+  const local = Number(target?.nextEpisode)
+  if (!Number.isInteger(episodes) || episodes < 1) return null
+  if (!Number.isInteger(local) || local < 1 || local > episodes) return null
+  const related = Array.isArray(target?.relatedTitles) ? target.relatedTitles : []
+  const serial = (relation) => SERIAL_FORMATS.has(String(relation?.format || '').toUpperCase())
+  const prequels = related.filter(relation => relation?.relationType === 'PREQUEL' && serial(relation))
+  if (prequels.length !== 1) return null
+  const prequelEpisodes = Number(prequels[0].episodes)
+  // A very short prequel is indistinguishable from a season's own bonus numbers: a
+  // 12-episode season with BD extras 13-14 also spans `1..P+N` when P is 2.
+  if (!Number.isInteger(prequelEpisodes) || prequelEpisodes < MIN_CONTINUOUS_PREQUEL_EPISODES) return null
+  const hi = prequelEpisodes + episodes
+
+  const headlines = (opts.headlines || []).map(value => String(value || '')).filter(Boolean)
+  const statesSeason = (text) => seasonTokenFromReleaseTitle(text) != null || !!releaseSeasonSpan(text)
+  if (headlines.some(statesSeason)) return null
+  for (const headline of headlines) {
+    const span = releaseEpisodeSpan(headline)
+    if (span && (span.lo !== 1 || span.hi !== hi)) return null
+  }
+
+  const numbers = new Set()
+  for (const path of paths || []) {
+    const reading = continuousPackPathReading(String(path || ''), statesSeason)
+    if (!reading) continue
+    if (reading.season) return null
+    for (const episode of reading.episodes) {
+      if (episode > hi) return null
+      numbers.add(episode)
+    }
+  }
+  if (numbers.size !== hi) return null
+  for (let episode = 1; episode <= hi; episode++) {
+    if (!numbers.has(episode)) return null
+  }
+
+  const sequels = related.filter(relation => relation?.relationType === 'SEQUEL' && serial(relation))
+  const ambiguous = sequels.some(relation => {
+    const count = Number(relation.episodes)
+    return !Number.isInteger(count) || count < 1 || count === prequelEpisodes
+  })
+  return {
+    status: ambiguous ? 'ambiguous' : 'mapped',
+    prequelEpisodes,
+    episodes,
+    span: { lo: 1, hi },
+    localEpisode: local,
+    packEpisode: prequelEpisodes + local
+  }
 }
 
 /**

@@ -17,7 +17,7 @@ import {
   stripReleaseNoise,
   stripSeasonWords
 } from './titleNormalize.js'
-import { allowedSearchEpisodes } from './episodeMapping.js'
+import { allowedSearchEpisodes, prequelContinuousPackMapping } from './episodeMapping.js'
 import { isVideoFilePath } from '../../anime/videoFiles.js'
 import { maskLiteralTargetTitles } from '../../anime/titleOwnedTokens.js'
 import { findDangerousTorrentFiles } from '../../torrentSafety.js'
@@ -2850,6 +2850,56 @@ function prequelAssignmentInstallmentProven (target, selectedFileIndexes, select
     !prequelTitles.some(title => aliasDeclaresSeason(title, wantedSeason))
 }
 
+/**
+ * Re-read one selected file of a pack that numbers a later season continuously after its
+ * direct prequel (`prequelContinuousPackMapping`). The file oracle compared the stated
+ * number against the season's local episodes, which is the wrong namespace here:
+ *
+ * - a number inside the prequel's run is the prequel's episode: `wrong_season`;
+ * - the prequel length plus the requested local episode is this season's episode, so its
+ *   `wrong_episode` is withdrawn. It is never promoted past `ambiguous` on that alone — the
+ *   offset comes from relation counts, not from anything the file states;
+ * - any other number in this season's run is a different episode of it.
+ *
+ * When the same span also reads as target + sequel, the numbering proves nothing either way
+ * and the file is left to its title evidence.
+ *
+ * @param {any} verification
+ * @param {string} path
+ * @param {NonNullable<ReturnType<typeof prequelContinuousPackMapping>>} mapping
+ */
+function continuousPackFileVerification (verification, path, mapping) {
+  const stated = episodesFromFileName(path)
+  if (!stated.length) return verification
+  const conflicts = [...(verification.conflicts || [])]
+  const uncertainties = [...(verification.uncertainties || [])]
+  const evidence = [...(verification.evidence || [])]
+  const prior = mapping.prequelEpisodes
+  const ownRun = stated.filter(episode => episode > prior && episode <= mapping.span.hi)
+  // Numbers cannot settle it, so they decide nothing: the file's own title evidence does,
+  // exactly as it did before (a pack named after the target is usually target + sequel).
+  if (mapping.status !== 'mapped') return verification
+  if (stated.every(episode => episode <= prior)) {
+    conflicts.push('wrong_season')
+    evidence.push('prequel_continuous_pack_episode')
+    return { ...verification, verdict: 'contradicted', conflicts: [...new Set(conflicts)], evidence }
+  }
+  if (stated.includes(mapping.packEpisode)) {
+    const remaining = conflicts.filter(conflict => conflict !== 'wrong_episode')
+    evidence.push('prequel_continuous_pack_offset')
+    if (verification.verdict !== 'contradicted') return { ...verification, evidence }
+    if (remaining.length) return { ...verification, conflicts: remaining, evidence }
+    uncertainties.push('continuous_pack_offset_unproven_by_file')
+    return { ...verification, verdict: 'ambiguous', conflicts: remaining,
+      uncertainties: [...new Set(uncertainties)], evidence }
+  }
+  if (ownRun.length) {
+    conflicts.push('wrong_episode')
+    return { ...verification, verdict: 'contradicted', conflicts: [...new Set(conflicts)] }
+  }
+  return verification
+}
+
 export function verifyBenchmarkTorrentManifest (candidate, target, manifest, opts = {}) {
   const originalTarget = target
   const reference = catalogReferenceTarget(opts.catalogReference, candidate, target, manifest)
@@ -2993,6 +3043,14 @@ export function verifyBenchmarkTorrentManifest (candidate, target, manifest, opt
     uncertainties.push('delivery_indexer_file_hint_episode_mapping_unverified')
   }
 
+  // A later season inside a pack numbered continuously from its direct prequel: the local
+  // number names a prequel episode, and the season's own episode sits after the prequel.
+  // A whole-pack fallback already says no single file was chosen, so it is left alone.
+  const continuousPack = !wholePackFallback && !targetIsExtra(originalTarget)
+    ? prequelContinuousPackMapping(originalTarget, files.map(file => file.path),
+      { headlines: [candidate?.title, manifestName] })
+    : null
+
   /** @type {Array<{index: number, path: string, length: number, video: boolean, verification: ReturnType<typeof verifyManifestFilePath> | null}>} */
   const selectedFiles = []
   let exactFirstSeasonEpisodeSelected = false
@@ -3060,6 +3118,9 @@ export function verifyBenchmarkTorrentManifest (candidate, target, manifest, opt
         pathVerification: { ...pathReading, verdict: 'verified',
           evidence: [...pathReading.evidence.filter(value => value !== 'missing_explicit_episode'),
             'catalog_exact_hash_episode'] } }
+    }
+    if (continuousPack && verification) {
+      verification = continuousPackFileVerification(verification, file.path, continuousPack)
     }
     selectedFiles.push({ index, path: file.path, length: file.length, video, verification })
     if (!video) {
@@ -3230,6 +3291,7 @@ export function verifyBenchmarkTorrentManifest (candidate, target, manifest, opt
     candidateVerification,
     manifestVerification,
     resolvedPackageSiblingConflicts: resolvedSiblingConflicts,
+    ...(continuousPack ? { continuousPack } : {}),
     conflicts: [...new Set(conflicts)],
     uncertainties: [...new Set(uncertainties)]
   }
