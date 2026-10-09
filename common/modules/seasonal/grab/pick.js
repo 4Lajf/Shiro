@@ -75,26 +75,11 @@ export const OVERSIZE_NEAR_SMALLEST_RATIO = 1.25
 export const OVERSIZE_HEALTHY_SEEDERS = 20
 
 /**
- * AutoGrab's seeder floor. In the in-band tier it is a preference (a thin swarm is taken
- * only when nothing counted at or above it survives). In the oversized tier it is a hard
- * gate: see `belowOversizeFloor`.
+ * AutoGrab's seeder floor, a preference in both tiers: a thin (1-5 seeder) swarm is taken
+ * only when nothing counted at or above it survives — something rather than nothing. The
+ * oversized tier's health override also requires a curated replacement to clear it.
  */
 export const AUTOGRAB_MIN_SEEDERS = 6
-
-/**
- * An oversized row whose swarm was *measured* below the floor — by the listing or by the
- * picker's own scrape. The oversized tier exists to download something rather than nothing,
- * and a 1-5 seeder release above the user's size is the worst of both: more bytes than they
- * asked for, from a swarm that may never finish them. Unmeasured rows are not below the floor
- * (nothing was measured); they stay behind every counted one, exactly as in band. Usenet has
- * no swarm and never reaches this tier.
- * @param {any} c
- */
-function belowOversizeFloor (c) {
-  if (c?.kind === 'nzb' || c?.seeders == null) return false
-  const n = Number(c.seeders) || 0
-  return n > 0 && n < AUTOGRAB_MIN_SEEDERS
-}
 
 /**
  * Foreign / RAW rows that still resolve to this target.
@@ -512,18 +497,14 @@ async function pickRelease (items, target, settings, ledger, seederScrapes) {
    * is a preference, not a reason to download nothing; when it cannot be met, a release that
    * overshoots it least is the one that honours it best — provided it will actually finish.
    *
-   * Health inside the second tier is stricter than in the first: rows measured dead are gone
+   * Health inside the second tier works exactly as in the first: rows measured dead are gone
    * before the tiers are built, unmeasured ones are scraped per tier and dropped on a zero,
-   * and a row measured below the 6-seeder floor leaves the tier outright
-   * (`belowOversizeFloor`) — in band the floor is only a preference. The floor runs after
-   * the resolution rung is chosen, so a thin preferred-resolution rung refuses the tier
-   * rather than handing it to another resolution of any size. A row still unmeasured at
-   * pick time is measured again at delivery, and verified delivery rejects it there when
-   * that count is below the floor (`thin_oversize_swarm`). The survivors are ordered
-   * smallest per episode first, and the head is the pick unless the one explicit health
-   * override (`oversizeHealthOverride`) names a reason to take a release at most
-   * OVERSIZE_NEAR_SMALLEST_RATIO times its size instead: a clearly larger counted swarm when
-   * the head's is thin, or a SeaDex-best / trusted release when the head is neither.
+   * and the 6-seeder floor is a preference (a 1-5 seeder row is taken only when no counted
+   * row clears it). The survivors are ordered smallest per episode first, and the head is
+   * the pick unless the one explicit health override (`oversizeHealthOverride`) names a
+   * reason to take a release at most OVERSIZE_NEAR_SMALLEST_RATIO times its size instead: a
+   * clearly larger counted swarm when the head's is thin, or a SeaDex-best / trusted release
+   * when the head carries no curation of its own.
    *
    * Deliberate limits:
    *
@@ -620,26 +601,7 @@ async function pickRelease (items, target, settings, ledger, seederScrapes) {
   let resolutionFallback = false
   let resolutionUsed = preferredRes
   let scrapedDead = 0
-  let belowSeederFloor = 0
   let sizeFallbackUsed = false
-  // Oversized tier only: measured below-floor rows leave the tier once its resolution rung is
-  // settled, never earlier. They are never picked and never the release the health
-  // override measures from.
-  // Dropping them inside the rung walk instead turned a thin preferred-resolution rung into
-  // an empty one, so the walk went on to 720p, 480p, 2160p or an unlabelled remux with no
-  // size limit at all — a 5x or 19x download where the user asked for "a bit larger". A
-  // rung chosen by liveness that holds nothing above the floor ends the tier: the pick is
-  // refused, exactly as the in-band tier never trades the user's resolution for seeders.
-  // The in-band tier keeps its floor as a preference, unchanged.
-  const dropBelowFloor = (tier) => {
-    if (tier !== oversizeTier) return
-    const thin = accepted.filter(belowOversizeFloor)
-    if (!thin.length) return
-    belowSeederFloor += thin.length
-    const kept = accepted.filter(c => !belowOversizeFloor(c))
-    accepted.length = 0
-    accepted.push(...kept)
-  }
   for (const tier of tiers) {
     const eligible = tier.slice()
     const rungs = preferredRes
@@ -658,11 +620,8 @@ async function pickRelease (items, target, settings, ledger, seederScrapes) {
       accepted.push(...rung.rows)
       resolutionUsed = rung.step
       resolutionFallback = rung.step !== preferredRes
-      // A counted live preferred rung wins without scraping other resolutions. In the
-      // oversized tier a counted row below the floor does not count as that: it is about to
-      // leave the tier, so it must not stand in for unmeasured rows that still need a count.
-      const scrapeBasis = tier === oversizeTier ? accepted.filter(c => !belowOversizeFloor(c)) : accepted
-      if (scrapeBasis.length && poolNeedsSeederScrape(scrapeBasis)) {
+      // A counted live preferred rung wins without scraping other resolutions.
+      if (poolNeedsSeederScrape(accepted)) {
         seederScrapes.push(...await applyScrapedSeeders(accepted, preferredRes, sortEngine, ledger.scrapeSeeders))
         const deadAfter = accepted.filter(c => aliveRank(c) === 0)
         scrapedDead += deadAfter.length
@@ -686,7 +645,6 @@ async function pickRelease (items, target, settings, ledger, seederScrapes) {
       }
       if (accepted.length) break
     }
-    dropBelowFloor(tier)
     if (accepted.length) {
       sizeFallbackUsed = tier === oversizeTier
       break
@@ -702,8 +660,7 @@ async function pickRelease (items, target, settings, ledger, seederScrapes) {
         attempts,
         deadOnly: dead.length + scrapedDead,
         // Only when the oversized tier was actually tried, so the strict shape is unchanged.
-        ...(oversizeTier ? { overCeiling } : {}),
-        ...(belowSeederFloor ? { belowSeederFloor } : {})
+        ...(oversizeTier ? { overCeiling } : {})
       })
     }
   }
@@ -1052,14 +1009,19 @@ function overrideLanguageKey (title) {
  *   - `seeders`: X's swarm was counted below `OVERSIZE_HEALTHY_SEEDERS` (20) and Y's count is
  *     at least twice X's and at least ten more — a swarm that is clearly, not marginally,
  *     healthier;
- *   - `curated`: Y is SeaDex-best, or trusted while the user ranks trust first
- *     (`trustedFirst`), X is neither, and Y's swarm was counted at or above the seeder floor.
+ *   - `curated`: Y's swarm was counted at or above the seeder floor and Y outranks X on the
+ *     curation the comparator itself ranks (SeaDex-best > SeaDex alt > trusted, the last
+ *     only while the user ranks trust first, `trustedFirst`): Y is SeaDex-best and X is
+ *     neither SeaDex-best nor trusted, or Y is trusted and X carries no curation at all. A
+ *     SeaDex-alt X is never handed to a merely trusted Y — every ranker orders SeaDex above
+ *     the trusted flag, so that swap would be the override inventing a preference.
  *
  * The first qualifying row in the comparator's order wins (the smallest, as rows are already
  * ordered by size). Nothing else — upload age, encode-quality points, size-efficiency steps,
  * the pool-level superseded mark — can move the choice; it is the comparator's head unless a
  * named reason applies. Unmeasured counts never qualify. Runs only over rows that already
- * survived the dead-row drop, the per-tier scrape and the seeder floor.
+ * survived the dead-row drop, the per-tier scrape and the seeder-floor preference (so X is
+ * below the floor only when no counted row clears it, and then no Y can qualify either).
  *
  * @param {any[]} ordered the oversized tier's rows, in final comparator order
  * @param {{ settings?: any, target?: any, lastPlayedGroup?: string, preferredGroup?: string, attemptedFamilies?: Record<string, number> | null }} opts
@@ -1080,7 +1042,13 @@ export function oversizeHealthOverride (ordered, opts = {}, ratio = OVERSIZE_NEA
   if (!xGroup) return none
   const measured = (c) => c?.kind !== 'nzb' && c?.seeders != null && Number.isFinite(Number(c.seeders))
   const trustCounts = opts.settings?.trustedFirst !== false
-  const curated = (c) => c?.seadexBest === true || (trustCounts && c?.trusted === true)
+  const trusted = (c) => trustCounts && c?.trusted === true
+  const seadexAny = (c) => c?.seadexBest === true || c?.seadex === true || c?.host === 'seadex'
+  // Y outranks X on curation: SeaDex-best over an X that is neither SeaDex-best nor trusted;
+  // trusted over an X with no curation at all (no SeaDex flag of any kind, not trusted).
+  const outranksOnCuration = (y, x) =>
+    (y?.seadexBest === true && x?.seadexBest !== true && !trusted(x)) ||
+    (trusted(y) && !seadexAny(x) && !trusted(x))
   const pinnedKey = foldGroupFamily(String(opts.preferredGroup || '').trim())
   // The user's own group wishes: the pinned per-show group, and the preferred-groups list as
   // the score reads it (`preferenceRank` under 40; an empty list ranks every row alike).
@@ -1108,7 +1076,7 @@ export function oversizeHealthOverride (ordered, opts = {}, ratio = OVERSIZE_NEA
         ySeeders >= Math.max(2 * xSeeders, xSeeders + 10)) {
       return { index: i, reason: 'seeders' }
     }
-    if (curated(y) && !curated(x) && ySeeders >= AUTOGRAB_MIN_SEEDERS) {
+    if (outranksOnCuration(y, x) && ySeeders >= AUTOGRAB_MIN_SEEDERS) {
       return { index: i, reason: 'curated' }
     }
   }

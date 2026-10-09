@@ -61,7 +61,7 @@ export const DEFAULT_SEASONAL = {
    * A ceiling, then a fallback: when no torrent at or under it can be downloaded (none
    * exists, or every one is dead), the smallest healthy release above it per episode is
    * taken rather than nothing — or one at most 1.25x that size with a far healthier swarm,
-   * or from a trusted / SeaDex-best uploader when the smallest is neither
+   * or from a SeaDex-best / trusted uploader that outranks the smallest's own curation
    * (`oversizeHealthOverride` in the picker).
    * NZB downloads are never taken above it. There is deliberately no
    * separate on/off setting for that fallback: a new key here would change the canonical

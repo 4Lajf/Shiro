@@ -543,7 +543,7 @@ try {
   // 1.25x the smallest with a far healthier swarm over a thin smallest one; every re-pick
   // re-runs it over the rows still alive, and a release measured dead (in the pool, or by the
   // walk's own inspection) is never picked again. A release measured below the seeder floor
-  // is never picked at all.
+  // is picked only once no floor-passing release is left (something rather than nothing).
   const sizeTarget = { anilistId: 1, nextEpisode: 1, enabled: true, titles: ['Example Saga'], rawSearchTitles: ['Example Saga'], searchQueries: [], progress: 0, latestAired: 1, behind: 0, seasonHint: 1, format: 'TV', duration: 24 }
   const sizeSettings = { enabled: true, groups: [], trustedFirst: true, allowRemake: false, resolution: '1080', autoGrab: true, perShow: {}, allowUntrustedDownloads: true, autoGrabSize: 'standard' }
   const row = (group, hashByte, seeders, size) => ({ title: `[${group}] Example Saga - 01 (1080p)`, seeders, trusted: true, size, infoHash: hashByte.repeat(20) })
@@ -584,29 +584,31 @@ try {
   const both = await walk({ [near.infoHash]: 'dead', [small.infoHash]: 'contradicted' })
   assert.deepEqual(both.order, [near.infoHash, small.infoHash, far.infoHash])
   assert.equal(both.result.result.item.infoHash, far.infoHash)
-  // Every floor-passing row fails: the walk ends there. Neither the thin swarm nor the
-  // measured-dead row is ever tried.
+  // Every floor-passing row fails: only then is the thin (2-seeder) swarm tried, as master
+  // does — the floor is a preference, not a refusal. The measured-dead row never is.
   const exhausted = await walk({ [near.infoHash]: 'dead', [small.infoHash]: 'contradicted', [far.infoHash]: 'contradicted' })
-  assert.deepEqual(exhausted.order, [near.infoHash, small.infoHash, far.infoHash])
-  assert.equal(exhausted.result.ok, false)
-  assert.equal(exhausted.result.reason, 'no_seeders')
-  assert.equal(exhausted.result.terminalResult.pick.belowSeederFloor, 1)
+  assert.deepEqual(exhausted.order, [near.infoHash, small.infoHash, far.infoHash, thin.infoHash])
+  assert.equal(exhausted.result.reason, 'verified_delivery')
+  assert.equal(exhausted.result.result.item.infoHash, thin.infoHash)
+  assert.equal(exhausted.result.result.pick.sizeFallback.healthOverride, null)
   for (const outcome of [first, deadNear, both, exhausted]) {
     assert.ok(!outcome.order.includes(dead.infoHash), 'a release measured dead in the pool is never inspected')
-    assert.ok(!outcome.order.includes(thin.infoHash), 'a release measured below the seeder floor is never inspected')
     assert.ok(outcome.result.attempts.every(a => a.result.pick.sizeFallback), 'every attempt came from the oversized tier')
-    assert.ok(outcome.result.attempts.every(a => !a.result.pick.ranked.some(r => r.hash === dead.infoHash || r.hash === thin.infoHash)),
-      'neither is even ranked')
+    assert.ok(outcome.result.attempts.every(a => !a.result.pick.ranked.some(r => r.hash === dead.infoHash)), 'the dead row is never even ranked')
+  }
+  for (const outcome of [first, deadNear, both]) {
+    assert.ok(!outcome.order.includes(thin.infoHash), 'a below-floor release is never inspected while a floor-passing one is left')
+    assert.ok(outcome.result.attempts.every(a => !a.result.pick.ranked.some(r => r.hash === thin.infoHash)), 'nor ranked')
   }
 } finally { globalThis.fetch = productionFetch }
 console.log('The oversized-tier health override prefers a far healthier release within 1.25x, and re-picks never return to a dead one.')
 
 globalThis.fetch = async () => { throw new Error('tracker unreachable at pick time') }
 try {
-  // The picker could not measure the oversized rows (its own scrape failed), so the floor
-  // could not run there. The inspection's tracker receipt is the first count: an oversized
-  // pick it puts below the floor is rejected (thin_oversize_swarm), never delivered, and the
-  // walk moves on. In band the floor stays a preference, so the same count is accepted there.
+  // The picker could not measure the oversized rows (its own scrape failed). The inspection's
+  // tracker receipt is the first count, and a live 1-5 seeder count there is a live swarm in
+  // both tiers: the oversized pick is delivered exactly as master delivers it. (That receipt
+  // is often an alternate tracker that undercounts; its zero is not even evidence.)
   const sizeTarget = { anilistId: 1, nextEpisode: 1, enabled: true, titles: ['Example Saga'], rawSearchTitles: ['Example Saga'], searchQueries: [], progress: 0, latestAired: 1, behind: 0, seasonHint: 1, format: 'TV', duration: 24 }
   const sizeSettings = { enabled: true, groups: [], trustedFirst: true, allowRemake: false, resolution: '1080', autoGrab: true, perShow: {}, allowUntrustedDownloads: true, autoGrabSize: 'standard' }
   const row = (group, hashByte, size) => ({ title: `[${group}] Example Saga - 01 (1080p)`, seeders: null, trusted: true, size, infoHash: hashByte.repeat(20) })
@@ -621,22 +623,13 @@ try {
       } })
     return { order, result }
   }
-  const thinThenLive = await walk([small, big], { [small.infoHash]: 3, [big.infoHash]: 40 })
-  assert.deepEqual(thinThenLive.order, [small.infoHash, big.infoHash])
-  assert.deepEqual(thinThenLive.result.attempts.map(a => [a.decision, a.reason, a.availability.seeders]),
-    [['rejected', 'thin_oversize_swarm', 3], ['accepted', 'verified_delivery', 40]])
-  assert.equal(thinThenLive.result.result.item.infoHash, big.infoHash)
-  assert.ok(thinThenLive.result.result.pick.sizeFallback)
-  for (const count of [1, 5]) {
-    const allThin = await walk([small, big], { [small.infoHash]: count, [big.infoHash]: count })
-    assert.equal(allThin.result.ok, false, `a ${count}-seeder oversized release was delivered`)
-    assert.equal(allThin.result.reason, 'candidate_pool_exhausted')
-    assert.ok(allThin.result.attempts.every(a => a.reason === 'thin_oversize_swarm'))
+  for (const count of [1, 3, 5, 6]) {
+    const thinSmall = await walk([small, big], { [small.infoHash]: count, [big.infoHash]: 40 })
+    assert.deepEqual(thinSmall.order, [small.infoHash], `a ${count}-seeder oversized release is delivered`)
+    assert.deepEqual(thinSmall.result.attempts.map(a => [a.decision, a.reason, a.availability.seeders]),
+      [['accepted', 'verified_delivery', count]])
+    assert.ok(thinSmall.result.result.pick.sizeFallback)
   }
-  // Exactly at the floor is a pass.
-  const atFloor = await walk([small, big], { [small.infoHash]: 6, [big.infoHash]: 40 })
-  assert.equal(atFloor.result.reason, 'verified_delivery')
-  assert.equal(atFloor.result.result.item.infoHash, small.infoHash)
   // In band, unchanged: a 3-seeder count at inspection is a live swarm, and it is delivered.
   const inBand = row('Band', 'd1', 1200e6)
   const inBandThin = await walk([inBand, big], { [inBand.infoHash]: 3, [big.infoHash]: 40 })
@@ -644,4 +637,4 @@ try {
   assert.equal(inBandThin.result.reason, 'verified_delivery')
   assert.equal(inBandThin.result.result.pick.sizeFallback, undefined)
 } finally { globalThis.fetch = productionFetch }
-console.log('An oversized release whose delivery-time count is below the seeder floor is rejected, never delivered.')
+console.log('An oversized release whose delivery-time count is live but below the seeder floor is still delivered, as in band.')

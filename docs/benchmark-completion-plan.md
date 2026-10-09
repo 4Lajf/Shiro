@@ -191,19 +191,18 @@ at most 1.25x its size, identity-equal, from another parsed group (an
 ungrouped X or Y never takes part), not superseded or revised away, with the
 same subtitle-language and dub/hardsub tags, and not behind X on the user's
 pinned group or preferred-groups list (SeaDex-best excepted): when X's counted
-swarm is under 20 and Y's is at least max(2X, X+10) (`seeders`), or when Y is
-SeaDex-best or (with `trustedFirst` on) trusted, X is neither, and Y's count
-clears the floor (`curated`). Nothing
-else — upload age, encode-quality points, size-efficiency steps, the
+swarm is under 20 and Y's is at least max(2X, X+10) (`seeders`), or when Y's
+count clears the floor and Y outranks X on the curation order every ranker
+uses (`curated`): Y SeaDex-best over an X that is neither SeaDex-best nor
+trusted, or Y trusted (with `trustedFirst` on) over an X with no SeaDex flag
+of any kind and no trust — a SeaDex-alt X is never handed to a merely trusted
+Y. Nothing else — upload age, encode-quality points, size-efficiency steps, the
 pool-level superseded mark — moves the pick; `pick.sizeFallback` records
-`healthOverride`, `smallest` and `chosen`. Measured-dead rows and rows measured below the 6-seeder floor
-are never taken from the oversized tier (in band the floor stays a
-preference). The floor runs after the resolution rung is chosen, so a thin
-preferred-resolution rung refuses the tier instead of handing it to another
-resolution of any size; a row the picker could not count is rejected at
-delivery when the inspection's receipt puts it below the floor
-(`thin_oversize_swarm`, mirrored by the report replay). Identity still ranks
-above the override. NZB rows are never
+`healthOverride`, `smallest` and `chosen`. Health otherwise works as in band
+and as before: measured-dead rows are never taken, and the 6-seeder floor is a
+preference, so a 1-5 seeder release is taken only when no counted row clears
+it (something rather than nothing), and a live thin count at delivery is
+delivered. Identity still ranks above the override. NZB rows are never
 eligible above the ceiling. This ships as `verified-selection-v7` under the
 runner profile `all_content_verified_selection_v8`; v2–v7 probes still replay
 with the strict refusal (`oversizeFallback:false`), as do `hasAcceptableRelease`
