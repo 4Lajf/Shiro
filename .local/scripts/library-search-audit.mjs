@@ -27,6 +27,7 @@ import { createHash } from 'node:crypto'
 import { execFileSync } from 'node:child_process'
 import assert from 'node:assert/strict'
 import { classifyProbeGates } from './probe-gates.mjs'
+import { addVerdict, emptyVerdictTally, formatHeadline, formatResultLine, verdictHeadline } from '../../scripts/benchmark-verdict.mjs'
 import { sourceDeliveryHealth } from '../../electron/src/main/seasonal/providerHealth.js'
 import { benchmarkSubsetPath, loadBenchmarkSubset, scopedBenchmarkLibrary, compactCatalogRecord } from '../../scripts/benchmark-scope.mjs'
 import { readTargetedScope, assertTargetedProbeIds } from '../../scripts/benchmark-targeted-scope.mjs'
@@ -4780,7 +4781,8 @@ async function retrySelectedMetadataCheckpoint (checkpoint, entry, {
     JSON.stringify(transport?.sourceHealth) !== JSON.stringify(sourceHealth)
   ) throw new Error(`metadata_retry_checkpoint_picker_binding_invalid:${id}`)
 
-  console.log(`CHECK ${id} ${checkpoint.title || target.displayTitle || id} · resume exact selected metadata only`)
+  // RETRYING, not CHECK: this entry is a pending metadata retry, and the NOW pane keys on it.
+  console.log(`RETRYING ${id} ${checkpoint.title || target.displayTitle || id} · resume exact selected metadata only`)
   const next = frozenJson(checkpoint)
   const fileVerification = await verifyFiles(
     selectedMetadataResolverCandidate(selected),
@@ -6508,6 +6510,9 @@ const BENCHMARK_COMMON_SOURCE_FILES = [
   // Keep the gate classifier and harness self-check in the same before-and-after source
   // fingerprint; either can change the meaning of a recorded row.
   '.local/scripts/probe-gates.mjs',
+  // The gate's binary verdict and its labels.
+  'scripts/benchmark-verdict.mjs',
+  'common/modules/seasonal/grab/reasons.js',
   '.local/scripts/harness-selfcheck.mjs',
   'scripts/shiru-node-hooks.mjs',
   'scripts/ensure-anitomyscript-vendor.mjs',
@@ -6998,6 +7003,18 @@ async function main () {
     writeProgressMd(args.progress, workload, catalog)
     pendingDerivedViewUpdates = 0
   }
+  // Console-only tally of the latest binary verdict per entry this process printed; a
+  // retried entry replaces its earlier RETRYING verdict instead of being counted twice.
+  const printedVerdicts = new Map()
+  const printedVerdictSummary = () => {
+    const tally = emptyVerdictTally()
+    for (const verdict of printedVerdicts.values()) addVerdict(tally, verdict)
+    const s = tally.states
+    return {
+      line: `PASS=${s.PASS} NOT PASS=${s.NOT_PASS} UNREACHABLE=${s.UNREACHABLE} RETRYING=${s.RETRYING}`,
+      headline: formatHeadline(verdictHeadline(tally), { compact: true, passNote: 'this process' })
+    }
+  }
 
   /**
    * @param {any} entry
@@ -7038,8 +7055,12 @@ async function main () {
     if (pendingDerivedViewUpdates >= DERIVED_VIEW_CHECKPOINT_EVERY) flushDerivedViews()
     const gate = classifyProbeGates(result)
     console.log(`\nSaved probe-${entry.id}.json · status=${result.status} miss=${result.missClass}`)
+    printedVerdicts.set(Number(result.id), gate.verdict)
+    // One verdict line (RESULT <id> PASS | NOT PASS reason=<code> | <label> | UNREACHABLE … |
+    // RETRYING …), then the gate diagnostics on their own line for the full log.
+    console.log(formatResultLine(result.id, gate.verdict))
     console.log(
-      `RESULT ${result.id} ${String(gate.outcome).toUpperCase()} ` +
+      `  gates outcome=${gate.outcome} ` +
       `accept=${gate.accept} pick=${gate.pick} listing=${gate.title === 'unproven' ? 'inconclusive' : gate.title} ` +
       `selected-file=${gate.files === 'pass' ? 'verified' : gate.files === 'unproven' ? 'inconclusive' : gate.files} ` +
       `why=${gate.why}`
@@ -7069,7 +7090,7 @@ async function main () {
           if (!completeScan || !(error instanceof RetryableUpstreamError)) throw error
         }
         if (completeScan && attempt < 3) {
-          console.log(`RETRY #${entry.id} in ${attempt * 15}s | evidence unavailable | attempt ${attempt + 1}/3`)
+          console.log(`RETRYING #${entry.id} in ${attempt * 15}s | evidence unavailable | attempt ${attempt + 1}/3`)
           await sleep(attempt * 15000)
         }
       }
@@ -7078,7 +7099,7 @@ async function main () {
         deferred.add(Number(entry.id))
         misses++
         flushDerivedViews()
-        console.log(`UNPROVEN #${entry.id} | deferred after 3 attempts; checkpoint remains pending; continuing catalog`)
+        console.log(`RETRYING #${entry.id} | deferred after 3 attempts; checkpoint remains pending; continuing catalog`)
         continue
       }
       if (retryableProbeStatus(result)) {
@@ -7105,7 +7126,9 @@ async function main () {
       console.log(`  (continue) miss tally=${misses} ok=${oks} done=${done}`)
     }
     flushDerivedViews()
-    console.log(`\nProbe complete · probed ${done} ok=${oks} miss=${misses}`)
+    const verdictSummary = printedVerdictSummary()
+    console.log(`\nProbe complete · probed ${done} ok=${oks} miss=${misses} · ${verdictSummary.line} deferred=${deferred.size}`)
+    for (const headlineLine of verdictSummary.headline) console.log(`  ${headlineLine}`)
     assertRunManifestStillCurrent(runManifest, args, lib)
     if (args.certifiedProbeIds) assertTargetedProbeIds(runManifest.targetedScope,
       fs.readdirSync(args.progress).map(file => numericProbeFilename(file)?.id).filter(id => id != null), { requireComplete: deferred.size === 0 })
@@ -7135,8 +7158,10 @@ async function main () {
       }
     }
     flushDerivedViews()
+    const reprobeVerdicts = printedVerdictSummary()
     console.log(`
-Re-probe complete - now ok=${nowOk} still-missing=${stillMissing}`)
+Re-probe complete - now ok=${nowOk} still-missing=${stillMissing} · ${reprobeVerdicts.line}`)
+    for (const headlineLine of reprobeVerdicts.headline) console.log(`  ${headlineLine}`)
     assertRunManifestStillCurrent(runManifest, args, lib)
     process.exitCode = retryableFailures > 0 ? 75 : (stillMissing > 0 ? 2 : 0)
     return

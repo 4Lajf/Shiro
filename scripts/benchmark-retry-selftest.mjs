@@ -18,7 +18,8 @@ for (const throws of [false, true]) {
     retryableProbeStatus: r => r.status === 'retry',
     nextPending: (_, done, deferred) => [1, 2].find(id => !done.has(id) && !deferred.has(id))
       ? { id: [1, 2].find(id => !done.has(id) && !deferred.has(id)) } : null,
-    sleep: async () => {}, flushDerivedViews () {}, assertRunManifestStillCurrent () {}
+    sleep: async () => {}, flushDerivedViews () {}, assertRunManifestStillCurrent () {},
+    printedVerdictSummary: () => ({ line: 'PASS=0 NOT PASS=0 UNREACHABLE=0 RETRYING=0', headline: [] })
   }
   context.probeAndSave = async entry => {
     calls.push(entry.id)

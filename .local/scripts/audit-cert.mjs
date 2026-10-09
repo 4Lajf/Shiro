@@ -1,8 +1,9 @@
 /**
  * Preliminary selected-torrent identity dashboard for a live strict run.
  *
- * The old progress window counted matcher hits as success. This one shows the four gates
- * that establish a provisional identity signal. The final strict report independently
+ * The old progress window counted matcher hits as success. This one shows the binary
+ * verdict (PASS / reachable, then unreachable and NOT PASS reasons) with the four gates as
+ * diagnostics. Verdicts come from scripts/benchmark-verdict.mjs. The final strict report independently
  * replays the picker, resolver ordering, hash-bound raw torrent evidence, and selected
  * filename oracle. WebTorrent runtime placement is reported separately as a diagnostic;
  * it does not change picker certification. This headline is intentionally provisional,
@@ -15,7 +16,8 @@
  */
 import fs from 'node:fs'
 import path from 'node:path'
-import { GATE_METRIC, addGateCounts, attemptedCount, certifiedPct, emptyGateCounts } from './probe-gates.mjs'
+import { GATE_METRIC, addGateCounts, emptyGateCounts, gateVerdictOf, passHeadline } from './probe-gates.mjs'
+import { GROUP_LABEL, NOT_PASS_GROUPS, verdictLabel } from '../../scripts/benchmark-verdict.mjs'
 
 function parseArgs (argv) {
   const out = { dir: '', refresh: 4, once: false }
@@ -161,22 +163,23 @@ function tally (idx) {
 function bandRows (idx) {
   const ranks = idx.ranks || {}
   const gates = idx.gates || {}
-  const rows = BANDS.map((to) => ({ to, certified: 0, failed: 0, unproven: 0, official: 0, probed: 0 }))
+  const rows = BANDS.map((to) => ({ to, pass: 0, notPass: 0, unreachable: 0, retrying: 0, probed: 0 }))
   for (const [id, gate] of Object.entries(gates)) {
     const rank = ranks[id]
     if (rank == null) continue
     const row = rows.find((r) => rank <= r.to)
     if (!row) continue
     row.probed++
-    if (gate.outcome === 'certified') row.certified++
-    else if (gate.outcome === 'failed') row.failed++
-    else if (gate.outcome === 'unproven') row.unproven++
-    else if (gate.outcome === 'official') row.official++
+    const state = gateVerdictOf(gate)?.state
+    if (state === 'PASS') row.pass++
+    else if (state === 'NOT_PASS') row.notPass++
+    else if (state === 'UNREACHABLE') row.unreachable++
+    else if (state === 'RETRYING' || state === 'CHECKING') row.retrying++
   }
   let from = 1
   return rows.map((r) => {
-    const attempted = r.certified + r.failed + r.unproven + r.official
-    const out = { from, ...r, attempted, pct: attempted ? Number((100 * r.certified / attempted).toFixed(2)) : null }
+    const reachable = r.pass + r.notPass
+    const out = { from, ...r, reachable, pct: reachable ? Number((100 * r.pass / reachable).toFixed(2)) : null }
     from = r.to + 1
     return out
   })
@@ -198,15 +201,14 @@ function render () {
   console.log(paint('cyan', `=== Shiru picker catalog-stress verification · ${name} ===`))
   console.log(paint('gray', args.dir))
   console.log('')
-  console.log('  How an entry counts toward this catalog-stress provisional proof')
-  console.log('    1 Accept   matcher found at least one torrent')
-  console.log('    2 Pick     shipped picker chose a release under the frozen stress profile')
-  console.log('    3 Title    independent oracle: right show / season / episode?')
-  console.log('    4 Metadata hash-bound torrent metadata + selected filename independently match')
-  console.log(paint('gray', '    Provisional: 1-2 pass, title has no unresolved contradiction, and 4 passes.'))
-  console.log(paint('gray', '    Final report replays the raw torrent evidence and resolver ordering.'))
-  console.log(paint('gray', '    WebTorrent runtime placement is diagnostic only; it does not block certification.'))
-  console.log(paint('gray', '    Unresolved metadata stays unproven; a release title alone never certifies a pick.'))
+  console.log('  Every entry is exactly one of')
+  console.log(`    ${paint('green', 'PASS')}         picked release; hash-bound files prove this episode; live seeders measured`)
+  console.log(`    ${paint('red', 'NOT PASS')}     reachable, but no proven pick (one reason; wrong series wins)`)
+  console.log(`    ${paint('gray', 'UNREACHABLE')}  unmapped, unaired, cancelled, music, or freshly measured all-dead`)
+  console.log(`    ${paint('cyan', 'RETRYING')}     source or metadata hole; the checkpoint is still pending`)
+  console.log(paint('gray', '    Headline = PASS / reachable (PASS + NOT PASS). Unreachable and retrying are outside it.'))
+  console.log(paint('gray', '    Preliminary: the final report replays the raw torrent evidence and resolver ordering.'))
+  console.log(paint('gray', '    Unmeasured seeders are NOT PASS (insufficient evidence), never unreachable.'))
   console.log('')
   console.log(`  monitor  ${paint(watcher.color, watcher.text)}`)
   console.log(`  runner   ${paint(runner.color, runner.text)}`)
@@ -218,8 +220,8 @@ function render () {
   }
 
   const counts = tally(idx)
-  const attempted = attemptedCount(counts)
-  const pct = certifiedPct(counts)
+  const headline = passHeadline(counts)
+  const pct = headline.pct
   const probed = idx.probed || Object.keys(idx.ids || {}).length
   const total = idx.total || 0
   if (!(Number.isFinite(Number(total)) && Number(total) > 0)) {
@@ -230,19 +232,37 @@ function render () {
   const color = pctColor(pct)
 
   console.log(
-    `  PRELIMINARY FILE PROOF  ${paint(color, bar(pct || 0))}  ` +
+    `  PASS  ${paint(color, bar(pct || 0))}  ` +
     paint('bold', `${pct == null ? '—' : pct.toFixed(2) + '%'}`) +
-    (attempted > 0
-      ? `   ${counts.certified} / ${attempted} attempted`
-      : '   no certified attempts yet')
+    (headline.reachable > 0
+      ? `   ${headline.pass} / ${headline.reachable} reachable`
+      : '   nothing reachable yet')
   )
   console.log(
-    `  failed=${paint('red', String(counts.failed))}   ` +
-    `unproven=${paint('yellow', String(counts.unproven))}   ` +
-    `official=${counts.official}   skipped=${counts.skipped}`
+    `  NOT PASS=${paint('red', String(headline.notPass))}   ` +
+    `UNREACHABLE=${paint('gray', String(headline.unreachableTotal))}   ` +
+    `RETRYING=${paint('cyan', String(headline.retrying))}`
   )
   console.log('')
-  console.log('  Gates')
+  console.log('  Unreachable (not in %)')
+  const unreachable = Object.entries(headline.unreachable)
+  if (!unreachable.length) console.log(paint('gray', '    none'))
+  for (const [reason, n] of unreachable) {
+    console.log(`    ${String(n).padStart(6)}  ${reason.replace(/_/g, ' ').padEnd(16)}${paint('gray', verdictLabel(reason))}`)
+  }
+  console.log('')
+  console.log('  NOT PASS reasons')
+  if (!headline.notPass) console.log(paint('gray', '    none'))
+  for (const group of NOT_PASS_GROUPS) {
+    const bucket = headline.notPassByGroup[group]
+    if (!bucket.total) continue
+    console.log(paint(group === 'insufficient_evidence' ? 'yellow' : 'red', `    ${String(bucket.total).padStart(6)}  ${GROUP_LABEL[group]}`))
+    for (const [reason, n] of Object.entries(bucket.reasons).slice(0, 6)) {
+      console.log(paint('gray', `    ${String(n).padStart(10)}  ${verdictLabel(reason)} (${reason})`))
+    }
+  }
+  console.log('')
+  console.log('  Gates (diagnostic)')
   console.log('                 PASS   FAIL  UNPROVEN    N/A')
   const row = (name, g) => {
     const pass = g.pass || 0
@@ -259,15 +279,15 @@ function render () {
 
   const bands = bandRows(idx)
   if (bands.some((b) => b.probed)) {
-    console.log('  by MAL popularity (preliminary file proof / attempted)')
+    console.log('  by MAL popularity (PASS / reachable)')
     for (const b of bands) {
       const c = pctColor(b.pct)
       const label = `${String(b.from).padStart(5)}-${String(b.to).padEnd(5)}`
       console.log(
         `  ${label} ${paint(c, bar(b.pct || 0, 20))} ` +
         `${b.pct == null ? '    —' : String(b.pct.toFixed(1)).padStart(6) + '%'}   ` +
-        `proof=${String(b.certified).padEnd(4)} fail=${String(b.failed).padEnd(4)} ` +
-        `unproven=${String(b.unproven).padEnd(4)} probed=${b.probed}`
+        `pass=${String(b.pass).padEnd(4)} notpass=${String(b.notPass).padEnd(4)} ` +
+        `unreachable=${String(b.unreachable).padEnd(4)} retrying=${String(b.retrying).padEnd(3)} probed=${b.probed}`
       )
     }
     console.log('')
@@ -284,7 +304,7 @@ function render () {
 
   if (idx.metric && idx.metric !== GATE_METRIC) {
     console.log('')
-    console.log(paint('red', '  Index uses older certification gates. Restart stats-watch.mjs --rebuild.'))
+    console.log(paint('red', '  Index uses an older gate metric (no binary verdict). Restart stats-watch.mjs --rebuild.'))
   }
 
   console.log('')

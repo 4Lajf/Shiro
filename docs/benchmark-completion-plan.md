@@ -61,6 +61,35 @@ certificate. Counts of overlapping reason groups must not be summed into an
 accuracy percentage. Certification checks metadata and selected filenames; it
 does not establish audiovisual ground truth or completed playback.
 
+## Headline definition (binary verdict)
+
+The benchmark has one headline: **PASS / reachable**. Every entry is in exactly
+one state: CHECKING, RETRYING (in flight), PASS, NOT PASS with one reason, or
+UNREACHABLE with one reason. The rules live in `scripts/benchmark-verdict.mjs`
+and are shared by the runner, the dashboards, the final report and the ledger
+headline. The console vocabulary is in `docs/benchmark-watchdog.md`.
+
+- **PASS**: AutoGrab picked a release, its hash-bound files prove the episode,
+  and live seeders were measured.
+- **Reachable** = PASS + NOT PASS. CHECKING and RETRYING entries are on neither
+  side. The legacy `official` outcome is not in the denominator.
+- **UNREACHABLE** (listed under the headline by reason, never in the
+  percentage): unmapped, unaired (NOT_YET_RELEASED), cancelled, music, and no
+  seeders. No seeders counts only when a fresh, receipt-backed measurement shows
+  every matcher-accepted candidate dead. An unmeasured, unknown, stale or
+  listing-only seeder answer is NOT PASS (insufficient evidence). RELEASING
+  entries are reachable.
+- **NOT PASS** (listed after the unreachable block, by reason). The groups are
+  wrong series, source timeout (after retries are spent), blocked by size
+  (`over_size_band`), no acceptable release (including `no_result` and
+  `no_match`, because search coverage is what is being measured), and
+  insufficient evidence (everything else that is unproven). When reasons
+  conflict, wrong series wins.
+
+The groups do not overlap, so the NOT PASS counts sum to the NOT PASS total. The
+final report prints this headline in addition to `strict certification:
+READY/NOT READY`, and its exit code still follows strict certification.
+
 ## Current 10,000-row continuation (2026-09-25)
 
 The authoritative ledger is `D:/Projekty/Shiru/.local/tv-remediation-2026-09-09/full-mal-ledger-after-oversize-nonext4-v1.json`
@@ -70,6 +99,32 @@ It contains 3,950 retained historical selection/file proofs, 4,062 unproven,
 unmapped, and 317 explicit exclusions. None is a full current-source or
 completed-download certificate. In the top 1,000, 878 are retained historical
 proofs, 71 unproven, 47 no-selection, three unmapped, and one excluded.
+
+Binary headline for this ledger. It was produced with
+`node scripts/benchmark-ledger-headline.mjs --ledger <ledger> --library
+D:/Projekty/Shiru-benchmark-seeder-proof/.local/downloads/mal-top-seeder-proof-v4/library-all.json`.
+The library is the frozen one, SHA-256 `6bf041733d45bb7b…`.
+
+- **PASS 3,950 / reachable 9,338 = 42.30%.** All 3,950 PASS rows are retained
+  historical proofs, not current-source certificates.
+- **Unreachable 662**: unmapped 345, unaired 209, music 104, cancelled 4.
+- **NOT PASS 5,388**:
+
+  | Group | Count | Main reasons |
+  |---|---:|---|
+  | insufficient evidence | 2,558 | `no_seeders_unconfirmed` 1,689, `delivery_attempt_limit` 730, `verified_delivery_availability_unknown` 107 |
+  | blocked by size | 1,663 | `over_size_band` |
+  | wrong series | 618 | `catalog_reference_wrong_work` 298, wrong episode 208 |
+  | no acceptable release | 549 | `no_match` 277, `candidate_pool_exhausted` 189, `no_result` 54 |
+
+- **By rank**: top 100 is 99/100 (99.00%), top 1,000 is 878/996 (88.15%), and
+  top 3,000 is 2,185/2,962 (73.77%).
+
+The ledger's no-seeders stops come from historical replays
+(`historical_observations_only_not_fresh_availability`), so none of them counts
+as unreachable. Only a fresh run with tracker receipts can move them. Wrong
+series includes rows whose recorded candidate or manifest reasons name a wrong
+work, even when the replay stopped later for size or attempts.
 
 The next iterations should follow the missing proof, in this order:
 

@@ -123,6 +123,7 @@ function validRuntimeOwnershipCatalogReceipt (record, candidate, target) {
 }
 import { animetoshoRows, mapAnimetoshoRow } from '../electron/src/main/seasonal/animetoshoParse.js'
 import { acquireStrictBenchmarkLock } from '../.local/scripts/strict-benchmark-lock.mjs'
+import { formatHeadline, reportRowVerdict, rowsVerdictHeadline } from './benchmark-verdict.mjs'
 
 const { default: parseTorrent } = await import('parse-torrent')
 // The production picker uses the renderer alias (`@/`) and Anitomy's WASM glue. The report
@@ -5456,8 +5457,15 @@ for (const entry of reportEntries) {
   } finally {
     const delta = Object.fromEntries(Object.entries(summary.counts).filter(([key, value]) => value !== beforeCounts[key]).map(([key, value]) => [key, value - beforeCounts[key]]))
     const issues = Object.entries(summary.integrity).filter(([key, value]) => key.endsWith('Ids') && Array.isArray(value) && value.includes(id)).map(([key]) => key)
+    // Binary verdict beside the legacy independentVerdict: the report is final, so a source
+    // or metadata hole here is NOT PASS (retries spent), never RETRYING.
+    const binary = reportRowVerdict({ delta, issues, probe: row, libraryExclusion: exclusionStatus(entry) })
     summary.rows.push({ id, format: entry.format, status: row?.status || 'missing', counts: delta, issues,
-      independentVerdict: delta.certifiedSelections ? 'verified' : delta.excluded ? 'excluded' : delta.noSelection ? 'no_selection' : 'unproven' })
+      independentVerdict: delta.certifiedSelections ? 'verified' : delta.excluded ? 'excluded' : delta.noSelection ? 'no_selection' : 'unproven',
+      verdict: binary.state,
+      verdictReason: binary.reason,
+      verdictGroup: binary.group,
+      notPassReason: binary.state === 'NOT_PASS' ? binary.reason : null })
     reportProgress('replaying', { completed: summary.rows.length, total: reportEntries.length, id }, summary.rows.length % 25 === 0)
   }
 }
@@ -5475,6 +5483,25 @@ summary.metrics = {
   // and selected filenames independently match the frozen episode-one target.
   certifiedPickCoverage: rate(summary.counts.certifiedSelections, summary.counts.eligible),
   certifiedSelectionPrecision: rate(summary.counts.certifiedSelections, summary.counts.selected)
+}
+
+// The binary headline (scripts/benchmark-verdict.mjs): PASS / reachable. MAL rows with no
+// library entry are unreachable (unmapped) only when this report covers the whole library.
+const reportVerdictHeadline = rowsVerdictHeadline(summary.rows, {
+  unmapped: libraryMalRows != null && reportEntries.length === entries.length
+    ? (summary.library.noEquivalentMalRows || 0) + (summary.library.ambiguousMalRows || 0)
+    : 0
+})
+summary.metrics.passOfReachable = rate(reportVerdictHeadline.pass, reportVerdictHeadline.reachable)
+summary.unreachable = reportVerdictHeadline.unreachable
+summary.verdicts = {
+  version: reportVerdictHeadline.version,
+  pass: reportVerdictHeadline.pass,
+  notPass: reportVerdictHeadline.notPass,
+  reachable: reportVerdictHeadline.reachable,
+  unreachableTotal: reportVerdictHeadline.unreachableTotal,
+  unmappedMalRows: reportVerdictHeadline.unreachable.unmapped || 0,
+  notPassByGroup: reportVerdictHeadline.notPassByGroup
 }
 
 summary.run.allPickerSelectionsFileManifestVerified =
@@ -5666,6 +5693,11 @@ line(
     summary.integrity.selectedTorrentSafetyEvidenceInvalidIds.length +
     summary.integrity.selectedTorrentSafetyRejectedIds.length
 )
+// Binary headline, printed in addition to (never instead of) strict certification. The
+// exit code below stays tied to strictReady.
+for (const headlineLine of formatHeadline(reportVerdictHeadline, { compact: true })) {
+  console.log(headlineLine)
+}
 console.log(`strict certification: ${summary.strictReady ? 'READY' : 'NOT READY'}`)
 if (!summary.strictReady) {
   if (args.allowStaleSource && summary.frozenEvidenceReady) {
