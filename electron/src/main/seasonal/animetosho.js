@@ -3,15 +3,12 @@
  */
 import Debug from 'debug'
 import { fetchText, createTtlCache } from './http.js'
-import { animetoshoRows, mapAnimetoshoRow, withNzbVariants, dominantAid, archiveWorthAsking, ORG_ARCHIVE_MAX_YEAR } from './animetoshoParse.js'
+import { animetoshoRows, mapAnimetoshoRow, withNzbVariants, dominantAid } from './animetoshoParse.js'
 
-export { ORG_ARCHIVE_MAX_YEAR, archiveWorthAsking } from './animetoshoParse.js'
+export { archiveWorthAsking } from './animetoshoParse.js'
 
 const debug = Debug('ui:seasonal:animetosho')
 const cache = createTtlCache(5 * 60 * 1000)
-
-
-export { animetoshoRows, mapAnimetoshoRow } from './animetoshoParse.js'
 
 /**
  * @param {string} url

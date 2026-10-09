@@ -24,13 +24,6 @@ export function ensureSeasonalSettings () {
       preferredCodecs: current?.sortEngine?.preferredCodecs || DEFAULT_SEASONAL.sortEngine.preferredCodecs
     }
   }
-  // Migrate deprecated trustedOnly → trustedFirst (sort, not filter)
-  if (merged.trustedFirst == null && typeof /** @type {any} */ (merged).trustedOnly === 'boolean') {
-    merged.trustedFirst = true
-  }
-  delete /** @type {any} */ (merged).trustedOnly
-  // Removed: global Nyaa RSS skim is no longer supported
-  delete /** @type {any} */ (merged).skimRss
   if (merged.allowRemake == null) merged.allowRemake = true
   if (!current || JSON.stringify(current) !== JSON.stringify(merged)) {
     settings.value = { ...settings.value, seasonal: merged }
@@ -58,8 +51,6 @@ export function getSeasonalSettings () {
   }
   if (raw.trustedFirst == null) raw.trustedFirst = true
   if (raw.allowRemake == null) raw.allowRemake = true
-  delete /** @type {any} */ (raw).trustedOnly
-  delete /** @type {any} */ (raw).skimRss
   return raw
 }
 
@@ -92,7 +83,5 @@ export const seasonalSettings = derived(settings, ($settings) => {
   }
   if (raw.trustedFirst == null) raw.trustedFirst = true
   if (raw.allowRemake == null) raw.allowRemake = true
-  delete /** @type {any} */ (raw).trustedOnly
-  delete /** @type {any} */ (raw).skimRss
   return raw
 })

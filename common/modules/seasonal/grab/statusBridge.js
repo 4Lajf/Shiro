@@ -12,7 +12,6 @@ const debug = Debug('ui:seasonal:status')
 /** Queued with no matching torrent for this long → treat as failed enqueue. */
 const ORPHAN_QUEUED_MS = 12_000
 
-let unsubs = []
 let started = false
 let syncTimer = null
 let syncInFlight = false
@@ -313,32 +312,17 @@ export async function startStatusBridge () {
       loadedTorrent: mod.loadedTorrent,
       loadingSession: mod.loadingSession
     }
-    unsubs = [
-      stores.stagingTorrents.subscribe(scheduleSync),
-      stores.seedingTorrents.subscribe(scheduleSync),
-      stores.completedTorrents.subscribe(scheduleSync),
-      stores.loadedTorrent.subscribe(scheduleSync),
-      stores.loadingSession.subscribe(scheduleSync)
-    ]
+    stores.stagingTorrents.subscribe(scheduleSync)
+    stores.seedingTorrents.subscribe(scheduleSync)
+    stores.completedTorrents.subscribe(scheduleSync)
+    stores.loadedTorrent.subscribe(scheduleSync)
+    stores.loadingSession.subscribe(scheduleSync)
     scheduleSync()
     // Periodic orphan sweep even if torrent stores are quiet
     const orphanTick = setInterval(scheduleSync, 5_000)
     orphanTick.unref?.()
-    unsubs.push(() => clearInterval(orphanTick))
   } catch (e) {
     started = false
     debug('status bridge failed to start', e)
   }
-}
-
-export function stopStatusBridge () {
-  for (const u of unsubs) {
-    try { u() } catch (_) {}
-  }
-  unsubs = []
-  stores = null
-  if (syncTimer) clearTimeout(syncTimer)
-  syncTimer = null
-  syncPending = false
-  started = false
 }

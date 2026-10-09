@@ -69,7 +69,6 @@ export function parseGrabRulesImport (raw) {
     patch.blacklistGroups = data.blacklistGroups.map((g) => String(g || '').trim()).filter(Boolean)
   }
   if (typeof data.trustedFirst === 'boolean') patch.trustedFirst = data.trustedFirst
-  else if (typeof data.trustedOnly === 'boolean') patch.trustedFirst = true
   if (typeof data.allowRemake === 'boolean') patch.allowRemake = data.allowRemake
   if (data.resolution != null) {
     const r = String(data.resolution)

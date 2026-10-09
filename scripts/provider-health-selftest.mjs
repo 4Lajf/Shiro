@@ -1,8 +1,5 @@
 import assert from 'node:assert/strict'
-import { pathToFileURL } from 'node:url'
-import path from 'node:path'
-const { createProviderBackoff, sourceDeliveryHealth } = await import(process.env.SHIRU_PROVIDER_HEALTH_PATH
-  ? pathToFileURL(path.resolve(process.env.SHIRU_PROVIDER_HEALTH_PATH)).href : '../electron/src/main/seasonal/providerHealth.js')
+import { createProviderBackoff, sourceDeliveryHealth } from '../electron/src/main/seasonal/providerHealth.js'
 import { createTsukihimeTextRequester } from '../electron/src/main/seasonal/tsukihimeResponse.js'
 import { createStrictAutoGrabTransport } from '../.local/scripts/strict-autograb-transport.mjs'
 import { measuredSeederCount } from '../electron/src/main/seasonal/providerSeeders.js'

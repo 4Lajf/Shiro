@@ -14,9 +14,7 @@
  * applies unchanged.
  */
 
-/** Rows per listing page. Same cap as RSS, but here it is per page, not per query. */
 import { measuredSeederCount } from './providerSeeders.js'
-export const NYAA_HTML_PAGE_SIZE = 75
 
 /**
  * @param {{
@@ -209,14 +207,4 @@ export function parseNyaaHtml (html, meta = {}) {
     }
   }
   return out
-}
-
-/**
- * True when the listing advertises a page after this one. Used to decide whether a
- * second request could add anything, rather than always paying for one.
- * @param {string} html
- */
-export function nyaaHtmlHasNextPage (html) {
-  return /<li[^>]*class="[^"]*next[^"]*"(?![^>]*disabled)/i.test(String(html || '')) &&
-    !/<li class="next disabled">/i.test(String(html || ''))
 }

@@ -3,8 +3,6 @@ import Debug from 'debug'
 import { parseNyaaHtml, parseNyaaRssXml, nyaaHtmlUrl } from './nyaaHtmlParse.js'
 const debug = Debug('ui:seasonal:nyaa')
 
-export { parseNyaaRssXml }
-
 /**
  * @param {string} url
  * @returns {Promise<string>}

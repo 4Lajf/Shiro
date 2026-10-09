@@ -19,12 +19,10 @@ export function registerSeasonal () {
   debug('Seasonal feature pack registered')
 }
 
-export { seasonalEnabled, useSeasonalHome, useWeekSchedule } from './featureFlags.js'
-export { seasonalSettings, getSeasonalSettings, updateSeasonalSettings, ensureSeasonalSettings } from './settings.js'
+export { seasonalSettings, updateSeasonalSettings } from './settings.js'
 export {
   airingCards,
   catchUpCards,
-  missedCards,
   missedStatus,
   missedError,
   refreshMissedCards,
@@ -36,19 +34,3 @@ export {
   shiftTodayDay,
   goToToday
 } from './stores.js'
-export {
-  weekColumns,
-  weekStart,
-  weekStatus,
-  weekError,
-  weekListOnly,
-  weekListMode,
-  refreshWeekSchedule,
-  cycleWeekListMode,
-  shiftWeek,
-  goToThisWeek
-} from './scheduleStores.js'
-export { buildMissedCards, buildSeasonalHomeCards, buildDayCards, isCurrentlyAiring } from './missed.js'
-export { buildWeekSchedule, collectScheduleEntries } from './weekSchedule.js'
-export { getSeasonalListEntries } from './listTargets.js'
-export { openAnimeDetails, playMissedEpisode, mediaTitle, mediaCover } from './hooks.js'

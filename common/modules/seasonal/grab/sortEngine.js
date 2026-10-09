@@ -29,7 +29,6 @@ import { foldAlnum, releaseSeasonSpan, stripReleaseNoise } from './titleNormaliz
 import { sizeBand, bytesPerEpisode, sizeMeasuresOneFile, episodeMinutesForSize, sizeBandScale, isFilmTarget, filmsCoveredFromTitle, SIZE_BAND_NAMES } from './variety.js'
 import { foldGroupFamily } from './groupFold.js'
 import {
-  scoreReleaseQuality,
   scoreSeedHealth,
   detectCodec,
   detectAudio,
@@ -54,9 +53,6 @@ export const DEFAULT_SIMPLE_ORDER = /** @type {SortFactor[]} */ ([
   'codec',
   'audio'
 ])
-
-/** Dropped from the simple list — applied automatically */
-const LEGACY_FACTORS = /** @type {const} */ (['resolution', 'seeders', 'source', 'disc', 'web'])
 
 export const SORT_FACTOR_LABELS = {
   alive: 'Has seeders / playable',
@@ -216,7 +212,7 @@ export function swarmIsWeak (r) {
 }
 
 /** @param {{ seadexBest?: boolean, seadex?: boolean }} r */
-export function seadexRank (r) {
+function seadexRank (r) {
   if (r?.seadexBest) return 2
   if (r?.seadex) return 1
   return 0
@@ -275,7 +271,6 @@ function normalizeSimpleOrder (order) {
   /** @type {SortFactor[]} */
   const out = []
   for (const raw of order || []) {
-    if (LEGACY_FACTORS.includes(/** @type {typeof LEGACY_FACTORS[number]} */ (raw))) continue
     if (DEFAULT_SIMPLE_ORDER.includes(/** @type {SortFactor} */ (raw)) && !out.includes(/** @type {SortFactor} */ (raw))) {
       out.push(/** @type {SortFactor} */ (raw))
     }
@@ -304,10 +299,6 @@ export function normalizeSortEngine (raw) {
   let weights = {
     ...base.weights,
     ...(raw.weights && typeof raw.weights === 'object' ? raw.weights : {})
-  }
-  // Migrate split disc/web UI weights back to a single source knob when missing
-  if (weights.source == null && (weights.disc != null || weights.web != null)) {
-    weights.source = Math.round(((Number(weights.disc) || 0) + (Number(weights.web) || 0)) / 2) || DEFAULT_ADVANCED_WEIGHTS.source
   }
   if (weights.source == null) weights.source = DEFAULT_ADVANCED_WEIGHTS.source
   // Keep internal disc/web scales derived from source for scoring nuance
@@ -1075,5 +1066,4 @@ export function formatScoreBreakdown (result, opts = {}) {
   return { rows, total }
 }
 
-// Re-export quality helpers used by callers
-export { scoreReleaseQuality, scoreSeedHealth, detectReleaseVersion }
+export { detectReleaseVersion }

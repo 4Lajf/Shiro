@@ -1,20 +1,7 @@
 /**
- * Compatibility surface for grab search queries.
+ * Grab search queries.
  * Live Nyaa path: baseline OR escalate, then hybrid cheap stems on miss.
  */
-export {
-  createSimpleTitles,
-  buildCheapSearchQueries,
-  buildExpandSearchQueries
-} from './simpleSearchQueries.js'
-
-export {
-  createBaselineTitles,
-  buildBaselineOrQuery,
-  buildBaselineOrSearchSpecs,
-  rawTitlesFromTarget
-} from './baselineOrSearch.js'
-
 import { buildBaselineOrSearchSpecs } from './baselineOrSearch.js'
 import { buildCheapSearchQueries } from './simpleSearchQueries.js'
 
