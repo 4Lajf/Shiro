@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
 import { fetchSeederScrape } from '../common/modules/seasonal/grab/seederScrape.js'
 import { classifyDeliveryInspection, selectVerifiedRelease, MAX_DELIVERY_ATTEMPTS, VERIFIED_SELECTION_VERSION } from '../common/modules/seasonal/grab/verifiedSelection.js'
+import { pickAcceptableRelease } from '../common/modules/seasonal/grab/pick.js'
 
 const items = Array.from({ length: MAX_DELIVERY_ATTEMPTS + 2 }, (_, i) => ({ title: `Example ${i}`, seeders: 10, infoHash: (i + 1).toString(16).padStart(40, '0') }))
 assert.equal(MAX_DELIVERY_ATTEMPTS, 7)
@@ -408,3 +409,66 @@ try {
   assert.ok(bothDead.result.pick.sizeFallback)
 } finally { globalThis.fetch = productionFetch }
 console.log('The oversized tier opens only after in-band dead, contradicted or unsafe outcomes; transient failures keep the strict ceiling.')
+
+globalThis.fetch = async () => { throw new Error('No network in production undeliverable-survivor regression') }
+try {
+  // Re-picks draw only from rows this walk can deliver (v1-hashed torrents). The picker's
+  // oversized tier runs only when nothing in band survives, so an in-band row the walk can
+  // never attempt (an NZB, or a hashless torrent) that the picker still accepts keeps the
+  // band alive: a dead in-band torrent must end at over_size_band, not an oversized grab.
+  const sizeTarget = { anilistId: 1, nextEpisode: 1, enabled: true, titles: ['Example Saga'], rawSearchTitles: ['Example Saga'], searchQueries: [], progress: 0, latestAired: 1, behind: 0, seasonHint: 1, format: 'TV', duration: 24 }
+  const usenet = { enabled: true, clientUrl: 'http://127.0.0.1:8080', clientApiKey: 'fixture', preferDelivery: 'auto' }
+  const sizeSettings = { enabled: true, groups: [], trustedFirst: true, allowRemake: false, resolution: '1080', autoGrab: true, perShow: {}, autoGrabSize: 'standard', usenet }
+  const fitHash = 'f1'.repeat(20)
+  const bigHash = 'b9'.repeat(20)
+  const fit = { title: '[Fit] Example Saga - 01 (1080p)', seeders: 30, trusted: true, size: 1200e6, infoHash: fitHash }
+  const big = { title: '[Big] Example Saga - 01 (1080p)', seeders: 40, trusted: true, size: 9000e6, infoHash: bigHash }
+  const nzb = { title: '[Fit] Example Saga - 01 (1080p)', kind: 'nzb', size: 1150e6, link: 'http://indexer.invalid/nzb/1' }
+  const hashless = { title: '[Fit2] Example Saga - 01 (1080p)', seeders: 20, trusted: true, size: 1150e6, link: 'https://example.invalid/t.torrent' }
+  const deadFit = async item => item.infoHash === fitHash
+    ? inspected('verified', { seederScrape: await fetchSeederScrape([fitHash], { fetchImpl: mockTracker(fitHash, 0) }) })
+    : inspected('verified')
+  const walk = async (extra, settings = sizeSettings) => {
+    const items = [{ ...big }, { ...fit }, ...extra.map(row => ({ ...row }))]
+    // client.js: the initial pick ranks the whole pool, NZB rows included.
+    const initialResult = await pickAcceptableRelease(items.map(row => ({ ...row })), sizeTarget, settings, {})
+    assert.equal(initialResult.item.infoHash, fitHash, 'the in-band torrent is the initial pick')
+    const order = []
+    const result = await selectVerifiedRelease({ items, target: sizeTarget, settings, initialResult,
+      inspectCandidate: async item => { order.push(item.infoHash); return deadFit(item) } })
+    return { order, result }
+  }
+  for (const [name, row] of [['in-band NZB', nzb], ['in-band hashless torrent', hashless]]) {
+    const { order, result } = await walk([row])
+    assert.deepEqual(order, [fitHash], `${name}: the oversized release is never inspected`)
+    assert.deepEqual(result.attempts.map(a => a.reason), ['dead_swarm'])
+    assert.equal(result.ok, false, name)
+    assert.equal(result.reason, 'over_size_band', name)
+  }
+  // The probe is the strict picker itself: a row it would not take holds nothing.
+  for (const [name, row, settings] of [
+    ['oversized NZB', { ...nzb, size: 9500e6 }],
+    ['dead hashless torrent', { ...hashless, seeders: 0 }],
+    ['oversized hashless torrent', { ...hashless, size: 9500e6 }],
+    ['NZB for a different show', { ...nzb, title: '[Fit] Unrelated Story - 01 (1080p)' }],
+    ['NZB with Usenet disabled', nzb, { ...sizeSettings, usenet: { ...usenet, enabled: false } }]
+  ]) {
+    const { order, result } = await walk([row], settings)
+    assert.deepEqual(order, [fitHash, bigHash], `${name}: the oversized tier opens`)
+    assert.equal(result.ok, true, name)
+    assert.equal(result.result.item.infoHash, bigHash, name)
+    assert.ok(result.result.pick.sizeFallback, name)
+  }
+  // A probe that throws holds the band.
+  let probes = 0
+  const throwing = await selectVerifiedRelease({ items: [{ ...big }, { ...fit }, { ...nzb }], target: sizeTarget, settings: sizeSettings,
+    initialResult: await pickAcceptableRelease([{ ...big }, { ...fit }, { ...nzb }], sizeTarget, sizeSettings, {}),
+    picker: async (rows, ...rest) => {
+      if (rows.some(row => row.kind === 'nzb')) { probes++; throw new Error('probe failed') }
+      return pickAcceptableRelease(rows, ...rest)
+    },
+    inspectCandidate: deadFit })
+  assert.equal(probes, 1)
+  assert.equal(throwing.reason, 'over_size_band')
+} finally { globalThis.fetch = productionFetch }
+console.log('An in-band NZB or hashless torrent the picker accepts keeps the oversized tier shut after an in-band torrent dies.')

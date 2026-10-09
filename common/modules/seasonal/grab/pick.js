@@ -485,7 +485,9 @@ async function pickRelease (items, target, settings, ledger, seederScrapes) {
    *   rows still keeps searching for an in-band one, and historical benchmark profiles
    *   replay with it so their recorded refusals stay reproducible. Verified delivery passes
    *   it on every re-pick once an in-band attempt failed without proving the release
-   *   unusable (see IN_BAND_UNUSABLE_REASONS in verifiedSelection.js).
+   *   unusable (see IN_BAND_UNUSABLE_REASONS in verifiedSelection.js), and when the pool
+   *   holds an in-band NZB or hashless torrent its re-picks cannot attempt but this picker
+   *   still accepts (bandSurvivesOutsideWalk).
    *
    * Every oversized row is still reported as an `over_size_band` skip with its measurement,
    * whether or not the fallback then takes one of them. A pick from the second tier carries

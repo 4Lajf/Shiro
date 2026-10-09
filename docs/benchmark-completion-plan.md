@@ -133,8 +133,12 @@ ends `dead_swarm` (a fresh measured-zero scrape), `contradicted_delivery` or
 `unsafe_torrent`. Any other in-band outcome (metadata unavailable or timed out,
 inspection failed, manifest unproven, availability unmeasured or invalid) keeps
 every later re-pick strict, so the walk ends at `over_size_band` and production
-retries on the next poll instead of committing to a far larger download. The
-report replay derives the same hold from its own decisions. Recovering missing
+retries on the next poll instead of committing to a far larger download. Re-picks
+see only rows the walk can deliver (v1-hashed torrents), so before the first
+re-pick that could open the oversized tier the strict picker is also asked about
+the rest of the pool (NZBs, hashless torrents): if it accepts an in-band one, the
+band still has a survivor and the same hold applies. The report replay derives
+both holds from its own decisions. Recovering missing
 exact manifests is still needed to certify any of the new oversized picks.
 
 The bounded top-1,000 attempt-cap A/B inspected all 80 mapped unresolved rows

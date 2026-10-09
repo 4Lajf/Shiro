@@ -2030,11 +2030,25 @@ function reportFileProof (tamper, opts = {}) {
           deliveryFileIndexHintStatus: tailDelivery.fileIndexHintStatus || null,
           verification: verifyBenchmarkTorrentManifest(tailSelected, target, tailRecord.manifest, { ...tailDelivery, catalogReference: null }) })
         candidatePool.push(tailInput)
+        if (opts.hashlessInBand) {
+          // An in-band row the walk can never attempt (no v1 hash), ranked below the winner.
+          // Production's re-picks exclude it, yet the strict picker still accepts it, so the
+          // band has a survivor and the oversized tier must stay shut (bandSurvivesOutsideWalk).
+          candidatePool.push({ ...structuredClone(candidateInput), title: opts.hashlessInBand === true ? candidateInput.title.replace('[Group]', '[Other]') : opts.hashlessInBand,
+            guid: `${candidateInput.guid}-hashless`, link: 'https://example.test/download/hashless.torrent',
+            infoHash: null, infoHashV1: null, seeders: opts.hashlessSeeders ?? null })
+        }
         const skip = { anilistId: target.anilistId, episode: 1, status: 'skipped', reason: 'over_size_band',
           title: tailInput.title, group: 'Group', hash: tailHash,
           sizePolicy: { ceiling: 'standard', band: 'huge', bytes: 30_000_000_000, bytesPerEpisode: 30_000_000_000,
             episodesCovered: 1, sizeIsPerFile: false, episodeMinutes: 24 } }
         first.skips = [structuredClone(skip)]
+        if (opts.hashlessInBand && opts.hashlessSeeders === 0) {
+          // The picker's zero-seed gate runs before the size tiers, so its skip comes first.
+          const hashless = candidatePool.at(-1)
+          first.skips.unshift({ anilistId: target.anilistId, episode: 1, status: 'skipped', reason: 'no_seeders',
+            title: hashless.title, group: 'Other', hash: null, displayTitle: target.displayTitle, cover: target.cover })
+        }
         const outcome = opts.inBandOutcome
         if (outcome === 'deadline') {
           // A metadata timeout: the bounded resolver closed its 45 s deadline with no manifest.
@@ -2356,6 +2370,28 @@ function checkOversizeHoldEvidence () {
     const refused = run(outcome, extra, 'refused')
     if (!replayIssues(refused).length) diagnose(`refused ${outcome}`, refused)
     check(`v8 replay refuses a strict refusal recorded after an in-band ${outcome} attempt`, replayIssues(refused).length > 0)
+  }
+  // A dead/contradicted/unsafe in-band attempt does not open the tier while a hashless
+  // in-band row the picker accepts is still in the pool: the replay must refuse the taken
+  // tail and accept the strict refusal. A hashless row the strict picker refuses (here a
+  // listed-dead one) holds nothing.
+  for (const [outcome, extra] of [['contradicted', { primaryFileName: OVERSIZE_HOLD_CONTRADICTED_FILE }], ['unsafe', { dangerousTorrent: true }]]) {
+    const held = run(outcome, { ...extra, hashlessInBand: true }, 'refused')
+    if (replayIssues(held).length) diagnose(`hashless hold ${outcome}`, held)
+    check(`v8 replay keeps the strict ceiling after an in-band ${outcome} attempt while a hashless in-band row survives`,
+      !replayIssues(held).length && held.counts.selected === 0)
+    const displaced = run(outcome, { ...extra, hashlessInBand: true }, 'taken')
+    if (!replayIssues(displaced).includes('delivery_repick_mismatch')) diagnose(`hashless displaced ${outcome}`, displaced)
+    check(`v8 replay refuses an oversized release taken over a hashless in-band survivor after an in-band ${outcome} attempt`,
+      replayIssues(displaced).includes('delivery_repick_mismatch') && displaced.counts.certifiedSelections === 0)
+  }
+  for (const tailOutcome of ['taken', 'refused']) {
+    const dead = run('contradicted', { primaryFileName: OVERSIZE_HOLD_CONTRADICTED_FILE, hashlessInBand: true, hashlessSeeders: 0 }, tailOutcome)
+    const clean = !replayIssues(dead).length
+    if (clean !== (tailOutcome === 'taken')) diagnose(`hashless dead ${tailOutcome}`, dead)
+    check(tailOutcome === 'taken'
+      ? 'v8 replay opens the oversized tier when the only hashless in-band row is listed dead'
+      : 'v8 replay refuses a strict refusal held only by a dead hashless row', tailOutcome === 'taken' ? clean : replayIssues(dead).some(issue => issue.startsWith('delivery_')))
   }
 }
 if (process.argv.includes('--oversize-hold-only')) {

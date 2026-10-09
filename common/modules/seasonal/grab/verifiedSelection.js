@@ -5,7 +5,9 @@ import { deliveryAttemptFamily } from './variety.js'
 // v7: the picker it drives may now take the smallest release above the size ceiling when
 // nothing in band survives, so attempts can carry sizeFallback. Once an in-band attempt ends
 // in anything but a proven-unusable outcome (see IN_BAND_UNUSABLE_REASONS), re-picks run
-// with the strict ceiling.
+// with the strict ceiling. So do they when the pool holds an in-band row this walk can never
+// deliver (an NZB, or a torrent without a v1 infoHash) that the picker still accepts
+// (see bandSurvivesOutsideWalk).
 export const VERIFIED_SELECTION_VERSION = 'verified-selection-v7'
 export const MAX_DELIVERY_ATTEMPTS = 7
 
@@ -30,6 +32,23 @@ const candidateHash = item => {
   return /^[a-f0-9]{40}$/.test(hash) ? hash : null
 }
 
+/** The hash this walk can deliver by, or null: NZBs and hashless torrents are never attempted. */
+export const deliverableHash = item => item?.kind === 'nzb' ? null : candidateHash(item)
+
+/**
+ * True when the strict picker accepts an in-band release among the pool rows this walk can
+ * never attempt. The picker's oversized tier runs only when the in-band tier yields nothing
+ * alive, but every re-pick here is drawn from deliverable rows alone. Without this check a
+ * dead in-band torrent would leave an in-band NZB (or hashless torrent) out of the re-pick
+ * and the narrowed pool would open the oversized tier although the band still has a
+ * survivor. Those rows carry no v1 hash, so the probe never scrapes a tracker.
+ */
+export async function bandSurvivesOutsideWalk (undeliverable, target, settings, pickLedger, picker = pickAcceptableRelease) {
+  if (!undeliverable.length) return false
+  const probe = await picker(undeliverable, target, settings, { ...pickLedger, oversizeFallback: false })
+  return !!(probe?.ok && probe.item)
+}
+
 /** Inspectors provide the actual manifest oracle result, never a title-only verdict. */
 export function classifyDeliveryInspection (inspection) {
   const proof = inspection?.verification
@@ -50,7 +69,11 @@ export function classifyDeliveryInspection (inspection) {
  */
 export async function selectVerifiedRelease ({ items, target, settings, initialResult, ledger = {}, inspectCandidate, picker = pickAcceptableRelease }) {
   if (typeof inspectCandidate !== 'function') throw new TypeError('inspectCandidate is required')
+  // `items` is the whole discovery pool the initial pick ranked, NZB rows included: rows the
+  // walk cannot deliver still decide whether the size band has a survivor.
   const pool = Array.isArray(items) ? items : []
+  const undeliverable = pool.filter(item => !deliverableHash(item))
+  let undeliverableProbed = false
   const attempted = new Set()
   const attempts = []
   const attemptedFamilies = Object.create(null)
@@ -64,7 +87,7 @@ export async function selectVerifiedRelease ({ items, target, settings, initialR
   while (attempts.length < MAX_DELIVERY_ATTEMPTS) {
     if (!result) {
       const remaining = pool.filter(item => {
-        const hash = candidateHash(item)
+        const hash = deliverableHash(item)
         return hash && !attempted.has(hash)
       })
       if (!remaining.length) { reason = attempts.length ? 'candidate_pool_exhausted' : 'no_valid_candidates'; break }
@@ -76,6 +99,17 @@ export async function selectVerifiedRelease ({ items, target, settings, initialR
       // metadata failure, unproven manifest, unmeasured swarm). Unmeasured is not dead,
       // so the band still has a survivor and the picker's oversized tier must not run:
       // keep looking for a better-evidenced in-band copy, never an oversized one.
+      // The re-pick pool excludes rows the walk cannot deliver. If one of them is an in-band
+      // release the picker accepts, the band has a survivor all the same. Probed once, at the
+      // first re-pick that could otherwise open the oversized tier; a probe that throws holds.
+      if (!holdSizeBand && !undeliverableProbed && undeliverable.length && settings?.autoGrabSize && ledger.oversizeFallback !== false) {
+        undeliverableProbed = true
+        try {
+          holdSizeBand = await bandSurvivesOutsideWalk(undeliverable, target, settings, pickLedger, picker)
+        } catch {
+          holdSizeBand = true
+        }
+      }
       if (holdSizeBand) pickLedger = { ...pickLedger, oversizeFallback: false }
       try {
         result = await picker(remaining, target, settings, pickLedger)

@@ -3282,6 +3282,7 @@ async function replayVerifiedDeliverySelection (selection, replay, target, cache
       !profile || ledger.version !== profile.version || !Array.isArray(ledger.attempts) || ledger.attempts.length > profile.maxAttempts) return ['delivery_ledger_invalid']
   const pool = replay.cascade.candidatePool
   const deliveryHash = candidate => {
+    if (candidate?.kind === 'nzb') return null
     const hash = String(candidate?.infoHash || '').trim().toLowerCase()
     return /^[a-f0-9]{40}$/.test(hash) ? hash : null
   }
@@ -3299,6 +3300,22 @@ async function replayVerifiedDeliverySelection (selection, replay, target, cache
   const inBandUnusable = ['dead_swarm', 'contradicted_delivery', 'unsafe_torrent']
   let holdSizeBand = false
   const repickOversize = () => oversizeFallback && !holdSizeBand
+  // Mirrors bandSurvivesOutsideWalk: re-picks see only deliverable rows, so before the first
+  // re-pick that may open the oversized tier, the strict picker is asked whether a row the
+  // walk can never attempt (NZB, hashless torrent) is an in-band survivor. Those rows carry
+  // no v1 hash, so the probe needs no tracker receipt.
+  const undeliverable = Array.isArray(pool) ? pool.filter(item => !deliveryHash(item)) : []
+  let undeliverableProbed = false
+  const probeUndeliverable = async () => {
+    if (!repickOversize() || undeliverableProbed || !undeliverable.length ||
+        !canonicalStrictAutograbPolicy().settings.autoGrabSize) return []
+    undeliverableProbed = true
+    const probe = await replayStrictPicker(undeliverable, target, null, cacheEvidence,
+      profile.seederScrapes ? [] : null, attemptedFamilies, null, false)
+    if (probe.kind !== 'ok') return probe.issues
+    if (probe.result?.ok && probe.result.item) holdSizeBand = true
+    return []
+  }
   if (ledger.attempts.length === 0 && selection.selected != null) {
     const initial = await replayStrictPicker(pool, target, null, cacheEvidence,
       profile.seederScrapes ? replay.cascade.pick?.seederScrapes || [] : null, null, validatedInitialPicker, oversizeFallback)
@@ -3321,6 +3338,10 @@ async function replayVerifiedDeliverySelection (selection, replay, target, cache
       const candidateHash = deliveryHash(item)
       return candidateHash && !excluded.has(candidateHash)
     })
+    if (index > 0) {
+      const probeIssues = await probeUndeliverable()
+      if (probeIssues.length) return probeIssues
+    }
     const picker = await replayStrictPicker(remaining, target, null, cacheEvidence,
       profile.seederScrapes ? attempt.pick?.seederScrapes || [] : null, attemptedFamilies, index === 0 ? validatedInitialPicker : null, repickOversize())
     if (picker.kind !== 'ok') return picker.issues
@@ -3395,6 +3416,8 @@ async function replayVerifiedDeliverySelection (selection, replay, target, cache
     if (profile.availabilityContinuation && ledger.terminalPick !== null) return ['delivery_unexpected_terminal_pick']
     return finish(last ? 'candidate_pool_exhausted' : 'no_valid_candidates')
   }
+  const probeIssues = await probeUndeliverable()
+  if (probeIssues.length) return probeIssues
   const next = await replayStrictPicker(remaining, target, null, cacheEvidence,
     profile.seederScrapes ? ledger.terminalPick?.seederScrapes || [] : null, attemptedFamilies, null, repickOversize())
   if (next.kind !== 'ok') return next.issues
