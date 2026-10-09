@@ -1,0 +1,8 @@
+{
+  "version": "standalone-extra-alias-index-v1",
+  "library": "MAL top-10k frozen library-all.json (9,655 AniList entries)",
+  "librarySha256": "6bf041733d45bb7b349ff3f81e6255e1ef436a9d77aeeae1756f394b1984f9a4",
+  "indexSha256": "d2a81227ffdc191ef365f20e574586a15e261301cac119ff22958bc46d56cdd3",
+  "indexBytes": 2352996,
+  "build": "node --experimental-default-type=module scripts/standalone-extra-index.mjs --library <library-all.json> --out <new.json>"
+}

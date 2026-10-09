@@ -1,0 +1,223 @@
+// Relation-proven standalone extra rule: positives and the negatives that must stay unproven.
+//   node --import ./scripts/shiru-node-hooks.mjs --experimental-default-type=module scripts/standalone-extra-selftest.mjs
+import assert from 'node:assert/strict'
+import fs from 'node:fs'
+import os from 'node:os'
+import path from 'node:path'
+import { verifyBenchmarkCandidate, verifyBenchmarkTorrentManifest } from '../common/modules/seasonal/grab/benchmarkVerifier.js'
+import {
+  buildStandaloneExtraIndex,
+  extraBaseKey,
+  extraFamilyKey,
+  installStandaloneExtraIndex,
+  resetStandaloneExtraIndexForTest
+} from '../common/modules/seasonal/grab/standaloneExtraIndex.js'
+import { extrasRelationStatus } from '../common/modules/seasonal/grab/episodeMapping.js'
+
+const node = (id, format, romaji, extra = {}) => ({ id, type: 'ANIME', format, title: { romaji, english: null, native: null, userPreferred: romaji }, synonyms: [], ...extra })
+const edge = (relationType, target) => ({ relationType, node: target })
+const media = (id, format, romaji, edges, extra = {}) => ({ ...node(id, format, romaji, extra), relations: edges === undefined ? undefined : { edges } })
+
+// ---- frozen corpus ----------------------------------------------------------------------
+const zephyrTv = node(101, 'TV', 'Zephyr Academy')
+const lumenS1 = node(110, 'TV', 'Lumen Drive')
+const lumenS2 = node(111, 'TV', 'Lumen Drive 2nd Season')
+const marrowTv = node(120, 'TV', 'Marrow Tide')
+const cinderMovie = node(131, 'MOVIE', 'Cinder Vale Movie: Recap')
+const quillTv = node(141, 'TV', 'Quill Garden')
+const library = [
+  // P1: no relations at all, a name nothing else owns.
+  media(1, 'OVA', 'Foobar Kanojo', [], { synonyms: ['FBK'] }),
+  // P2: relations recorded, none of them PARENT; the OVA name carries its own marker.
+  media(2, 'OVA', 'Zephyr Academy OVA', [edge('PREQUEL', zephyrTv)]),
+  { ...zephyrTv, relations: { edges: [edge('SEQUEL', node(2, 'OVA', 'Zephyr Academy OVA'))] } },
+  // N2: OVA of season 1 vs OVA of season 2; neither has a PARENT edge.
+  media(3, 'OVA', 'Lumen Drive OVA', [edge('PREQUEL', lumenS1)]),
+  media(4, 'OVA', 'Lumen Drive 2nd Season OVA', [edge('PREQUEL', lumenS2)]),
+  { ...lumenS1, relations: { edges: [edge('SEQUEL', node(3, 'OVA', 'Lumen Drive OVA')), edge('SEQUEL', lumenS2)] } },
+  { ...lumenS2, relations: { edges: [edge('SEQUEL', node(4, 'OVA', 'Lumen Drive 2nd Season OVA')), edge('PREQUEL', lumenS1)] } },
+  // N3: specials sharing the parent's title (side story, and a real PARENT child).
+  media(5, 'SPECIAL', 'Marrow Tide', [edge('SIDE_STORY', marrowTv)]),
+  media(6, 'SPECIAL', 'Marrow Tide Specials', [edge('PARENT', marrowTv)]),
+  { ...marrowTv, relations: { edges: [edge('SIDE_STORY', node(5, 'SPECIAL', 'Marrow Tide')), edge('SIDE_STORY', node(6, 'SPECIAL', 'Marrow Tide Specials'))] } },
+  // N4: OVA beside a recap/compilation film of the same work.
+  media(7, 'OVA', 'Cinder Vale OVA', [edge('ALTERNATIVE', cinderMovie)]),
+  { ...cinderMovie, relations: { edges: [edge('ALTERNATIVE', node(7, 'OVA', 'Cinder Vale OVA'))] } },
+  // N1: same-title TV/OVA sibling pair (related), and an unrelated same-title pair.
+  media(8, 'OVA', 'Quill Garden', [edge('SIDE_STORY', quillTv)]),
+  { ...quillTv, relations: { edges: [edge('SIDE_STORY', node(8, 'OVA', 'Quill Garden'))] } },
+  media(9, 'OVA', 'Harrow Bell', []),
+  media(10, 'TV', 'Harrow Bell', []),
+  // OVA vs TV: unrelated TV shares the base name; the OVA's name says OVA.
+  media(11, 'OVA', 'Garnet Shore OVA', []),
+  media(12, 'TV', 'Garnet Shore', []),
+  // Remake / same title, different year.
+  media(13, 'OVA', 'Hollow Crown', [], { seasonYear: 1995 }),
+  media(14, 'OVA', 'Hollow Crown', [], { seasonYear: 2015 }),
+  // Unknown relation records.
+  media(15, 'OVA', 'Velvet Orchard', undefined),
+  media(16, 'OVA', 'Copper Meridian', []),
+  media(17, 'TV', 'Unrelated Show', [edge('OTHER', node(16, 'OVA', 'Copper Meridian'))]),
+  media(18, 'OVA', 'Saffron Weir', [{ relationType: 'SEQUEL', node: { id: 901, format: 'TV', title: { romaji: 'Saffron Weir TV' } } }]),
+  // Markerless OVA whose TV adaptation is titled `(TV)`.
+  media(19, 'OVA', 'Ivory Lantern', []),
+  media(20, 'TV', 'Ivory Lantern (TV)', []),
+  // Unique ONA one-shot and a unique special.
+  media(21, 'ONA', 'Tidal Arcade Kanojo', [], { episodes: 1 }),
+  media(22, 'SPECIAL', 'Ember Quay Specials', [])
+]
+
+const index = buildStandaloneExtraIndex(library)
+assert.deepEqual(buildStandaloneExtraIndex([...library].reverse()), index, 'index is independent of entry order')
+assert.equal(JSON.stringify(buildStandaloneExtraIndex(library)), JSON.stringify(index), 'index serializes deterministically')
+assert.equal(index.extras['1'].relations, 'standalone')
+assert.equal(index.extras['6'].relations, 'parent')
+assert.equal(index.extras['15'].relations, 'unknown', 'a missing relations field is unknown, not "no parent"')
+assert.equal(index.extras['16'].relations, 'unknown', 'an unreciprocated inbound edge means an incomplete record')
+assert.equal(index.extras['18'].relations, 'unknown', 'untyped edges are unknown')
+assert.equal(extrasRelationStatus({ format: 'OVA' }), 'unknown')
+assert.equal(extrasRelationStatus({ format: 'OVA', relations: { edges: [] } }), 'standalone')
+assert.equal(extrasRelationStatus({ format: 'TV', relations: { edges: [] } }), null)
+assert.equal(extraFamilyKey('Lumen Drive 2nd Season OVA'), extraFamilyKey('Lumen Drive OVA'))
+assert.equal(extraFamilyKey('Show II OVA'), extraFamilyKey('Show OVA 2'))
+assert.equal(extraBaseKey('Gekijouban Ivory Lantern'), extraBaseKey('Ivory Lantern (TV)'))
+assert.notEqual(extraFamilyKey('Garnet Shore OVA'), extraFamilyKey('Garnet Shore'))
+
+const related = (entry) => (entry.relations?.edges || []).filter(e => e.node.type === 'ANIME').map(e => ({
+  id: e.node.id,
+  nodeType: 'ANIME',
+  relationType: e.relationType,
+  format: e.node.format,
+  episodes: null,
+  year: null,
+  titles: [e.node.title.romaji]
+}))
+function target (id, overrides = {}) {
+  const entry = library.find(e => e.id === id)
+  const titles = [entry.title.romaji, ...(entry.synonyms || [])]
+  return {
+    anilistId: id,
+    format: entry.format,
+    episodes: entry.episodes ?? 2,
+    nextEpisode: 1,
+    latestAired: entry.episodes ?? 2,
+    title: entry.title.romaji,
+    titles,
+    rawSearchTitles: titles,
+    seasonHint: null,
+    extrasParentSeasonHint: null,
+    relatedTitles: related(entry),
+    collidedAliasKeys: [],
+    year: entry.seasonYear ?? null,
+    ...overrides
+  }
+}
+const verdict = (title, t) => verifyBenchmarkCandidate({ title }, t)
+const verified = (title, t) => assert.equal(verdict(title, t).verdict, 'verified', `${title} should verify: ${JSON.stringify(verdict(title, t))}`)
+const notVerified = (title, t, flag) => {
+  const v = verdict(title, t)
+  assert.notEqual(v.verdict, 'verified', `${title} must stay unproven`)
+  if (flag) assert.ok(v.uncertainties.includes(flag) || v.conflicts.includes(flag), `${title}: expected ${flag}, got ${JSON.stringify(v)}`)
+}
+
+// ---- without an installed index nothing changes (production behaviour) ------------------
+resetStandaloneExtraIndexForTest()
+notVerified('[Grp] Foobar Kanojo OVA - 01.mkv', target(1), 'unproven_extra_parent_season')
+notVerified('[Grp] Foobar Kanojo - 01.mkv', target(1), 'unproven_extra_identity')
+
+assert.deepEqual(installStandaloneExtraIndex(JSON.parse(JSON.stringify(index))), { ok: true })
+assert.equal(installStandaloneExtraIndex({ ...index, version: 'other' }).ok, false)
+assert.deepEqual(installStandaloneExtraIndex(index), { ok: true })
+
+// ---- positives ---------------------------------------------------------------------------
+verified('[Grp] Foobar Kanojo OVA - 01.mkv', target(1))
+verified('[Grp] Foobar Kanojo - 01 [1080p].mkv', target(1))
+verified('[Grp] Foobar Kanojo OVA [BD 1080p]', target(1, { episodes: 1, latestAired: 1 }))
+verified('[Grp] Zephyr Academy OVA - 01.mkv', target(2))
+verified('[Grp] Garnet Shore OVA - 01.mkv', target(11))
+verified('[Grp] Tidal Arcade Kanojo ONA [1080p].mkv', target(21))
+verified('[Grp] Ember Quay Specials - 01.mkv', target(22))
+
+// ---- negatives ---------------------------------------------------------------------------
+// Wrong work, wrong episode, movie/TV readings of a standalone OVA.
+notVerified('[Grp] Foobar Kanojo Next - 01.mkv', target(1))
+notVerified('[Grp] Foobar Kanojo OVA - 05.mkv', target(1), 'wrong_episode')
+notVerified('[Grp] Foobar Kanojo The Movie.mkv', target(1, { episodes: 1, latestAired: 1 }), 'unproven_extra_identity')
+notVerified('[Grp] Foobar Kanojo (TV) - 01.mkv', target(1), 'unproven_extra_identity')
+notVerified('[Grp] Foobar Kanojo [TV] - 01.mkv', target(1))
+notVerified('[Grp] Foobar Kanojo Recap - 01.mkv', target(1))
+notVerified('[Grp] Foobar Kanojo S2 - 01.mkv', target(1), 'unproven_season_for_unsuffixed_target')
+// A short synonym never stands in for the marker.
+notVerified('[Grp] FBK - 01.mkv', target(1))
+// OVA vs TV: the TV episode of a franchise OVA carries no OVA marker.
+notVerified('[Grp] Zephyr Academy - 01.mkv', target(2), 'unproven_extra_identity')
+notVerified('[Grp] Garnet Shore - 01.mkv', target(11), 'unproven_extra_identity')
+// Markerless OVA whose TV adaptation reduces to the same base: the marker is still required.
+notVerified('[Grp] Ivory Lantern - 01.mkv', target(19), 'unproven_extra_identity')
+verified('[Grp] Ivory Lantern OVA - 01.mkv', target(19))
+// OVA of season 2 vs season 1: the S1 OVA's name is not unique once installments are removed.
+notVerified('[Grp] Lumen Drive OVA - 01.mkv', target(3), 'unproven_extra_parent_season')
+notVerified('[Grp] Lumen Drive OVA - 01.mkv', target(4, { seasonHint: 2 }))
+// A mapping-title alias that collides with a sibling installment is not vetted either.
+notVerified('[Grp] Zephyr Academy OVA - 01.mkv', target(2, { rawSearchTitles: ['Zephyr Academy OVA', 'Lumen Drive OVA 2'] }), 'unproven_extra_parent_season')
+// Specials sharing the parent's title.
+notVerified('[Grp] Marrow Tide Specials - 01.mkv', target(5), 'unproven_extra_parent_season')
+notVerified('[Grp] Marrow Tide - 01.mkv', target(5), 'unproven_extra_identity')
+notVerified('[Grp] Marrow Tide Specials - 01.mkv', target(6), 'unproven_extra_parent_season')
+// Recap/compilation film of the same work.
+notVerified('[Grp] Cinder Vale OVA - 01.mkv', target(7), 'unproven_extra_parent_season')
+// Same-title TV/OVA sibling pair: related, and unrelated.
+notVerified('[Grp] Quill Garden OVA - 01.mkv', target(8), 'unproven_extra_parent_season')
+notVerified('[Grp] Quill Garden - 01.mkv', target(8), 'unproven_extra_identity')
+notVerified('[Grp] Harrow Bell OVA - 01.mkv', target(9), 'unproven_extra_parent_season')
+notVerified('[Grp] Harrow Bell - 01.mkv', target(9), 'unproven_extra_identity')
+// Remake: two works own the same title in different years. The year cannot break the tie.
+notVerified('[Grp] Hollow Crown OVA - 01.mkv', target(13), 'unproven_extra_parent_season')
+notVerified('[Grp] Hollow Crown (2015) OVA - 01.mkv', target(14), 'unproven_extra_parent_season')
+// Unknown relation records stay ambiguous.
+notVerified('[Grp] Velvet Orchard OVA - 01.mkv', target(15), 'unproven_extra_parent_season')
+notVerified('[Grp] Copper Meridian OVA - 01.mkv', target(16), 'unproven_extra_parent_season')
+notVerified('[Grp] Saffron Weir OVA - 01.mkv', target(18), 'unproven_extra_parent_season')
+// Target-side facts that contradict the index, or a recorded collision, also block.
+notVerified('[Grp] Foobar Kanojo OVA - 01.mkv', target(1, { relatedTitles: [{ id: 999, relationType: 'PARENT', format: 'TV', titles: ['Foobar'] }] }), 'unproven_extra_parent_season')
+notVerified('[Grp] Foobar Kanojo OVA - 01.mkv', target(1, { collidedAliasKeys: ['foobarkanojo'] }), 'unproven_extra_parent_season')
+notVerified('[Grp] Foobar Kanojo OVA - 01.mkv', target(1, { format: 'SPECIAL' }))
+notVerified('[Grp] Foobar Kanojo OVA - 01.mkv', target(1, { anilistId: 9 }), 'unproven_extra_parent_season')
+
+// ---- selected-file level -----------------------------------------------------------------
+const hash = 'a'.repeat(40)
+const manifest = (files) => ({ infoHash: hash, name: 'Foobar Kanojo', files: files.map((path) => ({ path, length: 500_000_000 })) })
+const deliver = (files, index, t = target(1)) => verifyBenchmarkTorrentManifest({ title: '[Grp] Foobar Kanojo OVA [1080p]', infoHash: hash, isPack: true },
+  t, manifest(files), { selectedFileIndexes: [index] })
+const ok = deliver(['Foobar Kanojo/[Grp] Foobar Kanojo - 01 [1080p].mkv', 'Foobar Kanojo/[Grp] Foobar Kanojo - 02 [1080p].mkv'], 0)
+assert.equal(ok.verdict, 'verified', JSON.stringify(ok.uncertainties))
+const tvFile = deliver(['Foobar Kanojo/[Grp] Foobar Kanojo (TV) - 01 [1080p].mkv', 'Foobar Kanojo/[Grp] Foobar Kanojo - 02 [1080p].mkv'], 0)
+assert.notEqual(tvFile.verdict, 'verified')
+assert.ok(tvFile.uncertainties.includes('selected_file_extra_identity_unproven'))
+const folderOnly = deliver(['Foobar Kanojo/01.mkv', 'Foobar Kanojo/02.mkv'], 0)
+assert.notEqual(folderOnly.verdict, 'verified', 'a folder name alone does not identify a markerless file')
+const sibling = deliver(['[Grp] Harrow Bell - 01.mkv'], 0, target(9))
+assert.notEqual(sibling.verdict, 'verified')
+
+// A cached proof never outlives the index it was read from.
+const reused = target(1)
+verified('[Grp] Foobar Kanojo OVA - 01.mkv', reused)
+resetStandaloneExtraIndexForTest()
+notVerified('[Grp] Foobar Kanojo OVA - 01.mkv', reused, 'unproven_extra_parent_season')
+assert.deepEqual(installStandaloneExtraIndex(index), { ok: true })
+
+// ---- hash pinning ------------------------------------------------------------------------
+const { installPinnedStandaloneExtraIndexFile, installStandaloneExtraIndexFromLibrary, readStandaloneExtraIndexPin } = await import('./standalone-extra-index.mjs')
+const pin = readStandaloneExtraIndexPin()
+const scratch = fs.mkdtempSync(path.join(os.tmpdir(), 'standalone-extra-'))
+try {
+  const forged = path.join(scratch, 'index.json')
+  fs.writeFileSync(forged, JSON.stringify(index) + '\n')
+  assert.throws(() => installPinnedStandaloneExtraIndexFile(forged), /standalone_extra_index_digest_mismatch/)
+} finally { fs.rmSync(scratch, { recursive: true, force: true }) }
+assert.throws(() => installStandaloneExtraIndexFromLibrary(library, pin.librarySha256), /rebuild_differs_from_pin/,
+  'the pinned library digest cannot be paired with other entries')
+assert.equal(installStandaloneExtraIndexFromLibrary(library, '0'.repeat(64)).pinned, false)
+
+resetStandaloneExtraIndexForTest()
+console.log('standalone extra selftest: ok')

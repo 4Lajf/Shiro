@@ -123,6 +123,7 @@ function validRuntimeOwnershipCatalogReceipt (record, candidate, target) {
 }
 import { animetoshoRows, mapAnimetoshoRow } from '../electron/src/main/seasonal/animetoshoParse.js'
 import { acquireStrictBenchmarkLock } from '../.local/scripts/strict-benchmark-lock.mjs'
+import { installStandaloneExtraIndexFromLibrary } from './standalone-extra-index.mjs'
 
 const { default: parseTorrent } = await import('parse-torrent')
 // The production picker uses the renderer alias (`@/`) and Anitomy's WASM glue. The report
@@ -778,6 +779,10 @@ if (reportIds && [...reportIds].some(id => !entries.some(entry => Number(entry.i
 if (!entries.length) throw new Error(`library has no entries: ${libraryPath}`)
 const collidedAliasesById = collidedAliasKeysByMediaId(entries)
 const librarySha256 = sha256File(libraryPath)
+// The relation-proven standalone-extra rule reads corpus-wide alias ownership. Rebuild it
+// from the same sealed library bytes (checked against the committed pin for the frozen MAL
+// library) rather than trusting any per-probe field.
+const standaloneExtraIndex = installStandaloneExtraIndexFromLibrary(entries, librarySha256)
 const invalidLibraryEntries = entries
   .map((entry, index) => ({ entry, index }))
   .filter(({ entry }) => !Number.isFinite(Number(entry?.id)))
@@ -1585,6 +1590,7 @@ const summary = {
     path: path.relative(root, libraryPath) || libraryPath,
     sha256: librarySha256,
     schemaVersion: library.schemaVersion || null,
+    standaloneExtraIndexSha256: standaloneExtraIndex.sha256,
     expectedSchemaVersion: expectedLibrarySchemaVersion,
     entries: entries.length,
     sourceExportedAt: library.exportedAt || null,
