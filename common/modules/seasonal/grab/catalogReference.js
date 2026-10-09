@@ -26,13 +26,39 @@ export function needsBaseSeriesMapping (reference, candidate, target, manifest) 
   return broad(candidate?.title) || broad(manifest?.name)
 }
 
+/**
+ * AniTosho often files a later season's torrent under the franchise's first AniDB work.
+ * When an exact-hash row names another AID for a TV sequel with exactly one TV prequel,
+ * the prequel's own ani.zip mapping says whether that AID is the base work or an
+ * unrelated one. Lookup eligibility is not proof of anything: the verifier still requires
+ * the selected file to prove the installment independently before it sets aside the row.
+ */
+export function needsPrequelBaseMapping (reference, candidate, target, manifest) {
+  if (!['TV', 'TV_SHORT'].includes(target?.format) || !baseSeriesPrequel(target) ||
+      !(Number(target?.seasonHint) >= 2)) return false
+  const proof = readCatalogReference(reference, candidate, target, manifest)
+  return proof?.status === 'mismatch' && proof.version === ANIMETOSHO_CATALOG_REFERENCE_VERSION &&
+    positiveId(proof.anidbAid) != null
+}
+
+/** The prequel-mapping reading of the same receipt; `null` when not eligible. */
+export function readPrequelBaseMapping (reference, candidate, target, manifest) {
+  if (!reference?.baseSeriesMapping || !needsPrequelBaseMapping(reference, candidate, target, manifest)) return null
+  return parseBaseSeriesMapping(reference, candidate, target, manifest)
+}
+
 export function readBaseSeriesMapping (reference, candidate, target, manifest) {
   const receipt = reference?.baseSeriesMapping
   if (!receipt) return null
+  if (!needsBaseSeriesMapping(reference, candidate, target, manifest)) return { status: 'invalid' }
+  return parseBaseSeriesMapping(reference, candidate, target, manifest)
+}
+
+function parseBaseSeriesMapping (reference, candidate, target, manifest) {
+  const receipt = reference.baseSeriesMapping
   const invalid = { status: 'invalid' }
   const prequel = baseSeriesPrequel(target)
-  if (!needsBaseSeriesMapping(reference, candidate, target, manifest) ||
-      receipt.version !== BASE_SERIES_MAPPING_VERSION ||
+  if (receipt.version !== BASE_SERIES_MAPPING_VERSION ||
       receipt.url !== `https://api.ani.zip/mappings?anilist_id=${prequel?.id}`) return invalid
   if (receipt.status === 'unavailable') return { status: 'unavailable' }
   if (receipt.status !== 'fetched' || typeof receipt.json !== 'string' ||
@@ -46,7 +72,8 @@ export function readBaseSeriesMapping (reference, candidate, target, manifest) {
 }
 
 export async function enrichBaseSeriesMapping (reference, candidate, target, manifest, options = {}) {
-  if (reference?.baseSeriesMapping || !needsBaseSeriesMapping(reference, candidate, target, manifest)) return reference
+  if (reference?.baseSeriesMapping || (!needsBaseSeriesMapping(reference, candidate, target, manifest) &&
+      !needsPrequelBaseMapping(reference, candidate, target, manifest))) return reference
   const prequel = baseSeriesPrequel(target)
   const baseSeriesMapping = await fetchReferenceBody({ version: BASE_SERIES_MAPPING_VERSION,
     url: `https://api.ani.zip/mappings?anilist_id=${prequel.id}` }, 'json', ANIMETOSHO_CATALOG_REFERENCE_MAX_BYTES,

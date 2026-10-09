@@ -85,7 +85,7 @@ import {
   selectedTorrentV1InfoHash
 } from '../common/modules/seasonal/grab/torrentId.js'
 import { isVideoFilePath } from '../common/modules/anime/videoFiles.js'
-import { CATALOG_REFERENCE_VERSION, ANIMETOSHO_CATALOG_REFERENCE_VERSION, CATALOG_REFERENCE_MAX_BYTES, ANIMETOSHO_CATALOG_REFERENCE_MAX_BYTES, standaloneCatalogReferenceEligible, needsCatalogReference, needsRuntimeOwnershipCatalogReference, readCatalogReference, readBaseSeriesMapping } from '../common/modules/seasonal/grab/catalogReference.js'
+import { CATALOG_REFERENCE_VERSION, ANIMETOSHO_CATALOG_REFERENCE_VERSION, CATALOG_REFERENCE_MAX_BYTES, ANIMETOSHO_CATALOG_REFERENCE_MAX_BYTES, standaloneCatalogReferenceEligible, needsCatalogReference, needsRuntimeOwnershipCatalogReference, readCatalogReference, readBaseSeriesMapping, readPrequelBaseMapping } from '../common/modules/seasonal/grab/catalogReference.js'
 
 function validBaseSeriesMappingReceipt (reference, candidate, target, manifest) {
   if (!Object.hasOwn(reference, 'baseSeriesMapping')) return true
@@ -96,8 +96,11 @@ function validBaseSeriesMappingReceipt (reference, candidate, target, manifest) 
   const validBody = fetched
     ? typeof receipt.json === 'string' && Buffer.byteLength(receipt.json) <= ANIMETOSHO_CATALOG_REFERENCE_MAX_BYTES && sha256(receipt.json) === receipt.sha256
     : receipt.status === 'unavailable' && /^(?:http_\d{3}|body_unavailable|too_large|timeout_or_aborted|fetch_failed)$/.test(receipt.reason)
+  // The same ani.zip receipt serves a broad-pack collection or a sequel's prequel filing.
+  const statuses = ['matched', 'mismatch', 'unavailable']
   return exactObjectKeys(receipt, shape) && validBody &&
-    ['matched', 'mismatch', 'unavailable'].includes(readBaseSeriesMapping(reference, candidate, target, manifest)?.status)
+    (statuses.includes(readBaseSeriesMapping(reference, candidate, target, manifest)?.status) ||
+      statuses.includes(readPrequelBaseMapping(reference, candidate, target, manifest)?.status))
 }
 
 function validRuntimeOwnershipCatalogReceipt (record, candidate, target) {
