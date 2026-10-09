@@ -17,6 +17,7 @@ import { usenetDownloadReady } from './usenetReady.js'
 import { hydrateCuratedUnknownSizes } from './curatedSize.js'
 import { mergeByHash } from './mergeByHash.js'
 import { scrapeSeederCounts } from './hydrateSeeders.js'
+import { detectReleaseLanguage } from '@/modules/anime/releaseLanguage.js'
 
 /**
  * @typedef {Object} PickAttempt
@@ -46,22 +47,31 @@ import { scrapeSeederCounts } from './hydrateSeeders.js'
  * @property {Array<{ title: string, group: string, seeders: number, trusted: boolean, seadex: boolean, kind: string, qualityScore: number, totalScore: number, ladderSection: string | null }>} [ranked]
  * @property {number} [deadOnly] how many matching releases were refused for having no seeders
  * @property {number} [overCeiling] how many matching releases measured above the size ceiling
- * @property {{ ceiling: string, overCeiling: number, band: string, bytesPerEpisode: number, episodesCovered: number, ceilingBytesPerEpisode: number | null, smallestBytesPerEpisode: number | null, nearSmallestRatio: number, chosenRatioToSmallest: number | null }} [sizeFallback]
+ * @property {{ ceiling: string, overCeiling: number, band: string, bytesPerEpisode: number, episodesCovered: number, ceilingBytesPerEpisode: number | null, healthOverride: 'seeders' | 'curated' | null, smallest: SizeFallbackRow, chosen: SizeFallbackRow }} [sizeFallback]
  *   set only when nothing at or under the ceiling survived and an oversized release was taken:
- *   the smallest healthy one, or one at most `nearSmallestRatio` times its size with clearly
- *   better health or quality. `smallestBytesPerEpisode` is that smallest live release's size
- *   among rows identity could not separate from the winner; `chosenRatioToSmallest` is the
- *   winner's size over it (1 when the smallest itself was taken).
+ *   the comparator's head (`smallest`, the release that overshoots least), or — only for the
+ *   reason named in `healthOverride` — a release at most 1.25x its size (`chosen`). With no
+ *   override, `chosen` is `smallest`. See `oversizeHealthOverride`.
+ */
+
+/**
+ * @typedef {{ title: string, hash: string | null, group: string, bytesPerEpisode: number, seeders: number | null, trusted: boolean, seadexBest: boolean }} SizeFallbackRow
  */
 
 /** How many runners-up to carry in the explain payload — enough to see the near-misses. */
 const RANKED_EXPLAIN_ROWS = 8
 
 /**
- * How far above the smallest live oversized release AutoGrab's oversized tier still lets
- * health and quality decide. See `markOversizeNearSmallest`.
+ * How far above the oversized tier's pick (the release that overshoots least) the health
+ * override may reach. See `oversizeHealthOverride`.
  */
 export const OVERSIZE_NEAR_SMALLEST_RATIO = 1.25
+
+/**
+ * A counted swarm at or above this is healthy enough that the oversized tier's pick is never
+ * traded for a larger release on seeders alone. See `oversizeHealthOverride`.
+ */
+export const OVERSIZE_HEALTHY_SEEDERS = 20
 
 /**
  * AutoGrab's seeder floor. In the in-band tier it is a preference (a thin swarm is taken
@@ -497,7 +507,7 @@ async function pickRelease (items, target, settings, ledger, seederScrapes) {
    * So the pool is split. Rows at or under the ceiling (and `unknown`) form the first tier.
    * Only when that tier yields nothing alive — none exists, or every in-band row scrapes
    * dead — does the second tier run: the oversized rows, taken **smallest healthy release
-   * first, or a slightly larger one with clearly better health or quality**. A stated size
+   * first, or one at most 1.25x its size for a named health reason**. A stated size
    * is a preference, not a reason to download nothing; when it cannot be met, a release that
    * overshoots it least is the one that honours it best — provided it will actually finish.
    *
@@ -508,12 +518,11 @@ async function pickRelease (items, target, settings, ledger, seederScrapes) {
    * the resolution rung is chosen, so a thin preferred-resolution rung refuses the tier
    * rather than handing it to another resolution of any size. A row still unmeasured at
    * pick time is measured again at delivery, and verified delivery rejects it there when
-   * that count is below the floor (`thin_oversize_swarm`). Only then is the
-   * near-smallest band measured (`markOversizeNearSmallest`): rows within
-   * OVERSIZE_NEAR_SMALLEST_RATIO of the smallest survivor rank by the shared comparator
-   * (seed health, trust, SeaDex, encode quality) instead of raw size; rows above it follow,
-   * smallest first. A dead or below-floor smallest release therefore neither wins nor sets
-   * the band.
+   * that count is below the floor (`thin_oversize_swarm`). The survivors are ordered
+   * smallest per episode first, and the head is the pick unless the one explicit health
+   * override (`oversizeHealthOverride`) names a reason to take a release at most
+   * OVERSIZE_NEAR_SMALLEST_RATIO times its size instead: a clearly larger counted swarm when
+   * the head's is thin, or a SeaDex-best / trusted release when the head is neither.
    *
    * Deliberate limits:
    *
@@ -613,7 +622,8 @@ async function pickRelease (items, target, settings, ledger, seederScrapes) {
   let belowSeederFloor = 0
   let sizeFallbackUsed = false
   // Oversized tier only: measured below-floor rows leave the tier once its resolution rung is
-  // settled, never earlier. They are never picked and never anchor the near-smallest band.
+  // settled, never earlier. They are never picked and never the release the health
+  // override measures from.
   // Dropping them inside the rung walk instead turned a thin preferred-resolution rung into
   // an empty one, so the walk went on to 720p, 480p, 2160p or an unlabelled remux with no
   // size limit at all — a 5x or 19x download where the user asked for "a bit larger". A
@@ -728,12 +738,6 @@ async function pickRelease (items, target, settings, ledger, seederScrapes) {
     accepted.push(...preferredLive)
   }
 
-  // Oversized tier only, and only over the rows that survived every liveness gate above,
-  // so the band is anchored on a release that can actually be downloaded.
-  if (sizeFallbackUsed) {
-    markOversizeNearSmallest(accepted, { settings, target, lastPlayedGroup: groupPrefs.lastPlayedGroup })
-  }
-
   // The shared comparator decides, then delivery breaks a genuine tie.
   //
   // There used to be a resolution pre-sort here, ahead of the comparator. It was both
@@ -780,24 +784,32 @@ async function pickRelease (items, target, settings, ledger, seederScrapes) {
        */
       preferredSizeBand: settings.autoGrabSize || '',
       /**
-       * Oversized tier only: the near-smallest band first (`markOversizeNearSmallest`), ranked
-       * by the rest of this comparator, then everything larger, smallest first. Every row
-       * here bands `huge` and ties on band, so without this the raw score would pick — and
-       * its answer is usually the biggest remux. The key sits at the size preference's own
-       * height in the prelude: identity, resolution and the last-played group (the season's
-       * run lock) still decide first, and a superseded revision never leads its replacement
-       * for being a few MB smaller.
+       * Oversized tier only: the release that overshoots the stated size least comes first.
+       * Every row here bands `huge` and ties on band, so without this the raw score would
+       * pick — and its answer is usually the biggest remux. The key sits at the size
+       * preference's own height in the prelude: identity, resolution and the last-played
+       * group (the season's run lock) still decide first, and a superseded revision never
+       * leads its replacement for being a few MB smaller.
        */
       oversizeSmallestFirst: sizeFallbackUsed
     })
     if (cmp) return cmp
-    const delivery = compareDelivery(a.kind, b.kind, preferDelivery, a, b)
-    if (delivery || !sizeFallbackUsed) return delivery
-    // Oversized tier: a near-band tie the comparator cannot split goes to the smaller
-    // release, then to the hash, so the pick never depends on the order rows arrived in.
-    return (bytesPerEpisode(a) - bytesPerEpisode(b)) ||
-      compareText(String(a.item?.infoHash || '').toLowerCase(), String(b.item?.infoHash || '').toLowerCase())
+    return compareDelivery(a.kind, b.kind, preferDelivery, a, b)
   })
+
+  // Oversized tier only: the head overshoots least; one explicit, measured reason may hand
+  // the pick to a release at most 1.25x its size. The replacement moves to the front so the
+  // explain list's first row is still the pick.
+  const smallestRow = sizeFallbackUsed ? accepted[0] : null
+  const override = sizeFallbackUsed
+    ? oversizeHealthOverride(accepted, {
+      settings,
+      target,
+      lastPlayedGroup: groupPrefs.lastPlayedGroup,
+      attemptedFamilies: ledger.deliveryAttemptedFamilies
+    })
+    : { index: 0, reason: null }
+  if (override.index > 0) accepted.unshift(...accepted.splice(override.index, 1))
 
   /**
    * Take the comparator's first row. The modal still rearranges its *displayed* head with
@@ -809,14 +821,14 @@ async function pickRelease (items, target, settings, ledger, seederScrapes) {
    * AutoGrab's job is one unattended download. After the gates above — merge, drop dead
    * swarms, size tier, resolution, scrape only if nothing counted survived, 6-seeder
    * floor — the shared sort engine is the same order the modal already computed (with the
-   * near-smallest band and smallest-first key switched on at the size preference's height
-   * when the oversized tier is in use). The pick is that order's head, not section 3.
+   * smallest-first key switched on at the size preference's height when the oversized tier
+   * is in use, and only that tier's named health override after it). The pick is that
+   * order's head, not section 3.
    */
   const best = accepted[0]
   const { item, parsed, resolved } = best
   // Only on a pick from the oversized tier, so an in-band pick is byte-identical to the
   // strict picker's and historical receipts replay unchanged.
-  const smallestBytesPerEpisode = sizeFallbackUsed ? best.oversizeSmallestBytesPerEpisode ?? null : null
   const sizeFallback = sizeFallbackUsed
     ? {
         ceiling: sizeCeiling,
@@ -825,12 +837,11 @@ async function pickRelease (items, target, settings, ledger, seederScrapes) {
         bytesPerEpisode: bytesPerEpisode(best),
         episodesCovered: best.episodesCovered,
         ceilingBytesPerEpisode: sizeBandCeilingBytes(sizeCeiling, sizeMinutes),
-        // Why this one and not the smallest: the band it was judged in, and how far into it.
-        smallestBytesPerEpisode,
-        nearSmallestRatio: OVERSIZE_NEAR_SMALLEST_RATIO,
-        chosenRatioToSmallest: smallestBytesPerEpisode
-          ? Math.round(bytesPerEpisode(best) / smallestBytesPerEpisode * 1000) / 1000
-          : null
+        // Why this one: the release that overshoots least, the one taken, and the one named
+        // reason when they differ (null when the smallest itself was taken).
+        healthOverride: override.reason,
+        smallest: sizeFallbackRow(smallestRow),
+        chosen: sizeFallbackRow(best)
       }
     : null
   // The runners-up, not just the winner. "Why did it take that one?" is unanswerable from
@@ -978,136 +989,125 @@ async function applyScrapedSeeders (accepted, preferredRes, sortEngine, scrape) 
 }
 
 /**
- * The oversized tier's near-smallest band, stamped per row.
+ * The oversized tier's one health override, applied to the comparator's finished order.
  *
- * "The smallest release above your size" is the right rule only between releases that will
- * all download well. Taking a 1.60 GB release with seven seeders over a 1.75 GB one with
- * three hundred, or over the SeaDex-best encode at 1.9 GB, honours the size preference by a
- * few percent and pays for it with a download that crawls or a worse encode. So the smallest
- * live survivor S anchors a band: every row with bytes per episode at most S * `ratio` is
- * `oversizeNearSmallest`, and the comparator ranks those by health, trust, curation and
- * quality instead of size. Rows above the band keep the smallest-first order, so a healthy
- * release twice the size never beats a live smallest one.
+ * The oversized tier takes the release that overshoots the user's size least (`ordered[0]`,
+ * the head of the order: family diversity, identity, the group's own revisions, then bytes
+ * per episode). That is the right answer between releases that will all download. It is the
+ * wrong one when the smallest is a 7-seed swarm and a release a few percent larger has three
+ * hundred, or when it is an untrusted upload and the SeaDex-best encode sits just above it.
+ * So exactly one later row Y may replace the head X, and only when every one of these holds:
  *
- * S is measured per identity class — rows `compareIdentityPrelude` cannot separate (season,
- * extras identity, resolution, run lock) — because the comparator only ever compares sizes
- * inside one class: a smaller wrong-season row must not narrow the band of the right one,
- * and it cannot lead it whatever its band. A row its own group revised away does not anchor
- * S either (it always sorts behind its class), unless the whole class is revised away.
+ * - Y is within `ratio` (1.25x) of X in bytes per episode, so health never buys an
+ *   arbitrarily large file;
+ * - Y is identity-equal to X (`compareIdentityPrelude`: liveness, season, extras identity,
+ *   resolution, the season's run lock) and has had exactly as many delivery attempts in its
+ *   family, so no rule above size is ever overturned;
+ * - Y is from another release group than X, and is a torrent its own group has not
+ *   replaced: neither `revisedAway` nor `superseded`. Two releases of one group are often
+ *   two versions of one release, and not every version spelling is detected (`S01E04v2`),
+ *   so the override never chooses between them; the comparator's version handling does.
+ *   These are only ever reasons *not* to override, so the pool-level mark can keep today's
+ *   pick but never move it;
+ * - Y reads as the same subtitle language as X (`detectReleaseLanguage` on the title, the
+ *   provider's `fallbackLanguage` flag, and a stated hardsub): a CHS/RUS hardsub that
+ *   slipped into the English pass is never a healthier copy of the English release;
+ * - and one of two measured reasons:
+ *   - `seeders`: X's swarm was counted below `OVERSIZE_HEALTHY_SEEDERS` (20) and Y's count is
+ *     at least twice X's and at least ten more — a swarm that is clearly, not marginally,
+ *     healthier;
+ *   - `curated`: Y is SeaDex-best or from a trusted uploader, X is neither, and Y's swarm was
+ *     counted at or above the seeder floor.
  *
- * Callers run this only over rows that already survived the dead-row drop, the per-tier
- * seeder scrape and the seeder floor, so S is always a release that can be downloaded.
- * Every flag is a per-row key, so the comparator stays transitive.
+ * The first qualifying row in the comparator's order wins (the smallest, as rows are already
+ * ordered by size). Nothing else — upload age, encode-quality points, size-efficiency steps,
+ * the pool-level superseded mark — can move the choice; it is the comparator's head unless a
+ * named reason applies. Unmeasured counts never qualify. Runs only over rows that already
+ * survived the dead-row drop, the per-tier scrape and the seeder floor.
  *
- * @param {any[]} rows
- * @param {{ settings?: any, target?: any, lastPlayedGroup?: string }} identityOpts
+ * @param {any[]} ordered the oversized tier's rows, in final comparator order
+ * @param {{ settings?: any, target?: any, lastPlayedGroup?: string, attemptedFamilies?: Record<string, number> | null }} opts
  * @param {number} [ratio]
+ * @returns {{ index: number, reason: 'seeders' | 'curated' | null }}
  */
-export function markOversizeNearSmallest (rows, identityOpts, ratio = OVERSIZE_NEAR_SMALLEST_RATIO) {
-  const ordered = rows.slice().sort((a, b) => compareIdentityPrelude(a, b, identityOpts))
-  /** @type {any[][]} */
-  const classes = []
-  for (const row of ordered) {
-    const current = classes[classes.length - 1]
-    if (current && compareIdentityPrelude(current[0], row, identityOpts) === 0) current.push(row)
-    else classes.push([row])
-  }
-  for (const members of classes) {
-    const unrevised = members.filter((c) => c.revisedAway !== true)
-    const sizes = (unrevised.length ? unrevised : members)
-      .map((c) => bytesPerEpisode(c))
-      .filter((n) => Number.isFinite(n) && n > 0)
-    const smallest = sizes.length ? Math.min(...sizes) : null
-    for (const c of members) {
-      const bytes = bytesPerEpisode(c)
-      c.oversizeSmallestBytesPerEpisode = smallest
-      c.oversizeNearSmallest = smallest != null && Number.isFinite(bytes) && bytes > 0 && bytes <= smallest * ratio
+export function oversizeHealthOverride (ordered, opts = {}, ratio = OVERSIZE_NEAR_SMALLEST_RATIO) {
+  const none = { index: 0, reason: /** @type {null} */ (null) }
+  const x = ordered?.[0]
+  if (!x) return none
+  const xBytes = bytesPerEpisode(x)
+  if (!Number.isFinite(xBytes) || xBytes <= 0) return none
+  const measured = (c) => c?.kind !== 'nzb' && c?.seeders != null && Number.isFinite(Number(c.seeders))
+  const curated = (c) => c?.seadexBest === true || c?.trusted === true
+  const familyAttempts = (c) => opts.attemptedFamilies?.[deliveryAttemptFamily(c)] || 0
+  const identityOpts = { settings: opts.settings, target: opts.target, lastPlayedGroup: opts.lastPlayedGroup }
+  const titleOf = (c) => String(c?.title || c?.item?.title || '')
+  const language = (c) => `${c?.fallbackLanguage ? 'fallback' : 'primary'}|${detectReleaseLanguage(titleOf(c)) || ''}|` +
+    `${/hard[\s_-]?sub/i.test(titleOf(c)) ? 'hardsub' : ''}`
+  const groupOf = (c) => String(c?.parsed?.releaseGroup || c?.parseObject?.release_group || '').trim().toLowerCase()
+  const xGroup = groupOf(x)
+  const xSeeders = measured(x) ? Number(x.seeders) : null
+  for (let i = 1; i < ordered.length; i++) {
+    const y = ordered[i]
+    if (y?.kind === 'nzb' || y?.revisedAway === true || y?.superseded === true) continue
+    if (xGroup && groupOf(y) === xGroup) continue
+    const yBytes = bytesPerEpisode(y)
+    if (!Number.isFinite(yBytes) || yBytes <= 0 || yBytes > xBytes * ratio) continue
+    if (familyAttempts(y) !== familyAttempts(x)) continue
+    if (language(y) !== language(x)) continue
+    if (compareIdentityPrelude(x, y, identityOpts) !== 0) continue
+    if (!measured(y)) continue
+    const ySeeders = Number(y.seeders)
+    if (xSeeders != null && xSeeders < OVERSIZE_HEALTHY_SEEDERS &&
+        ySeeders >= Math.max(2 * xSeeders, xSeeders + 10)) {
+      return { index: i, reason: 'seeders' }
+    }
+    if (curated(y) && !curated(x) && ySeeders >= AUTOGRAB_MIN_SEEDERS) {
+      return { index: i, reason: 'curated' }
     }
   }
+  return none
 }
 
-/** Plain code-unit order, for a tie-break that must not depend on locale. */
-function compareText (a, b) {
-  return a < b ? -1 : a > b ? 1 : 0
+/**
+ * The fields `sizeFallback.smallest` / `.chosen` record about a row: enough to audit the
+ * override from the event alone.
+ * @param {any} c
+ */
+function sizeFallbackRow (c) {
+  return {
+    title: c.item?.title ?? c.title ?? '',
+    hash: c.item?.infoHash ?? null,
+    group: c.parsed?.releaseGroup || '',
+    bytesPerEpisode: bytesPerEpisode(c),
+    seeders: c.seeders ?? null,
+    trusted: !!c.trusted,
+    seadexBest: !!c.seadexBest
+  }
 }
 
 /**
  * The oversized tier's stricter revision mark: `revisedAway` is set only when the same
- * group published a higher version of the *same release* in this pool — the same stated
- * episode (the release's own parse, not the resolved one), or the same title once its
- * version marker and checksum are taken out.
+ * group published a higher version of the *same stated episode* (the release's own parse,
+ * not the resolved one) in this pool.
  *
  * `superseded` cannot carry that weight. It keys on the resolved episode, so every row a
  * group has in the pool shares one key and a `v2` of anything — another episode, a TV
  * batch — marks the group's OVA bundle or its season pack superseded too. That is tolerable
  * as a score term; as a hard key above size it reordered unrelated works on retained
- * evidence, and the oversized near-smallest band nets it out of the score altogether.
- *
- * So this mark has to catch every real v1/v2 pair on its own. The stated-episode key alone
- * did not: a pack has no single stated episode, and some `S01E04v2` spellings parse without
- * one, so a group's `(01-12)` stayed level with its own `(01-12) v2` and seed health handed
- * the band to the copy the group had replaced. The title key closes that: `(01-12)` and
- * `(01-12) v2`, `[Batch]` and `[Batch] [v2]`, `S01E04` and `S01E04v2` are each one release
- * in two versions, while a group's OVA bundle and its season pack never share a title. A
- * row is revised away when either key finds a higher version. Per-row over the whole pool,
+ * evidence. Packs (no single stated episode) are never marked. Per-row over the whole pool,
  * so the comparator stays transitive.
  *
  * @param {any[]} candidates
  */
 function markOwnRevisions (candidates) {
-  const groupOf = (c) => String(c?.parsed?.releaseGroup || c?.parseObject?.release_group || '').trim().toLowerCase()
-  const keysOf = (c) => {
-    const group = groupOf(c)
-    if (!group) return []
-    const keys = []
+  const keyOf = (c) => {
+    const group = String(c?.parsed?.releaseGroup || c?.parseObject?.release_group || '').trim().toLowerCase()
     const ep = c?.releaseEpisode
-    if (Number.isFinite(ep)) keys.push(`${group}|e:${ep}`)
-    const title = unversionedTitleKey(c?.title || c?.item?.title)
-    if (title) keys.push(`${group}|t:${title}`)
-    return keys
+    return group && Number.isFinite(ep) ? `${group}|${ep}` : null
   }
   /** @type {Map<string, number>} */
   const newest = new Map()
-  const rows = candidates.map((c) => ({ c, keys: keysOf(c), version: ownRevisionVersion(c) }))
-  for (const { keys, version } of rows) {
-    for (const key of keys) if (!(newest.get(key) >= version)) newest.set(key, version)
-  }
-  for (const { c, keys, version } of rows) {
-    c.revisedAway = keys.some((key) => version < /** @type {number} */ (newest.get(key)))
-  }
-}
-
-/**
- * The revision number `markOwnRevisions` compares. `detectReleaseVersion` first; when it
- * finds none, a version glued to any number — `S01E04v2`, where its word-boundary pattern
- * cannot see the `04v2` inside `E04v2`. Read only here, and only ever compared between two
- * rows of one group that share an unversioned title or a stated episode, so a stray match
- * cannot reorder unrelated releases.
- * @param {any} c
- * @returns {number}
- */
-function ownRevisionVersion (c) {
-  const version = detectReleaseVersion(c?.title, c?.parseObject)
-  if (version > 1) return version
-  const glued = /\dv(\d{1,2})(?![A-Za-z0-9])/i.exec(String(c?.title || c?.item?.title || ''))
-  const n = glued ? parseInt(glued[1], 10) : NaN
-  return Number.isFinite(n) && n >= 1 && n <= 99 ? n : version
-}
-
-/**
- * A release title with its revision marker and checksum removed, folded to lowercase
- * alphanumerics: the identity two versions of one release share. Strips exactly the shapes
- * `detectReleaseVersion` reads — a version glued to a number (`04v2`, `E04v2`) and a
- * standalone `v2` / `[v2]` / `(v2)` — plus an 8-hex CRC, which differs between versions.
- * @param {string | undefined} title
- * @returns {string}
- */
-export function unversionedTitleKey (title) {
-  return String(title || '')
-    .replace(/(\d)v\d{1,2}(?![A-Za-z0-9])/gi, '$1')
-    .replace(/(^|[\s[(_./-])v\d{1,2}(?=[\s\])_./-]|$)/gi, '$1')
-    .replace(/[[(][0-9a-f]{8}[\])]/gi, ' ')
-    .toLowerCase()
-    .replace(/[^\p{L}\p{N}]+/gu, ' ')
-    .trim()
+  const rows = candidates.map((c) => ({ c, key: keyOf(c), version: detectReleaseVersion(c.title, c.parseObject) }))
+  for (const { key, version } of rows) if (key && !(newest.get(key) >= version)) newest.set(key, version)
+  for (const { c, key, version } of rows) c.revisedAway = !!key && version < /** @type {number} */ (newest.get(key))
 }

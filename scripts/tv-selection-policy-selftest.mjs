@@ -34,8 +34,9 @@ assert.equal((await pickAcceptableRelease(bothOver, target, settings, strict)).r
 const bothOverFallback = await pickAcceptableRelease(bothOver, target, settings)
 assert.equal(bothOverFallback.item.infoHash, large.infoHash, 'Equal oversize keeps the preferred-resolution rung first')
 assert.deepEqual(bothOverFallback.pick.sizeFallback, { ceiling: 'standard', overCeiling: 2, band: 'huge',
-  bytesPerEpisode: 2e9, episodesCovered: 1, ceilingBytesPerEpisode: 1.5e9,
-  smallestBytesPerEpisode: 2e9, nearSmallestRatio: 1.25, chosenRatioToSmallest: 1 })
+  bytesPerEpisode: 2e9, episodesCovered: 1, ceilingBytesPerEpisode: 1.5e9, healthOverride: null,
+  smallest: { title: large.title, hash: large.infoHash, group: 'North', bytesPerEpisode: 2e9, seeders: 20, trusted: true, seadexBest: false },
+  chosen: { title: large.title, hash: large.infoHash, group: 'North', bytesPerEpisode: 2e9, seeders: 20, trusted: true, seadexBest: false } })
 for (const title of ['Other Work - 01 [720p]', 'Cobalt Journey - 02 [720p]', 'Cobalt Journey S02E01 [720p]', 'Cobalt Journey NCOP [720p]']) {
   const wrong = item(title, 500e6)
   assert.equal((await pickAcceptableRelease([large, wrong], target, settings, strict)).ok, false, title)

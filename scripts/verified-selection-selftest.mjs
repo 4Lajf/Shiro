@@ -539,10 +539,11 @@ console.log('A narrowed re-pick on the RAW pass keeps the oversized tier shut wh
 
 globalThis.fetch = async () => { throw new Error('No network in production oversize health regression') }
 try {
-  // Nothing fits the ceiling. The oversized tier takes a slightly larger release with a far
-  // healthier swarm over the smallest one; every re-pick re-measures the band over the rows
-  // still alive, and a release measured dead (in the pool, or by the walk's own inspection)
-  // is never picked again. A release measured below the seeder floor is never picked at all.
+  // Nothing fits the ceiling. The oversized tier's health override takes a release at most
+  // 1.25x the smallest with a far healthier swarm over a thin smallest one; every re-pick
+  // re-runs it over the rows still alive, and a release measured dead (in the pool, or by the
+  // walk's own inspection) is never picked again. A release measured below the seeder floor
+  // is never picked at all.
   const sizeTarget = { anilistId: 1, nextEpisode: 1, enabled: true, titles: ['Example Saga'], rawSearchTitles: ['Example Saga'], searchQueries: [], progress: 0, latestAired: 1, behind: 0, seasonHint: 1, format: 'TV', duration: 24 }
   const sizeSettings = { enabled: true, groups: [], trustedFirst: true, allowRemake: false, resolution: '1080', autoGrab: true, perShow: {}, allowUntrustedDownloads: true, autoGrabSize: 'standard' }
   const row = (group, hashByte, seeders, size) => ({ title: `[${group}] Example Saga - 01 (1080p)`, seeders, trusted: true, size, infoHash: hashByte.repeat(20) })
@@ -563,20 +564,23 @@ try {
       } })
     return { order, result }
   }
-  // The healthier release inside the band is the first inspection. The dead row was dropped
+  // The healthier release within 1.25x is the first inspection. The dead row was dropped
   // before the size split, so four rows measured over the ceiling.
   const first = await walk({})
   assert.deepEqual(first.order, [near.infoHash])
   assert.equal(first.result.reason, 'verified_delivery')
+  const evidenceRow = (item, group) => ({ title: item.title, hash: item.infoHash, group, bytesPerEpisode: item.size,
+    seeders: item.seeders, trusted: true, seadexBest: false })
   assert.deepEqual(first.result.result.pick.sizeFallback, { ceiling: 'standard', overCeiling: 4, band: 'huge', bytesPerEpisode: 1900e6,
-    episodesCovered: 1, ceilingBytesPerEpisode: 1500e6, smallestBytesPerEpisode: 1600e6, nearSmallestRatio: 1.25, chosenRatioToSmallest: 1.188 })
+    episodesCovered: 1, ceilingBytesPerEpisode: 1500e6, healthOverride: 'seeders', smallest: evidenceRow(small, 'Small'), chosen: evidenceRow(near, 'Near') })
   // Its swarm measures dead at inspection: the re-pick takes the smallest live release; the
-  // 900-seed release at 1.625x stays outside the band.
+  // 900-seed release at 1.625x is out of the override's reach.
   const deadNear = await walk({ [near.infoHash]: 'dead' })
   assert.deepEqual(deadNear.order, [near.infoHash, small.infoHash])
   assert.deepEqual(deadNear.result.attempts.map(a => a.reason), ['dead_swarm', 'verified_delivery'])
-  assert.equal(deadNear.result.result.pick.sizeFallback.chosenRatioToSmallest, 1)
-  // Both band rows fail: the next release above the band, still never the dead one.
+  assert.equal(deadNear.result.result.pick.sizeFallback.healthOverride, null)
+  assert.equal(deadNear.result.result.pick.sizeFallback.chosen.hash, small.infoHash)
+  // Both near rows fail: the next larger release, still never the dead one.
   const both = await walk({ [near.infoHash]: 'dead', [small.infoHash]: 'contradicted' })
   assert.deepEqual(both.order, [near.infoHash, small.infoHash, far.infoHash])
   assert.equal(both.result.result.item.infoHash, far.infoHash)
@@ -595,7 +599,7 @@ try {
       'neither is even ranked')
   }
 } finally { globalThis.fetch = productionFetch }
-console.log('The oversized tier prefers a healthier near-smallest release, and re-picks never return to a dead one.')
+console.log('The oversized-tier health override prefers a far healthier release within 1.25x, and re-picks never return to a dead one.')
 
 globalThis.fetch = async () => { throw new Error('tracker unreachable at pick time') }
 try {

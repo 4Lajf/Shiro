@@ -3,10 +3,10 @@ import { seederAvailability } from './seederScrape.js'
 import { deliveryAttemptFamily } from './variety.js'
 
 // v7: the picker it drives may now take a release above the size ceiling when nothing in
-// band survives — the smallest live one, or one within 1.25x of it with clearly better health
-// or quality (the near-smallest band, see markOversizeNearSmallest in pick.js) — so attempts
-// can carry sizeFallback. Each re-pick re-measures that band over the rows still alive, so a
-// release the walk measured dead is never re-picked and never anchors the band. An oversized
+// band survives — the smallest live one, or one within 1.25x of it for a named health reason
+// (see oversizeHealthOverride in pick.js) — so attempts can carry sizeFallback. Each re-pick
+// re-runs that override over the rows still alive, so a release the walk measured dead is
+// never re-picked and never the release it measures from. An oversized
 // attempt whose delivery-time count is below the seeder floor is rejected
 // (thin_oversize_swarm, see thinOversizeSwarm). Once an in-band attempt ends
 // in anything but a proven-unusable outcome (see IN_BAND_UNUSABLE_REASONS), re-picks run

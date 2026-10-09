@@ -184,20 +184,23 @@ already available and 300 with one to five missing raw manifests.
 The user has since decided the size policy: `standard` stays the preference,
 but when no in-band release survives (none exists, or every in-band row
 scrapes dead) AutoGrab takes the smallest oversized torrent by bytes per
-episode that passes every identity and policy check — or, among rows within
-1.25x of that smallest live release (the near-smallest band), the one the
-shared comparator ranks best on seed health, trust, SeaDex and encode quality.
-Upload age, the pool-level superseded mark and size efficiency do not score
-inside the band; a group's own revision does (its `v1` of the same episode or
-the same pack title always trails the `v2`). Rows above the band follow
-smallest first. Measured-dead rows and rows measured below the 6-seeder floor
+episode that passes every identity and policy check, in the order the picker
+has always used (family diversity, identity, the group's own revisions, bytes per
+episode). One explicit health override may replace that pick X with a row Y
+at most 1.25x its size, identity-equal, from another group, not superseded or
+revised away, in the same subtitle language: when X's counted swarm is under
+20 and Y's is at least max(2X, X+10) (`seeders`), or when Y is trusted or
+SeaDex-best, X is neither, and Y's count clears the floor (`curated`). Nothing
+else — upload age, encode-quality points, size-efficiency steps, the
+pool-level superseded mark — moves the pick; `pick.sizeFallback` records
+`healthOverride`, `smallest` and `chosen`. Measured-dead rows and rows measured below the 6-seeder floor
 are never taken from the oversized tier (in band the floor stays a
 preference). The floor runs after the resolution rung is chosen, so a thin
 preferred-resolution rung refuses the tier instead of handing it to another
 resolution of any size; a row the picker could not count is rejected at
 delivery when the inspection's receipt puts it below the floor
 (`thin_oversize_swarm`, mirrored by the report replay). Identity still ranks
-above the band. NZB rows are never
+above the override. NZB rows are never
 eligible above the ceiling. This ships as `verified-selection-v7` under the
 runner profile `all_content_verified_selection_v8`; v2–v7 probes still replay
 with the strict refusal (`oversizeFallback:false`), as do `hasAcceptableRelease`

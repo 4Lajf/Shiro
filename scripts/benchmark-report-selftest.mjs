@@ -1524,6 +1524,29 @@ function fixtureSourceCatalogTargetSnapshot () {
 
 const isPlainCountRecord = value => value != null && typeof value === 'object' && !Array.isArray(value)
 
+/**
+ * The picker's `sizeFallback` for a lone oversized pick in these fixtures: no health
+ * override, so the release that overshoots least is the one taken. Seeders are the count the
+ * picker ranked it on; `syncOversizeEvidence` keeps them in step with the fixture's ranked row.
+ */
+function oversizeFallbackEvidence (bytes, { title, hash, seeders = null }) {
+  const row = { title, hash, group: 'Group', bytesPerEpisode: bytes, seeders, trusted: false, seadexBest: false }
+  return { ceiling: 'standard', overCeiling: 1, band: 'huge', bytesPerEpisode: bytes, episodesCovered: 1,
+    ceilingBytesPerEpisode: 1_500_000_000, healthOverride: null, smallest: { ...row }, chosen: { ...row } }
+}
+
+/** With no override both evidence rows are the winner, so they carry its ranked count. */
+function syncOversizeEvidence (pick) {
+  const head = Array.isArray(pick?.ranked) ? pick.ranked[0] : null
+  if (!head) return
+  for (const evidence of [pick.sizeFallback, pick.winner?.sizeFallback]) {
+    if (!evidence || evidence.healthOverride !== null) continue
+    for (const key of ['smallest', 'chosen']) {
+      if (evidence[key]?.hash === head.hash) evidence[key] = { ...evidence[key], seeders: head.seeders ?? null }
+    }
+  }
+}
+
 function reportFileProof (tamper, opts = {}) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'shiru-benchmark-file-proof-'))
   try {
@@ -1834,16 +1857,14 @@ function reportFileProof (tamper, opts = {}) {
         title: selected.title, group: 'Group', hash: infoHash,
         sizePolicy: { ceiling: 'standard', band: 'huge', bytes: 3_000_000_000, bytesPerEpisode: 3_000_000_000,
           episodesCovered: 1, sizeIsPerFile: false, episodeMinutes: 24 } }]
-      const sizeFallback = { ceiling: 'standard', overCeiling: 1, band: 'huge', bytesPerEpisode: 3_000_000_000,
-        episodesCovered: 1, ceilingBytesPerEpisode: 1_500_000_000,
-        smallestBytesPerEpisode: 3_000_000_000, nearSmallestRatio: 1.25, chosenRatioToSmallest: 1 }
+      const sizeFallback = oversizeFallbackEvidence(3_000_000_000, { title: selected.title, hash: infoHash, seeders: selected.seeders })
       if (opts.oversizeNearPeer != null) {
-        // A second oversized release 1.2x the selected one's size: inside the near-smallest
-        // band, so health decides between them. With an equal swarm the smaller selected
-        // release keeps the pick; with a clearly healthier peer the v8 picker takes the peer,
-        // and a recorded smallest-first pick no longer replays.
+        // A second oversized release 1.2x the selected one's size: within the health
+        // override's reach. A peer short of the override's seeder bar leaves the smaller
+        // selected release in place; a clearly healthier one makes the v8 picker take the
+        // peer, and a recorded smallest-first pick no longer replays.
         selection.skips.push({ anilistId: target.anilistId, episode: 1, status: 'skipped', reason: 'over_size_band',
-          title: selected.title, group: 'Group', hash: 'c'.repeat(40),
+          title: selected.title.replace(/^\[Group\]/, '[Peer]'), group: 'Peer', hash: 'c'.repeat(40),
           sizePolicy: { ceiling: 'standard', band: 'huge', bytes: 3_600_000_000, bytesPerEpisode: 3_600_000_000,
             episodesCovered: 1, sizeIsPerFile: false, episodeMinutes: 24 } })
         sizeFallback.overCeiling = 2
@@ -1853,7 +1874,9 @@ function reportFileProof (tamper, opts = {}) {
     }
     const candidatePool = [candidateInput]
     if (opts.oversizeSelected && opts.oversizeNearPeer != null) {
-      candidatePool.push({ ...structuredClone(candidateInput), infoHash: 'c'.repeat(40), infoHashV1: 'c'.repeat(40),
+      // Another group's release: the override never chooses between two releases of one group.
+      candidatePool.push({ ...structuredClone(candidateInput), title: candidateInput.title.replace(/^\[Group\]/, '[Peer]'),
+        infoHash: 'c'.repeat(40), infoHashV1: 'c'.repeat(40),
         guid: 'https://nyaa.si/view/998', link: 'https://nyaa.si/download/998.torrent', size: 3_600_000_000,
         seeders: opts.oversizeNearPeer })
     }
@@ -1945,7 +1968,7 @@ function reportFileProof (tamper, opts = {}) {
       if (count != null) selection.pick.ranked[0].seeders = winner.pick.ranked[0].seeders = count
       if (opts.oversizeSelected && opts.oversizeNearPeer != null) {
         // The peer is unmeasured in the listing too, so the picker scrapes both oversized rows
-        // in one request and the band is judged on the tracker's counts.
+        // in one request and the override is judged on the tracker's counts.
         const peerHash = candidatePool[1].infoHash
         candidatePool[1].seeders = null
         const pickReceipt = receiptFor([infoHash, peerHash], { [infoHash]: count, [peerHash]: opts.oversizeNearPeer })
@@ -2147,9 +2170,7 @@ function reportFileProof (tamper, opts = {}) {
         initialSelection = { ...selection }
         ledger.continuationReason = null
         if (opts.tailOutcome === 'taken') {
-          const sizeFallback = { ceiling: 'standard', overCeiling: 1, band: 'huge', bytesPerEpisode: 30_000_000_000,
-            episodesCovered: 1, ceilingBytesPerEpisode: 1_500_000_000,
-            smallestBytesPerEpisode: 30_000_000_000, nearSmallestRatio: 1.25, chosenRatioToSmallest: 1 }
+          const sizeFallback = oversizeFallbackEvidence(30_000_000_000, { title: tailSelected.title, hash: tailHash, seeders: 30 })
           const tailPick = JSON.parse(JSON.stringify(selection.pick).replaceAll(infoHash, tailHash))
           tailPick.winner.sizeFallback = { ...sizeFallback }
           tailPick.ranked = [{ ...tailPick.ranked[0], seeders: 30 }]
@@ -2209,9 +2230,7 @@ function reportFileProof (tamper, opts = {}) {
         displacing.selected = { ...displacing.selected, infoHash: tailHash, infoHashV1: tailHash, guid: tail.guid,
           link: tail.link, size: tail.size, seeders: tail.seeders, strictCandidateInput: structuredClone(tail) }
         displacing.selectedCandidateIndex = 1
-        const sizeFallback = { ceiling: 'standard', overCeiling: 1, band: 'huge', bytesPerEpisode: 30_000_000_000,
-          episodesCovered: 1, ceilingBytesPerEpisode: 1_500_000_000,
-          smallestBytesPerEpisode: 30_000_000_000, nearSmallestRatio: 1.25, chosenRatioToSmallest: 1 }
+        const sizeFallback = oversizeFallbackEvidence(30_000_000_000, { title: tail.title, hash: tailHash, seeders: tail.seeders })
         displacing.pick = { ...displacing.pick, winner: { ...displacing.pick.winner, hash: tailHash, sizeFallback: { ...sizeFallback } },
           ranked: [{ ...displacing.pick.ranked[0], seeders: tail.seeders }], seederScrapes: [], sizeFallback: { ...sizeFallback } }
         displacing.decision = 'accepted'
@@ -2226,6 +2245,8 @@ function reportFileProof (tamper, opts = {}) {
         initialSelection = { ...selection, ...structuredClone(held) }
       } else initialSelection = selection
     }
+    for (const pick of [selection.pick, initialSelection?.pick, selection.deliverySelection?.terminalPick,
+      ...(selection.deliverySelection?.attempts || []).map(attempt => attempt.pick)]) syncOversizeEvidence(pick)
     const row = {
       id: 1,
       benchmarkScope: STRICT_SCOPE,
@@ -2475,20 +2496,20 @@ function checkOversizeHoldEvidence () {
     tailOutcome === 'taken' ? !allRawIssues.length && allRaw.counts.selected === 1 : allRawIssues.length > 0)
   }
 }
-// Replay parity for the near-smallest band: the report replays through the same picker, so a
-// recorded pick stands only if the band would make it. A peer 1.2x the size in the same
-// seed-health bucket (10 tracker seeders against the selected release's 7) leaves the smaller
-// release in place; a clearly healthier one (300) takes the pick, and the recorded
-// smallest-first selection is refused as a winner mismatch.
+// Replay parity for the oversized-tier health override: the report replays through the same
+// picker, so a recorded pick stands only if the override would make it. A peer 1.2x the size
+// short of the override's seeder bar (10 tracker seeders against the selected release's 7,
+// which needs 17) leaves the smaller release in place; a clearly healthier one (300) takes the
+// pick, and the recorded smallest-first selection is refused as a winner mismatch.
 function checkOversizeNearBandReplay () {
   const base = { verifiedDelivery: true, seederProfile: true, v8Profile: true, oversizeSelected: true }
   const tie = reportFileProof(null, { ...base, oversizeNearPeer: 10 })
   if (tie.counts.certifiedSelections !== 1) console.log('v8 near-band tie diagnostics:', JSON.stringify(tie.integrity.strictPickerReplayIssues))
-  check('v8 profile replays a near-band tie to the smaller oversized release', tie.counts.certifiedSelections === 1)
+  check('v8 profile replays a peer short of the override bar to the smaller oversized release', tie.counts.certifiedSelections === 1)
   const healthier = reportFileProof(null, { ...base, oversizeNearPeer: 300 })
   const issues = Object.values(healthier.integrity.strictPickerReplayIssues || {}).flat()
   if (!issues.includes('picker_replay_winner_mismatch')) console.log('v8 near-band healthier diagnostics:', JSON.stringify(issues))
-  check('v8 profile refuses a smallest-first pick the near-smallest band would not make',
+  check('v8 profile refuses a smallest-first pick the health override would not make',
     healthier.counts.certifiedSelections === 0 && issues.includes('picker_replay_winner_mismatch'))
 }
 // Replay parity for the delivery-time seeder floor: an oversized pick the picker could not
