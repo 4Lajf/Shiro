@@ -500,7 +500,9 @@ async function processTargetBody (target, settings, opts, stats) {
   // prove the requested episode before staging; failed hashes are excluded only here.
   if (activeItem.kind !== 'nzb') {
     const verified = await selectVerifiedRelease({
-      items: (pass.items || cascade.items || []).filter(item => item.kind !== 'nzb'),
+      // The whole pool the pick ranked: NZB rows are never attempted here, but an in-band
+      // one keeps the oversized tier shut (bandSurvivesOutsideWalk).
+      items: pass.items || cascade.items || [],
       target: activeTarget,
       settings,
       initialResult: result,

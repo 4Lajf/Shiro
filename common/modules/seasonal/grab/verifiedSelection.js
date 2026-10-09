@@ -2,12 +2,53 @@ import { pickAcceptableRelease } from './pick.js'
 import { seederAvailability } from './seederScrape.js'
 import { deliveryAttemptFamily } from './variety.js'
 
-export const VERIFIED_SELECTION_VERSION = 'verified-selection-v6'
+// v7: the picker it drives may now take the smallest release above the size ceiling when
+// nothing in band survives, so attempts can carry sizeFallback. Once an in-band attempt ends
+// in anything but a proven-unusable outcome (see IN_BAND_UNUSABLE_REASONS), re-picks run
+// with the strict ceiling. So do they when the pool holds an in-band row this walk can never
+// deliver (an NZB, or a torrent without a v1 infoHash) that the picker still accepts
+// (see bandSurvivesOutsideWalk). And a narrowed re-pick that lands on the RAW /
+// non-English pass keeps the oversized tier shut unless the full-pool pick itself came from
+// that pass (see fullPoolFallbackLanguage).
+export const VERIFIED_SELECTION_VERSION = 'verified-selection-v7'
 export const MAX_DELIVERY_ATTEMPTS = 7
+
+/**
+ * In-band attempt outcomes that prove the release cannot work: a freshly measured dead
+ * swarm, or a manifest that contradicts the target or fails torrent safety. Only these let
+ * the picker's oversized tier stand in for the band. Every other outcome (metadata
+ * unavailable or timed out, inspection threw, manifest unproven or ambiguous, availability
+ * unmeasured or invalid) is not evidence the release is unusable, so the band still has a
+ * survivor: re-picks keep the strict ceiling and end at over_size_band, which the poll
+ * loop retries, instead of committing the episode to a far larger download.
+ */
+export const IN_BAND_UNUSABLE_REASONS = Object.freeze(['dead_swarm', 'contradicted_delivery', 'unsafe_torrent'])
+
+/** True when this attempt keeps the band alive, i.e. later re-picks must stay strict. */
+export function attemptHoldsSizeBand (sizeFallback, reason) {
+  return !sizeFallback && !IN_BAND_UNUSABLE_REASONS.includes(reason)
+}
 
 const candidateHash = item => {
   const hash = String(item?.infoHash || '').trim().toLowerCase()
   return /^[a-f0-9]{40}$/.test(hash) ? hash : null
+}
+
+/** The hash this walk can deliver by, or null: NZBs and hashless torrents are never attempted. */
+export const deliverableHash = item => item?.kind === 'nzb' ? null : candidateHash(item)
+
+/**
+ * True when the strict picker accepts an in-band release among the pool rows this walk can
+ * never attempt. The picker's oversized tier runs only when the in-band tier yields nothing
+ * alive, but every re-pick here is drawn from deliverable rows alone. Without this check a
+ * dead in-band torrent would leave an in-band NZB (or hashless torrent) out of the re-pick
+ * and the narrowed pool would open the oversized tier although the band still has a
+ * survivor. Those rows carry no v1 hash, so the probe never scrapes a tracker.
+ */
+export async function bandSurvivesOutsideWalk (undeliverable, target, settings, pickLedger, picker = pickAcceptableRelease) {
+  if (!undeliverable.length) return false
+  const probe = await picker(undeliverable, target, settings, { ...pickLedger, oversizeFallback: false })
+  return !!(probe?.ok && probe.item)
 }
 
 /** Inspectors provide the actual manifest oracle result, never a title-only verdict. */
@@ -30,7 +71,11 @@ export function classifyDeliveryInspection (inspection) {
  */
 export async function selectVerifiedRelease ({ items, target, settings, initialResult, ledger = {}, inspectCandidate, picker = pickAcceptableRelease }) {
   if (typeof inspectCandidate !== 'function') throw new TypeError('inspectCandidate is required')
+  // `items` is the whole discovery pool the initial pick ranked, NZB rows included: rows the
+  // walk cannot deliver still decide whether the size band has a survivor.
   const pool = Array.isArray(items) ? items : []
+  const undeliverable = pool.filter(item => !deliverableHash(item))
+  let undeliverableProbed = false
   const attempted = new Set()
   const attempts = []
   const attemptedFamilies = Object.create(null)
@@ -40,21 +85,55 @@ export async function selectVerifiedRelease ({ items, target, settings, initialR
   let reason = 'no_verified_release'
   let terminalResult = null
   let unknownFallback = null
+  let holdSizeBand = false
+  // Which language pass the full pool's pick came from. Every re-pick here is drawn from a
+  // narrower pool (deliverable rows minus attempted hashes), so once the English rows are
+  // gone it falls through to the RAW / non-English pass, which the full pool never reaches
+  // while it holds an accepted English row. Opening the oversized tier there would download
+  // a release the full-pool picker refuses outright (it reports no_seeders). Only when the
+  // full-pool pick itself came from that pass may a narrowed re-pick open it there. The
+  // caller's initialResult is the full-pool pick; without one, the walk's own first pick is
+  // the reference only when it saw the whole pool (no undeliverable rows), else it holds.
+  let fullPoolFallbackLanguage = initialResult ? !!(initialResult.ok && initialResult.item?.fallbackLanguage) : null
   while (attempts.length < MAX_DELIVERY_ATTEMPTS) {
     if (!result) {
       const remaining = pool.filter(item => {
-        const hash = candidateHash(item)
+        const hash = deliverableHash(item)
         return hash && !attempted.has(hash)
       })
       if (!remaining.length) { reason = attempts.length ? 'candidate_pool_exhausted' : 'no_valid_candidates'; break }
+      let pickLedger = ledger
+      if (Object.keys(attemptedFamilies).length) {
+        pickLedger = { ...ledger, deliveryAttemptedFamilies: { ...attemptedFamilies } }
+      }
+      // An in-band attempt failed without proving the release unusable (transient
+      // metadata failure, unproven manifest, unmeasured swarm). Unmeasured is not dead,
+      // so the band still has a survivor and the picker's oversized tier must not run:
+      // keep looking for a better-evidenced in-band copy, never an oversized one.
+      // The re-pick pool excludes rows the walk cannot deliver. If one of them is an in-band
+      // release the picker accepts, the band has a survivor all the same. Probed once, at the
+      // first re-pick that could otherwise open the oversized tier; a probe that throws holds.
+      if (!holdSizeBand && !undeliverableProbed && undeliverable.length && settings?.autoGrabSize && ledger.oversizeFallback !== false) {
+        undeliverableProbed = true
+        try {
+          holdSizeBand = await bandSurvivesOutsideWalk(undeliverable, target, settings, pickLedger, picker)
+        } catch {
+          holdSizeBand = true
+        }
+      }
+      if (holdSizeBand) pickLedger = { ...pickLedger, oversizeFallback: false }
+      const narrowed = attempts.length > 0 || undeliverable.length > 0
+      if (narrowed && fullPoolFallbackLanguage !== true && !holdSizeBand && settings?.autoGrabSize && ledger.oversizeFallback !== false) {
+        pickLedger = { ...pickLedger, fallbackLanguageOversize: false }
+      }
       try {
-        result = await picker(remaining, target, settings, Object.keys(attemptedFamilies).length
-          ? { ...ledger, deliveryAttemptedFamilies: { ...attemptedFamilies } } : ledger)
+        result = await picker(remaining, target, settings, pickLedger)
       } catch (error) {
         if (!unknownFallback) throw error
         reason = 'picker_unavailable'
         break
       }
+      if (fullPoolFallbackLanguage == null) fullPoolFallbackLanguage = !narrowed && !!(result?.ok && result.item?.fallbackLanguage)
       if (firstResult == null) firstResult = result
     }
     if (!result?.ok || !result.item) { terminalResult = result; reason = result?.reason || 'no_acceptable_release'; break }
@@ -86,6 +165,7 @@ export async function selectVerifiedRelease ({ items, target, settings, initialR
           : decision === 'rejected' ? (inspection?.verification?.torrentSafety?.verdict === 'rejected' ? 'unsafe_torrent' : 'contradicted_delivery')
             : inspection?.verification?.verdict === 'unavailable' ? 'delivery_unavailable' : 'delivery_unproven'
     attempts.push({ result, inspection, decision, reason: attemptReason, availability })
+    if (attemptHoldsSizeBand(result.pick?.sizeFallback, attemptReason)) holdSizeBand = true
     if (pendingAvailability && !unknownFallback) {
       unknownFallback = { result, inspection, finalAttemptIndex: attempts.length - 1 }
     }

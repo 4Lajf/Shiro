@@ -469,7 +469,7 @@
 
   <SettingCard
     title="Preferred Download Size"
-    description="Applies whenever a download commits without the search modal — automatic AutoGrab (airing shows) and context-menu / library download actions. Default is Standard so those picks skip huge remuxes; context-menu downloads may still take untrusted releases. In the search modal you can see the sizes and choose for yourself, so this leaves it alone. Measured per episode (a season pack uses per-episode size). The MB/GB labels below are for a typical 24-minute TV episode — thresholds scale with each title's runtime, so a movie encode is not forced into Huge. Each option is a ceiling rather than a target: a smaller release is accepted, and when nothing fits, the closest size above is taken instead of the best-scoring one."
+    description="Applies whenever a download commits without the search modal — automatic AutoGrab (airing shows) and context-menu / library download actions. Default is Standard so those picks skip huge remuxes; context-menu downloads may still take untrusted releases. In the search modal you can see the sizes and choose for yourself, so this leaves it alone. Measured per episode (a season pack uses per-episode size). The MB/GB labels below are for a typical 24-minute TV episode — thresholds scale with each title's runtime, so a movie encode is not forced into Huge. Each option is a ceiling rather than a target: a smaller release is accepted, and when nothing at or under it can be downloaded, the smallest release above your size (per episode) is taken instead of the best-scoring one. Usenet downloads are never taken above your size."
   >
     <select
       class="form-control bg-dark w-200 mw-full text-truncate"

@@ -28,7 +28,15 @@ for (const name of ['[Group] Unit Special 12 - Other Bureau - 01 [1080p]',
 assert.equal((await pickAcceptableRelease([candidate('[Group] Unit Special 12 - Control Bureau - 02 [1080p]')], target, settings)).ok, false)
 assert.equal((await pickAcceptableRelease([candidate(release.title, { seeders: 0 })], target, settings)).reason, 'no_seeders')
 assert.equal((await pickAcceptableRelease([candidate(release.title, { trusted: false })], target, settings)).reason, 'not_trusted')
-assert.equal((await pickAcceptableRelease([candidate(release.title, { size: 2e9 })], target, settings)).reason, 'over_size_band')
+const oversizedRelease = candidate(release.title, { size: 2e9 })
+assert.equal((await pickAcceptableRelease([oversizedRelease], target, settings, { oversizeFallback: false })).reason, 'over_size_band')
+const oversizedPick = await pickAcceptableRelease([oversizedRelease], target, settings)
+assert.equal(oversizedPick.item?.infoHash, oversizedRelease.infoHash, 'With nothing in band the owned release is the size fallback')
+assert.equal(oversizedPick.pick.sizeFallback.bytesPerEpisode, 2e9)
+for (const suffix of ['Special 01', 'OVA 01', 'Bonus Stage']) {
+  const marker = candidate(`[Group] Unit Special 12 - Control Bureau - ${suffix} [1080p]`, { size: 2e9 })
+  assert.equal((await pickAcceptableRelease([marker], target, settings)).ok, false, `${suffix} stays refused above the ceiling`)
+}
 for (const format of ['TV_SHORT', 'MOVIE', undefined]) {
   assert.equal(acceptCandidate(release, parsed, { ...target, format }, settings, { episodeResolved: true }).ok, false)
 }

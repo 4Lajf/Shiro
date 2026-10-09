@@ -24,6 +24,7 @@ assert.deepEqual(await validateBenchmarkSeederTrace(trace, [receipt], profile), 
 assert.deepEqual(await validateBenchmarkSeederTrace(trace, [receipt], 'all_content_verified_selection_v5'), [])
 assert.deepEqual(await validateBenchmarkSeederTrace(trace, [receipt], 'all_content_verified_selection_v6'), [])
 assert.deepEqual(await validateBenchmarkSeederTrace(trace, [receipt], 'all_content_verified_selection_v7'), [])
+assert.deepEqual(await validateBenchmarkSeederTrace(trace, [receipt], 'all_content_verified_selection_v8'), [])
 for (const [label, mutate] of [
   ['missing trace', (t) => { t.requests = [] }],
   ['extra trace', (t) => { t.requests.push(structuredClone(t.requests[0])) }],

@@ -179,9 +179,28 @@ replay records a
 terminal reason. Of these, 711 ended at `over_size_band`, 334 at `no_seeders`,
 and 116 at `no_match`; these are replay stop reasons, not automatically matcher
 defects. The over-size group has 411 rows with all attempted raw manifests
-already available and 300 with one to five missing raw manifests. Recover
-those missing exact manifests before considering any size-policy change, and
-keep the configured size preference intact unless the user changes it.
+already available and 300 with one to five missing raw manifests.
+
+The user has since decided the size policy: `standard` stays the preference,
+but when no in-band release survives (none exists, or every in-band row
+scrapes dead) AutoGrab takes the smallest oversized torrent by bytes per
+episode that passes every identity and policy check. NZB rows are never
+eligible above the ceiling. This ships as `verified-selection-v7` under the
+runner profile `all_content_verified_selection_v8`; v2–v7 probes still replay
+with the strict refusal (`oversizeFallback:false`), as do `hasAcceptableRelease`
+and the cascade's Wave E preflight, so discovery still searches for in-band
+rows. Inside verified delivery, an in-band attempt counts as gone only when it
+ends `dead_swarm` (a fresh measured-zero scrape), `contradicted_delivery` or
+`unsafe_torrent`. Any other in-band outcome (metadata unavailable or timed out,
+inspection failed, manifest unproven, availability unmeasured or invalid) keeps
+every later re-pick strict, so the walk ends at `over_size_band` and production
+retries on the next poll instead of committing to a far larger download. Re-picks
+see only rows the walk can deliver (v1-hashed torrents), so before the first
+re-pick that could open the oversized tier the strict picker is also asked about
+the rest of the pool (NZBs, hashless torrents): if it accepts an in-band one, the
+band still has a survivor and the same hold applies. The report replay derives
+both holds from its own decisions. Recovering missing
+exact manifests is still needed to certify any of the new oversized picks.
 
 The bounded top-1,000 attempt-cap A/B inspected all 80 mapped unresolved rows
 that exhausted six delivery attempts. Only three saved next picks had validated

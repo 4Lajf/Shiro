@@ -156,6 +156,20 @@ export function sizeBandScale (episodeMinutes) {
 }
 
 /**
+ * The per-episode byte ceiling of a band at this runtime, or `null` for a band with no
+ * ceiling (`huge`) or an unknown name. Rounded to whole bytes; evidence only — `sizeBand`
+ * keeps comparing against the unrounded figure.
+ *
+ * @param {string} band
+ * @param {number | null | undefined} [episodeMinutes]
+ * @returns {number | null}
+ */
+export function sizeBandCeilingBytes (band, episodeMinutes) {
+  const row = SIZE_BANDS_AT_24MIN.find(([name]) => name === band)
+  return row ? Math.round(Number(row[1]) * sizeBandScale(episodeMinutes)) : null
+}
+
+/**
  * Best available episode runtime for size banding.
  *
  * Prefers AniList `duration`. When that is missing on a MOVIE, assume ~90 minutes so a

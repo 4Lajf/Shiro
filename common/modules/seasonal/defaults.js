@@ -51,12 +51,19 @@ export const DEFAULT_SEASONAL = {
    *
    * Default `standard` steers away from huge remuxes / BD boxes while still taking a
    * full-quality encode. Band ceilings are calibrated for ~24-minute TV episodes and
-   * scale with AniList `duration` (a 110-minute movie's "standard" is ~9 GB, not 2 GB) —
+   * scale with AniList `duration` (a 110-minute movie's "standard" is ~6.9 GB, not 1.5 GB) —
    * otherwise every movie encode lands in `huge` and the preference finds nothing.
    * Applies to automatic AutoGrab *and* context-menu / library download actions
    * (user-initiated picks may be untrusted, but still should not land a huge file by
    * default). Empty `''` means no preference. In the modal a person can see the sizes
    * and choose.
+   *
+   * A ceiling, then a fallback: when no torrent at or under it can be downloaded (none
+   * exists, or every one is dead), the smallest release above it per episode is taken
+   * rather than nothing. NZB downloads are never taken above it. There is deliberately no
+   * separate on/off setting for that fallback: a new key here would change the canonical
+   * benchmark settings and their digest. The picker's `oversizeFallback` call option covers
+   * the places (discovery probes, historical replays) that need the strict refusal.
    *
    * @type {'' | 'tiny' | 'mini' | 'standard' | 'huge'}
    */

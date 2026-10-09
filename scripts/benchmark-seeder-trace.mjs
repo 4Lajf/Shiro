@@ -4,7 +4,7 @@ import { validateSeederScrapeReceipt } from '../common/modules/seasonal/grab/see
 export async function validateBenchmarkSeederTrace (trace, receipts, profileVersion) {
   const issues = []
   const requests = (trace?.requests || []).filter(row => row?.runtimeInput?.kind === 'seeder_scrape')
-  if (!['all_content_verified_selection_v4', 'all_content_verified_selection_v5', 'all_content_verified_selection_v6', 'all_content_verified_selection_v7'].includes(profileVersion)) {
+  if (!['all_content_verified_selection_v4', 'all_content_verified_selection_v5', 'all_content_verified_selection_v6', 'all_content_verified_selection_v7', 'all_content_verified_selection_v8'].includes(profileVersion)) {
     return requests.length || receipts?.length ? ['seeder_trace_unsupported_profile'] : []
   }
   if (!Array.isArray(receipts)) return ['seeder_trace_receipts_invalid']

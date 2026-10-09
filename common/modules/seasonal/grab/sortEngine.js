@@ -344,7 +344,8 @@ export function sortEngineFromSettings (settings) {
  *   target?: import('./types.js').GrabTarget | null,
  *   lastPlayedGroup?: string,
  *   preferredGroup?: string,
- *   preferredSizeBand?: string
+ *   preferredSizeBand?: string,
+ *   oversizeSmallestFirst?: boolean
  * }} [opts]
  * @returns {number}
  */
@@ -484,8 +485,10 @@ export function compareSortPrelude (a, b, opts = {}) {
    * huge remux is not taken just because SeaDex curated it. The search modal leaves this
    * unset: SeaDex stays first there, and the person can see sizes and choose.
    *
-   * Soft prefer, not a hard filter — if nothing in the wanted band exists, SeaDex / score
-   * still decide among what remains.
+   * This is only the ranking half. The picker (`pick.js`) does the tiering: it takes from
+   * rows at or under the ceiling first, and only when none survive does it fall back to the
+   * oversized rows, passing `oversizeSmallestFirst` so those order by bytes per episode
+   * below. Two rules by design: closest-to-ceiling within the band, least-overshoot above.
    *
    * Sits below resolution and last-played group (things the user stated about *this*
    * show/season) and above curation (a stranger's quality pick that ignores download size).
@@ -538,6 +541,31 @@ export function compareSortPrelude (a, b, opts = {}) {
     const ra = rank(bandA)
     const rb = rank(bandB)
     if (ra !== rb) return ra - rb
+
+    /**
+     * AutoGrab's oversized tier only (`oversizeSmallestFirst`): both rows measured above the
+     * ceiling because nothing in band survived, and the picker takes the release that
+     * overshoots least. Bands are too coarse for that (every such row is `huge`), so order
+     * by exact bytes per episode — here, at the size preference's own height, so identity,
+     * resolution and the last-played group above still decide first. Placed above them, a
+     * slightly smaller release from another group broke the season's run lock.
+     *
+     * A row its own group has revised goes behind every other row first: a group's `- 04` is
+     * the copy its `- 04v2` replaced, and being a few MB smaller is no reason to download
+     * it. That reads `revisedAway` (`markOwnRevisions` in the picker: same group, same
+     * *stated* episode), not the pool-level `superseded` mark, which keys every row of a
+     * group on one episode — so a `v2` of anything marks its OVA bundle or season pack too.
+     * As a hard key that reordered unrelated works on retained evidence (a Specials entry
+     * went from the group's OVA bundle to a 60 GB TV batch). Both are per-row keys within
+     * one rank, so the order stays transitive.
+     */
+    if (opts.oversizeSmallestFirst && ra > SIZE_BAND_NAMES.length) {
+      const sa = a?.revisedAway === true ? 1 : 0
+      const sb = b?.revisedAway === true ? 1 : 0
+      if (sa !== sb) return sa - sb
+      const bytes = bytesPerEpisode(a) - bytesPerEpisode(b)
+      if (bytes) return bytes
+    }
   }
 
   // A curated release that can actually be downloaded heads the list.
@@ -585,7 +613,8 @@ export function compareSortPrelude (a, b, opts = {}) {
  *   target?: import('./types.js').GrabTarget | null,
  *   lastPlayedGroup?: string,
  *   preferredGroup?: string,
- *   preferredSizeBand?: string
+ *   preferredSizeBand?: string,
+ *   oversizeSmallestFirst?: boolean
  * }} [opts]
  */
 export function compareWithSortEngine (a, b, opts = {}) {

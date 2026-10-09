@@ -1,10 +1,11 @@
 import assert from 'node:assert/strict'
 import { fetchSeederScrape } from '../common/modules/seasonal/grab/seederScrape.js'
 import { classifyDeliveryInspection, selectVerifiedRelease, MAX_DELIVERY_ATTEMPTS, VERIFIED_SELECTION_VERSION } from '../common/modules/seasonal/grab/verifiedSelection.js'
+import { pickAcceptableRelease } from '../common/modules/seasonal/grab/pick.js'
 
 const items = Array.from({ length: MAX_DELIVERY_ATTEMPTS + 2 }, (_, i) => ({ title: `Example ${i}`, seeders: 10, infoHash: (i + 1).toString(16).padStart(40, '0') }))
 assert.equal(MAX_DELIVERY_ATTEMPTS, 7)
-assert.equal(VERIFIED_SELECTION_VERSION, 'verified-selection-v6')
+assert.equal(VERIFIED_SELECTION_VERSION, 'verified-selection-v7')
 const picked = item => ({ ok: true, item })
 const inspected = (verdict, extra = {}) => ({ manifest: { files: [{ path: 'Example S01E01.mkv' }] }, deliverySelectedFileIndexes: [0], deliveryWholePackFallback: false, verification: { verdict }, ...extra })
 const picker = async pool => picked(pool[0])
@@ -222,3 +223,316 @@ try {
   assert.equal(result.reason, 'verified_delivery')
 } finally { globalThis.fetch = productionFetch }
 console.log('Production picker preserves resolution policy while finding a live lower-resolution fallback.')
+
+globalThis.fetch = async () => { throw new Error('No network in production oversize regression') }
+try {
+  const sizeTarget = { anilistId: 1, nextEpisode: 1, enabled: true, titles: ['Example Saga'], rawSearchTitles: ['Example Saga'], searchQueries: [], progress: 0, latestAired: 1, behind: 0, seasonHint: 1, format: 'TV', duration: 24 }
+  const sizeSettings = { enabled: true, groups: [], trustedFirst: true, allowRemake: false, resolution: '1080', autoGrab: true, perShow: {}, autoGrabSize: 'standard' }
+  const inBand = { ...items[2], title: '[Fit] Example Saga - 01 (1080p)', seeders: 30, trusted: true, size: 1000e6 }
+  const smallOver = { ...items[3], title: '[Over] Example Saga - 01 (1080p)', seeders: 9, trusted: true, size: 2500e6 }
+  const bigOver = { ...items[4], title: '[Huge] Example Saga - 01 (1080p)', seeders: 90, trusted: true, size: 9000e6 }
+  const wrongWork = { ...items[5], title: '[Fit] Other Saga - 01 (1080p)', seeders: 90, trusted: true, size: 1000e6 }
+  const order = []
+  const result = await selectVerifiedRelease({ items: [bigOver, wrongWork, smallOver, inBand], target: sizeTarget, settings: sizeSettings,
+    inspectCandidate: async item => { order.push(item.infoHash); return inspected(item === inBand ? 'contradicted' : 'verified') } })
+  assert.deepEqual(order, [inBand.infoHash, smallOver.infoHash], 'In band first; after it fails, the smallest oversized release, never the wrong work')
+  assert.equal(result.ok, true)
+  assert.equal(result.reason, 'verified_delivery')
+  assert.equal(result.version, 'verified-selection-v7')
+  assert.equal(result.finalAttemptIndex, 1)
+  assert.equal(result.attempts[0].result.pick.sizeFallback, undefined)
+  assert.equal(result.attempts[1].result.pick.sizeFallback.bytesPerEpisode, 2500e6)
+  // With the strict opt-out the same failure ends at the refusal, as v2–v7 recorded it.
+  const strict = await selectVerifiedRelease({ items: [bigOver, wrongWork, smallOver, inBand], target: sizeTarget, settings: sizeSettings,
+    ledger: { oversizeFallback: false }, inspectCandidate: async item => inspected(item === inBand ? 'contradicted' : 'verified') })
+  assert.equal(strict.ok, false)
+  assert.equal(strict.reason, 'over_size_band')
+  assert.equal(strict.attempts.length, 1)
+} finally { globalThis.fetch = productionFetch }
+console.log('Production picker falls back to the smallest oversized release only after the in-band release fails.')
+
+globalThis.fetch = async () => { throw new Error('No network in production oversize identity regression') }
+try {
+  // Seven smaller rows that resolve (absolute numbering) but name the wrong season, against
+  // one correct row; every row is above the ceiling. If size outranked the season term the
+  // seven would spend every bounded inspection and the correct release would never be tried.
+  const { inspectCandidateManifest } = await import('../common/modules/seasonal/grab/candidateInspection.js')
+  const s2 = { anilistId: 910003, format: 'TV', nextEpisode: 4, latestAired: 12, episodes: 12, duration: 24, seasonHint: 2, enabled: true,
+    titles: ['Some Show Season 2', 'Some Show 2nd Season'], rawSearchTitles: ['Some Show Season 2'], searchQueries: ['Some Show Season 2'],
+    displayTitle: 'Some Show Season 2', year: 2021, absoluteEpisode: 16, progress: 0, behind: 0 }
+  const rowFor = (title, size, n) => ({ title, size, seeders: 50, trusted: true, remake: false, infoHash: (0xd00 + n).toString(16).padStart(40, 'd'), link: '', guid: '', pubDate: '' })
+  const pool = [rowFor('[Right] Some Show S02E04 [1080p]', 5e9, 0)]
+  for (const [i, g] of ['Ga', 'Gb', 'Gc', 'Gd', 'Ge', 'Gf', 'Gg'].entries()) pool.push(rowFor(`[${g}] Some Show S01E16 [1080p]`, 2e9 + i * 1e7, i + 1))
+  const inspectCandidate = async (item, pick) => inspectCandidateManifest(item, s2,
+    { infoHash: item.infoHash, name: item.title, files: [{ path: item.title + '.mkv', length: item.size }] },
+    { matchedEpisode: pick.pick?.winner?.matchedEpisode, fetchImpl: async () => { throw new Error('offline') } })
+  for (const autoGrabSize of ['', 'standard']) {
+    const s = { enabled: true, groups: [], trustedFirst: true, allowRemake: false, resolution: '1080', autoGrab: true, perShow: {}, allowUntrustedDownloads: true, autoGrabSize }
+    const result = await selectVerifiedRelease({ items: pool.map(row => ({ ...row })), target: s2, settings: s, ledger: {}, inspectCandidate })
+    assert.equal(result.ok, true, `${autoGrabSize || 'no ceiling'}: ${result.reason}`)
+    assert.equal(result.result.item.title, '[Right] Some Show S02E04 [1080p]')
+    assert.equal(result.attempts.length, 1, `${autoGrabSize || 'no ceiling'}: the correct release is the first inspection`)
+    if (autoGrabSize) assert.ok(result.result.pick.sizeFallback)
+  }
+} finally { globalThis.fetch = productionFetch }
+console.log('Oversized tier ranks identity above size: smaller wrong-season rows cannot exhaust the inspection budget.')
+
+globalThis.fetch = async () => { throw new Error('No network in production oversize availability regression') }
+try {
+  // An in-band release passes manifest verification but its swarm is unmeasured (AnimeTosho
+  // row, scrape unavailable). Unmeasured is not dead: the band still has a survivor, so the
+  // continuation must not drop into the oversized tier and let a measured-live oversized
+  // release displace it. Strict (v6) delivered the in-band release with availability unknown.
+  const sizeTarget = { anilistId: 1, nextEpisode: 1, enabled: true, titles: ['Example Saga'], rawSearchTitles: ['Example Saga'], searchQueries: [], progress: 0, latestAired: 1, behind: 0, seasonHint: 1, format: 'TV', duration: 24 }
+  const sizeSettings = { enabled: true, groups: [], trustedFirst: true, allowRemake: false, resolution: '1080', autoGrab: true, perShow: {}, autoGrabSize: 'standard' }
+  const fitUnknown = { ...unknownItems[2], title: '[Fit] Example Saga - 01 (1080p)', trusted: true, size: 1200e6 }
+  const bigLive = { ...items[3], title: '[Big] Example Saga - 01 (1080p)', seeders: 40, trusted: true, size: 9000e6 }
+  const order = []
+  const inspectCandidate = async item => { order.push(item.infoHash); return inspected('verified') }
+  for (const ledger of [{}, { oversizeFallback: false }]) {
+    order.length = 0
+    const result = await selectVerifiedRelease({ items: [bigLive, fitUnknown], target: sizeTarget, settings: sizeSettings, ledger, inspectCandidate })
+    assert.equal(result.ok, true)
+    assert.equal(result.reason, 'verified_delivery_availability_unknown')
+    assert.equal(result.result.item.infoHash, fitUnknown.infoHash, 'the verified in-band release stays the delivery')
+    assert.deepEqual(order, [fitUnknown.infoHash], 'no oversized release is inspected while an in-band one is held')
+    assert.equal(result.terminalResult.reason, 'over_size_band')
+    assert.ok(result.attempts.every(a => !a.result.pick.sizeFallback))
+  }
+  // The hold is in-band only: a second in-band row with a measured swarm still replaces it.
+  const fitLive = { ...items[4], title: '[Fit2] Example Saga - 01 (1080p)', seeders: 9, trusted: true, size: 1100e6 }
+  order.length = 0
+  const better = await selectVerifiedRelease({ items: [bigLive, fitUnknown, fitLive], target: sizeTarget, settings: sizeSettings, inspectCandidate })
+  assert.equal(better.reason, 'verified_delivery')
+  assert.equal(better.result.item.infoHash, fitLive.infoHash)
+  assert.ok(!order.includes(bigLive.infoHash))
+  // The hold applies only to an in-band fallback. When nothing is in band at all, a held
+  // oversized fallback does not switch the oversized tier off for the next re-pick.
+  const overUnknownA = { ...unknownItems[5], title: '[OverA] Example Saga - 01 (1080p)', trusted: true, size: 2500e6 }
+  const overUnknownB = { ...unknownItems[6], title: '[OverB] Example Saga - 01 (1080p)', trusted: true, size: 3000e6 }
+  const overOnly = await selectVerifiedRelease({ items: [overUnknownB, overUnknownA], target: sizeTarget, settings: sizeSettings, inspectCandidate: async () => inspected('verified') })
+  assert.deepEqual(overOnly.attempts.map(a => a.result.item.infoHash), [overUnknownA.infoHash, overUnknownB.infoHash])
+  assert.ok(overOnly.attempts.every(a => a.reason === 'availability_unproven' && a.result.pick.sizeFallback))
+  assert.equal(overOnly.reason, 'verified_delivery_availability_unknown')
+  assert.equal(overOnly.result.item.infoHash, overUnknownA.infoHash)
+} finally { globalThis.fetch = productionFetch }
+console.log('A verified in-band release with an unmeasured swarm is never displaced by an oversized one.')
+
+globalThis.fetch = async () => { throw new Error('No network in production oversize outcome-class regression') }
+try {
+  // The oversized tier stands in for the band only when no in-band release can work. An
+  // in-band attempt that failed transiently (metadata unavailable or timed out, inspection
+  // threw, manifest unproven, availability evidence invalid) is not dead, so every later
+  // re-pick stays strict and the walk ends at over_size_band (production retries next poll).
+  // Only a fresh measured-zero swarm or a contradicted/unsafe manifest opens the tier.
+  const sizeTarget = { anilistId: 1, nextEpisode: 1, enabled: true, titles: ['Example Saga'], rawSearchTitles: ['Example Saga'], searchQueries: [], progress: 0, latestAired: 1, behind: 0, seasonHint: 1, format: 'TV', duration: 24 }
+  const sizeSettings = { enabled: true, groups: [], trustedFirst: true, allowRemake: false, resolution: '1080', autoGrab: true, perShow: {}, autoGrabSize: 'standard' }
+  const fitHash = 'f1'.repeat(20)
+  const fit2Hash = 'f2'.repeat(20)
+  const bigHash = 'b9'.repeat(20)
+  const fit = { title: '[Fit] Example Saga - 01 (1080p)', seeders: 30, trusted: true, size: 1200e6, infoHash: fitHash }
+  const fit2 = { title: '[Fit2] Example Saga - 01 (1080p)', seeders: 25, trusted: true, size: 1100e6, infoHash: fit2Hash }
+  const big = { title: '[Big] Example Saga - 01 (1080p)', seeders: 40, trusted: true, size: 9000e6, infoHash: bigHash }
+  const zeroFor = async hash => fetchSeederScrape([hash], { fetchImpl: mockTracker(hash, 0) })
+  const invalidFor = async hash => {
+    const receipt = await fetchSeederScrape([hash], { fetchImpl: mockTracker(hash, null) })
+    receipt.requests[0].bodySha256 = '0'.repeat(64)
+    return receipt
+  }
+  const holdClasses = {
+    delivery_unavailable: async () => ({ verification: { verdict: 'unavailable' }, reason: 'metadata_fetch_timeout' }),
+    inspection_failed: async () => { const error = new Error('connect ETIMEDOUT'); error.code = 'ETIMEDOUT'; throw error },
+    payload_missing: async () => ({ fetchReason: 'inspected_payload_missing', verification: { verdict: 'unavailable' } }),
+    delivery_unproven_ambiguous: async () => inspected('ambiguous'),
+    delivery_unproven_no_subset: async () => inspected('verified', { deliverySelectedFileIndexes: [] }),
+    availability_invalid: async item => inspected('verified', { seederScrape: await invalidFor(item.infoHash) })
+  }
+  const expectedHoldReason = { delivery_unavailable: 'delivery_unavailable', inspection_failed: 'delivery_unavailable',
+    payload_missing: 'delivery_unavailable', delivery_unproven_ambiguous: 'delivery_unproven',
+    delivery_unproven_no_subset: 'delivery_unproven', availability_invalid: 'availability_invalid' }
+  for (const [name, inBandInspect] of Object.entries(holdClasses)) {
+    for (const ledger of [{}, { oversizeFallback: false }]) {
+      const order = []
+      const inBand = name === 'availability_invalid' ? { ...fit, seeders: null } : { ...fit }
+      const result = await selectVerifiedRelease({ items: [{ ...big }, inBand], target: sizeTarget, settings: sizeSettings, ledger,
+        inspectCandidate: async item => { order.push(item.infoHash); return item.infoHash === fitHash ? inBandInspect(item) : inspected('verified') } })
+      assert.deepEqual(order, [fitHash], `${name}: the oversized release is never inspected`)
+      assert.equal(result.attempts[0].reason, expectedHoldReason[name], name)
+      if (name === 'inspection_failed') assert.equal(result.attempts[0].inspection.reason, 'inspection_failed')
+      assert.equal(result.ok, false, name)
+      assert.equal(result.reason, 'over_size_band', name)
+      assert.equal(result.terminalResult.reason, 'over_size_band', name)
+      assert.equal(result.result, null)
+    }
+  }
+  const openClasses = {
+    dead_swarm: async item => inspected('verified', { seederScrape: await zeroFor(item.infoHash) }),
+    contradicted_delivery: async () => inspected('contradicted'),
+    unsafe_torrent: async () => inspected('verified', { verification: { verdict: 'verified', torrentSafety: { verdict: 'rejected' } } })
+  }
+  for (const [name, inBandInspect] of Object.entries(openClasses)) {
+    const order = []
+    const inBand = name === 'dead_swarm' ? { ...fit, seeders: null } : { ...fit }
+    const result = await selectVerifiedRelease({ items: [{ ...big }, inBand], target: sizeTarget, settings: sizeSettings,
+      inspectCandidate: async item => { order.push(item.infoHash); return item.infoHash === fitHash ? inBandInspect(item) : inspected('verified') } })
+    assert.deepEqual(order, [fitHash, bigHash], `${name}: the oversized tier opens`)
+    assert.deepEqual(result.attempts.map(a => a.reason), [name, 'verified_delivery'])
+    assert.equal(result.attempts[0].decision, 'rejected')
+    assert.ok(!result.attempts[0].result.pick.sizeFallback && result.attempts[1].result.pick.sizeFallback)
+    assert.equal(result.ok, true)
+    assert.equal(result.result.item.infoHash, bigHash)
+  }
+  // One transient in-band failure keeps the band open even when the other in-band row is
+  // measured dead, in either order.
+  for (const [deadHash, transientHash] of [[fitHash, fit2Hash], [fit2Hash, fitHash]]) {
+    const order = []
+    const result = await selectVerifiedRelease({ items: [{ ...big }, { ...fit, seeders: fitHash === deadHash ? null : fit.seeders },
+      { ...fit2, seeders: fit2Hash === deadHash ? null : fit2.seeders }], target: sizeTarget, settings: sizeSettings,
+    inspectCandidate: async item => {
+      order.push(item.infoHash)
+      if (item.infoHash === deadHash) return inspected('verified', { seederScrape: await zeroFor(item.infoHash) })
+      if (item.infoHash === transientHash) return { verification: { verdict: 'unavailable' }, reason: 'metadata_fetch_timeout' }
+      return inspected('verified')
+    } })
+    assert.equal(order.length, 2)
+    assert.ok(!order.includes(bigHash), 'a dead in-band sibling does not open the tier while another only failed transiently')
+    assert.deepEqual(result.attempts.map(a => a.reason).sort(), ['dead_swarm', 'delivery_unavailable'])
+    assert.equal(result.ok, false)
+    assert.equal(result.reason, 'over_size_band')
+  }
+  // Both in-band rows proven unusable: the tier opens.
+  const bothDead = await selectVerifiedRelease({ items: [{ ...big }, { ...fit, seeders: null }, { ...fit2 }], target: sizeTarget, settings: sizeSettings,
+    inspectCandidate: async item => item.infoHash === fitHash ? inspected('verified', { seederScrape: await zeroFor(item.infoHash) })
+      : item.infoHash === fit2Hash ? inspected('contradicted') : inspected('verified') })
+  assert.deepEqual(bothDead.attempts.map(a => a.result.item.infoHash).slice(-1), [bigHash])
+  assert.equal(bothDead.ok, true)
+  assert.ok(bothDead.result.pick.sizeFallback)
+} finally { globalThis.fetch = productionFetch }
+console.log('The oversized tier opens only after in-band dead, contradicted or unsafe outcomes; transient failures keep the strict ceiling.')
+
+globalThis.fetch = async () => { throw new Error('No network in production undeliverable-survivor regression') }
+try {
+  // Re-picks draw only from rows this walk can deliver (v1-hashed torrents). The picker's
+  // oversized tier runs only when nothing in band survives, so an in-band row the walk can
+  // never attempt (an NZB, or a hashless torrent) that the picker still accepts keeps the
+  // band alive: a dead in-band torrent must end at over_size_band, not an oversized grab.
+  const sizeTarget = { anilistId: 1, nextEpisode: 1, enabled: true, titles: ['Example Saga'], rawSearchTitles: ['Example Saga'], searchQueries: [], progress: 0, latestAired: 1, behind: 0, seasonHint: 1, format: 'TV', duration: 24 }
+  const usenet = { enabled: true, clientUrl: 'http://127.0.0.1:8080', clientApiKey: 'fixture', preferDelivery: 'auto' }
+  const sizeSettings = { enabled: true, groups: [], trustedFirst: true, allowRemake: false, resolution: '1080', autoGrab: true, perShow: {}, autoGrabSize: 'standard', usenet }
+  const fitHash = 'f1'.repeat(20)
+  const bigHash = 'b9'.repeat(20)
+  const fit = { title: '[Fit] Example Saga - 01 (1080p)', seeders: 30, trusted: true, size: 1200e6, infoHash: fitHash }
+  const big = { title: '[Big] Example Saga - 01 (1080p)', seeders: 40, trusted: true, size: 9000e6, infoHash: bigHash }
+  const nzb = { title: '[Fit] Example Saga - 01 (1080p)', kind: 'nzb', size: 1150e6, link: 'http://indexer.invalid/nzb/1' }
+  const hashless = { title: '[Fit2] Example Saga - 01 (1080p)', seeders: 20, trusted: true, size: 1150e6, link: 'https://example.invalid/t.torrent' }
+  const deadFit = async item => item.infoHash === fitHash
+    ? inspected('verified', { seederScrape: await fetchSeederScrape([fitHash], { fetchImpl: mockTracker(fitHash, 0) }) })
+    : inspected('verified')
+  const walk = async (extra, settings = sizeSettings) => {
+    const items = [{ ...big }, { ...fit }, ...extra.map(row => ({ ...row }))]
+    // client.js: the initial pick ranks the whole pool, NZB rows included.
+    const initialResult = await pickAcceptableRelease(items.map(row => ({ ...row })), sizeTarget, settings, {})
+    assert.equal(initialResult.item.infoHash, fitHash, 'the in-band torrent is the initial pick')
+    const order = []
+    const result = await selectVerifiedRelease({ items, target: sizeTarget, settings, initialResult,
+      inspectCandidate: async item => { order.push(item.infoHash); return deadFit(item) } })
+    return { order, result }
+  }
+  for (const [name, row] of [['in-band NZB', nzb], ['in-band hashless torrent', hashless]]) {
+    const { order, result } = await walk([row])
+    assert.deepEqual(order, [fitHash], `${name}: the oversized release is never inspected`)
+    assert.deepEqual(result.attempts.map(a => a.reason), ['dead_swarm'])
+    assert.equal(result.ok, false, name)
+    assert.equal(result.reason, 'over_size_band', name)
+  }
+  // The probe is the strict picker itself: a row it would not take holds nothing.
+  for (const [name, row, settings] of [
+    ['oversized NZB', { ...nzb, size: 9500e6 }],
+    ['dead hashless torrent', { ...hashless, seeders: 0 }],
+    ['oversized hashless torrent', { ...hashless, size: 9500e6 }],
+    ['NZB for a different show', { ...nzb, title: '[Fit] Unrelated Story - 01 (1080p)' }],
+    ['NZB with Usenet disabled', nzb, { ...sizeSettings, usenet: { ...usenet, enabled: false } }]
+  ]) {
+    const { order, result } = await walk([row], settings)
+    assert.deepEqual(order, [fitHash, bigHash], `${name}: the oversized tier opens`)
+    assert.equal(result.ok, true, name)
+    assert.equal(result.result.item.infoHash, bigHash, name)
+    assert.ok(result.result.pick.sizeFallback, name)
+  }
+  // A probe that throws holds the band.
+  let probes = 0
+  const throwing = await selectVerifiedRelease({ items: [{ ...big }, { ...fit }, { ...nzb }], target: sizeTarget, settings: sizeSettings,
+    initialResult: await pickAcceptableRelease([{ ...big }, { ...fit }, { ...nzb }], sizeTarget, sizeSettings, {}),
+    picker: async (rows, ...rest) => {
+      if (rows.some(row => row.kind === 'nzb')) { probes++; throw new Error('probe failed') }
+      return pickAcceptableRelease(rows, ...rest)
+    },
+    inspectCandidate: deadFit })
+  assert.equal(probes, 1)
+  assert.equal(throwing.reason, 'over_size_band')
+} finally { globalThis.fetch = productionFetch }
+console.log('An in-band NZB or hashless torrent the picker accepts keeps the oversized tier shut after an in-band torrent dies.')
+
+globalThis.fetch = async () => { throw new Error('No network in production fallback-language oversize regression') }
+try {
+  // Once the English in-band torrent is gone, a narrowed re-pick falls through to the RAW /
+  // non-English pass, which the full-pool picker never reaches while it holds an accepted
+  // English row (it reports no_seeders instead). The oversized tier must stay shut there, or
+  // the walk downloads a 9 GB RAW release no full-pool pick would take.
+  const sizeTarget = { anilistId: 1, nextEpisode: 1, enabled: true, titles: ['Example Saga'], rawSearchTitles: ['Example Saga'], searchQueries: [], progress: 0, latestAired: 1, behind: 0, seasonHint: 1, format: 'TV', duration: 24 }
+  const sizeSettings = { enabled: true, groups: [], trustedFirst: true, allowRemake: false, resolution: '1080', autoGrab: true, perShow: {}, autoGrabSize: 'standard', usenet: { enabled: false } }
+  const fitHash = 'f1'.repeat(20)
+  const rawHash = 'a7'.repeat(20)
+  const rawFitHash = 'a8'.repeat(20)
+  const bigHash = 'b9'.repeat(20)
+  const fit = { title: '[Fit] Example Saga - 01 (1080p)', seeders: 30, trusted: true, size: 1200e6, infoHash: fitHash }
+  const rawBig = { title: '[Ohys-Raws] Example Saga - 01 (BS11 1920x1080 x264 AAC)', seeders: 40, trusted: true, size: 9000e6, infoHash: rawHash, fallbackLanguage: true, languageLabel: 'RAW' }
+  const rawFit = { title: '[Ohys-Raws] Example Saga - 01 (TX 1920x1080 x264 AAC)', seeders: 20, trusted: true, size: 1100e6, infoHash: rawFitHash, fallbackLanguage: true, languageLabel: 'RAW' }
+  const big = { title: '[Big] Example Saga - 01 (1080p)', seeders: 40, trusted: true, size: 9000e6, infoHash: bigHash }
+  const deadOn = deadHashes => async item => deadHashes.includes(item.infoHash)
+    ? inspected('verified', { seederScrape: await fetchSeederScrape([item.infoHash], { fetchImpl: mockTracker(item.infoHash, 0) }) })
+    : inspected('verified')
+  const walk = async (rows, deadHashes, { withInitial = true } = {}) => {
+    const items = rows.map(row => ({ ...row }))
+    const initialResult = withInitial ? await pickAcceptableRelease(items.map(row => ({ ...row })), sizeTarget, sizeSettings, {}) : undefined
+    const order = []
+    const inspect = deadOn(deadHashes)
+    const result = await selectVerifiedRelease({ items, target: sizeTarget, settings: sizeSettings, initialResult, ledger: {},
+      inspectCandidate: async item => { order.push(item.infoHash); return inspect(item) } })
+    return { order, result, initialResult }
+  }
+  // The picker itself: the opt-out shuts the tier only on the fallback-language pass.
+  const rawOnly = await pickAcceptableRelease([{ ...rawBig }], sizeTarget, sizeSettings, { fallbackLanguageOversize: false })
+  assert.equal(rawOnly.ok, false)
+  assert.equal(rawOnly.reason, 'over_size_band')
+  assert.ok((await pickAcceptableRelease([{ ...rawBig }], sizeTarget, sizeSettings, {})).pick.sizeFallback)
+  assert.ok((await pickAcceptableRelease([{ ...big }], sizeTarget, sizeSettings, { fallbackLanguageOversize: false })).pick.sizeFallback,
+    'the English pass is untouched by the fallback-language opt-out')
+  // The review repro, with and without the caller's full-pool pick.
+  for (const withInitial of [true, false]) {
+    const { order, result, initialResult } = await walk([fit, rawBig], [fitHash], { withInitial })
+    if (initialResult) assert.ok(initialResult.item.infoHash === fitHash && !initialResult.pick.sizeFallback)
+    assert.deepEqual(order, [fitHash], `withInitial=${withInitial}: the oversized RAW release is never inspected`)
+    assert.deepEqual(result.attempts.map(a => a.reason), ['dead_swarm'])
+    assert.equal(result.ok, false)
+    assert.equal(result.reason, 'over_size_band')
+  }
+  const fullPool = await pickAcceptableRelease([{ ...fit, seeders: 0 }, { ...rawBig }], sizeTarget, sizeSettings, {})
+  assert.equal(fullPool.reason, 'no_seeders', 'the full-pool picker never reaches the RAW pass')
+  // Unchanged: an in-band RAW row after the English one dies, and an oversized English row.
+  const rawInBand = await walk([fit, rawFit, rawBig], [fitHash])
+  assert.deepEqual(rawInBand.order, [fitHash, rawFitHash])
+  assert.ok(rawInBand.result.ok && !rawInBand.result.result.pick.sizeFallback)
+  const english = await walk([fit, rawBig, big], [fitHash])
+  assert.deepEqual(english.order, [fitHash, bigHash], 'an oversized English row still opens the tier on the English pass')
+  assert.ok(english.result.ok && english.result.result.pick.sizeFallback)
+  // An all-RAW pool: the full-pool pick came from the RAW pass, so the tier opens there.
+  for (const withInitial of [true, false]) {
+    const allRaw = await walk([rawFit, rawBig], [rawFitHash], { withInitial })
+    assert.deepEqual(allRaw.order, [rawFitHash, rawHash], `withInitial=${withInitial}: all-RAW pool opens the tier`)
+    assert.ok(allRaw.result.ok && allRaw.result.result.pick.sizeFallback)
+  }
+  const rawOversizeOnly = await walk([rawBig], [], { withInitial: false })
+  assert.ok(rawOversizeOnly.result.ok && rawOversizeOnly.result.result.pick.sizeFallback, 'a walk that sees the whole pool takes it as the picker does')
+} finally { globalThis.fetch = productionFetch }
+console.log('A narrowed re-pick on the RAW pass keeps the oversized tier shut when the full pool held an English release.')
