@@ -82,7 +82,15 @@ blocks network requests. The run covers 931 TV, 938 movie, 887 special, 658 ONA,
 2,011 OVA and 202 TV-short unresolved entries. The 4,373 other ledger rows are
 not replayed. No selection result automatically changes the certification ledger.
 
-`progress.json` records the current totals; `rows/<malId>.json` records each
+`--concurrency` accepts 1 to 8 (it was capped at 4 until 9 October). Workers
+take entries largest probe file first, so the heaviest replays run in parallel
+rather than last; the plan, its hash and every output keep ledger order. On a
+sample of 60 entries, 2, 4 and 6 workers produced identical outputs, and 4 or 6
+workers ran about twice as fast as 2. Child processes keep normal priority: on a
+saturated machine, below-normal children got no CPU and every entry hit the
+three-minute timeout.
+
+`progress.json` records the current totals every 15 seconds and at the end; `rows/<malId>.json` records each
 outcome and its evidence hashes. `manifest.json` binds the queue and source
 files. Missing evidence, unknown availability, timeouts and replay errors remain
 explicit. A completed run means the queue was processed, not that every entry

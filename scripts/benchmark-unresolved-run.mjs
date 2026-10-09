@@ -46,7 +46,7 @@ function args(argv) {
  else throw new Error('unknown_argument:'+a)}
  if(!out.ledger||!out.out)throw new Error('Usage: node scripts/benchmark-unresolved-run.mjs --ledger <ledger.json> --out <new-directory> [--resume] [--dry-run] [--timeout-ms 180000] [--concurrency 2] [--per-process]')
  out.workspace=path.resolve(out.workspace);out.ledger=path.resolve(out.ledger);out.out=path.resolve(out.out);out.timeoutMs=Number(out['timeout-ms']||out.timeoutMs);out.concurrency=Number(out.concurrency)
- if(!Number.isSafeInteger(out.timeoutMs)||out.timeoutMs<100||!Number.isSafeInteger(out.concurrency)||out.concurrency<1||out.concurrency>4)throw new Error('invalid_limits')
+ if(!Number.isSafeInteger(out.timeoutMs)||out.timeoutMs<100||!Number.isSafeInteger(out.concurrency)||out.concurrency<1||out.concurrency>8)throw new Error('invalid_limits')
  return out
 }
 export async function run(argv) {
@@ -70,6 +70,9 @@ export async function run(argv) {
  if(fs.existsSync(manifest)){if(!opts.resume)throw new Error('existing_run_requires_resume');if(JSON.stringify(read(manifest).identity)!==JSON.stringify(identity))throw new Error('resume_inputs_changed')}
  else{if(opts.resume)throw new Error('resume_manifest_missing');atomic(manifest,{identity,createdAt:new Date().toISOString(),nodeVersion:process.version,plan,sourceFiles:seal.files})}
  fs.mkdirSync(resultDir,{recursive:true});fs.mkdirSync(workDir,{recursive:true})
+ // Dispatch heaviest probes first so long rows overlap instead of finishing alone; plan/planSha256 keep ledger order.
+ const size=file=>{try{return file?fs.statSync(file).size:0}catch{return 0}}
+ const sizes=plan.map(r=>size(r.file)),order=plan.map((_,i)=>i).sort((a,b)=>sizes[b]-sizes[a]||plan[a].malId-plan[b].malId)
  const results=new Map();let active=0,cursor=0,stop=false,progressError=null;const children=new Set();const started=Date.now()
  for(const row of plan){const file=path.join(resultDir,row.malId+'.json');if(!fs.existsSync(file))continue;const saved=read(file)
  const {checkpointSha256,...checkpointBody}=saved
@@ -180,9 +183,9 @@ export async function run(argv) {
  }catch(e){result.status='blocked';result.error=String(e.message).slice(0,500)}
  result.finishedAt=new Date().toISOString();return result}
  try {
- async function worker(slotIndex){while(!stop&&cursor<plan.length){const entry=plan[cursor++];if(results.has(entry.malId))continue;active++
+ async function worker(slotIndex){while(!stop&&cursor<plan.length){const entry=plan[order[cursor++]];if(results.has(entry.malId))continue;active++
  const result=await execute(entry,slotIndex);active--;if(result.status==='interrupted')continue
- result.checkpointSha256=sha(JSON.stringify(result));atomic(path.join(resultDir,entry.malId+'.json'),result);results.set(entry.malId,result);progress('running')}}
+ result.checkpointSha256=sha(JSON.stringify(result));atomic(path.join(resultDir,entry.malId+'.json'),result);results.set(entry.malId,result)}}
  const workers=await Promise.allSettled(Array.from({length:opts.concurrency},(_,slotIndex)=>worker(slotIndex).catch(error=>{interrupt();throw error})))
  await warm.close()
  const failure=workers.find(r=>r.status==='rejected');if(failure)throw failure.reason
