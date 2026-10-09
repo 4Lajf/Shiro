@@ -12,7 +12,7 @@ import { parseEpisodeField } from './episodeField.js'
 import { preferenceRank, compareReleaseCandidates, aliveRank, toRankCandidate, markSupersededVersions } from './rankCandidates.js'
 import { matchesPreferredResolution, resolutionLadder } from './releaseQuality.js'
 import { sizeBand, sizeBandCeilingBytes, bytesPerEpisode, episodeMinutesForSize, SIZE_BAND_NAMES, isIdentifiable, deliveryAttemptFamily } from './variety.js'
-import { sortEngineFromSettings, enrichResultScores } from './sortEngine.js'
+import { sortEngineFromSettings, enrichResultScores, detectReleaseVersion } from './sortEngine.js'
 import { usenetDownloadReady } from './usenetReady.js'
 import { hydrateCuratedUnknownSizes } from './curatedSize.js'
 import { mergeByHash } from './mergeByHash.js'
@@ -370,6 +370,9 @@ async function pickRelease (items, target, settings, ledger, seederScrapes) {
         originalParsed: parsed,
         extra: {
           resolved,
+          // The release's own episode, before the resolved one overwrote it — the key
+          // `markOwnRevisions` uses to tell a real v1/v2 pair from two unrelated releases.
+          releaseEpisode: parseEpisodeField(parsed?.episodeNumber).single,
           fallbackLanguage: !!item.fallbackLanguage,
           languageLabel: item.languageLabel
         }
@@ -408,6 +411,7 @@ async function pickRelease (items, target, settings, ledger, seederScrapes) {
   // A release its own group has already replaced is the copy with the bug in it. Decided
   // over the whole pool, so the comparator itself stays a total order.
   markSupersededVersions(accepted)
+  markOwnRevisions(accepted)
 
   // A torrent with zero seeders cannot be downloaded, so it is never a pick. It would sit
   // in the queue at 0% indefinitely and, worse, count as "handled" — the episode would
@@ -870,4 +874,31 @@ async function applyScrapedSeeders (accepted, preferredRes, sortEngine, scrape) 
     }
   }
   return receipts
+}
+
+/**
+ * The oversized tier's stricter revision mark: `revisedAway` is set only when the same
+ * group published a higher version of the *same stated episode* (the release's own parse,
+ * not the resolved one) in this pool.
+ *
+ * `superseded` cannot carry that weight. It keys on the resolved episode, so every row a
+ * group has in the pool shares one key and a `v2` of anything — another episode, a TV
+ * batch — marks the group's OVA bundle or its season pack superseded too. That is tolerable
+ * as a score term; as a hard key above size it reordered unrelated works on retained
+ * evidence. Packs (no single stated episode) are never marked. Per-row over the whole pool,
+ * so the comparator stays transitive.
+ *
+ * @param {any[]} candidates
+ */
+function markOwnRevisions (candidates) {
+  const keyOf = (c) => {
+    const group = String(c?.parsed?.releaseGroup || c?.parseObject?.release_group || '').trim().toLowerCase()
+    const ep = c?.releaseEpisode
+    return group && Number.isFinite(ep) ? `${group}|${ep}` : null
+  }
+  /** @type {Map<string, number>} */
+  const newest = new Map()
+  const rows = candidates.map((c) => ({ c, key: keyOf(c), version: detectReleaseVersion(c.title, c.parseObject) }))
+  for (const { key, version } of rows) if (key && !(newest.get(key) >= version)) newest.set(key, version)
+  for (const { c, key, version } of rows) c.revisedAway = !!key && version < /** @type {number} */ (newest.get(key))
 }

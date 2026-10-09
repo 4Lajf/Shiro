@@ -559,13 +559,18 @@ export function compareSortPrelude (a, b, opts = {}) {
      * resolution and the last-played group above still decide first. Placed above them, a
      * slightly smaller release from another group broke the season's run lock.
      *
-     * A superseded revision goes behind every non-superseded row first: a group's v1 is the
-     * copy it replaced, and being a few MB smaller than its v2 is no reason to download it.
-     * Both are per-row keys within one rank, so the order stays transitive.
+     * A row its own group has revised goes behind every other row first: a group's `- 04` is
+     * the copy its `- 04v2` replaced, and being a few MB smaller is no reason to download
+     * it. That reads `revisedAway` (`markOwnRevisions` in the picker: same group, same
+     * *stated* episode), not the pool-level `superseded` mark, which keys every row of a
+     * group on one episode — so a `v2` of anything marks its OVA bundle or season pack too.
+     * As a hard key that reordered unrelated works on retained evidence (a Specials entry
+     * went from the group's OVA bundle to a 60 GB TV batch). Both are per-row keys within
+     * one rank, so the order stays transitive.
      */
     if (opts.oversizeSmallestFirst && ra > SIZE_BAND_NAMES.length) {
-      const sa = a?.superseded ? 1 : 0
-      const sb = b?.superseded ? 1 : 0
+      const sa = a?.revisedAway === true ? 1 : 0
+      const sb = b?.revisedAway === true ? 1 : 0
       if (sa !== sb) return sa - sb
       const bytes = bytesPerEpisode(a) - bytesPerEpisode(b)
       if (bytes) return bytes

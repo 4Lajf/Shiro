@@ -10378,6 +10378,35 @@ await okAsync('the oversize size key never puts a superseded revision ahead of i
   assert.equal(res.item.infoHash, v2.infoHash)
 })
 
+await okAsync('the oversize tier orders by a revision of the same stated episode only, never by the pool-level mark', async () => {
+  // The pool-level mark keys every row of a group on one episode (the resolved one here),
+  // so a group's v2 of any pack marks its other packs superseded — on retained evidence
+  // that sent a Specials entry from the group's OVA bundle to a 60 GB TV batch. Among
+  // oversized packs, size decides; the mark stays a score term, as in band.
+  const MB = 1000 * 1000
+  const target = tgt({ nextEpisode: 4, latestAired: 12, episodes: 12, titles: ['Some Show'] })
+  const small = nyaa({ title: '[Grp] Some Show [BD 1080p]', infoHash: 'p'.repeat(40), seeders: 40, size: 24000 * MB })
+  const big = nyaa({ title: '[Grp] Some Show v2 [BD 1080p FLAC]', infoHash: 'q'.repeat(40), seeders: 40, size: 36000 * MB })
+  for (const pool of [[small, big], [big, small]]) {
+    const res = await pickAcceptableRelease(pool.map(row => ({ ...row })), target,
+      settings({ autoGrabSize: 'standard', groups: [], allowUntrustedDownloads: true }), {})
+    assert.equal(res.ok, true, res.reason)
+    assert.ok(res.pick.sizeFallback)
+    assert.equal(res.item.infoHash, small.infoHash, `packs order by size, got ${res.item.title}`)
+    assert.equal(res.pick.sizeFallback.bytesPerEpisode, 2000 * MB)
+  }
+  // A group's v2 of the episode itself does not make its season pack a "v1" either: the
+  // pool-level mark flags the pack (same group, same resolved episode), the stated-episode
+  // mark does not, so the smaller-per-episode pack still leads.
+  const single = nyaa({ title: '[Grp] Some Show - 04v2 [1080p]', infoHash: 'r'.repeat(40), seeders: 40, size: 3000 * MB })
+  for (const pool of [[small, single], [single, small]]) {
+    const res = await pickAcceptableRelease(pool.map(row => ({ ...row })), target,
+      settings({ autoGrabSize: 'standard', groups: [], allowUntrustedDownloads: true }), {})
+    assert.equal(res.ok, true, res.reason)
+    assert.equal(res.item.infoHash, small.infoHash, `pack vs another release's v2: size decides, got ${res.item.title}`)
+  }
+})
+
 await okAsync('AutoGrab refuses a raw disc dump even when it scores first', async () => {
   // The residual §2 named after the untagged-is-AVC fix: when ranked #1 is a BDMV/ISO dump,
   // the modal pushes it down the head but AutoGrab used to take it. Gate on isIdentifiable
