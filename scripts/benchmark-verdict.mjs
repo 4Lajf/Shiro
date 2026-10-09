@@ -268,7 +268,10 @@ function everyPoolRowAccounted (candidatePool, dead, skips) {
   for (const skip of skips) {
     const hash = String(skip?.hash || '').trim().toLowerCase()
     if (hash) skipHashes.add(hash)
-    else if (skip?.title) skipTitles.set(String(skip.title), (skipTitles.get(String(skip.title)) || 0) + 1)
+    // A dead-swarm claim is only ever proven by its hash's receipt; a title never credits it.
+    else if (skip?.title && normalizeReasonCode(skip?.reason) !== 'no_seeders') {
+      skipTitles.set(String(skip.title), (skipTitles.get(String(skip.title)) || 0) + 1)
+    }
   }
   for (const row of candidatePool) {
     if (!row || typeof row !== 'object') return false
@@ -310,13 +313,20 @@ export function noSeedersFreshlyMeasuredDead (selection, probedAt, { maxAgeMs = 
   const skips = selectionSkips(selection)
   if (skips.some(skip => POST_ACCEPTANCE_REFUSALS.has(normalizeReasonCode(skip?.reason)))) return false
   if (sizeRefusedAcceptedCandidate(selection)) return false
+  // Every dead claim needs a hash a receipt can cover. A hashless listing zero (an RSS row
+  // with an empty nyaa:infoHash, an HTML row with no magnet) or a hashless dead-swarm
+  // attempt can never be measured, so the pool is unconfirmed, not unreachable.
   const dead = new Set()
   for (const skip of skips) {
-    if (skip?.reason === 'no_seeders' && skip.hash) dead.add(String(skip.hash).toLowerCase())
+    if (normalizeReasonCode(skip?.reason) !== 'no_seeders') continue
+    const hash = String(skip?.hash || '').trim().toLowerCase()
+    if (!hash) return false
+    dead.add(hash)
   }
   for (const attempt of attempts) {
-    const hash = attempt?.selected?.infoHash || attempt?.result?.item?.infoHash
-    if (hash) dead.add(String(hash).toLowerCase())
+    const hash = String(attempt?.selected?.infoHash || attempt?.result?.item?.infoHash || '').trim().toLowerCase()
+    if (!hash) return false
+    dead.add(hash)
   }
   if (!dead.size) return false
   if (!everyPoolRowAccounted(candidatePool, dead, skips)) return false

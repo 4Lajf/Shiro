@@ -250,6 +250,46 @@ check('Finding r2: a hashless pre-acceptance refusal accounts for exactly one po
   assert.equal(verdictOf(two).state, STATE.NOT_PASS)
 })
 
+check('Finding r3: a hashless listing zero can never be measured, so the entry stays NOT PASS unconfirmed', () => {
+  // An RSS row with an empty nyaa:infoHash (or an HTML row with no magnet) the listing
+  // reports at zero seeders: the picker skips it as no_seeders with no hash. Beside an
+  // in-band copy the tracker measured dead, it used to be credited by title.
+  const title = '[Alpha] Synthetic Show - 01 [1080p].mkv'
+  const hashless = poolRow('', title, { infoHash: '', infoHashV1: null })
+  for (const hash of ['', null, undefined]) {
+    const probe = deadSwarmProbe({
+      skips: [{ reason: 'no_seeders', hash, title }, { reason: 'no_seeders', hash: H('b') }],
+      receipts: [receipt([H('b')])],
+      pool: [hashless, poolRow(H('b'))]
+    })
+    assert.equal(noSeedersFreshlyMeasuredDead(probe.productionSelection, probe.probedAt,
+      { candidatePool: probe.strictReplay.cascade.candidatePool }), false, String(hash))
+    for (const v of [verdictOf(probe), gateVerdict(classifyProbeGates(probe), probe, { final: true }),
+      reportRowVerdict({ delta: { noSelection: 1 }, probe })]) {
+      assert.deepEqual([v.state, v.reason, v.group], [STATE.NOT_PASS, 'no_seeders_unconfirmed', 'insufficient_evidence'], String(hash))
+    }
+  }
+  // Control: the same listing zero WITH a hash and a receipt for it is measured dead.
+  const hashed = deadSwarmProbe({
+    skips: [{ reason: 'no_seeders', hash: H('a'), title }, { reason: 'no_seeders', hash: H('b') }],
+    receipts: [receipt([H('a'), H('b')])],
+    pool: [poolRow(H('a'), title), poolRow(H('b'))]
+  })
+  assert.equal(verdictOf(hashed).state, STATE.UNREACHABLE)
+})
+
+check('Finding r3: a dead-swarm delivery attempt with no hash is unproven, not dead', () => {
+  for (const selected of [{ infoHash: '' }, null]) {
+    const probe = deadSwarmProbe({
+      skips: [{ reason: 'no_seeders', hash: H('c') }],
+      receipts: [receipt([H('c')])],
+      attempts: [{ decision: 'rejected', reason: 'dead_swarm', selected }],
+      pool: [poolRow(H('c'))]
+    })
+    assert.deepEqual([verdictOf(probe).state, verdictOf(probe).reason], [STATE.NOT_PASS, 'no_seeders_unconfirmed'])
+  }
+})
+
 check('Finding r2: malformed probe lists never throw; the verdict stays conservative', () => {
   const bad = deadSwarmProbe()
   bad.productionSelection.verification = { conflicts: 1 }
@@ -705,6 +745,25 @@ await realPickerCheck('Finding r2 real picker: a live RAW release behind an Engl
 await realPickerCheck('Finding r2 real picker control: the RAW release alone is picked', async () => {
   const { result } = await realPickerProbe([rawLive])
   assert.equal(result.ok, true)
+})
+
+const listingZero = hash => ({ title: '[Alpha] Pipeline Show - 01 [1080p]', infoHash: hash, host: 'nyaa',
+  guid: 'https://nyaa.si/view/3', link: 'https://nyaa.si/download/3.torrent', trusted: true, seeders: 0, size: 500 * MB })
+
+await realPickerCheck('Finding r3 real picker: a hashless listing zero beside a receipt-dead copy is NOT PASS on every path', async () => {
+  // An RSS row with an empty nyaa:infoHash: no tracker can ever measure it.
+  const { result, probe } = await realPickerProbe([listingZero(''), inBandUnmeasured])
+  assert.deepEqual([result.reason, result.skips.map(skip => [skip.reason, !!skip.hash])],
+    ['no_seeders', [['no_seeders', false], ['no_seeders', true]]])
+  for (const v of threeVerdicts(probe)) {
+    assert.deepEqual([v.state, v.reason, v.group], [STATE.NOT_PASS, 'no_seeders_unconfirmed', 'insufficient_evidence'])
+  }
+})
+
+await realPickerCheck('Finding r3 real picker control: the same listing zero with a hash and no receipt for it is NOT PASS too', async () => {
+  const { result, probe } = await realPickerProbe([listingZero(H('a')), inBandUnmeasured])
+  assert.equal(result.reason, 'no_seeders')
+  for (const v of threeVerdicts(probe)) assert.deepEqual([v.state, v.reason], [STATE.NOT_PASS, 'no_seeders_unconfirmed'])
 })
 
 if (failures) {
