@@ -663,7 +663,7 @@ const deadTrackerFetch = async url => {
   }
 }
 
-async function realPickerProbe (items) {
+async function realPickerProbe (items, { oversizeFallback } = {}) {
   const { pickAcceptableRelease } = await import('../common/modules/seasonal/grab/pick.js')
   const { fetchSeederScrape } = await import('../common/modules/seasonal/grab/seederScrape.js')
   const { DEFAULT_SEASONAL } = await import('../common/modules/seasonal/defaults.js')
@@ -675,7 +675,8 @@ async function realPickerProbe (items) {
   const target = { anilistId: 1, displayTitle: 'Pipeline Show', titles: ['Pipeline Show'], rawSearchTitles: ['Pipeline Show'],
     nextEpisode: 1, latestAired: 12, episodes: 12, format: 'TV', seasonHint: 1, resolution: '1080', duration: 24 }
   const ledger = { isSeenHash: () => false, isClaimed: () => false,
-    scrapeSeeders: (hashes, { source } = {}) => fetchSeederScrape(hashes, { source, fetchImpl: deadTrackerFetch }) }
+    scrapeSeeders: (hashes, { source } = {}) => fetchSeederScrape(hashes, { source, fetchImpl: deadTrackerFetch }),
+    ...(oversizeFallback === undefined ? {} : { oversizeFallback }) }
   const result = await pickAcceptableRelease(items, target, settings, ledger)
   return {
     result,
@@ -701,26 +702,39 @@ const threeVerdicts = probe => {
   return [gate.verdict, gateVerdict(gate, probe, { final: true }), reportRowVerdict({ delta: { noSelection: 1 }, issues: [], probe })]
 }
 
-await realPickerCheck('real picker: alive over-size remux + in-band copy scraped dead is NOT PASS blocked by size on every path', async () => {
+// The next two checks classify probes recorded under the strict (pre-v8) size policy, which
+// historical probes and the Wave E preflight still use; the default policy is checked after them.
+await realPickerCheck('real picker: alive over-size remux + in-band copy scraped dead is NOT PASS blocked by size on every path (strict pre-v8 size policy)', async () => {
   const { result, probe } = await realPickerProbe([
     { title: '[BigRemux] Pipeline Show - 01 [BD 1080p FLAC REMUX]', infoHash: H('a'), host: 'nyaa', guid: 'https://nyaa.si/view/1',
       link: 'https://nyaa.si/download/1.torrent', trusted: true, seeders: 200, size: 9000 * MB },
     inBandUnmeasured
-  ])
+  ], { oversizeFallback: false })
   assert.equal(result.reason, 'no_seeders')
   assert.deepEqual(result.skips.map(skip => skip.reason), ['over_size_band', 'no_seeders'])
   for (const v of threeVerdicts(probe)) assert.deepEqual([v.state, v.reason, v.group], [STATE.NOT_PASS, 'over_size_band', 'blocked_by_size'])
 })
 
-await realPickerCheck('real picker: a multi-season batch over the ceiling + a dead single is NOT PASS, never UNREACHABLE', async () => {
+await realPickerCheck('real picker: a multi-season batch over the ceiling + a dead single is NOT PASS, never UNREACHABLE (strict pre-v8 size policy)', async () => {
   const { result, probe } = await realPickerProbe([
     { title: '[BigBatch] Pipeline Show Season 1 [BD 1080p FLAC REMUX] (Batch)', infoHash: H('e'), host: 'nyaa', guid: 'https://nyaa.si/view/5',
       link: 'https://nyaa.si/download/5.torrent', trusted: true, seeders: 80, size: 200000 * MB },
     inBandUnmeasured
-  ])
+  ], { oversizeFallback: false })
   // The batch is matcher-accepted and refused only at the ceiling; the single scrapes dead.
   assert.deepEqual([result.reason, result.skips.map(skip => skip.reason)], ['no_seeders', ['over_size_band', 'no_seeders']])
   for (const v of threeVerdicts(probe)) assert.deepEqual([v.state, v.group], [STATE.NOT_PASS, 'blocked_by_size'])
+})
+
+await realPickerCheck('real picker: under the default (v8) size policy the same pool takes the live over-size remux instead of refusing', async () => {
+  const { result } = await realPickerProbe([
+    { title: '[BigRemux] Pipeline Show - 01 [BD 1080p FLAC REMUX]', infoHash: H('a'), host: 'nyaa', guid: 'https://nyaa.si/view/1',
+      link: 'https://nyaa.si/download/1.torrent', trusted: true, seeders: 200, size: 9000 * MB },
+    inBandUnmeasured
+  ])
+  assert.equal(result.ok, true)
+  assert.equal(result.item?.infoHash, H('a'))
+  assert.ok(result.pick?.sizeFallback, 'the pick records its size fallback evidence')
 })
 
 await realPickerCheck('real picker control: only the in-band copy, scraped dead by a fresh receipt, is UNREACHABLE no seeders', async () => {
