@@ -3,8 +3,18 @@ import fs from 'node:fs'
 import path from 'node:path'
 import { pathToFileURL, fileURLToPath } from 'node:url'
 import { createHash } from 'node:crypto'
-import { readRetainedManifest } from './tv-retained-metadata-index.mjs'
 import { shouldDiagnoseSavedExclusions } from './tv-selection-replay-post-cap.mjs'
+
+// benchmark-unresolved-run.mjs --boot prelink sets SHIRU_REPLAY_PRELINK to a manifest whose
+// `entries` map each module this script imports to a copy with hook-resolved specifiers (see
+// benchmark-prelink.mjs); the child then runs without loader hooks. Otherwise import normally.
+const prelinkedEntries = process.env.SHIRU_REPLAY_PRELINK ? JSON.parse(fs.readFileSync(process.env.SHIRU_REPLAY_PRELINK, 'utf8')).entries : null
+const importModule = specifier => {
+  if (!prelinkedEntries) return import(specifier)
+  if (!Object.hasOwn(prelinkedEntries, specifier)) throw new Error('prelink_entry_missing:' + specifier)
+  return import(prelinkedEntries[specifier])
+}
+const { readRetainedManifest } = await importModule(new URL('./tv-retained-metadata-index.mjs', import.meta.url).href)
 
 const [workspaceArg, rosterArg, outputArg, cohortArg = '1/1'] = process.argv.slice(2)
 if (!workspaceArg || !rosterArg || !outputArg) throw new Error('Usage: node --import <workspace>/scripts/shiru-node-hooks.mjs scripts/tv-selection-replay.mjs <workspace> <roster.json> <new-output.json>')
@@ -53,7 +63,7 @@ if (resume && fs.existsSync(journal)) {
     ids.add(row.id)
   }
 } else fs.writeFileSync(journal, JSON.stringify(runIdentity) + '\n', { flag: 'wx' })
-const moduleAt = relative => import(pathToFileURL(path.join(workspace, relative)).href)
+const moduleAt = relative => importModule(pathToFileURL(path.join(workspace, relative)).href)
 let blocked = 0
 globalThis.fetch = async () => { blocked++; throw new Error('offline_evidence_missing') }
 const { pickAcceptableRelease } = await moduleAt('common/modules/seasonal/grab/pick.js')
@@ -63,7 +73,7 @@ const { verifyBenchmarkCandidate } = await moduleAt('common/modules/seasonal/gra
 const { validateSeederScrapeReceipt } = await moduleAt('common/modules/seasonal/grab/seederScrape.js')
 const { installRelationsSnapshotForReplay, resetRelationsCacheForTest } = await moduleAt('common/modules/seasonal/grab/relations.js')
 const { installCuratedSizeCacheSnapshotForReplay, resetCuratedSizeCacheForTest } = await moduleAt('common/modules/seasonal/grab/curatedSize.js')
-const { settings: globalSettings } = await import('@/modules/settings.js')
+const { settings: globalSettings } = await importModule('@/modules/settings.js')
 if (standaloneExtraIndexArg) {
   const { installPinnedStandaloneExtraIndexFile } = await moduleAt('scripts/standalone-extra-index.mjs')
   if (installPinnedStandaloneExtraIndexFile(standaloneExtraIndexArg).sha256 !== standaloneExtraIndexSha256) throw new Error('standalone_extra_index_changed')

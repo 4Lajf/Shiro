@@ -5,6 +5,7 @@ import path from 'node:path'
 import { createHash } from 'node:crypto'
 import { spawn } from 'node:child_process'
 import { fileURLToPath, pathToFileURL } from 'node:url'
+import { buildReplayPrelink, verifyReplayPrelink } from './benchmark-prelink.mjs'
 const here = path.dirname(fileURLToPath(import.meta.url))
 const sha = value => createHash('sha256').update(value).digest('hex')
 const read = file => JSON.parse(fs.readFileSync(file, 'utf8'))
@@ -35,13 +36,17 @@ export function sourceSeal(workspace) {
   return {sha256:sha(JSON.stringify(files)),files}
 }
 function args(argv) {
- const out={workspace:path.resolve(here,'..'),timeoutMs:180000,concurrency:2}
+ const out={workspace:path.resolve(here,'..'),timeoutMs:180000,concurrency:2,boot:'stock'}
  for(let i=0;i<argv.length;i++){const a=argv[i];if(['--resume','--dry-run'].includes(a))out[a.slice(2)]=true
- else if(['--ledger','--out','--workspace','--timeout-ms','--concurrency','--ids-file'].includes(a)){const v=argv[++i];if(!v||v.startsWith('--'))throw new Error('missing_argument:'+a);out[a.slice(2)]=v}
+ else if(['--ledger','--out','--workspace','--timeout-ms','--concurrency','--ids-file','--boot'].includes(a)){const v=argv[++i];if(!v||v.startsWith('--'))throw new Error('missing_argument:'+a);out[a.slice(2)]=v}
  else throw new Error('unknown_argument:'+a)}
- if(!out.ledger||!out.out)throw new Error('Usage: node scripts/benchmark-unresolved-run.mjs --ledger <ledger.json> --out <new-directory> [--resume] [--dry-run] [--timeout-ms 180000] [--concurrency 2]')
+ if(!out.ledger||!out.out)throw new Error('Usage: node scripts/benchmark-unresolved-run.mjs --ledger <ledger.json> --out <new-directory> [--resume] [--dry-run] [--timeout-ms 180000] [--concurrency 2] [--boot stock|stubs|prelink]')
  out.workspace=path.resolve(out.workspace);out.ledger=path.resolve(out.ledger);out.out=path.resolve(out.out);out.timeoutMs=Number(out['timeout-ms']||out.timeoutMs);out.concurrency=Number(out.concurrency)
  if(!Number.isSafeInteger(out.timeoutMs)||out.timeoutMs<100||!Number.isSafeInteger(out.concurrency)||out.concurrency<1||out.concurrency>4)throw new Error('invalid_limits')
+ // Child boot (diagnostic speed only; verdicts must not depend on it). stock: loader hooks per child.
+ // stubs: + SHIRU_BENCHMARK_STUBS=1 (parse-torrent's unused node-fetch chain is not loaded).
+ // prelink: stubs, resolved once per run into hook-free copies (benchmark-prelink.mjs).
+ if(!['stock','stubs','prelink'].includes(out.boot))throw new Error('invalid_boot')
  return out
 }
 export async function run(argv) {
@@ -57,11 +62,17 @@ export async function run(argv) {
  fs.writeFileSync(lock,JSON.stringify({pid:process.pid,startedAt:new Date().toISOString()}),{flag:'wx'});owned=true
  try {
  const seal=sourceSeal(opts.workspace),replay=path.join(opts.workspace,'scripts/tv-selection-replay.mjs'),hook=path.join(opts.workspace,'scripts/shiru-node-hooks.mjs')
- const identity={version:'unresolved-retained-run-v1',diagnosticOnly:true,ledgerSha256:sha(ledgerBytes),planSha256:sha(JSON.stringify(plan)),fullQueueCount,sourceSha256:seal.sha256,runnerSha256:sha(fs.readFileSync(fileURLToPath(import.meta.url))),replaySha256:sha(fs.readFileSync(replay)),workspace:opts.workspace,timeoutMs:opts.timeoutMs,concurrency:opts.concurrency}
+ const identity={version:'unresolved-retained-run-v1',diagnosticOnly:true,ledgerSha256:sha(ledgerBytes),planSha256:sha(JSON.stringify(plan)),fullQueueCount,sourceSha256:seal.sha256,runnerSha256:sha(fs.readFileSync(fileURLToPath(import.meta.url))),replaySha256:sha(fs.readFileSync(replay)),workspace:opts.workspace,timeoutMs:opts.timeoutMs,concurrency:opts.concurrency,
+ ...(opts.boot==='stock'?{}:{boot:opts.boot})}
  const manifest=path.join(opts.out,'manifest.json'),resultDir=path.join(opts.out,'rows'),workDir=path.join(opts.out,'work')
  if(fs.existsSync(manifest)){if(!opts.resume)throw new Error('existing_run_requires_resume');if(JSON.stringify(read(manifest).identity)!==JSON.stringify(identity))throw new Error('resume_inputs_changed')}
  else{if(opts.resume)throw new Error('resume_manifest_missing');atomic(manifest,{identity,createdAt:new Date().toISOString(),plan,sourceFiles:seal.files})}
  fs.mkdirSync(resultDir,{recursive:true});fs.mkdirSync(workDir,{recursive:true})
+ const childEnv={...process.env};for(const key of ['SHIRU_BENCHMARK_STUBS','SHIRU_REPLAY_PRELINK'])delete childEnv[key]
+ let childPreload=hook,prelinkFile=null
+ if(opts.boot!=='stock')childEnv.SHIRU_BENCHMARK_STUBS='1'
+ if(opts.boot==='prelink'){const dir=path.join(opts.out,'prelink',seal.sha256.slice(0,16)+'-'+process.pid+'-'+Date.now());prelinkFile=(await buildReplayPrelink({workspace:opts.workspace,dir,sealSha256:seal.sha256})).file
+ verifyReplayPrelink(prelinkFile,seal.sha256);childPreload=path.join(opts.workspace,'scripts/benchmark-replay-boot.mjs');childEnv.SHIRU_REPLAY_PRELINK=prelinkFile}
  const results=new Map();let active=0,cursor=0,stop=false,progressError=null;const children=new Set();const started=Date.now()
  for(const row of plan){const file=path.join(resultDir,row.malId+'.json');if(!fs.existsSync(file))continue;const saved=read(file)
  const {checkpointSha256,...checkpointBody}=saved
@@ -84,7 +95,7 @@ export async function run(argv) {
  const dir=fs.mkdtempSync(path.join(workDir,entry.malId+'-')),roster=path.join(dir,'roster.json'),output=path.join(dir,'replay.json')
  atomic(roster,{rows:[{id:entry.id,format:entry.format,outcome:entry.baseline||'unproven',partition:'unresolved',file:entry.file,sha256:result.probeSha256,sourceDirectory:path.dirname(entry.file)}]})
  const childResult=await new Promise(resolve=>{const stdout=fs.openSync(path.join(dir,'stdout.log'),'w'),stderr=fs.openSync(path.join(dir,'stderr.log'),'w');let timeout=false,done=false
- const child=spawn(process.execPath,['--max-old-space-size=768','--import',pathToFileURL(hook).href,'--experimental-default-type=module',replay,opts.workspace,roster,output,'1/1','--all-formats','--validate-raw-metadata'],{cwd:opts.workspace,windowsHide:true,stdio:['ignore',stdout,stderr]});children.add(child)
+ const child=spawn(process.execPath,['--max-old-space-size=768','--import',pathToFileURL(childPreload).href,'--experimental-default-type=module',replay,opts.workspace,roster,output,'1/1','--all-formats','--validate-raw-metadata'],{cwd:opts.workspace,windowsHide:true,stdio:['ignore',stdout,stderr],env:childEnv});children.add(child)
  const kill=setTimeout(()=>{timeout=true;child.kill()},opts.timeoutMs)
  const finish=value=>{if(done)return;done=true;clearTimeout(kill);children.delete(child);fs.closeSync(stdout);fs.closeSync(stderr);resolve(value)}
  child.once('error',e=>finish({error:e.message}));child.once('close',(code,signal)=>finish({code,signal,timeout}))})
@@ -105,6 +116,7 @@ export async function run(argv) {
  const workers=await Promise.allSettled(Array.from({length:opts.concurrency},()=>worker().catch(error=>{interrupt();throw error})))
  const failure=workers.find(r=>r.status==='rejected');if(failure)throw failure.reason
  if(progressError)throw progressError
+ if(prelinkFile){try{verifyReplayPrelink(prelinkFile,identity.sourceSha256)}catch(error){progress('invalid_prelink_changed');throw new Error('prelink_changed_during_run_results_not_valid:'+error.message)}}
  if(sourceSeal(opts.workspace).sha256!==identity.sourceSha256){progress('invalid_source_changed');throw new Error('source_changed_during_run_results_not_valid')}
  console.log(JSON.stringify(progress(stop?'interrupted':'complete')))
  }finally{clearInterval(timer);process.removeListener('SIGINT',interrupt);process.removeListener('SIGTERM',interrupt)}

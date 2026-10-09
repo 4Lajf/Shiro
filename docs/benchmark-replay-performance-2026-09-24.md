@@ -47,3 +47,62 @@ measured end-to-end speedup under live network contention. The artifact is
 `.local/tv-remediation-2026-09-09/extended-overlap-ab-2026-09-25-v1.json`.
 Seasonal, AutoGrab delivery, benchmark report, and focused scheduling tests
 passed after the change.
+
+## Hook-free replay children: `--boot prelink` (9 October)
+
+`scripts/benchmark-unresolved-run.mjs` starts one Node child per ledger row. Each stock child
+preloads `shiru-node-hooks.mjs`, whose `register()` starts a separate loader-hooks thread,
+and then resolves the same module graph of about 120 modules through that thread. On a
+CPU-saturated machine every one of those round trips waits for the hooks thread to be
+scheduled. The import phase alone took a median of 10.8 s per child, against 1.5 s for the
+same modules loaded without hooks.
+
+`--boot` is opt-in. The default `stock` boot keeps the historical run identity, and
+`benchmark-unresolved-supervisor.mjs` passes `--boot` through.
+
+- `stubs`: the child runs with `SHIRU_BENCHMARK_STUBS=1`. The resolve hook then maps
+  `cross-fetch-ponyfill` to `scripts/benchmark-stubs/cross-fetch-ponyfill.mjs`. parse-torrent
+  uses the ponyfill only in `remote()`, which nothing in the replay imports. The stub keeps
+  node-fetch, `node:http`/`https`/`zlib`/`net`/`stream` and the lazily loaded undici globals
+  out of every child. Any call would also go through the replay's offline fetch blocker
+  instead of the real fetch that the ponyfill captured at import time.
+- `prelink`: stubs, plus `scripts/benchmark-prelink.mjs`. Once per runner start, a throwaway
+  recorder child imports the replay's entry modules under the stock hooks, with a recording
+  hook on top. It also imports every literal dynamic import that never ran, so the graph is
+  complete; today that is only `hydrateSeeders.js` → `@/modules/bridge.js`. Each ES module is
+  then copied under `<out>/prelink/<seal>-<pid>-<time>/modules/`, with every import specifier
+  replaced by the URL the hooks resolved it to and `import.meta.url` replaced by the original
+  URL. CommonJS and JSON files load from their original locations. The children preload
+  `benchmark-replay-boot.mjs` (renderer globals only, no `register()`), and
+  `tv-selection-replay.mjs` imports its entries through the `SHIRU_REPLAY_PRELINK` map.
+  - The builder refuses rather than approximates:
+    - a non-literal dynamic import;
+    - any use of `import.meta` other than `.url`;
+    - a CommonJS `require` that Node's own resolver would answer differently from the hooks;
+    - a module reached from both ES and CommonJS parents.
+  - The manifest binds the source seal, the Node version and a SHA-256 for every original,
+    copy and external file. The runner re-verifies it before the first row and after the last
+    one; any change voids the run, just as a source-seal change does.
+
+Validation, with normalisation as in the performance harness's `compare.mjs` (timing, pid,
+temp paths and code-identity hashes dropped; verdicts, reasons, hashes, file indexes,
+attempts and `blockedRequests` exact). Every run of every boot mode was **IDENTICAL** to the
+unmodified 51e0b46b baseline:
+
+- sample-60: 4 runs each at c2, 2 at c4;
+- a disjoint, holdout-free 300-row sample at c4.
+
+Wall time, interleaved ABBA on sample-60 while the machine was at 100% CPU from unrelated
+work. Medians are over 2 runs per variant:
+
+| Boot | c2 wall | c2 rows/min | c2 per-row median | c4 wall | c4 rows/min |
+|---|---|---|---|---|---|
+| stock (51e0b46b) | 586.4 s | 6.41 | 18.1 s | 338.2 s | 10.6 |
+| stubs | 489.4 s | 7.46 | 15.0 s | | |
+| prelink | 276.0 s | 13.2 | 6.8 s | 269.7 s | 13.35 |
+
+On the 300-row sample at c4 (one run each, stock then prelink), stock took 1,092.8 s
+(16.5 rows/min) and prelink 727.3 s (24.8 rows/min). The prelink build adds 18–32 s of
+setup once per runner start, which is included in all figures above. A
+V8 compile cache on top of prelink (`module.enableCompileCache`) measured 287.2 s at c2, so
+it was not kept.

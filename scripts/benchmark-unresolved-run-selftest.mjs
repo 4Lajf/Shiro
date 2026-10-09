@@ -20,10 +20,13 @@ try {
  const ledger=path.join(root,'ledger.json'),out=path.join(root,'output');fs.writeFileSync(ledger,JSON.stringify({rows}))
  const base=[runner,'--ledger',ledger,'--out',out,'--workspace',root,'--timeout-ms','15000','--concurrency','2']
  const call=extra=>spawnSync(process.execPath,[...base,...extra],{encoding:'utf8',timeout:120000,windowsHide:true})
+ const badBoot=call(['--boot','bogus']);assert.notEqual(badBoot.status,0);assert.match(badBoot.stderr,/invalid_boot/);assert.equal(fs.existsSync(out),false)
  const dry=call(['--dry-run']);assert.equal(dry.status,0,dry.stderr);assert.equal(fs.existsSync(out),false)
  const first=call([]);assert.equal(first.status,0,first.stderr)
  const summary=JSON.parse(fs.readFileSync(path.join(out,'progress.json')));assert.equal(summary.completed,3);assert.equal(summary.certified,false);assert.equal(summary.counts.timeout,1);assert.equal(summary.counts.replay_error,1);assert.equal(summary.counts.retained_delivery_diagnostic_ok,1)
+ assert.equal('boot' in JSON.parse(fs.readFileSync(path.join(out,'manifest.json'))).identity,false,'stock boot keeps the historical run identity')
+ const otherBoot=call(['--resume','--boot','stubs']);assert.notEqual(otherBoot.status,0);assert.match(otherBoot.stderr,/resume_inputs_changed/)
  const saved=fs.readFileSync(path.join(out,'rows/1.json'),'utf8');const resumed=call(['--resume']);assert.equal(resumed.status,0,resumed.stderr);assert.equal(fs.readFileSync(path.join(out,'rows/1.json'),'utf8'),saved)
  fs.appendFileSync(path.join(root,'scripts/shiru-node-hooks.mjs'),'\n');const changed=call(['--resume']);assert.notEqual(changed.status,0);assert.match(changed.stderr,/resume_inputs_changed/)
- console.log('Unresolved runner tests passed: queue exclusion, duplicate refusal, dry-run, all-format children, timeout, errors, atomic resume and source binding')
+ console.log('Unresolved runner tests passed: queue exclusion, duplicate refusal, dry-run, boot validation and binding, all-format children, timeout, errors, atomic resume and source binding')
 } finally {assert.ok(root.startsWith(path.join(os.tmpdir(),'shiru-unresolved-test-')));fs.rmSync(root,{recursive:true,force:true})}
