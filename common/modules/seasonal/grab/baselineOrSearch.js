@@ -1141,6 +1141,161 @@ export function buildBaselineOrQuery (titles, opts = {}) {
 }
 
 /**
+ * Release names from the years when spaces were written as underscores
+ * (`[Coalgirls]_Mai_Otome_(960x720_Blu-Ray_FLAC)`). Nyaa indexes the underscore-joined run
+ * as one token, so the phrase `"mai otome"` never reaches it (verified 2026-10-09: 13 rows,
+ * none of them underscored) while the phrase `"Mai_Otome"` does (2 rows, both of them). It
+ * is a shape of the release name, not of any group or show, and it belongs to an era: the
+ * year bound keeps the request off shows too new to have been released that way.
+ */
+const UNDERSCORE_ERA_MAX_YEAR = 2012
+const MAX_UNDERSCORE_PHRASES = 3
+const MAX_OWN_HEAD_PHRASES = 3
+
+/**
+ * The underscore-joined spelling of a multi-word latin title, or '' when it has none.
+ * `Mai-Otome` and `mai otome` both give a `Mai_Otome`-style run; Nyaa matches it
+ * case-insensitively. Single words and year-tagged spellings have no distinct form.
+ * @param {string} title
+ * @returns {string}
+ */
+export function underscoreJoinedTitle (title) {
+  const s = String(title || '').trim()
+  if (!s || hasYearSearchTag(s) || !isLatinSearchable(s)) return ''
+  const words = s
+    .normalize('NFKD')
+    .replace(/\p{M}+/gu, '')
+    .replace(/['’`]+/g, '')
+    .split(/[^A-Za-z0-9]+/)
+    .filter(Boolean)
+  return words.length >= 2 ? words.join('_') : ''
+}
+
+/**
+ * The token run Nyaa reads from a quoted phrase: punctuation drops out, except a hyphen or
+ * underscore inside a word, which stays part of that word (see nyaa-query-semantics).
+ * @param {string} title
+ */
+function nyaaPhraseKey (title) {
+  return String(title || '')
+    .toLowerCase()
+    .replace(/[^\p{L}\p{N}_-]+/gu, ' ')
+    .replace(/(^|\s)[-_]+|[-_]+(?=\s|$)/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim()
+}
+
+/**
+ * The entry's own catalogue names (AniList title, English, display and mapping titles),
+ * through the same hygiene as every other query title — never the generated spellings.
+ * @param {import('./types.js').GrabTarget} target
+ * @returns {string[]}
+ */
+function ownCatalogTitles (target) {
+  return createBaselineTitles([
+    target?.title,
+    target?.english,
+    target?.displayTitle,
+    ...(target?.searchPriority || []),
+    ...(target?.mappingTitles || [])
+  ].filter(Boolean))
+}
+
+/**
+ * The entry's own name, for a sequel whose own name carries no season marker.
+ *
+ * `pickTitlesForOr` drops an unmarked head whenever a season-marked spelling of it exists,
+ * because a franchise head matches every season. But the marked spelling can be one the
+ * target builder synthesised: "Comic Party Revolution" is the second Comic Party series and
+ * is searched as `comic party revolution S2` / `… 2nd Season`, names nobody released it
+ * under — so its only English release (`[Exiled-Destiny] Comic Party Revolution v2`) was
+ * never asked for. Only the entry's own catalogue names qualify, never a generated one, and
+ * a name that folds to a related entry's title is the franchise head itself and stays out.
+ * @param {import('./types.js').GrabTarget} target
+ * @param {string[]} titles
+ * @returns {string[]}
+ */
+export function ownNameSequelHeads (target, titles) {
+  if (!(Number(target?.seasonHint) > 1)) return []
+  const own = ownCatalogTitles(target)
+  const related = new Set(
+    (target.relatedTitles || [])
+      .flatMap((r) => r?.titles || [])
+      .map((t) => foldAlnum(t))
+      .filter(Boolean)
+  )
+  const pool = [...new Set([...(titles || []), ...own])]
+  const seen = new Set()
+  const heads = own.filter((t) => {
+    if (hasSeasonMarker(t) || hasPartMarker(t) || hasYearSearchTag(t)) return false
+    const k = foldAlnum(t)
+    if (!k || related.has(k)) return false
+    if (!isUnmarkedSequelHead(t, pool)) return false
+    // "Welcome home, Minami-ke!" and "Welcome home, Minami-ke" are one phrase to Nyaa.
+    const key = nyaaPhraseKey(t)
+    if (!key || seen.has(key)) return false
+    seen.add(key)
+    return true
+  })
+  return heads.length ? pickTitlesForOr(heads, MAX_OWN_HEAD_PHRASES, { seasonHint: 1 }) : []
+}
+
+/**
+ * A phrase-OR of the spellings `or_bare` does not carry: the own-name heads of a finished
+ * sequel (`ownNameSequelHeads`) and, for a show from the underscore era, the
+ * underscore-joined spellings of its own names. The caller asks it as its own request or,
+ * when it holds underscore spellings only, folds it into `or_bare`. Unparenthesised on
+ * purpose — a parenthesised group of phrases with nothing AND'd after it returns zero rows.
+ *
+ * A live show is left out: its feed is newest-first and its own episodes already fill it
+ * through the episode queries. Every row this returns still goes through the usual
+ * identity checks; this only decides what is asked.
+ * @param {import('./types.js').GrabTarget} target
+ * @param {string[]} titles
+ * @param {{ titles?: string[] }} bare the `or_bare` build; its unmarked titles back up the own names
+ * @returns {{ q: string, titles: string[], heads: number }} `heads` counts the own-name heads in front
+ */
+export function buildBareAltSpellingQuery (target, titles, bare) {
+  if (target?.airing === true) return { q: '', titles: [], heads: 0 }
+  const heads = ownNameSequelHeads(target, titles)
+  /** @type {string[]} */
+  const phrases = [...heads]
+  const y = Number(target?.year)
+  if (Number.isFinite(y) && y >= 1960 && y <= UNDERSCORE_ERA_MAX_YEAR) {
+    // Own names first. A sequel's `or_bare` titles are mostly generated season spellings
+    // ("… 2nd Season"), which no underscore-era release was ever named after.
+    const sources = [
+      ...heads,
+      ...ownCatalogTitles(target),
+      ...(bare?.titles || []).filter((t) => !hasSeasonMarker(t))
+    ]
+    const seen = new Set()
+    for (const t of sources) {
+      if (seen.size >= MAX_UNDERSCORE_PHRASES) break
+      const joined = underscoreJoinedTitle(t)
+      if (!joined || seen.has(joined.toLowerCase())) continue
+      seen.add(joined.toLowerCase())
+      phrases.push(joined)
+    }
+  }
+  /** @type {string[]} */
+  const quoted = []
+  /** @type {string[]} */
+  const picked = []
+  const seenPhrase = new Set()
+  for (const t of phrases) {
+    const phrase = quoteOrTitle(t)
+    const key = nyaaPhraseKey(t)
+    if (!phrase || !key || seenPhrase.has(key)) continue
+    if (quoted.length && encodeURIComponent([...quoted, phrase].join('|')).length > MAX_ENCODED_QUERY) break
+    seenPhrase.add(key)
+    quoted.push(phrase)
+    picked.push(t)
+  }
+  return { q: quoted.join('|'), titles: picked, heads: picked.filter((t) => heads.includes(t)).length }
+}
+
+/**
  * Collect raw title strings from a grab target / audit entry shape.
  * @param {Record<string, any>} target
  * @returns {string[]}
@@ -1301,7 +1456,18 @@ export function buildBaselineOrSearchSpecs (target, opts = {}) {
       }
     }
   }
-  push(bare, 'or_bare', 'Baseline OR titles only', ep)
+  // Two spellings the bare query cannot reach. Underscore spellings on their own ride along
+  // in `or_bare` whenever they fit — they match few, old rows, so they cost the feed almost
+  // nothing, and folding them in keeps an extra request off most underscore-era shows (629
+  // of 728 in a 1,743-target sample). An own-name head is a full title phrase that can fill
+  // a feed by itself, so it always gets a request of its own.
+  const alt = buildBareAltSpellingQuery(target, titles, bare)
+  const withUnderscores = bare.q && alt.q && !alt.heads ? `${bare.q}|${alt.q}` : ''
+  const foldIntoBare = !!withUnderscores && encodeURIComponent(withUnderscores).length <= MAX_ENCODED_QUERY
+  push(foldIntoBare ? { ...bare, q: withUnderscores } : bare, 'or_bare', 'Baseline OR titles only', ep)
+  if (!foldIntoBare) {
+    push(alt, 'or_bare_alt', 'Own-name heads of a finished sequel + underscore-joined spellings', ep)
+  }
   // Last resort: titles AND'd with pack vocabulary.
   //
   // A title with no distinctive spelling has nothing left to narrow on. "Black Cat" is

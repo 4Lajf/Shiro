@@ -69,7 +69,9 @@ function isEpisodicMovieParentOnly (releaseTitle, parsed, target) {
  * @param {string} title
  */
 function isOvaOrSpecialReleaseTitle (title) {
-  const t = String(title || '')
+  // Underscore-era names (`[G]_Show_OVA_-_01_[DVD]`) spell every space as `_`, which is a
+  // word character to `\b` — read as written, no marker below could ever match them.
+  const t = String(title || '').replace(/_/g, ' ')
   if (/\bBonus\s+Stage\b/i.test(t)) return true
   if (/\b(?:OVA|ONA|OAD)\s*-?\s*\d{1,2}\b/i.test(t)) return true
   if (/\b(?:OVA|ONA|OAD)\d{1,2}\b/i.test(t)) return true
@@ -208,9 +210,11 @@ export function acceptCandidate (item, parsed, target, settings, ledgerFlags = {
   if (isEpisodicMovieParentOnly(releaseTitle, parsed, target)) {
     return { ok: false, reason: 'wrong_episode' }
   }
+  // Same marker words whether the row spells its spaces as spaces or as underscores.
+  const spacedTitle = String(releaseTitle).replace(/_/g, ' ')
   if (String(target?.format || '').toUpperCase() === 'MOVIE' &&
-      /\b(?:OAV|OVA|OAD)\b/i.test(releaseTitle) &&
-      !/\b(?:movies?|films?)\b/i.test(releaseTitle) &&
+      /\b(?:OAV|OVA|OAD)\b/i.test(spacedTitle) &&
+      !/\b(?:movies?|films?)\b/i.test(spacedTitle) &&
       ![...(target?.titles || []), ...(target?.rawSearchTitles || []), target?.title]
         .some(alias => /\b(?:OAV|OVA|OAD)\b/i.test(String(alias || '')))) {
     // A bare extra-work label cannot satisfy a film target. Reject it before
