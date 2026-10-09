@@ -31,7 +31,7 @@ const sourceBoundTargets = new WeakSet()
 const sourceBoundOriginalTargets = new WeakMap()
 // A matched catalog row removes the target's own spellings from its relations. Installment
 // distinctiveness is still judged against the unreduced relation titles.
-const catalogReducedTargetRelatedKeys = new WeakMap()
+const catalogReducedTargetRelatedTitles = new WeakMap()
 
 function bindNativeIdentity (originalTarget, resolvedTarget = originalTarget) {
   const target = { ...resolvedTarget }
@@ -46,9 +46,8 @@ function bindNativeIdentity (originalTarget, resolvedTarget = originalTarget) {
   }
   // Keep the unstripped relation titles: a matched catalog row removes the target's own
   // spellings from its relations, which must not make a shared subtitle look distinctive.
-  const relatedKeys = (originalTarget.relatedTitles || []).flatMap(relation => relation.titles || [])
-    .map(title => foldAlnum(title)).filter(Boolean)
-  sourceBoundOriginalTargets.set(target, { sharedAliases, relatedKeys })
+  const relatedTitles = (originalTarget.relatedTitles || []).flatMap(relation => relation.titles || [])
+  sourceBoundOriginalTargets.set(target, { sharedAliases, relatedTitles })
   return target
 }
 
@@ -856,52 +855,114 @@ const INSTALLMENT_FRAME_WORDS = new Set([
   'one', 'two', 'three', 'four', 'five', 'six', 'seven', 'eight', 'nine', 'ten'
 ])
 
+function relatedTitleStrings (target) {
+  const binding = sourceBoundTargets.has(target) ? sourceBoundOriginalTargets.get(target) : null
+  return binding?.relatedTitles || catalogReducedTargetRelatedTitles.get(target) ||
+    (Array.isArray(target?.relatedTitles) ? target.relatedTitles : [])
+      .flatMap(relation => Array.isArray(relation?.titles) ? relation.titles : [])
+}
+
+function installmentWordKey (word) {
+  const key = foldAlnum(word)
+  return key.length >= 3 && /[a-z]/.test(key) && !/^\d+(?:st|nd|rd|th)$/.test(key) &&
+    !/^[ivxlc]+$/.test(key) && !INSTALLMENT_FRAME_WORDS.has(key) ? key : null
+}
+
 /**
- * Season evidence from the literal name of an installment. A later season's own subtitle
- * (`Kamigami no Gekirin`, `Stone Wars`) identifies it as precisely as `S03` would, but only
- * when no related entry's alias contains any of the subtitle's words: a TV arc that shares
- * its name with a film (`Mugen Ressha-hen`), a remake, or a sibling season still needs a
- * season fact. The selected name itself must literally contain every distinctive word, so
- * an abbreviated franchise prefix cannot borrow the subtitle of the alias it extends.
+ * The entry's own AniList primary titles (romaji, English, display). Synonyms are not used:
+ * they carry franchise-wide localized names (`Mob Psycho Hyaku`, a Vietnamese franchise
+ * title), spin-off titles and the names of cours or arcs inside the entry (`Koubou-sen`,
+ * `Battle Frontier`, `Kabukimonogatari`), none of which names the installment as a whole.
+ */
+function primaryInstallmentTitles (target) {
+  const primary = [...new Set([target?.title, target?.english, target?.displayTitle]
+    .map(title => String(title || '').trim()).filter(Boolean))]
+  if (primary.length) return primary
+  const first = (Array.isArray(target?.rawSearchTitles) && target.rawSearchTitles[0]) || target?.titles?.[0]
+  return first ? [String(first).trim()] : []
+}
+
+/**
+ * Installment subtitles a target's primary titles carry: `{ subtitle, anchor }` word keys
+ * for every primary title that is spelled `<franchise> <subtitle>`. The franchise part
+ * (anchor) must be a word some related entry also carries, so a different-language name of
+ * the franchise itself (`Psychic Princess` beside a sequel listed only as `Tongling Fei 2`)
+ * never reads as a subtitle. The subtitle words must be absent from every related title.
+ * A primary title that numbers its installment (`II`, `2`, `2nd Season`, `Part 2`) has no
+ * subtitle: its remaining words are franchise spellings the relation titles happen to omit.
+ */
+function primaryInstallmentSubtitles (target, relatedTitles) {
+  const relatedKeys = relatedTitles.map(title => foldAlnum(title)).filter(Boolean)
+  const relatedWords = new Set(relatedTitles.flatMap(title => titleWords(title)).map(word => foldAlnum(word)).filter(Boolean))
+  const out = []
+  for (const title of primaryInstallmentTitles(target)) {
+    if (stripSeasonWords(title).season != null || partSplitNumber(title) != null ||
+        /(?:^|[\s:–—-])(?:[IVX]{1,4}|\d{1,2})\s*[!?.]*\s*$/.test(title) || /\b(?:II|III|IV|VI|VII|VIII|IX)\b/.test(title)) continue
+    const words = [...new Set(titleWords(title).map(installmentWordKey).filter(Boolean))]
+    const anchor = words.filter(key => relatedWords.has(key) || (key.length >= 5 && relatedKeys.some(related => related.includes(key))))
+    const subtitle = words.filter(key => !relatedKeys.some(related => related.includes(key)))
+    // A number the subtitle carries (`Road to 2002`) is part of its name, not decoration.
+    const numbers = [...new Set(titleWords(title).map(word => foldAlnum(word))
+      .filter(key => /^\d+$/.test(key) && !relatedWords.has(key)))]
+    if (anchor.length && subtitle.length) out.push({ title, anchor, subtitle: [...subtitle, ...numbers] })
+  }
+  return out
+}
+
+/**
+ * Season evidence from the literal name of an installment. A later season's own primary
+ * subtitle (`Kamigami no Gekirin`, `Stone Wars`) identifies it as precisely as `S03` would,
+ * but only when no related entry's title contains any of the subtitle's words: a TV arc
+ * that shares its name with a film (`Mugen Ressha-hen`), a remake, or a sibling season still
+ * needs a season fact. The matched alias and the selected name must both literally contain
+ * every subtitle word, so an abbreviated franchise prefix cannot borrow the subtitle.
  */
 function distinctiveInstallmentAlias (evidence, releaseTitle, target) {
   if (evidence?.kind !== 'literal_alias' || !evidence.alias) return false
   if (sharedRelatedAliasKeys(target).has(foldAlnum(evidence.alias))) return false
   const binding = sourceBoundTargets.has(target) ? sourceBoundOriginalTargets.get(target) : null
   if (binding?.sharedAliases.has(foldAlnum(normalizeSeasonOrdinals(evidence.alias)))) return false
-  const relatedKeys = binding?.relatedKeys || catalogReducedTargetRelatedKeys.get(target) ||
-    (Array.isArray(target?.relatedTitles) ? target.relatedTitles : [])
-      .flatMap(relation => Array.isArray(relation?.titles) ? relation.titles : [])
-      .map(title => foldAlnum(title)).filter(Boolean)
-  if (relatedKeys.includes(foldAlnum(evidence.alias))) return false
+  const relatedTitles = relatedTitleStrings(target)
   // Without a frozen relation graph, "absent from every related entry" is vacuous.
-  if (!relatedKeys.length) return false
-  const distinctive = titleWords(evidence.alias).filter(word => {
-    const key = foldAlnum(word)
-    return key.length >= 3 && /[a-z]/.test(key) &&
-      !/^\d+(?:st|nd|rd|th)$/.test(key) && !/^[ivxlc]+$/.test(key) &&
-      !INSTALLMENT_FRAME_WORDS.has(key) &&
-      !relatedKeys.some(relatedKey => relatedKey.includes(key))
-  })
-  if (!distinctive.length) return false
+  if (!relatedTitles.some(title => foldAlnum(title))) return false
+  if (relatedTitles.some(title => foldAlnum(title) === foldAlnum(evidence.alias))) return false
+  const aliasKey = foldAlnum(evidence.alias)
   const releaseKey = foldAlnum(releaseIdentityHeadline(String(releaseTitle || '').split(/[\\/]/).at(-1)))
-  return distinctive.every(word => releaseKey.includes(foldAlnum(word)))
+  return primaryInstallmentSubtitles(target, relatedTitles).some(({ subtitle }) =>
+    subtitle.every(key => aliasKey.includes(key) && releaseKey.includes(key)))
 }
 
 /**
- * Whether a stated episode number reads the same under local and absolute numbering. A
- * later season's absolute alternative (`- 14` for S2E01 after a 13-episode S1) is also
- * the local number of episode 14 when the entry itself has 14 or more episodes, so a
- * named installment cannot settle which episode the bytes hold. Only the requested local
- * number, or an alternative beyond the entry's own episode count, is unambiguous.
+ * Whether a stated episode number reads the same under local and absolute numbering. With
+ * a prior-episode offset (`absoluteEpisode - nextEpisode`, 13 after a 13-episode S1), a
+ * number above the offset is also an absolute number: `- 14` is S2E01 to an absolute group
+ * and S2E14 to a local one. A named installment settles only a requested local number at
+ * or below the offset, or an absolute alternative beyond the entry's own episode count.
  */
 function installmentNumberingSettled (target, episode, fileEpisodes, span) {
   const wanted = Number(target?.nextEpisode)
   const count = Number(target?.episodes)
+  const absolute = Number(target?.absoluteEpisode)
+  const offset = Number.isFinite(absolute) && Number.isFinite(wanted) && absolute > wanted ? absolute - wanted : 0
+  const localOnly = value => offset === 0 || value <= offset
   const beyondLocal = value => Number.isInteger(count) && count > 0 && value > count
-  if (fileEpisodes) return fileEpisodes.includes(wanted) || fileEpisodes.every(beyondLocal)
-  if (span) return (wanted >= span.lo && wanted <= span.hi) || beyondLocal(span.lo)
-  return episode == null || episode === wanted || beyondLocal(episode)
+  if (fileEpisodes) {
+    return (fileEpisodes.includes(wanted) && fileEpisodes.every(localOnly)) || fileEpisodes.every(beyondLocal)
+  }
+  if (span) return (wanted >= span.lo && wanted <= span.hi && localOnly(span.lo)) || beyondLocal(span.lo)
+  return episode == null || (episode === wanted && localOnly(episode)) || beyondLocal(episode)
+}
+
+/**
+ * Whether an unsuffixed target's named installment agrees with the season a release
+ * states. With no frozen season, only `S01` on an entry with no prequel at all is
+ * consistent. A later stated season is never settled by a name: it may count franchise
+ * seasons (a root's `Psychic Princess S02E01` is its sequel) or seasons inside the named
+ * installment (`Sun & Moon S02E01` is a later episode of the same entry).
+ */
+function unsuffixedNamedSeasonConsistent (target, statedSeason) {
+  const relations = Array.isArray(target?.relatedTitles) ? target.relatedTitles : []
+  return statedSeason === 1 && !relations.some(relation => relation?.relationType === 'PREQUEL')
 }
 
 function hasNonDefaultExternalEpisodeIdentity (target) {
@@ -1130,13 +1191,15 @@ export function verifyBenchmarkCandidate (candidate, target, opts = {}) {
   }
   // The release literally names this installment's own subtitle, which no related entry
   // shares: that is the season fact, whatever scene numbering the release uses.
+  // A cour marker the target cannot place (`Named Part 2 - 01`) restarts the numbering.
   const namedInstallment = !targetIsExtra(target) && installmentNumberingSettled(target, episode, fileEpisodes, span) &&
+    !(Number.isFinite(releasePart) && releasePart > 1 && releasePart !== wantedPart) &&
     distinctiveInstallmentAlias(evidence, title, target)
   if (
     (!Number.isFinite(wantedSeason) || wantedSeason < 1) &&
     Number.isFinite(statedSeason) && statedSeason > 0 &&
     !targetAliases(target).some((alias) => aliasDeclaresSeason(alias.title, statedSeason)) &&
-    !(namedInstallment && !seasonSpan && !targetStandalone)
+    !(namedInstallment && !seasonSpan && !targetStandalone && unsuffixedNamedSeasonConsistent(target, statedSeason))
   ) {
     // An unstated target season is not evidence for *any* explicit release season, including
     // S01. Treating S01 as the default recreated the old null-season-as-season-one error.
@@ -2152,8 +2215,9 @@ function nativePrimaryOnaFirstSeasonRun (target, reference, manifest) {
 /**
  * Independent installment proof for one selected file whose exact-hash catalog row names
  * the target's validated TV prequel. The file's own name must verify without any catalog
- * binding and must state the target's later season (which the prequel's titles do not
- * claim) or literally name the installment's unshared subtitle. A bare `- 01`, a pack,
+ * binding and must state the target's later season (which the target's own titles spell
+ * and the prequel's titles do not claim) or literally name the installment's unshared
+ * primary subtitle. A franchise-head synonym, a bare `- 01`, a pack,
  * an indexer hint or a split-cour Part target never qualifies.
  */
 function prequelAssignmentInstallmentProven (target, selectedFileIndexes, selectedVideo, { wholePackFallback, usedFileIndexHint }) {
@@ -2168,7 +2232,11 @@ function prequelAssignmentInstallmentProven (target, selectedFileIndexes, select
   if (reading.evidence?.includes('distinctive_installment_alias')) return true
   const prequelTitles = (target.relatedTitles || []).filter(relation => relation.relationType === 'PREQUEL')
     .flatMap(relation => relation.titles || [])
+  // The stated season must also be one the target's own catalog titles spell: a group's
+  // bare `S02` beside a franchise head is a numbering claim, not a catalog-owned name.
   return reading.statedSeason === wantedSeason && !reading.seasonSpan &&
+    targetAliases(target).some(alias => aliasDeclaresSeason(alias.title, wantedSeason) ||
+      stripSeasonWords(alias.title).season === wantedSeason) &&
     !prequelTitles.some(title => aliasDeclaresSeason(title, wantedSeason))
 }
 
@@ -2185,8 +2253,8 @@ export function verifyBenchmarkTorrentManifest (candidate, target, manifest, opt
     target = bindNativeIdentity(originalTarget, target)
   }
   if (target !== originalTarget && !sourceBoundTargets.has(target)) {
-    catalogReducedTargetRelatedKeys.set(target, (originalTarget.relatedTitles || [])
-      .flatMap(relation => relation.titles || []).map(title => foldAlnum(title)).filter(Boolean))
+    catalogReducedTargetRelatedTitles.set(target, (originalTarget.relatedTitles || [])
+      .flatMap(relation => relation.titles || []))
   }
   const collectionBase = collectionReference && originalTarget.relatedTitles.find(relation => relation.id === collectionReference.baseAnilistId)
   opts = { ...opts, collectionBaseTarget: collectionBase ? bindNativeIdentity({

@@ -990,6 +990,7 @@ console.log('selected extra versus related-series regressions passed')
   // and a catalog row that files the installment under its validated TV prequel is set
   // aside only when the selected file independently proves the installment.
   const septem = { anilistId: 300, format: 'TV', seasonHint: 3, nextEpisode: 1, episodes: 24, allowedEpisodes: [1], year: 2019,
+    title: 'Septem Peccata: Divina Ira', english: 'The Seven Sins: Wrath of the Gods',
     rawSearchTitles: ['Septem Peccata: Divina Ira', 'The Seven Sins: Wrath of the Gods'],
     titles: ['Septem Peccata: Divina Ira', 'The Seven Sins: Wrath of the Gods'],
     relatedTitles: [
@@ -1048,14 +1049,84 @@ console.log('selected extra versus related-series regressions passed')
     relatedTitles: [{ id: 801, relationType: 'PREQUEL', format: 'TV', year: 2019, titles: ['Fruits Basket (2019)', 'Fruits Basket 1st Season'] },
       { id: 802, relationType: 'ALTERNATIVE', format: 'TV', year: 2001, titles: ['Fruits Basket'] }] }
   assert.notEqual(one('[Grp] Fruits Basket - 01 [1080p].mkv', fruits).verdict, 'verified', 'remake franchise head')
-  // An unsuffixed serialized target may accept a release's own scene season only through
-  // the same unshared subtitle; never a standalone film.
+  // An unsuffixed target never takes a later scene season from its name: `S03` may count
+  // franchise seasons or seasons inside the named installment. Never a standalone film.
   const unsuffixed = { ...septem, seasonHint: null }
-  assert.equal(one('[Grp] Septem Peccata Divina Ira S03E01 [1080p].mkv', unsuffixed).verdict, 'verified', 'named installment with scene season')
+  assert.ok(one('[Grp] Septem Peccata Divina Ira S03E01 [1080p].mkv', unsuffixed).uncertainties.includes('unproven_season_for_unsuffixed_target'),
+    'named installment with a later scene season')
+  assert.ok(one('[Grp] Septem Peccata Divina Ira S02E01 [1080p].mkv', unsuffixed).uncertainties.includes('unproven_season_for_unsuffixed_target'),
+    'a season inside the named installment')
   assert.ok(one('[Grp] Septem Peccata S03E01 [1080p].mkv', unsuffixed).uncertainties.includes('unproven_season_for_unsuffixed_target'))
   assert.notEqual(one('[Grp] Septem Peccata Divina Ira S01-S03 [1080p]', unsuffixed).verdict, 'verified', 'season span')
   assert.ok(one('Divina Ira S02E01.mkv', { ...unsuffixed, format: 'MOVIE', episodes: 1, rawSearchTitles: ['Divina Ira'], titles: ['Divina Ira'] })
     .uncertainties.includes('unproven_season_for_unsuffixed_target'), 'film never takes a scene season')
+  assert.ok(one('[Grp] Septem Peccata Divina Ira S01E01 [1080p].mkv', unsuffixed).uncertainties.includes('unproven_season_for_unsuffixed_target'),
+    'an entry with a prequel is not S01 by its own name')
+  assert.notEqual(one('[Grp] Septem Peccata - Divina Ira Part 2 - 01 [1080p].mkv').verdict, 'verified', 'a cour marker restarts numbering')
+
+  // A first-season root with no season fact never takes its sequel's S02E01 from a name the
+  // sequel's sparse relation titles omit (`Psychic Princess` beside `Tongling Fei 2`).
+  const root = { anilistId: 900, format: 'ONA', seasonHint: null, nextEpisode: 1, episodes: 16, allowedEpisodes: [1], year: 2018,
+    title: 'Tongling Fei', english: 'Psychic Princess', rawSearchTitles: ['Tongling Fei', 'Psychic Princess'], titles: ['Tongling Fei', 'Psychic Princess'],
+    relatedTitles: [{ id: 901, relationType: 'SEQUEL', format: 'ONA', titles: ['Tongling Fei 2'] }] }
+  for (const path of ['[Grp] Psychic Princess S02E01 [1080p].mkv', '[Grp] Psychic Princess Season 2 - 01 [1080p].mkv',
+    '[Grp] Psychic Princess 2nd Season - 01 [1080p].mkv', '[Grp] Psychic Princess S03E01 [1080p].mkv', '[Grp] Psychic Princess S01E01 [1080p].mkv']) {
+    assert.ok(one(path, root).uncertainties.includes('unproven_season_for_unsuffixed_target'), path)
+  }
+  // Even a root whose English title carries words its sequel's relation titles lack.
+  const rootNamed = { ...root, title: 'Ferrum Gladius', english: 'Ferrum Gladius: Demon Hunter',
+    rawSearchTitles: ['Ferrum Gladius', 'Ferrum Gladius: Demon Hunter'], titles: ['Ferrum Gladius', 'Ferrum Gladius: Demon Hunter'],
+    relatedTitles: [{ id: 902, relationType: 'SEQUEL', format: 'ONA', titles: ['Ferrum Gladius 2'] }] }
+  assert.ok(one('[Grp] Ferrum Gladius Demon Hunter S02E01 [1080p].mkv', rootNamed).uncertainties.includes('unproven_season_for_unsuffixed_target'),
+    'a root never takes S02 from its own subtitle')
+  assert.equal(one('[Grp] Ferrum Gladius Demon Hunter S01E01 [1080p].mkv', rootNamed).verdict, 'verified', 'a root with no prequel is S01')
+
+  // Later seasons whose synonyms carry a franchise-head spelling (`Mob Psycho Hyaku`), a
+  // localized franchise title or a spin-off title the prequel's relation titles omit.
+  const sequel = { anilistId: 910, format: 'TV', seasonHint: 2, nextEpisode: 1, episodes: 13, allowedEpisodes: [1], absoluteEpisode: 13, year: 2019,
+    title: 'Mob Psycho 100 II', english: 'Mob Psycho 100 II',
+    rawSearchTitles: ['Mob Psycho 100 II', 'Mob Psycho Hyaku', 'Sieu Railgun cua khoa hoc nao do', 'Konosuba : Une explosion dans ce monde merveilleux'],
+    titles: ['Mob Psycho 100 II', 'Mob Psycho Hyaku'],
+    relatedTitles: [{ id: 911, relationType: 'PREQUEL', format: 'TV', year: 2016, titles: ['Mob Psycho 100'] },
+      { id: 912, relationType: 'SEQUEL', format: 'TV', year: 2022, titles: ['Mob Psycho 100 III'] }] }
+  for (const path of ['[Grp] Mob Psycho Hyaku - 01 [1080p].mkv', '[Grp] Sieu Railgun cua khoa hoc nao do - 01 [1080p].mkv',
+    '[Grp] Konosuba : Une explosion dans ce monde merveilleux ! - 01 [1080p].mkv']) {
+    assert.ok(one(path, sequel).uncertainties.includes('unproven_missing_release_season'), path)
+  }
+  // A primary title that numbers its installment has no subtitle to borrow.
+  assert.ok(one('[Grp] Mob Psycho Hyaku - 01 [1080p].mkv', { ...sequel, title: 'Mob Psycho Hyaku II' })
+    .uncertainties.includes('unproven_missing_release_season'), 'numbered primary title')
+
+  // A number in the subtitle is part of its name: `Road to 2002` is not `Road to Dream`.
+  const road = { anilistId: 930, format: 'TV', seasonHint: 7, nextEpisode: 1, episodes: 52, allowedEpisodes: [1], year: 2001,
+    title: 'Pila Ventus: Iter ad 2002', english: 'Pila Ventus', rawSearchTitles: ['Pila Ventus: Iter ad 2002', 'Pila Ventus: Iter ad Somnium'],
+    titles: ['Pila Ventus: Iter ad 2002', 'Pila Ventus: Iter ad Somnium'],
+    relatedTitles: [{ id: 931, relationType: 'ALTERNATIVE', format: 'TV', titles: ['Pila Ventus J'] }] }
+  assert.equal(one('[Grp] Pila Ventus - Iter ad 2002 - 01 [1080p].mkv', road).verdict, 'verified', 'full numbered subtitle')
+  assert.ok(one('[Grp] Pila Ventus - Iter ad Somnium - 01 [1080p].mkv', road).uncertainties.includes('unproven_missing_release_season'),
+    'subtitle words without its number')
+
+  // Cours and arcs named inside one entry: only the entry's own primary title is evidence,
+  // and a local number above the prior-episode offset is also an absolute number.
+  const tower = { anilistId: 920, format: 'TV', seasonHint: 2, nextEpisode: 1, episodes: 26, allowedEpisodes: [1, 14], absoluteEpisode: 14, year: 2024,
+    title: 'Turris Dei 2nd Season', english: 'Turris Dei Season 2',
+    rawSearchTitles: ['Turris Dei 2nd Season', 'Turris Dei Season 2', 'Turris Dei: Reditus Principis', 'Turris Dei: Bellum Officinae', 'Battle Frontier', 'Kabukifabula'],
+    titles: ['Turris Dei 2nd Season', 'Turris Dei: Reditus Principis', 'Turris Dei: Bellum Officinae'],
+    relatedTitles: [{ id: 921, relationType: 'PREQUEL', format: 'TV', year: 2020, titles: ['Turris Dei', 'Tower of God'] }] }
+  for (const path of ['[Grp] Turris Dei - Bellum Officinae - 01 [1080p].mkv', '[Grp] Turris Dei - Reditus Principis - 01 [1080p].mkv',
+    '[Grp] Battle Frontier - 01 [1080p].mkv', '[Grp] Kabukifabula - 01 [1080p].mkv']) {
+    assert.ok(one(path, tower).uncertainties.includes('unproven_missing_release_season'), path)
+  }
+  const towerNamed = { ...tower, title: 'Turris Dei: Reditus Principis' }
+  assert.equal(one('[Grp] Turris Dei - Reditus Principis - 01 [1080p].mkv', towerNamed).verdict, 'verified', 'primary installment title')
+  assert.ok(one('[Grp] Turris Dei - Bellum Officinae - 01 [1080p].mkv', towerNamed).uncertainties.includes('unproven_missing_release_season'),
+    'second-cour arc synonym')
+  const towerLate = { ...towerNamed, nextEpisode: 14, absoluteEpisode: 27, allowedEpisodes: [14, 27] }
+  assert.ok(one('[Grp] Turris Dei - Reditus Principis - 14 [1080p].mkv', towerLate).uncertainties.includes('unproven_missing_release_season'),
+    'local 14 is also absolute S2E01')
+  assert.equal(one('[Grp] Turris Dei - Reditus Principis - 27 [1080p].mkv', towerLate).verdict, 'verified', 'absolute beyond the entry')
+  assert.ok(one('[Grp] Turris Dei - Reditus Principis - 14 [1080p].mkv', towerNamed).uncertainties.includes('unproven_missing_release_season'),
+    'absolute 14 inside a 26-episode entry')
 
   // Catalog row filed under the validated TV prequel.
   const wars = { anilistId: 113, format: 'TV', seasonHint: 2, nextEpisode: 1, episodes: 11, allowedEpisodes: [1], year: 2021, anidbAid: 15305,
@@ -1076,6 +1147,11 @@ console.log('selected extra versus related-series regressions passed')
   assert.deepEqual(downgraded.catalogConflict, { status: 'unavailable', reason: 'validated_prequel_catalog_assignment',
     anidbAid: 14491, baseAnilistId: 105, baseAnidbAid: 14491 })
   assert.equal(filed('[Grp] Petra Doctor Season 2 - 01 [1080p].mkv').verdict, 'verified', 'explicit later season sets aside a validated prequel filing')
+  // A group's `S02` beside a franchise head the target never spells with that season: the
+  // file verifies on its own, but it does not outweigh the native row.
+  const unspelledSeason = { ...wars, rawSearchTitles: ['Petra Doctor: Bella Petrae', 'Petra Doctor'], titles: ['Petra Doctor: Bella Petrae', 'Petra Doctor'],
+    relatedTitles: [{ ...wars.relatedTitles[0], titles: ['Petra Doctor (2019)'] }, wars.relatedTitles[1]] }
+  assert.equal(filed('[Grp] Petra Doctor S02E01 [1080p].mkv', null, unspelledSeason).verdict, 'verified', 'control: the file alone verifies')
   for (const [label, path, reference, inputTarget, options] of [
     ['no mapping receipt', '[Grp] Petra Doctor - Bella Petrae - 01 [1080p].mkv', aid(14491)],
     ['prequel maps to another AID', '[Grp] Petra Doctor - Bella Petrae - 01 [1080p].mkv', { ...aid(14491), baseSeriesMapping: mapping(105, 999) }],
@@ -1095,7 +1171,12 @@ console.log('selected extra versus related-series regressions passed')
     ['indexer file hint', '[Grp] Petra Doctor - Bella Petrae - 01 [1080p].mkv', prequelFiled, wars, { usedFileIndexHint: true }],
     ['whole pack fallback', '[Grp] Petra Doctor - Bella Petrae - 01 [1080p].mkv', prequelFiled, wars, { wholePackFallback: true }],
     ['absolute number that is also a local episode', '[Grp] Petra Doctor - Bella Petrae - 12 [1080p].mkv', prequelFiled,
-      { ...wars, episodes: 24, allowedEpisodes: [1, 12], absoluteEpisode: 12 }]
+      { ...wars, episodes: 24, allowedEpisodes: [1, 12], absoluteEpisode: 12 }],
+    // The catalog correctly files a first-season release; its franchise-head synonym is
+    // missing from the prequel's relation titles but names no installment.
+    ['franchise-head synonym under a correct prequel filing', '[Grp] Petra Medicus - 01 [1080p].mkv', prequelFiled,
+      { ...wars, rawSearchTitles: [...wars.rawSearchTitles, 'Petra Medicus'], titles: [...wars.titles, 'Petra Medicus'] }],
+    ['scene season the target never spells', '[Grp] Petra Doctor S02E01 [1080p].mkv', prequelFiled, unspelledSeason]
   ]) {
     const result = filed(path, reference, inputTarget, options)
     assert.notEqual(result.verdict, 'verified', label)
