@@ -3370,6 +3370,27 @@ check('the synthetic workload cannot be relabelled even with a recomputed digest
     row.benchmarkPolicy.policySha256 = sha256(JSON.stringify(payload))
   }).integrity.strictPolicyMismatchIds.includes(1))
 
+// The standalone-extra corpus alias index is retired. A probe without the field replays exactly
+// as recorded; a probe claiming it was recorded under the index cannot be replayed under the
+// same rules, so it is rejected (whatever digest it names).
+check('a probe recorded without the retired standalone-extra index replays with no policy issue',
+  (() => {
+    const report = reportFileProof()
+    return report.frozenEvidenceReady === true && !report.integrity.strictPolicyMismatchIds.includes(1) &&
+      !Object.hasOwn(report.integrity.strictPolicyIssues, '1')
+  })())
+
+for (const digest of ['d2a81227ffdc191ef365f20e574586a15e261301cac119ff22958bc46d56cdd3', null]) {
+  check(`a probe recorded under the retired standalone-extra index is rejected (${digest ? 'pinned digest' : 'null'})`,
+    (() => {
+      const report = reportFileProof(({ row }) => {
+        row.standaloneExtraIndexSha256 = digest
+      })
+      return report.frozenEvidenceReady === false && report.strictReady === false &&
+        report.integrity.strictPolicyIssues['1']?.includes('standalone_extra_index_retired') === true
+    })())
+}
+
 check('a shared or non-streamed swarm profile cannot certify as isolated AutoGrab delivery',
   reportFileProof(({ row }) => {
     row.benchmarkPolicy.globalSettings.torrentStreamedDownload = false
