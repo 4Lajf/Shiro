@@ -77,7 +77,8 @@ Exactness rules:
 - A row that writes to stderr is also re-run in its own process. If that process's stderr
   differs, warm mode is switched off for the rest of the run. Output outside a job switches
   it off too.
-- A timeout kills the worker, so the close code and signal match a killed replay process.
+- A timeout kills the worker. (Superseded: since the review fixes below, the row is then
+  re-timed in its own process; see "Review fixes, master merge and final numbers".)
 - Workers are recycled after 200 rows or 450 MB of heap.
 - `SHIRU_WORKER_SELFCHECK=1` replays every 20th warm row in its own process under
   `<out>/selfcheck` and stops the run on any difference other than timing.
@@ -291,3 +292,116 @@ the live replay, at 100% CPU with large swings, so the old runner alone ranged f
   under the heavier load of the original run).
 - **Per row:** the median dropped from 2.6–5.4 s (old) to 0.38–0.45 s (warm). What is left is
   the replay itself. The slowest rows take about 11 s even when warm, and they set the tail.
+
+## Review fixes, master merge and final numbers (9 October)
+
+The review approved the combined runner with four findings. All four are fixed, and
+`benchmark-unresolved-run-selftest.mjs` covers each one.
+
+- **A worker that never says `ready` cannot hang the run.** Boot gets the same budget a fresh
+  process has for its whole life, `--timeout-ms`. After that the worker is killed and the row
+  replays in its own process. A slot whose worker fails to start twice stays per-process.
+  `warmWorkers.bootTimeouts` counts these.
+- **Warm failures match a fresh process.** A fresh process exits only when its event loop is
+  empty, so a rejection or `process.exitCode = 1` from work the row left pending still makes
+  it fail.
+  - The worker now ends a job only after every ref'd resource the row added has gone
+    (`process.getActiveResourcesInfo()` compared with the idle worker's own handles). Only
+    then does it judge the row on uncaught errors, unhandled rejections, warnings and a
+    non-zero `exitCode`.
+  - The runner then sends `ack`. The worker settles again and answers `acked`, and the row
+    is accepted only on a clean answer.
+  - Faults are never cleared. A fault that arrives after the ack belongs to no row, because
+    a fresh process for the previous row would already have exited. The next job is
+    refused, and that row replays in its own process.
+  - Any failed job recycles the worker. `warmWorkers.lateFaults` counts failures first seen
+    at the ack.
+- **Pre-change workspaces.** `--workspace` is checked before anything is written:
+  - A tree without `scripts/shiru-node-hooks-sync.mjs` runs the way its own runner did: one
+    process per row, preloading its async `shiru-node-hooks.mjs`. The manifest records
+    `hooks: "async"` and `executor: "process-per-row"`, and `--boot stubs|prelink` is
+    refused there.
+  - A tree with no hooks at all, or with no `tv-selection-replay.mjs`, fails with
+    `workspace_missing_*`.
+  - A run whose rows all end `blocked` now exits non-zero with `all_rows_blocked:<errors>`
+    and `progress.json` state `failed_all_rows_blocked`. It is no longer reported as
+    `complete`. The supervisor treats both errors as fatal.
+- **Timeouts match the old runner.** A per-process row's `--timeout-ms` covers Node start,
+  hooks, imports, the replay and exit.
+  - A warm job may use `--timeout-ms` minus its worker's measured boot time. Boot is the
+    part of a fresh process's budget that the worker has already spent.
+  - If the job runs past that, the worker is killed and the row replays in its own process
+    with the full `--timeout-ms`.
+  - So a `timeout` status, and its code and signal, always come from a fresh process with
+    the old budget. The cost is that a row that truly hangs takes up to twice
+    `--timeout-ms`. That is rare, and the alternative would be a warm verdict with no
+    fresh-process equivalent.
+
+The manifest `executor` is now `warm-worker-v2`, so runs from before the fixes cannot be
+resumed.
+
+**Merge.** `master` (d0a2b664) was merged in. That brought the retirement of the
+standalone-extra rule and its corpus alias index. `tv-selection-replay.mjs` keeps the
+importable `replayRoster`, and the retired `--standalone-extra-index` flag is refused at its
+start (`standalone_extra_index_retired`), as on master. The prelink entry list drops the
+deleted `standalone-extra-index.mjs`. After the merge, `common/`, `electron/` and `client/`
+are byte-identical to master.
+
+**Baseline.** The baseline is master's own code, run the old way: one process per row with
+async hooks. `git archive master scripts` was unpacked under the performance scratch
+directory, `finish/master/`. Two kinds of path were repointed, each marked
+`BASELINE PATCH`:
+
+- The runner takes its replay script and hooks from that copy. `--workspace` still points
+  at this tree, whose `common/` equals master.
+- The hooks and the vendor helper take `common/` from this tree.
+- The three scripts that import npm packages (`tv-retained-metadata-index.mjs`,
+  `ui-stub.mjs` and `settings-stub.mjs`) load from this tree. Those files are
+  byte-identical to master; the copy has no `node_modules` to resolve their packages from.
+
+No logic line was changed.
+
+**Correctness.** Every run below was compared with the first master c4 run using the
+harness `compare.mjs`, with the normalisation described above. All were **IDENTICAL**:
+
+- sample-60: the second master c4 run, both new c4 runs, both new c8 runs, a separate new c4
+  run and a `SHIRU_WORKER_SELFCHECK=1` c4 run (60 warm rows, 0 fallbacks, 0 boot timeouts,
+  0 late faults, 3 in-run process checks);
+- review40/sample-40: the second master c4 run, both new c4 runs and both new c8 runs.
+
+Both samples are holdout-free. Master's runner accepts at most 4 slots, so the new c8 runs
+were checked against master at c4.
+
+**Speed.** Runs were interleaved ABBA, and figures are medians of 2 runs. The machine was
+shared and loaded: the master runner alone took 158–227 s on sample-60 at c4, against 97 s
+in the earlier measurement above.
+
+| Sample | Master c4 | New c4 | New c8 | Speedup c4 | Speedup c8 (vs master c4) |
+|---|---|---|---|---|---|
+| sample-60 | 192.5 s (18.7 rows/min) | 43.8 s (82.2 rows/min) | 47.5 s (75.8 rows/min) | 4.4x | 4.1x |
+| review40 | 113.9 s (21.1 rows/min) | 31.2 s (76.9 rows/min) | 29.6 s (81.1 rows/min) | 3.65x | 3.85x |
+
+- **Per row:** the median dropped from 10.5–11.2 s to 0.75–1.0 s at c4, and to about 1.3–1.5 s
+  at c8. On this machine, c8 runs each row slower and finishes the batch in about the same
+  time as c4. Use c4 unless the machine is otherwise idle.
+- **Full queue:** the steady-state cost excludes runner setup and teardown but keeps the
+  slow-row tail, which a large run amortises. It was 0.51–0.63 s per row for the new runner
+  and 2.7–3.1 s for master at c4. For the 5,380-row `faulty_match_verification` queue, that
+  is about **46–56 min** with the new runner, against about **4.1–4.7 h** for master at c4,
+  at today's load. On the lighter load of the 300-row measurement above, the new runner
+  projected to about 21 min.
+
+How to run is unchanged:
+
+```
+node --import ./scripts/windows-fs-retry.mjs scripts/benchmark-unresolved-run.mjs \
+  --ledger <ledger.json> --out <new-dir> --concurrency 4
+```
+
+`--timeout-ms` (default 180000) keeps its old meaning per row. A warm row that would exceed
+it is re-timed in its own process. To replay an older tree, pass `--workspace <tree>`; a
+tree without the in-thread hooks runs per process automatically. The run log ends with a
+`warmWorkers` line:
+`{workersStarted, bootTimeouts, warmRows, fallbackRows, timeouts, lateFaults, selfchecked, disabled}`.
+`fallbackRows` > 0 means some rows were replayed in their own process, and the other fields
+say why.
