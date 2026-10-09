@@ -25,6 +25,8 @@ const lumenS2 = node(111, 'TV', 'Lumen Drive 2nd Season')
 const marrowTv = node(120, 'TV', 'Marrow Tide')
 const cinderMovie = node(131, 'MOVIE', 'Cinder Vale Movie: Recap')
 const quillTv = node(141, 'TV', 'Quill Garden')
+const kestrelTv = node(150, 'TV', 'Kestrel Ride')
+const riddleTv = node(160, 'TV', 'Riddle Hollow')
 const library = [
   // P1: no relations at all, a name nothing else owns.
   media(1, 'OVA', 'Foobar Kanojo', [], { synonyms: ['FBK'] }),
@@ -73,7 +75,16 @@ const library = [
   media(26, 'OVA', 'Fuyu no Tsurara', []),
   // A sequel whose name extends the target's word for word; releases often drop the suffix.
   media(27, 'OVA', 'Lunar Kanbu: Full Night', [edge('SEQUEL', node(28, 'OVA', 'Lunar Kanbu: Full Night R'))]),
-  media(28, 'OVA', 'Lunar Kanbu: Full Night R', [edge('PREQUEL', node(27, 'OVA', 'Lunar Kanbu: Full Night'))])
+  media(28, 'OVA', 'Lunar Kanbu: Full Night R', [edge('PREQUEL', node(27, 'OVA', 'Lunar Kanbu: Full Night'))]),
+  // Two-hop franchise siblings (Ao Haru Ride: unwritten / PAGE.13): both OVAs hang off the TV
+  // only, and the first carries the franchise-generic synonym `Kestrel Ride OVA`.
+  media(29, 'OVA', 'Kestrel Ride: Unspoken', [edge('PREQUEL', kestrelTv)], { synonyms: ['Kestrel Ride OVA'] }),
+  media(30, 'OVA', 'Kestrel Ride PAGE.13', [edge('SEQUEL', kestrelTv)]),
+  { ...kestrelTv, relations: { edges: [edge('PREQUEL', node(30, 'OVA', 'Kestrel Ride PAGE.13')), edge('SEQUEL', node(29, 'OVA', 'Kestrel Ride: Unspoken'))] } },
+  // A standalone special named after its TV (Akuma no Riddle Special): the SPECIAL marker set
+  // also accepts NCOP/NCED/promo/trailer/preview, which the TV's own extras carry.
+  media(31, 'SPECIAL', 'Riddle Hollow Special', [edge('PREQUEL', riddleTv)], { episodes: 1 }),
+  { ...riddleTv, relations: { edges: [edge('SEQUEL', node(31, 'SPECIAL', 'Riddle Hollow Special'))] } }
 ]
 
 const index = buildStandaloneExtraIndex(library)
@@ -221,6 +232,33 @@ notVerified('[Grp] Foobar Kanojo OVA - 01.mkv', target(1, { collidedAliasKeys: [
 notVerified('[Grp] Foobar Kanojo OVA - 01.mkv', target(1, { format: 'SPECIAL' }))
 notVerified('[Grp] Foobar Kanojo OVA - 01.mkv', target(1, { anilistId: 9 }), 'unproven_extra_parent_season')
 
+// Bracketed or parenthesized bare numbers are stated episodes: the parser drops `OVA (3)` and
+// `OVA [03]` as noise, but for a 2-episode OVA they name a third OVA or a longer pack.
+const oneEp = target(1, { episodes: 1, latestAired: 1 })
+for (const title of ['[Grp] Foobar Kanojo OVA (3) [DVD].mkv', '[Grp] Foobar Kanojo OVA [3] [DVD].mkv', '[Grp] Foobar Kanojo OVA [03] [DVD].mkv',
+  '[Grp] Foobar Kanojo OVA [01-03] [DVD]', '[Grp] Foobar Kanojo OVA (01-03) [DVD]']) {
+  notVerified(title, target(1), 'unproven_extra_parent_season')
+}
+notVerified('[Grp] Foobar Kanojo OVA (2) [DVD].mkv', oneEp, 'unproven_extra_parent_season')
+notVerified('[Grp] Foobar Kanojo OVA [02] [DVD].mkv', oneEp, 'unproven_extra_parent_season')
+verified('[Grp] Foobar Kanojo OVA [01] [DVD].mkv', oneEp)
+assert.ok(!verdict('[Grp] Foobar Kanojo OVA (2) [DVD].mkv', target(1)).uncertainties.includes('unproven_extra_parent_season'), 'an in-range bracketed number keeps the proof')
+// Franchise-generic name, sibling two relation hops away: the generic synonym is not unique,
+// so the proof is withheld for every spelling of the target.
+assert.ok(!target(29).relatedTitles.some(relation => relation.id === 30), 'PAGE.13 is not a one-hop relation')
+const kestrel = target(29, { episodes: 1, latestAired: 1 })
+notVerified('[Grp] Kestrel Ride OVA [BD 1080p].mkv', kestrel, 'unproven_extra_parent_season')
+notVerified('[Grp] Kestrel Ride - OVA [BD 1080p].mkv', kestrel, 'unproven_extra_parent_season')
+notVerified('[Grp] Kestrel Ride OVA - 01 [1080p].mkv', kestrel, 'unproven_extra_parent_season')
+notVerified('[Grp] Kestrel Ride Unspoken OVA [BD 1080p].mkv', kestrel, 'unproven_extra_parent_season')
+// The TV's creditless OP / trailer / promo / preview is not the standalone special.
+const riddle = target(31)
+verified('[Grp] Riddle Hollow Special [BD 1080p].mkv', riddle)
+verified('[Grp] Riddle Hollow - Special [BD 1080p].mkv', riddle)
+for (const label of ['NCOP', 'NCED', 'NCOP 01', 'Trailer', 'Promo', 'Preview', 'PV', 'CM 01', 'Special - NCOP', 'Special Trailer']) {
+  notVerified(`[Grp] Riddle Hollow - ${label} [BD 1080p].mkv`, riddle)
+}
+
 // ---- selected-file level -----------------------------------------------------------------
 const hash = 'a'.repeat(40)
 const manifest = (files) => ({ infoHash: hash, name: 'Foobar Kanojo', files: files.map((path) => ({ path, length: 500_000_000 })) })
@@ -248,6 +286,39 @@ const folderOnly = deliver(['Foobar Kanojo/01.mkv', 'Foobar Kanojo/02.mkv'], 0)
 assert.notEqual(folderOnly.verdict, 'verified', 'a folder name alone does not identify a markerless file')
 const sibling = deliver(['[Grp] Harrow Bell - 01.mkv'], 0, target(9))
 assert.notEqual(sibling.verdict, 'verified')
+// More marker-carrying videos than the extra has episodes, numbered in brackets or not at all.
+const packOf = (t, name, files, selected = 0) => verifyBenchmarkTorrentManifest({ title: name, infoHash: hash, isPack: files.length > 1 }, t,
+  { infoHash: hash, name, files: files.map((path) => ({ path, length: 500_000_000 })) }, { selectedFileIndexes: [selected] })
+for (const files of [
+  ['Foobar Kanojo OVA/[Grp] Foobar Kanojo OVA [01] [DVD].mkv', 'Foobar Kanojo OVA/[Grp] Foobar Kanojo OVA [02] [DVD].mkv'],
+  ['Foobar Kanojo OVA/[Grp] Foobar Kanojo OVA (1) [DVD].mkv', 'Foobar Kanojo OVA/[Grp] Foobar Kanojo OVA (2) [DVD].mkv'],
+  ['Foobar Kanojo OVA/[Grp] Foobar Kanojo OVA [DVD].mkv', 'Foobar Kanojo OVA/[Grp] Foobar Kanojo OVA [BD].mkv']
+]) {
+  const pack = packOf(oneEp, '[Grp] Foobar Kanojo OVA [DVD]', files)
+  assert.notEqual(pack.verdict, 'verified', `${files[0]} pack must stay unproven for a 1-episode OVA`)
+  assert.ok(pack.uncertainties.includes('manifest_standalone_extra_episode_overrun'), JSON.stringify(pack.uncertainties))
+}
+const threeOfTwo = packOf(target(1), '[Grp] Foobar Kanojo OVA [DVD]', ['a/[Grp] Foobar Kanojo OVA [01].mkv', 'a/[Grp] Foobar Kanojo OVA [02].mkv', 'a/[Grp] Foobar Kanojo OVA [03].mkv'])
+assert.ok(threeOfTwo.uncertainties.includes('manifest_standalone_extra_episode_overrun'), JSON.stringify(threeOfTwo.uncertainties))
+const single = packOf(oneEp, '[Grp] Foobar Kanojo OVA (2) [DVD].mkv', ['[Grp] Foobar Kanojo OVA (2) [DVD].mkv'])
+assert.notEqual(single.verdict, 'verified', 'a single `OVA (2)` file is not a 1-episode OVA')
+const withNcop = packOf(oneEp, '[Grp] Foobar Kanojo OVA [DVD]', ['a/[Grp] Foobar Kanojo OVA [DVD].mkv', 'a/[Grp] Foobar Kanojo OVA - NCOP [DVD].mkv'])
+assert.ok(!withNcop.uncertainties.includes('manifest_standalone_extra_episode_overrun'),
+  'a labelled creditless extra beside the one episode is not counted as a second episode')
+// Generic franchise OVA file inside a TV batch: the proof is withheld for the two-hop case.
+const kestrelBatch = packOf(kestrel, '[Grp] Kestrel Ride [BD 1080p]',
+  [...Array.from({ length: 12 }, (_, i) => `[Grp] Kestrel Ride [BD 1080p]/[Grp] Kestrel Ride - ${String(i + 1).padStart(2, '0')} [BD 1080p].mkv`),
+    '[Grp] Kestrel Ride [BD 1080p]/[Grp] Kestrel Ride - OVA [BD 1080p].mkv'], 12)
+assert.notEqual(kestrelBatch.verdict, 'verified', JSON.stringify(kestrelBatch.uncertainties))
+// The TV's NCOP as a single file, and inside a TV BD batch (Extras/, Specials/, NCOP/ folders).
+assert.notEqual(packOf(riddle, '[Grp] Riddle Hollow - NCOP [BD 1080p].mkv', ['[Grp] Riddle Hollow - NCOP [BD 1080p].mkv']).verdict, 'verified')
+for (const folder of ['Extras', 'Specials', 'NCOP']) {
+  const files = [...Array.from({ length: 12 }, (_, i) => `[Grp] Riddle Hollow [BD 1080p]/[Grp] Riddle Hollow - ${String(i + 1).padStart(2, '0')} [BD 1080p].mkv`),
+    `[Grp] Riddle Hollow [BD 1080p]/${folder}/[Grp] Riddle Hollow - NCOP [BD 1080p].mkv`]
+  assert.notEqual(packOf(riddle, '[Grp] Riddle Hollow [BD 1080p]', files, 12).verdict, 'verified', `${folder}/NCOP must not certify the special`)
+}
+const riddleFile = packOf(riddle, '[Grp] Riddle Hollow Special [BD 1080p].mkv', ['[Grp] Riddle Hollow Special [BD 1080p].mkv'])
+assert.equal(riddleFile.verdict, 'verified', JSON.stringify(riddleFile.uncertainties))
 
 // A cached proof never outlives the index it was read from.
 const reused = target(1)

@@ -24,7 +24,7 @@ import { findDangerousTorrentFiles } from '../../torrentSafety.js'
 import { catalogReferenceTarget, readCatalogReference, readBaseSeriesMapping, ANIMETOSHO_CATALOG_REFERENCE_VERSION } from './catalogReference.js'
 import { episodesFromFileName } from '../../anime/episodeFromName.js'
 import { extrasParentTitles } from './baselineOrSearch.js'
-import { extraBaseKey, extraBaseTokens, extraFamilyKey, extraLikeFormat, standaloneExtraAliasOwners, standaloneExtraIndexGeneration, standaloneExtraRelationFacts } from './standaloneExtraIndex.js'
+import { extraBaseKey, extraBaseTokens, extraFamilyKey, extraLikeFormat, standaloneExtraAliasOwners, standaloneExtraBaseExtensionOwners, standaloneExtraIndexGeneration, standaloneExtraRelationFacts } from './standaloneExtraIndex.js'
 
 // Only validated, exact-hash source evidence can grant these alias readings. A
 // serializable target flag cannot manufacture this privilege during report replay.
@@ -640,30 +640,70 @@ function computeStandaloneExtraProof (target) {
     if (relatedBaseWords.some(other => other.length > words.length && words.every((word, i) => other[i] === word))) return null
     if (owners.familyOwners.some(owner => owner.id !== anilistId)) return null
     if (owners.baseOwners.some(owner => owner.id !== anilistId && extraLikeFormat(owner.format))) return null
+    // Franchise-generic names: `Ao Haru Ride OVA` (20837, unwritten) reduces to the same base
+    // as the TV, and the franchise's other OVA `Ao Haru Ride PAGE.13` (20900) sits two
+    // relation hops away (both hang off the TV). Groups release either one as `Ao Haru Ride
+    // OVA`. Any other extra-like work anywhere in the corpus whose base extends this name's
+    // base makes the name generic, so it is not unique evidence.
+    const extensions = standaloneExtraBaseExtensionOwners(owners.baseKey)
+    if (!extensions || extensions.some(owner => owner.id !== anilistId && extraLikeFormat(owner.format))) return null
   }
   return Object.freeze({ episodes })
 }
 
+// Non-episode extras of some other work: creditless OP/ED, trailers, promos, previews, CMs,
+// menus. A SPECIAL target's marker set accepts NCOP/NCED/promo/trailer/preview, so the TV's
+// own creditless opening (`Akuma no Riddle - NCOP`) carries "the" special's marker once the
+// matcher strips it from `Akuma no Riddle Special`. Such a line is never evidence that the
+// standalone extra itself is meant, so the standalone proof does not apply to it.
+const NON_EPISODE_EXTRA_WORDS = /(?:^|[^\p{L}\p{N}])(?:nc(?:op|ed)?\d*|creditless|clean\s*(?:op|ed)|op\d*|ed\d*|openings?|endings?|promo(?:tional)?s?|trailers?|teasers?|previews?|pvs?\d*|cms?\d*|commercials?|menus?|extras?|bonus|omake|making|interviews?|samples?)(?=$|[^\p{L}\p{N}])/iu
+
+function standaloneProofApplies (title) {
+  return !NON_EPISODE_EXTRA_WORDS.test(String(title || ''))
+}
+
 /**
- * Highest episode a release line states, from an explicit episode, a per-file episode set or
- * an episode span. `null` when none is stated.
+ * Bare integers (and ranges) written in brackets or parentheses in a line's last path segment:
+ * `OVA (2)`, `OVA [02]`, `[01-02]`. The episode parser drops these as noise, but for a
+ * standalone extra a bracketed number beyond its episode count is the franchise's second OVA
+ * or a longer pack. Four-digit years and tagged numbers (`1080p`, `10bit`) never match.
  */
-function statedEpisodeCeiling (episode, fileEpisodes, span) {
-  const values = [episode, ...(fileEpisodes || []), span?.hi].map(Number).filter(Number.isFinite)
+function bracketedBareNumbers (title) {
+  const segment = String(title || '').split(/[\\/]/).at(-1)
+  const values = []
+  for (const match of segment.matchAll(/[[(]\s*0*(\d{1,3})(?:\s*[-~]\s*0*(\d{1,3}))?\s*[\])]/g)) {
+    values.push(Number(match[1]))
+    if (match[2] != null) values.push(Number(match[2]))
+  }
+  return values
+}
+
+/**
+ * Highest episode a release line states, from an explicit episode, a per-file episode set,
+ * an episode span or a bracketed bare number. `null` when none is stated.
+ */
+function statedEpisodeCeiling (title, episode, fileEpisodes, span) {
+  const values = [episode, ...(fileEpisodes || []), span?.hi, ...bracketedBareNumbers(title)].map(Number).filter(Number.isFinite)
   return values.length ? Math.max(...values) : null
 }
 
 /**
- * Video files in a manifest that carry the target's extra marker and state an episode beyond
- * the standalone extra's episode count (or more such numbered files than it has episodes). A
- * 26-file `Show OVA/Show - 01..26` folder is a TV series' shape, not a 2-episode OVA's,
- * whatever the folder calls itself.
+ * The standalone proof cleared the parent-season question for the headline; the package's
+ * own videos that carry the target's extra marker must still fit the extra's episode count.
+ * Overrun when any of them states an episode beyond it (parsed, or a bracketed bare number),
+ * or when more of them exist than the extra has episodes, numbered or not: a 26-file
+ * `Show OVA/Show - 01..26` folder is a TV series' shape, and two `Show OVA [01]`/`[02]` files
+ * are not a one-episode OVA. Labelled non-episode extras (NCOP, trailer, ...) are not counted
+ * as episodes; they never carry the proof themselves (`standaloneProofApplies`).
  */
 function standaloneExtraManifestOverrun (files, target, episodes) {
-  const numbered = files.filter(file => isVideoFilePath(file.path) && hasExpectedExtraMarker(file.path, target))
-    .map(file => episodesFromFileName(file.path.split('/').at(-1), { allowContentExtras: true }))
-    .filter(list => list.length)
-  return numbered.length > episodes || numbered.some(list => list.some(value => value > episodes))
+  const marked = files.filter(file => isVideoFilePath(file.path) && hasExpectedExtraMarker(file.path, target))
+  const episodic = marked.filter(file => standaloneProofApplies(file.path.split('/').at(-1)))
+  if (episodic.length > episodes) return true
+  return marked.some(file => {
+    const name = file.path.split('/').at(-1)
+    return [...episodesFromFileName(name, { allowContentExtras: true }), ...bracketedBareNumbers(name)].some(value => value > episodes)
+  })
 }
 
 function titleEvidence (releaseTitle, target) {
@@ -1204,9 +1244,13 @@ export function verifyBenchmarkCandidate (candidate, target, opts = {}) {
     // A relation-proven standalone extra (no PARENT, corpus-unique names) has no parent
     // season to distinguish, unless the release states more episodes than the extra has:
     // `Show OVA 01-26` for a 2-episode OVA is some other work's shape.
+    // Nor does it apply to a line labelled as a non-episode extra (NCOP, trailer, promo):
+    // that is the parent's material carrying a SPECIAL target's marker.
     const standalone = standaloneExtraProof(target)
-    const ceiling = statedEpisodeCeiling(episode, fileEpisodes, span)
-    if (!standalone || (ceiling != null && ceiling > standalone.episodes)) uncertainties.push('unproven_extra_parent_season')
+    const ceiling = statedEpisodeCeiling(title, episode, fileEpisodes, span)
+    if (!standalone || !standaloneProofApplies(title) || (ceiling != null && ceiling > standalone.episodes)) {
+      uncertainties.push('unproven_extra_parent_season')
+    }
   }
   if (bracketedIdentity) uncertainties.push('unproven_bracketed_title_identity')
   if (sharedRelationAlias && !evidence) {

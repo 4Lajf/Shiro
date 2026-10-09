@@ -206,7 +206,9 @@ export function installStandaloneExtraIndex (index) {
     extras,
     formats: new Map(Object.entries(index.formats).map(([id, format]) => [Number(id), format])),
     family: new Map(Object.entries(index.familyOwners)),
-    base: new Map(Object.entries(index.baseOwners))
+    base: new Map(Object.entries(index.baseOwners)),
+    // Sorted base keys, for prefix-range lookups (see `standaloneExtraBaseExtensionOwners`).
+    baseKeys: Object.keys(index.baseOwners).sort()
   }
   return { ok: true }
 }
@@ -248,6 +250,34 @@ export function standaloneExtraAliasOwners (alias) {
     familyOwners: describe(installed.family.get(familyKey)),
     baseOwners: describe(installed.base.get(baseKey))
   }
+}
+
+/**
+ * Every corpus owner of a base key that strictly extends `baseKey` as a string: for
+ * `aoharuride`, the owners of `aoharuridepage` (Ao Haru Ride PAGE.13). A franchise-generic
+ * name (`Show OVA`) is what release groups write for any of the franchise's extras, however
+ * many relation hops apart they sit. String extension is a superset of word extension
+ * (`showdown` extends `show`), which only ever withholds a proof. `null` when no index is
+ * installed.
+ * @param {string} baseKey
+ */
+export function standaloneExtraBaseExtensionOwners (baseKey) {
+  if (!installed) return null
+  const key = String(baseKey || '')
+  if (!key) return []
+  const keys = installed.baseKeys
+  let lo = 0
+  let hi = keys.length
+  while (lo < hi) {
+    const mid = (lo + hi) >> 1
+    if (keys[mid] <= key) lo = mid + 1
+    else hi = mid
+  }
+  const owners = new Map()
+  for (let i = lo; i < keys.length && keys[i].startsWith(key); i++) {
+    for (const id of installed.base.get(keys[i]) || []) owners.set(id, installed.formats.get(id) ?? null)
+  }
+  return [...owners].map(([id, format]) => ({ id, format }))
 }
 
 /** Unknown formats count as extra-like: they could be another work's OVA. */
