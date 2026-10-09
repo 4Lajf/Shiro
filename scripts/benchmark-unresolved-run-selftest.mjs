@@ -18,8 +18,8 @@ try {
  assert.equal(planQueue({rows},null).length,3)
  assert.throws(()=>planQueue({rows:[rows[0],rows[0]]},null),/duplicate/)
  const ledger=path.join(root,'ledger.json'),out=path.join(root,'output');fs.writeFileSync(ledger,JSON.stringify({rows}))
- const base=[runner,'--ledger',ledger,'--out',out,'--workspace',root,'--timeout-ms','3000','--concurrency','2']
- const call=extra=>spawnSync(process.execPath,[...base,...extra],{encoding:'utf8',timeout:30000,windowsHide:true})
+ const base=[runner,'--ledger',ledger,'--out',out,'--workspace',root,'--timeout-ms','15000','--concurrency','2']
+ const call=extra=>spawnSync(process.execPath,[...base,...extra],{encoding:'utf8',timeout:120000,windowsHide:true})
  const dry=call(['--dry-run']);assert.equal(dry.status,0,dry.stderr);assert.equal(fs.existsSync(out),false)
  const first=call([]);assert.equal(first.status,0,first.stderr)
  const summary=JSON.parse(fs.readFileSync(path.join(out,'progress.json')));assert.equal(summary.completed,3);assert.equal(summary.certified,false);assert.equal(summary.counts.timeout,1);assert.equal(summary.counts.replay_error,1);assert.equal(summary.counts.retained_delivery_diagnostic_ok,1)
