@@ -158,6 +158,8 @@ same modules loaded without hooks.
 
 `--boot` is opt-in. The default `stock` boot keeps the historical run identity, and
 `benchmark-unresolved-supervisor.mjs` passes `--boot` through.
+Since the combined runner (below), `prelink` needs `--per-process`, because warm workers already
+import the graph once per worker.
 
 - `stubs`: the child runs with `SHIRU_BENCHMARK_STUBS=1`. The resolve hook then maps
   `cross-fetch-ponyfill` to `scripts/benchmark-stubs/cross-fetch-ponyfill.mjs`. parse-torrent
@@ -205,3 +207,87 @@ On the 300-row sample at c4 (one run each, stock then prelink), stock took 1,092
 setup once per runner start, which is included in all figures above. A
 V8 compile cache on top of prelink (`module.enableCompileCache`) measured 287.2 s at c2, so
 it was not kept.
+
+## Combined runner: warm workers + in-thread hooks + 8-slot cap (9 October)
+
+The four branches above were merged into one runner (`auto/perf`). What composes and what
+changed in the merge:
+
+- **Default executor:** warm workers (`tv-selection-replay-worker.mjs`), one per slot. The
+  workers, the per-process fallback and `--per-process` children all preload the in-thread
+  hooks (`shiru-node-hooks-sync.mjs`) and share the per-run `NODE_COMPILE_CACHE`. The worker
+  installs its Anitomy counting shim with `module.registerHooks` too. In-thread hooks run
+  last-registered first, so the shim answers `anitomyscript` before the preload maps it to
+  the vendor wrapper.
+- **Compile cache cleanup:** the runner waits for every worker to exit before deleting
+  `<out>/.node-compile-cache`. It waits on `exit`, not `close`, because a child that the
+  runner disconnected exits without ever emitting `close`.
+- **Concurrency and dispatch:** `--concurrency` accepts 1 to 8. Probes are dispatched
+  heaviest-first, and `progress.json` is written by the 15 s timer and at the end. The
+  default is still 2, so pass `--concurrency 4`.
+- **`--boot`:**
+  - `stubs` works in either mode. The cross-fetch stub mapping sits in the shared `redirect`
+    table, so both the async and the sync hooks honour it.
+  - `prelink` now requires `--per-process`; otherwise it is refused with
+    `invalid_boot:prelink_requires_per_process`. Prelinked copies resolve `anitomyscript`
+    straight to the vendor wrapper, which would bypass the worker's counting shim.
+  - With warm workers, the import cost is paid once per worker (recycled every 200 rows),
+    so prelink has nothing left to save there.
+- **Shared environment:** `shiru-node-env.mjs` sets up the environment both hook entry points
+  share. That covers the vendor wrapper, stub paths and `SHIRU_CROSS_FETCH_STUB`, and it
+  calls `installRendererGlobals()` from `shiru-node-globals.mjs`.
+
+How to run (the supervisor passes `--concurrency` and `--boot` through and gets warm workers
+by default):
+
+```
+node --import ./scripts/windows-fs-retry.mjs scripts/benchmark-unresolved-run.mjs \
+  --ledger <ledger.json> --out <new-dir> --concurrency 4
+# optional: SHIRU_WORKER_SELFCHECK=1 replays every 20th warm row in its own process and stops on any difference
+# old behaviour: --per-process        hook-free per-process children: --per-process --boot prelink
+```
+
+An existing run directory from an earlier runner cannot be resumed with this one. The
+runner and replay hashes are part of the resume identity, so start with a fresh `--out`.
+
+**Correctness.** Every run below was compared with the unmodified 51e0b46b c2 baseline using
+the harness `compare.mjs` normalisation:
+
+- dropped: timestamps, pid, temp work paths, `elapsedMs`, the checkpoint/identity/artifact
+  digests that cover them, and code-identity hashes (reported only);
+- exact: verdicts, reasons, hashes, titles, file indexes, attempts, availability counts,
+  `blockedRequests`, roster, journal rows, stdout lines and stderr.
+
+All 23 sample-60 runs were **IDENTICAL**:
+
+- warm at c1, c2, c4, c6 and c8 (2 runs each);
+- a `SHIRU_WORKER_SELFCHECK=1` run at c4: 60 warm rows, 0 fallbacks, 3 in-run process checks;
+- warm with `--boot stubs`;
+- `--per-process` with sync hooks;
+- `--per-process --boot prelink`;
+- the old runner's own 4 runs from the A/B below.
+
+The 300-row non-holdout sample (`perf1/sample-300.json`) at c4 was also IDENTICAL to the old
+runner's 300-row run.
+
+**Speed.** sample-60, interleaved ABBA, medians of 2 runs. "Old" is the 51e0b46b runner, one
+process per row with async hooks, run against the same worktree. The machine was shared with
+the live replay, at 100% CPU with large swings, so the old runner alone ranged from 95 to
+178 s at c2.
+
+| Concurrency | Old wall | New wall | Old rows/min | New rows/min | Speedup |
+|---|---|---|---|---|---|
+| 2 | 136.4 s | 40.8 s | 26.4 | 88.3 | 3.3x |
+| 4 | 97.2 s | 25.3 s | 37.0 | 142.5 | 3.8x |
+
+- **Concurrency sweep (warm, not interleaved):** c1 57.6 s, c2 40.8 s, c4 25.3 s, c6 37.7 s,
+  c8 49.4 s. With c6 and c8, per-row times grew 2–3x and the summed row time tripled. On this
+  shared 8-core box, c4 is the setting to use.
+- **Against the old default:** old c2 → new c4 is **5.4x** on the same sample (136.4 s →
+  25.3 s).
+- **Full queue:** the 300-row sample at c4 took 69.3 s (260 rows/min), which projects the
+  5,380-row `faulty_match_verification` queue to about 21 min at today's load. The old runner
+  at c2 on the same sample-60 projects to about 3.4 h at today's load (about 11 h was observed
+  under the heavier load of the original run).
+- **Per row:** the median dropped from 2.6–5.4 s (old) to 0.38–0.45 s (warm). What is left is
+  the replay itself. The slowest rows take about 11 s even when warm, and they set the tail.

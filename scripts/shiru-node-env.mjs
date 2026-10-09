@@ -4,9 +4,8 @@
  * paths the resolve hook reads, and supplies only the browser globals the pure search code
  * expects at import time.
  */
-import { pathToFileURL } from 'node:url'
+import { pathToFileURL, fileURLToPath } from 'node:url'
 import { dirname, join } from 'node:path'
-import { fileURLToPath } from 'node:url'
 import { ensureAnitomyscriptVendor } from './ensure-anitomyscript-vendor.mjs'
 import { installRendererGlobals } from './shiru-node-globals.mjs'
 

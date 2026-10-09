@@ -11,9 +11,8 @@
  * installs the same decisions in-thread for short-lived processes that pay for every boot.
  */
 import { register } from 'node:module'
-import { pathToFileURL } from 'node:url'
+import { pathToFileURL, fileURLToPath } from 'node:url'
 import { dirname, join } from 'node:path'
-import { fileURLToPath } from 'node:url'
 import './shiru-node-env.mjs'
 
 const here = dirname(fileURLToPath(import.meta.url))
