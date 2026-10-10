@@ -638,3 +638,36 @@ try {
   assert.equal(inBandThin.result.result.pick.sizeFallback, undefined)
 } finally { globalThis.fetch = productionFetch }
 console.log('An oversized release whose delivery-time count is live but below the seeder floor is still delivered, as in band.')
+
+// A walk that holds the size band ends at over_size_band with nothing downloaded. The grab
+// event must say so: delivery_unverified's copy ("The torrent completed...") would be false.
+{
+  const { deliveryWalkFailureReason, eventReasonInfo, reasonInfo } = await import('../common/modules/seasonal/grab/reasons.js')
+  const inBand = { title: 'In band', infoHash: 'a'.repeat(40), kind: 'torrent', seeders: 30 }
+  const big = { title: 'Oversized', infoHash: 'b'.repeat(40), kind: 'torrent', seeders: 30 }
+  const held = await selectVerifiedRelease({
+    items: [inBand, big], target: { anilistId: 1, nextEpisode: 1 }, settings: { autoGrabSize: 'standard' },
+    initialResult: { ok: true, item: inBand, pick: {} },
+    picker: async (pool, _target, _settings, pickLedger) => {
+      if (pool.includes(inBand)) return { ok: true, item: inBand, pick: {} }
+      if (pickLedger.oversizeFallback === false) return { ok: false, reason: 'over_size_band', skips: [] }
+      return { ok: true, item: big, pick: { sizeFallback: {} } }
+    },
+    inspectCandidate: async () => ({ fetchReason: 'metadata_timeout', verification: { verdict: 'unavailable' } })
+  })
+  assert.equal(held.ok, false)
+  assert.equal(held.reason, 'over_size_band')
+  const code = deliveryWalkFailureReason(held.reason)
+  assert.equal(code, 'size_band_held')
+  const info = eventReasonInfo({ status: 'failed', reason: code, detail: { cause: held.reason } })
+  assert.equal(info.code, 'size_band_held')
+  assert.doesNotMatch(`${info.label} ${info.summary} ${info.steps.join(' ')}`, /completed|were kept/i, 'nothing was downloaded')
+  assert.match(info.summary, /nothing was downloaded/)
+  // The over_size_band copy now names only the case that reaches it (oversized Usenet rows).
+  assert.doesNotMatch(reasonInfo('over_size_band').steps.join(' '), /still searching for a smaller copy/)
+  // Every other failed walk is still a delivery_unverified event.
+  for (const reason of ['delivery_attempt_limit', 'candidate_pool_exhausted', undefined]) {
+    assert.equal(deliveryWalkFailureReason(reason), 'delivery_unverified')
+  }
+  console.log('A walk that held the size band is filed as size_band_held, not delivery_unverified.')
+}

@@ -11,7 +11,8 @@ import {
   seasonalManifestDeliverySelection,
   seasonalManifestIntentFileSelection,
   seasonalManifestTargetFileMappings,
-  seasonalRuntimeProofForCandidate
+  seasonalRuntimeProofForCandidate,
+  normalizeSeasonalRuntimeProof
 } from './deliveryPlan.js'
 import { animeLandReBatch, horribleSubsReBatch, manifestOf } from './fixtures/continuousPack.fixtures.mjs'
 
@@ -375,6 +376,45 @@ for (const [label, target, manifest, headlines] of [
     : relation) }
   const yearFiles = rename(rebased((n) => `Tokyo Ghoul re (2018) - ${n}.mkv`))
   assert.equal(prequelContinuousPackMapping(qualified, paths(yearFiles), { headlines: [yearFiles.name] })?.packEpisode, 13)
+}
+
+// The worker maps files from the runtime-proof snapshot, whose related titles are capped at
+// 32. A prequel past the cap in AniList edge order once left the snapshot without it: the
+// renderer verified `re - 13` while the worker downloaded `re - 01`. Structural relations
+// (PREQUEL / SEQUEL / PARENT) now always survive the cap, so both sides map alike.
+{
+  const horrible = manifestOf(horribleSubsReBatch)
+  const names = horrible.files.map(file => file.path.split('/').at(-1))
+  const paths = horrible.files.map(file => file.path)
+  const candidate = { title: horrible.name, infoHash: horrible.infoHash }
+  const filler = count => Array.from({ length: count }, (_, i) => ({ id: 900000 + i, relationType: 'SIDE_STORY',
+    format: 'SPECIAL', episodes: 1, year: 2019, titles: [`Tokyo Ghoul Side ${i}`] }))
+  for (const count of [0, 32, 40]) {
+    const target = { ...reSeason2, relatedTitles: [...filler(count), reSeason1] }
+    const full = seasonalManifestDeliverySelection(target, horrible.name, horrible, { resolvedEpisode: 1 })
+    const proof = normalizeSeasonalRuntimeProof(seasonalRuntimeProofForCandidate(target, candidate), target)
+    assert.ok(proof.target.relatedTitles.some(relation => relation.id === reSeason1.id && relation.relationType === 'PREQUEL'),
+      `prequel kept after ${count} fillers`)
+    assert.ok(proof.target.relatedTitles.length <= 32, 'the cap still bounds the snapshot')
+    assert.equal(prequelContinuousPackMapping(proof.target, paths, { headlines: [horrible.name] })?.status, 'mapped')
+    const worker = seasonalManifestIntentFileSelection(horrible,
+      { ...full.deliveryPlan, targetMediaId: target.anilistId, targetEpisode: 1, runtimeProof: proof },
+      { target: proof.target, candidate: proof.candidate })
+    assert.deepEqual(worker.selectedFileIndexes.map(index => names[index]), full.selectedFileIndexes.map(index => names[index]),
+      `worker and inspection pick the same file after ${count} fillers`)
+    assert.match(names[worker.selectedFileIndexes[0]], /re - 13/)
+    // The worker re-normalizes what IPC carried: a snapshot is a fixed point.
+    assert.deepEqual(normalizeSeasonalRuntimeProof(proof, target), proof)
+  }
+  // A serial SEQUEL past the cap is kept too: dropping it would turn an ambiguous pack mapped.
+  const sequel = { id: 999999, relationType: 'SEQUEL', format: 'TV', episodes: 12, year: 2020, titles: ['Tokyo Ghoul:re 3'] }
+  const withSequel = { ...reSeason2, relatedTitles: [...filler(40), reSeason1, sequel] }
+  const proof = seasonalRuntimeProofForCandidate(withSequel, candidate)
+  assert.equal(prequelContinuousPackMapping(withSequel, paths, { headlines: [horrible.name] })?.status, 'ambiguous')
+  assert.equal(prequelContinuousPackMapping(proof.target, paths, { headlines: [horrible.name] })?.status, 'ambiguous')
+  assert.deepEqual(proof.target.relatedTitles.slice(-2).map(relation => relation.relationType), ['PREQUEL', 'SEQUEL'],
+    'edge order is kept')
+  assert.equal(proof.target.relatedTitles.length, 32)
 }
 
 console.log('prequel-continuous pack episode mapping regressions passed')

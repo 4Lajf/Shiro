@@ -144,9 +144,22 @@ const REASONS = {
     label: 'All releases too large',
     summary: 'Matching releases were found, but every one is bigger per episode than the download size you asked for, and none of them could be taken in its place.',
     steps: [
-      'When nothing fits, AutoGrab normally takes the smallest healthy release above your size instead, or one at most 1.25x its size from a far healthier swarm or a trusted / SeaDex-best uploader. It could not here: the larger releases were Usenet downloads (which cannot skip unwanted files), or the check ran while still searching for a smaller copy.',
+      'When nothing fits, AutoGrab normally takes the smallest healthy release above your size instead, or one at most 1.25x its size from a far healthier swarm or a trusted / SeaDex-best uploader. It could not here: the larger releases were Usenet downloads, which cannot skip unwanted files.',
       'Open the search modal — the releases are all there, with their sizes, and you can start one yourself.',
       'Raise Settings → Seasonal → Download size if this show simply has no smaller encode (films and Blu-ray-only shows often do not).'
+    ]
+  },
+  // Verified delivery held the size band: a release that fits was tried and not proven
+  // unusable (its metadata timed out, or its files were not yet proven to be this episode),
+  // so the re-picks kept the strict ceiling and ended at over_size_band. Nothing was
+  // downloaded; the next poll retries. See deliveryWalkFailureReason.
+  size_band_held: {
+    label: 'Waiting on a release that fits',
+    summary: 'A release within your download size was tried but could not be confirmed yet, and every other match is larger than your download size, so nothing was downloaded.',
+    steps: [
+      'AutoGrab does not swap in a much larger download while a release that fits may still work: its torrent details may have timed out, or it was not yet proven to hold this exact episode. It tries again on the next check.',
+      'Open the search modal — every release is listed with its size, and you can start one yourself.',
+      'Raise Settings → Seasonal → Download size if you are happy to take the larger release.'
     ]
   },
   raw_disc: {
@@ -363,6 +376,18 @@ export function enqueueCauseInfo (cause) {
  * @param {import('./types.js').GrabEvent | null | undefined} ev
  * @returns {ReasonInfo & { code?: string, detailMessage?: string }}
  */
+/**
+ * The grab-event reason for a verified-delivery walk that ended without a release.
+ * A walk that ends at `over_size_band` held the size band for an in-band release that was
+ * not proven unusable; nothing was downloaded, so the `delivery_unverified` copy ("The
+ * torrent completed…") would be false. Every other failed walk keeps `delivery_unverified`.
+ * @param {string | null | undefined} walkReason `selectVerifiedRelease(...).reason`
+ * @returns {'size_band_held' | 'delivery_unverified'}
+ */
+export function deliveryWalkFailureReason (walkReason) {
+  return walkReason === 'over_size_band' ? 'size_band_held' : 'delivery_unverified'
+}
+
 export function eventReasonInfo (ev) {
   if (!ev) return { ...REASONS.unknown }
   const code = ev.reason || (ev.status === 'failed' ? 'enqueue_failed' : 'unknown')
