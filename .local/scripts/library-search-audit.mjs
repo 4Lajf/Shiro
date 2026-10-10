@@ -6995,9 +6995,14 @@ async function main () {
   reconcileProbeCheckpoints(args.progress, lib, catalog, runManifest || readRunManifest(args.progress))
   const runSourceStatSeal = createBenchmarkSourceStatSeal(runManifest, args.library, args.certifiedProbeIds)
   const scopedLibrary = scopedBenchmarkLibrary(args.library, lib, args.targetFormat)
-  const workload = runManifest?.targetedScope
-    ? { ...scopedLibrary, entries: runManifest.targetedScope.ids.map(id => scopedLibrary.entries.find(entry => entry.id === id)) }
+  // A targeted scope runs in library order (MAL rank on a top-N library), not in its sorted-ID
+  // order: a 9,655-row full scope then measures the top ranks first, and an interrupted run
+  // has a meaningful prefix. The scope's IDs were validated against the library above.
+  const targetedIds = runManifest?.targetedScope ? new Set(runManifest.targetedScope.ids) : null
+  const workload = targetedIds
+    ? { ...scopedLibrary, entries: scopedLibrary.entries.filter(entry => targetedIds.has(entry.id)) }
     : scopedLibrary
+  if (targetedIds && workload.entries.length !== targetedIds.size) throw new Error('targeted_scope_id_outside_library')
   const mediaById = new Map(lib.entries.map((e) => [Number(e.id), e]))
   const resolveMedia = (id) => mediaById.get(Number(id)) || null
   const collidedAliasesById = collidedAliasKeysByMediaId(lib.entries)
