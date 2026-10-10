@@ -105,7 +105,8 @@ function enclosures (block) {
  * Only a `application/x-bittorrent` enclosure is ever a torrent link; otherwise the row's
  * link is its magnet (or a bare-hash magnet). An NZB enclosure (or `nzburl` attribute) is
  * `nzbUrl`, which `withNzbVariants` turns into the NZB row exactly as on the JSON routes. An
- * item with no infohash and no torrent file but an NZB is an NZB-only row.
+ * item with no infohash and no torrent file but an NZB is an NZB-only row; its nyaa source, if
+ * any, rides along as `sourceNyaaUrl` for the deletion check.
  *
  * @param {string} xml
  * @returns {import('../../../../common/modules/seasonal/grab/types.js').NyaaItem[]}
@@ -158,8 +159,10 @@ export function parseAnimetoshoTorznab (xml) {
       discoveredVia: ANIMETOSHO_TORZNAB_PROVENANCE
     }
     if (!infoHash && !files.torrent) {
-      // NZB only: nothing to hand a torrent client, and not the nyaa torrent either.
-      items.push({ ...common, link: nzbUrl, guid: `nzb:${guid}`, kind: 'nzb' })
+      // NZB only: nothing to hand a torrent client, and not the nyaa torrent either. It is a
+      // post of that listing's files, though, so the listing rides along for the deletion
+      // check (`sourceNyaaUrl`), exactly as on the `withNzbVariants` NZB rows.
+      items.push({ ...common, link: nzbUrl, guid: `nzb:${guid}`, kind: 'nzb', ...(nyaa ? { sourceNyaaUrl: nyaa.viewUrl } : {}) })
       continue
     }
     items.push({

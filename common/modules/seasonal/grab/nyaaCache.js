@@ -136,7 +136,8 @@ export function nyaaCacheFallbackEligible (error) {
  * - Only when it throws (and `nyaaCacheFallbackEligible`) is `cache(timeoutMs)` asked —
  *   unless `cacheAllowed()` says the cache's breaker is open, or the caller's `deadlineAt`
  *   leaves less than `NYAA_CACHE_MIN_BUDGET_MS` (an answer then would arrive after the
- *   cascade stopped listening). Cache rows come back normalised (`normalizeNyaaCacheItem`).
+ *   cascade stopped listening). Cache rows come back normalised (`normalizeNyaaCacheItem`);
+ *   a row whose nyaa listing cannot be read (`nyaaIdentity` null) is dropped.
  * - When the cache fails too, the ORIGINAL nyaa.si error is rethrown: the search failed.
  *
  * @template T
@@ -167,7 +168,10 @@ export async function nyaaSearchWithCacheFallback ({ origin, cache, cacheAllowed
     } catch {
       throw originError
     }
-    return { items: rows.map(normalizeNyaaCacheItem), via: 'nyaa_cache', originError }
+    // A cache row whose nyaa listing cannot be read would reach delivery with nothing for the
+    // deletion check to ask about (the cache is exactly where nyaa-deleted torrents live), so
+    // it is dropped: the gate fails closed on an unexpected guid shape, never open.
+    return { items: rows.map(normalizeNyaaCacheItem).filter(row => nyaaIdentity(row) != null), via: 'nyaa_cache', originError }
   }
 }
 

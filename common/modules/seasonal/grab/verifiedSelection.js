@@ -90,7 +90,7 @@ export function classifyDeliveryInspection (inspection) {
  * The inspector owns metadata retrieval and full manifest verification; every result
  * is retained so callers can independently replay the decision, including failures.
  */
-export async function selectVerifiedRelease ({ items, target, settings, initialResult, ledger = {}, inspectCandidate, confirmExists = null, picker = pickAcceptableRelease }) {
+export async function selectVerifiedRelease ({ items, target, settings, initialResult, fullPoolResult, ledger = {}, inspectCandidate, confirmExists = null, picker = pickAcceptableRelease }) {
   if (typeof inspectCandidate !== 'function') throw new TypeError('inspectCandidate is required')
   if (confirmExists != null && typeof confirmExists !== 'function') throw new TypeError('confirmExists must be a function')
   // `items` is the whole discovery pool the initial pick ranked, NZB rows included: rows the
@@ -121,9 +121,12 @@ export async function selectVerifiedRelease ({ items, target, settings, initialR
   // while it holds an accepted English row. Opening the oversized tier there would download
   // a release the full-pool picker refuses outright (it reports no_seeders). Only when the
   // full-pool pick itself came from that pass may a narrowed re-pick open it there. The
-  // caller's initialResult is the full-pool pick; without one, the walk's own first pick is
-  // the reference only when it saw the whole pool (no undeliverable rows), else it holds.
-  let fullPoolFallbackLanguage = initialResult ? !!(initialResult.ok && initialResult.item?.fallbackLanguage) : null
+  // caller's initialResult is the full-pool pick, unless the caller says otherwise with
+  // `fullPoolResult` (the NZB screen hands over a re-pick from an already narrowed pool);
+  // without either, the walk's own first pick is the reference only when it saw the whole
+  // pool (no undeliverable rows), else it holds.
+  const reference = fullPoolResult !== undefined ? fullPoolResult : initialResult
+  let fullPoolFallbackLanguage = reference ? !!(reference.ok && reference.item?.fallbackLanguage) : null
   while (attempts.length < MAX_DELIVERY_ATTEMPTS) {
     if (!result) {
       const remaining = pool.filter(item => {
@@ -265,6 +268,12 @@ export async function selectVerifiedRelease ({ items, target, settings, initialR
  *
  * A pick that is not an NZB passes through untouched (the verified walk gates it).
  *
+ * Every re-pick here ranks a narrowed pool, so it follows the walk's language rule: unless the
+ * full-pool pick (`initialResult`) itself came from the RAW / non-English pass, the oversized
+ * tier stays shut in that pass (`fallbackLanguageOversize: false`). A deleted English release
+ * leaving the pool must not turn an oversized RAW row into a pick. The caller hands the walk
+ * `initialResult` as `fullPoolResult`, so a screen re-pick is never mistaken for the full pool.
+ *
  * @param {{ items: any[], target: any, settings: any, initialResult: any, ledger?: any,
  *   confirmExists: (item: any) => Promise<any>, picker?: Function }} opts
  * @returns {Promise<{ ok: boolean, reason: string | null, result: any, items: any[], attempts: any[], terminalResult: any }>}
@@ -274,6 +283,10 @@ export async function screenNzbDelivery ({ items, target, settings, initialResul
   let pool = Array.isArray(items) ? items : []
   let result = initialResult
   const attempts = []
+  const fullPoolFallbackLanguage = !!(initialResult?.ok && initialResult.item?.fallbackLanguage)
+  const repickLedger = !fullPoolFallbackLanguage && settings?.autoGrabSize && ledger.oversizeFallback !== false
+    ? { ...ledger, fallbackLanguageOversize: false }
+    : ledger
   while (result?.ok && result.item?.kind === 'nzb') {
     if (attempts.length >= MAX_DELIVERY_ATTEMPTS) {
       return { ok: false, reason: 'delivery_attempt_limit', result: null, items: pool, attempts, terminalResult: null }
@@ -296,7 +309,7 @@ export async function screenNzbDelivery ({ items, target, settings, initialResul
     pool = pool.filter(item => item !== result.item && (!deleted || nyaaExistenceIdentity(item)?.viewUrl !== deleted))
     if (pool.length === before) return { ok: false, reason: 'repeated_candidate', result: null, items: pool, attempts, terminalResult: null }
     if (!pool.length) return { ok: false, reason: 'candidate_pool_exhausted', result: null, items: pool, attempts, terminalResult: null }
-    result = await picker(pool, target, settings, ledger)
+    result = await picker(pool, target, settings, repickLedger)
   }
   if (!result?.ok || !result.item) {
     return { ok: false, reason: attempts.length ? 'candidate_pool_exhausted' : (result?.reason || 'no_acceptable_release'),

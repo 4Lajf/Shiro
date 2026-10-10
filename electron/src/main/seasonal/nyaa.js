@@ -112,8 +112,10 @@ function cacheSet (key, items) {
  *   category?: string,
  *   deadlineAt?: number,
  *   cacheFallback?: boolean
- * }} [opts]  `cacheFallback: false` (the manual search modal, which has no deletion check)
- *   leaves a nyaa.si failure standing instead of asking NyaaCacheV2.
+ * }} [opts]  `cacheFallback: false` (every caller that lists or delivers rows without the
+ *   deletion check: the manual search modal, the per-show search wizard) leaves a nyaa.si
+ *   failure standing instead of asking NyaaCacheV2. The prior-episode probe keeps the
+ *   fallback: its rows only infer numbering and are never listed or delivered.
  */
 export async function searchNyaa (query, opts = {}) {
   const q = String(query || '').trim()

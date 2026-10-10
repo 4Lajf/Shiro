@@ -114,6 +114,13 @@ await ok('the shared router: nyaa.si rows (even none) are the answer; the cache 
   assert.equal(failed.items[0].guid, 'https://nyaa.si/view/7')
   assert.equal(failed.items[0].seeders, null)
   assert.equal(failed.items[0].seedersHint, 0)
+  // A row the deletion check could not ask nyaa about never leaves the router (fail closed).
+  const odd = await cache.nyaaSearchWithCacheFallback({ origin: async () => { throw new Error('HTTP 503') }, cache: async () => [
+    { guid: 'https://cache.animetosho.net/nyaasi/view/8', infoHash: HASH_A, host: 'nyaa', seeders: 0 },
+    { guid: 'http://cache.animetosho.net/nyaasi/view/5', infoHash: HASH_B, host: 'nyaa', seeders: 0 },
+    { link: 'https://storage.animetosho.net/nyaasi_archive/201/d94.torrent', infoHash: HASH_B, host: 'nyaa', seeders: 0 }] })
+  assert.deepEqual(odd.items.map(row => row.guid), ['https://nyaa.si/view/8'])
+  assert.ok(odd.items.every(row => existence.nyaaExistenceApplies(row)))
   const original = new Error('timeout 15000ms')
   await assert.rejects(cache.nyaaSearchWithCacheFallback({ origin: async () => { throw original }, cache: async () => { throw new Error('cache down') } }),
     error => error === original, 'a failed fallback rethrows nyaa.si\'s own error')
@@ -295,6 +302,9 @@ await ok('the manual search modal never gets NyaaCacheV2 rows: it has no deletio
   assert.ok(autoRows.some(item => item.discoveredVia === 'nyaa_cache'))
   const source = readFileSync(new URL('../common/modules/seasonal/grab/cascadeSearch.js', import.meta.url), 'utf8')
   assert.match(source, /nyaaCacheFallback: !modal,/, 'cascadeSearch turns the fallback off for the modal only')
+  // The per-show search wizard lists its rows as Nyaa results with no deletion check either.
+  const wizard = readFileSync(new URL('../common/routes/seasonal/components/PerShowOverridesPanel.svelte', import.meta.url), 'utf8')
+  assert.match(wizard, /SEASONAL\.searchNyaa\(q, \{ trustedOnly: false, cacheFallback: false \}\)/)
 })
 
 await ok('Electron searchNyaa: three cache failures (Electron net errors) open its breaker, and nyaa.si failures then stand', async () => {
@@ -578,6 +588,52 @@ await ok('NZB delivery: an unconfirmed source waits for the next poll - no re-pi
   }
 })
 
+await ok('NZB delivery: a deleted English NZB never turns an oversized RAW row into a pick (screen and walk)', async () => {
+  const { n1, t1 } = nzbPool
+  const raw = { title: 'Example RAW', infoHash: '9'.repeat(40), guid: '99', host: 'nyaa', nyaaUrl: 'https://nyaa.si/view/9', kind: 'torrent' }
+  // pick.js semantics: the RAW row is only reachable through the fallback-language pass's
+  // oversized tier, which `fallbackLanguageOversize: false` keeps shut.
+  const ledgers = []
+  const picker = async (pool, target, settings, ledger) => {
+    ledgers.push(ledger)
+    const english = pool.find(row => row !== raw)
+    if (english) return { ok: true, item: english }
+    if (ledger?.fallbackLanguageOversize === false) return { ok: false, reason: 'over_size_band' }
+    return { ok: true, item: { ...raw, fallbackLanguage: true }, pick: { sizeFallback: { overCeiling: 1 } } }
+  }
+  const settings = { autoGrabSize: 'standard' }
+  const screened = await screenNzbDelivery({ items: [n1, t1, raw], initialResult: { ok: true, item: n1 }, settings,
+    ledger: { isSeenHash: () => false }, confirmExists: countingExistence({ 1: 404 }).check, picker })
+  assert.equal(screened.ok, false, 'the RAW oversized row is refused, not delivered')
+  assert.equal(ledgers.length, 1)
+  assert.equal(ledgers[0].fallbackLanguageOversize, false, 'the narrowed re-pick keeps the RAW oversized tier shut')
+  assert.equal(typeof ledgers[0].isSeenHash, 'function', 'the caller ledger is kept')
+  // The full-pool pick came from the RAW pass itself: the re-pick may open it there.
+  ledgers.length = 0
+  await screenNzbDelivery({ items: [n1, t1, raw], initialResult: { ok: true, item: { ...n1, fallbackLanguage: true } }, settings,
+    confirmExists: countingExistence({ 1: 404 }).check, picker })
+  assert.equal(ledgers[0].fallbackLanguageOversize, undefined)
+  // No size preference: no oversized tier to keep shut.
+  ledgers.length = 0
+  await screenNzbDelivery({ items: [n1, t1, raw], initialResult: { ok: true, item: n1 },
+    confirmExists: countingExistence({ 1: 404 }).check, picker })
+  assert.equal(ledgers[0].fallbackLanguageOversize, undefined)
+  // The walk is handed the full-pool pick as the language reference, not the screen's re-pick.
+  ledgers.length = 0
+  const rawPick = { ok: true, item: { ...raw, fallbackLanguage: true } }
+  const other = { title: 'Example RAW 2', infoHash: '8'.repeat(40), guid: '88', host: 'nyaa', kind: 'torrent' }
+  const walk = await selectVerifiedRelease({ items: [raw, other], initialResult: rawPick, fullPoolResult: { ok: true, item: n1 }, settings,
+    picker: async (pool, target, s, ledger) => { ledgers.push(ledger); return { ok: false, reason: 'over_size_band' } },
+    inspectCandidate: async () => ({ verification: { verdict: 'contradicted' } }) })
+  assert.equal(walk.ok, false)
+  assert.equal(ledgers[0]?.fallbackLanguageOversize, false, 'an English full-pool pick keeps the walk re-picks shut too')
+  ledgers.length = 0
+  await selectVerifiedRelease({ items: [raw, other], initialResult: rawPick, settings,
+    picker: async (pool, target, s, ledger) => { ledgers.push(ledger); return { ok: false, reason: 'over_size_band' } },
+    inspectCandidate: async () => ({ verification: { verdict: 'contradicted' } }) })
+  assert.equal(ledgers[0]?.fallbackLanguageOversize, undefined, 'without fullPoolResult, initialResult stays the reference')
+})
+
 await ok('NZB delivery: an NZB with no nyaa source and a torrent pick pass through unasked', async () => {
   const { n3, t3, t1 } = nzbPool
   const { asked, check } = countingExistence({})
@@ -598,6 +654,7 @@ await ok('AutoGrab screens an NZB pick before enqueueing it, then walks a torren
   assert.ok(screen > 0 && screen < walk && walk < enqueue, 'screen, then verified walk, then enqueue')
   assert.match(source.slice(screen, walk), /screened\.reason === 'existence_unconfirmed' \? 'nyaa_existence_unconfirmed' : 'nyaa_deleted'/)
   assert.match(source.slice(walk, enqueue), /initialResult: walkInitial/)
+  assert.match(source.slice(walk, enqueue), /fullPoolResult: result,/, 'the walk language reference is the full-pool pick')
 })
 
 await ok('benchmark parity: the strict profile has no Usenet, so no NZB is ever delivered there, and the report refuses one', async () => {
@@ -652,10 +709,11 @@ const TORZNAB_NZB = `<?xml version="1.0" encoding="utf-8"?><rss version="2.0" xm
 <item><title>[Erai-raws] Fresh Show - 10 [1080p]</title><link>https://animetosho.net/view/614755</link><enclosure url="https://feed.animetosho.net/nzb/614755" type="application/x-nzb" length="814428979"/><source url="https://nyaa.si/view/2120008">Nyaa.si</source><pubDate>Tue, 09 Jun 2026 21:03:37 +0000</pubDate><guid isPermaLink="true">https://animetosho.net/view/614755</guid><torznab:attr name="size" value="814428979"/><torznab:attr name="seeders" value="0"/><torznab:attr name="infohash" value="${HASH_C}"/><torznab:attr name="magneturl" value="magnet:?xt=urn:btih:${HASH_C}&amp;dn=x"/><torznab:attr name="nzburl" value="https://feed.animetosho.net/nzb/614755"/></item>
 <item><title>[Shibe] Old Show - 001-220 [DVD]</title><link>https://animetosho.net/view/409347</link><enclosure url="https://storage.animetosho.net/legacy_tosho/storage/torrents/c49/b8e4.torrent?filename=x.torrent" type="application/x-bittorrent" length="100"/><enclosure url="https://feed.animetosho.net/nzb/409347" type="application/x-nzb" length="100"/><source url="https://nyaa.si/view/1500000">Nyaa.si</source><guid isPermaLink="true">https://animetosho.net/view/409347</guid><torznab:attr name="infohash" value="${HASH_D}"/></item>
 <item><title>Usenet Only - 01</title><link>https://animetosho.net/view/77</link><enclosure url="https://feed.animetosho.net/nzb/77" type="application/x-nzb" length="100"/><guid isPermaLink="true">https://animetosho.net/view/77</guid></item>
+<item><title>Usenet From Nyaa - 02</title><link>https://animetosho.net/view/78</link><enclosure url="https://feed.animetosho.net/nzb/78" type="application/x-nzb" length="100"/><source url="https://nyaa.si/view/1999999">Nyaa.si</source><guid isPermaLink="true">https://animetosho.net/view/78</guid></item>
 </channel></rss>`
 
 await ok('Torznab enclosures: only a bittorrent enclosure is a torrent link; NZBs become nzbUrl and NZB rows', async () => {
-  const [nzbOnly, both, usenet] = parseAnimetoshoTorznab(TORZNAB_NZB)
+  const [nzbOnly, both, usenet, usenetFromNyaa] = parseAnimetoshoTorznab(TORZNAB_NZB)
   assert.equal(nzbOnly.kind, 'torrent', 'an infohash without a stored torrent file is still a torrent')
   assert.equal(nzbOnly.link, `magnet:?xt=urn:btih:${HASH_C}&dn=x`, 'the NZB is never the torrent link')
   assert.equal(nzbOnly.nzbUrl, 'https://feed.animetosho.net/nzb/614755')
@@ -666,9 +724,17 @@ await ok('Torznab enclosures: only a bittorrent enclosure is a torrent link; NZB
   assert.equal(usenet.link, 'https://feed.animetosho.net/nzb/77')
   assert.equal(usenet.guid, 'nzb:77')
   assert.equal(usenet.nyaaUrl, undefined)
+  assert.equal(usenet.sourceNyaaUrl, undefined, 'no <source>, no listing to ask about')
+  assert.equal(existence.nyaaExistenceIdentity(usenet), null)
+  assert.equal(usenetFromNyaa.kind, 'nzb')
+  assert.equal(usenetFromNyaa.nyaaUrl, undefined, 'an NZB-only row is not the nyaa torrent')
+  assert.equal(cache.nyaaIdentity(usenetFromNyaa), null)
+  assert.equal(usenetFromNyaa.sourceNyaaUrl, 'https://nyaa.si/view/1999999', 'but its nyaa source rides along for the deletion check')
+  assert.equal(existence.nyaaExistenceIdentity(usenetFromNyaa).viewUrl, 'https://nyaa.si/view/1999999')
   const rows = withNzbVariants(parseAnimetoshoTorznab(TORZNAB_NZB))
   assert.deepEqual(rows.map(row => `${row.kind}:${row.guid}`),
-    ['torrent:614755', 'nzb:nzb:614755', 'torrent:409347', 'nzb:nzb:409347', 'nzb:nzb:77'])
+    ['torrent:614755', 'nzb:nzb:614755', 'torrent:409347', 'nzb:nzb:409347', 'nzb:nzb:77', 'nzb:nzb:78'])
+  assert.equal(existence.nyaaExistenceIdentity(rows.at(-1)).viewUrl, 'https://nyaa.si/view/1999999', 'withNzbVariants keeps it')
   assert.ok(rows.filter(row => row.kind === 'nzb').every(row => row.nyaaUrl === undefined && /\/nzb\/\d+$/.test(row.link)))
   // The JSON API names the same release's NZB identically, so the two routes merge.
   const json = withNzbVariants([mapAnimetoshoRow({ id: 614755, title: '[Erai-raws] Fresh Show - 10 [1080p]', info_hash: HASH_C,

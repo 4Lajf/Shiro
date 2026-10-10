@@ -250,6 +250,36 @@ const removedSearchHost = request => Object.entries(REMOVED_SEARCH_HOSTS).find((
   request?.host === host || request?.transportMethod === removed.transportMethod)?.[0] || null
 const hostRemovedFromTransport = (host, version) =>
   Object.hasOwn(REMOVED_SEARCH_HOSTS, host) && !REMOVED_SEARCH_HOSTS[host].recordedBy.has(version)
+/** Any `animetosho.org` host: the frozen archive (`animetosho.org/feed/json`, earlier `feed.animetosho.org/json`). */
+const isAnimetoshoArchiveUrl = rawUrl => {
+  try {
+    const host = new URL(String(rawUrl)).hostname.toLowerCase()
+    return host === 'animetosho.org' || host.endsWith('.animetosho.org')
+  } catch {
+    return false
+  }
+}
+/**
+ * Search routes removed from a host the app still asks, with the transports that still asked
+ * them. Like REMOVED_SEARCH_HOSTS, a trace recorded by one of those replays as recorded and
+ * is named in the diagnostics; a later trace naming the route is already refused by the
+ * route rules (`transport_animetosho_url_invalid`, `transport_skip_reason_invalid`).
+ *
+ * The `.org` archive went in transport v9. Its rows carried host `animetosho` and merged by
+ * hash with Anime Tosho NEW's, and the transport keeps response digests, not content, so a
+ * delivered release cannot be traced to the archive's answer alone: a row that asked the
+ * archive and delivered an Anime Tosho release (`selectionHost`) is listed as one the archive
+ * may have supplied. A year-gate skip asked nothing and added nothing, so it is not counted.
+ */
+const REMOVED_SEARCH_ROUTES = Object.freeze({
+  animetosho_archive: {
+    recordedBy: new Set([LEGACY_STRICT_AUTOGRAB_TRANSPORT_VERSION]),
+    selectionHost: 'animetosho',
+    /** @param {any} request */
+    matches: request => request?.transportMethod === 'searchAnimetosho' && !request?.skipped &&
+      (request?.request?.payload?.route === 'archive' || isAnimetoshoArchiveUrl(request?.url))
+  }
+})
 /** Source-health rules per transport: v2 (transport v9 and v10) adds breaker skips and cache recoveries. */
 const LEGACY_STRICT_SOURCE_HEALTH_VERSION = 'strict-search-source-health-v1'
 const STRICT_SOURCE_HEALTH_VERSION = 'strict-search-source-health-v2'
@@ -1726,7 +1756,13 @@ const summary = {
     // They replay as recorded, but the current app could not reproduce what that host added:
     // `legacyRemovedHostIds` asked it, `legacyRemovedHostSelectionIds` delivered its release.
     legacyRemovedHostIds: [],
-    legacyRemovedHostSelectionIds: []
+    legacyRemovedHostSelectionIds: [],
+    // Rows recorded while a since-removed search route (REMOVED_SEARCH_ROUTES: the `.org`
+    // archive) was still asked. `legacyRemovedRouteIds` asked it; the transport kept no
+    // response content, so `legacyRemovedRouteSelectionIds` lists those that delivered a
+    // release from the route's host, which the route may have supplied.
+    legacyRemovedRouteIds: [],
+    legacyRemovedRouteSelectionIds: []
   },
   integrity: {
     invalidLibraryEntryIndexes: invalidLibraryEntries,
@@ -2345,6 +2381,20 @@ function legacyRemovedHostUse (row) {
   const selectedHost = String(row?.productionSelection?.selected?.host || '').trim().toLowerCase()
   const selected = row?.productionSelection?.ok === true && recorded(selectedHost)
   return { asked: asked || selected, selected }
+}
+
+/**
+ * Whether a row's recorded run asked a since-removed search route (REMOVED_SEARCH_ROUTES), and
+ * whether it then delivered a release from that route's host, which the route may have supplied.
+ */
+function legacyRemovedRouteUse (row) {
+  const trace = row?.strictReplay?.transport
+  const requests = Array.isArray(trace?.requests) ? trace.requests : []
+  const used = Object.values(REMOVED_SEARCH_ROUTES)
+    .filter(route => route.recordedBy.has(trace?.version) && requests.some(request => route.matches(request)))
+  const selectedHost = String(row?.productionSelection?.selected?.host || '').trim().toLowerCase()
+  const selected = row?.productionSelection?.ok === true && used.some(route => route.selectionHost === selectedHost)
+  return { asked: used.length > 0, selected }
 }
 
 /** Independently rebuild the transport's search-health receipt before using a row in rates. */
@@ -5351,6 +5401,9 @@ for (const entry of reportEntries) {
   const legacyRemovedHosts = legacyRemovedHostUse(row)
   if (legacyRemovedHosts.asked) summary.diagnostics.legacyRemovedHostIds.push(id)
   if (legacyRemovedHosts.selected) summary.diagnostics.legacyRemovedHostSelectionIds.push(id)
+  const legacyRemovedRoutes = legacyRemovedRouteUse(row)
+  if (legacyRemovedRoutes.asked) summary.diagnostics.legacyRemovedRouteIds.push(id)
+  if (legacyRemovedRoutes.selected) summary.diagnostics.legacyRemovedRouteSelectionIds.push(id)
   const sourceFailureDeclared = row.status === 'unproven_source_failure'
   const deliveryHealth = await sourceDeliveryHealth(sourceHealthReplay.sourceHealth, row.productionSelection,
     { torrentPayload: udpTorrentPayload(args.dir, row.productionSelection?.selectedFileVerification) })
@@ -6047,6 +6100,11 @@ line('runtime placement diagnostics', summary.counts.selectedRuntimeFileMappingU
 if (summary.diagnostics.legacyRemovedHostIds.length) {
   // Legacy corpora only: recorded while Tokyo Toshokan was still a source.
   line('legacy removed-host rows', `${summary.diagnostics.legacyRemovedHostIds.length} asked · ${summary.diagnostics.legacyRemovedHostSelectionIds.length} delivered its release`)
+}
+if (summary.diagnostics.legacyRemovedRouteIds.length) {
+  // Legacy corpora only: recorded while the `.org` archive was still asked. Its share of a
+  // delivered Anime Tosho release is not recorded, so those rows are counted as possible.
+  line('legacy removed-route rows (.org archive)', `${summary.diagnostics.legacyRemovedRouteIds.length} asked · ${summary.diagnostics.legacyRemovedRouteSelectionIds.length} delivered an Anime Tosho release it may have supplied`)
 }
 line('unsafe torrent manifests', summary.counts.selectedTorrentSafetyRejected)
 line('unproven operational finality', summary.counts.selectedOperationalFinalityUnproven)

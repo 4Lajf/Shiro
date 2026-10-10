@@ -4913,7 +4913,45 @@ const archiveUrl = reportFileProof(({ row }) => {
   Object.assign(row.strictReplay.transport.requests[0], { host: 'animetosho', transportMethod: 'searchAnimetosho',
     url: 'https://animetosho.org/feed/json?aid=3', request: { payload: { route: 'archive', aid: 3 }, options: { deadlineAt: Date.parse('2026-09-01T00:00:10.000Z') } } })
 }, v9Base)
-check('transport v9: the removed .org archive route is refused', replayIssuesOf(archiveUrl).includes('transport_animetosho_url_invalid'))
+check('transport v9: the removed .org archive route is refused', replayIssuesOf(archiveUrl).includes('transport_animetosho_url_invalid') &&
+  archiveUrl.diagnostics.legacyRemovedRouteIds.length === 0)
+// Transport v8 still asked the `.org` archive: the row replays as recorded and is named as
+// legacy, since the current app can no longer reproduce what the archive added.
+{
+  const v8Opts = { verifiedDelivery: true, seederProfile: true, v8Profile: true }
+  // A cloned nyaa record with the archive route; Anime Tosho searches carry the host deadline.
+  const appendArchive = (transport, url = 'https://animetosho.org/feed/json?aid=3', payload = { route: 'archive', aid: 3 }) => {
+    const record = appendSearchRequest(transport, { host: 'animetosho', transportMethod: 'searchAnimetosho', url })
+    const deadlineAt = Date.parse(record.attempts[0].startedAt) + 15_000
+    record.request = { ...record.request, payload, options: { ...record.request?.options, deadlineAt } }
+    return record
+  }
+  const v8Archive = reportFileProof(({ row }) => { appendArchive(row.strictReplay.transport) }, v8Opts)
+  if (v8Archive.counts.certifiedSelections !== 1) console.log('v8 archive diagnostics:', JSON.stringify(v8Archive.integrity))
+  check('a v8 row that asked the .org archive replays as recorded and is named as legacy',
+    v8Archive.counts.certifiedSelections === 1 &&
+    JSON.stringify(v8Archive.diagnostics.legacyRemovedRouteIds) === '[1]' &&
+    v8Archive.diagnostics.legacyRemovedRouteSelectionIds.length === 0 &&
+    v8Archive.diagnostics.legacyRemovedHostIds.length === 0)
+  const v8ArchiveByUrl = reportFileProof(({ row }) => {
+    appendArchive(row.strictReplay.transport, 'https://feed.animetosho.org/json?eid=7', { eid: 7 })
+  }, v8Opts)
+  check('a v8 archive request is recognised by its animetosho.org URL alone',
+    JSON.stringify(v8ArchiveByUrl.diagnostics.legacyRemovedRouteIds) === '[1]')
+  const v8ArchiveDelivered = reportFileProof(({ row }) => {
+    appendArchive(row.strictReplay.transport)
+    row.productionSelection.selected.host = 'animetosho'
+  }, v8Opts)
+  check('a v8 row that asked the archive and delivered an Anime Tosho release is listed as possibly archive-supplied',
+    JSON.stringify(v8ArchiveDelivered.diagnostics.legacyRemovedRouteSelectionIds) === '[1]')
+  const v8YearGate = reportFileProof(({ row }) => {
+    appendSearchRequest(row.strictReplay.transport, breakerSkip({ skipped: 'archive_year_gate', retryPolicy: undefined,
+      request: { payload: { title: 'Example', archive: true }, options: {} } }))
+  }, v8Opts)
+  check('a v8 archive year-gate skip asked nothing and is not named', v8YearGate.diagnostics.legacyRemovedRouteIds.length === 0)
+  check('a v8 row without an archive request is not named',
+    reportFileProof(null, v8Opts).diagnostics.legacyRemovedRouteIds.length === 0)
+}
 
 // An unconfirmed later candidate refuses only itself: the earlier confirmed, files-verified
 // candidate (swarm unmeasured) is delivered, and the walk stops there (no re-pick).

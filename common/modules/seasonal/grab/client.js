@@ -562,6 +562,8 @@ async function processTargetBody (target, settings, opts, stats) {
       target: activeTarget,
       settings,
       initialResult: walkInitial,
+      // The full-pool pick: after the NZB screen, walkInitial is a narrowed re-pick.
+      fullPoolResult: result,
       ledger: deliveryLedger,
       confirmExists,
       inspectCandidate: async (item, pick) => {
