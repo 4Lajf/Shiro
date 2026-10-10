@@ -66,6 +66,10 @@ const STRICT_SCOPE = 'episode_one_catalog_stress_replay_v1'
 const STRICT_POLICY_PROFILE = 'all_content_serial_picker_v1'
 const STRICT_REPLAY_VERSION = 'strict-autograb-replay-v8'
 const STRICT_TRANSPORT_VERSION = 'strict-autograb-transport-v8'
+// Profile v9 (deletion safety) is recorded with transport v9; every older profile with v8.
+const V9_PROFILE = 'all_content_verified_selection_v9'
+const V9_TRANSPORT_VERSION = 'strict-autograb-transport-v9'
+const transportVersionFor = profileVersion => profileVersion === V9_PROFILE ? V9_TRANSPORT_VERSION : STRICT_TRANSPORT_VERSION
 const STRICT_SOURCE_HEALTH_VERSION = 'strict-search-source-health-v1'
 const STRICT_RUNTIME_INPUTS_VERSION = 'strict_runtime_inputs_v2'
 const STRICT_RUNTIME_INPUT_MAX_RESPONSE_BYTES = 12 * 1024 * 1024
@@ -188,7 +192,7 @@ function strictRunManifest (libraryPath, policy = strictPolicy(), runtimeClock =
     scope: STRICT_SCOPE,
     strictAutograbProfileVersion: policy.profileVersion,
     strictAutograbReplayVersion: STRICT_REPLAY_VERSION,
-    strictAutograbTransportVersion: STRICT_TRANSPORT_VERSION,
+    strictAutograbTransportVersion: transportVersionFor(policy.profileVersion),
     strictAutograbDeliveryScope: 'fresh_isolated_streamed_stage_v1',
     strictAutograbPolicy: policy,
     runtimeClock,
@@ -254,7 +258,7 @@ function strictReplay (selection, candidatePool) {
       skips: selection.skips
     },
     transport: {
-      version: STRICT_TRANSPORT_VERSION,
+      version: transportVersionFor(selection?.policy),
       runId: 'selftest-1',
       startedAt,
       endedAt,
@@ -1547,7 +1551,82 @@ function syncOversizeEvidence (pick) {
   }
 }
 
+/**
+ * The deletion-safety receipt production records for one candidate (nyaaExistence.js), built
+ * here from the candidate's own nyaa view id so the report's replay is checked, not echoed.
+ * @param {any} candidate strict picker input
+ * @param {number | null} status
+ */
+function existenceReceiptFor (candidate, status, error = null) {
+  const id = Number(/^https:\/\/nyaa\.si\/view\/(\d+)$/.exec(String(candidate?.guid || ''))?.[1])
+  if (!Number.isSafeInteger(id) || id <= 0) return null
+  return {
+    version: 'nyaa-existence-v1',
+    domain: 'nyaa.si',
+    nyaaId: id,
+    url: `https://nyaa.si/view/${id}`,
+    status,
+    verdict: status === 200 ? 'exists' : status === 404 || status === 410 ? 'deleted' : 'unknown',
+    error,
+    checkedAt: '2026-09-01T00:00:03.000Z'
+  }
+}
+
+/**
+ * Turn a v8-shaped verified-delivery fixture into the v9 ledger: transport v9 on every
+ * post-cascade receipt, an existence receipt on every attempt, and optionally the gate's own
+ * outcomes (`opts.existence`: 'deleted' refuses the only candidate, 'unconfirmed' ends the walk).
+ */
+function applyV9Existence (selection, initialSelection, opts) {
+  const retarget = record => {
+    if (record?.postCascadeTransport) record.postCascadeTransport.strictTransportVersion = V9_TRANSPORT_VERSION
+  }
+  retarget(selection.selectedFileVerification)
+  const ledger = selection.deliverySelection
+  for (const attempt of ledger.attempts) {
+    retarget(attempt.selectedFileVerification)
+    attempt.nyaaExistence = existenceReceiptFor(attempt.selected.strictCandidateInput, 200)
+  }
+  if (!opts.existence) return initialSelection
+  const first = ledger.attempts[0]
+  const outcome = opts.existence === 'deleted'
+    ? { status: 404, error: null, decision: 'rejected', reason: 'deleted_on_nyaa', walk: 'candidate_pool_exhausted' }
+    : { status: null, error: 'fetch failed', decision: 'unproven', reason: 'existence_unconfirmed', walk: 'existence_unconfirmed' }
+  first.nyaaExistence = existenceReceiptFor(first.selected.strictCandidateInput, outcome.status, outcome.error)
+  first.decision = outcome.decision
+  first.reason = outcome.reason
+  first.selectedFileVerification = {}
+  ledger.attempts = [first]
+  ledger.finalAttemptIndex = null
+  ledger.reason = outcome.walk
+  ledger.continuationReason = null
+  ledger.terminalPick = null
+  const initial = { ...selection, ok: true, reason: null }
+  Object.assign(selection, { ok: false, reason: outcome.walk, selected: structuredClone(first.selected),
+    selectedCandidateIndex: first.selectedCandidateIndex, pick: structuredClone(first.pick), selectedFileVerification: {} })
+  return initial
+}
+
+/**
+ * A v9 trace whose first nyaa.si search failed and NyaaCacheV2 answered the same query.
+ * `mode` 'bound' records it as production does; 'other_query' asks the cache something else.
+ */
+function recoverFirstSearchByCache (transport, mode) {
+  const origin = transport.requests[0]
+  const fallback = structuredClone(origin)
+  Object.assign(origin, { status: 503, ok: false, error: 'HTTP 503', parsedItemCount: 0 })
+  Object.assign(origin.attempts[0], { status: 503, ok: false, error: 'HTTP 503', retryable: true })
+  fallback.id = transport.requests.length + 1
+  fallback.url = `https://cache.animetosho.net/nyaasi/?page=rss&c=1_2&q=${mode === 'other_query' ? 'Elsewhere' : 'Example'}`
+  fallback.request = { payload: { query: 'Example', route: 'nyaa_cache_fallback', fallbackFor: origin.id }, options: {} }
+  origin.recoveredBy = fallback.id
+  transport.requests.push(fallback)
+  transport.sourceHealth = strictSearchSourceHealth(transport)
+}
+
 function reportFileProof (tamper, opts = {}) {
+  // v9 is v8's walk plus the deletion gate: every v8 fixture path applies to it.
+  if (opts.v9Profile) opts = { ...opts, v8Profile: true }
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'shiru-benchmark-file-proof-'))
   try {
     const runtimeExtra = opts.runtimeExtraTarget || opts.runtimeOwnershipExtraTarget
@@ -1660,7 +1739,7 @@ function reportFileProof (tamper, opts = {}) {
         : opts.catalogMovie ? '[Group] Your Name. (Dual Audio) (BD 1080p) | Kimi no Na wa. (v2)'
           : opts.sourceCatalog ? '[Group] Arbor S02E01 [1080p]' : '[Group] Example Saga S02E01 [1080p]',
       infoHash,
-      guid: opts.catalogMovie ? 'https://nyaa.si/view/1426521' : infoHash,
+      guid: opts.catalogMovie ? 'https://nyaa.si/view/1426521' : opts.nyaaGuid ? 'https://nyaa.si/view/4242' : infoHash,
       link: 'https://example.test/download/1.torrent',
       host: 'nyaa',
       group: 'Group',
@@ -1880,11 +1959,11 @@ function reportFileProof (tamper, opts = {}) {
         guid: 'https://nyaa.si/view/998', link: 'https://nyaa.si/download/998.torrent', size: 3_600_000_000,
         seeders: opts.oversizeNearPeer })
     }
-    const policy = strictPolicy(opts.v8Profile ? 'all_content_verified_selection_v8' : opts.v7Profile ? 'all_content_verified_selection_v7' : opts.v6Profile ? 'all_content_verified_selection_v6' : opts.v5Profile ? 'all_content_verified_selection_v5' : opts.seederProfile ? 'all_content_verified_selection_v4' : opts.verifiedDelivery ? opts.verifiedSix ? 'all_content_verified_selection_v3' : 'all_content_verified_selection_v2' : STRICT_POLICY_PROFILE)
+    const policy = strictPolicy(opts.v9Profile ? V9_PROFILE : opts.v8Profile ? 'all_content_verified_selection_v8' : opts.v7Profile ? 'all_content_verified_selection_v7' : opts.v6Profile ? 'all_content_verified_selection_v6' : opts.v5Profile ? 'all_content_verified_selection_v5' : opts.seederProfile ? 'all_content_verified_selection_v4' : opts.verifiedDelivery ? opts.verifiedSix ? 'all_content_verified_selection_v3' : 'all_content_verified_selection_v2' : STRICT_POLICY_PROFILE)
     if (opts.verifiedDelivery) {
       selection.policy = policy.profileVersion
       selection.deliverySelection = {
-        version: opts.v8Profile ? 'verified-selection-v7' : opts.v7Profile ? 'verified-selection-v6' : opts.v6Profile ? 'verified-selection-v5' : opts.v5Profile ? 'verified-selection-v4' : opts.seederProfile ? 'verified-selection-v3' : opts.verifiedSix ? 'verified-selection-v2' : 'verified-selection-v1', initialSelectedCandidateIndex: 0,
+        version: opts.v9Profile ? 'verified-selection-v8' : opts.v8Profile ? 'verified-selection-v7' : opts.v7Profile ? 'verified-selection-v6' : opts.v6Profile ? 'verified-selection-v5' : opts.v5Profile ? 'verified-selection-v4' : opts.seederProfile ? 'verified-selection-v3' : opts.verifiedSix ? 'verified-selection-v2' : 'verified-selection-v1', initialSelectedCandidateIndex: 0,
         attempts: [{ selected: structuredClone(selected), selectedCandidateIndex: 0, pick: structuredClone(selection.pick),
           skips: structuredClone(selection.skips), selectedFileVerification: structuredClone(fileRecord), decision: 'accepted', reason: 'verified_delivery' }],
         finalAttemptIndex: 0, reason: 'verified_delivery'
@@ -2249,6 +2328,7 @@ function reportFileProof (tamper, opts = {}) {
     }
     for (const pick of [selection.pick, initialSelection?.pick, selection.deliverySelection?.terminalPick,
       ...(selection.deliverySelection?.attempts || []).map(attempt => attempt.pick)]) syncOversizeEvidence(pick)
+    if (opts.v9Profile) initialSelection = applyV9Existence(selection, initialSelection, opts)
     const row = {
       id: 1,
       benchmarkScope: STRICT_SCOPE,
@@ -2322,6 +2402,8 @@ function reportFileProof (tamper, opts = {}) {
       manifest.fingerprint = sha256(JSON.stringify(immutable))
     }
     row.runManifestFingerprint = manifest.fingerprint
+    if (opts.v9Profile && opts.existence === 'unconfirmed') row.status = opts.existenceStatus ?? 'unproven_source_failure'
+    if (opts.v9Profile && opts.cacheRecovered) recoverFirstSearchByCache(row.strictReplay.transport, opts.cacheRecovered)
     attachStrictRuntimeArtifacts(row, dir, manifest)
     if (tamper) tamper({ row, dir, manifest, library })
     fs.writeFileSync(path.join(dir, 'probe-1.json'), opts.probeText ?? JSON.stringify(row, null, 2))
@@ -4598,6 +4680,84 @@ for (const [label, mutate] of [
   ['continuing after a verified first attempt', selection => { selection.deliverySelection.attempts.push(structuredClone(selection.deliverySelection.attempts[0])) }],
   ['the historical receipt version under the new profile', selection => { selection.deliverySelection.version = 'verified-selection-v1' }]
 ]) check(`six-attempt profile refuses ${label}`, reportFileProof(({ row }) => mutate(row.productionSelection), { verifiedDelivery: true, verifiedSix: true }).counts.certifiedSelections === 0)
+
+// Deletion safety (profile v9, verified-selection-v8) and transport v9's search routes.
+const v9Base = { verifiedDelivery: true, seederProfile: true, v9Profile: true, nyaaGuid: true }
+const replayIssuesOf = report => JSON.stringify({ ...report.integrity.strictPickerReplayIssues, ...report.integrity.strictReplayIssues })
+const v9Ok = reportFileProof(null, v9Base)
+if (v9Ok.counts.certifiedSelections !== 1) console.log('v9 diagnostics:', JSON.stringify(v9Ok.integrity))
+check('v9 profile certifies a delivery whose nyaa existence receipt confirms the torrent', v9Ok.counts.certifiedSelections === 1)
+check('v9 profile certifies a candidate without a nyaa identity, whose receipt is null',
+  reportFileProof(null, { verifiedDelivery: true, seederProfile: true, v9Profile: true }).counts.certifiedSelections === 1)
+for (const [label, mutate, issue] of [
+  ['a missing existence receipt', attempt => { delete attempt.nyaaExistence }, 'delivery_existence_receipt_missing'],
+  ['a 404 relabelled as existing', attempt => { attempt.nyaaExistence.status = 404 }, 'delivery_nyaa_existence_receipt_verdict_mismatch'],
+  ['a receipt for another torrent', attempt => { attempt.nyaaExistence.nyaaId = 1; attempt.nyaaExistence.url = 'https://nyaa.si/view/1' },
+    'delivery_nyaa_existence_receipt_identity_mismatch'],
+  ['an unexpected receipt field', attempt => { attempt.nyaaExistence.note = 'x' }, 'delivery_nyaa_existence_receipt_invalid'],
+  ['a null receipt for a nyaa torrent', attempt => { attempt.nyaaExistence = null }, 'delivery_nyaa_existence_receipt_missing']
+]) {
+  const report = reportFileProof(({ row }) => mutate(row.productionSelection.deliverySelection.attempts[0]), v9Base)
+  check(`v9 profile refuses ${label}`, report.counts.certifiedSelections === 0 && replayIssuesOf(report).includes(issue))
+}
+const v8WithReceipt = reportFileProof(({ row }) => { row.productionSelection.deliverySelection.attempts[0].nyaaExistence = null },
+  { verifiedDelivery: true, seederProfile: true, v8Profile: true })
+check('v8 profile refuses an existence receipt it never recorded',
+  v8WithReceipt.counts.certifiedSelections === 0 && replayIssuesOf(v8WithReceipt).includes('delivery_existence_receipt_unexpected'))
+const v9OldTransport = reportFileProof(({ row }) => { row.strictReplay.transport.version = STRICT_TRANSPORT_VERSION }, v9Base)
+check('v9 profile refuses a trace recorded by the v8 transport',
+  v9OldTransport.counts.certifiedSelections === 0 && replayIssuesOf(v9OldTransport).includes('transport_version_invalid'))
+
+const deleted = reportFileProof(null, { ...v9Base, existence: 'deleted' })
+if (deleted.counts.noSelection !== 1) console.log('v9 deleted diagnostics:', JSON.stringify(deleted.integrity))
+check('v9 profile replays a torrent nyaa deleted as refused, never inspected, leaving the pool exhausted',
+  deleted.counts.noSelection === 1 && deleted.counts.selected === 0 && deleted.integrity.strictPickerReplayMismatchIds.length === 0)
+const deletedInspected = reportFileProof(({ row }) => {
+  row.productionSelection.deliverySelection.attempts[0].selectedFileVerification = { fetchReason: 'forged' }
+}, { ...v9Base, existence: 'deleted' })
+check('v9 profile refuses a deleted torrent that was inspected anyway',
+  replayIssuesOf(deletedInspected).includes('delivery_existence_gate_inspected'))
+const deletedRelabelled = reportFileProof(({ row }) => {
+  row.productionSelection.deliverySelection.attempts[0].nyaaExistence.status = 200
+  row.productionSelection.deliverySelection.attempts[0].nyaaExistence.verdict = 'exists'
+}, { ...v9Base, existence: 'deleted' })
+check('v9 profile refuses a refusal whose receipt says the torrent exists',
+  deletedRelabelled.integrity.strictPickerReplayMismatchIds.includes(1))
+
+const unconfirmed = reportFileProof(null, { ...v9Base, existence: 'unconfirmed' })
+if (unconfirmed.counts.unprovenSourceFailures !== 1) console.log('v9 unconfirmed diagnostics:', JSON.stringify(unconfirmed.integrity))
+check('v9 profile files an unconfirmed existence check as a retryable source hole, not a miss',
+  unconfirmed.counts.unprovenSourceFailures === 1 && unconfirmed.counts.noSelection === 0 &&
+  unconfirmed.counts.eligible === 0 && unconfirmed.strictReady === false &&
+  unconfirmed.integrity.strictPickerReplayMismatchIds.length === 0 && unconfirmed.integrity.sourceHealthMismatchIds.length === 0)
+const unconfirmedMiss = reportFileProof(null, { ...v9Base, existence: 'unconfirmed', existenceStatus: 'ok' })
+check('v9 profile refuses an unconfirmed existence check filed as a miss',
+  unconfirmedMiss.counts.noSelection === 0 && unconfirmedMiss.integrity.selectionReplayMismatchIds.includes(1))
+const unconfirmedContinued = reportFileProof(({ row }) => {
+  row.productionSelection.deliverySelection.reason = 'candidate_pool_exhausted'
+}, { ...v9Base, existence: 'unconfirmed', existenceStatus: 'ok' })
+check('v9 profile refuses a walk that claims to continue past an unconfirmed candidate',
+  replayIssuesOf(unconfirmedContinued).includes('delivery_reason_mismatch'))
+
+const recovered = reportFileProof(null, { ...v9Base, cacheRecovered: 'bound' })
+if (recovered.counts.certifiedSelections !== 1) console.log('v9 cache-recovery diagnostics:', JSON.stringify(recovered.integrity))
+check('transport v9: a failed nyaa.si search answered by its NyaaCacheV2 fallback is healthy evidence',
+  recovered.counts.certifiedSelections === 1)
+const strayCache = reportFileProof(null, { ...v9Base, cacheRecovered: 'other_query' })
+check('transport v9: a cache request for another query is not a fallback',
+  strayCache.counts.certifiedSelections === 0 && /transport_nyaa_(?:cache_fallback_unbound|recovery_invalid)/.test(replayIssuesOf(strayCache)))
+const forgedRecovery = reportFileProof(({ row }) => { row.strictReplay.transport.requests[0].recoveredBy = 2 }, { ...v9Base, cacheRecovered: 'bound' })
+check('transport v9: a recovery naming a non-cache request is refused', forgedRecovery.counts.certifiedSelections === 0)
+const cacheFirst = reportFileProof(({ row }) => {
+  row.strictReplay.transport.requests[0].url = 'https://cache.animetosho.net/nyaasi/?page=rss&c=1_2&q=Example'
+}, v9Base)
+check('transport v9: the cache is never the primary search',
+  cacheFirst.counts.certifiedSelections === 0 && replayIssuesOf(cacheFirst).includes('transport_nyaa_cache_fallback_unbound'))
+const archiveUrl = reportFileProof(({ row }) => {
+  Object.assign(row.strictReplay.transport.requests[0], { host: 'animetosho', transportMethod: 'searchAnimetosho',
+    url: 'https://animetosho.org/feed/json?aid=3', request: { payload: { route: 'archive', aid: 3 }, options: { deadlineAt: Date.parse('2026-09-01T00:00:10.000Z') } } })
+}, v9Base)
+check('transport v9: the removed .org archive route is refused', replayIssuesOf(archiveUrl).includes('transport_animetosho_url_invalid'))
 
 checkSeederProfileEvidence()
 checkMetadataLedgerEvidence()

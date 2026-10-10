@@ -112,7 +112,6 @@ import {
   mapAnimetoshoRow,
   withNzbVariants,
   animetoshoTrustLevel,
-  archiveWorthAsking,
   dominantAid
 } from '../../../../electron/src/main/seasonal/animetoshoParse.js'
 import { countOnDiskEpisodes, countBehindDisk, localDiskKey } from './localDisk.js'
@@ -2278,22 +2277,14 @@ ok('a stale section tag never survives a re-arrangement', () => {
   assert.notEqual(rows[0].ladderSection, 'recent')
 })
 
-ok('the .org archive is asked only for shows old enough to be in it', () => {
-  // Measured on uncapped queries — a capped comparison measures which 75-row *slice* each
-  // index returned, not which catalogue is larger. `.org` added rows for every sampled show
-  // through 2019 and none at all from 2020 on, so it stopped ingesting around then.
-  assert.equal(archiveWorthAsking(1998), true)
-  assert.equal(archiveWorthAsking(2006), true)
-  assert.equal(archiveWorthAsking(2019), true)
-  assert.equal(archiveWorthAsking(2020), true, 'the cutoff year itself still qualifies')
-  assert.equal(archiveWorthAsking(2021), false)
-  assert.equal(archiveWorthAsking(2026), false)
-  // An unknown year asks: one wasted request costs less than releases the user never sees.
-  assert.equal(archiveWorthAsking(undefined), true)
-  assert.equal(archiveWorthAsking(null), true)
-  assert.equal(archiveWorthAsking(0), true)
-  assert.equal(archiveWorthAsking('not a year'), true)
-  assert.equal(archiveWorthAsking('2006'), true, 'settings round-trip numbers as strings')
+await okAsync('the frozen .org archive is no longer a route anywhere', async () => {
+  // Anime Tosho NEW imported the whole original archive; the extra `.org`-only rows were
+  // AniDB mis-tags. No year gate, no archive host, no archive route remain.
+  const parse = await import('../../../../electron/src/main/seasonal/animetoshoParse.js')
+  const hosts = await import('./animetoshoHosts.js')
+  assert.equal(parse.archiveWorthAsking, undefined)
+  assert.equal(parse.ORG_ARCHIVE_MAX_YEAR, undefined)
+  assert.equal(hosts.ANIMETOSHO_ARCHIVE_FEED, undefined)
 })
 
 ok('a title search is read for the anime id, not for its rows', () => {

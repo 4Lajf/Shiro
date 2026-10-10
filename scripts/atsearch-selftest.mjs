@@ -1,0 +1,522 @@
+/**
+ * Anime Tosho search sources: NyaaCacheV2 as nyaa.si's error fallback, seeder hints, the nyaa
+ * deletion check, Anime Tosho NEW's Torznab route, the removed `.org` archive and the Anime
+ * Tosho host breakers. No network: Electron's `net` and every IPC answer are scripted.
+ *
+ * Run: node --import ./scripts/shiru-node-hooks.mjs --experimental-default-type=module scripts/atsearch-selftest.mjs
+ */
+import assert from 'node:assert/strict'
+import { register } from 'node:module'
+import { readFileSync } from 'node:fs'
+
+// —— Scripted Electron `net`: each request is answered by `globalThis.__atsearchNet(url)` ——
+const electronStub = `
+import { EventEmitter } from 'node:events'
+export const requests = []
+export const net = {
+  request: (opts) => {
+    requests.push(opts.url)
+    const req = new EventEmitter()
+    req.setHeader = () => {}
+    req.abort = () => { req.aborted = true }
+    req.end = () => setImmediate(() => {
+      const answer = globalThis.__atsearchNet(opts.url)
+      if (answer.error) { req.emit('error', new Error(answer.error)); return }
+      const res = new EventEmitter()
+      res.statusCode = answer.status
+      res.headers = {}
+      req.emit('response', res)
+      setImmediate(() => { if (answer.body != null) res.emit('data', Buffer.from(answer.body)); res.emit('end') })
+    })
+    return req
+  }
+}
+export const ipcMain = { handle () {}, on () {} }
+export const app = { getPath: () => '.' }
+export default { net, ipcMain, app }
+`
+const stubUrl = 'data:text/javascript,' + encodeURIComponent(electronStub)
+register('data:text/javascript,' + encodeURIComponent(`
+export async function resolve (specifier, context, next) {
+  if (specifier === 'electron') return { shortCircuit: true, url: ${JSON.stringify(stubUrl)} }
+  return next(specifier, context)
+}`))
+globalThis.fetch = async () => { throw new Error('atsearch selftest: network disabled') }
+
+// The cascade reads `window.seasonal` once at import; install a scripted IPC surface first.
+const seasonal = { calls: [] }
+globalThis.window = globalThis
+globalThis.seasonal = seasonal
+
+const electron = await import(stubUrl)
+const cache = await import('../common/modules/seasonal/grab/nyaaCache.js')
+const existence = await import('../common/modules/seasonal/grab/nyaaExistence.js')
+const { parseAnimetoshoTorznab, animetoshoTorznabUrl } = await import('../electron/src/main/seasonal/torznabParse.js')
+const { mapAnimetoshoRow, withNzbVariants } = await import('../electron/src/main/seasonal/animetoshoParse.js')
+const { createHostCircuitBreaker, hostBreakerFailureKind } = await import('../electron/src/main/seasonal/providerHealth.js')
+const { mergeByHash } = await import('../common/modules/seasonal/grab/mergeByHash.js')
+const { pickAcceptableRelease } = await import('../common/modules/seasonal/grab/pick.js')
+const { fetchSeederScrape, seederAvailability } = await import('../common/modules/seasonal/grab/seederScrape.js')
+const { selectVerifiedRelease, IN_BAND_UNUSABLE_REASONS } = await import('../common/modules/seasonal/grab/verifiedSelection.js')
+const { deliveryWalkFailureReason, reasonInfo } = await import('../common/modules/seasonal/grab/reasons.js')
+const { fetchHostForTest, animetoshoTorznabRequest } = await import('../common/modules/seasonal/grab/cascadeSearch.js')
+const { createStrictAutoGrabTransport } = await import('../.local/scripts/strict-autograb-transport.mjs')
+const nyaa = await import('../electron/src/main/seasonal/nyaa.js')
+
+let passed = 0
+async function ok (name, fn) {
+  await fn()
+  passed++
+  console.log(`  ok ${name}`)
+}
+
+const HASH_A = 'a'.repeat(40)
+const HASH_B = 'b'.repeat(40)
+const rssItem = ({ title, link, guid, hash, seeders = 0, trusted = 'No' }) => `<item>
+<title>${title}</title>
+<link>${link}</link>
+<guid isPermaLink="true">${guid}</guid>
+<pubDate>Thu, 30 Apr 2026 20:46:07 -0000</pubDate>
+<nyaa:seeders>${seeders}</nyaa:seeders>
+<nyaa:leechers>0</nyaa:leechers>
+<nyaa:downloads>0</nyaa:downloads>
+<nyaa:infoHash>${hash}</nyaa:infoHash>
+<nyaa:categoryId>1_2</nyaa:categoryId>
+<nyaa:category>Anime - English-translated</nyaa:category>
+<nyaa:size>988.7 MiB</nyaa:size>
+<nyaa:comments>0</nyaa:comments>
+<nyaa:trusted>${trusted}</nyaa:trusted>
+<nyaa:remake>No</nyaa:remake>
+</item>`
+const rss = (...items) => `<?xml version="1.0" encoding="UTF-8"?>
+<rss xmlns:atom="http://www.w3.org/2005/Atom" xmlns:nyaa="https://nyaa.si/xmlns/nyaa" version="2.0">
+<channel><title>Nyaa</title><link>https://nyaa.si/</link>
+${items.join('\n')}
+</channel></rss>`
+const ORIGIN_ROW = rssItem({ title: '[Group] Boundary Show - 01 (1080p)', link: 'https://nyaa.si/download/2104724.torrent',
+  guid: 'https://nyaa.si/view/2104724', hash: HASH_A, seeders: 12 })
+const CACHE_ROW = rssItem({ title: '[Group] Boundary Show - 01 (1080p)', link: 'https://storage.animetosho.net/nyaasi_archive/201/d94.torrent',
+  guid: 'https://cache.animetosho.net/nyaasi/view/2104724', hash: HASH_A, seeders: 0 })
+
+console.log('nyaa.si primary, NyaaCacheV2 only on error')
+
+await ok('the shared router: nyaa.si rows (even none) are the answer; the cache answers only a failure', async () => {
+  let cacheAsked = 0
+  const cacheRoute = async () => { cacheAsked++; return [{ guid: 'https://cache.animetosho.net/nyaasi/view/7', seeders: 0, infoHash: HASH_A, host: 'nyaa' }] }
+  const empty = await cache.nyaaSearchWithCacheFallback({ origin: async () => [], cache: cacheRoute })
+  assert.deepEqual(empty, { items: [], via: 'nyaa', originError: null })
+  assert.equal(cacheAsked, 0, 'zero rows from nyaa.si are final — never a reason to ask the cache')
+  const failed = await cache.nyaaSearchWithCacheFallback({ origin: async () => { throw new Error('HTTP 503') }, cache: cacheRoute })
+  assert.equal(failed.via, 'nyaa_cache')
+  assert.equal(failed.items[0].guid, 'https://nyaa.si/view/7')
+  assert.equal(failed.items[0].seeders, null)
+  assert.equal(failed.items[0].seedersHint, 0)
+  const original = new Error('timeout 15000ms')
+  await assert.rejects(cache.nyaaSearchWithCacheFallback({ origin: async () => { throw original }, cache: async () => { throw new Error('cache down') } }),
+    error => error === original, 'a failed fallback rethrows nyaa.si\'s own error')
+  await assert.rejects(cache.nyaaSearchWithCacheFallback({ origin: async () => { throw original }, cache: cacheRoute, cacheAllowed: () => false }),
+    error => error === original, 'an open cache breaker leaves the nyaa.si failure standing')
+  const deadline = Object.assign(new Error('host_deadline_aborted'), { code: 'HOST_DEADLINE_ABORTED' })
+  cacheAsked = 0
+  await assert.rejects(cache.nyaaSearchWithCacheFallback({ origin: async () => { throw deadline }, cache: cacheRoute }))
+  assert.equal(cacheAsked, 0, 'nothing starts after the caller\'s own deadline')
+})
+
+await ok('Electron searchNyaa: nyaa.si answers; the cache is asked the identical query only after nyaa.si fails', async () => {
+  const answers = new Map()
+  globalThis.__atsearchNet = url => answers.get(url) || { status: 404, body: '' }
+  const originUrl = 'https://nyaa.si/?page=rss&c=1_2&f=0&q=Boundary%20Show%2001'
+  const cacheUrl = 'https://cache.animetosho.net/nyaasi/?page=rss&c=1_2&f=0&q=Boundary%20Show%2001'
+  answers.set(originUrl, { status: 200, body: rss() })
+  answers.set(cacheUrl, { status: 200, body: rss(CACHE_ROW) })
+  electron.requests.length = 0
+  assert.deepEqual(await nyaa.searchNyaa('Boundary Show 01'), [])
+  assert.deepEqual(electron.requests, [originUrl], 'an empty nyaa.si answer never reaches the cache')
+
+  const failingUrl = 'https://nyaa.si/?page=rss&c=1_2&f=0&q=Boundary%20Show%2002'
+  const failingCacheUrl = 'https://cache.animetosho.net/nyaasi/?page=rss&c=1_2&f=0&q=Boundary%20Show%2002'
+  answers.set(failingUrl, { status: 503, body: '' })
+  answers.set(failingCacheUrl, { status: 200, body: rss(CACHE_ROW) })
+  electron.requests.length = 0
+  const rows = await nyaa.searchNyaa('Boundary Show 02')
+  assert.deepEqual(electron.requests, [failingUrl, failingCacheUrl])
+  assert.equal(rows.length, 1)
+  assert.equal(rows[0].guid, 'https://nyaa.si/view/2104724', 'cache rows carry the canonical nyaa identity')
+  assert.equal(rows[0].nyaaUrl, 'https://nyaa.si/view/2104724')
+  assert.equal(rows[0].link, 'https://storage.animetosho.net/nyaasi_archive/201/d94.torrent', 'the storage .torrent stays a direct metadata URL')
+  assert.equal(rows[0].seeders, null)
+  assert.equal(rows[0].seedersHint, 0)
+  assert.equal(rows[0].discoveredVia, 'nyaa_cache')
+
+  const networkUrl = 'https://sukebei.nyaa.si/?page=rss&c=1_1&f=0&q=Boundary%20Show'
+  const sukebeiCache = 'https://cache.animetosho.net/nyaasi-sukebei/?page=rss&c=1_1&f=0&q=Boundary%20Show'
+  answers.set(networkUrl, { error: 'net::ERR_CONNECTION_RESET' })
+  answers.set(sukebeiCache, { status: 200, body: rss(CACHE_ROW.replaceAll('/nyaasi/', '/nyaasi-sukebei/')) })
+  const sukebei = await nyaa.searchNyaa('Boundary Show', { domain: 'sukebei.nyaa.si' })
+  assert.equal(sukebei[0].guid, 'https://sukebei.nyaa.si/view/2104724', 'sukebei falls back to its own mirror')
+
+  answers.set(originUrl.replace('01', '03'), { status: 200, body: rss(ORIGIN_ROW) })
+  const direct = await nyaa.searchNyaa('Boundary Show 03')
+  assert.equal(direct[0].seeders, 12, 'nyaa.si rows keep their own seeder count')
+  assert.equal(direct[0].discoveredVia, undefined)
+})
+
+await ok('Electron searchNyaa: three cache failures open its breaker, and nyaa.si failures then stand', async () => {
+  const answers = new Map()
+  globalThis.__atsearchNet = url => answers.get(url) || { status: 502, body: '' }
+  electron.requests.length = 0
+  for (const n of [11, 12, 13]) await assert.rejects(nyaa.searchNyaa(`Breaker Show ${n}`), /HTTP 502/)
+  assert.equal(electron.requests.filter(url => url.startsWith('https://cache.animetosho.net/')).length, 3)
+  electron.requests.length = 0
+  await assert.rejects(nyaa.searchNyaa('Breaker Show 14'), /HTTP 502/)
+  assert.deepEqual(electron.requests, ['https://nyaa.si/?page=rss&c=1_2&f=0&q=Breaker%20Show%2014'],
+    'the cache is skipped while its breaker is open')
+})
+
+console.log('seeder counts from mirrors are hints')
+
+await ok('mergeByHash keeps a measured count over a mirror row\'s unset one, in either order', async () => {
+  const cacheRow = cache.normalizeNyaaCacheItem({ title: 'X - 01', infoHash: HASH_A, host: 'nyaa', seeders: 0,
+    guid: 'https://cache.animetosho.net/nyaasi/view/9', link: 'https://storage.animetosho.net/nyaasi_archive/1/2.torrent' })
+  const tsukihime = { title: 'X - 01', infoHash: HASH_A, host: 'tsukihime', seeders: 7, guid: 't1', link: `magnet:?xt=urn:btih:${HASH_A}` }
+  assert.equal(mergeByHash([cacheRow], [tsukihime])[0].seeders, 7)
+  assert.equal(mergeByHash([tsukihime], [cacheRow])[0].seeders, 7)
+  const live = { title: 'X - 01', infoHash: HASH_A, host: 'nyaa', seeders: 5, guid: 'https://nyaa.si/view/9', link: 'https://nyaa.si/download/9.torrent' }
+  for (const merged of [mergeByHash([live], [cacheRow])[0], mergeByHash([cacheRow], [live])[0]]) {
+    assert.equal(merged.seeders, 5)
+    assert.equal(merged.discoveredVia, undefined, 'a live-measured copy is no longer mirror provenance')
+  }
+  const torznabRow = { title: 'X - 01', infoHash: HASH_A, host: 'animetosho', seeders: null, seedersHint: 0, guid: '1', link: 'https://storage.animetosho.net/x.torrent' }
+  assert.equal(mergeByHash([live], [torznabRow])[0].seeders, 5)
+})
+
+await ok('a hint of 0 is never a dead swarm: unmeasured rows are scraped, and a failed scrape leaves them unknown', async () => {
+  assert.equal((await seederAvailability({ infoHash: HASH_A, seeders: null, seedersHint: 0 }, null)).status, 'unmeasured')
+  const target = { anilistId: 42, titles: ['Boundary Show'], rawSearchTitles: ['Boundary Show'], nextEpisode: 1,
+    episodes: 12, latestAired: 12, seasonHint: 1, format: 'TV', resolution: '1080', duration: 24 }
+  const settings = { enabled: true, resolution: '1080', groupAllow: [], groupDeny: [] }
+  const row = cache.normalizeNyaaCacheItem({ title: '[SubsPlease] Boundary Show - 01 (1080p)', infoHash: HASH_A, seeders: 0,
+    trusted: true, size: '1 GiB', kind: 'torrent', host: 'nyaa', guid: 'https://cache.animetosho.net/nyaasi/view/5', link: 'https://storage.animetosho.net/a.torrent' })
+  const failed = await pickAcceptableRelease([row], target, settings, {
+    isSeenHash: () => false, isClaimed: () => false,
+    scrapeSeeders: async hashes => fetchSeederScrape(hashes, { fetchImpl: async () => { throw new TypeError('fetch failed') } }) })
+  assert.equal(failed.ok, true, 'a failed scrape leaves the release unknown, still pickable')
+  assert.equal(failed.item.seeders, null)
+  const body = count => Buffer.concat([Buffer.from('d5:filesd20:'), Buffer.from(HASH_A, 'hex'), Buffer.from(`d8:completei${count}eeee`)])
+  const scrape = count => async hashes => fetchSeederScrape(hashes, { fetchImpl: async url => {
+    const response = new Response(body(count))
+    Object.defineProperty(response, 'url', { value: url })
+    return response
+  } })
+  const live = await pickAcceptableRelease([row], target, settings, { isSeenHash: () => false, isClaimed: () => false, scrapeSeeders: scrape(9) })
+  assert.equal(live.ok, true)
+  assert.equal(live.pick.seederScrapes.length, 1, 'the live scrape measured the hinted row')
+  const dead = await pickAcceptableRelease([row], target, settings, { isSeenHash: () => false, isClaimed: () => false, scrapeSeeders: scrape(0) })
+  assert.equal(dead.ok, false, 'only the live tracker can call it dead')
+})
+
+console.log('deletion safety')
+
+await ok('existence checker: 200 exists, 404/410 deleted, anything else unknown; one request per URL per run', async () => {
+  const asked = []
+  const statuses = { 1: 200, 2: 404, 3: 410, 4: 503 }
+  const check = existence.createNyaaExistenceChecker({
+    now: () => Date.parse('2026-10-10T00:00:00Z'),
+    request: async url => {
+      asked.push(url)
+      const id = Number(url.split('/').pop())
+      if (id === 5) throw new Error('fetch failed')
+      if (id === 6) return { status: null, error: 'timeout 10000ms' }
+      return { status: statuses[id] }
+    }
+  })
+  const view = id => ({ guid: `https://nyaa.si/view/${id}`, infoHash: HASH_A, host: 'nyaa' })
+  assert.equal((await check(view(1))).verdict, 'exists')
+  assert.equal((await check(view(2))).verdict, 'deleted')
+  assert.equal((await check(view(3))).verdict, 'deleted')
+  assert.equal((await check(view(4))).verdict, 'unknown')
+  const thrown = await check(view(5))
+  assert.equal(thrown.verdict, 'unknown')
+  assert.equal(thrown.status, null)
+  assert.equal(thrown.error, 'fetch failed')
+  assert.equal((await check(view(6))).verdict, 'unknown')
+  await check(view(1))
+  await check({ nyaaUrl: 'https://nyaa.si/view/1', guid: '417698', host: 'animetosho' })
+  assert.equal(asked.filter(url => url === 'https://nyaa.si/view/1').length, 1, 'cached per run')
+  assert.equal(await check({ guid: HASH_B, link: `magnet:?xt=urn:btih:${HASH_B}`, host: 'tokyotosho' }), null, 'no nyaa identity, no gate')
+  assert.equal(await check({ ...view(1), kind: 'nzb' }), null)
+  const sukebei = await check({ guid: 'https://cache.animetosho.net/nyaasi-sukebei/view/77', host: 'sukebei' })
+  assert.equal(sukebei.url, 'https://sukebei.nyaa.si/view/77')
+  // Receipts validate against the candidate they gated, and nothing else.
+  const receipt = await check(view(2))
+  assert.deepEqual(existence.nyaaExistenceReceiptIssues(receipt, view(2)), [])
+  assert.deepEqual(existence.nyaaExistenceReceiptIssues(receipt, view(9)), ['nyaa_existence_receipt_identity_mismatch'])
+  assert.deepEqual(existence.nyaaExistenceReceiptIssues({ ...receipt, verdict: 'exists' }, view(2)), ['nyaa_existence_receipt_verdict_mismatch'])
+  assert.deepEqual(existence.nyaaExistenceReceiptIssues(null, view(2)), ['nyaa_existence_receipt_missing'])
+  assert.deepEqual(existence.nyaaExistenceReceiptIssues(receipt, { guid: HASH_B, host: 'animetosho' }), ['nyaa_existence_receipt_unexpected'])
+})
+
+await ok('Electron nyaaViewStatus: one status-only request to the canonical view URL', async () => {
+  globalThis.__atsearchNet = url => url.endsWith('/404404') ? { status: 404, body: null } : { status: 200, body: null }
+  electron.requests.length = 0
+  assert.deepEqual(await nyaa.nyaaViewStatus('https://nyaa.si/view/2015894'), { ok: true, status: 200, error: null })
+  assert.deepEqual(await nyaa.nyaaViewStatus('https://nyaa.si/view/404404'), { ok: true, status: 404, error: null })
+  globalThis.__atsearchNet = () => ({ error: 'net::ERR_NAME_NOT_RESOLVED' })
+  const failed = await nyaa.nyaaViewStatus('https://sukebei.nyaa.si/view/5')
+  assert.equal(failed.status, null)
+  assert.match(failed.error, /ERR_NAME_NOT_RESOLVED/)
+  const refused = await nyaa.nyaaViewStatus('https://evil.test/view/1')
+  assert.equal(refused.error, 'invalid_nyaa_view_url')
+  assert.equal(electron.requests.length, 3, 'an invalid URL is never requested')
+})
+
+const walkItems = ['1', '2', '3'].map(id => ({ title: `Example ${id}`, seeders: 10, infoHash: id.repeat(40),
+  guid: `https://nyaa.si/view/${id}`, host: 'nyaa' }))
+const inspectedVerified = () => ({ manifest: { files: [{ path: 'Example S01E01.mkv' }] }, deliverySelectedFileIndexes: [0],
+  deliveryWholePackFallback: false, verification: { verdict: 'verified' } })
+const existenceFrom = statuses => existence.createNyaaExistenceChecker({ request: async url => {
+  const status = statuses[url.split('/').pop()]
+  if (status instanceof Error) throw status
+  return { status }
+} })
+
+await ok('delivery walk: 200 delivers, recording the receipt on the attempt', async () => {
+  const inspected = []
+  const walk = await selectVerifiedRelease({ items: walkItems, picker: async pool => ({ ok: true, item: pool[0] }),
+    confirmExists: existenceFrom({ 1: 200 }), inspectCandidate: async item => { inspected.push(item.guid); return inspectedVerified() } })
+  assert.equal(walk.ok, true)
+  assert.equal(walk.version, 'verified-selection-v8')
+  assert.deepEqual(inspected, ['https://nyaa.si/view/1'])
+  assert.equal(walk.attempts[0].existence.verdict, 'exists')
+})
+
+await ok('delivery walk: a 404 refuses that torrent uninspected and moves to the next candidate', async () => {
+  const inspected = []
+  const walk = await selectVerifiedRelease({ items: walkItems, picker: async pool => ({ ok: true, item: pool[0] }),
+    confirmExists: existenceFrom({ 1: 404, 2: 200 }), inspectCandidate: async item => { inspected.push(item.guid); return inspectedVerified() } })
+  assert.equal(walk.ok, true)
+  assert.equal(walk.result.item.guid, 'https://nyaa.si/view/2')
+  assert.deepEqual(walk.attempts.map(a => [a.decision, a.reason]), [['rejected', 'deleted_on_nyaa'], ['accepted', 'verified_delivery']])
+  assert.equal(walk.attempts[0].inspection, null)
+  assert.deepEqual(inspected, ['https://nyaa.si/view/2'], 'a deleted torrent is never inspected')
+  assert.ok(IN_BAND_UNUSABLE_REASONS.includes('deleted_on_nyaa'), 'a deleted release is proven unusable')
+})
+
+await ok('delivery walk: an unconfirmed torrent stops the poll — nothing delivered, no re-pick, no oversized tier', async () => {
+  for (const failure of [new Error('fetch failed'), 503, 302]) {
+    const repicks = []
+    const walk = await selectVerifiedRelease({
+      items: walkItems,
+      initialResult: { ok: true, item: walkItems[0] },
+      settings: { autoGrabSize: 'standard' },
+      ledger: {},
+      picker: async (pool, target, settings, ledger) => { repicks.push(ledger); return { ok: true, item: pool[0], pick: { sizeFallback: { overCeiling: 1 } } } },
+      confirmExists: existenceFrom({ 1: failure, 2: 200 }),
+      inspectCandidate: async () => { throw new Error('an unconfirmed release must not be inspected') }
+    })
+    assert.equal(walk.ok, false)
+    assert.equal(walk.reason, 'existence_unconfirmed')
+    assert.equal(walk.result, null)
+    assert.equal(walk.finalAttemptIndex, null)
+    assert.deepEqual(walk.attempts.map(a => a.reason), ['existence_unconfirmed'])
+    assert.equal(repicks.length, 0, 'no re-pick, so the oversized fallback tier never runs')
+    assert.equal(deliveryWalkFailureReason(walk.reason, walk.sizeBandHold), 'nyaa_existence_unconfirmed')
+  }
+  assert.match(reasonInfo('nyaa_existence_unconfirmed').label, /confirm/i)
+})
+
+await ok('delivery walk without a checker is unchanged (no receipts)', async () => {
+  const walk = await selectVerifiedRelease({ items: walkItems, picker: async pool => ({ ok: true, item: pool[0] }),
+    inspectCandidate: async () => inspectedVerified() })
+  assert.equal(walk.ok, true)
+  assert.equal(Object.hasOwn(walk.attempts[0], 'existence'), false)
+})
+
+console.log('Anime Tosho NEW Torznab')
+
+const TORZNAB = `<?xml version="1.0" encoding="utf-8"?><rss version="2.0" xmlns:atom="http://www.w3.org/2005/Atom" xmlns:newznab="http://www.newznab.com/DTD/2010/feeds/attributes/" xmlns:torznab="http://torznab.com/schemas/2015/feed"><channel><title>Anime Tosho</title><newznab:response offset="0" total="2"/>
+<item><title>[Group] Naruto - Episode 001 [Dual Audio]</title><link>https://animetosho.net/view/417698</link><comments>https://animetosho.net/view/417698</comments><enclosure url="https://storage.animetosho.net/legacy_tosho/storage/torrents/faa/6918.torrent?filename=x.torrent" type="application/x-bittorrent" length="5429859701"/><source url="https://nyaa.si/view/1649249">Nyaa.si</source><pubDate>Thu, 16 Mar 2023 00:22:01 +0000</pubDate><guid isPermaLink="true">https://animetosho.net/view/417698</guid><newznab:attr name="size" value="5429859701"/><torznab:attr name="category" value="5070"/><torznab:attr name="size" value="5429859701"/><torznab:attr name="files" value="1"/><torznab:attr name="episode" value="1"/><torznab:attr name="seeders" value="0"/><torznab:attr name="leechers" value="2"/><torznab:attr name="infohash" value="${HASH_A.toUpperCase()}"/><torznab:attr name="magneturl" value="magnet:?xt=urn:btih:${HASH_A}"/></item>
+<item><title>[Other] Naruto 001 &amp; More</title><link>https://animetosho.net/view/9</link><enclosure url="https://storage.animetosho.net/b.torrent" type="application/x-bittorrent" length="100"/><pubDate>Thu, 16 Mar 2023 00:22:01 +0000</pubDate><guid isPermaLink="true">https://animetosho.net/view/9</guid><torznab:attr name="seeders" value="35"/><torznab:attr name="infohash" value="${HASH_B}"/><torznab:attr name="files" value="3"/></item>
+</channel></rss>`
+
+await ok('Torznab XML parses into the AT row shape, seeders as hints, nyaa source as identity', async () => {
+  const [first, second] = parseAnimetoshoTorznab(TORZNAB)
+  assert.equal(first.title, '[Group] Naruto - Episode 001 [Dual Audio]')
+  assert.equal(first.infoHash, HASH_A)
+  assert.equal(first.host, 'animetosho')
+  assert.equal(first.kind, 'torrent')
+  assert.equal(first.link, 'https://storage.animetosho.net/legacy_tosho/storage/torrents/faa/6918.torrent?filename=x.torrent')
+  assert.equal(first.guid, '417698', 'named by its Anime Tosho id, like a JSON-API row')
+  assert.equal(first.toshoUrl, 'https://animetosho.net/view/417698')
+  assert.equal(first.size, '5429859701')
+  assert.equal(first.fileCount, 1)
+  assert.equal(first.seeders, null)
+  assert.equal(first.seedersHint, 0)
+  assert.equal(first.nyaaUrl, 'https://nyaa.si/view/1649249')
+  assert.equal(first.episodeAddressed, undefined, 'AniDB tagging is evidence, never identity proof')
+  assert.equal(second.title, '[Other] Naruto 001 & More')
+  assert.equal(second.seedersHint, 35)
+  assert.equal(second.nyaaUrl, undefined)
+  assert.equal(second.fileCount, 3)
+  assert.deepEqual(parseAnimetoshoTorznab('<?xml version="1.0"?><rss version="2.0"><channel><title>Anime Tosho</title></channel></rss>'), [])
+  assert.throws(() => parseAnimetoshoTorznab('<error code="100" description="Incorrect user credentials"/>'), /invalid_animetosho_torznab_response:error_100/)
+  assert.throws(() => parseAnimetoshoTorznab('<html>maintenance</html>'), /invalid_animetosho_torznab_response/)
+  assert.throws(() => parseAnimetoshoTorznab(TORZNAB.replace('<title>[Other] Naruto 001 &amp; More</title>', '')), /malformed_item/)
+  assert.equal(hostBreakerFailureKind(Object.assign(new Error('invalid_animetosho_torznab_response'), { code: 'INVALID_PROVIDER_RESPONSE' })), 'malformed_response')
+})
+
+await ok('Torznab URLs: tvsearch by MAL id and episode, movie for films, nothing without a MAL id', async () => {
+  assert.equal(animetoshoTorznabUrl({ malId: 20, episode: 1 }), 'https://feed.animetosho.net/api?t=tvsearch&malid=20&ep=1&limit=200')
+  assert.equal(animetoshoTorznabUrl({ malId: 199, episode: 1, movie: true }), 'https://feed.animetosho.net/api?t=movie&malid=199&limit=200')
+  assert.equal(animetoshoTorznabUrl({ malId: null, episode: 1 }), '')
+  assert.deepEqual(animetoshoTorznabRequest({ idMal: 20, format: 'TV' }, 3), { torznab: true, malId: 20, episode: 3, movie: false })
+  assert.deepEqual(animetoshoTorznabRequest({ idMal: 199, format: 'MOVIE' }, 1), { torznab: true, malId: 199, movie: true })
+  assert.equal(animetoshoTorznabRequest({ format: 'TV' }, 1), null)
+})
+
+await ok('AT JSON rows name their nyaa listing; nekoBT rows and NZB variants do not', async () => {
+  const fromNyaa = mapAnimetoshoRow({ id: 1, title: 'A - 01', info_hash: HASH_A, source: 'nyaa', nyaa_id: 2015894 })
+  assert.equal(fromNyaa.nyaaUrl, 'https://nyaa.si/view/2015894')
+  assert.equal(mapAnimetoshoRow({ id: 2, title: 'A - 01', info_hash: HASH_B, source: 'nekobt', nyaa_id: -1788969325 }).nyaaUrl, undefined)
+  const [, nzb] = withNzbVariants([{ ...fromNyaa, nzbUrl: 'https://feed.animetosho.net/nzb/1' }])
+  assert.equal(nzb.nyaaUrl, undefined)
+})
+
+await ok('cascade: Torznab by MAL id is the first Anime Tosho question; AniDB routes run only when it has nothing', async () => {
+  const answer = new Map()
+  seasonal.searchAnimetosho = async opts => {
+    seasonal.calls.push(opts)
+    const key = opts.torznab ? 'torznab' : opts.eid ? 'eid' : opts.aid ? 'aid' : 'title'
+    return answer.get(key) || { ok: true, items: [] }
+  }
+  const row = parseAnimetoshoTorznab(TORZNAB)[0]
+  const target = { idMal: 20, format: 'TV', anidbEid: 7, anidbAid: 8, nextEpisode: 1, titles: ['Naruto'], displayTitle: 'Naruto' }
+  const routes = () => seasonal.calls.map(opts => opts.torznab ? `torznab:${opts.movie ? 'movie' : opts.episode}` : opts.eid ? 'eid' : opts.aid ? 'aid' : 'title')
+
+  answer.set('torznab', { ok: true, items: [row] })
+  seasonal.calls.length = 0
+  const hit = await fetchHostForTest('animetosho', target, {})
+  assert.deepEqual(routes(), ['torznab:1'])
+  assert.equal(hit[0].infoHash, HASH_A)
+
+  answer.set('torznab', { ok: true, items: [] })
+  answer.set('aid', { ok: true, items: [{ ...row, host: 'animetosho', guid: '5' }] })
+  seasonal.calls.length = 0
+  const fallback = await fetchHostForTest('animetosho', target, {})
+  assert.deepEqual(routes(), ['torznab:1', 'eid', 'aid'])
+  assert.equal(fallback.length, 1)
+
+  answer.set('torznab', { ok: false, error: 'host_breaker_open:animetosho_feed', items: [] })
+  seasonal.calls.length = 0
+  await fetchHostForTest('animetosho', target, {})
+  assert.deepEqual(routes(), ['torznab:1', 'eid', 'aid'], 'a failed Torznab route falls through to the AniDB routes')
+
+  seasonal.calls.length = 0
+  await fetchHostForTest('animetosho', { ...target, idMal: undefined }, {})
+  assert.deepEqual(routes(), ['eid', 'aid'], 'no MAL id, no Torznab request')
+
+  answer.set('torznab', { ok: true, items: [row] })
+  seasonal.calls.length = 0
+  await fetchHostForTest('animetosho', { ...target, format: 'MOVIE' }, {})
+  assert.deepEqual(routes(), ['torznab:movie'])
+  assert.ok(seasonal.calls.every(opts => !opts.archive), 'the .org archive route is gone')
+})
+
+console.log('archive removal and host breakers')
+
+await ok('the frozen .org archive is gone from the app, the transport and the hosts module', async () => {
+  const files = ['electron/src/main/seasonal/ipc.js', 'electron/src/main/seasonal/animetosho.js', 'electron/src/main/seasonal/animetoshoParse.js',
+    'common/modules/seasonal/grab/cascadeSearch.js', 'common/modules/seasonal/grab/animetoshoHosts.js', '.local/scripts/strict-autograb-transport.mjs']
+  for (const file of files) {
+    const text = readFileSync(new URL(`../${file}`, import.meta.url), 'utf8')
+    assert.doesNotMatch(text, /searchAnimetoshoArchive|ANIMETOSHO_ARCHIVE_FEED|ORG_ARCHIVE_MAX_YEAR|archiveWorthAsking|animetosho\.org\/feed/, file)
+  }
+})
+
+await ok('host breaker: three consecutive failures skip the host for ten minutes, then half-open', async () => {
+  let now = 0
+  const breaker = createHostCircuitBreaker({ now: () => now, threshold: 3, openMs: 10 * 60_000 })
+  const timeout = new Error('timeout 5000ms')
+  breaker.failure('h', timeout)
+  breaker.failure('h', timeout)
+  assert.equal(breaker.allow('h'), true)
+  breaker.failure('h', Object.assign(new Error('host_deadline_aborted'), { code: 'HOST_DEADLINE_ABORTED' }))
+  breaker.failure('h', new Error('HTTP 404'))
+  assert.equal(breaker.allow('h'), true, 'the caller\'s deadline and a 404 say nothing about the host')
+  breaker.failure('h', new Error('HTTP 503'))
+  assert.equal(breaker.allow('h'), false)
+  now += 10 * 60_000 - 1
+  assert.equal(breaker.allow('h'), false)
+  now += 1
+  assert.equal(breaker.allow('h'), true, 'half-open after ten minutes')
+  breaker.failure('h', timeout)
+  assert.equal(breaker.allow('h'), false, 'one more failure re-opens it')
+  now += 10 * 60_000
+  breaker.success('h')
+  breaker.failure('h', timeout)
+  assert.equal(breaker.allow('h'), true, 'a success closes it')
+  assert.equal(hostBreakerFailureKind(new TypeError('fetch failed')), 'timeout_or_network')
+})
+
+await ok('strict transport mirrors the app: cache fallback with a recovery receipt, Torznab first, breaker skips recorded', async () => {
+  const seen = []
+  const replies = new Map()
+  const fetchImpl = async url => {
+    seen.push(url)
+    const reply = replies.get(url) || { status: 500, body: '' }
+    if (reply.throw) throw new TypeError('fetch failed')
+    return new Response(reply.body, { status: reply.status })
+  }
+  const transport = createStrictAutoGrabTransport({ fetchImpl, rawFetchImpl: fetchImpl, timeoutMs: 1000 })
+  const originUrl = 'https://nyaa.si/?page=rss&c=1_2&f=0&q=Boundary%20Show'
+  const cacheUrl = 'https://cache.animetosho.net/nyaasi/?page=rss&c=1_2&f=0&q=Boundary%20Show'
+  replies.set(originUrl, { status: 503, body: '' })
+  replies.set(cacheUrl, { status: 200, body: rss(CACHE_ROW) })
+  const run = transport.beginRun({ targetId: 1 })
+  const searched = await transport.seasonal.searchNyaa('Boundary Show', { domain: 'nyaa.si', category: '1_2' })
+  assert.equal(searched.ok, true)
+  assert.equal(searched.items[0].guid, 'https://nyaa.si/view/2104724')
+  assert.equal(searched.items[0].seeders, null)
+  const trace = await transport.endRun(run)
+  assert.equal(trace.version, 'strict-autograb-transport-v9')
+  assert.equal(trace.requests[0].recoveredBy, 2)
+  assert.deepEqual(trace.requests[1].request.payload, { query: 'Boundary Show', route: 'nyaa_cache_fallback', fallbackFor: 1 })
+  assert.equal(trace.sourceHealth.verdict, 'healthy', 'a recovered nyaa.si failure is not a source hole')
+  assert.ok(cache.nyaaSearchRecovered(trace.requests[0], trace.requests))
+
+  replies.set(originUrl, { status: 200, body: rss() })
+  seen.length = 0
+  const emptyRun = transport.beginRun({ targetId: 1 })
+  assert.deepEqual((await transport.seasonal.searchNyaa('Boundary Show', { domain: 'nyaa.si', category: '1_2' })).items, [])
+  await transport.endRun(emptyRun)
+  assert.deepEqual(seen, [originUrl], 'an empty nyaa.si answer never reaches the cache in the benchmark either')
+
+  const torznabUrl = 'https://feed.animetosho.net/api?t=tvsearch&malid=20&ep=1&limit=200'
+  replies.set(torznabUrl, { status: 200, body: TORZNAB })
+  const atRun = transport.beginRun({ targetId: 1 })
+  const torznab = await transport.seasonal.searchAnimetosho({ torznab: true, malId: 20, episode: 1, movie: false, deadlineAt: Date.now() + 30_000 })
+  assert.equal(torznab.ok, true)
+  assert.equal(torznab.items.length, 2)
+  const atTrace = await transport.endRun(atRun)
+  assert.deepEqual(atTrace.requests[0].request.payload, { route: 'torznab', malId: 20, episode: 1, movie: false })
+  assert.equal(atTrace.requests[0].url, torznabUrl)
+
+  const breakerRun = transport.beginRun({ targetId: 1 })
+  for (const eid of [101, 102, 103]) {
+    replies.set(`https://feed.animetosho.net/json/v1/episodes/${eid}`, { throw: true })
+    assert.equal((await transport.seasonal.searchAnimetosho({ eid, deadlineAt: Date.now() + 30_000 })).ok, false)
+  }
+  seen.length = 0
+  const skipped = await transport.seasonal.searchAnimetosho({ eid: 104, deadlineAt: Date.now() + 30_000 })
+  assert.equal(skipped.ok, false)
+  assert.deepEqual(seen, [], 'the open breaker sends nothing')
+  const breakerTrace = await transport.endRun(breakerRun)
+  assert.equal(breakerTrace.requests.at(-1).skipped, 'host_breaker_open')
+  assert.ok(breakerTrace.sourceHealth.failures.some(failure => failure.reason === 'host_breaker_open'),
+    'a breaker skip leaves the source unasked: the row is a retryable source failure')
+})
+
+console.log(`atsearch selftest ok (${passed} checks)`)
+// The disabled network leaves common/modules/networking.js's offline monitor polling forever;
+// every check above has already passed (a failure throws before reaching this line).
+process.exit(0)

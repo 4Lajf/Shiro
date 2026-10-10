@@ -128,6 +128,18 @@ import { animetoshoRows, mapAnimetoshoRow } from '../electron/src/main/seasonal/
 import { acquireStrictBenchmarkLock } from '../.local/scripts/strict-benchmark-lock.mjs'
 import { formatHeadline, notPassVerdict, reportRowVerdict, rowsVerdictHeadline } from './benchmark-verdict.mjs'
 import { ANIMETOSHO_FEED, sameAnimetoshoFeedUrl } from '../common/modules/seasonal/grab/animetoshoHosts.js'
+import {
+  HOST_BREAKER_SKIP_REASON,
+  classifyNyaaSearchUrl,
+  isAnimetoshoSearchUrl,
+  nyaaSearchRecovered
+} from '../common/modules/seasonal/grab/nyaaCache.js'
+import {
+  NYAA_EXISTENCE_UNCONFIRMED_REASON,
+  nyaaExistenceAttemptOutcome,
+  nyaaExistenceReceiptIssues
+} from '../common/modules/seasonal/grab/nyaaExistence.js'
+import { animetoshoTorznabUrl } from '../electron/src/main/seasonal/torznabParse.js'
 
 const { default: parseTorrent } = await import('parse-torrent')
 // The production picker uses the renderer alias (`@/`) and Anitomy's WASM glue. The report
@@ -181,13 +193,26 @@ const VERIFIED_DELIVERY_PROFILES = Object.freeze({
   // ceiling, oversizeListingVerified in pick.js): it lives in the picker this replay calls.
   // Only this profile replays with that fallback; v2–v7 replay the strict refusal they were
   // recorded under.
-  all_content_verified_selection_v8: { version: 'verified-selection-v7', maxAttempts: 7, seederScrapes: true, availabilityContinuation: true, oversizeFallback: true }
+  all_content_verified_selection_v8: { version: 'verified-selection-v7', maxAttempts: 7, seederScrapes: true, availabilityContinuation: true, oversizeFallback: true },
+  // v9: deletion safety. Every attempt carries its `nyaaExistence` receipt (null when the
+  // candidate has no nyaa identity); a deleted torrent is refused (`deleted_on_nyaa`) and an
+  // unconfirmed one ends the walk (`existence_unconfirmed`), filed as a retryable source hole.
+  // Recorded with strict-autograb-transport-v9 (nyaa.si primary with the NyaaCacheV2 error
+  // fallback, Anime Tosho NEW Torznab first, no `.org` archive, Anime Tosho host breakers).
+  // Older profiles replay without the gate: they never ran it, and say so by their version.
+  all_content_verified_selection_v9: { version: 'verified-selection-v8', maxAttempts: 7, seederScrapes: true, availabilityContinuation: true, oversizeFallback: true, nyaaExistence: true }
 })
+const profileNyaaExistence = profileVersion => VERIFIED_DELIVERY_PROFILES[profileVersion]?.nyaaExistence === true
 const profileOversizeFallback = profileVersion => VERIFIED_DELIVERY_PROFILES[profileVersion]?.oversizeFallback === true
 const supportedStrictProfile = value => value === STRICT_AUTOGRAB_PROFILE_VERSION || Object.hasOwn(VERIFIED_DELIVERY_PROFILES, value)
 const STRICT_AUTOGRAB_LEDGER = 'neutral'
 const STRICT_AUTOGRAB_REPLAY_VERSION = 'strict-autograb-replay-v8'
-const STRICT_AUTOGRAB_TRANSPORT_VERSION = 'strict-autograb-transport-v8'
+const STRICT_AUTOGRAB_TRANSPORT_VERSION = 'strict-autograb-transport-v9'
+/** Every profile up to v8 was recorded with transport v8; v9 runs need transport v9. */
+const LEGACY_STRICT_AUTOGRAB_TRANSPORT_VERSION = 'strict-autograb-transport-v8'
+const SUPPORTED_STRICT_TRANSPORT_VERSIONS = new Set([LEGACY_STRICT_AUTOGRAB_TRANSPORT_VERSION, STRICT_AUTOGRAB_TRANSPORT_VERSION])
+const transportVersionForProfile = profileVersion => profileNyaaExistence(profileVersion)
+  ? STRICT_AUTOGRAB_TRANSPORT_VERSION : LEGACY_STRICT_AUTOGRAB_TRANSPORT_VERSION
 const STRICT_SOURCE_HEALTH_VERSION = 'strict-search-source-health-v1'
 const STRICT_RUNTIME_INPUTS_VERSION = 'strict_runtime_inputs_v2'
 const STRICT_RUNTIME_INPUT_MAX_RESPONSE_BYTES = 12 * 1024 * 1024
@@ -556,7 +581,8 @@ function currentSourceProvenanceIssues (dir, librarySha256) {
   if (manifest?.strictAutograbReplayVersion !== STRICT_AUTOGRAB_REPLAY_VERSION) {
     issues.push('run_manifest_strict_replay_version_mismatch')
   }
-  if (manifest?.strictAutograbTransportVersion !== STRICT_AUTOGRAB_TRANSPORT_VERSION) {
+  if (!SUPPORTED_STRICT_TRANSPORT_VERSIONS.has(manifest?.strictAutograbTransportVersion) ||
+      manifest.strictAutograbTransportVersion !== transportVersionForProfile(manifest?.strictAutograbProfileVersion)) {
     issues.push('run_manifest_strict_transport_version_mismatch')
   }
   if (strictAutograbPolicyIssues(manifest?.strictAutograbPolicy).length) {
@@ -651,7 +677,8 @@ function strictRunManifestEvidence (dir, librarySha256, librarySchemaVersion) {
   if (manifest?.strictAutograbReplayVersion !== STRICT_AUTOGRAB_REPLAY_VERSION) {
     issues.push('run_manifest_strict_replay_version_mismatch')
   }
-  if (manifest?.strictAutograbTransportVersion !== STRICT_AUTOGRAB_TRANSPORT_VERSION) {
+  if (!SUPPORTED_STRICT_TRANSPORT_VERSIONS.has(manifest?.strictAutograbTransportVersion) ||
+      manifest.strictAutograbTransportVersion !== transportVersionForProfile(manifest?.strictAutograbProfileVersion)) {
     issues.push('run_manifest_strict_transport_version_mismatch')
   }
   if (strictAutograbPolicyIssues(manifest?.strictAutograbPolicy).length) {
@@ -2220,8 +2247,13 @@ function isSearchSourceRequest (request) {
     (request?.source === 'cascade_runtime_input' && request?.runtimeInput?.kind === 'seadex_api')
 }
 
-function searchSourceFailureReason (request) {
+function searchSourceFailureReason (request, requests = [], version = LEGACY_STRICT_AUTOGRAB_TRANSPORT_VERSION) {
+  const current = version === STRICT_AUTOGRAB_TRANSPORT_VERSION
+  // Transport v9: a breaker refusal left the source unasked, and a failed nyaa.si search its
+  // NyaaCacheV2 fallback answered is a routing event, not a hole. Neither exists in v8.
+  if (current && request?.skipped === HOST_BREAKER_SKIP_REASON) return HOST_BREAKER_SKIP_REASON
   if (request?.skipped) return null
+  if (current && nyaaSearchRecovered(request, requests)) return null
   const absence = request?.semanticNotFound
   if (absence?.version === 'tsukihime-semantic-not-found-v1' && typeof absence.body === 'string' &&
       validTsukihimeRouteProof(absence.control, absence.observedAt) && request.status === 404 && absence.url === request.url &&
@@ -2262,9 +2294,11 @@ function strictSearchSourceHealthReplay (trace) {
         : ['request_target_invalid', 'items_missing', 'response_target_mismatch', 'invalid_json'].includes(validation.reason))
     if (!validShape) issues.push('seadex_source_validation_invalid')
   }
-  const requests = trace.requests.filter((request) => isSearchSourceRequest(request) && !request?.skipped)
+  const current = trace.version === STRICT_AUTOGRAB_TRANSPORT_VERSION
+  const requests = trace.requests.filter((request) => isSearchSourceRequest(request) &&
+    (!request?.skipped || (current && request.skipped === HOST_BREAKER_SKIP_REASON)))
   const failures = requests.flatMap((request) => {
-    const reason = searchSourceFailureReason(request)
+    const reason = searchSourceFailureReason(request, trace.requests, trace.version)
     return reason == null
       ? []
       : [{ requestId: Number(request?.id), host: String(request?.host || ''), reason }]
@@ -2280,11 +2314,81 @@ function strictSearchSourceHealthReplay (trace) {
   return { verdict: expected.verdict, issues, sourceHealth: expected }
 }
 
+/** The c/f/q triple a nyaa RSS URL asks, for binding a cache fallback to its nyaa.si twin. */
+function nyaaSearchQueryKey (rawUrl) {
+  try {
+    const params = new URL(rawUrl).searchParams
+    return JSON.stringify([params.get('c'), params.get('f'), params.get('q')])
+  } catch {
+    return null
+  }
+}
+
+/**
+ * Which search URLs a recorded request may carry, per transport version.
+ *
+ * v8 traces predate the NyaaCacheV2 fallback, the Torznab route and the host breakers, so a
+ * v8 trace naming any of them is forged or mislabelled. A v9 trace must carry exactly the
+ * app's routes: nyaa.si / sukebei.nyaa.si RSS and seeder-sorted HTML; NyaaCacheV2 RSS only as
+ * the fallback of a failed nyaa.si request for the same query (and named back by it through
+ * `recoveredBy` when it answered); and Anime Tosho NEW's JSON and Torznab endpoints.
+ * @param {any} request
+ * @param {any[]} requests
+ * @param {unknown} version
+ * @returns {string | null}
+ */
+function strictSearchRouteIssue (request, requests, version) {
+  const method = String(request?.transportMethod || '')
+  const payload = request?.request?.payload
+  if (version !== STRICT_AUTOGRAB_TRANSPORT_VERSION) {
+    return request?.recoveredBy != null || request?.skipped === HOST_BREAKER_SKIP_REASON ||
+      ['torznab', 'nyaa_cache_fallback'].includes(payload?.route) ? 'transport_route_version_mismatch' : null
+  }
+  if (request.recoveredBy != null && !nyaaSearchRecovered(request, requests)) return 'transport_nyaa_recovery_invalid'
+  if (request.skipped) {
+    return request.skipped === HOST_BREAKER_SKIP_REASON && (request.host !== 'animetosho' || method !== 'searchAnimetosho')
+      ? 'transport_breaker_skip_invalid' : null
+  }
+  if (method === 'searchNyaa') {
+    const route = classifyNyaaSearchUrl(request.url)
+    if (!route || route.kind !== 'rss' || route.host !== request.host) return 'transport_nyaa_url_invalid'
+    if (route.via === 'origin') return payload?.route == null ? null : 'transport_nyaa_url_invalid'
+    const originId = Number(payload?.fallbackFor)
+    const origin = Number.isSafeInteger(originId) && originId < Number(request.id)
+      ? requests.find(entry => Number(entry?.id) === originId) : null
+    const originFailed = origin && (origin.ok !== true || origin.timeout === true || String(origin.error || ''))
+    const answered = request.ok === true && request.timeout !== true && !String(request.error || '')
+    if (payload?.route !== 'nyaa_cache_fallback' || !origin || !originFailed || origin.skipped ||
+        origin.transportMethod !== 'searchNyaa' || origin.host !== request.host ||
+        classifyNyaaSearchUrl(origin.url)?.via !== 'origin' ||
+        nyaaSearchQueryKey(origin.url) !== nyaaSearchQueryKey(request.url) ||
+        (answered ? origin.recoveredBy !== Number(request.id) : origin.recoveredBy != null)) {
+      return 'transport_nyaa_cache_fallback_unbound'
+    }
+    return null
+  }
+  if (method === 'searchNyaaTop') {
+    const route = classifyNyaaSearchUrl(request.url)
+    return route && route.via === 'origin' && route.kind === 'html' && route.host === request.host
+      ? null : 'transport_nyaa_url_invalid'
+  }
+  if (method === 'searchAnimetosho') {
+    if (!isAnimetoshoSearchUrl(request.url)) return 'transport_animetosho_url_invalid'
+    const torznab = payload?.route === 'torznab'
+    if (torznab !== (new URL(request.url).pathname === '/api')) return 'transport_animetosho_url_invalid'
+    if (torznab && request.url !== animetoshoTorznabUrl({ malId: payload.malId, episode: payload.episode, movie: payload.movie === true })) {
+      return 'transport_animetosho_url_invalid'
+    }
+  }
+  return null
+}
+
 /** The transport keeps response digests, not content, but the trace must still be replayable. */
-function strictTransportTraceIssues (trace, targetId) {
+function strictTransportTraceIssues (trace, targetId, profileVersion = null) {
   if (!isRecord(trace)) return ['transport_trace_missing_or_malformed']
   const issues = []
-  if (trace.version !== STRICT_AUTOGRAB_TRANSPORT_VERSION) issues.push('transport_version_invalid')
+  if (!SUPPORTED_STRICT_TRANSPORT_VERSIONS.has(trace.version) ||
+      (profileVersion != null && trace.version !== transportVersionForProfile(profileVersion))) issues.push('transport_version_invalid')
   if (!String(trace.runId || '').trim()) issues.push('transport_run_id_missing')
   if (!isIsoDate(trace.startedAt) || !isIsoDate(trace.endedAt)) issues.push('transport_time_invalid')
   if (!isRecord(trace.meta) || Number(trace.meta.targetId) !== Number(targetId)) issues.push('transport_target_mismatch')
@@ -2379,6 +2483,11 @@ function strictTransportTraceIssues (trace, targetId) {
     }
     if (!nonNegativeInteger(request.attemptCount) || !Array.isArray(request.attempts) || Number(request.attemptCount) !== request.attempts.length) {
       issues.push('transport_attempt_count_invalid')
+      break
+    }
+    const routeIssue = strictSearchRouteIssue(request, trace.requests, trace.version)
+    if (routeIssue) {
+      issues.push(routeIssue)
       break
     }
     if (request.skipped) {
@@ -3289,7 +3398,8 @@ async function replayDeliveryInspection (record, selected, target, replay, progr
 async function replayVerifiedDeliverySelection (selection, replay, target, cacheEvidence, progressDir, validatedInitialPicker = null, finalInspection = null) {
   const ledger = selection.deliverySelection
   const profile = VERIFIED_DELIVERY_PROFILES[selection.policy]
-  const attemptedFamilies = ['verified-selection-v4', 'verified-selection-v5', 'verified-selection-v6', 'verified-selection-v7'].includes(profile?.version) ? Object.create(null) : null
+  const attemptedFamilies = ['verified-selection-v4', 'verified-selection-v5', 'verified-selection-v6', 'verified-selection-v7', 'verified-selection-v8'].includes(profile?.version) ? Object.create(null) : null
+  const existenceGate = profile?.nyaaExistence === true
   const oversizeFallback = profile?.oversizeFallback === true
   if (!exactObjectKeys(ledger, ['version', 'initialSelectedCandidateIndex', 'attempts', 'finalAttemptIndex', 'reason',
     ...(profile?.seederScrapes ? ['terminalPick'] : []), ...(profile?.availabilityContinuation ? ['continuationReason'] : [])]) ||
@@ -3311,7 +3421,7 @@ async function replayVerifiedDeliverySelection (selection, replay, target, cache
   // unmeasured or invalid), every later re-pick (in-loop and terminal) runs with the strict
   // size ceiling, so an oversized row can never displace a band that still has a survivor.
   // Derived from the replay's own re-pick and its own decision, not the ledger's claims.
-  const inBandUnusable = ['dead_swarm', 'contradicted_delivery', 'unsafe_torrent']
+  const inBandUnusable = ['dead_swarm', 'contradicted_delivery', 'unsafe_torrent', 'deleted_on_nyaa']
   let holdSizeBand = false
   const repickOversize = () => oversizeFallback && !holdSizeBand
   // Mirrors fullPoolFallbackLanguage: attempt 0 is the full-pool pick. A later re-pick (in-loop
@@ -3369,6 +3479,31 @@ async function replayVerifiedDeliverySelection (selection, replay, target, cache
     if (!result.ok || !selectedPoolCandidateMatches(result.item, original) ||
         !sameJson(result.pick?.winner, attempt.pick?.winner) ||
         !sameJson(stablePickerEvidence(result.skips || []), stablePickerEvidence(attempt.skips || []))) return ['delivery_repick_mismatch']
+    // Deletion safety (verified-selection-v8): the receipt must belong to this candidate and
+    // say what its own status implies. Its verdict alone decides a gated attempt, which was
+    // never inspected; an unconfirmed one ends the walk with nothing delivered.
+    if (existenceGate !== Object.hasOwn(attempt, 'nyaaExistence')) {
+      return [existenceGate ? 'delivery_existence_receipt_missing' : 'delivery_existence_receipt_unexpected']
+    }
+    if (existenceGate) {
+      const receiptIssues = nyaaExistenceReceiptIssues(attempt.nyaaExistence, attempt.selected?.strictCandidateInput)
+      if (receiptIssues.length) return receiptIssues.map(issue => `delivery_${issue}`)
+      const gate = nyaaExistenceAttemptOutcome(attempt.nyaaExistence)
+      if (gate) {
+        if (attempt.decision !== gate.decision || attempt.reason !== gate.reason) return ['delivery_decision_mismatch']
+        if (!sameJson(attempt.selectedFileVerification, {})) return ['delivery_existence_gate_inspected']
+        excluded.add(hash)
+        if (gate.reason !== NYAA_EXISTENCE_UNCONFIRMED_REASON) continue
+        if (index !== ledger.attempts.length - 1) return ['delivery_continued_after_unconfirmed_existence']
+        if (selection.ok !== false || ledger.finalAttemptIndex !== null || ledger.reason !== NYAA_EXISTENCE_UNCONFIRMED_REASON ||
+            ledger.continuationReason !== null || ledger.terminalPick !== null) return ['delivery_reason_mismatch']
+        if (!sameJson(selection.selected, attempt.selected) || selection.selectedCandidateIndex !== attempt.selectedCandidateIndex ||
+            !sameJson(selection.pick, attempt.pick) || !sameJson(selection.selectedFileVerification, attempt.selectedFileVerification)) {
+          return ['delivery_final_receipt_mismatch']
+        }
+        return []
+      }
+    }
     const inspection = await replayDeliveryInspection(attempt.selectedFileVerification, attempt.selected, target, replay, progressDir, !!profile.seederScrapes, result.item)
     if (inspection.issues.length) return inspection.issues
     if (profile.availabilityContinuation) {
@@ -3464,7 +3599,7 @@ function strictCascadeReplayIssues (replay, selection, targetId, runtimeClock) {
   if (!isRecord(cascade)) {
     return {
       cascade: [...cascadeIssues, 'cascade_trace_missing_or_malformed'],
-      transport: strictTransportTraceIssues(replay.transport, targetId),
+      transport: strictTransportTraceIssues(replay.transport, targetId, selection?.policy ?? null),
       runtimeInputs: strictRuntimeInputTraceIssues(replay.transport),
       runtimeCache: [
         ...strictRuntimeCacheReceiptIssues(replay),
@@ -3523,7 +3658,7 @@ function strictCascadeReplayIssues (replay, selection, targetId, runtimeClock) {
   }
   return {
     cascade: cascadeIssues,
-    transport: strictTransportTraceIssues(replay.transport, targetId),
+    transport: strictTransportTraceIssues(replay.transport, targetId, selection?.policy ?? null),
     runtimeInputs: strictRuntimeInputTraceIssues(replay.transport),
     runtimeCache: [
       ...strictRuntimeCacheReceiptIssues(replay),
@@ -4727,7 +4862,8 @@ function selectedPostCascadeTransportIssues (fileRecord, selected, target, repla
   if (!expectedInfoHash || selectedTorrentV1InfoHash(selected) !== expectedInfoHash ||
       receipt.version !== 'selected-torrent-post-cascade-verification-v1' ||
       receipt.binding !== 'strict_transport_explicit_get_only' ||
-      receipt.strictTransportVersion !== STRICT_AUTOGRAB_TRANSPORT_VERSION ||
+      !SUPPORTED_STRICT_TRANSPORT_VERSIONS.has(receipt.strictTransportVersion) ||
+      receipt.strictTransportVersion !== replay?.transport?.version ||
       receipt.cascadeRunId !== replay?.transport?.runId ||
       receipt.cascadeTargetId !== target?.anilistId ||
       receipt.expectedInfoHash !== expectedInfoHash ||
@@ -5061,14 +5197,21 @@ for (const entry of reportEntries) {
   const deliveryHealth = await sourceDeliveryHealth(sourceHealthReplay.sourceHealth, row.productionSelection,
     { torrentPayload: udpTorrentPayload(args.dir, row.productionSelection?.selectedFileVerification) })
   const degradedDelivery = !sourceHealthReplay.issues.length && !sourceFailureDeclared &&
-    ['all_content_verified_selection_v5', 'all_content_verified_selection_v6', 'all_content_verified_selection_v7', 'all_content_verified_selection_v8'].includes(row.benchmarkPolicy?.profileVersion) &&
+    ['all_content_verified_selection_v5', 'all_content_verified_selection_v6', 'all_content_verified_selection_v7', 'all_content_verified_selection_v8', 'all_content_verified_selection_v9'].includes(row.benchmarkPolicy?.profileVersion) &&
     deliveryHealth.verdict === 'optional_source_degraded' && sameJson(row.productionSelection?.sourceDeliveryHealth, deliveryHealth)
   // v5 inspects available candidates even when discovery is incomplete. Unsuccessful
   // attempts remain deferred, but must pass the same independent replay as a delivery.
   const deferredDelivery = !sourceHealthReplay.issues.length && sourceFailureDeclared &&
-    sourceHealthReplay.verdict === 'unproven' && ['all_content_verified_selection_v5', 'all_content_verified_selection_v6', 'all_content_verified_selection_v7', 'all_content_verified_selection_v8'].includes(row.benchmarkPolicy?.profileVersion) &&
+    sourceHealthReplay.verdict === 'unproven' && ['all_content_verified_selection_v5', 'all_content_verified_selection_v6', 'all_content_verified_selection_v7', 'all_content_verified_selection_v8', 'all_content_verified_selection_v9'].includes(row.benchmarkPolicy?.profileVersion) &&
     row.productionSelection?.ok === false && isRecord(row.productionSelection?.deliverySelection) &&
     deliveryHealth.verdict === 'unproven' && sameJson(row.productionSelection.sourceDeliveryHealth, deliveryHealth)
+  // Deletion safety (v9): nyaa could not confirm the chosen torrent, so production delivered
+  // nothing and retries next poll. The probe files it as a retryable source hole; the walk
+  // itself is still replayed below, and only a walk that really ended unconfirmed qualifies.
+  const existenceDeferred = !sourceHealthReplay.issues.length && sourceFailureDeclared &&
+    profileNyaaExistence(row.benchmarkPolicy?.profileVersion) && row.productionSelection?.ok === false &&
+    isRecord(row.productionSelection?.deliverySelection) &&
+    row.productionSelection.deliverySelection.reason === NYAA_EXISTENCE_UNCONFIRMED_REASON
   const metadataFailureDeclared = row.status === RETRYABLE_METADATA_FAILURE_STATUS
   if (sourceHealthReplay.issues.length) {
     summary.integrity.sourceHealthMismatchIds.push(id)
@@ -5078,7 +5221,7 @@ for (const entry of reportEntries) {
     ]
   }
   if (!degradedDelivery && (sourceHealthReplay.verdict !== 'healthy' || sourceFailureDeclared || sourceHealthReplay.issues.length)) {
-    if (!deferredDelivery && row.productionSelection?.deliverySelection?.attempts?.length) {
+    if (!deferredDelivery && !existenceDeferred && row.productionSelection?.deliverySelection?.attempts?.length) {
       summary.integrity.sourceHealthMismatchIds.push(id)
       summary.integrity.strictReplayIssues[String(id)] = [
         ...(summary.integrity.strictReplayIssues[String(id)] || []), 'delivery_attempts_after_unproven_source'
@@ -5086,7 +5229,7 @@ for (const entry of reportEntries) {
     }
     // An outage does not excuse a malformed trace. Validate the transport before
     // keeping this row outside matcher denominators, just as for completed searches.
-    const transportIssues = strictTransportTraceIssues(row.strictReplay?.transport, id)
+    const transportIssues = strictTransportTraceIssues(row.strictReplay?.transport, id, row.benchmarkPolicy?.profileVersion ?? null)
     const runtimeInputIssues = strictRuntimeInputTraceIssues(row.strictReplay?.transport)
     if (transportIssues.length) summary.integrity.strictReplayTransportMismatchIds.push(id)
     if (runtimeInputIssues.length) summary.integrity.strictReplayRuntimeInputMismatchIds.push(id)
@@ -5095,7 +5238,7 @@ for (const entry of reportEntries) {
         ...(summary.integrity.strictReplayIssues[String(id)] || []), ...transportIssues, ...runtimeInputIssues
       ])]
     }
-    if (sourceHealthReplay.verdict === 'unproven' && sourceFailureDeclared && !sourceHealthReplay.issues.length &&
+    if ((sourceHealthReplay.verdict === 'unproven' || existenceDeferred) && sourceFailureDeclared && !sourceHealthReplay.issues.length &&
         !transportIssues.length && !runtimeInputIssues.length) {
       summary.integrity.unprovenSourceFailureIds.push(id)
       summary.counts.unprovenSourceFailures++
@@ -5105,7 +5248,7 @@ for (const entry of reportEntries) {
     }
     // An outage is a retryable corpus hole, not an AutoGrab miss or selection. Keep it out
     // of every truthful matcher denominator and keep the report NOT READY until it recovers.
-    if (!deferredDelivery) continue
+    if (!deferredDelivery && !existenceDeferred) continue
   }
 
   if (metadataFailureDeclared) {
@@ -5117,7 +5260,7 @@ for (const entry of reportEntries) {
     summary.byRank[band].unprovenMetadataFailures++
   }
 
-  if (!deferredDelivery) {
+  if (!deferredDelivery && !existenceDeferred) {
     summary.counts.eligible++
     summary.byRank[band].eligible++
   }
@@ -5280,7 +5423,12 @@ for (const entry of reportEntries) {
       continue
     }
     if (!selection.ok) {
-      if (deferredDelivery) continue
+      if (deferredDelivery || existenceDeferred) continue
+      // An unconfirmed existence check is never a miss: filed as one, the row is mislabelled.
+      if (selection.deliverySelection?.reason === NYAA_EXISTENCE_UNCONFIRMED_REASON) {
+        summary.integrity.selectionReplayMismatchIds.push(id)
+        continue
+      }
       summary.counts.noSelection++
       summary.byRank[band].noSelection++
       continue

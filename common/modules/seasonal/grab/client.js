@@ -18,6 +18,7 @@ import { classifyNsfwMode } from './nsfwHosts.js'
 import { rememberGroup } from './groupAffinity.js'
 import { listForeignMatches } from './pick.js'
 import { selectVerifiedRelease } from './verifiedSelection.js'
+import { createNyaaExistenceChecker } from './nyaaExistence.js'
 import { deliveryWalkFailureReason } from './reasons.js'
 import { hydrateSeeders } from './hydrateSeeders.js'
 import { aliveRank } from './rankCandidates.js'
@@ -141,7 +142,7 @@ function tallySkips (skips = []) {
 /**
  * @param {import('./types.js').GrabTarget} target
  * @param {import('../types.js').SeasonalSettings} settings
- * @param {{ manual?: boolean, debug?: boolean }} opts
+ * @param {{ manual?: boolean, debug?: boolean, thorough?: boolean, confirmNyaaExists?: (item: any) => Promise<any> }} opts
  * @param {{ matched: number, skipped: number, searched: number, enqueued: number }} stats
  */
 async function processTarget (target, settings, opts, stats) {
@@ -162,7 +163,7 @@ async function processTarget (target, settings, opts, stats) {
 /**
  * @param {import('./types.js').GrabTarget} target
  * @param {import('../types.js').SeasonalSettings} settings
- * @param {{ manual?: boolean, debug?: boolean }} opts
+ * @param {{ manual?: boolean, debug?: boolean, thorough?: boolean, confirmNyaaExists?: (item: any) => Promise<any> }} opts
  * @param {{ matched: number, skipped: number, searched: number, enqueued: number }} stats
  */
 async function processTargetBody (target, settings, opts, stats) {
@@ -511,6 +512,10 @@ async function processTargetBody (target, settings, opts, stats) {
         isSeenHash: h => opts.manual ? false : seenSet.has(h),
         isClaimed: () => false
       },
+      // A nyaa torrent is delivered only once nyaa confirms it was not deleted (mirrors keep
+      // listing deleted uploads, which can be malware). The gate is never skipped: a caller
+      // without the sweep's shared checker gets one for this target.
+      confirmExists: opts.confirmNyaaExists || createNyaaExistenceChecker({ request: url => SEASONAL.nyaaExists(url) }),
       inspectCandidate: async (item, pick) => {
         const hydrated = item.seeders == null ? await hydrateSeeders(item) : item
         if (hydrated.seeders != null && aliveRank(hydrated) === 0) {
@@ -685,6 +690,8 @@ async function runSweep ({ manual = false, anilistId, episode, debug: debugMode 
 
   /** @type {{ matched: number, skipped: number, searched: number, enqueued: number }} */
   const stats = { matched: 0, skipped: 0, searched: 0, enqueued: 0 }
+  // Deletion safety: one existence check per nyaa torrent per sweep, shared by every target.
+  const confirmNyaaExists = createNyaaExistenceChecker({ request: url => SEASONAL.nyaaExists(url) })
 
   try {
     await ensureRelations()
@@ -740,7 +747,7 @@ async function runSweep ({ manual = false, anilistId, episode, debug: debugMode 
     for (let i = 0; i < targets.length; i++) {
       // Space out show searches on automatic polls so cascades don't back-to-back hammer APIs.
       if (!manual && i > 0) await sleep(SEARCH_GAP_MS)
-      await processTarget(targets[i], settings, { manual, debug: debugMode, thorough }, stats)
+      await processTarget(targets[i], settings, { manual, debug: debugMode, thorough, confirmNyaaExists }, stats)
     }
 
     await refreshGrabQueue()

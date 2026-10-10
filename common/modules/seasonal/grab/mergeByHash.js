@@ -1,5 +1,6 @@
 import { sizeToBytes } from './rankCandidates.js'
 import { statedReleaseLanguage, hasEnglishReleaseMarker } from '../../anime/releaseLanguage.js'
+import { NYAA_CACHE_PROVENANCE } from './nyaaCache.js'
 
 /**
  * Read provider-backed file hints without accepting arbitrary numeric fields. A merged row
@@ -34,9 +35,17 @@ function torrentioFileHints (item) {
   return result
 }
 
-/** True when this row's seeder count came from (or is attributable to) a live Nyaa listing. */
+/**
+ * True when this row's seeder count came from (or is attributable to) a live Nyaa listing.
+ *
+ * A row NyaaCacheV2 answered (`discoveredVia: 'nyaa_cache'`, see nyaaCache.js) looks like a
+ * nyaa row but its count is a stale mirror figure, demoted to `seedersHint` with `seeders`
+ * unset. It is not a live source: letting it win would overwrite another copy's measured
+ * count with "unmeasured".
+ */
 function isNyaaSeederSource (it) {
   if (!it) return false
+  if (it.discoveredVia === NYAA_CACHE_PROVENANCE) return false
   if (String(it.host || '').toLowerCase() === 'nyaa') return true
   const link = String(it.link || it.guid || '')
   return /(?:^|\.)nyaa\.si\//i.test(link)
@@ -208,6 +217,11 @@ export function mergeByHash (a, b) {
       seadex: !!(prev.seadex || it.seadex),
       seadexBest: !!(prev.seadexBest || it.seadexBest),
       nzbUrl: it.nzbUrl || prev.nzbUrl
+    }
+    // A copy a live nyaa listing measured is no longer "discovered via" a mirror: keeping the
+    // other copy's provenance would make a later merge distrust the measured count.
+    if (prev.discoveredVia !== it.discoveredVia && (isNyaaSeederSource(prev) || isNyaaSeederSource(it))) {
+      delete merged.discoveredVia
     }
     delete merged.fallbackLanguage
     delete merged.languageLabel

@@ -86,10 +86,12 @@ try {
     'seasonal:searchTorrentio': [{ kitsuId: 46474, episode: 1 }],
     'seasonal:searchTokyoTosho': [{ q: 'Frieren' }],
     'seasonal:searchAnimetosho': [{ q: 'Frieren' }],
+    // Anime Tosho NEW's Torznab route by MAL id (separate call: object keys are unique).
     'seasonal:searchTsukihime': [{ q: 'Frieren' }],
     'seasonal:searchNewznab': [{ q: 'Frieren', apikey: 'selftest' }],
     'seasonal:toshoMirrors': ['https://animetosho.org/view/selftest'],
-    'seasonal:toshoByHash': [['0123456789abcdef0123456789abcdef01234567']]
+    'seasonal:toshoByHash': [['0123456789abcdef0123456789abcdef01234567']],
+    'seasonal:nyaaExists': ['https://nyaa.si/view/1']
   }
   for (const [channel, args] of Object.entries(calls)) {
     const handler = electron.handlers.get(channel)
@@ -104,6 +106,13 @@ try {
     assert.doesNotMatch(message, /is not defined|ReferenceError|is not a function/, `${channel} handler is wired: ${message}`)
     assert.ok(!result?.thrown, `${channel} handler resolves instead of throwing`)
   }
+
+  // The Torznab route and the deletion check reach their hosts through electron.net too.
+  const torznab = await electron.handlers.get('seasonal:searchAnimetosho')({}, { torznab: true, malId: 52991, episode: 1 })
+  assert.doesNotMatch(String(torznab?.error || ''), /is not defined|ReferenceError|is not a function/)
+  assert.ok(electron.requests.some(url => url.startsWith('https://feed.animetosho.net/api?t=tvsearch&malid=52991')), 'torznab requested its host')
+  const exists = await electron.handlers.get('seasonal:nyaaExists')({}, 'https://nyaa.si/view/1')
+  assert.deepEqual(exists, { ok: true, status: 404, error: null }, 'the deletion check reports the status nyaa answered')
 
   // Torrentio and TokyoTosho must actually reach their hosts through electron.net.
   assert.ok(electron.requests.some(url => /torrentio/i.test(url)), 'torrentio requested its host')

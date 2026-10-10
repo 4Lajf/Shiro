@@ -35,6 +35,7 @@ export function loadReplayRuntime (workspace) {
     pending = (async () => {
       const { pickAcceptableRelease } = await moduleAt('common/modules/seasonal/grab/pick.js')
       const { selectVerifiedRelease } = await moduleAt('common/modules/seasonal/grab/verifiedSelection.js')
+      const { nyaaExistenceApplies } = await moduleAt('common/modules/seasonal/grab/nyaaExistence.js')
       const { inspectCandidateManifest } = await moduleAt('common/modules/seasonal/grab/candidateInspection.js')
       const { verifyBenchmarkCandidate } = await moduleAt('common/modules/seasonal/grab/benchmarkVerifier.js')
       const { validateSeederScrapeReceipt } = await moduleAt('common/modules/seasonal/grab/seederScrape.js')
@@ -44,6 +45,7 @@ export function loadReplayRuntime (workspace) {
       return {
         pickAcceptableRelease,
         selectVerifiedRelease,
+        nyaaExistenceApplies,
         inspectCandidateManifest,
         verifyBenchmarkCandidate,
         validateSeederScrapeReceipt,
@@ -116,6 +118,7 @@ export async function replayRoster (argv, options = {}) {
   const {
     pickAcceptableRelease,
     selectVerifiedRelease,
+    nyaaExistenceApplies,
     inspectCandidateManifest,
     verifyBenchmarkCandidate,
     validateSeederScrapeReceipt,
@@ -214,7 +217,19 @@ export async function replayRoster (argv, options = {}) {
       const byHash = new Map(attempts.filter(a => a.selected?.infoHash).map(a => [a.selected.infoHash.toLowerCase(), a]))
       const missing = new Set()
       const reusedMetadata = []
-      const delivery = await selectVerifiedRelease({ items: pool, target, settings, ledger, initialResult: initial,
+      // Deletion safety is a live-only gate: nyaa is never asked offline. A run recorded with
+      // it (profile v9) replays its own receipts, and a nyaa torrent it never checked replays
+      // as unconfirmed rather than as checked. Older runs never had the gate and say so in
+      // `existenceGate`, so their deliveries are not mistaken for deletion-checked ones.
+      const recordedGate = attempts.some(a => Object.hasOwn(a, 'nyaaExistence'))
+      const recordedExistence = new Map(attempts.filter(a => Object.hasOwn(a, 'nyaaExistence') && a.selected?.infoHash)
+        .map(a => [a.selected.infoHash.toLowerCase(), a.nyaaExistence]))
+      const confirmExists = recordedGate ? async item => {
+        const hash = String(item.infoHash || '').toLowerCase()
+        if (recordedExistence.has(hash)) return recordedExistence.get(hash)
+        return nyaaExistenceApplies(item) ? { verdict: 'unknown', error: 'existence_not_recorded' } : null
+      } : null
+      const delivery = await selectVerifiedRelease({ items: pool, target, settings, ledger, initialResult: initial, confirmExists,
         inspectCandidate: async (item, picked) => {
           const saved = byHash.get(item.infoHash.toLowerCase())?.selectedFileVerification
           let manifest = saved?.manifest
@@ -249,6 +264,7 @@ export async function replayRoster (argv, options = {}) {
       row.delivery = { ...brief(delivery.result), ok: delivery.ok, reason: delivery.reason,
         finalAttemptIndex: delivery.finalAttemptIndex ?? null,
         continuationReason: delivery.continuationReason ?? null,
+        existenceGate: recordedGate ? 'recorded_receipts' : 'not_recorded_live_only',
         availabilityStatus: 'historical_observations_only_not_fresh_availability',
         attempts: delivery.attempts.map(a => ({ hash: a.result.item.infoHash, decision: a.decision, reason: a.reason,
           missingRetainedManifest: missing.has(a.result.item.infoHash.toLowerCase()),

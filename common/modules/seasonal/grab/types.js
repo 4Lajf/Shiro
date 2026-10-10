@@ -28,8 +28,8 @@
  * @property {number} [episodeOffset]
  * @property {number} [anidbAid]
  * @property {number} [anidbEid]
- * @property {number} [year] Release year (AniList `seasonYear`/`startDate.year`). Gates the
- *   older AnimeTosho `.org` archive, which stopped ingesting around 2020.
+ * @property {number} [year] Release year (AniList `seasonYear`/`startDate.year`), the
+ *   premiere year the target's identity is read against.
  * @property {number} [duration] AniList episode runtime in minutes. Scales download-size
  *   bands (calibrated for ~24 min TV) so movies/OVAs are not all judged as "huge".
  * @property {string} [format] AniList format (`TV`, `MOVIE`, …). Used with `duration` for

@@ -183,6 +183,8 @@ function hostBudget (host, baseTimeoutMs) {
 }
 /** Test seam: expose the effective per-host budget without waiting for a real timeout. */
 export function hostBudgetForTest (host, baseTimeoutMs) { return hostBudget(host, baseTimeoutMs) }
+/** Selftest seam: one host's fetch exactly as a cascade wave runs it (route order, fallbacks). */
+export function fetchHostForTest (host, target, ctx = {}) { return fetchHost(host, target, ctx) }
 /** Longer wait when the user retries after timeouts. */
 export const LONG_HOST_TIMEOUT_MS = 15000
 /** Gap between serial API calls during automatic AutoGrab polls (ms). */
@@ -1005,6 +1007,29 @@ export function markEpisodeAddressed (items, target, episode) {
 }
 
 /**
+ * The Torznab request Anime Tosho NEW is asked first, or null when the target has no MAL id.
+ * A film (`format: MOVIE`) is searched with `t=movie`; every other format by episode
+ * (`t=tvsearch&ep=`). The IPC payload is the same for the Electron client and the strict
+ * benchmark transport, which build the URL with `animetoshoTorznabUrl`.
+ *
+ * @param {import('./types.js').GrabTarget} target
+ * @param {number | undefined} ep
+ * @returns {{ torznab: true, malId: number, episode?: number, movie: boolean } | null}
+ */
+export function animetoshoTorznabRequest (target, ep) {
+  const malId = Number(target?.idMal)
+  if (!Number.isSafeInteger(malId) || malId <= 0) return null
+  const movie = String(target?.format || '').toUpperCase() === 'MOVIE'
+  const episode = Number(ep)
+  return {
+    torznab: true,
+    malId,
+    ...(!movie && Number.isSafeInteger(episode) && episode > 0 ? { episode } : {}),
+    movie
+  }
+}
+
+/**
  * AnimeTosho's title route, asked once both id routes came back empty.
  *
  * The first request names the episode, the way it always has. When that finds nothing, one
@@ -1059,8 +1084,8 @@ async function fetchHost (host, target, ctx) {
         if (error?.code === 'HOST_DEADLINE_ABORTED') throw error
         return null
       }
-      // Keep each finished route while its peers are still in flight. The archive
-      // can answer in 100ms while .xyz exhausts the host budget; those rows remain
+      // Keep each finished route while its peers are still in flight. The aid route
+      // can answer in 100ms while eid exhausts the host budget; those rows remain
       // useful to production, with the host still explicitly marked timed out.
       const keepPartial = route => response => {
         if (response?.ok === false && response.error === 'host_deadline_aborted') {
@@ -1070,13 +1095,28 @@ async function fetchHost (host, target, ctx) {
         }
         completed[route] = response
         if (Array.isArray(ctx.partial) && !deadlineExpired()) {
-          const rows = mergeByHash(
-            mergeByHash(completed.eid?.items || [], markEpisodeAddressed(completed.aid?.items || [], target, ep)),
-            markEpisodeAddressed(completed.archive?.items || [], target, ep)
-          )
+          const rows = route === 'torznab'
+            ? (completed.torznab?.items || [])
+            : mergeByHash(completed.eid?.items || [], markEpisodeAddressed(completed.aid?.items || [], target, ep))
           ctx.partial.splice(0, ctx.partial.length, ...rows)
         }
         return response
+      }
+      /**
+       * Anime Tosho NEW's Torznab API, addressed by MyAnimeList id, is asked first: every
+       * library entry and AniList media carries a MAL id, so it reaches a show's releases even
+       * where ani.zip has no AniDB mapping. Its rows are candidates like any index row (AT's
+       * AniDB tagging is imperfect), so nothing marks them episode-addressed. When the target
+       * has no MAL id, or the route answers zero rows (or fails), the AniDB routes below run
+       * exactly as before.
+       */
+      const torznab = animetoshoTorznabRequest(target, ep)
+      if (torznab) {
+        const answer = await SEASONAL.searchAnimetosho({ ...torznab, deadlineAt: ctx.deadlineAt })
+          .then(keepPartial('torznab')).catch(routeFailure)
+        if (answer?.items?.length) return answer.items
+        if (deadlineExpired()) return []
+        if (Array.isArray(ctx.partial)) ctx.partial.splice(0, ctx.partial.length)
       }
       /**
        * The episode and series endpoints return disjoint sets, so both are asked every
@@ -1087,36 +1127,15 @@ async function fetchHost (host, target, ctx) {
        * wrong for a currently-airing show, where the eid is well populated but the season
        * Blu-ray batch — often the best release available — only exists on the aid side.
        */
-      const [byEid, byAid, archive] = await Promise.all([
+      const [byEid, byAid] = await Promise.all([
         target.anidbEid
           ? SEASONAL.searchAnimetosho({ eid: target.anidbEid, deadlineAt: ctx.deadlineAt }).then(keepPartial('eid')).catch(routeFailure)
           : null,
         target.anidbAid
           ? SEASONAL.searchAnimetosho({ aid: target.anidbAid, limit: 100, deadlineAt: ctx.deadlineAt }).then(keepPartial('aid')).catch(routeFailure)
-          : null,
-        /**
-         * The older `.org` archive, which is a separate catalogue holding releases `.xyz`
-         * no longer has. Measured on uncapped queries it contributed rows for every sampled
-         * show up to 2019 and nothing at all from 2020 on, so the year decides whether this
-         * is reach or a wasted request — and main answers instantly without one when the
-         * show is too new to qualify.
-         */
-        (target.anidbEid || target.anidbAid)
-          ? SEASONAL.searchAnimetosho({
-            archive: true,
-            eid: target.anidbEid,
-            aid: target.anidbAid,
-            year: target.year,
-            deadlineAt: ctx.deadlineAt
-          }).then(keepPartial('archive')).catch(routeFailure)
           : null
       ])
-      // Archive rows are flat-shape and cap at trust level 1; `mergeByHash` keeps the richer
-      // `.xyz` copy and the higher trust level wherever both indexes have the release.
-      const items = mergeByHash(
-        mergeByHash(byEid?.items || [], markEpisodeAddressed(byAid?.items || [], target, ep)),
-        markEpisodeAddressed(archive?.items || [], target, ep)
-      )
+      const items = mergeByHash(byEid?.items || [], markEpisodeAddressed(byAid?.items || [], target, ep))
       if (items.length) return items
       if (deadlineExpired()) return []
 

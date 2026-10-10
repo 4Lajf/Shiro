@@ -188,6 +188,16 @@ const REASONS = {
       'Raise Settings → Seasonal → Download size if this show simply has no smaller encode that works.'
     ]
   },
+  // Verified delivery stopped because nyaa could not confirm the chosen torrent still exists
+  // (see nyaaExistence.js). Nothing was downloaded; the next poll retries.
+  nyaa_existence_unconfirmed: {
+    label: 'Waiting to confirm the release on Nyaa',
+    summary: 'The best release is a Nyaa torrent, and Nyaa could not be reached to confirm it has not been deleted, so nothing was downloaded yet.',
+    steps: [
+      'Torrents Nyaa deleted can still be listed by mirrors, and deleted uploads can be harmful, so AutoGrab only takes a Nyaa torrent once Nyaa confirms it still exists. It tries again on the next check.',
+      'If Nyaa is down for a while, open the search modal and start a release yourself.'
+    ]
+  },
   raw_disc: {
     label: 'Only raw disc dumps',
     summary: 'Matching releases were whole-disc images (BDMV / ISO / BD50), not playable episode encodes.',
@@ -404,12 +414,14 @@ export function enqueueCauseInfo (cause) {
  * account is true: held by an in-band attempt not proven unusable (`size_band_held`), held
  * only by an in-band row the walk cannot attempt (`size_band_held_unchecked`), or not held
  * at all — the in-band releases were proven unusable and the picker refused the larger rows
- * (`size_band_exhausted`). Every other failed walk keeps `delivery_unverified`.
+ * (`size_band_exhausted`). A walk nyaa could not vouch for (`existence_unconfirmed`) is
+ * `nyaa_existence_unconfirmed`. Every other failed walk keeps `delivery_unverified`.
  * @param {string | null | undefined} walkReason `selectVerifiedRelease(...).reason`
  * @param {'attempt' | 'undeliverable' | null | undefined} [sizeBandHold] `selectVerifiedRelease(...).sizeBandHold`
- * @returns {'size_band_held' | 'size_band_held_unchecked' | 'size_band_exhausted' | 'delivery_unverified'}
+ * @returns {'size_band_held' | 'size_band_held_unchecked' | 'size_band_exhausted' | 'nyaa_existence_unconfirmed' | 'delivery_unverified'}
  */
 export function deliveryWalkFailureReason (walkReason, sizeBandHold = null) {
+  if (walkReason === 'existence_unconfirmed') return 'nyaa_existence_unconfirmed'
   if (walkReason !== 'over_size_band') return 'delivery_unverified'
   if (sizeBandHold === 'attempt') return 'size_band_held'
   if (sizeBandHold === 'undeliverable') return 'size_band_held_unchecked'

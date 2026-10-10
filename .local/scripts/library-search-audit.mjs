@@ -111,6 +111,8 @@ const strictAutoGrabTransport = createStrictAutoGrabTransport()
 strictAutoGrabTransport.install(globalThis.window)
 const { cascadeSearch, resetHostBreakers } = await import('../../common/modules/seasonal/grab/cascadeSearch.js')
 const { selectVerifiedRelease } = await import('../../common/modules/seasonal/grab/verifiedSelection.js')
+const { createNyaaExistenceChecker, NYAA_EXISTENCE_TIMEOUT_MS, NYAA_EXISTENCE_UNCONFIRMED_REASON } =
+  await import('../../common/modules/seasonal/grab/nyaaExistence.js')
 const { inspectCandidateManifest } = await import('../../common/modules/seasonal/grab/candidateInspection.js')
 const { needsRuntimeOwnershipCatalogReference, fetchRuntimeOwnershipCatalogReference, enrichBaseSeriesMapping } =
   await import('../../common/modules/seasonal/grab/catalogReference.js')
@@ -294,7 +296,10 @@ const SHORT_TITLE_YEARS_SOURCE = INITIAL_SHORT_TITLE_YEARS.source
 const STRICT_AUTOGRAB_SCOPE = 'episode_one_catalog_stress_replay_v1'
 // v8: the shipped picker falls back to the smallest release above the size ceiling when
 // nothing in band survives (verified-selection-v7). The report replays v2-v7 strictly.
-const STRICT_AUTOGRAB_PROFILE_VERSION = 'all_content_verified_selection_v8'
+// v9: deletion safety (verified-selection-v8): every nyaa-identity candidate is checked on
+// nyaa before it is inspected, and each attempt records that `nyaaExistence` receipt. The
+// report requires the receipt for v9 runs; v2-v8 replay without the gate they never had.
+const STRICT_AUTOGRAB_PROFILE_VERSION = 'all_content_verified_selection_v9'
 const STRICT_AUTOGRAB_REPLAY_VERSION = 'strict-autograb-replay-v8'
 const STRICT_AUTOGRAB_DELIVERY_SCOPE = 'fresh_isolated_streamed_stage_v1'
 // This is deliberately a projection rather than a handy display row. The independent
@@ -4334,6 +4339,11 @@ function selectedMetadataResolverCandidate (selected) {
 /** Keep transient search and selected-metadata failures distinct while sharing resume rules. */
 function strictProbeOutcomeStatus (sourceHealthy, selection, verifiedDegradedDelivery = false) {
   if (!sourceHealthy && !verifiedDegradedDelivery) return RETRYABLE_SOURCE_FAILURE_STATUS
+  // nyaa could not confirm the chosen torrent still exists: production delivers nothing and
+  // retries next poll. That is an unreachable source for this run, not a matcher miss.
+  if (!selection?.ok && selection?.deliverySelection?.reason === NYAA_EXISTENCE_UNCONFIRMED_REASON) {
+    return RETRYABLE_SOURCE_FAILURE_STATUS
+  }
   if (!selection?.ok) return 'miss'
   // A fetched manifest with an ambiguous or contradicted identity is complete evidence and
   // therefore terminal. Only absence of the metadata proof is retryable.
@@ -4416,8 +4426,28 @@ function strictSelectionIndex (selected, candidatePool) {
 }
 
 /** Capture discovery separately, then serialize the shared production delivery attempts. */
+/**
+ * Deletion safety's one request, through the explicit post-cascade GET boundary: the status
+ * nyaa answers for a canonical view URL. The body is never read.
+ * @param {string} url
+ */
+async function strictNyaaViewStatus (url) {
+  try {
+    const response = await strictAutoGrabTransport.fetchPostCascadeVerification(url, {
+      method: 'GET',
+      redirect: 'manual',
+      headers: { 'User-Agent': 'Shiru-Seasonal-AutoGrab/0.1' },
+      signal: AbortSignal.timeout(NYAA_EXISTENCE_TIMEOUT_MS)
+    })
+    try { await response.body?.cancel() } catch {}
+    return { status: Number(response.status) }
+  } catch (error) {
+    return { status: null, error: String(error?.message || error) }
+  }
+}
+
 async function prepareStrictDeliverySelection (cascade, transport, target, {
-  dry = false, progressDir = null, verifyFiles = verifySelectedTorrentFiles
+  dry = false, progressDir = null, verifyFiles = verifySelectedTorrentFiles, existenceRequest = strictNyaaViewStatus
 } = {}) {
   const candidatePool = strictCandidatePool(cascade.items)
   const initialCascade = frozenJson({ debug: cascade.debug || null, pick: cascade.pick || null, skips: cascade.skips || [] })
@@ -4432,6 +4462,9 @@ async function prepareStrictDeliverySelection (cascade, transport, target, {
   }
   const selection = await selectVerifiedRelease({
     items: cascade.items, target, settings: STRICT_AUTOGRAB_SETTINGS, initialResult: cascade,
+    // A dry run makes no requests, so it runs without the gate and records no receipts; the
+    // report then refuses its delivery evidence for this profile.
+    confirmExists: dry ? null : createNyaaExistenceChecker({ request: existenceRequest }),
     ledger: { isSeenHash: () => false, isClaimed: () => false,
       scrapeSeeders: (hashes, { source } = {}) => fetchSeederScrape(hashes, {
         source, fetchImpl: strictAutoGrabTransport.fetchPostCascadeVerification }) },
@@ -4469,7 +4502,8 @@ async function prepareStrictDeliverySelection (cascade, transport, target, {
       selected, selectedCandidateIndex: strictSelectionIndex(selected, candidatePool),
       pick: frozenJson(attempt.result.pick || null), skips: frozenJson(attempt.result.skips || []),
       selectedFileVerification: frozenJson((({ preparedPayload, ...record }) => record)(attempt.inspection || {})),
-      decision: attempt.decision, reason: attempt.reason
+      decision: attempt.decision, reason: attempt.reason,
+      ...(Object.hasOwn(attempt, 'existence') ? { nyaaExistence: frozenJson(attempt.existence ?? null) } : {})
     }
   })
   const finalAttempt = selection.finalAttemptIndex == null ? attempts.at(-1) : attempts[selection.finalAttemptIndex]
@@ -4509,7 +4543,12 @@ async function verifiedSelectionHarnessSelftest () {
       deliverySelectedFileIndexes: [0], deliveryWholePackFallback: false,
       verification: { verdict: candidate.infoHash === initial.item.infoHash ? 'contradicted' : 'verified' } }
   }
-  const prepared = await prepareStrictDeliverySelection(cascade, transport, target, { verifyFiles })
+  // No live nyaa in a selftest: the existence gate gets a scripted answer per view URL.
+  const existenceAsked = []
+  const existenceRequest = async url => { existenceAsked.push(url); return { status: 200 } }
+  const prepared = await prepareStrictDeliverySelection(cascade, transport, target, { verifyFiles, existenceRequest })
+  assert.deepEqual(existenceAsked, ['https://nyaa.si/view/1', 'https://nyaa.si/view/2'])
+  assert.deepEqual(prepared.deliverySelection.attempts.map(attempt => attempt.nyaaExistence?.verdict), ['exists', 'exists'])
   assert.equal(prepared.ok, true)
   assert.equal(inspections, 2)
   assert.equal(prepared.deliverySelection.finalAttemptIndex, 1)
@@ -4527,7 +4566,7 @@ async function verifiedSelectionHarnessSelftest () {
   const degradedTransport = frozenJson(transport)
   degradedTransport.requests.push({ id: 2, host: 'tokyotosho', transportMethod: 'searchTokyoTosho', ok: false, timeout: true, error: 'timeout' })
   degradedTransport.sourceHealth = strictSearchSourceHealth(degradedTransport)
-  const degraded = await prepareStrictDeliverySelection(cascade, degradedTransport, target, { verifyFiles })
+  const degraded = await prepareStrictDeliverySelection(cascade, degradedTransport, target, { verifyFiles, existenceRequest })
   assert.equal(degraded.ok, true, 'A recorded optional timeout must not suppress inspection of an available candidate')
   assert.equal(strictProbeOutcomeStatus(false, degraded), RETRYABLE_SOURCE_FAILURE_STATUS,
     'Inspection alone cannot bypass required independent file and seeder evidence')
@@ -4540,19 +4579,39 @@ async function verifiedSelectionHarnessSelftest () {
   assert.equal((await sourceDeliveryHealth(degradedTransport.sourceHealth,
     { ...provedSelection, selectedFileVerification: null })).verdict, 'unproven')
   const exhausted = await prepareStrictDeliverySelection(cascade, transport, target, {
+    existenceRequest,
     verifyFiles: async candidate => ({ ...(await verifyFiles(candidate)), verification: { verdict: 'ambiguous' } })
   })
   assert.equal(exhausted.ok, false)
   assert.equal(exhausted.deliverySelection.finalAttemptIndex, null)
   assert.equal(exhausted.selected.infoHash, items[1].infoHash)
-  assert.equal(STRICT_AUTOGRAB_PROFILE_VERSION, 'all_content_verified_selection_v8')
-  assert.equal(prepared.deliverySelection.version, 'verified-selection-v7')
+  assert.equal(STRICT_AUTOGRAB_PROFILE_VERSION, 'all_content_verified_selection_v9')
+  assert.equal(prepared.deliverySelection.version, 'verified-selection-v8')
+  // Deletion safety in the harness: a 404 refuses that candidate and the walk moves on; a
+  // failed request ends the walk unconfirmed, which the probe files as a retryable hole.
+  const deleted = await prepareStrictDeliverySelection(cascade, transport, target, {
+    verifyFiles, existenceRequest: async url => ({ status: url.endsWith('/1') ? 404 : 200 })
+  })
+  assert.deepEqual(deleted.deliverySelection.attempts.map(attempt => attempt.reason), ['deleted_on_nyaa', 'verified_delivery'])
+  assert.deepEqual(deleted.deliverySelection.attempts[0].selectedFileVerification, {})
+  assert.equal(deleted.deliverySelection.attempts[0].nyaaExistence.verdict, 'deleted')
+  assert.equal(deleted.ok, true)
+  const unconfirmed = await prepareStrictDeliverySelection(cascade, transport, target, {
+    verifyFiles: () => { throw new Error('an unconfirmed release must not be inspected') },
+    existenceRequest: async () => ({ status: null, error: 'fetch failed' })
+  })
+  assert.equal(unconfirmed.ok, false)
+  assert.equal(unconfirmed.deliverySelection.reason, 'existence_unconfirmed')
+  assert.equal(unconfirmed.deliverySelection.finalAttemptIndex, null)
+  assert.equal(strictProbeOutcomeStatus(true, { ok: false, deliverySelection: unconfirmed.deliverySelection }),
+    RETRYABLE_SOURCE_FAILURE_STATUS)
   const boundedItems = ['a', 'b', 'c', 'd', 'e', 'f', '1'].map((char, index) => ({ ...items[0],
     infoHash: char.repeat(40), guid: `https://nyaa.si/view/${index + 1}`,
     link: `https://nyaa.si/download/${index + 1}.torrent`, seeders: 100 - index }))
   const boundedInitial = await pickAcceptableRelease(boundedItems, target, STRICT_AUTOGRAB_SETTINGS,
     { isSeenHash: () => false, isClaimed: () => false })
   const bounded = await prepareStrictDeliverySelection({ ...boundedInitial, items: boundedItems, debug: {} }, transport, target, {
+    existenceRequest,
     verifyFiles: async candidate => ({ ...(await verifyFiles(candidate)), verification: { verdict: 'ambiguous' } })
   })
   assert.equal(bounded.deliverySelection.attempts.length, 7)
@@ -6597,6 +6656,13 @@ const BENCHMARK_COMMON_SOURCE_FILES = [
   'electron/src/main/seasonal/torrentioParse.js',
   'electron/src/main/seasonal/animetoshoParse.js',
   'electron/src/main/seasonal/animetosho.js',
+  // Anime Tosho NEW's Torznab route, the NyaaCacheV2 error fallback and the nyaa deletion
+  // check: each decides which rows reach the picker or which release may be delivered.
+  'electron/src/main/seasonal/torznabParse.js',
+  'electron/src/main/seasonal/nyaa.js',
+  'common/modules/seasonal/grab/animetoshoHosts.js',
+  'common/modules/seasonal/grab/nyaaCache.js',
+  'common/modules/seasonal/grab/nyaaExistence.js',
   'electron/src/main/seasonal/http.js',
   'electron/src/main/seasonal/ipc.js',
   'electron/src/main/seasonal/nyaaHtmlParse.js',

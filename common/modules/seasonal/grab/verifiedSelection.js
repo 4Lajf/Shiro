@@ -1,6 +1,7 @@
 import { pickAcceptableRelease } from './pick.js'
 import { seederAvailability } from './seederScrape.js'
 import { deliveryAttemptFamily } from './variety.js'
+import { NYAA_DELETED_REASON, NYAA_EXISTENCE_UNCONFIRMED_REASON, nyaaExistenceAttemptOutcome } from './nyaaExistence.js'
 
 // v7: the picker it drives may now take a release above the size ceiling when nothing in
 // band survives — the smallest live one, or one within 1.25x of it for a named health reason
@@ -21,7 +22,14 @@ import { deliveryAttemptFamily } from './variety.js'
 // user's list); every re-pick runs that
 // same gate. No delivery was
 // recorded under v7 before the gate landed, so the version is unchanged.
-export const VERIFIED_SELECTION_VERSION = 'verified-selection-v7'
+// v8: deletion safety. When the caller supplies `confirmExists`, every candidate whose identity
+// is a nyaa / sukebei torrent is checked against nyaa itself before it is inspected (see
+// nyaaExistence.js). A deleted torrent (404/410) is refused as `deleted_on_nyaa`, which proves
+// it unusable, and the walk moves on; an unconfirmed one (network error, timeout, any other
+// status) ends the walk with `existence_unconfirmed` and nothing delivered, so the next poll
+// retries it and no oversized release is ever taken in its place. Every attempt then carries
+// its `existence` receipt (null when the candidate has no nyaa identity).
+export const VERIFIED_SELECTION_VERSION = 'verified-selection-v8'
 export const MAX_DELIVERY_ATTEMPTS = 7
 
 /**
@@ -33,7 +41,7 @@ export const MAX_DELIVERY_ATTEMPTS = 7
  * survivor: re-picks keep the strict ceiling and end at over_size_band, which the poll
  * loop retries, instead of committing the episode to a far larger download.
  */
-export const IN_BAND_UNUSABLE_REASONS = Object.freeze(['dead_swarm', 'contradicted_delivery', 'unsafe_torrent'])
+export const IN_BAND_UNUSABLE_REASONS = Object.freeze(['dead_swarm', 'contradicted_delivery', 'unsafe_torrent', NYAA_DELETED_REASON])
 
 /** True when this attempt keeps the band alive, i.e. later re-picks must stay strict. */
 export function attemptHoldsSizeBand (sizeFallback, reason) {
@@ -80,8 +88,9 @@ export function classifyDeliveryInspection (inspection) {
  * The inspector owns metadata retrieval and full manifest verification; every result
  * is retained so callers can independently replay the decision, including failures.
  */
-export async function selectVerifiedRelease ({ items, target, settings, initialResult, ledger = {}, inspectCandidate, picker = pickAcceptableRelease }) {
+export async function selectVerifiedRelease ({ items, target, settings, initialResult, ledger = {}, inspectCandidate, confirmExists = null, picker = pickAcceptableRelease }) {
   if (typeof inspectCandidate !== 'function') throw new TypeError('inspectCandidate is required')
+  if (confirmExists != null && typeof confirmExists !== 'function') throw new TypeError('confirmExists must be a function')
   // `items` is the whole discovery pool the initial pick ranked, NZB rows included: rows the
   // walk cannot deliver still decide whether the size band has a survivor.
   const pool = Array.isArray(items) ? items : []
@@ -160,6 +169,30 @@ export async function selectVerifiedRelease ({ items, target, settings, initialR
     if (!hash) { reason = 'invalid_candidate_hash'; break }
     if (attempted.has(hash)) { reason = 'repeated_candidate_hash'; break }
     attempted.add(hash)
+    // Deletion safety runs before anything touches the torrent: a release nyaa deleted is
+    // never inspected, and one nyaa cannot vouch for right now is not delivered this poll.
+    /** @type {any} */
+    let existence = null
+    if (confirmExists) {
+      try {
+        existence = await confirmExists(result.item)
+      } catch (error) {
+        existence = { verdict: 'unknown', error: String(error?.message || error) }
+      }
+      const gate = nyaaExistenceAttemptOutcome(existence)
+      if (gate) {
+        attempts.push({ result, inspection: null, decision: gate.decision, reason: gate.reason, availability: null, existence })
+        if (gate.reason === NYAA_EXISTENCE_UNCONFIRMED_REASON) {
+          // Transient, not a verdict on the release: stop here and deliver nothing. No re-pick
+          // runs, so the oversized tier cannot open in its place; the band counts as held.
+          sizeBandHold = sizeBandHold || 'attempt'
+          return { version: VERIFIED_SELECTION_VERSION, ok: false, reason: NYAA_EXISTENCE_UNCONFIRMED_REASON, result: null, inspection: null, attempts, initialResult: firstResult ?? null, terminalResult: null, finalAttemptIndex: null, continuationReason: null, sizeBandHold }
+        }
+        result = null
+        inspection = null
+        continue
+      }
+    }
     try {
       inspection = await inspectCandidate(result.item, result)
     } catch (error) {
@@ -183,7 +216,7 @@ export async function selectVerifiedRelease ({ items, target, settings, initialR
         : decision === 'accepted' ? 'verified_delivery'
           : decision === 'rejected' ? (inspection?.verification?.torrentSafety?.verdict === 'rejected' ? 'unsafe_torrent' : 'contradicted_delivery')
             : inspection?.verification?.verdict === 'unavailable' ? 'delivery_unavailable' : 'delivery_unproven'
-    attempts.push({ result, inspection, decision, reason: attemptReason, availability })
+    attempts.push({ result, inspection, decision, reason: attemptReason, availability, ...(confirmExists ? { existence } : {}) })
     if (attemptHoldsSizeBand(result.pick?.sizeFallback, attemptReason)) {
       holdSizeBand = true
       sizeBandHold = 'attempt'

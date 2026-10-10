@@ -128,6 +128,8 @@ const seasonalDefaults = {
   toshoMirrors: async () => ({ ok: false, mirrors: [] }),
   toshoByHash: async () => ({ ok: false, rows: [] }),
   toshoFind: async () => ({ ok: false, reason: 'unavailable' }),
+  // No answer from nyaa: the deletion check fails closed and nothing nyaa-sourced is delivered.
+  nyaaExists: async () => ({ ok: false, status: null, error: 'seasonal IPC unavailable' }),
   ledgerFlags: async () => ({ seenHash: false, claimedEpisode: false, declined: false, grabStatus: null }),
   markSeen: noopAsyncVoid,
   upsertGrab: noopAsyncVoid,

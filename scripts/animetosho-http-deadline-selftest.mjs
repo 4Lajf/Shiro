@@ -3,6 +3,9 @@ import { readFileSync } from 'node:fs'
 import { EventEmitter } from 'node:events'
 import * as parsers from '../electron/src/main/seasonal/animetoshoParse.js'
 import * as hosts from '../common/modules/seasonal/grab/animetoshoHosts.js'
+import * as torznab from '../electron/src/main/seasonal/torznabParse.js'
+import * as nyaaCache from '../common/modules/seasonal/grab/nyaaCache.js'
+import { createHostCircuitBreaker, hostBreakerOpenError } from '../electron/src/main/seasonal/providerHealth.js'
 
 // Execute the production HTTP implementation with only Electron's native network
 // primitive replaced. No real requests or copied retry implementation.
@@ -54,21 +57,24 @@ assert.equal(requests, 2, 'Hosts without a shared deadline retain ordinary retry
 const providerSource = readFileSync(new URL('../electron/src/main/seasonal/animetosho.js', import.meta.url), 'utf8')
   .replace(/^import .*$/gm, '').replace(/^export \{.*$/gm, '').replace(/^export /gm, '')
 const calls = []
+const TORZNAB_XML = '<?xml version="1.0"?><rss version="2.0"><channel><title>Anime Tosho</title></channel></rss>'
 const fakeFetchText = async (url, options) => {
   calls.push({ url, options })
+  if (url.includes('/api?')) return TORZNAB_XML
   return JSON.stringify(['a', 'b', 'c'].map(char => ({ info_hash: char.repeat(40), title: 'Deadline Show', anidb_aid: 42 })))
 }
-const names = [...Object.keys(parsers), ...Object.keys(hosts)]
-const values = { ...parsers, ...hosts }
+const values = { ...parsers, ...hosts, ...torznab, ...nyaaCache, createHostCircuitBreaker, hostBreakerOpenError }
+const names = Object.keys(values)
 const provider = new Function('Debug', 'fetchText', 'createTtlCache', ...names,
-  `${providerSource}\nreturn { searchAnimetoshoByEid, searchAnimetoshoByAid, searchAnimetoshoByTitle, searchAnimetoshoArchive }`)(
+  `${providerSource}\nreturn { searchAnimetoshoByEid, searchAnimetoshoByAid, searchAnimetoshoByTitle, searchAnimetoshoTorznab }`)(
   () => () => {}, fakeFetchText, createTtlCache, ...names.map(name => values[name]))
 deadlineAt = Date.now() + 15000
+await provider.searchAnimetoshoTorznab({ malId: 3, episode: 1, deadlineAt })
 await provider.searchAnimetoshoByEid(1, { deadlineAt })
 await provider.searchAnimetoshoByAid(2, { deadlineAt })
-await provider.searchAnimetoshoArchive({ aid: 3, deadlineAt })
 await provider.searchAnimetoshoByTitle({ title: 'Deadline Show', episode: 1, deadlineAt })
 assert.equal(calls.length, 5)
+assert.equal(calls[0].url, 'https://feed.animetosho.net/api?t=tvsearch&malid=3&ep=1&limit=200')
 assert.ok(calls.every(call => call.options.deadlineAt === deadlineAt), 'Every route preserves the original absolute deadline')
 assert.ok(calls.at(-1).url.includes('/anime/42?'), 'Title inference really performs the nested anime lookup')
 
@@ -77,15 +83,15 @@ const ipcSource = readFileSync(new URL('../electron/src/main/seasonal/ipc.js', i
 assert.ok(ipcSource)
 let handler
 const forwarded = []
-new Function('ipcMain', 'searchAnimetoshoByEid', 'searchAnimetoshoByAid', 'searchAnimetoshoArchive',
-  'searchAnimetoshoByTitle', 'archiveWorthAsking', 'debug', ipcSource)(
+new Function('ipcMain', 'searchAnimetoshoByEid', 'searchAnimetoshoByAid', 'searchAnimetoshoTorznab',
+  'searchAnimetoshoByTitle', 'debug', ipcSource)(
   { handle (_, callback) { handler = callback } },
   async (_, options) => { forwarded.push(options); return [] },
   async (_, options) => { forwarded.push(options); return [] },
   async options => { forwarded.push(options); return [] },
   async options => { forwarded.push(options); return { items: [], anidbAid: null } },
-  () => true, () => {})
-for (const route of [{ eid: 1 }, { aid: 2 }, { archive: true, aid: 3 }, { title: 'Deadline Show' }]) {
+  () => {})
+for (const route of [{ eid: 1 }, { aid: 2 }, { torznab: true, malId: 3, episode: 1 }, { title: 'Deadline Show' }]) {
   assert.equal((await handler(null, { ...route, deadlineAt })).ok, true)
 }
 assert.equal(forwarded.length, 4)

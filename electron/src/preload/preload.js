@@ -405,6 +405,7 @@ contextBridge.exposeInMainWorld('seasonal', {
   toshoMirrors: (url) => ipcRenderer.invoke('seasonal:toshoMirrors', url),
   toshoByHash: (hashes) => ipcRenderer.invoke('seasonal:toshoByHash', hashes),
   toshoFind: (opts) => ipcRenderer.invoke('seasonal:toshoFind', opts),
+  nyaaExists: (url) => ipcRenderer.invoke('seasonal:nyaaExists', url),
   ledgerFlags: (opts) => ipcRenderer.invoke('seasonal:ledgerFlags', opts),
   markSeen: (item) => ipcRenderer.invoke('seasonal:markSeen', item),
   upsertGrab: (event) => ipcRenderer.invoke('seasonal:upsertGrab', event),

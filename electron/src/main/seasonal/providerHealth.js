@@ -9,6 +9,69 @@ export function providerFailureKind (error) {
   return null
 }
 
+export const HOST_BREAKER_VERSION = 'host-breaker-v1'
+
+/**
+ * What counts against an Anime Tosho host's breaker: the provider-backoff classification
+ * plus a malformed body (a mirror answering a maintenance page is down for our purposes).
+ * The caller's own deadline running out is not the host's fault and counts for nothing.
+ * @param {any} error
+ * @returns {string | null}
+ */
+export function hostBreakerFailureKind (error) {
+  if (['HOST_DEADLINE_ABORTED', 'CASCADE_DEADLINE_ABORTED', 'PROVIDER_BACKOFF', 'HOST_BREAKER_OPEN'].includes(error?.code)) return null
+  if (/^(?:host|cascade)_deadline_aborted$/.test(String(error?.message || ''))) return null
+  const kind = providerFailureKind(error)
+  if (kind) return kind
+  const text = `${error?.message || error || ''} ${error?.code || ''}`
+  // Node's fetch (the strict benchmark transport) reports a refused/reset connection this way.
+  if (/fetch failed|ECONNREFUSED|UND_ERR/i.test(text)) return 'timeout_or_network'
+  return /invalid_(?:nyaa_rss|animetosho\w*)_response|INVALID_PROVIDER_RESPONSE/.test(text) ? 'malformed_response' : null
+}
+
+/**
+ * Circuit breaker for the Anime Tosho hosts (NyaaCacheV2 and feed.animetosho.net).
+ *
+ * After `threshold` consecutive failures the host is skipped for a flat `openMs` and the
+ * caller takes its fallback path. Once that window passes, requests are let through again
+ * (half-open): one success closes the breaker, one more failure re-opens it for another
+ * window. Errors that say nothing about the host (an HTTP 400 for an over-long query, the
+ * caller's own deadline) neither count nor reset. No sleeping; state lives for the process.
+ *
+ * @param {{ now?: () => number, threshold?: number, openMs?: number }} [opts]
+ */
+export function createHostCircuitBreaker ({ now = Date.now, threshold = 3, openMs = 10 * 60_000 } = {}) {
+  /** @type {Map<string, { failures: number, reason: string, openUntil: number | null }>} */
+  const states = new Map()
+  return {
+    /** @param {string} host */
+    allow (host) {
+      const state = states.get(host)
+      return !state || state.openUntil == null || now() >= state.openUntil
+    },
+    /** @param {string} host */
+    snapshot (host) {
+      const state = states.get(host)
+      return { version: HOST_BREAKER_VERSION, host, failures: state?.failures || 0,
+        reason: state?.reason || null, openUntil: state?.openUntil ?? null, open: !this.allow(host) }
+    },
+    /** @param {string} host */
+    success (host) { states.delete(host) },
+    /** @param {string} host @param {any} error */
+    failure (host, error) {
+      const reason = hostBreakerFailureKind(error)
+      if (!reason) return
+      const failures = (states.get(host)?.failures || 0) + 1
+      states.set(host, { failures, reason, openUntil: failures >= threshold ? now() + openMs : null })
+    }
+  }
+}
+
+/** The breaker refusing a request, shaped like any other transport failure. */
+export function hostBreakerOpenError (host) {
+  return Object.assign(new Error(`host_breaker_open:${host}`), { code: 'HOST_BREAKER_OPEN' })
+}
+
 /** No sleeping and one half-open request. State survives individual title/run resets. */
 export function createProviderBackoff ({ now = Date.now, threshold = 2, baseMs = 60_000, maxMs = 15 * 60_000 } = {}) {
   const states = new Map()

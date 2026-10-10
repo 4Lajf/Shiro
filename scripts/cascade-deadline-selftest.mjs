@@ -96,19 +96,20 @@ try {
   Date.now = originalNow
   const originalTimeout = globalThis.setTimeout
   let completeSlowAnimeTosho
+  // The series (aid) route answers at once while the episode (eid) route hangs.
   const archiveItem = { title: '[Group] Deadline Show - 01 [1080p]', infoHash: 'c'.repeat(40) }
-  SEASONAL.searchAnimetosho = async payload => payload.archive
+  SEASONAL.searchAnimetosho = async payload => payload.aid
     ? { items: [archiveItem] }
     : new Promise(resolve => { completeSlowAnimeTosho = resolve })
   const partialKeepAlive = originalTimeout(() => {}, 1000)
   // Exercise the actual host timeout and partial-result path without a 15s test.
   globalThis.setTimeout = (callback, ms, ...args) => originalTimeout(callback, ms === 15000 ? 20 : ms, ...args)
   try {
-    const partial = await cascadeSearch({ ...target, anidbAid: 2 }, {
+    const partial = await cascadeSearch({ ...target, anidbAid: 2, anidbEid: 3 }, {
       groups: [], usenet: { enabled: false }
     }, { modal: true })
     assert.equal(partial.debug.timings.find(row => row.host === 'animetosho').timedOut, true)
-    assert.ok(partial.items.some(row => row.infoHash === archiveItem.infoHash), 'Completed archive rows survive a hung primary route')
+    assert.ok(partial.items.some(row => row.infoHash === archiveItem.infoHash), 'Completed series rows survive a hung episode route')
     const count = partial.items.length
     completeSlowAnimeTosho({ items: [{ title: 'Late primary row', infoHash: 'd'.repeat(40) }] })
     await new Promise(resolve => originalTimeout(resolve, 0))
