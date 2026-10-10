@@ -163,6 +163,15 @@ const SUPERSEDED_EVIDENCE_FIELDS = Object.freeze(['independent', 'runtimeMapping
  * report itself excluded, or no seeders on a non-excluded row with no integrity issue. A
  * report that calls a row it did not exclude unaired/cancelled/music contradicts itself, so
  * that row stays in the denominator as NOT PASS integrity_issue.
+ *
+ * A report NOT PASS keeps the report's own reason. The report computed it from the same
+ * per-row integrity lists (reportRowVerdict takes them as `issues`), and several of those
+ * lists are outcomes, not replay failures: unprovenSourceFailureIds is source_timeout,
+ * unprovenMetadataFailureIds is metadata_unavailable, selectedOperationalFinalityUnprovenIds
+ * is seeders_unmeasured. Relabelling such a row integrity_issue would misfile a lost proof's
+ * regression reason and drop the source_timeout group from the headline. integrity_issue is
+ * kept for a report PASS or UNREACHABLE that the row's own evidence does not support; the
+ * row's integrity lists stay on currentSource.integrityIssues either way.
  */
 export function fullRunRowVerdict (result, status, integrityIssues) {
   check(REPORT_STATES.has(result?.verdict), `report row without a binary verdict: ${result?.id}`)
@@ -179,7 +188,7 @@ export function fullRunRowVerdict (result, status, integrityIssues) {
     verdict = unreachableVerdict(reason)
   } else if (status === 'verified') {
     verdict = notPassVerdict('runtime_mapping_unproven')
-  } else if (result.verdict !== STATE.NOT_PASS || integrityIssues.length) {
+  } else if (result.verdict !== STATE.NOT_PASS) {
     verdict = notPassVerdict('integrity_issue', [reason].filter(Boolean))
   } else {
     verdict = notPassVerdict(reason || 'no_pick')

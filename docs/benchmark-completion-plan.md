@@ -483,6 +483,15 @@ row's status comes from the fresh run:
   a row it did not exclude unaired, cancelled or music contradicts itself, and that
   row is NOT PASS `integrity_issue`. Now reachable means the parent row was
   UNREACHABLE and the fresh run says NOT PASS, so it joined the denominator.
+- A report NOT PASS keeps the report's own reason, even when the row sits on an
+  integrity list. The report already reads those lists when it picks the reason, and
+  several are outcomes rather than replay failures: `unprovenSourceFailureIds` is
+  `source_timeout`, `unprovenMetadataFailureIds` is `metadata_unavailable` and
+  `selectedOperationalFinalityUnprovenIds` is `seeders_unmeasured`. A retained proof
+  lost to a source timeout is therefore a `source_timeout` regression. NOT PASS
+  `integrity_issue` is reserved for a report PASS or UNREACHABLE that the row's own
+  evidence does not support. The lists the row sits on are always kept in
+  `currentSource.integrityIssues`.
 - Every row carries `currentSourceCertified`, `currentSource` and
   `fullRunPreviousVerdict` (the parent row's verdict under the parent ledger's
   own rules). `currentSource` holds the fresh verdict, reason, group, counts,
