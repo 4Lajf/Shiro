@@ -4797,11 +4797,16 @@ check('v9 profile refuses a refusal whose receipt says the torrent exists',
   deletedRelabelled.integrity.strictPickerReplayMismatchIds.includes(1))
 
 const unconfirmed = reportFileProof(null, { ...v9Base, existence: 'unconfirmed' })
-if (unconfirmed.counts.unprovenSourceFailures !== 1) console.log('v9 unconfirmed diagnostics:', JSON.stringify(unconfirmed.integrity))
-check('v9 profile files an unconfirmed existence check as a retryable source hole, not a miss',
-  unconfirmed.counts.unprovenSourceFailures === 1 && unconfirmed.counts.noSelection === 0 &&
+if (unconfirmed.counts.nyaaExistenceUnconfirmed !== 1) console.log('v9 unconfirmed diagnostics:', JSON.stringify(unconfirmed.integrity))
+check('v9 profile files an unconfirmed existence check as its own retryable hole, not a miss and not a source timeout',
+  unconfirmed.counts.nyaaExistenceUnconfirmed === 1 && unconfirmed.integrity.nyaaExistenceUnconfirmedIds.includes(1) &&
+  unconfirmed.counts.unprovenSourceFailures === 0 && !unconfirmed.integrity.unprovenSourceFailureIds.includes(1) &&
+  unconfirmed.counts.noSelection === 0 &&
   unconfirmed.counts.eligible === 0 && unconfirmed.strictReady === false &&
   unconfirmed.integrity.strictPickerReplayMismatchIds.length === 0 && unconfirmed.integrity.sourceHealthMismatchIds.length === 0)
+const unconfirmedRow = unconfirmed.rows.find(row => row.id === 1)
+check('v9 profile: the unconfirmed row verdict names the nyaa check, never "Source timed out"',
+  unconfirmedRow?.verdict === 'NOT_PASS' && unconfirmedRow?.verdictReason === 'nyaa_existence_unconfirmed')
 const unconfirmedMiss = reportFileProof(null, { ...v9Base, existence: 'unconfirmed', existenceStatus: 'ok' })
 check('v9 profile refuses an unconfirmed existence check filed as a miss',
   unconfirmedMiss.counts.noSelection === 0 && unconfirmedMiss.integrity.selectionReplayMismatchIds.includes(1))
@@ -4825,7 +4830,7 @@ check('v9 profile refuses a walk that claims to continue past an unconfirmed can
   }, unconfirmedOpts)
   if (replayIssuesOf(bound).includes('delivery_attempts_after_unproven_source')) console.log('v9 bound-unconfirmed diagnostics:', replayIssuesOf(bound))
   check('v9 profile defers an unconfirmed existence check on an unproven source when its delivery-health receipt matches',
-    receipt.verdict === 'unproven' && bound.counts.unprovenSourceFailures === 1 &&
+    receipt.verdict === 'unproven' && bound.counts.unprovenSourceFailures === 1 && bound.counts.nyaaExistenceUnconfirmed === 1 &&
     !replayIssuesOf(bound).includes('delivery_attempts_after_unproven_source'))
   for (const [label, tamper] of [
     ['a tampered', selection => { selection.sourceDeliveryHealth = { ...structuredClone(receipt), verdict: 'optional_source_degraded' } }],
@@ -4909,9 +4914,46 @@ const nyaaDeadlineV8 = reportFileProof(({ row }) => {
 check('a v8 trace cannot carry a nyaa host deadline', replayIssuesOf(nyaaDeadlineV8).includes('transport_host_deadline_invalid'))
 
 // Anime Tosho NEW Torznab: the recorded URL must be the one its payload names.
-const torznabOk = reportFileProof(({ row }) => { appendSearchRequest(row.strictReplay.transport, torznabRequest()) }, v9Base)
+// The fixture target gets a MAL id (catalog media, runtime target and snapshot agree), as the
+// app only asks Torznab for a target that has one.
+const withTargetMalId = (row, malId = 20) => {
+  row.targetSnapshot.idMal = malId
+  row.targetSnapshot.targetEvidence.media.idMal = malId
+  row.targetSnapshot.targetEvidence.runtimeTarget.idMal = malId
+  rehashTargetEvidence(row.targetSnapshot)
+}
+const torznabOk = reportFileProof(({ row }) => { withTargetMalId(row); appendSearchRequest(row.strictReplay.transport, torznabRequest()) }, v9Base)
 if (torznabOk.counts.certifiedSelections !== 1) console.log('v9 torznab diagnostics:', JSON.stringify(torznabOk.integrity))
 check('transport v9: a Torznab request bound to its MAL id and episode is accepted', torznabOk.counts.certifiedSelections === 1)
+// ...and bound to the TARGET, not only to its own payload.
+for (const [label, mutate, issue] of [
+  ['another MAL id than the target', row => withTargetMalId(row, 21), 'transport_torznab_target_mal_id_mismatch'],
+  ['a target without a MAL id', () => {}, 'transport_torznab_target_mal_id_missing'],
+  ['a movie request for a TV target', row => {
+    withTargetMalId(row)
+    Object.assign(row.strictReplay.transport.requests.at(-1), { url: 'https://feed.animetosho.net/api?t=movie&malid=20&limit=200',
+      request: { payload: { route: 'torznab', malId: 20, episode: null, movie: true }, options: { deadlineAt: Date.parse('2026-09-01T00:00:10.000Z') } } })
+  }, 'transport_torznab_target_format_mismatch'],
+  ['another episode than the cascade asked', row => {
+    withTargetMalId(row)
+    Object.assign(row.strictReplay.transport.requests.at(-1), { url: TORZNAB_FIXTURE_URL.replace('ep=1', 'ep=2'),
+      request: { payload: { route: 'torznab', malId: 20, episode: 2, movie: false }, options: { deadlineAt: Date.parse('2026-09-01T00:00:10.000Z') } } })
+  }, 'transport_torznab_target_episode_mismatch']
+]) {
+  const report = reportFileProof(({ row }) => { appendSearchRequest(row.strictReplay.transport, torznabRequest()); mutate(row) }, v9Base)
+  check(`transport v9 refuses a Torznab request for ${label}`,
+    report.counts.certifiedSelections === 0 && replayIssuesOf(report).includes(issue))
+}
+{
+  // The Anime Tosho host ran (an eid search) for a target with a MAL id, but Torznab was never asked.
+  const report = reportFileProof(({ row }) => {
+    withTargetMalId(row)
+    appendSearchRequest(row.strictReplay.transport, torznabRequest({ url: 'https://feed.animetosho.net/json/v1/episodes/7',
+      request: { payload: { route: 'eid', eid: 7 }, options: { deadlineAt: Date.parse('2026-09-01T00:00:10.000Z') } } }))
+  }, v9Base)
+  check('transport v9 refuses an Anime Tosho search that skipped the Torznab route for a target with a MAL id',
+    report.counts.certifiedSelections === 0 && replayIssuesOf(report).includes('transport_torznab_request_missing'))
+}
 for (const [label, fields] of [
   ['another MAL id than its payload', torznabRequest({ url: TORZNAB_FIXTURE_URL.replace('malid=20', 'malid=21') })],
   ['another episode than its payload', torznabRequest({ url: TORZNAB_FIXTURE_URL.replace('ep=1', 'ep=2') })],

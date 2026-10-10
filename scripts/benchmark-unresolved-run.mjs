@@ -7,6 +7,7 @@ import { spawn } from 'node:child_process'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { isDeepStrictEqual } from 'node:util'
 import { buildReplayPrelink, verifyReplayPrelink } from './benchmark-prelink.mjs'
+import { deliveryTallyKey } from './replay-delivery-tally.mjs'
 const here = path.dirname(fileURLToPath(import.meta.url))
 const sha = value => createHash('sha256').update(value).digest('hex')
 const read = file => JSON.parse(fs.readFileSync(file, 'utf8'))
@@ -227,7 +228,9 @@ export async function run(argv) {
  if(childResult.error||childResult.code!==0)throw new Error('replay_process_failed')
  const artifactBytes=fs.readFileSync(output);result.artifactSha256=sha(artifactBytes)
  const report=JSON.parse(artifactBytes),row=report.rows?.[0];if(report.diagnosticOnly!==true||report.rows?.length!==1||row.id!==entry.id||row.sourceSha256!==result.probeSha256)throw new Error('replay_output_binding_mismatch')
- result.replay=row;result.status=row.error?'replay_error':row.delivery?.ok?(row.delivery.reason==='verified_delivery_availability_unknown'?'file_verified_availability_unknown':'retained_delivery_diagnostic_ok'):'unresolved';if(row.error)result.error=row.error
+ // Same filing as the replay itself (replay-delivery-tally.mjs): a delivery replayed without the
+ // nyaa deletion gate keeps its `_ungated` status rather than counting as a gated pass.
+ result.replay=row;result.status=row.error?'replay_error':row.delivery?.ok?deliveryTallyKey(row.delivery):'unresolved';if(row.error)result.error=row.error
  if(sha(fs.readFileSync(entry.file))!==result.probeSha256)throw new Error('probe_changed_during_replay')
  }catch(e){result.status='blocked';result.error=String(e.message).slice(0,500)}
  result.finishedAt=new Date().toISOString();return result}

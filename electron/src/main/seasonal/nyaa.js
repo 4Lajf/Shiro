@@ -146,6 +146,8 @@ export async function searchNyaa (query, opts = {}) {
   try {
     answer = await nyaaSearchWithCacheFallback({
       deadlineAt: Number.isFinite(opts.deadlineAt) ? opts.deadlineAt : undefined,
+      // No fallback (the modal): nyaa.si is not cut short to make room for a cache answer.
+      cacheFallback: opts.cacheFallback !== false,
       origin: async (timeoutMs) => {
         debug(`search ${url}`)
         return parseNyaaRssXml(await fetchText(url, { timeoutMs }), { host })

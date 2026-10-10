@@ -53,6 +53,28 @@ export function nyaaExistenceApplies (item) {
 }
 
 /**
+ * The nyaa listing an Anime Tosho / TsukiHime NZB was posted from. Those NZBs are Usenet
+ * posts of that torrent's files, so a torrent nyaa deleted is the same payload as an NZB.
+ * The NZB is not the torrent (`nyaaIdentity` stays null for it: no hash, no metadata URL), so
+ * the listing rides on `sourceNyaaUrl`, read only by the deletion check.
+ *
+ * @param {any} item
+ * @returns {{ domain: 'nyaa.si' | 'sukebei.nyaa.si', id: number, viewUrl: string } | null}
+ */
+export function nzbSourceNyaaIdentity (item) {
+  if (!item || item.kind !== 'nzb' || !item.sourceNyaaUrl) return null
+  return nyaaIdentity({ nyaaUrl: item.sourceNyaaUrl })
+}
+
+/**
+ * The listing the deletion check asks nyaa about: the torrent itself, or an NZB's source.
+ * @param {any} item
+ */
+export function nyaaExistenceIdentity (item) {
+  return nyaaIdentity(item) || nzbSourceNyaaIdentity(item)
+}
+
+/**
  * What one existence receipt means for the delivery walk. `null` lets the attempt proceed
  * (no nyaa identity, or nyaa confirmed the torrent); otherwise the attempt's decision and
  * reason. Shared by `selectVerifiedRelease` and the benchmark report's replay of it.
@@ -71,7 +93,8 @@ export function nyaaExistenceAttemptOutcome (receipt) {
  *
  * `request(url)` resolves to `{ status }` (an HTTP answer of any status) or rejects / resolves
  * `{ error }` when no answer arrived. Rows without a nyaa identity resolve to `null` — the
- * gate does not apply to them.
+ * gate does not apply to them. An NZB is checked against the listing it was posted from
+ * (`nzbSourceNyaaIdentity`).
  *
  * `binding` (benchmark only) stamps every receipt with the strict run it belongs to.
  *
@@ -86,7 +109,7 @@ export function createNyaaExistenceChecker ({ request, now = Date.now, binding =
   /** @type {Map<string, Promise<any>>} */
   const cache = new Map()
   return function confirmNyaaExists (item) {
-    const identity = nyaaIdentity(item)
+    const identity = nyaaExistenceIdentity(item)
     if (!identity) return Promise.resolve(null)
     const hit = cache.get(identity.viewUrl)
     if (hit) return hit

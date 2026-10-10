@@ -21,6 +21,7 @@ import { parentSearchStems } from './titleNormalize.js'
 import { torrentSizeFromSeadexFiles } from './curatedSize.js'
 import { usenetDownloadReady } from './usenetReady.js'
 import { mergeByHash, mergeSeeders } from './mergeByHash.js'
+import { animetoshoTorznabRequest } from './nyaaCache.js'
 import Debug from 'debug'
 
 export { mergeByHash, mergeSeeders }
@@ -1011,28 +1012,9 @@ export function markEpisodeAddressed (items, target, episode) {
   })
 }
 
-/**
- * The Torznab request Anime Tosho NEW is asked first, or null when the target has no MAL id.
- * A film (`format: MOVIE`) is searched with `t=movie`; every other format by episode
- * (`t=tvsearch&ep=`). The IPC payload is the same for the Electron client and the strict
- * benchmark transport, which build the URL with `animetoshoTorznabUrl`.
- *
- * @param {import('./types.js').GrabTarget} target
- * @param {number | undefined} ep
- * @returns {{ torznab: true, malId: number, episode?: number, movie: boolean } | null}
- */
-export function animetoshoTorznabRequest (target, ep) {
-  const malId = Number(target?.idMal)
-  if (!Number.isSafeInteger(malId) || malId <= 0) return null
-  const movie = String(target?.format || '').toUpperCase() === 'MOVIE'
-  const episode = Number(ep)
-  return {
-    torznab: true,
-    malId,
-    ...(!movie && Number.isSafeInteger(episode) && episode > 0 ? { episode } : {}),
-    movie
-  }
-}
+// The Torznab request (MAL id route) is pure and shared with the benchmark report, which ties
+// every recorded Torznab request to the target it was made for.
+export { animetoshoTorznabRequest }
 
 /**
  * AnimeTosho's title route, asked once both id routes came back empty.

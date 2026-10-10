@@ -28,11 +28,18 @@ const feedBreaker = createHostCircuitBreaker(ANIMETOSHO_HOST_BREAKER)
  * route's single `ANIMETOSHO_TORZNAB_TIMEOUT_MS` attempt), well under the cascade's host
  * budget, so a stalled host fails as a timeout the breaker counts instead of always losing
  * to the caller's deadline first. Metadata lookups keep the plain fetch defaults.
+ *
+ * `parse` runs inside the breaker: the host counts as healthy only once its body parsed. A
+ * 200 that is a maintenance or challenge page (malformed JSON / Torznab) is a failure like a
+ * timeout, so three of them in a row open the breaker too.
+ * @template T
  * @param {string} url
- * @param {number} [deadlineAt]
+ * @param {number | undefined} deadlineAt
+ * @param {(text: string) => T} parse
  * @param {{ breaker?: boolean, timeoutMs?: number, retries?: number }} [opts]
+ * @returns {Promise<T>}
  */
-async function fetchFeedText (url, deadlineAt, { breaker = true, timeoutMs, retries } = {}) {
+async function fetchFeed (url, deadlineAt, parse, { breaker = true, timeoutMs, retries } = {}) {
   if (breaker && !feedBreaker.allow(ANIMETOSHO_FEED_BREAKER_KEY)) throw hostBreakerOpenError(ANIMETOSHO_FEED_BREAKER_KEY)
   debug(`fetch ${url}`)
   try {
@@ -41,8 +48,9 @@ async function fetchFeedText (url, deadlineAt, { breaker = true, timeoutMs, retr
       ...(timeoutMs != null ? { timeoutMs } : breaker ? { timeoutMs: ANIMETOSHO_FEED_TIMEOUT_MS } : {}),
       ...(retries != null ? { retries } : {})
     })
+    const parsed = parse(text)
     if (breaker) feedBreaker.success(ANIMETOSHO_FEED_BREAKER_KEY)
-    return text
+    return parsed
   } catch (error) {
     if (breaker) feedBreaker.failure(ANIMETOSHO_FEED_BREAKER_KEY, error)
     throw error
@@ -55,13 +63,7 @@ async function fetchFeedText (url, deadlineAt, { breaker = true, timeoutMs, retr
  * @returns {Promise<import('../../../../common/modules/seasonal/grab/types.js').NyaaItem[]>}
  */
 async function fetchAnimetoshoItems (url, deadlineAt, { breaker = true } = {}) {
-  const text = await fetchFeedText(url, deadlineAt, { breaker })
-  try {
-    return animetoshoRows(JSON.parse(text)).map(mapAnimetoshoRow).filter(Boolean)
-  } catch (error) {
-    if (breaker) feedBreaker.failure(ANIMETOSHO_FEED_BREAKER_KEY, error)
-    throw error
-  }
+  return fetchFeed(url, deadlineAt, text => animetoshoRows(JSON.parse(text)).map(mapAnimetoshoRow).filter(Boolean), { breaker })
 }
 
 /**
@@ -80,15 +82,9 @@ export async function searchAnimetoshoTorznab (opts = {}) {
   const cached = cache.get(`torznab|${url}`)
   if (cached) return cached
   try {
-    const text = await fetchFeedText(url, opts.deadlineAt, { timeoutMs: ANIMETOSHO_TORZNAB_TIMEOUT_MS, retries: 0 })
-    let items
-    try {
-      // NZB enclosures become NZB rows exactly as on the JSON routes.
-      items = withNzbVariants(parseAnimetoshoTorznab(text))
-    } catch (error) {
-      feedBreaker.failure(ANIMETOSHO_FEED_BREAKER_KEY, error)
-      throw error
-    }
+    // NZB enclosures become NZB rows exactly as on the JSON routes.
+    const items = await fetchFeed(url, opts.deadlineAt, text => withNzbVariants(parseAnimetoshoTorznab(text)),
+      { timeoutMs: ANIMETOSHO_TORZNAB_TIMEOUT_MS, retries: 0 })
     cache.set(`torznab|${url}`, items)
     return items
   } catch (e) {
@@ -288,8 +284,8 @@ export async function fetchAnimetoshoByHash (infoHash) {
   const cached = cache.get(cacheKey)
   if (cached !== undefined) return cached
   try {
-    // A metadata lookup, not a search: outside the feed's search breaker (see fetchFeedText).
-    const text = await fetchFeedText(`${ANIMETOSHO_FEED}/json?show=torrent&hash=${hash}`, undefined, { breaker: false })
+    // A metadata lookup, not a search: outside the feed's search breaker (see fetchFeed).
+    const text = await fetchFeed(`${ANIMETOSHO_FEED}/json?show=torrent&hash=${hash}`, undefined, text => text, { breaker: false })
     const row = JSON.parse(text)
     // A miss answers with an empty object rather than a 404.
     let mapped = row && row.id ? mapAnimetoshoRow(row) : null

@@ -9,6 +9,7 @@
  */
 
 import { measuredSeederCount } from './providerSeeders.js'
+import { nyaaIdentity } from '../../../../common/modules/seasonal/grab/nyaaCache.js'
 
 function invalidTsukihimeResponse (kind) {
   const error = new Error(`invalid_tsukihime_${kind}_response`)
@@ -134,8 +135,12 @@ export function expandTsukihimeRows (rows) {
     // Only emit NZB when we have a real NZB URL (has_nzb alone is not enough)
     if (it.nzbUrl) {
       // The Nyaa listing names the torrent, not the NZB — it does not come along.
+      // It is a post of the same files, so the listing rides along for AutoGrab's deletion
+      // check (`sourceNyaaUrl`), never as the NZB's own identity or metadata URL.
       const nzb = { ...it }
       delete nzb.nyaaUrl
+      const source = nyaaIdentity(it)
+      if (source) nzb.sourceNyaaUrl = source.viewUrl
       out.push({
         ...nzb,
         kind: 'nzb',

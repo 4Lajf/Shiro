@@ -119,6 +119,8 @@
  * @property {string} [toshoUrl] AnimeTosho listing page — carries third-party mirror links
  * @property {string} [nyaaUrl] Nyaa / sukebei listing page of the same swarm, from an index
  *   that mirrors it (SeaDex, TsukiHime). Names a direct `.torrent` endpoint for metadata.
+ * @property {string} [sourceNyaaUrl] NZB only: the nyaa / sukebei listing whose files the NZB
+ *   posts (Anime Tosho, TsukiHime). Read only by AutoGrab's deletion check, never as identity.
  * @property {boolean} [seadex]
  * @property {boolean} [seadexBest]
  * @property {number} [sourceAnilistId] AniList ID used by an ID-addressed source such as SeaDex.

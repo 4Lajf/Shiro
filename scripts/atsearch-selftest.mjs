@@ -58,7 +58,8 @@ const { createHostCircuitBreaker, hostBreakerFailureKind } = await import('../el
 const { mergeByHash } = await import('../common/modules/seasonal/grab/mergeByHash.js')
 const { pickAcceptableRelease } = await import('../common/modules/seasonal/grab/pick.js')
 const { fetchSeederScrape, seederAvailability } = await import('../common/modules/seasonal/grab/seederScrape.js')
-const { selectVerifiedRelease, IN_BAND_UNUSABLE_REASONS } = await import('../common/modules/seasonal/grab/verifiedSelection.js')
+const { selectVerifiedRelease, screenNzbDelivery, IN_BAND_UNUSABLE_REASONS } = await import('../common/modules/seasonal/grab/verifiedSelection.js')
+const { expandTsukihimeRows } = await import('../electron/src/main/seasonal/tsukihimeParse.js')
 const { deliveryWalkFailureReason, reasonInfo } = await import('../common/modules/seasonal/grab/reasons.js')
 const { fetchHostForTest, animetoshoTorznabRequest, timedFetchHost } = await import('../common/modules/seasonal/grab/cascadeSearch.js')
 const { createStrictAutoGrabTransport } = await import('../.local/scripts/strict-autograb-transport.mjs')
@@ -151,6 +152,32 @@ await ok('the shared router is bound to the host deadline: nyaa.si times out wel
   await assert.rejects(cache.nyaaSearchWithCacheFallback({ deadlineAt: clock, now, origin: async () => { started = true; return [] }, cache: async () => [] }),
     error => error.code === 'HOST_DEADLINE_ABORTED')
   assert.equal(started, false, 'nothing is sent once the deadline has passed')
+})
+
+await ok('without a cache fallback (the modal) nyaa.si keeps its whole wait: no 6s cut, the deadline alone bounds it', async () => {
+  assert.equal(cache.nyaaOriginTimeoutMs(undefined, 0, { cacheFallback: false }), 0, 'no deadline: no timer of its own')
+  assert.equal(cache.nyaaOriginTimeoutMs(20_000, 0, { cacheFallback: false }), 20_000)
+  assert.equal(cache.nyaaOriginTimeoutMs(undefined, 0), cache.NYAA_ORIGIN_TIMEOUT_MS, 'AutoGrab keeps the cap that leaves the cache room')
+  const timeouts = []
+  let cacheAsked = 0
+  const slow = await cache.nyaaSearchWithCacheFallback({ cacheFallback: false,
+    origin: async ms => { timeouts.push(ms); return [{ guid: '1' }] }, cache: async () => { cacheAsked++; return [] } })
+  assert.equal(slow.via, 'nyaa')
+  assert.deepEqual(timeouts, [0])
+  await assert.rejects(cache.nyaaSearchWithCacheFallback({ cacheFallback: false,
+    origin: async () => { throw new Error('HTTP 503') }, cache: async () => { cacheAsked++; return [] } }), /HTTP 503/)
+  assert.equal(cacheAsked, 0)
+  // Electron: a 7s nyaa.si answer, which the 6s cap would have turned into a failed query.
+  const real = globalThis.setTimeout
+  const armed = []
+  globalThis.setTimeout = (fn, ms, ...rest) => { armed.push(ms); return real(fn, ms, ...rest) }
+  try {
+    globalThis.__atsearchNet = url => url.startsWith('https://nyaa.si/') ? { status: 200, body: rss('') } : { status: 404, body: '' }
+    assert.deepEqual(await nyaa.searchNyaa('Modal Slow Show', { cacheFallback: false }), [])
+  } finally {
+    globalThis.setTimeout = real
+  }
+  assert.ok(!armed.includes(cache.NYAA_ORIGIN_TIMEOUT_MS), 'the modal request arms no 6s timer')
 })
 
 await ok('Electron searchNyaa: nyaa.si answers; the cache is asked the identical query only after nyaa.si fails', async () => {
@@ -483,6 +510,109 @@ await ok('delivery walk without a checker is unchanged (no receipts)', async () 
   assert.equal(Object.hasOwn(walk.attempts[0], 'existence'), false)
 })
 
+const nzbOf = (torrent, n) => ({ ...withNzbVariants([{ ...torrent, nzbUrl: `https://feed.animetosho.net/nzb/${n}` }])[1] })
+const nzbPool = (() => {
+  const t1 = { title: 'Example 1', infoHash: '1'.repeat(40), guid: '11', host: 'animetosho', nyaaUrl: 'https://nyaa.si/view/1', kind: 'torrent' }
+  const t2 = { title: 'Example 2', infoHash: '2'.repeat(40), guid: '22', host: 'animetosho', nyaaUrl: 'https://nyaa.si/view/2', kind: 'torrent' }
+  const t3 = { title: 'Example 3', infoHash: '3'.repeat(40), guid: '33', host: 'animetosho', kind: 'torrent' }
+  return { t1, n1: nzbOf(t1, 1), t2, n2: nzbOf(t2, 2), t3, n3: nzbOf(t3, 3) }
+})()
+const countingExistence = statuses => {
+  const asked = []
+  const check = existence.createNyaaExistenceChecker({ request: async url => {
+    asked.push(url)
+    const status = statuses[url.split('/').pop()]
+    if (status instanceof Error) throw status
+    return { status }
+  } })
+  return { asked, check }
+}
+
+await ok('NZB delivery: its source listing passes the deletion check before the Usenet downloader gets it (200)', async () => {
+  const { n1, t1 } = nzbPool
+  const { asked, check } = countingExistence({ 1: 200 })
+  const screened = await screenNzbDelivery({ items: [n1, t1], initialResult: { ok: true, item: n1 }, confirmExists: check,
+    picker: async () => { throw new Error('a confirmed NZB is not re-picked') } })
+  assert.equal(screened.ok, true)
+  assert.equal(screened.result.item, n1)
+  assert.deepEqual(asked, ['https://nyaa.si/view/1'])
+  assert.equal(screened.attempts[0].existence.verdict, 'exists')
+})
+
+await ok('NZB delivery: a deleted source refuses the NZB and its torrent, and the pick moves to the next release', async () => {
+  const { n1, t1, n2, t2 } = nzbPool
+  const picks = []
+  const { asked, check } = countingExistence({ 1: 404, 2: 200 })
+  const screened = await screenNzbDelivery({ items: [n1, t1, n2, t2], initialResult: { ok: true, item: n1 }, confirmExists: check,
+    picker: async pool => { picks.push(pool.map(row => row.guid)); return { ok: true, item: pool[0] } } })
+  assert.equal(screened.ok, true)
+  assert.equal(screened.result.item, n2, 'the next NZB is screened in turn')
+  assert.deepEqual(picks, [['nzb:22', '22']], 'every row naming the deleted listing leaves the pool')
+  assert.deepEqual(screened.attempts.map(a => [a.decision, a.reason]), [['rejected', 'deleted_on_nyaa'], ['accepted', 'nzb_delivery']])
+  assert.deepEqual(asked, ['https://nyaa.si/view/1', 'https://nyaa.si/view/2'])
+  // A torrent re-pick is handed back for the verified walk, with the narrowed pool.
+  const toTorrent = await screenNzbDelivery({ items: [n1, t1, t2], initialResult: { ok: true, item: n1 },
+    confirmExists: countingExistence({ 1: 410 }).check, picker: async pool => ({ ok: true, item: pool[0] }) })
+  assert.equal(toTorrent.ok, true)
+  assert.equal(toTorrent.result.item, t2)
+  assert.deepEqual(toTorrent.items, [t2])
+  // Nothing left: refused, never delivered.
+  const exhausted = await screenNzbDelivery({ items: [n1, t1], initialResult: { ok: true, item: n1 },
+    confirmExists: countingExistence({ 1: 404 }).check, picker: async () => { throw new Error('nothing to re-pick') } })
+  assert.equal(exhausted.ok, false)
+  assert.equal(exhausted.reason, 'candidate_pool_exhausted')
+  assert.equal(reasonInfo('nyaa_deleted').label, 'Release was deleted on Nyaa')
+})
+
+await ok('NZB delivery: an unconfirmed source waits for the next poll - no re-pick, so no oversized stand-in', async () => {
+  const { n1, t1, t2 } = nzbPool
+  for (const failure of [new Error('fetch failed'), 503]) {
+    const repicks = []
+    const screened = await screenNzbDelivery({ items: [n1, t1, t2], initialResult: { ok: true, item: n1 },
+      settings: { autoGrabSize: 'standard' }, confirmExists: countingExistence({ 1: failure }).check,
+      picker: async (pool, target, settings, ledger) => { repicks.push(ledger); return { ok: true, item: pool[0], pick: { sizeFallback: { overCeiling: 1 } } } } })
+    assert.equal(screened.ok, false)
+    assert.equal(screened.reason, 'existence_unconfirmed')
+    assert.equal(screened.result, null)
+    assert.equal(repicks.length, 0)
+  }
+})
+
+await ok('NZB delivery: an NZB with no nyaa source and a torrent pick pass through unasked', async () => {
+  const { n3, t3, t1 } = nzbPool
+  const { asked, check } = countingExistence({})
+  const fromNeko = await screenNzbDelivery({ items: [n3, t3], initialResult: { ok: true, item: n3 }, confirmExists: check })
+  assert.equal(fromNeko.ok, true)
+  assert.equal(fromNeko.result.item, n3)
+  const torrent = await screenNzbDelivery({ items: [t1], initialResult: { ok: true, item: t1 }, confirmExists: check })
+  assert.equal(torrent.ok, true)
+  assert.deepEqual(torrent.attempts, [])
+  assert.deepEqual(asked, [])
+})
+
+await ok('AutoGrab screens an NZB pick before enqueueing it, then walks a torrent re-pick', async () => {
+  const source = readFileSync(new URL('../common/modules/seasonal/grab/client.js', import.meta.url), 'utf8')
+  const screen = source.indexOf('await screenNzbDelivery(')
+  const walk = source.indexOf('await selectVerifiedRelease(')
+  const enqueue = source.indexOf('await enqueueCandidate(')
+  assert.ok(screen > 0 && screen < walk && walk < enqueue, 'screen, then verified walk, then enqueue')
+  assert.match(source.slice(screen, walk), /screened\.reason === 'existence_unconfirmed' \? 'nyaa_existence_unconfirmed' : 'nyaa_deleted'/)
+  assert.match(source.slice(walk, enqueue), /initialResult: walkInitial/)
+})
+
+await ok('benchmark parity: the strict profile has no Usenet, so no NZB is ever delivered there, and the report refuses one', async () => {
+  // The NZB screen is app-only because the strict benchmark profile cannot pick an NZB at all
+  // (Usenet disabled -> pick.js skips kind 'nzb'); the report refuses any non-torrent selection.
+  const audit = readFileSync(new URL('../.local/scripts/library-search-audit.mjs', import.meta.url), 'utf8')
+  assert.match(audit, /usenet: \{ \.\.\.DEFAULT_SEASONAL\.usenet, enabled: false/)
+  const report = readFileSync(new URL('./seasonal-benchmark-report.mjs', import.meta.url), 'utf8')
+  assert.match(report, /normalizedPickerKind\(selected\.kind\) !== 'torrent'[^\n]*\n\s*summary\.integrity\.selectedWithoutTorrentIds\.push\(id\)/)
+  const { n1 } = nzbPool
+  const picked = await pickAcceptableRelease([n1], { anilistId: 1, titles: ['Example 1'], rawSearchTitles: ['Example 1'], nextEpisode: 1,
+    episodes: 12, latestAired: 12, format: 'TV' }, { usenet: { enabled: false } }, {})
+  assert.notEqual(picked?.item?.kind, 'nzb')
+})
+
 console.log('Anime Tosho NEW Torznab')
 
 const TORZNAB = `<?xml version="1.0" encoding="utf-8"?><rss version="2.0" xmlns:atom="http://www.w3.org/2005/Atom" xmlns:newznab="http://www.newznab.com/DTD/2010/feeds/attributes/" xmlns:torznab="http://torznab.com/schemas/2015/feed"><channel><title>Anime Tosho</title><newznab:response offset="0" total="2"/>
@@ -564,6 +694,17 @@ await ok('AT JSON rows name their nyaa listing; nekoBT rows and NZB variants do 
   assert.equal(mapAnimetoshoRow({ id: 2, title: 'A - 01', info_hash: HASH_B, source: 'nekobt', nyaa_id: -1788969325 }).nyaaUrl, undefined)
   const [, nzb] = withNzbVariants([{ ...fromNyaa, nzbUrl: 'https://feed.animetosho.net/nzb/1' }])
   assert.equal(nzb.nyaaUrl, undefined)
+  assert.equal(cache.nyaaIdentity(nzb), null, 'the NZB is not the torrent: no identity, no metadata URL')
+  assert.equal(nzb.sourceNyaaUrl, 'https://nyaa.si/view/2015894', 'but the listing it posts rides along for the deletion check')
+  assert.equal(existence.nyaaExistenceIdentity(nzb).viewUrl, 'https://nyaa.si/view/2015894')
+  assert.equal(existence.nyaaExistenceApplies(nzb), false, 'the torrent walk\'s receipts are unchanged')
+  const [, nekoNzb] = withNzbVariants([{ ...mapAnimetoshoRow({ id: 2, title: 'A - 01', info_hash: HASH_B, source: 'nekobt', nyaa_id: -1 }),
+    nzbUrl: 'https://feed.animetosho.net/nzb/2' }])
+  assert.equal(nekoNzb.sourceNyaaUrl, undefined)
+  const [, tsukiNzb] = expandTsukihimeRows([{ btih: HASH_A, name: 'A - 01', nyaa_id: 2015894, nzb_url: 'https://tsukihime.test/nzb/1' }])
+  assert.equal(tsukiNzb.kind, 'nzb')
+  assert.equal(tsukiNzb.nyaaUrl, undefined)
+  assert.equal(tsukiNzb.sourceNyaaUrl, 'https://nyaa.si/view/2015894')
   assert.equal(mapAnimetoshoRow({ id: 3, title: 'A - 01', info_hash: HASH_A, source: 'nyaa', nyaa_id: 5, nyaa_subdom: null }).nyaaUrl,
     'https://nyaa.si/view/5')
   assert.equal(mapAnimetoshoRow({ id: 3, title: 'A - 01', info_hash: HASH_A, source: 'nyaa', nyaa_id: 5, nyaa_subdom: 'sukebei' }).nyaaUrl,
@@ -878,6 +1019,38 @@ await ok('strict transport: a stalled feed host opens the breaker like the app (
   const jsonTrace = await jsonTransport.endRun(jsonRun)
   assert.equal(jsonTrace.requests.at(-1).skipped, 'host_breaker_open')
   assert.ok(jsonTrace.requests.slice(2, 5).every(request => request.attempts[0].error === 'timeout:100ms'))
+})
+
+await ok('feed breaker: three 200-but-malformed answers (maintenance page) open it, in the app and the benchmark', async () => {
+  // App: Electron net answers every request with a 200 HTML page.
+  const at = await import('../electron/src/main/seasonal/animetosho.js')
+  globalThis.__atsearchNet = () => ({ status: 200, body: '<html>Down for maintenance</html>' })
+  electron.requests.length = 0
+  await assert.rejects(at.searchAnimetoshoTorznab({ malId: 20, episode: 1 }), /invalid_animetosho_torznab_response/)
+  await assert.rejects(at.searchAnimetoshoByEid(9001), SyntaxError)
+  await assert.rejects(at.searchAnimetoshoTorznab({ malId: 20, episode: 2 }), /invalid_animetosho_torznab_response/)
+  assert.equal(electron.requests.length, 3)
+  await assert.rejects(at.searchAnimetoshoByEid(9002), /host_breaker_open/)
+  await assert.rejects(at.searchAnimetoshoTorznab({ malId: 20, episode: 3 }), /host_breaker_open/)
+  assert.equal(electron.requests.length, 3, 'the open breaker sends nothing')
+
+  // Benchmark: the strict transport counts the same three answers the same way.
+  const seen = []
+  const fetchImpl = async url => { seen.push(url); return new Response('<html>Down for maintenance</html>', { status: 200, headers: { 'content-type': 'text/html' } }) }
+  const transport = createStrictAutoGrabTransport({ fetchImpl, rawFetchImpl: fetchImpl, timeoutMs: 1000 })
+  const run = transport.beginRun({ targetId: 1 })
+  const ask = opts => transport.seasonal.searchAnimetosho({ ...opts, deadlineAt: Date.now() + 15_000 })
+  for (const opts of [{ torznab: true, malId: 20, episode: 1, movie: false }, { eid: 9001 }, { torznab: true, malId: 20, episode: 2, movie: false }]) {
+    const answer = await ask(opts)
+    assert.equal(answer.ok, false)
+    assert.doesNotMatch(answer.error, /host_breaker_open/)
+  }
+  assert.equal(seen.length, 3)
+  const refused = await ask({ eid: 9002 })
+  assert.equal(refused.ok, false)
+  assert.equal(seen.length, 3, 'the fourth request is refused by the open breaker')
+  const trace = await transport.endRun(run)
+  assert.equal(trace.requests.at(-1).skipped, 'host_breaker_open')
 })
 
 console.log(`atsearch selftest ok (${passed} checks)`)

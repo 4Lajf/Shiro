@@ -320,6 +320,43 @@ check('a dead swarm refused during delivery with its own receipt still counts as
   assert.equal(verdictOf(probe).state, STATE.UNREACHABLE)
 })
 
+check('a torrent nyaa deleted (deletion safety) is proven unusable, never mislabelled a dead torrent', () => {
+  const deletedAttempt = (verdict = 'deleted') => ({ decision: 'rejected', reason: 'deleted_on_nyaa', selected: { infoHash: H('b') },
+    nyaaExistence: { verdict, status: verdict === 'deleted' ? 404 : 200 } })
+  const probe = deadSwarmProbe({
+    skips: [{ reason: 'no_seeders', hash: H('c') }],
+    receipts: [receipt([H('c')])],
+    attempts: [deletedAttempt()],
+    pool: [poolRow(H('b')), poolRow(H('c'))]
+  })
+  assert.equal(noSeedersFreshlyMeasuredDead(probe.productionSelection, probe.probedAt,
+    { candidatePool: probe.strictReplay.cascade.candidatePool }), true)
+  for (const v of [verdictOf(probe), reportRowVerdict({ delta: { noSelection: 1 }, probe })]) {
+    assert.deepEqual([v.state, v.reason], [STATE.UNREACHABLE, 'no_seeders'])
+  }
+  // The deleted torrent needs its recorded `deleted` receipt; without it the claim is unproven.
+  const unbacked = deadSwarmProbe({ skips: [{ reason: 'no_seeders', hash: H('c') }], receipts: [receipt([H('c')])],
+    attempts: [deletedAttempt('exists')], pool: [poolRow(H('b')), poolRow(H('c'))] })
+  assert.equal(verdictOf(unbacked).state, STATE.NOT_PASS)
+})
+
+check('a walk nyaa could not confirm is its own retrying reason, not a source timeout', () => {
+  const probe = { id: 900004, status: 'unproven_source_failure', missClass: 'source_failure_retryable',
+    productionSelection: { ok: false, reason: 'existence_unconfirmed', deliverySelection: { reason: 'existence_unconfirmed', attempts: [] } } }
+  const gate = classifyProbeGates(probe)
+  assert.deepEqual([gate.verdict.state, gate.verdict.reason], [STATE.RETRYING, 'nyaa_existence_unconfirmed'])
+  const final = gateVerdict(gate, probe, { final: true })
+  assert.deepEqual([final.state, final.reason, final.group], [STATE.NOT_PASS, 'nyaa_existence_unconfirmed', 'source_timeout'])
+  assert.equal(verdictLabel('nyaa_existence_unconfirmed'), 'Waiting to confirm the release on Nyaa')
+  assert.notEqual(verdictLabel('nyaa_existence_unconfirmed'), verdictLabel('source_timeout'))
+  // The report files it under its own list and count, which win over a source failure.
+  const row = reportRowVerdict({ delta: { nyaaExistenceUnconfirmed: 1 }, probe })
+  assert.deepEqual([row.state, row.reason], [STATE.NOT_PASS, 'nyaa_existence_unconfirmed'])
+  assert.equal(reportRowVerdict({ delta: { nyaaExistenceUnconfirmed: 1, unprovenSourceFailures: 1 }, probe }).reason, 'nyaa_existence_unconfirmed')
+  assert.equal(ledgerRowVerdict({ status: 'unproven', reasons: ['nyaaExistenceUnconfirmedIds'] }).reason, 'nyaa_existence_unconfirmed')
+  assert.equal(verdictLabel('nyaaExistenceUnconfirmedIds'), 'Waiting to confirm the release on Nyaa')
+})
+
 check('listing zeros without a tracker receipt stay NOT PASS insufficient evidence', () => {
   const v = verdictOf(deadSwarmProbe({ receipts: [] }))
   assert.deepEqual([v.state, v.reason, v.group], [STATE.NOT_PASS, 'no_seeders_unconfirmed', 'insufficient_evidence'])

@@ -198,6 +198,17 @@ const REASONS = {
       'If Nyaa is down for a while, open the search modal and start a release yourself.'
     ]
   },
+  // A Usenet pick whose source nyaa torrent was deleted, and nothing else in the pool could
+  // stand in for it (see screenNzbDelivery in verifiedSelection.js). Nothing was queued.
+  nyaa_deleted: {
+    label: 'Release was deleted on Nyaa',
+    summary: 'The best release was posted from a Nyaa torrent that Nyaa has since deleted, and no other release could replace it, so nothing was downloaded.',
+    steps: [
+      'Nyaa deletes uploads for a reason (some are harmful), and mirrors keep listing them, so AutoGrab never takes one — not even as a Usenet post of the same files.',
+      'AutoGrab keeps checking; a new upload of this episode is picked up on a later poll.',
+      'Open the search modal to look for another release yourself.'
+    ]
+  },
   raw_disc: {
     label: 'Only raw disc dumps',
     summary: 'Matching releases were whole-disc images (BDMV / ISO / BD50), not playable episode encodes.',

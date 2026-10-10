@@ -49,6 +49,7 @@ import {
   allowedSearchEpisodes,
   extrasParentMedia,
   mappedEpisodeFromMappings,
+  preferredSearchEpisode,
   priorPartOffset,
   resolveAbsoluteEpisodeForTarget,
   resolveExtrasParentSeasonHint,
@@ -130,6 +131,7 @@ import { formatHeadline, notPassVerdict, reportRowVerdict, rowsVerdictHeadline }
 import { ANIMETOSHO_FEED, sameAnimetoshoFeedUrl } from '../common/modules/seasonal/grab/animetoshoHosts.js'
 import {
   HOST_BREAKER_SKIP_REASON,
+  animetoshoTorznabRequest,
   classifyNyaaSearchUrl,
   isAnimetoshoSearchUrl,
   nyaaSearchRecovered,
@@ -1729,6 +1731,9 @@ const summary = {
     strictReplayCandidatePoolTraceMismatchIds: [],
     sourceHealthMismatchIds: [],
     unprovenSourceFailureIds: [],
+    // Deletion safety (v9): nyaa could not confirm the chosen torrent, so nothing was delivered
+    // and the next poll retries. Its own retryable hole, never filed as a source timeout.
+    nyaaExistenceUnconfirmedIds: [],
     unprovenMetadataFailureIds: [],
     metadataFailureStatusMismatchIds: [],
     strictReplayTargetMutationMismatchIds: [],
@@ -1768,6 +1773,7 @@ const summary = {
     excludedCancelled: 0,
     excludedUnsupportedMusic: 0,
     unprovenSourceFailures: 0,
+    nyaaExistenceUnconfirmed: 0,
     unprovenMetadataFailures: 0,
     optionalSourceDegraded: 0,
     selectedAvailabilityVerified: 0,
@@ -2406,6 +2412,38 @@ function strictSearchRouteIssue (request, requests, version) {
     if (torznab && request.retryPolicy?.kind !== 'no_retry') return 'transport_torznab_retry_policy_invalid'
   }
   return null
+}
+
+/**
+ * v9: a recorded Torznab request is the app's request for THIS target, not just a URL that
+ * agrees with its own payload. The cascade asks `animetoshoTorznabRequest(target, ep)` with
+ * the cascade episode (`preferredSearchEpisode`), so every Torznab payload (a breaker skip of
+ * one included) must name the target's MAL id, `t=movie` exactly for a MOVIE, and that
+ * episode; a target without a MAL id never asks it. And when the Anime Tosho host ran for a
+ * target with a MAL id, the Torznab route was asked (or skipped by the breaker) too.
+ * @param {any} trace
+ * @param {any} target the cascade's target (`targetSnapshot`)
+ * @returns {string[]}
+ */
+function strictTorznabTargetIssues (trace, target) {
+  if (!isRecord(trace) || trace.version !== STRICT_AUTOGRAB_TRANSPORT_VERSION || !Array.isArray(trace.requests) || !isRecord(target)) return []
+  const expected = animetoshoTorznabRequest(target, preferredSearchEpisode(target) || target.nextEpisode)
+  const issues = new Set()
+  let hostRan = false
+  let asked = false
+  for (const request of trace.requests) {
+    if (request?.transportMethod !== 'searchAnimetosho') continue
+    hostRan = true
+    const payload = request?.request?.payload
+    if (payload?.route !== 'torznab') continue
+    asked = true
+    if (!expected) { issues.add('transport_torznab_target_mal_id_missing'); continue }
+    if (payload.malId !== expected.malId) issues.add('transport_torznab_target_mal_id_mismatch')
+    if ((payload.movie === true) !== expected.movie) issues.add('transport_torznab_target_format_mismatch')
+    if ((payload.episode ?? null) !== (expected.episode ?? null)) issues.add('transport_torznab_target_episode_mismatch')
+  }
+  if (expected && hostRan && !asked) issues.add('transport_torznab_request_missing')
+  return [...issues]
 }
 
 /** The transport keeps response digests, not content, but the trace must still be replayable. */
@@ -5193,6 +5231,7 @@ for (const entry of reportEntries) {
     certified: 0,
     noSelection: 0,
     unprovenSourceFailures: 0,
+    nyaaExistenceUnconfirmed: 0,
     unprovenMetadataFailures: 0
   }
   if (!row) {
@@ -5284,7 +5323,10 @@ for (const entry of reportEntries) {
     }
     // An outage does not excuse a malformed trace. Validate the transport before
     // keeping this row outside matcher denominators, just as for completed searches.
-    const transportIssues = strictTransportTraceIssues(row.strictReplay?.transport, id, row.benchmarkPolicy?.profileVersion ?? null)
+    const transportIssues = [
+      ...strictTransportTraceIssues(row.strictReplay?.transport, id, row.benchmarkPolicy?.profileVersion ?? null),
+      ...strictTorznabTargetIssues(row.strictReplay?.transport, row.targetSnapshot)
+    ]
     const runtimeInputIssues = strictRuntimeInputTraceIssues(row.strictReplay?.transport)
     if (transportIssues.length) summary.integrity.strictReplayTransportMismatchIds.push(id)
     if (runtimeInputIssues.length) summary.integrity.strictReplayRuntimeInputMismatchIds.push(id)
@@ -5295,9 +5337,19 @@ for (const entry of reportEntries) {
     }
     if ((sourceHealthReplay.verdict === 'unproven' || existenceDeferred) && sourceFailureDeclared && !sourceHealthReplay.issues.length &&
         !transportIssues.length && !runtimeInputIssues.length) {
-      summary.integrity.unprovenSourceFailureIds.push(id)
-      summary.counts.unprovenSourceFailures++
-      summary.byRank[band].unprovenSourceFailures++
+      // A walk nyaa could not vouch for is its own retryable hole (`nyaa_existence_unconfirmed`),
+      // not a search-source timeout: with healthy sources it is filed only there. When the
+      // search sources failed too, the row is both.
+      if (existenceDeferred) {
+        summary.integrity.nyaaExistenceUnconfirmedIds.push(id)
+        summary.counts.nyaaExistenceUnconfirmed++
+        summary.byRank[band].nyaaExistenceUnconfirmed++
+      }
+      if (sourceHealthReplay.verdict === 'unproven') {
+        summary.integrity.unprovenSourceFailureIds.push(id)
+        summary.counts.unprovenSourceFailures++
+        summary.byRank[band].unprovenSourceFailures++
+      }
     } else if (!summary.integrity.sourceHealthMismatchIds.includes(id)) {
       summary.integrity.sourceHealthMismatchIds.push(id)
     }
@@ -5361,10 +5413,12 @@ for (const entry of reportEntries) {
       summary.integrity.strictReplayCascadeMismatchIds.push(id)
       summary.integrity.strictReplayIssues[String(id)] = replayIssues.cascade
     }
-    if (replayIssues.transport.length) {
-      summary.integrity.strictReplayTransportMismatchIds.push(id)
+    // v9: every Torznab request must be the one the app makes for this target.
+    const transportIssues = [...replayIssues.transport, ...strictTorznabTargetIssues(row.strictReplay.transport, target)]
+    if (transportIssues.length) {
+      if (!summary.integrity.strictReplayTransportMismatchIds.includes(id)) summary.integrity.strictReplayTransportMismatchIds.push(id)
       const existing = summary.integrity.strictReplayIssues[String(id)] || []
-      summary.integrity.strictReplayIssues[String(id)] = [...existing, ...replayIssues.transport]
+      summary.integrity.strictReplayIssues[String(id)] = [...new Set([...existing, ...transportIssues])]
     }
     if (replayIssues.runtimeInputs.length) {
       summary.integrity.strictReplayRuntimeInputMismatchIds.push(id)
@@ -5828,6 +5882,7 @@ const integrityFailures =
   summary.integrity.strictReplayCandidatePoolTraceMismatchIds.length > 0 ||
   summary.integrity.sourceHealthMismatchIds.length > 0 ||
   summary.integrity.unprovenSourceFailureIds.length > 0 ||
+  summary.integrity.nyaaExistenceUnconfirmedIds.length > 0 ||
   summary.integrity.unprovenMetadataFailureIds.length > 0 ||
   summary.integrity.metadataFailureStatusMismatchIds.length > 0 ||
   summary.integrity.strictReplayTargetMutationMismatchIds.length > 0 ||
@@ -5909,6 +5964,7 @@ line('  not yet released', summary.counts.excludedNotYetReleased)
 line('  cancelled', summary.counts.excludedCancelled)
 line('  unsupported format MUSIC', summary.counts.excludedUnsupportedMusic)
 line('retryable source-failure rows', summary.counts.unprovenSourceFailures)
+line('retryable nyaa existence-unconfirmed rows', summary.counts.nyaaExistenceUnconfirmed)
 line('retryable metadata-failure rows', summary.counts.unprovenMetadataFailures)
 line('eligible target coverage', formattedRate(summary.metrics.eligibleTargetCoverage))
 line('eligible mapped-target coverage', formattedRate(summary.metrics.eligibleMappedTargetCoverage))

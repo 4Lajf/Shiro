@@ -1,7 +1,7 @@
 import { pickAcceptableRelease } from './pick.js'
 import { seederAvailability } from './seederScrape.js'
 import { deliveryAttemptFamily } from './variety.js'
-import { NYAA_DELETED_REASON, NYAA_EXISTENCE_UNCONFIRMED_REASON, nyaaExistenceAttemptOutcome } from './nyaaExistence.js'
+import { NYAA_DELETED_REASON, NYAA_EXISTENCE_UNCONFIRMED_REASON, nyaaExistenceAttemptOutcome, nyaaExistenceIdentity } from './nyaaExistence.js'
 
 // v7: the picker it drives may now take a release above the size ceiling when nothing in
 // band survives — the smallest live one, or one within 1.25x of it for a named health reason
@@ -248,4 +248,59 @@ export async function selectVerifiedRelease ({ items, target, settings, initialR
     reason: 'verified_delivery_availability_unknown', ...unknownFallback, attempts,
     initialResult: firstResult ?? null, terminalResult, continuationReason: reason, sizeBandHold }
   return { version: VERIFIED_SELECTION_VERSION, ok: false, reason, result: null, inspection: null, attempts, initialResult: firstResult ?? null, terminalResult, finalAttemptIndex: null, continuationReason: null, sizeBandHold }
+}
+
+/**
+ * Deletion safety for an NZB pick (the walk above never attempts NZBs: the Usenet downloader
+ * owns their delivery). An Anime Tosho / TsukiHime NZB posts the files of a nyaa torrent, so
+ * one whose source listing nyaa deleted is the same, possibly harmful, payload. Before the NZB
+ * is handed to SABnzbd / NZBGet its source listing gets the same per-sweep `confirmExists`:
+ *
+ *   exists / no nyaa source → `ok`, deliver this NZB
+ *   deleted (404 / 410)     → refuse it and every pool row naming that listing (its torrent,
+ *                             its other NZBs), re-pick from the rest; a torrent re-pick comes
+ *                             back `ok` for the caller's verified walk, an NZB is screened again
+ *   unconfirmed             → `existence_unconfirmed`: nothing delivered, no re-pick, so the
+ *                             oversized tier never opens in its place; the next poll retries
+ *
+ * A pick that is not an NZB passes through untouched (the verified walk gates it).
+ *
+ * @param {{ items: any[], target: any, settings: any, initialResult: any, ledger?: any,
+ *   confirmExists: (item: any) => Promise<any>, picker?: Function }} opts
+ * @returns {Promise<{ ok: boolean, reason: string | null, result: any, items: any[], attempts: any[], terminalResult: any }>}
+ */
+export async function screenNzbDelivery ({ items, target, settings, initialResult, ledger = {}, confirmExists, picker = pickAcceptableRelease }) {
+  if (typeof confirmExists !== 'function') throw new TypeError('confirmExists is required')
+  let pool = Array.isArray(items) ? items : []
+  let result = initialResult
+  const attempts = []
+  while (result?.ok && result.item?.kind === 'nzb') {
+    if (attempts.length >= MAX_DELIVERY_ATTEMPTS) {
+      return { ok: false, reason: 'delivery_attempt_limit', result: null, items: pool, attempts, terminalResult: null }
+    }
+    /** @type {any} */
+    let existence = null
+    try {
+      existence = await confirmExists(result.item)
+    } catch (error) {
+      existence = { verdict: 'unknown', error: String(error?.message || error) }
+    }
+    const gate = nyaaExistenceAttemptOutcome(existence)
+    attempts.push({ result, decision: gate?.decision || 'accepted', reason: gate?.reason || 'nzb_delivery', existence })
+    if (!gate) return { ok: true, reason: null, result, items: pool, attempts, terminalResult: null }
+    if (gate.reason === NYAA_EXISTENCE_UNCONFIRMED_REASON) {
+      return { ok: false, reason: NYAA_EXISTENCE_UNCONFIRMED_REASON, result: null, items: pool, attempts, terminalResult: null }
+    }
+    const deleted = nyaaExistenceIdentity(result.item)?.viewUrl
+    const before = pool.length
+    pool = pool.filter(item => item !== result.item && (!deleted || nyaaExistenceIdentity(item)?.viewUrl !== deleted))
+    if (pool.length === before) return { ok: false, reason: 'repeated_candidate', result: null, items: pool, attempts, terminalResult: null }
+    if (!pool.length) return { ok: false, reason: 'candidate_pool_exhausted', result: null, items: pool, attempts, terminalResult: null }
+    result = await picker(pool, target, settings, ledger)
+  }
+  if (!result?.ok || !result.item) {
+    return { ok: false, reason: attempts.length ? 'candidate_pool_exhausted' : (result?.reason || 'no_acceptable_release'),
+      result: null, items: pool, attempts, terminalResult: result ?? null }
+  }
+  return { ok: true, reason: null, result, items: pool, attempts, terminalResult: null }
 }

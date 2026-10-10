@@ -4,6 +4,9 @@ import path from 'node:path'
 import { pathToFileURL, fileURLToPath } from 'node:url'
 import { createHash } from 'node:crypto'
 import { shouldDiagnoseSavedExclusions } from './tv-selection-replay-post-cap.mjs'
+import { deliveryTallyKey } from './replay-delivery-tally.mjs'
+
+export { deliveryTallyKey }
 
 // benchmark-unresolved-run.mjs --boot prelink sets SHIRU_REPLAY_PRELINK to a manifest whose
 // `entries` map each module this script imports to a copy with hook-resolved specifiers (see
@@ -35,19 +38,6 @@ const runtimes = new Map()
 export function existenceGateProfile (profileVersion) {
   const match = /^all_content_verified_selection_v(\d+)$/.exec(String(profileVersion || ''))
   return !!match && Number(match[1]) >= 9
-}
-
-/**
- * The replay's tally key for one delivery. A delivery replayed without the nyaa deletion gate
- * (every profile before v9: the gate is live-only and those runs recorded no receipts) is
- * counted apart, `_ungated`, so the headline never mixes it with deletion-checked deliveries.
- * Rows journaled before the gate existed carry no `existenceGate` and are ungated too.
- * @param {{ ok?: boolean, reason?: string | null, existenceGate?: string }} delivery
- */
-export function deliveryTallyKey (delivery) {
-  if (!delivery?.ok) return `delivery_${delivery?.reason}`
-  const key = delivery.reason === 'verified_delivery_availability_unknown' ? 'file_verified_availability_unknown' : 'retained_delivery_diagnostic_ok'
-  return delivery.existenceGate === 'recorded_receipts' ? key : `${key}_ungated`
 }
 
 export function loadReplayRuntime (workspace) {

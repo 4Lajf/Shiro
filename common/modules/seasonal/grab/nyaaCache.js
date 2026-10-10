@@ -21,7 +21,8 @@ import { NYAA_CACHE_ROOTS, ANIMETOSHO_FEED } from './animetoshoHosts.js'
  * cascade had already abandoned the host, so only fast errors were ever recovered. nyaa.si's
  * RSS answers in ~0.9-4s (p95); 6s leaves the fallback most of the budget even when the very
  * first query of a serial ladder hangs. A caller's `deadlineAt` tightens it further
- * (`nyaaOriginTimeoutMs`).
+ * (`nyaaOriginTimeoutMs`). The cap exists only to leave the cache room to answer: a search
+ * with no cache fallback (the manual search modal) keeps nyaa.si's whole wait.
  */
 export const NYAA_ORIGIN_TIMEOUT_MS = 6000
 /** The cache answers in ~0.3s; a slower answer is a failed fallback, not a slow success. */
@@ -35,11 +36,20 @@ export const NYAA_CACHE_MIN_BUDGET_MS = 750
 
 /**
  * The nyaa.si request timeout for a search that must finish by `deadlineAt` (when given).
+ *
+ * With a cache fallback it is `NYAA_ORIGIN_TIMEOUT_MS`, or less when the deadline is nearer.
+ * Without one (`cacheFallback: false`) nothing could answer a timed-out nyaa.si, so a slow
+ * answer is still the answer: the caller's deadline alone bounds it, and with no deadline the
+ * request sets no timer of its own (`0`), as nyaa.si searches always did.
  * @param {unknown} deadlineAt epoch ms, or nothing
  * @param {number} [nowMs]
+ * @param {{ cacheFallback?: boolean }} [opts]
+ * @returns {number} milliseconds; `0` means no timeout of its own
  */
-export function nyaaOriginTimeoutMs (deadlineAt, nowMs = Date.now()) {
-  if (typeof deadlineAt !== 'number' || !Number.isFinite(deadlineAt)) return NYAA_ORIGIN_TIMEOUT_MS
+export function nyaaOriginTimeoutMs (deadlineAt, nowMs = Date.now(), { cacheFallback = true } = {}) {
+  const hasDeadline = typeof deadlineAt === 'number' && Number.isFinite(deadlineAt)
+  if (!cacheFallback) return hasDeadline ? Math.max(1, deadlineAt - nowMs) : 0
+  if (!hasDeadline) return NYAA_ORIGIN_TIMEOUT_MS
   return Math.max(1, Math.min(NYAA_ORIGIN_TIMEOUT_MS, deadlineAt - nowMs))
 }
 
@@ -119,8 +129,10 @@ export function nyaaCacheFallbackEligible (error) {
  * strict benchmark transport run their requests through this, so the routing is identical.
  *
  * - `origin(timeoutMs)` performs the nyaa.si request with that timeout
- *   (`nyaaOriginTimeoutMs`) and resolves to parsed rows. Its rows, including an empty list,
- *   are the answer.
+ *   (`nyaaOriginTimeoutMs`; `0` = no timer of its own) and resolves to parsed rows. Its rows,
+ *   including an empty list, are the answer.
+ * - `cacheFallback: false` (the manual search modal, which has no deletion check) never asks
+ *   the cache, and so does not cut nyaa.si short to make room for it.
  * - Only when it throws (and `nyaaCacheFallbackEligible`) is `cache(timeoutMs)` asked —
  *   unless `cacheAllowed()` says the cache's breaker is open, or the caller's `deadlineAt`
  *   leaves less than `NYAA_CACHE_MIN_BUDGET_MS` (an answer then would arrive after the
@@ -132,20 +144,21 @@ export function nyaaCacheFallbackEligible (error) {
  *   origin: (timeoutMs: number) => Promise<T[]>,
  *   cache: (timeoutMs: number) => Promise<T[]>,
  *   cacheAllowed?: () => boolean,
+ *   cacheFallback?: boolean,
  *   deadlineAt?: number,
  *   now?: () => number
  * }} routes
  * @returns {Promise<{ items: any[], via: 'nyaa' | 'nyaa_cache', originError: any }>}
  */
-export async function nyaaSearchWithCacheFallback ({ origin, cache, cacheAllowed = () => true, deadlineAt, now = Date.now }) {
+export async function nyaaSearchWithCacheFallback ({ origin, cache, cacheAllowed = () => true, cacheFallback = true, deadlineAt, now = Date.now }) {
   // Nothing starts once the caller's deadline has passed: its answer could not be used.
   if (typeof deadlineAt === 'number' && Number.isFinite(deadlineAt) && now() >= deadlineAt) {
     throw Object.assign(new Error('host_deadline_aborted'), { code: 'HOST_DEADLINE_ABORTED' })
   }
   try {
-    return { items: await origin(nyaaOriginTimeoutMs(deadlineAt, now())), via: 'nyaa', originError: null }
+    return { items: await origin(nyaaOriginTimeoutMs(deadlineAt, now(), { cacheFallback })), via: 'nyaa', originError: null }
   } catch (originError) {
-    if (!nyaaCacheFallbackEligible(originError)) throw originError
+    if (!cacheFallback || !nyaaCacheFallbackEligible(originError)) throw originError
     const cacheTimeoutMs = nyaaCacheTimeoutMs(deadlineAt, now())
     if (cacheTimeoutMs == null || !cacheAllowed()) throw originError
     let rows
@@ -305,4 +318,27 @@ export function nyaaSearchRecovered (request, requests) {
   const fallback = requests.find((entry) => Number(entry?.id) === request.recoveredBy)
   const finishedAt = Date.parse(String(fallback?.finishedAt || ''))
   return Number.isFinite(finishedAt) && finishedAt < deadlineAt
+}
+
+/**
+ * The Torznab request Anime Tosho NEW is asked first, or null when the target has no MAL id.
+ * A film (`format: MOVIE`) is searched with `t=movie`; every other format by episode
+ * (`t=tvsearch&ep=`). The IPC payload is the same for the Electron client and the strict
+ * benchmark transport, which build the URL with `animetoshoTorznabUrl`.
+ *
+ * @param {{ idMal?: unknown, format?: unknown }} target
+ * @param {number | undefined} ep
+ * @returns {{ torznab: true, malId: number, episode?: number, movie: boolean } | null}
+ */
+export function animetoshoTorznabRequest (target, ep) {
+  const malId = Number(target?.idMal)
+  if (!Number.isSafeInteger(malId) || malId <= 0) return null
+  const movie = String(target?.format || '').toUpperCase() === 'MOVIE'
+  const episode = Number(ep)
+  return {
+    torznab: true,
+    malId,
+    ...(!movie && Number.isSafeInteger(episode) && episode > 0 ? { episode } : {}),
+    movie
+  }
 }

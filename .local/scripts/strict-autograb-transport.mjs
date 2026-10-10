@@ -1134,6 +1134,9 @@ export function createStrictAutoGrabTransport (opts = {}) {
         // cache may still answer in time to be used, exactly as in the app. It is recorded on
         // both requests (`request.options.deadlineAt`) so a recovery can be checked against it.
         deadlineAt: Number.isFinite(searchOpts?.deadlineAt) ? searchOpts.deadlineAt : undefined,
+        // Same as the app: without a fallback nyaa.si is not cut short (a `0` cap leaves the
+        // transport's own request timeout).
+        cacheFallback: searchOpts?.cacheFallback !== false,
         now,
         origin: async (originTimeoutMs) => {
           const before = activeTrace().requests.length
@@ -1226,21 +1229,29 @@ export function createStrictAutoGrabTransport (opts = {}) {
    * Same request timeouts as the app: JSON searches `ANIMETOSHO_FEED_TIMEOUT_MS` per attempt,
    * Torznab one `ANIMETOSHO_TORZNAB_TIMEOUT_MS` attempt, both well under the host deadline so
    * a stalled host fails as a timeout the breaker counts.
+   *
+   * `parse` runs inside the breaker, as in the app: the host is healthy only once its body
+   * parsed, so a 200 maintenance / challenge page counts as a failure and three in a row
+   * open the breaker.
+   * @template T
    * @param {string} url @param {any} payload
+   * @param {(text: string, record: any) => T} parse
    * @param {{ deadlineAt?: number }} [searchOpts]
    * @param {{ retry?: boolean, requestTimeoutCapMs?: number }} [requestOpts]
+   * @returns {Promise<{ items: T, record: any }>}
    */
-  async function getFeedText (url, payload, searchOpts = {}, { retry = true, requestTimeoutCapMs = ANIMETOSHO_FEED_TIMEOUT_MS } = {}) {
+  async function getFeed (url, payload, parse, searchOpts = {}, { retry = true, requestTimeoutCapMs = ANIMETOSHO_FEED_TIMEOUT_MS } = {}) {
     const options = Number.isFinite(searchOpts.deadlineAt) ? { deadlineAt: searchOpts.deadlineAt } : {}
     if (!hostBreaker.allow(ANIMETOSHO_FEED_BREAKER_KEY)) {
       recordSkipped('animetosho', 'searchAnimetosho', HOST_BREAKER_SKIP_REASON, payload)
       throw hostBreakerOpenError(ANIMETOSHO_FEED_BREAKER_KEY)
     }
     try {
-      const fetched = await getText({ host: 'animetosho', transportMethod: 'searchAnimetosho', url, payload, options,
+      const { text, record } = await getText({ host: 'animetosho', transportMethod: 'searchAnimetosho', url, payload, options,
         retry, requestTimeoutCapMs })
+      const items = parse(text, record)
       hostBreaker.success(ANIMETOSHO_FEED_BREAKER_KEY)
-      return fetched
+      return { items, record }
     } catch (error) {
       hostBreaker.failure(ANIMETOSHO_FEED_BREAKER_KEY, error)
       throw error
@@ -1249,16 +1260,9 @@ export function createStrictAutoGrabTransport (opts = {}) {
 
   /** @param {string} url @param {any} payload */
   async function fetchAnimetoshoItems (url, payload, searchOpts = {}) {
-    const { text, record } = await getFeedText(url, payload, searchOpts)
-    try {
-      return {
-        items: parseWithTrace(record, () => animetoshoRows(JSON.parse(text)).map(mapAnimetoshoRow).filter(Boolean)),
-        record
-      }
-    } catch (error) {
-      hostBreaker.failure(ANIMETOSHO_FEED_BREAKER_KEY, error)
-      throw error
-    }
+    return getFeed(url, payload,
+      (text, record) => parseWithTrace(record, () => animetoshoRows(JSON.parse(text)).map(mapAnimetoshoRow).filter(Boolean)),
+      searchOpts)
   }
 
   /**
@@ -1271,16 +1275,11 @@ export function createStrictAutoGrabTransport (opts = {}) {
     if (!url) return []
     const episode = !movie && Number.isSafeInteger(Number(searchOpts?.episode)) && Number(searchOpts.episode) > 0
       ? Number(searchOpts.episode) : null
-    const { text, record } = await getFeedText(url,
-      { route: 'torznab', malId: Number(searchOpts.malId), episode, movie }, searchOpts,
-      { retry: false, requestTimeoutCapMs: ANIMETOSHO_TORZNAB_TIMEOUT_MS })
-    try {
-      // NZB enclosures become NZB rows exactly as on the JSON routes (and in the app).
-      return withNzbVariants(parseWithTrace(record, () => parseAnimetoshoTorznab(text)))
-    } catch (error) {
-      hostBreaker.failure(ANIMETOSHO_FEED_BREAKER_KEY, error)
-      throw error
-    }
+    // NZB enclosures become NZB rows exactly as on the JSON routes (and in the app).
+    const { items } = await getFeed(url, { route: 'torznab', malId: Number(searchOpts.malId), episode, movie },
+      (text, record) => withNzbVariants(parseWithTrace(record, () => parseAnimetoshoTorznab(text))),
+      searchOpts, { retry: false, requestTimeoutCapMs: ANIMETOSHO_TORZNAB_TIMEOUT_MS })
+    return items
   }
 
   /** @param {unknown} eid */
