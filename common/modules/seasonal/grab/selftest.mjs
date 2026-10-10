@@ -117,9 +117,8 @@ import {
 import { countOnDiskEpisodes, countBehindDisk, localDiskKey } from './localDisk.js'
 import { scoreReleaseQuality, scoreSeedHealth, matchesPreferredResolution, buildQualityBreakdown, detectReleaseVersion, resolutionLadder } from './releaseQuality.js'
 import { totalReleaseScore, compareReleaseCandidates, seederTier, preferenceRank, aliveRank, sizeToBytes } from './rankCandidates.js'
-import { classifyNsfwMode, hostsFor, HOST_LABELS, hostLabel } from './nsfwHosts.js'
+import { classifyNsfwMode, hostsFor, hostsInWave, HOST_LABELS, hostLabel } from './nsfwHosts.js'
 import { parseNyaaHtml, parseNyaaRssXml, nyaaHtmlUrl, nyaaCategory } from '../../../../electron/src/main/seasonal/nyaaHtmlParse.js'
-import { tokyoToshoUrl } from '../../../../electron/src/main/seasonal/tokyotoshoParse.js'
 import { torrentioUrl, mapTorrentioStream } from '../../../../electron/src/main/seasonal/torrentioParse.js'
 import { detectReleaseLanguage, detectGroupLanguage, releaseLanguageLabel, hasEnglishReleaseMarker, sourceBucketLanguageLabel, statedReleaseLanguage, subtitleLanguageClaim } from '../../anime/releaseLanguage.js'
 import { FANSUB_GROUPS } from './fansubGroups.js'
@@ -1509,6 +1508,12 @@ ok('hostsFor matrix SFW vs NSFW', () => {
   assert.ok(sfw.hosts.includes('animetosho'))
   assert.ok(sfw.hosts.includes('nyaa'))
   assert.ok(!sfw.hosts.includes('sukebei'))
+  // Tokyo Toshokan is no longer a source: never asked, never even listed as skipped.
+  for (const mode of ['sfw', 'adult', 'hentai']) {
+    const all = hostsFor({ nsfwMode: mode, anilistId: 1, anidbAid: 2, anidbEid: 3, kitsuId: 4, usenetOn: true, amenzbKey: 'k' })
+    assert.ok(![...all.hosts, ...all.skipped.map((s) => s.host)].includes('tokyotosho'), mode)
+  }
+  assert.deepEqual(hostsInWave(['seadex', 'animetosho', 'torrentio', 'tsukihime', 'tokyotosho', 'nyaa'], 'E'), ['torrentio', 'tsukihime'])
 
   // Genre-Hentai (euphoria) → sukebei only, not Nyaa.
   const hentai = hostsFor({ nsfwMode: 'hentai', anilistId: 1, anidbAid: 2, usenetOn: true, amenzbKey: 'k', aninzbOn: true })
@@ -5955,18 +5960,6 @@ ok('empty query yields no url', () => {
   assert.equal(nyaaHtmlUrl({ q: '   ' }), '')
 })
 
-ok('Tokyo Toshokan raws query uses type=10', () => {
-  assert.equal(
-    tokyoToshoUrl({ q: 'test' }),
-    'https://www.tokyotosho.info/rss.php?terms=test&type=1'
-  )
-  assert.equal(
-    tokyoToshoUrl({ q: 'test', raws: true }),
-    'https://www.tokyotosho.info/rss.php?terms=test&type=10'
-  )
-  assert.equal(tokyoToshoUrl({ q: '   ' }), '')
-})
-
 ok('RSS titles decode HTML entities before matching', () => {
   const xml = `<rss><channel><item>
     <title><![CDATA[[Bereke Scrubs] Eureka Seven AO - Final Episode - Lord Don&#39;t Slow Me Down [720p]]]></title>
@@ -8315,7 +8308,7 @@ ok('a Usenet row beats a barely-seeded torrent', () => {
   assert.equal(order[0].kind, 'nzb')
 })
 ok('unmeasured seeders do not count as a weak swarm', () => {
-  // Tokyo Toshokan ships no seeder count; unknown must not be read as "nearly dead" and
+  // SeaDex ships no seeder count; unknown must not be read as "nearly dead" and
   // hand the win to Usenet on every one of its rows.
   assert.equal(swarmIsWeak({ kind: 'torrent', seeders: null }), false)
   assert.equal(swarmIsWeak({ kind: 'torrent', seeders: 1 }), true)
@@ -8362,7 +8355,7 @@ await okAsync('a zero-seeder release is refused with a reason of its own', async
 })
 await okAsync('an unknown seeder count yields to a healthy counted swarm', async () => {
   /**
-   * AnimeTosho, Tokyo Toshokan and SeaDex ship no swarm data at all. Treating `null` as
+   * AnimeTosho and SeaDex ship no swarm data at all. Treating `null` as
    * a strong swarm let AutoGrab take a likely-dead AT fansub over a 200-seed Nyaa row
    * (Death Note: KamiFS `null` vs a BDRip with 202). Unmeasured stays eligible when it is
    * the only option — refusing null would still drop every AT-only show.
@@ -8962,7 +8955,7 @@ await okAsync('a live release still wins when a dead one is also present', async
   assert.equal(r.pick.winner.releaseGroup, 'Live')
 })
 await okAsync('unmeasured seeders are still eligible', async () => {
-  // Tokyo Toshokan ships no seeder count; refusing null would drop every row it returns.
+  // SeaDex ships no seeder count; refusing null would drop every row it returns.
   const target = tgt({ nextEpisode: 1, latestAired: 1, titles: ['Some Movie'] })
   const items = [{ title: '[G] Some Movie (BD 1080p)', seeders: null, infoHash: 'c'.repeat(40), link: 'magnet:?xt=urn:btih:' + 'c'.repeat(40) }]
   const r = await pickAcceptableRelease(items, target, settings({ allowUntrustedDownloads: true }), {})
@@ -9039,7 +9032,7 @@ ok('delivery preference decides between an equal NZB and torrent', () => {
   assert.ok(cmp('auto') > 0, 'auto prefers the healthy torrent')
 })
 ok('unmeasured seeders are not punished as dead', () => {
-  // Tokyo Toshokan ships no seeder count; null must read as unknown, not as zero.
+  // SeaDex ships no seeder count; null must read as unknown, not as zero.
   const unknown = toRankCandidate({ title: 'Show 01 1080p HEVC' }, { releaseGroup: 'G' }, {})
   assert.equal(unknown.seeders, null)
   assert.equal(seedHealthPoints(unknown), 0)
@@ -9148,7 +9141,9 @@ ok('every routable host has a display label', () => {
 })
 ok('an unknown host degrades to its id, never to blank', () => {
   assert.equal(hostLabel('nyaa'), 'Nyaa')
-  assert.equal(hostLabel('tokyotosho'), 'Tokyo Toshokan')
+  // A removed host (Tokyo Toshokan, still named by old recorded corpora) is just an id now.
+  assert.equal(hostLabel('tokyotosho'), 'tokyotosho')
+  assert.equal(Object.hasOwn(HOST_LABELS, 'tokyotosho'), false)
   assert.equal(hostLabel('somethingnew'), 'somethingnew')
 })
 
@@ -9518,7 +9513,6 @@ ok('a source bucket labels a row only when the row itself does not say English',
   // file `[Eng Sub]` packs under raw, and the category is the curated of the two.
   assert.equal(label('[Exiled-Destiny] Comic Party: Revolution Complete (Dual Audio)', { category: '1_3' }), 'Non-English')
   assert.equal(label('[Grp] Show - 01 [Eng Subs]', { category: '1_4' }), 'RAW')
-  assert.equal(label('[Grp] Show - 01 [Multi-Sub]', { statedForeign: true }), 'Non-English')
   assert.equal(label('[Grp] Show - 01 [Eng Subs]', { category: '1_1' }), 'Non-English', 'AMV is not English-translated')
   // With no classification, explicit English in the title decides…
   assert.equal(label('[Exiled-Destiny] Comic Party: Revolution Complete (Dual Audio)'), null)
@@ -9528,7 +9522,6 @@ ok('a source bucket labels a row only when the row itself does not say English',
   assert.equal(label('[HnY] Bakuten Shoot Beyblade 2002 1-11'), null)
   assert.equal(label('[HnY] Bakuten Shoot Beyblade 2002 1-11', { category: '1_3' }), 'Non-English')
   assert.equal(label('[HnY] Bakuten Shoot Beyblade 2002 1-11', { category: '1_4' }), 'RAW')
-  assert.equal(label('[HnY] Bakuten Shoot Beyblade 2002 1-11', { statedForeign: true }), 'Non-English')
   // Generic uploader names are in the archive too, and say nothing about who subbed.
   assert.equal(sourceBucketLanguageLabel('[Anonymous] Show - 01', { isEnglishGroup: () => true }), 'Non-English')
   // A title stating another subtitle language stays foreign — even in `1_2`, even from a
@@ -9557,14 +9550,14 @@ ok('tagSourceBucket leaves English rows untagged and keeps prior tags', () => {
   assert.deepEqual([rows[2].fallbackLanguage, rows[2].languageLabel], [true, 'RAW'])
   assert.deepEqual([rows[3].fallbackLanguage, rows[3].languageLabel], [true, 'French'])
   assert.equal(rows[4].languageLabel, 'Polish')
-  // Tokyo Toshokan's non-English listing is the row's stated classification: neither a group
-  // name nor an English marker overturns it.
-  const tt = tagSourceBucket([
-    nyaa({ title: '[HnY] Bakuten Shoot Beyblade 2002 1-11', infoHash: 'f'.repeat(40) }),
-    nyaa({ title: '[Exiled-Destiny] Comic Party Revolution [Dual Audio]', infoHash: '1'.repeat(40) })
-  ], { statedForeign: true })
-  assert.deepEqual([tt[0].fallbackLanguage, tt[0].languageLabel], [true, 'Non-English'])
-  assert.deepEqual([tt[1].fallbackLanguage, tt[1].languageLabel], [true, 'Non-English'])
+  // A `1_3` listing is the row's stated classification: neither a group name nor an English
+  // marker overturns it.
+  const stated = tagSourceBucket([
+    nyaa({ title: '[HnY] Bakuten Shoot Beyblade 2002 1-11', infoHash: 'f'.repeat(40), category: '1_3' }),
+    nyaa({ title: '[Exiled-Destiny] Comic Party Revolution [Dual Audio]', infoHash: '1'.repeat(40), category: '1_3' })
+  ])
+  assert.deepEqual([stated[0].fallbackLanguage, stated[0].languageLabel, stated[0].languageStated], [true, 'Non-English', true])
+  assert.deepEqual([stated[1].fallbackLanguage, stated[1].languageLabel, stated[1].languageStated], [true, 'Non-English', true])
   // A `1_3` row with an English marker stays folded; an unclassified one with it does not.
   const marked = tagSourceBucket([
     nyaa({ title: '[Grp] Show - 01 [Eng Sub]', infoHash: '2'.repeat(40), category: '1_3' }),
@@ -9606,7 +9599,7 @@ ok('mergeByHash: a bucket guess never overrides English evidence on another copy
     assert.deepEqual([row.fallbackLanguage, row.languageLabel], [true, 'RAW'])
   }
   // …and so does a title that names another language, even beside a `1_2` copy.
-  const vostfr = { title: '[Grp] Show - 01 VOSTFR', infoHash: hash, host: 'tokyotosho', seeders: null, fallbackLanguage: true, languageLabel: 'French' }
+  const vostfr = { title: '[Grp] Show - 01 VOSTFR', infoHash: hash, host: 'torrentio', seeders: null, fallbackLanguage: true, languageLabel: 'French' }
   const nyaaPlain = { title: '[Grp] Show - 01', infoHash: hash, host: 'nyaa', seeders: 3, category: '1_2' }
   for (const [a, b] of [[vostfr, nyaaPlain], [nyaaPlain, vostfr]]) {
     const [row] = mergeByHash([a], [b])
@@ -9644,11 +9637,11 @@ ok('mergeByHash: a stated non-English listing survives any duplicate', () => {
   // another guid — must not turn it English.
   const hash = 'b'.repeat(40)
   const title = '[Raws] Show - 01 (TBS 1280x720) [Eng Sub]'
-  const [tt] = tagSourceBucket([{ title, link: 'l1', guid: 'g1', infoHash: hash, host: 'tokyotosho', seeders: 1 }], { statedForeign: true })
+  const [foreign] = tagSourceBucket([{ title, link: 'l1', guid: 'g1', infoHash: hash, host: 'nyaa', seeders: 1, category: '1_3' }])
   const [amv] = tagSourceBucket([{ title, link: 'l2', guid: 'g2', infoHash: hash, host: 'nyaa', seeders: 3, category: '1_1' }])
   const [raw] = tagSourceBucket([{ title, link: 'l5', guid: 'g5', infoHash: hash, host: 'nyaa', seeders: 3, category: '1_4' }])
   const at = { title, link: 'l3', guid: 'g3', infoHash: hash, host: 'animetosho', seeders: null }
-  for (const stated of [tt, amv, raw]) {
+  for (const stated of [foreign, amv, raw]) {
     assert.equal(stated.fallbackLanguage, true, stated.host + ' alone')
     assert.equal(stated.languageStated, true, stated.host + ' alone')
     for (const [a, b] of [[stated, at], [at, stated], [stated, { ...stated, guid: 'g4', link: 'l4' }]]) {
@@ -9659,13 +9652,13 @@ ok('mergeByHash: a stated non-English listing survives any duplicate', () => {
     }
   }
   // …and keeps that standing through a further merge with an English-marked copy.
-  const twice = mergeByHash(mergeByHash([tt], [at]), [{ ...at, guid: 'g6', host: 'torrentio' }])
+  const twice = mergeByHash(mergeByHash([foreign], [at]), [{ ...at, guid: 'g6', host: 'torrentio' }])
   assert.equal(twice[0].fallbackLanguage, true)
-  // The TT listing beats a guess too, and a `1_2` copy on Nyaa does not unfold it: stated
+  // The stated listing beats a guess too, and a `1_2` copy on Nyaa does not unfold it: stated
   // non-English on any copy wins, the conservative side of a conflict.
   const [guess] = tagSourceBucket([{ title: '[Raws] Show - 01 (TBS 1280x720)', link: 'l7', guid: 'g7', infoHash: hash, host: 'nyaa', seeders: 2 }])
-  assert.equal(mergeByHash([guess], [tt])[0].fallbackLanguage, true)
-  assert.equal(mergeByHash([{ ...at, category: '1_2', host: 'nyaa' }], [tt])[0].fallbackLanguage, true)
+  assert.equal(mergeByHash([guess], [foreign])[0].fallbackLanguage, true)
+  assert.equal(mergeByHash([{ ...at, category: '1_2', host: 'nyaa' }], [foreign])[0].fallbackLanguage, true)
 })
 
 await okAsync('an English row found by the language fallback beats an unseeded raw', async () => {
@@ -14096,8 +14089,6 @@ ok('a season ordinal inside a title gets the spelling releases actually use', ()
   assert.deepEqual(midTitleSeasonVariants('Show 2 Season'), [])
   assert.deepEqual(midTitleSeasonVariants('Byousoku 5 Centimeter'), [])
   assert.deepEqual(midTitleSeasonVariants('Macross 7 Plus'), [])
-  assert.equal(hostBudgetForTest('tokyotosho', 5000), 20000)
-  assert.equal(hostBudgetForTest('tokyotosho', 30000), 30000)
   // No digit, or too short a head to be a franchise name.
   assert.deepEqual(midTitleSeasonVariants('Kuroko no Basket NG-shuu'), [])
   assert.deepEqual(midTitleSeasonVariants('AB 2 X'), [])

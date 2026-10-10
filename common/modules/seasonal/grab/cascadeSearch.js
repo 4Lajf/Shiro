@@ -176,7 +176,6 @@ export function hostIsTrippedForTest (host) { return hostIsTripped(host) }
  */
 function hostBudget (host, baseTimeoutMs) {
   const hostId = String(host)
-  if (hostId === 'tokyotosho') return Math.max(baseTimeoutMs, 20000)
   if (hostId === 'animetosho') return Math.max(baseTimeoutMs, ANIMETOSHO_HOST_TIMEOUT_MS)
   if (!LADDER_HOSTS.has(hostId)) return baseTimeoutMs
   // Never shrink an explicitly raised budget (the retry path passes a longer one).
@@ -284,9 +283,8 @@ export async function timedFetchHost (host, fn, baseTimeoutMs) {
  * Tag every non-English row so the UI can fold it into its own labelled section.
  *
  * Primary Nyaa search stays English (`1_2`). Non-English / RAW arrives via (1) Nyaa
- * `1_0` language fallback, (2) Tokyo Toshokan `type=10` when anime is empty, and
- * (3) ID-addressed hosts — Torrentio for `kitsu:3148:1` returns whatever exists,
- * including Italian or Polish. Those rows must never be mistaken for English.
+ * `1_0` language fallback and (2) ID-addressed hosts — Torrentio for `kitsu:3148:1`
+ * returns whatever exists, including Italian or Polish. Those rows must never be mistaken for English.
  *
  * @param {import('./types.js').NyaaItem[]} list
  */
@@ -302,7 +300,7 @@ export function tagForeignReleases (list) {
 
 /**
  * Tag rows that arrived through a non-English *source bucket* — Nyaa's all-anime `1_0`
- * fallback, Tokyo Toshokan's non-English listing — where the bucket alone used to decide.
+ * fallback — where the bucket alone used to decide.
  *
  * The bucket is a search scope, not a property of the release: the `1_0` fallback returns
  * English-translated rows the `1_2` ladder missed, and those must compete as English rather
@@ -311,28 +309,25 @@ export function tagForeignReleases (list) {
  * not), and only without one on explicit in-title English evidence or a known English fansub
  * group (see `sourceBucketLanguageLabel`). A title naming another language stays foreign —
  * in `1_2` only when it names nothing English beside it (English in a sub list, a multi-sub
- * pack), the reading the `1_2` ladder's own rows get. Tokyo Toshokan's non-English listing is
- * that row's stated category.
+ * pack), the reading the `1_2` ladder's own rows get.
  *
- * A tag that rests on the row's own classification — a known Nyaa category other than `1_2`,
- * Tokyo Toshokan's listing, or a language named in the title — also carries
+ * A tag that rests on the row's own classification — a known Nyaa category other than `1_2`
+ * or a language named in the title — also carries
  * `languageStated`, so `mergeByHash` can tell it from the bare bucket guess (unknown category,
  * no evidence either way) and never let a duplicate's English marker overturn it.
  *
  * @param {import('./types.js').NyaaItem[]} list
- * @param {{ statedForeign?: boolean }} [opts] the source listing itself is non-English
  */
-export function tagSourceBucket (list, opts = {}) {
+export function tagSourceBucket (list) {
   return (list || []).map((it) => {
     if (it.fallbackLanguage) return it
     const category = String(/** @type {any} */ (it).category || '')
     const label = sourceBucketLanguageLabel(it.title, {
       category,
-      statedForeign: !!opts.statedForeign,
       isEnglishGroup: isFansubGroup
     })
     if (!label) return it
-    const stated = !!opts.statedForeign || (!!category && category !== '1_2') || !!statedReleaseLanguage(it.title, { category })
+    const stated = (!!category && category !== '1_2') || !!statedReleaseLanguage(it.title, { category })
     return { ...it, fallbackLanguage: true, languageLabel: label, ...(stated ? { languageStated: true } : {}) }
   })
 }
@@ -547,7 +542,7 @@ export async function cascadeSearch (target, seasonalSettings, opts = {}) {
     // fast hosts and the whole Nyaa ladder; asking them again costs seconds and returns
     // the same rows, because nothing about the index changed in the ten seconds since.
     // What is worth asking again is narrow and specific:
-    //   - the extended mirrors, which were never asked (TsukiHime, Tokyo Toshokan)
+    //   - the extended mirrors, which were never asked (TsukiHime, Torrentio)
     //   - hosts that timed out, which answered nothing and might now
     // AnimeTosho is deliberately *not* here: it answers in ~300ms and already ran in the
     // main search alongside SeaDex and Nyaa, so re-asking it is the same wasted round trip
@@ -1165,40 +1160,6 @@ async function fetchHost (host, target, ctx) {
       })
       return res?.items || []
     }
-    case 'tokyotosho': {
-      // A plain title: its search ANDs every term, so the phrase-OR ladder is no help.
-      //
-      // Two of them, not one. The first stem is not always the show's name — metadata
-      // hands us AniDB's franchise-collection title for older entries, and `Chou Denji
-      // Robo Combattler V` leads with "robot romance trilogy", which matches nothing
-      // while "combattler" sitting at index 1 matches the DVD rip. This host only runs
-      // once everything else came back empty, so the second request is spent exactly
-      // where a request is worth spending.
-      //
-      // type=1 is the anime category (often fansubbed). When that is empty, type=10
-      // (raws) is the same idea as Nyaa `1_0` — RAW / non-English rows, tagged so pick
-      // only takes them after English fails.
-      // This provider ANDs literal words. Prefer catalog names, not generated
-      // scene variants (for example "Second" in a movie name is not season II).
-      const queries = titleQueries({
-        ...target,
-        searchQueries: [],
-        titles: [target.displayTitle, ...(target.rawSearchTitles || []), ...(target.titles || [])]
-      }).slice(0, TOKYOTOSHO_MAX_QUERIES)
-      for (const q of queries) {
-        if (deadlineExpired()) return []
-        const res = await SEASONAL.searchTokyoTosho({ q })
-        if (res?.items?.length) return res.items
-      }
-      for (const q of queries) {
-        if (deadlineExpired()) return []
-        const res = await SEASONAL.searchTokyoTosho({ q, raws: true })
-        const items = res?.items || []
-        if (!items.length) continue
-        return tagSourceBucket(items, { statedForeign: true })
-      }
-      return []
-    }
     case 'tsukihime': {
       /** @type {any} */
       let res = null
@@ -1318,8 +1279,6 @@ export function seadexRowSize (files, picked) {
 /** How many spellings a Newznab miss is worth. Escalation only — 1 request when the
  * first answer is usable, which is the normal case. */
 const MAX_NEWZNAB_TITLES = 3
-/** Tokyo Toshokan gets a second stem because the first is not always the show's name. */
-const TOKYOTOSHO_MAX_QUERIES = 2
 
 /**
  * Distinct title spellings, best first.

@@ -299,7 +299,9 @@ const STRICT_AUTOGRAB_SCOPE = 'episode_one_catalog_stress_replay_v1'
 // v9: deletion safety (verified-selection-v8): every nyaa-identity candidate is checked on
 // nyaa before it is inspected, and each attempt records that `nyaaExistence` receipt. The
 // report requires the receipt for v9 runs; v2-v8 replay without the gate they never had.
-const STRICT_AUTOGRAB_PROFILE_VERSION = 'all_content_verified_selection_v9'
+// v10: v9's selection, recorded with strict transport v10 — Tokyo Toshokan is no longer a
+// source, so its requests and rows belong to v9-and-older runs only.
+const STRICT_AUTOGRAB_PROFILE_VERSION = 'all_content_verified_selection_v10'
 const STRICT_AUTOGRAB_REPLAY_VERSION = 'strict-autograb-replay-v8'
 const STRICT_AUTOGRAB_DELIVERY_SCOPE = 'fresh_isolated_streamed_stage_v1'
 // This is deliberately a projection rather than a handy display row. The independent
@@ -4569,7 +4571,7 @@ async function verifiedSelectionHarnessSelftest () {
   const blocked = await prepareStrictDeliverySelection(cascade, unavailable, target, { verifyFiles: () => { throw new Error('must not inspect') } })
   assert.equal(blocked.deliverySelection, null)
   const degradedTransport = frozenJson(transport)
-  degradedTransport.requests.push({ id: 2, host: 'tokyotosho', transportMethod: 'searchTokyoTosho', ok: false, timeout: true, error: 'timeout' })
+  degradedTransport.requests.push({ id: 2, host: 'torrentio', transportMethod: 'searchTorrentio', ok: false, timeout: true, error: 'timeout' })
   degradedTransport.sourceHealth = strictSearchSourceHealth(degradedTransport)
   const degraded = await prepareStrictDeliverySelection(cascade, degradedTransport, target, { verifyFiles, existenceRequest })
   assert.equal(degraded.ok, true, 'A recorded optional timeout must not suppress inspection of an available candidate')
@@ -4590,7 +4592,7 @@ async function verifiedSelectionHarnessSelftest () {
   assert.equal(exhausted.ok, false)
   assert.equal(exhausted.deliverySelection.finalAttemptIndex, null)
   assert.equal(exhausted.selected.infoHash, items[1].infoHash)
-  assert.equal(STRICT_AUTOGRAB_PROFILE_VERSION, 'all_content_verified_selection_v9')
+  assert.equal(STRICT_AUTOGRAB_PROFILE_VERSION, 'all_content_verified_selection_v10')
   assert.equal(prepared.deliverySelection.version, 'verified-selection-v8')
   // Deletion safety in the harness: a 404 refuses that candidate and the walk moves on; a
   // failed request ends the walk unconfirmed, which the probe files as a retryable hole.
@@ -6671,7 +6673,6 @@ const BENCHMARK_COMMON_SOURCE_FILES = [
   'electron/src/main/seasonal/http.js',
   'electron/src/main/seasonal/ipc.js',
   'electron/src/main/seasonal/nyaaHtmlParse.js',
-  'electron/src/main/seasonal/tokyotoshoParse.js',
   'electron/src/main/seasonal/tsukihimeParse.js',
   'common/modules/bridge.js',
   'electron/src/preload/preload.js',

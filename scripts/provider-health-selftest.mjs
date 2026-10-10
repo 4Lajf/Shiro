@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import { createProviderBackoff, sourceDeliveryHealth } from '../electron/src/main/seasonal/providerHealth.js'
+import { hostBreakerFailureKind, sourceDeliveryHealth } from '../electron/src/main/seasonal/providerHealth.js'
 import { createTsukihimeTextRequester } from '../electron/src/main/seasonal/tsukihimeResponse.js'
 import { createStrictAutoGrabTransport } from '../.local/scripts/strict-autograb-transport.mjs'
 import { measuredSeederCount } from '../electron/src/main/seasonal/providerSeeders.js'
@@ -42,17 +42,11 @@ for (const [seeders, expected] of [['', null], ['<nyaa:seeders>0</nyaa:seeders>'
   assert.equal(parseNyaaRssXml(xml)[0].seeders, expected)
 }
 
-let time = 100_000
-const backoff = createProviderBackoff({ now: () => time })
-for (const error of [new Error('HTTP 522'), new Error('invalid_tokyotosho_rss_response')]) {
-  backoff.enter('tokyotosho'); backoff.failure('tokyotosho', error)
-}
-assert.throws(() => backoff.enter('tokyotosho'), { code: 'PROVIDER_BACKOFF' })
-time += 60_000
-assert.deepEqual(backoff.enter('tokyotosho'), { halfOpen: true })
-assert.throws(() => backoff.enter('tokyotosho'), { code: 'PROVIDER_BACKOFF' })
-backoff.success('tokyotosho')
-assert.equal(backoff.enter('tokyotosho'), null)
+const time = 100_000
+// Tokyo Toshokan's provider backoff went with the host; the Anime Tosho breaker keeps its own
+// classification, and a breaker refusal still counts for nothing against the host.
+assert.equal(hostBreakerFailureKind(new Error('HTTP 522')), 'http_transient')
+assert.equal(hostBreakerFailureKind(Object.assign(new Error('host_breaker_open:animetosho'), { code: 'HOST_BREAKER_OPEN' })), null)
 
 const missingUrl = 'https://api.tsukihime.org/v1/animes/anilist/384'
 const missingBody = JSON.stringify({ detail: "Tsukihime API Error: URL '/api/v1/animes/anilist/384' does not exist." })
@@ -77,7 +71,7 @@ for (const [status, body, controlWorks, expected] of [
 }
 
 const hash = 'a'.repeat(40)
-const health = { verdict: 'unproven', failures: [{ host: 'tokyotosho', reason: 'timeout' }] }
+const health = { verdict: 'unproven', failures: [{ host: 'tsukihime', reason: 'timeout' }] }
 const selection = { ok: true, selected: { infoHash: hash, seeders: 3 }, operationalFinality: { verdict: 'verified_measured_seeders', reason: 'source_measured_live_seeders', seeders: 3 },
   selectedFileVerification: { fetchStatus: 'fetched', manifest: { infoHash: hash, files: [{ path: 'Show - 01.mkv', length: 12 }] },
     torrentSha256: 'b'.repeat(64), manifestSha256: 'c'.repeat(64), deliverySelectedFileIndexes: [0], verification: { verdict: 'verified' } } }
@@ -94,21 +88,9 @@ for (const mutate of [s => delete s.selectedFileVerification, s => { s.selected.
   const changed = structuredClone(selection); mutate(changed)
   assert.equal((await sourceDeliveryHealth(health, changed)).verdict, 'unproven')
 }
-let networkCalls = 0
-const transport = createStrictAutoGrabTransport({ fetchImpl: async () => {
-  networkCalls++; return new Response('<html>maintenance</html>', { status: 200 })
-} })
-for (let index = 0; index < 4; index++) {
-  const run = transport.beginRun({ targetId: index + 1 })
-  const result = await transport.seasonal.searchTokyoTosho({ q: `Title ${index}` })
-  assert.equal(result.ok, false)
-  const trace = await transport.endRun(run)
-  assert.equal(trace.sourceHealth.verdict, 'unproven')
-  assert.equal(trace.requests[0].skipped, undefined)
-  if (index >= 2) assert.equal(trace.requests[0].providerBackoff.version, 'provider-backoff-v1')
-  transport.releaseRun(run)
-}
-assert.equal(networkCalls, 2, 'persistent malformed provider responses back off across target runs')
+// The strict transport mirrors the app's source list: Tokyo Toshokan is not one of them.
+const transport = createStrictAutoGrabTransport({ fetchImpl: async () => { throw new Error('no network expected') } })
+assert.equal(transport.seasonal.searchTokyoTosho, undefined, 'the transport no longer offers Tokyo Toshokan')
 const semanticTransport = createStrictAutoGrabTransport({ fetchImpl: async url => new Response(url === missingUrl ? missingBody : '{"id":2020}', { status: url === missingUrl ? 404 : 200 }) })
 const run = semanticTransport.beginRun({ targetId: 384 })
 assert.deepEqual(await semanticTransport.seasonal.searchTsukihime({ anilistId: 384, episode: 1 }), { ok: true, items: [] })

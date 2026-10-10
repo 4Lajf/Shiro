@@ -416,7 +416,7 @@ function groupKey (candidate) {
  *   disagreement is precisely why `mergeByHash` exists and why the title that survives its
  *   merge was worth fixing. A title comparison cannot see through it.
  * - **The folded title** catches what the hash cannot: rows that carry no hash at all
- *   (Tokyo Toshokan, some Usenet), and genuine re-uploads of one release under two hashes.
+ *   (some Usenet), and genuine re-uploads of one release under two hashes.
  *
  * The fold is deliberately loose — `foldAlnum`, the same folding `fansubTier` uses — but not
  * lossy in the ways that matter here. It keeps every alphanumeric, so the group, the

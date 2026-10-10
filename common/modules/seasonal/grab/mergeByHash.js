@@ -75,8 +75,9 @@ export function mergeSeeders (prev, it) {
 /**
  * Positive non-English evidence a single copy carries, beyond its title: Nyaa's own category
  * when it is anything but `1_2` English-translated (`1_3` non-English, `1_4` raw, `1_1` AMV,
- * …), or a tag the cascade marked `languageStated` because it rests on the source's own
- * classification (Tokyo Toshokan's non-English listing) rather than on a search scope.
+ * …), or a tag the cascade marked `languageStated` because it rests on the row's own
+ * classification (that category, or a language named in its title) rather than on a search
+ * scope.
  * @param {any} c
  */
 function statesForeign (c) {

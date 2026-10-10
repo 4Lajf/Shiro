@@ -2,7 +2,6 @@ import { ipcMain } from 'electron'
 import { searchNyaa, searchNyaaTop, fetchNyaaAnimeRss, searchNyaaFirstHit, nyaaViewStatus } from './nyaa.js'
 import { searchAnimetoshoByEid, searchAnimetoshoByAid, searchAnimetoshoByTitle, searchAnimetoshoTorznab, fetchAnimetoshoMirrors, fetchAnimetoshoByHash, findAnimetoshoRelease } from './animetosho.js'
 import { searchTorrentio } from './torrentio.js'
-import { searchTokyoTosho } from './tokyotosho.js'
 import { searchTsukihimeByAnilist, searchTsukihimeByAnidb, searchTsukihimeTorrents } from './tsukihime.js'
 import { searchNewznab, fetchNzbContent, AMENZB_BASE, ANINZB_BASE } from './newznab.js'
 import { enqueueNzb } from './sabnzbd.js'
@@ -85,15 +84,6 @@ export function registerSeasonalIpc (appCtx) {
       return { ok: true, items: await searchTorrentio(opts) }
     } catch (error) {
       debug('torrentio failed', error)
-      return { ok: false, error: error?.message || String(error), items: [] }
-    }
-  })
-
-  ipcMain.handle('seasonal:searchTokyoTosho', async (_e, opts = {}) => {
-    try {
-      return { ok: true, items: await searchTokyoTosho(opts) }
-    } catch (error) {
-      debug('tokyotosho failed', error)
       return { ok: false, error: error?.message || String(error), items: [] }
     }
   })

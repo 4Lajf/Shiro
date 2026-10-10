@@ -120,7 +120,6 @@ const seasonalDefaults = {
   fetchNyaaRss: async () => ({ ok: false, items: [], error: 'seasonal IPC unavailable' }),
   searchAnimetosho: async () => ({ ok: false, items: [], error: 'seasonal IPC unavailable' }),
   searchTorrentio: async () => ({ ok: false, items: [], error: 'seasonal IPC unavailable' }),
-  searchTokyoTosho: async () => ({ ok: false, items: [], error: 'seasonal IPC unavailable' }),
   searchTsukihime: async () => ({ ok: false, items: [], error: 'seasonal IPC unavailable' }),
   searchNewznab: async () => ({ ok: false, items: [], error: 'seasonal IPC unavailable' }),
   enqueueNzb: async () => ({ ok: false, error: 'seasonal IPC unavailable' }),

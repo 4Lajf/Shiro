@@ -23,7 +23,7 @@
  */
 
 import { createHash } from 'node:crypto'
-import { createHostCircuitBreaker, createProviderBackoff, hostBreakerOpenError, tsukihimeRoute, tsukihimeSemantic404 } from '../../electron/src/main/seasonal/providerHealth.js'
+import { createHostCircuitBreaker, hostBreakerOpenError, tsukihimeRoute, tsukihimeSemantic404 } from '../../electron/src/main/seasonal/providerHealth.js'
 import { createTsukihimeTextRequester, validTsukihimeRouteProof } from '../../electron/src/main/seasonal/tsukihimeResponse.js'
 import { parseNyaaHtml, parseNyaaRssXml, nyaaHtmlUrl } from '../../electron/src/main/seasonal/nyaaHtmlParse.js'
 import {
@@ -33,7 +33,6 @@ import {
   withNzbVariants
 } from '../../electron/src/main/seasonal/animetoshoParse.js'
 import { mapTorrentioStream, torrentioStreams, torrentioUrl } from '../../electron/src/main/seasonal/torrentioParse.js'
-import { parseTokyoToshoFeed, tokyoToshoUrl } from '../../electron/src/main/seasonal/tokyotoshoParse.js'
 import {
   expandTsukihimeRows,
   tsukihimeLookupId,
@@ -80,9 +79,13 @@ export const STRICT_TRANSPORT_SHUTDOWN_WAIT_MS = 2_000
 // A nyaa search carries the cascade's nyaa host deadline (`options.deadlineAt`): nyaa.si's own
 // timeout (6s) is capped by it, the cache starts only with time left, and a recovery counts
 // only when the cache answered before it (nyaaCache.js `nyaaSearchRecovered`).
-export const STRICT_AUTOGRAB_TRANSPORT_VERSION = 'strict-autograb-transport-v9'
-// v2 (transport v9): a `host_breaker_open` skip is a failed source, and a failed nyaa.si search
-// its NyaaCacheV2 fallback answered inside the host deadline is not.
+// v10: Tokyo Toshokan is no longer a source (`searchTokyoTosho` is gone, with its provider
+// backoff). Anime Tosho NEW mirrors its anime uploads, and its zero-result answer — a broken
+// 17-byte `</channel></rss>` body — parsed as a source failure that deferred entries forever.
+// Every other request is exactly v9's.
+export const STRICT_AUTOGRAB_TRANSPORT_VERSION = 'strict-autograb-transport-v10'
+// v2 (transport v9 and v10): a `host_breaker_open` skip is a failed source, and a failed nyaa.si
+// search its NyaaCacheV2 fallback answered inside the host deadline is not.
 export const STRICT_SOURCE_HEALTH_VERSION = 'strict-search-source-health-v2'
 
 const USER_AGENT = 'Shiru-Seasonal-AutoGrab/0.1'
@@ -349,8 +352,10 @@ const SEARCH_TRANSPORT_METHODS = new Set([
   'searchNyaaTop',
   'searchAnimetosho',
   'searchTorrentio',
-  'searchTokyoTosho',
-  'searchTsukihime'
+  'searchTsukihime',
+  // Removed in v10; no current trace asks it. Traces recorded before then still did, and their
+  // failures stay source failures rather than vanishing from the health replay.
+  'searchTokyoTosho'
 ])
 
 /** @param {any} request */
@@ -470,9 +475,8 @@ export function createStrictAutoGrabTransport (opts = {}) {
   )
   const userAgent = String(opts.userAgent || USER_AGENT)
   const now = typeof opts.now === 'function' ? opts.now : Date.now
-  const providerBackoff = createProviderBackoff({ now })
   // The app's Anime Tosho host breakers (electron nyaa.js / animetosho.js): three consecutive
-  // failures skip that host for ten minutes. Process state, like providerBackoff.
+  // failures skip that host for ten minutes. Process state, shared across target runs.
   const hostBreaker = createHostCircuitBreaker({ ...ANIMETOSHO_HOST_BREAKER, now })
   /** @type {Map<string, any>} */
   const runs = new Map()
@@ -657,7 +661,7 @@ export function createStrictAutoGrabTransport (opts = {}) {
     // `requestTimeoutCapMs` mirrors a tighter production deadline (NyaaCacheV2's fallback).
     const requestTimeoutMs = Number(requestTimeoutCapMs) > 0
       ? Math.min(timeoutMs, Number(requestTimeoutCapMs))
-      : host === 'tokyotosho' ? Math.max(timeoutMs, 20000) : timeoutMs
+      : timeoutMs
     const deadlineAt = host === 'animetosho' && Number.isFinite(options.deadlineAt)
       ? options.deadlineAt : null
     const hostDeadlineAbort = () => Object.assign(new Error('host_deadline_aborted'), { code: 'HOST_DEADLINE_ABORTED' })
@@ -754,7 +758,6 @@ export function createStrictAutoGrabTransport (opts = {}) {
       const timer = setTimeout(() => controller.abort(new Error(`timeout:${requestTimeoutMs}ms`)), requestTimeoutMs)
       timer.unref?.()
       try {
-        if (host === 'tokyotosho') providerBackoff.enter(host)
         const response = await abortable(fetchImpl(url, {
           method: 'GET',
           headers: {
@@ -781,7 +784,6 @@ export function createStrictAutoGrabTransport (opts = {}) {
         attempt.ok = true
         return { text: new TextDecoder().decode(bytes), attempt }
       } catch (error) {
-        if (error?.providerBackoff) record.providerBackoff = error.providerBackoff
         const shutdownError = state.shutdown.signal.aborted ? state.shutdown.signal.reason : error
         const cascadeAborted = shutdownError?.code === 'CASCADE_DEADLINE_ABORTED'
         const hostAborted = shutdownError?.code === 'HOST_DEADLINE_ABORTED'
@@ -1364,27 +1366,6 @@ export function createStrictAutoGrabTransport (opts = {}) {
     }
   }
 
-  async function searchTokyoTosho (searchOpts = {}) {
-    const url = tokyoToshoUrl(searchOpts)
-    if (!url) return { ok: true, items: [] }
-    try {
-      const { text, record } = await getText({
-        host: 'tokyotosho',
-        transportMethod: 'searchTokyoTosho',
-        retry: false,
-        url,
-        payload: searchOpts,
-        options: {}
-      })
-      const items = parseWithTrace(record, () => parseTokyoToshoFeed(text))
-      providerBackoff.success('tokyotosho')
-      return { ok: true, items }
-    } catch (error) {
-      providerBackoff.failure('tokyotosho', error)
-      return { ok: false, error: errorMessage(error), items: [] }
-    }
-  }
-
   /**
    * Exactly one cascade ladder payload.  The cascade itself owns iteration/fallback;
    * this mirrors a single Electron IPC call rather than duplicating that policy here.
@@ -1493,7 +1474,6 @@ export function createStrictAutoGrabTransport (opts = {}) {
     searchNyaaTop,
     searchAnimetosho,
     searchTorrentio,
-    searchTokyoTosho,
     searchTsukihime,
     searchNewznab
   }
@@ -1634,9 +1614,6 @@ export async function strictAutograbTransportSelftest () {
     ['torrentio', '{"error":"rate limited"}',
       (seasonal) => seasonal.searchTorrentio({ kitsuId: 42, episode: 1 }),
       /invalid_torrentio_response/],
-    ['tokyotosho', '<html><title>Maintenance</title></html>',
-      (seasonal) => seasonal.searchTokyoTosho({ q: 'Example' }),
-      /invalid_tokyotosho_rss_response/],
     ['tsukihime', '{"error":"rate limited"}',
       (seasonal) => seasonal.searchTsukihime({ q: 'Example' }),
       /invalid_tsukihime_torrents_response/],
@@ -1652,9 +1629,6 @@ export async function strictAutograbTransportSelftest () {
     ['torrentio-malformed-stream', '{"streams":[{"notice":"maintenance"}]}',
       (seasonal) => seasonal.searchTorrentio({ kitsuId: 42, episode: 1 }),
       /invalid_torrentio_response/],
-    ['tokyotosho-malformed-item', '<rss><channel><item><title>Maintenance</title></item></channel></rss>',
-      (seasonal) => seasonal.searchTokyoTosho({ q: 'Example' }),
-      /invalid_tokyotosho_rss_response/],
     ['tsukihime-malformed-row', '{"data":[{"notice":"maintenance"}]}',
       (seasonal) => seasonal.searchTsukihime({ q: 'Example' }),
       /invalid_tsukihime_torrents_response/]
@@ -1689,8 +1663,6 @@ export async function strictAutograbTransportSelftest () {
       (seasonal) => seasonal.searchAnimetosho({ title: 'Example', episode: 1 })],
     ['torrentio', '{"streams":[]}',
       (seasonal) => seasonal.searchTorrentio({ kitsuId: 42, episode: 1 })],
-    ['tokyotosho', '<rss><channel></channel></rss>',
-      (seasonal) => seasonal.searchTokyoTosho({ q: 'Example' })],
     ['tsukihime', '{"data":[]}',
       (seasonal) => seasonal.searchTsukihime({ q: 'Example' })]
   ]
@@ -1704,6 +1676,16 @@ export async function strictAutograbTransportSelftest () {
     assert.equal(emptyTrace.requests[0].error, null, `${label} valid empty envelope parses cleanly`)
     assert.equal(emptyTrace.sourceHealth.verdict, 'healthy', `${label} valid empty remains measured`)
   }
+
+  // Tokyo Toshokan is gone from v10, but a trace recorded before then may still carry its
+  // requests. Their failures stay source failures: a removed host never turns an outage
+  // into a measured miss.
+  assert.equal(createStrictAutoGrabTransport({ fetchImpl: async () => new Response('') }).seasonal.searchTokyoTosho, undefined)
+  const legacyTokyoTosho = strictSearchSourceHealth({ version: 'strict-autograb-transport-v9', requests: [
+    { id: 1, host: 'tokyotosho', transportMethod: 'searchTokyoTosho', ok: false, timeout: false, error: 'invalid_tokyotosho_rss_response' }
+  ] })
+  assert.equal(legacyTokyoTosho.verdict, 'unproven')
+  assert.deepEqual(legacyTokyoTosho.failures, [{ requestId: 1, host: 'tokyotosho', reason: 'invalid_tokyotosho_rss_response' }])
 
   // SeaDex, anime-relations, and bounded curated manifest hydration call global fetch
   // directly in production. The strict adapter must preserve their one-shot response while

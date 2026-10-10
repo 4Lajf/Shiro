@@ -67,10 +67,14 @@ const STRICT_SCOPE = 'episode_one_catalog_stress_replay_v1'
 const STRICT_POLICY_PROFILE = 'all_content_serial_picker_v1'
 const STRICT_REPLAY_VERSION = 'strict-autograb-replay-v8'
 const STRICT_TRANSPORT_VERSION = 'strict-autograb-transport-v8'
-// Profile v9 (deletion safety) is recorded with transport v9; every older profile with v8.
+// Profile v9 (deletion safety) is recorded with transport v9, profile v10 (v9 without Tokyo
+// Toshokan) with transport v10; every older profile with v8.
 const V9_PROFILE = 'all_content_verified_selection_v9'
 const V9_TRANSPORT_VERSION = 'strict-autograb-transport-v9'
-const transportVersionFor = profileVersion => profileVersion === V9_PROFILE ? V9_TRANSPORT_VERSION : STRICT_TRANSPORT_VERSION
+const V10_PROFILE = 'all_content_verified_selection_v10'
+const V10_TRANSPORT_VERSION = 'strict-autograb-transport-v10'
+const transportVersionFor = profileVersion => profileVersion === V10_PROFILE ? V10_TRANSPORT_VERSION
+  : profileVersion === V9_PROFILE ? V9_TRANSPORT_VERSION : STRICT_TRANSPORT_VERSION
 const STRICT_SOURCE_HEALTH_VERSION = 'strict-search-source-health-v1'
 const STRICT_RUNTIME_INPUTS_VERSION = 'strict_runtime_inputs_v2'
 const STRICT_RUNTIME_INPUT_MAX_RESPONSE_BYTES = 12 * 1024 * 1024
@@ -1579,7 +1583,7 @@ function syncOversizeEvidence (pick) {
  * @param {any} candidate strict picker input
  * @param {number | null} status
  */
-function existenceReceiptFor (candidate, status, error = null) {
+function existenceReceiptFor (candidate, status, error = null, strictTransportVersion = V9_TRANSPORT_VERSION) {
   const id = Number(/^https:\/\/nyaa\.si\/view\/(\d+)$/.exec(String(candidate?.guid || ''))?.[1])
   if (!Number.isSafeInteger(id) || id <= 0) return null
   return {
@@ -1591,9 +1595,9 @@ function existenceReceiptFor (candidate, status, error = null) {
     verdict: status === 200 ? 'exists' : status === 404 || status === 410 ? 'deleted' : 'unknown',
     error,
     checkedAt: '2026-09-01T00:00:03.000Z',
-    // Bound to the fixture's strict run (transport v9, run `selftest-1`), as the harness records it.
+    // Bound to the fixture's strict run (transport v9 or v10, run `selftest-1`), as the harness records it.
     binding: 'strict_transport_explicit_get_only',
-    strictTransportVersion: V9_TRANSPORT_VERSION,
+    strictTransportVersion,
     cascadeRunId: 'selftest-1'
   }
 }
@@ -1604,9 +1608,10 @@ function existenceReceiptFor (candidate, status, error = null) {
  * outcomes (`opts.existence`: 'deleted' refuses the only candidate, 'unconfirmed' ends the walk).
  */
 function applyV9Existence (selection, initialSelection, opts) {
+  const transportVersion = opts.v10Profile ? V10_TRANSPORT_VERSION : V9_TRANSPORT_VERSION
   const retarget = record => {
     if (record?.postCascadeTransport) {
-      record.postCascadeTransport.strictTransportVersion = V9_TRANSPORT_VERSION
+      record.postCascadeTransport.strictTransportVersion = transportVersion
       record.postCascadeTransport.metadataResolverVersion = V9_SELECTED_TORRENT_METADATA_VERSION
     }
     if (record?.metadataResolver) record.metadataResolver.version = V9_SELECTED_TORRENT_METADATA_VERSION
@@ -1615,14 +1620,14 @@ function applyV9Existence (selection, initialSelection, opts) {
   const ledger = selection.deliverySelection
   for (const attempt of ledger.attempts) {
     retarget(attempt.selectedFileVerification)
-    attempt.nyaaExistence = existenceReceiptFor(attempt.selected.strictCandidateInput, 200)
+    attempt.nyaaExistence = existenceReceiptFor(attempt.selected.strictCandidateInput, 200, null, transportVersion)
   }
   if (!opts.existence) return initialSelection
   const first = ledger.attempts[0]
   const outcome = opts.existence === 'deleted'
     ? { status: 404, error: null, decision: 'rejected', reason: 'deleted_on_nyaa', walk: 'candidate_pool_exhausted' }
     : { status: null, error: 'fetch failed', decision: 'unproven', reason: 'existence_unconfirmed', walk: 'existence_unconfirmed' }
-  first.nyaaExistence = existenceReceiptFor(first.selected.strictCandidateInput, outcome.status, outcome.error)
+  first.nyaaExistence = existenceReceiptFor(first.selected.strictCandidateInput, outcome.status, outcome.error, transportVersion)
   first.decision = outcome.decision
   first.reason = outcome.reason
   first.selectedFileVerification = {}
@@ -1697,7 +1702,9 @@ const breakerSkip = (overrides = {}) => ({
 })
 
 function reportFileProof (tamper, opts = {}) {
-  // v9 is v8's walk plus the deletion gate: every v8 fixture path applies to it.
+  // v10 is v9 recorded without Tokyo Toshokan; v9 is v8's walk plus the deletion gate: every
+  // v8 fixture path applies to both.
+  if (opts.v10Profile) opts = { ...opts, v9Profile: true }
   if (opts.v9Profile) opts = { ...opts, v8Profile: true }
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'shiru-benchmark-file-proof-'))
   try {
@@ -2031,7 +2038,7 @@ function reportFileProof (tamper, opts = {}) {
         guid: 'https://nyaa.si/view/998', link: 'https://nyaa.si/download/998.torrent', size: 3_600_000_000,
         seeders: opts.oversizeNearPeer })
     }
-    const policy = strictPolicy(opts.v9Profile ? V9_PROFILE : opts.v8Profile ? 'all_content_verified_selection_v8' : opts.v7Profile ? 'all_content_verified_selection_v7' : opts.v6Profile ? 'all_content_verified_selection_v6' : opts.v5Profile ? 'all_content_verified_selection_v5' : opts.seederProfile ? 'all_content_verified_selection_v4' : opts.verifiedDelivery ? opts.verifiedSix ? 'all_content_verified_selection_v3' : 'all_content_verified_selection_v2' : STRICT_POLICY_PROFILE)
+    const policy = strictPolicy(opts.v10Profile ? V10_PROFILE : opts.v9Profile ? V9_PROFILE : opts.v8Profile ? 'all_content_verified_selection_v8' : opts.v7Profile ? 'all_content_verified_selection_v7' : opts.v6Profile ? 'all_content_verified_selection_v6' : opts.v5Profile ? 'all_content_verified_selection_v5' : opts.seederProfile ? 'all_content_verified_selection_v4' : opts.verifiedDelivery ? opts.verifiedSix ? 'all_content_verified_selection_v3' : 'all_content_verified_selection_v2' : STRICT_POLICY_PROFILE)
     if (opts.verifiedDelivery) {
       selection.policy = policy.profileVersion
       selection.deliverySelection = {
@@ -2448,8 +2455,13 @@ function reportFileProof (tamper, opts = {}) {
     if (opts.degradedSource) {
       const transport = row.strictReplay.transport
       const failed = structuredClone(transport.requests[0])
-      Object.assign(failed, { id: transport.requests.length + 1, host: 'tokyotosho', transportMethod: 'searchTokyoTosho',
-        url: 'https://www.tokyotosho.info/rss.php?terms=Example&type=1', parsedItemCount: 0,
+      // Tokyo Toshokan was the optional source of every pre-v10 run; v10 has none such left, and
+      // Torrentio (also one try, no retry) stands in.
+      const degradedHost = opts.degradedHost ?? (opts.v10Profile ? 'torrentio' : 'tokyotosho')
+      const degradedRoute = degradedHost === 'tokyotosho'
+        ? { transportMethod: 'searchTokyoTosho', url: 'https://www.tokyotosho.info/rss.php?terms=Example&type=1' }
+        : { transportMethod: 'searchTorrentio', url: 'https://torrentio.strem.fun/stream/series/kitsu:1:1.json' }
+      Object.assign(failed, { id: transport.requests.length + 1, host: degradedHost, ...degradedRoute, parsedItemCount: 0,
         status: 500, error: 'HTTP 500', ok: false, retryPolicy: { kind: 'no_retry', retries: 0, baseDelayMs: 0 } })
       Object.assign(failed.attempts[0], { maxAttempts: 1, status: 500, error: 'HTTP 500', ok: false, retryable: true })
       transport.requests.push(failed)
@@ -4779,6 +4791,47 @@ check('v8 profile refuses an existence receipt it never recorded',
 const v9OldTransport = reportFileProof(({ row }) => { row.strictReplay.transport.version = STRICT_TRANSPORT_VERSION }, v9Base)
 check('v9 profile refuses a trace recorded by the v8 transport',
   v9OldTransport.counts.certifiedSelections === 0 && replayIssuesOf(v9OldTransport).includes('transport_version_invalid'))
+
+// Profile v10 / transport v10: v9 without Tokyo Toshokan. Old corpora keep replaying their
+// Tokyo Toshokan requests and rows as recorded and are named in the diagnostics; a v10 run
+// that still carries one is invalid evidence, never a silent pass.
+const v10Base = { ...v9Base, v10Profile: true }
+const v10Ok = reportFileProof(null, v10Base)
+if (v10Ok.counts.certifiedSelections !== 1) console.log('v10 diagnostics:', JSON.stringify(v10Ok.integrity))
+check('v10 profile certifies the same delivery v9 does', v10Ok.counts.certifiedSelections === 1 &&
+  v10Ok.diagnostics.legacyRemovedHostIds.length === 0)
+const v10OnV9Transport = reportFileProof(({ row }) => { row.strictReplay.transport.version = V9_TRANSPORT_VERSION }, v10Base)
+check('v10 profile refuses a trace recorded by the v9 transport',
+  v10OnV9Transport.counts.certifiedSelections === 0 && replayIssuesOf(v10OnV9Transport).includes('transport_version_invalid'))
+const v9OnV10Transport = reportFileProof(({ row }) => { row.strictReplay.transport.version = V10_TRANSPORT_VERSION }, v9Base)
+check('v9 profile refuses a trace recorded by the v10 transport',
+  v9OnV10Transport.counts.certifiedSelections === 0 && replayIssuesOf(v9OnV10Transport).includes('transport_version_invalid'))
+const v10Degraded = reportFileProof(null, { ...v10Base, degradedSource: true })
+if (v10Degraded.counts.certifiedSelections !== 1) console.log('v10 degraded diagnostics:', JSON.stringify(v10Degraded.integrity))
+check('v10 optional provider outage retains an independently proven delivery',
+  v10Degraded.counts.certifiedSelections === 1 && v10Degraded.counts.optionalSourceDegraded === 1)
+const v10TokyoTosho = reportFileProof(null, { ...v10Base, degradedSource: true, degradedHost: 'tokyotosho' })
+check('v10 refuses a trace that still asked Tokyo Toshokan',
+  v10TokyoTosho.counts.certifiedSelections === 0 && replayIssuesOf(v10TokyoTosho).includes('transport_removed_host_request') &&
+  v10TokyoTosho.diagnostics.legacyRemovedHostIds.length === 0)
+const v10TokyoToshoRow = reportFileProof(({ row }) => {
+  for (const item of row.strictReplay.cascade.candidatePool) item.host = 'tokyotosho'
+}, v10Base)
+check('v10 refuses a candidate row attributed to Tokyo Toshokan',
+  v10TokyoToshoRow.counts.certifiedSelections === 0 && replayIssuesOf(v10TokyoToshoRow).includes('candidate_pool_removed_host_row'))
+const v9TokyoTosho = reportFileProof(null, { ...v9Base, degradedSource: true })
+if (v9TokyoTosho.counts.certifiedSelections !== 1) console.log('v9 legacy Tokyo Toshokan diagnostics:', JSON.stringify(v9TokyoTosho.integrity))
+check('a v9 corpus replays its Tokyo Toshokan outage as recorded and names the row as legacy',
+  v9TokyoTosho.counts.certifiedSelections === 1 && v9TokyoTosho.counts.optionalSourceDegraded === 1 &&
+  !replayIssuesOf(v9TokyoTosho).includes('transport_removed_host_request') &&
+  JSON.stringify(v9TokyoTosho.diagnostics.legacyRemovedHostIds) === '[1]' &&
+  v9TokyoTosho.diagnostics.legacyRemovedHostSelectionIds.length === 0)
+const v9TokyoToshoRow = reportFileProof(({ row }) => {
+  for (const item of row.strictReplay.cascade.candidatePool) item.host = 'tokyotosho'
+}, v9Base)
+check('a v9 Tokyo Toshokan row is bound to its own requests, not refused as removed',
+  !replayIssuesOf(v9TokyoToshoRow).includes('candidate_pool_removed_host_row') &&
+  replayIssuesOf(v9TokyoToshoRow).includes('candidate_pool_host_not_trace_bound'))
 
 const deleted = reportFileProof(null, { ...v9Base, existence: 'deleted' })
 if (deleted.counts.noSelection !== 1) console.log('v9 deleted diagnostics:', JSON.stringify(deleted.integrity))

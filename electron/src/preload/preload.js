@@ -397,7 +397,6 @@ contextBridge.exposeInMainWorld('seasonal', {
   // renderer bridge complete: an implemented main-process source is no source at all if
   // the cascade cannot call it through `window.seasonal`.
   searchTorrentio: (opts) => ipcRenderer.invoke('seasonal:searchTorrentio', opts),
-  searchTokyoTosho: (opts) => ipcRenderer.invoke('seasonal:searchTokyoTosho', opts),
   searchTsukihime: (opts) => ipcRenderer.invoke('seasonal:searchTsukihime', opts),
   searchNewznab: (opts) => ipcRenderer.invoke('seasonal:searchNewznab', opts),
   enqueueNzb: (opts) => ipcRenderer.invoke('seasonal:enqueueNzb', opts),

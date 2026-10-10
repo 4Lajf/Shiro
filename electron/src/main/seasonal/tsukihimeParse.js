@@ -1,7 +1,7 @@
 /**
  * Pure TsukiHime row handling (no Electron imports, unit testable).
  *
- * Split out for the same reason `tokyotoshoParse.js` is: `tsukihime.js` reaches
+ * Split out for the same reason `torrentioParse.js` is: `tsukihime.js` reaches
  * `http.js`, which imports Electron's `net`, so anything running under plain Node —
  * the audit harness, the selftest — cannot touch the module at all. Mapping a row is
  * pure, and the harness has to map rows exactly the way production does or its coverage

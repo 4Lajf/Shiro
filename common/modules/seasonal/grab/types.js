@@ -131,8 +131,7 @@
  * @property {boolean} [fallbackLanguage] non-English / RAW row, picked only after English fails
  * @property {string} [languageLabel] badge text for a `fallbackLanguage` row
  * @property {boolean} [languageStated] the `fallbackLanguage` tag rests on the row's own
- *   classification (a non-`1_2` Nyaa category, Tokyo Toshokan's non-English listing, a language
- *   named in the title), not on the search scope that found it
+ *   classification (a non-`1_2` Nyaa category, a language named in the title), not on the search scope that found it
  * @property {string} [releaseGroup]
  * @property {string} [videoResolution] stated by the indexer, where it knows
  * @property {boolean} [isBatch] indexer's own batch flag; says *that* it spans episodes, never which

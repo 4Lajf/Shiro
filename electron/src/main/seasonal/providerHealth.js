@@ -1,11 +1,9 @@
 /** Node-safe provider failure policy shared by production adapters and the audit transport. */
 import { validateSeederScrapeReceipt } from '../../../../common/modules/seasonal/grab/seederScrape.js'
-export const PROVIDER_BACKOFF_VERSION = 'provider-backoff-v1'
 export function providerFailureKind (error) {
   const message = String(error?.message || error || '')
   if (/timeout|deadline_aborted|ETIMEDOUT|ECONNRESET|ENOTFOUND|EAI_AGAIN|network|socket/i.test(message)) return 'timeout_or_network'
   if (/HTTP (?:5\d\d|429)/.test(message)) return 'http_transient'
-  if (/invalid_tokyotosho_rss_response/.test(message)) return 'malformed_response'
   return null
 }
 
@@ -31,7 +29,7 @@ export function hostBreakerFailureKind (error) {
     return cause && cause !== error && !['HOST_DEADLINE_ABORTED', 'CASCADE_DEADLINE_ABORTED'].includes(cause?.code)
       ? hostBreakerFailureKind(cause) : null
   }
-  if (['PROVIDER_BACKOFF', 'HOST_BREAKER_OPEN'].includes(error?.code)) return null
+  if (error?.code === 'HOST_BREAKER_OPEN') return null
   const kind = providerFailureKind(error)
   if (kind) return kind
   const text = `${error?.message || error || ''} ${error?.code || ''}`
@@ -89,35 +87,6 @@ export function createHostCircuitBreaker ({ now = Date.now, threshold = 3, openM
 /** The breaker refusing a request, shaped like any other transport failure. */
 export function hostBreakerOpenError (host) {
   return Object.assign(new Error(`host_breaker_open:${host}`), { code: 'HOST_BREAKER_OPEN' })
-}
-
-/** No sleeping and one half-open request. State survives individual title/run resets. */
-export function createProviderBackoff ({ now = Date.now, threshold = 2, baseMs = 60_000, maxMs = 15 * 60_000 } = {}) {
-  const states = new Map()
-  return {
-    enter (provider) {
-      const state = states.get(provider)
-      if (!state || state.failures < threshold) return null
-      if (now() < state.retryAt || state.probing) {
-        const error = Object.assign(new Error(`provider_backoff:${provider}`), { code: 'PROVIDER_BACKOFF',
-          providerBackoff: { version: PROVIDER_BACKOFF_VERSION, provider, failures: state.failures,
-            reason: state.reason, openedAt: state.openedAt, retryAt: state.retryAt, observedAt: now(), probing: !!state.probing } })
-        throw error
-      }
-      state.probing = true
-      return { halfOpen: true }
-    },
-    success (provider) { states.delete(provider) },
-    failure (provider, error) {
-      if (error?.code === 'PROVIDER_BACKOFF') return
-      const reason = providerFailureKind(error)
-      if (!reason) { states.delete(provider); return }
-      const old = states.get(provider)
-      const failures = (old?.failures || 0) + 1
-      const delay = Math.min(maxMs, baseMs * 2 ** Math.min(10, Math.max(0, failures - threshold)))
-      states.set(provider, { failures, reason, openedAt: now(), retryAt: now() + delay, probing: false })
-    }
-  }
 }
 
 /** A provider's optional failure cannot prove an empty search, or supply absent file evidence. */
