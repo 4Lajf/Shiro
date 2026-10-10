@@ -149,17 +149,43 @@ const REASONS = {
       'Raise Settings → Seasonal → Download size if this show simply has no smaller encode (films and Blu-ray-only shows often do not).'
     ]
   },
-  // Verified delivery held the size band: a release that fits was tried and not proven
-  // unusable (its metadata timed out, or its files were not yet proven to be this episode),
-  // so the re-picks kept the strict ceiling and ended at over_size_band. Nothing was
-  // downloaded; the next poll retries. See deliveryWalkFailureReason.
+  // Verified delivery ended at over_size_band (see deliveryWalkFailureReason). Nothing was
+  // downloaded in any of these; the next poll retries. Which one applies depends on whether
+  // the walk held the size band, and why.
+  // Held by an attempt: a release that fits was tried and not proven unusable (its metadata
+  // timed out, or its files were not yet proven to be this episode), so the re-picks kept the
+  // strict ceiling.
   size_band_held: {
     label: 'Waiting on a release that fits',
-    summary: 'A release within your download size was tried but could not be confirmed yet, and every other match is larger than your download size, so nothing was downloaded.',
+    summary: 'A release within your download size was tried but could not be confirmed yet, and every match not yet tried is larger than your download size, so nothing was downloaded.',
     steps: [
       'AutoGrab does not swap in a much larger download while a release that fits may still work: its torrent details may have timed out, or it was not yet proven to hold this exact episode. It tries again on the next check.',
       'Open the search modal — every release is listed with its size, and you can start one yourself.',
       'Raise Settings → Seasonal → Download size if you are happy to take the larger release.'
+    ]
+  },
+  // Held by a row the walk can never attempt: an in-band NZB (or a torrent without a usable
+  // hash) that the picker accepts. It was never tried; it only keeps the larger rows out.
+  size_band_held_unchecked: {
+    label: 'Release that fits cannot be checked',
+    summary: 'A release within your download size is listed, but AutoGrab cannot check it before downloading, and every torrent it could check either failed or is larger than your download size, so nothing was downloaded.',
+    steps: [
+      'The release that fits is a Usenet download or a torrent without a usable hash, so AutoGrab cannot confirm its files hold this exact episode before starting it. While it is listed, AutoGrab does not swap in a much larger download instead. It tries again on the next check.',
+      'Open the search modal — the release that fits is listed with its size, and you can start it yourself.',
+      'Raise Settings → Seasonal → Download size if you are happy to take the larger release.'
+    ]
+  },
+  // Not held: the walk's in-band releases were proven unusable (dead swarm, wrong files,
+  // unsafe torrent), or every attempt came from the oversized tier, and the picker would not
+  // let the larger rows left stand in (a RAW / non-English row while the pool has English
+  // ones, or a Usenet download).
+  size_band_exhausted: {
+    label: 'No usable release left',
+    summary: 'The releases AutoGrab tried failed their delivery check, and every match left is larger than your download size and cannot stand in for them, so nothing was downloaded.',
+    steps: [
+      'A release that fits fails only when its swarm is measured dead, its files are not this exact episode, or it is unsafe; a larger one also fails when its details could not be fetched. A larger release stands in only when it is the same kind of match: an oversized raw or non-English release is not taken while English releases exist, and a Usenet download cannot skip unwanted files.',
+      'Open the search modal — every release is listed with its size and seeders, and you can start one yourself.',
+      'Raise Settings → Seasonal → Download size if this show simply has no smaller encode that works.'
     ]
   },
   raw_disc: {
@@ -372,22 +398,29 @@ export function enqueueCauseInfo (cause) {
 }
 
 /**
+ * The grab-event reason for a verified-delivery walk that ended without a release.
+ * A walk that ends at `over_size_band` downloaded nothing, so the `delivery_unverified` copy
+ * ("The torrent completed…") would be false. The walk's own `sizeBandHold` decides which
+ * account is true: held by an in-band attempt not proven unusable (`size_band_held`), held
+ * only by an in-band row the walk cannot attempt (`size_band_held_unchecked`), or not held
+ * at all — the in-band releases were proven unusable and the picker refused the larger rows
+ * (`size_band_exhausted`). Every other failed walk keeps `delivery_unverified`.
+ * @param {string | null | undefined} walkReason `selectVerifiedRelease(...).reason`
+ * @param {'attempt' | 'undeliverable' | null | undefined} [sizeBandHold] `selectVerifiedRelease(...).sizeBandHold`
+ * @returns {'size_band_held' | 'size_band_held_unchecked' | 'size_band_exhausted' | 'delivery_unverified'}
+ */
+export function deliveryWalkFailureReason (walkReason, sizeBandHold = null) {
+  if (walkReason !== 'over_size_band') return 'delivery_unverified'
+  if (sizeBandHold === 'attempt') return 'size_band_held'
+  if (sizeBandHold === 'undeliverable') return 'size_band_held_unchecked'
+  return 'size_band_exhausted'
+}
+
+/**
  * Best explanation for a grab ledger event (poster hover / toasts).
  * @param {import('./types.js').GrabEvent | null | undefined} ev
  * @returns {ReasonInfo & { code?: string, detailMessage?: string }}
  */
-/**
- * The grab-event reason for a verified-delivery walk that ended without a release.
- * A walk that ends at `over_size_band` held the size band for an in-band release that was
- * not proven unusable; nothing was downloaded, so the `delivery_unverified` copy ("The
- * torrent completed…") would be false. Every other failed walk keeps `delivery_unverified`.
- * @param {string | null | undefined} walkReason `selectVerifiedRelease(...).reason`
- * @returns {'size_band_held' | 'delivery_unverified'}
- */
-export function deliveryWalkFailureReason (walkReason) {
-  return walkReason === 'over_size_band' ? 'size_band_held' : 'delivery_unverified'
-}
-
 export function eventReasonInfo (ev) {
   if (!ev) return { ...REASONS.unknown }
   const code = ev.reason || (ev.status === 'failed' ? 'enqueue_failed' : 'unknown')

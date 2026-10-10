@@ -546,9 +546,10 @@ async function processTargetBody (target, settings, opts, stats) {
     }
     if (!verified.ok) {
       stats.skipped++
-      // A walk that held the size band ends at over_size_band with nothing downloaded; it
-      // gets its own reason so the user is not told a torrent completed.
-      const failureReason = deliveryWalkFailureReason(verified.reason)
+      // A walk that ends at over_size_band downloaded nothing; it gets its own reason so the
+      // user is not told a torrent completed, and the walk's sizeBandHold says whether a
+      // release that fits is still pending (held) or every one was ruled out (exhausted).
+      const failureReason = deliveryWalkFailureReason(verified.reason, verified.sizeBandHold)
       await SEASONAL.upsertGrab({
         anilistId: activeTarget.anilistId,
         episode: activeTarget.nextEpisode,
@@ -563,8 +564,9 @@ async function processTargetBody (target, settings, opts, stats) {
       })
       if (dbg) {
         dbg.outcome = failureReason
-        // The debug headline reads dbg.reason; a held band is not "All releases too large".
-        dbg.reason = failureReason === 'size_band_held' ? failureReason : verified.reason
+        // The debug headline reads dbg.reason; an over_size_band walk ending is not "All
+        // releases too large", so it shows the held / exhausted reason instead.
+        dbg.reason = failureReason === 'delivery_unverified' ? verified.reason : failureReason
         dbg.pickedTitle = activeItem.title
         dbg.pickedHash = activeItem.infoHash
         activeDebugTargets?.push(dbg)

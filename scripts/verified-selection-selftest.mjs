@@ -639,35 +639,97 @@ try {
 } finally { globalThis.fetch = productionFetch }
 console.log('An oversized release whose delivery-time count is live but below the seeder floor is still delivered, as in band.')
 
-// A walk that holds the size band ends at over_size_band with nothing downloaded. The grab
-// event must say so: delivery_unverified's copy ("The torrent completed...") would be false.
+// A walk that ends at over_size_band downloaded nothing, so delivery_unverified's copy ("The
+// torrent completed...") would be false. Which account is true depends on whether the walk
+// held the size band, and why: every ending is driven through the real picker here.
 {
   const { deliveryWalkFailureReason, eventReasonInfo, reasonInfo } = await import('../common/modules/seasonal/grab/reasons.js')
-  const inBand = { title: 'In band', infoHash: 'a'.repeat(40), kind: 'torrent', seeders: 30 }
-  const big = { title: 'Oversized', infoHash: 'b'.repeat(40), kind: 'torrent', seeders: 30 }
-  const held = await selectVerifiedRelease({
-    items: [inBand, big], target: { anilistId: 1, nextEpisode: 1 }, settings: { autoGrabSize: 'standard' },
-    initialResult: { ok: true, item: inBand, pick: {} },
-    picker: async (pool, _target, _settings, pickLedger) => {
-      if (pool.includes(inBand)) return { ok: true, item: inBand, pick: {} }
-      if (pickLedger.oversizeFallback === false) return { ok: false, reason: 'over_size_band', skips: [] }
-      return { ok: true, item: big, pick: { sizeFallback: {} } }
-    },
-    inspectCandidate: async () => ({ fetchReason: 'metadata_timeout', verification: { verdict: 'unavailable' } })
-  })
-  assert.equal(held.ok, false)
-  assert.equal(held.reason, 'over_size_band')
-  const code = deliveryWalkFailureReason(held.reason)
-  assert.equal(code, 'size_band_held')
-  const info = eventReasonInfo({ status: 'failed', reason: code, detail: { cause: held.reason } })
-  assert.equal(info.code, 'size_band_held')
-  assert.doesNotMatch(`${info.label} ${info.summary} ${info.steps.join(' ')}`, /completed|were kept/i, 'nothing was downloaded')
-  assert.match(info.summary, /nothing was downloaded/)
-  // The over_size_band copy now names only the case that reaches it (oversized Usenet rows).
-  assert.doesNotMatch(reasonInfo('over_size_band').steps.join(' '), /still searching for a smaller copy/)
-  // Every other failed walk is still a delivery_unverified event.
-  for (const reason of ['delivery_attempt_limit', 'candidate_pool_exhausted', undefined]) {
-    assert.equal(deliveryWalkFailureReason(reason), 'delivery_unverified')
+  const copyOf = (walk) => {
+    const code = deliveryWalkFailureReason(walk.reason, walk.sizeBandHold)
+    const info = eventReasonInfo({ status: 'failed', reason: code, detail: { cause: walk.reason } })
+    assert.equal(info.code, code)
+    assert.doesNotMatch(`${info.label} ${info.summary} ${info.steps.join(' ')}`, /completed|were kept/i, 'nothing was downloaded')
+    assert.match(info.summary, /nothing was downloaded/)
+    return { code, info, text: `${info.summary} ${info.steps.join(' ')}` }
   }
-  console.log('A walk that held the size band is filed as size_band_held, not delivery_unverified.')
+  globalThis.fetch = async () => { throw new Error('No network in the size-band failure copy regression') }
+  try {
+    const sizeTarget = { anilistId: 1, nextEpisode: 1, enabled: true, titles: ['Example Saga'], rawSearchTitles: ['Example Saga'], searchQueries: [], progress: 0, latestAired: 1, behind: 0, seasonHint: 1, format: 'TV', duration: 24 }
+    const sizeSettings = { enabled: true, groups: [], trustedFirst: true, allowRemake: false, resolution: '1080', autoGrab: true, perShow: {}, autoGrabSize: 'standard', usenet: { enabled: false } }
+    const fitHash = 'f1'.repeat(20)
+    const fit = { title: '[Fit] Example Saga - 01 (1080p)', seeders: 30, trusted: true, size: 1200e6, infoHash: fitHash }
+    const rawBig = { title: '[Ohys-Raws] Example Saga - 01 (BS11 1920x1080 x264 AAC)', seeders: 40, trusted: true, size: 9000e6, infoHash: 'a7'.repeat(20), fallbackLanguage: true, languageLabel: 'RAW' }
+    const big = { title: '[Big] Example Saga - 01 (1080p)', seeders: 40, trusted: true, size: 9000e6, infoHash: 'b9'.repeat(20) }
+    const fitNzb = { title: '[Nzb] Example Saga - 01 (1080p)', seeders: 30, trusted: true, size: 1100e6, kind: 'nzb', link: 'https://indexer.invalid/get/1.nzb' }
+    const usenetSettings = { ...sizeSettings, usenet: { enabled: true, clientUrl: 'http://127.0.0.1:8080', clientApiKey: 'fixture', preferDelivery: 'auto' } }
+    const walkWith = async (rows, inspectFit, settings = sizeSettings) => {
+      const items = rows.map(row => ({ ...row }))
+      const initialResult = await pickAcceptableRelease(items.map(row => ({ ...row })), sizeTarget, settings, {})
+      assert.equal(initialResult.item.infoHash, fitHash, 'the full-pool pick is the in-band English torrent')
+      const order = []
+      const walk = await selectVerifiedRelease({ items, target: sizeTarget, settings, initialResult, ledger: {},
+        inspectCandidate: async item => { order.push(item.infoHash); return item.infoHash === fitHash ? inspectFit(item) : inspected('verified') } })
+      return { order, walk }
+    }
+    const measuredDead = async item => inspected('verified', { seederScrape: await fetchSeederScrape([item.infoHash], { fetchImpl: mockTracker(item.infoHash, 0) }) })
+    const timedOut = async () => ({ fetchReason: 'metadata_timeout', verification: { verdict: 'unavailable' } })
+
+    // The review repro: the only in-band release is measured dead (the band is NOT held), and
+    // the narrowed re-pick falls to the RAW pass, which keeps the oversized tier shut.
+    const exhausted = await walkWith([fit, rawBig], measuredDead)
+    assert.deepEqual(exhausted.order, [fitHash])
+    assert.deepEqual(exhausted.walk.attempts.map(a => a.reason), ['dead_swarm'])
+    assert.equal(exhausted.walk.reason, 'over_size_band')
+    assert.equal(exhausted.walk.sizeBandHold, null)
+    const exhaustedCopy = copyOf(exhausted.walk)
+    assert.equal(exhaustedCopy.code, 'size_band_exhausted')
+    assert.doesNotMatch(exhaustedCopy.text, /could not be confirmed yet|may still work|timed out/i, 'the in-band release was proven dead, not pending')
+    assert.match(exhaustedCopy.text, /raw or non-English/)
+
+    // Held by an attempt: the in-band release's metadata timed out, which is not proof it is
+    // unusable, so the oversized English release is refused while it may still work.
+    const held = await walkWith([fit, big], timedOut)
+    assert.deepEqual(held.order, [fitHash], 'the oversized release is never inspected while the band is held')
+    assert.deepEqual(held.walk.attempts.map(a => a.reason), ['delivery_unavailable'])
+    assert.equal(held.walk.reason, 'over_size_band')
+    assert.equal(held.walk.sizeBandHold, 'attempt')
+    const heldCopy = copyOf(held.walk)
+    assert.equal(heldCopy.code, 'size_band_held')
+    assert.match(heldCopy.info.summary, /was tried but could not be confirmed yet/)
+
+    // Held only by an in-band row the walk can never attempt (an NZB, or a hashless
+    // torrent): the torrent that fits is measured dead, so no attempt holds, and the copy
+    // must not claim the release that fits was tried.
+    const hashless = { title: '[Fit2] Example Saga - 01 (1080p)', seeders: 20, trusted: true, size: 1150e6, link: 'https://example.invalid/t.torrent' }
+    for (const [name, row] of [['in-band NZB', fitNzb], ['in-band hashless torrent', hashless]]) {
+      const unchecked = await walkWith([fit, row, big], measuredDead, usenetSettings)
+      assert.deepEqual(unchecked.order, [fitHash], name)
+      assert.deepEqual(unchecked.walk.attempts.map(a => a.reason), ['dead_swarm'], name)
+      assert.equal(unchecked.walk.reason, 'over_size_band', name)
+      assert.equal(unchecked.walk.sizeBandHold, 'undeliverable', name)
+      const uncheckedCopy = copyOf(unchecked.walk)
+      assert.equal(uncheckedCopy.code, 'size_band_held_unchecked', name)
+      assert.doesNotMatch(uncheckedCopy.info.summary, /was tried/, name)
+      assert.match(uncheckedCopy.text, /Usenet download or a torrent without a usable hash/, name)
+    }
+    // An in-band attempt that holds outranks the probe: the release that fits WAS tried.
+    const both = await walkWith([fit, fitNzb, big], timedOut, usenetSettings)
+    assert.equal(both.walk.reason, 'over_size_band')
+    assert.equal(both.walk.sizeBandHold, 'attempt')
+    assert.equal(copyOf(both.walk).code, 'size_band_held')
+
+    // Not held, English oversized row left: the tier opens and the walk delivers it, so no
+    // failure copy is involved at all.
+    const delivered = await walkWith([fit, big], measuredDead)
+    assert.equal(delivered.walk.ok, true)
+    assert.ok(delivered.walk.result.pick.sizeFallback)
+    assert.equal(delivered.walk.sizeBandHold, null)
+  } finally { globalThis.fetch = productionFetch }
+  // The over_size_band copy names only the case that reaches it (oversized Usenet rows).
+  assert.doesNotMatch(reasonInfo('over_size_band').steps.join(' '), /still searching for a smaller copy/)
+  // Every other failed walk is still a delivery_unverified event, held or not.
+  for (const reason of ['delivery_attempt_limit', 'candidate_pool_exhausted', undefined]) {
+    for (const hold of [null, 'attempt', 'undeliverable']) assert.equal(deliveryWalkFailureReason(reason, hold), 'delivery_unverified')
+  }
+  console.log('A walk that ends at over_size_band is filed by whether, and why, it held the size band.')
 }
