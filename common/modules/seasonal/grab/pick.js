@@ -21,6 +21,7 @@ import { declaredSeasonFromMediaTitle, foldAlnum, partSplitFromTitles, releaseEp
 import { scrapeSeederCounts } from './hydrateSeeders.js'
 import { allowedSearchEpisodes } from './episodeMapping.js'
 import { detectReleaseLanguage } from '@/modules/anime/releaseLanguage.js'
+import { verifyBenchmarkCandidate } from './benchmarkVerifier.js'
 
 /**
  * @typedef {Object} PickAttempt
@@ -82,6 +83,33 @@ export const OVERSIZE_HEALTHY_SEEDERS = 20
  * oversized tier's health override also requires a curated replacement to clear it.
  */
 export const AUTOGRAB_MIN_SEEDERS = 6
+
+/**
+ * The oversized tier's identity gate: a row above the size ceiling may be taken only when the
+ * listing verifier (`verifyBenchmarkCandidate`, the same title-only check the benchmark and
+ * its report replay record as the listing verdict) proves it is this target: `verified`.
+ * `ambiguous`, `unproven` and `contradicted` rows never enter the tier.
+ *
+ * The in-band tier is drawn from rows the resolver accepted and nothing more; that is enough
+ * where the size preference itself is met. The oversized tier exists only to download
+ * something rather than nothing, and inside it smallest-first, the seeder floor and the
+ * health override all choose by size and swarm, not identity. Between a sequel's own season
+ * and a bare prequel-named pack the resolver lets through, that hands the pick to whichever
+ * is smaller or healthier (a Sword Art Offline II target took the 11.2 GiB Ordinal Scale
+ * movie that way). So a larger-than-asked download needs positive proof of what it is; when
+ * no oversized row has it, the result is the strict `over_size_band` refusal. Because every
+ * row in the tier is verified, the health override only ever chooses between verified rows.
+ *
+ * @param {any} c a ranked candidate (its `item` is the listing row)
+ * @param {import('./types.js').GrabTarget} target
+ */
+export function oversizeListingVerified (c, target) {
+  try {
+    return verifyBenchmarkCandidate(c?.item, target)?.verdict === 'verified'
+  } catch {
+    return false
+  }
+}
 
 /**
  * Foreign / RAW rows that still resolve to this target.
@@ -543,6 +571,11 @@ async function pickRelease (items, target, settings, ledger, seederScrapes) {
    *   the resolve, accept, raw-disc and group gates above; the second tier only changes which
    *   *size* is acceptable. Resolution rungs, the seeder scrape and the 6-seeder floor apply
    *   within each tier exactly as before.
+   * - **The second tier needs positive identity.** Only rows the listing verifier calls
+   *   `verified` for this target are eligible (`oversizeListingVerified`). Smallest-first,
+   *   the seeder floor and the health override choose by size and swarm, so an `ambiguous`
+   *   prequel-named pack must never reach them; with no verified oversized row the result
+   *   is the strict `over_size_band` refusal.
    * - **Usenet is not eligible for the second tier.** An NZB downloads every file it names,
    *   with no file selection and no manifest verification, so an oversized one would land
    *   its whole size. Torrents deselect the files they do not need.
@@ -600,7 +633,9 @@ async function pickRelease (items, target, settings, ledger, seederScrapes) {
       })
     }
     overCeiling = oversized.length
-    const fallbackRows = oversizeFallback ? oversized.filter((c) => c.kind !== 'nzb') : []
+    const fallbackRows = oversizeFallback
+      ? oversized.filter((c) => c.kind !== 'nzb' && oversizeListingVerified(c, target))
+      : []
     if (!inBand.length && !fallbackRows.length) {
       return {
         ok: false,
