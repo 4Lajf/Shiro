@@ -229,8 +229,13 @@ export function mapAnimetoshoRow (row) {
 }
 
 /**
- * `https://nyaa.si/view/<nyaa_id>` for a row Anime Tosho ingested from nyaa. Rows from other
- * sources (nekoBT) carry a negative placeholder id and name no nyaa listing.
+ * `https://nyaa.si/view/<nyaa_id>` for a row Anime Tosho ingested from nyaa, or
+ * `https://sukebei.nyaa.si/view/<nyaa_id>` when its `nyaa_subdom` says sukebei. Rows from
+ * other sources (nekoBT) carry a negative placeholder id and name no nyaa listing.
+ *
+ * The same number names unrelated torrents on the two trackers, so any other non-null
+ * subdomain names no listing at all (fail closed): reading it as plain nyaa.si would point the
+ * deletion check at some other torrent, whose 200 would pass a deleted one.
  * @param {any} row
  * @returns {string}
  */
@@ -238,7 +243,11 @@ export function animetoshoNyaaViewUrl (row) {
   const source = String(row?.source || '').trim().toLowerCase()
   if (source && source !== 'nyaa') return ''
   const id = Number(row?.nyaa_id)
-  return Number.isSafeInteger(id) && id > 0 ? `https://nyaa.si/view/${id}` : ''
+  if (!Number.isSafeInteger(id) || id <= 0) return ''
+  const subdomain = row?.nyaa_subdom == null ? '' : String(row.nyaa_subdom).trim().toLowerCase()
+  if (!subdomain || subdomain === 'www') return `https://nyaa.si/view/${id}`
+  if (subdomain === 'sukebei') return `https://sukebei.nyaa.si/view/${id}`
+  return ''
 }
 
 /**

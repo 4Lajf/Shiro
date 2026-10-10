@@ -132,7 +132,8 @@ import {
   HOST_BREAKER_SKIP_REASON,
   classifyNyaaSearchUrl,
   isAnimetoshoSearchUrl,
-  nyaaSearchRecovered
+  nyaaSearchRecovered,
+  nyaaSearchRecoveryLinked
 } from '../common/modules/seasonal/grab/nyaaCache.js'
 import {
   NYAA_EXISTENCE_UNCONFIRMED_REASON,
@@ -213,7 +214,11 @@ const LEGACY_STRICT_AUTOGRAB_TRANSPORT_VERSION = 'strict-autograb-transport-v8'
 const SUPPORTED_STRICT_TRANSPORT_VERSIONS = new Set([LEGACY_STRICT_AUTOGRAB_TRANSPORT_VERSION, STRICT_AUTOGRAB_TRANSPORT_VERSION])
 const transportVersionForProfile = profileVersion => profileNyaaExistence(profileVersion)
   ? STRICT_AUTOGRAB_TRANSPORT_VERSION : LEGACY_STRICT_AUTOGRAB_TRANSPORT_VERSION
-const STRICT_SOURCE_HEALTH_VERSION = 'strict-search-source-health-v1'
+/** Source-health rules per transport: v2 (transport v9) adds breaker skips and cache recoveries. */
+const LEGACY_STRICT_SOURCE_HEALTH_VERSION = 'strict-search-source-health-v1'
+const STRICT_SOURCE_HEALTH_VERSION = 'strict-search-source-health-v2'
+const sourceHealthVersionForTransport = version => version === STRICT_AUTOGRAB_TRANSPORT_VERSION
+  ? STRICT_SOURCE_HEALTH_VERSION : LEGACY_STRICT_SOURCE_HEALTH_VERSION
 const STRICT_RUNTIME_INPUTS_VERSION = 'strict_runtime_inputs_v2'
 const STRICT_RUNTIME_INPUT_MAX_RESPONSE_BYTES = 12 * 1024 * 1024
 const STRICT_CASCADE_PICKER = 'cascadeSearch+pickAcceptableRelease'
@@ -232,7 +237,16 @@ const STRICT_GROUP_AFFINITY_STORAGE_KEY = 'shiru:lastGroupByMedia'
 const STRICT_RELATIONS_STORAGE_KEY = 'seasonalAnimeRelations'
 const STRICT_RUNTIME_CACHE_POLICY = 'per_entry_with_pinned_relations_raw_source_v2'
 const STRICT_RUNTIME_CACHE_RECEIPT_VERSION = 'strict-runtime-cache-v3'
-const SELECTED_TORRENT_METADATA_VERSION = 'selected-torrent-metadata-v7'
+/**
+ * v8 (transport v9): Anime Tosho rows name their nyaa listing (`nyaaUrl`, from `nyaa_id` /
+ * `nyaa_subdom`), so an exact-hash lookup's metadata inventory also carries nyaa's own
+ * `/download/<id>.torrent`. v7 receipts were recorded by the mapper without that field and
+ * replay against it.
+ */
+const SELECTED_TORRENT_METADATA_VERSION = 'selected-torrent-metadata-v8'
+const LEGACY_SELECTED_TORRENT_METADATA_VERSION = 'selected-torrent-metadata-v7'
+const metadataVersionForTransport = version => version === STRICT_AUTOGRAB_TRANSPORT_VERSION
+  ? SELECTED_TORRENT_METADATA_VERSION : LEGACY_SELECTED_TORRENT_METADATA_VERSION
 const SELECTED_TORRENT_LOOKUP_EVIDENCE_VERSION = 'selected-torrent-metadata-lookup-evidence-v1'
 const TORRENT_METADATA_RESOLVER_BUDGET_MS = 45_000
 const METADATA_RESOLVER_DEADLINE_REASON = 'metadata_resolver_deadline_exhausted'
@@ -2305,7 +2319,7 @@ function strictSearchSourceHealthReplay (trace) {
   })
   if (!requests.length) failures.push({ requestId: null, host: null, reason: 'no_search_source_requests' })
   const expected = {
-    version: STRICT_SOURCE_HEALTH_VERSION,
+    version: sourceHealthVersionForTransport(trace.version),
     verdict: failures.length ? 'unproven' : 'healthy',
     requestIds: requests.map((request) => Number(request.id)),
     failures
@@ -2344,7 +2358,8 @@ function strictSearchRouteIssue (request, requests, version) {
     return request?.recoveredBy != null || request?.skipped === HOST_BREAKER_SKIP_REASON ||
       ['torznab', 'nyaa_cache_fallback'].includes(payload?.route) ? 'transport_route_version_mismatch' : null
   }
-  if (request.recoveredBy != null && !nyaaSearchRecovered(request, requests)) return 'transport_nyaa_recovery_invalid'
+  // The link must be real; whether the recovery counted (in time) is source health's call.
+  if (request.recoveredBy != null && !nyaaSearchRecoveryLinked(request, requests)) return 'transport_nyaa_recovery_invalid'
   if (request.skipped) {
     return request.skipped === HOST_BREAKER_SKIP_REASON && (request.host !== 'animetosho' || method !== 'searchAnimetosho')
       ? 'transport_breaker_skip_invalid' : null
@@ -2504,7 +2519,12 @@ function strictTransportTraceIssues (trace, targetId, profileVersion = null) {
       issues.push('transport_host_deadline_missing')
       break
     }
-    if (hasHostDeadline && (request.host !== 'animetosho' || request.transportMethod !== 'searchAnimetosho' ||
+    // Transport v9 also hands the cascade's nyaa host deadline to `searchNyaa` (it bounds
+    // nyaa.si's timeout and its NyaaCacheV2 fallback); nothing else carries one.
+    const deadlineCarrier = (request.host === 'animetosho' && request.transportMethod === 'searchAnimetosho') ||
+      (trace.version === STRICT_AUTOGRAB_TRANSPORT_VERSION && request.transportMethod === 'searchNyaa' &&
+        ['nyaa', 'sukebei'].includes(request.host))
+    if (hasHostDeadline && (!deadlineCarrier ||
         typeof hostDeadline !== 'number' || !Number.isFinite(hostDeadline) || hostDeadline <= 0)) {
       issues.push('transport_host_deadline_invalid')
       break
@@ -3486,7 +3506,11 @@ async function replayVerifiedDeliverySelection (selection, replay, target, cache
       return [existenceGate ? 'delivery_existence_receipt_missing' : 'delivery_existence_receipt_unexpected']
     }
     if (existenceGate) {
-      const receiptIssues = nyaaExistenceReceiptIssues(attempt.nyaaExistence, attempt.selected?.strictCandidateInput)
+      // Bound to this run: the receipt names the strict transport version and run id it was
+      // recorded under, and was checked after the run's search ended.
+      const receiptIssues = nyaaExistenceReceiptIssues(attempt.nyaaExistence, attempt.selected?.strictCandidateInput, {
+        strictTransportVersion: replay?.transport?.version, cascadeRunId: replay?.transport?.runId, notBefore: replay?.transport?.endedAt
+      })
       if (receiptIssues.length) return receiptIssues.map(issue => `delivery_${issue}`)
       const gate = nyaaExistenceAttemptOutcome(attempt.nyaaExistence)
       if (gate) {
@@ -3495,6 +3519,21 @@ async function replayVerifiedDeliverySelection (selection, replay, target, cache
         excluded.add(hash)
         if (gate.reason !== NYAA_EXISTENCE_UNCONFIRMED_REASON) continue
         if (index !== ledger.attempts.length - 1) return ['delivery_continued_after_unconfirmed_existence']
+        if (fallback !== null) {
+          // An earlier attempt verified its files with availability unknown: the walk stops
+          // here and delivers that one, exactly as running out of candidates would.
+          if (selection.ok !== true || ledger.finalAttemptIndex !== fallback || ledger.reason !== 'verified_delivery_availability_unknown' ||
+              ledger.continuationReason !== NYAA_EXISTENCE_UNCONFIRMED_REASON || ledger.terminalPick !== null) return ['delivery_reason_mismatch']
+          const delivered = ledger.attempts[fallback]
+          if (!sameJson(selection.selected, delivered.selected) || selection.selectedCandidateIndex !== delivered.selectedCandidateIndex ||
+              !sameJson(selection.pick, delivered.pick) || !sameJson(selection.selectedFileVerification, delivered.selectedFileVerification)) {
+            return ['delivery_final_receipt_mismatch']
+          }
+          if (fallbackInspection && finalInspection) finalInspection.value = {
+            inputKey: jsonSha256([selection.selected, target, selection.selectedFileVerification]), ...structuredClone(fallbackInspection)
+          }
+          return []
+        }
         if (selection.ok !== false || ledger.finalAttemptIndex !== null || ledger.reason !== NYAA_EXISTENCE_UNCONFIRMED_REASON ||
             ledger.continuationReason !== null || ledger.terminalPick !== null) return ['delivery_reason_mismatch']
         if (!sameJson(selection.selected, attempt.selected) || selection.selectedCandidateIndex !== attempt.selectedCandidateIndex ||
@@ -4410,10 +4449,12 @@ function animetoshoHashRows (payload) {
   return animetoshoRows(payload)
 }
 
-function exactHashMappedRows (payload, expectedInfoHash) {
+function exactHashMappedRows (payload, expectedInfoHash, metadataVersion = SELECTED_TORRENT_METADATA_VERSION) {
   const rows = []
   for (const raw of animetoshoHashRows(payload)) {
     const mapped = mapAnimetoshoRow(raw)
+    // A v7 inventory was derived before rows carried their nyaa listing.
+    if (mapped && metadataVersion === LEGACY_SELECTED_TORRENT_METADATA_VERSION) delete mapped.nyaaUrl
     if (mapped && normalizeV1InfoHash(mapped.infoHash) === expectedInfoHash) rows.push(mapped)
   }
   return rows
@@ -4674,7 +4715,7 @@ function terminalMetadataLookupWithoutEvidence (status, reason) {
  * lookup auditable: every EID exposed by the flat exact row has one explicit terminal
  * receipt, and only its same-hash rich rows may expand the pre-magnet HTTP ladder.
  */
-function selectedMetadataLookupInventoryIssues (progressDir, lookup, expectedInfoHash) {
+function selectedMetadataLookupInventoryIssues (progressDir, lookup, expectedInfoHash, metadataVersion = SELECTED_TORRENT_METADATA_VERSION) {
   const flatUrl = `${ANIMETOSHO_FEED}/json?show=torrent&hash=${encodeURIComponent(expectedInfoHash)}`
   if (!sameAnimetoshoFeedUrl(lookup.url, flatUrl)) return ['selected_metadata_exact_hash_lookup_url_invalid']
   const inventory = lookup.metadataUrls
@@ -4688,7 +4729,7 @@ function selectedMetadataLookupInventoryIssues (progressDir, lookup, expectedInf
     }
     const flatReplay = replayMetadataLookupEvidence(progressDir, lookup.sourceEvidence, 'animetosho_exact_hash', flatUrl)
     if (!flatReplay.ok) return [flatReplay.issue]
-    const flatRows = exactHashMappedRows(flatReplay.payload, expectedInfoHash)
+    const flatRows = exactHashMappedRows(flatReplay.payload, expectedInfoHash, metadataVersion)
     if (typeof lookup.inventoryIncomplete !== 'boolean') {
       return ['selected_metadata_deadline_lookup_completeness_missing']
     }
@@ -4725,7 +4766,7 @@ function selectedMetadataLookupInventoryIssues (progressDir, lookup, expectedInf
         if (!Object.hasOwn(enrichment, 'sourceEvidence')) return ['selected_metadata_enrichment_evidence_missing']
         const replay = replayMetadataLookupEvidence(progressDir, enrichment.sourceEvidence, 'animetosho_exact_hash_eid', endpoint)
         if (!replay.ok) return [replay.issue]
-        const rows = exactHashMappedRows(replay.payload, expectedInfoHash)
+        const rows = exactHashMappedRows(replay.payload, expectedInfoHash, metadataVersion)
         if (!rows.length || !sameStringArray(enrichment.metadataUrls, uniqueDirectMetadataUrls(rows))) {
           return ['selected_metadata_enrichment_inventory_invalid']
         }
@@ -4743,7 +4784,7 @@ function selectedMetadataLookupInventoryIssues (progressDir, lookup, expectedInf
       }
       const replay = replayMetadataLookupEvidence(progressDir, enrichment.sourceEvidence, 'animetosho_exact_hash_eid', endpoint)
       if (!replay.ok) return [replay.issue]
-      if (exactHashMappedRows(replay.payload, expectedInfoHash).length) {
+      if (exactHashMappedRows(replay.payload, expectedInfoHash, metadataVersion).length) {
         return ['selected_metadata_enrichment_terminal_evidence_mismatch']
       }
     }
@@ -4767,7 +4808,7 @@ function selectedMetadataLookupInventoryIssues (progressDir, lookup, expectedInf
     }
     const replay = replayMetadataLookupEvidence(progressDir, lookup.sourceEvidence, 'animetosho_exact_hash', flatUrl)
     if (!replay.ok) return [replay.issue]
-    return exactHashMappedRows(replay.payload, expectedInfoHash).length
+    return exactHashMappedRows(replay.payload, expectedInfoHash, metadataVersion).length
       ? ['selected_metadata_unmatched_lookup_evidence_mismatch']
       : []
   }
@@ -4775,7 +4816,7 @@ function selectedMetadataLookupInventoryIssues (progressDir, lookup, expectedInf
   if (!Object.hasOwn(lookup, 'sourceEvidence')) return ['selected_metadata_exact_hash_lookup_evidence_missing']
   const flatReplay = replayMetadataLookupEvidence(progressDir, lookup.sourceEvidence, 'animetosho_exact_hash', flatUrl)
   if (!flatReplay.ok) return [flatReplay.issue]
-  const flatRows = exactHashMappedRows(flatReplay.payload, expectedInfoHash)
+  const flatRows = exactHashMappedRows(flatReplay.payload, expectedInfoHash, metadataVersion)
   if (!flatRows.length) return ['selected_metadata_exact_hash_lookup_evidence_mismatch']
   const enrichmentPlan = exactHashEnrichmentPlan(flatRows)
   if (enrichments.length !== enrichmentPlan.eids.length ||
@@ -4795,7 +4836,7 @@ function selectedMetadataLookupInventoryIssues (progressDir, lookup, expectedInf
       if (!Object.hasOwn(enrichment, 'sourceEvidence')) return ['selected_metadata_enrichment_evidence_missing']
       const replay = replayMetadataLookupEvidence(progressDir, enrichment.sourceEvidence, 'animetosho_exact_hash_eid', endpoint)
       if (!replay.ok) return [replay.issue]
-      const rows = exactHashMappedRows(replay.payload, expectedInfoHash)
+      const rows = exactHashMappedRows(replay.payload, expectedInfoHash, metadataVersion)
       if (!rows.length || !sameStringArray(enrichment.metadataUrls, uniqueDirectMetadataUrls(rows))) {
         return ['selected_metadata_enrichment_inventory_invalid']
       }
@@ -4813,7 +4854,7 @@ function selectedMetadataLookupInventoryIssues (progressDir, lookup, expectedInf
     }
     const replay = replayMetadataLookupEvidence(progressDir, enrichment.sourceEvidence, 'animetosho_exact_hash_eid', endpoint)
     if (!replay.ok) return [replay.issue]
-    if (exactHashMappedRows(replay.payload, expectedInfoHash).length) {
+    if (exactHashMappedRows(replay.payload, expectedInfoHash, metadataVersion).length) {
       return ['selected_metadata_enrichment_terminal_evidence_mismatch']
     }
   }
@@ -4867,7 +4908,7 @@ function selectedPostCascadeTransportIssues (fileRecord, selected, target, repla
       receipt.cascadeRunId !== replay?.transport?.runId ||
       receipt.cascadeTargetId !== target?.anilistId ||
       receipt.expectedInfoHash !== expectedInfoHash ||
-      receipt.metadataResolverVersion !== SELECTED_TORRENT_METADATA_VERSION) {
+      receipt.metadataResolverVersion !== metadataVersionForTransport(receipt.strictTransportVersion)) {
     return ['selected_post_cascade_transport_binding_invalid']
   }
   return []
@@ -4941,7 +4982,7 @@ function selectedMetadataDeadlineIssues (fileRecord, selected, progressDir, reso
       return ['selected_metadata_deadline_lookup_tail_missing']
     }
   } else {
-    const lookupIssues = selectedMetadataLookupInventoryIssues(progressDir, lookup, expected)
+    const lookupIssues = selectedMetadataLookupInventoryIssues(progressDir, lookup, expected, resolver.version)
     if (lookupIssues.length) return lookupIssues
     const indexUrls = lookup.metadataUrls.filter((url) => !directKeys.has(metadataUrlKey(url)))
     if (lookup.status === 'aborted') {
@@ -4998,7 +5039,7 @@ function selectedMetadataDeadlineIssues (fileRecord, selected, progressDir, reso
 function selectedMetadataResolverIssues (fileRecord, selected, progressDir) {
   const resolver = fileRecord?.metadataResolver
   if (!exactObjectKeys(resolver, ['version', 'expectedInfoHash', 'budgetMs', 'elapsedMs', 'deadlineExhausted', 'attempts']) ||
-      resolver.version !== SELECTED_TORRENT_METADATA_VERSION ||
+      resolver.version !== metadataVersionForTransport(fileRecord?.postCascadeTransport?.strictTransportVersion) ||
       resolver.budgetMs !== TORRENT_METADATA_RESOLVER_BUDGET_MS ||
       !Number.isSafeInteger(resolver.elapsedMs) || resolver.elapsedMs < 0 || resolver.elapsedMs > resolver.budgetMs ||
       typeof resolver.deadlineExhausted !== 'boolean' ||
@@ -5059,7 +5100,7 @@ function selectedMetadataResolverIssues (fileRecord, selected, progressDir) {
   if (!lookup || lookup.source !== 'animetosho_hash_lookup' || !Object.hasOwn(lookup, 'metadataUrls')) {
     return ['selected_metadata_exact_hash_lookup_invalid']
   }
-  const lookupInventoryIssues = selectedMetadataLookupInventoryIssues(progressDir, lookup, expected)
+  const lookupInventoryIssues = selectedMetadataLookupInventoryIssues(progressDir, lookup, expected, resolver.version)
   if (lookupInventoryIssues.length) return lookupInventoryIssues
   const inventory = lookup.metadataUrls
   const directKeys = new Set(directUrls.map(metadataUrlKey))

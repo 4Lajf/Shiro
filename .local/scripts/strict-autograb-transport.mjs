@@ -46,7 +46,6 @@ import {
   ANIMETOSHO_HOST_BREAKER,
   HOST_BREAKER_SKIP_REASON,
   NYAA_CACHE_BREAKER_KEY,
-  NYAA_CACHE_TIMEOUT_MS,
   nyaaRssUrl,
   nyaaSearchRecovered,
   nyaaSearchWithCacheFallback
@@ -76,8 +75,13 @@ export const STRICT_TRANSPORT_SHUTDOWN_WAIT_MS = 2_000
 // (the failed record names its fallback in `recoveredBy`); Anime Tosho NEW's Torznab route by
 // MAL id runs first; the `.org` archive route is gone; the Anime Tosho hosts sit behind the
 // app's circuit breaker, whose refusals are recorded as `host_breaker_open` source failures.
+// A nyaa search carries the cascade's nyaa host deadline (`options.deadlineAt`): nyaa.si's own
+// timeout (6s) is capped by it, the cache starts only with time left, and a recovery counts
+// only when the cache answered before it (nyaaCache.js `nyaaSearchRecovered`).
 export const STRICT_AUTOGRAB_TRANSPORT_VERSION = 'strict-autograb-transport-v9'
-export const STRICT_SOURCE_HEALTH_VERSION = 'strict-search-source-health-v1'
+// v2 (transport v9): a `host_breaker_open` skip is a failed source, and a failed nyaa.si search
+// its NyaaCacheV2 fallback answered inside the host deadline is not.
+export const STRICT_SOURCE_HEALTH_VERSION = 'strict-search-source-health-v2'
 
 const USER_AGENT = 'Shiru-Seasonal-AutoGrab/0.1'
 const SECRET_KEY = /(?:api[-_]?key|token|secret|password|authorization|auth)/i
@@ -422,7 +426,9 @@ export function strictSearchSourceHealth (trace) {
     failures.push({ requestId: null, host: null, reason: 'no_search_source_requests' })
   }
   return {
-    version: STRICT_SOURCE_HEALTH_VERSION,
+    // Traces recorded before v9 (rebuilt by the report's fixtures) keep the v1 label they
+    // were recorded with; neither of the v2 rules can occur in them.
+    version: trace?.version === 'strict-autograb-transport-v8' ? 'strict-search-source-health-v1' : STRICT_SOURCE_HEALTH_VERSION,
     verdict: failures.length ? 'unproven' : 'healthy',
     requestIds: requests.map((request) => Number(request.id)),
     failures
@@ -1113,7 +1119,12 @@ export function createStrictAutoGrabTransport (opts = {}) {
     let originRecord = null
     try {
       const answer = await nyaaSearchWithCacheFallback({
-        origin: async () => {
+        // The cascade's nyaa host deadline: it caps nyaa.si's timeout and decides whether the
+        // cache may still answer in time to be used, exactly as in the app. It is recorded on
+        // both requests (`request.options.deadlineAt`) so a recovery can be checked against it.
+        deadlineAt: Number.isFinite(searchOpts?.deadlineAt) ? searchOpts.deadlineAt : undefined,
+        now,
+        origin: async (originTimeoutMs) => {
           const before = activeTrace().requests.length
           try {
             const { text, record } = await getText({
@@ -1123,7 +1134,8 @@ export function createStrictAutoGrabTransport (opts = {}) {
               payload: { query: q },
               options: searchOpts,
               // `electron/src/main/seasonal/nyaa.js` has its own one-shot net.request helper.
-              retry: false
+              retry: false,
+              requestTimeoutCapMs: originTimeoutMs
             })
             originRecord = record
             return parseWithTrace(record, () => parseNyaaRssXml(text, { host }))
@@ -1133,7 +1145,7 @@ export function createStrictAutoGrabTransport (opts = {}) {
           }
         },
         cacheAllowed: () => hostBreaker.allow(NYAA_CACHE_BREAKER_KEY),
-        cache: async () => {
+        cache: async (cacheTimeoutMs) => {
           try {
             const fetched = await getText({
               host,
@@ -1142,7 +1154,7 @@ export function createStrictAutoGrabTransport (opts = {}) {
               payload: { query: q, route: 'nyaa_cache_fallback', fallbackFor: originRecord?.id ?? null },
               options: searchOpts,
               retry: false,
-              requestTimeoutCapMs: NYAA_CACHE_TIMEOUT_MS
+              requestTimeoutCapMs: cacheTimeoutMs
             })
             const rows = parseWithTrace(fetched.record, () => parseNyaaRssXml(fetched.text, { host }))
             hostBreaker.success(NYAA_CACHE_BREAKER_KEY)
@@ -1177,12 +1189,15 @@ export function createStrictAutoGrabTransport (opts = {}) {
       page
     })
     try {
+      // The app's seeder-sorted listing takes no host deadline (no fallback rides on it); the
+      // cascade's shared tracker options may carry one, which is not part of this request.
+      const { deadlineAt: _deadlineAt, ...topOpts } = searchOpts || {}
       const { text, record } = await getText({
         host,
         transportMethod: 'searchNyaaTop',
         url,
         payload: { query: q },
-        options: searchOpts,
+        options: topOpts,
         // Same one-shot Nyaa client as the RSS route above.
         retry: false
       })
@@ -1241,7 +1256,8 @@ export function createStrictAutoGrabTransport (opts = {}) {
     const { text, record } = await getFeedText(url,
       { route: 'torznab', malId: Number(searchOpts.malId), episode, movie }, searchOpts)
     try {
-      return parseWithTrace(record, () => parseAnimetoshoTorznab(text))
+      // NZB enclosures become NZB rows exactly as on the JSON routes (and in the app).
+      return withNzbVariants(parseWithTrace(record, () => parseAnimetoshoTorznab(text)))
     } catch (error) {
       hostBreaker.failure(ANIMETOSHO_FEED_BREAKER_KEY, error)
       throw error

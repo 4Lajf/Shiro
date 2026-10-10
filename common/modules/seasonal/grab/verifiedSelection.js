@@ -28,7 +28,9 @@ import { NYAA_DELETED_REASON, NYAA_EXISTENCE_UNCONFIRMED_REASON, nyaaExistenceAt
 // it unusable, and the walk moves on; an unconfirmed one (network error, timeout, any other
 // status) ends the walk with `existence_unconfirmed` and nothing delivered, so the next poll
 // retries it and no oversized release is ever taken in its place. Every attempt then carries
-// its `existence` receipt (null when the candidate has no nyaa identity).
+// its `existence` receipt (null when the candidate has no nyaa identity). An unconfirmed
+// candidate after an earlier files-verified, availability-unknown one ends the walk on that
+// earlier one (`continuationReason: 'existence_unconfirmed'`), as running out of candidates would.
 export const VERIFIED_SELECTION_VERSION = 'verified-selection-v8'
 export const MAX_DELIVERY_ATTEMPTS = 7
 
@@ -183,9 +185,15 @@ export async function selectVerifiedRelease ({ items, target, settings, initialR
       if (gate) {
         attempts.push({ result, inspection: null, decision: gate.decision, reason: gate.reason, availability: null, existence })
         if (gate.reason === NYAA_EXISTENCE_UNCONFIRMED_REASON) {
-          // Transient, not a verdict on the release: stop here and deliver nothing. No re-pick
-          // runs, so the oversized tier cannot open in its place; the band counts as held.
+          // Transient, not a verdict on the release: stop here. No re-pick runs, so the
+          // oversized tier cannot open in its place; the band counts as held. Only the
+          // UNCONFIRMED torrent is refused: an earlier candidate that nyaa confirmed and whose
+          // files verified (swarm unmeasured) is delivered exactly as the end of the walk would.
           sizeBandHold = sizeBandHold || 'attempt'
+          if (unknownFallback) {
+            return { version: VERIFIED_SELECTION_VERSION, ok: true, reason: 'verified_delivery_availability_unknown', ...unknownFallback, attempts,
+              initialResult: firstResult ?? null, terminalResult: null, continuationReason: NYAA_EXISTENCE_UNCONFIRMED_REASON, sizeBandHold }
+          }
           return { version: VERIFIED_SELECTION_VERSION, ok: false, reason: NYAA_EXISTENCE_UNCONFIRMED_REASON, result: null, inspection: null, attempts, initialResult: firstResult ?? null, terminalResult: null, finalAttemptIndex: null, continuationReason: null, sizeBandHold }
         }
         result = null

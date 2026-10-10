@@ -84,6 +84,8 @@ const CERTIFIED_MAL_USER_LIST_VERSION = 'mal-user-list-v1'
 const CERTIFIED_MAL_USER_LIST_SOURCE = 'myanimelist-load-json'
 const CERTIFIED_MAL_USER_VIEWER_SOURCE = 'myanimelist+anizip+anilist'
 const SELECTED_TORRENT_METADATA_VERSION = 'selected-torrent-metadata-v7'
+/** Transport v9 runs record the v8 metadata resolver (Anime Tosho rows carry `nyaaUrl`). */
+const V9_SELECTED_TORRENT_METADATA_VERSION = 'selected-torrent-metadata-v8'
 const TORRENT_METADATA_RESOLVER_BUDGET_MS = 45_000
 
 let passed = 0
@@ -1188,8 +1190,14 @@ function writeMetadataLookupEvidence (dir, kind, url, payload) {
   }
 }
 
-/** Build one complete flat-hash -> EID -> direct-HTTP resolver proof. */
-function installEidEnrichmentMetadataTrace (row, dir) {
+/**
+ * Build one complete flat-hash -> EID -> direct-HTTP resolver proof.
+ *
+ * `nyaaId` puts Anime Tosho's `nyaa_id` on the flat row. A v8 resolver (transport v9) maps it
+ * to the row's nyaa listing, so its inventory and ladder also carry nyaa's own
+ * `/download/<id>.torrent` (`nyaaInInventory`); a v7 one was recorded before that field.
+ */
+function installEidEnrichmentMetadataTrace (row, dir, { nyaaId = null, version = SELECTED_TORRENT_METADATA_VERSION, nyaaInInventory = false, syncLedger = false } = {}) {
   const fileRecord = row.productionSelection.selectedFileVerification
   const selected = row.productionSelection.selected
   const expected = selected.infoHash
@@ -1197,12 +1205,15 @@ function installEidEnrichmentMetadataTrace (row, dir) {
   const eid = 777
   const eidUrl = `https://feed.animetosho.net/json/v1/episodes/${eid}`
   const mirrorUrl = 'https://metadata.example.test/eid-enriched.torrent'
+  const nyaaUrl = nyaaId ? `https://nyaa.si/download/${nyaaId}.torrent` : null
   const flatEvidence = writeMetadataLookupEvidence(dir, 'animetosho_exact_hash', flatUrl, {
     id: 77,
     info_hash: expected,
     anidb_eid: eid,
-    title: selected.title
+    title: selected.title,
+    ...(nyaaId ? { source: 'nyaa', nyaa_id: nyaaId, nyaa_subdom: null } : {})
   })
+  const inventory = nyaaUrl && nyaaInInventory ? [nyaaUrl, mirrorUrl] : [mirrorUrl]
   const eidEvidence = writeMetadataLookupEvidence(dir, 'animetosho_exact_hash_eid', eidUrl, {
     data: { releases: [{
       id: 77,
@@ -1218,7 +1229,7 @@ function installEidEnrichmentMetadataTrace (row, dir) {
     url: flatUrl,
     status: 'matched',
     reason: null,
-    metadataUrls: [mirrorUrl],
+    metadataUrls: inventory,
     sourceEvidence: flatEvidence,
     enrichments: [{
       eid,
@@ -1230,7 +1241,7 @@ function installEidEnrichmentMetadataTrace (row, dir) {
     }]
   }
   fileRecord.metadataResolver = {
-    version: SELECTED_TORRENT_METADATA_VERSION,
+    version,
     expectedInfoHash: expected,
     budgetMs: TORRENT_METADATA_RESOLVER_BUDGET_MS,
     elapsedMs: 100,
@@ -1244,6 +1255,13 @@ function installEidEnrichmentMetadataTrace (row, dir) {
         reason: 'torrent_infohash_mismatch'
       },
       lookup,
+      ...inventory.slice(0, -1).map(url => ({
+        method: 'animetosho_exact_infohash_metadata',
+        source: 'animetosho_hash_http',
+        url,
+        status: 'invalid',
+        reason: 'torrent_infohash_mismatch'
+      })),
       {
         method: 'animetosho_exact_infohash_metadata',
         source: 'animetosho_hash_http',
@@ -1255,6 +1273,9 @@ function installEidEnrichmentMetadataTrace (row, dir) {
   }
   fileRecord.source = 'animetosho_hash_http'
   fileRecord.url = mirrorUrl
+  // A delivery ledger's final attempt carries the same file record as the selection.
+  const finalAttempt = syncLedger ? row.productionSelection.deliverySelection?.attempts?.at(-1) : null
+  if (finalAttempt) finalAttempt.selectedFileVerification = structuredClone(fileRecord)
   return lookup
 }
 
@@ -1568,7 +1589,11 @@ function existenceReceiptFor (candidate, status, error = null) {
     status,
     verdict: status === 200 ? 'exists' : status === 404 || status === 410 ? 'deleted' : 'unknown',
     error,
-    checkedAt: '2026-09-01T00:00:03.000Z'
+    checkedAt: '2026-09-01T00:00:03.000Z',
+    // Bound to the fixture's strict run (transport v9, run `selftest-1`), as the harness records it.
+    binding: 'strict_transport_explicit_get_only',
+    strictTransportVersion: V9_TRANSPORT_VERSION,
+    cascadeRunId: 'selftest-1'
   }
 }
 
@@ -1579,7 +1604,11 @@ function existenceReceiptFor (candidate, status, error = null) {
  */
 function applyV9Existence (selection, initialSelection, opts) {
   const retarget = record => {
-    if (record?.postCascadeTransport) record.postCascadeTransport.strictTransportVersion = V9_TRANSPORT_VERSION
+    if (record?.postCascadeTransport) {
+      record.postCascadeTransport.strictTransportVersion = V9_TRANSPORT_VERSION
+      record.postCascadeTransport.metadataResolverVersion = V9_SELECTED_TORRENT_METADATA_VERSION
+    }
+    if (record?.metadataResolver) record.metadataResolver.version = V9_SELECTED_TORRENT_METADATA_VERSION
   }
   retarget(selection.selectedFileVerification)
   const ledger = selection.deliverySelection
@@ -1609,20 +1638,62 @@ function applyV9Existence (selection, initialSelection, opts) {
 
 /**
  * A v9 trace whose first nyaa.si search failed and NyaaCacheV2 answered the same query.
- * `mode` 'bound' records it as production does; 'other_query' asks the cache something else.
+ * `mode` 'bound' records it as production does (both requests carry the cascade's nyaa host
+ * deadline and the cache answered before it); 'other_query' asks the cache something else;
+ * 'late' answers only after the host deadline; 'unbounded' records no host deadline at all.
  */
 function recoverFirstSearchByCache (transport, mode) {
   const origin = transport.requests[0]
   const fallback = structuredClone(origin)
   Object.assign(origin, { status: 503, ok: false, error: 'HTTP 503', parsedItemCount: 0 })
   Object.assign(origin.attempts[0], { status: 503, ok: false, error: 'HTTP 503', retryable: true })
+  const deadlineAt = mode === 'late' ? Date.parse('2026-09-01T00:00:00.500Z') : Date.parse('2026-09-01T00:00:15.000Z')
+  const options = mode === 'unbounded' ? {} : { deadlineAt }
+  origin.request = { ...origin.request, options: { ...options } }
   fallback.id = transport.requests.length + 1
   fallback.url = `https://cache.animetosho.net/nyaasi/?page=rss&c=1_2&q=${mode === 'other_query' ? 'Elsewhere' : 'Example'}`
-  fallback.request = { payload: { query: 'Example', route: 'nyaa_cache_fallback', fallbackFor: origin.id }, options: {} }
+  fallback.request = { payload: { query: 'Example', route: 'nyaa_cache_fallback', fallbackFor: origin.id }, options: { ...options } }
   origin.recoveredBy = fallback.id
   transport.requests.push(fallback)
   transport.sourceHealth = strictSearchSourceHealth(transport)
 }
+
+/** Append one more search request to a fixture trace (a clone of the nyaa search, then `fields`). */
+function appendSearchRequest (transport, fields) {
+  const record = structuredClone(transport.requests[0])
+  delete record.recoveredBy
+  Object.assign(record, { id: transport.requests.length + 1, parsedItemCount: 0 }, fields)
+  transport.requests.push(record)
+  transport.sourceHealth = strictSearchSourceHealth(transport)
+  return record
+}
+
+const TORZNAB_FIXTURE_URL = 'https://feed.animetosho.net/api?t=tvsearch&malid=20&ep=1&limit=200'
+const torznabRequest = (overrides = {}) => ({
+  host: 'animetosho',
+  transportMethod: 'searchAnimetosho',
+  url: TORZNAB_FIXTURE_URL,
+  request: { payload: { route: 'torznab', malId: 20, episode: 1, movie: false }, options: { deadlineAt: Date.parse('2026-09-01T00:00:10.000Z') } },
+  ...overrides
+})
+const breakerSkip = (overrides = {}) => ({
+  host: 'animetosho',
+  transportMethod: 'searchAnimetosho',
+  url: null,
+  request: { payload: { eid: 7 }, options: {} },
+  durationMs: 0,
+  status: null,
+  byteLength: null,
+  sha256: null,
+  ok: true,
+  skipped: 'host_breaker_open',
+  timeout: false,
+  error: null,
+  retryPolicy: { kind: 'no_retry', retries: 0, baseDelayMs: 0 },
+  attemptCount: 0,
+  attempts: [],
+  ...overrides
+})
 
 function reportFileProof (tamper, opts = {}) {
   // v9 is v8's walk plus the deletion gate: every v8 fixture path applies to it.
@@ -4758,6 +4829,134 @@ const archiveUrl = reportFileProof(({ row }) => {
     url: 'https://animetosho.org/feed/json?aid=3', request: { payload: { route: 'archive', aid: 3 }, options: { deadlineAt: Date.parse('2026-09-01T00:00:10.000Z') } } })
 }, v9Base)
 check('transport v9: the removed .org archive route is refused', replayIssuesOf(archiveUrl).includes('transport_animetosho_url_invalid'))
+
+// An unconfirmed later candidate refuses only itself: the earlier confirmed, files-verified
+// candidate (swarm unmeasured) is delivered, and the walk stops there (no re-pick).
+const fallbackV9 = { ...v9Base, verifiedRetry: true, availabilityRetry: true, seederUnknown: true }
+const unconfirmAfterFallback = ({ row }) => {
+  const ledger = row.productionSelection.deliverySelection
+  const last = ledger.attempts.at(-1)
+  last.nyaaExistence = existenceReceiptFor(last.selected.strictCandidateInput, null, 'fetch failed')
+  last.decision = 'unproven'
+  last.reason = 'existence_unconfirmed'
+  last.selectedFileVerification = {}
+  ledger.continuationReason = 'existence_unconfirmed'
+  ledger.terminalPick = null
+}
+const fallbackBase = reportFileProof(null, fallbackV9)
+check('v9 profile replays an availability-unknown fallback walk', replayIssuesOf(fallbackBase) === '{}' && fallbackBase.counts.selected === 1)
+const keptFallback = reportFileProof(unconfirmAfterFallback, fallbackV9)
+if (replayIssuesOf(keptFallback) !== '{}') console.log('v9 kept-fallback diagnostics:', replayIssuesOf(keptFallback))
+check('v9 profile: an unconfirmed later candidate still delivers the earlier confirmed, files-verified one',
+  replayIssuesOf(keptFallback) === '{}' && keptFallback.counts.selected === 1 && keptFallback.counts.selectedFileVerified === 1 &&
+  keptFallback.counts.certifiedSelections === 0)
+const droppedFallback = reportFileProof(args => {
+  unconfirmAfterFallback(args)
+  args.row.productionSelection.deliverySelection.continuationReason = 'candidate_pool_exhausted'
+}, fallbackV9)
+check('v9 profile refuses a kept fallback that hides the unconfirmed stop', replayIssuesOf(droppedFallback).includes('delivery_reason_mismatch'))
+
+// A cache recovery only counts when the cascade could use it: inside the recorded host deadline.
+const lateRecovery = reportFileProof(null, { ...v9Base, cacheRecovered: 'late' })
+// The fixture row still claims a delivery, so the report's own source-health replay (unproven)
+// shows up as a delivery made after an unproven source, never as a broken route.
+check('transport v9: a cache answer that landed after the nyaa host deadline is still a source failure',
+  lateRecovery.counts.certifiedSelections === 0 && replayIssuesOf(lateRecovery).includes('delivery_attempts_after_unproven_source') &&
+  !/transport_nyaa_(?:cache_fallback_unbound|recovery_invalid)/.test(replayIssuesOf(lateRecovery)))
+const unboundedRecovery = reportFileProof(null, { ...v9Base, cacheRecovered: 'unbounded' })
+check('transport v9: a cache recovery with no recorded host deadline is a source failure (fail closed)',
+  unboundedRecovery.counts.certifiedSelections === 0 && replayIssuesOf(unboundedRecovery).includes('delivery_attempts_after_unproven_source') &&
+  !/transport_nyaa_(?:cache_fallback_unbound|recovery_invalid)/.test(replayIssuesOf(unboundedRecovery)))
+const healedLate = reportFileProof(({ row }) => {
+  const transport = row.strictReplay.transport
+  transport.sourceHealth = { ...transport.sourceHealth, verdict: 'healthy', failures: [] }
+}, { ...v9Base, cacheRecovered: 'late' })
+check('transport v9: a late recovery relabelled healthy is a source-health mismatch',
+  healedLate.counts.certifiedSelections === 0 && healedLate.integrity.sourceHealthMismatchIds.includes(1))
+const v9Health = reportFileProof(({ row }) => { row.strictReplay.transport.sourceHealth.version = 'strict-search-source-health-v1' }, v9Base)
+check('transport v9 traces carry source-health v2, not the v1 rules',
+  v9Health.counts.certifiedSelections === 0 && v9Health.integrity.sourceHealthMismatchIds.includes(1))
+const nyaaDeadlineV8 = reportFileProof(({ row }) => {
+  row.strictReplay.transport.requests[0].request.options.deadlineAt = Date.parse('2026-09-01T00:00:15.000Z')
+}, { verifiedDelivery: true, seederProfile: true, v8Profile: true })
+check('a v8 trace cannot carry a nyaa host deadline', replayIssuesOf(nyaaDeadlineV8).includes('transport_host_deadline_invalid'))
+
+// Anime Tosho NEW Torznab: the recorded URL must be the one its payload names.
+const torznabOk = reportFileProof(({ row }) => { appendSearchRequest(row.strictReplay.transport, torznabRequest()) }, v9Base)
+if (torznabOk.counts.certifiedSelections !== 1) console.log('v9 torznab diagnostics:', JSON.stringify(torznabOk.integrity))
+check('transport v9: a Torznab request bound to its MAL id and episode is accepted', torznabOk.counts.certifiedSelections === 1)
+for (const [label, fields] of [
+  ['another MAL id than its payload', torznabRequest({ url: TORZNAB_FIXTURE_URL.replace('malid=20', 'malid=21') })],
+  ['another episode than its payload', torznabRequest({ url: TORZNAB_FIXTURE_URL.replace('ep=1', 'ep=2') })],
+  ['a movie URL for an episodic payload', torznabRequest({ url: 'https://feed.animetosho.net/api?t=movie&malid=20&limit=200' })],
+  ['a JSON URL claiming the Torznab route', torznabRequest({ url: 'https://feed.animetosho.net/json?q=Example' })],
+  ['a Torznab URL without the Torznab route', torznabRequest({ request: { payload: { title: 'Example' }, options: { deadlineAt: Date.parse('2026-09-01T00:00:10.000Z') } } })]
+]) {
+  const report = reportFileProof(({ row }) => { appendSearchRequest(row.strictReplay.transport, fields) }, v9Base)
+  check(`transport v9 refuses a Torznab request with ${label}`,
+    report.counts.certifiedSelections === 0 && replayIssuesOf(report).includes('transport_animetosho_url_invalid'))
+}
+
+// Host breaker skips: only the Anime Tosho feed's search is breakered, and a skip is a hole.
+const skipOk = reportFileProof(({ row }) => { appendSearchRequest(row.strictReplay.transport, breakerSkip()) }, v9Base)
+check('transport v9: a recorded Anime Tosho breaker skip is valid evidence of an unasked source',
+  skipOk.counts.certifiedSelections === 0 && replayIssuesOf(skipOk).includes('delivery_attempts_after_unproven_source') &&
+  !/transport_(?:breaker_skip_invalid|route_version_mismatch)/.test(replayIssuesOf(skipOk)))
+for (const [label, fields] of [
+  ['on the nyaa host', breakerSkip({ host: 'nyaa' })],
+  ['on a nyaa search', breakerSkip({ host: 'nyaa', transportMethod: 'searchNyaa' })]
+]) {
+  const report = reportFileProof(({ row }) => { appendSearchRequest(row.strictReplay.transport, fields) }, v9Base)
+  check(`transport v9 refuses a breaker skip ${label}`,
+    report.counts.certifiedSelections === 0 && replayIssuesOf(report).includes('transport_breaker_skip_invalid'))
+}
+
+// v8 traces predate every v9 route.
+for (const [label, mutate] of [
+  ['a Torznab request', transport => appendSearchRequest(transport, torznabRequest())],
+  ['a NyaaCacheV2 fallback request', transport => appendSearchRequest(transport, {
+    url: 'https://cache.animetosho.net/nyaasi/?page=rss&c=1_2&q=Example',
+    request: { payload: { query: 'Example', route: 'nyaa_cache_fallback', fallbackFor: 1 }, options: {} } })],
+  ['a host breaker skip', transport => appendSearchRequest(transport, breakerSkip())]
+]) {
+  const report = reportFileProof(({ row }) => mutate(row.strictReplay.transport), { verifiedDelivery: true, seederProfile: true, v8Profile: true })
+  check(`a v8 trace containing ${label} is refused`,
+    report.counts.certifiedSelections === 0 && replayIssuesOf(report).includes('transport_route_version_mismatch'))
+}
+
+// Existence receipts are bound to the strict run that recorded them.
+for (const [label, mutate] of [
+  ['another run id', receipt => { receipt.cascadeRunId = 'another-run' }],
+  ['another transport version', receipt => { receipt.strictTransportVersion = STRICT_TRANSPORT_VERSION }],
+  ['a check made before the run\'s search ended', receipt => { receipt.checkedAt = '2026-08-31T23:59:59.000Z' }],
+  ['no binding at all (a hand-written app receipt)', receipt => { delete receipt.binding; delete receipt.strictTransportVersion; delete receipt.cascadeRunId }]
+]) {
+  const report = reportFileProof(({ row }) => mutate(row.productionSelection.deliverySelection.attempts[0].nyaaExistence), v9Base)
+  check(`v9 profile refuses an existence receipt with ${label}`,
+    report.counts.certifiedSelections === 0 && /delivery_nyaa_existence_receipt_(?:binding_invalid|invalid)/.test(replayIssuesOf(report)))
+}
+
+// Selected-torrent metadata v7 receipts replay against the mapper they were recorded with.
+const v7NyaaId = reportFileProof(({ row, dir }) => { installEidEnrichmentMetadataTrace(row, dir, { nyaaId: 5151 }) })
+check('a v7 exact-hash lookup whose Anime Tosho row has a nyaa_id still replays (recorded before nyaaUrl)',
+  v7NyaaId.frozenEvidenceReady === true && !v7NyaaId.integrity.selectedMetadataResolverInvalidIds.includes(1))
+const v9Plain = { verifiedDelivery: true, seederProfile: true, v9Profile: true }
+const v8NyaaId = reportFileProof(({ row, dir }) => {
+  installEidEnrichmentMetadataTrace(row, dir, { nyaaId: 5151, version: V9_SELECTED_TORRENT_METADATA_VERSION, nyaaInInventory: true, syncLedger: true })
+}, v9Plain)
+if (v8NyaaId.integrity.selectedMetadataResolverInvalidIds.includes(1)) console.log('v8 metadata diagnostics:', JSON.stringify(v8NyaaId.integrity))
+check('a v8 exact-hash lookup carries nyaa\'s download URL for an Anime Tosho row with a nyaa_id',
+  !v8NyaaId.integrity.selectedMetadataResolverInvalidIds.includes(1) && v8NyaaId.counts.certifiedSelections === 1)
+const v8Missing = reportFileProof(({ row, dir }) => {
+  installEidEnrichmentMetadataTrace(row, dir, { nyaaId: 5151, version: V9_SELECTED_TORRENT_METADATA_VERSION, syncLedger: true })
+}, v9Plain)
+check('a v8 exact-hash lookup that omits the nyaa download URL is refused',
+  v8Missing.counts.certifiedSelections === 0 && replayIssuesOf(v8Missing).includes('selected_metadata_exact_hash_inventory_evidence_mismatch'))
+const v8AsV7 = reportFileProof(({ row, dir }) => {
+  installEidEnrichmentMetadataTrace(row, dir, { nyaaId: 5151, version: SELECTED_TORRENT_METADATA_VERSION, syncLedger: true })
+}, v9Plain)
+check('a transport v9 run cannot present a v7 metadata resolver',
+  v8AsV7.counts.certifiedSelections === 0 && /selected_(?:metadata_resolver_missing_or_malformed|post_cascade_transport_binding_invalid)/.test(replayIssuesOf(v8AsV7)))
 
 checkSeederProfileEvidence()
 checkMetadataLedgerEvidence()

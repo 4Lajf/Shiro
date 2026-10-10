@@ -18,18 +18,24 @@ const feedBreaker = createHostCircuitBreaker(ANIMETOSHO_HOST_BREAKER)
  * Every search request to the feed host, behind its circuit breaker. While the breaker is
  * open the request fails at once with `host_breaker_open`, which the cascade treats like any
  * other failed route: it moves on to the next route and the other hosts.
+ *
+ * Only searches are breakered. The exact-hash metadata lookup (`fetchAnimetoshoByHash`, and
+ * the eid enrichment it triggers) passes `breaker: false`: it neither consults nor feeds the
+ * search breaker, exactly like the benchmark harness's post-cascade lookup, so a run of
+ * failed searches cannot silently shut the delivery metadata route in the app alone.
  * @param {string} url
  * @param {number} [deadlineAt]
+ * @param {{ breaker?: boolean }} [opts]
  */
-async function fetchFeedText (url, deadlineAt) {
-  if (!feedBreaker.allow(ANIMETOSHO_FEED_BREAKER_KEY)) throw hostBreakerOpenError(ANIMETOSHO_FEED_BREAKER_KEY)
+async function fetchFeedText (url, deadlineAt, { breaker = true } = {}) {
+  if (breaker && !feedBreaker.allow(ANIMETOSHO_FEED_BREAKER_KEY)) throw hostBreakerOpenError(ANIMETOSHO_FEED_BREAKER_KEY)
   debug(`fetch ${url}`)
   try {
     const text = await fetchText(url, { deadlineAt })
-    feedBreaker.success(ANIMETOSHO_FEED_BREAKER_KEY)
+    if (breaker) feedBreaker.success(ANIMETOSHO_FEED_BREAKER_KEY)
     return text
   } catch (error) {
-    feedBreaker.failure(ANIMETOSHO_FEED_BREAKER_KEY, error)
+    if (breaker) feedBreaker.failure(ANIMETOSHO_FEED_BREAKER_KEY, error)
     throw error
   }
 }
@@ -39,12 +45,12 @@ async function fetchFeedText (url, deadlineAt) {
  * @param {number} [deadlineAt]
  * @returns {Promise<import('../../../../common/modules/seasonal/grab/types.js').NyaaItem[]>}
  */
-async function fetchAnimetoshoItems (url, deadlineAt) {
-  const text = await fetchFeedText(url, deadlineAt)
+async function fetchAnimetoshoItems (url, deadlineAt, { breaker = true } = {}) {
+  const text = await fetchFeedText(url, deadlineAt, { breaker })
   try {
     return animetoshoRows(JSON.parse(text)).map(mapAnimetoshoRow).filter(Boolean)
   } catch (error) {
-    feedBreaker.failure(ANIMETOSHO_FEED_BREAKER_KEY, error)
+    if (breaker) feedBreaker.failure(ANIMETOSHO_FEED_BREAKER_KEY, error)
     throw error
   }
 }
@@ -66,7 +72,8 @@ export async function searchAnimetoshoTorznab (opts = {}) {
     const text = await fetchFeedText(url, opts.deadlineAt)
     let items
     try {
-      items = parseAnimetoshoTorznab(text)
+      // NZB enclosures become NZB rows exactly as on the JSON routes.
+      items = withNzbVariants(parseAnimetoshoTorznab(text))
     } catch (error) {
       feedBreaker.failure(ANIMETOSHO_FEED_BREAKER_KEY, error)
       throw error
@@ -81,7 +88,7 @@ export async function searchAnimetoshoTorznab (opts = {}) {
 
 /**
  * @param {number} eid
- * @param {{ deadlineAt?: number }} [opts]
+ * @param {{ deadlineAt?: number, breaker?: boolean }} [opts]
  * @returns {Promise<import('../../../../common/modules/seasonal/grab/types.js').NyaaItem[]>}
  */
 export async function searchAnimetoshoByEid (eid, opts = {}) {
@@ -93,7 +100,8 @@ export async function searchAnimetoshoByEid (eid, opts = {}) {
 
   try {
     // Also emit NZB peers when nzb_url present.
-    const rows = await fetchAnimetoshoItems(`${ANIMETOSHO_FEED}/json/v1/episodes/${id}`, opts.deadlineAt)
+    const rows = await fetchAnimetoshoItems(`${ANIMETOSHO_FEED}/json/v1/episodes/${id}`, opts.deadlineAt,
+      { breaker: opts.breaker !== false })
     // Every row here is filtered to one AniDB episode by the endpoint itself, so the
     // resolver may tolerate numbering drift on it. That is a property of *this request*,
     // not of the host: the same host answers `?aid=` with the entire series, where the
@@ -269,7 +277,8 @@ export async function fetchAnimetoshoByHash (infoHash) {
   const cached = cache.get(cacheKey)
   if (cached !== undefined) return cached
   try {
-    const text = await fetchFeedText(`${ANIMETOSHO_FEED}/json?show=torrent&hash=${hash}`)
+    // A metadata lookup, not a search: outside the feed's search breaker (see fetchFeedText).
+    const text = await fetchFeedText(`${ANIMETOSHO_FEED}/json?show=torrent&hash=${hash}`, undefined, { breaker: false })
     const row = JSON.parse(text)
     // A miss answers with an empty object rather than a 404.
     let mapped = row && row.id ? mapAnimetoshoRow(row) : null
@@ -284,7 +293,7 @@ export async function fetchAnimetoshoByHash (infoHash) {
      * one episode share a single request, where the scrape cost one page each.
      */
     if (mapped?.anidbEid) {
-      const rich = (await searchAnimetoshoByEid(mapped.anidbEid))
+      const rich = (await searchAnimetoshoByEid(mapped.anidbEid, { breaker: false }))
         .find((r) => r.kind !== 'nzb' && String(r.infoHash || '').toLowerCase() === hash)
       if (rich) {
         // The episode endpoint knows this row is that episode; the flat lookup did not.

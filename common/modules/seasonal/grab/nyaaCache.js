@@ -15,12 +15,46 @@
 import { NYAA_CACHE_ROOTS, ANIMETOSHO_FEED } from './animetoshoHosts.js'
 
 /**
- * nyaa.si's own request deadline. Electron's ordinary host deadline (and the strict
- * transport's default): past it the query counts as timed out and the cache answers it.
+ * nyaa.si's own per-request deadline, past which the query counts as timed out and the cache
+ * answers it. It has to sit well inside the cascade's nyaa host budget
+ * (`LADDER_HOST_TIMEOUT_MS`, 15s): at 15s a hanging nyaa.si only reached the cache once the
+ * cascade had already abandoned the host, so only fast errors were ever recovered. nyaa.si's
+ * RSS answers in ~0.9-4s (p95); 6s leaves the fallback most of the budget even when the very
+ * first query of a serial ladder hangs. A caller's `deadlineAt` tightens it further
+ * (`nyaaOriginTimeoutMs`).
  */
-export const NYAA_ORIGIN_TIMEOUT_MS = 15_000
+export const NYAA_ORIGIN_TIMEOUT_MS = 6000
 /** The cache answers in ~0.3s; a slower answer is a failed fallback, not a slow success. */
 export const NYAA_CACHE_TIMEOUT_MS = 5000
+/**
+ * Least budget left (before the caller's `deadlineAt`) for the cache fallback to start. Below
+ * it the cache could only answer after the cascade has stopped listening, so the nyaa.si
+ * failure stands: a late answer would be a recovery nobody used.
+ */
+export const NYAA_CACHE_MIN_BUDGET_MS = 750
+
+/**
+ * The nyaa.si request timeout for a search that must finish by `deadlineAt` (when given).
+ * @param {unknown} deadlineAt epoch ms, or nothing
+ * @param {number} [nowMs]
+ */
+export function nyaaOriginTimeoutMs (deadlineAt, nowMs = Date.now()) {
+  if (typeof deadlineAt !== 'number' || !Number.isFinite(deadlineAt)) return NYAA_ORIGIN_TIMEOUT_MS
+  return Math.max(1, Math.min(NYAA_ORIGIN_TIMEOUT_MS, deadlineAt - nowMs))
+}
+
+/**
+ * The cache fallback's timeout, or `null` when too little of the caller's budget is left for
+ * it to start at all (`NYAA_CACHE_MIN_BUDGET_MS`).
+ * @param {unknown} deadlineAt
+ * @param {number} [nowMs]
+ * @returns {number | null}
+ */
+export function nyaaCacheTimeoutMs (deadlineAt, nowMs = Date.now()) {
+  if (typeof deadlineAt !== 'number' || !Number.isFinite(deadlineAt)) return NYAA_CACHE_TIMEOUT_MS
+  const left = deadlineAt - nowMs
+  return left >= NYAA_CACHE_MIN_BUDGET_MS ? Math.min(NYAA_CACHE_TIMEOUT_MS, left) : null
+}
 /** `discoveredVia` value on rows the cache answered. */
 export const NYAA_CACHE_PROVENANCE = 'nyaa_cache'
 /**
@@ -70,25 +104,39 @@ export function nyaaCacheFallbackEligible (error) {
  * One nyaa search with the cache as its error fallback. Both the Electron client and the
  * strict benchmark transport run their requests through this, so the routing is identical.
  *
- * - `origin()` performs the nyaa.si request and resolves to parsed rows. Its rows, including
- *   an empty list, are the answer.
- * - Only when it throws (and `nyaaCacheFallbackEligible`) is `cache()` asked — unless
- *   `cacheAllowed()` says the cache's breaker is open. Cache rows come back normalised
- *   (`normalizeNyaaCacheItem`).
+ * - `origin(timeoutMs)` performs the nyaa.si request with that timeout
+ *   (`nyaaOriginTimeoutMs`) and resolves to parsed rows. Its rows, including an empty list,
+ *   are the answer.
+ * - Only when it throws (and `nyaaCacheFallbackEligible`) is `cache(timeoutMs)` asked —
+ *   unless `cacheAllowed()` says the cache's breaker is open, or the caller's `deadlineAt`
+ *   leaves less than `NYAA_CACHE_MIN_BUDGET_MS` (an answer then would arrive after the
+ *   cascade stopped listening). Cache rows come back normalised (`normalizeNyaaCacheItem`).
  * - When the cache fails too, the ORIGINAL nyaa.si error is rethrown: the search failed.
  *
  * @template T
- * @param {{ origin: () => Promise<T[]>, cache: () => Promise<T[]>, cacheAllowed?: () => boolean }} routes
+ * @param {{
+ *   origin: (timeoutMs: number) => Promise<T[]>,
+ *   cache: (timeoutMs: number) => Promise<T[]>,
+ *   cacheAllowed?: () => boolean,
+ *   deadlineAt?: number,
+ *   now?: () => number
+ * }} routes
  * @returns {Promise<{ items: any[], via: 'nyaa' | 'nyaa_cache', originError: any }>}
  */
-export async function nyaaSearchWithCacheFallback ({ origin, cache, cacheAllowed = () => true }) {
+export async function nyaaSearchWithCacheFallback ({ origin, cache, cacheAllowed = () => true, deadlineAt, now = Date.now }) {
+  // Nothing starts once the caller's deadline has passed: its answer could not be used.
+  if (typeof deadlineAt === 'number' && Number.isFinite(deadlineAt) && now() >= deadlineAt) {
+    throw Object.assign(new Error('host_deadline_aborted'), { code: 'HOST_DEADLINE_ABORTED' })
+  }
   try {
-    return { items: await origin(), via: 'nyaa', originError: null }
+    return { items: await origin(nyaaOriginTimeoutMs(deadlineAt, now())), via: 'nyaa', originError: null }
   } catch (originError) {
-    if (!nyaaCacheFallbackEligible(originError) || !cacheAllowed()) throw originError
+    if (!nyaaCacheFallbackEligible(originError)) throw originError
+    const cacheTimeoutMs = nyaaCacheTimeoutMs(deadlineAt, now())
+    if (cacheTimeoutMs == null || !cacheAllowed()) throw originError
     let rows
     try {
-      rows = await cache()
+      rows = await cache(cacheTimeoutMs)
     } catch {
       throw originError
     }
@@ -194,16 +242,17 @@ export function isAnimetoshoSearchUrl (rawUrl) {
 }
 
 /**
- * True when a failed nyaa.si `searchNyaa` record was answered by its cache fallback: the
- * record names (`recoveredBy`) a later, successful `searchNyaa` request to NyaaCacheV2 for the
- * same tracker, category, filter and query. Such a failure is a routing event, not a missing
- * source. Only that direction exists — the cache is never primary — so a failed cache request
- * or a fallback to anything else never recovers anything.
+ * True when a failed nyaa.si `searchNyaa` record names (`recoveredBy`) a later, successful
+ * `searchNyaa` request to NyaaCacheV2 for the same tracker, category, filter and query, made
+ * under the same recorded host deadline (or the same absence of one). This is the structural
+ * link the transport records whenever the cache answered; whether that answer counted is
+ * `nyaaSearchRecovered`. Only that direction exists — the cache is never primary — so a failed
+ * cache request or a fallback to anything else links nothing.
  *
  * @param {any} request
  * @param {any[]} requests
  */
-export function nyaaSearchRecovered (request, requests) {
+export function nyaaSearchRecoveryLinked (request, requests) {
   const id = request?.recoveredBy
   if (request?.transportMethod !== 'searchNyaa' || request?.skipped || !Number.isSafeInteger(id) || id <= Number(request?.id)) return false
   if (request.ok === true && request.timeout !== true && !String(request.error || '')) return false
@@ -211,6 +260,7 @@ export function nyaaSearchRecovered (request, requests) {
   if (!fallback || fallback.transportMethod !== 'searchNyaa' || fallback.ok !== true || fallback.skipped ||
       fallback.timeout === true || String(fallback.error || '') || fallback.host !== request.host ||
       fallback.recoveredBy != null) return false
+  if ((request.request?.options?.deadlineAt ?? null) !== (fallback.request?.options?.deadlineAt ?? null)) return false
   const from = classifyNyaaSearchUrl(request.url)
   const to = classifyNyaaSearchUrl(fallback.url)
   if (!from || !to || from.kind !== 'rss' || to.kind !== 'rss' || from.via !== 'origin' || to.via !== 'cache' ||
@@ -220,4 +270,25 @@ export function nyaaSearchRecovered (request, requests) {
     return [params.get('c'), params.get('f'), params.get('q')].join('\u0000')
   }
   return query(request.url) === query(fallback.url)
+}
+
+/**
+ * True when a failed nyaa.si `searchNyaa` record was answered by its cache fallback in time
+ * for the cascade to use it. Such a failure is a routing event, not a missing source.
+ *
+ * Beyond the structural link (`nyaaSearchRecoveryLinked`), both records must carry the
+ * cascade's nyaa host deadline (`request.options.deadlineAt`) and the cache answer must have
+ * finished before it. An unbounded search (no recorded deadline) or an answer that landed
+ * after the cascade gave up on the host stays a source failure: fail closed.
+ *
+ * @param {any} request
+ * @param {any[]} requests
+ */
+export function nyaaSearchRecovered (request, requests) {
+  if (!nyaaSearchRecoveryLinked(request, requests)) return false
+  const deadlineAt = request.request?.options?.deadlineAt
+  if (typeof deadlineAt !== 'number' || !Number.isFinite(deadlineAt) || deadlineAt <= 0) return false
+  const fallback = requests.find((entry) => Number(entry?.id) === request.recoveredBy)
+  const finishedAt = Date.parse(String(fallback?.finishedAt || ''))
+  return Number.isFinite(finishedAt) && finishedAt < deadlineAt
 }

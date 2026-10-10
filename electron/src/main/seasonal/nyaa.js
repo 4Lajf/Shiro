@@ -5,8 +5,6 @@ import { createHostCircuitBreaker } from './providerHealth.js'
 import {
   ANIMETOSHO_HOST_BREAKER,
   NYAA_CACHE_BREAKER_KEY,
-  NYAA_CACHE_TIMEOUT_MS,
-  NYAA_ORIGIN_TIMEOUT_MS,
   nyaaIdentity,
   nyaaRssUrl,
   nyaaSearchHost,
@@ -100,8 +98,9 @@ function cacheSet (key, items) {
  *
  * nyaa.si answers, for every episode age; its rows (an empty list included) are the result.
  * Only when nyaa.si itself fails for this query — network error, HTTP error, unparseable body,
- * or no answer within `NYAA_ORIGIN_TIMEOUT_MS` — is NyaaCacheV2 asked the identical query
- * (see `nyaaSearchWithCacheFallback`). Cache rows are normalised to the canonical nyaa
+ * or no answer within `NYAA_ORIGIN_TIMEOUT_MS` (tightened to the cascade's `deadlineAt`) — is
+ * NyaaCacheV2 asked the identical query, and only while enough of that deadline is left for
+ * its answer to be used (see `nyaaSearchWithCacheFallback`). Cache rows are normalised to the canonical nyaa
  * identity (`normalizeNyaaCacheItem`): the nyaa.si view URL as guid, the stale seeder count
  * demoted to `seedersHint` so the live scrape measures the row, and AutoGrab's deletion check
  * asks nyaa about the torrent before it is ever delivered.
@@ -110,7 +109,8 @@ function cacheSet (key, items) {
  * @param {{
  *   trustedOnly?: boolean,
  *   domain?: 'nyaa.si' | 'sukebei.nyaa.si',
- *   category?: string
+ *   category?: string,
+ *   deadlineAt?: number
  * }} [opts]
  */
 export async function searchNyaa (query, opts = {}) {
@@ -143,16 +143,17 @@ export async function searchNyaa (query, opts = {}) {
   let answer
   try {
     answer = await nyaaSearchWithCacheFallback({
-      origin: async () => {
+      deadlineAt: Number.isFinite(opts.deadlineAt) ? opts.deadlineAt : undefined,
+      origin: async (timeoutMs) => {
         debug(`search ${url}`)
-        return parseNyaaRssXml(await fetchText(url, { timeoutMs: NYAA_ORIGIN_TIMEOUT_MS }), { host })
+        return parseNyaaRssXml(await fetchText(url, { timeoutMs }), { host })
       },
       cacheAllowed: () => cacheBreaker.allow(NYAA_CACHE_BREAKER_KEY),
-      cache: async () => {
+      cache: async (timeoutMs) => {
         const cacheUrl = nyaaRssUrl({ via: 'cache', domain, category, filter, q })
         debug(`search fallback ${cacheUrl}`)
         try {
-          const rows = parseNyaaRssXml(await fetchText(cacheUrl, { timeoutMs: NYAA_CACHE_TIMEOUT_MS }), { host })
+          const rows = parseNyaaRssXml(await fetchText(cacheUrl, { timeoutMs }), { host })
           cacheBreaker.success(NYAA_CACHE_BREAKER_KEY)
           return rows
         } catch (error) {
@@ -168,7 +169,10 @@ export async function searchNyaa (query, opts = {}) {
   if (answer.originError) {
     console.warn(`[Nyaa] nyaa.si failed, answered by NyaaCacheV2 host=${host} q="${q}"`, answer.originError?.message || answer.originError)
   }
-  cacheSet(cacheKey, answer.items)
+  // Only nyaa.si's own answer is remembered. A mirror answer is a stand-in for one failed
+  // request: caching it under the same key would serve the mirror's view (deleted torrents
+  // included) for five minutes after nyaa.si recovers.
+  if (answer.via === 'nyaa') cacheSet(cacheKey, answer.items)
   console.log(`[Nyaa] main search ok host=${host} via=${answer.via} q="${q}" hits=${answer.items.length}`)
   return answer.items
 }

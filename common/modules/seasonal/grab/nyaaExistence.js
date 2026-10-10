@@ -20,6 +20,13 @@ import { nyaaIdentity } from './nyaaCache.js'
 export const NYAA_EXISTENCE_VERSION = 'nyaa-existence-v1'
 export const NYAA_EXISTENCE_TIMEOUT_MS = 10_000
 export const NYAA_EXISTENCE_RECEIPT_KEYS = Object.freeze(['version', 'domain', 'nyaaId', 'url', 'status', 'verdict', 'error', 'checkedAt'])
+/**
+ * A benchmark receipt is also bound to the strict run that made it: the request went through
+ * the transport's explicit post-cascade GET boundary of that run (`cascadeRunId`, transport
+ * version). The app's receipt is the unbound subset.
+ */
+export const NYAA_EXISTENCE_STRICT_BINDING = 'strict_transport_explicit_get_only'
+export const NYAA_EXISTENCE_BOUND_RECEIPT_KEYS = Object.freeze([...NYAA_EXISTENCE_RECEIPT_KEYS, 'binding', 'strictTransportVersion', 'cascadeRunId'])
 
 /**
  * @param {unknown} status
@@ -66,9 +73,15 @@ export function nyaaExistenceAttemptOutcome (receipt) {
  * `{ error }` when no answer arrived. Rows without a nyaa identity resolve to `null` — the
  * gate does not apply to them.
  *
- * @param {{ request: (url: string) => Promise<{ status?: number, error?: string } | null | undefined>, now?: () => number }} opts
+ * `binding` (benchmark only) stamps every receipt with the strict run it belongs to.
+ *
+ * @param {{
+ *   request: (url: string) => Promise<{ status?: number, error?: string } | null | undefined>,
+ *   now?: () => number,
+ *   binding?: { strictTransportVersion: string, cascadeRunId: string } | null
+ * }} opts
  */
-export function createNyaaExistenceChecker ({ request, now = Date.now }) {
+export function createNyaaExistenceChecker ({ request, now = Date.now, binding = null }) {
   if (typeof request !== 'function') throw new TypeError('request is required')
   /** @type {Map<string, Promise<any>>} */
   const cache = new Map()
@@ -96,7 +109,14 @@ export function createNyaaExistenceChecker ({ request, now = Date.now }) {
         status,
         verdict: nyaaExistenceVerdict(status),
         error,
-        checkedAt: new Date(now()).toISOString()
+        checkedAt: new Date(now()).toISOString(),
+        ...(binding
+          ? {
+              binding: NYAA_EXISTENCE_STRICT_BINDING,
+              strictTransportVersion: String(binding.strictTransportVersion || ''),
+              cascadeRunId: String(binding.cascadeRunId || '')
+            }
+          : {})
       }
     })()
     cache.set(identity.viewUrl, pending)
@@ -109,17 +129,24 @@ export function createNyaaExistenceChecker ({ request, now = Date.now }) {
  * A receipt must be present exactly when the candidate has a nyaa identity, name that
  * torrent's canonical view URL, and carry the verdict its own status implies.
  *
+ * With `expected` (the benchmark report), the receipt must also be bound to that strict run:
+ * the transport version and cascade run id it was recorded under, and checked no earlier than
+ * the run's search ended (`notBefore`, the transport's `endedAt`) and not in the future. A
+ * receipt copied from another run or day, or a hand-written `{ status: 200 }`, fails.
+ *
  * @param {any} receipt
  * @param {any} candidate
+ * @param {{ strictTransportVersion?: unknown, cascadeRunId?: unknown, notBefore?: unknown, nowMs?: number } | null} [expected]
  * @returns {string[]}
  */
-export function nyaaExistenceReceiptIssues (receipt, candidate) {
+export function nyaaExistenceReceiptIssues (receipt, candidate, expected = null) {
   const identity = nyaaIdentity(candidate)
   if (!identity) return receipt == null ? [] : ['nyaa_existence_receipt_unexpected']
   if (receipt == null) return ['nyaa_existence_receipt_missing']
   if (!receipt || typeof receipt !== 'object' || Array.isArray(receipt)) return ['nyaa_existence_receipt_invalid']
   const keys = Object.keys(receipt)
-  if (keys.length !== NYAA_EXISTENCE_RECEIPT_KEYS.length || keys.some((key) => !NYAA_EXISTENCE_RECEIPT_KEYS.includes(key))) {
+  const shape = expected ? NYAA_EXISTENCE_BOUND_RECEIPT_KEYS : NYAA_EXISTENCE_RECEIPT_KEYS
+  if (keys.length !== shape.length || keys.some((key) => !shape.includes(key))) {
     return ['nyaa_existence_receipt_invalid']
   }
   const statusOk = receipt.status === null || (Number.isSafeInteger(receipt.status) && receipt.status >= 100 && receipt.status <= 599)
@@ -132,5 +159,15 @@ export function nyaaExistenceReceiptIssues (receipt, candidate) {
     return ['nyaa_existence_receipt_identity_mismatch']
   }
   if (receipt.verdict !== nyaaExistenceVerdict(receipt.status)) return ['nyaa_existence_receipt_verdict_mismatch']
+  if (expected) {
+    const checkedAt = Date.parse(receipt.checkedAt)
+    const notBefore = Date.parse(String(expected.notBefore || ''))
+    if (receipt.binding !== NYAA_EXISTENCE_STRICT_BINDING ||
+        !String(expected.strictTransportVersion || '') || receipt.strictTransportVersion !== expected.strictTransportVersion ||
+        !String(expected.cascadeRunId || '') || receipt.cascadeRunId !== expected.cascadeRunId ||
+        !Number.isFinite(notBefore) || checkedAt < notBefore || checkedAt > (expected.nowMs ?? Date.now())) {
+      return ['nyaa_existence_receipt_binding_invalid']
+    }
+  }
   return []
 }

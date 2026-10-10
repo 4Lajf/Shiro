@@ -1579,7 +1579,9 @@ function withMetadataResolverTrace (result, expectedInfoHash, attempts, budget) 
     expectedInfoHash: expectedInfoHash || null,
     metadataResolver: {
       // v7 adds one total wall-clock budget and explicit aborted/skipped route receipts.
-      version: 'selected-torrent-metadata-v7',
+      // v8 (transport v9): Anime Tosho rows name their nyaa listing, so the exact-hash
+      // inventory also carries nyaa's own `/download/<id>.torrent`.
+      version: 'selected-torrent-metadata-v8',
       expectedInfoHash: expectedInfoHash || null,
       budgetMs: budget.budgetMs,
       elapsedMs,
@@ -2795,7 +2797,7 @@ async function metadataResolverSelftest () {
       link: `magnet:?xt=urn:btih:${expected}`
     }, fixtureDir)
     metadataResolverAssert(viaIndex.fetchStatus === 'fetched', 'exact hash lookup did not fetch metadata')
-    metadataResolverAssert(viaIndex.metadataResolver?.version === 'selected-torrent-metadata-v7', 'resolver trace did not pin the total-deadline schema')
+    metadataResolverAssert(viaIndex.metadataResolver?.version === 'selected-torrent-metadata-v8', 'resolver trace did not pin the total-deadline schema')
     metadataResolverAssert(viaIndex.metadataResolver?.budgetMs === TORRENT_METADATA_RESOLVER_BUDGET_MS, 'resolver trace did not pin the production budget')
     metadataResolverAssert(viaIndex.source === 'animetosho_hash_http', 'exact hash lookup did not use its direct metadata URL')
     metadataResolverAssert(viaIndex.manifest?.infoHash === expected, 'index metadata hash was not bound to candidate')
@@ -4464,7 +4466,10 @@ async function prepareStrictDeliverySelection (cascade, transport, target, {
     items: cascade.items, target, settings: STRICT_AUTOGRAB_SETTINGS, initialResult: cascade,
     // A dry run makes no requests, so it runs without the gate and records no receipts; the
     // report then refuses its delivery evidence for this profile.
-    confirmExists: dry ? null : createNyaaExistenceChecker({ request: existenceRequest }),
+    // Every receipt is bound to this run's strict transport (version and run id), which the
+    // report requires.
+    confirmExists: dry ? null : createNyaaExistenceChecker({ request: existenceRequest,
+      binding: { strictTransportVersion: transport?.version, cascadeRunId: transport?.runId } }),
     ledger: { isSeenHash: () => false, isClaimed: () => false,
       scrapeSeeders: (hashes, { source } = {}) => fetchSeederScrape(hashes, {
         source, fetchImpl: strictAutoGrabTransport.fetchPostCascadeVerification }) },

@@ -24,8 +24,16 @@ export function hostBreakerFailureKind (error) {
   const kind = providerFailureKind(error)
   if (kind) return kind
   const text = `${error?.message || error || ''} ${error?.code || ''}`
-  // Node's fetch (the strict benchmark transport) reports a refused/reset connection this way.
-  if (/fetch failed|ECONNREFUSED|UND_ERR/i.test(text)) return 'timeout_or_network'
+  // The two runtimes word one outage differently, and both must count the same: Node's fetch
+  // (the strict benchmark transport) says `fetch failed` / ECONNREFUSED / UND_ERR_*, Electron's
+  // net.request (the app) says `net::ERR_CONNECTION_REFUSED`, `net::ERR_NAME_NOT_RESOLVED`,
+  // `net::ERR_CERT_*`, ... Every `net::ERR_*` is a failure to talk to the host.
+  if (/fetch failed|ECONNREFUSED|UND_ERR|net::ERR_/i.test(text)) return 'timeout_or_network'
+  // A host refusing us outright is down for our purposes; a 400 (an over-long query) is ours.
+  if (/HTTP 403\b/.test(text)) return 'http_refused'
+  // A 200 maintenance page that is not JSON / XML: JSON.parse's SyntaxError or a parser's own
+  // invalid-response code.
+  if (error?.name === 'SyntaxError' || error instanceof SyntaxError) return 'malformed_response'
   return /invalid_(?:nyaa_rss|animetosho\w*)_response|INVALID_PROVIDER_RESPONSE/.test(text) ? 'malformed_response' : null
 }
 

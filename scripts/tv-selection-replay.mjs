@@ -27,6 +27,16 @@ const runtimes = new Map()
  * journal, exactly where it used to import. The blocked fetch is installed first, as before,
  * so any module that captures `fetch` at import time captures the offline stub.
  */
+/**
+ * Whether runs recorded under this benchmark profile had the nyaa deletion check
+ * (`all_content_verified_selection_v9` and later).
+ * @param {unknown} profileVersion
+ */
+export function existenceGateProfile (profileVersion) {
+  const match = /^all_content_verified_selection_v(\d+)$/.exec(String(profileVersion || ''))
+  return !!match && Number(match[1]) >= 9
+}
+
 export function loadReplayRuntime (workspace) {
   globalThis.fetch = blockedFetch
   let pending = runtimes.get(workspace)
@@ -217,11 +227,13 @@ export async function replayRoster (argv, options = {}) {
       const byHash = new Map(attempts.filter(a => a.selected?.infoHash).map(a => [a.selected.infoHash.toLowerCase(), a]))
       const missing = new Set()
       const reusedMetadata = []
-      // Deletion safety is a live-only gate: nyaa is never asked offline. A run recorded with
-      // it (profile v9) replays its own receipts, and a nyaa torrent it never checked replays
-      // as unconfirmed rather than as checked. Older runs never had the gate and say so in
-      // `existenceGate`, so their deliveries are not mistaken for deletion-checked ones.
-      const recordedGate = attempts.some(a => Object.hasOwn(a, 'nyaaExistence'))
+      // Deletion safety is a live-only gate: nyaa is never asked offline. A run recorded under
+      // a profile that has the gate (v9 on) replays its own receipts, and a nyaa torrent it never
+      // checked replays as unconfirmed rather than as checked, even when the run recorded no
+      // attempt at all. Older profiles never had the gate and say so in `existenceGate`, so
+      // their deliveries are not mistaken for deletion-checked ones.
+      const recordedGate = existenceGateProfile(probe.benchmarkPolicy?.profileVersion) ||
+        attempts.some(a => Object.hasOwn(a, 'nyaaExistence'))
       const recordedExistence = new Map(attempts.filter(a => Object.hasOwn(a, 'nyaaExistence') && a.selected?.infoHash)
         .map(a => [a.selected.infoHash.toLowerCase(), a.nyaaExistence]))
       const confirmExists = recordedGate ? async item => {

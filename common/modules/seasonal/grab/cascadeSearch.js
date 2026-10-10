@@ -1084,6 +1084,16 @@ async function fetchHost (host, target, ctx) {
         if (error?.code === 'HOST_DEADLINE_ABORTED') throw error
         return null
       }
+      /**
+       * Every row the finished routes have produced, in the order they merge: Torznab first,
+       * then eid, then aid, so `mergeByHash` lets the JSON API's richer copy of a shared
+       * release (mirrors and their trust level, group, resolution, batch flag) win while
+       * keeping the higher trust of the two.
+       */
+      const routeRows = () => mergeByHash(
+        mergeByHash(completed.torznab?.items || [], completed.eid?.items || []),
+        markEpisodeAddressed(completed.aid?.items || [], target, ep)
+      )
       // Keep each finished route while its peers are still in flight. The aid route
       // can answer in 100ms while eid exhausts the host budget; those rows remain
       // useful to production, with the host still explicitly marked timed out.
@@ -1095,9 +1105,9 @@ async function fetchHost (host, target, ctx) {
         }
         completed[route] = response
         if (Array.isArray(ctx.partial) && !deadlineExpired()) {
-          const rows = route === 'torznab'
-            ? (completed.torznab?.items || [])
-            : mergeByHash(completed.eid?.items || [], markEpisodeAddressed(completed.aid?.items || [], target, ep))
+          const rows = route === 'title'
+            ? mergeByHash(completed.torznab?.items || [], completed.title?.items || [])
+            : routeRows()
           ctx.partial.splice(0, ctx.partial.length, ...rows)
         }
         return response
@@ -1105,18 +1115,17 @@ async function fetchHost (host, target, ctx) {
       /**
        * Anime Tosho NEW's Torznab API, addressed by MyAnimeList id, is asked first: every
        * library entry and AniList media carries a MAL id, so it reaches a show's releases even
-       * where ani.zip has no AniDB mapping. Its rows are candidates like any index row (AT's
-       * AniDB tagging is imperfect), so nothing marks them episode-addressed. When the target
-       * has no MAL id, or the route answers zero rows (or fails), the AniDB routes below run
-       * exactly as before.
+       * where ani.zip has no AniDB mapping. It is an EXTRA route, never a replacement: an
+       * episode-scoped `t=tvsearch&malid=&ep=` answer carries no season batches (those live on
+       * the aid route) and none of the JSON API's mirror/trust evidence, so the AniDB routes
+       * below always run too and everything merges by hash. Its rows are candidates like any
+       * index row (AT's AniDB tagging is imperfect), so nothing marks them episode-addressed.
        */
       const torznab = animetoshoTorznabRequest(target, ep)
       if (torznab) {
-        const answer = await SEASONAL.searchAnimetosho({ ...torznab, deadlineAt: ctx.deadlineAt })
+        await SEASONAL.searchAnimetosho({ ...torznab, deadlineAt: ctx.deadlineAt })
           .then(keepPartial('torznab')).catch(routeFailure)
-        if (answer?.items?.length) return answer.items
         if (deadlineExpired()) return []
-        if (Array.isArray(ctx.partial)) ctx.partial.splice(0, ctx.partial.length)
       }
       /**
        * The episode and series endpoints return disjoint sets, so both are asked every
@@ -1127,7 +1136,7 @@ async function fetchHost (host, target, ctx) {
        * wrong for a currently-airing show, where the eid is well populated but the season
        * Blu-ray batch — often the best release available — only exists on the aid side.
        */
-      const [byEid, byAid] = await Promise.all([
+      await Promise.all([
         target.anidbEid
           ? SEASONAL.searchAnimetosho({ eid: target.anidbEid, deadlineAt: ctx.deadlineAt }).then(keepPartial('eid')).catch(routeFailure)
           : null,
@@ -1135,17 +1144,21 @@ async function fetchHost (host, target, ctx) {
           ? SEASONAL.searchAnimetosho({ aid: target.anidbAid, limit: 100, deadlineAt: ctx.deadlineAt }).then(keepPartial('aid')).catch(routeFailure)
           : null
       ])
-      const items = mergeByHash(byEid?.items || [], markEpisodeAddressed(byAid?.items || [], target, ep))
-      if (items.length) return items
+      const torznabItems = completed.torznab?.items || []
+      if ((completed.eid?.items?.length || 0) + (completed.aid?.items?.length || 0)) return routeRows()
       if (deadlineExpired()) return []
 
       // Only when both id routes came back empty is there anything left for a title search
       // to add. Reached when the show has no AniDB mapping at all, or when AnimeTosho filed
-      // its releases under a different anime id than ours.
-      return fetchAnimetoshoTitleRoute(target, ep, {
+      // its releases under a different anime id than ours. Torznab rows (episode-scoped, no
+      // batches) do not stand in for it: the title route is also what teaches the target its
+      // AniDB id and reaches the series-wide shelf.
+      const titled = await fetchAnimetoshoTitleRoute(target, ep, {
         deadlineAt: ctx.deadlineAt,
         onResponse: keepPartial('title')
       })
+      if (deadlineExpired()) return []
+      return mergeByHash(torznabItems, titled)
     }
     case 'torrentio': {
       const ep = ctx.ep || target.nextEpisode
@@ -1511,7 +1524,8 @@ export async function fetchFansubFollowUp (items, target, ctx) {
       if (i > 0 && gap) await sleep(gap)
       if (deadlineExpired()) break
       try {
-        const r = await SEASONAL.searchNyaa(spec.q, { domain: 'nyaa.si', category: '1_2' })
+        // The deadline bounds nyaa.si's own timeout and its NyaaCacheV2 fallback (nyaaCache.js).
+        const r = await SEASONAL.searchNyaa(spec.q, { domain: 'nyaa.si', category: '1_2', deadlineAt })
         if (deadlineExpired()) break
         const hit = Array.isArray(r) ? r : (r?.ok !== false ? r?.items : null)
         console.log(`[cascade] fansub follow-up groups=${spec.groups.join(',')} → ${hit?.length || 0}`)
@@ -1589,6 +1603,13 @@ async function fetchTracker (target, ctx, trackerOpts) {
   const mergeAll = ctx.mergeAllQueries !== false
   const gap = Math.max(0, Number(ctx.requestGapMs) || 0)
   const deadlineExpired = () => Number.isFinite(ctx.deadlineAt) && Date.now() >= ctx.deadlineAt
+  /**
+   * The host deadline rides on every RSS search: it caps nyaa.si's own request timeout and
+   * decides whether NyaaCacheV2 may still answer a failed one in time for this ladder to use
+   * it (nyaaCache.js `nyaaSearchWithCacheFallback`). The seeder-sorted HTML escalation has no
+   * fallback and does not take it.
+   */
+  const rssOpts = Number.isFinite(ctx.deadlineAt) ? { ...trackerOpts, deadlineAt: ctx.deadlineAt } : trackerOpts
 
   /** @type {Array<{ q: string, role: string, count: number }>} */
   const queryHits = []
@@ -1649,7 +1670,7 @@ async function fetchTracker (target, ctx, trackerOpts) {
   const runOne = async (spec) => {
     if (deadlineExpired()) return 0
     try {
-      const r = await SEASONAL.searchNyaa(spec.q, trackerOpts)
+      const r = await SEASONAL.searchNyaa(spec.q, rssOpts)
       if (deadlineExpired()) return 0
       const hit = Array.isArray(r) ? r : (r?.ok !== false ? r?.items : null)
       const count = hit?.length || 0
@@ -1805,7 +1826,7 @@ async function fetchTracker (target, ctx, trackerOpts) {
       if (gap) await sleep(gap)
       if (deadlineExpired()) break
       try {
-        const r = await SEASONAL.searchNyaa(q, { ...trackerOpts, category: '1_0' })
+        const r = await SEASONAL.searchNyaa(q, { ...rssOpts, category: '1_0' })
         if (deadlineExpired()) break
         const rows = Array.isArray(r) ? r : (r?.ok !== false ? r?.items : null)
         const seen = new Set(merged.map((it) => it.infoHash || it.guid || it.title))
@@ -1845,7 +1866,7 @@ async function fetchTracker (target, ctx, trackerOpts) {
         // styling: nyaa returns zero rows for a parenthesised group of phrases with
         // nothing AND'd after it, so `("stem")` would silently find nothing.
         const q = `"${stem.replace(/"/g, '')}"`
-        const r = await SEASONAL.searchNyaa(q, trackerOpts)
+        const r = await SEASONAL.searchNyaa(q, rssOpts)
         if (deadlineExpired()) break
         const rows = Array.isArray(r) ? r : (r?.ok !== false ? r?.items : null)
         if (!rows?.length) continue
@@ -1883,7 +1904,7 @@ async function fetchTracker (target, ctx, trackerOpts) {
       if (gap) await sleep(gap)
       if (deadlineExpired()) break
       try {
-        const r = await SEASONAL.searchNyaa(spec.q, { domain: 'sukebei.nyaa.si', category: '1_1' })
+        const r = await SEASONAL.searchNyaa(spec.q, { ...rssOpts, domain: 'sukebei.nyaa.si', category: '1_1' })
         if (deadlineExpired()) break
         const rows = Array.isArray(r) ? r : (r?.ok !== false ? r?.items : null)
         if (!rows?.length) continue

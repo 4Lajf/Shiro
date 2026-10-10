@@ -74,12 +74,38 @@ function torznabAttrs (block) {
 }
 
 /**
+ * Every `<enclosure>` of one item, by kind. Anime Tosho lists a torrent file
+ * (`application/x-bittorrent`), an NZB (`application/x-nzb`), both, or only the NZB (a fresh
+ * release whose torrent file is not stored yet still has an infohash and a magnet).
+ * @param {string} block
+ * @returns {{ torrent: string, nzb: string }}
+ */
+function enclosures (block) {
+  let torrent = ''
+  let nzb = ''
+  for (const match of block.matchAll(/<enclosure\s[^>]*>/gi)) {
+    const tag = match[0]
+    const url = decodeEntities(/\burl="([^"]*)"/i.exec(tag)?.[1] || '').trim()
+    if (!/^https?:\/\//i.test(url)) continue
+    const type = (/\btype="([^"]*)"/i.exec(tag)?.[1] || '').trim().toLowerCase()
+    if (type === 'application/x-bittorrent' && !torrent) torrent = url
+    else if (type === 'application/x-nzb' && !nzb) nzb = url
+  }
+  return { torrent, nzb }
+}
+
+/**
  * Parse one Torznab response into the AT row shape every other Anime Tosho route returns.
  *
  * Seeder counts are a discovery *hint* (Anime Tosho's figures are stale): `seeders` stays
  * unset so AutoGrab's live tracker scrape measures the row, and the feed's number is kept as
  * `seedersHint`. A nyaa source link becomes `nyaaUrl`, which names the torrent for the
  * deletion check.
+ *
+ * Only a `application/x-bittorrent` enclosure is ever a torrent link; otherwise the row's
+ * link is its magnet (or a bare-hash magnet). An NZB enclosure (or `nzburl` attribute) is
+ * `nzbUrl`, which `withNzbVariants` turns into the NZB row exactly as on the JSON routes. An
+ * item with no infohash and no torrent file but an NZB is an NZB-only row.
  *
  * @param {string} xml
  * @returns {import('../../../../common/modules/seasonal/grab/types.js').NyaaItem[]}
@@ -101,21 +127,23 @@ export function parseAnimetoshoTorznab (xml) {
     const title = tagText(block, 'title')
     const hash = String(attrs.get('infohash') || '').toLowerCase()
     const infoHash = /^[a-f0-9]{40}$/.test(hash) ? hash : ''
-    const enclosure = tagAttr(block, 'enclosure', 'url')
-    const magnet = attrs.get('magneturl') || ''
-    if (!title || (!infoHash && !enclosure)) continue
+    const files = enclosures(block)
+    const nzbAttr = String(attrs.get('nzburl') || '')
+    const nzbUrl = files.nzb || (/^https?:\/\//i.test(nzbAttr) ? nzbAttr : '')
+    const magnetAttr = String(attrs.get('magneturl') || '')
+    const magnet = /^magnet:\?/i.test(magnetAttr) ? magnetAttr : ''
+    if (!title || (!infoHash && !files.torrent && !nzbUrl)) continue
     const view = tagText(block, 'guid') || tagText(block, 'comments') || tagText(block, 'link')
     const viewId = /\/view\/(\d+)(?:[/?#]|$)/.exec(view)?.[1]
     const source = tagAttr(block, 'source', 'url')
     const nyaa = nyaaIdentity({ nyaaUrl: source })
     const sizeBytes = Number(attrs.get('size') || tagAttr(block, 'enclosure', 'length'))
-    const files = Number(attrs.get('files'))
-    items.push({
+    const fileCount = Number(attrs.get('files'))
+    // The JSON API names a release by its numeric Anime Tosho id; use the same so a row
+    // from either endpoint describes the release identically.
+    const guid = viewId || view || infoHash
+    const common = {
       title,
-      link: (/^https?:\/\//i.test(enclosure) ? enclosure : '') || magnet || (infoHash ? `magnet:?xt=urn:btih:${infoHash}` : ''),
-      // The JSON API names a release by its numeric Anime Tosho id; use the same so a row
-      // from either endpoint describes the release identically.
-      guid: viewId || view || infoHash,
       pubDate: tagText(block, 'pubDate'),
       seeders: null,
       seedersHint: measuredSeederCount(attrs.get('seeders')),
@@ -125,11 +153,22 @@ export function parseAnimetoshoTorznab (xml) {
       remake: false,
       infoHash,
       size: Number.isSafeInteger(sizeBytes) && sizeBytes > 0 ? String(sizeBytes) : '',
-      kind: 'torrent',
       host: 'animetosho',
-      ...(Number.isSafeInteger(files) && files > 0 ? { fileCount: files } : {}),
-      ...(nyaa ? { nyaaUrl: nyaa.viewUrl } : {}),
+      ...(Number.isSafeInteger(fileCount) && fileCount > 0 ? { fileCount } : {}),
       discoveredVia: ANIMETOSHO_TORZNAB_PROVENANCE
+    }
+    if (!infoHash && !files.torrent) {
+      // NZB only: nothing to hand a torrent client, and not the nyaa torrent either.
+      items.push({ ...common, link: nzbUrl, guid: `nzb:${guid}`, kind: 'nzb' })
+      continue
+    }
+    items.push({
+      ...common,
+      link: files.torrent || magnet || `magnet:?xt=urn:btih:${infoHash}`,
+      guid,
+      kind: 'torrent',
+      ...(nzbUrl ? { nzbUrl } : {}),
+      ...(nyaa ? { nyaaUrl: nyaa.viewUrl } : {})
     })
   }
   if (items.length !== blocks) throw invalidTorznabResponse('malformed_item')
