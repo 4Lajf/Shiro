@@ -19,7 +19,8 @@ import {
   resolveSeasonHint,
   resolveTvSlotEpisodeForTarget
 } from './episodeMapping.js'
-import { oversizeCollidedAliasKeysByMediaId, oversizeIdentityFromMedia } from './pick.js'
+import { oversizeIdentityFromMedia } from './pick.js'
+import { aliasOwnershipIndex, aliasOwnersFor } from './aliasOwnership.js'
 import Debug from 'debug'
 
 const debug = Debug('ui:seasonal:workQueue')
@@ -127,9 +128,8 @@ export async function buildGrabWorkQueue (opts = {}) {
     if (media?.id) mediaById.set(Number(media.id), media)
   }
   const resolveMedia = (id) => mediaById.get(Number(id)) || null
-  // Strong aliases each list entry shares with another, for the oversized tier's identity gate:
-  // the benchmark's library collision set, derived the same way over this list.
-  const collidedAliasKeysById = oversizeCollidedAliasKeysByMediaId(entries.map((entry) => entry?.media))
+  // ani.zip titles of every entry this pass fetched, for the alias-ownership ledger.
+  const mappingTitlesById = new Map()
 
   for (const { media, progress, status: entryStatus } of entries) {
     if (!media?.id || media.format === 'MUSIC') continue
@@ -173,6 +173,7 @@ export async function buildGrabWorkQueue (opts = {}) {
 
     const epRules = pickEpisodeRules(perShow)
     const mappingTitles = titlesFromAniMappings(mappings)
+    mappingTitlesById.set(Number(media.id), mappingTitles)
 
     /** @type {number[]} */
     const episodes = []
@@ -224,7 +225,7 @@ export async function buildGrabWorkQueue (opts = {}) {
     // (`oversizeListingVerified`): the expanded `titles` hold parent-series search stems
     // that cannot prove a larger-than-asked download is this entry, and an alias another
     // list entry also owns proves only the shared spelling.
-    const oversizeIdentity = oversizeIdentityFromMedia(media, mappings, collidedAliasKeysById.get(Number(media.id)))
+    const oversizeIdentity = oversizeIdentityFromMedia(media, mappings)
 
     for (const nextEpisode of episodes) {
       const mappedEpisode = ownEpisodeRenumbering(mappedEpisodeFromMappings(mappings, nextEpisode), nextEpisode, media)
@@ -319,6 +320,14 @@ export async function buildGrabWorkQueue (opts = {}) {
         ...epRules
       })
     }
+  }
+
+  // The library alias-ownership ledger over this list: AniList titles of every entry, plus
+  // ani.zip titles of the entries fetched above. A work the user does not list is not in it.
+  const aliasOwnership = aliasOwnershipIndex(entries.map((entry) => entry?.media),
+    (media) => mappingTitlesById.get(Number(media?.id)) || [])
+  for (const target of targets) {
+    target.aliasOwners = aliasOwnersFor(target.anilistId, target.oversizeIdentity?.rawSearchTitles || target.titles, aliasOwnership)
   }
 
   return targets.sort((a, b) => {

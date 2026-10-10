@@ -686,16 +686,14 @@ export function seasonalManifestIntentFileSelection (manifest, intent, opts = {}
         }
       }
     }
-    // Films and one-episode entries often have no episode label. A torrent holding a
-    // single video has nothing else to deliver, so it is selected whenever the full
-    // manifest oracle proves it; that oracle already wants an extra's own marker on the
-    // file, so a parent's unnumbered episode is not enough. Never turn an empty
-    // multi-episode selection or a multi-video pack into this fallback.
+    // A torrent holding a single video has nothing else to deliver: when the filename reader
+    // finds no episode in it (a film, a four-digit episode, a range in one file), it is
+    // selected whenever the full manifest oracle proves it for the requested episode. Never
+    // turn an empty multi-episode selection or a multi-video pack into this fallback.
     const videoIndexes = names.flatMap((name, index) => isVideoFilePath(name) ? [index] : [])
     const movie = String(opts.target?.format || '').toUpperCase() === 'MOVIE'
     if (!filenameSelection.selectedFileIndexes.length && videoIndexes.length === 1 &&
-        (movie || Number(opts.target?.episodes) === 1) &&
-        Number(opts.target?.nextEpisode) === 1 && opts.candidate) {
+        wantedEpisodes.length <= 1 && opts.candidate) {
       const verification = verifyBenchmarkTorrentManifest(opts.candidate, opts.target,
         Array.isArray(manifest) ? { files } : manifest,
         { selectedFileIndexes: videoIndexes, wholePackFallback: false, catalogReference: opts.catalogReference })
@@ -944,11 +942,17 @@ export function seasonalManifestTargetFileMappings (manifest, intents, opts = {}
       // number alone can belong to a sibling ONA in a shared pack.
       const actualHash = runtimeProofHash(Array.isArray(manifest) ? opts.infoHash : manifest?.infoHash)
       const catalogReference = opts.catalogReferences?.get(`${target.targetMediaId}:${target.targetEpisode}`)
+      // Unselected files the oracle would also prove for this episode still veto: a pack
+      // holding two of them does not say which one is the target's.
+      // (A continuous pack's local number names the prequel's file instead.)
+      const pool = continuousPack?.status === 'mapped' ? explicitSelected
+        : [...new Set([...explicitSelected, ...names.flatMap((name, index) => isVideoFilePath(name) &&
+          episodesFromFileName(name).some((episode) => wanted.includes(episode)) ? [index] : [])])]
       const owned = actualHash === proof.candidate.infoHash && intent.wholePackFallback !== true
-        ? explicitSelected.filter(index => verifySeasonalRuntimeFileMapping(proof.candidate, proof.target,
+        ? pool.filter(index => verifySeasonalRuntimeFileMapping(proof.candidate, proof.target,
           { infoHash: actualHash, name: Array.isArray(manifest) ? undefined : manifest.name, files }, index,
           { catalogReference }).verdict === 'verified') : []
-      explicitSelected.splice(0, explicitSelected.length, ...owned)
+      explicitSelected.splice(0, explicitSelected.length, ...(owned.length === 1 && !selected.has(owned[0]) ? [] : owned))
     }
     if (explicitSelected.length !== 1) {
       suppressed.push({

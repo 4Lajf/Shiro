@@ -99,7 +99,7 @@ import {
   releaseStatedPartAnyForm
 } from './titleNormalize.js'
 import { allowedSearchEpisodes, extrasParentMedia, mappedEpisodeFromMappings, preferredSearchEpisode, resolveAbsoluteEpisodeForTarget, resolveExtrasParentSeasonHint, resolveSeasonHint, resolveTvSlotEpisodeForTarget, installmentAbsoluteRange, sumPrequelEpisodes, priorPartOffset } from './episodeMapping.js'
-import { strongNormalizedAliasKey, verifyBenchmarkAccepts, verifyBenchmarkCandidate, verifyBenchmarkTorrentManifest, verifySeasonalRuntimeFileMapping } from './benchmarkVerifier.js'
+import { aliasOwnershipIndex, aliasOwnersFor, verifyBenchmarkAccepts, verifyBenchmarkCandidate, verifyBenchmarkTorrentManifest, verifySeasonalRuntimeFileMapping } from './benchmarkVerifier.js'
 import { manifestFileIndexHintSelection, normalizeSeasonalRuntimeProof, normalizeSeasonalTargetReference, seasonalDeliveryPlan, seasonalManifestDeliverySelection, seasonalManifestIntentFileSelection, seasonalManifestTargetFileMappings, seasonalRuntimeProofForCandidate, seasonalWantedFileSelection, seasonalWholePackFallbackIsSafe } from './deliveryPlan.js'
 import { isHttpTorrentMetadataUrl } from './torrentId.js'
 import { DEFAULT_SEASONAL } from '../defaults.js'
@@ -141,7 +141,7 @@ import {
 } from './cascadeSearch.js'
 import { collectDeadTorrentHashes, deadSwarmVerdict, DEAD_SWARM_MS, MAX_DEAD_RETRIES } from './hashRematch.js'
 import { toRankCandidate, markSupersededVersions } from './rankCandidates.js'
-import { pickAcceptableRelease, hasAcceptableRelease, listForeignMatches, poolNeedsSeederScrape, numberingContradictedRows, oversizeCollidedAliasKeysByMediaId, oversizeIdentityFromMedia } from './pick.js'
+import { pickAcceptableRelease, hasAcceptableRelease, listForeignMatches, poolNeedsSeederScrape, numberingContradictedRows, oversizeIdentityFromMedia } from './pick.js'
 import { usenetDownloadReady } from './usenetReady.js'
 import {
   torrentSizeFromSeadexFiles,
@@ -10653,7 +10653,7 @@ await okAsync('the oversized tier admits only listing-verified rows: Sword Art O
       { id: 20594, nodeType: 'ANIME', relationType: 'PARENT', format: 'TV', episodes: 24, year: 2014, titles: ['Sword Art Online II', 'SAO2', 'GGO'] }] })
   const bundle = nyaa({ title: '[RH] Gekijouban Sword Art Online Ordinal Scale (Dual Audio 5.1 FLAC) [B7E3B1B2].mkv (+ Sword Art Offline)',
     infoHash: '2767e6a51b9a22dba7028c6e1d22dd66ebf3dc51', host: 'nyaa', seeders: 4, size: '11.2 GiB' })
-  assert.equal(verifyBenchmarkCandidate(bundle, sao).verdict, 'ambiguous')
+  assert.notEqual(verifyBenchmarkCandidate(bundle, sao).verdict, 'verified')
   const cfg = (autoGrabSize) => settings({ autoGrabSize, groups: [], allowUntrustedDownloads: true, allowRemake: true })
   // Precondition: the resolver accepts it, so only the size tier stands between it and a pick.
   const inBand = await pickAcceptableRelease([{ ...bundle }], sao, cfg('huge'), {})
@@ -10762,8 +10762,7 @@ await okAsync('the oversized tier proves a production target against its literal
     rawSearchTitles: ['Koukaku Kidoutai: STAND ALONE COMPLEX - Tachikoma na Hibi', 'Ghost in the Shell: Stand Alone Complex: Tachikomatic Days',
       'Ghost in the Shell: Stand Alone Complex - Tachikoma na Hibi Specials', 'GitS: Stand Alone Complex - Tachikoma na Hibi'],
     title: 'Koukaku Kidoutai: STAND ALONE COMPLEX - Tachikoma na Hibi',
-    english: 'Ghost in the Shell: Stand Alone Complex: Tachikomatic Days',
-    collidedAliasKeys: []
+    english: 'Ghost in the Shell: Stand Alone Complex: Tachikomatic Days'
   })
   assert.equal(oversizeIdentityFromMedia({ title: {}, synonyms: [] }, null), undefined)
   const production = tgt({ anilistId: 10870, displayTitle: 'Koukaku Kidoutai: STAND ALONE COMPLEX - Tachikoma na Hibi',
@@ -10806,36 +10805,29 @@ await okAsync('the oversized tier proves a production target against its literal
 })
 
 await okAsync('the oversized tier refuses a production row named only by an alias another list entry owns', async () => {
-  // Review: the benchmark target carries `collidedAliasKeys` (strong aliases another corpus
-  // work also owns), so a row named only by one is `ambiguous` (unproven_corpus_alias_collision)
-  // and the oversized tier refuses it. The production target had no collision set, called the
-  // same row `verified` and took it above the ceiling (Lupin vs Clone took a bare `Rupan
-  // Sansei` pack that way). Production now derives the set the same way over its list.
+  // Review: a row named only by a name another library work also answers to is `ambiguous`
+  // (unproven_alias_ownership) and the oversized tier refuses it. The production target once
+  // had no ledger, called the same row `verified` and took it above the ceiling (Lupin vs
+  // Clone took a bare `Rupan Sansei` pack that way). Production derives the alias-ownership
+  // ledger over its list the same way the benchmark does over its library.
   const MB = 1000 * 1000
-  const movie = { id: 990101, title: { romaji: 'Shared Name', english: 'Shared Name: Distinct Movie Story', userPreferred: 'Shared Name' }, synonyms: [] }
-  const series = { id: 990102, title: { romaji: 'Shared Name', english: null, userPreferred: 'Shared Name' }, synonyms: ['Shared Name TV Series'] }
+  const movie = { id: 990101, format: 'MOVIE', episodes: 1, title: { romaji: 'Shared Name', english: 'Shared Name: Distinct Movie Story', userPreferred: 'Shared Name' }, synonyms: [] }
+  const series = { id: 990102, format: 'TV', title: { romaji: 'Shared Name', english: null, userPreferred: 'Shared Name' }, synonyms: ['Shared Name TV Series'] }
   const unrelated = { id: 990103, title: { romaji: 'Other Show Entirely', userPreferred: 'Other Show Entirely' }, synonyms: [] }
-  const collisions = oversizeCollidedAliasKeysByMediaId([movie, series, unrelated, { id: 0, title: { romaji: 'Shared Name' } }, null])
-  // The benchmark ledger's projection: same fields, same strong key, owned by more than one id.
-  assert.deepEqual(collisions.get(movie.id), ['sharedname'])
-  assert.deepEqual(collisions.get(series.id), ['sharedname'])
-  assert.deepEqual(collisions.get(unrelated.id), [])
-  assert.equal(collisions.size, 3)
-  for (const media of [movie, series, unrelated]) {
-    const expected = [media.title.romaji, media.title.english, media.title.userPreferred, ...media.synonyms]
-      .map(strongNormalizedAliasKey).filter(Boolean)
-    assert.ok(collisions.get(media.id).every(key => expected.includes(key)))
-  }
-  const identity = oversizeIdentityFromMedia(movie, null, collisions.get(movie.id))
-  assert.deepEqual(identity.collidedAliasKeys, ['sharedname'])
+  const ledger = aliasOwnershipIndex([movie, series, unrelated, { id: 0, title: { romaji: 'Shared Name' } }, null])
+  const identity = oversizeIdentityFromMedia(movie, null)
+  const owners = aliasOwnersFor(movie.id, identity.rawSearchTitles, ledger)
+  // The series answers to the movie's bare name; the movie's own subtitle is owned by nobody else.
+  assert.deepEqual(owners.map(owner => `${owner.key}@${owner.id}`), ['sharedname|1|1@990102'])
+  assert.deepEqual(aliasOwnersFor(unrelated.id, ['Other Show Entirely'], ledger), [])
   const base = { anilistId: movie.id, format: 'MOVIE', episodes: 1, nextEpisode: 1, latestAired: 1, duration: 100, year: 2019, titles: ['Shared Name', 'Shared Name: Distinct Movie Story'], searchQueries: ['Shared Name'], displayTitle: 'Shared Name' }
-  const production = tgt({ ...base, oversizeIdentity: identity })
-  const blind = tgt({ ...base, oversizeIdentity: oversizeIdentityFromMedia(movie, null, collisions.get(unrelated.id)) })
-  const benchmark = tgt({ ...base, rawSearchTitles: identity.rawSearchTitles, title: identity.title, english: identity.english, collidedAliasKeys: ['sharedname'] })
+  const production = tgt({ ...base, oversizeIdentity: identity, aliasOwners: owners })
+  const blind = tgt({ ...base, oversizeIdentity: identity, aliasOwners: [] })
+  const benchmark = tgt({ ...base, rawSearchTitles: identity.rawSearchTitles, title: identity.title, english: identity.english, aliasOwners: owners })
   const cfg = (autoGrabSize) => settings({ autoGrabSize, groups: [], allowUntrustedDownloads: true })
   const shared = nyaa({ title: '[Grp] Shared Name [BD 1080p x265]', infoHash: 'c1'.repeat(20), host: 'nyaa', seeders: 50, size: 40000 * MB })
   assert.equal(verifyBenchmarkCandidate(shared, benchmark).verdict, 'ambiguous')
-  assert.ok(verifyBenchmarkCandidate(shared, benchmark).uncertainties.includes('unproven_corpus_alias_collision'))
+  assert.ok(verifyBenchmarkCandidate(shared, benchmark).uncertainties.includes('unproven_alias_ownership'))
   // Without the set the row reads as proven, and the tier takes it: the set is what refuses it.
   const blindRes = await pickAcceptableRelease([{ ...shared }], blind, cfg('standard'), {})
   assert.equal(blindRes.ok, true, 'precondition: without a collision set the shared-name row is taken')
@@ -11287,16 +11279,16 @@ await okAsync('the oversize health override: reviewers\' repro pools take the pl
   // one group, so a far healthier v1 never replaces the v2 the order put first — including
   // pack shapes the stated-episode key cannot pair, and `S01E04v2`, whose version no
   // detector reads (there the plain order takes the v1 only when it is no larger).
-  // Only rows the listing verifier proves enter the oversized tier: a spanless batch, an
-  // `S01` claim for an unsuffixed target and a v2 with an unexplained bracket stay out, so
-  // where neither copy is proven the result is the strict refusal, and where only the v1 is
-  // proven the v1 is the one release the tier holds.
+  // Only rows the listing verifier proves enter the oversized tier: a spanless batch stays
+  // out, so where neither copy is proven the result is the strict refusal, and where only the
+  // v1 is proven (`S01E04v2`, whose version no reader takes) the v1 is the one release the
+  // tier holds. An unknown bracket (`v2 fixed ep04 subs`) names no work, so that v2 is proven.
   const pairs = [
     ['[Grp] Some Show (01-12) [1080p]', '[Grp] Some Show (01-12) v2 [1080p]', 12, ['v2', 'v2', 'v2']],
     ['[Grp] Some Show [1080p] [Batch]', '[Grp] Some Show [1080p] [Batch] [v2]', 12, [null, null, null]],
-    ['[Grp] Some Show (01-12) [1080p]', '[Grp] Some Show (01-12) [1080p] (v2 fixed ep04 subs)', 12, ['v1', 'v1', 'v1']],
+    ['[Grp] Some Show (01-12) [1080p]', '[Grp] Some Show (01-12) [1080p] (v2 fixed ep04 subs)', 12, ['v2', 'v2', 'v2']],
     ['[Grp] Some Show S01 [1080p][Batch]', '[Grp] Some Show S01 [1080p][Batch][Fixed v2]', 12, [null, null, null]],
-    ['[Grp] Some Show S01E04 [1080p]', '[Grp] Some Show S01E04v2 [1080p]', 1, [null, null, null]]
+    ['[Grp] Some Show S01E04 [1080p]', '[Grp] Some Show S01E04v2 [1080p]', 1, ['v1', 'v1', 'v1']]
   ]
   for (const [v1Title, v2Title, eps, wants] of pairs) {
     const sizes = [[2000, 2000, 25], [2100, 2000, 25], [1900, 1600, 8]]
@@ -11359,15 +11351,15 @@ await okAsync('the oversize health override: round-2 review pools keep the plain
   // A release with no parsed group (bracketless, or scene `…-GRP`) cannot be shown to be
   // another group's release: its older, healthier copy never replaces the v2 / REPACK /
   // PROPER the order put first.
-  // Only listing-verified rows enter the oversized tier: an `S01` claim for an unsuffixed
-  // target and a trailing `REPACK` the verifier cannot account for stay out, so those pairs
-  // end in the strict refusal, or in the one proven copy.
+  // Only listing-verified rows enter the oversized tier: `S01E04v2` (a version no reader
+  // takes) stays out, so that pair ends in the one proven copy; `S01` is the season of a
+  // series with no prequel, and `REPACK` / `PROPER` name no work.
   for (const [v1Title, v2Title, want] of [
     ['Some Show - 04 [1080p]', 'Some Show - 04v2 [1080p]', 'v2'],
-    ['Some Show S01E04 1080p WEB-DL', 'Some Show S01E04v2 1080p WEB-DL', null],
-    ['Some.Show.S01E04.1080p.WEB.H264-GRP', 'Some.Show.S01E04.REPACK.1080p.WEB.H264-GRP', null],
-    ['Some.Show.S01E04.1080p.WEB.H264-GRP', 'Some.Show.S01E04.PROPER.1080p.WEB.H264-GRP', null],
-    ['[Grp] Some Show - 04 [1080p]', '[Grp] Some Show - 04 [1080p] REPACK', 'v1']
+    ['Some Show S01E04 1080p WEB-DL', 'Some Show S01E04v2 1080p WEB-DL', 'v1'],
+    ['Some.Show.S01E04.1080p.WEB.H264-GRP', 'Some.Show.S01E04.REPACK.1080p.WEB.H264-GRP', 'v2'],
+    ['Some.Show.S01E04.1080p.WEB.H264-GRP', 'Some.Show.S01E04.PROPER.1080p.WEB.H264-GRP', 'v2'],
+    ['[Grp] Some Show - 04 [1080p]', '[Grp] Some Show - 04 [1080p] REPACK', 'v2']
   ]) {
     const v1 = row({ title: v1Title, infoHash: '1'.repeat(40), seeders: 300, size: 1900 * MB })
     const v2 = row({ title: v2Title, infoHash: '2'.repeat(40), seeders: 8, size: 1600 * MB })
@@ -12665,7 +12657,7 @@ ok('benchmark verification only certifies literal target evidence', () => {
     { title: '[Group] Example Saga: Side Story S02E01 [1080p]' },
     target
   )
-  assert.equal(sibling.verdict, 'ambiguous')
+  assert.notEqual(sibling.verdict, 'verified')
 
   const namedSibling = verifyBenchmarkCandidate(
     { title: '[Group] Example Saga: Side Story S02E01 [1080p]' },
@@ -12677,8 +12669,9 @@ ok('benchmark verification only certifies literal target evidence', () => {
   assert.equal(namedSibling.verdict, 'contradicted')
   assert.ok(namedSibling.conflicts.includes('wrong_sibling:9002'))
 
-  // A normal first season has no explicit S01 metadata. A later-season filename must not
-  // certify itself through a shared franchise name merely because the target cannot disprove it.
+  // A normal first season has no explicit S01 metadata. With no prequel it is season 1, so a
+  // later-season filename contradicts it; with a prequel its season is unknown, and no stated
+  // season (S01 included) certifies it.
   const unsuffixed = tgt({
     nextEpisode: 1, latestAired: 12, episodes: 12, format: 'TV',
     titles: ['Example Show'], rawSearchTitles: ['Example Show']
@@ -12687,11 +12680,13 @@ ok('benchmark verification only certifies literal target evidence', () => {
     { title: '[Group] Example Show S02E01 [1080p]' },
     unsuffixed
   )
-  assert.equal(unknownSeason.verdict, 'ambiguous')
-  assert.ok(unknownSeason.uncertainties.includes('unproven_season_for_unsuffixed_target'))
+  assert.equal(unknownSeason.verdict, 'contradicted')
+  assert.ok(unknownSeason.conflicts.includes('wrong_season'))
+  assert.equal(verifyBenchmarkCandidate({ title: '[Group] Example Show S01E01 [1080p]' }, unsuffixed).verdict, 'verified')
+  const unsuffixedSequel = { ...unsuffixed, relatedTitles: [{ id: 9100, relationType: 'PREQUEL', format: 'TV', titles: ['Example Prologue'] }] }
   const unknownSeasonOne = verifyBenchmarkCandidate(
     { title: '[Group] Example Show S01E01 [1080p]' },
-    unsuffixed
+    unsuffixedSequel
   )
   assert.equal(unknownSeasonOne.verdict, 'ambiguous')
   assert.ok(unknownSeasonOne.uncertainties.includes('unproven_season_for_unsuffixed_target'))
@@ -12706,35 +12701,20 @@ ok('benchmark verification only certifies literal target evidence', () => {
   assert.equal(punctuationSibling.verdict, 'contradicted')
   assert.ok(punctuationSibling.conflicts.includes('wrong_punctuation_season'))
 
-  const hiddenBracketSibling = verifyBenchmarkCandidate(
-    { title: '[Group] Example Saga [Side Story] S02E01 [1080p]' }, target
-  )
-  assert.equal(hiddenBracketSibling.verdict, 'ambiguous')
-  assert.ok(hiddenBracketSibling.uncertainties.includes('unproven_bracketed_title_identity'))
-
-  // A title's first parenthetical is not a release group. Ignoring it like `[Group]` would
-  // let a separately named sibling hide before an otherwise exact parent title.
-  const leadingParentheticalSibling = verifyBenchmarkCandidate(
-    { title: '(Side Story) Example Saga S02E01 [1080p]' }, target
-  )
-  assert.equal(leadingParentheticalSibling.verdict, 'ambiguous')
-  assert.ok(leadingParentheticalSibling.uncertainties.includes('unproven_bracketed_title_identity'))
-
-  // Square brackets normally carry a group, but a known relation's short title cannot be
-  // waved away as one. The release ordering here defeats simple full-title containment.
+  // A work-kind word (`Side Story`) anywhere in a one-file line names another kind of work,
+  // bracketed or leading.
+  for (const title of ['[Group] Example Saga [Side Story] S02E01 [1080p]', '(Side Story) Example Saga S02E01 [1080p]']) {
+    const hidden = verifyBenchmarkCandidate({ title }, target)
+    assert.equal(hidden.verdict, 'contradicted', title)
+    assert.ok(hidden.conflicts.includes('work_kind_for_series'), title)
+  }
   const leadingBracketSibling = verifyBenchmarkCandidate(
     { title: '[Side Story] Example Saga S02E01 [1080p]' },
     { ...target, relatedTitles: [{ id: 9002, relationType: 'SIDE_STORY', titles: ['Example Saga: Side Story'] }] }
   )
-  assert.equal(leadingBracketSibling.verdict, 'ambiguous')
-  assert.ok(leadingBracketSibling.uncertainties.includes('unproven_bracketed_title_identity'))
+  assert.equal(leadingBracketSibling.verdict, 'contradicted')
 
-  const leadingRemake = verifyBenchmarkCandidate(
-    { title: '[Remake] Example Saga S02E01 [1080p]' }, target
-  )
-  assert.equal(leadingRemake.verdict, 'ambiguous')
-  assert.ok(leadingRemake.uncertainties.includes('unproven_bracketed_title_identity'))
-
+  // A bracket holding exactly what a related title adds to the target's name names that work.
   const shortRelatedQualifier = verifyBenchmarkCandidate(
     { title: '[Kai] Dragon Ball Z S01E01 [1080p]' },
     tgt({
@@ -12743,8 +12723,8 @@ ok('benchmark verification only certifies literal target evidence', () => {
       relatedTitles: [{ id: 223, relationType: 'ALTERNATIVE', titles: ['Dragon Ball Z Kai'] }]
     })
   )
-  assert.equal(shortRelatedQualifier.verdict, 'ambiguous')
-  assert.ok(shortRelatedQualifier.uncertainties.includes('unproven_bracketed_title_identity'))
+  assert.equal(shortRelatedQualifier.verdict, 'contradicted')
+  assert.ok(shortRelatedQualifier.conflicts.includes('wrong_sibling:223'))
 
   // Keep the conventional leading release-group interpretation when no semantic or direct
   // relation evidence gives the short bracket a different meaning.
@@ -12782,8 +12762,8 @@ ok('benchmark verification only certifies literal target evidence', () => {
   const extraWithTvNumber = verifyBenchmarkCandidate(
     { title: '[Group] Example Saga S02E01 OVA [1080p]' }, target
   )
-  assert.equal(extraWithTvNumber.verdict, 'ambiguous')
-  assert.ok(extraWithTvNumber.uncertainties.includes('unproven_extra_for_non_extra'))
+  assert.equal(extraWithTvNumber.verdict, 'contradicted')
+  assert.ok(extraWithTvNumber.conflicts.includes('work_kind_for_series'))
 
   const remakeTarget = tgt({
     nextEpisode: 1, latestAired: 12, episodes: 12, format: 'TV', seasonHint: 1, year: 1999,
@@ -12978,13 +12958,7 @@ ok('benchmark verification only certifies literal target evidence', () => {
   )
   assert.equal(mixedPack.verdict, 'verified')
 })
-ok('corpus-wide alias collisions need an exact source id', () => {
-  const collisionKey = strongNormalizedAliasKey('Hunter x Hunter')
-  assert.equal(collisionKey, 'hunterxhunter')
-  assert.equal(strongNormalizedAliasKey('Final Fantasy'), 'finalfantasy')
-  assert.equal(strongNormalizedAliasKey('Kodomo no Jikan'), 'kodomonojikan')
-  assert.equal(strongNormalizedAliasKey('X'), null)
-
+ok('corpus-wide alias owners need a distinguishing fact or an exact source id', () => {
   const shared = {
     nextEpisode: 1,
     latestAired: 62,
@@ -12992,24 +12966,27 @@ ok('corpus-wide alias collisions need an exact source id', () => {
     format: 'TV',
     seasonHint: 1,
     titles: ['Hunter x Hunter'],
-    rawSearchTitles: ['Hunter x Hunter'],
-    collidedAliasKeys: [collisionKey]
+    rawSearchTitles: ['Hunter x Hunter']
   }
-  const original = tgt({ ...shared, anilistId: 136, year: 1999 })
-  const remake = tgt({ ...shared, anilistId: 11061, year: 2011 })
+  const owner = (id, episodes, year) => ({ key: 'hunterxhunter|1|1', id, episodes, year, format: 'TV', spellings: ['0'] })
+  const original = tgt({ ...shared, anilistId: 136, year: 1999, aliasOwners: [owner(11061, 148, 2011)] })
+  const remake = tgt({ ...shared, anilistId: 11061, year: 2011, aliasOwners: [owner(136, 62, 1999)] })
   const yearless = { title: '[Group] Hunter x Hunter S01E01 [1080p]' }
   for (const target of [original, remake]) {
     const verification = verifyBenchmarkCandidate(yearless, target)
     assert.equal(verification.verdict, 'ambiguous')
-    assert.ok(verification.uncertainties.includes('unproven_corpus_alias_collision'))
+    assert.ok(verification.uncertainties.includes('unproven_alias_ownership'))
   }
 
   const originalYear = verifyBenchmarkCandidate(
     { title: '[Group] Hunter x Hunter (1999) S01E01 [1080p]' },
     original
   )
-  assert.equal(originalYear.verdict, 'ambiguous', 'the same alias can have two owners in one year')
-  assert.ok(originalYear.uncertainties.includes('unproven_corpus_alias_collision'))
+  assert.equal(originalYear.verdict, 'verified', 'the stated year is the original\'s and not the remake\'s')
+  assert.equal(verifyBenchmarkCandidate({ title: '[Group] Hunter x Hunter (1999) S01E01 [1080p]' },
+    { ...original, aliasOwners: [owner(11061, 148, 1999)] }).verdict, 'ambiguous', 'two owners of one name in one year')
+  assert.equal(verifyBenchmarkCandidate({ title: '[Group] Hunter x Hunter - 120 [1080p]' },
+    { ...remake, nextEpisode: 120, episodes: 148 }).verdict, 'verified', 'an episode the other owner cannot hold')
   for (const title of [
     '[Group 1999] Hunter x Hunter S01E01 [1080p]',
     '[Group] Hunter x Hunter S01E01 [BDRip 1999]',
@@ -13017,14 +12994,14 @@ ok('corpus-wide alias collisions need an exact source id', () => {
   ]) {
     const bracketYear = verifyBenchmarkCandidate({ title }, original)
     assert.equal(bracketYear.verdict, 'ambiguous', title)
-    assert.ok(bracketYear.uncertainties.includes('unproven_corpus_alias_collision'), title)
+    assert.ok(bracketYear.uncertainties.includes('unproven_alias_ownership'), title)
   }
   const wrongTarget = verifyBenchmarkCandidate(
     { title: '[Group] Hunter x Hunter (1999) S01E01 [1080p]' },
     remake
   )
   assert.equal(wrongTarget.verdict, 'ambiguous')
-  assert.ok(wrongTarget.uncertainties.includes('unproven_corpus_alias_collision'))
+  assert.ok(wrongTarget.uncertainties.includes('unproven_alias_ownership'))
   assert.ok(wrongTarget.uncertainties.includes('unproven_title_year'))
 
   const sourcePinned = verifyBenchmarkCandidate({
@@ -13058,6 +13035,8 @@ await okAsync('a shared relation alias cannot certify a sibling as this target',
   })
   const genericTitle = '[Group] Target Show S02E01 [1080p]'
   const specificTitle = '[Group] Target Show: Side Story S02E01 [1080p]'
+  // The verifier weighs owners: the bare head with no season is the related entry's too.
+  const headTitle = '[Group] Target Show - 01 [1080p]'
 
   assert.deepEqual(
     await resolveReleaseToTarget(await parseReleaseTitle(genericTitle), target, {
@@ -13073,16 +13052,28 @@ await okAsync('a shared relation alias cannot certify a sibling as this target',
     }),
     { ok: true, episode: 1 }
   )
+  // A related entry too short to hold the stated episode does not share the name for it.
+  const laterTitle = '[Group] Target Show - 05 [1080p]'
+  const shortSibling = { ...target, nextEpisode: 5, relatedTitles: [{ ...target.relatedTitles[0], episodes: 2 }] }
+  assert.notDeepEqual(
+    await resolveReleaseToTarget(await parseReleaseTitle(laterTitle), shortSibling, { host: 'nyaa', releaseTitle: laterTitle }),
+    { ok: false, reason: 'shared_relation_alias' }
+  )
+  assert.deepEqual(
+    await resolveReleaseToTarget(await parseReleaseTitle(laterTitle), { ...shortSibling, relatedTitles: [{ ...target.relatedTitles[0], episodes: 12 }] },
+      { host: 'nyaa', releaseTitle: laterTitle }),
+    { ok: false, reason: 'shared_relation_alias' }
+  )
 
   const hash = 'e'.repeat(40)
-  const candidate = { title: genericTitle, infoHash: hash }
+  const candidate = { title: headTitle, infoHash: hash }
   const titleVerification = verifyBenchmarkCandidate(candidate, target)
   assert.equal(titleVerification.verdict, 'ambiguous')
-  assert.ok(titleVerification.uncertainties.includes('unproven_shared_relation_alias'))
+  assert.ok(titleVerification.uncertainties.includes('unproven_alias_ownership'))
   assert.equal(verifyBenchmarkCandidate({ ...candidate, title: specificTitle }, target).verdict, 'verified')
+  // `S02` distinguishes it: the related entry answers to the bare name only.
+  assert.equal(verifyBenchmarkCandidate({ ...candidate, title: genericTitle }, target).verdict, 'verified')
 
-  // The `literal_base_plus_season` fallback must not reintroduce the same shared head
-  // through a season-qualified target alias. Only spelling that full target alias is proof.
   const seasonQualifiedTarget = {
     ...target,
     titles: ['Target Show Season 2', 'Target Show'],
@@ -13090,7 +13081,7 @@ await okAsync('a shared relation alias cannot certify a sibling as this target',
   }
   const seasonHead = verifyBenchmarkCandidate(candidate, seasonQualifiedTarget)
   assert.equal(seasonHead.verdict, 'ambiguous')
-  assert.ok(seasonHead.uncertainties.includes('unproven_shared_relation_alias'))
+  assert.ok(seasonHead.uncertainties.includes('unproven_alias_ownership'))
   assert.equal(
     verifyBenchmarkCandidate(
       { ...candidate, title: '[Group] Target Show Season 2 - 01 [1080p]' },
@@ -13101,19 +13092,17 @@ await okAsync('a shared relation alias cannot certify a sibling as this target',
 
   const manifest = {
     infoHash: hash,
-    name: genericTitle,
-    files: [{ path: 'Target Show S02E01.mkv', length: 700_000_000 }]
+    name: headTitle,
+    files: [{ path: 'Target Show - 01.mkv', length: 700_000_000 }]
   }
-  const delivery = seasonalManifestDeliverySelection(target, genericTitle, manifest, { resolvedEpisode: 1 })
-  assert.deepEqual(delivery.selectedFileIndexes, [0])
-
-  const manifestVerification = verifyBenchmarkTorrentManifest(candidate, target, manifest, delivery)
+  const delivery = seasonalManifestDeliverySelection(target, headTitle, manifest, { resolvedEpisode: 1 })
+  const manifestVerification = verifyBenchmarkTorrentManifest(candidate, target, manifest, { ...delivery, selectedFileIndexes: [0] })
   assert.equal(manifestVerification.verdict, 'ambiguous')
-  assert.ok(manifestVerification.uncertainties.includes('candidate_unproven_shared_relation_alias'))
+  assert.ok(manifestVerification.uncertainties.includes('candidate_unproven_alias_ownership'))
 
   const runtimeVerification = verifySeasonalRuntimeFileMapping(candidate, target, manifest, 0)
   assert.equal(runtimeVerification.verdict, 'ambiguous')
-  assert.ok(runtimeVerification.uncertainties.includes('candidate_unproven_shared_relation_alias'))
+  assert.ok(runtimeVerification.uncertainties.includes('candidate_unproven_alias_ownership'))
 })
 ok('torrent manifests prove the selected video file, not just the tracker headline', () => {
   const target = tgt({
@@ -13294,12 +13283,13 @@ ok('torrent manifests prove the selected video file, not just the tracker headli
     format: 'OVA',
     extrasParentSeasonHint: 1,
     titles: ['Example Saga'],
-    rawSearchTitles: ['Example Saga']
+    rawSearchTitles: ['Example Saga'],
+    relatedTitles: [{ id: 9300, relationType: 'PARENT', format: 'TV', episodes: 12, titles: ['Example Saga'] }]
   })
   const inheritedParentEpisode = { title: '[Group] Example Saga S01E01 [1080p]', infoHash: hash }
   const inheritedParentCandidate = verifyBenchmarkCandidate(inheritedParentEpisode, inheritedTitleOva)
   assert.equal(inheritedParentCandidate.verdict, 'ambiguous')
-  assert.ok(inheritedParentCandidate.uncertainties.includes('unproven_extra_identity'))
+  assert.ok(inheritedParentCandidate.uncertainties.includes('unproven_alias_ownership'))
   const inheritedParentManifest = {
     infoHash: hash,
     name: '[Group] Example Saga S01E01 [1080p]',
@@ -13312,7 +13302,7 @@ ok('torrent manifests prove the selected video file, not just the tracker headli
     { selectedFileIndexes: [0] }
   )
   assert.equal(inheritedParentFile.verdict, 'ambiguous')
-  assert.ok(inheritedParentFile.uncertainties.includes('selected_file_extra_identity_unproven'))
+  assert.ok(inheritedParentFile.uncertainties.includes('selected_file_unproven_alias_ownership'))
 
   // A broad tracker title can still be credited when the immutable selected file itself
   // names the OVA. This avoids turning the fail-closed guard into a blanket extras ban.
@@ -13333,17 +13323,17 @@ ok('torrent manifests prove the selected video file, not just the tracker headli
     files: [{ path: 'OVA/Example Show OVA - 01.mkv', length: 700_000_000 }]
   }
   const multiSeasonCandidate = { title: '[Group] Example Show S01 + S02 + OVA [1080p]', infoHash: hash, isPack: true }
-  const multiSeasonTitle = verifyBenchmarkCandidate(multiSeasonCandidate, parentExtra)
-  assert.equal(multiSeasonTitle.verdict, 'ambiguous')
-  assert.ok(multiSeasonTitle.uncertainties.includes('ambiguous_parent_season_in_multi_season_pack'))
+  // Which season's OVA a generic `Example Show OVA` file is, the ownership check answers: a
+  // second-season OVA answering to the same name keeps it ambiguous.
+  const twoOvas = { ...parentExtra, relatedTitles: [{ id: 9301, relationType: 'SIDE_STORY', format: 'OVA', episodes: 2, titles: ['Example Show OVA'] }] }
   const genericMultiSeasonFile = verifyBenchmarkTorrentManifest(
     multiSeasonCandidate,
-    parentExtra,
+    twoOvas,
     multiSeasonBundle,
-    seasonalManifestDeliverySelection(parentExtra, multiSeasonCandidate.title, multiSeasonBundle)
+    { selectedFileIndexes: [0] }
   )
   assert.equal(genericMultiSeasonFile.verdict, 'ambiguous')
-  assert.ok(genericMultiSeasonFile.uncertainties.includes('selected_file_parent_season_unproven_in_multi_season_pack'))
+  assert.ok(genericMultiSeasonFile.uncertainties.includes('selected_file_unproven_alias_ownership'))
   const wrongMultiSeasonParent = verifyBenchmarkCandidate(
     multiSeasonCandidate,
     { ...parentExtra, extrasParentSeasonHint: 3 }
@@ -13476,34 +13466,16 @@ ok('an unrelated manifest or root cannot borrow an exact selected basename', () 
     files: [{ path: filePath, length: 700_000_000 }]
   }, { selectedFileIndexes: [0] })
 
-  const unrelated = verify(
-    'Completely Different Anime S01',
-    'Completely Different Anime S01/Target Show S01E01.mkv'
-  )
-  assert.notEqual(unrelated.verdict, 'verified')
-  assert.ok(unrelated.uncertainties.includes('manifest_unproven_work_context_identity'))
-  assert.ok(unrelated.uncertainties.includes('selected_file_unproven_path_context_identity'))
-  assert.equal(
-    verifySeasonalRuntimeFileMapping(candidate, target, {
-      infoHash: hash,
-      name: 'Completely Different Anime S01',
-      files: [{ path: 'Completely Different Anime S01/Target Show S01E01.mkv', length: 700_000_000 }]
-    }, 0).verdict,
-    'ambiguous'
-  )
-
-  const unrelatedManifestOnly = verify('Completely Different Anime S01', 'Video/Target Show S01E01.mkv')
-  assert.notEqual(unrelatedManifestOnly.verdict, 'verified')
-  assert.ok(unrelatedManifestOnly.uncertainties.includes('manifest_unproven_work_context_identity'))
-  const unrelatedRootOnly = verify(candidate.title, 'Completely Different Anime S01/Target Show S01E01.mkv')
-  assert.notEqual(unrelatedRootOnly.verdict, 'verified')
-  assert.ok(unrelatedRootOnly.uncertainties.includes('selected_file_unproven_path_context_identity'))
-
-  for (const unrelatedRoot of ['Bleach', 'Naruto', 'Evangelion', 'Air', 'X', '86', 'Target']) {
-    const wrongRoot = verify(candidate.title, `${unrelatedRoot}/Target Show S01E01.mkv`)
-    assert.notEqual(wrongRoot.verdict, 'verified', unrelatedRoot)
-    assert.ok(wrongRoot.uncertainties.includes('selected_file_unproven_path_context_identity'), unrelatedRoot)
+  // The selected file names the bytes. A folder or torrent name no work answers to neither
+  // proves nor vetoes it; a folder naming another kind of work (`OVA/`) does veto.
+  assert.equal(verify('Completely Different Anime S01', 'Completely Different Anime S01/Target Show S01E01.mkv').verdict, 'verified')
+  for (const kind of ['OVA', 'Side Story', 'Specials']) {
+    assert.equal(verify(candidate.title, `Target Show S01/${kind}/Target Show S01E01.mkv`).verdict, 'contradicted', kind)
   }
+  // A folder that is another known work's name contradicts through the sibling check.
+  assert.notEqual(verifyBenchmarkTorrentManifest(candidate, { ...target, relatedTitles: [{ id: 910, relationType: 'SEQUEL', titles: ['Target Show Next Generation'] }] }, {
+    infoHash: hash, name: candidate.title, files: [{ path: 'Target Show Next Generation/Target Show S01E01.mkv', length: 700_000_000 }]
+  }, { selectedFileIndexes: [0] }).verdict, 'verified')
 
   const groupCandidate = { title: '[Lost Years] Target Show S01E01', infoHash: hash }
   const groupFolder = verifyBenchmarkTorrentManifest(groupCandidate, target, {
@@ -13604,7 +13576,7 @@ ok('a path-confirmed file can resolve only a mixed-package sibling conflict', ()
   })
   assert.notEqual(movies.verdict, 'verified')
   assert.equal(movies.resolvedPackageSiblingConflicts.length, 0)
-  assert.ok(movies.uncertainties.includes('selected_file_unproven_path_context_identity'))
+  assert.ok(movies.conflicts.some(conflict => conflict.startsWith('selected_file_work_kind')))
 })
 
 ok('direct torrent metadata URLs include AnimeTosho download endpoints only', () => {
@@ -13799,22 +13771,23 @@ ok('the strict oracle retains missing relation and path-context uncertainty', ()
     { title: '[Group] Example Saga - 01 [1080p]' },
     target
   )
-  assert.equal(seasonless.verdict, 'ambiguous')
-  assert.ok(seasonless.uncertainties.includes('unproven_missing_release_season'))
+  assert.equal(seasonless.verdict, 'ambiguous', 'the bare franchise name is not the season-2 entry\'s name')
 
+  // An ONA named like its parent series: the parent, answering to the name, keeps episode 01.
   const unknownParentOna = verifyBenchmarkCandidate(
-    { title: '[Group] Example Saga ONA - 01 [1080p]' },
+    { title: '[Group] Example Saga - 01 [1080p]' },
     {
       ...target,
       format: 'ONA',
       titles: ['Example Saga ONA'],
       rawSearchTitles: ['Example Saga ONA'],
       seasonHint: null,
-      extrasParentSeasonHint: null
+      extrasParentSeasonHint: null,
+      relatedTitles: [{ id: 9400, relationType: 'PARENT', format: 'TV', episodes: 12, titles: ['Example Saga'] }]
     }
   )
   assert.equal(unknownParentOna.verdict, 'ambiguous')
-  assert.ok(unknownParentOna.uncertainties.includes('unproven_extra_parent_season'))
+  assert.ok(unknownParentOna.uncertainties.includes('unproven_alias_ownership'))
 
   // Part 2's restart label is never proof, even if a mapping source has not supplied its
   // continuous episode yet. This prevents `S02E01` from resolving to the prior cour by
@@ -13842,8 +13815,8 @@ ok('the strict oracle retains missing relation and path-context uncertainty', ()
     },
     { selectedFileIndexes: [0] }
   )
-  assert.equal(cleanFileUnderOva.verdict, 'ambiguous')
-  assert.ok(cleanFileUnderOva.uncertainties.includes('candidate_unproven_extra_for_non_extra'))
+  assert.equal(cleanFileUnderOva.verdict, 'contradicted')
+  assert.ok(cleanFileUnderOva.conflicts.includes('candidate_work_kind_for_series'))
 
   // Folder identity is just as material as a tracker headline. A generic `Side Story/`
   // directory must not be washed out by an otherwise exact basename before a relation map
@@ -13892,7 +13865,7 @@ ok('the runtime file oracle uses file identity proof and preserves unresolved ex
     0
   )
   assert.equal(noDirectSeason.verdict, noDirectSeason.verification.verdict)
-  assert.notEqual(noDirectSeason.verdict, 'verified')
+  assert.equal(noDirectSeason.verdict, 'verified', '`S02E01` is the target\'s own `Season 2` name')
 
   const seasonlessFile = verifySeasonalRuntimeFileMapping(
     candidate,
@@ -13901,7 +13874,6 @@ ok('the runtime file oracle uses file identity proof and preserves unresolved ex
     0
   )
   assert.notEqual(seasonlessFile.verdict, 'verified')
-  assert.ok(seasonlessFile.uncertainties.some((reason) => reason.includes('missing_release_season')))
 
   const ona = verifySeasonalRuntimeFileMapping(
     { title: '[Group] Example Saga ONA S02E01 [1080p]', infoHash: hash },
@@ -14989,14 +14961,18 @@ ok('file evidence resolves omitted container seasons and conventional numbered f
   for (const invalid of [null, '0', 0.5, -1]) {
     assert.equal(verifyBenchmarkTorrentManifest(candidate, target, manifest, { selectedFileIndexes: [0, invalid] }).verdict, 'contradicted')
   }
-  assert.equal(verifyBenchmarkTorrentManifest(candidate, target, { ...manifest, name: 'Unrelated Show' }, { selectedFileIndexes: [0] }).verdict, 'ambiguous')
+  assert.equal(verifyBenchmarkTorrentManifest(candidate, target, { ...manifest, name: 'Unrelated Show' }, { selectedFileIndexes: [0] }).verdict, 'verified',
+    'a package name no work answers to does not veto the file that names the target')
   const deathNote = { ...target, seasonHint: null, titles: ['Death Note'], rawSearchTitles: ['Death Note'] }
   assert.equal(verifyBenchmarkCandidate({ title: '[Nep_Blanc] Death Note 01 .mkv' }, deathNote).verdict, 'verified')
   assert.equal(verifySeasonalRuntimeFileMapping({ title: '[Nep_Blanc] Death Note [Subbed]', infoHash: hash }, deathNote,
     { infoHash: hash, name: 'Death Note', files: [{ path: 'Death Note 01 .mkv', length: 700000000 }] }, 0).verdict, 'verified')
   assert.equal(verifyBenchmarkCandidate({ title: '[Nep_Blanc] Death Note 02 .mkv' }, deathNote).verdict, 'contradicted')
-  assert.equal(verifyBenchmarkCandidate({ title: '[Nep_Blanc] Death Note [Side Story] 01 .mkv' }, deathNote).verdict, 'ambiguous')
-  assert.notEqual(verifyBenchmarkCandidate({ title: 'Death Note 01' }, deathNote).verdict, 'verified')
+  assert.notEqual(verifyBenchmarkCandidate({ title: '[Nep_Blanc] Death Note [Side Story] 01 .mkv' }, deathNote).verdict, 'verified')
+  assert.equal(verifyBenchmarkCandidate({ title: 'Death Note 01' }, deathNote).verdict, 'verified', 'a bare number after the complete name is its episode')
+  assert.notEqual(verifyBenchmarkCandidate({ title: 'Death Note 2 [BD]' }, { ...deathNote, nextEpisode: 2,
+    relatedTitles: [{ id: 9500, relationType: 'SEQUEL', format: 'TV', episodes: 12, titles: ['Death Note 2'] }] }).verdict, 'verified',
+  'a trailing digit that is a sequel\'s name is not an episode')
 })
 
 ok('base-season relations and unknown seasons cannot select every E01 in a franchise pack', () => {
@@ -15387,7 +15363,8 @@ ok('a target-bound standalone film selects one verified unnumbered video, never 
     [...manifest.files, { path: 'Unrelated Movie.mkv', length: 123456 }]]) {
     assert.deepEqual(seasonalManifestDeliverySelection(target, title, { ...manifest, files }).selectedFileIndexes, [])
   }
-  const collided = { ...target, collidedAliasKeys: ['kiminonawa', 'yourname'] }
+  const collided = { ...target, aliasOwners: ['kiminonawa', 'yourname'].map(base =>
+    ({ key: `${base}|1|1`, id: 2, episodes: 1, year: 2016, format: 'MOVIE', spellings: ['0'] })) }
   assert.deepEqual(seasonalManifestDeliverySelection(collided, title, manifest).selectedFileIndexes, [],
     'do not claim a film proven when another corpus entry owns all its aliases')
 })

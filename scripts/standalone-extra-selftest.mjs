@@ -1,7 +1,9 @@
 // The relation-proven standalone-extra rule and its corpus alias index are retired. The app,
-// the probe runner and the strict report verify one-entry extras the same way: a generic
-// `Show OVA` line keeps `unproven_extra_parent_season` unless a catalog or parent-season fact
-// proves it. This selftest pins that behaviour and the record/replay parity it buys.
+// the probe runner and the strict report verify one-entry extras the same way, by alias
+// ownership (identity-audit step 2): the extra's own name proves it when no related or listed
+// work that could hold the episode answers to that name, and its own format word (`OVA`) sets
+// aside owners of another format. This selftest pins that behaviour and the record/replay
+// parity it buys.
 //   node --import ./scripts/shiru-node-hooks.mjs --experimental-default-type=module scripts/standalone-extra-selftest.mjs
 import assert from 'node:assert/strict'
 import fs from 'node:fs'
@@ -27,7 +29,7 @@ const target = (id, format, title, overrides = {}) => ({
   seasonHint: null,
   extrasParentSeasonHint: null,
   relatedTitles: [],
-  collidedAliasKeys: [],
+  aliasOwners: [],
   year: 2001,
   ...overrides
 })
@@ -54,7 +56,7 @@ const notVerified = (title, t, flag) => {
   return v
 }
 
-// ---- the retired positives stay unproven, dated or not ------------------------------------
+// ---- an extra's own name proves it when nothing else answers to it, dated or not ----------
 for (const [title, t] of [
   ['[Grp] Foobar Kanojo OVA - 01.mkv', foobar],
   ['[Grp] Foobar Kanojo OVA - 01 (2001).mkv', foobar],
@@ -65,35 +67,36 @@ for (const [title, t] of [
   ['[Grp] Riddle Hollow Special [BD 1080p] (2001).mkv', riddle],
   ['[Grp] Kaimon Tobira (1995) OVA [VHS].mkv', tobira],
   ['[Grp] Open the Gate (1995) - OVA [DVD].mkv', tobira]
-]) notVerified(title, t, 'unproven_extra_parent_season')
+]) assert.equal(verdict(title, t).verdict, 'verified', title)
 
-// ---- identity negatives the retired rule also had to keep ---------------------------------
-notVerified('[Grp] Foobar Kanojo - 01 [1080p].mkv', foobar, 'unproven_extra_identity')
-notVerified('[Grp] Foobar Kanojo (TV) - 01.mkv', foobar, 'unproven_extra_identity')
-notVerified('[Grp] Foobar Kanojo The Movie.mkv', target(1, 'OVA', 'Foobar Kanojo', { episodes: 1, latestAired: 1 }), 'unproven_extra_identity')
+// ---- identity negatives ---------------------------------------------------------------------
+// The parent series answering to the name keeps its episode 01; a listed work of the same name
+// does too.
+notVerified('[Grp] Zephyr Academy - 01.mkv', zephyr, 'unproven_alias_ownership')
+notVerified('[Grp] Foobar Kanojo - 01 [1080p].mkv', { ...foobar, aliasOwners: [{ key: 'foobarkanojo|1|1', id: 9, episodes: 12, year: 2001, format: 'TV', spellings: ['0'] }] },
+  'unproven_alias_ownership')
+notVerified('[Grp] Riddle Hollow - NCOP [BD 1080p].mkv', riddle, 'unproven_alias_ownership')
+notVerified('[Grp] Foobar Kanojo (TV) - 01.mkv', foobar, 'tv_for_non_tv_target')
+notVerified('[Grp] Foobar Kanojo The Movie.mkv', target(1, 'OVA', 'Foobar Kanojo', { episodes: 1, latestAired: 1 }), 'movie_for_extra_target')
 notVerified('[Grp] Foobar Kanojo OVA - 05.mkv', foobar, 'wrong_episode')
 notVerified('[Grp] Foobar Kanojo S2 - 01.mkv', foobar, 'unproven_season_for_unsuffixed_target')
 notVerified('[Grp] Foobar Kanojo Next - 01.mkv', foobar)
-notVerified('[Grp] Zephyr Academy - 01.mkv', zephyr, 'unproven_extra_identity')
 notVerified('[Grp] Kaimon Tobira (1986) OVA [VHS].mkv', tobira, 'unproven_title_year')
-notVerified('[Grp] Riddle Hollow - NCOP [BD 1080p].mkv', riddle)
 
 // ---- selected-file chain ------------------------------------------------------------------
 const hash = 'a'.repeat(40)
 const pack = (t, name, files, selected = 0) => verifyBenchmarkTorrentManifest({ title: name, infoHash: hash, isPack: files.length > 1 }, t,
   { infoHash: hash, name, files: files.map((file) => ({ path: file, length: 500_000_000 })) }, { selectedFileIndexes: [selected] })
 const single = pack(riddle, '[Grp] Riddle Hollow Special (2001) [BD 1080p].mkv', ['[Grp] Riddle Hollow Special (2001) [BD 1080p].mkv'])
-assert.notEqual(single.verdict, 'verified')
-for (const flag of ['candidate_unproven_extra_parent_season', 'manifest_unproven_extra_parent_season', 'selected_file_unproven_extra_parent_season']) {
-  assert.ok(single.uncertainties.includes(flag), `${flag}: ${JSON.stringify(single.uncertainties)}`)
-}
-const series = pack(foobar, 'Foobar Kanojo OVA (2001)', Array.from({ length: 26 }, (_, i) =>
-  `Foobar Kanojo OVA (2001)/[Grp] Foobar Kanojo - ${String(i + 1).padStart(2, '0')} [1080p].mkv`))
-assert.notEqual(series.verdict, 'verified', 'a 26-file series under an OVA-named folder is not a 2-episode OVA')
-assert.ok(!series.uncertainties.includes('manifest_standalone_extra_episode_overrun'), 'the retired overrun flag is never emitted')
-const markerless = pack(foobar, '[Grp] Foobar Kanojo (2001) [1080p]', ['Foobar Kanojo/[Grp] Foobar Kanojo - 01 (2001).mkv', 'Foobar Kanojo/[Grp] Foobar Kanojo - 02 (2001).mkv'])
+assert.equal(single.verdict, 'verified', JSON.stringify(single.uncertainties))
+const parentRun = pack(zephyr, 'Zephyr Academy (2001)', Array.from({ length: 26 }, (_, i) =>
+  `Zephyr Academy (2001)/[Grp] Zephyr Academy - ${String(i + 1).padStart(2, '0')} [1080p].mkv`))
+assert.notEqual(parentRun.verdict, 'verified', 'the parent series\' run is not the OVA')
+assert.ok(parentRun.uncertainties.includes('selected_file_unproven_alias_ownership'))
+assert.ok(!parentRun.uncertainties.includes('manifest_standalone_extra_episode_overrun'), 'the retired overrun flag is never emitted')
+const markerless = pack(zephyr, '[Grp] Zephyr Academy (2001) [1080p]', ['Zephyr Academy/[Grp] Zephyr Academy - 01 (2001).mkv', 'Zephyr Academy/[Grp] Zephyr Academy - 02 (2001).mkv'])
 assert.notEqual(markerless.verdict, 'verified')
-assert.ok(markerless.uncertainties.includes('selected_file_extra_identity_unproven'))
+assert.ok(markerless.uncertainties.includes('selected_file_unproven_alias_ownership'))
 
 // ---- record/replay parity -----------------------------------------------------------------
 // Verification depends only on the recorded candidate, target and manifest: no process-wide

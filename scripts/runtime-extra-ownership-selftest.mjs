@@ -40,7 +40,11 @@ for(const label of ['OAD 01','OVA 01']){
   assert.equal(map(ovaManifest,ovaIntent).mappings.length,1,label)
   assert.equal(map(ovaManifest,ovaIntent,null).mappings.length,0,'label alone is not catalog ownership')
   const unboundParent={...ovaTarget};delete unboundParent.extrasParentSeasonHint
-  assert.equal(map(ovaManifest,{...ovaIntent,runtimeProof:seasonalRuntimeProofForCandidate(unboundParent,ovaCandidate)}).mappings.length,0,'parent-season ambiguity remains a veto')
+  // The exact catalog binding (hash + AniDB aid) proves the work without a parent season;
+  // unbound by the catalog, the label alone still proves nothing.
+  const unboundIntent={...ovaIntent,runtimeProof:seasonalRuntimeProofForCandidate(unboundParent,ovaCandidate)}
+  assert.equal(map(ovaManifest,unboundIntent).mappings.length,1,'catalog binding settles the parent season')
+  assert.equal(map(ovaManifest,unboundIntent,null).mappings.length,0,'unbound parent without catalog ownership')
 }
 for(const label of ['OAD 02','OVA 00','NCOP 01','NCED 01','PV 01']){
   const name=`Example Adventure - ${label}.mkv`
@@ -79,23 +83,23 @@ const mixedMap=(m=mixedManifest,i=mixedIntent,ref=mixedRef,indexes=[13])=>season
 assert.deepEqual(mixedMap().mappings,[{fileIndex:13,targetMediaId:12345,targetEpisode:1}])
 assert.equal(verifySeasonalRuntimeFileMapping(mixedProof.candidate,mixedProof.target,mixedManifest,13,
   {catalogReference:mixedRef}).verdict,'verified')
-assert.equal(mixedMap(mixedManifest,mixedIntent,null).mappings.length,0)
+// The primary ONA owns its own name: no catalog row is needed for its numbered file.
+assert.equal(mixedMap(mixedManifest,mixedIntent,null).mappings.length,1)
 assert.equal(mixedMap(mixedManifest,mixedIntent,makeRef(456)).mappings.length,0)
 assert.equal(mixedMap(mixedManifest,mixedIntent,mixedRef,[0]).mappings.length,0)
-for(const relatedTitles of [[],
-  [{...mixedTarget.relatedTitles[0],relationType:'PARENT'}],
-  [{...mixedTarget.relatedTitles[0],format:'TV'}],
-  [{...mixedTarget.relatedTitles[0],episodes:3}],
-  [{...mixedTarget.relatedTitles[0],titles:['Example Adventure Specials','Example Adventure Episode 13']}],
-  [...mixedTarget.relatedTitles,{id:12344,relationType:'PREQUEL',format:'TV',titles:['Example Adventure TV']}]
-])assert.equal(mixedMap(mixedManifest,{...mixedIntent,runtimeProof:seasonalRuntimeProofForCandidate(
-  {...mixedTarget,relatedTitles},mixedCandidate)}).mappings.length,0,'relation evidence must identify exactly this special')
-assert.equal(mixedMap({...mixedManifest,files:[...mixedFiles,mixedFiles[13]]}).mappings.length,0)
+// Relations matter only when another work answers to the same name: a series named
+// `Example Adventure (TV)` could hold episode 1, so only the exact catalog binding settles it.
+const withRelations=(relatedTitles)=>({...mixedIntent,runtimeProof:seasonalRuntimeProofForCandidate({...mixedTarget,relatedTitles},mixedCandidate)})
+for(const relatedTitles of [[],[{...mixedTarget.relatedTitles[0],format:'TV'}],[{...mixedTarget.relatedTitles[0],episodes:3}]])
+  assert.equal(mixedMap(mixedManifest,withRelations(relatedTitles),null).mappings.length,1,'differently named relations do not compete')
+const namesake=withRelations([...mixedTarget.relatedTitles,{id:12344,relationType:'PREQUEL',format:'TV',titles:['Example Adventure TV']}])
+assert.equal(mixedMap(mixedManifest,namesake,null).mappings.length,0,'a namesake series could hold episode 1')
+assert.equal(mixedMap(mixedManifest,namesake).mappings.length,1,'the exact catalog binding settles a primary work')
+assert.equal(mixedMap({...mixedManifest,files:[...mixedFiles,mixedFiles[13]]}).mappings.length,0,'an unselected duplicate still vetoes')
 assert.equal(mixedMap({...mixedManifest,files:mixedFiles.slice(1)}).mappings.length,0)
+// Another work's file elsewhere in the pack does not rename this work's own numbered file.
 assert.equal(mixedMap({...mixedManifest,files:mixedFiles.map((file,index)=>index===0
-  ? {...file,path:'Other Adventure/Other Adventure - 14.mkv'}:file)}).mappings.length,0)
-assert.equal(mixedMap(mixedManifest,{...mixedIntent,runtimeProof:seasonalRuntimeProofForCandidate(
-  {...mixedTarget,format:'OVA'},mixedCandidate)}).mappings.length,0,'OVA parent-derived targets remain separate')
+  ? {...file,path:'Other Adventure/Other Adventure - 14.mkv'}:file)}).mappings.length,1)
 const laterTvTarget={...target,format:'OVA',episodes:1,year:1991,
   relatedTitles:[{id:12346,relationType:'ALTERNATIVE',format:'TV',episodes:12,year:2024,
     titles:['Example Adventure TV']} ]}
@@ -103,6 +107,6 @@ const laterTvCandidate={...candidate,date:'2024-04-09T00:00:00Z'}
 const laterTvProof=seasonalRuntimeProofForCandidate(laterTvTarget,laterTvCandidate)
 assert.equal(laterTvProof.candidate.date,'2024-04-09T00:00:00.000Z')
 assert.ok(verifySeasonalRuntimeFileMapping(laterTvProof.candidate,laterTvProof.target,manifest,0,
-  {catalogReference:makeRef()}).uncertainties.includes('selected_file_related_series_identity_unproven'),
+  {catalogReference:makeRef()}).uncertainties.includes('selected_file_unproven_alias_ownership'),
   'a release from the related TV premiere year cannot own the original OVA episode')
 console.log('Runtime extra ownership tests passed: explicit catalog-bound file, missing/conflicting reference, wrong hash/target/episode/year/work, duplicates, extras, unsafe files and array hash binding')

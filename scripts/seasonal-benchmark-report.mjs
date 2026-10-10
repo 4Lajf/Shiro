@@ -21,7 +21,8 @@ import { loadBenchmarkSubset, pathInsideDirectory } from './benchmark-scope.mjs'
 import { targetedScopeIssues, assertTargetedProbeIds, parseJsonBytes } from './benchmark-targeted-scope.mjs'
 import { streamedFileSeal } from './benchmark-streaming-io.mjs'
 import {
-  strongNormalizedAliasKey,
+  aliasOwnershipIndex,
+  aliasOwnersFor,
   verifyBenchmarkAccepts,
   verifyBenchmarkCandidate,
   verifyBenchmarkTorrentManifest,
@@ -148,7 +149,7 @@ const root = path.resolve(here, '..')
 // has useful diagnostic rows, but it did not execute the production AutoGrab cascade and it
 // cannot substantiate a claim about what the app would actually enqueue.
 const BENCHMARK_SCOPE = 'episode_one_catalog_stress_replay_v1'
-const TARGET_BUILDER_VERSION = 'audit-target-v14'
+const TARGET_BUILDER_VERSION = 'audit-target-v15'
 const TARGET_EVIDENCE_VERSION = 'benchmark-target-evidence-v9'
 const LIBRARY_SCHEMA_VERSION = 'audit-library-v4-certified-mal-universe'
 const TOP_MAL_LIBRARY_SCHEMA_VERSION = 'audit-library-v6-certified-mal-universe'
@@ -701,44 +702,6 @@ function rankBand (rank) {
   return '1001+'
 }
 
-/** Rebuild the verifier-capable alias set directly from the frozen library bytes. */
-function frozenLibraryAliasKeys (entry) {
-  const aliases = [
-    entry?.title?.romaji,
-    entry?.title?.english,
-    entry?.title?.userPreferred,
-    ...(Array.isArray(entry?.synonyms) ? entry.synonyms : [])
-  ]
-  const keys = []
-  for (const alias of aliases) {
-    keys.push(strongNormalizedAliasKey(alias))
-  }
-  return [...new Set(keys.filter(Boolean))].sort()
-}
-
-/** Independent corpus replay of the producer's strong-alias ownership projection. */
-function collidedAliasKeysByMediaId (libraryEntries) {
-  const ownersByAlias = new Map()
-  for (const entry of Array.isArray(libraryEntries) ? libraryEntries : []) {
-    const id = Number(entry?.id)
-    if (!Number.isSafeInteger(id) || id <= 0) continue
-    for (const key of frozenLibraryAliasKeys(entry)) {
-      const owners = ownersByAlias.get(key) || new Set()
-      owners.add(id)
-      ownersByAlias.set(key, owners)
-    }
-  }
-  const collisionsById = new Map()
-  for (const entry of Array.isArray(libraryEntries) ? libraryEntries : []) {
-    const id = Number(entry?.id)
-    if (!Number.isSafeInteger(id) || id <= 0 || collisionsById.has(id)) continue
-    collisionsById.set(id, frozenLibraryAliasKeys(entry)
-      .filter((key) => (ownersByAlias.get(key)?.size || 0) > 1)
-      .sort())
-  }
-  return collisionsById
-}
-
 const reportStartedAt = Date.now()
 let reportProgressAt = 0
 function reportProgress (phase, details = {}, force = false) {
@@ -793,7 +756,9 @@ const reportEntries = entries.filter(entry => (!reportIds || reportIds.has(Numbe
 const reportEntryIds = new Set(reportEntries.map(entry => Number(entry.id)))
 if (reportIds && [...reportIds].some(id => !entries.some(entry => Number(entry.id) === id))) throw new Error('report_id_outside_library')
 if (!entries.length) throw new Error(`library has no entries: ${libraryPath}`)
-const collidedAliasesById = collidedAliasKeysByMediaId(entries)
+// The producer's alias-ownership ledger, replayed from the frozen library bytes (AniList
+// titles, as the probe builds it).
+const aliasOwnership = aliasOwnershipIndex(entries)
 const librarySha256 = sha256File(libraryPath)
 const invalidLibraryEntries = entries
   .map((entry, index) => ({ entry, index }))
@@ -3791,7 +3756,7 @@ function aniZipTargetMappingFetchIssues (receipt, mappings, expectedAnilistId, {
  */
 function replayTargetEvidence (target, libraryEntry = null, {
   shortTitleYearsSource = null,
-  expectedCollidedAliasKeys = []
+  aliasOwnership = null
 } = {}) {
   const evidence = target?.targetEvidence
   if (!evidence || typeof evidence !== 'object' || Array.isArray(evidence)) {
@@ -3820,15 +3785,16 @@ function replayTargetEvidence (target, libraryEntry = null, {
   if (libraryEntry && !sameJson(corpusMediaIdentity(media), corpusMediaIdentity(libraryEntry))) {
     add('identity', 'target_media_evidence_not_from_frozen_library_entry')
   }
-  if (!sameJson(evidence.collidedAliasKeys, expectedCollidedAliasKeys)) {
-    add('identity', 'target_evidence_collided_alias_keys_mismatch')
-  }
   const episode = Number(evidence.requestedEpisode)
   if (!Number.isFinite(episode) || episode < 1) {
     add('malformed', 'target_evidence_episode_invalid')
     return { kinds, issues }
   }
   const mappings = evidence.aniZipMapping == null ? null : evidence.aniZipMapping
+  const expectedAliasOwners = aliasOwnersFor(media.id, rawSearchTitlesFromEvidence(media, mappings), aliasOwnership)
+  if (!sameJson(evidence.aliasOwners, expectedAliasOwners)) {
+    add('identity', 'target_evidence_alias_owners_mismatch')
+  }
   const parentMappings = evidence.parentAniZipMapping == null ? null : evidence.parentAniZipMapping
   if ((mappings != null && (typeof mappings !== 'object' || Array.isArray(mappings))) ||
       (parentMappings != null && (typeof parentMappings !== 'object' || Array.isArray(parentMappings)))) {
@@ -3947,7 +3913,7 @@ function replayTargetEvidence (target, libraryEntry = null, {
     const expected = {
       anilistId: Number(media.id),
       idMal: Number.isSafeInteger(media.idMal) && media.idMal > 0 ? media.idMal : null,
-      collidedAliasKeys: expectedCollidedAliasKeys.slice(),
+      aliasOwners: expectedAliasOwners,
       displayTitle: String(media.title?.romaji || media.title?.english || media.id),
       title: String(media.title?.romaji || '') || null,
       english: String(media.title?.english || '') || null,
@@ -4021,7 +3987,7 @@ function replayTargetEvidence (target, libraryEntry = null, {
     const sameArray = (field) => Array.isArray(target?.[field]) && sameJson(target[field], expected[field])
     const sameString = (field) => String(target?.[field] || '') === String(expected[field] || '')
     const sameBoolean = (field) => Boolean(target?.[field]) === Boolean(expected[field])
-    const identityFields = ['collidedAliasKeys', 'rawSearchTitles', 'titles', 'mappingTitles', 'searchPriority', 'searchQueries', 'nativeTitles', 'relatedTitles']
+    const identityFields = ['aliasOwners', 'rawSearchTitles', 'titles', 'mappingTitles', 'searchPriority', 'searchQueries', 'nativeTitles', 'relatedTitles']
     for (const field of identityFields) if (!sameArray(field)) add('identity', `target_${field}_mismatch`)
     for (const field of ['anilistId', 'episodes', 'nextEpisode', 'latestAired', 'progress', 'year', 'duration', 'behind', 'airingEvaluatedAt', 'rankingNow', 'evaluationYear', 'airedAt']) {
       if (!sameNumber(field)) add('identity', `target_${field}_mismatch`)
@@ -5131,7 +5097,7 @@ for (const entry of reportEntries) {
     shortTitleYearsSource: args.requireCurrentSource
       ? currentSourceProvenance.manifest?.sources?.shortTitleYears || null
       : null,
-    expectedCollidedAliasKeys: collidedAliasesById.get(id) || []
+    aliasOwnership
   }) : null
   if (!target) summary.integrity.missingTargetSnapshotIds.push(id)
   else if (Number(target.anilistId) !== id || Number(target.nextEpisode) !== Number(row.episode)) {

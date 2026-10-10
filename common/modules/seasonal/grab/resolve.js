@@ -696,10 +696,12 @@ function namedRelatedSibling (releaseTitle, target) {
  * title is indeterminate: it might be the target or the related entry. Accept it only when the
  * release also literally names an alias unique to this target. This is intentionally exact
  * fold identity; a longer target alias is the positive fact that resolves the ambiguity.
+ * A related entry with fewer episodes than the release states cannot be what it names.
  */
-function releaseOnlyNamesSharedRelatedAlias (releaseTitle, target) {
+function releaseOnlyNamesSharedRelatedAlias (releaseTitle, target, episode = null) {
   const relationKeys = new Set()
   for (const relation of Array.isArray(target?.relatedTitles) ? target.relatedTitles : []) {
+    if (Number(relation?.episodes) > 0 && Number.isFinite(episode) && episode > Number(relation.episodes)) continue
     for (const title of Array.isArray(relation?.titles) ? relation.titles : []) {
       const key = foldAlnum(title)
       if (key.length >= 6) relationKeys.add(key)
@@ -1292,7 +1294,8 @@ async function resolveReleaseToTargetUncached (parsed, target, opts = {}) {
   // A release that carries only a literal alias shared with a relation cannot be credited to
   // either entry. The source title matcher is deliberately broad for discovery; AutoGrab must
   // wait for a target-specific spelling rather than silently assigning a parent/sibling file.
-  if (titleOk && !extrasMatched && !seadex && releaseOnlyNamesSharedRelatedAlias(fileName || rawTitle, target)) {
+  if (titleOk && !extrasMatched && !seadex &&
+      releaseOnlyNamesSharedRelatedAlias(fileName || rawTitle, target, parseEpisodeField(parsed.episodeNumber).single)) {
     return { ok: false, reason: 'shared_relation_alias' }
   }
 

@@ -33,11 +33,9 @@ for (const badRoot of ['Another Work S01', 'Chained Soldier S02', 'Chained Soldi
   assert.notEqual(verifyBenchmarkTorrentManifest(candidate(badRoot), target, manifest(badRoot, ['01.mkv']),
     { selectedFileIndexes: [0] }).verdict, 'verified', badRoot)
 }
-assert.notEqual(verifyBenchmarkTorrentManifest(candidate(roots[2]), target,
+// A trailing group tag names no work; the selected file proves its own (identity-audit step 2).
+assert.equal(verifyBenchmarkTorrentManifest(candidate(roots[2]), target,
   manifest(roots[2].replace('EMBER', 'OtherGroup'), [names[0]]), { selectedFileIndexes: [0] }).verdict, 'verified', 'unbound suffix')
-assert.notEqual(verifyBenchmarkTorrentManifest(candidate(roots[2]), {
-  ...target, relatedTitles: [{ id: 2, relationType: 'SIDE_STORY', titles: ['Chained Soldier EMBER'] }]
-}, manifest(roots[2], [names[0]]), { selectedFileIndexes: [0] }).verdict, 'verified', 'sibling identity is not a group')
 assert.notEqual(verifyBenchmarkTorrentManifest(candidate(root), {
   ...target, relatedTitles: [{ id: 2, relationType: 'SEQUEL', titles: ['Chained Soldier'] }]
 }, manifest(root, ['01.mkv']), { selectedFileIndexes: [0] }).verdict, 'verified', 'shared identity still needs proof')

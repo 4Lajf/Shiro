@@ -17,7 +17,8 @@ const candidate = { title: '[MTBB] Your Name. (Dual Audio) (BD 1080p) | Kimi no 
   infoHash: hash, guid: 'https://nyaa.si/view/1426521' }
 const target = { anilistId: 21519, idMal: 32281, nextEpisode: 1, episodes: 1, latestAired: 1,
   format: 'MOVIE', year: 2016, titles: ['Kimi no Na wa.', 'Your Name.'], rawSearchTitles: ['Kimi no Na wa.', 'Your Name.'],
-  collidedAliasKeys: ['kiminonawa', 'yourname'], relatedTitles: [{ id: 97962,
+  aliasOwners: ['kiminonawa', 'yourname'].map(base => ({ key: `${base}|1|1`, id: 97962, episodes: 1, year: 2016, format: 'SPECIAL', spellings: ['0'] })),
+  relatedTitles: [{ id: 97962,
     titles: ['Suntory Minami Alps no Tennen Mizu', 'Kimi no Na wa.', 'Your Name.'] }] }
 const manifest = { infoHash: hash, name: '[MTBB] Kimi no Na wa. (2016) v2 [97681524].mkv', files: [
   { path: '[MTBB] Kimi no Na wa. (2016) v2 [97681524].mkv', length: 4506431742 }
@@ -148,7 +149,7 @@ for (const format of ['ONA', 'OVA']) {
     assert.notEqual(verifyBenchmarkTorrentManifest(candidate, episodicTarget, altered,
       { selectedFileIndexes: [0], catalogReference: sourceReceipt }).verdict, 'verified', `${format}: ${path}`)
   }
-  assert.deepEqual(catalogReferenceTarget(sourceReceipt, candidate, episodicTarget, manifest).target.collidedAliasKeys, [])
+  assert.deepEqual(catalogReferenceTarget(sourceReceipt, candidate, episodicTarget, manifest).target.aliasOwners, [])
   for (const invalid of [
     { ...sourceReceipt, url: sourceReceipt.url.replace('animetosho.net', 'evil.test') },
     { ...sourceReceipt, json: JSON.stringify({ info_hash: 'b'.repeat(40), anidb_aid: 239 }) },
@@ -266,16 +267,18 @@ const ovaSelect = (changedTarget = ovaTarget, changedManifest = ovaManifest,
 assert.deepEqual(ovaSelect().selectedFileIndexes, [0])
 assert.equal(verifyBenchmarkTorrentManifest({ title: ovaTitle, infoHash: ovaHash }, ovaTarget,
   ovaManifest, { ...ovaSelect(), catalogReference: ovaReceipt }).verdict, 'verified')
-assert.deepEqual(ovaSelect(ovaTarget, ovaManifest, null).selectedFileIndexes, [])
+// Unbound, the name nobody else answers to proves it too; another work answering to it does not.
+assert.deepEqual(ovaSelect(ovaTarget, ovaManifest, null).selectedFileIndexes, [0])
+assert.deepEqual(ovaSelect({ ...ovaTarget, aliasOwners: [{ key: 'junkboy|1|1', id: 3890, episodes: 1, year: 1987, format: 'MOVIE', spellings: ['0'] }] },
+  ovaManifest, null).selectedFileIndexes, [])
 assert.deepEqual(ovaSelect(ovaTarget, ovaManifest, { ...ovaReceipt,
   json: JSON.stringify({ info_hash: ovaHash, anidb_aid: 4321 }) }).selectedFileIndexes, [])
 assert.deepEqual(ovaSelect(ovaTarget, { ...ovaManifest,
   files: [...ovaManifest.files, { path: 'Opaque.mkv', length: 1000 }] }).selectedFileIndexes, [])
 assert.deepEqual(ovaSelect(ovaTarget, { ...ovaManifest,
   files: [{ path: 'Other Work.mkv', length: 1000 }] }).selectedFileIndexes, [])
-// Any one-episode entry takes its only video once the oracle proves it; unbound it stays unproven.
+// Any entry takes a torrent's only video once the oracle proves it.
 assert.deepEqual(ovaSelect({ ...ovaTarget, format: 'TV' }).selectedFileIndexes, [0])
-assert.deepEqual(ovaSelect({ ...ovaTarget, format: 'TV' }, ovaManifest, null).selectedFileIndexes, [])
 assert.deepEqual(ovaSelect({ ...ovaTarget, format: 'TV', episodes: 2 }).selectedFileIndexes, [])
 const ovaCandidate = { title: ovaTitle, infoHash: ovaHash }
 const ovaProof = seasonalRuntimeProofForCandidate(ovaTarget, ovaCandidate)

@@ -1,13 +1,16 @@
-// Identity checks measured against hash-confirmed releases (strict-title-v22 / strict-file-v29 /
-// audit-target-v14). Each accepting rule is paired with the negative it must keep refusing.
+// Identity checks measured against hash-confirmed releases (step 1: strict-title-v22 /
+// strict-file-v29 / audit-target-v14; carried into strict-title-v23 / strict-file-v30 /
+// audit-target-v15, where alias ownership replaced the season-doubt and work-context
+// families; see aliasOwnership.selftest.mjs). Each accepting rule is paired with the negative
+// it must keep refusing.
 //   node --import ./scripts/shiru-node-hooks.mjs --experimental-default-type=module common/modules/seasonal/grab/identityAudit.selftest.mjs
 import assert from 'node:assert/strict'
 import { verifyBenchmarkCandidate, verifyBenchmarkTorrentManifest, BENCHMARK_VERIFIER_VERSION, BENCHMARK_FILE_VERIFIER_VERSION } from './benchmarkVerifier.js'
 import { seasonalManifestDeliverySelection } from './deliveryPlan.js'
 import { allowedSearchEpisodes, ownEpisodeRenumbering, resolveSeasonHint } from './episodeMapping.js'
 
-assert.equal(BENCHMARK_VERIFIER_VERSION, 'strict-title-v22')
-assert.equal(BENCHMARK_FILE_VERIFIER_VERSION, 'strict-file-v29')
+assert.equal(BENCHMARK_VERIFIER_VERSION, 'strict-title-v23')
+assert.equal(BENCHMARK_FILE_VERIFIER_VERSION, 'strict-file-v30')
 
 const hash = '0123456789abcdef0123456789abcdef01234567'
 const tv = { anilistId: 1, rawSearchTitles: ['Example Saga'], titles: ['Example Saga'], format: 'TV',
@@ -47,7 +50,8 @@ const manifestProof = (title, target, manifest) => verifyBenchmarkTorrentManifes
   assert.deepEqual(allowedSearchEpisodes(asked), [13], 'episode 12 is never offered for episode 13')
 }
 
-// A single-file torrent's name is its file name, not a folder naming another work.
+// A single-file torrent's name is its file name; the package name of a multi-file torrent is
+// a pack line, and only a folder inside it naming another kind of work vetoes the file.
 {
   for (const file of ['[Grp] Example Saga 03.mkv', 'Example Saga - S01E03 - 720p WEB x264 -Grp (CR).mkv']) {
     const proof = manifestProof(file, tv, { infoHash: hash, name: file, files: [{ path: file, length: 7e8 }] })
@@ -55,34 +59,32 @@ const manifestProof = (title, target, manifest) => verifyBenchmarkTorrentManifes
   }
   const file = '[Grp] Example Saga - 03 [1080p].mkv'
   const folder = '[Grp] Example Saga - Other Work'
-  const proof = manifestProof(file, tv, { infoHash: hash, name: folder, files: [{ path: `${folder}/${file}`, length: 7e8 }] })
-  assert.ok(proof.uncertainties.includes('manifest_unproven_work_context_identity'), 'a folder still names its work')
+  assert.equal(manifestProof(file, tv, { infoHash: hash, name: folder, files: [{ path: `${folder}/${file}`, length: 7e8 }] }).verdict,
+    'verified', 'a package name no work answers to is not a veto')
+  const inside = verifyBenchmarkTorrentManifest({ title: folder, infoHash: hash }, tv,
+    { infoHash: hash, name: folder, files: [{ path: `${folder}/OVA/${file}`, length: 7e8 }] }, { selectedFileIndexes: [0] })
+  assert.ok(inside.conflicts.includes('selected_file_work_kind_in_path'), 'an OVA folder inside the torrent holds the OVA')
 }
 
-// A release silent about its season is in doubt only when another entry can own the name.
+// A release silent about its season is in doubt only when another work that could hold the
+// episode answers to the name.
 {
   const det = { anilistId: 3, rawSearchTitles: ['Example Detective'], titles: ['Example Detective'], format: 'TV',
     seasonHint: 4, nextEpisode: 850, latestAired: 900, year: 1996,
     relatedTitles: [{ id: 4, relationType: 'SIDE_STORY', format: 'MOVIE', titles: ['Example Detective: The Last Wizard'] }] }
   const line = '[Grp] Example Detective - 850 [720p].mkv'
   assert.equal(listing(line, det).verdict, 'verified')
-  const missing = (target) => listing(line, target).uncertainties.includes('unproven_missing_release_season')
-  assert.ok(missing({ ...det, relatedTitles: [...det.relatedTitles,
-    { id: 5, relationType: 'SEQUEL', format: 'TV', titles: ['Example Detective Season 2'] }] }), 'a sibling owns the bare name')
-  assert.ok(missing({ ...det, collidedAliasKeys: ['exampledetective'] }), 'the library alias ledger records a collision')
-  assert.ok(missing({ ...det, relatedTitles: [] }), 'no relation data proves nothing for a later season')
-  // Only the primary title, and only the entry's own episode number, settle the season.
-  const arcs = { ...det, nextEpisode: 1, rawSearchTitles: ['Example Detective', 'Example Detective: Night Arc'],
-    titles: ['Example Detective', 'Example Detective: Night Arc'] }
-  assert.ok(listing('[Grp] Example Detective - Night Arc - 01 [720p].mkv', arcs).uncertainties.includes('unproven_missing_release_season'),
-    'a synonym can name a cour numbered from its own 01')
-  assert.ok(listing(line, { ...det, nextEpisode: 1, absoluteEpisode: 850 }).uncertainties.includes('unproven_missing_release_season'),
-    'an absolute alternative could be a local episode')
+  const owned = (target) => listing(line, target).uncertainties.includes('unproven_alias_ownership')
+  assert.ok(owned({ ...det, aliasOwners: [{ key: 'exampledetective|1|1', id: 7, episodes: null, year: 2020, format: 'TV', spellings: ['0'] }] }),
+    'the library ledger records another work of the name')
+  assert.ok(!owned({ ...det, aliasOwners: [{ key: 'exampledetective|1|1', id: 7, episodes: 24, year: 2020, format: 'TV', spellings: ['0'] }] }),
+    'an owner with 24 episodes cannot hold 850')
   const rain = { ...det, nextEpisode: 1, title: 'Example Detective: Rain Arc', rawSearchTitles: ['Example Detective: Rain Arc', 'Example Detective'],
     titles: ['Example Detective: Rain Arc', 'Example Detective'],
     relatedTitles: [{ id: 6, relationType: 'PREQUEL', format: 'TV', titles: ['Example Detective: Train Arc'] }] }
-  assert.ok(listing('[Grp] Example Detective - 01 [720p].mkv', rain).uncertainties.includes('unproven_missing_release_season'),
-    'a franchise head another arc starts with')
+  assert.ok(listing('[Grp] Example Detective - 01 [720p].mkv', rain).uncertainties.includes('unproven_alias_ownership'),
+    'a franchise head the prequel\'s name starts with')
+  assert.equal(listing('[Grp] Example Detective - Rain Arc - 01 [720p].mkv', rain).verdict, 'verified', 'the arc\'s own name')
 }
 
 // A one-episode entry whose torrent holds one video selects it; a pack still needs a match.
@@ -124,4 +126,4 @@ const manifestProof = (title, target, manifest) => verifyBenchmarkTorrentManifes
     'another name does not contradict it')
 }
 
-console.log('identity audit selftests passed: CRC32, own-count renumbering, single-file context, season ambiguity, one-video extras, TVDB season contradiction')
+console.log('identity audit selftests passed: CRC32, own-count renumbering, single-file context, alias ownership, one-video extras, TVDB season contradiction')

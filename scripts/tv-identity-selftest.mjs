@@ -108,8 +108,12 @@ for (const [name, release, overrides, expected] of [
     { relatedTitles: [{ id: 2, titles: ['Example Chronicle Dual Audio'] }] }, false],
   ['known bilingual alias list', '[Group] Example Chronicle S01 (Example Chronicle | 例物語)',
     { nativeTitles: ['例物語'] }, true],
-  ['unknown bilingual title remains unproven', '[Group] Example Chronicle S01 (Example Chronicle | 別物語)',
-    { nativeTitles: ['例物語'] }, false]
+  // Bracketed text names another work only when a known work answers to it.
+  ['unknown bilingual title is not another work', '[Group] Example Chronicle S01 (Example Chronicle | 別物語)',
+    { nativeTitles: ['例物語'] }, true],
+  ['unknown bracketed title is not another work', '[Group] Example Chronicle S01 (Example Chronicle | Another Story)', {}, true],
+  ['related work owning the bracketed title remains material', '[Group] Example Chronicle S01 (Example Chronicle | Another Story)',
+    { relatedTitles: [{ id: 2, titles: ['Another Story'] }] }, false]
 ]) {
   const wanted = { ...target, ...overrides }
   const candidate = { title: release, infoHash: hash, isPack: true }
@@ -119,7 +123,8 @@ for (const [name, release, overrides, expected] of [
 }
 for (const [name, rootGroup, fileGroup, relatedTitles, expected] of [
   ['trailing group agrees with immutable root and filename', 'Group', 'Group', [], true],
-  ['unbound trailing group remains unproven', 'Other', 'Group', [], false],
+  // A release group's tag is not identity: root and file disagreeing on it prove nothing.
+  ['disagreeing trailing groups are not identity', 'Other', 'Group', [], true],
   ['trailing known sibling remains identity', 'Tomorrow', 'Tomorrow', [{ id: 2, titles: ['Example Chronicle Tomorrow'] }], false]
 ]) {
   const wanted = { ...target, relatedTitles }
@@ -142,7 +147,10 @@ for (const [name, rootGroup, fileGroup, relatedTitles, expected] of [
   const proof = (input = manifest, catalog = reference, override = {}) => verifyBenchmarkTorrentManifest(candidate,
     { ...wanted, ...override }, input, { selectedFileIndexes: [0], catalogReference: catalog })
   check('catalog-bound own part resolves missing listing season', true, proof().verdict === 'verified')
-  check('own part without catalog binding remains unproven', false, proof(manifest, null).verdict === 'verified')
+  // The exact own title states its part; the prequel's name states part 1.
+  check('own part title proves itself without catalog binding', true, proof(manifest, null).verdict === 'verified')
+  check('prequel name cannot borrow the own part', false, proof({ ...manifest,
+    files: [{ path: `${ownTitle}/[Group] Example Chronicle: The Final Season - 01.mkv`, length: 500000000 }] }, null).verdict === 'verified')
   check('own part cannot borrow wrong catalog work', false, proof(manifest,
     { ...reference, json: JSON.stringify({ info_hash: hash, anidb_aid: 99 }) }).verdict === 'verified')
   for (const file of [`${ownTitle}/[Group] ${ownTitle} - 02.mkv`, 'Example Chronicle - 01.mkv',
