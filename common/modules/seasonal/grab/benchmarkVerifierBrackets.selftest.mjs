@@ -30,7 +30,7 @@ const flagged = (value, target = tv, message = value) => {
 const rejected = (value, target = tv, message = value) => assert.notEqual(title(value, target).verdict, 'verified', message)
 
 assert.equal(BENCHMARK_VERIFIER_VERSION, 'strict-title-v21')
-assert.equal(BENCHMARK_FILE_VERIFIER_VERSION, 'strict-file-v27')
+assert.equal(BENCHMARK_FILE_VERIFIER_VERSION, 'strict-file-v28')
 
 // 1. Release-copy vocabulary: language/subtitle, censorship, remaster, cadence, encodes.
 const copyTags = ['Engsub', 'EngSub', 'EngSubs', 'Eng Softsubs', 'Soft Eng Subs', 'Sub only', 'Subs Only', 'SOFTSUBS ENG',

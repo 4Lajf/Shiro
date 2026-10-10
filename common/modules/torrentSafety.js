@@ -28,25 +28,24 @@ export const DANGEROUS_TORRENT_EXTENSIONS = Object.freeze([
 const EXT_SET = new Set(DANGEROUS_TORRENT_EXTENSIONS)
 
 /**
- * Double-extension / embedded executable tricks: video.exe.mkv, name.scr.avi, etc.
- * Keep in sync with high-risk executable / script extensions above.
- */
-const EMBEDDED_DANGEROUS_RE = /\.(exe|scr|bat|cmd|ps1|vbs|vbe|msi|msp|mst|msu|com|pif|cpl|dll|sys|drv|ocx|jar|apk|hta|lnk|chm|msix|appx|cab|deb|rpm|dmg|pkg|js|html|htm|php|asp|aspx|jsp|img|vhd|vhdx)(\.|$)/i
-
-/**
+ * Only the final extension decides what the OS does with a file, so only it is judged.
+ * Windows drops trailing dots and spaces from a name, which makes `x.exe.` and `x.exe `
+ * run as `.exe`; strip them first. An executable extension *inside* a name
+ * (`payload.exe.mkv`, `...Targeted.by.a.CPL.Kunoichi...mkv`, `show_site.com.mkv`) opens
+ * as its final type; blocking it rejected 258 legitimate video files in the Anime Tosho
+ * archive (2026-10-10) while every disguised executable found there (`.mkv.scr`,
+ * `.mkv.exe`, `.mkv.lnk`, `.mkv.vbs`) ends in the dangerous extension and stays blocked.
+ *
  * @param {string} fileName
  * @returns {boolean}
  */
 export function isDangerousTorrentFileName (fileName) {
   const raw = String(fileName || '').trim()
   if (!raw) return false
-  const base = raw.split(/[/\\]/).pop() || raw
-  const lower = base.toLowerCase()
-  if (EMBEDDED_DANGEROUS_RE.test(lower)) return true
-  const dot = lower.lastIndexOf('.')
-  if (dot < 0 || dot === lower.length - 1) return false
-  const ext = lower.slice(dot + 1)
-  return EXT_SET.has(ext)
+  const base = (raw.split(/[\x2f\x5c]/).pop() || raw).replace(/[.\s]+$/u, '').toLowerCase()
+  const dot = base.lastIndexOf('.')
+  if (dot < 0 || dot === base.length - 1) return false
+  return EXT_SET.has(base.slice(dot + 1))
 }
 
 /**

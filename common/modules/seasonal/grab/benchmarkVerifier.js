@@ -54,7 +54,7 @@ function bindNativeIdentity (originalTarget, resolvedTarget = originalTarget) {
 
 export const BENCHMARK_VERIFIER_VERSION = 'strict-title-v21'
 /** Proof derived from the immutable `info` dictionary and its actual file list. */
-export const BENCHMARK_FILE_VERIFIER_VERSION = 'strict-file-v27'
+export const BENCHMARK_FILE_VERIFIER_VERSION = 'strict-file-v28'
 /** Raw `.torrent` evidence is retained so reports can re-derive the saved file manifest. */
 export const BENCHMARK_TORRENT_EVIDENCE_VERSION = 'torrent-evidence-v1'
 

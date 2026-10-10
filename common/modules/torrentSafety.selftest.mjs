@@ -15,7 +15,17 @@ assert.equal(isDangerousTorrentFileName('Show.iso'), false)
 assert.equal(isDangerousTorrentFileName('malware.exe'), true)
 assert.equal(isDangerousTorrentFileName('folder/setup.MSI'), true)
 assert.equal(isDangerousTorrentFileName('clip.mkv.exe'), true)
-assert.equal(isDangerousTorrentFileName('payload.exe.mkv'), true)
+// An executable extension inside the name is not executable: the OS opens the final type.
+// Real archive names that the old embedded-extension rule wrongly blocked:
+assert.equal(isDangerousTorrentFileName('payload.exe.mkv'), false)
+assert.equal(isDangerousTorrentFileName('Somehow.I.was.Targeted.by.a.CPL.Kunoichi.1080p.HIDIVE.WEB-DL.AAC2.0.H.264-VARYG.mkv'), false)
+assert.equal(isDangerousTorrentFileName('Samurai.Legend.S01E06.The.Unexpected.Mr..Bat.1080p.AMZN.WEB-DL.mkv'), false)
+assert.equal(isDangerousTorrentFileName('one_piece_518_animeout.com.mkv'), false)
+// Disguised executables found in the archive end in the dangerous extension and stay blocked.
+for (const name of ['Re Zero - 45 (1080p) [0BD72208].mkv.scr', 'Show - 03 [360p].mkv.exe', 'Show - 12 [720p].mkv.lnk',
+  'Show - 11 [720p].mkv.vbs', 'Show - 298 [480p].mkv                          .exe', 'Wing01Patch.bat']) {
+  assert.equal(isDangerousTorrentFileName(name), true, name)
+}
 assert.equal(isDangerousTorrentFileName('run.bat'), true)
 assert.equal(isDangerousTorrentFileName('hook.js'), true)
 assert.equal(isDangerousTorrentFileName('readme.html'), true)
