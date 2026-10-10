@@ -18,6 +18,7 @@ import {
   resolveSeasonHint,
   resolveTvSlotEpisodeForTarget
 } from './episodeMapping.js'
+import { oversizeIdentityFromMedia } from './pick.js'
 import Debug from 'debug'
 
 const debug = Debug('ui:seasonal:workQueue')
@@ -215,6 +216,10 @@ export async function buildGrabWorkQueue (opts = {}) {
       || searchPriority[0]
       || String(media.id)
     const behind = Math.max(0, latestAired - progress)
+    // The catalog's literal titles, read only by the oversized tier's identity gate
+    // (`oversizeListingVerified`): the expanded `titles` hold parent-series search stems
+    // that cannot prove a larger-than-asked download is this entry.
+    const oversizeIdentity = oversizeIdentityFromMedia(media, mappings)
 
     for (const nextEpisode of episodes) {
       const mappedEpisode = mappedEpisodeFromMappings(mappings, nextEpisode)
@@ -302,6 +307,7 @@ export async function buildGrabWorkQueue (opts = {}) {
         airedAt: episodeAiredAt(media, nextEpisode) ?? undefined,
         nativeTitles: nativeTitlesFor(media, mappings),
         relatedTitles: relatedTitleEvidence(media),
+        oversizeIdentity,
         mediaIsAdult: !!media.isAdult,
         mediaGenres: Array.isArray(media.genres) ? media.genres.slice() : undefined,
         listStatus: listStatus || undefined,

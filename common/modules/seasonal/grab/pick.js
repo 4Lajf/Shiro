@@ -100,15 +100,81 @@ export const AUTOGRAB_MIN_SEEDERS = 6
  * no oversized row has it, the result is the strict `over_size_band` refusal. Because every
  * row in the tier is verified, the health override only ever chooses between verified rows.
  *
+ * The verifier proves identity from the catalog's literal titles (`rawSearchTitles`, `title`,
+ * `english`). Without them it falls back to the expanded `titles`, which hold search stems
+ * cut down to a parent series (`Ghost in the Shell Stand Alone Complex` on Tachikoma na
+ * Hibi), and would verify the parent's pack. The benchmark target carries those literal
+ * fields; a production target carries the same set as `oversizeIdentity` (built by
+ * `oversizeIdentityFromMedia`, read only here, so the matcher sees nothing new). A target
+ * with neither has no literal identity to prove against, and the oversized tier stays shut.
+ *
  * @param {any} c a ranked candidate (its `item` is the listing row)
  * @param {import('./types.js').GrabTarget} target
  */
 export function oversizeListingVerified (c, target) {
+  const proofTarget = oversizeProofTarget(target)
+  if (!proofTarget) return false
   try {
-    return verifyBenchmarkCandidate(c?.item, target)?.verdict === 'verified'
+    return verifyBenchmarkCandidate(c?.item, proofTarget)?.verdict === 'verified'
   } catch {
     return false
   }
+}
+
+/**
+ * The catalog's literal titles: the benchmark's `rawSearchTitles` control set (AniList romaji,
+ * english, userPreferred and synonyms, plus ani.zip's x-jat/en/ja-latn titles), with the
+ * primary romaji and english. Production stores it on the target as `oversizeIdentity`, for
+ * the oversized tier's identity gate alone.
+ *
+ * @param {any} media an AniList media
+ * @param {any} [mappings] its ani.zip mappings
+ * @returns {{ rawSearchTitles: string[], title?: string, english?: string } | undefined}
+ */
+export function oversizeIdentityFromMedia (media, mappings) {
+  const rawSearchTitles = [...new Set([
+    media?.title?.romaji,
+    media?.title?.english,
+    media?.title?.userPreferred,
+    ...(media?.synonyms || []),
+    ...Object.entries(mappings?.titles || {})
+      .filter(([lang]) => /^(?:x-jat|en|ja-latn)/i.test(lang))
+      .map(([, value]) => value)
+  ].map((title) => String(title || '').trim()).filter((title) => title.length > 1))]
+  if (!rawSearchTitles.length) return undefined
+  return {
+    rawSearchTitles,
+    title: media?.title?.romaji || undefined,
+    english: media?.title?.english || undefined
+  }
+}
+
+/** One proof target per target object, so the verifier's per-target caches still hold. */
+const oversizeProofTargets = new WeakMap()
+
+/**
+ * The target the oversized gate verifies against: the target itself when it carries literal
+ * `rawSearchTitles` (the benchmark and its report replay), else the target with its
+ * `oversizeIdentity` laid over it (production), else none.
+ *
+ * @param {any} target
+ */
+function oversizeProofTarget (target) {
+  if (!target || typeof target !== 'object') return null
+  if (Array.isArray(target.rawSearchTitles) && target.rawSearchTitles.length) return target
+  const identity = target.oversizeIdentity
+  if (!Array.isArray(identity?.rawSearchTitles) || !identity.rawSearchTitles.length) return null
+  let proof = oversizeProofTargets.get(target)
+  if (!proof) {
+    proof = {
+      ...target,
+      rawSearchTitles: identity.rawSearchTitles.slice(),
+      title: target.title ?? identity.title,
+      english: target.english ?? identity.english
+    }
+    oversizeProofTargets.set(target, proof)
+  }
+  return proof
 }
 
 /**
@@ -575,7 +641,8 @@ async function pickRelease (items, target, settings, ledger, seederScrapes) {
    *   `verified` for this target are eligible (`oversizeListingVerified`). Smallest-first,
    *   the seeder floor and the health override choose by size and swarm, so an `ambiguous`
    *   prequel-named pack must never reach them; with no verified oversized row the result
-   *   is the strict `over_size_band` refusal.
+   *   is the strict `over_size_band` refusal. The proof uses the catalog's literal titles
+   *   (`rawSearchTitles`, or production's `oversizeIdentity`), never the expanded stems.
    * - **Usenet is not eligible for the second tier.** An NZB downloads every file it names,
    *   with no file selection and no manifest verification, so an oversized one would land
    *   its whole size. Torrents deselect the files they do not need.

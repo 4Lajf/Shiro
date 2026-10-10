@@ -205,7 +205,10 @@ it (something rather than nothing), and a live thin count at delivery is
 delivered. Identity still ranks above the override, and only rows the listing
 verifier (`verifyBenchmarkCandidate`) calls `verified` for the target enter the
 oversized tier at all; with none, the result is the strict `over_size_band`
-refusal. NZB rows are never eligible above the ceiling. This ships as `verified-selection-v7` under the
+refusal. The verifier proves that against the catalog's literal titles (the
+benchmark's `rawSearchTitles`; a production target carries the same set as
+`oversizeIdentity`), never the expanded search stems, and a target with no
+literal titles keeps the tier shut. NZB rows are never eligible above the ceiling. This ships as `verified-selection-v7` under the
 runner profile `all_content_verified_selection_v8`; v2–v7 probes still replay
 with the strict refusal (`oversizeFallback:false`), as do `hasAcceptableRelease`
 and the cascade's Wave E preflight, so discovery still searches for in-band

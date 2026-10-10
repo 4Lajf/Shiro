@@ -141,7 +141,7 @@ import {
 } from './cascadeSearch.js'
 import { collectDeadTorrentHashes, deadSwarmVerdict, DEAD_SWARM_MS, MAX_DEAD_RETRIES } from './hashRematch.js'
 import { toRankCandidate, markSupersededVersions } from './rankCandidates.js'
-import { pickAcceptableRelease, hasAcceptableRelease, listForeignMatches, poolNeedsSeederScrape, numberingContradictedRows } from './pick.js'
+import { pickAcceptableRelease, hasAcceptableRelease, listForeignMatches, poolNeedsSeederScrape, numberingContradictedRows, oversizeIdentityFromMedia } from './pick.js'
 import { usenetDownloadReady } from './usenetReady.js'
 import {
   torrentSizeFromSeadexFiles,
@@ -10492,7 +10492,7 @@ await okAsync('AutoGrab takes the smallest release above the ceiling when nothin
   // the one that honours it best — never the biggest thing that survived the other gates,
   // which is what the old soft ordering degraded to.
   const MB = 1000 * 1000
-  const target = tgt({ nextEpisode: 4, latestAired: 12, titles: ['Some Show'] })
+  const target = tgt({ nextEpisode: 4, latestAired: 12, titles: ['Some Show'], oversizeIdentity: { rawSearchTitles: ['Some Show'] } })
   const oversized = [
     nyaa({ title: '[BigA] Some Show - 04 [BD 1080p FLAC]', infoHash: 'b1', seeders: 90, size: 9000 * MB }),
     nyaa({ title: '[BigB] Some Show - 04 [BD 1080p]', infoHash: 'b2', seeders: 50, size: 6000 * MB })
@@ -10540,7 +10540,7 @@ await okAsync('AutoGrab takes the smallest release above the ceiling when nothin
 
 await okAsync('the oversize fallback takes the smallest over score, SeaDex-best and trust', async () => {
   const MB = 1000 * 1000
-  const target = tgt({ nextEpisode: 4, latestAired: 12, titles: ['Some Show'] })
+  const target = tgt({ nextEpisode: 4, latestAired: 12, titles: ['Some Show'], oversizeIdentity: { rawSearchTitles: ['Some Show'] } })
   const curated = nyaa({ title: '[Curated] Some Show - 04 [BD 1080p FLAC]', infoHash: 'c1', seeders: 120, size: 9000 * MB,
     seadex: true, sourceAnilistId: 1, seadexBest: true, trusted: true })
   const small = nyaa({ title: '[Small] Some Show - 04 [1080p]', infoHash: 's1', seeders: 12, size: 1600 * MB, trusted: false })
@@ -10558,7 +10558,7 @@ await okAsync('the oversize fallback takes the smallest over score, SeaDex-best 
 
 await okAsync('the oversize fallback judges a pack per episode, not by its total', async () => {
   const MB = 1000 * 1000
-  const target = tgt({ nextEpisode: 4, latestAired: 12, episodes: 12, titles: ['Some Show'] })
+  const target = tgt({ nextEpisode: 4, latestAired: 12, episodes: 12, titles: ['Some Show'], oversizeIdentity: { rawSearchTitles: ['Some Show'] } })
   const pack = nyaa({ title: '[Pack] Some Show 01-12 [BD 1080p]', infoHash: 'p1', seeders: 40, size: 24000 * MB })
   const single = nyaa({ title: '[Single] Some Show - 04 [1080p]', infoHash: 'e1', seeders: 40, size: 2500 * MB })
   const res = await pickAcceptableRelease([single, pack], target, settings({ autoGrabSize: 'standard' }), {})
@@ -10570,7 +10570,7 @@ await okAsync('the oversize fallback judges a pack per episode, not by its total
 
 await okAsync('the oversize fallback still refuses raw disc dumps and Usenet', async () => {
   const MB = 1000 * 1000
-  const target = tgt({ nextEpisode: 4, latestAired: 12, titles: ['Some Show'] })
+  const target = tgt({ nextEpisode: 4, latestAired: 12, titles: ['Some Show'], oversizeIdentity: { rawSearchTitles: ['Some Show'] } })
   const dump = nyaa({ title: '[Dump] Some Show - 04 [BDMV]', infoHash: 'd1', seeders: 200, size: 2000 * MB })
   const encode = nyaa({ title: '[Enc] Some Show - 04 [BD 1080p]', infoHash: 'e2', seeders: 20, size: 5000 * MB })
   const withEncode = await pickAcceptableRelease([dump, encode], target, settings({ autoGrabSize: 'standard' }), {})
@@ -10743,6 +10743,67 @@ await okAsync('the oversized tier still takes a verified release over a smaller 
   }
 })
 
+await okAsync('the oversized tier proves a production target against its literal catalog titles, never the expanded stems', async () => {
+  // Review: a production target (workQueue) carries no `rawSearchTitles` / `title` / `english`,
+  // and the verifier then proves identity from the expanded `titles`, which hold the parent
+  // series' stem (`Ghost in the Shell Stand Alone Complex` on Tachikoma na Hibi). It verified
+  // the parent's 26-episode pack, so production took it above the ceiling while the
+  // benchmark-shaped target refused it. The gate now verifies against `oversizeIdentity`, the
+  // benchmark's literal title set, and a target with no literal titles keeps the tier shut.
+  const media = {
+    title: { romaji: 'Koukaku Kidoutai: STAND ALONE COMPLEX - Tachikoma na Hibi', english: 'Ghost in the Shell: Stand Alone Complex: Tachikomatic Days',
+      userPreferred: 'Koukaku Kidoutai: STAND ALONE COMPLEX - Tachikoma na Hibi' },
+    synonyms: ['Ghost in the Shell: Stand Alone Complex - Tachikoma na Hibi Specials']
+  }
+  const mappings = { titles: { 'x-jat': 'GitS: Stand Alone Complex - Tachikoma na Hibi', ja: '攻殻機動隊 STAND ALONE COMPLEX タチコマな日々' } }
+  const identity = oversizeIdentityFromMedia(media, mappings)
+  // The same set, in the same order, the retained benchmark target recorded as rawSearchTitles.
+  assert.deepEqual(identity, {
+    rawSearchTitles: ['Koukaku Kidoutai: STAND ALONE COMPLEX - Tachikoma na Hibi', 'Ghost in the Shell: Stand Alone Complex: Tachikomatic Days',
+      'Ghost in the Shell: Stand Alone Complex - Tachikoma na Hibi Specials', 'GitS: Stand Alone Complex - Tachikoma na Hibi'],
+    title: 'Koukaku Kidoutai: STAND ALONE COMPLEX - Tachikoma na Hibi',
+    english: 'Ghost in the Shell: Stand Alone Complex: Tachikomatic Days'
+  })
+  assert.equal(oversizeIdentityFromMedia({ title: {}, synonyms: [] }, null), undefined)
+  const production = tgt({ anilistId: 10870, displayTitle: 'Koukaku Kidoutai: STAND ALONE COMPLEX - Tachikoma na Hibi',
+    titles: ['GitS: Stand Alone Complex - Tachikoma na Hibi', 'Ghost in the Shell Stand Alone Complex', 'Ghost in the Shell: Stand Alone Complex: Tachikomatic Days',
+      'Koukaku Kidoutai STAND ALONE COMPLEX', 'Koukaku Kidoutai: STAND ALONE COMPLEX - Tachikoma na Hibi',
+      'Ghost in the Shell: Stand Alone Complex - Tachikoma na Hibi Specials', 'Koukaku Kidoutai Tachikoma na Hibi', 'Ghost in the Shell Tachikomatic Days'],
+    searchQueries: ['Ghost in the Shell Tachikomatic Days'], format: 'TV_SHORT', episodes: 12, nextEpisode: 1, latestAired: 12, allowedEpisodes: [1],
+    year: 2007, duration: 3, airing: false, resolution: '1080', groupScope: 'autograb', nativeTitles: ['攻殻機動隊 STAND ALONE COMPLEX タチコマな日々'],
+    relatedTitles: [{ id: 1566, nodeType: 'ANIME', relationType: 'PARENT', format: 'SPECIAL', episodes: 1, year: 2006,
+      titles: ['Koukaku Kidoutai: STAND ALONE COMPLEX - Solid State Society', 'Ghost in the Shell: Stand Alone Complex - Solid State Society', 'GitS SAC SSS'] }],
+    oversizeIdentity: identity })
+  const { oversizeIdentity, ...stemsOnly } = production
+  const benchmark = { ...stemsOnly, ...identity }
+  const cfg = (autoGrabSize) => settings({ autoGrabSize, groups: ['SubsPlease', 'Erai-raws', 'ASW', 'New-raws'], allowRemake: true })
+  const parentPack = nyaa({ title: '[a-S] Ghost In The Shell - Stand Alone Complex (01-26) (1080p)', infoHash: '80e461e989a0401f8cbf90ed4aaceaa684562314',
+    host: 'nyaa', trusted: true, seeders: 4, size: '13.3 GiB' })
+  // The hole: proven from the stems the parent pack is `verified`; from the literal titles it is not.
+  assert.equal(verifyBenchmarkCandidate(parentPack, stemsOnly).verdict, 'verified')
+  assert.equal(verifyBenchmarkCandidate(parentPack, benchmark).verdict, 'ambiguous')
+  assert.equal((await pickAcceptableRelease([{ ...parentPack }], production, cfg('huge'), {})).ok, true, 'precondition: the pack resolves in band')
+  for (const [shape, target] of [['production', production], ['stems only', stemsOnly], ['benchmark', benchmark]]) {
+    const res = await pickAcceptableRelease([{ ...parentPack }], target, cfg('standard'), {})
+    assert.equal(res.ok, false, `${shape}: the parent pack must not be taken above the ceiling, got ${res.item?.title}`)
+    assert.equal(res.reason, 'over_size_band', shape)
+    assert.equal(res.pick.sizeFallback, undefined, shape)
+  }
+  // The entry's own oversized release is still proven, and taken, on the production target and
+  // the benchmark target alike; without literal titles there is nothing to prove it against.
+  const own = nyaa({ title: '[Grp] Koukaku Kidoutai Stand Alone Complex - Tachikoma na Hibi (01-12) [1080p]', infoHash: 'ab'.repeat(20),
+    host: 'nyaa', trusted: true, seeders: 30, size: '9 GiB' })
+  for (const target of [production, benchmark]) {
+    for (const pool of [[parentPack, own], [own, parentPack]]) {
+      const res = await pickAcceptableRelease(pool.map(row => ({ ...row })), target, cfg('standard'), {})
+      assert.equal(res.ok, true, res.reason)
+      assert.equal(res.item.infoHash, own.infoHash, `got ${res.item.title}`)
+      assert.ok(res.pick.sizeFallback)
+    }
+  }
+  assert.equal((await pickAcceptableRelease([{ ...own }], stemsOnly, cfg('standard'), {})).reason, 'over_size_band')
+})
+
 await okAsync('the oversize size key sits below identity: a smaller wrong-season row never leads', async () => {
   // Season 2 numbered absolutely: `S01E16` resolves (it is the same episode in continuous
   // numbering) but names season 1, which the shared prelude ranks below a row naming season 2.
@@ -10803,7 +10864,7 @@ await okAsync('the oversize size key sits below identity: a smaller parent bundl
 await okAsync('when every in-band row scrapes dead the oversized tier is scraped next, in order', async () => {
   const { fetchSeederScrape } = await import('./seederScrape.js')
   const MB = 1000 * 1000
-  const target = tgt({ nextEpisode: 4, latestAired: 12, titles: ['Some Show'] })
+  const target = tgt({ nextEpisode: 4, latestAired: 12, titles: ['Some Show'], oversizeIdentity: { rawSearchTitles: ['Some Show'] } })
   const h1 = '11'.repeat(20)
   const h2 = '22'.repeat(20)
   const fit = nyaa({ title: '[Fit] Some Show - 04 [1080p]', infoHash: h1, seeders: null, size: 1000 * MB, host: 'nyaa' })
@@ -10857,7 +10918,7 @@ await okAsync('a film uses its runtime-scaled ceiling and takes the smaller over
 
 await okAsync('equal oversized sizes fall to the shared comparator, deterministically', async () => {
   const MB = 1000 * 1000
-  const target = tgt({ nextEpisode: 4, latestAired: 12, titles: ['Some Show'] })
+  const target = tgt({ nextEpisode: 4, latestAired: 12, titles: ['Some Show'], oversizeIdentity: { rawSearchTitles: ['Some Show'] } })
   const fewer = nyaa({ title: '[Fewer] Some Show - 04 [1080p]', infoHash: 't1', seeders: 8, size: 3000 * MB })
   const more = nyaa({ title: '[More] Some Show - 04 [1080p]', infoHash: 't2', seeders: 400, size: 3000 * MB })
   const picks = []
@@ -10870,7 +10931,7 @@ await okAsync('equal oversized sizes fall to the shared comparator, deterministi
 await okAsync('family diversity still orders oversized re-picks ahead of size', async () => {
   const { deliveryAttemptFamily } = await import('./variety.js')
   const MB = 1000 * 1000
-  const target = tgt({ nextEpisode: 4, latestAired: 12, titles: ['Some Show'] })
+  const target = tgt({ nextEpisode: 4, latestAired: 12, titles: ['Some Show'], oversizeIdentity: { rawSearchTitles: ['Some Show'] } })
   const smaller = nyaa({ title: '[North] Some Show - 04 [1080p]', infoHash: 'g1', seeders: 40, size: 2000 * MB })
   const larger = nyaa({ title: '[South] Some Show - 04 [1080p]', infoHash: 'g2', seeders: 40, size: 3000 * MB })
   const first = await pickAcceptableRelease([larger, smaller], target, settings({ autoGrabSize: 'standard' }), {})
@@ -10888,7 +10949,7 @@ await okAsync('the oversize size key sits below the season run lock: a smaller o
   // band and with no ceiling. The oversized tier must keep that order: its smallest-first
   // key belongs at the size preference's height, not above the last-played group.
   const MB = 1000 * 1000
-  const target = tgt({ nextEpisode: 4, latestAired: 12, titles: ['Some Show'], preferredGroup: 'Keep' })
+  const target = tgt({ nextEpisode: 4, latestAired: 12, titles: ['Some Show'], oversizeIdentity: { rawSearchTitles: ['Some Show'] }, preferredGroup: 'Keep' })
   const s = (autoGrabSize) => settings({ autoGrabSize, groups: [], allowUntrustedDownloads: true })
   for (const [keepMB, otherMB] of [[3000, 2000], [1600, 1550]]) {
     const keep = nyaa({ title: '[Keep] Some Show - 04 [1080p]', infoHash: 'k'.repeat(40), seeders: 40, size: keepMB * MB })
@@ -10906,13 +10967,13 @@ await okAsync('the oversize size key sits below the season run lock: a smaller o
   const unlocked = await pickAcceptableRelease([
     nyaa({ title: '[Keep] Some Show - 04 [1080p]', infoHash: 'k'.repeat(40), seeders: 40, size: 3000 * MB }),
     nyaa({ title: '[Other] Some Show - 04 [1080p]', infoHash: 'o'.repeat(40), seeders: 40, size: 2000 * MB })
-  ], tgt({ nextEpisode: 4, latestAired: 12, titles: ['Some Show'] }), s('standard'), {})
+  ], tgt({ nextEpisode: 4, latestAired: 12, titles: ['Some Show'], oversizeIdentity: { rawSearchTitles: ['Some Show'] } }), s('standard'), {})
   assert.ok(unlocked.item.title.startsWith('[Other]'), `smallest wins absent a lock, got ${unlocked.item.title}`)
 })
 
 await okAsync('the oversize size key never puts a superseded revision ahead of its replacement', async () => {
   const MB = 1000 * 1000
-  const target = tgt({ nextEpisode: 4, latestAired: 12, titles: ['Some Show'] })
+  const target = tgt({ nextEpisode: 4, latestAired: 12, titles: ['Some Show'], oversizeIdentity: { rawSearchTitles: ['Some Show'] } })
   const v1 = nyaa({ title: '[Grp] Some Show - 04 [1080p]', infoHash: '1'.repeat(40), seeders: 40, size: 2000 * MB })
   const v2 = nyaa({ title: '[Grp] Some Show - 04v2 [1080p]', infoHash: '2'.repeat(40), seeders: 40, size: 2010 * MB })
   for (const autoGrabSize of ['', 'huge', 'standard']) {
@@ -10938,7 +10999,7 @@ await okAsync('the oversize tier orders by a revision of the same stated episode
   // that sent a Specials entry from the group's OVA bundle to a 60 GB TV batch. Among
   // oversized packs, size decides; the mark stays a score term, as in band.
   const MB = 1000 * 1000
-  const target = tgt({ nextEpisode: 4, latestAired: 12, episodes: 12, titles: ['Some Show'] })
+  const target = tgt({ nextEpisode: 4, latestAired: 12, episodes: 12, titles: ['Some Show'], oversizeIdentity: { rawSearchTitles: ['Some Show'] } })
   const small = nyaa({ title: '[Grp] Some Show (01-12) [BD 1080p]', infoHash: 'p'.repeat(40), seeders: 40, size: 24000 * MB })
   const big = nyaa({ title: '[Grp] Some Show (01-12) v2 [BD 1080p FLAC]', infoHash: 'q'.repeat(40), seeders: 40, size: 36000 * MB })
   for (const pool of [[small, big], [big, small]]) {
@@ -10985,7 +11046,7 @@ await okAsync('the oversize health override: a clearly healthier or curated rele
   assert.equal(OVERSIZE_NEAR_SMALLEST_RATIO, 1.25)
   assert.equal(OVERSIZE_HEALTHY_SEEDERS, 20)
   const MB = 1000 * 1000
-  const target = tgt({ nextEpisode: 4, latestAired: 12, titles: ['Some Show'] })
+  const target = tgt({ nextEpisode: 4, latestAired: 12, titles: ['Some Show'], oversizeIdentity: { rawSearchTitles: ['Some Show'] } })
   const cfg = settings({ autoGrabSize: 'standard', groups: [], allowUntrustedDownloads: true })
   const smallest = nyaa({ title: '[Small] Some Show - 04 [1080p]', infoHash: 'a'.repeat(40), seeders: 7, size: 1600 * MB, trusted: false })
   const cases = [
@@ -11021,7 +11082,7 @@ await okAsync('the oversize health override: a clearly healthier or curated rele
 
 await okAsync('the oversize health override: nothing short of its two named rules moves the pick off the smallest', async () => {
   const MB = 1000 * 1000
-  const target = tgt({ nextEpisode: 4, latestAired: 12, titles: ['Some Show'] })
+  const target = tgt({ nextEpisode: 4, latestAired: 12, titles: ['Some Show'], oversizeIdentity: { rawSearchTitles: ['Some Show'] } })
   const cfg = settings({ autoGrabSize: 'standard', groups: [], allowUntrustedDownloads: true })
   const row = (tag, hash, seeders, size, extra = {}) =>
     nyaa({ title: `[${tag}] Some Show - 04 [1080p]`, infoHash: hash.repeat(40), seeders, size: size * MB, trusted: false, ...extra })
@@ -11075,7 +11136,7 @@ await okAsync('the oversize health override never touches identity: wrong season
   }
   // The season's run lock outranks health: a far healthier, curated, smaller other-group row
   // does not break it.
-  const locked = tgt({ nextEpisode: 4, latestAired: 12, titles: ['Some Show'], preferredGroup: 'Keep' })
+  const locked = tgt({ nextEpisode: 4, latestAired: 12, titles: ['Some Show'], oversizeIdentity: { rawSearchTitles: ['Some Show'] }, preferredGroup: 'Keep' })
   const keep = nyaa({ title: '[Keep] Some Show - 04 [1080p]', infoHash: 'k'.repeat(40), seeders: 8, size: 2000 * MB, trusted: false })
   const other = nyaa({ title: '[Other] Some Show - 04 [1080p]', infoHash: 'o'.repeat(40), seeders: 600, size: 2100 * MB,
     seadex: true, sourceAnilistId: 1, seadexBest: true })
@@ -11085,7 +11146,7 @@ await okAsync('the oversize health override never touches identity: wrong season
     assert.equal(res.pick.sizeFallback.healthOverride, null)
   }
   // A copy its own group replaced is never the replacement, however healthy.
-  const plain = tgt({ nextEpisode: 4, latestAired: 12, titles: ['Some Show'] })
+  const plain = tgt({ nextEpisode: 4, latestAired: 12, titles: ['Some Show'], oversizeIdentity: { rawSearchTitles: ['Some Show'] } })
   const v1 = nyaa({ title: '[Grp] Some Show - 04 [1080p]', infoHash: '1'.repeat(40), seeders: 900, size: 2000 * MB })
   const v2 = nyaa({ title: '[Grp] Some Show - 04v2 [1080p]', infoHash: '2'.repeat(40), seeders: 8, size: 2100 * MB })
   for (const pool of [[v1, v2], [v2, v1]]) {
@@ -11127,7 +11188,7 @@ await okAsync('the oversize health override: reviewers\' repro pools take the pl
   // smallest-first order would not. None of them meets a named override rule, so each must
   // take exactly what that order takes.
   const MB = 1000 * 1000
-  const target = tgt({ nextEpisode: 4, latestAired: 12, episodes: 12, titles: ['Some Show'] })
+  const target = tgt({ nextEpisode: 4, latestAired: 12, episodes: 12, titles: ['Some Show'], oversizeIdentity: { rawSearchTitles: ['Some Show'] } })
   const cfg = settings({ autoGrabSize: 'standard', groups: [], allowUntrustedDownloads: true })
   const expectPick = async (name, rows, want, opts = {}) => {
     const orders = [rows, [...rows].reverse(), [...rows.slice(1), rows[0]]]
@@ -11154,7 +11215,7 @@ await okAsync('the oversize health override: reviewers\' repro pools take the pl
   // A newer upload is not health: a fresher, thinner, larger release loses at any age, and
   // so does a fresher equal peer.
   const now = Date.parse('2026-10-09T12:00:00Z')
-  const dated = tgt({ nextEpisode: 4, latestAired: 12, episodes: 12, titles: ['Some Show'], rankingNow: now })
+  const dated = tgt({ nextEpisode: 4, latestAired: 12, episodes: 12, titles: ['Some Show'], oversizeIdentity: { rawSearchTitles: ['Some Show'] }, rankingNow: now })
   const old = new Date(now - 500 * 86400000).toISOString()
   const healthy = nyaa({ title: '[Grp] Some Show - 04 [1080p]', infoHash: 'a'.repeat(40), seeders: 60, trusted: true, size: 2000 * MB, pubDate: old, date: old })
   for (const days of [2, 30, 100, 300]) {
@@ -11168,7 +11229,7 @@ await okAsync('the oversize health override: reviewers\' repro pools take the pl
   const big30 = nyaa({ title: '[Big] Example Saga - 01 (1080p)', infoHash: '4'.repeat(40), seeders: 30, size: 1950 * MB, trusted: true,
     pubDate: new Date(now - 2 * 86400000).toISOString() })
   await expectPick('freshness only', [small30, big30], small30,
-    { target: tgt({ nextEpisode: 1, latestAired: 12, episodes: 12, titles: ['Example Saga'], rankingNow: now }) })
+    { target: tgt({ nextEpisode: 1, latestAired: 12, episodes: 12, titles: ['Example Saga'], oversizeIdentity: { rawSearchTitles: ['Example Saga'] }, rankingNow: now }) })
   // A group's v1 and v2 of one release: the override never chooses between two releases of
   // one group, so a far healthier v1 never replaces the v2 the order put first — including
   // pack shapes the stated-episode key cannot pair, and `S01E04v2`, whose version no
@@ -11230,7 +11291,7 @@ await okAsync('the oversize health override: round-2 review pools keep the plain
   const MB = 1000 * 1000
   // Untrusted unless stated: `nyaa` defaults to trusted, which is itself a curated reason.
   const row = (o) => nyaa({ trusted: false, ...o })
-  const target = tgt({ nextEpisode: 4, latestAired: 12, episodes: 12, titles: ['Some Show'] })
+  const target = tgt({ nextEpisode: 4, latestAired: 12, episodes: 12, titles: ['Some Show'], oversizeIdentity: { rawSearchTitles: ['Some Show'] } })
   const cfg = settings({ autoGrabSize: 'standard', groups: [], allowUntrustedDownloads: true })
   const expectPick = async (name, rows, want, opts = {}) => {
     const orders = [rows, [...rows].reverse(), [...rows.slice(1), rows[0]]]
@@ -11311,7 +11372,7 @@ await okAsync('the oversize health override: round-2 review pools keep the plain
 
 await okAsync('the oversize health override: a dead or below-floor smallest neither wins nor anchors the 1.25x reach', async () => {
   const MB = 1000 * 1000
-  const target = tgt({ nextEpisode: 4, latestAired: 12, titles: ['Some Show'] })
+  const target = tgt({ nextEpisode: 4, latestAired: 12, titles: ['Some Show'], oversizeIdentity: { rawSearchTitles: ['Some Show'] } })
   const cfg = settings({ autoGrabSize: 'standard', groups: [], allowUntrustedDownloads: true })
   const live = nyaa({ title: '[Live] Some Show - 04 [1080p]', infoHash: 'b'.repeat(40), seeders: 9, size: 3000 * MB, trusted: false })
   const larger = nyaa({ title: '[Larger] Some Show - 04 [1080p]', infoHash: 'c'.repeat(40), seeders: 500, size: 3600 * MB, trusted: false })
@@ -11362,7 +11423,7 @@ await okAsync('the oversize tier keeps the seeder floor a preference: a thin rel
   // Exactly as master and as in band: a 1-5 seeder release is never chosen while a counted
   // floor-passing one survives, but when it is all there is, something beats nothing.
   const MB = 1000 * 1000
-  const target = tgt({ nextEpisode: 4, latestAired: 12, episodes: 12, titles: ['Some Show'] })
+  const target = tgt({ nextEpisode: 4, latestAired: 12, episodes: 12, titles: ['Some Show'], oversizeIdentity: { rawSearchTitles: ['Some Show'] } })
   const cfg = settings({ autoGrabSize: 'standard', groups: [], allowUntrustedDownloads: true })
   const noNet = async () => { throw new Error('no network in selftest') }
   // Review repro P1: the only oversized release has 4 seeders.
@@ -11436,7 +11497,7 @@ await okAsync('the oversize tier keeps a thin preferred-resolution rung, never a
   // are not "a bit larger" at the user's resolution.
   const MB = 1000 * 1000
   const H = c => c.repeat(40)
-  const target = tgt({ nextEpisode: 4, latestAired: 12, episodes: 12, titles: ['Some Show'] })
+  const target = tgt({ nextEpisode: 4, latestAired: 12, episodes: 12, titles: ['Some Show'], oversizeIdentity: { rawSearchTitles: ['Some Show'] } })
   const cfg = settings({ autoGrabSize: 'standard', groups: [], allowUntrustedDownloads: true })
   const thin1080 = nyaa({ title: '[Grp] Some Show - 04 [1080p]', infoHash: H('a'), seeders: 4, size: 1600 * MB })
   const others = [
@@ -11485,7 +11546,7 @@ await okAsync('the oversize health override follows the curation order every ran
   // release never replaces it on curation — not with more seeders (P2), and not with far
   // fewer (P2b).
   const MB = 1000 * 1000
-  const target = tgt({ nextEpisode: 4, latestAired: 12, episodes: 12, titles: ['Some Show'] })
+  const target = tgt({ nextEpisode: 4, latestAired: 12, episodes: 12, titles: ['Some Show'], oversizeIdentity: { rawSearchTitles: ['Some Show'] } })
   const std = settings({ resolution: '1080', autoGrabSize: 'standard', groups: [], allowUntrustedDownloads: true })
   const huge = settings({ resolution: '1080', autoGrabSize: 'huge', groups: [], allowUntrustedDownloads: true })
   const alt = nyaa({ title: '[Alt] Some Show - 04 [1080p]', infoHash: 'a'.repeat(40), seeders: 50, size: 1600 * MB, trusted: false, seadex: true, sourceAnilistId: 1 })
@@ -15146,6 +15207,7 @@ await okAsync('an oversize-only primary still asks Wave E, then the final pick f
     nextEpisode: 1,
     latestAired: 12,
     titles: ['Gate Show'],
+    oversizeIdentity: { rawSearchTitles: ['Gate Show'], title: 'Gate Show' },
     searchQueries: ['Gate Show'],
     displayTitle: 'Gate Show',
     title: 'Gate Show',

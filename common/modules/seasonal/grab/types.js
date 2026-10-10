@@ -56,6 +56,10 @@
  *   Direct AniList anime relations with literal titles. They are optional evidence used to
  *   refuse a release that names only a separately catalogued sibling; absent relation titles
  *   never become a guessed franchise veto.
+ * @property {{ rawSearchTitles: string[], title?: string, english?: string }} [oversizeIdentity]
+ *   The catalog's literal titles (`oversizeIdentityFromMedia`). Read only by the oversized
+ *   tier's identity gate, which needs a literal alias to prove a larger-than-asked download;
+ *   the matcher never sees it.
  * @property {boolean} [mediaIsAdult]
  * @property {string[]} [mediaGenres]
  * @property {string} [listStatus]
