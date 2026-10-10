@@ -52,7 +52,7 @@ import { createHash } from 'node:crypto'
 import { execFileSync } from 'node:child_process'
 import { fileURLToPath } from 'node:url'
 import { parseJsonBytes, readTargetedScope } from './benchmark-targeted-scope.mjs'
-import { addVerdict, emptyVerdictTally, formatHeadline, parseResultLine, rowsVerdictHeadline, verdictHeadline } from './benchmark-verdict.mjs'
+import { FULL_RUN_LEDGER_VERSION, addVerdict, emptyVerdictTally, formatHeadline, parseResultLine, rowsVerdictHeadline, verdictHeadline } from './benchmark-verdict.mjs'
 
 export const FROZEN_LIBRARY_SHA256 = '6bf041733d45bb7b349ff3f81e6255e1ef436a9d77aeeae1756f394b1984f9a4'
 export const PROMOTABLE_QUEUES = Object.freeze(['faulty_match_verification', 'preserve_saved_pass'])
@@ -77,6 +77,10 @@ function writeNewJson (file, value) {
   fs.writeFileSync(file, text + '\n', { flag: 'wx' })
 }
 
+// A full_run ledger judges PASS by current-source certification; a targeted reconcile over it
+// would rewrite its version and silently judge every untouched row by the historical rules.
+const FULL_RUN_PARENT_ONLY = `a full_run ledger (${FULL_RUN_LEDGER_VERSION}) is the parent only of another full run (-Scope full)`
+
 /** True when the parent ledger lets the reconcile promote this row. */
 export function promotableRow (row) {
   return PROMOTABLE_QUEUES.includes(row?.queue) && row?.status !== 'verified_retained_evidence'
@@ -89,6 +93,7 @@ export function promotableRow (row) {
  */
 export function promotableIds (ledger, library) {
   if (!Array.isArray(ledger?.rows) || ledger.rows.length !== 10000) throw new Error('parent ledger must hold the 10,000-row MAL universe')
+  if (ledger.version === FULL_RUN_LEDGER_VERSION) throw new Error(FULL_RUN_PARENT_ONLY)
   if (!Array.isArray(library?.entries)) throw new Error('library has no entries')
   const anilistByMal = new Map(library.entries.map(entry => [entry.idMal, entry.id]))
   const ids = []
@@ -149,6 +154,7 @@ export function reconcileConfig ({ parentLedgerBytes, ids, workspace, gitHead, l
         `${missing.length ? ` (${listSample(missing)})` : ''}, ${extra.length} not mapped${extra.length ? ` (${listSample(extra)})` : ''}`)
     }
   } else {
+    if (parent.version === FULL_RUN_LEDGER_VERSION) throw new Error(FULL_RUN_PARENT_ONLY)
     const blocked = ids.filter(id => !promotableRow(byAnilist.get(id)))
     if (blocked.length) {
       throw new Error(`not promotable in the parent ledger (a retained control or unmapped row aborts the reconcile): ${listSample(blocked)}`)

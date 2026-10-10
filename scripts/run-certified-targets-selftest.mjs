@@ -41,8 +41,18 @@ try {
     "const pass = fs.existsSync(counter) ? Number(fs.readFileSync(counter, 'utf8')) + 1 : 1",
     'fs.writeFileSync(counter, String(pass))',
     "console.log('heap ' + process.execArgv.find(arg => arg.startsWith('--max-old-space-size')))",
-    // A full-scope run dies of heap exhaustion on its first pass instead: also resumable.
-    "if (pass === 1 && /full-v1/.test(counter)) { console.error('FATAL ERROR: Reached heap limit Allocation failed - JavaScript heap out of memory'); process.exit(134) }",
+    // A full-scope run dies of a real V8 heap exhaustion on its first pass instead: a child
+    // node with a 16 MB heap shares this process's output, so the log carries Node's own FATAL
+    // line followed by its native stack trace (50+ lines), exactly as a real probe OOM does.
+    "if (pass === 1 && /full-v[12]/.test(counter)) {",
+    "  const { spawnSync } = await import('node:child_process')",
+    "  const oom = spawnSync(process.execPath, ['--max-old-space-size=16', '-e', 'const a=[];for(;;)a.push(new Array(1e5).fill(1))'], { stdio: 'inherit' })",
+    "  process.exit(oom.status ?? 134)",
+    "}",
+    // full-v2: after the OOM pass, a non-transient failure; the earlier pass's marker must not excuse it.
+    // tail-v1: the same after a transient pass 1 (ECONNRESET): the shared log's tail still holds
+    // pass 1's error, but only the failing pass's own lines may decide.
+    "if (pass === 2 && /full-v2|tail-v1/.test(counter)) { console.error('Error: schema mismatch in probe row'); process.exit(1) }",
     "if (pass === 1) { console.error('Error: read ECONNRESET'); process.exit(1) }",
     "console.log('Probe complete'); process.exit(2)", ''].join('\n'))
   // Stub strict report: NOT READY (exit 2), report written either way.
@@ -177,9 +187,15 @@ try {
         assert.equal(fullWorker.status, 0, fullWorker.stderr || fullWorker.stdout)
         assert.deepEqual(JSON.parse(fs.readFileSync(`${fullProgress}-ids.json`, 'utf8')), [101, 102, 103])
         assert.equal(fs.readFileSync(path.join(fullProgress, 'stub-passes.txt'), 'utf8'), '2')
-        assert.match(fullWorker.stdout, /probe exit 134 \(retryable\)/)
+        assert.match(fullWorker.stdout, /probe pass 1 ran out of heap/)
+        assert.match(fullWorker.stdout, /probe exit \d+ \(retryable\)/)
         const log = fs.readFileSync(`${fullProgress}-probe.log`, 'utf8')
         assert.match(log, /heap --max-old-space-size=3072[^]*heap out of memory[^]*Probe complete/)
+        // The case a 15-line log tail missed: Node's stack after the FATAL line is longer than that.
+        const lines = log.split(/\r?\n/)
+        const fatal = lines.findIndex(line => /^FATAL ERROR: .*heap/.test(line))
+        const nextPass = lines.findIndex((line, i) => i > fatal && line.startsWith('heap --max-old-space-size'))
+        assert.ok(fatal > 0 && nextPass - fatal > 15, `FATAL at ${fatal}, next pass at ${nextPass}`)
         const config = JSON.parse(fs.readFileSync(`${fullProgress}-reconcile.json`, 'utf8'))
         assert.equal(config.mode, 'full_run')
         assert.equal(config.allowedQueues, undefined)
@@ -187,6 +203,26 @@ try {
         assert.deepEqual(JSON.parse(fs.readFileSync(config.scope, 'utf8')).ids, [101, 102, 103])
         assert.match(fullWorker.stdout, /full_run: every mapped row from this run/)
         assert.match(fullWorker.stdout, /status --progress/)
+      })
+      const scopedProgress = path.join(dir, 'runs', 'full-v2')
+      const scoped = spawnSync(shell, ['-NoLogo', '-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', scriptPath,
+        '-WorkerWindow', '-Scope', 'full', '-Workspace', workspace, '-Library', libraryPath, '-Progress', scopedProgress,
+        '-LibrarySha256', librarySha], { encoding: 'utf8', timeout: 300_000, windowsHide: true })
+      check(`${label}: a heap marker counts only for its own pass; a later non-transient failure still stops the run`, () => {
+        assert.notEqual(scoped.status, 0, scoped.stdout)
+        assert.equal(fs.readFileSync(path.join(scopedProgress, 'stub-passes.txt'), 'utf8'), '2')
+        assert.match(`${scoped.stdout}\n${scoped.stderr}`, /Probe failed \(exit 1\) with a non-transient error/)
+        assert.equal(fs.readFileSync(`${scopedProgress}-probe.exit`, 'utf8').trim(), '1')
+      })
+      const tailProgress = path.join(dir, 'runs', 'tail-v1')
+      const tail = spawnSync(shell, ['-NoLogo', '-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', scriptPath,
+        '-WorkerWindow', '-Scope', 'full', '-Workspace', workspace, '-Library', libraryPath, '-Progress', tailProgress,
+        '-LibrarySha256', librarySha], { encoding: 'utf8', timeout: 300_000, windowsHide: true })
+      check(`${label}: an earlier pass's transient error in the log never excuses a later pass's failure`, () => {
+        assert.notEqual(tail.status, 0, tail.stdout)
+        assert.equal(fs.readFileSync(path.join(tailProgress, 'stub-passes.txt'), 'utf8'), '2')
+        assert.match(fs.readFileSync(`${tailProgress}-probe.log`, 'utf8'), /ECONNRESET[^]*schema mismatch/, 'pass 1 error is in the shared log')
+        assert.match(`${tail.stdout}\n${tail.stderr}`, /Probe failed \(exit 1\) with a non-transient error/)
       })
       const resumeCheck = launch({ Scope: 'full', Ids: null, Progress: fullProgress, Resume: true })
       check(`${label}: -Resume of a finished full run is refused over its report`, () => {

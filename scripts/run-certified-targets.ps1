@@ -8,8 +8,9 @@
   visible window that runs, from the pinned -Workspace:
 
     1. .local/scripts/library-search-audit.mjs --certified-probe-ids, retried automatically on
-       exit 75 (deferred rows remain; a rerun resumes from the checkpoints) and on transient
-       errors (EPERM/EACCES/EBUSY/ETIMEDOUT/ECONNRESET/...), up to -MaxProbeAttempts passes;
+       exit 75 (deferred rows remain; a rerun resumes from the checkpoints), on transient
+       errors (EPERM/EACCES/EBUSY/ETIMEDOUT/ECONNRESET/... in that pass's last 15 lines) and on V8 heap
+       exhaustion (its FATAL line anywhere in the pass), up to -MaxProbeAttempts passes;
     2. scripts/seasonal-benchmark-report.mjs --require-current-source (READY exits 0, NOT READY
        exits 2; both write the report), retried only on transient errors;
     3. the binary headline (scripts/benchmark-certified-targets.mjs headline).
@@ -66,8 +67,11 @@ param(
 $ErrorActionPreference = 'Stop'
 $transient = 'EPERM|EACCES|EBUSY|ETIMEDOUT|ECONNRESET|ECONNREFUSED|ENOTFOUND|EAI_AGAIN|socket hang up'
 # A probe process that runs out of heap is restarted like a transient failure: every finished
-# row is an atomic checkpoint, so the next pass resumes after the last one.
-$probeRetryable = "$transient|heap out of memory|Reached heap limit"
+# row is an atomic checkpoint, so the next pass resumes after the last one. V8 prints its FATAL
+# line before a native stack trace that runs to 50+ lines, so the marker is watched on every
+# line of the current pass as it streams, never looked for in a log tail. Anchored to V8's own
+# FATAL line, so a probe log line that merely mentions the heap never counts.
+$heapExhausted = '^FATAL ERROR: .*(heap out of memory|Reached heap limit)'
 $fullScope = $Scope -eq 'full'
 if ($fullScope) {
     if (-not $PSBoundParameters.ContainsKey('MaxProbeAttempts')) { $MaxProbeAttempts = 24 }
@@ -106,14 +110,24 @@ function Invoke-Node([string[]]$Arguments) {
     [pscustomobject]@{ Code = $LASTEXITCODE; Text = ($out -join "`n") }
 }
 
-function Invoke-Logged([string]$Log, [string[]]$Arguments) {
-    # Streams to the window and to a UTF-8 (no BOM) log; returns the Node exit code.
+$script:LoggedPassMatched = $false
+$script:LoggedPassTail = New-Object 'System.Collections.Generic.Queue[string]'
+function Invoke-Logged([string]$Log, [string[]]$Arguments, [string]$Watch = '') {
+    # Streams to the window and to a UTF-8 (no BOM) log; returns the Node exit code. When
+    # -Watch is given, $script:LoggedPassMatched says whether any line of this pass matched it.
+    # $script:LoggedPassTail keeps this pass's last 15 lines (Get-PassTail), so an earlier
+    # pass's transient error in the shared log can never excuse a later pass's failure.
+    $script:LoggedPassMatched = $false
+    $script:LoggedPassTail = New-Object 'System.Collections.Generic.Queue[string]'
     $writer = New-Object IO.StreamWriter($Log, $true, (New-Object Text.UTF8Encoding($false)))
     $saved = $ErrorActionPreference
     $ErrorActionPreference = 'Continue'
     try {
         & $node @Arguments 2>&1 | ForEach-Object {
             $line = "$_"
+            if ($Watch -and $line -match $Watch) { $script:LoggedPassMatched = $true }
+            $script:LoggedPassTail.Enqueue($line)
+            while ($script:LoggedPassTail.Count -gt 15) { [void]$script:LoggedPassTail.Dequeue() }
             $writer.WriteLine($line)
             $writer.Flush()
             Write-Host $line
@@ -126,9 +140,9 @@ function Invoke-Logged([string]$Log, [string[]]$Arguments) {
     return $code
 }
 
-function Get-LogTail([string]$Log) {
-    if (-not (Test-Path -LiteralPath $Log)) { return '' }
-    (Get-Content -LiteralPath $Log -Tail 15) -join "`n"
+function Get-PassTail {
+    # The last 15 lines of the most recent Invoke-Logged pass only.
+    @($script:LoggedPassTail) -join "`n"
 }
 
 # ---- Validation (every mode) -------------------------------------------------------------
@@ -239,9 +253,11 @@ for ($attempt = 1; $attempt -le $MaxProbeAttempts; $attempt++) {
     Write-Host "=== probe pass $attempt/$MaxProbeAttempts $(Get-Date -Format 'yyyy-MM-dd HH:mm:ss') ==="
     $probeCode = Invoke-Logged $probeLog @("--max-old-space-size=$ProbeHeapMb", '--import', $hook, '--experimental-default-type=module',
         '.local/scripts/library-search-audit.mjs', '--library', $runLibrary, '--progress', $Progress,
-        '--require-mal-universe', '--certified-probe-ids', $Ids)
+        '--require-mal-universe', '--certified-probe-ids', $Ids) -Watch $heapExhausted
+    $passHeapExhausted = $script:LoggedPassMatched
     if ($probeCode -eq 0 -or $probeCode -eq 2) { break }   # traversed: 0 all PASS-able, 2 misses remain
-    if ($probeCode -ne 75 -and (Get-LogTail $probeLog) -notmatch $probeRetryable) {
+    if ($passHeapExhausted) { Write-Host "probe pass $attempt ran out of heap (V8 FATAL ERROR in this pass)" }
+    if ($probeCode -ne 75 -and -not $passHeapExhausted -and (Get-PassTail) -notmatch $transient) {
         "$probeCode" | Set-Content -LiteralPath "$Progress-probe.exit" -Encoding ascii
         throw "Probe failed (exit $probeCode) with a non-transient error; see $probeLog"
     }
@@ -269,7 +285,7 @@ for ($attempt = 1; $attempt -le 3; $attempt++) {
         Move-Item -LiteralPath $attemptReport -Destination $reportPath
         break
     }
-    if ((Get-LogTail $reportLog) -notmatch $transient) { break }
+    if ((Get-PassTail) -notmatch $transient) { break }
     if ($attempt -lt 3) { Start-Sleep -Seconds (15 * $attempt) }
 }
 "$reportCode" | Set-Content -LiteralPath "$Progress-report.exit" -Encoding ascii

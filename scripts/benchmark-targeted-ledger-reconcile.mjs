@@ -13,14 +13,17 @@
 //                            that now fails is a regression with its reason; the old proof
 //                            moves into the row's `history`, nothing is dropped. Each row
 //                            carries `currentSourceCertified` and `currentSource`, and the
-//                            summary counts promotions, regressions, unchanged and unreachable.
+//                            summary counts promotions, regressions (lost_evidence vs
+//                            stricter_bar), unchanged, unreachable and now-reachable rows.
+//                            A report with run-level integrity issues is refused, and a
+//                            full_run ledger is the parent only of another full_run.
 import fs from 'node:fs'
 import path from 'node:path'
 import crypto from 'node:crypto'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { renameWithRetry } from './windows-fs-retry.mjs'
 import { parseJsonBytes } from './benchmark-targeted-scope.mjs'
-import { FRESH_UNREACHABLE_REASONS, FULL_RUN_LEDGER_VERSION, STATE, notPassVerdict, unreachableVerdict } from './benchmark-verdict.mjs'
+import { FULL_RUN_LEDGER_VERSION, STATE, fullRunLedgerRowVerdict, ledgerRowVerdict, notPassVerdict, unreachableVerdict } from './benchmark-verdict.mjs'
 
 const sha = bytes => crypto.createHash('sha256').update(bytes).digest('hex')
 const readBytes = file => fs.readFileSync(file)
@@ -150,14 +153,16 @@ const REPORT_STATES = new Set([STATE.PASS, STATE.NOT_PASS, STATE.UNREACHABLE])
 // history; the row's live fields then describe only the fresh run.
 const SUPERSEDED_EVIDENCE_FIELDS = Object.freeze(['independent', 'runtimeMappingProof', 'latestStrictCheck',
   'latestFaultyReplay', 'latestMappingCheck', 'dispute', 'mappingDispute', 'currentSourceRegression',
-  'fullRunRegression', 'fullRunChange'])
+  'fullRunRegression', 'fullRunChange', 'fullRunPreviousVerdict'])
 
 /**
  * One full_run row verdict from the fresh report row. PASS needs the per-row evidence a
  * promotion needs (freshStatus verified, so no integrity issue on the row, plus runtime
  * mapping); a report PASS without it is NOT PASS. Unreachable is accepted only for reasons a
- * fresh strict report can prove: a library exclusion, or no seeders on a row with no
- * integrity issue.
+ * fresh strict report can prove: a library exclusion (unaired, cancelled, music) on a row the
+ * report itself excluded, or no seeders on a non-excluded row with no integrity issue. A
+ * report that calls a row it did not exclude unaired/cancelled/music contradicts itself, so
+ * that row stays in the denominator as NOT PASS integrity_issue.
  */
 export function fullRunRowVerdict (result, status, integrityIssues) {
   check(REPORT_STATES.has(result?.verdict), `report row without a binary verdict: ${result?.id}`)
@@ -170,7 +175,7 @@ export function fullRunRowVerdict (result, status, integrityIssues) {
   let verdict
   if (status === 'excluded' && result.verdict === STATE.UNREACHABLE && ['unaired', 'cancelled', 'music'].includes(reason)) {
     verdict = unreachableVerdict(reason)
-  } else if (result.verdict === STATE.UNREACHABLE && FRESH_UNREACHABLE_REASONS.includes(reason) && !integrityIssues.length) {
+  } else if (result.verdict === STATE.UNREACHABLE && reason === 'no_seeders' && status !== 'excluded' && !integrityIssues.length) {
     verdict = unreachableVerdict(reason)
   } else if (status === 'verified') {
     verdict = notPassVerdict('runtime_mapping_unproven')
@@ -182,7 +187,7 @@ export function fullRunRowVerdict (result, status, integrityIssues) {
   return { certified: false, runtimeMappingVerified, verdict: { state: verdict.state, reason: verdict.reason, group: verdict.group } }
 }
 
-function fullRunLedger ({ parent, parentBytes, report, reportSha256, librarySha256, idsSha256, byId, freshStatus, integrityIssuesForRow }) {
+function fullRunLedger ({ parent, parentBytes, report, reportSha256, librarySha256, idsSha256, byId, libraryById, freshStatus, integrityIssuesForRow }) {
   const summary = {
     total: parent.rows.length,
     mapped: 0,
@@ -191,11 +196,18 @@ function fullRunLedger ({ parent, parentBytes, report, reportSha256, librarySha2
     regressions: 0,
     unchanged: { total: 0, pass: 0, notPass: 0 },
     unreachable: { total: 0, byReason: {} },
+    nowReachable: { total: 0, byPreviousReason: {}, ids: [] },
     regressionReasons: {},
+    regressionKinds: { lost_evidence: 0, stricter_bar: 0 },
     promotionIds: [],
     regressionIds: []
   }
   const bump = (counts, key) => { counts[key] = (counts[key] || 0) + 1 }
+  // The parent row's own verdict, under the rules of the ledger it came from: a later full
+  // run over a full_run ledger compares against that run's current-source verdicts.
+  const parentIsFullRun = parent.version === FULL_RUN_LEDGER_VERSION
+  const previousVerdictOf = row => parentIsFullRun
+    ? fullRunLedgerRowVerdict(row) : ledgerRowVerdict(row, libraryById.get(row.anilistId) || null)
   const rows = parent.rows.map(row => {
     if (row.anilistId == null) {
       summary.unreachable.total++
@@ -209,6 +221,7 @@ function fullRunLedger ({ parent, parentBytes, report, reportSha256, librarySha2
     const status = freshStatus(result, integrityIssues)
     const { certified, runtimeMappingVerified, verdict } = fullRunRowVerdict(result, status, integrityIssues)
     const wasVerified = row.status === 'verified_retained_evidence'
+    const previousVerdict = previousVerdictOf(row)
     const currentSource = {
       reportSha256, manifestFingerprint: report.run.manifestFingerprint, generatedAt: report.generatedAt,
       wholeCatalogReady: report.strictReady, freshStatus: status, certified, runtimeMappingVerified,
@@ -221,6 +234,7 @@ function fullRunLedger ({ parent, parentBytes, report, reportSha256, librarySha2
     const next = Object.fromEntries(Object.entries(previous).filter(([key]) => !SUPERSEDED_EVIDENCE_FIELDS.includes(key)))
     next.currentSourceCertified = certified
     next.currentSource = currentSource
+    next.fullRunPreviousVerdict = { state: previousVerdict.state, reason: previousVerdict.reason ?? null }
     next.history = [...(Array.isArray(earlierHistory) ? earlierHistory : []),
       { supersededByReportSha256: reportSha256, supersededAt: report.generatedAt ?? null, previous }]
     if (certified) {
@@ -250,18 +264,31 @@ function fullRunLedger ({ parent, parentBytes, report, reportSha256, librarySha2
     next.reasons = verdict.reason ? [verdict.reason] : []
     if (wasVerified) {
       // The old proof stays in history; the row now says why the fresh run did not repeat it.
+      // A retained proof that never had a runtime-mapping proof, and fails now only for want
+      // of one, lost nothing it had: it is filed as stricter_bar, apart from lost_evidence.
+      const previousRuntimeMappingVerified = row.runtimeMappingProof?.runtimeMappingVerified === true
+      const kind = verdict.reason === 'runtime_mapping_unproven' && !previousRuntimeMappingVerified
+        ? 'stricter_bar' : 'lost_evidence'
       next.fullRunChange = 'regression'
-      next.fullRunRegression = { reason: verdict.reason, verdict: verdict.state, verdictGroup: verdict.group,
-        previousStatus: row.status, previousQueue: row.queue,
+      next.fullRunRegression = { reason: verdict.reason, kind, verdict: verdict.state, verdictGroup: verdict.group,
+        previousStatus: row.status, previousQueue: row.queue, previousRuntimeMappingVerified,
         previousIndependentReportSha256: row.independent?.reportSha256 ?? null,
         previousEvidenceScope: row.independent?.evidenceScope ?? null, reportSha256 }
       summary.regressions++
       summary.regressionIds.push(row.anilistId)
       bump(summary.regressionReasons, verdict.reason || 'unknown')
+      summary.regressionKinds[kind]++
     } else if (verdict.state === STATE.UNREACHABLE) {
       next.fullRunChange = 'unreachable'
       summary.unreachable.total++
       bump(summary.unreachable.byReason, verdict.reason)
+    } else if (previousVerdict.state === STATE.UNREACHABLE) {
+      // Unreachable before (an exclusion, a no-seeders verdict of an earlier full run), NOT
+      // PASS now: the row joined the denominator, which is a change, not 'unchanged'.
+      next.fullRunChange = 'now_reachable'
+      summary.nowReachable.total++
+      bump(summary.nowReachable.byPreviousReason, previousVerdict.reason || 'unknown')
+      summary.nowReachable.ids.push(row.anilistId)
     } else {
       next.fullRunChange = 'unchanged'
       summary.unchanged.total++
@@ -269,7 +296,8 @@ function fullRunLedger ({ parent, parentBytes, report, reportSha256, librarySha2
     }
     return next
   })
-  check(summary.promotions + summary.regressions + summary.unchanged.total + summary.unreachable.total === rows.length,
+  check(summary.promotions + summary.regressions + summary.unchanged.total + summary.unreachable.total +
+    summary.nowReachable.total === rows.length,
     'full_run categories do not cover every row')
   summary.statuses = rows.reduce((counts, row) => { bump(counts, row.status); return counts }, {})
   summary.wholeCatalogReady = report.strictReady
@@ -308,6 +336,10 @@ export async function reconcileTargetedLedger (config) {
   const { targetedScopeIssues } = await import(pathToFileURL(path.join(ready.workspace, 'scripts/benchmark-targeted-scope.mjs')).href)
 
   check(parent.diagnosticOnly === true && parent.finalResolved === false, 'invalid parent ledger')
+  // A full_run ledger's PASS means certified by that run on current source; a targeted
+  // reconcile would rewrite its version and silently judge it by the historical rules again.
+  check(mode === 'full_run' || parent.version !== FULL_RUN_LEDGER_VERSION,
+    `${mode} cannot take a full_run ledger (${FULL_RUN_LEDGER_VERSION}) as parent; only another full_run can`)
   check(Array.isArray(parent.rows) && parent.rows.length === 10000 &&
     new Set(parent.rows.map(row => row.malId)).size === 10000, 'invalid MAL ledger')
   check(Array.isArray(library.malRanking?.sourceRows) &&
@@ -381,8 +413,15 @@ export async function reconcileTargetedLedger (config) {
   const reportSha256 = sha(reportBytes)
   const byId = new Map(report.rows.map(row => [row.id, row]))
   if (mode === 'full_run') {
+    // An integrity entry that names no row (a malformed probe file, a run-manifest or
+    // relations-artifact issue, a missing integrity block) lands on every row and would
+    // demote every retained proof at once. That is a fault of the run, not of the rows.
+    const runLevelIntegrity = integrityIssuesForRow(report.integrity, 0)
+    check(!runLevelIntegrity.length, `full_run report has run-level integrity issues (${runLevelIntegrity.join(', ')}); ` +
+      'fix the run and regenerate the strict report instead of filing them against every row')
     return fullRunLedger({ parent, parentBytes, report, reportSha256, librarySha256: sha(libraryBytes),
-      idsSha256: sha(idsBytes), byId, freshStatus, integrityIssuesForRow })
+      idsSha256: sha(idsBytes), byId, libraryById: new Map(library.entries.map(entry => [entry.id, entry])),
+      freshStatus, integrityIssuesForRow })
   }
   let promoted = 0; let mappingProven = 0; let fileVerifiedButMappingUnproven = 0; let refreshed = 0
   let controlsVerified = 0

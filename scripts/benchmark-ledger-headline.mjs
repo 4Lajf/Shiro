@@ -53,8 +53,11 @@ export function ledgerHeadline (ledger, library) {
   let missingLibraryRows = 0
   let retainedPass = 0
   const fullRun = ledger.version === FULL_RUN_LEDGER_VERSION
-  const changes = { promotion: 0, regression: 0, unchanged: 0, unreachable: 0, missing: 0 }
+  const changes = { promotion: 0, regression: 0, unchanged: 0, unreachable: 0, now_reachable: 0, missing: 0 }
   const regressionReasons = {}
+  // lost_evidence: the row had what the run now asks for and lost it. stricter_bar: a retained
+  // proof that never had a runtime-mapping proof and fails now only for want of one.
+  const regressionKinds = { lost_evidence: 0, stricter_bar: 0 }
   let currentSourcePass = 0
   for (const row of ledger.rows) {
     const anilistId = Number(row?.anilistId)
@@ -70,6 +73,7 @@ export function ledgerHeadline (ledger, library) {
       if (change === 'regression') {
         const reason = row?.fullRunRegression?.reason || verdict.reason || 'unknown'
         regressionReasons[reason] = (regressionReasons[reason] || 0) + 1
+        regressionKinds[row?.fullRunRegression?.kind === 'stricter_bar' ? 'stricter_bar' : 'lost_evidence']++
       }
     }
     const rank = Number(row?.rank)
@@ -86,7 +90,7 @@ export function ledgerHeadline (ledger, library) {
     missingLibraryRows,
     retainedPass,
     currentSourcePass,
-    fullRun: fullRun ? { changes, regressionReasons } : null,
+    fullRun: fullRun ? { changes, regressionReasons, regressionKinds } : null,
     releasingReachable: releasing,
     headline,
     bands: bands.map(({ to, tally }) => {
@@ -104,9 +108,12 @@ export function formatLedgerHeadline (result) {
       : result.retainedPass ? `${result.retainedPass} of them retained historical proofs` : ''
   const lines = formatHeadline(result.headline, { passNote })
   if (result.fullRun) {
-    const { changes, regressionReasons } = result.fullRun
-    lines.push('', `Full run against the parent ledger: ${changes.promotion} promoted, ${changes.regression} regressed, ` +
-      `${changes.unchanged} unchanged, ${changes.unreachable} unreachable${changes.missing ? `, ${changes.missing} WITHOUT a full-run result` : ''}`)
+    const { changes, regressionReasons, regressionKinds } = result.fullRun
+    const stricter = regressionKinds.stricter_bar
+      ? ` (${regressionKinds.stricter_bar} of them only by the runtime-mapping bar their old proof never met)` : ''
+    lines.push('', `Full run against the parent ledger: ${changes.promotion} promoted, ${changes.regression} regressed${stricter}, ` +
+      `${changes.unchanged} unchanged, ${changes.unreachable} unreachable, ${changes.now_reachable} now reachable` +
+      `${changes.missing ? `, ${changes.missing} WITHOUT a full-run result` : ''}`)
     for (const [reason, n] of Object.entries(regressionReasons).sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]))) {
       lines.push(`  regressed ${String(n).padStart(6)}  ${reason}`)
     }

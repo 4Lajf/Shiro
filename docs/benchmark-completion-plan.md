@@ -467,16 +467,28 @@ row's status comes from the fresh run:
   runtime mapping. A report PASS without runtime mapping is NOT PASS
   `runtime_mapping_unproven`.
 - A retained proof that now fails is a **regression**. `fullRunRegression` records
-  the reason, the previous status and the previous report hash. The whole previous
-  row, including its proofs, moves into `history`, so nothing is dropped.
+  the reason, the previous status, the previous report hash and whether the old
+  proof had a runtime-mapping proof (`previousRuntimeMappingVerified`). The whole
+  previous row, including its proofs, moves into `history`, so nothing is dropped.
+  Its `kind` separates two cases. `lost_evidence` means the row had what the run
+  asks for and lost it. `stricter_bar` means the old proof never had a
+  runtime-mapping proof and fails now only for want of one (`runtime_mapping_unproven`).
+  About 800 of the authoritative parent's 3,950 retained proofs have no
+  runtime-mapping proof, so read the two counts separately.
 - Each other row is a **promotion** (newly certified), **unchanged** (pass to pass,
-  or not pass to not pass) or **unreachable**. Unreachable means unmapped, or a
-  library exclusion (unaired, cancelled, music). It also covers no seeders when a
-  fresh measurement found every candidate dead on a row with no integrity issue.
-- Every row carries `currentSourceCertified` and `currentSource`. `currentSource`
-  holds the fresh verdict, reason, group, counts, issues and the report hash. The
-  summary counts promotions, regressions (by reason), unchanged and unreachable,
-  and lists the promoted and regressed IDs.
+  or not pass to not pass), **unreachable**, or **now reachable**. Unreachable means
+  unmapped, or a library exclusion (unaired, cancelled, music) on a row the report
+  itself excluded. It also covers no seeders, when a fresh measurement found every
+  candidate dead on a non-excluded row with no integrity issue. A report that calls
+  a row it did not exclude unaired, cancelled or music contradicts itself, and that
+  row is NOT PASS `integrity_issue`. Now reachable means the parent row was
+  UNREACHABLE and the fresh run says NOT PASS, so it joined the denominator.
+- Every row carries `currentSourceCertified`, `currentSource` and
+  `fullRunPreviousVerdict` (the parent row's verdict under the parent ledger's
+  own rules). `currentSource` holds the fresh verdict, reason, group, counts,
+  issues and the report hash. The summary counts promotions, regressions (by
+  reason and by kind), unchanged, unreachable and now-reachable rows, and lists the
+  promoted, regressed and now-reachable IDs.
 
 All existing guards still apply: hashes of the parent ledger, report, library and
 ID list; the parent/library MAL universe; scope and parent continuity; a strict
@@ -484,11 +496,25 @@ current-source report with no lock present; and outputs that may not already
 exist. `full_run` additionally refuses an ID list that is not every mapped library
 entry, a report without the MAL-universe contract, a report row without a binary
 verdict, a report whose verdict contradicts its counts, and any queue filter,
-promotion subset or scope parent.
+promotion subset or scope parent. It also refuses a report with **run-level
+integrity issues**, meaning an integrity entry that names no row: a malformed probe
+file, a run-manifest, provenance or relations-artifact issue, or a missing
+integrity block. Such an entry lands on every row and would turn every retained
+proof into a regression at once. Fix the cause, regenerate the strict report
+(the step 5 command, to a new path), and point the reconcile config's `report` at it.
 
 The ledger headline (`benchmark-ledger-headline.mjs`) recognises the
 `full-mal-full-run-v1` ledger. Under it, PASS means `currentSourceCertified` only.
 A historical proof the run did not repeat is NOT PASS, whatever its status says.
+
+A `full_run` ledger is the parent only of another full run. `promotable-ids`,
+`reconcile-config` and the targeted modes of the reconcile all refuse it. A
+targeted reconcile would rewrite the ledger version, and the headline would then
+judge every untouched row by the historical rules again. For example, a fresh
+`no_seeders` would read as `no_seeders_unconfirmed` and move back into the
+denominator. To re-measure after a full run, run another full run against it. Its
+`fullRunPreviousVerdict` then compares with the first run's current-source
+verdicts.
 
 ### Procedure
 
@@ -526,8 +552,12 @@ while it runs: overlapping runs drew HTTP 429s from the catalog worker.
    the same). Override them with `-MaxProbeAttempts` and `-ProbeHeapMb`.
    - *Retry and resume:* exit 75 (rows deferred after three in-process attempts)
      starts the next pass after 60 s. A transient error (EPERM, ECONNRESET,
-     ETIMEDOUT, ...) or V8 heap exhaustion starts it after a backoff. Every pass
-     resumes from the checkpoints.
+     ETIMEDOUT, ...) in that pass's own last 15 lines, or V8 heap exhaustion, starts
+     it after a backoff. An earlier pass's error left in the shared log never excuses a
+     later pass. Heap exhaustion is recognised by the `FATAL ERROR ... heap out
+     of memory` line anywhere in that pass's output (Node prints a 50-line native
+     stack after it, so a log tail would miss it). Every pass resumes from the
+     checkpoints.
    - *Checkpointing:* each row's `probe-<id>.json` is written atomically before the
      catalog moves, so a crash loses at most the row in flight.
    - *After an interruption* (passes spent, a reboot, a non-transient error),
@@ -567,12 +597,12 @@ while it runs: overlapping runs drew HTTP 429s from the catalog worker.
    node scripts/benchmark-ledger-headline.mjs --ledger D:\runs\full-v1-ledger.json --library $LIB
    # PASS x / reachable y = z% (full run: PASS only for current-source certified rows)
    # ...
-   # Full run against the parent ledger: a promoted, b regressed, c unchanged, d unreachable
+   # Full run against the parent ledger: a promoted, b regressed (s of them only by the runtime-mapping bar ...), c unchanged, d unreachable, e now reachable
    #   regressed     n  <reason>
    ```
 
-   The new ledger becomes the parent of later targeted runs. Its open rows are
-   back in `faulty_match_verification`, so `promotable-ids` picks them up.
+   The new ledger is the parent of the next full run only (see "Reconcile" above).
+   `promotable-ids` and targeted reconciles refuse it.
 
 ### Run-time estimate
 

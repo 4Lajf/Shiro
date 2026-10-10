@@ -9,9 +9,9 @@ import path from 'node:path'
 import { createHash } from 'node:crypto'
 import { spawnSync } from 'node:child_process'
 import { fileURLToPath } from 'node:url'
-import { reconcileTargetedLedger } from './benchmark-targeted-ledger-reconcile.mjs'
+import { fullRunRowVerdict, reconcileTargetedLedger } from './benchmark-targeted-ledger-reconcile.mjs'
 import { ledgerHeadline, formatLedgerHeadline } from './benchmark-ledger-headline.mjs'
-import { reconcileConfig, fullCatalogIds } from './benchmark-certified-targets.mjs'
+import { reconcileConfig, fullCatalogIds, promotableIds } from './benchmark-certified-targets.mjs'
 import { FULL_RUN_LEDGER_VERSION, fullRunLedgerRowVerdict } from './benchmark-verdict.mjs'
 
 const sha = bytes => createHash('sha256').update(bytes).digest('hex')
@@ -25,8 +25,10 @@ const check = async (name, fn) => { await fn(); passed++; console.log(`ok ${name
 // unmapped: 345 unmapped, 9,655 mapped. AniList ID = 500000 + malId.
 const unmapped = malId => malId % 29 === 0 || malId === 9999
 const sourceRows = Array.from({ length: 10000 }, (_, i) => ({ malId: i + 1, rank: i + 1, title: `Work ${i + 1}`, type: 'TV' }))
+// MAL 5 and 12 are unaired in the library, so the parent's `excluded` reads UNREACHABLE unaired.
 const entries = sourceRows.filter(row => !unmapped(row.malId))
-  .map(row => ({ id: 500000 + row.malId, idMal: row.malId, format: 'TV', mediaStatus: 'FINISHED' }))
+  .map(row => ({ id: 500000 + row.malId, idMal: row.malId, format: 'TV',
+    mediaStatus: [5, 12].includes(row.malId) ? 'NOT_YET_RELEASED' : 'FINISHED' }))
 assert.equal(entries.length, 9655)
 const library = { schemaVersion: 'synthetic', malRanking: { requestedLimit: 10000, sourceRows }, entries }
 
@@ -41,9 +43,13 @@ const CASE = {
   noSeeders: 7, // no_selection, fresh measured-dead               -> unreachable no_seeders
   integrity: 8, // unproven, report PASS but an integrity list names it -> NOT PASS integrity_issue
   regressionDead: 9, // retained proof, fresh measured-dead        -> regression no_seeders
-  savedPending: 10 // saved pending pass, fresh PASS                -> promotion
+  savedPending: 10, // saved pending pass, fresh PASS               -> promotion
+  stricterBar: 11, // retained proof that never had a runtime-mapping proof, fresh PASS without one
+  //                                                               -> regression, kind stricter_bar
+  nowReachable: 12, // excluded (unaired in the library), fresh NOT PASS -> now_reachable
+  falseUnaired: 13 // unproven, report UNREACHABLE unaired on a row it did not exclude -> NOT PASS integrity_issue
 }
-const verifiedParent = new Set([CASE.unchangedPass, CASE.regressionSize, CASE.regressionMapping, CASE.regressionDead])
+const verifiedParent = new Set([CASE.unchangedPass, CASE.regressionSize, CASE.regressionMapping, CASE.regressionDead, CASE.stricterBar])
 const parentRow = source => {
   const malId = source.malId
   const base = { malId, anilistId: unmapped(malId) ? null : 500000 + malId, rank: source.rank, title: source.title,
@@ -52,10 +58,10 @@ const parentRow = source => {
   if (verifiedParent.has(malId)) {
     return { ...base, status: 'verified_retained_evidence', queue: 'preserve_verified',
       independent: { verdict: 'verified', reportSha256: 'f'.repeat(64), evidenceScope: 'historical_retained_episode_one' },
-      runtimeMappingProof: { runtimeMappingVerified: true, reportSha256: 'e'.repeat(64) },
+      ...(malId === CASE.stricterBar ? {} : { runtimeMappingProof: { runtimeMappingVerified: true, reportSha256: 'e'.repeat(64) } }),
       latestFaultyReplay: null, history: [{ note: 'an earlier entry survives' }] }
   }
-  if (malId === CASE.unaired) return { ...base, status: 'excluded', queue: 'excluded_policy_review' }
+  if (malId === CASE.unaired || malId === CASE.nowReachable) return { ...base, status: 'excluded', queue: 'excluded_policy_review' }
   if (malId === CASE.noSeeders) return { ...base, status: 'no_selection', queue: 'faulty_match_verification', reasons: ['no_selection'] }
   if (malId === CASE.savedPending) return { ...base, status: 'saved_gate_pass_pending_independent', queue: 'preserve_saved_pass' }
   return { ...base, status: 'unproven', queue: 'faulty_match_verification', latestFaultyReplay: { reason: 'over_size_band' } }
@@ -72,7 +78,12 @@ const reportRow = entry => {
   const notPass = (reason, group) => ({ id: entry.id, format: 'TV', status: 'miss', counts: { eligible: 1, noSelection: 1 }, issues: [],
     independentVerdict: 'no_selection', verdict: 'NOT_PASS', verdictReason: reason, verdictGroup: group, notPassReason: reason })
   if ([CASE.unchangedPass, CASE.promotion, CASE.integrity, CASE.savedPending].includes(malId)) return pass
-  if (malId === CASE.regressionMapping) return { ...pass, counts: { ...certifiedCounts, selectedRuntimeFileMappingUnproven: 1 } }
+  if (malId === CASE.regressionMapping || malId === CASE.stricterBar) {
+    return { ...pass, counts: { ...certifiedCounts, selectedRuntimeFileMappingUnproven: 1 } }
+  }
+  if (malId === CASE.falseUnaired) {
+    return { ...notPass('unaired', null), verdict: 'UNREACHABLE', notPassReason: null }
+  }
   if (malId === CASE.regressionSize) return notPass('over_size_band', 'blocked_by_size')
   if (malId === CASE.unaired) {
     return { id: entry.id, format: 'TV', status: 'not_yet_released', counts: { excluded: 1, excludedNotYetReleased: 1 }, issues: [],
@@ -138,12 +149,15 @@ try {
     assert.equal(summary.mapped, 9655)
     assert.equal(summary.promotions, 2)
     assert.deepEqual(summary.promotionIds.sort(), [500000 + CASE.promotion, 500000 + CASE.savedPending].sort())
-    assert.equal(summary.regressions, 3)
-    assert.deepEqual(summary.regressionReasons, { over_size_band: 1, runtime_mapping_unproven: 1, no_seeders: 1 })
+    assert.equal(summary.regressions, 4)
+    assert.deepEqual(summary.regressionReasons, { over_size_band: 1, runtime_mapping_unproven: 2, no_seeders: 1 })
+    assert.deepEqual(summary.regressionKinds, { lost_evidence: 3, stricter_bar: 1 })
     assert.deepEqual(summary.unreachable.byReason, { unmapped: 345, unaired: 1, no_seeders: 1 })
+    assert.deepEqual(summary.nowReachable, { total: 1, byPreviousReason: { unaired: 1 }, ids: [500000 + CASE.nowReachable] })
     assert.equal(summary.unchanged.pass, 1)
-    assert.equal(summary.unchanged.notPass, 9655 - 2 - 3 - 1 - 2)
-    assert.equal(summary.promotions + summary.regressions + summary.unchanged.total + summary.unreachable.total, 10000)
+    assert.equal(summary.unchanged.notPass, 9655 - 2 - 4 - 1 - 2 - 1)
+    assert.equal(summary.promotions + summary.regressions + summary.unchanged.total + summary.unreachable.total +
+      summary.nowReachable.total, 10000)
     assert.equal(summary.currentSourceCertified, 3)
     assert.equal(summary.fullCatalogCertified, false)
     assert.equal(ledger.parentLedgerSha256, sha(fs.readFileSync(parentPath)))
@@ -182,6 +196,14 @@ try {
     assert.equal(mapping.currentSource.freshStatus, 'verified')
     assert.equal(mapping.currentSource.runtimeMappingVerified, false)
     assert.equal(mapping.currentSource.verdict, 'NOT_PASS')
+    assert.equal(mapping.fullRunRegression.kind, 'lost_evidence', 'it had a runtime-mapping proof and lost it')
+    assert.equal(mapping.fullRunRegression.previousRuntimeMappingVerified, true)
+    const stricter = byMal.get(CASE.stricterBar)
+    assert.equal(stricter.fullRunChange, 'regression')
+    assert.equal(stricter.fullRunRegression.reason, 'runtime_mapping_unproven')
+    assert.equal(stricter.fullRunRegression.kind, 'stricter_bar', 'it never had a runtime-mapping proof')
+    assert.equal(stricter.fullRunRegression.previousRuntimeMappingVerified, false)
+    assert.equal(byMal.get(CASE.regressionSize).fullRunRegression.kind, 'lost_evidence')
     const dead = byMal.get(CASE.regressionDead)
     assert.equal(dead.fullRunChange, 'regression', 'a lost PASS is a regression even when the row is now unreachable')
     assert.equal(dead.currentSource.verdict, 'UNREACHABLE')
@@ -203,6 +225,15 @@ try {
     assert.equal(integrity.currentSourceCertified, false, 'a report PASS on a row named by an integrity list is not certified')
     assert.equal(integrity.currentSource.verdictReason, 'integrity_issue')
     assert.deepEqual(integrity.currentSource.integrityIssues, ['verdictComputationFailureIds'])
+    const reachable = byMal.get(CASE.nowReachable)
+    assert.equal(reachable.fullRunChange, 'now_reachable', 'UNREACHABLE to NOT PASS is a change, not unchanged')
+    assert.deepEqual(reachable.fullRunPreviousVerdict, { state: 'UNREACHABLE', reason: 'unaired' })
+    assert.equal(reachable.status, 'no_selection')
+    const falseUnaired = byMal.get(CASE.falseUnaired)
+    assert.equal(falseUnaired.currentSource.verdict, 'NOT_PASS', 'a report cannot call a row it did not exclude unaired')
+    assert.equal(falseUnaired.currentSource.verdictReason, 'integrity_issue')
+    assert.equal(falseUnaired.fullRunChange, 'unchanged')
+    assert.deepEqual(byMal.get(CASE.unchangedNotPass).fullRunPreviousVerdict, { state: 'NOT_PASS', reason: 'over_size_band' })
     const gap = byMal.get(29)
     assert.equal(gap.status, 'unmapped')
     assert.equal(gap.currentSourceCertified, false)
@@ -216,10 +247,12 @@ try {
     assert.equal(result.retainedPass, 0)
     assert.deepEqual(result.headline.unreachable, { unmapped: 345, unaired: 1, no_seeders: 2 })
     assert.equal(result.headline.reachable, 10000 - 348)
-    assert.deepEqual(result.fullRun.changes, { promotion: 2, regression: 3, unchanged: summary.unchanged.total, unreachable: 347, missing: 0 })
+    assert.deepEqual(result.fullRun.changes, { promotion: 2, regression: 4, unchanged: summary.unchanged.total, unreachable: 347,
+      now_reachable: 1, missing: 0 })
+    assert.deepEqual(result.fullRun.regressionKinds, { lost_evidence: 3, stricter_bar: 1 })
     const lines = formatLedgerHeadline(result)
     assert.match(lines[0], /^PASS 3 \/ reachable 9652 = 0\.03% \(full run: PASS only for current-source certified rows\)/)
-    assert.ok(lines.some(line => /2 promoted, 3 regressed/.test(line)))
+    assert.ok(lines.some(line => /2 promoted, 4 regressed \(1 of them only by the runtime-mapping bar their old proof never met\), \d+ unchanged, 347 unreachable, 1 now reachable/.test(line)), lines.join('\n'))
     assert.ok(lines.some(line => /regressed\s+1\s+over_size_band/.test(line)))
     // The same ledger read as a historical ledger would count the retained proofs; the
     // full_run rule must not. A tampered row claiming a retained status is still NOT PASS.
@@ -277,6 +310,68 @@ try {
     await refuses('a parent ledger whose mapping disagrees with the library', baseReport(), /parent universe mismatch/,
       { parentLedger: write('parent-broken.json', brokenParent) })
   }
+  // A run-level integrity entry names no row, so integrityIssuesForRow lands it on every row and
+  // every retained proof would read as a regression at once: refused, not filed per row.
+  {
+    const report = baseReport(); report.integrity.malformedProbeFiles = ['probe-123.json']
+    await refuses('a report with a malformed probe file (run-level integrity)', report, /run-level integrity issues \(malformedProbeFiles\)/)
+  }
+  {
+    const report = baseReport(); report.integrity.runManifestIssues = ['benchmark_run_lock_present']
+    await refuses('a report with a run-manifest issue', report, /run-level integrity issues \(runManifestIssues\)/)
+  }
+  {
+    const report = baseReport(); delete report.integrity
+    await refuses('a report without an integrity block', report, /run-level integrity issues \(missing_report_integrity\)/)
+  }
+  await check('fresh UNREACHABLE unaired/cancelled/music needs a row the report excluded', () => {
+    const unaired = fullRunRowVerdict({ id: 1, verdict: 'UNREACHABLE', verdictReason: 'unaired', counts: {} }, 'unproven', [])
+    assert.deepEqual(unaired.verdict, { state: 'NOT_PASS', reason: 'integrity_issue', group: unaired.verdict.group })
+    for (const reason of ['cancelled', 'music']) {
+      assert.equal(fullRunRowVerdict({ id: 1, verdict: 'UNREACHABLE', verdictReason: reason, counts: {} }, 'no_selection', []).verdict.state, 'NOT_PASS')
+      assert.equal(fullRunRowVerdict({ id: 1, verdict: 'UNREACHABLE', verdictReason: reason, counts: {} }, 'excluded', []).verdict.state, 'UNREACHABLE')
+    }
+    assert.equal(fullRunRowVerdict({ id: 1, verdict: 'UNREACHABLE', verdictReason: 'no_seeders', counts: {} }, 'no_selection', []).verdict.state, 'UNREACHABLE')
+    assert.equal(fullRunRowVerdict({ id: 1, verdict: 'UNREACHABLE', verdictReason: 'no_seeders', counts: {} }, 'excluded', []).verdict.state, 'NOT_PASS')
+    assert.equal(fullRunRowVerdict({ id: 1, verdict: 'UNREACHABLE', verdictReason: 'no_seeders', counts: {} }, 'no_selection', ['x']).verdict.state, 'NOT_PASS')
+  })
+
+  // A full_run ledger is the parent only of another full run.
+  const fullRunParentPath = write('full-run-ledger.json', ledger)
+  const fullRunParentBytes = fs.readFileSync(fullRunParentPath)
+  await check('a full_run ledger cannot be the parent of a targeted reconcile', async () => {
+    await assert.rejects(reconcileTargetedLedger({ ...template, mode: 'selection_promotion', parentLedger: fullRunParentPath,
+      allowedQueues: ['faulty_match_verification'], report: write('report-targeted.json', baseReport()),
+      output: path.join(dir, 'targeted-ledger.json'), summaryOutput: path.join(dir, 'targeted-summary.json') }),
+    /selection_promotion cannot take a full_run ledger/)
+    assert.throws(() => reconcileConfig({ parentLedgerBytes: fullRunParentBytes, ids: [500000 + CASE.unchangedNotPass], workspace, gitHead,
+      ledgerPath: fullRunParentPath, libraryPath, idsPath, runDir: dir, reportPath: 'r', prefix: path.join(dir, 'y') }),
+    /parent only of another full run/)
+    assert.throws(() => promotableIds(ledger, library), /parent only of another full run/)
+  })
+  await check('a second full run over a full_run ledger compares against its current-source verdicts', async () => {
+    const second = reconcileConfig({ parentLedgerBytes: fullRunParentBytes, ids, workspace, gitHead, ledgerPath: fullRunParentPath,
+      libraryPath, idsPath, runDir: dir, reportPath: path.join(dir, 'report-2.json'), prefix: path.join(dir, 'full2'), mode: 'full_run' })
+    write('full2-scope.json', second.scope)
+    write('full2-READY.json', second.ready)
+    const report = baseReport()
+    const dead = report.rows.findIndex(row => row.id === 500000 + CASE.noSeeders)
+    report.rows[dead] = { ...report.rows[dead], verdict: 'NOT_PASS', verdictReason: 'no_match' }
+    const { ledger: again, summary: againSummary } = await reconcileTargetedLedger({ ...second.config,
+      report: write('report-2.json', report), output: path.join(dir, 'ledger-2b.json'), summaryOutput: path.join(dir, 'summary-2b.json') })
+    const row = new Map(again.rows.map(r => [r.malId, r]))
+    assert.equal(again.parentLedgerSha256, sha(fullRunParentBytes))
+    assert.equal(againSummary.regressions, 0, 'rows the first run did not certify have no PASS to lose')
+    assert.equal(againSummary.unchanged.pass, 3)
+    assert.equal(againSummary.promotions, 0)
+    assert.deepEqual(row.get(CASE.noSeeders).fullRunPreviousVerdict, { state: 'UNREACHABLE', reason: 'no_seeders' })
+    assert.equal(row.get(CASE.noSeeders).fullRunChange, 'now_reachable')
+    assert.deepEqual(againSummary.nowReachable.byPreviousReason, { no_seeders: 1 })
+    assert.equal(row.get(CASE.regressionSize).fullRunChange, 'unchanged')
+    assert.equal(row.get(CASE.regressionSize).fullRunRegression, undefined, 'the first run\'s regression record moves into history')
+    assert.equal(row.get(CASE.regressionSize).history.length, 3)
+    assert.equal(row.get(CASE.regressionSize).history[2].previous.fullRunRegression.reason, 'over_size_band')
+  })
 
   await check('the CLI writes new files and never overwrites them', () => {
     const config = configFor(baseReport())
