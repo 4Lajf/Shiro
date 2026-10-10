@@ -175,7 +175,9 @@ const VERIFIED_DELIVERY_PROFILES = Object.freeze({
   // v8: the picker may take a release above the size ceiling when nothing in band survives:
   // the smallest live one, or one within 1.25x of it for a named health reason (the health
   // override). No recorded run used v8 before the override landed, so the name and version
-  // are unchanged; the replay runs the same picker and so reproduces the override.
+  // are unchanged; the replay runs the same picker and so reproduces the override. The same
+  // holds for the tier's identity gate (only listing-`verified` rows are eligible above the
+  // ceiling, oversizeListingVerified in pick.js): it lives in the picker this replay calls.
   // Only this profile replays with that fallback; v2–v7 replay the strict refusal they were
   // recorded under.
   all_content_verified_selection_v8: { version: 'verified-selection-v7', maxAttempts: 7, seederScrapes: true, availabilityContinuation: true, oversizeFallback: true }

@@ -486,7 +486,7 @@ try {
   const rawFitHash = 'a8'.repeat(20)
   const bigHash = 'b9'.repeat(20)
   const fit = { title: '[Fit] Example Saga - 01 (1080p)', seeders: 30, trusted: true, size: 1200e6, infoHash: fitHash }
-  const rawBig = { title: '[Ohys-Raws] Example Saga - 01 (BS11 1920x1080 x264 AAC)', seeders: 40, trusted: true, size: 9000e6, infoHash: rawHash, fallbackLanguage: true, languageLabel: 'RAW' }
+  const rawBig = { title: '[Ohys-Raws] Example Saga - 01 (1920x1080 x264 AAC)', seeders: 40, trusted: true, size: 9000e6, infoHash: rawHash, fallbackLanguage: true, languageLabel: 'RAW' }
   const rawFit = { title: '[Ohys-Raws] Example Saga - 01 (TX 1920x1080 x264 AAC)', seeders: 20, trusted: true, size: 1100e6, infoHash: rawFitHash, fallbackLanguage: true, languageLabel: 'RAW' }
   const big = { title: '[Big] Example Saga - 01 (1080p)', seeders: 40, trusted: true, size: 9000e6, infoHash: bigHash }
   const deadOn = deadHashes => async item => deadHashes.includes(item.infoHash)
@@ -658,7 +658,7 @@ console.log('An oversized release whose delivery-time count is live but below th
     const sizeSettings = { enabled: true, groups: [], trustedFirst: true, allowRemake: false, resolution: '1080', autoGrab: true, perShow: {}, autoGrabSize: 'standard', usenet: { enabled: false } }
     const fitHash = 'f1'.repeat(20)
     const fit = { title: '[Fit] Example Saga - 01 (1080p)', seeders: 30, trusted: true, size: 1200e6, infoHash: fitHash }
-    const rawBig = { title: '[Ohys-Raws] Example Saga - 01 (BS11 1920x1080 x264 AAC)', seeders: 40, trusted: true, size: 9000e6, infoHash: 'a7'.repeat(20), fallbackLanguage: true, languageLabel: 'RAW' }
+    const rawBig = { title: '[Ohys-Raws] Example Saga - 01 (1920x1080 x264 AAC)', seeders: 40, trusted: true, size: 9000e6, infoHash: 'a7'.repeat(20), fallbackLanguage: true, languageLabel: 'RAW' }
     const big = { title: '[Big] Example Saga - 01 (1080p)', seeders: 40, trusted: true, size: 9000e6, infoHash: 'b9'.repeat(20) }
     const fitNzb = { title: '[Nzb] Example Saga - 01 (1080p)', seeders: 30, trusted: true, size: 1100e6, kind: 'nzb', link: 'https://indexer.invalid/get/1.nzb' }
     const usenetSettings = { ...sizeSettings, usenet: { enabled: true, clientUrl: 'http://127.0.0.1:8080', clientApiKey: 'fixture', preferDelivery: 'auto' } }

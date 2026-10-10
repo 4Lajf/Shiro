@@ -202,8 +202,20 @@ pool-level superseded mark — moves the pick; `pick.sizeFallback` records
 and as before: measured-dead rows are never taken, and the 6-seeder floor is a
 preference, so a 1-5 seeder release is taken only when no counted row clears
 it (something rather than nothing), and a live thin count at delivery is
-delivered. Identity still ranks above the override. NZB rows are never
-eligible above the ceiling. This ships as `verified-selection-v7` under the
+delivered. Identity still ranks above the override, and only rows the listing
+verifier (`verifyBenchmarkCandidate`) calls `verified` for the target enter the
+oversized tier at all; with none, the result is the strict `over_size_band`
+refusal. The verifier proves that against the catalog's literal titles (the
+benchmark's `rawSearchTitles`; a production target carries the same set as
+`oversizeIdentity`), never the expanded search stems, and a target with no
+literal titles keeps the tier shut. A row named only by an alias another
+library work also owns is `ambiguous` (`unproven_corpus_alias_collision`), so
+it stays out of the tier too: the benchmark takes that collision set from its
+frozen library, production derives it the same way (same AniList fields, same
+`strongNormalizedAliasKey`) over the list it builds the queue from and carries
+it in `oversizeIdentity`. The sets are equal for the same library; a user's
+list is usually narrower than the corpus, so production cannot see a
+collision with a work the user does not list. NZB rows are never eligible above the ceiling. This ships as `verified-selection-v7` under the
 runner profile `all_content_verified_selection_v8`; v2–v7 probes still replay
 with the strict refusal (`oversizeFallback:false`), as do `hasAcceptableRelease`
 and the cascade's Wave E preflight, so discovery still searches for in-band

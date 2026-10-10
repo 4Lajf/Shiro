@@ -21,6 +21,7 @@ import { declaredSeasonFromMediaTitle, foldAlnum, partSplitFromTitles, releaseEp
 import { scrapeSeederCounts } from './hydrateSeeders.js'
 import { allowedSearchEpisodes } from './episodeMapping.js'
 import { detectReleaseLanguage } from '@/modules/anime/releaseLanguage.js'
+import { strongNormalizedAliasKey, verifyBenchmarkCandidate } from './benchmarkVerifier.js'
 
 /**
  * @typedef {Object} PickAttempt
@@ -82,6 +83,162 @@ export const OVERSIZE_HEALTHY_SEEDERS = 20
  * oversized tier's health override also requires a curated replacement to clear it.
  */
 export const AUTOGRAB_MIN_SEEDERS = 6
+
+/**
+ * The oversized tier's identity gate: a row above the size ceiling may be taken only when the
+ * listing verifier (`verifyBenchmarkCandidate`, the same title-only check the benchmark and
+ * its report replay record as the listing verdict) proves it is this target: `verified`.
+ * `ambiguous`, `unproven` and `contradicted` rows never enter the tier.
+ *
+ * The in-band tier is drawn from rows the resolver accepted and nothing more; that is enough
+ * where the size preference itself is met. The oversized tier exists only to download
+ * something rather than nothing, and inside it smallest-first, the seeder floor and the
+ * health override all choose by size and swarm, not identity. Between a sequel's own season
+ * and a bare prequel-named pack the resolver lets through, that hands the pick to whichever
+ * is smaller or healthier (a Sword Art Offline II target took the 11.2 GiB Ordinal Scale
+ * movie that way). So a larger-than-asked download needs positive proof of what it is; when
+ * no oversized row has it, the result is the strict `over_size_band` refusal. Because every
+ * row in the tier is verified, the health override only ever chooses between verified rows.
+ *
+ * The verifier proves identity from the catalog's literal titles (`rawSearchTitles`, `title`,
+ * `english`). Without them it falls back to the expanded `titles`, which hold search stems
+ * cut down to a parent series (`Ghost in the Shell Stand Alone Complex` on Tachikoma na
+ * Hibi), and would verify the parent's pack. The benchmark target carries those literal
+ * fields; a production target carries the same set as `oversizeIdentity` (built by
+ * `oversizeIdentityFromMedia`, read only here, so the matcher sees nothing new). A target
+ * with neither has no literal identity to prove against, and the oversized tier stays shut.
+ *
+ * The verifier also needs `collidedAliasKeys`, the strong aliases this entry shares with
+ * another work in the library: a row named only by one of them is `ambiguous`
+ * (`unproven_corpus_alias_collision`), not `verified`. The benchmark derives that set
+ * over its frozen library; production derives it the same way over the list it builds the
+ * queue from (`oversizeCollidedAliasKeysByMediaId`: the same four AniList fields, the same
+ * `strongNormalizedAliasKey`, an alias owned by more than one id), and carries it in
+ * `oversizeIdentity`. Fed the same library, the two sets are equal; production's list is
+ * usually narrower than the benchmark corpus, so a collision with a work the user does not
+ * list is not visible to it.
+ *
+ * @param {any} c a ranked candidate (its `item` is the listing row)
+ * @param {import('./types.js').GrabTarget} target
+ */
+export function oversizeListingVerified (c, target) {
+  const proofTarget = oversizeProofTarget(target)
+  if (!proofTarget) return false
+  try {
+    return verifyBenchmarkCandidate(c?.item, proofTarget)?.verdict === 'verified'
+  } catch {
+    return false
+  }
+}
+
+/**
+ * One library entry's strong alias keys: AniList romaji, english, userPreferred and synonyms
+ * through `strongNormalizedAliasKey`, the projection the benchmark's alias ownership ledger
+ * uses (`collidedAliasKeysByMediaId` in scripts/seasonal-benchmark-report.mjs).
+ *
+ * @param {any} media
+ * @returns {string[]}
+ */
+function libraryAliasKeys (media) {
+  const keys = [
+    media?.title?.romaji,
+    media?.title?.english,
+    media?.title?.userPreferred,
+    ...(Array.isArray(media?.synonyms) ? media.synonyms : [])
+  ].map((alias) => strongNormalizedAliasKey(alias))
+  return [...new Set(keys.filter(Boolean))].sort()
+}
+
+/**
+ * Strong-alias ownership over a library: for each media id, the sorted strong alias keys it
+ * shares with at least one other id. The benchmark's collision set, derived the same way.
+ *
+ * @param {any[]} mediaList AniList media (entries without a positive integer id are skipped)
+ * @returns {Map<number, string[]>}
+ */
+export function oversizeCollidedAliasKeysByMediaId (mediaList) {
+  const list = Array.isArray(mediaList) ? mediaList : []
+  const ownersByAlias = new Map()
+  for (const media of list) {
+    const id = Number(media?.id)
+    if (!Number.isSafeInteger(id) || id <= 0) continue
+    for (const key of libraryAliasKeys(media)) {
+      const owners = ownersByAlias.get(key) || new Set()
+      owners.add(id)
+      ownersByAlias.set(key, owners)
+    }
+  }
+  const collisionsById = new Map()
+  for (const media of list) {
+    const id = Number(media?.id)
+    if (!Number.isSafeInteger(id) || id <= 0 || collisionsById.has(id)) continue
+    collisionsById.set(id, libraryAliasKeys(media).filter((key) => (ownersByAlias.get(key)?.size || 0) > 1))
+  }
+  return collisionsById
+}
+
+/**
+ * The catalog's literal titles: the benchmark's `rawSearchTitles` control set (AniList romaji,
+ * english, userPreferred and synonyms, plus ani.zip's x-jat/en/ja-latn titles), with the
+ * primary romaji and english, and the library's collision set for this entry
+ * (`oversizeCollidedAliasKeysByMediaId`). Production stores it on the target as
+ * `oversizeIdentity`, for the oversized tier's identity gate alone.
+ *
+ * @param {any} media an AniList media
+ * @param {any} [mappings] its ani.zip mappings
+ * @param {string[]} [collidedAliasKeys] this entry's strong aliases another library work owns
+ * @returns {{ rawSearchTitles: string[], title?: string, english?: string, collidedAliasKeys: string[] } | undefined}
+ */
+export function oversizeIdentityFromMedia (media, mappings, collidedAliasKeys) {
+  const rawSearchTitles = [...new Set([
+    media?.title?.romaji,
+    media?.title?.english,
+    media?.title?.userPreferred,
+    ...(media?.synonyms || []),
+    ...Object.entries(mappings?.titles || {})
+      .filter(([lang]) => /^(?:x-jat|en|ja-latn)/i.test(lang))
+      .map(([, value]) => value)
+  ].map((title) => String(title || '').trim()).filter((title) => title.length > 1))]
+  if (!rawSearchTitles.length) return undefined
+  return {
+    rawSearchTitles,
+    title: media?.title?.romaji || undefined,
+    english: media?.title?.english || undefined,
+    collidedAliasKeys: Array.isArray(collidedAliasKeys) ? collidedAliasKeys.slice() : []
+  }
+}
+
+/** One proof target per target object, so the verifier's per-target caches still hold. */
+const oversizeProofTargets = new WeakMap()
+
+/**
+ * The target the oversized gate verifies against: the target itself when it carries literal
+ * `rawSearchTitles` (the benchmark and its report replay), else the target with its
+ * `oversizeIdentity` laid over it (production: literal titles and the library collision set),
+ * else none.
+ *
+ * @param {any} target
+ */
+function oversizeProofTarget (target) {
+  if (!target || typeof target !== 'object') return null
+  if (Array.isArray(target.rawSearchTitles) && target.rawSearchTitles.length) return target
+  const identity = target.oversizeIdentity
+  if (!Array.isArray(identity?.rawSearchTitles) || !identity.rawSearchTitles.length) return null
+  let proof = oversizeProofTargets.get(target)
+  if (!proof) {
+    proof = {
+      ...target,
+      rawSearchTitles: identity.rawSearchTitles.slice(),
+      title: target.title ?? identity.title,
+      english: target.english ?? identity.english,
+      collidedAliasKeys: Array.isArray(target.collidedAliasKeys)
+        ? target.collidedAliasKeys
+        : (Array.isArray(identity.collidedAliasKeys) ? identity.collidedAliasKeys.slice() : [])
+    }
+    oversizeProofTargets.set(target, proof)
+  }
+  return proof
+}
 
 /**
  * Foreign / RAW rows that still resolve to this target.
@@ -543,6 +700,12 @@ async function pickRelease (items, target, settings, ledger, seederScrapes) {
    *   the resolve, accept, raw-disc and group gates above; the second tier only changes which
    *   *size* is acceptable. Resolution rungs, the seeder scrape and the 6-seeder floor apply
    *   within each tier exactly as before.
+   * - **The second tier needs positive identity.** Only rows the listing verifier calls
+   *   `verified` for this target are eligible (`oversizeListingVerified`). Smallest-first,
+   *   the seeder floor and the health override choose by size and swarm, so an `ambiguous`
+   *   prequel-named pack must never reach them; with no verified oversized row the result
+   *   is the strict `over_size_band` refusal. The proof uses the catalog's literal titles
+   *   (`rawSearchTitles`, or production's `oversizeIdentity`), never the expanded stems.
    * - **Usenet is not eligible for the second tier.** An NZB downloads every file it names,
    *   with no file selection and no manifest verification, so an oversized one would land
    *   its whole size. Torrents deselect the files they do not need.
@@ -600,7 +763,9 @@ async function pickRelease (items, target, settings, ledger, seederScrapes) {
       })
     }
     overCeiling = oversized.length
-    const fallbackRows = oversizeFallback ? oversized.filter((c) => c.kind !== 'nzb') : []
+    const fallbackRows = oversizeFallback
+      ? oversized.filter((c) => c.kind !== 'nzb' && oversizeListingVerified(c, target))
+      : []
     if (!inBand.length && !fallbackRows.length) {
       return {
         ok: false,
