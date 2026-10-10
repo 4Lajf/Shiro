@@ -140,7 +140,8 @@ export async function searchAnimetoshoByTitle (q) {
 }
 
 /**
- * The older `.org` archive, addressed by AniDB id.
+ * The older `.org` archive, addressed by AniDB id, at `animetosho.org/feed/json`
+ * (`feed.animetosho.org` no longer resolves).
  *
  * Flat API only — `.org` has no `/json/v1/*` at all — so these rows arrive without stated
  * release group, resolution or mirrors, and therefore max out at trust level 1. They are
@@ -163,7 +164,7 @@ export async function searchAnimetoshoArchive ({ eid, aid, deadlineAt } = {}) {
   if (cached) return cached
   try {
     const out = withNzbVariants(
-      await fetchAnimetoshoItems(`https://feed.animetosho.org/json?${param}=${id}`, deadlineAt)
+      await fetchAnimetoshoItems(`https://animetosho.org/feed/json?${param}=${id}`, deadlineAt)
     )
     // An `?eid=` response is filtered to one episode by the endpoint, exactly as on `.xyz`.
     const marked = param === 'eid' ? out.map((it) => ({ ...it, episodeAddressed: true })) : out
