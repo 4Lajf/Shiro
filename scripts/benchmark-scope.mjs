@@ -3,6 +3,13 @@ import path from 'node:path'
 import { createHash } from 'node:crypto'
 
 const hash = bytes => createHash('sha256').update(bytes).digest('hex')
+// True when `file` is `dir` itself or lies under it. path.relative across Windows drives
+// returns an absolute path (`C:\out.json`), which does not start with '..' yet is outside.
+export function pathInsideDirectory (dir, file) {
+  const rel = path.relative(path.resolve(dir), path.resolve(file))
+  return !path.isAbsolute(rel) && rel !== '..' && !rel.startsWith('..' + path.sep) && !rel.startsWith('../')
+}
+
 export const benchmarkSubsetPath = libraryPath => path.join(path.dirname(path.resolve(libraryPath)), 'benchmark-subset.json')
 
 export function createBenchmarkSubset (libraryBytes, format) {

@@ -18,6 +18,7 @@ import { classifyNsfwMode } from './nsfwHosts.js'
 import { rememberGroup } from './groupAffinity.js'
 import { listForeignMatches } from './pick.js'
 import { selectVerifiedRelease } from './verifiedSelection.js'
+import { deliveryWalkFailureReason } from './reasons.js'
 import { hydrateSeeders } from './hydrateSeeders.js'
 import { aliveRank } from './rankCandidates.js'
 import { settings as appSettings } from '@/modules/settings.js'
@@ -545,11 +546,15 @@ async function processTargetBody (target, settings, opts, stats) {
     }
     if (!verified.ok) {
       stats.skipped++
+      // A walk that ends at over_size_band downloaded nothing; it gets its own reason so the
+      // user is not told a torrent completed, and the walk's sizeBandHold says whether a
+      // release that fits is still pending (held) or every one was ruled out (exhausted).
+      const failureReason = deliveryWalkFailureReason(verified.reason, verified.sizeBandHold)
       await SEASONAL.upsertGrab({
         anilistId: activeTarget.anilistId,
         episode: activeTarget.nextEpisode,
         status: 'failed',
-        reason: 'delivery_unverified',
+        reason: failureReason,
         detail: { cause: verified.reason, attempts },
         title: activeItem.title,
         hash: activeItem.infoHash,
@@ -558,8 +563,10 @@ async function processTargetBody (target, settings, opts, stats) {
         updatedAt: Date.now()
       })
       if (dbg) {
-        dbg.outcome = 'delivery_unverified'
-        dbg.reason = verified.reason
+        dbg.outcome = failureReason
+        // The debug headline reads dbg.reason; an over_size_band walk ending is not "All
+        // releases too large", so it shows the held / exhausted reason instead.
+        dbg.reason = failureReason === 'delivery_unverified' ? verified.reason : failureReason
         dbg.pickedTitle = activeItem.title
         dbg.pickedHash = activeItem.infoHash
         activeDebugTargets?.push(dbg)

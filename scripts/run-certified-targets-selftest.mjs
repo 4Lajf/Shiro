@@ -1,0 +1,151 @@
+// scripts/run-certified-targets.ps1 must run on Windows PowerShell 5.1 (the only PowerShell on
+// this machine). Static check for PowerShell 7-only constructs, then -Check dry runs under
+// powershell.exe (and pwsh when present): -Check validates every input exactly as a launch
+// would, then creates nothing and starts nothing.
+import assert from 'node:assert/strict'
+import fs from 'node:fs'
+import os from 'node:os'
+import path from 'node:path'
+import { createHash } from 'node:crypto'
+import { execFileSync, spawnSync } from 'node:child_process'
+import { fileURLToPath } from 'node:url'
+import { ps7OnlyConstructs } from './powershell-compat.mjs'
+
+const scripts = path.dirname(fileURLToPath(import.meta.url))
+const scriptPath = path.join(scripts, 'run-certified-targets.ps1')
+let passed = 0
+const check = (name, fn) => { fn(); passed++; console.log(`ok ${name}`) }
+
+check('no PowerShell 7-only constructs', () => assert.deepEqual(ps7OnlyConstructs(fs.readFileSync(scriptPath, 'utf8')), []))
+
+const shells = []
+if (process.platform === 'win32') {
+  const winps = path.join(process.env.SystemRoot || 'C:\\Windows', 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe')
+  if (fs.existsSync(winps)) shells.push(winps)
+  const pwsh = spawnSync('where.exe', ['pwsh'], { encoding: 'utf8' })
+  if (pwsh.status === 0 && pwsh.stdout.trim()) shells.push(pwsh.stdout.trim().split(/\r?\n/)[0])
+}
+
+const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'shiru-certified-launch-'))
+try {
+  // A clean throwaway checkout carrying the runner path the launcher looks for.
+  const workspace = path.join(dir, 'workspace')
+  fs.mkdirSync(path.join(workspace, '.local', 'scripts'), { recursive: true })
+  // Stub runner: the first pass dies on a transient socket error, the second traverses (exit 2).
+  fs.writeFileSync(path.join(workspace, '.local', 'scripts', 'library-search-audit.mjs'), [
+    "import fs from 'node:fs'",
+    "import path from 'node:path'",
+    'const args = process.argv.slice(2)',
+    "if (!args.includes('--certified-probe-ids') || !args.includes('--require-mal-universe')) process.exit(9)",
+    "const counter = path.join(args[args.indexOf('--progress') + 1], 'stub-passes.txt')",
+    "const pass = fs.existsSync(counter) ? Number(fs.readFileSync(counter, 'utf8')) + 1 : 1",
+    'fs.writeFileSync(counter, String(pass))',
+    "if (pass === 1) { console.error('Error: read ECONNRESET'); process.exit(1) }",
+    "console.log('Probe complete'); process.exit(2)", ''].join('\n'))
+  // Stub strict report: NOT READY (exit 2), report written either way.
+  fs.mkdirSync(path.join(workspace, 'scripts'))
+  fs.writeFileSync(path.join(workspace, 'scripts', 'shiru-node-hooks.mjs'), '// stub\n')
+  fs.writeFileSync(path.join(workspace, 'scripts', 'seasonal-benchmark-report.mjs'), [
+    "import fs from 'node:fs'",
+    'const args = process.argv.slice(2)',
+    "if (!args.includes('--require-current-source') || !args.includes('--ids-file')) process.exit(9)",
+    "fs.writeFileSync(args[args.indexOf('--out') + 1], JSON.stringify({ strictReady: false, rows: [",
+    "  { id: 102, verdict: 'PASS', verdictReason: 'certified' },",
+    "  { id: 103, verdict: 'NOT_PASS', verdictReason: 'over_size_band', verdictGroup: 'blocked_by_size' }] }))",
+    "console.log('strict certification: NOT READY'); process.exit(2)", ''].join('\n'))
+  const git = (...args) => execFileSync('git', ['-C', workspace, '-c', 'user.name=selftest', '-c', 'user.email=selftest@localhost',
+    '-c', 'core.autocrlf=false', ...args], { encoding: 'utf8' })
+  git('init', '-q')
+  git('add', '-A', '-f')
+  git('commit', '-q', '-m', 'stub')
+
+  // A 10,000-row MAL universe with three mapped entries (what the runner's scope check needs).
+  const sourceRows = Array.from({ length: 10000 }, (_, i) => ({ malId: i + 1, rank: i + 1 }))
+  const library = { malRanking: { requestedLimit: 10000, sourceRows }, entries: [1, 2, 3].map(n => ({ id: 100 + n, idMal: n })) }
+  const libraryPath = path.join(dir, 'library-all.json')
+  fs.writeFileSync(libraryPath, JSON.stringify(library))
+  const librarySha = createHash('sha256').update(fs.readFileSync(libraryPath)).digest('hex')
+  const idsPath = path.join(dir, 'ids.json')
+  // As Windows PowerShell 5.1 `Set-Content -Encoding utf8` writes it: with a BOM.
+  fs.writeFileSync(idsPath, Buffer.concat([Buffer.from([0xef, 0xbb, 0xbf]), Buffer.from('[102,103]\r\n')]))
+  const ledgerRows = Array.from({ length: 10000 }, (_, i) => ({ malId: i + 1, rank: i + 1,
+    anilistId: i < 3 ? 101 + i : null, queue: i === 0 ? 'preserve_verified' : (i < 3 ? 'faulty_match_verification' : 'mapping_investigation'),
+    status: i === 0 ? 'verified_retained_evidence' : (i < 3 ? 'unproven' : 'unmapped') }))
+  const ledgerPath = path.join(dir, 'ledger.json')
+  fs.writeFileSync(ledgerPath, JSON.stringify({ diagnosticOnly: true, finalResolved: false, rows: ledgerRows }))
+  const progress = path.join(dir, 'runs', 'targets-v1')
+
+  for (const shell of shells) {
+    const label = path.basename(shell)
+    const launch = (overrides = {}) => {
+      const params = { Workspace: workspace, Library: libraryPath, Ids: idsPath, Progress: progress, LibrarySha256: librarySha, ...overrides }
+      const args = ['-NoLogo', '-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', scriptPath, '-Check']
+      for (const [key, value] of Object.entries(params)) if (value != null) args.push(`-${key}`, value)
+      return spawnSync(shell, args, { encoding: 'utf8', timeout: 180_000, windowsHide: true })
+    }
+    const ok = launch({ ParentLedger: ledgerPath })
+    check(`${label}: -Check validates a BOM-prefixed ID list, the library hash and the reconcile template`, () => {
+      assert.equal(ok.status, 0, ok.stderr || ok.stdout)
+      assert.match(ok.stdout, /CHECK OK - nothing created or started/)
+      assert.match(ok.stdout, /\(2 IDs\)/)
+      assert.match(ok.stdout, /reconcile .*targets-v1-reconcile\.json/)
+      assert.equal(fs.existsSync(progress), false, '-Check creates no progress directory')
+      assert.equal(fs.existsSync(`${progress}-reconcile.json`), false, '-Check writes no template')
+    })
+    const refuse = (name, overrides, pattern, setup = () => {}, teardown = () => {}) => {
+      setup()
+      try {
+        const result = launch(overrides)
+        check(`${label}: refuses ${name}`, () => {
+          assert.notEqual(result.status, 0, result.stdout)
+          assert.match(`${result.stdout}\n${result.stderr}`, pattern)
+        })
+      } finally { teardown() }
+    }
+    refuse('a library that is not the frozen one', { LibrarySha256: '0'.repeat(64) }, /is not the frozen/)
+    const outsidePath = path.join(dir, 'ids-outside.json')
+    refuse('an ID outside the library', { Ids: outsidePath }, /IDs refused:[^]*targeted_scope_id_outside_library/,
+      () => fs.writeFileSync(outsidePath, '[102,999]'))
+    refuse('a retained proof in a reconcilable run', { Ids: path.join(dir, 'ids-control.json'), ParentLedger: ledgerPath },
+      /Reconcile template refused:[^]*not promotable[^]*: 101/, () => fs.writeFileSync(path.join(dir, 'ids-control.json'), '[101,102]'))
+    refuse('an existing progress directory without -Resume', {}, /already exists[^]*-Resume/,
+      () => fs.mkdirSync(progress, { recursive: true }), () => fs.rmSync(progress, { recursive: true, force: true }))
+    const stray = path.join(workspace, 'stray.txt')
+    refuse('a dirty workspace', {}, /Workspace is not clean/, () => fs.writeFileSync(stray, 'x'), () => fs.rmSync(stray))
+
+    // The window's own work, run in place (-WorkerWindow) against the stubs: retry on a
+    // transient probe error, the report, the headline, and the reconcile template.
+    const worker = spawnSync(shell, ['-NoLogo', '-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', scriptPath,
+      '-WorkerWindow', '-Workspace', workspace, '-Library', libraryPath, '-Ids', idsPath, '-Progress', progress,
+      '-ParentLedger', ledgerPath, '-LibrarySha256', librarySha], { encoding: 'utf8', timeout: 300_000, windowsHide: true })
+    try {
+      check(`${label}: the run retries a transient probe failure, reports, and prints the headline`, () => {
+        assert.equal(worker.status, 0, worker.stderr || worker.stdout)
+        assert.equal(fs.readFileSync(path.join(progress, 'stub-passes.txt'), 'utf8'), '2')
+        assert.match(worker.stdout, /probe exit 1 \(retryable\)/)
+        assert.equal(fs.readFileSync(`${progress}-probe.exit`, 'utf8').trim(), '2')
+        assert.equal(fs.readFileSync(`${progress}-report.exit`, 'utf8').trim(), '2')
+        assert.ok(fs.existsSync(`${progress}-report.json`))
+        assert.equal(fs.existsSync(`${progress}-report-attempt-1.json`), false)
+        assert.match(worker.stdout, /PASS 1 \/ reachable 2 = 50\.00%/)
+        assert.match(worker.stdout, /strict certification: NOT READY/)
+        assert.match(fs.readFileSync(`${progress}-probe.log`, 'utf8'), /ECONNRESET[^]*Probe complete/)
+        assert.equal(createHash('sha256').update(fs.readFileSync(path.join(progress, 'library-all.json'))).digest('hex'), librarySha)
+        const config = JSON.parse(fs.readFileSync(`${progress}-reconcile.json`, 'utf8'))
+        assert.equal(config.report, `${progress}-report.json`)
+        assert.equal(config.library, path.join(progress, 'library-all.json'))
+        assert.deepEqual(JSON.parse(fs.readFileSync(config.scope, 'utf8')).ids, [102, 103])
+        assert.match(worker.stdout, /benchmark-targeted-ledger-reconcile\.mjs/)
+      })
+      const again = launch({})
+      check(`${label}: a finished run is never re-launched over its report`, () => {
+        assert.notEqual(again.status, 0)
+        assert.match(`${again.stdout}\n${again.stderr}`, /Report already exists/)
+      })
+    } finally {
+      for (const name of fs.readdirSync(path.dirname(progress))) fs.rmSync(path.join(path.dirname(progress), name), { recursive: true, force: true })
+    }
+  }
+} finally { fs.rmSync(dir, { recursive: true, force: true }) }
+if (!shells.length) console.log('skip: no PowerShell on this platform; static checks only')
+console.log(`${passed} certified-target launcher checks passed`)

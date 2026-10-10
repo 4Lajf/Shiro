@@ -138,7 +138,32 @@ function runtimeProofNumber (value, min = 0) {
   return Number.isFinite(number) && number >= min ? number : null
 }
 
+const RUNTIME_PROOF_RELATED_LIMIT = 32
+// Relations the worker's file mapping reads structurally: prequelContinuousPackMapping needs
+// the one serial PREQUEL (and every serial SEQUEL, which makes the pack ambiguous), and the
+// manifest verifier reads PARENT (and PREQUEL / SEQUEL) as the target's own series. A
+// snapshot that dropped one past the cap would judge a file in the worker differently from
+// how inspection judged it on the full target.
+const RUNTIME_PROOF_STRUCTURAL_RELATIONS = new Set(['PREQUEL', 'SEQUEL', 'PARENT'])
+
+/**
+ * Normalized related titles for the runtime-proof snapshot, in the target's own order.
+ * PREQUEL / SEQUEL / PARENT relations are always kept; the other relations fill whatever
+ * room is left under the 32-entry cap. Idempotent, so re-normalizing a snapshot keeps it.
+ */
 function runtimeProofRelatedTitles (value) {
+  const all = normalizedRuntimeProofRelatedTitles(value)
+  const structural = all.filter((row) => RUNTIME_PROOF_STRUCTURAL_RELATIONS.has(row.relationType)).length
+  let room = Math.max(0, RUNTIME_PROOF_RELATED_LIMIT - structural)
+  return all.filter((row) => {
+    if (RUNTIME_PROOF_STRUCTURAL_RELATIONS.has(row.relationType)) return true
+    if (room <= 0) return false
+    room--
+    return true
+  })
+}
+
+function normalizedRuntimeProofRelatedTitles (value) {
   if (!Array.isArray(value)) return []
   const out = []
   const seen = new Set()
@@ -158,7 +183,6 @@ function runtimeProofRelatedTitles (value) {
         ? { relationType } : {}),
       ...(Number.isInteger(episodes) && episodes <= 1000 ? { episodes } : {}),
       ...(Number.isInteger(year) && year <= 2200 ? { year } : {}) })
-    if (out.length >= 32) break
   }
   return out
 }

@@ -21,12 +21,22 @@ if (-not $WorkerWindow -and -not $Once) {
     Start-Process -FilePath $shellPath -ArgumentList $launchArgs -WindowStyle Normal | Out-Null
     return
 }
-$Host.UI.RawUI.WindowTitle = 'Shiru - MAL benchmark watchdog'
+# Runs on Windows PowerShell 5.1 and PowerShell 7 alike: no ConvertFrom-Json -AsHashtable,
+# [Convert]::ToHexString or SHA256.HashData (all PowerShell 7 / .NET 5+ only). The ~50 MB
+# library is read by Node (benchmark-watchdog-state.mjs --workload), never ConvertFrom-Json.
+try { $Host.UI.RawUI.WindowTitle = 'Shiru - MAL benchmark watchdog' } catch {}
 $ErrorActionPreference = 'Stop'
 $node = 'C:\nvm4w\nodejs\node.exe'
+if (-not (Test-Path -LiteralPath $node)) { $node = (Get-Command node -CommandType Application | Select-Object -First 1).Source }
+function Get-Sha256Hex([string]$Text) {
+    $sha = [Security.Cryptography.SHA256]::Create()
+    try { $digest = $sha.ComputeHash([Text.Encoding]::UTF8.GetBytes($Text)) } finally { $sha.Dispose() }
+    # Upper-case hex, as [Convert]::ToHexString gave: the mutex name is unchanged across shells.
+    ([BitConverter]::ToString($digest) -replace '-', '').ToUpperInvariant()
+}
 New-Item -ItemType Directory -Path $watchRoot -Force | Out-Null
-$mutexKey = [Convert]::ToHexString([Security.Cryptography.SHA256]::HashData([Text.Encoding]::UTF8.GetBytes($progress.ToLowerInvariant()))).Substring(0, 16)
-$mutex = [Threading.Mutex]::new($false, "Local\ShiruMalBenchmarkWatchdog-$mutexKey")
+$mutexKey = (Get-Sha256Hex $progress.ToLowerInvariant()).Substring(0, 16)
+$mutex = New-Object Threading.Mutex($false, "Local\ShiruMalBenchmarkWatchdog-$mutexKey")
 if (-not $mutex.WaitOne(0)) { $mutex.Dispose(); exit 0 }
 function Write-WatchLog([string]$Message) {
     Write-Host "[$(Get-Date -Format 'HH:mm:ss')] $Message"
@@ -38,28 +48,24 @@ function Get-Runner {
     })
 }
 try {
-    $library = Get-Content -LiteralPath (Join-Path $progress 'library-all.json') -Raw | ConvertFrom-Json -AsHashtable
-    $receiptPath = Join-Path $progress 'continuation.json'
-    $receipt = if (Test-Path -LiteralPath $receiptPath) { Get-Content -LiteralPath $receiptPath -Raw | ConvertFrom-Json -AsHashtable } else { $null }
-    $workloadEntries = @($library.entries | Where-Object { -not $TargetFormat -or $_.format -eq $TargetFormat })
-    $workloadIds = [Collections.Generic.HashSet[int]]::new()
-    foreach ($entry in $workloadEntries) { [void]$workloadIds.Add([int]$entry.id) }
-    $inherited = @($receipt.checkpoints | Where-Object { $workloadIds.Contains([int]$_.id) }).Count
-    $total = $workloadEntries.Count
-    $subsetPath = Join-Path $progress 'benchmark-subset.json'
-    if ($TargetFormat) {
-        $subset = Get-Content -LiteralPath $subsetPath -Raw | ConvertFrom-Json -AsHashtable
-        $expectedIds = @($workloadEntries | ForEach-Object { [int]$_.id })
-        $subsetIds = @($subset.ids)
-        $sameIds = $subsetIds.Count -eq $expectedIds.Count
-        for ($index = 0; $sameIds -and $index -lt $expectedIds.Count; $index++) {
-            $sameIds = ($subsetIds[$index] -is [long] -or $subsetIds[$index] -is [int]) -and $subsetIds[$index] -eq $expectedIds[$index]
-        }
-        if ($subset.version -ne 'benchmark-format-subset-v1' -or $subset.format -ne $TargetFormat -or $subset.count -ne $total -or
-            $subset.sourceMappedCount -ne $library.entries.Count -or -not $sameIds -or
-            $subset.sourceLibrarySha256 -ne (Get-FileHash -LiteralPath (Join-Path $progress 'library-all.json') -Algorithm SHA256).Hash.ToLowerInvariant()) { throw 'TV subset receipt does not match the frozen library, exact IDs, or order.' }
-    } elseif (Test-Path -LiteralPath $subsetPath) { throw 'Subset run requires -TargetFormat TV.' }
-    $library = $null
+    # The workload helper is the one beside this script: it also serves historical roots
+    # whose own scripts folder predates --workload. It checks a TV subset receipt against
+    # the frozen library, exact IDs and order, and refuses a subset without -TargetFormat.
+    $workloadArgs = @((Join-Path $PSScriptRoot 'benchmark-watchdog-state.mjs'), '--workload', $progress)
+    if ($TargetFormat) { $workloadArgs += $TargetFormat }
+    $workloadJson = & $node @workloadArgs
+    $workloadExit = $LASTEXITCODE
+    $workload = $null
+    try { $workload = ($workloadJson -join "`n") | ConvertFrom-Json } catch {}
+    if ($workloadExit -ne 0 -or -not $workload -or $workload.error) {
+        $why = if ($workload -and $workload.error) { $workload.error } else { "workload helper exit $workloadExit" }
+        throw $why
+    }
+    $workloadIds = New-Object 'Collections.Generic.HashSet[int]'
+    foreach ($id in @($workload.ids)) { [void]$workloadIds.Add([int]$id) }
+    $inherited = [int]$workload.inherited
+    $total = [int]$workload.total
+    $workload = $null
     $lastActivity = Get-Date
     $lastStamp = [datetime]::MinValue
     $lastCount = -1
@@ -91,9 +97,10 @@ try {
             if (-not (Test-Path -LiteralPath $completionHelper) -and $historicalRoots -contains $root) {
                 $completionHelper = Join-Path $PSScriptRoot 'benchmark-watchdog-state.mjs'
             }
-            $completion = & $node $completionHelper $progress $exitObservation | ConvertFrom-Json -AsHashtable
+            $completionJson = & $node $completionHelper $progress $exitObservation
             if ($LASTEXITCODE -ne 0) { throw 'Completion observation failed; refusing to mark the run finished.' }
-            $completion.at = Get-Date -Format o
+            $completion = ($completionJson -join "`n") | ConvertFrom-Json
+            $completion | Add-Member -NotePropertyName at -NotePropertyValue (Get-Date -Format o) -Force
             $completion | ConvertTo-Json | Set-Content -LiteralPath (Join-Path $watchRoot 'status.json')
             Write-WatchLog "$($completion.state): traversed=$($completion.traversed)/$($completion.total), terminal=$($completion.terminal), deferred=$($completion.deferred), unknown=$($completion.unknown), runner exit=$exitObservation. Independent evidence report required."
             Set-Content -LiteralPath (Join-Path $watchRoot ($completion.state.ToUpperInvariant().Replace('_', '-'))) -Value ($completion | ConvertTo-Json)

@@ -4,6 +4,14 @@ import { createHash } from 'node:crypto'
 const sha = bytes => createHash('sha256').update(bytes).digest('hex')
 const fields = ['version', 'ids', 'count', 'idsSha256', 'idsFileSha256', 'sourceLibrarySha256', 'sourceUniverseCount']
 
+// Windows PowerShell 5.1 writes UTF-8 with a byte-order mark (`Set-Content -Encoding utf8`,
+// `Out-File`, `>`). JSON.parse refuses the mark, so ID, scope and config files written there
+// would fail. Callers keep hashing the bytes exactly as written; only the parse skips it.
+export function parseJsonBytes (bytes) {
+  const text = typeof bytes === 'string' ? bytes : Buffer.from(bytes).toString('utf8')
+  return JSON.parse(text.charCodeAt(0) === 0xfeff ? text.slice(1) : text)
+}
+
 export function canonicalTargetIds (ids, library) {
   if (!Array.isArray(ids) || !ids.length || ids.some(id => !Number.isSafeInteger(id) || id <= 0) ||
       new Set(ids).size !== ids.length) throw new Error('targeted_scope_ids_invalid')
@@ -14,7 +22,7 @@ export function canonicalTargetIds (ids, library) {
 
 export function readTargetedScope (idsPath, libraryPath, library) {
   const bytes = fs.readFileSync(idsPath)
-  const ids = canonicalTargetIds(JSON.parse(bytes), library)
+  const ids = canonicalTargetIds(parseJsonBytes(bytes), library)
   if (library.malRanking?.sourceRows?.length !== 10000 || library.malRanking?.requestedLimit !== 10000) {
     throw new Error('targeted_scope_requires_full_10000_mal_universe')
   }

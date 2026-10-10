@@ -12,7 +12,8 @@ import { deliveryAttemptFamily } from './variety.js'
 // deliver (an NZB, or a torrent without a v1 infoHash) that the picker still accepts
 // (see bandSurvivesOutsideWalk). And a narrowed re-pick that lands on the RAW /
 // non-English pass keeps the oversized tier shut unless the full-pool pick itself came from
-// that pass (see fullPoolFallbackLanguage).
+// that pass (see fullPoolFallbackLanguage). Every result carries sizeBandHold, which says
+// whether (and why) the band was held, so an over_size_band ending gets accurate copy.
 export const VERIFIED_SELECTION_VERSION = 'verified-selection-v7'
 export const MAX_DELIVERY_ATTEMPTS = 7
 
@@ -89,6 +90,13 @@ export async function selectVerifiedRelease ({ items, target, settings, initialR
   let terminalResult = null
   let unknownFallback = null
   let holdSizeBand = false
+  // Why the band is held, for the failure copy: 'attempt' when an in-band release was tried
+  // and not proven unusable, 'undeliverable' when only an in-band row this walk can never
+  // attempt (an NZB, or a hashless torrent) keeps it alive. A walk that ends at
+  // over_size_band with this still null was not held: its in-band releases were proven
+  // unusable (or it never had one) and the picker refused the larger rows on its own terms.
+  /** @type {'attempt' | 'undeliverable' | null} */
+  let sizeBandHold = null
   // Which language pass the full pool's pick came from. Every re-pick here is drawn from a
   // narrower pool (deliverable rows minus attempted hashes), so once the English rows are
   // gone it falls through to the RAW / non-English pass, which the full pool never reaches
@@ -123,6 +131,7 @@ export async function selectVerifiedRelease ({ items, target, settings, initialR
         } catch {
           holdSizeBand = true
         }
+        if (holdSizeBand) sizeBandHold = 'undeliverable'
       }
       if (holdSizeBand) pickLedger = { ...pickLedger, oversizeFallback: false }
       const narrowed = attempts.length > 0 || undeliverable.length > 0
@@ -168,11 +177,14 @@ export async function selectVerifiedRelease ({ items, target, settings, initialR
           : decision === 'rejected' ? (inspection?.verification?.torrentSafety?.verdict === 'rejected' ? 'unsafe_torrent' : 'contradicted_delivery')
             : inspection?.verification?.verdict === 'unavailable' ? 'delivery_unavailable' : 'delivery_unproven'
     attempts.push({ result, inspection, decision, reason: attemptReason, availability })
-    if (attemptHoldsSizeBand(result.pick?.sizeFallback, attemptReason)) holdSizeBand = true
+    if (attemptHoldsSizeBand(result.pick?.sizeFallback, attemptReason)) {
+      holdSizeBand = true
+      sizeBandHold = 'attempt'
+    }
     if (pendingAvailability && !unknownFallback) {
       unknownFallback = { result, inspection, finalAttemptIndex: attempts.length - 1 }
     }
-    if (decision === 'accepted') return { version: VERIFIED_SELECTION_VERSION, ok: true, reason: 'verified_delivery', result, inspection, attempts, initialResult: firstResult, terminalResult: null, finalAttemptIndex: attempts.length - 1, continuationReason: null }
+    if (decision === 'accepted') return { version: VERIFIED_SELECTION_VERSION, ok: true, reason: 'verified_delivery', result, inspection, attempts, initialResult: firstResult, terminalResult: null, finalAttemptIndex: attempts.length - 1, continuationReason: null, sizeBandHold }
     // Only an inspected manifest teaches us about naming similarity. Missing
     // metadata and a measured dead swarm do not implicate a different torrent's
     // file identity, so those failures retain the ordinary ranking order.
@@ -186,6 +198,6 @@ export async function selectVerifiedRelease ({ items, target, settings, initialR
   if (attempts.length === MAX_DELIVERY_ATTEMPTS) reason = 'delivery_attempt_limit'
   if (unknownFallback) return { version: VERIFIED_SELECTION_VERSION, ok: true,
     reason: 'verified_delivery_availability_unknown', ...unknownFallback, attempts,
-    initialResult: firstResult ?? null, terminalResult, continuationReason: reason }
-  return { version: VERIFIED_SELECTION_VERSION, ok: false, reason, result: null, inspection: null, attempts, initialResult: firstResult ?? null, terminalResult, finalAttemptIndex: null, continuationReason: null }
+    initialResult: firstResult ?? null, terminalResult, continuationReason: reason, sizeBandHold }
+  return { version: VERIFIED_SELECTION_VERSION, ok: false, reason, result: null, inspection: null, attempts, initialResult: firstResult ?? null, terminalResult, finalAttemptIndex: null, continuationReason: null, sizeBandHold }
 }

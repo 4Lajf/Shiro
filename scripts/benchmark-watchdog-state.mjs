@@ -1,6 +1,13 @@
 import fs from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { createHash } from 'node:crypto'
+
+// Tolerates the UTF-8 BOM Windows PowerShell 5.1 writes.
+const parseJsonFile = file => {
+  const text = fs.readFileSync(file, 'utf8')
+  return JSON.parse(text.charCodeAt(0) === 0xfeff ? text.slice(1) : text)
+}
 
 export function classifyBenchmarkCompletion ({ total, traversed, terminal, deferred, unknown = 0, exitCode = null, running = false }) {
   if (running) return 'running'
@@ -34,11 +41,11 @@ export function observedCheckpointStatus (file) {
   } finally { fs.closeSync(fd) }
 }
 export function observeBenchmarkCompletion (dir, exitCode = null) {
-  const library = JSON.parse(fs.readFileSync(path.join(dir, 'library-all.json')))
+  const library = parseJsonFile(path.join(dir, 'library-all.json'))
   const subsetPath = path.join(dir, 'benchmark-subset.json')
-  const ids = fs.existsSync(subsetPath) ? new Set(JSON.parse(fs.readFileSync(subsetPath)).ids) : new Set(library.entries.map(entry => entry.id))
+  const ids = fs.existsSync(subsetPath) ? new Set(parseJsonFile(subsetPath).ids) : new Set(library.entries.map(entry => entry.id))
   const receiptPath = path.join(dir, 'continuation.json')
-  const receipt = fs.existsSync(receiptPath) ? JSON.parse(fs.readFileSync(receiptPath)) : null
+  const receipt = fs.existsSync(receiptPath) ? parseJsonFile(receiptPath) : null
   const files = new Map()
   let duplicates = 0
   for (const row of receipt?.checkpoints || []) if (ids.has(row.id)) files.set(row.id, path.join(receipt.directory, `probe-${row.id}.json`))
@@ -58,6 +65,47 @@ export function observeBenchmarkCompletion (dir, exitCode = null) {
   }
   return { ...counts, state: classifyBenchmarkCompletion(counts), evidence: 'checkpoint_tail_progress_observation_only' }
 }
+
+/** The watchdog's workload: which library IDs it counts, and how many checkpoints a
+ * continuation receipt already accounts for. Node reads the ~50 MB library here because
+ * Windows PowerShell 5.1's ConvertFrom-Json is far too slow on it (and has no -AsHashtable).
+ * A TV run must carry a subset receipt matching the frozen library, exact IDs and order. */
+export function observeBenchmarkWorkload (dir, targetFormat = '') {
+  const libraryPath = path.join(dir, 'library-all.json')
+  const libraryBytes = fs.readFileSync(libraryPath)
+  const libraryText = libraryBytes.toString('utf8')
+  const library = JSON.parse(libraryText.charCodeAt(0) === 0xfeff ? libraryText.slice(1) : libraryText)
+  const allEntries = Array.isArray(library.entries) ? library.entries : []
+  const ids = allEntries.filter(entry => !targetFormat || entry.format === targetFormat).map(entry => Number(entry.id))
+  const subsetPath = path.join(dir, 'benchmark-subset.json')
+  if (targetFormat) {
+    const subset = parseJsonFile(subsetPath)
+    const subsetIds = Array.isArray(subset.ids) ? subset.ids : []
+    const sameIds = subsetIds.length === ids.length && subsetIds.every((id, index) => Number.isSafeInteger(id) && id === ids[index])
+    if (subset.version !== 'benchmark-format-subset-v1' || subset.format !== targetFormat || subset.count !== ids.length ||
+        subset.sourceMappedCount !== allEntries.length || !sameIds ||
+        subset.sourceLibrarySha256 !== createHash('sha256').update(libraryBytes).digest('hex')) {
+      throw new Error('TV subset receipt does not match the frozen library, exact IDs, or order.')
+    }
+  } else if (fs.existsSync(subsetPath)) throw new Error('Subset run requires -TargetFormat TV.')
+  const receiptPath = path.join(dir, 'continuation.json')
+  const receipt = fs.existsSync(receiptPath) ? parseJsonFile(receiptPath) : null
+  const wanted = new Set(ids)
+  const inherited = (receipt?.checkpoints || []).filter(row => wanted.has(Math.trunc(Number(row?.id)))).length
+  return { total: ids.length, inherited, ids }
+}
+
 if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
-  console.log(JSON.stringify(observeBenchmarkCompletion(path.resolve(process.argv[2]), process.argv[3] == null || process.argv[3] === 'unknown' ? null : Number(process.argv[3]))))
+  if (process.argv[2] === '--workload') {
+    // The refusal goes to stdout as JSON: Windows PowerShell 5.1 cannot capture a native
+    // command's stderr under ErrorActionPreference Stop without turning it into an exception.
+    try {
+      console.log(JSON.stringify(observeBenchmarkWorkload(path.resolve(process.argv[3]), process.argv[4] || '')))
+    } catch (error) {
+      console.log(JSON.stringify({ error: error?.message || String(error) }))
+      process.exitCode = 1
+    }
+  } else {
+    console.log(JSON.stringify(observeBenchmarkCompletion(path.resolve(process.argv[2]), process.argv[3] == null || process.argv[3] === 'unknown' ? null : Number(process.argv[3]))))
+  }
 }
