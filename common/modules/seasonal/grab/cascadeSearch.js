@@ -492,6 +492,11 @@ export async function cascadeSearch (target, seasonalSettings, opts = {}) {
     mergeAllQueries: true,
     // Interactive lists also request the second ordering for saturated query results.
     listAll: modal,
+    // NyaaCacheV2 answers a failed nyaa.si search for AutoGrab only, whose deletion check asks
+    // nyaa about every nyaa-identity release before delivery. The modal has no such check, and
+    // 40% of the cache's cache-only rows are torrents nyaa deleted, shown there under nyaa.si
+    // view URLs; a failed nyaa.si search stays a failed host in the modal.
+    nyaaCacheFallback: !modal,
     // AutoGrab wants the best release, not the first acceptable one — so its ladder runs
     // to completion as well, and only the ranking decides.
     pickBest: !modal,
@@ -1120,13 +1125,14 @@ async function fetchHost (host, target, ctx) {
        * the aid route) and none of the JSON API's mirror/trust evidence, so the AniDB routes
        * below always run too and everything merges by hash. Its rows are candidates like any
        * index row (AT's AniDB tagging is imperfect), so nothing marks them episode-addressed.
+       *
+       * It is sent together with eid and aid, never ahead of them: awaited on its own, a
+       * stalled `/api` spent the whole host budget and the id routes were never asked. "First"
+       * is merge precedence only (`routeRows` merges Torznab, then eid, then aid), and the
+       * Torznab request is one attempt with its own short timeout, so a stalled endpoint costs
+       * at most that and the JSON routes' rows still come back.
        */
       const torznab = animetoshoTorznabRequest(target, ep)
-      if (torznab) {
-        await SEASONAL.searchAnimetosho({ ...torznab, deadlineAt: ctx.deadlineAt })
-          .then(keepPartial('torznab')).catch(routeFailure)
-        if (deadlineExpired()) return []
-      }
       /**
        * The episode and series endpoints return disjoint sets, so both are asked every
        * time rather than one falling back to the other.
@@ -1137,6 +1143,9 @@ async function fetchHost (host, target, ctx) {
        * Blu-ray batch — often the best release available — only exists on the aid side.
        */
       await Promise.all([
+        torznab
+          ? SEASONAL.searchAnimetosho({ ...torznab, deadlineAt: ctx.deadlineAt }).then(keepPartial('torznab')).catch(routeFailure)
+          : null,
         target.anidbEid
           ? SEASONAL.searchAnimetosho({ eid: target.anidbEid, deadlineAt: ctx.deadlineAt }).then(keepPartial('eid')).catch(routeFailure)
           : null,
@@ -1525,7 +1534,8 @@ export async function fetchFansubFollowUp (items, target, ctx) {
       if (deadlineExpired()) break
       try {
         // The deadline bounds nyaa.si's own timeout and its NyaaCacheV2 fallback (nyaaCache.js).
-        const r = await SEASONAL.searchNyaa(spec.q, { domain: 'nyaa.si', category: '1_2', deadlineAt })
+        const r = await SEASONAL.searchNyaa(spec.q, { domain: 'nyaa.si', category: '1_2', deadlineAt,
+          ...(ctx?.nyaaCacheFallback === false ? { cacheFallback: false } : {}) })
         if (deadlineExpired()) break
         const hit = Array.isArray(r) ? r : (r?.ok !== false ? r?.items : null)
         console.log(`[cascade] fansub follow-up groups=${spec.groups.join(',')} → ${hit?.length || 0}`)
@@ -1609,7 +1619,11 @@ async function fetchTracker (target, ctx, trackerOpts) {
    * it (nyaaCache.js `nyaaSearchWithCacheFallback`). The seeder-sorted HTML escalation has no
    * fallback and does not take it.
    */
-  const rssOpts = Number.isFinite(ctx.deadlineAt) ? { ...trackerOpts, deadlineAt: ctx.deadlineAt } : trackerOpts
+  const rssOpts = {
+    ...trackerOpts,
+    ...(Number.isFinite(ctx.deadlineAt) ? { deadlineAt: ctx.deadlineAt } : {}),
+    ...(ctx.nyaaCacheFallback === false ? { cacheFallback: false } : {})
+  }
 
   /** @type {Array<{ q: string, role: string, count: number }>} */
   const queryHits = []

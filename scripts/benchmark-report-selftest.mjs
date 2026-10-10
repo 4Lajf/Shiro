@@ -54,6 +54,7 @@ import {
 } from '../common/modules/seasonal/grab/relations.js'
 import { writeRelationsArtifact } from '../.local/scripts/strict-relations-artifact.mjs'
 import { strictSearchSourceHealth } from '../.local/scripts/strict-autograb-transport.mjs'
+import { sourceDeliveryHealth } from '../electron/src/main/seasonal/providerHealth.js'
 import { toTorrentFile } from 'parse-torrent'
 import { OPENTRACKR_UDP_ENDPOINT, OPENTRACKR_SCRAPE_BUDGET_MS, OPENTRACKR_SCRAPE_VERSION } from '../common/modules/seasonal/grab/seederScrape.js'
 import bencode from 'bencode'
@@ -4810,6 +4811,32 @@ const unconfirmedContinued = reportFileProof(({ row }) => {
 check('v9 profile refuses a walk that claims to continue past an unconfirmed candidate',
   replayIssuesOf(unconfirmedContinued).includes('delivery_reason_mismatch'))
 
+// Unconfirmed existence on a search source that was not healthy either: the row is deferred
+// only with the delivery-health receipt `deferredDelivery` is bound to, matching the replay.
+{
+  const holed = ({ row }) => { appendSearchRequest(row.strictReplay.transport, breakerSkip()) }
+  const unconfirmedOpts = { ...v9Base, existence: 'unconfirmed' }
+  let captured = null
+  reportFileProof(args => { holed(args); captured = structuredClone(args.row) }, unconfirmedOpts)
+  const receipt = await sourceDeliveryHealth(captured.strictReplay.transport.sourceHealth, captured.productionSelection)
+  const bound = reportFileProof(args => {
+    holed(args)
+    args.row.productionSelection.sourceDeliveryHealth = structuredClone(receipt)
+  }, unconfirmedOpts)
+  if (replayIssuesOf(bound).includes('delivery_attempts_after_unproven_source')) console.log('v9 bound-unconfirmed diagnostics:', replayIssuesOf(bound))
+  check('v9 profile defers an unconfirmed existence check on an unproven source when its delivery-health receipt matches',
+    receipt.verdict === 'unproven' && bound.counts.unprovenSourceFailures === 1 &&
+    !replayIssuesOf(bound).includes('delivery_attempts_after_unproven_source'))
+  for (const [label, tamper] of [
+    ['a tampered', selection => { selection.sourceDeliveryHealth = { ...structuredClone(receipt), verdict: 'optional_source_degraded' } }],
+    ['no', selection => { delete selection.sourceDeliveryHealth }]
+  ]) {
+    const report = reportFileProof(args => { holed(args); tamper(args.row.productionSelection) }, unconfirmedOpts)
+    check(`v9 profile refuses an unconfirmed existence check on an unproven source with ${label} delivery-health receipt`,
+      replayIssuesOf(report).includes('delivery_attempts_after_unproven_source'))
+  }
+}
+
 const recovered = reportFileProof(null, { ...v9Base, cacheRecovered: 'bound' })
 if (recovered.counts.certifiedSelections !== 1) console.log('v9 cache-recovery diagnostics:', JSON.stringify(recovered.integrity))
 check('transport v9: a failed nyaa.si search answered by its NyaaCacheV2 fallback is healthy evidence',
@@ -4909,6 +4936,32 @@ for (const [label, fields] of [
   const report = reportFileProof(({ row }) => { appendSearchRequest(row.strictReplay.transport, fields) }, v9Base)
   check(`transport v9 refuses a breaker skip ${label}`,
     report.counts.certifiedSelections === 0 && replayIssuesOf(report).includes('transport_breaker_skip_invalid'))
+}
+
+// v9 skips a search for exactly two reasons; the removed `.org` archive's year gate is not one.
+for (const [label, fields] of [
+  ['the removed archive year gate', breakerSkip({ skipped: 'archive_year_gate', request: { payload: { title: 'Example', archive: true }, options: {} } })],
+  ['an unknown reason on a nyaa search', breakerSkip({ host: 'nyaa', transportMethod: 'searchNyaa', skipped: 'not_asked' })],
+  ['a URL-length skip on the Anime Tosho feed', breakerSkip({ skipped: 'url_too_long:1200>1100' })]
+]) {
+  const report = reportFileProof(({ row }) => { appendSearchRequest(row.strictReplay.transport, fields) }, v9Base)
+  check(`transport v9 refuses a skipped search for ${label}`,
+    report.counts.certifiedSelections === 0 && replayIssuesOf(report).includes('transport_skip_reason_invalid'))
+}
+{
+  const report = reportFileProof(({ row }) => {
+    appendSearchRequest(row.strictReplay.transport, breakerSkip({ host: 'nyaa', transportMethod: 'searchNyaa', skipped: 'url_too_long:1200>1100',
+      request: { payload: { query: 'Example' }, options: {} } }))
+  }, v9Base)
+  check('transport v9 accepts the nyaa URL-length skip the transport records',
+    !replayIssuesOf(report).includes('transport_skip_reason_invalid'))
+}
+{
+  const report = reportFileProof(({ row }) => {
+    appendSearchRequest(row.strictReplay.transport, torznabRequest({ retryPolicy: { kind: 'electron_http_fetchText_v1', retries: 2, baseDelayMs: 400 } }))
+  }, v9Base)
+  check('transport v9 refuses a retried Torznab request (one short attempt, as in the app)',
+    report.counts.certifiedSelections === 0 && replayIssuesOf(report).includes('transport_torznab_retry_policy_invalid'))
 }
 
 // v8 traces predate every v9 route.

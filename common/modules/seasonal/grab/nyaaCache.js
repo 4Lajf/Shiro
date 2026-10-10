@@ -64,6 +64,20 @@ export const NYAA_CACHE_PROVENANCE = 'nyaa_cache'
 export const ANIMETOSHO_HOST_BREAKER = Object.freeze({ threshold: 3, openMs: 10 * 60 * 1000 })
 export const NYAA_CACHE_BREAKER_KEY = 'nyaa_cache'
 export const ANIMETOSHO_FEED_BREAKER_KEY = 'animetosho_feed'
+/**
+ * Per-attempt timeout of a feed.animetosho.net JSON search (eid / aid / title). It must sit
+ * well under the cascade's Anime Tosho host budget (15s): with the request timeout equal to
+ * that budget, every stalled request lost to the caller's own deadline first, which the breaker
+ * rightly ignores, so a host that accepts connections and never answers could never open it.
+ * Recorded answers: p50 0.3s, p99 1.9s, max 3.0s (live-full-v3, 427 attempts).
+ */
+export const ANIMETOSHO_FEED_TIMEOUT_MS = 6000
+/**
+ * The Torznab route is one attempt with its own, tighter timeout: it runs alongside the eid
+ * and aid routes as an extra route, so a stalled `/api` gives up long before the host budget
+ * and leaves the JSON routes' answer standing (live: 0.3-0.5s).
+ */
+export const ANIMETOSHO_TORZNAB_TIMEOUT_MS = 5000
 /** `skipped` reason of a recorded request the breaker refused; it counts as a failed source. */
 export const HOST_BREAKER_SKIP_REASON = 'host_breaker_open'
 

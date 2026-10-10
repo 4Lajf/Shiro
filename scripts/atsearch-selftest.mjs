@@ -63,7 +63,7 @@ const { deliveryWalkFailureReason, reasonInfo } = await import('../common/module
 const { fetchHostForTest, animetoshoTorznabRequest, timedFetchHost } = await import('../common/modules/seasonal/grab/cascadeSearch.js')
 const { createStrictAutoGrabTransport } = await import('../.local/scripts/strict-autograb-transport.mjs')
 const nyaa = await import('../electron/src/main/seasonal/nyaa.js')
-const { existenceGateProfile } = await import('./tv-selection-replay.mjs')
+const { existenceGateProfile, deliveryTallyKey } = await import('./tv-selection-replay.mjs')
 
 let passed = 0
 async function ok (name, fn) {
@@ -240,6 +240,34 @@ await ok('cascade: a hanging nyaa.si is answered by NyaaCacheV2 inside the nyaa 
   assert.ok(ms < 15_000, `answered after ${ms}ms, inside the 15s ladder budget`)
   assert.ok(hit.items.some(item => item.discoveredVia === 'nyaa_cache' && item.guid === 'https://nyaa.si/view/2104724'),
     'the cache rows reached the cascade result')
+})
+
+await ok('the manual search modal never gets NyaaCacheV2 rows: it has no deletion check, so a failed nyaa.si stands', async () => {
+  globalThis.__atsearchNet = url => url.startsWith('https://nyaa.si/')
+    ? { status: 503, body: '' }
+    : url.startsWith('https://cache.animetosho.net/nyaasi/') ? { status: 200, body: rss(CACHE_ROW) } : { status: 404, body: '' }
+  electron.requests.length = 0
+  await assert.rejects(nyaa.searchNyaa('Modal Show', { cacheFallback: false }), /HTTP 503/)
+  assert.ok(electron.requests.length > 0 && electron.requests.every(url => url.startsWith('https://nyaa.si/')), 'the cache is never asked')
+  const seen = []
+  seasonal.searchNyaa = async (q, opts) => {
+    seen.push(opts)
+    try { return { ok: true, items: await nyaa.searchNyaa(q, opts) } } catch (error) { return { ok: false, items: [], error: String(error?.message || error) } }
+  }
+  const target = { anilistId: 43, titles: ['Modal Show'], rawSearchTitles: ['Modal Show'], nextEpisode: 1,
+    episodes: 12, latestAired: 12, seasonHint: 1, format: 'TV', resolution: '1080', duration: 24 }
+  electron.requests.length = 0
+  const modalRows = await fetchHostForTest('nyaa', target, { nyaaCacheFallback: false, mergeAllQueries: false, seasonalSettings: {},
+    deadlineAt: Date.now() + 15_000 })
+  assert.equal(modalRows.length, 0)
+  assert.ok(seen.length && seen.every(opts => opts.cacheFallback === false), 'the modal ladder passes cacheFallback: false on every RSS search')
+  assert.ok(electron.requests.every(url => !url.startsWith('https://cache.animetosho.net/')))
+  // AutoGrab (no flag) still falls back.
+  const autoRows = await fetchHostForTest('nyaa', { ...target, anilistId: 44, titles: ['Modal Show Two'], rawSearchTitles: ['Modal Show Two'] },
+    { mergeAllQueries: false, seasonalSettings: {}, deadlineAt: Date.now() + 15_000 })
+  assert.ok(autoRows.some(item => item.discoveredVia === 'nyaa_cache'))
+  const source = readFileSync(new URL('../common/modules/seasonal/grab/cascadeSearch.js', import.meta.url), 'utf8')
+  assert.match(source, /nyaaCacheFallback: !modal,/, 'cascadeSearch turns the fallback off for the modal only')
 })
 
 await ok('Electron searchNyaa: three cache failures (Electron net errors) open its breaker, and nyaa.si failures then stand', async () => {
@@ -433,6 +461,21 @@ await ok('offline replay: the deletion gate follows the run\'s profile, not whet
   assert.equal(existenceGateProfile(undefined), false)
 })
 
+await ok('offline replay: deliveries replayed without the deletion gate are tallied apart, never as gated passes', async () => {
+  const gated = { ok: true, reason: 'verified_delivery', existenceGate: 'recorded_receipts' }
+  assert.equal(deliveryTallyKey(gated), 'retained_delivery_diagnostic_ok')
+  assert.equal(deliveryTallyKey({ ...gated, existenceGate: 'not_recorded_live_only' }), 'retained_delivery_diagnostic_ok_ungated')
+  assert.equal(deliveryTallyKey({ ok: true, reason: 'verified_delivery' }), 'retained_delivery_diagnostic_ok_ungated',
+    'a row journaled before the gate existed is ungated')
+  assert.equal(deliveryTallyKey({ ...gated, reason: 'verified_delivery_availability_unknown' }), 'file_verified_availability_unknown')
+  assert.equal(deliveryTallyKey({ ok: true, reason: 'verified_delivery_availability_unknown', existenceGate: 'not_recorded_live_only' }),
+    'file_verified_availability_unknown_ungated')
+  assert.equal(deliveryTallyKey({ ok: false, reason: 'existence_unconfirmed', existenceGate: 'recorded_receipts' }), 'delivery_existence_unconfirmed')
+  const source = readFileSync(new URL('./tv-selection-replay.mjs', import.meta.url), 'utf8')
+  assert.equal(source.match(/count\(deliveryTallyKey\(row\.delivery\)\)/g)?.length, 2, 'live loop and resumed rows use the same split')
+  assert.match(source, /methodology: '[^']*live-only gate[^']*_ungated/)
+})
+
 await ok('delivery walk without a checker is unchanged (no receipts)', async () => {
   const walk = await selectVerifiedRelease({ items: walkItems, picker: async pool => ({ ok: true, item: pool[0] }),
     inspectCandidate: async () => inspectedVerified() })
@@ -590,6 +633,47 @@ await ok('cascade: Torznab by MAL id is asked first and merged with the AniDB ro
   assert.ok(seasonal.calls.every(opts => !opts.archive), 'the .org archive route is gone')
 })
 
+await ok('cascade: a stalled Torznab never starves the AniDB routes (sent together, not ahead of them)', async () => {
+  const sent = []
+  const eidRow = { title: '[Grp] Show - 01 [1080p]', infoHash: HASH_B, link: `magnet:?xt=urn:btih:${HASH_B}`, guid: '1',
+    host: 'animetosho', seeders: 5, size: '1000000000', kind: 'torrent', episodeAddressed: true }
+  let torznabAnswer
+  seasonal.searchAnimetosho = async opts => {
+    const route = opts.torznab ? 'torznab' : opts.eid ? 'eid' : opts.aid ? 'aid' : 'title'
+    sent.push({ route, at: Date.now() })
+    if (route === 'torznab') return torznabAnswer(opts)
+    return route === 'eid' ? { ok: true, items: [eidRow] } : { ok: true, items: [] }
+  }
+  const target = { idMal: 20, format: 'TV', anidbEid: 100, anidbAid: 10, nextEpisode: 1, titles: ['Show'], displayTitle: 'Show' }
+
+  // Torznab hangs until the host deadline (the reviewed failure): eid and aid still go out at
+  // once, and their rows survive as the host's partial answer.
+  torznabAnswer = async opts => {
+    await new Promise(resolve => setTimeout(resolve, Math.max(0, opts.deadlineAt - Date.now())))
+    return { ok: false, error: 'host_deadline_aborted', items: [] }
+  }
+  const started = Date.now()
+  const partial = []
+  await assert.rejects(fetchHostForTest('animetosho', target, { partial, deadlineAt: started + 300 }),
+    error => error.code === 'HOST_DEADLINE_ABORTED')
+  assert.deepEqual(sent.map(call => call.route), ['torznab', 'eid', 'aid'])
+  assert.ok(sent.every(call => call.at - started < 100), 'eid and aid are sent with Torznab, not after it')
+  assert.deepEqual(partial.map(item => item.infoHash), [HASH_B], 'the eid row is kept although Torznab never answered')
+
+  // The real Torznab request gives up on its own short timeout: the host answers normally,
+  // well before its deadline, with the AniDB routes' rows.
+  sent.length = 0
+  torznabAnswer = async () => {
+    await new Promise(resolve => setTimeout(resolve, 50))
+    return { ok: false, error: `timeout ${cache.ANIMETOSHO_TORZNAB_TIMEOUT_MS}ms`, items: [] }
+  }
+  const t0 = Date.now()
+  const rows = await fetchHostForTest('animetosho', target, { partial: [], deadlineAt: t0 + 15000 })
+  assert.deepEqual(rows.map(item => item.infoHash), [HASH_B])
+  assert.ok(Date.now() - t0 < 1000)
+  assert.deepEqual(sent.map(call => call.route), ['torznab', 'eid', 'aid'], 'no title route: an id route answered')
+})
+
 console.log('archive removal and host breakers')
 
 await ok('the frozen .org archive is gone from the app, the transport and the hosts module', async () => {
@@ -624,6 +708,12 @@ await ok('host breaker: three consecutive failures skip the host for ten minutes
   breaker.failure('h', timeout)
   assert.equal(breaker.allow('h'), true, 'a success closes it')
   assert.equal(hostBreakerFailureKind(new TypeError('fetch failed')), 'timeout_or_network')
+  const cut = cause => Object.assign(new Error('host_deadline_aborted'), { code: 'HOST_DEADLINE_ABORTED', hostFailure: cause })
+  assert.equal(hostBreakerFailureKind(cut(new Error('timeout 6000ms'))), 'timeout_or_network',
+    'a retry the deadline cut short after the host timed out on its own counts')
+  assert.equal(hostBreakerFailureKind(cut(new Error('HTTP 503'))), 'http_transient')
+  assert.equal(hostBreakerFailureKind(cut(new Error('HTTP 404'))), null, 'a cause that says nothing about the host still says nothing')
+  assert.equal(hostBreakerFailureKind(cut(cut(undefined))), null)
 })
 
 await ok('host breaker: the app (Electron net) and the benchmark (Node fetch) count one outage the same way', async () => {
@@ -744,6 +834,50 @@ await ok('strict transport: a hanging nyaa.si times out inside the host deadline
   assert.equal(tight.ok, false)
   assert.equal(seen.length, 1, 'with under 750ms left after nyaa.si timed out, the cache is not asked')
   assert.equal(tightTrace.sourceHealth.verdict, 'unproven', 'the timed-out search stays a retryable source hole')
+})
+
+await ok('strict transport: a stalled feed host opens the breaker like the app (own timeouts, deadline-cut retries count)', async () => {
+  const seen = []
+  const fetchImpl = async (url, init) => {
+    seen.push(url)
+    return new Promise((resolve, reject) => init.signal.addEventListener('abort', () => reject(init.signal.reason), { once: true }))
+  }
+  // The transport's own request timeout (100ms here) stands in for the feed timeouts, which
+  // only ever tighten it; the host deadline is far away.
+  const transport = createStrictAutoGrabTransport({ fetchImpl, rawFetchImpl: fetchImpl, timeoutMs: 100 })
+  const run = transport.beginRun({ targetId: 1 })
+  for (const episode of [1, 2, 3]) {
+    const answer = await transport.seasonal.searchAnimetosho({ torznab: true, malId: 20, episode, movie: false, deadlineAt: Date.now() + 15_000 })
+    assert.equal(answer.ok, false)
+    assert.match(answer.error, /timeout/)
+  }
+  assert.equal(seen.length, 3, 'Torznab is one attempt in the benchmark too')
+  seen.length = 0
+  const refused = await transport.seasonal.searchAnimetosho({ eid: 9, deadlineAt: Date.now() + 15_000 })
+  assert.equal(refused.ok, false)
+  assert.deepEqual(seen, [], 'the fourth request is refused by the open breaker')
+  const trace = await transport.endRun(run)
+  assert.ok(trace.requests.slice(0, 3).every(request => request.retryPolicy.kind === 'no_retry' && request.attempts.length === 1 &&
+    request.attempts[0].timeout === true))
+  assert.equal(trace.requests[3].skipped, 'host_breaker_open')
+
+  // JSON route: the first attempt times out on its own, the host deadline cuts the retry
+  // pause short. That request counts (hostFailure), exactly like electron http.js; a lone
+  // attempt the deadline alone cut does not.
+  const jsonTransport = createStrictAutoGrabTransport({ fetchImpl, rawFetchImpl: fetchImpl, timeoutMs: 100 })
+  const jsonRun = jsonTransport.beginRun({ targetId: 1 })
+  for (const eid of [1, 2]) {
+    assert.equal((await jsonTransport.seasonal.searchAnimetosho({ eid, deadlineAt: Date.now() + 50 })).ok, false)
+  }
+  for (const eid of [3, 4, 5]) {
+    assert.equal((await jsonTransport.seasonal.searchAnimetosho({ eid, deadlineAt: Date.now() + 300 })).ok, false)
+  }
+  seen.length = 0
+  assert.equal((await jsonTransport.seasonal.searchAnimetosho({ eid: 6, deadlineAt: Date.now() + 300 })).ok, false)
+  assert.deepEqual(seen, [], 'two deadline-only aborts did not count; three timed-out requests did')
+  const jsonTrace = await jsonTransport.endRun(jsonRun)
+  assert.equal(jsonTrace.requests.at(-1).skipped, 'host_breaker_open')
+  assert.ok(jsonTrace.requests.slice(2, 5).every(request => request.attempts[0].error === 'timeout:100ms'))
 })
 
 console.log(`atsearch selftest ok (${passed} checks)`)

@@ -14,13 +14,24 @@ export const HOST_BREAKER_VERSION = 'host-breaker-v1'
 /**
  * What counts against an Anime Tosho host's breaker: the provider-backoff classification
  * plus a malformed body (a mirror answering a maintenance page is down for our purposes).
- * The caller's own deadline running out is not the host's fault and counts for nothing.
+ * The caller's own deadline running out is not the host's fault and counts for nothing —
+ * unless an earlier attempt of that same request had already failed on its own (its own
+ * request timeout, a 5xx) and the deadline only cut the retry short: that deadline abort
+ * carries the attempt's error as `hostFailure`, and the request counts as that failure. This
+ * is how a host that accepts connections and never answers opens the breaker, since a lone
+ * attempt cut by the deadline proves nothing about the host.
  * @param {any} error
  * @returns {string | null}
  */
 export function hostBreakerFailureKind (error) {
-  if (['HOST_DEADLINE_ABORTED', 'CASCADE_DEADLINE_ABORTED', 'PROVIDER_BACKOFF', 'HOST_BREAKER_OPEN'].includes(error?.code)) return null
-  if (/^(?:host|cascade)_deadline_aborted$/.test(String(error?.message || ''))) return null
+  const deadline = ['HOST_DEADLINE_ABORTED', 'CASCADE_DEADLINE_ABORTED'].includes(error?.code) ||
+    /^(?:host|cascade)_deadline_aborted$/.test(String(error?.message || ''))
+  if (deadline) {
+    const cause = error?.hostFailure
+    return cause && cause !== error && !['HOST_DEADLINE_ABORTED', 'CASCADE_DEADLINE_ABORTED'].includes(cause?.code)
+      ? hostBreakerFailureKind(cause) : null
+  }
+  if (['PROVIDER_BACKOFF', 'HOST_BREAKER_OPEN'].includes(error?.code)) return null
   const kind = providerFailureKind(error)
   if (kind) return kind
   const text = `${error?.message || error || ''} ${error?.code || ''}`

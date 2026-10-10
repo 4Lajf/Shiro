@@ -37,6 +37,19 @@ export function existenceGateProfile (profileVersion) {
   return !!match && Number(match[1]) >= 9
 }
 
+/**
+ * The replay's tally key for one delivery. A delivery replayed without the nyaa deletion gate
+ * (every profile before v9: the gate is live-only and those runs recorded no receipts) is
+ * counted apart, `_ungated`, so the headline never mixes it with deletion-checked deliveries.
+ * Rows journaled before the gate existed carry no `existenceGate` and are ungated too.
+ * @param {{ ok?: boolean, reason?: string | null, existenceGate?: string }} delivery
+ */
+export function deliveryTallyKey (delivery) {
+  if (!delivery?.ok) return `delivery_${delivery?.reason}`
+  const key = delivery.reason === 'verified_delivery_availability_unknown' ? 'file_verified_availability_unknown' : 'retained_delivery_diagnostic_ok'
+  return delivery.existenceGate === 'recorded_receipts' ? key : `${key}_ungated`
+}
+
 export function loadReplayRuntime (workspace) {
   globalThis.fetch = blockedFetch
   let pending = runtimes.get(workspace)
@@ -149,8 +162,7 @@ export async function replayRoster (argv, options = {}) {
     else if (row.error) count(`error_${row.error}`)
     else {
       count(row.release.ok ? 'release_picked' : `release_${row.release.reason}`)
-      count(row.delivery.ok ? row.delivery.reason === 'verified_delivery_availability_unknown'
-        ? 'file_verified_availability_unknown' : 'retained_delivery_diagnostic_ok' : `delivery_${row.delivery.reason}`)
+      count(deliveryTallyKey(row.delivery))
     }
   }
   const resumedIds = new Set(resumedRows.map(row => row.id))
@@ -295,8 +307,7 @@ export async function replayRoster (argv, options = {}) {
       }
       row.blockedRequests = blocked + (emulation ? emulation.blockedAdjustment() : 0)
       count(row.release.ok ? 'release_picked' : `release_${row.release.reason}`)
-      count(delivery.ok ? delivery.reason === 'verified_delivery_availability_unknown'
-        ? 'file_verified_availability_unknown' : 'retained_delivery_diagnostic_ok' : `delivery_${delivery.reason}`)
+      count(deliveryTallyKey(row.delivery))
     } catch (error) { row.error = error.message; count(`error_${error.message}`) }
     rows.push(row)
     fs.appendFileSync(journal, JSON.stringify(row) + '\n')
@@ -305,7 +316,7 @@ export async function replayRoster (argv, options = {}) {
   const report = { diagnosticOnly: true, stage: `${allFormats ? 'All-format' : 'TV'} release selection, fixed saved exclusions and bounded delivery with retained manifests`,
     workspace, sourceManifestSha256, runnerSha256, scopePolicySha256,
     metadataIndexSha256, targetIdsSha256, cohort: cohortArg, rosterSha256: sha(rosterBytes), counts, elapsedMs: Date.now() - started,
-    methodology: 'Release coverage and saved-manifest delivery diagnostics, not certification or labeled accuracy. All raw validated saved tracker observations supplement only missing listing counts; no fresh liveness. Unknown remains unknown. All retained attempts listed, rejected attempts included. Fixed original exclusions diagnose saved terminal policies, including current capped failures with historically certified baselines. Huge size is diagnostic only. A newly selected hash without retained metadata remains unproven.', rows }
+    methodology: 'Release coverage and saved-manifest delivery diagnostics, not certification or labeled accuracy. All raw validated saved tracker observations supplement only missing listing counts; no fresh liveness. Unknown remains unknown. All retained attempts listed, rejected attempts included. Fixed original exclusions diagnose saved terminal policies, including current capped failures with historically certified baselines. Huge size is diagnostic only. A newly selected hash without retained metadata remains unproven. The nyaa deletion check is a live-only gate: profiles before all_content_verified_selection_v9 recorded no existence receipts and replay without it, so their deliveries are tallied apart with an _ungated suffix (row.delivery.existenceGate not_recorded_live_only); v9+ runs replay their recorded receipts, and an unrecorded nyaa torrent replays as unconfirmed.', rows }
   fs.mkdirSync(path.dirname(output), { recursive: true })
   fs.writeFileSync(output, JSON.stringify(report, null, 2), { flag: 'wx' })
   log(JSON.stringify({ output, counts, elapsedMs: report.elapsedMs }))

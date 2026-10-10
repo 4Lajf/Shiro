@@ -351,9 +351,11 @@ export async function searchNyaaTorrentResults (options) {
       { isAdult: !!media.isAdult, genres: media.genres || target.mediaGenres || [] },
       { adult: settings.adult || 'none' }
     )
+    // No NyaaCacheV2 fallback in the modal (see cascadeSearch's `nyaaCacheFallback`): it has
+    // no nyaa deletion check, and the cache lists torrents nyaa deleted under nyaa.si URLs.
     const trackerOpts = mode === 'hentai'
-      ? { trustedOnly: false, domain: 'sukebei.nyaa.si', category: '1_1' }
-      : { trustedOnly: false, domain: 'nyaa.si', category: '1_2' }
+      ? { trustedOnly: false, domain: 'sukebei.nyaa.si', category: '1_1', cacheFallback: false }
+      : { trustedOnly: false, domain: 'nyaa.si', category: '1_2', cacheFallback: false }
     fallbackQueries = querySpecs.map((s) => s.q)
     nyaaLog('queries_fallback', querySpecs.map((s) => ({ q: s.q, role: s.role, wave: s.wave })))
     for (let i = 0; i < querySpecs.length; i++) {

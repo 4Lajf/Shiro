@@ -10,9 +10,16 @@ function sleep (ms) {
   return new Promise((resolve) => setTimeout(resolve, ms))
 }
 
-function hostDeadlineError () {
+/**
+ * The caller's deadline ran out. `hostFailure` is the error an earlier attempt of the same
+ * request failed with on its own (its own timeout, a 5xx), when there was one: the deadline
+ * only cut the retry short, so the host breaker counts that request as the host's failure.
+ * @param {any} [hostFailure]
+ */
+function hostDeadlineError (hostFailure) {
   const error = new Error('host_deadline_aborted')
   error.code = 'HOST_DEADLINE_ABORTED'
+  if (hostFailure && hostFailure.code !== 'HOST_DEADLINE_ABORTED') error.hostFailure = hostFailure
   return error
 }
 
@@ -42,12 +49,15 @@ async function withRetries (fn, opts = {}) {
   const delayMs = opts.delayMs ?? 400
   let last
   for (let attempt = 0; attempt <= retries; attempt++) {
-    if (remainingHostTime(opts) <= 0) throw hostDeadlineError()
+    if (remainingHostTime(opts) <= 0) throw hostDeadlineError(last)
     try {
       return await fn()
     } catch (e) {
+      const prior = last
       last = e
-      if (remainingHostTime(opts) <= 0 || e?.code === 'HOST_DEADLINE_ABORTED') throw hostDeadlineError()
+      if (remainingHostTime(opts) <= 0 || e?.code === 'HOST_DEADLINE_ABORTED') {
+        throw hostDeadlineError(e?.code === 'HOST_DEADLINE_ABORTED' ? prior : e)
+      }
       if (attempt >= retries || !isRetryableError(e)) throw e
       const delay = delayMs * (attempt + 1)
       await sleep(Math.min(delay, remainingHostTime(opts)))

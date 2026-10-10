@@ -7,7 +7,7 @@ import { animetoshoRows, mapAnimetoshoRow, withNzbVariants, dominantAid } from '
 import { animetoshoTorznabUrl, parseAnimetoshoTorznab } from './torznabParse.js'
 import { createHostCircuitBreaker, hostBreakerOpenError } from './providerHealth.js'
 import { ANIMETOSHO_FEED } from '../../../../common/modules/seasonal/grab/animetoshoHosts.js'
-import { ANIMETOSHO_FEED_BREAKER_KEY, ANIMETOSHO_HOST_BREAKER } from '../../../../common/modules/seasonal/grab/nyaaCache.js'
+import { ANIMETOSHO_FEED_BREAKER_KEY, ANIMETOSHO_HOST_BREAKER, ANIMETOSHO_FEED_TIMEOUT_MS, ANIMETOSHO_TORZNAB_TIMEOUT_MS } from '../../../../common/modules/seasonal/grab/nyaaCache.js'
 
 const debug = Debug('ui:seasonal:animetosho')
 const cache = createTtlCache(5 * 60 * 1000)
@@ -23,15 +23,24 @@ const feedBreaker = createHostCircuitBreaker(ANIMETOSHO_HOST_BREAKER)
  * the eid enrichment it triggers) passes `breaker: false`: it neither consults nor feeds the
  * search breaker, exactly like the benchmark harness's post-cascade lookup, so a run of
  * failed searches cannot silently shut the delivery metadata route in the app alone.
+ *
+ * Searches carry their own request timeout (`ANIMETOSHO_FEED_TIMEOUT_MS`, or the Torznab
+ * route's single `ANIMETOSHO_TORZNAB_TIMEOUT_MS` attempt), well under the cascade's host
+ * budget, so a stalled host fails as a timeout the breaker counts instead of always losing
+ * to the caller's deadline first. Metadata lookups keep the plain fetch defaults.
  * @param {string} url
  * @param {number} [deadlineAt]
- * @param {{ breaker?: boolean }} [opts]
+ * @param {{ breaker?: boolean, timeoutMs?: number, retries?: number }} [opts]
  */
-async function fetchFeedText (url, deadlineAt, { breaker = true } = {}) {
+async function fetchFeedText (url, deadlineAt, { breaker = true, timeoutMs, retries } = {}) {
   if (breaker && !feedBreaker.allow(ANIMETOSHO_FEED_BREAKER_KEY)) throw hostBreakerOpenError(ANIMETOSHO_FEED_BREAKER_KEY)
   debug(`fetch ${url}`)
   try {
-    const text = await fetchText(url, { deadlineAt })
+    const text = await fetchText(url, {
+      deadlineAt,
+      ...(timeoutMs != null ? { timeoutMs } : breaker ? { timeoutMs: ANIMETOSHO_FEED_TIMEOUT_MS } : {}),
+      ...(retries != null ? { retries } : {})
+    })
     if (breaker) feedBreaker.success(ANIMETOSHO_FEED_BREAKER_KEY)
     return text
   } catch (error) {
@@ -56,9 +65,11 @@ async function fetchAnimetoshoItems (url, deadlineAt, { breaker = true } = {}) {
 }
 
 /**
- * Anime Tosho NEW's Torznab route, by MyAnimeList id — the first Anime Tosho question the
- * cascade asks. `t=tvsearch&malid=&ep=` for episodic formats, `t=movie&malid=` for films.
+ * Anime Tosho NEW's Torznab route, by MyAnimeList id — asked first, in parallel with the
+ * AniDB id routes. `t=tvsearch&malid=&ep=` for episodic formats, `t=movie&malid=` for films.
  * Rows carry seeders as a hint only (`seedersHint`) and name their nyaa source (`nyaaUrl`).
+ * One attempt, `ANIMETOSHO_TORZNAB_TIMEOUT_MS`: the cascade asks it alongside eid/aid, and a
+ * stalled `/api` must not hold the host until its deadline.
  *
  * @param {{ malId?: number, episode?: number, movie?: boolean, deadlineAt?: number }} opts
  * @returns {Promise<import('../../../../common/modules/seasonal/grab/types.js').NyaaItem[]>}
@@ -69,7 +80,7 @@ export async function searchAnimetoshoTorznab (opts = {}) {
   const cached = cache.get(`torznab|${url}`)
   if (cached) return cached
   try {
-    const text = await fetchFeedText(url, opts.deadlineAt)
+    const text = await fetchFeedText(url, opts.deadlineAt, { timeoutMs: ANIMETOSHO_TORZNAB_TIMEOUT_MS, retries: 0 })
     let items
     try {
       // NZB enclosures become NZB rows exactly as on the JSON routes.

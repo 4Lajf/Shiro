@@ -43,7 +43,9 @@ import { animetoshoTorznabUrl, parseAnimetoshoTorznab } from '../../electron/src
 import { ANIMETOSHO_FEED } from '../../common/modules/seasonal/grab/animetoshoHosts.js'
 import {
   ANIMETOSHO_FEED_BREAKER_KEY,
+  ANIMETOSHO_FEED_TIMEOUT_MS,
   ANIMETOSHO_HOST_BREAKER,
+  ANIMETOSHO_TORZNAB_TIMEOUT_MS,
   HOST_BREAKER_SKIP_REASON,
   NYAA_CACHE_BREAKER_KEY,
   nyaaRssUrl,
@@ -802,6 +804,14 @@ export function createStrictAutoGrabTransport (opts = {}) {
     }
 
     const maxAttempts = retry ? STRICT_TRANSPORT_HTTP_RETRIES + 1 : 1
+    // The error an earlier attempt failed with on its own (its own timeout, a 5xx). A host
+    // deadline that then cuts the retry short carries it as `hostFailure`, exactly like
+    // electron http.js, so the Anime Tosho breaker counts a stalled host (providerHealth.js).
+    let ownFailure = null
+    const withOwnFailure = (error) => {
+      if (error?.code === 'HOST_DEADLINE_ABORTED' && ownFailure && !error.hostFailure) error.hostFailure = ownFailure
+      return error
+    }
     const execute = async () => {
       try {
         let lastError = null
@@ -814,6 +824,7 @@ export function createStrictAutoGrabTransport (opts = {}) {
             return { text: result.text, record }
           } catch (error) {
             lastError = error
+            if (!['HOST_DEADLINE_ABORTED', 'CASCADE_DEADLINE_ABORTED'].includes(error?.code)) ownFailure = error
             const attempt = record.attempts.at(-1)
             const retryable = !state.shutdown.signal.aborted && isElectronRetryableError(error)
             if (attempt && !state.sealed) {
@@ -844,7 +855,7 @@ export function createStrictAutoGrabTransport (opts = {}) {
             if (attempt) finishLogicalRequest(attempt)
           }
         }
-        throw error
+        throw withOwnFailure(error)
       }
     }
 
@@ -1144,7 +1155,8 @@ export function createStrictAutoGrabTransport (opts = {}) {
             throw error
           }
         },
-        cacheAllowed: () => hostBreaker.allow(NYAA_CACHE_BREAKER_KEY),
+        // Same as the app: `cacheFallback: false` (the modal path) never asks the cache.
+        cacheAllowed: () => searchOpts?.cacheFallback !== false && hostBreaker.allow(NYAA_CACHE_BREAKER_KEY),
         cache: async (cacheTimeoutMs) => {
           try {
             const fetched = await getText({
@@ -1211,16 +1223,22 @@ export function createStrictAutoGrabTransport (opts = {}) {
   /**
    * One feed.animetosho.net request behind the app's breaker. A refusal is recorded as a
    * skipped `host_breaker_open` request, which source health counts as a failed source.
+   * Same request timeouts as the app: JSON searches `ANIMETOSHO_FEED_TIMEOUT_MS` per attempt,
+   * Torznab one `ANIMETOSHO_TORZNAB_TIMEOUT_MS` attempt, both well under the host deadline so
+   * a stalled host fails as a timeout the breaker counts.
    * @param {string} url @param {any} payload
+   * @param {{ deadlineAt?: number }} [searchOpts]
+   * @param {{ retry?: boolean, requestTimeoutCapMs?: number }} [requestOpts]
    */
-  async function getFeedText (url, payload, searchOpts = {}) {
+  async function getFeedText (url, payload, searchOpts = {}, { retry = true, requestTimeoutCapMs = ANIMETOSHO_FEED_TIMEOUT_MS } = {}) {
     const options = Number.isFinite(searchOpts.deadlineAt) ? { deadlineAt: searchOpts.deadlineAt } : {}
     if (!hostBreaker.allow(ANIMETOSHO_FEED_BREAKER_KEY)) {
       recordSkipped('animetosho', 'searchAnimetosho', HOST_BREAKER_SKIP_REASON, payload)
       throw hostBreakerOpenError(ANIMETOSHO_FEED_BREAKER_KEY)
     }
     try {
-      const fetched = await getText({ host: 'animetosho', transportMethod: 'searchAnimetosho', url, payload, options })
+      const fetched = await getText({ host: 'animetosho', transportMethod: 'searchAnimetosho', url, payload, options,
+        retry, requestTimeoutCapMs })
       hostBreaker.success(ANIMETOSHO_FEED_BREAKER_KEY)
       return fetched
     } catch (error) {
@@ -1254,7 +1272,8 @@ export function createStrictAutoGrabTransport (opts = {}) {
     const episode = !movie && Number.isSafeInteger(Number(searchOpts?.episode)) && Number(searchOpts.episode) > 0
       ? Number(searchOpts.episode) : null
     const { text, record } = await getFeedText(url,
-      { route: 'torznab', malId: Number(searchOpts.malId), episode, movie }, searchOpts)
+      { route: 'torznab', malId: Number(searchOpts.malId), episode, movie }, searchOpts,
+      { retry: false, requestTimeoutCapMs: ANIMETOSHO_TORZNAB_TIMEOUT_MS })
     try {
       // NZB enclosures become NZB rows exactly as on the JSON routes (and in the app).
       return withNzbVariants(parseWithTrace(record, () => parseAnimetoshoTorznab(text)))

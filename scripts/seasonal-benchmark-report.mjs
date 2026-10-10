@@ -2361,8 +2361,15 @@ function strictSearchRouteIssue (request, requests, version) {
   // The link must be real; whether the recovery counted (in time) is source health's call.
   if (request.recoveredBy != null && !nyaaSearchRecoveryLinked(request, requests)) return 'transport_nyaa_recovery_invalid'
   if (request.skipped) {
-    return request.skipped === HOST_BREAKER_SKIP_REASON && (request.host !== 'animetosho' || method !== 'searchAnimetosho')
-      ? 'transport_breaker_skip_invalid' : null
+    // The v9 transport skips a search for exactly two reasons: the Anime Tosho feed breaker,
+    // and a nyaa query past the URL length limit. Anything else — the removed `.org` archive's
+    // `archive_year_gate` included — is a source hole no v9 transport can produce.
+    if (request.skipped === HOST_BREAKER_SKIP_REASON) {
+      return request.host !== 'animetosho' || method !== 'searchAnimetosho' ? 'transport_breaker_skip_invalid' : null
+    }
+    const urlTooLong = /^url_too_long:\d+>\d+$/.test(String(request.skipped))
+    return urlTooLong && method === 'searchNyaa' && ['nyaa', 'sukebei'].includes(request.host)
+      ? null : 'transport_skip_reason_invalid'
   }
   if (method === 'searchNyaa') {
     const route = classifyNyaaSearchUrl(request.url)
@@ -2394,6 +2401,9 @@ function strictSearchRouteIssue (request, requests, version) {
     if (torznab && request.url !== animetoshoTorznabUrl({ malId: payload.malId, episode: payload.episode, movie: payload.movie === true })) {
       return 'transport_animetosho_url_invalid'
     }
+    // Torznab runs alongside the eid/aid routes as one short attempt (app and transport alike),
+    // so a stalled `/api` cannot hold the host to its deadline.
+    if (torznab && request.retryPolicy?.kind !== 'no_retry') return 'transport_torznab_retry_policy_invalid'
   }
   return null
 }
@@ -5249,10 +5259,14 @@ for (const entry of reportEntries) {
   // Deletion safety (v9): nyaa could not confirm the chosen torrent, so production delivered
   // nothing and retries next poll. The probe files it as a retryable source hole; the walk
   // itself is still replayed below, and only a walk that really ended unconfirmed qualifies.
+  // When the search sources were not healthy either, the row carries the same recorded
+  // delivery-health receipt `deferredDelivery` is bound to, and it must match the replay.
   const existenceDeferred = !sourceHealthReplay.issues.length && sourceFailureDeclared &&
     profileNyaaExistence(row.benchmarkPolicy?.profileVersion) && row.productionSelection?.ok === false &&
     isRecord(row.productionSelection?.deliverySelection) &&
-    row.productionSelection.deliverySelection.reason === NYAA_EXISTENCE_UNCONFIRMED_REASON
+    row.productionSelection.deliverySelection.reason === NYAA_EXISTENCE_UNCONFIRMED_REASON &&
+    (sourceHealthReplay.verdict === 'healthy' ||
+      (deliveryHealth.verdict === 'unproven' && sameJson(row.productionSelection.sourceDeliveryHealth, deliveryHealth)))
   const metadataFailureDeclared = row.status === RETRYABLE_METADATA_FAILURE_STATUS
   if (sourceHealthReplay.issues.length) {
     summary.integrity.sourceHealthMismatchIds.push(id)

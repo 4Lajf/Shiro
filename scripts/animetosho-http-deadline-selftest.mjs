@@ -77,6 +77,57 @@ assert.equal(calls.length, 5)
 assert.equal(calls[0].url, 'https://feed.animetosho.net/api?t=tvsearch&malid=3&ep=1&limit=200')
 assert.ok(calls.every(call => call.options.deadlineAt === deadlineAt), 'Every route preserves the original absolute deadline')
 assert.ok(calls.at(-1).url.includes('/anime/42?'), 'Title inference really performs the nested anime lookup')
+// Searches carry their own request timeout, well under the 15s host budget: Torznab one
+// short attempt, the JSON routes the feed timeout with the ordinary retries.
+assert.equal(calls[0].options.timeoutMs, nyaaCache.ANIMETOSHO_TORZNAB_TIMEOUT_MS)
+assert.equal(calls[0].options.retries, 0, 'Torznab is one attempt')
+assert.ok(calls.slice(1).every(call => call.options.timeoutMs === nyaaCache.ANIMETOSHO_FEED_TIMEOUT_MS && call.options.retries == null))
+assert.ok(nyaaCache.ANIMETOSHO_TORZNAB_TIMEOUT_MS < nyaaCache.ANIMETOSHO_FEED_TIMEOUT_MS &&
+  nyaaCache.ANIMETOSHO_FEED_TIMEOUT_MS * 2 < 15000, 'both fail well inside the Anime Tosho host budget')
+
+// A feed host that accepts connections and never answers opens the breaker: each stalled
+// search fails on its own request timeout (not on the caller's deadline, which the breaker
+// ignores), and after three of them the fourth is refused without a request. Real http.js and
+// animetosho.js; only Electron's net is scripted, and the timeouts shrunk to keep this fast.
+{
+  respond = () => {}
+  requests = 0
+  const compile = () => new Function('Debug', 'fetchText', 'createTtlCache', ...names,
+    `${providerSource}
+return { searchAnimetoshoByEid, searchAnimetoshoTorznab }`)(
+    () => () => {}, fetchText, createTtlCache,
+    ...names.map(name => ({ ...values, ANIMETOSHO_FEED_TIMEOUT_MS: 40, ANIMETOSHO_TORZNAB_TIMEOUT_MS: 30 })[name]))
+  const stalled = compile()
+  for (const episode of [1, 2, 3]) {
+    await assert.rejects(stalled.searchAnimetoshoTorznab({ malId: 20, episode, deadlineAt: Date.now() + 15000 }), /timeout 30ms/)
+  }
+  assert.equal(requests, 3, 'Torznab never retries')
+  await assert.rejects(stalled.searchAnimetoshoTorznab({ malId: 20, episode: 4, deadlineAt: Date.now() + 15000 }),
+    error => error.code === 'HOST_BREAKER_OPEN')
+  assert.equal(requests, 3, 'three stalled requests opened the breaker: the fourth is never sent')
+
+  // JSON route whose retry the deadline cuts short: the deadline abort carries the attempt's
+  // own timeout as `hostFailure`, and that counts. A lone attempt the deadline alone cut
+  // (budget below the request timeout) proves nothing about the host and does not count.
+  const json = compile()
+  requests = 0
+  for (const eid of [1, 2]) {
+    await assert.rejects(json.searchAnimetoshoByEid(eid, { deadlineAt: Date.now() + 20 }),
+      error => deadlineError(error) && !error.hostFailure)
+  }
+  for (const eid of [3, 4, 5]) {
+    await assert.rejects(json.searchAnimetoshoByEid(eid, { deadlineAt: Date.now() + 150 }),
+      error => deadlineError(error) && /timeout 40ms/.test(error.hostFailure?.message))
+  }
+  const sent = requests
+  await assert.rejects(json.searchAnimetoshoByEid(6, { deadlineAt: Date.now() + 150 }), error => error.code === 'HOST_BREAKER_OPEN')
+  assert.equal(requests, sent, 'the two deadline-only aborts did not count; the three timed-out requests did')
+  // The metadata lookups (`breaker: false`, as fetchAnimetoshoByHash's eid enrichment) stay
+  // outside the search breaker and keep the plain fetch defaults.
+  respond = request => reply(request, 200, '[]')
+  assert.deepEqual(await json.searchAnimetoshoByEid(7, { breaker: false }), [])
+  assert.equal(requests, sent + 1, 'metadata lookups still go out while the search breaker is open')
+}
 
 const ipcSource = readFileSync(new URL('../electron/src/main/seasonal/ipc.js', import.meta.url), 'utf8')
   .match(/  ipcMain.handle\('seasonal:searchAnimetosho',[\s\S]*?\n  \}\)/)?.[0]

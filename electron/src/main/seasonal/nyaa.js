@@ -110,8 +110,10 @@ function cacheSet (key, items) {
  *   trustedOnly?: boolean,
  *   domain?: 'nyaa.si' | 'sukebei.nyaa.si',
  *   category?: string,
- *   deadlineAt?: number
- * }} [opts]
+ *   deadlineAt?: number,
+ *   cacheFallback?: boolean
+ * }} [opts]  `cacheFallback: false` (the manual search modal, which has no deletion check)
+ *   leaves a nyaa.si failure standing instead of asking NyaaCacheV2.
  */
 export async function searchNyaa (query, opts = {}) {
   const q = String(query || '').trim()
@@ -148,7 +150,7 @@ export async function searchNyaa (query, opts = {}) {
         debug(`search ${url}`)
         return parseNyaaRssXml(await fetchText(url, { timeoutMs }), { host })
       },
-      cacheAllowed: () => cacheBreaker.allow(NYAA_CACHE_BREAKER_KEY),
+      cacheAllowed: () => opts.cacheFallback !== false && cacheBreaker.allow(NYAA_CACHE_BREAKER_KEY),
       cache: async (timeoutMs) => {
         const cacheUrl = nyaaRssUrl({ via: 'cache', domain, category, filter, q })
         debug(`search fallback ${cacheUrl}`)
