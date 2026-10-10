@@ -1174,7 +1174,7 @@ export function createStrictAutoGrabTransport (opts = {}) {
     if (!Number.isFinite(id) || id <= 0) return []
     const param = eid > 0 ? 'eid' : 'aid'
     const { items: rows } = await fetchAnimetoshoItems(
-      `https://feed.animetosho.org/json?${param}=${id}`,
+      `https://animetosho.org/feed/json?${param}=${id}`,
       { route: 'archive', [param]: id }, searchOpts
     )
     const out = withNzbVariants(rows)
