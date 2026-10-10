@@ -4,7 +4,7 @@ import { verifySeasonalRuntimeFileMapping } from '../common/modules/seasonal/gra
 
 const catalog = (hash, aid, { eid, path, length } = {}) => ({
   version: 'animetosho-hash-anidb-v1',
-  url: `https://feed.animetosho.xyz/json?show=torrent&hash=${hash}`,
+  url: `https://feed.animetosho.net/json?show=torrent&hash=${hash}`,
   status: 'fetched',
   json: JSON.stringify({ info_hash: hash, anidb_aid: aid,
     ...(eid ? { anidb_eid: eid, files: [{ filename: path, size: length }] } : {}) })

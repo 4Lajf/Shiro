@@ -36,7 +36,7 @@ console.log('PASS shared candidate inspection: season pack subset, missing episo
 const ordinalTarget = { ...target, titles: ['Example Show 2nd Season'], rawSearchTitles: ['Example Show 2nd Season'], seasonHint: 2, anidbAid: 239 }
 const ordinalItem = { title: 'Example Show Second Season [BD1080p]', infoHash: hash }
 const ordinalReference = { version: ANIMETOSHO_CATALOG_REFERENCE_VERSION,
-  url: `https://feed.animetosho.xyz/json?show=torrent&hash=${hash}`, status: 'fetched',
+  url: `https://feed.animetosho.net/json?show=torrent&hash=${hash}`, status: 'fetched',
   json: JSON.stringify({ info_hash: hash, anidb_aid: 239, deleted: false }) }
 const ordinalFiles = [
   'Example Show Second Season/Extras/Example Show NCOP01.mkv',

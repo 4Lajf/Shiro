@@ -1,5 +1,6 @@
 import { foldAlnum } from './titleNormalize.js'
 import { isVideoFilePath } from '../../anime/videoFiles.js'
+import { ANIMETOSHO_FEED, sameAnimetoshoFeedUrl } from './animetoshoHosts.js'
 
 export const CATALOG_REFERENCE_VERSION = 'nyaa-description-mal-v1'
 export const ANIMETOSHO_CATALOG_REFERENCE_VERSION = 'animetosho-hash-anidb-v1'
@@ -120,7 +121,7 @@ function animetoshoEpisodeProof (row, target, manifest) {
 
 export function animetoshoCatalogReferenceUrl (candidate) {
   const infoHash = hash(candidate?.infoHash)
-  return infoHash ? `https://feed.animetosho.xyz/json?show=torrent&hash=${infoHash}` : null
+  return infoHash ? `${ANIMETOSHO_FEED}/json?show=torrent&hash=${infoHash}` : null
 }
 
 export function sourceCatalogReferenceEligible (candidate, target, manifest) {
@@ -182,7 +183,7 @@ export function readCatalogReference (reference, candidate, target, manifest) {
   if (!reference) return null
   const invalid = { status: 'invalid' }
   if (reference.version === ANIMETOSHO_CATALOG_REFERENCE_VERSION) {
-    if (!runtimeSourceEligible(candidate, target, manifest) || reference.url !== animetoshoCatalogReferenceUrl(candidate)) return invalid
+    if (!runtimeSourceEligible(candidate, target, manifest) || !sameAnimetoshoFeedUrl(reference.url, animetoshoCatalogReferenceUrl(candidate))) return invalid
     if (reference.status !== 'fetched') return { status: 'unavailable' }
     if (typeof reference.json !== 'string' || new TextEncoder().encode(reference.json).length > ANIMETOSHO_CATALOG_REFERENCE_MAX_BYTES) return invalid
     let row

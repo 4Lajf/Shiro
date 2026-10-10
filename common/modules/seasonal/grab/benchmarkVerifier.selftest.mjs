@@ -369,7 +369,7 @@ for (const json of [
   '[]', '{'
 ]) assert.equal(readCatalogReference({ ...sourceReference, json }, sourceCandidate, sourceTarget, sourceManifest).status, 'invalid')
 assert.equal(verifySource({ ...sourceReference, json: JSON.stringify({ info_hash: hash, anidb_aid: 43 }) }).verdict, 'contradicted')
-assert.notEqual(verifySource({ ...sourceReference, url: sourceReference.url.replace('.xyz', '.example') }).verdict, 'verified')
+assert.notEqual(verifySource({ ...sourceReference, url: sourceReference.url.replace('.net', '.example') }).verdict, 'verified')
 for (const path of ['Arbor S01/Arbor - 02.mkv', 'Arbor S02/Arbor - 01.mkv', 'Side Story/Arbor - 01.mkv', 'NCED/Arbor - 01.mkv']) {
   assert.notEqual(verifySource(sourceReference, { ...sourceManifest, files: [{ path, length: 100000000 }] }).verdict, 'verified', path)
 }

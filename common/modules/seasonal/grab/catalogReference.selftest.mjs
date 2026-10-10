@@ -32,7 +32,7 @@ const tvTarget = { ...target, format: 'TV', anidbAid: 239 }
 const collection = { ...candidate, title: 'Boundary Show (Season 1+2+OVA)' }
 const collectionTarget = { ...tvTarget, relatedTitles: [{ id: 42, format: 'TV', relationType: 'PREQUEL' }] }
 const mismatch = { version: ANIMETOSHO_CATALOG_REFERENCE_VERSION,
-  url: `https://feed.animetosho.xyz/json?show=torrent&hash=${hash}`, status: 'fetched',
+  url: `https://feed.animetosho.net/json?show=torrent&hash=${hash}`, status: 'fetched',
   json: JSON.stringify({ info_hash: hash, anidb_aid: 238 }) }
 let mappingRequests = 0
 const mappingFetch = async (url, init) => {
@@ -129,7 +129,7 @@ assert.equal(readPrequelBaseMapping({ ...prequelEnriched, baseSeriesMapping: { .
 for (const format of ['ONA', 'OVA']) {
   const episodicTarget = { ...tvTarget, format }
   const sourceReceipt = { version: ANIMETOSHO_CATALOG_REFERENCE_VERSION,
-    url: `https://feed.animetosho.xyz/json?show=torrent&hash=${hash}`, status: 'fetched',
+    url: `https://feed.animetosho.net/json?show=torrent&hash=${hash}`, status: 'fetched',
     json: JSON.stringify({ info_hash: hash, anidb_aid: 239 }) }
   assert.equal(sourceCatalogReferenceEligible(candidate, episodicTarget, manifest), true)
   assert.equal(needsCatalogReference(candidate, episodicTarget, manifest,
@@ -137,6 +137,11 @@ for (const format of ['ONA', 'OVA']) {
   assert.equal(needsCatalogReference(candidate, episodicTarget, manifest,
     { verdict: 'contradicted', conflicts: ['wrong_episode'] }), false)
   assert.equal(readCatalogReference(sourceReceipt, candidate, episodicTarget, manifest).status, 'matched')
+  // Receipts recorded before the .xyz -> .net move stay valid; other hosts do not.
+  const legacyReceipt = { ...sourceReceipt, url: sourceReceipt.url.replace('feed.animetosho.net', 'feed.animetosho.xyz') }
+  assert.equal(readCatalogReference(legacyReceipt, candidate, episodicTarget, manifest).status, 'matched')
+  assert.equal(readCatalogReference({ ...sourceReceipt, url: sourceReceipt.url.replace('feed.animetosho.net', 'feed.animetosho.org') },
+    candidate, episodicTarget, manifest).status, 'invalid')
   for (const path of ['../Kimi no Na wa. - 01.mkv', 'Kimi no Na wa. - 02.mkv',
     'Kimi no Na wa. NCOP.mkv', 'Unrelated Work - 01.mkv']) {
     const altered = { ...manifest, files: [{ ...manifest.files[0], path }] }
@@ -145,7 +150,7 @@ for (const format of ['ONA', 'OVA']) {
   }
   assert.deepEqual(catalogReferenceTarget(sourceReceipt, candidate, episodicTarget, manifest).target.collidedAliasKeys, [])
   for (const invalid of [
-    { ...sourceReceipt, url: sourceReceipt.url.replace('animetosho.xyz', 'evil.test') },
+    { ...sourceReceipt, url: sourceReceipt.url.replace('animetosho.net', 'evil.test') },
     { ...sourceReceipt, json: JSON.stringify({ info_hash: 'b'.repeat(40), anidb_aid: 239 }) },
     { ...sourceReceipt, json: JSON.stringify({ info_hash: hash, anidb_aid: '239' }) },
     { ...sourceReceipt, json: JSON.stringify({ info_hash: hash, anidb_aid: 239, deleted: true }) }
@@ -186,7 +191,7 @@ const firstSeasonTarget = { anilistId: 123, format: 'TV', seasonHint: 1, nextEpi
 const firstSeasonManifest = { infoHash: firstSeasonHash, name: firstSeasonPath,
   files: [{ path: firstSeasonPath, length: 700_000_000 }] }
 const firstSeasonReceipt = row => ({ version: ANIMETOSHO_CATALOG_REFERENCE_VERSION,
-  url: `https://feed.animetosho.xyz/json?show=torrent&hash=${firstSeasonHash}`,
+  url: `https://feed.animetosho.net/json?show=torrent&hash=${firstSeasonHash}`,
   status: 'fetched', json: JSON.stringify(row) })
 const firstSeasonRow = { info_hash: firstSeasonHash, anidb_aid: 456, anidb_eid: 789,
   files: [{ filename: firstSeasonPath, size: 700_000_000 }] }
@@ -211,7 +216,7 @@ const eidManifest = { infoHash: eidHash, files: [{ path: eidPath, length: 309496
 const eidRow = { info_hash: eidHash, anidb_aid: 12079, anidb_eid: 176864,
   files: [{ filename: eidPath, size: 309496266 }] }
 const eidReceipt = row => ({ version: ANIMETOSHO_CATALOG_REFERENCE_VERSION,
-  url: `https://feed.animetosho.xyz/json?show=torrent&hash=${eidHash}`,
+  url: `https://feed.animetosho.net/json?show=torrent&hash=${eidHash}`,
   status: 'fetched', json: JSON.stringify(row) })
 const readEid = (row = eidRow, changedTarget = eidTarget, changedManifest = eidManifest) =>
   readCatalogReference(eidReceipt(row), eidCandidate, changedTarget, changedManifest)
@@ -253,7 +258,7 @@ const ovaTitle = '[Orphan] Junk Boy (LD) [C8EDEDAA].mkv'
 const ovaManifest = { infoHash: ovaHash, name: ovaTitle,
   files: [{ path: ovaTitle, length: 1805409767 }] }
 const ovaReceipt = { version: ANIMETOSHO_CATALOG_REFERENCE_VERSION,
-  url: `https://feed.animetosho.xyz/json?show=torrent&hash=${ovaHash}`,
+  url: `https://feed.animetosho.net/json?show=torrent&hash=${ovaHash}`,
   status: 'fetched', json: JSON.stringify({ info_hash: ovaHash, anidb_aid: 1234 }) }
 const ovaSelect = (changedTarget = ovaTarget, changedManifest = ovaManifest,
   changedReceipt = ovaReceipt) => seasonalManifestDeliverySelection(changedTarget, ovaTitle, changedManifest,
@@ -291,7 +296,7 @@ for (const [changedManifest, changedReceipt] of [
     changedManifest, 0, { catalogReference: changedReceipt }).verdict, 'verified')
 }
 const unassigned = { version: ANIMETOSHO_CATALOG_REFERENCE_VERSION,
-  url: `https://feed.animetosho.xyz/json?show=torrent&hash=${hash}`, status: 'fetched',
+  url: `https://feed.animetosho.net/json?show=torrent&hash=${hash}`, status: 'fetched',
   json: JSON.stringify({ info_hash: hash, anidb_aid: null, deleted: false }) }
 assert.equal(readCatalogReference(unassigned, candidate, tvTarget, manifest).status, 'unavailable')
 for (const json of [JSON.stringify({ info_hash: 'b'.repeat(40), anidb_aid: null }),
@@ -444,7 +449,7 @@ try {
   requests = 0
   globalThis.fetch = async url => {
     requests++
-    assert.equal(url, `https://feed.animetosho.xyz/json?show=torrent&hash=${hash}`)
+    assert.equal(url, `https://feed.animetosho.net/json?show=torrent&hash=${hash}`)
     const response = new Response(JSON.stringify({ info_hash: hash, anidb_aid: 239 }))
     Object.defineProperty(response, 'url', { value: url })
     return response

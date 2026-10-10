@@ -51,7 +51,7 @@ try {
   })
   assert.equal(alreadyMeasured.seederScrape, undefined)
   const viaIndex = await inspectSeasonalCandidate(peer, { item: { ...item, link: '' }, target }, {
-    fetchImpl: (url, options) => url.startsWith('https://feed.animetosho.xyz/')
+    fetchImpl: (url, options) => url.startsWith('https://feed.animetosho.net/')
       ? Promise.resolve(new Response(JSON.stringify({ info_hash: seed.infoHash, torrent_url: item.link })))
       : fetchTorrentMetadataNative(url, options)
   })

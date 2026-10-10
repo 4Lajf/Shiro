@@ -1,3 +1,4 @@
+import { ANIMETOSHO_SITE } from '../../../../common/modules/seasonal/grab/animetoshoHosts.js'
 /**
  * Pure AnimeTosho JSON shape handling (no Electron imports, unit testable).
  */
@@ -170,7 +171,7 @@ export function mapAnimetoshoRow (row) {
     /** Listing page. Also the fallback source of mirrors when a row arrives without them. */
     toshoUrl: row.urls?.view
       ? String(row.urls.view)
-      : (row.link ? String(row.link) : (row.id ? `https://animetosho.xyz/view/${row.id}` : undefined)),
+      : (row.link ? String(row.link) : (row.id ? `${ANIMETOSHO_SITE}/view/${row.id}` : undefined)),
     /**
      * AniDB ids the row already knows, kept so a caller can group an `?aid=` response by
      * episode without a second lookup — this is what lets a missing ani.zip eid be

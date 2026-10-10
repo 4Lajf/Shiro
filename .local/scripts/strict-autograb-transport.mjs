@@ -40,6 +40,7 @@ import {
   tsukihimeLookupId,
   tsukihimeTorrentRows
 } from '../../electron/src/main/seasonal/tsukihimeParse.js'
+import { ANIMETOSHO_FEED, ANIMETOSHO_ARCHIVE_FEED } from '../../common/modules/seasonal/grab/animetoshoHosts.js'
 
 /** Matches the Electron Nyaa client backstop. */
 export const STRICT_NYAA_MAX_URL = 1100
@@ -222,7 +223,7 @@ function runtimeInputKind (rawUrl, method) {
   const isCuratedTorrentMetadata =
     /\.torrent(?:[?#]|$)/i.test(url.href) ||
     ((host === 'nyaa.si' || host === 'sukebei.nyaa.si') && /^\/download\/\d+\/?$/i.test(url.pathname)) ||
-    ((host === 'animetosho.xyz' || host === 'animetosho.org') && /^\/download\/\d+\/torrent\/?$/i.test(url.pathname))
+    ((host === 'animetosho.net' || host === 'animetosho.xyz' || host === 'animetosho.org') && /^\/download\/\d+\/torrent\/?$/i.test(url.pathname))
   // Hydration only performs a GET.  A same-looking endpoint used with a mutating or
   // otherwise unexpected method is not permitted evidence: record it as unknown so the
   // certificate's untraced-fetch gate fails closed rather than blessing it as metadata.
@@ -1150,7 +1151,7 @@ export function createStrictAutoGrabTransport (opts = {}) {
   async function searchAnimetoshoByEid (eid, searchOpts = {}) {
     const id = Number(eid)
     if (!Number.isFinite(id) || id <= 0) return []
-    const { items: rows } = await fetchAnimetoshoItems(`https://feed.animetosho.xyz/json/v1/episodes/${id}`, { route: 'eid', eid: id }, searchOpts)
+    const { items: rows } = await fetchAnimetoshoItems(`${ANIMETOSHO_FEED}/json/v1/episodes/${id}`, { route: 'eid', eid: id }, searchOpts)
     return withNzbVariants(rows.map((item) => ({ ...item, episodeAddressed: true })))
   }
 
@@ -1160,7 +1161,7 @@ export function createStrictAutoGrabTransport (opts = {}) {
     if (!Number.isFinite(id) || id <= 0) return []
     const limit = Math.min(Math.max(Number(searchOpts?.limit) || 100, 1), 100)
     const { items: rows } = await fetchAnimetoshoItems(
-      `https://feed.animetosho.xyz/json/v1/anime/${id}?limit=${limit}`,
+      `${ANIMETOSHO_FEED}/json/v1/anime/${id}?limit=${limit}`,
       { route: 'aid', aid: id, limit }, searchOpts
     )
     return withNzbVariants(rows)
@@ -1174,7 +1175,7 @@ export function createStrictAutoGrabTransport (opts = {}) {
     if (!Number.isFinite(id) || id <= 0) return []
     const param = eid > 0 ? 'eid' : 'aid'
     const { items: rows } = await fetchAnimetoshoItems(
-      `https://animetosho.org/feed/json?${param}=${id}`,
+      `${ANIMETOSHO_ARCHIVE_FEED}?${param}=${id}`,
       { route: 'archive', [param]: id }, searchOpts
     )
     const out = withNzbVariants(rows)
@@ -1191,7 +1192,7 @@ export function createStrictAutoGrabTransport (opts = {}) {
       q: [title, episode ? String(episode).padStart(2, '0') : '', resolution].filter(Boolean).join(' ')
     })
     const { items: flat, record: titleRecord } = await fetchAnimetoshoItems(
-      `https://feed.animetosho.xyz/json?${params}`,
+      `${ANIMETOSHO_FEED}/json?${params}`,
       { route: 'title', title, episode: episode || null, resolution: resolution || null }, searchOpts
     )
     const inferredAid = Number(dominantAid(flat))
@@ -1468,7 +1469,7 @@ export async function strictAutograbTransportSelftest () {
     if (textUrl.includes('/json/v1/anime/42')) {
       return new Response(JSON.stringify([{ id: 2, title: '[Test] Example - 01', info_hash: h2, anidb_aid: 42 }]), { status: 200 })
     }
-    if (textUrl.includes('feed.animetosho.xyz/json?')) {
+    if (textUrl.includes('feed.animetosho.net/json?')) {
       return new Response(JSON.stringify([
         { id: 10, title: '[Flat] Example - 01', info_hash: h1, anidb_aid: 42 },
         { id: 11, title: '[Flat] Example - 02', info_hash: h2, anidb_aid: 42 }

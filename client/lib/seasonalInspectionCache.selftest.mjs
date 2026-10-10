@@ -11,7 +11,7 @@ const target = { anilistId: 1, anidbAid: 42, titles: ['Arbor'], rawSearchTitles:
 const candidate = { title: 'Arbor S01', infoHash: hash }
 const manifest = { infoHash: hash, name: candidate.title, files: [{ path: 'Arbor S01/Arbor - 01.mkv', length: 100000000 }] }
 const reference = { version: 'animetosho-hash-anidb-v1', status: 'fetched',
-  url: `https://feed.animetosho.xyz/json?show=torrent&hash=${hash}`,
+  url: `https://feed.animetosho.net/json?show=torrent&hash=${hash}`,
   json: JSON.stringify({ info_hash: hash, anidb_aid: 42 }) }
 const proof = seasonalRuntimeProofForCandidate(target, candidate)
 const inspection = await inspectCandidateManifest(candidate, target, manifest, { catalogReference: reference })

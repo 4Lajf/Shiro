@@ -2,6 +2,7 @@ import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { EventEmitter } from 'node:events'
 import * as parsers from '../electron/src/main/seasonal/animetoshoParse.js'
+import * as hosts from '../common/modules/seasonal/grab/animetoshoHosts.js'
 
 // Execute the production HTTP implementation with only Electron's native network
 // primitive replaced. No real requests or copied retry implementation.
@@ -57,10 +58,11 @@ const fakeFetchText = async (url, options) => {
   calls.push({ url, options })
   return JSON.stringify(['a', 'b', 'c'].map(char => ({ info_hash: char.repeat(40), title: 'Deadline Show', anidb_aid: 42 })))
 }
-const names = Object.keys(parsers)
+const names = [...Object.keys(parsers), ...Object.keys(hosts)]
+const values = { ...parsers, ...hosts }
 const provider = new Function('Debug', 'fetchText', 'createTtlCache', ...names,
   `${providerSource}\nreturn { searchAnimetoshoByEid, searchAnimetoshoByAid, searchAnimetoshoByTitle, searchAnimetoshoArchive }`)(
-  () => () => {}, fakeFetchText, createTtlCache, ...names.map(name => parsers[name]))
+  () => () => {}, fakeFetchText, createTtlCache, ...names.map(name => values[name]))
 deadlineAt = Date.now() + 15000
 await provider.searchAnimetoshoByEid(1, { deadlineAt })
 await provider.searchAnimetoshoByAid(2, { deadlineAt })

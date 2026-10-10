@@ -7,7 +7,7 @@ import { fetchCatalogReferencePage } from './catalogReferenceFetch.js'
 
 const originalGet = https.get
 const hash = 'a'.repeat(40)
-const sourceUrl = `https://feed.animetosho.xyz/json?show=torrent&hash=${hash}`
+const sourceUrl = `https://feed.animetosho.net/json?show=torrent&hash=${hash}`
 const calls = []
 let statusCode = 200
 https.get = (url, options, onResponse) => {
@@ -23,14 +23,14 @@ syncBuiltinESMExports()
 try {
   for (const url of [
     sourceUrl.replace('https:', 'http:'),
-    sourceUrl.replace('feed.animetosho.xyz', 'feed.animetosho.xyz.evil.test'),
+    sourceUrl.replace('feed.animetosho.net', 'feed.animetosho.net.evil.test'),
     sourceUrl.replace('/json?', '/json/?'),
     sourceUrl + '&aid=1', sourceUrl + '#fragment',
     sourceUrl.replace('show=torrent&', ''),
     sourceUrl.replace(hash, 'g'.repeat(40)),
     sourceUrl.replace(hash, 'a'.repeat(39)),
     sourceUrl.replace(hash, 'A'.repeat(40)),
-    'https://feed.animetosho.xyz/json?show=anime&id=1',
+    'https://feed.animetosho.net/json?show=anime&id=1',
     'https://nyaa.si.evil.test/view/1'
   ]) await assert.rejects(fetchCatalogReferencePage(url), /Invalid catalog reference URL/)
   assert.equal(calls.length, 0, 'Rejected catalog URLs must never reach native networking')

@@ -8,6 +8,7 @@ import { inspectCandidateManifest } from '../../common/modules/seasonal/grab/can
 import { fetchCatalogReferencePage } from './catalogReferenceFetch.js'
 import { seederAvailability } from '../../common/modules/seasonal/grab/seederScrape.js'
 import { fetchAnnouncedOpentrackrScrape } from './opentrackrScrape.js'
+import { ANIMETOSHO_FEED } from '../../common/modules/seasonal/grab/animetoshoHosts.js'
 
 export const INSPECTION_DIRECT_TIMEOUT_MS = 30_000
 export const INSPECTION_PEER_TIMEOUT_MS = 45_000
@@ -52,7 +53,7 @@ export function fetchTorrentMetadataNative (url, { signal } = {}, redirects = 0)
 }
 
 async function exactHashIndexRows (hash, signal, fetchImpl) {
-  const response = await fetchImpl(`https://feed.animetosho.xyz/json?show=torrent&hash=${hash}`, { signal })
+  const response = await fetchImpl(`${ANIMETOSHO_FEED}/json?show=torrent&hash=${hash}`, { signal })
   if (response.status !== 200 || !response.body?.getReader) {
     await response.body?.cancel?.().catch(() => {})
     return []

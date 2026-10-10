@@ -776,7 +776,7 @@ function bindAniDbTitleMutation (row, after = 42) {
     id: transport.requests.length + 1,
     host: 'animetosho',
     transportMethod: 'searchAnimetosho',
-    url: 'https://feed.animetosho.xyz/json?q=Example',
+    url: 'https://feed.animetosho.net/json?q=Example',
     request: { payload: { route: 'title', title: 'Example Saga Season 2', episode: 1 },
       options: { deadlineAt: Date.parse(base.startedAt) + 15_000 } },
     responseFacts: { anidbAid: after }
@@ -1189,9 +1189,9 @@ function installEidEnrichmentMetadataTrace (row, dir) {
   const fileRecord = row.productionSelection.selectedFileVerification
   const selected = row.productionSelection.selected
   const expected = selected.infoHash
-  const flatUrl = `https://feed.animetosho.xyz/json?show=torrent&hash=${expected}`
+  const flatUrl = `https://feed.animetosho.net/json?show=torrent&hash=${expected}`
   const eid = 777
-  const eidUrl = `https://feed.animetosho.xyz/json/v1/episodes/${eid}`
+  const eidUrl = `https://feed.animetosho.net/json/v1/episodes/${eid}`
   const mirrorUrl = 'https://metadata.example.test/eid-enriched.torrent'
   const flatEvidence = writeMetadataLookupEvidence(dir, 'animetosho_exact_hash', flatUrl, {
     id: 77,
@@ -1263,7 +1263,7 @@ function installOverflowedMetadataMagnetTrace (row, dir) {
   const fileRecord = row.productionSelection.selectedFileVerification
   const selected = row.productionSelection.selected
   const expected = selected.infoHash
-  const flatUrl = `https://feed.animetosho.xyz/json?show=torrent&hash=${expected}`
+  const flatUrl = `https://feed.animetosho.net/json?show=torrent&hash=${expected}`
   const eids = Array.from({ length: 9 }, (_, index) => 900 + index)
   const mirrorUrls = Array.from(
     { length: 17 },
@@ -1281,7 +1281,7 @@ function installOverflowedMetadataMagnetTrace (row, dir) {
     }))
   )
   const enrichments = eids.slice(0, 8).map((eid, index) => {
-    const url = `https://feed.animetosho.xyz/json/v1/episodes/${eid}`
+    const url = `https://feed.animetosho.net/json/v1/episodes/${eid}`
     const releases = index === 0
       ? [{
           id: eid,
@@ -1359,7 +1359,7 @@ function installRetryableEidMagnetFallback (row, dir, httpAttempts) {
   lookup.metadataUrls = []
   lookup.enrichments[0] = {
     eid: 777,
-    url: 'https://feed.animetosho.xyz/json/v1/episodes/777',
+    url: 'https://feed.animetosho.net/json/v1/episodes/777',
     status: 'http_error',
     reason: 'http_503',
     metadataUrls: [],
@@ -1414,7 +1414,7 @@ function installDeadlineMetadataTrace (row) {
       {
         method: 'animetosho_exact_infohash_lookup',
         source: 'animetosho_hash_lookup',
-        url: `https://feed.animetosho.xyz/json?show=torrent&hash=${expected}`,
+        url: `https://feed.animetosho.net/json?show=torrent&hash=${expected}`,
         status: 'skipped',
         reason: deadlineReason
       },
@@ -3607,7 +3607,7 @@ function hostDeadlineReport (kind = 'active', mutate) {
     }, attempt] : [attempt]
     const request = {
       ...base, id: transport.requests.length + 1, host: 'animetosho',
-      transportMethod: 'searchAnimetosho', url: 'https://feed.animetosho.xyz/json?q=Example',
+      transportMethod: 'searchAnimetosho', url: 'https://feed.animetosho.net/json?q=Example',
       request: { payload: { route: 'title', title: 'Example Saga Season 2', episode: 1 }, options: { deadlineAt: deadline } },
       finishedAt: attempt.finishedAt, durationMs: Date.parse(attempt.finishedAt) - start,
       status: null, byteLength: null, sha256: null, parsedItemCount: 0,
@@ -4143,7 +4143,7 @@ check('a non-matching exact-hash lookup cannot hide a direct mirror before magne
       {
         method: 'animetosho_exact_infohash_lookup',
         source: 'animetosho_hash_lookup',
-        url: `https://feed.animetosho.xyz/json?show=torrent&hash=${expected}`,
+        url: `https://feed.animetosho.net/json?show=torrent&hash=${expected}`,
         status: 'unavailable',
         reason: 'animetosho_hash_not_found',
         metadataUrls: ['https://metadata.example.test/untried.torrent']

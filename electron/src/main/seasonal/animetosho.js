@@ -4,6 +4,7 @@
 import Debug from 'debug'
 import { fetchText, createTtlCache } from './http.js'
 import { animetoshoRows, mapAnimetoshoRow, withNzbVariants, dominantAid } from './animetoshoParse.js'
+import { ANIMETOSHO_FEED, ANIMETOSHO_ARCHIVE_FEED } from '../../../../common/modules/seasonal/grab/animetoshoHosts.js'
 
 export { archiveWorthAsking } from './animetoshoParse.js'
 
@@ -35,7 +36,7 @@ export async function searchAnimetoshoByEid (eid, opts = {}) {
 
   try {
     // Also emit NZB peers when nzb_url present.
-    const rows = await fetchAnimetoshoItems(`https://feed.animetosho.xyz/json/v1/episodes/${id}`, opts.deadlineAt)
+    const rows = await fetchAnimetoshoItems(`${ANIMETOSHO_FEED}/json/v1/episodes/${id}`, opts.deadlineAt)
     // Every row here is filtered to one AniDB episode by the endpoint itself, so the
     // resolver may tolerate numbering drift on it. That is a property of *this request*,
     // not of the host: the same host answers `?aid=` with the entire series, where the
@@ -78,7 +79,7 @@ export async function searchAnimetoshoByAid (aid, opts = {}) {
   if (cached) return cached
   try {
     const out = withNzbVariants(
-      await fetchAnimetoshoItems(`https://feed.animetosho.xyz/json/v1/anime/${id}?limit=${limit}`, opts.deadlineAt)
+      await fetchAnimetoshoItems(`${ANIMETOSHO_FEED}/json/v1/anime/${id}?limit=${limit}`, opts.deadlineAt)
     )
     cache.set(cacheKey, out)
     return out
@@ -119,7 +120,7 @@ export async function searchAnimetoshoByTitle (q) {
   if (cached) return cached
   const params = new URLSearchParams({ q: [title, ep ? String(ep).padStart(2, '0') : '', res].filter(Boolean).join(' ') })
   try {
-    const flat = await fetchAnimetoshoItems(`https://feed.animetosho.xyz/json?${params}`, q.deadlineAt)
+    const flat = await fetchAnimetoshoItems(`${ANIMETOSHO_FEED}/json?${params}`, q.deadlineAt)
     const anidbAid = dominantAid(flat)
     if (anidbAid) {
       const rich = await searchAnimetoshoByAid(anidbAid, { limit: 100, deadlineAt: q.deadlineAt })
@@ -164,7 +165,7 @@ export async function searchAnimetoshoArchive ({ eid, aid, deadlineAt } = {}) {
   if (cached) return cached
   try {
     const out = withNzbVariants(
-      await fetchAnimetoshoItems(`https://animetosho.org/feed/json?${param}=${id}`, deadlineAt)
+      await fetchAnimetoshoItems(`${ANIMETOSHO_ARCHIVE_FEED}?${param}=${id}`, deadlineAt)
     )
     // An `?eid=` response is filtered to one episode by the endpoint, exactly as on `.xyz`.
     const marked = param === 'eid' ? out.map((it) => ({ ...it, episodeAddressed: true })) : out
@@ -186,7 +187,7 @@ export async function searchAnimetoshoArchive ({ eid, aid, deadlineAt } = {}) {
  * Every URL returned points at a third party. Nothing here validates them, and the caller
  * is expected to warn before opening one.
  *
- * @param {string} url an `animetosho.xyz/view/<id>` page
+ * @param {string} url an `animetosho.net/view/<id>` page
  * @returns {Promise<Array<{ label: string, url: string }>>}
  */
 export async function fetchAnimetoshoMirrors (url) {
@@ -248,7 +249,7 @@ export async function fetchAnimetoshoByHash (infoHash) {
   const cached = cache.get(cacheKey)
   if (cached !== undefined) return cached
   try {
-    const text = await fetchText(`https://feed.animetosho.xyz/json?show=torrent&hash=${hash}`)
+    const text = await fetchText(`${ANIMETOSHO_FEED}/json?show=torrent&hash=${hash}`)
     const row = JSON.parse(text)
     // A miss answers with an empty object rather than a 404.
     let mapped = row && row.id ? mapAnimetoshoRow(row) : null

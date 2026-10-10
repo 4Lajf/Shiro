@@ -28,7 +28,7 @@ export function isHttpTorrentMetadataUrl (value) {
   try { url = new URL(link) } catch { return false }
   const host = url.hostname.toLowerCase().replace(/^www\./, '')
   if ((host === 'nyaa.si' || host === 'sukebei.nyaa.si') && /^\/download\/\d+\/?$/i.test(url.pathname)) return true
-  if ((host === 'animetosho.xyz' || host === 'animetosho.org') && /^\/download\/\d+\/torrent\/?$/i.test(url.pathname)) return true
+  if ((host === 'animetosho.net' || host === 'animetosho.xyz' || host === 'animetosho.org') && /^\/download\/\d+\/torrent\/?$/i.test(url.pathname)) return true
   return false
 }
 

@@ -1875,7 +1875,7 @@ function exactHashEnrichmentPlan (rows) {
 function metadataLookupEnrichmentReceipt (eid, result) {
   return {
     eid,
-    url: result?.url || `https://feed.animetosho.xyz/json/v1/episodes/${eid}`,
+    url: result?.url || `https://feed.animetosho.net/json/v1/episodes/${eid}`,
     status: result?.fetchStatus || result?.status || 'unavailable',
     reason: result?.fetchReason || result?.reason || null,
     metadataUrls: Array.isArray(result?.metadataUrls) ? result.metadataUrls : [],
@@ -1887,7 +1887,7 @@ function metadataLookupEnrichmentReceipt (eid, result) {
 function skippedMetadataLookupEnrichmentReceipt (eid) {
   return metadataLookupEnrichmentReceipt(eid, {
     source: 'animetosho_hash_eid_lookup',
-    url: `https://feed.animetosho.xyz/json/v1/episodes/${eid}`,
+    url: `https://feed.animetosho.net/json/v1/episodes/${eid}`,
     fetchStatus: 'skipped',
     fetchReason: METADATA_RESOLVER_DEADLINE_REASON,
     metadataUrls: []
@@ -1907,7 +1907,7 @@ async function fetchAnimeToshoMetadataByExactEid (eid, expectedInfoHash, { fetch
   if (typeof fetchImpl !== 'function') {
     return { ...unavailableTorrentManifest('animetosho_hash_eid_lookup', null, expected, 'torrent_metadata_fetch_unavailable'), metadataUrls: [] }
   }
-  const url = `https://feed.animetosho.xyz/json/v1/episodes/${eid}`
+  const url = `https://feed.animetosho.net/json/v1/episodes/${eid}`
   return retryTorrentMetadataOperation(async () => {
     if (!await waitForTorrentMetadataSlot(budget)) {
       return { ...metadataDeadlineManifest('animetosho_hash_eid_lookup', url, expected), metadataUrls: [] }
@@ -2021,7 +2021,7 @@ async function fetchAnimeToshoMetadataByExactHash (expectedInfoHash, { fetchImpl
   const expected = normalizeV1InfoHash(expectedInfoHash)
   if (!expected) return { ...unavailableTorrentManifest('animetosho_hash_lookup', null, null, 'candidate_infohash_unavailable'), metadataUrls: [], enrichments: [] }
   if (typeof fetchImpl !== 'function') return { ...unavailableTorrentManifest('animetosho_hash_lookup', null, expected, 'torrent_metadata_fetch_unavailable'), metadataUrls: [], enrichments: [] }
-  const url = `https://feed.animetosho.xyz/json?show=torrent&hash=${encodeURIComponent(expected)}`
+  const url = `https://feed.animetosho.net/json?show=torrent&hash=${encodeURIComponent(expected)}`
   const result = await retryTorrentMetadataOperation(async () => {
     if (!await waitForTorrentMetadataSlot(budget)) {
       return { ...metadataDeadlineManifest('animetosho_hash_lookup', url, expected), metadataUrls: [], enrichments: [] }
@@ -2409,7 +2409,7 @@ async function fetchSelectedTorrentManifest (selected, progressDir, {
         if (direct.fetchReason === METADATA_RESOLVER_DEADLINE_REASON) {
           return closeMetadataDeadline(expected, attempts, budget, [
             ...directUrls.slice(index + 1).map((url) => ({ method: 'candidate_direct_http', source: 'http_torrent', url })),
-            { method: 'animetosho_exact_infohash_lookup', source: 'animetosho_hash_lookup', url: `https://feed.animetosho.xyz/json?show=torrent&hash=${encodeURIComponent(expected)}` },
+            { method: 'animetosho_exact_infohash_lookup', source: 'animetosho_hash_lookup', url: `https://feed.animetosho.net/json?show=torrent&hash=${encodeURIComponent(expected)}` },
             { method: 'animetosho_exact_infohash_metadata', source: 'animetosho_hash_http', url: null },
             { method: 'magnet_metadata_only', source: 'magnet_metadata', url: selectedMetadataMagnet(selected, expected) }
           ], candidateUrlPlan.overflow ? ['candidate_direct_urls'] : [])
@@ -2426,7 +2426,7 @@ async function fetchSelectedTorrentManifest (selected, progressDir, {
 
     if (metadataBudgetExhausted(budget)) {
       return closeMetadataDeadline(expected, attempts, budget, [
-        { method: 'animetosho_exact_infohash_lookup', source: 'animetosho_hash_lookup', url: `https://feed.animetosho.xyz/json?show=torrent&hash=${encodeURIComponent(expected)}` },
+        { method: 'animetosho_exact_infohash_lookup', source: 'animetosho_hash_lookup', url: `https://feed.animetosho.net/json?show=torrent&hash=${encodeURIComponent(expected)}` },
         { method: 'animetosho_exact_infohash_metadata', source: 'animetosho_hash_http', url: null },
         { method: 'magnet_metadata_only', source: 'magnet_metadata', url: selectedMetadataMagnet(selected, expected) }
       ], candidateUrlPlan.overflow ? ['candidate_direct_urls'] : [])
@@ -2648,7 +2648,7 @@ async function metadataResolverSelftest () {
   try {
     globalThis.fetch = async (rawUrl, { signal } = {}) => {
       const url = String(rawUrl)
-      if (url.startsWith('https://feed.animetosho.xyz/json?show=torrent&hash=')) {
+      if (url.startsWith('https://feed.animetosho.net/json?show=torrent&hash=')) {
         indexRequests++
         if (url.endsWith(encodeURIComponent(indexMirrorExpected))) {
           return new Response(JSON.stringify([
@@ -2697,7 +2697,7 @@ async function metadataResolverSelftest () {
           torrent_url: 'https://metadata.fixture/good.torrent'
         }), { status: 200, headers: { 'content-type': 'application/json' } })
       }
-      if (url === 'https://feed.animetosho.xyz/json/v1/episodes/777') {
+      if (url === 'https://feed.animetosho.net/json/v1/episodes/777') {
         eidEnrichmentRequests++
         return new Response(JSON.stringify({ data: { releases: [{
           id: 3,
@@ -2710,11 +2710,11 @@ async function metadataResolverSelftest () {
           ]
         }] } }), { status: 200, headers: { 'content-type': 'application/json' } })
       }
-      if (url === 'https://feed.animetosho.xyz/json/v1/episodes/778') {
+      if (url === 'https://feed.animetosho.net/json/v1/episodes/778') {
         eidFailureRequests++
         return new Response('episode endpoint unavailable', { status: 503 })
       }
-      if (/^https:\/\/feed\.animetosho\.xyz\/json\/v1\/episodes\/9\d\d$/.test(url)) {
+      if (/^https:\/\/feed\.animetosho\.net\/json\/v1\/episodes\/9\d\d$/.test(url)) {
         const eid = Number(url.slice(url.lastIndexOf('/') + 1))
         eidOverflowRequests++
         return new Response(JSON.stringify({ data: { releases: [{

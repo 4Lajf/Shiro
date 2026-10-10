@@ -436,7 +436,7 @@ verified('[Grp] Example Saga - 01 [1080p AAC 2.0].mkv', withRelation('Example Sa
     allowedEpisodes: [1], anidbAid: 19862, anidbEid: 310301, year: 2026, rawSearchTitles: ribTitles, titles: ribTitles, relatedTitles: [] }
   const ribFile = '[SubsPlease] Yuusha no Rokkotsu de - 01 (1080p) [542415CF].mkv'
   const receipt = (name, aid = 19862, eid = 310301) => ({ version: ANIMETOSHO_CATALOG_REFERENCE_VERSION,
-    url: `https://feed.animetosho.xyz/json?show=torrent&hash=${ribHash}`, status: 'fetched',
+    url: `https://feed.animetosho.net/json?show=torrent&hash=${ribHash}`, status: 'fetched',
     json: JSON.stringify({ info_hash: ribHash, anidb_aid: aid, anidb_eid: eid, files: [{ filename: name, size: 1394544498 }] }) })
   const proof = (name, target = rib, reference = receipt(name)) => verifyBenchmarkTorrentManifest({ title: name, infoHash: ribHash },
     target, { infoHash: ribHash, name, files: [{ path: name, length: 1394544498 }] }, { selectedFileIndexes: [0], catalogReference: reference })

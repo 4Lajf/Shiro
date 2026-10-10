@@ -1804,7 +1804,7 @@ ok('AnimeTosho rows survive every documented response shape', () => {
     title: 'Show - 01',
     info_hash: 'AABB',
     date_added: '2024-01-24T23:02:09Z',
-    nzb_url: 'https://feed.animetosho.xyz/nzb/1',
+    nzb_url: 'https://feed.animetosho.net/nzb/1',
     seeders: 7
   })
   assert.equal(mapped.host, 'animetosho')

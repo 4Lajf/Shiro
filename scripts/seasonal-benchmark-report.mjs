@@ -127,6 +127,7 @@ function validRuntimeOwnershipCatalogReceipt (record, candidate, target) {
 import { animetoshoRows, mapAnimetoshoRow } from '../electron/src/main/seasonal/animetoshoParse.js'
 import { acquireStrictBenchmarkLock } from '../.local/scripts/strict-benchmark-lock.mjs'
 import { formatHeadline, notPassVerdict, reportRowVerdict, rowsVerdictHeadline } from './benchmark-verdict.mjs'
+import { ANIMETOSHO_FEED, sameAnimetoshoFeedUrl } from '../common/modules/seasonal/grab/animetoshoHosts.js'
 
 const { default: parseTorrent } = await import('parse-torrent')
 // The production picker uses the renderer alias (`@/`) and Anitomy's WASM glue. The report
@@ -4501,7 +4502,7 @@ function metadataAttemptShapeIssues (attempt) {
 
 function replayMetadataLookupEvidence (progressDir, evidence, expectedKind, expectedUrl) {
   const shapeIssues = metadataLookupEvidenceShapeIssues(evidence)
-  if (shapeIssues.length || evidence.kind !== expectedKind || evidence.url !== expectedUrl) {
+  if (shapeIssues.length || evidence.kind !== expectedKind || !sameAnimetoshoFeedUrl(evidence.url, expectedUrl)) {
     return { ok: false, issue: 'selected_metadata_lookup_evidence_binding_invalid' }
   }
   const base = path.resolve(progressDir)
@@ -4539,8 +4540,8 @@ function terminalMetadataLookupWithoutEvidence (status, reason) {
  * receipt, and only its same-hash rich rows may expand the pre-magnet HTTP ladder.
  */
 function selectedMetadataLookupInventoryIssues (progressDir, lookup, expectedInfoHash) {
-  const flatUrl = `https://feed.animetosho.xyz/json?show=torrent&hash=${encodeURIComponent(expectedInfoHash)}`
-  if (lookup.url !== flatUrl) return ['selected_metadata_exact_hash_lookup_url_invalid']
+  const flatUrl = `${ANIMETOSHO_FEED}/json?show=torrent&hash=${encodeURIComponent(expectedInfoHash)}`
+  if (!sameAnimetoshoFeedUrl(lookup.url, flatUrl)) return ['selected_metadata_exact_hash_lookup_url_invalid']
   const inventory = lookup.metadataUrls
   const enrichments = lookup.enrichments
   const terminalStatuses = new Set(['unavailable', 'invalid', 'http_error', 'too_large'])
@@ -4575,8 +4576,8 @@ function selectedMetadataLookupInventoryIssues (progressDir, lookup, expectedInf
     for (let index = 0; index < enrichmentPlan.eids.length; index++) {
       const enrichment = enrichments[index]
       const eid = enrichmentPlan.eids[index]
-      const endpoint = `https://feed.animetosho.xyz/json/v1/episodes/${eid}`
-      if (!enrichment || enrichment.eid !== eid || enrichment.url !== endpoint) {
+      const endpoint = `${ANIMETOSHO_FEED}/json/v1/episodes/${eid}`
+      if (!enrichment || enrichment.eid !== eid || !sameAnimetoshoFeedUrl(enrichment.url, endpoint)) {
         return ['selected_metadata_enrichment_order_invalid']
       }
       if (enrichment.reason === METADATA_RESOLVER_DEADLINE_REASON) {
@@ -4651,8 +4652,8 @@ function selectedMetadataLookupInventoryIssues (progressDir, lookup, expectedInf
   for (let index = 0; index < enrichmentPlan.eids.length; index++) {
     const eid = enrichmentPlan.eids[index]
     const enrichment = enrichments[index]
-    const endpoint = `https://feed.animetosho.xyz/json/v1/episodes/${eid}`
-    if (!enrichment || enrichment.eid !== eid || enrichment.url !== endpoint) {
+    const endpoint = `${ANIMETOSHO_FEED}/json/v1/episodes/${eid}`
+    if (!enrichment || enrichment.eid !== eid || !sameAnimetoshoFeedUrl(enrichment.url, endpoint)) {
       return ['selected_metadata_enrichment_order_invalid']
     }
     if (enrichment.status === 'matched') {
@@ -4785,8 +4786,8 @@ function selectedMetadataDeadlineIssues (fileRecord, selected, progressDir, reso
   }
 
   const lookup = requireAttempt('animetosho_exact_infohash_lookup')
-  const flatUrl = `https://feed.animetosho.xyz/json?show=torrent&hash=${encodeURIComponent(expected)}`
-  if (!lookup || lookup.source !== 'animetosho_hash_lookup' || lookup.url !== flatUrl) {
+  const flatUrl = `${ANIMETOSHO_FEED}/json?show=torrent&hash=${encodeURIComponent(expected)}`
+  if (!lookup || lookup.source !== 'animetosho_hash_lookup' || !sameAnimetoshoFeedUrl(lookup.url, flatUrl)) {
     return ['selected_metadata_deadline_lookup_order_invalid']
   }
   const expectedRoutingOverflow = [
