@@ -348,11 +348,13 @@ pinned to `6bf041733d45bb7b…`.
 Only a targeted report reconciles. `scripts/benchmark-targeted-ledger-reconcile.mjs`
 requires the report's `run.targetedScope` (so a `--probe-all` report has no path into
 the ledger), and in `selection_promotion` mode it aborts the whole reconcile when a
-retained control fails to re-verify. The reconcilable "full" pass is therefore the
-5,388 promotable rows of the authoritative ledger: `faulty_match_verification`
-(4,062 unproven + 1,318 no-selection) plus the eight `preserve_saved_pass` rows. The
-3,950 retained proofs stay retained and are not used as controls. Holdout IDs are
-included on purpose: a live run measures and does not tune anything.
+retained control fails to re-verify. A promotion pass is therefore the 5,388
+promotable rows of the authoritative ledger: `faulty_match_verification` (4,062
+unproven + 1,318 no-selection) plus the eight `preserve_saved_pass` rows. The 3,950
+retained proofs stay retained and are not used as controls. To re-measure everything,
+retained proofs included, use the whole-catalog `full_run` mode in "Full live run"
+below. Holdout IDs are included on purpose: a live run measures and does not tune
+anything.
 
 Everything runs on Windows PowerShell 5.1, the only PowerShell installed here.
 
@@ -417,11 +419,160 @@ Everything runs on Windows PowerShell 5.1, the only PowerShell installed here.
 
 The visible watchdog (`scripts/watch-mal-benchmark.ps1`, see
 [benchmark-watchdog.md](benchmark-watchdog.md)) also runs on 5.1. It drives only
-`--probe-all` runs, so a literal 9,655-row run is a standalone report and headline
-with no reconcile path.
+`--probe-all` runs, which have no reconcile path. A 9,655-row run that reconciles
+uses `run-certified-targets.ps1 -Scope full` (see "Full live run").
 
 At about 9.7 s per row on this CPU, the 5,388-row pass takes roughly 15 h of probe
 time before retries. Historical v7 retained proofs may no longer replay on current
 source (for example MAL 8536 now fails picker replay with
 `delivery_verification_receipt_mismatch`). This is one more reason not to include
 retained controls.
+
+## Full live run (whole catalog)
+
+Decision (2026-10-10): the next live run measures the whole catalog, all 9,655
+mapped entries of the frozen library, not only the 5,388 open rows. Retained
+proofs are re-measured with everything else, so the result says which of them
+still hold on current source.
+
+**Mode.** The full run goes through `--certified-probe-ids` with the full ID list,
+not through `--probe-all`. Only a report with `run.targetedScope` can be
+reconciled, and a `--probe-all` report has none. The runner, the strict report and
+the reconcile all accept a 9,655-ID targeted scope. Running `check-ids --full 1` on
+the frozen library returns 9,655 IDs (`idsSha256 1df8559ac4cb…`).
+`--validate-certified-library --require-mal-universe` reports 10,000 source rows,
+9,655 mapped, 345 unmapped and none ambiguous. The runner probes a targeted scope in
+library order, which is MAL rank on this library. The top ranks are therefore
+measured first, and an interrupted run has a meaningful prefix.
+
+**Reconcile.** The launcher writes a `full_run` reconcile template. Unlike
+`selection_promotion`, nothing aborts on a retained proof that fails. Every mapped
+row's status comes from the fresh run:
+
+- `currentSourceCertified: true` (status `verified_retained_evidence`, queue
+  `preserve_verified`) needs the same evidence a promotion needs: the report
+  verdict PASS, `freshStatus` verified, no integrity issue on the row, and a proven
+  runtime mapping. A report PASS without runtime mapping is NOT PASS
+  `runtime_mapping_unproven`.
+- A retained proof that now fails is a **regression**. `fullRunRegression` records
+  the reason, the previous status and the previous report hash. The whole previous
+  row, including its proofs, moves into `history`, so nothing is dropped.
+- Each other row is a **promotion** (newly certified), **unchanged** (pass to pass,
+  or not pass to not pass) or **unreachable**. Unreachable means unmapped, or a
+  library exclusion (unaired, cancelled, music). It also covers no seeders when a
+  fresh measurement found every candidate dead on a row with no integrity issue.
+- Every row carries `currentSourceCertified` and `currentSource`. `currentSource`
+  holds the fresh verdict, reason, group, counts, issues and the report hash. The
+  summary counts promotions, regressions (by reason), unchanged and unreachable,
+  and lists the promoted and regressed IDs.
+
+All existing guards still apply: hashes of the parent ledger, report, library and
+ID list; the parent/library MAL universe; scope and parent continuity; a strict
+current-source report with no lock present; and outputs that may not already
+exist. `full_run` additionally refuses an ID list that is not every mapped library
+entry, a report without the MAL-universe contract, a report row without a binary
+verdict, a report whose verdict contradicts its counts, and any queue filter,
+promotion subset or scope parent.
+
+The ledger headline (`benchmark-ledger-headline.mjs`) recognises the
+`full-mal-full-run-v1` ledger. Under it, PASS means `currentSourceCertified` only.
+A historical proof the run did not repeat is NOT PASS, whatever its status says.
+
+### Procedure
+
+Everything runs on Windows PowerShell 5.1. Do not start other live benchmarks
+while it runs: overlapping runs drew HTTP 429s from the catalog worker.
+
+1. **Pin a worktree** at the commit under test (step 1 of "Live targeted run":
+   `git worktree add --detach`, plus the `node_modules` junctions). Never point
+   `-Workspace` at `D:\Projekty\Shiru`, because other sessions edit it. The
+   runner refuses a dirty tree, and the run fingerprint pins the source.
+
+2. **Dry-check** (validates everything and creates nothing; a missing ID list is
+   built into TEMP, checked and deleted):
+
+   ```powershell
+   $W = 'D:\Projekty\Shiru-live-<short>'
+   $LIB = 'D:\Projekty\Shiru-benchmark-seeder-proof\.local\downloads\mal-top-seeder-proof-v4\library-all.json'
+   $PARENT = 'D:\Projekty\Shiru\.local\tv-remediation-2026-09-09\full-mal-ledger-after-oversize-nonext4-v1.json'
+   $run = @{ Scope = 'full'; Workspace = $W; Library = $LIB; Progress = 'D:\runs\full-v1'; ParentLedger = $PARENT }
+   ./scripts/run-certified-targets.ps1 @run -Check
+   #   scope      full
+   #   ids        D:\runs\full-v1-ids.json (9655 IDs; built on launch)
+   #   probe      up to 24 passes, heap 3072 MB
+   #   reconcile  D:\runs\full-v1-reconcile.json (full_run)
+   ```
+
+   Use the latest reconciled ledger as `$PARENT`. The `full_run` template refuses
+   a parent whose mapped rows differ from the ID list.
+
+3. **Launch** with the same command without `-Check`. The launcher writes
+   `D:\runs\full-v1-ids.json` (`full-ids`: every mapped entry, sorted, holdout
+   included). Its window then copies the library into the progress directory,
+   writes `-reconcile.json`, `-scope.json` and `-READY.json`, and probes. A full
+   scope defaults to 24 probe passes and a 3,072 MB probe heap (the report gets
+   the same). Override them with `-MaxProbeAttempts` and `-ProbeHeapMb`.
+   - *Retry and resume:* exit 75 (rows deferred after three in-process attempts)
+     starts the next pass after 60 s. A transient error (EPERM, ECONNRESET,
+     ETIMEDOUT, ...) or V8 heap exhaustion starts it after a backoff. Every pass
+     resumes from the checkpoints.
+   - *Checkpointing:* each row's `probe-<id>.json` is written atomically before the
+     catalog moves, so a crash loses at most the row in flight.
+   - *After an interruption* (passes spent, a reboot, a non-transient error),
+     rerun the same command with `-Resume`. It reuses `full-v1-ids.json`, and
+     refuses if the library copy changed or the report already exists.
+
+4. **Monitor** without touching the run:
+
+   ```powershell
+   node scripts/benchmark-certified-targets.mjs status --progress D:\runs\full-v1 --ids D:\runs\full-v1-ids.json
+   Get-Content D:\runs\full-v1-probe.log -Tail 20 -Wait
+   ```
+
+   `status` is read-only. It reports checkpoints out of 9,655, s/row over the last
+   200 checkpoints, an ETA, the last pass marker, and a provisional live headline
+   built from the latest `RESULT` line per ID. Do not run the runner's own
+   `--status` during the run, because it takes the run lock and rewrites
+   `PROGRESS.md`. Do not point `stats-watch` at the progress directory either.
+
+5. **Report.** The window runs it automatically once probing has traversed
+   everything: `seasonal-benchmark-report.mjs --ids-file <full ids>
+   --require-mal-universe --expect 10000 --require-current-source`. It exits 0 for
+   READY and 2 for NOT READY, and writes the report either way. The report goes to
+   `D:\runs\full-v1-report.json` (log and exit code beside it), and the window
+   prints the binary headline.
+
+6. **Reconcile** into a new ledger (refuses existing outputs):
+
+   ```powershell
+   node scripts/benchmark-targeted-ledger-reconcile.mjs D:\runs\full-v1-reconcile.json
+   # writes D:\runs\full-v1-ledger.json and D:\runs\full-v1-ledger-summary.json
+   ```
+
+7. **Headline:**
+
+   ```powershell
+   node scripts/benchmark-ledger-headline.mjs --ledger D:\runs\full-v1-ledger.json --library $LIB
+   # PASS x / reachable y = z% (full run: PASS only for current-source certified rows)
+   # ...
+   # Full run against the parent ledger: a promoted, b regressed, c unchanged, d unreachable
+   #   regressed     n  <reason>
+   ```
+
+   The new ledger becomes the parent of later targeted runs. Its open rows are
+   back in `faulty_match_verification`, so `promotable-ids` picks them up.
+
+### Run-time estimate
+
+| Stage | Basis | 9,655 rows |
+|---|---|---:|
+| Probe | Fresh TV corpus: 3,869 rows from 2026-09-09 23:12 to 09-10 10:17, 10.3 s/row. Seeder-proof v4 first 645 rows: 12.6 s/row. 49-row strict replay: 9.7 s/row. | 26–34 h (about 28 h central) |
+| Deferred passes | 28 of 3,869 TV rows deferred (0.7%), so about 70 rows plus 60 s between passes | under 1 h |
+| Strict report | Optimized full TV replay: 3,869 rows in 3,173 s (0.82 s/row) | about 2.2 h |
+| Reconcile and headline | Real-scale dry run on the authoritative ledger with a synthetic report: 2 s, ledger about 45 MB | seconds |
+
+Plan for **30–37 hours** of wall time on this CPU-throttled machine, mostly
+probing. The ETA from `status` replaces this estimate after the first few hundred
+rows. Per-row cost has not depended much on rank: the seeder-proof top 645 rows
+and the all-rank TV average are within 25% of each other. Movies, OVAs and specials
+have no separate measurement yet.

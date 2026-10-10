@@ -126,7 +126,10 @@ const LOCAL_LABELS = Object.freeze({
   shared_relation_alias: 'Title is shared by several catalog entries',
   no_pick: 'AutoGrab picked nothing',
   integrity_issue: 'Evidence failed independent replay',
-  excluded_without_policy: 'Excluded without a named policy'
+  excluded_without_policy: 'Excluded without a named policy',
+  current_source_missing: 'No current-source result for this row',
+  current_source_uncertified: 'Not certified on current source',
+  runtime_mapping_unproven: 'Selected file proven; runtime file mapping unproven'
 })
 
 /** `candidate_wrong_sibling:18851` carries the sibling id; the reason is the stem. */
@@ -431,6 +434,30 @@ export function ledgerRowVerdict (row, libraryEntry = null) {
   // A diagnostic replay that delivered is still not an independent certificate.
   if (normalizeReasonCode(terminal) === 'verified_delivery') terminal = 'diagnostic_delivery_uncertified'
   return notPassVerdict(terminal, reasons)
+}
+
+/** Ledger version written by the full_run reconcile (every mapped row from one fresh run). */
+export const FULL_RUN_LEDGER_VERSION = 'full-mal-full-run-v1'
+
+/** Unreachable reasons a fresh strict report may hand a full_run ledger row. */
+export const FRESH_UNREACHABLE_REASONS = Object.freeze(['unaired', 'cancelled', 'music', 'no_seeders'])
+
+/**
+ * Verdict for a row of a full_run ledger (`full-mal-full-run-v1`). PASS only for a row the
+ * fresh run certified on current source (`currentSourceCertified`); a historical retained
+ * proof that the run did not re-certify is NOT PASS whatever its status says, and a mapped
+ * row with no current-source result is NOT PASS too. Unmapped stays unreachable.
+ */
+export function fullRunLedgerRowVerdict (row) {
+  if (row?.anilistId == null || row?.status === 'unmapped') return unreachableVerdict('unmapped')
+  const current = row?.currentSource
+  if (!current || typeof current !== 'object') return notPassVerdict('current_source_missing')
+  if (row.currentSourceCertified === true && current.certified === true && current.verdict === STATE.PASS) {
+    return passVerdict('current_source_certified')
+  }
+  const reason = normalizeReasonCode(current.verdictReason)
+  if (current.verdict === STATE.UNREACHABLE && FRESH_UNREACHABLE_REASONS.includes(reason)) return unreachableVerdict(reason)
+  return notPassVerdict(reason || 'current_source_uncertified')
 }
 
 /**

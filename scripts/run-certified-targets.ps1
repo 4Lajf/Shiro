@@ -19,39 +19,71 @@
   not promote. The reconcile itself stays a separate, deliberate step:
     node scripts/benchmark-targeted-ledger-reconcile.mjs <Progress>-reconcile.json
 
-  Outputs sit beside the progress directory: <Progress>-probe.log, -probe.exit,
-  -report.json, -report.log, -report.exit.
+  -Scope full is the whole catalog: every mapped entry of the frozen library (9,655). Without
+  -Ids the launcher builds the list as <Progress>-ids.json (benchmark-certified-targets.mjs
+  full-ids); with -Ids the list must be exactly that set. The runner still gets it through
+  --certified-probe-ids, so the strict report carries run.targetedScope, and the reconcile
+  template is mode full_run: every mapped row's status comes from this run, retained proofs
+  included (a retained proof that fails is a regression, not an abort). A full scope probes
+  with a larger heap (-ProbeHeapMb 3072) and up to 24 passes unless told otherwise.
 
-  See docs/benchmark-completion-plan.md, "Live targeted run".
+  Outputs sit beside the progress directory: <Progress>-probe.log, -probe.exit,
+  -report.json, -report.log, -report.exit. Monitor a running window read-only with
+    node scripts/benchmark-certified-targets.mjs status --progress <Progress> --ids <ids.json>
+
+  See docs/benchmark-completion-plan.md, "Live targeted run" and "Full live run".
 
 .EXAMPLE
   ./scripts/run-certified-targets.ps1 -Workspace D:/Projekty/Shiru-live-b0296df9 `
     -Library D:/Projekty/Shiru-benchmark-seeder-proof/.local/downloads/mal-top-seeder-proof-v4/library-all.json `
     -Ids D:/runs/promotable-ids.json -Progress D:/runs/promotable-v1 `
     -ParentLedger D:/Projekty/Shiru/.local/tv-remediation-2026-09-09/full-mal-ledger-after-oversize-nonext4-v1.json
+
+.EXAMPLE
+  ./scripts/run-certified-targets.ps1 -Scope full -Workspace D:/Projekty/Shiru-live-b0296df9 `
+    -Library D:/Projekty/Shiru-benchmark-seeder-proof/.local/downloads/mal-top-seeder-proof-v4/library-all.json `
+    -Progress D:/runs/full-v1 `
+    -ParentLedger D:/Projekty/Shiru/.local/tv-remediation-2026-09-09/full-mal-ledger-after-oversize-nonext4-v1.json
 #>
 param(
     [Parameter(Mandatory = $true)][string]$Workspace,
     [Parameter(Mandatory = $true)][string]$Library,
-    [Parameter(Mandatory = $true)][string]$Ids,
+    # Required for -Scope targeted; for -Scope full it defaults to <Progress>-ids.json.
+    [string]$Ids = '',
     [Parameter(Mandatory = $true)][string]$Progress,
+    [ValidateSet('targeted', 'full')][string]$Scope = 'targeted',
     [string]$ParentLedger = '',
     # Continue an interrupted run in its existing progress directory.
     [switch]$Resume,
     # Validate and print the plan; create nothing and start nothing.
     [switch]$Check,
     [ValidateRange(1, 50)][int]$MaxProbeAttempts = 8,
+    [ValidateRange(512, 8192)][int]$ProbeHeapMb = 1536,
     # The frozen 10,000-row MAL library every ledger is pinned to. Change only for a new freeze.
     [string]$LibrarySha256 = '6bf041733d45bb7b349ff3f81e6255e1ef436a9d77aeeae1756f394b1984f9a4',
     [switch]$WorkerWindow
 )
 $ErrorActionPreference = 'Stop'
 $transient = 'EPERM|EACCES|EBUSY|ETIMEDOUT|ECONNRESET|ECONNREFUSED|ENOTFOUND|EAI_AGAIN|socket hang up'
+# A probe process that runs out of heap is restarted like a transient failure: every finished
+# row is an atomic checkpoint, so the next pass resumes after the last one.
+$probeRetryable = "$transient|heap out of memory|Reached heap limit"
+$fullScope = $Scope -eq 'full'
+if ($fullScope) {
+    if (-not $PSBoundParameters.ContainsKey('MaxProbeAttempts')) { $MaxProbeAttempts = 24 }
+    if (-not $PSBoundParameters.ContainsKey('ProbeHeapMb')) { $ProbeHeapMb = 3072 }
+}
+$reconcileMode = 'selection_promotion'
+if ($fullScope) { $reconcileMode = 'full_run' }
 
 $Workspace = [IO.Path]::GetFullPath($Workspace).TrimEnd('\', '/')
 $Library = [IO.Path]::GetFullPath($Library)
-$Ids = [IO.Path]::GetFullPath($Ids)
 $Progress = [IO.Path]::GetFullPath($Progress).TrimEnd('\', '/')
+if (-not $Ids) {
+    if (-not $fullScope) { throw '-Ids is required for -Scope targeted (-Scope full builds <Progress>-ids.json)' }
+    $Ids = "$Progress-ids.json"
+}
+$Ids = [IO.Path]::GetFullPath($Ids)
 if ($ParentLedger) { $ParentLedger = [IO.Path]::GetFullPath($ParentLedger) }
 $helper = Join-Path $PSScriptRoot 'benchmark-certified-targets.mjs'
 $runLibrary = Join-Path $Progress 'library-all.json'
@@ -109,39 +141,63 @@ if ($head -notmatch '^[0-9a-f]{40}$') { throw "Workspace HEAD unreadable: $Works
 if (-not (Test-Path -LiteralPath $Library)) { throw "Library missing: $Library" }
 $libraryHash = Get-Sha256File $Library
 if ($libraryHash -ne $LibrarySha256) { throw "Library sha256 $libraryHash is not the frozen $LibrarySha256" }
-if (-not (Test-Path -LiteralPath $Ids)) { throw "IDs file missing: $Ids" }
-$idCheck = Invoke-Node @($helper, 'check-ids', '--library', $Library, '--ids', $Ids)
-if ($idCheck.Code -ne 0) { throw "IDs refused: $($idCheck.Text)" }
-$idCount = ($idCheck.Text | ConvertFrom-Json).ids
 if (Test-Path -LiteralPath $reportPath) { throw "Report already exists: $reportPath" }
-if ($Resume) {
-    if (-not (Test-Path -LiteralPath $runLibrary)) { throw "-Resume needs an existing run: $runLibrary missing" }
-    if ((Get-Sha256File $runLibrary) -ne $LibrarySha256) { throw "Run library changed: $runLibrary" }
-} elseif (Test-Path -LiteralPath $Progress) {
-    throw "Progress directory already exists: $Progress (pass -Resume to continue it)"
-}
-$writeTemplate = $false
-if ($ParentLedger) {
-    if (-not (Test-Path -LiteralPath $ParentLedger)) { throw "Parent ledger missing: $ParentLedger" }
-    if (-not (Test-Path -LiteralPath $reconcilePath)) {
-        $templateArgs = @($helper, 'reconcile-config', '--workspace', $Workspace, '--ledger', $ParentLedger,
-            '--library', $runLibrary, '--ids', $Ids, '--run', $Progress, '--report', $reportPath, '--prefix', $Progress, '--check', '1')
-        $template = Invoke-Node $templateArgs
-        if ($template.Code -ne 0) { throw "Reconcile template refused: $($template.Text)" }
-        $writeTemplate = $true
+# The list every check below reads. -Check of a full scope whose list is not written yet
+# validates a throwaway copy in TEMP and deletes it; a launch writes the real one.
+$idsToCheck = $Ids
+$idsBuilt = $false
+$tempIds = ''
+if ($fullScope -and -not (Test-Path -LiteralPath $Ids)) {
+    if ($Resume) { throw "-Resume needs the run's ID list: $Ids missing" }
+    if ($Check) {
+        $tempIds = Join-Path ([IO.Path]::GetTempPath()) ('shiru-full-ids-' + [Guid]::NewGuid().ToString('N') + '.json')
+        $idsToCheck = $tempIds
     }
+    $built = Invoke-Node @($helper, 'full-ids', '--library', $Library, '--sha256', $LibrarySha256, '--out', $idsToCheck)
+    if ($built.Code -ne 0) { throw "Full ID list refused: $($built.Text)" }
+    $idsBuilt = $true
 }
+if (-not (Test-Path -LiteralPath $idsToCheck)) { throw "IDs file missing: $Ids" }
+try {
+    $idCheckArgs = @($helper, 'check-ids', '--library', $Library, '--ids', $idsToCheck)
+    if ($fullScope) { $idCheckArgs += @('--full', '1') }
+    $idCheck = Invoke-Node $idCheckArgs
+    if ($idCheck.Code -ne 0) { throw "IDs refused: $($idCheck.Text)" }
+    $idCount = ($idCheck.Text | ConvertFrom-Json).ids
+    if ($Resume) {
+        if (-not (Test-Path -LiteralPath $runLibrary)) { throw "-Resume needs an existing run: $runLibrary missing" }
+        if ((Get-Sha256File $runLibrary) -ne $LibrarySha256) { throw "Run library changed: $runLibrary" }
+    } elseif (Test-Path -LiteralPath $Progress) {
+        throw "Progress directory already exists: $Progress (pass -Resume to continue it)"
+    }
+    $writeTemplate = $false
+    if ($ParentLedger) {
+        if (-not (Test-Path -LiteralPath $ParentLedger)) { throw "Parent ledger missing: $ParentLedger" }
+        if (-not (Test-Path -LiteralPath $reconcilePath)) {
+            $templateArgs = @($helper, 'reconcile-config', '--workspace', $Workspace, '--ledger', $ParentLedger,
+                '--library', $runLibrary, '--ids', $idsToCheck, '--run', $Progress, '--report', $reportPath, '--prefix', $Progress,
+                '--mode', $reconcileMode, '--check', '1')
+            $template = Invoke-Node $templateArgs
+            if ($template.Code -ne 0) { throw "Reconcile template refused: $($template.Text)" }
+            $writeTemplate = $true
+        }
+    }
 
-if ($Check) {
-    Write-Output 'CHECK OK - nothing created or started'
-    Write-Output "  workspace  $Workspace @ $head"
-    Write-Output "  library    $Library (sha256 $libraryHash)"
-    Write-Output "  ids        $Ids ($idCount IDs)"
-    Write-Output "  progress   $Progress$(if ($Resume) { ' (resume)' })"
-    Write-Output "  report     $reportPath"
-    Write-Output "  node       $node"
-    if ($ParentLedger) { Write-Output "  reconcile  $reconcilePath$(if (-not $writeTemplate) { ' (exists)' })" }
-    exit 0
+    if ($Check) {
+        Write-Output 'CHECK OK - nothing created or started'
+        Write-Output "  workspace  $Workspace @ $head"
+        Write-Output "  library    $Library (sha256 $libraryHash)"
+        Write-Output "  scope      $Scope"
+        Write-Output "  ids        $Ids ($idCount IDs$(if ($idsBuilt) { '; built on launch' }))"
+        Write-Output "  progress   $Progress$(if ($Resume) { ' (resume)' })"
+        Write-Output "  probe      up to $MaxProbeAttempts passes, heap $ProbeHeapMb MB"
+        Write-Output "  report     $reportPath"
+        Write-Output "  node       $node"
+        if ($ParentLedger) { Write-Output "  reconcile  $reconcilePath ($reconcileMode)$(if (-not $writeTemplate) { ' (exists)' })" }
+        exit 0
+    }
+} finally {
+    if ($tempIds -and (Test-Path -LiteralPath $tempIds)) { Remove-Item -LiteralPath $tempIds }
 }
 
 # ---- Visible window ----------------------------------------------------------------------
@@ -150,15 +206,16 @@ if (-not $WorkerWindow) {
     $quote = { param($value) '"' + $value + '"' }
     $launchArgs = @('-NoLogo', '-NoProfile', '-NoExit', '-ExecutionPolicy', 'Bypass', '-File', (& $quote $PSCommandPath), '-WorkerWindow',
         '-Workspace', (& $quote $Workspace), '-Library', (& $quote $Library), '-Ids', (& $quote $Ids), '-Progress', (& $quote $Progress),
-        '-MaxProbeAttempts', $MaxProbeAttempts, '-LibrarySha256', $LibrarySha256)
+        '-Scope', $Scope, '-MaxProbeAttempts', $MaxProbeAttempts, '-ProbeHeapMb', $ProbeHeapMb, '-LibrarySha256', $LibrarySha256)
     if ($ParentLedger) { $launchArgs += @('-ParentLedger', (& $quote $ParentLedger)) }
     if ($Resume) { $launchArgs += '-Resume' }
     Start-Process -FilePath $shellPath -ArgumentList $launchArgs -WorkingDirectory $Workspace -WindowStyle Normal | Out-Null
-    Write-Output "Opened the certified targeted run window: $idCount IDs -> $Progress"
+    Write-Output "Opened the certified $Scope run window: $idCount IDs -> $Progress"
+    Write-Output "Monitor (read-only): node scripts/benchmark-certified-targets.mjs status --progress `"$Progress`" --ids `"$Ids`""
     exit 0
 }
 
-try { $Host.UI.RawUI.WindowTitle = "Shiru certified targets - $(Split-Path -Leaf $Progress)" } catch {}
+try { $Host.UI.RawUI.WindowTitle = "Shiru certified $Scope run - $(Split-Path -Leaf $Progress)" } catch {}
 if (-not $Resume) {
     New-Item -ItemType Directory -Path $Progress | Out-Null
     Copy-Item -LiteralPath $Library -Destination $runLibrary
@@ -166,23 +223,25 @@ if (-not $Resume) {
 }
 if ($writeTemplate) {
     $template = Invoke-Node @($helper, 'reconcile-config', '--workspace', $Workspace, '--ledger', $ParentLedger,
-        '--library', $runLibrary, '--ids', $Ids, '--run', $Progress, '--report', $reportPath, '--prefix', $Progress)
+        '--library', $runLibrary, '--ids', $Ids, '--run', $Progress, '--report', $reportPath, '--prefix', $Progress,
+        '--mode', $reconcileMode)
     if ($template.Code -ne 0) { throw "Reconcile template refused: $($template.Text)" }
-    Write-Host "Reconcile template: $reconcilePath"
+    Write-Host "Reconcile template ($reconcileMode): $reconcilePath"
 }
 Set-Location -LiteralPath $Workspace
 $hook = ([Uri](Join-Path $Workspace 'scripts\shiru-node-hooks.mjs')).AbsoluteUri
-Write-Host "Workspace $Workspace @ $head; $idCount IDs; progress $Progress"
+Write-Host "Workspace $Workspace @ $head; $Scope scope, $idCount IDs; progress $Progress"
+Write-Host "Monitor from another shell (read-only): node scripts/benchmark-certified-targets.mjs status --progress `"$Progress`" --ids `"$Ids`""
 
 # ---- 1. Probe ----------------------------------------------------------------------------
 $probeCode = 1
 for ($attempt = 1; $attempt -le $MaxProbeAttempts; $attempt++) {
     Write-Host "=== probe pass $attempt/$MaxProbeAttempts $(Get-Date -Format 'yyyy-MM-dd HH:mm:ss') ==="
-    $probeCode = Invoke-Logged $probeLog @('--max-old-space-size=1536', '--import', $hook, '--experimental-default-type=module',
+    $probeCode = Invoke-Logged $probeLog @("--max-old-space-size=$ProbeHeapMb", '--import', $hook, '--experimental-default-type=module',
         '.local/scripts/library-search-audit.mjs', '--library', $runLibrary, '--progress', $Progress,
         '--require-mal-universe', '--certified-probe-ids', $Ids)
     if ($probeCode -eq 0 -or $probeCode -eq 2) { break }   # traversed: 0 all PASS-able, 2 misses remain
-    if ($probeCode -ne 75 -and (Get-LogTail $probeLog) -notmatch $transient) {
+    if ($probeCode -ne 75 -and (Get-LogTail $probeLog) -notmatch $probeRetryable) {
         "$probeCode" | Set-Content -LiteralPath "$Progress-probe.exit" -Encoding ascii
         throw "Probe failed (exit $probeCode) with a non-transient error; see $probeLog"
     }
@@ -203,7 +262,7 @@ for ($attempt = 1; $attempt -le 3; $attempt++) {
     $attemptReport = "$Progress-report-attempt-$attempt.json"
     if (Test-Path -LiteralPath $attemptReport) { Remove-Item -LiteralPath $attemptReport }
     Write-Host "=== strict report attempt $attempt/3 ==="
-    $reportCode = Invoke-Logged $reportLog @('--max-old-space-size=1536', '--experimental-default-type=module',
+    $reportCode = Invoke-Logged $reportLog @("--max-old-space-size=$([Math]::Max(1536, $ProbeHeapMb))", '--experimental-default-type=module',
         'scripts/seasonal-benchmark-report.mjs', '--dir', $Progress, '--library', $runLibrary, '--ids-file', $Ids,
         '--require-mal-universe', '--expect', '10000', '--require-current-source', '--out', $attemptReport)
     if (($reportCode -eq 0 -or $reportCode -eq 2) -and (Test-Path -LiteralPath $attemptReport)) {
@@ -224,7 +283,9 @@ Write-Host $headline.Text
 Write-Host '=========================================='
 Write-Host "probe exit $probeCode; report exit $reportCode ($(if ($reportCode -eq 0) { 'READY' } else { 'NOT READY' })); report $reportPath"
 if (Test-Path -LiteralPath $reconcilePath) {
-    Write-Host 'Reconcile into a new ledger (refuses existing outputs; promotes only verified rows):'
+    $reconcileNote = 'promotes only verified rows'
+    if ($fullScope) { $reconcileNote = 'full_run: every mapped row from this run, regressions recorded' }
+    Write-Host "Reconcile into a new ledger (refuses existing outputs; $reconcileNote):"
     Write-Host "  node scripts/benchmark-targeted-ledger-reconcile.mjs `"$reconcilePath`""
     Write-Host "  node scripts/benchmark-ledger-headline.mjs --ledger `"$Progress-ledger.json`" --library `"$Library`""
 }
