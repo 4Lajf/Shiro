@@ -75,19 +75,28 @@ export function resolveSeasonHint (media, mappings, episode) {
     if (fromTitle) return fromTitle
     return seasonHintFromTrailingDigit(media)
   }
-  if (fromMap) return fromMap
+  const edges = media?.relations?.edges || []
+  const serial = (node) => ['TV', 'TV_SHORT', 'ONA'].includes(String(node?.format || '').toUpperCase())
+  const heads = new Set([romaji, english].map(foldAlnum).filter(Boolean))
+  // ani.zip's season is TVDB's split of the franchise, not AniList's. A direct serial sequel
+  // of the same name that AniList titles as a season at or below that number contradicts it:
+  // a 175-episode first run that TVDB cuts into seasons 1-4 is not "Season 2" when its
+  // sequel is the entry called `<Name> Season 2`.
+  const mapContradicted = fromMap > 1 && edges.some((edge) => edge?.relationType === 'SEQUEL' && serial(edge.node) &&
+    [edge.node?.title?.romaji, edge.node?.title?.english, ...(edge.node?.synonyms || [])].some((title) => {
+      const season = declaredSeasonFromMediaTitle(title || '') || stripSeasonWords(title || '').season
+      return season > 0 && season <= fromMap && heads.has(foldAlnum(stripSeasonWords(title).body))
+    }))
+  if (fromMap && !mapContradicted) return fromMap
   if (fromTitle) return fromTitle
   const trailing = seasonHintFromTrailingDigit(media)
   if (trailing) return trailing
   // A direct, explicitly numbered Season 2 of the same title establishes the base TV
   // season. Mere absence of a number does not: named later arcs must stay unresolved.
-  const edges = media?.relations?.edges || []
-  const serial = (node) => ['TV', 'TV_SHORT', 'ONA'].includes(String(node?.format || '').toUpperCase())
   if (!['TV', 'TV_SHORT'].includes(format) ||
       edges.some((edge) => ['PREQUEL', 'PARENT'].includes(edge?.relationType) &&
         !['OVA', 'SPECIAL', 'MUSIC'].includes(String(edge?.node?.format || '').toUpperCase())) ||
       partSplitFromTitles([romaji, english]) > 1) return null
-  const heads = new Set([romaji, english].map(foldAlnum).filter(Boolean))
   const numberedSequel = edges.some((edge) => edge?.relationType === 'SEQUEL' && serial(edge.node) &&
     [edge.node?.title?.romaji, edge.node?.title?.english].some((title) =>
       (declaredSeasonFromMediaTitle(title || '') || stripSeasonWords(title || '').season) === 2 &&
@@ -616,6 +625,36 @@ export function mappedEpisodeFromMappings (mappings, seasonEpisode) {
   const row = mappings?.episodes?.[ep] ?? mappings?.episodes?.[String(ep)]
   const mapped = Number(row?.episodeNumber)
   return Number.isFinite(mapped) && mapped > 0 ? mapped : null
+}
+
+/**
+ * A renumbering of `episode` from ani.zip (`mappedEpisode`, `absoluteEpisode`,
+ * `absoluteEpisodePrior`) that the target may carry as evidence for it, else null.
+ *
+ * Those numbers follow TVDB/AniDB episode lists, which merge or split episodes AniList does
+ * not (a double-length premiere is one entry there and two here), so they drift by one for
+ * the rest of the run. A drifted number inside this entry's own count names a *different*
+ * episode of this very entry: taking it as evidence delivers episode N when N+1 was asked.
+ * Only a number past the entry's own count (continuous numbering from earlier parts) cannot
+ * mean anything else, and not even that on a first part with a serial sequel, where numbers
+ * past its end continue into the sequel. Films and one-episode entries keep theirs: there
+ * the number is an installment index, not an episode.
+ *
+ * @param {number | null | undefined} number
+ * @param {number} episode the season-relative episode the number was mapped from
+ * @param {{ format?: string | null, episodes?: number | null, relations?: { edges?: any[] } }} media
+ * @returns {number | null}
+ */
+export function ownEpisodeRenumbering (number, episode, media) {
+  const n = Number(number)
+  if (number == null || !Number.isFinite(n) || n < 1) return null
+  const own = Number(media?.episodes)
+  if (n === Number(episode) || String(media?.format || '').toUpperCase() === 'MOVIE' || own === 1) return n
+  if (!(n > (own > 0 ? own : Number(episode)))) return null
+  const edges = media?.relations?.edges || []
+  const serial = (edge) => ['TV', 'TV_SHORT', 'ONA'].includes(String(edge?.node?.format || '').toUpperCase())
+  const firstPart = !edges.some((edge) => edge?.relationType === 'PREQUEL' && serial(edge))
+  return firstPart && edges.some((edge) => edge?.relationType === 'SEQUEL' && serial(edge)) ? null : n
 }
 
 /**

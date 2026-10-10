@@ -15,7 +15,7 @@ import { shouldSearchUntagged } from './showAliases.js'
 import { judgeModalResults } from './modalJudge.js'
 import { nyaaLog } from './searchLog.js'
 import { effectivePreferredGroup, lastGroupFor } from './groupAffinity.js'
-import { absoluteFromMappings, extrasParentMedia, pickEpisodeRules, mappedEpisodeFromMappings, priorPartOffset, resolveAbsoluteEpisodeForTarget, resolveExtrasParentSeasonHint, resolveSeasonHint, resolveTvSlotEpisodeForTarget } from './episodeMapping.js'
+import { absoluteFromMappings, extrasParentMedia, pickEpisodeRules, mappedEpisodeFromMappings, ownEpisodeRenumbering, priorPartOffset, resolveAbsoluteEpisodeForTarget, resolveExtrasParentSeasonHint, resolveSeasonHint, resolveTvSlotEpisodeForTarget } from './episodeMapping.js'
 import { cascadeSearch, mergeByHash, DEFAULT_HOST_TIMEOUT_MS } from './cascadeSearch.js'
 import { writable } from 'simple-store-svelte'
 import Debug from 'debug'
@@ -140,7 +140,7 @@ export async function searchNyaaTorrentResults (options) {
   // relation chain is available, exactly like the queue path.
   const { priorPartEpisodes, priorChainComplete } = priorPartOffset(media, { titles: mediaTitles })
   const absoluteEpisode = options.absoluteEpisode
-    ?? resolveAbsoluteEpisodeForTarget({
+    ?? ownEpisodeRenumbering(resolveAbsoluteEpisodeForTarget({
       mappings,
       episode,
       titles: mediaTitles,
@@ -149,7 +149,7 @@ export async function searchNyaaTorrentResults (options) {
       priorPartEpisodes,
       priorChainComplete,
       seasonHint
-    })
+    }), episode, media)
     ?? undefined
   const tvSlotEpisode = resolveTvSlotEpisodeForTarget({
     titles: mediaTitles,
@@ -158,9 +158,9 @@ export async function searchNyaaTorrentResults (options) {
   }) ?? undefined
   // Season-continuous number (Part 2 ep 1 ships as "S2 - 13"). Without it the
   // parent-season query looks for the wrong episode and finds cour 1.
-  const mappedEpisode = mappedEpisodeFromMappings(mappings, episode) ?? undefined
+  const mappedEpisode = ownEpisodeRenumbering(mappedEpisodeFromMappings(mappings, episode), episode, media) ?? undefined
   const absoluteEpisodePrior = episode > 1
-    ? absoluteFromMappings(mappings, episode - 1) ?? undefined
+    ? ownEpisodeRenumbering(absoluteFromMappings(mappings, episode - 1), episode - 1, media) ?? undefined
     : undefined
 
   const { searchPriority, matchTitles } = collectMediaTitles(media, perShow, {

@@ -273,7 +273,10 @@ assert.deepEqual(ovaSelect(ovaTarget, { ...ovaManifest,
   files: [...ovaManifest.files, { path: 'Opaque.mkv', length: 1000 }] }).selectedFileIndexes, [])
 assert.deepEqual(ovaSelect(ovaTarget, { ...ovaManifest,
   files: [{ path: 'Other Work.mkv', length: 1000 }] }).selectedFileIndexes, [])
-assert.deepEqual(ovaSelect({ ...ovaTarget, format: 'TV' }).selectedFileIndexes, [])
+// Any one-episode entry takes its only video once the oracle proves it; unbound it stays unproven.
+assert.deepEqual(ovaSelect({ ...ovaTarget, format: 'TV' }).selectedFileIndexes, [0])
+assert.deepEqual(ovaSelect({ ...ovaTarget, format: 'TV' }, ovaManifest, null).selectedFileIndexes, [])
+assert.deepEqual(ovaSelect({ ...ovaTarget, format: 'TV', episodes: 2 }).selectedFileIndexes, [])
 const ovaCandidate = { title: ovaTitle, infoHash: ovaHash }
 const ovaProof = seasonalRuntimeProofForCandidate(ovaTarget, ovaCandidate)
 const ovaIntent = { targetMediaId: 3889, targetEpisode: 1, wantedEpisodes: [1], extrasTarget: true,

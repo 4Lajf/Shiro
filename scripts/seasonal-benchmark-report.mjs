@@ -49,6 +49,7 @@ import {
   allowedSearchEpisodes,
   extrasParentMedia,
   mappedEpisodeFromMappings,
+  ownEpisodeRenumbering,
   priorPartOffset,
   resolveAbsoluteEpisodeForTarget,
   resolveExtrasParentSeasonHint,
@@ -147,7 +148,7 @@ const root = path.resolve(here, '..')
 // has useful diagnostic rows, but it did not execute the production AutoGrab cascade and it
 // cannot substantiate a claim about what the app would actually enqueue.
 const BENCHMARK_SCOPE = 'episode_one_catalog_stress_replay_v1'
-const TARGET_BUILDER_VERSION = 'audit-target-v13'
+const TARGET_BUILDER_VERSION = 'audit-target-v14'
 const TARGET_EVIDENCE_VERSION = 'benchmark-target-evidence-v9'
 const LIBRARY_SCHEMA_VERSION = 'audit-library-v4-certified-mal-universe'
 const TOP_MAL_LIBRARY_SCHEMA_VERSION = 'audit-library-v6-certified-mal-universe'
@@ -3925,7 +3926,7 @@ function replayTargetEvidence (target, libraryEntry = null, {
       resolveMedia: resolver.resolveMedia,
       titles: mediaTitles
     })
-    const absoluteEpisode = resolveAbsoluteEpisodeForTarget({
+    const absoluteEpisode = ownEpisodeRenumbering(resolveAbsoluteEpisodeForTarget({
       mappings,
       episode,
       titles: mediaTitles,
@@ -3934,7 +3935,7 @@ function replayTargetEvidence (target, libraryEntry = null, {
       priorPartEpisodes,
       priorChainComplete,
       seasonHint
-    })
+    }), episode, media)
     const mediaStatus = String(media.mediaStatus || media.status || '').toUpperCase()
     const endDate = media.endDate
     const endLocalDate = endDate?.year && endDate?.month && endDate?.day
@@ -3963,9 +3964,9 @@ function replayTargetEvidence (target, libraryEntry = null, {
       nextEpisode: episode,
       latestAired: media.episodes || episode,
       progress: media.progress || 0,
-      mappedEpisode: mappedEpisodeFromMappings(mappings, episode),
+      mappedEpisode: ownEpisodeRenumbering(mappedEpisodeFromMappings(mappings, episode), episode, media),
       absoluteEpisode,
-      absoluteEpisodePrior: episode > 1 ? absoluteFromMappings(mappings, episode - 1) : null,
+      absoluteEpisodePrior: episode > 1 ? ownEpisodeRenumbering(absoluteFromMappings(mappings, episode - 1), episode - 1, media) : null,
       tvSlotEpisode: resolveTvSlotEpisodeForTarget({
         titles: mediaTitles,
         format: media.format,

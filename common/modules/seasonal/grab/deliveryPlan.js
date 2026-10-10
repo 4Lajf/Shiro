@@ -14,7 +14,7 @@ import { extrasKindFromTitles } from './baselineOrSearch.js'
 import { episodesFromFileName, wantedEpisodeFileIndexes, normalizeOrdinalSeasonLabels } from '../../anime/episodeFromName.js'
 import { isVideoFilePath } from '../../anime/videoFiles.js'
 import { seasonalTargetIsExtra, verifyBenchmarkTorrentManifest, verifySeasonalRuntimeFileMapping } from './benchmarkVerifier.js'
-import { readCatalogReference, ANIMETOSHO_CATALOG_REFERENCE_VERSION } from './catalogReference.js'
+import { readCatalogReference } from './catalogReference.js'
 
 export const SEASONAL_DELIVERY_PLAN_VERSION = 'seasonal-delivery-plan-v3'
 const TORRENTIO_FILE_HINT_SOURCE = 'torrentio'
@@ -686,23 +686,20 @@ export function seasonalManifestIntentFileSelection (manifest, intent, opts = {}
         }
       }
     }
-    // Standalone films and some one-file OVAs/ONAs have no episode label. For
-    // extras, require an exact-hash native-work catalog binding in addition to
-    // the full manifest oracle: a parent's unnumbered file is not enough.
-    // Never turn an empty TV selection or a multi-video pack into this fallback.
+    // Films and one-episode entries often have no episode label. A torrent holding a
+    // single video has nothing else to deliver, so it is selected whenever the full
+    // manifest oracle proves it; that oracle already wants an extra's own marker on the
+    // file, so a parent's unnumbered episode is not enough. Never turn an empty
+    // multi-episode selection or a multi-video pack into this fallback.
     const videoIndexes = names.flatMap((name, index) => isVideoFilePath(name) ? [index] : [])
-    const format = String(opts.target?.format || '').toUpperCase()
-    const movie = format === 'MOVIE'
-    const standaloneExtra = ['OVA', 'ONA'].includes(format) && Number(opts.target?.episodes) === 1
+    const movie = String(opts.target?.format || '').toUpperCase() === 'MOVIE'
     if (!filenameSelection.selectedFileIndexes.length && videoIndexes.length === 1 &&
-        (movie || standaloneExtra) &&
+        (movie || Number(opts.target?.episodes) === 1) &&
         Number(opts.target?.nextEpisode) === 1 && opts.candidate) {
       const verification = verifyBenchmarkTorrentManifest(opts.candidate, opts.target,
         Array.isArray(manifest) ? { files } : manifest,
         { selectedFileIndexes: videoIndexes, wholePackFallback: false, catalogReference: opts.catalogReference })
-      if (verification.verdict === 'verified' && (movie ||
-          (verification.catalogReference?.version === ANIMETOSHO_CATALOG_REFERENCE_VERSION &&
-           verification.catalogReference?.status === 'matched'))) {
+      if (verification.verdict === 'verified') {
         return { selectedFileIndexes: videoIndexes, rejectedFileIndexes: [], selectionVetoed: false,
           usedFileIndexHint: false, fileIndexHintStatus: hint.fileIndexHintStatus }
       }
