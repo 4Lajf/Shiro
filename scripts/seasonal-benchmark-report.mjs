@@ -17,8 +17,8 @@ import { fileURLToPath } from 'node:url'
 import { execFileSync } from 'node:child_process'
 import { sourceDeliveryHealth, tsukihimeRoute, tsukihimeSemantic404 } from '../electron/src/main/seasonal/providerHealth.js'
 import { validTsukihimeRouteProof } from '../electron/src/main/seasonal/tsukihimeResponse.js'
-import { loadBenchmarkSubset } from './benchmark-scope.mjs'
-import { targetedScopeIssues, assertTargetedProbeIds } from './benchmark-targeted-scope.mjs'
+import { loadBenchmarkSubset, pathInsideDirectory } from './benchmark-scope.mjs'
+import { targetedScopeIssues, assertTargetedProbeIds, parseJsonBytes } from './benchmark-targeted-scope.mjs'
 import { streamedFileSeal } from './benchmark-streaming-io.mjs'
 import {
   strongNormalizedAliasKey,
@@ -367,7 +367,8 @@ function resolveLibrary (dir, supplied) {
 }
 
 function readJson (file) {
-  return JSON.parse(sealedReadFile(file, 'utf8'))
+  // An --ids-file written by Windows PowerShell 5.1 starts with a UTF-8 BOM.
+  return parseJsonBytes(sealedReadFile(file, 'utf8'))
 }
 
 function acquireReportDirectoryLease (dir) {
@@ -750,7 +751,7 @@ reportProgress('startup', { input: args.dir }, true)
 // a live-progress view: if the writer is active, run the report again after it finishes
 // rather than reading a mixture of checkpoints from different instants.
 if (args.readOnly && !args.allowStaleSource) throw new Error('--read-only requires --allow-stale-source; it never issues a current-production certificate')
-if (args.readOnly && args.out && !path.relative(args.dir, args.out).startsWith('..')) throw new Error('read_only_report_output_inside_corpus')
+if (args.readOnly && args.out && pathInsideDirectory(args.dir, args.out)) throw new Error('read_only_report_output_inside_corpus')
 const reportDirectoryLease = args.readOnly ? { release () {} } : acquireReportDirectoryLease(args.dir)
 let reportLeasesReleased = false
 let reportCorpusLock = null

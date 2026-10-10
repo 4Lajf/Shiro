@@ -336,3 +336,92 @@ remains unproven. The earlier `no_next_pick` label for six capped rows was a
 measurement coverage error: their historical baseline was marked certified,
 so the diagnostic never computed `afterSavedAttempts`. The full capped
 inventory is being recalculated after that coverage fix.
+
+## Live targeted run (frozen library)
+
+A live run re-probes rows against the frozen library; it never re-exports the MAL
+list. `.local/scripts/run-top-coverage.ps1` is not for this: in a progress
+directory without `benchmark-manifest.json` it re-exports the live top 10,000 over
+`library-all.json`, and that run's library hash can never reconcile into a ledger
+pinned to `6bf041733d45bb7b…`.
+
+Only a targeted report reconciles. `scripts/benchmark-targeted-ledger-reconcile.mjs`
+requires the report's `run.targetedScope` (so a `--probe-all` report has no path into
+the ledger), and in `selection_promotion` mode it aborts the whole reconcile when a
+retained control fails to re-verify. The reconcilable "full" pass is therefore the
+5,388 promotable rows of the authoritative ledger: `faulty_match_verification`
+(4,062 unproven + 1,318 no-selection) plus the eight `preserve_saved_pass` rows. The
+3,950 retained proofs stay retained and are not used as controls. Holdout IDs are
+included on purpose: a live run measures and does not tune anything.
+
+Everything runs on Windows PowerShell 5.1, the only PowerShell installed here.
+
+1. Pin a clean worktree at the commit under test, with its `node_modules`
+   junctions (never delete it recursively; remove the junctions with
+   `cmd /c rmdir` first):
+
+   ```powershell
+   $HEAD = '<commit>'; $W = 'D:\Projekty\Shiru-live-<short>'
+   git -C D:\Projekty\Shiru worktree add --detach $W $HEAD
+   cmd /c mklink /J "$W\node_modules" "D:\Projekty\Shiru\node_modules"
+   foreach ($p in 'common','electron','client') { cmd /c mklink /J "$W\$p\node_modules" "D:\Projekty\Shiru\$p\node_modules" }
+   ```
+
+2. Build the promotable ID list (ASCII JSON, sorted AniList IDs; refuses a
+   library that is not the frozen one and never overwrites):
+
+   ```powershell
+   $LIB = 'D:\Projekty\Shiru-benchmark-seeder-proof\.local\downloads\mal-top-seeder-proof-v4\library-all.json'
+   $PARENT = 'D:\Projekty\Shiru\.local\tv-remediation-2026-09-09\full-mal-ledger-after-oversize-nonext4-v1.json'
+   node scripts/benchmark-certified-targets.mjs promotable-ids --ledger $PARENT --library $LIB --out D:\runs\promotable-v1-ids.json
+   # {"ids":5388,"byQueue":{"faulty_match_verification/unproven":4062,...},"holdoutIncluded":true}
+   ```
+
+   Any other list of mapped AniList IDs works too (a JSON array; a UTF-8 BOM from
+   `Set-Content -Encoding utf8` is fine). For a reconcile, every ID must be
+   promotable in the parent ledger.
+
+3. Dry-check, then launch:
+
+   ```powershell
+   $run = @{ Workspace = $W; Library = $LIB; Ids = 'D:\runs\promotable-v1-ids.json'; Progress = 'D:\runs\promotable-v1'; ParentLedger = $PARENT }
+   ./scripts/run-certified-targets.ps1 @run -Check   # validates everything; creates nothing
+   ./scripts/run-certified-targets.ps1 @run           # opens the visible run window
+   # Where script execution is disabled: powershell -ExecutionPolicy Bypass -File scripts/run-certified-targets.ps1 -Workspace ... (same parameters)
+   ```
+
+   The launcher checks that the workspace is clean, the library hash is the
+   frozen one, the IDs pass the runner's own targeted-scope validation, and (with
+   `-ParentLedger`) that every ID is promotable. Its window copies the library
+   into the new progress directory and runs `library-search-audit.mjs
+   --certified-probe-ids` from the workspace. It retries automatically on exit 75
+   (deferred rows remain; each pass resumes from the checkpoints) and on transient
+   errors, up to `-MaxProbeAttempts` passes (default 8). It then runs the strict
+   report (`--require-current-source`; exit 0 READY, exit 2 NOT READY, report
+   written either way) and prints the binary headline: `PASS x / reachable y =
+   z%`, then the UNREACHABLE and NOT PASS breakdown, then `strict certification`.
+   After an interruption, rerun the same command with `-Resume`. Outputs sit next
+   to the progress directory: `-probe.log`, `-probe.exit`, `-report.json`,
+   `-report.log`, `-report.exit`, plus `-reconcile.json`, `-scope.json` and
+   `-READY.json` when `-ParentLedger` was given.
+
+4. Reconcile into a new ledger and read its headline. The reconcile promotes only
+   verified rows and refuses existing outputs:
+
+   ```powershell
+   node scripts/benchmark-targeted-ledger-reconcile.mjs D:\runs\promotable-v1-reconcile.json
+   node scripts/benchmark-ledger-headline.mjs --ledger D:\runs\promotable-v1-ledger.json --library $LIB
+   ```
+
+   The new ledger becomes the parent of the next targeted run.
+
+The visible watchdog (`scripts/watch-mal-benchmark.ps1`, see
+[benchmark-watchdog.md](benchmark-watchdog.md)) also runs on 5.1. It drives only
+`--probe-all` runs, so a literal 9,655-row run is a standalone report and headline
+with no reconcile path.
+
+At about 9.7 s per row on this CPU, the 5,388-row pass takes roughly 15 h of probe
+time before retries. Historical v7 retained proofs may no longer replay on current
+source (for example MAL 8536 now fails picker replay with
+`delivery_verification_receipt_mismatch`). This is one more reason not to include
+retained controls.

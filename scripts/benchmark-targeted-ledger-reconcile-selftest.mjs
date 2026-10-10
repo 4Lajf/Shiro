@@ -50,3 +50,28 @@ changedMappedIdentity.rows[1].anilistId = 103
 assert.throws(() => assertScopedSelectionParent(changedMappedIdentity, ancestor, [101]),
   /scope parent MAL universe changed/)
 console.log('7 mapping continuity and 4 scoped-parent ancestry checks passed')
+
+// Every input the reconcile reads may come from Windows PowerShell 5.1, which writes UTF-8
+// with a BOM. With all of them BOM-prefixed, parsing must succeed and the first semantic
+// check (here: the parent ledger is not a diagnostic ledger) is what refuses.
+{
+  const fs = await import('node:fs')
+  const os = await import('node:os')
+  const path = await import('node:path')
+  const { fileURLToPath } = await import('node:url')
+  const { reconcileTargetedLedger } = await import('./benchmark-targeted-ledger-reconcile.mjs')
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'shiru-reconcile-bom-'))
+  try {
+    const bom = value => Buffer.concat([Buffer.from([0xef, 0xbb, 0xbf]), Buffer.from(JSON.stringify(value))])
+    const workspace = path.dirname(path.dirname(fileURLToPath(import.meta.url)))
+    const files = { parentLedger: { rows: [] }, report: {}, library: { entries: [] }, ids: [1],
+      scope: { ids: [1] }, sourceReady: { workspace, gitHead: '0'.repeat(40) } }
+    const config = { output: path.join(dir, 'out.json'), summaryOutput: path.join(dir, 'summary.json') }
+    for (const [key, value] of Object.entries(files)) {
+      config[key] = path.join(dir, `${key}.json`)
+      fs.writeFileSync(config[key], bom(value))
+    }
+    await assert.rejects(reconcileTargetedLedger(config), /invalid parent ledger/)
+    console.log('BOM-prefixed reconcile inputs parse')
+  } finally { fs.rmSync(dir, { recursive: true, force: true }) }
+}

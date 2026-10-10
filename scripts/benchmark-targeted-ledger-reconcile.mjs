@@ -8,10 +8,12 @@ import path from 'node:path'
 import crypto from 'node:crypto'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { renameWithRetry } from './windows-fs-retry.mjs'
+import { parseJsonBytes } from './benchmark-targeted-scope.mjs'
 
 const sha = bytes => crypto.createHash('sha256').update(bytes).digest('hex')
 const readBytes = file => fs.readFileSync(file)
-const read = file => JSON.parse(readBytes(file))
+// parseJsonBytes tolerates the UTF-8 BOM Windows PowerShell 5.1 writes; hashes stay over raw bytes.
+const read = file => parseJsonBytes(readBytes(file))
 const check = (ok, message) => { if (!ok) throw Error(message) }
 const sameIds = (actual, expected) => actual.length === expected.length &&
   new Set(actual).size === expected.length && actual.every(id => expected.includes(id))
@@ -134,13 +136,13 @@ export async function reconcileTargetedLedger (config) {
   const required = ['parentLedger', 'report', 'library', 'ids', 'scope', 'sourceReady', 'output', 'summaryOutput']
   for (const key of required) check(typeof config?.[key] === 'string' && config[key], `missing ${key}`)
   const parentBytes = readBytes(config.parentLedger)
-  const parent = JSON.parse(parentBytes)
+  const parent = parseJsonBytes(parentBytes)
   const reportBytes = readBytes(config.report)
-  const report = JSON.parse(reportBytes)
+  const report = parseJsonBytes(reportBytes)
   const libraryBytes = readBytes(config.library)
-  const library = JSON.parse(libraryBytes)
+  const library = parseJsonBytes(libraryBytes)
   const idsBytes = readBytes(config.ids)
-  const ids = JSON.parse(idsBytes)
+  const ids = parseJsonBytes(idsBytes)
   const scope = read(config.scope)
   const scopeParent = config.scopeParentLedger
     ? read(config.scopeParentLedger) : parent
