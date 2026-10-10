@@ -18,7 +18,7 @@ import {
   resolveSeasonHint,
   resolveTvSlotEpisodeForTarget
 } from './episodeMapping.js'
-import { oversizeIdentityFromMedia } from './pick.js'
+import { oversizeCollidedAliasKeysByMediaId, oversizeIdentityFromMedia } from './pick.js'
 import Debug from 'debug'
 
 const debug = Debug('ui:seasonal:workQueue')
@@ -126,6 +126,9 @@ export async function buildGrabWorkQueue (opts = {}) {
     if (media?.id) mediaById.set(Number(media.id), media)
   }
   const resolveMedia = (id) => mediaById.get(Number(id)) || null
+  // Strong aliases each list entry shares with another, for the oversized tier's identity gate:
+  // the benchmark's library collision set, derived the same way over this list.
+  const collidedAliasKeysById = oversizeCollidedAliasKeysByMediaId(entries.map((entry) => entry?.media))
 
   for (const { media, progress, status: entryStatus } of entries) {
     if (!media?.id || media.format === 'MUSIC') continue
@@ -218,8 +221,9 @@ export async function buildGrabWorkQueue (opts = {}) {
     const behind = Math.max(0, latestAired - progress)
     // The catalog's literal titles, read only by the oversized tier's identity gate
     // (`oversizeListingVerified`): the expanded `titles` hold parent-series search stems
-    // that cannot prove a larger-than-asked download is this entry.
-    const oversizeIdentity = oversizeIdentityFromMedia(media, mappings)
+    // that cannot prove a larger-than-asked download is this entry, and an alias another
+    // list entry also owns proves only the shared spelling.
+    const oversizeIdentity = oversizeIdentityFromMedia(media, mappings, collidedAliasKeysById.get(Number(media.id)))
 
     for (const nextEpisode of episodes) {
       const mappedEpisode = mappedEpisodeFromMappings(mappings, nextEpisode)

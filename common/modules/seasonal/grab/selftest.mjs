@@ -141,7 +141,7 @@ import {
 } from './cascadeSearch.js'
 import { collectDeadTorrentHashes, deadSwarmVerdict, DEAD_SWARM_MS, MAX_DEAD_RETRIES } from './hashRematch.js'
 import { toRankCandidate, markSupersededVersions } from './rankCandidates.js'
-import { pickAcceptableRelease, hasAcceptableRelease, listForeignMatches, poolNeedsSeederScrape, numberingContradictedRows, oversizeIdentityFromMedia } from './pick.js'
+import { pickAcceptableRelease, hasAcceptableRelease, listForeignMatches, poolNeedsSeederScrape, numberingContradictedRows, oversizeCollidedAliasKeysByMediaId, oversizeIdentityFromMedia } from './pick.js'
 import { usenetDownloadReady } from './usenetReady.js'
 import {
   torrentSizeFromSeadexFiles,
@@ -10762,7 +10762,8 @@ await okAsync('the oversized tier proves a production target against its literal
     rawSearchTitles: ['Koukaku Kidoutai: STAND ALONE COMPLEX - Tachikoma na Hibi', 'Ghost in the Shell: Stand Alone Complex: Tachikomatic Days',
       'Ghost in the Shell: Stand Alone Complex - Tachikoma na Hibi Specials', 'GitS: Stand Alone Complex - Tachikoma na Hibi'],
     title: 'Koukaku Kidoutai: STAND ALONE COMPLEX - Tachikoma na Hibi',
-    english: 'Ghost in the Shell: Stand Alone Complex: Tachikomatic Days'
+    english: 'Ghost in the Shell: Stand Alone Complex: Tachikomatic Days',
+    collidedAliasKeys: []
   })
   assert.equal(oversizeIdentityFromMedia({ title: {}, synonyms: [] }, null), undefined)
   const production = tgt({ anilistId: 10870, displayTitle: 'Koukaku Kidoutai: STAND ALONE COMPLEX - Tachikoma na Hibi',
@@ -10802,6 +10803,58 @@ await okAsync('the oversized tier proves a production target against its literal
     }
   }
   assert.equal((await pickAcceptableRelease([{ ...own }], stemsOnly, cfg('standard'), {})).reason, 'over_size_band')
+})
+
+await okAsync('the oversized tier refuses a production row named only by an alias another list entry owns', async () => {
+  // Review: the benchmark target carries `collidedAliasKeys` (strong aliases another corpus
+  // work also owns), so a row named only by one is `ambiguous` (unproven_corpus_alias_collision)
+  // and the oversized tier refuses it. The production target had no collision set, called the
+  // same row `verified` and took it above the ceiling (Lupin vs Clone took a bare `Rupan
+  // Sansei` pack that way). Production now derives the set the same way over its list.
+  const MB = 1000 * 1000
+  const movie = { id: 990101, title: { romaji: 'Shared Name', english: 'Shared Name: Distinct Movie Story', userPreferred: 'Shared Name' }, synonyms: [] }
+  const series = { id: 990102, title: { romaji: 'Shared Name', english: null, userPreferred: 'Shared Name' }, synonyms: ['Shared Name TV Series'] }
+  const unrelated = { id: 990103, title: { romaji: 'Other Show Entirely', userPreferred: 'Other Show Entirely' }, synonyms: [] }
+  const collisions = oversizeCollidedAliasKeysByMediaId([movie, series, unrelated, { id: 0, title: { romaji: 'Shared Name' } }, null])
+  // The benchmark ledger's projection: same fields, same strong key, owned by more than one id.
+  assert.deepEqual(collisions.get(movie.id), ['sharedname'])
+  assert.deepEqual(collisions.get(series.id), ['sharedname'])
+  assert.deepEqual(collisions.get(unrelated.id), [])
+  assert.equal(collisions.size, 3)
+  for (const media of [movie, series, unrelated]) {
+    const expected = [media.title.romaji, media.title.english, media.title.userPreferred, ...media.synonyms]
+      .map(strongNormalizedAliasKey).filter(Boolean)
+    assert.ok(collisions.get(media.id).every(key => expected.includes(key)))
+  }
+  const identity = oversizeIdentityFromMedia(movie, null, collisions.get(movie.id))
+  assert.deepEqual(identity.collidedAliasKeys, ['sharedname'])
+  const base = { anilistId: movie.id, format: 'MOVIE', episodes: 1, nextEpisode: 1, latestAired: 1, duration: 100, year: 2019, titles: ['Shared Name', 'Shared Name: Distinct Movie Story'], searchQueries: ['Shared Name'], displayTitle: 'Shared Name' }
+  const production = tgt({ ...base, oversizeIdentity: identity })
+  const blind = tgt({ ...base, oversizeIdentity: oversizeIdentityFromMedia(movie, null, collisions.get(unrelated.id)) })
+  const benchmark = tgt({ ...base, rawSearchTitles: identity.rawSearchTitles, title: identity.title, english: identity.english, collidedAliasKeys: ['sharedname'] })
+  const cfg = (autoGrabSize) => settings({ autoGrabSize, groups: [], allowUntrustedDownloads: true })
+  const shared = nyaa({ title: '[Grp] Shared Name [BD 1080p x265]', infoHash: 'c1'.repeat(20), host: 'nyaa', seeders: 50, size: 40000 * MB })
+  assert.equal(verifyBenchmarkCandidate(shared, benchmark).verdict, 'ambiguous')
+  assert.ok(verifyBenchmarkCandidate(shared, benchmark).uncertainties.includes('unproven_corpus_alias_collision'))
+  // Without the set the row reads as proven, and the tier takes it: the set is what refuses it.
+  const blindRes = await pickAcceptableRelease([{ ...shared }], blind, cfg('standard'), {})
+  assert.equal(blindRes.ok, true, 'precondition: without a collision set the shared-name row is taken')
+  assert.ok(blindRes.pick.sizeFallback)
+  for (const [shape, target] of [['production', production], ['benchmark', benchmark]]) {
+    const res = await pickAcceptableRelease([{ ...shared }], target, cfg('standard'), {})
+    assert.equal(res.ok, false, `${shape}: a shared-name row must not be taken above the ceiling, got ${res.item?.title}`)
+    assert.equal(res.reason, 'over_size_band', shape)
+  }
+  // A row naming the entry's own unshared alias is still proven and taken on both shapes.
+  const own = nyaa({ title: '[Grp] Shared Name: Distinct Movie Story [BD 1080p x265]', infoHash: 'c2'.repeat(20), host: 'nyaa', seeders: 50, size: 30000 * MB })
+  for (const [shape, target] of [['production', production], ['benchmark', benchmark]]) {
+    for (const pool of [[shared, own], [own, shared]]) {
+      const res = await pickAcceptableRelease(pool.map(row => ({ ...row })), target, cfg('standard'), {})
+      assert.equal(res.ok, true, `${shape}: ${res.reason}`)
+      assert.equal(res.item.infoHash, own.infoHash, `${shape}: got ${res.item.title}`)
+      assert.ok(res.pick.sizeFallback, shape)
+    }
+  }
 })
 
 await okAsync('the oversize size key sits below identity: a smaller wrong-season row never leads', async () => {
