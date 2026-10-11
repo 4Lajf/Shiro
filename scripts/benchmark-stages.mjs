@@ -49,8 +49,17 @@ export async function benchmarkFiles (probe, target, { inspect, offlineFetch }) 
 /**
  * The target a saved probe replays against. A snapshot from another target builder carries
  * other evidence (`collidedAliasKeys` before `aliasOwners`, absolute numbers built without
- * own-count renumbering); the current verifier would read it as a target with no ownership
- * facts and return verdicts neither builder's code gives, so it is refused, not replayed.
+ * own-count renumbering, owner rows without their numbering `reach`); the current verifier
+ * would read it as a target with no ownership facts and return verdicts neither builder's code
+ * gives, so a MEASUREMENT replay (this stage replay, tv-selection-replay) refuses it.
+ *
+ * Label-replay policy: an independent-label check (tv-independent-labels-selftest,
+ * tv-independent-remake-selftest, tv-residual-independent-selftest) and the picker-only
+ * benchmark-tsukihime-ablation diagnostic may replay an older snapshot as it is. They assert
+ * facts fixed by an exact-hash catalog receipt or a hand label (which file index is the
+ * episode, which indexes must never verify), not a rate across builders. Without ledger rows
+ * the verifier reads the snapshot under the empty ledger, the strictest reading of its
+ * ledger-independent doubts; their labelled corpora cannot be re-recorded offline.
  */
 export function replayTargetSnapshot (probe, builderVersion) {
   const snapshot = probe?.targetSnapshot

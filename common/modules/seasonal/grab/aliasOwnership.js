@@ -145,17 +145,88 @@ export function releaseTitlePrefix (line) {
   return (end ? s.slice(0, end.index) : s).replace(/[\s\-–—~:.]+$/, '').trim()
 }
 
+const MAX_SEQUEL_CHAIN = 12
+const isSerial = (format) => SERIAL.has(String(format || '').toUpperCase())
+
+/**
+ * How far each serial work's own numbering can run: its serial SEQUEL chain as far as the
+ * media given show it. A series numbered on into its own sequel (`Show - 26` after a 25-episode
+ * remake is that remake's second season) can hold a number past its own count, so its count
+ * alone never sets it aside. The chain is read from a loaded entry's SEQUEL edges and from
+ * every loaded entry's PREQUEL edge pointing back at a work (a relation node carries no edges
+ * of its own, but its sequel on the list names it as a prequel).
+ * - `chain`: the sequel ids in order, as far as known;
+ * - `reach`: its own count plus the chain's, or null when the chain's end is unknown (a work
+ *   seen only as a relation node, or a sequel of unknown length). A loaded entry with no serial
+ *   sequel reaches its own count.
+ *
+ * @param {any[]} mediaList
+ * @returns {Map<number, { reach: number | null, chain: number[] }>}
+ */
+function serialNumberingReach (mediaList) {
+  const facts = new Map()
+  const loaded = new Set()
+  const sequels = new Map()
+  const addSequel = (from, to) => {
+    if (from === to) return
+    const set = sequels.get(from) || new Set()
+    set.add(to)
+    sequels.set(from, set)
+  }
+  for (const media of mediaList) {
+    const id = Number(media?.id)
+    if (!Number.isSafeInteger(id) || id <= 0) continue
+    if (!facts.has(id)) facts.set(id, { episodes: Number(media?.episodes) || null, format: media?.format || null })
+    if (!Array.isArray(media?.relations?.edges)) continue
+    loaded.add(id)
+    for (const edge of media.relations.edges) {
+      const node = edge?.node
+      const nodeId = Number(node?.id)
+      if (!node || String(node.type || '') !== 'ANIME' || !Number.isSafeInteger(nodeId) || nodeId <= 0) continue
+      if (!facts.has(nodeId)) facts.set(nodeId, { episodes: Number(node.episodes) || null, format: node.format || null })
+      if (edge.relationType === 'SEQUEL' && isSerial(node.format)) addSequel(id, nodeId)
+      if (edge.relationType === 'PREQUEL' && isSerial(media.format)) addSequel(nodeId, id)
+    }
+  }
+  const out = new Map()
+  for (const [id, fact] of facts) {
+    if (!isSerial(fact.format)) continue
+    let reach = fact.episodes
+    const chain = []
+    const seen = new Set([id])
+    let current = id
+    for (;;) {
+      const next = [...(sequels.get(current) || [])].find((candidate) => !seen.has(candidate))
+      if (next == null) {
+        if (!loaded.has(current)) reach = null
+        break
+      }
+      if (chain.length >= MAX_SEQUEL_CHAIN) { reach = null; break }
+      chain.push(next)
+      seen.add(next)
+      const n = Number(facts.get(next)?.episodes)
+      reach = reach != null && n > 0 ? reach + n : null
+      current = next
+    }
+    out.set(id, { reach, chain })
+  }
+  return out
+}
+
 /**
  * Ledger over exactly the media given: canonical key -> every entry answering to it, from each
  * entry's AniList titles and synonyms. Builders call `listAliasOwnershipIndex`, which also
- * adds the list's relation nodes; this lower-level form is for fixtures.
+ * adds the list's relation nodes; this lower-level form is for fixtures. A serial owner also
+ * carries how far its numbering can run (`reach`, `chain`: see `serialNumberingReach`).
  *
  * @param {any[]} mediaList
- * @returns {Map<string, Array<{ id: number, episodes: number | null, year: number | null, format: string | null, spellings: string[] }>>}
+ * @returns {Map<string, Array<{ id: number, episodes: number | null, year: number | null, format: string | null, spellings: string[], reach?: number | null, chain?: number[] }>>}
  */
 export function aliasOwnershipIndex (mediaList) {
   const index = new Map()
-  for (const media of Array.isArray(mediaList) ? mediaList : []) {
+  const list = Array.isArray(mediaList) ? mediaList : []
+  const reachById = serialNumberingReach(list)
+  for (const media of list) {
     const id = Number(media?.id)
     if (!Number.isSafeInteger(id) || id <= 0) continue
     const titles = [media?.title?.romaji, media?.title?.english, media?.title?.userPreferred,
@@ -168,6 +239,8 @@ export function aliasOwnershipIndex (mediaList) {
       let owner = owners.find((o) => o.id === id)
       if (!owner) {
         owner = { id, episodes: Number(media?.episodes) || null, year: Number(media?.startDate?.year) || Number(media?.seasonYear) || null, format: media?.format || null, spellings: [] }
+        const numbering = reachById.get(id)
+        if (numbering && isSerial(owner.format)) Object.assign(owner, { reach: numbering.reach, chain: numbering.chain.slice() })
         owners.push(owner)
         index.set(key, owners)
       }
@@ -219,14 +292,43 @@ export function aliasOwnersFor (selfId, titles, index) {
   const out = []
   for (const [key, owners] of index) {
     if (!bases.has(key.slice(0, key.indexOf('|')))) continue
-    for (const owner of owners) if (owner.id !== Number(selfId)) out.push({ key, ...owner, spellings: owner.spellings.slice() })
+    for (const owner of owners) {
+      if (owner.id !== Number(selfId)) out.push({ key, ...owner, spellings: owner.spellings.slice(), ...(owner.chain ? { chain: owner.chain.slice() } : {}) })
+    }
   }
   return out
 }
 
 /**
+ * Whether a work answering to the line's name may hold a number past its own count because
+ * its numbering runs on into its own serial sequel: a remake's or homonym's continuous
+ * number (`Show - 26` after a 25-episode remake) is its second season's episode, not the
+ * target's. Only a serial work numbers on. The target's own franchise is read elsewhere: a
+ * direct PREQUEL by `prequelNumberingContinues`, a direct SEQUEL by the target's own episode
+ * mapping, and a work whose known chain runs through the target numbers into the target
+ * itself. A work whose chain the ledger does not show (a relation node, or an older snapshot
+ * row without the fact) may run on; a known chain bounds the number it can reach.
+ *
+ * @param {any} target `anilistId` and `aliasOwners`
+ * @param {{ id?: number | string, format?: string | null, relationType?: string | null, reach?: number | null, chain?: number[] }} owner
+ * @param {number | null | undefined} number the stated number past the owner's own count
+ */
+export function ownerNumberingRunsOn (target, owner, number) {
+  if (!isSerial(owner?.format) || ['PREQUEL', 'SEQUEL'].includes(String(owner?.relationType || ''))) return false
+  const selfId = Number(target?.anilistId)
+  const facts = owner.reach !== undefined || owner.chain
+    ? owner
+    : (target?.aliasOwners || []).find((row) => Number(row?.id) === Number(owner.id) && (row.reach !== undefined || row.chain))
+  if ((facts?.chain || []).map(Number).includes(selfId)) return false
+  const reach = Number(facts?.reach)
+  return !(facts?.reach != null && Number.isFinite(reach)) || Number(number) <= reach
+}
+
+/**
  * Other works that answer to `key` and could hold what the line states.
- * - An owner with fewer episodes than the stated number cannot hold it. An installment index
+ * - An owner with fewer episodes than the stated number cannot hold it, unless its numbering
+ *   runs on into its own serial sequel (`ownerNumberingRunsOn`); nor can it hold a range
+ *   ending past its count (`lastEpisode`). An installment index
  *   (a film's `24`) is not an episode count, though: a series answering to the name may
  *   number continuously past its own count, so it stays an owner. So does a direct serial
  *   prequel whose numbering may carry on into the target (`prequelNumberingContinues`):
@@ -249,10 +351,10 @@ export function aliasOwnersFor (selfId, titles, index) {
  * @param {string} key
  * - A line carrying `(TV)` names a series: a film, OVA or ONA of the name is not it.
  *
- * @param {{ episode?: number | null, numberless?: boolean, years?: number[], marks?: number, formatted?: boolean, formatMarked?: boolean, tvMarked?: boolean, installmentIndex?: boolean, headPresumed?: boolean }} line
+ * @param {{ episode?: number | null, lastEpisode?: number | null, numberless?: boolean, years?: number[], marks?: number, formatted?: boolean, formatMarked?: boolean, tvMarked?: boolean, installmentIndex?: boolean, headPresumed?: boolean }} line
  * @returns {number[]} owner ids
  */
-export function competingOwners (target, key, { episode = null, numberless = false, years = [], marks = 0, formatted = false, formatMarked = false, tvMarked = false, installmentIndex = false, headPresumed = false } = {}) {
+export function competingOwners (target, key, { episode = null, lastEpisode = null, numberless = false, years = [], marks = 0, formatted = false, formatMarked = false, tvMarked = false, installmentIndex = false, headPresumed = false } = {}) {
   const [base, ...installment] = key.split('|')
   const owners = new Map()
   const selfId = Number(target?.anilistId)
@@ -261,6 +363,9 @@ export function competingOwners (target, key, { episode = null, numberless = fal
     const owner = owners.get(id) || { ...facts, spellings: [] }
     owner.spellings.push(...spellings)
     owner.continues = owner.continues || continues
+    if (facts.relationType && !owner.relationType) owner.relationType = facts.relationType
+    if (facts.reach !== undefined && owner.reach === undefined) owner.reach = facts.reach
+    if (facts.chain && !owner.chain) owner.chain = facts.chain
     owners.set(id, owner)
   }
   for (const [index, relation] of (target?.relatedTitles || []).entries()) {
@@ -272,21 +377,31 @@ export function competingOwners (target, key, { episode = null, numberless = fal
         SERIAL.has(String(relation.format || '').toUpperCase()) && c.base.startsWith(base) &&
         (relation.relationType === 'PARENT' || `${c.season ?? 1}|${c.part ?? 1}` === installment.join('|'))
       if (c.base && (ownershipKey(c) === key || head)) {
-        add(Number(relation.id) || `related:${index}`, { episodes: Number(relation.episodes) || null, year: Number(relation.year) || null, format: relation.format || null }, [spelling(c)],
+        add(Number(relation.id) || `related:${index}`, { id: Number(relation.id) || null, episodes: Number(relation.episodes) || null, year: Number(relation.year) || null, format: relation.format || null, relationType: relation.relationType || null }, [spelling(c)],
           prequelNumberingContinues(target, relation, episode, Number(installment[0])))
       }
     }
   }
   for (const row of target?.aliasOwners || []) {
-    if (row?.key === key) add(Number(row.id), { episodes: row.episodes ?? null, year: row.year ?? null, format: row.format ?? null }, row.spellings || ['0'])
+    if (row?.key === key) {
+      add(Number(row.id), { id: Number(row.id), episodes: row.episodes ?? null, year: row.year ?? null, format: row.format ?? null,
+        ...(row.reach !== undefined ? { reach: row.reach } : {}), ...(Array.isArray(row.chain) ? { chain: row.chain } : {}) }, row.spellings || ['0'])
+    }
   }
   const ownYear = Number(target?.year)
   const statesOwnYear = ownYear > 0 && years.includes(ownYear)
   const out = []
   for (const [id, owner] of owners) {
     const n = Number(owner.episodes) || null
-    if (n && Number.isFinite(episode) && episode > n && !owner.continues &&
-        !(installmentIndex && SERIAL.has(String(owner.format || '').toUpperCase()))) continue
+    const seriesIndex = installmentIndex && SERIAL.has(String(owner.format || '').toUpperCase())
+    if (n && Number.isFinite(episode) && episode > n && !owner.continues && !seriesIndex &&
+        !ownerNumberingRunsOn(target, owner, episode)) continue
+    // A range ending past the owner's count is no range of its: a one-episode OVA holds no
+    // `1-12` pack. The target's own franchise (a direct prequel or sequel, or a work whose
+    // chain runs through the target) may be packed with it, so it stays.
+    if (n && Number.isFinite(lastEpisode) && lastEpisode > n && !owner.continues && !seriesIndex &&
+        !['PREQUEL', 'SEQUEL'].includes(String(owner.relationType || '')) &&
+        !(owner.chain || []).map(Number).includes(selfId) && !ownerNumberingRunsOn(target, owner, lastEpisode)) continue
     if (n && n > 1 && episode == null && numberless) continue
     if (statesOwnYear && owner.year && owner.year !== ownYear) continue
     const named = owner.spellings.filter((s) => formatted || !s.endsWith('f'))

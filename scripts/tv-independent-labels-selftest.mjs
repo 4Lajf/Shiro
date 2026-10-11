@@ -20,6 +20,8 @@ for (const label of labels.rows) {
   assert.ok(attempt)
   const saved = attempt.selectedFileVerification
   assert.equal(sha(JSON.stringify(saved.manifest)), label.manifestSha256)
+  // An ownership-free replay of an older snapshot is allowed here: this is an independent-label
+  // check (label-replay policy in scripts/benchmark-stages.mjs replayTargetSnapshot).
   const target = structuredClone(probe.targetSnapshot)
   for (const mutation of probe.strictReplay.targetMutations || []) {
     const request = probe.strictReplay.transport.requests.find(r => r.id === mutation.sourceRequestId)

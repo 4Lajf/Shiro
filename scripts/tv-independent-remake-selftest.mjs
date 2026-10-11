@@ -11,6 +11,8 @@ const sha = value => createHash('sha256').update(value).digest('hex')
 function probeFor (id) {
   const row = roster.rows.find(row => row.id === id), bytes = fs.readFileSync(row.file)
   assert.equal(sha(bytes), row.sha256)
+  // An ownership-free replay of an older snapshot is allowed here: this is an independent-label
+  // check (label-replay policy in scripts/benchmark-stages.mjs replayTargetSnapshot).
   const probe = JSON.parse(bytes), target = structuredClone(probe.targetSnapshot)
   for (const mutation of probe.strictReplay.targetMutations || []) {
     const request = probe.strictReplay.transport.requests.find(row => row.id === mutation.sourceRequestId)

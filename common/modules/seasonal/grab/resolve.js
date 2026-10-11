@@ -7,7 +7,7 @@ import { extrasParentTitles, extrasKindFromTitles, releaseMatchesExtrasKind, rel
 import { mapEpisode, findSourceMappingTo } from './relations.js'
 import { allowedSearchEpisodes, installmentAbsoluteRange, isMultiEpisode } from './episodeMapping.js'
 import { parseEpisodeField, episodeFieldCoversTarget, seadexAllowsMissingEpisode } from './episodeField.js'
-import { prequelNumberingContinues } from './aliasOwnership.js'
+import { ownerNumberingRunsOn, prequelNumberingContinues } from './aliasOwnership.js'
 
 /**
  * Season the release states in a way an alias cannot withdraw, or null.
@@ -699,14 +699,17 @@ function namedRelatedSibling (releaseTitle, target) {
  * fold identity; a longer target alias is the positive fact that resolves the ambiguity.
  * A related entry with fewer episodes than the release states cannot be what it names, except
  * a direct serial prequel whose numbering may carry on into the target (`Show - 15` after a
- * 13-episode first season, inside the target's own count, may be the target's episode 2).
+ * 13-episode first season, inside the target's own count, may be the target's episode 2), and
+ * a serial work whose own numbering may run on into its own sequel (`Show - 26` after a
+ * 25-episode remake is that remake's second season: `ownerNumberingRunsOn`).
  */
 function releaseOnlyNamesSharedRelatedAlias (releaseTitle, target, episode = null) {
   const relationKeys = new Set()
   const statedSeason = seasonTokenFromReleaseTitle(releaseTitle)
   for (const relation of Array.isArray(target?.relatedTitles) ? target.relatedTitles : []) {
     if (Number(relation?.episodes) > 0 && Number.isFinite(episode) && episode > Number(relation.episodes) &&
-        !prequelNumberingContinues(target, relation, episode, Number.isFinite(statedSeason) ? statedSeason : null)) continue
+        !prequelNumberingContinues(target, relation, episode, Number.isFinite(statedSeason) ? statedSeason : null) &&
+        !ownerNumberingRunsOn(target, relation, episode)) continue
     for (const title of Array.isArray(relation?.titles) ? relation.titles : []) {
       const key = foldAlnum(title)
       if (key.length >= 6) relationKeys.add(key)

@@ -12972,7 +12972,8 @@ ok('corpus-wide alias owners need a distinguishing fact or an exact source id', 
     titles: ['Hunter x Hunter'],
     rawSearchTitles: ['Hunter x Hunter']
   }
-  const owner = (id, episodes, year) => ({ key: 'hunterxhunter|1|1', id, episodes, year, format: 'TV', spellings: ['0'] })
+  // Ledger rows as listAliasOwnershipIndex builds them: each series' numbering ends at its own count.
+  const owner = (id, episodes, year) => ({ key: 'hunterxhunter|1|1', id, episodes, year, format: 'TV', spellings: ['0'], reach: episodes, chain: [] })
   const original = tgt({ ...shared, anilistId: 136, year: 1999, aliasOwners: [owner(11061, 148, 2011)] })
   const remake = tgt({ ...shared, anilistId: 11061, year: 2011, aliasOwners: [owner(136, 62, 1999)] })
   const yearless = { title: '[Group] Hunter x Hunter S01E01 [1080p]' }
@@ -12991,6 +12992,10 @@ ok('corpus-wide alias owners need a distinguishing fact or an exact source id', 
     { ...original, aliasOwners: [owner(11061, 148, 1999)] }).verdict, 'ambiguous', 'two owners of one name in one year')
   assert.equal(verifyBenchmarkCandidate({ title: '[Group] Hunter x Hunter - 120 [1080p]' },
     { ...remake, nextEpisode: 120, episodes: 148 }).verdict, 'verified', 'an episode the other owner cannot hold')
+  const { reach, chain, ...unknownEnd } = owner(136, 62, 1999)
+  assert.equal(verifyBenchmarkCandidate({ title: '[Group] Hunter x Hunter - 120 [1080p]' },
+    { ...remake, nextEpisode: 120, episodes: 148, aliasOwners: [unknownEnd] }).verdict, 'ambiguous',
+    'a series whose sequel chain the ledger does not show may number on past its count')
   for (const title of [
     '[Group 1999] Hunter x Hunter S01E01 [1080p]',
     '[Group] Hunter x Hunter S01E01 [BDRip 1999]',
@@ -13087,6 +13092,19 @@ await okAsync('a shared relation alias cannot certify a sibling as this target',
     await resolveReleaseToTarget(await parseReleaseTitle(beyondOwn), { ...continuing, nextEpisode: 11, absoluteEpisode: 13 }, { host: 'nyaa', releaseTitle: beyondOwn }),
     { ok: false, reason: 'shared_relation_alias' }
   )
+  // A serial remake or homonym shorter than the number may number on into a sequel of its own
+  // (`- 05` after its 2 episodes is its second season's 3rd): it keeps sharing the name until
+  // the ledger shows where its numbering ends.
+  const remake = { ...shortSibling, relatedTitles: [{ ...target.relatedTitles[0], relationType: 'ALTERNATIVE', format: 'TV', episodes: 2 }] }
+  assert.deepEqual(
+    await resolveReleaseToTarget(await parseReleaseTitle(laterTitle), remake, { host: 'nyaa', releaseTitle: laterTitle }),
+    { ok: false, reason: 'shared_relation_alias' }
+  )
+  for (const [reach, shared] of [[2, false], [14, true]]) {
+    const known = { ...remake, aliasOwners: [{ key: 'targetshow|1|1', id: 9200, episodes: 2, format: 'TV', spellings: ['0'], reach, chain: reach > 2 ? [9300] : [] }] }
+    const result = await resolveReleaseToTarget(await parseReleaseTitle(laterTitle), known, { host: 'nyaa', releaseTitle: laterTitle })
+    assert.equal(result.reason === 'shared_relation_alias', shared, `remake numbering reaching ${reach}`)
+  }
 
   const hash = 'e'.repeat(40)
   const candidate = { title: headTitle, infoHash: hash }

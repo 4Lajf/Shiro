@@ -164,7 +164,8 @@ export async function replayRoster (argv, options = {}) {
       // A snapshot from another target builder carries other evidence (`collidedAliasKeys`
       // before `aliasOwners`, absolute numbers built without own-count renumbering); this
       // verifier would read it as a target with no ownership facts. A workspace older than the
-      // constant replays the snapshots of its own era unchecked.
+      // constant replays the snapshots of its own era unchecked. This is a measurement replay;
+      // independent-label checks follow the label-replay policy in benchmark-stages.mjs.
       if (BENCHMARK_TARGET_BUILDER_VERSION && probe.targetSnapshot?.builderVersion !== BENCHMARK_TARGET_BUILDER_VERSION) throw new Error('target_snapshot_builder_version_mismatch')
       const target = structuredClone(probe.targetSnapshot)
       for (const mutation of probe.strictReplay.targetMutations || []) {

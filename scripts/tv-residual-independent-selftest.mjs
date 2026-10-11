@@ -26,6 +26,8 @@ for (const label of labels.rows) {
   const reference = JSON.parse(saved.catalogReference.json)
   assert.equal(reference.info_hash.toLowerCase(), label.hash)
   assert.equal(reference.anidb_aid, label.aid)
+  // An ownership-free replay of an older snapshot is allowed here: this is an independent-label
+  // check (label-replay policy in scripts/benchmark-stages.mjs replayTargetSnapshot).
   const target = structuredClone(probe.targetSnapshot)
   for (const mutation of probe.strictReplay.targetMutations || []) {
     const request = probe.strictReplay.transport.requests.find(row => row.id === mutation.sourceRequestId)
