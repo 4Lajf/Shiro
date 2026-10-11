@@ -8,12 +8,17 @@
 // punctuation run read before trailing qualifiers, letters of every script, and the doubts that
 // do not depend on how complete the ledger is (unqualified head, name qualifier, related
 // bracket, pack beyond the own count).
+// Review round 2 (strict-title-v25 / strict-file-v32 / audit-target-v17): a mixed-script title
+// answers to its Latin projection (ledger rows and strength), a direct serial prequel's
+// numbering carried on into the target keeps it an owner, a part's own season-continuous
+// number is not the next part's, the runtime proof carries the ledger rows, and the app's
+// list query selects every field the ledger reads.
 //   node --experimental-default-type=module common/modules/seasonal/grab/aliasOwnership.selftest.mjs
 import assert from 'node:assert/strict'
 import fs from 'node:fs'
-import { aliasOwnershipIndex, aliasOwnersFor, canonicalTitle, competingOwners, listAliasOwnershipIndex, ownershipKey, releaseTitlePrefix } from './aliasOwnership.js'
+import { aliasOwnershipIndex, aliasOwnersFor, canonicalTitle, competingOwners, latinProjection, listAliasOwnershipIndex, ownershipKey, prequelNumberingContinues, releaseTitlePrefix } from './aliasOwnership.js'
 import { verifyBenchmarkCandidate, verifyBenchmarkTorrentManifest } from './benchmarkVerifier.js'
-import { seasonalManifestDeliverySelection } from './deliveryPlan.js'
+import { normalizeSeasonalRuntimeProof, seasonalManifestDeliverySelection, seasonalRuntimeProofForCandidate } from './deliveryPlan.js'
 
 const hash = '0123456789abcdef0123456789abcdef01234567'
 const key = (title) => ownershipKey(canonicalTitle(title))
@@ -381,6 +386,140 @@ const line = (title, target = tv) => verifyBenchmarkCandidate({ title, infoHash:
     ['[Grp] Example Saga [Other Work] - 03.mkv', bare]
   ]) assert.notEqual(line(name, target).verdict, 'verified', `${name} beside ${target.relatedTitles.map((r) => r.titles[0]).join('|') || 'no relation'}`)
 }
+// ---- review round 2 (strict-title-v25 / strict-file-v32 / audit-target-v17) -------------------------
+{
+  // A mixed-script title is matched by its Latin letters alone, so it answers to that
+  // projection too: the ledger rows of the projected name compete for the line.
+  assert.equal(latinProjection('Starfall Δ'), 'Starfall')
+  assert.equal(latinProjection('Pokémon Saga'), null, 'accented Latin is Latin')
+  assert.equal(latinProjection('Example Saga: ไทย'), 'Example Saga:', 'combining marks of another script go too')
+  const ledger = aliasOwnershipIndex([
+    { id: 30, format: 'TV', episodes: 36, title: { romaji: 'Starfall' }, synonyms: [] },
+    { id: 31, format: 'TV', episodes: 100, title: { romaji: 'Example Saga' }, synonyms: [] },
+    { id: 32, format: 'TV', episodes: 26, title: { romaji: 'Starfall Δ' }, synonyms: ['Starfall Delta'] },
+    { id: 33, format: 'TV', episodes: 97, title: { romaji: 'Example Saga Ω' }, synonyms: ['Example Saga Omega'] }
+  ])
+  assert.deepEqual(aliasOwnersFor(32, ['Starfall Δ', 'Starfall Delta'], ledger).map((owner) => owner.id), [30],
+    'the projected base attaches the work owning it')
+  assert.deepEqual(aliasOwnersFor(30, ['Starfall'], ledger).map((owner) => owner.id), [],
+    'a Latin title does not attach works that answer to it only through dropped letters')
+  // A weak projection (one short word) is no identity at all, whatever the ledger holds.
+  const delta = { ...tv, anilistId: 32, nextEpisode: 5, episodes: 26, rawSearchTitles: ['Starfall Δ', 'Starfall Delta'], titles: ['Starfall Δ', 'Starfall Delta'] }
+  for (const aliasOwners of [[], aliasOwnersFor(32, delta.rawSearchTitles, ledger)]) {
+    assert.notEqual(line('[Grp] Starfall - 05 [BD 1080p].mkv', { ...delta, aliasOwners }).verdict, 'verified', `weak projection, ledger ${aliasOwners.length}`)
+    assert.equal(line('[Grp] Starfall Delta - 05 [BD 1080p].mkv', { ...delta, aliasOwners }).verdict, 'verified', `full name, ledger ${aliasOwners.length}`)
+  }
+  // ...unless another, all-Latin title of the target spells the same name.
+  assert.equal(line('[Grp] Starfall - 05.mkv', { ...delta, rawSearchTitles: ['Starfall Δ', 'Starfall'], titles: ['Starfall Δ', 'Starfall'] }).verdict, 'verified')
+  // A strong projection is identity, and the work owning the projected name competes.
+  const omega = { ...tv, anilistId: 33, nextEpisode: 5, episodes: 97, rawSearchTitles: ['Example Saga Ω', 'Example Saga Omega'], titles: ['Example Saga Ω', 'Example Saga Omega'] }
+  omega.aliasOwners = aliasOwnersFor(33, omega.rawSearchTitles, ledger)
+  for (const episode of [5, 60]) {
+    const result = line(`[Grp] Example Saga - ${episode}.mkv`, { ...omega, nextEpisode: episode })
+    assert.equal(result.verdict, 'ambiguous', `episode ${episode}`)
+    assert.ok(result.uncertainties.includes('unproven_alias_ownership'), `episode ${episode}`)
+  }
+  assert.equal(line('[Grp] Example Saga Omega - 05.mkv', omega).verdict, 'verified')
+}
+{
+  // A direct serial prequel's numbering may carry on into the target: `Show - 15` after its
+  // 12 episodes is the 24-episode sequel's episode 3 to a continuous group, its 15 to a local
+  // one. The prequel stays an owner until a number past the target's own count settles it.
+  const prequel = { id: 41, relationType: 'PREQUEL', format: 'TV', episodes: 12, titles: ['Example Saga'] }
+  const sequel = { ...tv, anilistId: 42, seasonHint: 2, nextEpisode: 15, episodes: 24, latestAired: 24,
+    rawSearchTitles: ['Example Saga 2nd Season', 'Example Saga'], titles: ['Example Saga 2nd Season', 'Example Saga'], relatedTitles: [prequel] }
+  assert.equal(prequelNumberingContinues(sequel, prequel, 15), true)
+  assert.equal(prequelNumberingContinues(sequel, prequel, 12), false, 'the prequel holds 12 itself')
+  assert.equal(prequelNumberingContinues(sequel, prequel, 25), false, 'past the target own count only the continuous reading is left')
+  assert.equal(prequelNumberingContinues({ ...sequel, episodes: undefined }, prequel, 40), true, 'a target of unknown length leaves it open')
+  assert.equal(prequelNumberingContinues(sequel, { ...prequel, relationType: 'SIDE_STORY' }, 15), false, 'only a direct prequel numbers on into the target')
+  assert.equal(prequelNumberingContinues(sequel, { ...prequel, format: 'OVA' }, 15), false, 'only a serial prequel')
+  assert.equal(prequelNumberingContinues(sequel, prequel, 15, 2), false, 'a stated season the prequel is not numbers within that season')
+  assert.equal(prequelNumberingContinues(sequel, prequel, 15, 1), true, 'the prequel own season keeps the doubt')
+  assert.equal(prequelNumberingContinues(sequel, { ...prequel, titles: ['Example Saga Season 3'] }, 15, 3), true,
+    'a season split into parts numbers on from its first part')
+  const k = 'examplesaga|1|1'
+  assert.deepEqual(competingOwners(sequel, k, { episode: 15 }), [41])
+  assert.deepEqual(competingOwners(sequel, k, { episode: 25 }), [])
+  assert.deepEqual(competingOwners({ ...sequel, relatedTitles: [{ ...prequel, relationType: 'SIDE_STORY' }] }, k, { episode: 15 }), [],
+    'a side story too short for the number is still set aside')
+  const continued = line('[Grp] Example Saga - 15 [1080p].mkv', sequel)
+  assert.equal(continued.verdict, 'ambiguous')
+  assert.ok(continued.uncertainties.includes('unproven_alias_ownership'))
+  assert.equal(line('[Grp] Example Saga 2nd Season - 15 [1080p].mkv', sequel).verdict, 'verified', 'the sequel own name settles it')
+  assert.equal(line('[Grp] Example Saga S2 - 15 [1080p].mkv', sequel).verdict, 'verified', 'so does its season')
+  // The continuous number past the target's own count is the target's: nothing else holds it.
+  const late = { ...sequel, nextEpisode: 13, absoluteEpisode: 25, episodes: 24 }
+  assert.equal(line('[Grp] Example Saga - 25 [1080p].mkv', late).verdict, 'verified')
+}
+{
+  // `S3 - 13` is Part 2's first episode after a 12-episode Part 1 (its own season-continuous
+  // number), not the next part's: the next-part rule fires only past the target itself.
+  const sequelPart = { id: 52, relationType: 'SEQUEL', format: 'TV', episodes: 16, titles: ['Other Arc'] }
+  const part2 = { ...tv, anilistId: 51, seasonHint: 3, nextEpisode: 1, episodes: 10, latestAired: 10, mappedEpisode: 13, absoluteEpisode: 50,
+    rawSearchTitles: ['Example Saga Season 3 Part 2'], titles: ['Example Saga Season 3 Part 2'], relatedTitles: [sequelPart] }
+  for (const name of ['[Grp] Example Saga S3 - 13 [1080p].mkv', '[Grp] Example Saga S03E13 [1080p].mkv']) {
+    assert.equal(line(name, part2).verdict, 'verified', name)
+  }
+  assert.equal(line('[Grp] Example Saga S3 - 14 [1080p].mkv', part2).verdict, 'contradicted', 'another number of the season is another episode')
+  // Past a part's own count, a stated season's number still continues into its sequel part
+  // when it is not the target's own season-continuous number (a franchise absolute is not).
+  const part1 = { ...tv, anilistId: 53, seasonHint: 2, nextEpisode: 8, episodes: 12, latestAired: 12, mappedEpisode: 8, absoluteEpisode: 20,
+    rawSearchTitles: ['Example Saga Season 2'], titles: ['Example Saga Season 2'], relatedTitles: [{ ...sequelPart, episodes: 12 }] }
+  const next = line('[Grp] Example Saga S2 - 20 [1080p].mkv', part1)
+  assert.equal(next.verdict, 'contradicted')
+  assert.ok(next.conflicts.includes('wrong_episode'))
+}
+{
+  // The runtime proof the WebTorrent window verifies with carries the ledger rows, so the
+  // renderer and the worker reach one verdict on an ownership-ambiguous torrent.
+  const target = { ...tv, nextEpisode: 3, aliasOwners: [{ key: 'examplesaga|1|1', id: 9, episodes: 62, year: 1999, format: 'TV', spellings: ['0'] }] }
+  const candidate = { title: '[Grp] Example Saga - 03 [1080p].mkv', infoHash: hash }
+  const files = { infoHash: hash, name: candidate.title, files: [{ path: candidate.title, length: 400e6 }] }
+  const renderer = verifyBenchmarkTorrentManifest(candidate, target, files)
+  assert.equal(renderer.verdict, 'ambiguous')
+  const proof = seasonalRuntimeProofForCandidate(target, candidate)
+  assert.deepEqual(proof.target.aliasOwners, target.aliasOwners)
+  const crossed = normalizeSeasonalRuntimeProof(JSON.parse(JSON.stringify(proof)), target)
+  for (const runtimeTarget of [proof.target, crossed.target]) {
+    const runtime = verifyBenchmarkTorrentManifest(proof.candidate, runtimeTarget, files)
+    assert.equal(runtime.verdict, renderer.verdict)
+    assert.deepEqual(runtime.uncertainties, renderer.uncertainties)
+  }
+  // Malformed rows are dropped; a target without a ledger keeps none.
+  const noisy = seasonalRuntimeProofForCandidate({ ...target, aliasOwners: [...target.aliasOwners, { key: 'nobar', id: 4 }, { key: 'a|1|1', id: -1 }, null] }, candidate)
+  assert.deepEqual(noisy.target.aliasOwners, target.aliasOwners)
+  assert.ok(!('aliasOwners' in seasonalRuntimeProofForCandidate(tv, candidate).target))
+}
+{
+  // The app's ledger is built from the bulk list payload (`queryListObjects`); every field
+  // the ledger reads must be in that query, or the app's ledger is not the benchmark's.
+  const source = fs.readFileSync(new URL('../../providers/anilist/anilist.js', import.meta.url), 'utf8')
+  const query = /const queryListObjects = \/\* js \*\/`([\s\S]*?)`/.exec(source)[1]
+  // Top-level fields: the depth-0 names of the selection set.
+  const topLevel = new Set()
+  let depth = 0
+  for (const token of query.match(/[{}]|[A-Za-z_]\w*(?:\([^)]*\))?/g)) {
+    if (token === '{') depth++
+    else if (token === '}') depth--
+    else if (depth === 0) topLevel.add(token.replace(/\(.*$/, ''))
+  }
+  const fullMedia = (id, romaji, synonyms, relationNode = null) => ({ id, format: 'TV', episodes: 12, seasonYear: 2011, startDate: { year: 2011 },
+    title: { romaji, english: null, userPreferred: romaji }, synonyms,
+    relations: { edges: relationNode ? [{ relationType: 'PREQUEL', node: relationNode }] : [] } })
+  const library = [
+    fullMedia(61, 'Example Saga', ['Saga of Examples']),
+    fullMedia(62, 'Example Saga 2nd Season', ['Saga of Examples 2'],
+      { id: 61, type: 'ANIME', format: 'TV', episodes: 12, startDate: { year: 2011 }, title: { romaji: 'Example Saga' }, synonyms: ['Saga of Examples'] }),
+    fullMedia(63, 'Other Story', ['Example Saga'])
+  ]
+  const asListed = library.map((media) => Object.fromEntries(Object.entries(media).filter(([field]) => topLevel.has(field))))
+  const flat = (index) => JSON.stringify([...index].sort(([a], [b]) => a.localeCompare(b)))
+  assert.ok(topLevel.has('synonyms'), 'the list query selects synonyms')
+  assert.ok(!topLevel.has('romaji'), 'nested fields are not top-level')
+  assert.equal(flat(listAliasOwnershipIndex(asListed)), flat(listAliasOwnershipIndex(library)),
+    'the ledger over the list payload equals the ledger over full media')
+}
 {
   // One ledger definition in every builder: the app's work queue, the benchmark probe and the
   // report's replay all call `listAliasOwnershipIndex` over AniList media and nothing else, so
@@ -399,4 +538,4 @@ const line = (title, target = tv) => verifyBenchmarkCandidate({ title, infoHash:
   assert.equal(listAliasOwnershipIndex.length, 1, 'the list ledger takes the media and nothing else')
 }
 
-console.log('alias ownership selftests passed: canonical names, line prefix, ledger, owners, verifier rules, manifests, one-video selection, review round 1')
+console.log('alias ownership selftests passed: canonical names, line prefix, ledger, owners, verifier rules, manifests, one-video selection, review rounds 1-2')

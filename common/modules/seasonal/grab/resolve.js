@@ -7,6 +7,7 @@ import { extrasParentTitles, extrasKindFromTitles, releaseMatchesExtrasKind, rel
 import { mapEpisode, findSourceMappingTo } from './relations.js'
 import { allowedSearchEpisodes, installmentAbsoluteRange, isMultiEpisode } from './episodeMapping.js'
 import { parseEpisodeField, episodeFieldCoversTarget, seadexAllowsMissingEpisode } from './episodeField.js'
+import { prequelNumberingContinues } from './aliasOwnership.js'
 
 /**
  * Season the release states in a way an alias cannot withdraw, or null.
@@ -696,12 +697,16 @@ function namedRelatedSibling (releaseTitle, target) {
  * title is indeterminate: it might be the target or the related entry. Accept it only when the
  * release also literally names an alias unique to this target. This is intentionally exact
  * fold identity; a longer target alias is the positive fact that resolves the ambiguity.
- * A related entry with fewer episodes than the release states cannot be what it names.
+ * A related entry with fewer episodes than the release states cannot be what it names, except
+ * a direct serial prequel whose numbering may carry on into the target (`Show - 15` after a
+ * 13-episode first season, inside the target's own count, may be the target's episode 2).
  */
 function releaseOnlyNamesSharedRelatedAlias (releaseTitle, target, episode = null) {
   const relationKeys = new Set()
+  const statedSeason = seasonTokenFromReleaseTitle(releaseTitle)
   for (const relation of Array.isArray(target?.relatedTitles) ? target.relatedTitles : []) {
-    if (Number(relation?.episodes) > 0 && Number.isFinite(episode) && episode > Number(relation.episodes)) continue
+    if (Number(relation?.episodes) > 0 && Number.isFinite(episode) && episode > Number(relation.episodes) &&
+        !prequelNumberingContinues(target, relation, episode, Number.isFinite(statedSeason) ? statedSeason : null)) continue
     for (const title of Array.isArray(relation?.titles) ? relation.titles : []) {
       const key = foldAlnum(title)
       if (key.length >= 6) relationKeys.add(key)

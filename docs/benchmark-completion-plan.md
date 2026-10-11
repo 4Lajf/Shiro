@@ -216,8 +216,21 @@ from the alias-ownership ledger the target carries as `aliasOwners`
 builder uses that one definition: the AniList titles and synonyms of every
 entry, plus those of every direct ANIME relation node the entries carry, and no
 ani.zip titles. The app builds it over the user's whole list, whatever each
-entry's status (`getListLedgerMedia`); the benchmark probe and the report's
-replay build it over the frozen library. A user's list is usually narrower
+entry's status (`getListLedgerMedia`), from the bulk list query
+(`queryListObjects`), which selects every entry's synonyms for it (a selftest
+builds the ledger from that query's fields and compares it with the ledger over
+full media); the benchmark probe and the report's replay build it over the
+frozen library. An account signed in through MyAnimeList has no AniList-shaped
+list payload, so its ledger is empty and only the ledger-independent doubts
+below apply. A title mixing scripts also answers to its Latin projection
+(`latinProjection`): the identity fold drops other scripts' letters, so
+`Macross Δ` meets a line as `Macross`, the target carries the ledger rows of
+the projected name, and a projection that is not a strong name on its own (and
+no all-Latin title of the target spells) proves nothing. A direct serial
+prequel shorter than a stated number still owns it while the number may be its
+numbering carried on into the target (`prequelNumberingContinues`: `Show - 15`
+after 13 episodes is the sequel's episode 2 to a continuous group); only a
+number past the target's own count settles that. A user's list is usually narrower
 than the corpus, so the ledger can miss a work the user does not list and the
 relations do not reach. The verifier therefore never reads an empty owner set
 as proof on its own: a line naming only a head the target answers to through a

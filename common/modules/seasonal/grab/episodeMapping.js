@@ -658,6 +658,42 @@ export function ownEpisodeRenumbering (number, episode, media) {
 }
 
 /**
+ * The episode facts a target carries for `episode` of `media`: its season hint, absolute,
+ * season-mapped and prior absolute numbers. One derivation serves the AutoGrab queue and the
+ * modal search, so the two never resolve the same episode differently: the TVDB season goes
+ * through `resolveSeasonHint` (title seasons and a contradicting sequel outrank it) and every
+ * ani.zip renumbering through `ownEpisodeRenumbering`.
+ *
+ * @param {any} media
+ * @param {any} mappings ani.zip mappings, or null
+ * @param {number} episode
+ * @param {{ titles?: string[], priorPartEpisodes?: number | null, priorChainComplete?: boolean, seasonHint?: number | null }} [opts]
+ *   `seasonHint` is the fallback when this episode's own mapping yields none (the queue's
+ *   hint for the entry's first queued episode).
+ * @returns {{ seasonHint: number | null, absoluteEpisode: number | null, mappedEpisode: number | null, absoluteEpisodePrior: number | null }}
+ */
+export function targetEpisodeFacts (media, mappings, episode, opts = {}) {
+  const seasonHint = resolveSeasonHint(media, mappings, episode) ?? opts.seasonHint ?? null
+  const absoluteEpisode = ownEpisodeRenumbering(resolveAbsoluteEpisodeForTarget({
+    mappings,
+    episode,
+    titles: opts.titles || [],
+    format: media?.format,
+    episodes: media?.episodes,
+    priorPartEpisodes: opts.priorPartEpisodes ?? null,
+    priorChainComplete: !!opts.priorChainComplete,
+    // The same hint the target will carry, so the offset and the season gate that consumes
+    // it cannot disagree about which season this is.
+    seasonHint
+  }), episode, media)
+  const mappedEpisode = ownEpisodeRenumbering(mappedEpisodeFromMappings(mappings, episode), episode, media)
+  const absoluteEpisodePrior = episode > 1
+    ? ownEpisodeRenumbering(absoluteFromMappings(mappings, episode - 1), episode - 1, media)
+    : null
+  return { seasonHint, absoluteEpisode, mappedEpisode, absoluteEpisodePrior }
+}
+
+/**
  * Season number hint from mappings for a season-relative episode, or null.
  * Prefers the requested episode's seasonNumber (Part 2 / cour media often restart
  * at ep 1 with season 2) before falling back to episode 1.

@@ -8,16 +8,13 @@ import { isAiringOrJustFinished, airingWindowState, episodeAiredAt } from './air
 import { collectTitleSources, expandTitleVariants, titlesFromAniMappings, localeTitleKeys, nativeTitlesFor } from './titleNormalize.js'
 import { shouldSearchUntagged } from './showAliases.js'
 import {
-  absoluteFromMappings,
   extrasParentMedia,
-  mappedEpisodeFromMappings,
-  ownEpisodeRenumbering,
   pickEpisodeRules,
   priorPartOffset,
-  resolveAbsoluteEpisodeForTarget,
   resolveExtrasParentSeasonHint,
   resolveSeasonHint,
-  resolveTvSlotEpisodeForTarget
+  resolveTvSlotEpisodeForTarget,
+  targetEpisodeFacts
 } from './episodeMapping.js'
 import { oversizeIdentityFromMedia } from './pick.js'
 import { aliasOwnersFor, listAliasOwnershipIndex } from './aliasOwnership.js'
@@ -225,38 +222,28 @@ export async function buildGrabWorkQueue (opts = {}) {
     const oversizeIdentity = oversizeIdentityFromMedia(media, mappings)
 
     for (const nextEpisode of episodes) {
-      const mappedEpisode = ownEpisodeRenumbering(mappedEpisodeFromMappings(mappings, nextEpisode), nextEpisode, media)
       const mediaTitles = [
         media.title?.romaji,
         media.title?.english,
         media.title?.userPreferred,
         ...(media.synonyms || [])
       ].filter(Boolean)
-      const epSeasonHint = resolveSeasonHint(media, mappings, nextEpisode)
       const { priorPartEpisodes, priorChainComplete } = priorPartOffset(media, {
         resolveMedia,
         titles: mediaTitles
       })
-      const absoluteEpisode = ownEpisodeRenumbering(resolveAbsoluteEpisodeForTarget({
-        mappings,
-        episode: nextEpisode,
+      // The modal search derives the same facts with the same helper (torrentSearch.js).
+      const { seasonHint: epSeasonHint, absoluteEpisode, mappedEpisode, absoluteEpisodePrior } = targetEpisodeFacts(media, mappings, nextEpisode, {
         titles: mediaTitles,
-        format: media.format,
-        episodes: media.episodes,
         priorPartEpisodes,
         priorChainComplete,
-        // The same hint the target will carry, so the offset and the season gate that
-        // consumes it cannot disagree about which season this is.
-        seasonHint: epSeasonHint ?? seasonHint
-      }), nextEpisode, media)
+        seasonHint
+      })
       const tvSlotEpisode = resolveTvSlotEpisodeForTarget({
         titles: mediaTitles,
         format: media.format,
         episodes: media.episodes
       })
-      const absoluteEpisodePrior = nextEpisode > 1
-        ? ownEpisodeRenumbering(absoluteFromMappings(mappings, nextEpisode - 1), nextEpisode - 1, media)
-        : null
       const anidbAid = mappings?.mappings?.anidb_id != null ? Number(mappings.mappings.anidb_id) : undefined
       const anidbEid = anidbEidFromMappings(mappings, nextEpisode) ?? undefined
 
@@ -297,7 +284,7 @@ export async function buildGrabWorkQueue (opts = {}) {
         absoluteEpisode: absoluteEpisode ?? undefined,
         absoluteEpisodePrior: absoluteEpisodePrior ?? undefined,
         tvSlotEpisode: tvSlotEpisode ?? undefined,
-        seasonHint: epSeasonHint ?? seasonHint ?? undefined,
+        seasonHint: epSeasonHint ?? undefined,
         extrasParentSeasonHint: extrasParentSeasonHint ?? undefined,
         anidbAid: Number.isFinite(anidbAid) ? anidbAid : undefined,
         anidbEid: anidbEid != null ? anidbEid : undefined,

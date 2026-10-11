@@ -187,6 +187,35 @@ function normalizedRuntimeProofRelatedTitles (value) {
   return out
 }
 
+const RUNTIME_PROOF_ALIAS_OWNER_LIMIT = 256
+
+/**
+ * The target's alias-ownership ledger rows (`aliasOwners`) for the runtime-proof snapshot.
+ * The renderer judges a manifest with them, so the worker's file oracle must too: without
+ * them a name another work answers to would verify there while it stays unproven here.
+ * Only the fields `competingOwners` reads survive; malformed rows are dropped.
+ */
+function runtimeProofAliasOwners (value) {
+  if (!Array.isArray(value)) return []
+  const out = []
+  for (const raw of value) {
+    const key = runtimeProofString(raw?.key, 300)
+    const id = Number(raw?.id)
+    if (!/^[^|]+\|\d{1,2}\|\d{1,2}$/.test(key) || !Number.isSafeInteger(id) || id <= 0) continue
+    const episodes = runtimeProofNumber(raw?.episodes, 1)
+    const year = runtimeProofNumber(raw?.year, 1900)
+    const format = runtimeProofString(raw?.format, 40).toUpperCase()
+    const spellings = runtimeProofStrings(raw?.spellings, 8).filter((spelling) => /^\d{1,2}f?$/.test(spelling))
+    out.push({ key, id,
+      episodes: Number.isInteger(episodes) && episodes <= 100000 ? episodes : null,
+      year: Number.isInteger(year) && year <= 2200 ? year : null,
+      format: ['TV', 'TV_SHORT', 'MOVIE', 'SPECIAL', 'OVA', 'ONA', 'MUSIC'].includes(format) ? format : null,
+      spellings: spellings.length ? spellings : ['0'] })
+    if (out.length >= RUNTIME_PROOF_ALIAS_OWNER_LIMIT) break
+  }
+  return out
+}
+
 /**
  * Freeze the small evidence surface the runtime file oracle needs.  A target lives in the
  * renderer, while WebTorrent lives in another window and can outlast a search turn; carrying
@@ -213,6 +242,7 @@ export function seasonalRuntimeProofForCandidate (target, candidate) {
     rawSearchTitles: runtimeProofStrings(target?.rawSearchTitles),
     nativeTitles: runtimeProofStrings(target?.nativeTitles),
     relatedTitles: runtimeProofRelatedTitles(target?.relatedTitles),
+    ...(Array.isArray(target?.aliasOwners) ? { aliasOwners: runtimeProofAliasOwners(target.aliasOwners) } : {}),
     ...(runtimeProofString(target?.format, 40) ? { format: runtimeProofString(target.format, 40).toUpperCase() } : {}),
     ...([['episodes', 0], ['latestAired', 0], ['seasonHint', 1], ['extrasParentSeasonHint', 1], ['mappedEpisode', 1], ['absoluteEpisode', 1], ['tvSlotEpisode', 1], ['year', 0], ['partHint', 1], ['episodeOffset', -1000000]]
       .flatMap(([key, min]) => {

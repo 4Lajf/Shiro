@@ -13068,6 +13068,25 @@ await okAsync('a shared relation alias cannot certify a sibling as this target',
       { host: 'nyaa', releaseTitle: laterTitle }),
     { ok: false, reason: 'shared_relation_alias' }
   )
+  // A direct serial PREQUEL shorter than the number still shares it while the number may be
+  // its numbering carried on into this target (`- 05` after 2 episodes is this entry's 3rd to
+  // a continuous group); a number past the target's own count leaves no local reading.
+  const continuing = { ...shortSibling, relatedTitles: [{ ...target.relatedTitles[0], relationType: 'PREQUEL', format: 'TV', episodes: 2 }] }
+  assert.deepEqual(
+    await resolveReleaseToTarget(await parseReleaseTitle(laterTitle), continuing, { host: 'nyaa', releaseTitle: laterTitle }),
+    { ok: false, reason: 'shared_relation_alias' }
+  )
+  const seasonStated = '[Group] Target Show S02E05 [1080p]'
+  assert.notDeepEqual(
+    await resolveReleaseToTarget(await parseReleaseTitle(seasonStated), continuing, { host: 'nyaa', releaseTitle: seasonStated }),
+    { ok: false, reason: 'shared_relation_alias' },
+    'a stated season the prequel is not numbers within that season'
+  )
+  const beyondOwn = '[Group] Target Show - 13 [1080p]'
+  assert.notDeepEqual(
+    await resolveReleaseToTarget(await parseReleaseTitle(beyondOwn), { ...continuing, nextEpisode: 11, absoluteEpisode: 13 }, { host: 'nyaa', releaseTitle: beyondOwn }),
+    { ok: false, reason: 'shared_relation_alias' }
+  )
 
   const hash = 'e'.repeat(40)
   const candidate = { title: headTitle, infoHash: hash }

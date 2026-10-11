@@ -11,17 +11,19 @@ const unique = values => [...new Set(values.filter(Boolean))]
 
 function unresolvedMechanism (cases, delivery) {
   const warnings = unique(cases.flatMap(item => item.uncertainties || []))
-  if (warnings.some(reason => /missing_release_season|season_for_unsuffixed_target|part_restart_episode/.test(reason))) return {
+  // The verifier's identity doubts since strict-title-v23: season / part numbering (incl. a
+  // pack numbered past the entry's own count, and the path's season context), and the name a
+  // line states being one another work answers to too (alias ownership, an unqualified
+  // franchise head, a name qualifier, a bracket naming a related work). The retired names
+  // (missing release season, bracketed title identity, work / path context identity) are no
+  // family any more: the verifier no longer emits them.
+  if (warnings.some(reason => /season_for_unsuffixed_target|part_restart_episode|pack_beyond_own_count|path_season_context/.test(reason))) return {
     unresolvedFamily: 'season_or_part_mapping_not_proven',
     nextAction: 'Compare the named release and selected parent/basename season or part with retained prequel/sequel relations; establish an independent local-versus-absolute episode index or retain the hash-bound catalog dependency.'
   }
-  if (warnings.some(reason => /bracketed_title_identity/.test(reason))) return {
+  if (warnings.some(reason => /unproven_(?:alias_ownership|unqualified_head|title_qualifier|related_bracket)/.test(reason))) return {
     unresolvedFamily: 'bracket_or_alias_identity_not_proven',
-    nextAction: 'Compare the exact listing title, immutable root and selected basename against target aliases and related-work qualifiers; add a grammar fixture only after an independent expected work and index are established.'
-  }
-  if (warnings.some(reason => /work_context_identity|path_context_identity/.test(reason))) return {
-    unresolvedFamily: 'folder_or_basename_work_identity_not_proven',
-    nextAction: 'Resolve the selected root/basename work assignment against native aliases and related works; obtain a hash-bound work reference if generic filenames do not establish identity.'
+    nextAction: 'Compare the exact listing title, immutable root and selected basename against target aliases, the alias-ownership ledger and related-work qualifiers; a hash-bound catalog reference settles the work, otherwise add a grammar fixture only after an independent expected work and index are established.'
   }
   if (warnings.some(reason => /delivery_selected_no_files/.test(reason))) return {
     unresolvedFamily: 'requested_episode_has_no_selected_file',
@@ -54,7 +56,7 @@ export function classifyRemediationEvidence (row) {
     nextAction: 'Capture immutable torrent metadata for the named candidate hashes, then rerun selection and independent file verification.'
   }
   const warnings = unique(cases.flatMap(item => item.uncertainties || []))
-  if (warnings.some(reason => /catalog_reference_(?:unavailable|invalid|ambiguous)|unproven_(?:shared_relation_alias|corpus_alias_collision|remake_identity)/.test(reason))) return {
+  if (warnings.some(reason => /catalog_reference_(?:unavailable|invalid|ambiguous)/.test(reason))) return {
     primaryDisposition: 'external_availability_or_evidence_dependency',
     primaryReason: 'Retained work identity requires an unavailable or inconclusive hash-bound catalog reference; no work assignment is inferred.',
     nextAction: 'Obtain a bounded independent hash/work reference and preserve any contradictory catalog or filename evidence.'
@@ -126,8 +128,26 @@ function selftest () {
   assert.equal(classifyRemediationEvidence(policy).primaryDisposition, 'still_unresolved')
   assert.equal(classifyRemediationEvidence(withCase('ambiguous', [], ['unproven_title_identity'])).primaryDisposition, 'still_unresolved')
   assert.equal(classifyRemediationEvidence(withCase('ambiguous', [], ['catalog_reference_unavailable'])).primaryDisposition, 'external_availability_or_evidence_dependency')
+  // One fixture per identity doubt the verifier emits (strict-title-v23+), spelled the way
+  // the candidate, manifest and selected-file tokens carry it.
+  for (const [token, family] of [
+    ['candidate_unproven_alias_ownership', 'bracket_or_alias_identity_not_proven'],
+    ['selected_file_unproven_unqualified_head', 'bracket_or_alias_identity_not_proven'],
+    ['manifest_unproven_title_qualifier', 'bracket_or_alias_identity_not_proven'],
+    ['candidate_unproven_related_bracket', 'bracket_or_alias_identity_not_proven'],
+    ['manifest_pack_beyond_own_count', 'season_or_part_mapping_not_proven'],
+    ['candidate_unproven_part_restart_episode', 'season_or_part_mapping_not_proven']
+  ]) {
+    const result = classifyRemediationEvidence(withCase('ambiguous', [], [token]))
+    assert.equal(result.primaryDisposition, 'still_unresolved', token)
+    assert.equal(result.unresolvedFamily, family, token)
+  }
+  // Retired names (strict-title-v22 and earlier) are no family of their own.
+  for (const token of ['candidate_unproven_missing_release_season', 'manifest_unproven_bracketed_title_identity', 'unproven_corpus_alias_collision']) {
+    assert.equal(classifyRemediationEvidence(withCase('ambiguous', [], [token])).unresolvedFamily, 'selection_delivery_attempt_limit', token)
+  }
   assert.equal(csv([{ title: 'A,"B"' }], ['title']), '"title"\r\n"A,""B"""\r\n')
-  console.log('TV remediation ledger: 11 independent disposition/CSV assertions passed')
+  console.log('TV remediation ledger: 11 disposition/CSV assertions and 9 identity-family fixtures passed')
 }
 
 async function main () {

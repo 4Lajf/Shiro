@@ -74,6 +74,47 @@ export function canonicalTitle (title) {
   return { base: tokens.join(''), season, part, year, marks, run, formatted }
 }
 
+/**
+ * The title as the Latin-only identity fold reads it, or null when it has no letter of
+ * another script. Release lines are matched by `foldAlnum`, which drops every non-Latin
+ * letter: `Macross Δ` matches a line as `Macross`, and `<kanji> KINGDOM` as `Kingdom`. A
+ * target whose title mixes scripts answers to that projection too, so the ledger rows of
+ * the projected name are its competitors as well (`aliasOwnersFor`).
+ *
+ * @param {string} title
+ * @returns {string | null}
+ */
+export function latinProjection (title) {
+  const text = String(title || '')
+  if (!/[^\p{Script=Latin}\P{L}]/u.test(text)) return null
+  return text.normalize('NFKD').replace(/[\p{L}\p{M}]/gu, (ch) => /\p{Script=Latin}|[̀-ͯ]/u.test(ch) ? ch : ' ')
+    .replace(/\s+/g, ' ').trim()
+}
+
+/**
+ * Whether a stated number past a direct serial PREQUEL's own count may still be that
+ * prequel's numbering carried on into the target: `Show - 15` after a 13-episode first
+ * season is the sequel's episode 2 to a group numbering continuously, and its episode 15 to
+ * one numbering locally. Only a number past the target's own count settles it (no local
+ * reading is left); a target of unknown length leaves it open. So does a stated season the
+ * prequel is not (`Show S02E21` after a first season numbers within season 2); a stated
+ * season the prequel is too (`Show S3 - 17` after `Show Season 3`'s first part) does not.
+ *
+ * @param {any} target `episodes`
+ * @param {{ relationType?: string, format?: string | null, episodes?: number | null, titles?: string[] }} relation
+ * @param {number | null | undefined} episode
+ * @param {number | null} [statedSeason] the season the line states, if any
+ */
+export function prequelNumberingContinues (target, relation, episode, statedSeason = null) {
+  if (relation?.relationType !== 'PREQUEL' || !SERIAL.has(String(relation.format || '').toUpperCase())) return false
+  const n = Number(relation.episodes)
+  const stated = Number(episode)
+  if (!(n > 0) || episode == null || !Number.isFinite(stated) || stated <= n) return false
+  if (Number(statedSeason) > 0 && !(relation.titles || []).some((title) => (canonicalTitle(title).season ?? 1) === Number(statedSeason))) return false
+  const count = Number(target?.episodes)
+  return !(count > 0 && stated > count)
+}
+
 /** @param {{ base: string, season?: number | null, part?: number | null }} c */
 export const ownershipKey = (c) => `${c.base}|${c.season ?? 1}|${c.part ?? 1}`
 
@@ -161,7 +202,8 @@ export function listAliasOwnershipIndex (mediaList) {
 
 /**
  * The ledger rows a target carries: every other entry answering to a key whose base is one
- * of the target's own canonical bases (any season or part of it).
+ * of the target's own canonical bases (any season or part of it), the Latin projection of a
+ * mixed-script title included.
  *
  * @param {number} selfId
  * @param {string[]} titles the target's own titles
@@ -170,7 +212,10 @@ export function listAliasOwnershipIndex (mediaList) {
  */
 export function aliasOwnersFor (selfId, titles, index) {
   if (!index?.size) return []
-  const bases = new Set((titles || []).map((title) => canonicalTitle(title).base).filter(Boolean))
+  // A mixed-script title answers to its Latin projection too: the identity fold matches a
+  // line by it, so the works owning that projected name compete for the line as well.
+  const bases = new Set((titles || []).flatMap((title) => [title, latinProjection(title)])
+    .filter(Boolean).map((title) => canonicalTitle(title).base).filter(Boolean))
   const out = []
   for (const [key, owners] of index) {
     if (!bases.has(key.slice(0, key.indexOf('|')))) continue
@@ -183,7 +228,9 @@ export function aliasOwnersFor (selfId, titles, index) {
  * Other works that answer to `key` and could hold what the line states.
  * - An owner with fewer episodes than the stated number cannot hold it. An installment index
  *   (a film's `24`) is not an episode count, though: a series answering to the name may
- *   number continuously past its own count, so it stays an owner.
+ *   number continuously past its own count, so it stays an owner. So does a direct serial
+ *   prequel whose numbering may carry on into the target (`prequelNumberingContinues`):
+ *   `Show - 15` after its 13 episodes may be the target's episode 2.
  * - A line stating no episode number at all names a one-episode work; a multi-episode owner
  *   cannot be it.
  * - A line stating the target's own year leaves out owners that started in another year.
@@ -209,10 +256,11 @@ export function competingOwners (target, key, { episode = null, numberless = fal
   const [base, ...installment] = key.split('|')
   const owners = new Map()
   const selfId = Number(target?.anilistId)
-  const add = (id, facts, spellings) => {
+  const add = (id, facts, spellings, continues = false) => {
     if (!id || id === selfId) return
     const owner = owners.get(id) || { ...facts, spellings: [] }
     owner.spellings.push(...spellings)
+    owner.continues = owner.continues || continues
     owners.set(id, owner)
   }
   for (const [index, relation] of (target?.relatedTitles || []).entries()) {
@@ -224,7 +272,8 @@ export function competingOwners (target, key, { episode = null, numberless = fal
         SERIAL.has(String(relation.format || '').toUpperCase()) && c.base.startsWith(base) &&
         (relation.relationType === 'PARENT' || `${c.season ?? 1}|${c.part ?? 1}` === installment.join('|'))
       if (c.base && (ownershipKey(c) === key || head)) {
-        add(Number(relation.id) || `related:${index}`, { episodes: Number(relation.episodes) || null, year: Number(relation.year) || null, format: relation.format || null }, [spelling(c)])
+        add(Number(relation.id) || `related:${index}`, { episodes: Number(relation.episodes) || null, year: Number(relation.year) || null, format: relation.format || null }, [spelling(c)],
+          prequelNumberingContinues(target, relation, episode, Number(installment[0])))
       }
     }
   }
@@ -236,7 +285,8 @@ export function competingOwners (target, key, { episode = null, numberless = fal
   const out = []
   for (const [id, owner] of owners) {
     const n = Number(owner.episodes) || null
-    if (n && Number.isFinite(episode) && episode > n && !(installmentIndex && SERIAL.has(String(owner.format || '').toUpperCase()))) continue
+    if (n && Number.isFinite(episode) && episode > n && !owner.continues &&
+        !(installmentIndex && SERIAL.has(String(owner.format || '').toUpperCase()))) continue
     if (n && n > 1 && episode == null && numberless) continue
     if (statesOwnYear && owner.year && owner.year !== ownYear) continue
     const named = owner.spellings.filter((s) => formatted || !s.endsWith('f'))

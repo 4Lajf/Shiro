@@ -6,7 +6,10 @@ import { getSeasonalSettings } from './settings.js'
  * PLANNING included), deduplicated by id. AutoGrab's alias-ownership ledger reads it: a
  * finished first season or the original of a remake answers to the names a sequel or remake
  * shares, whether or not the seasonal statuses select it. Reads the same cached list payload
- * as `getSeasonalListEntries`.
+ * as `getSeasonalListEntries`: AniList's bulk list query (`queryListObjects`), which selects
+ * each entry's synonyms and its relation nodes for the ledger. A MyAnimeList account's list
+ * nodes are not AniList-shaped (no `title.romaji`, no synonyms, no relations), so the ledger
+ * over them is empty and the verifier's ledger-independent doubts are all that apply.
  * @returns {Promise<any[]>}
  */
 export async function getListLedgerMedia () {

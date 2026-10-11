@@ -17,7 +17,7 @@ import {
   stripSeasonWords
 } from './titleNormalize.js'
 import { allowedSearchEpisodes, prequelContinuousPackMapping } from './episodeMapping.js'
-import { canonicalTitle, competingOwners, ownershipKey, releaseTitlePrefix } from './aliasOwnership.js'
+import { canonicalTitle, competingOwners, latinProjection, ownershipKey, releaseTitlePrefix } from './aliasOwnership.js'
 import { isVideoFilePath } from '../../anime/videoFiles.js'
 import { episodesFromFileName } from '../../anime/episodeFromName.js'
 import { maskLiteralTargetTitles } from '../../anime/titleOwnedTokens.js'
@@ -45,16 +45,16 @@ function bindNativeIdentity (originalTarget, resolvedTarget = originalTarget) {
   return target
 }
 
-export const BENCHMARK_VERIFIER_VERSION = 'strict-title-v24'
+export const BENCHMARK_VERIFIER_VERSION = 'strict-title-v25'
 /** Proof derived from the immutable `info` dictionary and its actual file list. */
-export const BENCHMARK_FILE_VERIFIER_VERSION = 'strict-file-v31'
+export const BENCHMARK_FILE_VERIFIER_VERSION = 'strict-file-v32'
 /**
  * The benchmark target builder (`buildTarget` in the probe, its replay in the report) whose
  * snapshots this verifier reads. A snapshot from another builder carries other evidence
  * fields (`collidedAliasKeys` before `aliasOwners`, absolute numbers built without
  * `ownEpisodeRenumbering`), so replay tools refuse it instead of verifying against it.
  */
-export const BENCHMARK_TARGET_BUILDER_VERSION = 'audit-target-v16'
+export const BENCHMARK_TARGET_BUILDER_VERSION = 'audit-target-v17'
 /** Raw `.torrent` evidence is retained so reports can re-derive the saved file manifest. */
 export const BENCHMARK_TORRENT_EVIDENCE_VERSION = 'torrent-evidence-v1'
 
@@ -128,10 +128,18 @@ function targetAliases (target) {
     : target?.titles || []
   const seen = new Set()
   const out = []
+  // A title mixing scripts matches a line through its Latin letters alone (`Macross Δ` as
+  // `Macross`, `<kanji> KINGDOM` as `Kingdom`). That projection is identity only when it is a
+  // strong name on its own or another all-Latin title of the target spells it too; a short
+  // one-word fold is the name of other works far more often than of this one.
+  const latinKeys = new Set([...raw, ...(target?.titles || [])].filter((value) => latinProjection(value) == null)
+    .map(foldAlnum).filter(Boolean))
   for (const value of raw) {
     const title = String(value || '').trim()
     const key = foldAlnum(title)
     if (!key || seen.has(key)) continue
+    const projected = latinProjection(title) != null
+    const proves = (text, folded) => folded.length >= 2 && (!projected || latinKeys.has(folded) || isStrongAlias(text))
     seen.add(key)
     let body = stripSeasonWords(title).body || title
     // A bare sequel digit is season syntax only with a frozen season fact and
@@ -142,8 +150,8 @@ function targetAliases (target) {
     }
     const bodyKey = foldAlnum(body)
     // Any name of two or more characters proves identity; whether another work answers to
-    // it too is the ownership check's question, not the name's length.
-    out.push({ title, key, body, bodyKey, strong: key.length >= 2, bodyStrong: bodyKey.length >= 2 })
+    // it too is the ownership check's question, not the name's length (but see `proves`).
+    out.push({ title, key, body, bodyKey, strong: proves(title, key), bodyStrong: proves(body, bodyKey) })
   }
   return out
 }
@@ -1347,8 +1355,12 @@ export function verifyBenchmarkCandidate (candidate, target, opts = {}) {
     const sequel = (target?.relatedTitles || []).find((relation) => relation?.relationType === 'SEQUEL' &&
       ['TV', 'TV_SHORT', 'ONA'].includes(String(relation.format).toUpperCase()) && Number(relation.episodes) > 0)
     // With a stated season, a number past this part's own count continues into its sequel
-    // part (`S2 - 21` after a 13-episode part), whatever an absolute mapping says.
-    const nextPart = Number.isFinite(statedSeason) && own > 0 && episode > own && sequel && episode <= own + Number(sequel.episodes)
+    // part (`S2 - 21` after a 13-episode part), whatever an absolute mapping says. Not when it
+    // is this part's own season-continuous number: `S3 - 13` is Part 2's first episode after
+    // a 12-episode Part 1 (`mappedEpisode`), not the next part's third.
+    const seasonContinuous = Number(target?.mappedEpisode) === episode && episode !== Number(target?.nextEpisode)
+    const nextPart = Number.isFinite(statedSeason) && own > 0 && episode > own && sequel && episode <= own + Number(sequel.episodes) &&
+      !seasonContinuous
     if ((allowed.size && !allowed.has(episode)) || nextPart) conflicts.push('wrong_episode')
     else episodeEvidence = 'stated_episode'
   } else if ((!targetStandalone || Number(target?.nextEpisode) > 1) && !pack) {

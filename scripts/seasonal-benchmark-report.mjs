@@ -150,10 +150,10 @@ const root = path.resolve(here, '..')
 // has useful diagnostic rows, but it did not execute the production AutoGrab cascade and it
 // cannot substantiate a claim about what the app would actually enqueue.
 const BENCHMARK_SCOPE = 'episode_one_catalog_stress_replay_v1'
-const TARGET_BUILDER_VERSION = 'audit-target-v16'
+const TARGET_BUILDER_VERSION = 'audit-target-v17'
 // v10: alias-ownership evidence (`aliasOwners`); a v9 block with `collidedAliasKeys` fails as
 // target_evidence_version_invalid, not as an owners mismatch.
-const TARGET_EVIDENCE_VERSION = 'benchmark-target-evidence-v10'
+const TARGET_EVIDENCE_VERSION = 'benchmark-target-evidence-v11'
 if (TARGET_BUILDER_VERSION !== BENCHMARK_TARGET_BUILDER_VERSION) throw new Error('target_builder_version_out_of_step_with_verifier')
 const LIBRARY_SCHEMA_VERSION = 'audit-library-v4-certified-mal-universe'
 const TOP_MAL_LIBRARY_SCHEMA_VERSION = 'audit-library-v6-certified-mal-universe'
