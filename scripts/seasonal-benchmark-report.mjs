@@ -165,12 +165,13 @@ const root = path.resolve(here, '..')
 // has useful diagnostic rows, but it did not execute the production AutoGrab cascade and it
 // cannot substantiate a claim about what the app would actually enqueue.
 const BENCHMARK_SCOPE = 'episode_one_catalog_stress_replay_v1'
-const TARGET_BUILDER_VERSION = 'audit-target-v19'
+const TARGET_BUILDER_VERSION = 'audit-target-v20'
 // v10: alias-ownership evidence (`aliasOwners`); a v9 block with `collidedAliasKeys` fails as
 // target_evidence_version_invalid, not as an owners mismatch. v11: owners of a mixed-script
 // title's Latin projection. v12: serial owner rows carry their numbering `reach` / `chain`.
 // v13: owner rows keyed per work across all its spellings, a closing numeral read both ways.
-const TARGET_EVIDENCE_VERSION = 'benchmark-target-evidence-v13'
+// v14: a format word's own count (`Specials 2`, `Movie 2`) keys as part of the name, not a season.
+const TARGET_EVIDENCE_VERSION = 'benchmark-target-evidence-v14'
 if (TARGET_BUILDER_VERSION !== BENCHMARK_TARGET_BUILDER_VERSION) throw new Error('target_builder_version_out_of_step_with_verifier')
 const LIBRARY_SCHEMA_VERSION = 'audit-library-v4-certified-mal-universe'
 const TOP_MAL_LIBRARY_SCHEMA_VERSION = 'audit-library-v6-certified-mal-universe'

@@ -2243,6 +2243,11 @@ export function releaseEpisodeSpan (title) {
     if (lo >= 1900 && hi >= 1900) continue
     const tail = t.slice(m.index + m[0].length)
     if (/^\s*(?:p\b|i\b|x\d)/i.test(tail)) continue
+    // A number with letters glued on is a word of the name or subtitle, not an episode:
+    // `Show 06 - 20min Walk From ...` is episode 6 with a duration in its subtitle.
+    // (A CJK counter glued on, `01-12話`, is the range's own episode word, and `1-4of4` states
+    // the range's total.)
+    if (/^[A-Za-z]/.test(tail) && !/^of\s*\d/i.test(tail)) continue
     if (!best || hi - lo > best.hi - best.lo) best = { lo, hi }
   }
   return best

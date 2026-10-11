@@ -25,6 +25,11 @@
 const ROMAN = { ii: 2, iii: 3, iv: 4, v: 5, vi: 6, vii: 7, viii: 8, ix: 9, x: 10 }
 const ORDINAL = { first: 1, second: 2, third: 3, fourth: 4, fifth: 5, sixth: 6 }
 const SERIAL = new Set(['TV', 'TV_SHORT', 'ONA'])
+// A count closing a title (`2`, `III`) and a format word before it (`Specials 2`, `Gekijouban Show 2`).
+// A zero-padded number (`OAD 01`) is a release's episode, not a count of works.
+const CLOSING_COUNT = / ([1-9]\d?|ii|iii|iv|v|vi|vii|viii|ix|x) $/
+const FORMAT_WORD = / (movie|gekijou?ban|ova|oad|oav|ona|specials?)(?= )/
+const formatKind = (word) => /^(?:movie|gekijou?ban)$/.test(word) ? 'movie' : /^o(?:va|ad|av)$/.test(word) ? 'ova' : word.startsWith('special') ? 'special' : word
 
 const fold = (s) => String(s || '').normalize('NFKD').replace(/[̀-ͯ]/g, '').toLowerCase()
   .replace(/[×✕]/g, 'x').replace(/&/g, ' and ').replace(/['’`]/g, '')
@@ -56,12 +61,24 @@ export function canonicalTitle (title) {
   let year = null
   const take = (re, f) => { const m = re.exec(w); if (m) { f(m); w = w.replace(m[0], ' ') } }
   take(/ (19[5-9]\d|20[0-3]\d) /, (m) => { year = Number(m[1]) })
+  // `Show Specials 2`, `Show OVA 3`, `Gekijouban Show 2`: a number closing a title named with a
+  // format word counts that kind of work of the name (the second set of specials, the second
+  // film), not a season of the series (`Show 2`, `Show S2`). It stays part of the name, spelled
+  // with its kind, so it answers neither to the series' season nor to the first extra of the
+  // name. (`Show 2 OVA`, the count before the word, is the OVA of the second season.)
+  let index = ''
+  const count = CLOSING_COUNT.exec(w)
+  const kind = count && FORMAT_WORD.exec(w.slice(0, count.index + 1))
+  if (kind) {
+    index = `${formatKind(kind[1])}${Number(count[1]) || ROMAN[count[1]]}`
+    w = `${w.slice(0, count.index)} `
+  }
   // Format words say how a work was released, not which work it is: `Show Specials`,
   // `Gekijouban Show` and `Show (TV)` all answer to `Show`. A title that answers only through
   // an extra's or a film's word is `formatted`; the `(TV)` / `The Animation` qualifiers are
   // not, because a series' releases drop them.
   const unformatted = w.replace(/ (?:the )?movie(?= )/g, '').replace(/ (?:gekijou?ban|ova|oad|oav|ona|specials?)(?= )/g, '')
-  const formatted = unformatted !== w
+  const formatted = unformatted !== w || !!index
   w = unformatted.replace(/ (?:the )?animation(?= )| tv(?= )| (?:hd )?remaster(?:ed)?(?= )/g, '')
   // `4th Season 2-nensei-hen`: the ordinal names the season, the number after it does not.
   take(/ (\d{1,2})(?:st|nd|rd|th) season /, (m) => { season = Number(m[1]) })
@@ -76,8 +93,9 @@ export function canonicalTitle (title) {
     const last = tokens.at(-1)
     if (ROMAN[last]) { season = ROMAN[last]; numeral = tokens.pop() } else if (/^[2-9]$/.test(last)) { season = Number(last); numeral = tokens.pop() }
   }
-  return { base: tokens.join(''), season, part, year, marks, run, formatted, numeral }
+  return { base: tokens.join('') + index, season, part, year, marks, run, formatted, numeral }
 }
+
 
 /** @param {ReturnType<typeof canonicalTitle>} c */
 const numeralReadings = (c) => c.numeral && c.base ? [c, { ...c, base: c.base + c.numeral, season: null, numeral: null }] : [c]
@@ -232,7 +250,10 @@ export function releaseTitlePrefix (line, { episode = null } = {}) {
     end = TITLE_END.exec(s)
   }
   let name = (end ? s.slice(0, end.index) : s).replace(/[\s\-–—~:.]+$/, '').trim()
-  if (episode != null && Number.isInteger(Number(episode)) && Number(episode) >= 0) {
+  // Only a name the cut left running into its number: when an episode marker made the cut
+  // (`White Album 2 - 02`), the number closing the name is the name's own.
+  const markerCut = end && /^(?:\s[-–—~]\s*\d|S\d|(?:EP?|Episode|Ep\.)\s*\d|\s#\d)/i.test(s.slice(end.index))
+  if (!markerCut && episode != null && Number.isInteger(Number(episode)) && Number(episode) >= 0) {
     name = name.replace(new RegExp(`\\s+0*${Number(episode)}(?:v\\d)?$`), '').trim()
   }
   return name

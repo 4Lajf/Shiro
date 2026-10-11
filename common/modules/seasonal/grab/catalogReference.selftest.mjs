@@ -267,10 +267,17 @@ const ovaSelect = (changedTarget = ovaTarget, changedManifest = ovaManifest,
 assert.deepEqual(ovaSelect().selectedFileIndexes, [0])
 assert.equal(verifyBenchmarkTorrentManifest({ title: ovaTitle, infoHash: ovaHash }, ovaTarget,
   ovaManifest, { ...ovaSelect(), catalogReference: ovaReceipt }).verdict, 'verified')
-// Unbound, the name nobody else answers to proves it too; another work answering to it does not.
-assert.deepEqual(ovaSelect(ovaTarget, ovaManifest, null).selectedFileIndexes, [0])
-assert.deepEqual(ovaSelect({ ...ovaTarget, aliasOwners: [{ key: 'junkboy|1|1', id: 3890, episodes: 1, year: 1987, format: 'MOVIE', spellings: ['0'] }] },
-  ovaManifest, null).selectedFileIndexes, [])
+// Unbound, an OVA's bare name without its format word is no proof (strict-title-v28): no other
+// owner on the list is not no other owner (a homonym or a series two hops away). Its format
+// word on the line proves it; another work answering to the name keeps it unproven either way.
+assert.deepEqual(ovaSelect(ovaTarget, ovaManifest, null).selectedFileIndexes, [])
+{
+  const marked = '[Orphan] Junk Boy OVA (LD) [C8EDEDAA].mkv'
+  const markedManifest = { infoHash: ovaHash, name: marked, files: [{ path: marked, length: 1805409767 }] }
+  assert.deepEqual(seasonalManifestDeliverySelection(ovaTarget, marked, markedManifest, { catalogReference: null }).selectedFileIndexes, [0])
+  const owned = { ...ovaTarget, aliasOwners: [{ key: 'junkboy|1|1', id: 3890, episodes: 1, year: 1987, format: 'OVA', spellings: ['0'] }] }
+  assert.equal(verifyBenchmarkTorrentManifest({ title: marked, infoHash: ovaHash }, owned, markedManifest, { selectedFileIndexes: [0] }).verdict, 'ambiguous')
+}
 assert.deepEqual(ovaSelect(ovaTarget, ovaManifest, { ...ovaReceipt,
   json: JSON.stringify({ info_hash: ovaHash, anidb_aid: 4321 }) }).selectedFileIndexes, [])
 assert.deepEqual(ovaSelect(ovaTarget, { ...ovaManifest,

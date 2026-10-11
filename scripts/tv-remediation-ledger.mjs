@@ -15,14 +15,16 @@ function unresolvedMechanism (cases, delivery) {
   // pack numbered past the entry's own count, and the path's season context), and the name a
   // line states being one another work answers to too (alias ownership, an unqualified
   // franchise head, a name qualifier, a bracket or folder naming a related work; since v26 a
-  // bonus slot read as a continuous episode is a numbering doubt). The retired names
+  // bonus slot read as a continuous episode is a numbering doubt; since v28 a bare closing
+  // numeral the target spells only as a season, and an extra or film line without its format
+  // word whose name is no name of its own, are identity doubts too). The retired names
   // (missing release season, bracketed title identity, work / path context identity) are no
   // family any more: the verifier no longer emits them.
   if (warnings.some(reason => /season_for_unsuffixed_target|part_restart_episode|pack_beyond_own_count|path_season_context|bonus_episode_number/.test(reason))) return {
     unresolvedFamily: 'season_or_part_mapping_not_proven',
     nextAction: 'Compare the named release and selected parent/basename season or part with retained prequel/sequel relations; establish an independent local-versus-absolute episode index or retain the hash-bound catalog dependency.'
   }
-  if (warnings.some(reason => /unproven_(?:alias_ownership|unqualified_head|title_qualifier|related_bracket|related_folder)/.test(reason))) return {
+  if (warnings.some(reason => /unproven_(?:alias_ownership|unqualified_head|title_qualifier|related_bracket|related_folder|numeral_name|extra_identity)/.test(reason))) return {
     unresolvedFamily: 'bracket_or_alias_identity_not_proven',
     nextAction: 'Compare the exact listing title, immutable root and selected basename against target aliases, the alias-ownership ledger and related-work qualifiers; a hash-bound catalog reference settles the work, otherwise add a grammar fixture only after an independent expected work and index are established.'
   }
@@ -139,7 +141,9 @@ function selftest () {
     ['manifest_pack_beyond_own_count', 'season_or_part_mapping_not_proven'],
     ['candidate_unproven_part_restart_episode', 'season_or_part_mapping_not_proven'],
     ['selected_file_unproven_related_folder', 'bracket_or_alias_identity_not_proven'],
-    ['candidate_unproven_bonus_episode_number', 'season_or_part_mapping_not_proven']
+    ['candidate_unproven_bonus_episode_number', 'season_or_part_mapping_not_proven'],
+    ['manifest_unproven_numeral_name', 'bracket_or_alias_identity_not_proven'],
+    ['selected_file_unproven_extra_identity', 'bracket_or_alias_identity_not_proven']
   ]
   for (const [token, family] of identityFixtures) {
     const result = classifyRemediationEvidence(withCase('ambiguous', [], [token]))

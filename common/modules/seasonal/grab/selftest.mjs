@@ -8077,6 +8077,10 @@ ok('a complete-run batch is not a prior cour', () => {
   assert.deepEqual(releaseEpisodeSpan('(18禁アニメ) 義母散華 - Haha Sange Ep.01 - 02 [EngSubs]'), { lo: 1, hi: 2 })
   assert.deepEqual(releaseEpisodeSpan('[Jan55] Haha Sange Ep.01-02 [Uncensor]'), { lo: 1, hi: 2 })
   assert.deepEqual(releaseEpisodeSpan('[G] Show (ep.1-4of4) [DVDRip]'), { lo: 1, hi: 4 })
+  // A number with letters glued on is a subtitle's word, not a range end: episode 6 titled
+  // `20min Walk From ...` is no 6-20 pack.
+  assert.equal(releaseEpisodeSpan('[G] Show 06 - 20min Walk From the Station, 2 Bedrooms (BD 720p)'), null)
+  assert.deepEqual(releaseEpisodeSpan('[G] Show 01-12話 [1080p]'), { lo: 1, hi: 12 })
   // The dot binds to the marker: a bare one before a digit is not a range start, or a
   // version stamp and a channel layout would start reading as episode ranges.
   assert.equal(releaseEpisodeSpan('[G] Show - 04 [DTS 5.1-2.0]'), null)

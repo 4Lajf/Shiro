@@ -47,12 +47,12 @@ assert.equal(noPick.outcome, 'no_pick')
 // Replay reads only snapshots of the current target builder: an older snapshot carries other
 // evidence fields (collidedAliasKeys, absolutes without own-count renumbering).
 {
-  const current = { targetSnapshot: { builderVersion: 'audit-target-v19', anilistId: 1, aliasOwners: [] } }
-  const copy = replayTargetSnapshot(current, 'audit-target-v19')
+  const current = { targetSnapshot: { builderVersion: 'audit-target-v20', anilistId: 1, aliasOwners: [] } }
+  const copy = replayTargetSnapshot(current, 'audit-target-v20')
   assert.deepEqual(copy, current.targetSnapshot)
   assert.notEqual(copy, current.targetSnapshot, 'a copy, so replay mutations stay local')
   for (const stale of [{ targetSnapshot: { builderVersion: 'audit-target-v13', collidedAliasKeys: ['examplesaga'] } }, { targetSnapshot: { anilistId: 1 } }, {}]) {
-    assert.throws(() => replayTargetSnapshot(stale, 'audit-target-v19'), /target_snapshot_builder_version_mismatch/)
+    assert.throws(() => replayTargetSnapshot(stale, 'audit-target-v20'), /target_snapshot_builder_version_mismatch/)
   }
 }
 // `--upgrade-target-snapshots`: an older builder's snapshot (audit-target-v13+) is upgraded offline
@@ -65,8 +65,8 @@ assert.equal(noPick.outcome, 'no_pick')
     rawSearchTitles: ['Example Saga 2'], titles: ['Example Saga 2'], collidedAliasKeys: ['examplesaga'],
     absoluteEpisode: 13, mappedEpisode: 1, absoluteEpisodePrior: null, allowedEpisodes: [1, 13], targetEvidence: { media } }
   const deps = { aliasOwnership: listAliasOwnershipIndex(library), aliasOwnersFor, ownEpisodeRenumbering, allowedSearchEpisodes }
-  const upgraded = replayTargetSnapshot({ targetSnapshot: old }, 'audit-target-v19', deps)
-  assert.equal(upgraded.builderVersion, 'audit-target-v19')
+  const upgraded = replayTargetSnapshot({ targetSnapshot: old }, 'audit-target-v20', deps)
+  assert.equal(upgraded.builderVersion, 'audit-target-v20')
   assert.equal(upgraded.upgradedFrom, 'audit-target-v13')
   assert.equal(Object.hasOwn(upgraded, 'collidedAliasKeys'), false)
   assert.deepEqual(upgraded.aliasOwners, aliasOwnersFor(7, ['Example Saga 2'], deps.aliasOwnership))
@@ -77,11 +77,11 @@ assert.equal(noPick.outcome, 'no_pick')
   // The first part of a split series does not number past its own count (v14 renumbering).
   const first = { ...media, id: 9, relations: { edges: [{ relationType: 'SEQUEL', node: { id: 10, type: 'ANIME', format: 'TV', episodes: 12 } }] } }
   const firstOld = { ...old, anilistId: 9, absoluteEpisode: 25, targetEvidence: { media: first } }
-  assert.equal(upgradeTargetSnapshot(firstOld, { ...deps, builderVersion: 'audit-target-v19' }).target.absoluteEpisode, null)
-  for (const stale of [{ ...old, builderVersion: 'audit-target-v12' }, { ...old, builderVersion: 'audit-target-v20' }, { ...old, targetEvidence: {} }]) {
-    assert.throws(() => replayTargetSnapshot({ targetSnapshot: stale }, 'audit-target-v19', deps), /target_snapshot_(builder_version_mismatch|upgrade_media_missing)/)
+  assert.equal(upgradeTargetSnapshot(firstOld, { ...deps, builderVersion: 'audit-target-v20' }).target.absoluteEpisode, null)
+  for (const stale of [{ ...old, builderVersion: 'audit-target-v12' }, { ...old, builderVersion: 'audit-target-v21' }, { ...old, targetEvidence: {} }]) {
+    assert.throws(() => replayTargetSnapshot({ targetSnapshot: stale }, 'audit-target-v20', deps), /target_snapshot_(builder_version_mismatch|upgrade_media_missing)/)
   }
-  assert.throws(() => upgradeTargetSnapshot(old, { ...deps, aliasOwnership: null, builderVersion: 'audit-target-v19' }), /target_snapshot_upgrade_ledger_missing/)
+  assert.throws(() => upgradeTargetSnapshot(old, { ...deps, aliasOwnership: null, builderVersion: 'audit-target-v20' }), /target_snapshot_upgrade_ledger_missing/)
   const io = { existsSync: file => file === 'corpus/library-all.json', readFileSync: () => JSON.stringify({ entries: library }), join: (a, b) => `${a}/${b}` }
   assert.ok(corpusAliasOwnership('corpus', listAliasOwnershipIndex, io) instanceof Map)
   assert.throws(() => corpusAliasOwnership('elsewhere', listAliasOwnershipIndex, io), /target_snapshot_upgrade_library_missing/)

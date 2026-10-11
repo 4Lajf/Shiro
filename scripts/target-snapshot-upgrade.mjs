@@ -11,10 +11,11 @@
 //   `absoluteEpisodePrior`. It reads the entry's own count, format and relation edges, which
 //   the snapshot's frozen media evidence (`targetEvidence.media`) holds. The rule maps a number
 //   to itself or to null, so applying it again to a v14+ value changes nothing.
-// - v15..v19 replace `collidedAliasKeys` with `aliasOwners` and refine the ledger definition
-//   (list entries + relation nodes, Latin projections, numbering reach, per-work keys). The rows
-//   are rebuilt with the current definition over the corpus's frozen library (`library-all.json`
-//   beside the probes), as the probe itself builds them.
+// - v15..v20 replace `collidedAliasKeys` with `aliasOwners` and refine the ledger definition
+//   (list entries + relation nodes, Latin projections, numbering reach, per-work keys, a format
+//   word's own count kept in the name). The rows are rebuilt with the current definition over
+//   the corpus's frozen library (`library-all.json` beside the probes), as the probe itself
+//   builds them.
 // - `allowedEpisodes` follows from the episode facts above.
 //
 // Everything else the verifier and picker read (titles, relations, season and part hints, the

@@ -924,4 +924,101 @@ const line = (title, target = tv) => verifyBenchmarkCandidate({ title, infoHash:
   verified('[Grp] Example Saga - 01 [1080p AAC 2.0].mkv', withRelation('Example Saga', 'Example Saga 2'), 'numeric residue is not a bracket word')
 }
 
-console.log('alias ownership selftests passed: canonical names, line prefix, ledger, owners, verifier rules, manifests, one-video selection, review rounds 1-4, restored bracket-file identity negatives')
+// ---- review round 5 (strict-title-v28 / strict-file-v35 / audit-target-v20) -------------------------
+{
+  // A number closing a format word counts that kind of work; it is no season of the series.
+  for (const [title, base] of [['Example Saga Specials 2', 'examplesagaspecial2'], ['Example Saga OVA 3', 'examplesagaova3'],
+    ['Example Saga Movie 2', 'examplesagamovie2'], ['Example Saga the Movie II', 'examplesagamovie2']]) {
+    const c = canonicalTitle(title)
+    assert.deepEqual([c.base, c.season, c.formatted, c.numeral], [base, null, true, null], title)
+    assert.notEqual(ownershipKey(c), 'examplesaga|2|1', title)
+  }
+  assert.equal(key('Example Saga 2'), 'examplesaga|2|1', 'a bare closing numeral still reads as the season')
+  assert.equal(canonicalTitle('Gekijouban Example Saga 2').base, canonicalTitle('Example Saga Movie 2').base, 'the second film, however spelled')
+  assert.notEqual(canonicalTitle('Example Saga OAD 01').base, canonicalTitle('Example Saga OVA 1').base, 'a zero-padded episode is no count of works')
+  // The stated episode is cut off a name only where nothing else cut it: `Album 2 - 02` keeps its 2.
+  assert.equal(releaseTitlePrefix('[Grp] Example Album 2 - 02 [720p].mkv', { episode: 2 }), 'Example Album 2')
+  assert.equal(releaseTitlePrefix('[Grp] Example Album 02 [720p].mkv', { episode: 2 }), 'Example Album')
+
+  // An extra with no competing owner in the ledger: the series of the name may be two relation
+  // hops away (under the film) or an unrelated homonym, so a line without the extra's format
+  // word does not prove it, unless it spells a name of the extra's own.
+  const ova = { ...tv, anilistId: 150, format: 'OVA', seasonHint: null, nextEpisode: 1, episodes: 1, latestAired: 1, year: 2021,
+    rawSearchTitles: ['Example Saga: Other Side', 'Example Saga OVA'], titles: ['Example Saga: Other Side', 'Example Saga OVA'],
+    relatedTitles: [{ id: 151, relationType: 'PARENT', format: 'MOVIE', episodes: 1, titles: ['Example Saga Movie'] }] }
+  const bare = line('[Grp] Example Saga - 01 [720p].mkv', ova)
+  assert.notEqual(bare.verdict, 'verified', 'the series two hops away owns the bare head')
+  assert.ok(bare.uncertainties.includes('unproven_extra_identity'), bare.uncertainties.join(','))
+  assert.equal(line('[Grp] Example Saga OVA - 01 [720p].mkv', ova).verdict, 'verified', 'its format word')
+  assert.equal(line('[Grp] Example Saga - Other Side - 01 [720p].mkv', ova).verdict, 'verified', 'a name of its own beside the film')
+  // A manifest: the package name's format word counts for its files, a `+ OVA` listing does not.
+  const pack = (name, file) => verifyBenchmarkTorrentManifest({ title: name, infoHash: hash, isPack: true }, ova,
+    { infoHash: hash, name, files: [{ path: `${name}/${file}`, length: 400e6 }] }, { selectedFileIndexes: [0] })
+  assert.equal(pack('[Grp] Example Saga OVA [BD 1080p]', '[Grp] Example Saga - 01 [BD 1080p].mkv').verdict, 'verified')
+  assert.notEqual(pack('[Grp] Example Saga + OVA [BD 1080p]', '[Grp] Example Saga - 01 [BD 1080p].mkv').verdict, 'verified')
+  // An unrelated homonym: the 2000 OVA `Example Saga` beside a series of the same name nobody listed.
+  const homonym = { ...tv, anilistId: 152, format: 'OVA', seasonHint: null, nextEpisode: 3, episodes: 7, latestAired: 7, year: 2000,
+    rawSearchTitles: ['Example Saga'], titles: ['Example Saga'], relatedTitles: [] }
+  assert.ok(line('[Grp] Example Saga - 03 [720p].mkv', homonym).uncertainties.includes('unproven_extra_identity'))
+  assert.equal(line('[Grp] Example Saga OVA - 03 [720p].mkv', homonym).verdict, 'verified')
+  // `Show Specials 2` is the second set of specials, not the series' second season.
+  const specials2 = { ...tv, anilistId: 153, format: 'SPECIAL', seasonHint: 2, nextEpisode: 1, episodes: 2, latestAired: 2, year: 2024,
+    rawSearchTitles: ['Example Saga *', 'Example Saga Specials 2'], titles: ['Example Saga *', 'Example Saga Specials 2'],
+    relatedTitles: [{ id: 154, relationType: 'PREQUEL', format: 'MOVIE', episodes: 1, titles: ['Example Saga Movie'] }] }
+  for (const title of ['[Grp] Example Saga S2 - 01 (1080p).mkv', '[Grp] Example Saga 2 - 01 (1080p).mkv']) {
+    assert.notEqual(line(title, specials2).verdict, 'verified', title)
+  }
+  assert.equal(line('[Grp] Example Saga Specials 2 - 01 (1080p).mkv', specials2).verdict, 'verified')
+  // A film on a numbered line: `Example - 01` is the series' first episode.
+  const film = { ...tv, anilistId: 155, format: 'MOVIE', seasonHint: null, nextEpisode: 1, episodes: 1, latestAired: 1, year: 2020,
+    rawSearchTitles: ['Example Fleet Movie', 'Exafleet'], titles: ['Example Fleet Movie', 'Exafleet'],
+    relatedTitles: [{ id: 156, relationType: 'PREQUEL', format: 'OVA', episodes: 2, titles: ['Example Fleet OVA'] }] }
+  assert.ok(line('[Grp] Exafleet - 01 [720p].mkv', film).uncertainties.includes('unproven_extra_identity'))
+  assert.equal(line('[Grp] Exafleet (2020) [BD 1080p].mkv', film).verdict, 'verified', 'a film line stating no episode')
+  // A film named by a format-word spelling the line leaves out names the work it sets it apart from.
+  const finalFilm = { ...film, anilistId: 157, rawSearchTitles: ['Example Saga: Kanketsu-hen', 'Example Saga the Final Movie'],
+    titles: ['Example Saga: Kanketsu-hen', 'Example Saga the Final Movie'], relatedTitles: [{ id: 158, relationType: 'PARENT', format: 'TV', episodes: 201, titles: ['Example Saga'] }] }
+  assert.ok(line('[Grp] Example Saga THE FINAL (BDRip 1080p)', finalFilm).uncertainties.includes('unproven_extra_identity'))
+  assert.equal(line('[Grp] Example Saga the Final Movie (BDRip 1080p)', finalFilm).verdict, 'verified')
+
+  // A film's subtitle in parentheses names which film of the name it is.
+  const duel = { ...film, anilistId: 160, rawSearchTitles: ['Example Duel: Bonds Beyond Time', 'Exduel'], titles: ['Example Duel: Bonds Beyond Time', 'Exduel'], relatedTitles: [] }
+  const other = line('Exduel The Movie (Pyramid Of Light) [Widescreen] 23.976fps', duel)
+  assert.ok(other.uncertainties.includes('unproven_title_qualifier'), other.uncertainties.join(','))
+  const own = { ...duel, anilistId: 161, rawSearchTitles: ['Example Duel: Pyramid of Light', 'Exduel'], titles: ['Example Duel: Pyramid of Light', 'Exduel'] }
+  assert.ok(!line('Exduel The Movie (Pyramid Of Light) [Widescreen] 23.976fps', own).uncertainties.includes('unproven_title_qualifier'))
+  assert.ok(!line('Exduel - The Movie (Widescreen 23fps) [Grp].mkv', own).uncertainties.includes('unproven_title_qualifier'), 'a note on the picture')
+  for (const title of ['Exduel The Movie (High Quality)(Dual Audio) [720p]', 'Exduel (1280x720 h264 BDv2 AAC) [39DCBBEF].mkv',
+    'Exduel 2025 1080p NF WEB-DL DDP5.1 H 264-VARYG (Other Name, Dual-Audio)']) {
+    assert.ok(!line(title, own).uncertainties.includes('unproven_title_qualifier'), title)
+  }
+  // A name sharing the franchise head with a sibling's and running on with words of its own.
+  const sibling = { ...ova, anilistId: 190, nextEpisode: 2, episodes: 6, latestAired: 6,
+    rawSearchTitles: ['Example Saga Ryouki Dai Go-ki'], titles: ['Example Saga Ryouki Dai Go-ki'],
+    relatedTitles: [{ id: 191, relationType: 'PREQUEL', format: 'OVA', episodes: 4, titles: ['Example Saga Ryouki Dai Yon-ki'] }] }
+  assert.equal(line('[Grp] Example Saga Ryouki Dai Go-ki - 02 [720p].mkv', sibling).verdict, 'verified')
+
+  // A bare closing numeral the target spells only as an explicit season may be the name's own.
+  const second = { ...tv, anilistId: 170, seasonHint: 2, nextEpisode: 2, episodes: 13, year: 2009,
+    rawSearchTitles: ['Example Album 2nd Season'], titles: ['Example Album 2nd Season'],
+    relatedTitles: [{ id: 171, relationType: 'PREQUEL', format: 'TV', episodes: 13, titles: ['Example Album'] }] }
+  const numeral = line('[Grp] Example Album 2 - 02 [720p].mkv', second)
+  assert.notEqual(numeral.verdict, 'verified')
+  assert.ok(numeral.uncertainties.includes('unproven_numeral_name'), numeral.uncertainties.join(','))
+  assert.equal(line('[Grp] Example Album 2nd Season - 02 [720p].mkv', second).verdict, 'verified')
+  assert.equal(line('[Grp] Example Album S2 - 02 [720p].mkv', second).verdict, 'verified')
+  assert.equal(line('[Grp] Example Album 2 - 02 [720p].mkv', { ...second, rawSearchTitles: ['Example Album 2nd Season', 'Example Album 2'] }).verdict, 'verified',
+    'a catalog title spelling the numeral')
+  // With the ledger the work named by the numeral is a competing owner.
+  const ledgered = { ...second, aliasOwners: aliasOwnersFor(170, second.rawSearchTitles, aliasOwnershipIndex([
+    { id: 172, format: 'TV', episodes: 13, title: { romaji: 'Example Album 2' } }])) }
+  assert.ok(line('[Grp] Example Album 2 - 02 [720p].mkv', ledgered).uncertainties.includes('unproven_alias_ownership'))
+
+  // A sibling extra the line's number sets aside does not account for an extra's year qualifier.
+  const extraYear = { ...tv, anilistId: 180, format: 'OVA', seasonHint: null, nextEpisode: 7, episodes: 7, latestAired: 7, year: 2000,
+    rawSearchTitles: ['Example Saga (2000)'], titles: ['Example Saga (2000)'],
+    relatedTitles: [{ id: 181, relationType: 'SEQUEL', format: 'OVA', episodes: 6, year: 1993, titles: ['Example Saga'] }] }
+  assert.ok(line('[Grp] Example Saga - 07 [720p].mkv', extraYear).uncertainties.includes('unproven_unqualified_head'))
+}
+
+console.log('alias ownership selftests passed: canonical names, line prefix, ledger, owners, verifier rules, manifests, one-video selection, review rounds 1-5, restored bracket-file identity negatives')
