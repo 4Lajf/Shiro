@@ -131,7 +131,7 @@ function selftest () {
   assert.equal(classifyRemediationEvidence(withCase('ambiguous', [], ['catalog_reference_unavailable'])).primaryDisposition, 'external_availability_or_evidence_dependency')
   // One fixture per identity doubt the verifier emits (strict-title-v23+), spelled the way
   // the candidate, manifest and selected-file tokens carry it.
-  for (const [token, family] of [
+  const identityFixtures = [
     ['candidate_unproven_alias_ownership', 'bracket_or_alias_identity_not_proven'],
     ['selected_file_unproven_unqualified_head', 'bracket_or_alias_identity_not_proven'],
     ['manifest_unproven_title_qualifier', 'bracket_or_alias_identity_not_proven'],
@@ -140,17 +140,19 @@ function selftest () {
     ['candidate_unproven_part_restart_episode', 'season_or_part_mapping_not_proven'],
     ['selected_file_unproven_related_folder', 'bracket_or_alias_identity_not_proven'],
     ['candidate_unproven_bonus_episode_number', 'season_or_part_mapping_not_proven']
-  ]) {
+  ]
+  for (const [token, family] of identityFixtures) {
     const result = classifyRemediationEvidence(withCase('ambiguous', [], [token]))
     assert.equal(result.primaryDisposition, 'still_unresolved', token)
     assert.equal(result.unresolvedFamily, family, token)
   }
   // Retired names (strict-title-v22 and earlier) are no family of their own.
-  for (const token of ['candidate_unproven_missing_release_season', 'manifest_unproven_bracketed_title_identity', 'unproven_corpus_alias_collision']) {
+  const retiredNames = ['candidate_unproven_missing_release_season', 'manifest_unproven_bracketed_title_identity', 'unproven_corpus_alias_collision']
+  for (const token of retiredNames) {
     assert.equal(classifyRemediationEvidence(withCase('ambiguous', [], [token])).unresolvedFamily, 'selection_delivery_attempt_limit', token)
   }
   assert.equal(csv([{ title: 'A,"B"' }], ['title']), '"title"\r\n"A,""B"""\r\n')
-  console.log('TV remediation ledger: 11 disposition/CSV assertions and 9 identity-family fixtures passed')
+  console.log(`TV remediation ledger: 11 disposition/CSV assertions, ${identityFixtures.length} identity-family fixtures and ${retiredNames.length} retired names passed`)
 }
 
 async function main () {

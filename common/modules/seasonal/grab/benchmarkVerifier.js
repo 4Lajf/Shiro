@@ -17,7 +17,7 @@ import {
   stripSeasonWords
 } from './titleNormalize.js'
 import { allowedSearchEpisodes, prequelContinuousPackMapping } from './episodeMapping.js'
-import { canonicalTitle, competingOwners, latinProjection, ownershipKey, releaseTitlePrefix } from './aliasOwnership.js'
+import { canonicalTitle, claimKeys, competingOwners, latinProjection, ownershipKey, releaseTitlePrefix, workOwnershipKeys } from './aliasOwnership.js'
 import { isVideoFilePath } from '../../anime/videoFiles.js'
 import { episodesFromFileName } from '../../anime/episodeFromName.js'
 import { maskLiteralTargetTitles } from '../../anime/titleOwnedTokens.js'
@@ -45,9 +45,9 @@ function bindNativeIdentity (originalTarget, resolvedTarget = originalTarget) {
   return target
 }
 
-export const BENCHMARK_VERIFIER_VERSION = 'strict-title-v26'
+export const BENCHMARK_VERIFIER_VERSION = 'strict-title-v27'
 /** Proof derived from the immutable `info` dictionary and its actual file list. */
-export const BENCHMARK_FILE_VERIFIER_VERSION = 'strict-file-v33'
+export const BENCHMARK_FILE_VERIFIER_VERSION = 'strict-file-v34'
 /**
  * The benchmark target builder (`buildTarget` in the probe, its replay in the report) whose
  * snapshots this verifier reads. A snapshot from another builder carries other evidence
@@ -55,7 +55,7 @@ export const BENCHMARK_FILE_VERIFIER_VERSION = 'strict-file-v33'
  * `ownEpisodeRenumbering`, owner rows without their numbering `reach` / `chain`), so
  * measurement replays refuse it instead of verifying against it.
  */
-export const BENCHMARK_TARGET_BUILDER_VERSION = 'audit-target-v18'
+export const BENCHMARK_TARGET_BUILDER_VERSION = 'audit-target-v19'
 /** Raw `.torrent` evidence is retained so reports can re-derive the saved file manifest. */
 export const BENCHMARK_TORRENT_EVIDENCE_VERSION = 'torrent-evidence-v1'
 
@@ -1041,7 +1041,7 @@ function targetPart (target, exactOwnEntry = false) {
  * line's numbers set aside (`setAsideByNumber`: a one-episode OVA beside a `1-12` pack)
  * accounts for the year or `The Animation` the target's catalog title carries against it.
  */
-function unqualifiedHeadClaim (target, claim, { years, statedNumber, marks, alias = '', headline = '', tvMarked = false, setAsideByNumber = false }) {
+function unqualifiedHeadClaim (target, claim, { years, statedNumber, marks, alias = '', headline = '', tvMarked = false, setAsideByNumber = false, formatted = false, statedBase = '' }) {
   // A stated later season or part names an installment; a stated `S01` does not: a homonym's
   // or a remake's first season is spelled `S01` too (`Show S01E05`).
   if ((claim.season != null && claim.season !== 1) || claim.part != null) return false
@@ -1054,6 +1054,8 @@ function unqualifiedHeadClaim (target, claim, { years, statedNumber, marks, alia
     }))) return true
   const ownYear = Number(target?.year)
   if (ownYear > 0 && years.includes(ownYear)) return false
+  if (extraNamedByFranchiseHead(target, { statedNumber, formatted, mark, alias, aliasFormatted: !!claim.formatted, headline, bases: [claim.base, statedBase] })) return true
+  if (projectedHeadClaim(target, claim, { alias, headline, statedBase })) return true
   const absolute = Number(target?.absoluteEpisode)
   if (Number.isFinite(statedNumber) && absolute === statedNumber && absolute !== Number(target?.nextEpisode)) return false
   const primary = [target?.title, target?.english, target?.displayTitle, target?.rawSearchTitles?.[0]].filter(Boolean)
@@ -1086,6 +1088,56 @@ function unqualifiedHeadClaim (target, claim, { years, statedNumber, marks, alia
 }
 
 const ANIMATION_QUALIFIER = /\banimation\b/i
+
+/**
+ * An extra (an OVA, a special, a film, a parent-bound ONA) answering to its franchise's bare
+ * head, on a numbered line that states neither the extra's format word nor its own closing
+ * mark: `Show - 02` beside the special `Show *` (or a film whose title only adds a script the
+ * line drops) is the series' second episode. The series need not be on the list or a direct
+ * relation of the extra (the ledger then holds no owner of the head; the competing-owner
+ * check's `headPresumed` reads only direct prequels and parents): a direct serial relation
+ * whose name begins with the head the line states shows that the head is a series' name.
+ */
+/**
+ * A mixed-script name matched through its Latin letters alone (`Show Ω`, `Show: <Thai words>`)
+ * on a line that spells none of its other letters: the line states the bare Latin head. Unless
+ * an all-Latin title of the target answers to that head at the installment claimed, the head is
+ * another work's name as much as this one's (`Show` beside the original `Show`), whatever the
+ * ledger holds.
+ */
+function projectedHeadClaim (target, claim, { alias, headline, statedBase }) {
+  if (!droppedForeignLetters(alias, headline) || !statedBase || canonicalAlias(latinProjection(alias)).base !== statedBase) return false
+  // Only a closing letter or two of another script (`Ω`, `Δ`) numbers an installment; a whole
+  // subtitle in another script (`Show <Japanese subtitle>`) is a gloss of the same name.
+  const foreignTail = /((?:[^\p{Script=Latin}\P{L}]\p{M}*)+)[^\p{L}\p{N}]*$/u.exec(String(alias).trim())?.[1] || ''
+  if (!foreignTail || [...foreignTail.replace(/\p{M}/gu, '')].length > 2) return false
+  const own = workOwnershipKeys(allTargetTitles(target).filter((title) => latinProjection(title) == null))
+  return !own.has(`${statedBase}|${claim.season ?? 1}|${claim.part ?? 1}`)
+}
+
+/** The alias's letters of another script, when the line spells none of them. */
+function droppedForeignLetters (alias, headline) {
+  const foreign = [...String(alias)].filter((ch) => /\p{L}/u.test(ch) && !/\p{Script=Latin}/u.test(ch))
+  return foreign.length > 0 && !foreign.some((ch) => String(headline).includes(ch))
+}
+
+function extraNamedByFranchiseHead (target, { statedNumber, formatted, mark, alias, aliasFormatted, headline, bases }) {
+  const format = String(target?.format || '').toUpperCase()
+  if (!(targetIsExtra(target) || format === 'MOVIE') || formatted || !Number.isFinite(statedNumber)) return false
+  // Only a line that drops part of the extra's own name: its format word (`Show Specials`), its
+  // closing mark (`Show *`), or its letters of another script. A line spelling the extra's whole
+  // name (an OVA series titled by the head alone) is left to the ownership check.
+  const closing = CLOSING_MARK_RUN.exec(String(alias).replace(TRAILING_BRACKETS, '').trim())?.[1] || mark
+  const dropsMark = !!closing && !/^[!?]$/.test(closing.trim()) && !String(headline).includes(closing.trim())
+  if (!aliasFormatted && !dropsMark && !droppedForeignLetters(alias, headline)) return false
+  const heads = bases.filter((base) => base && base.length >= 3)
+  return heads.length > 0 && (target?.relatedTitles || []).some((relation) =>
+    ['TV', 'TV_SHORT', 'ONA'].includes(String(relation?.format).toUpperCase()) && Number(relation.episodes) !== 1 &&
+    (relation.titles || []).some((title) => {
+      const base = canonicalAlias(title).base
+      return heads.some((head) => base.startsWith(head))
+    }))
+}
 
 /**
  * A number one past the target's own count that is also its continuous episode 1 (a sequel
@@ -1143,6 +1195,22 @@ function unexplainedNameQualifier (line, target) {
   // Packaging (`(ep. 1-2 of 2)`, `(Vol. 3)`) counts nothing but files.
   const words = titleWords(text).filter((word) => /\p{L}/u.test(word) && !PACKAGING_WORD.test(word))
   return words.length && !words.every((word) => own.has(word)) ? text : null
+}
+
+// A closing run of marks on a name (`*`, `!+!`, `'`, `♪♪`, `∬`), read up to any trailing bracket.
+const CLOSING_MARK_RUN = /([^\p{L}\p{N}\p{M}\s()[\]（）【】\-–—~.,:;"/|_]+)$/u
+const TRAILING_BRACKETS = /(?:\s*(?:\([^()]*\)|\[[^\]]*\]|（[^（）]*）))+\s*$/
+
+/**
+ * The line's name closes in marks no target title carries (`Show* - 11` for `Show`, `Show!+!`
+ * for `Show!`): franchises name later installments with such marks, so the line spells another
+ * work's name. A line that drops marks (`Show` or `Show!` for `Show!!`) is not doubted here.
+ */
+function unownedClosingMark (line, target) {
+  const run = CLOSING_MARK_RUN.exec(releaseTitlePrefix(line))?.[1]
+  // A single `!` or `?` is how fansubs spell many names a catalog writes without it.
+  if (!run || /^[!?]$/.test(run)) return null
+  return allTargetTitles(target).some((title) => title.includes(run)) ? null : run
 }
 
 /**
@@ -1329,10 +1397,12 @@ export function verifyBenchmarkCandidate (candidate, target, opts = {}) {
   // tags a fresh release by its name.
   const bound = sourceBoundTargets.has(target)
   if (evidence && !sourceIdPinned && (!bound || (targetIsExtra(target) && !FORMAT_WORD.test(title.replace(/_/g, ' '))))) {
-    const claim = canonicalTitle(evidence.alias)
-    if (Number.isFinite(statedSeason) && statedSeason > 0) claim.season = statedSeason
-    if (Number.isFinite(releasePart) && releasePart > 0) claim.part = releasePart
+    const named = canonicalTitle(evidence.alias)
+    const stating = { season: Number.isFinite(statedSeason) && statedSeason > 0 ? statedSeason : null, part: Number.isFinite(releasePart) && releasePart > 0 ? releasePart : null }
+    const claim = { ...named, ...(stating.season ? { season: stating.season } : {}), ...(stating.part ? { part: stating.part } : {}) }
     const statedNumber = fileEpisodes ? fileEpisodes[0] : span ? span.lo : episode
+    // The name the line itself leads with, its stated episode number cut off (`Show 01 [720p]`).
+    const statedName = canonicalTitle(releaseTitlePrefix(title, { episode: fileEpisodes || span ? null : statedNumber }))
     // A year in a square bracket is a group's or an encode's; a single year stated by the
     // directories holding a file counts when the file states none.
     const years = releaseYears.length ? explicitTitleYears(title.replace(/\[[^\]]*\]/g, ' ')) : contextYears
@@ -1342,12 +1412,10 @@ export function verifyBenchmarkCandidate (candidate, target, opts = {}) {
     // The line can match an alias without spelling it (a mixed-script alias such as
     // `<Cyrillic words>: Show. <Cyrillic words>` is matched by its Latin part): the name the line
     // does state is then a name other works can share too, and its owners compete as well.
-    const keys = [ownershipKey(claim)]
-    if (claim.base && !canonicalTitle(identityHeadline).base.includes(claim.base)) {
-      const stated = canonicalTitle(releaseTitlePrefix(title))
-      if (Number.isFinite(statedSeason) && statedSeason > 0) stated.season = statedSeason
-      if (Number.isFinite(releasePart) && releasePart > 0) stated.part = releasePart
-      if (stated.base) keys.push(ownershipKey(stated))
+    // Each reading of the claimed name (a closing numeral may be the name's: `Ranma 1/2 S01`).
+    const keys = claimKeys(named, stating)
+    if (claim.base && !canonicalTitle(identityHeadline).base.includes(claim.base) && statedName.base) {
+      keys.push(...claimKeys(statedName, stating))
     }
     const ownerLine = {
       episode: statedNumber,
@@ -1382,7 +1450,7 @@ export function verifyBenchmarkCandidate (candidate, target, opts = {}) {
     const setAsideByNumber = !owners.length && keys.some((key) =>
       competingOwners(target, key, { ...ownerLine, episode: null, lastEpisode: null, numberless: false }).length)
     if (bound ? owners.some(series) : owners.length) uncertainties.push('unproven_alias_ownership')
-    else if (!bound && unqualifiedHeadClaim(target, claim, { years, statedNumber, marks, alias: evidence.alias, headline: identityHeadline, tvMarked, setAsideByNumber })) {
+    else if (!bound && unqualifiedHeadClaim(target, claim, { years, statedNumber, marks, alias: evidence.alias, headline: identityHeadline, tvMarked, setAsideByNumber, formatted: ownerLine.formatted, statedBase: statedName.base })) {
       uncertainties.push('unproven_unqualified_head')
     }
     // A season digit closing the name can read as a range start (`Show 2 - 13` as 2-13); the
@@ -1395,7 +1463,7 @@ export function verifyBenchmarkCandidate (candidate, target, opts = {}) {
     }
   }
   if (evidence && !sourceIdPinned && !bound) {
-    if (unexplainedNameQualifier(title, target)) uncertainties.push('unproven_title_qualifier')
+    if (unexplainedNameQualifier(title, target) || unownedClosingMark(title, target)) uncertainties.push('unproven_title_qualifier')
     if (!sibling && relatedBracketClaim(title, target)) uncertainties.push('unproven_related_bracket')
   }
   if (statedPackagingDisagrees(title, target)) uncertainties.push('unproven_stated_packaging')

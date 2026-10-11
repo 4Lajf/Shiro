@@ -37,9 +37,12 @@ const TRAILING_QUALIFIERS = /(?:\s*(?:\([^()]*\)|\[[^\]]*\]|（[^（）]*）))+\
 
 /**
  * @param {string} title
- * @returns {{ base: string, season: number | null, part: number | null, year: number | null, marks: number, run: number, formatted: boolean }}
+ * @returns {{ base: string, season: number | null, part: number | null, year: number | null, marks: number, run: number, formatted: boolean, numeral: string | null }}
  *   `run` is the closing punctuation run as spelled (0 when the title carries none); `marks`
- *   is that run when it numbers an installment (two or more), else 0.
+ *   is that run when it numbers an installment (two or more), else 0. `numeral` is the bare
+ *   trailing number or Roman numeral read as the season (`Show 2`, `Show II`), null when the
+ *   season came from an explicit spelling or there is none: that numeral may be the name's own
+ *   (`Ranma 1/2`, `Samurai X`), so `ownershipReadings` reads such a title both ways.
  */
 export function canonicalTitle (title) {
   // `Show!!` is the second season of `Show!` in franchises that number with punctuation; a
@@ -60,18 +63,91 @@ export function canonicalTitle (title) {
   const unformatted = w.replace(/ (?:the )?movie(?= )/g, '').replace(/ (?:gekijou?ban|ova|oad|oav|ona|specials?)(?= )/g, '')
   const formatted = unformatted !== w
   w = unformatted.replace(/ (?:the )?animation(?= )| tv(?= )| (?:hd )?remaster(?:ed)?(?= )/g, '')
-  take(/ (?:season|saison|series) (\d{1,2}) /, (m) => { season = Number(m[1]) })
+  // `4th Season 2-nensei-hen`: the ordinal names the season, the number after it does not.
   take(/ (\d{1,2})(?:st|nd|rd|th) season /, (m) => { season = Number(m[1]) })
+  if (season == null) take(/ (?:season|saison|series) (\d{1,2}) /, (m) => { season = Number(m[1]) })
   take(/ (first|second|third|fourth|fifth|sixth) season /, (m) => { season = ORDINAL[m[1]] })
   take(/ s(\d{1,2}) /, (m) => { season = Number(m[1]) })
-  take(/ (?:part|cour) (\d{1,2}) /, (m) => { part = Number(m[1]) })
+  take(/ (?:part|cour) (\d{1,2}|ii|iii|iv|v|vi) /, (m) => { part = Number(m[1]) || ROMAN[m[1]] })
   take(/ (\d)(?:st|nd|rd|th) (?:part|cour) /, (m) => { part = Number(m[1]) })
   const tokens = w.trim().split(' ').filter(Boolean)
+  let numeral = null
   if (season == null && tokens.length > 1) {
     const last = tokens.at(-1)
-    if (ROMAN[last]) { season = ROMAN[last]; tokens.pop() } else if (/^[2-9]$/.test(last)) { season = Number(last); tokens.pop() }
+    if (ROMAN[last]) { season = ROMAN[last]; numeral = tokens.pop() } else if (/^[2-9]$/.test(last)) { season = Number(last); numeral = tokens.pop() }
   }
-  return { base: tokens.join(''), season, part, year, marks, run, formatted }
+  return { base: tokens.join(''), season, part, year, marks, run, formatted, numeral }
+}
+
+/** @param {ReturnType<typeof canonicalTitle>} c */
+const numeralReadings = (c) => c.numeral && c.base ? [c, { ...c, base: c.base + c.numeral, season: null, numeral: null }] : [c]
+
+/**
+ * Every reading a title answers to. A trailing numeral read as the season (`Show 2`) may as
+ * well be part of the name (`Ranma 1/2`, `Samurai X`): every title of such a work carries it,
+ * and a line stating `S01` of that name claims the name with its numeral, not the first season
+ * of the bare head. Such a title answers both ways, as `show|2|1` and as `show2|1|1`; any other
+ * title answers to its one reading.
+ *
+ * @param {string} title
+ * @returns {Array<ReturnType<typeof canonicalTitle>>}
+ */
+export function ownershipReadings (title) {
+  return numeralReadings(canonicalTitle(title))
+}
+
+/**
+ * A claim's keys: each reading of the claimed name (see `ownershipReadings`) with the season
+ * and part the line states.
+ *
+ * @param {ReturnType<typeof canonicalTitle>} claim
+ * @param {{ season?: number | null, part?: number | null }} [stated]
+ * @returns {string[]}
+ */
+export function claimKeys (claim, { season = null, part = null } = {}) {
+  return [...new Set(numeralReadings(claim).map((c) => ownershipKey({
+    ...c,
+    ...(Number(season) > 0 ? { season: Number(season) } : {}),
+    ...(Number(part) > 0 ? { part: Number(part) } : {})
+  })))]
+}
+
+/**
+ * The keys one work answers to across all of its spellings, each with the spellings that reach
+ * it. Ownership is the work's, not one spelling's: a sequel spelled `Show 2` that also carries a
+ * bare synonym (`Show`, or a romanization of the head none of its numbered titles uses: `Hozuki`
+ * beside `Hoozuki ... 2`) answers to `Show S2` through that bare spelling too. So every bare
+ * spelling (no season, part or numeral of its own) also answers at each installment the work's
+ * other spellings state.
+ *
+ * @param {string[]} titles the work's titles, its primary title (AniList romaji) first
+ * @returns {Map<string, string[]>} key -> spellings
+ */
+export function workOwnershipKeys (titles) {
+  const keys = new Map()
+  const add = (key, c) => {
+    const list = keys.get(key) || []
+    if (!list.includes(spelling(c))) list.push(spelling(c))
+    keys.set(key, list)
+  }
+  const installments = new Set()
+  const bare = []
+  for (const [index, title] of (titles || []).filter((value) => String(value || '').trim()).entries()) {
+    const readings = ownershipReadings(title)
+    for (const c of readings) if (c.base) add(ownershipKey(c), c)
+    const c = readings[0]
+    if (!c.base) continue
+    // The work's installment: what its primary (first) title states, however spelled, and what
+    // any title spells explicitly (`2nd Season`, `Part 2`). A closing numeral on a secondary
+    // title (`Seasons 1 & 2`, a translation's `2기 파트 2`) is no installment of the work.
+    if (c.season != null || c.part != null) {
+      if (index === 0 || !c.numeral) installments.add(`${c.season ?? 1}|${c.part ?? 1}`)
+    } else bare.push(c)
+  }
+  for (const c of bare) {
+    for (const installment of installments) add(`${c.base}|${installment}`, c)
+  }
+  return keys
 }
 
 /**
@@ -134,15 +210,32 @@ const TITLE_END = /\s[-–—~]\s*\d|\bS\d{1,2}(?:E\d{1,4})?\b|\b(?:EP?|Episode|
  * brackets dropped, `_` and scene dots read as spaces, cut at the first episode, season,
  * bracket or source tag. `[Group] Show - 05 (BD 1080p)` and `Show.S01E05.Title.1080p` both
  * read `Show`.
+ * - A bracket in another script the name resumes after (`Show (<kanji>) - Subtitle (<kanji>) -
+ *   10`) glosses the words before it; it does not end the name, so the subtitle stays part of it.
+ * - `episode`: the number the line states as its episode. A bare number does not end a name
+ *   (`Mobile Suit Gundam 0083`), but the stated episode closing it does (`Show 01 [720p]`).
  *
  * @param {string} line
+ * @param {{ episode?: number | null }} [opts]
  */
-export function releaseTitlePrefix (line) {
+export function releaseTitlePrefix (line, { episode = null } = {}) {
   let s = String(line || '').replace(/\\/g, '/').split('/').at(-1).replace(VIDEO_EXTENSION, '').replace(/_/g, ' ')
   if (!/\s/.test(s.replace(/^(?:\[[^\]]*\]\s*)+/, '').trim())) s = s.replace(/\.(?!\d(?:\b|ch))/g, ' ')
   s = s.replace(/^(?:\s*(?:\[[^\]]*\]|【[^】]*】|\([^)]*\)))+/, '').trim()
-  const end = TITLE_END.exec(s)
-  return (end ? s.slice(0, end.index) : s).replace(/[\s\-–—~:.]+$/, '').trim()
+  let end = TITLE_END.exec(s)
+  for (let guard = 0; end && guard < 4; guard++) {
+    // Only a gloss in another script (`(<kanji>)`): a Latin or numeric bracket is a tag
+    // (`[1080p,BluRay] - GROUP`), and what follows it is no part of the name.
+    const gloss = /^\s*(?:\([^()A-Za-z0-9]*\)|（[^（）A-Za-z0-9]*）|\[[^\]A-Za-z0-9]*\]|【[^】A-Za-z0-9]*】)(?=\s*[-–—~:]\s*\p{L})/u.exec(s.slice(end.index))
+    if (!gloss) break
+    s = s.slice(0, end.index) + s.slice(end.index + gloss[0].length)
+    end = TITLE_END.exec(s)
+  }
+  let name = (end ? s.slice(0, end.index) : s).replace(/[\s\-–—~:.]+$/, '').trim()
+  if (episode != null && Number.isInteger(Number(episode)) && Number(episode) >= 0) {
+    name = name.replace(new RegExp(`\\s+0*${Number(episode)}(?:v\\d)?$`), '').trim()
+  }
+  return name
 }
 
 const MAX_SEQUEL_CHAIN = 12
@@ -231,10 +324,7 @@ export function aliasOwnershipIndex (mediaList) {
     if (!Number.isSafeInteger(id) || id <= 0) continue
     const titles = [media?.title?.romaji, media?.title?.english, media?.title?.userPreferred,
       ...(media?.synonyms || [])]
-    for (const title of titles) {
-      const c = canonicalTitle(title)
-      if (!c.base) continue
-      const key = ownershipKey(c)
+    for (const [key, spellings] of workOwnershipKeys(titles)) {
       const owners = index.get(key) || []
       let owner = owners.find((o) => o.id === id)
       if (!owner) {
@@ -244,7 +334,7 @@ export function aliasOwnershipIndex (mediaList) {
         owners.push(owner)
         index.set(key, owners)
       }
-      if (!owner.spellings.includes(spelling(c))) owner.spellings.push(spelling(c))
+      for (const s of spellings) if (!owner.spellings.includes(s)) owner.spellings.push(s)
     }
   }
   return index
@@ -288,7 +378,7 @@ export function aliasOwnersFor (selfId, titles, index) {
   // A mixed-script title answers to its Latin projection too: the identity fold matches a
   // line by it, so the works owning that projected name compete for the line as well.
   const bases = new Set((titles || []).flatMap((title) => [title, latinProjection(title)])
-    .filter(Boolean).map((title) => canonicalTitle(title).base).filter(Boolean))
+    .filter(Boolean).flatMap((title) => ownershipReadings(title).map((c) => c.base)).filter(Boolean))
   const out = []
   for (const [key, owners] of index) {
     if (!bases.has(key.slice(0, key.indexOf('|')))) continue
@@ -369,17 +459,21 @@ export function competingOwners (target, key, { episode = null, lastEpisode = nu
     owners.set(id, owner)
   }
   for (const [index, relation] of (target?.relatedTitles || []).entries()) {
+    const id = Number(relation.id) || `related:${index}`
+    const facts = { id: Number(relation.id) || null, episodes: Number(relation.episodes) || null, year: Number(relation.year) || null, format: relation.format || null, relationType: relation.relationType || null }
+    const continues = prequelNumberingContinues(target, relation, episode, Number(installment[0]))
+    // The relation answers to the key through any of its spellings (`workOwnershipKeys`).
+    const spellings = workOwnershipKeys(relation.titles || []).get(key)
+    if (spellings) add(id, facts, spellings, continues)
+    if (!headPresumed) continue
     for (const title of relation.titles || []) {
       const c = canonicalTitle(title)
       // A parent series owns every season the line states of its name: an extra filed under
       // it is not named by `Show S2 - 02`.
-      const head = headPresumed && ['PREQUEL', 'PARENT'].includes(relation.relationType) &&
+      const head = ['PREQUEL', 'PARENT'].includes(relation.relationType) &&
         SERIAL.has(String(relation.format || '').toUpperCase()) && c.base.startsWith(base) &&
         (relation.relationType === 'PARENT' || `${c.season ?? 1}|${c.part ?? 1}` === installment.join('|'))
-      if (c.base && (ownershipKey(c) === key || head)) {
-        add(Number(relation.id) || `related:${index}`, { id: Number(relation.id) || null, episodes: Number(relation.episodes) || null, year: Number(relation.year) || null, format: relation.format || null, relationType: relation.relationType || null }, [spelling(c)],
-          prequelNumberingContinues(target, relation, episode, Number(installment[0])))
-      }
+      if (c.base && head) add(id, facts, [spelling(c)], continues)
     }
   }
   for (const row of target?.aliasOwners || []) {

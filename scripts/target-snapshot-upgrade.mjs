@@ -1,0 +1,77 @@
+// Offline upgrade of a retained probe's target snapshot to the current target builder.
+//
+// Measurement replays (tv-selection-replay, benchmark-stages) refuse a snapshot of another
+// builder: the current verifier would read an `audit-target-v13` snapshot (`collidedAliasKeys`,
+// absolutes without own-count renumbering) as a target with no ownership facts. Every corpus
+// retained before audit-target-v14 is such a snapshot, so without an upgrade none of them can be
+// replayed against the current code. The builders since v13 differ only in facts that can be
+// derived again offline, from evidence the probe already carries:
+//
+// - v14 applies `ownEpisodeRenumbering` to `absoluteEpisode`, `mappedEpisode` and
+//   `absoluteEpisodePrior`. It reads the entry's own count, format and relation edges, which
+//   the snapshot's frozen media evidence (`targetEvidence.media`) holds. The rule maps a number
+//   to itself or to null, so applying it again to a v14+ value changes nothing.
+// - v15..v19 replace `collidedAliasKeys` with `aliasOwners` and refine the ledger definition
+//   (list entries + relation nodes, Latin projections, numbering reach, per-work keys). The rows
+//   are rebuilt with the current definition over the corpus's frozen library (`library-all.json`
+//   beside the probes), as the probe itself builds them.
+// - `allowedEpisodes` follows from the episode facts above.
+//
+// Everything else the verifier and picker read (titles, relations, season and part hints, the
+// runtime clock) is the same derivation in every builder since v13. An upgraded target is
+// marked (`upgradedFrom`), and the replays tally its rows apart: the replay is current code over
+// retained evidence, not the recording run's own target.
+//
+// Pure: the caller passes the workspace's own functions, so the upgrade always matches the code
+// under replay.
+
+const MIN_UPGRADABLE_BUILDER = 13
+const builderNumber = (version) => Number(/^audit-target-v(\d+)$/.exec(String(version || ''))?.[1]) || null
+
+/**
+ * @param {any} snapshot a probe's `targetSnapshot`
+ * @param {{ builderVersion: string, aliasOwnership: Map<string, any[]> | null, aliasOwnersFor: Function, ownEpisodeRenumbering: Function, allowedSearchEpisodes: Function }} deps
+ * @returns {{ target: any, upgradedFrom: string | null }}
+ */
+export function upgradeTargetSnapshot (snapshot, { builderVersion, aliasOwnership, aliasOwnersFor, ownEpisodeRenumbering, allowedSearchEpisodes }) {
+  if (!snapshot || typeof snapshot !== 'object') throw new Error('target_snapshot_builder_version_mismatch')
+  if (snapshot.builderVersion === builderVersion) return { target: structuredClone(snapshot), upgradedFrom: null }
+  const from = builderNumber(snapshot.builderVersion)
+  const to = builderNumber(builderVersion)
+  if (!from || !to || from < MIN_UPGRADABLE_BUILDER || from >= to) throw new Error('target_snapshot_builder_version_mismatch')
+  const media = snapshot.targetEvidence?.media
+  if (!media || typeof media !== 'object' || Number(media.id) !== Number(snapshot.anilistId)) throw new Error('target_snapshot_upgrade_media_missing')
+  if (!(aliasOwnership instanceof Map)) throw new Error('target_snapshot_upgrade_ledger_missing')
+  const target = structuredClone(snapshot)
+  const episode = Number(target.nextEpisode)
+  target.absoluteEpisode = ownEpisodeRenumbering(target.absoluteEpisode, episode, media)
+  target.mappedEpisode = ownEpisodeRenumbering(target.mappedEpisode, episode, media)
+  target.absoluteEpisodePrior = episode > 1 ? ownEpisodeRenumbering(target.absoluteEpisodePrior, episode - 1, media) : null
+  delete target.collidedAliasKeys
+  target.aliasOwners = aliasOwnersFor(target.anilistId, target.rawSearchTitles || target.titles || [], aliasOwnership)
+  target.allowedEpisodes = allowedSearchEpisodes(target)
+  target.builderVersion = builderVersion
+  target.upgradedFrom = snapshot.builderVersion
+  return { target, upgradedFrom: snapshot.builderVersion }
+}
+
+/**
+ * The frozen library a corpus directory was probed over (`library-all.json`), as the ledger
+ * the probe builds: every entry, through the workspace's `listAliasOwnershipIndex`. Cached per
+ * directory.
+ *
+ * @param {string} directory
+ * @param {(entries: any[]) => Map<string, any[]>} listAliasOwnershipIndex
+ * @param {{ readFileSync: Function, existsSync: Function, join: Function }} io
+ * @param {Map<string, Map<string, any[]>>} [cache]
+ */
+export function corpusAliasOwnership (directory, listAliasOwnershipIndex, io, cache = new Map()) {
+  if (cache.has(directory)) return cache.get(directory)
+  const file = io.join(directory, 'library-all.json')
+  if (!io.existsSync(file)) throw new Error('target_snapshot_upgrade_library_missing')
+  const entries = JSON.parse(io.readFileSync(file, 'utf8'))?.entries
+  if (!Array.isArray(entries) || !entries.length) throw new Error('target_snapshot_upgrade_library_missing')
+  const ledger = listAliasOwnershipIndex(entries)
+  cache.set(directory, ledger)
+  return ledger
+}

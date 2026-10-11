@@ -1,5 +1,8 @@
 import assert from 'node:assert/strict'
 import { benchmarkRelease, benchmarkFiles, replayTargetSnapshot } from './benchmark-stages.mjs'
+import { corpusAliasOwnership, upgradeTargetSnapshot } from './target-snapshot-upgrade.mjs'
+import { aliasOwnersFor, listAliasOwnershipIndex } from '../common/modules/seasonal/grab/aliasOwnership.js'
+import { allowedSearchEpisodes, ownEpisodeRenumbering } from '../common/modules/seasonal/grab/episodeMapping.js'
 
 const target = { nextEpisode: 1 }
 const candidate = { infoHash: 'a'.repeat(40), title: 'Example S01E01' }
@@ -44,12 +47,43 @@ assert.equal(noPick.outcome, 'no_pick')
 // Replay reads only snapshots of the current target builder: an older snapshot carries other
 // evidence fields (collidedAliasKeys, absolutes without own-count renumbering).
 {
-  const current = { targetSnapshot: { builderVersion: 'audit-target-v18', anilistId: 1, aliasOwners: [] } }
-  const copy = replayTargetSnapshot(current, 'audit-target-v18')
+  const current = { targetSnapshot: { builderVersion: 'audit-target-v19', anilistId: 1, aliasOwners: [] } }
+  const copy = replayTargetSnapshot(current, 'audit-target-v19')
   assert.deepEqual(copy, current.targetSnapshot)
   assert.notEqual(copy, current.targetSnapshot, 'a copy, so replay mutations stay local')
   for (const stale of [{ targetSnapshot: { builderVersion: 'audit-target-v13', collidedAliasKeys: ['examplesaga'] } }, { targetSnapshot: { anilistId: 1 } }, {}]) {
-    assert.throws(() => replayTargetSnapshot(stale, 'audit-target-v18'), /target_snapshot_builder_version_mismatch/)
+    assert.throws(() => replayTargetSnapshot(stale, 'audit-target-v19'), /target_snapshot_builder_version_mismatch/)
   }
 }
-console.log('PASS separate stages: one release pick, no file feedback, fixed file candidate, rejected cases retained, missing evidence, immutable inputs, current-builder snapshots only')
+// `--upgrade-target-snapshots`: an older builder's snapshot (audit-target-v13+) is upgraded offline
+// from its own evidence and the corpus library: own-count renumbering, ledger rows, allowed episodes.
+{
+  const media = { id: 7, format: 'TV', episodes: 12, title: { romaji: 'Example Saga 2' },
+    relations: { edges: [{ relationType: 'PREQUEL', node: { id: 6, type: 'ANIME', format: 'TV', episodes: 12, title: { romaji: 'Example Saga' } } }] } }
+  const library = [media, { id: 8, format: 'TV', episodes: 24, title: { romaji: 'Example Saga' }, synonyms: [] }]
+  const old = { builderVersion: 'audit-target-v13', anilistId: 7, nextEpisode: 1, episodes: 12, format: 'TV', seasonHint: 2,
+    rawSearchTitles: ['Example Saga 2'], titles: ['Example Saga 2'], collidedAliasKeys: ['examplesaga'],
+    absoluteEpisode: 13, mappedEpisode: 1, absoluteEpisodePrior: null, allowedEpisodes: [1, 13], targetEvidence: { media } }
+  const deps = { aliasOwnership: listAliasOwnershipIndex(library), aliasOwnersFor, ownEpisodeRenumbering, allowedSearchEpisodes }
+  const upgraded = replayTargetSnapshot({ targetSnapshot: old }, 'audit-target-v19', deps)
+  assert.equal(upgraded.builderVersion, 'audit-target-v19')
+  assert.equal(upgraded.upgradedFrom, 'audit-target-v13')
+  assert.equal(Object.hasOwn(upgraded, 'collidedAliasKeys'), false)
+  assert.deepEqual(upgraded.aliasOwners, aliasOwnersFor(7, ['Example Saga 2'], deps.aliasOwnership))
+  assert.ok(upgraded.aliasOwners.some(row => row.id === 8), 'the homonym from the corpus library')
+  assert.equal(upgraded.absoluteEpisode, 13, 'a sequel numbered on keeps its absolute')
+  assert.deepEqual(upgraded.allowedEpisodes, allowedSearchEpisodes(upgraded))
+  assert.equal(old.builderVersion, 'audit-target-v13', 'the probe stays untouched')
+  // The first part of a split series does not number past its own count (v14 renumbering).
+  const first = { ...media, id: 9, relations: { edges: [{ relationType: 'SEQUEL', node: { id: 10, type: 'ANIME', format: 'TV', episodes: 12 } }] } }
+  const firstOld = { ...old, anilistId: 9, absoluteEpisode: 25, targetEvidence: { media: first } }
+  assert.equal(upgradeTargetSnapshot(firstOld, { ...deps, builderVersion: 'audit-target-v19' }).target.absoluteEpisode, null)
+  for (const stale of [{ ...old, builderVersion: 'audit-target-v12' }, { ...old, builderVersion: 'audit-target-v20' }, { ...old, targetEvidence: {} }]) {
+    assert.throws(() => replayTargetSnapshot({ targetSnapshot: stale }, 'audit-target-v19', deps), /target_snapshot_(builder_version_mismatch|upgrade_media_missing)/)
+  }
+  assert.throws(() => upgradeTargetSnapshot(old, { ...deps, aliasOwnership: null, builderVersion: 'audit-target-v19' }), /target_snapshot_upgrade_ledger_missing/)
+  const io = { existsSync: file => file === 'corpus/library-all.json', readFileSync: () => JSON.stringify({ entries: library }), join: (a, b) => `${a}/${b}` }
+  assert.ok(corpusAliasOwnership('corpus', listAliasOwnershipIndex, io) instanceof Map)
+  assert.throws(() => corpusAliasOwnership('elsewhere', listAliasOwnershipIndex, io), /target_snapshot_upgrade_library_missing/)
+}
+console.log('PASS separate stages: one release pick, no file feedback, fixed file candidate, rejected cases retained, missing evidence, immutable inputs, current-builder snapshots, offline snapshot upgrade')

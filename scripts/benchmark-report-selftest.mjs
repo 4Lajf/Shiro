@@ -204,8 +204,8 @@ function strictRunManifest (libraryPath, policy = strictPolicy(), runtimeClock =
     strictAutograbDeliveryScope: 'fresh_isolated_streamed_stage_v1',
     strictAutograbPolicy: policy,
     runtimeClock,
-    targetBuilderVersion: 'audit-target-v18',
-    targetEvidenceVersion: 'benchmark-target-evidence-v12',
+    targetBuilderVersion: 'audit-target-v19',
+    targetEvidenceVersion: 'benchmark-target-evidence-v13',
     library: { sha256: librarySha256, entries: library.entries.length, schemaVersion: library.schemaVersion },
     // The ordinary report checks this source shape only with --require-current-source.
     sources: { cleanGitTree: true, gitHead: 'selftest', sourceTreeSha256: sha256('[]'), files: [], shortTitleYears: { present: false, path: '.local/downloads/cyndninja-coverage/short-title-years.json', sha256: null } },
@@ -453,7 +453,7 @@ function fixtureTargetSnapshot () {
     seasonHint
   })
   const evidence = {
-    version: 'benchmark-target-evidence-v12',
+    version: 'benchmark-target-evidence-v13',
     requestedEpisode: episode,
     aliasOwners: [],
     media,
@@ -485,7 +485,7 @@ function fixtureTargetSnapshot () {
     }
   }
   const target = {
-    builderVersion: 'audit-target-v18',
+    builderVersion: 'audit-target-v19',
     anilistId: 1,
     aliasOwners: [],
     displayTitle: 'Example Saga Season 2',
@@ -625,7 +625,7 @@ function fixtureRuntimeExtraTargetSnapshot () {
     titles: [parent.title.romaji]
   }]
   const evidence = {
-    version: 'benchmark-target-evidence-v12',
+    version: 'benchmark-target-evidence-v13',
     requestedEpisode: episode,
     aliasOwners: [],
     media,
@@ -657,7 +657,7 @@ function fixtureRuntimeExtraTargetSnapshot () {
     }
   }
   const target = {
-    builderVersion: 'audit-target-v18',
+    builderVersion: 'audit-target-v19',
     anilistId: 1,
     aliasOwners: [],
     displayTitle: 'Example Saga OVA',

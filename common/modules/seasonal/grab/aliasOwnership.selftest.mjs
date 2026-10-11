@@ -20,10 +20,18 @@
 // a title year, and a serial prequel counts only when it answers to the claimed name; a bonus
 // 13th of an equal-length sequel named by its own name is doubted; a folder spelling a related
 // title's residue claims that work.
+// Review round 4 (strict-title-v27 / strict-file-v34 / audit-target-v19): a closing numeral may
+// be the name's (`Example 1/2`, `Blade X`) and is read both ways; owners are keyed per work
+// across all its spellings and a Roman `Part II` is a part; an extra answering to its
+// franchise's head by a name the line only partly spells, and a mixed-script name matched by
+// its Latin head, are doubted whatever the ledger holds; the stated episode closing a name is
+// cut off it, and a bracketed gloss does not end it; a name closing in marks no target title
+// carries is a qualifier. The identity negatives of the deleted bracket-grammar file are
+// asserted again.
 //   node --experimental-default-type=module common/modules/seasonal/grab/aliasOwnership.selftest.mjs
 import assert from 'node:assert/strict'
 import fs from 'node:fs'
-import { aliasOwnershipIndex, aliasOwnersFor, canonicalTitle, competingOwners, latinProjection, listAliasOwnershipIndex, ownerNumberingRunsOn, ownershipKey, prequelNumberingContinues, releaseTitlePrefix } from './aliasOwnership.js'
+import { aliasOwnershipIndex, aliasOwnersFor, canonicalTitle, claimKeys, competingOwners, latinProjection, listAliasOwnershipIndex, ownerNumberingRunsOn, ownershipKey, ownershipReadings, prequelNumberingContinues, releaseTitlePrefix, workOwnershipKeys } from './aliasOwnership.js'
 import { verifyBenchmarkCandidate, verifyBenchmarkTorrentManifest } from './benchmarkVerifier.js'
 import { normalizeSeasonalRuntimeProof, seasonalManifestDeliverySelection, seasonalRuntimeProofForCandidate } from './deliveryPlan.js'
 
@@ -698,4 +706,222 @@ const line = (title, target = tv) => verifyBenchmarkCandidate({ title, infoHash:
   assert.equal(pack('R2 + R1').verdict, 'verified', 'a folder listing a package\'s contents is left to its files')
 }
 
-console.log('alias ownership selftests passed: canonical names, line prefix, ledger, owners, verifier rules, manifests, one-video selection, review rounds 1-3')
+// ---- review round 4 (strict-title-v27 / strict-file-v34 / audit-target-v19) -------------------------
+{
+  // A closing numeral may be the name's own: such a title answers both ways, and a claim carries
+  // both readings with the season the line states.
+  assert.deepEqual(ownershipReadings('Example 1/2').map(ownershipKey), ['example1|2|1', 'example12|1|1'])
+  assert.deepEqual(ownershipReadings('Blade X').map(ownershipKey), ['blade|10|1', 'bladex|1|1'])
+  assert.deepEqual(ownershipReadings('Example Saga Season 2').map(ownershipKey), ['examplesaga|2|1'], 'an explicit season has one reading')
+  assert.deepEqual(claimKeys(canonicalTitle('Example 1/2'), { season: 1 }), ['example1|1|1', 'example12|1|1'])
+  assert.equal(key('Example Saga 2: Part II'), 'examplesaga|2|2', 'a Roman part is a part')
+  assert.equal(key('Example Saga 4th Season 2-nensei-hen'), 'examplesaga2nenseihen|4|1', 'the ordinal names the season, not the number after it')
+  // A secondary title's closing numeral is no installment of the work; its primary title's is.
+  assert.ok(!workOwnershipKeys(['Example Saga (2022)', 'Example Saga Seasons 1 & 2']).has('examplesaga|2|1'))
+  assert.ok(workOwnershipKeys(['Example Saga 2', 'Example Saga']).has('examplesaga|2|1'))
+  // The original and its remake share the numeral-named title; `S01` of it is either one's first season.
+  const original = { ...tv, anilistId: 120, nextEpisode: 4, episodes: 18, year: 1989, rawSearchTitles: ['Example 1/2'], titles: ['Example 1/2'] }
+  const remakeRow = (k) => ({ key: k, id: 121, episodes: 12, year: 2024, format: 'TV', spellings: ['0'] })
+  const withRemake = { ...original, aliasOwners: aliasOwnersFor(120, ['Example 1/2'], aliasOwnershipIndex([
+    { id: 121, format: 'TV', episodes: 12, startDate: { year: 2024 }, title: { romaji: 'Example 1/2 (2024)' }, synonyms: [] }])) }
+  assert.deepEqual(withRemake.aliasOwners.map((row) => row.key).sort(), ['example12|1|1', 'example1|2|1'])
+  for (const name of ['Example1-2.S01E04.Episode.Title.1080p.WEB-DL.mkv', '[Grp] Example 1/2 - S01E04 [1080p].mkv', '[Grp] Example 1-2 S01E04 1080p WEB-DL.mkv']) {
+    assert.notEqual(line(name, withRemake).verdict, 'verified', `${name}: the remake's S01E04 too`)
+  }
+  assert.equal(line('[Grp] Example 1/2 (2024) - 04 [1080p].mkv', { ...withRemake, anilistId: 121, year: 2024, episodes: 12,
+    rawSearchTitles: ['Example 1/2 (2024)'], titles: ['Example 1/2 (2024)'],
+    aliasOwners: [{ ...remakeRow('example12|1|1'), id: 120, year: 1989, episodes: 18 }] }).verdict, 'verified', 'the remake by its year')
+  const blade = { ...tv, anilistId: 122, nextEpisode: 5, episodes: 94, year: 1996, rawSearchTitles: ['Blade X'], titles: ['Blade X'],
+    aliasOwners: [{ key: 'bladex|1|1', id: 123, episodes: 24, year: 2023, format: 'TV', spellings: ['0'] }, { key: 'blade|10|1', id: 123, episodes: 24, year: 2023, format: 'TV', spellings: ['0'] }] }
+  assert.notEqual(line('[Grp] Blade X S01E05 [1080p].mkv', blade).verdict, 'verified', 'S01 of `Blade X` is the remake\'s too')
+}
+{
+  // Ownership is the work's across all its spellings: the season-2 work spelled `Hoozuki Saga 2`
+  // also answers to the bare `Hozuki Saga`, so it owns `Hozuki Saga S2`.
+  assert.deepEqual([...workOwnershipKeys(['Hoozuki Saga 2', 'Hozuki Saga']).keys()].sort(), ['hoozukisaga2|1|1', 'hoozukisaga|2|1', 'hozukisaga|1|1', 'hozukisaga|2|1'])
+  const seasonTwo = { id: 131, relationType: 'PREQUEL', format: 'TV', episodes: 13, year: 2017, titles: ['Hoozuki Saga 2', 'Hozuki Saga'] }
+  const partTwo = { ...tv, anilistId: 132, seasonHint: 2, partHint: 2, nextEpisode: 1, episodes: 13, year: 2018,
+    rawSearchTitles: ['Hoozuki Saga 2: Part II', 'Hozuki Saga'], titles: ['Hoozuki Saga 2: Part II', 'Hozuki Saga'], relatedTitles: [seasonTwo] }
+  assert.notEqual(line('[Grp] Hozuki Saga S2 - 01 [1080p].mkv', partTwo).verdict, 'verified', 'S2 - 01 is the first cour\'s')
+  assert.ok(!line('[Grp] Hoozuki Saga 2 Part II - 01 [1080p].mkv', partTwo).uncertainties.includes('unproven_alias_ownership'), 'the part named')
+  const viaLedger = { ...partTwo, relatedTitles: [], aliasOwners: aliasOwnersFor(132, partTwo.rawSearchTitles, aliasOwnershipIndex([
+    { id: 131, format: 'TV', episodes: 13, title: { romaji: 'Hoozuki Saga 2' }, synonyms: ['Hozuki Saga'] }])) }
+  assert.notEqual(line('[Grp] Hozuki Saga S2 - 01 [1080p].mkv', viaLedger).verdict, 'verified', 'the same through the ledger')
+}
+{
+  // An extra answering to its franchise's bare head: `Show - 02` is the series' episode even when
+  // the series is neither listed nor a direct relation of the extra.
+  const special = { ...tv, anilistId: 140, format: 'SPECIAL', seasonHint: null, nextEpisode: 2, episodes: 2, year: 2024,
+    rawSearchTitles: ['Example Saga *'], titles: ['Example Saga *'],
+    relatedTitles: [{ id: 141, relationType: 'PREQUEL', format: 'MOVIE', episodes: 1, titles: ['Example Saga Movie'] },
+      { id: 142, relationType: 'SEQUEL', format: 'TV', episodes: null, titles: ['Example Saga: Four Seasons'] }] }
+  const head = line('[Grp] Example Saga - 02 [1080p].mkv', special)
+  assert.notEqual(head.verdict, 'verified')
+  assert.ok(head.uncertainties.includes('unproven_unqualified_head'), head.uncertainties.join(','))
+  assert.equal(line('[Grp] Example Saga * - 02 [1080p].mkv', special).verdict, 'verified', 'its own closing mark')
+  assert.ok(!line('[Grp] Example Saga Special - 02 [1080p].mkv', special).uncertainties.includes('unproven_unqualified_head'), 'its format word')
+  // A film matched through a mixed-script title's Latin letters alone.
+  const film = { ...tv, anilistId: 143, format: 'MOVIE', seasonHint: null, nextEpisode: 1, episodes: 1, year: 2021,
+    rawSearchTitles: ['Example Saga: Licht', 'Example Saga: ไทย'], titles: ['Example Saga: Licht', 'Example Saga: ไทย'],
+    relatedTitles: [{ id: 144, relationType: 'SEQUEL', format: 'TV', episodes: null, titles: ['Example Saga: Finale'] }] }
+  assert.notEqual(line('[Grp] Example Saga - 01 (480p) [ABCD1234].mkv', film).verdict, 'verified')
+}
+{
+  // A mixed-script name matched by its Latin letters: the line states the bare Latin head.
+  const omega = { ...tv, anilistId: 150, nextEpisode: 60, episodes: 97, year: 2012,
+    rawSearchTitles: ['Example Saga Omega', 'Example Saga Ω'], titles: ['Example Saga Omega', 'Example Saga Ω'] }
+  assert.ok(line('[Grp] Example Saga - 60.mkv', omega).uncertainties.includes('unproven_unqualified_head'))
+  assert.equal(line('[Grp] Example Saga Omega - 60.mkv', omega).verdict, 'verified')
+  assert.equal(line('[Grp] Example Saga Ω - 60.mkv', omega).verdict, 'verified', 'the line spells the other script')
+  // `Show 01 [720p]`: the stated episode closing the name is not part of it.
+  assert.equal(releaseTitlePrefix('[Grp] Example Saga 01 [720p] [AT-X]', { episode: 1 }), 'Example Saga')
+  assert.equal(releaseTitlePrefix('[Grp] Example Saga 01 [720p] [AT-X]'), 'Example Saga 01')
+  assert.equal(releaseTitlePrefix('[Grp] Mobile Suit 0083 Stardust 02 [1080p]', { episode: 2 }), 'Mobile Suit 0083 Stardust')
+  const sequelOmega = { ...omega, anilistId: 151, seasonHint: 2, nextEpisode: 1, episodes: 10, year: 2021,
+    rawSearchTitles: ['Example Saga Ω', 'Example Saga 2'], titles: ['Example Saga Ω', 'Example Saga 2'],
+    relatedTitles: [{ id: 152, relationType: 'PREQUEL', format: 'TV', episodes: 12, year: 2018, titles: ['Example Saga'] }] }
+  assert.notEqual(line('[Grp] Example Saga 01 [720p] [AT-X] [Uncensored]', sequelOmega).verdict, 'verified', 'the first season\'s 01')
+}
+{
+  // A gloss in brackets does not end the name: the subtitle after it is still part of it.
+  assert.equal(releaseTitlePrefix('[Grp] Example Saga - War Arc (千年) - Conflict (相剋) - 10 [1080p].mkv'), 'Example Saga - War Arc - Conflict')
+  assert.equal(releaseTitlePrefix('[Grp] Example Saga (TV) - 10 [1080p].mkv'), 'Example Saga')
+  assert.equal(releaseTitlePrefix('Example_Saga_2013_[1080p,BluRay,flac,x264]_-_GROUP'), 'Example Saga 2013', 'a tag bracket is no gloss')
+  const partOne = { ...tv, anilistId: 160, nextEpisode: 10, episodes: 13, year: 2022,
+    rawSearchTitles: ['Example Saga: War Arc'], titles: ['Example Saga: War Arc'],
+    relatedTitles: [{ id: 161, relationType: 'SEQUEL', format: 'TV', episodes: 13, titles: ['Example Saga: War Arc - Parting'] }] }
+  assert.notEqual(line('[Grp] Example Saga - War Arc (千年) - Conflict (相剋) - 10 [1080p].mkv', partOne).verdict, 'verified', 'a later part two hops away')
+  assert.equal(line('[Grp] Example Saga - War Arc - 10 [1080p].mkv', partOne).verdict, 'verified', 'the part itself')
+}
+{
+  // A name closing in marks no target title closes in spells another installment's name.
+  assert.ok(line('[Grp] Example Saga* - 11 [720p].mkv').uncertainties.includes('unproven_title_qualifier'))
+  const marked = { ...tv, rawSearchTitles: ['Example Saga!'], titles: ['Example Saga!'] }
+  assert.ok(line('[Grp] Example Saga!+! - 03 [720p].mkv', marked).uncertainties.includes('unproven_title_qualifier'))
+  assert.equal(line('[Grp] Example Saga! - 03 [720p].mkv', marked).verdict, 'verified')
+  assert.equal(line('[Grp] Example Saga - 03 [720p].mkv', marked).verdict, 'verified', 'a dropped mark is not doubted')
+}
+{
+  // Restored from benchmarkVerifierBrackets.selftest.mjs sections 5-6 (deleted in step 2), as
+  // explicit assertions against the ownership check. Shapes of real catalog entries.
+  const plain = (value, target) => verifyBenchmarkCandidate({ title: value }, target)
+  const rejected = (value, target, message = value) => assert.notEqual(plain(value, target).verdict, 'verified', message)
+  const verified = (value, target, message = value) => {
+    const result = plain(value, target)
+    assert.equal(result.verdict, 'verified', `${message}: ${result.uncertainties.join(',')} ${result.conflicts.join(',')}`)
+  }
+  const base = { anilistId: 1, rawSearchTitles: ['Example Saga'], titles: ['Example Saga'], format: 'TV',
+    seasonHint: 1, nextEpisode: 1, episodes: 12, allowedEpisodes: [1], year: 2011, relatedTitles: [] }
+  // Dragon Ball Z: Kami to Kami (2013 film; PARENT TV `Dragon Ball Z`).
+  const kamiToKami = { anilistId: 16498, format: 'MOVIE', year: 2013, episodes: 1, allowedEpisodes: [1], seasonHint: null, nextEpisode: 1,
+    rawSearchTitles: ['Dragon Ball Z: Kami to Kami', 'Dragon Ball Z: Battle of Gods', 'Dragon Ball Z 2013', 'DBZ (2013)'],
+    titles: ['Dragon Ball Z: Kami to Kami', 'Dragon Ball Z: Battle of Gods', 'Dragon Ball Z 2013', 'DBZ (2013)', 'Dragon Ball Z'],
+    relatedTitles: [{ id: 813, relationType: 'PARENT', format: 'TV', year: 1989, titles: ['Dragon Ball Z', 'DBZ', 'Dragonball Z'] }] }
+  for (const value of ['[MKV] Dragon Ball Z [PT-BR] [DVDRip] [x264] [AAC]', '[TekkenQ8] DRAGON BALL Z [Dual Audio] [BD 720p] [ English & Arabic Sub ]',
+    '[Grp] Dragon Ball Z - 01 [EngSub] [1080p].mkv', '[MKV] Dragon Ball Z [DVDRip] [x264] [AAC]', '[Grp] Dragon Ball Z [Movie] [BD 1080p].mkv',
+    '[Grp] DBZ [BD 1080p].mkv']) rejected(value, kamiToKami, `yearless parent title on the 2013 film: ${value}`)
+  {
+    const name = '[MKV] Dragon Ball Z [PT-BR] [DVDRip] [x264] [AAC]'
+    const manifest = { infoHash: hash, name, files: [{ path: `${name}/Dragon Ball Z [PT-BR] - 01.mkv`, length: 400e6 }] }
+    assert.notEqual(verifyBenchmarkTorrentManifest({ title: name, infoHash: hash }, kamiToKami, manifest, { selectedFileIndexes: [0] }).verdict,
+      'verified', 'yearless parent title manifest on the 2013 film')
+  }
+  for (const value of ['[Grp] Dragon Ball Z 2013 [1080p].mkv', '[Grp] Dragon Ball Z (2013) [PT-BR] [1080p].mkv',
+    '[Grp] Dragon Ball Z - Battle of Gods [1080p].mkv', '[Grp] Dragon Ball Z Kami to Kami [EngSub].mkv']) verified(value, kamiToKami, `film by its own title or year: ${value}`)
+  // Lupin III (2019) film beside the PARENT TV `Lupin III`.
+  const fujikoLie = { ...kamiToKami, anilistId: 104454, year: 2019, rawSearchTitles: ['LUPIN THE IIIRD: Mine Fujiko no Uso', 'Lupin III (2019)'],
+    titles: ['LUPIN THE IIIRD: Mine Fujiko no Uso', 'Lupin III (2019)', 'Lupin III'],
+    relatedTitles: [{ id: 1412, relationType: 'PARENT', format: 'TV', year: 1971, titles: ['Lupin III', 'Lupin the 3rd'] }] }
+  rejected('[Grp] Lupin III [Movie] [BD 1080p].mkv', fujikoLie, 'own-format marker beside the parent title')
+  rejected('[Grp] Lupin III [BD 1080p].mkv', fujikoLie, 'parent title on the 2019 film')
+  verified('[Grp] Lupin III (2019) [BD 1080p].mkv', fujikoLie, 'parent title with the film year')
+  // Piano no Mori (2007 film) beside the ALTERNATIVE TV `Piano no Mori (TV)`.
+  const pianoFilm = { ...kamiToKami, anilistId: 2594, year: 2007, rawSearchTitles: ['Piano no Mori', 'pnm'], titles: ['Piano no Mori'],
+    relatedTitles: [{ id: 100401, relationType: 'ALTERNATIVE', format: 'TV', year: 2018, titles: ['Piano no Mori (TV)', 'Forest of Piano'] }] }
+  for (const value of ['[NoobSubs] Piano no Mori 01-24 (720p 8bit AAC MP4)', '[NoobSubs] Piano no Mori 01-11 (720p 8bit AAC MP4)',
+    '[NoobSubs] Piano no Mori 01-24 (720p 8bit AAC)']) rejected(value, pianoFilm, `the series' pack on the film: ${value}`)
+  verified('[Drag] Piano no Mori (2007) (BD 1080p x264 10-bit FLAC)', pianoFilm, 'film with its own year')
+  {
+    const film = (paths, message, expected = 'verified') => {
+      const root = paths[0].split('/')[0]
+      const result = verifyBenchmarkTorrentManifest({ title: root, infoHash: hash }, pianoFilm,
+        { infoHash: hash, name: root, files: paths.map(path => ({ path, length: 9e9 })) }, { selectedFileIndexes: [0] })
+      if (expected === 'verified') assert.equal(result.verdict, 'verified', `${message}: ${result.uncertainties.join(',')} ${result.conflicts.join(',')}`)
+      else assert.notEqual(result.verdict, 'verified', message)
+    }
+    film(['[Drag] Piano no Mori (2007) (BD 1080p x264 10-bit FLAC)/[Drag] Piano no Mori (BD 1080p x264 10-bit FLAC) [5CDC73C1].mkv'], 'yearless film file inside its year-stated root')
+    film(['[Drag] Piano no Mori (BD 1080p x264 10-bit FLAC)/[Drag] Piano no Mori (BD 1080p x264 10-bit FLAC) [5CDC73C1].mkv'], 'yearless film file inside a yearless root', 'rejected')
+    film(['Piano no Mori (2018)/Piano no Mori.mkv'], 'root stating the series year', 'rejected')
+    film(['Piano no Mori (2007) + TV (2018)/Piano no Mori.mkv', 'Piano no Mori (2007) + TV (2018)/Piano no Mori - 01.mkv'], 'root stating two years', 'rejected')
+    film(['Piano no Mori (2007)/Piano no Mori (2018).mkv'], 'file stating another year inside the film root', 'rejected')
+    film(['Piano no Mori (2007)/Piano no Mori - 05.mkv'], 'series episode number inside the film root', 'rejected')
+    film(['Piano no Mori (2007)/Piano no Mori (TV) - 01.mkv'], 'series-qualified file inside the film root', 'rejected')
+    film(['Piano no Mori (2007)/Extras/Piano no Mori (TV)/Piano no Mori - 01.mkv'], 'series folder below the film root', 'rejected')
+  }
+  // Ongaku Shoujo (2015 short film) beside `Ongaku Shoujo (TV)` (2018).
+  const ongakuFilm = { ...kamiToKami, anilistId: 21402, year: 2015, rawSearchTitles: ['Ongaku Shoujo', 'Anime Mirai 2015'], titles: ['Ongaku Shoujo'],
+    relatedTitles: [{ id: 100388, relationType: 'OTHER', format: 'TV', year: 2018, titles: ['Ongaku Shoujo (TV)', 'Music Girls'] }] }
+  rejected('[HorribleSubs] Ongaku Shoujo - 01 [1080p].mkv', ongakuFilm, 'series simulcast episode on the same-named film')
+  // Gurazeni 2nd Season beside its same-named prequel.
+  const gurazeni2 = { ...base, anilistId: 101990, year: 2018, seasonHint: 2, rawSearchTitles: ['Gurazeni 2nd Season', 'Gurazeni (2018)'],
+    titles: ['Gurazeni 2nd Season', 'Gurazeni (2018)', 'Gurazeni'],
+    relatedTitles: [{ id: 100181, relationType: 'PREQUEL', format: 'TV', year: 2018, titles: ['Gurazeni', 'Gurazeni: Money Pitch'] }] }
+  verified('[Erai-raws] Gurazeni 2nd Season - 01 [1080p].mkv', gurazeni2, 'sequel season stated beside the prequel title')
+  rejected('[Grp] Gurazeni - 01 [1080p].mkv', gurazeni2, 'bare prequel title on the sequel season')
+  // A series beside its qualified first film.
+  verified('[Grp] One Piece - 01 [1080p].mkv', { ...base, rawSearchTitles: ['One Piece'], titles: ['One Piece'], episodes: null, year: 1999,
+    relatedTitles: [{ id: 459, relationType: 'SIDE_STORY', format: 'MOVIE', year: 2000, titles: ['ONE PIECE (Movie)'] }] }, 'series beside its qualified first film')
+  // Green Green (TV, 12) beside the ALTERNATIVE one-episode OVA `Green Green`: episode 01 is the
+  // OVA's number too, so it is ambiguous now (strict-title-v23+); 02 and the 1-12 pack are not.
+  const greenGreen = { ...base, anilistId: 133, year: 2003, rawSearchTitles: ['Green Green', 'GGTV', 'Green Green (2003)'], titles: ['Green Green'],
+    relatedTitles: [{ id: 881, relationType: 'ALTERNATIVE', format: 'OVA', episodes: 1, year: 2002, titles: ['Green Green OVA', 'Green Green'] }] }
+  verified('[Exiled-Destiny] Green Green 1-12 (Dual Audio)', greenGreen, 'the series pack beside the one-episode OVA')
+  verified('[Grp] Green Green - 02 [1080p].mkv', { ...greenGreen, nextEpisode: 2, allowedEpisodes: [2] }, 'an episode the OVA cannot hold')
+  for (const value of ['[Exiled-Destiny]_Green_Green_Ep01_(02B3658D).mkv', '[Grp] Green Green - 01 [1080p].mkv']) {
+    assert.equal(plain(value, greenGreen).verdict, 'ambiguous', `01 is the OVA's number too: ${value}`)
+  }
+  for (const value of ['[Grp] Green Green OVA [1080p].mkv', '[Grp] Green Green [OVA] [1080p].mkv', '[Grp] Green Green (2002) [1080p].mkv']) {
+    rejected(value, greenGreen, `OVA reading on the series: ${value}`)
+  }
+  assert.equal(plain('[Grp] Green Green - 13 [1080p].mkv', greenGreen).verdict, 'contradicted', 'episode beyond the series')
+  // Kemurikusa (TV 2019) beside the same-named ONAs.
+  const kemurikusa = { ...base, anilistId: 101123, year: 2019, rawSearchTitles: ['Kemurikusa', 'kemurikusa.', 'Kemurikusa (2019)'], titles: ['Kemurikusa'],
+    relatedTitles: [{ id: 104156, relationType: 'PARENT', format: 'ONA', episodes: 2, year: 2012, titles: ['Kemurikusa'] },
+      { id: 108937, relationType: 'PREQUEL', format: 'ONA', episodes: 7, year: 2018, titles: ['Kemurikusa (2018)'] }] }
+  for (const value of ['[Erai-raws] Kemurikusa (TV) - 01 ~ 12 [1080p][Multiple Subtitle]', '[Erai-raws] Kemurikusa (TV) - 01 [1080p][Multiple Subtitle].mkv']) {
+    verified(value, kemurikusa, `series beside same-named ONAs: ${value}`)
+  }
+  for (const value of ['[Grp] Kemurikusa (2018) - 01 [1080p].mkv', '[Grp] Kemurikusa (2012) - 01.mkv', '[Grp] Kemurikusa [ONA] - 01.mkv']) {
+    rejected(value, kemurikusa, `ONA reading on the series: ${value}`)
+  }
+  // A same-format remake.
+  const remakeSeries = { ...base, anilistId: 11061, year: 2011, episodes: 148, rawSearchTitles: ['Example Saga (2011)'], titles: ['Example Saga (2011)'],
+    relatedTitles: [{ id: 136, relationType: 'ALTERNATIVE', format: 'TV', episodes: 62, year: 1999, titles: ['Example Saga'] }] }
+  rejected('[Grp] Example Saga - 01 [1080p].mkv', remakeSeries, 'yearless title on a same-format remake')
+  rejected('[Grp] Example Saga (1999) - 01.mkv', remakeSeries, 'original-series year on the remake')
+  verified('[Grp] Example Saga (2011) - 01 [1080p].mkv', remakeSeries, 'remake with its own year')
+  // Code Geass R2 has 25 episodes like the first season, so only the bracket separates them.
+  const codeGeass = { ...base, anilistId: 1575, year: 2006, episodes: 25, allowedEpisodes: [1],
+    rawSearchTitles: ['Code Geass: Hangyaku no Lelouch', 'Code Geass: Lelouch of the Rebellion'],
+    titles: ['Code Geass: Hangyaku no Lelouch', 'Code Geass: Lelouch of the Rebellion'],
+    relatedTitles: [{ id: 2904, relationType: 'SEQUEL', format: 'TV', episodes: 25, year: 2008,
+      titles: ['Code Geass: Hangyaku no Lelouch R2', 'Code Geass: Lelouch of the Rebellion R2'] }] }
+  for (const tag of ['[R2]', '[R2 1080p]', '[R2 BD 1080p]', '(R2 BDRip 1080p x264 FLAC)', '[R2JP DVD]', '[1080p R2]', '[DVD R2]', '[BD.R2.1080p]']) {
+    rejected(`[Grp] Code Geass - Hangyaku no Lelouch - 01 ${tag}.mkv`, codeGeass, `sequel suffix ${tag}`)
+    rejected(`[Grp] Code Geass - Lelouch of the Rebellion - 01 ${tag}.mkv`, codeGeass, `sequel suffix ${tag} on the English title`)
+  }
+  rejected('[R2] Code Geass - Hangyaku no Lelouch - 01 [1080p].mkv', codeGeass, 'sequel suffix in the group slot')
+  rejected('[Grp] Code Geass - Hangyaku no Lelouch - 01 [R2 BD 1080p] [Grp].mkv', codeGeass, 'sequel suffix before a trailing group')
+  for (const tag of ['[BD 1080p]', '[R1 DVD]', '[R1 US DVD]']) verified(`[Grp] Code Geass - Hangyaku no Lelouch - 01 ${tag}.mkv`, codeGeass, `first season ${tag}`)
+  const withRelation = (title, relatedTitle) => ({ ...base, rawSearchTitles: [title], titles: [title],
+    relatedTitles: [{ id: 9, relationType: 'SEQUEL', format: 'TV', titles: [relatedTitle] }] })
+  rejected('[Grp] Dragon Ball Z - 01 [Kai BD 1080p].mkv', withRelation('Dragon Ball Z', 'Dragon Ball Z Kai'), 'Kai suffix')
+  rejected('[Grp] Digimon Adventure - 01 [Tri 1080p].mkv', withRelation('Digimon Adventure', 'Digimon Adventure tri.'), 'tri suffix beside Tri audio')
+  rejected('[Grp] Natsume Yuujinchou - 01 [Zoku 1080p].mkv', withRelation('Natsume Yuujinchou', 'Zoku Natsume Yuujinchou'), 'Zoku prefix')
+  verified('[Grp] Digimon Adventure - 01 [Tri Audio 1080p].mkv', withRelation('Digimon Adventure', 'Digimon Adventure 02'), 'Tri audio without a tri relation')
+  verified('[Grp] Example Saga - 01 [BD 1080p H.264 E-AC-3].mkv', withRelation('Example Saga', 'Example Saga H'), 'H.264 beside an `H` relation')
+  rejected('[Grp] Example Saga - 01 [H 1080p].mkv', withRelation('Example Saga', 'Example Saga H'), 'one-letter residue')
+  verified('[Grp] Example Saga - 01 [1080p AAC 2.0].mkv', withRelation('Example Saga', 'Example Saga 2'), 'numeric residue is not a bracket word')
+}
+
+console.log('alias ownership selftests passed: canonical names, line prefix, ledger, owners, verifier rules, manifests, one-video selection, review rounds 1-4, restored bracket-file identity negatives')

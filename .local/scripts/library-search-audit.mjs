@@ -360,7 +360,7 @@ const STRICT_CATALOG_STRESS_WORKLOAD = Object.freeze({
 })
 // Equal to benchmarkVerifier's BENCHMARK_TARGET_BUILDER_VERSION (asserted by the selftest);
 // replay tools refuse a targetSnapshot built under another version.
-const TARGET_BUILDER_VERSION = 'audit-target-v18'
+const TARGET_BUILDER_VERSION = 'audit-target-v19'
 // Relation node type is required to distinguish anime siblings from source material.
 // A benchmark must never quietly reuse an export that predates that fact.
 const LIBRARY_SCHEMA_VERSION = 'audit-library-v4-certified-mal-universe'
@@ -384,7 +384,9 @@ const CERTIFIED_LIST_STATUSES = new Set(['CURRENT', 'REPEATING', 'PAUSED', 'COMP
 // their relation nodes); a v9 block carried the strong-key `collidedAliasKeys` instead.
 // v11: `aliasOwnersFor` also attaches the owners of a mixed-script title's Latin projection.
 // v12: a serial owner row carries how far its numbering runs (`reach`, `chain`).
-const TARGET_EVIDENCE_VERSION = 'benchmark-target-evidence-v12'
+// v13: owner rows are keyed per work across all its spellings (`workOwnershipKeys`), a closing
+// numeral answering as part of the name too (`ownershipReadings`).
+const TARGET_EVIDENCE_VERSION = 'benchmark-target-evidence-v13'
 const STRICT_RUNTIME_CLOCK_VERSION = 'strict-runtime-clock-v1'
 
 /** ISO calendar date in the same local zone that production's airing helper reads. */

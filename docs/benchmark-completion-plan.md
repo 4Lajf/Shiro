@@ -234,10 +234,16 @@ number past the target's own count settles that. A user's list is usually narrow
 than the corpus, so the ledger can miss a work the user does not list and the
 relations do not reach. The verifier therefore never reads an empty owner set
 as proof on its own: a line naming only a head the target answers to through a
-year or a later installment (`unproven_unqualified_head`), a bracketed name
-qualifier no target title carries (`unproven_title_qualifier`), and a bracket
-naming a related work (`unproven_related_bracket`) stay ambiguous whatever the
-ledger holds. NZB rows are never eligible above the ceiling. This ships as `verified-selection-v7` under the
+year or a later installment (`unproven_unqualified_head`; also an extra or film
+named by its franchise's head through a name the line only partly spells, and a
+mixed-script name such as `Show Ω` matched by its Latin head `Show`), a bracketed
+name qualifier or a closing mark (`Show*`, `Show!+!`) no target title carries
+(`unproven_title_qualifier`), and a bracket naming a related work
+(`unproven_related_bracket`) stay ambiguous whatever the ledger holds. Ownership is
+a work's across all its spellings (`workOwnershipKeys`: a sequel that also answers
+to the bare head owns that head's later season), and a closing numeral may be the
+name's own (`Ranma 1/2`, `Samurai X`), so such a title answers both as a season
+and as a name (`ownershipReadings`). NZB rows are never eligible above the ceiling. This ships as `verified-selection-v7` under the
 runner profile `all_content_verified_selection_v8`; v2–v7 probes still replay
 with the strict refusal (`oversizeFallback:false`), as do `hasAcceptableRelease`
 and the cascade's Wave E preflight, so discovery still searches for in-band

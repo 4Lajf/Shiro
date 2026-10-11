@@ -2,8 +2,9 @@
 // strict-file-v29 / audit-target-v14; carried into strict-title-v23 / strict-file-v30 /
 // audit-target-v15, where alias ownership replaced the season-doubt and work-context
 // families, into strict-title-v24 / strict-file-v31 / audit-target-v16 (review round 1),
-// strict-title-v25 / strict-file-v32 / audit-target-v17 (review round 2) and
-// strict-title-v26 / strict-file-v33 / audit-target-v18 (review round 3);
+// strict-title-v25 / strict-file-v32 / audit-target-v17 (review round 2),
+// strict-title-v26 / strict-file-v33 / audit-target-v18 (review round 3) and
+// strict-title-v27 / strict-file-v34 / audit-target-v19 (review round 4);
 // see aliasOwnership.selftest.mjs). Each accepting rule is paired with the negative
 // it must keep refusing.
 //   node --import ./scripts/shiru-node-hooks.mjs --experimental-default-type=module common/modules/seasonal/grab/identityAudit.selftest.mjs
@@ -12,9 +13,9 @@ import { verifyBenchmarkCandidate, verifyBenchmarkTorrentManifest, BENCHMARK_VER
 import { seasonalManifestDeliverySelection } from './deliveryPlan.js'
 import { allowedSearchEpisodes, ownEpisodeRenumbering, resolveSeasonHint } from './episodeMapping.js'
 
-assert.equal(BENCHMARK_VERIFIER_VERSION, 'strict-title-v26')
-assert.equal(BENCHMARK_FILE_VERIFIER_VERSION, 'strict-file-v33')
-assert.equal(BENCHMARK_TARGET_BUILDER_VERSION, 'audit-target-v18')
+assert.equal(BENCHMARK_VERIFIER_VERSION, 'strict-title-v27')
+assert.equal(BENCHMARK_FILE_VERIFIER_VERSION, 'strict-file-v34')
+assert.equal(BENCHMARK_TARGET_BUILDER_VERSION, 'audit-target-v19')
 
 const hash = '0123456789abcdef0123456789abcdef01234567'
 const tv = { anilistId: 1, rawSearchTitles: ['Example Saga'], titles: ['Example Saga'], format: 'TV',

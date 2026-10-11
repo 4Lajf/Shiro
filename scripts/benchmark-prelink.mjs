@@ -50,6 +50,7 @@ export function replayPrelinkEntries (workspace) {
     at('common/modules/seasonal/grab/nyaaExistence.js'),
     at('common/modules/seasonal/grab/candidateInspection.js'),
     at('common/modules/seasonal/grab/benchmarkVerifier.js'),
+    at('common/modules/seasonal/grab/episodeMapping.js'),
     at('common/modules/seasonal/grab/seederScrape.js'),
     at('common/modules/seasonal/grab/relations.js'),
     at('common/modules/seasonal/grab/curatedSize.js'),
