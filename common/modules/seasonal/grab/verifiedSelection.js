@@ -31,6 +31,7 @@ import { NYAA_DELETED_REASON, NYAA_EXISTENCE_UNCONFIRMED_REASON, nyaaExistenceAt
 // its `existence` receipt (null when the candidate has no nyaa identity). An unconfirmed
 // candidate after an earlier files-verified, availability-unknown one ends the walk on that
 // earlier one (`continuationReason: 'existence_unconfirmed'`), as running out of candidates would.
+// A deleted listing leaves the pool in every form (its NZBs too), so it never holds the band.
 export const VERIFIED_SELECTION_VERSION = 'verified-selection-v8'
 export const MAX_DELIVERY_ATTEMPTS = 7
 
@@ -95,8 +96,10 @@ export async function selectVerifiedRelease ({ items, target, settings, initialR
   if (confirmExists != null && typeof confirmExists !== 'function') throw new TypeError('confirmExists must be a function')
   // `items` is the whole discovery pool the initial pick ranked, NZB rows included: rows the
   // walk cannot deliver still decide whether the size band has a survivor.
-  const pool = Array.isArray(items) ? items : []
-  const undeliverable = pool.filter(item => !deliverableHash(item))
+  // A release nyaa deleted leaves the pool whole (see the deleted branch below), so both are
+  // recomputed there.
+  let pool = Array.isArray(items) ? items : []
+  let undeliverable = pool.filter(item => !deliverableHash(item))
   let undeliverableProbed = false
   const attempted = new Set()
   const attempts = []
@@ -198,6 +201,25 @@ export async function selectVerifiedRelease ({ items, target, settings, initialR
               initialResult: firstResult ?? null, terminalResult: null, continuationReason: NYAA_EXISTENCE_UNCONFIRMED_REASON, sizeBandHold }
           }
           return { version: VERIFIED_SELECTION_VERSION, ok: false, reason: NYAA_EXISTENCE_UNCONFIRMED_REASON, result: null, inspection: null, attempts, initialResult: firstResult ?? null, terminalResult: null, finalAttemptIndex: null, continuationReason: null, sizeBandHold }
+        }
+        // Deleted: the listing is gone in every form. Drop each pool row naming it, or sharing
+        // the refused hash, NZBs included (as screenNzbDelivery does). Otherwise the listing's
+        // NZB twin stays in `undeliverable` and holds the size band for a release that can
+        // never be delivered, so the walk ended held every poll. A hold that came only from the
+        // undeliverable probe is re-derived from the pruned rows at the next re-pick; a hold an
+        // attempt set stands.
+        const deletedView = nyaaExistenceIdentity(result.item)?.viewUrl
+        const refused = result.item
+        pool = pool.filter(item => item !== refused && candidateHash(item) !== hash &&
+          (!deletedView || nyaaExistenceIdentity(item)?.viewUrl !== deletedView))
+        const pruned = pool.filter(item => !deliverableHash(item))
+        if (pruned.length !== undeliverable.length) {
+          undeliverable = pruned
+          undeliverableProbed = false
+          if (sizeBandHold === 'undeliverable') {
+            holdSizeBand = false
+            sizeBandHold = null
+          }
         }
         result = null
         inspection = null

@@ -450,6 +450,44 @@ await ok('delivery walk: a 404 refuses that torrent uninspected and moves to the
   assert.ok(IN_BAND_UNUSABLE_REASONS.includes('deleted_on_nyaa'), 'a deleted release is proven unusable')
 })
 
+await ok('delivery walk: a deleted in-band torrent takes its NZB twin with it, so the twin never holds the size band', async () => {
+  const deleted = { title: '[G] Show - 01 [1080p]', kind: 'torrent', infoHash: 'a'.repeat(40), host: 'animetosho',
+    link: 'https://storage.animetosho.net/x.torrent', nyaaUrl: 'https://nyaa.si/view/100', inBand: true }
+  const twin = { ...deleted, kind: 'nzb', guid: 'nzb:100', link: 'https://feed.animetosho.net/nzb/100', sourceNyaaUrl: 'https://nyaa.si/view/100' }
+  delete twin.nyaaUrl
+  const oversized = { title: '[H] Show - 01 [BD Remux]', kind: 'torrent', infoHash: 'b'.repeat(40), host: 'nyaa',
+    guid: 'https://nyaa.si/view/200', inBand: false }
+  const pools = []
+  const picker = async (pool, target, settings, ledger) => {
+    pools.push(pool.map(row => `${row.kind}:${row.title}`))
+    const inBand = pool.find(row => row.inBand)
+    if (inBand) return { ok: true, item: inBand, pick: { sizeFallback: false } }
+    const over = pool.find(row => !row.inBand && row.kind !== 'nzb')
+    if (over && ledger.oversizeFallback !== false) return { ok: true, item: over, pick: { sizeFallback: true } }
+    return { ok: false, reason: 'over_size_band' }
+  }
+  const inspected = []
+  const walk = await selectVerifiedRelease({ items: [deleted, twin, oversized], target: {}, settings: { autoGrabSize: true },
+    initialResult: { ok: true, item: deleted, pick: { sizeFallback: false } }, picker,
+    confirmExists: existenceFrom({ 100: 404, 200: 200 }),
+    inspectCandidate: async item => { inspected.push(item.title); return inspectedVerified() } })
+  assert.equal(walk.ok, true)
+  assert.equal(walk.reason, 'verified_delivery_availability_unknown')
+  assert.equal(walk.result.item, oversized, 'the oversized live release is delivered, not a held band')
+  assert.equal(walk.sizeBandHold, null)
+  assert.notEqual(deliveryWalkFailureReason('over_size_band', walk.sizeBandHold), 'size_band_held_unchecked')
+  assert.deepEqual(walk.attempts.map(a => a.reason), ['deleted_on_nyaa', 'availability_unproven'])
+  assert.deepEqual(inspected, ['[H] Show - 01 [BD Remux]'], 'the deleted listing is never inspected')
+  assert.ok(pools.flat().every(row => !row.includes('[G]')), 'the deleted listing is never re-picked or probed, in any form')
+  // Fail-closed: with no other release, the walk ends undelivered rather than reaching for the twin.
+  const alone = await selectVerifiedRelease({ items: [deleted, twin], target: {}, settings: { autoGrabSize: true },
+    initialResult: { ok: true, item: deleted, pick: { sizeFallback: false } }, picker,
+    confirmExists: existenceFrom({ 100: 404 }), inspectCandidate: async () => { throw new Error('nothing to inspect') } })
+  assert.equal(alone.ok, false)
+  assert.equal(alone.sizeBandHold, null)
+  assert.equal(alone.reason, 'candidate_pool_exhausted')
+})
+
 await ok('delivery walk: an unconfirmed torrent stops the poll — nothing delivered, no re-pick, no oversized tier', async () => {
   for (const failure of [new Error('fetch failed'), 503, 302]) {
     const repicks = []
