@@ -49,6 +49,7 @@ import {
   allowedSearchEpisodes,
   extrasParentMedia,
   mappedEpisodeFromMappings,
+  preferredSearchEpisode,
   priorPartOffset,
   resolveAbsoluteEpisodeForTarget,
   resolveExtrasParentSeasonHint,
@@ -128,6 +129,20 @@ import { animetoshoRows, mapAnimetoshoRow } from '../electron/src/main/seasonal/
 import { acquireStrictBenchmarkLock } from '../.local/scripts/strict-benchmark-lock.mjs'
 import { formatHeadline, notPassVerdict, reportRowVerdict, rowsVerdictHeadline } from './benchmark-verdict.mjs'
 import { ANIMETOSHO_FEED, sameAnimetoshoFeedUrl } from '../common/modules/seasonal/grab/animetoshoHosts.js'
+import {
+  HOST_BREAKER_SKIP_REASON,
+  animetoshoTorznabRequest,
+  classifyNyaaSearchUrl,
+  isAnimetoshoSearchUrl,
+  nyaaSearchRecovered,
+  nyaaSearchRecoveryLinked
+} from '../common/modules/seasonal/grab/nyaaCache.js'
+import {
+  NYAA_EXISTENCE_UNCONFIRMED_REASON,
+  nyaaExistenceAttemptOutcome,
+  nyaaExistenceReceiptIssues
+} from '../common/modules/seasonal/grab/nyaaExistence.js'
+import { animetoshoTorznabUrl } from '../electron/src/main/seasonal/torznabParse.js'
 
 const { default: parseTorrent } = await import('parse-torrent')
 // The production picker uses the renderer alias (`@/`) and Anitomy's WASM glue. The report
@@ -181,14 +196,95 @@ const VERIFIED_DELIVERY_PROFILES = Object.freeze({
   // ceiling, oversizeListingVerified in pick.js): it lives in the picker this replay calls.
   // Only this profile replays with that fallback; v2–v7 replay the strict refusal they were
   // recorded under.
-  all_content_verified_selection_v8: { version: 'verified-selection-v7', maxAttempts: 7, seederScrapes: true, availabilityContinuation: true, oversizeFallback: true }
+  all_content_verified_selection_v8: { version: 'verified-selection-v7', maxAttempts: 7, seederScrapes: true, availabilityContinuation: true, oversizeFallback: true },
+  // v9: deletion safety. Every attempt carries its `nyaaExistence` receipt (null when the
+  // candidate has no nyaa identity); a deleted torrent is refused (`deleted_on_nyaa`) and an
+  // unconfirmed one ends the walk (`existence_unconfirmed`), filed as a retryable source hole.
+  // Recorded with strict-autograb-transport-v9 (nyaa.si primary with the NyaaCacheV2 error
+  // fallback, Anime Tosho NEW Torznab first, no `.org` archive, Anime Tosho host breakers).
+  // Older profiles replay without the gate: they never ran it, and say so by their version.
+  all_content_verified_selection_v9: { version: 'verified-selection-v8', maxAttempts: 7, seederScrapes: true, availabilityContinuation: true, oversizeFallback: true, nyaaExistence: true },
+  // v10: v9's selection, recorded with strict-autograb-transport-v10 — Tokyo Toshokan is no
+  // longer a source. v9 corpora keep their Tokyo Toshokan requests and rows as recorded.
+  all_content_verified_selection_v10: { version: 'verified-selection-v8', maxAttempts: 7, seederScrapes: true, availabilityContinuation: true, oversizeFallback: true, nyaaExistence: true }
 })
+const profileNyaaExistence = profileVersion => VERIFIED_DELIVERY_PROFILES[profileVersion]?.nyaaExistence === true
 const profileOversizeFallback = profileVersion => VERIFIED_DELIVERY_PROFILES[profileVersion]?.oversizeFallback === true
 const supportedStrictProfile = value => value === STRICT_AUTOGRAB_PROFILE_VERSION || Object.hasOwn(VERIFIED_DELIVERY_PROFILES, value)
 const STRICT_AUTOGRAB_LEDGER = 'neutral'
 const STRICT_AUTOGRAB_REPLAY_VERSION = 'strict-autograb-replay-v8'
-const STRICT_AUTOGRAB_TRANSPORT_VERSION = 'strict-autograb-transport-v8'
-const STRICT_SOURCE_HEALTH_VERSION = 'strict-search-source-health-v1'
+/** v10 is v9's request set without Tokyo Toshokan, which is no longer a source. */
+const STRICT_AUTOGRAB_TRANSPORT_VERSION = 'strict-autograb-transport-v10'
+const V9_STRICT_AUTOGRAB_TRANSPORT_VERSION = 'strict-autograb-transport-v9'
+/** Every profile up to v8 was recorded with transport v8, v9 with v9, v10 with v10. */
+const LEGACY_STRICT_AUTOGRAB_TRANSPORT_VERSION = 'strict-autograb-transport-v8'
+const SUPPORTED_STRICT_TRANSPORT_VERSIONS = new Set([
+  LEGACY_STRICT_AUTOGRAB_TRANSPORT_VERSION, V9_STRICT_AUTOGRAB_TRANSPORT_VERSION, STRICT_AUTOGRAB_TRANSPORT_VERSION
+])
+const PROFILE_TRANSPORT_VERSIONS = Object.freeze({
+  all_content_verified_selection_v9: V9_STRICT_AUTOGRAB_TRANSPORT_VERSION,
+  all_content_verified_selection_v10: STRICT_AUTOGRAB_TRANSPORT_VERSION
+})
+const transportVersionForProfile = profileVersion =>
+  PROFILE_TRANSPORT_VERSIONS[profileVersion] || LEGACY_STRICT_AUTOGRAB_TRANSPORT_VERSION
+/**
+ * Transport v9's routes and rules — the NyaaCacheV2 error fallback, the Torznab route, the
+ * Anime Tosho host breakers, the nyaa host deadline — hold unchanged in v10.
+ */
+const transportHasV9Routes = version =>
+  version === V9_STRICT_AUTOGRAB_TRANSPORT_VERSION || version === STRICT_AUTOGRAB_TRANSPORT_VERSION
+/**
+ * Search hosts removed from the app, with the transports that still asked them. A trace
+ * recorded by one of those replays its requests and rows as recorded (and is named in the
+ * report's diagnostics); any later trace that still names the host is invalid evidence.
+ * Tokyo Toshokan went in v10: Anime Tosho NEW mirrors its anime uploads, and its zero-result
+ * answer (a broken `</channel></rss>` body) read as a source failure that deferred entries.
+ */
+const REMOVED_SEARCH_HOSTS = Object.freeze({
+  tokyotosho: {
+    transportMethod: 'searchTokyoTosho',
+    recordedBy: new Set([LEGACY_STRICT_AUTOGRAB_TRANSPORT_VERSION, V9_STRICT_AUTOGRAB_TRANSPORT_VERSION])
+  }
+})
+const removedSearchHost = request => Object.entries(REMOVED_SEARCH_HOSTS).find(([host, removed]) =>
+  request?.host === host || request?.transportMethod === removed.transportMethod)?.[0] || null
+const hostRemovedFromTransport = (host, version) =>
+  Object.hasOwn(REMOVED_SEARCH_HOSTS, host) && !REMOVED_SEARCH_HOSTS[host].recordedBy.has(version)
+/** Any `animetosho.org` host: the frozen archive (`animetosho.org/feed/json`, earlier `feed.animetosho.org/json`). */
+const isAnimetoshoArchiveUrl = rawUrl => {
+  try {
+    const host = new URL(String(rawUrl)).hostname.toLowerCase()
+    return host === 'animetosho.org' || host.endsWith('.animetosho.org')
+  } catch {
+    return false
+  }
+}
+/**
+ * Search routes removed from a host the app still asks, with the transports that still asked
+ * them. Like REMOVED_SEARCH_HOSTS, a trace recorded by one of those replays as recorded and
+ * is named in the diagnostics; a later trace naming the route is already refused by the
+ * route rules (`transport_animetosho_url_invalid`, `transport_skip_reason_invalid`).
+ *
+ * The `.org` archive went in transport v9. Its rows carried host `animetosho` and merged by
+ * hash with Anime Tosho NEW's, and the transport keeps response digests, not content, so a
+ * delivered release cannot be traced to the archive's answer alone: a row that asked the
+ * archive and delivered an Anime Tosho release (`selectionHost`) is listed as one the archive
+ * may have supplied. A year-gate skip asked nothing and added nothing, so it is not counted.
+ */
+const REMOVED_SEARCH_ROUTES = Object.freeze({
+  animetosho_archive: {
+    recordedBy: new Set([LEGACY_STRICT_AUTOGRAB_TRANSPORT_VERSION]),
+    selectionHost: 'animetosho',
+    /** @param {any} request */
+    matches: request => request?.transportMethod === 'searchAnimetosho' && !request?.skipped &&
+      (request?.request?.payload?.route === 'archive' || isAnimetoshoArchiveUrl(request?.url))
+  }
+})
+/** Source-health rules per transport: v2 (transport v9 and v10) adds breaker skips and cache recoveries. */
+const LEGACY_STRICT_SOURCE_HEALTH_VERSION = 'strict-search-source-health-v1'
+const STRICT_SOURCE_HEALTH_VERSION = 'strict-search-source-health-v2'
+const sourceHealthVersionForTransport = version => transportHasV9Routes(version)
+  ? STRICT_SOURCE_HEALTH_VERSION : LEGACY_STRICT_SOURCE_HEALTH_VERSION
 const STRICT_RUNTIME_INPUTS_VERSION = 'strict_runtime_inputs_v2'
 const STRICT_RUNTIME_INPUT_MAX_RESPONSE_BYTES = 12 * 1024 * 1024
 const STRICT_CASCADE_PICKER = 'cascadeSearch+pickAcceptableRelease'
@@ -207,7 +303,16 @@ const STRICT_GROUP_AFFINITY_STORAGE_KEY = 'shiru:lastGroupByMedia'
 const STRICT_RELATIONS_STORAGE_KEY = 'seasonalAnimeRelations'
 const STRICT_RUNTIME_CACHE_POLICY = 'per_entry_with_pinned_relations_raw_source_v2'
 const STRICT_RUNTIME_CACHE_RECEIPT_VERSION = 'strict-runtime-cache-v3'
-const SELECTED_TORRENT_METADATA_VERSION = 'selected-torrent-metadata-v7'
+/**
+ * v8 (transport v9 and v10): Anime Tosho rows name their nyaa listing (`nyaaUrl`, from `nyaa_id` /
+ * `nyaa_subdom`), so an exact-hash lookup's metadata inventory also carries nyaa's own
+ * `/download/<id>.torrent`. v7 receipts were recorded by the mapper without that field and
+ * replay against it.
+ */
+const SELECTED_TORRENT_METADATA_VERSION = 'selected-torrent-metadata-v8'
+const LEGACY_SELECTED_TORRENT_METADATA_VERSION = 'selected-torrent-metadata-v7'
+const metadataVersionForTransport = version => transportHasV9Routes(version)
+  ? SELECTED_TORRENT_METADATA_VERSION : LEGACY_SELECTED_TORRENT_METADATA_VERSION
 const SELECTED_TORRENT_LOOKUP_EVIDENCE_VERSION = 'selected-torrent-metadata-lookup-evidence-v1'
 const TORRENT_METADATA_RESOLVER_BUDGET_MS = 45_000
 const METADATA_RESOLVER_DEADLINE_REASON = 'metadata_resolver_deadline_exhausted'
@@ -556,7 +661,8 @@ function currentSourceProvenanceIssues (dir, librarySha256) {
   if (manifest?.strictAutograbReplayVersion !== STRICT_AUTOGRAB_REPLAY_VERSION) {
     issues.push('run_manifest_strict_replay_version_mismatch')
   }
-  if (manifest?.strictAutograbTransportVersion !== STRICT_AUTOGRAB_TRANSPORT_VERSION) {
+  if (!SUPPORTED_STRICT_TRANSPORT_VERSIONS.has(manifest?.strictAutograbTransportVersion) ||
+      manifest.strictAutograbTransportVersion !== transportVersionForProfile(manifest?.strictAutograbProfileVersion)) {
     issues.push('run_manifest_strict_transport_version_mismatch')
   }
   if (strictAutograbPolicyIssues(manifest?.strictAutograbPolicy).length) {
@@ -651,7 +757,8 @@ function strictRunManifestEvidence (dir, librarySha256, librarySchemaVersion) {
   if (manifest?.strictAutograbReplayVersion !== STRICT_AUTOGRAB_REPLAY_VERSION) {
     issues.push('run_manifest_strict_replay_version_mismatch')
   }
-  if (manifest?.strictAutograbTransportVersion !== STRICT_AUTOGRAB_TRANSPORT_VERSION) {
+  if (!SUPPORTED_STRICT_TRANSPORT_VERSIONS.has(manifest?.strictAutograbTransportVersion) ||
+      manifest.strictAutograbTransportVersion !== transportVersionForProfile(manifest?.strictAutograbProfileVersion)) {
     issues.push('run_manifest_strict_transport_version_mismatch')
   }
   if (strictAutograbPolicyIssues(manifest?.strictAutograbPolicy).length) {
@@ -1644,7 +1751,18 @@ const summary = {
   },
   diagnostics: {
     runtimeFileMappingUnprovenIds: [],
-    runtimeFileMappingIssues: {}
+    runtimeFileMappingIssues: {},
+    // Rows recorded while a since-removed search host (REMOVED_SEARCH_HOSTS) was still asked.
+    // They replay as recorded, but the current app could not reproduce what that host added:
+    // `legacyRemovedHostIds` asked it, `legacyRemovedHostSelectionIds` delivered its release.
+    legacyRemovedHostIds: [],
+    legacyRemovedHostSelectionIds: [],
+    // Rows recorded while a since-removed search route (REMOVED_SEARCH_ROUTES: the `.org`
+    // archive) was still asked. `legacyRemovedRouteIds` asked it; the transport kept no
+    // response content, so `legacyRemovedRouteSelectionIds` lists those that delivered a
+    // release from the route's host, which the route may have supplied.
+    legacyRemovedRouteIds: [],
+    legacyRemovedRouteSelectionIds: []
   },
   integrity: {
     invalidLibraryEntryIndexes: invalidLibraryEntries,
@@ -1688,6 +1806,9 @@ const summary = {
     strictReplayCandidatePoolTraceMismatchIds: [],
     sourceHealthMismatchIds: [],
     unprovenSourceFailureIds: [],
+    // Deletion safety (v9): nyaa could not confirm the chosen torrent, so nothing was delivered
+    // and the next poll retries. Its own retryable hole, never filed as a source timeout.
+    nyaaExistenceUnconfirmedIds: [],
     unprovenMetadataFailureIds: [],
     metadataFailureStatusMismatchIds: [],
     strictReplayTargetMutationMismatchIds: [],
@@ -1727,6 +1848,7 @@ const summary = {
     excludedCancelled: 0,
     excludedUnsupportedMusic: 0,
     unprovenSourceFailures: 0,
+    nyaaExistenceUnconfirmed: 0,
     unprovenMetadataFailures: 0,
     optionalSourceDegraded: 0,
     selectedAvailabilityVerified: 0,
@@ -2211,8 +2333,10 @@ const SEARCH_TRANSPORT_METHODS = new Set([
   'searchNyaaTop',
   'searchAnimetosho',
   'searchTorrentio',
-  'searchTokyoTosho',
-  'searchTsukihime'
+  'searchTsukihime',
+  // Removed in transport v10 (REMOVED_SEARCH_HOSTS). Older traces still asked it, and its
+  // failures stay source failures there rather than vanishing from the health replay.
+  'searchTokyoTosho'
 ])
 
 function isSearchSourceRequest (request) {
@@ -2220,8 +2344,13 @@ function isSearchSourceRequest (request) {
     (request?.source === 'cascade_runtime_input' && request?.runtimeInput?.kind === 'seadex_api')
 }
 
-function searchSourceFailureReason (request) {
+function searchSourceFailureReason (request, requests = [], version = LEGACY_STRICT_AUTOGRAB_TRANSPORT_VERSION) {
+  const current = transportHasV9Routes(version)
+  // Transport v9 (and v10): a breaker refusal left the source unasked, and a failed nyaa.si search its
+  // NyaaCacheV2 fallback answered is a routing event, not a hole. Neither exists in v8.
+  if (current && request?.skipped === HOST_BREAKER_SKIP_REASON) return HOST_BREAKER_SKIP_REASON
   if (request?.skipped) return null
+  if (current && nyaaSearchRecovered(request, requests)) return null
   const absence = request?.semanticNotFound
   if (absence?.version === 'tsukihime-semantic-not-found-v1' && typeof absence.body === 'string' &&
       validTsukihimeRouteProof(absence.control, absence.observedAt) && request.status === 404 && absence.url === request.url &&
@@ -2234,6 +2363,38 @@ function searchSourceFailureReason (request) {
     return String(request?.sourceValidation?.reason || 'seadex_source_unvalidated')
   }
   return null
+}
+
+/**
+ * Whether a row's recorded run asked a since-removed search host, and whether the release it
+ * delivered came from one. Only a transport that still asked the host counts: a later trace
+ * naming it is already invalid evidence (`transport_removed_host_request`).
+ */
+function legacyRemovedHostUse (row) {
+  const trace = row?.strictReplay?.transport
+  const recorded = host => REMOVED_SEARCH_HOSTS[host]?.recordedBy.has(trace?.version) === true
+  const requests = Array.isArray(trace?.requests) ? trace.requests : []
+  const asked = requests.some(request => {
+    const host = removedSearchHost(request)
+    return host != null && recorded(host)
+  })
+  const selectedHost = String(row?.productionSelection?.selected?.host || '').trim().toLowerCase()
+  const selected = row?.productionSelection?.ok === true && recorded(selectedHost)
+  return { asked: asked || selected, selected }
+}
+
+/**
+ * Whether a row's recorded run asked a since-removed search route (REMOVED_SEARCH_ROUTES), and
+ * whether it then delivered a release from that route's host, which the route may have supplied.
+ */
+function legacyRemovedRouteUse (row) {
+  const trace = row?.strictReplay?.transport
+  const requests = Array.isArray(trace?.requests) ? trace.requests : []
+  const used = Object.values(REMOVED_SEARCH_ROUTES)
+    .filter(route => route.recordedBy.has(trace?.version) && requests.some(request => route.matches(request)))
+  const selectedHost = String(row?.productionSelection?.selected?.host || '').trim().toLowerCase()
+  const selected = row?.productionSelection?.ok === true && used.some(route => route.selectionHost === selectedHost)
+  return { asked: used.length > 0, selected }
 }
 
 /** Independently rebuild the transport's search-health receipt before using a row in rates. */
@@ -2262,16 +2423,18 @@ function strictSearchSourceHealthReplay (trace) {
         : ['request_target_invalid', 'items_missing', 'response_target_mismatch', 'invalid_json'].includes(validation.reason))
     if (!validShape) issues.push('seadex_source_validation_invalid')
   }
-  const requests = trace.requests.filter((request) => isSearchSourceRequest(request) && !request?.skipped)
+  const current = transportHasV9Routes(trace.version)
+  const requests = trace.requests.filter((request) => isSearchSourceRequest(request) &&
+    (!request?.skipped || (current && request.skipped === HOST_BREAKER_SKIP_REASON)))
   const failures = requests.flatMap((request) => {
-    const reason = searchSourceFailureReason(request)
+    const reason = searchSourceFailureReason(request, trace.requests, trace.version)
     return reason == null
       ? []
       : [{ requestId: Number(request?.id), host: String(request?.host || ''), reason }]
   })
   if (!requests.length) failures.push({ requestId: null, host: null, reason: 'no_search_source_requests' })
   const expected = {
-    version: STRICT_SOURCE_HEALTH_VERSION,
+    version: sourceHealthVersionForTransport(trace.version),
     verdict: failures.length ? 'unproven' : 'healthy',
     requestIds: requests.map((request) => Number(request.id)),
     failures
@@ -2280,11 +2443,127 @@ function strictSearchSourceHealthReplay (trace) {
   return { verdict: expected.verdict, issues, sourceHealth: expected }
 }
 
+/** The c/f/q triple a nyaa RSS URL asks, for binding a cache fallback to its nyaa.si twin. */
+function nyaaSearchQueryKey (rawUrl) {
+  try {
+    const params = new URL(rawUrl).searchParams
+    return JSON.stringify([params.get('c'), params.get('f'), params.get('q')])
+  } catch {
+    return null
+  }
+}
+
+/**
+ * Which search URLs a recorded request may carry, per transport version.
+ *
+ * v8 traces predate the NyaaCacheV2 fallback, the Torznab route and the host breakers, so a
+ * v8 trace naming any of them is forged or mislabelled. A v9 trace must carry exactly the
+ * app's routes: nyaa.si / sukebei.nyaa.si RSS and seeder-sorted HTML; NyaaCacheV2 RSS only as
+ * the fallback of a failed nyaa.si request for the same query (and named back by it through
+ * `recoveredBy` when it answered); and Anime Tosho NEW's JSON and Torznab endpoints.
+ * @param {any} request
+ * @param {any[]} requests
+ * @param {unknown} version
+ * @returns {string | null}
+ */
+function strictSearchRouteIssue (request, requests, version) {
+  const method = String(request?.transportMethod || '')
+  const payload = request?.request?.payload
+  if (!transportHasV9Routes(version)) {
+    return request?.recoveredBy != null || request?.skipped === HOST_BREAKER_SKIP_REASON ||
+      ['torznab', 'nyaa_cache_fallback'].includes(payload?.route) ? 'transport_route_version_mismatch' : null
+  }
+  // A host the app no longer asks cannot appear in a trace recorded after its removal.
+  const removed = removedSearchHost(request)
+  if (removed && hostRemovedFromTransport(removed, version)) return 'transport_removed_host_request'
+  // The link must be real; whether the recovery counted (in time) is source health's call.
+  if (request.recoveredBy != null && !nyaaSearchRecoveryLinked(request, requests)) return 'transport_nyaa_recovery_invalid'
+  if (request.skipped) {
+    // The v9 transport skips a search for exactly two reasons: the Anime Tosho feed breaker,
+    // and a nyaa query past the URL length limit. Anything else — the removed `.org` archive's
+    // `archive_year_gate` included — is a source hole no v9 transport can produce.
+    if (request.skipped === HOST_BREAKER_SKIP_REASON) {
+      return request.host !== 'animetosho' || method !== 'searchAnimetosho' ? 'transport_breaker_skip_invalid' : null
+    }
+    const urlTooLong = /^url_too_long:\d+>\d+$/.test(String(request.skipped))
+    return urlTooLong && method === 'searchNyaa' && ['nyaa', 'sukebei'].includes(request.host)
+      ? null : 'transport_skip_reason_invalid'
+  }
+  if (method === 'searchNyaa') {
+    const route = classifyNyaaSearchUrl(request.url)
+    if (!route || route.kind !== 'rss' || route.host !== request.host) return 'transport_nyaa_url_invalid'
+    if (route.via === 'origin') return payload?.route == null ? null : 'transport_nyaa_url_invalid'
+    const originId = Number(payload?.fallbackFor)
+    const origin = Number.isSafeInteger(originId) && originId < Number(request.id)
+      ? requests.find(entry => Number(entry?.id) === originId) : null
+    const originFailed = origin && (origin.ok !== true || origin.timeout === true || String(origin.error || ''))
+    const answered = request.ok === true && request.timeout !== true && !String(request.error || '')
+    if (payload?.route !== 'nyaa_cache_fallback' || !origin || !originFailed || origin.skipped ||
+        origin.transportMethod !== 'searchNyaa' || origin.host !== request.host ||
+        classifyNyaaSearchUrl(origin.url)?.via !== 'origin' ||
+        nyaaSearchQueryKey(origin.url) !== nyaaSearchQueryKey(request.url) ||
+        (answered ? origin.recoveredBy !== Number(request.id) : origin.recoveredBy != null)) {
+      return 'transport_nyaa_cache_fallback_unbound'
+    }
+    return null
+  }
+  if (method === 'searchNyaaTop') {
+    const route = classifyNyaaSearchUrl(request.url)
+    return route && route.via === 'origin' && route.kind === 'html' && route.host === request.host
+      ? null : 'transport_nyaa_url_invalid'
+  }
+  if (method === 'searchAnimetosho') {
+    if (!isAnimetoshoSearchUrl(request.url)) return 'transport_animetosho_url_invalid'
+    const torznab = payload?.route === 'torznab'
+    if (torznab !== (new URL(request.url).pathname === '/api')) return 'transport_animetosho_url_invalid'
+    if (torznab && request.url !== animetoshoTorznabUrl({ malId: payload.malId, episode: payload.episode, movie: payload.movie === true })) {
+      return 'transport_animetosho_url_invalid'
+    }
+    // Torznab runs alongside the eid/aid routes as one short attempt (app and transport alike),
+    // so a stalled `/api` cannot hold the host to its deadline.
+    if (torznab && request.retryPolicy?.kind !== 'no_retry') return 'transport_torznab_retry_policy_invalid'
+  }
+  return null
+}
+
+/**
+ * v9: a recorded Torznab request is the app's request for THIS target, not just a URL that
+ * agrees with its own payload. The cascade asks `animetoshoTorznabRequest(target, ep)` with
+ * the cascade episode (`preferredSearchEpisode`), so every Torznab payload (a breaker skip of
+ * one included) must name the target's MAL id, `t=movie` exactly for a MOVIE, and that
+ * episode; a target without a MAL id never asks it. And when the Anime Tosho host ran for a
+ * target with a MAL id, the Torznab route was asked (or skipped by the breaker) too.
+ * @param {any} trace
+ * @param {any} target the cascade's target (`targetSnapshot`)
+ * @returns {string[]}
+ */
+function strictTorznabTargetIssues (trace, target) {
+  if (!isRecord(trace) || !transportHasV9Routes(trace.version) || !Array.isArray(trace.requests) || !isRecord(target)) return []
+  const expected = animetoshoTorznabRequest(target, preferredSearchEpisode(target) || target.nextEpisode)
+  const issues = new Set()
+  let hostRan = false
+  let asked = false
+  for (const request of trace.requests) {
+    if (request?.transportMethod !== 'searchAnimetosho') continue
+    hostRan = true
+    const payload = request?.request?.payload
+    if (payload?.route !== 'torznab') continue
+    asked = true
+    if (!expected) { issues.add('transport_torznab_target_mal_id_missing'); continue }
+    if (payload.malId !== expected.malId) issues.add('transport_torznab_target_mal_id_mismatch')
+    if ((payload.movie === true) !== expected.movie) issues.add('transport_torznab_target_format_mismatch')
+    if ((payload.episode ?? null) !== (expected.episode ?? null)) issues.add('transport_torznab_target_episode_mismatch')
+  }
+  if (expected && hostRan && !asked) issues.add('transport_torznab_request_missing')
+  return [...issues]
+}
+
 /** The transport keeps response digests, not content, but the trace must still be replayable. */
-function strictTransportTraceIssues (trace, targetId) {
+function strictTransportTraceIssues (trace, targetId, profileVersion = null) {
   if (!isRecord(trace)) return ['transport_trace_missing_or_malformed']
   const issues = []
-  if (trace.version !== STRICT_AUTOGRAB_TRANSPORT_VERSION) issues.push('transport_version_invalid')
+  if (!SUPPORTED_STRICT_TRANSPORT_VERSIONS.has(trace.version) ||
+      (profileVersion != null && trace.version !== transportVersionForProfile(profileVersion))) issues.push('transport_version_invalid')
   if (!String(trace.runId || '').trim()) issues.push('transport_run_id_missing')
   if (!isIsoDate(trace.startedAt) || !isIsoDate(trace.endedAt)) issues.push('transport_time_invalid')
   if (!isRecord(trace.meta) || Number(trace.meta.targetId) !== Number(targetId)) issues.push('transport_target_mismatch')
@@ -2381,6 +2660,11 @@ function strictTransportTraceIssues (trace, targetId) {
       issues.push('transport_attempt_count_invalid')
       break
     }
+    const routeIssue = strictSearchRouteIssue(request, trace.requests, trace.version)
+    if (routeIssue) {
+      issues.push(routeIssue)
+      break
+    }
     if (request.skipped) {
       if (request.attempts.length !== 0 || request.attemptCount !== 0 || !noRetry) {
         issues.push('transport_skipped_attempts_invalid')
@@ -2395,7 +2679,12 @@ function strictTransportTraceIssues (trace, targetId) {
       issues.push('transport_host_deadline_missing')
       break
     }
-    if (hasHostDeadline && (request.host !== 'animetosho' || request.transportMethod !== 'searchAnimetosho' ||
+    // Transport v9 (and v10) also hands the cascade's nyaa host deadline to `searchNyaa` (it bounds
+    // nyaa.si's timeout and its NyaaCacheV2 fallback); nothing else carries one.
+    const deadlineCarrier = (request.host === 'animetosho' && request.transportMethod === 'searchAnimetosho') ||
+      (transportHasV9Routes(trace.version) && request.transportMethod === 'searchNyaa' &&
+        ['nyaa', 'sukebei'].includes(request.host))
+    if (hasHostDeadline && (!deadlineCarrier ||
         typeof hostDeadline !== 'number' || !Number.isFinite(hostDeadline) || hostDeadline <= 0)) {
       issues.push('transport_host_deadline_invalid')
       break
@@ -2904,6 +3193,7 @@ function strictCandidatePoolTraceIssues (replay, targetId) {
       case 'torrentio':
         return successful((request) => request.host === host && request.transportMethod === 'searchTorrentio')
       case 'tokyotosho':
+        // Removed in v10: a later trace's Tokyo Toshokan row is refused before it gets here.
         return successful((request) => request.host === host && request.transportMethod === 'searchTokyoTosho')
       case 'tsukihime':
         return successful((request) => request.host === host && request.transportMethod === 'searchTsukihime')
@@ -2916,6 +3206,8 @@ function strictCandidatePoolTraceIssues (replay, targetId) {
   for (const row of pool) {
     if (!isRecord(row) || !String(row.host || '').trim()) return ['candidate_pool_host_not_trace_bound']
     const host = String(row.host).trim().toLowerCase()
+    // A host the app no longer asks cannot have supplied a row to a run recorded after.
+    if (hostRemovedFromTransport(host, replay?.transport?.version)) return ['candidate_pool_removed_host_row']
     if (row.seadex === true || host === 'seadex') {
       if (!Number.isSafeInteger(target) || target <= 0 || row.sourceAnilistId !== target) {
         return ['candidate_pool_seadex_source_id_mismatch']
@@ -3289,7 +3581,8 @@ async function replayDeliveryInspection (record, selected, target, replay, progr
 async function replayVerifiedDeliverySelection (selection, replay, target, cacheEvidence, progressDir, validatedInitialPicker = null, finalInspection = null) {
   const ledger = selection.deliverySelection
   const profile = VERIFIED_DELIVERY_PROFILES[selection.policy]
-  const attemptedFamilies = ['verified-selection-v4', 'verified-selection-v5', 'verified-selection-v6', 'verified-selection-v7'].includes(profile?.version) ? Object.create(null) : null
+  const attemptedFamilies = ['verified-selection-v4', 'verified-selection-v5', 'verified-selection-v6', 'verified-selection-v7', 'verified-selection-v8'].includes(profile?.version) ? Object.create(null) : null
+  const existenceGate = profile?.nyaaExistence === true
   const oversizeFallback = profile?.oversizeFallback === true
   if (!exactObjectKeys(ledger, ['version', 'initialSelectedCandidateIndex', 'attempts', 'finalAttemptIndex', 'reason',
     ...(profile?.seederScrapes ? ['terminalPick'] : []), ...(profile?.availabilityContinuation ? ['continuationReason'] : [])]) ||
@@ -3311,7 +3604,7 @@ async function replayVerifiedDeliverySelection (selection, replay, target, cache
   // unmeasured or invalid), every later re-pick (in-loop and terminal) runs with the strict
   // size ceiling, so an oversized row can never displace a band that still has a survivor.
   // Derived from the replay's own re-pick and its own decision, not the ledger's claims.
-  const inBandUnusable = ['dead_swarm', 'contradicted_delivery', 'unsafe_torrent']
+  const inBandUnusable = ['dead_swarm', 'contradicted_delivery', 'unsafe_torrent', 'deleted_on_nyaa']
   let holdSizeBand = false
   const repickOversize = () => oversizeFallback && !holdSizeBand
   // Mirrors fullPoolFallbackLanguage: attempt 0 is the full-pool pick. A later re-pick (in-loop
@@ -3369,6 +3662,50 @@ async function replayVerifiedDeliverySelection (selection, replay, target, cache
     if (!result.ok || !selectedPoolCandidateMatches(result.item, original) ||
         !sameJson(result.pick?.winner, attempt.pick?.winner) ||
         !sameJson(stablePickerEvidence(result.skips || []), stablePickerEvidence(attempt.skips || []))) return ['delivery_repick_mismatch']
+    // Deletion safety (verified-selection-v8): the receipt must belong to this candidate and
+    // say what its own status implies. Its verdict alone decides a gated attempt, which was
+    // never inspected; an unconfirmed one ends the walk with nothing delivered.
+    if (existenceGate !== Object.hasOwn(attempt, 'nyaaExistence')) {
+      return [existenceGate ? 'delivery_existence_receipt_missing' : 'delivery_existence_receipt_unexpected']
+    }
+    if (existenceGate) {
+      // Bound to this run: the receipt names the strict transport version and run id it was
+      // recorded under, and was checked after the run's search ended.
+      const receiptIssues = nyaaExistenceReceiptIssues(attempt.nyaaExistence, attempt.selected?.strictCandidateInput, {
+        strictTransportVersion: replay?.transport?.version, cascadeRunId: replay?.transport?.runId, notBefore: replay?.transport?.endedAt
+      })
+      if (receiptIssues.length) return receiptIssues.map(issue => `delivery_${issue}`)
+      const gate = nyaaExistenceAttemptOutcome(attempt.nyaaExistence)
+      if (gate) {
+        if (attempt.decision !== gate.decision || attempt.reason !== gate.reason) return ['delivery_decision_mismatch']
+        if (!sameJson(attempt.selectedFileVerification, {})) return ['delivery_existence_gate_inspected']
+        excluded.add(hash)
+        if (gate.reason !== NYAA_EXISTENCE_UNCONFIRMED_REASON) continue
+        if (index !== ledger.attempts.length - 1) return ['delivery_continued_after_unconfirmed_existence']
+        if (fallback !== null) {
+          // An earlier attempt verified its files with availability unknown: the walk stops
+          // here and delivers that one, exactly as running out of candidates would.
+          if (selection.ok !== true || ledger.finalAttemptIndex !== fallback || ledger.reason !== 'verified_delivery_availability_unknown' ||
+              ledger.continuationReason !== NYAA_EXISTENCE_UNCONFIRMED_REASON || ledger.terminalPick !== null) return ['delivery_reason_mismatch']
+          const delivered = ledger.attempts[fallback]
+          if (!sameJson(selection.selected, delivered.selected) || selection.selectedCandidateIndex !== delivered.selectedCandidateIndex ||
+              !sameJson(selection.pick, delivered.pick) || !sameJson(selection.selectedFileVerification, delivered.selectedFileVerification)) {
+            return ['delivery_final_receipt_mismatch']
+          }
+          if (fallbackInspection && finalInspection) finalInspection.value = {
+            inputKey: jsonSha256([selection.selected, target, selection.selectedFileVerification]), ...structuredClone(fallbackInspection)
+          }
+          return []
+        }
+        if (selection.ok !== false || ledger.finalAttemptIndex !== null || ledger.reason !== NYAA_EXISTENCE_UNCONFIRMED_REASON ||
+            ledger.continuationReason !== null || ledger.terminalPick !== null) return ['delivery_reason_mismatch']
+        if (!sameJson(selection.selected, attempt.selected) || selection.selectedCandidateIndex !== attempt.selectedCandidateIndex ||
+            !sameJson(selection.pick, attempt.pick) || !sameJson(selection.selectedFileVerification, attempt.selectedFileVerification)) {
+          return ['delivery_final_receipt_mismatch']
+        }
+        return []
+      }
+    }
     const inspection = await replayDeliveryInspection(attempt.selectedFileVerification, attempt.selected, target, replay, progressDir, !!profile.seederScrapes, result.item)
     if (inspection.issues.length) return inspection.issues
     if (profile.availabilityContinuation) {
@@ -3464,7 +3801,7 @@ function strictCascadeReplayIssues (replay, selection, targetId, runtimeClock) {
   if (!isRecord(cascade)) {
     return {
       cascade: [...cascadeIssues, 'cascade_trace_missing_or_malformed'],
-      transport: strictTransportTraceIssues(replay.transport, targetId),
+      transport: strictTransportTraceIssues(replay.transport, targetId, selection?.policy ?? null),
       runtimeInputs: strictRuntimeInputTraceIssues(replay.transport),
       runtimeCache: [
         ...strictRuntimeCacheReceiptIssues(replay),
@@ -3523,7 +3860,7 @@ function strictCascadeReplayIssues (replay, selection, targetId, runtimeClock) {
   }
   return {
     cascade: cascadeIssues,
-    transport: strictTransportTraceIssues(replay.transport, targetId),
+    transport: strictTransportTraceIssues(replay.transport, targetId, selection?.policy ?? null),
     runtimeInputs: strictRuntimeInputTraceIssues(replay.transport),
     runtimeCache: [
       ...strictRuntimeCacheReceiptIssues(replay),
@@ -4275,10 +4612,12 @@ function animetoshoHashRows (payload) {
   return animetoshoRows(payload)
 }
 
-function exactHashMappedRows (payload, expectedInfoHash) {
+function exactHashMappedRows (payload, expectedInfoHash, metadataVersion = SELECTED_TORRENT_METADATA_VERSION) {
   const rows = []
   for (const raw of animetoshoHashRows(payload)) {
     const mapped = mapAnimetoshoRow(raw)
+    // A v7 inventory was derived before rows carried their nyaa listing.
+    if (mapped && metadataVersion === LEGACY_SELECTED_TORRENT_METADATA_VERSION) delete mapped.nyaaUrl
     if (mapped && normalizeV1InfoHash(mapped.infoHash) === expectedInfoHash) rows.push(mapped)
   }
   return rows
@@ -4539,7 +4878,7 @@ function terminalMetadataLookupWithoutEvidence (status, reason) {
  * lookup auditable: every EID exposed by the flat exact row has one explicit terminal
  * receipt, and only its same-hash rich rows may expand the pre-magnet HTTP ladder.
  */
-function selectedMetadataLookupInventoryIssues (progressDir, lookup, expectedInfoHash) {
+function selectedMetadataLookupInventoryIssues (progressDir, lookup, expectedInfoHash, metadataVersion = SELECTED_TORRENT_METADATA_VERSION) {
   const flatUrl = `${ANIMETOSHO_FEED}/json?show=torrent&hash=${encodeURIComponent(expectedInfoHash)}`
   if (!sameAnimetoshoFeedUrl(lookup.url, flatUrl)) return ['selected_metadata_exact_hash_lookup_url_invalid']
   const inventory = lookup.metadataUrls
@@ -4553,7 +4892,7 @@ function selectedMetadataLookupInventoryIssues (progressDir, lookup, expectedInf
     }
     const flatReplay = replayMetadataLookupEvidence(progressDir, lookup.sourceEvidence, 'animetosho_exact_hash', flatUrl)
     if (!flatReplay.ok) return [flatReplay.issue]
-    const flatRows = exactHashMappedRows(flatReplay.payload, expectedInfoHash)
+    const flatRows = exactHashMappedRows(flatReplay.payload, expectedInfoHash, metadataVersion)
     if (typeof lookup.inventoryIncomplete !== 'boolean') {
       return ['selected_metadata_deadline_lookup_completeness_missing']
     }
@@ -4590,7 +4929,7 @@ function selectedMetadataLookupInventoryIssues (progressDir, lookup, expectedInf
         if (!Object.hasOwn(enrichment, 'sourceEvidence')) return ['selected_metadata_enrichment_evidence_missing']
         const replay = replayMetadataLookupEvidence(progressDir, enrichment.sourceEvidence, 'animetosho_exact_hash_eid', endpoint)
         if (!replay.ok) return [replay.issue]
-        const rows = exactHashMappedRows(replay.payload, expectedInfoHash)
+        const rows = exactHashMappedRows(replay.payload, expectedInfoHash, metadataVersion)
         if (!rows.length || !sameStringArray(enrichment.metadataUrls, uniqueDirectMetadataUrls(rows))) {
           return ['selected_metadata_enrichment_inventory_invalid']
         }
@@ -4608,7 +4947,7 @@ function selectedMetadataLookupInventoryIssues (progressDir, lookup, expectedInf
       }
       const replay = replayMetadataLookupEvidence(progressDir, enrichment.sourceEvidence, 'animetosho_exact_hash_eid', endpoint)
       if (!replay.ok) return [replay.issue]
-      if (exactHashMappedRows(replay.payload, expectedInfoHash).length) {
+      if (exactHashMappedRows(replay.payload, expectedInfoHash, metadataVersion).length) {
         return ['selected_metadata_enrichment_terminal_evidence_mismatch']
       }
     }
@@ -4632,7 +4971,7 @@ function selectedMetadataLookupInventoryIssues (progressDir, lookup, expectedInf
     }
     const replay = replayMetadataLookupEvidence(progressDir, lookup.sourceEvidence, 'animetosho_exact_hash', flatUrl)
     if (!replay.ok) return [replay.issue]
-    return exactHashMappedRows(replay.payload, expectedInfoHash).length
+    return exactHashMappedRows(replay.payload, expectedInfoHash, metadataVersion).length
       ? ['selected_metadata_unmatched_lookup_evidence_mismatch']
       : []
   }
@@ -4640,7 +4979,7 @@ function selectedMetadataLookupInventoryIssues (progressDir, lookup, expectedInf
   if (!Object.hasOwn(lookup, 'sourceEvidence')) return ['selected_metadata_exact_hash_lookup_evidence_missing']
   const flatReplay = replayMetadataLookupEvidence(progressDir, lookup.sourceEvidence, 'animetosho_exact_hash', flatUrl)
   if (!flatReplay.ok) return [flatReplay.issue]
-  const flatRows = exactHashMappedRows(flatReplay.payload, expectedInfoHash)
+  const flatRows = exactHashMappedRows(flatReplay.payload, expectedInfoHash, metadataVersion)
   if (!flatRows.length) return ['selected_metadata_exact_hash_lookup_evidence_mismatch']
   const enrichmentPlan = exactHashEnrichmentPlan(flatRows)
   if (enrichments.length !== enrichmentPlan.eids.length ||
@@ -4660,7 +4999,7 @@ function selectedMetadataLookupInventoryIssues (progressDir, lookup, expectedInf
       if (!Object.hasOwn(enrichment, 'sourceEvidence')) return ['selected_metadata_enrichment_evidence_missing']
       const replay = replayMetadataLookupEvidence(progressDir, enrichment.sourceEvidence, 'animetosho_exact_hash_eid', endpoint)
       if (!replay.ok) return [replay.issue]
-      const rows = exactHashMappedRows(replay.payload, expectedInfoHash)
+      const rows = exactHashMappedRows(replay.payload, expectedInfoHash, metadataVersion)
       if (!rows.length || !sameStringArray(enrichment.metadataUrls, uniqueDirectMetadataUrls(rows))) {
         return ['selected_metadata_enrichment_inventory_invalid']
       }
@@ -4678,7 +5017,7 @@ function selectedMetadataLookupInventoryIssues (progressDir, lookup, expectedInf
     }
     const replay = replayMetadataLookupEvidence(progressDir, enrichment.sourceEvidence, 'animetosho_exact_hash_eid', endpoint)
     if (!replay.ok) return [replay.issue]
-    if (exactHashMappedRows(replay.payload, expectedInfoHash).length) {
+    if (exactHashMappedRows(replay.payload, expectedInfoHash, metadataVersion).length) {
       return ['selected_metadata_enrichment_terminal_evidence_mismatch']
     }
   }
@@ -4727,11 +5066,12 @@ function selectedPostCascadeTransportIssues (fileRecord, selected, target, repla
   if (!expectedInfoHash || selectedTorrentV1InfoHash(selected) !== expectedInfoHash ||
       receipt.version !== 'selected-torrent-post-cascade-verification-v1' ||
       receipt.binding !== 'strict_transport_explicit_get_only' ||
-      receipt.strictTransportVersion !== STRICT_AUTOGRAB_TRANSPORT_VERSION ||
+      !SUPPORTED_STRICT_TRANSPORT_VERSIONS.has(receipt.strictTransportVersion) ||
+      receipt.strictTransportVersion !== replay?.transport?.version ||
       receipt.cascadeRunId !== replay?.transport?.runId ||
       receipt.cascadeTargetId !== target?.anilistId ||
       receipt.expectedInfoHash !== expectedInfoHash ||
-      receipt.metadataResolverVersion !== SELECTED_TORRENT_METADATA_VERSION) {
+      receipt.metadataResolverVersion !== metadataVersionForTransport(receipt.strictTransportVersion)) {
     return ['selected_post_cascade_transport_binding_invalid']
   }
   return []
@@ -4805,7 +5145,7 @@ function selectedMetadataDeadlineIssues (fileRecord, selected, progressDir, reso
       return ['selected_metadata_deadline_lookup_tail_missing']
     }
   } else {
-    const lookupIssues = selectedMetadataLookupInventoryIssues(progressDir, lookup, expected)
+    const lookupIssues = selectedMetadataLookupInventoryIssues(progressDir, lookup, expected, resolver.version)
     if (lookupIssues.length) return lookupIssues
     const indexUrls = lookup.metadataUrls.filter((url) => !directKeys.has(metadataUrlKey(url)))
     if (lookup.status === 'aborted') {
@@ -4862,7 +5202,7 @@ function selectedMetadataDeadlineIssues (fileRecord, selected, progressDir, reso
 function selectedMetadataResolverIssues (fileRecord, selected, progressDir) {
   const resolver = fileRecord?.metadataResolver
   if (!exactObjectKeys(resolver, ['version', 'expectedInfoHash', 'budgetMs', 'elapsedMs', 'deadlineExhausted', 'attempts']) ||
-      resolver.version !== SELECTED_TORRENT_METADATA_VERSION ||
+      resolver.version !== metadataVersionForTransport(fileRecord?.postCascadeTransport?.strictTransportVersion) ||
       resolver.budgetMs !== TORRENT_METADATA_RESOLVER_BUDGET_MS ||
       !Number.isSafeInteger(resolver.elapsedMs) || resolver.elapsedMs < 0 || resolver.elapsedMs > resolver.budgetMs ||
       typeof resolver.deadlineExhausted !== 'boolean' ||
@@ -4923,7 +5263,7 @@ function selectedMetadataResolverIssues (fileRecord, selected, progressDir) {
   if (!lookup || lookup.source !== 'animetosho_hash_lookup' || !Object.hasOwn(lookup, 'metadataUrls')) {
     return ['selected_metadata_exact_hash_lookup_invalid']
   }
-  const lookupInventoryIssues = selectedMetadataLookupInventoryIssues(progressDir, lookup, expected)
+  const lookupInventoryIssues = selectedMetadataLookupInventoryIssues(progressDir, lookup, expected, resolver.version)
   if (lookupInventoryIssues.length) return lookupInventoryIssues
   const inventory = lookup.metadataUrls
   const directKeys = new Set(directUrls.map(metadataUrlKey))
@@ -5006,6 +5346,7 @@ for (const entry of reportEntries) {
     certified: 0,
     noSelection: 0,
     unprovenSourceFailures: 0,
+    nyaaExistenceUnconfirmed: 0,
     unprovenMetadataFailures: 0
   }
   if (!row) {
@@ -5057,18 +5398,35 @@ for (const entry of reportEntries) {
   }
 
   const sourceHealthReplay = strictSearchSourceHealthReplay(row.strictReplay?.transport)
+  const legacyRemovedHosts = legacyRemovedHostUse(row)
+  if (legacyRemovedHosts.asked) summary.diagnostics.legacyRemovedHostIds.push(id)
+  if (legacyRemovedHosts.selected) summary.diagnostics.legacyRemovedHostSelectionIds.push(id)
+  const legacyRemovedRoutes = legacyRemovedRouteUse(row)
+  if (legacyRemovedRoutes.asked) summary.diagnostics.legacyRemovedRouteIds.push(id)
+  if (legacyRemovedRoutes.selected) summary.diagnostics.legacyRemovedRouteSelectionIds.push(id)
   const sourceFailureDeclared = row.status === 'unproven_source_failure'
   const deliveryHealth = await sourceDeliveryHealth(sourceHealthReplay.sourceHealth, row.productionSelection,
     { torrentPayload: udpTorrentPayload(args.dir, row.productionSelection?.selectedFileVerification) })
   const degradedDelivery = !sourceHealthReplay.issues.length && !sourceFailureDeclared &&
-    ['all_content_verified_selection_v5', 'all_content_verified_selection_v6', 'all_content_verified_selection_v7', 'all_content_verified_selection_v8'].includes(row.benchmarkPolicy?.profileVersion) &&
+    ['all_content_verified_selection_v5', 'all_content_verified_selection_v6', 'all_content_verified_selection_v7', 'all_content_verified_selection_v8', 'all_content_verified_selection_v9', 'all_content_verified_selection_v10'].includes(row.benchmarkPolicy?.profileVersion) &&
     deliveryHealth.verdict === 'optional_source_degraded' && sameJson(row.productionSelection?.sourceDeliveryHealth, deliveryHealth)
   // v5 inspects available candidates even when discovery is incomplete. Unsuccessful
   // attempts remain deferred, but must pass the same independent replay as a delivery.
   const deferredDelivery = !sourceHealthReplay.issues.length && sourceFailureDeclared &&
-    sourceHealthReplay.verdict === 'unproven' && ['all_content_verified_selection_v5', 'all_content_verified_selection_v6', 'all_content_verified_selection_v7', 'all_content_verified_selection_v8'].includes(row.benchmarkPolicy?.profileVersion) &&
+    sourceHealthReplay.verdict === 'unproven' && ['all_content_verified_selection_v5', 'all_content_verified_selection_v6', 'all_content_verified_selection_v7', 'all_content_verified_selection_v8', 'all_content_verified_selection_v9', 'all_content_verified_selection_v10'].includes(row.benchmarkPolicy?.profileVersion) &&
     row.productionSelection?.ok === false && isRecord(row.productionSelection?.deliverySelection) &&
     deliveryHealth.verdict === 'unproven' && sameJson(row.productionSelection.sourceDeliveryHealth, deliveryHealth)
+  // Deletion safety (v9): nyaa could not confirm the chosen torrent, so production delivered
+  // nothing and retries next poll. The probe files it as a retryable source hole; the walk
+  // itself is still replayed below, and only a walk that really ended unconfirmed qualifies.
+  // When the search sources were not healthy either, the row carries the same recorded
+  // delivery-health receipt `deferredDelivery` is bound to, and it must match the replay.
+  const existenceDeferred = !sourceHealthReplay.issues.length && sourceFailureDeclared &&
+    profileNyaaExistence(row.benchmarkPolicy?.profileVersion) && row.productionSelection?.ok === false &&
+    isRecord(row.productionSelection?.deliverySelection) &&
+    row.productionSelection.deliverySelection.reason === NYAA_EXISTENCE_UNCONFIRMED_REASON &&
+    (sourceHealthReplay.verdict === 'healthy' ||
+      (deliveryHealth.verdict === 'unproven' && sameJson(row.productionSelection.sourceDeliveryHealth, deliveryHealth)))
   const metadataFailureDeclared = row.status === RETRYABLE_METADATA_FAILURE_STATUS
   if (sourceHealthReplay.issues.length) {
     summary.integrity.sourceHealthMismatchIds.push(id)
@@ -5078,7 +5436,7 @@ for (const entry of reportEntries) {
     ]
   }
   if (!degradedDelivery && (sourceHealthReplay.verdict !== 'healthy' || sourceFailureDeclared || sourceHealthReplay.issues.length)) {
-    if (!deferredDelivery && row.productionSelection?.deliverySelection?.attempts?.length) {
+    if (!deferredDelivery && !existenceDeferred && row.productionSelection?.deliverySelection?.attempts?.length) {
       summary.integrity.sourceHealthMismatchIds.push(id)
       summary.integrity.strictReplayIssues[String(id)] = [
         ...(summary.integrity.strictReplayIssues[String(id)] || []), 'delivery_attempts_after_unproven_source'
@@ -5086,7 +5444,10 @@ for (const entry of reportEntries) {
     }
     // An outage does not excuse a malformed trace. Validate the transport before
     // keeping this row outside matcher denominators, just as for completed searches.
-    const transportIssues = strictTransportTraceIssues(row.strictReplay?.transport, id)
+    const transportIssues = [
+      ...strictTransportTraceIssues(row.strictReplay?.transport, id, row.benchmarkPolicy?.profileVersion ?? null),
+      ...strictTorznabTargetIssues(row.strictReplay?.transport, row.targetSnapshot)
+    ]
     const runtimeInputIssues = strictRuntimeInputTraceIssues(row.strictReplay?.transport)
     if (transportIssues.length) summary.integrity.strictReplayTransportMismatchIds.push(id)
     if (runtimeInputIssues.length) summary.integrity.strictReplayRuntimeInputMismatchIds.push(id)
@@ -5095,17 +5456,27 @@ for (const entry of reportEntries) {
         ...(summary.integrity.strictReplayIssues[String(id)] || []), ...transportIssues, ...runtimeInputIssues
       ])]
     }
-    if (sourceHealthReplay.verdict === 'unproven' && sourceFailureDeclared && !sourceHealthReplay.issues.length &&
+    if ((sourceHealthReplay.verdict === 'unproven' || existenceDeferred) && sourceFailureDeclared && !sourceHealthReplay.issues.length &&
         !transportIssues.length && !runtimeInputIssues.length) {
-      summary.integrity.unprovenSourceFailureIds.push(id)
-      summary.counts.unprovenSourceFailures++
-      summary.byRank[band].unprovenSourceFailures++
+      // A walk nyaa could not vouch for is its own retryable hole (`nyaa_existence_unconfirmed`),
+      // not a search-source timeout: with healthy sources it is filed only there. When the
+      // search sources failed too, the row is both.
+      if (existenceDeferred) {
+        summary.integrity.nyaaExistenceUnconfirmedIds.push(id)
+        summary.counts.nyaaExistenceUnconfirmed++
+        summary.byRank[band].nyaaExistenceUnconfirmed++
+      }
+      if (sourceHealthReplay.verdict === 'unproven') {
+        summary.integrity.unprovenSourceFailureIds.push(id)
+        summary.counts.unprovenSourceFailures++
+        summary.byRank[band].unprovenSourceFailures++
+      }
     } else if (!summary.integrity.sourceHealthMismatchIds.includes(id)) {
       summary.integrity.sourceHealthMismatchIds.push(id)
     }
     // An outage is a retryable corpus hole, not an AutoGrab miss or selection. Keep it out
     // of every truthful matcher denominator and keep the report NOT READY until it recovers.
-    if (!deferredDelivery) continue
+    if (!deferredDelivery && !existenceDeferred) continue
   }
 
   if (metadataFailureDeclared) {
@@ -5117,7 +5488,7 @@ for (const entry of reportEntries) {
     summary.byRank[band].unprovenMetadataFailures++
   }
 
-  if (!deferredDelivery) {
+  if (!deferredDelivery && !existenceDeferred) {
     summary.counts.eligible++
     summary.byRank[band].eligible++
   }
@@ -5163,10 +5534,12 @@ for (const entry of reportEntries) {
       summary.integrity.strictReplayCascadeMismatchIds.push(id)
       summary.integrity.strictReplayIssues[String(id)] = replayIssues.cascade
     }
-    if (replayIssues.transport.length) {
-      summary.integrity.strictReplayTransportMismatchIds.push(id)
+    // v9: every Torznab request must be the one the app makes for this target.
+    const transportIssues = [...replayIssues.transport, ...strictTorznabTargetIssues(row.strictReplay.transport, target)]
+    if (transportIssues.length) {
+      if (!summary.integrity.strictReplayTransportMismatchIds.includes(id)) summary.integrity.strictReplayTransportMismatchIds.push(id)
       const existing = summary.integrity.strictReplayIssues[String(id)] || []
-      summary.integrity.strictReplayIssues[String(id)] = [...existing, ...replayIssues.transport]
+      summary.integrity.strictReplayIssues[String(id)] = [...new Set([...existing, ...transportIssues])]
     }
     if (replayIssues.runtimeInputs.length) {
       summary.integrity.strictReplayRuntimeInputMismatchIds.push(id)
@@ -5280,7 +5653,12 @@ for (const entry of reportEntries) {
       continue
     }
     if (!selection.ok) {
-      if (deferredDelivery) continue
+      if (deferredDelivery || existenceDeferred) continue
+      // An unconfirmed existence check is never a miss: filed as one, the row is mislabelled.
+      if (selection.deliverySelection?.reason === NYAA_EXISTENCE_UNCONFIRMED_REASON) {
+        summary.integrity.selectionReplayMismatchIds.push(id)
+        continue
+      }
       summary.counts.noSelection++
       summary.byRank[band].noSelection++
       continue
@@ -5625,6 +6003,7 @@ const integrityFailures =
   summary.integrity.strictReplayCandidatePoolTraceMismatchIds.length > 0 ||
   summary.integrity.sourceHealthMismatchIds.length > 0 ||
   summary.integrity.unprovenSourceFailureIds.length > 0 ||
+  summary.integrity.nyaaExistenceUnconfirmedIds.length > 0 ||
   summary.integrity.unprovenMetadataFailureIds.length > 0 ||
   summary.integrity.metadataFailureStatusMismatchIds.length > 0 ||
   summary.integrity.strictReplayTargetMutationMismatchIds.length > 0 ||
@@ -5706,6 +6085,7 @@ line('  not yet released', summary.counts.excludedNotYetReleased)
 line('  cancelled', summary.counts.excludedCancelled)
 line('  unsupported format MUSIC', summary.counts.excludedUnsupportedMusic)
 line('retryable source-failure rows', summary.counts.unprovenSourceFailures)
+line('retryable nyaa existence-unconfirmed rows', summary.counts.nyaaExistenceUnconfirmed)
 line('retryable metadata-failure rows', summary.counts.unprovenMetadataFailures)
 line('eligible target coverage', formattedRate(summary.metrics.eligibleTargetCoverage))
 line('eligible mapped-target coverage', formattedRate(summary.metrics.eligibleMappedTargetCoverage))
@@ -5717,6 +6097,15 @@ line('unproven selected file proofs', summary.counts.selectedFileAmbiguous)
 line('contradicted selected file proofs', summary.counts.selectedFileContradicted)
 line('unavailable selected file proofs', summary.counts.selectedFileUnavailable)
 line('runtime placement diagnostics', summary.counts.selectedRuntimeFileMappingUnproven)
+if (summary.diagnostics.legacyRemovedHostIds.length) {
+  // Legacy corpora only: recorded while Tokyo Toshokan was still a source.
+  line('legacy removed-host rows', `${summary.diagnostics.legacyRemovedHostIds.length} asked · ${summary.diagnostics.legacyRemovedHostSelectionIds.length} delivered its release`)
+}
+if (summary.diagnostics.legacyRemovedRouteIds.length) {
+  // Legacy corpora only: recorded while the `.org` archive was still asked. Its share of a
+  // delivered Anime Tosho release is not recorded, so those rows are counted as possible.
+  line('legacy removed-route rows (.org archive)', `${summary.diagnostics.legacyRemovedRouteIds.length} asked · ${summary.diagnostics.legacyRemovedRouteSelectionIds.length} delivered an Anime Tosho release it may have supplied`)
+}
 line('unsafe torrent manifests', summary.counts.selectedTorrentSafetyRejected)
 line('unproven operational finality', summary.counts.selectedOperationalFinalityUnproven)
 line('whole-pack selected fallbacks', summary.counts.selectedFileWholePackFallback)

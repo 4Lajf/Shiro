@@ -23,24 +23,34 @@
  */
 
 import { createHash } from 'node:crypto'
-import { createProviderBackoff, tsukihimeRoute, tsukihimeSemantic404 } from '../../electron/src/main/seasonal/providerHealth.js'
+import { createHostCircuitBreaker, hostBreakerOpenError, tsukihimeRoute, tsukihimeSemantic404 } from '../../electron/src/main/seasonal/providerHealth.js'
 import { createTsukihimeTextRequester, validTsukihimeRouteProof } from '../../electron/src/main/seasonal/tsukihimeResponse.js'
 import { parseNyaaHtml, parseNyaaRssXml, nyaaHtmlUrl } from '../../electron/src/main/seasonal/nyaaHtmlParse.js'
 import {
   animetoshoRows,
-  archiveWorthAsking,
   dominantAid,
   mapAnimetoshoRow,
   withNzbVariants
 } from '../../electron/src/main/seasonal/animetoshoParse.js'
 import { mapTorrentioStream, torrentioStreams, torrentioUrl } from '../../electron/src/main/seasonal/torrentioParse.js'
-import { parseTokyoToshoFeed, tokyoToshoUrl } from '../../electron/src/main/seasonal/tokyotoshoParse.js'
 import {
   expandTsukihimeRows,
   tsukihimeLookupId,
   tsukihimeTorrentRows
 } from '../../electron/src/main/seasonal/tsukihimeParse.js'
-import { ANIMETOSHO_FEED, ANIMETOSHO_ARCHIVE_FEED } from '../../common/modules/seasonal/grab/animetoshoHosts.js'
+import { animetoshoTorznabUrl, parseAnimetoshoTorznab } from '../../electron/src/main/seasonal/torznabParse.js'
+import { ANIMETOSHO_FEED } from '../../common/modules/seasonal/grab/animetoshoHosts.js'
+import {
+  ANIMETOSHO_FEED_BREAKER_KEY,
+  ANIMETOSHO_FEED_TIMEOUT_MS,
+  ANIMETOSHO_HOST_BREAKER,
+  ANIMETOSHO_TORZNAB_TIMEOUT_MS,
+  HOST_BREAKER_SKIP_REASON,
+  NYAA_CACHE_BREAKER_KEY,
+  nyaaRssUrl,
+  nyaaSearchRecovered,
+  nyaaSearchWithCacheFallback
+} from '../../common/modules/seasonal/grab/nyaaCache.js'
 
 /** Matches the Electron Nyaa client backstop. */
 export const STRICT_NYAA_MAX_URL = 1100
@@ -62,8 +72,21 @@ export const STRICT_TRANSPORT_HTTP_RETRIES = 2
 export const STRICT_TRANSPORT_RETRY_DELAY_MS = 400
 /** A shutdown must never leave a logical request open beyond this small local grace period. */
 export const STRICT_TRANSPORT_SHUTDOWN_WAIT_MS = 2_000
-export const STRICT_AUTOGRAB_TRANSPORT_VERSION = 'strict-autograb-transport-v8'
-export const STRICT_SOURCE_HEALTH_VERSION = 'strict-search-source-health-v1'
+// v9: nyaa.si stays the primary search and NyaaCacheV2 answers only a failed nyaa.si request
+// (the failed record names its fallback in `recoveredBy`); Anime Tosho NEW's Torznab route by
+// MAL id runs first; the `.org` archive route is gone; the Anime Tosho hosts sit behind the
+// app's circuit breaker, whose refusals are recorded as `host_breaker_open` source failures.
+// A nyaa search carries the cascade's nyaa host deadline (`options.deadlineAt`): nyaa.si's own
+// timeout (6s) is capped by it, the cache starts only with time left, and a recovery counts
+// only when the cache answered before it (nyaaCache.js `nyaaSearchRecovered`).
+// v10: Tokyo Toshokan is no longer a source (`searchTokyoTosho` is gone, with its provider
+// backoff). Anime Tosho NEW mirrors its anime uploads, and its zero-result answer — a broken
+// 17-byte `</channel></rss>` body — parsed as a source failure that deferred entries forever.
+// Every other request is exactly v9's.
+export const STRICT_AUTOGRAB_TRANSPORT_VERSION = 'strict-autograb-transport-v10'
+// v2 (transport v9 and v10): a `host_breaker_open` skip is a failed source, and a failed nyaa.si
+// search its NyaaCacheV2 fallback answered inside the host deadline is not.
+export const STRICT_SOURCE_HEALTH_VERSION = 'strict-search-source-health-v2'
 
 const USER_AGENT = 'Shiru-Seasonal-AutoGrab/0.1'
 const SECRET_KEY = /(?:api[-_]?key|token|secret|password|authorization|auth)/i
@@ -329,8 +352,10 @@ const SEARCH_TRANSPORT_METHODS = new Set([
   'searchNyaaTop',
   'searchAnimetosho',
   'searchTorrentio',
-  'searchTokyoTosho',
-  'searchTsukihime'
+  'searchTsukihime',
+  // Removed in v10; no current trace asks it. Traces recorded before then still did, and their
+  // failures stay source failures rather than vanishing from the health replay.
+  'searchTokyoTosho'
 ])
 
 /** @param {any} request */
@@ -368,9 +393,13 @@ function seadexSourceValidation (rawUrl, bytes) {
   }
 }
 
-/** @param {any} request */
-function searchSourceFailureReason (request) {
+/** @param {any} request @param {any[]} [requests] */
+function searchSourceFailureReason (request, requests = []) {
+  // A breaker refusal is a skipped request that still left this source unasked.
+  if (request?.skipped === HOST_BREAKER_SKIP_REASON) return HOST_BREAKER_SKIP_REASON
   if (request?.skipped) return null
+  // A failed nyaa.si search its NyaaCacheV2 fallback answered is a routing event, not a hole.
+  if (nyaaSearchRecovered(request, requests)) return null
   if (request?.semanticNotFound?.version === 'tsukihime-semantic-not-found-v1' && typeof request.semanticNotFound.body === 'string' &&
       validTsukihimeRouteProof(request.semanticNotFound.control, request.semanticNotFound.observedAt) &&
       request.status === 404 && request.semanticNotFound.url === request.url &&
@@ -391,11 +420,11 @@ function searchSourceFailureReason (request) {
  * @param {any} trace
  */
 export function strictSearchSourceHealth (trace) {
-  const requests = Array.isArray(trace?.requests)
-    ? trace.requests.filter((request) => isSearchSourceRequest(request) && !request?.skipped)
-    : []
+  const all = Array.isArray(trace?.requests) ? trace.requests : []
+  const requests = all.filter((request) => isSearchSourceRequest(request) &&
+    (!request?.skipped || request.skipped === HOST_BREAKER_SKIP_REASON))
   const failures = requests.flatMap((request) => {
-    const reason = searchSourceFailureReason(request)
+    const reason = searchSourceFailureReason(request, all)
     return reason == null
       ? []
       : [{ requestId: Number(request?.id), host: String(request?.host || ''), reason }]
@@ -404,7 +433,9 @@ export function strictSearchSourceHealth (trace) {
     failures.push({ requestId: null, host: null, reason: 'no_search_source_requests' })
   }
   return {
-    version: STRICT_SOURCE_HEALTH_VERSION,
+    // Traces recorded before v9 (rebuilt by the report's fixtures) keep the v1 label they
+    // were recorded with; neither of the v2 rules can occur in them.
+    version: trace?.version === 'strict-autograb-transport-v8' ? 'strict-search-source-health-v1' : STRICT_SOURCE_HEALTH_VERSION,
     verdict: failures.length ? 'unproven' : 'healthy',
     requestIds: requests.map((request) => Number(request.id)),
     failures
@@ -444,7 +475,9 @@ export function createStrictAutoGrabTransport (opts = {}) {
   )
   const userAgent = String(opts.userAgent || USER_AGENT)
   const now = typeof opts.now === 'function' ? opts.now : Date.now
-  const providerBackoff = createProviderBackoff({ now })
+  // The app's Anime Tosho host breakers (electron nyaa.js / animetosho.js): three consecutive
+  // failures skip that host for ten minutes. Process state, shared across target runs.
+  const hostBreaker = createHostCircuitBreaker({ ...ANIMETOSHO_HOST_BREAKER, now })
   /** @type {Map<string, any>} */
   const runs = new Map()
   /** @type {Map<string, Map<number, any>>} */
@@ -624,8 +657,11 @@ export function createStrictAutoGrabTransport (opts = {}) {
    * enough to invoke the shared production parser; normal traces retain its digest, never
    * the body itself.
    */
-  async function getText ({ host, transportMethod, url, payload = {}, options = {}, retry = true, allowHttp404 = false }) {
-    const requestTimeoutMs = host === 'tokyotosho' ? Math.max(timeoutMs, 20000) : timeoutMs
+  async function getText ({ host, transportMethod, url, payload = {}, options = {}, retry = true, allowHttp404 = false, requestTimeoutCapMs = null }) {
+    // `requestTimeoutCapMs` mirrors a tighter production deadline (NyaaCacheV2's fallback).
+    const requestTimeoutMs = Number(requestTimeoutCapMs) > 0
+      ? Math.min(timeoutMs, Number(requestTimeoutCapMs))
+      : timeoutMs
     const deadlineAt = host === 'animetosho' && Number.isFinite(options.deadlineAt)
       ? options.deadlineAt : null
     const hostDeadlineAbort = () => Object.assign(new Error('host_deadline_aborted'), { code: 'HOST_DEADLINE_ABORTED' })
@@ -722,7 +758,6 @@ export function createStrictAutoGrabTransport (opts = {}) {
       const timer = setTimeout(() => controller.abort(new Error(`timeout:${requestTimeoutMs}ms`)), requestTimeoutMs)
       timer.unref?.()
       try {
-        if (host === 'tokyotosho') providerBackoff.enter(host)
         const response = await abortable(fetchImpl(url, {
           method: 'GET',
           headers: {
@@ -749,7 +784,6 @@ export function createStrictAutoGrabTransport (opts = {}) {
         attempt.ok = true
         return { text: new TextDecoder().decode(bytes), attempt }
       } catch (error) {
-        if (error?.providerBackoff) record.providerBackoff = error.providerBackoff
         const shutdownError = state.shutdown.signal.aborted ? state.shutdown.signal.reason : error
         const cascadeAborted = shutdownError?.code === 'CASCADE_DEADLINE_ABORTED'
         const hostAborted = shutdownError?.code === 'HOST_DEADLINE_ABORTED'
@@ -772,6 +806,14 @@ export function createStrictAutoGrabTransport (opts = {}) {
     }
 
     const maxAttempts = retry ? STRICT_TRANSPORT_HTTP_RETRIES + 1 : 1
+    // The error an earlier attempt failed with on its own (its own timeout, a 5xx). A host
+    // deadline that then cuts the retry short carries it as `hostFailure`, exactly like
+    // electron http.js, so the Anime Tosho breaker counts a stalled host (providerHealth.js).
+    let ownFailure = null
+    const withOwnFailure = (error) => {
+      if (error?.code === 'HOST_DEADLINE_ABORTED' && ownFailure && !error.hostFailure) error.hostFailure = ownFailure
+      return error
+    }
     const execute = async () => {
       try {
         let lastError = null
@@ -784,6 +826,7 @@ export function createStrictAutoGrabTransport (opts = {}) {
             return { text: result.text, record }
           } catch (error) {
             lastError = error
+            if (!['HOST_DEADLINE_ABORTED', 'CASCADE_DEADLINE_ABORTED'].includes(error?.code)) ownFailure = error
             const attempt = record.attempts.at(-1)
             const retryable = !state.shutdown.signal.aborted && isElectronRetryableError(error)
             if (attempt && !state.sealed) {
@@ -814,7 +857,7 @@ export function createStrictAutoGrabTransport (opts = {}) {
             if (attempt) finishLogicalRequest(attempt)
           }
         }
-        throw error
+        throw withOwnFailure(error)
       }
     }
 
@@ -1077,23 +1120,70 @@ export function createStrictAutoGrabTransport (opts = {}) {
     const category = String(searchOpts?.category || (domain.includes('sukebei') ? '1_1' : '1_2'))
     const host = domain.includes('sukebei') ? 'sukebei' : 'nyaa'
     const filter = searchOpts?.trustedOnly ? '2' : '0'
-    const url = `https://${domain}/?page=rss&c=${encodeURIComponent(category)}&f=${filter}&q=${encodeURIComponent(q)}`
+    const url = nyaaRssUrl({ via: 'origin', domain, category, filter, q })
     if (url.length > STRICT_NYAA_MAX_URL) {
       recordSkipped(host, 'searchNyaa', `url_too_long:${url.length}>${STRICT_NYAA_MAX_URL}`, { query: q, options: searchOpts })
       return { ok: true, items: [] }
     }
+    // Same routing as electron/src/main/seasonal/nyaa.js: nyaa.si answers; NyaaCacheV2 is
+    // asked the identical query only when nyaa.si failed, and the failed record then names
+    // the request that answered it (`recoveredBy`).
+    /** @type {any} */
+    let originRecord = null
     try {
-      const { text, record } = await getText({
-        host,
-        transportMethod: 'searchNyaa',
-        url,
-        payload: { query: q },
-        options: searchOpts,
-        // `electron/src/main/seasonal/nyaa.js` has its own one-shot net.request helper.
-        retry: false
+      const answer = await nyaaSearchWithCacheFallback({
+        // The cascade's nyaa host deadline: it caps nyaa.si's timeout and decides whether the
+        // cache may still answer in time to be used, exactly as in the app. It is recorded on
+        // both requests (`request.options.deadlineAt`) so a recovery can be checked against it.
+        deadlineAt: Number.isFinite(searchOpts?.deadlineAt) ? searchOpts.deadlineAt : undefined,
+        // Same as the app: without a fallback nyaa.si is not cut short (a `0` cap leaves the
+        // transport's own request timeout).
+        cacheFallback: searchOpts?.cacheFallback !== false,
+        now,
+        origin: async (originTimeoutMs) => {
+          const before = activeTrace().requests.length
+          try {
+            const { text, record } = await getText({
+              host,
+              transportMethod: 'searchNyaa',
+              url,
+              payload: { query: q },
+              options: searchOpts,
+              // `electron/src/main/seasonal/nyaa.js` has its own one-shot net.request helper.
+              retry: false,
+              requestTimeoutCapMs: originTimeoutMs
+            })
+            originRecord = record
+            return parseWithTrace(record, () => parseNyaaRssXml(text, { host }))
+          } catch (error) {
+            originRecord = originRecord || activeTrace().requests[before] || null
+            throw error
+          }
+        },
+        // Same as the app: `cacheFallback: false` (the modal path) never asks the cache.
+        cacheAllowed: () => searchOpts?.cacheFallback !== false && hostBreaker.allow(NYAA_CACHE_BREAKER_KEY),
+        cache: async (cacheTimeoutMs) => {
+          try {
+            const fetched = await getText({
+              host,
+              transportMethod: 'searchNyaa',
+              url: nyaaRssUrl({ via: 'cache', domain, category, filter, q }),
+              payload: { query: q, route: 'nyaa_cache_fallback', fallbackFor: originRecord?.id ?? null },
+              options: searchOpts,
+              retry: false,
+              requestTimeoutCapMs: cacheTimeoutMs
+            })
+            const rows = parseWithTrace(fetched.record, () => parseNyaaRssXml(fetched.text, { host }))
+            hostBreaker.success(NYAA_CACHE_BREAKER_KEY)
+            if (originRecord) originRecord.recoveredBy = fetched.record.id
+            return rows
+          } catch (error) {
+            hostBreaker.failure(NYAA_CACHE_BREAKER_KEY, error)
+            throw error
+          }
+        }
       })
-      const items = parseWithTrace(record, () => parseNyaaRssXml(text, { host }))
-      return { ok: true, items }
+      return { ok: true, items: answer.items }
     } catch (error) {
       return { ok: false, error: errorMessage(error), items: [] }
     }
@@ -1116,12 +1206,15 @@ export function createStrictAutoGrabTransport (opts = {}) {
       page
     })
     try {
+      // The app's seeder-sorted listing takes no host deadline (no fallback rides on it); the
+      // cascade's shared tracker options may carry one, which is not part of this request.
+      const { deadlineAt: _deadlineAt, ...topOpts } = searchOpts || {}
       const { text, record } = await getText({
         host,
         transportMethod: 'searchNyaaTop',
         url,
         payload: { query: q },
-        options: searchOpts,
+        options: topOpts,
         // Same one-shot Nyaa client as the RSS route above.
         retry: false
       })
@@ -1132,19 +1225,63 @@ export function createStrictAutoGrabTransport (opts = {}) {
     }
   }
 
+  /**
+   * One feed.animetosho.net request behind the app's breaker. A refusal is recorded as a
+   * skipped `host_breaker_open` request, which source health counts as a failed source.
+   * Same request timeouts as the app: JSON searches `ANIMETOSHO_FEED_TIMEOUT_MS` per attempt,
+   * Torznab one `ANIMETOSHO_TORZNAB_TIMEOUT_MS` attempt, both well under the host deadline so
+   * a stalled host fails as a timeout the breaker counts.
+   *
+   * `parse` runs inside the breaker, as in the app: the host is healthy only once its body
+   * parsed, so a 200 maintenance / challenge page counts as a failure and three in a row
+   * open the breaker.
+   * @template T
+   * @param {string} url @param {any} payload
+   * @param {(text: string, record: any) => T} parse
+   * @param {{ deadlineAt?: number }} [searchOpts]
+   * @param {{ retry?: boolean, requestTimeoutCapMs?: number }} [requestOpts]
+   * @returns {Promise<{ items: T, record: any }>}
+   */
+  async function getFeed (url, payload, parse, searchOpts = {}, { retry = true, requestTimeoutCapMs = ANIMETOSHO_FEED_TIMEOUT_MS } = {}) {
+    const options = Number.isFinite(searchOpts.deadlineAt) ? { deadlineAt: searchOpts.deadlineAt } : {}
+    if (!hostBreaker.allow(ANIMETOSHO_FEED_BREAKER_KEY)) {
+      recordSkipped('animetosho', 'searchAnimetosho', HOST_BREAKER_SKIP_REASON, payload)
+      throw hostBreakerOpenError(ANIMETOSHO_FEED_BREAKER_KEY)
+    }
+    try {
+      const { text, record } = await getText({ host: 'animetosho', transportMethod: 'searchAnimetosho', url, payload, options,
+        retry, requestTimeoutCapMs })
+      const items = parse(text, record)
+      hostBreaker.success(ANIMETOSHO_FEED_BREAKER_KEY)
+      return { items, record }
+    } catch (error) {
+      hostBreaker.failure(ANIMETOSHO_FEED_BREAKER_KEY, error)
+      throw error
+    }
+  }
+
   /** @param {string} url @param {any} payload */
   async function fetchAnimetoshoItems (url, payload, searchOpts = {}) {
-    const { text, record } = await getText({
-      host: 'animetosho',
-      transportMethod: 'searchAnimetosho',
-      url,
-      payload,
-      options: Number.isFinite(searchOpts.deadlineAt) ? { deadlineAt: searchOpts.deadlineAt } : {}
-    })
-    return {
-      items: parseWithTrace(record, () => animetoshoRows(JSON.parse(text)).map(mapAnimetoshoRow).filter(Boolean)),
-      record
-    }
+    return getFeed(url, payload,
+      (text, record) => parseWithTrace(record, () => animetoshoRows(JSON.parse(text)).map(mapAnimetoshoRow).filter(Boolean)),
+      searchOpts)
+  }
+
+  /**
+   * Anime Tosho NEW's Torznab route by MAL id, as electron animetosho.js asks it.
+   * @param {{ malId?: unknown, episode?: unknown, movie?: unknown }} searchOpts
+   */
+  async function searchAnimetoshoTorznab (searchOpts = {}) {
+    const movie = !!searchOpts?.movie
+    const url = animetoshoTorznabUrl({ malId: searchOpts?.malId, episode: searchOpts?.episode, movie })
+    if (!url) return []
+    const episode = !movie && Number.isSafeInteger(Number(searchOpts?.episode)) && Number(searchOpts.episode) > 0
+      ? Number(searchOpts.episode) : null
+    // NZB enclosures become NZB rows exactly as on the JSON routes (and in the app).
+    const { items } = await getFeed(url, { route: 'torznab', malId: Number(searchOpts.malId), episode, movie },
+      (text, record) => withNzbVariants(parseWithTrace(record, () => parseAnimetoshoTorznab(text))),
+      searchOpts, { retry: false, requestTimeoutCapMs: ANIMETOSHO_TORZNAB_TIMEOUT_MS })
+    return items
   }
 
   /** @param {unknown} eid */
@@ -1165,21 +1302,6 @@ export function createStrictAutoGrabTransport (opts = {}) {
       { route: 'aid', aid: id, limit }, searchOpts
     )
     return withNzbVariants(rows)
-  }
-
-  /** @param {{ eid?: unknown, aid?: unknown }} searchOpts */
-  async function searchAnimetoshoArchive (searchOpts = {}) {
-    const eid = Number(searchOpts?.eid)
-    const aid = Number(searchOpts?.aid)
-    const id = eid || aid
-    if (!Number.isFinite(id) || id <= 0) return []
-    const param = eid > 0 ? 'eid' : 'aid'
-    const { items: rows } = await fetchAnimetoshoItems(
-      `${ANIMETOSHO_ARCHIVE_FEED}?${param}=${id}`,
-      { route: 'archive', [param]: id }, searchOpts
-    )
-    const out = withNzbVariants(rows)
-    return param === 'eid' ? out.map((item) => ({ ...item, episodeAddressed: true })) : out
   }
 
   /** @param {{ title?: unknown, episode?: unknown, resolution?: unknown }} searchOpts */
@@ -1212,13 +1334,7 @@ export function createStrictAutoGrabTransport (opts = {}) {
   async function searchAnimetosho (searchOpts = {}) {
     try {
       // Keep this route order identical to the Electron IPC handler.
-      if (searchOpts?.archive) {
-        if (!archiveWorthAsking(searchOpts.year)) {
-          recordSkipped('animetosho', 'searchAnimetosho', 'archive_year_gate', searchOpts)
-          return { ok: true, items: [] }
-        }
-        return { ok: true, items: await searchAnimetoshoArchive(searchOpts) }
-      }
+      if (searchOpts?.torznab) return { ok: true, items: await searchAnimetoshoTorznab(searchOpts) }
       if (searchOpts?.eid) return { ok: true, items: await searchAnimetoshoByEid(searchOpts.eid, searchOpts) }
       if (searchOpts?.aid) return { ok: true, items: await searchAnimetoshoByAid(searchOpts.aid, searchOpts) }
       const { items, anidbAid } = await searchAnimetoshoByTitle(searchOpts)
@@ -1246,27 +1362,6 @@ export function createStrictAutoGrabTransport (opts = {}) {
       record.parsedItemCount = items.length
       return { ok: true, items }
     } catch (error) {
-      return { ok: false, error: errorMessage(error), items: [] }
-    }
-  }
-
-  async function searchTokyoTosho (searchOpts = {}) {
-    const url = tokyoToshoUrl(searchOpts)
-    if (!url) return { ok: true, items: [] }
-    try {
-      const { text, record } = await getText({
-        host: 'tokyotosho',
-        transportMethod: 'searchTokyoTosho',
-        retry: false,
-        url,
-        payload: searchOpts,
-        options: {}
-      })
-      const items = parseWithTrace(record, () => parseTokyoToshoFeed(text))
-      providerBackoff.success('tokyotosho')
-      return { ok: true, items }
-    } catch (error) {
-      providerBackoff.failure('tokyotosho', error)
       return { ok: false, error: errorMessage(error), items: [] }
     }
   }
@@ -1379,7 +1474,6 @@ export function createStrictAutoGrabTransport (opts = {}) {
     searchNyaaTop,
     searchAnimetosho,
     searchTorrentio,
-    searchTokyoTosho,
     searchTsukihime,
     searchNewznab
   }
@@ -1520,9 +1614,6 @@ export async function strictAutograbTransportSelftest () {
     ['torrentio', '{"error":"rate limited"}',
       (seasonal) => seasonal.searchTorrentio({ kitsuId: 42, episode: 1 }),
       /invalid_torrentio_response/],
-    ['tokyotosho', '<html><title>Maintenance</title></html>',
-      (seasonal) => seasonal.searchTokyoTosho({ q: 'Example' }),
-      /invalid_tokyotosho_rss_response/],
     ['tsukihime', '{"error":"rate limited"}',
       (seasonal) => seasonal.searchTsukihime({ q: 'Example' }),
       /invalid_tsukihime_torrents_response/],
@@ -1538,9 +1629,6 @@ export async function strictAutograbTransportSelftest () {
     ['torrentio-malformed-stream', '{"streams":[{"notice":"maintenance"}]}',
       (seasonal) => seasonal.searchTorrentio({ kitsuId: 42, episode: 1 }),
       /invalid_torrentio_response/],
-    ['tokyotosho-malformed-item', '<rss><channel><item><title>Maintenance</title></item></channel></rss>',
-      (seasonal) => seasonal.searchTokyoTosho({ q: 'Example' }),
-      /invalid_tokyotosho_rss_response/],
     ['tsukihime-malformed-row', '{"data":[{"notice":"maintenance"}]}',
       (seasonal) => seasonal.searchTsukihime({ q: 'Example' }),
       /invalid_tsukihime_torrents_response/]
@@ -1553,7 +1641,15 @@ export async function strictAutograbTransportSelftest () {
     const softResult = await invoke(softTransport.seasonal)
     const softTrace = await softTransport.endRun(softRun)
     assert.equal(softResult.ok, false, `${label} reports a failed provider response`)
-    assert.equal(softTrace.requests.length, 1, `${label} has one audited request`)
+    // A failed nyaa.si RSS search is asked again of NyaaCacheV2, which here fails the same
+    // way: two audited requests, neither recovering the other.
+    const nyaaFallback = label.startsWith('nyaa-rss')
+    assert.equal(softTrace.requests.length, nyaaFallback ? 2 : 1, `${label} has its audited requests`)
+    if (nyaaFallback) {
+      assert.match(softTrace.requests[1].url, /^https:\/\/cache\.animetosho\.net\/nyaasi\/\?page=rss/)
+      assert.equal(softTrace.requests[1].request.payload.fallbackFor, 1)
+      assert.equal(softTrace.requests[0].recoveredBy, undefined)
+    }
     assert.match(softTrace.requests[0].error || '', expectedError, `${label} records its soft failure`)
     assert.equal(softTrace.sourceHealth.verdict, 'unproven', `${label} cannot become a measured miss`)
   }
@@ -1567,8 +1663,6 @@ export async function strictAutograbTransportSelftest () {
       (seasonal) => seasonal.searchAnimetosho({ title: 'Example', episode: 1 })],
     ['torrentio', '{"streams":[]}',
       (seasonal) => seasonal.searchTorrentio({ kitsuId: 42, episode: 1 })],
-    ['tokyotosho', '<rss><channel></channel></rss>',
-      (seasonal) => seasonal.searchTokyoTosho({ q: 'Example' })],
     ['tsukihime', '{"data":[]}',
       (seasonal) => seasonal.searchTsukihime({ q: 'Example' })]
   ]
@@ -1582,6 +1676,16 @@ export async function strictAutograbTransportSelftest () {
     assert.equal(emptyTrace.requests[0].error, null, `${label} valid empty envelope parses cleanly`)
     assert.equal(emptyTrace.sourceHealth.verdict, 'healthy', `${label} valid empty remains measured`)
   }
+
+  // Tokyo Toshokan is gone from v10, but a trace recorded before then may still carry its
+  // requests. Their failures stay source failures: a removed host never turns an outage
+  // into a measured miss.
+  assert.equal(createStrictAutoGrabTransport({ fetchImpl: async () => new Response('') }).seasonal.searchTokyoTosho, undefined)
+  const legacyTokyoTosho = strictSearchSourceHealth({ version: 'strict-autograb-transport-v9', requests: [
+    { id: 1, host: 'tokyotosho', transportMethod: 'searchTokyoTosho', ok: false, timeout: false, error: 'invalid_tokyotosho_rss_response' }
+  ] })
+  assert.equal(legacyTokyoTosho.verdict, 'unproven')
+  assert.deepEqual(legacyTokyoTosho.failures, [{ requestId: 1, host: 'tokyotosho', reason: 'invalid_tokyotosho_rss_response' }])
 
   // SeaDex, anime-relations, and bounded curated manifest hydration call global fetch
   // directly in production. The strict adapter must preserve their one-shot response while

@@ -40,7 +40,9 @@ export function replayCapturedWaves (events, { mergeByHash, tagForeignReleases, 
   const postF = sole('postF')
   const final = sole('final')
   const extended = events.filter(e => e.type === 'wave' && e.wave === 'E')
-  if (!extended.some(e => e.host === 'tsukihime') || !extended.some(e => e.host === 'tokyotosho')) throw new Error('capture_missing_extended_host')
+  // Captures from before Tokyo Toshokan's removal also carry its wave; it merges like any
+  // other extended host. Only TsukiHime, the arm under test, must be present.
+  if (!extended.some(e => e.host === 'tsukihime')) throw new Error('capture_missing_extended_host')
   const applyExtended = (includeTsukihime) => extended.reduce((items, event) =>
     event.host === 'tsukihime' && !includeTsukihime ? items : mergeByHash(items, event.items || []), clone(preE.items))
   const onBeforeF = applyExtended(true)

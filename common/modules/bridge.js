@@ -120,7 +120,6 @@ const seasonalDefaults = {
   fetchNyaaRss: async () => ({ ok: false, items: [], error: 'seasonal IPC unavailable' }),
   searchAnimetosho: async () => ({ ok: false, items: [], error: 'seasonal IPC unavailable' }),
   searchTorrentio: async () => ({ ok: false, items: [], error: 'seasonal IPC unavailable' }),
-  searchTokyoTosho: async () => ({ ok: false, items: [], error: 'seasonal IPC unavailable' }),
   searchTsukihime: async () => ({ ok: false, items: [], error: 'seasonal IPC unavailable' }),
   searchNewznab: async () => ({ ok: false, items: [], error: 'seasonal IPC unavailable' }),
   enqueueNzb: async () => ({ ok: false, error: 'seasonal IPC unavailable' }),
@@ -128,6 +127,8 @@ const seasonalDefaults = {
   toshoMirrors: async () => ({ ok: false, mirrors: [] }),
   toshoByHash: async () => ({ ok: false, rows: [] }),
   toshoFind: async () => ({ ok: false, reason: 'unavailable' }),
+  // No answer from nyaa: the deletion check fails closed and nothing nyaa-sourced is delivered.
+  nyaaExists: async () => ({ ok: false, status: null, error: 'seasonal IPC unavailable' }),
   ledgerFlags: async () => ({ seenHash: false, claimedEpisode: false, declined: false, grabStatus: null }),
   markSeen: noopAsyncVoid,
   upsertGrab: noopAsyncVoid,

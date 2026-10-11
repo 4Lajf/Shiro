@@ -47,6 +47,7 @@ export function replayPrelinkEntries (workspace) {
     at('scripts/tv-retained-metadata-index.mjs'),
     at('common/modules/seasonal/grab/pick.js'),
     at('common/modules/seasonal/grab/verifiedSelection.js'),
+    at('common/modules/seasonal/grab/nyaaExistence.js'),
     at('common/modules/seasonal/grab/candidateInspection.js'),
     at('common/modules/seasonal/grab/benchmarkVerifier.js'),
     at('common/modules/seasonal/grab/seederScrape.js'),

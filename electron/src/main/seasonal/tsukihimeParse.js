@@ -1,7 +1,7 @@
 /**
  * Pure TsukiHime row handling (no Electron imports, unit testable).
  *
- * Split out for the same reason `tokyotoshoParse.js` is: `tsukihime.js` reaches
+ * Split out for the same reason `torrentioParse.js` is: `tsukihime.js` reaches
  * `http.js`, which imports Electron's `net`, so anything running under plain Node —
  * the audit harness, the selftest — cannot touch the module at all. Mapping a row is
  * pure, and the harness has to map rows exactly the way production does or its coverage
@@ -9,6 +9,7 @@
  */
 
 import { measuredSeederCount } from './providerSeeders.js'
+import { nyaaIdentity } from '../../../../common/modules/seasonal/grab/nyaaCache.js'
 
 function invalidTsukihimeResponse (kind) {
   const error = new Error(`invalid_tsukihime_${kind}_response`)
@@ -134,8 +135,12 @@ export function expandTsukihimeRows (rows) {
     // Only emit NZB when we have a real NZB URL (has_nzb alone is not enough)
     if (it.nzbUrl) {
       // The Nyaa listing names the torrent, not the NZB — it does not come along.
+      // It is a post of the same files, so the listing rides along for AutoGrab's deletion
+      // check (`sourceNyaaUrl`), never as the NZB's own identity or metadata URL.
       const nzb = { ...it }
       delete nzb.nyaaUrl
+      const source = nyaaIdentity(it)
+      if (source) nzb.sourceNyaaUrl = source.viewUrl
       out.push({
         ...nzb,
         kind: 'nzb',

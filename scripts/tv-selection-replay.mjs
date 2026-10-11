@@ -4,6 +4,9 @@ import path from 'node:path'
 import { pathToFileURL, fileURLToPath } from 'node:url'
 import { createHash } from 'node:crypto'
 import { shouldDiagnoseSavedExclusions } from './tv-selection-replay-post-cap.mjs'
+import { deliveryTallyKey } from './replay-delivery-tally.mjs'
+
+export { deliveryTallyKey }
 
 // benchmark-unresolved-run.mjs --boot prelink sets SHIRU_REPLAY_PRELINK to a manifest whose
 // `entries` map each module this script imports to a copy with hook-resolved specifiers (see
@@ -27,6 +30,16 @@ const runtimes = new Map()
  * journal, exactly where it used to import. The blocked fetch is installed first, as before,
  * so any module that captures `fetch` at import time captures the offline stub.
  */
+/**
+ * Whether runs recorded under this benchmark profile had the nyaa deletion check
+ * (`all_content_verified_selection_v9` and later).
+ * @param {unknown} profileVersion
+ */
+export function existenceGateProfile (profileVersion) {
+  const match = /^all_content_verified_selection_v(\d+)$/.exec(String(profileVersion || ''))
+  return !!match && Number(match[1]) >= 9
+}
+
 export function loadReplayRuntime (workspace) {
   globalThis.fetch = blockedFetch
   let pending = runtimes.get(workspace)
@@ -35,6 +48,7 @@ export function loadReplayRuntime (workspace) {
     pending = (async () => {
       const { pickAcceptableRelease } = await moduleAt('common/modules/seasonal/grab/pick.js')
       const { selectVerifiedRelease } = await moduleAt('common/modules/seasonal/grab/verifiedSelection.js')
+      const { nyaaExistenceApplies } = await moduleAt('common/modules/seasonal/grab/nyaaExistence.js')
       const { inspectCandidateManifest } = await moduleAt('common/modules/seasonal/grab/candidateInspection.js')
       const { verifyBenchmarkCandidate } = await moduleAt('common/modules/seasonal/grab/benchmarkVerifier.js')
       const { validateSeederScrapeReceipt } = await moduleAt('common/modules/seasonal/grab/seederScrape.js')
@@ -44,6 +58,7 @@ export function loadReplayRuntime (workspace) {
       return {
         pickAcceptableRelease,
         selectVerifiedRelease,
+        nyaaExistenceApplies,
         inspectCandidateManifest,
         verifyBenchmarkCandidate,
         validateSeederScrapeReceipt,
@@ -116,6 +131,7 @@ export async function replayRoster (argv, options = {}) {
   const {
     pickAcceptableRelease,
     selectVerifiedRelease,
+    nyaaExistenceApplies,
     inspectCandidateManifest,
     verifyBenchmarkCandidate,
     validateSeederScrapeReceipt,
@@ -136,8 +152,7 @@ export async function replayRoster (argv, options = {}) {
     else if (row.error) count(`error_${row.error}`)
     else {
       count(row.release.ok ? 'release_picked' : `release_${row.release.reason}`)
-      count(row.delivery.ok ? row.delivery.reason === 'verified_delivery_availability_unknown'
-        ? 'file_verified_availability_unknown' : 'retained_delivery_diagnostic_ok' : `delivery_${row.delivery.reason}`)
+      count(deliveryTallyKey(row.delivery))
     }
   }
   const resumedIds = new Set(resumedRows.map(row => row.id))
@@ -214,7 +229,21 @@ export async function replayRoster (argv, options = {}) {
       const byHash = new Map(attempts.filter(a => a.selected?.infoHash).map(a => [a.selected.infoHash.toLowerCase(), a]))
       const missing = new Set()
       const reusedMetadata = []
-      const delivery = await selectVerifiedRelease({ items: pool, target, settings, ledger, initialResult: initial,
+      // Deletion safety is a live-only gate: nyaa is never asked offline. A run recorded under
+      // a profile that has the gate (v9 on) replays its own receipts, and a nyaa torrent it never
+      // checked replays as unconfirmed rather than as checked, even when the run recorded no
+      // attempt at all. Older profiles never had the gate and say so in `existenceGate`, so
+      // their deliveries are not mistaken for deletion-checked ones.
+      const recordedGate = existenceGateProfile(probe.benchmarkPolicy?.profileVersion) ||
+        attempts.some(a => Object.hasOwn(a, 'nyaaExistence'))
+      const recordedExistence = new Map(attempts.filter(a => Object.hasOwn(a, 'nyaaExistence') && a.selected?.infoHash)
+        .map(a => [a.selected.infoHash.toLowerCase(), a.nyaaExistence]))
+      const confirmExists = recordedGate ? async item => {
+        const hash = String(item.infoHash || '').toLowerCase()
+        if (recordedExistence.has(hash)) return recordedExistence.get(hash)
+        return nyaaExistenceApplies(item) ? { verdict: 'unknown', error: 'existence_not_recorded' } : null
+      } : null
+      const delivery = await selectVerifiedRelease({ items: pool, target, settings, ledger, initialResult: initial, confirmExists,
         inspectCandidate: async (item, picked) => {
           const saved = byHash.get(item.infoHash.toLowerCase())?.selectedFileVerification
           let manifest = saved?.manifest
@@ -249,6 +278,7 @@ export async function replayRoster (argv, options = {}) {
       row.delivery = { ...brief(delivery.result), ok: delivery.ok, reason: delivery.reason,
         finalAttemptIndex: delivery.finalAttemptIndex ?? null,
         continuationReason: delivery.continuationReason ?? null,
+        existenceGate: recordedGate ? 'recorded_receipts' : 'not_recorded_live_only',
         availabilityStatus: 'historical_observations_only_not_fresh_availability',
         attempts: delivery.attempts.map(a => ({ hash: a.result.item.infoHash, decision: a.decision, reason: a.reason,
           missingRetainedManifest: missing.has(a.result.item.infoHash.toLowerCase()),
@@ -267,8 +297,7 @@ export async function replayRoster (argv, options = {}) {
       }
       row.blockedRequests = blocked + (emulation ? emulation.blockedAdjustment() : 0)
       count(row.release.ok ? 'release_picked' : `release_${row.release.reason}`)
-      count(delivery.ok ? delivery.reason === 'verified_delivery_availability_unknown'
-        ? 'file_verified_availability_unknown' : 'retained_delivery_diagnostic_ok' : `delivery_${delivery.reason}`)
+      count(deliveryTallyKey(row.delivery))
     } catch (error) { row.error = error.message; count(`error_${error.message}`) }
     rows.push(row)
     fs.appendFileSync(journal, JSON.stringify(row) + '\n')
@@ -277,7 +306,7 @@ export async function replayRoster (argv, options = {}) {
   const report = { diagnosticOnly: true, stage: `${allFormats ? 'All-format' : 'TV'} release selection, fixed saved exclusions and bounded delivery with retained manifests`,
     workspace, sourceManifestSha256, runnerSha256, scopePolicySha256,
     metadataIndexSha256, targetIdsSha256, cohort: cohortArg, rosterSha256: sha(rosterBytes), counts, elapsedMs: Date.now() - started,
-    methodology: 'Release coverage and saved-manifest delivery diagnostics, not certification or labeled accuracy. All raw validated saved tracker observations supplement only missing listing counts; no fresh liveness. Unknown remains unknown. All retained attempts listed, rejected attempts included. Fixed original exclusions diagnose saved terminal policies, including current capped failures with historically certified baselines. Huge size is diagnostic only. A newly selected hash without retained metadata remains unproven.', rows }
+    methodology: 'Release coverage and saved-manifest delivery diagnostics, not certification or labeled accuracy. All raw validated saved tracker observations supplement only missing listing counts; no fresh liveness. Unknown remains unknown. All retained attempts listed, rejected attempts included. Fixed original exclusions diagnose saved terminal policies, including current capped failures with historically certified baselines. Huge size is diagnostic only. A newly selected hash without retained metadata remains unproven. The nyaa deletion check is a live-only gate: profiles before all_content_verified_selection_v9 recorded no existence receipts and replay without it, so their deliveries are tallied apart with an _ungated suffix (row.delivery.existenceGate not_recorded_live_only); v9+ runs replay their recorded receipts, and an unrecorded nyaa torrent replays as unconfirmed.', rows }
   fs.mkdirSync(path.dirname(output), { recursive: true })
   fs.writeFileSync(output, JSON.stringify(report, null, 2), { flag: 'wx' })
   log(JSON.stringify({ output, counts, elapsedMs: report.elapsedMs }))

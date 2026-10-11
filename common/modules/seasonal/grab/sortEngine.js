@@ -191,7 +191,7 @@ export function aliveRank (r) {
   if (r?.source?.managed || r?.managed) return 1
   if (r?.kind === 'nzb') return 1
   if (r?.host === 'amenzb' || r?.host === 'aninzb') return 1
-  // Unknown (null/undefined) is not dead — it is unmeasured. Feeds like Tokyo Toshokan
+  // Unknown (null/undefined) is not dead — it is unmeasured. Feeds like SeaDex
   // ship no seeder count at all, and treating that as 0 would drop every row they
   // return into the unseeded fold sight unseen. Only an explicit 0 counts as dead.
   if (r?.seeders == null) return 1
@@ -1018,7 +1018,7 @@ export function sizeEfficiencyPoints (result, weights = DEFAULT_ADVANCED_WEIGHTS
 
 export function seedHealthPoints (result, weights = DEFAULT_ADVANCED_WEIGHTS) {
   if (result?.kind === 'nzb') return 0
-  // Unmeasured is not unhealthy — Tokyo Toshokan ships no seeder count at all.
+  // Unmeasured is not unhealthy — SeaDex ships no seeder count at all.
   if (result?.seeders == null) return 0
   const n = Number(result.seeders) || 0
   const scale = (Number(weights.seeders) || DEFAULT_ADVANCED_WEIGHTS.seeders) / DEFAULT_ADVANCED_WEIGHTS.seeders

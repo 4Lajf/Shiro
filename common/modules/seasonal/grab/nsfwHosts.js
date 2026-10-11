@@ -7,7 +7,7 @@
  */
 
 /**
- * @typedef {'seadex' | 'animetosho' | 'torrentio' | 'tsukihime' | 'tokyotosho' | 'nyaa' | 'sukebei' | 'amenzb' | 'aninzb'} HostId
+ * @typedef {'seadex' | 'animetosho' | 'torrentio' | 'tsukihime' | 'nyaa' | 'sukebei' | 'amenzb' | 'aninzb'} HostId
  */
 
 /**
@@ -90,10 +90,6 @@ export function hostsFor (opts) {
   else if (!kitsuId && !imdbId) skip('torrentio', 'missing_id')
   else add('torrentio')
 
-  // Tokyo Toshokan — miss-only escalation; needs a title to search at all.
-  if (sukebeiOnly) skip('tokyotosho', 'nsfw_skip')
-  else add('tokyotosho')
-
   // TsukiHime — both; prefers alID or aid
   if (!anilistId && !anidbAid) skip('tsukihime', 'missing_id')
   else add('tsukihime')
@@ -124,8 +120,8 @@ export function hostsFor (opts) {
 
 
 /**
- * Display names for host ids. The ids are internal routing keys — showing `tokyotosho`
- * or `amenzb` in the UI leaks an implementation detail and reads like a typo. Anything
+ * Display names for host ids. The ids are internal routing keys — showing `amenzb`
+ * or `aninzb` in the UI leaks an implementation detail and reads like a typo. Anything
  * unlisted falls back to its id rather than being hidden, so a newly added host is
  * visibly unlabelled instead of silently invisible.
  * @type {Record<string, string>}
@@ -135,7 +131,6 @@ export const HOST_LABELS = {
   animetosho: 'AnimeTosho',
   torrentio: 'Torrentio',
   tsukihime: 'TsukiHime',
-  tokyotosho: 'Tokyo Toshokan',
   nyaa: 'Nyaa',
   sukebei: 'Sukebei',
   amenzb: 'ameNZB',
@@ -168,7 +163,7 @@ export function hostsInWave (hosts, wave) {
      * 173 MiB take the top four slots ahead of real Blu-ray encodes. It is still worth
      * asking when the anime-native hosts come back empty.
      */
-    E: ['torrentio', 'tsukihime', 'tokyotosho']
+    E: ['torrentio', 'tsukihime']
   }
   const allow = new Set(map[wave])
   return hosts.filter((h) => allow.has(h))

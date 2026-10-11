@@ -28,8 +28,8 @@
  * @property {number} [episodeOffset]
  * @property {number} [anidbAid]
  * @property {number} [anidbEid]
- * @property {number} [year] Release year (AniList `seasonYear`/`startDate.year`). Gates the
- *   older AnimeTosho `.org` archive, which stopped ingesting around 2020.
+ * @property {number} [year] Release year (AniList `seasonYear`/`startDate.year`), the
+ *   premiere year the target's identity is read against.
  * @property {number} [duration] AniList episode runtime in minutes. Scales download-size
  *   bands (calibrated for ~24 min TV) so movies/OVAs are not all judged as "huge".
  * @property {string} [format] AniList format (`TV`, `MOVIE`, …). Used with `duration` for
@@ -119,6 +119,8 @@
  * @property {string} [toshoUrl] AnimeTosho listing page — carries third-party mirror links
  * @property {string} [nyaaUrl] Nyaa / sukebei listing page of the same swarm, from an index
  *   that mirrors it (SeaDex, TsukiHime). Names a direct `.torrent` endpoint for metadata.
+ * @property {string} [sourceNyaaUrl] NZB only: the nyaa / sukebei listing whose files the NZB
+ *   posts (Anime Tosho, TsukiHime). Read only by AutoGrab's deletion check, never as identity.
  * @property {boolean} [seadex]
  * @property {boolean} [seadexBest]
  * @property {number} [sourceAnilistId] AniList ID used by an ID-addressed source such as SeaDex.
@@ -129,8 +131,7 @@
  * @property {boolean} [fallbackLanguage] non-English / RAW row, picked only after English fails
  * @property {string} [languageLabel] badge text for a `fallbackLanguage` row
  * @property {boolean} [languageStated] the `fallbackLanguage` tag rests on the row's own
- *   classification (a non-`1_2` Nyaa category, Tokyo Toshokan's non-English listing, a language
- *   named in the title), not on the search scope that found it
+ *   classification (a non-`1_2` Nyaa category, a language named in the title), not on the search scope that found it
  * @property {string} [releaseGroup]
  * @property {string} [videoResolution] stated by the indexer, where it knows
  * @property {boolean} [isBatch] indexer's own batch flag; says *that* it spans episodes, never which

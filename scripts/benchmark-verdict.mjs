@@ -80,7 +80,10 @@ const WRONG_SERIES_EXACT = new Set([
 const WRONG_SERIES_PREFIX = ['wrong_episode', 'wrong_season', 'candidate_wrong_', 'manifest_wrong_']
 
 const SOURCE_TIMEOUT = new Set([
-  'source_timeout', 'unproven_source_failure', 'source_failure_retryable', 'unprovenSourceFailureIds'
+  'source_timeout', 'unproven_source_failure', 'source_failure_retryable', 'unprovenSourceFailureIds',
+  // Nyaa itself could not be reached to confirm the chosen torrent was not deleted: a retryable
+  // source hole, with its own (app) label rather than the search-timeout one.
+  'nyaa_existence_unconfirmed', 'nyaaExistenceUnconfirmedIds'
 ])
 const BLOCKED_BY_SIZE = new Set(['over_size_band'])
 const NO_ACCEPTABLE_RELEASE = new Set([
@@ -104,6 +107,7 @@ const LOCAL_LABELS = Object.freeze({
   unproven_source_failure: 'Source timed out after retries',
   source_failure_retryable: 'Source timed out after retries',
   unprovenSourceFailureIds: 'Source timed out after retries',
+  nyaaExistenceUnconfirmedIds: 'Waiting to confirm the release on Nyaa',
   metadata_unavailable: 'Torrent metadata unavailable',
   metadata_failure_retryable: 'Torrent metadata unavailable',
   delivery_attempt_limit: 'Delivery attempts exhausted without proof',
@@ -289,14 +293,25 @@ function everyPoolRowAccounted (candidatePool, dead, skips) {
 }
 
 /**
+ * A delivery attempt that proves its release unusable: a measured dead swarm, or a torrent
+ * nyaa answered 404/410 for (`deleted_on_nyaa`, with its recorded `deleted` receipt).
+ */
+function provenUnusableAttempt (attempt) {
+  if (attempt?.decision !== 'rejected') return false
+  if (attempt.reason === 'dead_swarm') return true
+  return attempt.reason === 'deleted_on_nyaa' && attempt.nyaaExistence?.verdict === 'deleted'
+}
+
+/**
  * True only when the picker stopped at `no_seeders` AND every candidate the matcher
  * accepted is a measured dead swarm with a fresh tracker receipt for its exact hash, AND
  * every row of the candidate pool (`candidatePool`, the probe's
  * `strictReplay.cascade.candidatePool`) was evaluated by the picker.
  *
  * - A listing's own zero is not a receipt; a tracker that did not answer is unknown.
- * - A delivery attempt that was not refused as a dead swarm proves some accepted
- *   candidate was alive (or unproven), so the entry stays reachable.
+ * - A delivery attempt that was not refused as a dead swarm (or as a torrent nyaa deleted,
+ *   `provenUnusableAttempt`) proves some accepted candidate was alive (or unproven), so the
+ *   entry stays reachable.
  * - A matcher-accepted candidate refused afterwards without being measured (over the size
  *   ceiling, raw disc, held group) is not known dead, so the entry stays reachable. A
  *   worse in-band copy measured dead must never lift an over-size entry out of the
@@ -312,7 +327,7 @@ export function noSeedersFreshlyMeasuredDead (selection, probedAt, { maxAgeMs = 
   if (!selection || selection.ok || normalizeReasonCode(selection.reason) !== 'no_seeders') return false
   const delivery = selection.deliverySelection || null
   const attempts = Array.isArray(delivery?.attempts) ? delivery.attempts : []
-  if (attempts.some(attempt => attempt?.decision !== 'rejected' || attempt?.reason !== 'dead_swarm')) return false
+  if (attempts.some(attempt => !provenUnusableAttempt(attempt))) return false
   const skips = selectionSkips(selection)
   if (skips.some(skip => POST_ACCEPTANCE_REFUSALS.has(normalizeReasonCode(skip?.reason)))) return false
   if (sizeRefusedAcceptedCandidate(selection)) return false
@@ -326,13 +341,17 @@ export function noSeedersFreshlyMeasuredDead (selection, probedAt, { maxAgeMs = 
     if (!hash) return false
     dead.add(hash)
   }
+  // A release nyaa deleted (deletion safety, v9) is proven unusable by its recorded existence
+  // receipt, not by a tracker: it accounts for its pool row but needs no seeder receipt.
+  const deleted = new Set()
   for (const attempt of attempts) {
     const hash = String(attempt?.selected?.infoHash || attempt?.result?.item?.infoHash || '').trim().toLowerCase()
     if (!hash) return false
-    dead.add(hash)
+    if (attempt.reason === 'deleted_on_nyaa') deleted.add(hash)
+    else dead.add(hash)
   }
   if (!dead.size) return false
-  if (!everyPoolRowAccounted(candidatePool, dead, skips)) return false
+  if (!everyPoolRowAccounted(candidatePool, new Set([...dead, ...deleted]), skips)) return false
   const receipts = [
     ...asList(selection.pick?.seederScrapes),
     ...asList(delivery?.terminalPick?.seederScrapes),
@@ -386,7 +405,11 @@ export function gateVerdict (gate, probe, { final = false } = {}) {
   if (gate.outcome === 'skipped') return unreachableVerdict(SKIPPED_STATUS_REASON[status] || 'legacy_skipped')
   if (gate.outcome === 'official') return unreachableVerdict('legacy_official')
   if (status === 'unproven_source_failure') {
-    return final ? notPassVerdict('source_timeout') : retryingVerdict('source_timeout')
+    // A walk that stopped because nyaa could not confirm the chosen torrent (deletion safety)
+    // is filed as a retryable source hole too, but it is not a search timeout.
+    const reason = probe?.productionSelection?.deliverySelection?.reason === 'existence_unconfirmed'
+      ? 'nyaa_existence_unconfirmed' : 'source_timeout'
+    return final ? notPassVerdict(reason) : retryingVerdict(reason)
   }
   if (status === 'unproven_metadata_failure') {
     return final ? notPassVerdict('metadata_unavailable', gate.reasons) : retryingVerdict('metadata_unavailable')
@@ -425,6 +448,7 @@ export function ledgerRowVerdict (row, libraryEntry = null) {
   let terminal = replayReason
   if (!terminal) {
     if (status === 'saved_gate_pass_pending_independent') terminal = status
+    else if (reasons.includes('nyaaExistenceUnconfirmedIds')) terminal = 'nyaa_existence_unconfirmed'
     else if (reasons.includes('unprovenSourceFailureIds')) terminal = 'source_timeout'
     else if (row?.dispute?.reason) terminal = row.dispute.reason
     else terminal = reasons.find(code => !['no_selection', 'selectedOperationalFinalityUnprovenIds'].includes(code)) ||
@@ -478,6 +502,7 @@ export function reportRowVerdict ({ delta = {}, issues = [], probe = null, libra
     ...asList(selection?.selectedFileVerification?.verification?.conflicts),
     ...attempts.flatMap(attempt => asList(attempt?.selectedFileVerification?.verification?.conflicts))
   ]
+  if (delta.nyaaExistenceUnconfirmed) return notPassVerdict('nyaa_existence_unconfirmed', conflicts)
   if (delta.unprovenSourceFailures) return notPassVerdict('source_timeout', conflicts)
   if (delta.unprovenMetadataFailures) return notPassVerdict('metadata_unavailable', conflicts)
   if (delta.noSelection) {

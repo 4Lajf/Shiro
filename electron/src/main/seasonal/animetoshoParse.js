@@ -1,4 +1,5 @@
 import { ANIMETOSHO_SITE } from '../../../../common/modules/seasonal/grab/animetoshoHosts.js'
+import { nyaaIdentity } from '../../../../common/modules/seasonal/grab/nyaaCache.js'
 /**
  * Pure AnimeTosho JSON shape handling (no Electron imports, unit testable).
  */
@@ -156,6 +157,7 @@ export function mapAnimetoshoRow (row) {
   const anidbEid = series.anidb_eid ?? row.anidb_eid ?? null
   const anidbAid = series.anidb_aid ?? row.anidb_aid ?? null
   const episodeNumber = series.episode_number ?? null
+  const nyaaUrl = animetoshoNyaaViewUrl(row)
   return {
     title: title || infoHash,
     link,
@@ -216,43 +218,37 @@ export function mapAnimetoshoRow (row) {
      * from the other endpoint for the same info hash.
      */
     ...(group ? { releaseGroup: group } : {}),
-    ...(resolution ? { videoResolution: resolution } : {})
+    ...(resolution ? { videoResolution: resolution } : {}),
+    /**
+     * The nyaa listing this release was ingested from, when Anime Tosho says so. It names the
+     * torrent for AutoGrab's deletion check (nyaa deletes torrents for a reason, and Anime
+     * Tosho keeps serving them) and, like a TsukiHime row's, gives the metadata resolver
+     * nyaa's own `/download/<id>.torrent`, which is still hash-checked before use.
+     */
+    ...(nyaaUrl ? { nyaaUrl } : {})
   }
 }
 
 /**
- * Newest release year for which the older `.org` archive is still worth asking.
+ * `https://nyaa.si/view/<nyaa_id>` for a row Anime Tosho ingested from nyaa, or
+ * `https://sukebei.nyaa.si/view/<nyaa_id>` when its `nyaa_subdom` says sukebei. Rows from
+ * other sources (nekoBT) carry a negative placeholder id and name no nyaa listing.
  *
- * `.org` is a separate catalogue, reachable by the same ids but serving only the flat API
- * (`/json/v1/*` 404s there). Measured on queries small enough that neither index hit its
- * 75-row cap — a capped comparison measures which *slice* each index returned, not which
- * catalogue is larger, which is why most popular titles are useless for this:
- *
- *   1980–1999   `.org` added rows on 6 of 6 shows
- *   2000–2009   3 of 3
- *   2010–2014   1 of 1
- *   2015–2019   2 of 3
- *   2020–2026   **0 of 3** — nothing, on any of them
- *
- * So it stopped ingesting around 2019/2020. Asking it about a current show is a guaranteed
- * wasted request; not asking about an old one loses real releases (Death Note +10 rows,
- * Cowboy Bebop +6, One Piece +75 that `.xyz` did not return).
+ * The same number names unrelated torrents on the two trackers, so any other non-null
+ * subdomain names no listing at all (fail closed): reading it as plain nyaa.si would point the
+ * deletion check at some other torrent, whose 200 would pass a deleted one.
+ * @param {any} row
+ * @returns {string}
  */
-export const ORG_ARCHIVE_MAX_YEAR = 2020
-
-/**
- * Whether the `.org` archive could still hold anything for a show of this year.
- *
- * An unknown year answers `true`: the cost of a pointless request is one call, the cost of
- * skipping a real one is releases the user never sees.
- *
- * @param {number | string | undefined | null} year
- * @returns {boolean}
- */
-export function archiveWorthAsking (year) {
-  const n = Number(year)
-  if (!Number.isFinite(n) || n <= 0) return true
-  return n <= ORG_ARCHIVE_MAX_YEAR
+export function animetoshoNyaaViewUrl (row) {
+  const source = String(row?.source || '').trim().toLowerCase()
+  if (source && source !== 'nyaa') return ''
+  const id = Number(row?.nyaa_id)
+  if (!Number.isSafeInteger(id) || id <= 0) return ''
+  const subdomain = row?.nyaa_subdom == null ? '' : String(row.nyaa_subdom).trim().toLowerCase()
+  if (!subdomain || subdomain === 'www') return `https://nyaa.si/view/${id}`
+  if (subdomain === 'sukebei') return `https://sukebei.nyaa.si/view/${id}`
+  return ''
 }
 
 /**
@@ -311,7 +307,14 @@ export function withNzbVariants (items) {
   for (const it of items) {
     out.push(it)
     if (it.nzbUrl) {
-      out.push({ ...it, kind: 'nzb', link: it.nzbUrl, guid: `nzb:${it.guid}`, host: 'animetosho' })
+      const nzb = { ...it, kind: 'nzb', link: it.nzbUrl, guid: `nzb:${it.guid}`, host: 'animetosho' }
+      // The NZB is not the nyaa torrent; it must not inherit that torrent's listing as its own
+      // identity or metadata URL. It is a post of the same files, though, so the listing it
+      // came from rides along for AutoGrab's deletion check (`sourceNyaaUrl`).
+      delete nzb.nyaaUrl
+      const source = nyaaIdentity(it)
+      if (source) nzb.sourceNyaaUrl = source.viewUrl
+      out.push(nzb)
     }
   }
   return out
