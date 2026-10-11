@@ -11,9 +11,15 @@
  * The owners of a key come from two places, and both are needed:
  * - the target's direct relations (`relatedTitles`), which carry each work's episode count
  *   and year, so an owner that cannot hold the stated episode is set aside;
- * - the library ledger (`aliasOwners`, built by `aliasOwnersFor` over `aliasOwnershipIndex`,
- *   every library entry's AniList and ani.zip titles), which also finds homonyms and works
- *   several relation hops away.
+ * - the list ledger (`aliasOwners`, built by `aliasOwnersFor` over `listAliasOwnershipIndex`),
+ *   which also finds homonyms and works several relation hops away.
+ *
+ * One ledger definition serves every builder (the app's work queue, the benchmark probe, the
+ * report's replay and the audit harness): the AniList titles and synonyms of every entry of the
+ * list, plus those of every direct ANIME relation the list's entries carry. ani.zip titles are
+ * not part of it: the app cannot fetch them for a whole list, and the report cannot replay
+ * them from the frozen library. The ledger is only as complete as the list, so the verifier
+ * never treats an empty owner set as proof on its own (see `unproven_unqualified_head`).
  */
 
 const ROMAN = { ii: 2, iii: 3, iv: 4, v: 5, vi: 6, vii: 7, viii: 8, ix: 9, x: 10 }
@@ -22,16 +28,24 @@ const SERIAL = new Set(['TV', 'TV_SHORT', 'ONA'])
 
 const fold = (s) => String(s || '').normalize('NFKD').replace(/[̀-ͯ]/g, '').toLowerCase()
   .replace(/[×✕]/g, 'x').replace(/&/g, ' and ').replace(/['’`]/g, '')
-const words = (s) => fold(s).replace(/[^a-z0-9぀-ヿ㐀-鿿가-힯]+/g, ' ').trim()
+// Letters of every script: a Cyrillic or Greek title is a name, not the digits left over when
+// its letters are dropped (`Name 2` in Cyrillic must not read as the bare key `2`).
+const words = (s) => fold(s).replace(/[^\p{L}\p{N}\p{M}]+/gu, ' ').trim()
+// Trailing qualifiers a title or a release headline may carry after its punctuation run:
+// `Show!! (TV)`, `Show!! (2021)`, `Show!! [BD]`.
+const TRAILING_QUALIFIERS = /(?:\s*(?:\([^()]*\)|\[[^\]]*\]|（[^（）]*）))+\s*$/
 
 /**
  * @param {string} title
- * @returns {{ base: string, season: number | null, part: number | null, year: number | null, marks: number, formatted: boolean }}
+ * @returns {{ base: string, season: number | null, part: number | null, year: number | null, marks: number, run: number, formatted: boolean }}
+ *   `run` is the closing punctuation run as spelled (0 when the title carries none); `marks`
+ *   is that run when it numbers an installment (two or more), else 0.
  */
 export function canonicalTitle (title) {
   // `Show!!` is the second season of `Show!` in franchises that number with punctuation; a
-  // single closing mark is just part of the name.
-  const run = /([!?♪]+)\s*$/.exec(String(title || '').trim())?.[1].length || 0
+  // single closing mark is just part of the name. The run is read before any trailing
+  // qualifier: `Show!! (TV)` and `Show!! (2021)` end their name in `!!` too.
+  const run = /([!?♪]+)\s*$/.exec(String(title || '').trim().replace(TRAILING_QUALIFIERS, ''))?.[1].length || 0
   const marks = run >= 2 ? run : 0
   let w = ` ${words(title)} `
   let season = null
@@ -57,14 +71,17 @@ export function canonicalTitle (title) {
     const last = tokens.at(-1)
     if (ROMAN[last]) { season = ROMAN[last]; tokens.pop() } else if (/^[2-9]$/.test(last)) { season = Number(last); tokens.pop() }
   }
-  return { base: tokens.join(''), season, part, year, marks, formatted }
+  return { base: tokens.join(''), season, part, year, marks, run, formatted }
 }
 
 /** @param {{ base: string, season?: number | null, part?: number | null }} c */
 export const ownershipKey = (c) => `${c.base}|${c.season ?? 1}|${c.part ?? 1}`
 
-/** How a title spells its key: its punctuation run, and an `f` when it carried a format word. */
-const spelling = (c) => `${c.marks}${c.formatted ? 'f' : ''}`
+/**
+ * How a title spells its key: its closing punctuation run as spelled (`0` when it carries
+ * none), and an `f` when it carried a format word.
+ */
+const spelling = (c) => `${c.run}${c.formatted ? 'f' : ''}`
 
 const VIDEO_EXTENSION = /\.(?:mkv|mp4|m4v|avi|mov|webm|m2ts|mts|ts|wmv|ogv|ogm)$/i
 // Where a release line's work name ends: an episode or season marker, a bracket, or a
@@ -88,20 +105,20 @@ export function releaseTitlePrefix (line) {
 }
 
 /**
- * Library-wide ledger: canonical key -> every entry answering to it. `titlesOf(entry)` may add
- * titles beyond AniList's own (ani.zip's x-jat / en / ja-latn titles).
+ * Ledger over exactly the media given: canonical key -> every entry answering to it, from each
+ * entry's AniList titles and synonyms. Builders call `listAliasOwnershipIndex`, which also
+ * adds the list's relation nodes; this lower-level form is for fixtures.
  *
  * @param {any[]} mediaList
- * @param {(media: any) => string[]} [titlesOf]
  * @returns {Map<string, Array<{ id: number, episodes: number | null, year: number | null, format: string | null, spellings: string[] }>>}
  */
-export function aliasOwnershipIndex (mediaList, titlesOf = () => []) {
+export function aliasOwnershipIndex (mediaList) {
   const index = new Map()
   for (const media of Array.isArray(mediaList) ? mediaList : []) {
     const id = Number(media?.id)
     if (!Number.isSafeInteger(id) || id <= 0) continue
     const titles = [media?.title?.romaji, media?.title?.english, media?.title?.userPreferred,
-      ...(media?.synonyms || []), ...(titlesOf(media) || [])]
+      ...(media?.synonyms || [])]
     for (const title of titles) {
       const c = canonicalTitle(title)
       if (!c.base) continue
@@ -117,6 +134,29 @@ export function aliasOwnershipIndex (mediaList, titlesOf = () => []) {
     }
   }
   return index
+}
+
+/**
+ * The one ledger definition every builder uses (the app's work queue over the user's whole
+ * list, the benchmark probe and the report replay over the frozen library, the audit harness):
+ * every list entry, then every direct ANIME relation node those entries carry (AniList titles
+ * and synonyms, episode count, format, year). A relation node reaches works the list does not
+ * hold: the completed first season, the original of a remake, a sequel two hops away through
+ * an OVA. A list entry's own facts win over a relation node's copy of the same work.
+ *
+ * @param {any[]} mediaList
+ */
+export function listAliasOwnershipIndex (mediaList) {
+  const list = (Array.isArray(mediaList) ? mediaList : []).filter(Boolean)
+  const media = [...list]
+  for (const entry of list) {
+    for (const edge of entry?.relations?.edges || []) {
+      const node = edge?.node
+      // Manga and novels share the anime's name; only anime can be what a release holds.
+      if (node && String(node.type || '') === 'ANIME') media.push(node)
+    }
+  }
+  return aliasOwnershipIndex(media)
 }
 
 /**
@@ -147,7 +187,9 @@ export function aliasOwnersFor (selfId, titles, index) {
  * - A line stating no episode number at all names a one-episode work; a multi-episode owner
  *   cannot be it.
  * - A line stating the target's own year leaves out owners that started in another year.
- * - A line ending in a punctuation run (`Show!!`) leaves out owners spelled with another run.
+ * - A line ending in a punctuation run (`Show!!`) leaves out an owner whose own spellings carry
+ *   only other runs (`Show!`). An owner never spelled with closing punctuation still competes:
+ *   its run is unknown, not different.
  * - An owner answering only through a format word (`Show Specials`) is not named by a line
  *   without one; a line carrying the target's own format marker (`Show OVA`) leaves out
  *   owners of another format.
@@ -158,10 +200,12 @@ export function aliasOwnersFor (selfId, titles, index) {
  *
  * @param {any} target `relatedTitles` and `aliasOwners`
  * @param {string} key
- * @param {{ episode?: number | null, numberless?: boolean, years?: number[], marks?: number, formatted?: boolean, formatMarked?: boolean, installmentIndex?: boolean, headPresumed?: boolean }} line
+ * - A line carrying `(TV)` names a series: a film, OVA or ONA of the name is not it.
+ *
+ * @param {{ episode?: number | null, numberless?: boolean, years?: number[], marks?: number, formatted?: boolean, formatMarked?: boolean, tvMarked?: boolean, installmentIndex?: boolean, headPresumed?: boolean }} line
  * @returns {number[]} owner ids
  */
-export function competingOwners (target, key, { episode = null, numberless = false, years = [], marks = 0, formatted = false, formatMarked = false, installmentIndex = false, headPresumed = false } = {}) {
+export function competingOwners (target, key, { episode = null, numberless = false, years = [], marks = 0, formatted = false, formatMarked = false, tvMarked = false, installmentIndex = false, headPresumed = false } = {}) {
   const [base, ...installment] = key.split('|')
   const owners = new Map()
   const selfId = Number(target?.anilistId)
@@ -195,9 +239,11 @@ export function competingOwners (target, key, { episode = null, numberless = fal
     if (n && Number.isFinite(episode) && episode > n && !(installmentIndex && SERIAL.has(String(owner.format || '').toUpperCase()))) continue
     if (n && n > 1 && episode == null && numberless) continue
     if (statesOwnYear && owner.year && owner.year !== ownYear) continue
-    const named = owner.spellings.filter((s) => (formatted || !s.endsWith('f')) && (marks === 0 || parseInt(s, 10) === marks))
-    if (!named.length) continue
+    const named = owner.spellings.filter((s) => formatted || !s.endsWith('f'))
+    const runs = named.map((s) => parseInt(s, 10)).filter((run) => run > 0)
+    if (!named.length || (marks > 0 && runs.length && !runs.includes(marks))) continue
     if (formatMarked && owner.format && owner.format !== target?.format) continue
+    if (tvMarked && owner.format && !['TV', 'TV_SHORT'].includes(String(owner.format).toUpperCase())) continue
     out.push(id)
   }
   return out

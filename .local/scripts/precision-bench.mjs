@@ -66,7 +66,7 @@ import { precisionViolations, replayRawSearchTitles } from './precision-rules.mj
 import { parseReleaseTitle } from '../../common/modules/anime/anitomyParse.js'
 import { resolveReleaseToTarget } from '../../common/modules/seasonal/grab/resolve.js'
 import { collectTitleSources, expandTitleVariants, isLatinSearchable } from '../../common/modules/seasonal/grab/titleNormalize.js'
-import { resolveAbsoluteEpisodeForTarget, resolveTvSlotEpisodeForTarget, priorPartOffset } from '../../common/modules/seasonal/grab/episodeMapping.js'
+import { ownEpisodeRenumbering, resolveAbsoluteEpisodeForTarget, resolveTvSlotEpisodeForTarget, priorPartOffset } from '../../common/modules/seasonal/grab/episodeMapping.js'
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..')
 
@@ -189,7 +189,10 @@ function replayTarget (entry, m) {
     resolveMedia: (id) => media.get(Number(id)) || null,
     titles: mediaTitles
   })
-  const absoluteEpisode = resolveAbsoluteEpisodeForTarget({
+  // The same own-count renumbering every production builder applies (workQueue,
+  // torrentSearch, the probe's buildTarget, the report replay): a continuous number that
+  // stays within this entry's own count is its own episode, not evidence for the requested one.
+  const absoluteEpisode = ownEpisodeRenumbering(resolveAbsoluteEpisodeForTarget({
     mappings: null,
     episode,
     titles: mediaTitles,
@@ -198,7 +201,7 @@ function replayTarget (entry, m) {
     priorPartEpisodes,
     priorChainComplete,
     seasonHint
-  }) || undefined
+  }), episode, m) || undefined
   const tvSlotEpisode = resolveTvSlotEpisodeForTarget({
     titles: mediaTitles,
     format: m.format,

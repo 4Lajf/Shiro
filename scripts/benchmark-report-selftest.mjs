@@ -19,6 +19,8 @@ import {
   BENCHMARK_FILE_VERIFIER_VERSION,
   BENCHMARK_TORRENT_EVIDENCE_VERSION,
   BENCHMARK_VERIFIER_VERSION,
+  aliasOwnersFor,
+  listAliasOwnershipIndex,
   verifyBenchmarkCandidate,
   verifyBenchmarkTorrentManifest
 } from '../common/modules/seasonal/grab/benchmarkVerifier.js'
@@ -191,8 +193,8 @@ function strictRunManifest (libraryPath, policy = strictPolicy(), runtimeClock =
     strictAutograbDeliveryScope: 'fresh_isolated_streamed_stage_v1',
     strictAutograbPolicy: policy,
     runtimeClock,
-    targetBuilderVersion: 'audit-target-v15',
-    targetEvidenceVersion: 'benchmark-target-evidence-v9',
+    targetBuilderVersion: 'audit-target-v16',
+    targetEvidenceVersion: 'benchmark-target-evidence-v10',
     library: { sha256: librarySha256, entries: library.entries.length, schemaVersion: library.schemaVersion },
     // The ordinary report checks this source shape only with --require-current-source.
     sources: { cleanGitTree: true, gitHead: 'selftest', sourceTreeSha256: sha256('[]'), files: [], shortTitleYears: { present: false, path: '.local/downloads/cyndninja-coverage/short-title-years.json', sha256: null } },
@@ -440,7 +442,7 @@ function fixtureTargetSnapshot () {
     seasonHint
   })
   const evidence = {
-    version: 'benchmark-target-evidence-v9',
+    version: 'benchmark-target-evidence-v10',
     requestedEpisode: episode,
     aliasOwners: [],
     media,
@@ -472,7 +474,7 @@ function fixtureTargetSnapshot () {
     }
   }
   const target = {
-    builderVersion: 'audit-target-v15',
+    builderVersion: 'audit-target-v16',
     anilistId: 1,
     aliasOwners: [],
     displayTitle: 'Example Saga Season 2',
@@ -612,7 +614,7 @@ function fixtureRuntimeExtraTargetSnapshot () {
     titles: [parent.title.romaji]
   }]
   const evidence = {
-    version: 'benchmark-target-evidence-v9',
+    version: 'benchmark-target-evidence-v10',
     requestedEpisode: episode,
     aliasOwners: [],
     media,
@@ -644,7 +646,7 @@ function fixtureRuntimeExtraTargetSnapshot () {
     }
   }
   const target = {
-    builderVersion: 'audit-target-v15',
+    builderVersion: 'audit-target-v16',
     anilistId: 1,
     aliasOwners: [],
     displayTitle: 'Example Saga OVA',
@@ -696,6 +698,9 @@ function fixtureRuntimeExtraTargetSnapshot () {
     targetEvidence: evidence,
     targetEvidenceSha256: sha256(JSON.stringify(evidence))
   }
+  // The parent relation node answers to the OVA's head (`Example Saga Season 2`).
+  attachFixtureAliasOwners(target)
+  rehashTargetEvidence(target)
   target.allowedEpisodes = allowedSearchEpisodes(target)
   return target
 }
@@ -1483,6 +1488,17 @@ function bindCanonicalExclusion (row, { status, format = null, mediaStatus = nul
 }
 
 /** One fully proven picker row, used to make the report's delivery-proof gate executable. */
+/**
+ * The ledger rows the probe attaches for a fixture whose frozen library entry carries relation
+ * nodes: `listAliasOwnershipIndex` adds those nodes' AniList titles (review round 1), so a
+ * related work answering to the target's name is an owner the snapshot must record.
+ */
+function attachFixtureAliasOwners (target) {
+  const owners = aliasOwnersFor(target.targetEvidence.media.id, target.rawSearchTitles, listAliasOwnershipIndex([target.targetEvidence.media]))
+  target.aliasOwners = owners
+  target.targetEvidence.aliasOwners = owners
+}
+
 function fixtureCatalogMovieTargetSnapshot () {
   const target = fixtureTargetSnapshot()
   const evidence = target.targetEvidence
@@ -1503,6 +1519,7 @@ function fixtureCatalogMovieTargetSnapshot () {
   Object.assign(evidence.runtimeTarget, { idMal: 32281, title: target.title, english: target.english, displayTitle: target.displayTitle, duration: 106 })
   evidence.aniZipMapping = mappings
   evidence.aniZipMappingFetch = targetMappingFetchReceipt(1, mappings)
+  attachFixtureAliasOwners(target)
   rehashTargetEvidence(target)
   return target
 }
@@ -1520,6 +1537,7 @@ function fixtureSourceCatalogTargetSnapshot () {
   Object.assign(target, { anidbAid: 42, titles: expanded.titles, searchQueries: expanded.searchQueries,
     searchPriority, relatedTitles, relationSnapshotSha256: sha256(JSON.stringify(relatedTitles)), mappingSha256: sha256(JSON.stringify(mappings)) })
   evidence.aniZipMappingFetch = targetMappingFetchReceipt(1, mappings)
+  attachFixtureAliasOwners(target)
   rehashTargetEvidence(target)
   return target
 }
@@ -4176,6 +4194,30 @@ check('the report rejects an omitted literal alias collision found in the comple
     return report.integrity.targetIdentityEvidenceMismatchIds.includes(1) &&
       report.integrity.targetEvidenceIssues['1'].includes('target_evidence_alias_owners_mismatch') &&
       report.integrity.targetEvidenceIssues['1'].includes('target_aliasOwners_mismatch')
+  })())
+
+check('a v9 evidence block (strong-key collidedAliasKeys, no aliasOwners) fails on its version, not as an owners mismatch',
+  (() => {
+    const report = reportFileProof(({ row }) => {
+      const evidence = row.targetSnapshot.targetEvidence
+      evidence.version = 'benchmark-target-evidence-v9'
+      evidence.collidedAliasKeys = ['examplesaga']
+      delete evidence.aliasOwners
+      rehashTargetEvidence(row.targetSnapshot)
+    })
+    const issues = report.integrity.targetEvidenceIssues['1'] || []
+    return report.integrity.malformedTargetEvidenceIds.includes(1) &&
+      issues.includes('target_evidence_version_invalid') &&
+      !issues.includes('target_evidence_alias_owners_mismatch')
+  })())
+
+check('a target snapshot from the step-2 builder (audit-target-v15) fails on its builder version',
+  (() => {
+    const report = reportFileProof(({ row }) => {
+      row.targetSnapshot.builderVersion = 'audit-target-v15'
+    })
+    return report.integrity.malformedTargetEvidenceIds.includes(1) &&
+      (report.integrity.targetEvidenceIssues['1'] || []).includes('target_builder_version_invalid')
   })())
 
 check('the report rejects a forged alias owner absent from the complete frozen library',

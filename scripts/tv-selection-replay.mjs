@@ -36,7 +36,7 @@ export function loadReplayRuntime (workspace) {
       const { pickAcceptableRelease } = await moduleAt('common/modules/seasonal/grab/pick.js')
       const { selectVerifiedRelease } = await moduleAt('common/modules/seasonal/grab/verifiedSelection.js')
       const { inspectCandidateManifest } = await moduleAt('common/modules/seasonal/grab/candidateInspection.js')
-      const { verifyBenchmarkCandidate } = await moduleAt('common/modules/seasonal/grab/benchmarkVerifier.js')
+      const { verifyBenchmarkCandidate, BENCHMARK_TARGET_BUILDER_VERSION } = await moduleAt('common/modules/seasonal/grab/benchmarkVerifier.js')
       const { validateSeederScrapeReceipt } = await moduleAt('common/modules/seasonal/grab/seederScrape.js')
       const { installRelationsSnapshotForReplay, resetRelationsCacheForTest } = await moduleAt('common/modules/seasonal/grab/relations.js')
       const { installCuratedSizeCacheSnapshotForReplay, resetCuratedSizeCacheForTest } = await moduleAt('common/modules/seasonal/grab/curatedSize.js')
@@ -46,6 +46,7 @@ export function loadReplayRuntime (workspace) {
         selectVerifiedRelease,
         inspectCandidateManifest,
         verifyBenchmarkCandidate,
+        BENCHMARK_TARGET_BUILDER_VERSION,
         validateSeederScrapeReceipt,
         installRelationsSnapshotForReplay,
         resetRelationsCacheForTest,
@@ -118,6 +119,7 @@ export async function replayRoster (argv, options = {}) {
     selectVerifiedRelease,
     inspectCandidateManifest,
     verifyBenchmarkCandidate,
+    BENCHMARK_TARGET_BUILDER_VERSION,
     validateSeederScrapeReceipt,
     installRelationsSnapshotForReplay,
     resetRelationsCacheForTest,
@@ -159,6 +161,11 @@ export async function replayRoster (argv, options = {}) {
       if (sha(bytes) !== entry.sha256) throw new Error('probe_digest_mismatch')
       const probe = JSON.parse(bytes)
       if (entry.outcome === 'skipped') { row.skipped = true; count('skipped'); rows.push(row); fs.appendFileSync(journal, JSON.stringify(row) + '\n'); continue }
+      // A snapshot from another target builder carries other evidence (`collidedAliasKeys`
+      // before `aliasOwners`, absolute numbers built without own-count renumbering); this
+      // verifier would read it as a target with no ownership facts. A workspace older than the
+      // constant replays the snapshots of its own era unchecked.
+      if (BENCHMARK_TARGET_BUILDER_VERSION && probe.targetSnapshot?.builderVersion !== BENCHMARK_TARGET_BUILDER_VERSION) throw new Error('target_snapshot_builder_version_mismatch')
       const target = structuredClone(probe.targetSnapshot)
       for (const mutation of probe.strictReplay.targetMutations || []) {
         const request = probe.strictReplay.transport.requests.find(row => row.id === mutation.sourceRequestId)

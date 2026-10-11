@@ -10779,8 +10779,12 @@ await okAsync('the oversized tier proves a production target against its literal
   const cfg = (autoGrabSize) => settings({ autoGrabSize, groups: ['SubsPlease', 'Erai-raws', 'ASW', 'New-raws'], allowRemake: true })
   const parentPack = nyaa({ title: '[a-S] Ghost In The Shell - Stand Alone Complex (01-26) (1080p)', infoHash: '80e461e989a0401f8cbf90ed4aaceaa684562314',
     host: 'nyaa', trusted: true, seeders: 4, size: '13.3 GiB' })
-  // The hole: proven from the stems the parent pack is `verified`; from the literal titles it is not.
-  assert.equal(verifyBenchmarkCandidate(parentPack, stemsOnly).verdict, 'verified')
+  // The hole: proven from the stems the parent pack's name alone would verify; from the literal
+  // titles it does not. Since review round 1 (strict-title-v24) the stems-only reading is also
+  // held by its packaging: `(01-26)` numbers past this 12-episode entry's own count.
+  const stemProof = verifyBenchmarkCandidate(parentPack, stemsOnly)
+  assert.equal(stemProof.verdict, 'ambiguous')
+  assert.deepEqual(stemProof.uncertainties, ['unproven_pack_beyond_own_count'], 'only the packaging holds the stems-only reading')
   assert.equal(verifyBenchmarkCandidate(parentPack, benchmark).verdict, 'ambiguous')
   assert.equal((await pickAcceptableRelease([{ ...parentPack }], production, cfg('huge'), {})).ok, true, 'precondition: the pack resolves in band')
   for (const [shape, target] of [['production', production], ['stems only', stemsOnly], ['benchmark', benchmark]]) {

@@ -16,10 +16,10 @@ import { deliveryAttemptFamily } from './variety.js'
 // whether (and why) the band was held, so an over_size_band ending gets accurate copy.
 // The oversized tier admits only rows the listing verifier calls `verified` for the target
 // (oversizeListingVerified in pick.js), proven from the catalog's literal titles
-// (rawSearchTitles, or a production target's oversizeIdentity), with the library's alias
-// ownership ledger (aliasOwners, derived the same way over the user's list); every re-pick
-// runs that
-// same gate. No delivery was
+// (rawSearchTitles, or a production target's oversizeIdentity), with the alias-ownership
+// ledger the target carries (aliasOwners: listAliasOwnershipIndex over the user's whole list
+// and its relation nodes, the definition the benchmark applies to its frozen library; the
+// ledgers are equal only when the list holds the library); every re-pick runs that same gate. No delivery was
 // recorded under v7 before the gate landed, so the version is unchanged.
 export const VERIFIED_SELECTION_VERSION = 'verified-selection-v7'
 export const MAX_DELIVERY_ATTEMPTS = 7

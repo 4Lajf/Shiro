@@ -21,8 +21,9 @@ import { loadBenchmarkSubset, pathInsideDirectory } from './benchmark-scope.mjs'
 import { targetedScopeIssues, assertTargetedProbeIds, parseJsonBytes } from './benchmark-targeted-scope.mjs'
 import { streamedFileSeal } from './benchmark-streaming-io.mjs'
 import {
-  aliasOwnershipIndex,
+  BENCHMARK_TARGET_BUILDER_VERSION,
   aliasOwnersFor,
+  listAliasOwnershipIndex,
   verifyBenchmarkAccepts,
   verifyBenchmarkCandidate,
   verifyBenchmarkTorrentManifest,
@@ -149,8 +150,11 @@ const root = path.resolve(here, '..')
 // has useful diagnostic rows, but it did not execute the production AutoGrab cascade and it
 // cannot substantiate a claim about what the app would actually enqueue.
 const BENCHMARK_SCOPE = 'episode_one_catalog_stress_replay_v1'
-const TARGET_BUILDER_VERSION = 'audit-target-v15'
-const TARGET_EVIDENCE_VERSION = 'benchmark-target-evidence-v9'
+const TARGET_BUILDER_VERSION = 'audit-target-v16'
+// v10: alias-ownership evidence (`aliasOwners`); a v9 block with `collidedAliasKeys` fails as
+// target_evidence_version_invalid, not as an owners mismatch.
+const TARGET_EVIDENCE_VERSION = 'benchmark-target-evidence-v10'
+if (TARGET_BUILDER_VERSION !== BENCHMARK_TARGET_BUILDER_VERSION) throw new Error('target_builder_version_out_of_step_with_verifier')
 const LIBRARY_SCHEMA_VERSION = 'audit-library-v4-certified-mal-universe'
 const TOP_MAL_LIBRARY_SCHEMA_VERSION = 'audit-library-v6-certified-mal-universe'
 const CERTIFIED_MEDIA_STATUSES = new Set(['FINISHED', 'RELEASING', 'NOT_YET_RELEASED', 'CANCELLED', 'HIATUS'])
@@ -756,9 +760,9 @@ const reportEntries = entries.filter(entry => (!reportIds || reportIds.has(Numbe
 const reportEntryIds = new Set(reportEntries.map(entry => Number(entry.id)))
 if (reportIds && [...reportIds].some(id => !entries.some(entry => Number(entry.id) === id))) throw new Error('report_id_outside_library')
 if (!entries.length) throw new Error(`library has no entries: ${libraryPath}`)
-// The producer's alias-ownership ledger, replayed from the frozen library bytes (AniList
-// titles, as the probe builds it).
-const aliasOwnership = aliasOwnershipIndex(entries)
+// The producer's alias-ownership ledger, replayed from the frozen library bytes with the
+// one ledger definition the probe and the app use (`listAliasOwnershipIndex`).
+const aliasOwnership = listAliasOwnershipIndex(entries)
 const librarySha256 = sha256File(libraryPath)
 const invalidLibraryEntries = entries
   .map((entry, index) => ({ entry, index }))

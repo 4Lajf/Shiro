@@ -1,6 +1,6 @@
 import { lastAired, nextAiring, getAniMappings } from '@/modules/anime/anime.js'
 import { anidbEidFromMappings } from '@/modules/anime/aniIds.js'
-import { getSeasonalListEntries } from '../listTargets.js'
+import { getListLedgerMedia, getSeasonalListEntries } from '../listTargets.js'
 import { getSeasonalSettings } from '../settings.js'
 import { anilistClient } from '@/modules/providers/anilist/anilist.js'
 import { collectScheduleEntries, startOfLocalDay } from '../weekSchedule.js'
@@ -20,7 +20,7 @@ import {
   resolveTvSlotEpisodeForTarget
 } from './episodeMapping.js'
 import { oversizeIdentityFromMedia } from './pick.js'
-import { aliasOwnershipIndex, aliasOwnersFor } from './aliasOwnership.js'
+import { aliasOwnersFor, listAliasOwnershipIndex } from './aliasOwnership.js'
 import Debug from 'debug'
 
 const debug = Debug('ui:seasonal:workQueue')
@@ -128,8 +128,6 @@ export async function buildGrabWorkQueue (opts = {}) {
     if (media?.id) mediaById.set(Number(media.id), media)
   }
   const resolveMedia = (id) => mediaById.get(Number(id)) || null
-  // ani.zip titles of every entry this pass fetched, for the alias-ownership ledger.
-  const mappingTitlesById = new Map()
 
   for (const { media, progress, status: entryStatus } of entries) {
     if (!media?.id || media.format === 'MUSIC') continue
@@ -173,7 +171,6 @@ export async function buildGrabWorkQueue (opts = {}) {
 
     const epRules = pickEpisodeRules(perShow)
     const mappingTitles = titlesFromAniMappings(mappings)
-    mappingTitlesById.set(Number(media.id), mappingTitles)
 
     /** @type {number[]} */
     const episodes = []
@@ -322,10 +319,17 @@ export async function buildGrabWorkQueue (opts = {}) {
     }
   }
 
-  // The library alias-ownership ledger over this list: AniList titles of every entry, plus
-  // ani.zip titles of the entries fetched above. A work the user does not list is not in it.
-  const aliasOwnership = aliasOwnershipIndex(entries.map((entry) => entry?.media),
-    (media) => mappingTitlesById.get(Number(media?.id)) || [])
+  // The alias-ownership ledger (`listAliasOwnershipIndex`, the same definition the benchmark
+  // probe and report use): every entry of the user's list whatever its status, and every
+  // direct anime relation those entries carry. It does not depend on which entries this pass
+  // queued, and it holds no ani.zip titles, which only the queued entries have fetched.
+  let ledgerMedia = entries.map((entry) => entry?.media)
+  try {
+    ledgerMedia = await getListLedgerMedia()
+  } catch (e) {
+    debug('list ledger media failed; ledger falls back to the seasonal entries', e)
+  }
+  const aliasOwnership = listAliasOwnershipIndex(ledgerMedia)
   for (const target of targets) {
     target.aliasOwners = aliasOwnersFor(target.anilistId, target.oversizeIdentity?.rawSearchTitles || target.titles, aliasOwnership)
   }

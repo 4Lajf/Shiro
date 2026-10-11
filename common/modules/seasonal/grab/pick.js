@@ -109,10 +109,13 @@ export const AUTOGRAB_MIN_SEEDERS = 6
  * with neither has no literal identity to prove against, and the oversized tier stays shut.
  *
  * The verifier also needs `aliasOwners`, the other library works answering to this entry's
- * names (`aliasOwnersFor` over `aliasOwnershipIndex`): a row named by a name another work
+ * names (`aliasOwnersFor` over `listAliasOwnershipIndex`): a row named by a name another work
  * that could hold the episode also owns is `ambiguous` (`unproven_alias_ownership`), not
- * `verified`. The benchmark derives the ledger over its frozen library; production over the
- * list it builds the queue from, so a work the user does not list is not visible to it.
+ * `verified`. Every builder uses that one definition (AniList titles and synonyms of each
+ * entry and of its direct anime relation nodes, no ani.zip titles): the benchmark over its
+ * frozen library, production over the user's whole list whatever each entry's status. A
+ * work neither the list nor its relations reach is not visible to it, so the verifier's
+ * ledger-independent doubts (`unproven_unqualified_head`, `unproven_title_qualifier`) stay.
  *
  * @param {any} c a ranked candidate (its `item` is the listing row)
  * @param {import('./types.js').GrabTarget} target

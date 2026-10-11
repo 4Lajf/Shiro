@@ -42,12 +42,28 @@ for (const metadata of ['1080p DSNP WEB-DL AVC AAC', '1080p SHAHID WEB-DL AAC2.0
   assert.equal(verify(`Example Saga S01/Example Saga - 01 [${metadata}].mkv`).verdict, 'verified', metadata)
   assert.notEqual(verify(`Example Saga S01/Example Saga - 01 [${metadata} Side Story].mkv`).verdict, 'verified')
   assert.notEqual(verify(`Example Saga S02/Example Saga - 01 [${metadata}].mkv`).verdict, 'verified')
+  // Step 2 flipped: a folder naming a work the catalog does not relate is not a veto (the
+  // work-context family, uncertainty-only in the 2026-10-10 hash-confirmed audit, was removed).
+  assert.equal(verify(`Another Work S01/Example Saga - 01 [${metadata}].mkv`).verdict, 'verified', `unrelated folder, ${metadata}`)
+  // A folder naming a related work keeps its veto.
+  assert.notEqual(verify(`Example Saga Kai S01/Example Saga - 01 [${metadata}].mkv`, {
+    relatedTitles: [{ id: 2, format: 'TV', relationType: 'ALTERNATIVE', episodes: 12, titles: ['Example Saga Kai'] }]
+  }).verdict, 'verified', `related-work folder, ${metadata}`)
 }
 // Words no work answers to are not identity: an unknown bracket or distributor tag neither
-// proves nor vetoes (identity-audit step 2; the alias-ownership check decides).
-for (const unknown of ['Disney', 'DSNP', 'UnknownService WEB-DL']) {
-  assert.equal(verify(`Example Saga S01/Example Saga - 01 [${unknown}].mkv`).verdict, 'verified')
+// proves nor vetoes (identity-audit step 2; the alias-ownership check decides). Every member
+// of master's negative loop is kept, flipped to the new expectation.
+for (const unknown of ['Disney', 'Disney+', 'DSNP', 'SHAHID', 'Netflix', 'DSNPStory', 'UnknownService WEB-DL', 'SHAHID Alternate Cut']) {
+  assert.equal(verify(`Example Saga S01/Example Saga - 01 [${unknown}].mkv`).verdict, 'verified', unknown)
 }
+// Step 2 flipped: a related work's whole title alone in a bracket is a claim
+// (`unproven_related_bracket`); the same word among distribution metadata is not.
+assert.equal(verify('Example Saga S01/Example Saga - 01 [Netflix WEB-DL].mkv', {
+  relatedTitles: [{ id: 2, format: 'TV', relationType: 'ALTERNATIVE', titles: ['Netflix'] }]
+}).verdict, 'verified', 'a related one-word title among distribution metadata')
+assert.notEqual(verify('Example Saga S01/Example Saga - 01 [Netflix].mkv', {
+  relatedTitles: [{ id: 2, format: 'TV', relationType: 'ALTERNATIVE', titles: ['Netflix'] }]
+}).verdict, 'verified', 'the related title alone in its bracket')
 assert.equal(verify('Example Saga S01 (2014)/Example Saga - 01 (2014).mkv', {
   year: 2014, relatedTitles: [{ id: 2, format: 'SPECIAL', titles: ['Example Saga Jump Festa 2014 Special'] }]
 }).verdict, 'verified', 'a shared numeric year does not name the related special')
@@ -335,6 +351,19 @@ for (const marker of ['Side Story', 'OVA']) {
     ...sourceManifest, files: [{ path: `Arbor S01/Arbor - 01 [${marker}].mkv`, length: 100000000 }]
   }).verdict, 'verified', `source cannot erase ${marker}`)
 }
+// Step 2 flipped: words no catalogued work answers to (`[Wrong Work]`, a bare `[Remake]`) are
+// not identity (bracketed-title family removed after the 2026-10-10 audit: it cost ~400 true
+// releases per half to stop 23-46 false positives the ownership check also stops).
+for (const marker of ['Wrong Work', 'Remake']) {
+  assert.equal(verifySource(sourceReference, {
+    ...sourceManifest, files: [{ path: `Arbor S01/Arbor - 01 [${marker}].mkv`, length: 100000000 }]
+  }).verdict, 'verified', `uncatalogued ${marker}`)
+}
+// A remake the catalog relates answers to the same name: `[Remake]` cannot make it this entry's.
+assert.notEqual(verifySource(null, {
+  ...sourceManifest, files: [{ path: 'Arbor S01/Arbor - 01 [Remake].mkv', length: 100000000 }]
+}, { ...sourceTarget, relatedTitles: [{ id: 2, format: 'TV', relationType: 'ALTERNATIVE', episodes: 24, year: 2020, titles: ['Arbor (2020)'] }] }).verdict,
+'verified', 'a related remake owns the name')
 const prefixTarget = { ...sourceTarget, rawSearchTitles: ['Arbor Forest: The Return'], titles: ['Arbor Forest: The Return'] }
 const prefixCandidate = { ...sourceCandidate, title: 'Arbor Forest S01' }
 const prefixManifest = { ...sourceManifest, name: 'Arbor Forest S01', files: [{ path: 'Arbor Forest S01/[Group]_Arbor_Forest_-_01_-_Turning_Point.mkv', length: 100000000 }] }
@@ -926,9 +955,16 @@ console.log('selected extra versus related-series regressions passed')
   const arc = one('[Grp] Kimetsu no Yaiba - Mugen Ressha-hen - 01 [1080p].mkv', arcTv)
   assert.notEqual(arc.verdict, 'verified', 'movie/TV shared arc name')
   assert.ok(arc.uncertainties.includes('unproven_alias_ownership'))
-  assert.notEqual(one('[Grp] Kimetsu no Yaiba - Mugen Ressha-hen (TV) - 01 [1080p].mkv', { ...arcTv,
+  // Review round 1 flipped: `(TV)` is the series' own catalog qualifier, written to tell it from
+  // the film of the same name, so a line stating it names the series (a film, OVA or ONA owner
+  // is set aside). Without it the shared arc name stays ambiguous (above).
+  assert.equal(one('[Grp] Kimetsu no Yaiba - Mugen Ressha-hen (TV) - 01 [1080p].mkv', { ...arcTv,
     rawSearchTitles: ['Kimetsu no Yaiba: Mugen Ressha-hen (TV)'], titles: ['Kimetsu no Yaiba: Mugen Ressha-hen (TV)'] }).verdict,
-  'verified', 'a TV suffix does not make a shared arc subtitle distinctive')
+  'verified', 'the TV qualifier names the series beside the film')
+  assert.notEqual(one('[Grp] Kimetsu no Yaiba - Mugen Ressha-hen (TV) - 01 [1080p].mkv', { ...arcTv,
+    rawSearchTitles: ['Kimetsu no Yaiba: Mugen Ressha-hen (TV)'], titles: ['Kimetsu no Yaiba: Mugen Ressha-hen (TV)'],
+    relatedTitles: [...arcTv.relatedTitles, { id: 603, relationType: 'SIDE_STORY', format: 'TV', episodes: 7, titles: ['Kimetsu no Yaiba: Mugen Ressha-hen'] }] }).verdict,
+  'verified', 'another series of the name is not set aside by (TV)')
   // Remakes: the shared work name is never an installment subtitle.
   const remake = { anilistId: 700, format: 'TV', seasonHint: null, nextEpisode: 1, episodes: 148, allowedEpisodes: [1], year: 2011,
     rawSearchTitles: ['HUNTER×HUNTER (2011)'], titles: ['HUNTER×HUNTER (2011)'],

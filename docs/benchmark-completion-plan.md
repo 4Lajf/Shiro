@@ -209,13 +209,22 @@ refusal. The verifier proves that against the catalog's literal titles (the
 benchmark's `rawSearchTitles`; a production target carries the same set as
 `oversizeIdentity`), never the expanded search stems, and a target with no
 literal titles keeps the tier shut. A row named only by an alias another
-library work also owns is `ambiguous` (`unproven_corpus_alias_collision`), so
-it stays out of the tier too: the benchmark takes that collision set from its
-frozen library, production derives it the same way (same AniList fields, same
-`strongNormalizedAliasKey`) over the list it builds the queue from and carries
-it in `oversizeIdentity`. The sets are equal for the same library; a user's
-list is usually narrower than the corpus, so production cannot see a
-collision with a work the user does not list. NZB rows are never eligible above the ceiling. This ships as `verified-selection-v7` under the
+work also answers to is `ambiguous` (`unproven_alias_ownership`), so it stays
+out of the tier too. The owners come from the target's direct relations and
+from the alias-ownership ledger the target carries as `aliasOwners`
+(`aliasOwnersFor` over `listAliasOwnershipIndex`, `aliasOwnership.js`). Every
+builder uses that one definition: the AniList titles and synonyms of every
+entry, plus those of every direct ANIME relation node the entries carry, and no
+ani.zip titles. The app builds it over the user's whole list, whatever each
+entry's status (`getListLedgerMedia`); the benchmark probe and the report's
+replay build it over the frozen library. A user's list is usually narrower
+than the corpus, so the ledger can miss a work the user does not list and the
+relations do not reach. The verifier therefore never reads an empty owner set
+as proof on its own: a line naming only a head the target answers to through a
+year or a later installment (`unproven_unqualified_head`), a bracketed name
+qualifier no target title carries (`unproven_title_qualifier`), and a bracket
+naming a related work (`unproven_related_bracket`) stay ambiguous whatever the
+ledger holds. NZB rows are never eligible above the ceiling. This ships as `verified-selection-v7` under the
 runner profile `all_content_verified_selection_v8`; v2–v7 probes still replay
 with the strict refusal (`oversizeFallback:false`), as do `hasAcceptableRelease`
 and the cascade's Wave E preflight, so discovery still searches for in-band

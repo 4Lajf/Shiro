@@ -46,6 +46,18 @@ export async function benchmarkFiles (probe, target, { inspect, offlineFetch }) 
   return rows
 }
 
+/**
+ * The target a saved probe replays against. A snapshot from another target builder carries
+ * other evidence (`collidedAliasKeys` before `aliasOwners`, absolute numbers built without
+ * own-count renumbering); the current verifier would read it as a target with no ownership
+ * facts and return verdicts neither builder's code gives, so it is refused, not replayed.
+ */
+export function replayTargetSnapshot (probe, builderVersion) {
+  const snapshot = probe?.targetSnapshot
+  if (!snapshot || snapshot.builderVersion !== builderVersion) throw new Error('target_snapshot_builder_version_mismatch')
+  return structuredClone(snapshot)
+}
+
 async function main () {
   const [stage, directoryArg, outputArg] = process.argv.slice(2)
   if (!['release', 'files'].includes(stage) || !directoryArg || !outputArg) {
@@ -66,6 +78,7 @@ async function main () {
   }
   const { pickAcceptableRelease } = stage === 'release' ? await import('../common/modules/seasonal/grab/pick.js') : {}
   const { verifyBenchmarkCandidate } = stage === 'release' ? await import('../common/modules/seasonal/grab/benchmarkVerifier.js') : {}
+  const { BENCHMARK_TARGET_BUILDER_VERSION } = await import('../common/modules/seasonal/grab/benchmarkVerifier.js')
   const { inspectCandidateManifest } = stage === 'files' ? await import('../common/modules/seasonal/grab/candidateInspection.js') : {}
   const { settings } = await import('@/modules/settings.js')
   const { installRelationsSnapshotForReplay, resetRelationsCacheForTest } = await import('../common/modules/seasonal/grab/relations.js')
@@ -79,7 +92,7 @@ async function main () {
     blockedRequests = 0
     const row = { id: probe.id, input: name, sha256: sha(bytes) }
     try {
-      const target = structuredClone(probe.targetSnapshot)
+      const target = replayTargetSnapshot(probe, BENCHMARK_TARGET_BUILDER_VERSION)
       for (const mutation of probe.strictReplay.targetMutations || []) {
         const request = probe.strictReplay.transport.requests.find(row => row.id === mutation.sourceRequestId)
         if (mutation.field !== 'anidbAid' || request?.responseFacts?.anidbAid !== mutation.after) throw new Error('unbound_target_mutation')

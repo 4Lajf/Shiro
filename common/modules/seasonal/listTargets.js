@@ -2,6 +2,29 @@ import Helper from '@/modules/providers/helper.js'
 import { getSeasonalSettings } from './settings.js'
 
 /**
+ * Every anime on the account's list, whatever its status (COMPLETED, PAUSED, DROPPED and
+ * PLANNING included), deduplicated by id. AutoGrab's alias-ownership ledger reads it: a
+ * finished first season or the original of a remake answers to the names a sequel or remake
+ * shares, whether or not the seasonal statuses select it. Reads the same cached list payload
+ * as `getSeasonalListEntries`.
+ * @returns {Promise<any[]>}
+ */
+export async function getListLedgerMedia () {
+  if (!Helper.isAuthorized()) return []
+  const res = await Helper.userLists({})
+  const lists = Helper.requireUserListBuckets(res)
+  const media = Helper.isAniAuth()
+    ? lists.flatMap((list) => (list.entries || []).map((entry) => entry?.media))
+    : lists.map((row) => row?.node)
+  const seen = new Set()
+  return media.filter((item) => {
+    if (!item?.id || seen.has(item.id)) return false
+    seen.add(item.id)
+    return true
+  })
+}
+
+/**
  * Flatten account list entries for configured seasonal statuses.
  * Throws when the user is signed in but their list cannot be loaded — callers must surface that
  * instead of treating it as an empty list.

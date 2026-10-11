@@ -88,9 +88,11 @@ const { flattenUserLists } = await import('../../common/modules/library/lists.js
 const { animetoshoRows, mapAnimetoshoRow } = await import('../../electron/src/main/seasonal/animetoshoParse.js')
 const {
   BENCHMARK_FILE_VERIFIER_VERSION,
+  BENCHMARK_TARGET_BUILDER_VERSION,
   BENCHMARK_TORRENT_EVIDENCE_VERSION,
   aliasOwnershipIndex,
   aliasOwnersFor,
+  listAliasOwnershipIndex,
   verifyBenchmarkCandidate,
   verifyBenchmarkTorrentManifest
 } = await import('../../common/modules/seasonal/grab/benchmarkVerifier.js')
@@ -349,7 +351,9 @@ const STRICT_CATALOG_STRESS_WORKLOAD = Object.freeze({
   cascade: 'serial_non_modal',
   content: 'all_including_hentai'
 })
-const TARGET_BUILDER_VERSION = 'audit-target-v15'
+// Equal to benchmarkVerifier's BENCHMARK_TARGET_BUILDER_VERSION (asserted by the selftest);
+// replay tools refuse a targetSnapshot built under another version.
+const TARGET_BUILDER_VERSION = 'audit-target-v16'
 // Relation node type is required to distinguish anime siblings from source material.
 // A benchmark must never quietly reuse an export that predates that fact.
 const LIBRARY_SCHEMA_VERSION = 'audit-library-v4-certified-mal-universe'
@@ -369,7 +373,9 @@ const CERTIFIED_LIST_STATUSES = new Set(['CURRENT', 'REPEATING', 'PAUSED', 'COMP
 // A target snapshot is an oracle input, not merely a convenient copy of the picker target.
 // Keep the public source facts that produced its season/episode values beside it so the report
 // can replay those derivations without asking mutable AniList or ani.zip services again.
-const TARGET_EVIDENCE_VERSION = 'benchmark-target-evidence-v9'
+// v10: the evidence carries `aliasOwners` over `listAliasOwnershipIndex` (list entries and
+// their relation nodes); a v9 block carried the strong-key `collidedAliasKeys` instead.
+const TARGET_EVIDENCE_VERSION = 'benchmark-target-evidence-v10'
 const STRICT_RUNTIME_CLOCK_VERSION = 'strict-runtime-clock-v1'
 
 /** ISO calendar date in the same local zone that production's airing helper reads. */
@@ -5663,7 +5669,26 @@ function aliasCollisionLedgerSelftest () {
     entry(9, 'Example Show Season 2'),
     entry(10, 'Example Show')
   ]
-  const ledger = aliasOwnershipIndex(rows)
+  // The probe, the report replay and the app all build the ledger with listAliasOwnershipIndex.
+  assert.equal(TARGET_BUILDER_VERSION, BENCHMARK_TARGET_BUILDER_VERSION, 'builder version in step with the verifier')
+  const ledger = listAliasOwnershipIndex(rows)
+  assert.deepEqual([...ledger.entries()].map(([key, owners]) => [key, owners.map(owner => owner.id)]),
+    [...aliasOwnershipIndex(rows).entries()].map(([key, owners]) => [key, owners.map(owner => owner.id)]),
+    'without relation nodes the list ledger is the plain index')
+  {
+    // A relation node reaches a work the list does not hold; a manga node never owns a name;
+    // a homonym known only by ani.zip titles is in no builder's ledger.
+    const sequel = { ...entry(20, 'Example Saga 2nd Season', ['Example Saga (2025)']),
+      relations: { edges: [
+        { relationType: 'PREQUEL', node: { id: 21, type: 'ANIME', format: 'OVA', episodes: 1, title: { romaji: 'Example Saga Bridge' }, synonyms: [] } },
+        { relationType: 'OTHER', node: { id: 22, type: 'ANIME', format: 'TV', episodes: 12, title: { romaji: 'Example Saga' }, synonyms: [] } },
+        { relationType: 'SOURCE', node: { id: 23, type: 'MANGA', format: 'MANGA', title: { romaji: 'Example Saga' }, synonyms: [] } }
+      ] } }
+    // Entry 24's ani.zip mapping would call it `Example Saga` too; no builder reads that title.
+    const listed = listAliasOwnershipIndex([sequel, entry(24, 'Other Story')])
+    assert.deepEqual(aliasOwnersFor(20, ['Example Saga 2nd Season', 'Example Saga (2025)'], listed).map(owner => `${owner.key}@${owner.id}`),
+      ['examplesaga|1|1@22'], 'the relation node owns the bare head; neither the manga nor the ani.zip-only homonym does')
+  }
   const owners = (id) => {
     const row = rows.find(value => value.id === id)
     return aliasOwnersFor(id, [row.title.romaji, ...row.synonyms], ledger).map(owner => `${owner.key}@${owner.id}`).sort()
@@ -6968,9 +6993,10 @@ async function main () {
   if (targetedIds && workload.entries.length !== targetedIds.size) throw new Error('targeted_scope_id_outside_library')
   const mediaById = new Map(lib.entries.map((e) => [Number(e.id), e]))
   const resolveMedia = (id) => mediaById.get(Number(id)) || null
-  // The probe has no ani.zip mapping for every library entry up front, so the ledger reads
-  // AniList titles; each target still looks its own ani.zip titles up in it.
-  const aliasOwnership = aliasOwnershipIndex(lib.entries)
+  // The one ledger definition (`listAliasOwnershipIndex`): AniList titles and synonyms of
+  // every library entry and of their relation nodes, as the app builds it over the user's
+  // list and the report replays it. Each target looks its own titles up in it.
+  const aliasOwnership = listAliasOwnershipIndex(lib.entries)
   let pendingDerivedViewUpdates = 0
   const flushDerivedViews = () => {
     saveCatalog(args.progress, catalog)

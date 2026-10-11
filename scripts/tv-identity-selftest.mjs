@@ -166,8 +166,11 @@ for (const [name, rootGroup, fileGroup, relatedTitles, expected] of [
   const wanted = { ...target, nextEpisode: 1, episodes: 62, year: 1999, anidbAid: 42,
     relatedTitles: [{ id: 2, relationType: 'ALTERNATIVE', format: 'TV', year: 2011, episodes: 148,
       titles: ['Example Chronicle (2011)'] }] }
-  const proof = (year = '', fileYear = year, catalog = null, relation = wanted.relatedTitles) => {
-    const root = `Example Chronicle ${year} - 01~148 [1080p]`.trim()
+  // Review round 1: the packs number through this entry's own 62 episodes. A `01~148` pack is
+  // the remake's packaging and stays unproven whatever year or catalog binding it carries
+  // (`unproven_pack_beyond_own_count`, asserted below).
+  const proof = (year = '', fileYear = year, catalog = null, relation = wanted.relatedTitles, last = 62) => {
+    const root = `Example Chronicle ${year} - 01~${last} [1080p]`.trim()
     const candidate = { title: root, infoHash: hash, isPack: true }
     const manifest = { name: root, infoHash: hash,
       files: [{ path: `${root}/Example Chronicle ${fileYear} - 01.mkv`, length: 500000000 }] }
@@ -189,6 +192,12 @@ for (const [name, rootGroup, fileGroup, relatedTitles, expected] of [
     proof('(1999)', '(1999)', null, [{ ...wanted.relatedTitles[0], year: 1999, titles: ['Example Chronicle (1999)'] }]).verdict === 'verified')
   check('long multi-season collection is not a remake collision', true,
     proof('', '', null, [{ ...wanted.relatedTitles[0], relationType: 'SEQUEL', titles: ['Example Chronicle Season 2'] }]).verdict === 'verified')
+  for (const [label, args] of [['target year', ['(1999)']], ['native binding', ['', '', reference(42)]],
+    ['sequel collection', ['', '', null, [{ ...wanted.relatedTitles[0], relationType: 'SEQUEL', titles: ['Example Chronicle Season 2'] }]]]]) {
+    const pack = proof(...[0, 1, 2, 3].map((index) => args[index] ?? [undefined, undefined, null, wanted.relatedTitles][index]), 148)
+    check(`a 148-episode pack for a 62-episode entry stays unproven (${label})`, true,
+      pack.verdict !== 'verified' && pack.uncertainties.some((token) => token.endsWith('pack_beyond_own_count')))
+  }
   const candidate = { title: 'Example Chronicle - 01~148 [1080p]', infoHash: hash, isPack: true }
   const manifest = { name: candidate.title, infoHash: hash,
     files: [{ path: `${candidate.title}/Example Chronicle - 01.mkv`, length: 500000000 }] }

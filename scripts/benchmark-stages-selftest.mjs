@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import { benchmarkRelease, benchmarkFiles } from './benchmark-stages.mjs'
+import { benchmarkRelease, benchmarkFiles, replayTargetSnapshot } from './benchmark-stages.mjs'
 
 const target = { nextEpisode: 1 }
 const candidate = { infoHash: 'a'.repeat(40), title: 'Example S01E01' }
@@ -41,4 +41,15 @@ const noPick = await benchmarkRelease(probe, target, {
   verifyTitle: () => { throw new Error('No winner to verify') }
 })
 assert.equal(noPick.outcome, 'no_pick')
-console.log('PASS separate stages: one release pick, no file feedback, fixed file candidate, rejected cases retained, missing evidence, immutable inputs')
+// Replay reads only snapshots of the current target builder: an older snapshot carries other
+// evidence fields (collidedAliasKeys, absolutes without own-count renumbering).
+{
+  const current = { targetSnapshot: { builderVersion: 'audit-target-v16', anilistId: 1, aliasOwners: [] } }
+  const copy = replayTargetSnapshot(current, 'audit-target-v16')
+  assert.deepEqual(copy, current.targetSnapshot)
+  assert.notEqual(copy, current.targetSnapshot, 'a copy, so replay mutations stay local')
+  for (const stale of [{ targetSnapshot: { builderVersion: 'audit-target-v13', collidedAliasKeys: ['examplesaga'] } }, { targetSnapshot: { anilistId: 1 } }, {}]) {
+    assert.throws(() => replayTargetSnapshot(stale, 'audit-target-v16'), /target_snapshot_builder_version_mismatch/)
+  }
+}
+console.log('PASS separate stages: one release pick, no file feedback, fixed file candidate, rejected cases retained, missing evidence, immutable inputs, current-builder snapshots only')
