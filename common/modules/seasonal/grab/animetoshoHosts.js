@@ -3,14 +3,26 @@
  *
  * - `ANIMETOSHO_FEED` is Anime Tosho NEW's API/feed host. Its canonical domain moved from
  *   `.xyz` to `.net` on 2026-09-27; `.xyz` now answers every request with a 308 (kept until
- *   May 2027), which `redirect: 'error'` fetches treat as a failure.
- * - `ANIMETOSHO_ARCHIVE_FEED` is the frozen original animetosho.org (no ingestion since
- *   2026-05-09). `feed.animetosho.org` no longer resolves; the archive answers on the
- *   website host instead, which is planned to go away in May 2027.
+ *   May 2027), which `redirect: 'error'` fetches treat as a failure. It serves the JSON API
+ *   (`/json`, `/json/v1/*`) and the Torznab API (`/api`).
+ * - `NYAA_CACHE_ORIGIN` is NyaaCacheV2, Anime Tosho's full nyaa.si / sukebei mirror. Same
+ *   RSS format and query syntax as nyaa.si, answered in a fraction of the time, but its
+ *   seeder counts are stale and it does not mark torrents nyaa deleted. It is only nyaa.si's
+ *   error/timeout fallback (see nyaaCache.js), never the primary search.
+ *
+ * The original animetosho.org is a frozen archive whose content Anime Tosho NEW imported in
+ * full (the extra `.org`-only rows were AniDB mis-tags), so nothing asks it any more.
  */
 export const ANIMETOSHO_FEED = 'https://feed.animetosho.net'
 export const ANIMETOSHO_SITE = 'https://animetosho.net'
-export const ANIMETOSHO_ARCHIVE_FEED = 'https://animetosho.org/feed/json'
+/** Torznab/Newznab endpoint of Anime Tosho NEW (`t=tvsearch|movie|search`). */
+export const ANIMETOSHO_TORZNAB = `${ANIMETOSHO_FEED}/api`
+export const NYAA_CACHE_ORIGIN = 'https://cache.animetosho.net'
+/** RSS/listing roots of the cache, per tracker. Same `?page=rss&c=&f=&q=` grammar as nyaa. */
+export const NYAA_CACHE_ROOTS = Object.freeze({
+  nyaa: `${NYAA_CACHE_ORIGIN}/nyaasi/`,
+  sukebei: `${NYAA_CACHE_ORIGIN}/nyaasi-sukebei/`
+})
 
 const LEGACY_FEED_ORIGINS = ['https://feed.animetosho.xyz']
 

@@ -21,6 +21,7 @@ import { parentSearchStems } from './titleNormalize.js'
 import { torrentSizeFromSeadexFiles } from './curatedSize.js'
 import { usenetDownloadReady } from './usenetReady.js'
 import { mergeByHash, mergeSeeders } from './mergeByHash.js'
+import { animetoshoTorznabRequest } from './nyaaCache.js'
 import Debug from 'debug'
 
 export { mergeByHash, mergeSeeders }
@@ -175,7 +176,6 @@ export function hostIsTrippedForTest (host) { return hostIsTripped(host) }
  */
 function hostBudget (host, baseTimeoutMs) {
   const hostId = String(host)
-  if (hostId === 'tokyotosho') return Math.max(baseTimeoutMs, 20000)
   if (hostId === 'animetosho') return Math.max(baseTimeoutMs, ANIMETOSHO_HOST_TIMEOUT_MS)
   if (!LADDER_HOSTS.has(hostId)) return baseTimeoutMs
   // Never shrink an explicitly raised budget (the retry path passes a longer one).
@@ -183,6 +183,8 @@ function hostBudget (host, baseTimeoutMs) {
 }
 /** Test seam: expose the effective per-host budget without waiting for a real timeout. */
 export function hostBudgetForTest (host, baseTimeoutMs) { return hostBudget(host, baseTimeoutMs) }
+/** Selftest seam: one host's fetch exactly as a cascade wave runs it (route order, fallbacks). */
+export function fetchHostForTest (host, target, ctx = {}) { return fetchHost(host, target, ctx) }
 /** Longer wait when the user retries after timeouts. */
 export const LONG_HOST_TIMEOUT_MS = 15000
 /** Gap between serial API calls during automatic AutoGrab polls (ms). */
@@ -281,9 +283,8 @@ export async function timedFetchHost (host, fn, baseTimeoutMs) {
  * Tag every non-English row so the UI can fold it into its own labelled section.
  *
  * Primary Nyaa search stays English (`1_2`). Non-English / RAW arrives via (1) Nyaa
- * `1_0` language fallback, (2) Tokyo Toshokan `type=10` when anime is empty, and
- * (3) ID-addressed hosts — Torrentio for `kitsu:3148:1` returns whatever exists,
- * including Italian or Polish. Those rows must never be mistaken for English.
+ * `1_0` language fallback and (2) ID-addressed hosts — Torrentio for `kitsu:3148:1`
+ * returns whatever exists, including Italian or Polish. Those rows must never be mistaken for English.
  *
  * @param {import('./types.js').NyaaItem[]} list
  */
@@ -299,7 +300,7 @@ export function tagForeignReleases (list) {
 
 /**
  * Tag rows that arrived through a non-English *source bucket* — Nyaa's all-anime `1_0`
- * fallback, Tokyo Toshokan's non-English listing — where the bucket alone used to decide.
+ * fallback — where the bucket alone used to decide.
  *
  * The bucket is a search scope, not a property of the release: the `1_0` fallback returns
  * English-translated rows the `1_2` ladder missed, and those must compete as English rather
@@ -308,28 +309,25 @@ export function tagForeignReleases (list) {
  * not), and only without one on explicit in-title English evidence or a known English fansub
  * group (see `sourceBucketLanguageLabel`). A title naming another language stays foreign —
  * in `1_2` only when it names nothing English beside it (English in a sub list, a multi-sub
- * pack), the reading the `1_2` ladder's own rows get. Tokyo Toshokan's non-English listing is
- * that row's stated category.
+ * pack), the reading the `1_2` ladder's own rows get.
  *
- * A tag that rests on the row's own classification — a known Nyaa category other than `1_2`,
- * Tokyo Toshokan's listing, or a language named in the title — also carries
+ * A tag that rests on the row's own classification — a known Nyaa category other than `1_2`
+ * or a language named in the title — also carries
  * `languageStated`, so `mergeByHash` can tell it from the bare bucket guess (unknown category,
  * no evidence either way) and never let a duplicate's English marker overturn it.
  *
  * @param {import('./types.js').NyaaItem[]} list
- * @param {{ statedForeign?: boolean }} [opts] the source listing itself is non-English
  */
-export function tagSourceBucket (list, opts = {}) {
+export function tagSourceBucket (list) {
   return (list || []).map((it) => {
     if (it.fallbackLanguage) return it
     const category = String(/** @type {any} */ (it).category || '')
     const label = sourceBucketLanguageLabel(it.title, {
       category,
-      statedForeign: !!opts.statedForeign,
       isEnglishGroup: isFansubGroup
     })
     if (!label) return it
-    const stated = !!opts.statedForeign || (!!category && category !== '1_2') || !!statedReleaseLanguage(it.title, { category })
+    const stated = (!!category && category !== '1_2') || !!statedReleaseLanguage(it.title, { category })
     return { ...it, fallbackLanguage: true, languageLabel: label, ...(stated ? { languageStated: true } : {}) }
   })
 }
@@ -490,6 +488,11 @@ export async function cascadeSearch (target, seasonalSettings, opts = {}) {
     mergeAllQueries: true,
     // Interactive lists also request the second ordering for saturated query results.
     listAll: modal,
+    // NyaaCacheV2 answers a failed nyaa.si search for AutoGrab only, whose deletion check asks
+    // nyaa about every nyaa-identity release before delivery. The modal has no such check, and
+    // 40% of the cache's cache-only rows are torrents nyaa deleted, shown there under nyaa.si
+    // view URLs; a failed nyaa.si search stays a failed host in the modal.
+    nyaaCacheFallback: !modal,
     // AutoGrab wants the best release, not the first acceptable one — so its ladder runs
     // to completion as well, and only the ranking decides.
     pickBest: !modal,
@@ -539,7 +542,7 @@ export async function cascadeSearch (target, seasonalSettings, opts = {}) {
     // fast hosts and the whole Nyaa ladder; asking them again costs seconds and returns
     // the same rows, because nothing about the index changed in the ten seconds since.
     // What is worth asking again is narrow and specific:
-    //   - the extended mirrors, which were never asked (TsukiHime, Tokyo Toshokan)
+    //   - the extended mirrors, which were never asked (TsukiHime, Torrentio)
     //   - hosts that timed out, which answered nothing and might now
     // AnimeTosho is deliberately *not* here: it answers in ~300ms and already ran in the
     // main search alongside SeaDex and Nyaa, so re-asking it is the same wasted round trip
@@ -1004,6 +1007,10 @@ export function markEpisodeAddressed (items, target, episode) {
   })
 }
 
+// The Torznab request (MAL id route) is pure and shared with the benchmark report, which ties
+// every recorded Torznab request to the target it was made for.
+export { animetoshoTorznabRequest }
+
 /**
  * AnimeTosho's title route, asked once both id routes came back empty.
  *
@@ -1059,8 +1066,18 @@ async function fetchHost (host, target, ctx) {
         if (error?.code === 'HOST_DEADLINE_ABORTED') throw error
         return null
       }
-      // Keep each finished route while its peers are still in flight. The archive
-      // can answer in 100ms while .xyz exhausts the host budget; those rows remain
+      /**
+       * Every row the finished routes have produced, in the order they merge: Torznab first,
+       * then eid, then aid, so `mergeByHash` lets the JSON API's richer copy of a shared
+       * release (mirrors and their trust level, group, resolution, batch flag) win while
+       * keeping the higher trust of the two.
+       */
+      const routeRows = () => mergeByHash(
+        mergeByHash(completed.torznab?.items || [], completed.eid?.items || []),
+        markEpisodeAddressed(completed.aid?.items || [], target, ep)
+      )
+      // Keep each finished route while its peers are still in flight. The aid route
+      // can answer in 100ms while eid exhausts the host budget; those rows remain
       // useful to production, with the host still explicitly marked timed out.
       const keepPartial = route => response => {
         if (response?.ok === false && response.error === 'host_deadline_aborted') {
@@ -1070,14 +1087,29 @@ async function fetchHost (host, target, ctx) {
         }
         completed[route] = response
         if (Array.isArray(ctx.partial) && !deadlineExpired()) {
-          const rows = mergeByHash(
-            mergeByHash(completed.eid?.items || [], markEpisodeAddressed(completed.aid?.items || [], target, ep)),
-            markEpisodeAddressed(completed.archive?.items || [], target, ep)
-          )
+          const rows = route === 'title'
+            ? mergeByHash(completed.torznab?.items || [], completed.title?.items || [])
+            : routeRows()
           ctx.partial.splice(0, ctx.partial.length, ...rows)
         }
         return response
       }
+      /**
+       * Anime Tosho NEW's Torznab API, addressed by MyAnimeList id, is asked first: every
+       * library entry and AniList media carries a MAL id, so it reaches a show's releases even
+       * where ani.zip has no AniDB mapping. It is an EXTRA route, never a replacement: an
+       * episode-scoped `t=tvsearch&malid=&ep=` answer carries no season batches (those live on
+       * the aid route) and none of the JSON API's mirror/trust evidence, so the AniDB routes
+       * below always run too and everything merges by hash. Its rows are candidates like any
+       * index row (AT's AniDB tagging is imperfect), so nothing marks them episode-addressed.
+       *
+       * It is sent together with eid and aid, never ahead of them: awaited on its own, a
+       * stalled `/api` spent the whole host budget and the id routes were never asked. "First"
+       * is merge precedence only (`routeRows` merges Torznab, then eid, then aid), and the
+       * Torznab request is one attempt with its own short timeout, so a stalled endpoint costs
+       * at most that and the JSON routes' rows still come back.
+       */
+      const torznab = animetoshoTorznabRequest(target, ep)
       /**
        * The episode and series endpoints return disjoint sets, so both are asked every
        * time rather than one falling back to the other.
@@ -1087,46 +1119,32 @@ async function fetchHost (host, target, ctx) {
        * wrong for a currently-airing show, where the eid is well populated but the season
        * Blu-ray batch — often the best release available — only exists on the aid side.
        */
-      const [byEid, byAid, archive] = await Promise.all([
+      await Promise.all([
+        torznab
+          ? SEASONAL.searchAnimetosho({ ...torznab, deadlineAt: ctx.deadlineAt }).then(keepPartial('torznab')).catch(routeFailure)
+          : null,
         target.anidbEid
           ? SEASONAL.searchAnimetosho({ eid: target.anidbEid, deadlineAt: ctx.deadlineAt }).then(keepPartial('eid')).catch(routeFailure)
           : null,
         target.anidbAid
           ? SEASONAL.searchAnimetosho({ aid: target.anidbAid, limit: 100, deadlineAt: ctx.deadlineAt }).then(keepPartial('aid')).catch(routeFailure)
-          : null,
-        /**
-         * The older `.org` archive, which is a separate catalogue holding releases `.xyz`
-         * no longer has. Measured on uncapped queries it contributed rows for every sampled
-         * show up to 2019 and nothing at all from 2020 on, so the year decides whether this
-         * is reach or a wasted request — and main answers instantly without one when the
-         * show is too new to qualify.
-         */
-        (target.anidbEid || target.anidbAid)
-          ? SEASONAL.searchAnimetosho({
-            archive: true,
-            eid: target.anidbEid,
-            aid: target.anidbAid,
-            year: target.year,
-            deadlineAt: ctx.deadlineAt
-          }).then(keepPartial('archive')).catch(routeFailure)
           : null
       ])
-      // Archive rows are flat-shape and cap at trust level 1; `mergeByHash` keeps the richer
-      // `.xyz` copy and the higher trust level wherever both indexes have the release.
-      const items = mergeByHash(
-        mergeByHash(byEid?.items || [], markEpisodeAddressed(byAid?.items || [], target, ep)),
-        markEpisodeAddressed(archive?.items || [], target, ep)
-      )
-      if (items.length) return items
+      const torznabItems = completed.torznab?.items || []
+      if ((completed.eid?.items?.length || 0) + (completed.aid?.items?.length || 0)) return routeRows()
       if (deadlineExpired()) return []
 
       // Only when both id routes came back empty is there anything left for a title search
       // to add. Reached when the show has no AniDB mapping at all, or when AnimeTosho filed
-      // its releases under a different anime id than ours.
-      return fetchAnimetoshoTitleRoute(target, ep, {
+      // its releases under a different anime id than ours. Torznab rows (episode-scoped, no
+      // batches) do not stand in for it: the title route is also what teaches the target its
+      // AniDB id and reaches the series-wide shelf.
+      const titled = await fetchAnimetoshoTitleRoute(target, ep, {
         deadlineAt: ctx.deadlineAt,
         onResponse: keepPartial('title')
       })
+      if (deadlineExpired()) return []
+      return mergeByHash(torznabItems, titled)
     }
     case 'torrentio': {
       const ep = ctx.ep || target.nextEpisode
@@ -1141,40 +1159,6 @@ async function fetchHost (host, target, ctx) {
         movie: Number(target.latestAired) === 1 && Number(target.nextEpisode) === 1
       })
       return res?.items || []
-    }
-    case 'tokyotosho': {
-      // A plain title: its search ANDs every term, so the phrase-OR ladder is no help.
-      //
-      // Two of them, not one. The first stem is not always the show's name — metadata
-      // hands us AniDB's franchise-collection title for older entries, and `Chou Denji
-      // Robo Combattler V` leads with "robot romance trilogy", which matches nothing
-      // while "combattler" sitting at index 1 matches the DVD rip. This host only runs
-      // once everything else came back empty, so the second request is spent exactly
-      // where a request is worth spending.
-      //
-      // type=1 is the anime category (often fansubbed). When that is empty, type=10
-      // (raws) is the same idea as Nyaa `1_0` — RAW / non-English rows, tagged so pick
-      // only takes them after English fails.
-      // This provider ANDs literal words. Prefer catalog names, not generated
-      // scene variants (for example "Second" in a movie name is not season II).
-      const queries = titleQueries({
-        ...target,
-        searchQueries: [],
-        titles: [target.displayTitle, ...(target.rawSearchTitles || []), ...(target.titles || [])]
-      }).slice(0, TOKYOTOSHO_MAX_QUERIES)
-      for (const q of queries) {
-        if (deadlineExpired()) return []
-        const res = await SEASONAL.searchTokyoTosho({ q })
-        if (res?.items?.length) return res.items
-      }
-      for (const q of queries) {
-        if (deadlineExpired()) return []
-        const res = await SEASONAL.searchTokyoTosho({ q, raws: true })
-        const items = res?.items || []
-        if (!items.length) continue
-        return tagSourceBucket(items, { statedForeign: true })
-      }
-      return []
     }
     case 'tsukihime': {
       /** @type {any} */
@@ -1295,8 +1279,6 @@ export function seadexRowSize (files, picked) {
 /** How many spellings a Newznab miss is worth. Escalation only — 1 request when the
  * first answer is usable, which is the normal case. */
 const MAX_NEWZNAB_TITLES = 3
-/** Tokyo Toshokan gets a second stem because the first is not always the show's name. */
-const TOKYOTOSHO_MAX_QUERIES = 2
 
 /**
  * Distinct title spellings, best first.
@@ -1492,7 +1474,9 @@ export async function fetchFansubFollowUp (items, target, ctx) {
       if (i > 0 && gap) await sleep(gap)
       if (deadlineExpired()) break
       try {
-        const r = await SEASONAL.searchNyaa(spec.q, { domain: 'nyaa.si', category: '1_2' })
+        // The deadline bounds nyaa.si's own timeout and its NyaaCacheV2 fallback (nyaaCache.js).
+        const r = await SEASONAL.searchNyaa(spec.q, { domain: 'nyaa.si', category: '1_2', deadlineAt,
+          ...(ctx?.nyaaCacheFallback === false ? { cacheFallback: false } : {}) })
         if (deadlineExpired()) break
         const hit = Array.isArray(r) ? r : (r?.ok !== false ? r?.items : null)
         console.log(`[cascade] fansub follow-up groups=${spec.groups.join(',')} → ${hit?.length || 0}`)
@@ -1570,6 +1554,17 @@ async function fetchTracker (target, ctx, trackerOpts) {
   const mergeAll = ctx.mergeAllQueries !== false
   const gap = Math.max(0, Number(ctx.requestGapMs) || 0)
   const deadlineExpired = () => Number.isFinite(ctx.deadlineAt) && Date.now() >= ctx.deadlineAt
+  /**
+   * The host deadline rides on every RSS search: it caps nyaa.si's own request timeout and
+   * decides whether NyaaCacheV2 may still answer a failed one in time for this ladder to use
+   * it (nyaaCache.js `nyaaSearchWithCacheFallback`). The seeder-sorted HTML escalation has no
+   * fallback and does not take it.
+   */
+  const rssOpts = {
+    ...trackerOpts,
+    ...(Number.isFinite(ctx.deadlineAt) ? { deadlineAt: ctx.deadlineAt } : {}),
+    ...(ctx.nyaaCacheFallback === false ? { cacheFallback: false } : {})
+  }
 
   /** @type {Array<{ q: string, role: string, count: number }>} */
   const queryHits = []
@@ -1630,7 +1625,7 @@ async function fetchTracker (target, ctx, trackerOpts) {
   const runOne = async (spec) => {
     if (deadlineExpired()) return 0
     try {
-      const r = await SEASONAL.searchNyaa(spec.q, trackerOpts)
+      const r = await SEASONAL.searchNyaa(spec.q, rssOpts)
       if (deadlineExpired()) return 0
       const hit = Array.isArray(r) ? r : (r?.ok !== false ? r?.items : null)
       const count = hit?.length || 0
@@ -1786,7 +1781,7 @@ async function fetchTracker (target, ctx, trackerOpts) {
       if (gap) await sleep(gap)
       if (deadlineExpired()) break
       try {
-        const r = await SEASONAL.searchNyaa(q, { ...trackerOpts, category: '1_0' })
+        const r = await SEASONAL.searchNyaa(q, { ...rssOpts, category: '1_0' })
         if (deadlineExpired()) break
         const rows = Array.isArray(r) ? r : (r?.ok !== false ? r?.items : null)
         const seen = new Set(merged.map((it) => it.infoHash || it.guid || it.title))
@@ -1826,7 +1821,7 @@ async function fetchTracker (target, ctx, trackerOpts) {
         // styling: nyaa returns zero rows for a parenthesised group of phrases with
         // nothing AND'd after it, so `("stem")` would silently find nothing.
         const q = `"${stem.replace(/"/g, '')}"`
-        const r = await SEASONAL.searchNyaa(q, trackerOpts)
+        const r = await SEASONAL.searchNyaa(q, rssOpts)
         if (deadlineExpired()) break
         const rows = Array.isArray(r) ? r : (r?.ok !== false ? r?.items : null)
         if (!rows?.length) continue
@@ -1864,7 +1859,7 @@ async function fetchTracker (target, ctx, trackerOpts) {
       if (gap) await sleep(gap)
       if (deadlineExpired()) break
       try {
-        const r = await SEASONAL.searchNyaa(spec.q, { domain: 'sukebei.nyaa.si', category: '1_1' })
+        const r = await SEASONAL.searchNyaa(spec.q, { ...rssOpts, domain: 'sukebei.nyaa.si', category: '1_1' })
         if (deadlineExpired()) break
         const rows = Array.isArray(r) ? r : (r?.ok !== false ? r?.items : null)
         if (!rows?.length) continue

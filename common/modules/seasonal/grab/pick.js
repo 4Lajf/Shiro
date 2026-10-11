@@ -576,8 +576,8 @@ async function pickRelease (items, target, settings, ledger, seederScrapes) {
   // in the queue at 0% indefinitely and, worse, count as "handled" — the episode would
   // look claimed while nothing was happening.
   //
-  // Only an explicit zero counts. `null` means *unmeasured* (Tokyo Toshokan ships no
-  // seeder counts at all) and must stay eligible, and Usenet has no swarm; `aliveRank`
+  // Only an explicit zero counts. `null` means *unmeasured* (SeaDex ships no seeder
+  // counts at all) and must stay eligible, and Usenet has no swarm; `aliveRank`
   // already draws both of those distinctions, so it is the single source of truth here.
   const dead = accepted.filter((c) => aliveRank(c) === 0)
   for (const c of dead) {
@@ -805,7 +805,7 @@ async function pickRelease (items, target, settings, ledger, seederScrapes) {
   /**
    * Prefer a counted swarm. Unmeasured is the fallback, not a peer of a live torrent.
    *
-   * AnimeTosho / Tokyo Toshokan / SeaDex often ship `seeders: null`. Treating that as
+   * AnimeTosho / SeaDex often ship `seeders: null`. Treating that as
    * "strong" let AutoGrab take a fansub with no swarm over a Nyaa row with hundreds of
    * seeders — Death Note: KamiFS from AnimeTosho (`null`) as the fansub slot, while the
    * modal's #1 had 202. `Number(null)` is 0, so folding unmeasured into the floor also

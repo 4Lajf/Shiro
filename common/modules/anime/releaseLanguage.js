@@ -426,8 +426,7 @@ const GENERIC_GROUP_NAMES = new Set(['anon', 'anonymous', 'unknown', 'nogroup', 
 
 /**
  * Language label for a row that only reached the pool through a *non-English source bucket*
- * — Nyaa's all-anime `1_0` fallback, Tokyo Toshokan's non-English listing — or `null` when
- * the row is English after all.
+ * — Nyaa's all-anime `1_0` fallback — or `null` when the row is English after all.
  *
  * The bucket is not the release. A `1_0` search returns English-translated rows the narrower
  * `1_2` ladder simply missed (`[Exiled-Destiny] Comic Party: Revolution Complete (Dual
@@ -438,10 +437,9 @@ const GENERIC_GROUP_NAMES = new Set(['anon', 'anonymous', 'unknown', 'nogroup', 
  *     — whatever its category says. In `1_2` only an outright claim with nothing English
  *     beside it counts, not a word that may be the show's name (see `statedReleaseLanguage`).
  *  2. The row's own classification wins when the source states one. Nyaa `1_2`
- *     (English-translated) is English; `1_3` (non-English), `1_4` (raw), any other Nyaa
- *     category, and Tokyo Toshokan's non-English listing (`statedForeign`) stay non-English
- *     even when the title carries an English marker — uploaders file `[Eng Sub]` packs under
- *     raw, and the classification is the better-curated of the two.
+ *     (English-translated) is English; `1_3` (non-English), `1_4` (raw) and any other Nyaa
+ *     category stay non-English even when the title carries an English marker — uploaders
+ *     file `[Eng Sub]` packs under raw, and the classification is the better-curated of the two.
  *  3. Only with no classification at all: an explicit English marker in the title (English
  *     subs, Dual Audio, Multi-Sub), then a known English fansub group (fansubdb lists only
  *     groups that sub in English), makes the row English.
@@ -449,7 +447,7 @@ const GENERIC_GROUP_NAMES = new Set(['anon', 'anonymous', 'unknown', 'nogroup', 
  * Everything else keeps the bucket's label: absence of evidence never unfolds.
  *
  * @param {string} title
- * @param {{ category?: string, statedForeign?: boolean, isEnglishGroup?: (group: string) => boolean }} [opts]
+ * @param {{ category?: string, isEnglishGroup?: (group: string) => boolean }} [opts]
  * @returns {string | null}
  */
 export function sourceBucketLanguageLabel (title, opts = {}) {
@@ -458,7 +456,7 @@ export function sourceBucketLanguageLabel (title, opts = {}) {
   if (code) return LANGUAGE_LABELS[code] || LANGUAGE_LABELS.other
   if (category === '1_2') return null
   if (category === '1_4') return LANGUAGE_LABELS.raw
-  if (category || opts.statedForeign) return LANGUAGE_LABELS.other
+  if (category) return LANGUAGE_LABELS.other
   if (hasEnglishReleaseMarker(title)) return null
   if (typeof opts.isEnglishGroup === 'function') {
     const group = String(title || '').match(LEADING_GROUP_RX)?.[1]?.trim() || ''

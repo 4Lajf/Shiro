@@ -201,7 +201,7 @@ export async function searchNyaaTorrentResults (options) {
     // `acceptCandidate` and `groupLadder`, which serve both, know which one applies.
     groupScope: 'modal',
     enabled: perShow.enabled !== false,
-    // Gates the older `.org` archive — see ORG_ARCHIVE_MAX_YEAR.
+    // The premiere year (release identity follows the premiere, not the seasonal bucket).
     year: Number(media.startDate?.year) || Number(media.seasonYear) || undefined,
     // Scales size bands / size-efficiency for movies and shorts.
     duration: Number(media.duration) > 0 ? Number(media.duration) : undefined,
@@ -364,9 +364,11 @@ export async function searchNyaaTorrentResults (options) {
       { isAdult: !!media.isAdult, genres: media.genres || target.mediaGenres || [] },
       { adult: settings.adult || 'none' }
     )
+    // No NyaaCacheV2 fallback in the modal (see cascadeSearch's `nyaaCacheFallback`): it has
+    // no nyaa deletion check, and the cache lists torrents nyaa deleted under nyaa.si URLs.
     const trackerOpts = mode === 'hentai'
-      ? { trustedOnly: false, domain: 'sukebei.nyaa.si', category: '1_1' }
-      : { trustedOnly: false, domain: 'nyaa.si', category: '1_2' }
+      ? { trustedOnly: false, domain: 'sukebei.nyaa.si', category: '1_1', cacheFallback: false }
+      : { trustedOnly: false, domain: 'nyaa.si', category: '1_2', cacheFallback: false }
     fallbackQueries = querySpecs.map((s) => s.q)
     nyaaLog('queries_fallback', querySpecs.map((s) => ({ q: s.q, role: s.role, wave: s.wave })))
     for (let i = 0; i < querySpecs.length; i++) {

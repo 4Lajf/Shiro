@@ -689,7 +689,7 @@
   /**
    * Ask the trackers how many peers these torrents actually have.
    *
-   * Some feeds ship no seeder count at all (Tokyo Toshokan), so those rows arrive with
+   * Some feeds ship no seeder count at all (SeaDex), so those rows arrive with
    * seeders === null — unknown, not zero. This measures them on demand rather than
    * guessing, and re-checks rows already reported as 0 so a stale dead marker can be
    * cleared. Only rows with an infoHash can be scraped; a magnet-less RSS row cannot.

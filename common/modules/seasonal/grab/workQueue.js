@@ -265,8 +265,6 @@ export async function buildGrabWorkQueue (opts = {}) {
         // Says which of the two stored preferences applies downstream. `acceptCandidate` and
         // `groupLadder` are reached from both missions and cannot tell them apart otherwise.
         groupScope: 'autograb',
-        // Decides whether the older `.org` archive is worth asking — it stopped ingesting
-        // around 2020, so for anything newer the request is guaranteed to return nothing.
         // Release identity follows the premiere, not the catalog's seasonal bucket.
         year: Number(media.startDate?.year) || Number(media.seasonYear) || undefined,
         // Scales AutoGrab size bands (24-min TV ceilings) to this entry's runtime.

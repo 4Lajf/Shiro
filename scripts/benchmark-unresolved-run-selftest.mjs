@@ -11,7 +11,7 @@ const runner=path.resolve('scripts/benchmark-unresolved-run.mjs')
 try {
  fs.mkdirSync(path.join(root,'scripts'))
  fs.writeFileSync(path.join(root,'scripts/shiru-node-hooks-sync.mjs'),'')
- fs.writeFileSync(path.join(root,'scripts/tv-selection-replay.mjs'),`import fs from 'node:fs';const [w,r,o]=process.argv.slice(2);const e=JSON.parse(fs.readFileSync(r)).rows[0];if(e.id===2){setInterval(()=>{},1000)}else {fs.writeFileSync(o,JSON.stringify({diagnosticOnly:true,rows:[{id:e.id,sourceSha256:e.sha256,...(e.id===3?{error:'missing_retained_evidence'}:{delivery:{ok:true}})}]}))}`)
+ fs.writeFileSync(path.join(root,'scripts/tv-selection-replay.mjs'),`import fs from 'node:fs';const [w,r,o]=process.argv.slice(2);const e=JSON.parse(fs.readFileSync(r)).rows[0];if(e.id===2){setInterval(()=>{},1000)}else {fs.writeFileSync(o,JSON.stringify({diagnosticOnly:true,rows:[{id:e.id,sourceSha256:e.sha256,...(e.id===3?{error:'missing_retained_evidence'}:{delivery:{ok:true,reason:'verified_delivery',existenceGate:'recorded_receipts'}})}]}))}`)
  const rows=[]
  for(const [id,format] of [[1,'TV'],[2,'MOVIE'],[3,'OVA']]){const file=path.join(root,'probe-'+id+'.json'),bytes=JSON.stringify({id,format,targetSnapshot:{},strictReplay:{cascade:{candidatePool:[]},runtimeCache:{}}});fs.writeFileSync(file,bytes);rows.push({malId:id,anilistId:id,format,queue:'faulty_match_verification',baseline:{outcome:'unproven',probePath:file,probeSha256:hash(bytes)}})}
  rows.push({malId:4,anilistId:4,queue:'preserve_verified'})
@@ -24,7 +24,7 @@ try {
  const dry=call(['--dry-run']);assert.equal(dry.status,0,dry.stderr);assert.equal(fs.existsSync(out),false)
  const wide=call(['--dry-run','--concurrency','8']);assert.equal(wide.status,0,wide.stderr);const over=call(['--dry-run','--concurrency','9']);assert.notEqual(over.status,0);assert.match(over.stderr,/invalid_limits/)
  const first=call([]);assert.equal(first.status,0,first.stderr)
- const summary=JSON.parse(fs.readFileSync(path.join(out,'progress.json')));assert.equal(summary.completed,3);assert.equal(summary.certified,false);assert.equal(summary.counts.timeout,1);assert.equal(summary.counts.replay_error,1);assert.equal(summary.counts.retained_delivery_diagnostic_ok,1)
+ const summary=JSON.parse(fs.readFileSync(path.join(out,'progress.json')));assert.equal(summary.completed,3);assert.equal(summary.certified,false);assert.equal(summary.counts.timeout,1);assert.equal(summary.counts.replay_error,1);assert.equal(summary.counts.retained_delivery_diagnostic_ok,1,'a deletion-gated delivery is a gated pass')
  assert.equal('boot' in JSON.parse(fs.readFileSync(path.join(out,'manifest.json'))).identity,false,'stock boot keeps the historical run identity')
  const otherBoot=call(['--resume','--boot','stubs']);assert.notEqual(otherBoot.status,0);assert.match(otherBoot.stderr,/resume_inputs_changed/)
  const saved=fs.readFileSync(path.join(out,'rows/1.json'),'utf8');const resumed=call(['--resume']);assert.equal(resumed.status,0,resumed.stderr);assert.equal(fs.readFileSync(path.join(out,'rows/1.json'),'utf8'),saved)
@@ -32,7 +32,7 @@ try {
  // Warm workers: row 1 is served warm; row 2 hangs until the worker is killed and is then timed by its
  // own process; row 3 crashes the worker after a partial write and must be replayed by its own
  // process from a clean directory.
- fs.writeFileSync(path.join(root,'scripts/tv-selection-replay-worker.mjs'),`import fs from 'node:fs';process.on('disconnect',()=>process.exit(0));process.on('message',m=>{if(m.type!=='job')return;const [w,r,o]=m.argv;const e=JSON.parse(fs.readFileSync(r)).rows[0];if(e.id===2)return;if(e.id===3){fs.writeFileSync(o+'.rows.ndjson','partial');process.exit(9)};fs.writeFileSync(o,JSON.stringify({diagnosticOnly:true,rows:[{id:e.id,sourceSha256:e.sha256,delivery:{ok:true}}]}));process.send({type:'done',ok:true,stdout:Buffer.from('warm\\n').toString('base64'),stderr:'',heapUsed:0,idleOutput:{stdout:'',stderr:''}})});process.on('message',m=>{if(m.type==='ack')process.send({type:'acked',ok:true})});process.send({type:'ready',ok:true,idleOutput:{stdout:'',stderr:''}})`)
+ fs.writeFileSync(path.join(root,'scripts/tv-selection-replay-worker.mjs'),`import fs from 'node:fs';process.on('disconnect',()=>process.exit(0));process.on('message',m=>{if(m.type!=='job')return;const [w,r,o]=m.argv;const e=JSON.parse(fs.readFileSync(r)).rows[0];if(e.id===2)return;if(e.id===3){fs.writeFileSync(o+'.rows.ndjson','partial');process.exit(9)};fs.writeFileSync(o,JSON.stringify({diagnosticOnly:true,rows:[{id:e.id,sourceSha256:e.sha256,delivery:{ok:true,reason:'verified_delivery',existenceGate:'recorded_receipts'}}]}));process.send({type:'done',ok:true,stdout:Buffer.from('warm\\n').toString('base64'),stderr:'',heapUsed:0,idleOutput:{stdout:'',stderr:''}})});process.on('message',m=>{if(m.type==='ack')process.send({type:'acked',ok:true})});process.send({type:'ready',ok:true,idleOutput:{stdout:'',stderr:''}})`)
  const warmOut=path.join(root,'warm'),warm=spawnSync(process.execPath,[runner,'--ledger',ledger,'--out',warmOut,'--workspace',root,'--timeout-ms','15000','--concurrency','2'],{encoding:'utf8',timeout:120000,windowsHide:true});assert.equal(warm.status,0,warm.stderr)
  const warmSummary=JSON.parse(fs.readFileSync(path.join(warmOut,'progress.json')));assert.deepEqual(warmSummary.counts,summary.counts)
  assert.equal(JSON.parse(fs.readFileSync(path.join(warmOut,'manifest.json'))).identity.executor,'warm-worker-v2')
@@ -75,7 +75,9 @@ if(process.argv[1]&&path.resolve(process.argv[1])===fileURLToPath(import.meta.ur
  const lateRun=extra=>{const dir=path.join(root,'late-'+extra.length+'-out');const r=spawnSync(process.execPath,[runner,'--ledger',lateLedger,'--out',dir,'--workspace',lateWs,'--timeout-ms','15000','--concurrency','1',...extra],{encoding:'utf8',timeout:120000,windowsHide:true})
   assert.equal(r.status,0,r.stderr);return {r,statuses:Object.fromEntries([11,12,13,14].map(id=>{const row=JSON.parse(fs.readFileSync(path.join(dir,'rows',id+'.json')));return [id,row.status+':'+(row.error||'')]}))}}
  const lateFresh=lateRun(['--per-process']),lateWarm=lateRun([])
- assert.deepEqual(lateFresh.statuses,{11:'retained_delivery_diagnostic_ok:',12:'blocked:replay_process_failed',13:'blocked:replay_process_failed',14:'retained_delivery_diagnostic_ok:'})
+ // Those fixture deliveries carry no existenceGate: replayed without the nyaa deletion gate,
+ // they keep the replay's own `_ungated` status (replay-delivery-tally.mjs), never a gated pass.
+ assert.deepEqual(lateFresh.statuses,{11:'retained_delivery_diagnostic_ok_ungated:',12:'blocked:replay_process_failed',13:'blocked:replay_process_failed',14:'retained_delivery_diagnostic_ok_ungated:'})
  assert.deepEqual(lateWarm.statuses,lateFresh.statuses)
  const lateStats=lateWarm.r.stdout.split('\n').filter(Boolean).map(l=>JSON.parse(l)).find(l=>l.warmWorkers)?.warmWorkers
  assert.equal(lateStats.warmRows,2,JSON.stringify(lateStats));assert.equal(lateStats.fallbackRows,2);assert.equal(lateStats.workersStarted,3)

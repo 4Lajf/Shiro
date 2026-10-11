@@ -1,8 +1,7 @@
 import { ipcMain } from 'electron'
-import { searchNyaa, searchNyaaTop, fetchNyaaAnimeRss, searchNyaaFirstHit } from './nyaa.js'
-import { searchAnimetoshoByEid, searchAnimetoshoByAid, searchAnimetoshoByTitle, searchAnimetoshoArchive, archiveWorthAsking, fetchAnimetoshoMirrors, fetchAnimetoshoByHash, findAnimetoshoRelease } from './animetosho.js'
+import { searchNyaa, searchNyaaTop, fetchNyaaAnimeRss, searchNyaaFirstHit, nyaaViewStatus } from './nyaa.js'
+import { searchAnimetoshoByEid, searchAnimetoshoByAid, searchAnimetoshoByTitle, searchAnimetoshoTorznab, fetchAnimetoshoMirrors, fetchAnimetoshoByHash, findAnimetoshoRelease } from './animetosho.js'
 import { searchTorrentio } from './torrentio.js'
-import { searchTokyoTosho } from './tokyotosho.js'
 import { searchTsukihimeByAnilist, searchTsukihimeByAnidb, searchTsukihimeTorrents } from './tsukihime.js'
 import { searchNewznab, fetchNzbContent, AMENZB_BASE, ANINZB_BASE } from './newznab.js'
 import { enqueueNzb } from './sabnzbd.js'
@@ -89,26 +88,12 @@ export function registerSeasonalIpc (appCtx) {
     }
   })
 
-  ipcMain.handle('seasonal:searchTokyoTosho', async (_e, opts = {}) => {
-    try {
-      return { ok: true, items: await searchTokyoTosho(opts) }
-    } catch (error) {
-      debug('tokyotosho failed', error)
-      return { ok: false, error: error?.message || String(error), items: [] }
-    }
-  })
-
   ipcMain.handle('seasonal:searchAnimetosho', async (_e, opts = {}) => {
     try {
-      /**
-       * The older `.org` archive. The year gate lives here rather than in the caller so the
-       * cutoff has exactly one definition — the renderer cannot import from main, and a
-       * copy on each side would drift. A show newer than the archive's reach costs nothing:
-       * this returns immediately without a request.
-       */
-      if (opts.archive) {
-        if (!archiveWorthAsking(opts.year)) return { ok: true, items: [] }
-        return { ok: true, items: await searchAnimetoshoArchive(opts) }
+      // Anime Tosho NEW's Torznab API by MyAnimeList id: the cascade's first Anime Tosho
+      // question. Its rows are candidates (AT's AniDB tagging is imperfect), never proof.
+      if (opts.torznab) {
+        return { ok: true, items: await searchAnimetoshoTorznab({ malId: opts.malId, episode: opts.episode, movie: !!opts.movie, deadlineAt: opts.deadlineAt }) }
       }
       // Three addressing modes, picked by what the caller knows. eid and aid are separate
       // requests rather than one merged call because the caller fans them out in parallel
@@ -123,6 +108,17 @@ export function registerSeasonalIpc (appCtx) {
     } catch (error) {
       debug('animetosho failed', error)
       return { ok: false, error: error?.message || String(error), items: [] }
+    }
+  })
+
+  // Deletion safety: the status nyaa answers for one canonical view URL. Never throws; a
+  // missing status reads as "cannot confirm", which fails the delivery closed.
+  ipcMain.handle('seasonal:nyaaExists', async (_e, url) => {
+    try {
+      return await nyaaViewStatus(String(url || ''))
+    } catch (error) {
+      debug('nyaaExists failed', error)
+      return { ok: false, status: null, error: error?.message || String(error) }
     }
   })
 

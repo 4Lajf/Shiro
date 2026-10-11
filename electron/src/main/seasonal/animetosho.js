@@ -1,30 +1,101 @@
 /**
- * AnimeTosho.xyz JSON API (AniDB eid path).
+ * Anime Tosho NEW (feed.animetosho.net): JSON API by AniDB id / title, Torznab by MAL id.
  */
 import Debug from 'debug'
 import { fetchText, createTtlCache } from './http.js'
 import { animetoshoRows, mapAnimetoshoRow, withNzbVariants, dominantAid } from './animetoshoParse.js'
-import { ANIMETOSHO_FEED, ANIMETOSHO_ARCHIVE_FEED } from '../../../../common/modules/seasonal/grab/animetoshoHosts.js'
-
-export { archiveWorthAsking } from './animetoshoParse.js'
+import { animetoshoTorznabUrl, parseAnimetoshoTorznab } from './torznabParse.js'
+import { createHostCircuitBreaker, hostBreakerOpenError } from './providerHealth.js'
+import { ANIMETOSHO_FEED } from '../../../../common/modules/seasonal/grab/animetoshoHosts.js'
+import { ANIMETOSHO_FEED_BREAKER_KEY, ANIMETOSHO_HOST_BREAKER, ANIMETOSHO_FEED_TIMEOUT_MS, ANIMETOSHO_TORZNAB_TIMEOUT_MS } from '../../../../common/modules/seasonal/grab/nyaaCache.js'
 
 const debug = Debug('ui:seasonal:animetosho')
 const cache = createTtlCache(5 * 60 * 1000)
+/** Three consecutive feed failures skip feed.animetosho.net for ten minutes. */
+const feedBreaker = createHostCircuitBreaker(ANIMETOSHO_HOST_BREAKER)
+
+/**
+ * Every search request to the feed host, behind its circuit breaker. While the breaker is
+ * open the request fails at once with `host_breaker_open`, which the cascade treats like any
+ * other failed route: it moves on to the next route and the other hosts.
+ *
+ * Only searches are breakered. The exact-hash metadata lookup (`fetchAnimetoshoByHash`, and
+ * the eid enrichment it triggers) passes `breaker: false`: it neither consults nor feeds the
+ * search breaker, exactly like the benchmark harness's post-cascade lookup, so a run of
+ * failed searches cannot silently shut the delivery metadata route in the app alone.
+ *
+ * Searches carry their own request timeout (`ANIMETOSHO_FEED_TIMEOUT_MS`, or the Torznab
+ * route's single `ANIMETOSHO_TORZNAB_TIMEOUT_MS` attempt), well under the cascade's host
+ * budget, so a stalled host fails as a timeout the breaker counts instead of always losing
+ * to the caller's deadline first. Metadata lookups keep the plain fetch defaults.
+ *
+ * `parse` runs inside the breaker: the host counts as healthy only once its body parsed. A
+ * 200 that is a maintenance or challenge page (malformed JSON / Torznab) is a failure like a
+ * timeout, so three of them in a row open the breaker too.
+ * @template T
+ * @param {string} url
+ * @param {number | undefined} deadlineAt
+ * @param {(text: string) => T} parse
+ * @param {{ breaker?: boolean, timeoutMs?: number, retries?: number }} [opts]
+ * @returns {Promise<T>}
+ */
+async function fetchFeed (url, deadlineAt, parse, { breaker = true, timeoutMs, retries } = {}) {
+  if (breaker && !feedBreaker.allow(ANIMETOSHO_FEED_BREAKER_KEY)) throw hostBreakerOpenError(ANIMETOSHO_FEED_BREAKER_KEY)
+  debug(`fetch ${url}`)
+  try {
+    const text = await fetchText(url, {
+      deadlineAt,
+      ...(timeoutMs != null ? { timeoutMs } : breaker ? { timeoutMs: ANIMETOSHO_FEED_TIMEOUT_MS } : {}),
+      ...(retries != null ? { retries } : {})
+    })
+    const parsed = parse(text)
+    if (breaker) feedBreaker.success(ANIMETOSHO_FEED_BREAKER_KEY)
+    return parsed
+  } catch (error) {
+    if (breaker) feedBreaker.failure(ANIMETOSHO_FEED_BREAKER_KEY, error)
+    throw error
+  }
+}
 
 /**
  * @param {string} url
  * @param {number} [deadlineAt]
  * @returns {Promise<import('../../../../common/modules/seasonal/grab/types.js').NyaaItem[]>}
  */
-async function fetchAnimetoshoItems (url, deadlineAt) {
-  debug(`fetch ${url}`)
-  const text = await fetchText(url, { deadlineAt })
-  return animetoshoRows(JSON.parse(text)).map(mapAnimetoshoRow).filter(Boolean)
+async function fetchAnimetoshoItems (url, deadlineAt, { breaker = true } = {}) {
+  return fetchFeed(url, deadlineAt, text => animetoshoRows(JSON.parse(text)).map(mapAnimetoshoRow).filter(Boolean), { breaker })
+}
+
+/**
+ * Anime Tosho NEW's Torznab route, by MyAnimeList id — asked first, in parallel with the
+ * AniDB id routes. `t=tvsearch&malid=&ep=` for episodic formats, `t=movie&malid=` for films.
+ * Rows carry seeders as a hint only (`seedersHint`) and name their nyaa source (`nyaaUrl`).
+ * One attempt, `ANIMETOSHO_TORZNAB_TIMEOUT_MS`: the cascade asks it alongside eid/aid, and a
+ * stalled `/api` must not hold the host until its deadline.
+ *
+ * @param {{ malId?: number, episode?: number, movie?: boolean, deadlineAt?: number }} opts
+ * @returns {Promise<import('../../../../common/modules/seasonal/grab/types.js').NyaaItem[]>}
+ */
+export async function searchAnimetoshoTorznab (opts = {}) {
+  const url = animetoshoTorznabUrl(opts)
+  if (!url) return []
+  const cached = cache.get(`torznab|${url}`)
+  if (cached) return cached
+  try {
+    // NZB enclosures become NZB rows exactly as on the JSON routes.
+    const items = await fetchFeed(url, opts.deadlineAt, text => withNzbVariants(parseAnimetoshoTorznab(text)),
+      { timeoutMs: ANIMETOSHO_TORZNAB_TIMEOUT_MS, retries: 0 })
+    cache.set(`torznab|${url}`, items)
+    return items
+  } catch (e) {
+    debug('torznab search failed', e?.message || e)
+    throw e
+  }
 }
 
 /**
  * @param {number} eid
- * @param {{ deadlineAt?: number }} [opts]
+ * @param {{ deadlineAt?: number, breaker?: boolean }} [opts]
  * @returns {Promise<import('../../../../common/modules/seasonal/grab/types.js').NyaaItem[]>}
  */
 export async function searchAnimetoshoByEid (eid, opts = {}) {
@@ -36,7 +107,8 @@ export async function searchAnimetoshoByEid (eid, opts = {}) {
 
   try {
     // Also emit NZB peers when nzb_url present.
-    const rows = await fetchAnimetoshoItems(`${ANIMETOSHO_FEED}/json/v1/episodes/${id}`, opts.deadlineAt)
+    const rows = await fetchAnimetoshoItems(`${ANIMETOSHO_FEED}/json/v1/episodes/${id}`, opts.deadlineAt,
+      { breaker: opts.breaker !== false })
     // Every row here is filtered to one AniDB episode by the endpoint itself, so the
     // resolver may tolerate numbering drift on it. That is a property of *this request*,
     // not of the host: the same host answers `?aid=` with the entire series, where the
@@ -141,43 +213,6 @@ export async function searchAnimetoshoByTitle (q) {
 }
 
 /**
- * The older `.org` archive, addressed by AniDB id, at `animetosho.org/feed/json`
- * (`feed.animetosho.org` no longer resolves).
- *
- * Flat API only — `.org` has no `/json/v1/*` at all — so these rows arrive without stated
- * release group, resolution or mirrors, and therefore max out at trust level 1. They are
- * merged in as *extra reach* for old titles, not as a source the ranking leans on: whenever
- * `.xyz` also has the release, `mergeByHash` keeps the richer copy and takes the higher
- * trust level.
- *
- * Callers must gate on {@link ORG_ARCHIVE_MAX_YEAR}; this does not check the year itself,
- * because only the caller knows the show.
- *
- * @param {{ eid?: number, aid?: number, deadlineAt?: number }} opts
- * @returns {Promise<import('../../../../common/modules/seasonal/grab/types.js').NyaaItem[]>}
- */
-export async function searchAnimetoshoArchive ({ eid, aid, deadlineAt } = {}) {
-  const id = Number(eid) || Number(aid)
-  if (!Number.isFinite(id) || id <= 0) return []
-  const param = Number(eid) > 0 ? 'eid' : 'aid'
-  const cacheKey = `org|${param}|${id}`
-  const cached = cache.get(cacheKey)
-  if (cached) return cached
-  try {
-    const out = withNzbVariants(
-      await fetchAnimetoshoItems(`${ANIMETOSHO_ARCHIVE_FEED}?${param}=${id}`, deadlineAt)
-    )
-    // An `?eid=` response is filtered to one episode by the endpoint, exactly as on `.xyz`.
-    const marked = param === 'eid' ? out.map((it) => ({ ...it, episodeAddressed: true })) : out
-    cache.set(cacheKey, marked)
-    return marked
-  } catch (e) {
-    debug('org archive search failed', e?.message || e)
-    throw e
-  }
-}
-
-/**
  * Mirror links for one AnimeTosho release.
  *
  * These live on the listing page, not in the JSON API, so this is a page fetch per
@@ -249,7 +284,8 @@ export async function fetchAnimetoshoByHash (infoHash) {
   const cached = cache.get(cacheKey)
   if (cached !== undefined) return cached
   try {
-    const text = await fetchText(`${ANIMETOSHO_FEED}/json?show=torrent&hash=${hash}`)
+    // A metadata lookup, not a search: outside the feed's search breaker (see fetchFeed).
+    const text = await fetchFeed(`${ANIMETOSHO_FEED}/json?show=torrent&hash=${hash}`, undefined, text => text, { breaker: false })
     const row = JSON.parse(text)
     // A miss answers with an empty object rather than a 404.
     let mapped = row && row.id ? mapAnimetoshoRow(row) : null
@@ -264,7 +300,7 @@ export async function fetchAnimetoshoByHash (infoHash) {
      * one episode share a single request, where the scrape cost one page each.
      */
     if (mapped?.anidbEid) {
-      const rich = (await searchAnimetoshoByEid(mapped.anidbEid))
+      const rich = (await searchAnimetoshoByEid(mapped.anidbEid, { breaker: false }))
         .find((r) => r.kind !== 'nzb' && String(r.infoHash || '').toLowerCase() === hash)
       if (rich) {
         // The episode endpoint knows this row is that episode; the flat lookup did not.

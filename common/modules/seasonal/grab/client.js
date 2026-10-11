@@ -17,7 +17,8 @@ import { cascadeSearch } from './cascadeSearch.js'
 import { classifyNsfwMode } from './nsfwHosts.js'
 import { rememberGroup } from './groupAffinity.js'
 import { listForeignMatches } from './pick.js'
-import { selectVerifiedRelease } from './verifiedSelection.js'
+import { selectVerifiedRelease, screenNzbDelivery } from './verifiedSelection.js'
+import { createNyaaExistenceChecker } from './nyaaExistence.js'
 import { deliveryWalkFailureReason } from './reasons.js'
 import { hydrateSeeders } from './hydrateSeeders.js'
 import { aliveRank } from './rankCandidates.js'
@@ -141,7 +142,7 @@ function tallySkips (skips = []) {
 /**
  * @param {import('./types.js').GrabTarget} target
  * @param {import('../types.js').SeasonalSettings} settings
- * @param {{ manual?: boolean, debug?: boolean }} opts
+ * @param {{ manual?: boolean, debug?: boolean, thorough?: boolean, confirmNyaaExists?: (item: any) => Promise<any> }} opts
  * @param {{ matched: number, skipped: number, searched: number, enqueued: number }} stats
  */
 async function processTarget (target, settings, opts, stats) {
@@ -162,7 +163,7 @@ async function processTarget (target, settings, opts, stats) {
 /**
  * @param {import('./types.js').GrabTarget} target
  * @param {import('../types.js').SeasonalSettings} settings
- * @param {{ manual?: boolean, debug?: boolean }} opts
+ * @param {{ manual?: boolean, debug?: boolean, thorough?: boolean, confirmNyaaExists?: (item: any) => Promise<any> }} opts
  * @param {{ matched: number, skipped: number, searched: number, enqueued: number }} stats
  */
 async function processTargetBody (target, settings, opts, stats) {
@@ -497,20 +498,74 @@ async function processTargetBody (target, settings, opts, stats) {
   let activeResult = result
   let activeItem = result.item
   let preparedPayload
+  // A nyaa torrent is delivered only once nyaa confirms it was not deleted (mirrors keep
+  // listing deleted uploads, which can be malware). The gate is never skipped: a caller
+  // without the sweep's shared checker gets one for this target.
+  const confirmExists = opts.confirmNyaaExists || createNyaaExistenceChecker({ request: url => SEASONAL.nyaaExists(url) })
+  const deliveryLedger = {
+    isSeenHash: (/** @type {string} */ h) => opts.manual ? false : seenSet.has(h),
+    isClaimed: () => false
+  }
+  // The whole pool the pick ranked: NZB rows are never attempted by the verified walk, but an
+  // in-band one keeps the oversized tier shut (bandSurvivesOutsideWalk).
+  let deliveryPool = pass.items || cascade.items || []
+  let walkInitial = result
+  // An NZB is a Usenet post of a nyaa torrent's files, so it passes the same deletion check
+  // on the listing it was posted from. A deleted one is refused with its whole listing and
+  // the pick moves on (a torrent re-pick then takes the verified walk below); one nyaa cannot
+  // vouch for right now waits for the next poll.
+  if (activeItem.kind === 'nzb') {
+    const screened = await screenNzbDelivery({
+      items: deliveryPool, target: activeTarget, settings, initialResult: result, ledger: deliveryLedger, confirmExists
+    })
+    const screenAttempts = screened.attempts.map(attempt => ({
+      title: attempt.result?.item?.title,
+      decision: attempt.decision,
+      reason: attempt.reason,
+      source: attempt.existence?.url || null
+    }))
+    if (dbg) dbg.nzbExistenceAttempts = screenAttempts
+    if (!screened.ok) {
+      stats.skipped++
+      const failureReason = screened.reason === 'existence_unconfirmed' ? 'nyaa_existence_unconfirmed' : 'nyaa_deleted'
+      await SEASONAL.upsertGrab({
+        anilistId: activeTarget.anilistId,
+        episode: activeTarget.nextEpisode,
+        status: 'failed',
+        reason: failureReason,
+        detail: { cause: screened.reason, attempts: screenAttempts },
+        title: activeItem.title,
+        hash: activeItem.infoHash,
+        displayTitle: activeTarget.displayTitle,
+        cover: activeTarget.cover,
+        updatedAt: Date.now()
+      })
+      if (dbg) {
+        dbg.outcome = failureReason
+        dbg.reason = failureReason
+        dbg.pickedTitle = activeItem.title
+        dbg.pickedHash = activeItem.infoHash
+        activeDebugTargets?.push(dbg)
+      }
+      return
+    }
+    activeResult = screened.result
+    activeItem = screened.result.item
+    deliveryPool = screened.items
+    walkInitial = screened.result
+  }
   // NZB delivery is owned by the external Usenet downloader. Torrent candidates must
   // prove the requested episode before staging; failed hashes are excluded only here.
   if (activeItem.kind !== 'nzb') {
     const verified = await selectVerifiedRelease({
-      // The whole pool the pick ranked: NZB rows are never attempted here, but an in-band
-      // one keeps the oversized tier shut (bandSurvivesOutsideWalk).
-      items: pass.items || cascade.items || [],
+      items: deliveryPool,
       target: activeTarget,
       settings,
-      initialResult: result,
-      ledger: {
-        isSeenHash: h => opts.manual ? false : seenSet.has(h),
-        isClaimed: () => false
-      },
+      initialResult: walkInitial,
+      // The full-pool pick: after the NZB screen, walkInitial is a narrowed re-pick.
+      fullPoolResult: result,
+      ledger: deliveryLedger,
+      confirmExists,
       inspectCandidate: async (item, pick) => {
         const hydrated = item.seeders == null ? await hydrateSeeders(item) : item
         if (hydrated.seeders != null && aliveRank(hydrated) === 0) {
@@ -685,6 +740,8 @@ async function runSweep ({ manual = false, anilistId, episode, debug: debugMode 
 
   /** @type {{ matched: number, skipped: number, searched: number, enqueued: number }} */
   const stats = { matched: 0, skipped: 0, searched: 0, enqueued: 0 }
+  // Deletion safety: one existence check per nyaa torrent per sweep, shared by every target.
+  const confirmNyaaExists = createNyaaExistenceChecker({ request: url => SEASONAL.nyaaExists(url) })
 
   try {
     await ensureRelations()
@@ -740,7 +797,7 @@ async function runSweep ({ manual = false, anilistId, episode, debug: debugMode 
     for (let i = 0; i < targets.length; i++) {
       // Space out show searches on automatic polls so cascades don't back-to-back hammer APIs.
       if (!manual && i > 0) await sleep(SEARCH_GAP_MS)
-      await processTarget(targets[i], settings, { manual, debug: debugMode, thorough }, stats)
+      await processTarget(targets[i], settings, { manual, debug: debugMode, thorough, confirmNyaaExists }, stats)
     }
 
     await refreshGrabQueue()
