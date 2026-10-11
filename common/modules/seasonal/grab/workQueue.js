@@ -11,6 +11,7 @@ import {
   absoluteFromMappings,
   extrasParentMedia,
   mappedEpisodeFromMappings,
+  ownEpisodeRenumbering,
   pickEpisodeRules,
   priorPartOffset,
   resolveAbsoluteEpisodeForTarget,
@@ -226,7 +227,7 @@ export async function buildGrabWorkQueue (opts = {}) {
     const oversizeIdentity = oversizeIdentityFromMedia(media, mappings, collidedAliasKeysById.get(Number(media.id)))
 
     for (const nextEpisode of episodes) {
-      const mappedEpisode = mappedEpisodeFromMappings(mappings, nextEpisode)
+      const mappedEpisode = ownEpisodeRenumbering(mappedEpisodeFromMappings(mappings, nextEpisode), nextEpisode, media)
       const mediaTitles = [
         media.title?.romaji,
         media.title?.english,
@@ -238,7 +239,7 @@ export async function buildGrabWorkQueue (opts = {}) {
         resolveMedia,
         titles: mediaTitles
       })
-      const absoluteEpisode = resolveAbsoluteEpisodeForTarget({
+      const absoluteEpisode = ownEpisodeRenumbering(resolveAbsoluteEpisodeForTarget({
         mappings,
         episode: nextEpisode,
         titles: mediaTitles,
@@ -249,14 +250,14 @@ export async function buildGrabWorkQueue (opts = {}) {
         // The same hint the target will carry, so the offset and the season gate that
         // consumes it cannot disagree about which season this is.
         seasonHint: epSeasonHint ?? seasonHint
-      })
+      }), nextEpisode, media)
       const tvSlotEpisode = resolveTvSlotEpisodeForTarget({
         titles: mediaTitles,
         format: media.format,
         episodes: media.episodes
       })
       const absoluteEpisodePrior = nextEpisode > 1
-        ? absoluteFromMappings(mappings, nextEpisode - 1)
+        ? ownEpisodeRenumbering(absoluteFromMappings(mappings, nextEpisode - 1), nextEpisode - 1, media)
         : null
       const anidbAid = mappings?.mappings?.anidb_id != null ? Number(mappings.mappings.anidb_id) : undefined
       const anidbEid = anidbEidFromMappings(mappings, nextEpisode) ?? undefined

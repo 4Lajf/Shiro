@@ -460,12 +460,22 @@ for (const qualifier of ['II', 'Root A', '√A']) {
     // `Root` names this installment and no related entry carries it: an unshared
     // literal subtitle is the season fact even without a source binding.
     assert.equal(verifyOwn(null).verdict, 'verified', 'unshared literal installment subtitle is a season fact')
-    assert.notEqual(verifyOwn(null, ownManifest, { ...ownTarget, relatedTitles: [...ownTarget.relatedTitles,
-      { id: 3, nodeType: 'ANIME', relationType: 'SEQUEL', format: 'TV', titles: ['Arbor Forest Root B'] }] }).verdict,
-    'verified', 'a subtitle word shared with a sibling installment is not a season fact')
+    const withSibling = (titles) => ({ ...ownTarget, relatedTitles: [...ownTarget.relatedTitles,
+      { id: 3, nodeType: 'ANIME', relationType: 'SEQUEL', format: 'TV', titles }] })
+    // A sibling with its own subtitle cannot own the full name; one sharing it, season words
+    // aside, leaves the season open.
+    assert.equal(verifyOwn(null, ownManifest, withSibling(['Arbor Forest Root B'])).verdict, 'verified',
+      'a sibling with its own subtitle does not share this name')
+    assert.notEqual(verifyOwn(null, ownManifest, withSibling(['Arbor Forest Root A 2nd Season'])).verdict,
+      'verified', 'a sibling sharing the seasonless name leaves the season open')
     assert.notEqual(verifyOwn(null, ownManifest, { ...ownTarget, relatedTitles: [] }).verdict, 'verified',
       'without a relation graph an unshared subtitle proves nothing')
-  } else assert.notEqual(verifyOwn(null).verdict, 'verified', 'literal qualifier without source is not a broadcast season fact')
+  } else if (qualifier === 'II') {
+    assert.notEqual(verifyOwn(null).verdict, 'verified', 'a season numeral leaves the prequel\'s bare name, which it shares')
+  } else {
+    // `Arbor Forest √A` is a name no related entry carries, season words aside.
+    assert.equal(verifyOwn(null).verdict, 'verified', 'an unshared literal title owns its installment')
+  }
   assert.equal(verifyOwn({ ...sourceReference, json: JSON.stringify({ info_hash: hash, anidb_aid: 43 }) }).verdict, 'contradicted')
   assert.notEqual(verifyOwn(sourceReference, { ...ownManifest, files: [{ ...ownManifest.files[0], path: `Arbor Forest - 01.mkv` }] }).verdict, 'verified', 'bare parent file cannot borrow the package source identity')
   assert.notEqual(verifyOwn(sourceReference, { ...ownManifest, files: [{ ...ownManifest.files[0], path: `${title} S01E01.mkv` }] }).verdict, 'verified', 'explicit wrong season remains a veto')
@@ -1019,12 +1029,19 @@ console.log('selected extra versus related-series regressions passed')
     'unknown episode count cannot settle the numbering')
   for (const [label, relatedTitles] of [
     ['subtitle words shared with a side story', [...septem.relatedTitles, { id: 500, relationType: 'SIDE_STORY', format: 'ONA', titles: ['Septem Peccata: Divina Ira Minor'] }]],
-    ['subtitle shared by a film', [...septem.relatedTitles, { id: 501, relationType: 'ALTERNATIVE', format: 'MOVIE', titles: ['Divina Ira'] }]],
-    ['no relation graph', []]
+    ['subtitle shared by a film', [...septem.relatedTitles, { id: 501, relationType: 'ALTERNATIVE', format: 'MOVIE', titles: ['Divina Ira'] }]]
   ]) {
-    assert.ok(one('[Grp] Septem Peccata - Divina Ira - 01 [1080p].mkv', { ...septem, relatedTitles })
-      .uncertainties.includes('unproven_missing_release_season'), label)
+    // The subtitle is no longer a season fact, but no related entry is named
+    // `Septem Peccata: Divina Ira`, so the full name still owns its season.
+    const result = one('[Grp] Septem Peccata - Divina Ira - 01 [1080p].mkv', { ...septem, relatedTitles })
+    assert.ok(!result.evidence.includes('distinctive_installment_alias'), label)
+    assert.equal(result.verdict, 'verified', label)
   }
+  assert.ok(one('[Grp] Septem Peccata - Divina Ira - 01 [1080p].mkv', { ...septem, relatedTitles: [] })
+    .uncertainties.includes('unproven_missing_release_season'), 'no relation graph')
+  assert.ok(one('[Grp] Septem Peccata - Divina Ira - 01 [1080p].mkv', { ...septem, relatedTitles: [...septem.relatedTitles,
+    { id: 502, relationType: 'SEQUEL', format: 'TV', titles: ['Septem Peccata: Divina Ira Season 2'] }] })
+    .uncertainties.includes('unproven_missing_release_season'), 'a sequel season of the same name')
   // The OVA of the same installment keeps its own extra gates.
   assert.notEqual(one('[Grp] Septem Peccata - Divina Ira - 01 [1080p].mkv', { ...septem, format: 'OVA', episodes: 1 }).verdict, 'verified', 'OVA target')
   // TV arc that shares its exact alias with a film (`Mugen Ressha-hen` TV vs movie).

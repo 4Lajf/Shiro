@@ -52,9 +52,9 @@ function bindNativeIdentity (originalTarget, resolvedTarget = originalTarget) {
   return target
 }
 
-export const BENCHMARK_VERIFIER_VERSION = 'strict-title-v21'
+export const BENCHMARK_VERIFIER_VERSION = 'strict-title-v22'
 /** Proof derived from the immutable `info` dictionary and its actual file list. */
-export const BENCHMARK_FILE_VERIFIER_VERSION = 'strict-file-v28'
+export const BENCHMARK_FILE_VERIFIER_VERSION = 'strict-file-v29'
 /** Raw `.torrent` evidence is retained so reports can re-derive the saved file manifest. */
 export const BENCHMARK_TORRENT_EVIDENCE_VERSION = 'torrent-evidence-v1'
 
@@ -1246,7 +1246,8 @@ function statedFileEpisodes (title) {
 }
 
 function statedEpisode (title, target) {
-  const line = String(title || '').replace(/_/g, ' ')
+  // A bracketed CRC32 (`[E6EB9AA8]`) is a checksum, never an `E6` episode label.
+  const line = String(title || '').replace(/_/g, ' ').replace(/[[(][0-9A-Fa-f]{8}[\])]/g, ' ')
   // A complete literal work name followed by "- 05 - Episode Title 1" states
   // episode five. This is a contradiction check even without a native catalog
   // reference: the subtitle's last digit cannot certify episode one instead.
@@ -1276,6 +1277,37 @@ function statedEpisode (title, target) {
   // become episode evidence. This rule is deliberately unavailable for tracker headlines.
   const terminal = numberedFileClaim(line, target)
   return terminal && target && titleEvidence(terminal.title, target) ? terminal.episode : null
+}
+
+/**
+ * A line that names the target by a primary title and numbers the entry's own episode, but
+ * states no season, settles the season when no other entry can own that name. Synonyms are
+ * excluded because they can name an arc or cour inside the entry, numbered from its own 01;
+ * an absolute alternative could still be a local episode of this run.
+ *
+ * Season words stripped, another entry can own the name when the line's name, the alias it
+ * matched or one of the target's names is also a related entry's name, when the line names
+ * only a head of the target's name that a related entry also starts with (`Saga - 01` for
+ * `Saga: Rain Arc` beside `Saga: Train Arc`), or when the library alias ledger records a
+ * collision. Missing relation data proves nothing for a later season, whose earlier seasons
+ * usually carry the same name.
+ */
+function seasonSettledByUnsharedName (title, target, evidence, episode, wantedSeason) {
+  if (!evidence?.alias || (Number.isFinite(episode) && episode !== Number(target?.nextEpisode))) return false
+  if (!primaryInstallmentTitles(target).some(name => foldAlnum(name) === foldAlnum(evidence.alias))) return false
+  if ((target?.collidedAliasKeys || []).length) return false
+  const related = relatedTitleStrings(target)
+  if (!related.length) return wantedSeason <= 1
+  const stem = (name) => {
+    const normalized = normalizeSeasonOrdinals(String(name || ''))
+    return foldAlnum(stripSeasonWords(normalized).body || normalized)
+  }
+  const relatedStems = related.map(stem).filter(Boolean)
+  const own = [...targetAliases(target).map(alias => alias.title), target?.title, target?.english, evidence.alias]
+    .filter(Boolean).map(stem).filter(Boolean)
+  const head = stem(releaseIdentityHeadline(title))
+  if ([...own, head].some(key => key && relatedStems.includes(key))) return false
+  return !(head && !own.includes(head) && own.some(key => key.startsWith(head)) && relatedStems.some(key => key.startsWith(head)))
 }
 
 function statedSeasonFromXNotation (title) {
@@ -1651,7 +1683,8 @@ export function verifyBenchmarkCandidate (candidate, target, opts = {}) {
     !seasonSpan &&
     !(wantedSeason === 1 && evidence?.kind === 'literal_alias') &&
     !evidence?.sourceBoundInstallment &&
-    !namedInstallment
+    !namedInstallment &&
+    !seasonSettledByUnsharedName(title, target, evidence, episode, wantedSeason)
   ) {
     // A shared raw alias (`Franchise - 01`) does not establish which season owns the
     // bytes. This is especially visible for a Season 2 target whose search aliases still
@@ -2848,7 +2881,9 @@ export function verifyBenchmarkTorrentManifest (candidate, target, manifest, opt
   const manifestVerification = manifestName
     ? verifyBenchmarkCandidate({ title: manifestName, isPack: true, infoHash: manifestInfoHash || undefined }, target, verificationOptions)
     : null
-  const manifestWorkContext = manifestName && !packageProof.contexts.has(manifestName)
+  // A single-file torrent's name is that file's name, not a folder naming a work.
+  const manifestWorkContext = manifestName && !packageProof.contexts.has(manifestName) &&
+    !(files.length === 1 && files[0].path === manifestName)
     ? unrelatedWorkContextIdentity(manifestName, target, { neutralContextKeys })
     : null
   const videoFileCount = files.filter((file) => isVideoFilePath(file.path)).length

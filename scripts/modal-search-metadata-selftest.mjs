@@ -38,6 +38,7 @@ const context = {
   extrasParentMedia: () => null,
   pickEpisodeRules: () => ({}),
   mappedEpisodeFromMappings: () => undefined,
+  ownEpisodeRenumbering: number => number ?? null,
   priorPartOffset: () => ({}),
   resolveAbsoluteEpisodeForTarget: () => undefined,
   resolveExtrasParentSeasonHint: () => undefined,
