@@ -166,7 +166,7 @@ const root = path.resolve(here, '..')
 // has useful diagnostic rows, but it did not execute the production AutoGrab cascade and it
 // cannot substantiate a claim about what the app would actually enqueue.
 const BENCHMARK_SCOPE = 'episode_one_catalog_stress_replay_v1'
-const TARGET_BUILDER_VERSION = 'audit-target-v21'
+const TARGET_BUILDER_VERSION = 'audit-target-v22'
 // v10: alias-ownership evidence (`aliasOwners`); a v9 block with `collidedAliasKeys` fails as
 // target_evidence_version_invalid, not as an owners mismatch. v11: owners of a mixed-script
 // title's Latin projection. v12: serial owner rows carry their numbering `reach` / `chain`.
@@ -4288,7 +4288,7 @@ function replayTargetEvidence (target, libraryEntry = null, {
       extrasParentSeasonHint,
       anidbAid: nullableFiniteNumber(mappings?.mappings?.anidb_id),
       anidbEid: nullableFiniteNumber(mappingEpisode(mappings, episode)?.anidbEid ?? mappingEpisode(mappings, episode)?.anidb_eid),
-      ...(({ episodeAirDate, startAirDate, sceneNumbering }) => ({ episodeAirDate, startAirDate, sceneNumbering }))(targetCalendarFacts(media, mappings, episode)),
+      ...(({ episodeAirDate, followingAirDate, startAirDate, sceneNumbering }) => ({ episodeAirDate, followingAirDate, startAirDate, sceneNumbering }))(targetCalendarFacts(media, mappings, episode)),
       duration: nullablePositiveNumber(media.duration),
       airing: expectedAiring,
       airingEvaluatedAt: runtimeAiringAt,
@@ -4356,8 +4356,10 @@ function replayTargetEvidence (target, libraryEntry = null, {
       if (!sameNumber(field)) add('episode', `target_${field}_mismatch`)
     }
     if (!sameArray('allowedEpisodes')) add('episode', 'target_allowedEpisodes_mismatch')
-    // The calendar facts the verifier checks a publication date against (audit-target-v21).
-    for (const field of ['episodeAirDate', 'startAirDate', 'sceneNumbering']) {
+    // The calendar facts the verifier checks a publication date against (audit-target-v21;
+    // v22: `followingAirDate`, and the scene numbering of a key TVDB files as a special or as the
+    // second half of a merged episode).
+    for (const field of ['episodeAirDate', 'followingAirDate', 'startAirDate', 'sceneNumbering']) {
       if (!sameJson(target?.[field] ?? null, expected[field] ?? null)) add('episode', `target_${field}_mismatch`)
     }
     for (const field of ['episodeNumbering', 'episodeOffset', 'partHint']) {

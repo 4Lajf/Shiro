@@ -5,7 +5,9 @@
 // strict-title-v25 / strict-file-v32 / audit-target-v17 (review round 2),
 // strict-title-v26 / strict-file-v33 / audit-target-v18 (review round 3),
 // strict-title-v27 / strict-file-v34 / audit-target-v19 (review round 4) and
-// strict-title-v28 / strict-file-v35 / audit-target-v20 (review round 5);
+// strict-title-v28 / strict-file-v35 / audit-target-v20 (review round 5),
+// strict-title-v29 / strict-file-v36 / audit-target-v21 (review round 6) and
+// strict-title-v30 / strict-file-v37 / audit-target-v22 (review round 7);
 // see aliasOwnership.selftest.mjs). Each accepting rule is paired with the negative
 // it must keep refusing.
 //   node --import ./scripts/shiru-node-hooks.mjs --experimental-default-type=module common/modules/seasonal/grab/identityAudit.selftest.mjs
@@ -14,9 +16,9 @@ import { verifyBenchmarkCandidate, verifyBenchmarkTorrentManifest, BENCHMARK_VER
 import { seasonalManifestDeliverySelection } from './deliveryPlan.js'
 import { allowedSearchEpisodes, episodeRowAirDate, ownEpisodeRenumbering, resolveSeasonHint, sceneNumberingFromMappings } from './episodeMapping.js'
 
-assert.equal(BENCHMARK_VERIFIER_VERSION, 'strict-title-v29')
-assert.equal(BENCHMARK_FILE_VERIFIER_VERSION, 'strict-file-v36')
-assert.equal(BENCHMARK_TARGET_BUILDER_VERSION, 'audit-target-v21')
+assert.equal(BENCHMARK_VERIFIER_VERSION, 'strict-title-v30')
+assert.equal(BENCHMARK_FILE_VERIFIER_VERSION, 'strict-file-v37')
+assert.equal(BENCHMARK_TARGET_BUILDER_VERSION, 'audit-target-v22')
 
 const hash = '0123456789abcdef0123456789abcdef01234567'
 const tv = { anilistId: 1, rawSearchTitles: ['Example Saga'], titles: ['Example Saga'], format: 'TV',
@@ -175,12 +177,17 @@ const manifestProof = (title, target, manifest) => verifyBenchmarkTorrentManifes
 }
 
 // TVDB numbering behind AniList's (an `Episode 0` AniList counts): key 12 is `S01E11`, and TVDB's
-// `- 12` is AniList's episode 13. `S01E12` names episode 13; a bare `- 12` is unproven unless it
-// was published before episode 13 aired.
+// `- 12` is AniList's episode 13. A bare `- 12` is unproven unless it was published before episode
+// 13 aired; so is `S01E12` (stream rips number by AniList in TVDB's syntax), which names episode 13
+// only once that one had aired by the publication date (round 7).
 {
   const offset = { ...tv, nextEpisode: 12, episodes: 13, latestAired: 13,
-    sceneNumbering: { season: 1, episode: 11, sameNumberKey: 13, sameNumberAirDate: '2016-09-24T15:00:00.000Z', shift: 'special' } }
-  assert.ok(listing('Example.Saga.S01E12.1080p.WEB-DL.AAC2.0.H.264-GRP.mkv', offset).conflicts.includes('wrong_episode'))
+    sceneNumbering: { season: 1, episode: 11, sameNumberKey: 13, sameNumberSeason: 1, sameNumberAirDate: '2016-09-24T15:00:00.000Z', shift: 'special' } }
+  const sxe = 'Example.Saga.S01E12.1080p.WEB-DL.AAC2.0.H.264-GRP.mkv'
+  assert.ok(listing(sxe, offset).uncertainties.includes('unproven_scene_numbering'), 'no date: unproven, not another episode')
+  assert.equal(listing(sxe, offset).verdict, 'ambiguous')
+  assert.ok(verifyBenchmarkCandidate({ title: sxe, pubDate: '2016-09-25T17:00:00.000Z' }, offset).conflicts.includes('wrong_episode'), 'episode 13 had aired')
+  assert.equal(verifyBenchmarkCandidate({ title: sxe, pubDate: '2016-09-18T17:00:00.000Z' }, offset).verdict, 'verified', 'a stream rip before episode 13 aired')
   assert.equal(listing('Example.Saga.S01E11.1080p.WEB-DL.AAC2.0.H.264-GRP.mkv', offset).verdict, 'verified', 'TVDB own number for it')
   assert.ok(listing('[Grp] Example Saga - 12 [720p].mkv', offset).uncertainties.includes('unproven_scene_numbering'))
   assert.equal(verifyBenchmarkCandidate({ title: '[Grp] Example Saga - 12 [720p].mkv', pubDate: '2016-09-18T17:00:00.000Z' }, offset).verdict, 'verified',
@@ -192,8 +199,8 @@ const manifestProof = (title, target, manifest) => verifyBenchmarkTorrentManifes
   // A special AniList counts shifts TVDB's numbering; two keys TVDB merges into one episode shift
   // it as well, but a stream may split them as AniList does: neither numbering proves the episode.
   const rows = (list) => ({ episodes: Object.fromEntries(list.map(([season, episode], i) => [String(i + 1), { seasonNumber: season, episodeNumber: episode }])) })
-  assert.deepEqual(sceneNumberingFromMappings(rows([[0, 1], [1, 1], [1, 2], [1, 3]]), 3), { season: 1, episode: 2, sameNumberKey: 4, sameNumberAirDate: null, shift: 'special' })
-  assert.deepEqual(sceneNumberingFromMappings(rows([[1, 1], [1, 1], [1, 2], [1, 3]]), 3), { season: 1, episode: 2, sameNumberKey: 4, sameNumberAirDate: null, shift: 'merge' })
+  assert.deepEqual(sceneNumberingFromMappings(rows([[0, 1], [1, 1], [1, 2], [1, 3]]), 3), { season: 1, episode: 2, sameNumberKey: 4, sameNumberSeason: 1, sameNumberAirDate: null, shift: 'special' })
+  assert.deepEqual(sceneNumberingFromMappings(rows([[1, 1], [1, 1], [1, 2], [1, 3]]), 3), { season: 1, episode: 2, sameNumberKey: 4, sameNumberSeason: 1, sameNumberAirDate: null, shift: 'merge' })
   assert.equal(sceneNumberingFromMappings(rows([[1, 1], [1, 2], [2, 1], [2, 2]]), 3), null, 'a TVDB season split')
   assert.equal(sceneNumberingFromMappings(rows([[1, 1], [1, 2], [1, 3], [1, 3]]), 3), null, 'a merge after the episode does not shift it')
   const merged = { ...offset, nextEpisode: 5, episodes: 12, latestAired: 12,
@@ -283,4 +290,61 @@ const manifestProof = (title, target, manifest) => verifyBenchmarkTorrentManifes
   assert.equal(listing('[Grp] Hakuouki OVA 2 - 01 [720p].mkv', { ...hakuouki, rawSearchTitles: ['Hakuouki OVA 2'], titles: ['Hakuouki OVA 2'], title: 'Hakuouki OVA 2' }).verdict, 'verified')
 }
 
-console.log('identity audit selftests passed: CRC32, own-count renumbering, single-file context, alias ownership, one-video extras, TVDB season contradiction, calendar, TVDB numbering offset, END mark, closing mark, format sibling, Greek letters, film and numbered heads, earliest air date, franchise format names')
+// ---- review round 7 (strict-title-v30 / strict-file-v37 / audit-target-v22) ----------------------
+// Every key gets the `same number` reading: a prologue TVDB files as a special (`Tales of Zestiria
+// the X` key 1 = S00E02, TVDB's S01E01 = key 2) and the second half of a merged pair (`NEET
+// Kunoichi` keys 1-2 = S01E01, keys 3-4 = S01E02).
+{
+  const rows = (list) => ({ episodes: Object.fromEntries(list.map(([season, episode, airDate], i) => [String(i + 1), { seasonNumber: season, episodeNumber: episode, airDate }])) })
+  const zestiria = rows([[0, 2, '2016-07-03'], [1, 1, '2016-07-10'], [1, 2, '2016-07-17']])
+  assert.deepEqual(sceneNumberingFromMappings(zestiria, 1), { season: 0, episode: 2, sameNumberKey: 2, sameNumberSeason: 1, sameNumberAirDate: '2016-07-09T15:00:00.000Z', shift: 'special' })
+  assert.equal(sceneNumberingFromMappings(rows([[0, 18], [4, 1], [4, 2]]), 1)?.sameNumberSeason, 4, 'TVDB resumes in its own season')
+  assert.equal(sceneNumberingFromMappings(rows([[0, 1], [0, 2], [0, 3]]), 2), null, 'specials only')
+  assert.equal(sceneNumberingFromMappings(rows([[0, 1], [2, 1], [2, 2]]), 1)?.sameNumberKey, 2, 'S00E01 beside S02E01 (`Seitokai no Ichizon Lv.2`)')
+  assert.equal(sceneNumberingFromMappings(rows([[0, 5], [0, 6]]), 1), null, 'no regular key carries its number')
+  const neet = rows([[1, 1, '2025-01-05'], [1, 1, '2025-01-05'], [1, 2, '2025-01-12'], [1, 2, '2025-01-12'], [1, 3, '2025-01-19']])
+  assert.deepEqual(sceneNumberingFromMappings(neet, 2), { season: 1, episode: 1, sameNumberKey: 3, sameNumberSeason: 1, sameNumberAirDate: '2025-01-11T15:00:00.000Z', shift: 'merge' })
+  assert.equal(sceneNumberingFromMappings(neet, 1), null, 'TVDB numbers the first half as AniList does')
+  const prologue = { ...tv, nextEpisode: 1, episodes: 13, latestAired: 13, sceneNumbering: sceneNumberingFromMappings(zestiria, 1) }
+  const line = '[Commie] Example Saga - 01 [16AE06F9].mkv'
+  assert.ok(listing(line, prologue).uncertainties.includes('unproven_scene_numbering'))
+  assert.equal(verifyBenchmarkCandidate({ title: line, pubDate: '2016-07-10T16:00:00.000Z' }, prologue).verdict, 'ambiguous', 'TVDB 01, out after key 2 aired')
+  assert.equal(verifyBenchmarkCandidate({ title: line, pubDate: '2016-07-04T16:00:00.000Z' }, prologue).verdict, 'verified', 'out before key 2 aired')
+  assert.ok(verifyBenchmarkCandidate({ title: 'Example.Saga.S01E01.1080p.WEB.H264-GRP.mkv', pubDate: '2016-07-11T16:00:00.000Z' }, prologue).conflicts.includes('wrong_episode'),
+    'TVDB own S01E01 once key 2 had aired')
+  const half = { ...tv, nextEpisode: 2, episodes: 24, latestAired: 24, sceneNumbering: sceneNumberingFromMappings(neet, 2) }
+  assert.equal(verifyBenchmarkCandidate({ title: '[SubsPlease] Example Saga - 02 (1080p) [60451D13].mkv', pubDate: '2025-01-12T16:00:00.000Z' }, half).verdict, 'ambiguous')
+  assert.equal(verifyBenchmarkCandidate({ title: '[SubsPlease] Example Saga - 02 (1080p) [60451D13].mkv', pubDate: '2025-01-05T16:00:00.000Z' }, half).verdict, 'verified')
+  assert.notEqual(verifyBenchmarkCandidate({ title: 'Example.Saga.S01E02.1080p.WEB.H264-GRP.mkv', pubDate: '2025-01-12T16:00:00.000Z' }, half).verdict, 'verified', 'merge: no syntax proves it')
+}
+
+// An episode streamed before the premiere AniList records is out when it aired: the entry's
+// startDate refuses only what came before both.
+{
+  const advance = { ...tv, nextEpisode: 1, startAirDate: '2024-07-05T15:00:00.000Z', episodeAirDate: '2024-06-28T15:00:00.000Z' }
+  const line = '[Grp] Example Saga - 01 [1080p].mkv'
+  assert.equal(verifyBenchmarkCandidate({ title: line, pubDate: '2024-06-29T12:00:00.000Z' }, advance).verdict, 'verified')
+  assert.ok(verifyBenchmarkCandidate({ title: line, pubDate: '2024-06-01T12:00:00.000Z' }, advance).conflicts.includes('released_before_target_aired'))
+  assert.equal(verifyBenchmarkCandidate({ title: line, pubDate: '2024-06-29T12:00:00.000Z' }, { ...advance, episodeAirDate: undefined, airedAt: Date.parse('2024-06-28T15:00:00Z') }).verdict, 'verified',
+    'the AniList broadcast instant counts too')
+}
+
+// A number stated in the days right after the following episode came out, a month or more after
+// the target (OVAs): the group's numbering may be one behind (`Kiss x Sis OVA - 06` two days after
+// AniDB's seventh OVA). Weekly episodes are never in question.
+{
+  const ova = { ...tv, format: 'OVA', nextEpisode: 6, episodes: 12, latestAired: 12, episodeAirDate: '2011-06-21T15:00:00.000Z', followingAirDate: '2011-11-29T15:00:00.000Z' }
+  const line = '[Grp] Example Saga OVA - 06 [DVD 848x480 x264 AAC][B64CFD74].mkv'
+  const at = (pubDate, target = ova) => verifyBenchmarkCandidate({ title: line, pubDate }, target)
+  assert.ok(at('2011-12-02T11:16:00.000Z').uncertainties.includes('unproven_release_window'))
+  assert.equal(at('2011-07-02T11:16:00.000Z').verdict, 'verified', 'out before the next OVA')
+  assert.equal(at('2013-01-02T11:16:00.000Z').verdict, 'verified', 'a later backlog release')
+  assert.equal(at(undefined).verdict, 'verified')
+  const weekly = { ...ova, followingAirDate: '2011-06-28T15:00:00.000Z' }
+  assert.equal(at('2011-06-30T11:16:00.000Z', weekly).verdict, 'verified', 'a late release of a weekly extra')
+  assert.equal(verifyBenchmarkCandidate({ title: '[Grp] Example Saga - 06 [720p].mkv', pubDate: '2011-12-02T11:16:00.000Z' }, { ...ova, format: 'TV' }).verdict, 'verified', 'a delayed series episode')
+  assert.equal(verifyBenchmarkCandidate({ title: '[Grp] Example Saga OVA - 01 [DVD].mkv', pubDate: '2011-12-02T11:16:00.000Z' }, { ...ova, nextEpisode: 1 }).verdict, 'verified',
+    'a first episode premiered ahead of the rest')
+}
+
+console.log('identity audit selftests passed: CRC32, own-count renumbering, single-file context, alias ownership, one-video extras, TVDB season contradiction, calendar, TVDB numbering offset, END mark, closing mark, format sibling, Greek letters, film and numbered heads, earliest air date, franchise format names, same-number readings for every key, advance streams, release window')

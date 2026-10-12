@@ -20,6 +20,9 @@
 //   checks a release's publication date against, read again from the frozen ani.zip mapping and
 //   media evidence (`targetCalendarFacts`), and drops a first part's absolute past its own count
 //   (`ownEpisodeRenumbering`, applied again above).
+// - v22 adds `followingAirDate` (when the next key aired) and reads `sceneNumbering` for every
+//   key (one TVDB files as a special, the second half of a merged episode), again from the frozen
+//   ani.zip mapping (`targetCalendarFacts`).
 // - `allowedEpisodes` follows from the episode facts above.
 //
 // Everything else the verifier and picker read (titles, relations, season and part hints, the
@@ -54,10 +57,11 @@ export function upgradeTargetSnapshot (snapshot, { builderVersion, aliasOwnershi
   target.absoluteEpisodePrior = episode > 1 ? ownEpisodeRenumbering(target.absoluteEpisodePrior, episode - 1, media) : null
   delete target.collidedAliasKeys
   target.aliasOwners = aliasOwnersFor(target.anilistId, target.rawSearchTitles || target.titles || [], aliasOwnership)
-  if (to >= 21 && from < 21) {
+  if (to >= 21 && from < 22) {
     if (typeof targetCalendarFacts !== 'function') throw new Error('target_snapshot_upgrade_calendar_missing')
     const calendar = targetCalendarFacts(media, snapshot.targetEvidence?.aniZipMapping ?? null, episode)
     target.episodeAirDate = calendar.episodeAirDate ?? null
+    if (to >= 22) target.followingAirDate = calendar.followingAirDate ?? null
     target.startAirDate = calendar.startAirDate ?? null
     target.sceneNumbering = calendar.sceneNumbering ?? null
   }

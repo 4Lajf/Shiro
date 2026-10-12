@@ -233,7 +233,7 @@ export async function buildGrabWorkQueue (opts = {}) {
         titles: mediaTitles
       })
       // The modal search derives the same facts with the same helper (torrentSearch.js).
-      const { seasonHint: epSeasonHint, absoluteEpisode, mappedEpisode, absoluteEpisodePrior, episodeAirDate, startAirDate, sceneNumbering } = targetEpisodeFacts(media, mappings, nextEpisode, {
+      const { seasonHint: epSeasonHint, absoluteEpisode, mappedEpisode, absoluteEpisodePrior, episodeAirDate, followingAirDate, startAirDate, sceneNumbering } = targetEpisodeFacts(media, mappings, nextEpisode, {
         titles: mediaTitles,
         priorPartEpisodes,
         priorChainComplete,
@@ -296,6 +296,9 @@ export async function buildGrabWorkQueue (opts = {}) {
         // When this episode aired (ani.zip) and when the entry premiered (AniList): a release
         // published clearly before either cannot be it (`benchmarkVerifier`).
         episodeAirDate: episodeAirDate ?? undefined,
+        // When the episode after it aired: a number stated in the days right after a long gap
+        // may be the group's name for that newer episode (`benchmarkVerifier`).
+        followingAirDate: followingAirDate ?? undefined,
         startAirDate: startAirDate ?? undefined,
         // TVDB's numbering of this episode when it runs behind AniList's (an `Episode 0`
         // AniList counts): `- 12` may then be TVDB's name for the next episode.

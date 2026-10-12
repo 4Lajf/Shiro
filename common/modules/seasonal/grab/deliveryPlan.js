@@ -196,7 +196,7 @@ const runtimeProofInstant = (value) => {
 
 /**
  * The target's calendar facts for the runtime-proof snapshot (`airedAt`, `episodeAirDate`,
- * `startAirDate`, `sceneNumbering`): the worker's file oracle checks the release's publication date and TVDB
+ * `followingAirDate`, `startAirDate`, `sceneNumbering`): the worker's file oracle checks the release's publication date and TVDB
  * numbering against them as the renderer's did. Idempotent.
  */
 function runtimeProofCalendar (target) {
@@ -204,17 +204,20 @@ function runtimeProofCalendar (target) {
   // AniList's broadcast instant for the episode (epoch ms), read before the ani.zip date.
   const airedAt = runtimeProofNumber(target?.airedAt, 1)
   if (Number.isFinite(airedAt) && airedAt < 1e14) out.airedAt = airedAt
-  for (const key of ['episodeAirDate', 'startAirDate']) {
+  for (const key of ['episodeAirDate', 'followingAirDate', 'startAirDate']) {
     const instant = runtimeProofInstant(target?.[key])
     if (instant) out[key] = instant
   }
   const scene = target?.sceneNumbering
-  const season = runtimeProofNumber(scene?.season, 1)
+  // Season 0: a key TVDB files as a special, whose AniList number TVDB gives a later key.
+  const season = runtimeProofNumber(scene?.season, 0)
   const episode = runtimeProofNumber(scene?.episode, 1)
   if (Number.isInteger(season) && season <= 100 && Number.isInteger(episode) && episode <= 100000) {
     const key = runtimeProofNumber(scene?.sameNumberKey, 1)
+    const sameSeason = runtimeProofNumber(scene?.sameNumberSeason, 1)
     out.sceneNumbering = { season, episode,
       sameNumberKey: Number.isInteger(key) && key <= 100000 ? key : null,
+      sameNumberSeason: Number.isInteger(sameSeason) && sameSeason <= 100 ? sameSeason : null,
       sameNumberAirDate: runtimeProofInstant(scene?.sameNumberAirDate),
       // An unknown shift reads as a merge, where neither numbering alone proves the episode.
       shift: scene?.shift === 'special' ? 'special' : 'merge' }

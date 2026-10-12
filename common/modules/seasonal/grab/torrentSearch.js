@@ -224,6 +224,7 @@ export async function searchNyaaTorrentResults (options) {
     anidbEid: anidbEidFromMappings(mappings, episode) ?? undefined,
     // The same calendar facts the queue carries (`targetEpisodeFacts`).
     episodeAirDate: facts.episodeAirDate ?? undefined,
+    followingAirDate: facts.followingAirDate ?? undefined,
     startAirDate: facts.startAirDate ?? undefined,
     sceneNumbering: facts.sceneNumbering ?? undefined,
     nativeTitles: nativeTitlesFor(media, mappings),

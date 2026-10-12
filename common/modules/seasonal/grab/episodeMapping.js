@@ -703,21 +703,24 @@ export function mediaStartAirDate (media) {
  * episode TVDB files as a special (a prologue `Episode 0`, an intermission): ani.zip then maps
  * AniList episode k to `S01E(k-1)` (`Tales of Zestiria the X`, `High School DxD HERO`, `Fate/stay
  * night: Unlimited Blade Works`), and a group numbering by TVDB calls AniList's episode 12 `- 11`
- * and its episode 13 `- 12`.
+ * and its episode 13 `- 12`. The prologue itself is TVDB's special, and TVDB's `- 01` is
+ * AniList's episode 2.
  *
- * Two shifts count. `special`: an earlier regular key TVDB files as a special (season 0); TVDB's
- * season syntax then numbers by TVDB. `merge`: two earlier keys sharing one TVDB episode (a
- * prologue AniDB dates a week before the premiere, a double premiere TVDB lumps together: `Kita
- * e. Diamond Dust Drops`, `Blue Period`); there the streams may split the episode as AniList does
- * (`S01E05` from a stream rip of `Blue Period` can be AniList's 5) or number as TVDB does, so
- * neither reading of a number proves the episode by itself. A TVDB season split (keys 13-24 as
- * `S02E01-12`) is no shift.
+ * Two shifts count. `special`: a regular key up to this one (this one included) TVDB files as a
+ * special (season 0); TVDB's season syntax then numbers by TVDB. `merge`: two keys up to this one
+ * (this one included) sharing one TVDB episode (a prologue AniDB dates a week before the
+ * premiere, a double premiere TVDB lumps together: `Kita e. Diamond Dust Drops`, `Blue Period`,
+ * every half-episode pair of `NEET Kunoichi`); there the streams may split the episode as AniList
+ * does (`S01E05` from a stream rip of `Blue Period` can be AniList's 5) or number as TVDB does,
+ * so neither reading of a number proves the episode by itself. A TVDB season split (keys 13-24
+ * as `S02E01-12`) is no shift.
  *
  * @param {any} mappings ani.zip mappings
  * @param {number} episode the AniList (ani.zip key) episode
- * @returns {{ season: number, episode: number, sameNumberKey: number | null, sameNumberAirDate: string | null, shift: 'special' | 'merge' } | null}
- *   `season` / `episode`: the TVDB numbering of this key; `sameNumberKey`: the later key TVDB
- *   numbers as this key's AniList number (`- 12` read by TVDB), with its air date.
+ * @returns {{ season: number, episode: number, sameNumberKey: number | null, sameNumberSeason: number | null, sameNumberAirDate: string | null, shift: 'special' | 'merge' } | null}
+ *   `season` / `episode`: the TVDB numbering of this key (season 0 for a key TVDB files as a
+ *   special); `sameNumberKey`: the later regular key TVDB numbers as this key's AniList number
+ *   (`- 12` read by TVDB), with its TVDB season and its air date.
  */
 export function sceneNumberingFromMappings (mappings, episode) {
   const rows = mappings?.episodes
@@ -726,32 +729,52 @@ export function sceneNumberingFromMappings (mappings, episode) {
   const row = rows[k] ?? rows[String(k)]
   const season = Number(row?.seasonNumber)
   const number = Number(row?.episodeNumber)
-  if (!Number.isInteger(season) || season < 1 || !Number.isInteger(number) || number < 1 || number >= k) return null
+  if (!Number.isInteger(season) || season < 0 || !Number.isInteger(number) || number < 1) return null
+  // A regular season's number at the key is AniList's own; past it, a continuing count (a later
+  // part), not a shift. A special's number is never a regular episode's (`S00E01` beside `S01E01`).
+  if (season >= 1 && number >= k) return null
   const regular = Object.entries(rows).filter(([key]) => /^\d+$/.test(key))
     .map(([key, value]) => ({ key: Number(key), season: Number(value?.seasonNumber), episode: Number(value?.episodeNumber), row: value }))
-  const earlier = regular.filter((r) => r.key < k)
-  const special = earlier.some((r) => r.season === 0)
-  const merge = !special && earlier.some((r) => r.season >= 1 && earlier.some((o) => o.key !== r.key && o.season === r.season && o.episode === r.episode))
+  const upTo = regular.filter((r) => r.key <= k)
+  const special = upTo.some((r) => r.season === 0)
+  const merge = !special && upTo.some((r) => r.season >= 1 && upTo.some((o) => o.key !== r.key && o.season === r.season && o.episode === r.episode))
   if (!special && !merge) return null
-  const same = regular.filter((r) => r.key > k && r.season === season && r.episode === k).sort((a, b) => a.key - b.key)[0]
-  return { season, episode: number, sameNumberKey: same ? same.key : null, sameNumberAirDate: same ? episodeRowAirDate(same.row) : null, shift: special ? 'special' : 'merge' }
+  const later = regular.filter((r) => r.key > k && Number.isInteger(r.season) && r.season >= 1).sort((a, b) => a.key - b.key)
+  // The TVDB season a later key would carry this key's number in: this key's own, or for a key
+  // TVDB files as a special, the season its regular episodes resume in.
+  const laterSeason = season >= 1 ? season : later[0]?.season
+  const same = later.find((r) => r.season === laterSeason && r.episode === k)
+  // A key TVDB files as a special matters only where a later key carries its number.
+  if (season === 0 && !same) return null
+  return {
+    season,
+    episode: number,
+    sameNumberKey: same ? same.key : null,
+    sameNumberSeason: same ? same.season : null,
+    sameNumberAirDate: same ? episodeRowAirDate(same.row) : null,
+    shift: special ? 'special' : 'merge'
+  }
 }
 
 /**
  * The calendar facts a target carries for `episode` of `media`: when that episode aired
- * (ani.zip), when the entry premiered (AniList), and its TVDB numbering when that runs behind
- * AniList's (`sceneNumberingFromMappings`). A release published clearly before the episode
- * aired cannot be it; one published before the entry premiered cannot be the entry.
+ * (ani.zip), when the episode after it aired (`followingAirDate`), when the entry premiered
+ * (AniList), and its TVDB numbering when that runs behind AniList's
+ * (`sceneNumberingFromMappings`). A release published clearly before the episode aired cannot
+ * be it; one published before the entry premiered cannot be the entry.
  *
  * @param {any} media
  * @param {any} mappings
  * @param {number} episode
- * @returns {{ episodeAirDate: string | null, startAirDate: string | null, sceneNumbering: ReturnType<typeof sceneNumberingFromMappings> }}
+ * @returns {{ episodeAirDate: string | null, followingAirDate: string | null, startAirDate: string | null, sceneNumbering: ReturnType<typeof sceneNumberingFromMappings> }}
  */
 export function targetCalendarFacts (media, mappings, episode) {
-  const row = mappings?.episodes?.[episode] ?? mappings?.episodes?.[String(episode)]
+  const at = (key) => mappings?.episodes?.[key] ?? mappings?.episodes?.[String(key)]
+  const row = at(episode)
+  const next = Number.isInteger(Number(episode)) ? at(Number(episode) + 1) : null
   return {
     episodeAirDate: row ? episodeRowAirDate(row) : null,
+    followingAirDate: next ? episodeRowAirDate(next) : null,
     startAirDate: mediaStartAirDate(media),
     sceneNumbering: sceneNumberingFromMappings(mappings, episode)
   }

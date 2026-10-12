@@ -45,9 +45,9 @@ function bindNativeIdentity (originalTarget, resolvedTarget = originalTarget) {
   return target
 }
 
-export const BENCHMARK_VERIFIER_VERSION = 'strict-title-v29'
+export const BENCHMARK_VERIFIER_VERSION = 'strict-title-v30'
 /** Proof derived from the immutable `info` dictionary and its actual file list. */
-export const BENCHMARK_FILE_VERIFIER_VERSION = 'strict-file-v36'
+export const BENCHMARK_FILE_VERIFIER_VERSION = 'strict-file-v37'
 /**
  * The benchmark target builder (`buildTarget` in the probe, its replay in the report) whose
  * snapshots this verifier reads. A snapshot from another builder carries other evidence
@@ -55,7 +55,7 @@ export const BENCHMARK_FILE_VERIFIER_VERSION = 'strict-file-v36'
  * `ownEpisodeRenumbering`, owner rows without their numbering `reach` / `chain`), so
  * measurement replays refuse it instead of verifying against it.
  */
-export const BENCHMARK_TARGET_BUILDER_VERSION = 'audit-target-v21'
+export const BENCHMARK_TARGET_BUILDER_VERSION = 'audit-target-v22'
 /** Raw `.torrent` evidence is retained so reports can re-derive the saved file manifest. */
 export const BENCHMARK_TORRENT_EVIDENCE_VERSION = 'torrent-evidence-v1'
 
@@ -1524,25 +1524,32 @@ const publishedBefore = (published, aired) => published != null && aired != null
  * @returns {string | null} the conflict
  */
 function releaseCalendarConflict (published, target) {
-  if (publishedBefore(published, instantMs(target?.startAirDate))) return 'released_before_target_aired'
   // The earliest the episode is known to have aired: AniList's broadcast instant (`airedAt`) or
   // the ani.zip date, whichever comes first. Either can trail the other by days (a regional
   // channel's date; a stream premiering ahead of the TV broadcast AniList schedules).
   const aired = [instantMs(target?.airedAt), instantMs(target?.episodeAirDate)].filter((value) => value != null)
-  if (publishedBefore(published, aired.length ? Math.min(...aired) : null)) return 'released_before_episode_aired'
+  const episodeAired = aired.length ? Math.min(...aired) : null
+  // An episode streamed before the premiere AniList records (an advance stream, a pre-premiere
+  // screening of the first episodes) aired when it aired: the entry is out no later than that.
+  const premiere = [instantMs(target?.startAirDate), episodeAired].filter((value) => value != null)
+  if (publishedBefore(published, premiere.length ? Math.min(...premiere) : null)) return 'released_before_target_aired'
+  if (publishedBefore(published, episodeAired)) return 'released_before_episode_aired'
   return null
 }
 
 /**
  * Where AniList counts an episode TVDB files as a special (`Episode 0`, an intermission) or
  * splits one TVDB episode in two, the two numberings of one episode differ (`sceneNumbering`:
- * AniList's episode 12 is TVDB's `S01E11`). A line in TVDB's season syntax (`S01E12`, the
- * season TVDB files the target under) numbers by TVDB: it names the target only by TVDB's
- * number. Any other stated number equal to the target's AniList number may be TVDB's name for
- * a later episode (`sameNumberKey`); only a publication date before that episode aired settles
- * it as AniList's.
+ * AniList's episode 12 is TVDB's `S01E11`; a prologue AniList counts as episode 1 is TVDB's
+ * special, and TVDB's `S01E01` is AniList's 2). A line in TVDB's season syntax stating TVDB's
+ * number for the target (`S01E11`) names it. A number equal to the target's AniList number
+ * may be TVDB's name for a later episode (`sameNumberKey`): a publication date before that
+ * episode aired settles it as AniList's. In TVDB's own season syntax (`S01E12` for AniList's
+ * 12 where TVDB's `S01E12` is AniList's 13) it names the later episode only once that one had
+ * aired by the publication date: stream rips number by AniList (or the streamer) in the same
+ * syntax, so before that, or with no date, it is unproven rather than another episode.
  *
- * @returns {{ sceneSyntax: boolean, matches: boolean, unproven: boolean } | null}
+ * @returns {{ sceneSyntax: boolean, matches: boolean, unproven: boolean, laterAired?: boolean } | null}
  */
 function sceneNumberingReading (line, episode, target, published) {
   const scene = target?.sceneNumbering
@@ -1550,12 +1557,39 @@ function sceneNumberingReading (line, episode, target, published) {
   const sxe = /(?:^|[^A-Za-z0-9])S0*(\d{1,2})E0*(\d{1,3})(?![0-9])/i.exec(String(line || '').replace(/_/g, ' '))
   // Where TVDB merges two of AniList's episodes, a stream may split them as AniList does: its
   // season syntax is then no more TVDB's than a bare number is (`sceneNumberingFromMappings`).
-  if (scene.shift === 'special' && sxe && Number(sxe[1]) === Number(scene.season) && Number(sxe[2]) === episode) {
-    return { sceneSyntax: true, matches: episode === Number(scene.episode), unproven: false }
+  if (scene.shift === 'special' && sxe && Number(sxe[1]) === Number(scene.season) && Number(sxe[2]) === episode &&
+      episode === Number(scene.episode)) {
+    return { sceneSyntax: true, matches: true, unproven: false }
   }
   const later = Number(scene.sameNumberKey)
   if (episode !== Number(target?.nextEpisode) || !(later > episode)) return null
-  return { sceneSyntax: false, matches: true, unproven: !publishedBefore(published, instantMs(scene.sameNumberAirDate)) }
+  const laterAirDate = instantMs(scene.sameNumberAirDate)
+  if (publishedBefore(published, laterAirDate)) return { sceneSyntax: false, matches: true, unproven: false }
+  // TVDB's own season syntax for the later key, published once that key had aired.
+  const laterSeason = Number(scene.sameNumberSeason ?? (Number(scene.season) >= 1 ? scene.season : NaN))
+  const laterAired = scene.shift === 'special' && !!sxe && Number(sxe[1]) === laterSeason && Number(sxe[2]) === episode &&
+    published != null && laterAirDate != null && published >= laterAirDate
+  return { sceneSyntax: false, matches: !laterAired, unproven: true, laterAired }
+}
+
+/**
+ * An OVA's or special's number stated in the days right after the next one came out, a month or
+ * more after the target: a fresh release is the newer extra under the group's own count (one
+ * behind AniDB's and AniList's where they count an extra the group does not: `Kiss x Sis OVA -
+ * 06` published two days after AniDB's seventh OVA, five months after its sixth) as often as it
+ * is a late release of the target. Extras only, past the first: a series' delayed episode, or a
+ * first episode premiered weeks ahead of the rest, is released in that window by every group
+ * under its own number. Weekly releases are never in question: the gap must be four weeks or more.
+ */
+const OFFSET_WINDOW_GAP_MS = 28 * AIRDATE_MARGIN_MS
+const OFFSET_WINDOW_MS = 7 * AIRDATE_MARGIN_MS
+function releasedInFollowingWindow (published, target) {
+  const aired = [instantMs(target?.airedAt), instantMs(target?.episodeAirDate)].filter((value) => value != null)
+  const following = instantMs(target?.followingAirDate)
+  if (published == null || !aired.length || following == null) return false
+  if (!['OVA', 'SPECIAL'].includes(String(target?.format || '').toUpperCase()) || !(Number(target?.nextEpisode) > 1)) return false
+  return following - Math.min(...aired) >= OFFSET_WINDOW_GAP_MS &&
+    published >= following - AIRDATE_MARGIN_MS && published <= following + OFFSET_WINDOW_MS
 }
 
 /**
@@ -1818,13 +1852,16 @@ export function verifyBenchmarkCandidate (candidate, target, opts = {}) {
       !seasonContinuous
     const scene = sceneNumberingReading(title, episode, target, published)
     if (scene?.sceneSyntax) {
-      // `S01E12` in the season TVDB files the target under is TVDB's number for it.
+      // `S01E11` in the season TVDB files the target under is TVDB's number for it.
       if (scene.matches && !nextPart) episodeEvidence = 'stated_scene_episode'
       else conflicts.push('wrong_episode')
-    } else if ((allowed.size && !allowed.has(episode)) || nextPart) conflicts.push('wrong_episode')
+    } else if ((allowed.size && !allowed.has(episode)) || nextPart || scene?.laterAired) conflicts.push('wrong_episode')
     else {
       episodeEvidence = 'stated_episode'
       if (scene?.unproven) uncertainties.push('unproven_scene_numbering')
+      else if (episode === Number(target?.nextEpisode) && releasedInFollowingWindow(published, target)) {
+        uncertainties.push('unproven_release_window')
+      }
       if (finalMarkerBeforeOwnCount(title, episode, target)) uncertainties.push('unproven_final_episode_number')
     }
   } else if ((!targetStandalone || Number(target?.nextEpisode) > 1) && !pack) {
