@@ -7,18 +7,19 @@
 // strict-title-v27 / strict-file-v34 / audit-target-v19 (review round 4) and
 // strict-title-v28 / strict-file-v35 / audit-target-v20 (review round 5),
 // strict-title-v29 / strict-file-v36 / audit-target-v21 (review round 6) and
-// strict-title-v30 / strict-file-v37 / audit-target-v22 (review round 7);
+// strict-title-v30 / strict-file-v37 / audit-target-v22 (review round 7) and
+// strict-title-v31 / strict-file-v38 / audit-target-v23 (review round 8);
 // see aliasOwnership.selftest.mjs). Each accepting rule is paired with the negative
 // it must keep refusing.
 //   node --import ./scripts/shiru-node-hooks.mjs --experimental-default-type=module common/modules/seasonal/grab/identityAudit.selftest.mjs
 import assert from 'node:assert/strict'
 import { verifyBenchmarkCandidate, verifyBenchmarkTorrentManifest, BENCHMARK_VERIFIER_VERSION, BENCHMARK_FILE_VERIFIER_VERSION, BENCHMARK_TARGET_BUILDER_VERSION } from './benchmarkVerifier.js'
 import { seasonalManifestDeliverySelection } from './deliveryPlan.js'
-import { allowedSearchEpisodes, episodeRowAirDate, ownEpisodeRenumbering, resolveSeasonHint, sceneNumberingFromMappings } from './episodeMapping.js'
+import { allowedSearchEpisodes, episodeRowAirDate, ownEpisodeRenumbering, resolveSeasonHint, sceneNumberingFromMappings, targetCalendarFacts } from './episodeMapping.js'
 
-assert.equal(BENCHMARK_VERIFIER_VERSION, 'strict-title-v30')
-assert.equal(BENCHMARK_FILE_VERIFIER_VERSION, 'strict-file-v37')
-assert.equal(BENCHMARK_TARGET_BUILDER_VERSION, 'audit-target-v22')
+assert.equal(BENCHMARK_VERIFIER_VERSION, 'strict-title-v31')
+assert.equal(BENCHMARK_FILE_VERIFIER_VERSION, 'strict-file-v38')
+assert.equal(BENCHMARK_TARGET_BUILDER_VERSION, 'audit-target-v23')
 
 const hash = '0123456789abcdef0123456789abcdef01234567'
 const tv = { anilistId: 1, rawSearchTitles: ['Example Saga'], titles: ['Example Saga'], format: 'TV',
@@ -347,4 +348,112 @@ const manifestProof = (title, target, manifest) => verifyBenchmarkTorrentManifes
     'a first episode premiered ahead of the rest')
 }
 
-console.log('identity audit selftests passed: CRC32, own-count renumbering, single-file context, alias ownership, one-video extras, TVDB season contradiction, calendar, TVDB numbering offset, END mark, closing mark, format sibling, Greek letters, film and numbered heads, earliest air date, franchise format names, same-number readings for every key, advance streams, release window')
+// ---- review round 8 (strict-title-v31 / strict-file-v38 / audit-target-v23) ----------------------
+// A count closing the line's name that the matched name lacks is a claimed installment, any count
+// (`Yami Shibai 13 - 01`, `Haikyuu!! 4 - 05` for the first season): never silently dropped.
+{
+  const first = { ...tv, nextEpisode: 1, relatedTitles: [{ id: 2, relationType: 'SEQUEL', format: 'TV', episodes: 12, titles: ['Example Saga 2'] }] }
+  for (const name of ['[SubsPlease] Example Saga 13 - 01 (1080p) [EB19FA69].mkv', '[Grp] Example Saga 4 - 01 [1080p].mkv', '[Grp] Example Saga 2 - 01 [1080p].mkv', '[Grp] Example Saga III - 01 [1080p].mkv']) {
+    assert.notEqual(listing(name, first).verdict, 'verified', name)
+  }
+  assert.ok(listing('[Grp] Example Saga 13 - 01 [1080p].mkv', first).uncertainties.includes('unproven_numeral_name'))
+  assert.equal(listing('[Grp] Example Saga - 01 [1080p].mkv', first).verdict, 'verified')
+  const thirteenth = { ...tv, nextEpisode: 1, seasonHint: 13, rawSearchTitles: ['Example Saga 13'], titles: ['Example Saga 13'],
+    relatedTitles: [{ id: 3, relationType: 'PREQUEL', format: 'TV', episodes: 13, titles: ['Example Saga 12'] }] }
+  assert.equal(listing('[Grp] Example Saga 13 - 01 [1080p].mkv', thirteenth).verdict, 'verified', 'its own numbered name')
+}
+
+// `Show S2 - 27` for a long series TVDB splits, beside a remake of the name: the remake's own second
+// season answers to it too. The line's own year settles it.
+{
+  const original = { ...tv, year: 1983, seasonHint: 2, nextEpisode: 27, episodes: 128, latestAired: 128, absoluteEpisode: 27,
+    relatedTitles: [{ id: 5, relationType: 'ALTERNATIVE', format: 'TV', episodes: 52, year: 2018, titles: ['Example Saga (2018)'] }] }
+  const line = '[SubsPlease] Example Saga S2 - 27 (1080p) [3B403AFF].mkv'
+  assert.ok(listing(line, original).uncertainties.includes('unproven_remake_season'))
+  assert.ok(!listing('[Grp] Example Saga (1983) S2 - 27 [DVD].mkv', original).uncertainties.includes('unproven_remake_season'), 'its own year')
+  assert.equal(listing(line, { ...original, relatedTitles: [] }).verdict, 'verified', 'no other series of the name')
+}
+
+// The prequel-extra doubt reads only a head of the target's own name: a whole own name, the only
+// name of a long series beside a film or one-episode ONA prequel, its own closing mark and an arc
+// word (`-hen`) name the target.
+{
+  const film = [{ id: 6, relationType: 'PREQUEL', format: 'MOVIE', episodes: 1, titles: ['Example Saga Movie: Zero'] }]
+  const named = { ...tv, seasonHint: 2, nextEpisode: 5, rawSearchTitles: ['Example Saga: Road', 'Example Saga'], titles: ['Example Saga: Road', 'Example Saga'], relatedTitles: film }
+  assert.equal(listing('[SubsPlease] Example Saga - Road - 05 (1080p).mkv', named).verdict, 'verified', 'the whole own name')
+  assert.ok(listing('[SubsPlease] Example Saga - 05 (1080p).mkv', named).uncertainties.includes('unproven_unqualified_head'), 'the head of it')
+  const longRunner = { ...tv, seasonHint: 3, nextEpisode: 37, episodes: null, latestAired: 900, absoluteEpisode: 37,
+    relatedTitles: [{ id: 7, relationType: 'PREQUEL', format: 'ONA', episodes: 1, titles: ['Monsters of Example'] }] }
+  assert.equal(listing('[HorribleSubs] Example Saga - 37 [480p].mkv', longRunner).verdict, 'verified', 'a long series beside a one-episode prequel')
+  const arc = { ...tv, seasonHint: 4, nextEpisode: 1, rawSearchTitles: ['Example Saga: Clear Road-hen', 'Example Saga: Clear Road'], titles: ['Example Saga: Clear Road-hen', 'Example Saga: Clear Road'],
+    relatedTitles: [{ id: 8, relationType: 'PREQUEL', format: 'OVA', episodes: 1, titles: ['Example Saga: Clear Road-hen - Prologue'] }] }
+  assert.equal(listing('[HorribleSubs] Example Saga Clear Road - 01 [480p].mkv', arc).verdict, 'verified', 'an arc word is no other name')
+  const marked = { ...tv, seasonHint: 2, nextEpisode: 11, rawSearchTitles: ['Example Saga＊', 'Example Saga Season 2', 'Example Saga*'], titles: ['Example Saga＊', 'Example Saga Season 2', 'Example Saga*'],
+    relatedTitles: [{ id: 9, relationType: 'PREQUEL', format: 'OVA', episodes: 8, titles: ['Example Saga OVA'] }] }
+  assert.equal(listing('[DeadFish] Example Saga* - 11 [720p][AAC].mp4', marked).verdict, 'verified', 'its own closing mark, full-width in the catalog')
+  assert.notEqual(listing('[DeadFish] Example Saga - 11 [720p][AAC].mp4', marked).verdict, 'verified')
+}
+
+// A bracket holding a qualifier the target's own names carry too (`(2019)` of `Show (2019) 2`,
+// `(Spirit Road)` of `Show: Spirit Road Season 2`) names no sibling; a related title's own
+// residue (`[Kai]`) still does. A related title in another script that folds to a bare year is no
+// name at all.
+{
+  const second = { ...tv, seasonHint: 2, nextEpisode: 9, episodes: 25, absoluteEpisode: 34, mappedEpisode: 9, year: 2020,
+    rawSearchTitles: ['Example Saga: 2nd Season', 'Example Saga Season 2', 'Example Saga (2019) 2'], titles: ['Example Saga: 2nd Season', 'Example Saga Season 2', 'Example Saga (2019) 2'],
+    relatedTitles: [{ id: 10, relationType: 'PREQUEL', format: 'TV', episodes: 25, year: 2019, titles: ['Example Saga: 1st Season', 'Example Saga (2019)'] }] }
+  assert.equal(listing('[HorribleSubs] Example Saga S2 (2019) - 09 [720p].mkv', second).verdict, 'verified')
+  assert.notEqual(listing('[HorribleSubs] Example Saga (2019) - 09 [720p].mkv', second).verdict, 'verified', 'the first season, by its name')
+  const spirit = { ...tv, seasonHint: 2, nextEpisode: 1, rawSearchTitles: ['Example Saga 2', 'Example Saga: Spirit Road Season 2'], titles: ['Example Saga 2', 'Example Saga: Spirit Road Season 2', 'Example Saga'],
+    relatedTitles: [{ id: 11, relationType: 'PREQUEL', format: 'TV', episodes: 12, titles: ['Example Saga', 'Example Saga: Spirit Road'] }] }
+  assert.equal(listing('[Judas] Example Saga (Spirit Road) - S02E01 [1080p][HEVC x265 10bit][Multi-Subs] (Weekly)', spirit).verdict, 'verified')
+  assert.ok(listing('[Kai] Example Saga - 03 [720p].mkv', { ...tv, relatedTitles: [{ id: 12, relationType: 'ALTERNATIVE', format: 'TV', episodes: 98, titles: ['Example Saga Kai'] }] })
+    .conflicts.some((c) => c.startsWith('wrong_sibling')), 'a residue of the related title')
+  const remade = { ...tv, nextEpisode: 1, year: 2018, rawSearchTitles: ['Example Saga (2018)', 'Example Saga'], titles: ['Example Saga (2018)', 'Example Saga'],
+    relatedTitles: [{ id: 13, relationType: 'CHARACTER', format: 'SPECIAL', episodes: 3, year: 2018, titles: ['例の物語 (2018)'] }] }
+  assert.equal(listing('[HorribleSubs] Example Saga (2018) - 01 [480p].mkv', remade).verdict, 'verified')
+}
+
+// A stated season numbered on from the first (`Show S2 - 15` for S2E3 after twelve): the target's
+// own absolute, unless its sequel is a later part of the same season.
+{
+  const second = { ...tv, seasonHint: 2, nextEpisode: 3, episodes: 12, absoluteEpisode: 15, mappedEpisode: 3, rawSearchTitles: ['Example Saga Season 2'], titles: ['Example Saga Season 2'],
+    relatedTitles: [{ id: 14, relationType: 'PREQUEL', format: 'TV', episodes: 12, titles: ['Example Saga'] },
+      { id: 15, relationType: 'SEQUEL', format: 'TV', episodes: 12, titles: ['Example Saga Season 3'] }] }
+  assert.equal(listing('[PAS] Example Saga S2 - 15 (WEB 1080p AAC) [A200700B].mkv', second).verdict, 'verified')
+  assert.equal(listing('[PAS] Example Saga S2 - 03 (WEB 1080p AAC).mkv', second).verdict, 'verified')
+  const parted = { ...second, relatedTitles: [second.relatedTitles[0], { id: 16, relationType: 'SEQUEL', format: 'TV', episodes: 12, titles: ['Example Saga Season 2 Part 2'] }] }
+  assert.ok(listing('[PAS] Example Saga S2 - 15 (WEB 1080p AAC).mkv', parted).conflicts.includes('wrong_episode'), 'Part 2 of the same season holds S2 - 15')
+}
+
+// A stream a broadcast week ahead of the channel ani.zip dates (AniList's premiere before key 1's
+// date) runs as far ahead on every episode; a pre-premiere screening weeks ahead moves nothing.
+{
+  const media = { startDate: { year: 2022, month: 4, day: 2 } }
+  const keys = (first) => ({ episodes: { 1: { seasonNumber: 1, episodeNumber: 1, airDate: first }, 5: { seasonNumber: 1, episodeNumber: 5, airDate: '2022-05-06' } } })
+  const ahead = targetCalendarFacts(media, keys('2022-04-08'), 5)
+  assert.equal(ahead.episodeAirDate, '2022-04-29T15:00:00.000Z', 'six days ahead')
+  assert.equal(targetCalendarFacts(media, keys('2022-04-02'), 5).episodeAirDate, '2022-05-05T15:00:00.000Z', 'no lead')
+  assert.equal(targetCalendarFacts({ startDate: { year: 2022, month: 3, day: 1 } }, keys('2022-04-08'), 5).episodeAirDate, '2022-05-05T15:00:00.000Z', 'a screening a month ahead')
+  const weekly = { ...tv, nextEpisode: 5, ...ahead }
+  const line = 'Example Saga - S01E05 - 1080p WEB x264 -NanDesuKa (CR).mkv'
+  assert.equal(verifyBenchmarkCandidate({ title: line, pubDate: '2022-04-29T18:05:41.000Z' }, weekly).verdict, 'verified')
+  assert.ok(verifyBenchmarkCandidate({ title: line, pubDate: '2022-04-22T18:05:41.000Z' }, weekly).conflicts.includes('released_before_episode_aired'), 'a week before the stream')
+}
+
+// A franchise head's `Complete` pack for a sequel whose direct prequel is an OVA: a first-season
+// file stays unproven; the pack's own second-season folder proves the sequel's file.
+{
+  const sequel = { ...tv, anilistId: 2, seasonHint: 2, nextEpisode: 9, year: 2013, rawSearchTitles: ['Example Saga 2', 'ES2'], titles: ['Example Saga 2', 'ES2'],
+    relatedTitles: [{ id: 3, relationType: 'PREQUEL', format: 'OVA', episodes: 1, titles: ['Example Saga Encore', 'Example Saga OVA'] }] }
+  const title = '[NoobSubs] Example Saga Complete (720p Blu-ray 8bit AAC MP4)'
+  const pad = (n) => String(n).padStart(2, '0')
+  const s1 = Array.from({ length: 12 }, (_, i) => ({ path: `${title}/1. Example Saga/[NoobSubs] Example Saga ${pad(i + 1)} (720p Blu-ray 8bit AAC).mp4`, length: 4e8 }))
+  const s2 = Array.from({ length: 12 }, (_, i) => ({ path: `${title}/2. Example Saga 2/[NoobSubs] Example Saga 2 ${pad(i + 1)} (720p Blu-ray 8bit AAC).mp4`, length: 4e8 }))
+  assert.notEqual(manifestProof(title, sequel, { name: title, infoHash: hash, files: s1 }).verdict, 'verified', 'a first-season file')
+  const both = manifestProof(title, sequel, { name: title, infoHash: hash, files: [...s1, ...s2] })
+  assert.equal(both.verdict, 'verified')
+  assert.deepEqual(both.selectedFileIndexes, [20])
+}
+
+console.log('identity audit selftests passed: CRC32, own-count renumbering, single-file context, alias ownership, one-video extras, TVDB season contradiction, calendar, TVDB numbering offset, END mark, closing mark, format sibling, Greek letters, film and numbered heads, earliest air date, franchise format names, same-number readings for every key, advance streams, release window, installment counts, remake seasons, own-name heads, own qualifiers in brackets, continuous season numbers, stream lead, head-named packs')

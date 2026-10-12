@@ -17,7 +17,7 @@ import {
   stripSeasonWords
 } from './titleNormalize.js'
 import { AIRDATE_MARGIN_MS, allowedSearchEpisodes, prequelContinuousPackMapping } from './episodeMapping.js'
-import { canonicalTitle, claimKeys, competingOwners, latinProjection, ownershipKey, releaseTitlePrefix, workOwnershipKeys } from './aliasOwnership.js'
+import { canonicalTitle, claimKeys, competingOwners, latinProjection, ownershipKey, ownershipReadings, releaseTitlePrefix, workOwnershipKeys } from './aliasOwnership.js'
 import { isVideoFilePath } from '../../anime/videoFiles.js'
 import { episodesFromFileName } from '../../anime/episodeFromName.js'
 import { maskLiteralTargetTitles } from '../../anime/titleOwnedTokens.js'
@@ -45,9 +45,9 @@ function bindNativeIdentity (originalTarget, resolvedTarget = originalTarget) {
   return target
 }
 
-export const BENCHMARK_VERIFIER_VERSION = 'strict-title-v30'
+export const BENCHMARK_VERIFIER_VERSION = 'strict-title-v31'
 /** Proof derived from the immutable `info` dictionary and its actual file list. */
-export const BENCHMARK_FILE_VERIFIER_VERSION = 'strict-file-v37'
+export const BENCHMARK_FILE_VERIFIER_VERSION = 'strict-file-v38'
 /**
  * The benchmark target builder (`buildTarget` in the probe, its replay in the report) whose
  * snapshots this verifier reads. A snapshot from another builder carries other evidence
@@ -55,7 +55,7 @@ export const BENCHMARK_FILE_VERIFIER_VERSION = 'strict-file-v37'
  * `ownEpisodeRenumbering`, owner rows without their numbering `reach` / `chain`), so
  * measurement replays refuse it instead of verifying against it.
  */
-export const BENCHMARK_TARGET_BUILDER_VERSION = 'audit-target-v22'
+export const BENCHMARK_TARGET_BUILDER_VERSION = 'audit-target-v23'
 /** Raw `.torrent` evidence is retained so reports can re-derive the saved file manifest. */
 export const BENCHMARK_TORRENT_EVIDENCE_VERSION = 'torrent-evidence-v1'
 
@@ -450,6 +450,9 @@ function relatedTitleResidues (target) {
   if (!target || typeof target !== 'object') return []
   if (relatedResidueCache.has(target)) return relatedResidueCache.get(target)
   const own = allTargetTitles(target).map(bracketWords).filter(words => words.length)
+  // Words a target title carries itself (`Spirit Chronicles` of `Seirei Gensouki: Spirit
+  // Chronicles Season 2`) are the target's name as much as the related work's.
+  const ownPhrases = own.map(words => ` ${words.join(' ')} `)
   const seen = new Set()
   const out = []
   for (const relation of Array.isArray(target.relatedTitles) ? target.relatedTitles : []) {
@@ -462,6 +465,7 @@ function relatedTitleResidues (target) {
         for (const residue of [after, before]) {
           if (!residue?.length || !residue.some(word => /\p{L}/u.test(word))) continue
           const key = residue.join(' ')
+          if (ownPhrases.some(phrase => phrase.includes(` ${key} `))) continue
           if (!seen.has(key)) { seen.add(key); out.push(residue) }
         }
       }
@@ -804,6 +808,11 @@ function siblingEvidence (releaseTitle, target) {
   for (const relatedTarget of brackets.length ? related : []) {
     for (const value of relatedTarget?.titles || []) {
       const key = foldAlnum(value)
+      // A related title the target's own names spell too (`Fruits Basket (2019)` inside the
+      // sequel's `Fruits Basket (2019) 2`, `Show: Subtitle` inside `Show: Subtitle Season 2`)
+      // is the franchise's name, not a sibling's: a bracket holding its qualifier says nothing
+      // against the target.
+      if (!key || targetKeys.some((targetKey) => targetKey.includes(key))) continue
       if (targetKeys.some((targetKey) => key.length > targetKey.length && key.startsWith(targetKey) &&
           brackets.includes(key.slice(targetKey.length)))) return { id: Number(relatedTarget.id) || null, alias: String(value) }
     }
@@ -1079,7 +1088,11 @@ function unqualifiedHeadClaim (target, claim, { years, statedNumber, marks, alia
   // A one-episode ONA between two seasons is an extra, not the earlier season.
   const serialPrequels = prequels.filter((relation) => ['TV', 'TV_SHORT', 'ONA'].includes(String(relation.format).toUpperCase()) &&
     Number(relation.episodes) !== 1)
-  if (!serialPrequels.length) return prequels.length > 0
+  // Only a head of the target's own name is in question: one the target's other names run on
+  // from with a subtitle or a later installment (`Show` beside `Show 2nd Season`). A line spelling
+  // a whole name of the target's own (`Show: Subtitle`), or the only name a long series has
+  // (TVDB's season split of one entry beside a film or a one-episode ONA prequel), names it.
+  if (!serialPrequels.length) return prequels.length > 0 && !ownClosingMarkStated(alias, headline) && headOfOwnName(target, claim)
   // A serial prequel is evidence only when it answers to the claimed name on an unformatted
   // line, so the ownership check has read it. One that carries the claimed head only in
   // another shape (`Show (ONA)`, `Show: Second Season`, `Show True Route`) leaves the first
@@ -1091,6 +1104,59 @@ function unqualifiedHeadClaim (target, claim, { years, statedNumber, marks, alia
 }
 
 const ANIMATION_QUALIFIER = /\banimation\b/i
+
+/**
+ * `Show S2 - 27` for a long series (`Show`, 1983) that has no serial prequel: the stated season
+ * is only TVDB's split of that one entry's run, and when another series of the name sits beside
+ * it outside its own chain (a remake, an alternative version: `Show (2018)`), that series' own
+ * second season answers to `Show S2` as well. That season is a relation hop further away, often
+ * outside the ledger, so neither the owners found nor the season match settle it; the target's
+ * own year on the line does.
+ *
+ * @param {any} target
+ * @param {ReturnType<typeof canonicalTitle>} claim the claimed name with the stated season
+ * @param {number | null} statedSeason the season the line states
+ * @param {number[]} years the years the line states
+ */
+function remakeSeasonOpen (target, claim, statedSeason, years) {
+  if (!(Number(statedSeason) > 1) || targetIsExtra(target) || !claim.base) return false
+  const ownYear = Number(target?.year)
+  if (ownYear > 0 && years.includes(ownYear)) return false
+  const related = target?.relatedTitles || []
+  const serial = (relation) => ['TV', 'TV_SHORT', 'ONA'].includes(String(relation?.format || '').toUpperCase())
+  // A serial prequel makes the stated season the franchise's own count, read by the season gates.
+  if (related.some((relation) => relation?.relationType === 'PREQUEL' && serial(relation))) return false
+  return related.some((relation) => !['PREQUEL', 'SEQUEL', 'PARENT'].includes(relation?.relationType) && serial(relation) &&
+    Number(relation.episodes) !== 1 && (relation.titles || []).some((title) => canonicalAlias(title).base === claim.base))
+}
+
+/**
+ * The claimed name is a head of another of the target's own names: one runs on from it with
+ * words of its own (`Show` of `Show: Subtitle`) or names a later installment of it (`Show` of
+ * `Show 2nd Season`, `Show 2`).
+ *
+ * @param {any} target
+ * @param {ReturnType<typeof canonicalTitle>} claim
+ */
+function headOfOwnName (target, claim) {
+  if (!claim.base) return false
+  const installment = `${claim.season ?? 1}|${claim.part ?? 1}`
+  // The catalog's own names: the expanded search titles also carry season spellings generated
+  // from the season hint (`Show 3rd Season` for a long series TVDB splits), no name of its own.
+  const literal = Array.isArray(target?.rawSearchTitles) && target.rawSearchTitles.length ? target.rawSearchTitles : target?.titles || []
+  return [...literal, target?.title, target?.english].filter(Boolean).some((title) => ownershipReadings(title).some((c) => c.base.startsWith(claim.base) &&
+    // An arc word alone (`Show: Subtitle-hen` beside `Show: Subtitle`) runs on into no other name.
+    ((c.base.length > claim.base.length && !ARC_WORD_ONLY.test(c.base.slice(claim.base.length))) ||
+      (c.base === claim.base && `${c.season ?? 1}|${c.part ?? 1}` !== installment))))
+}
+const ARC_WORD_ONLY = /^(?:hen|arc)$/
+
+/** The matched name's own closing mark (`Show*`, `Show▽`), spelled on the line. */
+function ownClosingMarkStated (alias, headline) {
+  // A full-width mark (`＊`) is the one a line spells in ASCII (`*`).
+  const mark = CLOSING_MARK_RUN.exec(String(alias).normalize('NFKC').replace(TRAILING_BRACKETS, '').trim())?.[1]?.trim()
+  return !!mark && !/^[!?]$/.test(mark) && String(headline).normalize('NFKC').includes(mark)
+}
 
 /**
  * An extra (an OVA, a special, a film, a parent-bound ONA) answering to its franchise's bare
@@ -1327,14 +1393,39 @@ function extraOwnName (named, target, alias) {
  * (`WHITE ALBUM 2`, a work of its own): a target none of whose catalog titles answers to the
  * name with its numeral has no proof the line means its season.
  *
+ * The same holds for a count the line closes a name with that the matched name does not carry
+ * at all (`Yami Shibai 13 - 01`, `Haikyuu!! 4 - 05`, `Show 3 - 05` against the first season,
+ * matched by its bare name): the line claims that installment of the name, whatever the ledger
+ * holds, and a count is never silently dropped. Any count from 2 to 99 is read so, not only the
+ * numerals the canonical reading takes as a season (`2`-`9`, `II`-`X`).
+ *
  * @param {any} target
  * @param {ReturnType<typeof canonicalTitle>} named the matched alias's canonical name
  * @param {ReturnType<typeof canonicalTitle>} stated the name the line leads with
  */
 function numeralNameOpen (target, named, stated) {
-  if (!stated.numeral || named.numeral || !stated.base || named.base !== stated.base || named.season !== stated.season) return false
+  const count = statedNameCount(named, stated)
+  if (!count) return false
   const literal = Array.isArray(target?.rawSearchTitles) && target.rawSearchTitles.length ? target.rawSearchTitles : target?.titles || []
-  return !workOwnershipKeys(literal).has(`${stated.base}${stated.numeral}|1|1`)
+  return !workOwnershipKeys(literal).has(`${named.base}${count}|1|1`)
+}
+
+/**
+ * The count closing the name a line leads with that the matched name lacks, as spelled (`2`,
+ * `iii`, `13`), or null. A matched name stating the same installment explicitly (`2nd Season`
+ * for `Show 2`) or none at all (`Show` for `Show 13`) leaves the count to the line.
+ *
+ * @param {ReturnType<typeof canonicalTitle>} named
+ * @param {ReturnType<typeof canonicalTitle>} stated
+ */
+function statedNameCount (named, stated) {
+  if (named.numeral || !named.base || !stated.base) return null
+  if (stated.numeral) {
+    return named.base === stated.base && (named.season === stated.season || named.season == null) ? stated.numeral : null
+  }
+  // A two-digit count the canonical reading leaves in the name (`yamishibai13`).
+  const rest = stated.base.startsWith(named.base) ? stated.base.slice(named.base.length) : ''
+  return /^[1-9]\d$/.test(rest) && stated.season == null && stated.part == null && named.season == null && named.part == null ? rest : null
 }
 
 /**
@@ -1448,8 +1539,9 @@ function unownedClosingMark (line, target, episode = null) {
  */
 function relatedBracketClaim (line, target) {
   const ownKeys = new Set(allTargetTitles(target).map(foldAlnum))
+  // A title in another script folds to what Latin it carries: `<kana> (2018)` to `2018`, no name.
   const relatedKeys = new Set((target?.relatedTitles || []).flatMap((relation) => (relation.titles || []).map(foldAlnum))
-    .filter((key) => key.length >= 4 && !ownKeys.has(key)))
+    .filter((key) => key.length >= 4 && /[a-z]/.test(key) && !ownKeys.has(key)))
   for (const m of String(line || '').matchAll(/\[([^\]]+)\]|\(([^)]+)\)|【([^】]+)】/g)) {
     const text = m[1] ?? m[2] ?? m[3]
     // `(S01 + S02 + Zero + Movie)` lists what a package holds; its files are judged one by one.
@@ -1743,7 +1835,11 @@ export function verifyBenchmarkCandidate (candidate, target, opts = {}) {
     const claim = { ...named, ...(stating.season ? { season: stating.season } : {}), ...(stating.part ? { part: stating.part } : {}) }
     const statedNumber = fileEpisodes ? fileEpisodes[0] : span ? span.lo : episode
     // The name the line itself leads with, its stated episode number cut off (`Show 01 [720p]`).
-    const statedName = canonicalTitle(releaseTitlePrefix(title, { episode: fileEpisodes || span ? null : statedNumber }))
+    // A file under a folder stating a range (`Show - Episodes 01-19/Show_19_(CRC).mkv`) names
+    // itself with its own number, cut off as well.
+    const basename = title.replace(/\\/g, '/').split('/').at(-1)
+    const nameEpisode = fileEpisodes || span ? (basename !== title && !releaseEpisodeSpan(basename) ? statedEpisode(basename, target) : null) : statedNumber
+    const statedName = canonicalTitle(releaseTitlePrefix(title, { episode: nameEpisode }))
     // A year in a square bracket is a group's or an encode's; a single year stated by the
     // directories holding a file counts when the file states none.
     const years = releaseYears.length ? explicitTitleYears(title.replace(/\[[^\]]*\]/g, ' ')) : contextYears
@@ -1799,6 +1895,8 @@ export function verifyBenchmarkCandidate (candidate, target, opts = {}) {
       uncertainties.push('unproven_unqualified_head')
     } else if (!bound && numeralName) {
       uncertainties.push('unproven_numeral_name')
+    } else if (!bound && remakeSeasonOpen(target, claim, stating.season, years)) {
+      uncertainties.push('unproven_remake_season')
     } else if (!bound && extraIdentityUnproven(target, named, { line: title, episode: fileEpisodes || span ? null : episode, alias: evidence.alias, headline: identityHeadline, manifestName: opts.manifestName })) {
       uncertainties.push('unproven_extra_identity')
     }
@@ -1848,8 +1946,20 @@ export function verifyBenchmarkCandidate (candidate, target, opts = {}) {
     // is this part's own season-continuous number: `S3 - 13` is Part 2's first episode after
     // a 12-episode Part 1 (`mappedEpisode`), not the next part's third.
     const seasonContinuous = Number(target?.mappedEpisode) === episode && episode !== Number(target?.nextEpisode)
+    // Nor when it is the target's number counted on from the first season (`Show S2 - 15` for
+    // the second season's third episode after a 12-episode first) and the sequel names another
+    // season: a stated season numbers within itself only into a later part of that season. A
+    // sequel naming no season leaves both readings open.
+    const absolute = episode === Number(target?.absoluteEpisode) && episode !== Number(target?.nextEpisode) &&
+      Number.isFinite(statedSeason) && statedSeason === installment
+    const sequelSeasons = (sequel?.titles || []).map((title) => canonicalAlias(title).season).filter((season) => season != null)
+    const absoluteContinuous = absolute && sequelSeasons.length > 0 && !sequelSeasons.includes(statedSeason)
+    const absoluteOpen = absolute && !sequelSeasons.length
     const nextPart = Number.isFinite(statedSeason) && own > 0 && episode > own && sequel && episode <= own + Number(sequel.episodes) &&
-      !seasonContinuous
+      !seasonContinuous && !absoluteContinuous && !absoluteOpen
+    if (absoluteOpen && !seasonContinuous && sequel && own > 0 && episode > own && episode <= own + Number(sequel.episodes)) {
+      uncertainties.push('unproven_season_continuous_number')
+    }
     const scene = sceneNumberingReading(title, episode, target, published)
     if (scene?.sceneSyntax) {
       // `S01E11` in the season TVDB files the target under is TVDB's number for it.

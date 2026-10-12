@@ -46,7 +46,9 @@
  *   schedule node for the episode, which the ladder must read as "no timing" — see
  *   `groupLadderAt`.
  * @property {string} [episodeAirDate] ISO instant this episode aired, from ani.zip (the earlier
- *   of its JST date and its UTC time). A release published clearly before it cannot be it.
+ *   of its JST date and its UTC time), moved earlier by a stream's lead of up to a week over the
+ *   broadcast (AniList's premiere before key 1's ani.zip date). A release published clearly
+ *   before it cannot be it.
  * @property {string} [followingAirDate] ISO instant the episode after this one first aired (ani.zip).
  *   A bare number stated in the days right after it aired, following a long gap, may name it.
  * @property {string} [startAirDate] ISO instant the entry premiered (AniList `startDate`, JST

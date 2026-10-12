@@ -166,7 +166,7 @@ const root = path.resolve(here, '..')
 // has useful diagnostic rows, but it did not execute the production AutoGrab cascade and it
 // cannot substantiate a claim about what the app would actually enqueue.
 const BENCHMARK_SCOPE = 'episode_one_catalog_stress_replay_v1'
-const TARGET_BUILDER_VERSION = 'audit-target-v22'
+const TARGET_BUILDER_VERSION = 'audit-target-v23'
 // v10: alias-ownership evidence (`aliasOwners`); a v9 block with `collidedAliasKeys` fails as
 // target_evidence_version_invalid, not as an owners mismatch. v11: owners of a mixed-script
 // title's Latin projection. v12: serial owner rows carry their numbering `reach` / `chain`.
@@ -4358,7 +4358,7 @@ function replayTargetEvidence (target, libraryEntry = null, {
     if (!sameArray('allowedEpisodes')) add('episode', 'target_allowedEpisodes_mismatch')
     // The calendar facts the verifier checks a publication date against (audit-target-v21;
     // v22: `followingAirDate`, and the scene numbering of a key TVDB files as a special or as the
-    // second half of a merged episode).
+    // second half of a merged episode; v23: `episodeAirDate` moved by a stream's lead).
     for (const field of ['episodeAirDate', 'followingAirDate', 'startAirDate', 'sceneNumbering']) {
       if (!sameJson(target?.[field] ?? null, expected[field] ?? null)) add('episode', `target_${field}_mismatch`)
     }

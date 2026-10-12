@@ -496,12 +496,20 @@ const line = (title, target = tv) => verifyBenchmarkCandidate({ title, infoHash:
   }
   assert.equal(line('[Grp] Example Saga S3 - 14 [1080p].mkv', part2).verdict, 'contradicted', 'another number of the season is another episode')
   // Past a part's own count, a stated season's number still continues into its sequel part
-  // when it is not the target's own season-continuous number (a franchise absolute is not).
+  // when it is not the target's own season-continuous number. The franchise absolute (round 8)
+  // continues into a sequel part of the same season, counts on from the first season beside a
+  // sequel naming a later season, and is open beside a sequel naming no season.
   const part1 = { ...tv, anilistId: 53, seasonHint: 2, nextEpisode: 8, episodes: 12, latestAired: 12, mappedEpisode: 8, absoluteEpisode: 20,
     rawSearchTitles: ['Example Saga Season 2'], titles: ['Example Saga Season 2'], relatedTitles: [{ ...sequelPart, episodes: 12 }] }
-  const next = line('[Grp] Example Saga S2 - 20 [1080p].mkv', part1)
-  assert.equal(next.verdict, 'contradicted')
+  const open = line('[Grp] Example Saga S2 - 20 [1080p].mkv', part1)
+  assert.equal(open.verdict, 'ambiguous')
+  assert.ok(open.uncertainties.includes('unproven_season_continuous_number'), open.uncertainties.join(','))
+  const withSequel = (title) => ({ ...part1, relatedTitles: [{ ...sequelPart, episodes: 12, titles: [title] }] })
+  const next = line('[Grp] Example Saga S2 - 20 [1080p].mkv', withSequel('Example Saga Season 2 Part 2'))
+  assert.equal(next.verdict, 'contradicted', 'a sequel part of the same season holds it')
   assert.ok(next.conflicts.includes('wrong_episode'))
+  assert.equal(line('[Grp] Example Saga S2 - 20 [1080p].mkv', withSequel('Example Saga Season 3')).verdict, 'verified', 'the sequel is the next season')
+  assert.ok(line('[Grp] Example Saga S2 - 21 [1080p].mkv', withSequel('Example Saga Season 3')).conflicts.includes('wrong_episode'), 'not the target\'s number')
 }
 {
   // The runtime proof the WebTorrent window verifies with carries the ledger rows, so the

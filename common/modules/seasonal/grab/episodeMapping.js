@@ -758,7 +758,7 @@ export function sceneNumberingFromMappings (mappings, episode) {
 
 /**
  * The calendar facts a target carries for `episode` of `media`: when that episode aired
- * (ani.zip), when the episode after it aired (`followingAirDate`), when the entry premiered
+ * (ani.zip, moved earlier by a stream's lead over the broadcast: see below), when the episode after it aired (`followingAirDate`), when the entry premiered
  * (AniList), and its TVDB numbering when that runs behind AniList's
  * (`sceneNumberingFromMappings`). A release published clearly before the episode aired cannot
  * be it; one published before the entry premiered cannot be the entry.
@@ -772,13 +772,28 @@ export function targetCalendarFacts (media, mappings, episode) {
   const at = (key) => mappings?.episodes?.[key] ?? mappings?.episodes?.[String(key)]
   const row = at(episode)
   const next = Number.isInteger(Number(episode)) ? at(Number(episode) + 1) : null
+  const startAirDate = mediaStartAirDate(media)
+  const aired = row ? episodeRowAirDate(row) : null
+  // A stream running a broadcast week ahead of the channel ani.zip dates (AniList's premiere
+  // days before key 1's ani.zip date: `Jantama Pong` streamed from 2 April, TVDB and AniDB date
+  // its first episode 8 April) runs ahead by as much on every episode: the episode aired that
+  // much earlier than its row says. A lead beyond a week is a pre-premiere screening of the first
+  // episodes, not the stream's schedule, and moves nothing.
+  const first = at(1) ? Date.parse(episodeRowAirDate(at(1)) || '') : NaN
+  const lead = Number.isFinite(first) && startAirDate ? first - Date.parse(startAirDate) : 0
+  const episodeAirDate = aired && lead > AIRDATE_MARGIN_MS && lead <= STREAM_LEAD_MAX_MS
+    ? new Date(Date.parse(aired) - lead).toISOString()
+    : aired
   return {
-    episodeAirDate: row ? episodeRowAirDate(row) : null,
+    episodeAirDate,
     followingAirDate: next ? episodeRowAirDate(next) : null,
-    startAirDate: mediaStartAirDate(media),
+    startAirDate,
     sceneNumbering: sceneNumberingFromMappings(mappings, episode)
   }
 }
+
+/** The most a stream can run ahead of the broadcast ani.zip dates: a week and a day. */
+const STREAM_LEAD_MAX_MS = 8 * DAY_MS
 
 /** One day: the margin a publication date must clear before an air date it precedes counts. */
 export const AIRDATE_MARGIN_MS = DAY_MS

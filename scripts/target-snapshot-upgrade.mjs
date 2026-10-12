@@ -23,6 +23,8 @@
 // - v22 adds `followingAirDate` (when the next key aired) and reads `sceneNumbering` for every
 //   key (one TVDB files as a special, the second half of a merged episode), again from the frozen
 //   ani.zip mapping (`targetCalendarFacts`).
+// - v23 moves `episodeAirDate` earlier by a stream's lead over the broadcast ani.zip dates (AniList's
+//   premiere up to a week before key 1's date), again from the frozen media and mapping.
 // - `allowedEpisodes` follows from the episode facts above.
 //
 // Everything else the verifier and picker read (titles, relations, season and part hints, the
@@ -57,7 +59,7 @@ export function upgradeTargetSnapshot (snapshot, { builderVersion, aliasOwnershi
   target.absoluteEpisodePrior = episode > 1 ? ownEpisodeRenumbering(target.absoluteEpisodePrior, episode - 1, media) : null
   delete target.collidedAliasKeys
   target.aliasOwners = aliasOwnersFor(target.anilistId, target.rawSearchTitles || target.titles || [], aliasOwnership)
-  if (to >= 21 && from < 22) {
+  if (to >= 21 && from < 23) {
     if (typeof targetCalendarFacts !== 'function') throw new Error('target_snapshot_upgrade_calendar_missing')
     const calendar = targetCalendarFacts(media, snapshot.targetEvidence?.aniZipMapping ?? null, episode)
     target.episodeAirDate = calendar.episodeAirDate ?? null
