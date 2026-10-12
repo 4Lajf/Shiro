@@ -76,12 +76,14 @@ for (const [name, root, filenames, indexes, overrides = {}] of [
     { titles: ['Example Chronicle Season 2'], rawSearchTitles: ['Example Chronicle Season 2'], seasonHint: 2, nextEpisode: 1, absoluteEpisode: 25 }],
   ['next season continuous episode 25', 'Example Chronicle S02', ['Example Chronicle S01E01.mkv', 'Example Chronicle - 25.mkv'], [1],
     { titles: ['Example Chronicle Season 2'], rawSearchTitles: ['Example Chronicle Season 2'], seasonHint: 2, nextEpisode: 1, absoluteEpisode: 25 }],
+  // A split cour's own count (12) ends before its continuous numbers; one counting as far (24) leaves `S01E13`
+  // to its own key 13 as well (round 11: unproven_scene_numbering).
   ['split cour episode one maps to 13', 'Example Chronicle S01', ['Example Chronicle S01E01.mkv', 'Example Chronicle S01E13.mkv'], [1],
-    { titles: ['Example Chronicle Part 2'], rawSearchTitles: ['Example Chronicle Part 2'], nextEpisode: 1, partHint: 2, mappedEpisode: 13, absoluteEpisode: 13 }],
+    { titles: ['Example Chronicle Part 2'], rawSearchTitles: ['Example Chronicle Part 2'], nextEpisode: 1, partHint: 2, mappedEpisode: 13, absoluteEpisode: 13, episodes: 12 }],
   ['split cour own part restarts at one', 'Example Chronicle Part 2 S01', ['Example Chronicle Part 2 S01E01.mkv', 'Example Chronicle Part 2 S01E02.mkv'], [0],
-    { titles: ['Example Chronicle Part 2'], rawSearchTitles: ['Example Chronicle Part 2'], nextEpisode: 1, partHint: 2, mappedEpisode: 13, absoluteEpisode: 13 }],
+    { titles: ['Example Chronicle Part 2'], rawSearchTitles: ['Example Chronicle Part 2'], nextEpisode: 1, partHint: 2, mappedEpisode: 13, absoluteEpisode: 13, episodes: 12 }],
   ['split cour continuous later episode', 'Example Chronicle S01', ['Example Chronicle S01E07.mkv', 'Example Chronicle S01E19.mkv'], [1],
-    { titles: ['Example Chronicle Part 2'], rawSearchTitles: ['Example Chronicle Part 2'], partHint: 2, mappedEpisode: 19, absoluteEpisode: 19 }]
+    { titles: ['Example Chronicle Part 2'], rawSearchTitles: ['Example Chronicle Part 2'], partHint: 2, mappedEpisode: 19, absoluteEpisode: 19, episodes: 12 }]
 ]) {
   const wanted = { ...target, ...overrides }
   const candidate = { title: root, infoHash: hash, isPack: true }
