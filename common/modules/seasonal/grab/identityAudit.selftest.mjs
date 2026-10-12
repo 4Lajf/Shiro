@@ -8,7 +8,8 @@
 // strict-title-v28 / strict-file-v35 / audit-target-v20 (review round 5),
 // strict-title-v29 / strict-file-v36 / audit-target-v21 (review round 6) and
 // strict-title-v30 / strict-file-v37 / audit-target-v22 (review round 7) and
-// strict-title-v31 / strict-file-v38 / audit-target-v23 (review round 8);
+// strict-title-v31 / strict-file-v38 / audit-target-v23 (review round 8) and
+// strict-title-v32 / strict-file-v39 / audit-target-v24 (review round 9);
 // see aliasOwnership.selftest.mjs). Each accepting rule is paired with the negative
 // it must keep refusing.
 //   node --import ./scripts/shiru-node-hooks.mjs --experimental-default-type=module common/modules/seasonal/grab/identityAudit.selftest.mjs
@@ -17,9 +18,9 @@ import { verifyBenchmarkCandidate, verifyBenchmarkTorrentManifest, BENCHMARK_VER
 import { seasonalManifestDeliverySelection } from './deliveryPlan.js'
 import { allowedSearchEpisodes, episodeRowAirDate, ownEpisodeRenumbering, resolveSeasonHint, sceneNumberingFromMappings, targetCalendarFacts } from './episodeMapping.js'
 
-assert.equal(BENCHMARK_VERIFIER_VERSION, 'strict-title-v31')
-assert.equal(BENCHMARK_FILE_VERIFIER_VERSION, 'strict-file-v38')
-assert.equal(BENCHMARK_TARGET_BUILDER_VERSION, 'audit-target-v23')
+assert.equal(BENCHMARK_VERIFIER_VERSION, 'strict-title-v32')
+assert.equal(BENCHMARK_FILE_VERIFIER_VERSION, 'strict-file-v39')
+assert.equal(BENCHMARK_TARGET_BUILDER_VERSION, 'audit-target-v24')
 
 const hash = '0123456789abcdef0123456789abcdef01234567'
 const tv = { anilistId: 1, rawSearchTitles: ['Example Saga'], titles: ['Example Saga'], format: 'TV',
@@ -201,9 +202,34 @@ const manifestProof = (title, target, manifest) => verifyBenchmarkTorrentManifes
   // it as well, but a stream may split them as AniList does: neither numbering proves the episode.
   const rows = (list) => ({ episodes: Object.fromEntries(list.map(([season, episode], i) => [String(i + 1), { seasonNumber: season, episodeNumber: episode }])) })
   assert.deepEqual(sceneNumberingFromMappings(rows([[0, 1], [1, 1], [1, 2], [1, 3]]), 3), { season: 1, episode: 2, sameNumberKey: 4, sameNumberSeason: 1, sameNumberAirDate: null, shift: 'special' })
-  assert.deepEqual(sceneNumberingFromMappings(rows([[1, 1], [1, 1], [1, 2], [1, 3]]), 3), { season: 1, episode: 2, sameNumberKey: 4, sameNumberSeason: 1, sameNumberAirDate: null, shift: 'merge' })
+  // Round 9: only TVDB numbering broadcast slots (most keys merged) shifts the numbers; a lone
+  // double premiere TVDB lumps together (`Tensei Shitara Ken Deshita`) does not.
+  assert.equal(sceneNumberingFromMappings(rows([[1, 1], [1, 1], [1, 2], [1, 3]]), 3), null, 'a lone merged pair')
+  assert.equal(sceneNumberingFromMappings(rows([[1, 1], [1, 1], [1, 2], [1, 3], [1, 4], [1, 5], [1, 6], [1, 7]]), 5), null, 'a double premiere')
+  assert.deepEqual(sceneNumberingFromMappings(rows([[1, 1], [1, 1], [1, 2], [1, 2], [1, 3], [1, 3]]), 3), { season: 1, episode: 2, sameNumberKey: 5, sameNumberSeason: 1, sameNumberAirDate: null, shift: 'merge' },
+    'half-episode pairs: TVDB\'s 3 is AniList\'s 5')
+  // A week of daily shorts TVDB files as one slot whose number is the key's own (`Onipan!`): a
+  // later key carries this key's number all the same.
+  assert.deepEqual(sceneNumberingFromMappings(rows([[1, 1], [1, 2], [1, 3], [1, 1], [1, 1], [1, 6], [1, 7], [1, 8], [1, 2], [1, 2]]), 2),
+    { season: 1, episode: 2, sameNumberKey: 9, sameNumberSeason: 1, sameNumberAirDate: null, shift: 'merge' })
   assert.equal(sceneNumberingFromMappings(rows([[1, 1], [1, 2], [2, 1], [2, 2]]), 3), null, 'a TVDB season split')
   assert.equal(sceneNumberingFromMappings(rows([[1, 1], [1, 2], [1, 3], [1, 3]]), 3), null, 'a merge after the episode does not shift it')
+  // AniList counting one past the mapping (an `Episode 0` among its regular episodes).
+  assert.deepEqual(sceneNumberingFromMappings(rows([[2, 1], [2, 2], [2, 3]]), 4), { season: 2, episode: 4, sameNumberKey: null, sameNumberSeason: null, sameNumberAirDate: null, shift: 'beyond' })
+  assert.equal(sceneNumberingFromMappings(rows([[2, 1], [2, 2], [2, 3]]), 5), null, 'two past is no count of AniList\'s own')
+  const beyond = { ...tv, nextEpisode: 13, episodes: 13, latestAired: 13, seasonHint: 2,
+    sceneNumbering: { season: 2, episode: 13, sameNumberKey: null, sameNumberSeason: null, sameNumberAirDate: null, shift: 'beyond' } }
+  assert.equal(listing('[Grp] Example Saga S2 - 13 (1080p).mkv', beyond).verdict, 'verified', 'no sequel: the number is the target\'s')
+  const beyondSequel = { ...beyond, relatedTitles: [{ id: 9, relationType: 'SEQUEL', format: 'TV', episodes: 12, titles: ['Example Saga Part 2'] }] }
+  assert.ok(listing('[Grp] Example Saga S2 - 13 (1080p).mkv', beyondSequel).uncertainties.includes('unproven_scene_numbering'),
+    'the sequel\'s first under TVDB\'s season-continuous count')
+  // The same on a last key TVDB numbers one behind (a prologue it files as a special), once the
+  // sequel premiered: `Fate/stay night: Unlimited Blade Works - 13`.
+  const prologueLast = { ...tv, nextEpisode: 13, episodes: 13, latestAired: 13,
+    sceneNumbering: { season: 1, episode: 12, sameNumberKey: null, sameNumberSeason: null, sameNumberAirDate: null, shift: 'special' },
+    relatedTitles: [{ id: 9, relationType: 'SEQUEL', format: 'TV', episodes: 12, year: 2015, titles: ['Example Saga 2nd Season'] }] }
+  assert.ok(verifyBenchmarkCandidate({ title: '[Grp] Example Saga - 13 [720p].mkv', pubDate: '2015-04-05T12:00:00Z' }, prologueLast).uncertainties.includes('unproven_scene_numbering'))
+  assert.equal(verifyBenchmarkCandidate({ title: '[Grp] Example Saga - 13 [720p].mkv', pubDate: '2014-12-28T12:00:00Z' }, prologueLast).verdict, 'verified', 'before the sequel\'s year')
   const merged = { ...offset, nextEpisode: 5, episodes: 12, latestAired: 12,
     sceneNumbering: { season: 1, episode: 4, sameNumberKey: 6, sameNumberAirDate: '2021-10-29T15:00:00.000Z', shift: 'merge' } }
   assert.ok(listing('Example.Saga.S01E05.1080p.WEB-DL.AAC2.0.H.264-GRP.mkv', merged).uncertainties.includes('unproven_scene_numbering'))
@@ -456,4 +482,63 @@ const manifestProof = (title, target, manifest) => verifyBenchmarkTorrentManifes
   assert.deepEqual(both.selectedFileIndexes, [20])
 }
 
-console.log('identity audit selftests passed: CRC32, own-count renumbering, single-file context, alias ownership, one-video extras, TVDB season contradiction, calendar, TVDB numbering offset, END mark, closing mark, format sibling, Greek letters, film and numbered heads, earliest air date, franchise format names, same-number readings for every key, advance streams, release window, installment counts, remake seasons, own-name heads, own qualifiers in brackets, continuous season numbers, stream lead, head-named packs')
+// ---- review round 9 (strict-title-v32 / strict-file-v39 / audit-target-v24) ----------------------
+// A parenthesis stating a second episode number (`Arc Episode 1 (Show EP51)`): two numberings.
+{
+  const long = { ...tv, nextEpisode: 3, episodes: 56, latestAired: 56 }
+  assert.ok(listing('[Grp] Example Saga Episode 3 (Example Saga EP23) [1080p]', long).uncertainties.includes('unproven_stated_numbering'))
+  assert.ok(listing('[Grp] Example Saga Episode 3 (Real Episode 2) [1080p]', long).uncertainties.includes('unproven_stated_numbering'))
+  assert.equal(listing('[Grp] Example Saga Episode 3 (Example Saga EP23) [1080p]', { ...long, absoluteEpisode: 23 }).verdict, 'verified', 'its own absolute')
+  assert.equal(listing('[Grp] Example Saga Episode 3 (Episode 3) [1080p]', long).verdict, 'verified')
+}
+// `Show 14` for a later part whose TVDB season restarts at it (absolute 14): also the next part's
+// season-continuous number, once that part premiered.
+{
+  const part = { ...tv, anilistId: 20, nextEpisode: 1, episodes: 12, latestAired: 12, seasonHint: 2, absoluteEpisode: 14, mappedEpisode: 1, year: 2022,
+    title: 'Example Saga!!', rawSearchTitles: ['Example Saga!!'], titles: ['Example Saga!!'],
+    relatedTitles: [{ id: 19, relationType: 'PREQUEL', format: 'TV', episodes: 13, year: 2018, titles: ['Example Saga!'] },
+      { id: 21, relationType: 'SEQUEL', format: 'TV', episodes: 12, year: 2023, titles: ['Example Saga!! 2nd Season'] }] }
+  const line = '[Grp] Example Saga!! 14 [1080p Hi10P AAC][77463E2F].mkv'
+  assert.ok(verifyBenchmarkCandidate({ title: line, pubDate: '2023-08-14T12:00:00.000Z' }, part).uncertainties.includes('unproven_sequel_season_number'))
+  assert.ok(!verifyBenchmarkCandidate({ title: line, pubDate: '2022-07-14T12:00:00.000Z' }, part).uncertainties.includes('unproven_sequel_season_number'),
+    'before the next part premiered')
+  assert.ok(!verifyBenchmarkCandidate({ title: line, pubDate: '2023-08-14T12:00:00.000Z' }, { ...part, mappedEpisode: 14 }).uncertainties.includes('unproven_sequel_season_number'),
+    'TVDB numbers the part on from the first season')
+}
+// Release notes in braces, a two-letter tag and a full-width closing mark are no name qualifiers.
+{
+  assert.equal(listing('[Anime Chap] Example Saga S01E03 [WEB 1080p] {OP & ED Lyrics} - Episode 3', tv).verdict, 'verified')
+  assert.equal(listing('[Erai-raws] Example Saga (CA) - 03 [1080p][Multiple Subtitle]', tv).verdict, 'verified')
+  assert.ok(listing('[Grp] Example Saga (Zoku-hen) - 03 [720p].mkv', tv).uncertainties.includes('unproven_title_qualifier'))
+  const asking = { ...tv, title: 'Example Saga?', rawSearchTitles: ['Example Saga?'], titles: ['Example Saga?'] }
+  assert.equal(listing('[Grp]_Example_Saga？_-_03_[720p_Hi10P_AAC][56298581].mkv', asking).verdict, 'verified')
+}
+// A year a catalog title qualifies the name with asks nothing of a release published in the
+// episode's own broadcast week; a later release still states it.
+{
+  const original = { ...tv, nextEpisode: 5, episodes: 13, year: 2016, followingAirDate: '2016-02-12T15:00:00.000Z',
+    rawSearchTitles: ['Example Saga', 'Example Saga (2016)'], titles: ['Example Saga', 'Example Saga (2016)'] }
+  const line = '[Grp] Example Saga - 05 [720p].mkv'
+  assert.equal(verifyBenchmarkCandidate({ title: line, pubDate: '2016-02-06T12:00:00.000Z' }, original).verdict, 'verified')
+  assert.ok(verifyBenchmarkCandidate({ title: line, pubDate: '2017-06-06T12:00:00.000Z' }, original).uncertainties.includes('unproven_unqualified_head'))
+}
+// A film's own catalog title spelled whole names it; a related film answering to the head does not.
+{
+  const film = { ...tv, anilistId: 30, format: 'MOVIE', nextEpisode: 1, episodes: 1, latestAired: 1, title: 'Example Saga the Movie',
+    rawSearchTitles: ['Example Saga the Movie'], titles: ['Example Saga the Movie'],
+    relatedTitles: [{ id: 31, relationType: 'PREQUEL', format: 'TV', episodes: 24, titles: ['Example Saga'] }] }
+  assert.equal(listing('[MTBB] Example Saga the Movie [813D3107].mkv', film).verdict, 'verified')
+  const twin = { ...film, relatedTitles: [...film.relatedTitles, { id: 32, relationType: 'SEQUEL', format: 'MOVIE', episodes: 1, titles: ['Example Saga Movie'] }] }
+  assert.notEqual(listing('[MTBB] Example Saga the Movie [813D3107].mkv', twin).verdict, 'verified')
+}
+// A continuous `- 13` published before the sequel's second episode aired is no bonus 13th.
+{
+  const sequel = { ...tv, anilistId: 40, nextEpisode: 1, episodes: 12, latestAired: 12, absoluteEpisode: 13, seasonHint: 2,
+    followingAirDate: '2023-01-14T15:00:00.000Z', title: 'Example Saga - Code White', rawSearchTitles: ['Example Saga - Code White'], titles: ['Example Saga - Code White'],
+    relatedTitles: [{ id: 41, relationType: 'PREQUEL', format: 'TV', episodes: 12, titles: ['Example Saga - Code Black'] }] }
+  const line = '[SubsPlease] Example Saga - Code White - 13 (720p) [9AD1EA6F].mkv'
+  assert.ok(listing(line, sequel).uncertainties.includes('unproven_bonus_episode_number'))
+  assert.equal(verifyBenchmarkCandidate({ title: line, pubDate: '2023-01-07T16:00:00.000Z' }, sequel).verdict, 'verified')
+}
+
+console.log('identity audit selftests passed: CRC32, own-count renumbering, single-file context, alias ownership, one-video extras, TVDB season contradiction, calendar, TVDB numbering offset, END mark, closing mark, format sibling, Greek letters, film and numbered heads, earliest air date, franchise format names, same-number readings for every key, advance streams, release window, installment counts, remake seasons, own-name heads, own qualifiers in brackets, continuous season numbers, stream lead, head-named packs, second stated numbers, sequel season numbers, release notes and tags, airing-week qualifiers, film catalog names, dated bonus slots')

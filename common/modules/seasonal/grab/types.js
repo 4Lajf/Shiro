@@ -53,7 +53,7 @@
  *   A bare number stated in the days right after it aired, following a long gap, may name it.
  * @property {string} [startAirDate] ISO instant the entry premiered (AniList `startDate`, JST
  *   midnight). A release published clearly before it cannot be this entry.
- * @property {{ season: number, episode: number, sameNumberKey: number | null, sameNumberSeason?: number | null, sameNumberAirDate: string | null, shift: 'special' | 'merge' }} [sceneNumbering]
+ * @property {{ season: number, episode: number, sameNumberKey: number | null, sameNumberSeason?: number | null, sameNumberAirDate: string | null, shift: 'special' | 'merge' | 'beyond' }} [sceneNumbering]
  *   TVDB's numbering of this episode when it runs behind AniList's (`sceneNumberingFromMappings`).
  * @property {boolean} [userInitiated] True for context-menu / Grab next / library download
  *   actions the user asked for by hand. Those may take untrusted releases (finished

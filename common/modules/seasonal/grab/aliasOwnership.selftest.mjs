@@ -1036,4 +1036,25 @@ const line = (title, target = tv) => verifyBenchmarkCandidate({ title, infoHash:
   assert.ok(line('[Grp] Example Saga - 07 [720p].mkv', extraYear).uncertainties.includes('unproven_unqualified_head'))
 }
 
-console.log('alias ownership selftests passed: canonical names, line prefix, ledger, owners, verifier rules, manifests, one-video selection, review rounds 1-5, restored bracket-file identity negatives')
+// Round 9: a work that premiered after the torrent was published cannot be what it holds, and the
+// target's own sequels cannot be while the target is still airing.
+{
+  const first = { ...tv, anilistId: 190, nextEpisode: 84, episodes: 175, year: 2009, followingAirDate: '2011-06-24T15:00:00.000Z',
+    relatedTitles: [{ id: 191, relationType: 'SEQUEL', format: 'TV', episodes: 102, year: 2014, titles: ['Example Saga (2014)'] }] }
+  assert.deepEqual(competingOwners(first, 'examplesaga|1|1', { episode: 84 }), [191])
+  assert.deepEqual(competingOwners(first, 'examplesaga|1|1', { episode: 84, publishedAt: Date.parse('2011-06-18T12:00:00Z') }), [], 'the sequel premiered in 2014')
+  assert.equal(verifyBenchmarkCandidate({ title: '[HorribleSubs] Example Saga - 84 [720p].mkv', pubDate: '2011-06-18T12:00:00Z' }, first).verdict, 'verified')
+  assert.ok(line('[HorribleSubs] Example Saga - 84 [720p].mkv', first).uncertainties.includes('unproven_alias_ownership'), 'no date: the sequel holds 84 too')
+  const sameYear = { ...first, relatedTitles: [{ ...first.relatedTitles[0], year: 2011, chain: [192] }] }
+  assert.deepEqual(competingOwners(sameYear, 'examplesaga|1|1', { episode: 84, publishedAt: Date.parse('2011-06-18T12:00:00Z') }), [], 'the target was still airing')
+  assert.deepEqual(competingOwners(sameYear, 'examplesaga|1|1', { episode: 84, publishedAt: Date.parse('2011-12-18T12:00:00Z') }), [191])
+}
+// A prequel's name spanning several seasons (`Show (2022) Seasons 1 & 2`) is no installment head.
+{
+  const second = { ...tv, anilistId: 195, seasonHint: 2, nextEpisode: 1, episodes: 23, year: 2024, title: 'Example Saga (2022) 2nd Season',
+    rawSearchTitles: ['Example Saga (2022) 2nd Season', 'Example Saga (2022)'], titles: ['Example Saga (2022) 2nd Season', 'Example Saga (2022)'],
+    relatedTitles: [{ id: 196, relationType: 'PREQUEL', format: 'TV', episodes: 23, year: 2022, titles: ['Example Saga (2022)', 'Example Saga (2022) Seasons 1 & 2'] }] }
+  assert.ok(!line('[Erai-raws] Example Saga (2022) 2nd Season - 01 [720p].mkv', second).uncertainties.includes('unproven_alias_ownership'))
+}
+
+console.log('alias ownership selftests passed: canonical names, line prefix, ledger, owners, verifier rules, manifests, one-video selection, review rounds 1-5 and 9, restored bracket-file identity negatives')

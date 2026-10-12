@@ -220,7 +220,7 @@ function runtimeProofCalendar (target) {
       sameNumberSeason: Number.isInteger(sameSeason) && sameSeason <= 100 ? sameSeason : null,
       sameNumberAirDate: runtimeProofInstant(scene?.sameNumberAirDate),
       // An unknown shift reads as a merge, where neither numbering alone proves the episode.
-      shift: scene?.shift === 'special' ? 'special' : 'merge' }
+      shift: scene?.shift === 'special' || scene?.shift === 'beyond' ? scene.shift : 'merge' }
   }
   return out
 }
@@ -863,7 +863,7 @@ export function seasonalManifestIntentFileSelection (manifest, intent, opts = {}
  * @param {import('./types.js').GrabTarget} target
  * @param {string} releaseTitle
  * @param {{ files?: Array<{path?: string, name?: string}> } | null | undefined} manifest
- * @param {{ format?: string | null, resolvedEpisode?: number | null, fileIndexHints?: Array<{ index: number, path?: string, source?: string }> }} [opts]
+ * @param {{ format?: string | null, resolvedEpisode?: number | null, fileIndexHints?: Array<{ index: number, path?: string, source?: string }>, pubDate?: string | number | null }} [opts]
  * @returns {{ deliveryPlan: ReturnType<typeof seasonalDeliveryPlan>, selectedFileIndexes: number[], wholePackFallback: boolean, selectionVetoed?: boolean, usedFileIndexHint?: boolean, fileIndexHintStatus?: string, providerHintRejected?: boolean }}
  */
 export function seasonalManifestDeliverySelection (target, releaseTitle, manifest, opts = {}) {
@@ -874,7 +874,8 @@ export function seasonalManifestDeliverySelection (target, releaseTitle, manifes
   const names = (manifest.files || []).map((file) => String(file?.path || file?.name || ''))
   const intentSelection = seasonalManifestIntentFileSelection(manifest, deliveryPlan, {
     target,
-    candidate: { title: releaseTitle, infoHash: manifest?.infoHash, guid: opts.candidateGuid },
+    // The listing row's publication date: the verifier reads calendar facts against it.
+    candidate: { title: releaseTitle, infoHash: manifest?.infoHash, guid: opts.candidateGuid, ...(opts.pubDate ? { pubDate: opts.pubDate } : {}) },
     catalogReference: opts.catalogReference
   })
   const matches = intentSelection.selectedFileIndexes

@@ -25,6 +25,8 @@
 const ROMAN = { ii: 2, iii: 3, iv: 4, v: 5, vi: 6, vii: 7, viii: 8, ix: 9, x: 10 }
 const ORDINAL = { first: 1, second: 2, third: 3, fourth: 4, fifth: 5, sixth: 6 }
 const SERIAL = new Set(['TV', 'TV_SHORT', 'ONA'])
+const DAY_MS = 86400000
+const SEASON_SPAN = /\bseasons\b|\bseason\s*\d+\s*(?:[-~–&+]|and)\s*\d+/i
 // A count closing a title (`2`, `III`) and a format word before it (`Specials 2`, `Gekijouban Show 2`).
 // A zero-padded number (`OAD 01`) is a release's episode, not a count of works.
 const CLOSING_COUNT = / ([1-9]\d?|ii|iii|iv|v|vi|vii|viii|ix|x) $/
@@ -488,7 +490,7 @@ export function ownerNumberingRunsOn (target, owner, number) {
  * @param {{ episode?: number | null, lastEpisode?: number | null, numberless?: boolean, years?: number[], marks?: number, formatted?: boolean, formatMarked?: boolean, tvMarked?: boolean, installmentIndex?: boolean, headPresumed?: boolean }} line
  * @returns {number[]} owner ids
  */
-export function competingOwners (target, key, { episode = null, lastEpisode = null, numberless = false, years = [], marks = 0, formatted = false, formatMarked = false, tvMarked = false, installmentIndex = false, headPresumed = false } = {}) {
+export function competingOwners (target, key, { episode = null, lastEpisode = null, numberless = false, years = [], marks = 0, formatted = false, formatMarked = false, tvMarked = false, installmentIndex = false, headPresumed = false, publishedAt = null } = {}) {
   const [base, ...installment] = key.split('|')
   const owners = new Map()
   const selfId = Number(target?.anilistId)
@@ -514,7 +516,8 @@ export function competingOwners (target, key, { episode = null, lastEpisode = nu
       const c = canonicalTitle(title)
       // A parent series owns every season the line states of its name: an extra filed under
       // it is not named by `Show S2 - 02`.
-      const head = ['PREQUEL', 'PARENT'].includes(relation.relationType) &&
+      // A name spanning several seasons (`Show Seasons 1 & 2`) is a package's, no installment.
+      const head = ['PREQUEL', 'PARENT'].includes(relation.relationType) && !SEASON_SPAN.test(title) &&
         SERIAL.has(String(relation.format || '').toUpperCase()) && c.base.startsWith(base) &&
         (relation.relationType === 'PARENT' || `${c.season ?? 1}|${c.part ?? 1}` === installment.join('|'))
       if (c.base && head) add(id, facts, [spelling(c)], continues)
@@ -528,8 +531,26 @@ export function competingOwners (target, key, { episode = null, lastEpisode = nu
   }
   const ownYear = Number(target?.year)
   const statesOwnYear = ownYear > 0 && years.includes(ownYear)
+  const published = Number(publishedAt)
+  const dated = Number.isFinite(published) && published > 0
+  // The target's own later installments (its serial sequels and the chains they run on into)
+  // premiere after it ends: a torrent published before its next episode aired holds none of them.
+  const following = Date.parse(String(target?.followingAirDate || ''))
+  const airing = dated && Number.isFinite(following) && published < following - DAY_MS
+  const later = new Set()
+  if (airing) {
+    for (const relation of target?.relatedTitles || []) {
+      if (relation?.relationType !== 'SEQUEL' || !SERIAL.has(String(relation.format || '').toUpperCase())) continue
+      later.add(Number(relation.id))
+      for (const id of owners.get(Number(relation.id))?.chain || []) later.add(Number(id))
+    }
+  }
   const out = []
   for (const [id, owner] of owners) {
+    // A work that premiered after the torrent was published (a month's grace for an advance
+    // screening of a January premiere) is not what it holds.
+    if (dated && Number(owner.year) > 1900 && published < Date.UTC(Number(owner.year), 0, 1) - 30 * DAY_MS) continue
+    if (later.has(Number(id))) continue
     const n = Number(owner.episodes) || null
     const seriesIndex = installmentIndex && SERIAL.has(String(owner.format || '').toUpperCase())
     if (n && Number.isFinite(episode) && episode > n && !owner.continues && !seriesIndex &&

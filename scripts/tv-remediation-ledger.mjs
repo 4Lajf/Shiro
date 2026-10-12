@@ -19,10 +19,12 @@ function unresolvedMechanism (cases, delivery) {
   // numeral the target spells only as a season, and an extra or film line without its format
   // word whose name is no name of its own, are identity doubts too; since v31 a stated season
   // number counted on from the first season beside a sequel naming no season is a numbering
-  // doubt, and a stated season a remake's own later season answers to an identity doubt). The retired names
+  // doubt, and a stated season a remake's own later season answers to an identity doubt; since
+  // v32 an absolute number the next part's season-continuous count reaches too, and a line
+  // stating a second episode number, are numbering doubts). The retired names
   // (missing release season, bracketed title identity, work / path context identity) are no
   // family any more: the verifier no longer emits them.
-  if (warnings.some(reason => /season_for_unsuffixed_target|part_restart_episode|pack_beyond_own_count|path_season_context|bonus_episode_number|season_continuous_number/.test(reason))) return {
+  if (warnings.some(reason => /season_for_unsuffixed_target|part_restart_episode|pack_beyond_own_count|path_season_context|bonus_episode_number|season_continuous_number|sequel_season_number|stated_numbering/.test(reason))) return {
     unresolvedFamily: 'season_or_part_mapping_not_proven',
     nextAction: 'Compare the named release and selected parent/basename season or part with retained prequel/sequel relations; establish an independent local-versus-absolute episode index or retain the hash-bound catalog dependency.'
   }

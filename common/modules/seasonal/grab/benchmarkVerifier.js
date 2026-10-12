@@ -45,9 +45,9 @@ function bindNativeIdentity (originalTarget, resolvedTarget = originalTarget) {
   return target
 }
 
-export const BENCHMARK_VERIFIER_VERSION = 'strict-title-v31'
+export const BENCHMARK_VERIFIER_VERSION = 'strict-title-v32'
 /** Proof derived from the immutable `info` dictionary and its actual file list. */
-export const BENCHMARK_FILE_VERIFIER_VERSION = 'strict-file-v38'
+export const BENCHMARK_FILE_VERIFIER_VERSION = 'strict-file-v39'
 /**
  * The benchmark target builder (`buildTarget` in the probe, its replay in the report) whose
  * snapshots this verifier reads. A snapshot from another builder carries other evidence
@@ -55,7 +55,7 @@ export const BENCHMARK_FILE_VERIFIER_VERSION = 'strict-file-v38'
  * `ownEpisodeRenumbering`, owner rows without their numbering `reach` / `chain`), so
  * measurement replays refuse it instead of verifying against it.
  */
-export const BENCHMARK_TARGET_BUILDER_VERSION = 'audit-target-v23'
+export const BENCHMARK_TARGET_BUILDER_VERSION = 'audit-target-v24'
 /** Raw `.torrent` evidence is retained so reports can re-derive the saved file manifest. */
 export const BENCHMARK_TORRENT_EVIDENCE_VERSION = 'torrent-evidence-v1'
 
@@ -1050,7 +1050,7 @@ function targetPart (target, exactOwnEntry = false) {
  * line's numbers set aside (`setAsideByNumber`: a one-episode OVA beside a `1-12` pack)
  * accounts for the year or `The Animation` the target's catalog title carries against it.
  */
-function unqualifiedHeadClaim (target, claim, { years, statedNumber, marks, alias = '', headline = '', tvMarked = false, setAsideByNumber = false, formatted = false, statedBase = '' }) {
+function unqualifiedHeadClaim (target, claim, { years, statedNumber, marks, alias = '', headline = '', tvMarked = false, setAsideByNumber = false, formatted = false, statedBase = '', published = null }) {
   // A stated later season or part names an installment; a stated `S01` does not: a homonym's
   // or a remake's first season is spelled `S01` too (`Show S01E05`).
   if ((claim.season != null && claim.season !== 1) || claim.part != null) return false
@@ -1076,7 +1076,12 @@ function unqualifiedHeadClaim (target, claim, { years, statedNumber, marks, alia
   // An extra's qualifier is not accounted for so: a sibling extra the numbers set aside is
   // not the series of the name, which numbers on past any one extra and which the evidence
   // need not hold (`Show (2000)` OVA beside the 1993 OVA and the 2012 series of the name).
-  const qualifierOpen = !tvMarked && (!setAsideByNumber || targetIsExtra(target))
+  // Nor does a qualifier against a work of another year say anything about a release published
+  // in the target episode's own broadcast week (before the next episode aired): the work of
+  // the name airing then is the target, not a remake or original years apart.
+  const following = instantMs(target?.followingAirDate)
+  const airingWeek = published != null && following != null && published < following + AIRDATE_MARGIN_MS
+  const qualifierOpen = !tvMarked && !airingWeek && (!setAsideByNumber || targetIsExtra(target))
   if (qualifierOpen && yearSpellings.length && !yearSpellings.some((year) => years.includes(year))) return true
   // `The Animation` sets an adaptation apart from the work it adapts and from other
   // adaptations of it (`Show the Animation` beside the earlier `Show` series): when every
@@ -1257,7 +1262,7 @@ function extraIdentityUnproven (target, named, { line, episode, alias = '', head
     const stated = new Set([...formatKinds(line), ...formatKinds(root)])
     if ([...formatKinds(alias)].some((kind) => !stated.has(kind))) return true
   }
-  if (franchiseFormatName(target, named)) return true
+  if (franchiseFormatName(target, named, alias)) return true
   if (namesOwnKind(line, target) || (root && namesOwnKind(root, target))) return false
   if (formattedOnly) return true
   // A film line stating no single episode names the film by its title (`Akira (1988)`), or a
@@ -1278,13 +1283,23 @@ function extraIdentityUnproven (target, named, { line, episode, alias = '', head
  * `Yu-Gi-Oh! The Movie: Pyramid of Light`, which also answers to `Yu-Gi-Oh!`). The 2011 OVA and
  * the 2021 one, the first film and the third, are alike by it; such siblings are often two
  * relation hops away or not related at all, absent from a small ledger, so the name proves none
- * of them. A count closing the name (`Show OVA 2`) is a name of its own.
+ * of them. A count closing the name (`Show OVA 2`) is a name of its own, and so is a film's own
+ * catalog title spelled whole (`Shirobako the Movie`, `Time of Eve: The Movie`) when no related
+ * film answers to the head: a franchise's later films carry a subtitle or a count in their
+ * catalog titles. An OVA's does not prove it so (`Hakuouki OVA` is the 2011 OVA's catalog title,
+ * and the 2021 OVA's release name).
  *
  * @param {any} target
  * @param {ReturnType<typeof canonicalTitle>} named the matched alias's canonical name
+ * @param {string} [alias] the matched alias as the target spells it
  */
-function franchiseFormatName (target, named) {
+function franchiseFormatName (target, named, alias = '') {
   if (!named.formatted || !named.base || named.season != null || named.part != null || named.numeral) return false
+  const film = String(target?.format || '').toUpperCase() === 'MOVIE'
+  // The catalog's own title, not a synonym.
+  if (film && [target?.title, target?.english, target?.displayTitle].includes(alias) &&
+    !(target?.relatedTitles || []).some((relation) => String(relation?.format || '').toUpperCase() === 'MOVIE' &&
+    (relation.titles || []).some((title) => canonicalTitle(title).base === named.base))) return false
   // A work answering to exactly the bare name: `Show Season 2` is no name of the head.
   const bare = (title) => { const c = canonicalTitle(title); return !c.formatted && c.base === named.base && c.season == null && c.part == null && !c.numeral }
   if ((target?.relatedTitles || []).some((relation) => (relation?.titles || []).some(bare))) return true
@@ -1469,7 +1484,8 @@ const PACKAGING_WORD = /^(?:of|ep|eps|epi|vol|vols|volume|volumes|disc|discs|dis
  */
 function unexplainedNameQualifier (line, target) {
   const basename = String(line || '').replace(/\\/g, '/').split('/').at(-1).replace(/_/g, ' ')
-  const s = basename.replace(/^(?:\s*(?:\[[^\]]*\]|【[^】]*】))+/, '')
+  // Braces hold a release's notes (`{OP & ED Lyrics}`, `{Finale}`), never a name.
+  const s = basename.replace(/^(?:\s*(?:\[[^\]]*\]|【[^】]*】))+/, '').replace(/\{[^{}]*\}/g, ' ')
   const m = /^\s*[^[(（【\]]+?\s*[(（[]([^()（）[\]]+)[)）\]]([^[(（【\]]*?)\s*(?:[-–—~]\s*\d|#\d|(?:EP?|Episode|Ep\.)\s*\d|S\d{1,2}E\d)/i.exec(s)
   const own = new Set(allTargetTitles(target).flatMap(titleWords))
   if (!m) return unownedFilmSubtitle(s, target, own)
@@ -1478,8 +1494,9 @@ function unexplainedNameQualifier (line, target) {
   const resumed = /^\s*[-–—~:|]/.test(m[2]) ? [] : titleWords(m[2]).filter((word) => /\p{L}/u.test(word))
   if (resumed.some((word) => !own.has(word))) return m[2].trim()
   const text = m[1].trim()
-  // `(S01 + S02 + Movie)` lists a package's contents, not a name.
-  if (!/\p{L}/u.test(text) || /[+&]/.test(text) || isTechnicalBracketContent(text)) return null
+  // `(S01 + S02 + Movie)` lists a package's contents, not a name; a two-letter capital code
+  // (`(CA)`, `(JP)`) is a group's language or region tag.
+  if (!/\p{L}/u.test(text) || /[+&]/.test(text) || /^[A-Z]{2}$/.test(text) || isTechnicalBracketContent(text)) return null
   if (seasonTokenFromReleaseTitle(text) != null || partSplitNumber(text) > 0) return null
   // Packaging (`(ep. 1-2 of 2)`, `(Vol. 3)`) counts nothing but files.
   const words = titleWords(text).filter((word) => /\p{L}/u.test(word) && !PACKAGING_WORD.test(word))
@@ -1525,10 +1542,11 @@ const TRAILING_BRACKETS = /(?:\s*(?:\([^()]*\)|\[[^\]]*\]|（[^（）]*）))+\s*
  */
 function unownedClosingMark (line, target, episode = null) {
   // The name ends where the stated episode starts: `Show+ 02 [720p]` closes `Show+` in `+`.
-  const run = CLOSING_MARK_RUN.exec(releaseTitlePrefix(line, { episode }))?.[1]
+  // A full-width mark (`？`, `！`) is the same mark: some groups write every name so.
+  const run = CLOSING_MARK_RUN.exec(releaseTitlePrefix(line, { episode }))?.[1]?.normalize('NFKC')
   // A single `!` or `?` is how fansubs spell many names a catalog writes without it.
   if (!run || /^[!?]$/.test(run)) return null
-  return allTargetTitles(target).some((title) => title.includes(run)) ? null : run
+  return allTargetTitles(target).some((title) => title.normalize('NFKC').includes(run)) ? null : run
 }
 
 /**
@@ -1646,6 +1664,19 @@ function releaseCalendarConflict (published, target) {
 function sceneNumberingReading (line, episode, target, published) {
   const scene = target?.sceneNumbering
   if (!scene || !Number.isFinite(episode)) return null
+  // AniList's last number where TVDB's count of the entry runs one short of it (`beyond`: a key
+  // past the mapping; a special shift on the last key, no later key of its own carrying the number:
+  // `Fate/stay night: Unlimited Blade Works - 13`) is the serial sequel's first under TVDB's
+  // season-continuous count as much as the target's own, once the sequel premiered.
+  const lastShort = scene.shift === 'beyond' || (scene.shift === 'special' && !(Number(scene.sameNumberKey) > episode) &&
+    Number(scene.episode) < episode && episode === Number(target?.episodes))
+  if (lastShort && episode === Number(target?.nextEpisode)) {
+    const sequel = (target?.relatedTitles || []).find((relation) => relation?.relationType === 'SEQUEL' &&
+      ['TV', 'TV_SHORT', 'ONA'].includes(String(relation.format || '').toUpperCase()))
+    const year = Number(sequel?.year)
+    if (sequel && (!(year > 0) || published == null || new Date(published).getUTCFullYear() >= year)) return { sceneSyntax: false, matches: true, unproven: true }
+  }
+  if (scene.shift === 'beyond') return null
   const sxe = /(?:^|[^A-Za-z0-9])S0*(\d{1,2})E0*(\d{1,3})(?![0-9])/i.exec(String(line || '').replace(/_/g, ' '))
   // Where TVDB merges two of AniList's episodes, a stream may split them as AniList does: its
   // season syntax is then no more TVDB's than a bare number is (`sceneNumberingFromMappings`).
@@ -1682,6 +1713,23 @@ function releasedInFollowingWindow (published, target) {
   if (!['OVA', 'SPECIAL'].includes(String(target?.format || '').toUpperCase()) || !(Number(target?.nextEpisode) > 1)) return false
   return following - Math.min(...aired) >= OFFSET_WINDOW_GAP_MS &&
     published >= following - AIRDATE_MARGIN_MS && published <= following + OFFSET_WINDOW_MS
+}
+
+/**
+ * A parenthesis stating another episode number than the line's (`Show Arc Episode 1 (Show EP51)`,
+ * `Episode 10 (Real Episode 9)`): the line numbers the episode two ways, and only one of them is
+ * the target's. A number the target answers to (its absolute) is no other numbering.
+ *
+ * @param {string} line
+ * @param {number} episode the stated episode
+ * @param {Set<number>} allowed the numbers the target answers to
+ */
+function otherStatedEpisode (line, episode, allowed) {
+  for (const m of String(line || '').replace(/_/g, ' ').matchAll(/\(([^()]*)\)/g)) {
+    const n = /(?:^|[^A-Za-z0-9])(?:EP|Episode|Ep\.)\s*0*(\d{1,4})(?![0-9])(?!\s*(?:[-~–]|of\b)\s*\d)/i.exec(m[1])
+    if (n && Number(n[1]) !== episode && !allowed.has(Number(n[1]))) return true
+  }
+  return false
 }
 
 /**
@@ -1880,7 +1928,9 @@ export function verifyBenchmarkCandidate (candidate, target, opts = {}) {
       marks,
       formatted: FORMAT_WORD.test(title.replace(/_/g, ' ')),
       formatMarked: targetIsExtra(target) && OWN_FORMAT_WORD[String(target?.format || '').toUpperCase()]?.test(title.replace(/_/g, ' ')),
-      tvMarked
+      tvMarked,
+      // A work that premiered after the torrent was published cannot be what it holds.
+      publishedAt: published
     }
     const owners = [...new Set(keys.flatMap((key) => competingOwners(target, key, ownerLine)))]
     const series = (id) => (target?.relatedTitles || []).some((relation, index) => (Number(relation.id) || `related:${index}`) === id &&
@@ -1891,7 +1941,7 @@ export function verifyBenchmarkCandidate (candidate, target, opts = {}) {
     const setAsideByNumber = !owners.length && keys.some((key) =>
       competingOwners(target, key, { ...ownerLine, episode: null, lastEpisode: null, numberless: false }).length)
     if (bound ? owners.some(series) : owners.length) uncertainties.push('unproven_alias_ownership')
-    else if (!bound && unqualifiedHeadClaim(target, claim, { years, statedNumber, marks, alias: evidence.alias, headline: identityHeadline, tvMarked, setAsideByNumber, formatted: ownerLine.formatted, statedBase: statedName.base })) {
+    else if (!bound && unqualifiedHeadClaim(target, claim, { years, statedNumber, marks, alias: evidence.alias, headline: identityHeadline, tvMarked, setAsideByNumber, formatted: ownerLine.formatted, statedBase: statedName.base, published })) {
       uncertainties.push('unproven_unqualified_head')
     } else if (!bound && numeralName) {
       uncertainties.push('unproven_numeral_name')
@@ -1904,7 +1954,9 @@ export function verifyBenchmarkCandidate (candidate, target, opts = {}) {
     // stated episode is the number the line ends on. A reading that joins a folder's season to
     // a file's number (`Show S02/Show - 25.mkv`) states no installment of its own: the file
     // names the head and numbers on.
-    if (!opts.contextualReading &&
+    // Published before the target's second episode aired, the number is no bonus episode after
+    // its last.
+    if (!opts.contextualReading && !publishedBefore(published, instantMs(target?.followingAirDate)) &&
         bonusEpisodeSlot(target, title, statedSeason, fileEpisodes ? (fileEpisodes.length === 1 ? fileEpisodes[0] : null) : episode)) {
       uncertainties.push('unproven_bonus_episode_number')
     }
@@ -1968,6 +2020,18 @@ export function verifyBenchmarkCandidate (candidate, target, opts = {}) {
     } else if ((allowed.size && !allowed.has(episode)) || nextPart || scene?.laterAired) conflicts.push('wrong_episode')
     else {
       episodeEvidence = 'stated_episode'
+      // `Show 14` for a later part whose TVDB season restarts at it (`S2E01`, absolute 14): the
+      // number is its count on from the first season, and the season-continuous number of its
+      // serial sequel, which TVDB files on in the same season (`S2E14`, the sequel's second).
+      // Only once the sequel premiered can a release mean it.
+      const sequelYear = Number(sequel?.year)
+      if (!Number.isFinite(statedSeason) && sequel && own > 0 && episode > own && episode - own <= Number(sequel.episodes) &&
+          episode === Number(target?.absoluteEpisode) && episode !== Number(target?.nextEpisode) &&
+          Number(target?.mappedEpisode) !== episode && sequelYear > 0 &&
+          (published == null || new Date(published).getUTCFullYear() >= sequelYear)) {
+        uncertainties.push('unproven_sequel_season_number')
+      }
+      if (otherStatedEpisode(title, episode, allowed)) uncertainties.push('unproven_stated_numbering')
       if (scene?.unproven) uncertainties.push('unproven_scene_numbering')
       else if (episode === Number(target?.nextEpisode) && releasedInFollowingWindow(published, target)) {
         uncertainties.push('unproven_release_window')
