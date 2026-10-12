@@ -12,8 +12,7 @@ import { installmentAbsoluteRange, allowedSearchEpisodes, prequelContinuousPackM
 import { releaseEpisodeSpan, releaseSeasonSpan, seasonTokenFromReleaseTitle } from './titleNormalize.js'
 import { extrasKindFromTitles } from './baselineOrSearch.js'
 import { episodesFromFileName, wantedEpisodeFileIndexes, normalizeOrdinalSeasonLabels } from '../../anime/episodeFromName.js'
-import { isVideoFilePath } from '../../anime/videoFiles.js'
-import { seasonalTargetIsExtra, verifyBenchmarkTorrentManifest, verifySeasonalRuntimeFileMapping } from './benchmarkVerifier.js'
+import { extraMarkedPath, isDeliveryVideoPath as isVideoFilePath, packNumberingOffsets, seasonalTargetIsExtra, verifyBenchmarkTorrentManifest, verifySeasonalRuntimeFileMapping } from './benchmarkVerifier.js'
 import { readCatalogReference } from './catalogReference.js'
 
 export const SEASONAL_DELIVERY_PLAN_VERSION = 'seasonal-delivery-plan-v3'
@@ -226,7 +225,10 @@ function runtimeProofCalendar (target) {
   }
   // Folded titles: letters and digits only.
   const titles = (list) => runtimeProofStrings(list, 512).filter((title) => /^[a-z0-9]{1,200}$/.test(title))
-  if (target?.episodeTitles) out.episodeTitles = { own: titles(target.episodeTitles.own), other: titles(target.episodeTitles.other) }
+  if (target?.episodeTitles) {
+    out.episodeTitles = { own: titles(target.episodeTitles.own), other: titles(target.episodeTitles.other),
+      ...(['segments', 'parts'].includes(target.episodeTitles.split) ? { split: target.episodeTitles.split } : {}) }
+  }
   return out
 }
 
@@ -583,13 +585,17 @@ function seasonallySafeFileIndexes (names, indexes, episodes, opts = {}) {
  * @returns {{ selectedFileIndexes: number[], rejectedFileIndexes: number[] }}
  */
 export function seasonalWantedFileSelection (names, episodes, opts = {}) {
-  const selected = wantedEpisodeFileIndexes(
+  // Only video files deliver an episode, and a file marked as the number's extra (`Ep 13 Epilogue`,
+  // `EP13 Commentary`) gives way to a plain file stating it.
+  let selected = wantedEpisodeFileIndexes(
     names,
     episodes,
     opts.extrasTarget
       ? { extrasTarget: true, extrasKind: opts.extrasKind || null }
       : { seasonHint: opts.seasonHint, target: opts.target }
-  )
+  ).filter((index) => isVideoFilePath(names[index]))
+  const plain = opts.target ? selected.filter((index) => !extraMarkedPath(names[index], opts.target)) : selected
+  if (plain.length) selected = plain
   if (!selected.length) {
     return { selectedFileIndexes: selected, rejectedFileIndexes: [] }
   }
@@ -754,17 +760,20 @@ export function seasonalManifestIntentFileSelection (manifest, intent, opts = {}
     // printed inside a batch. Try frozen mapping alternatives only when the
     // original intent found nothing safe, and require one independently proven file.
     if (!filenameVerified && opts.target && opts.candidate && !selectionOpts.extrasTarget) {
-      const alternatives = [opts.target.mappedEpisode, opts.target.absoluteEpisode, opts.target.tvSlotEpisode]
+      // A folder's own numbering convention (`packNumberingOffsets`) names the file of the target's key too.
+      const packEpisodes = names.filter(isVideoFilePath).flatMap((name) => (packNumberingOffsets(opts.target, names, name) || [])
+        .map((offset) => Number(opts.target.nextEpisode) + offset))
+        .filter((value, index, all) => all.indexOf(value) === index)
+      const alternatives = [...new Set([opts.target.mappedEpisode, opts.target.absoluteEpisode, opts.target.tvSlotEpisode, ...packEpisodes])]
         .filter(value => Number.isInteger(value) && value > 0 && !wantedEpisodes.includes(value))
-      const mapped = seasonalWantedFileSelection(names, alternatives, selectionOpts)
-      if (mapped.selectedFileIndexes.length === 1) {
-        const verification = verifyBenchmarkTorrentManifest(opts.candidate, opts.target,
+      // Each alternative is tried on its own: exactly one file, independently proven, is delivered.
+      const proven = alternatives.map((value) => seasonalWantedFileSelection(names, [value], selectionOpts))
+        .filter((mapped) => mapped.selectedFileIndexes.length === 1 && verifyBenchmarkTorrentManifest(opts.candidate, opts.target,
           Array.isArray(manifest) ? { files } : manifest,
-          { selectedFileIndexes: mapped.selectedFileIndexes, wholePackFallback: false, catalogReference: opts.catalogReference })
-        if (verification.verdict === 'verified') {
-          return { ...mapped, rejectedFileIndexes: [...new Set([...filenameSelection.rejectedFileIndexes, ...mapped.rejectedFileIndexes])],
-            selectionVetoed: false, usedFileIndexHint: false, fileIndexHintStatus: hint.fileIndexHintStatus }
-        }
+          { selectedFileIndexes: mapped.selectedFileIndexes, wholePackFallback: false, catalogReference: opts.catalogReference }).verdict === 'verified')
+      if (new Set(proven.map((mapped) => mapped.selectedFileIndexes[0])).size === 1) {
+        return { ...proven[0], rejectedFileIndexes: [...new Set([...filenameSelection.rejectedFileIndexes, ...proven[0].rejectedFileIndexes])],
+          selectionVetoed: false, usedFileIndexHint: false, fileIndexHintStatus: hint.fileIndexHintStatus }
       }
     }
     // A torrent holding a single video has nothing else to deliver: when the filename reader finds

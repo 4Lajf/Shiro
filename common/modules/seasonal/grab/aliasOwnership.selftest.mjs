@@ -370,7 +370,8 @@ const line = (title, target = tv) => verifyBenchmarkCandidate({ title, infoHash:
   for (const count of [26, 24]) {
     const pack = proof('Example Saga [DVDRip]', count)
     assert.notEqual(pack.verdict, 'verified', `${count} numbered files for a 12-episode entry`)
-    assert.ok(pack.uncertainties.includes('manifest_pack_beyond_own_count'))
+    // r12: the folder's numbering convention holds none of a 1-26 run for a 12-episode entry.
+    assert.ok(pack.uncertainties.includes('selected_file_unproven_pack_numbering'))
   }
   assert.equal(proof('Example Saga [BD]', 12).verdict, 'verified')
   assert.equal(proof('Example Saga [BD]', 14).verdict, 'verified', 'two extras numbered on')

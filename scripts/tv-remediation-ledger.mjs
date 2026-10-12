@@ -25,11 +25,11 @@ function unresolvedMechanism (cases, delivery) {
   // alone after the episode is an identity doubt). The retired names
   // (missing release season, bracketed title identity, work / path context identity) are no
   // family any more: the verifier no longer emits them.
-  if (warnings.some(reason => /season_for_unsuffixed_target|part_restart_episode|pack_beyond_own_count|path_season_context|bonus_episode_number|season_continuous_number|sequel_season_number|stated_numbering/.test(reason))) return {
+  if (warnings.some(reason => /season_for_unsuffixed_target|part_restart_episode|pack_beyond_own_count|pack_numbering|grouping_folder|sibling_group_files|path_season_context|bonus_episode_number|season_continuous_number|sequel_season_number|stated_numbering/.test(reason))) return {
     unresolvedFamily: 'season_or_part_mapping_not_proven',
     nextAction: 'Compare the named release and selected parent/basename season or part with retained prequel/sequel relations; establish an independent local-versus-absolute episode index or retain the hash-bound catalog dependency.'
   }
-  if (warnings.some(reason => /unproven_(?:alias_ownership|unqualified_head|title_qualifier|related_bracket|related_folder|numeral_name|extra_identity|remake_season|work_kind)/.test(reason))) return {
+  if (warnings.some(reason => /unproven_(?:alias_ownership|unqualified_head|title_qualifier|related_bracket|related_folder|numeral_name|extra_identity|extra_marker|sibling_title|remake_season|work_kind)/.test(reason))) return {
     unresolvedFamily: 'bracket_or_alias_identity_not_proven',
     nextAction: 'Compare the exact listing title, immutable root and selected basename against target aliases, the alias-ownership ledger and related-work qualifiers; a hash-bound catalog reference settles the work, otherwise add a grammar fixture only after an independent expected work and index are established.'
   }
@@ -144,6 +144,11 @@ function selftest () {
     ['manifest_unproven_title_qualifier', 'bracket_or_alias_identity_not_proven'],
     ['candidate_unproven_related_bracket', 'bracket_or_alias_identity_not_proven'],
     ['manifest_pack_beyond_own_count', 'season_or_part_mapping_not_proven'],
+    ['selected_file_unproven_pack_numbering', 'season_or_part_mapping_not_proven'],
+    ['selected_file_unproven_grouping_folder', 'season_or_part_mapping_not_proven'],
+    ['delivery_selected_sibling_group_files', 'season_or_part_mapping_not_proven'],
+    ['selected_file_unproven_extra_marker', 'bracket_or_alias_identity_not_proven'],
+    ['candidate_unproven_sibling_title', 'bracket_or_alias_identity_not_proven'],
     ['candidate_unproven_part_restart_episode', 'season_or_part_mapping_not_proven'],
     ['selected_file_unproven_related_folder', 'bracket_or_alias_identity_not_proven'],
     ['candidate_unproven_bonus_episode_number', 'season_or_part_mapping_not_proven'],

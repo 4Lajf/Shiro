@@ -869,9 +869,14 @@ const PLACEHOLDER_TITLE = /^(?:episode|special|sp|ova|oad|ona|recap|part|vol(?:u
  * and of every special. A release spelling one of those beside its number numbers by another
  * count than AniList's (`[OZC] Gundam E37 'Char and Sayla'`, key 38's title), or null.
  *
+ * `split` says how the entry's keys divide what groups may number as one: `segments` for a long run
+ * (a hundred keys or more) whose keys nearly all hold two or more ` / ` stories (a group may number each
+ * story), `parts` when most keys are `Part 1:` / `Part 2:` halves of one episode (a group may number
+ * the whole episodes).
+ *
  * @param {any} mappings ani.zip mappings
  * @param {number} episode
- * @returns {{ own: string[], other: string[] } | null}
+ * @returns {{ own: string[], other: string[], split?: 'segments' | 'parts' } | null}
  */
 export function episodeTitleKeys (mappings, episode) {
   const rows = mappings?.episodes
@@ -891,7 +896,10 @@ export function episodeTitleKeys (mappings, episode) {
   const other = [...keys].filter(([folded, key]) => key != null && key !== String(k) &&
     (!/^\d+$/.test(key) || Math.abs(Number(key) - k) <= EPISODE_TITLE_WINDOW) &&
     !own.some((title) => title.includes(folded) || (title.length >= 6 && folded.includes(title)))).map(([folded]) => folded)
-  return own.length || other.length ? { own, other } : null
+  const regular = Object.entries(rows).filter(([key]) => /^\d+$/.test(key)).map(([, row]) => String(row?.title?.en || row?.title?.['x-jat'] || ''))
+  const share = (re) => regular.filter((title) => re.test(title)).length / (regular.length || 1)
+  const split = regular.length >= 100 && share(/\s\/\s/) >= 0.8 ? 'segments' : share(/^part\s*[12]\s*:/i) > 0.5 ? 'parts' : null
+  return own.length || other.length || split ? { own, other, ...(split ? { split } : {}) } : null
 }
 
 /** The most a stream can run ahead of the broadcast ani.zip dates: a week and a day. */
