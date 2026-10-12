@@ -159,20 +159,31 @@ const line = (title, target = tv) => verifyBenchmarkCandidate({ title, infoHash:
   assert.notEqual(line('[Grp] Example Saga (BD 1080p)', film).verdict, 'verified')
 }
 {
-  // Work-kind words: another kind of work for a series, unless listed with `+` in a package.
-  for (const title of ['[Grp] Example Saga OVA - 03.mkv', '[Grp] Example Saga - 03 [Side Story].mkv', '[Grp] Example Saga Recap - 03.mkv',
-    '[Grp] Example Saga - 03 [Movie].mkv']) {
+  // Work-kind words: another kind of work for a series, unless listed with `+` in a package. Before
+  // the episode the word names the work; after it, standing alone, it may name the extra sharing the
+  // number; inside an episode title or a note it names nothing.
+  for (const title of ['[Grp] Example Saga OVA - 03.mkv', '[Grp] Example Saga Recap - 03.mkv', '[Grp] Example Saga [Side Story] - 03.mkv']) {
     assert.ok(line(title).conflicts.includes('work_kind_for_series'), title)
+  }
+  for (const title of ['[Grp] Example Saga - 03 [Side Story].mkv', '[Grp] Example Saga - 03 [Movie].mkv', '[Grp] Example Saga - 03 - Special [720p].mkv',
+    '[Grp] Example Saga - SP1 (1080p).mkv', 'Example Saga S01E03 OVA 1080p WEB-DL AAC2.0 H 264-GRP', '[Grp] Example Saga - 03 (720p) [2 Hours Special].mkv']) {
+    const read = line(title)
+    assert.ok(!read.conflicts.includes('work_kind_for_series') && read.uncertainties.includes('unproven_work_kind'), title)
+  }
+  for (const title of ['Example Saga S01E03 Special Training 1080p WEB-DL AAC2.0 H 264-GRP', '[Grp] Example Saga - 03 - A Preview Screening of Fate [720p].mkv', '[Grp] Example Saga EP3 - The Special Borscht [1080p].mkv']) {
+    assert.equal(line(title).verdict, 'verified', title)
   }
   assert.ok(!line('[Grp] Example Saga S01 + OVA [Batch]').conflicts.includes('work_kind_for_series'), 'a package listing its extras')
   assert.ok(!line('[Grp] Example Saga (Season 01 to 03+Movies+Specials) [Batch]').conflicts.includes('work_kind_for_series'))
-  assert.ok(line('[Grp] Example Saga - 03 [Disney+ Side Story].mkv').conflicts.includes('work_kind_for_series'), '`Disney+` lists nothing')
+  assert.ok(line('[Grp] Example Saga - 03 [Disney+ Side Story].mkv').uncertainties.includes('unproven_work_kind'), '`Disney+` lists nothing')
   const titled = { ...tv, rawSearchTitles: ['Example Saga Gaiden'], titles: ['Example Saga Gaiden'] }
   assert.equal(line('[Grp] Example Saga Gaiden - 03.mkv', titled).verdict, 'verified', 'a work-kind word in the target\'s own name')
   // `(TV)` names the series, never its film or extra; `The Movie` names the film, not the OVA.
   const ova = { ...tv, format: 'OVA', episodes: 2, nextEpisode: 1, seasonHint: null, rawSearchTitles: ['Example Saga OVA'], titles: ['Example Saga OVA'] }
   assert.ok(line('[Grp] Example Saga (TV) - 01.mkv', ova).conflicts.includes('tv_for_non_tv_target'))
-  assert.ok(line('[Grp] Example Saga The Movie.mkv', { ...ova, episodes: 1 }).conflicts.includes('movie_for_extra_target'))
+  const film = { id: 5, relationType: 'SIDE_STORY', format: 'MOVIE', episodes: 1, titles: ['Example Saga the Movie: Long Road'] }
+  assert.ok(line('[Grp] Example Saga The Movie.mkv', { ...ova, episodes: 1, relatedTitles: [film] }).conflicts.includes('movie_for_extra_target'))
+  assert.ok(!line('[Grp] Example Saga - Movie.mkv', { ...ova, episodes: 1 }).conflicts.includes('movie_for_extra_target'), 'no film of the name: the extra’s own naming')
   // The extra's own marker sets the same-named parent series aside; without it the parent keeps 01.
   const withParent = { ...ova, relatedTitles: [{ id: 2, relationType: 'PARENT', format: 'TV', episodes: 12, titles: ['Example Saga'] }] }
   assert.ok(!line('[Grp] Example Saga OVA - 01.mkv', withParent).uncertainties.includes('unproven_alias_ownership'))
@@ -380,11 +391,9 @@ const line = (title, target = tv) => verifyBenchmarkCandidate({ title, infoHash:
   const sideStory = { ...tv, relatedTitles: [{ id: 2, relationType: 'SIDE_STORY', format: 'OVA', titles: ['Lantern'] }] }
   assert.ok(line('[Grp] Example Saga - 03 [Lantern].mkv', sideStory).uncertainties.includes('unproven_related_bracket'))
   assert.equal(line('[Grp] Example Saga - 03 [Lantern 1080p].mkv', sideStory).verdict, 'verified', 'the title among other words is no claim')
-  // Tracker packaging with a total other than the own count, or a range the total cannot hold.
+  // Tracker packaging (`ep. 1-2 of 2`) names no other work (round 10 retired the packaging-total
+  // doubt: it fired on no row of 2.3 million audit cases).
   const two = { ...tv, episodes: 2, nextEpisode: 1, allowedEpisodes: [1] }
-  for (const packaging of ['ep. 1-2 of 12', 'ep. 1-3 of 2', 'ep. 0-2 of 2']) {
-    assert.ok(line(`[Grp] Example Saga - 01 (${packaging}).mkv`, two).uncertainties.includes('unproven_stated_packaging'), packaging)
-  }
   assert.equal(line('[Grp] Example Saga - 01 (ep. 1-2 of 2).mkv', two).verdict, 'verified')
 }
 
@@ -399,11 +408,14 @@ const line = (title, target = tv) => verifyBenchmarkCandidate({ title, infoHash:
     assert.equal(line(`[Grp] Example Saga - 03 [${tag}].mkv`, bare).verdict, 'verified', `uncatalogued [${tag}]`)
   }
   // `Especial` is `Special` in Spanish and Portuguese releases (`[Grp] [BD][Especial] Show 02`).
-  for (const name of ['[Grp] [BD][1080p][Especial] Example Saga 03 [3F54B67B].mkv', '[Grp] Example Saga - Especiales 03.mkv', '[Grp] Example Saga - 03 [Especiais].mkv']) {
+  for (const name of ['[Grp] [BD][1080p][Especial] Example Saga 03 [3F54B67B].mkv', '[Grp] Example Saga - Especiales 03.mkv']) {
     assert.equal(line(name, bare).verdict, 'contradicted', name)
   }
-  for (const tag of ['Side Story', 'EngSub Side Story', 'Movie']) {
-    assert.equal(line(`[Grp] Example Saga - 03 [${tag}].mkv`, bare).verdict, 'contradicted', `work kind [${tag}]`)
+  // After the episode, a bracket naming a kind of work leaves it unproven (a note on the episode, or
+  // the extra sharing its number).
+  for (const tag of ['Especiais', 'Side Story', 'EngSub Side Story', 'Movie']) {
+    const read = line(`[Grp] Example Saga - 03 [${tag}].mkv`, bare)
+    assert.ok(read.verdict === 'ambiguous' && read.uncertainties.includes('unproven_work_kind'), `work kind [${tag}]`)
   }
   const edition = (relatedTitle, relationType = 'ALTERNATIVE', format = 'TV') => ({ ...bare, relatedTitles: [{ id: 9, relationType, format, titles: [relatedTitle] }] })
   for (const [name, target] of [

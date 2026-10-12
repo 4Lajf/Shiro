@@ -83,7 +83,7 @@ notVerified('[Grp] Foobar Kanojo - 01 [1080p].mkv', { ...foobar, aliasOwners: [{
   'unproven_alias_ownership')
 notVerified('[Grp] Riddle Hollow - NCOP [BD 1080p].mkv', riddle, 'unproven_alias_ownership')
 notVerified('[Grp] Foobar Kanojo (TV) - 01.mkv', foobar, 'tv_for_non_tv_target')
-notVerified('[Grp] Foobar Kanojo The Movie.mkv', target(1, 'OVA', 'Foobar Kanojo', { episodes: 1, latestAired: 1 }), 'movie_for_extra_target')
+notVerified('[Grp] Foobar Kanojo The Movie.mkv', target(1, 'OVA', 'Foobar Kanojo', { episodes: 1, latestAired: 1 }), 'unproven_extra_identity')
 notVerified('[Grp] Foobar Kanojo OVA - 05.mkv', foobar, 'wrong_episode')
 notVerified('[Grp] Foobar Kanojo S2 - 01.mkv', foobar, 'unproven_season_for_unsuffixed_target')
 notVerified('[Grp] Foobar Kanojo Next - 01.mkv', foobar)

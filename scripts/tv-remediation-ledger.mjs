@@ -21,14 +21,15 @@ function unresolvedMechanism (cases, delivery) {
   // number counted on from the first season beside a sequel naming no season is a numbering
   // doubt, and a stated season a remake's own later season answers to an identity doubt; since
   // v32 an absolute number the next part's season-continuous count reaches too, and a line
-  // stating a second episode number, are numbering doubts). The retired names
+  // stating a second episode number, are numbering doubts; since v33 a work-kind word standing
+  // alone after the episode is an identity doubt). The retired names
   // (missing release season, bracketed title identity, work / path context identity) are no
   // family any more: the verifier no longer emits them.
   if (warnings.some(reason => /season_for_unsuffixed_target|part_restart_episode|pack_beyond_own_count|path_season_context|bonus_episode_number|season_continuous_number|sequel_season_number|stated_numbering/.test(reason))) return {
     unresolvedFamily: 'season_or_part_mapping_not_proven',
     nextAction: 'Compare the named release and selected parent/basename season or part with retained prequel/sequel relations; establish an independent local-versus-absolute episode index or retain the hash-bound catalog dependency.'
   }
-  if (warnings.some(reason => /unproven_(?:alias_ownership|unqualified_head|title_qualifier|related_bracket|related_folder|numeral_name|extra_identity|remake_season)/.test(reason))) return {
+  if (warnings.some(reason => /unproven_(?:alias_ownership|unqualified_head|title_qualifier|related_bracket|related_folder|numeral_name|extra_identity|remake_season|work_kind)/.test(reason))) return {
     unresolvedFamily: 'bracket_or_alias_identity_not_proven',
     nextAction: 'Compare the exact listing title, immutable root and selected basename against target aliases, the alias-ownership ledger and related-work qualifiers; a hash-bound catalog reference settles the work, otherwise add a grammar fixture only after an independent expected work and index are established.'
   }

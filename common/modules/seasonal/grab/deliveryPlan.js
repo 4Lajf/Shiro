@@ -196,8 +196,8 @@ const runtimeProofInstant = (value) => {
 
 /**
  * The target's calendar facts for the runtime-proof snapshot (`airedAt`, `episodeAirDate`,
- * `followingAirDate`, `startAirDate`, `sceneNumbering`): the worker's file oracle checks the release's publication date and TVDB
- * numbering against them as the renderer's did. Idempotent.
+ * `followingAirDate`, `startAirDate`, `sceneNumbering`, `episodeTitles`): the worker's file oracle checks the release's
+ * publication date, TVDB numbering and episode titles against them as the renderer's did. Idempotent.
  */
 function runtimeProofCalendar (target) {
   const out = {}
@@ -220,8 +220,11 @@ function runtimeProofCalendar (target) {
       sameNumberSeason: Number.isInteger(sameSeason) && sameSeason <= 100 ? sameSeason : null,
       sameNumberAirDate: runtimeProofInstant(scene?.sameNumberAirDate),
       // An unknown shift reads as a merge, where neither numbering alone proves the episode.
-      shift: scene?.shift === 'special' || scene?.shift === 'beyond' ? scene.shift : 'merge' }
+      shift: ['special', 'beyond', 'counted'].includes(scene?.shift) ? scene.shift : 'merge' }
   }
+  // Folded titles: letters and digits only.
+  const titles = (list) => runtimeProofStrings(list, 512).filter((title) => /^[a-z0-9]{1,200}$/.test(title))
+  if (target?.episodeTitles) out.episodeTitles = { own: titles(target.episodeTitles.own), other: titles(target.episodeTitles.other) }
   return out
 }
 

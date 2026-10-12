@@ -12750,12 +12750,13 @@ ok('benchmark verification only certifies literal target evidence', () => {
   )
 
   // An explicitly labelled OVA can share a season/episode number with the TV run. Without a
-  // pack/file proof it is not evidence for the ordinary episode.
+  // pack/file proof it is not evidence for the ordinary episode (nor proof of another work: the
+  // word after the episode may be the group's name for it).
   const extraWithTvNumber = verifyBenchmarkCandidate(
     { title: '[Group] Example Saga S02E01 OVA [1080p]' }, target
   )
-  assert.equal(extraWithTvNumber.verdict, 'contradicted')
-  assert.ok(extraWithTvNumber.conflicts.includes('work_kind_for_series'))
+  assert.equal(extraWithTvNumber.verdict, 'ambiguous')
+  assert.ok(extraWithTvNumber.uncertainties.includes('unproven_work_kind'))
 
   const remakeTarget = tgt({
     nextEpisode: 1, latestAired: 12, episodes: 12, format: 'TV', seasonHint: 1, year: 1999,
@@ -13844,8 +13845,8 @@ ok('the strict oracle retains missing relation and path-context uncertainty', ()
     },
     { selectedFileIndexes: [0] }
   )
-  assert.equal(cleanFileUnderOva.verdict, 'contradicted')
-  assert.ok(cleanFileUnderOva.conflicts.includes('candidate_work_kind_for_series'))
+  assert.notEqual(cleanFileUnderOva.verdict, 'verified')
+  assert.ok(cleanFileUnderOva.uncertainties.includes('candidate_unproven_work_kind'))
 
   // Folder identity is just as material as a tracker headline. A generic `Side Story/`
   // directory must not be washed out by an otherwise exact basename before a relation map

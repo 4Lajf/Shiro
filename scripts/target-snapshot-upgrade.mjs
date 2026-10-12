@@ -27,6 +27,10 @@
 //   premiere up to a week before key 1's date), again from the frozen media and mapping.
 // - v24 reads `sceneNumbering` again: a merge shift only where TVDB numbers broadcast slots
 //   (most keys merged), and the `beyond` shift of a key one past the mapping's last.
+// - v25 reads the calendar facts again (the `counted` shift of a special TVDB numbers among the
+//   regular episodes; `episodeTitles`, the ani.zip titles around the key), and a later season whose
+//   only prequel is an extra keeps ani.zip's numbers past its own count (`ownEpisodeRenumbering`),
+//   read again from the frozen mapping where the snapshot dropped them.
 // - `allowedEpisodes` follows from the episode facts above.
 //
 // Everything else the verifier and picker read (titles, relations, season and part hints, the
@@ -59,15 +63,23 @@ export function upgradeTargetSnapshot (snapshot, { builderVersion, aliasOwnershi
   target.absoluteEpisode = ownEpisodeRenumbering(target.absoluteEpisode, episode, media)
   target.mappedEpisode = ownEpisodeRenumbering(target.mappedEpisode, episode, media)
   target.absoluteEpisodePrior = episode > 1 ? ownEpisodeRenumbering(target.absoluteEpisodePrior, episode - 1, media) : null
+  if (from < 25 && ['TV', 'TV_SHORT'].includes(String(media.format || '').toUpperCase())) {
+    const row = (key) => snapshot.targetEvidence?.aniZipMapping?.episodes?.[key]
+    const mapped = (key, field) => ownEpisodeRenumbering(Number(row(key)?.[field]) || null, key, media)
+    target.absoluteEpisode ??= mapped(episode, 'absoluteEpisodeNumber')
+    target.mappedEpisode ??= mapped(episode, 'episodeNumber')
+    if (episode > 1) target.absoluteEpisodePrior ??= mapped(episode - 1, 'absoluteEpisodeNumber')
+  }
   delete target.collidedAliasKeys
   target.aliasOwners = aliasOwnersFor(target.anilistId, target.rawSearchTitles || target.titles || [], aliasOwnership)
-  if (to >= 21 && from < 24) {
+  if (to >= 21 && from < 25) {
     if (typeof targetCalendarFacts !== 'function') throw new Error('target_snapshot_upgrade_calendar_missing')
     const calendar = targetCalendarFacts(media, snapshot.targetEvidence?.aniZipMapping ?? null, episode)
     target.episodeAirDate = calendar.episodeAirDate ?? null
     if (to >= 22) target.followingAirDate = calendar.followingAirDate ?? null
     target.startAirDate = calendar.startAirDate ?? null
     target.sceneNumbering = calendar.sceneNumbering ?? null
+    if (to >= 25) target.episodeTitles = calendar.episodeTitles ?? null
   }
   target.allowedEpisodes = allowedSearchEpisodes(target)
   target.builderVersion = builderVersion
