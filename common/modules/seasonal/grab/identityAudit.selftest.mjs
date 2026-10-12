@@ -702,6 +702,10 @@ const manifestProof = (title, target, manifest) => verifyBenchmarkTorrentManifes
   const second = { ...s2, nextEpisode: 2, episodes: 25, absoluteEpisode: 28, mappedEpisode: 2, rawSearchTitles: ['Example Saga 2nd Season', 'Example Saga 2'], titles: ['Example Saga 2'],
     relatedTitles: [{ id: 69, relationType: 'PREQUEL', format: 'TV', episodes: 25, titles: ['Example Saga'] }] }
   for (const n of [27, 28]) assert.ok(listing(`[Grp] Example Saga 2 - ${n} [720p].mkv`, second).uncertainties.includes('unproven_scene_numbering'), String(n))
+  // A season of its own in season syntax (`S02E01..E12`) beside a TVDB numbering that runs the season on: local.
+  const onward = { ...s2, nextEpisode: 10, episodes: 12, absoluteEpisode: 22, mappedEpisode: 22 }
+  const own = { infoHash: hash, name, files: Array.from({ length: 12 }, (_, i) => ({ path: `${name}/[Grp] Example Saga - S02E${String(i + 1).padStart(2, '0')}.mkv`, length: 4e8 })) }
+  assert.equal(verifyBenchmarkTorrentManifest({ title: name, infoHash: hash, isPack: true }, onward, own, { selectedFileIndexes: [9] }).verdict, 'verified')
 }
 // A numbered grouping folder holds its part; two files of one number from sibling folders are two episodes.
 {

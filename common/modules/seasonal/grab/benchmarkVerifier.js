@@ -1771,7 +1771,8 @@ function overflowIsOwnRun (target, overflow, { local = true, whole = true } = {}
  * at all when two conventions read it as different keys. The folder is the file's own, its files the
  * ones stating the same season as it (`S01 - 01` beside `S02 - 13` numbers two seasons). TVDB's own
  * season syntax (`S01E13`) for a target TVDB numbers on within its season is that numbering, the
- * season's earlier cours before it, unless the file names its part (`Part 2 S01E01` restarts). Null when
+ * season's earlier cours before it, when the folder reaches the target's numbers and the file names no
+ * part of its own (`Part 2 S01E01` restarts, `S02E01..E12` numbers a season of its own). Null when
  * they state fewer than two numbers, or for an extra or a film.
  *
  * @param {any} target
@@ -1787,7 +1788,7 @@ export function packNumberingOffsets (target, paths, path) {
   if (numbers.length < 2) return null
   const mapped = Number(target?.mappedEpisode) - wanted
   const base = path.split('/').at(-1)
-  if (mapped > 0 && /(?:^|[^A-Za-z0-9])S\d{1,2}E\d/i.test(base) && !(partSplitNumber(base) > 0)) return [mapped]
+  if (mapped > 0 && /(?:^|[^A-Za-z0-9])S\d{1,2}E\d/i.test(base) && !(partSplitNumber(base) > 0) && numbers.some((n) => n > mapped)) return [mapped]
   const own = Number(target?.episodes) > 0 ? Number(target.episodes) : Infinity
   const offsets = new Set([0, continuousPriorEpisodes(target),
     ...[target?.absoluteEpisode, target?.mappedEpisode].map((value) => Number(value) - wanted)].filter((offset) => Number.isInteger(offset) && offset >= 0))
