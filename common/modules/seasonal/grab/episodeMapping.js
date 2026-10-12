@@ -829,9 +829,31 @@ export function targetCalendarFacts (media, mappings, episode) {
     episodeAirDate,
     followingAirDate: next ? episodeRowAirDate(next) : null,
     startAirDate,
-    sceneNumbering: sceneNumberingFromMappings(mappings, episode),
+    // An entry counting an episode 0 numbers every episode one past ani.zip's key (`zeroEpisodeOffset`).
+    sceneNumbering: zeroEpisodeOffset(media, mappings)
+      ? { season: null, episode: null, sameNumberKey: null, sameNumberSeason: null, sameNumberAirDate: null, shift: 'zero' }
+      : sceneNumberingFromMappings(mappings, episode),
     episodeTitles: episodeTitleKeys(mappings, episode)
   }
+}
+
+/**
+ * AniList counting an episode 0 as its first (a prologue AniDB files as the special aired before key
+ * 1): its episode N is ani.zip's key N-1, and the app plays release `00` as episode 1 (`hasZeroEpisode`
+ * in anime.js, read off ani.zip alone). AniList's count runs one past the regular keys of an entry
+ * whose counts do not otherwise agree.
+ *
+ * @param {any} media
+ * @param {any} mappings
+ */
+export function zeroEpisodeOffset (media, mappings) {
+  const rows = mappings?.episodes
+  const episodes = Number(media?.episodes)
+  if (!rows || !(Number(mappings?.specialCount) > 0) || !['TV', 'TV_SHORT', 'ONA'].includes(String(media?.format || '').toUpperCase())) return false
+  if (episodes === Number(mappings?.episodeCount) && String(media?.status || media?.mediaStatus || '').toUpperCase() === 'FINISHED') return false
+  const special = rows.S0 || rows.s0 || rows.S1 || rows.s1
+  const keys = Object.keys(rows).filter((key) => /^\d+$/.test(key)).map(Number)
+  return Number(special?.airedBeforeEpisodeNumber) === 1 && keys.length > 0 && episodes === Math.max(...keys) + 1
 }
 
 /** How many regular keys either side of the target's an episode-title check reads. */

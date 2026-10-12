@@ -31,6 +31,8 @@
 //   regular episodes; `episodeTitles`, the ani.zip titles around the key), and a later season whose
 //   only prequel is an extra keeps ani.zip's numbers past its own count (`ownEpisodeRenumbering`),
 //   read again from the frozen mapping where the snapshot dropped them.
+// - v26 reads `sceneNumbering` again: the `zero` shift of an entry AniList counts an episode 0 of
+//   (`zeroEpisodeOffset`), whose numbers all run one past ani.zip's keys.
 // - `allowedEpisodes` follows from the episode facts above.
 //
 // Everything else the verifier and picker read (titles, relations, season and part hints, the
@@ -72,7 +74,7 @@ export function upgradeTargetSnapshot (snapshot, { builderVersion, aliasOwnershi
   }
   delete target.collidedAliasKeys
   target.aliasOwners = aliasOwnersFor(target.anilistId, target.rawSearchTitles || target.titles || [], aliasOwnership)
-  if (to >= 21 && from < 25) {
+  if (to >= 21 && from < 26) {
     if (typeof targetCalendarFacts !== 'function') throw new Error('target_snapshot_upgrade_calendar_missing')
     const calendar = targetCalendarFacts(media, snapshot.targetEvidence?.aniZipMapping ?? null, episode)
     target.episodeAirDate = calendar.episodeAirDate ?? null

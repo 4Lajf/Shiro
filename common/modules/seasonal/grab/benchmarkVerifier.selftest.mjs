@@ -56,12 +56,12 @@ for (const metadata of ['1080p DSNP WEB-DL AVC AAC', '1080p SHAHID WEB-DL AAC2.0
 for (const unknown of ['Disney', 'Disney+', 'DSNP', 'SHAHID', 'Netflix', 'DSNPStory', 'UnknownService WEB-DL', 'SHAHID Alternate Cut']) {
   assert.equal(verify(`Example Saga S01/Example Saga - 01 [${unknown}].mkv`).verdict, 'verified', unknown)
 }
-// Step 2 flipped: a related work's whole title alone in a bracket is a claim
-// (`unproven_related_bracket`); the same word among distribution metadata is not.
+// Step 2 flipped: a related work's whole title alone in a bracket was a claim (`unproven_related_bracket`);
+// since round 11 only the words a related title adds are (the whole title read franchises' English names).
 assert.equal(verify('Example Saga S01/Example Saga - 01 [Netflix WEB-DL].mkv', {
   relatedTitles: [{ id: 2, format: 'TV', relationType: 'ALTERNATIVE', titles: ['Netflix'] }]
 }).verdict, 'verified', 'a related one-word title among distribution metadata')
-assert.notEqual(verify('Example Saga S01/Example Saga - 01 [Netflix].mkv', {
+assert.equal(verify('Example Saga S01/Example Saga - 01 [Netflix].mkv', {
   relatedTitles: [{ id: 2, format: 'TV', relationType: 'ALTERNATIVE', titles: ['Netflix'] }]
 }).verdict, 'verified', 'the related title alone in its bracket')
 assert.equal(verify('Example Saga S01 (2014)/Example Saga - 01 (2014).mkv', {

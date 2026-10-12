@@ -389,7 +389,7 @@ const line = (title, target = tv) => verifyBenchmarkCandidate({ title, infoHash:
   // A bracket spelling a related work's whole title.
   // (A long one is already a sibling conflict; a short one is too weak to be read in the line.)
   const sideStory = { ...tv, relatedTitles: [{ id: 2, relationType: 'SIDE_STORY', format: 'OVA', titles: ['Lantern'] }] }
-  assert.ok(line('[Grp] Example Saga - 03 [Lantern].mkv', sideStory).uncertainties.includes('unproven_related_bracket'))
+  assert.equal(line('[Grp] Example Saga - 03 [Lantern].mkv', sideStory).verdict, 'verified', 'a whole related title alone is no claim since round 11')
   assert.equal(line('[Grp] Example Saga - 03 [Lantern 1080p].mkv', sideStory).verdict, 'verified', 'the title among other words is no claim')
   // Tracker packaging (`ep. 1-2 of 2`) names no other work (round 10 retired the packaging-total
   // doubt: it fired on no row of 2.3 million audit cases).
@@ -423,11 +423,13 @@ const line = (title, target = tv) => verifyBenchmarkCandidate({ title, infoHash:
     ['[Grp] Example Saga - 03 (HD Remaster).mkv', edition('Example Saga HD Remaster')],
     ['[HD Remaster] Example Saga - 03.mkv', edition('Example Saga HD Remaster')],
     ['[Grp] Example Saga - 03 [Weekly].mkv', edition('Example Saga Weekly', 'SIDE_STORY', 'SPECIAL')],
-    ['[Grp] Example Saga - 03 [R2 1080p].mkv', edition('Example Saga R2')],
-    ['[Other] Example Saga - 03.mkv', edition('Other')],
     ['[Grp] Example Saga (Other Arc) - 03.mkv', bare],
     ['[Grp] Example Saga [Other Work] - 03.mkv', bare]
   ]) assert.notEqual(line(name, target).verdict, 'verified', `${name} beside ${target.relatedTitles.map((r) => r.titles[0]).join('|') || 'no relation'}`)
+  assert.ok(line('[Grp] Example Saga - 03 [R2 1080p].mkv', edition('Example Saga R2')).uncertainties.includes('unproven_related_bracket'))
+  // A related work's whole title alone in a bracket is no claim (round 11: it read franchises' English names,
+  // `(Spice and Wolf)`, and decided no negative in 2.4M audit cases).
+  assert.equal(line('[Other] Example Saga - 03.mkv', edition('Other')).verdict, 'verified', 'a group slot spelling a related title')
 }
 // ---- review round 2 (strict-title-v25 / strict-file-v32 / audit-target-v17) -------------------------
 {
@@ -1006,7 +1008,10 @@ const line = (title, target = tv) => verifyBenchmarkCandidate({ title, infoHash:
   const finalFilm = { ...film, anilistId: 157, rawSearchTitles: ['Example Saga: Kanketsu-hen', 'Example Saga the Final Movie'],
     titles: ['Example Saga: Kanketsu-hen', 'Example Saga the Final Movie'], relatedTitles: [{ id: 158, relationType: 'PARENT', format: 'TV', episodes: 201, titles: ['Example Saga'] }] }
   assert.ok(line('[Grp] Example Saga THE FINAL (BDRip 1080p)', finalFilm).uncertainties.includes('unproven_extra_identity'))
-  assert.equal(line('[Grp] Example Saga the Final Movie (BDRip 1080p)', finalFilm).verdict, 'verified')
+  // `Show the Final Movie` is what every last film of `Show` is called (Gintama's 2013 and 2021 films):
+  // only the film's year settles which.
+  assert.ok(line('[Grp] Example Saga the Final Movie (BDRip 1080p)', finalFilm).uncertainties.includes('unproven_extra_identity'))
+  assert.equal(line('[Grp] Example Saga the Final Movie (2020) (BDRip 1080p)', finalFilm).verdict, 'verified')
 
   // A film's subtitle in parentheses names which film of the name it is.
   const duel = { ...film, anilistId: 160, rawSearchTitles: ['Example Duel: Bonds Beyond Time', 'Exduel'], titles: ['Example Duel: Bonds Beyond Time', 'Exduel'], relatedTitles: [] }

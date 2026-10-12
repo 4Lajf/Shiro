@@ -212,7 +212,9 @@ function runtimeProofCalendar (target) {
   // Season 0: a key TVDB files as a special, whose AniList number TVDB gives a later key.
   const season = runtimeProofNumber(scene?.season, 0)
   const episode = runtimeProofNumber(scene?.episode, 1)
-  if (Number.isInteger(season) && season <= 100 && Number.isInteger(episode) && episode <= 100000) {
+  // An entry counting an episode 0 carries no TVDB number, only the shift.
+  if (scene?.shift === 'zero') out.sceneNumbering = { season: null, episode: null, sameNumberKey: null, sameNumberSeason: null, sameNumberAirDate: null, shift: 'zero' }
+  else if (Number.isInteger(season) && season <= 100 && Number.isInteger(episode) && episode <= 100000) {
     const key = runtimeProofNumber(scene?.sameNumberKey, 1)
     const sameSeason = runtimeProofNumber(scene?.sameNumberSeason, 1)
     out.sceneNumbering = { season, episode,
@@ -765,14 +767,22 @@ export function seasonalManifestIntentFileSelection (manifest, intent, opts = {}
         }
       }
     }
-    // A torrent holding a single video has nothing else to deliver: when the filename reader
-    // finds no episode in it (a film, a four-digit episode, a range in one file), it is
-    // selected whenever the full manifest oracle proves it for the requested episode. Never
-    // turn an empty multi-episode selection or a multi-video pack into this fallback.
+    // A torrent holding a single video has nothing else to deliver: when the filename reader finds
+    // no episode in it (a film, a four-digit episode), reads the requested one or the file states a
+    // range holding it (`- 376-377`), it is selected whenever the full manifest oracle proves it for
+    // the requested episode. Never turn an empty multi-episode selection or a multi-video pack into
+    // this fallback, nor a file the reader rejected with no number or read only another episode in
+    // (`White Album 2 - 07` for episode 4).
     const videoIndexes = names.flatMap((name, index) => isVideoFilePath(name) ? [index] : [])
     const movie = String(opts.target?.format || '').toUpperCase() === 'MOVIE'
-    if (!filenameSelection.selectedFileIndexes.length && videoIndexes.length === 1 &&
-        wantedEpisodes.length <= 1 && opts.candidate) {
+    const onlyWork = (movie || Number(opts.target?.episodes) === 1) && Number(opts.target?.nextEpisode) === 1
+    const only = names[videoIndexes[0]] || ''
+    const read = episodesFromFileName(only, selectionOpts.extrasTarget ? { allowContentExtras: true } : { target: opts.target })
+    const fileSpan = releaseEpisodeSpan(only.split(/[\\/]/).pop(), selectionOpts.targetTitles)
+    const holds = (lo, hi) => wantedEpisodes.some((episode) => episode >= lo && episode <= hi)
+    if (!filenameSelection.selectedFileIndexes.length && videoIndexes.length === 1 && wantedEpisodes.length <= 1 && opts.candidate &&
+        (onlyWork || (read.length ? read.some((episode) => holds(episode, episode)) : !filenameSelection.rejectedFileIndexes.length) ||
+          (fileSpan && holds(fileSpan.lo, fileSpan.hi)))) {
       const verification = verifyBenchmarkTorrentManifest(opts.candidate, opts.target,
         Array.isArray(manifest) ? { files } : manifest,
         { selectedFileIndexes: videoIndexes, wholePackFallback: false, catalogReference: opts.catalogReference })

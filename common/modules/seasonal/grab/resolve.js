@@ -1,7 +1,7 @@
 /**
  * Resolve a parsed Nyaa release against a GrabTarget (title + episode + relations).
  */
-import { releaseMatchesTargetTitles, unaccountedDerivativeMarker, releaseSeasonFromTitle, releaseSeasonSpan, releaseEpisodeSpan, partSplitNumber, releaseStatedPartAnyForm, numberBelongsToTitle, punctuationSeasonMismatch, explicitSeasonFromTitle, seasonTokenFromReleaseTitle, releaseHeadlineNamesTarget, romanSeasonIsTitleIdentity, arabicSeasonIsTitleIdentity, compoundBrandDigitIsTitleIdentity, movieInstallmentFromRelease, isFranchiseCompleteMoviePack, stripFranchisePackMarkers, stripFilmInstallmentMarkers, franchiseHeadTitles, anthologyListsTargetTitle, releaseAliasNamesTarget, releaseAliasNamesSibling, releaseNamesPartSibling, releaseAliasSegments, releaseNamesInstallmentFilm, releaseCarriesNativeTitle, releaseCarriesNativeInstallmentTitle, releaseIsSharedSubtitleIdentity, releaseNamesCourNativePart, extraInstallmentNumber, foldAlnum, foldedTitleKeys, latinMatchForm, titlesLooselyMatch, stripSeasonWords, stripReleaseNoise, decodeHtmlEntities } from './titleNormalize.js'
+import { releaseMatchesTargetTitles, unaccountedDerivativeMarker, releaseSeasonFromTitle, releaseSeasonSpan, releaseEpisodeSpan, partSplitNumber, releaseStatedPartAnyForm, numberBelongsToTitle, punctuationSeasonMismatch, explicitSeasonFromTitle, seasonTokenFromReleaseTitle, releaseHeadlineNamesTarget, romanSeasonIsTitleIdentity, arabicSeasonIsTitleIdentity, compoundBrandDigitIsTitleIdentity, movieInstallmentFromRelease, isFranchiseCompleteMoviePack, stripFranchisePackMarkers, stripFilmInstallmentMarkers, franchiseHeadTitles, anthologyListsTargetTitle, releaseAliasNamesTarget, releaseAliasNamesSibling, releaseNamesPartSibling, releaseAliasSegments, releaseNamesInstallmentFilm, releaseCarriesNativeTitle, releaseCarriesNativeInstallmentTitle, releaseIsSharedSubtitleIdentity, releaseNamesCourNativePart, extraInstallmentNumber, extraSeriesEpisode, namedInstallments, foldAlnum, foldedTitleKeys, latinMatchForm, titlesLooselyMatch, stripSeasonWords, stripReleaseNoise, decodeHtmlEntities } from './titleNormalize.js'
 import { explicitEpisodeFromTitle, isDedicatedJunkExtraTitle } from '../../anime/episodeFromName.js'
 import { extrasParentTitles, extrasKindFromTitles, releaseMatchesExtrasKind, releaseMatchesExtrasParent, targetCanUseExtrasParent } from './baselineOrSearch.js'
 import { mapEpisode, findSourceMappingTo } from './relations.js'
@@ -877,6 +877,16 @@ export async function resolveReleaseToTarget (parsed, target, opts = {}) {
 
 /** @param {any} parsed @param {any} target @param {any} opts */
 async function resolveReleaseToTargetUncached (parsed, target, opts = {}) {
+  // Anitomy reads the count of `Show OVA 4 - 01` (the extras series) as the episode; the marker after it is.
+  // With no marker, it is the episode unless the target's own names carry that installment (`Show OVA 2`
+  // for the second OVA series).
+  const line = decodeHtmlEntities(opts.releaseTitle || '') || parsed?.raw?.file_name || ''
+  const extraSeries = extraSeriesEpisode(line)
+  const installment = extraSeries?.installment ?? extraInstallmentNumber(line)
+  if (installment > 1 && Number(parsed?.episodeNumber) === installment && (extraSeries ||
+      namedInstallments([...(target?.titles || []), ...(target?.rawSearchTitles || [])]).has(installment))) {
+    parsed = { ...parsed, episodeNumber: extraSeries ? String(extraSeries.episode) : undefined }
+  }
   const seadex = !!(opts.seadex || opts.host === 'seadex')
   // AniDB episode ids pin the episode, so numbering drift is expected and safe to
   // ignore. They do NOT prove the series: upstream id mappings can point at the

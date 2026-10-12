@@ -53,7 +53,7 @@
  *   A bare number stated in the days right after it aired, following a long gap, may name it.
  * @property {string} [startAirDate] ISO instant the entry premiered (AniList `startDate`, JST
  *   midnight). A release published clearly before it cannot be this entry.
- * @property {{ season: number, episode: number, sameNumberKey: number | null, sameNumberSeason?: number | null, sameNumberAirDate: string | null, shift: 'special' | 'merge' | 'beyond' | 'counted' }} [sceneNumbering]
+ * @property {{ season: number | null, episode: number | null, sameNumberKey: number | null, sameNumberSeason?: number | null, sameNumberAirDate: string | null, shift: 'special' | 'merge' | 'beyond' | 'counted' | 'zero' }} [sceneNumbering]
  *   TVDB's numbering of this episode when it runs behind AniList's (`sceneNumberingFromMappings`).
  * @property {{ own: string[], other: string[] }} [episodeTitles] Folded ani.zip episode titles
  *   (`episodeTitleKeys`): this episode's, and the distinctive ones of the episodes around it and

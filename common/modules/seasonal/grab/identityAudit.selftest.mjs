@@ -10,7 +10,8 @@
 // strict-title-v30 / strict-file-v37 / audit-target-v22 (review round 7) and
 // strict-title-v31 / strict-file-v38 / audit-target-v23 (review round 8) and
 // strict-title-v32 / strict-file-v39 / audit-target-v24 (review round 9) and
-// strict-title-v33 / strict-file-v40 / audit-target-v25 (review round 10);
+// strict-title-v33 / strict-file-v40 / audit-target-v25 (review round 10) and
+// strict-title-v34 / strict-file-v41 / audit-target-v26 (review round 11);
 // see aliasOwnership.selftest.mjs). Each accepting rule is paired with the negative
 // it must keep refusing.
 //   node --import ./scripts/shiru-node-hooks.mjs --experimental-default-type=module common/modules/seasonal/grab/identityAudit.selftest.mjs
@@ -18,10 +19,11 @@ import assert from 'node:assert/strict'
 import { verifyBenchmarkCandidate, verifyBenchmarkTorrentManifest, BENCHMARK_VERIFIER_VERSION, BENCHMARK_FILE_VERIFIER_VERSION, BENCHMARK_TARGET_BUILDER_VERSION } from './benchmarkVerifier.js'
 import { seasonalManifestDeliverySelection } from './deliveryPlan.js'
 import { allowedSearchEpisodes, episodeRowAirDate, ownEpisodeRenumbering, resolveSeasonHint, sceneNumberingFromMappings, targetCalendarFacts } from './episodeMapping.js'
+import { extraSeriesEpisode } from './titleNormalize.js'
 
-assert.equal(BENCHMARK_VERIFIER_VERSION, 'strict-title-v33')
-assert.equal(BENCHMARK_FILE_VERIFIER_VERSION, 'strict-file-v40')
-assert.equal(BENCHMARK_TARGET_BUILDER_VERSION, 'audit-target-v25')
+assert.equal(BENCHMARK_VERIFIER_VERSION, 'strict-title-v34')
+assert.equal(BENCHMARK_FILE_VERIFIER_VERSION, 'strict-file-v41')
+assert.equal(BENCHMARK_TARGET_BUILDER_VERSION, 'audit-target-v26')
 
 const hash = '0123456789abcdef0123456789abcdef01234567'
 const tv = { anilistId: 1, rawSearchTitles: ['Example Saga'], titles: ['Example Saga'], format: 'TV',
@@ -608,4 +610,70 @@ const manifestProof = (title, target, manifest) => verifyBenchmarkTorrentManifes
   assert.ok(listing('[Grp] Example Saga - 14 - OVA [BD 720p].mkv', ova).conflicts.includes('wrong_episode'))
 }
 
-console.log('identity audit selftests passed: CRC32, own-count renumbering, single-file context, alias ownership, one-video extras, TVDB season contradiction, calendar, TVDB numbering offset, END mark, closing mark, format sibling, Greek letters, film and numbered heads, earliest air date, franchise format names, same-number readings for every key, advance streams, release window, installment counts, remake seasons, own-name heads, own qualifiers in brackets, continuous season numbers, stream lead, head-named packs, second stated numbers, sequel season numbers, release notes and tags, airing-week qualifiers, film catalog names, dated bonus slots, other episode titles, counted specials, half episodes, seasons after an extra, continuous numbers past a sibling')
+// ---- review round 11 (strict-title-v34 / strict-file-v41 / audit-target-v26) ---------------------
+// A numeral the target's own name closes on is no range start, and a single video the filename reader
+// read another episode in is never selected by the one-video fallback (`White Album 2 - 07` for 4).
+{
+  const numbered = { ...tv, rawSearchTitles: ['Example Saga 2'], titles: ['Example Saga 2'], nextEpisode: 4 }
+  const name = '[Grp] Example Saga 2 - 07 [720p].mkv'
+  assert.equal(listing(name, numbered).episodeSpan, null)
+  assert.ok(listing(name, numbered).conflicts.includes('wrong_episode'))
+  assert.equal(listing(name, { ...numbered, nextEpisode: 7 }).verdict, 'verified')
+  assert.deepEqual(listing('[Grp] Example Saga - 02 - 07 [720p]', tv).episodeSpan, { lo: 2, hi: 7 }, 'a range after a name closing on no numeral')
+  const selection = seasonalManifestDeliverySelection(numbered, name, { infoHash: hash, name, files: [{ path: name, length: 4e8 }] })
+  assert.deepEqual(selection.selectedFileIndexes, [])
+}
+// `Show OVA 3 Ep03`: the count names the extras series, the marker the episode.
+{
+  assert.deepEqual(extraSeriesEpisode('[Grp]_Example_Saga_OVA_3_Ep03v2_(ABCDEF01).mkv'), { installment: 3, episode: 3 })
+  assert.deepEqual(extraSeriesEpisode('[Grp] Example Saga OVA4 - 01 (BD 1080p)'), { installment: 4, episode: 1 })
+  assert.equal(extraSeriesEpisode('[Grp] Example Saga OVA 2-3 [BD]'), null, 'a range of OVAs')
+  const first = { ...tv, anilistId: 60, format: 'OVA', nextEpisode: 3, episodes: 6, latestAired: 6, rawSearchTitles: ['Example Saga', 'Example Saga OVA 1'], titles: ['Example Saga', 'Example Saga OVA 1'],
+    relatedTitles: [{ id: 61, relationType: 'SEQUEL', format: 'OVA', episodes: 6, titles: ['Example Saga OVA 2'] }] }
+  assert.ok(listing('[Grp]_Example_Saga_OVA_2_Ep03_(ABCDEF01).mkv', first).conflicts.includes('wrong_sibling:61'))
+  assert.ok(listing('[Grp] Example Saga OVA 4 Episode 3 [ABCDEF01].mkv', first).uncertainties.includes('unproven_numeral_name'))
+  assert.ok(!listing('[Grp] Example Saga OVA 1 Episode 3 [ABCDEF01].mkv', first).uncertainties.includes('unproven_numeral_name'), 'its own installment')
+}
+// A lettered or half episode states its number; a numberless line is no long-runner's episode 1.
+{
+  const runner = { ...tv, nextEpisode: 1, episodes: null, latestAired: 1, airing: true, followingAirDate: '1992-04-19T15:00:00.000Z' }
+  assert.ok(listing('Example Saga - 395b - English subtitles [ATTKC].mkv', runner).conflicts.includes('wrong_episode'))
+  assert.ok(listing('[Grp] Example Saga - 395.5 [720p].mkv', runner).conflicts.includes('wrong_episode'))
+  assert.ok(listing('Example Saga - 395b - English subtitles [ATTKC].mkv', { ...runner, nextEpisode: 395 }).uncertainties.includes('unproven_stated_numbering'))
+  assert.notEqual(listing('[Grp] Example Saga [720p].mkv', runner).verdict, 'verified')
+}
+// A number that is one of the target's own keys too, read as its absolute, TVDB or season-continuous
+// number, is unproven unless it came out before the next key aired; marked END at the own count, it is that key.
+{
+  const dub = { ...tv, nextEpisode: 14, episodes: null, latestAired: 14, absoluteEpisode: 16, followingAirDate: '2005-08-05T00:00:00.000Z' }
+  assert.ok(verifyBenchmarkCandidate({ title: 'Example Saga - 016 [720p].mkv', pubDate: '2016-01-01T00:00:00.000Z' }, dub).uncertainties.includes('unproven_scene_numbering'))
+  assert.equal(verifyBenchmarkCandidate({ title: 'Example Saga - 016 [720p].mkv', pubDate: '2005-07-30T00:00:00.000Z' }, dub).verdict, 'verified')
+  const part = { ...tv, nextEpisode: 2, episodes: 13, absoluteEpisode: 13, followingAirDate: '2021-04-18T00:00:00.000Z' }
+  assert.ok(listing('[Grp] Example Saga - 13 END [1080p].mkv', part).conflicts.includes('wrong_episode'))
+  assert.ok(listing('[Grp] Example Saga - 13 [1080p].mkv', part).uncertainties.includes('unproven_scene_numbering'))
+  assert.ok(!listing('[Grp] Example Saga - 14 [1080p].mkv', { ...part, absoluteEpisode: 14, episodes: 12 }).uncertainties.includes('unproven_scene_numbering'), 'past the own count')
+}
+// An entry AniList counts an episode 0 of numbers one past every ani.zip key.
+{
+  const regular = Object.fromEntries(Array.from({ length: 12 }, (_, i) => [i + 1, { seasonNumber: 1, episodeNumber: i + 1 }]))
+  const mapping = { specialCount: 1, episodeCount: 12, episodes: { ...regular, S1: { airedBeforeEpisodeNumber: 1 } } }
+  const facts = targetCalendarFacts({ format: 'TV', episodes: 13, status: 'FINISHED' }, mapping, 2)
+  assert.equal(facts.sceneNumbering.shift, 'zero')
+  assert.notEqual(targetCalendarFacts({ format: 'TV', episodes: 12, status: 'FINISHED' }, mapping, 2).sceneNumbering?.shift, 'zero')
+  assert.ok(listing('[Grp] Example Saga - 02 [1080p].mkv', { ...tv, nextEpisode: 2, sceneNumbering: facts.sceneNumbering }).uncertainties.includes('unproven_scene_numbering'))
+}
+// Pack folders: a trailing group tag or stray extension is no qualifier, a folder naming the target names
+// its `Episode NN.mkv` files, and TVDB's own season syntax settles a formulaic episode title.
+{
+  const pack = (folder, file) => verifyBenchmarkTorrentManifest({ title: folder, infoHash: hash, isPack: true }, tv,
+    { infoHash: hash, name: folder, files: [{ path: `${folder}/${file}`, length: 4e8 }] }, { selectedFileIndexes: [0] }).verdict
+  assert.equal(pack('Example Saga [Exiled-Destiny]', '[Exiled-Destiny]_Example_Saga_Ep03_(ABCDEF01).mkv'), 'verified')
+  assert.equal(pack('[Grp] Example Saga [720p].Mkv', '[Grp] Example Saga - 03 [720p].mkv'), 'verified')
+  assert.equal(pack('[Grp] Example Saga (BD, 720p)', 'Episode 03.mkv'), 'verified')
+  assert.notEqual(pack('[Grp] Example Saga (BD, 720p)', 'Episode 04.mkv'), 'verified')
+  const titled = { ...tv, nextEpisode: 10, episodes: 12, episodeTitles: { own: ['thattimeyouwenttomyplaceand'], other: ['thattimeiwenttoyourplaceand'] } }
+  assert.equal(listing('Example.Saga.S01E10.That.Time.I.Went.to.Your.Place.and.1080p.WEB-DL.mkv', titled).verdict, 'verified')
+  assert.ok(listing('Example.Saga.E10.That.Time.I.Went.to.Your.Place.and.1080p.WEB-DL.mkv', titled).uncertainties.includes('unproven_stated_numbering'))
+}
+
+console.log('identity audit selftests passed: CRC32, own-count renumbering, single-file context, alias ownership, one-video extras, TVDB season contradiction, calendar, TVDB numbering offset, END mark, closing mark, format sibling, Greek letters, film and numbered heads, earliest air date, franchise format names, same-number readings for every key, advance streams, release window, installment counts, remake seasons, own-name heads, own qualifiers in brackets, continuous season numbers, stream lead, head-named packs, second stated numbers, sequel season numbers, release notes and tags, airing-week qualifiers, film catalog names, dated bonus slots, other episode titles, counted specials, half episodes, seasons after an extra, continuous numbers past a sibling, own-name numerals, extras series counts, lettered episodes, own-key numbers, episode 0 entries, pack folder residue')
