@@ -1728,15 +1728,16 @@ const serialFormat = (relation) => ['TV', 'TV_SHORT', 'ONA'].includes(String(rel
 /**
  * The prequels' episode total a later season numbers on from, where the target's evidence holds
  * it: the second season's first cour (its frozen season hint; no part of its own, TVDB not numbering
- * on within the season) after one serial prequel of known length that names no season, part or
- * numeral of its own. Null for a chain the target's direct relations do not reach the start of (`Show
- * 3rd Season` after `Show 2nd Season`, a season after `Show Part 2`).
+ * on within the season) after one serial prequel of known length, at least half its own, that names
+ * no season, part or numeral of its own. Null for a chain the target's direct relations do not reach
+ * the start of (`Show 3rd Season` after `Show 2nd Season`, a season after `Show Part 2` or after a
+ * four-episode prologue series).
  */
 function continuousPriorEpisodes (target) {
   const prequels = (target?.relatedTitles || []).filter((relation) => relation?.relationType === 'PREQUEL' && serialFormat(relation))
   const count = Number(prequels[0]?.episodes)
   const first = (prequels[0]?.titles || []).every((title) => { const c = canonicalAlias(title); return c.season == null && c.part == null && !c.numeral })
-  return prequels.length === 1 && count > 0 && first && Number(target?.seasonHint) === 2 && !targetIsExtra(target) && !(targetPart(target) > 1) &&
+  return prequels.length === 1 && count > 0 && !(count * 2 < Number(target?.episodes)) && first && Number(target?.seasonHint) === 2 && !targetIsExtra(target) && !(targetPart(target) > 1) &&
     !(Number(target?.mappedEpisode) > Number(target?.nextEpisode)) ? count : null
 }
 
@@ -1768,7 +1769,9 @@ function overflowIsOwnRun (target, overflow, { local = true, whole = true } = {}
  * through the folder's convention: never through an absolute that would put the folder's first files
  * before the target's first episode (`Show 3 - 51..75` where ani.zip's absolute starts at 53), and not
  * at all when two conventions read it as different keys. The folder is the file's own, its files the
- * ones stating the same season as it (`S01 - 01` beside `S02 - 13` numbers two seasons). Null when
+ * ones stating the same season as it (`S01 - 01` beside `S02 - 13` numbers two seasons). TVDB's own
+ * season syntax (`S01E13`) for a target TVDB numbers on within its season is that numbering, the
+ * season's earlier cours before it, unless the file names its part (`Part 2 S01E01` restarts). Null when
  * they state fewer than two numbers, or for an extra or a film.
  *
  * @param {any} target
@@ -1782,6 +1785,9 @@ export function packNumberingOffsets (target, paths, path) {
   if (targetIsExtra(target) || format === 'MOVIE' || !(wanted > 0)) return null
   const numbers = folderNumbers(target, paths, path)
   if (numbers.length < 2) return null
+  const mapped = Number(target?.mappedEpisode) - wanted
+  const base = path.split('/').at(-1)
+  if (mapped > 0 && /(?:^|[^A-Za-z0-9])S\d{1,2}E\d/i.test(base) && !(partSplitNumber(base) > 0)) return [mapped]
   const own = Number(target?.episodes) > 0 ? Number(target.episodes) : Infinity
   const offsets = new Set([0, continuousPriorEpisodes(target),
     ...[target?.absoluteEpisode, target?.mappedEpisode].map((value) => Number(value) - wanted)].filter((offset) => Number.isInteger(offset) && offset >= 0))
@@ -1794,7 +1800,10 @@ export function packNumberingOffsets (target, paths, path) {
 }
 
 const packGroupCache = new WeakMap()
-const packGroup = (p) => `${p.slice(0, p.lastIndexOf('/') + 1)}|${seasonTokenFromReleaseTitle(p.split('/').at(-1).replace(/_/g, ' ')) ?? ''}`
+const packGroup = (p) => {
+  const base = p.split('/').at(-1).replace(/_/g, ' ')
+  return `${p.slice(0, p.lastIndexOf('/') + 1)}|${Number(/(?:^|[^A-Za-z0-9])S(\d{1,2})E\d/i.exec(base)?.[1] ?? seasonTokenFromReleaseTitle(base) ?? 0)}`
+}
 /** The distinct single episode numbers the video files of a file's folder (and stated season) state, read once per file list. */
 function folderNumbers (target, paths, path) {
   let groups = packGroupCache.get(paths)?.get(target)
