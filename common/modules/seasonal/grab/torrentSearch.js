@@ -222,6 +222,10 @@ export async function searchNyaaTorrentResults (options) {
     imdbId: mappings?.mappings?.imdb_id || undefined,
     anidbAid: mappings?.mappings?.anidb_id != null ? Number(mappings.mappings.anidb_id) : undefined,
     anidbEid: anidbEidFromMappings(mappings, episode) ?? undefined,
+    // The same calendar facts the queue carries (`targetEpisodeFacts`).
+    episodeAirDate: facts.episodeAirDate ?? undefined,
+    startAirDate: facts.startAirDate ?? undefined,
+    sceneNumbering: facts.sceneNumbering ?? undefined,
     nativeTitles: nativeTitlesFor(media, mappings),
     mediaIsAdult: !!media.isAdult,
     mediaGenres: Array.isArray(media.genres) ? media.genres.slice() : undefined,

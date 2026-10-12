@@ -12,11 +12,11 @@
 import assert from 'node:assert/strict'
 import { verifyBenchmarkCandidate, verifyBenchmarkTorrentManifest, BENCHMARK_VERIFIER_VERSION, BENCHMARK_FILE_VERIFIER_VERSION, BENCHMARK_TARGET_BUILDER_VERSION } from './benchmarkVerifier.js'
 import { seasonalManifestDeliverySelection } from './deliveryPlan.js'
-import { allowedSearchEpisodes, ownEpisodeRenumbering, resolveSeasonHint } from './episodeMapping.js'
+import { allowedSearchEpisodes, episodeRowAirDate, ownEpisodeRenumbering, resolveSeasonHint, sceneNumberingFromMappings } from './episodeMapping.js'
 
-assert.equal(BENCHMARK_VERIFIER_VERSION, 'strict-title-v28')
-assert.equal(BENCHMARK_FILE_VERIFIER_VERSION, 'strict-file-v35')
-assert.equal(BENCHMARK_TARGET_BUILDER_VERSION, 'audit-target-v20')
+assert.equal(BENCHMARK_VERIFIER_VERSION, 'strict-title-v29')
+assert.equal(BENCHMARK_FILE_VERIFIER_VERSION, 'strict-file-v36')
+assert.equal(BENCHMARK_TARGET_BUILDER_VERSION, 'audit-target-v21')
 
 const hash = '0123456789abcdef0123456789abcdef01234567'
 const tv = { anilistId: 1, rawSearchTitles: ['Example Saga'], titles: ['Example Saga'], format: 'TV',
@@ -97,15 +97,21 @@ const manifestProof = (title, target, manifest) => verifyBenchmarkTorrentManifes
 
 // A one-episode entry whose torrent holds one video selects it; a pack still needs a match.
 {
-  const ova = { anilistId: 5, rawSearchTitles: ['Example Saga OVA'], titles: ['Example Saga OVA'], format: 'OVA',
+  const ova = { anilistId: 5, rawSearchTitles: ['Example Saga: Lost Chapter', 'Example Saga OVA'], titles: ['Example Saga: Lost Chapter', 'Example Saga OVA'], format: 'OVA',
     nextEpisode: 1, episodes: 1, latestAired: 1, extrasParentSeasonHint: 1,
     relatedTitles: [{ id: 6, relationType: 'PARENT', format: 'TV', titles: ['Example Saga'] }] }
-  const title = '[Grp]Example.Saga.OVA(BD.1080p.FLAC)'
-  const manifest = (names) => ({ infoHash: hash, name: title, files: names.map((name) => ({ path: `${title}/${name}`, length: 7e8 })) })
+  const title = '[Grp]Example.Saga.Lost.Chapter.OVA(BD.1080p.FLAC)'
+  const manifest = (names, name = title) => ({ infoHash: hash, name, files: names.map((file) => ({ path: `${name}/${file}`, length: 7e8 })) })
   const one = manifest([`${title}[A583D950].mkv`])
   const selection = seasonalManifestDeliverySelection(ova, title, one)
   assert.deepEqual(selection.selectedFileIndexes, [0])
   assert.equal(verifyBenchmarkTorrentManifest({ title, infoHash: hash }, ova, one, selection).verdict, 'verified')
+  // The parent's name and a format word is every OVA of the franchise's name (round 6: `Hakuouki
+  // OVA` of 2011 and of 2021); only the OVA's own name proves it.
+  const generic = '[Grp]Example.Saga.OVA(BD.1080p.FLAC)'
+  const genericOne = manifest([`${generic}[A583D950].mkv`], generic)
+  assert.notEqual(verifyBenchmarkTorrentManifest({ title: generic, infoHash: hash }, ova, genericOne,
+    seasonalManifestDeliverySelection(ova, generic, genericOne)).verdict, 'verified')
   assert.deepEqual(seasonalManifestDeliverySelection(ova, title, manifest([`${title}[A583D950].mkv`, 'NCOP.mkv'])).selectedFileIndexes, [])
   assert.deepEqual(seasonalManifestDeliverySelection({ ...ova, episodes: 2 }, title, one).selectedFileIndexes, [],
     'a multi-episode extra keeps the veto')
@@ -134,4 +140,147 @@ const manifestProof = (title, target, manifest) => verifyBenchmarkTorrentManifes
     'another name does not contradict it')
 }
 
-console.log('identity audit selftests passed: CRC32, own-count renumbering, single-file context, alias ownership, one-video extras, TVDB season contradiction')
+// ---- review round 6 (strict-title-v29 / strict-file-v36 / audit-target-v21) ----------------------
+// A first part has no earlier part to number on from: TVDB's specials-inclusive absolute past its
+// own count is no number of it (`Ai Tenchi Muyo! - 51-55` for episodes 41-45).
+{
+  const tvMedia = (episodes, edges = []) => ({ format: 'TV_SHORT', episodes, relations: { edges } })
+  assert.equal(ownEpisodeRenumbering(52, 42, tvMedia(50)), null)
+  assert.equal(ownEpisodeRenumbering(52, 42, tvMedia(50, [{ relationType: 'OTHER', node: { format: 'TV' } }])), null)
+}
+
+// The calendar: a torrent published clearly before the target premiered, or before the target
+// episode aired, is another work or another episode. One day's margin; unknown dates decide nothing.
+{
+  const dated = { ...tv, nextEpisode: 7, startAirDate: '2018-01-12T15:00:00.000Z', episodeAirDate: '2018-03-02T15:00:00.000Z' }
+  const line = '[HorribleSubs] Example Saga - 07 [720p].mkv'
+  const at = (pubDate) => verifyBenchmarkCandidate({ title: line, pubDate }, dated)
+  assert.ok(at('2018-02-17T17:00:00.000Z').conflicts.includes('released_before_episode_aired'), 'the intermission release, two weeks early')
+  assert.equal(at('2018-02-17T17:00:00.000Z').verdict, 'contradicted')
+  assert.equal(at('2018-03-02T03:00:00.000Z').verdict, 'verified', 'half a day early is an early simulcast')
+  assert.equal(at('2018-03-03T17:00:00.000Z').verdict, 'verified')
+  assert.equal(at(undefined).verdict, 'verified', 'no date, no verdict from the calendar')
+  assert.equal(verifyBenchmarkCandidate({ title: line, date: new Date('2018-02-17T17:00:00Z') }, dated).verdict, 'contradicted', 'the row date when it has no pubDate')
+  assert.ok(at('2011-04-02T10:00:00.000Z').conflicts.includes('released_before_target_aired'), 'an older homonym release')
+  assert.equal(listing(line, { ...dated, episodeAirDate: undefined, startAirDate: undefined }).verdict, 'verified')
+  // AniList's broadcast instant outranks the ani.zip date, which can trail it by days.
+  assert.equal(verifyBenchmarkCandidate({ title: line, pubDate: '2018-02-27T17:00:00.000Z' }, { ...dated, airedAt: Date.parse('2018-02-27T15:00:00.000Z') }).verdict, 'verified')
+  assert.equal(at('2018-02-27T17:00:00.000Z').verdict, 'contradicted')
+  // Every reading of the torrent carries its date: the manifest's files too.
+  const manifest = { infoHash: hash, name: line, files: [{ path: line, length: 400e6 }] }
+  const proof = verifyBenchmarkTorrentManifest({ title: line, infoHash: hash, pubDate: '2018-02-17T17:00:00.000Z' }, dated, manifest,
+    seasonalManifestDeliverySelection(dated, line, manifest))
+  assert.equal(proof.verdict, 'contradicted')
+  assert.ok(proof.conflicts.includes('candidate_released_before_episode_aired'))
+}
+
+// TVDB numbering behind AniList's (an `Episode 0` AniList counts): key 12 is `S01E11`, and TVDB's
+// `- 12` is AniList's episode 13. `S01E12` names episode 13; a bare `- 12` is unproven unless it
+// was published before episode 13 aired.
+{
+  const offset = { ...tv, nextEpisode: 12, episodes: 13, latestAired: 13,
+    sceneNumbering: { season: 1, episode: 11, sameNumberKey: 13, sameNumberAirDate: '2016-09-24T15:00:00.000Z', shift: 'special' } }
+  assert.ok(listing('Example.Saga.S01E12.1080p.WEB-DL.AAC2.0.H.264-GRP.mkv', offset).conflicts.includes('wrong_episode'))
+  assert.equal(listing('Example.Saga.S01E11.1080p.WEB-DL.AAC2.0.H.264-GRP.mkv', offset).verdict, 'verified', 'TVDB own number for it')
+  assert.ok(listing('[Grp] Example Saga - 12 [720p].mkv', offset).uncertainties.includes('unproven_scene_numbering'))
+  assert.equal(verifyBenchmarkCandidate({ title: '[Grp] Example Saga - 12 [720p].mkv', pubDate: '2016-09-18T17:00:00.000Z' }, offset).verdict, 'verified',
+    'published a week before episode 13 aired: AniList 12')
+  assert.equal(verifyBenchmarkCandidate({ title: '[Grp] Example Saga - 12 [720p].mkv', pubDate: '2016-09-25T17:00:00.000Z' }, offset).verdict, 'ambiguous')
+  const last = { ...offset, nextEpisode: 13, sceneNumbering: { season: 1, episode: 12, sameNumberKey: null, sameNumberAirDate: null, shift: 'special' } }
+  assert.equal(listing('[Grp] Example Saga - 13 [720p].mkv', last).verdict, 'verified', 'no later episode TVDB could call 13')
+  assert.equal(listing('Example.Saga.S01E12.1080p.WEB-DL.AAC2.0.H.264-GRP.mkv', last).verdict, 'verified')
+  // A special AniList counts shifts TVDB's numbering; two keys TVDB merges into one episode shift
+  // it as well, but a stream may split them as AniList does: neither numbering proves the episode.
+  const rows = (list) => ({ episodes: Object.fromEntries(list.map(([season, episode], i) => [String(i + 1), { seasonNumber: season, episodeNumber: episode }])) })
+  assert.deepEqual(sceneNumberingFromMappings(rows([[0, 1], [1, 1], [1, 2], [1, 3]]), 3), { season: 1, episode: 2, sameNumberKey: 4, sameNumberAirDate: null, shift: 'special' })
+  assert.deepEqual(sceneNumberingFromMappings(rows([[1, 1], [1, 1], [1, 2], [1, 3]]), 3), { season: 1, episode: 2, sameNumberKey: 4, sameNumberAirDate: null, shift: 'merge' })
+  assert.equal(sceneNumberingFromMappings(rows([[1, 1], [1, 2], [2, 1], [2, 2]]), 3), null, 'a TVDB season split')
+  assert.equal(sceneNumberingFromMappings(rows([[1, 1], [1, 2], [1, 3], [1, 3]]), 3), null, 'a merge after the episode does not shift it')
+  const merged = { ...offset, nextEpisode: 5, episodes: 12, latestAired: 12,
+    sceneNumbering: { season: 1, episode: 4, sameNumberKey: 6, sameNumberAirDate: '2021-10-29T15:00:00.000Z', shift: 'merge' } }
+  assert.ok(listing('Example.Saga.S01E05.1080p.WEB-DL.AAC2.0.H.264-GRP.mkv', merged).uncertainties.includes('unproven_scene_numbering'))
+  assert.ok(listing('[Grp] Example Saga - 05 [720p].mkv', merged).uncertainties.includes('unproven_scene_numbering'))
+  assert.equal(verifyBenchmarkCandidate({ title: '[Grp] Example Saga - 05 [720p].mkv', pubDate: '2021-10-23T17:00:00.000Z' }, merged).verdict, 'verified',
+    'published before episode 6 aired: AniList 5')
+  assert.notEqual(listing('Example.Saga.S01E04.1080p.WEB-DL.AAC2.0.H.264-GRP.mkv', merged).verdict, 'verified', 'TVDB\'s 4 may be the stream\'s 4')
+}
+
+// An END mark short of AniList's count: the group's numbering is not AniList's.
+{
+  assert.ok(listing('[Golumpa] Example Saga - 11 END [English Dub] [1080p].mkv', { ...tv, nextEpisode: 11 }).uncertainties.includes('unproven_final_episode_number'))
+  assert.equal(listing('[Golumpa] Example Saga - 12 END [1080p].mkv', { ...tv, nextEpisode: 12 }).verdict, 'verified')
+}
+
+// A closing mark before the stated number is the name's (`Show+ 02`), and a series' own format
+// word on the line may name a sibling of that format the franchise has (`Show - 02 - ONA`).
+{
+  const amagami = { ...tv, rawSearchTitles: ['Amagami SS'], titles: ['Amagami SS'], title: 'Amagami SS', nextEpisode: 2, episodes: 25,
+    relatedTitles: [{ id: 2, relationType: 'SEQUEL', format: 'TV', episodes: 13, titles: ['Amagami SS+ plus'] }] }
+  assert.ok(listing('[Chihiro]_Amagami_SS+_02_[1280x720_H.264_AAC][B99C99D8].mkv', amagami).uncertainties.includes('unproven_title_qualifier'))
+  assert.equal(listing('[Chihiro]_Amagami_SS_02_[1280x720_H.264_AAC][B99C99D8].mkv', amagami).verdict, 'verified')
+  const shop = { ...tv, format: 'ONA', rawSearchTitles: ['Otona no Bouguya-san'], titles: ['Otona no Bouguya-san'], title: 'Otona no Bouguya-san',
+    nextEpisode: 2, relatedTitles: [{ id: 3, relationType: 'OTHER', format: 'ONA', episodes: 3, titles: ['Otona no Bouguya-san (Rimen)'] }] }
+  assert.ok(listing('[DeadFish] Otona no Bouguya-san - 02 - ONA [720p][AAC].mp4', shop).uncertainties.includes('unproven_format_sibling'))
+  assert.equal(listing('[DeadFish] Otona no Bouguya-san - 02 [720p][AAC].mp4', shop).verdict, 'verified')
+}
+
+// A Greek letter keys by its name: the TV series `Saiki Kusuo no Ψ-nan` owns `Psi Nan` too.
+{
+  const ona = { anilistId: 19469, format: 'ONA', episodes: 1, nextEpisode: 1, latestAired: 1, year: 2013,
+    rawSearchTitles: ['Saiki Kusuo no Ψ-nan (ONA)', 'Saiki Kusuo no Psi Nan'], titles: ['Saiki Kusuo no Psi Nan'], title: 'Saiki Kusuo no Ψ-nan (ONA)',
+    relatedTitles: [{ id: 21804, relationType: 'ALTERNATIVE', format: 'TV_SHORT', episodes: 120, year: 2016, titles: ['Saiki Kusuo no Ψ-nan', 'The Disastrous Life of Saiki K.'] }] }
+  assert.ok(listing('[HorribleSubs] Saiki Kusuo no Psi Nan - 01 [720p].mkv', ona).uncertainties.includes('unproven_alias_ownership'))
+}
+
+// A film named by its franchise head on a numberless line (`Show The Movie`) is any film of the
+// name; a one-episode extra named `Show 10` answers to the series' episode 10 as well.
+{
+  const film = { anilistId: 6951, format: 'MOVIE', episodes: 1, nextEpisode: 1, latestAired: 1, year: 2010,
+    title: 'Yu☆Gi☆Oh!: Chou Yuugou! Toki wo Koeta Kizuna', english: 'Yu-Gi-Oh! 3D: Bonds Beyond Time',
+    rawSearchTitles: ['Yu☆Gi☆Oh!: Chou Yuugou! Toki wo Koeta Kizuna', 'Yu-Gi-Oh! 3D: Bonds Beyond Time', 'Yugioh'], titles: ['Yugioh'],
+    relatedTitles: [{ id: 3972, relationType: 'PARENT', format: 'TV', episodes: 154, titles: ['Yu☆Gi☆Oh! 5Ds'] }] }
+  assert.ok(listing('[Grp] Yu-Gi-Oh! The Movie [BD 1080p].mkv', film).uncertainties.includes('unproven_extra_identity'))
+  const own = { ...film, anilistId: 2006, title: 'Yu☆Gi☆Oh! (Movie)', english: undefined, rawSearchTitles: ['Yu☆Gi☆Oh! (Movie)', 'Yugioh'], relatedTitles: [] }
+  assert.equal(listing('[Grp] Yu-Gi-Oh! The Movie [BD 1080p].mkv', own).verdict, 'verified', 'the film titled by the name itself')
+  // A catalog synonym `Yu-Gi-Oh!: The Movie` of a film whose own title runs on from that name
+  // (`... The Movie: Pyramid of Light`) and which answers to the bare `Yu-Gi-Oh!` is every film's.
+  const pyramid = { ...film, anilistId: 1894, title: 'Yu☆Gi☆Oh!: Hikari no Pyramid', english: 'Yu-Gi-Oh! The Movie: Pyramid of Light',
+    rawSearchTitles: ['Yu☆Gi☆Oh!: Hikari no Pyramid', 'Yu-Gi-Oh! The Movie: Pyramid of Light', 'Yugioh', 'Yu-Gi-Oh!', 'Yu-Gi-Oh!: The Movie'],
+    titles: ['Yu-Gi-Oh!: The Movie'], relatedTitles: [{ id: 481, relationType: 'PARENT', format: 'TV', episodes: 224, titles: ['Yu☆Gi☆Oh! Duel Monsters'] }] }
+  assert.notEqual(listing('[Grp] Yu-Gi-Oh! The Movie [BD 1080p].mkv', pyramid).verdict, 'verified')
+  assert.equal(listing('[Grp] Yu-Gi-Oh! The Movie - Pyramid of Light [BD 1080p].mkv', pyramid).verdict, 'verified', 'its own subtitle')
+  const ova = { anilistId: 102090, format: 'OVA', episodes: 1, nextEpisode: 1, latestAired: 1, year: 2019, title: 'Yuru Yuri,',
+    rawSearchTitles: ['Yuru Yuri,', 'YuruYuri 10', 'Yuru Yuri Ten'], titles: ['Yuru Yuri,'],
+    relatedTitles: [{ id: 21088, relationType: 'PREQUEL', format: 'TV', episodes: 12, titles: ['Yuru Yuri San☆Hai!', 'YuruYuri Season 3'] }] }
+  assert.notEqual(listing('[Coalgirls]_Yuru_Yuri_10_(1280x720_H.264_AAC)_[AABAB096].mkv', ova).verdict, 'verified')
+}
+
+// The earliest known air date decides: AniDB's stream date before TVDB's TV date (`Nozomanu Fushi
+// no Boukensha`: 2024-01-05 vs 2024-01-08), AniList's broadcast or ani.zip's, whichever is first.
+{
+  assert.equal(episodeRowAirDate({ airDate: '2024-01-08', airDateUtc: '2024-01-08T00:30:00Z', airdate: '2024-01-05' }), '2024-01-04T15:00:00.000Z')
+  assert.equal(episodeRowAirDate({ airDate: '2018-03-03', airDateUtc: '2018-03-02T16:45:00Z' }), '2018-03-02T15:00:00.000Z')
+  assert.equal(episodeRowAirDate({}), null)
+  const dated = { ...tv, nextEpisode: 1, episodeAirDate: '2024-01-04T15:00:00.000Z' }
+  const line = '[ASW] Example Saga - 01 [1080p HEVC x265 10Bit][AAC]'
+  assert.equal(verifyBenchmarkCandidate({ title: line, pubDate: '2024-01-05T15:47:18.000Z' }, dated).verdict, 'verified')
+  assert.equal(verifyBenchmarkCandidate({ title: line, pubDate: '2024-01-05T15:47:18.000Z' }, { ...dated, airedAt: Date.parse('2024-01-08T00:30:00Z') }).verdict, 'verified',
+    'a later AniList broadcast does not undo the earlier stream')
+}
+
+// An extra named only by its franchise's name and a format word (`Hakuouki OVA` beside the series
+// `Hakuouki`, `Ah! My Goddess (OVA)` beside `Ah! My Goddess! (TV)`) is every such extra of the name.
+{
+  const hakuouki = { anilistId: 11663, format: 'OVA', episodes: 2, nextEpisode: 1, latestAired: 2, year: 2011, title: 'Hakuouki OVA',
+    rawSearchTitles: ['Hakuouki OVA', 'Hakuoki OVA', 'Hakuouki Shinsengumi Kitan OVA'], titles: ['Hakuouki OVA'],
+    relatedTitles: [{ id: 6895, relationType: 'PARENT', format: 'TV', episodes: 12, titles: ['Hakuouki', 'Hakuoki', 'Hakuouki Shinsengumi Kitan'] }] }
+  assert.ok(listing('[SubsPlease] Hakuouki OVA - 01 (720p) [61E269D4].mkv', hakuouki).uncertainties.includes('unproven_extra_identity'))
+  const goddess = { anilistId: 49, format: 'OVA', episodes: 5, nextEpisode: 3, latestAired: 5, year: 1993, title: 'Aa! Megami-sama!',
+    rawSearchTitles: ['Aa! Megami-sama!', 'Oh! My Goddess', 'Ah! My Goddess (OVA)'], titles: ['Aa! Megami-sama!'],
+    relatedTitles: [{ id: 50, relationType: 'ALTERNATIVE', format: 'TV', episodes: 24, titles: ['Aa! Megami-sama! (TV)', 'Oh! My Goddess (TV)', 'Ah! My Goddess! (TV)'] }] }
+  assert.notEqual(listing('[Hatsuyuki]_Ah!_My_Goddess!_OAD_-_3_[848x480][8259D4FD].avi', goddess).verdict, 'verified')
+  // A count closing the name is a name of its own.
+  assert.equal(listing('[Grp] Hakuouki OVA 2 - 01 [720p].mkv', { ...hakuouki, rawSearchTitles: ['Hakuouki OVA 2'], titles: ['Hakuouki OVA 2'], title: 'Hakuouki OVA 2' }).verdict, 'verified')
+}
+
+console.log('identity audit selftests passed: CRC32, own-count renumbering, single-file context, alias ownership, one-video extras, TVDB season contradiction, calendar, TVDB numbering offset, END mark, closing mark, format sibling, Greek letters, film and numbered heads, earliest air date, franchise format names')

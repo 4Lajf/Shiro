@@ -45,6 +45,12 @@
  *   schedule. The clock the group ladder escalates against. Absent whenever AniList has no
  *   schedule node for the episode, which the ladder must read as "no timing" — see
  *   `groupLadderAt`.
+ * @property {string} [episodeAirDate] ISO instant this episode aired, from ani.zip (the earlier
+ *   of its JST date and its UTC time). A release published clearly before it cannot be it.
+ * @property {string} [startAirDate] ISO instant the entry premiered (AniList `startDate`, JST
+ *   midnight). A release published clearly before it cannot be this entry.
+ * @property {{ season: number, episode: number, sameNumberKey: number | null, sameNumberAirDate: string | null, shift: 'special' | 'merge' }} [sceneNumbering]
+ *   TVDB's numbering of this episode when it runs behind AniList's (`sceneNumberingFromMappings`).
  * @property {boolean} [userInitiated] True for context-menu / Grab next / library download
  *   actions the user asked for by hand. Those may take untrusted releases (finished
  *   catalogues rarely have trusted badges), but still honour `autoGrabSize`. Automatic

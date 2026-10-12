@@ -35,11 +35,13 @@ const target = (id, format, title, overrides = {}) => ({
 })
 const foobar = target(1, 'OVA', 'Foobar Kanojo')
 const zephyr = target(2, 'OVA', 'Zephyr Academy OVA', {
+  titles: ['Zephyr Academy OVA', 'Zephyr Academy: Night Class'], rawSearchTitles: ['Zephyr Academy OVA', 'Zephyr Academy: Night Class'],
   relatedTitles: [{ id: 101, nodeType: 'ANIME', relationType: 'PREQUEL', format: 'TV', episodes: null, year: null, titles: ['Zephyr Academy'] }]
 })
 const tidal = target(21, 'ONA', 'Tidal Arcade Kanojo', { episodes: 1, latestAired: 1 })
 const ember = target(22, 'SPECIAL', 'Ember Quay Specials')
 const riddle = target(31, 'SPECIAL', 'Riddle Hollow Special', {
+  titles: ['Riddle Hollow Special', 'Riddle Hollow: Lantern Night'], rawSearchTitles: ['Riddle Hollow Special', 'Riddle Hollow: Lantern Night'],
   episodes: 1,
   latestAired: 1,
   relatedTitles: [{ id: 160, nodeType: 'ANIME', relationType: 'PREQUEL', format: 'TV', episodes: null, year: null, titles: ['Riddle Hollow'] }]
@@ -61,10 +63,10 @@ for (const [title, t] of [
   ['[Grp] Foobar Kanojo OVA - 01.mkv', foobar],
   ['[Grp] Foobar Kanojo OVA - 01 (2001).mkv', foobar],
   ['[Grp] Foobar Kanojo OVA [01] [DVD] (2001).mkv', target(1, 'OVA', 'Foobar Kanojo', { episodes: 1, latestAired: 1 })],
-  ['[Grp] Zephyr Academy OVA - 01 (2001).mkv', zephyr],
+  ['[Grp] Zephyr Academy - Night Class OVA - 01 (2001).mkv', zephyr],
   ['[Grp] Tidal Arcade Kanojo ONA [1080p] (2001).mkv', tidal],
   ['[Grp] Ember Quay Specials - 01 (2001).mkv', ember],
-  ['[Grp] Riddle Hollow Special [BD 1080p] (2001).mkv', riddle],
+  ['[Grp] Riddle Hollow - Lantern Night Special [BD 1080p] (2001).mkv', riddle],
   ['[Grp] Kaimon Tobira (1995) OVA [VHS].mkv', tobira],
   ['[Grp] Open the Gate (1995) - OVA [DVD].mkv', tobira]
 ]) assert.equal(verdict(title, t).verdict, 'verified', title)
@@ -73,6 +75,10 @@ for (const [title, t] of [
 // The parent series answering to the name keeps its episode 01; a listed work of the same name
 // does too.
 notVerified('[Grp] Zephyr Academy - 01.mkv', zephyr, 'unproven_alias_ownership')
+// The parent's name and a format word is every extra of that kind the franchise has (round 6:
+// `Hakuouki OVA` of 2011 and of 2021): only the extra's own name proves it.
+notVerified('[Grp] Zephyr Academy OVA - 01 (2001).mkv', zephyr, 'unproven_extra_identity')
+notVerified('[Grp] Riddle Hollow Special [BD 1080p] (2001).mkv', riddle, 'unproven_extra_identity')
 notVerified('[Grp] Foobar Kanojo - 01 [1080p].mkv', { ...foobar, aliasOwners: [{ key: 'foobarkanojo|1|1', id: 9, episodes: 12, year: 2001, format: 'TV', spellings: ['0'] }] },
   'unproven_alias_ownership')
 notVerified('[Grp] Riddle Hollow - NCOP [BD 1080p].mkv', riddle, 'unproven_alias_ownership')
@@ -87,7 +93,7 @@ notVerified('[Grp] Kaimon Tobira (1986) OVA [VHS].mkv', tobira, 'unproven_title_
 const hash = 'a'.repeat(40)
 const pack = (t, name, files, selected = 0) => verifyBenchmarkTorrentManifest({ title: name, infoHash: hash, isPack: files.length > 1 }, t,
   { infoHash: hash, name, files: files.map((file) => ({ path: file, length: 500_000_000 })) }, { selectedFileIndexes: [selected] })
-const single = pack(riddle, '[Grp] Riddle Hollow Special (2001) [BD 1080p].mkv', ['[Grp] Riddle Hollow Special (2001) [BD 1080p].mkv'])
+const single = pack(riddle, '[Grp] Riddle Hollow - Lantern Night Special (2001) [BD 1080p].mkv', ['[Grp] Riddle Hollow - Lantern Night Special (2001) [BD 1080p].mkv'])
 assert.equal(single.verdict, 'verified', JSON.stringify(single.uncertainties))
 const parentRun = pack(zephyr, 'Zephyr Academy (2001)', Array.from({ length: 26 }, (_, i) =>
   `Zephyr Academy (2001)/[Grp] Zephyr Academy - ${String(i + 1).padStart(2, '0')} [1080p].mkv`))
@@ -105,16 +111,16 @@ assert.ok(markerless.uncertainties.includes('selected_file_unproven_alias_owners
 // verifications, give byte-identical results.
 const cases = [
   ['[Grp] Foobar Kanojo OVA - 01 (2001).mkv', foobar],
-  ['[Grp] Riddle Hollow Special [BD 1080p] (2001).mkv', riddle],
+  ['[Grp] Riddle Hollow - Lantern Night Special [BD 1080p] (2001).mkv', riddle],
   ['[Grp] Kaimon Tobira (1995) OVA [VHS].mkv', tobira],
-  ['[Grp] Zephyr Academy OVA - 01 (2001).mkv', zephyr]
+  ['[Grp] Zephyr Academy - Night Class OVA - 01 (2001).mkv', zephyr]
 ]
 const recorded = cases.map(([title, t]) => JSON.stringify(verdict(title, t)))
 const recordedPack = JSON.stringify(single)
 const thaw = (value) => JSON.parse(JSON.stringify(value))
 const replayed = [...cases].reverse().map(([title, t]) => JSON.stringify(verifyBenchmarkCandidate(thaw({ title }), thaw(t)))).reverse()
 assert.deepEqual(replayed, recorded, 'candidate replay equals the record')
-assert.equal(JSON.stringify(pack(thaw(riddle), '[Grp] Riddle Hollow Special (2001) [BD 1080p].mkv', ['[Grp] Riddle Hollow Special (2001) [BD 1080p].mkv'])),
+assert.equal(JSON.stringify(pack(thaw(riddle), '[Grp] Riddle Hollow - Lantern Night Special (2001) [BD 1080p].mkv', ['[Grp] Riddle Hollow - Lantern Night Special (2001) [BD 1080p].mkv'])),
   recordedPack, 'manifest replay equals the record')
 
 // ---- the retired surfaces are gone, and refuse loudly where a caller could still ask -------

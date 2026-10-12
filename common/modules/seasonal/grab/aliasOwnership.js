@@ -31,8 +31,15 @@ const CLOSING_COUNT = / ([1-9]\d?|ii|iii|iv|v|vi|vii|viii|ix|x) $/
 const FORMAT_WORD = / (movie|gekijou?ban|ova|oad|oav|ona|specials?)(?= )/
 const formatKind = (word) => /^(?:movie|gekijou?ban)$/.test(word) ? 'movie' : /^o(?:va|ad|av)$/.test(word) ? 'ova' : word.startsWith('special') ? 'special' : word
 
-const fold = (s) => String(s || '').normalize('NFKD').replace(/[̀-ͯ]/g, '').toLowerCase()
-  .replace(/[×✕]/g, 'x').replace(/&/g, ' and ').replace(/['’`]/g, '')
+// A Greek letter in a Latin title is read by its name (`Saiki Kusuo no Ψ-nan` is `Psi-nan`,
+// `Macross Δ` is `Macross Delta`): releases spell it so, and a work named with the letter must
+// answer to the spelled name to compete for it.
+const GREEK_NAMES = { α: 'alpha', β: 'beta', γ: 'gamma', δ: 'delta', ε: 'epsilon', ζ: 'zeta', η: 'eta', θ: 'theta', ι: 'iota', κ: 'kappa', λ: 'lambda', μ: 'mu', ν: 'nu', ξ: 'xi', ο: 'omicron', π: 'pi', ρ: 'rho', σ: 'sigma', ς: 'sigma', τ: 'tau', υ: 'upsilon', φ: 'phi', χ: 'chi', ψ: 'psi', ω: 'omega' }
+const greekNames = (s) => !/[α-ω]/.test(s) ? s : s
+  .replace(/(\p{Script=Latin}[^\p{L}]*)([α-ω])/gu, (m, before, letter) => `${before} ${GREEK_NAMES[letter] || letter} `)
+  .replace(/([α-ω])(?=[^\p{L}]*\p{Script=Latin})/gu, (m, letter) => ` ${GREEK_NAMES[letter] || letter} `)
+const fold = (s) => greekNames(String(s || '').normalize('NFKD').replace(/[̀-ͯ]/g, '').toLowerCase()
+  .replace(/[×✕]/g, 'x').replace(/&/g, ' and ').replace(/['’`]/g, ''))
 // Letters of every script: a Cyrillic or Greek title is a name, not the digits left over when
 // its letters are dropped (`Name 2` in Cyrillic must not read as the bare key `2`).
 const words = (s) => fold(s).replace(/[^\p{L}\p{N}\p{M}]+/gu, ' ').trim()
@@ -50,6 +57,22 @@ const TRAILING_QUALIFIERS = /(?:\s*(?:\([^()]*\)|\[[^\]]*\]|（[^（）]*）))+\
  *   (`Ranma 1/2`, `Samurai X`), so `ownershipReadings` reads such a title both ways.
  */
 export function canonicalTitle (title) {
+  // A pure function of the string, read for every title of every relation on every line: cached
+  // (the caller gets its own copy, so a cached reading cannot be changed under another).
+  const text = String(title || '')
+  const cached = CANONICAL_CACHE.get(text)
+  if (cached) return { ...cached }
+  const reading = canonicalReading(text)
+  if (CANONICAL_CACHE.size >= CANONICAL_CACHE_LIMIT) CANONICAL_CACHE.clear()
+  CANONICAL_CACHE.set(text, reading)
+  return { ...reading }
+}
+
+const CANONICAL_CACHE = new Map()
+const CANONICAL_CACHE_LIMIT = 50000
+
+/** @param {string} title */
+function canonicalReading (title) {
   // `Show!!` is the second season of `Show!` in franchises that number with punctuation; a
   // single closing mark is just part of the name. The run is read before any trailing
   // qualifier: `Show!! (TV)` and `Show!! (2021)` end their name in `!!` too.

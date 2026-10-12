@@ -141,7 +141,9 @@ const line = (title, target = tv) => verifyBenchmarkCandidate({ title, infoHash:
 {
   // Episode readings: a bare number after the full name, `END`, four digits; not a sequel's name.
   assert.equal(line('[Grp] Example Saga 03 (BD 720p) [ABCD1234]').statedEpisode, 3)
-  assert.equal(line('[Grp] Example Saga - 03 END [720p].mkv').verdict, 'verified')
+  // `END` closes the episode number (the entry's last episode; short of its count it is unproven).
+  assert.equal(line('[Grp] Example Saga - 03 END [720p].mkv', { ...tv, episodes: 3, latestAired: 3 }).verdict, 'verified')
+  assert.ok(line('[Grp] Example Saga - 03 END [720p].mkv', { ...tv, episodes: 12 }).uncertainties.includes('unproven_final_episode_number'))
   assert.equal(line('[Grp] Example Saga - 1086 (1080p).mkv', { ...tv, nextEpisode: 1086, episodes: null }).verdict, 'verified')
   assert.equal(line('[Grp] Example Saga - 2019 [1080p].mkv', { ...tv, nextEpisode: 2019, episodes: null }).statedEpisode, null, 'a year is not episode 2019')
   const withSequel = { ...tv, nextEpisode: 2, relatedTitles: [{ id: 2, relationType: 'SEQUEL', format: 'TV', episodes: 12, titles: ['Example Saga 2'] }] }
@@ -173,7 +175,12 @@ const line = (title, target = tv) => verifyBenchmarkCandidate({ title, infoHash:
   assert.ok(line('[Grp] Example Saga The Movie.mkv', { ...ova, episodes: 1 }).conflicts.includes('movie_for_extra_target'))
   // The extra's own marker sets the same-named parent series aside; without it the parent keeps 01.
   const withParent = { ...ova, relatedTitles: [{ id: 2, relationType: 'PARENT', format: 'TV', episodes: 12, titles: ['Example Saga'] }] }
-  assert.equal(line('[Grp] Example Saga OVA - 01.mkv', withParent).verdict, 'verified')
+  assert.ok(!line('[Grp] Example Saga OVA - 01.mkv', withParent).uncertainties.includes('unproven_alias_ownership'))
+  // ... yet the parent's name and a format word is every OVA of the franchise's name (round 6:
+  // `Hakuouki OVA` of 2011 and of 2021): only a name of the OVA's own proves it.
+  assert.ok(line('[Grp] Example Saga OVA - 01.mkv', withParent).uncertainties.includes('unproven_extra_identity'))
+  const ownNamed = { ...withParent, rawSearchTitles: ['Example Saga: Lost Chapter', 'Example Saga OVA'], titles: ['Example Saga: Lost Chapter', 'Example Saga OVA'] }
+  assert.equal(line('[Grp] Example Saga - Lost Chapter - 01.mkv', ownNamed).verdict, 'verified')
   assert.ok(line('[Grp] Example Saga - 01.mkv', withParent).uncertainties.includes('unproven_alias_ownership'))
   assert.ok(line('[Grp] Example Saga S2 - 01.mkv', withParent).uncertainties.includes('unproven_alias_ownership'),
     'the parent owns every season the line states of its name')

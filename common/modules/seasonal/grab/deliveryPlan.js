@@ -189,6 +189,39 @@ function normalizedRuntimeProofRelatedTitles (value) {
 
 const RUNTIME_PROOF_ALIAS_OWNER_LIMIT = 256
 
+const runtimeProofInstant = (value) => {
+  const ms = Date.parse(runtimeProofString(value, 40))
+  return Number.isFinite(ms) ? new Date(ms).toISOString() : null
+}
+
+/**
+ * The target's calendar facts for the runtime-proof snapshot (`airedAt`, `episodeAirDate`,
+ * `startAirDate`, `sceneNumbering`): the worker's file oracle checks the release's publication date and TVDB
+ * numbering against them as the renderer's did. Idempotent.
+ */
+function runtimeProofCalendar (target) {
+  const out = {}
+  // AniList's broadcast instant for the episode (epoch ms), read before the ani.zip date.
+  const airedAt = runtimeProofNumber(target?.airedAt, 1)
+  if (Number.isFinite(airedAt) && airedAt < 1e14) out.airedAt = airedAt
+  for (const key of ['episodeAirDate', 'startAirDate']) {
+    const instant = runtimeProofInstant(target?.[key])
+    if (instant) out[key] = instant
+  }
+  const scene = target?.sceneNumbering
+  const season = runtimeProofNumber(scene?.season, 1)
+  const episode = runtimeProofNumber(scene?.episode, 1)
+  if (Number.isInteger(season) && season <= 100 && Number.isInteger(episode) && episode <= 100000) {
+    const key = runtimeProofNumber(scene?.sameNumberKey, 1)
+    out.sceneNumbering = { season, episode,
+      sameNumberKey: Number.isInteger(key) && key <= 100000 ? key : null,
+      sameNumberAirDate: runtimeProofInstant(scene?.sameNumberAirDate),
+      // An unknown shift reads as a merge, where neither numbering alone proves the episode.
+      shift: scene?.shift === 'special' ? 'special' : 'merge' }
+  }
+  return out
+}
+
 /**
  * The target's alias-ownership ledger rows (`aliasOwners`) for the runtime-proof snapshot.
  * The renderer judges a manifest with them, so the worker's file oracle must too: without
@@ -260,7 +293,9 @@ export function seasonalRuntimeProofForCandidate (target, candidate) {
       .reduce((out, [key, value]) => ({ ...out, [key]: value }), {})),
     ...(target?.episodeNumbering === 'seasonal' || target?.episodeNumbering === 'absolute' || target?.episodeNumbering === 'offset'
       ? { episodeNumbering: target.episodeNumbering }
-      : {})
+      : {}),
+    // The calendar facts the file oracle checks a publication date against.
+    ...runtimeProofCalendar(target)
   }
   const guid = runtimeProofString(candidate?.guid)
   const published = runtimeProofString(candidate?.pubDate || candidate?.date, 100)

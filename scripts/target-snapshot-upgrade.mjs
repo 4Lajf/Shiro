@@ -16,6 +16,10 @@
 //   word's own count kept in the name). The rows are rebuilt with the current definition over
 //   the corpus's frozen library (`library-all.json` beside the probes), as the probe itself
 //   builds them.
+// - v21 adds the calendar facts (`episodeAirDate`, `startAirDate`, `sceneNumbering`) the verifier
+//   checks a release's publication date against, read again from the frozen ani.zip mapping and
+//   media evidence (`targetCalendarFacts`), and drops a first part's absolute past its own count
+//   (`ownEpisodeRenumbering`, applied again above).
 // - `allowedEpisodes` follows from the episode facts above.
 //
 // Everything else the verifier and picker read (titles, relations, season and part hints, the
@@ -31,10 +35,10 @@ const builderNumber = (version) => Number(/^audit-target-v(\d+)$/.exec(String(ve
 
 /**
  * @param {any} snapshot a probe's `targetSnapshot`
- * @param {{ builderVersion: string, aliasOwnership: Map<string, any[]> | null, aliasOwnersFor: Function, ownEpisodeRenumbering: Function, allowedSearchEpisodes: Function }} deps
+ * @param {{ builderVersion: string, aliasOwnership: Map<string, any[]> | null, aliasOwnersFor: Function, ownEpisodeRenumbering: Function, allowedSearchEpisodes: Function, targetCalendarFacts?: Function }} deps
  * @returns {{ target: any, upgradedFrom: string | null }}
  */
-export function upgradeTargetSnapshot (snapshot, { builderVersion, aliasOwnership, aliasOwnersFor, ownEpisodeRenumbering, allowedSearchEpisodes }) {
+export function upgradeTargetSnapshot (snapshot, { builderVersion, aliasOwnership, aliasOwnersFor, ownEpisodeRenumbering, allowedSearchEpisodes, targetCalendarFacts = null }) {
   if (!snapshot || typeof snapshot !== 'object') throw new Error('target_snapshot_builder_version_mismatch')
   if (snapshot.builderVersion === builderVersion) return { target: structuredClone(snapshot), upgradedFrom: null }
   const from = builderNumber(snapshot.builderVersion)
@@ -50,6 +54,13 @@ export function upgradeTargetSnapshot (snapshot, { builderVersion, aliasOwnershi
   target.absoluteEpisodePrior = episode > 1 ? ownEpisodeRenumbering(target.absoluteEpisodePrior, episode - 1, media) : null
   delete target.collidedAliasKeys
   target.aliasOwners = aliasOwnersFor(target.anilistId, target.rawSearchTitles || target.titles || [], aliasOwnership)
+  if (to >= 21 && from < 21) {
+    if (typeof targetCalendarFacts !== 'function') throw new Error('target_snapshot_upgrade_calendar_missing')
+    const calendar = targetCalendarFacts(media, snapshot.targetEvidence?.aniZipMapping ?? null, episode)
+    target.episodeAirDate = calendar.episodeAirDate ?? null
+    target.startAirDate = calendar.startAirDate ?? null
+    target.sceneNumbering = calendar.sceneNumbering ?? null
+  }
   target.allowedEpisodes = allowedSearchEpisodes(target)
   target.builderVersion = builderVersion
   target.upgradedFrom = snapshot.builderVersion

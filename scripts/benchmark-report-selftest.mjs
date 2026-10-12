@@ -204,8 +204,8 @@ function strictRunManifest (libraryPath, policy = strictPolicy(), runtimeClock =
     strictAutograbDeliveryScope: 'fresh_isolated_streamed_stage_v1',
     strictAutograbPolicy: policy,
     runtimeClock,
-    targetBuilderVersion: 'audit-target-v20',
-    targetEvidenceVersion: 'benchmark-target-evidence-v14',
+    targetBuilderVersion: 'audit-target-v21',
+    targetEvidenceVersion: 'benchmark-target-evidence-v15',
     library: { sha256: librarySha256, entries: library.entries.length, schemaVersion: library.schemaVersion },
     // The ordinary report checks this source shape only with --require-current-source.
     sources: { cleanGitTree: true, gitHead: 'selftest', sourceTreeSha256: sha256('[]'), files: [], shortTitleYears: { present: false, path: '.local/downloads/cyndninja-coverage/short-title-years.json', sha256: null } },
@@ -453,7 +453,7 @@ function fixtureTargetSnapshot () {
     seasonHint
   })
   const evidence = {
-    version: 'benchmark-target-evidence-v14',
+    version: 'benchmark-target-evidence-v15',
     requestedEpisode: episode,
     aliasOwners: [],
     media,
@@ -485,7 +485,7 @@ function fixtureTargetSnapshot () {
     }
   }
   const target = {
-    builderVersion: 'audit-target-v20',
+    builderVersion: 'audit-target-v21',
     anilistId: 1,
     aliasOwners: [],
     displayTitle: 'Example Saga Season 2',
@@ -625,7 +625,7 @@ function fixtureRuntimeExtraTargetSnapshot () {
     titles: [parent.title.romaji]
   }]
   const evidence = {
-    version: 'benchmark-target-evidence-v14',
+    version: 'benchmark-target-evidence-v15',
     requestedEpisode: episode,
     aliasOwners: [],
     media,
@@ -657,7 +657,7 @@ function fixtureRuntimeExtraTargetSnapshot () {
     }
   }
   const target = {
-    builderVersion: 'audit-target-v20',
+    builderVersion: 'audit-target-v21',
     anilistId: 1,
     aliasOwners: [],
     displayTitle: 'Example Saga OVA',
@@ -4444,6 +4444,8 @@ check('release identity uses a December premiere before the next catalog season 
     row.targetSnapshot.targetEvidence.media.seasonYear = 2021
     row.targetSnapshot.targetEvidence.year = { source: 'media_start_date_year', value: 2020 }
     row.targetSnapshot.year = 2020
+    // The complete premiere date is also the target's calendar fact (audit-target-v21).
+    row.targetSnapshot.startAirDate = '2020-12-06T15:00:00.000Z'
     rehashTargetEvidence(row.targetSnapshot)
   }, { libraryMutator: library => {
     library.entries[0].startDate = { year: 2020, month: 12, day: 7 }

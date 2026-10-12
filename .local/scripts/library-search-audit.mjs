@@ -76,7 +76,7 @@ const { assertHarnessReady } = await import('./harness-selfcheck.mjs')
 // live canaries add network dependencies to checkpoint inspection and offline selftests.
 await assertHarnessReady({ skipNetwork: true })
 
-const { absoluteFromMappings, extrasParentMedia, mappedEpisodeFromMappings, ownEpisodeRenumbering, allowedSearchEpisodes, resolveAbsoluteEpisodeForTarget, resolveExtrasParentSeasonHint, resolveSeasonHint, resolveTvSlotEpisodeForTarget, priorPartOffset } = await import('../../common/modules/seasonal/grab/episodeMapping.js')
+const { absoluteFromMappings, extrasParentMedia, mappedEpisodeFromMappings, ownEpisodeRenumbering, allowedSearchEpisodes, resolveAbsoluteEpisodeForTarget, resolveExtrasParentSeasonHint, resolveSeasonHint, resolveTvSlotEpisodeForTarget, priorPartOffset, targetCalendarFacts } = await import('../../common/modules/seasonal/grab/episodeMapping.js')
 const { parseEpisodeField } = await import('../../common/modules/seasonal/grab/episodeField.js')
 // Size and upload date are real terms in the shipped score (`sizeEfficiency: 14`,
 // `freshness: 5`), and nyaa supplies both on every row. The ledger used to drop them, so
@@ -360,7 +360,7 @@ const STRICT_CATALOG_STRESS_WORKLOAD = Object.freeze({
 })
 // Equal to benchmarkVerifier's BENCHMARK_TARGET_BUILDER_VERSION (asserted by the selftest);
 // replay tools refuse a targetSnapshot built under another version.
-const TARGET_BUILDER_VERSION = 'audit-target-v20'
+const TARGET_BUILDER_VERSION = 'audit-target-v21'
 // Relation node type is required to distinguish anime siblings from source material.
 // A benchmark must never quietly reuse an export that predates that fact.
 const LIBRARY_SCHEMA_VERSION = 'audit-library-v4-certified-mal-universe'
@@ -387,7 +387,8 @@ const CERTIFIED_LIST_STATUSES = new Set(['CURRENT', 'REPEATING', 'PAUSED', 'COMP
 // v13: owner rows are keyed per work across all its spellings (`workOwnershipKeys`), a closing
 // numeral answering as part of the name too (`ownershipReadings`).
 // v14: a format word's own count (`Specials 2`, `Movie 2`) keys as part of the name, not a season.
-const TARGET_EVIDENCE_VERSION = 'benchmark-target-evidence-v14'
+// v15: a Greek letter in a Latin title keys by its name (`Psi-nan`, `Macross Delta`).
+const TARGET_EVIDENCE_VERSION = 'benchmark-target-evidence-v15'
 const STRICT_RUNTIME_CLOCK_VERSION = 'strict-runtime-clock-v1'
 
 /** ISO calendar date in the same local zone that production's airing helper reads. */
@@ -3446,6 +3447,9 @@ function buildTarget (entry, mappings, episode, {
   const absoluteEpisodePrior = episode > 1 ? ownEpisodeRenumbering(absoluteFromMappings(mappings, episode - 1), episode - 1, entry) : null
   const anidbAid = mappings?.mappings?.anidb_id != null ? Number(mappings.mappings.anidb_id) : undefined
   const anidbEid = anidbEidFromMappings(mappings, episode)
+  // When the episode aired and the entry premiered, and TVDB's numbering where it runs behind
+  // AniList's: the verifier checks a release's publication date against them (as the app does).
+  const calendar = targetCalendarFacts(entry, mappings, episode)
   const shortTitleYearOverride = shortTitleYearOverrideFor(entry)
   // The strict profile uses only pinned bulk-export facts for this input. A live schedule
   // lookup would make a long corpus change its candidate eligibility underneath the report.
@@ -3489,6 +3493,9 @@ function buildTarget (entry, mappings, episode, {
     extrasParentSeasonHint: extrasParentSeasonHint ?? undefined,
     anidbAid: Number.isFinite(anidbAid) ? anidbAid : undefined,
     anidbEid: anidbEid ?? undefined,
+    episodeAirDate: calendar.episodeAirDate ?? undefined,
+    startAirDate: calendar.startAirDate ?? undefined,
+    sceneNumbering: calendar.sceneNumbering ?? undefined,
     displayTitle: entry.title?.romaji || entry.title?.english || String(entry.id),
     title: entry.title?.romaji || undefined,
     english: entry.title?.english || undefined,
@@ -3574,6 +3581,9 @@ function benchmarkTargetSnapshot (target, mappings, parentMappings = null, {
     extrasParentSeasonHint: target.extrasParentSeasonHint ?? null,
     anidbAid: target.anidbAid ?? null,
     anidbEid: target.anidbEid ?? null,
+    episodeAirDate: target.episodeAirDate ?? null,
+    startAirDate: target.startAirDate ?? null,
+    sceneNumbering: target.sceneNumbering ? frozenJson(target.sceneNumbering) : null,
     year: target.year ?? null,
     duration: target.duration ?? null,
     airing: !!target.airing,

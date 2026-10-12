@@ -636,8 +636,8 @@ export function mappedEpisodeFromMappings (mappings, seasonEpisode) {
  * the rest of the run. A drifted number inside this entry's own count names a *different*
  * episode of this very entry: taking it as evidence delivers episode N when N+1 was asked.
  * Only a number past the entry's own count (continuous numbering from earlier parts) cannot
- * mean anything else, and not even that on a first part with a serial sequel, where numbers
- * past its end continue into the sequel. Films and one-episode entries keep theirs: there
+ * mean anything else, and only on a later part: a first part (no serial prequel) has no earlier
+ * part to number on from. Films and one-episode entries keep theirs: there
  * the number is an installment index, not an episode.
  *
  * @param {number | null | undefined} number
@@ -653,9 +653,112 @@ export function ownEpisodeRenumbering (number, episode, media) {
   if (!(n > (own > 0 ? own : Number(episode)))) return null
   const edges = media?.relations?.edges || []
   const serial = (edge) => ['TV', 'TV_SHORT', 'ONA'].includes(String(edge?.node?.format || '').toUpperCase())
+  // A first part has no earlier part to number on from: a number past its own count is TVDB
+  // counting the franchise's specials into its absolute list (`Ai Tenchi Muyo! - 51-55` read
+  // as episodes 41-45), or, beside a serial sequel, the sequel's numbering.
   const firstPart = !edges.some((edge) => edge?.relationType === 'PREQUEL' && serial(edge))
-  return firstPart && edges.some((edge) => edge?.relationType === 'SEQUEL' && serial(edge)) ? null : n
+  return firstPart ? null : n
 }
+
+const DAY_MS = 86400000
+const JST_OFFSET_MS = 9 * 3600000
+
+/**
+ * When an ani.zip episode row first aired, as an ISO instant, or null. A row carries TVDB's
+ * date (`airDate`, with `airDateUtc`) and AniDB's (`airdate`); they disagree whenever one files
+ * a later channel, or the TV broadcast after the stream premiered (`Nozomanu Fushi no
+ * Boukensha`: AniDB 2024-01-05, the stream; TVDB 2024-01-08). A calendar date is a Japanese
+ * date: it starts at midnight JST, the evening before in UTC. The earliest of them all is
+ * taken, so no source's later channel makes an episode look later than it first aired.
+ *
+ * @param {any} row
+ * @returns {string | null}
+ */
+export function episodeRowAirDate (row) {
+  const out = []
+  const exact = Date.parse(String(row?.airDateUtc || ''))
+  if (Number.isFinite(exact)) out.push(exact)
+  for (const value of [row?.airDate, row?.airdate]) {
+    const date = /^(\d{4})-(\d{2})-(\d{2})$/.exec(String(value || '').trim())
+    if (date) out.push(Date.UTC(Number(date[1]), Number(date[2]) - 1, Number(date[3])) - JST_OFFSET_MS)
+  }
+  return out.length ? new Date(Math.min(...out)).toISOString() : null
+}
+
+/**
+ * When an AniList entry premiered (its `startDate`, a Japanese date, at midnight JST), as an
+ * ISO instant, or null unless year, month and day are all known.
+ *
+ * @param {{ startDate?: { year?: number | null, month?: number | null, day?: number | null } | null }} media
+ * @returns {string | null}
+ */
+export function mediaStartAirDate (media) {
+  const { year, month, day } = media?.startDate || {}
+  if (!(Number(year) > 1900 && Number(month) >= 1 && Number(day) >= 1)) return null
+  return new Date(Date.UTC(Number(year), Number(month) - 1, Number(day)) - JST_OFFSET_MS).toISOString()
+}
+
+/**
+ * TVDB's (scene) numbering of `episode` when it runs behind AniList's because AniList counts an
+ * episode TVDB files as a special (a prologue `Episode 0`, an intermission): ani.zip then maps
+ * AniList episode k to `S01E(k-1)` (`Tales of Zestiria the X`, `High School DxD HERO`, `Fate/stay
+ * night: Unlimited Blade Works`), and a group numbering by TVDB calls AniList's episode 12 `- 11`
+ * and its episode 13 `- 12`.
+ *
+ * Two shifts count. `special`: an earlier regular key TVDB files as a special (season 0); TVDB's
+ * season syntax then numbers by TVDB. `merge`: two earlier keys sharing one TVDB episode (a
+ * prologue AniDB dates a week before the premiere, a double premiere TVDB lumps together: `Kita
+ * e. Diamond Dust Drops`, `Blue Period`); there the streams may split the episode as AniList does
+ * (`S01E05` from a stream rip of `Blue Period` can be AniList's 5) or number as TVDB does, so
+ * neither reading of a number proves the episode by itself. A TVDB season split (keys 13-24 as
+ * `S02E01-12`) is no shift.
+ *
+ * @param {any} mappings ani.zip mappings
+ * @param {number} episode the AniList (ani.zip key) episode
+ * @returns {{ season: number, episode: number, sameNumberKey: number | null, sameNumberAirDate: string | null, shift: 'special' | 'merge' } | null}
+ *   `season` / `episode`: the TVDB numbering of this key; `sameNumberKey`: the later key TVDB
+ *   numbers as this key's AniList number (`- 12` read by TVDB), with its air date.
+ */
+export function sceneNumberingFromMappings (mappings, episode) {
+  const rows = mappings?.episodes
+  const k = Number(episode)
+  if (!rows || typeof rows !== 'object' || !Number.isInteger(k) || k < 1) return null
+  const row = rows[k] ?? rows[String(k)]
+  const season = Number(row?.seasonNumber)
+  const number = Number(row?.episodeNumber)
+  if (!Number.isInteger(season) || season < 1 || !Number.isInteger(number) || number < 1 || number >= k) return null
+  const regular = Object.entries(rows).filter(([key]) => /^\d+$/.test(key))
+    .map(([key, value]) => ({ key: Number(key), season: Number(value?.seasonNumber), episode: Number(value?.episodeNumber), row: value }))
+  const earlier = regular.filter((r) => r.key < k)
+  const special = earlier.some((r) => r.season === 0)
+  const merge = !special && earlier.some((r) => r.season >= 1 && earlier.some((o) => o.key !== r.key && o.season === r.season && o.episode === r.episode))
+  if (!special && !merge) return null
+  const same = regular.filter((r) => r.key > k && r.season === season && r.episode === k).sort((a, b) => a.key - b.key)[0]
+  return { season, episode: number, sameNumberKey: same ? same.key : null, sameNumberAirDate: same ? episodeRowAirDate(same.row) : null, shift: special ? 'special' : 'merge' }
+}
+
+/**
+ * The calendar facts a target carries for `episode` of `media`: when that episode aired
+ * (ani.zip), when the entry premiered (AniList), and its TVDB numbering when that runs behind
+ * AniList's (`sceneNumberingFromMappings`). A release published clearly before the episode
+ * aired cannot be it; one published before the entry premiered cannot be the entry.
+ *
+ * @param {any} media
+ * @param {any} mappings
+ * @param {number} episode
+ * @returns {{ episodeAirDate: string | null, startAirDate: string | null, sceneNumbering: ReturnType<typeof sceneNumberingFromMappings> }}
+ */
+export function targetCalendarFacts (media, mappings, episode) {
+  const row = mappings?.episodes?.[episode] ?? mappings?.episodes?.[String(episode)]
+  return {
+    episodeAirDate: row ? episodeRowAirDate(row) : null,
+    startAirDate: mediaStartAirDate(media),
+    sceneNumbering: sceneNumberingFromMappings(mappings, episode)
+  }
+}
+
+/** One day: the margin a publication date must clear before an air date it precedes counts. */
+export const AIRDATE_MARGIN_MS = DAY_MS
 
 /**
  * The episode facts a target carries for `episode` of `media`: its season hint, absolute,
@@ -670,7 +773,7 @@ export function ownEpisodeRenumbering (number, episode, media) {
  * @param {{ titles?: string[], priorPartEpisodes?: number | null, priorChainComplete?: boolean, seasonHint?: number | null }} [opts]
  *   `seasonHint` is the fallback when this episode's own mapping yields none (the queue's
  *   hint for the entry's first queued episode).
- * @returns {{ seasonHint: number | null, absoluteEpisode: number | null, mappedEpisode: number | null, absoluteEpisodePrior: number | null }}
+ * @returns {{ seasonHint: number | null, absoluteEpisode: number | null, mappedEpisode: number | null, absoluteEpisodePrior: number | null } & ReturnType<typeof targetCalendarFacts>}
  */
 export function targetEpisodeFacts (media, mappings, episode, opts = {}) {
   const seasonHint = resolveSeasonHint(media, mappings, episode) ?? opts.seasonHint ?? null
@@ -690,7 +793,7 @@ export function targetEpisodeFacts (media, mappings, episode, opts = {}) {
   const absoluteEpisodePrior = episode > 1
     ? ownEpisodeRenumbering(absoluteFromMappings(mappings, episode - 1), episode - 1, media)
     : null
-  return { seasonHint, absoluteEpisode, mappedEpisode, absoluteEpisodePrior }
+  return { seasonHint, absoluteEpisode, mappedEpisode, absoluteEpisodePrior, ...targetCalendarFacts(media, mappings, episode) }
 }
 
 /**
