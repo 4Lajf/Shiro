@@ -214,8 +214,11 @@ const manifestProof = (title, target, manifest) => verifyBenchmarkTorrentManifes
   assert.equal(sceneNumberingFromMappings(rows([[1, 1], [1, 1], [1, 2], [1, 3], [1, 4], [1, 5], [1, 6], [1, 7]]), 5), null, 'a double premiere')
   assert.deepEqual(sceneNumberingFromMappings(rows([[1, 1], [1, 1], [1, 2], [1, 2], [1, 3], [1, 3]]), 3), { season: 1, episode: 2, sameNumberKey: 5, sameNumberSeason: 1, sameNumberAirDate: null, shift: 'merge' },
     'half-episode pairs: TVDB\'s 3 is AniList\'s 5')
-  // Round 14: TVDB numbers that run backwards within a season (`Onipan!` 1, 2, 3, 1, 1; `Gin no Guardian 2`
-  // 1, 2, 2, 4, 3), or keys sharing a number later keys jump past (1, 1, 1, 4), are no numbering at all.
+  // Round 14: TVDB numbers that run backwards within a season (`Gin no Guardian 2` 1, 2, 2, 4, 3), or keys sharing a
+  // number later keys jump past (1, 1, 1, 4), are no numbering at all; weekly slots 1-N each bundling three or more
+  // daily shorts (`Onipan!`, listed out of order) are the numbering releases use.
+  const week = [1, 2, 3, 1, 1, 2, 2, 3, 3, 1, 2, 3, 1, 2, 3].map((n) => [1, n])
+  assert.deepEqual(sceneNumberingFromMappings(rows(week), 2), { season: 1, episode: 2, sameNumberKey: 6, sameNumberSeason: 1, sameNumberAirDate: null, shift: 'merge' })
   assert.equal(sceneNumberingFromMappings(rows([[1, 1], [1, 2], [1, 3], [1, 1], [1, 1], [1, 6], [1, 7], [1, 8], [1, 2], [1, 2]]), 2), null)
   assert.equal(sceneNumberingFromMappings(rows([[1, 1], [1, 2], [1, 2], [1, 4], [1, 3], [1, 6], [1, 4]]), 2), null)
   assert.equal(sceneNumberingFromMappings(rows([[1, 1], [1, 1], [1, 1], [1, 4], [1, 5]]), 2), null)

@@ -750,9 +750,15 @@ export function sceneNumberingFromMappings (mappings, episode) {
     .map(([key, value]) => ({ key: Number(key), season: Number(value?.seasonNumber), episode: Number(value?.episodeNumber), row: value }))
   const numbered = regular.filter((r) => Number.isInteger(r.season) && r.season >= 1 && Number.isInteger(r.episode) && r.episode >= 1)
   // TVDB numbers that run backwards within a season, or keys sharing a number that later keys jump past
-  // (`1, 2, 2, 4, 3`, keys 10-12 all at E1), are no numbering at all: they say nothing of a release's.
+  // (`1, 2, 2, 4, 3`, keys 10-12 all at E1), are no numbering at all: they say nothing of a release's. Not where
+  // TVDB's slots, an unbroken run, each bundle three or more of AniList's episodes (a week of daily shorts,
+  // `Onipan!`: 60 keys in weekly slots 1-12, whatever order ani.zip lists them in): releases number those slots.
+  const numbers = new Map()
+  for (const r of numbered) numbers.set(r.season, (numbers.get(r.season) || new Set()).add(r.episode))
+  const bundles = [...numbers.values()].every((set) => Math.max(...set) - Math.min(...set) + 1 === set.size) &&
+    regular.length >= 3 * [...numbers.values()].reduce((sum, set) => sum + set.size, 0)
   const bySeason = new Map()
-  for (const r of [...numbered].sort((a, b) => a.key - b.key)) {
+  for (const r of bundles ? [] : [...numbered].sort((a, b) => a.key - b.key)) {
     const last = bySeason.get(r.season)
     if (last && (r.episode < last.episode || (r.episode > last.episode + 1 && last.shared))) return null
     bySeason.set(r.season, { episode: r.episode, shared: !!last && last.episode === r.episode })
