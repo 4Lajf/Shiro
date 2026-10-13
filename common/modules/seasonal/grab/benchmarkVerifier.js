@@ -1471,7 +1471,7 @@ function franchiseFormatName (target, named, alias = '', line = '', published = 
   if (!named.formatted || !named.base || named.season != null || named.part != null || named.numeral) return false
   const film = String(target?.format || '').toUpperCase() === 'MOVIE'
   // The catalog's own title, not a synonym, with no related work of its kind answering to the head. An
-  // extra's proves it only on a release of the extra's own era (published within two years of its premiere):
+  // extra's proves it only on a release of the extra's own era (published within half a year of its premiere):
   // a later extra of the name is years away from it.
   const extraKind = (relation) => ['OVA', 'SPECIAL', 'ONA'].includes(String(relation?.format || '').toUpperCase())
   const start = instantMs(target?.startAirDate) ?? (Number(target?.year) > 0 ? Date.UTC(Number(target.year), 0, 1) : null)
@@ -1640,8 +1640,10 @@ function bracketClosedCount (line, target) {
   if (!count || allTargetTitles(target).some((title) => title.includes(`${m[1].trim()} ${m[3]}`))) return false
   const head = canonicalAlias(releaseTitlePrefix(text.slice(0, m.index + 1)))
   const prequels = (target?.relatedTitles || []).filter((relation) => relation?.relationType === 'PREQUEL')
-  // A head naming an installment is an anchor only as one of the target's own names (`Show II (Alias II) S2 - 01`).
-  if ((head.season != null || head.numeral) && !(m[2] && allTargetTitles(target).some((title) => ownershipKey(canonicalAlias(title)) === ownershipKey(head)))) return true
+  // A head naming an installment is an anchor only as one of the target's own names beside another (`Show II (Alias II) S2 - 01`,
+  // not `Show II (English Dub) S2 - 01`).
+  const own = (name) => allTargetTitles(target).some((title) => ownershipKey(canonicalAlias(title)) === ownershipKey(canonicalAlias(name)))
+  if ((head.season != null || head.numeral) && !(m[2] && own(releaseTitlePrefix(text.slice(0, m.index + 1))) && own(m[1].trim().replace(/^[[(]|[)\]]$/g, '')))) return true
   if (m[2]) {
     const chain = [...allTargetTitles(target), ...prequels.flatMap((relation) => relation.titles || [])]
     return ![benchmarkSeasonHint(target), Number(target?.mappedSeason) || null, targetPart(target)].includes(count) ||
@@ -2118,7 +2120,7 @@ function namesOtherEpisodeTitle (line, target) {
  * one, or one of unknown date, may number either way. Season syntax (`S01E04`) numbers the keys.
  */
 const SPLIT_LATE_MS = 365 * AIRDATE_MARGIN_MS
-const EXTRA_ERA_MS = 2 * SPLIT_LATE_MS
+const EXTRA_ERA_MS = SPLIT_LATE_MS / 2
 function splitNumbering (line, episode, target, published) {
   const split = target?.episodeTitles?.split
   if (!split || /(?:^|[^A-Za-z0-9])S\d{1,2}E\d/i.test(String(line || ''))) return false
@@ -2690,8 +2692,9 @@ function folderStanding (segment, target, withBase = false) {
   // binding of the work, a folder labelling the target's own season names it, whatever arc it describes (`Season 01 - Arc/`).
   const ownSeason = sourceBoundTargets.has(target) && String(explicitSegmentSeasons(name)) === String(benchmarkSeasonHint(target))
   // A count closing a head of the target's names (`Show 3/`, `Show 02/`, `Show 2nd Season/`) names that installment of the
-  // franchise: the target's own only when it is the target's season or part, or an own title ends in it.
-  const closing = c.season == null && c.part == null && /^(.*?\S)[\s._-]+0*([1-9]\d?)$/.exec(name)
+  // franchise: the target's own only when it is the target's season or part, or an own title ends in it. Not an episode
+  // label set off by a dash (`Show - 02/`, a single episode's folder).
+  const closing = c.season == null && c.part == null && /^(.*?[^\s\-–—])[\s._]+0*([1-9]\d?)$/.exec(name)
   const n = closing ? { ...canonicalAlias(closing[1]), season: Number(closing[2]) } : c
   const counted = (n.season != null || n.part != null) && titles.some((title) => canonicalAlias(title).base === n.base) &&
     !(n.part != null ? n.part === targetPart(target) : n.season === targetInstallment(target)) &&

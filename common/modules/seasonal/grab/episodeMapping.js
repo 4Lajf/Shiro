@@ -35,30 +35,30 @@ import { isVideoFilePath } from '../../anime/videoFiles.js'
  */
 export function absoluteFromMappings (mappings, seasonEpisode) {
   const ep = Number(seasonEpisode)
-  if (!Number.isFinite(ep) || ep < 1 || mergedNumbers(mappings, absoluteNumberOf)) return null
+  if (!Number.isFinite(ep) || ep < 1 || driftedNumber(mappings, ep, absoluteNumberOf)) return null
   return absoluteNumberOf(mappings?.episodes?.[ep] ?? mappings?.episodes?.[String(ep)])
 }
 
 const absoluteNumberOf = (row) => Number(row?.absoluteEpisodeNumber) > 0 ? Number(row.absoluteEpisodeNumber) : null
-const tvdbSlotOf = (row) => Number(row?.episodeNumber) > 0 ? `${row?.seasonNumber}x${row.episodeNumber}` : null
+const tvdbSlotOf = (row) => Number(row?.episodeNumber) > 0 ? [row?.seasonNumber, Number(row.episodeNumber)] : null
 
 /**
- * Whether ani.zip gives the number `read` takes off a row (an absolute, a TVDB slot) to two regular keys of the entry:
- * TVDB lumps AniList's episodes into one there (a double premiere, a Netflix part filed as one episode, two weekly
- * episodes under one number). Its list then does not follow AniList's: the shared number names neither key, those
- * after it run behind AniList's count (`Nagatoro 2nd Attack`: keys 1 and 2 at absolute 13), those before it may run
- * ahead (`Metal Fight Beyblade 4D`), so none of them is evidence.
+ * Whether ani.zip's number for regular key `episode` (`read`: an absolute, or a TVDB season and episode) has left AniList's
+ * count: it is one ani.zip gives another key too (TVDB lumping two of AniList's episodes into one: a double premiere, a Netflix
+ * part filed as one episode, two weekly episodes under one number), or it no longer keeps step with the first key numbered in
+ * its season (`Nagatoro 2nd Attack`: keys 1 and 2 at absolute 13, so key 3's 14 is one behind; `Metal Fight Beyblade 4D`: a
+ * number skipped before key 15). Such a number names no key and is no evidence.
  */
-function mergedNumbers (mappings, read) {
+function driftedNumber (mappings, episode, read) {
   const rows = mappings?.episodes
   if (!rows || typeof rows !== 'object') return false
-  const seen = new Set()
-  for (const [key, row] of Object.entries(rows)) {
-    const value = /^\d+$/.test(key) ? read(row) : null
-    if (value != null && seen.has(value)) return true
-    seen.add(value)
-  }
-  return false
+  const at = (key) => [].concat(read(rows[key]) ?? [])
+  const own = at(episode)
+  if (!own.length) return false
+  const group = own.length > 1 ? String(own[0]) : ''
+  const keys = Object.keys(rows).filter((key) => /^\d+$/.test(key) && at(key).length && (own.length > 1 ? String(at(key)[0]) : '') === group).map(Number)
+  const first = Math.min(...keys)
+  return keys.some((key) => key !== episode && at(key).at(-1) === own.at(-1)) || own.at(-1) - at(first).at(-1) !== episode - first
 }
 
 /**
@@ -336,6 +336,11 @@ export function resolveAbsoluteEpisodeForTarget (opts = {}) {
       return null
     }
     if (fromMap != null) return fromMap
+    // A number ani.zip lets drift (`absoluteFromMappings`) gives way to the chain count only where its list skips no
+    // number: where it does, TVDB numbers segments (`New Panty & Stocking`: key 11 at 50, the next at 53), and a chain
+    // count would read a segment's number as a key.
+    const absolutes = Object.entries(mappings?.episodes || {}).filter(([key]) => /^\d+$/.test(key)).map(([, row]) => absoluteNumberOf(row))
+    if (stated != null && absolutes.some((n, i) => i > 0 && n != null && absolutes[i - 1] != null && n - absolutes[i - 1] > 1)) return null
     // Continuous numbering uses preceding episode counts, never the current season's
     // length. Season/cour 3+ requires the complete chain: S2's length alone would point
     // S3E01 back into an earlier season. Explicit mapping data above takes precedence.
@@ -647,7 +652,7 @@ export function mappedEpisodeFromMappings (mappings, seasonEpisode) {
   const row = at(ep)
   const next = at(ep + 1)
   const mapped = Number(row?.episodeNumber)
-  if (mergedNumbers(mappings, tvdbSlotOf)) return null
+  if (driftedNumber(mappings, ep, tvdbSlotOf)) return null
   // A key TVDB splits into several episodes (`Pucca` key 13 = S01E37-E39, the next key at E40, no special
   // between) has no one TVDB number: its first names one segment, never the key.
   const season = Number(row?.seasonNumber)
