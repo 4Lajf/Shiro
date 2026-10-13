@@ -2249,7 +2249,8 @@ export function verifyBenchmarkCandidate (candidate, target, opts = {}) {
   }
   // Nor is a first season read off an entry with no season fact of its own (`installment` 1 by default)
   // on a line naming it only by a synonym: that name may be another work's, whose first season it states.
-  const synonymOnly = !!evidence && ![target?.title, target?.english, target?.displayTitle, ...(target?.nativeTitles || [])].includes(evidence.alias)
+  const catalogNames = [target?.title, target?.english, target?.displayTitle, target?.rawSearchTitles?.[0], ...(target?.nativeTitles || [])].filter(Boolean)
+  const synonymOnly = !!evidence && catalogNames.length > 0 && !catalogNames.includes(evidence.alias)
   if (Number.isFinite(statedSeason) && statedSeason > 0 && (installment == null || (wantedSeason == null && synonymOnly)) &&
       !targetAliases(target).some((alias) => aliasDeclaresSeason(alias.title, statedSeason))) {
     // A stated season on an entry whose own season is unknown (a sequel without a frozen
