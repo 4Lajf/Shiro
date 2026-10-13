@@ -118,12 +118,12 @@ function unownedWorkKind (line, target) {
   // is its own only in the name, not after the episode (`Show: Special Unit - 01 [Special Episode]`).
   const lead = /^(?:\s*\[[^\]]*\])*/.exec(masked)[0].length
   const marker = EPISODE_MARKER.exec(masked)
+  // Right before an episode label (`Show 2 - Special Episode 1`, `Show - OVA Ep01`) the word names the work the
+  // episode is of, an own name's word too.
+  const labels = (m) => /^\s*(?:ep(?:isode)?\.?\s*[-–—]?\s*\d|#\s*\d)/i.test(masked.slice(m.index + m[0].length))
   const kinds = [...masked.matchAll(WORK_KIND)].filter(m => !own?.test(m[0]) && !listed(masked.slice(0, m.index)) &&
-    !(ownWord(m[0]) && !(marker && m.index >= marker.index)) && !(m.index < lead && NOTE_WORD.test(m[0])))
-  // Before the episode, or right before its label (`Show 2 - Special Episode 1`, `Show - OVA Ep01`), the
-  // word names the work the episode is of.
-  if (kinds.some((m) => !marker || m.index < marker.index ||
-    /^\s*(?:ep(?:isode)?\.?\s*[-–—]?\s*\d|#\s*\d)/i.test(masked.slice(m.index + m[0].length)))) return 'named'
+    !(ownWord(m[0]) && !(marker && m.index >= marker.index) && !labels(m)) && !(m.index < lead && NOTE_WORD.test(m[0])))
+  if (kinds.some((m) => !marker || m.index < marker.index || labels(m))) return 'named'
   const words = (text) => text.split(/[\s\-–—~:,.]+/).filter(Boolean)
   const tag = (word) => !word || /^\d+$/.test(word) || TECHNICAL_BRACKET_TOKEN.test(word) || EDITION_BRACKET_TOKEN.test(word) || WORK_KIND_WORD.test(word)
   // A bracket after the episode is a note the word may be all of; outside one, only the words right
@@ -2148,7 +2148,10 @@ export function verifyBenchmarkCandidate (candidate, target, opts = {}) {
   // installment, not a run `1 - 01`.
   const firstCount = /[\p{L}!?.)\]]\s+0*1\s+[-–—]\s+0*\d/u.test(title.replace(/_/g, ' ').split('/').at(-1)) &&
     !allTargetTitles(target).some((alias) => /(?:^|\D)1$/.test(alias.trim())) ? 1 : null
-  let statedSeason = seasonTokenFromReleaseTitle(title.replace(/_/g, ' ')) ?? (fileSeason ? Number(fileSeason) : null) ?? statedSeasonFromXNotation(title) ?? firstCount
+  // The season words of an own name the line spells (`(Show Seasons 1 & 2) Season 2 - 03`) are the name's, not the line's.
+  const ownMasked = maskLiteralTargetTitles(title.replace(/_/g, ' '), target)
+  let statedSeason = seasonTokenFromReleaseTitle(title.replace(/_/g, ' ')) ?? (fileSeason ? Number(fileSeason) : null) ?? statedSeasonFromXNotation(title) ?? firstCount ??
+    seasonTokenFromReleaseTitle(ownMasked)
   const seasonSpan = releaseSeasonSpan(title)
   let releasePart = partSplitNumber(title)
   const wantedPart = targetPart(target, !Number.isFinite(releasePart) && evidence?.sourceBoundInstallment === true)
@@ -2245,15 +2248,15 @@ export function verifyBenchmarkCandidate (candidate, target, opts = {}) {
   if (
     Number.isFinite(installment) && installment > 0 &&
     Number.isFinite(statedSeason) && statedSeason > 0 && statedSeason !== installment &&
-    !(seasonSpan && installment >= seasonSpan.lo && installment <= seasonSpan.hi) &&
+    !(releaseSeasonSpan(ownMasked) && installment >= releaseSeasonSpan(ownMasked).lo && installment <= releaseSeasonSpan(ownMasked).hi) &&
     (wantedSeason != null || !targetAliases(target).some((alias) => aliasDeclaresSeason(alias.title, statedSeason)))
   ) {
     conflicts.push('wrong_season')
   }
-  // A single line stating two seasons (`Show 1st Season - S2 - 03`), no span of them, states
+  // A single line stating two seasons (`Show 1st Season - S2 - 03`) besides its own names', no span of them, states
   // none the season reader can settle: one of them not the target's leaves the line open.
-  const lineSeasons = explicitSegmentSeasons(title.replace(/_/g, ' ').split('/').at(-1))
-  if (episode != null && !span && !fileEpisodes && !seasonSpan && !Number.isFinite(statedSeason) && Number.isFinite(installment) &&
+  const lineSeasons = explicitSegmentSeasons(ownMasked.split('/').at(-1))
+  if (episode != null && !span && !fileEpisodes && !releaseSeasonSpan(ownMasked) && !Number.isFinite(statedSeason) && Number.isFinite(installment) &&
       lineSeasons.length > 1 && lineSeasons.some((season) => season !== installment)) {
     uncertainties.push('unproven_stated_numbering')
   }
