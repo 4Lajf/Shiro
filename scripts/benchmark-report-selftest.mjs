@@ -505,6 +505,7 @@ function fixtureTargetSnapshot () {
     latestAired: 12,
     progress: 0,
     mappedEpisode: mappedEpisodeFromMappings(mappings, episode),
+    mappedSeason: Number(mappings?.episodes?.[episode]?.seasonNumber) || null,
     absoluteEpisode,
     absoluteEpisodePrior: null,
     tvSlotEpisode: resolveTvSlotEpisodeForTarget({ titles: mediaTitles, format: media.format, episodes: media.episodes }),
@@ -677,6 +678,7 @@ function fixtureRuntimeExtraTargetSnapshot () {
     latestAired: media.episodes,
     progress: 0,
     mappedEpisode: mappedEpisodeFromMappings(mappings, episode),
+    mappedSeason: Number(mappings?.episodes?.[episode]?.seasonNumber) || null,
     absoluteEpisode,
     absoluteEpisodePrior: null,
     tvSlotEpisode: resolveTvSlotEpisodeForTarget({ titles: mediaTitles, format: media.format, episodes: media.episodes }),
@@ -1543,7 +1545,7 @@ function fixtureCatalogMovieTargetSnapshot () {
   const relatedTitles = [{ id: 2, nodeType: 'ANIME', relationType: 'CHARACTER', format: 'SPECIAL', episodes: 1, year: null,
     titles: ['Suntory Promotional Anime', 'Kimi no Na wa.', 'Your Name.'] }]
   Object.assign(target, { idMal: 32281, title: media.title.romaji, english: media.title.english, displayTitle: media.title.romaji,
-    format: 'MOVIE', episodes: 1, latestAired: 1, duration: 106, seasonHint: null, mappedEpisode: 1, absoluteEpisode: null,
+    format: 'MOVIE', episodes: 1, latestAired: 1, duration: 106, seasonHint: null, mappedEpisode: 1, mappedSeason: null, absoluteEpisode: null,
     rawSearchTitles: ['Kimi no Na wa.', 'Your Name.'], titles: expanded.titles, searchQueries: expanded.searchQueries,
     searchPriority, relatedTitles, relationSnapshotSha256: sha256(JSON.stringify(relatedTitles)), mappingSha256: sha256(JSON.stringify(mappings)) })
   Object.assign(evidence.runtimeTarget, { idMal: 32281, title: target.title, english: target.english, displayTitle: target.displayTitle, duration: 106 })
