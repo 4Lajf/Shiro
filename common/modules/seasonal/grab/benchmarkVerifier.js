@@ -114,11 +114,12 @@ function unownedWorkKind (line, target) {
   const named = titles.join(' ').toLowerCase().match(/\p{L}+/gu) || []
   const ownWord = (word) => named.includes(word.toLowerCase()) ||
     (!/\p{Script=Latin}/u.test(word) && [...titles, ...(target?.nativeTitles || [])].some((title) => String(title).includes(word)))
-  // A spin-off word or a note inside the leading group tag (`[Chibi-Subs]`) is the group's name.
+  // A spin-off word or a note inside the leading group tag (`[Chibi-Subs]`) is the group's name. An own name's word
+  // is its own only in the name, not after the episode (`Show: Special Unit - 01 [Special Episode]`).
   const lead = /^(?:\s*\[[^\]]*\])*/.exec(masked)[0].length
-  const kinds = [...masked.matchAll(WORK_KIND)].filter(m => !own?.test(m[0]) && !listed(masked.slice(0, m.index)) &&
-    !ownWord(m[0]) && !(m.index < lead && NOTE_WORD.test(m[0])))
   const marker = EPISODE_MARKER.exec(masked)
+  const kinds = [...masked.matchAll(WORK_KIND)].filter(m => !own?.test(m[0]) && !listed(masked.slice(0, m.index)) &&
+    !(ownWord(m[0]) && !(marker && m.index >= marker.index)) && !(m.index < lead && NOTE_WORD.test(m[0])))
   // Before the episode, or right before its label (`Show 2 - Special Episode 1`, `Show - OVA Ep01`), the
   // word names the work the episode is of.
   if (kinds.some((m) => !marker || m.index < marker.index ||
@@ -2248,6 +2249,13 @@ export function verifyBenchmarkCandidate (candidate, target, opts = {}) {
     (wantedSeason != null || !targetAliases(target).some((alias) => aliasDeclaresSeason(alias.title, statedSeason)))
   ) {
     conflicts.push('wrong_season')
+  }
+  // A single line stating two seasons (`Show 1st Season - S2 - 03`), no span of them, states
+  // none the season reader can settle: one of them not the target's leaves the line open.
+  const lineSeasons = explicitSegmentSeasons(title.replace(/_/g, ' ').split('/').at(-1))
+  if (episode != null && !span && !fileEpisodes && !seasonSpan && !Number.isFinite(statedSeason) && Number.isFinite(installment) &&
+      lineSeasons.length > 1 && lineSeasons.some((season) => season !== installment)) {
+    uncertainties.push('unproven_stated_numbering')
   }
   if (
     Number.isFinite(wantedSeason) && wantedSeason > 0 &&
