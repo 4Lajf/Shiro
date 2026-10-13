@@ -3438,12 +3438,12 @@ export function verifyBenchmarkTorrentManifest (candidate, target, manifest, opt
   // a name several works answer to (`Show S2 + OVA`), or a head its catalog title qualifies (`Show
   // (01-13) Batch` beside `Show (2016)`), is settled by selected files that each prove their own work
   // (a file's own name doubt is never settled by its folder: `verifyManifestFilePath`).
-  // A package named as another work of the franchise (`Show San/`, `Show 3/` holding `Show - 03`: the third season of `Show`)
-  // holds that work: a file naming only a head that package name runs on from does not say it is the target. A package named
-  // by the bare head (a franchise wrapper) leaves it to the files.
+  // A package named as another work of the franchise (`Show San/`, `Show 3/`, `Show S/` holding `Show - 03`: a later season
+  // of `Show`) holds that work: a file naming only a head that package name runs on from does not say it is the target. A
+  // package named by the bare head (a franchise wrapper) leaves it to the files.
   const packageName = rootFolder || (files.length > 1 ? manifestName : null)
   const pkg = packageName && folderStanding(packageName, target, true)
-  const runsOn = (base) => pkg.base.startsWith(base) && ((pkg.base.length > base.length && pkg.foreign) || pkg.counted)
+  const runsOn = (base) => pkg.base.startsWith(base) && (pkg.counted || (pkg.base.length > base.length && (pkg.foreign || /^(?!tv$)[a-z]{1,2}$/.test(pkg.base.slice(base.length)))))
   if (pkg?.standing === 'other' && pkg.base && selectedVideo.some((file) => [file.verification?.pathVerification,
     file.verification?.basenameVerification].some((reading) => reading?.matchedAlias && reading.statedSeason == null &&
     runsOn(canonicalAlias(reading.matchedAlias).base)))) {
