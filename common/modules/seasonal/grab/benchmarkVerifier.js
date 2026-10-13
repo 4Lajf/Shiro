@@ -1471,7 +1471,7 @@ function franchiseFormatName (target, named, alias = '', line = '', published = 
   if (!named.formatted || !named.base || named.season != null || named.part != null || named.numeral) return false
   const film = String(target?.format || '').toUpperCase() === 'MOVIE'
   // The catalog's own title, not a synonym, with no related work of its kind answering to the head. An
-  // extra's proves it only on a release of the extra's own era (published within half a year of its premiere):
+  // extra's proves it only on a release of the extra's own era (published within ten months of its premiere):
   // a later extra of the name is years away from it.
   const extraKind = (relation) => ['OVA', 'SPECIAL', 'ONA'].includes(String(relation?.format || '').toUpperCase())
   const start = instantMs(target?.startAirDate) ?? (Number(target?.year) > 0 ? Date.UTC(Number(target.year), 0, 1) : null)
@@ -2120,7 +2120,7 @@ function namesOtherEpisodeTitle (line, target) {
  * one, or one of unknown date, may number either way. Season syntax (`S01E04`) numbers the keys.
  */
 const SPLIT_LATE_MS = 365 * AIRDATE_MARGIN_MS
-const EXTRA_ERA_MS = SPLIT_LATE_MS / 2
+const EXTRA_ERA_MS = 300 * AIRDATE_MARGIN_MS
 function splitNumbering (line, episode, target, published) {
   const split = target?.episodeTitles?.split
   if (!split || /(?:^|[^A-Za-z0-9])S\d{1,2}E\d/i.test(String(line || ''))) return false
@@ -2343,10 +2343,11 @@ export function verifyBenchmarkCandidate (candidate, target, opts = {}) {
     const basename = title.replace(/\\/g, '/').split('/').at(-1)
     const nameEpisode = fileEpisodes || span ? (basename !== title && !releaseEpisodeSpan(basename, allTargetTitles(target)) ? statedEpisode(basename, target) : null) : statedNumber
     const statedName = canonicalTitle(releaseTitlePrefix(title, { episode: nameEpisode }))
-    // A year in a square bracket is a group's or an encode's, unless it stands alone there as the target's own
-    // (`Show [2001] - 01`); a single year stated by the directories holding a file counts when the file states none.
+    // A year in a square bracket is a group's or an encode's, unless it stands alone there as the target's own after the
+    // name (`Show [2001] - 01`); a single year stated by the directories holding a file counts when the file states none.
+    const leadingTags = /^(?:\s*\[[^\]]*\])*/.exec(title)[0].length
     const years = releaseYears.length
-      ? explicitTitleYears(title.replace(/\[([^\]]*)\]/g, (all, inner) => inner.trim() === String(target?.year) ? `(${inner.trim()})` : ' '))
+      ? explicitTitleYears(title.replace(/\[([^\]]*)\]/g, (all, inner, at) => at >= leadingTags && inner.trim() === String(target?.year) ? `(${inner.trim()})` : ' '))
       : contextYears
     const marks = canonicalTitle(identityHeadline).marks
     // `Show (TV)` on a series target: the line states the target's own format qualifier.
@@ -2697,12 +2698,12 @@ function folderStanding (segment, target, withBase = false) {
   const closing = c.season == null && c.part == null && /^(.*?[^\s\-–—])[\s._]+0*([1-9]\d?)$/.exec(name)
   const n = closing ? { ...canonicalAlias(closing[1]), season: Number(closing[2]) } : c
   const counted = (n.season != null || n.part != null) && titles.some((title) => canonicalAlias(title).base === n.base) &&
-    !(n.part != null ? n.part === targetPart(target) : n.season === targetInstallment(target)) &&
+    !(n.part != null ? n.part === (targetPart(target) ?? 1) : n.season === targetInstallment(target)) &&
     !titles.some((title) => { const t = canonicalAlias(title); return t.base === n.base && t.season === n.season && t.part === n.part })
   const standing = relatedName || counted ? 'other'
     : ownSeason || (titleEvidence(name, target) && (copyOnly || words.every((word) => own.has(word) || GENERIC_TITLE_WORDS.has(word)))) ? 'own'
-      : !words.length || copyOnly || head || /\s[+&]\s/.test(maskLiteralTargetTitles(name, target)) ? 'neutral' : 'other'
-  cache.set(segment, { standing, base: n.base, counted: n.season != null || n.part != null,
+      : !words.length || copyOnly || head || /[+&]/.test(maskLiteralTargetTitles(name, target)) ? 'neutral' : 'other'
+  cache.set(segment, { standing, base: n.base, counted,
     foreign: words.some((word) => !own.has(word) && !GENERIC_TITLE_WORDS.has(word)) })
   return withBase ? cache.get(segment) : standing
 }
@@ -3443,9 +3444,10 @@ export function verifyBenchmarkTorrentManifest (candidate, target, manifest, opt
   // (a file's own name doubt is never settled by its folder: `verifyManifestFilePath`).
   // A package named as another work of the franchise (`Show San/`, `Show 3/`, `Show S/` holding `Show - 03`: a later season
   // of `Show`) holds that work: a file naming only a head that package name runs on from does not say it is the target. A
-  // package named by the bare head (a franchise wrapper) leaves it to the files.
+  // package named by the bare head (a franchise wrapper) leaves it to the files. The package's work name is read as a
+  // release name (`Show - 01-12 [BD]` names `Show`), its first spelling where it lists several (`Show | Alias`).
   const packageName = rootFolder || (files.length > 1 ? manifestName : null)
-  const pkg = packageName && folderStanding(packageName, target, true)
+  const pkg = packageName && folderStanding(releaseTitlePrefix(packageName).split(/\s+\|\s+/)[0] || packageName, target, true)
   const runsOn = (base) => pkg.base.startsWith(base) && (pkg.counted || (pkg.base.length > base.length && (pkg.foreign || /^(?!tv$)[a-z]{1,2}$/.test(pkg.base.slice(base.length)))))
   if (pkg?.standing === 'other' && pkg.base && selectedVideo.some((file) => [file.verification?.pathVerification,
     file.verification?.basenameVerification].some((reading) => reading?.matchedAlias && reading.statedSeason == null &&
