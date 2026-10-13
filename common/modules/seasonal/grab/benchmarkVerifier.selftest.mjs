@@ -42,9 +42,10 @@ for (const metadata of ['1080p DSNP WEB-DL AVC AAC', '1080p SHAHID WEB-DL AAC2.0
   assert.equal(verify(`Example Saga S01/Example Saga - 01 [${metadata}].mkv`).verdict, 'verified', metadata)
   assert.notEqual(verify(`Example Saga S01/Example Saga - 01 [${metadata} Side Story].mkv`).verdict, 'verified')
   assert.notEqual(verify(`Example Saga S02/Example Saga - 01 [${metadata}].mkv`).verdict, 'verified')
-  // Step 2 flipped: a folder naming a work the catalog does not relate is not a veto (the
-  // work-context family, uncertainty-only in the 2026-10-10 hash-confirmed audit, was removed).
-  assert.equal(verify(`Another Work S01/Example Saga - 01 [${metadata}].mkv`).verdict, 'verified', `unrelated folder, ${metadata}`)
+  // Step 2 removed the work-context family; round 14 restores its doubt generically: a folder inside the torrent
+  // naming neither the target nor nothing (`unsettledFolder`) leaves the file's work open, though it vetoes nothing.
+  const unrelated = verify(`Another Work S01/Example Saga - 01 [${metadata}].mkv`)
+  assert.ok(unrelated.verdict === 'ambiguous' && unrelated.uncertainties.includes('selected_file_unproven_path_context_identity'), `unrelated folder, ${metadata}`)
   // A folder naming a related work keeps its veto.
   assert.notEqual(verify(`Example Saga Kai S01/Example Saga - 01 [${metadata}].mkv`, {
     relatedTitles: [{ id: 2, format: 'TV', relationType: 'ALTERNATIVE', episodes: 12, titles: ['Example Saga Kai'] }]

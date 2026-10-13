@@ -2634,27 +2634,38 @@ function folderStanding (segment, target) {
   let cache = folderStandingCache.get(target)
   if (!cache) folderStandingCache.set(target, cache = new Map())
   if (cache.has(segment)) return cache.get(segment)
-  // A leading group tag or the package's order (`1. Show/`, `2. Show 2/`) names nothing.
-  const name = folderWorkName(String(segment || '').replace(/^(?:\s*(?:\[[^\]]*\]|【[^】]*】))+/, '').replace(/^\s*\d{1,2}[.)]\s+/, ''), target).trim()
+  // A leading group tag, a scene name's closing group (`Show.S01.1080p.x265-GROUP`), the package's order (`1. Show/`,
+  // `2. Show 2/`) or copy brackets (`(Unofficial Batch)`) name nothing.
+  const name = folderWorkName(String(segment || '').replace(/^(?:\s*(?:\[[^\]]*\]|【[^】]*】))+/, '').replace(/^\s*\d{1,2}[.)]\s+/, '')
+    .replace(/^([^\s]+\.[^\s]+)-[A-Za-z0-9]+$/, '$1'), target)
+    .replace(/\s*[[(]([^\])]*)[\])]/g, (all, inner) => isTechnicalBracketContent(inner, target) ? ' ' : all).trim()
   const format = String(target?.format || '').toUpperCase()
   // An extra's or a film's own kind of folder (`OVA/`, `Specials/`, `Movies/`) holds it.
   const ownKind = targetIsExtra(target) ? FORMAT_WORD : OWN_KIND_MARKER[format]
   const words = bracketWords(name).filter((word) => !(FOLDER_COPY_WORD.test(word) || TECHNICAL_BRACKET_TOKEN.test(word) ||
     EDITION_BRACKET_TOKEN.test(word) || PACKAGING_WORD.test(word) || ownKind?.test(word)))
-  const c = canonicalAlias(name.replace(/\s*[[(]([^\])]*)[\])]/g, (all, inner) => isTechnicalBracketContent(inner, target) ? ' ' : all).trim())
+  const c = canonicalAlias(name)
   const titles = allTargetTitles(target)
   // A related entry's name that none of the target's catalog titles spells (`Show Season 2/` beside `Show Part 2`,
   // a synonym of whose is `Show S2`) is that entry's.
-  const catalog = [target?.title, target?.english, target?.displayTitle, ...(target?.nativeTitles || [])].filter(Boolean)
+  const catalog = [target?.title, target?.english, target?.displayTitle, target?.rawSearchTitles?.[0], ...(target?.nativeTitles || [])].filter(Boolean)
   const relatedName = !!c.base && !catalog.some((title) => ownershipKey(canonicalAlias(title)) === ownershipKey(c)) &&
     (target?.relatedTitles || []).some((relation) => (relation.titles || []).some((title) => ownershipKey(canonicalAlias(title)) === ownershipKey(c)))
   const head = c.base.length >= 3 && c.season == null && c.part == null && !c.numeral && titles.some((title) => canonicalAlias(title).base.startsWith(c.base))
   // Named by the target, every word its own (`Show Web Shorts/` is another work's, whatever the name it starts with).
   const own = new Set([...titles, ...(target?.nativeTitles || [])].flatMap(titleWords))
-  // A folder listing a package's contents (`R2 + R1/`, `S1 & S2/`) leaves them to their files.
+  // What the folder adds to the target's own names, its season, part, disc or volume: nothing but copy tags
+  // (`Arbor.S01.1080p.Blu-Ray.10-Bit.Opus2.0.H.265`) adds no work.
+  const rest = maskLiteralTargetTitles(name, target).replace(/\b(?:S\d{1,2}|seasons?\s*\d{1,2}|\d{1,2}(?:st|nd|rd|th)\s+season|(?:part|cour|dis[ck]|vol(?:ume)?\.?)\s*\d{1,3})\b/gi, ' ')
+    .replace(/\b([hx])\.(26[45])\b/gi, '$1$2').replace(/\b(Opus|FLAC|AAC|AC3|EAC3|DDP)(\d)/gi, '$1 $2')
+    .replace(/\.(?!\d)|(?<!\d)\./g, ' ').replace(/(?:^|\s)[_-]+|[_-]+(?=\s|$)/g, ' ')
+  const copyOnly = !/[\p{L}\p{N}]/u.test(rest) || isTechnicalBracketContent(rest, target)
+  // A folder listing a package's contents (`R2 + R1/`, `S1 & S2/`) leaves them to their files. Under an exact-hash
+  // binding of the work, a folder labelling the target's own season names it, whatever arc it describes (`Season 01 - Arc/`).
+  const ownSeason = sourceBoundTargets.has(target) && String(explicitSegmentSeasons(name)) === String(benchmarkSeasonHint(target))
   const standing = relatedName ? 'other'
-    : titleEvidence(name, target) && words.every((word) => own.has(word) || GENERIC_TITLE_WORDS.has(word)) ? 'own'
-      : !words.length || head || /\s[+&]\s/.test(maskLiteralTargetTitles(name, target)) ? 'neutral' : 'other'
+    : ownSeason || (titleEvidence(name, target) && (copyOnly || words.every((word) => own.has(word) || GENERIC_TITLE_WORDS.has(word)))) ? 'own'
+      : !words.length || copyOnly || head || /\s[+&]\s/.test(maskLiteralTargetTitles(name, target)) ? 'neutral' : 'other'
   cache.set(segment, standing)
   return standing
 }
