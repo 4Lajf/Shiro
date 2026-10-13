@@ -12,7 +12,7 @@ import { installmentAbsoluteRange, allowedSearchEpisodes, prequelContinuousPackM
 import { releaseEpisodeSpan, releaseSeasonSpan, seasonTokenFromReleaseTitle } from './titleNormalize.js'
 import { extrasKindFromTitles } from './baselineOrSearch.js'
 import { episodesFromFileName, wantedEpisodeFileIndexes, normalizeOrdinalSeasonLabels } from '../../anime/episodeFromName.js'
-import { extraMarkedPath, isDeliveryVideoPath as isVideoFilePath, packNumberingOffsets, seasonalTargetIsExtra, verifyBenchmarkTorrentManifest, verifySeasonalRuntimeFileMapping } from './benchmarkVerifier.js'
+import { extraMarkedPath, isDeliveryVideoPath as isVideoFilePath, packNumberingOffsets, seasonalTargetIsExtra, torrentRootFolder, unsettledFolder, verifyBenchmarkTorrentManifest, verifySeasonalRuntimeFileMapping } from './benchmarkVerifier.js'
 import { readCatalogReference } from './catalogReference.js'
 
 export const SEASONAL_DELIVERY_PLAN_VERSION = 'seasonal-delivery-plan-v3'
@@ -599,6 +599,11 @@ export function seasonalWantedFileSelection (names, episodes, opts = {}) {
   ).filter((index) => isVideoFilePath(names[index]))
   const plain = opts.target ? selected.filter((index) => !extraMarkedPath(names[index], opts.target)) : selected
   if (plain.length) selected = plain
+  // So does a file under a folder that leaves its work open (`Bonus/`, `Shorts/`, `Show 2/` beside `Show/`).
+  const root = torrentRootFolder(names)
+  const settled = opts.target && !opts.extrasTarget
+    ? selected.filter((index) => unsettledFolder(root ? names[index].slice(root.length + 1) : names[index], opts.target) == null) : selected
+  if (settled.length) selected = settled
   if (!selected.length) {
     return { selectedFileIndexes: selected, rejectedFileIndexes: [] }
   }

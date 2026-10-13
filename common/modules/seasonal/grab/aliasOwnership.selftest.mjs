@@ -730,7 +730,7 @@ const line = (title, target = tv) => verifyBenchmarkCandidate({ title, infoHash:
   }
   const sequelFolder = pack('R2 BD')
   assert.notEqual(sequelFolder.verdict, 'verified')
-  assert.ok(sequelFolder.uncertainties.includes('selected_file_unproven_related_folder'))
+  assert.ok(sequelFolder.uncertainties.includes('selected_file_unproven_path_context_identity'))
   assert.equal(pack('').verdict, 'verified', 'the same pack without the folder')
   assert.equal(pack('Disc 1').verdict, 'verified', 'a container folder names no work')
   assert.equal(pack('R2 + R1').verdict, 'verified', 'a folder listing a package\'s contents is left to its files')

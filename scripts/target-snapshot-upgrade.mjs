@@ -36,6 +36,8 @@
 // - v27 reads `episodeTitles` again: its `split` says whether the entry's keys hold several ` / `
 //   stories or `Part 1:` / `Part 2:` halves, which groups may number on their own.
 // - v28 adds `mappedSeason`, the TVDB season ani.zip files the key under (the season of `mappedEpisode`).
+// - v29 reads `sceneNumbering` again (TVDB numbers running backwards in a season are no numbering) and drops
+//   `mappedEpisode` for a key TVDB splits into several episodes (`mappedEpisodeFromMappings`), from the frozen mapping.
 // - `allowedEpisodes` follows from the episode facts above.
 //
 // Everything else the verifier and picker read (titles, relations, season and part hints, the
@@ -51,10 +53,10 @@ const builderNumber = (version) => Number(/^audit-target-v(\d+)$/.exec(String(ve
 
 /**
  * @param {any} snapshot a probe's `targetSnapshot`
- * @param {{ builderVersion: string, aliasOwnership: Map<string, any[]> | null, aliasOwnersFor: Function, ownEpisodeRenumbering: Function, allowedSearchEpisodes: Function, targetCalendarFacts?: Function }} deps
+ * @param {{ builderVersion: string, aliasOwnership: Map<string, any[]> | null, aliasOwnersFor: Function, ownEpisodeRenumbering: Function, allowedSearchEpisodes: Function, targetCalendarFacts?: Function, mappedEpisodeFromMappings?: Function }} deps
  * @returns {{ target: any, upgradedFrom: string | null }}
  */
-export function upgradeTargetSnapshot (snapshot, { builderVersion, aliasOwnership, aliasOwnersFor, ownEpisodeRenumbering, allowedSearchEpisodes, targetCalendarFacts = null }) {
+export function upgradeTargetSnapshot (snapshot, { builderVersion, aliasOwnership, aliasOwnersFor, ownEpisodeRenumbering, allowedSearchEpisodes, targetCalendarFacts = null, mappedEpisodeFromMappings = null }) {
   if (!snapshot || typeof snapshot !== 'object') throw new Error('target_snapshot_builder_version_mismatch')
   if (snapshot.builderVersion === builderVersion) return { target: structuredClone(snapshot), upgradedFrom: null }
   const from = builderNumber(snapshot.builderVersion)
@@ -77,7 +79,7 @@ export function upgradeTargetSnapshot (snapshot, { builderVersion, aliasOwnershi
   }
   delete target.collidedAliasKeys
   target.aliasOwners = aliasOwnersFor(target.anilistId, target.rawSearchTitles || target.titles || [], aliasOwnership)
-  if (to >= 21 && from < 28) {
+  if (to >= 21 && from < 29) {
     if (typeof targetCalendarFacts !== 'function') throw new Error('target_snapshot_upgrade_calendar_missing')
     const calendar = targetCalendarFacts(media, snapshot.targetEvidence?.aniZipMapping ?? null, episode)
     target.episodeAirDate = calendar.episodeAirDate ?? null
@@ -86,6 +88,10 @@ export function upgradeTargetSnapshot (snapshot, { builderVersion, aliasOwnershi
     target.sceneNumbering = calendar.sceneNumbering ?? null
     if (to >= 25) target.episodeTitles = calendar.episodeTitles ?? null
     if (to >= 28) target.mappedSeason = calendar.mappedSeason ?? null
+    if (to >= 29) {
+      if (typeof mappedEpisodeFromMappings !== 'function') throw new Error('target_snapshot_upgrade_mapping_missing')
+      if (target.mappedEpisode != null && mappedEpisodeFromMappings(snapshot.targetEvidence?.aniZipMapping ?? null, episode) == null) target.mappedEpisode = null
+    }
   }
   target.allowedEpisodes = allowedSearchEpisodes(target)
   target.builderVersion = builderVersion

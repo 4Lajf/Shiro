@@ -2273,8 +2273,10 @@ export function releaseEpisodeSpan (title, ownTitles = []) {
     // starts there — the trailing `- 07` alone then looks like the only episode stated, and a
     // seven-episode batch reads as a single file of episode 7. Resume one character in so the
     // second number gets to be a range start in its own right.
-    if (hi <= lo || (numeralNames.length && numeralNames.some((key) =>
-      foldAlnum(t.slice(0, m.index + m[0].indexOf(m[1]) + m[1].length)).endsWith(key)))) {
+    // So is a season's or part's count (`Show Season 1 - 15`, `Show Part 2 - 14`): it numbers no episode.
+    const before = t.slice(0, m.index + m[0].indexOf(m[1]))
+    if (hi <= lo || /\b(?:seasons?|saison|stagione|temporada|staffel|part|cour)\s*$/i.test(before) || (numeralNames.length && numeralNames.some((key) =>
+      foldAlnum(before + m[1]).endsWith(key)))) {
       re.lastIndex = m.index + 1
       continue
     }

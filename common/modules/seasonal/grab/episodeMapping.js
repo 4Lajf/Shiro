@@ -622,8 +622,16 @@ export function prequelContinuousPackMapping (target, paths, opts = {}) {
 export function mappedEpisodeFromMappings (mappings, seasonEpisode) {
   const ep = Number(seasonEpisode)
   if (!Number.isFinite(ep) || ep < 1) return null
-  const row = mappings?.episodes?.[ep] ?? mappings?.episodes?.[String(ep)]
+  const at = (key) => mappings?.episodes?.[key] ?? mappings?.episodes?.[String(key)]
+  const row = at(ep)
+  const next = at(ep + 1)
   const mapped = Number(row?.episodeNumber)
+  // A key TVDB splits into several episodes (`Pucca` key 13 = S01E37-E39, the next key at E40, no special
+  // between) has no one TVDB number: its first names one segment, never the key.
+  const season = Number(row?.seasonNumber)
+  if (season >= 1 && Number(next?.seasonNumber) === season && Number(next?.episodeNumber) > mapped + 1 &&
+    !Object.entries(mappings.episodes).some(([key, value]) => !/^\d+$/.test(key) && Number(value?.seasonNumber) === season &&
+      Number(value?.episodeNumber) > mapped && Number(value?.episodeNumber) < Number(next.episodeNumber))) return null
   return Number.isFinite(mapped) && mapped > 0 ? mapped : null
 }
 
@@ -741,6 +749,14 @@ export function sceneNumberingFromMappings (mappings, episode) {
   const regular = Object.entries(rows).filter(([key]) => /^\d+$/.test(key))
     .map(([key, value]) => ({ key: Number(key), season: Number(value?.seasonNumber), episode: Number(value?.episodeNumber), row: value }))
   const numbered = regular.filter((r) => Number.isInteger(r.season) && r.season >= 1 && Number.isInteger(r.episode) && r.episode >= 1)
+  // TVDB numbers that run backwards within a season, or keys sharing a number that later keys jump past
+  // (`1, 2, 2, 4, 3`, keys 10-12 all at E1), are no numbering at all: they say nothing of a release's.
+  const bySeason = new Map()
+  for (const r of [...numbered].sort((a, b) => a.key - b.key)) {
+    const last = bySeason.get(r.season)
+    if (last && (r.episode < last.episode || (r.episode > last.episode + 1 && last.shared))) return null
+    bySeason.set(r.season, { episode: r.episode, shared: !!last && last.episode === r.episode })
+  }
   if (!row) {
     const last = numbered.reduce((max, r) => (!max || r.key > max.key ? r : max), null)
     if (!last || last.key !== k - 1 || regular.some((r) => r.key >= k)) return null

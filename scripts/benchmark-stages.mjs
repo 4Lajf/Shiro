@@ -95,9 +95,9 @@ async function main () {
   const { pickAcceptableRelease } = stage === 'release' ? await import('../common/modules/seasonal/grab/pick.js') : {}
   const { verifyBenchmarkCandidate } = stage === 'release' ? await import('../common/modules/seasonal/grab/benchmarkVerifier.js') : {}
   const { BENCHMARK_TARGET_BUILDER_VERSION, aliasOwnersFor, listAliasOwnershipIndex } = await import('../common/modules/seasonal/grab/benchmarkVerifier.js')
-  const { allowedSearchEpisodes, ownEpisodeRenumbering, targetCalendarFacts } = await import('../common/modules/seasonal/grab/episodeMapping.js')
+  const { allowedSearchEpisodes, ownEpisodeRenumbering, targetCalendarFacts, mappedEpisodeFromMappings } = await import('../common/modules/seasonal/grab/episodeMapping.js')
   const upgrade = upgradeSnapshots
-    ? { aliasOwnership: corpusAliasOwnership(directory, listAliasOwnershipIndex, { readFileSync: fs.readFileSync, existsSync: fs.existsSync, join: path.join }), aliasOwnersFor, ownEpisodeRenumbering, allowedSearchEpisodes, targetCalendarFacts }
+    ? { aliasOwnership: corpusAliasOwnership(directory, listAliasOwnershipIndex, { readFileSync: fs.readFileSync, existsSync: fs.existsSync, join: path.join }), aliasOwnersFor, ownEpisodeRenumbering, allowedSearchEpisodes, targetCalendarFacts, mappedEpisodeFromMappings }
     : null
   const { inspectCandidateManifest } = stage === 'files' ? await import('../common/modules/seasonal/grab/candidateInspection.js') : {}
   const { settings } = await import('@/modules/settings.js')
