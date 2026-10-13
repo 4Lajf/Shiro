@@ -80,7 +80,8 @@ function canonicalReading (title) {
   // qualifier: `Show!! (TV)` and `Show!! (2021)` end their name in `!!` too.
   const run = /([!?♪]+)\s*$/.exec(String(title || '').trim().replace(TRAILING_QUALIFIERS, ''))?.[1].length || 0
   const marks = run >= 2 ? run : 0
-  let w = ` ${words(title)} `
+  // `Maji LOVE 2000%` is a name's count, not a year.
+  let w = ` ${words(String(title || '').replace(/(\d)\s*%/g, '$1percent'))} `
   let season = null
   let part = null
   let year = null

@@ -35,6 +35,7 @@
 //   (`zeroEpisodeOffset`), whose numbers all run one past ani.zip's keys.
 // - v27 reads `episodeTitles` again: its `split` says whether the entry's keys hold several ` / `
 //   stories or `Part 1:` / `Part 2:` halves, which groups may number on their own.
+// - v28 adds `mappedSeason`, the TVDB season ani.zip files the key under (the season of `mappedEpisode`).
 // - `allowedEpisodes` follows from the episode facts above.
 //
 // Everything else the verifier and picker read (titles, relations, season and part hints, the
@@ -76,7 +77,7 @@ export function upgradeTargetSnapshot (snapshot, { builderVersion, aliasOwnershi
   }
   delete target.collidedAliasKeys
   target.aliasOwners = aliasOwnersFor(target.anilistId, target.rawSearchTitles || target.titles || [], aliasOwnership)
-  if (to >= 21 && from < 27) {
+  if (to >= 21 && from < 28) {
     if (typeof targetCalendarFacts !== 'function') throw new Error('target_snapshot_upgrade_calendar_missing')
     const calendar = targetCalendarFacts(media, snapshot.targetEvidence?.aniZipMapping ?? null, episode)
     target.episodeAirDate = calendar.episodeAirDate ?? null
@@ -84,6 +85,7 @@ export function upgradeTargetSnapshot (snapshot, { builderVersion, aliasOwnershi
     target.startAirDate = calendar.startAirDate ?? null
     target.sceneNumbering = calendar.sceneNumbering ?? null
     if (to >= 25) target.episodeTitles = calendar.episodeTitles ?? null
+    if (to >= 28) target.mappedSeason = calendar.mappedSeason ?? null
   }
   target.allowedEpisodes = allowedSearchEpisodes(target)
   target.builderVersion = builderVersion

@@ -195,7 +195,7 @@ const runtimeProofInstant = (value) => {
 
 /**
  * The target's calendar facts for the runtime-proof snapshot (`airedAt`, `episodeAirDate`,
- * `followingAirDate`, `startAirDate`, `sceneNumbering`, `episodeTitles`): the worker's file oracle checks the release's
+ * `followingAirDate`, `startAirDate`, `mappedSeason`, `sceneNumbering`, `episodeTitles`): the worker's file oracle checks the release's
  * publication date, TVDB numbering and episode titles against them as the renderer's did. Idempotent.
  */
 function runtimeProofCalendar (target) {
@@ -207,6 +207,8 @@ function runtimeProofCalendar (target) {
     const instant = runtimeProofInstant(target?.[key])
     if (instant) out[key] = instant
   }
+  const mappedSeason = runtimeProofNumber(target?.mappedSeason, 1)
+  if (Number.isInteger(mappedSeason) && mappedSeason <= 100) out.mappedSeason = mappedSeason
   const scene = target?.sceneNumbering
   // Season 0: a key TVDB files as a special, whose AniList number TVDB gives a later key.
   const season = runtimeProofNumber(scene?.season, 0)
@@ -226,8 +228,9 @@ function runtimeProofCalendar (target) {
   // Folded titles: letters and digits only.
   const titles = (list) => runtimeProofStrings(list, 512).filter((title) => /^[a-z0-9]{1,200}$/.test(title))
   if (target?.episodeTitles) {
+    const extras = (Array.isArray(target.episodeTitles.extras) ? target.episodeTitles.extras : []).filter((n) => Number.isInteger(n) && n > 0 && n <= 1000).slice(0, 200)
     out.episodeTitles = { own: titles(target.episodeTitles.own), other: titles(target.episodeTitles.other),
-      ...(['segments', 'parts'].includes(target.episodeTitles.split) ? { split: target.episodeTitles.split } : {}) }
+      ...(['segments', 'parts'].includes(target.episodeTitles.split) ? { split: target.episodeTitles.split } : {}), ...(extras.length ? { extras } : {}) }
   }
   return out
 }

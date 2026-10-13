@@ -799,7 +799,8 @@ export function sceneNumberingFromMappings (mappings, episode) {
 /**
  * The calendar facts a target carries for `episode` of `media`: when that episode aired
  * (ani.zip, moved earlier by a stream's lead over the broadcast: see below), when the episode after it aired (`followingAirDate`), when the entry premiered
- * (AniList), and its TVDB numbering when that runs behind AniList's
+ * (AniList), the TVDB season ani.zip files the episode under (`mappedSeason`, the season of
+ * `mappedEpisode`), and its TVDB numbering when that runs behind AniList's
  * (`sceneNumberingFromMappings`), and the episode titles around it (`episodeTitleKeys`). A release
  * published clearly before the episode aired cannot be it; one published before the entry
  * premiered cannot be the entry.
@@ -807,7 +808,7 @@ export function sceneNumberingFromMappings (mappings, episode) {
  * @param {any} media
  * @param {any} mappings
  * @param {number} episode
- * @returns {{ episodeAirDate: string | null, followingAirDate: string | null, startAirDate: string | null, sceneNumbering: ReturnType<typeof sceneNumberingFromMappings>, episodeTitles: ReturnType<typeof episodeTitleKeys> }}
+ * @returns {{ episodeAirDate: string | null, followingAirDate: string | null, startAirDate: string | null, mappedSeason: number | null, sceneNumbering: ReturnType<typeof sceneNumberingFromMappings>, episodeTitles: ReturnType<typeof episodeTitleKeys> }}
  */
 export function targetCalendarFacts (media, mappings, episode) {
   const at = (key) => mappings?.episodes?.[key] ?? mappings?.episodes?.[String(key)]
@@ -829,6 +830,7 @@ export function targetCalendarFacts (media, mappings, episode) {
     episodeAirDate,
     followingAirDate: next ? episodeRowAirDate(next) : null,
     startAirDate,
+    mappedSeason: Number(row?.seasonNumber) > 0 ? Number(row.seasonNumber) : null,
     // An entry counting an episode 0 numbers every episode one past ani.zip's key (`zeroEpisodeOffset`).
     sceneNumbering: zeroEpisodeOffset(media, mappings)
       ? { season: null, episode: null, sameNumberKey: null, sameNumberSeason: null, sameNumberAirDate: null, shift: 'zero' }
@@ -899,7 +901,9 @@ export function episodeTitleKeys (mappings, episode) {
   const regular = Object.entries(rows).filter(([key]) => /^\d+$/.test(key)).map(([, row]) => String(row?.title?.en || row?.title?.['x-jat'] || ''))
   const share = (re) => regular.filter((title) => re.test(title)).length / (regular.length || 1)
   const split = regular.length >= 100 && share(/\s\/\s/) >= 0.8 ? 'segments' : share(/^part\s*[12]\s*:/i) > 0.5 ? 'parts' : null
-  return own.length || other.length || split ? { own, other, ...(split ? { split } : {}) } : null
+  // The numbers AniDB's specials and other episodes of the entry carry (`S1`, `O1`): a group may number one so.
+  const extras = [...new Set(Object.keys(rows).map((key) => Number(/^[OS](\d{1,3})$/i.exec(key)?.[1])).filter((n) => n > 0))].sort((a, b) => a - b)
+  return own.length || other.length || split || extras.length ? { own, other, ...(split ? { split } : {}), ...(extras.length ? { extras } : {}) } : null
 }
 
 /** The most a stream can run ahead of the broadcast ani.zip dates: a week and a day. */

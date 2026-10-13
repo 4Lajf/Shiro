@@ -360,7 +360,7 @@ const STRICT_CATALOG_STRESS_WORKLOAD = Object.freeze({
 })
 // Equal to benchmarkVerifier's BENCHMARK_TARGET_BUILDER_VERSION (asserted by the selftest);
 // replay tools refuse a targetSnapshot built under another version.
-const TARGET_BUILDER_VERSION = 'audit-target-v27'
+const TARGET_BUILDER_VERSION = 'audit-target-v28'
 // Relation node type is required to distinguish anime siblings from source material.
 // A benchmark must never quietly reuse an export that predates that fact.
 const LIBRARY_SCHEMA_VERSION = 'audit-library-v4-certified-mal-universe'
@@ -3496,6 +3496,7 @@ function buildTarget (entry, mappings, episode, {
     episodeAirDate: calendar.episodeAirDate ?? undefined,
     followingAirDate: calendar.followingAirDate ?? undefined,
     startAirDate: calendar.startAirDate ?? undefined,
+    mappedSeason: calendar.mappedSeason ?? undefined,
     sceneNumbering: calendar.sceneNumbering ?? undefined,
     episodeTitles: calendar.episodeTitles ?? undefined,
     displayTitle: entry.title?.romaji || entry.title?.english || String(entry.id),
@@ -3586,6 +3587,7 @@ function benchmarkTargetSnapshot (target, mappings, parentMappings = null, {
     episodeAirDate: target.episodeAirDate ?? null,
     followingAirDate: target.followingAirDate ?? null,
     startAirDate: target.startAirDate ?? null,
+    mappedSeason: target.mappedSeason ?? null,
     sceneNumbering: target.sceneNumbering ? frozenJson(target.sceneNumbering) : null,
     episodeTitles: target.episodeTitles ? frozenJson(target.episodeTitles) : null,
     year: target.year ?? null,

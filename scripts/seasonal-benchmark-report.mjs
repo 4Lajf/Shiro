@@ -4288,7 +4288,7 @@ function replayTargetEvidence (target, libraryEntry = null, {
       extrasParentSeasonHint,
       anidbAid: nullableFiniteNumber(mappings?.mappings?.anidb_id),
       anidbEid: nullableFiniteNumber(mappingEpisode(mappings, episode)?.anidbEid ?? mappingEpisode(mappings, episode)?.anidb_eid),
-      ...(({ episodeAirDate, followingAirDate, startAirDate, sceneNumbering, episodeTitles }) => ({ episodeAirDate, followingAirDate, startAirDate, sceneNumbering, episodeTitles }))(targetCalendarFacts(media, mappings, episode)),
+      ...(({ episodeAirDate, followingAirDate, startAirDate, mappedSeason, sceneNumbering, episodeTitles }) => ({ episodeAirDate, followingAirDate, startAirDate, mappedSeason, sceneNumbering, episodeTitles }))(targetCalendarFacts(media, mappings, episode)),
       duration: nullablePositiveNumber(media.duration),
       airing: expectedAiring,
       airingEvaluatedAt: runtimeAiringAt,
@@ -4359,8 +4359,8 @@ function replayTargetEvidence (target, libraryEntry = null, {
     // The calendar facts the verifier checks a publication date against (audit-target-v21;
     // v22: `followingAirDate`, and the scene numbering of a key TVDB files as a special or as the
     // second half of a merged episode; v23: `episodeAirDate` moved by a stream's lead; v25: the
-    // episode titles around the key).
-    for (const field of ['episodeAirDate', 'followingAirDate', 'startAirDate', 'sceneNumbering', 'episodeTitles']) {
+    // episode titles around the key; v28: the TVDB season of the mapped key).
+    for (const field of ['episodeAirDate', 'followingAirDate', 'startAirDate', 'mappedSeason', 'sceneNumbering', 'episodeTitles']) {
       if (!sameJson(target?.[field] ?? null, expected[field] ?? null)) add('episode', `target_${field}_mismatch`)
     }
     for (const field of ['episodeNumbering', 'episodeOffset', 'partHint']) {
