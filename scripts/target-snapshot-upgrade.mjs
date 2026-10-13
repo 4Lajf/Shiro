@@ -38,6 +38,9 @@
 // - v28 adds `mappedSeason`, the TVDB season ani.zip files the key under (the season of `mappedEpisode`).
 // - v29 reads `sceneNumbering` again (TVDB numbers running backwards in a season are no numbering) and drops
 //   `mappedEpisode` for a key TVDB splits into several episodes (`mappedEpisodeFromMappings`), from the frozen mapping.
+// - v30 drops ani.zip's `mappedEpisode`, `absoluteEpisode` and `absoluteEpisodePrior` of an entry whose TVDB slots or
+//   absolutes ani.zip gives two keys (`mappedEpisodeFromMappings`, `absoluteFromMappings`), from the frozen mapping. A
+//   prequel-chain absolute the builder now derives instead is not recovered: the snapshot does not carry the chain.
 // - `allowedEpisodes` follows from the episode facts above.
 //
 // Everything else the verifier and picker read (titles, relations, season and part hints, the
@@ -53,10 +56,10 @@ const builderNumber = (version) => Number(/^audit-target-v(\d+)$/.exec(String(ve
 
 /**
  * @param {any} snapshot a probe's `targetSnapshot`
- * @param {{ builderVersion: string, aliasOwnership: Map<string, any[]> | null, aliasOwnersFor: Function, ownEpisodeRenumbering: Function, allowedSearchEpisodes: Function, targetCalendarFacts?: Function, mappedEpisodeFromMappings?: Function }} deps
+ * @param {{ builderVersion: string, aliasOwnership: Map<string, any[]> | null, aliasOwnersFor: Function, ownEpisodeRenumbering: Function, allowedSearchEpisodes: Function, targetCalendarFacts?: Function, mappedEpisodeFromMappings?: Function, absoluteFromMappings?: Function }} deps
  * @returns {{ target: any, upgradedFrom: string | null }}
  */
-export function upgradeTargetSnapshot (snapshot, { builderVersion, aliasOwnership, aliasOwnersFor, ownEpisodeRenumbering, allowedSearchEpisodes, targetCalendarFacts = null, mappedEpisodeFromMappings = null }) {
+export function upgradeTargetSnapshot (snapshot, { builderVersion, aliasOwnership, aliasOwnersFor, ownEpisodeRenumbering, allowedSearchEpisodes, targetCalendarFacts = null, mappedEpisodeFromMappings = null, absoluteFromMappings = null }) {
   if (!snapshot || typeof snapshot !== 'object') throw new Error('target_snapshot_builder_version_mismatch')
   if (snapshot.builderVersion === builderVersion) return { target: structuredClone(snapshot), upgradedFrom: null }
   const from = builderNumber(snapshot.builderVersion)
@@ -79,7 +82,7 @@ export function upgradeTargetSnapshot (snapshot, { builderVersion, aliasOwnershi
   }
   delete target.collidedAliasKeys
   target.aliasOwners = aliasOwnersFor(target.anilistId, target.rawSearchTitles || target.titles || [], aliasOwnership)
-  if (to >= 21 && from < 29) {
+  if (to >= 21 && from < 30) {
     if (typeof targetCalendarFacts !== 'function') throw new Error('target_snapshot_upgrade_calendar_missing')
     const calendar = targetCalendarFacts(media, snapshot.targetEvidence?.aniZipMapping ?? null, episode)
     target.episodeAirDate = calendar.episodeAirDate ?? null
@@ -91,6 +94,14 @@ export function upgradeTargetSnapshot (snapshot, { builderVersion, aliasOwnershi
     if (to >= 29) {
       if (typeof mappedEpisodeFromMappings !== 'function') throw new Error('target_snapshot_upgrade_mapping_missing')
       if (target.mappedEpisode != null && mappedEpisodeFromMappings(snapshot.targetEvidence?.aniZipMapping ?? null, episode) == null) target.mappedEpisode = null
+    }
+    if (to >= 30) {
+      if (typeof absoluteFromMappings !== 'function') throw new Error('target_snapshot_upgrade_mapping_missing')
+      const mapping = snapshot.targetEvidence?.aniZipMapping ?? null
+      const stated = (key) => Number(mapping?.episodes?.[key]?.absoluteEpisodeNumber) || null
+      for (const [field, key] of [['absoluteEpisode', episode], ['absoluteEpisodePrior', episode - 1]]) {
+        if (target[field] != null && target[field] === stated(key) && absoluteFromMappings(mapping, key) == null) target[field] = null
+      }
     }
   }
   target.allowedEpisodes = allowedSearchEpisodes(target)

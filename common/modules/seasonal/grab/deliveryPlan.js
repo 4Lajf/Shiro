@@ -12,7 +12,7 @@ import { installmentAbsoluteRange, allowedSearchEpisodes, prequelContinuousPackM
 import { releaseEpisodeSpan, releaseSeasonSpan, seasonTokenFromReleaseTitle } from './titleNormalize.js'
 import { extrasKindFromTitles } from './baselineOrSearch.js'
 import { episodesFromFileName, wantedEpisodeFileIndexes, normalizeOrdinalSeasonLabels } from '../../anime/episodeFromName.js'
-import { extraMarkedPath, isDeliveryVideoPath as isVideoFilePath, packNumberingOffsets, seasonalTargetIsExtra, torrentRootFolder, unsettledFolder, verifyBenchmarkTorrentManifest, verifySeasonalRuntimeFileMapping } from './benchmarkVerifier.js'
+import { extraMarkedPath, isDeliveryVideoPath as isVideoFilePath, packNumberingOffsets, pathNamesWorkKind, seasonalTargetIsExtra, torrentRootFolder, unsettledFolder, verifyBenchmarkTorrentManifest, verifySeasonalRuntimeFileMapping } from './benchmarkVerifier.js'
 import { readCatalogReference } from './catalogReference.js'
 
 export const SEASONAL_DELIVERY_PLAN_VERSION = 'seasonal-delivery-plan-v3'
@@ -589,7 +589,8 @@ function seasonallySafeFileIndexes (names, indexes, episodes, opts = {}) {
  */
 export function seasonalWantedFileSelection (names, episodes, opts = {}) {
   // Only video files deliver an episode, and a file marked as the number's extra (`Ep 13 Epilogue`,
-  // `EP13 Commentary`) gives way to a plain file stating it.
+  // `EP13 Commentary`) gives way to a plain file stating it; for an extra, the other way round (`OVA/Show OVA - 01`
+  // beside the series' `Show - 01`).
   let selected = wantedEpisodeFileIndexes(
     names,
     episodes,
@@ -597,12 +598,14 @@ export function seasonalWantedFileSelection (names, episodes, opts = {}) {
       ? { extrasTarget: true, extrasKind: opts.extrasKind || null }
       : { seasonHint: opts.seasonHint, target: opts.target }
   ).filter((index) => isVideoFilePath(names[index]))
-  const plain = opts.target ? selected.filter((index) => !extraMarkedPath(names[index], opts.target)) : selected
-  if (plain.length) selected = plain
-  // So does a file under a folder that leaves its work open (`Bonus/`, `Shorts/`, `Show 2/` beside `Show/`).
   const root = torrentRootFolder(names)
+  const below = (index) => root ? names[index].slice(root.length + 1) : names[index]
+  const preferred = opts.extrasTarget ? selected.filter((index) => pathNamesWorkKind(below(index)))
+    : opts.target ? selected.filter((index) => !extraMarkedPath(names[index], opts.target)) : selected
+  if (preferred.length) selected = preferred
+  // So does a file under a folder that leaves its work open (`Bonus/`, `Shorts/`, `Show 2/` beside `Show/`).
   const settled = opts.target && !opts.extrasTarget
-    ? selected.filter((index) => unsettledFolder(root ? names[index].slice(root.length + 1) : names[index], opts.target) == null) : selected
+    ? selected.filter((index) => unsettledFolder(below(index), opts.target) == null) : selected
   if (settled.length) selected = settled
   if (!selected.length) {
     return { selectedFileIndexes: selected, rejectedFileIndexes: [] }

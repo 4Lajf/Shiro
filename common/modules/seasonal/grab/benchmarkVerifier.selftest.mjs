@@ -123,10 +123,10 @@ const sampleManifest = path => verifyBenchmarkTorrentManifest(
 assert.equal(sampleManifest('Shomin Sample S01/Shomin Sample - 01.mkv').verdict, 'verified')
 assert.ok(sampleManifest('Shomin Sample S01/Sample/Shomin Sample - 01.mkv')
   .conflicts.includes('selected_file_sample_instead_of_episode'))
-for (const directory of ['NCOP', 'NCED', 'Opening', 'Ending', 'Creditless Openings']) {
+for (const directory of ['NCOP', 'NCED', 'OP', 'Opening', 'Ending', 'Creditless Openings']) {
   const result = verify(`Example Saga S01/${directory}/Example Saga - S01E01.mkv`)
   assert.equal(result.verdict, 'contradicted')
-  assert.ok(result.conflicts.includes('selected_file_credits_instead_of_episode'))
+  assert.ok(result.conflicts.includes('selected_file_work_kind_in_path'))
 }
 const openingTitle = { ...target, titles: ['The Opening'], rawSearchTitles: ['The Opening'] }
 const openingResult = verifyBenchmarkTorrentManifest(
@@ -134,7 +134,7 @@ const openingResult = verifyBenchmarkTorrentManifest(
   { infoHash: hash, name: 'The Opening S01', files: [{ path: 'The Opening/The Opening - S01E01.mkv', length: 100000000 }] },
   { selectedFileIndexes: [0] }
 )
-assert.ok(!openingResult.conflicts.includes('selected_file_credits_instead_of_episode'), 'title-owned Opening is a work name')
+assert.ok(!openingResult.conflicts.includes('selected_file_work_kind_in_path'), 'title-owned Opening is a work name')
 
 // Existing protections remain absolute despite otherwise clean identity evidence.
 assert.equal(verify('Example Saga - 01.mkv', {}, { selectedFileIndexes: [-1] }).verdict, 'contradicted')

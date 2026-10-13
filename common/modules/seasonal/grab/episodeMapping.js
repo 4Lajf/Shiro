@@ -35,10 +35,30 @@ import { isVideoFilePath } from '../../anime/videoFiles.js'
  */
 export function absoluteFromMappings (mappings, seasonEpisode) {
   const ep = Number(seasonEpisode)
-  if (!Number.isFinite(ep) || ep < 1) return null
-  const row = mappings?.episodes?.[ep] ?? mappings?.episodes?.[String(ep)]
-  const abs = Number(row?.absoluteEpisodeNumber)
-  return Number.isFinite(abs) && abs > 0 ? abs : null
+  if (!Number.isFinite(ep) || ep < 1 || mergedNumbers(mappings, absoluteNumberOf)) return null
+  return absoluteNumberOf(mappings?.episodes?.[ep] ?? mappings?.episodes?.[String(ep)])
+}
+
+const absoluteNumberOf = (row) => Number(row?.absoluteEpisodeNumber) > 0 ? Number(row.absoluteEpisodeNumber) : null
+const tvdbSlotOf = (row) => Number(row?.episodeNumber) > 0 ? `${row?.seasonNumber}x${row.episodeNumber}` : null
+
+/**
+ * Whether ani.zip gives the number `read` takes off a row (an absolute, a TVDB slot) to two regular keys of the entry:
+ * TVDB lumps AniList's episodes into one there (a double premiere, a Netflix part filed as one episode, two weekly
+ * episodes under one number). Its list then does not follow AniList's: the shared number names neither key, those
+ * after it run behind AniList's count (`Nagatoro 2nd Attack`: keys 1 and 2 at absolute 13), those before it may run
+ * ahead (`Metal Fight Beyblade 4D`), so none of them is evidence.
+ */
+function mergedNumbers (mappings, read) {
+  const rows = mappings?.episodes
+  if (!rows || typeof rows !== 'object') return false
+  const seen = new Set()
+  for (const [key, row] of Object.entries(rows)) {
+    const value = /^\d+$/.test(key) ? read(row) : null
+    if (value != null && seen.has(value)) return true
+    seen.add(value)
+  }
+  return false
 }
 
 /**
@@ -304,12 +324,13 @@ export function resolveAbsoluteEpisodeForTarget (opts = {}) {
     // Multi-ep OVA/ONA: ani.zip franchise absolutes (3x3 Eyes Seima Densetsu → 5)
     // are not season-relative and poison the installment / wrong_episode gates.
     // Nothing downstream may guess in their place either — the point is that this
-    // entry's numbering is unknown, not that it is something else.
+    // entry's numbering is unknown, not that it is something else (a number TVDB merges included).
+    const stated = absoluteNumberOf(mappings?.episodes?.[episode] ?? mappings?.episodes?.[String(episode)])
     if (
-      fromMap != null &&
+      stated != null &&
       Number.isFinite(epCount) &&
       epCount > 1 &&
-      fromMap > epCount &&
+      stated > epCount &&
       (fmt === 'OVA' || fmt === 'ONA' || fmt === 'SPECIAL')
     ) {
       return null
@@ -626,6 +647,7 @@ export function mappedEpisodeFromMappings (mappings, seasonEpisode) {
   const row = at(ep)
   const next = at(ep + 1)
   const mapped = Number(row?.episodeNumber)
+  if (mergedNumbers(mappings, tvdbSlotOf)) return null
   // A key TVDB splits into several episodes (`Pucca` key 13 = S01E37-E39, the next key at E40, no special
   // between) has no one TVDB number: its first names one segment, never the key.
   const season = Number(row?.seasonNumber)
