@@ -1072,7 +1072,8 @@ function bareNumberClaim (title, target) {
   // number of its own) after a dash. A number the target's count cannot hold is no episode of it (`Gundam 0083 - ...`).
   const titled = /^(.*\S)\s+0*(\d{1,4})(?:\s?v\d+)?(?:\s+(?:SUB|DUB|RAW))?\s+[-–—]\s+(?=\p{L})(?!.*[-–—]\s*\d)/iu.exec(line)
   const count = Number(target?.episodes)
-  if (titled && target && Number(titled[2]) > 0 && (!(count > 0) || Number(titled[2]) <= count) && titleEvidence(titled[1], target)) {
+  // The name runs up to the number: no dashed number and no listing (`Show - 20 & 21 - Batch`) before it.
+  if (titled && target && !/\s[-–—~]\s*\d|[&+,~]$/.test(titled[1]) && Number(titled[2]) > 0 && (!(count > 0) || Number(titled[2]) <= count) && titleEvidence(titled[1], target)) {
     return { title: titled[1], episode: Number(titled[2]) }
   }
   const match = /^(.*\S)\s+0*(\d{1,4})(?:\s?v\d+)?$/i.exec(headline)

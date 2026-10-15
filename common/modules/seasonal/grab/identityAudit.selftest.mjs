@@ -1169,6 +1169,7 @@ assert.equal(listing('[Grp] Example Saga - 03 (BD 720p).mkv', tv).verdict, 'veri
   assert.notEqual(listing('[Grp] Shinsekai Saga - Another Saga - 03 [1080p].mkv', bilingual).verdict, 'verified')
   assert.equal(listing('[Grp] Example Saga 03 SUB - The Episode Title (480p).mkv', tv).verdict, 'verified')
   assert.notEqual(listing('[Grp] Example Saga 0083 - Stardust - 03 (480p).mkv', tv).verdict, 'verified', 'a number past the count is the name')
+  assert.ok(listing('[Grp] Example Saga - 03 & 04 - Batch [720p].mkv', tv).conflicts.length === 0, 'a listing is no name closed by its last number')
   assert.equal(listing('[Grp] Example Saga - 03 v2 (WEB 1080p) [5BDAC4A3].mkv', tv).verdict, 'verified')
   assert.equal(listing('[Grp] Example Saga 03[VFR-HD] [608C0E53].mkv', tv).verdict, 'verified')
 }
