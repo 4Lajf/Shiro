@@ -79,7 +79,8 @@ notVerified('[Grp] Zephyr Academy - 01.mkv', zephyr, 'unproven_alias_ownership')
 // `Hakuouki OVA` of 2011 and of 2021): only the extra's own name proves it.
 notVerified('[Grp] Zephyr Academy OVA - 01 (2001).mkv', zephyr, 'unproven_extra_identity')
 notVerified('[Grp] Riddle Hollow Special [BD 1080p] (2001).mkv', riddle, 'unproven_extra_identity')
-notVerified('[Grp] Foobar Kanojo - 01 [1080p].mkv', { ...foobar, aliasOwners: [{ key: 'foobarkanojo|1|1', id: 9, episodes: 12, year: 2001, format: 'TV', spellings: ['0'] }] },
+// Ledger keys read a romanized word by its short spelling (`Foobar` keys as `fobar`).
+notVerified('[Grp] Foobar Kanojo - 01 [1080p].mkv', { ...foobar, aliasOwners: [{ key: 'fobarkanojo|1|1', id: 9, episodes: 12, year: 2001, format: 'TV', spellings: ['0'] }] },
   'unproven_alias_ownership')
 notVerified('[Grp] Riddle Hollow - NCOP [BD 1080p].mkv', riddle, 'unproven_alias_ownership')
 notVerified('[Grp] Foobar Kanojo (TV) - 01.mkv', foobar, 'tv_for_non_tv_target')
