@@ -306,7 +306,9 @@ const STRICT_AUTOGRAB_SCOPE = 'episode_one_catalog_stress_replay_v1'
 // report requires the receipt for v9 runs; v2-v8 replay without the gate they never had.
 // v10: v9's selection, recorded with strict transport v10 — Tokyo Toshokan is no longer a
 // source, so its requests and rows belong to v9-and-older runs only.
-const STRICT_AUTOGRAB_PROFILE_VERSION = 'all_content_verified_selection_v10'
+// v11: v10 with trust read the app's way (verified-selection-v9): an Anime Tosho NEW listing nyaa still has, with safe
+// files, is trusted; an Anime Tosho mirror is not trust.
+const STRICT_AUTOGRAB_PROFILE_VERSION = 'all_content_verified_selection_v11'
 const STRICT_AUTOGRAB_REPLAY_VERSION = 'strict-autograb-replay-v8'
 const STRICT_AUTOGRAB_DELIVERY_SCOPE = 'fresh_isolated_streamed_stage_v1'
 // This is deliberately a projection rather than a handy display row. The independent
@@ -4581,8 +4583,8 @@ async function verifiedSelectionHarnessSelftest () {
   assert.equal(exhausted.ok, false)
   assert.equal(exhausted.deliverySelection.finalAttemptIndex, null)
   assert.equal(exhausted.selected.infoHash, items[1].infoHash)
-  assert.equal(STRICT_AUTOGRAB_PROFILE_VERSION, 'all_content_verified_selection_v10')
-  assert.equal(prepared.deliverySelection.version, 'verified-selection-v8')
+  assert.equal(STRICT_AUTOGRAB_PROFILE_VERSION, 'all_content_verified_selection_v11')
+  assert.equal(prepared.deliverySelection.version, 'verified-selection-v9')
   // Deletion safety in the harness: a 404 refuses that candidate and the walk moves on; a
   // failed request ends the walk unconfirmed, which the probe files as a retryable hole.
   const deleted = await prepareStrictDeliverySelection(cascade, transport, target, {

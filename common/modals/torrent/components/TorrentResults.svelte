@@ -999,11 +999,14 @@
     }
     const row = res.row
     const listed = await trustedByListing(row)
+    // The listing vouches for its own torrent only: a row sharing the title but not the hash is another upload.
+    const listedHash = String(row.infoHash || '').toLowerCase()
     results.update((state) => ({
       ...state,
       torrents: (state.torrents || []).map((r) => (
         (r.hash && r.hash === result.hash) || r.title === result.title
-          ? { ...r, toshoUrl: row.toshoUrl || r.toshoUrl, nzbUrl: r.nzbUrl || row.nzbUrl, mirrors: row.mirrors, trusted: r.trusted || listed }
+          ? { ...r, toshoUrl: row.toshoUrl || r.toshoUrl, nzbUrl: r.nzbUrl || row.nzbUrl, mirrors: row.mirrors,
+              trusted: r.trusted || (listed && !!listedHash && String(r.hash || '').toLowerCase() === listedHash) }
           : r
       ))
     }))

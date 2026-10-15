@@ -2322,17 +2322,22 @@ ok('a title search is read for the anime id, not for its rows', () => {
   assert.equal(dominantAid([{ anidbAid: 1 }, { anidbAid: 1 }, { anidbAid: 2 }, { anidbAid: 2 }]), null)
 })
 
-ok('a published AnimeTosho mirror clears the same hard gate as a Nyaa badge', () => {
-  // AutoGrab refuses untrusted releases outright. An AnimeTosho listing that publishes
-  // re-hosted copies has been screened, so it counts as trusted exactly like Nyaa's
-  // uploader badge — a deliberate decision, not an accident of the ladder.
+ok('a published AnimeTosho mirror ranks a row but never clears the trust gate by itself', () => {
+  // AutoGrab refuses untrusted releases outright. A mirror is no screening: Anime Tosho keeps
+  // mirroring torrents nyaa deleted, so a mirrored row is trusted only through its listing
+  // (nyaa still has it, its files are safe: listedTrust.js), never on its trust level.
   const target = { anilistId: 1, enabled: true, nextEpisode: 5, latestAired: 12, titles: ['Show'] }
   const settings = { allowUntrustedDownloads: false, allowRemake: true, resolution: '' }
   const parsed = { episodeNumber: 5, releaseGroup: 'Judas', videoResolution: '1080p' }
   const row = (extra) => mapAnimetoshoRow({ title: '[Judas] Show - 05 [1080p]', info_hash: 'AA', ...extra })
 
   const mirrored = row({ ddl_mirrors: [{ provider: 'gofile', url: 'https://gofile.io/x' }] })
-  assert.equal(acceptCandidate(mirrored, parsed, target, settings, {}).ok, true)
+  assert.equal(mirrored.trustLevel, 3)
+  assert.equal(mirrored.trusted, false)
+  assert.equal(acceptCandidate(mirrored, parsed, target, settings, {}).reason, 'not_trusted', 'mirrors + no nyaa listing + strict settings')
+  // With the nyaa listing it came from, the gate admits it for the delivery walk to prove.
+  assert.equal(acceptCandidate(row({ ddl_mirrors: [{ provider: 'gofile', url: 'https://gofile.io/x' }], source: 'nyaa', nyaa_id: 5 }),
+    parsed, target, settings, {}).ok, true)
   assert.equal(acceptCandidate({ title: 'x', infoHash: 'DD', trusted: true }, parsed, target, settings, {}).ok, true)
 
   // `status: complete` is not the same claim: matched by hash over 403 releases, mirrors

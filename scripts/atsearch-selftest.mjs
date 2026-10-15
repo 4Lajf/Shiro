@@ -433,7 +433,7 @@ await ok('delivery walk: 200 delivers, recording the receipt on the attempt', as
   const walk = await selectVerifiedRelease({ items: walkItems, picker: async pool => ({ ok: true, item: pool[0] }),
     confirmExists: existenceFrom({ 1: 200 }), inspectCandidate: async item => { inspected.push(item.guid); return inspectedVerified() } })
   assert.equal(walk.ok, true)
-  assert.equal(walk.version, 'verified-selection-v8')
+  assert.equal(walk.version, 'verified-selection-v9')
   assert.deepEqual(inspected, ['https://nyaa.si/view/1'])
   assert.equal(walk.attempts[0].existence.verdict, 'exists')
 })
@@ -532,6 +532,7 @@ await ok('delivery walk: an unconfirmed later candidate refuses only itself; an 
 await ok('offline replay: the deletion gate follows the run\'s profile, not whether any attempt was recorded', async () => {
   assert.equal(existenceGateProfile('all_content_verified_selection_v9'), true)
   assert.equal(existenceGateProfile('all_content_verified_selection_v10'), true)
+  assert.equal(existenceGateProfile('all_content_verified_selection_v11'), true)
   assert.equal(existenceGateProfile('all_content_verified_selection_v8'), false)
   assert.equal(existenceGateProfile(undefined), false)
 })
@@ -780,7 +781,8 @@ await ok('Torznab enclosures: only a bittorrent enclosure is a torrent link; NZB
     ddl_mirrors: [{ provider: 'GoFile', url: 'https://gofile.io/d/x' }] })])
   const merged = mergeByHash(rows.slice(0, 2), json)
   assert.equal(merged.length, 2)
-  assert.equal(merged.find(row => row.kind === 'torrent').trusted, true, 'the JSON copy\'s mirror trust survives the merge')
+  assert.equal(merged.find(row => row.kind === 'torrent').trustLevel, 3, 'the JSON copy\'s mirror rank survives the merge')
+  assert.equal(merged.find(row => row.kind === 'torrent').trusted, false, 'a mirror is no trust: only the listing check makes a row trusted')
 })
 
 await ok('Torznab URLs: tvsearch by MAL id and episode, movie for films, nothing without a MAL id', async () => {

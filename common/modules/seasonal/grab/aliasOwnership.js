@@ -552,17 +552,23 @@ export function yearNamesOwnLine (target, year, { season = null, episode = null 
 
 /**
  * Whether a torrent went out while the target's episode was on the air: from a week before its
- * broadcast (a stream's lead) to a month after it. A same-name work then off the air
+ * broadcast (a stream's lead) to a month after it (a fansub's lag). A same-name work then off the air
  * (`ownerOffAirAt`) is not what such a release holds: `[HorribleSubs] Hunter X Hunter - 01`
- * published the week the 2011 series premiered is not the 1999 series' episode 1.
+ * published the week the 2011 series premiered is not the 1999 series' episode 1. A disc rip
+ * (`[BD]`, `DVDRip`, `Remux`) was not made from the broadcast: its date says nothing of which work aired then.
  * @param {any} target `episodeAirDate`
  * @param {number | null | undefined} publishedAt epoch ms
+ * @param {string} [line] the release's name
  */
-export function publishedWhileAiring (target, publishedAt) {
+export function publishedWhileAiring (target, publishedAt, line = '') {
   const published = Number(publishedAt)
   const aired = Date.parse(String(target?.episodeAirDate || ''))
-  return published > 0 && Number.isFinite(aired) && published >= aired - 7 * DAY_MS && published <= aired + 30 * DAY_MS
+  return !discSourced(line) && published > 0 && Number.isFinite(aired) && published >= aired - 7 * DAY_MS && published <= aired + 30 * DAY_MS
 }
+
+/** A disc rip (`[BD]`, `DVDRip`, `BD Remux`): not made from a broadcast, so its date places no airing. */
+export const discSourced = (line) => DISC_SOURCE.test(String(line || '').replace(/_/g, ' '))
+const DISC_SOURCE = /(?:^|[^a-z0-9])(?:BD|BDs|Blu-?ray|BD-?Rip|BRRip|BDMV|BD-?Remux|Remux|DVD|DVD-?Rip|DVD[59]|LaserDisc|VHS)(?=$|[^a-z0-9])/i
 
 /**
  * Whether a work premiered after a torrent was published (a month's grace for an advance
@@ -621,10 +627,10 @@ export function ownerOffAirAt (owner, published) {
  * @param {string} key
  * - A line carrying `(TV)` names a series: a film, OVA or ONA of the name is not it.
  *
- * @param {{ episode?: number | null, lastEpisode?: number | null, numberless?: boolean, years?: number[], marks?: number, formatted?: boolean, formatMarked?: boolean, tvMarked?: boolean, installmentIndex?: boolean, headPresumed?: boolean, publishedAt?: number | null, weekly?: boolean }} line
+ * @param {{ episode?: number | null, lastEpisode?: number | null, numberless?: boolean, years?: number[], marks?: number, formatted?: boolean, formatMarked?: boolean, tvMarked?: boolean, installmentIndex?: boolean, headPresumed?: boolean, publishedAt?: number | null, weekly?: string | null }} line
  * @returns {number[]} owner ids
  */
-export function competingOwners (target, key, { episode = null, lastEpisode = null, numberless = false, years = [], marks = 0, formatted = false, formatMarked = false, tvMarked = false, installmentIndex = false, headPresumed = false, publishedAt = null, weekly = false } = {}) {
+export function competingOwners (target, key, { episode = null, lastEpisode = null, numberless = false, years = [], marks = 0, formatted = false, formatMarked = false, tvMarked = false, installmentIndex = false, headPresumed = false, publishedAt = null, weekly = null } = {}) {
   const [base, ...installment] = key.split('|')
   const owners = new Map()
   const selfId = Number(target?.anilistId)
@@ -679,7 +685,7 @@ export function competingOwners (target, key, { episode = null, lastEpisode = nu
       for (const id of owners.get(Number(relation.id))?.chain || []) later.add(Number(id))
     }
   }
-  const onAir = weekly && publishedWhileAiring(target, published)
+  const onAir = weekly != null && publishedWhileAiring(target, published, weekly)
   const out = []
   for (const [id, owner] of owners) {
     // A work that premiered after the torrent was published is not what it holds; nor,

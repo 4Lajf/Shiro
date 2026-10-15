@@ -665,12 +665,6 @@ function isSpecificRelatedTitle (title) {
 }
 
 /**
- * Return the direct related entry a release literally names, if it names one instead of
- * merely sharing a franchise head with the target.
- * @param {string} releaseTitle
- * @param {import('./types.js').GrabTarget} target
- */
-/**
  * Whether a folded line holds a folded name whose numbers stay whole: `One Piece '98` (`onepiece98`) is not in
  * `One Piece - 984` (`onepiece984`).
  * @param {string} haystack
@@ -685,6 +679,12 @@ function containsWholeNumbers (haystack, key) {
   return false
 }
 
+/**
+ * Return the direct related entry a release literally names, if it names one instead of
+ * merely sharing a franchise head with the target.
+ * @param {string} releaseTitle
+ * @param {import('./types.js').GrabTarget} target
+ */
 function namedRelatedSibling (releaseTitle, target, line = {}) {
   const related = Array.isArray(target?.relatedTitles) ? target.relatedTitles : []
   if (!related.length) return null
@@ -728,7 +728,7 @@ function releaseOnlyNamesSharedRelatedAlias (releaseTitle, target, episode = nul
   // published while the target's episode aired, one then off the air.
   const ownYear = Number(target?.year)
   const statesOwnYear = ownYear > 0 && explicitTitleYears(releaseTitle).includes(ownYear)
-  const onAir = Number.isFinite(episode) && publishedWhileAiring(target, publishedAt)
+  const onAir = Number.isFinite(episode) && publishedWhileAiring(target, publishedAt, releaseTitle)
   for (const relation of Array.isArray(target?.relatedTitles) ? target.relatedTitles : []) {
     if (Number(relation?.episodes) > 0 && Number.isFinite(episode) && episode > Number(relation.episodes) &&
         !prequelNumberingContinues(target, relation, episode, Number.isFinite(statedSeason) ? statedSeason : null) &&

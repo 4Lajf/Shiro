@@ -38,7 +38,7 @@ import { animetoshoListed, listingTrusted } from './listedTrust.js'
 // on its Anime Tosho listing alone (listedTrust.js): it is delivered only with nyaa's `exists`
 // receipt and a file list torrentSafety passes, else the attempt ends `not_trusted`. Every
 // walk recorded under v8 ran with untrusted downloads allowed, so the version is unchanged.
-export const VERIFIED_SELECTION_VERSION = 'verified-selection-v8'
+export const VERIFIED_SELECTION_VERSION = 'verified-selection-v9'
 export const MAX_DELIVERY_ATTEMPTS = 7
 
 /**
