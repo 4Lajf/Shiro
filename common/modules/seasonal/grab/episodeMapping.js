@@ -762,7 +762,7 @@ export function mediaStartAirDate (media) {
  *
  * @param {any} mappings ani.zip mappings
  * @param {number} episode the AniList (ani.zip key) episode
- * @returns {{ season: number, episode: number, sameNumberKey: number | null, sameNumberSeason: number | null, sameNumberAirDate: string | null, shift: 'special' | 'merge' | 'beyond' | 'counted' } | null}
+ * @returns {{ season: number, episode: number, sameNumberKey: number | null, sameNumberSeason: number | null, sameNumberAirDate: string | null, shift: 'special' | 'merge' | 'beyond' | 'counted' | 'drift' } | null}
  *   `season` / `episode`: the TVDB numbering of this key (season 0 for a key TVDB files as a
  *   special; for `beyond`, the number after the last key's); `sameNumberKey`: the later regular
  *   key TVDB numbers as this key's AniList number (`- 12` read by TVDB), with its TVDB season and
@@ -776,6 +776,20 @@ export function sceneNumberingFromMappings (mappings, episode) {
   const regular = Object.entries(rows).filter(([key]) => /^\d+$/.test(key))
     .map(([key, value]) => ({ key: Number(key), season: Number(value?.seasonNumber), episode: Number(value?.episodeNumber), row: value }))
   const numbered = regular.filter((r) => Number.isInteger(r.season) && r.season >= 1 && Number.isInteger(r.episode) && r.episode >= 1)
+  // A key TVDB numbers ahead of AniList within its season (segment numbering, `Robot Girls Z` keys at E1/E4/E7; a key TVDB
+  // splits into several, `Pucca` key 26 at E76) whose slot `mappedEpisodeFromMappings` drops has no TVDB number a release
+  // states for it, and its own AniList number is another key's segment: `drift`. So in a season TVDB numbers on from an
+  // earlier entry (`Spider Riders` sequel keys from E27): its own number is that entry's. Not a key TVDB runs behind in a
+  // season of its own (a double premiere lumped into one slot: streams keep AniList's numbers).
+  // Only where TVDB's numbers run forwards with the keys: numbers running backwards are no numbering at all (below).
+  const inSeason = numbered.filter((r) => r.season === Number(row?.seasonNumber)).sort((a, b) => a.key - b.key)
+  const first = inSeason.every((r, i) => !i || r.episode >= inSeason[i - 1].episode) && inSeason[0]
+  // Not where specials TVDB files in the season between them account for the lead (extras beside their episodes).
+  const between = first ? Object.entries(rows).filter(([key, value]) => !/^\d+$/.test(key) && Number(value?.seasonNumber) === first.season &&
+    Number(value?.episodeNumber) > first.episode && Number(value?.episodeNumber) < Number(row.episodeNumber)).length : 0
+  if (first && (Number(row.episodeNumber) - first.episode - between > k - first.key || first.episode > first.key) && mappedEpisodeFromMappings(mappings, k) == null) {
+    return { season: Number(row.seasonNumber), episode: Number(row.episodeNumber), sameNumberKey: null, sameNumberSeason: null, sameNumberAirDate: null, shift: 'drift' }
+  }
   // TVDB numbers that run backwards within a season, or keys sharing a number that later keys jump past
   // (`1, 2, 2, 4, 3`, keys 10-12 all at E1), are no numbering at all: they say nothing of a release's. Not where
   // TVDB's slots, an unbroken run, each bundle three or more of AniList's episodes (a week of daily shorts,

@@ -12,10 +12,10 @@ import { installmentAbsoluteRange, allowedSearchEpisodes, prequelContinuousPackM
 import { releaseEpisodeSpan, releaseSeasonSpan, seasonTokenFromReleaseTitle } from './titleNormalize.js'
 import { extrasKindFromTitles } from './baselineOrSearch.js'
 import { episodesFromFileName, wantedEpisodeFileIndexes, normalizeOrdinalSeasonLabels } from '../../anime/episodeFromName.js'
-import { extraMarkedPath, isDeliveryVideoPath as isVideoFilePath, packNumberingOffsets, pathNamesWorkKind, seasonalTargetIsExtra, torrentRootFolder, unsettledFolder, verifyBenchmarkTorrentManifest, verifySeasonalRuntimeFileMapping } from './benchmarkVerifier.js'
+import { extraMarkedPath, extraNotedPath, isDeliveryVideoPath as isVideoFilePath, packNumberingOffsets, pathNamesOwnExtraKind, seasonalTargetIsExtra, torrentRootFolder, unsettledFolder, verifyBenchmarkTorrentManifest, verifySeasonalRuntimeFileMapping } from './benchmarkVerifier.js'
 import { readCatalogReference } from './catalogReference.js'
 
-export const SEASONAL_DELIVERY_PLAN_VERSION = 'seasonal-delivery-plan-v3'
+export const SEASONAL_DELIVERY_PLAN_VERSION = 'seasonal-delivery-plan-v4'
 const TORRENTIO_FILE_HINT_SOURCE = 'torrentio'
 
 /**
@@ -223,7 +223,7 @@ function runtimeProofCalendar (target) {
       sameNumberSeason: Number.isInteger(sameSeason) && sameSeason <= 100 ? sameSeason : null,
       sameNumberAirDate: runtimeProofInstant(scene?.sameNumberAirDate),
       // An unknown shift reads as a merge, where neither numbering alone proves the episode.
-      shift: ['special', 'beyond', 'counted'].includes(scene?.shift) ? scene.shift : 'merge' }
+      shift: ['special', 'beyond', 'counted', 'drift'].includes(scene?.shift) ? scene.shift : 'merge' }
   }
   // Folded titles: letters and digits only.
   const titles = (list) => runtimeProofStrings(list, 512).filter((title) => /^[a-z0-9]{1,200}$/.test(title))
@@ -600,8 +600,16 @@ export function seasonalWantedFileSelection (names, episodes, opts = {}) {
   ).filter((index) => isVideoFilePath(names[index]))
   const root = torrentRootFolder(names)
   const below = (index) => root ? names[index].slice(root.length + 1) : names[index]
-  const preferred = opts.extrasTarget ? selected.filter((index) => pathNamesWorkKind(below(index)))
-    : opts.target ? selected.filter((index) => !extraMarkedPath(names[index], opts.target)) : selected
+  // A file noted as something beside its episode (`- 01 (Making)`, `Staff Interview`, `Bonus/`) gives way to a plain one, an
+  // extra's too: when its notes are all that read as the extra's, the plain files stating the number are its episodes,
+  // if any are; then, for an extra, one naming its own kind (`OVA/`, `Show Specials - 01`) wins.
+  const noted = (index) => opts.extrasTarget ? extraNotedPath(below(index), opts.target, opts.extrasKind) : !!opts.target && extraMarkedPath(names[index], opts.target)
+  let plain = selected.filter((index) => !noted(index))
+  if (opts.extrasTarget && !plain.length && selected.length) {
+    plain = wantedEpisodeFileIndexes(names, episodes, {}).filter((index) => isVideoFilePath(names[index]) && !noted(index))
+  }
+  if (plain.length) selected = plain
+  const preferred = opts.extrasTarget ? selected.filter((index) => pathNamesOwnExtraKind(below(index), opts.target, opts.extrasKind)) : []
   if (preferred.length) selected = preferred
   // So does a file under a folder that leaves its work open (`Bonus/`, `Shorts/`, `Show 2/` beside `Show/`).
   const settled = opts.target && !opts.extrasTarget

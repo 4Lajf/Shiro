@@ -41,6 +41,8 @@
 // - v30 drops ani.zip's `mappedEpisode`, `absoluteEpisode` and `absoluteEpisodePrior` of an entry whose TVDB slots or
 //   absolutes ani.zip gives two keys (`mappedEpisodeFromMappings`, `absoluteFromMappings`), from the frozen mapping. A
 //   prequel-chain absolute the builder now derives instead is not recovered: the snapshot does not carry the chain.
+// - v31 reads `sceneNumbering` again: a key TVDB numbers ahead of AniList in a forward season whose slot is dropped
+//   (segment numbering, a key TVDB splits) carries the `drift` shift, from the frozen mapping.
 // - `allowedEpisodes` follows from the episode facts above.
 //
 // Everything else the verifier and picker read (titles, relations, season and part hints, the
@@ -82,7 +84,7 @@ export function upgradeTargetSnapshot (snapshot, { builderVersion, aliasOwnershi
   }
   delete target.collidedAliasKeys
   target.aliasOwners = aliasOwnersFor(target.anilistId, target.rawSearchTitles || target.titles || [], aliasOwnership)
-  if (to >= 21 && from < 30) {
+  if (to >= 21 && from < 31) {
     if (typeof targetCalendarFacts !== 'function') throw new Error('target_snapshot_upgrade_calendar_missing')
     const calendar = targetCalendarFacts(media, snapshot.targetEvidence?.aniZipMapping ?? null, episode)
     target.episodeAirDate = calendar.episodeAirDate ?? null
