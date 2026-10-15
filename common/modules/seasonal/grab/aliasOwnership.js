@@ -509,7 +509,8 @@ export function yearNamesOwnLine (target, year, { season = null, episode = null 
   const own = Number(target?.seasonHint)
   const count = Math.max(...prequels.map((relation) => Number(relation.episodes) || 0))
   return (Number(season) >= 2 && Number(season) === own) ||
-    (Number(episode) > count && count > 0 && [target?.absoluteEpisode, target?.mappedEpisode].map(Number).includes(Number(episode)))
+    (Number(episode) > count && count > 0 && Number(episode) !== Number(target?.nextEpisode) &&
+      [target?.absoluteEpisode, target?.mappedEpisode].map(Number).includes(Number(episode)))
 }
 
 /**

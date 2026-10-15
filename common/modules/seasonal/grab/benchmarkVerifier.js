@@ -2537,6 +2537,10 @@ export function verifyBenchmarkCandidate (candidate, target, opts = {}) {
   let episodeEvidence = null
   if (fileEpisodes) {
     if (allowed.size && !fileEpisodes.some(episode => allowed.has(episode))) conflicts.push('wrong_episode')
+    // A run of numbers pairs AniList's keys (`S01E07-E08`, the halves of one broadcast): a slot's number
+    // (`ownMappedEpisode`, below the key) is none of them.
+    else if (!fileEpisodes.includes(Number(target?.nextEpisode)) && fileEpisodes.includes(Number(target?.mappedEpisode)) &&
+      Number(target?.mappedEpisode) < Number(target?.nextEpisode) && !fileEpisodes.includes(Number(target?.absoluteEpisode))) uncertainties.push('unproven_scene_numbering')
     else episodeEvidence = 'stated_episode_set'
   } else if (span) {
     const covers = [...allowed].some((want) => want >= span.lo && want <= span.hi)

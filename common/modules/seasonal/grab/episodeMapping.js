@@ -64,12 +64,22 @@ function driftedNumber (mappings, episode, read) {
   // Where most keys share their number (broadcast slots each holding two or more of AniList's episodes: `NEET
   // Kunoichi`), a slot's lowest key keeps step with the slots before it, not with the keys; a lone merged pair
   // (a double premiere: streams keep AniList's numbers) leaves every later key's number one behind.
-  const numbers = keys.map((key) => at(key).at(-1))
-  const sharing = numbers.filter((n, i) => numbers.some((m, j) => i !== j && m === n))
-  const steps = sharing.length * 2 >= keys.length && new Set(sharing).size >= 2
+  const steps = broadcastSlots(keys.sort((a, b) => a - b).map((key) => at(key).at(-1)))
     ? new Set(keys.filter((key) => key < episode).map((key) => at(key).at(-1))).size
     : episode - first
   return own.at(-1) - at(first).at(-1) !== steps
+}
+
+/**
+ * Whether numbers in key order count broadcast slots each holding two or more keys: most keys share their number, in two
+ * or more slots, each slot the one after the last (`1, 1, 2, 2, 3, 3`). Numbers running backwards or skipping (`1, 2, 3,
+ * 4, 2, 2`, `1, 2, 2, 2, 5`) are no such count.
+ * @param {number[]} numbers
+ */
+function broadcastSlots (numbers) {
+  const sharing = numbers.filter((n, i) => numbers.some((m, j) => i !== j && m === n))
+  return sharing.length * 2 >= numbers.length && new Set(sharing).size >= 2 &&
+    numbers.every((n, i) => !i || n - numbers[i - 1] === 0 || n - numbers[i - 1] === 1)
 }
 
 /**
@@ -1038,10 +1048,8 @@ export function ownMappedEpisode (mappings, episode, media) {
   const rows = mappings?.episodes || {}
   const season = Number(rows[episode]?.seasonNumber)
   const inSeason = Object.entries(rows).filter(([key, value]) => /^\d+$/.test(key) && Number(value?.seasonNumber) === season &&
-    Number(value?.episodeNumber) > 0).map(([key, value]) => [Number(key), Number(value.episodeNumber)])
-  const sharing = inSeason.filter(([key, n]) => inSeason.some(([other, m]) => other !== key && m === n))
-  return season >= 1 && sharing.length * 2 >= inSeason.length && new Set(sharing.map(([, n]) => n)).size >= 2 &&
-    sharing.some(([key, n]) => key > episode && n === mapped) ? mapped : null
+    Number(value?.episodeNumber) > 0).map(([key, value]) => [Number(key), Number(value.episodeNumber)]).sort((a, b) => a[0] - b[0])
+  return season >= 1 && broadcastSlots(inSeason.map(([, n]) => n)) && inSeason.some(([key, n]) => key > episode && n === mapped) ? mapped : null
 }
 
 /**
