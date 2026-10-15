@@ -2852,9 +2852,9 @@ function dropGroupTags (text, target) {
  */
 function packageWorkName (packageName, target) {
   const kept = []
-  // An episode range the package states (`Show 01 - 05 [720p]`) is its contents, not part of its name.
+  // An episode range the package states (`Show 01 - 05 [720p]`, `Show - Ep. 01 - 11`) is its contents, not part of its name.
   let text = dropGroupTags(String(packageName || '').replace(/_/g, ' '), target).replace(/\s*[[(]\s*((?:part|cour)\s*\d{1,2})\s*[)\]]/gi, ' $1')
-    .replace(/\s+\d{1,4}\s+[-~–]\s+\d{1,4}(?=$|\s*[[(]|\s+(?:END|FIN|Batch)\b)/i, ' ')
+    .replace(/(?:\s+[-–—])?(?:\s+(?:ep(?:isodes?|s)?\.?))?\s+\d{1,4}\s+[-~–]\s+\d{1,4}(?=$|\s*[[(]|\s+(?:END|FIN|Batch)\b)/i, ' ')
   for (const title of allTargetTitles(target).sort((a, b) => b.length - a.length)) {
     const words = title.match(/[\p{L}\p{N}]+/gu)
     if (!words || kept.length >= 20) continue
