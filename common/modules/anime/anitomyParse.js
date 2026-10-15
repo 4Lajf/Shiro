@@ -82,6 +82,7 @@ export async function anitomyscript (...args) {
   for (let i = 0; i < parseObjs.length; i++) {
     const obj = parseObjs[i]
     obj.anime_title ??= ''
+    preferClosingEpisodeMarker(obj, inputs[i] || obj.file_name || '')
     const seasonMatch = obj.anime_title.match(/S(\d{2})E(\d{2})|S(\d{2})|season-(\d+)/i)
     if (seasonMatch) {
       if (seasonMatch[1] && seasonMatch[2]) {
@@ -133,6 +134,40 @@ export {
   episodeFromFileName,
   wantedEpisodeFileIndexes
 } from './episodeFromName.js'
+
+/**
+ * Anitomy can take a number inside the name for the episode when an explicit episode marker
+ * closes the name after it: `Fairy Tail - 100 Years Quest - 01` (100), `Meiji Gekken - 1874 - 01`
+ * (1874), `2-5 Jigen no Ririsa - 01` (2-5), `Ranma 1-2 2024 S01E06` (1-2). The closing marker (a
+ * spaced dash and number before the tags, or `SxxEyy`) is the episode, and the name runs up to it.
+ * @param {import('anitomyscript').AnitomyResult} obj
+ * @param {string} sourceTitle
+ */
+function preferClosingEpisodeMarker (obj, sourceTitle) {
+  const raw = obj.episode_number
+  if (raw == null || raw === '') return
+  const tokens = (Array.isArray(raw) ? raw : [raw]).map((token) => String(token).trim()).filter(Boolean)
+  const file = String(sourceTitle || '').replace(/\\/g, '/').split('/').at(-1)
+  let marker = null
+  for (const m of file.matchAll(/\s[-–—]\s*0*(\d{1,4})(?:\s?v\d+)?(?=\s*(?:[[(]|$|\.[A-Za-z0-9]{2,4}$))/g)) marker = { index: m.index, episode: Number(m[1]) }
+  const sxe = /(?:^|[^A-Za-z0-9])S(\d{1,2})E(\d{1,4})(?![0-9])/i.exec(file)
+  if (!marker && sxe) marker = { index: sxe.index, episode: Number(sxe[2]), season: Number(sxe[1]) }
+  if (!marker || !tokens.length || (tokens.length === 1 && Number(tokens[0]) === marker.episode)) return
+  const head = file.slice(0, marker.index)
+  const name = head.replace(/^(?:\s*\[[^\]]*\])+/, '').trim()
+  // Every number Anitomy read sits inside the name, before the marker, and the name is more than that number.
+  // A dashed episode before an episode title (`Show - 05 - Title - 2`) is the episode, not the name's.
+  const esc = (token) => token.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+  // A number closing the name below the marker's opens a range to it (`01v2 - 02`).
+  const opensRange = tokens.length === 1 && Number(tokens[0]) < marker.episode && new RegExp(`(?:^|\\D)0*${esc(tokens[0])}(?:v\\d+)?$`).test(name)
+  if (opensRange || !tokens.every((token) => new RegExp(`(?:^|[^\\dA-Za-z])0*${esc(token.replace(/^0+(?=\d)/, ''))}(?!\\d)`).test(name)) ||
+      tokens.some((token) => new RegExp(`\\s[-–—]\\s*${esc(token)}(?:v\\d+)?\\s+[-–—]\\s+\\p{L}`, 'u').test(head) && /^\d{1,3}$/.test(token)) ||
+      !/\p{L}/u.test(name)) return
+  obj.episode_number = String(marker.episode)
+  if (marker.season && !obj.anime_season) obj.anime_season = String(marker.season)
+  obj.anime_title = name.replace(/_/g, ' ').replace(/[\s\-–—~:.]+$/, '').trim()
+  delete obj.episode_title
+}
 
 /**
  * Anitomy can treat a title number as the episode:

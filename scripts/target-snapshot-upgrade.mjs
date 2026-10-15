@@ -45,6 +45,8 @@
 //   (segment numbering, a key TVDB splits) carries the `drift` shift, from the frozen mapping.
 // - v32 keeps ani.zip's TVDB number for the lowest of the keys sharing it, and a broadcast slot's number for its lowest key
 //   (`ownMappedEpisode`), read again from the frozen mapping. An absolute v30 dropped for such a key is not recovered.
+// - v33 keys a romanized word by its short spelling and adds the rows of the target's main names (`Show` of `Show:
+//   Subtitle`): the ledger rows (`aliasOwnersFor`) are recomputed above for every upgrade.
 // - `allowedEpisodes` follows from the episode facts above.
 //
 // Everything else the verifier and picker read (titles, relations, season and part hints, the

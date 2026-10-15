@@ -5,7 +5,7 @@ import { releaseMatchesTargetTitles, unaccountedDerivativeMarker, releaseSeasonF
 import { explicitEpisodeFromTitle, isDedicatedJunkExtraTitle } from '../../anime/episodeFromName.js'
 import { extrasParentTitles, extrasKindFromTitles, releaseMatchesExtrasKind, releaseMatchesExtrasParent, targetCanUseExtrasParent } from './baselineOrSearch.js'
 import { mapEpisode, findSourceMappingTo } from './relations.js'
-import { allowedSearchEpisodes, installmentAbsoluteRange, isMultiEpisode } from './episodeMapping.js'
+import { allowedSearchEpisodes, installmentAbsoluteRange, isMultiEpisode, prologueFirstKey } from './episodeMapping.js'
 import { parseEpisodeField, episodeFieldCoversTarget, seadexAllowsMissingEpisode } from './episodeField.js'
 import { explicitTitleYears, ownerNumberingRunsOn, ownerOffAirAt, premieredAfter, prequelNumberingContinues, publishedWhileAiring, yearNamesOwnLine } from './aliasOwnership.js'
 
@@ -670,6 +670,21 @@ function isSpecificRelatedTitle (title) {
  * @param {string} releaseTitle
  * @param {import('./types.js').GrabTarget} target
  */
+/**
+ * Whether a folded line holds a folded name whose numbers stay whole: `One Piece '98` (`onepiece98`) is not in
+ * `One Piece - 984` (`onepiece984`).
+ * @param {string} haystack
+ * @param {string} key
+ */
+function containsWholeNumbers (haystack, key) {
+  for (let at = haystack.indexOf(key); at >= 0; at = haystack.indexOf(key, at + 1)) {
+    if (/\d$/.test(key) && /\d/.test(haystack[at + key.length] || '')) continue
+    if (/^\d/.test(key) && /\d/.test(haystack[at - 1] || '')) continue
+    return true
+  }
+  return false
+}
+
 function namedRelatedSibling (releaseTitle, target, line = {}) {
   const related = Array.isArray(target?.relatedTitles) ? target.relatedTitles : []
   if (!related.length) return null
@@ -687,7 +702,7 @@ function namedRelatedSibling (releaseTitle, target, line = {}) {
       if (targetKeys.some((targetKey) => targetKey.includes(key))) continue
       // A prequel's title by its year (`Show (2023)`) on a line that places the target is the line's name.
       if (relation.relationType === 'PREQUEL' && explicitTitleYears(title).some((year) => yearNamesOwnLine(target, year, line))) continue
-      if (releaseKey.includes(key)) return relation
+      if (containsWholeNumbers(releaseKey, key)) return relation
     }
   }
   return null
@@ -1885,6 +1900,11 @@ async function resolveReleaseToTargetUncached (parsed, target, opts = {}) {
   const seasonEp = Number(target.nextEpisode)
   const allowed = allowedSearchEpisodes(target)
   let epField = parseEpisodeField(parsed.episodeNumber)
+  // `Show - 00` names a first key TVDB files as a special before its S01E01: the prologue a group numbers 0.
+  if (epField.single === 0 && prologueFirstKey(target)) {
+    if (opts.trace) opts.trace.episodeVia = 'prologue_zero'
+    return { ok: true, episode: 1 }
+  }
 
   // The "episode" is the show's own name. Numbered film series ("Break Blade 5") end in a
   // digit that anitomy reports as the episode, so the correct release resolves to episode 5

@@ -31,7 +31,7 @@
 //   node --experimental-default-type=module common/modules/seasonal/grab/aliasOwnership.selftest.mjs
 import assert from 'node:assert/strict'
 import fs from 'node:fs'
-import { aliasOwnershipIndex, aliasOwnersFor, canonicalTitle, claimKeys, competingOwners, latinProjection, listAliasOwnershipIndex, ownerNumberingRunsOn, ownershipKey, ownershipReadings, prequelNumberingContinues, releaseTitlePrefix, workOwnershipKeys } from './aliasOwnership.js'
+import { aliasOwnershipIndex, aliasOwnersFor, canonicalTitle, claimKeys, competingOwners, latinProjection, listAliasOwnershipIndex, mainTitle, ownerNumberingRunsOn, ownershipKey, ownershipReadings, prequelNumberingContinues, releaseTitlePrefix, workOwnershipKeys } from './aliasOwnership.js'
 import { verifyBenchmarkCandidate, verifyBenchmarkTorrentManifest } from './benchmarkVerifier.js'
 import { normalizeSeasonalRuntimeProof, seasonalManifestDeliverySelection, seasonalRuntimeProofForCandidate } from './deliveryPlan.js'
 
@@ -768,7 +768,7 @@ const line = (title, target = tv) => verifyBenchmarkCandidate({ title, infoHash:
 {
   // Ownership is the work's across all its spellings: the season-2 work spelled `Hoozuki Saga 2`
   // also answers to the bare `Hozuki Saga`, so it owns `Hozuki Saga S2`.
-  assert.deepEqual([...workOwnershipKeys(['Hoozuki Saga 2', 'Hozuki Saga']).keys()].sort(), ['hoozukisaga2|1|1', 'hoozukisaga|2|1', 'hozukisaga|1|1', 'hozukisaga|2|1'])
+  assert.deepEqual([...workOwnershipKeys(['Hoozuki Saga 2', 'Hozuki Saga']).keys()].sort(), ['hozukisaga2|1|1', 'hozukisaga|1|1', 'hozukisaga|2|1'], 'both romanizations fold to one key')
   const seasonTwo = { id: 131, relationType: 'PREQUEL', format: 'TV', episodes: 13, year: 2017, titles: ['Hoozuki Saga 2', 'Hozuki Saga'] }
   const partTwo = { ...tv, anilistId: 132, seasonHint: 2, partHint: 2, nextEpisode: 1, episodes: 13, year: 2018,
     rawSearchTitles: ['Hoozuki Saga 2: Part II', 'Hozuki Saga'], titles: ['Hoozuki Saga 2: Part II', 'Hozuki Saga'], relatedTitles: [seasonTwo] }
@@ -1073,6 +1073,33 @@ const line = (title, target = tv) => verifyBenchmarkCandidate({ title, infoHash:
     rawSearchTitles: ['Example Saga (2022) 2nd Season', 'Example Saga (2022)'], titles: ['Example Saga (2022) 2nd Season', 'Example Saga (2022)'],
     relatedTitles: [{ id: 196, relationType: 'PREQUEL', format: 'TV', episodes: 23, year: 2022, titles: ['Example Saga (2022)', 'Example Saga (2022) Seasons 1 & 2'] }] }
   assert.ok(!line('[Erai-raws] Example Saga (2022) 2nd Season - 01 [720p].mkv', second).uncertainties.includes('unproven_alias_ownership'))
+}
+
+// Round 16 fix pass 3: romanized spellings fold to one key; a title's main name; the line's own cut.
+{
+  assert.equal(canonicalTitle('Mouretsu Pirates').base, canonicalTitle('Moretsu Pirates').base)
+  assert.equal(canonicalTitle('Koi wo Suru').base, canonicalTitle('Koi o Suru').base)
+  assert.equal(canonicalTitle('Hakuouki').base, canonicalTitle('Hakuoki').base)
+  assert.notEqual(canonicalTitle('Hakuoki').base, canonicalTitle('Hakaoki').base)
+  assert.equal(canonicalTitle('Show II').season, 2, 'roman numerals keep reading as seasons')
+  assert.equal(mainTitle('Cross Ange: Tenshi to Ryuu no Rondo'), 'Cross Ange')
+  assert.equal(mainTitle('Example Saga: Long Subtitle II'), 'Example Saga Season 2')
+  assert.equal(mainTitle('Re:Zero kara Hajimeru Isekai Seikatsu'), null)
+  assert.equal(mainTitle('Example Saga'), null)
+  assert.equal(releaseTitlePrefix('[Grp] Fairy Saga - 100 Years Quest - 01 (1080p).mkv'), 'Fairy Saga - 100 Years Quest')
+  assert.equal(releaseTitlePrefix('[Grp] Meiji Saga - 1874 - 01 [1080p].mkv'), 'Meiji Saga - 1874')
+  assert.equal(releaseTitlePrefix('[Grp] Example Saga - 05 - Episode Title - 2 [1080p].mkv'), 'Example Saga')
+  assert.equal(releaseTitlePrefix('[Grp] Example Saga - S01E19v2 (WEB 1080p).mkv'), 'Example Saga')
+  // The ledger rows of a target's main names are its owners too.
+  const index = aliasOwnershipIndex([{ id: 1, title: { romaji: 'Cross Saga: Long Subtitle' } }, { id: 2, title: { romaji: 'Cross Saga' }, episodes: 12, format: 'TV' }])
+  assert.deepEqual(aliasOwnersFor(1, ['Cross Saga: Long Subtitle'], index).map((row) => row.id), [2])
+}
+// A prequel's numbering carried on is not the reading of a release published while the target's episode of that number aired.
+{
+  const second = { ...tv, anilistId: 197, seasonHint: 2, nextEpisode: 1420, episodes: null, year: 1995, episodeAirDate: '2024-01-20T15:00:00.000Z',
+    relatedTitles: [{ id: 198, relationType: 'PREQUEL', format: 'TV', episodes: 142, year: 1990, titles: ['Example Saga'] }] }
+  assert.deepEqual(competingOwners(second, 'examplesaga|1|1', { episode: 1420, publishedAt: Date.parse('2024-01-22T00:00:00Z'), weekly: true }), [])
+  assert.deepEqual(competingOwners(second, 'examplesaga|1|1', { episode: 1420, publishedAt: Date.parse('2026-01-22T00:00:00Z'), weekly: true }), [198])
 }
 
 console.log('alias ownership selftests passed: canonical names, line prefix, ledger, owners, verifier rules, manifests, one-video selection, review rounds 1-5 and 9, restored bracket-file identity negatives')

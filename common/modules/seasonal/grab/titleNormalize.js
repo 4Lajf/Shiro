@@ -2289,6 +2289,8 @@ export function releaseEpisodeSpan (title, ownTitles = []) {
     // (A CJK counter glued on, `01-12話`, is the range's own episode word, and `1-4of4` states
     // the range's total.)
     if (/^[A-Za-z]/.test(tail) && !/^of\s*\d/i.test(tail)) continue
+    // Nor is a pair opening the name before its words (`2-5 Jigen no Ririsa - 01`): the name's own numbers.
+    if (!t.slice(0, m.index).replace(/^(?:\s*\[[^\]]*\])+/, '').trim() && /^\s+[A-Za-z]/.test(tail)) continue
     if (!best || hi - lo > best.hi - best.lo) best = { lo, hi }
   }
   return best

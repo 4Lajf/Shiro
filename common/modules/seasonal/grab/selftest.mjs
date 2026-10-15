@@ -11272,15 +11272,15 @@ await okAsync('the oversize health override: reviewers\' repro pools take the pl
   // pack shapes the stated-episode key cannot pair, and `S01E04v2`, whose version no
   // detector reads (there the plain order takes the v1 only when it is no larger).
   // Only rows the listing verifier proves enter the oversized tier: a spanless batch stays
-  // out, so where neither copy is proven the result is the strict refusal, and where only the
-  // v1 is proven (`S01E04v2`, whose version no reader takes) the v1 is the one release the
-  // tier holds. An unknown bracket (`v2 fixed ep04 subs`) names no work, so that v2 is proven.
+  // out, so where neither copy is proven the result is the strict refusal. `S01E04v2` is proven
+  // (the name ends at its episode token, version and all), so the plain order decides that pair.
+  // An unknown bracket (`v2 fixed ep04 subs`) names no work, so that v2 is proven.
   const pairs = [
     ['[Grp] Some Show (01-12) [1080p]', '[Grp] Some Show (01-12) v2 [1080p]', 12, ['v2', 'v2', 'v2']],
     ['[Grp] Some Show [1080p] [Batch]', '[Grp] Some Show [1080p] [Batch] [v2]', 12, [null, null, null]],
     ['[Grp] Some Show (01-12) [1080p]', '[Grp] Some Show (01-12) [1080p] (v2 fixed ep04 subs)', 12, ['v2', 'v2', 'v2']],
     ['[Grp] Some Show S01 [1080p][Batch]', '[Grp] Some Show S01 [1080p][Batch][Fixed v2]', 12, [null, null, null]],
-    ['[Grp] Some Show S01E04 [1080p]', '[Grp] Some Show S01E04v2 [1080p]', 1, ['v1', 'v1', 'v1']]
+    ['[Grp] Some Show S01E04 [1080p]', '[Grp] Some Show S01E04v2 [1080p]', 1, ['v1', 'v2', 'v2']]
   ]
   for (const [v1Title, v2Title, eps, wants] of pairs) {
     const sizes = [[2000, 2000, 25], [2100, 2000, 25], [1900, 1600, 8]]
@@ -11343,12 +11343,12 @@ await okAsync('the oversize health override: round-2 review pools keep the plain
   // A release with no parsed group (bracketless, or scene `…-GRP`) cannot be shown to be
   // another group's release: its older, healthier copy never replaces the v2 / REPACK /
   // PROPER the order put first.
-  // Only listing-verified rows enter the oversized tier: `S01E04v2` (a version no reader
-  // takes) stays out, so that pair ends in the one proven copy; `S01` is the season of a
-  // series with no prequel, and `REPACK` / `PROPER` name no work.
+  // Only listing-verified rows enter the oversized tier: `S01E04v2` is proven (its name ends at
+  // the episode token, version and all); `S01` is the season of a series with no prequel, and
+  // `REPACK` / `PROPER` name no work.
   for (const [v1Title, v2Title, want] of [
     ['Some Show - 04 [1080p]', 'Some Show - 04v2 [1080p]', 'v2'],
-    ['Some Show S01E04 1080p WEB-DL', 'Some Show S01E04v2 1080p WEB-DL', 'v1'],
+    ['Some Show S01E04 1080p WEB-DL', 'Some Show S01E04v2 1080p WEB-DL', 'v2'],
     ['Some.Show.S01E04.1080p.WEB.H264-GRP', 'Some.Show.S01E04.REPACK.1080p.WEB.H264-GRP', 'v2'],
     ['Some.Show.S01E04.1080p.WEB.H264-GRP', 'Some.Show.S01E04.PROPER.1080p.WEB.H264-GRP', 'v2'],
     ['[Grp] Some Show - 04 [1080p]', '[Grp] Some Show - 04 [1080p] REPACK', 'v2']
@@ -16484,6 +16484,27 @@ await okAsync('a continued-numbering reading loses to the same line restarting a
   // A prequel that is the previous season (no shared season) keeps the rule.
   assert.equal(numberingContradictedRows(absolute, { nextEpisode: 1, absoluteEpisode: 14, seasonHint: 2, titles: ['Hataraku Maou-sama!!'],
     relatedTitles: [{ relationType: 'PREQUEL', titles: ['Hataraku Maou-sama!', 'The Devil is a Part-Timer!'] }] }).size, 1)
+})
+
+await okAsync('a number inside the name is not the episode when an episode marker closes the name', async () => {
+  for (const [title, episode, name] of [
+    ['[SubsPlease] Fairy Saga - 100 Years Quest - 01 (1080p) [1107F3A9].mkv', '1', 'Fairy Saga 100 Years Quest'],
+    ['[Erai-raws] Meiji Saga - 1874 - 06 [1080p][Multiple Subtitle]', '6', 'Meiji Saga 1874'],
+    ['[Erai-raws] 2-5 Jigen no Saga - 13 [1080p] [ENG]', '13', '2-5 Jigen no Saga'],
+    ['[ToonsHub] Ranma 1-2 2024 S01E06 1080p NF WEB-DL AAC2.0', '6', 'Ranma 1-2']
+  ]) {
+    const parsed = await parseReleaseTitle(title)
+    assert.equal(String(parsed.episodeNumber), episode, title)
+    assert.equal(parsed.animeTitle, name, title)
+  }
+  // A dashed episode before an episode title keeps its number.
+  assert.equal(String((await parseReleaseTitle('[Grp] Example Saga - 05 - Title Part - 2 [1080p].mkv')).episodeNumber), '05')
+  // A target whose first key is a prologue TVDB files before its S01E01 resolves `- 00`.
+  const prologue = tgt({ nextEpisode: 1, latestAired: 12, titles: ['Example Saga'],
+    sceneNumbering: { season: 0, episode: 1, sameNumberKey: 2, sameNumberSeason: 1, sameNumberAirDate: null, shift: 'special' } })
+  const zero = '[HorribleSubs] Example Saga - 00 [480p].mkv'
+  assert.equal((await resolveReleaseToTarget(await parseReleaseTitle(zero), prologue, { releaseTitle: zero })).ok, true)
+  assert.equal((await resolveReleaseToTarget(await parseReleaseTitle(zero), tgt({ nextEpisode: 1, latestAired: 12, titles: ['Example Saga'] }), { releaseTitle: zero })).ok, false)
 })
 
 console.log(`\n${passed} assertions passed`)

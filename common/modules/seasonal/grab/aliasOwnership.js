@@ -45,6 +45,17 @@ const fold = (s) => greekNames(String(s || '').normalize('NFKD').replace(/[̀-ͯ
 // Letters of every script: a Cyrillic or Greek title is a name, not the digits left over when
 // its letters are dropped (`Name 2` in Cyrillic must not read as the bare key `2`).
 const words = (s) => fold(s).replace(/[^\p{L}\p{N}\p{M}]+/gu, ' ').trim()
+// One romanized name is spelled with and without its long vowels and with either spelling of
+// the object particle: `Mouretsu` / `Moretsu`, `Hakuouki` / `Hakuoki`, `Koi wo Suru` / `Koi o
+// Suru`. A word reads as its short spelling, so every spelling of a name answers to one key (on
+// the 12k-work library this joins only works that already share a name, such as `Saiyuuki` and
+// `Gensou Maden Saiyuki`).
+const romajiSpelling = (word) => {
+  if (word === 'wo') return 'o'
+  let out = word
+  for (let prev = ''; prev !== out;) { prev = out; out = out.replace(/o[ou]/g, 'o').replace(/uu/g, 'u') }
+  return out
+}
 // Trailing qualifiers a title or a release headline may carry after its punctuation run:
 // `Show!! (TV)`, `Show!! (2021)`, `Show!! [BD]`.
 const TRAILING_QUALIFIERS = /(?:\s*(?:\([^()]*\)|\[[^\]]*\]|（[^（）]*）))+\s*$/
@@ -113,7 +124,7 @@ function canonicalReading (title) {
   take(/ s(\d{1,2}) /, (m) => { season = Number(m[1]) })
   take(/ (?:part|cour) (\d{1,2}|ii|iii|iv|v|vi) /, (m) => { part = Number(m[1]) || ROMAN[m[1]] })
   take(/ (\d)(?:st|nd|rd|th) (?:part|cour) /, (m) => { part = Number(m[1]) })
-  const tokens = w.trim().split(' ').filter(Boolean)
+  const tokens = w.trim().split(' ').filter(Boolean).map(romajiSpelling)
   let numeral = null
   if (season == null && tokens.length > 1) {
     const last = tokens.at(-1)
@@ -138,6 +149,28 @@ const numeralReadings = (c) => c.numeral && c.base ? [c, { ...c, base: c.base + 
  */
 export function ownershipReadings (title) {
   return numeralReadings(canonicalTitle(title))
+}
+
+/**
+ * A title's main name: the words before its subtitle colon (`Cross Ange: Tenshi to Ryuu no Rondo`
+ * is `Cross Ange`), spelled with the season and part the whole title states (`Show: Long Subtitle
+ * II` is `Show Season 2`). Releases name a long title so. Null when the title has no subtitle or
+ * its head is no name of its own (`Re:Zero`, a bare format word).
+ *
+ * @param {string} title
+ * @returns {string | null}
+ */
+export function mainTitle (title) {
+  const text = String(title || '').trim()
+  const m = /^(.*?\p{L}.*?)\s*[:：]\s+(?=\S)/u.exec(text)
+  if (!m) return null
+  const head = m[1].trim()
+  const whole = canonicalTitle(text)
+  const own = canonicalTitle(head)
+  if (own.base.length < 4 || own.base === whole.base) return null
+  const season = own.season ?? whole.season
+  const part = own.part ?? whole.part
+  return `${head}${own.season == null && season > 1 ? ` Season ${season}` : ''}${own.part == null && part > 1 ? ` Part ${part}` : ''}`
 }
 
 /**
@@ -247,7 +280,9 @@ const spelling = (c) => `${c.run}${c.formatted ? 'f' : ''}`
 const VIDEO_EXTENSION = /\.(?:mkv|mp4|m4v|avi|mov|webm|m2ts|mts|ts|wmv|ogv|ogm)$/i
 // Where a release line's work name ends: an episode or season marker, a bracket, or a
 // resolution / source tag. A bare number does not end it (`Mobile Suit Gundam 0083`).
-const TITLE_END = /\s[-–—~]\s*\d|\bS\d{1,2}(?:E\d{1,4})?\b|\b(?:EP?|Episode|Ep\.)\s*\d|\s#\d|\s[[(（【]|\b\d{3,4}p\b|\b(?:BD|BDRip|Blu-?ray|WEB(?:-?DL|-?Rip)?|DVD(?:Rip)?|HDTV)\b/i
+// A dashed number the name's own words run on from to a later dashed number is the name's (`Fairy Tail - 100 Years
+// Quest - 01`), and so is a four-digit one right before it (`Meiji Gekken - 1874 - 01`).
+const TITLE_END = /\s[-–—~]\s*\d(?!\d*\s+[A-Za-z][^[(]*?\s[-–—~]\s*\d)(?!\d{3}\s+[-–—~]\s*\d)|\bS\d{1,2}(?:E\d{1,4}(?:v\d)?)?\b|\b(?:EP?|Episode|Ep\.)\s*\d|\s#\d|\s[[(（【]|\b\d{3,4}p\b|\b(?:BD|BDRip|Blu-?ray|WEB(?:-?DL|-?Rip)?|DVD(?:Rip)?|HDTV)\b/i
 
 /**
  * The work name a release line leads with, the way a release parser reads it: leading group
@@ -424,7 +459,8 @@ export function aliasOwnersFor (selfId, titles, index) {
   if (!index?.size) return []
   // A mixed-script title answers to its Latin projection too: the identity fold matches a
   // line by it, so the works owning that projected name compete for the line as well.
-  const bases = new Set((titles || []).flatMap((title) => [title, latinProjection(title)])
+  // So does its main name (`mainTitle`), which the verifier reads as a name of the target.
+  const bases = new Set((titles || []).flatMap((title) => [title, latinProjection(title), mainTitle(title)])
     .filter(Boolean).flatMap((title) => ownershipReadings(title).map((c) => c.base)).filter(Boolean))
   const out = []
   for (const [key, owners] of index) {
@@ -652,6 +688,9 @@ export function competingOwners (target, key, { episode = null, lastEpisode = nu
     if (later.has(Number(id))) continue
     const n = Number(owner.episodes) || null
     const seriesIndex = installmentIndex && SERIAL.has(String(owner.format || '').toUpperCase())
+    // A prequel's numbering carried on reads the number as an earlier key of the target, long aired by the week
+    // the target's own episode of that number went out: a release published then is that episode.
+    if (n && Number.isFinite(episode) && episode > n && owner.continues && onAir) continue
     if (n && Number.isFinite(episode) && episode > n && !owner.continues && !seriesIndex &&
         !ownerNumberingRunsOn(target, owner, episode)) continue
     // A range ending past the owner's count is no range of its: a one-episode OVA holds no
