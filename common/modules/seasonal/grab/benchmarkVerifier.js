@@ -1771,7 +1771,10 @@ const CJK_CHAR = /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script
  * special's), the Latin title only its franchise's. The target's own native titles spelled there are its name.
  */
 function unownedNativeQualifier (line, target) {
-  const name = releaseTitlePrefix(line)
+  // The whole name before the episode label, past a season token too (`Show S1 <native> - 01`).
+  const base = String(line || '').replace(/\\/g, '/').split('/').at(-1).replace(/_/g, ' ').replace(/^(?:\s*(?:\[[^\]]*\]|【[^】]*】))+/, '')
+  const cut = /\s[-–—~]\s*\d|\s(?:S\d{1,2}E\d|EP?\s*\d)/i.exec(base)
+  const name = cut ? base.slice(0, cut.index) : releaseTitlePrefix(line)
   if (!/\p{Script=Latin}{2}/u.test(name) || !(name.match(CJK_CHAR)?.length >= 2)) return false
   const fold = (text) => String(text || '').normalize('NFKC').toLowerCase().replace(/[^\p{L}\p{N}]+/gu, '')
   let rest = fold(name)
@@ -2733,8 +2736,9 @@ function folderStanding (segment, target, withBase = false) {
   if (cache.has(segment)) return withBase ? cache.get(segment) : cache.get(segment).standing
   // A leading group tag, a scene name's closing group (`Show.S01.1080p.x265-GROUP`), the package's order (`1. Show/`,
   // `2. Show 2/`) or copy brackets (`(Unofficial Batch)`) name nothing.
-  const name = folderWorkName(dropGroupTags(normalizeSeasonOrdinals(segment), target).replace(/^\s*\d{1,2}[.)]\s+/, '')
+  const named = folderWorkName(dropGroupTags(normalizeSeasonOrdinals(segment), target).replace(/^\s*\d{1,2}[.)]\s+/, '')
     .replace(/^([^\s]+\.[^\s]+)-[A-Za-z0-9]+$/, '$1'), target)
+  const name = named
     .replace(/\s*[[(]([^\])]*)[\])]/g, (all, inner) => isTechnicalBracketContent(inner, target) ? ' ' : all).trim()
   const format = String(target?.format || '').toUpperCase()
   // An extra's or a film's own kind of folder (`OVA/`, `Specials/`, `Extras/`, `Movies/`) holds it.
@@ -2773,7 +2777,9 @@ function folderStanding (segment, target, withBase = false) {
     !titles.some((title) => { const t = canonicalAlias(title); return t.base === n.base && t.season === n.season && t.part === n.part })
   // A folder listing a package's contents (`R2 + R1/`, `S1 & S2/`) leaves them to its files, unless every member it counts
   // or kinds is another installment or another kind of work (`Show 2+OVA/` beside the first season, `Show 2&3/`).
-  const members = /[+&]/.test(maskLiteralTargetTitles(name, target)) && listingMembers(maskLiteralTargetTitles(name, target), target)
+  // (Read before encode brackets go: a title's own year bracket is part of its literal name.)
+  const listing = maskLiteralTargetTitles(named, target)
+  const members = /[+&]/.test(listing) && listingMembers(listing, target)
   const listed = members && members.some((member) => member === 'own' || member === 'open') ? 'neutral' : members ? 'other' : null
   const standing = relatedName || counted || listed === 'other' ? 'other'
     : ownSeason || (titleEvidence(name, target) && (copyOnly || words.every((word) => own.has(word) || GENERIC_TITLE_WORDS.has(word)))) ? 'own'
@@ -2791,7 +2797,7 @@ function folderStanding (segment, target, withBase = false) {
 function listingMembers (masked, target) {
   const ownKind = targetIsExtra(target) ? OWN_KIND_MARKER[String(target?.format || '').toUpperCase()] : null
   return masked.split(/[+&]/).map((member) => {
-    const text = member.replace(/[([]\s*(?:19|20)\d{2}\s*[)\]]/g, ' ').replace(/[\s_.\-–—]+/g, ' ').trim()
+    const text = member.replace(/[([]\s*(?:19|20)\d{2}\s*[)\]]/g, ' ').replace(/[^\p{L}\p{N}]+/gu, ' ').trim()
     if (!text) return 'own'
     const count = /^(?:s|seasons?\s*|part\s*|cour\s*)?0*([1-9]\d?)(?:st|nd|rd|th)?(?:\s*seasons?)?$/i.exec(text)
     const numeral = /^(ii|iii|iv|v|vi)$/i.exec(text)
