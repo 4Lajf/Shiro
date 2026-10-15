@@ -1162,6 +1162,14 @@ assert.equal(listing('[Grp] Example Saga - 03 (BD 720p).mkv', tv).verdict, 'veri
   assert.notEqual(listing('[Grp] Example Saga - 03 [1080p].mkv', later).verdict, 'verified', 'a sequel bare main name is the first season')
   assert.equal(listing('[Grp] Example Saga S2 - 03 [1080p].mkv', later).verdict, 'verified', 'its own season of the main name')
 }
+// A film's subtitle is its name, so its head is no main name of its own; nor is a related work's subtitle an episode title.
+{
+  const film = { ...tv, format: 'MOVIE', nextEpisode: 1, episodes: 1, rawSearchTitles: ['Example Saga: Harmony'], titles: ['Example Saga: Harmony'] }
+  assert.notEqual(listing('Example.Saga.1080p.BluRay.x264-GRP.mkv', film).verdict, 'verified')
+  const parade = { ...tv, nextEpisode: 2, episodes: 25, relatedTitles: [{ id: 73, relationType: 'SIDE_STORY', format: 'MOVIE', episodes: 1, year: 2015, titles: ['Example Saga: The Enchanted Parade'] }] }
+  assert.notEqual(listing('[Grp] Example Saga 2 - The Enchanted Parade [BD 1080p].mkv', parade).verdict, 'verified', 'the second film')
+  assert.equal(listing('[Grp] Example Saga 02 - A New Day [BD 1080p].mkv', parade).verdict, 'verified')
+}
 // Two names of the target one after the other; a number closing the name before an episode title; a spaced version.
 {
   const bilingual = { ...tv, rawSearchTitles: ['Shinsekai Saga', 'From the New Saga'], titles: ['Shinsekai Saga', 'From the New Saga'] }

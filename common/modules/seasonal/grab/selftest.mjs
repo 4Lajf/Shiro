@@ -16497,6 +16497,8 @@ await okAsync('a number inside the name is not the episode when an episode marke
     assert.equal(String(parsed.episodeNumber), episode, title)
     assert.equal(parsed.animeTitle, name, title)
   }
+  // A season span in the name is the package's (`Seasons 1-2 S2 - 05`): left to the span rules.
+  assert.notEqual(String((await parseReleaseTitle('[Grp] Example Saga Seasons 1-2 S2 - 05 [1080p]')).episodeNumber), '5')
   // A dashed episode before an episode title keeps its number.
   assert.equal(String((await parseReleaseTitle('[Grp] Example Saga - 05 - Title Part - 2 [1080p].mkv')).episodeNumber), '05')
   // A target whose first key is a prologue TVDB files before its S01E01 resolves `- 00`.

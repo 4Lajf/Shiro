@@ -1086,6 +1086,7 @@ const line = (title, target = tv) => verifyBenchmarkCandidate({ title, infoHash:
   assert.equal(mainTitle('Example Saga: Long Subtitle II'), 'Example Saga Season 2')
   assert.equal(mainTitle('Re:Zero kara Hajimeru Isekai Seikatsu'), null)
   assert.equal(mainTitle('Example Saga'), null)
+  assert.equal(mainTitle('Example Saga Crystal: Seasons 1-2'), null, 'a season span names a package')
   assert.equal(releaseTitlePrefix('[Grp] Fairy Saga - 100 Years Quest - 01 (1080p).mkv'), 'Fairy Saga - 100 Years Quest')
   assert.equal(releaseTitlePrefix('[Grp] Meiji Saga - 1874 - 01 [1080p].mkv'), 'Meiji Saga - 1874')
   assert.equal(releaseTitlePrefix('[Grp] Example Saga - 05 - Episode Title - 2 [1080p].mkv'), 'Example Saga')

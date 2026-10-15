@@ -163,7 +163,8 @@ export function ownershipReadings (title) {
 export function mainTitle (title) {
   const text = String(title || '').trim()
   const m = /^(.*?\p{L}.*?)\s*[:：]\s+(?=\S)/u.exec(text)
-  if (!m) return null
+  // A title spanning seasons (`Show: Seasons 1-2`) names a package of them, not one installment's main name.
+  if (!m || SEASON_SPAN.test(text)) return null
   const head = m[1].trim()
   const whole = canonicalTitle(text)
   const own = canonicalTitle(head)

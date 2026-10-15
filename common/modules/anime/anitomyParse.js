@@ -155,6 +155,8 @@ function preferClosingEpisodeMarker (obj, sourceTitle) {
   if (!marker || !tokens.length || (tokens.length === 1 && Number(tokens[0]) === marker.episode)) return
   const head = file.slice(0, marker.index)
   const name = head.replace(/^(?:\s*\[[^\]]*\])+/, '').trim()
+  // A season span in the name (`Seasons 1-2`, `S1-S2`) is a package's: its numbers are the span's, not the name's.
+  if (/\bseasons?\s*\d+\s*(?:[-~&+]|to|and)\s*\d+|\bS\d{1,2}\s*[-~&+]\s*S?\d{1,2}\b/i.test(name)) return
   // Every number Anitomy read sits inside the name, before the marker, and the name is more than that number.
   // A dashed episode before an episode title (`Show - 05 - Title - 2`) is the episode, not the name's.
   const esc = (token) => token.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')

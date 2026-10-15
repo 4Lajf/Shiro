@@ -266,7 +266,9 @@ const catalogAliases = (target) => targetAliases(target).filter((alias) => !alia
  */
 const ownMainTitleCache = new WeakMap()
 function ownMainTitles (target) {
-  if (!target || typeof target !== 'object') return []
+  // A film's or a one-episode extra's subtitle is its name (`Project Itoh: Harmony`): the head is a franchise's.
+  if (!target || typeof target !== 'object' || !['TV', 'TV_SHORT', 'ONA'].includes(String(target.format || '').toUpperCase()) ||
+      !(Number(target.episodes) > 1 || target.episodes == null)) return []
   let names = ownMainTitleCache.get(target)
   if (names) return names
   const related = new Set((target.relatedTitles || []).flatMap((relation) => {
@@ -1070,10 +1072,13 @@ function bareNumberClaim (title, target) {
   if (dated && target && titleEvidence(dated[1], target)) return { title: dated[1], episode: Number(dated[2]) }
   // `Show 28 SUB - Episode Title (480p)`: a number closing a complete target name, then the episode's own title (no
   // number of its own) after a dash. A number the target's count cannot hold is no episode of it (`Gundam 0083 - ...`).
-  const titled = /^(.*\S)\s+0*(\d{1,4})(?:\s?v\d+)?(?:\s+(?:SUB|DUB|RAW))?\s+[-–—]\s+(?=\p{L})(?!.*[-–—]\s*\d)/iu.exec(line)
+  const titled = /^(.*\S)\s+0*(\d{1,4})(?:\s?v\d+)?(?:\s+(?:SUB|DUB|RAW))?\s+[-–—]\s+(?=\p{L})(?!.*[-–—]\s*\d)(.*)$/iu.exec(line)
   const count = Number(target?.episodes)
   // The name runs up to the number: no dashed number and no listing (`Show - 20 & 21 - Batch`) before it.
-  if (titled && target && !/\s[-–—~]\s*\d|[&+,~]$/.test(titled[1]) && Number(titled[2]) > 0 && (!(count > 0) || Number(titled[2]) <= count) && titleEvidence(titled[1], target)) {
+  // Nor a related work's subtitle after it (`Show 2 - The Enchanted Parade` is the second film).
+  const rest = foldAlnum(String(titled?.[3] || '').replace(/[[(].*$/, ''))
+  const relatedSubtitle = rest.length >= 6 && (target?.relatedTitles || []).some((relation) => (relation.titles || []).some((title) => foldAlnum(title).includes(rest)))
+  if (titled && target && !relatedSubtitle && !/\s[-–—~]\s*\d|[&+,~]$/.test(titled[1]) && Number(titled[2]) > 0 && (!(count > 0) || Number(titled[2]) <= count) && titleEvidence(titled[1], target)) {
     return { title: titled[1], episode: Number(titled[2]) }
   }
   const match = /^(.*\S)\s+0*(\d{1,4})(?:\s?v\d+)?$/i.exec(headline)
