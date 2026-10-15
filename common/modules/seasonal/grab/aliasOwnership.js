@@ -462,6 +462,101 @@ export function ownerNumberingRunsOn (target, owner, number) {
 }
 
 /**
+ * The production years a line states (`Show (2014)`, `Show [2014]`, `Show 2014 S02E03`), in
+ * order; pixel dimensions (`1920x2010`) are not years.
+ * @param {string} releaseTitle
+ * @returns {number[]}
+ */
+export function explicitTitleYears (releaseTitle) {
+  const title = String(releaseTitle || '')
+  const years = []
+  const seen = new Set()
+  for (const match of title.matchAll(/(?:^|[^\d])((?:19|20)\d{2})(?!\d)/g)) {
+    const year = Number(match[1])
+    const yearStart = Number(match.index) + match[0].lastIndexOf(match[1])
+    const before = title.slice(Math.max(0, yearStart - 12), yearStart)
+    const after = title.slice(yearStart + match[1].length, yearStart + match[1].length + 12)
+    // Pixel dimensions are technical metadata, not production years. Cover both
+    // `1920x1080` and portrait/reversed `1080x1920`, including spaced/multiplication forms.
+    if (/^\s*[x×]\s*\d{3,4}(?!\d)/i.test(after) || /\d{3,4}\s*[x×]\s*$/i.test(before)) continue
+    if (!seen.has(year)) {
+      seen.add(year)
+      years.push(year)
+    }
+  }
+  return years
+}
+
+/**
+ * Whether a year the line states names the target's own franchise line: the premiere year of its first installment
+ * of the name, at or up to two years before a direct serial prequel's (`Fruits Basket (2019) S3` for the 2021 final season,
+ * `Rurouni Kenshin (2023) - 28` for the 2024 cour), on a line that places the target by its own later season or by
+ * its continuous number past the prequel's count. Not a year an alternative or unrelated work of the franchise
+ * premiered in (a remake's).
+ * @param {any} target `year`, `seasonHint`, `absoluteEpisode`, `mappedEpisode`, `relatedTitles`
+ * @param {number} year
+ * @param {{ season?: number | null, episode?: number | null }} line
+ */
+export function yearNamesOwnLine (target, year, { season = null, episode = null } = {}) {
+  const y = Number(year)
+  const related = target?.relatedTitles || []
+  const prequels = related.filter((relation) => relation?.relationType === 'PREQUEL' && isSerial(relation.format) && Number(relation.year) > 0)
+  // At most two seasons back from the latest prequel: a remake of the name is a generation away (`Fruits Basket (2001)`).
+  const latest = Math.max(...prequels.map((relation) => Number(relation.year)))
+  if (!(y > 1900) || !prequels.length || !(y < Number(target?.year)) || y > latest || y < latest - 2) return false
+  if (related.some((relation) => !['PREQUEL', 'SEQUEL', 'PARENT', 'SIDE_STORY', 'SUMMARY'].includes(String(relation?.relationType)) &&
+    Number(relation.year) === y)) return false
+  const own = Number(target?.seasonHint)
+  const count = Math.max(...prequels.map((relation) => Number(relation.episodes) || 0))
+  return (Number(season) >= 2 && Number(season) === own) ||
+    (Number(episode) > count && count > 0 && [target?.absoluteEpisode, target?.mappedEpisode].map(Number).includes(Number(episode)))
+}
+
+/**
+ * Whether a torrent went out while the target's episode was on the air: from a week before its
+ * broadcast (a stream's lead) to a month after it. A same-name work then off the air
+ * (`ownerOffAirAt`) is not what such a release holds: `[HorribleSubs] Hunter X Hunter - 01`
+ * published the week the 2011 series premiered is not the 1999 series' episode 1.
+ * @param {any} target `episodeAirDate`
+ * @param {number | null | undefined} publishedAt epoch ms
+ */
+export function publishedWhileAiring (target, publishedAt) {
+  const published = Number(publishedAt)
+  const aired = Date.parse(String(target?.episodeAirDate || ''))
+  return published > 0 && Number.isFinite(aired) && published >= aired - 7 * DAY_MS && published <= aired + 30 * DAY_MS
+}
+
+/**
+ * Whether a work premiered after a torrent was published (a month's grace for an advance
+ * screening of a January premiere): it is not what the torrent holds.
+ * @param {{ year?: number | null }} owner
+ * @param {number | null | undefined} published epoch ms
+ */
+export function premieredAfter (owner, published) {
+  const year = Number(owner?.year)
+  return Number(published) > 0 && year > 1900 && Number(published) < Date.UTC(year, 0, 1) - 30 * DAY_MS
+}
+
+/**
+ * Whether a work known only by its premiere year and episode count was off the air at
+ * `published`: it premiered later, or, premiering by the end of its year and running weekly
+ * (a series) or monthly (a film, OVA or special), it ended a season before. A work of unknown
+ * count may still be running. The target's own franchise chain (a prequel, sequel or parent)
+ * is never set aside by date: a late release of an earlier season is common while the next airs.
+ * @param {{ year?: number | null, episodes?: number | null, format?: string | null, relationType?: string | null }} owner
+ * @param {number} published epoch ms
+ */
+export function ownerOffAirAt (owner, published) {
+  const year = Number(owner?.year)
+  const count = Number(owner?.episodes)
+  if (['PREQUEL', 'SEQUEL', 'PARENT'].includes(String(owner?.relationType || '')) || !(year > 1900)) return false
+  if (premieredAfter(owner, published)) return true
+  if (!(count > 0)) return false
+  const cadence = SERIAL.has(String(owner?.format || '').toUpperCase()) ? 7 : 31
+  return published > Date.UTC(year + 1, 0, 1) + (count * cadence + 90) * DAY_MS
+}
+
+/**
  * Other works that answer to `key` and could hold what the line states.
  * - An owner with fewer episodes than the stated number cannot hold it, unless its numbering
  *   runs on into its own serial sequel (`ownerNumberingRunsOn`); nor can it hold a range
@@ -546,11 +641,13 @@ export function competingOwners (target, key, { episode = null, lastEpisode = nu
       for (const id of owners.get(Number(relation.id))?.chain || []) later.add(Number(id))
     }
   }
+  const onAir = publishedWhileAiring(target, published)
   const out = []
   for (const [id, owner] of owners) {
-    // A work that premiered after the torrent was published (a month's grace for an advance
-    // screening of a January premiere) is not what it holds.
-    if (dated && Number(owner.year) > 1900 && published < Date.UTC(Number(owner.year), 0, 1) - 30 * DAY_MS) continue
+    // A work that premiered after the torrent was published is not what it holds; nor,
+    // published while the target's episode aired, a same-name work then long off the air.
+    if (premieredAfter(owner, published)) continue
+    if (onAir && !(owner.chain || []).map(Number).includes(selfId) && ownerOffAirAt(owner, published)) continue
     if (later.has(Number(id))) continue
     const n = Number(owner.episodes) || null
     const seriesIndex = installmentIndex && SERIAL.has(String(owner.format || '').toUpperCase())

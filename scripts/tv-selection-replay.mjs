@@ -52,7 +52,7 @@ export function loadReplayRuntime (workspace) {
       const { nyaaExistenceApplies } = await moduleAt('common/modules/seasonal/grab/nyaaExistence.js')
       const { inspectCandidateManifest } = await moduleAt('common/modules/seasonal/grab/candidateInspection.js')
       const { verifyBenchmarkCandidate, BENCHMARK_TARGET_BUILDER_VERSION, aliasOwnersFor, listAliasOwnershipIndex } = await moduleAt('common/modules/seasonal/grab/benchmarkVerifier.js')
-      const { allowedSearchEpisodes, ownEpisodeRenumbering, targetCalendarFacts, mappedEpisodeFromMappings, absoluteFromMappings } = await moduleAt('common/modules/seasonal/grab/episodeMapping.js')
+      const { allowedSearchEpisodes, ownEpisodeRenumbering, targetCalendarFacts, mappedEpisodeFromMappings, absoluteFromMappings, ownMappedEpisode } = await moduleAt('common/modules/seasonal/grab/episodeMapping.js')
       const { validateSeederScrapeReceipt } = await moduleAt('common/modules/seasonal/grab/seederScrape.js')
       const { installRelationsSnapshotForReplay, resetRelationsCacheForTest } = await moduleAt('common/modules/seasonal/grab/relations.js')
       const { installCuratedSizeCacheSnapshotForReplay, resetCuratedSizeCacheForTest } = await moduleAt('common/modules/seasonal/grab/curatedSize.js')
@@ -71,6 +71,7 @@ export function loadReplayRuntime (workspace) {
         targetCalendarFacts,
         mappedEpisodeFromMappings,
         absoluteFromMappings,
+        ownMappedEpisode,
         validateSeederScrapeReceipt,
         installRelationsSnapshotForReplay,
         resetRelationsCacheForTest,
@@ -157,6 +158,7 @@ export async function replayRoster (argv, options = {}) {
     targetCalendarFacts,
     mappedEpisodeFromMappings,
     absoluteFromMappings,
+    ownMappedEpisode,
     validateSeederScrapeReceipt,
     installRelationsSnapshotForReplay,
     resetRelationsCacheForTest,
@@ -210,7 +212,7 @@ export async function replayRoster (argv, options = {}) {
         if (!upgradeSnapshots) throw new Error('target_snapshot_builder_version_mismatch')
         const upgraded = upgradeTargetSnapshot(probe.targetSnapshot, { builderVersion: BENCHMARK_TARGET_BUILDER_VERSION,
           aliasOwnership: corpusAliasOwnership(entry.sourceDirectory, listAliasOwnershipIndex, { readFileSync: fs.readFileSync, existsSync: fs.existsSync, join: path.join }, ledgers),
-          aliasOwnersFor, ownEpisodeRenumbering, allowedSearchEpisodes, targetCalendarFacts, mappedEpisodeFromMappings, absoluteFromMappings })
+          aliasOwnersFor, ownEpisodeRenumbering, allowedSearchEpisodes, targetCalendarFacts, mappedEpisodeFromMappings, absoluteFromMappings, ownMappedEpisode })
         target = upgraded.target
         row.targetUpgradedFrom = upgraded.upgradedFrom
         count('target_snapshot_upgraded')

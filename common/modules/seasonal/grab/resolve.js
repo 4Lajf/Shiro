@@ -7,7 +7,7 @@ import { extrasParentTitles, extrasKindFromTitles, releaseMatchesExtrasKind, rel
 import { mapEpisode, findSourceMappingTo } from './relations.js'
 import { allowedSearchEpisodes, installmentAbsoluteRange, isMultiEpisode } from './episodeMapping.js'
 import { parseEpisodeField, episodeFieldCoversTarget, seadexAllowsMissingEpisode } from './episodeField.js'
-import { ownerNumberingRunsOn, prequelNumberingContinues } from './aliasOwnership.js'
+import { explicitTitleYears, ownerNumberingRunsOn, ownerOffAirAt, premieredAfter, prequelNumberingContinues, publishedWhileAiring, yearNamesOwnLine } from './aliasOwnership.js'
 
 /**
  * Season the release states in a way an alias cannot withdraw, or null.
@@ -670,7 +670,7 @@ function isSpecificRelatedTitle (title) {
  * @param {string} releaseTitle
  * @param {import('./types.js').GrabTarget} target
  */
-function namedRelatedSibling (releaseTitle, target) {
+function namedRelatedSibling (releaseTitle, target, line = {}) {
   const related = Array.isArray(target?.relatedTitles) ? target.relatedTitles : []
   if (!related.length) return null
   const releaseKey = foldAlnum(releaseTitle)
@@ -685,6 +685,8 @@ function namedRelatedSibling (releaseTitle, target) {
       if (!isSpecificRelatedTitle(title)) continue
       // A title which is only a shared parent/franchise alias cannot identify a sibling.
       if (targetKeys.some((targetKey) => targetKey.includes(key))) continue
+      // A prequel's title by its year (`Show (2023)`) on a line that places the target is the line's name.
+      if (relation.relationType === 'PREQUEL' && explicitTitleYears(title).some((year) => yearNamesOwnLine(target, year, line))) continue
       if (releaseKey.includes(key)) return relation
     }
   }
@@ -703,13 +705,21 @@ function namedRelatedSibling (releaseTitle, target) {
  * a serial work whose own numbering may run on into its own sequel (`Show - 26` after a
  * 25-episode remake is that remake's second season: `ownerNumberingRunsOn`).
  */
-function releaseOnlyNamesSharedRelatedAlias (releaseTitle, target, episode = null) {
+function releaseOnlyNamesSharedRelatedAlias (releaseTitle, target, episode = null, publishedAt = null) {
   const relationKeys = new Set()
   const statedSeason = seasonTokenFromReleaseTitle(releaseTitle)
+  // A line stating the target's own year (`Fairy Tail (2014) - 03`) names no relation of
+  // another year; a torrent names no relation that premiered after it was published, nor,
+  // published while the target's episode aired, one then off the air.
+  const ownYear = Number(target?.year)
+  const statesOwnYear = ownYear > 0 && explicitTitleYears(releaseTitle).includes(ownYear)
+  const onAir = publishedWhileAiring(target, publishedAt)
   for (const relation of Array.isArray(target?.relatedTitles) ? target.relatedTitles : []) {
     if (Number(relation?.episodes) > 0 && Number.isFinite(episode) && episode > Number(relation.episodes) &&
         !prequelNumberingContinues(target, relation, episode, Number.isFinite(statedSeason) ? statedSeason : null) &&
         !ownerNumberingRunsOn(target, relation, episode)) continue
+    if (statesOwnYear && Number(relation?.year) > 0 && Number(relation.year) !== ownYear) continue
+    if (premieredAfter(relation, publishedAt) || (onAir && ownerOffAirAt(relation, Number(publishedAt)))) continue
     for (const title of Array.isArray(relation?.titles) ? relation.titles : []) {
       const key = foldAlnum(title)
       if (key.length >= 6) relationKeys.add(key)
@@ -851,7 +861,7 @@ export async function resolveReleaseToTarget (parsed, target, opts = {}) {
     ? null
     // `episodeAddressed` belongs in the key: the same release can arrive both from the
     // episode endpoint and from the series one, and the two get different answers.
-    : `${opts.host || ''}|${opts.seadex ? 1 : 0}|${opts.episodeAddressed ? 1 : 0}|${parsed?.animeTitle || ''}|${opts.releaseTitle || parsed?.raw?.file_name || ''}`
+    : `${opts.host || ''}|${opts.seadex ? 1 : 0}|${opts.episodeAddressed ? 1 : 0}|${opts.pubDate || ''}|${parsed?.animeTitle || ''}|${opts.releaseTitle || parsed?.raw?.file_name || ''}`
   if (cacheKey) {
     const perTarget = RESOLVE_CACHE.get(target)
     const hit = perTarget?.get(cacheKey)
@@ -1313,7 +1323,7 @@ async function resolveReleaseToTargetUncached (parsed, target, opts = {}) {
   // either entry. The source title matcher is deliberately broad for discovery; AutoGrab must
   // wait for a target-specific spelling rather than silently assigning a parent/sibling file.
   if (titleOk && !extrasMatched && !seadex &&
-      releaseOnlyNamesSharedRelatedAlias(fileName || rawTitle, target, parseEpisodeField(parsed.episodeNumber).single)) {
+      releaseOnlyNamesSharedRelatedAlias(fileName || rawTitle, target, parseEpisodeField(parsed.episodeNumber).single, Date.parse(String(opts.pubDate || '')) || null)) {
     return { ok: false, reason: 'shared_relation_alias' }
   }
 
@@ -1339,7 +1349,8 @@ async function resolveReleaseToTargetUncached (parsed, target, opts = {}) {
         return { ok: false, reason: 'no_match' }
       }
     }
-    const sibling = namedRelatedSibling(fileName || rawTitle, target)
+    const sibling = namedRelatedSibling(fileName || rawTitle, target,
+      { season: seasonTokenFromReleaseTitle(fileName || rawTitle), episode: parseEpisodeField(parsed.episodeNumber).single })
     // A sibling's own episode range is not coverage of the parent. Remove its
     // literal name before looking for a separately named target in a collection.
     const line = fileName || rawTitle
@@ -1449,7 +1460,8 @@ async function resolveReleaseToTargetUncached (parsed, target, opts = {}) {
       const epFieldForYear = parseEpisodeField(parsed.episodeNumber)
       if (
         releaseYearContradictsTarget(parsed.raw?.anime_year, target) &&
-        !releaseContinuesFranchiseNumbering(epFieldForYear, target)
+        !releaseContinuesFranchiseNumbering(epFieldForYear, target) &&
+        !yearNamesOwnLine(target, parsed.raw?.anime_year, { season: seasonTokenFromReleaseTitle(fileName || rawTitle), episode: epFieldForYear.single })
       ) {
         return { ok: false, reason: 'release_year_mismatch' }
       }

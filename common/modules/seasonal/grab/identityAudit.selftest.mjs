@@ -16,19 +16,21 @@
 // strict-title-v36 / strict-file-v43 / audit-target-v28 (review round 13) and
 // strict-title-v37 / strict-file-v44 / audit-target-v29 (review round 14) and
 // strict-title-v38 / strict-file-v45 / audit-target-v30 (review round 15) and
-// strict-title-v39 / strict-file-v46 / audit-target-v31 (review round 16);
+// strict-title-v39 / strict-file-v46 / audit-target-v31 (review round 16, fix pass 1) and
+// strict-title-v40 / strict-file-v47 / audit-target-v32 (review round 16, fix pass 2);
 // see aliasOwnership.selftest.mjs). Each accepting rule is paired with the negative
 // it must keep refusing.
 //   node --import ./scripts/shiru-node-hooks.mjs --experimental-default-type=module common/modules/seasonal/grab/identityAudit.selftest.mjs
 import assert from 'node:assert/strict'
 import { verifyBenchmarkCandidate, verifyBenchmarkTorrentManifest, BENCHMARK_VERIFIER_VERSION, BENCHMARK_FILE_VERIFIER_VERSION, BENCHMARK_TARGET_BUILDER_VERSION } from './benchmarkVerifier.js'
 import { seasonalManifestDeliverySelection } from './deliveryPlan.js'
-import { absoluteFromMappings, allowedSearchEpisodes, episodeRowAirDate, mappedEpisodeFromMappings, ownEpisodeRenumbering, resolveAbsoluteEpisodeForTarget, resolveSeasonHint, sceneNumberingFromMappings, targetCalendarFacts } from './episodeMapping.js'
+import { absoluteFromMappings, allowedSearchEpisodes, episodeRowAirDate, mappedEpisodeFromMappings, ownEpisodeRenumbering, ownMappedEpisode, resolveAbsoluteEpisodeForTarget, resolveSeasonHint, sceneNumberingFromMappings, targetCalendarFacts } from './episodeMapping.js'
+import { explicitTitleYears, ownerOffAirAt, publishedWhileAiring, yearNamesOwnLine } from './aliasOwnership.js'
 import { extraSeriesEpisode } from './titleNormalize.js'
 
-assert.equal(BENCHMARK_VERIFIER_VERSION, 'strict-title-v39')
-assert.equal(BENCHMARK_FILE_VERIFIER_VERSION, 'strict-file-v46')
-assert.equal(BENCHMARK_TARGET_BUILDER_VERSION, 'audit-target-v31')
+assert.equal(BENCHMARK_VERIFIER_VERSION, 'strict-title-v40')
+assert.equal(BENCHMARK_FILE_VERIFIER_VERSION, 'strict-file-v47')
+assert.equal(BENCHMARK_TARGET_BUILDER_VERSION, 'audit-target-v32')
 
 const hash = '0123456789abcdef0123456789abcdef01234567'
 const tv = { anilistId: 1, rawSearchTitles: ['Example Saga'], titles: ['Example Saga'], format: 'TV',
@@ -948,7 +950,9 @@ assert.equal(listing('[Grp] Example Saga - 03 (BD 720p).mkv', tv).verdict, 'veri
 {
   const merged = { episodes: { 1: { seasonNumber: 2, episodeNumber: 1, absoluteEpisodeNumber: 13 }, 2: { seasonNumber: 2, episodeNumber: 1, absoluteEpisodeNumber: 13 },
     3: { seasonNumber: 2, episodeNumber: 2, absoluteEpisodeNumber: 14 } } }
-  assert.equal(mappedEpisodeFromMappings(merged, 1), null)
+  // Round 16: the lowest of the sharers keeps the number; only the later sharer loses it.
+  assert.equal(mappedEpisodeFromMappings(merged, 1), 1)
+  assert.equal(mappedEpisodeFromMappings(merged, 2), null)
   assert.equal(mappedEpisodeFromMappings(merged, 3), null, 'after the pair too')
   assert.equal(absoluteFromMappings(merged, 3), null)
   assert.equal(resolveAbsoluteEpisodeForTarget({ mappings: merged, episode: 3, format: 'TV', episodes: 12, priorPartEpisodes: 12, seasonHint: 2 }), 15)
@@ -1095,4 +1099,41 @@ assert.equal(listing('[Grp] Example Saga - 03 (BD 720p).mkv', tv).verdict, 'veri
   assert.notEqual(listing('[Grp] Example Saga 劇場版 エグザンプル - 01 [1080p].mkv', native).verdict, 'verified')
   assert.equal(listing('[Grp] Example Saga エグザンプル - 03 [1080p].mkv', native).verdict, 'verified')
 }
-console.log('identity audit selftests passed: CRC32, own-count renumbering, single-file context, alias ownership, one-video extras, TVDB season contradiction, calendar, TVDB numbering offset, END mark, closing mark, format sibling, Greek letters, film and numbered heads, earliest air date, franchise format names, same-number readings for every key, advance streams, release window, installment counts, remake seasons, own-name heads, own qualifiers in brackets, continuous season numbers, stream lead, head-named packs, second stated numbers, sequel season numbers, release notes and tags, airing-week qualifiers, film catalog names, dated bonus slots, other episode titles, counted specials, half episodes, seasons after an extra, continuous numbers past a sibling, own-name numerals, extras series counts, lettered episodes, own-key numbers, episode 0 entries, pack folder residue, pack numbering conventions, grouping folders, bracket-closed counts, split keys, synonym heads, extra markers, folder and season residue, film counts, TVDB season-mapped packs, second file numbers, sibling folders, synonym years in packs, closing periods, counts after brackets, season-0 specials, own-year extras, one work-kind vocabulary, unsettled folders, constant tags, season counts, chain heads, split keys, OVA catalog titles, merged ani.zip numbers, prequel seasons in packs, counted and named folders, whole catalog titles, dropped-script seasons, extras vocabulary, extras in franchise packs, own counted aliases, tag numbers, bracket years, film counts, folder-repeated names, extra notes, run-on second numbers, segment numbering, package counts and listings, native qualifiers')
+// ---- review round 16 fix pass 2 (strict-title-v40 / strict-file-v47 / audit-target-v32) ---------------------
+// A year equal to the target's own premiere year, a release published while the target's episode aired, and a
+// year naming the target's own line on a line that places it settle a shared name; another version's year does not.
+{
+  const remake = { ...tv, anilistId: 60, title: 'Example Saga (2014)', rawSearchTitles: ['Example Saga (2014)', 'Example Saga'], titles: ['Example Saga (2014)', 'Example Saga'],
+    year: 2014, relatedTitles: [{ id: 61, relationType: 'ALTERNATIVE', format: 'TV', episodes: 48, year: 2001, titles: ['Example Saga'] }] }
+  assert.equal(yearNamesOwnLine(remake, 2001, { season: 2 }), false, 'an alternative version is no prequel')
+  assert.ok(explicitTitleYears('Example Saga (2014) - 03').includes(2014))
+  const aired = { ...remake, episodeAirDate: '2014-04-12T15:00:00.000Z' }
+  assert.equal(publishedWhileAiring(aired, Date.parse('2014-04-14T00:00:00Z')), true)
+  assert.equal(publishedWhileAiring(aired, Date.parse('2016-04-14T00:00:00Z')), false)
+  assert.equal(ownerOffAirAt({ year: 2001, episodes: 48, format: 'TV', relationType: 'ALTERNATIVE' }, Date.parse('2014-04-14T00:00:00Z')), true)
+  assert.equal(ownerOffAirAt({ year: 2001, episodes: 48, format: 'TV', relationType: 'PREQUEL' }, Date.parse('2014-04-14T00:00:00Z')), false, 'never the own chain')
+  const sequel = { ...tv, anilistId: 62, year: 2021, seasonHint: 3, nextEpisode: 1, absoluteEpisode: 51,
+    relatedTitles: [{ id: 63, relationType: 'PREQUEL', format: 'TV', episodes: 25, year: 2020, titles: ['Example Saga 2nd Season'] }] }
+  assert.equal(yearNamesOwnLine(sequel, 2019, { season: 3 }), true)
+  assert.equal(yearNamesOwnLine(sequel, 2019, { season: 2 }), false, 'a season other than the target own')
+  assert.equal(yearNamesOwnLine(sequel, 2001, { season: 3 }), false, 'a generation before the prequel')
+  assert.equal(yearNamesOwnLine(sequel, 2019, { episode: 51 }), true, 'the continuous number past the prequel')
+}
+// `Show (2019) 011`: the number right after the name's year bracket is the episode.
+{
+  const dated = { ...tv, title: 'Example Saga (2019)', rawSearchTitles: ['Example Saga (2019)'], titles: ['Example Saga (2019)'], year: 2019, nextEpisode: 11, episodes: 147 }
+  assert.equal(listing('[Grp] Example Saga (2019) 011 (720p) [C58DAF18].mkv', dated).verdict, 'verified')
+  assert.ok(listing('[Grp] Example Saga (2019) 012 (720p) [C58DAF18].mkv', dated).conflicts.includes('wrong_episode'))
+}
+// Keys sharing an ani.zip number: the lowest keeps it, the later sharers lose it; a broadcast slot's lowest key carries the slot's.
+{
+  const slots = { episodes: Object.fromEntries(Array.from({ length: 8 }, (_, i) => [i + 1, { seasonNumber: 1, episodeNumber: Math.floor(i / 2) + 1, absoluteEpisodeNumber: Math.floor(i / 2) + 1 }])) }
+  const media = { format: 'ONA', episodes: 8, relations: { edges: [] } }
+  assert.equal(ownMappedEpisode(slots, 3, media), 2)
+  assert.equal(ownMappedEpisode(slots, 4, media), null)
+  const premiere = { episodes: { 1: { seasonNumber: 1, episodeNumber: 1 }, 2: { seasonNumber: 1, episodeNumber: 1 }, 3: { seasonNumber: 1, episodeNumber: 2 } } }
+  assert.equal(mappedEpisodeFromMappings(premiere, 1), 1)
+  assert.equal(mappedEpisodeFromMappings(premiere, 2), null)
+  assert.equal(ownMappedEpisode(premiere, 3, { format: 'TV', episodes: 3, relations: { edges: [] } }), null, 'a lone merged premiere keeps AniList numbers')
+}
+console.log('identity audit selftests passed: CRC32, own-count renumbering, single-file context, alias ownership, one-video extras, TVDB season contradiction, calendar, TVDB numbering offset, END mark, closing mark, format sibling, Greek letters, film and numbered heads, earliest air date, franchise format names, same-number readings for every key, advance streams, release window, installment counts, remake seasons, own-name heads, own qualifiers in brackets, continuous season numbers, stream lead, head-named packs, second stated numbers, sequel season numbers, release notes and tags, airing-week qualifiers, film catalog names, dated bonus slots, other episode titles, counted specials, half episodes, seasons after an extra, continuous numbers past a sibling, own-name numerals, extras series counts, lettered episodes, own-key numbers, episode 0 entries, pack folder residue, pack numbering conventions, grouping folders, bracket-closed counts, split keys, synonym heads, extra markers, folder and season residue, film counts, TVDB season-mapped packs, second file numbers, sibling folders, synonym years in packs, closing periods, counts after brackets, season-0 specials, own-year extras, one work-kind vocabulary, unsettled folders, constant tags, season counts, chain heads, split keys, OVA catalog titles, merged ani.zip numbers, prequel seasons in packs, counted and named folders, whole catalog titles, dropped-script seasons, extras vocabulary, extras in franchise packs, own counted aliases, tag numbers, bracket years, film counts, folder-repeated names, extra notes, run-on second numbers, segment numbering, package counts and listings, native qualifiers, own and own-line years, airing windows, numbers after a year bracket, shared ani.zip numbers')

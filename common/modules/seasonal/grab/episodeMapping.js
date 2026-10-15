@@ -44,7 +44,7 @@ const tvdbSlotOf = (row) => Number(row?.episodeNumber) > 0 ? [row?.seasonNumber,
 
 /**
  * Whether ani.zip's number for regular key `episode` (`read`: an absolute, or a TVDB season and episode) has left AniList's
- * count: it is one ani.zip gives another key too (TVDB lumping two of AniList's episodes into one: a double premiere, a Netflix
+ * count: it is one ani.zip gives an earlier key too (TVDB lumping two of AniList's episodes into one: a double premiere, a Netflix
  * part filed as one episode, two weekly episodes under one number), or it no longer keeps step with the first key numbered in
  * its season (`Nagatoro 2nd Attack`: keys 1 and 2 at absolute 13, so key 3's 14 is one behind; `Metal Fight Beyblade 4D`: a
  * number skipped before key 15). Such a number names no key and is no evidence.
@@ -58,7 +58,18 @@ function driftedNumber (mappings, episode, read) {
   const group = own.length > 1 ? String(own[0]) : ''
   const keys = Object.keys(rows).filter((key) => /^\d+$/.test(key) && at(key).length && (own.length > 1 ? String(at(key)[0]) : '') === group).map(Number)
   const first = Math.min(...keys)
-  return keys.some((key) => key !== episode && at(key).at(-1) === own.at(-1)) || own.at(-1) - at(first).at(-1) !== episode - first
+  // Of the keys sharing a number, the lowest keeps it while it keeps step (the merged premiere's first half, the
+  // finale before a merged recap); only the later sharers lose it.
+  if (keys.some((key) => key < episode && at(key).at(-1) === own.at(-1))) return true
+  // Where most keys share their number (broadcast slots each holding two or more of AniList's episodes: `NEET
+  // Kunoichi`), a slot's lowest key keeps step with the slots before it, not with the keys; a lone merged pair
+  // (a double premiere: streams keep AniList's numbers) leaves every later key's number one behind.
+  const numbers = keys.map((key) => at(key).at(-1))
+  const sharing = numbers.filter((n, i) => numbers.some((m, j) => i !== j && m === n))
+  const steps = sharing.length * 2 >= keys.length && new Set(sharing).size >= 2
+    ? new Set(keys.filter((key) => key < episode).map((key) => at(key).at(-1))).size
+    : episode - first
+  return own.at(-1) - at(first).at(-1) !== steps
 }
 
 /**
@@ -1004,11 +1015,33 @@ export function targetEpisodeFacts (media, mappings, episode, opts = {}) {
     // it cannot disagree about which season this is.
     seasonHint
   }), episode, media)
-  const mappedEpisode = ownEpisodeRenumbering(mappedEpisodeFromMappings(mappings, episode), episode, media)
+  const mappedEpisode = ownMappedEpisode(mappings, episode, media)
   const absoluteEpisodePrior = episode > 1
     ? ownEpisodeRenumbering(absoluteFromMappings(mappings, episode - 1), episode - 1, media)
     : null
   return { seasonHint, absoluteEpisode, mappedEpisode, absoluteEpisodePrior, ...targetCalendarFacts(media, mappings, episode) }
+}
+
+/**
+ * The TVDB number the target may carry for `episode` (`ownEpisodeRenumbering`), or, where TVDB's slots each hold
+ * two or more of AniList's episodes (`NEET Kunoichi`: keys 3 and 4 are `S01E02`), the slot's number for its lowest
+ * key: a release numbered by the slot (`- 02`) holds that key. A later key of the slot is left without one.
+ * @param {any} mappings
+ * @param {number} episode
+ * @param {any} media
+ * @returns {number | null}
+ */
+export function ownMappedEpisode (mappings, episode, media) {
+  const mapped = mappedEpisodeFromMappings(mappings, episode)
+  const own = ownEpisodeRenumbering(mapped, episode, media)
+  if (own != null || mapped == null) return own
+  const rows = mappings?.episodes || {}
+  const season = Number(rows[episode]?.seasonNumber)
+  const inSeason = Object.entries(rows).filter(([key, value]) => /^\d+$/.test(key) && Number(value?.seasonNumber) === season &&
+    Number(value?.episodeNumber) > 0).map(([key, value]) => [Number(key), Number(value.episodeNumber)])
+  const sharing = inSeason.filter(([key, n]) => inSeason.some(([other, m]) => other !== key && m === n))
+  return season >= 1 && sharing.length * 2 >= inSeason.length && new Set(sharing.map(([, n]) => n)).size >= 2 &&
+    sharing.some(([key, n]) => key > episode && n === mapped) ? mapped : null
 }
 
 /**

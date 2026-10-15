@@ -120,7 +120,8 @@ export async function judgeModalResults (sourceItems, target, settings, opts = {
       seadex: !!(item.seadex || item.seadexBest || item.host === 'seadex'),
       host: item.host,
       episodeAddressed: item.episodeAddressed,
-      releaseTitle: item.title
+      releaseTitle: item.title,
+      pubDate: item.pubDate
     })
     if (!resolved.ok) {
       return { item, parsed, reject: resolved.reason || 'no_match' }

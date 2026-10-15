@@ -76,7 +76,9 @@ const { assertHarnessReady } = await import('./harness-selfcheck.mjs')
 // live canaries add network dependencies to checkpoint inspection and offline selftests.
 await assertHarnessReady({ skipNetwork: true })
 
-const { absoluteFromMappings, extrasParentMedia, mappedEpisodeFromMappings, ownEpisodeRenumbering, allowedSearchEpisodes, resolveAbsoluteEpisodeForTarget, resolveExtrasParentSeasonHint, resolveSeasonHint, resolveTvSlotEpisodeForTarget, priorPartOffset, targetCalendarFacts } = await import('../../common/modules/seasonal/grab/episodeMapping.js')
+// Bound as a namespace too: the audit harness lifts `buildTarget` beside its own `EPISODE_MAPPING` namespace import.
+const EPISODE_MAPPING = await import('../../common/modules/seasonal/grab/episodeMapping.js')
+const { absoluteFromMappings, extrasParentMedia, mappedEpisodeFromMappings, ownEpisodeRenumbering, allowedSearchEpisodes, resolveAbsoluteEpisodeForTarget, resolveExtrasParentSeasonHint, resolveSeasonHint, resolveTvSlotEpisodeForTarget, priorPartOffset, targetCalendarFacts } = EPISODE_MAPPING
 const { parseEpisodeField } = await import('../../common/modules/seasonal/grab/episodeField.js')
 // Size and upload date are real terms in the shipped score (`sizeEfficiency: 14`,
 // `freshness: 5`), and nyaa supplies both on every row. The ledger used to drop them, so
@@ -360,7 +362,7 @@ const STRICT_CATALOG_STRESS_WORKLOAD = Object.freeze({
 })
 // Equal to benchmarkVerifier's BENCHMARK_TARGET_BUILDER_VERSION (asserted by the selftest);
 // replay tools refuse a targetSnapshot built under another version.
-const TARGET_BUILDER_VERSION = 'audit-target-v31'
+const TARGET_BUILDER_VERSION = 'audit-target-v32'
 // Relation node type is required to distinguish anime siblings from source material.
 // A benchmark must never quietly reuse an export that predates that fact.
 const LIBRARY_SCHEMA_VERSION = 'audit-library-v4-certified-mal-universe'
@@ -3443,7 +3445,7 @@ function buildTarget (entry, mappings, episode, {
   // SubsPlease/ASW keep counting through the season: Part 2 ep 1 ships as "S2 - 13"
   // while ani.zip's absolute for it is 38. Production (workQueue) already passes this;
   // the harness did not, so every cour-split show measured worse here than it behaves.
-  const mappedEpisode = ownEpisodeRenumbering(mappedEpisodeFromMappings(mappings, episode), episode, entry)
+  const mappedEpisode = EPISODE_MAPPING.ownMappedEpisode(mappings, episode, entry)
   const absoluteEpisodePrior = episode > 1 ? ownEpisodeRenumbering(absoluteFromMappings(mappings, episode - 1), episode - 1, entry) : null
   const anidbAid = mappings?.mappings?.anidb_id != null ? Number(mappings.mappings.anidb_id) : undefined
   const anidbEid = anidbEidFromMappings(mappings, episode)
