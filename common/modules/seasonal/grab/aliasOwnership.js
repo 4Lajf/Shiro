@@ -583,10 +583,10 @@ export function ownerOffAirAt (owner, published) {
  * @param {string} key
  * - A line carrying `(TV)` names a series: a film, OVA or ONA of the name is not it.
  *
- * @param {{ episode?: number | null, lastEpisode?: number | null, numberless?: boolean, years?: number[], marks?: number, formatted?: boolean, formatMarked?: boolean, tvMarked?: boolean, installmentIndex?: boolean, headPresumed?: boolean }} line
+ * @param {{ episode?: number | null, lastEpisode?: number | null, numberless?: boolean, years?: number[], marks?: number, formatted?: boolean, formatMarked?: boolean, tvMarked?: boolean, installmentIndex?: boolean, headPresumed?: boolean, publishedAt?: number | null, weekly?: boolean }} line
  * @returns {number[]} owner ids
  */
-export function competingOwners (target, key, { episode = null, lastEpisode = null, numberless = false, years = [], marks = 0, formatted = false, formatMarked = false, tvMarked = false, installmentIndex = false, headPresumed = false, publishedAt = null } = {}) {
+export function competingOwners (target, key, { episode = null, lastEpisode = null, numberless = false, years = [], marks = 0, formatted = false, formatMarked = false, tvMarked = false, installmentIndex = false, headPresumed = false, publishedAt = null, weekly = false } = {}) {
   const [base, ...installment] = key.split('|')
   const owners = new Map()
   const selfId = Number(target?.anilistId)
@@ -641,7 +641,7 @@ export function competingOwners (target, key, { episode = null, lastEpisode = nu
       for (const id of owners.get(Number(relation.id))?.chain || []) later.add(Number(id))
     }
   }
-  const onAir = publishedWhileAiring(target, published)
+  const onAir = weekly && publishedWhileAiring(target, published)
   const out = []
   for (const [id, owner] of owners) {
     // A work that premiered after the torrent was published is not what it holds; nor,

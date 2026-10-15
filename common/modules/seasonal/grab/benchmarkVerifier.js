@@ -1183,7 +1183,7 @@ function filmOwnCount (target, alias) {
     !(target?.relatedTitles || []).some((relation) => (relation.titles || []).some((title) => foldAlnum(title) === foldAlnum(alias)))
 }
 
-function unqualifiedHeadClaim (target, claim, { years, statedNumber, marks, alias = '', headline = '', tvMarked = false, setAsideByNumber = false, formatted = false, statedBase = '', published = null, wholeRun = false }) {
+function unqualifiedHeadClaim (target, claim, { years, statedNumber, marks, alias = '', headline = '', tvMarked = false, setAsideByNumber = false, formatted = false, statedBase = '', published = null, wholeRun = false, weekly = false }) {
   // A stated later season or part names an installment; a stated `S01` does not: a homonym's
   // or a remake's first season is spelled `S01` too (`Show S01E05`).
   if ((claim.season != null && claim.season !== 1) || claim.part != null || filmOwnCount(target, alias)) return false
@@ -1221,7 +1221,7 @@ function unqualifiedHeadClaim (target, claim, { years, statedNumber, marks, alia
   // the name airing then is the target, not a remake or original years apart.
   const following = instantMs(target?.followingAirDate)
   const airingWeek = (published != null && following != null && published < following + AIRDATE_MARGIN_MS) ||
-    publishedWhileAiring(target, published)
+    (weekly && publishedWhileAiring(target, published))
   // A pack folder numbering the whole run of a work whose primary catalog name is the line's name holds
   // that work: a homonym the target is only a synonym of (`Show (2020)` for `Show Gou`) is not settled so.
   const primaryRun = wholeRun && [target?.title, target?.english].some((title) => title && ownershipKey(canonicalAlias(title)) === key &&
@@ -2469,8 +2469,10 @@ export function verifyBenchmarkCandidate (candidate, target, opts = {}) {
       formatted: FORMAT_WORD.test(title.replace(/_/g, ' ')),
       formatMarked: targetIsExtra(target) && OWN_FORMAT_WORD[String(target?.format || '').toUpperCase()]?.test(title.replace(/_/g, ' ')),
       tvMarked,
-      // A work that premiered after the torrent was published cannot be what it holds.
-      publishedAt: published
+      // A work that premiered after the torrent was published cannot be what it holds; a single release published while
+      // the target's episode aired holds no same-name work then off the air.
+      publishedAt: published,
+      weekly: !pack && !opts.multiVideo
     }
     // A release published in the target episode's broadcast week names the work airing then: not a sequel
     // answering to the same name, which airs only after the target's run.
@@ -2488,7 +2490,7 @@ export function verifyBenchmarkCandidate (candidate, target, opts = {}) {
     // A file under its own season's folder in a pack of several seasons (`Season 1/`, `S2/` beside each other)
     // names the target's installment of the franchise those seasons number, whatever else answers to the name.
     if (!opts.ownSeasonFolder && (bound ? owners.some(series) : owners.length)) uncertainties.push('unproven_alias_ownership')
-    else if (!bound && (headDoubt = unqualifiedHeadClaim(target, claim, { years, statedNumber, marks, alias: evidence.alias, headline: identityHeadline, tvMarked, setAsideByNumber, formatted: ownerLine.formatted, statedBase: statedName.base, published, wholeRun: !!opts.packWhole }))) {
+    else if (!bound && (headDoubt = unqualifiedHeadClaim(target, claim, { years, statedNumber, marks, alias: evidence.alias, headline: identityHeadline, tvMarked, setAsideByNumber, formatted: ownerLine.formatted, statedBase: statedName.base, published, wholeRun: !!opts.packWhole, weekly: ownerLine.weekly }))) {
       uncertainties.push('unproven_unqualified_head')
     } else if (!bound && numeralName) {
       uncertainties.push('unproven_numeral_name')
@@ -3460,7 +3462,9 @@ export function verifyBenchmarkTorrentManifest (candidate, target, manifest, opt
   // name, the folder every path starts with.
   const firstFolder = torrentRootFolder(paths)
   const rootFolder = !manifestName || firstFolder === manifestName.replace(/[\\/]/g, '_') ? firstFolder : null
-  const verificationOptions = { manifestName, ...(rootFolder ? { rootFolder } : {}), ...(publishedAt != null ? { publishedAt } : {}) }
+  // A torrent of several videos is no weekly release: its date says nothing of which airing it holds (`publishedWhileAiring`).
+  const multiVideo = files.filter((file) => isDeliveryVideoPath(file.path)).length > 1
+  const verificationOptions = { manifestName, ...(rootFolder ? { rootFolder } : {}), ...(publishedAt != null ? { publishedAt } : {}), ...(multiVideo ? { multiVideo } : {}) }
   const candidateVerification = verifyBenchmarkCandidate(candidate, target, verificationOptions)
   const manifestVerification = manifestName
     ? verifyBenchmarkCandidate({ title: manifestName, isPack: true, infoHash: manifestInfoHash || undefined }, target, verificationOptions)

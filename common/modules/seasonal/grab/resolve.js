@@ -713,7 +713,7 @@ function releaseOnlyNamesSharedRelatedAlias (releaseTitle, target, episode = nul
   // published while the target's episode aired, one then off the air.
   const ownYear = Number(target?.year)
   const statesOwnYear = ownYear > 0 && explicitTitleYears(releaseTitle).includes(ownYear)
-  const onAir = publishedWhileAiring(target, publishedAt)
+  const onAir = Number.isFinite(episode) && publishedWhileAiring(target, publishedAt)
   for (const relation of Array.isArray(target?.relatedTitles) ? target.relatedTitles : []) {
     if (Number(relation?.episodes) > 0 && Number.isFinite(episode) && episode > Number(relation.episodes) &&
         !prequelNumberingContinues(target, relation, episode, Number.isFinite(statedSeason) ? statedSeason : null) &&
