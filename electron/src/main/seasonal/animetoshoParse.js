@@ -210,6 +210,14 @@ export function mapAnimetoshoRow (row) {
     kind: 'torrent',
     nzbUrl: nzbUrl ? String(nzbUrl) : undefined,
     host: 'animetosho',
+    // Anime Tosho NEW lists this torrent: with nyaa's `exists` and a safe file list, that
+    // makes it trusted (listedTrust.js).
+    animetoshoListed: true,
+    // The torrent's file names, where the endpoint lists them (the exact-hash lookup does).
+    // A file without a name leaves the list unknown rather than shorter.
+    ...(Array.isArray(row.files) && row.files.length && row.files.every((f) => typeof f?.filename === 'string' && f.filename)
+      ? { fileNames: row.files.map((f) => f.filename) }
+      : {}),
     /**
      * Structured metadata, present only on `/json/v1/*`.
      *

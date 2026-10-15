@@ -1157,6 +1157,90 @@ await ok('feed breaker: three 200-but-malformed answers (maintenance page) open 
   assert.equal(trace.requests.at(-1).skipped, 'host_breaker_open')
 })
 
+// Trust: nyaa / nekoBT's own flag, or an Anime Tosho NEW listing that nyaa still has and whose
+// files torrentSafety passes (listedTrust.js). AutoGrab's gate admits the listing; the walk proves it.
+const { listingTrusted, mayBeTrusted } = await import('../common/modules/seasonal/grab/listedTrust.js')
+const { acceptCandidate } = await import('../common/modules/seasonal/grab/filters.js')
+const strictTarget = { anilistId: 4242, airing: true, nextEpisode: 1, format: 'TV', title: 'Example', titles: ['Example'] }
+const strictSettings = { allowUntrustedDownloads: false, allowRemake: true }
+const listedRow = id => ({ title: '[Grp] Example - 01 [1080p]', seeders: 10, infoHash: String(id).repeat(40).slice(0, 40),
+  guid: String(id), host: 'animetosho', kind: 'torrent', trusted: false, animetoshoListed: true, nyaaUrl: `https://nyaa.si/view/${id}` })
+const strictGate = item => acceptCandidate(item, { episodeNumber: 1 }, strictTarget, strictSettings, { episodeResolved: true })
+const strictWalk = (item, opts) => selectVerifiedRelease({ items: [item], target: strictTarget, settings: strictSettings,
+  picker: async pool => pool.length ? { ok: true, item: pool[0] } : { ok: false, reason: 'no_result' }, ...opts })
+const verifiedFiles = (paths, safety = 'accepted') => ({ manifest: { files: paths.map(path => ({ path })) }, deliverySelectedFileIndexes: [0],
+  deliveryWholePackFallback: false, verification: { verdict: 'verified', torrentSafety: { verdict: safety, dangerousFiles: [] } } })
+
+await ok('trust: the Anime Tosho parsers mark rows listed and keep a complete file list', async () => {
+  const row = mapAnimetoshoRow({ title: 'Example - 01', info_hash: 'a'.repeat(40), nyaa_id: 5, files: [{ filename: 'Example - 01.mkv' }] })
+  assert.equal(row.animetoshoListed, true)
+  assert.deepEqual(row.fileNames, ['Example - 01.mkv'])
+  assert.equal(mapAnimetoshoRow({ title: 'Example - 01', info_hash: 'a'.repeat(40), files: [{ filename: 'a.mkv' }, { size: 3 }] }).fileNames, undefined,
+    'a file without a name leaves the list unknown')
+  assert.equal(mapAnimetoshoRow({ title: 'Example - 01', info_hash: 'a'.repeat(40), nzb_url: 'https://x.test/a.nzb' }).animetoshoListed, true)
+  const [torznab] = parseAnimetoshoTorznab(`<rss><channel><item><title>Example - 01</title><guid>https://animetosho.net/view/9</guid>
+<torznab:attr name="infohash" value="${'b'.repeat(40)}"/><source url="https://nyaa.si/view/9">Nyaa</source></item></channel></rss>`)
+  assert.equal(torznab.animetoshoListed, true)
+  assert.equal(mayBeTrusted({ ...listedRow(1), kind: 'nzb' }), false, 'an NZB is not the listed torrent')
+})
+
+await ok('trust: AT-listed + still on nyaa + safe files -> trusted, and AutoGrab delivers it', async () => {
+  const item = listedRow(1)
+  assert.equal(listingTrusted(item, { verdict: 'exists' }, ['Example - 01.mkv']), true)
+  assert.deepEqual(strictGate(item), { ok: true })
+  assert.deepEqual(strictGate({ ...item, animetoshoListed: false }), { ok: false, reason: 'not_trusted' })
+  const walk = await strictWalk(item, { confirmExists: existenceFrom({ 1: 200 }), inspectCandidate: async () => verifiedFiles(['Example - 01.mkv']) })
+  assert.equal(walk.ok, true)
+  assert.deepEqual(walk.attempts.map(a => a.reason), ['verified_delivery'])
+})
+
+await ok('trust: AT-listed + deleted from nyaa -> not trusted, never inspected', async () => {
+  const item = listedRow(2)
+  assert.equal(listingTrusted(item, { verdict: 'deleted' }, ['Example - 01.mkv']), false)
+  let inspected = 0
+  const walk = await strictWalk(item, { confirmExists: existenceFrom({ 2: 404 }), inspectCandidate: async () => { inspected++; return verifiedFiles(['Example - 01.mkv']) } })
+  assert.equal(walk.ok, false)
+  assert.deepEqual(walk.attempts.map(a => a.reason), ['deleted_on_nyaa'])
+  assert.equal(inspected, 0)
+})
+
+await ok('trust: AT-listed + unknown existence -> not trusted (fail closed)', async () => {
+  const item = listedRow(3)
+  assert.equal(listingTrusted(item, { verdict: 'unknown' }, ['Example - 01.mkv']), false)
+  assert.equal(listingTrusted(item, null, ['Example - 01.mkv']), false)
+  // No nyaa listing to ask about: the gate refuses it outright.
+  assert.deepEqual(strictGate({ ...item, nyaaUrl: undefined, guid: '77' }), { ok: false, reason: 'not_trusted' })
+  let inspected = 0
+  const inspectCandidate = async () => { inspected++; return verifiedFiles(['Example - 01.mkv']) }
+  const timedOut = await strictWalk(item, { confirmExists: existenceFrom({ 3: new Error('timeout') }), inspectCandidate })
+  assert.equal(timedOut.ok, false)
+  assert.equal(timedOut.reason, 'existence_unconfirmed')
+  // A walk without nyaa's answer at all never trusts the listing.
+  const unchecked = await strictWalk(item, { inspectCandidate })
+  assert.equal(unchecked.ok, false)
+  assert.deepEqual(unchecked.attempts.map(a => [a.decision, a.reason]), [['rejected', 'not_trusted']])
+  assert.equal(inspected, 0)
+  // Where untrusted downloads are allowed the listing is not needed, so nothing changes.
+  const open = await selectVerifiedRelease({ items: [item], target: strictTarget, settings: { ...strictSettings, allowUntrustedDownloads: true },
+    picker: async pool => ({ ok: true, item: pool[0] }), inspectCandidate })
+  assert.equal(open.ok, true)
+})
+
+await ok('trust: AT-listed + a dangerous file -> blocked', async () => {
+  const item = listedRow(4)
+  assert.equal(listingTrusted(item, { verdict: 'exists' }, ['Example - 01.mkv', 'setup.exe']), false)
+  assert.equal(listingTrusted(item, { verdict: 'exists' }, []), false, 'an unknown file list is not trusted')
+  const unsafe = await strictWalk(item, { confirmExists: existenceFrom({ 4: 200 }),
+    inspectCandidate: async () => ({ ...verifiedFiles(['Example - 01.mkv', 'setup.exe'], 'rejected'), verification: { verdict: 'verified', torrentSafety: { verdict: 'rejected', dangerousFiles: ['setup.exe'] } } }) })
+  assert.equal(unsafe.ok, false)
+  assert.deepEqual(unsafe.attempts.map(a => a.reason), ['unsafe_torrent'])
+  // Even an inspector that forgot the safety verdict cannot deliver the listing with an .exe in it.
+  const unscreened = await strictWalk(listedRow(5), { confirmExists: existenceFrom({ 5: 200 }),
+    inspectCandidate: async () => ({ ...verifiedFiles(['Example - 01.mkv', 'setup.exe']), verification: { verdict: 'verified' } }) })
+  assert.equal(unscreened.ok, false)
+  assert.deepEqual(unscreened.attempts.map(a => a.reason), ['not_trusted'])
+})
+
 console.log(`atsearch selftest ok (${passed} checks)`)
 // The disabled network leaves common/modules/networking.js's offline monitor polling forever;
 // every check above has already passed (a failure throws before reaching this line).
