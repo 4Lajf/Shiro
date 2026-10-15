@@ -600,17 +600,20 @@ export function seasonalWantedFileSelection (names, episodes, opts = {}) {
   ).filter((index) => isVideoFilePath(names[index]))
   const root = torrentRootFolder(names)
   const below = (index) => root ? names[index].slice(root.length + 1) : names[index]
-  // A file noted as something beside its episode (`- 01 (Making)`, `Staff Interview`, `Bonus/`) gives way to a plain one, an
-  // extra's too: when its notes are all that read as the extra's, the plain files stating the number are its episodes,
-  // if any are; then, for an extra, one naming its own kind (`OVA/`, `Show Specials - 01`) wins.
-  const noted = (index) => opts.extrasTarget ? extraNotedPath(below(index), opts.target, opts.extrasKind) : !!opts.target && extraMarkedPath(names[index], opts.target)
-  let plain = selected.filter((index) => !noted(index))
+  // A file whose name notes it as something beside its episode (`- 01 (Making)`, `Staff Interview`) gives way to one that
+  // does not, an extra's too: when its notes are all that read as the extra's, the plain files stating the number are its
+  // episodes, if any are. For an extra, one naming its own kind (`OVA/`, `Show Specials - 01`) then wins, and of those one
+  // outside a folder of notes (`Bonus/Show OVA - 01` beside `Show OVA - 01`).
+  const noted = (index) => opts.extrasTarget ? extraNotedPath(below(index), opts.target) : (!!opts.target && extraMarkedPath(names[index], opts.target) ? 'name' : null)
+  let plain = selected.filter((index) => noted(index) !== 'name')
   if (opts.extrasTarget && !plain.length && selected.length) {
-    plain = wantedEpisodeFileIndexes(names, episodes, {}).filter((index) => isVideoFilePath(names[index]) && !noted(index))
+    plain = wantedEpisodeFileIndexes(names, episodes, {}).filter((index) => isVideoFilePath(names[index]) && noted(index) !== 'name')
   }
   if (plain.length) selected = plain
   const preferred = opts.extrasTarget ? selected.filter((index) => pathNamesOwnExtraKind(below(index), opts.target, opts.extrasKind)) : []
   if (preferred.length) selected = preferred
+  const unfoldered = opts.extrasTarget ? selected.filter((index) => !noted(index)) : []
+  if (unfoldered.length) selected = unfoldered
   // So does a file under a folder that leaves its work open (`Bonus/`, `Shorts/`, `Show 2/` beside `Show/`).
   const settled = opts.target && !opts.extrasTarget
     ? selected.filter((index) => unsettledFolder(below(index), opts.target) == null) : selected

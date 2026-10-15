@@ -165,14 +165,16 @@ export function pathNamesOwnExtraKind (path, target, extrasKind = null) {
 }
 
 /**
- * An extra's file noted as something beside its episode: by its name (`Show OVA - 01 (Making)`, `Show (1987) - Staff
- * Interview`), or by a folder holding notes (`Bonus/`, `Show Radio/`) where nothing in the path names the extra's own
- * kind (`Extras/Show OVA - 01` is the OVA's). No note proves an extra's episode. `path`: below the torrent's root.
+ * How an extra's file is noted as something beside its episode: `name` by its own name (`Show OVA - 01 (Making)`, `Show
+ * (1987) - Staff Interview`), `folder` by a folder holding notes (`Bonus/`, `Extras/`, `Show Radio/`), else null. No note
+ * proves an extra's episode; a folder's note gives way to a name stating the extra's own kind (`Extras/Show OVA - 01`).
+ * `path`: below the torrent's root.
+ * @returns {'name' | 'folder' | null}
  */
-export function extraNotedPath (path, target, extrasKind = null) {
+export function extraNotedPath (path, target) {
   const segments = String(path || '').split(/[\\/]/)
-  if (unownedWorkKind(segments.at(-1), target, true)) return true
-  return !pathNamesOwnExtraKind(path, target, extrasKind) && segments.slice(0, -1).some((segment) => !!unownedWorkKind(segment, target, true))
+  if (unownedWorkKind(segments.at(-1), target, true)) return 'name'
+  return segments.slice(0, -1).some((segment) => !!unownedWorkKind(segment, target, true)) ? 'folder' : null
 }
 
 
@@ -3078,7 +3080,11 @@ function verifyManifestFilePath (path, target, infoHash, opts = {}) {
       !((warning === 'unproven_unqualified_head' || (warning === 'unproven_alias_ownership' && folderOwnsName && !targetIsExtra(target))) &&
         contextualVerification?.verdict === 'verified' && (!reading.nameDoubt || contextualVerification.statedSeason > 1)))),
     ...localSeason.uncertainties,
-    ...((targetIsExtra(target) ? extraNotedPath(ownPath, target) : extraMarkedPath(fullPath, target)) ? ['unproven_extra_marker'] : []),
+    // An extra's file in a folder of notes is the extra's own only by a name stating its kind in a franchise's package
+    // (`Show [BD]/Extras/Show OVA - 01`); in the extra's own package such a folder holds what came beside it (`Bonus/`).
+    ...((targetIsExtra(target) ? ['name', 'folder'].includes(extraNotedPath(ownPath, target)) &&
+      !(extraNotedPath(ownPath, target) === 'folder' && pathNamesOwnExtraKind(ownPath, target) && !(root && pathNamesOwnExtraKind(root.replace(/[+&]\s*\S+/g, ' '), target)))
+      : extraMarkedPath(fullPath, target)) ? ['unproven_extra_marker'] : []),
     // A numbered grouping folder inside the torrent (`Part 2/`, `Cour 2/`, `Arc 3/`) holds that part,
     // as a `Season 2/` folder holds that season: its files restart or number on, either way not this
     // target's unless it is that part.
