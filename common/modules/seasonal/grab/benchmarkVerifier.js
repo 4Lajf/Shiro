@@ -76,7 +76,7 @@ const FORMAT_WORD = /\b(?:ova|oad|oav|ona|specials?|especial(?:es)?|especiais|mo
 // in Japanese and Chinese (no word boundaries there: `総集編`, `番外編`, `特別編`, `特典`, `外伝`), and a
 // group's notes on a bonus file (`[Bonus]`, `[Unaired]`, `[Making Of]`, `[Audio Commentary]`, `(Storyboard)`, `[Opening]`,
 // `(Karaoke)`, `[Music Video]`, a bare `[SP]`, a disc's `Documentary` / `Easter Egg` / `Menu`). Words for a version of the episode itself (`Uncut`, `TV Edit`) are none.
-const KIND_LATIN = String.raw`ova|oad|oav|ona|specials?(?!\s+edition\b)|especial(?:es)?|especiais|sp\d{0,2}|movies?|gekijou?(?:ban)?|films?|side[\s-]*story|spin[\s-]*off|gaiden|recap|picture\s+drama|(?:nc)?(?:op|ed)\d{1,2}|ncop|nced|pv\d{0,2}|cms?\d{0,2}|creditless|textless|trailers?|previews?|teasers?|omake|mini(?![\s-]*batch\b)|chibi|petit|puchi`
+const KIND_LATIN = String.raw`ova|oad|oav|ona|specials?(?!\s+edition\b)|especial(?:es)?|especiais|sp\d{0,2}|movies?|gekijou?(?:ban)?|films?|side[\s-]*story|spin[\s-]*off|gaiden|recap|picture\s+drama|(?:nc)?(?:op|ed)\d{1,2}|ncop|nced|pv\d{0,2}|cm\d{1,2}|creditless|textless|trailers?|previews?|teasers?|omake|mini(?![\s-]*batch\b)|chibi|petit|puchi`
 // A note is an episode's title as often as an extra's: after the number, only standing alone (in its own
 // bracket, or followed by copy tags alone) does it mark the extra (`- 12 - Epilogue`, `S01E19 Epilogue 1080p CR
 // WEB-DL` title an episode).
@@ -88,7 +88,7 @@ const NOTE_WORD = new RegExp(String.raw`^(?:${NOTE_LATIN}|mini|chibi|petit|puchi
 const OWN_WORK_KIND = { MOVIE: /^(?:movies?|films?|gekijou?ban)$/i, ONA: /^ona$/i }
 // What marks an extra's file as something beside its episode: a note (`(Making)`, `[Interview]`, `- Radio`), credits or
 // a promotional cut. Format words (`OVA`, `Special`, `Recap`) may label the extra itself; ownership judges those.
-const EXTRA_NOTE_WORD = new RegExp(String.raw`^(?:${NOTE_LATIN}|(?:nc)?(?:op|ed)\d{1,2}|ncop|nced|pv\d{0,2}|cms?\d{0,2}|creditless|textless|trailers?|previews?|teasers?|omake|映像特典|特典|未放送|おまけ)$`, 'iu')
+const EXTRA_NOTE_WORD = new RegExp(String.raw`^(?:${NOTE_LATIN}|(?:nc)?(?:op|ed)\d{1,2}|ncop|nced|pv\d{0,2}|cm\d{1,2}|creditless|textless|trailers?|previews?|teasers?|omake|映像特典|特典|未放送|おまけ)$`, 'iu')
 // An extra's own format word: the one a line carries to name it rather than its parent.
 const OWN_FORMAT_WORD = { OVA: /\b(?:ova|oad|oav)\b/i, ONA: /\bona\b/i, SPECIAL: /\b(?:specials?|especial(?:es)?|especiais|sp\d{1,2})\b/i }
 // Where a line's work name ends and its episode begins.
@@ -2568,9 +2568,12 @@ export function verifyBenchmarkCandidate (candidate, target, opts = {}) {
     const romanized = (name) => foldAlnum(name).replace(/o[ou]/g, 'o').replace(/uu/g, 'u')
     // A file under its own season's folder in a pack of several seasons (`Season 1/`, `S2/` beside each other)
     // names the target's installment of the franchise those seasons number, whatever else answers to the name.
+    // The literal owner must still be able to hold the line: not of another year it states, not short of its number.
     const foldedOnly = written.length >= 4 && !allTargetTitles(target).some((name) => foldAlnum(name) === written) &&
       allTargetTitles(target).some((name) => romanized(name) === romanized(writtenName)) &&
-      (target?.relatedTitles || []).some((relation) => (relation.titles || []).some((name) => foldAlnum(name) === written))
+      (target?.relatedTitles || []).some((relation) => (relation.titles || []).some((name) => foldAlnum(name) === written) &&
+        !(years.length && Number(relation.year) > 0 && !years.includes(Number(relation.year))) &&
+        !(Number(relation.episodes) > 0 && Number(statedNumber) > Number(relation.episodes)))
     if (!opts.ownSeasonFolder && ((bound ? owners.some(series) : owners.length) || foldedOnly)) uncertainties.push('unproven_alias_ownership')
     else if (!bound && (headDoubt = unqualifiedHeadClaim(target, claim, { years, statedNumber, marks, alias: evidence.alias, headline: identityHeadline, tvMarked, setAsideByNumber, formatted: ownerLine.formatted, statedBase: statedName.base, published, wholeRun: !!opts.packWhole, weekly: ownerLine.weekly, line: title }))) {
       uncertainties.push('unproven_unqualified_head')
