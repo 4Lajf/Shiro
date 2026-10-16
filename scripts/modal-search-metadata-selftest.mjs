@@ -46,6 +46,7 @@ const context = {
   resolveSeasonHint: () => undefined,
   resolveTvSlotEpisodeForTarget: () => undefined,
   targetEpisodeFacts: () => ({}),
+  aniListKeyedMappings: (media, mappings) => mappings,
   anidbEidFromMappings: () => undefined,
   lastGroupFor: () => null,
   effectivePreferredGroup: () => '',
@@ -99,7 +100,8 @@ console.log('modal search metadata: overlapping search retained newer metadata')
       priorPartOffset: episodeMapping.priorPartOffset,
       resolveExtrasParentSeasonHint: episodeMapping.resolveExtrasParentSeasonHint,
       resolveTvSlotEpisodeForTarget: episodeMapping.resolveTvSlotEpisodeForTarget,
-      targetEpisodeFacts: episodeMapping.targetEpisodeFacts
+      targetEpisodeFacts: episodeMapping.targetEpisodeFacts,
+      aniListKeyedMappings: episodeMapping.aniListKeyedMappings
     }
     vm.runInNewContext(`${source}\nglobalThis.testApi = { searchNyaaTorrentResults }`, real, { filename: modulePath })
     await real.testApi.searchNyaaTorrentResults(options)
