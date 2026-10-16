@@ -887,20 +887,40 @@ function releaseHasUnownedTitleSuffix (releaseTitle, target) {
   const ownedSuffixTitles = new Set([...literalTitles, ...titles].map(suffixKey).filter(Boolean))
   // The qualifier up to the episode is the target's own subtitle (`Hanyou no Yashahime - Sengoku Otogizoushi - 02`), the two
   // halves in either order (`Tensura Nikki - Tensei Shitara Slime Datta Ken`), or cut short inside its last word (`Kusogee
-  // Hunter, Kamige ni Idoman to Su`): a cut at a word's end could be a shorter sibling's whole name.
+  // Hunter, Kamige ni Idoman to Su`) or at one of its commas or dashes (a line's list of names split there, a subtitle left off),
+  // never a related work's whole name: a cut at another word's end could be a shorter sibling's whole name.
   const words = (text) => (stripReleaseNoise(text).normalize('NFKD').toLowerCase().match(/[a-z0-9]+/g) || [])
     .map((word) => word.replace(/([aeiou])\1+/g, '$1').replace(/ou/g, 'o'))
   const ownWords = literalTitles.map(words)
+  // Where an own title's words reach a comma or a dash (`Kusoge Hunter,` of `…: Kusoge Hunter, Kami ge ni …`, `2nd SEASON -` of
+  // `… Gaiden 2nd SEASON - Kakusei Zenya`), counted in `words` letters; never a related work's whole name.
+  const relatedWholes = new Set((target.relatedTitles || []).flatMap((relation) => relation?.titles || []).map((title) => words(title).join('')))
+  const commaEnds = literalTitles.map((title) => {
+    const text = stripReleaseNoise(title).normalize('NFKD').toLowerCase()
+    const ends = new Set()
+    let at = 0
+    for (const m of text.matchAll(/[a-z0-9]+/g)) {
+      at += words(m[0]).join('').length
+      if (/^[^a-z0-9]*(?:,|\s[-–—~]\s)/.test(text.slice(m.index + m[0].length))) ends.add(at)
+    }
+    return ends
+  })
+  // The subtitles after an own title's colon (`Sword Oratoria` of `… Gaiden: Sword Oratoria`).
+  const ownSubtitles = new Set(literalTitles.map((title) => /[:：]\s*(.+)$/.exec(String(title))?.[1]).filter(Boolean).map(suffixKey).filter(Boolean))
   const ownQualifier = (head, tail) => {
     const name = tail.split(/\s[-–—]\s*\d|\s*\bS\d{1,2}E\d|\s+(?:Episode|Ep\.?)\s*\d|\s*[[({]/i)[0].trim()
     if (!name) return false
     if ([`${head}: ${name}`, `${name}: ${head}`].some((title) => ownedSuffixTitles.has(suffixKey(title)))) return true
+    // Both halves the target's own: a name it answers to (checked by the caller) and one of its titles' subtitles
+    // (`DanMachi Gaiden - Sword Oratoria` for `Danmachi Gaiden` and `… Gaiden: Sword Oratoria`).
+    if (ownSubtitles.has(suffixKey(name))) return true
     const cut = words(`${head} ${name}`).join('')
-    return /\p{L}$/u.test(name) && cut.length >= 12 && ownWords.some((own) => {
+    return /\p{L}$/u.test(name) && cut.length >= 12 && ownWords.some((own, index) => {
       const whole = own.join('')
       if (whole === cut) return true
       let at = 0
-      return whole.startsWith(cut) && own.every((word) => (at += word.length) !== cut.length)
+      return whole.startsWith(cut) && (own.every((word) => (at += word.length) !== cut.length) ||
+        (commaEnds[index].has(cut.length) && !relatedWholes.has(cut)))
     })
   }
   for (const segment of [releaseTitle, ...releaseAliasSegments(releaseTitle)]) {

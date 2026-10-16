@@ -339,22 +339,20 @@ function targetAliases (target) {
     // it too is the ownership check's question, not the name's length (but see `proves`).
     out.push({ title, key, body, bodyKey, strong: proves(title, key), bodyStrong: proves(body, bodyKey) })
   }
-  // A prequel's name with the season names the target only with that season: its body alone is the prequel.
-  const prequelNamed = new Set(prequelSeasonNames(target))
-  for (const title of [...ownMainTitles(target), ...titleOpenings(target), ...prequelNamed]) {
+  for (const title of [...ownMainTitles(target), ...titleOpenings(target)]) {
     const key = foldAlnum(title)
     if (key.length < 4 || seen.has(key)) continue
     seen.add(key)
     const body = stripSeasonWords(title).body || title
-    out.push({ title, key, body, bodyKey: foldAlnum(body), strong: true, bodyStrong: !prequelNamed.has(title) && foldAlnum(body).length >= 4, derived: true })
+    out.push({ title, key, body, bodyKey: foldAlnum(body), strong: true, bodyStrong: foldAlnum(body).length >= 4, derived: true })
   }
   return out
 }
 
 /**
- * A later season's names as its direct serial prequel's own name with the season (`Ijiranaide, Nagatoro-san Season 2` for
- * `Ijiranaide, Nagatoro-san 2nd Attack`, TVDB's season 2), when that name states no season of its own and no related work's
- * title states that season of it.
+ * The names of a later season's direct serial prequel that name the target with the target's season stated beside them
+ * (`Ijiranaide, Nagatoro-san S2` for `Ijiranaide, Nagatoro-san 2nd Attack`, TVDB's season 2): those stating no season of their
+ * own, when no related work's title states that season of them. Alone they name the prequel.
  */
 function prequelSeasonNames (target) {
   const season = Number(target?.seasonHint)
@@ -365,7 +363,6 @@ function prequelSeasonNames (target) {
     ['TV', 'TV_SHORT', 'ONA'].includes(String(relation.format || '').toUpperCase()))
     .flatMap((relation) => relation.titles || []).filter((title) => latinProjection(title) == null)
     .filter((title) => { const c = canonicalTitle(title); return c.season == null && c.part == null && !claimed.has(c.base) })
-    .map((title) => `${title} Season ${season}`)
 }
 
 /** The target's catalog spellings: its aliases less the main names derived from them (`ownMainTitles`). */
@@ -950,6 +947,10 @@ function titleEvidence (releaseTitle, target) {
         return { kind: 'literal_base_plus_season', alias: alias.body, aliasKey: alias.bodyKey }
       }
     }
+    const leadBase = canonicalTitle(releaseTitlePrefix(releaseTitle)).base
+    const prequelName = prequelSeasonNames(target).find((title) => (identityKey && identityKeyForTarget(title, target) === identityKey) ||
+      (leadBase && canonicalTitle(title).base === leadBase))
+    if (prequelName) return { kind: 'literal_base_plus_season', alias: prequelName, aliasKey: foldAlnum(prequelName) }
   }
   // The line's leading work name, read the way a release parser reads it (cut at the first
   // episode, season, bracket or source tag), against each name's canonical form: `Show 2nd
@@ -1010,11 +1011,14 @@ function siblingEvidence (releaseTitle, target) {
   if (!related.length) return null
   const forms = [foldAlnum(releaseTitle), foldAlnum(stripReleaseNoise(releaseTitle))].filter(Boolean)
   const targetKeys = targetAliases(target).flatMap((alias) => [alias.key, alias.bodyKey]).filter(Boolean)
+  // A prequel's name beside the target's own season stated names the target (`prequelSeasonNames`).
+  const stated = seasonTokenFromReleaseTitle(releaseTitle)
+  const prequelNamesTarget = new Set(stated > 1 && stated === benchmarkSeasonHint(target) ? prequelSeasonNames(target).map(foldAlnum) : [])
   for (const relatedTarget of related) {
     for (const value of relatedTarget?.titles || []) {
       const alias = String(value || '').trim()
       const key = foldAlnum(alias)
-      if (!key || !isStrongAlias(alias)) continue
+      if (!key || !isStrongAlias(alias) || prequelNamesTarget.has(key)) continue
       // A common franchise head is not a sibling identity. Only a title that adds information
       // beyond every target alias can disqualify the candidate.
       // Skip a relation alias that is only the target's shared head. A relation title that
@@ -1041,7 +1045,7 @@ function siblingEvidence (releaseTitle, target) {
       // sequel's `Fruits Basket (2019) 2`, `Show: Subtitle` inside `Show: Subtitle Season 2`)
       // is the franchise's name, not a sibling's: a bracket holding its qualifier says nothing
       // against the target.
-      if (!key || targetKeys.some((targetKey) => targetKey.includes(key))) continue
+      if (!key || prequelNamesTarget.has(key) || targetKeys.some((targetKey) => targetKey.includes(key))) continue
       // The line spelling a fuller own name than the shared head (`Appleseed Alpha (Movie)` beside
       // `Appleseed` + `Movie`) names the target, its bracket only the format.
       if (targetKeys.some((targetKey) => key.length > targetKey.length && key.startsWith(targetKey) &&
