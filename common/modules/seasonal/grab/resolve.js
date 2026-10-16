@@ -1003,16 +1003,16 @@ async function resolveReleaseToTargetUncached (parsed, target, opts = {}) {
   // leftover digit as a sequel marker instead ("Steins;Gate 0" for a Steins;Gate
   // target). Without them it can only weigh word-shaped markers, since every episode
   // number would otherwise look like one.
-  // A later part's TVDB number past its own count (`- 13` for Part 2's first after a 12-episode Part 1) is its count
-  // numbered on from the part before.
-  const continued = Number(target.mappedEpisode) > Math.max(Number(target.nextEpisode) || 0, Number(target.episodes) || 0) ? target.mappedEpisode : null
-  const wantedEpisodes = [target.nextEpisode, target.absoluteEpisode, target.tvSlotEpisode, target.episode, continued]
+  const wantedEpisodes = [target.nextEpisode, target.absoluteEpisode, target.tvSlotEpisode, target.episode]
     .map(Number)
     .filter((n) => Number.isFinite(n) && n > 0)
   // The related works' own titles, for a line named by one as written (`releaseNamesCourNativePart`); not a work of
-  // another year than one the line states (`Hataraku Maou-sama!! (2023)`).
+  // another year than one the line states (`Hataraku Maou-sama!! (2023)`), nor a prequel whose count the line's number
+  // runs past (`Bleach - Thousand-Year Blood War - 014` for the second part).
   const statedYears = explicitTitleYears(fileName || rawTitle)
-  const relatedTitles = (target.relatedTitles || []).filter((relation) => !statedYears.length || statedYears.includes(Number(relation?.year)))
+  const statedEpisode = Number(parsed?.episodeNumber)
+  const relatedTitles = (target.relatedTitles || []).filter((relation) => (!statedYears.length || statedYears.includes(Number(relation?.year))) &&
+    !(relation?.relationType === 'PREQUEL' && Number(relation.episodes) > 0 && statedEpisode > Number(relation.episodes)))
     .flatMap((relation) => relation?.titles || [])
   const matchOpts = {
     seasonHint: target.seasonHint,
