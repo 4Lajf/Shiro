@@ -51,9 +51,9 @@ function bindNativeIdentity (originalTarget, resolvedTarget = originalTarget) {
   return target
 }
 
-export const BENCHMARK_VERIFIER_VERSION = 'strict-title-v51'
+export const BENCHMARK_VERIFIER_VERSION = 'strict-title-v52'
 /** Proof derived from the immutable `info` dictionary and its actual file list. */
-export const BENCHMARK_FILE_VERIFIER_VERSION = 'strict-file-v58'
+export const BENCHMARK_FILE_VERIFIER_VERSION = 'strict-file-v59'
 /**
  * The benchmark target builder (`buildTarget` in the probe, its replay in the report) whose
  * snapshots this verifier reads. A snapshot from another builder carries other evidence
@@ -137,16 +137,30 @@ function unownedWorkKind (line, target, extraNotes = false) {
   // Right before an episode label (`Show 2 - Special Episode 1`, `Show - OVA Ep01`) the word names the work the
   // episode is of, an own name's word too.
   const labels = (m) => /^\s*(?:ep(?:isode)?\.?\s*[-–—]?\s*\d|#\s*\d)/i.test(masked.slice(m.index + m[0].length))
-  // The episode's own title (ani.zip `episodeTitles`) holding the words: its title, no mark.
-  // A word the fold empties (`特典`) or shortens to a crumb (`SP`) is in every title: none counts; nor does a bracketed tag (`[Extra]`).
-  const titled = (m) => !!marker && m.index >= marker.index && foldAlnum(m[0]).length >= 4 && !/[[(][^\])]*$/.test(masked.slice(0, m.index)) &&
-    (target?.episodeTitles?.own || []).some((title) => title.includes(foldAlnum(m[0])))
+  // The phrase after the episode's number (`episodePhrase`). When it is the key's own title (ani.zip `episodeTitles.own`),
+  // a word of that title in it is its title, no mark; a word the fold empties (`特典`) or shortens to a crumb (`SP`) never.
+  const phrase = marker ? episodePhrase(masked, marker) : null
+  const ownTitles = (target?.episodeTitles?.own || []).filter((title) => title.length >= 4 && !/^(?:episode|ep)\d+$/.test(title))
+  // A title in parts (`Beef Stew / Breakfast Special`) is named by its parts together too.
+  const titledPhrase = !!phrase && [...ownTitles, ...(ownTitles.length > 1 ? [ownTitles.join('')] : [])].some((title) => phraseNamesTitle(phrase, title))
+  const titled = (m) => titledPhrase && m.index >= phrase.start && m.index < phrase.end && foldAlnum(m[0]).length >= 4 &&
+    ownTitles.some((title) => title.includes(foldAlnum(m[0])))
   const bonus = extraNotes || !marker ? [] : [...masked.matchAll(BONUS_KIND)].filter((m) => m.index > marker.index && !listed(masked.slice(0, m.index)))
   const kinds = [...masked.matchAll(WORK_KIND), ...bonus].filter(m => (!extraNotes || EXTRA_NOTE_WORD.test(m[0])) && !own?.test(m[0]) && !listed(masked.slice(0, m.index)) &&
     !(ownWord(m[0]) && !(marker && m.index >= marker.index) && !labels(m)) && !(m.index < lead && NOTE_WORD.test(m[0])) && !titled(m))
   if (kinds.some((m) => !bonus.includes(m) && (!marker || m.index < marker.index || labels(m)))) return 'named'
   const words = (text) => text.split(/[\s\-–—~:,.]+/).filter(Boolean)
-  const tag = (word) => !word || /^\d+$/.test(word) || TECHNICAL_BRACKET_TOKEN.test(word) || EDITION_BRACKET_TOKEN.test(word) || WORK_KIND_WORD.test(word)
+  // A lone phrase after the key's own number (a few words before the first tag) ending in such a word or a cut's noun, and
+  // not the key's own title, is the extra sharing the number however it is set off (`- 05 - Commentary`, `- 05 - Uncut
+  // Scene`, `Episode 5 Live Event`, `- 05 - Mini Episode`). Only where ani.zip titles the key: there a short title (`- 12 -
+  // Epilogue`) is told from a note by it.
+  if (!extraNotes && phrase?.lone && ownTitles.length && !titledPhrase && [target?.nextEpisode, target?.mappedEpisode,
+    target?.absoluteEpisode, target?.tvSlotEpisode].map(Number).includes(phrase.number)) {
+    const marks = [...kinds, ...masked.matchAll(LONE_EXTRA_NOUN)].filter((m) => m.index >= phrase.start && m.index < phrase.end)
+    const last = marks.sort((a, b) => a.index - b.index).at(-1)
+    if (last && words(masked.slice(last.index + last[0].length, phrase.end)).every((word) => copyWord(word) || EXTRA_NAME_TAIL.test(word))) return 'alone'
+  }
+  const tag =(word) => !word || /^\d+$/.test(word) || TECHNICAL_BRACKET_TOKEN.test(word) || EDITION_BRACKET_TOKEN.test(word) || WORK_KIND_WORD.test(word)
   // A bracket after the episode is a note the word may be all of; outside one, only the words right
   // beside it tell an episode title from a bare marker; a note (`Epilogue`, `Pilot`) only with nothing
   // but tags after it, never set off by a dash (`- 12 - Epilogue` titles the episode).
@@ -157,6 +171,66 @@ function unownedWorkKind (line, target, extraNotes = false) {
       (NOTE_WORD.test(m[0]) && !bonus.includes(m) ? after.every(tag) && !/\s[-–—]\s+$/.test(masked.slice(0, m.index)) : tag(after[0]))
   }) ? 'alone' : null
 }
+
+// Where an episode's words end: its first bracket or copy tag (`[1080p]`, `(CR 720p)`, `.1080p.WEB-DL`).
+const EPISODE_TAIL_TAGS = /[\s.]*(?:[[(【（]|(?<![A-Za-z0-9])(?:\d{3,4}p|WEB(?:-?DL|-?Rip)?|BD(?:Rip)?|Blu-?ray|HEVC|x26[45]|H\.?26[45]|AAC|CR|NF|AMZN|DSNP|REPACK|PROPER)(?![A-Za-z0-9]))[^]*$/i
+// Words saying how a copy of the episode was made, never what else it is (`Directors Cut`, `Remastered`, `TV Version`, `END`).
+const COPY_WORD = /^(?:directors?'?s?|cut|uncut|edit(?:ed)?|editions?|versions?|ver|remaster(?:ed)?|extended|final|end|fin|part|raw|tv|hd)$/i
+
+/**
+ * The phrase after an episode's number up to its first tag (`Summary` of `- 05 - Summary [1080p]`, `Sneak Peek` of
+ * `Episode 5 Sneak Peek`, `Theater` of `- 05 (Theater)`), none for a range (`- 05-06`). `keys`: the phrase folded, and with the round
+ * bracket that may close a title (`Pilot (Sister Rosette)`); `lone`: a few words, not all of them copy tags.
+ * @returns {{ number: number, keys: string[], words: string[], start: number, end: number, lone: boolean } | null}
+ */
+function episodePhrase (masked, marker) {
+  if (!/\d$/.test(marker[0])) return null
+  let start = marker.index + marker[0].length
+  const number = Number(marker[0].slice(-1) + /^\d*/.exec(masked.slice(start))[0])
+  start += /^\d*(?:v\d+)?/.exec(masked.slice(start))[0].length
+  // None for a range or a list (`- 05-06`, `S01E05-E06`, `- 01+OP+ED`): the words after it are not this episode's.
+  if (/^\s*(?:[-–—~,]\s*E?\d|[&+])/i.test(masked.slice(start))) return null
+  start += /^[\s.]*(?:[-–—~:]\s*)?/.exec(masked.slice(start))[0].length
+  // A round bracket right after the number is its phrase (`- 05 (Theater) [BD]`).
+  const paren = /^\(([^()[\]]*)\)/.exec(masked.slice(start))
+  if (paren) start += 1
+  let text = paren ? paren[1] : masked.slice(start).replace(EPISODE_TAIL_TAGS, '')
+  if (!paren && !/\p{L}/u.test(text)) {
+    // A title opening with a copy tag's word (`- 03 - Web Radio`): the words before the first bracket, less the tags closing them.
+    const before = masked.slice(start).replace(/[\s.]*[[(【（][^]*$/, '').split(/[\s.]+/)
+    while (before.length && copyWord(before.at(-1))) before.pop()
+    text = before.join(' ')
+  }
+  const words = text.split(/[\s.\-–—~:,!?]+/).filter((word) => /\p{L}/u.test(word))
+  if (!words.length) return null
+  const closed = masked.slice(start).replace(/\s*\(([^)]*\p{L}[^)]*)\)/u, ' $1 ').replace(EPISODE_TAIL_TAGS, '')
+  return { number, keys: [...new Set([text, closed].map(foldAlnum))], words, start, end: start + text.length,
+    lone: words.length <= 4 && !words.every(copyWord) }
+}
+
+const copyWord = (word) => COPY_WORD.test(word) || TECHNICAL_BRACKET_TOKEN.test(word) || EDITION_BRACKET_TOKEN.test(word) ||
+  /\d|sub(?:s|bed|titled)?$/i.test(word)
+
+/**
+ * A phrase naming an episode title (folded): most of the phrase is the title, most of the title is the phrase, or two or more
+ * of its words are all the title's (`Song of Love` of `Song of Love: Goddess and Child`).
+ */
+function phraseNamesTitle (phrase, title) {
+  const content = phrase.words.filter((word) => !copyWord(word)).map(foldAlnum).filter((word) => word.length >= 4)
+  return phrase.keys.some((key) => (key.includes(title) && title.length * 4 >= key.length * 3) || (title.includes(key) && key.length * 4 >= title.length * 3)) ||
+    (content.length >= 2 && content.every((word) => title.includes(word)))
+}
+
+// Nouns for a cut beside an episode that only a lone phrase after its number names (`- 05 - Uncut Scene`, `Episode 5 Summary`):
+// in a longer phrase or a bracket they title episodes as often (`(Rush to the Scene)`, `Fire.Force.S03E04.Scene.04`).
+const LONE_EXTRA_NOUN = /\b(?:scenes?(?![\s.]*\d)|clips?|theat(?:er|re)s?|summary|highlights?|greetings?|sneak[\s-]+peeks?|amvs?|commercials?|talk[\s-]+shows?|op|ed|cm|pv|tokuten)\b/gi
+/** Whether words set off after an episode's name (a twin's tail: `Making`, `Uncut Scene`, `Clean ED`) name a kind of cut or work. */
+export function wordsNameExtraKind (text) {
+  const words = String(text || '')
+  return [WORK_KIND, BONUS_KIND, LONE_EXTRA_NOUN].some((re) => { re.lastIndex = 0; return re.test(words) })
+}
+// Words that may follow the cut's word in its name (`Mini Episode`, `Short Anime`, `Preview Video`).
+const EXTRA_NAME_TAIL = /^(?:anime|episodes?|videos?|ver(?:sion)?)$/i
 
 /**
  * A file marked as another kind of work beside its episode number (`- 01 [Bonus]`, `Ep 13 Epilogue`,
@@ -1541,10 +1615,18 @@ function unrelatedPackSeries (target, files, selected) {
   const base = (title) => canonicalAlias(title).base
   const own = new Set(allTargetTitles(target).map(base).filter(Boolean))
   const related = new Set((target?.relatedTitles || []).flatMap((relation) => relation?.titles || []).map(base))
-  return files.some((file, index) => {
+  // The pack's numbered videos naming no kind of work, the selected ones too.
+  const plain = files.flatMap((file, index) => {
     const name = String(file?.path || '').split('/').at(-1)
-    if (selected.includes(index) || !isDeliveryVideoPath(name) || pathNamesOwnExtraKind(file.path, target) || extraMarkedPath(name, target) ||
-      !episodesFromFileName(name, { target }).some((episode) => episode > 0)) return false
+    return !isDeliveryVideoPath(name) || pathNamesOwnExtraKind(file.path, target) || extraMarkedPath(name, target) ||
+      !episodesFromFileName(name, { target }).some((episode) => episode > 0) ? [] : [{ name, index }]
+  })
+  // Bare-numbered ones (`01.mkv`, `[Grp] 02 [1080p].mkv`) outnumbering the extra's episodes are a series' run too.
+  const bare = plain.filter(({ name }) => !/\p{L}/u.test(name.replace(/\.[a-z0-9]{2,4}$/i, '').replace(/\[[^\]]*\]|\([^)]*\)/g, ' ')
+    .replace(/\b(?:ep(?:isode)?|e)\b\.?/gi, ' ')))
+  if (Number(target?.episodes) > 0 && bare.length > Number(target.episodes)) return true
+  return plain.some(({ name, index }) => {
+    if (selected.includes(index)) return false
     const work = base(releaseIdentityHeadline(name))
     return own.has(work) && !related.has(work)
   })
@@ -3725,7 +3807,8 @@ function wordSpelledBy (word, words, initials) {
  * `namesOwnEpisodeTitle`) reads it (`Other Show S02E06.mkv` listed under the target is that work's, whatever week it went
  * out or however its pack counts). The name is what leads the file before its episode (`Ep-05`, `Epi - 05`, `05.`), in Latin
  * letters; it names none when it is in another script (`[NC-Raws] 不道德公会 - 01`), has no word of three letters
- * (`05.mkv`, `C - 08`), or is spelled mostly by the target's or its related works' names (`wordSpelledBy`: a typo,
+ * (`05.mkv`, `C - 08`) and no run of initials (`SnA`, `KS`: those name a work unless they are a name's own initials), or is
+ * spelled mostly by the target's or its related works' names (`wordSpelledBy`: a typo,
  * a run-together or initialled form, `Kino no Tabi (2017)`), and names nothing beyond the listing when it repeats a listing
  * line no reading matched to a name (`[Erai-raws] Bai Yao Pu Jing Shi Pia - 08` in a torrent of that name). Numbering words
  * (`Chronological Order`, `Story`, `Aired`) name no work.
@@ -3747,8 +3830,11 @@ function fileNameNamesOtherWork (path, target, readings, listing = []) {
   const name = broadcastOrderEpisode(basename) ? cut.replace(/(?<![\p{L}\p{N}.])\d{1,3}(?![\p{L}\p{N}.])/gu, ' ') : cut
   const tokens = latinWords(latinProjection(name) ?? name)
   const lettered = tokens.filter((word) => (word.match(/[a-z]/g) || []).length >= 3 && !GENERIC_TITLE_WORDS.has(word) && !NUMBERING_WORDS.has(word) && !/^ep(?:i|s)$/.test(word))
+  // Initials alone (`SnA`, `KS`): the run of them is the name, spelled only by a name's own initials (`AYA`, `HnY`).
+  const initialsOnly = !lettered.length && /^[a-z]{2,6}$/.test(foldAlnum(name)) && tokens.every((word) => /^[a-z]+$/.test(word) &&
+    !GENERIC_TITLE_WORDS.has(word) && !NUMBERING_WORDS.has(word) && !/^e(?:p(?:i|s)?)?$/.test(word)) ? foldAlnum(name) : null
   // A name of numbers alone is a title too (`22 7`, `86`).
-  const words = lettered.length || tokens.some((word) => /[a-z]/.test(word)) ? lettered : tokens
+  const words = initialsOnly ? [initialsOnly] : lettered.length || tokens.some((word) => /[a-z]/.test(word)) ? lettered : tokens
   if (!words.length) return false
   // The target's names, and its related works' (each a competitor the settles weigh: `weeklyAiringDoubt`, `countClosedPack`).
   const catalog = [...allTargetTitles(target), target?.title, target?.english, target?.displayTitle, ...(target?.nativeTitles || []),
@@ -3758,6 +3844,7 @@ function fileNameNamesOtherWork (path, target, readings, listing = []) {
   const own = new Set(catalog.flatMap(latinWords))
   const initials = [...catalog, ...listing.filter(([, reading]) => reading?.matchedAlias).map(([line]) => line)].filter(Boolean)
     .map((title) => latinWords(title).map((word) => word[0]).join(''))
+  if (initialsOnly && initials.includes(initialsOnly)) return false
   const spelled = words.map((word) => wordSpelledBy(word, own, initials))
   if (spelled.filter(Boolean).length * 2 > words.length || (words.length >= 2 && spelled[0] && spelled[1])) return false
   // A listing line naming nothing else of the target's (`Other Show S01E05 ... (Target, Multi-Subs)` names it beside).

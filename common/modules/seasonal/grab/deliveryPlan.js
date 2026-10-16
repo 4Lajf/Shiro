@@ -12,10 +12,10 @@ import { installmentAbsoluteRange, allowedSearchEpisodes, prequelContinuousPackM
 import { releaseEpisodeSpan, releaseSeasonSpan, seasonTokenFromReleaseTitle } from './titleNormalize.js'
 import { extrasKindFromTitles } from './baselineOrSearch.js'
 import { episodesFromFileName, wantedEpisodeFileIndexes, normalizeOrdinalSeasonLabels } from '../../anime/episodeFromName.js'
-import { extraMarkedPath, extraNotedPath, isDeliveryVideoPath as isVideoFilePath, packNumberingOffsets, pathNamesOwnExtraKind, seasonalTargetIsExtra, torrentRootFolder, unsettledFolder, verifyBenchmarkTorrentManifest, verifySeasonalRuntimeFileMapping } from './benchmarkVerifier.js'
+import { extraMarkedPath, extraNotedPath, wordsNameExtraKind, isDeliveryVideoPath as isVideoFilePath, packNumberingOffsets, pathNamesOwnExtraKind, seasonalTargetIsExtra, torrentRootFolder, unsettledFolder, verifyBenchmarkTorrentManifest, verifySeasonalRuntimeFileMapping } from './benchmarkVerifier.js'
 import { readCatalogReference } from './catalogReference.js'
 
-export const SEASONAL_DELIVERY_PLAN_VERSION = 'seasonal-delivery-plan-v6'
+export const SEASONAL_DELIVERY_PLAN_VERSION = 'seasonal-delivery-plan-v7'
 const TORRENTIO_FILE_HINT_SOURCE = 'torrentio'
 
 /**
@@ -288,12 +288,18 @@ const nameCore = (path) => String(path || '').split(/[\/]/).pop().replace(/\.[a-
  * @param {string[]} siblings
  */
 function plainTwinTail (path, siblings) {
+  return twinTail(path, siblings) != null
+}
+
+/** The words a file's name sets off after a sibling's whole name (`Clean ED` of `Show - 05 - Clean ED` beside `Show - 05`), else null. */
+function twinTail (path, siblings) {
   const core = nameCore(path)
-  return siblings.some((other) => {
+  for (const other of siblings) {
     const base = nameCore(other)
     const rest = core.slice(base.length)
-    return !!base && base !== core && core.startsWith(base) && /^\s*[-–—~:.]?\s*\p{L}/u.test(rest) && (rest.match(/\p{L}/gu) || []).length >= 2
-  })
+    if (!!base && base !== core && core.startsWith(base) && /^\s*[-–—~:.]?\s*\p{L}/u.test(rest) && (rest.match(/\p{L}/gu) || []).length >= 2) return rest
+  }
+  return null
 }
 
 /**
@@ -790,7 +796,10 @@ export function seasonalManifestIntentFileSelection (manifest, intent, opts = {}
         episodesFromFileName(names[index], { target: opts.target }).length === 1)
       // Nor is a file under a tenth of the largest one proving the key an episode of it (a 10 MB clip beside 900 MB episodes);
       // nor, of the rest, one named as another with words after it (`Show - 05 - Clean ED` beside `Show - 05`).
-      const plain = (single.length ? single : proofs)
+      // A twin whose words after the other's name name a kind of cut (`- 05 - Making` beside `- 05`) is that cut, whatever its size.
+      const proving = single.length ? single : proofs
+      const cuts = proving.filter(({ index }) => wordsNameExtraKind(twinTail(names[index], proving.map((proof) => names[proof.index]))))
+      const plain = cuts.length && cuts.length < proving.length ? proving.filter((proof) => !cuts.includes(proof)) : proving
       const largest = Math.max(0, ...plain.map(({ index }) => Number(files[index]?.length) || 0))
       const sized = plain.filter(({ index }) => !(Number(files[index]?.length) * 10 < largest))
       const untailed = sized.filter(({ index }) => !plainTwinTail(names[index], sized.map((proof) => names[proof.index])))
