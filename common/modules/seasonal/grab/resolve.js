@@ -711,6 +711,13 @@ function namedRelatedSibling (releaseTitle, target, line = {}) {
 /** The head of a title before its subtitle (`Show` of `Show: Subtitle`, `Show -Subtitle-`, `Show - Subtitle`). */
 const titleHead = (title) => /^(.*?\p{L}.*?)\s*(?:[:：]|\s[-–—~])\s*(?=\S)/u.exec(String(title || '').trim())?.[1] || null
 
+/**
+ * A headline that is the head of one of the target's own titles (`titleHead`), on a line stating the target's own start
+ * year, when no other work of that head related to it or answering to its names premiered that year.
+ * @param {string} line
+ * @param {string} headline the parsed title
+ * @param {any} target
+ */
 function headWithOwnYear (line, headline, target) {
   const year = Number(target?.year)
   const head = foldAlnum(headline)

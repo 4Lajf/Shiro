@@ -925,7 +925,7 @@ export function targetCalendarFacts (media, mappings, episode) {
 }
 
 /**
- * What a weekly release of key `k` may state and until when it goes out (`airedWeekly` in the verifier): the
+ * What a weekly release of key `k` may state and until when it goes out (`weeklyAiringDoubt`): the
  * numbers no other regular key carries by any count (its key, ani.zip's absolute, TVDB's), and the end of its
  * window, a week after the key aired and before the next key did (an hour before a broadcast instant, a day before a
  * date). Null without an air date, or where TVDB and AniDB date the key or the next one more than a day and a half
