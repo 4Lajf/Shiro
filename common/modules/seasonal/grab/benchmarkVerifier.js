@@ -1187,12 +1187,14 @@ function isStandaloneTarget (target) {
 
 /**
  * A one-episode work named by a literal title of its own that no related work's title shares (`Lupin III: From Russia with
- * Love`): an unnumbered line naming it is that work, whatever number ani.zip files it under.
+ * Love`): an unnumbered line naming it is that work, whatever number ani.zip files it under. A name made with a format word
+ * (`Show OAD`) is a family's, and an entry allowing several episodes is no single work.
  * @param {any} evidence
  * @param {any} target
  */
 function ownWorkNamed (evidence, target) {
   return evidence?.kind === 'literal_alias' && Number(target?.episodes) === 1 && Number(target?.nextEpisode) === 1 && targetPart(target) <= 1 &&
+    !FORMAT_WORD.test(String(evidence.alias)) && !(Array.isArray(target?.allowedEpisodes) && target.allowedEpisodes.length > 1) &&
     !(target?.relatedTitles || []).some((relation) => (relation.titles || []).some((title) => canonicalAlias(title).base === canonicalAlias(evidence.alias).base))
 }
 
@@ -2664,6 +2666,8 @@ export function verifyBenchmarkCandidate (candidate, target, opts = {}) {
       keys.push(...claimKeys(statedName, stating))
     }
     const ownSymbol = closingSymbol(evidence.alias)
+    // The line's name before its episode, its bracketed tags dropped (`[Movie]` is a tag, `Show Movie` a name).
+    const filmName = title.replace(/_/g, ' ').split(EPISODE_MARKER)[0].replace(/\[[^\]]*\]|\([^)]*\)/g, ' ')
     const ownerLine = {
       episode: statedNumber,
       // The last number a range or a multi-episode file states: an owner too short for it
@@ -2689,8 +2693,7 @@ export function verifyBenchmarkCandidate (candidate, target, opts = {}) {
       formatMarked: targetIsExtra(target) && OWN_FORMAT_WORD[String(target?.format || '').toUpperCase()]?.test(title.replace(/_/g, ' ')),
       tvMarked,
       // A film target's line naming a film (`Strike Witches Movie`): no series, OVA or special of the name is it.
-      movieMarked: String(target?.format || '').toUpperCase() === 'MOVIE' && /\b(?:movies?|gekijou?ban)\b/i.test(title.replace(/_/g, ' ').split(EPISODE_MARKER)[0]) &&
-        !/\bTV\b/i.test(title.replace(/_/g, ' ').split(EPISODE_MARKER)[0]),
+      movieMarked: String(target?.format || '').toUpperCase() === 'MOVIE' && /\b(?:movies?|gekijou?ban)\b/i.test(filmName) && !/\bTV\b/i.test(filmName),
       // A work that premiered after the torrent was published cannot be what it holds; a single release published while
       // the target's episode aired holds no same-name work then off the air (its name: its source sets that window).
       publishedAt: published,

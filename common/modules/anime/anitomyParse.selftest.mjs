@@ -4,7 +4,6 @@ import {
   applyInferredReleaseGroup,
   isWeakReleaseGroup
 } from './anitomyGroup.js'
-import { parseReleaseTitle } from './anitomyParse.js'
 
 /** @type {Array<[string, string | null]>} */
 const cases = [
@@ -36,15 +35,6 @@ assert.equal(isWeakReleaseGroup(obj.release_group), true)
 assert.equal(applyInferredReleaseGroup(obj, firstTitle), 'VARYG')
 assert.equal(obj.release_group, 'VARYG')
 console.log('ok overwrite weak alias group')
-
-// A scene marker inside the parsed name closes it: what follows is the episode's title.
-{
-  const dotted = await parseReleaseTitle('Blue.Box.S01E21.A.Chance.to.Blossom.RERiP.1080p.NF.WEB-DL.DDP5.1.H.264-VARYG.mkv')
-  assert.equal(dotted.animeTitle, 'Blue Box')
-  assert.equal(dotted.episodeNumber, '21')
-  assert.equal((await parseReleaseTitle('My.Happy.Marriage.S02E02.A.New.Ordeal.1080p.NF.WEB-DL.AAC2.0.H.264.MULTi-VARYG.mkv')).animeTitle, 'My Happy Marriage S2')
-  console.log('ok scene marker closes the name')
-}
 
 if (failed) process.exit(1)
 console.log(`${cases.length + 1} assertions passed`)

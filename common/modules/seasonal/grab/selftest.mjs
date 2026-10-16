@@ -13022,6 +13022,13 @@ ok('corpus-wide alias owners need a distinguishing fact or an exact source id', 
   )
   assert.equal(uniqueAlias.verdict, 'verified', 'a different non-collided alias remains proof')
 })
+await okAsync('a scene marker inside the parsed name closes it', async () => {
+  const dotted = await parseReleaseTitle('Blue.Box.S01E21.A.Chance.to.Blossom.RERiP.1080p.NF.WEB-DL.DDP5.1.H.264-VARYG.mkv')
+  assert.equal(dotted.animeTitle, 'Blue Box')
+  assert.equal(dotted.episodeNumber, '21')
+  assert.equal((await parseReleaseTitle('My.Happy.Marriage.S02E02.A.New.Ordeal.1080p.NF.WEB-DL.AAC2.0.H.264.MULTi-VARYG.mkv')).animeTitle, 'My Happy Marriage S2')
+})
+
 await okAsync('a shared relation alias cannot certify a sibling as this target', async () => {
   // `Target Show` is intentionally retained as a discovery alias for the Side Story, but
   // an episode named only `Target Show` belongs equally plausibly to the directly related

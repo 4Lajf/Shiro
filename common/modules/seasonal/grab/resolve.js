@@ -769,8 +769,9 @@ function releaseOnlyNamesSharedRelatedAlias (releaseTitle, target, episode = nul
         !ownerNumberingRunsOn(target, relation, episode)) continue
     if (statesOwnYear && Number(relation?.year) > 0 && Number(relation.year) !== ownYear) continue
     if (premieredAfter(relation, publishedAt) || (onAir && ownerOffAirAt(relation, Number(publishedAt)))) continue
-    // A line stating the target's own later season (`Solo Leveling S02E05`) names no relation none of whose titles states it.
-    if (statedSeason > 1 && statedSeason === Number(target?.seasonHint) &&
+    // A line stating the target's own later season (`Solo Leveling S02E05`) names no prequel series none of whose titles states it.
+    if (statedSeason > 1 && statedSeason === Number(target?.seasonHint) && relation?.relationType === 'PREQUEL' &&
+        ['TV', 'TV_SHORT', 'ONA'].includes(String(relation.format || '').toUpperCase()) &&
         !(relation?.titles || []).some((title) => stripSeasonWords(title).season === statedSeason)) continue
     for (const title of Array.isArray(relation?.titles) ? relation.titles : []) {
       const key = foldAlnum(title)
