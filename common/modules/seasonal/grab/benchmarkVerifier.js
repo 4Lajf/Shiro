@@ -138,13 +138,14 @@ function unownedWorkKind (line, target, extraNotes = false) {
   // episode is of, an own name's word too.
   const labels = (m) => /^\s*(?:ep(?:isode)?\.?\s*[-–—]?\s*\d|#\s*\d)/i.test(masked.slice(m.index + m[0].length))
   // The phrase after the episode's number (`episodePhrase`). When it is the key's own title (ani.zip `episodeTitles.own`),
-  // a word of that title in it is its title, no mark; a word the fold empties (`特典`) or shortens to a crumb (`SP`) never.
+  // a word of that title in it is its title, no mark; a word the fold empties (`特典`) or shortens to a crumb (`SP`) never,
+  // nor a bracketed note (`(Side Story)`).
   const phrase = marker ? episodePhrase(masked, marker) : null
   const ownTitles = (target?.episodeTitles?.own || []).filter((title) => title.length >= 4 && !/^(?:episode|ep)\d+$/.test(title))
   // A title in parts (`Beef Stew / Breakfast Special`) is named by its parts together too.
   const titledPhrase = !!phrase && [...ownTitles, ...(ownTitles.length > 1 ? [ownTitles.join('')] : [])].some((title) => phraseNamesTitle(phrase, title))
   const titled = (m) => titledPhrase && m.index >= phrase.start && m.index < phrase.end && foldAlnum(m[0]).length >= 4 &&
-    ownTitles.some((title) => title.includes(foldAlnum(m[0])))
+    !/[[(][^\])]*$/.test(masked.slice(0, m.index)) && ownTitles.some((title) => title.includes(foldAlnum(m[0])))
   const bonus = extraNotes || !marker ? [] : [...masked.matchAll(BONUS_KIND)].filter((m) => m.index > marker.index && !listed(masked.slice(0, m.index)))
   const kinds = [...masked.matchAll(WORK_KIND), ...bonus].filter(m => (!extraNotes || EXTRA_NOTE_WORD.test(m[0])) && !own?.test(m[0]) && !listed(masked.slice(0, m.index)) &&
     !(ownWord(m[0]) && !(marker && m.index >= marker.index) && !labels(m)) && !(m.index < lead && NOTE_WORD.test(m[0])) && !titled(m))
