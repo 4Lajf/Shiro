@@ -1003,9 +1003,17 @@ async function resolveReleaseToTargetUncached (parsed, target, opts = {}) {
   // leftover digit as a sequel marker instead ("Steins;Gate 0" for a Steins;Gate
   // target). Without them it can only weigh word-shaped markers, since every episode
   // number would otherwise look like one.
-  const wantedEpisodes = [target.nextEpisode, target.absoluteEpisode, target.tvSlotEpisode, target.episode]
+  // A later part's TVDB number past its own count (`- 13` for Part 2's first after a 12-episode Part 1) is its count
+  // numbered on from the part before.
+  const continued = Number(target.mappedEpisode) > Math.max(Number(target.nextEpisode) || 0, Number(target.episodes) || 0) ? target.mappedEpisode : null
+  const wantedEpisodes = [target.nextEpisode, target.absoluteEpisode, target.tvSlotEpisode, target.episode, continued]
     .map(Number)
     .filter((n) => Number.isFinite(n) && n > 0)
+  // The related works' own titles, for a line named by one as written (`releaseNamesCourNativePart`); not a work of
+  // another year than one the line states (`Hataraku Maou-sama!! (2023)`).
+  const statedYears = explicitTitleYears(fileName || rawTitle)
+  const relatedTitles = (target.relatedTitles || []).filter((relation) => !statedYears.length || statedYears.includes(Number(relation?.year)))
+    .flatMap((relation) => relation?.titles || [])
   const matchOpts = {
     seasonHint: target.seasonHint,
     partHint: wantPart || undefined,
@@ -1015,6 +1023,7 @@ async function resolveReleaseToTargetUncached (parsed, target, opts = {}) {
     // and both sit in the same list.
     seasonalEpisode: Number(target.nextEpisode) || undefined,
     ownTitles: target.rawSearchTitles,
+    relatedTitles,
     // Read off the fullest text available. The title gate that needs it runs against
     // `rawTitle`, which anitomy has already stripped of the "- 01 ~ 12" run the batch
     // declares, so deriving it there would always come back empty.
@@ -1958,7 +1967,7 @@ async function resolveReleaseToTargetUncached (parsed, target, opts = {}) {
         coversSeasonRestart &&
         !coversAbs &&
         !packHoldsInstallment &&
-        !releaseNamesCourNativePart(fileName || rawTitle, titles, wantPart, target.rawSearchTitles) &&
+        !releaseNamesCourNativePart(fileName || rawTitle, titles, wantPart, target.rawSearchTitles, relatedTitles) &&
         !seasonStandsInForPart
       ) {
         return { ok: false, reason: 'wrong_episode' }

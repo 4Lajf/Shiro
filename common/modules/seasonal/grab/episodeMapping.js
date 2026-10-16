@@ -955,12 +955,13 @@ export function weeklyReleaseFacts (mappings, k) {
  * on the day the entry premiered (`Saenai Heroine no Sodatekata`: S1 aired 9 January, AniList's start, a week before
  * key 1), while AniList counts every regular key one past it. AniList counts one more episode than ani.zip has regular
  * keys: its declared count, or while it airs, its schedule (AniList's episode e airing the day ani.zip's key e-1 does).
- * Where the schedule numbers a key as ani.zip does, AniList counts no prologue.
+ * Where the schedule, reaching AniList's last episode, numbers a key as ani.zip does, AniList counts no prologue.
  *
  * The prologue aired, by TVDB's date or AniDB's, within a day of AniList's premiere, or in the week before it where
  * TVDB files it before episode 1 (`Kimi ni Todoke 2nd Season`'s recap), and no later than key 1 by the same source's
  * date (AniDB dates both of `Kamitsubaki-shi Kensetsuchuu.`'s by a pre-premiere screening, TVDB by the broadcast). Of
- * several, the one closest to the premiere.
+ * several, the one closest to the premiere. Not one under half key 1's runtime (`Warau Salesman`'s 4-minute pilot beside
+ * 10-minute episodes), unless AniList's schedule shows the keys one ahead.
  *
  * @param {any} media AniList media (`format`, `episodes`, `startDate`, `nextAiringEpisode`, `airingSchedule`)
  * @param {any} mappings ani.zip mappings
@@ -978,7 +979,10 @@ export function zeroPrologueKey (media, mappings) {
   const nodes = [media?.nextAiringEpisode, ...(media?.airingSchedule?.nodes || [])]
     .filter((node) => Number(node?.episode) >= 2 && Number(node?.airingAt) > 0)
   const airsWith = (node, key) => !!rows[key] && Math.abs(day(rows[key]) - Number(node.airingAt) * 1000) <= 1.5 * DAY_MS
-  if (nodes.some((node) => airsWith(node, node.episode) && !airsWith(node, node.episode - 1))) return null
+  // A schedule stopping short of AniList's count (`ChäoS;Child`: 13 counted, 12 scheduled) leaves the uncounted one's place
+  // open: it vetoes nothing.
+  const whole = !(Number(media?.episodes) > 0) || nodes.some((node) => Number(node.episode) >= Number(media.episodes))
+  if (whole && nodes.some((node) => airsWith(node, node.episode) && !airsWith(node, node.episode - 1))) return null
   const ahead = nodes.some((node) => airsWith(node, node.episode - 1) && !airsWith(node, node.episode))
   if (!(Number(media?.episodes) === keys.length + 1 || (!(Number(media?.episodes) > 0) && ahead))) return null
   // Each source's date of a row (TVDB's `airDate`, AniDB's `airdate`), and the distance from the premiere of a special's
@@ -991,7 +995,11 @@ export function zeroPrologueKey (media, mappings) {
     return Math.abs(aired - start) <= DAY_MS || (Number(row?.airedBeforeEpisodeNumber) === 1 && aired >= start - 8 * DAY_MS && aired <= start)
       ? Math.abs(aired - start) : Infinity
   }))
-  const prologues = Object.entries(rows).filter(([key, row]) => /^S\d+$/i.test(key) && lead(row) < Infinity)
+  // A special under half a regular episode's runtime (a 4-minute pilot beside 10-minute episodes) is no episode AniList
+  // counts in the run, unless its schedule shows the keys one ahead.
+  const minutes = (row) => Number(row?.runtime ?? row?.length)
+  const short = (row) => minutes(row) > 0 && minutes(rows[1]) > 0 && minutes(row) * 2 < minutes(rows[1]) && !ahead
+  const prologues = Object.entries(rows).filter(([key, row]) => /^S\d+$/i.test(key) && lead(row) < Infinity && !short(row))
     .sort((a, b) => lead(a[1]) - lead(b[1]))
   return prologues[0]?.[0] ?? null
 }
@@ -1057,9 +1065,12 @@ const PLACEHOLDER_TITLE = /^(?:episode|special|sp|ova|oad|ona|recap|part|vol(?:u
  * story), `parts` when most keys are `Part 1:` / `Part 2:` halves of one episode (a group may number
  * the whole episodes).
  *
+ * `inserted`: the places (`10.4`) of the specials AniDB files between regular episodes (`at`), and of those first
+ * released after the last regular episode aired (`disc`).
+ *
  * @param {any} mappings ani.zip mappings
  * @param {number} episode
- * @returns {{ own: string[], other: string[], split?: 'segments' | 'parts' } | null}
+ * @returns {{ own: string[], other: string[], split?: 'segments' | 'parts', extras?: number[], inserted?: { at: number[], disc: number[] } } | null}
  */
 export function episodeTitleKeys (mappings, episode) {
   const rows = mappings?.episodes
@@ -1084,7 +1095,18 @@ export function episodeTitleKeys (mappings, episode) {
   const split = regular.length >= 100 && share(/\s\/\s/) >= 0.8 ? 'segments' : share(/^part\s*[12]\s*:/i) > 0.5 ? 'parts' : null
   // The numbers AniDB's specials and other episodes of the entry carry (`S1`, `O1`): a group may number one so.
   const extras = [...new Set(Object.keys(rows).map((key) => Number(/^[OS](\d{1,3})$/i.exec(key)?.[1])).filter((n) => n > 0))].sort((a, b) => a - b)
-  return own.length || other.length || split || extras.length ? { own, other, ...(split ? { split } : {}), ...(extras.length ? { extras } : {}) } : null
+  // Specials AniDB places between regular episodes (`Episode 10.4`): a pack counting them numbers past the entry's count.
+  // Those first released after the last regular key aired are disc episodes (`disc`), sitting among the regular ones on the
+  // discs, where a disc rip may number them in sequence.
+  const day = (row) => Date.parse(episodeRowAirDate(row) || '')
+  const last = Math.max(...Object.entries(rows).filter(([key]) => /^\d+$/.test(key)).map(([, row]) => day(row)).filter(Number.isFinite))
+  const places = Object.entries(rows).filter(([key]) => /^S\d+$/i.test(key))
+    .map(([, row]) => ({ at: Number(/\bEpisode\s+(\d{1,4}\.\d{1,2})\b/i.exec(String(row?.title?.en || ''))?.[1]), disc: day(row) > last + AIRDATE_MARGIN_MS }))
+    .filter(({ at }) => at > 0 && at % 1 !== 0).sort((a, b) => a.at - b.at)
+  const inserted = places.length ? { at: places.map(({ at }) => at), disc: places.filter(({ disc }) => disc).map(({ at }) => at) } : null
+  return own.length || other.length || split || extras.length || inserted
+    ? { own, other, ...(split ? { split } : {}), ...(extras.length ? { extras } : {}), ...(inserted ? { inserted } : {}) }
+    : null
 }
 
 /** The most a stream can run ahead of the broadcast ani.zip dates: a week and a day. */

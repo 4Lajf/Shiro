@@ -51,9 +51,9 @@ function bindNativeIdentity (originalTarget, resolvedTarget = originalTarget) {
   return target
 }
 
-export const BENCHMARK_VERIFIER_VERSION = 'strict-title-v50'
+export const BENCHMARK_VERIFIER_VERSION = 'strict-title-v51'
 /** Proof derived from the immutable `info` dictionary and its actual file list. */
-export const BENCHMARK_FILE_VERIFIER_VERSION = 'strict-file-v57'
+export const BENCHMARK_FILE_VERIFIER_VERSION = 'strict-file-v58'
 /**
  * The benchmark target builder (`buildTarget` in the probe, its replay in the report) whose
  * snapshots this verifier reads. A snapshot from another builder carries other evidence
@@ -61,7 +61,7 @@ export const BENCHMARK_FILE_VERIFIER_VERSION = 'strict-file-v57'
  * `ownEpisodeRenumbering`, owner rows without their numbering `reach` / `chain`), so
  * measurement replays refuse it instead of verifying against it.
  */
-export const BENCHMARK_TARGET_BUILDER_VERSION = 'audit-target-v37'
+export const BENCHMARK_TARGET_BUILDER_VERSION = 'audit-target-v38'
 /** Raw `.torrent` evidence is retained so reports can re-derive the saved file manifest. */
 export const BENCHMARK_TORRENT_EVIDENCE_VERSION = 'torrent-evidence-v1'
 
@@ -552,6 +552,8 @@ function isTechnicalBracketContent (value, target = null) {
 
 const REGION_BRACKET_TOKEN = /^(?:us|uk|r[1-6](?:jp|us|uk|eu)?)$/i
 const DISC_BRACKET_TOKEN = /^(?:bd|bdrip|bluray|dvd|dvdrip|dvdr|remux|vhs|vhsrip|ld|ldrip|laserdisc)$/i
+/** A disc rip's mark anywhere on a line (`(DVD)`, `[BD 1080p]`, `Blu-ray`, `.BDRip.`). */
+const DISC_MARK = /(?<![A-Za-z0-9])(?:BD|BDRip|BD-?Remux|Blu-?ray|DVD|DVDRip|DVD-?R|LD|LaserDisc)(?![A-Za-z])/i
 /** Is the region token at `index` part of an unbroken run of region tokens that touches a disc word? */
 function regionBesideDisc (tokens, index) {
   for (const step of [-1, 1]) {
@@ -2100,6 +2102,10 @@ export function packNumberingOffsets (target, paths, path) {
   if (targetIsExtra(target) || format === 'MOVIE' || !(wanted > 0)) return null
   const { numbers, alt, zero } = folderNumbers(target, paths, path)
   if (numbers.length < 2) return null
+  // A folder numbering past the entry's count where AniDB places specials between the regular episodes (`episodeTitles.
+  // inserted`: Wind's `01-17`, 13 episodes and 4 specials): past the first of those no count reads a file.
+  const inserted = target?.episodeTitles?.inserted?.at || []
+  if (inserted.length && numbers.some((n) => n > Number(target?.episodes)) && inserted[0] < fileNumberOf(target, path)) return []
   const mapped = Number(target?.mappedEpisode) - wanted
   const base = path.split('/').at(-1)
   const sxe = /(?:^|[^A-Za-z0-9])S(\d{1,2})E\d/i.exec(base)
@@ -2173,6 +2179,22 @@ function prologueNumbered (target) {
   const scene = target?.sceneNumbering
   return prologueFirstKey(target) || (scene?.shift === 'special' && Number(scene.season) >= 1 &&
     Number(target?.mappedEpisode) === Number(target?.nextEpisode) - 1 && Number(scene.episode) === Number(target.mappedEpisode))
+}
+
+/**
+ * Whether a single release stating TVDB's number for a later key of a prologue-counting entry (`prologueNumbered`: `- 04`
+ * or `S01E04` for AniList 5) says it numbers so. Groups number either way, the prologue `00` (the number is TVDB's, the
+ * target) or as AniList does (a stream's `S01E04` is AniList 4), so the number alone proves neither. Published in the
+ * target's airing week (once it aired, before the next key airs, or within the week where none airs later) it is the
+ * target's; so is one naming the target's own episode title.
+ */
+function prologueNumberSettled (line, target, published) {
+  const aired = instantMs(target?.episodeAirDate)
+  // The next key aired the same day (a double episode, the last key): the week after.
+  const next = instantMs(target?.followingAirDate)
+  const following = next > aired + AIRDATE_MARGIN_MS ? next : aired + 7 * AIRDATE_MARGIN_MS
+  return (published != null && aired != null && !publishedBefore(published, aired) && published < following) ||
+    namesOwnEpisodeTitle(line, target)
 }
 
 const packGroupCache = new WeakMap()
@@ -2831,6 +2853,10 @@ export function verifyBenchmarkCandidate (candidate, target, opts = {}) {
     const readingsDiffer = !packKeys && !Number.isFinite(statedSeason) && own > 0 && episode > own && absoluteOffset > 0 && !seasonContinuous &&
       (prior == null ? episode !== Number(target?.absoluteEpisode) : prior !== absoluteOffset && [episode - prior, episode - absoluteOffset].includes(wanted))
     const scene = sceneNumberingReading(title, episode, target, published)
+    // A single release stating TVDB's number for a prologue-counting entry's key must say which count it numbers by
+    // (`prologueNumberSettled`); a pack file is read by its folder's convention.
+    const prologueOpen = !packKeys && prologueNumbered(target) && episode === wanted - 1 && episode === Number(target?.mappedEpisode) &&
+      !prologueNumberSettled(title, target, published)
     // An extra numbered on from its series (`Show - 13 - OVA` after a 12-episode series), its own
     // format word stated: the number counts the series' episodes first.
     const format = String(target?.format || '').toUpperCase()
@@ -2840,8 +2866,10 @@ export function verifyBenchmarkCandidate (candidate, target, opts = {}) {
     if (parentContinuous && !allowed.has(episode)) {
       uncertainties.push('unproven_season_continuous_number')
     } else if (scene?.sceneSyntax) {
-      // `S01E11` in the season TVDB files the target under is TVDB's number for it.
-      if (scene.matches && !nextPart) episodeEvidence = 'stated_scene_episode'
+      // `S01E11` in the season TVDB files the target under is TVDB's number for it, unless the file's pack folder numbers
+      // it as another key (`S01E01`-`S01E12` for an 11-episode TVDB season).
+      if (scene.matches && !nextPart && prologueOpen) uncertainties.push('unproven_scene_numbering')
+      else if (scene.matches && !nextPart && !(packKey != null && packKey !== wanted)) episodeEvidence = 'stated_scene_episode'
       else conflicts.push('wrong_episode')
     } else if (readingsDiffer || scene?.dropped) {
       uncertainties.push('unproven_scene_numbering')
@@ -2875,7 +2903,7 @@ export function verifyBenchmarkCandidate (candidate, target, opts = {}) {
       // A broadcast slot's number for its lowest key (`ownMappedEpisode`: `- 02` for key 3 where TVDB's slot 2 holds keys 3
       // and 4), published once that slot aired, is the slot's: AniList's key of the number aired with the slot before.
       const slotLead = episode < wanted && episode === Number(target?.mappedEpisode) && published != null &&
-        !publishedBefore(published, instantMs(target?.episodeAirDate))
+        !publishedBefore(published, instantMs(target?.episodeAirDate)) && !prologueOpen
       const ownKey = packKey == null && episode !== wanted && !slotLead && (own > 0 ? episode <= own : !targetIsExtra(target))
       // The season TVDB files the target under, stated with a number at or below the earlier entries
       // TVDB numbers before it in that season (`Show S03E03` for the sequel TVDB numbers on from
@@ -2883,9 +2911,12 @@ export function verifyBenchmarkCandidate (candidate, target, opts = {}) {
       const mappedOffset = Number(target?.mappedEpisode) - wanted
       const earlierInSeason = packKey == null && mappedOffset > 0 && episode <= mappedOffset && Number(target?.mappedSeason) > 0 &&
         statedSeason === Number(target.mappedSeason) && !(releasePart > 0)
+      // A disc rip's number past a disc episode AniDB places between the regular ones (`episodeTitles.inserted.disc`: `Wind -
+      // 12 (DVD)` is `Episode 10.4`): the discs may number their episodes in sequence. Not a file its folder reads.
+      const discSequence = !packKeys && DISC_MARK.test(title) && (target?.episodeTitles?.inserted?.disc || []).some((at) => at < episode)
       if (ownKey && episode === own && finalMarker(title, episode)) {
         conflicts.push('wrong_episode')
-      } else if (scene?.unproven || earlierInSeason || (ownKey && !(episode > Number(target?.nextEpisode) && publishedBefore(published, instantMs(target?.followingAirDate))))) {
+      } else if (scene?.unproven || earlierInSeason || discSequence || (ownKey && !(episode > Number(target?.nextEpisode) && publishedBefore(published, instantMs(target?.followingAirDate))))) {
         uncertainties.push('unproven_scene_numbering')
       } else if (episode === Number(target?.nextEpisode) && releasedInFollowingWindow(published, target)) {
         uncertainties.push('unproven_release_window')

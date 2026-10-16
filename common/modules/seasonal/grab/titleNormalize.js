@@ -6355,6 +6355,8 @@ export function missingTitleIdentityNumber (releaseTitle, targetTitles) {
  *   partHint?: number,
  *   wantedEpisodes?: number[],
  *   seasonalEpisode?: number,
+ *   ownTitles?: string[],
+ *   relatedTitles?: string[],
  *   episodeSpan?: { lo: number, hi: number } | null
  * }} [opts]
  * @returns {boolean}
@@ -6513,17 +6515,23 @@ function bodiesMatchExactly (a, b) {
  * arc). Expand's Part-stripped body (`dr stone new world`) is the shared-arc shape —
  * matching only that does not count.
  *
+ * A line named, as written, by a related work's own title and by none of the entry's (`Sword Art Online - Alicization -
+ * War of Underworld - 11` beside the entry's `... War of Underworld Part 2`) names that work, no cour of this one.
+ *
  * @param {string} releaseTitle
  * @param {string[]} targetTitles
  * @param {number} [wantPart]
  * @param {string[] | null} [ownTitles]
+ * @param {string[] | null} [relatedTitles] the related works' own titles
  * @returns {boolean}
  */
-export function releaseNamesCourNativePart (releaseTitle, targetTitles, wantPart, ownTitles = null) {
+export function releaseNamesCourNativePart (releaseTitle, targetTitles, wantPart, ownTitles = null, relatedTitles = null) {
   if (!(Number(wantPart) > 1)) return false
   const cleaned = stripTrailingMatchNoise(stripReleaseNoise(releaseTitle))
   if (!cleaned) return false
   const releaseFold = foldAlnum(cleaned)
+  const written = foldAlnum(stripReleaseNoise(releaseTitle))
+  if ((relatedTitles || []).some((title) => foldAlnum(title) === written) && !(ownTitles || []).some((title) => foldAlnum(title) === written)) return false
   for (const t of targetTitles || []) {
     if (Number(partSplitNumber(t)) > 0) continue
     const tKey = foldAlnum(stripSeasonWords(t).body || t)
@@ -6811,7 +6819,7 @@ export function releaseMatchesTargetTitles (releaseTitle, targetTitles, opts = {
         bodiesMatchExactly(stripReleaseNoise(releaseTitle), t) &&
         (opts.wantedEpisodes || []).some((e) => Number(e) === releaseEp)
       // Cour-native synonym — see `releaseNamesCourNativePart`.
-      const courNative = releaseNamesCourNativePart(releaseTitle, targetTitles, wantPart, opts.ownTitles)
+      const courNative = releaseNamesCourNativePart(releaseTitle, targetTitles, wantPart, opts.ownTitles, opts.relatedTitles)
       if (!hasSeasonTag && !spanCoversWanted && !continuousHit && !courNative) return false
     }
     return true
