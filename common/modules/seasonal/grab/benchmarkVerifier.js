@@ -19,7 +19,7 @@ import {
   stripSeasonWords
 } from './titleNormalize.js'
 import { AIRDATE_MARGIN_MS, allowedSearchEpisodes, prequelContinuousPackMapping, prologueFirstKey } from './episodeMapping.js'
-import { canonicalTitle, claimKeys, closingSymbol, competingOwners, discSourced, sharedNameIndex, explicitTitleYears, latinProjection, mainTitle, nativeKey, ownershipKey, ownershipReadings, premieredAfter, publishedWhileAiring, releaseTitlePrefix, statesOwnSeason, weeklyAiringDoubt, workOwnershipKeys, yearNamesOwnLine } from './aliasOwnership.js'
+import { canonicalTitle, claimKeys, closingSymbol, competingOwners, discSourced, sharedNameIndex, explicitTitleYears, latinProjection, mainTitle, titleOpenings, ownTitleSeasonOne, nativeKey, ownershipKey, ownershipReadings, premieredAfter, publishedWhileAiring, releaseTitlePrefix, statesOwnSeason, weeklyAiringDoubt, workOwnershipKeys, yearNamesOwnLine } from './aliasOwnership.js'
 import { isVideoFilePath as isPlayableFilePath } from '../../anime/videoFiles.js'
 import { broadcastOrderEpisode, episodesFromFileName } from '../../anime/episodeFromName.js'
 import { maskLiteralTargetTitles } from '../../anime/titleOwnedTokens.js'
@@ -51,9 +51,9 @@ function bindNativeIdentity (originalTarget, resolvedTarget = originalTarget) {
   return target
 }
 
-export const BENCHMARK_VERIFIER_VERSION = 'strict-title-v52'
+export const BENCHMARK_VERIFIER_VERSION = 'strict-title-v53'
 /** Proof derived from the immutable `info` dictionary and its actual file list. */
-export const BENCHMARK_FILE_VERIFIER_VERSION = 'strict-file-v59'
+export const BENCHMARK_FILE_VERIFIER_VERSION = 'strict-file-v60'
 /**
  * The benchmark target builder (`buildTarget` in the probe, its replay in the report) whose
  * snapshots this verifier reads. A snapshot from another builder carries other evidence
@@ -339,14 +339,33 @@ function targetAliases (target) {
     // it too is the ownership check's question, not the name's length (but see `proves`).
     out.push({ title, key, body, bodyKey, strong: proves(title, key), bodyStrong: proves(body, bodyKey) })
   }
-  for (const title of ownMainTitles(target)) {
+  // A prequel's name with the season names the target only with that season: its body alone is the prequel.
+  const prequelNamed = new Set(prequelSeasonNames(target))
+  for (const title of [...ownMainTitles(target), ...titleOpenings(target), ...prequelNamed]) {
     const key = foldAlnum(title)
     if (key.length < 4 || seen.has(key)) continue
     seen.add(key)
     const body = stripSeasonWords(title).body || title
-    out.push({ title, key, body, bodyKey: foldAlnum(body), strong: true, bodyStrong: foldAlnum(body).length >= 4, derived: true })
+    out.push({ title, key, body, bodyKey: foldAlnum(body), strong: true, bodyStrong: !prequelNamed.has(title) && foldAlnum(body).length >= 4, derived: true })
   }
   return out
+}
+
+/**
+ * A later season's names as its direct serial prequel's own name with the season (`Ijiranaide, Nagatoro-san Season 2` for
+ * `Ijiranaide, Nagatoro-san 2nd Attack`, TVDB's season 2), when that name states no season of its own and no related work's
+ * title states that season of it.
+ */
+function prequelSeasonNames (target) {
+  const season = Number(target?.seasonHint)
+  if (!(season > 1) || targetIsExtra(target) || !['TV', 'TV_SHORT', 'ONA'].includes(String(target?.format || '').toUpperCase())) return []
+  const claimed = new Set((target.relatedTitles || []).flatMap((relation) => relation?.titles || []).map(canonicalTitle)
+    .filter((c) => c.season === season).map((c) => c.base))
+  return (target.relatedTitles || []).filter((relation) => relation?.relationType === 'PREQUEL' &&
+    ['TV', 'TV_SHORT', 'ONA'].includes(String(relation.format || '').toUpperCase()))
+    .flatMap((relation) => relation.titles || []).filter((title) => latinProjection(title) == null)
+    .filter((title) => { const c = canonicalTitle(title); return c.season == null && c.part == null && !claimed.has(c.base) })
+    .map((title) => `${title} Season ${season}`)
 }
 
 /** The target's catalog spellings: its aliases less the main names derived from them (`ownMainTitles`). */
@@ -630,6 +649,8 @@ function isTechnicalBracketContent (value, target = null) {
 
 const REGION_BRACKET_TOKEN = /^(?:us|uk|r[1-6](?:jp|us|uk|eu)?)$/i
 const DISC_BRACKET_TOKEN = /^(?:bd|bdrip|bluray|dvd|dvdrip|dvdr|remux|vhs|vhsrip|ld|ldrip|laserdisc)$/i
+/** A primed number (`Ep13(09')`): an inserted special counted after episode 9, whatever the line's other number says. */
+const PRIMED_NUMBER = /(?:^|[^\p{L}\p{N}])\d{1,3}['’′](?![\p{L}\p{N}])/u
 /** A disc rip's mark anywhere on a line (`(DVD)`, `[BD 1080p]`, `Blu-ray`, `.BDRip.`). */
 const DISC_MARK = /(?<![A-Za-z0-9])(?:BD|BDRip|BD-?Remux|Blu-?ray|DVD|DVDRip|DVD-?R|LD|LaserDisc)(?![A-Za-z])/i
 /** Is the region token at `index` part of an unbroken run of region tokens that touches a disc word? */
@@ -2657,7 +2678,8 @@ export function verifyBenchmarkCandidate (candidate, target, opts = {}) {
     Number.isFinite(installment) && installment > 0 &&
     Number.isFinite(statedSeason) && statedSeason > 0 && statedSeason !== installment &&
     !(releaseSeasonSpan(ownMasked) && installment >= releaseSeasonSpan(ownMasked).lo && installment <= releaseSeasonSpan(ownMasked).hi) &&
-    (wantedSeason != null || !catalogAliases(target).some((alias) => aliasDeclaresSeason(alias.title, statedSeason)))
+    (wantedSeason != null || !catalogAliases(target).some((alias) => aliasDeclaresSeason(alias.title, statedSeason))) &&
+    !(statedSeason === 1 && ownTitleSeasonOne(target, title))
   ) {
     conflicts.push('wrong_season')
   }
@@ -3002,7 +3024,7 @@ export function verifyBenchmarkCandidate (candidate, target, opts = {}) {
       const discSequence = !packKeys && DISC_MARK.test(title) && (target?.episodeTitles?.inserted?.disc || []).some((at) => at < episode)
       if (ownKey && episode === own && finalMarker(title, episode)) {
         conflicts.push('wrong_episode')
-      } else if (scene?.unproven || earlierInSeason || discSequence || (ownKey && !(episode > Number(target?.nextEpisode) && publishedBefore(published, instantMs(target?.followingAirDate))))) {
+      } else if (scene?.unproven || earlierInSeason || discSequence || PRIMED_NUMBER.test(title) || (ownKey && !(episode > Number(target?.nextEpisode) && publishedBefore(published, instantMs(target?.followingAirDate))))) {
         uncertainties.push('unproven_scene_numbering')
       } else if (episode === Number(target?.nextEpisode) && releasedInFollowingWindow(published, target)) {
         uncertainties.push('unproven_release_window')

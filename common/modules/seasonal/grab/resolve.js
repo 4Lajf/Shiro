@@ -7,7 +7,7 @@ import { extrasParentTitles, extrasKindFromTitles, releaseMatchesExtrasKind, rel
 import { mapEpisode, findSourceMappingTo } from './relations.js'
 import { allowedSearchEpisodes, installmentAbsoluteRange, isMultiEpisode, prologueFirstKey } from './episodeMapping.js'
 import { parseEpisodeField, episodeFieldCoversTarget, seadexAllowsMissingEpisode } from './episodeField.js'
-import { explicitTitleYears, ownerNumberingRunsOn, ownerOffAirAt, premieredAfter, prequelNumberingContinues, publishedWhileAiring, weeklyAiringDoubt, yearNamesOwnLine } from './aliasOwnership.js'
+import { explicitTitleYears, titleOpenings, ownTitleSeasonOne, ownerNumberingRunsOn, ownerOffAirAt, premieredAfter, prequelNumberingContinues, publishedWhileAiring, weeklyAiringDoubt, yearNamesOwnLine } from './aliasOwnership.js'
 
 /**
  * Season the release states in a way an alias cannot withdraw, or null.
@@ -727,6 +727,44 @@ function headWithOwnYear (line, headline, target) {
     !(target?.aliasOwners || []).some((owner) => Number(owner?.year) === year && Number(owner?.id) !== Number(target?.anilistId) && foldAlnum(String(owner.key || '').split('|')[0]).startsWith(head))
 }
 
+/**
+ * A headline that is one of the target's own title openings (`titleOpenings`: `Gorilla no Kami` of `Gorilla no Kami kara Kago
+ * sareta Reijou wa …`), stating no season or part of its own. Words are compared by their letters, so a hyphen or an apostrophe
+ * may split them differently (`Yuusha-kei ni Shosu` of `Yuusha Kei ni Shosu: …`).
+ * @param {string} headline the parsed title
+ * @param {any} target
+ */
+function ownTitleOpening (headline, target) {
+  const head = foldAlnum(headline)
+  if (head.length < 10 || foldAlnum(stripSeasonWords(headline).body) !== head || partSplitNumber(headline) != null) return false
+  return titleOpenings(target).some((opening) => foldAlnum(opening) === head)
+}
+
+/**
+ * A direct serial prequel's own name with the target's absolute number past both counts (`Mushoku Tensei - 17` for the second
+ * part's episode 6 after an 11-episode first part): a group numbering on from the prequel, and no local reading is left. Only
+ * when the target's own title opens with that name, the line states no season, and no other related work that could hold the
+ * number answers to it (by its title, or the head before its subtitle).
+ * @param {string} headline the parsed title
+ * @param {any} target
+ * @param {number} episode the stated episode
+ */
+function prequelNameNumbersOn (headline, target, episode) {
+  const head = foldAlnum(headline)
+  const count = Number(target?.episodes)
+  if (head.length < 4 || !(count > 0 && episode > count) || stripSeasonWords(headline).season != null) return false
+  const serial = (relation) => ['TV', 'TV_SHORT', 'ONA'].includes(String(relation?.format || '').toUpperCase())
+  // Named by its title or by the head before its subtitle; another work too short to hold the number names nothing here.
+  const names = (relation) => (relation?.titles || []).filter((title) => foldAlnum(title) === head || foldAlnum(titleHead(title)) === head)
+  const named = (target?.relatedTitles || []).filter((relation) => names(relation).length)
+  // The prequel numbers from 1 under that name: none of its titles there states a later season or part (`… Part 2`).
+  const prequels = named.filter((relation) => relation.relationType === 'PREQUEL' && serial(relation) && Number(relation.episodes) > 0 &&
+    names(relation).every((title) => !(stripSeasonWords(title).season > 1) && !(partSplitNumber(title) > 1)))
+  return prequels.length === 1 && named.every((relation) => relation === prequels[0] || Number(relation?.episodes) < episode) &&
+    episode - Number(prequels[0].episodes) === Number(target?.nextEpisode) &&
+    (target?.rawSearchTitles || []).some((title) => foldAlnum(title).length > head.length && foldAlnum(title).startsWith(head))
+}
+
 /** A sequel whose own title states season `season` (`Kengan Ashura Season 2` after `Kengan Ashura Part 2`): the season is not the target's. */
 const relatedStatesSeason = (target, season) => (target?.relatedTitles || []).some((relation) => relation?.relationType === 'SEQUEL' &&
   (relation?.titles || []).some((title) => stripSeasonWords(title).season === season))
@@ -891,22 +929,31 @@ function releaseHasUnanchoredSingleWordAlias (identityTitle, target) {
   // Translated aliases cannot disable this check. Keep the original listing so
   // parsing cannot erase an unowned prefix such as Re: before identity checks.
   const segments = [identityTitle, ...releaseAliasSegments(identityTitle), ...identityTitle.split(/\s+\+\s+/)]
+  // Whether `text` opens with `words`, read by their letters: a hyphen or an apostrophe splits words differently on each
+  // side (`Kaihatsu-bu` / `Kaihatsubu`, `Shoten'in` / `Shotenin`, `Ooyuki Umi` / `Ooyukiumi`), so the folded text has to
+  // start with the folded words and reach their end on one of its own word boundaries.
+  const opensWith = (text, words) => {
+    const want = identityKey(words.join(' '))
+    let seen = ''
+    for (const word of want ? String(text).match(/[\p{L}\p{N}]+/gu) || [] : []) {
+      seen += identityKey(word)
+      if (seen === want) return true
+      if (!want.startsWith(seen)) return false
+    }
+    return false
+  }
   return !segments.some(segment => {
     const stripped = stripReleaseNoise(segment).trim()
     const line = stripSeasonWords(stripped).body || stripped
     return literalTitles.some(alias => {
       const catalogHead = String(alias).split(/[:：]/)[0].match(/[\p{L}\p{N}]+/gu) || []
-      const releaseHead = (stripped.match(/[\p{L}\p{N}]+/gu) || []).slice(0, catalogHead.length)
       // A multiword catalog head may name a parent package (`Code Geass`), even
       // when a short alternate alias is only its final word (`geass`). Existing
       // installment checks and file proof still determine eligibility of that pack.
-      if (/[:：]/.test(String(alias)) && catalogHead.length > 1 && releaseHead.length === catalogHead.length &&
-          identityKey(releaseHead.join(' ')) === identityKey(catalogHead.join(' '))) return true
+      if (/[:：]/.test(String(alias)) && catalogHead.length > 1 && opensWith(stripped, catalogHead)) return true
       const literalWords = String(alias).trim().match(/[\p{L}\p{N}]+/gu) || []
-      const literalHead = (stripped.match(/[\p{L}\p{N}]+/gu) || []).slice(0, literalWords.length)
       // Preserve catalog-owned Roman numerals and other literal title words.
-      if (literalWords.length > 1 && literalHead.length === literalWords.length &&
-          identityKey(literalHead.join(' ')) === identityKey(literalWords.join(' '))) return true
+      if (literalWords.length > 1 && opensWith(stripped, literalWords)) return true
       const label = stripSeasonWords(stripReleaseNoise(alias)).body || alias
       const words = String(label).trim().match(/[\p{L}\p{N}]+/gu) || []
       if (words.length === 1) {
@@ -916,10 +963,9 @@ function releaseHasUnanchoredSingleWordAlias (identityTitle, target) {
         const rawSegment = String(segment).replace(/^\s*\[[^\]]*\]\s*/, '').replace(/_/g, ' ').trim()
         const first = rawSegment.match(/^([\p{L}\p{N}]+)(.*)$/u)
         if (!first || identityKey(first[1]) !== identityKey(label)) return false
-        return /^(?:\s*[-–—|[(]|[\s.!]*\d|[\s.!]+(?:S\d|E\d|EP\b|seasons?\b|parts?\b|cour\b|complete\b|batch\b|collection\b|OVA\b))/i.test(first[2])
+        return /^(?:\s*[-–—|[(]|[\s.!]*\d|[\s.!]+(?:S\d|E\d|EP\b|episodes?\b|seasons?\b|parts?\b|cour\b|complete\b|batch\b|collection\b|OVA\b))/i.test(first[2])
       }
-      const head = (line.match(/[\p{L}\p{N}]+/gu) || []).slice(0, words.length)
-      return words.length > 0 && head.length === words.length && identityKey(head.join(' ')) === identityKey(words.join(' '))
+      return words.length > 1 && opensWith(line, words)
     })
   })
 }
@@ -1209,6 +1255,7 @@ async function resolveReleaseToTargetUncached (parsed, target, opts = {}) {
   // of that head related to it or answering to its names premiered that year too.
   if (!titleOk && !seadex) titleOk = headWithOwnYear(fileName || rawTitle, rawTitle, target)
   if (!titleOk && !seadex) titleOk = prequelNamedSeason(rawTitle, target)
+  if (!titleOk && !seadex) titleOk = ownTitleOpening(rawTitle, target) || prequelNameNumbersOn(rawTitle, target, parseEpisodeField(parsed.episodeNumber).single)
 
   // Classic short anthologies list every film in parentheses; bare title match refuses
   // short names inside that long line, so recover when the inventory names this entry.
@@ -1863,6 +1910,8 @@ async function resolveReleaseToTargetUncached (parsed, target, opts = {}) {
   // `opts.trace` turns it into an attributable record. Off by default and allocated only
   // when asked, so production pays nothing; the coverage harnesses pass it to build the
   // waiver histogram that ranks which term to scope first.
+  // `To Be Hero X S01E01`: season 1 of one of the target's own unshared titles (`ownTitleSeasonOne`).
+  const ownTitleSeasonOneWaived = releaseSeason === 1 && want > 1 && ownTitleSeasonOne(target, rawTitle)
   if (opts.trace && Number.isFinite(releaseSeason) && releaseSeason > 0 && releaseSeason !== want) {
     opts.trace.season = {
       releaseSeason,
@@ -1879,7 +1928,8 @@ async function resolveReleaseToTargetUncached (parsed, target, opts = {}) {
         seasonNamesInstallment,
         seasonStandsInForPart,
         seasonOneNumbersContinuously,
-        aliasOwnsSeason
+        aliasOwnsSeason,
+        ownTitleSeasonOne: ownTitleSeasonOneWaived
       }).filter(([, on]) => !!on).map(([name]) => name)
     }
   }
@@ -1898,7 +1948,8 @@ async function resolveReleaseToTargetUncached (parsed, target, opts = {}) {
     !seasonNamesInstallment &&
     !seasonStandsInForPart &&
     !seasonOneNumbersContinuously &&
-    !aliasOwnsSeason
+    !aliasOwnsSeason &&
+    !ownTitleSeasonOneWaived
   ) {
     // The season gate finally says so. Until now `SkipReason` had no season word at all, so
     // a season mismatch was reported as `wrong_episode` and the defect was invisible from

@@ -41,8 +41,8 @@ import { explicitTitleYears, ownerOffAirAt, publishedWhileAiring, weeklyAiringDo
 import { extraSeriesEpisode, releaseEpisodeSpan, releaseMatchesTargetTitles, titlesLooselyMatch } from './titleNormalize.js'
 import { broadcastOrderEpisode } from '../../anime/episodeFromName.js'
 
-assert.equal(BENCHMARK_VERIFIER_VERSION, 'strict-title-v52')
-assert.equal(BENCHMARK_FILE_VERIFIER_VERSION, 'strict-file-v59')
+assert.equal(BENCHMARK_VERIFIER_VERSION, 'strict-title-v53')
+assert.equal(BENCHMARK_FILE_VERIFIER_VERSION, 'strict-file-v60')
 assert.equal(BENCHMARK_TARGET_BUILDER_VERSION, 'audit-target-v38')
 
 const hash = '0123456789abcdef0123456789abcdef01234567'

@@ -250,6 +250,63 @@ export function latinProjection (title) {
 }
 
 /**
+ * The openings of a series' own Latin titles: their first words, cut before at least two more, that a weekly group files a
+ * long title under (`Gorilla no Kami` of `Gorilla no Kami kara Kago sareta Reijou wa …`, `Shinmai Ossan Boukensha` of
+ * `Shinmai Ossan Bouken-sha, Saikyou Party ni …`). At least two words and ten letters, of a title stating no later season or
+ * part, and none a related work's title (or a segment of it) or another owner's name in the ledger opens with (`Sisters of
+ * Wellber` of the sequel's `Sisters of Wellber Dai ni Maku` beside the prequel's `Wellber no Monogatari: Sisters of Wellber`):
+ * those words name the franchise.
+ * @param {any} target `format`, `episodes`, `rawSearchTitles`, `titles`, `relatedTitles`, `aliasOwners`, `anilistId`
+ * @returns {string[]}
+ */
+export function titleOpenings (target) {
+  if (!target || typeof target !== 'object' || !SERIAL.has(String(target.format || '').toUpperCase()) ||
+      !(Number(target.episodes) > 1 || target.episodes == null)) return []
+  const cached = OPENINGS.get(target)
+  if (cached) return cached
+  const fold = (text) => String(text || '').normalize('NFKD').toLowerCase().replace(/[^\p{L}\p{N}]/gu, '')
+  // A related title is read from each of its segments (`Wellber no Monogatari: Sisters of Wellber` from `Sisters of Wellber` too).
+  const taken = [...(target.relatedTitles || []).flatMap((relation) => relation?.titles || [])
+    .flatMap((title) => [title, ...String(title).split(/\s*(?:[:：|/~]|\s[-–—]\s)\s*/).slice(1)]).map(fold),
+    ...(target.aliasOwners || []).filter((owner) => Number(owner?.id) !== Number(target.anilistId)).map((owner) => fold(String(owner?.key || '').split('|')[0]))]
+  const openings = new Map()
+  for (const title of [...(target.rawSearchTitles || []), ...(target.titles || [])]) {
+    const c = canonicalTitle(title)
+    if (latinProjection(title) != null || c.season > 1 || c.part > 1) continue
+    const all = String(title).match(/[\p{L}\p{N}]+/gu) || []
+    for (let end = 2; end <= all.length - 2; end++) {
+      const opening = all.slice(0, end).join(' ')
+      const key = fold(opening)
+      if (key.length >= 10 && !openings.has(key) && !taken.some((name) => name.startsWith(key))) openings.set(key, opening)
+    }
+  }
+  const out = [...openings.values()]
+  OPENINGS.set(target, out)
+  return out
+}
+const OPENINGS = new WeakMap()
+
+/**
+ * Whether a line stating season 1 (`To Be Hero X S01E01`, TVDB's season 10) names it of one of the target's own titles that
+ * states no season and that no related work or other owner in the ledger answers to: a streamer numbering that title's
+ * seasons on its own. The headline is read canonically (case, punctuation, a year, season words).
+ * @param {any} target
+ * @param {string} headline
+ */
+export function ownTitleSeasonOne (target, headline) {
+  // The name before the season (`[Grp] Witchy.Precure!!.MIRAI.DAYS.S01E01.A.Miraculous…`), `&` read as `and`.
+  const name = (title) => canonicalTitle(String(title || '').replace(/&/g, ' and ')).base
+  const base = name(String(headline || '').split('/').pop().replace(/^\s*(?:\[[^\]]*\]\s*)+/, '').replace(/[._]/g, ' ')
+    .split(/\s(?:S\d{1,2}(?:E\d|)|Season\s*\d)/i)[0])
+  if (!(Number(target?.seasonHint) > 1) || !base || base.length < 4) return false
+  // Another installment of the name stating its own later season or part (`… Part 2`) leaves season 1 to this one.
+  const shared = (title) => { const c = canonicalTitle(title); return name(title) === base && !(c.season > 1) && !(c.part > 1) }
+  return (target.rawSearchTitles || []).some((title) => { const c = canonicalTitle(title); return name(title) === base && c.season == null && c.part == null }) &&
+    !(target.relatedTitles || []).some((relation) => (relation?.titles || []).some(shared)) &&
+    !(target.aliasOwners || []).some((owner) => Number(owner?.id) !== Number(target.anilistId) && String(owner?.key || '') === `${base}|1|1`)
+}
+
+/**
  * Whether a stated number past a direct serial PREQUEL's own count may still be that
  * prequel's numbering carried on into the target: `Show - 15` after a 13-episode first
  * season is the sequel's episode 2 to a group numbering continuously, and its episode 15 to
