@@ -824,10 +824,10 @@ export function ownerOffAirAt (owner, published) {
  * - `symbol` (the target's own closing symbol, which the line states: `Gintama° - 15`): an owner never
  *   spelled with it (`Gintama`) is not named by it.
  * - `firstStated` (the line states season 1: `Show S1`, `Show (Season 1)`): a ledger owner following another
- *   owner of the name (`later`), or a direct sequel of a series no earlier work of the name precedes, is not named by it.
- * - `headNamed` (the line states no season, part, year or format word): when the target is a series and the first
- *   work of the name, a later installment of it (`later`, or a direct sequel) whose run was over when the line was published is
- *   not named by it.
+ *   owner of the name (`later`), or a direct serial sequel of a series no earlier work of the name precedes, is not named by it.
+ * - `headNamed` (the line states no season, part, year, format word or other native title): when the target is a
+ *   series and the first work of the name, a later serial installment of it (`later`, or a direct sequel) whose run was
+ *   over when the line was published is not named by it.
  *
  * @param {{ episode?: number | null, lastEpisode?: number | null, numberless?: boolean, years?: number[], marks?: number, formatted?: boolean, formatMarked?: boolean, tvMarked?: boolean, installmentIndex?: boolean, headPresumed?: boolean, publishedAt?: number | null, weekly?: string | null, literal?: boolean, native?: string | null, symbol?: string | null, firstStated?: boolean, headNamed?: boolean }} line
  * @returns {number[]} owner ids
@@ -907,10 +907,12 @@ export function competingOwners (target, key, { episode = null, lastEpisode = nu
     // `X: Subtitle`) does not take the name from a target whose own title it is.
     if (literal && owner.main) continue
     // A line stating the first season (`Show S1`) names the first installment of the name, not a later one; so does a
-    // line naming none (`headNamed`) published once the later installment's run was over: a sequel is named bare only
-    // while it airs. A sequel target is held to the same reading (`headPresumed`), so the two never share the line.
-    const installment = owner.later || (first && owner.relationType === 'SEQUEL')
-    if (installment && (firstStated || (headNamed && first && !formatted && dated && runEndedBefore(owner, published)))) continue
+    // line naming none (`headNamed`) published once a later serial installment's run was over: a sequel series is named
+    // bare only while it airs (an extra or a film of the name keeps its claim). A sequel target is held to the same
+    // reading (`headPresumed`), so the two never share the line.
+    const sequel = first && owner.relationType === 'SEQUEL' && isSerial(owner.format)
+    if (firstStated && (owner.later || sequel)) continue
+    if (headNamed && first && !formatted && dated && (sequel || (owner.later && isSerial(owner.format))) && runEndedBefore(owner, published)) continue
     // A line spelling the target's own native title names a work of that native name only.
     if (native && owner.native && owner.native !== native) continue
     const n = Number(owner.episodes) || null

@@ -31,7 +31,7 @@
 //   node --experimental-default-type=module common/modules/seasonal/grab/aliasOwnership.selftest.mjs
 import assert from 'node:assert/strict'
 import fs from 'node:fs'
-import { aliasOwnershipIndex, aliasOwnersFor, canonicalTitle, claimKeys, closingSymbol, competingOwners, latinProjection, listAliasOwnershipIndex, mainTitle, nativeKey, ownerNumberingRunsOn, ownershipKey, ownershipReadings, prequelNumberingContinues, releaseTitlePrefix, sharedNameIndex, workOwnershipKeys } from './aliasOwnership.js'
+import { aliasOwnershipIndex, aliasOwnersFor, canonicalTitle, claimKeys, closingSymbol, competingOwners, latinProjection, listAliasOwnershipIndex, mainTitle, nativeKey, ownerNumberingRunsOn, ownershipKey, ownershipReadings, premieredAfter, premiereStamp, prequelNumberingContinues, releaseTitlePrefix, sharedNameIndex, workOwnershipKeys } from './aliasOwnership.js'
 import { verifyBenchmarkCandidate, verifyBenchmarkTorrentManifest } from './benchmarkVerifier.js'
 import { normalizeSeasonalRuntimeProof, seasonalManifestDeliverySelection, seasonalRuntimeProofForCandidate } from './deliveryPlan.js'
 
@@ -1190,6 +1190,44 @@ const line = (title, target = tv) => verifyBenchmarkCandidate({ title, infoHash:
   }
   assert.equal(seasonalRuntimeProofForCandidate({ ...first, aliasOwners: [later] }, { title: '[Grp] Example Saga S01E06 [1080p].mkv', infoHash: hash })
     .target.aliasOwners[0].later, true, 'the runtime proof keeps `later`')
+  // `headNamed`: a line naming no installment, published once a later serial installment's run was over, names the
+  // first work of the name; while the later one airs, or for a work preceded by another of the name, it stays open.
+  {
+    const at = (date) => ({ title: '[Grp] Example Saga - 06 [1080p].mkv', infoHash: hash, pubDate: date })
+    const sequel = { id: 342, relationType: 'SEQUEL', format: 'TV', episodes: 12, year: 2013, premiered: 20130405, titles: ['Example Saga'] }
+    const own = { ...first, year: 2011, relatedTitles: [sequel] }
+    assert.equal(verifyBenchmarkCandidate(at('2020-01-01'), own).verdict, 'verified', 'the sequel ended years before')
+    assert.equal(verifyBenchmarkCandidate(at('2013-05-01'), own).verdict, 'ambiguous', 'the sequel is airing')
+    assert.equal(verifyBenchmarkCandidate(at('2020-01-01'), { ...own, aliasOwners: [{ ...later, id: 343, year: 2005, later: undefined }] }).verdict, 'ambiguous', 'an older work of the name')
+    assert.equal(verifyBenchmarkCandidate({ ...at('2020-01-01'), title: '[Grp] Example Saga OVA - 06 [1080p].mkv' }, own).verdict === 'verified', false, 'a format word')
+    assert.equal(verifyBenchmarkCandidate(at('2020-01-01'), { ...own, relatedTitles: [{ ...sequel, format: 'OVA' }] }).verdict, 'ambiguous', 'a later OVA keeps its claim')
+    assert.equal(verifyBenchmarkCandidate(at('2020-01-01'), { ...own, format: 'OVA', episodes: 2, nextEpisode: 1 }).verdict === 'verified', false, 'an extra is no first series')
+  }
+  // A closing numeral a title of the target's own spells as its name (`Example Album 2`) is the name's on a line spelling
+  // that title and stating no other season; a work answering to the numeral read as a season does not compete.
+  {
+    const album = { ...tv, anilistId: 350, rawSearchTitles: ['Example Album 2'], titles: ['Example Album 2'], nextEpisode: 5, episodes: 13, year: 2013,
+      aliasOwners: [{ key: 'examplealbum|2|1', id: 351, episodes: 13, year: 2009, format: 'TV', spellings: ['0'] },
+        { key: 'examplealbum|1|1', id: 352, episodes: 13, year: 2009, format: 'TV', spellings: ['0'] }] }
+    assert.equal(line('[Grp] Example Album 2 - 05 [1080p].mkv', album).verdict, 'verified')
+    assert.equal(line('[Grp] Example Album 2 - S01E05 [1080p].mkv', album).verdict, 'verified', 'S01 reads the numeral as the name')
+    assert.equal(line('[Grp] Example Album 2 - 05 [1080p].mkv', { ...album, rawSearchTitles: ['Example Album 2nd Season'], titles: ['Example Album 2nd Season'] }).verdict,
+      'ambiguous', 'a title stating the season in words owns no numeral')
+  }
+  // A related title stating its installment in words (`Example Saga!! Second Season`) carries the marks as the name's.
+  {
+    const marked = { ...tv, anilistId: 360, rawSearchTitles: ['Example Saga', 'Example Saga!!'], titles: ['Example Saga', 'Example Saga!!'], nextEpisode: 5 }
+    const conflicts = (relation) => line('[Grp] Example Saga!! - 05 [1080p].mkv', { ...marked, rawSearchTitles: ['Example Saga'], titles: ['Example Saga'],
+      relatedTitles: [{ id: 361, relationType: 'SEQUEL', format: 'TV', episodes: 13, year: 2005, titles: [relation] }] }).conflicts
+    assert.ok(!conflicts('Example Saga!! Second Season').includes('wrong_punctuation_season'))
+    assert.ok(conflicts('Example Saga!!').includes('wrong_punctuation_season'), 'a sequel spelled by the marks alone')
+  }
+  // A work dated by its start month: a release published months before it premiered is not it.
+  assert.equal(premiereStamp({ year: 2016, month: 10, day: 6 }), 20161006)
+  assert.equal(premiereStamp({ year: 2016 }), null)
+  assert.equal(premieredAfter({ year: 2016, premiered: 20161006 }, Date.parse('2016-06-01')), true)
+  assert.equal(premieredAfter({ year: 2016 }, Date.parse('2016-06-01')), false, 'a year alone may be any month')
+  assert.equal(premieredAfter({ year: 2016, premiered: 20161000 }, Date.parse('2016-09-15')), false, 'a month of grace')
   // The list ledger keeps how the catalog places a listed work under a shared name.
   const [laterKey, laterRows] = [...sharedNameIndex()].find(([k, rows]) => /^[a-z]+\|1\|1$/.test(k) && !/o[ou]|uu|wo/.test(k) && rows.some((row) => row.later))
   const laterRow = laterRows.find((row) => row.later)
