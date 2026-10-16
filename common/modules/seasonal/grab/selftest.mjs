@@ -2666,9 +2666,10 @@ ok('trust level 3 means a published copy, not a processed torrent', () => {
   assert.equal(animetoshoTrustLevel({ trusted: true }), 2)
   assert.equal(animetoshoTrustLevel({}), 0)
 
-  // The boolean every existing caller reads still means "somebody checked this".
+  // The boolean is the tracker's badge only: a mirror ranks a row, the listing check (listedTrust.js) trusts it.
   assert.equal(mapAnimetoshoRow({ title: 'A', info_hash: 'AA', status: 'complete' }).trusted, false)
-  assert.equal(mapAnimetoshoRow({ title: 'A', info_hash: 'AA', ...mirrored }).trusted, true)
+  assert.equal(mapAnimetoshoRow({ title: 'A', info_hash: 'AA', ...mirrored }).trusted, false)
+  assert.equal(mapAnimetoshoRow({ title: 'A', info_hash: 'AA', trusted: true }).trusted, true)
 })
 
 ok('a series-wide response marks only the rows the index tied to the episode', () => {

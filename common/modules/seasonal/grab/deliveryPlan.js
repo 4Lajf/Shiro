@@ -15,7 +15,7 @@ import { episodesFromFileName, wantedEpisodeFileIndexes, normalizeOrdinalSeasonL
 import { extraMarkedPath, extraNotedPath, isDeliveryVideoPath as isVideoFilePath, packNumberingOffsets, pathNamesOwnExtraKind, seasonalTargetIsExtra, torrentRootFolder, unsettledFolder, verifyBenchmarkTorrentManifest, verifySeasonalRuntimeFileMapping } from './benchmarkVerifier.js'
 import { readCatalogReference } from './catalogReference.js'
 
-export const SEASONAL_DELIVERY_PLAN_VERSION = 'seasonal-delivery-plan-v4'
+export const SEASONAL_DELIVERY_PLAN_VERSION = 'seasonal-delivery-plan-v5'
 const TORRENTIO_FILE_HINT_SOURCE = 'torrentio'
 
 /**
@@ -824,7 +824,8 @@ export function seasonalManifestIntentFileSelection (manifest, intent, opts = {}
     }
     if (!filenameSelection.selectedFileIndexes.length && movie &&
         Number(opts.target?.nextEpisode) === 1 && opts.candidate && videoIndexes.length > 1) {
-      const mainVideos = videoIndexes.filter(index => !pathIsDedicatedMovieSupplement(names[index]))
+      // A supplement by its folder (`Extras/`) or by its own name's note (`- Documentary`, `[Menu]`, `- Trailer`) is no feature.
+      const mainVideos = videoIndexes.filter(index => !pathIsDedicatedMovieSupplement(names[index]) && !extraMarkedPath(names[index], opts.target))
       if (mainVideos.length === 1) {
         const verification = verifyBenchmarkTorrentManifest(opts.candidate, opts.target,
           Array.isArray(manifest) ? { files } : manifest,

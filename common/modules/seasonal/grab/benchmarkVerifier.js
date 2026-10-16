@@ -76,7 +76,7 @@ const FORMAT_WORD = /\b(?:ova|oad|oav|ona|specials?|especial(?:es)?|especiais|mo
 // in Japanese and Chinese (no word boundaries there: `総集編`, `番外編`, `特別編`, `特典`, `外伝`), and a
 // group's notes on a bonus file (`[Bonus]`, `[Unaired]`, `[Making Of]`, `[Audio Commentary]`, `(Storyboard)`, `[Opening]`,
 // `(Karaoke)`, `[Music Video]`, a bare `[SP]`, a disc's `Documentary` / `Easter Egg` / `Menu`). Words for a version of the episode itself (`Uncut`, `TV Edit`) are none.
-const KIND_LATIN = String.raw`ova|oad|oav|ona|specials?(?!\s+edition\b)|especial(?:es)?|especiais|sp\d{0,2}|movies?|gekijou?(?:ban)?|films?|side[\s-]*story|spin[\s-]*off|gaiden|recap|picture\s+drama|(?:nc)?(?:op|ed)\d{1,2}|ncop|nced|pv\d{0,2}|cm\d{1,2}|creditless|textless|trailers?|previews?|teasers?|omake|mini(?![\s-]*batch\b)|chibi|petit|puchi`
+const KIND_LATIN = String.raw`ova|oad|oav|ona|specials?(?!\s+edition\b)|especial(?:es)?|especiais|sp\d{0,2}|movies?|gekijou?(?:ban)?|films?|side[\s-]*story|spin[\s-]*off|gaiden|recap|picture\s+drama|(?:nc)?(?:op|ed)\d{1,2}|ncop|nced|pv\d{0,2}|cms?\d{0,2}|creditless|textless|trailers?|previews?|teasers?|omake|mini(?![\s-]*batch\b)|chibi|petit|puchi`
 // A note is an episode's title as often as an extra's: after the number, only standing alone (in its own
 // bracket, or followed by copy tags alone) does it mark the extra (`- 12 - Epilogue`, `S01E19 Epilogue 1080p CR
 // WEB-DL` title an episode).
@@ -88,7 +88,7 @@ const NOTE_WORD = new RegExp(String.raw`^(?:${NOTE_LATIN}|mini|chibi|petit|puchi
 const OWN_WORK_KIND = { MOVIE: /^(?:movies?|films?|gekijou?ban)$/i, ONA: /^ona$/i }
 // What marks an extra's file as something beside its episode: a note (`(Making)`, `[Interview]`, `- Radio`), credits or
 // a promotional cut. Format words (`OVA`, `Special`, `Recap`) may label the extra itself; ownership judges those.
-const EXTRA_NOTE_WORD = new RegExp(String.raw`^(?:${NOTE_LATIN}|(?:nc)?(?:op|ed)\d{1,2}|ncop|nced|pv\d{0,2}|cm\d{1,2}|creditless|textless|trailers?|previews?|teasers?|omake|映像特典|特典|未放送|おまけ)$`, 'iu')
+const EXTRA_NOTE_WORD = new RegExp(String.raw`^(?:${NOTE_LATIN}|(?:nc)?(?:op|ed)\d{1,2}|ncop|nced|pv\d{0,2}|cms?\d{0,2}|creditless|textless|trailers?|previews?|teasers?|omake|映像特典|特典|未放送|おまけ)$`, 'iu')
 // An extra's own format word: the one a line carries to name it rather than its parent.
 const OWN_FORMAT_WORD = { OVA: /\b(?:ova|oad|oav)\b/i, ONA: /\bona\b/i, SPECIAL: /\b(?:specials?|especial(?:es)?|especiais|sp\d{1,2})\b/i }
 // Where a line's work name ends and its episode begins.
@@ -1083,11 +1083,12 @@ function bareNumberClaim (title, target) {
     // Nor when `<Name> N` reads as a name: a season numeral (`Infinite Stratos 2 - World Purge OVA`, `Psycho-Pass 3 - First
     // Inspector`; an episode is padded, `Natsume Yuujinchou 02 - Shigure and the Girl`), the target's or another
     // work's name as spelled (`Digimon Adventure 02 - ...`). Nor when the words after the dash are no episode's title:
-    // an episode, season or volume label (`S01E02`, `Vol.01`), a work-kind or note word (`OVA`, `ED01`, `Opening`).
+    // an episode, season or volume label (`S01E02`, `Vol.01`), a work-kind word (`OVA`, `ED01`) or a note opening them (`Opening`).
     const work = line.slice(0, line.indexOf(titled[2], titled[1].length) + titled[2].length).trim()
     const labelled = /\bS\d{1,2}(?:E\d|\b)|\b(?:EP?|Episode|Vol(?:ume)?)\.?\s*\d|\b\d{1,2}x\d/i.test(words)
-    if (canonicalTitle(work).numeral || titleEvidence(work, target) || competingOwners(target, ownershipKey(canonicalTitle(work))).length ||
-        labelled || [...words.matchAll(WORK_KIND)].length) return null
+    const named = canonicalTitle(work)
+    if (named.numeral || workOwnershipKeys(allTargetTitles(target)).has(ownershipKey(named)) || competingOwners(target, ownershipKey(named)).length ||
+        labelled || [...words.matchAll(WORK_KIND)].some((m) => m.index === 0 || !NOTE_WORD.test(m[0]))) return null
     return { title: titled[1], episode: Number(titled[2]) }
   }
   const match = /^(.*\S)\s+0*(\d{1,4})(?:\s?v\d+)?$/i.exec(headline)
@@ -2560,9 +2561,17 @@ export function verifyBenchmarkCandidate (candidate, target, opts = {}) {
     // carries against them is accounted for.
     const setAsideByNumber = !owners.length && keys.some((key) =>
       competingOwners(target, key, { ...ownerLine, episode: null, lastEpisode: null, numberless: false }).length)
+    // A name the target answers to only through the romanized fold (`Saiyuuki` for `Saiyuki`) while a related work is
+    // titled with it as written (the `Saiyuuki` OVA) is that work's: the fold reads a spelling, never past a literal owner.
+    const writtenName = releaseTitlePrefix(title, { episode: nameEpisode })
+    const written = foldAlnum(writtenName)
+    const romanized = (name) => foldAlnum(name).replace(/o[ou]/g, 'o').replace(/uu/g, 'u')
     // A file under its own season's folder in a pack of several seasons (`Season 1/`, `S2/` beside each other)
     // names the target's installment of the franchise those seasons number, whatever else answers to the name.
-    if (!opts.ownSeasonFolder && (bound ? owners.some(series) : owners.length)) uncertainties.push('unproven_alias_ownership')
+    const foldedOnly = written.length >= 4 && !allTargetTitles(target).some((name) => foldAlnum(name) === written) &&
+      allTargetTitles(target).some((name) => romanized(name) === romanized(writtenName)) &&
+      (target?.relatedTitles || []).some((relation) => (relation.titles || []).some((name) => foldAlnum(name) === written))
+    if (!opts.ownSeasonFolder && ((bound ? owners.some(series) : owners.length) || foldedOnly)) uncertainties.push('unproven_alias_ownership')
     else if (!bound && (headDoubt = unqualifiedHeadClaim(target, claim, { years, statedNumber, marks, alias: evidence.alias, headline: identityHeadline, tvMarked, setAsideByNumber, formatted: ownerLine.formatted, statedBase: statedName.base, published, wholeRun: !!opts.packWhole, weekly: ownerLine.weekly, line: title }))) {
       uncertainties.push('unproven_unqualified_head')
     } else if (!bound && numeralName) {
