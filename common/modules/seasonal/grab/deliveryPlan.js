@@ -12,7 +12,7 @@ import { installmentAbsoluteRange, allowedSearchEpisodes, prequelContinuousPackM
 import { releaseEpisodeSpan, releaseSeasonSpan, seasonTokenFromReleaseTitle } from './titleNormalize.js'
 import { extrasKindFromTitles } from './baselineOrSearch.js'
 import { episodesFromFileName, wantedEpisodeFileIndexes, normalizeOrdinalSeasonLabels } from '../../anime/episodeFromName.js'
-import { extraMarkedPath, extraNotedPath, fileNameAnswersTarget, isDeliveryVideoPath as isVideoFilePath, packNumberingOffsets, pathNamesOwnExtraKind, seasonalTargetIsExtra, torrentRootFolder, unsettledFolder, verifyBenchmarkTorrentManifest, verifySeasonalRuntimeFileMapping } from './benchmarkVerifier.js'
+import { extraMarkedPath, extraNotedPath, isDeliveryVideoPath as isVideoFilePath, packNumberingOffsets, pathNamesOwnExtraKind, seasonalTargetIsExtra, torrentRootFolder, unsettledFolder, verifyBenchmarkTorrentManifest, verifySeasonalRuntimeFileMapping } from './benchmarkVerifier.js'
 import { readCatalogReference } from './catalogReference.js'
 
 export const SEASONAL_DELIVERY_PLAN_VERSION = 'seasonal-delivery-plan-v6'
@@ -759,12 +759,12 @@ export function seasonalManifestIntentFileSelection (manifest, intent, opts = {}
           { selectedFileIndexes: [index], wholePackFallback: false, catalogReference: opts.catalogReference }) }))
         .filter(({ proof }) => proof.verdict === 'verified')
       // Of the files proving it, one stating the episode alone beats one stating a range holding it (`- 01-12`: a clip or a
-      // compilation), and one whose own name answers to the target beats one named for another title (`Hamatora - 04`
-      // beside `Re_Hamatora - 04`, proven only by its folder): only those are delivered.
+      // compilation), and one whose own name matched a name of the target beats one proven only by its folder or a settle
+      // (`Hamatora - 04`, the prequel's name, beside `Re_Hamatora - 04`): only those are delivered.
       const single = proofs.filter(({ index }) => episodesFromFileName(names[index], { target: opts.target }).length === 1)
       const ranked = single.length ? single : proofs
-      const named = ranked.filter(({ index, proof }) => fileNameAnswersTarget(names[index], opts.target,
-        [proof.selectedFiles[0]?.verification?.pathVerification, proof.selectedFiles[0]?.verification?.basenameVerification].filter(Boolean)))
+      const named = ranked.filter(({ proof }) => [proof.selectedFiles[0]?.verification?.pathVerification,
+        proof.selectedFiles[0]?.verification?.basenameVerification].some((reading) => reading?.matchedAlias))
       const preferred = (named.length ? named : ranked).map(({ index }) => index)
       const proven = preferred.length < proofs.length ? preferred : proofs.map(({ index }) => index)
       if (proven.length === 1 || preferred.length < proofs.length) {

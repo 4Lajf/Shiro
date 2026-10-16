@@ -3572,26 +3572,35 @@ const TITLE_SETTLES = /^(?:candidate_|manifest_|selected_file_)?(?:identity_or_e
 /** The doubts a pack closed by its count (`countClosedPack`) settles: which work answers to its name and which of its files is the episode. */
 const COUNT_SETTLES = /^(?:candidate_|manifest_|selected_file_)?(?:identity_or_episode_unproven|unproven_(?:alias_ownership|unqualified_head|title_year|title_qualifier|extra_identity))$/
 
+/** A name's words that can tell works apart: letters, three or more of them, not a generic word, marks folded. */
+const nameWords = (title) => titleWords(String(title || '').normalize('NFKD').replace(/\p{M}/gu, '')).filter((word) => word.length >= 3 && /\p{L}/u.test(word))
+
 /**
- * Whether a file's own name leaves its work to evidence beyond names: a reading of it matched one of the target's names, or
- * it leads with no title at all (`05.mkv`, `[Grp] 05 [1080p].mkv`, `Episode 05 - Title.mkv`, `S01E05.mkv`). A file named
+ * Whether a file's own name leaves its work to evidence beyond names: a reading of it matched one of the target's names; the
+ * name it leads with is a catalog title's (its bracketed qualifier off: `Show (Kari)` as `Show`) or is spelled mostly by
+ * the target's catalog words (`Kino no Tabi (2017)`, `Pokemon Horizons`, a short form or a variant romanization); or it
+ * leads with no title at all (`05.mkv`, `[Grp] 05 [1080p].mkv`, `Episode 05 - Title.mkv`, `S01E05.mkv`). A file named
  * for some other work (`Other Show S02E06.mkv` listed under the target) is that work's, whatever week it went out or
  * however its pack counts: a settle (`countClosedPack`, `weeklyAiringDoubt`, `namesOwnEpisodeTitle`) never reads it.
  * @param {string} path
  * @param {any} target
  * @param {any[]} [readings] the file's own readings already made (its path's and its basename's)
  */
-export function fileNameAnswersTarget (path, target, readings) {
+function fileNameAnswersTarget (path, target, readings) {
   const basename = String(path || '').split('/').pop() || ''
-  if ((readings || [verifyBenchmarkCandidate({ title: basename, isPack: false }, target)]).some((reading) => reading?.matchedAlias)) return true
+  if (readings?.some((reading) => reading?.matchedAlias)) return true
   const episode = episodesFromFileName(basename, { target })[0] ?? null
   // A name leading with its own episode number (`05 - Title`) is that episode's title; a number another work's name
   // starts with (`22 7 - 05`, `2.43 Show - 01`) is no episode.
   const name = releaseTitlePrefix(basename, { episode })
-  // The name a catalog title of the target leads with, its bracketed qualifier off (`Show (Kari)` read as `Show`).
+  if (!/[\p{L}\p{N}]/u.test(episode == null ? name : name.replace(new RegExp(String.raw`^(?:(?:ep(?:isode)?|e|#)\.?\s*)?0*${episode}(?![\d.]).*$`, 'i'), ''))) return true
+  const catalog = catalogAliases(target).map((alias) => alias.title)
   const key = foldAlnum(name)
-  if (key && catalogAliases(target).some((alias) => foldAlnum(alias.title.replace(/\s*[([（【][^)\]）】]*[)\]）】]/g, ' ')) === key)) return true
-  return !/[\p{L}\p{N}]/u.test(episode == null ? name : name.replace(new RegExp(String.raw`^(?:(?:ep(?:isode)?|e|#)\.?\s*)?0*${episode}(?![\d.]).*$`, 'i'), ''))
+  if (key && catalog.some((title) => foldAlnum(title.replace(/\s*[([（【][^)\]）】]*[)\]）】]/g, ' ')) === key)) return true
+  const own = new Set(catalog.flatMap(nameWords))
+  const words = nameWords(name)
+  if (words.length && words.filter((word) => own.has(word)).length * 2 > words.length) return true
+  return !readings && !!verifyBenchmarkCandidate({ title: basename, isPack: false }, target).matchedAlias
 }
 
 /**
