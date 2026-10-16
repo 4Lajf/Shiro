@@ -286,6 +286,22 @@ export function episodeFromFileName (name, opts = {}) {
 }
 
 /**
+ * The count a file name marks as its broadcast order (`- 03 (TV 07)`, `Chronological Ep03 Broadcast Ep07`,
+ * `Story 03 - Aired 07`), else null. A file numbered in two orders (a DVD or chronological one beside the
+ * broadcast) is the broadcast order's episode: catalogs number episodes as they aired.
+ *
+ * @param {string} name file name, with or without path
+ * @returns {number | null}
+ */
+export function broadcastOrderEpisode (name) {
+  const base = String(name || '').split(/[\\/]/).pop().replace(/_/g, ' ')
+  // A bracketed `TV` count is one written as an episode number (`(TV 07)`, `(TV Ep7)`), not a label (`(TV 2)`).
+  const m = /[([]\s*TV\s*(?:(?:ep(?:isode)?\.?|#)\s*0*(\d{1,3})|(\d{2,3}))\s*[)\]]|\b(?:broadcast(?:\s+order)?|aired|on\s?air)\s*(?:ep(?:isode)?\.?\s*|#)?0*(\d{1,3})(?!\d)/i.exec(base)
+  const n = m ? Number(m[1] || m[2] || m[3]) : 0
+  return n > 0 ? n : null
+}
+
+/**
  * Every episode one file covers, ascending — `[]` when the name yields nothing.
  *
  * The multi-episode counterpart of {@link episodeFromFileName}, which stays
@@ -305,6 +321,8 @@ export function episodesFromFileName (name, opts = {}) {
   if (!opts.allowContentExtras && isContentExtraTitle(contentIdentity)) {
     return []
   }
+  const aired = broadcastOrderEpisode(base)
+  if (aired) return [aired]
 
   // Directory episode ranges describe a batch. Only the basename can say which
   // episode these bytes contain; a root's E01 must not override a file's E07.

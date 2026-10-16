@@ -749,7 +749,11 @@ export function seasonalManifestIntentFileSelection (manifest, intent, opts = {}
   if (!hint.usedFileIndexHint) {
     const filenameSelection = seasonalWantedFileSelection(names, wantedEpisodes, selectionOpts)
     let filenameVerified = false
-    if (wantedEpisodes.length === 1 && filenameSelection.selectedFileIndexes.length > 1 && opts.target && opts.candidate) {
+    // The numbers naming the target's one key: its own, mapped, absolute or TV-slot number, or its continuous pack number.
+    const keyNumbers = new Set([opts.target?.nextEpisode, opts.target?.mappedEpisode, opts.target?.absoluteEpisode,
+      opts.target?.tvSlotEpisode, continuousPack?.status === 'mapped' ? continuousPack.packEpisode : null].map(Number))
+    if (wantedEpisodes.length && wantedEpisodes.every((episode) => keyNumbers.has(Number(episode))) &&
+      filenameSelection.selectedFileIndexes.length > 1 && opts.target && opts.candidate) {
       // A numbered interview or alternate cut can resemble the requested episode.
       // Narrow only when exactly one file proves the entire target independently;
       // duplicate valid encodes and multi-episode requests retain their ambiguity.
@@ -759,13 +763,17 @@ export function seasonalManifestIntentFileSelection (manifest, intent, opts = {}
           { selectedFileIndexes: [index], wholePackFallback: false, catalogReference: opts.catalogReference }) }))
         .filter(({ proof }) => proof.verdict === 'verified')
       // Of the files proving it, one stating the episode alone beats one stating a range holding it (`- 01-12`: a clip or a
-      // compilation), and one whose own name matched a name of the target beats one proven only by its folder or a settle
-      // (`Hamatora - 04`, the prequel's name, beside `Re_Hamatora - 04`): only those are delivered.
-      const single = proofs.filter(({ index }) => episodesFromFileName(names[index], { target: opts.target }).length === 1)
+      // compilation), and one whose own name proves the target beats one proven only by its folder or a settle (`Hamatora -
+      // 04` or `Radiant - 04`, the prequel's name, beside `Re_Hamatora - 04` or `Radiant 2 - 04`): only those are delivered.
+      const single = proofs.filter(({ index }) => !releaseEpisodeSpan(names[index].split('/').pop(), selectionOpts.targetTitles) &&
+        episodesFromFileName(names[index], { target: opts.target }).length === 1)
       const ranked = single.length ? single : proofs
       const named = ranked.filter(({ proof }) => [proof.selectedFiles[0]?.verification?.pathVerification,
-        proof.selectedFiles[0]?.verification?.basenameVerification].some((reading) => reading?.matchedAlias))
-      const preferred = (named.length ? named : ranked).map(({ index }) => index)
+        proof.selectedFiles[0]?.verification?.basenameVerification].some((reading) => reading?.verdict === 'verified'))
+      // Nor is a file under a tenth of the largest one proving the key an episode of it (a 10 MB clip beside 900 MB episodes).
+      const kept = named.length ? named : ranked
+      const largest = Math.max(0, ...kept.map(({ index }) => Number(files[index]?.length) || 0))
+      const preferred = kept.filter(({ index }) => !(Number(files[index]?.length) * 10 < largest)).map(({ index }) => index)
       const proven = preferred.length < proofs.length ? preferred : proofs.map(({ index }) => index)
       if (proven.length === 1 || preferred.length < proofs.length) {
         filenameSelection.rejectedFileIndexes.push(...filenameSelection.selectedFileIndexes.filter(index => !proven.includes(index)))

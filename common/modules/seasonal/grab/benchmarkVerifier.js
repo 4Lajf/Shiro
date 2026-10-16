@@ -21,7 +21,7 @@ import {
 import { AIRDATE_MARGIN_MS, allowedSearchEpisodes, prequelContinuousPackMapping, prologueFirstKey } from './episodeMapping.js'
 import { canonicalTitle, claimKeys, closingSymbol, competingOwners, discSourced, explicitTitleYears, latinProjection, mainTitle, nativeKey, ownershipKey, ownershipReadings, premieredAfter, publishedWhileAiring, releaseTitlePrefix, statesOwnSeason, weeklyAiringDoubt, workOwnershipKeys, yearNamesOwnLine } from './aliasOwnership.js'
 import { isVideoFilePath as isPlayableFilePath } from '../../anime/videoFiles.js'
-import { episodesFromFileName } from '../../anime/episodeFromName.js'
+import { broadcastOrderEpisode, episodesFromFileName } from '../../anime/episodeFromName.js'
 import { maskLiteralTargetTitles } from '../../anime/titleOwnedTokens.js'
 import { findDangerousTorrentFiles } from '../../torrentSafety.js'
 import { catalogReferenceTarget, readCatalogReference, readBaseSeriesMapping, readPrequelBaseMapping, ANIMETOSHO_CATALOG_REFERENCE_VERSION } from './catalogReference.js'
@@ -1016,6 +1016,9 @@ function statedFileEpisodes (title) {
 function statedEpisode (title, target) {
   // A bracketed CRC32 (`[E6EB9AA8]`) is a checksum, never an `E6` episode label.
   const line = String(title || '').replace(/_/g, ' ').replace(/[[(][0-9A-Fa-f]{8}[\])]/g, ' ')
+  // A file numbered in two orders is its broadcast order's episode (`- 03 (TV 07)`: 7).
+  const aired = broadcastOrderEpisode(line)
+  if (aired) return aired
   // A complete literal work name followed by "- 05 - Episode Title 1" states
   // episode five. This is a contradiction check even without a native catalog
   // reference: the subtitle's last digit cannot certify episode one instead.
@@ -3577,8 +3580,10 @@ const COUNT_SETTLES = /^(?:candidate_|manifest_|selected_file_)?(?:identity_or_e
  * long-vowel romanizations folded (`Han'you` and `Hanyou`, `Kyousuke` and `Kyosuke` read alike).
  */
 const nameWords = (title) => titleWords(String(title || '').normalize('NFKD').replace(/\p{M}|['’`]/gu, ''))
-  .map((word) => word.replace(/ou/g, 'o').replace(/(\p{L})\1/gu, '$1'))
+  .filter((word) => !NUMBERING_WORDS.has(word)).map((word) => word.replace(/ou/g, 'o').replace(/(\p{L})\1/gu, '$1'))
   .filter((word) => word.length >= 3 && /\p{L}/u.test(word))
+/** Words naming a numbering order, not a work (`Chronological Order Ep08 Broadcast Order Ep15`, `Story 02 - Aired 01`). */
+const NUMBERING_WORDS = new Set(['chronological', 'chrono', 'broadcast', 'order', 'aired', 'story'])
 
 /**
  * Whether a file's own name leaves its work to evidence beyond names: a reading of it matched one of the target's names; the
@@ -3596,9 +3601,11 @@ function fileNameAnswersTarget (path, target, readings) {
   if (readings?.some((reading) => reading?.matchedAlias)) return true
   const episode = episodesFromFileName(basename, { target })[0] ?? null
   // The words after its own episode number are that episode's title (`05 - Title`, `Show 08 Title`); a number another
-  // work's name holds (`22 7 - 05`, `2.43 Show - 01`) is no episode.
-  const name = episode == null ? releaseTitlePrefix(basename)
+  // work's name holds (`22 7 - 05`, `2.43 Show - 01`) is no episode, unless the file marks its broadcast count: its other
+  // count is then the other order's (`10 (TV 03)`).
+  const cut = episode == null ? releaseTitlePrefix(basename)
     : releaseTitlePrefix(basename, { episode }).replace(new RegExp(String.raw`(?:^|\s)(?:(?:ep(?:isode)?|e|#)\.?\s*)?0*${episode}(?![\d.])[\s\S]*$`, 'i'), '')
+  const name = broadcastOrderEpisode(basename) ? cut.replace(/(?<![\p{L}\p{N}.])\d{1,3}(?![\p{L}\p{N}.])/gu, ' ').trim() : cut
   if (!/[\p{L}\p{N}]/u.test(name)) return true
   // The target's names, and its related works' (each a competitor the settles weigh: `weeklyAiringDoubt`, `countClosedPack`).
   const catalog = [...allTargetTitles(target), target?.title, target?.english, target?.displayTitle, ...(target?.nativeTitles || []),
@@ -3653,9 +3660,10 @@ function countClosedPack (target, paths, path, published, readings) {
   // The file itself names no kind of work, even in its episode title (`- 24 - Extra: Black and a Mask`).
   if ([...maskLiteralTargetTitles(path.split('/').pop().replace(/_/g, ' '), target).matchAll(WORK_KIND)].length) return false
   // A second count in the pack's range on every file, one offset from the first (`- 01 (14)`), numbers the same order on;
-  // any other (a chronological and a broadcast order: `Ep08 ... Ep15`) says nothing of which order the key follows.
+  // any other (a chronological and a broadcast order: `Ep08 ... Ep15`) says nothing of which order the key follows, unless
+  // every file marks its broadcast count (`broadcastOrderEpisode`), the order catalogs key.
   const seconds = main.map((p, i) => statedCounts(p.split('/').pop(), target).filter((n) => n !== numbers[i][0]))
-  if (seconds.some((s) => s.some((n) => n <= count)) &&
+  if (seconds.some((s) => s.some((n) => n <= count)) && !main.every((p) => broadcastOrderEpisode(p)) &&
     !(seconds.every((s) => s.length === 1) && new Set(seconds.map((s, i) => s[0] - numbers[i][0])).size === 1)) return false
   const owners = [...(target?.relatedTitles || []), ...(target?.aliasOwners || [])]
   return owners.every((owner) => Number(owner?.id) === Number(target?.anilistId) || !(Number(owner?.year) > 0) || premieredAfter(owner, published) ||
