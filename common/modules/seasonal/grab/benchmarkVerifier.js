@@ -51,9 +51,9 @@ function bindNativeIdentity (originalTarget, resolvedTarget = originalTarget) {
   return target
 }
 
-export const BENCHMARK_VERIFIER_VERSION = 'strict-title-v49'
+export const BENCHMARK_VERIFIER_VERSION = 'strict-title-v50'
 /** Proof derived from the immutable `info` dictionary and its actual file list. */
-export const BENCHMARK_FILE_VERIFIER_VERSION = 'strict-file-v56'
+export const BENCHMARK_FILE_VERIFIER_VERSION = 'strict-file-v57'
 /**
  * The benchmark target builder (`buildTarget` in the probe, its replay in the report) whose
  * snapshots this verifier reads. A snapshot from another builder carries other evidence
@@ -138,7 +138,9 @@ function unownedWorkKind (line, target, extraNotes = false) {
   // episode is of, an own name's word too.
   const labels = (m) => /^\s*(?:ep(?:isode)?\.?\s*[-–—]?\s*\d|#\s*\d)/i.test(masked.slice(m.index + m[0].length))
   // The episode's own title (ani.zip `episodeTitles`) holding the words: its title, no mark.
-  const titled = (m) => !!marker && m.index >= marker.index && (target?.episodeTitles?.own || []).some((title) => title.includes(foldAlnum(m[0])))
+  // A word the fold empties (`特典`) or shortens to a crumb (`SP`) is in every title: none counts; nor does a bracketed tag (`[Extra]`).
+  const titled = (m) => !!marker && m.index >= marker.index && foldAlnum(m[0]).length >= 4 && !/[[(][^\])]*$/.test(masked.slice(0, m.index)) &&
+    (target?.episodeTitles?.own || []).some((title) => title.includes(foldAlnum(m[0])))
   const bonus = extraNotes || !marker ? [] : [...masked.matchAll(BONUS_KIND)].filter((m) => m.index > marker.index && !listed(masked.slice(0, m.index)))
   const kinds = [...masked.matchAll(WORK_KIND), ...bonus].filter(m => (!extraNotes || EXTRA_NOTE_WORD.test(m[0])) && !own?.test(m[0]) && !listed(masked.slice(0, m.index)) &&
     !(ownWord(m[0]) && !(marker && m.index >= marker.index) && !labels(m)) && !(m.index < lead && NOTE_WORD.test(m[0])) && !titled(m))

@@ -26,7 +26,8 @@
 // strict-title-v46 / strict-file-v53 / audit-target-v36 (review round 18, fix pass 2) and
 // strict-title-v47 / strict-file-v54 / audit-target-v37 (review round 19, fix pass 1) and
 // strict-title-v48 / strict-file-v55 / audit-target-v37 (review round 19, fix pass 2) and
-// strict-title-v49 / strict-file-v56 / audit-target-v37 (review round 19, fix pass 3);
+// strict-title-v49 / strict-file-v56 / audit-target-v37 (review round 19, fix pass 3) and
+// strict-title-v50 / strict-file-v57 / audit-target-v37 (review round 19, fix pass 3, gate fixes);
 // see aliasOwnership.selftest.mjs). Each accepting rule is paired with the negative
 // it must keep refusing.
 //   node --import ./scripts/shiru-node-hooks.mjs --experimental-default-type=module common/modules/seasonal/grab/identityAudit.selftest.mjs
@@ -38,8 +39,8 @@ import { explicitTitleYears, ownerOffAirAt, publishedWhileAiring, weeklyAiringDo
 import { extraSeriesEpisode, releaseEpisodeSpan, releaseMatchesTargetTitles, titlesLooselyMatch } from './titleNormalize.js'
 import { broadcastOrderEpisode } from '../../anime/episodeFromName.js'
 
-assert.equal(BENCHMARK_VERIFIER_VERSION, 'strict-title-v49')
-assert.equal(BENCHMARK_FILE_VERIFIER_VERSION, 'strict-file-v56')
+assert.equal(BENCHMARK_VERIFIER_VERSION, 'strict-title-v50')
+assert.equal(BENCHMARK_FILE_VERIFIER_VERSION, 'strict-file-v57')
 assert.equal(BENCHMARK_TARGET_BUILDER_VERSION, 'audit-target-v37')
 
 const hash = '0123456789abcdef0123456789abcdef01234567'
@@ -1458,6 +1459,13 @@ assert.equal(listing('[Grp] Example Saga - 03 (BD 720p).mkv', tv).verdict, 'veri
   assert.equal(listing('[Grp] Example Saga Movie [BD 1080p].mkv', film).verdict, 'verified')
   assert.notEqual(listing('[Grp] Example Saga TV Movie [BD 1080p].mkv', film).verdict, 'verified')
   assert.notEqual(listing('[Grp] Example Saga Movie [BD 1080p].mkv', { ...film, aliasOwners: [{ ...film.aliasOwners[0], format: 'MOVIE' }] }).verdict, 'verified', 'another film')
+}
+// The episode's own title excuses no bracketed tag, nor a word the fold empties (`特典`) or shortens to a crumb (`SP`).
+{
+  const titled = { ...tv, episodeTitles: { own: ['garlicwithextravegetables'], other: [] } }
+  assert.notEqual(listing('[Grp] Example Saga - 03 [Extra] [1080p].mkv', titled).verdict, 'verified')
+  assert.notEqual(listing('[Grp] Example Saga - 03 [特典] [1080p].mkv', titled).verdict, 'verified')
+  assert.notEqual(listing('[Grp] Example Saga - 03 [SP] [1080p].mkv', titled).verdict, 'verified')
 }
 // One numbering written three ways.
 assert.ok(titlesLooselyMatch('Lupin III Part V', 'Lupin III: PART 5'))

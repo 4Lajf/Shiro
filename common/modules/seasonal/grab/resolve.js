@@ -727,6 +727,10 @@ function headWithOwnYear (line, headline, target) {
     !(target?.aliasOwners || []).some((owner) => Number(owner?.year) === year && Number(owner?.id) !== Number(target?.anilistId) && foldAlnum(String(owner.key || '').split('|')[0]).startsWith(head))
 }
 
+/** A sequel whose own title states season `season` (`Kengan Ashura Season 2` after `Kengan Ashura Part 2`): the season is not the target's. */
+const relatedStatesSeason = (target, season) => (target?.relatedTitles || []).some((relation) => relation?.relationType === 'SEQUEL' &&
+  (relation?.titles || []).some((title) => stripSeasonWords(title).season === season))
+
 /**
  * `Mushishi S2` for the entry TVDB counts as season 2: the headline is a direct serial prequel's own name, and the season it
  * states is this entry's.
@@ -738,7 +742,7 @@ function prequelNamedSeason (headline, target) {
   const m = /^(.*\S)\s+S(\d{1,2})$/i.exec(String(headline || '').trim())
   if (!(want > 1) || !m || Number(m[2]) !== want) return false
   const head = foldAlnum(m[1])
-  return head.length >= 4 && (target?.relatedTitles || []).some((relation) => relation?.relationType === 'PREQUEL' &&
+  return head.length >= 4 && !relatedStatesSeason(target, want) && (target?.relatedTitles || []).some((relation) => relation?.relationType === 'PREQUEL' &&
     ['TV', 'TV_SHORT', 'ONA'].includes(String(relation.format || '').toUpperCase()) && (relation.titles || []).some((title) => foldAlnum(title) === head))
 }
 
@@ -763,16 +767,16 @@ function releaseOnlyNamesSharedRelatedAlias (releaseTitle, target, episode = nul
   const ownYear = Number(target?.year)
   const statesOwnYear = ownYear > 0 && explicitTitleYears(releaseTitle).includes(ownYear)
   const onAir = Number.isFinite(episode) && publishedWhileAiring(target, publishedAt, releaseTitle)
+  const ownLaterSeason = statedSeason > 1 && statedSeason === Number(target?.seasonHint) && !relatedStatesSeason(target, statedSeason)
   for (const relation of Array.isArray(target?.relatedTitles) ? target.relatedTitles : []) {
     if (Number(relation?.episodes) > 0 && Number.isFinite(episode) && episode > Number(relation.episodes) &&
         !prequelNumberingContinues(target, relation, episode, Number.isFinite(statedSeason) ? statedSeason : null) &&
         !ownerNumberingRunsOn(target, relation, episode)) continue
     if (statesOwnYear && Number(relation?.year) > 0 && Number(relation.year) !== ownYear) continue
     if (premieredAfter(relation, publishedAt) || (onAir && ownerOffAirAt(relation, Number(publishedAt)))) continue
-    // A line stating the target's own later season (`Solo Leveling S02E05`) names no prequel series none of whose titles states it.
-    if (statedSeason > 1 && statedSeason === Number(target?.seasonHint) && relation?.relationType === 'PREQUEL' &&
-        ['TV', 'TV_SHORT', 'ONA'].includes(String(relation.format || '').toUpperCase()) &&
-        !(relation?.titles || []).some((title) => stripSeasonWords(title).season === statedSeason)) continue
+    // A line stating the target's own later season (`Solo Leveling S02E05`), which no sequel's title states, names no
+    // prequel series.
+    if (ownLaterSeason && relation?.relationType === 'PREQUEL' && ['TV', 'TV_SHORT', 'ONA'].includes(String(relation.format || '').toUpperCase())) continue
     for (const title of Array.isArray(relation?.titles) ? relation.titles : []) {
       const key = foldAlnum(title)
       if (key.length >= 6) relationKeys.add(key)
