@@ -19,7 +19,7 @@ import {
   stripSeasonWords
 } from './titleNormalize.js'
 import { AIRDATE_MARGIN_MS, allowedSearchEpisodes, prequelContinuousPackMapping, prologueFirstKey } from './episodeMapping.js'
-import { canonicalTitle, claimKeys, closingSymbol, competingOwners, discSourced, explicitTitleYears, latinProjection, mainTitle, nativeKey, ownershipKey, ownershipReadings, premieredAfter, publishedWhileAiring, releaseTitlePrefix, statesOwnSeason, weeklyAiringDoubt, workOwnershipKeys, yearNamesOwnLine } from './aliasOwnership.js'
+import { canonicalTitle, claimKeys, closingSymbol, competingOwners, discSourced, sharedNameIndex, explicitTitleYears, latinProjection, mainTitle, nativeKey, ownershipKey, ownershipReadings, premieredAfter, publishedWhileAiring, releaseTitlePrefix, statesOwnSeason, weeklyAiringDoubt, workOwnershipKeys, yearNamesOwnLine } from './aliasOwnership.js'
 import { isVideoFilePath as isPlayableFilePath } from '../../anime/videoFiles.js'
 import { broadcastOrderEpisode, episodesFromFileName } from '../../anime/episodeFromName.js'
 import { maskLiteralTargetTitles } from '../../anime/titleOwnedTokens.js'
@@ -76,11 +76,15 @@ const FORMAT_WORD = /\b(?:ova|oad|oav|ona|specials?|especial(?:es)?|especiais|mo
 // in Japanese and Chinese (no word boundaries there: `総集編`, `番外編`, `特別編`, `特典`, `外伝`), and a
 // group's notes on a bonus file (`[Bonus]`, `[Unaired]`, `[Making Of]`, `[Audio Commentary]`, `(Storyboard)`, `[Opening]`,
 // `(Karaoke)`, `[Music Video]`, a bare `[SP]`, a disc's `Documentary` / `Easter Egg` / `Menu`). Words for a version of the episode itself (`Uncut`, `TV Edit`) are none.
-const KIND_LATIN = String.raw`ova|oad|oav|ona|specials?(?!\s+edition\b)|especial(?:es)?|especiais|sp\d{0,2}|movies?|gekijou?(?:ban)?|films?|side[\s-]*story|spin[\s-]*off|gaiden|recap|picture\s+drama|(?:nc)?(?:op|ed)\d{1,2}|ncop|nced|pv\d{0,2}|cm\d{1,2}|creditless|textless|trailers?|previews?|teasers?|omake|mini(?![\s-]*batch\b)|chibi|petit|puchi`
+// Credits and promotional cuts spelled in words or spaced (`NC ED 1`, `Clean Ending`, `Non-Credit Opening`, `OP 2`, `CM 1`,
+// `Character PV`, `TV Spot`, `Making Of`, `Staff Commentary`, `Opening Theme`, `Next Episode Preview`, `Music Video`, `Mini
+// Drama`): read before their single words, so the whole phrase is the extra's mark, however set off after the number.
+const CREDIT_LATIN = String.raw`(?:nc|non[\s-]*credit(?:ed)?|clean|creditless|textless)[\s-]*(?:op|ed|opening|ending)s?(?:[\s-]*\d{1,2})?|(?:op|ed|cm|pv)[\s-]+\d{1,2}|(?:opening|ending)[\s-]+(?:themes?|songs?|movies?|animations?)|(?:character|teaser|promo(?:tional)?)[\s-]+pvs?\d{0,2}|tv[\s-]+(?:spots?|cms?)|next[\s-]+episode[\s-]+previews?|making[\s-]+of|(?:cast|staff)[\s-]+commentar(?:y|ies)|commentary[\s-]+tracks?|music[\s-]+(?:videos?|clips?)|mini[\s-]+dramas?`
+const KIND_LATIN = String.raw`${CREDIT_LATIN}|ova|oad|oav|ona|specials?(?!\s+edition\b)|especial(?:es)?|especiais|sp\d{0,2}|movies?|gekijou?(?:ban)?|films?|side[\s-]*story|spin[\s-]*off|gaiden|recap|picture\s+drama|(?:nc)?(?:op|ed)\d{1,2}|ncop|nced|pv\d{0,2}|cm\d{1,2}|creditless|textless|trailers?|previews?|teasers?|omake|mini(?![\s-]*batch\b)|chibi|petit|puchi`
 // A note is an episode's title as often as an extra's: after the number, only standing alone (in its own
 // bracket, or followed by copy tags alone) does it mark the extra (`- 12 - Epilogue`, `S01E19 Epilogue 1080p CR
 // WEB-DL` title an episode).
-const NOTE_LATIN = String.raw`bonus(?:es)?|extras?|unaired|pilot|making[\s-]+of|interviews?|promo(?:tional)?s?|behind[\s-]+the[\s-]+scenes|live[\s-]*action|drama[\s-]*cds?|(?:audio[\s-]*)?commentar(?:y|ies)|epilogue|ncavant|storyboards?|e-?konte|animatics?|openings?|endings?|karaoke|lyrics|sing[\s-]*along|character[\s-]+songs?|music[\s-]+videos?|audio[\s-]+dramas?|radio|digest|making|events?|yokoku|shorts?|documentar(?:y|ies)|easter[\s-]*eggs?|featurettes?|deleted[\s-]+scenes?|outtakes?|bloopers?|menus?|(?:image|art|photo)[\s-]*galler(?:y|ies)`
+const NOTE_LATIN = String.raw`bonus(?:es)?|extras?|unaired|pilot|interviews?|promo(?:tional)?s?|behind[\s-]+the[\s-]+scenes|live[\s-]*action|drama[\s-]*cds?|(?:audio[\s-]*)?commentar(?:y|ies)|epilogue|ncavant|storyboards?|e-?konte|animatics?|openings?|endings?|karaoke|lyrics|sing[\s-]*along|character[\s-]+songs?|audio[\s-]+dramas?|radio|digest|making|events?|yokoku|shorts?|documentar(?:y|ies)|easter[\s-]*eggs?|featurettes?|deleted[\s-]+scenes?|outtakes?|bloopers?|menus?|(?:image|art|photo)[\s-]*galler(?:y|ies)`
 const KIND_CJK = String.raw`総集[編篇]|总集[编篇]|番外[編篇编]?|特[別别][編篇编]|スペシャル|映像特典|特典|未放送|外[伝传]|おまけ|ミニアニメ|ミニ(?![\p{Script=Katakana}ー])`
 const WORK_KIND = new RegExp(String.raw`\b(?:${KIND_LATIN}|${NOTE_LATIN})\b|${KIND_CJK}`, 'giu')
 const WORK_KIND_WORD = new RegExp(String.raw`^(?:${KIND_LATIN}|${NOTE_LATIN}|${KIND_CJK})$`, 'iu')
@@ -88,7 +92,7 @@ const NOTE_WORD = new RegExp(String.raw`^(?:${NOTE_LATIN}|mini|chibi|petit|puchi
 const OWN_WORK_KIND = { MOVIE: /^(?:movies?|films?|gekijou?ban)$/i, ONA: /^ona$/i }
 // What marks an extra's file as something beside its episode: a note (`(Making)`, `[Interview]`, `- Radio`), credits or
 // a promotional cut. Format words (`OVA`, `Special`, `Recap`) may label the extra itself; ownership judges those.
-const EXTRA_NOTE_WORD = new RegExp(String.raw`^(?:${NOTE_LATIN}|(?:nc)?(?:op|ed)\d{1,2}|ncop|nced|pv\d{0,2}|cm\d{1,2}|creditless|textless|trailers?|previews?|teasers?|omake|映像特典|特典|未放送|おまけ)$`, 'iu')
+const EXTRA_NOTE_WORD = new RegExp(String.raw`^(?:${CREDIT_LATIN}|${NOTE_LATIN}|(?:nc)?(?:op|ed)\d{1,2}|ncop|nced|pv\d{0,2}|cm\d{1,2}|creditless|textless|trailers?|previews?|teasers?|omake|映像特典|特典|未放送|おまけ)$`, 'iu')
 // An extra's own format word: the one a line carries to name it rather than its parent.
 const OWN_FORMAT_WORD = { OVA: /\b(?:ova|oad|oav)\b/i, ONA: /\bona\b/i, SPECIAL: /\b(?:specials?|especial(?:es)?|especiais|sp\d{1,2})\b/i }
 // Where a line's work name ends and its episode begins.
@@ -1088,13 +1092,19 @@ function bareNumberClaim (title, target) {
   if (titled && target && !relatedSubtitle && !/\s[-–—~]\s*\d|[&+,~]$/.test(titled[1]) && Number(titled[2]) > 0 && (!(count > 0) || Number(titled[2]) <= count) && titleEvidence(titled[1], target)) {
     // Nor when `<Name> N` reads as a name: a season numeral (`Infinite Stratos 2 - World Purge OVA`, `Psycho-Pass 3 - First
     // Inspector`; an episode is padded, `Natsume Yuujinchou 02 - Shigure and the Girl`), the target's or another
-    // work's name as spelled (`Digimon Adventure 02 - ...`). Nor when the words after the dash are no episode's title:
+    // work's name as spelled (`Digimon Adventure 02 - ...`), a name of the target's ledger or of the shipped catalog index. Nor when the words after the dash are no episode's title:
     // an episode, season or volume label (`S01E02`, `Vol.01`), a format word or counted kind (`OVA`, `ED01`), or a kind or note
     // word opening them (`Opening`); inside an episode's title a word is its own (`Collection of Key Animation Films`).
     const work = line.slice(0, line.indexOf(titled[2], titled[1].length) + titled[2].length).trim()
     const labelled = /\bS\d{1,2}(?:E\d|\b)|\b(?:EP?|Episode|Vol(?:ume)?)\.?\s*\d|\b\d{1,2}x\d/i.test(words)
     const named = canonicalTitle(work)
-    if (named.numeral || workOwnershipKeys(allTargetTitles(target)).has(ownershipKey(named)) || competingOwners(target, ownershipKey(named)).length ||
+    // A franchise naming its installments by a closing count (`Yami Shibai 2` beside `Yami Shibai`) names one by any unpadded,
+    // unversioned count after the name (`Yami Shibai 10 - ...`, not `Show 15v2 - ...`).
+    const head = canonicalTitle(titled[1]).base
+    const countedFranchise = !/\s0\d*$/.test(work) && !/^\s?v\d/i.test(line.slice(work.length)) && Number(titled[2]) >= 2 && (target?.relatedTitles || []).some((relation) =>
+      (relation.titles || []).some((title) => { const c = canonicalTitle(title); return !!c.numeral && c.base === head }))
+    if (named.numeral || countedFranchise || workOwnershipKeys(allTargetTitles(target)).has(ownershipKey(named)) || competingOwners(target, ownershipKey(named)).length ||
+        (sharedNameIndex().get(ownershipKey(named)) || []).some((row) => row.id !== Number(target?.anilistId)) ||
         labelled || [...words.matchAll(WORK_KIND)].some((m) => m.index === 0 || FORMAT_WORD.test(m[0]) || /\d$/.test(m[0]))) return null
     return { title: titled[1], episode: Number(titled[2]) }
   }
@@ -2661,6 +2671,11 @@ export function verifyBenchmarkCandidate (candidate, target, opts = {}) {
         !(Number(relation.episodes) > 0 && Number(statedNumber) > Number(relation.episodes)))
     // A file under its own season's folder in a pack of several seasons (`Season 1/`, `S2/` beside each other)
     // names the target's installment of the franchise those seasons number, whatever else answers to the name.
+    // A Greek letter closing the written name (`Macross Δ`, read `Macross Delta`) that no title of the target's own spells names
+    // the work spelled with it: the alias matcher reads Latin letters only and drops it.
+    const lettered = canonicalTitle(writtenName).base
+    if (/\p{Script=Latin}[^\p{L}]*\p{Script=Greek}[^\p{L}]*$/u.test(writtenName.normalize('NFKC')) && lettered !== named.base &&
+        !allTargetTitles(target).some((own) => canonicalTitle(own).base === lettered)) uncertainties.push('unproven_closing_letter')
     if (!opts.ownSeasonFolder && ((bound ? owners.some(series) : owners.length) || foldedOnly)) uncertainties.push('unproven_alias_ownership')
     else if (!bound && (headDoubt = unqualifiedHeadClaim(target, claim, { years, statedNumber, marks, alias: evidence.alias, headline: identityHeadline, tvMarked, setAsideByNumber, formatted: ownerLine.formatted, statedBase: statedName.base, published, wholeRun: !!opts.packWhole, weekly: ownerLine.weekly, line: title }))) {
       uncertainties.push('unproven_unqualified_head')

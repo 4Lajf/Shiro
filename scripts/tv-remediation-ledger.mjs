@@ -29,7 +29,7 @@ function unresolvedMechanism (cases, delivery) {
     unresolvedFamily: 'season_or_part_mapping_not_proven',
     nextAction: 'Compare the named release and selected parent/basename season or part with retained prequel/sequel relations; establish an independent local-versus-absolute episode index or retain the hash-bound catalog dependency.'
   }
-  if (warnings.some(reason => /unproven_(?:alias_ownership|unqualified_head|title_qualifier|related_bracket|related_folder|numeral_name|extra_identity|extra_marker|sibling_title|remake_season|work_kind)/.test(reason))) return {
+  if (warnings.some(reason => /unproven_(?:alias_ownership|unqualified_head|title_qualifier|related_bracket|related_folder|numeral_name|extra_identity|extra_marker|sibling_title|remake_season|work_kind|closing_letter)/.test(reason))) return {
     unresolvedFamily: 'bracket_or_alias_identity_not_proven',
     nextAction: 'Compare the exact listing title, immutable root and selected basename against target aliases, the alias-ownership ledger and related-work qualifiers; a hash-bound catalog reference settles the work, otherwise add a grammar fixture only after an independent expected work and index are established.'
   }
@@ -155,6 +155,7 @@ function selftest () {
     ['manifest_unproven_numeral_name', 'bracket_or_alias_identity_not_proven'],
     ['selected_file_unproven_extra_identity', 'bracket_or_alias_identity_not_proven'],
     ['candidate_unproven_remake_season', 'bracket_or_alias_identity_not_proven'],
+    ['candidate_unproven_closing_letter', 'bracket_or_alias_identity_not_proven'],
     ['candidate_unproven_season_continuous_number', 'season_or_part_mapping_not_proven']
   ]
   for (const [token, family] of identityFixtures) {

@@ -279,6 +279,25 @@ function runtimeProofAliasOwners (value) {
   return out
 }
 
+// A file's name without its folder, extension and bracketed tags: `Show - 05 - Clean ED` of `[Grp] Show - 05 - Clean ED [1080p].mkv`.
+const nameCore = (path) => String(path || '').split(/[\/]/).pop().replace(/\.[a-z0-9]{2,4}$/i, '').replace(/_/g, ' ')
+  .replace(/\[[^\]]*\]|\([^)]*\)|【[^】]*】/g, ' ').replace(/\s+/g, ' ').trim()
+
+/**
+ * Whether a file is a sibling's name with words set off after it (`Show - 05 - Clean ED`, `Show - Making Of` beside `Show - 05`,
+ * `Show`): that sibling's bonus cut, never the episode or film itself. A version mark (`05v2`) or a range (`05-06`) adds no words.
+ * @param {string} path
+ * @param {string[]} siblings
+ */
+function plainTwinTail (path, siblings) {
+  const core = nameCore(path)
+  return siblings.some((other) => {
+    const base = nameCore(other)
+    const rest = core.slice(base.length)
+    return !!base && base !== core && core.startsWith(base) && /^\s*[-–—~:.]?\s*\p{L}/u.test(rest) && (rest.match(/\p{L}/gu) || []).length >= 2
+  })
+}
+
 /**
  * Freeze the small evidence surface the runtime file oracle needs.  A target lives in the
  * renderer, while WebTorrent lives in another window and can outlast a search turn; carrying
@@ -771,7 +790,10 @@ export function seasonalManifestIntentFileSelection (manifest, intent, opts = {}
       // 04` or `Radiant - 04`, the prequel's name, beside `Re_Hamatora - 04` or `Radiant 2 - 04`): only those are delivered.
       const single = proofs.filter(({ index }) => !releaseEpisodeSpan(names[index].split('/').pop(), selectionOpts.targetTitles) &&
         episodesFromFileName(names[index], { target: opts.target }).length === 1)
-      const ranked = single.length ? single : proofs
+      // Nor is a proving file named as another one with words after it (`Show - 05 - Clean ED` beside `Show - 05`).
+      const plain = (single.length ? single : proofs)
+      const untailed = plain.filter(({ index }) => !plainTwinTail(names[index], plain.map((proof) => names[proof.index])))
+      const ranked = untailed.length ? untailed : plain
       const named = ranked.filter(({ proof }) => [proof.selectedFiles[0]?.verification?.pathVerification,
         proof.selectedFiles[0]?.verification?.basenameVerification].some((reading) => reading?.verdict === 'verified'))
       // Nor is a file under a tenth of the largest one proving the key an episode of it (a 10 MB clip beside 900 MB episodes).
@@ -851,8 +873,10 @@ export function seasonalManifestIntentFileSelection (manifest, intent, opts = {}
     }
     if (!filenameSelection.selectedFileIndexes.length && movie &&
         Number(opts.target?.nextEpisode) === 1 && opts.candidate && videoIndexes.length > 1) {
-      // A supplement by its folder (`Extras/`) or by its own name's note (`- Documentary`, `[Menu]`, `- Trailer`) is no feature.
-      const mainVideos = videoIndexes.filter(index => !pathIsDedicatedMovieSupplement(names[index]) && !extraMarkedPath(names[index], opts.target))
+      // A supplement by its folder (`Extras/`), by its own name's note (`- Documentary`, `[Menu]`, `- Trailer`) or as the feature's
+      // name with words after it (`Show - Clean ED` beside `Show`) is no feature.
+      const mainVideos = videoIndexes.filter(index => !pathIsDedicatedMovieSupplement(names[index]) && !extraMarkedPath(names[index], opts.target) &&
+        !plainTwinTail(names[index], videoIndexes.map((other) => names[other])))
       if (mainVideos.length === 1) {
         const verification = verifyBenchmarkTorrentManifest(opts.candidate, opts.target,
           Array.isArray(manifest) ? { files } : manifest,
