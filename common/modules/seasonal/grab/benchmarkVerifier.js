@@ -188,8 +188,9 @@ function episodePhrase (masked, marker) {
   let start = marker.index + marker[0].length
   const number = Number(marker[0].slice(-1) + /^\d*/.exec(masked.slice(start))[0])
   start += /^\d*(?:v\d+)?/.exec(masked.slice(start))[0].length
-  // None for a range or a list (`- 05-06`, `S01E05-E06`, `- 01+OP+ED`): the words after it are not this episode's.
-  if (/^\s*(?:[-–—~,]\s*E?\d|[&+])/i.test(masked.slice(start))) return null
+  // None for a range or a list (`- 05-06`, `S01E05-E06`, `- 01+OP+ED`, `Episode 01 and NCOP`): the words after it are not
+  // this episode's.
+  if (/^\s*(?:[-–—~,]\s*E?\d|[&+]|and\b)/i.test(masked.slice(start))) return null
   start += /^[\s.]*(?:[-–—~:]\s*)?/.exec(masked.slice(start))[0].length
   // A round bracket right after the number is its phrase (`- 05 (Theater) [BD]`).
   const paren = /^\(([^()[\]]*)\)/.exec(masked.slice(start))
@@ -213,10 +214,12 @@ const copyWord = (word) => COPY_WORD.test(word) || TECHNICAL_BRACKET_TOKEN.test(
 
 /**
  * A phrase naming an episode title (folded): most of the phrase is the title, most of the title is the phrase, or two or more
- * of its words are all the title's (`Song of Love` of `Song of Love: Goddess and Child`).
+ * of its words are all the title's (`Song of Love` of `Song of Love: Goddess and Child`, `Singing a Love Song` of `I Will Sing
+ * Love's Song`), a long word by its stem.
  */
 function phraseNamesTitle (phrase, title) {
   const content = phrase.words.filter((word) => !copyWord(word)).map(foldAlnum).filter((word) => word.length >= 4)
+    .map((word) => word.length >= 6 ? word.replace(/(?:ing|ed|es|s)$/, '') : word)
   return phrase.keys.some((key) => (key.includes(title) && title.length * 4 >= key.length * 3) || (title.includes(key) && key.length * 4 >= title.length * 3)) ||
     (content.length >= 2 && content.every((word) => title.includes(word)))
 }
