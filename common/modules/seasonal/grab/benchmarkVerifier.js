@@ -1083,12 +1083,13 @@ function bareNumberClaim (title, target) {
     // Nor when `<Name> N` reads as a name: a season numeral (`Infinite Stratos 2 - World Purge OVA`, `Psycho-Pass 3 - First
     // Inspector`; an episode is padded, `Natsume Yuujinchou 02 - Shigure and the Girl`), the target's or another
     // work's name as spelled (`Digimon Adventure 02 - ...`). Nor when the words after the dash are no episode's title:
-    // an episode, season or volume label (`S01E02`, `Vol.01`), a work-kind word (`OVA`, `ED01`) or a note opening them (`Opening`).
+    // an episode, season or volume label (`S01E02`, `Vol.01`), a format word or counted kind (`OVA`, `ED01`), or a kind or note
+    // word opening them (`Opening`); inside an episode's title a word is its own (`Collection of Key Animation Films`).
     const work = line.slice(0, line.indexOf(titled[2], titled[1].length) + titled[2].length).trim()
     const labelled = /\bS\d{1,2}(?:E\d|\b)|\b(?:EP?|Episode|Vol(?:ume)?)\.?\s*\d|\b\d{1,2}x\d/i.test(words)
     const named = canonicalTitle(work)
     if (named.numeral || workOwnershipKeys(allTargetTitles(target)).has(ownershipKey(named)) || competingOwners(target, ownershipKey(named)).length ||
-        labelled || [...words.matchAll(WORK_KIND)].some((m) => m.index === 0 || !NOTE_WORD.test(m[0]))) return null
+        labelled || [...words.matchAll(WORK_KIND)].some((m) => m.index === 0 || FORMAT_WORD.test(m[0]) || /\d$/.test(m[0]))) return null
     return { title: titled[1], episode: Number(titled[2]) }
   }
   const match = /^(.*\S)\s+0*(\d{1,4})(?:\s?v\d+)?$/i.exec(headline)
@@ -2566,14 +2567,15 @@ export function verifyBenchmarkCandidate (candidate, target, opts = {}) {
     const writtenName = releaseTitlePrefix(title, { episode: nameEpisode })
     const written = foldAlnum(writtenName)
     const romanized = (name) => foldAlnum(name).replace(/o[ou]/g, 'o').replace(/uu/g, 'u')
-    // A file under its own season's folder in a pack of several seasons (`Season 1/`, `S2/` beside each other)
-    // names the target's installment of the franchise those seasons number, whatever else answers to the name.
-    // The literal owner must still be able to hold the line: not of another year it states, not short of its number.
-    const foldedOnly = written.length >= 4 && !allTargetTitles(target).some((name) => foldAlnum(name) === written) &&
-      allTargetTitles(target).some((name) => romanized(name) === romanized(writtenName)) &&
+    // The literal owner must still be able to hold the line: not of another year it states, not short of its number; a line
+    // stating its season or part is left to the installment readings.
+    const foldedOnly = written.length >= 4 && !stating.season && !stating.part && foldAlnum(evidence.alias) !== written &&
+      romanized(evidence.alias) === romanized(writtenName) && !allTargetTitles(target).some((name) => foldAlnum(name) === written) &&
       (target?.relatedTitles || []).some((relation) => (relation.titles || []).some((name) => foldAlnum(name) === written) &&
         !(years.length && Number(relation.year) > 0 && !years.includes(Number(relation.year))) &&
         !(Number(relation.episodes) > 0 && Number(statedNumber) > Number(relation.episodes)))
+    // A file under its own season's folder in a pack of several seasons (`Season 1/`, `S2/` beside each other)
+    // names the target's installment of the franchise those seasons number, whatever else answers to the name.
     if (!opts.ownSeasonFolder && ((bound ? owners.some(series) : owners.length) || foldedOnly)) uncertainties.push('unproven_alias_ownership')
     else if (!bound && (headDoubt = unqualifiedHeadClaim(target, claim, { years, statedNumber, marks, alias: evidence.alias, headline: identityHeadline, tvMarked, setAsideByNumber, formatted: ownerLine.formatted, statedBase: statedName.base, published, wholeRun: !!opts.packWhole, weekly: ownerLine.weekly, line: title }))) {
       uncertainties.push('unproven_unqualified_head')
