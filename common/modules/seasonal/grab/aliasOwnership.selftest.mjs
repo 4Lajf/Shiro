@@ -1202,6 +1202,9 @@ const line = (title, target = tv) => verifyBenchmarkCandidate({ title, infoHash:
     assert.equal(verifyBenchmarkCandidate({ ...at('2020-01-01'), title: '[Grp] Example Saga OVA - 06 [1080p].mkv' }, own).verdict === 'verified', false, 'a format word')
     assert.equal(verifyBenchmarkCandidate(at('2020-01-01'), { ...own, relatedTitles: [{ ...sequel, format: 'OVA' }] }).verdict, 'ambiguous', 'a later OVA keeps its claim')
     assert.equal(verifyBenchmarkCandidate(at('2020-01-01'), { ...own, format: 'OVA', episodes: 2, nextEpisode: 1 }).verdict === 'verified', false, 'an extra is no first series')
+    // The line must spell a title of the target as written: `Example Saga?` is the sequel's own spelling.
+    const marked = { ...own, relatedTitles: [{ ...sequel, titles: ['Example Saga?'] }], aliasOwners: [{ key: 'examplesaga|1|1', id: 342, episodes: 12, year: 2013, format: 'TV', spellings: ['0'] }] }
+    assert.equal(verifyBenchmarkCandidate({ ...at('2020-01-01'), title: '[Grp] Example Saga? - 06 [1080p].mkv' }, marked).verdict === 'verified', false, 'the sequel spelled with its mark')
   }
   // A closing numeral a title of the target's own spells as its name (`Example Album 2`) is the name's on a line spelling
   // that title and stating no other season; a work answering to the numeral read as a season does not compete.

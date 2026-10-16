@@ -2593,7 +2593,9 @@ export function verifyBenchmarkCandidate (candidate, target, opts = {}) {
     // A closing numeral a title of the target's own spells as part of its name (`White Album 2`, not `WHITE ALBUM 2nd
     // Season`), on a line spelling that title as written and stating no season, is the name's: works answering to it
     // read as a season are not named by it (the reverse of `numeralNameOpen`).
-    const spelled = foldAlnum(releaseTitlePrefix(title, { episode: nameEpisode }))
+    // The name the line leads with as written, its stated episode cut off.
+    const writtenName = releaseTitlePrefix(title, { episode: nameEpisode })
+    const spelled = foldAlnum(writtenName)
     const ownNumeral = named.numeral && !stating.season && (Array.isArray(target?.rawSearchTitles) && target.rawSearchTitles.length
       ? target.rawSearchTitles : target?.titles || []).some((own) => canonicalTitle(own).numeral && foldAlnum(own) === spelled)
     const keys = claimKeys(ownNumeral ? { ...named, base: named.base + named.numeral, season: null, numeral: null } : named, stating)
@@ -2641,8 +2643,14 @@ export function verifyBenchmarkCandidate (candidate, target, opts = {}) {
       symbol: ownSymbol && identityHeadline.normalize('NFKC').includes(ownSymbol) ? ownSymbol : null,
       // The line, or the torrent holding the file (`Show S1 (BD)/Show - 06.mkv`), states the first season.
       firstStated: stating.season === 1 || (!stating.season && opts.firstSeasonPack === true),
-      // The line names no installment of the name: no season, part or year, nor a native title other than the target's.
-      headNamed: !stating.season && !stating.part && !years.length && (!HAS_CJK.test(title) || (!HAS_CJK.test(evidence.alias) && ownNativeNamed(title, target) != null))
+      // The line spells a title of the target's own: its canonical name and its closing marks (`Show?` is not `Show`).
+      ownSpelled: allTargetTitles(target).some((own) => canonicalAlias(own).base === canonicalAlias(writtenName).base &&
+        /[!?♪]*$/u.exec(String(own).trim())[0] === /[!?♪]*$/u.exec(String(writtenName).trim())[0]),
+      // The line names an episode and no installment of the name: no season, part or year, nor a native title other than
+      // the target's; in a pack, one whose own name states its episodes (`Show (01-12)`, not `Show [BD]` of numbered files).
+      headNamed: statedNumber != null && !stating.season && !stating.part && !years.length &&
+        (!opts.multiVideo || !!releaseEpisodeSpan(String(opts.manifestName || ''), allTargetTitles(target))) &&
+        (!HAS_CJK.test(title) || (!HAS_CJK.test(evidence.alias) && ownNativeNamed(title, target) != null))
     }
     // A release published in the target episode's broadcast week names the work airing then: not a sequel
     // answering to the same name, which airs only after the target's run.
@@ -2659,7 +2667,6 @@ export function verifyBenchmarkCandidate (candidate, target, opts = {}) {
       competingOwners(target, key, { ...ownerLine, episode: null, lastEpisode: null, numberless: false }).length)
     // A name the target answers to only through the romanized fold (`Saiyuuki` for `Saiyuki`) while a related work is
     // titled with it as written (the `Saiyuuki` OVA) is that work's: the fold reads a spelling, never past a literal owner.
-    const writtenName = releaseTitlePrefix(title, { episode: nameEpisode })
     const written = foldAlnum(writtenName)
     const romanized = (name) => foldAlnum(name).replace(/o[ou]/g, 'o').replace(/uu/g, 'u')
     // The literal owner must still be able to hold the line: not of another year it states, not short of its number; a line
