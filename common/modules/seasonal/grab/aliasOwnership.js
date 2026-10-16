@@ -461,11 +461,18 @@ export function listAliasOwnershipIndex (mediaList, { catalog = true } = {}) {
   const index = aliasOwnershipIndex(media)
   if (!catalog) return index
   // The shipped shared-name index (`sharedNameIndex`): a name unrelated works share stays shared
-  // whatever the list holds. A list entry's own facts and spellings win over the shipped copy.
+  // whatever the list holds. A list entry's own facts and spellings win over the shipped copy; how the
+  // catalog places the work under the name (`main`, `later`) is kept.
   const out = new Map(sharedNameIndex())
   for (const [key, owners] of index) {
     const shipped = out.get(key)
-    out.set(key, shipped ? [...owners, ...shipped.filter((row) => !owners.some((owner) => owner.id === row.id))] : owners)
+    if (!shipped) { out.set(key, owners); continue }
+    for (const owner of owners) {
+      const row = shipped.find((value) => value.id === owner.id)
+      if (row?.main) owner.main = true
+      if (row?.later) owner.later = true
+    }
+    out.set(key, [...owners, ...shipped.filter((row) => !owners.some((owner) => owner.id === row.id))])
   }
   return out
 }
@@ -478,9 +485,10 @@ let SHARED_NAMES = null
  * (`X` of `X: Subtitle`, which the verifier reads as a name of that work). A list ledger holds only
  * the user's entries and their direct relations; a homonym or a sibling several hops away answers
  * to the same name all the same. Rows are shared and frozen. `main`: the work answers to the key
- * only through a title that is its own main name (a franchise name kept as a synonym).
+ * only through a title that is its own main name (a franchise name kept as a synonym). `later`: the
+ * work follows another owner of the key (a later installment named by its franchise's name).
  *
- * @returns {Map<string, ReadonlyArray<Readonly<{ id: number, episodes: number | null, year: number | null, format: string | null, native: string | null, spellings: readonly string[], reach?: number | null, chain?: readonly number[], main?: true }>>>}
+ * @returns {Map<string, ReadonlyArray<Readonly<{ id: number, episodes: number | null, year: number | null, format: string | null, native: string | null, spellings: readonly string[], reach?: number | null, chain?: readonly number[], main?: true, later?: true }>>>}
  */
 export function sharedNameIndex () {
   if (SHARED_NAMES) return SHARED_NAMES
@@ -496,8 +504,9 @@ export function sharedNameIndex () {
   }
   for (const [key, cells] of Object.entries(sharedNamesData?.keys || {})) {
     SHARED_NAMES.set(key, Object.freeze(String(cells).split(' ').map((cell) => {
-      const [id, spellings = '0', main] = cell.split('/')
-      return Object.freeze({ ...work(Number(id)), spellings: Object.freeze(spellings.split(',')), ...(main === '1' ? { main: true } : {}) })
+      const [id, spellings = '0', flags = ''] = cell.split('/')
+      return Object.freeze({ ...work(Number(id)), spellings: Object.freeze(spellings.split(',')),
+        ...(flags.includes('m') ? { main: true } : {}), ...(flags.includes('l') ? { later: true } : {}) })
     })))
   }
   return SHARED_NAMES
@@ -703,18 +712,21 @@ export function ownerOffAirAt (owner, published) {
  *   name): a ledger owner of another native title is not named by it.
  * - `symbol` (the target's own closing symbol, which the line states: `Gintama° - 15`): an owner never
  *   spelled with it (`Gintama`) is not named by it.
+ * - `firstStated` (the line states season 1: `Show S1`, `Show (Season 1)`): a ledger owner following another
+ *   owner of the name (`later`) is not named by it.
  *
- * @param {{ episode?: number | null, lastEpisode?: number | null, numberless?: boolean, years?: number[], marks?: number, formatted?: boolean, formatMarked?: boolean, tvMarked?: boolean, installmentIndex?: boolean, headPresumed?: boolean, publishedAt?: number | null, weekly?: string | null, literal?: boolean, native?: string | null, symbol?: string | null }} line
+ * @param {{ episode?: number | null, lastEpisode?: number | null, numberless?: boolean, years?: number[], marks?: number, formatted?: boolean, formatMarked?: boolean, tvMarked?: boolean, installmentIndex?: boolean, headPresumed?: boolean, publishedAt?: number | null, weekly?: string | null, literal?: boolean, native?: string | null, symbol?: string | null, firstStated?: boolean }} line
  * @returns {number[]} owner ids
  */
-export function competingOwners (target, key, { episode = null, lastEpisode = null, numberless = false, years = [], marks = 0, formatted = false, formatMarked = false, tvMarked = false, installmentIndex = false, headPresumed = false, publishedAt = null, weekly = null, literal = false, native = null, symbol = null } = {}) {
+export function competingOwners (target, key, { episode = null, lastEpisode = null, numberless = false, years = [], marks = 0, formatted = false, formatMarked = false, tvMarked = false, installmentIndex = false, headPresumed = false, publishedAt = null, weekly = null, literal = false, native = null, symbol = null, firstStated = false } = {}) {
   const [base, ...installment] = key.split('|')
   const owners = new Map()
   const selfId = Number(target?.anilistId)
-  const add = (id, facts, spellings, continues = false, main = false) => {
+  const add = (id, facts, spellings, continues = false, main = false, later = false) => {
     if (!id || id === selfId) return
-    const owner = owners.get(id) || { ...facts, spellings: [], main: true }
+    const owner = owners.get(id) || { ...facts, spellings: [], main: true, later: true }
     owner.main = owner.main && main
+    owner.later = owner.later && later
     owner.spellings.push(...spellings)
     owner.continues = owner.continues || continues
     if (facts.relationType && !owner.relationType) owner.relationType = facts.relationType
@@ -744,7 +756,7 @@ export function competingOwners (target, key, { episode = null, lastEpisode = nu
   for (const row of target?.aliasOwners || []) {
     if (row?.key === key) {
       add(Number(row.id), { id: Number(row.id), episodes: row.episodes ?? null, year: row.year ?? null, format: row.format ?? null, native: row.native || null,
-        ...(row.reach !== undefined ? { reach: row.reach } : {}), ...(Array.isArray(row.chain) ? { chain: row.chain } : {}) }, row.spellings || ['0'], false, row.main === true)
+        ...(row.reach !== undefined ? { reach: row.reach } : {}), ...(Array.isArray(row.chain) ? { chain: row.chain } : {}) }, row.spellings || ['0'], false, row.main === true, row.later === true)
     }
   }
   const ownYear = Number(target?.year)
@@ -774,6 +786,8 @@ export function competingOwners (target, key, { episode = null, lastEpisode = nu
     // A work answering to the name only as the main name of its own subtitled title (`X` kept as a synonym of
     // `X: Subtitle`) does not take the name from a target whose own title it is.
     if (literal && owner.main) continue
+    // A line stating the first season (`Show S1`) names the first installment of the name, not a later one.
+    if (firstStated && owner.later) continue
     // A line spelling the target's own native title names a work of that native name only.
     if (native && owner.native && owner.native !== native) continue
     const n = Number(owner.episodes) || null

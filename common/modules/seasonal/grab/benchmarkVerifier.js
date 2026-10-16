@@ -2570,7 +2570,9 @@ export function verifyBenchmarkCandidate (candidate, target, opts = {}) {
       literal: !targetAliases(target).some((alias) => alias.derived && (alias.title === evidence.alias || alias.body === evidence.alias)),
       native: !HAS_CJK.test(evidence.alias) ? ownNativeNamed(title, target) : null,
       // The line states the name's own closing symbol (`Gintama° - 15`).
-      symbol: ownSymbol && identityHeadline.normalize('NFKC').includes(ownSymbol) ? ownSymbol : null
+      symbol: ownSymbol && identityHeadline.normalize('NFKC').includes(ownSymbol) ? ownSymbol : null,
+      // The line, or the torrent holding the file (`Show S1 (BD)/Show - 06.mkv`), states the first season.
+      firstStated: stating.season === 1 || (!stating.season && opts.firstSeasonPack === true)
     }
     // A release published in the target episode's broadcast week names the work airing then: not a sequel
     // answering to the same name, which airs only after the target's run.
@@ -3585,7 +3587,10 @@ export function verifyBenchmarkTorrentManifest (candidate, target, manifest, opt
   const rootFolder = !manifestName || firstFolder === manifestName.replace(/[\\/]/g, '_') ? firstFolder : null
   // A torrent of several videos is no weekly release: its date says nothing of which airing it holds (`publishedWhileAiring`).
   const multiVideo = files.filter((file) => isDeliveryVideoPath(file.path)).length > 1
-  const verificationOptions = { manifestName, ...(rootFolder ? { rootFolder } : {}), ...(publishedAt != null ? { publishedAt } : {}), ...(multiVideo ? { multiVideo } : {}) }
+  // The listing or the torrent's name stating the first season (`Show S1 (BD)`) states it for every file inside.
+  const firstSeasonPack = [candidate?.title, manifestName].some((name) => name && seasonTokenFromReleaseTitle(String(name).replace(/_/g, ' ')) === 1)
+  const verificationOptions = { manifestName, ...(rootFolder ? { rootFolder } : {}), ...(publishedAt != null ? { publishedAt } : {}), ...(multiVideo ? { multiVideo } : {}),
+    ...(firstSeasonPack ? { firstSeasonPack } : {}) }
   const candidateVerification = verifyBenchmarkCandidate(candidate, target, verificationOptions)
   const manifestVerification = manifestName
     ? verifyBenchmarkCandidate({ title: manifestName, isPack: true, infoHash: manifestInfoHash || undefined }, target, verificationOptions)

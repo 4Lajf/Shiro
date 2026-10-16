@@ -266,6 +266,7 @@ function runtimeProofAliasOwners (value) {
       ...(raw && 'reach' in raw ? { reach: Number.isInteger(reach) && reach <= 100000 ? reach : null } : {}),
       ...(chain ? { chain } : {}),
       ...(raw?.main === true ? { main: true } : {}),
+      ...(raw?.later === true ? { later: true } : {}),
       ...(raw && 'native' in raw ? { native: raw.native ? runtimeProofString(raw.native, 200) : null } : {}) })
     if (out.length >= RUNTIME_PROOF_ALIAS_OWNER_LIMIT) break
   }

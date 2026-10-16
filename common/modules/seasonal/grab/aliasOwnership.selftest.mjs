@@ -1170,6 +1170,31 @@ const line = (title, target = tv) => verifyBenchmarkCandidate({ title, infoHash:
   assert.equal(line('[Grp] Example Saga° - 15 [720p].mkv', { ...marked, aliasOwners: [{ ...bare, spellings: ['0~°'] }] }).verdict, 'ambiguous')
   const proof = seasonalRuntimeProofForCandidate({ ...marked, aliasOwners: [{ ...bare, spellings: ['0~°', '0f'] }] }, { title: '[Grp] Example Saga° - 15 [720p].mkv', infoHash: hash })
   assert.deepEqual(proof.target.aliasOwners[0].spellings, ['0~°', '0f'], 'the runtime proof keeps the symbol')
+
+  // `later` + `firstStated`: a work following another owner of the name (`Example Saga.` two hops after `Example
+  // Saga`) is a later installment of it; a line stating the first season names the first installment only.
+  const first = { ...tv, anilistId: 340, nextEpisode: 6, episodes: 12 }
+  const later = { key: 'examplesaga|1|1', id: 341, episodes: 13, year: 2013, format: 'TV', spellings: ['0'], later: true }
+  assert.equal(line('[Grp] Example Saga - 06 [1080p].mkv', { ...first, aliasOwners: [later] }).verdict, 'ambiguous')
+  for (const name of ['[Grp] Example Saga S01E06 [1080p].mkv', '[Grp] Example Saga S1 - 06 [1080p].mkv']) {
+    assert.equal(line(name, { ...first, aliasOwners: [later] }).verdict, 'verified', name)
+    assert.equal(line(name, { ...first, aliasOwners: [{ ...later, later: undefined }] }).verdict, 'ambiguous', `${name}: a homonym's first season`)
+  }
+  {
+    // A torrent stating the first season holds its files' first installment: `Example Saga S1 (BD)/Example Saga - 06.mkv`.
+    const pack = { name: 'Example Saga S1 (BD 1080p)', files: [1, 2, 6].map((n) => ({ path: `Example Saga S1 (BD 1080p)/Example Saga - 0${n} (BD 1080p).mkv`, length: 400000000 })) }
+    const verdict = (owners) => verifyBenchmarkTorrentManifest({ title: pack.name, infoHash: hash }, { ...first, aliasOwners: owners }, { infoHash: hash, ...pack }, { selectedFileIndexes: [2] }).verdict
+    assert.equal(verdict([later]), 'verified')
+    assert.equal(verdict([{ ...later, later: undefined }]), 'ambiguous', 'a first season of a homonym')
+  }
+  assert.equal(seasonalRuntimeProofForCandidate({ ...first, aliasOwners: [later] }, { title: '[Grp] Example Saga S01E06 [1080p].mkv', infoHash: hash })
+    .target.aliasOwners[0].later, true, 'the runtime proof keeps `later`')
+  // The list ledger keeps how the catalog places a listed work under a shared name.
+  const [laterKey, laterRows] = [...sharedNameIndex()].find(([k, rows]) => /^[a-z]+\|1\|1$/.test(k) && !/o[ou]|uu|wo/.test(k) && rows.some((row) => row.later))
+  const laterRow = laterRows.find((row) => row.later)
+  const listedLater = listAliasOwnershipIndex([{ id: laterRow.id, type: 'ANIME', format: laterRow.format, episodes: 77, title: { romaji: laterKey.split('|')[0] }, synonyms: [] }])
+  const listedRow = listedLater.get(laterKey).find((row) => row.id === laterRow.id)
+  assert.deepEqual([listedRow.episodes, listedRow.later], [77, true], 'the list facts, the catalog placement')
 }
 
 console.log('alias ownership selftests passed: canonical names, line prefix, ledger, owners, verifier rules, manifests, one-video selection, review rounds 1-5 and 9, restored bracket-file identity negatives')
