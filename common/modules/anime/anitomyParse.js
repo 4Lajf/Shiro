@@ -88,7 +88,13 @@ export async function anitomyscript (...args) {
       if (seasonMatch[1] && seasonMatch[2]) {
         obj.anime_season = seasonMatch[1]
         obj.episode_number = seasonMatch[2]
-        obj.anime_title = obj.anime_title.replace(/S(\d{2})E(\d{2})/, '')
+        // The marker closes the name: what follows it (`Blue.Box.S01E21.A.Chance.to.Blossom`) is the episode's title.
+        const head = obj.anime_title.slice(0, seasonMatch.index).replace(/[\s._-]+$/, '')
+        const tail = obj.anime_title.slice(seasonMatch.index + seasonMatch[0].length).replace(/^[\s._-]+|[\s._-]+$/g, '')
+        if (/\p{L}/u.test(head) && tail) {
+          obj.anime_title = head
+          obj.episode_title ||= tail.replace(/\./g, ' ')
+        } else obj.anime_title = obj.anime_title.replace(/S(\d{2})E(\d{2})/, '')
       } else if (seasonMatch[3]) {
         obj.anime_season = Number(seasonMatch[3])
         obj.anime_title = obj.anime_title.replace(/S\d{2}/, '')

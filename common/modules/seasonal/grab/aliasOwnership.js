@@ -816,7 +816,7 @@ export function ownerOffAirAt (owner, published) {
  *
  * @param {any} target `relatedTitles` and `aliasOwners`
  * @param {string} key
- * - A line carrying `(TV)` names a series: a film, OVA or ONA of the name is not it.
+ * - A line carrying `(TV)` names a series: a film, OVA or ONA of the name is not it; one naming a film (`movieMarked`) names no work of another format.
  * - `literal` (the target's own title spells the name): a ledger owner answering to it only as the main
  *   name of its own subtitled title (`main`) is not named by it.
  * - `native` (the `nativeKey` of the target's own native title, which the line spells whole beside the
@@ -830,10 +830,10 @@ export function ownerOffAirAt (owner, published) {
  *   of the target's own as written (`ownSpelled`): when the target is a series and the first work of the name, a later serial
  *   installment of it (`later`, or a direct sequel) whose run was over when the line was published is not named by it.
  *
- * @param {{ episode?: number | null, lastEpisode?: number | null, numberless?: boolean, years?: number[], marks?: number, formatted?: boolean, formatMarked?: boolean, tvMarked?: boolean, installmentIndex?: boolean, headPresumed?: boolean, publishedAt?: number | null, weekly?: string | null, literal?: boolean, native?: string | null, symbol?: string | null, firstStated?: boolean, headNamed?: boolean, ownSpelled?: boolean }} line
+ * @param {{ episode?: number | null, lastEpisode?: number | null, numberless?: boolean, years?: number[], marks?: number, formatted?: boolean, formatMarked?: boolean, tvMarked?: boolean, movieMarked?: boolean, installmentIndex?: boolean, headPresumed?: boolean, publishedAt?: number | null, weekly?: string | null, literal?: boolean, native?: string | null, symbol?: string | null, firstStated?: boolean, headNamed?: boolean, ownSpelled?: boolean }} line
  * @returns {number[]} owner ids
  */
-export function competingOwners (target, key, { episode = null, lastEpisode = null, numberless = false, years = [], marks = 0, formatted = false, formatMarked = false, tvMarked = false, installmentIndex = false, headPresumed = false, publishedAt = null, weekly = null, literal = false, native = null, symbol = null, firstStated = false, headNamed = false, ownSpelled = false } = {}) {
+export function competingOwners (target, key, { episode = null, lastEpisode = null, numberless = false, years = [], marks = 0, formatted = false, formatMarked = false, tvMarked = false, movieMarked = false, installmentIndex = false, headPresumed = false, publishedAt = null, weekly = null, literal = false, native = null, symbol = null, firstStated = false, headNamed = false, ownSpelled = false } = {}) {
   const [base, ...installment] = key.split('|')
   const owners = new Map()
   const selfId = Number(target?.anilistId)
@@ -937,6 +937,7 @@ export function competingOwners (target, key, { episode = null, lastEpisode = nu
     if (symbol && !named.some((s) => s.includes(`~${symbol}`))) continue
     if (formatMarked && owner.format && owner.format !== target?.format) continue
     if (tvMarked && owner.format && !['TV', 'TV_SHORT'].includes(String(owner.format).toUpperCase())) continue
+    if (movieMarked && owner.format && String(owner.format).toUpperCase() !== 'MOVIE') continue
     out.push(id)
   }
   return out

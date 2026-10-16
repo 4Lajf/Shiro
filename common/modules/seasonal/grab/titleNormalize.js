@@ -1680,6 +1680,7 @@ const PART_ROMAN = {
   ix: 9,
   x: 10
 }
+const ORDINAL_WORDS = { first: '1st', second: '2nd', third: '3rd', fourth: '4th', fifth: '5th', sixth: '6th', seventh: '7th', eighth: '8th', ninth: '9th', tenth: '10th' }
 
 /**
  * Part/Cour index stated on a title, Arabic or Roman (`Part I` / `Part 3`).
@@ -5146,7 +5147,10 @@ function matchForms (title) {
       compactCompounds(latin).replace(/\s+/g, ''),
       foldAlnum(noTheMovie),
       foldAlnum(noMovieCatalog),
-      foldAlnum(noMovieWord)
+      foldAlnum(noMovieWord),
+      // One numbering written three ways: `Lupin III Part V` ↔ `Lupin III: PART 5`, `the Third` ↔ `the 3rd`.
+      foldAlnum(latin.replace(/\b(part|cour)\s*(x|ix|viii|vii|vi|v|iv|iii|ii|i)\b/gi, (m, w, r) => `${w} ${PART_ROMAN[r.toLowerCase()]}`)
+        .replace(/\b(first|second|third|fourth|fifth|sixth|seventh|eighth|ninth|tenth)\b/gi, (w) => ORDINAL_WORDS[w.toLowerCase()]))
     ].filter((k) => k.length >= 5)
   }
   if (MATCH_FORM_CACHE_OFF) return forms
@@ -6064,7 +6068,8 @@ function releaseIdentityTokens (s) {
 export function unaccountedSequelMarker (releaseTitle, targetTitles, wantedEpisodes = []) {
   if (!releaseTitle || !targetTitles?.length) return null
   const eps = (wantedEpisodes || []).filter((n) => Number.isFinite(Number(n)))
-  const accounted = new Set(targetTitles.flatMap((t) => releaseIdentityTokens(t)))
+  const spelled = Object.fromEntries(Object.entries(ORDINAL_WORDS).map(([w, n]) => [n, w]))
+  const accounted = new Set(targetTitles.flatMap((t) => releaseIdentityTokens(t)).flatMap((t) => [t, spelled[t]]))
   const epStrs = new Set(
     eps.flatMap((n) => [String(Number(n)), String(Number(n)).padStart(2, '0')])
   )
@@ -6511,9 +6516,10 @@ function bodiesMatchExactly (a, b) {
  * @param {string} releaseTitle
  * @param {string[]} targetTitles
  * @param {number} [wantPart]
+ * @param {string[] | null} [ownTitles]
  * @returns {boolean}
  */
-export function releaseNamesCourNativePart (releaseTitle, targetTitles, wantPart) {
+export function releaseNamesCourNativePart (releaseTitle, targetTitles, wantPart, ownTitles = null) {
   if (!(Number(wantPart) > 1)) return false
   const cleaned = stripTrailingMatchNoise(stripReleaseNoise(releaseTitle))
   if (!cleaned) return false
@@ -6524,12 +6530,14 @@ export function releaseNamesCourNativePart (releaseTitle, targetTitles, wantPart
     if (!tKey || tKey.length < 10) continue
     // Exact body (Awajishima) or the release stacks the distinctive arc name next to a
     // franchise gloss — Tangmen's `[Chongfan Haotian][Soul Land]` cleans to both.
-    const exact = bodiesMatchExactly(cleaned, t)
+    const exact = bodiesMatchExactly(cleaned, t) || bodiesMatchExactly(stripReleaseNoise(releaseTitle), t)
     const stacked = !exact && releaseFold.includes(tKey)
     if (!exact && !stacked) continue
     let sharedBare = false
-    for (const u of targetTitles || []) {
-      if (!(Number(partSplitNumber(u)) > 1)) continue
+    // The entry's own names, not the `Part 4` variants generated from its part number.
+    for (const u of ownTitles?.length ? ownTitles : targetTitles || []) {
+      // A cour closes the name (`Dr. STONE NEW WORLD Part 2`); a part opening its own subtitle is a story part (`JoJo Part 4: Diamond is Unbreakable`).
+      if (!(Number(partSplitNumber(u)) > 1) || !/\b(?:part|cour)\s*\d+\s*$/i.test(String(u).trim())) continue
       const bare = foldAlnum(stripSeasonWords(u).body || u)
       if (bare && bare === tKey) {
         sharedBare = true
@@ -6617,7 +6625,7 @@ export function releaseMatchesTargetTitles (releaseTitle, targetTitles, opts = {
   const wantSeason = Number(opts.seasonHint)
   const wantPart = Number(opts.partHint)
   const releaseSeason = releaseSeasonFromTitle(releaseTitle)
-  const releasePart = partSplitNumber(releaseTitle)
+  const releasePart = statedPartNumber(releaseTitle)
   // A sequel contains its parent's every token, so containment alone cannot separate
   // "Steins;Gate" from "Steins;Gate 0", or S.A.C. from S.A.C. 2nd GIG. The season and
   // part gates below only catch sequels that carry an S{n}/Part tag; these don't.
@@ -6803,7 +6811,7 @@ export function releaseMatchesTargetTitles (releaseTitle, targetTitles, opts = {
         bodiesMatchExactly(stripReleaseNoise(releaseTitle), t) &&
         (opts.wantedEpisodes || []).some((e) => Number(e) === releaseEp)
       // Cour-native synonym — see `releaseNamesCourNativePart`.
-      const courNative = releaseNamesCourNativePart(releaseTitle, targetTitles, wantPart)
+      const courNative = releaseNamesCourNativePart(releaseTitle, targetTitles, wantPart, opts.ownTitles)
       if (!hasSeasonTag && !spanCoversWanted && !continuousHit && !courNative) return false
     }
     return true

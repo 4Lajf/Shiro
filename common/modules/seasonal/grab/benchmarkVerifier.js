@@ -51,9 +51,9 @@ function bindNativeIdentity (originalTarget, resolvedTarget = originalTarget) {
   return target
 }
 
-export const BENCHMARK_VERIFIER_VERSION = 'strict-title-v48'
+export const BENCHMARK_VERIFIER_VERSION = 'strict-title-v49'
 /** Proof derived from the immutable `info` dictionary and its actual file list. */
-export const BENCHMARK_FILE_VERIFIER_VERSION = 'strict-file-v55'
+export const BENCHMARK_FILE_VERIFIER_VERSION = 'strict-file-v56'
 /**
  * The benchmark target builder (`buildTarget` in the probe, its replay in the report) whose
  * snapshots this verifier reads. A snapshot from another builder carries other evidence
@@ -1183,6 +1183,17 @@ function isStandaloneTarget (target) {
   // no ani.zip episode after it: a series of unknown length (`Sazae-san`) is no single work.
   return format === 'MOVIE' || episodes === 1 || (latest === 1 && !(episodes > 1) && !target?.followingAirDate &&
     !target?.airing && !['TV', 'TV_SHORT'].includes(format))
+}
+
+/**
+ * A one-episode work named by a literal title of its own that no related work's title shares (`Lupin III: From Russia with
+ * Love`): an unnumbered line naming it is that work, whatever number ani.zip files it under.
+ * @param {any} evidence
+ * @param {any} target
+ */
+function ownWorkNamed (evidence, target) {
+  return evidence?.kind === 'literal_alias' && Number(target?.episodes) === 1 && Number(target?.nextEpisode) === 1 && targetPart(target) <= 1 &&
+    !(target?.relatedTitles || []).some((relation) => (relation.titles || []).some((title) => canonicalAlias(title).base === canonicalAlias(evidence.alias).base))
 }
 
 export function seasonalTargetIsExtra (target) {
@@ -2677,6 +2688,9 @@ export function verifyBenchmarkCandidate (candidate, target, opts = {}) {
       formatted: FORMAT_WORD.test(title.replace(/_/g, ' ')),
       formatMarked: targetIsExtra(target) && OWN_FORMAT_WORD[String(target?.format || '').toUpperCase()]?.test(title.replace(/_/g, ' ')),
       tvMarked,
+      // A film target's line naming a film (`Strike Witches Movie`): no series, OVA or special of the name is it.
+      movieMarked: String(target?.format || '').toUpperCase() === 'MOVIE' && /\b(?:movies?|gekijou?ban)\b/i.test(title.replace(/_/g, ' ').split(EPISODE_MARKER)[0]) &&
+        !/\bTV\b/i.test(title.replace(/_/g, ' ').split(EPISODE_MARKER)[0]),
       // A work that premiered after the torrent was published cannot be what it holds; a single release published while
       // the target's episode aired holds no same-name work then off the air (its name: its source sets that window).
       publishedAt: published,
@@ -2890,7 +2904,7 @@ export function verifyBenchmarkCandidate (candidate, target, opts = {}) {
     // A segment or half of episode N states N: never the target's other keys, nor nothing.
     if (allowed.has(segmentEpisode(title))) uncertainties.push('unproven_stated_numbering')
     else conflicts.push('wrong_episode')
-  } else if ((!targetStandalone || Number(target?.nextEpisode) > 1) && !pack) {
+  } else if ((!targetStandalone || Number(target?.nextEpisode) > 1) && !pack && !ownWorkNamed(evidence, target)) {
     // An unnumbered release is a standalone work's only episode, never its second one.
     episodeEvidence = 'missing_explicit_episode'
   } else if (pack) {

@@ -728,6 +728,21 @@ function headWithOwnYear (line, headline, target) {
 }
 
 /**
+ * `Mushishi S2` for the entry TVDB counts as season 2: the headline is a direct serial prequel's own name, and the season it
+ * states is this entry's.
+ * @param {string} headline the parsed title, its season appended (`Mushishi S2`)
+ * @param {any} target
+ */
+function prequelNamedSeason (headline, target) {
+  const want = Number(target?.seasonHint)
+  const m = /^(.*\S)\s+S(\d{1,2})$/i.exec(String(headline || '').trim())
+  if (!(want > 1) || !m || Number(m[2]) !== want) return false
+  const head = foldAlnum(m[1])
+  return head.length >= 4 && (target?.relatedTitles || []).some((relation) => relation?.relationType === 'PREQUEL' &&
+    ['TV', 'TV_SHORT', 'ONA'].includes(String(relation.format || '').toUpperCase()) && (relation.titles || []).some((title) => foldAlnum(title) === head))
+}
+
+/**
  * A shared franchise-head alias is appropriate for searching, not for unattended ownership.
  * If a related AniList entry explicitly has the same literal title, a release naming only that
  * title is indeterminate: it might be the target or the related entry. Accept it only when the
@@ -754,6 +769,9 @@ function releaseOnlyNamesSharedRelatedAlias (releaseTitle, target, episode = nul
         !ownerNumberingRunsOn(target, relation, episode)) continue
     if (statesOwnYear && Number(relation?.year) > 0 && Number(relation.year) !== ownYear) continue
     if (premieredAfter(relation, publishedAt) || (onAir && ownerOffAirAt(relation, Number(publishedAt)))) continue
+    // A line stating the target's own later season (`Solo Leveling S02E05`) names no relation none of whose titles states it.
+    if (statedSeason > 1 && statedSeason === Number(target?.seasonHint) &&
+        !(relation?.titles || []).some((title) => stripSeasonWords(title).season === statedSeason)) continue
     for (const title of Array.isArray(relation?.titles) ? relation.titles : []) {
       const key = foldAlnum(title)
       if (key.length >= 6) relationKeys.add(key)
@@ -824,13 +842,31 @@ function releaseHasUnownedTitleSuffix (releaseTitle, target) {
     /\s[-–—]\s+\d{1,3}\s*[-–—~〜～]\s*\d{1,3}(?=$|[\s[(])/g, ' '
   ))).body.replace(/^the\s+/i, ''))
   const ownedSuffixTitles = new Set([...literalTitles, ...titles].map(suffixKey).filter(Boolean))
+  // The qualifier up to the episode is the target's own subtitle (`Hanyou no Yashahime - Sengoku Otogizoushi - 02`), the two
+  // halves in either order (`Tensura Nikki - Tensei Shitara Slime Datta Ken`), or cut short inside its last word (`Kusogee
+  // Hunter, Kamige ni Idoman to Su`): a cut at a word's end could be a shorter sibling's whole name.
+  const words = (text) => (stripReleaseNoise(text).normalize('NFKD').toLowerCase().match(/[a-z0-9]+/g) || [])
+    .map((word) => word.replace(/([aeiou])\1+/g, '$1').replace(/ou/g, 'o'))
+  const ownWords = literalTitles.map(words)
+  const ownQualifier = (head, tail) => {
+    const name = tail.split(/\s[-–—]\s*\d|\s*\bS\d{1,2}E\d|\s+(?:Episode|Ep\.?)\s*\d|\s*[[({]/i)[0].trim()
+    if (!name) return false
+    if ([`${head}: ${name}`, `${name}: ${head}`].some((title) => ownedSuffixTitles.has(suffixKey(title)))) return true
+    const cut = words(`${head} ${name}`).join('')
+    return /\p{L}$/u.test(name) && cut.length >= 12 && ownWords.some((own) => {
+      const whole = own.join('')
+      if (whole === cut) return true
+      let at = 0
+      return whole.startsWith(cut) && own.every((word) => (at += word.length) !== cut.length)
+    })
+  }
   for (const segment of [releaseTitle, ...releaseAliasSegments(releaseTitle)]) {
     if (segment.includes('|')) continue
     const qualified = /^(.+?)\s*(?::|\s[-–—]\s)\s*(.+)$/.exec(segment)
     if (!qualified || /\bS\d+E\d+|\bEP?\d+|\d\s*$/i.test(qualified[1]) ||
         /^\s*(?:\d|(?:S\d+)?E(?:P(?:isode)?)?\s*\d|(?:Episode|Season)\b)/i.test(qualified[2])) continue
     if (!ownedSuffixTitles.has(suffixKey(qualified[1])) || ownedSuffixTitles.has(suffixKey(segment)) ||
-        ownedSuffixTitles.has(suffixKey(qualified[2]))) continue
+        ownedSuffixTitles.has(suffixKey(qualified[2])) || ownQualifier(qualified[1], qualified[2])) continue
     const tail = stripSeasonWords(stripReleaseNoise(qualified[2])).body.trim()
     // A named continuation before episode numbering is work identity, not a
     // subtitle of episode 01. Known bilingual aliases and pure season/technical
@@ -973,6 +1009,7 @@ async function resolveReleaseToTargetUncached (parsed, target, opts = {}) {
     // waiver needs to tell a prior cour's own numbering apart from this cour's absolute,
     // and both sit in the same list.
     seasonalEpisode: Number(target.nextEpisode) || undefined,
+    ownTitles: target.rawSearchTitles,
     // Read off the fullest text available. The title gate that needs it runs against
     // `rawTitle`, which anitomy has already stripped of the "- 01 ~ 12" run the batch
     // declares, so deriving it there would always come back empty.
@@ -1157,6 +1194,7 @@ async function resolveReleaseToTargetUncached (parsed, target, opts = {}) {
   // beside the target's own start year (`Kino no Tabi (2017)`): the year names this version of the head, unless another work
   // of that head related to it or answering to its names premiered that year too.
   if (!titleOk && !seadex) titleOk = headWithOwnYear(fileName || rawTitle, rawTitle, target)
+  if (!titleOk && !seadex) titleOk = prequelNamedSeason(rawTitle, target)
 
   // Classic short anthologies list every film in parentheses; bare title match refuses
   // short names inside that long line, so recover when the inventory names this entry.
@@ -1915,7 +1953,7 @@ async function resolveReleaseToTargetUncached (parsed, target, opts = {}) {
         coversSeasonRestart &&
         !coversAbs &&
         !packHoldsInstallment &&
-        !releaseNamesCourNativePart(fileName || rawTitle, titles, wantPart) &&
+        !releaseNamesCourNativePart(fileName || rawTitle, titles, wantPart, target.rawSearchTitles) &&
         !seasonStandsInForPart
       ) {
         return { ok: false, reason: 'wrong_episode' }
