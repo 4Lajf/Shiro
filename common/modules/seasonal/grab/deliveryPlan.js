@@ -215,9 +215,7 @@ function runtimeProofCalendar (target) {
   // Season 0: a key TVDB files as a special, whose AniList number TVDB gives a later key.
   const season = runtimeProofNumber(scene?.season, 0)
   const episode = runtimeProofNumber(scene?.episode, 1)
-  // An entry counting an episode 0 carries no TVDB number, only the shift.
-  if (scene?.shift === 'zero') out.sceneNumbering = { season: null, episode: null, sameNumberKey: null, sameNumberSeason: null, sameNumberAirDate: null, shift: 'zero' }
-  else if (Number.isInteger(season) && season <= 100 && Number.isInteger(episode) && episode <= 100000) {
+  if (Number.isInteger(season) && season <= 100 && Number.isInteger(episode) && episode <= 100000) {
     const key = runtimeProofNumber(scene?.sameNumberKey, 1)
     const sameSeason = runtimeProofNumber(scene?.sameNumberSeason, 1)
     out.sceneNumbering = { season, episode,

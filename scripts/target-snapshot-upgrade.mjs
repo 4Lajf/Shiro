@@ -51,6 +51,10 @@
 //   the frozen mapping (`targetCalendarFacts`).
 // - v36 dates each relation by its start date when the month is known (`premiered`, YYYYMMDD with day 00 when unknown),
 //   from the frozen media's relation nodes.
+// - v37 reads the frozen mapping keyed as AniList numbers the entry (`aniListKeyedMappings`: a prologue special AniList
+//   counts is its episode 1, every regular key one up), for every fact above, and re-reads `mappedEpisode`
+//   (`ownMappedEpisode`: TVDB's number one behind AniList's where AniList counts a prologue TVDB files as a special);
+//   for a keyed entry also `anidbEid`, the ani.zip absolutes and the calendar facts.
 // - `allowedEpisodes` follows from the episode facts above.
 //
 // Everything else the verifier and picker read (titles, relations, season and part hints, the
@@ -66,10 +70,10 @@ const builderNumber = (version) => Number(/^audit-target-v(\d+)$/.exec(String(ve
 
 /**
  * @param {any} snapshot a probe's `targetSnapshot`
- * @param {{ builderVersion: string, aliasOwnership: Map<string, any[]> | null, aliasOwnersFor: Function, ownEpisodeRenumbering: Function, allowedSearchEpisodes: Function, targetCalendarFacts?: Function, mappedEpisodeFromMappings?: Function, absoluteFromMappings?: Function, ownMappedEpisode?: Function }} deps
+ * @param {{ builderVersion: string, aliasOwnership: Map<string, any[]> | null, aliasOwnersFor: Function, ownEpisodeRenumbering: Function, allowedSearchEpisodes: Function, targetCalendarFacts?: Function, mappedEpisodeFromMappings?: Function, absoluteFromMappings?: Function, ownMappedEpisode?: Function, aniListKeyedMappings?: Function }} deps
  * @returns {{ target: any, upgradedFrom: string | null }}
  */
-export function upgradeTargetSnapshot (snapshot, { builderVersion, aliasOwnership, aliasOwnersFor, ownEpisodeRenumbering, allowedSearchEpisodes, targetCalendarFacts = null, mappedEpisodeFromMappings = null, absoluteFromMappings = null, ownMappedEpisode = null }) {
+export function upgradeTargetSnapshot (snapshot, { builderVersion, aliasOwnership, aliasOwnersFor, ownEpisodeRenumbering, allowedSearchEpisodes, targetCalendarFacts = null, mappedEpisodeFromMappings = null, absoluteFromMappings = null, ownMappedEpisode = null, aniListKeyedMappings = null }) {
   if (!snapshot || typeof snapshot !== 'object') throw new Error('target_snapshot_builder_version_mismatch')
   if (snapshot.builderVersion === builderVersion) return { target: structuredClone(snapshot), upgradedFrom: null }
   const from = builderNumber(snapshot.builderVersion)
@@ -80,11 +84,14 @@ export function upgradeTargetSnapshot (snapshot, { builderVersion, aliasOwnershi
   if (!(aliasOwnership instanceof Map)) throw new Error('target_snapshot_upgrade_ledger_missing')
   const target = structuredClone(snapshot)
   const episode = Number(target.nextEpisode)
+  const raw = snapshot.targetEvidence?.aniZipMapping ?? null
+  if (to >= 37 && raw && typeof aniListKeyedMappings !== 'function') throw new Error('target_snapshot_upgrade_mapping_missing')
+  const keyedMapping = to >= 37 && raw ? aniListKeyedMappings(media, raw) : raw
   target.absoluteEpisode = ownEpisodeRenumbering(target.absoluteEpisode, episode, media)
   target.mappedEpisode = ownEpisodeRenumbering(target.mappedEpisode, episode, media)
   target.absoluteEpisodePrior = episode > 1 ? ownEpisodeRenumbering(target.absoluteEpisodePrior, episode - 1, media) : null
   if (from < 25 && ['TV', 'TV_SHORT'].includes(String(media.format || '').toUpperCase())) {
-    const row = (key) => snapshot.targetEvidence?.aniZipMapping?.episodes?.[key]
+    const row = (key) => keyedMapping?.episodes?.[key]
     const mapped = (key, field) => ownEpisodeRenumbering(Number(row(key)?.[field]) || null, key, media)
     target.absoluteEpisode ??= mapped(episode, 'absoluteEpisodeNumber')
     target.mappedEpisode ??= mapped(episode, 'episodeNumber')
@@ -94,7 +101,7 @@ export function upgradeTargetSnapshot (snapshot, { builderVersion, aliasOwnershi
   target.aliasOwners = aliasOwnersFor(target.anilistId, target.rawSearchTitles || target.titles || [], aliasOwnership)
   if (to >= 21 && from < 31) {
     if (typeof targetCalendarFacts !== 'function') throw new Error('target_snapshot_upgrade_calendar_missing')
-    const calendar = targetCalendarFacts(media, snapshot.targetEvidence?.aniZipMapping ?? null, episode)
+    const calendar = targetCalendarFacts(media, keyedMapping, episode)
     target.episodeAirDate = calendar.episodeAirDate ?? null
     if (to >= 22) target.followingAirDate = calendar.followingAirDate ?? null
     target.startAirDate = calendar.startAirDate ?? null
@@ -103,24 +110,33 @@ export function upgradeTargetSnapshot (snapshot, { builderVersion, aliasOwnershi
     if (to >= 28) target.mappedSeason = calendar.mappedSeason ?? null
     if (to >= 29) {
       if (typeof mappedEpisodeFromMappings !== 'function') throw new Error('target_snapshot_upgrade_mapping_missing')
-      if (target.mappedEpisode != null && mappedEpisodeFromMappings(snapshot.targetEvidence?.aniZipMapping ?? null, episode) == null) target.mappedEpisode = null
+      if (target.mappedEpisode != null && mappedEpisodeFromMappings(keyedMapping, episode) == null) target.mappedEpisode = null
     }
     if (to >= 30) {
       if (typeof absoluteFromMappings !== 'function') throw new Error('target_snapshot_upgrade_mapping_missing')
-      const mapping = snapshot.targetEvidence?.aniZipMapping ?? null
+      const mapping = keyedMapping
       const stated = (key) => Number(mapping?.episodes?.[key]?.absoluteEpisodeNumber) || null
       for (const [field, key] of [['absoluteEpisode', episode], ['absoluteEpisodePrior', episode - 1]]) {
         if (target[field] != null && target[field] === stated(key) && absoluteFromMappings(mapping, key) == null) target[field] = null
       }
     }
   }
-  if (to >= 32 && from < 32 && snapshot.targetEvidence?.aniZipMapping) {
+  if (to >= 32 && from < 37 && keyedMapping) {
     if (typeof ownMappedEpisode !== 'function') throw new Error('target_snapshot_upgrade_mapping_missing')
-    target.mappedEpisode = ownMappedEpisode(snapshot.targetEvidence.aniZipMapping, episode, media)
+    target.mappedEpisode = ownMappedEpisode(keyedMapping, episode, media)
   }
   if (to >= 35 && from < 35) {
     if (typeof targetCalendarFacts !== 'function') throw new Error('target_snapshot_upgrade_calendar_missing')
-    target.weeklyRelease = targetCalendarFacts(media, snapshot.targetEvidence?.aniZipMapping ?? null, episode).weeklyRelease ?? null
+    target.weeklyRelease = targetCalendarFacts(media, keyedMapping, episode).weeklyRelease ?? null
+  }
+  if (to >= 37 && from < 37 && keyedMapping !== raw) {
+    if (typeof targetCalendarFacts !== 'function' || typeof absoluteFromMappings !== 'function') throw new Error('target_snapshot_upgrade_mapping_missing')
+    const row = keyedMapping.episodes?.[episode]
+    target.anidbEid = Number.isFinite(Number(row?.anidbEid ?? row?.anidb_eid)) && (row?.anidbEid ?? row?.anidb_eid) != null ? Number(row.anidbEid ?? row.anidb_eid) : null
+    target.absoluteEpisode = ownEpisodeRenumbering(absoluteFromMappings(keyedMapping, episode), episode, media)
+    target.absoluteEpisodePrior = episode > 1 ? ownEpisodeRenumbering(absoluteFromMappings(keyedMapping, episode - 1), episode - 1, media) : null
+    const calendar = targetCalendarFacts(media, keyedMapping, episode)
+    for (const field of ['episodeAirDate', 'followingAirDate', 'startAirDate', 'mappedSeason', 'sceneNumbering', 'episodeTitles', 'weeklyRelease']) target[field] = calendar[field] ?? null
   }
   if (to >= 36 && from < 36 && Array.isArray(target.relatedTitles)) {
     const nodes = new Map((media.relations?.edges || []).map((edge) => [Number(edge?.node?.id), edge?.node]))

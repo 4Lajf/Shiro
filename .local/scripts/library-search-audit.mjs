@@ -364,7 +364,7 @@ const STRICT_CATALOG_STRESS_WORKLOAD = Object.freeze({
 })
 // Equal to benchmarkVerifier's BENCHMARK_TARGET_BUILDER_VERSION (asserted by the selftest);
 // replay tools refuse a targetSnapshot built under another version.
-const TARGET_BUILDER_VERSION = 'audit-target-v36'
+const TARGET_BUILDER_VERSION = 'audit-target-v37'
 // Relation node type is required to distinguish anime siblings from source material.
 // A benchmark must never quietly reuse an export that predates that fact.
 const LIBRARY_SCHEMA_VERSION = 'audit-library-v4-certified-mal-universe'
@@ -3358,6 +3358,8 @@ function buildTarget (entry, mappings, episode, {
   rankingNow = strictRuntimeClock.rankingNow,
   airingTimeZone = strictRuntimeClock.airingTimeZone
 } = {}) {
+  // Keyed as AniList numbers the entry, as the app's queue keys them: a counted prologue special is its episode 1.
+  mappings = EPISODE_MAPPING.aniListKeyedMappings(entry, mappings)
   const mappingTitles = titlesFromAniMappings(mappings)
   const { searchPriority, matchTitles } = collectTitleSources(entry, {}, {
     mappingTitles,
@@ -4671,7 +4673,7 @@ async function probeEntryStrictAutograb (entry, {
     ? { mappings: null, evidence: null }
     : await fetchAniMappings(entry.id)
   const mappings = mappingFetch.mappings
-  const extrasParent = !dry && !resolveSeasonHint(entry, mappings, episode)
+  const extrasParent = !dry && !resolveSeasonHint(entry, EPISODE_MAPPING.aniListKeyedMappings(entry, mappings), episode)
     ? extrasParentMedia(entry)
     : null
   const parentMappingFetch = extrasParent?.id

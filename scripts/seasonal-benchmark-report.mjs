@@ -49,9 +49,10 @@ import { shouldSearchUntagged } from '../common/modules/seasonal/grab/showAliase
 import {
   absoluteFromMappings,
   allowedSearchEpisodes,
+  aniListKeyedMappings,
   extrasParentMedia,
-  mappedEpisodeFromMappings,
   ownEpisodeRenumbering,
+  ownMappedEpisode,
   targetCalendarFacts,
   preferredSearchEpisode,
   priorPartOffset,
@@ -166,7 +167,7 @@ const root = path.resolve(here, '..')
 // has useful diagnostic rows, but it did not execute the production AutoGrab cascade and it
 // cannot substantiate a claim about what the app would actually enqueue.
 const BENCHMARK_SCOPE = 'episode_one_catalog_stress_replay_v1'
-const TARGET_BUILDER_VERSION = 'audit-target-v36'
+const TARGET_BUILDER_VERSION = 'audit-target-v37'
 // v10: alias-ownership evidence (`aliasOwners`); a v9 block with `collidedAliasKeys` fails as
 // target_evidence_version_invalid, not as an owners mismatch. v11: owners of a mixed-script
 // title's Latin projection. v12: serial owner rows carry their numbering `reach` / `chain`.
@@ -4143,18 +4144,21 @@ function replayTargetEvidence (target, libraryEntry = null, {
     add('malformed', 'target_evidence_episode_invalid')
     return { kinds, issues }
   }
-  const mappings = evidence.aniZipMapping == null ? null : evidence.aniZipMapping
+  const rawMappings = evidence.aniZipMapping == null ? null : evidence.aniZipMapping
+  // Keyed as AniList numbers the entry, as the builders key them (`aniListKeyedMappings`); the receipt and hash read the
+  // mapping as fetched.
+  const mappings = aniListKeyedMappings(media, rawMappings)
   const expectedAliasOwners = aliasOwnersFor(media.id, rawSearchTitlesFromEvidence(media, mappings), aliasOwnership)
   if (!sameJson(evidence.aliasOwners, expectedAliasOwners)) {
     add('identity', 'target_evidence_alias_owners_mismatch')
   }
   const parentMappings = evidence.parentAniZipMapping == null ? null : evidence.parentAniZipMapping
-  if ((mappings != null && (typeof mappings !== 'object' || Array.isArray(mappings))) ||
+  if ((rawMappings != null && (typeof rawMappings !== 'object' || Array.isArray(rawMappings))) ||
       (parentMappings != null && (typeof parentMappings !== 'object' || Array.isArray(parentMappings)))) {
     add('malformed', 'ani_zip_evidence_malformed')
     return { kinds, issues }
   }
-  for (const issue of aniZipTargetMappingFetchIssues(evidence.aniZipMappingFetch, mappings, media.id)) {
+  for (const issue of aniZipTargetMappingFetchIssues(evidence.aniZipMappingFetch, rawMappings, media.id)) {
     add('malformed', issue)
   }
   if (!Object.prototype.hasOwnProperty.call(evidence, 'parentAniZipMappingFetch')) {
@@ -4283,7 +4287,7 @@ function replayTargetEvidence (target, libraryEntry = null, {
       nextEpisode: episode,
       latestAired: media.episodes || episode,
       progress: media.progress || 0,
-      mappedEpisode: ownEpisodeRenumbering(mappedEpisodeFromMappings(mappings, episode), episode, media),
+      mappedEpisode: ownMappedEpisode(mappings, episode, media),
       absoluteEpisode,
       absoluteEpisodePrior: episode > 1 ? ownEpisodeRenumbering(absoluteFromMappings(mappings, episode - 1), episode - 1, media) : null,
       tvSlotEpisode: resolveTvSlotEpisodeForTarget({
@@ -4311,7 +4315,7 @@ function replayTargetEvidence (target, libraryEntry = null, {
       resolution: '1080',
       nativeTitles: nativeTitlesFor(media, mappings),
       relatedTitles: relatedTitleSnapshotFromEvidence(media),
-      mappingSha256: mappings ? sha256(JSON.stringify(mappings)) : null,
+      mappingSha256: rawMappings ? sha256(JSON.stringify(rawMappings)) : null,
       parentMappingSha256: parentMappings ? sha256(JSON.stringify(parentMappings)) : null
     }
     expected.allowedEpisodes = allowedSearchEpisodes(expected)

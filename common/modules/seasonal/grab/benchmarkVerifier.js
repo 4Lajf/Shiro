@@ -51,9 +51,9 @@ function bindNativeIdentity (originalTarget, resolvedTarget = originalTarget) {
   return target
 }
 
-export const BENCHMARK_VERIFIER_VERSION = 'strict-title-v46'
+export const BENCHMARK_VERIFIER_VERSION = 'strict-title-v47'
 /** Proof derived from the immutable `info` dictionary and its actual file list. */
-export const BENCHMARK_FILE_VERIFIER_VERSION = 'strict-file-v53'
+export const BENCHMARK_FILE_VERIFIER_VERSION = 'strict-file-v54'
 /**
  * The benchmark target builder (`buildTarget` in the probe, its replay in the report) whose
  * snapshots this verifier reads. A snapshot from another builder carries other evidence
@@ -61,7 +61,7 @@ export const BENCHMARK_FILE_VERIFIER_VERSION = 'strict-file-v53'
  * `ownEpisodeRenumbering`, owner rows without their numbering `reach` / `chain`), so
  * measurement replays refuse it instead of verifying against it.
  */
-export const BENCHMARK_TARGET_BUILDER_VERSION = 'audit-target-v36'
+export const BENCHMARK_TARGET_BUILDER_VERSION = 'audit-target-v37'
 /** Raw `.torrent` evidence is retained so reports can re-derive the saved file manifest. */
 export const BENCHMARK_TORRENT_EVIDENCE_VERSION = 'torrent-evidence-v1'
 
@@ -90,6 +90,11 @@ const WORK_KIND = new RegExp(String.raw`\b(?:${KIND_LATIN}|${NOTE_LATIN})\b|${KI
 const WORK_KIND_WORD = new RegExp(String.raw`^(?:${KIND_LATIN}|${NOTE_LATIN}|${KIND_CJK})$`, 'iu')
 const NOTE_WORD = new RegExp(String.raw`^(?:${NOTE_LATIN}|mini|chibi|petit|puchi)$`, 'i')
 const OWN_WORK_KIND = { MOVIE: /^(?:movies?|films?|gekijou?ban)$/i, ONA: /^ona$/i }
+// A bonus cut named after an episode's number (`Episode 2 EXTRA SCENE`, `- 05 (TV Size OP)`, `05 - Staff Talk`): a scene,
+// talk, song, drama or footage, a broadcast's telop-free, TV-size or full-length cut, an eyecatch or end card. Words
+// ordinary names and titles carry too, so never a work's name, and nothing where the episode's own title spells it.
+const BONUS_LATIN = String.raw`(?:extra|unaired|deleted|bonus|special)[\s-]+(?:scenes?|footage|clips?)|(?:cast|staff|directors?'?|seiyuu?|voice[\s-]+actors?)[\s-]+(?:interviews?|talks?|commentar(?:y|ies))|after[\s-]*talks?|(?:insert|image|character|theme)[\s-]+songs?|(?:non|no)[\s-]*telop(?![\s-]*ver(?:sion)?\b)(?:[\s-]+(?:op|ed|opening|ending)s?)?|telop[\s-]*(?:free|less)(?![\s-]*ver(?:sion)?\b)|tv[\s-]*size(?:[\s-]+(?:op|ed|opening|ending))?|(?:(?:op|ed|opening|ending)[\s-]+)?full[\s-]*ver(?:sion)?|eye[\s-]*catch(?:es)?|end[\s-]*cards?|(?:picture|audio)[\s-]+dramas?|promotion(?:al)?[\s-]+videos?|web[\s-]+cms?|(?:next[\s-]+time|episode|early)[\s-]+previews?|lyric[\s-]+videos?|line[\s-]*art|storyboard[\s-]+comparisons?|opening[\s-]+credits|karaoke[\s-]+(?:op|ed)|chibi[\s-]+theat(?:er|re)|mini[\s-]+anime|(?:opening|ending)[\s-]+themes?[\s-]+(?:songs?|movies?|animations?)|yokoku|digest|animatics?|storyboards?|behind[\s-]+the[\s-]+scenes|songs?|talks?|dramas?|footage`
+const BONUS_KIND = new RegExp(String.raw`\b(?:${BONUS_LATIN})\b`, 'gi')
 // What marks an extra's file as something beside its episode: a note (`(Making)`, `[Interview]`, `- Radio`), credits or
 // a promotional cut. Format words (`OVA`, `Special`, `Recap`) may label the extra itself; ownership judges those.
 const EXTRA_NOTE_WORD = new RegExp(String.raw`^(?:${CREDIT_LATIN}|${NOTE_LATIN}|(?:nc)?(?:op|ed)\d{1,2}|ncop|nced|pv\d{0,2}|cm\d{1,2}|creditless|textless|trailers?|previews?|teasers?|omake|映像特典|特典|未放送|おまけ)$`, 'iu')
@@ -109,7 +114,8 @@ const EPISODE_MARKER = /\s[-–—~]\s*(?:\d|(?=(?:sp\d{1,2}|specials?|ova|oad)\
  *   extra sharing the number, or the group's note on this episode. Inside an episode title
  *   (`S01E07 Special Training`, `- 453 - A Preview Screening`) it names nothing.
  *
- * With `extraNotes` (an extra's file) only the notes beside an episode count (`EXTRA_NOTE_WORD`).
+ * With `extraNotes` (an extra's file) only the notes beside an episode count (`EXTRA_NOTE_WORD`). After the episode, a bonus
+ * cut's name (`BONUS_LATIN`) marks the extra as a credit does; no word the episode's own title spells marks anything.
  *
  * @returns {'named' | 'alone' | null}
  */
@@ -131,9 +137,12 @@ function unownedWorkKind (line, target, extraNotes = false) {
   // Right before an episode label (`Show 2 - Special Episode 1`, `Show - OVA Ep01`) the word names the work the
   // episode is of, an own name's word too.
   const labels = (m) => /^\s*(?:ep(?:isode)?\.?\s*[-–—]?\s*\d|#\s*\d)/i.test(masked.slice(m.index + m[0].length))
-  const kinds = [...masked.matchAll(WORK_KIND)].filter(m => (!extraNotes || EXTRA_NOTE_WORD.test(m[0])) && !own?.test(m[0]) && !listed(masked.slice(0, m.index)) &&
-    !(ownWord(m[0]) && !(marker && m.index >= marker.index) && !labels(m)) && !(m.index < lead && NOTE_WORD.test(m[0])))
-  if (kinds.some((m) => !marker || m.index < marker.index || labels(m))) return 'named'
+  // The episode's own title (ani.zip `episodeTitles`) holding the words: its title, no mark.
+  const titled = (m) => !!marker && m.index >= marker.index && (target?.episodeTitles?.own || []).some((title) => title.includes(foldAlnum(m[0])))
+  const bonus = extraNotes || !marker ? [] : [...masked.matchAll(BONUS_KIND)].filter((m) => m.index > marker.index && !listed(masked.slice(0, m.index)))
+  const kinds = [...masked.matchAll(WORK_KIND), ...bonus].filter(m => (!extraNotes || EXTRA_NOTE_WORD.test(m[0])) && !own?.test(m[0]) && !listed(masked.slice(0, m.index)) &&
+    !(ownWord(m[0]) && !(marker && m.index >= marker.index) && !labels(m)) && !(m.index < lead && NOTE_WORD.test(m[0])) && !titled(m))
+  if (kinds.some((m) => !bonus.includes(m) && (!marker || m.index < marker.index || labels(m)))) return 'named'
   const words = (text) => text.split(/[\s\-–—~:,.]+/).filter(Boolean)
   const tag = (word) => !word || /^\d+$/.test(word) || TECHNICAL_BRACKET_TOKEN.test(word) || EDITION_BRACKET_TOKEN.test(word) || WORK_KIND_WORD.test(word)
   // A bracket after the episode is a note the word may be all of; outside one, only the words right
@@ -143,7 +152,7 @@ function unownedWorkKind (line, target, extraNotes = false) {
     if (/[[(][^\])]*$/.test(masked.slice(0, m.index))) return true
     const after = words(masked.slice(m.index + m[0].length).replace(/[[(][^]*$/, ''))
     return tag(words(masked.slice(marker.index + marker[0].length, m.index).replace(/^[^]*[\])]/, '')).at(-1)) &&
-      (NOTE_WORD.test(m[0]) ? after.every(tag) && !/\s[-–—]\s+$/.test(masked.slice(0, m.index)) : tag(after[0]))
+      (NOTE_WORD.test(m[0]) && !bonus.includes(m) ? after.every(tag) && !/\s[-–—]\s+$/.test(masked.slice(0, m.index)) : tag(after[0]))
   }) ? 'alone' : null
 }
 
@@ -1517,6 +1526,26 @@ function namesOwnKind (line, target) {
   const marker = OWN_KIND_MARKER[String(target?.format || '').toUpperCase()]
   return !!marker && marker.test(String(line || '').replace(/_/g, ' '))
 }
+/**
+ * Plain numbered episodes a torrent holds beside an extra's selected files under a name of the extra's own that no
+ * related work of the extra answers to (`Himegoto/Himegoto - 01` beside `Himegoto OVA/`, for the unrelated 2001 OVA the
+ * name also belongs to): the pack holds another work of that name, and its extras folder is that work's, whatever kind
+ * word the folder carries.
+ */
+function unrelatedPackSeries (target, files, selected) {
+  if (!targetIsExtra(target)) return false
+  const base = (title) => canonicalAlias(title).base
+  const own = new Set(allTargetTitles(target).map(base).filter(Boolean))
+  const related = new Set((target?.relatedTitles || []).flatMap((relation) => relation?.titles || []).map(base))
+  return files.some((file, index) => {
+    const name = String(file?.path || '').split('/').at(-1)
+    if (selected.includes(index) || !isDeliveryVideoPath(name) || pathNamesOwnExtraKind(file.path, target) || extraMarkedPath(name, target) ||
+      !episodesFromFileName(name, { target }).some((episode) => episode > 0)) return false
+    const work = base(releaseIdentityHeadline(name))
+    return own.has(work) && !related.has(work)
+  })
+}
+
 /** The kinds of work a text's format words name (`Show Movie Specials`: a film and specials). */
 const formatKinds = (text) => new Set([...String(text || '').replace(/_/g, ' ')
   .matchAll(/\b(movies?|films?|gekijou?ban|ova|oad|oav|ona|specials?)(?:\b|(?=\d{1,2}\b))/gi)]
@@ -2067,14 +2096,14 @@ export function packNumberingOffsets (target, paths, path) {
   const format = String(target?.format || '').toUpperCase()
   const wanted = Number(target?.nextEpisode)
   if (targetIsExtra(target) || format === 'MOVIE' || !(wanted > 0)) return null
-  const { numbers, alt } = folderNumbers(target, paths, path)
+  const { numbers, alt, zero } = folderNumbers(target, paths, path)
   if (numbers.length < 2) return null
   const mapped = Number(target?.mappedEpisode) - wanted
   const base = path.split('/').at(-1)
   const sxe = /(?:^|[^A-Za-z0-9])S(\d{1,2})E\d/i.exec(base)
   if (mapped > 0 && sxe && !(partSplitNumber(base) > 0) &&
       (numbers.some((n) => n > mapped) || !(Number(target?.mappedSeason) > 0) || Number(sxe[1]) === Number(target.mappedSeason))) return [mapped]
-  const offsets = solvePackNumbers(target, numbers, wanted)
+  const offsets = solvePackNumbers(target, numbers, wanted, zero)
   const n = fileNumberOf(target, path)
   const second = alt.get(n)
   if (second == null) return offsets
@@ -2115,17 +2144,33 @@ function runsOnPastOwn (target, first, second) {
   return [end, Number(target?.episodes), ...sequels.map((relation) => end + Number(relation.episodes))].includes(shift) || (opening && second > end)
 }
 
-/** The offsets under which `numbers` are the target's run (`packNumberingOffsets`). */
-function solvePackNumbers (target, numbers, wanted) {
+/**
+ * The offsets under which `numbers` are the target's run (`packNumberingOffsets`). Where AniList counts a prologue TVDB
+ * files as a special (`prologueNumbered`), groups number from that prologue's `00`, one below AniList: a folder
+ * holding a `00` file numbers so, and one that fits both counts is read so too.
+ */
+function solvePackNumbers (target, numbers, wanted, zero = false) {
   const own = Number(target?.episodes) > 0 ? Number(target.episodes) : Infinity
-  const offsets = new Set([0, continuousPriorEpisodes(target),
-    ...[target?.absoluteEpisode, target?.mappedEpisode].map((value) => Number(value) - wanted)].filter((offset) => Number.isInteger(offset) && offset >= 0))
-  const fits = [...offsets].filter((offset) => !numbers.some((n) => n <= offset)).map((offset) => {
+  const prologue = prologueNumbered(target)
+  const offsets = new Set([...(prologue ? [-1] : []), 0, continuousPriorEpisodes(target),
+    ...[target?.absoluteEpisode, target?.mappedEpisode].map((value) => Number(value) - wanted)].filter((offset) => Number.isInteger(offset) && offset >= (prologue ? -1 : 0)))
+  const fits = [...offsets].filter((offset) => !numbers.some((n) => n <= offset) && !(prologue && zero && offset >= 0)).map((offset) => {
     const above = numbers.filter((n) => n > offset + own).length
     const inside = numbers.length - above
     return inside > 0 && (!above || overflowIsOwnRun(target, above, { local: offset === 0, whole: inside === own })) && { offset, exact: !above }
   }).filter(Boolean)
+  if (prologue && fits.some((fit) => fit.exact && fit.offset === -1)) return [-1]
   return (fits.some((fit) => fit.exact) ? fits.filter((fit) => fit.exact) : fits).map((fit) => fit.offset)
+}
+
+/**
+ * Whether the target's AniList count starts with a prologue TVDB files as a special (`prologueNumberedZero`): the
+ * prologue itself (`prologueFirstKey`), or a later key whose TVDB number, one behind, the target carries.
+ */
+function prologueNumbered (target) {
+  const scene = target?.sceneNumbering
+  return prologueFirstKey(target) || (scene?.shift === 'special' && Number(scene.season) >= 1 &&
+    Number(target?.mappedEpisode) === Number(target?.nextEpisode) - 1 && Number(scene.episode) === Number(target.mappedEpisode))
 }
 
 const packGroupCache = new WeakMap()
@@ -2152,6 +2197,8 @@ function folderNumbers (target, paths, path) {
     groups = new Map()
     for (const p of paths.filter(isVideoFilePath)) {
       const n = fileNumberOf(target, p)
+      // A file numbered 0 (a prologue's `00`) says where the folder's count starts.
+      if (n == null && episodesFromFileName(p, { target }).join() === '0') groups.set(packGroup(p), { numbers: [], alt: new Map(), ...groups.get(packGroup(p)), zero: true })
       if (n == null) continue
       const g = groups.get(packGroup(p)) || { numbers: [], alt: new Map() }
       if (!g.numbers.includes(n)) g.numbers.push(n)
@@ -2459,9 +2506,6 @@ export function verifyBenchmarkCandidate (candidate, target, opts = {}) {
   // AniList ID. That exception is safe only when the candidate retains the exact ID used for
   // this target-specific lookup; a bare `seadex: true` flag is not provenance.
   if (candidateIsSeadex && !sourceIdPinned) uncertainties.push('unproven_source_id_binding')
-  // An entry counting an episode 0 numbers one past every release's key (`zeroEpisodeOffset`): no
-  // number a line states is AniList's.
-  if (target?.sceneNumbering?.shift === 'zero') uncertainties.push('unproven_scene_numbering')
 
   // The target's season-continuous number past the sibling's own count is no episode of the sibling
   // (`Show (TV) - 14` for the second season after a 13-episode first named by the first's name).
@@ -3942,10 +3986,12 @@ export function verifyBenchmarkTorrentManifest (candidate, target, manifest, opt
   }
   const filesProven = selectedVideo.length > 0 && selectedVideo.every((file) => file.verification?.verdict === 'verified')
   // An extra delivered in its franchise's pack (`Show [BD]` holding `OVA/Show OVA - 01`): files each naming the extra by
-  // its own kind word or its own title settle the pack line's extra doubt too.
-  const extraNamed = filesProven && targetIsExtra(target) && selectedVideo.every((file) => [file.verification.pathVerification,
-    file.verification.basenameVerification].some((reading) => reading?.verdict === 'verified' && reading.matchedAlias &&
-    (namesOwnKind(reading.title, target) || [target?.title, target?.english].includes(reading.matchedAlias))))
+  // its own kind word or its own title settle the pack line's extra doubt too, unless the pack's own episodes are a
+  // series of the extra's name no related work of the extra's answers to (`unrelatedPackSeries`).
+  const extraNamed = filesProven && targetIsExtra(target) && !unrelatedPackSeries(target, files, selectedFileIndexes) &&
+    selectedVideo.every((file) => [file.verification.pathVerification,
+      file.verification.basenameVerification].some((reading) => reading?.verdict === 'verified' && reading.matchedAlias &&
+      (namesOwnKind(reading.title, target) || [target?.title, target?.english].includes(reading.matchedAlias))))
   const packLine = (uncertainty) => !(filesProven && ['unproven_alias_ownership', 'unproven_unqualified_head'].includes(uncertainty)) &&
     !(extraNamed && uncertainty === 'unproven_extra_identity')
   uncertainties.push(
@@ -4015,7 +4061,7 @@ export function verifyBenchmarkTorrentManifest (candidate, target, manifest, opt
       !weeklyAiringDoubt(target, { lines, episode: named[0], season: seasons[0] ?? null }, publishedAt)) settled = 'airing'
     else if (named.length === 1 && ownSeason && uncertainties.every((uncertainty) => TITLE_SETTLES.test(uncertainty)) &&
       [target?.nextEpisode, target?.absoluteEpisode, target?.mappedEpisode].map(Number).includes(named[0]) &&
-      !(scene && (scene.sameNumberKey != null || ['merge', 'zero'].includes(scene.shift))) && lines.some((line) => namesOwnEpisodeTitle(line, target))) settled = 'title'
+      !(scene && (scene.sameNumberKey != null || scene.shift === 'merge')) && lines.some((line) => namesOwnEpisodeTitle(line, target))) settled = 'title'
   }
   if (settled) verdict = 'verified'
 

@@ -15,7 +15,7 @@ import { shouldSearchUntagged } from './showAliases.js'
 import { judgeModalResults } from './modalJudge.js'
 import { nyaaLog } from './searchLog.js'
 import { effectivePreferredGroup, lastGroupFor } from './groupAffinity.js'
-import { extrasParentMedia, pickEpisodeRules, priorPartOffset, resolveExtrasParentSeasonHint, resolveTvSlotEpisodeForTarget, targetEpisodeFacts } from './episodeMapping.js'
+import { extrasParentMedia, pickEpisodeRules, priorPartOffset, resolveExtrasParentSeasonHint, resolveTvSlotEpisodeForTarget, targetEpisodeFacts, aniListKeyedMappings } from './episodeMapping.js'
 import { cascadeSearch, mergeByHash, DEFAULT_HOST_TIMEOUT_MS } from './cascadeSearch.js'
 import { writable } from 'simple-store-svelte'
 import Debug from 'debug'
@@ -128,7 +128,8 @@ export async function searchNyaaTorrentResults (options) {
 
   let mappings = null
   try {
-    mappings = await getAniMappings(media.id)
+    // Keyed as AniList numbers the entry, as the queue's (`aniListKeyedMappings`).
+    mappings = aniListKeyedMappings(media, await getAniMappings(media.id))
   } catch (e) {
     debug('ani.zip mappings failed', media.id, e)
   }

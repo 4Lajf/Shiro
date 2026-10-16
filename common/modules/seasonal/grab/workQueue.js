@@ -14,7 +14,8 @@ import {
   resolveExtrasParentSeasonHint,
   resolveSeasonHint,
   resolveTvSlotEpisodeForTarget,
-  targetEpisodeFacts
+  targetEpisodeFacts,
+  aniListKeyedMappings
 } from './episodeMapping.js'
 import { oversizeIdentityFromMedia } from './pick.js'
 import { aliasOwnersFor, listAliasOwnershipIndex, premiereStamp } from './aliasOwnership.js'
@@ -163,7 +164,8 @@ export async function buildGrabWorkQueue (opts = {}) {
 
     let mappings = null
     try {
-      mappings = await getAniMappings(media.id)
+      // Keyed as AniList numbers the entry: a counted prologue special is its episode 1 (`aniListKeyedMappings`).
+      mappings = aniListKeyedMappings(media, await getAniMappings(media.id))
     } catch (e) {
       debug('ani.zip mappings failed', media.id, e)
     }

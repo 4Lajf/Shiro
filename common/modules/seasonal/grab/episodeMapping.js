@@ -866,7 +866,10 @@ export function sceneNumberingFromMappings (mappings, episode) {
   // key's slot, not a later one.
   const aired = Date.parse(episodeRowAirDate(row) || '')
   const sameBroadcast = (r) => Number.isFinite(aired) && Math.abs(Date.parse(episodeRowAirDate(r.row) || '') - aired) <= DAY_MS
-  const same = later.find((r) => r.season === laterSeason && r.episode === k && !sameBroadcast(r))
+  // Where AniList counts the prologue TVDB files as a special, every later key carries the number before it, aired
+  // with it or not (`Saenai Heroine no Sodatekata`'s double finale).
+  const prologue = prologueNumberedZero(mappings, null)
+  const same = later.find((r) => r.season === laterSeason && r.episode === k && (prologue || !sameBroadcast(r)))
   // A key TVDB files as a special, or one TVDB numbers as AniList does (the first half of a
   // slot), matters only where a later key carries its number.
   if ((season === 0 || number >= k) && !same) return null
@@ -915,12 +918,9 @@ export function targetCalendarFacts (media, mappings, episode) {
     followingAirDate: next ? episodeRowAirDate(next) : null,
     startAirDate,
     mappedSeason: Number(row?.seasonNumber) > 0 ? Number(row.seasonNumber) : null,
-    // An entry counting an episode 0 numbers every episode one past ani.zip's key (`zeroEpisodeOffset`).
-    sceneNumbering: zeroEpisodeOffset(media, mappings)
-      ? { season: null, episode: null, sameNumberKey: null, sameNumberSeason: null, sameNumberAirDate: null, shift: 'zero' }
-      : sceneNumberingFromMappings(mappings, episode),
+    sceneNumbering: sceneNumberingFromMappings(mappings, episode),
     episodeTitles: episodeTitleKeys(mappings, episode),
-    weeklyRelease: zeroEpisodeOffset(media, mappings) ? null : weeklyReleaseFacts(mappings, episode)
+    weeklyRelease: weeklyReleaseFacts(mappings, episode)
   }
 }
 
@@ -951,22 +951,92 @@ export function weeklyReleaseFacts (mappings, k) {
 }
 
 /**
- * AniList counting an episode 0 as its first (a prologue AniDB files as the special aired before key
- * 1): its episode N is ani.zip's key N-1, and the app plays release `00` as episode 1 (`hasZeroEpisode`
- * in anime.js, read off ani.zip alone). AniList's count runs one past the regular keys of an entry
- * whose counts do not otherwise agree.
+ * The ani.zip special AniList counts as its episode 1, or null: a prologue AniDB files as a special aired before key 1,
+ * on the day the entry premiered (`Saenai Heroine no Sodatekata`: S1 aired 9 January, AniList's start, a week before
+ * key 1), while AniList counts every regular key one past it. AniList counts one more episode than ani.zip has regular
+ * keys: its declared count, or while it airs, its schedule (AniList's episode e airing the day ani.zip's key e-1 does).
+ * Where the schedule numbers a key as ani.zip does, AniList counts no prologue.
+ *
+ * The prologue aired, by TVDB's date or AniDB's, within a day of AniList's premiere, or in the week before it where
+ * TVDB files it before episode 1 (`Kimi ni Todoke 2nd Season`'s recap), and no later than key 1 by the same source's
+ * date (AniDB dates both of `Kamitsubaki-shi Kensetsuchuu.`'s by a pre-premiere screening, TVDB by the broadcast). Of
+ * several, the one closest to the premiere.
+ *
+ * @param {any} media AniList media (`format`, `episodes`, `startDate`, `nextAiringEpisode`, `airingSchedule`)
+ * @param {any} mappings ani.zip mappings
+ * @returns {string | null} the special's key (`S1`)
+ */
+export function zeroPrologueKey (media, mappings) {
+  const rows = mappings?.episodes
+  if (!rows || typeof rows !== 'object' || !SERIAL_FORMATS.has(String(media?.format || '').toUpperCase())) return null
+  const keys = Object.keys(rows).filter((key) => /^\d+$/.test(key)).map(Number).sort((a, b) => a - b)
+  if (!keys.length || keys.at(-1) !== keys.length) return null
+  const day = (row) => Date.parse(episodeRowAirDate(row) || '')
+  const start = Date.parse(mediaStartAirDate(media) || '')
+  if (!Number.isFinite(day(rows[1])) || !Number.isFinite(start)) return null
+  // AniList's schedule against ani.zip's dates: which key airs the day AniList's episode e does.
+  const nodes = [media?.nextAiringEpisode, ...(media?.airingSchedule?.nodes || [])]
+    .filter((node) => Number(node?.episode) >= 2 && Number(node?.airingAt) > 0)
+  const airsWith = (node, key) => !!rows[key] && Math.abs(day(rows[key]) - Number(node.airingAt) * 1000) <= 1.5 * DAY_MS
+  if (nodes.some((node) => airsWith(node, node.episode) && !airsWith(node, node.episode - 1))) return null
+  const ahead = nodes.some((node) => airsWith(node, node.episode - 1) && !airsWith(node, node.episode))
+  if (!(Number(media?.episodes) === keys.length + 1 || (!(Number(media?.episodes) > 0) && ahead))) return null
+  // Each source's date of a row (TVDB's `airDate`, AniDB's `airdate`), and the distance from the premiere of a special's
+  // date no later than key 1's by the same source.
+  const dated = (row, field) => Date.parse(episodeRowAirDate({ [field]: row?.[field] }) || '')
+  const lead = (row) => Math.min(...['airDate', 'airdate'].map((field) => {
+    const aired = dated(row, field)
+    const first = Number.isFinite(dated(rows[1], field)) ? dated(rows[1], field) : day(rows[1])
+    if (!(aired <= first)) return Infinity
+    return Math.abs(aired - start) <= DAY_MS || (Number(row?.airedBeforeEpisodeNumber) === 1 && aired >= start - 8 * DAY_MS && aired <= start)
+      ? Math.abs(aired - start) : Infinity
+  }))
+  const prologues = Object.entries(rows).filter(([key, row]) => /^S\d+$/i.test(key) && lead(row) < Infinity)
+    .sort((a, b) => lead(a[1]) - lead(b[1]))
+  return prologues[0]?.[0] ?? null
+}
+
+/**
+ * ani.zip mappings keyed as AniList numbers the entry: where AniList counts a prologue special as its episode 1
+ * (`zeroPrologueKey`), that special becomes key 1 (filed as TVDB files it, a special) and every regular key moves one
+ * up, so each AniList episode reads its own ani.zip row (AniDB eid, air date, titles, TVDB number). The entry then has
+ * the shape of one whose first key AniDB already counts as the prologue (`Fate/stay night: Unlimited Blade Works`):
+ * groups numbering the prologue `00` call AniList's episode N `- N-1` (`prologueNumberedZero`). Other mappings are
+ * returned as they are.
  *
  * @param {any} media
  * @param {any} mappings
  */
-export function zeroEpisodeOffset (media, mappings) {
+export function aniListKeyedMappings (media, mappings) {
+  const prologue = zeroPrologueKey(media, mappings)
+  if (!prologue) return mappings
+  /** @type {Record<string, any>} */
+  const episodes = {}
+  for (const [key, row] of Object.entries(mappings.episodes)) {
+    if (key !== prologue) episodes[/^\d+$/.test(key) ? String(Number(key) + 1) : key] = row
+  }
+  // The prologue is TVDB's special: its own special number where TVDB gives one, else the first.
+  const row = mappings.episodes[prologue]
+  episodes['1'] = { ...row, seasonNumber: 0, episodeNumber: Number(row?.seasonNumber) === 0 && Number(row?.episodeNumber) >= 1 ? Number(row.episodeNumber) : 1 }
+  return { ...mappings, episodes, episodeCount: Object.keys(episodes).filter((key) => /^\d+$/.test(key)).length, specialCount: Math.max(0, Number(mappings.specialCount) - 1) || 0 }
+}
+
+/**
+ * Whether AniList's first episode is a prologue TVDB files as a special and AniList counts, every later key's TVDB
+ * number running one behind its own in a single season (`Fate/stay night: Unlimited Blade Works`: key 1 `Episode 00:
+ * Prologue` is TVDB's special, key 2 its `S01E01`): groups number that prologue `00`, so their `- 11` is AniList's 12.
+ *
+ * @param {any} mappings ani.zip mappings, keyed as AniList numbers the entry (`aniListKeyedMappings`)
+ * @param {any} media
+ */
+export function prologueNumberedZero (mappings, media) {
   const rows = mappings?.episodes
-  const episodes = Number(media?.episodes)
-  if (!rows || !(Number(mappings?.specialCount) > 0) || !['TV', 'TV_SHORT', 'ONA'].includes(String(media?.format || '').toUpperCase())) return false
-  if (episodes === Number(mappings?.episodeCount) && String(media?.status || media?.mediaStatus || '').toUpperCase() === 'FINISHED') return false
-  const special = rows.S0 || rows.s0 || rows.S1 || rows.s1
+  if (!rows || Number(rows[1]?.seasonNumber) !== 0) return false
   const keys = Object.keys(rows).filter((key) => /^\d+$/.test(key)).map(Number)
-  return Number(special?.airedBeforeEpisodeNumber) === 1 && keys.length > 0 && episodes === Math.max(...keys) + 1
+  const season = Number(rows[2]?.seasonNumber)
+  const own = Number(media?.episodes)
+  return keys.length >= 2 && Math.max(...keys) === keys.length && season >= 1 && (!(own > 0) || own === keys.length) &&
+    keys.every((key) => key === 1 || (Number(rows[key]?.seasonNumber) === season && Number(rows[key]?.episodeNumber) === key - 1))
 }
 
 /** How many regular keys either side of the target's an episode-title check reads. */
@@ -1062,7 +1132,9 @@ export function targetEpisodeFacts (media, mappings, episode, opts = {}) {
 /**
  * The TVDB number the target may carry for `episode` (`ownEpisodeRenumbering`), or, where TVDB's slots each hold
  * two or more of AniList's episodes (`NEET Kunoichi`: keys 3 and 4 are `S01E02`), the slot's number for its lowest
- * key: a release numbered by the slot (`- 02`) holds that key. A later key of the slot is left without one.
+ * key: a release numbered by the slot (`- 02`) holds that key. A later key of the slot is left without one. Where
+ * AniList counts a prologue TVDB files as a special (`prologueNumberedZero`), TVDB's number one behind AniList's: the
+ * count of groups numbering that prologue `00`.
  * @param {any} mappings
  * @param {number} episode
  * @param {any} media
@@ -1072,6 +1144,7 @@ export function ownMappedEpisode (mappings, episode, media) {
   const mapped = mappedEpisodeFromMappings(mappings, episode)
   const own = ownEpisodeRenumbering(mapped, episode, media)
   if (own != null || mapped == null) return own
+  if (mapped === Number(episode) - 1 && prologueNumberedZero(mappings, media)) return mapped
   const rows = mappings?.episodes || {}
   const season = Number(rows[episode]?.seasonNumber)
   const inSeason = Object.entries(rows).filter(([key, value]) => /^\d+$/.test(key) && Number(value?.seasonNumber) === season &&
