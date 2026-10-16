@@ -51,9 +51,9 @@ function bindNativeIdentity (originalTarget, resolvedTarget = originalTarget) {
   return target
 }
 
-export const BENCHMARK_VERIFIER_VERSION = 'strict-title-v47'
+export const BENCHMARK_VERIFIER_VERSION = 'strict-title-v48'
 /** Proof derived from the immutable `info` dictionary and its actual file list. */
-export const BENCHMARK_FILE_VERIFIER_VERSION = 'strict-file-v54'
+export const BENCHMARK_FILE_VERIFIER_VERSION = 'strict-file-v55'
 /**
  * The benchmark target builder (`buildTarget` in the probe, its replay in the report) whose
  * snapshots this verifier reads. A snapshot from another builder carries other evidence
@@ -2184,10 +2184,11 @@ const fileNumberOf = (target, p) => {
 }
 /** A second number a file states in a bracket right after its first (`514 (DP045)`, `- 20 (33)`), else null. */
 function secondFileNumber (p, first) {
-  // A bare count or one with a short letter prefix (`(33)`, `(DP045)`), not a resolution, codec or disc (`[720]`, `(h264)`, `(BD2)`).
+  // A bare count or one with a short letter prefix (`(33)`, `(DP045)`), not a resolution, codec or disc (`[720]`, `[TV 480]`, `(h264)`, `(BD2)`).
   // Nor a checksum (`07 [EAE00133]`).
   const m = new RegExp(String.raw`(?:^|[^0-9A-Za-z])0*${first}(?:v\d+)?\s*[([]\s*(([A-Za-z]{2,3})?\s*0*(\d{1,3}))\s*[)\]]`).exec(p.split('/').at(-1).replace(/_/g, ' '))
-  return m && !/^[0-9a-f]{8}$/i.test(m[1]) && !(m[2] ? isTechnicalBracketContent(m[2] + m[3]) || /^(?:cd|bd|ch|vol|dvd)$/i.test(m[2]) : [360, 480, 540, 576, 720].includes(Number(m[3]))) &&
+  return m && !/^[0-9a-f]{8}$/i.test(m[1]) && !(m[2] && (isTechnicalBracketContent(m[2] + m[3]) || /^(?:cd|bd|ch|vol|dvd)$/i.test(m[2]))) &&
+    ![240, 360, 480, 540, 576, 720].includes(Number(m[3])) &&
     Number(m[3]) > 0 ? Number(m[3]) : null
 }
 /** The distinct single episode numbers the video files of a file's folder (and stated season) state, and the second number each states beside it, read once per file list. */
@@ -3652,69 +3653,109 @@ const TITLE_SETTLES = /^(?:candidate_|manifest_|selected_file_)?(?:identity_or_e
 /** The doubts a pack closed by its count (`countClosedPack`) settles: which work answers to its name and which of its files is the episode. */
 const COUNT_SETTLES = /^(?:candidate_|manifest_|selected_file_)?(?:identity_or_episode_unproven|unproven_(?:alias_ownership|unqualified_head|title_year|title_qualifier|extra_identity))$/
 
-/**
- * A name's words that can tell works apart: letters, three or more of them, not a generic word; marks, apostrophes and
- * long-vowel romanizations folded (`Han'you` and `Hanyou`, `Kyousuke` and `Kyosuke` read alike).
- */
-const nameWords = (title) => titleWords(String(title || '').normalize('NFKD').replace(/\p{M}|['’`]/gu, ''))
-  .filter((word) => !NUMBERING_WORDS.has(word)).map((word) => word.replace(/ou/g, 'o').replace(/(\p{L})\1/gu, '$1'))
-  .filter((word) => word.length >= 3 && /\p{L}/u.test(word))
 /** Words naming a numbering order, not a work (`Chronological Order Ep08 Broadcast Order Ep15`, `Story 02 - Aired 01`). */
 const NUMBERING_WORDS = new Set(['chronological', 'chrono', 'broadcast', 'order', 'aired', 'story'])
 
+/** A name's words in Latin letters, lower case, marks off and long vowels single (`Kyousuke` as `Kyosuke`); run-together capitals apart. */
+const latinWords = (title) => String(title || '').replace(/(\p{Ll})(?=\p{Lu})/gu, '$1 ').normalize('NFKD').replace(/\p{M}|['’`]/gu, '')
+  .toLocaleLowerCase('en-US').replace(/ou/g, 'o').match(/[a-z0-9]+/g) || []
+/** Whether two folded words differ by one letter at most (a typo of a long word: `Kounshinryou`, `Gekokujoi`). */
+function nearWord (a, b) {
+  if (a === b) return true
+  if (Math.min(a.length, b.length) < 6 || Math.abs(a.length - b.length) > 1) return false
+  let i = 0
+  while (i < a.length && a[i] === b[i]) i++
+  return [a.slice(i + 1) === b.slice(i + 1), a.slice(i + 1) === b.slice(i), a.slice(i) === b.slice(i + 1)].some(Boolean)
+}
+
 /**
- * Whether a file's own name leaves its work to evidence beyond names: a reading of it matched one of the target's names; the
- * name it leads with is a catalog title's (its bracketed qualifier off: `Show (Kari)` as `Show`) or is spelled mostly by
- * the target's catalog words (`Kino no Tabi (2017)`, `Pokemon Horizons`, a short form or a variant romanization); or it
- * leads with no title at all (`05.mkv`, `[Grp] 05 [1080p].mkv`, `Episode 05 - Title.mkv`, `S01E05.mkv`). A file named
- * for some other work (`Other Show S02E06.mkv` listed under the target) is that work's, whatever week it went out or
- * however its pack counts: a settle (`countClosedPack`, `weeklyAiringDoubt`, `namesOwnEpisodeTitle`) never reads it.
+ * Whether a name's word is spelled by some names' words: one of them (or one letter off a long one), several of them run
+ * together (`Highschool`, `Orejihanki` for `Ore ... Jihanki`, `FanRenXiuXianZhuan`), or the initials of a run of them
+ * (`BTTH`, `SAwY`, `MDZF`).
+ * @param {string} word folded
+ * @param {Set<string>} words the names' folded words
+ * @param {string[]} initials each name's word initials
+ */
+function wordSpelledBy (word, words, initials) {
+  if ([...words].some((own) => nearWord(word, own))) return true
+  if (word.length >= 3 && word.length <= 6 && initials.some((run) => run.includes(word))) return true
+  const joined = (at) => at === word.length || [...words].some((own) => own.length >= 2 && word.startsWith(own, at) && joined(at + own.length))
+  return word.length >= 5 && [...words].some((own) => own.length >= 2 && own.length < word.length && word.startsWith(own) && joined(own.length))
+}
+
+/**
+ * Whether a file's own name names a work other than the target, so that no settle (`countClosedPack`, `weeklyAiringDoubt`,
+ * `namesOwnEpisodeTitle`) reads it (`Other Show S02E06.mkv` listed under the target is that work's, whatever week it went
+ * out or however its pack counts). The name is what leads the file before its episode (`Ep-05`, `Epi - 05`, `05.`), in Latin
+ * letters; it names none when it is in another script (`[NC-Raws] 不道德公会 - 01`), has no word of three letters
+ * (`05.mkv`, `C - 08`), or is spelled mostly by the target's or its related works' names (`wordSpelledBy`: a typo,
+ * a run-together or initialled form, `Kino no Tabi (2017)`), and names nothing beyond the listing when it repeats a listing
+ * line no reading matched to a name (`[Erai-raws] Bai Yao Pu Jing Shi Pia - 08` in a torrent of that name). Numbering words
+ * (`Chronological Order`, `Story`, `Aired`) name no work.
  * @param {string} path
  * @param {any} target
  * @param {any[]} [readings] the file's own readings already made (its path's and its basename's)
+ * @param {Array<[string | null | undefined, any]>} [listing] the torrent's lines and their readings
  */
-function fileNameAnswersTarget (path, target, readings) {
+function fileNameNamesOtherWork (path, target, readings, listing = []) {
   const basename = String(path || '').split('/').pop() || ''
-  if (readings?.some((reading) => reading?.matchedAlias)) return true
+  if (readings?.some((reading) => reading?.matchedAlias)) return false
   const episode = episodesFromFileName(basename, { target })[0] ?? null
   // The words after its own episode number are that episode's title (`05 - Title`, `Show 08 Title`); a number another
   // work's name holds (`22 7 - 05`, `2.43 Show - 01`) is no episode, unless the file marks its broadcast count: its other
   // count is then the other order's (`10 (TV 03)`).
-  const cut = episode == null ? releaseTitlePrefix(basename)
-    : releaseTitlePrefix(basename, { episode }).replace(new RegExp(String.raw`(?:^|\s)(?:(?:ep(?:isode)?|e|#)\.?\s*)?0*${episode}(?![\d.])[\s\S]*$`, 'i'), '')
-  const name = broadcastOrderEpisode(basename) ? cut.replace(/(?<![\p{L}\p{N}.])\d{1,3}(?![\p{L}\p{N}.])/gu, ' ').trim() : cut
-  if (!/[\p{L}\p{N}]/u.test(name)) return true
+  const prefix = releaseTitlePrefix(basename, episode == null ? {} : { episode }).replace(/^[^[\]]*\]/, '').replace(/[._]/g, ' ')
+  const cut = episode == null ? prefix
+    : prefix.replace(new RegExp(String.raw`(?:^|[\s-])(?:(?:s\d{1,2}\s*)?(?:ep(?:i(?:sode)?)?|e|#)\s*[.-]?\s*)?0*${episode}(?!\d|\.\d)[\s\S]*$`, 'i'), '')
+  const name = broadcastOrderEpisode(basename) ? cut.replace(/(?<![\p{L}\p{N}.])\d{1,3}(?![\p{L}\p{N}.])/gu, ' ') : cut
+  const tokens = latinWords(latinProjection(name) ?? name)
+  const lettered = tokens.filter((word) => (word.match(/[a-z]/g) || []).length >= 3 && !GENERIC_TITLE_WORDS.has(word) && !NUMBERING_WORDS.has(word) && !/^ep(?:i|s)$/.test(word))
+  // A name of numbers alone is a title too (`22 7`, `86`).
+  const words = lettered.length || tokens.some((word) => /[a-z]/.test(word)) ? lettered : tokens
+  if (!words.length) return false
   // The target's names, and its related works' (each a competitor the settles weigh: `weeklyAiringDoubt`, `countClosedPack`).
   const catalog = [...allTargetTitles(target), target?.title, target?.english, target?.displayTitle, ...(target?.nativeTitles || []),
     ...(target?.relatedTitles || []).flatMap((relation) => relation?.titles || [])].filter(Boolean)
   const key = foldAlnum(name)
-  if (key && catalog.some((title) => [title.replace(/\s*[([（【][^)\]）】]*[)\]）】]/g, ' '), mainTitle(title)].some((spelling) => foldAlnum(spelling) === key))) return true
-  const own = new Set(catalog.flatMap(nameWords))
-  const words = nameWords(name)
-  if (words.length && words.filter((word) => own.has(word)).length * 2 > words.length) return true
-  return !readings && !!verifyBenchmarkCandidate({ title: basename, isPack: false }, target).matchedAlias
+  if (key && catalog.some((title) => [title.replace(/\s*[([（【][^)\]）】]*[)\]）】]/g, ' '), mainTitle(title)].some((spelling) => foldAlnum(spelling) === key))) return false
+  const own = new Set(catalog.flatMap(latinWords))
+  const initials = [...catalog, ...listing.filter(([, reading]) => reading?.matchedAlias).map(([line]) => line)].filter(Boolean)
+    .map((title) => latinWords(title).map((word) => word[0]).join(''))
+  const spelled = words.map((word) => wordSpelledBy(word, own, initials))
+  if (spelled.filter(Boolean).length * 2 > words.length || (words.length >= 2 && spelled[0] && spelled[1])) return false
+  // A listing line naming nothing else of the target's (`Other Show S01E05 ... (Target, Multi-Subs)` names it beside).
+  if (listing.some(([line, reading]) => line && line !== path && line !== basename && !reading?.matchedAlias && foldAlnum(line).includes(key) &&
+    !latinWords(line).some((word) => word.length >= 3 && !words.includes(word) && !GENERIC_TITLE_WORDS.has(word) && own.has(word)))) return false
+  return !!readings || !verifyBenchmarkCandidate({ title: basename, isPack: false }, target).matchedAlias
 }
 
 /**
- * Every count a file's name states: numbers standing alone or after an episode mark (`Chronological_Order_Ep08_Broadcast_
- * Order_Ep15` states 8 and 15, `Story 03 - Aired 05` 3 and 5, `05 (TV 07)` 5 and 7), outside square brackets and the
- * target's own titles; never a season's, part's, volume's or disc's number, a resolution, codec, audio layout or year.
+ * Every count a file's name states before its episode's title: numbers standing alone or after an episode mark
+ * (`Chronological_Order_Ep08_Broadcast_Order_Ep15` states 8 and 15, `Story 03 - Aired 05` 3 and 5, `05 (TV 07)` 5 and 7),
+ * outside square brackets and the target's own titles; never a season's, part's, volume's or disc's number, a resolution,
+ * codec, audio layout or year. A word after a count other than a numbering word or a bracketed short prefix (`(Ch 12)`)
+ * starts the title (`06 - 9 Centimeters`, `08 - SNS Siblings 2`, `Episode 20 Elegy (Verse 2)`): its numbers are no count.
  * @param {string} basename
  * @param {any} target
  */
 function statedCounts (basename, target) {
   const text = maskLiteralTargetTitles(String(basename || '').replace(/\.[a-z0-9]{2,4}$/i, '').replace(/_/g, ' '), target).replace(/\[[^\]]*\]/g, ' ')
   const counts = new Set()
+  let after = -1
   for (const m of text.matchAll(/(?<=^|[\s.(-])(?<!\d\.)(?:(?:ep(?:isode)?|e|#)\.?\s*)?0*(\d{1,3})(?:v\d)?(?=$|[\s.)-])(?!\.\d)/gi)) {
     if (/\b(?:season|part|cour|vol(?:ume)?|disc|dvd|bd|arc|no)\.?\s*$/i.test(text.slice(0, m.index)) || /^(?:x?26[45]|0)$/i.test(m[1])) continue
+    const gap = text.slice(after, m.index)
+    const words = (gap.match(/\p{L}+/gu) || []).filter((word) => !/^(?:tv|ep(?:isode)?|e)$/i.test(word) && !NUMBERING_WORDS.has(word.toLowerCase()))
+    if (after >= 0 && words.length && !/^\s*\(\s*\p{L}{1,3}\.?\s*$/u.test(gap)) break
     counts.add(Number(m[1]))
+    after = m.index + m[0].length
   }
   return [...counts]
 }
 
 /**
  * A pack closed by its count: its episode videos (not notes, nor files under a kind, extras or credits folder) state 1..N
- * once each, each by one count alone and by a name answering to the target or no title (`fileNameAnswersTarget`), N the
+ * once each, each by one count alone and by a name naming no other work (`fileNameNamesOtherWork`), N the
  * target's count, the target a series no longer airing, and no work related to it or answering to its names could hold
  * such a run (a count of N or more, or one not known, of a work aired by the time the torrent went out). Its file stating
  * a key, naming no kind of work, is that episode. A file stating two counts in the pack's range (a chronological and a
@@ -3725,7 +3766,7 @@ function statedCounts (basename, target) {
  * @param {number | null} published epoch ms
  * @param {any[]} readings the selected file's own readings
  */
-function countClosedPack (target, paths, path, published, readings) {
+function countClosedPack (target, paths, path, published, readings, listing) {
   const count = Number(target?.episodes)
   if (!(count >= 2) || target?.airing || Number(target?.latestAired) < count || targetIsExtra(target) || !serialFormat(target)) return false
   const root = torrentRootFolder(paths)
@@ -3736,16 +3777,17 @@ function countClosedPack (target, paths, path, published, readings) {
     new Set(numbers.map((n) => n[0])).size !== count || numbers[main.indexOf(path)][0] !== Number(target?.nextEpisode)) return false
   // The file itself names no kind of work, even in its episode title (`- 24 - Extra: Black and a Mask`).
   if ([...maskLiteralTargetTitles(path.split('/').pop().replace(/_/g, ' '), target).matchAll(WORK_KIND)].length) return false
-  // A second count in the pack's range on every file, one offset from the first (`- 01 (14)`), numbers the same order on;
-  // any other (a chronological and a broadcast order: `Ep08 ... Ep15`) says nothing of which order the key follows, unless
-  // every file marks its broadcast count (`broadcastOrderEpisode`), the order catalogs key.
-  const seconds = main.map((p, i) => statedCounts(p.split('/').pop(), target).filter((n) => n !== numbers[i][0]))
-  if (seconds.some((s) => s.some((n) => n <= count)) && !main.every((p) => broadcastOrderEpisode(p)) &&
+  // A second count in the pack's range on most files numbers a second order: one offset from the first (`- 01 (14)`) numbers
+  // the same order on; any other (a chronological and a broadcast order: `Ep08 ... Ep15`) says nothing of which order the
+  // key follows, unless every file marks its broadcast count (`broadcastOrderEpisode`), the order catalogs key. A count a
+  // few files state is no order.
+  const seconds = main.map((p, i) => statedCounts(p.split('/').pop(), target).filter((n) => n !== numbers[i][0] && n <= count))
+  if (seconds.filter((s) => s.length).length * 2 > main.length && !main.every((p) => broadcastOrderEpisode(p)) &&
     !(seconds.every((s) => s.length === 1) && new Set(seconds.map((s, i) => s[0] - numbers[i][0])).size === 1)) return false
   const owners = [...(target?.relatedTitles || []), ...(target?.aliasOwners || [])]
   return owners.every((owner) => Number(owner?.id) === Number(target?.anilistId) || !(Number(owner?.year) > 0) || premieredAfter(owner, published) ||
     (Number(owner?.episodes) > 0 && Number(owner.episodes) < count)) &&
-    main.every((p) => fileNameAnswersTarget(p, target, p === path ? readings : undefined))
+    !main.some((p) => fileNameNamesOtherWork(p, target, p === path ? readings : undefined, listing))
 }
 
 export function verifyBenchmarkTorrentManifest (candidate, target, manifest, opts = {}) {
@@ -4040,10 +4082,12 @@ export function verifyBenchmarkTorrentManifest (candidate, target, manifest, opt
     !wholePackFallback && !usedFileIndexHint ? selectedVideo[0] : null
   const readings = file ? [candidateVerification, manifestVerification, file.verification?.pathVerification, file.verification?.basenameVerification].filter(Boolean) : []
   const ownReadings = file ? [file.verification?.pathVerification, file.verification?.basenameVerification].filter(Boolean) : []
+  /** @type {Array<[string | null | undefined, any]>} */
+  const listing = [[candidate?.title, candidateVerification], [manifestName, manifestVerification]]
   if (file && multiVideo) {
     if (uncertainties.every((uncertainty) => COUNT_SETTLES.test(uncertainty)) && readings.some((reading) => reading.matchedAlias) &&
-      countClosedPack(target, paths, file.path, publishedAt, ownReadings)) settled = 'count'
-  } else if (file && uncertainties.every((uncertainty) => AIRING_SETTLES.test(uncertainty)) && fileNameAnswersTarget(file.path, target, ownReadings)) {
+      countClosedPack(target, paths, file.path, publishedAt, ownReadings, listing)) settled = 'count'
+  } else if (file && uncertainties.every((uncertainty) => AIRING_SETTLES.test(uncertainty)) && !fileNameNamesOtherWork(file.path, target, ownReadings, listing)) {
     const basename = file.path.split('/').pop()
     const stated = [...new Set(readings.map((reading) => reading.statedEpisode).filter((n) => n != null))]
     // A number only the file name's reader finds counts as written two digits wide (`_02_-_Fool's_mate`), never a bare

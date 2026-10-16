@@ -288,16 +288,22 @@ export function episodeFromFileName (name, opts = {}) {
 /**
  * The count a file name marks as its broadcast order (`- 03 (TV 07)`, `Chronological Ep03 Broadcast Ep07`,
  * `Story 03 - Aired 07`), else null. A file numbered in two orders (a DVD or chronological one beside the
- * broadcast) is the broadcast order's episode: catalogs number episodes as they aired.
+ * broadcast) is the broadcast order's episode: catalogs number episodes as they aired. The mark follows a count of
+ * the file's own (a bracketed `TV` count) or opens a part of the name (the word, after a dash, bracket or count), and
+ * its number is a count: not a resolution (`[On Air 720p]`, `[TV 480]`), an ordinal (`Broadcast 30th`) or a date
+ * (`(Aired 01.05.12)`, `[aired 03-05]`); a name's own word is no mark (`Kotobuki Broadcast 1`, `The Day It Aired 2`).
  *
  * @param {string} name file name, with or without path
  * @returns {number | null}
  */
 export function broadcastOrderEpisode (name) {
   const base = String(name || '').split(/[\\/]/).pop().replace(/_/g, ' ')
+  const count = String.raw`0*(\d{1,3})(?!\d|[.\-/]\d|[pi]\b|(?:st|nd|rd|th)\b)`
   // A bracketed `TV` count is one written as an episode number (`(TV 07)`, `(TV Ep7)`), not a label (`(TV 2)`).
-  const m = /[([]\s*TV\s*(?:(?:ep(?:isode)?\.?|#)\s*0*(\d{1,3})|(\d{2,3}))\s*[)\]]|\b(?:broadcast(?:\s+order)?|aired|on\s?air)\s*(?:ep(?:isode)?\.?\s*|#)?0*(\d{1,3})(?!\d)/i.exec(base)
-  const n = m ? Number(m[1] || m[2] || m[3]) : 0
+  const tv = new RegExp(String.raw`[([]\s*TV\s*(?:(?:ep(?:isode)?\.?|#)\s*${count}|(?!0*(?:240|360|480|540|576|720)\b)(?=\d{2})${count})\s*[)\]]`, 'i').exec(base)
+  const word = new RegExp(String.raw`(?<=(?:^|[([\-–—]|\d)\s*)(?:broadcast(?:\s+order)?|aired|on\s?air)\s*(?:ep(?:isode)?\.?\s*|#)?${count}`, 'i').exec(base)
+  const m = tv && /\d/.test(base.slice(0, tv.index).replace(/^(?:\s*\[[^\]]*\])+/, '')) ? tv : word
+  const n = m ? Number(m[1] || m[2]) : 0
   return n > 0 ? n : null
 }
 

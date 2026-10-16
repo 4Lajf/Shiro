@@ -788,16 +788,16 @@ export function seasonalManifestIntentFileSelection (manifest, intent, opts = {}
       // 04` or `Radiant - 04`, the prequel's name, beside `Re_Hamatora - 04` or `Radiant 2 - 04`): only those are delivered.
       const single = proofs.filter(({ index }) => !releaseEpisodeSpan(names[index].split('/').pop(), selectionOpts.targetTitles) &&
         episodesFromFileName(names[index], { target: opts.target }).length === 1)
-      // Nor is a proving file named as another one with words after it (`Show - 05 - Clean ED` beside `Show - 05`).
+      // Nor is a file under a tenth of the largest one proving the key an episode of it (a 10 MB clip beside 900 MB episodes);
+      // nor, of the rest, one named as another with words after it (`Show - 05 - Clean ED` beside `Show - 05`).
       const plain = (single.length ? single : proofs)
-      const untailed = plain.filter(({ index }) => !plainTwinTail(names[index], plain.map((proof) => names[proof.index])))
-      const ranked = untailed.length ? untailed : plain
+      const largest = Math.max(0, ...plain.map(({ index }) => Number(files[index]?.length) || 0))
+      const sized = plain.filter(({ index }) => !(Number(files[index]?.length) * 10 < largest))
+      const untailed = sized.filter(({ index }) => !plainTwinTail(names[index], sized.map((proof) => names[proof.index])))
+      const ranked = untailed.length ? untailed : sized
       const named = ranked.filter(({ proof }) => [proof.selectedFiles[0]?.verification?.pathVerification,
         proof.selectedFiles[0]?.verification?.basenameVerification].some((reading) => reading?.verdict === 'verified'))
-      // Nor is a file under a tenth of the largest one proving the key an episode of it (a 10 MB clip beside 900 MB episodes).
-      const kept = named.length ? named : ranked
-      const largest = Math.max(0, ...kept.map(({ index }) => Number(files[index]?.length) || 0))
-      const preferred = kept.filter(({ index }) => !(Number(files[index]?.length) * 10 < largest)).map(({ index }) => index)
+      const preferred = (named.length ? named : ranked).map(({ index }) => index)
       const proven = preferred.length < proofs.length ? preferred : proofs.map(({ index }) => index)
       if (proven.length === 1 || preferred.length < proofs.length) {
         filenameSelection.rejectedFileIndexes.push(...filenameSelection.selectedFileIndexes.filter(index => !proven.includes(index)))
