@@ -73,7 +73,7 @@
  *   The catalog's literal titles (`oversizeIdentityFromMedia`). Read only by the oversized
  *   tier's identity gate, which needs a literal alias to prove a larger-than-asked download;
  *   the matcher never sees it.
- * @property {Array<{ key: string, id: number, episodes: number | null, year: number | null, format: string | null, spellings: string[], reach?: number | null, chain?: number[] }>} [aliasOwners]
+ * @property {Array<{ key: string, id: number, episodes: number | null, year: number | null, format: string | null, spellings: string[], reach?: number | null, chain?: number[], main?: true, native?: string | null }>} [aliasOwners]
  *   The other works of the list the queue was built from that answer to this entry's names
  *   (`aliasOwnersFor` over `listAliasOwnershipIndex`), for the verifier's ownership check. A
  *   serial owner also carries how far its numbering runs into its own sequels (`reach`, null

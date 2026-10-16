@@ -19,7 +19,7 @@ import {
   stripSeasonWords
 } from './titleNormalize.js'
 import { AIRDATE_MARGIN_MS, allowedSearchEpisodes, prequelContinuousPackMapping, prologueFirstKey } from './episodeMapping.js'
-import { canonicalTitle, claimKeys, competingOwners, discSourced, explicitTitleYears, latinProjection, mainTitle, ownershipKey, ownershipReadings, publishedWhileAiring, releaseTitlePrefix, workOwnershipKeys, yearNamesOwnLine } from './aliasOwnership.js'
+import { canonicalTitle, claimKeys, closingSymbol, competingOwners, discSourced, explicitTitleYears, latinProjection, mainTitle, nativeKey, ownershipKey, ownershipReadings, publishedWhileAiring, releaseTitlePrefix, workOwnershipKeys, yearNamesOwnLine } from './aliasOwnership.js'
 import { isVideoFilePath as isPlayableFilePath } from '../../anime/videoFiles.js'
 import { episodesFromFileName } from '../../anime/episodeFromName.js'
 import { maskLiteralTargetTitles } from '../../anime/titleOwnedTokens.js'
@@ -51,9 +51,9 @@ function bindNativeIdentity (originalTarget, resolvedTarget = originalTarget) {
   return target
 }
 
-export const BENCHMARK_VERIFIER_VERSION = 'strict-title-v42'
+export const BENCHMARK_VERIFIER_VERSION = 'strict-title-v43'
 /** Proof derived from the immutable `info` dictionary and its actual file list. */
-export const BENCHMARK_FILE_VERIFIER_VERSION = 'strict-file-v49'
+export const BENCHMARK_FILE_VERIFIER_VERSION = 'strict-file-v50'
 /**
  * The benchmark target builder (`buildTarget` in the probe, its replay in the report) whose
  * snapshots this verifier reads. A snapshot from another builder carries other evidence
@@ -61,7 +61,7 @@ export const BENCHMARK_FILE_VERIFIER_VERSION = 'strict-file-v49'
  * `ownEpisodeRenumbering`, owner rows without their numbering `reach` / `chain`), so
  * measurement replays refuse it instead of verifying against it.
  */
-export const BENCHMARK_TARGET_BUILDER_VERSION = 'audit-target-v33'
+export const BENCHMARK_TARGET_BUILDER_VERSION = 'audit-target-v34'
 /** Raw `.torrent` evidence is retained so reports can re-derive the saved file manifest. */
 export const BENCHMARK_TORRENT_EVIDENCE_VERSION = 'torrent-evidence-v1'
 
@@ -1846,16 +1846,14 @@ function unexplainedNameQualifier (line, target) {
 }
 
 const CJK_CHAR = /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}]/gu
+const HAS_CJK = /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}]/u
 /**
  * A line naming the target by a Latin title and going on in another script with words none of the target's titles
  * spell (`Slayers 劇場版 スレイヤーズ`, `Toradora とらドラ！ 弁当の極意`): the native text is a name of its own (a film's, a
  * special's), the Latin title only its franchise's. The target's own native titles spelled there are its name.
  */
 function unownedNativeQualifier (line, target) {
-  // The whole name before the episode label, past a season token too (`Show S1 <native> - 01`).
-  const base = String(line || '').replace(/\\/g, '/').split('/').at(-1).replace(/_/g, ' ').replace(/^(?:\s*(?:\[[^\]]*\]|【[^】]*】))+/, '')
-  const cut = /\s[-–—~]\s*\d|\s(?:S\d{1,2}E\d|EP?\s*\d)/i.exec(base)
-  const name = cut ? base.slice(0, cut.index) : releaseTitlePrefix(line)
+  const name = nameBeforeEpisode(line)
   if (!/\p{Script=Latin}{2}/u.test(name) || !(name.match(CJK_CHAR)?.length >= 2)) return false
   const fold = (text) => String(text || '').normalize('NFKC').toLowerCase().replace(/[^\p{L}\p{N}]+/gu, '')
   let rest = fold(name)
@@ -1863,6 +1861,25 @@ function unownedNativeQualifier (line, target) {
     rest = rest.split(title).join(' ')
   }
   return (rest.match(CJK_CHAR)?.length || 0) >= 2
+}
+
+/** The whole name before the episode label, past a season token too (`Show S1 <native> - 01`). */
+function nameBeforeEpisode (line) {
+  const base = String(line || '').replace(/\\/g, '/').split('/').at(-1).replace(/_/g, ' ').replace(/^(?:\s*(?:\[[^\]]*\]|【[^】]*】))+/, '')
+  const cut = /\s[-–—~]\s*\d|\s(?:S\d{1,2}E\d|EP?\s*\d)/i.exec(base)
+  return cut ? base.slice(0, cut.index) : releaseTitlePrefix(line)
+}
+
+/**
+ * The `nativeKey` of the target's own native title when the line's name spells it whole beside the Latin name
+ * it is matched by (`Show <native> - 01`) and no other native-script words: the line separates the target from
+ * same-name works of another native title.
+ */
+function ownNativeNamed (line, target) {
+  const name = nameBeforeEpisode(line)
+  if (!/\p{Script=Latin}{2}/u.test(name) || !(name.match(CJK_CHAR)?.length >= 2)) return null
+  const native = nativeKey(name.replace(/\p{Script=Latin}+/gu, ' '))
+  return native && (target?.nativeTitles || []).some((title) => nativeKey(title) === native) ? native : null
 }
 
 // Notes on a film's cut or picture, not its name: `(Widescreen)`, `(Director's Cut)`.
@@ -2520,6 +2537,7 @@ export function verifyBenchmarkCandidate (candidate, target, opts = {}) {
     if (counted || (claim.base && !canonicalTitle(identityHeadline).base.includes(claim.base) && statedName.base)) {
       keys.push(...claimKeys(statedName, stating))
     }
+    const ownSymbol = closingSymbol(evidence.alias)
     const ownerLine = {
       episode: statedNumber,
       // The last number a range or a multi-episode file states: an owner too short for it
@@ -2547,7 +2565,12 @@ export function verifyBenchmarkCandidate (candidate, target, opts = {}) {
       // A work that premiered after the torrent was published cannot be what it holds; a single release published while
       // the target's episode aired holds no same-name work then off the air (its name: its source sets that window).
       publishedAt: published,
-      weekly: !pack && !opts.multiVideo ? title : null
+      weekly: !pack && !opts.multiVideo ? title : null,
+      // The name is one of the target's own titles, not only a main name derived from one.
+      literal: !targetAliases(target).some((alias) => alias.derived && (alias.title === evidence.alias || alias.body === evidence.alias)),
+      native: !HAS_CJK.test(evidence.alias) ? ownNativeNamed(title, target) : null,
+      // The line states the name's own closing symbol (`Gintama° - 15`).
+      symbol: ownSymbol && identityHeadline.normalize('NFKC').includes(ownSymbol) ? ownSymbol : null
     }
     // A release published in the target episode's broadcast week names the work airing then: not a sequel
     // answering to the same name, which airs only after the target's run.

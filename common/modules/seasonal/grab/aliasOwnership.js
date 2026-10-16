@@ -22,6 +22,8 @@
  * never treats an empty owner set as proof on its own (see `unproven_unqualified_head`).
  */
 
+import sharedNamesData from './sharedNames.json' with { type: 'json' }
+
 const ROMAN = { ii: 2, iii: 3, iv: 4, v: 5, vi: 6, vii: 7, viii: 8, ix: 9, x: 10 }
 const ORDINAL = { first: 1, second: 2, third: 3, fourth: 4, fifth: 5, sixth: 6 }
 const SERIAL = new Set(['TV', 'TV_SHORT', 'ONA'])
@@ -62,7 +64,7 @@ const TRAILING_QUALIFIERS = /(?:\s*(?:\([^()]*\)|\[[^\]]*\]|（[^（）]*）))+\
 
 /**
  * @param {string} title
- * @returns {{ base: string, season: number | null, part: number | null, year: number | null, marks: number, run: number, formatted: boolean, numeral: string | null }}
+ * @returns {{ base: string, season: number | null, part: number | null, year: number | null, marks: number, run: number, formatted: boolean, numeral: string | null, symbol: string | null }}
  *   `run` is the closing punctuation run as spelled (0 when the title carries none); `marks`
  *   is that run when it numbers an installment (two or more), else 0. `numeral` is the bare
  *   trailing number or Roman numeral read as the season (`Show 2`, `Show II`), null when the
@@ -130,7 +132,7 @@ function canonicalReading (title) {
     const last = tokens.at(-1)
     if (ROMAN[last]) { season = ROMAN[last]; numeral = tokens.pop() } else if (/^[2-9]$/.test(last)) { season = Number(last); numeral = tokens.pop() }
   }
-  return { base: tokens.join('') + index, season, part, year, marks, run, formatted, numeral }
+  return { base: tokens.join('') + index, season, part, year, marks, run, formatted, numeral, symbol: closingSymbol(title) }
 }
 
 
@@ -276,7 +278,20 @@ export const ownershipKey = (c) => `${c.base}|${c.season ?? 1}|${c.part ?? 1}`
  * How a title spells its key: its closing punctuation run as spelled (`0` when it carries
  * none), and an `f` when it carried a format word.
  */
-const spelling = (c) => `${c.run}${c.formatted ? 'f' : ''}`
+const spelling = (c) => `${c.run}${c.symbol ? `~${c.symbol}` : ''}${c.formatted ? 'f' : ''}`
+
+/**
+ * The symbol closing a title's name (`Gintama°`, `Yuru Camp△`, `Show *`), NFKC-folded; null for a letter,
+ * a digit, a punctuation run (`!!`, read as `run`), a quote or prime, or ordinary punctuation. Spellings carry it (`0~°`), so a
+ * line stating the target's own closing symbol (`competingOwners`' `symbol`) names only works spelled with it.
+ * @param {string} title
+ * @returns {string | null}
+ */
+export function closingSymbol (title) {
+  return CLOSING_SYMBOL.exec(String(title || '').normalize('NFKC').trim().replace(TRAILING_QUALIFIERS, ''))?.[1] || null
+}
+// Not a quote or prime (`Show'`, `Show’`: spelled every which way, or dropped) nor a count's `%`.
+const CLOSING_SYMBOL = /([^\p{L}\p{N}\p{M}\s!?♪.,:;'"‘’′´`%()[\]\-–—~&+/]+)\s*$/u
 
 const VIDEO_EXTENSION = /\.(?:mkv|mp4|m4v|avi|mov|webm|m2ts|mts|ts|wmv|ogv|ogm)$/i
 // Where a release line's work name ends: an episode or season marker, a bracket, or a
@@ -396,7 +411,7 @@ function serialNumberingReach (mediaList) {
  * carries how far its numbering can run (`reach`, `chain`: see `serialNumberingReach`).
  *
  * @param {any[]} mediaList
- * @returns {Map<string, Array<{ id: number, episodes: number | null, year: number | null, format: string | null, spellings: string[], reach?: number | null, chain?: number[] }>>}
+ * @returns {Map<string, Array<{ id: number, episodes: number | null, year: number | null, format: string | null, native: string | null, spellings: string[], reach?: number | null, chain?: number[] }>>}
  */
 export function aliasOwnershipIndex (mediaList) {
   const index = new Map()
@@ -411,7 +426,7 @@ export function aliasOwnershipIndex (mediaList) {
       const owners = index.get(key) || []
       let owner = owners.find((o) => o.id === id)
       if (!owner) {
-        owner = { id, episodes: Number(media?.episodes) || null, year: Number(media?.startDate?.year) || Number(media?.seasonYear) || null, format: media?.format || null, spellings: [] }
+        owner = { id, episodes: Number(media?.episodes) || null, year: Number(media?.startDate?.year) || Number(media?.seasonYear) || null, format: media?.format || null, native: nativeKey(media?.title?.native), spellings: [] }
         const numbering = reachById.get(id)
         if (numbering && isSerial(owner.format)) Object.assign(owner, { reach: numbering.reach, chain: numbering.chain.slice() })
         owners.push(owner)
@@ -433,7 +448,7 @@ export function aliasOwnershipIndex (mediaList) {
  *
  * @param {any[]} mediaList
  */
-export function listAliasOwnershipIndex (mediaList) {
+export function listAliasOwnershipIndex (mediaList, { catalog = true } = {}) {
   const list = (Array.isArray(mediaList) ? mediaList : []).filter(Boolean)
   const media = [...list]
   for (const entry of list) {
@@ -443,7 +458,63 @@ export function listAliasOwnershipIndex (mediaList) {
       if (node && String(node.type || '') === 'ANIME') media.push(node)
     }
   }
-  return aliasOwnershipIndex(media)
+  const index = aliasOwnershipIndex(media)
+  if (!catalog) return index
+  // The shipped shared-name index (`sharedNameIndex`): a name unrelated works share stays shared
+  // whatever the list holds. A list entry's own facts and spellings win over the shipped copy.
+  const out = new Map(sharedNameIndex())
+  for (const [key, owners] of index) {
+    const shipped = out.get(key)
+    out.set(key, shipped ? [...owners, ...shipped.filter((row) => !owners.some((owner) => owner.id === row.id))] : owners)
+  }
+  return out
+}
+
+let SHARED_NAMES = null
+/**
+ * The catalog-wide shared-name index shipped with the app (`sharedNames.json`, generated by
+ * `scripts/build-shared-names.mjs` from an AniList catalog): every name two or more works answer
+ * to, and every name one work answers to while another work's title names it as its main name
+ * (`X` of `X: Subtitle`, which the verifier reads as a name of that work). A list ledger holds only
+ * the user's entries and their direct relations; a homonym or a sibling several hops away answers
+ * to the same name all the same. Rows are shared and frozen. `main`: the work answers to the key
+ * only through a title that is its own main name (a franchise name kept as a synonym).
+ *
+ * @returns {Map<string, ReadonlyArray<Readonly<{ id: number, episodes: number | null, year: number | null, format: string | null, native: string | null, spellings: readonly string[], reach?: number | null, chain?: readonly number[], main?: true }>>>}
+ */
+export function sharedNameIndex () {
+  if (SHARED_NAMES) return SHARED_NAMES
+  SHARED_NAMES = new Map()
+  const works = new Map()
+  const work = (id) => {
+    if (!works.has(id)) {
+      const [format, year, episodes, reach, chain, native] = sharedNamesData?.works?.[id] || []
+      works.set(id, { id, episodes: episodes || null, year: year || null, format: format || null, native: native || null,
+        ...(reach !== -1 && reach !== undefined ? { reach: reach || null, chain: Object.freeze(Array.isArray(chain) ? chain : []) } : {}) })
+    }
+    return works.get(id)
+  }
+  for (const [key, cells] of Object.entries(sharedNamesData?.keys || {})) {
+    SHARED_NAMES.set(key, Object.freeze(String(cells).split(' ').map((cell) => {
+      const [id, spellings = '0', main] = cell.split('/')
+      return Object.freeze({ ...work(Number(id)), spellings: Object.freeze(spellings.split(',')), ...(main === '1' ? { main: true } : {}) })
+    })))
+  }
+  return SHARED_NAMES
+}
+
+/**
+ * The key a native title is compared by (`competingOwners`' `native`): a short hash of its canonical
+ * base, so `Show (2019)` and `Show` share it and the shipped index stays small. Two names sharing a
+ * key only keep an owner in competition.
+ * @param {string | null | undefined} title
+ */
+export function nativeKey (title) {
+  const base = canonicalTitle(title).base
+  if (!base) return null
+  let h = 0x811c9dc5
+  for (const ch of base) h = Math.imul(h ^ ch.codePointAt(0), 0x01000193) >>> 0
+  return (h >>> 8).toString(36)
 }
 
 /**
@@ -626,17 +697,24 @@ export function ownerOffAirAt (owner, published) {
  * @param {any} target `relatedTitles` and `aliasOwners`
  * @param {string} key
  * - A line carrying `(TV)` names a series: a film, OVA or ONA of the name is not it.
+ * - `literal` (the target's own title spells the name): a ledger owner answering to it only as the main
+ *   name of its own subtitled title (`main`) is not named by it.
+ * - `native` (the `nativeKey` of the target's own native title, which the line spells whole beside the
+ *   name): a ledger owner of another native title is not named by it.
+ * - `symbol` (the target's own closing symbol, which the line states: `Gintama° - 15`): an owner never
+ *   spelled with it (`Gintama`) is not named by it.
  *
- * @param {{ episode?: number | null, lastEpisode?: number | null, numberless?: boolean, years?: number[], marks?: number, formatted?: boolean, formatMarked?: boolean, tvMarked?: boolean, installmentIndex?: boolean, headPresumed?: boolean, publishedAt?: number | null, weekly?: string | null }} line
+ * @param {{ episode?: number | null, lastEpisode?: number | null, numberless?: boolean, years?: number[], marks?: number, formatted?: boolean, formatMarked?: boolean, tvMarked?: boolean, installmentIndex?: boolean, headPresumed?: boolean, publishedAt?: number | null, weekly?: string | null, literal?: boolean, native?: string | null, symbol?: string | null }} line
  * @returns {number[]} owner ids
  */
-export function competingOwners (target, key, { episode = null, lastEpisode = null, numberless = false, years = [], marks = 0, formatted = false, formatMarked = false, tvMarked = false, installmentIndex = false, headPresumed = false, publishedAt = null, weekly = null } = {}) {
+export function competingOwners (target, key, { episode = null, lastEpisode = null, numberless = false, years = [], marks = 0, formatted = false, formatMarked = false, tvMarked = false, installmentIndex = false, headPresumed = false, publishedAt = null, weekly = null, literal = false, native = null, symbol = null } = {}) {
   const [base, ...installment] = key.split('|')
   const owners = new Map()
   const selfId = Number(target?.anilistId)
-  const add = (id, facts, spellings, continues = false) => {
+  const add = (id, facts, spellings, continues = false, main = false) => {
     if (!id || id === selfId) return
-    const owner = owners.get(id) || { ...facts, spellings: [] }
+    const owner = owners.get(id) || { ...facts, spellings: [], main: true }
+    owner.main = owner.main && main
     owner.spellings.push(...spellings)
     owner.continues = owner.continues || continues
     if (facts.relationType && !owner.relationType) owner.relationType = facts.relationType
@@ -665,8 +743,8 @@ export function competingOwners (target, key, { episode = null, lastEpisode = nu
   }
   for (const row of target?.aliasOwners || []) {
     if (row?.key === key) {
-      add(Number(row.id), { id: Number(row.id), episodes: row.episodes ?? null, year: row.year ?? null, format: row.format ?? null,
-        ...(row.reach !== undefined ? { reach: row.reach } : {}), ...(Array.isArray(row.chain) ? { chain: row.chain } : {}) }, row.spellings || ['0'])
+      add(Number(row.id), { id: Number(row.id), episodes: row.episodes ?? null, year: row.year ?? null, format: row.format ?? null, native: row.native || null,
+        ...(row.reach !== undefined ? { reach: row.reach } : {}), ...(Array.isArray(row.chain) ? { chain: row.chain } : {}) }, row.spellings || ['0'], false, row.main === true)
     }
   }
   const ownYear = Number(target?.year)
@@ -693,6 +771,11 @@ export function competingOwners (target, key, { episode = null, lastEpisode = nu
     if (premieredAfter(owner, published)) continue
     if (onAir && !(owner.chain || []).map(Number).includes(selfId) && ownerOffAirAt(owner, published)) continue
     if (later.has(Number(id))) continue
+    // A work answering to the name only as the main name of its own subtitled title (`X` kept as a synonym of
+    // `X: Subtitle`) does not take the name from a target whose own title it is.
+    if (literal && owner.main) continue
+    // A line spelling the target's own native title names a work of that native name only.
+    if (native && owner.native && owner.native !== native) continue
     const n = Number(owner.episodes) || null
     const seriesIndex = installmentIndex && SERIAL.has(String(owner.format || '').toUpperCase())
     // A prequel's numbering carried on reads the number as an earlier key of the target, long aired by the week
@@ -711,6 +794,7 @@ export function competingOwners (target, key, { episode = null, lastEpisode = nu
     const named = owner.spellings.filter((s) => formatted || !s.endsWith('f'))
     const runs = named.map((s) => parseInt(s, 10)).filter((run) => run > 0)
     if (!named.length || (marks > 0 && runs.length && !runs.includes(marks))) continue
+    if (symbol && !named.some((s) => s.includes(`~${symbol}`))) continue
     if (formatMarked && owner.format && owner.format !== target?.format) continue
     if (tvMarked && owner.format && !['TV', 'TV_SHORT'].includes(String(owner.format).toUpperCase())) continue
     out.push(id)

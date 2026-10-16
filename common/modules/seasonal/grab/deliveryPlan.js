@@ -251,7 +251,7 @@ function runtimeProofAliasOwners (value) {
     const episodes = runtimeProofNumber(raw?.episodes, 1)
     const year = runtimeProofNumber(raw?.year, 1900)
     const format = runtimeProofString(raw?.format, 40).toUpperCase()
-    const spellings = runtimeProofStrings(raw?.spellings, 8).filter((spelling) => /^\d{1,2}f?$/.test(spelling))
+    const spellings = runtimeProofStrings(raw?.spellings, 8).filter((spelling) => /^\d{1,2}(?:~[^~\s]{1,8})?f?$/u.test(spelling))
     // How far a serial owner's numbering runs (`reach`, null when unknown) and the sequels it
     // runs through (`chain`): without them the worker would read a known chain as unknown.
     const reach = runtimeProofNumber(raw?.reach, 1)
@@ -264,7 +264,9 @@ function runtimeProofAliasOwners (value) {
       format: ['TV', 'TV_SHORT', 'MOVIE', 'SPECIAL', 'OVA', 'ONA', 'MUSIC'].includes(format) ? format : null,
       spellings: spellings.length ? spellings : ['0'],
       ...(raw && 'reach' in raw ? { reach: Number.isInteger(reach) && reach <= 100000 ? reach : null } : {}),
-      ...(chain ? { chain } : {}) })
+      ...(chain ? { chain } : {}),
+      ...(raw?.main === true ? { main: true } : {}),
+      ...(raw && 'native' in raw ? { native: raw.native ? runtimeProofString(raw.native, 200) : null } : {}) })
     if (out.length >= RUNTIME_PROOF_ALIAS_OWNER_LIMIT) break
   }
   return out

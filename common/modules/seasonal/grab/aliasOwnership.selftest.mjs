@@ -31,7 +31,7 @@
 //   node --experimental-default-type=module common/modules/seasonal/grab/aliasOwnership.selftest.mjs
 import assert from 'node:assert/strict'
 import fs from 'node:fs'
-import { aliasOwnershipIndex, aliasOwnersFor, canonicalTitle, claimKeys, competingOwners, latinProjection, listAliasOwnershipIndex, mainTitle, ownerNumberingRunsOn, ownershipKey, ownershipReadings, prequelNumberingContinues, releaseTitlePrefix, workOwnershipKeys } from './aliasOwnership.js'
+import { aliasOwnershipIndex, aliasOwnersFor, canonicalTitle, claimKeys, closingSymbol, competingOwners, latinProjection, listAliasOwnershipIndex, mainTitle, nativeKey, ownerNumberingRunsOn, ownershipKey, ownershipReadings, prequelNumberingContinues, releaseTitlePrefix, sharedNameIndex, workOwnershipKeys } from './aliasOwnership.js'
 import { verifyBenchmarkCandidate, verifyBenchmarkTorrentManifest } from './benchmarkVerifier.js'
 import { normalizeSeasonalRuntimeProof, seasonalManifestDeliverySelection, seasonalRuntimeProofForCandidate } from './deliveryPlan.js'
 
@@ -1101,6 +1101,75 @@ const line = (title, target = tv) => verifyBenchmarkCandidate({ title, infoHash:
     relatedTitles: [{ id: 198, relationType: 'PREQUEL', format: 'TV', episodes: 142, year: 1990, titles: ['Example Saga'] }] }
   assert.deepEqual(competingOwners(second, 'examplesaga|1|1', { episode: 1420, publishedAt: Date.parse('2024-01-22T00:00:00Z'), weekly: true }), [])
   assert.deepEqual(competingOwners(second, 'examplesaga|1|1', { episode: 1420, publishedAt: Date.parse('2026-01-22T00:00:00Z'), weekly: true }), [198])
+}
+
+{
+  // Review round 17 fix pass 2: the catalog-wide shared-name index ships with the app and every list ledger
+  // carries it, so a name unrelated works share stays shared whatever the list holds.
+  const shared = sharedNameIndex()
+  assert.ok(shared.size > 1000, 'the shipped index loads')
+  for (const [k, owners] of [...shared].slice(0, 50)) {
+    assert.ok(Object.isFrozen(owners) && owners.every(Object.isFrozen), k)
+    assert.ok(owners.every((owner) => Number.isSafeInteger(owner.id) && owner.spellings.length), k)
+  }
+  const [sharedKey, sharedOwners] = [...shared].find(([, owners]) => owners.length >= 2)
+  const listed = listAliasOwnershipIndex([])
+  assert.deepEqual(listed.get(sharedKey).map((owner) => owner.id), sharedOwners.map((owner) => owner.id), 'an empty list still knows the shared name')
+  assert.equal(listAliasOwnershipIndex([], { catalog: false }).size, 0)
+  // A list entry's own facts win over the shipped copy; the other shipped owners stay.
+  const own = sharedOwners[0]
+  const entry = { id: own.id, type: 'ANIME', format: own.format, episodes: 999, title: { romaji: 'Listed Name Only' }, synonyms: [] }
+  const merged = listAliasOwnershipIndex([entry])
+  assert.equal(merged.get(sharedKey).filter((owner) => owner.id === own.id).length, 1)
+  assert.equal(merged.get(sharedKey).find((owner) => owner.id === own.id).episodes, own.episodes, 'the entry does not answer to the key itself')
+  assert.equal(merged.get('listednameonly|1|1')[0].episodes, 999)
+  assert.ok(sharedOwners.every((owner) => merged.get(sharedKey).some((row) => row.id === owner.id)))
+
+  // `main`: a work answering to the name only through its own main name (`X` kept as a synonym of
+  // `X: Subtitle`) does not take the name from a target whose own title it is.
+  const literal = { ...tv, anilistId: 300, rawSearchTitles: ['Example Saga'], titles: ['Example Saga'], episodes: 24,
+    aliasOwners: [{ key: 'examplesaga|1|1', id: 301, episodes: 1, year: 2017, format: 'MOVIE', spellings: ['0'], main: true }] }
+  assert.deepEqual(competingOwners(literal, 'examplesaga|1|1', { episode: 1, literal: true }), [])
+  assert.deepEqual(competingOwners(literal, 'examplesaga|1|1', { episode: 1 }), [301], 'a main name of the target meets it')
+  assert.equal(line('[Grp] Example Saga - 01 [1080p].mkv', { ...literal, nextEpisode: 1 }).verdict, 'verified')
+
+  // A derived main name (`Example Saga` of `Example Saga: Arc Name`) proves nothing while another work is
+  // titled with it bare; the literal owner keeps it.
+  const derived = { ...tv, anilistId: 310, rawSearchTitles: ['Example Saga: Arc Name'], titles: ['Example Saga: Arc Name'], episodes: 24 }
+  assert.equal(line('[Grp] Example Saga - 03 [1080p].mkv', derived).verdict, 'verified', 'no other work answers to the main name')
+  const homonym = { key: 'examplesaga|1|1', id: 311, episodes: 12, year: 2005, format: 'TV', spellings: ['0'] }
+  const withHomonym = line('[Grp] Example Saga - 03 [1080p].mkv', { ...derived, aliasOwners: [homonym] })
+  assert.equal(withHomonym.verdict, 'ambiguous')
+  assert.ok(withHomonym.uncertainties.includes('unproven_alias_ownership'))
+  assert.equal(line('[Grp] Example Saga - 03 [1080p].mkv', { ...tv, anilistId: 311, episodes: 12,
+    aliasOwners: aliasOwnersFor(311, ['Example Saga'], aliasOwnershipIndex([{ id: 310, format: 'TV', episodes: 24, title: { romaji: 'Example Saga: Arc Name' } }])) }).verdict,
+  'verified', 'the main name of another work does not take the literal title')
+
+  // `native`: a line spelling the target's own native title beside the shared Latin name separates the target
+  // from a same-name work of another native title, never from one of the same native title (`(2019)` aside).
+  assert.equal(nativeKey('例のサーガ (2019)'), nativeKey('例のサーガ'))
+  assert.notEqual(nativeKey('例のサーガ'), nativeKey('例のサーガ 第二期'))
+  const nativeTarget = { ...tv, anilistId: 320, nativeTitles: ['例のサーガ'], nextEpisode: 1 }
+  const other = { key: 'examplesaga|1|1', id: 321, episodes: 12, year: 2015, format: 'TV', spellings: ['0'], native: nativeKey('別のサーガ') }
+  const remake = { ...other, id: 322, native: nativeKey('例のサーガ (2019)') }
+  const result = (owners, name) => line(name, { ...nativeTarget, aliasOwners: owners }).verdict
+  assert.equal(result([other], '[Grp] Example Saga 例のサーガ - 01 [1080p].mkv'), 'verified')
+  assert.equal(result([other], '[Grp] Example Saga - 01 [1080p].mkv'), 'ambiguous', 'no native title: still shared')
+  assert.equal(result([remake], '[Grp] Example Saga 例のサーガ - 01 [1080p].mkv'), 'ambiguous', 'the same native name')
+  assert.equal(result([{ ...other, native: null }], '[Grp] Example Saga 例のサーガ - 01 [1080p].mkv'), 'ambiguous', 'an owner of unknown native title')
+  assert.notEqual(result([other], '[Grp] Example Saga 別のサーガ - 01 [1080p].mkv'), 'verified', 'another native title')
+
+  // `symbol`: a line stating the target's own closing symbol (`Example Saga° - 15`) names only works spelled with it.
+  assert.equal(closingSymbol('Example Saga°'), '°')
+  assert.equal(closingSymbol('Example Saga!!'), null, 'a punctuation run is read as `run`')
+  assert.deepEqual(workOwnershipKeys(['Example Saga°']).get('examplesaga|1|1'), ['0~°'])
+  const marked = { ...tv, anilistId: 330, rawSearchTitles: ['Example Saga°'], titles: ['Example Saga°'], nextEpisode: 15, episodes: 51 }
+  const bare = { key: 'examplesaga|1|1', id: 331, episodes: 201, year: 2006, format: 'TV', spellings: ['0'] }
+  assert.equal(line('[Grp] Example Saga° - 15 [720p].mkv', { ...marked, aliasOwners: [bare] }).verdict, 'verified')
+  assert.equal(line('[Grp] Example Saga - 15 [720p].mkv', { ...marked, aliasOwners: [bare] }).verdict, 'ambiguous', 'the bare name is shared')
+  assert.equal(line('[Grp] Example Saga° - 15 [720p].mkv', { ...marked, aliasOwners: [{ ...bare, spellings: ['0~°'] }] }).verdict, 'ambiguous')
+  const proof = seasonalRuntimeProofForCandidate({ ...marked, aliasOwners: [{ ...bare, spellings: ['0~°', '0f'] }] }, { title: '[Grp] Example Saga° - 15 [720p].mkv', infoHash: hash })
+  assert.deepEqual(proof.target.aliasOwners[0].spellings, ['0~°', '0f'], 'the runtime proof keeps the symbol')
 }
 
 console.log('alias ownership selftests passed: canonical names, line prefix, ledger, owners, verifier rules, manifests, one-video selection, review rounds 1-5 and 9, restored bracket-file identity negatives')
