@@ -51,9 +51,9 @@ function bindNativeIdentity (originalTarget, resolvedTarget = originalTarget) {
   return target
 }
 
-export const BENCHMARK_VERIFIER_VERSION = 'strict-title-v45'
+export const BENCHMARK_VERIFIER_VERSION = 'strict-title-v46'
 /** Proof derived from the immutable `info` dictionary and its actual file list. */
-export const BENCHMARK_FILE_VERIFIER_VERSION = 'strict-file-v52'
+export const BENCHMARK_FILE_VERIFIER_VERSION = 'strict-file-v53'
 /**
  * The benchmark target builder (`buildTarget` in the probe, its replay in the report) whose
  * snapshots this verifier reads. A snapshot from another builder carries other evidence
@@ -61,7 +61,7 @@ export const BENCHMARK_FILE_VERIFIER_VERSION = 'strict-file-v52'
  * `ownEpisodeRenumbering`, owner rows without their numbering `reach` / `chain`), so
  * measurement replays refuse it instead of verifying against it.
  */
-export const BENCHMARK_TARGET_BUILDER_VERSION = 'audit-target-v35'
+export const BENCHMARK_TARGET_BUILDER_VERSION = 'audit-target-v36'
 /** Raw `.torrent` evidence is retained so reports can re-derive the saved file manifest. */
 export const BENCHMARK_TORRENT_EVIDENCE_VERSION = 'torrent-evidence-v1'
 
@@ -875,13 +875,16 @@ function canonicalAlias (title) {
 
 /**
  * `Show!! - 04` names the installment a run of marks numbers (`Show!!: Subtitle` beside
- * `Show!: Subtitle`) when a related entry is spelled with that run and the target is not.
+ * `Show!: Subtitle`) when a related entry is spelled with that run and the target is not. A
+ * related title stating its installment in words besides (`Show!! Second Season`) carries the
+ * run as the franchise's name, not as its installment.
  */
 function relatedPunctuationInstallment (headline, target) {
   const marked = /[!?♪]{2,}$/.test(String(headline || '').trim()) && markedKey(headline)
   if (!marked) return false
-  const spells = (titles) => (titles || []).some((title) => markedKey(title).startsWith(marked))
-  return !spells(allTargetTitles(target)) && (target?.relatedTitles || []).some((relation) => spells(relation.titles))
+  const spells = (titles, numbering = false) => (titles || []).some((title) => markedKey(title).startsWith(marked) &&
+    !(numbering && (canonicalAlias(title).season > 1 || canonicalAlias(title).part > 1)))
+  return !spells(allTargetTitles(target)) && (target?.relatedTitles || []).some((relation) => spells(relation.titles, true))
 }
 const markedKey = (value) => String(value || '').toLowerCase().replace(/[^\p{L}\p{N}!?♪]+/gu, '')
 
@@ -2577,7 +2580,12 @@ export function verifyBenchmarkCandidate (candidate, target, opts = {}) {
     // `<Cyrillic words>: Show. <Cyrillic words>` is matched by its Latin part): the name the line
     // does state is then a name other works can share too, and its owners compete as well.
     // Each reading of the claimed name (a closing numeral may be the name's: `Ranma 1/2 S01`).
-    const keys = claimKeys(named, stating)
+    // A closing numeral a title of the target's own spells as part of its name (`White Album 2`, not `WHITE ALBUM 2nd
+    // Season`), on a line stating no season, is the name's: works answering to it read as a season are not named by it
+    // (the reverse of `numeralNameOpen`).
+    const ownNumeral = named.numeral && !stating.season && workOwnershipKeys(Array.isArray(target?.rawSearchTitles) && target.rawSearchTitles.length
+      ? target.rawSearchTitles : target?.titles || []).has(`${named.base}${named.numeral}|1|1`)
+    const keys = claimKeys(ownNumeral ? { ...named, base: named.base + named.numeral, season: null, numeral: null } : named, stating)
     // A bare closing numeral the target spells only as an explicit season may be the name's
     // own (`White Album 2` beside `WHITE ALBUM 2nd Season`): the works answering to the name
     // with its numeral compete too.
@@ -2621,7 +2629,9 @@ export function verifyBenchmarkCandidate (candidate, target, opts = {}) {
       // The line states the name's own closing symbol (`Gintama° - 15`).
       symbol: ownSymbol && identityHeadline.normalize('NFKC').includes(ownSymbol) ? ownSymbol : null,
       // The line, or the torrent holding the file (`Show S1 (BD)/Show - 06.mkv`), states the first season.
-      firstStated: stating.season === 1 || (!stating.season && opts.firstSeasonPack === true)
+      firstStated: stating.season === 1 || (!stating.season && opts.firstSeasonPack === true),
+      // The line names no installment of the name: no season, part or year.
+      headNamed: !stating.season && !stating.part && !years.length
     }
     // A release published in the target episode's broadcast week names the work airing then: not a sequel
     // answering to the same name, which airs only after the target's run.

@@ -17,7 +17,7 @@ import {
   targetEpisodeFacts
 } from './episodeMapping.js'
 import { oversizeIdentityFromMedia } from './pick.js'
-import { aliasOwnersFor, listAliasOwnershipIndex } from './aliasOwnership.js'
+import { aliasOwnersFor, listAliasOwnershipIndex, premiereStamp } from './aliasOwnership.js'
 import Debug from 'debug'
 
 const debug = Debug('ui:seasonal:workQueue')
@@ -56,6 +56,8 @@ function relatedTitleEvidence (media) {
       format: node.format || null,
       episodes: Number(node.episodes) || null,
       year: Number(node.startDate?.year) || Number(node.seasonYear) || null,
+      // Its start date when the month is known (`premiereStamp`): a work dated by its year alone may have aired all year.
+      ...(premiereStamp(node.startDate) ? { premiered: premiereStamp(node.startDate) } : {}),
       titles
     })
   }

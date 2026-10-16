@@ -364,7 +364,7 @@ const STRICT_CATALOG_STRESS_WORKLOAD = Object.freeze({
 })
 // Equal to benchmarkVerifier's BENCHMARK_TARGET_BUILDER_VERSION (asserted by the selftest);
 // replay tools refuse a targetSnapshot built under another version.
-const TARGET_BUILDER_VERSION = 'audit-target-v35'
+const TARGET_BUILDER_VERSION = 'audit-target-v36'
 // Relation node type is required to distinguish anime siblings from source material.
 // A benchmark must never quietly reuse an export that predates that fact.
 const LIBRARY_SCHEMA_VERSION = 'audit-library-v4-certified-mal-universe'
@@ -3154,6 +3154,10 @@ function relatedTitleSnapshot (entry) {
       format: node.format || null,
       episodes: Number(node.episodes) || null,
       year: Number(node.startDate?.year) || Number(node.seasonYear) || null,
+      // As the app's builder: the start date YYYYMMDD (day 00 when unknown) when the month is known.
+      ...(Number(node.startDate?.year) > 1900 && Number(node.startDate?.month) >= 1
+        ? { premiered: Number(node.startDate.year) * 10000 + Number(node.startDate.month) * 100 + (Number(node.startDate?.day) || 0) }
+        : {}),
       titles
     })
   }

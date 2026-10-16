@@ -173,6 +173,7 @@ function normalizedRuntimeProofRelatedTitles (value) {
     const relationType = runtimeProofString(raw?.relationType, 40).toUpperCase()
     const episodes = runtimeProofNumber(raw?.episodes, 1)
     const year = runtimeProofNumber(raw?.year, 1900)
+    const premiered = runtimeProofNumber(raw?.premiered, 19000100)
     const key = `${Number.isInteger(id) && id > 0 ? id : ''}\u0000${titles.map((title) => title.toLocaleLowerCase()).join('\u0001')}`
     if (!titles.length || seen.has(key)) continue
     seen.add(key)
@@ -181,7 +182,8 @@ function normalizedRuntimeProofRelatedTitles (value) {
       ...(['SEQUEL', 'PREQUEL', 'PARENT', 'ALTERNATIVE', 'SIDE_STORY', 'SPIN_OFF', 'OTHER'].includes(relationType)
         ? { relationType } : {}),
       ...(Number.isInteger(episodes) && episodes <= 1000 ? { episodes } : {}),
-      ...(Number.isInteger(year) && year <= 2200 ? { year } : {}) })
+      ...(Number.isInteger(year) && year <= 2200 ? { year } : {}),
+      ...(Number.isInteger(premiered) && premiered <= 22001231 ? { premiered } : {}) })
   }
   return out
 }
@@ -252,6 +254,7 @@ function runtimeProofAliasOwners (value) {
     if (!/^[^|]+\|\d{1,2}\|\d{1,2}$/.test(key) || !Number.isSafeInteger(id) || id <= 0) continue
     const episodes = runtimeProofNumber(raw?.episodes, 1)
     const year = runtimeProofNumber(raw?.year, 1900)
+    const premiered = runtimeProofNumber(raw?.premiered, 19000100)
     const format = runtimeProofString(raw?.format, 40).toUpperCase()
     const spellings = runtimeProofStrings(raw?.spellings, 8).filter((spelling) => /^\d{1,2}(?:~[^~\s]{1,8})?f?$/u.test(spelling))
     // How far a serial owner's numbering runs (`reach`, null when unknown) and the sequels it
@@ -263,6 +266,7 @@ function runtimeProofAliasOwners (value) {
     out.push({ key, id,
       episodes: Number.isInteger(episodes) && episodes <= 100000 ? episodes : null,
       year: Number.isInteger(year) && year <= 2200 ? year : null,
+      ...(Number.isInteger(premiered) && premiered <= 22001231 ? { premiered } : {}),
       format: ['TV', 'TV_SHORT', 'MOVIE', 'SPECIAL', 'OVA', 'ONA', 'MUSIC'].includes(format) ? format : null,
       spellings: spellings.length ? spellings : ['0'],
       ...(raw && 'reach' in raw ? { reach: Number.isInteger(reach) && reach <= 100000 ? reach : null } : {}),

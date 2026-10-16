@@ -49,6 +49,8 @@
 //   Subtitle`): the ledger rows (`aliasOwnersFor`) are recomputed above for every upgrade.
 // - v35 adds `weeklyRelease` (the numbers a weekly release of the key may state and the end of its airing window), from
 //   the frozen mapping (`targetCalendarFacts`).
+// - v36 dates each relation by its start date when the month is known (`premiered`, YYYYMMDD with day 00 when unknown),
+//   from the frozen media's relation nodes.
 // - `allowedEpisodes` follows from the episode facts above.
 //
 // Everything else the verifier and picker read (titles, relations, season and part hints, the
@@ -119,6 +121,13 @@ export function upgradeTargetSnapshot (snapshot, { builderVersion, aliasOwnershi
   if (to >= 35 && from < 35) {
     if (typeof targetCalendarFacts !== 'function') throw new Error('target_snapshot_upgrade_calendar_missing')
     target.weeklyRelease = targetCalendarFacts(media, snapshot.targetEvidence?.aniZipMapping ?? null, episode).weeklyRelease ?? null
+  }
+  if (to >= 36 && from < 36 && Array.isArray(target.relatedTitles)) {
+    const nodes = new Map((media.relations?.edges || []).map((edge) => [Number(edge?.node?.id), edge?.node]))
+    for (const relation of target.relatedTitles) {
+      const start = nodes.get(Number(relation?.id))?.startDate
+      if (Number(start?.year) > 1900 && Number(start?.month) >= 1) relation.premiered = Number(start.year) * 10000 + Number(start.month) * 100 + (Number(start.day) || 0)
+    }
   }
   target.allowedEpisodes = allowedSearchEpisodes(target)
   target.builderVersion = builderVersion

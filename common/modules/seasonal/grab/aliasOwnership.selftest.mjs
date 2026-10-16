@@ -739,11 +739,12 @@ const line = (title, target = tv) => verifyBenchmarkCandidate({ title, infoHash:
 // ---- review round 4 (strict-title-v27 / strict-file-v34 / audit-target-v19) -------------------------
 {
   // A closing numeral may be the name's own: such a title answers both ways, and a claim carries
-  // both readings with the season the line states.
+  // both readings with the season the line states, unless that season contradicts the numeral read as one.
   assert.deepEqual(ownershipReadings('Example 1/2').map(ownershipKey), ['example1|2|1', 'example12|1|1'])
   assert.deepEqual(ownershipReadings('Blade X').map(ownershipKey), ['blade|10|1', 'bladex|1|1'])
   assert.deepEqual(ownershipReadings('Example Saga Season 2').map(ownershipKey), ['examplesaga|2|1'], 'an explicit season has one reading')
-  assert.deepEqual(claimKeys(canonicalTitle('Example 1/2'), { season: 1 }), ['example1|1|1', 'example12|1|1'])
+  assert.deepEqual(claimKeys(canonicalTitle('Example 1/2'), { season: 1 }), ['example12|1|1'], 'S01 reads the numeral as part of the name')
+  assert.deepEqual(claimKeys(canonicalTitle('Example 1/2'), { season: 2 }), ['example1|2|1', 'example12|2|1'])
   assert.equal(key('Example Saga 2: Part II'), 'examplesaga|2|2', 'a Roman part is a part')
   assert.equal(key('Example Saga 4th Season 2-nensei-hen'), 'examplesaga2nenseihen|4|1', 'the ordinal names the season, not the number after it')
   // A secondary title's closing numeral is no installment of the work; its primary title's is.

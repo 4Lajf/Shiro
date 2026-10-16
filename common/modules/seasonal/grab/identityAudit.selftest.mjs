@@ -22,7 +22,8 @@
 // strict-title-v42 / strict-file-v49 / audit-target-v33 (review round 17, fix pass 1) and
 // strict-title-v43 / strict-file-v50 / audit-target-v34 (review round 17, fix pass 2) and
 // strict-title-v44 / strict-file-v51 / audit-target-v35 (review round 17, fix pass 3) and
-// strict-title-v45 / strict-file-v52 / audit-target-v35 (review round 18, fix pass 1);
+// strict-title-v45 / strict-file-v52 / audit-target-v35 (review round 18, fix pass 1) and
+// strict-title-v46 / strict-file-v53 / audit-target-v36 (review round 18, fix pass 2);
 // see aliasOwnership.selftest.mjs). Each accepting rule is paired with the negative
 // it must keep refusing.
 //   node --import ./scripts/shiru-node-hooks.mjs --experimental-default-type=module common/modules/seasonal/grab/identityAudit.selftest.mjs
@@ -33,9 +34,9 @@ import { absoluteFromMappings, allowedSearchEpisodes, episodeRowAirDate, mappedE
 import { explicitTitleYears, ownerOffAirAt, publishedWhileAiring, weeklyAiringDoubt, yearNamesOwnLine } from './aliasOwnership.js'
 import { extraSeriesEpisode } from './titleNormalize.js'
 
-assert.equal(BENCHMARK_VERIFIER_VERSION, 'strict-title-v45')
-assert.equal(BENCHMARK_FILE_VERIFIER_VERSION, 'strict-file-v52')
-assert.equal(BENCHMARK_TARGET_BUILDER_VERSION, 'audit-target-v35')
+assert.equal(BENCHMARK_VERIFIER_VERSION, 'strict-title-v46')
+assert.equal(BENCHMARK_FILE_VERIFIER_VERSION, 'strict-file-v53')
+assert.equal(BENCHMARK_TARGET_BUILDER_VERSION, 'audit-target-v36')
 
 const hash = '0123456789abcdef0123456789abcdef01234567'
 const tv = { anilistId: 1, rawSearchTitles: ['Example Saga'], titles: ['Example Saga'], format: 'TV',
