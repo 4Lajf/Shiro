@@ -455,7 +455,14 @@ for (const qualifier of ['II', 'Root A', '√A']) {
   }
   assert.equal(verifyOwn({ ...sourceReference, json: JSON.stringify({ info_hash: hash, anidb_aid: 43 }) }).verdict, 'contradicted')
   assert.notEqual(verifyOwn(sourceReference, { ...ownManifest, files: [{ ...ownManifest.files[0], path: `Arbor Forest - 01.mkv` }] }).verdict, 'verified', 'bare parent file cannot borrow the package source identity')
-  assert.notEqual(verifyOwn(sourceReference, { ...ownManifest, files: [{ ...ownManifest.files[0], path: `${title} S01E01.mkv` }] }).verdict, 'verified', 'explicit wrong season remains a veto')
+  assert.notEqual(verifyOwn(sourceReference, { ...ownManifest, files: [{ ...ownManifest.files[0], path: `${title} S03E01.mkv` }] }).verdict, 'verified', 'explicit wrong season remains a veto')
+  // Season 1 of a title stating no season that no related work answers to is a streamer numbering that title on its own
+  // (`ownTitleSeasonOne`); a title stating its season (`II`) keeps the veto.
+  if (qualifier === 'II') {
+    assert.notEqual(verifyOwn(sourceReference, { ...ownManifest, files: [{ ...ownManifest.files[0], path: `${title} S01E01.mkv` }] }).verdict, 'verified', 'season 1 of a title stating season 2')
+  } else if (qualifier === 'Root A') {
+    assert.equal(verifyOwn(sourceReference, { ...ownManifest, files: [{ ...ownManifest.files[0], path: `${title} S01E01.mkv` }] }).verdict, 'verified', 'season 1 of an unshared own title')
+  }
   assert.notEqual(verifyOwn(sourceReference, { ...ownManifest, files: [{ ...ownManifest.files[0], path: `${title} - 02.mkv` }] }).verdict, 'verified')
   for (const related of [
     { ...ownTarget.relatedTitles[0], nodeType: 'MANGA' },
@@ -929,7 +936,9 @@ console.log('selected extra versus related-series regressions passed')
   assert.notEqual(one('[Grp] Septem Peccata - Divina Ira - 02 [1080p].mkv').verdict, 'verified', 'wrong episode')
   assert.notEqual(one('[Grp] Septem Peccata - Iudicium Draconis - 01 [1080p].mkv').verdict, 'verified', 'sibling season subtitle')
   assert.notEqual(one('[Grp] Septem Peccata - Mandatorum Reditus - 01 [1080p].mkv').verdict, 'verified', 'prequel subtitle')
-  assert.notEqual(one('[Grp] Septem Peccata - Divina Ira S01E01 [1080p].mkv').verdict, 'verified', 'explicit wrong season stays a veto')
+  assert.notEqual(one('[Grp] Septem Peccata - Divina Ira S02E01 [1080p].mkv').verdict, 'verified', 'explicit wrong season stays a veto')
+  // Season 1 of the unshared installment name is a streamer numbering that name's seasons on its own (`ownTitleSeasonOne`).
+  assert.equal(one('[Grp] Septem Peccata - Divina Ira S01E01 [1080p].mkv').verdict, 'verified', 'season 1 of an unshared installment name')
   assert.notEqual(one('[Grp] Septem Peccata - Divina Ira Movie [1080p].mkv').verdict, 'verified', 'movie for TV target')
   assert.notEqual(one('[Grp] Septem Peccata - Divina Ira OVA - 01 [1080p].mkv').verdict, 'verified', 'OVA for TV target')
   assert.notEqual(one('[Grp] Septem Peccata - Divina Ira (2009) - 01 [1080p].mkv').verdict, 'verified', 'same title, different year')

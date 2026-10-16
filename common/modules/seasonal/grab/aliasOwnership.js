@@ -260,8 +260,11 @@ export function latinProjection (title) {
  * @returns {string[]}
  */
 export function titleOpenings (target) {
+  // Only for a first installment with its relation graph known: a later season's opening is its franchise's name, and
+  // without the graph no franchise head can be told apart.
   if (!target || typeof target !== 'object' || !SERIAL.has(String(target.format || '').toUpperCase()) ||
-      !(Number(target.episodes) > 1 || target.episodes == null)) return []
+      !(Number(target.episodes) > 1 || target.episodes == null) || !Array.isArray(target.relatedTitles) ||
+      Number(target.seasonHint) > 1 || target.relatedTitles.some((relation) => relation?.relationType === 'PREQUEL')) return []
   const cached = OPENINGS.get(target)
   if (cached) return cached
   const fold = (text) => String(text || '').normalize('NFKD').toLowerCase().replace(/[^\p{L}\p{N}]/gu, '')

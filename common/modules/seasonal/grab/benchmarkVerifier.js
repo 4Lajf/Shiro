@@ -352,9 +352,10 @@ function targetAliases (target) {
 /**
  * The names of a later season's direct serial prequel that name the target with the target's season stated beside them
  * (`Ijiranaide, Nagatoro-san S2` for `Ijiranaide, Nagatoro-san 2nd Attack`, TVDB's season 2): those stating no season of their
- * own, when no related work's title states that season of them. Alone they name the prequel.
+ * own, when no related work's title states that season of them, and a year only when the line states it. Alone they name the
+ * prequel.
  */
-function prequelSeasonNames (target) {
+function prequelSeasonNames (target, line) {
   const season = Number(target?.seasonHint)
   if (!(season > 1) || targetIsExtra(target) || !['TV', 'TV_SHORT', 'ONA'].includes(String(target?.format || '').toUpperCase())) return []
   const claimed = new Set((target.relatedTitles || []).flatMap((relation) => relation?.titles || []).map(canonicalTitle)
@@ -363,6 +364,8 @@ function prequelSeasonNames (target) {
     ['TV', 'TV_SHORT', 'ONA'].includes(String(relation.format || '').toUpperCase()))
     .flatMap((relation) => relation.titles || []).filter((title) => latinProjection(title) == null)
     .filter((title) => { const c = canonicalTitle(title); return c.season == null && c.part == null && !claimed.has(c.base) })
+    // A name its year sets apart (`Show (2020)`) names that version only beside the year.
+    .filter((title) => explicitTitleYears(title).every((year) => explicitTitleYears(line).includes(year)))
 }
 
 /** The target's catalog spellings: its aliases less the main names derived from them (`ownMainTitles`). */
@@ -646,8 +649,8 @@ function isTechnicalBracketContent (value, target = null) {
 
 const REGION_BRACKET_TOKEN = /^(?:us|uk|r[1-6](?:jp|us|uk|eu)?)$/i
 const DISC_BRACKET_TOKEN = /^(?:bd|bdrip|bluray|dvd|dvdrip|dvdr|remux|vhs|vhsrip|ld|ldrip|laserdisc)$/i
-/** A primed number (`Ep13(09')`): an inserted special counted after episode 9, whatever the line's other number says. */
-const PRIMED_NUMBER = /(?:^|[^\p{L}\p{N}])\d{1,3}['’′](?![\p{L}\p{N}])/u
+/** A bracketed primed number (`Ep13(09')`): an inserted special counted after episode 9, whatever the line's other number says. */
+const PRIMED_NUMBER = /[([]\s*\d{1,3}['’′]\s*[)\]]/u
 /** A disc rip's mark anywhere on a line (`(DVD)`, `[BD 1080p]`, `Blu-ray`, `.BDRip.`). */
 const DISC_MARK = /(?<![A-Za-z0-9])(?:BD|BDRip|BD-?Remux|Blu-?ray|DVD|DVDRip|DVD-?R|LD|LaserDisc)(?![A-Za-z])/i
 /** Is the region token at `index` part of an unbroken run of region tokens that touches a disc word? */
@@ -948,7 +951,7 @@ function titleEvidence (releaseTitle, target) {
       }
     }
     const leadBase = canonicalTitle(releaseTitlePrefix(releaseTitle)).base
-    const prequelName = prequelSeasonNames(target).find((title) => (identityKey && identityKeyForTarget(title, target) === identityKey) ||
+    const prequelName = prequelSeasonNames(target, releaseTitle).find((title) => (identityKey && identityKeyForTarget(title, target) === identityKey) ||
       (leadBase && canonicalTitle(title).base === leadBase))
     if (prequelName) return { kind: 'literal_base_plus_season', alias: prequelName, aliasKey: foldAlnum(prequelName) }
   }
@@ -1013,7 +1016,7 @@ function siblingEvidence (releaseTitle, target) {
   const targetKeys = targetAliases(target).flatMap((alias) => [alias.key, alias.bodyKey]).filter(Boolean)
   // A prequel's name beside the target's own season stated names the target (`prequelSeasonNames`).
   const stated = seasonTokenFromReleaseTitle(releaseTitle)
-  const prequelNamesTarget = new Set(stated > 1 && stated === benchmarkSeasonHint(target) ? prequelSeasonNames(target).map(foldAlnum) : [])
+  const prequelNamesTarget = new Set(stated > 1 && stated === benchmarkSeasonHint(target) ? prequelSeasonNames(target, releaseTitle).map(foldAlnum) : [])
   for (const relatedTarget of related) {
     for (const value of relatedTarget?.titles || []) {
       const alias = String(value || '').trim()
