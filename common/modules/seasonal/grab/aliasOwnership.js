@@ -648,6 +648,19 @@ export function publishedWhileAiring (target, publishedAt, line = '') {
 }
 
 /**
+ * Whether a season a line states is the target's own: one its own titles state (`Show 4th Season`, `Show S4`), else its season
+ * hint; or TVDB's season (`mappedSeason`) with TVDB's number for the key.
+ * @param {any} target
+ * @param {number} season
+ * @param {number} episode
+ */
+export function statesOwnSeason (target, season, episode) {
+  const titled = [...new Set([...(target?.rawSearchTitles || []), ...(target?.titles || [])].map((title) => canonicalTitle(title).season).filter((n) => n > 0))]
+  return (titled.length ? titled : [Number(target?.seasonHint) || 1]).includes(season) ||
+    (season === Number(target?.mappedSeason) && episode === Number(target?.mappedEpisode ?? target?.nextEpisode))
+}
+
+/**
  * Why a release of the target's episode is not proven by its airing (the airing fingerprint), or null when it is: a weekly
  * release (no disc, batch or complete pack) of a series, stating the key or its number counted on from the serial prequels
  * (ani.zip's absolute, at least their count), a number no other key of the entry carries by any count (`weeklyRelease`),
@@ -674,7 +687,7 @@ export function weeklyAiringDoubt (target, { lines, episode, season }, published
   const related = target?.relatedTitles || []
   const prequels = related.filter((relation) => relation?.relationType === 'PREQUEL' && serial(relation))
   const prior = prequels.reduce((sum, relation) => sum + (Number(relation.episodes) || 0), 0)
-  if (season != null && ![Number(target?.seasonHint) || 1, Number(target?.mappedSeason)].includes(season)) return 'season'
+  if (season != null && !statesOwnSeason(target, season, episode)) return 'season'
   const sxe = lines.some((line) => /(?:^|[^a-z0-9])S\d{1,2}[ ._-]?E\d/i.test(String(line).replace(/_/g, ' ')))
   if (episode !== key && (sxe || episode !== Number(target?.absoluteEpisode) || !(prior > 0 && episode - key >= prior))) return 'count'
   if (lines.some((line) => discSourced(line) || /(?:^|[^a-z])(?:batch|complete)(?![a-z])/i.test(line))) return 'not_weekly'

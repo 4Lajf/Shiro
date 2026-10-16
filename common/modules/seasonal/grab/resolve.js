@@ -708,6 +708,18 @@ function namedRelatedSibling (releaseTitle, target, line = {}) {
   return null
 }
 
+/** The head of a title before its subtitle (`Show` of `Show: Subtitle`, `Show -Subtitle-`, `Show - Subtitle`). */
+const titleHead = (title) => /^(.*?\p{L}.*?)\s*(?:[:：]|\s[-–—~])\s*(?=\S)/u.exec(String(title || '').trim())?.[1] || null
+
+function headWithOwnYear (line, headline, target) {
+  const year = Number(target?.year)
+  const head = foldAlnum(headline)
+  if (!(year > 0) || head.length < 6 || !explicitTitleYears(line).includes(year)) return false
+  if (![...(target?.rawSearchTitles || []), ...(target?.titles || [])].some((title) => foldAlnum(titleHead(title)) === head)) return false
+  return !(target?.relatedTitles || []).some((relation) => Number(relation?.year) === year && (relation.titles || []).some((title) => foldAlnum(title).startsWith(head))) &&
+    !(target?.aliasOwners || []).some((owner) => Number(owner?.year) === year && Number(owner?.id) !== Number(target?.anilistId) && foldAlnum(String(owner.key || '').split('|')[0]).startsWith(head))
+}
+
 /**
  * A shared franchise-head alias is appropriate for searching, not for unattended ownership.
  * If a related AniList entry explicitly has the same literal title, a release naming only that
@@ -1133,6 +1145,11 @@ async function resolveReleaseToTargetUncached (parsed, target, opts = {}) {
       titleOk = true
     }
   }
+
+  // The head the target's own title opens with (`Kino no Tabi` of `Kino no Tabi -the Beautiful World- the Animated Series`)
+  // beside the target's own start year (`Kino no Tabi (2017)`): the year names this version of the head, unless another work
+  // of that head related to it or answering to its names premiered that year too.
+  if (!titleOk && !seadex) titleOk = headWithOwnYear(fileName || rawTitle, rawTitle, target)
 
   // Classic short anthologies list every film in parentheses; bare title match refuses
   // short names inside that long line, so recover when the inventory names this entry.

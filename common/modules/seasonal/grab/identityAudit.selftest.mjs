@@ -1276,7 +1276,7 @@ assert.equal(listing('[Grp] Example Saga - 03 (BD 720p).mkv', tv).verdict, 'veri
   const manifest = { infoHash: hash, name: file, files: [{ path: file, length: 5e8 }] }
   const proof = (at) => verifyBenchmarkTorrentManifest({ title: file, infoHash: hash, pubDate: new Date(at).toISOString() }, s2, manifest, { selectedFileIndexes: [0] })
   assert.equal(proof(week).verdict, 'verified')
-  assert.equal(proof(week).airingProof.by, 'airing')
+  assert.equal(proof(week).settled.by, 'airing')
   assert.notEqual(proof(week + 30 * 864e5).verdict, 'verified', 'a late release')
 }
 // A key's own episode title beside its number names it, whenever it went out; another key's never does.
@@ -1287,7 +1287,7 @@ assert.equal(listing('[Grp] Example Saga - 03 (BD 720p).mkv', tv).verdict, 'veri
   const own = '[Grp] Space Saga - 02 - A Message from the Unknown [480p].mkv'
   assert.notEqual(proof(own, { ...titled, episodeTitles: null }).verdict, 'verified')
   assert.equal(proof(own).verdict, 'verified')
-  assert.equal(proof(own).airingProof.by, 'title')
+  assert.equal(proof(own).settled.by, 'title')
   assert.notEqual(proof('[Grp] Space Saga - 02 - A Message from the Unknown & A Woman Who Burns Like Paper.mkv').verdict, 'verified', 'another key titled too')
   assert.notEqual(proof('[Grp] Space Saga - 03 - A Message from the Unknown [480p].mkv').verdict, 'verified', 'not its number')
 }
@@ -1300,7 +1300,7 @@ assert.equal(listing('[Grp] Example Saga - 03 (BD 720p).mkv', tv).verdict, 'veri
   const owned = { ...tv, aliasOwners: [{ key: 'examplesaga|1|1', id: 5, format: 'OVA', episodes: 6, year: 2012 }] }
   const pack = (target, list = files) => verifyBenchmarkTorrentManifest({ title: name, infoHash: hash }, target, { infoHash: hash, name, files: list }, { selectedFileIndexes: [2] })
   assert.equal(pack(owned).verdict, 'verified', 'a six-episode OVA cannot hold the run')
-  assert.equal(pack(owned).airingProof.by, 'count')
+  assert.equal(pack(owned).settled.by, 'count')
   assert.notEqual(pack({ ...owned, aliasOwners: [{ ...owned.aliasOwners[0], format: 'TV', episodes: 13 }] }).verdict, 'verified', 'a longer series of the name')
   assert.notEqual(pack(owned, files.slice(1)).verdict, 'verified', 'a run missing an episode')
   assert.notEqual(pack({ ...owned, airing: true }).verdict, 'verified', 'a series still airing')

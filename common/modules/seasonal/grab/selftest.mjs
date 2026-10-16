@@ -16515,4 +16515,16 @@ await okAsync('a number inside the name is not the episode when an episode marke
   assert.equal((await resolveReleaseToTarget(await parseReleaseTitle(zero), tgt({ nextEpisode: 1, latestAired: 12, titles: ['Example Saga'] }), { releaseTitle: zero })).ok, false)
 })
 
+await okAsync('the head of an own title beside the own start year names this version of the head', async () => {
+  const remake = tgt({ nextEpisode: 1, latestAired: 12, year: 2017, format: 'TV', titles: ['Example Journey -the Beautiful World- the Animated Series'],
+    rawSearchTitles: ['Example Journey -the Beautiful World- the Animated Series'],
+    relatedTitles: [{ id: 9, relationType: 'ALTERNATIVE', format: 'TV', episodes: 13, year: 2003, titles: ['Example Journey: the Beautiful World'] }] })
+  const resolve = async (target, title) => (await resolveReleaseToTarget(await parseReleaseTitle(title), target, { host: 'nyaa', releaseTitle: title })).ok
+  assert.equal(await resolve(remake, '[Grp] Example Journey (2017) - 01 [1080p].mkv'), true)
+  assert.equal(await resolve(remake, '[Grp] Example Journey (2003) - 01 [1080p].mkv'), false, 'the other version\'s year')
+  assert.equal(await resolve(remake, '[Grp] Example Journey - 01 [1080p].mkv'), false, 'the bare head')
+  const twin = { ...remake, relatedTitles: [...remake.relatedTitles, { id: 10, relationType: 'SIDE_STORY', format: 'SPECIAL', episodes: 2, year: 2017, titles: ['Example Journey: Extra'] }] }
+  assert.equal(await resolve(twin, '[Grp] Example Journey (2017) - 01 [1080p].mkv'), false, 'another work of the head that year')
+})
+
 console.log(`\n${passed} assertions passed`)
