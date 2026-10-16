@@ -352,8 +352,8 @@ function targetAliases (target) {
 /**
  * The names of a later season's direct serial prequel that name the target with the target's season stated beside them
  * (`Ijiranaide, Nagatoro-san S2` for `Ijiranaide, Nagatoro-san 2nd Attack`, TVDB's season 2): those stating no season of their
- * own, when no related work's title states that season of them, and a year only when the line states it. Alone they name the
- * prequel.
+ * own and that one of the target's own names runs on from, when no related work's title states that season of them, and a
+ * year only when the line states it. Alone they name the prequel.
  */
 function prequelSeasonNames (target, line) {
   const season = Number(target?.seasonHint)
@@ -366,6 +366,9 @@ function prequelSeasonNames (target, line) {
     .filter((title) => { const c = canonicalTitle(title); return c.season == null && c.part == null && !claimed.has(c.base) })
     // A name its year sets apart (`Show (2020)`) names that version only beside the year.
     .filter((title) => explicitTitleYears(title).every((year) => explicitTitleYears(line).includes(year)))
+    // One the target's own names run on from (`Ijiranaide, Nagatoro-san` of `… 2nd Attack`); not a franchise word inside
+    // another name (`Monogatari` beside `Nisemonogatari`).
+    .filter((title) => (target.rawSearchTitles || []).some((own) => canonicalTitle(own).base.startsWith(canonicalTitle(title).base)))
 }
 
 /** The target's catalog spellings: its aliases less the main names derived from them (`ownMainTitles`). */
