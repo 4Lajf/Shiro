@@ -195,7 +195,7 @@ const runtimeProofInstant = (value) => {
 
 /**
  * The target's calendar facts for the runtime-proof snapshot (`airedAt`, `episodeAirDate`,
- * `followingAirDate`, `startAirDate`, `mappedSeason`, `sceneNumbering`, `episodeTitles`): the worker's file oracle checks the release's
+ * `followingAirDate`, `startAirDate`, `mappedSeason`, `sceneNumbering`, `episodeTitles`, `weeklyRelease`): the worker's file oracle checks the release's
  * publication date, TVDB numbering and episode titles against them as the renderer's did. Idempotent.
  */
 function runtimeProofCalendar (target) {
@@ -232,6 +232,8 @@ function runtimeProofCalendar (target) {
     out.episodeTitles = { own: titles(target.episodeTitles.own), other: titles(target.episodeTitles.other),
       ...(['segments', 'parts'].includes(target.episodeTitles.split) ? { split: target.episodeTitles.split } : {}), ...(extras.length ? { extras } : {}) }
   }
+  const until = runtimeProofInstant(target?.weeklyRelease?.until)
+  if (until) out.weeklyRelease = { numbers: (Array.isArray(target.weeklyRelease.numbers) ? target.weeklyRelease.numbers : []).filter((n) => Number.isInteger(n) && n > 0 && n <= 100000).slice(0, 2), until }
   return out
 }
 

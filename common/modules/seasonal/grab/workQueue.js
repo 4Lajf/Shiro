@@ -233,7 +233,7 @@ export async function buildGrabWorkQueue (opts = {}) {
         titles: mediaTitles
       })
       // The modal search derives the same facts with the same helper (torrentSearch.js).
-      const { seasonHint: epSeasonHint, absoluteEpisode, mappedEpisode, absoluteEpisodePrior, episodeAirDate, followingAirDate, startAirDate, mappedSeason, sceneNumbering, episodeTitles } = targetEpisodeFacts(media, mappings, nextEpisode, {
+      const { seasonHint: epSeasonHint, absoluteEpisode, mappedEpisode, absoluteEpisodePrior, episodeAirDate, followingAirDate, startAirDate, mappedSeason, sceneNumbering, episodeTitles, weeklyRelease } = targetEpisodeFacts(media, mappings, nextEpisode, {
         titles: mediaTitles,
         priorPartEpisodes,
         priorChainComplete,
@@ -307,6 +307,8 @@ export async function buildGrabWorkQueue (opts = {}) {
         sceneNumbering: sceneNumbering ?? undefined,
         // Its ani.zip title and those around it: a line spelling another names that episode.
         episodeTitles: episodeTitles ?? undefined,
+        // The numbers a weekly release of it may state and until when it goes out (the airing fingerprint).
+        weeklyRelease: weeklyRelease ?? undefined,
         nativeTitles: nativeTitlesFor(media, mappings),
         relatedTitles: relatedTitleEvidence(media),
         oversizeIdentity,

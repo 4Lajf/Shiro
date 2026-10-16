@@ -166,7 +166,7 @@ const root = path.resolve(here, '..')
 // has useful diagnostic rows, but it did not execute the production AutoGrab cascade and it
 // cannot substantiate a claim about what the app would actually enqueue.
 const BENCHMARK_SCOPE = 'episode_one_catalog_stress_replay_v1'
-const TARGET_BUILDER_VERSION = 'audit-target-v34'
+const TARGET_BUILDER_VERSION = 'audit-target-v35'
 // v10: alias-ownership evidence (`aliasOwners`); a v9 block with `collidedAliasKeys` fails as
 // target_evidence_version_invalid, not as an owners mismatch. v11: owners of a mixed-script
 // title's Latin projection. v12: serial owner rows carry their numbering `reach` / `chain`.
@@ -4295,7 +4295,7 @@ function replayTargetEvidence (target, libraryEntry = null, {
       extrasParentSeasonHint,
       anidbAid: nullableFiniteNumber(mappings?.mappings?.anidb_id),
       anidbEid: nullableFiniteNumber(mappingEpisode(mappings, episode)?.anidbEid ?? mappingEpisode(mappings, episode)?.anidb_eid),
-      ...(({ episodeAirDate, followingAirDate, startAirDate, mappedSeason, sceneNumbering, episodeTitles }) => ({ episodeAirDate, followingAirDate, startAirDate, mappedSeason, sceneNumbering, episodeTitles }))(targetCalendarFacts(media, mappings, episode)),
+      ...(({ episodeAirDate, followingAirDate, startAirDate, mappedSeason, sceneNumbering, episodeTitles, weeklyRelease }) => ({ episodeAirDate, followingAirDate, startAirDate, mappedSeason, sceneNumbering, episodeTitles, weeklyRelease }))(targetCalendarFacts(media, mappings, episode)),
       duration: nullablePositiveNumber(media.duration),
       airing: expectedAiring,
       airingEvaluatedAt: runtimeAiringAt,
@@ -4366,8 +4366,8 @@ function replayTargetEvidence (target, libraryEntry = null, {
     // The calendar facts the verifier checks a publication date against (audit-target-v21;
     // v22: `followingAirDate`, and the scene numbering of a key TVDB files as a special or as the
     // second half of a merged episode; v23: `episodeAirDate` moved by a stream's lead; v25: the
-    // episode titles around the key; v28: the TVDB season of the mapped key).
-    for (const field of ['episodeAirDate', 'followingAirDate', 'startAirDate', 'mappedSeason', 'sceneNumbering', 'episodeTitles']) {
+    // episode titles around the key; v28: the TVDB season of the mapped key; v35: the weekly release's numbers and window).
+    for (const field of ['episodeAirDate', 'followingAirDate', 'startAirDate', 'mappedSeason', 'sceneNumbering', 'episodeTitles', 'weeklyRelease']) {
       if (!sameJson(target?.[field] ?? null, expected[field] ?? null)) add('episode', `target_${field}_mismatch`)
     }
     for (const field of ['episodeNumbering', 'episodeOffset', 'partHint']) {

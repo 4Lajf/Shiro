@@ -588,7 +588,8 @@ export function explicitTitleYears (releaseTitle) {
   const title = String(releaseTitle || '')
   const years = []
   const seen = new Set()
-  for (const match of title.matchAll(/(?:^|[^\d])((?:19|20)\d{2})(?!\d)/g)) {
+  // A year stands apart from letters and digits: `[1966CC3D]` and `[D72B2090]` are checksums.
+  for (const match of title.matchAll(/(?:^|[^\dA-Za-z])((?:19|20)\d{2})(?![\dA-Za-z])/g)) {
     const year = Number(match[1])
     const yearStart = Number(match.index) + match[0].lastIndexOf(match[1])
     const before = title.slice(Math.max(0, yearStart - 12), yearStart)
@@ -644,6 +645,47 @@ export function publishedWhileAiring (target, publishedAt, line = '') {
   const published = Number(publishedAt)
   const aired = Date.parse(String(target?.episodeAirDate || ''))
   return !discSourced(line) && published > 0 && Number.isFinite(aired) && published >= aired - 7 * DAY_MS && published <= aired + 30 * DAY_MS
+}
+
+/**
+ * Why a release of the target's episode is not proven by its airing (the airing fingerprint), or null when it is: a weekly
+ * release (no disc, batch or complete pack) of a series, stating the key or its number counted on from the serial prequels
+ * (ani.zip's absolute, at least their count), a number no other key of the entry carries by any count (`weeklyRelease`),
+ * published from a day before the key aired until a week after and before the next key aired. Unless another work
+ * related to the target or answering to its names may have been airing an episode of that number then (`ownerOffAirAt`; a
+ * series of the name by any count for a number counted on; a work with no start year has not premiered): not its own
+ * serial prequels (over before it began) or sequels (not begun before its next key). A season the line states (`season`)
+ * is the target's own or TVDB's, `SxxEyy` stating the key itself; a year, the target's, a serial prequel's or its line's
+ * first (`yearNamesOwnLine`).
+ * @param {any} target
+ * @param {{ lines: string[], episode: number, season: number | null }} line
+ * @param {number | null} published epoch ms
+ * @returns {string | null}
+ */
+export function weeklyAiringDoubt (target, { lines, episode, season }, published) {
+  const weekly = target?.weeklyRelease
+  const aired = Date.parse(String(target?.episodeAirDate || ''))
+  const key = Number(target?.nextEpisode)
+  const serial = (work) => SERIAL.has(String(work?.format || '').toUpperCase())
+  if (!weekly || !Number.isFinite(aired) || !(published > 0) || !serial(target)) return 'unplaced'
+  if (published < aired - DAY_MS || !(published <= Date.parse(weekly.until))) return 'window'
+  if (target?.sceneNumbering?.sameNumberKey != null || !(weekly.numbers || []).includes(episode)) return 'number_shared'
+  const related = target?.relatedTitles || []
+  const prequels = related.filter((relation) => relation?.relationType === 'PREQUEL' && serial(relation))
+  const prior = prequels.reduce((sum, relation) => sum + (Number(relation.episodes) || 0), 0)
+  if (season != null && ![Number(target?.seasonHint) || 1, Number(target?.mappedSeason)].includes(season)) return 'season'
+  const sxe = lines.some((line) => /(?:^|[^a-z0-9])S\d{1,2}[ ._-]?E\d/i.test(String(line).replace(/_/g, ' ')))
+  if (episode !== key && (sxe || episode !== Number(target?.absoluteEpisode) || !(prior > 0 && episode - key >= prior))) return 'count'
+  if (lines.some((line) => discSourced(line) || /(?:^|[^a-z])(?:batch|complete)(?![a-z])/i.test(line))) return 'not_weekly'
+  const years = [target?.year, ...prequels.map((relation) => relation.year)].map(Number)
+  if (lines.some((line) => explicitTitleYears(line).some((year) => !years.includes(year) && !yearNamesOwnLine(target, year, { season, episode })))) return 'year'
+  const owners = new Map()
+  for (const owner of related) owners.set(Number(owner?.id), owner)
+  for (const owner of target?.aliasOwners || []) owners.set(Number(owner?.id), { ...owner, ...owners.get(Number(owner?.id)), named: true })
+  owners.delete(Number(target?.anilistId))
+  return [...owners.values()].every((owner) => (['PREQUEL', 'SEQUEL'].includes(owner.relationType) && serial(owner)) ||
+    (Number(owner.episodes) > 0 && episode > Number(owner.episodes) && (episode === key || !(owner.named && serial(owner)))) ||
+    !(Number(owner.year) > 0) || ownerOffAirAt({ ...owner, relationType: null }, published)) ? null : 'on_air'
 }
 
 /** A disc rip (`[BD]`, `DVDRip`, `BD Remux`): not made from a broadcast, so its date places no airing. */

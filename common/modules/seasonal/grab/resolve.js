@@ -7,7 +7,7 @@ import { extrasParentTitles, extrasKindFromTitles, releaseMatchesExtrasKind, rel
 import { mapEpisode, findSourceMappingTo } from './relations.js'
 import { allowedSearchEpisodes, installmentAbsoluteRange, isMultiEpisode, prologueFirstKey } from './episodeMapping.js'
 import { parseEpisodeField, episodeFieldCoversTarget, seadexAllowsMissingEpisode } from './episodeField.js'
-import { explicitTitleYears, ownerNumberingRunsOn, ownerOffAirAt, premieredAfter, prequelNumberingContinues, publishedWhileAiring, yearNamesOwnLine } from './aliasOwnership.js'
+import { explicitTitleYears, ownerNumberingRunsOn, ownerOffAirAt, premieredAfter, prequelNumberingContinues, publishedWhileAiring, weeklyAiringDoubt, yearNamesOwnLine } from './aliasOwnership.js'
 
 /**
  * Season the release states in a way an alias cannot withdraw, or null.
@@ -1337,8 +1337,11 @@ async function resolveReleaseToTargetUncached (parsed, target, opts = {}) {
   // A release that carries only a literal alias shared with a relation cannot be credited to
   // either entry. The source title matcher is deliberately broad for discovery; AutoGrab must
   // wait for a target-specific spelling rather than silently assigning a parent/sibling file.
-  if (titleOk && !extrasMatched && !seadex &&
-      releaseOnlyNamesSharedRelatedAlias(fileName || rawTitle, target, parseEpisodeField(parsed.episodeNumber).single, Date.parse(String(opts.pubDate || '')) || null)) {
+  // Unless the week it went out places it: the target's episode aired then and no other work of the name could have (`weeklyAiringDoubt`).
+  const single = parseEpisodeField(parsed.episodeNumber).single
+  const published = Date.parse(String(opts.pubDate || '')) || null
+  if (titleOk && !extrasMatched && !seadex && releaseOnlyNamesSharedRelatedAlias(fileName || rawTitle, target, single, published) &&
+      (single == null || weeklyAiringDoubt(target, { lines: [fileName || rawTitle], episode: single, season: seasonTokenFromReleaseTitle(fileName || rawTitle) ?? null }, published) != null)) {
     return { ok: false, reason: 'shared_relation_alias' }
   }
 

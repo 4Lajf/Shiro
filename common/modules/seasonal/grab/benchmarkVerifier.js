@@ -19,7 +19,7 @@ import {
   stripSeasonWords
 } from './titleNormalize.js'
 import { AIRDATE_MARGIN_MS, allowedSearchEpisodes, prequelContinuousPackMapping, prologueFirstKey } from './episodeMapping.js'
-import { canonicalTitle, claimKeys, closingSymbol, competingOwners, discSourced, explicitTitleYears, latinProjection, mainTitle, nativeKey, ownershipKey, ownershipReadings, publishedWhileAiring, releaseTitlePrefix, workOwnershipKeys, yearNamesOwnLine } from './aliasOwnership.js'
+import { canonicalTitle, claimKeys, closingSymbol, competingOwners, discSourced, explicitTitleYears, latinProjection, mainTitle, nativeKey, ownershipKey, ownershipReadings, premieredAfter, publishedWhileAiring, releaseTitlePrefix, weeklyAiringDoubt, workOwnershipKeys, yearNamesOwnLine } from './aliasOwnership.js'
 import { isVideoFilePath as isPlayableFilePath } from '../../anime/videoFiles.js'
 import { episodesFromFileName } from '../../anime/episodeFromName.js'
 import { maskLiteralTargetTitles } from '../../anime/titleOwnedTokens.js'
@@ -51,9 +51,9 @@ function bindNativeIdentity (originalTarget, resolvedTarget = originalTarget) {
   return target
 }
 
-export const BENCHMARK_VERIFIER_VERSION = 'strict-title-v43'
+export const BENCHMARK_VERIFIER_VERSION = 'strict-title-v44'
 /** Proof derived from the immutable `info` dictionary and its actual file list. */
-export const BENCHMARK_FILE_VERIFIER_VERSION = 'strict-file-v50'
+export const BENCHMARK_FILE_VERIFIER_VERSION = 'strict-file-v51'
 /**
  * The benchmark target builder (`buildTarget` in the probe, its replay in the report) whose
  * snapshots this verifier reads. A snapshot from another builder carries other evidence
@@ -61,7 +61,7 @@ export const BENCHMARK_FILE_VERIFIER_VERSION = 'strict-file-v50'
  * `ownEpisodeRenumbering`, owner rows without their numbering `reach` / `chain`), so
  * measurement replays refuse it instead of verifying against it.
  */
-export const BENCHMARK_TARGET_BUILDER_VERSION = 'audit-target-v34'
+export const BENCHMARK_TARGET_BUILDER_VERSION = 'audit-target-v35'
 /** Raw `.torrent` evidence is retained so reports can re-derive the saved file manifest. */
 export const BENCHMARK_TORRENT_EVIDENCE_VERSION = 'torrent-evidence-v1'
 
@@ -2284,6 +2284,21 @@ function namesOtherEpisodeTitle (line, target) {
 }
 
 /**
+ * The line names the key's own episode title after its number (`episodeTitles.own`, eight letters or more), and no other
+ * key's: with a number of the key's own (its key, absolute or TVDB number) it says which episode the file is.
+ */
+function namesOwnEpisodeTitle (line, target) {
+  const titles = target?.episodeTitles
+  const text = String(line || '').replace(/_/g, ' ')
+  const marker = titles?.own?.length && EPISODE_MARKER.exec(text)
+  if (!marker) return false
+  const names = allTargetTitles(target).map(foldAlnum).filter((name) => name.length >= 4)
+  const key = names.reduce((rest, name) => rest.split(name).join(' '), foldAlnum(text.slice(marker.index)))
+  return titles.own.some((title) => title.length >= 8 && key.includes(title) && !names.some((name) => name.includes(title))) &&
+    !(titles.other || []).some((title) => key.includes(title))
+}
+
+/**
  * A bare number on an entry whose keys divide what a group may number as one (`episodeTitles.split`):
  * `Part 1:` / `Part 2:` halves of one episode, where a group's `- 04` is the fourth whole episode
  * (keys 7-8); or several ` / ` stories per key of a long run, where a group may number the stories
@@ -3515,6 +3530,39 @@ function continuousPackFileVerification (verification, path, mapping) {
   return verification
 }
 
+/** The doubts a weekly release's airing (`weeklyAiringDoubt`) settles: which work answers to its name and which count its number follows. */
+const AIRING_SETTLES = /^(?:candidate_|manifest_|selected_file_)?(?:identity_or_episode_unproven|unproven_(?:alias_ownership|unqualified_head|title_year|title_qualifier|numeral_name|part_restart_episode|final_episode_number|stated_numbering|season_continuous_number|scene_numbering|sequel_season_number|missing_release_season|season_for_unsuffixed_target))$/
+
+/** The doubts a key's own episode title (`namesOwnEpisodeTitle`) settles: which count its number follows; never whose name it is. */
+const TITLE_SETTLES = /^(?:candidate_|manifest_|selected_file_)?(?:identity_or_episode_unproven|unproven_(?:title_qualifier|numeral_name|part_restart_episode|final_episode_number|stated_numbering|season_continuous_number|scene_numbering|sequel_season_number|missing_release_season|season_for_unsuffixed_target))$/
+
+/** The doubts a pack closed by its count (`countClosedPack`) settles: which work answers to its name and which of its files is the episode. */
+const COUNT_SETTLES = /^(?:candidate_|manifest_|selected_file_)?(?:identity_or_episode_unproven|unproven_(?:alias_ownership|unqualified_head|title_year|title_qualifier|extra_identity))$/
+
+/**
+ * A pack closed by its count: its episode videos (not notes, nor files under a kind, extras or credits folder) state 1..N
+ * once each, N the target's count, the target a series no longer airing, and no work related to it or answering to its
+ * names could hold such a run (a count of N or more, or one not known, of a work aired by the time the torrent went out).
+ * Its file stating a key is that episode.
+ * @param {any} target
+ * @param {string[]} paths
+ * @param {string} path the selected file
+ * @param {number | null} published epoch ms
+ */
+function countClosedPack (target, paths, path, published) {
+  const count = Number(target?.episodes)
+  if (!(count >= 2) || target?.airing || Number(target?.latestAired) < count || targetIsExtra(target) || !serialFormat(target)) return false
+  const root = torrentRootFolder(paths)
+  const main = paths.filter((p) => isDeliveryVideoPath(p) && !extraMarkedPath(p, target) && !(root ? p.slice(root.length + 1) : p).split('/').slice(0, -1)
+    .some((segment) => unownedWorkKind(segment, target) || /^\s*(?:SPs?|OP|ED|NC(?:OP|ED)?|Creditless)(?:[\s._-]*\d+)?\s*$/i.test(segment)))
+  const numbers = main.map((p) => episodesFromFileName(p.split('/').pop(), { target }))
+  if (main.length !== count || !main.includes(path) || numbers.some((n) => n.length !== 1 || !(n[0] >= 1 && n[0] <= count)) ||
+    new Set(numbers.map((n) => n[0])).size !== count || numbers[main.indexOf(path)][0] !== Number(target?.nextEpisode)) return false
+  const owners = [...(target?.relatedTitles || []), ...(target?.aliasOwners || [])]
+  return owners.every((owner) => Number(owner?.id) === Number(target?.anilistId) || !(Number(owner?.year) > 0) || premieredAfter(owner, published) ||
+    (Number(owner?.episodes) > 0 && Number(owner.episodes) < count))
+}
+
 export function verifyBenchmarkTorrentManifest (candidate, target, manifest, opts = {}) {
   const originalTarget = target
   const reference = catalogReferenceTarget(opts.catalogReference, candidate, target, manifest)
@@ -3796,6 +3844,38 @@ export function verifyBenchmarkTorrentManifest (candidate, target, manifest, opt
   if (conflicts.length) verdict = 'contradicted'
   else if (!expectedInfoHash || !manifestInfoHash || !selectedVideo.length || uncertainties.length) verdict = 'ambiguous'
   else if (selectedVideo.every((file) => file.verification?.verdict === 'verified')) verdict = 'verified'
+  // The torrent's only video, a series' weekly release with no kind word (`weeklyAiringDoubt`): the week it went out settles
+  // whose name and which count it states. Each reading states one number (or the file name does), and one season at most.
+  let airingProof = null
+  const settles = !conflicts.length && verdict === 'ambiguous' && expectedInfoHash && manifestInfoHash && !wholePackFallback && !usedFileIndexHint && selectedVideo.length === 1
+  // A pack closed by its count (`countClosedPack`) and named as the target holds its episodes by their numbers.
+  if (settles && multiVideo && uncertainties.every((uncertainty) => COUNT_SETTLES.test(uncertainty)) &&
+      [candidateVerification, manifestVerification, selectedVideo[0].verification?.pathVerification, selectedVideo[0].verification?.basenameVerification]
+        .some((reading) => reading?.matchedAlias) &&
+      countClosedPack(target, paths, selectedVideo[0].path, publishedAt)) {
+    airingProof = { settled: [...new Set(uncertainties)], by: 'count' }
+    verdict = 'verified'
+  } else if (settles && !multiVideo && uncertainties.every((uncertainty) => AIRING_SETTLES.test(uncertainty))) {
+    const file = selectedVideo[0]
+    const readings = [candidateVerification, manifestVerification, file.verification?.pathVerification, file.verification?.basenameVerification].filter(Boolean)
+    const basename = file.path.split('/').pop()
+    const stated = [...new Set(readings.map((reading) => reading.statedEpisode).filter((n) => n != null))]
+    const named = stated.length ? stated : episodesFromFileName(basename, { target })
+    const seasons = [...new Set(readings.map((reading) => reading.statedSeason).filter((n) => n != null))]
+    const lines = [candidate?.title, manifestName, basename].filter(Boolean)
+    const doubt = named.length !== 1 ? 'number' : seasons.length > 1 ? 'season' : targetIsExtra(target) || lines.some((line) => unownedWorkKind(line, target)) ? 'kind'
+      : weeklyAiringDoubt(target, { lines, episode: named[0], season: seasons[0] ?? null }, publishedAt)
+    const scene = target?.sceneNumbering
+    // Its own episode title beside a number the key carries (key, absolute or TVDB number) names the episode, whenever it went out.
+    const titled = doubt && named.length === 1 && uncertainties.every((uncertainty) => TITLE_SETTLES.test(uncertainty)) &&
+      [target?.nextEpisode, target?.absoluteEpisode, target?.mappedEpisode].map(Number).includes(named[0]) &&
+      !(scene && (scene.sameNumberKey != null || ['merge', 'zero'].includes(scene.shift))) && lines.some((line) => namesOwnEpisodeTitle(line, target))
+    if (doubt && !titled) airingProof = { doubt }
+    else {
+      airingProof = { settled: [...new Set(uncertainties)], by: titled ? 'title' : 'airing' }
+      verdict = 'verified'
+    }
+  }
 
   return {
     version: BENCHMARK_FILE_VERIFIER_VERSION,
@@ -3818,8 +3898,9 @@ export function verifyBenchmarkTorrentManifest (candidate, target, manifest, opt
     manifestVerification,
     resolvedPackageSiblingConflicts: resolvedSiblingConflicts,
     ...(continuousPack ? { continuousPack } : {}),
+    ...(airingProof ? { airingProof } : {}),
     conflicts: [...new Set(conflicts)],
-    uncertainties: [...new Set(uncertainties)]
+    uncertainties: airingProof?.settled ? [] : [...new Set(uncertainties)]
   }
 }
 

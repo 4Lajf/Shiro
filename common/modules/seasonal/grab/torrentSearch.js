@@ -229,6 +229,7 @@ export async function searchNyaaTorrentResults (options) {
     mappedSeason: facts.mappedSeason ?? undefined,
     sceneNumbering: facts.sceneNumbering ?? undefined,
     episodeTitles: facts.episodeTitles ?? undefined,
+    weeklyRelease: facts.weeklyRelease ?? undefined,
     nativeTitles: nativeTitlesFor(media, mappings),
     mediaIsAdult: !!media.isAdult,
     mediaGenres: Array.isArray(media.genres) ? media.genres.slice() : undefined,

@@ -892,7 +892,7 @@ export function sceneNumberingFromMappings (mappings, episode) {
  * @param {any} media
  * @param {any} mappings
  * @param {number} episode
- * @returns {{ episodeAirDate: string | null, followingAirDate: string | null, startAirDate: string | null, mappedSeason: number | null, sceneNumbering: ReturnType<typeof sceneNumberingFromMappings>, episodeTitles: ReturnType<typeof episodeTitleKeys> }}
+ * @returns {{ episodeAirDate: string | null, followingAirDate: string | null, startAirDate: string | null, mappedSeason: number | null, sceneNumbering: ReturnType<typeof sceneNumberingFromMappings>, episodeTitles: ReturnType<typeof episodeTitleKeys>, weeklyRelease: ReturnType<typeof weeklyReleaseFacts> }}
  */
 export function targetCalendarFacts (media, mappings, episode) {
   const at = (key) => mappings?.episodes?.[key] ?? mappings?.episodes?.[String(key)]
@@ -919,8 +919,35 @@ export function targetCalendarFacts (media, mappings, episode) {
     sceneNumbering: zeroEpisodeOffset(media, mappings)
       ? { season: null, episode: null, sameNumberKey: null, sameNumberSeason: null, sameNumberAirDate: null, shift: 'zero' }
       : sceneNumberingFromMappings(mappings, episode),
-    episodeTitles: episodeTitleKeys(mappings, episode)
+    episodeTitles: episodeTitleKeys(mappings, episode),
+    weeklyRelease: zeroEpisodeOffset(media, mappings) ? null : weeklyReleaseFacts(mappings, episode)
   }
+}
+
+/**
+ * What a weekly release of key `k` may state and until when it goes out (`airedWeekly` in the verifier): the
+ * numbers no other regular key carries by any count (its key, ani.zip's absolute, TVDB's), and the end of its
+ * window, a week after the key aired and before the next key did (an hour before a broadcast instant, a day before a
+ * date). Null without an air date, or where TVDB and AniDB date the key or the next one more than a day and a half
+ * apart (a schedule the sources do not agree on places no release).
+ *
+ * @param {any} mappings
+ * @param {number} k
+ * @returns {{ numbers: number[], until: string } | null}
+ */
+export function weeklyReleaseFacts (mappings, k) {
+  const rows = mappings?.episodes || {}
+  const regular = Object.keys(rows).filter((key) => /^\d+$/.test(key)).map((key) => ({ key: Number(key), row: rows[key] }))
+  const own = regular.find((r) => r.key === Number(k))
+  const next = regular.find((r) => r.key === Number(k) + 1)
+  const aired = Date.parse(episodeRowAirDate(own?.row) || '')
+  const agree = (row) => !row?.airDate || !row?.airdate || Math.abs(Date.parse(row.airDate) - Date.parse(row.airdate)) <= 1.5 * DAY_MS
+  if (!own || !Number.isFinite(aired) || !agree(own.row) || !agree(next?.row)) return null
+  const counts = (row) => [Number(row?.absoluteEpisodeNumber), Number(row?.episodeNumber)].filter((n) => n > 0)
+  const numbers = [own.key, Number(own.row?.absoluteEpisodeNumber)].filter((n, i, all) => n > 0 && all.indexOf(n) === i &&
+    !regular.some((r) => r.key !== own.key && (r.key === n || counts(r.row).includes(n))))
+  const following = Date.parse(episodeRowAirDate(next?.row) || '') - (next?.row?.airDateUtc ? 3600000 : DAY_MS)
+  return { numbers, until: new Date(Math.min(aired + 7 * DAY_MS, Number.isFinite(following) ? following : Infinity)).toISOString() }
 }
 
 /**

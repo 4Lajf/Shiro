@@ -47,6 +47,8 @@
 //   (`ownMappedEpisode`), read again from the frozen mapping. An absolute v30 dropped for such a key is not recovered.
 // - v33 keys a romanized word by its short spelling and adds the rows of the target's main names (`Show` of `Show:
 //   Subtitle`): the ledger rows (`aliasOwnersFor`) are recomputed above for every upgrade.
+// - v35 adds `weeklyRelease` (the numbers a weekly release of the key may state and the end of its airing window), from
+//   the frozen mapping (`targetCalendarFacts`).
 // - `allowedEpisodes` follows from the episode facts above.
 //
 // Everything else the verifier and picker read (titles, relations, season and part hints, the
@@ -113,6 +115,10 @@ export function upgradeTargetSnapshot (snapshot, { builderVersion, aliasOwnershi
   if (to >= 32 && from < 32 && snapshot.targetEvidence?.aniZipMapping) {
     if (typeof ownMappedEpisode !== 'function') throw new Error('target_snapshot_upgrade_mapping_missing')
     target.mappedEpisode = ownMappedEpisode(snapshot.targetEvidence.aniZipMapping, episode, media)
+  }
+  if (to >= 35 && from < 35) {
+    if (typeof targetCalendarFacts !== 'function') throw new Error('target_snapshot_upgrade_calendar_missing')
+    target.weeklyRelease = targetCalendarFacts(media, snapshot.targetEvidence?.aniZipMapping ?? null, episode).weeklyRelease ?? null
   }
   target.allowedEpisodes = allowedSearchEpisodes(target)
   target.builderVersion = builderVersion
