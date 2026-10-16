@@ -1185,19 +1185,6 @@ function isStandaloneTarget (target) {
     !target?.airing && !['TV', 'TV_SHORT'].includes(format))
 }
 
-/**
- * A one-episode work named by a literal title of its own that no related work's title shares (`Lupin III: From Russia with
- * Love`): an unnumbered line naming it is that work, whatever number ani.zip files it under. A name made with a format word
- * (`Show OAD`) is a family's, and an entry allowing several episodes is no single work.
- * @param {any} evidence
- * @param {any} target
- */
-function ownWorkNamed (evidence, target) {
-  return evidence?.kind === 'literal_alias' && Number(target?.episodes) === 1 && Number(target?.nextEpisode) === 1 && targetPart(target) <= 1 &&
-    !FORMAT_WORD.test(String(evidence.alias)) && !(Array.isArray(target?.allowedEpisodes) && target.allowedEpisodes.length > 1) &&
-    !(target?.relatedTitles || []).some((relation) => (relation.titles || []).some((title) => canonicalAlias(title).base === canonicalAlias(evidence.alias).base))
-}
-
 export function seasonalTargetIsExtra (target) {
   const format = String(target?.format || '').toUpperCase()
   if (format === 'OVA' || format === 'SPECIAL') return true
@@ -2907,7 +2894,7 @@ export function verifyBenchmarkCandidate (candidate, target, opts = {}) {
     // A segment or half of episode N states N: never the target's other keys, nor nothing.
     if (allowed.has(segmentEpisode(title))) uncertainties.push('unproven_stated_numbering')
     else conflicts.push('wrong_episode')
-  } else if ((!targetStandalone || Number(target?.nextEpisode) > 1) && !pack && !ownWorkNamed(evidence, target)) {
+  } else if ((!targetStandalone || Number(target?.nextEpisode) > 1) && !pack) {
     // An unnumbered release is a standalone work's only episode, never its second one.
     episodeEvidence = 'missing_explicit_episode'
   } else if (pack) {
