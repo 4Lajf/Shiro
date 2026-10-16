@@ -21,7 +21,8 @@
 // strict-title-v41 / strict-file-v48 / audit-target-v33 (review round 16, fix pass 3) and
 // strict-title-v42 / strict-file-v49 / audit-target-v33 (review round 17, fix pass 1) and
 // strict-title-v43 / strict-file-v50 / audit-target-v34 (review round 17, fix pass 2) and
-// strict-title-v44 / strict-file-v51 / audit-target-v35 (review round 17, fix pass 3);
+// strict-title-v44 / strict-file-v51 / audit-target-v35 (review round 17, fix pass 3) and
+// strict-title-v45 / strict-file-v52 / audit-target-v35 (review round 18, fix pass 1);
 // see aliasOwnership.selftest.mjs). Each accepting rule is paired with the negative
 // it must keep refusing.
 //   node --import ./scripts/shiru-node-hooks.mjs --experimental-default-type=module common/modules/seasonal/grab/identityAudit.selftest.mjs
@@ -32,8 +33,8 @@ import { absoluteFromMappings, allowedSearchEpisodes, episodeRowAirDate, mappedE
 import { explicitTitleYears, ownerOffAirAt, publishedWhileAiring, weeklyAiringDoubt, yearNamesOwnLine } from './aliasOwnership.js'
 import { extraSeriesEpisode } from './titleNormalize.js'
 
-assert.equal(BENCHMARK_VERIFIER_VERSION, 'strict-title-v44')
-assert.equal(BENCHMARK_FILE_VERIFIER_VERSION, 'strict-file-v51')
+assert.equal(BENCHMARK_VERIFIER_VERSION, 'strict-title-v45')
+assert.equal(BENCHMARK_FILE_VERIFIER_VERSION, 'strict-file-v52')
 assert.equal(BENCHMARK_TARGET_BUILDER_VERSION, 'audit-target-v35')
 
 const hash = '0123456789abcdef0123456789abcdef01234567'
@@ -1278,26 +1279,50 @@ assert.equal(listing('[Grp] Example Saga - 03 (BD 720p).mkv', tv).verdict, 'veri
   assert.equal(proof(week).verdict, 'verified')
   assert.equal(proof(week).settled.by, 'airing')
   assert.notEqual(proof(week + 30 * 864e5).verdict, 'verified', 'a late release')
+  // A file named for another work, listed under the target's name, is that work's whatever week it went out.
+  const other = 'Other Show S02E04 1080p WEB-DL-GRP.mkv'
+  assert.notEqual(verifyBenchmarkTorrentManifest({ title: `${other} (Example Saga)`, infoHash: hash, pubDate: new Date(week).toISOString() }, s2,
+    { infoHash: hash, name: other, files: [{ path: other, length: 5e8 }] }, { selectedFileIndexes: [0] }).verdict, 'verified', 'a file named for another work')
+}
+// A part's name: a synonym closing a primary name by a count no season or part of the target is (`Show 3` beside `Show`),
+// or a member's name of an anthology (as many names sharing no word with its own as it has episodes): a number after it
+// counts that part's episodes, never the target's.
+{
+  const parts = { ...tv, anilistId: 7, format: 'ONA', seasonHint: null, title: 'Fastening Saga', rawSearchTitles: ['Fastening Saga', 'Fastening Saga 3'], titles: ['Fastening Saga', 'Fastening Saga 3'], nextEpisode: 1, episodes: 8 }
+  assert.ok(listing('[Grp] Fastening Saga 3 - 01 [1080p].mkv', parts).uncertainties.includes('unproven_part_name_episode'))
+  assert.equal(listing('[Grp] Fastening Saga - 01 [1080p].mkv', parts).verdict, 'verified', 'the primary name')
+  const members = ['Dragon Dentist', 'Hill Climb Girl', 'Carnage', 'Robot on the Road']
+  const showcase = { ...tv, anilistId: 8, format: 'ONA', title: 'Animator Expo', rawSearchTitles: ['Animator Expo', ...members], titles: ['Animator Expo', ...members], nextEpisode: 1, episodes: 4 }
+  assert.ok(listing('[Grp] Carnage - 01 [1080p].mkv', showcase).uncertainties.includes('unproven_part_name_episode'))
+  assert.equal(listing('[Grp] Carnage - 01 [1080p].mkv', { ...showcase, episodes: 12 }).verdict, 'verified', 'names of a longer work')
+}
+// Of several files proving the key, the one stating it alone and named by the target is delivered: not a range clip, nor
+// a file named for another title proven only by its folder.
+{
+  const name = '[Grp] Example Saga [BD]'
+  const files = ['[Grp] Example Saga - 03 [BD].mkv', '[Grp] Example Saga - 01-12 [BD].mkv', '[Grp] Example Saga - 01 [BD].mkv'].map((p, i) => ({ path: `${name}/${p}`, length: i === 1 ? 1e7 : 1e9 }))
+  assert.deepEqual(seasonalManifestDeliverySelection(tv, name, { infoHash: hash, name, files }, { candidate: { title: name, infoHash: hash } }).selectedFileIndexes, [0])
 }
 // A key's own episode title beside its number names it, whenever it went out; another key's never does.
 {
   const titled = { ...tv, nextEpisode: 2, episodeTitles: { own: ['amessagefromtheunknown'], other: ['awomanwhoburnslikepaper'] } }
   const proof = (title, target = titled) => verifyBenchmarkTorrentManifest({ title, infoHash: hash }, target,
     { infoHash: hash, name: title, files: [{ path: title, length: 5e8 }] }, { selectedFileIndexes: [0] })
-  const own = '[Grp] Space Saga - 02 - A Message from the Unknown [480p].mkv'
+  const own = '[Grp] 02 - A Message from the Unknown [480p].mkv'
   assert.notEqual(proof(own, { ...titled, episodeTitles: null }).verdict, 'verified')
   assert.equal(proof(own).verdict, 'verified')
   assert.equal(proof(own).settled.by, 'title')
-  assert.notEqual(proof('[Grp] Space Saga - 02 - A Message from the Unknown & A Woman Who Burns Like Paper.mkv').verdict, 'verified', 'another key titled too')
-  assert.notEqual(proof('[Grp] Space Saga - 03 - A Message from the Unknown [480p].mkv').verdict, 'verified', 'not its number')
-  assert.notEqual(proof('[Grp] Space Saga - 02 - Another Tale of A Message from the Unknown Kind [480p].mkv').verdict, 'verified', 'a longer title holding it')
+  assert.notEqual(proof('[Grp] 02 - A Message from the Unknown & A Woman Who Burns Like Paper.mkv').verdict, 'verified', 'another key titled too')
+  assert.notEqual(proof('[Grp] 03 - A Message from the Unknown [480p].mkv').verdict, 'verified', 'not its number')
+  assert.notEqual(proof('[Grp] 02 - Another Tale of A Message from the Unknown Kind [480p].mkv').verdict, 'verified', 'a longer title holding it')
   assert.notEqual(proof('[Grp] Space Saga 2 - A Message from the Unknown [480p].mkv').verdict, 'verified', 'a bare digit closing the name')
+  assert.notEqual(proof('[Grp] Space Saga - 02 - A Message from the Unknown [480p].mkv').verdict, 'verified', 'a file named for another work')
 }
-// A pack closed by its count: twelve episode files 1..12 (named by an abbreviation) of a twelve-episode series no other work
-// of the name could hold.
+// A pack closed by its count: twelve episode files 1..12 (named by their number alone) of a twelve-episode series no other
+// work of the name could hold.
 {
   const name = '[Grp] Example Saga (BD 1080p)'
-  const files = Array.from({ length: 12 }, (_, i) => ({ path: `${name}/[Grp] ES - ${String(i + 1).padStart(2, '0')} (BD 1080p).mkv`, length: 1e9 }))
+  const files = Array.from({ length: 12 }, (_, i) => ({ path: `${name}/[Grp] ${String(i + 1).padStart(2, '0')} (BD 1080p).mkv`, length: 1e9 }))
   files.push({ path: `${name}/Extras/[Grp] Example Saga - NCOP (BD 1080p).mkv`, length: 1e8 })
   const owned = { ...tv, aliasOwners: [{ key: 'examplesaga|1|1', id: 5, format: 'OVA', episodes: 6, year: 2012 }] }
   const pack = (target, list = files) => verifyBenchmarkTorrentManifest({ title: name, infoHash: hash }, target, { infoHash: hash, name, files: list }, { selectedFileIndexes: [2] })
@@ -1306,9 +1331,16 @@ assert.equal(listing('[Grp] Example Saga - 03 (BD 720p).mkv', tv).verdict, 'veri
   assert.notEqual(pack({ ...owned, aliasOwners: [{ ...owned.aliasOwners[0], format: 'TV', episodes: 13 }] }).verdict, 'verified', 'a longer series of the name')
   assert.notEqual(pack(owned, files.slice(1)).verdict, 'verified', 'a run missing an episode')
   assert.notEqual(pack({ ...owned, airing: true }).verdict, 'verified', 'a series still airing')
+  // Every counted file is named by the target, or by no title: files named for another work (or by an abbreviation the
+  // target does not answer to) are that work's, however they count.
+  const renamed = (as) => files.map((file) => ({ ...file, path: file.path.replace('/[Grp] ', `/[Grp] ${as}`) }))
+  assert.notEqual(pack(owned, renamed('ES - ')).verdict, 'verified', 'files named by another name')
+  // A file stating two counts in the pack's range (a chronological and a broadcast order) says nothing of which the key follows.
+  const orders = files.map((file, i) => ({ ...file, path: file.path.replace(/ \(BD 1080p\)\.mkv$/,` (TV ${String(12 - i).padStart(2, '0')}) (BD 1080p).mkv`) }))
+  assert.notEqual(pack(owned, orders).verdict, 'verified', 'two orders')
 }
 // A year stands apart from letters and digits: a checksum is none.
 assert.deepEqual(explicitTitleYears('[Grp] Example Saga - 12 [1966CC3D].mkv'), [])
 assert.deepEqual(explicitTitleYears('[Grp] Example Saga - 12 [D72B2090].mkv'), [])
 assert.deepEqual(explicitTitleYears('[Grp] Example Saga (2014) - 12.mkv'), [2014])
-console.log('identity audit selftests passed: CRC32, own-count renumbering, single-file context, alias ownership, one-video extras, TVDB season contradiction, calendar, TVDB numbering offset, END mark, closing mark, format sibling, Greek letters, film and numbered heads, earliest air date, franchise format names, same-number readings for every key, advance streams, release window, installment counts, remake seasons, own-name heads, own qualifiers in brackets, continuous season numbers, stream lead, head-named packs, second stated numbers, sequel season numbers, release notes and tags, airing-week qualifiers, film catalog names, dated bonus slots, other episode titles, counted specials, half episodes, seasons after an extra, continuous numbers past a sibling, own-name numerals, extras series counts, lettered episodes, own-key numbers, episode 0 entries, pack folder residue, pack numbering conventions, grouping folders, bracket-closed counts, split keys, synonym heads, extra markers, folder and season residue, film counts, TVDB season-mapped packs, second file numbers, sibling folders, synonym years in packs, closing periods, counts after brackets, season-0 specials, own-year extras, one work-kind vocabulary, unsettled folders, constant tags, season counts, chain heads, split keys, OVA catalog titles, merged ani.zip numbers, prequel seasons in packs, counted and named folders, whole catalog titles, dropped-script seasons, extras vocabulary, extras in franchise packs, own counted aliases, tag numbers, bracket years, film counts, folder-repeated names, extra notes, run-on second numbers, segment numbering, package counts and listings, native qualifiers, own and own-line years, airing windows, numbers after a year bracket, shared ani.zip numbers, romanized spellings, main names, bilingual names, titled bare numbers, prologue zero, own-named parts, titled names and labels, disc bonus notes, disc-rip dates, first-installment run-on counts, literal owners past the fold, film supplements, airing fingerprint, own episode titles, count-closed packs, checksum years')
+console.log('identity audit selftests passed: CRC32, own-count renumbering, single-file context, alias ownership, one-video extras, TVDB season contradiction, calendar, TVDB numbering offset, END mark, closing mark, format sibling, Greek letters, film and numbered heads, earliest air date, franchise format names, same-number readings for every key, advance streams, release window, installment counts, remake seasons, own-name heads, own qualifiers in brackets, continuous season numbers, stream lead, head-named packs, second stated numbers, sequel season numbers, release notes and tags, airing-week qualifiers, film catalog names, dated bonus slots, other episode titles, counted specials, half episodes, seasons after an extra, continuous numbers past a sibling, own-name numerals, extras series counts, lettered episodes, own-key numbers, episode 0 entries, pack folder residue, pack numbering conventions, grouping folders, bracket-closed counts, split keys, synonym heads, extra markers, folder and season residue, film counts, TVDB season-mapped packs, second file numbers, sibling folders, synonym years in packs, closing periods, counts after brackets, season-0 specials, own-year extras, one work-kind vocabulary, unsettled folders, constant tags, season counts, chain heads, split keys, OVA catalog titles, merged ani.zip numbers, prequel seasons in packs, counted and named folders, whole catalog titles, dropped-script seasons, extras vocabulary, extras in franchise packs, own counted aliases, tag numbers, bracket years, film counts, folder-repeated names, extra notes, run-on second numbers, segment numbering, package counts and listings, native qualifiers, own and own-line years, airing windows, numbers after a year bracket, shared ani.zip numbers, romanized spellings, main names, bilingual names, titled bare numbers, prologue zero, own-named parts, titled names and labels, disc bonus notes, disc-rip dates, first-installment run-on counts, literal owners past the fold, film supplements, airing fingerprint, own episode titles, count-closed packs, checksum years, files named for another work, two counts, part names, delivered file preference')

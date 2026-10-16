@@ -51,9 +51,9 @@ function bindNativeIdentity (originalTarget, resolvedTarget = originalTarget) {
   return target
 }
 
-export const BENCHMARK_VERIFIER_VERSION = 'strict-title-v44'
+export const BENCHMARK_VERIFIER_VERSION = 'strict-title-v45'
 /** Proof derived from the immutable `info` dictionary and its actual file list. */
-export const BENCHMARK_FILE_VERIFIER_VERSION = 'strict-file-v51'
+export const BENCHMARK_FILE_VERIFIER_VERSION = 'strict-file-v52'
 /**
  * The benchmark target builder (`buildTarget` in the probe, its replay in the report) whose
  * snapshots this verifier reads. A snapshot from another builder carries other evidence
@@ -1190,6 +1190,30 @@ function benchmarkSeasonHint (target) {
 function targetInstallment (target) {
   return benchmarkSeasonHint(target) ?? (targetIsExtra(target) || (target?.relatedTitles || []).some((relation) =>
     relation?.relationType === 'PREQUEL' && ['TV', 'TV_SHORT', 'ONA'].includes(String(relation.format).toUpperCase())) ? null : 1)
+}
+
+const anthologyMembers = new WeakMap()
+/**
+ * Whether a name the target answers to names one of its parts rather than the target: a catalog synonym spelling one of
+ * its primary names closed by a count that is no season or part the target is (`FASTENING DAYS 3` beside `FASTENING
+ * DAYS`), or one member's name of an anthology (a work of several episodes answering to at least as many names sharing no
+ * word with its primary names, each one member's title: `The Ultraman` of an animators' showcase).
+ * @param {string} alias
+ * @param {any} target
+ * @param {string[]} primary the target's primary names
+ */
+function partName (alias, target, primary) {
+  const key = foldAlnum(alias)
+  if (!key || primary.some((name) => foldAlnum(name) === key)) return false
+  const counted = /^(.*\S)\s+0*([2-9]|[1-9]\d)$/.exec(String(alias).trim())
+  if (counted && primary.some((name) => foldAlnum(name) === foldAlnum(counted[1])) &&
+    ![benchmarkSeasonHint(target), targetPart(target)].includes(Number(counted[2]))) return true
+  if (!anthologyMembers.has(target)) {
+    const own = new Set(primary.flatMap(titleWords).filter((word) => word.length >= 3))
+    const members = catalogAliases(target).filter((name) => !titleWords(name.title).some((word) => own.has(word))).map((name) => name.key)
+    anthologyMembers.set(target, Number(target?.episodes) >= 3 && members.length >= Number(target.episodes) ? new Set(members) : new Set())
+  }
+  return anthologyMembers.get(target).has(key)
 }
 
 function targetPart (target, exactOwnEntry = false) {
@@ -2517,6 +2541,8 @@ export function verifyBenchmarkCandidate (candidate, target, opts = {}) {
   // target only on a line stating a season itself: a bare `Show - 03` is the head's.
   if (evidence && latinProjection(evidence.alias) != null && /第?[0-9０-９一二三四五六七八九十]+\s*[季期]/u.test(evidence.alias) &&
       !Number.isFinite(statedSeason)) uncertainties.push('unproven_missing_release_season')
+  // A number after the name of one of the target's parts counts that part's episodes, not the target's.
+  if (evidence && (episode != null || fileEpisodes || span) && partName(evidence.alias, target, catalogNames)) uncertainties.push('unproven_part_name_episode')
   // Ownership: the matched name must not also be the name of another work that could hold
   // what this line states. A work-specific source binding (exact hash) settles it, except for
   // an extra named only by a related series' name (no OVA/special/movie word): a catalog
@@ -3547,16 +3573,58 @@ const TITLE_SETTLES = /^(?:candidate_|manifest_|selected_file_)?(?:identity_or_e
 const COUNT_SETTLES = /^(?:candidate_|manifest_|selected_file_)?(?:identity_or_episode_unproven|unproven_(?:alias_ownership|unqualified_head|title_year|title_qualifier|extra_identity))$/
 
 /**
+ * Whether a file's own name leaves its work to evidence beyond names: a reading of it matched one of the target's names, or
+ * it leads with no title at all (`05.mkv`, `[Grp] 05 [1080p].mkv`, `Episode 05 - Title.mkv`, `S01E05.mkv`). A file named
+ * for some other work (`Other Show S02E06.mkv` listed under the target) is that work's, whatever week it went out or
+ * however its pack counts: a settle (`countClosedPack`, `weeklyAiringDoubt`, `namesOwnEpisodeTitle`) never reads it.
+ * @param {string} path
+ * @param {any} target
+ * @param {any[]} [readings] the file's own readings already made (its path's and its basename's)
+ */
+export function fileNameAnswersTarget (path, target, readings) {
+  const basename = String(path || '').split('/').pop() || ''
+  if ((readings || [verifyBenchmarkCandidate({ title: basename, isPack: false }, target)]).some((reading) => reading?.matchedAlias)) return true
+  const episode = episodesFromFileName(basename, { target })[0] ?? null
+  // A name leading with its own episode number (`05 - Title`) is that episode's title; a number another work's name
+  // starts with (`22 7 - 05`, `2.43 Show - 01`) is no episode.
+  const name = releaseTitlePrefix(basename, { episode })
+  // The name a catalog title of the target leads with, its bracketed qualifier off (`Show (Kari)` read as `Show`).
+  const key = foldAlnum(name)
+  if (key && catalogAliases(target).some((alias) => foldAlnum(alias.title.replace(/\s*[([（【][^)\]）】]*[)\]）】]/g, ' ')) === key)) return true
+  return !/[\p{L}\p{N}]/u.test(episode == null ? name : name.replace(new RegExp(String.raw`^(?:(?:ep(?:isode)?|e|#)\.?\s*)?0*${episode}(?![\d.]).*$`, 'i'), ''))
+}
+
+/**
+ * Every count a file's name states: numbers standing alone or after an episode mark (`Chronological_Order_Ep08_Broadcast_
+ * Order_Ep15` states 8 and 15, `Story 03 - Aired 05` 3 and 5, `05 (TV 07)` 5 and 7), outside square brackets and the
+ * target's own titles; never a season's, part's, volume's or disc's number, a resolution, codec, audio layout or year.
+ * @param {string} basename
+ * @param {any} target
+ */
+function statedCounts (basename, target) {
+  const text = maskLiteralTargetTitles(String(basename || '').replace(/\.[a-z0-9]{2,4}$/i, '').replace(/_/g, ' '), target).replace(/\[[^\]]*\]/g, ' ')
+  const counts = new Set()
+  for (const m of text.matchAll(/(?<=^|[\s.(-])(?<!\d\.)(?:(?:ep(?:isode)?|e|#)\.?\s*)?0*(\d{1,3})(?:v\d)?(?=$|[\s.)-])(?!\.\d)/gi)) {
+    if (/\b(?:season|part|cour|vol(?:ume)?|disc|dvd|bd|arc|no)\.?\s*$/i.test(text.slice(0, m.index)) || /^(?:x?26[45]|0)$/i.test(m[1])) continue
+    counts.add(Number(m[1]))
+  }
+  return [...counts]
+}
+
+/**
  * A pack closed by its count: its episode videos (not notes, nor files under a kind, extras or credits folder) state 1..N
- * once each, N the target's count, the target a series no longer airing, and no work related to it or answering to its
- * names could hold such a run (a count of N or more, or one not known, of a work aired by the time the torrent went out).
- * Its file stating a key, naming no kind of work, is that episode.
+ * once each, each by one count alone and by a name answering to the target or no title (`fileNameAnswersTarget`), N the
+ * target's count, the target a series no longer airing, and no work related to it or answering to its names could hold
+ * such a run (a count of N or more, or one not known, of a work aired by the time the torrent went out). Its file stating
+ * a key, naming no kind of work, is that episode. A file stating two counts in the pack's range (a chronological and a
+ * broadcast order) says nothing of which one the key follows.
  * @param {any} target
  * @param {string[]} paths
  * @param {string} path the selected file
  * @param {number | null} published epoch ms
+ * @param {any[]} readings the selected file's own readings
  */
-function countClosedPack (target, paths, path, published) {
+function countClosedPack (target, paths, path, published, readings) {
   const count = Number(target?.episodes)
   if (!(count >= 2) || target?.airing || Number(target?.latestAired) < count || targetIsExtra(target) || !serialFormat(target)) return false
   const root = torrentRootFolder(paths)
@@ -3567,9 +3635,11 @@ function countClosedPack (target, paths, path, published) {
     new Set(numbers.map((n) => n[0])).size !== count || numbers[main.indexOf(path)][0] !== Number(target?.nextEpisode)) return false
   // The file itself names no kind of work, even in its episode title (`- 24 - Extra: Black and a Mask`).
   if ([...maskLiteralTargetTitles(path.split('/').pop().replace(/_/g, ' '), target).matchAll(WORK_KIND)].length) return false
+  if (main.some((p) => statedCounts(p.split('/').pop(), target).filter((n) => n >= 1 && n <= count).length > 1)) return false
   const owners = [...(target?.relatedTitles || []), ...(target?.aliasOwners || [])]
   return owners.every((owner) => Number(owner?.id) === Number(target?.anilistId) || !(Number(owner?.year) > 0) || premieredAfter(owner, published) ||
-    (Number(owner?.episodes) > 0 && Number(owner.episodes) < count))
+    (Number(owner?.episodes) > 0 && Number(owner.episodes) < count)) &&
+    main.every((p) => fileNameAnswersTarget(p, target, p === path ? readings : undefined))
 }
 
 export function verifyBenchmarkTorrentManifest (candidate, target, manifest, opts = {}) {
@@ -3861,10 +3931,11 @@ export function verifyBenchmarkTorrentManifest (candidate, target, manifest, opt
   const file = selectedVideo.length === 1 && !conflicts.length && verdict === 'ambiguous' && expectedInfoHash && manifestInfoHash &&
     !wholePackFallback && !usedFileIndexHint ? selectedVideo[0] : null
   const readings = file ? [candidateVerification, manifestVerification, file.verification?.pathVerification, file.verification?.basenameVerification].filter(Boolean) : []
+  const ownReadings = file ? [file.verification?.pathVerification, file.verification?.basenameVerification].filter(Boolean) : []
   if (file && multiVideo) {
     if (uncertainties.every((uncertainty) => COUNT_SETTLES.test(uncertainty)) && readings.some((reading) => reading.matchedAlias) &&
-      countClosedPack(target, paths, file.path, publishedAt)) settled = 'count'
-  } else if (file && uncertainties.every((uncertainty) => AIRING_SETTLES.test(uncertainty))) {
+      countClosedPack(target, paths, file.path, publishedAt, ownReadings)) settled = 'count'
+  } else if (file && uncertainties.every((uncertainty) => AIRING_SETTLES.test(uncertainty)) && fileNameAnswersTarget(file.path, target, ownReadings)) {
     const basename = file.path.split('/').pop()
     const stated = [...new Set(readings.map((reading) => reading.statedEpisode).filter((n) => n != null))]
     // A number only the file name's reader finds counts as written two digits wide (`_02_-_Fool's_mate`), never a bare

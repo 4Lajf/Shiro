@@ -12,10 +12,10 @@ import { installmentAbsoluteRange, allowedSearchEpisodes, prequelContinuousPackM
 import { releaseEpisodeSpan, releaseSeasonSpan, seasonTokenFromReleaseTitle } from './titleNormalize.js'
 import { extrasKindFromTitles } from './baselineOrSearch.js'
 import { episodesFromFileName, wantedEpisodeFileIndexes, normalizeOrdinalSeasonLabels } from '../../anime/episodeFromName.js'
-import { extraMarkedPath, extraNotedPath, isDeliveryVideoPath as isVideoFilePath, packNumberingOffsets, pathNamesOwnExtraKind, seasonalTargetIsExtra, torrentRootFolder, unsettledFolder, verifyBenchmarkTorrentManifest, verifySeasonalRuntimeFileMapping } from './benchmarkVerifier.js'
+import { extraMarkedPath, extraNotedPath, fileNameAnswersTarget, isDeliveryVideoPath as isVideoFilePath, packNumberingOffsets, pathNamesOwnExtraKind, seasonalTargetIsExtra, torrentRootFolder, unsettledFolder, verifyBenchmarkTorrentManifest, verifySeasonalRuntimeFileMapping } from './benchmarkVerifier.js'
 import { readCatalogReference } from './catalogReference.js'
 
-export const SEASONAL_DELIVERY_PLAN_VERSION = 'seasonal-delivery-plan-v5'
+export const SEASONAL_DELIVERY_PLAN_VERSION = 'seasonal-delivery-plan-v6'
 const TORRENTIO_FILE_HINT_SOURCE = 'torrentio'
 
 /**
@@ -753,12 +753,22 @@ export function seasonalManifestIntentFileSelection (manifest, intent, opts = {}
       // A numbered interview or alternate cut can resemble the requested episode.
       // Narrow only when exactly one file proves the entire target independently;
       // duplicate valid encodes and multi-episode requests retain their ambiguity.
-      const proven = filenameSelection.selectedFileIndexes.filter(index =>
-        verifyBenchmarkTorrentManifest(opts.candidate, opts.target,
+      const proofs = filenameSelection.selectedFileIndexes.map(index => ({ index,
+        proof: verifyBenchmarkTorrentManifest(opts.candidate, opts.target,
           Array.isArray(manifest) ? { files } : manifest,
-          { selectedFileIndexes: [index], wholePackFallback: false, catalogReference: opts.catalogReference }).verdict === 'verified')
-      if (proven.length === 1) {
-        filenameSelection.rejectedFileIndexes.push(...filenameSelection.selectedFileIndexes.filter(index => index !== proven[0]))
+          { selectedFileIndexes: [index], wholePackFallback: false, catalogReference: opts.catalogReference }) }))
+        .filter(({ proof }) => proof.verdict === 'verified')
+      // Of the files proving it, one stating the episode alone beats one stating a range holding it (`- 01-12`: a clip or a
+      // compilation), and one whose own name answers to the target beats one named for another title (`Hamatora - 04`
+      // beside `Re_Hamatora - 04`, proven only by its folder): only those are delivered.
+      const single = proofs.filter(({ index }) => episodesFromFileName(names[index], { target: opts.target }).length === 1)
+      const ranked = single.length ? single : proofs
+      const named = ranked.filter(({ index, proof }) => fileNameAnswersTarget(names[index], opts.target,
+        [proof.selectedFiles[0]?.verification?.pathVerification, proof.selectedFiles[0]?.verification?.basenameVerification].filter(Boolean)))
+      const preferred = (named.length ? named : ranked).map(({ index }) => index)
+      const proven = preferred.length < proofs.length ? preferred : proofs.map(({ index }) => index)
+      if (proven.length === 1 || preferred.length < proofs.length) {
+        filenameSelection.rejectedFileIndexes.push(...filenameSelection.selectedFileIndexes.filter(index => !proven.includes(index)))
         filenameSelection.selectedFileIndexes = proven
       }
     }
