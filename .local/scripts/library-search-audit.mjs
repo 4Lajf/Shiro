@@ -5762,10 +5762,13 @@ function aliasCollisionLedgerSelftest () {
   ]
   // The probe, the report replay and the app all build the ledger with listAliasOwnershipIndex.
   assert.equal(TARGET_BUILDER_VERSION, BENCHMARK_TARGET_BUILDER_VERSION, 'builder version in step with the verifier')
-  const ledger = listAliasOwnershipIndex(rows)
+  // The fixtures' names are real ones: the shipped catalog shared-name index is left out here.
+  const ledger = listAliasOwnershipIndex(rows, { catalog: false })
   assert.deepEqual([...ledger.entries()].map(([key, owners]) => [key, owners.map(owner => owner.id)]),
     [...aliasOwnershipIndex(rows).entries()].map(([key, owners]) => [key, owners.map(owner => owner.id)]),
     'without relation nodes the list ledger is the plain index')
+  assert.ok(listAliasOwnershipIndex(rows).get('kodomonojikan|1|1').some(owner => owner.id !== 5 && owner.id !== 6),
+    'every builder ledger carries the shipped shared-name index too')
   {
     // A relation node reaches a work the list does not hold; a manga node never owns a name;
     // a homonym known only by ani.zip titles is in no builder's ledger.
@@ -5776,7 +5779,7 @@ function aliasCollisionLedgerSelftest () {
         { relationType: 'SOURCE', node: { id: 23, type: 'MANGA', format: 'MANGA', title: { romaji: 'Example Saga' }, synonyms: [] } }
       ] } }
     // Entry 24's ani.zip mapping would call it `Example Saga` too; no builder reads that title.
-    const listed = listAliasOwnershipIndex([sequel, entry(24, 'Other Story')])
+    const listed = listAliasOwnershipIndex([sequel, entry(24, 'Other Story')], { catalog: false })
     assert.deepEqual(aliasOwnersFor(20, ['Example Saga 2nd Season', 'Example Saga (2025)'], listed).map(owner => `${owner.key}@${owner.id}`),
       ['examplesaga|1|1@22'], 'the relation node owns the bare head; neither the manga nor the ani.zip-only homonym does')
   }
@@ -5802,7 +5805,7 @@ function aliasCollisionLedgerSelftest () {
   })
   // A serial owner carries how far its numbering runs (evidence v12): entry 2 is a loaded list
   // entry with no serial sequel, so it ends at its own count.
-  const expected = [{ key: 'hunterxhunter|1|1', id: 2, episodes: 12, year: null, format: 'TV', spellings: ['0'], reach: 12, chain: [] }]
+  const expected = [{ key: 'hunterxhunter|1|1', id: 2, episodes: 12, year: null, format: 'TV', native: null, spellings: ['0'], reach: 12, chain: [] }]
   assert.deepEqual(target.aliasOwners, expected)
   assert.deepEqual(snapshot.aliasOwners, expected)
   assert.deepEqual(snapshot.targetEvidence.aliasOwners, expected)
