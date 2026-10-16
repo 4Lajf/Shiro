@@ -78,7 +78,7 @@ assert.equal(noPick.outcome, 'no_pick')
   const first = { ...media, id: 9, relations: { edges: [{ relationType: 'SEQUEL', node: { id: 10, type: 'ANIME', format: 'TV', episodes: 12 } }] } }
   const firstOld = { ...old, anilistId: 9, absoluteEpisode: 25, targetEvidence: { media: first } }
   assert.equal(upgradeTargetSnapshot(firstOld, { ...deps, builderVersion: 'audit-target-v35' }).target.absoluteEpisode, null)
-  for (const stale of [{ ...old, builderVersion: 'audit-target-v12' }, { ...old, builderVersion: 'audit-target-v35' }, { ...old, targetEvidence: {} }]) {
+  for (const stale of [{ ...old, builderVersion: 'audit-target-v12' }, { ...old, builderVersion: 'audit-target-v36' }, { ...old, targetEvidence: {} }]) {
     assert.throws(() => replayTargetSnapshot({ targetSnapshot: stale }, 'audit-target-v35', deps), /target_snapshot_(builder_version_mismatch|upgrade_media_missing)/)
   }
   assert.throws(() => upgradeTargetSnapshot(old, { ...deps, aliasOwnership: null, builderVersion: 'audit-target-v35' }), /target_snapshot_upgrade_ledger_missing/)

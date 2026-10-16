@@ -652,9 +652,10 @@ export function publishedWhileAiring (target, publishedAt, line = '') {
  * release (no disc, batch or complete pack) of a series, stating the key or its number counted on from the serial prequels
  * (ani.zip's absolute, at least their count), a number no other key of the entry carries by any count (`weeklyRelease`),
  * published from a day before the key aired until a week after and before the next key aired. Unless another work
- * related to the target or answering to its names may have been airing an episode of that number then (`ownerOffAirAt`; a
- * series of the name by any count for a number counted on; a work with no start year has not premiered): not its own
- * serial prequels (over before it began) or sequels (not begun before its next key). A season the line states (`season`)
+ * related to the target or answering to its names may have aired an episode of that number in the month before (dated
+ * by its start year, a week or a month per episode; a series of the name, while on the air, for a number counted on; a
+ * work with no start year has not premiered): not its own serial prequels or the chain it runs on from (over before it
+ * began), nor its serial sequels (not begun before its next key). A season the line states (`season`)
  * is the target's own or TVDB's, `SxxEyy` stating the key itself; a year, the target's, a serial prequel's or its line's
  * first (`yearNamesOwnLine`).
  * @param {any} target
@@ -683,9 +684,21 @@ export function weeklyAiringDoubt (target, { lines, episode, season }, published
   for (const owner of related) owners.set(Number(owner?.id), owner)
   for (const owner of target?.aliasOwners || []) owners.set(Number(owner?.id), { ...owner, ...owners.get(Number(owner?.id)), named: true })
   owners.delete(Number(target?.anilistId))
-  return [...owners.values()].every((owner) => (['PREQUEL', 'SEQUEL'].includes(owner.relationType) && serial(owner)) ||
-    (Number(owner.episodes) > 0 && episode > Number(owner.episodes) && (episode === key || !(owner.named && serial(owner)))) ||
-    !(Number(owner.year) > 0) || ownerOffAirAt({ ...owner, relationType: null }, published)) ? null : 'on_air'
+  // An owner's episode of the number aired within its start year moved on by a week (a series) or a month per episode before
+  // it; a series of the name counting on as the target does, at any time it was on the air.
+  const mayAir = (owner) => {
+    const year = Number(owner.year)
+    const count = Number(owner.episodes)
+    if (!(year > 0) || (owner.chain || []).map(Number).includes(Number(target?.anilistId)) ||
+      (['PREQUEL', 'SEQUEL'].includes(owner.relationType) && serial(owner))) return false
+    if (episode !== key && owner.named && serial(owner)) {
+      return Date.UTC(year, 0, 1) <= published + DAY_MS && !(count > 0 && published > Date.UTC(year + 1, 0, 1) + (count * 7 + 30) * DAY_MS)
+    }
+    if (count > 0 && episode > count) return false
+    const lag = (episode - 1) * (serial(owner) ? 7 : 31) * DAY_MS
+    return Date.UTC(year, 0, 1) + lag <= published + DAY_MS && Date.UTC(year + 1, 0, 1) + lag >= published - 30 * DAY_MS
+  }
+  return [...owners.values()].some(mayAir) ? 'on_air' : null
 }
 
 /** A disc rip (`[BD]`, `DVDRip`, `BD Remux`): not made from a broadcast, so its date places no airing. */
