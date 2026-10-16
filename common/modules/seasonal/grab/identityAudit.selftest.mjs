@@ -1290,6 +1290,8 @@ assert.equal(listing('[Grp] Example Saga - 03 (BD 720p).mkv', tv).verdict, 'veri
   assert.equal(proof(own).settled.by, 'title')
   assert.notEqual(proof('[Grp] Space Saga - 02 - A Message from the Unknown & A Woman Who Burns Like Paper.mkv').verdict, 'verified', 'another key titled too')
   assert.notEqual(proof('[Grp] Space Saga - 03 - A Message from the Unknown [480p].mkv').verdict, 'verified', 'not its number')
+  assert.notEqual(proof('[Grp] Space Saga - 02 - Another Tale of A Message from the Unknown Kind [480p].mkv').verdict, 'verified', 'a longer title holding it')
+  assert.notEqual(proof('[Grp] Space Saga 2 - A Message from the Unknown [480p].mkv').verdict, 'verified', 'a bare digit closing the name')
 }
 // A pack closed by its count: twelve episode files 1..12 (named by an abbreviation) of a twelve-episode series no other work
 // of the name could hold.

@@ -2284,8 +2284,9 @@ function namesOtherEpisodeTitle (line, target) {
 }
 
 /**
- * The line names the key's own episode title after its number (`episodeTitles.own`, eight letters or more), and no other
- * key's: with a number of the key's own (its key, absolute or TVDB number) it says which episode the file is.
+ * The line names the key's own episode title after its number (`episodeTitles.own`, eight letters or more, at least three
+ * quarters of the words there), and no other key's: with a number of the key's own (its key, absolute or TVDB number) it
+ * says which episode the file is.
  */
 function namesOwnEpisodeTitle (line, target) {
   const titles = target?.episodeTitles
@@ -2293,8 +2294,12 @@ function namesOwnEpisodeTitle (line, target) {
   const marker = titles?.own?.length && EPISODE_MARKER.exec(text)
   if (!marker) return false
   const names = allTargetTitles(target).map(foldAlnum).filter((name) => name.length >= 4)
-  const key = names.reduce((rest, name) => rest.split(name).join(' '), foldAlnum(text.slice(marker.index)))
-  return titles.own.some((title) => title.length >= 8 && key.includes(title) && !names.some((name) => name.includes(title))) &&
+  // The words after the number up to the first tag (`[1080p]`, `(CR 720p)`, `.1080p.WEB-DL`).
+  const tail = text.slice(marker.index + marker[0].length).replace(/^\d*(?:v\d+)?[\s.]*(?:[-–—~:]\s*)?/, '')
+    .replace(/[\s.]*(?:[[(【（]|(?<![A-Za-z0-9])(?:\d{3,4}p|WEB(?:-?DL|-?Rip)?|BD(?:Rip)?|Blu-?ray|HEVC|x26[45]|H\.?26[45]|AAC|CR|NF|AMZN|DSNP|REPACK|PROPER)(?![A-Za-z0-9]))[^]*$/i, '')
+  const key = names.reduce((rest, name) => rest.split(name).join(''), foldAlnum(tail))
+  // The title is most of those words: a longer episode title holding it (`The Other Demon in the Misfit Class`) is another.
+  return titles.own.some((title) => title.length >= 8 && key.includes(title) && title.length * 4 >= key.length * 3 && !names.some((name) => name.includes(title))) &&
     !(titles.other || []).some((title) => key.includes(title))
 }
 
@@ -3862,7 +3867,10 @@ export function verifyBenchmarkTorrentManifest (candidate, target, manifest, opt
   } else if (file && uncertainties.every((uncertainty) => AIRING_SETTLES.test(uncertainty))) {
     const basename = file.path.split('/').pop()
     const stated = [...new Set(readings.map((reading) => reading.statedEpisode).filter((n) => n != null))]
-    const named = stated.length ? stated : episodesFromFileName(basename, { target })
+    // A number only the file name's reader finds counts as written two digits wide (`_02_-_Fool's_mate`), never a bare
+    // digit closing a name (`Show 4 - Title`: another work's name).
+    const named = stated.length ? stated
+      : episodesFromFileName(basename, { target }).filter((n) => new RegExp(`(?<![0-9])${String(n).padStart(2, '0')}(?![0-9])`).test(basename))
     const lines = [candidate?.title, manifestName, basename].filter(Boolean)
     // Every season a reading states, or a line beyond the target's own names (`Season 3`, `3rd Season`, `S03E01`, ` S3 `).
     const seasons = [...new Set([...readings.map((reading) => reading.statedSeason),
