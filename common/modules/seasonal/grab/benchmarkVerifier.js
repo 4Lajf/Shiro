@@ -3572,8 +3572,13 @@ const TITLE_SETTLES = /^(?:candidate_|manifest_|selected_file_)?(?:identity_or_e
 /** The doubts a pack closed by its count (`countClosedPack`) settles: which work answers to its name and which of its files is the episode. */
 const COUNT_SETTLES = /^(?:candidate_|manifest_|selected_file_)?(?:identity_or_episode_unproven|unproven_(?:alias_ownership|unqualified_head|title_year|title_qualifier|extra_identity))$/
 
-/** A name's words that can tell works apart: letters, three or more of them, not a generic word, marks folded. */
-const nameWords = (title) => titleWords(String(title || '').normalize('NFKD').replace(/\p{M}/gu, '')).filter((word) => word.length >= 3 && /\p{L}/u.test(word))
+/**
+ * A name's words that can tell works apart: letters, three or more of them, not a generic word; marks, apostrophes and
+ * long-vowel romanizations folded (`Han'you` and `Hanyou`, `Kyousuke` and `Kyosuke` read alike).
+ */
+const nameWords = (title) => titleWords(String(title || '').normalize('NFKD').replace(/\p{M}|['’`]/gu, ''))
+  .map((word) => word.replace(/ou/g, 'o').replace(/(\p{L})\1/gu, '$1'))
+  .filter((word) => word.length >= 3 && /\p{L}/u.test(word))
 
 /**
  * Whether a file's own name leaves its work to evidence beyond names: a reading of it matched one of the target's names; the
@@ -3590,11 +3595,14 @@ function fileNameAnswersTarget (path, target, readings) {
   const basename = String(path || '').split('/').pop() || ''
   if (readings?.some((reading) => reading?.matchedAlias)) return true
   const episode = episodesFromFileName(basename, { target })[0] ?? null
-  // A name leading with its own episode number (`05 - Title`) is that episode's title; a number another work's name
-  // starts with (`22 7 - 05`, `2.43 Show - 01`) is no episode.
-  const name = releaseTitlePrefix(basename, { episode })
-  if (!/[\p{L}\p{N}]/u.test(episode == null ? name : name.replace(new RegExp(String.raw`^(?:(?:ep(?:isode)?|e|#)\.?\s*)?0*${episode}(?![\d.]).*$`, 'i'), ''))) return true
-  const catalog = [...allTargetTitles(target), target?.title, target?.english, target?.displayTitle, ...(target?.nativeTitles || [])].filter(Boolean)
+  // The words after its own episode number are that episode's title (`05 - Title`, `Show 08 Title`); a number another
+  // work's name holds (`22 7 - 05`, `2.43 Show - 01`) is no episode.
+  const name = episode == null ? releaseTitlePrefix(basename)
+    : releaseTitlePrefix(basename, { episode }).replace(new RegExp(String.raw`(?:^|\s)(?:(?:ep(?:isode)?|e|#)\.?\s*)?0*${episode}(?![\d.])[\s\S]*$`, 'i'), '')
+  if (!/[\p{L}\p{N}]/u.test(name)) return true
+  // The target's names, and its related works' (each a competitor the settles weigh: `weeklyAiringDoubt`, `countClosedPack`).
+  const catalog = [...allTargetTitles(target), target?.title, target?.english, target?.displayTitle, ...(target?.nativeTitles || []),
+    ...(target?.relatedTitles || []).flatMap((relation) => relation?.titles || [])].filter(Boolean)
   const key = foldAlnum(name)
   if (key && catalog.some((title) => [title.replace(/\s*[([（【][^)\]）】]*[)\]）】]/g, ' '), mainTitle(title)].some((spelling) => foldAlnum(spelling) === key))) return true
   const own = new Set(catalog.flatMap(nameWords))
