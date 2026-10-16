@@ -1336,8 +1336,10 @@ assert.equal(listing('[Grp] Example Saga - 03 (BD 720p).mkv', tv).verdict, 'veri
   const renamed = (as) => files.map((file) => ({ ...file, path: file.path.replace('/[Grp] ', `/[Grp] ${as}`) }))
   assert.notEqual(pack(owned, renamed('ES - ')).verdict, 'verified', 'files named by another name')
   // A file stating two counts in the pack's range (a chronological and a broadcast order) says nothing of which the key follows.
-  const orders = files.map((file, i) => ({ ...file, path: file.path.replace(/ \(BD 1080p\)\.mkv$/,` (TV ${String(12 - i).padStart(2, '0')}) (BD 1080p).mkv`) }))
+  const orders = files.map((file, i) => ({ ...file, path: file.path.replace(/ \(BD 1080p\)\.mkv$/, ` (TV${String(12 - i).padStart(2, '0')}) (BD 1080p).mkv`) }))
   assert.notEqual(pack(owned, orders).verdict, 'verified', 'two orders')
+  const runOn = files.map((file, i) => ({ ...file, path: file.path.replace(/ \(BD 1080p\)\.mkv$/, ` (${i + 13}) (BD 1080p).mkv`) }))
+  assert.equal(pack(owned, runOn).settled?.by, 'count', 'one order numbered on from the first')
 }
 // A year stands apart from letters and digits: a checksum is none.
 assert.deepEqual(explicitTitleYears('[Grp] Example Saga - 12 [1966CC3D].mkv'), [])

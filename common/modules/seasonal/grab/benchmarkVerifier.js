@@ -3594,9 +3594,9 @@ function fileNameAnswersTarget (path, target, readings) {
   // starts with (`22 7 - 05`, `2.43 Show - 01`) is no episode.
   const name = releaseTitlePrefix(basename, { episode })
   if (!/[\p{L}\p{N}]/u.test(episode == null ? name : name.replace(new RegExp(String.raw`^(?:(?:ep(?:isode)?|e|#)\.?\s*)?0*${episode}(?![\d.]).*$`, 'i'), ''))) return true
-  const catalog = catalogAliases(target).map((alias) => alias.title)
+  const catalog = [...allTargetTitles(target), target?.title, target?.english, target?.displayTitle, ...(target?.nativeTitles || [])].filter(Boolean)
   const key = foldAlnum(name)
-  if (key && catalog.some((title) => foldAlnum(title.replace(/\s*[([（【][^)\]）】]*[)\]）】]/g, ' ')) === key)) return true
+  if (key && catalog.some((title) => [title.replace(/\s*[([（【][^)\]）】]*[)\]）】]/g, ' '), mainTitle(title)].some((spelling) => foldAlnum(spelling) === key))) return true
   const own = new Set(catalog.flatMap(nameWords))
   const words = nameWords(name)
   if (words.length && words.filter((word) => own.has(word)).length * 2 > words.length) return true
@@ -3644,7 +3644,11 @@ function countClosedPack (target, paths, path, published, readings) {
     new Set(numbers.map((n) => n[0])).size !== count || numbers[main.indexOf(path)][0] !== Number(target?.nextEpisode)) return false
   // The file itself names no kind of work, even in its episode title (`- 24 - Extra: Black and a Mask`).
   if ([...maskLiteralTargetTitles(path.split('/').pop().replace(/_/g, ' '), target).matchAll(WORK_KIND)].length) return false
-  if (main.some((p) => statedCounts(p.split('/').pop(), target).filter((n) => n >= 1 && n <= count).length > 1)) return false
+  // A second count in the pack's range on every file, one offset from the first (`- 01 (14)`), numbers the same order on;
+  // any other (a chronological and a broadcast order: `Ep08 ... Ep15`) says nothing of which order the key follows.
+  const seconds = main.map((p, i) => statedCounts(p.split('/').pop(), target).filter((n) => n !== numbers[i][0]))
+  if (seconds.some((s) => s.some((n) => n <= count)) &&
+    !(seconds.every((s) => s.length === 1) && new Set(seconds.map((s, i) => s[0] - numbers[i][0])).size === 1)) return false
   const owners = [...(target?.relatedTitles || []), ...(target?.aliasOwners || [])]
   return owners.every((owner) => Number(owner?.id) === Number(target?.anilistId) || !(Number(owner?.year) > 0) || premieredAfter(owner, published) ||
     (Number(owner?.episodes) > 0 && Number(owner.episodes) < count)) &&
