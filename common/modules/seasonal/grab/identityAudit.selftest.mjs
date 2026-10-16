@@ -1230,7 +1230,7 @@ assert.equal(listing('[Grp] Example Saga - 03 (BD 720p).mkv', tv).verdict, 'veri
 {
   const folded = { ...tv, rawSearchTitles: ['Saiyuki Saga'], titles: ['Saiyuki Saga'],
     relatedTitles: [{ id: 83, relationType: 'SIDE_STORY', format: 'OVA', episodes: 2, year: 1999, titles: ['Saiyuuki Saga'] }] }
-  assert.ok(listing('[Grp] Saiyuuki Saga - 03 [1080p].mkv', folded).uncertainties.includes('unproven_alias_ownership'))
+  assert.ok(listing('[Grp] Saiyuuki Saga - 02 [1080p].mkv', { ...folded, nextEpisode: 2 }).uncertainties.includes('unproven_alias_ownership'))
   assert.equal(listing('[Grp] Saiyuki Saga - 03 [1080p].mkv', folded).verdict, 'verified')
 }
 // A film's supplements by their own names (`- Documentary`, `[Menu]`) give way to its one feature.
