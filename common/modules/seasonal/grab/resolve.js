@@ -773,8 +773,9 @@ function franchiseNameWithOwnSeason (line, headline, target, episode, published)
 
 /**
  * `Persona 4 - 01` of `Persona 4 the Animation`: the line's whole name is an own title up to its number, words running on after
- * it, so the number is the name's, not a season. Not where a serial work related to the target opens a title so and had premiered
- * when the line went out (`Danganronpa 3 - 01` beside the other half airing with it); an undated line proves nothing.
+ * it, so the number is the name's, not a season. Not an opening other catalog works' titles open with too (`sharedOpening`:
+ * `Danganronpa 3 - 01`, either half of the third season), nor where a serial work related to the target opens a title so and had
+ * premiered when the line went out; an undated line proves nothing.
  * @param {string} line
  * @param {any} target
  * @param {number | null} number the number the season reader lifted
@@ -783,9 +784,11 @@ function franchiseNameWithOwnSeason (line, headline, target, episode, published)
 function numberedNameOpensOwnTitle (line, target, number, published) {
   const name = foldAlnum(stripReleaseNoise(String(line || '')))
   if (!(number > 1) || !name || !(published > 0)) return false
-  const opens = (titles) => (titles || []).some((title) => { const m = new RegExp(String.raw`^(.*[A-Za-z])\s+${number}\s+[A-Za-z]`).exec(String(title || '')); return !!m && foldAlnum(`${m[1]} ${number}`) === name })
+  const opening = (title) => { const m = new RegExp(String.raw`^(.*[A-Za-z])\s+${number}\s+[A-Za-z]`).exec(String(title || '')); return m && foldAlnum(`${m[1]} ${number}`) === name ? `${m[1]} ${number}` : null }
+  const opens = (titles) => (titles || []).some(opening)
   const serial = (relation) => ['TV', 'TV_SHORT', 'ONA'].includes(String(relation?.format || '').toUpperCase())
-  return opens([...(target?.rawSearchTitles || []), ...(target?.titles || [])]) &&
+  const own = [...(target?.rawSearchTitles || []), ...(target?.titles || [])].map(opening).filter(Boolean)
+  return own.length > 0 && !own.some(sharedOpening) &&
     !(target?.relatedTitles || []).some((relation) => serial(relation) && opens(relation.titles) && !premieredAfter(relation, published))
 }
 
