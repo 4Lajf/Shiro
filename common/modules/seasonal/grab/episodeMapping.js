@@ -37,14 +37,19 @@ export function absoluteFromMappings (mappings, seasonEpisode) {
   const ep = Number(seasonEpisode)
   if (!Number.isFinite(ep) || ep < 1 || driftedNumber(mappings, ep, absoluteNumberOf)) return null
   const row = mappings?.episodes?.[ep] ?? mappings?.episodes?.[String(ep)]
+  return continuousAbsolute(row, Object.keys(mappings?.episodes || {}).filter((key) => /^\d+$/.test(key)).length)
+}
+
+/**
+ * A row's absolute as groups count it. TVDB's first season numbers the run from its start, so an absolute running ahead of
+ * it there by less than the entry's run (`run` keys) counts a special TVDB keeps out of the season (a prologue `00`, a recap
+ * between the parts: `Tales of Zestiria the X - 15` is S01E15, absolute 16), and reads one number as two of the entry's
+ * keys. No group's continuous number counts that special: the season's own number is the continuous one. (A whole earlier
+ * series counted on, `D.Gray-man Hallow` at 104, names no other key.)
+ */
+function continuousAbsolute (row, run) {
   const absolute = absoluteNumberOf(row)
-  // TVDB's first season numbers the run from its start, so an absolute running ahead of it there by less than the entry's
-  // run counts a special TVDB keeps out of the season (a prologue `00`, a recap between the parts: `Tales of Zestiria the X
-  // - 15` is S01E15, absolute 16), and reads one number as two of the entry's keys. No group's continuous number counts that
-  // special: the season's own number is the continuous one. (A whole earlier series counted on, `D.Gray-man Hallow` at 104,
-  // names no other key.)
   const season = Number(row?.episodeNumber) > 0 && Number(row?.seasonNumber) === 1 ? Number(row.episodeNumber) : null
-  const run = Object.keys(mappings?.episodes || {}).filter((key) => /^\d+$/.test(key)).length
   return absolute != null && season != null && absolute > season && absolute - season < run ? season : absolute
 }
 
@@ -952,8 +957,11 @@ export function weeklyReleaseFacts (mappings, k) {
   const aired = Date.parse(episodeRowAirDate(own?.row) || '')
   const agree = (row) => !row?.airDate || !row?.airdate || Math.abs(Date.parse(row.airDate) - Date.parse(row.airdate)) <= 1.5 * DAY_MS
   if (!own || !Number.isFinite(aired) || !agree(own.row) || !agree(next?.row)) return null
-  const counts = (row) => [Number(row?.absoluteEpisodeNumber), Number(row?.episodeNumber)].filter((n) => n > 0)
-  const numbers = [own.key, Number(own.row?.absoluteEpisodeNumber)].filter((n, i, all) => n > 0 && all.indexOf(n) === i &&
+  // A key's counts: ani.zip's absolute as groups count it (`continuousAbsolute`) and TVDB's number, the key's own in a
+  // regular season (`Moriarty - 15`, S01E15 for Part 2's key 4; `Show S2 - 23` for the second cour's key 11).
+  const counts = (row, regularOnly = false) => [continuousAbsolute(row, regular.length),
+    !regularOnly || Number(row?.seasonNumber) >= 1 ? Number(row?.episodeNumber) : null].filter((n) => n > 0)
+  const numbers = [own.key, ...counts(own.row, true)].filter((n, i, all) => n > 0 && all.indexOf(n) === i &&
     !regular.some((r) => r.key !== own.key && (r.key === n || counts(r.row).includes(n))))
   const following = Date.parse(episodeRowAirDate(next?.row) || '') - (next?.row?.airDateUtc ? 3600000 : DAY_MS)
   return { numbers, until: new Date(Math.min(aired + 7 * DAY_MS, Number.isFinite(following) ? following : Infinity)).toISOString() }

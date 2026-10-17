@@ -233,7 +233,7 @@ function runtimeProofCalendar (target) {
       ...(['segments', 'parts'].includes(target.episodeTitles.split) ? { split: target.episodeTitles.split } : {}), ...(extras.length ? { extras } : {}) }
   }
   const until = runtimeProofInstant(target?.weeklyRelease?.until)
-  if (until) out.weeklyRelease = { numbers: (Array.isArray(target.weeklyRelease.numbers) ? target.weeklyRelease.numbers : []).filter((n) => Number.isInteger(n) && n > 0 && n <= 100000).slice(0, 2), until }
+  if (until) out.weeklyRelease = { numbers: (Array.isArray(target.weeklyRelease.numbers) ? target.weeklyRelease.numbers : []).filter((n) => Number.isInteger(n) && n > 0 && n <= 100000).slice(0, 3), until }
   return out
 }
 

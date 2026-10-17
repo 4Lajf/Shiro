@@ -252,10 +252,11 @@ export function latinProjection (title) {
 /**
  * The openings of a series' own Latin titles: their first words, cut before at least two more, that a weekly group files a
  * long title under (`Gorilla no Kami` of `Gorilla no Kami kara Kago sareta Reijou wa …`, `Shinmai Ossan Boukensha` of
- * `Shinmai Ossan Bouken-sha, Saikyou Party ni …`). At least two words and ten letters, of a title stating no later season or
- * part, and none a related work's title (or a segment of it) or another owner's name in the ledger opens with (`Sisters of
- * Wellber` of the sequel's `Sisters of Wellber Dai ni Maku` beside the prequel's `Wellber no Monogatari: Sisters of Wellber`):
- * those words name the franchise.
+ * `Shinmai Ossan Bouken-sha, Saikyou Party ni …`; `titleOpeningCuts`). None a related work's title (or a segment of it) or
+ * another owner's name in the ledger opens with (`Sisters of Wellber` of the sequel's `Sisters of Wellber Dai ni Maku` beside
+ * the prequel's `Wellber no Monogatari: Sisters of Wellber`): those words name the franchise; nor one any other catalog work's
+ * title or segment opens with or is (`sharedOpening`: `My Love Story` of `My Love Story with Yamada-kun at Lv999` beside `My
+ * Love Story!!`, `Ghost in the Shell`).
  * @param {any} target `format`, `episodes`, `rawSearchTitles`, `titles`, `relatedTitles`, `aliasOwners`, `anilistId`
  * @returns {string[]}
  */
@@ -267,20 +268,15 @@ export function titleOpenings (target) {
       Number(target.seasonHint) > 1 || target.relatedTitles.some((relation) => relation?.relationType === 'PREQUEL')) return []
   const cached = OPENINGS.get(target)
   if (cached) return cached
-  const fold = (text) => String(text || '').normalize('NFKD').toLowerCase().replace(/[^\p{L}\p{N}]/gu, '')
   // A related title is read from each of its segments (`Wellber no Monogatari: Sisters of Wellber` from `Sisters of Wellber` too).
   const taken = [...(target.relatedTitles || []).flatMap((relation) => relation?.titles || [])
-    .flatMap((title) => [title, ...String(title).split(/\s*(?:[:：|/~]|\s[-–—]\s)\s*/).slice(1)]).map(fold),
-    ...(target.aliasOwners || []).filter((owner) => Number(owner?.id) !== Number(target.anilistId)).map((owner) => fold(String(owner?.key || '').split('|')[0]))]
+    .flatMap((title) => [title, ...String(title).split(TITLE_SEGMENT).slice(1)]).map(openingFold),
+    ...(target.aliasOwners || []).filter((owner) => Number(owner?.id) !== Number(target.anilistId)).map((owner) => openingFold(String(owner?.key || '').split('|')[0]))]
   const openings = new Map()
   for (const title of [...(target.rawSearchTitles || []), ...(target.titles || [])]) {
-    const c = canonicalTitle(title)
-    if (latinProjection(title) != null || c.season > 1 || c.part > 1) continue
-    const all = String(title).match(/[\p{L}\p{N}]+/gu) || []
-    for (let end = 2; end <= all.length - 2; end++) {
-      const opening = all.slice(0, end).join(' ')
-      const key = fold(opening)
-      if (key.length >= 10 && !openings.has(key) && !taken.some((name) => name.startsWith(key))) openings.set(key, opening)
+    for (const opening of titleOpeningCuts(title)) {
+      const key = openingFold(opening)
+      if (!openings.has(key) && !taken.some((name) => name.startsWith(key)) && !sharedOpening(opening)) openings.set(key, opening)
     }
   }
   const out = [...openings.values()]
@@ -288,6 +284,46 @@ export function titleOpenings (target) {
   return out
 }
 const OPENINGS = new WeakMap()
+const TITLE_SEGMENT = /\s*(?:[:：|/~]|\s[-–—]\s)\s*/
+const openingFold = (text) => String(text || '').normalize('NFKD').toLowerCase().replace(/[^\p{L}\p{N}]/gu, '')
+// Words a title's opening never ends on: what follows them belongs to them (`Priestesses of` of `Priestesses of the Sun`).
+const OPENING_TAIL = /^(?:of|the|a|an|to|and|in|on|at|by|for|with|from|no|wo|wa|ga|ni|de|e|mo|na|la|le|les|des|du|el|los|der|die|das|kara)$/i
+
+/**
+ * The openings one Latin title of a series offers (`titleOpenings`): its first words, at least two and ten letters, cut
+ * before at least two more; where the title is cut by its own comma, colon or dash (`Shinmai Ossan Bouken-sha, Saikyou Party
+ * ni …`, `Moto Eiyuu wa, Jikka kara …`), only there, else never after a function word (`OPENING_TAIL`: `Priestesses of`).
+ * None of a title in another script or stating a later season or part.
+ * @param {string} title
+ * @returns {string[]}
+ */
+export function titleOpeningCuts (title) {
+  const c = canonicalTitle(title)
+  if (latinProjection(title) != null || c.season > 1 || c.part > 1) return []
+  const all = String(title).match(/[\p{L}\p{N}]+/gu) || []
+  const ok = (end) => end >= 2 && end <= all.length - 2 && openingFold(all.slice(0, end).join(' ')).length >= 10
+  const marked = [...String(title).matchAll(/[,:：]|\s[-–—~]\s/g)].map((m) => (String(title).slice(0, m.index).match(/[\p{L}\p{N}]+/gu) || []).length).filter(ok)
+  const ends = marked.length ? [...new Set(marked)] : all.map((_, i) => i + 1).filter((end) => ok(end) && !OPENING_TAIL.test(all[end - 1]))
+  return ends.map((end) => all.slice(0, end).join(' '))
+}
+
+/**
+ * Whether an opening is one another catalog work's title or segment opens with too, as two works' titles do (the shipped
+ * index's `openings`, by `nativeKey`-style hash of the folded opening): it names no one work.
+ * @param {string} opening
+ */
+export function sharedOpening (opening) {
+  if (!SHARED_OPENINGS) SHARED_OPENINGS = new Set(String(sharedNamesData?.openings || '').split(' ').filter(Boolean))
+  return SHARED_OPENINGS.has(openingKey(opening))
+}
+let SHARED_OPENINGS = null
+
+/** The shipped index's key of an opening (`sharedOpening`): a short hash of its fold. */
+export function openingKey (opening) {
+  let h = 0x811c9dc5
+  for (const ch of openingFold(opening)) h = Math.imul(h ^ ch.codePointAt(0), 0x01000193) >>> 0
+  return (h >>> 8).toString(36)
+}
 
 /**
  * Whether a line stating season 1 (`To Be Hero X S01E01`, TVDB's season 10) names it of one of the target's own titles that
@@ -741,27 +777,47 @@ export function statesOwnSeason (target, season, episode) {
  * work with no start year has not premiered): not its own serial prequels or the chain it runs on from (over before it
  * began), nor its serial sequels (not begun before its next key). A season the line states (`season`)
  * is the target's own or TVDB's, `SxxEyy` stating the key itself; a year, the target's, a serial prequel's or its line's
- * first (`yearNamesOwnLine`).
+ * first (`yearNamesOwnLine`). `stating`: the lines stating the number (all of them unless told), whose syntax says which count it is.
+ *
+ * With `late`, a release out any time once the key aired (a disc rip too) is placed by its number counted on alone (never the
+ * key's own number): no work related to the target or answering to its names holds that number, its own count (known)
+ * stopping short of it, and one off the target's chain numbering on no further (`ownerNumberingRunsOn`).
  * @param {any} target
- * @param {{ lines: string[], episode: number, season: number | null }} line
+ * @param {{ lines: string[], episode: number, season: number | null, stating?: string[] }} line
  * @param {number | null} published epoch ms
+ * @param {{ late?: boolean }} [opts]
  * @returns {string | null}
  */
-export function weeklyAiringDoubt (target, { lines, episode, season }, published) {
+export function weeklyAiringDoubt (target, { lines, episode, season, stating = lines }, published, { late = false } = {}) {
   const weekly = target?.weeklyRelease
   const aired = Date.parse(String(target?.episodeAirDate || ''))
   const key = Number(target?.nextEpisode)
   const serial = (work) => SERIAL.has(String(work?.format || '').toUpperCase())
   if (!weekly || !Number.isFinite(aired) || !(published > 0) || !serial(target)) return 'unplaced'
-  if (published < aired - DAY_MS || !(published <= Date.parse(weekly.until))) return 'window'
+  if (published < aired - DAY_MS || (!late && !(published <= Date.parse(weekly.until)))) return 'window'
+  if (late && episode === key) return 'key'
   if (target?.sceneNumbering?.sameNumberKey != null || !(weekly.numbers || []).includes(episode)) return 'number_shared'
   const related = target?.relatedTitles || []
+  // A line spelling a related work's own title, none of the target's nor the head its own titles run on from (`Show` of `Show:
+  // Subtitle`), with a number that work holds, states that work's episode, whatever week it went out (`Kaguya-sama - Love is
+  // War? - 05` aimed at the third season, its segments in any order).
+  const ownTitles = [target?.title, target?.english, target?.displayTitle, ...(target?.nativeTitles || []), ...(target?.rawSearchTitles || []),
+    ...(target?.titles || [])].filter(Boolean)
+  const own = new Set([...ownTitles.map(nameSegments), ...ownTitles.map((title) => String(title).split(/\s*[:：]\s+|\s+[-–—~]\s+/))
+    .filter((segments) => segments.length > 1).map((segments) => nameSegments(segments[0]))])
+  const lineName = (line) => releaseTitlePrefix(VIDEO_EXTENSION.test(String(line)) ? String(line).split('/').at(-1) : String(line).replace(/\//g, ' '))
+  const spelled = new Set(stating.map((line) => nameSegments(lineName(line))).filter(Boolean))
+  if (related.some((relation) => !(Number(relation?.episodes) > 0 && episode > Number(relation.episodes)) &&
+    (relation?.titles || []).some((title) => spelled.has(nameSegments(title)) && !own.has(nameSegments(title))))) return 'related_named'
   const prequels = related.filter((relation) => relation?.relationType === 'PREQUEL' && serial(relation))
-  const prior = prequels.reduce((sum, relation) => sum + (Number(relation.episodes) || 0), 0)
+  const prior = prequels.length ? prequels.reduce((sum, relation) => sum + (Number(relation.episodes) || 0), 0) : ownFirstSeasonCount(target)
   if (season != null && !statesOwnSeason(target, season, episode)) return 'season'
-  const sxe = lines.some((line) => /(?:^|[^a-z0-9])S\d{1,2}[ ._-]?E\d/i.test(String(line).replace(/_/g, ' ')))
-  if (episode !== key && (sxe || episode !== Number(target?.absoluteEpisode) || !(prior > 0 && episode - key >= prior))) return 'count'
-  if (lines.some((line) => discSourced(line) || /(?:^|[^a-z])(?:batch|complete)(?![a-z])/i.test(line))) return 'not_weekly'
+  const sxe = stating.some((line) => /(?:^|[^a-z0-9])S\d{1,2}[ ._-]?E\d/i.test(String(line).replace(/_/g, ' ')))
+  // A number counted on: ani.zip's absolute, or TVDB's number for the key in its own season (`Moriarty - 15` for Part 2's
+  // key 4, S01E15; `Show S02E15` for the second cour's key 2), `SxxEyy` stating only that season.
+  const tvdb = episode === Number(target?.mappedEpisode) && Number(target?.mappedSeason) >= 1 && (!sxe || season === Number(target.mappedSeason))
+  if (episode !== key && (!((!sxe && episode === Number(target?.absoluteEpisode)) || tvdb) || !(prior > 0 && episode - key >= prior))) return 'count'
+  if (lines.some((line) => (!late && discSourced(line)) || /(?:^|[^a-z])(?:batch|complete)(?![a-z])/i.test(line))) return 'not_weekly'
   const years = [target?.year, ...prequels.map((relation) => relation.year)].map(Number)
   if (lines.some((line) => explicitTitleYears(line).some((year) => !years.includes(year) && !yearNamesOwnLine(target, year, { season, episode })))) return 'year'
   const owners = new Map()
@@ -782,7 +838,45 @@ export function weeklyAiringDoubt (target, { lines, episode, season }, published
     const lag = (episode - 1) * (serial(owner) ? 7 : 31) * DAY_MS
     return window[0] + lag <= published + DAY_MS && window[1] + lag >= published - 30 * DAY_MS
   }
+  // Late, of the works answering to the name the number is stated with (its head: one of the target's own names or a work's
+  // it is related to or shares a name with, a name running on from it too: `Show (Web)` of `Show`), one whose own count reaches
+  // the number, or whose numbering runs on to it off the target's chain. Not a work with no start year (not premiered), nor
+  // one of another year than the line states (`Show (2022) - 26`).
+  const heads = [...new Set(stating.map((line) => canonicalTitle(releaseTitlePrefix(line)).base).filter(Boolean))]
+  const named = (base) => heads.some((head) => String(base || '').startsWith(head))
+  const answers = (owner) => named(String(owner?.key || '').split('|')[0]) || (owner?.titles || []).some((title) => named(canonicalTitle(title).base))
+  const statedYears = lines.flatMap((line) => explicitTitleYears(line))
+  if (late && ![...(target?.rawSearchTitles || []), ...(target?.titles || [])].some((title) => heads.includes(canonicalTitle(title).base)) &&
+    ![...owners.values()].some(answers)) return 'name'
+  const mayNumber = (owner) => {
+    if (!answers(owner) || !premiereWindow(owner) || premieredAfter(owner, published) || (statedYears.length && !statedYears.includes(Number(owner.year)))) return false
+    const count = Number(owner.episodes)
+    const chained = (owner.chain || []).map(Number).includes(Number(target?.anilistId)) || (['PREQUEL', 'SEQUEL'].includes(owner.relationType) && serial(owner))
+    return !(count > 0 && count < episode) || (!chained && serial(owner) && ownerNumberingRunsOn(target, owner, episode))
+  }
+  if (late) return [...owners.values()].some(mayNumber) ? 'reach' : null
   return [...owners.values()].some(mayAir) ? 'on_air' : null
+}
+
+/** A name's segments (`Show: Subtitle`, `Subtitle - Show`), each folded, in order of their spelling: one key for any order. */
+function nameSegments (name) {
+  return String(name || '').replace(/\//g, ' ').split(/\s*[:：]\s+|\s+[-–—~]\s+/).map((segment) => segment.normalize('NFKD').toLowerCase().replace(/[^\p{L}\p{N}]/gu, ''))
+    .filter(Boolean).sort().join('|')
+}
+
+/**
+ * The count of a target's own name's first season where AniList relates the target to no serial prequel (`Tensei Shitara Slime
+ * Datta Ken 2nd Season`, related to an OVA only): the one serial work, out before the target, answering to the name its own
+ * season title states (`Show 2nd Season`: `Show`); else 0.
+ * @param {any} target
+ */
+function ownFirstSeasonCount (target) {
+  const own = Number(target?.seasonHint)
+  const bases = new Set((target?.rawSearchTitles || []).map((title) => canonicalTitle(title)).filter((c) => own > 1 && c.season === own && c.base).map((c) => c.base))
+  const firsts = new Map((target?.aliasOwners || []).filter((owner) => bases.has(String(owner?.key || '').split('|')[0]) && String(owner.key).endsWith('|1|1') &&
+    SERIAL.has(String(owner.format || '').toUpperCase()) && Number(owner.id) !== Number(target?.anilistId) && Number(owner.year) < Number(target?.year))
+    .map((owner) => [Number(owner.id), Number(owner.episodes) || 0]))
+  return firsts.size === 1 ? [...firsts.values()][0] : 0
 }
 
 /** A disc rip (`[BD]`, `DVDRip`, `BD Remux`): not made from a broadcast, so its date places no airing. */
