@@ -1193,9 +1193,10 @@ function statedEpisode (title, target) {
   // delimiter. Accept that shape explicitly; a loose `- 1080` would otherwise turn a
   // resolution suffix into an episode, so the extension is part of the proof.
   // `Show - 3 - 06`: a small number set off by dashes before the episode is a season's, not the episode.
+  // Release notes may follow the number (`- 124 VOSTFR HD (720p)`, `- 201 RAW (TX)`, `- 08 ENG SUBS.mp4`).
   const pair = seasonDashPair(line)
   if (pair) return pair.episode
-  const dash = /\s[-–—]\s*0*(\d{1,3}|(?!19\d\d|20[0-4]\d)\d{4}(?!\s+[-–—]\s*\d))(?:\s?v\d+)?(?:\s+(?:END|FINAL|FIN)\b)?(?=\s*(?:[[(]|$|[-–—]\s|\.(?:mkv|mp4|m4v|avi|mov|webm|m2ts|mts|ts|wmv|ogv)\b))/i.exec(line)
+  const dash = /\s[-–—]\s*0*(\d{1,3}|(?!19\d\d|20[0-4]\d)\d{4}(?!\s+[-–—]\s*\d))(?:\s?v\d+)?(?:\s+(?:END|FINAL|FIN|RAW|VOSTFR|VOSTA|ENG(?:\s+SUBS?)?|HD)\b)*(?=\s*(?:[[(]|$|[-–—]\s|\.(?:mkv|mp4|m4v|avi|mov|webm|m2ts|mts|ts|wmv|ogv)\b))/i.exec(line)
   if (dash) return Number(dash[1])
   // Real files commonly use "Death Note 01 .mkv". Accept the terminal number only when
   // removing it leaves a literal target alias; a title numeral or arbitrary tail cannot
@@ -1226,9 +1227,10 @@ function bareNumberClaim (title, target) {
   // `Show 28 SUB - Episode Title (480p)`: a number closing a complete target name, then the episode's own title (no
   // number of its own) after a dash. A number the target's count cannot hold is no episode of it (`Gundam 0083 - ...`).
   // Padded or three digits wide, the number needs no dash before the title (`Show_020_Episode_Title`, `Show_210_Title`): a
-  // name's own numeral is neither (one that is, `Cyborg 009`, is a name the checks below know).
+  // name's own numeral is neither (one that is, `Cyborg 009`, is a name the checks below know). The title opens as one does, a
+  // capital before small letters (`The_Battle`), not a tag (`984_VOSTFR`).
   const titled = /^(.*\S)\s+0*(\d{1,4})(?:\s?v\d+)?(?:\s+(?:SUB|DUB|RAW))?\s+[-–—]\s+(?=\p{L})(?!.*[-–—]\s*\d)(.*)$/iu.exec(line) ||
-    /^(.*?\S)\s+(0\d{1,3}|[1-9]\d{2})(?:\s?v\d+)?\s+(?=\p{L})(?!.*[-–—]\s*\d)(.*)$/iu.exec(line)
+    /^(.*?\S)\s+(0\d{1,3}|[1-9]\d{2})(?:\s?v\d+)?\s+(?=\p{Lu}\p{Ll}|[AI]\s)(?!.*[-–—]\s*\d)(.*)$/u.exec(line)
   const count = Number(target?.episodes)
   // The name runs up to the number: no dashed number and no listing (`Show - 20 & 21 - Batch`) before it.
   // Nor a related work's subtitle after it (`Show 2 - The Enchanted Parade` is the second film).
@@ -2347,33 +2349,60 @@ function lineGroup (line) {
   const tag = /^\s*[[(【]([^\])】]+)[\])】]/.exec(base)?.[1] ?? /-([A-Za-z0-9]+)(?:\s*\([^)]*\))*(?:\.[A-Za-z0-9]{2,4})?\s*$/.exec(base)?.[1]
   return foldAlnum(tag || '')
 }
-/** The folded text before each place a line states the lone number `n` (`[Grp] Show - ` for `[Grp] Show - 03`); a range (`00-12`) states none. */
-function textsBeforeNumber (line, n) {
+/** The lone numbers a line states, each with the folded text before it (`[Grp] Show - ` for `[Grp] Show - 03`); a range (`00-12`) states none. */
+function statedNumbersWithText (line) {
   const base = String(line || '').split('/').at(-1).replace(/_/g, ' ')
   // After a separator, or after an episode mark (`S02E04`, `E04`, `EP04`).
-  const re = new RegExp(String.raw`(?:(?<![0-9A-Za-z])|(?<=(?:^|[^A-Za-z0-9])(?:S\d{1,2})?(?:E|EP|Ep)))0*${n}(?:v\d+)?(?![0-9]|\s*[-~]\s*\d|\.\d)`, 'g')
-  return [...base.matchAll(re)].map((m) => foldAlnum(base.slice(0, m.index))).filter((text) => text.length >= 4)
+  const re = /(?:(?<![0-9A-Za-z])|(?<=(?:^|[^A-Za-z0-9])(?:S\d{1,2})?(?:E|EP|Ep)))(\d{1,4})(?:v\d+)?(?![0-9]|\s*[-~]\s*\d|\.\d)/g
+  return [...base.matchAll(re)].map((m) => ({ number: Number(m[1]), text: foldAlnum(base.slice(0, m.index)) })).filter((reading) => reading.text.length >= 4)
+}
+const textsBeforeNumber = (line, n) => statedNumbersWithText(line).filter((reading) => reading.number === n).map((reading) => reading.text)
+/** The numbers the rows of the line's own group (`groupListing`) state under the name the line states `episode` with. */
+function groupRunNumbers (line, episode, listing) {
+  const name = new Set(textsBeforeNumber(line, episode))
+  const group = lineGroup(line)
+  if (!name.size || !group || !Array.isArray(listing)) return []
+  return listing.filter((row) => lineGroup(row) === group).flatMap((row) => statedNumbersWithText(row).filter((reading) => name.has(reading.text)).map((reading) => reading.number))
 }
 /**
- * The rows of a search listing (`titles`) a group-run reading of `title` rests on: the same group's own lone `00` under the same
- * name (`[Grp] Show - 00` beside `[Grp] Show - 03`). At most four, for the inspection and runtime proof to carry.
+ * The rows of a search listing (`titles`) a group-run reading of `title` rests on: the same group's other rows under a name the
+ * line opens with, the longest such name first, one row per number, lowest first (a `00`, where a run starts). At most twelve,
+ * for the inspection and runtime proof to carry.
  */
-export function groupZeroListing (title, titles) {
+export function groupListing (title, titles) {
   const group = lineGroup(title)
   if (!group || !Array.isArray(titles)) return []
   const line = foldAlnum(String(title).split('/').at(-1).replace(/_/g, ' '))
-  const named = (row) => Math.max(0, ...textsBeforeNumber(row, 0).filter((text) => line.startsWith(text)).map((text) => text.length))
-  return [...new Set(titles.map(String))].filter((row) => row !== title && lineGroup(row) === group && named(row) > 0)
-    .sort((a, b) => named(b) - named(a)).slice(0, 4)
+  const rows = []
+  for (const row of new Set(titles.map(String))) {
+    if (row === title || lineGroup(row) !== group) continue
+    const named = statedNumbersWithText(row).filter((reading) => line.startsWith(reading.text)).sort((a, b) => b.text.length - a.text.length)[0]
+    if (named) rows.push({ row, ...named })
+  }
+  const seen = new Set()
+  return rows.sort((a, b) => b.text.length - a.text.length || a.number - b.number)
+    .filter(({ text, number }) => !seen.has(`${text}|${number}`) && !!seen.add(`${text}|${number}`)).slice(0, 12).map(({ row }) => row)
 }
 /**
- * Whether the line's own group numbers the work from the prologue's `00`: a row of its listing (`groupZeroListing`) states `00`
+ * Whether the line's own group numbers the work from the prologue's `00`: a row of its listing (`groupListing`) states `00`
  * where the line states `episode`, under the same name, so the line's number is one behind AniList's.
  */
 function groupNumbersFromZero (line, episode, listing) {
-  if (!(episode > 0) || !Array.isArray(listing) || !listing.length) return false
-  const before = new Set(textsBeforeNumber(line, episode))
-  return before.size > 0 && groupZeroListing(line, listing).some((row) => textsBeforeNumber(row, 0).some((text) => before.has(text)))
+  return episode > 0 && groupRunNumbers(line, episode, listing).includes(0)
+}
+/**
+ * Whether the line's own group counts the target's keys on from AniList's chain (`chainEpisodes`): a row of its listing under the
+ * name the line states `episode` with states a number the chain reads as a key and ani.zip's absolute as none (`Show 2 - 26`, key 1
+ * after 25, where key 1's absolute is 27), and none states a number the chain cannot place (`Show 2 - 14`: a count of its own).
+ */
+function groupCountsOnChain (line, episode, target, listing) {
+  const chain = Number(target?.chainEpisodes)
+  const own = Number(target?.episodes)
+  const absoluteOffset = Number(target?.absoluteEpisode) - Number(target?.nextEpisode)
+  if (!(chain > 0) || !(own > 0)) return false
+  const numbers = groupRunNumbers(line, episode, listing).filter((n) => n > 0 && n !== episode)
+  const key = (k) => k >= 1 && k <= own
+  return numbers.some((n) => key(n - chain) && !key(n - absoluteOffset)) && !numbers.some((n) => n - chain < 1)
 }
 
 const packGroupCache = new WeakMap()
@@ -3058,7 +3087,10 @@ export function verifyBenchmarkCandidate (candidate, target, opts = {}) {
     // line proves neither.
     const prior = continuousPriorEpisodes(target)
     const absoluteOffset = Number(target?.absoluteEpisode) - wanted
-    const readingsDiffer = !packKeys && !Number.isFinite(statedSeason) && own > 0 && episode > own && absoluteOffset > 0 && !seasonContinuous &&
+    // AniList's chain count numbered on to the key by a group whose own run counts so (`groupCountsOnChain`): the key's.
+    const groupChain = !packKeys && !Number.isFinite(statedSeason) && Number(target?.chainEpisodes) > 0 &&
+      episode - Number(target.chainEpisodes) === wanted && groupCountsOnChain(opts.groupLine || title, episode, target, opts.groupListing ?? candidate?.groupListing)
+    const readingsDiffer = !packKeys && !groupChain && !Number.isFinite(statedSeason) && own > 0 && episode > own && absoluteOffset > 0 && !seasonContinuous &&
       (prior == null ? episode !== Number(target?.absoluteEpisode) : prior !== absoluteOffset && [episode - prior, episode - absoluteOffset].includes(wanted))
     // ani.zip's absolute and TVDB's season-continuous number in a regular season, less than the run apart, read one number as two of the
     // target's keys (`- 19` the absolute of key 1 and the season's number of key 7): the line proves neither.
@@ -3097,7 +3129,7 @@ export function verifyBenchmarkCandidate (candidate, target, opts = {}) {
       else conflicts.push('wrong_episode')
     } else if (readingsDiffer || continuationsDiffer || absoluteOnly || scene?.dropped) {
       uncertainties.push('unproven_scene_numbering')
-    } else if ((packKey != null ? packKey !== wanted : allowed.size && !allowed.has(episode) && !countedOnBeforeNext) || (nextPart && packKey == null) || scene?.laterAired) {
+    } else if ((packKey != null ? packKey !== wanted : allowed.size && !allowed.has(episode) && !countedOnBeforeNext && !groupChain) || (nextPart && packKey == null) || scene?.laterAired) {
       conflicts.push('wrong_episode')
     } else {
       episodeEvidence = 'stated_episode'

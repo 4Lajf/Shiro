@@ -347,7 +347,7 @@ export function seasonalRuntimeProofForCandidate (target, candidate) {
   const guid = runtimeProofString(candidate?.guid)
   const published = runtimeProofString(candidate?.pubDate || candidate?.date, 100)
   const publishedAt = Number.isFinite(Date.parse(published)) ? new Date(published).toISOString() : null
-  const groupListing = runtimeProofStrings(candidate?.groupListing, 4)
+  const groupListing = runtimeProofStrings(candidate?.groupListing, 12)
   return { candidate: { title, infoHash, ...(guid ? { guid } : {}),
     ...(publishedAt ? { date: publishedAt } : {}), ...(groupListing.length ? { groupListing } : {}) }, target: snapshot }
 }
@@ -845,7 +845,9 @@ export function seasonalManifestIntentFileSelection (manifest, intent, opts = {}
       const packEpisodes = names.filter(isVideoFilePath).flatMap((name) => (packNumberingOffsets(opts.target, names, name) || [])
         .map((offset) => Number(opts.target.nextEpisode) + offset))
         .filter((value, index, all) => all.indexOf(value) === index)
-      const alternatives = [...new Set([opts.target.mappedEpisode, opts.target.absoluteEpisode, opts.target.tvSlotEpisode, firstSeasonCountedOn(opts.target), ...packEpisodes])]
+      // AniList's chain count numbered on to the key (`chainEpisodes`), as a group's own run may count.
+      const chainCounted = Number(opts.target.chainEpisodes) > 0 ? Number(opts.target.chainEpisodes) + Number(opts.target.nextEpisode) : null
+      const alternatives = [...new Set([opts.target.mappedEpisode, opts.target.absoluteEpisode, opts.target.tvSlotEpisode, firstSeasonCountedOn(opts.target), chainCounted, ...packEpisodes])]
         .filter(value => Number.isInteger(value) && value > 0 && !wantedEpisodes.includes(value))
       // Each alternative is tried on its own: exactly one file, independently proven, is delivered.
       const proven = alternatives.map((value) => seasonalWantedFileSelection(names, [value], selectionOpts))
@@ -982,7 +984,7 @@ export function seasonalManifestDeliverySelection (target, releaseTitle, manifes
     target,
     // The listing row's publication date: the verifier reads calendar facts against it.
     candidate: { title: releaseTitle, infoHash: manifest?.infoHash, guid: opts.candidateGuid, ...(opts.pubDate ? { pubDate: opts.pubDate } : {}),
-      // The group's own listing rows a reading rests on (`groupZeroListing`).
+      // The group's own listing rows a reading rests on (`groupListing`).
       ...(Array.isArray(opts.groupListing) ? { groupListing: opts.groupListing } : {}) },
     catalogReference: opts.catalogReference
   })
