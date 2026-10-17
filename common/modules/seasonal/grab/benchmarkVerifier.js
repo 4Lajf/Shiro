@@ -52,9 +52,9 @@ function bindNativeIdentity (originalTarget, resolvedTarget = originalTarget) {
   return target
 }
 
-export const BENCHMARK_VERIFIER_VERSION = 'strict-title-v57'
+export const BENCHMARK_VERIFIER_VERSION = 'strict-title-v58'
 /** Proof derived from the immutable `info` dictionary and its actual file list. */
-export const BENCHMARK_FILE_VERIFIER_VERSION = 'strict-file-v64'
+export const BENCHMARK_FILE_VERIFIER_VERSION = 'strict-file-v65'
 /**
  * The benchmark target builder (`buildTarget` in the probe, its replay in the report) whose
  * snapshots this verifier reads. A snapshot from another builder carries other evidence
@@ -2742,6 +2742,10 @@ export function verifyBenchmarkCandidate (candidate, target, opts = {}) {
   // the episode's number. A mixed batch is left to the file it selects.
   if (workKind === 'named') conflicts.push('work_kind_for_series')
   else if (workKind) uncertainties.push('unproven_work_kind')
+  // `Show (Web) - 31`: the web edition, which AniDB files apart from the broadcast series (as its specials or a work of its own).
+  if (ordinaryTv && /\(\s*web\s*\)\s*(?:[-–—]\s*)?\d/i.test(title.split(/[\\/]/).at(-1)) && !allTargetTitles(target).some((alias) => /\bweb\b/i.test(alias))) {
+    uncertainties.push('unproven_extra_identity')
+  }
   const filmWord = ['OVA', 'SPECIAL'].includes(String(target?.format || '').toUpperCase()) &&
     /\b(?:movies?|films?|gekijou?ban)\b/i.test(maskLiteralTargetTitles(identityHeadline, target)) &&
     /^(.*?)\b(?:movies?|films?|gekijou?ban)\b(.*)$/i.exec(identityHeadline)
