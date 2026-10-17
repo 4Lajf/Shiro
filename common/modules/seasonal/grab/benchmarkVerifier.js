@@ -55,9 +55,9 @@ function bindNativeIdentity (originalTarget, resolvedTarget = originalTarget) {
   return target
 }
 
-export const BENCHMARK_VERIFIER_VERSION = 'strict-title-v80'
+export const BENCHMARK_VERIFIER_VERSION = 'strict-title-v81'
 /** Proof derived from the immutable `info` dictionary and its actual file list. */
-export const BENCHMARK_FILE_VERIFIER_VERSION = 'strict-file-v87'
+export const BENCHMARK_FILE_VERIFIER_VERSION = 'strict-file-v88'
 /**
  * The benchmark target builder (`buildTarget` in the probe, its replay in the report) whose
  * snapshots this verifier reads. A snapshot from another builder carries other evidence
@@ -1427,14 +1427,20 @@ function targetInstallment (target) {
  */
 /**
  * Whether a season a line states is one the target's own catalog names declare (`Fairy Tail Season 2` of `FAIRY TAIL (2014)`,
- * TVDB's season 5) and, where the target's season is known, the target's own (`ownNameSeason`).
+ * TVDB's season 5) and, where the target's season is known, the target's own (`ownNameSeason`). A name closing a serial
+ * prequel's whole title with the number declares it too (`Haikyuu!! TO THE TOP 2` after `Haikyuu!! TO THE TOP`), and is the
+ * target's own on those terms alone.
  * @param {any} target
  * @param {number} season
  * @param {number | null} episode
  */
 export function catalogOwnSeason (target, season, episode) {
-  return catalogAliases(target).some((alias) => aliasDeclaresSeason(alias.title, season)) &&
-    (benchmarkSeasonHint(target) == null || ownNameSeason(target, season, episode))
+  const prequelNames = new Set((target?.relatedTitles || []).filter((relation) => relation?.relationType === 'PREQUEL' && serialFormat(relation))
+    .flatMap((relation) => relation.titles || []).map(foldAlnum).filter(Boolean))
+  const closesPrequel = (title) => { const m = /^(.*\S)\s+0*([2-9]|[1-9]\d)$/.exec(String(title).trim()); return !!m && Number(m[2]) === Number(season) && prequelNames.has(foldAlnum(m[1])) }
+  const aliases = catalogAliases(target)
+  return (aliases.some((alias) => aliasDeclaresSeason(alias.title, season)) && (benchmarkSeasonHint(target) == null || ownNameSeason(target, season, episode))) ||
+    (aliases.some((alias) => closesPrequel(alias.title)) && ownNameSeason(target, season, episode))
 }
 
 function ownNameSeason (target, season, episode) {

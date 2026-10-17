@@ -760,11 +760,13 @@ function franchiseNameWithOwnSeason (line, headline, target, episode, published)
   const want = Number(target?.seasonHint)
   if (!(want > 1) || !(Number(episode) >= 1) || !(published > 0) || partSplitNumber(headline) != null) return false
   const { body, season } = stripSeasonWords(headline)
-  if (season !== want) return false
   const wordsOf = (text) => (String(text || '').normalize('NFKD').toLowerCase().match(/[\p{L}\p{N}]+/gu) || []).join(' ')
   const head = wordsOf(body)
+  const own = [...(target?.rawSearchTitles || []), ...(target?.titles || [])]
+  // Its own season, or one its catalog names declare (`catalogOwnSeason`: `… To the Top 2nd Season` of `Haikyuu!! TO THE TOP 2`).
+  if (season !== want && !catalogOwnSeason(target, season, episode)) return false
   const leads = (titles) => (titles || []).some((title) => wordsOf(title) === head || wordsOf(title).startsWith(`${head} `))
-  if (head.replace(/ /g, '').length < 4 || !leads([...(target?.rawSearchTitles || []), ...(target?.titles || [])]) ||
+  if (head.replace(/ /g, '').length < 4 || !leads(own) ||
     !(target?.relatedTitles || []).some((relation) => relation?.relationType === 'PREQUEL' && leads(relation.titles))) return false
   return weeklyAiringDoubt(target, { lines: [line], episode: Number(episode), season }, published) == null
 }
@@ -773,15 +775,18 @@ function franchiseNameWithOwnSeason (line, headline, target, episode, published)
  * A direct serial prequel's own name with the target's absolute number past both counts (`Mushoku Tensei - 17` for the second
  * part's episode 6 after an 11-episode first part): a group numbering on from the prequel, and no local reading is left. Only
  * when the target's own title opens with that name, the line states no season, and no other related work that could hold the
- * number answers to it (by its title, or the head before its subtitle).
+ * number answers to it (by its title, or the head before its subtitle) and had premiered when the line went out.
  * @param {string} headline the parsed title
  * @param {any} target
  * @param {number} episode the stated episode
  */
-function prequelNameNumbersOn (headline, target, episode) {
+function prequelNameNumbersOn (headline, target, episode, line, published) {
   const head = foldAlnum(headline)
   const count = Number(target?.episodes)
-  if (head.length < 4 || !(count > 0 && episode > count) || stripSeasonWords(headline).season != null) return false
+  // Past its own count, or posted in the key's week before its own episode of that number aired (`Mushoku Tensei - 12` for the
+  // 12-episode second part's key 1: `weeklyAiringDoubt`).
+  if (head.length < 4 || !(count > 0) || stripSeasonWords(headline).season != null ||
+    !(episode > count || weeklyAiringDoubt(target, { lines: [line], episode, season: null }, published) == null)) return false
   const serial = (relation) => ['TV', 'TV_SHORT', 'ONA'].includes(String(relation?.format || '').toUpperCase())
   // Named by its title or by the head before its subtitle; another work too short to hold the number names nothing here.
   const names = (relation) => (relation?.titles || []).filter((title) => foldAlnum(title) === head || foldAlnum(titleHead(title)) === head)
@@ -789,7 +794,7 @@ function prequelNameNumbersOn (headline, target, episode) {
   // The prequel numbers from 1 under that name: none of its titles there states a later season or part (`… Part 2`).
   const prequels = named.filter((relation) => relation.relationType === 'PREQUEL' && serial(relation) && Number(relation.episodes) > 0 &&
     names(relation).every((title) => !(stripSeasonWords(title).season > 1) && !(partSplitNumber(title) > 1)))
-  return prequels.length === 1 && named.every((relation) => relation === prequels[0] || Number(relation?.episodes) < episode) &&
+  return prequels.length === 1 && named.every((relation) => relation === prequels[0] || Number(relation?.episodes) < episode || premieredAfter(relation, published)) &&
     episode - Number(prequels[0].episodes) === Number(target?.nextEpisode) &&
     (target?.rawSearchTitles || []).some((title) => foldAlnum(title).length > head.length && foldAlnum(title).startsWith(head))
 }
@@ -981,11 +986,13 @@ function releaseHasUnanchoredSingleWordAlias (identityTitle, target) {
   // Whether `text` opens with `words`, read by their letters: a hyphen or an apostrophe splits words differently on each
   // side (`Kaihatsu-bu` / `Kaihatsubu`, `Shoten'in` / `Shotenin`, `Ooyuki Umi` / `Ooyukiumi`), so the folded text has to
   // start with the folded words and reach their end on one of its own word boundaries.
+  // A word is read without a particle's or a plural's spelling (`Sekai o` / `Sekai wo`, `Twintails` / `Twintail`).
+  const wordKey = (word) => { const key = identityKey(word); return key === 'wo' ? 'o' : key.length >= 5 ? key.replace(/s$/, '') : key }
   const opensWith = (text, words) => {
-    const want = identityKey(words.join(' '))
+    const want = words.map(wordKey).join('')
     let seen = ''
     for (const word of want ? String(text).match(/[\p{L}\p{N}]+/gu) || [] : []) {
-      seen += identityKey(word)
+      seen += wordKey(word)
       if (seen === want) return true
       if (!want.startsWith(seen)) return false
     }
@@ -1340,7 +1347,7 @@ async function resolveReleaseToTargetUncached (parsed, target, opts = {}) {
   // of that head related to it or answering to its names premiered that year too.
   if (!titleOk && !seadex) titleOk = headWithOwnYear(fileName || rawTitle, rawTitle, target)
   if (!titleOk && !seadex) titleOk = prequelNamedSeason(rawTitle, target)
-  if (!titleOk && !seadex) titleOk = ownTitleOpening(rawTitle, target) || prequelNameNumbersOn(rawTitle, target, parseEpisodeField(parsed.episodeNumber).single)
+  if (!titleOk && !seadex) titleOk = ownTitleOpening(rawTitle, target) || prequelNameNumbersOn(rawTitle, target, parseEpisodeField(parsed.episodeNumber).single, fileName || rawTitle, Date.parse(String(opts.pubDate || '')) || null)
   if (!titleOk && !seadex && !titleVetoed && !namesPartSibling) {
     titleOk = franchiseNameWithOwnSeason(fileName || rawTitle, rawTitle, target, parseEpisodeField(parsed.episodeNumber).single, Date.parse(String(opts.pubDate || '')) || null)
   }
@@ -1579,9 +1586,12 @@ async function resolveReleaseToTargetUncached (parsed, target, opts = {}) {
   if (titleOk && !seadex) {
     const literalTitles = (target.rawSearchTitles?.length ? target.rawSearchTitles : titles).filter(Boolean)
     const identityKey = title => foldAlnum(stripReleaseNoise(title).replace(/^the\s+/i, ''))
-    const ownedNames = new Set(literalTitles.map(identityKey).filter(key => key.length >= 4))
-    for (const segment of [fileName || rawTitle, ...releaseAliasSegments(fileName || rawTitle)]) {
-      const line = stripReleaseNoise(segment).trim()
+    // A title is owned as written too: the noise parser reads `Gintama - 3-nen …`'s ` - 3` as an episode.
+    const ownedNames = new Set(literalTitles.flatMap(title => [identityKey(title), foldAlnum(String(title).replace(/^the\s+/i, ''))]).filter(key => key.length >= 4))
+    const whole = fileName || rawTitle
+    for (const segment of [whole, ...releaseAliasSegments(whole)]) {
+      // The whole line without its alias groups, each read on its own (`… S02E02 (Solo Leveling Season 2: Arise …)`).
+      const line = stripReleaseNoise(segment === whole ? segment.replace(/\([^()]{2,}\)/g, ' ') : segment).trim()
       const qualified = /^([^:：]+)[:：]\s*(.+)$/.exec(line)
       if (!qualified || /\|/.test(qualified[1]) || ownedNames.has(identityKey(line)) ||
           ['MOVIE', 'SPECIAL', 'OVA', 'ONA', 'MUSIC'].includes(String(target.format || '').toUpperCase())) continue

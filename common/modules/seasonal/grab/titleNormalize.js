@@ -4425,6 +4425,9 @@ export function arabicSeasonIsTitleIdentity (releaseTitle, targetTitles, seasonN
   if (/\b(?:seasons?|saison|stagione|temporada|staffel)\s*\d{1,2}\b/i.test(raw)) return false
   // `3x3 Eyes`: anitomy lifts the brand digit as season/episode 3.
   if (compoundBrandDigitIsTitleIdentity(raw, targetTitles, n)) return true
+  // `Persona 4 - 01` of `Persona 4 the Animation`: the line's whole name is a title up to its number, words running on after it.
+  const name = foldAlnum(stripReleaseNoise(raw))
+  if (name && (targetTitles || []).some((t) => { const m = String(t || '').match(new RegExp(`^(.*[A-Za-z])\\s+${n}\\s+[A-Za-z]`)); return !!m && foldAlnum(`${m[1]} ${n}`) === name })) return true
   return (targetTitles || []).some((t) => {
     const m = String(t || '').match(new RegExp(`^(.*[A-Za-z])\\s+${n}(?:\\s*[:~]|\\s+[-–—]|$)`, 'i'))
     if (!m) return false

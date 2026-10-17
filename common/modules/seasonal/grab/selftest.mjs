@@ -16564,4 +16564,30 @@ await okAsync('a subtitle the catalog titles lack is placed by the key\'s airing
   assert.equal(await resolve('[Grp] Hanyou no Example - Ni no Shou - 03 [1080p].mkv', `${day(3)}T18:00:00.000Z`), false, 'a related work\'s own title')
 })
 
+await okAsync('an own title as written beside a head, a particle and a plural, a prequel name numbered on in its week', async () => {
+  const resolve = async (target, title, pubDate) => (await resolveReleaseToTarget(await parseReleaseTitle(title), target, { host: 'nyaa', releaseTitle: title, pubDate })).ok
+  // `Gintama - 3-nen Z-gumi …`: the noise parser's ` - 3` is no episode of the owned title.
+  const zgumi = tgt({ nextEpisode: 1, latestAired: 12, seasonHint: 1, format: 'TV', episodes: 12, year: 2025,
+    titles: ['3-nen Z-gumi Example-sensei', 'Gintoki - 3-nen Z-gumi Example-sensei'], rawSearchTitles: ['3-nen Z-gumi Example-sensei', 'Gintoki - 3-nen Z-gumi Example-sensei'] })
+  assert.equal(await resolve(zgumi, '[Grp] Gintoki: 3-nen Z-gumi Example-sensei - 01 [1080p].mkv'), true)
+  assert.equal(await resolve(zgumi, '[Grp] Sin: 3-nen Z-gumi Example-sensei - 01 [1080p].mkv'), false, 'an unowned head')
+  // `Sekai o` / `Sekai wo`: an anchored own title beside a one-word alias.
+  const ice = tgt({ nextEpisode: 1, latestAired: 12, seasonHint: 1, format: 'TV', episodes: 12, year: 2025,
+    titles: ['Hyouken no Example ga Sekai wo Suberu', 'hyouken'], rawSearchTitles: ['Hyouken no Example ga Sekai wo Suberu', 'hyouken'] })
+  assert.equal(await resolve(ice, '[Grp] Hyouken no Example ga Sekai o Suberu - 01 [1080p].mkv'), true)
+  // `Mushoku Tensei - 12` for the 12-episode second part's key 1 after an 11-episode first: out in the key's week.
+  const day = (k) => new Date(Date.UTC(2021, 9, 4) + (k - 1) * 7 * 864e5).toISOString().slice(0, 10)
+  const rows = Object.fromEntries(Array.from({ length: 12 }, (_, i) => [i + 1, { airDate: day(i + 1), seasonNumber: 1, episodeNumber: 12 + i, absoluteEpisodeNumber: 12 + i }]))
+  const part2 = tgt({ nextEpisode: 1, latestAired: 12, seasonHint: 1, format: 'TV', episodes: 12, year: 2021, mappedSeason: 1, mappedEpisode: 12, absoluteEpisode: 12,
+    titles: ['Example Tensei: Isekai Ittara Part 2'], rawSearchTitles: ['Example Tensei: Isekai Ittara Part 2'],
+    episodeAirDate: `${day(1)}T15:00:00.000Z`, followingAirDate: `${day(2)}T15:00:00.000Z`, weeklyRelease: weeklyReleaseFacts({ episodes: rows }, 1),
+    relatedTitles: [{ id: 21, relationType: 'PREQUEL', format: 'TV', episodes: 11, year: 2021, premiered: 20210111, titles: ['Example Tensei: Isekai Ittara'] },
+      { id: 22, relationType: 'SEQUEL', format: 'TV', episodes: 13, year: 2023, premiered: 20230703, titles: ['Example Tensei: Isekai Ittara Season 2'] }] })
+  assert.equal(await resolve(part2, '[Grp] Example Tensei - 12 [1080p].mkv', `${day(1)}T18:00:00.000Z`), true)
+  assert.equal(await resolve(part2, '[Grp] Example Tensei - 12 [1080p].mkv', `${day(12)}T18:00:00.000Z`), false, 'in its own episode 12\'s week')
+  // `Persona 4 - 01` of `Persona 4 the Animation`: the number is the title's.
+  assert.equal(arabicSeasonIsTitleIdentity('[Grp] Example 4 - 01 [720p].mkv', ['Example 4 the Animation'], 4), true)
+  assert.equal(arabicSeasonIsTitleIdentity('[Grp] Example 4 Golden - 01 [720p].mkv', ['Example 4 the Animation'], 4), false, 'a name running on')
+})
+
 console.log(`\n${passed} assertions passed`)
