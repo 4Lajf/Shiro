@@ -143,7 +143,7 @@ export function needsCatalogReference (candidate, target, manifest, verification
   }
   return standaloneCatalogReferenceEligible(candidate, target, manifest) &&
     verification?.verdict === 'ambiguous' && verification.conflicts?.length === 0 &&
-    verification.uncertainties?.some(reason => /unproven_(?:shared_relation_alias|corpus_alias_collision)$/.test(reason))
+    verification.uncertainties?.some(reason => /unproven_alias_ownership$/.test(reason))
 }
 
 // Runtime placement may require stronger ownership evidence than filename-only
@@ -231,7 +231,8 @@ export function catalogReferenceTarget (reference, candidate, target, manifest) 
   if (proof?.status !== 'matched') return { target, proof }
   const owned = new Set([...(target.rawSearchTitles || []), ...(target.titles || [])].map(foldAlnum))
   return { proof, target: { ...target,
-    collidedAliasKeys: (target.collidedAliasKeys || []).filter(key => !owned.has(key)),
+    // The matched work owns every name it answers to.
+    aliasOwners: [],
     relatedTitles: (target.relatedTitles || []).map(relation => ({ ...relation,
       titles: (relation.titles || []).filter(title => !owned.has(foldAlnum(title))) }))
   } }

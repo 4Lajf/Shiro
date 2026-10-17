@@ -1,6 +1,6 @@
 import { lastAired, nextAiring, getAniMappings } from '@/modules/anime/anime.js'
 import { anidbEidFromMappings } from '@/modules/anime/aniIds.js'
-import { getSeasonalListEntries } from '../listTargets.js'
+import { getListLedgerMedia, getSeasonalListEntries } from '../listTargets.js'
 import { getSeasonalSettings } from '../settings.js'
 import { anilistClient } from '@/modules/providers/anilist/anilist.js'
 import { collectScheduleEntries, startOfLocalDay } from '../weekSchedule.js'
@@ -8,18 +8,17 @@ import { isAiringOrJustFinished, airingWindowState, episodeAiredAt } from './air
 import { collectTitleSources, expandTitleVariants, titlesFromAniMappings, localeTitleKeys, nativeTitlesFor } from './titleNormalize.js'
 import { shouldSearchUntagged } from './showAliases.js'
 import {
-  absoluteFromMappings,
   extrasParentMedia,
-  mappedEpisodeFromMappings,
-  ownEpisodeRenumbering,
   pickEpisodeRules,
   priorPartOffset,
-  resolveAbsoluteEpisodeForTarget,
   resolveExtrasParentSeasonHint,
   resolveSeasonHint,
-  resolveTvSlotEpisodeForTarget
+  resolveTvSlotEpisodeForTarget,
+  targetEpisodeFacts,
+  aniListKeyedMappings
 } from './episodeMapping.js'
-import { oversizeCollidedAliasKeysByMediaId, oversizeIdentityFromMedia } from './pick.js'
+import { oversizeIdentityFromMedia } from './pick.js'
+import { aliasOwnersFor, listAliasOwnershipIndex, premiereStamp } from './aliasOwnership.js'
 import Debug from 'debug'
 
 const debug = Debug('ui:seasonal:workQueue')
@@ -58,6 +57,8 @@ function relatedTitleEvidence (media) {
       format: node.format || null,
       episodes: Number(node.episodes) || null,
       year: Number(node.startDate?.year) || Number(node.seasonYear) || null,
+      // Its start date when the month is known (`premiereStamp`): a work dated by its year alone may have aired all year.
+      ...(premiereStamp(node.startDate) ? { premiered: premiereStamp(node.startDate) } : {}),
       titles
     })
   }
@@ -127,9 +128,6 @@ export async function buildGrabWorkQueue (opts = {}) {
     if (media?.id) mediaById.set(Number(media.id), media)
   }
   const resolveMedia = (id) => mediaById.get(Number(id)) || null
-  // Strong aliases each list entry shares with another, for the oversized tier's identity gate:
-  // the benchmark's library collision set, derived the same way over this list.
-  const collidedAliasKeysById = oversizeCollidedAliasKeysByMediaId(entries.map((entry) => entry?.media))
 
   for (const { media, progress, status: entryStatus } of entries) {
     if (!media?.id || media.format === 'MUSIC') continue
@@ -166,7 +164,8 @@ export async function buildGrabWorkQueue (opts = {}) {
 
     let mappings = null
     try {
-      mappings = await getAniMappings(media.id)
+      // Keyed as AniList numbers the entry: a counted prologue special is its episode 1 (`aniListKeyedMappings`).
+      mappings = aniListKeyedMappings(media, await getAniMappings(media.id))
     } catch (e) {
       debug('ani.zip mappings failed', media.id, e)
     }
@@ -224,41 +223,31 @@ export async function buildGrabWorkQueue (opts = {}) {
     // (`oversizeListingVerified`): the expanded `titles` hold parent-series search stems
     // that cannot prove a larger-than-asked download is this entry, and an alias another
     // list entry also owns proves only the shared spelling.
-    const oversizeIdentity = oversizeIdentityFromMedia(media, mappings, collidedAliasKeysById.get(Number(media.id)))
+    const oversizeIdentity = oversizeIdentityFromMedia(media, mappings)
 
     for (const nextEpisode of episodes) {
-      const mappedEpisode = ownEpisodeRenumbering(mappedEpisodeFromMappings(mappings, nextEpisode), nextEpisode, media)
       const mediaTitles = [
         media.title?.romaji,
         media.title?.english,
         media.title?.userPreferred,
         ...(media.synonyms || [])
       ].filter(Boolean)
-      const epSeasonHint = resolveSeasonHint(media, mappings, nextEpisode)
       const { priorPartEpisodes, priorChainComplete } = priorPartOffset(media, {
         resolveMedia,
         titles: mediaTitles
       })
-      const absoluteEpisode = ownEpisodeRenumbering(resolveAbsoluteEpisodeForTarget({
-        mappings,
-        episode: nextEpisode,
+      // The modal search derives the same facts with the same helper (torrentSearch.js).
+      const { seasonHint: epSeasonHint, absoluteEpisode, mappedEpisode, absoluteEpisodePrior, chainEpisodes, episodeAirDate, followingAirDate, startAirDate, mappedSeason, sceneNumbering, episodeTitles, weeklyRelease } = targetEpisodeFacts(media, mappings, nextEpisode, {
         titles: mediaTitles,
-        format: media.format,
-        episodes: media.episodes,
         priorPartEpisodes,
         priorChainComplete,
-        // The same hint the target will carry, so the offset and the season gate that
-        // consumes it cannot disagree about which season this is.
-        seasonHint: epSeasonHint ?? seasonHint
-      }), nextEpisode, media)
+        seasonHint
+      })
       const tvSlotEpisode = resolveTvSlotEpisodeForTarget({
         titles: mediaTitles,
         format: media.format,
         episodes: media.episodes
       })
-      const absoluteEpisodePrior = nextEpisode > 1
-        ? ownEpisodeRenumbering(absoluteFromMappings(mappings, nextEpisode - 1), nextEpisode - 1, media)
-        : null
       const anidbAid = mappings?.mappings?.anidb_id != null ? Number(mappings.mappings.anidb_id) : undefined
       const anidbEid = anidbEidFromMappings(mappings, nextEpisode) ?? undefined
 
@@ -296,8 +285,10 @@ export async function buildGrabWorkQueue (opts = {}) {
         mappedEpisode: mappedEpisode ?? undefined,
         absoluteEpisode: absoluteEpisode ?? undefined,
         absoluteEpisodePrior: absoluteEpisodePrior ?? undefined,
+        // AniList's serial chain count before the entry, where known whole: what a number counted on names.
+        chainEpisodes: chainEpisodes ?? undefined,
         tvSlotEpisode: tvSlotEpisode ?? undefined,
-        seasonHint: epSeasonHint ?? seasonHint ?? undefined,
+        seasonHint: epSeasonHint ?? undefined,
         extrasParentSeasonHint: extrasParentSeasonHint ?? undefined,
         anidbAid: Number.isFinite(anidbAid) ? anidbAid : undefined,
         anidbEid: anidbEid != null ? anidbEid : undefined,
@@ -308,6 +299,22 @@ export async function buildGrabWorkQueue (opts = {}) {
         // Absent for anything AniList has no schedule node for, which the ladder reads as
         // "no timing", not as "aired long ago".
         airedAt: episodeAiredAt(media, nextEpisode) ?? undefined,
+        // When this episode aired (ani.zip) and when the entry premiered (AniList): a release
+        // published clearly before either cannot be it (`benchmarkVerifier`).
+        episodeAirDate: episodeAirDate ?? undefined,
+        // When the episode after it aired: a number stated in the days right after a long gap
+        // may be the group's name for that newer episode (`benchmarkVerifier`).
+        followingAirDate: followingAirDate ?? undefined,
+        startAirDate: startAirDate ?? undefined,
+        // TVDB's numbering of this episode when it runs behind AniList's (an `Episode 0`
+        // AniList counts): `- 12` may then be TVDB's name for the next episode.
+        // The TVDB season of `mappedEpisode`: a pack in that season numbering below it holds earlier entries.
+        mappedSeason: mappedSeason ?? undefined,
+        sceneNumbering: sceneNumbering ?? undefined,
+        // Its ani.zip title and those around it: a line spelling another names that episode.
+        episodeTitles: episodeTitles ?? undefined,
+        // The numbers a weekly release of it may state and until when it goes out (the airing fingerprint).
+        weeklyRelease: weeklyRelease ?? undefined,
         nativeTitles: nativeTitlesFor(media, mappings),
         relatedTitles: relatedTitleEvidence(media),
         oversizeIdentity,
@@ -317,6 +324,21 @@ export async function buildGrabWorkQueue (opts = {}) {
         ...epRules
       })
     }
+  }
+
+  // The alias-ownership ledger (`listAliasOwnershipIndex`, the same definition the benchmark
+  // probe and report use): every entry of the user's list whatever its status, and every
+  // direct anime relation those entries carry. It does not depend on which entries this pass
+  // queued, and it holds no ani.zip titles, which only the queued entries have fetched.
+  let ledgerMedia = entries.map((entry) => entry?.media)
+  try {
+    ledgerMedia = await getListLedgerMedia()
+  } catch (e) {
+    debug('list ledger media failed; ledger falls back to the seasonal entries', e)
+  }
+  const aliasOwnership = listAliasOwnershipIndex(ledgerMedia)
+  for (const target of targets) {
+    target.aliasOwners = aliasOwnersFor(target.anilistId, target.oversizeIdentity?.rawSearchTitles || target.titles, aliasOwnership)
   }
 
   return targets.sort((a, b) => {

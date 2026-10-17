@@ -21,7 +21,7 @@ import { declaredSeasonFromMediaTitle, foldAlnum, partSplitFromTitles, releaseEp
 import { scrapeSeederCounts } from './hydrateSeeders.js'
 import { allowedSearchEpisodes } from './episodeMapping.js'
 import { detectReleaseLanguage } from '@/modules/anime/releaseLanguage.js'
-import { strongNormalizedAliasKey, verifyBenchmarkCandidate } from './benchmarkVerifier.js'
+import { verifyBenchmarkCandidate } from './benchmarkVerifier.js'
 
 /**
  * @typedef {Object} PickAttempt
@@ -108,15 +108,14 @@ export const AUTOGRAB_MIN_SEEDERS = 6
  * `oversizeIdentityFromMedia`, read only here, so the matcher sees nothing new). A target
  * with neither has no literal identity to prove against, and the oversized tier stays shut.
  *
- * The verifier also needs `collidedAliasKeys`, the strong aliases this entry shares with
- * another work in the library: a row named only by one of them is `ambiguous`
- * (`unproven_corpus_alias_collision`), not `verified`. The benchmark derives that set
- * over its frozen library; production derives it the same way over the list it builds the
- * queue from (`oversizeCollidedAliasKeysByMediaId`: the same four AniList fields, the same
- * `strongNormalizedAliasKey`, an alias owned by more than one id), and carries it in
- * `oversizeIdentity`. Fed the same library, the two sets are equal; production's list is
- * usually narrower than the benchmark corpus, so a collision with a work the user does not
- * list is not visible to it.
+ * The verifier also needs `aliasOwners`, the other library works answering to this entry's
+ * names (`aliasOwnersFor` over `listAliasOwnershipIndex`): a row named by a name another work
+ * that could hold the episode also owns is `ambiguous` (`unproven_alias_ownership`), not
+ * `verified`. Every builder uses that one definition (AniList titles and synonyms of each
+ * entry and of its direct anime relation nodes, no ani.zip titles): the benchmark over its
+ * frozen library, production over the user's whole list whatever each entry's status. A
+ * work neither the list nor its relations reach is not visible to it, so the verifier's
+ * ledger-independent doubts (`unproven_unqualified_head`, `unproven_title_qualifier`) stay.
  *
  * @param {any} c a ranked candidate (its `item` is the listing row)
  * @param {import('./types.js').GrabTarget} target
@@ -132,64 +131,16 @@ export function oversizeListingVerified (c, target) {
 }
 
 /**
- * One library entry's strong alias keys: AniList romaji, english, userPreferred and synonyms
- * through `strongNormalizedAliasKey`, the projection the benchmark's alias ownership ledger
- * uses (`collidedAliasKeysByMediaId` in scripts/seasonal-benchmark-report.mjs).
- *
- * @param {any} media
- * @returns {string[]}
- */
-function libraryAliasKeys (media) {
-  const keys = [
-    media?.title?.romaji,
-    media?.title?.english,
-    media?.title?.userPreferred,
-    ...(Array.isArray(media?.synonyms) ? media.synonyms : [])
-  ].map((alias) => strongNormalizedAliasKey(alias))
-  return [...new Set(keys.filter(Boolean))].sort()
-}
-
-/**
- * Strong-alias ownership over a library: for each media id, the sorted strong alias keys it
- * shares with at least one other id. The benchmark's collision set, derived the same way.
- *
- * @param {any[]} mediaList AniList media (entries without a positive integer id are skipped)
- * @returns {Map<number, string[]>}
- */
-export function oversizeCollidedAliasKeysByMediaId (mediaList) {
-  const list = Array.isArray(mediaList) ? mediaList : []
-  const ownersByAlias = new Map()
-  for (const media of list) {
-    const id = Number(media?.id)
-    if (!Number.isSafeInteger(id) || id <= 0) continue
-    for (const key of libraryAliasKeys(media)) {
-      const owners = ownersByAlias.get(key) || new Set()
-      owners.add(id)
-      ownersByAlias.set(key, owners)
-    }
-  }
-  const collisionsById = new Map()
-  for (const media of list) {
-    const id = Number(media?.id)
-    if (!Number.isSafeInteger(id) || id <= 0 || collisionsById.has(id)) continue
-    collisionsById.set(id, libraryAliasKeys(media).filter((key) => (ownersByAlias.get(key)?.size || 0) > 1))
-  }
-  return collisionsById
-}
-
-/**
  * The catalog's literal titles: the benchmark's `rawSearchTitles` control set (AniList romaji,
  * english, userPreferred and synonyms, plus ani.zip's x-jat/en/ja-latn titles), with the
- * primary romaji and english, and the library's collision set for this entry
- * (`oversizeCollidedAliasKeysByMediaId`). Production stores it on the target as
- * `oversizeIdentity`, for the oversized tier's identity gate alone.
+ * primary romaji and english. Production stores it on the target as `oversizeIdentity`, for
+ * the oversized tier's identity gate alone.
  *
  * @param {any} media an AniList media
  * @param {any} [mappings] its ani.zip mappings
- * @param {string[]} [collidedAliasKeys] this entry's strong aliases another library work owns
- * @returns {{ rawSearchTitles: string[], title?: string, english?: string, collidedAliasKeys: string[] } | undefined}
+ * @returns {{ rawSearchTitles: string[], title?: string, english?: string } | undefined}
  */
-export function oversizeIdentityFromMedia (media, mappings, collidedAliasKeys) {
+export function oversizeIdentityFromMedia (media, mappings) {
   const rawSearchTitles = [...new Set([
     media?.title?.romaji,
     media?.title?.english,
@@ -203,8 +154,7 @@ export function oversizeIdentityFromMedia (media, mappings, collidedAliasKeys) {
   return {
     rawSearchTitles,
     title: media?.title?.romaji || undefined,
-    english: media?.title?.english || undefined,
-    collidedAliasKeys: Array.isArray(collidedAliasKeys) ? collidedAliasKeys.slice() : []
+    english: media?.title?.english || undefined
   }
 }
 
@@ -214,8 +164,7 @@ const oversizeProofTargets = new WeakMap()
 /**
  * The target the oversized gate verifies against: the target itself when it carries literal
  * `rawSearchTitles` (the benchmark and its report replay), else the target with its
- * `oversizeIdentity` laid over it (production: literal titles and the library collision set),
- * else none.
+ * `oversizeIdentity` laid over it (production: the literal titles), else none.
  *
  * @param {any} target
  */
@@ -230,10 +179,7 @@ function oversizeProofTarget (target) {
       ...target,
       rawSearchTitles: identity.rawSearchTitles.slice(),
       title: target.title ?? identity.title,
-      english: target.english ?? identity.english,
-      collidedAliasKeys: Array.isArray(target.collidedAliasKeys)
-        ? target.collidedAliasKeys
-        : (Array.isArray(identity.collidedAliasKeys) ? identity.collidedAliasKeys.slice() : [])
+      english: target.english ?? identity.english
     }
     oversizeProofTargets.set(target, proof)
   }
@@ -266,7 +212,8 @@ export async function listForeignMatches (items, target) {
       seadex,
       host: item.host,
       episodeAddressed: item.episodeAddressed,
-      releaseTitle: item.title
+      releaseTitle: item.title,
+      pubDate: item.pubDate
     })
     if (!resolved.ok) continue
     out.push({
@@ -309,7 +256,7 @@ export async function hasAcceptableRelease (items, target, settings = getSeasona
       continue
     }
     const seadex = !!(item.seadex || item.seadexBest || item.host === 'seadex')
-    const resolved = await resolveReleaseToTarget(parsed, target, { seadex, host: item.host, episodeAddressed: item.episodeAddressed, releaseTitle: item.title })
+    const resolved = await resolveReleaseToTarget(parsed, target, { seadex, host: item.host, episodeAddressed: item.episodeAddressed, releaseTitle: item.title, pubDate: item.pubDate })
     if (!resolved.ok) continue
     if (requireSingle && parseEpisodeField(parsed.episodeNumber).single == null) continue
     const kind = item.kind === 'nzb' ? 'nzb' : 'torrent'
@@ -439,7 +386,8 @@ async function pickRelease (items, target, settings, ledger, seederScrapes) {
         seadex,
         host: item.host,
         episodeAddressed: item.episodeAddressed,
-        releaseTitle: item.title
+        releaseTitle: item.title,
+        pubDate: item.pubDate
       })
       if (!resolved.ok) {
         rejected++

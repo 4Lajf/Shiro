@@ -33,11 +33,18 @@ for (const badRoot of ['Another Work S01', 'Chained Soldier S02', 'Chained Soldi
   assert.notEqual(verifyBenchmarkTorrentManifest(candidate(badRoot), target, manifest(badRoot, ['01.mkv']),
     { selectedFileIndexes: [0] }).verdict, 'verified', badRoot)
 }
-assert.notEqual(verifyBenchmarkTorrentManifest(candidate(roots[2]), target,
+// A trailing group tag names no work; the selected file proves its own (identity-audit step 2).
+assert.equal(verifyBenchmarkTorrentManifest(candidate(roots[2]), target,
   manifest(roots[2].replace('EMBER', 'OtherGroup'), [names[0]]), { selectedFileIndexes: [0] }).verdict, 'verified', 'unbound suffix')
-assert.notEqual(verifyBenchmarkTorrentManifest(candidate(roots[2]), {
+// Step 2 flipped: the scene group slot (`x265-EMBER`) is a group even when a related work's
+// title ends in the same word; only a bracket holding the related title alone, or the words
+// it adds, is a claim (`unproven_related_bracket`).
+assert.equal(verifyBenchmarkTorrentManifest(candidate(roots[2]), {
   ...target, relatedTitles: [{ id: 2, relationType: 'SIDE_STORY', titles: ['Chained Soldier EMBER'] }]
-}, manifest(roots[2], [names[0]]), { selectedFileIndexes: [0] }).verdict, 'verified', 'sibling identity is not a group')
+}, manifest(roots[2], [names[0]]), { selectedFileIndexes: [0] }).verdict, 'verified', 'a sibling word in the group slot')
+assert.notEqual(verifyBenchmarkTorrentManifest(candidate(roots[0]), {
+  ...target, relatedTitles: [{ id: 2, relationType: 'SIDE_STORY', titles: ['Chained Soldier EMBER'] }]
+}, manifest(roots[0], ['Chained Soldier - 01 [EMBER].mkv']), { selectedFileIndexes: [0] }).verdict, 'verified', 'the sibling word alone in a bracket')
 assert.notEqual(verifyBenchmarkTorrentManifest(candidate(root), {
   ...target, relatedTitles: [{ id: 2, relationType: 'SEQUEL', titles: ['Chained Soldier'] }]
 }, manifest(root, ['01.mkv']), { selectedFileIndexes: [0] }).verdict, 'verified', 'shared identity still needs proof')

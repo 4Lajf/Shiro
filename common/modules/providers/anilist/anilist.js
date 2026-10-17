@@ -139,7 +139,7 @@ relations {
       genres,
       isAdult,
       seasonYear,
-      startDate { year },
+      startDate { year, month, day },
       episodes,
       title {
         romaji,
@@ -157,6 +157,8 @@ relations {
  * Omits heavy fields that explode payload size on large lists (descriptions, full episode
  * streams, score histograms, dense airing histories). Schedule views hydrate airing nodes
  * on demand for releasing titles when needed.
+ * `synonyms` stays: AutoGrab's alias-ownership ledger (`listAliasOwnershipIndex`) is built
+ * from these list entries, and the benchmark's ledger reads every entry's synonyms too.
  */
 const queryListObjects = /* js */`
 id,
@@ -167,6 +169,7 @@ title {
   native,
   userPreferred
 },
+synonyms,
 endDate {
   year,
   month,
@@ -231,7 +234,7 @@ relations {
       genres,
       isAdult,
       seasonYear,
-      startDate { year },
+      startDate { year, month, day },
       episodes,
       title {
         romaji,

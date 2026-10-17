@@ -209,13 +209,41 @@ refusal. The verifier proves that against the catalog's literal titles (the
 benchmark's `rawSearchTitles`; a production target carries the same set as
 `oversizeIdentity`), never the expanded search stems, and a target with no
 literal titles keeps the tier shut. A row named only by an alias another
-library work also owns is `ambiguous` (`unproven_corpus_alias_collision`), so
-it stays out of the tier too: the benchmark takes that collision set from its
-frozen library, production derives it the same way (same AniList fields, same
-`strongNormalizedAliasKey`) over the list it builds the queue from and carries
-it in `oversizeIdentity`. The sets are equal for the same library; a user's
-list is usually narrower than the corpus, so production cannot see a
-collision with a work the user does not list. NZB rows are never eligible above the ceiling. This ships as `verified-selection-v7` under the
+work also answers to is `ambiguous` (`unproven_alias_ownership`), so it stays
+out of the tier too. The owners come from the target's direct relations and
+from the alias-ownership ledger the target carries as `aliasOwners`
+(`aliasOwnersFor` over `listAliasOwnershipIndex`, `aliasOwnership.js`). Every
+builder uses that one definition: the AniList titles and synonyms of every
+entry, plus those of every direct ANIME relation node the entries carry, and no
+ani.zip titles. The app builds it over the user's whole list, whatever each
+entry's status (`getListLedgerMedia`), from the bulk list query
+(`queryListObjects`), which selects every entry's synonyms for it (a selftest
+builds the ledger from that query's fields and compares it with the ledger over
+full media); the benchmark probe and the report's replay build it over the
+frozen library. An account signed in through MyAnimeList has no AniList-shaped
+list payload, so its ledger is empty and only the ledger-independent doubts
+below apply. A title mixing scripts also answers to its Latin projection
+(`latinProjection`): the identity fold drops other scripts' letters, so
+`Macross Δ` meets a line as `Macross`, the target carries the ledger rows of
+the projected name, and a projection that is not a strong name on its own (and
+no all-Latin title of the target spells) proves nothing. A direct serial
+prequel shorter than a stated number still owns it while the number may be its
+numbering carried on into the target (`prequelNumberingContinues`: `Show - 15`
+after 13 episodes is the sequel's episode 2 to a continuous group); only a
+number past the target's own count settles that. A user's list is usually narrower
+than the corpus, so the ledger can miss a work the user does not list and the
+relations do not reach. The verifier therefore never reads an empty owner set
+as proof on its own: a line naming only a head the target answers to through a
+year or a later installment (`unproven_unqualified_head`; also an extra or film
+named by its franchise's head through a name the line only partly spells, and a
+mixed-script name such as `Show Ω` matched by its Latin head `Show`), a bracketed
+name qualifier or a closing mark (`Show*`, `Show!+!`) no target title carries
+(`unproven_title_qualifier`), and a bracket naming a related work
+(`unproven_related_bracket`) stay ambiguous whatever the ledger holds. Ownership is
+a work's across all its spellings (`workOwnershipKeys`: a sequel that also answers
+to the bare head owns that head's later season), and a closing numeral may be the
+name's own (`Ranma 1/2`, `Samurai X`), so such a title answers both as a season
+and as a name (`ownershipReadings`). NZB rows are never eligible above the ceiling. This ships as `verified-selection-v7` under the
 runner profile `all_content_verified_selection_v8`; v2–v7 probes still replay
 with the strict refusal (`oversizeFallback:false`), as do `hasAcceptableRelease`
 and the cascade's Wave E preflight, so discovery still searches for in-band

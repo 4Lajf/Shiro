@@ -422,6 +422,8 @@
   import { onDestroy } from 'svelte'
   import { writable } from 'simple-store-svelte'
   import { SEASONAL } from '@/modules/bridge.js'
+  import { listingTrusted } from '@/modules/seasonal/grab/listedTrust.js'
+  import { createNyaaExistenceChecker } from '@/modules/seasonal/grab/nyaaExistence.js'
   import {
     torrentSearchMeta,
     torrentSearchPhase,
@@ -864,6 +866,23 @@
   /** Hard ceiling once SeaDex rows are added on top of the ranked ones. */
   const ENRICH_MAX = 12
 
+  /** nyaa's answer per listing, asked once per modal session (as one AutoGrab sweep does). */
+  const confirmNyaaExists = createNyaaExistenceChecker({ request: (url) => SEASONAL.nyaaExists(url) })
+  /**
+   * Whether an Anime Tosho row makes the release trusted: the AutoGrab rule (listedTrust.js).
+   * Listed by Anime Tosho, still on nyaa (a deleted or unanswered listing is not trusted), and
+   * no dangerous file in its file list (a list the lookup did not return is unknown: not trusted).
+   * @param {any} row
+   */
+  async function trustedByListing (row) {
+    try {
+      return listingTrusted(row, await confirmNyaaExists(row), row?.fileNames)
+    } catch (e) {
+      debug('nyaa existence check failed', e)
+      return false
+    }
+  }
+
   /**
    * Ask AnimeTosho about the top-ranked rows it did not already tell us about.
    *
@@ -901,6 +920,7 @@
       const res = await SEASONAL.toshoByHash(need.map((r) => String(r.hash).toLowerCase()))
       const byHash = new Map((res?.rows || []).map((r) => [String(r.infoHash || '').toLowerCase(), r]))
       if (!byHash.size) return
+      const listed = new Map(await Promise.all([...byHash].map(async ([hash, row]) => [hash, await trustedByListing(row)])))
       results.update((state) => ({
         ...state,
         torrents: (state.torrents || []).map((r) => {
@@ -910,8 +930,7 @@
             ...r,
             toshoUrl: hit.toshoUrl || r.toshoUrl,
             nzbUrl: r.nzbUrl || hit.nzbUrl,
-            // AnimeTosho archived it, which is the screening the trust flag stands for.
-            trusted: r.trusted || !!hit.trusted
+            trusted: r.trusted || listed.get(String(r.hash || '').toLowerCase()) === true
           }
         })
       }))
@@ -979,11 +998,15 @@
       return
     }
     const row = res.row
+    const listed = await trustedByListing(row)
+    // The listing vouches for its own torrent only: a row sharing the title but not the hash is another upload.
+    const listedHash = String(row.infoHash || '').toLowerCase()
     results.update((state) => ({
       ...state,
       torrents: (state.torrents || []).map((r) => (
         (r.hash && r.hash === result.hash) || r.title === result.title
-          ? { ...r, toshoUrl: row.toshoUrl || r.toshoUrl, nzbUrl: r.nzbUrl || row.nzbUrl, mirrors: row.mirrors, trusted: r.trusted || !!row.trusted }
+          ? { ...r, toshoUrl: row.toshoUrl || r.toshoUrl, nzbUrl: r.nzbUrl || row.nzbUrl, mirrors: row.mirrors,
+              trusted: r.trusted || (listed && !!listedHash && String(r.hash || '').toLowerCase() === listedHash) }
           : r
       ))
     }))

@@ -286,6 +286,28 @@ export function episodeFromFileName (name, opts = {}) {
 }
 
 /**
+ * The count a file name marks as its broadcast order (`- 03 (TV 07)`, `Chronological Ep03 Broadcast Ep07`,
+ * `Story 03 - Aired 07`), else null. A file numbered in two orders (a DVD or chronological one beside the
+ * broadcast) is the broadcast order's episode: catalogs number episodes as they aired. The mark follows a count of
+ * the file's own (a bracketed `TV` count) or opens a part of the name (the word, after a dash, bracket or count), and
+ * its number is a count: not a resolution (`[On Air 720p]`, `[TV 480]`), an ordinal (`Broadcast 30th`) or a date
+ * (`(Aired 01.05.12)`, `[aired 03-05]`); a name's own word is no mark (`Kotobuki Broadcast 1`, `The Day It Aired 2`).
+ *
+ * @param {string} name file name, with or without path
+ * @returns {number | null}
+ */
+export function broadcastOrderEpisode (name) {
+  const base = String(name || '').split(/[\\/]/).pop().replace(/_/g, ' ')
+  const count = String.raw`0*(\d{1,3})(?!\d|[.\-/]\d|[pi]\b|(?:st|nd|rd|th)\b)`
+  // A bracketed `TV` count is one written as an episode number (`(TV 07)`, `(TV Ep7)`), not a label (`(TV 2)`).
+  const tv = new RegExp(String.raw`[([]\s*TV\s*(?:(?:ep(?:isode)?\.?|#)\s*${count}|(?!0*(?:240|360|480|540|576|720)\b)(?=\d{2})${count})\s*[)\]]`, 'i').exec(base)
+  const word = new RegExp(String.raw`(?<=(?:^|[([\-–—]|\d)\s*)(?:broadcast(?:\s+order)?|aired|on\s?air)\s*(?:ep(?:isode)?\.?\s*|#)?${count}`, 'i').exec(base)
+  const m = tv && /\d/.test(base.slice(0, tv.index).replace(/^(?:\s*\[[^\]]*\])+/, '')) ? tv : word
+  const n = m ? Number(m[1] || m[2]) : 0
+  return n > 0 ? n : null
+}
+
+/**
  * Every episode one file covers, ascending — `[]` when the name yields nothing.
  *
  * The multi-episode counterpart of {@link episodeFromFileName}, which stays
@@ -305,6 +327,8 @@ export function episodesFromFileName (name, opts = {}) {
   if (!opts.allowContentExtras && isContentExtraTitle(contentIdentity)) {
     return []
   }
+  const aired = broadcastOrderEpisode(base)
+  if (aired) return [aired]
 
   // Directory episode ranges describe a batch. Only the basename can say which
   // episode these bytes contain; a root's E01 must not override a file's E07.
@@ -462,17 +486,26 @@ function matchWantedEpisodes (list, wanted, opts = {}) {
   let anyParsed = false
   const wantedSeason = Number(opts?.seasonHint)
   const hasWantedSeason = Number.isFinite(wantedSeason) && wantedSeason > 0
+  // `Show S01E13` for a later season's key TVDB numbers S01E13 (season 1 numbered on), or a streamer's season 1 of a run TVDB
+  // files on in a later season (`BLEACH Thousand-Year Blood War S01E37`, TVDB S17E37): that key, when no file states the
+  // wanted season. The verifier still proves the file.
+  const absolute = Number(opts?.target?.mappedSeason) >= 1 ? Number(opts?.target?.mappedEpisode) : NaN
+  const continuous = hasWantedSeason && wantedSeason > 1 && absolute > 1 && absolute !== Number(opts?.target?.nextEpisode)
+  /** @type {number[]} */
+  const seasonOneHits = []
   for (let i = 0; i < list.length; i++) {
     if (!isVideoFilePath(list[i])) continue
-    if (hasWantedSeason && !fileCanBelongToSeason(list[i], wantedSeason)) continue
+    const seasonOne = continuous && !fileCanBelongToSeason(list[i], wantedSeason) && fileCanBelongToSeason(list[i], 1)
+    if (hasWantedSeason && !seasonOne && !fileCanBelongToSeason(list[i], wantedSeason)) continue
     // Multi-episode files (`S01E02E03`) must match on any episode they carry, not just
     // the one they open with, or the second of every pair looks absent and the caller
     // falls back to taking the entire pack.
     const eps = episodesFromFileName(list[i], opts)
     if (!eps.length) continue
     anyParsed = true
-    if (eps.some((ep) => wanted.has(ep))) hits.push(i)
+    if (seasonOne) { if (eps.length === 1 && eps[0] === absolute) seasonOneHits.push(i) } else if (eps.some((ep) => wanted.has(ep))) hits.push(i)
   }
+  if (!hits.length) hits.push(...seasonOneHits)
   if (!anyParsed || !hits.length) return []
   return preferMainOverExtras(list, hits)
 }

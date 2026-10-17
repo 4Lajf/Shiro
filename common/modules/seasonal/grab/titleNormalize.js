@@ -15,8 +15,11 @@ const SEASON_RE = /\b(?:(\d+)(?:st|nd|rd|th)\s*season|season\s*s?\s*(\d+)|s\s*(\
  * `Stagione` stayed glued to the title.
  */
 const FOREIGN_SEASON_RE = /\b(?:stagione|saison|temporada|staffel|sezon(?:as|u|ie)?|sezona|sezone|сезон|시즌|季)\s*(\d{1,2})?\b/gi
-/** Roman season markers: trailing, or before dashed episode / brackets (Overlord II - 01). */
-const ROMAN_SEASON_RE = /\s+\b(II|III|IV|V|VI|VII|VIII|IX|X)\b(?=\s*$|\s*[-–~[(])/i
+/**
+ * Roman season markers: trailing, or before dashed episode / brackets (Overlord II - 01). Not one a hyphen joins to the word
+ * after it (`Lord El-Melloi II-sei`, the second): a name.
+ */
+const ROMAN_SEASON_RE = /\s+\b(II|III|IV|V|VI|VII|VIII|IX|X)\b(?=\s*$|\s*[-–~[(])(?![-–]\p{L})/iu
 /**
  * The installment index a release states for an *extra* — `Hellsing Ultimate OVA III`,
  * `Shingeki no Kyojin OAD - 07`, `… OVA 2`.
@@ -43,6 +46,39 @@ export function extraInstallmentNumber (title) {
   }
   const n = ROMAN_TO_INT[raw.toLowerCase()]
   return Number.isFinite(n) && n > 0 ? n : null
+}
+
+/**
+ * `Show OVA 4 - 01`, `Show_OVA_3_Ep03`, `Show OAD 2 Episode 1`: a count of 2-9 on the extras marker
+ * with an episode marker after it is the extras series (its installment), the marker its episode.
+ *
+ * @param {string} title
+ * @returns {{ installment: number, episode: number } | null}
+ */
+export function extraSeriesEpisode (title) {
+  const m = /\b(?:OVA|OAV|OAD|ONA|Specials?)s?[\s.]*([2-9])(?![0-9])(?:\s+[-–—~]\s*|[\s.]*(?:Ep(?:isode)?|E)\.?\s*)0*(\d{1,3})(?![0-9])/i.exec(String(title || '').replace(/_/g, ' '))
+  return m ? { installment: Number(m[1]), episode: Number(m[2]) } : null
+}
+
+/**
+ * The installments a work's own names state: `Show OVA 2`, `Dai 4-ki`, `Season 3`, `3rd Season`,
+ * `Show Vol. 2`, a closing `Show 4` or `Show IV`. `extrasOnly`: only an extras series' own count
+ * (`OVA 2`, `Dai 4-ki`), not the franchise season a name closes on (`Show II` with an OVA 2 of its own).
+ *
+ * @param {string[]} titles
+ * @param {boolean} [extrasOnly]
+ * @returns {Set<number>}
+ */
+export function namedInstallments (titles, extrasOnly = false) {
+  const out = new Set()
+  for (const title of titles || []) {
+    const t = String(title || '')
+    for (const m of t.matchAll(extrasOnly ? /\b(?:ova|oad|oav|ona|specials?|dai)\s*0*([1-9])(?![0-9])/gi
+      : /\b(?:ova|oad|oav|ona|specials?|season|dai|vol(?:ume)?\.?|part)\s*0*([1-9])(?![0-9])|\b([1-9])(?:st|nd|rd|th)\s+season\b|\s([1-9])\s*$/gi)) out.add(Number(m[1] || m[2] || m[3]))
+    const roman = !extrasOnly && /\s(II|III|IV|V|VI|VII|VIII|IX)\s*$/.exec(t)
+    if (roman) out.add(ROMAN_TO_INT[roman[1].toLowerCase()])
+  }
+  return out
 }
 
 const ROMAN_TO_INT = {
@@ -1647,6 +1683,7 @@ const PART_ROMAN = {
   ix: 9,
   x: 10
 }
+const ORDINAL_WORDS = { first: '1st', second: '2nd', third: '3rd', fourth: '4th', fifth: '5th', sixth: '6th', seventh: '7th', eighth: '8th', ninth: '9th', tenth: '10th' }
 
 /**
  * Part/Cour index stated on a title, Arabic or Roman (`Part I` / `Part 3`).
@@ -2210,12 +2247,17 @@ export function elidedSegmentTitles (title) {
  * `Ep.29-32 [Pack 08-10]` and `(ep.1-4of4)` both move off a tag that was never the episode
  * range and onto the one the release states.
  *
+ * A numeral one of `ownTitles` closes on is the name's, not a range start: `White Album 2 - 07`
+ * and `Attack No. 1 - 009` state one episode each.
+ *
  * @param {string} title
+ * @param {string[]} [ownTitles] the target's own names
  * @returns {{ lo: number, hi: number } | null}
  */
-export function releaseEpisodeSpan (title) {
+export function releaseEpisodeSpan (title, ownTitles = []) {
   const t = String(title || '')
   if (!t) return null
+  const numeralNames = ownTitles.map(foldAlnum).filter((key) => /\D\d{1,2}$/.test(key))
   // Explicit season/episode ranges bind the first E to its season, unlike the
   // free-number grammar below. A range-ending codec/resolution is not an episode.
   const seasonRun = /(?:^|[^A-Za-z0-9])(?:S\d{1,2}E|\d{1,2}x)(\d{1,3})(?:v\d{1,2})?\s*[-–—~]\s*E?(\d{1,3})(?:v\d{1,2})?(?=$|[^A-Za-z0-9])/i.exec(t)
@@ -2235,7 +2277,11 @@ export function releaseEpisodeSpan (title) {
     // starts there — the trailing `- 07` alone then looks like the only episode stated, and a
     // seven-episode batch reads as a single file of episode 7. Resume one character in so the
     // second number gets to be a range start in its own right.
-    if (hi <= lo) {
+    // So is a season's or part's count (`Show Season 1 - 15`, `Show Part 2 - 14`): it numbers no episode; nor is an airing date
+    // (`[aired 03-05]`).
+    const before = t.slice(0, m.index + m[0].indexOf(m[1]))
+    if (hi <= lo || /\b(?:seasons?|saison|stagione|temporada|staffel|part|cour|aired|on\s?air)\s*$/i.test(before) || (numeralNames.length && numeralNames.some((key) =>
+      foldAlnum(before + m[1]).endsWith(key)))) {
       re.lastIndex = m.index + 1
       continue
     }
@@ -2243,6 +2289,13 @@ export function releaseEpisodeSpan (title) {
     if (lo >= 1900 && hi >= 1900) continue
     const tail = t.slice(m.index + m[0].length)
     if (/^\s*(?:p\b|i\b|x\d)/i.test(tail)) continue
+    // A number with letters glued on is a word of the name or subtitle, not an episode:
+    // `Show 06 - 20min Walk From ...` is episode 6 with a duration in its subtitle.
+    // (A CJK counter glued on, `01-12話`, is the range's own episode word, and `1-4of4` states
+    // the range's total.)
+    if (/^[A-Za-z]/.test(tail) && !/^of\s*\d/i.test(tail)) continue
+    // Nor is a pair opening the name before its words (`2-5 Jigen no Ririsa - 01`): the name's own numbers.
+    if (!t.slice(0, m.index).replace(/^(?:\s*\[[^\]]*\])+/, '').trim() && /^\s+[A-Za-z]/.test(tail)) continue
     if (!best || hi - lo > best.hi - best.lo) best = { lo, hi }
   }
   return best
@@ -5097,7 +5150,10 @@ function matchForms (title) {
       compactCompounds(latin).replace(/\s+/g, ''),
       foldAlnum(noTheMovie),
       foldAlnum(noMovieCatalog),
-      foldAlnum(noMovieWord)
+      foldAlnum(noMovieWord),
+      // One numbering written three ways: `Lupin III Part V` ↔ `Lupin III: PART 5`, `the Third` ↔ `the 3rd`.
+      foldAlnum(latin.replace(/\b(part|cour)\s*(x|ix|viii|vii|vi|v|iv|iii|ii|i)\b/gi, (m, w, r) => `${w} ${PART_ROMAN[r.toLowerCase()]}`)
+        .replace(/\b(first|second|third|fourth|fifth|sixth|seventh|eighth|ninth|tenth)\b/gi, (w) => ORDINAL_WORDS[w.toLowerCase()]))
     ].filter((k) => k.length >= 5)
   }
   if (MATCH_FORM_CACHE_OFF) return forms
@@ -5846,6 +5902,17 @@ export function declaredSeasonFromMediaTitle (title) {
   return found.length === 1 ? found[0] : null
 }
 
+/**
+ * Whether a line's season words all sit inside one of the target's own names it spells whole (`Monogatari Series Second
+ * Season - 01`, TVDB's season 3): with those names masked (`maskLiteralTargetTitles`), it states no season, part or `SxxEyy`.
+ * @param {string} line
+ * @param {string} masked the line with the target's literal names masked
+ */
+export function seasonWordsOnlyInOwnName (line, masked) {
+  return masked !== String(line || '').replace(/_/g, ' ') && seasonTokenFromReleaseTitle(masked) == null && releaseSeasonFromTitle(masked) == null &&
+    !/(?:^|[^A-Za-z0-9])S\d{1,2}(?:E\d|\b)/i.test(masked) && !Number.isFinite(partSplitNumber(masked))
+}
+
 export function releaseSeasonFromTitle (title) {
   const raw = normalizeSeasonScript(title)
   const sxe = raw.match(/(?:^|[^A-Za-z0-9])S(\d{1,2})E\d{1,3}(?![0-9])/i)
@@ -6015,7 +6082,8 @@ function releaseIdentityTokens (s) {
 export function unaccountedSequelMarker (releaseTitle, targetTitles, wantedEpisodes = []) {
   if (!releaseTitle || !targetTitles?.length) return null
   const eps = (wantedEpisodes || []).filter((n) => Number.isFinite(Number(n)))
-  const accounted = new Set(targetTitles.flatMap((t) => releaseIdentityTokens(t)))
+  const spelled = Object.fromEntries(Object.entries(ORDINAL_WORDS).map(([w, n]) => [n, w]))
+  const accounted = new Set(targetTitles.flatMap((t) => releaseIdentityTokens(t)).flatMap((t) => [t, spelled[t]]))
   const epStrs = new Set(
     eps.flatMap((n) => [String(Number(n)), String(Number(n)).padStart(2, '0')])
   )
@@ -6301,6 +6369,8 @@ export function missingTitleIdentityNumber (releaseTitle, targetTitles) {
  *   partHint?: number,
  *   wantedEpisodes?: number[],
  *   seasonalEpisode?: number,
+ *   ownTitles?: string[],
+ *   relatedTitles?: string[],
  *   episodeSpan?: { lo: number, hi: number } | null
  * }} [opts]
  * @returns {boolean}
@@ -6459,28 +6529,37 @@ function bodiesMatchExactly (a, b) {
  * arc). Expand's Part-stripped body (`dr stone new world`) is the shared-arc shape —
  * matching only that does not count.
  *
+ * A line named, as written, by a related work's own title and by none of the entry's (`Sword Art Online - Alicization -
+ * War of Underworld - 11` beside the entry's `... War of Underworld Part 2`) names that work, no cour of this one.
+ *
  * @param {string} releaseTitle
  * @param {string[]} targetTitles
  * @param {number} [wantPart]
+ * @param {string[] | null} [ownTitles]
+ * @param {string[] | null} [relatedTitles] the related works' own titles
  * @returns {boolean}
  */
-export function releaseNamesCourNativePart (releaseTitle, targetTitles, wantPart) {
+export function releaseNamesCourNativePart (releaseTitle, targetTitles, wantPart, ownTitles = null, relatedTitles = null) {
   if (!(Number(wantPart) > 1)) return false
   const cleaned = stripTrailingMatchNoise(stripReleaseNoise(releaseTitle))
   if (!cleaned) return false
   const releaseFold = foldAlnum(cleaned)
+  const written = foldAlnum(stripReleaseNoise(releaseTitle))
+  if ((relatedTitles || []).some((title) => foldAlnum(title) === written) && !(ownTitles || []).some((title) => foldAlnum(title) === written)) return false
   for (const t of targetTitles || []) {
     if (Number(partSplitNumber(t)) > 0) continue
     const tKey = foldAlnum(stripSeasonWords(t).body || t)
     if (!tKey || tKey.length < 10) continue
     // Exact body (Awajishima) or the release stacks the distinctive arc name next to a
     // franchise gloss — Tangmen's `[Chongfan Haotian][Soul Land]` cleans to both.
-    const exact = bodiesMatchExactly(cleaned, t)
+    const exact = bodiesMatchExactly(cleaned, t) || bodiesMatchExactly(stripReleaseNoise(releaseTitle), t)
     const stacked = !exact && releaseFold.includes(tKey)
     if (!exact && !stacked) continue
     let sharedBare = false
-    for (const u of targetTitles || []) {
-      if (!(Number(partSplitNumber(u)) > 1)) continue
+    // The entry's own names, not the `Part 4` variants generated from its part number.
+    for (const u of ownTitles?.length ? ownTitles : targetTitles || []) {
+      // A cour closes the name (`Dr. STONE NEW WORLD Part 2`); a part opening its own subtitle is a story part (`JoJo Part 4: Diamond is Unbreakable`).
+      if (!(Number(partSplitNumber(u)) > 1) || !/\b(?:part|cour)\s*\d+\s*$/i.test(String(u).trim())) continue
       const bare = foldAlnum(stripSeasonWords(u).body || u)
       if (bare && bare === tKey) {
         sharedBare = true
@@ -6568,7 +6647,7 @@ export function releaseMatchesTargetTitles (releaseTitle, targetTitles, opts = {
   const wantSeason = Number(opts.seasonHint)
   const wantPart = Number(opts.partHint)
   const releaseSeason = releaseSeasonFromTitle(releaseTitle)
-  const releasePart = partSplitNumber(releaseTitle)
+  const releasePart = statedPartNumber(releaseTitle)
   // A sequel contains its parent's every token, so containment alone cannot separate
   // "Steins;Gate" from "Steins;Gate 0", or S.A.C. from S.A.C. 2nd GIG. The season and
   // part gates below only catch sequels that carry an S{n}/Part tag; these don't.
@@ -6754,7 +6833,7 @@ export function releaseMatchesTargetTitles (releaseTitle, targetTitles, opts = {
         bodiesMatchExactly(stripReleaseNoise(releaseTitle), t) &&
         (opts.wantedEpisodes || []).some((e) => Number(e) === releaseEp)
       // Cour-native synonym — see `releaseNamesCourNativePart`.
-      const courNative = releaseNamesCourNativePart(releaseTitle, targetTitles, wantPart)
+      const courNative = releaseNamesCourNativePart(releaseTitle, targetTitles, wantPart, opts.ownTitles, opts.relatedTitles)
       if (!hasSeasonTag && !spanCoversWanted && !continuousHit && !courNative) return false
     }
     return true

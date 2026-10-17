@@ -4,6 +4,7 @@ import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { createHash } from 'node:crypto'
 import { performance } from 'node:perf_hooks'
+import { corpusAliasOwnership, upgradeTargetSnapshot } from './target-snapshot-upgrade.mjs'
 
 export async function benchmarkRelease (probe, target, { pick, verifyTitle, scrape }) {
   const pool = structuredClone(probe.strictReplay.cascade.candidatePool)
@@ -46,10 +47,37 @@ export async function benchmarkFiles (probe, target, { inspect, offlineFetch }) 
   return rows
 }
 
+/**
+ * The target a saved probe replays against. A snapshot from another target builder carries
+ * other evidence (`collidedAliasKeys` before `aliasOwners`, absolute numbers built without
+ * own-count renumbering, owner rows without their numbering `reach`); the current verifier
+ * would read it as a target with no ownership facts and return verdicts neither builder's code
+ * gives, so a MEASUREMENT replay (this stage replay, tv-selection-replay) refuses it.
+ *
+ * Label-replay policy: an independent-label check (tv-independent-labels-selftest,
+ * tv-independent-remake-selftest, tv-residual-independent-selftest) and the picker-only
+ * benchmark-tsukihime-ablation diagnostic may replay an older snapshot as it is. They assert
+ * facts fixed by an exact-hash catalog receipt or a hand label (which file index is the
+ * episode, which indexes must never verify), not a rate across builders. Without ledger rows
+ * the verifier reads the snapshot under the empty ledger, the strictest reading of its
+ * ledger-independent doubts; their labelled corpora cannot be re-recorded offline.
+ *
+ * `upgrade` (the CLI's `--upgrade-target-snapshots`): the workspace functions and the corpus
+ * ledger `upgradeTargetSnapshot` needs. An older builder's snapshot (audit-target-v13 and later)
+ * is then upgraded offline to the current builder and marked `upgradedFrom`, instead of refused.
+ */
+export function replayTargetSnapshot (probe, builderVersion, upgrade = null) {
+  const snapshot = probe?.targetSnapshot
+  if (snapshot && upgrade && snapshot.builderVersion !== builderVersion) return upgradeTargetSnapshot(snapshot, { ...upgrade, builderVersion }).target
+  if (!snapshot || snapshot.builderVersion !== builderVersion) throw new Error('target_snapshot_builder_version_mismatch')
+  return structuredClone(snapshot)
+}
+
 async function main () {
-  const [stage, directoryArg, outputArg] = process.argv.slice(2)
+  const upgradeSnapshots = process.argv.includes('--upgrade-target-snapshots')
+  const [stage, directoryArg, outputArg] = process.argv.slice(2).filter(arg => arg !== '--upgrade-target-snapshots')
   if (!['release', 'files'].includes(stage) || !directoryArg || !outputArg) {
-    throw new Error('Usage: node --import ./scripts/shiru-node-hooks.mjs --experimental-default-type=module scripts/benchmark-stages.mjs <release|files> <saved-probes> <new-output.json>')
+    throw new Error('Usage: node --import ./scripts/shiru-node-hooks.mjs --experimental-default-type=module scripts/benchmark-stages.mjs <release|files> <saved-probes> <new-output.json> [--upgrade-target-snapshots]')
   }
   const directory = path.resolve(directoryArg)
   const output = path.resolve(outputArg)
@@ -66,6 +94,11 @@ async function main () {
   }
   const { pickAcceptableRelease } = stage === 'release' ? await import('../common/modules/seasonal/grab/pick.js') : {}
   const { verifyBenchmarkCandidate } = stage === 'release' ? await import('../common/modules/seasonal/grab/benchmarkVerifier.js') : {}
+  const { BENCHMARK_TARGET_BUILDER_VERSION, aliasOwnersFor, listAliasOwnershipIndex } = await import('../common/modules/seasonal/grab/benchmarkVerifier.js')
+  const { allowedSearchEpisodes, ownEpisodeRenumbering, targetCalendarFacts, mappedEpisodeFromMappings, absoluteFromMappings, ownMappedEpisode, aniListKeyedMappings } = await import('../common/modules/seasonal/grab/episodeMapping.js')
+  const upgrade = upgradeSnapshots
+    ? { aliasOwnership: corpusAliasOwnership(directory, listAliasOwnershipIndex, { readFileSync: fs.readFileSync, existsSync: fs.existsSync, join: path.join }), aliasOwnersFor, ownEpisodeRenumbering, allowedSearchEpisodes, targetCalendarFacts, mappedEpisodeFromMappings, absoluteFromMappings, ownMappedEpisode, aniListKeyedMappings }
+    : null
   const { inspectCandidateManifest } = stage === 'files' ? await import('../common/modules/seasonal/grab/candidateInspection.js') : {}
   const { settings } = await import('@/modules/settings.js')
   const { installRelationsSnapshotForReplay, resetRelationsCacheForTest } = await import('../common/modules/seasonal/grab/relations.js')
@@ -79,7 +112,8 @@ async function main () {
     blockedRequests = 0
     const row = { id: probe.id, input: name, sha256: sha(bytes) }
     try {
-      const target = structuredClone(probe.targetSnapshot)
+      const target = replayTargetSnapshot(probe, BENCHMARK_TARGET_BUILDER_VERSION, upgrade)
+      if (target.upgradedFrom) row.targetUpgradedFrom = target.upgradedFrom
       for (const mutation of probe.strictReplay.targetMutations || []) {
         const request = probe.strictReplay.transport.requests.find(row => row.id === mutation.sourceRequestId)
         if (mutation.field !== 'anidbAid' || request?.responseFacts?.anidbAid !== mutation.after) throw new Error('unbound_target_mutation')
@@ -120,7 +154,7 @@ async function main () {
     for (const outcome of outcomes) counts[outcome] = (counts[outcome] || 0) + 1
   }
   const report = { stage, diagnosticOnly: true, capturedAt: new Date().toISOString(),
-    inputDirectory: directory, probeCount: rows.length, wallMs: performance.now() - started, counts,
+    inputDirectory: directory, upgradeTargetSnapshots: upgradeSnapshots, probeCount: rows.length, wallMs: performance.now() - started, counts,
     methodology: stage === 'release'
       ? 'One production picker invocation per saved pool; no file inspection or delivery fallback. Saved size/tracker facts only. Picked is coverage, listingVerdict is the current title oracle, neither is labeled accuracy.'
       : 'Fixed saved candidate/target/manifest cases, including rejected attempts. No discovery or ranking. Current selector/verifier with retained references only. Missing evidence is separate; verified is not human ground truth.',

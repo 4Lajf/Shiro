@@ -15,7 +15,7 @@ import { shouldSearchUntagged } from './showAliases.js'
 import { judgeModalResults } from './modalJudge.js'
 import { nyaaLog } from './searchLog.js'
 import { effectivePreferredGroup, lastGroupFor } from './groupAffinity.js'
-import { absoluteFromMappings, extrasParentMedia, pickEpisodeRules, mappedEpisodeFromMappings, ownEpisodeRenumbering, priorPartOffset, resolveAbsoluteEpisodeForTarget, resolveExtrasParentSeasonHint, resolveSeasonHint, resolveTvSlotEpisodeForTarget } from './episodeMapping.js'
+import { extrasParentMedia, pickEpisodeRules, priorPartOffset, resolveExtrasParentSeasonHint, resolveTvSlotEpisodeForTarget, targetEpisodeFacts, aniListKeyedMappings } from './episodeMapping.js'
 import { cascadeSearch, mergeByHash, DEFAULT_HOST_TIMEOUT_MS } from './cascadeSearch.js'
 import { writable } from 'simple-store-svelte'
 import Debug from 'debug'
@@ -90,6 +90,23 @@ export async function searchExtendedTorrentResults (options) {
 }
 
 /**
+ * The extension handler's per-episode ani.zip facts (`season`, `absoluteEpisode`) as a
+ * one-row mapping, for when the modal's own mappings lookup failed. Null without either.
+ *
+ * @param {{ season?: number, absoluteEpisode?: number } | undefined} options
+ * @param {number} episode
+ */
+function handlerEpisodeMappings (options, episode) {
+  const season = Number(options?.season)
+  const absolute = Number(options?.absoluteEpisode)
+  const row = {
+    ...(Number.isFinite(season) && season > 0 ? { seasonNumber: season } : {}),
+    ...(Number.isFinite(absolute) && absolute > 0 ? { absoluteEpisodeNumber: absolute } : {})
+  }
+  return Object.keys(row).length ? { episodes: { [episode]: row } } : null
+}
+
+/**
  * @param {import('../../../../extensions').TorrentQuery & { extendedOnly?: boolean, retryHosts?: string[] }} options
  * @returns {Promise<import('../../../../extensions').TorrentResult[]>}
  */
@@ -111,7 +128,8 @@ export async function searchNyaaTorrentResults (options) {
 
   let mappings = null
   try {
-    mappings = await getAniMappings(media.id)
+    // Keyed as AniList numbers the entry, as the queue's (`aniListKeyedMappings`).
+    mappings = aniListKeyedMappings(media, await getAniMappings(media.id))
   } catch (e) {
     debug('ani.zip mappings failed', media.id, e)
   }
@@ -122,9 +140,19 @@ export async function searchNyaaTorrentResults (options) {
     media.title?.userPreferred,
     ...(media.synonyms || [])
   ].filter(Boolean)
-  // The modal and AutoGrab must resolve the same episode facts. In particular, title-declared
-  // seasons outrank ani.zip's franchise counters for specials and split cours.
-  const seasonHint = options.season || resolveSeasonHint(media, mappings, episode) || undefined
+  // The modal and AutoGrab must resolve the same episode facts, so they share one derivation
+  // (`targetEpisodeFacts`): title-declared seasons outrank ani.zip's franchise counters, a
+  // contradicting sequel outranks the TVDB season, and a drifted ani.zip number inside the
+  // entry's own count is no evidence. The handler's `season` / `absoluteEpisode` are that
+  // same ani.zip row read raw; they stand in for the mappings only when those failed to load,
+  // and then go through the same derivation instead of past it.
+  const { priorPartEpisodes, priorChainComplete } = priorPartOffset(media, { titles: mediaTitles })
+  const facts = targetEpisodeFacts(media, mappings || handlerEpisodeMappings(options, episode), episode, {
+    titles: mediaTitles,
+    priorPartEpisodes,
+    priorChainComplete
+  })
+  const seasonHint = facts.seasonHint || undefined
   const extrasParent = !seasonHint ? extrasParentMedia(media) : null
   let extrasParentMappings = null
   if (extrasParent?.id) {
@@ -135,22 +163,10 @@ export async function searchNyaaTorrentResults (options) {
     }
   }
   const extrasParentSeasonHint = resolveExtrasParentSeasonHint(media, extrasParentMappings) ?? undefined
-  // A modal result receives the current media's immediate PREQUEL edge. That is enough for
-  // Part 2's continuous numbering; Part 3+ deliberately stays unknown unless a complete
-  // relation chain is available, exactly like the queue path.
-  const { priorPartEpisodes, priorChainComplete } = priorPartOffset(media, { titles: mediaTitles })
-  const absoluteEpisode = options.absoluteEpisode
-    ?? ownEpisodeRenumbering(resolveAbsoluteEpisodeForTarget({
-      mappings,
-      episode,
-      titles: mediaTitles,
-      format: media.format,
-      episodes: media.episodes,
-      priorPartEpisodes,
-      priorChainComplete,
-      seasonHint
-    }), episode, media)
-    ?? undefined
+  // A modal result receives the current media's immediate PREQUEL edge (`priorPartOffset`
+  // above). That is enough for Part 2's continuous numbering; Part 3+ deliberately stays
+  // unknown unless a complete relation chain is available, exactly like the queue path.
+  const absoluteEpisode = facts.absoluteEpisode ?? undefined
   const tvSlotEpisode = resolveTvSlotEpisodeForTarget({
     titles: mediaTitles,
     format: media.format,
@@ -158,10 +174,8 @@ export async function searchNyaaTorrentResults (options) {
   }) ?? undefined
   // Season-continuous number (Part 2 ep 1 ships as "S2 - 13"). Without it the
   // parent-season query looks for the wrong episode and finds cour 1.
-  const mappedEpisode = ownEpisodeRenumbering(mappedEpisodeFromMappings(mappings, episode), episode, media) ?? undefined
-  const absoluteEpisodePrior = episode > 1
-    ? ownEpisodeRenumbering(absoluteFromMappings(mappings, episode - 1), episode - 1, media) ?? undefined
-    : undefined
+  const mappedEpisode = facts.mappedEpisode ?? undefined
+  const absoluteEpisodePrior = facts.absoluteEpisodePrior ?? undefined
 
   const { searchPriority, matchTitles } = collectMediaTitles(media, perShow, {
     mappingTitles,
@@ -201,6 +215,7 @@ export async function searchNyaaTorrentResults (options) {
     displayTitle: media.title?.userPreferred || media.title?.romaji || String(media.id),
     absoluteEpisode,
     absoluteEpisodePrior,
+    chainEpisodes: facts.chainEpisodes ?? undefined,
     mappedEpisode,
     tvSlotEpisode,
     seasonHint: seasonHint || undefined,
@@ -209,6 +224,14 @@ export async function searchNyaaTorrentResults (options) {
     imdbId: mappings?.mappings?.imdb_id || undefined,
     anidbAid: mappings?.mappings?.anidb_id != null ? Number(mappings.mappings.anidb_id) : undefined,
     anidbEid: anidbEidFromMappings(mappings, episode) ?? undefined,
+    // The same calendar facts the queue carries (`targetEpisodeFacts`).
+    episodeAirDate: facts.episodeAirDate ?? undefined,
+    followingAirDate: facts.followingAirDate ?? undefined,
+    startAirDate: facts.startAirDate ?? undefined,
+    mappedSeason: facts.mappedSeason ?? undefined,
+    sceneNumbering: facts.sceneNumbering ?? undefined,
+    episodeTitles: facts.episodeTitles ?? undefined,
+    weeklyRelease: facts.weeklyRelease ?? undefined,
     nativeTitles: nativeTitlesFor(media, mappings),
     mediaIsAdult: !!media.isAdult,
     mediaGenres: Array.isArray(media.genres) ? media.genres.slice() : undefined,

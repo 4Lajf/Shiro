@@ -400,7 +400,7 @@
     />
   </SettingCard>
 
-  <SettingCard title="Trusted First" description="Show Nyaa trusted uploads ahead of untrusted ones in search results and AutoGrab ranking. Untrusted releases are still listed in manual search.">
+  <SettingCard title="Trusted First" description="Show trusted uploads ahead of untrusted ones in search results and AutoGrab ranking. An upload is trusted when Nyaa (or nekoBT) marks it trusted, or when AnimeTosho lists it, it has not been deleted from Nyaa, and it contains no dangerous files. Untrusted releases are still listed in manual search.">
     <div class="custom-switch fit-content">
       <input
         type="checkbox"
@@ -417,7 +417,7 @@
 
   <SettingCard
     title="Allow Untrusted Downloads"
-    description="Automatic AutoGrab of airing shows only — when off, skip untrusted Nyaa uploads (override per show in Fix the search). Context-menu / library downloads and the search modal may still take untrusted releases. Shiru always blocks executables/scripts (.exe, .bat, .ps1, …), blacklisted groups, wrong episode/resolution, and duplicates."
+    description="Automatic AutoGrab of airing shows only — when off, AutoGrab takes only trusted uploads: ones Nyaa (or nekoBT) marks trusted, or ones AnimeTosho lists that have not been deleted from Nyaa and contain no dangerous files (override per show in Fix the search). Context-menu / library downloads and the search modal may still take untrusted releases. Shiru always blocks executables/scripts (.exe, .bat, .ps1, …), blacklisted groups, wrong episode/resolution, and duplicates."
   >
     <div class="custom-switch fit-content">
       <input

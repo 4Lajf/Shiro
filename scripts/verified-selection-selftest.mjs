@@ -5,7 +5,7 @@ import { pickAcceptableRelease } from '../common/modules/seasonal/grab/pick.js'
 
 const items = Array.from({ length: MAX_DELIVERY_ATTEMPTS + 2 }, (_, i) => ({ title: `Example ${i}`, seeders: 10, infoHash: (i + 1).toString(16).padStart(40, '0') }))
 assert.equal(MAX_DELIVERY_ATTEMPTS, 7)
-assert.equal(VERIFIED_SELECTION_VERSION, 'verified-selection-v8')
+assert.equal(VERIFIED_SELECTION_VERSION, 'verified-selection-v9')
 const picked = item => ({ ok: true, item })
 const inspected = (verdict, extra = {}) => ({ manifest: { files: [{ path: 'Example S01E01.mkv' }] }, deliverySelectedFileIndexes: [0], deliveryWholePackFallback: false, verification: { verdict }, ...extra })
 const picker = async pool => picked(pool[0])
@@ -238,7 +238,7 @@ try {
   assert.deepEqual(order, [inBand.infoHash, smallOver.infoHash], 'In band first; after it fails, the smallest oversized release, never the wrong work')
   assert.equal(result.ok, true)
   assert.equal(result.reason, 'verified_delivery')
-  assert.equal(result.version, 'verified-selection-v8')
+  assert.equal(result.version, 'verified-selection-v9')
   assert.equal(result.finalAttemptIndex, 1)
   assert.equal(result.attempts[0].result.pick.sizeFallback, undefined)
   assert.equal(result.attempts[1].result.pick.sizeFallback.bytesPerEpisode, 2500e6)

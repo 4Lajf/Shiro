@@ -307,7 +307,7 @@ export async function fetchAnimetoshoByHash (infoHash) {
         // Trust takes the higher of the two, for the same reason `mergeByHash` does: a
         // field the flat endpoint never sends is unreported, not absent.
         const trustLevel = Math.max(Number(mapped.trustLevel) || 0, Number(rich.trustLevel) || 0)
-        mapped = { ...mapped, ...rich, trustLevel, trusted: trustLevel >= 2 }
+        mapped = { ...mapped, ...rich, trustLevel, trusted: !!(mapped.trusted || rich.trusted) }
       }
     }
     cache.set(cacheKey, mapped)

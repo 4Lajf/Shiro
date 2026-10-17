@@ -18,6 +18,7 @@
  * @property {string} [imdbId] IMDb id from ani.zip - Torrentio fallback.
  * @property {number} [absoluteEpisode]
  * @property {number} [absoluteEpisodePrior]
+ * @property {number} [chainEpisodes] AniList's serial chain count before the entry, where known whole
  * @property {number} [tvSlotEpisode] Parent-series episode a SPECIAL/OVA synonym names
  *   (`Episode 14`). Search/resolve only — never an installment index.
  * @property {number} [seasonHint]
@@ -45,6 +46,22 @@
  *   schedule. The clock the group ladder escalates against. Absent whenever AniList has no
  *   schedule node for the episode, which the ladder must read as "no timing" — see
  *   `groupLadderAt`.
+ * @property {string} [episodeAirDate] ISO instant this episode aired, from ani.zip (the earlier
+ *   of its JST date and its UTC time), moved earlier by a stream's lead of up to a week over the
+ *   broadcast (AniList's premiere before key 1's ani.zip date). A release published clearly
+ *   before it cannot be it.
+ * @property {string} [followingAirDate] ISO instant the episode after this one first aired (ani.zip).
+ *   A bare number stated in the days right after it aired, following a long gap, may name it.
+ * @property {string} [startAirDate] ISO instant the entry premiered (AniList `startDate`, JST
+ *   midnight). A release published clearly before it cannot be this entry.
+ * @property {{ season: number | null, episode: number | null, sameNumberKey: number | null, sameNumberSeason?: number | null, sameNumberAirDate: string | null, shift: 'special' | 'merge' | 'beyond' | 'counted' | 'drift' }} [sceneNumbering]
+ *   TVDB's numbering of this episode when it runs behind AniList's (`sceneNumberingFromMappings`).
+ * @property {{ own: string[], other: string[] }} [episodeTitles] Folded ani.zip episode titles
+ *   (`episodeTitleKeys`): this episode's, and the distinctive ones of the episodes around it and
+ *   of the specials. A line spelling another one names that episode, whatever number it states.
+ * @property {{ numbers: number[], until: string, later?: number[], earlier?: number[] }} [weeklyRelease] The numbers a weekly release of this episode may
+ *   state (no other key carries them by any count; `later`: only keys airing after it do; `earlier`: its own number only keys aired a month before count to) and the instant its window closes
+ *   (`weeklyReleaseFacts`): a release published by then proves itself by its airing (`weeklyAiringDoubt`).
  * @property {boolean} [userInitiated] True for context-menu / Grab next / library download
  *   actions the user asked for by hand. Those may take untrusted releases (finished
  *   catalogues rarely have trusted badges), but still honour `autoGrabSize`. Automatic
@@ -56,12 +73,15 @@
  *   Direct AniList anime relations with literal titles. They are optional evidence used to
  *   refuse a release that names only a separately catalogued sibling; absent relation titles
  *   never become a guessed franchise veto.
- * @property {{ rawSearchTitles: string[], title?: string, english?: string, collidedAliasKeys: string[] }} [oversizeIdentity]
- *   The catalog's literal titles and the strong aliases this entry shares with another entry
- *   of the list the queue was built from (`oversizeIdentityFromMedia`,
- *   `oversizeCollidedAliasKeysByMediaId`). Read only by the oversized tier's identity gate,
- *   which needs a literal, unshared alias to prove a larger-than-asked download; the matcher
- *   never sees it.
+ * @property {{ rawSearchTitles: string[], title?: string, english?: string }} [oversizeIdentity]
+ *   The catalog's literal titles (`oversizeIdentityFromMedia`). Read only by the oversized
+ *   tier's identity gate, which needs a literal alias to prove a larger-than-asked download;
+ *   the matcher never sees it.
+ * @property {Array<{ key: string, id: number, episodes: number | null, year: number | null, format: string | null, spellings: string[], reach?: number | null, chain?: number[], main?: true, later?: true, native?: string | null }>} [aliasOwners]
+ *   The other works of the list the queue was built from that answer to this entry's names
+ *   (`aliasOwnersFor` over `listAliasOwnershipIndex`), for the verifier's ownership check. A
+ *   serial owner also carries how far its numbering runs into its own sequels (`reach`, null
+ *   when unknown) and those sequels' ids (`chain`).
  * @property {boolean} [mediaIsAdult]
  * @property {string[]} [mediaGenres]
  * @property {string} [listStatus]

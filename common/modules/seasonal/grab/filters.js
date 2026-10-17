@@ -17,6 +17,7 @@ import { matchesPreferredResolution } from './releaseQuality.js'
 import { lastGroupFor, foldGroup, foldGroupFamily } from './groupAffinity.js'
 import { maskLiteralTargetTitles } from '../../anime/titleOwnedTokens.js'
 import { foldAlnum } from './titleNormalize.js'
+import { mayBeTrusted } from './listedTrust.js'
 
 /**
  * A movie with its own subtitle must not spend a metadata/delivery attempt on an episode
@@ -176,12 +177,13 @@ export function configuredGroup (target, settings) {
  *   things.
  *
  * Per-show `allowUntrusted` and global `allowUntrustedDownloads` override for AutoGrab.
+ * What counts as trusted is `listedTrust.js`.
  *
  * @param {import('./types.js').GrabTarget} target
  * @param {import('../types.js').SeasonalSettings} settings
  * @returns {boolean}
  */
-function allowsUntrustedDownloads (target, settings) {
+export function allowsUntrustedDownloads (target, settings) {
   const per = settings.perShow?.[target.anilistId]
   if (per && typeof per.allowUntrusted === 'boolean') return per.allowUntrusted
   if (!!settings.allowUntrustedDownloads) return true
@@ -270,8 +272,9 @@ export function acceptCandidate (item, parsed, target, settings, ledgerFlags = {
 
   if (!settings.allowRemake && item.remake) return { ok: false, reason: 'remake' }
 
-  // NZB / Usenet hits are not Nyaa-trusted flags — skip this gate for them.
-  if (item.kind !== 'nzb' && !item.trusted && !allowsUntrustedDownloads(target, settings)) {
+  // NZB / Usenet hits are not Nyaa-trusted flags — skip this gate for them. A row trusted only
+  // through its Anime Tosho listing passes here and is proven at delivery (listedTrust.js).
+  if (item.kind !== 'nzb' && !mayBeTrusted(item) && !allowsUntrustedDownloads(target, settings)) {
     return { ok: false, reason: 'not_trusted' }
   }
 

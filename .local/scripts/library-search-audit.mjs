@@ -76,7 +76,9 @@ const { assertHarnessReady } = await import('./harness-selfcheck.mjs')
 // live canaries add network dependencies to checkpoint inspection and offline selftests.
 await assertHarnessReady({ skipNetwork: true })
 
-const { absoluteFromMappings, extrasParentMedia, mappedEpisodeFromMappings, ownEpisodeRenumbering, allowedSearchEpisodes, resolveAbsoluteEpisodeForTarget, resolveExtrasParentSeasonHint, resolveSeasonHint, resolveTvSlotEpisodeForTarget, priorPartOffset } = await import('../../common/modules/seasonal/grab/episodeMapping.js')
+// Bound as a namespace too: the audit harness lifts `buildTarget` beside its own `EPISODE_MAPPING` namespace import.
+const EPISODE_MAPPING = await import('../../common/modules/seasonal/grab/episodeMapping.js')
+const { absoluteFromMappings, extrasParentMedia, mappedEpisodeFromMappings, ownEpisodeRenumbering, allowedSearchEpisodes, resolveAbsoluteEpisodeForTarget, resolveExtrasParentSeasonHint, resolveSeasonHint, resolveTvSlotEpisodeForTarget, priorPartOffset, targetCalendarFacts } = EPISODE_MAPPING
 const { parseEpisodeField } = await import('../../common/modules/seasonal/grab/episodeField.js')
 // Size and upload date are real terms in the shipped score (`sizeEfficiency: 14`,
 // `freshness: 5`), and nyaa supplies both on every row. The ledger used to drop them, so
@@ -88,8 +90,11 @@ const { flattenUserLists } = await import('../../common/modules/library/lists.js
 const { animetoshoRows, mapAnimetoshoRow } = await import('../../electron/src/main/seasonal/animetoshoParse.js')
 const {
   BENCHMARK_FILE_VERIFIER_VERSION,
+  BENCHMARK_TARGET_BUILDER_VERSION,
   BENCHMARK_TORRENT_EVIDENCE_VERSION,
-  strongNormalizedAliasKey,
+  aliasOwnershipIndex,
+  aliasOwnersFor,
+  listAliasOwnershipIndex,
   verifyBenchmarkCandidate,
   verifyBenchmarkTorrentManifest
 } = await import('../../common/modules/seasonal/grab/benchmarkVerifier.js')
@@ -301,7 +306,9 @@ const STRICT_AUTOGRAB_SCOPE = 'episode_one_catalog_stress_replay_v1'
 // report requires the receipt for v9 runs; v2-v8 replay without the gate they never had.
 // v10: v9's selection, recorded with strict transport v10 — Tokyo Toshokan is no longer a
 // source, so its requests and rows belong to v9-and-older runs only.
-const STRICT_AUTOGRAB_PROFILE_VERSION = 'all_content_verified_selection_v10'
+// v11: v10 with trust read the app's way (verified-selection-v9): an Anime Tosho NEW listing nyaa still has, with safe
+// files, is trusted; an Anime Tosho mirror is not trust.
+const STRICT_AUTOGRAB_PROFILE_VERSION = 'all_content_verified_selection_v11'
 const STRICT_AUTOGRAB_REPLAY_VERSION = 'strict-autograb-replay-v8'
 const STRICT_AUTOGRAB_DELIVERY_SCOPE = 'fresh_isolated_streamed_stage_v1'
 // This is deliberately a projection rather than a handy display row. The independent
@@ -355,7 +362,9 @@ const STRICT_CATALOG_STRESS_WORKLOAD = Object.freeze({
   cascade: 'serial_non_modal',
   content: 'all_including_hentai'
 })
-const TARGET_BUILDER_VERSION = 'audit-target-v14'
+// Equal to benchmarkVerifier's BENCHMARK_TARGET_BUILDER_VERSION (asserted by the selftest);
+// replay tools refuse a targetSnapshot built under another version.
+const TARGET_BUILDER_VERSION = 'audit-target-v43'
 // Relation node type is required to distinguish anime siblings from source material.
 // A benchmark must never quietly reuse an export that predates that fact.
 const LIBRARY_SCHEMA_VERSION = 'audit-library-v4-certified-mal-universe'
@@ -375,7 +384,15 @@ const CERTIFIED_LIST_STATUSES = new Set(['CURRENT', 'REPEATING', 'PAUSED', 'COMP
 // A target snapshot is an oracle input, not merely a convenient copy of the picker target.
 // Keep the public source facts that produced its season/episode values beside it so the report
 // can replay those derivations without asking mutable AniList or ani.zip services again.
-const TARGET_EVIDENCE_VERSION = 'benchmark-target-evidence-v9'
+// v10: the evidence carries `aliasOwners` over `listAliasOwnershipIndex` (list entries and
+// their relation nodes); a v9 block carried the strong-key `collidedAliasKeys` instead.
+// v11: `aliasOwnersFor` also attaches the owners of a mixed-script title's Latin projection.
+// v12: a serial owner row carries how far its numbering runs (`reach`, `chain`).
+// v13: owner rows are keyed per work across all its spellings (`workOwnershipKeys`), a closing
+// numeral answering as part of the name too (`ownershipReadings`).
+// v14: a format word's own count (`Specials 2`, `Movie 2`) keys as part of the name, not a season.
+// v15: a Greek letter in a Latin title keys by its name (`Psi-nan`, `Macross Delta`).
+const TARGET_EVIDENCE_VERSION = 'benchmark-target-evidence-v16'
 const STRICT_RUNTIME_CLOCK_VERSION = 'strict-runtime-clock-v1'
 
 /** ISO calendar date in the same local zone that production's airing helper reads. */
@@ -3137,6 +3154,10 @@ function relatedTitleSnapshot (entry) {
       format: node.format || null,
       episodes: Number(node.episodes) || null,
       year: Number(node.startDate?.year) || Number(node.seasonYear) || null,
+      // As the app's builder: the start date YYYYMMDD (day 00 when unknown) when the month is known.
+      ...(Number(node.startDate?.year) > 1900 && Number(node.startDate?.month) >= 1
+        ? { premiered: Number(node.startDate.year) * 10000 + Number(node.startDate.month) * 100 + (Number(node.startDate?.day) || 0) }
+        : {}),
       titles
     })
   }
@@ -3152,48 +3173,6 @@ function relatedTitleSnapshot (entry) {
 function frozenJson (value) {
   if (value == null) return null
   return JSON.parse(JSON.stringify(value))
-}
-
-/** Only aliases present in the frozen library can participate in the corpus ownership seal. */
-function frozenLibraryAliasKeys (entry) {
-  const aliases = [
-    entry?.title?.romaji,
-    entry?.title?.english,
-    entry?.title?.userPreferred,
-    ...(Array.isArray(entry?.synonyms) ? entry.synonyms : [])
-  ]
-  const keys = []
-  for (const alias of aliases) {
-    keys.push(strongNormalizedAliasKey(alias))
-  }
-  return [...new Set(keys.filter(Boolean))].sort()
-}
-
-/**
- * Build the complete strong-alias ownership index once, before any target is probed. The
- * per-target projection deliberately contains only collided keys: it exposes the ambiguity
- * needed by the verifier without copying other corpus identities into every checkpoint.
- */
-function collidedAliasKeysByMediaId (entries) {
-  const ownersByAlias = new Map()
-  for (const entry of Array.isArray(entries) ? entries : []) {
-    const id = Number(entry?.id)
-    if (!Number.isSafeInteger(id) || id <= 0) continue
-    for (const key of frozenLibraryAliasKeys(entry)) {
-      const owners = ownersByAlias.get(key) || new Set()
-      owners.add(id)
-      ownersByAlias.set(key, owners)
-    }
-  }
-  const collisionsById = new Map()
-  for (const entry of Array.isArray(entries) ? entries : []) {
-    const id = Number(entry?.id)
-    if (!Number.isSafeInteger(id) || id <= 0 || collisionsById.has(id)) continue
-    collisionsById.set(id, frozenLibraryAliasKeys(entry)
-      .filter((key) => (ownersByAlias.get(key)?.size || 0) > 1)
-      .sort())
-  }
-  return collisionsById
 }
 
 /**
@@ -3311,7 +3290,7 @@ function benchmarkTargetEvidence (
   return {
     version: TARGET_EVIDENCE_VERSION,
     requestedEpisode: Number(target?.nextEpisode),
-    collidedAliasKeys: Array.isArray(target?.collidedAliasKeys) ? target.collidedAliasKeys.slice() : [],
+    aliasOwners: frozenJson(target?.aliasOwners || []),
     media: frozenJson(entry),
     aniZipMapping: frozenJson(mappings),
     aniZipMappingFetch: frozenJson(mappingFetchEvidence),
@@ -3374,11 +3353,13 @@ function buildTarget (entry, mappings, episode, {
   expand = false,
   resolveMedia = null,
   parentMappings = null,
-  collidedAliasKeys = [],
+  aliasOwnership = null,
   airingEvaluatedAt = strictRuntimeClock.airingEvaluatedAt,
   rankingNow = strictRuntimeClock.rankingNow,
   airingTimeZone = strictRuntimeClock.airingTimeZone
 } = {}) {
+  // Keyed as AniList numbers the entry, as the app's queue keys them: a counted prologue special is its episode 1.
+  mappings = EPISODE_MAPPING.aniListKeyedMappings(entry, mappings)
   const mappingTitles = titlesFromAniMappings(mappings)
   const { searchPriority, matchTitles } = collectTitleSources(entry, {}, {
     mappingTitles,
@@ -3472,10 +3453,13 @@ function buildTarget (entry, mappings, episode, {
   // SubsPlease/ASW keep counting through the season: Part 2 ep 1 ships as "S2 - 13"
   // while ani.zip's absolute for it is 38. Production (workQueue) already passes this;
   // the harness did not, so every cour-split show measured worse here than it behaves.
-  const mappedEpisode = ownEpisodeRenumbering(mappedEpisodeFromMappings(mappings, episode), episode, entry)
+  const mappedEpisode = EPISODE_MAPPING.ownMappedEpisode(mappings, episode, entry)
   const absoluteEpisodePrior = episode > 1 ? ownEpisodeRenumbering(absoluteFromMappings(mappings, episode - 1), episode - 1, entry) : null
   const anidbAid = mappings?.mappings?.anidb_id != null ? Number(mappings.mappings.anidb_id) : undefined
   const anidbEid = anidbEidFromMappings(mappings, episode)
+  // When the episode aired and the entry premiered, and TVDB's numbering where it runs behind
+  // AniList's: the verifier checks a release's publication date against them (as the app does).
+  const calendar = targetCalendarFacts(entry, mappings, episode)
   const shortTitleYearOverride = shortTitleYearOverrideFor(entry)
   // The strict profile uses only pinned bulk-export facts for this input. A live schedule
   // lookup would make a long corpus change its candidate eligibility underneath the report.
@@ -3499,7 +3483,8 @@ function buildTarget (entry, mappings, episode, {
   return {
     anilistId: entry.id,
     idMal: Number.isSafeInteger(entry.idMal) && entry.idMal > 0 ? entry.idMal : null,
-    collidedAliasKeys: Array.isArray(collidedAliasKeys) ? collidedAliasKeys.slice() : [],
+    // Other library works answering to this entry's names (the alias-ownership ledger).
+    aliasOwners: aliasOwnersFor(entry.id, rawSearchTitles, aliasOwnership),
     titles: expanded.titles,
     searchQueries,
     searchPriority,
@@ -3513,11 +3498,19 @@ function buildTarget (entry, mappings, episode, {
     mappedEpisode: mappedEpisode ?? undefined,
     absoluteEpisode: absoluteEpisode ?? undefined,
     absoluteEpisodePrior: absoluteEpisodePrior ?? undefined,
+    chainEpisodes: EPISODE_MAPPING.chainEpisodesOf({ priorPartEpisodes, priorChainComplete }) ?? undefined,
     tvSlotEpisode: tvSlotEpisode ?? undefined,
     seasonHint: seasonHint || undefined,
     extrasParentSeasonHint: extrasParentSeasonHint ?? undefined,
     anidbAid: Number.isFinite(anidbAid) ? anidbAid : undefined,
     anidbEid: anidbEid ?? undefined,
+    episodeAirDate: calendar.episodeAirDate ?? undefined,
+    followingAirDate: calendar.followingAirDate ?? undefined,
+    startAirDate: calendar.startAirDate ?? undefined,
+    mappedSeason: calendar.mappedSeason ?? undefined,
+    sceneNumbering: calendar.sceneNumbering ?? undefined,
+    episodeTitles: calendar.episodeTitles ?? undefined,
+    weeklyRelease: calendar.weeklyRelease ?? undefined,
     displayTitle: entry.title?.romaji || entry.title?.english || String(entry.id),
     title: entry.title?.romaji || undefined,
     english: entry.title?.english || undefined,
@@ -3574,7 +3567,7 @@ function benchmarkTargetSnapshot (target, mappings, parentMappings = null, {
     builderVersion: TARGET_BUILDER_VERSION,
     anilistId: target.anilistId,
     idMal: target.idMal ?? null,
-    collidedAliasKeys: Array.isArray(target.collidedAliasKeys) ? target.collidedAliasKeys.slice() : [],
+    aliasOwners: frozenJson(target.aliasOwners || []),
     displayTitle: target.displayTitle ?? null,
     title: target.title ?? null,
     english: target.english ?? null,
@@ -3594,6 +3587,7 @@ function benchmarkTargetSnapshot (target, mappings, parentMappings = null, {
     mappedEpisode: target.mappedEpisode ?? null,
     absoluteEpisode: target.absoluteEpisode ?? null,
     absoluteEpisodePrior: target.absoluteEpisodePrior ?? null,
+    chainEpisodes: target.chainEpisodes ?? null,
     tvSlotEpisode: target.tvSlotEpisode ?? null,
     episodeNumbering: target.episodeNumbering ?? null,
     episodeOffset: target.episodeOffset ?? null,
@@ -3603,6 +3597,13 @@ function benchmarkTargetSnapshot (target, mappings, parentMappings = null, {
     extrasParentSeasonHint: target.extrasParentSeasonHint ?? null,
     anidbAid: target.anidbAid ?? null,
     anidbEid: target.anidbEid ?? null,
+    episodeAirDate: target.episodeAirDate ?? null,
+    followingAirDate: target.followingAirDate ?? null,
+    startAirDate: target.startAirDate ?? null,
+    mappedSeason: target.mappedSeason ?? null,
+    sceneNumbering: target.sceneNumbering ? frozenJson(target.sceneNumbering) : null,
+    episodeTitles: target.episodeTitles ? frozenJson(target.episodeTitles) : null,
+    weeklyRelease: target.weeklyRelease ? frozenJson(target.weeklyRelease) : null,
     year: target.year ?? null,
     duration: target.duration ?? null,
     airing: !!target.airing,
@@ -4592,8 +4593,8 @@ async function verifiedSelectionHarnessSelftest () {
   assert.equal(exhausted.ok, false)
   assert.equal(exhausted.deliverySelection.finalAttemptIndex, null)
   assert.equal(exhausted.selected.infoHash, items[1].infoHash)
-  assert.equal(STRICT_AUTOGRAB_PROFILE_VERSION, 'all_content_verified_selection_v10')
-  assert.equal(prepared.deliverySelection.version, 'verified-selection-v8')
+  assert.equal(STRICT_AUTOGRAB_PROFILE_VERSION, 'all_content_verified_selection_v11')
+  assert.equal(prepared.deliverySelection.version, 'verified-selection-v9')
   // Deletion safety in the harness: a 404 refuses that candidate and the walk moves on; a
   // failed request ends the walk unconfirmed, which the probe files as a retryable hole.
   const deleted = await prepareStrictDeliverySelection(cascade, transport, target, {
@@ -4647,7 +4648,7 @@ async function verifiedSelectionHarnessSelftest () {
 async function probeEntryStrictAutograb (entry, {
   dry = false,
   resolveMedia = null,
-  collidedAliasKeys = [],
+  aliasOwnership = null,
   progressDir = null,
   runManifestFingerprint = null
 } = {}) {
@@ -4674,7 +4675,7 @@ async function probeEntryStrictAutograb (entry, {
     ? { mappings: null, evidence: null }
     : await fetchAniMappings(entry.id)
   const mappings = mappingFetch.mappings
-  const extrasParent = !dry && !resolveSeasonHint(entry, mappings, episode)
+  const extrasParent = !dry && !resolveSeasonHint(entry, EPISODE_MAPPING.aniListKeyedMappings(entry, mappings), episode)
     ? extrasParentMedia(entry)
     : null
   const parentMappingFetch = extrasParent?.id
@@ -4684,7 +4685,7 @@ async function probeEntryStrictAutograb (entry, {
   const target = buildTarget(entry, mappings, episode, {
     resolveMedia,
     parentMappings,
-    collidedAliasKeys
+    aliasOwnership
   })
   // Snapshot before the production cascade gets a chance to enrich an ID lookup. The
   // immutable oracle must describe what we actually invoked, not a target rewritten by an
@@ -5769,30 +5770,57 @@ function aliasCollisionLedgerSelftest () {
     entry(9, 'Example Show Season 2'),
     entry(10, 'Example Show')
   ]
-  const collisions = collidedAliasKeysByMediaId(rows)
-  assert.deepEqual(collisions.get(1), ['hunterxhunter'])
-  assert.deepEqual(collisions.get(2), ['hunterxhunter'])
-  assert.deepEqual(collisions.get(3), ['finalfantasy'])
-  assert.deepEqual(collisions.get(4), ['finalfantasy'])
-  assert.deepEqual(collisions.get(5), ['kodomonojikan'])
-  assert.deepEqual(collisions.get(6), ['kodomonojikan'])
-  assert.deepEqual(collisions.get(7), [], 'weak aliases never become verifier ownership facts')
-  assert.deepEqual(collisions.get(9), [], 'a search stem is not a literal alias owned by Season 2')
-  assert.deepEqual(collisions.get(10), [], 'explicit seasons are adjudicated by season evidence')
+  // The probe, the report replay and the app all build the ledger with listAliasOwnershipIndex.
+  assert.equal(TARGET_BUILDER_VERSION, BENCHMARK_TARGET_BUILDER_VERSION, 'builder version in step with the verifier')
+  // The fixtures' names are real ones: the shipped catalog shared-name index is left out here.
+  const ledger = listAliasOwnershipIndex(rows, { catalog: false })
+  assert.deepEqual([...ledger.entries()].map(([key, owners]) => [key, owners.map(owner => owner.id)]),
+    [...aliasOwnershipIndex(rows).entries()].map(([key, owners]) => [key, owners.map(owner => owner.id)]),
+    'without relation nodes the list ledger is the plain index')
+  assert.ok(listAliasOwnershipIndex(rows).get('kodomonojikan|1|1').some(owner => owner.id !== 5 && owner.id !== 6),
+    'every builder ledger carries the shipped shared-name index too')
+  {
+    // A relation node reaches a work the list does not hold; a manga node never owns a name;
+    // a homonym known only by ani.zip titles is in no builder's ledger.
+    const sequel = { ...entry(20, 'Example Saga 2nd Season', ['Example Saga (2025)']),
+      relations: { edges: [
+        { relationType: 'PREQUEL', node: { id: 21, type: 'ANIME', format: 'OVA', episodes: 1, title: { romaji: 'Example Saga Bridge' }, synonyms: [] } },
+        { relationType: 'OTHER', node: { id: 22, type: 'ANIME', format: 'TV', episodes: 12, title: { romaji: 'Example Saga' }, synonyms: [] } },
+        { relationType: 'SOURCE', node: { id: 23, type: 'MANGA', format: 'MANGA', title: { romaji: 'Example Saga' }, synonyms: [] } }
+      ] } }
+    // Entry 24's ani.zip mapping would call it `Example Saga` too; no builder reads that title.
+    const listed = listAliasOwnershipIndex([sequel, entry(24, 'Other Story')], { catalog: false })
+    assert.deepEqual(aliasOwnersFor(20, ['Example Saga 2nd Season', 'Example Saga (2025)'], listed).map(owner => `${owner.key}@${owner.id}`),
+      ['examplesaga|1|1@22'], 'the relation node owns the bare head; neither the manga nor the ani.zip-only homonym does')
+  }
+  const owners = (id) => {
+    const row = rows.find(value => value.id === id)
+    return aliasOwnersFor(id, [row.title.romaji, ...row.synonyms], ledger).map(owner => `${owner.key}@${owner.id}`).sort()
+  }
+  assert.deepEqual(owners(1), ['hunterxhunter|1|1@2'])
+  assert.deepEqual(owners(2), ['hunterxhunter|1|1@1'])
+  assert.deepEqual(owners(3), ['finalfantasy|1|1@4'], 'a synonym makes entry 4 an owner of the bare name')
+  assert.deepEqual(owners(5), ['kodomonojikan|1|1@6'])
+  assert.deepEqual(owners(7), ['x|1|1@8'], 'short names are owned too; the verifier weighs every owner')
+  assert.deepEqual(owners(9), ['exampleshow|1|1@10'], 'each season of a base is listed under its own key')
+  assert.deepEqual(owners(10), ['exampleshow|2|1@9'])
 
   const target = buildTarget(hunter1999, null, 1, {
     resolveMedia: () => null,
-    collidedAliasKeys: collisions.get(1)
+    aliasOwnership: ledger
   })
   const snapshot = benchmarkTargetSnapshot(target, null, null, {
     entry: hunter1999,
     resolveMedia: () => null
   })
-  assert.deepEqual(target.collidedAliasKeys, ['hunterxhunter'])
-  assert.deepEqual(snapshot.collidedAliasKeys, ['hunterxhunter'])
-  assert.deepEqual(snapshot.targetEvidence.collidedAliasKeys, ['hunterxhunter'])
-  assert.notEqual(snapshot.collidedAliasKeys, target.collidedAliasKeys)
-  assert.notEqual(snapshot.targetEvidence.collidedAliasKeys, target.collidedAliasKeys)
+  // A serial owner carries how far its numbering runs (evidence v12): entry 2 is a loaded list
+  // entry with no serial sequel, so it ends at its own count.
+  const expected = [{ key: 'hunterxhunter|1|1', id: 2, episodes: 12, year: null, format: 'TV', native: null, spellings: ['0'], reach: 12, chain: [] }]
+  assert.deepEqual(target.aliasOwners, expected)
+  assert.deepEqual(snapshot.aliasOwners, expected)
+  assert.deepEqual(snapshot.targetEvidence.aliasOwners, expected)
+  assert.notEqual(snapshot.aliasOwners, target.aliasOwners)
+  assert.notEqual(snapshot.targetEvidence.aliasOwners, target.aliasOwners)
   const decemberPremiere = { ...hunter1999, seasonYear: 2021, startDate: { year: 2020, month: 12, day: 7 } }
   const premiereTarget = buildTarget(decemberPremiere, null, 1, { resolveMedia: () => null })
   assert.equal(premiereTarget.year, 2020)
@@ -6641,8 +6669,8 @@ const BENCHMARK_COMMON_SOURCE_FILES = [
   'common/modules/seasonal/grab/curatedSize.js',
   'common/modules/seasonal/grab/deliveryPlan.js',
   'common/modules/seasonal/grab/benchmarkVerifier.js',
-  // The witnessed release-group spellings and catalogued edition bases decide bracket verdicts.
-  'common/modules/seasonal/grab/releaseGroupRegistry.js',
+  // Canonical names and the alias-ownership check decide identity verdicts.
+  'common/modules/seasonal/grab/aliasOwnership.js',
   'common/modules/seasonal/grab/catalogReference.js',
   // `verifyBenchmarkTorrentManifest` replays the worker's all-files executable/script veto.
   // A source change here changes whether a selected torrent can be certified.
@@ -7077,7 +7105,10 @@ async function main () {
   if (targetedIds && workload.entries.length !== targetedIds.size) throw new Error('targeted_scope_id_outside_library')
   const mediaById = new Map(lib.entries.map((e) => [Number(e.id), e]))
   const resolveMedia = (id) => mediaById.get(Number(id)) || null
-  const collidedAliasesById = collidedAliasKeysByMediaId(lib.entries)
+  // The one ledger definition (`listAliasOwnershipIndex`): AniList titles and synonyms of
+  // every library entry and of their relation nodes, as the app builds it over the user's
+  // list and the report replays it. Each target looks its own titles up in it.
+  const aliasOwnership = listAliasOwnershipIndex(lib.entries)
   let pendingDerivedViewUpdates = 0
   const flushDerivedViews = () => {
     saveCatalog(args.progress, catalog)
@@ -7113,7 +7144,7 @@ async function main () {
         : await probeEntry(entry, {
             dry: args.dry,
             resolveMedia,
-            collidedAliasKeys: collidedAliasesById.get(Number(entry.id)) || [],
+            aliasOwnership,
             progressDir: args.progress,
             runManifestFingerprint: runManifest ? runManifest.fingerprint : null
           })

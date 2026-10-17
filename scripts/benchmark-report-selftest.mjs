@@ -19,7 +19,8 @@ import {
   BENCHMARK_FILE_VERIFIER_VERSION,
   BENCHMARK_TORRENT_EVIDENCE_VERSION,
   BENCHMARK_VERIFIER_VERSION,
-  strongNormalizedAliasKey,
+  aliasOwnersFor,
+  listAliasOwnershipIndex,
   verifyBenchmarkCandidate,
   verifyBenchmarkTorrentManifest
 } from '../common/modules/seasonal/grab/benchmarkVerifier.js'
@@ -203,8 +204,8 @@ function strictRunManifest (libraryPath, policy = strictPolicy(), runtimeClock =
     strictAutograbDeliveryScope: 'fresh_isolated_streamed_stage_v1',
     strictAutograbPolicy: policy,
     runtimeClock,
-    targetBuilderVersion: 'audit-target-v14',
-    targetEvidenceVersion: 'benchmark-target-evidence-v9',
+    targetBuilderVersion: 'audit-target-v43',
+    targetEvidenceVersion: 'benchmark-target-evidence-v16',
     library: { sha256: librarySha256, entries: library.entries.length, schemaVersion: library.schemaVersion },
     // The ordinary report checks this source shape only with --require-current-source.
     sources: { cleanGitTree: true, gitHead: 'selftest', sourceTreeSha256: sha256('[]'), files: [], shortTitleYears: { present: false, path: '.local/downloads/cyndninja-coverage/short-title-years.json', sha256: null } },
@@ -452,9 +453,9 @@ function fixtureTargetSnapshot () {
     seasonHint
   })
   const evidence = {
-    version: 'benchmark-target-evidence-v9',
+    version: 'benchmark-target-evidence-v16',
     requestedEpisode: episode,
-    collidedAliasKeys: [],
+    aliasOwners: [],
     media,
     aniZipMapping: mappings,
     aniZipMappingFetch: targetMappingFetchReceipt(media.id, mappings),
@@ -484,9 +485,9 @@ function fixtureTargetSnapshot () {
     }
   }
   const target = {
-    builderVersion: 'audit-target-v14',
+    builderVersion: 'audit-target-v43',
     anilistId: 1,
-    collidedAliasKeys: [],
+    aliasOwners: [],
     displayTitle: 'Example Saga Season 2',
     title: 'Example Saga Season 2',
     english: 'Example Saga Season 2',
@@ -504,6 +505,7 @@ function fixtureTargetSnapshot () {
     latestAired: 12,
     progress: 0,
     mappedEpisode: mappedEpisodeFromMappings(mappings, episode),
+    mappedSeason: Number(mappings?.episodes?.[episode]?.seasonNumber) || null,
     absoluteEpisode,
     absoluteEpisodePrior: null,
     tvSlotEpisode: resolveTvSlotEpisodeForTarget({ titles: mediaTitles, format: media.format, episodes: media.episodes }),
@@ -624,9 +626,9 @@ function fixtureRuntimeExtraTargetSnapshot () {
     titles: [parent.title.romaji]
   }]
   const evidence = {
-    version: 'benchmark-target-evidence-v9',
+    version: 'benchmark-target-evidence-v16',
     requestedEpisode: episode,
-    collidedAliasKeys: [],
+    aliasOwners: [],
     media,
     aniZipMapping: mappings,
     aniZipMappingFetch: targetMappingFetchReceipt(media.id, mappings),
@@ -656,9 +658,9 @@ function fixtureRuntimeExtraTargetSnapshot () {
     }
   }
   const target = {
-    builderVersion: 'audit-target-v14',
+    builderVersion: 'audit-target-v43',
     anilistId: 1,
-    collidedAliasKeys: [],
+    aliasOwners: [],
     displayTitle: 'Example Saga OVA',
     title: 'Example Saga OVA',
     english: 'Example Saga OVA',
@@ -676,6 +678,7 @@ function fixtureRuntimeExtraTargetSnapshot () {
     latestAired: media.episodes,
     progress: 0,
     mappedEpisode: mappedEpisodeFromMappings(mappings, episode),
+    mappedSeason: Number(mappings?.episodes?.[episode]?.seasonNumber) || null,
     absoluteEpisode,
     absoluteEpisodePrior: null,
     tvSlotEpisode: resolveTvSlotEpisodeForTarget({ titles: mediaTitles, format: media.format, episodes: media.episodes }),
@@ -708,6 +711,9 @@ function fixtureRuntimeExtraTargetSnapshot () {
     targetEvidence: evidence,
     targetEvidenceSha256: sha256(JSON.stringify(evidence))
   }
+  // The parent relation node answers to the OVA's head (`Example Saga Season 2`).
+  attachFixtureAliasOwners(target)
+  rehashTargetEvidence(target)
   target.allowedEpisodes = allowedSearchEpisodes(target)
   return target
 }
@@ -1514,26 +1520,38 @@ function bindCanonicalExclusion (row, { status, format = null, mediaStatus = nul
 }
 
 /** One fully proven picker row, used to make the report's delivery-proof gate executable. */
+/**
+ * The ledger rows the probe attaches for a fixture whose frozen library entry carries relation
+ * nodes: `listAliasOwnershipIndex` adds those nodes' AniList titles (review round 1), so a
+ * related work answering to the target's name is an owner the snapshot must record.
+ */
+function attachFixtureAliasOwners (target) {
+  const owners = aliasOwnersFor(target.targetEvidence.media.id, target.rawSearchTitles, listAliasOwnershipIndex([target.targetEvidence.media]))
+  target.aliasOwners = owners
+  target.targetEvidence.aliasOwners = owners
+}
+
 function fixtureCatalogMovieTargetSnapshot () {
   const target = fixtureTargetSnapshot()
   const evidence = target.targetEvidence
   const media = evidence.media
   Object.assign(media, { idMal: 32281, format: 'MOVIE', episodes: 1, duration: 106,
     title: { romaji: 'Kimi no Na wa.', english: 'Your Name.', userPreferred: 'Kimi no Na wa.', native: null },
-    relations: { edges: [{ relationType: 'CHARACTER', node: { id: 2, type: 'ANIME', format: 'SPECIAL', episodes: 3,
+    relations: { edges: [{ relationType: 'CHARACTER', node: { id: 2, type: 'ANIME', format: 'SPECIAL', episodes: 1,
       title: { romaji: 'Suntory Promotional Anime' }, synonyms: ['Kimi no Na wa.', 'Your Name.'] } }] } })
   const mappings = { mappings: { anilist_id: 1 }, titles: {}, episodes: { '1': { episodeNumber: 1 } } }
   const { searchPriority, matchTitles } = collectTitleSources(media, {}, { mappingTitles: [], localeTitleKeys: [] })
   const expanded = expandTitleVariants(matchTitles, { forSearch: searchPriority })
-  const relatedTitles = [{ id: 2, nodeType: 'ANIME', relationType: 'CHARACTER', format: 'SPECIAL', episodes: 3, year: null,
+  const relatedTitles = [{ id: 2, nodeType: 'ANIME', relationType: 'CHARACTER', format: 'SPECIAL', episodes: 1, year: null,
     titles: ['Suntory Promotional Anime', 'Kimi no Na wa.', 'Your Name.'] }]
   Object.assign(target, { idMal: 32281, title: media.title.romaji, english: media.title.english, displayTitle: media.title.romaji,
-    format: 'MOVIE', episodes: 1, latestAired: 1, duration: 106, seasonHint: null, mappedEpisode: 1, absoluteEpisode: null,
+    format: 'MOVIE', episodes: 1, latestAired: 1, duration: 106, seasonHint: null, mappedEpisode: 1, mappedSeason: null, absoluteEpisode: null,
     rawSearchTitles: ['Kimi no Na wa.', 'Your Name.'], titles: expanded.titles, searchQueries: expanded.searchQueries,
     searchPriority, relatedTitles, relationSnapshotSha256: sha256(JSON.stringify(relatedTitles)), mappingSha256: sha256(JSON.stringify(mappings)) })
   Object.assign(evidence.runtimeTarget, { idMal: 32281, title: target.title, english: target.english, displayTitle: target.displayTitle, duration: 106 })
   evidence.aniZipMapping = mappings
   evidence.aniZipMappingFetch = targetMappingFetchReceipt(1, mappings)
+  attachFixtureAliasOwners(target)
   rehashTargetEvidence(target)
   return target
 }
@@ -1545,9 +1563,13 @@ function fixtureSourceCatalogTargetSnapshot () {
   mappings.mappings.anidb_id = 42
   const { searchPriority, matchTitles } = collectTitleSources(evidence.media, {}, { mappingTitles: [], localeTitleKeys: [] })
   const expanded = expandTitleVariants(matchTitles, { forSearch: searchPriority, seasonHint: target.seasonHint })
+  evidence.media.relations = { edges: [{ relationType: 'ALTERNATIVE', node: { id: 3, type: 'ANIME', format: 'TV', episodes: 12,
+    title: { romaji: 'Arbor Season 2' }, synonyms: [] } }] }
+  const relatedTitles = [{ id: 3, nodeType: 'ANIME', relationType: 'ALTERNATIVE', format: 'TV', episodes: 12, year: null, titles: ['Arbor Season 2'] }]
   Object.assign(target, { anidbAid: 42, titles: expanded.titles, searchQueries: expanded.searchQueries,
-    searchPriority, mappingSha256: sha256(JSON.stringify(mappings)) })
+    searchPriority, relatedTitles, relationSnapshotSha256: sha256(JSON.stringify(relatedTitles)), mappingSha256: sha256(JSON.stringify(mappings)) })
   evidence.aniZipMappingFetch = targetMappingFetchReceipt(1, mappings)
+  attachFixtureAliasOwners(target)
   rehashTargetEvidence(target)
   return target
 }
@@ -4338,21 +4360,45 @@ check('the report rejects an omitted literal alias collision found in the comple
       libraryMutator: (library) => addFrozenAliasCollision(library)
     })
     return report.integrity.targetIdentityEvidenceMismatchIds.includes(1) &&
-      report.integrity.targetEvidenceIssues['1'].includes('target_evidence_collided_alias_keys_mismatch') &&
-      report.integrity.targetEvidenceIssues['1'].includes('target_collidedAliasKeys_mismatch')
+      report.integrity.targetEvidenceIssues['1'].includes('target_evidence_alias_owners_mismatch') &&
+      report.integrity.targetEvidenceIssues['1'].includes('target_aliasOwners_mismatch')
   })())
 
-check('the report rejects a forged collision absent from the complete frozen library',
+check('a v9 evidence block (strong-key collidedAliasKeys, no aliasOwners) fails on its version, not as an owners mismatch',
   (() => {
     const report = reportFileProof(({ row }) => {
-      const key = strongNormalizedAliasKey('Example Saga Season 2')
-      row.targetSnapshot.collidedAliasKeys = [key]
-      row.targetSnapshot.targetEvidence.collidedAliasKeys = [key]
+      const evidence = row.targetSnapshot.targetEvidence
+      evidence.version = 'benchmark-target-evidence-v9'
+      evidence.collidedAliasKeys = ['examplesaga']
+      delete evidence.aliasOwners
+      rehashTargetEvidence(row.targetSnapshot)
+    })
+    const issues = report.integrity.targetEvidenceIssues['1'] || []
+    return report.integrity.malformedTargetEvidenceIds.includes(1) &&
+      issues.includes('target_evidence_version_invalid') &&
+      !issues.includes('target_evidence_alias_owners_mismatch')
+  })())
+
+check('a target snapshot from the step-2 builder (audit-target-v15) fails on its builder version',
+  (() => {
+    const report = reportFileProof(({ row }) => {
+      row.targetSnapshot.builderVersion = 'audit-target-v15'
+    })
+    return report.integrity.malformedTargetEvidenceIds.includes(1) &&
+      (report.integrity.targetEvidenceIssues['1'] || []).includes('target_builder_version_invalid')
+  })())
+
+check('the report rejects a forged alias owner absent from the complete frozen library',
+  (() => {
+    const report = reportFileProof(({ row }) => {
+      const forged = [{ key: 'examplesaga|2|1', id: 2, episodes: 12, year: 2001, format: 'TV', spellings: ['0'] }]
+      row.targetSnapshot.aliasOwners = forged
+      row.targetSnapshot.targetEvidence.aliasOwners = forged
       rehashTargetEvidence(row.targetSnapshot)
     })
     return report.integrity.targetIdentityEvidenceMismatchIds.includes(1) &&
-      report.integrity.targetEvidenceIssues['1'].includes('target_evidence_collided_alias_keys_mismatch') &&
-      report.integrity.targetEvidenceIssues['1'].includes('target_collidedAliasKeys_mismatch')
+      report.integrity.targetEvidenceIssues['1'].includes('target_evidence_alias_owners_mismatch') &&
+      report.integrity.targetEvidenceIssues['1'].includes('target_aliasOwners_mismatch')
   })())
 
 check('a non-dry target requires a pinned ani.zip mapping transport receipt',
@@ -4400,6 +4446,8 @@ check('release identity uses a December premiere before the next catalog season 
     row.targetSnapshot.targetEvidence.media.seasonYear = 2021
     row.targetSnapshot.targetEvidence.year = { source: 'media_start_date_year', value: 2020 }
     row.targetSnapshot.year = 2020
+    // The complete premiere date is also the target's calendar fact (audit-target-v21).
+    row.targetSnapshot.startAirDate = '2020-12-06T15:00:00.000Z'
     rehashTargetEvidence(row.targetSnapshot)
   }, { libraryMutator: library => {
     library.entries[0].startDate = { year: 2020, month: 12, day: 7 }

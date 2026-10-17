@@ -21,7 +21,9 @@ import { loadBenchmarkSubset, pathInsideDirectory } from './benchmark-scope.mjs'
 import { targetedScopeIssues, assertTargetedProbeIds, parseJsonBytes } from './benchmark-targeted-scope.mjs'
 import { streamedFileSeal } from './benchmark-streaming-io.mjs'
 import {
-  strongNormalizedAliasKey,
+  BENCHMARK_TARGET_BUILDER_VERSION,
+  aliasOwnersFor,
+  listAliasOwnershipIndex,
   verifyBenchmarkAccepts,
   verifyBenchmarkCandidate,
   verifyBenchmarkTorrentManifest,
@@ -47,9 +49,11 @@ import { shouldSearchUntagged } from '../common/modules/seasonal/grab/showAliase
 import {
   absoluteFromMappings,
   allowedSearchEpisodes,
+  aniListKeyedMappings,
   extrasParentMedia,
-  mappedEpisodeFromMappings,
   ownEpisodeRenumbering,
+  ownMappedEpisode,
+  targetCalendarFacts,
   preferredSearchEpisode,
   priorPartOffset,
   resolveAbsoluteEpisodeForTarget,
@@ -163,8 +167,17 @@ const root = path.resolve(here, '..')
 // has useful diagnostic rows, but it did not execute the production AutoGrab cascade and it
 // cannot substantiate a claim about what the app would actually enqueue.
 const BENCHMARK_SCOPE = 'episode_one_catalog_stress_replay_v1'
-const TARGET_BUILDER_VERSION = 'audit-target-v14'
-const TARGET_EVIDENCE_VERSION = 'benchmark-target-evidence-v9'
+const TARGET_BUILDER_VERSION = 'audit-target-v43'
+// v10: alias-ownership evidence (`aliasOwners`); a v9 block with `collidedAliasKeys` fails as
+// target_evidence_version_invalid, not as an owners mismatch. v11: owners of a mixed-script
+// title's Latin projection. v12: serial owner rows carry their numbering `reach` / `chain`.
+// v13: owner rows keyed per work across all its spellings, a closing numeral read both ways.
+// v14: a format word's own count (`Specials 2`, `Movie 2`) keys as part of the name, not a season.
+// v15: a Greek letter in a Latin title keys by its name (`Psi-nan`, `Macross Delta`).
+// v16: a romanized word keys by its short spelling (`Mouretsu` as `Moretsu`, the particle `wo` as `o`), and the
+// rows of a target's main names (`Show` of `Show: Subtitle`) are its owners too.
+const TARGET_EVIDENCE_VERSION = 'benchmark-target-evidence-v16'
+if (TARGET_BUILDER_VERSION !== BENCHMARK_TARGET_BUILDER_VERSION) throw new Error('target_builder_version_out_of_step_with_verifier')
 const LIBRARY_SCHEMA_VERSION = 'audit-library-v4-certified-mal-universe'
 const TOP_MAL_LIBRARY_SCHEMA_VERSION = 'audit-library-v6-certified-mal-universe'
 const CERTIFIED_MEDIA_STATUSES = new Set(['FINISHED', 'RELEASING', 'NOT_YET_RELEASED', 'CANCELLED', 'HIATUS'])
@@ -207,7 +220,11 @@ const VERIFIED_DELIVERY_PROFILES = Object.freeze({
   all_content_verified_selection_v9: { version: 'verified-selection-v8', maxAttempts: 7, seederScrapes: true, availabilityContinuation: true, oversizeFallback: true, nyaaExistence: true },
   // v10: v9's selection, recorded with strict-autograb-transport-v10 — Tokyo Toshokan is no
   // longer a source. v9 corpora keep their Tokyo Toshokan requests and rows as recorded.
-  all_content_verified_selection_v10: { version: 'verified-selection-v8', maxAttempts: 7, seederScrapes: true, availabilityContinuation: true, oversizeFallback: true, nyaaExistence: true }
+  all_content_verified_selection_v10: { version: 'verified-selection-v8', maxAttempts: 7, seederScrapes: true, availabilityContinuation: true, oversizeFallback: true, nyaaExistence: true },
+  // v11: v10's walk on transport v10, with trust read the app's way since verified-selection-v9: a row the tracker
+  // does not mark trusted is admitted on its Anime Tosho NEW listing and trusted only once nyaa confirms the listing
+  // exists and its files are safe; an Anime Tosho mirror (trust level 3) no longer counts as trust.
+  all_content_verified_selection_v11: { version: 'verified-selection-v9', maxAttempts: 7, seederScrapes: true, availabilityContinuation: true, oversizeFallback: true, nyaaExistence: true }
 })
 const profileNyaaExistence = profileVersion => VERIFIED_DELIVERY_PROFILES[profileVersion]?.nyaaExistence === true
 const profileOversizeFallback = profileVersion => VERIFIED_DELIVERY_PROFILES[profileVersion]?.oversizeFallback === true
@@ -224,7 +241,8 @@ const SUPPORTED_STRICT_TRANSPORT_VERSIONS = new Set([
 ])
 const PROFILE_TRANSPORT_VERSIONS = Object.freeze({
   all_content_verified_selection_v9: V9_STRICT_AUTOGRAB_TRANSPORT_VERSION,
-  all_content_verified_selection_v10: STRICT_AUTOGRAB_TRANSPORT_VERSION
+  all_content_verified_selection_v10: STRICT_AUTOGRAB_TRANSPORT_VERSION,
+  all_content_verified_selection_v11: STRICT_AUTOGRAB_TRANSPORT_VERSION
 })
 const transportVersionForProfile = profileVersion =>
   PROFILE_TRANSPORT_VERSIONS[profileVersion] || LEGACY_STRICT_AUTOGRAB_TRANSPORT_VERSION
@@ -808,44 +826,6 @@ function rankBand (rank) {
   return '1001+'
 }
 
-/** Rebuild the verifier-capable alias set directly from the frozen library bytes. */
-function frozenLibraryAliasKeys (entry) {
-  const aliases = [
-    entry?.title?.romaji,
-    entry?.title?.english,
-    entry?.title?.userPreferred,
-    ...(Array.isArray(entry?.synonyms) ? entry.synonyms : [])
-  ]
-  const keys = []
-  for (const alias of aliases) {
-    keys.push(strongNormalizedAliasKey(alias))
-  }
-  return [...new Set(keys.filter(Boolean))].sort()
-}
-
-/** Independent corpus replay of the producer's strong-alias ownership projection. */
-function collidedAliasKeysByMediaId (libraryEntries) {
-  const ownersByAlias = new Map()
-  for (const entry of Array.isArray(libraryEntries) ? libraryEntries : []) {
-    const id = Number(entry?.id)
-    if (!Number.isSafeInteger(id) || id <= 0) continue
-    for (const key of frozenLibraryAliasKeys(entry)) {
-      const owners = ownersByAlias.get(key) || new Set()
-      owners.add(id)
-      ownersByAlias.set(key, owners)
-    }
-  }
-  const collisionsById = new Map()
-  for (const entry of Array.isArray(libraryEntries) ? libraryEntries : []) {
-    const id = Number(entry?.id)
-    if (!Number.isSafeInteger(id) || id <= 0 || collisionsById.has(id)) continue
-    collisionsById.set(id, frozenLibraryAliasKeys(entry)
-      .filter((key) => (ownersByAlias.get(key)?.size || 0) > 1)
-      .sort())
-  }
-  return collisionsById
-}
-
 const reportStartedAt = Date.now()
 let reportProgressAt = 0
 function reportProgress (phase, details = {}, force = false) {
@@ -900,7 +880,9 @@ const reportEntries = entries.filter(entry => (!reportIds || reportIds.has(Numbe
 const reportEntryIds = new Set(reportEntries.map(entry => Number(entry.id)))
 if (reportIds && [...reportIds].some(id => !entries.some(entry => Number(entry.id) === id))) throw new Error('report_id_outside_library')
 if (!entries.length) throw new Error(`library has no entries: ${libraryPath}`)
-const collidedAliasesById = collidedAliasKeysByMediaId(entries)
+// The producer's alias-ownership ledger, replayed from the frozen library bytes with the
+// one ledger definition the probe and the app use (`listAliasOwnershipIndex`).
+const aliasOwnership = listAliasOwnershipIndex(entries)
 const librarySha256 = sha256File(libraryPath)
 const invalidLibraryEntries = entries
   .map((entry, index) => ({ entry, index }))
@@ -3582,7 +3564,7 @@ async function replayDeliveryInspection (record, selected, target, replay, progr
 async function replayVerifiedDeliverySelection (selection, replay, target, cacheEvidence, progressDir, validatedInitialPicker = null, finalInspection = null) {
   const ledger = selection.deliverySelection
   const profile = VERIFIED_DELIVERY_PROFILES[selection.policy]
-  const attemptedFamilies = ['verified-selection-v4', 'verified-selection-v5', 'verified-selection-v6', 'verified-selection-v7', 'verified-selection-v8'].includes(profile?.version) ? Object.create(null) : null
+  const attemptedFamilies = ['verified-selection-v4', 'verified-selection-v5', 'verified-selection-v6', 'verified-selection-v7', 'verified-selection-v8', 'verified-selection-v9'].includes(profile?.version) ? Object.create(null) : null
   const existenceGate = profile?.nyaaExistence === true
   const oversizeFallback = profile?.oversizeFallback === true
   if (!exactObjectKeys(ledger, ['version', 'initialSelectedCandidateIndex', 'attempts', 'finalAttemptIndex', 'reason',
@@ -4128,7 +4110,7 @@ function aniZipTargetMappingFetchIssues (receipt, mappings, expectedAnilistId, {
  */
 function replayTargetEvidence (target, libraryEntry = null, {
   shortTitleYearsSource = null,
-  expectedCollidedAliasKeys = []
+  aliasOwnership = null
 } = {}) {
   const evidence = target?.targetEvidence
   if (!evidence || typeof evidence !== 'object' || Array.isArray(evidence)) {
@@ -4157,22 +4139,26 @@ function replayTargetEvidence (target, libraryEntry = null, {
   if (libraryEntry && !sameJson(corpusMediaIdentity(media), corpusMediaIdentity(libraryEntry))) {
     add('identity', 'target_media_evidence_not_from_frozen_library_entry')
   }
-  if (!sameJson(evidence.collidedAliasKeys, expectedCollidedAliasKeys)) {
-    add('identity', 'target_evidence_collided_alias_keys_mismatch')
-  }
   const episode = Number(evidence.requestedEpisode)
   if (!Number.isFinite(episode) || episode < 1) {
     add('malformed', 'target_evidence_episode_invalid')
     return { kinds, issues }
   }
-  const mappings = evidence.aniZipMapping == null ? null : evidence.aniZipMapping
+  const rawMappings = evidence.aniZipMapping == null ? null : evidence.aniZipMapping
+  // Keyed as AniList numbers the entry, as the builders key them (`aniListKeyedMappings`); the receipt and hash read the
+  // mapping as fetched.
+  const mappings = aniListKeyedMappings(media, rawMappings)
+  const expectedAliasOwners = aliasOwnersFor(media.id, rawSearchTitlesFromEvidence(media, mappings), aliasOwnership)
+  if (!sameJson(evidence.aliasOwners, expectedAliasOwners)) {
+    add('identity', 'target_evidence_alias_owners_mismatch')
+  }
   const parentMappings = evidence.parentAniZipMapping == null ? null : evidence.parentAniZipMapping
-  if ((mappings != null && (typeof mappings !== 'object' || Array.isArray(mappings))) ||
+  if ((rawMappings != null && (typeof rawMappings !== 'object' || Array.isArray(rawMappings))) ||
       (parentMappings != null && (typeof parentMappings !== 'object' || Array.isArray(parentMappings)))) {
     add('malformed', 'ani_zip_evidence_malformed')
     return { kinds, issues }
   }
-  for (const issue of aniZipTargetMappingFetchIssues(evidence.aniZipMappingFetch, mappings, media.id)) {
+  for (const issue of aniZipTargetMappingFetchIssues(evidence.aniZipMappingFetch, rawMappings, media.id)) {
     add('malformed', issue)
   }
   if (!Object.prototype.hasOwnProperty.call(evidence, 'parentAniZipMappingFetch')) {
@@ -4284,7 +4270,7 @@ function replayTargetEvidence (target, libraryEntry = null, {
     const expected = {
       anilistId: Number(media.id),
       idMal: Number.isSafeInteger(media.idMal) && media.idMal > 0 ? media.idMal : null,
-      collidedAliasKeys: expectedCollidedAliasKeys.slice(),
+      aliasOwners: expectedAliasOwners,
       displayTitle: String(media.title?.romaji || media.title?.english || media.id),
       title: String(media.title?.romaji || '') || null,
       english: String(media.title?.english || '') || null,
@@ -4301,7 +4287,7 @@ function replayTargetEvidence (target, libraryEntry = null, {
       nextEpisode: episode,
       latestAired: media.episodes || episode,
       progress: media.progress || 0,
-      mappedEpisode: ownEpisodeRenumbering(mappedEpisodeFromMappings(mappings, episode), episode, media),
+      mappedEpisode: ownMappedEpisode(mappings, episode, media),
       absoluteEpisode,
       absoluteEpisodePrior: episode > 1 ? ownEpisodeRenumbering(absoluteFromMappings(mappings, episode - 1), episode - 1, media) : null,
       tvSlotEpisode: resolveTvSlotEpisodeForTarget({
@@ -4313,6 +4299,7 @@ function replayTargetEvidence (target, libraryEntry = null, {
       extrasParentSeasonHint,
       anidbAid: nullableFiniteNumber(mappings?.mappings?.anidb_id),
       anidbEid: nullableFiniteNumber(mappingEpisode(mappings, episode)?.anidbEid ?? mappingEpisode(mappings, episode)?.anidb_eid),
+      ...(({ episodeAirDate, followingAirDate, startAirDate, mappedSeason, sceneNumbering, episodeTitles, weeklyRelease }) => ({ episodeAirDate, followingAirDate, startAirDate, mappedSeason, sceneNumbering, episodeTitles, weeklyRelease }))(targetCalendarFacts(media, mappings, episode)),
       duration: nullablePositiveNumber(media.duration),
       airing: expectedAiring,
       airingEvaluatedAt: runtimeAiringAt,
@@ -4328,7 +4315,7 @@ function replayTargetEvidence (target, libraryEntry = null, {
       resolution: '1080',
       nativeTitles: nativeTitlesFor(media, mappings),
       relatedTitles: relatedTitleSnapshotFromEvidence(media),
-      mappingSha256: mappings ? sha256(JSON.stringify(mappings)) : null,
+      mappingSha256: rawMappings ? sha256(JSON.stringify(rawMappings)) : null,
       parentMappingSha256: parentMappings ? sha256(JSON.stringify(parentMappings)) : null
     }
     expected.allowedEpisodes = allowedSearchEpisodes(expected)
@@ -4358,7 +4345,7 @@ function replayTargetEvidence (target, libraryEntry = null, {
     const sameArray = (field) => Array.isArray(target?.[field]) && sameJson(target[field], expected[field])
     const sameString = (field) => String(target?.[field] || '') === String(expected[field] || '')
     const sameBoolean = (field) => Boolean(target?.[field]) === Boolean(expected[field])
-    const identityFields = ['collidedAliasKeys', 'rawSearchTitles', 'titles', 'mappingTitles', 'searchPriority', 'searchQueries', 'nativeTitles', 'relatedTitles']
+    const identityFields = ['aliasOwners', 'rawSearchTitles', 'titles', 'mappingTitles', 'searchPriority', 'searchQueries', 'nativeTitles', 'relatedTitles']
     for (const field of identityFields) if (!sameArray(field)) add('identity', `target_${field}_mismatch`)
     for (const field of ['anilistId', 'episodes', 'nextEpisode', 'latestAired', 'progress', 'year', 'duration', 'behind', 'airingEvaluatedAt', 'rankingNow', 'evaluationYear', 'airedAt']) {
       if (!sameNumber(field)) add('identity', `target_${field}_mismatch`)
@@ -4380,6 +4367,13 @@ function replayTargetEvidence (target, libraryEntry = null, {
       if (!sameNumber(field)) add('episode', `target_${field}_mismatch`)
     }
     if (!sameArray('allowedEpisodes')) add('episode', 'target_allowedEpisodes_mismatch')
+    // The calendar facts the verifier checks a publication date against (audit-target-v21;
+    // v22: `followingAirDate`, and the scene numbering of a key TVDB files as a special or as the
+    // second half of a merged episode; v23: `episodeAirDate` moved by a stream's lead; v25: the
+    // episode titles around the key; v28: the TVDB season of the mapped key; v35: the weekly release's numbers and window).
+    for (const field of ['episodeAirDate', 'followingAirDate', 'startAirDate', 'mappedSeason', 'sceneNumbering', 'episodeTitles', 'weeklyRelease']) {
+      if (!sameJson(target?.[field] ?? null, expected[field] ?? null)) add('episode', `target_${field}_mismatch`)
+    }
     for (const field of ['episodeNumbering', 'episodeOffset', 'partHint']) {
       if (target?.[field] != null) add('episode', `target_${field}_unexpected`)
     }
@@ -5409,12 +5403,12 @@ for (const entry of reportEntries) {
   const deliveryHealth = await sourceDeliveryHealth(sourceHealthReplay.sourceHealth, row.productionSelection,
     { torrentPayload: udpTorrentPayload(args.dir, row.productionSelection?.selectedFileVerification) })
   const degradedDelivery = !sourceHealthReplay.issues.length && !sourceFailureDeclared &&
-    ['all_content_verified_selection_v5', 'all_content_verified_selection_v6', 'all_content_verified_selection_v7', 'all_content_verified_selection_v8', 'all_content_verified_selection_v9', 'all_content_verified_selection_v10'].includes(row.benchmarkPolicy?.profileVersion) &&
+    ['all_content_verified_selection_v5', 'all_content_verified_selection_v6', 'all_content_verified_selection_v7', 'all_content_verified_selection_v8', 'all_content_verified_selection_v9', 'all_content_verified_selection_v10', 'all_content_verified_selection_v11'].includes(row.benchmarkPolicy?.profileVersion) &&
     deliveryHealth.verdict === 'optional_source_degraded' && sameJson(row.productionSelection?.sourceDeliveryHealth, deliveryHealth)
   // v5 inspects available candidates even when discovery is incomplete. Unsuccessful
   // attempts remain deferred, but must pass the same independent replay as a delivery.
   const deferredDelivery = !sourceHealthReplay.issues.length && sourceFailureDeclared &&
-    sourceHealthReplay.verdict === 'unproven' && ['all_content_verified_selection_v5', 'all_content_verified_selection_v6', 'all_content_verified_selection_v7', 'all_content_verified_selection_v8', 'all_content_verified_selection_v9', 'all_content_verified_selection_v10'].includes(row.benchmarkPolicy?.profileVersion) &&
+    sourceHealthReplay.verdict === 'unproven' && ['all_content_verified_selection_v5', 'all_content_verified_selection_v6', 'all_content_verified_selection_v7', 'all_content_verified_selection_v8', 'all_content_verified_selection_v9', 'all_content_verified_selection_v10', 'all_content_verified_selection_v11'].includes(row.benchmarkPolicy?.profileVersion) &&
     row.productionSelection?.ok === false && isRecord(row.productionSelection?.deliverySelection) &&
     deliveryHealth.verdict === 'unproven' && sameJson(row.productionSelection.sourceDeliveryHealth, deliveryHealth)
   // Deletion safety (v9): nyaa could not confirm the chosen torrent, so production delivered
@@ -5502,7 +5496,7 @@ for (const entry of reportEntries) {
     shortTitleYearsSource: args.requireCurrentSource
       ? currentSourceProvenance.manifest?.sources?.shortTitleYears || null
       : null,
-    expectedCollidedAliasKeys: collidedAliasesById.get(id) || []
+    aliasOwnership
   }) : null
   if (!target) summary.integrity.missingTargetSnapshotIds.push(id)
   else if (Number(target.anilistId) !== id || Number(target.nextEpisode) !== Number(row.episode)) {

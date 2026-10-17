@@ -22,6 +22,7 @@ import { createNyaaExistenceChecker } from './nyaaExistence.js'
 import { deliveryWalkFailureReason } from './reasons.js'
 import { hydrateSeeders } from './hydrateSeeders.js'
 import { aliveRank } from './rankCandidates.js'
+import { groupListing } from './benchmarkVerifier.js'
 import { settings as appSettings } from '@/modules/settings.js'
 import Debug from 'debug'
 
@@ -509,6 +510,8 @@ async function processTargetBody (target, settings, opts, stats) {
   // The whole pool the pick ranked: NZB rows are never attempted by the verified walk, but an
   // in-band one keeps the oversized tier shut (bandSurvivesOutsideWalk).
   let deliveryPool = pass.items || cascade.items || []
+  // The search listing the pick saw: a group's own rows say how it numbers the work (`groupListing`).
+  const listingTitles = deliveryPool.map((row) => row?.title)
   let walkInitial = result
   // An NZB is a Usenet post of a nyaa torrent's files, so it passes the same deletion check
   // on the listing it was posted from. A deleted one is refused with its whole listing and
@@ -567,10 +570,12 @@ async function processTargetBody (target, settings, opts, stats) {
       ledger: deliveryLedger,
       confirmExists,
       inspectCandidate: async (item, pick) => {
-        const hydrated = item.seeders == null ? await hydrateSeeders(item) : item
+        let hydrated = item.seeders == null ? await hydrateSeeders(item) : item
         if (hydrated.seeders != null && aliveRank(hydrated) === 0) {
           return { fetchReason: 'no_seeders', verification: { verdict: 'unavailable' }, seederScrape: hydrated.seederScrape }
         }
+        const listing = groupListing(hydrated.title, listingTitles)
+        if (listing.length) hydrated = { ...hydrated, groupListing: listing }
         const inspection = await TORRENT.inspectSeasonalCandidate({
           item: hydrated,
           target: activeTarget,

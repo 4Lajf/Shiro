@@ -76,12 +76,14 @@ for (const [name, root, filenames, indexes, overrides = {}] of [
     { titles: ['Example Chronicle Season 2'], rawSearchTitles: ['Example Chronicle Season 2'], seasonHint: 2, nextEpisode: 1, absoluteEpisode: 25 }],
   ['next season continuous episode 25', 'Example Chronicle S02', ['Example Chronicle S01E01.mkv', 'Example Chronicle - 25.mkv'], [1],
     { titles: ['Example Chronicle Season 2'], rawSearchTitles: ['Example Chronicle Season 2'], seasonHint: 2, nextEpisode: 1, absoluteEpisode: 25 }],
+  // A split cour's own count (12) ends before its continuous numbers; one counting as far (24) leaves `S01E13`
+  // to its own key 13 as well (round 11: unproven_scene_numbering).
   ['split cour episode one maps to 13', 'Example Chronicle S01', ['Example Chronicle S01E01.mkv', 'Example Chronicle S01E13.mkv'], [1],
-    { titles: ['Example Chronicle Part 2'], rawSearchTitles: ['Example Chronicle Part 2'], nextEpisode: 1, partHint: 2, mappedEpisode: 13, absoluteEpisode: 13 }],
+    { titles: ['Example Chronicle Part 2'], rawSearchTitles: ['Example Chronicle Part 2'], nextEpisode: 1, partHint: 2, mappedEpisode: 13, absoluteEpisode: 13, episodes: 12 }],
   ['split cour own part restarts at one', 'Example Chronicle Part 2 S01', ['Example Chronicle Part 2 S01E01.mkv', 'Example Chronicle Part 2 S01E02.mkv'], [0],
-    { titles: ['Example Chronicle Part 2'], rawSearchTitles: ['Example Chronicle Part 2'], nextEpisode: 1, partHint: 2, mappedEpisode: 13, absoluteEpisode: 13 }],
+    { titles: ['Example Chronicle Part 2'], rawSearchTitles: ['Example Chronicle Part 2'], nextEpisode: 1, partHint: 2, mappedEpisode: 13, absoluteEpisode: 13, episodes: 12 }],
   ['split cour continuous later episode', 'Example Chronicle S01', ['Example Chronicle S01E07.mkv', 'Example Chronicle S01E19.mkv'], [1],
-    { titles: ['Example Chronicle Part 2'], rawSearchTitles: ['Example Chronicle Part 2'], partHint: 2, mappedEpisode: 19, absoluteEpisode: 19 }]
+    { titles: ['Example Chronicle Part 2'], rawSearchTitles: ['Example Chronicle Part 2'], partHint: 2, mappedEpisode: 19, absoluteEpisode: 19, episodes: 12 }]
 ]) {
   const wanted = { ...target, ...overrides }
   const candidate = { title: root, infoHash: hash, isPack: true }
@@ -108,8 +110,12 @@ for (const [name, release, overrides, expected] of [
     { relatedTitles: [{ id: 2, titles: ['Example Chronicle Dual Audio'] }] }, false],
   ['known bilingual alias list', '[Group] Example Chronicle S01 (Example Chronicle | 例物語)',
     { nativeTitles: ['例物語'] }, true],
-  ['unknown bilingual title remains unproven', '[Group] Example Chronicle S01 (Example Chronicle | 別物語)',
-    { nativeTitles: ['例物語'] }, false]
+  // Bracketed text names another work only when a known work answers to it.
+  ['unknown bilingual title is not another work', '[Group] Example Chronicle S01 (Example Chronicle | 別物語)',
+    { nativeTitles: ['例物語'] }, true],
+  ['unknown bracketed title is not another work', '[Group] Example Chronicle S01 (Example Chronicle | Another Story)', {}, true],
+  ['related work owning the bracketed title remains material', '[Group] Example Chronicle S01 (Example Chronicle | Another Story)',
+    { relatedTitles: [{ id: 2, titles: ['Another Story'] }] }, false]
 ]) {
   const wanted = { ...target, ...overrides }
   const candidate = { title: release, infoHash: hash, isPack: true }
@@ -119,7 +125,8 @@ for (const [name, release, overrides, expected] of [
 }
 for (const [name, rootGroup, fileGroup, relatedTitles, expected] of [
   ['trailing group agrees with immutable root and filename', 'Group', 'Group', [], true],
-  ['unbound trailing group remains unproven', 'Other', 'Group', [], false],
+  // A release group's tag is not identity: root and file disagreeing on it prove nothing.
+  ['disagreeing trailing groups are not identity', 'Other', 'Group', [], true],
   ['trailing known sibling remains identity', 'Tomorrow', 'Tomorrow', [{ id: 2, titles: ['Example Chronicle Tomorrow'] }], false]
 ]) {
   const wanted = { ...target, relatedTitles }
@@ -142,7 +149,10 @@ for (const [name, rootGroup, fileGroup, relatedTitles, expected] of [
   const proof = (input = manifest, catalog = reference, override = {}) => verifyBenchmarkTorrentManifest(candidate,
     { ...wanted, ...override }, input, { selectedFileIndexes: [0], catalogReference: catalog })
   check('catalog-bound own part resolves missing listing season', true, proof().verdict === 'verified')
-  check('own part without catalog binding remains unproven', false, proof(manifest, null).verdict === 'verified')
+  // The exact own title states its part; the prequel's name states part 1.
+  check('own part title proves itself without catalog binding', true, proof(manifest, null).verdict === 'verified')
+  check('prequel name cannot borrow the own part', false, proof({ ...manifest,
+    files: [{ path: `${ownTitle}/[Group] Example Chronicle: The Final Season - 01.mkv`, length: 500000000 }] }, null).verdict === 'verified')
   check('own part cannot borrow wrong catalog work', false, proof(manifest,
     { ...reference, json: JSON.stringify({ info_hash: hash, anidb_aid: 99 }) }).verdict === 'verified')
   for (const file of [`${ownTitle}/[Group] ${ownTitle} - 02.mkv`, 'Example Chronicle - 01.mkv',
@@ -158,8 +168,11 @@ for (const [name, rootGroup, fileGroup, relatedTitles, expected] of [
   const wanted = { ...target, nextEpisode: 1, episodes: 62, year: 1999, anidbAid: 42,
     relatedTitles: [{ id: 2, relationType: 'ALTERNATIVE', format: 'TV', year: 2011, episodes: 148,
       titles: ['Example Chronicle (2011)'] }] }
-  const proof = (year = '', fileYear = year, catalog = null, relation = wanted.relatedTitles) => {
-    const root = `Example Chronicle ${year} - 01~148 [1080p]`.trim()
+  // Review round 1: the packs number through this entry's own 62 episodes. A `01~148` pack is
+  // the remake's packaging and stays unproven whatever year or catalog binding it carries
+  // (`unproven_pack_beyond_own_count`, asserted below).
+  const proof = (year = '', fileYear = year, catalog = null, relation = wanted.relatedTitles, last = 62) => {
+    const root = `Example Chronicle ${year} - 01~${last} [1080p]`.trim()
     const candidate = { title: root, infoHash: hash, isPack: true }
     const manifest = { name: root, infoHash: hash,
       files: [{ path: `${root}/Example Chronicle ${fileYear} - 01.mkv`, length: 500000000 }] }
@@ -181,6 +194,12 @@ for (const [name, rootGroup, fileGroup, relatedTitles, expected] of [
     proof('(1999)', '(1999)', null, [{ ...wanted.relatedTitles[0], year: 1999, titles: ['Example Chronicle (1999)'] }]).verdict === 'verified')
   check('long multi-season collection is not a remake collision', true,
     proof('', '', null, [{ ...wanted.relatedTitles[0], relationType: 'SEQUEL', titles: ['Example Chronicle Season 2'] }]).verdict === 'verified')
+  for (const [label, args] of [['target year', ['(1999)']], ['native binding', ['', '', reference(42)]],
+    ['sequel collection', ['', '', null, [{ ...wanted.relatedTitles[0], relationType: 'SEQUEL', titles: ['Example Chronicle Season 2'] }]]]]) {
+    const pack = proof(...[0, 1, 2, 3].map((index) => args[index] ?? [undefined, undefined, null, wanted.relatedTitles][index]), 148)
+    check(`a 148-episode pack for a 62-episode entry stays unproven (${label})`, true,
+      pack.verdict !== 'verified' && pack.uncertainties.some((token) => token.endsWith('pack_beyond_own_count')))
+  }
   const candidate = { title: 'Example Chronicle - 01~148 [1080p]', infoHash: hash, isPack: true }
   const manifest = { name: candidate.title, infoHash: hash,
     files: [{ path: `${candidate.title}/Example Chronicle - 01.mkv`, length: 500000000 }] }

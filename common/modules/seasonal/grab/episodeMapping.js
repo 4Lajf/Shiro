@@ -35,10 +35,65 @@ import { isVideoFilePath } from '../../anime/videoFiles.js'
  */
 export function absoluteFromMappings (mappings, seasonEpisode) {
   const ep = Number(seasonEpisode)
-  if (!Number.isFinite(ep) || ep < 1) return null
+  if (!Number.isFinite(ep) || ep < 1 || driftedNumber(mappings, ep, absoluteNumberOf)) return null
   const row = mappings?.episodes?.[ep] ?? mappings?.episodes?.[String(ep)]
-  const abs = Number(row?.absoluteEpisodeNumber)
-  return Number.isFinite(abs) && abs > 0 ? abs : null
+  return continuousAbsolute(row, Object.keys(mappings?.episodes || {}).filter((key) => /^\d+$/.test(key)).length)
+}
+
+/**
+ * A row's absolute as groups count it. TVDB's first season numbers the run from its start, so an absolute running ahead of
+ * it there by less than the entry's run (`run` keys) counts a special TVDB keeps out of the season (a prologue `00`, a recap
+ * between the parts: `Tales of Zestiria the X - 15` is S01E15, absolute 16), and reads one number as two of the entry's
+ * keys. No group's continuous number counts that special: the season's own number is the continuous one. (A whole earlier
+ * series counted on, `D.Gray-man Hallow` at 104, names no other key.)
+ */
+function continuousAbsolute (row, run) {
+  const absolute = absoluteNumberOf(row)
+  const season = Number(row?.episodeNumber) > 0 && Number(row?.seasonNumber) === 1 ? Number(row.episodeNumber) : null
+  return absolute != null && season != null && absolute > season && absolute - season < run ? season : absolute
+}
+
+const absoluteNumberOf = (row) => Number(row?.absoluteEpisodeNumber) > 0 ? Number(row.absoluteEpisodeNumber) : null
+const tvdbSlotOf = (row) => Number(row?.episodeNumber) > 0 ? [row?.seasonNumber, Number(row.episodeNumber)] : null
+
+/**
+ * Whether ani.zip's number for regular key `episode` (`read`: an absolute, or a TVDB season and episode) has left AniList's
+ * count: it is one ani.zip gives an earlier key too (TVDB lumping two of AniList's episodes into one: a double premiere, a Netflix
+ * part filed as one episode, two weekly episodes under one number), or it no longer keeps step with the first key numbered in
+ * its season (`Nagatoro 2nd Attack`: keys 1 and 2 at absolute 13, so key 3's 14 is one behind; `Metal Fight Beyblade 4D`: a
+ * number skipped before key 15). Such a number names no key and is no evidence.
+ */
+function driftedNumber (mappings, episode, read) {
+  const rows = mappings?.episodes
+  if (!rows || typeof rows !== 'object') return false
+  const at = (key) => [].concat(read(rows[key]) ?? [])
+  const own = at(episode)
+  if (!own.length) return false
+  const group = own.length > 1 ? String(own[0]) : ''
+  const keys = Object.keys(rows).filter((key) => /^\d+$/.test(key) && at(key).length && (own.length > 1 ? String(at(key)[0]) : '') === group).map(Number)
+  const first = Math.min(...keys)
+  // Of the keys sharing a number, the lowest keeps it while it keeps step (the merged premiere's first half, the
+  // finale before a merged recap); only the later sharers lose it.
+  if (keys.some((key) => key < episode && at(key).at(-1) === own.at(-1))) return true
+  // Where most keys share their number (broadcast slots each holding two or more of AniList's episodes: `NEET
+  // Kunoichi`), a slot's lowest key keeps step with the slots before it, not with the keys; a lone merged pair
+  // (a double premiere: streams keep AniList's numbers) leaves every later key's number one behind.
+  const steps = broadcastSlots(keys.sort((a, b) => a - b).map((key) => at(key).at(-1)))
+    ? new Set(keys.filter((key) => key < episode).map((key) => at(key).at(-1))).size
+    : episode - first
+  return own.at(-1) - at(first).at(-1) !== steps
+}
+
+/**
+ * Whether numbers in key order count broadcast slots each holding two or more keys: most keys share their number, in two
+ * or more slots, each slot the one after the last (`1, 1, 2, 2, 3, 3`). Numbers running backwards or skipping (`1, 2, 3,
+ * 4, 2, 2`, `1, 2, 2, 2, 5`) are no such count.
+ * @param {number[]} numbers
+ */
+function broadcastSlots (numbers) {
+  const sharing = numbers.filter((n, i) => numbers.some((m, j) => i !== j && m === n))
+  return sharing.length * 2 >= numbers.length && new Set(sharing).size >= 2 &&
+    numbers.every((n, i) => !i || n - numbers[i - 1] === 0 || n - numbers[i - 1] === 1)
 }
 
 /**
@@ -64,10 +119,15 @@ export function resolveSeasonHint (media, mappings, episode) {
     declaredSeasonFromMediaTitle(english) ||
     null
   if (declared) return declared
-  const fromTitle =
-    stripSeasonWords(romaji).season ||
-    stripSeasonWords(english).season ||
-    null
+  // A title's closing roman numeral is a season only in capitals and within one of TVDB's season for the key:
+  // `To Be Hero X` (TVDB's season 1), `Jashin-chan Dropkick X` (3), `Voltes V` and `Raise wa Tanin ga Ii` carry a name.
+  const titleSeason = (title) => {
+    const season = stripSeasonWords(title).season
+    const roman = /\s(II|III|IV|V|VI|VII|VIII|IX|X)(?=\s*$|\s*[-–~[(])(?![-–]\p{L})/iu.exec(title)
+    if (!season || !roman || stripSeasonWords(title.replace(roman[0], ' ')).season) return season
+    return roman[1] === roman[1].toUpperCase() && !(fromMap && season - fromMap > 1) ? season : null
+  }
+  const fromTitle = titleSeason(romaji) || titleSeason(english) || null
   if (fromTitle && fromTitle > 1 && (!fromMap || fromMap < fromTitle) && !titleNumeralIsShowName(media?.id)) {
     return fromTitle
   }
@@ -304,17 +364,23 @@ export function resolveAbsoluteEpisodeForTarget (opts = {}) {
     // Multi-ep OVA/ONA: ani.zip franchise absolutes (3x3 Eyes Seima Densetsu → 5)
     // are not season-relative and poison the installment / wrong_episode gates.
     // Nothing downstream may guess in their place either — the point is that this
-    // entry's numbering is unknown, not that it is something else.
+    // entry's numbering is unknown, not that it is something else (a number TVDB merges included).
+    const stated = absoluteNumberOf(mappings?.episodes?.[episode] ?? mappings?.episodes?.[String(episode)])
     if (
-      fromMap != null &&
+      stated != null &&
       Number.isFinite(epCount) &&
       epCount > 1 &&
-      fromMap > epCount &&
+      stated > epCount &&
       (fmt === 'OVA' || fmt === 'ONA' || fmt === 'SPECIAL')
     ) {
       return null
     }
     if (fromMap != null) return fromMap
+    // A number ani.zip lets drift (`absoluteFromMappings`) gives way to the chain count only where its list skips no
+    // number: where it does, TVDB numbers segments (`New Panty & Stocking`: key 11 at 50, the next at 53), and a chain
+    // count would read a segment's number as a key.
+    const absolutes = Object.entries(mappings?.episodes || {}).filter(([key]) => /^\d+$/.test(key)).map(([, row]) => absoluteNumberOf(row))
+    if (stated != null && absolutes.some((n, i) => i > 0 && n != null && absolutes[i - 1] != null && n - absolutes[i - 1] > 1)) return null
     // Continuous numbering uses preceding episode counts, never the current season's
     // length. Season/cour 3+ requires the complete chain: S2's length alone would point
     // S3E01 back into an earlier season. Explicit mapping data above takes precedence.
@@ -622,8 +688,17 @@ export function prequelContinuousPackMapping (target, paths, opts = {}) {
 export function mappedEpisodeFromMappings (mappings, seasonEpisode) {
   const ep = Number(seasonEpisode)
   if (!Number.isFinite(ep) || ep < 1) return null
-  const row = mappings?.episodes?.[ep] ?? mappings?.episodes?.[String(ep)]
+  const at = (key) => mappings?.episodes?.[key] ?? mappings?.episodes?.[String(key)]
+  const row = at(ep)
+  const next = at(ep + 1)
   const mapped = Number(row?.episodeNumber)
+  if (driftedNumber(mappings, ep, tvdbSlotOf)) return null
+  // A key TVDB splits into several episodes (`Pucca` key 13 = S01E37-E39, the next key at E40, no special
+  // between) has no one TVDB number: its first names one segment, never the key.
+  const season = Number(row?.seasonNumber)
+  if (season >= 1 && Number(next?.seasonNumber) === season && Number(next?.episodeNumber) > mapped + 1 &&
+    !Object.entries(mappings.episodes).some(([key, value]) => !/^\d+$/.test(key) && Number(value?.seasonNumber) === season &&
+      Number(value?.episodeNumber) > mapped && Number(value?.episodeNumber) < Number(next.episodeNumber))) return null
   return Number.isFinite(mapped) && mapped > 0 ? mapped : null
 }
 
@@ -636,8 +711,9 @@ export function mappedEpisodeFromMappings (mappings, seasonEpisode) {
  * the rest of the run. A drifted number inside this entry's own count names a *different*
  * episode of this very entry: taking it as evidence delivers episode N when N+1 was asked.
  * Only a number past the entry's own count (continuous numbering from earlier parts) cannot
- * mean anything else, and not even that on a first part with a serial sequel, where numbers
- * past its end continue into the sequel. Films and one-episode entries keep theirs: there
+ * mean anything else, and only on a later part: a first part (no serial prequel, and no later
+ * season its title declares after a prequel extra: `Show season 2` whose only prequel is the OVA
+ * between the seasons) has no earlier part to number on from. Films and one-episode entries keep theirs: there
  * the number is an installment index, not an episode.
  *
  * @param {number | null | undefined} number
@@ -653,8 +729,502 @@ export function ownEpisodeRenumbering (number, episode, media) {
   if (!(n > (own > 0 ? own : Number(episode)))) return null
   const edges = media?.relations?.edges || []
   const serial = (edge) => ['TV', 'TV_SHORT', 'ONA'].includes(String(edge?.node?.format || '').toUpperCase())
-  const firstPart = !edges.some((edge) => edge?.relationType === 'PREQUEL' && serial(edge))
-  return firstPart && edges.some((edge) => edge?.relationType === 'SEQUEL' && serial(edge)) ? null : n
+  // A first part has no earlier part to number on from: a number past its own count is TVDB
+  // counting the franchise's specials into its absolute list (`Ai Tenchi Muyo! - 51-55` read
+  // as episodes 41-45), or, beside a serial sequel, the sequel's numbering.
+  const prequels = edges.filter((edge) => edge?.relationType === 'PREQUEL')
+  const laterSeason = prequels.length > 0 && [media?.title?.romaji, media?.title?.english]
+    .some((title) => (declaredSeasonFromMediaTitle(title || '') || stripSeasonWords(title || '').season) > 1)
+  return prequels.some(serial) || laterSeason ? n : null
+}
+
+const DAY_MS = 86400000
+const JST_OFFSET_MS = 9 * 3600000
+
+/**
+ * When an ani.zip episode row first aired, as an ISO instant, or null. A row carries TVDB's
+ * date (`airDate`, with `airDateUtc`) and AniDB's (`airdate`); they disagree whenever one files
+ * a later channel, or the TV broadcast after the stream premiered (`Nozomanu Fushi no
+ * Boukensha`: AniDB 2024-01-05, the stream; TVDB 2024-01-08). A calendar date is a Japanese
+ * date: it starts at midnight JST, the evening before in UTC. The earliest of them all is
+ * taken, so no source's later channel makes an episode look later than it first aired.
+ *
+ * @param {any} row
+ * @returns {string | null}
+ */
+export function episodeRowAirDate (row) {
+  const out = []
+  const exact = Date.parse(String(row?.airDateUtc || ''))
+  if (Number.isFinite(exact)) out.push(exact)
+  for (const value of [row?.airDate, row?.airdate]) {
+    const date = /^(\d{4})-(\d{2})-(\d{2})$/.exec(String(value || '').trim())
+    if (date) out.push(Date.UTC(Number(date[1]), Number(date[2]) - 1, Number(date[3])) - JST_OFFSET_MS)
+  }
+  return out.length ? new Date(Math.min(...out)).toISOString() : null
+}
+
+/**
+ * When an AniList entry premiered (its `startDate`, a Japanese date, at midnight JST), as an
+ * ISO instant, or null unless year, month and day are all known.
+ *
+ * @param {{ startDate?: { year?: number | null, month?: number | null, day?: number | null } | null }} media
+ * @returns {string | null}
+ */
+export function mediaStartAirDate (media) {
+  const { year, month, day } = media?.startDate || {}
+  if (!(Number(year) > 1900 && Number(month) >= 1 && Number(day) >= 1)) return null
+  return new Date(Date.UTC(Number(year), Number(month) - 1, Number(day)) - JST_OFFSET_MS).toISOString()
+}
+
+/**
+ * TVDB's (scene) numbering of `episode` when it runs behind AniList's because AniList counts an
+ * episode TVDB files as a special (a prologue `Episode 0`, an intermission): ani.zip then maps
+ * AniList episode k to `S01E(k-1)` (`Tales of Zestiria the X`, `High School DxD HERO`, `Fate/stay
+ * night: Unlimited Blade Works`), and a group numbering by TVDB calls AniList's episode 12 `- 11`
+ * and its episode 13 `- 12`. The prologue itself is TVDB's special, and TVDB's `- 01` is
+ * AniList's episode 2.
+ *
+ * Two shifts count. `special`: a regular key up to this one (this one included) TVDB files as a
+ * special (season 0); TVDB's season syntax then numbers by TVDB. `merge`: TVDB numbers broadcast
+ * slots, most keys sharing one TVDB episode with another (every half-episode pair of `NEET
+ * Kunoichi`, a week of daily shorts); there the streams may split a slot as AniList does or
+ * number the slots as TVDB does, so neither reading of a number proves the episode by itself,
+ * this key's own TVDB number included. A lone merged pair (a double premiere TVDB lumps
+ * together) is no shift, nor is a TVDB season split (keys 13-24 as `S02E01-12`).
+ *
+ * `beyond`: AniList counts one episode past the mapping's last regular key (an `Episode 0` it
+ * numbers among the regular ones: `Mushoku Tensei II` counts 13 where AniDB and TVDB count 12),
+ * so its last number is no episode of TVDB's own and may be the sequel's first under TVDB's
+ * season-continuous count (`S02E13`).
+ *
+ * `counted`: TVDB numbers one of AniDB's specials among the regular episodes at this key's AniList
+ * number; `sameNumberAirDate` is that special's air date.
+ *
+ * @param {any} mappings ani.zip mappings
+ * @param {number} episode the AniList (ani.zip key) episode
+ * @returns {{ season: number, episode: number, sameNumberKey: number | null, sameNumberSeason: number | null, sameNumberAirDate: string | null, shift: 'special' | 'merge' | 'beyond' | 'counted' | 'drift' } | null}
+ *   `season` / `episode`: the TVDB numbering of this key (season 0 for a key TVDB files as a
+ *   special; for `beyond`, the number after the last key's); `sameNumberKey`: the later regular
+ *   key TVDB numbers as this key's AniList number (`- 12` read by TVDB), with its TVDB season and
+ *   its air date.
+ */
+export function sceneNumberingFromMappings (mappings, episode) {
+  const rows = mappings?.episodes
+  const k = Number(episode)
+  if (!rows || typeof rows !== 'object' || !Number.isInteger(k) || k < 1) return null
+  const row = rows[k] ?? rows[String(k)]
+  const regular = Object.entries(rows).filter(([key]) => /^\d+$/.test(key))
+    .map(([key, value]) => ({ key: Number(key), season: Number(value?.seasonNumber), episode: Number(value?.episodeNumber), row: value }))
+  const numbered = regular.filter((r) => Number.isInteger(r.season) && r.season >= 1 && Number.isInteger(r.episode) && r.episode >= 1)
+  // A key TVDB numbers ahead of AniList within its season (segment numbering, `Robot Girls Z` keys at E1/E4/E7; a key TVDB
+  // splits into several, `Pucca` key 26 at E76) whose slot `mappedEpisodeFromMappings` drops has no TVDB number a release
+  // states for it, and its own AniList number is another key's segment: `drift`. So in a season TVDB numbers on from an
+  // earlier entry (`Spider Riders` sequel keys from E27): its own number is that entry's. Not a key TVDB runs behind in a
+  // season of its own (a double premiere lumped into one slot: streams keep AniList's numbers).
+  // Only where TVDB's numbers run forwards with the keys: numbers running backwards are no numbering at all (below).
+  const inSeason = numbered.filter((r) => r.season === Number(row?.seasonNumber)).sort((a, b) => a.key - b.key)
+  const first = inSeason.every((r, i) => !i || r.episode >= inSeason[i - 1].episode) && inSeason[0]
+  // Not where specials TVDB files in the season between them account for the lead (extras beside their episodes).
+  const between = first ? Object.entries(rows).filter(([key, value]) => !/^\d+$/.test(key) && Number(value?.seasonNumber) === first.season &&
+    Number(value?.episodeNumber) > first.episode && Number(value?.episodeNumber) < Number(row.episodeNumber)).length : 0
+  if (first && (Number(row.episodeNumber) - first.episode - between > k - first.key || first.episode > first.key) && mappedEpisodeFromMappings(mappings, k) == null) {
+    return { season: Number(row.seasonNumber), episode: Number(row.episodeNumber), sameNumberKey: null, sameNumberSeason: null, sameNumberAirDate: null, shift: 'drift' }
+  }
+  // TVDB numbers that run backwards within a season, or keys sharing a number that later keys jump past
+  // (`1, 2, 2, 4, 3`, keys 10-12 all at E1), are no numbering at all: they say nothing of a release's. Not where
+  // TVDB's slots, an unbroken run, each bundle three or more of AniList's episodes (a week of daily shorts,
+  // `Onipan!`: 60 keys in weekly slots 1-12, whatever order ani.zip lists them in): releases number those slots.
+  const numbers = new Map()
+  for (const r of numbered) numbers.set(r.season, (numbers.get(r.season) || new Set()).add(r.episode))
+  const bundles = [...numbers.values()].every((set) => Math.max(...set) - Math.min(...set) + 1 === set.size) &&
+    regular.length >= 3 * [...numbers.values()].reduce((sum, set) => sum + set.size, 0)
+  const bySeason = new Map()
+  for (const r of bundles ? [] : [...numbered].sort((a, b) => a.key - b.key)) {
+    const last = bySeason.get(r.season)
+    if (last && (r.episode < last.episode || (r.episode > last.episode + 1 && last.shared))) return null
+    bySeason.set(r.season, { episode: r.episode, shared: !!last && last.episode === r.episode })
+  }
+  if (!row) {
+    const last = numbered.reduce((max, r) => (!max || r.key > max.key ? r : max), null)
+    if (!last || last.key !== k - 1 || regular.some((r) => r.key >= k)) return null
+    return { season: last.season, episode: last.episode + 1, sameNumberKey: null, sameNumberSeason: null, sameNumberAirDate: null, shift: 'beyond' }
+  }
+  const season = Number(row?.seasonNumber)
+  const number = Number(row?.episodeNumber)
+  if (!Number.isInteger(season) || season < 0 || !Number.isInteger(number) || number < 1) return null
+  // A special (an AniDB `S#` key) TVDB counts among this season's regular episodes at this key's
+  // AniList number (`Outlaw Star`: S2 is TVDB's S01E23, key 23 its S01E25): a group numbering by
+  // TVDB names that special `- 23`. Only where TVDB runs ahead of AniList by exactly the specials it
+  // counts before this key (not extras TVDB files beside the episodes they came with).
+  const specials = Object.entries(rows).filter(([key, value]) => !/^\d+$/.test(key) && Number(value?.seasonNumber) === season)
+  const counted = season >= 1 && number > k && specials.filter(([, value]) => Number(value?.episodeNumber) < number).length === number - k &&
+    specials.find(([, value]) => Number(value?.episodeNumber) === k)
+  if (counted) {
+    return { season, episode: number, sameNumberKey: null, sameNumberSeason: season, sameNumberAirDate: episodeRowAirDate(counted[1]), shift: 'counted' }
+  }
+  // TVDB counting broadcast slots that each hold several of AniList's episodes (half-episode
+  // pairs aired together, a week of daily shorts: `NEET Kunoichi`, `Onipan!`): most keys share
+  // their TVDB number with another, and a release numbered by the slot names a later key by any
+  // number. A lone merged pair (a double premiere TVDB lumps into one: `Tensei Shitara Ken Deshita`,
+  // `Ao no Hako`) is a filing choice the streams do not follow; their numbers stay AniList's.
+  const shared = numbered.filter((r) => numbered.some((o) => o.key !== r.key && o.season === r.season && o.episode === r.episode))
+  const groups = new Set(shared.map((r) => `${r.season}|${r.episode}`))
+  const slots = groups.size >= 2 && shared.length * 2 >= numbered.length
+  // A regular season's number at the key is AniList's own; past it, a continuing count (a later
+  // part), not a shift. A special's number is never a regular episode's (`S00E01` beside `S01E01`).
+  if (season >= 1 && number >= k && !slots) return null
+  const upTo = regular.filter((r) => r.key <= k)
+  const special = upTo.some((r) => r.season === 0)
+  const merge = !special && slots
+  if (!special && !merge) return null
+  const later = regular.filter((r) => r.key > k && Number.isInteger(r.season) && r.season >= 1).sort((a, b) => a.key - b.key)
+  // The TVDB season a later key would carry this key's number in: this key's own, or for a key
+  // TVDB files as a special, the season its regular episodes resume in.
+  const laterSeason = season >= 1 ? season : later[0]?.season
+  // A key of the same broadcast (aired the same day: the other half of this key's slot) is this
+  // key's slot, not a later one.
+  const aired = Date.parse(episodeRowAirDate(row) || '')
+  const sameBroadcast = (r) => Number.isFinite(aired) && Math.abs(Date.parse(episodeRowAirDate(r.row) || '') - aired) <= DAY_MS
+  // Where AniList counts the prologue TVDB files as a special, every later key carries the number before it, aired
+  // with it or not (`Saenai Heroine no Sodatekata`'s double finale).
+  const prologue = prologueNumberedZero(mappings, null)
+  const same = later.find((r) => r.season === laterSeason && r.episode === k && (prologue || !sameBroadcast(r)))
+  // A key TVDB files as a special, or one TVDB numbers as AniList does (the first half of a
+  // slot), matters only where a later key carries its number.
+  if ((season === 0 || number >= k) && !same) return null
+  return {
+    season,
+    episode: number,
+    sameNumberKey: same ? same.key : null,
+    sameNumberSeason: same ? same.season : null,
+    sameNumberAirDate: same ? episodeRowAirDate(same.row) : null,
+    shift: special ? 'special' : 'merge'
+  }
+}
+
+/**
+ * The calendar facts a target carries for `episode` of `media`: when that episode aired
+ * (ani.zip, moved earlier by a stream's lead over the broadcast: see below), when the episode after it aired (`followingAirDate`), when the entry premiered
+ * (AniList), the TVDB season ani.zip files the episode under (`mappedSeason`, the season of
+ * `mappedEpisode`), and its TVDB numbering when that runs behind AniList's
+ * (`sceneNumberingFromMappings`), and the episode titles around it (`episodeTitleKeys`). A release
+ * published clearly before the episode aired cannot be it; one published before the entry
+ * premiered cannot be the entry.
+ *
+ * @param {any} media
+ * @param {any} mappings
+ * @param {number} episode
+ * @returns {{ episodeAirDate: string | null, followingAirDate: string | null, startAirDate: string | null, mappedSeason: number | null, sceneNumbering: ReturnType<typeof sceneNumberingFromMappings>, episodeTitles: ReturnType<typeof episodeTitleKeys>, weeklyRelease: ReturnType<typeof weeklyReleaseFacts> }}
+ */
+export function targetCalendarFacts (media, mappings, episode) {
+  const at = (key) => mappings?.episodes?.[key] ?? mappings?.episodes?.[String(key)]
+  const row = at(episode)
+  const next = Number.isInteger(Number(episode)) ? at(Number(episode) + 1) : null
+  const startAirDate = mediaStartAirDate(media)
+  const aired = row ? episodeRowAirDate(row) : null
+  // A stream running a broadcast week ahead of the channel ani.zip dates (AniList's premiere
+  // days before key 1's ani.zip date: `Jantama Pong` streamed from 2 April, TVDB and AniDB date
+  // its first episode 8 April) runs ahead by as much on every episode: the episode aired that
+  // much earlier than its row says. A lead beyond a week is a pre-premiere screening of the first
+  // episodes, not the stream's schedule, and moves nothing.
+  const first = at(1) ? Date.parse(episodeRowAirDate(at(1)) || '') : NaN
+  const lead = Number.isFinite(first) && startAirDate ? first - Date.parse(startAirDate) : 0
+  const episodeAirDate = aired && lead > AIRDATE_MARGIN_MS && lead <= STREAM_LEAD_MAX_MS
+    ? new Date(Date.parse(aired) - lead).toISOString()
+    : aired
+  return {
+    episodeAirDate,
+    followingAirDate: next ? episodeRowAirDate(next) : null,
+    startAirDate,
+    mappedSeason: Number(row?.seasonNumber) > 0 ? Number(row.seasonNumber) : null,
+    sceneNumbering: sceneNumberingFromMappings(mappings, episode),
+    episodeTitles: episodeTitleKeys(mappings, episode),
+    weeklyRelease: weeklyReleaseFacts(mappings, episode)
+  }
+}
+
+/**
+ * What a weekly release of key `k` may state and until when it goes out (`weeklyAiringDoubt`): the
+ * numbers no other regular key carries by any count (its key, ani.zip's absolute, TVDB's), and the end of its
+ * window, a week after the key aired and before the next key did (an hour before a broadcast instant, a day before a
+ * date). Null without an air date, or where TVDB and AniDB date the key or the next one more than a day and a half
+ * apart (a schedule the sources do not agree on places no release).
+ *
+ * @param {any} mappings
+ * @param {number} k
+ * @returns {{ numbers: number[], until: string, later?: number[], earlier?: number[] } | null}
+ */
+export function weeklyReleaseFacts (mappings, k) {
+  const rows = mappings?.episodes || {}
+  const regular = Object.keys(rows).filter((key) => /^\d+$/.test(key)).map((key) => ({ key: Number(key), row: rows[key] }))
+  const own = regular.find((r) => r.key === Number(k))
+  const next = regular.find((r) => r.key === Number(k) + 1)
+  const aired = Date.parse(episodeRowAirDate(own?.row) || '')
+  const agree = (row) => !row?.airDate || !row?.airdate || Math.abs(Date.parse(row.airDate) - Date.parse(row.airdate)) <= 1.5 * DAY_MS
+  if (!own || !Number.isFinite(aired) || !agree(own.row) || !agree(next?.row)) return null
+  // A key's counts: ani.zip's absolute as groups count it (`continuousAbsolute`) and TVDB's number, the key's own in a
+  // regular season (`Moriarty - 15`, S01E15 for Part 2's key 4; `Show S2 - 23` for the second cour's key 11).
+  const counts = (row, regularOnly = false) => [continuousAbsolute(row, regular.length),
+    !regularOnly || Number(row?.seasonNumber) >= 1 ? Number(row?.episodeNumber) : null].filter((n) => n > 0)
+  const holders = (n) => regular.filter((r) => r.key !== own.key && (r.key === n || counts(r.row).includes(n)))
+  const numbers = [own.key, ...counts(own.row, true)].filter((n, i, all) => n > 0 && all.indexOf(n) === i && !holders(n).length)
+  // A count of the key's that only later keys carry too (`Show - 23`, the second season's key 10 after 13, and its own key 23; the
+  // key itself, TVDB's number of a later key in a later season): within the week, before any of them aired, it is still the key's.
+  const later = [own.key, ...counts(own.row, true)].filter((n, i, all) => all.indexOf(n) === i && holders(n).length && holders(n).every((r) => r.key > own.key))
+  // The key's own number that only earlier keys count to as well, each aired over a month before it (`Oshi no Ko 2nd Season - 12`:
+  // key 12, and key 1 counted on from the first season's 11): within its week it is the key's, the earlier one's window long closed.
+  const earlier = holders(own.key).length && holders(own.key).every((r) => r.key < own.key && Date.parse(episodeRowAirDate(r.row) || '') <= aired - 30 * DAY_MS)
+  const following = Date.parse(episodeRowAirDate(next?.row) || '') - (next?.row?.airDateUtc ? 3600000 : DAY_MS)
+  return { numbers, until: new Date(Math.min(aired + 7 * DAY_MS, Number.isFinite(following) ? following : Infinity)).toISOString(), ...(later.length ? { later } : {}),
+    ...(earlier ? { earlier: [own.key] } : {}) }
+}
+
+/**
+ * The ani.zip special AniList counts as its episode 1, or null: a prologue AniDB files as a special aired before key 1,
+ * on the day the entry premiered (`Saenai Heroine no Sodatekata`: S1 aired 9 January, AniList's start, a week before
+ * key 1), while AniList counts every regular key one past it. AniList counts one more episode than ani.zip has regular
+ * keys: its declared count, or while it airs, its schedule (AniList's episode e airing the day ani.zip's key e-1 does).
+ * Where the schedule, reaching AniList's last episode, numbers a key as ani.zip does, AniList counts no prologue.
+ *
+ * The prologue aired, by TVDB's date or AniDB's, within a day of AniList's premiere, or in the week before it where
+ * TVDB files it before episode 1 (`Kimi ni Todoke 2nd Season`'s recap), and no later than key 1 by the same source's
+ * date (AniDB dates both of `Kamitsubaki-shi Kensetsuchuu.`'s by a pre-premiere screening, TVDB by the broadcast). Of
+ * several, the one closest to the premiere. Not one under half key 1's runtime (`Warau Salesman`'s 4-minute pilot beside
+ * 10-minute episodes), unless AniList's schedule shows the keys one ahead.
+ *
+ * @param {any} media AniList media (`format`, `episodes`, `startDate`, `nextAiringEpisode`, `airingSchedule`)
+ * @param {any} mappings ani.zip mappings
+ * @returns {string | null} the special's key (`S1`)
+ */
+export function zeroPrologueKey (media, mappings) {
+  const rows = mappings?.episodes
+  if (!rows || typeof rows !== 'object' || !SERIAL_FORMATS.has(String(media?.format || '').toUpperCase())) return null
+  const keys = Object.keys(rows).filter((key) => /^\d+$/.test(key)).map(Number).sort((a, b) => a - b)
+  if (!keys.length || keys.at(-1) !== keys.length) return null
+  const day = (row) => Date.parse(episodeRowAirDate(row) || '')
+  const start = Date.parse(mediaStartAirDate(media) || '')
+  if (!Number.isFinite(day(rows[1])) || !Number.isFinite(start)) return null
+  // AniList's schedule against ani.zip's dates: which key airs the day AniList's episode e does.
+  const nodes = [media?.nextAiringEpisode, ...(media?.airingSchedule?.nodes || [])]
+    .filter((node) => Number(node?.episode) >= 2 && Number(node?.airingAt) > 0)
+  const airsWith = (node, key) => !!rows[key] && Math.abs(day(rows[key]) - Number(node.airingAt) * 1000) <= 1.5 * DAY_MS
+  // A schedule stopping short of AniList's count (`ChäoS;Child`: 13 counted, 12 scheduled) leaves the uncounted one's place
+  // open: it vetoes nothing.
+  const whole = !(Number(media?.episodes) > 0) || nodes.some((node) => Number(node.episode) >= Number(media.episodes))
+  if (whole && nodes.some((node) => airsWith(node, node.episode) && !airsWith(node, node.episode - 1))) return null
+  const ahead = nodes.some((node) => airsWith(node, node.episode - 1) && !airsWith(node, node.episode))
+  if (!(Number(media?.episodes) === keys.length + 1 || (!(Number(media?.episodes) > 0) && ahead))) return null
+  // Each source's date of a row (TVDB's `airDate`, AniDB's `airdate`), and the distance from the premiere of a special's
+  // date no later than key 1's by the same source.
+  const dated = (row, field) => Date.parse(episodeRowAirDate({ [field]: row?.[field] }) || '')
+  const lead = (row) => Math.min(...['airDate', 'airdate'].map((field) => {
+    const aired = dated(row, field)
+    const first = Number.isFinite(dated(rows[1], field)) ? dated(rows[1], field) : day(rows[1])
+    if (!(aired <= first)) return Infinity
+    return Math.abs(aired - start) <= DAY_MS || (Number(row?.airedBeforeEpisodeNumber) === 1 && aired >= start - 8 * DAY_MS && aired <= start)
+      ? Math.abs(aired - start) : Infinity
+  }))
+  // A special under half a regular episode's runtime (a 4-minute pilot beside 10-minute episodes) is no episode AniList
+  // counts in the run, unless its schedule shows the keys one ahead.
+  const minutes = (row) => Number(row?.runtime ?? row?.length)
+  const short = (row) => minutes(row) > 0 && minutes(rows[1]) > 0 && minutes(row) * 2 < minutes(rows[1]) && !ahead
+  const prologues = Object.entries(rows).filter(([key, row]) => /^S\d+$/i.test(key) && lead(row) < Infinity && !short(row))
+    .sort((a, b) => lead(a[1]) - lead(b[1]))
+  return prologues[0]?.[0] ?? null
+}
+
+/**
+ * ani.zip mappings keyed as AniList numbers the entry: where AniList counts a prologue special as its episode 1
+ * (`zeroPrologueKey`), that special becomes key 1 (filed as TVDB files it, a special) and every regular key moves one
+ * up, so each AniList episode reads its own ani.zip row (AniDB eid, air date, titles, TVDB number). The entry then has
+ * the shape of one whose first key AniDB already counts as the prologue (`Fate/stay night: Unlimited Blade Works`):
+ * groups numbering the prologue `00` call AniList's episode N `- N-1` (`prologueNumberedZero`). Other mappings are
+ * returned as they are.
+ *
+ * @param {any} media
+ * @param {any} mappings
+ */
+export function aniListKeyedMappings (media, mappings) {
+  const prologue = zeroPrologueKey(media, mappings)
+  if (!prologue) return mappings
+  /** @type {Record<string, any>} */
+  const episodes = {}
+  for (const [key, row] of Object.entries(mappings.episodes)) {
+    if (key !== prologue) episodes[/^\d+$/.test(key) ? String(Number(key) + 1) : key] = row
+  }
+  // The prologue is TVDB's special: its own special number where TVDB gives one, else the first.
+  const row = mappings.episodes[prologue]
+  episodes['1'] = { ...row, seasonNumber: 0, episodeNumber: Number(row?.seasonNumber) === 0 && Number(row?.episodeNumber) >= 1 ? Number(row.episodeNumber) : 1 }
+  return { ...mappings, episodes, episodeCount: Object.keys(episodes).filter((key) => /^\d+$/.test(key)).length, specialCount: Math.max(0, Number(mappings.specialCount) - 1) || 0 }
+}
+
+/**
+ * Whether AniList's first episode is a prologue TVDB files as a special and AniList counts, every later key's TVDB
+ * number running one behind its own in a single season (`Fate/stay night: Unlimited Blade Works`: key 1 `Episode 00:
+ * Prologue` is TVDB's special, key 2 its `S01E01`): groups number that prologue `00`, so their `- 11` is AniList's 12.
+ *
+ * @param {any} mappings ani.zip mappings, keyed as AniList numbers the entry (`aniListKeyedMappings`)
+ * @param {any} media
+ */
+export function prologueNumberedZero (mappings, media) {
+  const rows = mappings?.episodes
+  if (!rows || Number(rows[1]?.seasonNumber) !== 0) return false
+  const keys = Object.keys(rows).filter((key) => /^\d+$/.test(key)).map(Number)
+  const season = Number(rows[2]?.seasonNumber)
+  const own = Number(media?.episodes)
+  return keys.length >= 2 && Math.max(...keys) === keys.length && season >= 1 && (!(own > 0) || own === keys.length) &&
+    keys.every((key) => key === 1 || (Number(rows[key]?.seasonNumber) === season && Number(rows[key]?.episodeNumber) === key - 1))
+}
+
+/** How many regular keys either side of the target's an episode-title check reads. */
+const EPISODE_TITLE_WINDOW = 26
+// A placeholder title (`Episode S37`, `Special 72`, `OVA 2`) names nothing but a number.
+const PLACEHOLDER_TITLE = /^(?:episode|special|sp|ova|oad|ona|recap|part|vol(?:ume)?)\s*[a-z]?\d+$/i
+
+/**
+ * The ani.zip episode titles (English and romanised, each ` / ` segment of a multi-story episode
+ * on its own) folded to letters and digits: `own`, those of `episode`; `other`, the distinctive
+ * ones (two words or more, ten characters or more, no placeholder, spelled by one key only, none
+ * holding an own title or held by one) of the regular keys within a broadcast half-year of it
+ * and of every special. A release spelling one of those beside its number numbers by another
+ * count than AniList's (`[OZC] Gundam E37 'Char and Sayla'`, key 38's title), or null.
+ *
+ * `split` says how the entry's keys divide what groups may number as one: `segments` for a long run
+ * (a hundred keys or more) whose keys nearly all hold two or more ` / ` stories (a group may number each
+ * story), `parts` when most keys are `Part 1:` / `Part 2:` halves of one episode (a group may number
+ * the whole episodes).
+ *
+ * `inserted`: the places (`10.4`) of the specials AniDB files between regular episodes (`at`), and of those first
+ * released after the last regular episode aired (`disc`).
+ *
+ * @param {any} mappings ani.zip mappings
+ * @param {number} episode
+ * @returns {{ own: string[], other: string[], split?: 'segments' | 'parts', extras?: number[], inserted?: { at: number[], disc: number[] } } | null}
+ */
+export function episodeTitleKeys (mappings, episode) {
+  const rows = mappings?.episodes
+  const k = Number(episode)
+  if (!rows || typeof rows !== 'object' || !Number.isInteger(k)) return null
+  const segments = (row) => [row?.title?.en, row?.title?.['x-jat']].flatMap((title) => String(title || '').split(/\s+\/\s+/))
+    .map((title) => title.trim()).filter(Boolean)
+  const own = [...new Set(segments(rows[k] ?? rows[String(k)]).map(foldAlnum).filter(Boolean))]
+  const keys = new Map()
+  for (const [key, row] of Object.entries(rows)) {
+    for (const title of segments(row)) {
+      const folded = foldAlnum(title)
+      if (folded.length < 10 || (title.match(/\p{L}+/gu) || []).length < 2 || PLACEHOLDER_TITLE.test(title)) continue
+      keys.set(folded, keys.has(folded) && keys.get(folded) !== key ? null : key)
+    }
+  }
+  const other = [...keys].filter(([folded, key]) => key != null && key !== String(k) &&
+    (!/^\d+$/.test(key) || Math.abs(Number(key) - k) <= EPISODE_TITLE_WINDOW) &&
+    !own.some((title) => title.includes(folded) || (title.length >= 6 && folded.includes(title)))).map(([folded]) => folded)
+  const regular = Object.entries(rows).filter(([key]) => /^\d+$/.test(key)).map(([, row]) => String(row?.title?.en || row?.title?.['x-jat'] || ''))
+  const share = (re) => regular.filter((title) => re.test(title)).length / (regular.length || 1)
+  const split = regular.length >= 100 && share(/\s\/\s/) >= 0.8 ? 'segments' : share(/^part\s*[12]\s*:/i) > 0.5 ? 'parts' : null
+  // The numbers AniDB's specials and other episodes of the entry carry (`S1`, `O1`): a group may number one so.
+  const extras = [...new Set(Object.keys(rows).map((key) => Number(/^[OS](\d{1,3})$/i.exec(key)?.[1])).filter((n) => n > 0))].sort((a, b) => a - b)
+  // Specials AniDB places between regular episodes (`Episode 10.4`): a pack counting them numbers past the entry's count.
+  // Those first released after the last regular key aired are disc episodes (`disc`), sitting among the regular ones on the
+  // discs, where a disc rip may number them in sequence.
+  const day = (row) => Date.parse(episodeRowAirDate(row) || '')
+  const last = Math.max(...Object.entries(rows).filter(([key]) => /^\d+$/.test(key)).map(([, row]) => day(row)).filter(Number.isFinite))
+  const places = Object.entries(rows).filter(([key]) => /^S\d+$/i.test(key))
+    .map(([, row]) => ({ at: Number(/\bEpisode\s+(\d{1,4}\.\d{1,2})\b/i.exec(String(row?.title?.en || ''))?.[1]), disc: day(row) > last + AIRDATE_MARGIN_MS }))
+    .filter(({ at }) => at > 0 && at % 1 !== 0).sort((a, b) => a.at - b.at)
+  const inserted = places.length ? { at: places.map(({ at }) => at), disc: places.filter(({ disc }) => disc).map(({ at }) => at) } : null
+  return own.length || other.length || split || extras.length || inserted
+    ? { own, other, ...(split ? { split } : {}), ...(extras.length ? { extras } : {}), ...(inserted ? { inserted } : {}) }
+    : null
+}
+
+/** The most a stream can run ahead of the broadcast ani.zip dates: a week and a day. */
+const STREAM_LEAD_MAX_MS = 8 * DAY_MS
+
+/** One day: the margin a publication date must clear before an air date it precedes counts. */
+export const AIRDATE_MARGIN_MS = DAY_MS
+
+/**
+ * The episode facts a target carries for `episode` of `media`: its season hint, absolute,
+ * season-mapped and prior absolute numbers. One derivation serves the AutoGrab queue and the
+ * modal search, so the two never resolve the same episode differently: the TVDB season goes
+ * through `resolveSeasonHint` (title seasons and a contradicting sequel outrank it) and every
+ * ani.zip renumbering through `ownEpisodeRenumbering`.
+ *
+ * @param {any} media
+ * @param {any} mappings ani.zip mappings, or null
+ * @param {number} episode
+ * @param {{ titles?: string[], priorPartEpisodes?: number | null, priorChainComplete?: boolean, seasonHint?: number | null }} [opts]
+ *   `seasonHint` is the fallback when this episode's own mapping yields none (the queue's
+ *   hint for the entry's first queued episode).
+ * @returns {{ seasonHint: number | null, absoluteEpisode: number | null, mappedEpisode: number | null, absoluteEpisodePrior: number | null, chainEpisodes: number | null } & ReturnType<typeof targetCalendarFacts>}
+ */
+export function targetEpisodeFacts (media, mappings, episode, opts = {}) {
+  const seasonHint = resolveSeasonHint(media, mappings, episode) ?? opts.seasonHint ?? null
+  const absoluteEpisode = ownEpisodeRenumbering(resolveAbsoluteEpisodeForTarget({
+    mappings,
+    episode,
+    titles: opts.titles || [],
+    format: media?.format,
+    episodes: media?.episodes,
+    priorPartEpisodes: opts.priorPartEpisodes ?? null,
+    priorChainComplete: !!opts.priorChainComplete,
+    // The same hint the target will carry, so the offset and the season gate that consumes
+    // it cannot disagree about which season this is.
+    seasonHint
+  }), episode, media)
+  const mappedEpisode = ownMappedEpisode(mappings, episode, media)
+  const absoluteEpisodePrior = episode > 1
+    ? ownEpisodeRenumbering(absoluteFromMappings(mappings, episode - 1), episode - 1, media)
+    : null
+  return { seasonHint, absoluteEpisode, mappedEpisode, absoluteEpisodePrior, chainEpisodes: chainEpisodesOf(opts), ...targetCalendarFacts(media, mappings, episode) }
+}
+
+/**
+ * AniList's serial chain count before an entry (`priorPartOffset`), where the walk reached the chain's start: the count a
+ * number running on through the franchise names a key by (`Show - 26`, the second season's key 2 after 24). Null otherwise.
+ * @param {{ priorPartEpisodes?: number | null, priorChainComplete?: boolean }} offset
+ * @returns {number | null}
+ */
+export const chainEpisodesOf = ({ priorPartEpisodes = null, priorChainComplete = false } = {}) =>
+  priorChainComplete && Number(priorPartEpisodes) > 0 ? Number(priorPartEpisodes) : null
+
+/**
+ * Whether a number the target's key carries by another count (ani.zip's absolute) reads, counted on through AniList's
+ * chain (`chainEpisodes`), as another of the target's keys: groups count either way (`High School DxD BorN - 28`: key 1's
+ * absolute, counting three specials, and the chain count of key 4 after 24 episodes; `[PM] AG - 283`: key 4's absolute,
+ * and key 7 after AniList's 276), so the number names neither key on its own. A count reaching no key of the entry
+ * (`Hanyou no Yashahime - 33` after a 217-episode chain) is no reading.
+ * @param {any} target
+ * @param {number} n
+ */
+export function chainReadsOtherKey (target, n) {
+  const chain = Number(target?.chainEpisodes)
+  const key = Number(n) - chain
+  return chain > 0 && key >= 1 && key !== Number(target?.nextEpisode) && !(Number(target?.episodes) > 0 && key > Number(target.episodes))
+}
+
+/**
+ * The TVDB number the target may carry for `episode` (`ownEpisodeRenumbering`), or, where TVDB's slots each hold
+ * two or more of AniList's episodes (`NEET Kunoichi`: keys 3 and 4 are `S01E02`), the slot's number for its lowest
+ * key: a release numbered by the slot (`- 02`) holds that key. A later key of the slot is left without one. Where
+ * AniList counts a prologue TVDB files as a special (`prologueNumberedZero`), TVDB's number one behind AniList's: the
+ * count of groups numbering that prologue `00`.
+ * @param {any} mappings
+ * @param {number} episode
+ * @param {any} media
+ * @returns {number | null}
+ */
+export function ownMappedEpisode (mappings, episode, media) {
+  const mapped = mappedEpisodeFromMappings(mappings, episode)
+  const own = ownEpisodeRenumbering(mapped, episode, media)
+  if (own != null || mapped == null) return own
+  if (mapped === Number(episode) - 1 && prologueNumberedZero(mappings, media)) return mapped
+  const rows = mappings?.episodes || {}
+  const season = Number(rows[episode]?.seasonNumber)
+  const inSeason = Object.entries(rows).filter(([key, value]) => /^\d+$/.test(key) && Number(value?.seasonNumber) === season &&
+    Number(value?.episodeNumber) > 0).map(([key, value]) => [Number(key), Number(value.episodeNumber)]).sort((a, b) => a[0] - b[0])
+  return season >= 1 && broadcastSlots(inSeason.map(([, n]) => n)) && inSeason.some(([key, n]) => key > episode && n === mapped) ? mapped : null
 }
 
 /**
@@ -675,6 +1245,16 @@ export function seasonHintFromMappings (mappings, episode) {
   const row1 = mappings?.episodes?.[1] ?? mappings?.episodes?.['1']
   const n1 = Number(row1?.seasonNumber)
   return Number.isFinite(n1) && n1 > 0 ? n1 : null
+}
+
+/**
+ * Whether the target's first key is a prologue TVDB files as a special before its S01E01 (scene season 0, shift
+ * `special`, TVDB's first regular episode AniList's key 2): the episode a group numbers `00`.
+ * @param {any} target
+ */
+export function prologueFirstKey (target) {
+  return Number(target?.nextEpisode) === 1 && target?.sceneNumbering?.shift === 'special' && Number(target.sceneNumbering.season) === 0 &&
+    Number(target.sceneNumbering.sameNumberKey) === 2
 }
 
 /**

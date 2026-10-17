@@ -155,6 +155,7 @@ export function parseAnimetoshoTorznab (xml) {
       infoHash,
       size: Number.isSafeInteger(sizeBytes) && sizeBytes > 0 ? String(sizeBytes) : '',
       host: 'animetosho',
+      animetoshoListed: true,
       ...(Number.isSafeInteger(fileCount) && fileCount > 0 ? { fileCount } : {}),
       discoveredVia: ANIMETOSHO_TORZNAB_PROVENANCE
     }

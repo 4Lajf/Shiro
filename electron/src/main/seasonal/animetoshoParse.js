@@ -166,10 +166,11 @@ export function mapAnimetoshoRow (row) {
     // AnimeTosho's seeder field is a stale cache (often years old). Treat as unmeasured
     // until the modal scrape button or AutoGrab hydrate fills a live tracker count.
     seeders: null,
+    // The ladder ranks a row; only the tracker's own badge (level 2) makes it `trusted`. A published
+    // mirror (level 3) is not that: Anime Tosho keeps mirroring torrents nyaa deleted, so an Anime Tosho
+    // row is trusted only through its listing (`listedTrust.js`: nyaa still has it, its files are safe).
     trustLevel: animetoshoTrustLevel(row),
-    // Kept as a boolean for every existing caller. Levels 2 and 3 are the ones that mean
-    // "somebody checked this", which is what the flag has always stood for.
-    trusted: animetoshoTrustLevel(row) >= 2,
+    trusted: row?.trusted === true,
     /** Listing page. Also the fallback source of mirrors when a row arrives without them. */
     toshoUrl: row.urls?.view
       ? String(row.urls.view)
@@ -210,6 +211,14 @@ export function mapAnimetoshoRow (row) {
     kind: 'torrent',
     nzbUrl: nzbUrl ? String(nzbUrl) : undefined,
     host: 'animetosho',
+    // Anime Tosho NEW lists this torrent: with nyaa's `exists` and a safe file list, that
+    // makes it trusted (listedTrust.js).
+    animetoshoListed: true,
+    // The torrent's file names, where the endpoint lists them (the exact-hash lookup does).
+    // A file without a name leaves the list unknown rather than shorter.
+    ...(Array.isArray(row.files) && row.files.length && row.files.every((f) => typeof f?.filename === 'string' && f.filename)
+      ? { fileNames: row.files.map((f) => f.filename) }
+      : {}),
     /**
      * Structured metadata, present only on `/json/v1/*`.
      *

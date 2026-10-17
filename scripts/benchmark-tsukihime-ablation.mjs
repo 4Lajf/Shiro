@@ -127,6 +127,8 @@ async function main () {
     const events = []
     globalThis.__tsukihimeAbCapture = event => events.push(event)
     let cascade, trace
+    // A picker-only diagnostic: an older snapshot replays as it is (label-replay policy in
+    // scripts/benchmark-stages.mjs replayTargetSnapshot).
     try {
       cascade = await diagnostic.cascadeSearch(clone(probe.targetSnapshot), probe.benchmarkPolicy.settings,
         { modal: false, serial: true, requestGapMs: 600, ledger: { isSeenHash: () => false, isClaimed: () => false } })

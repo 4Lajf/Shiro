@@ -2,6 +2,8 @@ import { pickAcceptableRelease } from './pick.js'
 import { seederAvailability } from './seederScrape.js'
 import { deliveryAttemptFamily } from './variety.js'
 import { NYAA_DELETED_REASON, NYAA_EXISTENCE_UNCONFIRMED_REASON, nyaaExistenceAttemptOutcome, nyaaExistenceIdentity } from './nyaaExistence.js'
+import { allowsUntrustedDownloads } from './filters.js'
+import { animetoshoListed, listingTrusted } from './listedTrust.js'
 
 // v7: the picker it drives may now take a release above the size ceiling when nothing in
 // band survives — the smallest live one, or one within 1.25x of it for a named health reason
@@ -17,10 +19,10 @@ import { NYAA_DELETED_REASON, NYAA_EXISTENCE_UNCONFIRMED_REASON, nyaaExistenceAt
 // whether (and why) the band was held, so an over_size_band ending gets accurate copy.
 // The oversized tier admits only rows the listing verifier calls `verified` for the target
 // (oversizeListingVerified in pick.js), proven from the catalog's literal titles
-// (rawSearchTitles, or a production target's oversizeIdentity), with the library's shared-alias
-// collision set (collidedAliasKeys, or oversizeIdentity's, derived the same way over the
-// user's list); every re-pick runs that
-// same gate. No delivery was
+// (rawSearchTitles, or a production target's oversizeIdentity), with the alias-ownership
+// ledger the target carries (aliasOwners: listAliasOwnershipIndex over the user's whole list
+// and its relation nodes, the definition the benchmark applies to its frozen library; the
+// ledgers are equal only when the list holds the library); every re-pick runs that same gate. No delivery was
 // recorded under v7 before the gate landed, so the version is unchanged.
 // v8: deletion safety. When the caller supplies `confirmExists`, every candidate whose identity
 // is a nyaa / sukebei torrent is checked against nyaa itself before it is inspected (see
@@ -32,7 +34,11 @@ import { NYAA_DELETED_REASON, NYAA_EXISTENCE_UNCONFIRMED_REASON, nyaaExistenceAt
 // candidate after an earlier files-verified, availability-unknown one ends the walk on that
 // earlier one (`continuationReason: 'existence_unconfirmed'`), as running out of candidates would.
 // A deleted listing leaves the pool in every form (its NZBs too), so it never holds the band.
-export const VERIFIED_SELECTION_VERSION = 'verified-selection-v8'
+// Where AutoGrab requires trust, a torrent its tracker does not mark trusted got past the gate
+// on its Anime Tosho listing alone (listedTrust.js): it is delivered only with nyaa's `exists`
+// receipt and a file list torrentSafety passes, else the attempt ends `not_trusted`. Every
+// walk recorded under v8 ran with untrusted downloads allowed, so the version is unchanged.
+export const VERIFIED_SELECTION_VERSION = 'verified-selection-v9'
 export const MAX_DELIVERY_ATTEMPTS = 7
 
 /**
@@ -130,6 +136,7 @@ export async function selectVerifiedRelease ({ items, target, settings, initialR
   // pool (no undeliverable rows), else it holds.
   const reference = fullPoolResult !== undefined ? fullPoolResult : initialResult
   let fullPoolFallbackLanguage = reference ? !!(reference.ok && reference.item?.fallbackLanguage) : null
+  const trustRequired = !!target && !!settings && !allowsUntrustedDownloads(target, settings)
   while (attempts.length < MAX_DELIVERY_ATTEMPTS) {
     if (!result) {
       const remaining = pool.filter(item => {
@@ -226,6 +233,14 @@ export async function selectVerifiedRelease ({ items, target, settings, initialR
         continue
       }
     }
+    // Admitted on its Anime Tosho listing alone: without nyaa's word that the listing exists
+    // (no checker, or no receipt) it is not trusted, and nothing about it is fetched.
+    const listedOnly = trustRequired && !result.item.trusted && animetoshoListed(result.item)
+    if (listedOnly && existence?.verdict !== 'exists') {
+      attempts.push({ result, inspection: null, decision: 'rejected', reason: 'not_trusted', availability: null, existence })
+      result = null
+      continue
+    }
     try {
       inspection = await inspectCandidate(result.item, result)
     } catch (error) {
@@ -239,16 +254,20 @@ export async function selectVerifiedRelease ({ items, target, settings, initialR
       inspection = { ...inspection, verification: { verdict: 'unavailable' }, fetchReason: 'invalid_seeder_scrape' }
     }
     const deadSwarm = availability.status === 'measured_zero'
-    const fileDecision = classifyDeliveryInspection(inspection)
+    const fileVerdict = classifyDeliveryInspection(inspection)
+    const untrustedFiles = listedOnly && fileVerdict === 'accepted' &&
+      !listingTrusted(result.item, existence, inspection.manifest.files.map((/** @type {any} */ file) => file?.path || file?.name || ''))
+    const fileDecision = untrustedFiles ? 'unproven' : fileVerdict
     const availabilityUnknown = ['unmeasured', 'measurement_missing', 'scrape_failed'].includes(availability.status)
     const pendingAvailability = fileDecision === 'accepted' && availabilityUnknown
     const decision = deadSwarm ? 'rejected'
       : pendingAvailability || availability.status === 'invalid_evidence' ? 'unproven' : fileDecision
     const attemptReason = deadSwarm ? 'dead_swarm' : pendingAvailability ? 'availability_unproven'
       : availability.status === 'invalid_evidence' ? 'availability_invalid'
-        : decision === 'accepted' ? 'verified_delivery'
-          : decision === 'rejected' ? (inspection?.verification?.torrentSafety?.verdict === 'rejected' ? 'unsafe_torrent' : 'contradicted_delivery')
-            : inspection?.verification?.verdict === 'unavailable' ? 'delivery_unavailable' : 'delivery_unproven'
+        : untrustedFiles ? 'not_trusted'
+          : decision === 'accepted' ? 'verified_delivery'
+            : decision === 'rejected' ? (inspection?.verification?.torrentSafety?.verdict === 'rejected' ? 'unsafe_torrent' : 'contradicted_delivery')
+              : inspection?.verification?.verdict === 'unavailable' ? 'delivery_unavailable' : 'delivery_unproven'
     attempts.push({ result, inspection, decision, reason: attemptReason, availability, ...(confirmExists ? { existence } : {}) })
     if (attemptHoldsSizeBand(result.pick?.sizeFallback, attemptReason)) {
       holdSizeBand = true

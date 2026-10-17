@@ -5,6 +5,7 @@ import { pathToFileURL, fileURLToPath } from 'node:url'
 import { createHash } from 'node:crypto'
 import { shouldDiagnoseSavedExclusions } from './tv-selection-replay-post-cap.mjs'
 import { deliveryTallyKey } from './replay-delivery-tally.mjs'
+import { corpusAliasOwnership, upgradeTargetSnapshot } from './target-snapshot-upgrade.mjs'
 
 export { deliveryTallyKey }
 
@@ -50,7 +51,8 @@ export function loadReplayRuntime (workspace) {
       const { selectVerifiedRelease } = await moduleAt('common/modules/seasonal/grab/verifiedSelection.js')
       const { nyaaExistenceApplies } = await moduleAt('common/modules/seasonal/grab/nyaaExistence.js')
       const { inspectCandidateManifest } = await moduleAt('common/modules/seasonal/grab/candidateInspection.js')
-      const { verifyBenchmarkCandidate } = await moduleAt('common/modules/seasonal/grab/benchmarkVerifier.js')
+      const { verifyBenchmarkCandidate, BENCHMARK_TARGET_BUILDER_VERSION, aliasOwnersFor, listAliasOwnershipIndex } = await moduleAt('common/modules/seasonal/grab/benchmarkVerifier.js')
+      const { allowedSearchEpisodes, ownEpisodeRenumbering, targetCalendarFacts, mappedEpisodeFromMappings, absoluteFromMappings, ownMappedEpisode, aniListKeyedMappings } = await moduleAt('common/modules/seasonal/grab/episodeMapping.js')
       const { validateSeederScrapeReceipt } = await moduleAt('common/modules/seasonal/grab/seederScrape.js')
       const { installRelationsSnapshotForReplay, resetRelationsCacheForTest } = await moduleAt('common/modules/seasonal/grab/relations.js')
       const { installCuratedSizeCacheSnapshotForReplay, resetCuratedSizeCacheForTest } = await moduleAt('common/modules/seasonal/grab/curatedSize.js')
@@ -61,6 +63,16 @@ export function loadReplayRuntime (workspace) {
         nyaaExistenceApplies,
         inspectCandidateManifest,
         verifyBenchmarkCandidate,
+        BENCHMARK_TARGET_BUILDER_VERSION,
+        aliasOwnersFor,
+        listAliasOwnershipIndex,
+        allowedSearchEpisodes,
+        ownEpisodeRenumbering,
+        targetCalendarFacts,
+        mappedEpisodeFromMappings,
+        absoluteFromMappings,
+        ownMappedEpisode,
+        aniListKeyedMappings,
         validateSeederScrapeReceipt,
         installRelationsSnapshotForReplay,
         resetRelationsCacheForTest,
@@ -112,8 +124,13 @@ export async function replayRoster (argv, options = {}) {
   const scopePolicySha256 = sha(fs.readFileSync(new URL('./tv-selection-replay-post-cap.mjs', import.meta.url)))
   const targetIdsSha256 = targetIdsBytes ? sha(targetIdsBytes) : null
   const allFormats = argv.includes('--all-formats')
+  // `--upgrade-target-snapshots`: replay a snapshot of an older target builder (audit-target-v13
+  // and later) upgraded offline to the current one (scripts/target-snapshot-upgrade.mjs), its
+  // rows tallied apart; without it such a snapshot is refused.
+  const upgradeSnapshots = argv.includes('--upgrade-target-snapshots')
   const runIdentity = { type: 'run', workspace, sourceManifestSha256, runnerSha256, scopePolicySha256,
-    rosterSha256: sha(rosterBytes), cohort: cohortArg, metadataIndexSha256, targetIdsSha256, allFormats }
+    rosterSha256: sha(rosterBytes), cohort: cohortArg, metadataIndexSha256, targetIdsSha256, allFormats,
+    ...(upgradeSnapshots ? { upgradeSnapshots } : {}) }
   const resume = argv.includes('--resume')
   let resumedRows = []
   fs.mkdirSync(path.dirname(output), { recursive: true })
@@ -134,6 +151,16 @@ export async function replayRoster (argv, options = {}) {
     nyaaExistenceApplies,
     inspectCandidateManifest,
     verifyBenchmarkCandidate,
+    BENCHMARK_TARGET_BUILDER_VERSION,
+    aliasOwnersFor,
+    listAliasOwnershipIndex,
+    allowedSearchEpisodes,
+    ownEpisodeRenumbering,
+    targetCalendarFacts,
+    mappedEpisodeFromMappings,
+    absoluteFromMappings,
+    ownMappedEpisode,
+    aniListKeyedMappings,
     validateSeederScrapeReceipt,
     installRelationsSnapshotForReplay,
     resetRelationsCacheForTest,
@@ -145,9 +172,11 @@ export async function replayRoster (argv, options = {}) {
   const started = Date.now()
   const counts = {}
   const cache = new Map()
+  const ledgers = new Map()
   const sharedMetadataCache = new Map()
   const count = key => { counts[key] = (counts[key] || 0) + 1 }
   for (const row of resumedRows) {
+    if (row.targetUpgradedFrom) count('target_snapshot_upgraded')
     if (row.skipped) count('skipped')
     else if (row.error) count(`error_${row.error}`)
     else {
@@ -174,7 +203,22 @@ export async function replayRoster (argv, options = {}) {
       if (sha(bytes) !== entry.sha256) throw new Error('probe_digest_mismatch')
       const probe = JSON.parse(bytes)
       if (entry.outcome === 'skipped') { row.skipped = true; count('skipped'); rows.push(row); fs.appendFileSync(journal, JSON.stringify(row) + '\n'); continue }
-      const target = structuredClone(probe.targetSnapshot)
+      // A snapshot from another target builder carries other evidence (`collidedAliasKeys`
+      // before `aliasOwners`, absolute numbers built without own-count renumbering); this
+      // verifier would read it as a target with no ownership facts. A workspace older than the
+      // constant replays the snapshots of its own era unchecked. This is a measurement replay;
+      // independent-label checks follow the label-replay policy in benchmark-stages.mjs. With
+      // `--upgrade-target-snapshots` an older snapshot is upgraded offline instead.
+      let target
+      if (BENCHMARK_TARGET_BUILDER_VERSION && probe.targetSnapshot?.builderVersion !== BENCHMARK_TARGET_BUILDER_VERSION) {
+        if (!upgradeSnapshots) throw new Error('target_snapshot_builder_version_mismatch')
+        const upgraded = upgradeTargetSnapshot(probe.targetSnapshot, { builderVersion: BENCHMARK_TARGET_BUILDER_VERSION,
+          aliasOwnership: corpusAliasOwnership(entry.sourceDirectory, listAliasOwnershipIndex, { readFileSync: fs.readFileSync, existsSync: fs.existsSync, join: path.join }, ledgers),
+          aliasOwnersFor, ownEpisodeRenumbering, allowedSearchEpisodes, targetCalendarFacts, mappedEpisodeFromMappings, absoluteFromMappings, ownMappedEpisode, aniListKeyedMappings })
+        target = upgraded.target
+        row.targetUpgradedFrom = upgraded.upgradedFrom
+        count('target_snapshot_upgraded')
+      } else target = structuredClone(probe.targetSnapshot)
       for (const mutation of probe.strictReplay.targetMutations || []) {
         const request = probe.strictReplay.transport.requests.find(row => row.id === mutation.sourceRequestId)
         if (mutation.field !== 'anidbAid' || request?.responseFacts?.anidbAid !== mutation.after) throw new Error('unbound_target_mutation')
@@ -306,7 +350,8 @@ export async function replayRoster (argv, options = {}) {
   const report = { diagnosticOnly: true, stage: `${allFormats ? 'All-format' : 'TV'} release selection, fixed saved exclusions and bounded delivery with retained manifests`,
     workspace, sourceManifestSha256, runnerSha256, scopePolicySha256,
     metadataIndexSha256, targetIdsSha256, cohort: cohortArg, rosterSha256: sha(rosterBytes), counts, elapsedMs: Date.now() - started,
-    methodology: 'Release coverage and saved-manifest delivery diagnostics, not certification or labeled accuracy. All raw validated saved tracker observations supplement only missing listing counts; no fresh liveness. Unknown remains unknown. All retained attempts listed, rejected attempts included. Fixed original exclusions diagnose saved terminal policies, including current capped failures with historically certified baselines. Huge size is diagnostic only. A newly selected hash without retained metadata remains unproven. The nyaa deletion check is a live-only gate: profiles before all_content_verified_selection_v9 recorded no existence receipts and replay without it, so their deliveries are tallied apart with an _ungated suffix (row.delivery.existenceGate not_recorded_live_only); v9+ runs replay their recorded receipts, and an unrecorded nyaa torrent replays as unconfirmed.', rows }
+    methodology: 'Release coverage and saved-manifest delivery diagnostics, not certification or labeled accuracy. All raw validated saved tracker observations supplement only missing listing counts; no fresh liveness. Unknown remains unknown. All retained attempts listed, rejected attempts included. Fixed original exclusions diagnose saved terminal policies, including current capped failures with historically certified baselines. Huge size is diagnostic only. A newly selected hash without retained metadata remains unproven. The nyaa deletion check is a live-only gate: profiles before all_content_verified_selection_v9 recorded no existence receipts and replay without it, so their deliveries are tallied apart with an _ungated suffix (row.delivery.existenceGate not_recorded_live_only); v9+ runs replay their recorded receipts, and an unrecorded nyaa torrent replays as unconfirmed.' +
+      (upgradeSnapshots ? ' Target snapshots of an older builder were upgraded offline to the current one (row.targetUpgradedFrom, counts.target_snapshot_upgraded): own-count renumbering re-applied from the frozen media evidence, alias-ownership rows rebuilt over the corpus library-all.json.' : ''), rows }
   fs.mkdirSync(path.dirname(output), { recursive: true })
   fs.writeFileSync(output, JSON.stringify(report, null, 2), { flag: 'wx' })
   log(JSON.stringify({ output, counts, elapsedMs: report.elapsedMs }))
