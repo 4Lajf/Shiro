@@ -1959,8 +1959,10 @@ async function resolveReleaseToTargetUncached (parsed, target, opts = {}) {
   // `Monogatari Series Second Season - 01` (TVDB's season 3): the season words are the spelled own name's.
   const seasonWordsAreName = Number.isFinite(releaseSeason) && releaseSeason !== want &&
     seasonWordsOnlyInOwnName(fileName || rawTitle, maskLiteralTargetTitles(String(fileName || rawTitle).replace(/_/g, ' '), target))
-  // `Fairy Tail S2 - 05` (TVDB's season 5): a season the target's own catalog names declare, with one of its keys (`catalogOwnSeason`).
-  const catalogSeason = Number.isFinite(releaseSeason) && releaseSeason !== want && catalogOwnSeason(target, releaseSeason, parseEpisodeField(parsed.episodeNumber).single)
+  // `Fairy Tail S2 - 05` (TVDB's season 5): a season the target's own catalog names declare, with one of its keys (`catalogOwnSeason`),
+  // where the target's own season is known (a name's `S3` beside a target of no known season names no key of it).
+  const catalogSeason = Number.isFinite(releaseSeason) && releaseSeason !== want && Number(target.seasonHint) > 0 &&
+    catalogOwnSeason(target, releaseSeason, parseEpisodeField(parsed.episodeNumber).single)
   if (opts.trace && Number.isFinite(releaseSeason) && releaseSeason > 0 && releaseSeason !== want) {
     opts.trace.season = {
       releaseSeason,
