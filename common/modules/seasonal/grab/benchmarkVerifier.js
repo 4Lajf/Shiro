@@ -20,7 +20,7 @@ import {
   stripSeasonWords
 } from './titleNormalize.js'
 import { AIRDATE_MARGIN_MS, allowedSearchEpisodes, chainReadsOtherKey, prequelContinuousPackMapping, prologueFirstKey } from './episodeMapping.js'
-import { canonicalTitle, claimKeys, closingSymbol, competingOwners, discSourced, sharedNameIndex, explicitTitleYears, latinProjection, mainTitle, titleOpenings, titleOpeningCuts, ownTitleSeasonOne, nativeKey, ownershipKey, ownershipReadings, premieredAfter, publishedWhileAiring, releaseTitlePrefix, statesOwnSeason, weeklyAiringDoubt, workOwnershipKeys, yearNamesOwnLine } from './aliasOwnership.js'
+import { canonicalTitle, claimKeys, closingSymbol, competingOwners, discSourced, sharedNameIndex, explicitTitleYears, latinProjection, mainTitle, titleOpenings, titleOpeningCuts, ownTitleSeasonOne, nativeKey, ownershipKey, ownershipReadings, premieredAfter, premiereWindow, publishedWhileAiring, releaseTitlePrefix, statesOwnSeason, weeklyAiringDoubt, workOwnershipKeys, yearNamesOwnLine } from './aliasOwnership.js'
 import { isVideoFilePath as isPlayableFilePath } from '../../anime/videoFiles.js'
 import { broadcastOrderEpisode, episodesFromFileName } from '../../anime/episodeFromName.js'
 import { maskLiteralTargetTitles } from '../../anime/titleOwnedTokens.js'
@@ -52,9 +52,9 @@ function bindNativeIdentity (originalTarget, resolvedTarget = originalTarget) {
   return target
 }
 
-export const BENCHMARK_VERIFIER_VERSION = 'strict-title-v64'
+export const BENCHMARK_VERIFIER_VERSION = 'strict-title-v65'
 /** Proof derived from the immutable `info` dictionary and its actual file list. */
-export const BENCHMARK_FILE_VERIFIER_VERSION = 'strict-file-v71'
+export const BENCHMARK_FILE_VERIFIER_VERSION = 'strict-file-v72'
 /**
  * The benchmark target builder (`buildTarget` in the probe, its replay in the report) whose
  * snapshots this verifier reads. A snapshot from another builder carries other evidence
@@ -162,6 +162,10 @@ function unownedWorkKind (line, target, extraNotes = false) {
   if (!extraNotes && phrase?.lone && !titledPhrase && [target?.nextEpisode, target?.mappedEpisode,
     target?.absoluteEpisode, target?.tvSlotEpisode].map(Number).includes(phrase.number)) {
     const marks = [...kinds, ...masked.matchAll(LONE_EXTRA_NOUN)].filter((m) => m.index >= phrase.start && m.index < phrase.end)
+    // Opening the phrase where ani.zip titles the key otherwise (`- 12 - Special Announcement`), the word names the cut: a title
+    // of the key's holding the word (`- 07 - Special Training`) is its own.
+    const opening = marks.find((m) => m.index === phrase.start)
+    if (opening && ownTitles.length && !ownTitles.some((title) => title.includes(foldAlnum(opening[0])))) return 'alone'
     const last = marks.sort((a, b) => a.index - b.index).at(-1)
     if (last && (ownTitles.length || !(phrase.words.length === 1 && STORY_PART.test(last[0]))) &&
       words(masked.slice(last.index + last[0].length, phrase.end)).every((word) => copyWord(word) || EXTRA_NAME_TAIL.test(word))) return 'alone'
@@ -235,7 +239,7 @@ function phraseNamesTitle (phrase, title) {
 
 // Nouns for a cut beside an episode that only a lone phrase after its number names (`- 05 - Uncut Scene`, `Episode 5 Summary`):
 // in a longer phrase or a bracket they title episodes as often (`(Rush to the Scene)`, `Fire.Force.S03E04.Scene.04`).
-const LONE_EXTRA_NOUN = /\b(?:scenes?(?![\s.]*\d)|clips?|theat(?:er|re)s?|summary|highlights?|greetings?|sneak[\s-]+peeks?|amvs?|commercials?|talk[\s-]+shows?|op|ed|cm|pv|tokuten)\b/gi
+const LONE_EXTRA_NOUN = /\b(?:scenes?(?![\s.]*\d)|clips?|theat(?:er|re)s?|summary|highlights?|greetings?|announcements?|sneak[\s-]+peeks?|amvs?|commercials?|talk[\s-]+shows?|op|ed|cm|pv|tokuten)\b/gi
 /** Whether words set off after an episode's name (a twin's tail: `Making`, `Uncut Scene`, `Clean ED`) name a kind of cut or work. */
 export function wordsNameExtraKind (text) {
   const words = String(text || '')
@@ -2416,10 +2420,38 @@ function groupCountsOnChain (line, episode, target, listing) {
   const chain = Number(target?.chainEpisodes)
   const own = Number(target?.episodes)
   const absoluteOffset = Number(target?.absoluteEpisode) - Number(target?.nextEpisode)
-  if (!(chain > 0) || !(own > 0)) return false
+  // ani.zip's absolute must read the key apart for the group's run to be the evidence; without one the chain count stands alone.
+  if (!(chain > 0) || !(own > 0) || !(Number(target?.absoluteEpisode) > 0)) return false
   const numbers = groupRunNumbers(line, episode, listing).filter((n) => n > 0 && n !== episode)
   const key = (k) => k >= 1 && k <= own
-  return numbers.some((n) => key(n - chain) && !key(n - absoluteOffset)) && !numbers.some((n) => n - chain < 1)
+  // The run starts where the chain does (`chain + 1`, key 1's reading): a run of later numbers alone may be another work's.
+  return [episode, ...numbers].includes(chain + 1) && numbers.some((n) => key(n - chain) && !key(n - absoluteOffset)) &&
+    !numbers.some((n) => n - chain < 1)
+}
+
+/**
+ * Whether AniList's chain count numbered on to the key (`chainEpisodes + key`, the reading `chainCounted` and `groupChain` settle)
+ * may count something else, unless the release went out while the key aired (`publishedWhileAiring`):
+ * - a later sequel had premiered by the publication date (a serial one: its own run continues a sub-franchise's numbering,
+ *   `Durarara!! X2 - 29` for the third part's key 5; `anySequel`: any format, a film's parts numbered on as well), or, with no
+ *   date, a later serial sequel's run reaches the number (the target's count plus its own; one of unknown length may);
+ * - ani.zip numbers the key's neighbour by an absolute that does not run on to the number (production dropped the key's own as
+ *   inconsistent): ani.zip counts the chain another way.
+ */
+function chainCountDoubt (target, episode, published, line, anySequel = false) {
+  if (publishedWhileAiring(target, published, line)) return false
+  const prior = Number(target?.absoluteEpisodePrior)
+  if (!(Number(target?.absoluteEpisode) > 0) && prior > 0 && prior + 1 !== episode) return true
+  const own = Number(target?.episodes)
+  const start = instantMs(target?.startAirDate) ?? premiereWindow(target)?.[0]
+  return (target?.relatedTitles || []).some((relation) => {
+    if (relation?.relationType !== 'SEQUEL' || !(anySequel || serialFormat(relation))) return false
+    const window = premiereWindow(relation)
+    // A "sequel" that premiered before the target did is an older work of the franchise, no later part.
+    if (window && start != null && window[1] <= start) return false
+    if (published == null) return serialFormat(relation) && !(own + Number(relation.episodes) < episode)
+    return !window || published >= window[0]
+  })
 }
 
 const packGroupCache = new WeakMap()
@@ -3114,7 +3146,8 @@ export function verifyBenchmarkCandidate (candidate, target, opts = {}) {
     const absoluteOffset = Number(target?.absoluteEpisode) - wanted
     // AniList's chain count numbered on to the key by a group whose own run counts so (`groupCountsOnChain`): the key's.
     const groupChain = !packKeys && !Number.isFinite(statedSeason) && Number(target?.chainEpisodes) > 0 &&
-      episode - Number(target.chainEpisodes) === wanted && groupCountsOnChain(opts.groupLine || title, episode, target, opts.groupListing ?? candidate?.groupListing)
+      episode - Number(target.chainEpisodes) === wanted && groupCountsOnChain(opts.groupLine || title, episode, target, opts.groupListing ?? candidate?.groupListing) &&
+      !chainCountDoubt(target, episode, published, title, true)
     const readingsDiffer = !packKeys && !groupChain && !Number.isFinite(statedSeason) && own > 0 && episode > own && absoluteOffset > 0 && !seasonContinuous &&
       (prior == null ? episode !== Number(target?.absoluteEpisode) : prior !== absoluteOffset && [episode - prior, episode - absoluteOffset].includes(wanted))
     // ani.zip's absolute and TVDB's season-continuous number in a regular season, less than the run apart, read one number as two of the
@@ -3134,15 +3167,14 @@ export function verifyBenchmarkCandidate (candidate, target, opts = {}) {
     const countedOnBeforeNext = !allowed.has(episode) && !packKeys && !Number.isFinite(statedSeason) && prior > 0 && episode - prior === wanted &&
       (target?.absoluteEpisode == null || Number(target.absoluteEpisode) === episode) && !target?.sceneNumbering &&
       published != null && !publishedBefore(published, instantMs(target?.episodeAirDate)) && publishedBefore(published, instantMs(target?.followingAirDate))
-    // AniList's whole chain count numbered on to the key (`Durarara!! X2 - 29`, the second season's key 5 after 24), past the
-    // entry's own count, whenever it went out: TVDB maps the key and no other count of it (ani.zip's absolute) reads it apart,
-    // the line states no season and no second number, and no serial sequel's own run could reach it (one of unknown length
-    // could, once it premiered).
+    // AniList's whole chain count numbered on to the key (`Kuroko's Basketball 2 - 27`, the second season's key 2 after 25), past
+    // the entry's own count: TVDB maps the key and no other count of it (ani.zip's absolute) reads it apart, the line states no
+    // season and no second number, and nothing else could count so (`chainCountDoubt`: a later serial part out by then, ani.zip
+    // counting the chain another way), unless it went out while the key aired.
     const chainCounted = !allowed.has(episode) && !packKeys && !Number.isFinite(statedSeason) && Number(target?.chainEpisodes) > 0 &&
       episode - Number(target.chainEpisodes) === wanted && own > 0 && episode > own && !target?.sceneNumbering && Number(target?.mappedEpisode) > 0 &&
       (target?.absoluteEpisode == null || Number(target.absoluteEpisode) === episode) && statedSecondNumber(title, episode) == null &&
-      !(target?.relatedTitles || []).some((relation) => relation?.relationType === 'SEQUEL' && serialFormat(relation) &&
-        (Number(relation.episodes) > 0 ? Number(relation.episodes) >= episode : !(published != null && new Date(published).getUTCFullYear() < Number(relation.year))))
+      !chainCountDoubt(target, episode, published, title)
     // A single release stating TVDB's number for a prologue-counting entry's key must say which count it numbers by
     // (`prologueNumberSettled`); a pack file is read by its folder's convention.
     const prologueOpen = !packKeys && prologueNumbered(target) && episode === wanted - 1 && episode === Number(target?.mappedEpisode) &&
