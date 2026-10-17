@@ -326,26 +326,31 @@ export function openingKey (opening) {
 }
 
 /**
- * Whether a line stating season 1 (`To Be Hero X S01E01`, TVDB's season 10) names it of one of the target's own titles that
+ * Whether a line stating season 1 (`To Be Hero X S01E01`, AniList's third season) names it of one of the target's own titles that
  * states no season and that no related work or other owner in the ledger answers to: a streamer numbering that title's
  * seasons on its own. The headline is read canonically (case, punctuation, a year, season words).
  * @param {any} target
  * @param {string} headline
  */
 export function ownTitleSeasonOne (target, headline) {
-  // The name before the season (`[Grp] Witchy.Precure!!.MIRAI.DAYS.S01E01.A.Miraculous…`), `&` read as `and`.
-  const name = (title) => canonicalTitle(String(title || '').replace(/&/g, ' and ')).base
+  // The name before the season (`[Grp] Witchy.Precure!!.MIRAI.DAYS.S01E01.A.Miraculous…`), `&` read as `and`. A closing
+  // numeral that is not the target's season is the name's (`To Be Hero X`, AniList's third season).
+  const read = (title) => {
+    const c = canonicalTitle(String(title || '').replace(/&/g, ' and '))
+    return c.numeral && c.season !== Number(target?.seasonHint) ? { ...c, base: c.base + c.numeral, season: null, numeral: null } : c
+  }
+  const name = (title) => read(title).base
   const line = String(headline || '').split('/').pop().replace(/^\s*(?:\[[^\]]*\]\s*)+/, '').replace(/[._]/g, ' ')
   const base = name(line.split(/\s(?:S\d{1,2}(?:E\d|)|Season\s*\d)/i)[0])
   if (!(Number(target?.seasonHint) > 1) || !base || base.length < 4) return false
   // A title of its own set apart from the franchise's name only by a year (`Spy x Family (2023)`) is that name, unless the
   // line states the year.
   const years = explicitTitleYears(line)
-  const own = (title) => { const c = canonicalTitle(title); return name(title) === base && c.season == null && c.part == null && explicitTitleYears(title).every((year) => years.includes(year)) }
+  const own = (title) => { const c = read(title); return c.base === base && c.season == null && c.part == null && explicitTitleYears(title).every((year) => years.includes(year)) }
   // Another installment of the name stating its own later season or part (`… Part 2`) leaves season 1 to this one; not an
   // installment the target numbers on from (a direct prequel, or an owner whose sequel chain runs into the target): there
   // the name is the franchise's, its season 1 that installment's.
-  const shared = (title) => { const c = canonicalTitle(title); return name(title) === base && !(c.season > 1) && !(c.part > 1) }
+  const shared = (title) => { const c = read(title); return c.base === base && !(c.season > 1) && !(c.part > 1) }
   const self = Number(target.anilistId)
   return (target.rawSearchTitles || []).some(own) &&
     !(target.relatedTitles || []).some((relation) => (relation?.titles || []).some((title) => relation?.relationType === 'PREQUEL' ? name(title) === base : shared(title))) &&

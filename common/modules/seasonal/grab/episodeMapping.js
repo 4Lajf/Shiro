@@ -119,10 +119,15 @@ export function resolveSeasonHint (media, mappings, episode) {
     declaredSeasonFromMediaTitle(english) ||
     null
   if (declared) return declared
-  const fromTitle =
-    stripSeasonWords(romaji).season ||
-    stripSeasonWords(english).season ||
-    null
+  // A title's closing roman numeral is a season only in capitals and within one of TVDB's season for the key:
+  // `To Be Hero X` (TVDB's season 1), `Jashin-chan Dropkick X` (3), `Voltes V` and `Raise wa Tanin ga Ii` carry a name.
+  const titleSeason = (title) => {
+    const season = stripSeasonWords(title).season
+    const roman = /\s(II|III|IV|V|VI|VII|VIII|IX|X)(?=\s*$|\s*[-–~[(])/i.exec(title)
+    if (!season || !roman || stripSeasonWords(title.replace(roman[0], ' ')).season) return season
+    return roman[1] === roman[1].toUpperCase() && !(fromMap && season - fromMap > 1) ? season : null
+  }
+  const fromTitle = titleSeason(romaji) || titleSeason(english) || null
   if (fromTitle && fromTitle > 1 && (!fromMap || fromMap < fromTitle) && !titleNumeralIsShowName(media?.id)) {
     return fromTitle
   }

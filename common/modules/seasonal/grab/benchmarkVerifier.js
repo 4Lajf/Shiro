@@ -51,9 +51,9 @@ function bindNativeIdentity (originalTarget, resolvedTarget = originalTarget) {
   return target
 }
 
-export const BENCHMARK_VERIFIER_VERSION = 'strict-title-v55'
+export const BENCHMARK_VERIFIER_VERSION = 'strict-title-v56'
 /** Proof derived from the immutable `info` dictionary and its actual file list. */
-export const BENCHMARK_FILE_VERIFIER_VERSION = 'strict-file-v62'
+export const BENCHMARK_FILE_VERIFIER_VERSION = 'strict-file-v63'
 /**
  * The benchmark target builder (`buildTarget` in the probe, its replay in the report) whose
  * snapshots this verifier reads. A snapshot from another builder carries other evidence
@@ -61,7 +61,7 @@ export const BENCHMARK_FILE_VERIFIER_VERSION = 'strict-file-v62'
  * `ownEpisodeRenumbering`, owner rows without their numbering `reach` / `chain`), so
  * measurement replays refuse it instead of verifying against it.
  */
-export const BENCHMARK_TARGET_BUILDER_VERSION = 'audit-target-v40'
+export const BENCHMARK_TARGET_BUILDER_VERSION = 'audit-target-v41'
 /** Raw `.torrent` evidence is retained so reports can re-derive the saved file manifest. */
 export const BENCHMARK_TORRENT_EVIDENCE_VERSION = 'torrent-evidence-v1'
 
@@ -2700,7 +2700,10 @@ export function verifyBenchmarkCandidate (candidate, target, opts = {}) {
     Number.isFinite(statedSeason) && statedSeason > 0 && statedSeason !== installment &&
     !(releaseSeasonSpan(ownMasked) && installment >= releaseSeasonSpan(ownMasked).lo && installment <= releaseSeasonSpan(ownMasked).hi) &&
     (wantedSeason != null || !catalogAliases(target).some((alias) => aliasDeclaresSeason(alias.title, statedSeason))) &&
-    !(statedSeason === 1 && ownTitleSeasonOne(target, title))
+    !(statedSeason === 1 && ownTitleSeasonOne(target, title)) &&
+    // `Show S01E13` for the second season's key 1: season 1 numbered on to the key's absolute number, past its own end
+    // (resolve's `seasonOneNumbersContinuously`).
+    !(statedSeason === 1 && installment > 1 && episode > 1 && episode === Number(target?.absoluteEpisode) && episode !== Number(target?.nextEpisode))
   ) {
     conflicts.push('wrong_season')
   }

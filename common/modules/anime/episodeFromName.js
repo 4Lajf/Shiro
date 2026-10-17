@@ -486,17 +486,25 @@ function matchWantedEpisodes (list, wanted, opts = {}) {
   let anyParsed = false
   const wantedSeason = Number(opts?.seasonHint)
   const hasWantedSeason = Number.isFinite(wantedSeason) && wantedSeason > 0
+  // `Show S01E13` for a later season's key whose absolute number is 13: season 1 numbered on past its own end (the
+  // resolver's `seasonOneNumbersContinuously`) holds that key and no episode of season 1, when no file states the season.
+  const absolute = Number(opts?.target?.absoluteEpisode)
+  const continuous = hasWantedSeason && wantedSeason > 1 && absolute > 1 && absolute !== Number(opts?.target?.nextEpisode)
+  /** @type {number[]} */
+  const seasonOneHits = []
   for (let i = 0; i < list.length; i++) {
     if (!isVideoFilePath(list[i])) continue
-    if (hasWantedSeason && !fileCanBelongToSeason(list[i], wantedSeason)) continue
+    const seasonOne = continuous && !fileCanBelongToSeason(list[i], wantedSeason) && fileCanBelongToSeason(list[i], 1)
+    if (hasWantedSeason && !seasonOne && !fileCanBelongToSeason(list[i], wantedSeason)) continue
     // Multi-episode files (`S01E02E03`) must match on any episode they carry, not just
     // the one they open with, or the second of every pair looks absent and the caller
     // falls back to taking the entire pack.
     const eps = episodesFromFileName(list[i], opts)
     if (!eps.length) continue
     anyParsed = true
-    if (eps.some((ep) => wanted.has(ep))) hits.push(i)
+    if (seasonOne) { if (eps.length === 1 && eps[0] === absolute) seasonOneHits.push(i) } else if (eps.some((ep) => wanted.has(ep))) hits.push(i)
   }
+  if (!hits.length) hits.push(...seasonOneHits)
   if (!anyParsed || !hits.length) return []
   return preferMainOverExtras(list, hits)
 }
