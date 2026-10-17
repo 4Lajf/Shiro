@@ -46,7 +46,8 @@
 // strict-title-v67 / strict-file-v74 / audit-target-v43 (review round 23, fix pass 2: cut words alone, other names after a bar),
 // strict-title-v68 / strict-file-v75 / audit-target-v43 (review round 23, fix pass 2: same-year openings across the catalog),
 // strict-title-v69 / strict-file-v76 / audit-target-v43 (review round 23, fix pass 2: season words before a padded number),
-// strict-title-v70 / strict-file-v77 / audit-target-v43 (review round 23, fix pass 2: a name's season 1 numbered on through its parts);
+// strict-title-v70 / strict-file-v77 / audit-target-v43 (review round 23, fix pass 2: a name's season 1 numbered on through its parts),
+// strict-title-v71 / strict-file-v78 / audit-target-v43 (review round 23, fix pass 2: season words read before a padded number);
 // see aliasOwnership.selftest.mjs). Each accepting rule is paired with the negative
 // it must keep refusing.
 //   node --import ./scripts/shiru-node-hooks.mjs --experimental-default-type=module common/modules/seasonal/grab/identityAudit.selftest.mjs
