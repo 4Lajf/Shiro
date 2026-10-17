@@ -1454,7 +1454,7 @@ assert.equal(listing('[Grp] Example Saga - 03 (BD 720p).mkv', tv).verdict, 'veri
 // A tenth-size clip named as the key beside the episode named with words after it: the episode is delivered.
 {
   const name = '[Grp] Example Saga - 03 [1080p]'
-  const files = ['[Grp] Example Saga - 03 - Rehearsal [1080p].mkv', '[Grp] Example Saga - 03 [1080p].mkv'].map((path, i) => ({ path: `${name}/${path}`, length: i ? 1e7 : 9e8 }))
+  const files = ['[Grp] Example Saga - 03 - Reunion [1080p].mkv', '[Grp] Example Saga - 03 [1080p].mkv'].map((path, i) => ({ path: `${name}/${path}`, length: i ? 1e7 : 9e8 }))
   assert.deepEqual(seasonalManifestDeliverySelection(tv, name, { infoHash: hash, name, files }, { candidate: { title: name, infoHash: hash } }).selectedFileIndexes, [0])
 }
 // Credits and promotional cuts after the number, spelled in words or spaced, mark the extra; an episode title holding
@@ -1881,7 +1881,15 @@ assert.notEqual(listing('[Grp] Example Saga 3 The Battle Begins [720p].mkv', tv)
   assert.notEqual(listing('[Grp] Example Saga - 03 - Announcement [720p].mkv', titled).verdict, 'verified', 'an announcement')
   assert.equal(listing('[Grp] Example Saga - 03 - Special Training [720p].mkv', { ...tv, episodeTitles: { own: ['specialtraining'], other: [] } }).verdict, 'verified', 'the own title of the key')
   assert.equal(listing('[Grp] Example Saga - 03 - The Promise of the Wind [720p].mkv', titled).verdict, 'verified', 'the title')
-  assert.equal(listing('[Grp] Example Saga - 03 - Special Edition [720p].mkv', titled).verdict, 'verified', 'a version of the episode')
+  // One rule for the dashed, set-off and padded forms (`extrasPhraseOpening`): a cut, performance or version word opening the phrase.
+  for (const line of ['- 03 - Special Edition', '- 03 Soundtrack', '- 03 Live', '003 Theatrical Version', '003 Summary', '- 03 - Compilation', '- 03 Staff Credits']) {
+    assert.notEqual(listing(`[Grp] Example Saga ${line} [720p].mkv`, titled).verdict, 'verified', `extras word opening: ${line}`)
+  }
+  assert.notEqual(listing('[Grp] Example Saga Theater - 03 [720p].mkv', titled).verdict, 'verified', 'a theater spin-off before the number')
+  assert.equal(listing('[Grp] Example Saga - 03 Live with the Wind [720p].mkv', { ...tv, episodeTitles: { own: ['livewiththewind'], other: [] } }).verdict, 'verified', 'the key title opens with it')
+  assert.notEqual(listing('[Grp] Example Saga - 03 Song [720p].mkv', { ...tv, episodeTitles: { own: ['songofthebugs'], other: [] } }).verdict, 'verified', 'the word alone is no longer title')
+  assert.equal(listing('[Grp] Example Saga 003 The Day Everything Changed [720p].mkv', titled).verdict, 'verified', 'a padded title')
+  assert.equal(listing('[Grp] Example Saga - 03 - Pilot [720p].mkv', tv).verdict, 'verified', 'a story part, ani.zip titling none')
 }
 // A season the target's own catalog name declares (`Example Saga S2`) is the target on a line stating it (`Season 2 - 02`) with one of its keys,
 // where TVDB numbers the target on in season 1; not when a related serial work answers to a name of that season.
