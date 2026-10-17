@@ -51,7 +51,8 @@
 // strict-title-v72 / strict-file-v79 / audit-target-v43 (review round 23, fix pass 2: only an open bracket before a padded number),
 // strict-title-v73 / strict-file-v80 / audit-target-v43 (review round 23, fix pass 2: an extras word alone needs most of the key title),
 // strict-title-v74 / strict-file-v81 / audit-target-v43 (review round 23, fix pass 3: own numbers in their week, own parentheses),
-// strict-title-v75 / strict-file-v82 / audit-target-v43 (review round 23, fix pass 3: TVDB's later numbers in the week, own catalog seasons);
+// strict-title-v75 / strict-file-v82 / audit-target-v43 (review round 23, fix pass 3: TVDB's later numbers in the week, own catalog seasons),
+// strict-title-v76 / strict-file-v83 / audit-target-v43 (review round 23, fix pass 3: own parentheses are no qualifier);
 // see aliasOwnership.selftest.mjs). Each accepting rule is paired with the negative
 // it must keep refusing.
 //   node --import ./scripts/shiru-node-hooks.mjs --experimental-default-type=module common/modules/seasonal/grab/identityAudit.selftest.mjs
@@ -63,8 +64,8 @@ import { explicitTitleYears, openingKey, ownTitleSeasonOne, nameSeasonOneCountsO
 import { extraSeriesEpisode, releaseEpisodeSpan, releaseMatchesTargetTitles, titlesLooselyMatch } from './titleNormalize.js'
 import { broadcastOrderEpisode } from '../../anime/episodeFromName.js'
 
-assert.equal(BENCHMARK_VERIFIER_VERSION, 'strict-title-v75')
-assert.equal(BENCHMARK_FILE_VERIFIER_VERSION, 'strict-file-v82')
+assert.equal(BENCHMARK_VERIFIER_VERSION, 'strict-title-v76')
+assert.equal(BENCHMARK_FILE_VERIFIER_VERSION, 'strict-file-v83')
 assert.equal(BENCHMARK_TARGET_BUILDER_VERSION, 'audit-target-v43')
 
 const hash = '0123456789abcdef0123456789abcdef01234567'
@@ -1983,6 +1984,8 @@ assert.equal(listing('[Grp] Example Saga - 03 Provisional Title [1080p]', tv).ve
   const paren = { ...tv, anilistId: 80, title: 'Example (30-dai) no Saga', rawSearchTitles: ['Example (30-dai) no Saga'], titles: ['Example (30-dai) no Saga'] }
   assert.equal(listing('[Grp] Example (30-dai) no Saga - 03 [720p].mkv', paren).verdict, 'verified', 'the own parenthesis')
   assert.notEqual(listing('[Grp] Example (40-dai) no Saga - 03 [720p].mkv', paren).verdict, 'verified', 'another parenthesis')
+  const glued = { ...tv, anilistId: 81, title: 'Example Diva(A)Live', rawSearchTitles: ['Example Diva(A)Live'], titles: ['Example Diva(A)Live'] }
+  assert.ok(!listing('[Grp] Example Diva(A)Live 01-12 (Batch)', glued).uncertainties.includes('unproven_title_qualifier'), 'the own parenthesis is no qualifier')
 }
 // The key's own number TVDB gives a later key in a later season (`later`) is the key's within its week; a season the target's
 // own catalog names declare is its own (`catalogOwnSeason`: `Fairy Tail S2 - 05` for TVDB's season 5).
