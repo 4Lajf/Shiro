@@ -52,9 +52,9 @@ function bindNativeIdentity (originalTarget, resolvedTarget = originalTarget) {
   return target
 }
 
-export const BENCHMARK_VERIFIER_VERSION = 'strict-title-v66'
+export const BENCHMARK_VERIFIER_VERSION = 'strict-title-v67'
 /** Proof derived from the immutable `info` dictionary and its actual file list. */
-export const BENCHMARK_FILE_VERIFIER_VERSION = 'strict-file-v73'
+export const BENCHMARK_FILE_VERIFIER_VERSION = 'strict-file-v74'
 /**
  * The benchmark target builder (`buildTarget` in the probe, its replay in the report) whose
  * snapshots this verifier reads. A snapshot from another builder carries other evidence
@@ -238,27 +238,29 @@ function phraseNamesTitle (phrase, title) {
 // in a longer phrase or a bracket they title episodes as often (`(Rush to the Scene)`, `Fire.Force.S03E04.Scene.04`).
 const LONE_EXTRA_LATIN = String.raw`scenes?(?![\s.]*\d)|clips?|summar(?:y|ies)|highlights?|greetings?|announcements?|sneak[\s-]+peeks?|amvs?|commercials?|talk[\s-]+shows?|op|ed|cm|pv|tokuten`
 const LONE_EXTRA_NOUN = new RegExp(String.raw`\b(?:${LONE_EXTRA_LATIN})\b`, 'gi')
-// Words that, opening the phrase after an episode's number, name a cut, a performance or a version beside the episode
-// (`- 05 Soundtrack`, `- 01 Live`, `005 Theatrical Version`, `- 05 - Special Edition`, `- 05 Staff Credits`); inside or
-// closing an episode's title they are its own (`- 05 - On Stage`, `- 09 - Song of the Wind` where ani.zip says so).
-const OPENING_EXTRA_LATIN = String.raw`compilations?|prologue|theatrical|special[\s-]+edition|soundtracks?|ost|concerts?|live|music|stage|songs?|rehearsals?|recording(?:[\s-]+sessions?)?|galler(?:y|ies)|spots?|(?:staff[\s-]+)?credits|character[\s-]+videos?`
-const EXTRAS_OPENING = new RegExp(String.raw`^[\s\-–—~:.]*(?:\b(?:${KIND_LATIN}|${NOTE_LATIN}|${BONUS_LATIN}|${LONE_EXTRA_LATIN}|${OPENING_EXTRA_LATIN})\b|${KIND_CJK})`, 'iu')
+const EXTRAS_OPENING = new RegExp(String.raw`^[\s\-–—~:.]*(?:\b(?:${KIND_LATIN}|${NOTE_LATIN}|${BONUS_LATIN}|${LONE_EXTRA_LATIN})\b|${KIND_CJK})`, 'iu')
+// Words naming a cut, a performance or a version beside the episode where they are the whole phrase after its number (`- 05
+// Soundtrack`, `- 01 Live`, `005 Theatrical Version`, `- 05 - Special Edition`, `- 05 Staff Credits`); opening, inside or
+// closing a longer phrase they title the episode (`18 - Stage of Dreams`, `- 05 - On Stage`).
+const CUT_ALONE = new RegExp(String.raw`^[\s\-–—~:.]*\b(?:compilations?|prologue|theatrical|special[\s-]+edition|soundtracks?|ost|concerts?|live|music|stage|songs?|rehearsals?|recording(?:[\s-]+sessions?)?|galler(?:y|ies)|spots?|(?:staff[\s-]+)?credits|character[\s-]+videos?)\b`, 'i')
 
 /**
  * Whether the phrase after an episode's number (`text`, up to its first tag) opens with a word naming another kind of work,
- * a cut or a performance (`- 05 Soundtrack`, `005 Theatrical Version`, `- 12 - Special Announcement`): the extra sharing the
- * number, no episode title, padded or dashed alike. Not the target's own kind (`- 05 - ONA` of an ONA); not where ani.zip's own
- * title of the key holds the word and the phrase says more than it or is that title (`- 07 - Special Training`, `- 01 - Live
- * with the Flow, Baby`; `- 05 Song` is no `Song of the Bugs`); nor, where ani.zip titles none, a story's part alone (`- 03 - Pilot`).
+ * or a cut, performance or version word standing alone (`CUT_ALONE`: `- 05 Soundtrack`, `005 Theatrical Version`): the extra
+ * sharing the number, no episode title, padded or dashed alike (`- 12 - Special Announcement`). Not the target's own kind (`- 05
+ * - ONA` of an ONA); not where ani.zip's own title of the key holds the word and the phrase says more than it or is that title
+ * (`- 07 - Special Training`; `- 05 Song` is no `Song of the Bugs`); nor, where ani.zip titles none, a story's part alone (`- 03 - Pilot`).
  */
 function extrasPhraseOpening (text, target) {
   const line = String(text || '').replace(/_/g, ' ')
-  const opening = EXTRAS_OPENING.exec(line)
+  const kind = EXTRAS_OPENING.exec(line)
+  const opening = kind || CUT_ALONE.exec(line)
   if (!opening || OWN_WORK_KIND[String(target?.format || '').toUpperCase()]?.test(opening[0].replace(/^[\s\-–—~:.]+/, ''))) return false
+  const more = line.slice(opening.index + opening[0].length).split(/[\s.\-–—~:,!?]+/).some((w) => /\p{L}/u.test(w) && !copyWord(w) && !EXTRA_NAME_TAIL.test(w))
+  if (!kind && more) return false
   const word = foldAlnum(opening[0])
   const own = (target?.episodeTitles?.own || []).filter((title) => title.length >= 4 && !/^(?:episode|ep)\d+$/.test(title))
   const words = line.split(/[\s.\-–—~:,!?]+/).filter((w) => /\p{L}/u.test(w))
-  const more = line.slice(opening.index + opening[0].length).split(/[\s.\-–—~:,!?]+/).some((w) => /\p{L}/u.test(w) && !copyWord(w) && !EXTRA_NAME_TAIL.test(w))
   if (word && own.some((title) => title.includes(word) && (more || phraseNamesTitle({ keys: [foldAlnum(line)], words }, title)))) return false
   return own.length > 0 || !STORY_PART.test(foldAlnum(line))
 }
@@ -1226,7 +1228,12 @@ function statedEpisode (title, target) {
   const pair = seasonDashPair(line)
   if (pair) return pair.episode
   const dash = /\s[-–—]\s*0*(\d{1,3}|(?!19\d\d|20[0-4]\d)\d{4}(?!\s+[-–—]\s*\d))(?:\s?v\d+)?(?:\s+(?:END|FINAL|FIN|RAW|VOSTFR|VOSTA|ENG(?:\s+SUBS?)?|HD)\b)*(?=\s*(?:[[(]|$|[-–—]\s|\|\s|\.(?:mkv|mp4|m4v|avi|mov|webm|m2ts|mts|ts|wmv|ogv)\b))/i.exec(line)
-  if (dash) return Number(dash[1])
+  // The name after the bar is the work's other name, or the franchise head its own names open with (`Overlord II - 04 | Overlord`);
+  // one naming another related work instead (`Overlord - 04 | Overlord II`) leaves the number to neither.
+  const barName = dash && /^\s*\|\s*([^[(|]*[^[(|\s.])/.exec(line.slice(dash.index + dash[0].length).replace(/\.(?:mkv|mp4|m4v|avi|mov|webm)$/i, ''))?.[1]
+  const barOther = !!barName && !titleEvidence(barName, target) && !allTargetTitles(target).some((title) => foldAlnum(title).startsWith(foldAlnum(barName))) &&
+    bracketPhraseMatchesRelatedTitle(barName, target)
+  if (dash) return barOther ? null : Number(dash[1])
   // Real files commonly use "Death Note 01 .mkv". Accept the terminal number only when
   // removing it leaves a literal target alias; a title numeral or arbitrary tail cannot
   // become episode evidence. This rule is deliberately unavailable for tracker headlines.
