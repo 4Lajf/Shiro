@@ -48,7 +48,8 @@
 // strict-title-v69 / strict-file-v76 / audit-target-v43 (review round 23, fix pass 2: season words before a padded number),
 // strict-title-v70 / strict-file-v77 / audit-target-v43 (review round 23, fix pass 2: a name's season 1 numbered on through its parts),
 // strict-title-v71 / strict-file-v78 / audit-target-v43 (review round 23, fix pass 2: season words read before a padded number),
-// strict-title-v72 / strict-file-v79 / audit-target-v43 (review round 23, fix pass 2: only an open bracket before a padded number);
+// strict-title-v72 / strict-file-v79 / audit-target-v43 (review round 23, fix pass 2: only an open bracket before a padded number),
+// strict-title-v73 / strict-file-v80 / audit-target-v43 (review round 23, fix pass 2: an extras word alone needs most of the key title);
 // see aliasOwnership.selftest.mjs). Each accepting rule is paired with the negative
 // it must keep refusing.
 //   node --import ./scripts/shiru-node-hooks.mjs --experimental-default-type=module common/modules/seasonal/grab/identityAudit.selftest.mjs
@@ -60,8 +61,8 @@ import { explicitTitleYears, openingKey, ownTitleSeasonOne, nameSeasonOneCountsO
 import { extraSeriesEpisode, releaseEpisodeSpan, releaseMatchesTargetTitles, titlesLooselyMatch } from './titleNormalize.js'
 import { broadcastOrderEpisode } from '../../anime/episodeFromName.js'
 
-assert.equal(BENCHMARK_VERIFIER_VERSION, 'strict-title-v72')
-assert.equal(BENCHMARK_FILE_VERIFIER_VERSION, 'strict-file-v79')
+assert.equal(BENCHMARK_VERIFIER_VERSION, 'strict-title-v73')
+assert.equal(BENCHMARK_FILE_VERIFIER_VERSION, 'strict-file-v80')
 assert.equal(BENCHMARK_TARGET_BUILDER_VERSION, 'audit-target-v43')
 
 const hash = '0123456789abcdef0123456789abcdef01234567'
@@ -1910,6 +1911,8 @@ assert.notEqual(listing('[Grp] Example Saga 3 The Battle Begins [720p].mkv', tv)
   assert.notEqual(listing('[Grp] Example Saga Theater - 03 [720p].mkv', titled).verdict, 'verified', 'a theater spin-off before the number')
   assert.equal(listing('[Grp] Example Saga - 03 Live with the Wind [720p].mkv', { ...tv, episodeTitles: { own: ['livewiththewind'], other: [] } }).verdict, 'verified', 'the key title opens with it')
   assert.notEqual(listing('[Grp] Example Saga - 03 Song [720p].mkv', { ...tv, episodeTitles: { own: ['songofthebugs'], other: [] } }).verdict, 'verified', 'the word alone is no longer title')
+  assert.notEqual(listing('[Grp] Example Saga - 03 Behind The Scenes [720p].mkv', { ...tv, episodeTitles: { own: ['revelationsfrombehindthescenes'], other: [] } }).verdict, 'verified', 'a few words of a longer title')
+  assert.equal(listing('[Grp] Example Saga - 03 Event [720p].mkv', { ...tv, episodeTitles: { own: ['event'], other: [] } }).verdict, 'verified', 'the key title itself')
   assert.equal(listing('[Grp] Example Saga 003 The Day Everything Changed [720p].mkv', titled).verdict, 'verified', 'a padded title')
   // A padded number after a season word or inside an open bracket is no titled episode (`(Show Season 03 Blu ray)`).
   assert.equal(verifyBenchmarkCandidate({ title: '[Grp] Example Saga S03 (BD 1080p) (Example Saga Season 03 Blu ray)' }, { ...tv, nextEpisode: 10 }).statedEpisode, null, 'a season number before words')

@@ -53,9 +53,9 @@ function bindNativeIdentity (originalTarget, resolvedTarget = originalTarget) {
   return target
 }
 
-export const BENCHMARK_VERIFIER_VERSION = 'strict-title-v72'
+export const BENCHMARK_VERIFIER_VERSION = 'strict-title-v73'
 /** Proof derived from the immutable `info` dictionary and its actual file list. */
-export const BENCHMARK_FILE_VERIFIER_VERSION = 'strict-file-v79'
+export const BENCHMARK_FILE_VERIFIER_VERSION = 'strict-file-v80'
 /**
  * The benchmark target builder (`buildTarget` in the probe, its replay in the report) whose
  * snapshots this verifier reads. A snapshot from another builder carries other evidence
@@ -249,9 +249,9 @@ const CUT_ALONE = new RegExp(String.raw`^[\s\-–—~:.]*\b(?:compilations?|prol
  * Whether the phrase after an episode's number (`text`, up to its first tag) opens with a word naming another kind of work,
  * or a cut, performance or version word standing alone (`CUT_ALONE`: `- 05 Soundtrack`, `005 Theatrical Version`): the extra
  * sharing the number, no episode title, padded or dashed alike (`- 12 - Special Announcement`). Not the target's own kind (`- 05
- * - ONA` of an ONA); not where ani.zip's own title of the key holds the word and the phrase says more than it or is that title
- * (`- 07 - Special Training`; `- 05 Song` is no `Song of the Bugs`); where ani.zip titles none, only the word alone, never a story's
- * part (`- 03 - Pilot`).
+ * - ONA` of an ONA); not where ani.zip's own title of the key holds the word and the phrase says more than it or is most of
+ * that title (`- 07 - Special Training`, `- 05 Event` for `Event`; `- 05 Song` is no `Song of the Bugs`, `- 09 Behind The Scenes`
+ * no `Revelations from Behind the Scenes`); where ani.zip titles none, only the word alone, never a story's part (`- 03 - Pilot`).
  */
 function extrasPhraseOpening (text, target) {
   const line = String(text || '').replace(/_/g, ' ')
@@ -262,8 +262,8 @@ function extrasPhraseOpening (text, target) {
   if (!kind && more) return false
   const word = foldAlnum(opening[0])
   const own = (target?.episodeTitles?.own || []).filter((title) => title.length >= 4 && !/^(?:episode|ep)\d+$/.test(title))
-  const words = line.split(/[\s.\-–—~:,!?]+/).filter((w) => /\p{L}/u.test(w))
-  if (word && own.some((title) => title.includes(word) && (more || phraseNamesTitle({ keys: [foldAlnum(line)], words }, title)))) return false
+  const phrase = foldAlnum(line.split(/[\s.\-–—~:,!?]+/).filter((w) => /\p{L}/u.test(w) && !copyWord(w)).join(''))
+  if (word && own.some((title) => title.includes(word) && (more || (title.includes(phrase) && phrase.length * 4 >= title.length * 3)))) return false
   // Where ani.zip titles none, only the word standing alone tells the cut from a title it opens (`S01E07 Special Training`).
   return own.length > 0 || (!more && !STORY_PART.test(foldAlnum(line)))
 }
