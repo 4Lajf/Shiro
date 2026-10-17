@@ -123,7 +123,7 @@ export function resolveSeasonHint (media, mappings, episode) {
   // `To Be Hero X` (TVDB's season 1), `Jashin-chan Dropkick X` (3), `Voltes V` and `Raise wa Tanin ga Ii` carry a name.
   const titleSeason = (title) => {
     const season = stripSeasonWords(title).season
-    const roman = /\s(II|III|IV|V|VI|VII|VIII|IX|X)(?=\s*$|\s*[-–~[(])/i.exec(title)
+    const roman = /\s(II|III|IV|V|VI|VII|VIII|IX|X)(?=\s*$|\s*[-–~[(])(?![-–]\p{L})/iu.exec(title)
     if (!season || !roman || stripSeasonWords(title.replace(roman[0], ' ')).season) return season
     return roman[1] === roman[1].toUpperCase() && !(fromMap && season - fromMap > 1) ? season : null
   }
@@ -1153,7 +1153,7 @@ export const AIRDATE_MARGIN_MS = DAY_MS
  * @param {{ titles?: string[], priorPartEpisodes?: number | null, priorChainComplete?: boolean, seasonHint?: number | null }} [opts]
  *   `seasonHint` is the fallback when this episode's own mapping yields none (the queue's
  *   hint for the entry's first queued episode).
- * @returns {{ seasonHint: number | null, absoluteEpisode: number | null, mappedEpisode: number | null, absoluteEpisodePrior: number | null } & ReturnType<typeof targetCalendarFacts>}
+ * @returns {{ seasonHint: number | null, absoluteEpisode: number | null, mappedEpisode: number | null, absoluteEpisodePrior: number | null, chainEpisodes: number | null } & ReturnType<typeof targetCalendarFacts>}
  */
 export function targetEpisodeFacts (media, mappings, episode, opts = {}) {
   const seasonHint = resolveSeasonHint(media, mappings, episode) ?? opts.seasonHint ?? null
@@ -1173,7 +1173,31 @@ export function targetEpisodeFacts (media, mappings, episode, opts = {}) {
   const absoluteEpisodePrior = episode > 1
     ? ownEpisodeRenumbering(absoluteFromMappings(mappings, episode - 1), episode - 1, media)
     : null
-  return { seasonHint, absoluteEpisode, mappedEpisode, absoluteEpisodePrior, ...targetCalendarFacts(media, mappings, episode) }
+  return { seasonHint, absoluteEpisode, mappedEpisode, absoluteEpisodePrior, chainEpisodes: chainEpisodesOf(opts), ...targetCalendarFacts(media, mappings, episode) }
+}
+
+/**
+ * AniList's serial chain count before an entry (`priorPartOffset`), where the walk reached the chain's start: the count a
+ * number running on through the franchise names a key by (`Show - 26`, the second season's key 2 after 24). Null otherwise.
+ * @param {{ priorPartEpisodes?: number | null, priorChainComplete?: boolean }} offset
+ * @returns {number | null}
+ */
+export const chainEpisodesOf = ({ priorPartEpisodes = null, priorChainComplete = false } = {}) =>
+  priorChainComplete && Number(priorPartEpisodes) > 0 ? Number(priorPartEpisodes) : null
+
+/**
+ * Whether a number the target's key carries by another count (ani.zip's absolute) reads, counted on through AniList's
+ * chain (`chainEpisodes`), as another of the target's keys: groups count either way (`High School DxD BorN - 28`: key 1's
+ * absolute, counting three specials, and the chain count of key 4 after 24 episodes; `[PM] AG - 283`: key 4's absolute,
+ * and key 7 after AniList's 276), so the number names neither key on its own. A count reaching no key of the entry
+ * (`Hanyou no Yashahime - 33` after a 217-episode chain) is no reading.
+ * @param {any} target
+ * @param {number} n
+ */
+export function chainReadsOtherKey (target, n) {
+  const chain = Number(target?.chainEpisodes)
+  const key = Number(n) - chain
+  return chain > 0 && key >= 1 && key !== Number(target?.nextEpisode) && !(Number(target?.episodes) > 0 && key > Number(target.episodes))
 }
 
 /**

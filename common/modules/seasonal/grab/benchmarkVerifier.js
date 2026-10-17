@@ -19,8 +19,8 @@ import {
   stripReleaseNoise,
   stripSeasonWords
 } from './titleNormalize.js'
-import { AIRDATE_MARGIN_MS, allowedSearchEpisodes, prequelContinuousPackMapping, prologueFirstKey } from './episodeMapping.js'
-import { canonicalTitle, claimKeys, closingSymbol, competingOwners, discSourced, sharedNameIndex, explicitTitleYears, latinProjection, mainTitle, titleOpenings, ownTitleSeasonOne, nativeKey, ownershipKey, ownershipReadings, premieredAfter, publishedWhileAiring, releaseTitlePrefix, statesOwnSeason, weeklyAiringDoubt, workOwnershipKeys, yearNamesOwnLine } from './aliasOwnership.js'
+import { AIRDATE_MARGIN_MS, allowedSearchEpisodes, chainReadsOtherKey, prequelContinuousPackMapping, prologueFirstKey } from './episodeMapping.js'
+import { canonicalTitle, claimKeys, closingSymbol, competingOwners, discSourced, sharedNameIndex, explicitTitleYears, latinProjection, mainTitle, titleOpenings, titleOpeningCuts, ownTitleSeasonOne, nativeKey, ownershipKey, ownershipReadings, premieredAfter, publishedWhileAiring, releaseTitlePrefix, statesOwnSeason, weeklyAiringDoubt, workOwnershipKeys, yearNamesOwnLine } from './aliasOwnership.js'
 import { isVideoFilePath as isPlayableFilePath } from '../../anime/videoFiles.js'
 import { broadcastOrderEpisode, episodesFromFileName } from '../../anime/episodeFromName.js'
 import { maskLiteralTargetTitles } from '../../anime/titleOwnedTokens.js'
@@ -52,9 +52,9 @@ function bindNativeIdentity (originalTarget, resolvedTarget = originalTarget) {
   return target
 }
 
-export const BENCHMARK_VERIFIER_VERSION = 'strict-title-v59'
+export const BENCHMARK_VERIFIER_VERSION = 'strict-title-v60'
 /** Proof derived from the immutable `info` dictionary and its actual file list. */
-export const BENCHMARK_FILE_VERIFIER_VERSION = 'strict-file-v66'
+export const BENCHMARK_FILE_VERIFIER_VERSION = 'strict-file-v67'
 /**
  * The benchmark target builder (`buildTarget` in the probe, its replay in the report) whose
  * snapshots this verifier reads. A snapshot from another builder carries other evidence
@@ -62,7 +62,7 @@ export const BENCHMARK_FILE_VERIFIER_VERSION = 'strict-file-v66'
  * `ownEpisodeRenumbering`, owner rows without their numbering `reach` / `chain`), so
  * measurement replays refuse it instead of verifying against it.
  */
-export const BENCHMARK_TARGET_BUILDER_VERSION = 'audit-target-v42'
+export const BENCHMARK_TARGET_BUILDER_VERSION = 'audit-target-v43'
 /** Raw `.torrent` evidence is retained so reports can re-derive the saved file manifest. */
 export const BENCHMARK_TORRENT_EVIDENCE_VERSION = 'torrent-evidence-v1'
 
@@ -88,6 +88,8 @@ const KIND_LATIN = String.raw`${CREDIT_LATIN}|ova|oad|oav|ona|specials?(?!\s+edi
 const NOTE_LATIN = String.raw`bonus(?:es)?|extras?|unaired|pilot|interviews?|promo(?:tional)?s?|behind[\s-]+the[\s-]+scenes|live[\s-]*action|drama[\s-]*cds?|(?:audio[\s-]*)?commentar(?:y|ies)|epilogue|ncavant|storyboards?|e-?konte|animatics?|openings?|endings?|karaoke|lyrics|sing[\s-]*along|character[\s-]+songs?|audio[\s-]+dramas?|radio|digest|making|events?|yokoku|shorts?|documentar(?:y|ies)|easter[\s-]*eggs?|featurettes?|deleted[\s-]+scenes?|outtakes?|bloopers?|menus?|(?:image|art|photo)[\s-]*galler(?:y|ies)`
 const KIND_CJK = String.raw`総集[編篇]|总集[编篇]|番外[編篇编]?|特[別别][編篇编]|スペシャル|映像特典|特典|未放送|外[伝传]|おまけ|ミニアニメ|ミニ(?![\p{Script=Katakana}ー])`
 const WORK_KIND = new RegExp(String.raw`\b(?:${KIND_LATIN}|${NOTE_LATIN})\b|${KIND_CJK}`, 'giu')
+// `ODA` (original DVD animation) in capitals only: a family name otherwise (`Oda Nobuna`).
+const DVD_ANIMATION = /\bODA\b/g
 const WORK_KIND_WORD = new RegExp(String.raw`^(?:${KIND_LATIN}|${NOTE_LATIN}|${KIND_CJK})$`, 'iu')
 const NOTE_WORD = new RegExp(String.raw`^(?:${NOTE_LATIN}|mini|chibi|petit|puchi)$`, 'i')
 const OWN_WORK_KIND = { MOVIE: /^(?:movies?|films?|gekijou?ban)$/i, ONA: /^ona$/i }
@@ -148,7 +150,7 @@ function unownedWorkKind (line, target, extraNotes = false) {
   const titled = (m) => titledPhrase && m.index >= phrase.start && m.index < phrase.end && foldAlnum(m[0]).length >= 4 &&
     !/[[(][^\])]*$/.test(masked.slice(0, m.index)) && ownTitles.some((title) => title.includes(foldAlnum(m[0])))
   const bonus = extraNotes || !marker ? [] : [...masked.matchAll(BONUS_KIND)].filter((m) => m.index > marker.index && !listed(masked.slice(0, m.index)))
-  const kinds = [...masked.matchAll(WORK_KIND), ...bonus].filter(m => (!extraNotes || EXTRA_NOTE_WORD.test(m[0])) && !own?.test(m[0]) && !listed(masked.slice(0, m.index)) &&
+  const kinds = [...masked.matchAll(WORK_KIND), ...masked.matchAll(DVD_ANIMATION), ...bonus].filter(m => (!extraNotes || EXTRA_NOTE_WORD.test(m[0])) && !own?.test(m[0]) && !listed(masked.slice(0, m.index)) &&
     !(ownWord(m[0]) && !(marker && m.index >= marker.index) && !labels(m)) && !(m.index < lead && NOTE_WORD.test(m[0])) && !titled(m))
   if (kinds.some((m) => !bonus.includes(m) && (!marker || m.index < marker.index || labels(m)))) return 'named'
   const words = (text) => text.split(/[\s\-–—~:,.]+/).filter(Boolean)
@@ -164,7 +166,8 @@ function unownedWorkKind (line, target, extraNotes = false) {
     if (last && (ownTitles.length || !(phrase.words.length === 1 && STORY_PART.test(last[0]))) &&
       words(masked.slice(last.index + last[0].length, phrase.end)).every((word) => copyWord(word) || EXTRA_NAME_TAIL.test(word))) return 'alone'
   }
-  const tag =(word) => !word || /^\d+$/.test(word) || TECHNICAL_BRACKET_TOKEN.test(word) || EDITION_BRACKET_TOKEN.test(word) || WORK_KIND_WORD.test(word)
+  // A versioned number (`- OVA - 04v2`) is the number still.
+  const tag = (word) => !word || /^\d+(?:v\d+)?$/i.test(word) || TECHNICAL_BRACKET_TOKEN.test(word) || EDITION_BRACKET_TOKEN.test(word) || WORK_KIND_WORD.test(word)
   // A bracket after the episode is a note the word may be all of; outside one, only the words right
   // beside it tell an episode title from a bare marker; a note (`Epilogue`, `Pilot`) only with nothing
   // but tags after it, never set off by a dash (`- 12 - Epilogue` titles the episode).
@@ -980,6 +983,19 @@ function titleEvidence (releaseTitle, target) {
         (asPart || (c.season ?? 1) === (season ?? 1) || (c.season == null && season != null && season === benchmarkSeasonHint(target)))
     })
     if (own) return { kind: 'literal_alias', alias: own.title, aliasKey: own.key }
+  }
+  // An opening of the target's own title that another work's title opens with too (`Kino's Journey - The Beautiful World`, the 2017
+  // series' and the 2003 one's), on a line stating the target's own start year: the year names this version, unless a work related
+  // to it or answering to its names that opens so premiered that year too.
+  const year = Number(target?.year)
+  if (lead.base && year > 0 && explicitTitleYears(releaseTitle).includes(year)) {
+    const opening = [...(target?.rawSearchTitles || []), ...(target?.titles || [])].flatMap((title) => titleOpeningCuts(title))
+      .find((cut) => canonicalTitle(cut).base === lead.base)
+    const opens = (name) => String(canonicalTitle(name).base || '').startsWith(lead.base)
+    if (opening && !(target?.relatedTitles || []).some((relation) => Number(relation?.year) === year && (relation.titles || []).some(opens)) &&
+        !(target?.aliasOwners || []).some((owner) => Number(owner?.year) === year && Number(owner?.id) !== Number(target?.anilistId) && opens(String(owner.key || '').split('|')[0]))) {
+      return { kind: 'literal_alias', alias: opening, aliasKey: foldAlnum(opening) }
+    }
   }
   // `Shinsekai Yori - From the New World - 09`: two names of the target, one after the other.
   const names = releaseTitlePrefix(releaseTitle).split(/\s+[-–—]\s+/)
@@ -2340,6 +2356,16 @@ function secondFileNumber (p, first) {
     ![240, 360, 480, 540, 576, 720].includes(Number(m[3])) &&
     Number(m[3]) > 0 ? Number(m[3]) : null
 }
+/**
+ * The second number a line states beside `first`: bracketed (`secondFileNumber`), or glued to a short capital prefix after it
+ * (`467_AG191`, `473_DP004`: the season's own count beside the franchise's). Null when it states none.
+ */
+function statedSecondNumber (line, first) {
+  const bracketed = secondFileNumber(line, first)
+  if (bracketed != null) return bracketed
+  const m = new RegExp(String.raw`(?:^|[^0-9A-Za-z])0*${first}(?:v\d+)?\s+([A-Z]{2,3})0*(\d{1,4})(?![0-9A-Za-z])`).exec(String(line || '').split('/').at(-1).replace(/_/g, ' '))
+  return m && !isTechnicalBracketContent(m[1] + m[2]) && !/^(?:CD|BD|CH|VOL|DVD|EP|SP|OVA|OAD)$/.test(m[1]) && Number(m[2]) > 0 ? Number(m[2]) : null
+}
 /** The distinct single episode numbers the video files of a file's folder (and stated season) state, and the second number each states beside it, read once per file list. */
 function folderNumbers (target, paths, path) {
   let groups = packGroupCache.get(paths)?.get(target)
@@ -3002,6 +3028,11 @@ export function verifyBenchmarkCandidate (candidate, target, opts = {}) {
     const continuationGap = Number(target?.absoluteEpisode) - seasonNumber
     const continuationsDiffer = !packKeys && !Number.isFinite(statedSeason) && Number(target?.mappedSeason) >= 1 && seasonNumber > wanted && absoluteOffset > 0 && continuationGap !== 0 && Math.abs(continuationGap) < own &&
       [seasonNumber, Number(target?.absoluteEpisode)].includes(episode)
+    // ani.zip's absolute that AniList's chain count reads as another key (`chainReadsOtherKey`: `High School DxD BorN - 28`, the
+    // absolute of key 1 and the chain count of key 4) proves neither, unless TVDB numbers the key so too or the line states the
+    // key beside it (`Show - 52 (01)`).
+    const absoluteOnly = !packKeys && episode === Number(target?.absoluteEpisode) && episode !== wanted && episode !== Number(target?.mappedEpisode) &&
+      chainReadsOtherKey(target, episode) && statedSecondNumber(title, episode) !== wanted
     const scene = sceneNumberingReading(title, episode, target, published)
     // The first season's count numbered on to the key (`Show - 23` for the second season's key 10 after 13), the entry's own
     // key 23 as well, out from the key's air date before the next key aired: no later key had aired, so it is the key's.
@@ -3026,7 +3057,7 @@ export function verifyBenchmarkCandidate (candidate, target, opts = {}) {
       if (scene.matches && !nextPart && prologueOpen) uncertainties.push('unproven_scene_numbering')
       else if (scene.matches && !nextPart && !(packKey != null && packKey !== wanted)) episodeEvidence = 'stated_scene_episode'
       else conflicts.push('wrong_episode')
-    } else if (readingsDiffer || continuationsDiffer || scene?.dropped) {
+    } else if (readingsDiffer || continuationsDiffer || absoluteOnly || scene?.dropped) {
       uncertainties.push('unproven_scene_numbering')
     } else if ((packKey != null ? packKey !== wanted : allowed.size && !allowed.has(episode) && !countedOnBeforeNext) || (nextPart && packKey == null) || scene?.laterAired) {
       conflicts.push('wrong_episode')
@@ -4310,7 +4341,12 @@ export function verifyBenchmarkTorrentManifest (candidate, target, manifest, opt
       [basename, file.verification?.basenameVerification]]
     const stating = (n) => { const own = readingLines.filter(([line, reading]) => line && reading?.statedEpisode === n).map(([line]) => line); return own.length ? own : lines }
     const airing = named.map((n) => weeklyAiringDoubt(target, { lines, episode: n, season: seasons[0] ?? null, stating: stating(n) }, publishedAt))
-    if (named.length >= 1 && ownSeason && !targetIsExtra(target) && !lines.some((line) => unownedWorkKind(line, target)) && airing.every((doubt) => !doubt)) settled = 'airing'
+    // A smaller second number beside one stated, none of the key's numbers (`469_AG193` for key 190, `- 13 (02)` for key 1), is the
+    // season's own count of another episode: no date places it.
+    const keyNumbers = [target?.nextEpisode, target?.absoluteEpisode, target?.mappedEpisode, ...(target?.weeklyRelease?.numbers || [])].map(Number)
+    const secondApart = named.some((n) => lines.some((line) => { const second = statedSecondNumber(line, n); return second != null && second < n && !keyNumbers.includes(second) }))
+    if (secondApart) settled = null
+    else if (named.length >= 1 && ownSeason && !targetIsExtra(target) && !lines.some((line) => unownedWorkKind(line, target)) && airing.every((doubt) => !doubt)) settled = 'airing'
     // Out after its week, a number counted on from the prequels (`Show - 26`, the second season's key 2 after 24) places it
     // when nothing else answering to the name holds that number; a line stating the key itself must prove it on its own.
     else if (named.some((n) => n !== Number(target?.nextEpisode)) && ownSeason && !targetIsExtra(target) && uncertainties.every((uncertainty) => COUNTED_ON_SETTLES.test(uncertainty)) &&

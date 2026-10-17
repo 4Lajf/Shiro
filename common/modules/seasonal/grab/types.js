@@ -18,6 +18,7 @@
  * @property {string} [imdbId] IMDb id from ani.zip - Torrentio fallback.
  * @property {number} [absoluteEpisode]
  * @property {number} [absoluteEpisodePrior]
+ * @property {number} [chainEpisodes] AniList's serial chain count before the entry, where known whole
  * @property {number} [tvSlotEpisode] Parent-series episode a SPECIAL/OVA synonym names
  *   (`Episode 14`). Search/resolve only — never an installment index.
  * @property {number} [seasonHint]

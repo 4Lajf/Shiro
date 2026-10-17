@@ -8,7 +8,7 @@ import { extrasParentTitles, extrasKindFromTitles, releaseMatchesExtrasKind, rel
 import { mapEpisode, findSourceMappingTo } from './relations.js'
 import { allowedSearchEpisodes, installmentAbsoluteRange, isMultiEpisode, prologueFirstKey } from './episodeMapping.js'
 import { parseEpisodeField, episodeFieldCoversTarget, seadexAllowsMissingEpisode } from './episodeField.js'
-import { explicitTitleYears, titleOpenings, ownTitleSeasonOne, ownerNumberingRunsOn, ownerOffAirAt, premieredAfter, prequelNumberingContinues, publishedWhileAiring, weeklyAiringDoubt, yearNamesOwnLine } from './aliasOwnership.js'
+import { explicitTitleYears, titleOpenings, titleOpeningCuts, ownTitleSeasonOne, ownerNumberingRunsOn, ownerOffAirAt, premieredAfter, prequelNumberingContinues, publishedWhileAiring, weeklyAiringDoubt, yearNamesOwnLine } from './aliasOwnership.js'
 
 /**
  * Season the release states in a way an alias cannot withdraw, or null.
@@ -713,7 +713,8 @@ function namedRelatedSibling (releaseTitle, target, line = {}) {
 const titleHead = (title) => /^(.*?\p{L}.*?)\s*(?:[:：]|\s[-–—~])\s*(?=\S)/u.exec(String(title || '').trim())?.[1] || null
 
 /**
- * A headline that is the head of one of the target's own titles (`titleHead`), on a line stating the target's own start
+ * A headline that is the head of one of the target's own titles (`titleHead`) or one of their openings (`titleOpeningCuts`:
+ * `Kino no Tabi - The Beautiful World`, which the 2003 series' title opens with too), on a line stating the target's own start
  * year, when no other work of that head related to it or answering to its names premiered that year.
  * @param {string} line
  * @param {string} headline the parsed title
@@ -723,7 +724,8 @@ function headWithOwnYear (line, headline, target) {
   const year = Number(target?.year)
   const head = foldAlnum(headline)
   if (!(year > 0) || head.length < 6 || !explicitTitleYears(line).includes(year)) return false
-  if (![...(target?.rawSearchTitles || []), ...(target?.titles || [])].some((title) => foldAlnum(titleHead(title)) === head)) return false
+  if (![...(target?.rawSearchTitles || []), ...(target?.titles || [])].some((title) => foldAlnum(titleHead(title)) === head ||
+    titleOpeningCuts(title).some((opening) => foldAlnum(opening) === head))) return false
   return !(target?.relatedTitles || []).some((relation) => Number(relation?.year) === year && (relation.titles || []).some((title) => foldAlnum(title).startsWith(head))) &&
     !(target?.aliasOwners || []).some((owner) => Number(owner?.year) === year && Number(owner?.id) !== Number(target?.anilistId) && foldAlnum(String(owner.key || '').split('|')[0]).startsWith(head))
 }

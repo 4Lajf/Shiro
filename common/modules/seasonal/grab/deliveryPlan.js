@@ -332,7 +332,7 @@ export function seasonalRuntimeProofForCandidate (target, candidate) {
     relatedTitles: runtimeProofRelatedTitles(target?.relatedTitles),
     ...(Array.isArray(target?.aliasOwners) ? { aliasOwners: runtimeProofAliasOwners(target.aliasOwners) } : {}),
     ...(runtimeProofString(target?.format, 40) ? { format: runtimeProofString(target.format, 40).toUpperCase() } : {}),
-    ...([['episodes', 0], ['latestAired', 0], ['seasonHint', 1], ['extrasParentSeasonHint', 1], ['mappedEpisode', 1], ['absoluteEpisode', 1], ['tvSlotEpisode', 1], ['year', 0], ['partHint', 1], ['episodeOffset', -1000000]]
+    ...([['episodes', 0], ['latestAired', 0], ['seasonHint', 1], ['extrasParentSeasonHint', 1], ['mappedEpisode', 1], ['absoluteEpisode', 1], ['chainEpisodes', 1], ['tvSlotEpisode', 1], ['year', 0], ['partHint', 1], ['episodeOffset', -1000000]]
       .flatMap(([key, min]) => {
         const number = runtimeProofNumber(target?.[key], Number(min))
         return number == null ? [] : [[key, number]]

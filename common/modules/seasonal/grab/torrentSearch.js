@@ -215,6 +215,7 @@ export async function searchNyaaTorrentResults (options) {
     displayTitle: media.title?.userPreferred || media.title?.romaji || String(media.id),
     absoluteEpisode,
     absoluteEpisodePrior,
+    chainEpisodes: facts.chainEpisodes ?? undefined,
     mappedEpisode,
     tvSlotEpisode,
     seasonHint: seasonHint || undefined,

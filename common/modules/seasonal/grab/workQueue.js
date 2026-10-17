@@ -237,7 +237,7 @@ export async function buildGrabWorkQueue (opts = {}) {
         titles: mediaTitles
       })
       // The modal search derives the same facts with the same helper (torrentSearch.js).
-      const { seasonHint: epSeasonHint, absoluteEpisode, mappedEpisode, absoluteEpisodePrior, episodeAirDate, followingAirDate, startAirDate, mappedSeason, sceneNumbering, episodeTitles, weeklyRelease } = targetEpisodeFacts(media, mappings, nextEpisode, {
+      const { seasonHint: epSeasonHint, absoluteEpisode, mappedEpisode, absoluteEpisodePrior, chainEpisodes, episodeAirDate, followingAirDate, startAirDate, mappedSeason, sceneNumbering, episodeTitles, weeklyRelease } = targetEpisodeFacts(media, mappings, nextEpisode, {
         titles: mediaTitles,
         priorPartEpisodes,
         priorChainComplete,
@@ -285,6 +285,8 @@ export async function buildGrabWorkQueue (opts = {}) {
         mappedEpisode: mappedEpisode ?? undefined,
         absoluteEpisode: absoluteEpisode ?? undefined,
         absoluteEpisodePrior: absoluteEpisodePrior ?? undefined,
+        // AniList's serial chain count before the entry, where known whole: what a number counted on names.
+        chainEpisodes: chainEpisodes ?? undefined,
         tvSlotEpisode: tvSlotEpisode ?? undefined,
         seasonHint: epSeasonHint ?? undefined,
         extrasParentSeasonHint: extrasParentSeasonHint ?? undefined,

@@ -23,6 +23,7 @@
  */
 
 import sharedNamesData from './sharedNames.json' with { type: 'json' }
+import { chainReadsOtherKey } from './episodeMapping.js'
 
 const ROMAN = { ii: 2, iii: 3, iv: 4, v: 5, vi: 6, vii: 7, viii: 8, ix: 9, x: 10 }
 const ORDINAL = { first: 1, second: 2, third: 3, fourth: 4, fifth: 5, sixth: 6 }
@@ -813,6 +814,9 @@ export function weeklyAiringDoubt (target, { lines, episode, season, stating = l
   // key 4, S01E15; `Show S02E15` for the second cour's key 2), `SxxEyy` stating only that season.
   const tvdb = episode === Number(target?.mappedEpisode) && Number(target?.mappedSeason) >= 1 && (!sxe || season === Number(target.mappedSeason))
   if (episode !== key && (!((!sxe && (episode === Number(target?.absoluteEpisode) || laterShared)) || tvdb) || !(prior > 0 && episode - key >= prior))) return 'count'
+  // Late, no airing week stands behind the number: one AniList's chain count reads as another key (`chainReadsOtherKey`:
+  // `[PM] AG - 283`, key 4's absolute and key 7 after AniList's 276) names neither.
+  if (late && chainReadsOtherKey(target, episode)) return 'count'
   if (lines.some((line) => (!late && discSourced(line)) || /(?:^|[^a-z])(?:batch|complete)(?![a-z])/i.test(line))) return 'not_weekly'
   const years = [target?.year, ...prequels.map((relation) => relation.year)].map(Number)
   if (lines.some((line) => explicitTitleYears(line).some((year) => !years.includes(year) && !yearNamesOwnLine(target, year, { season, episode })))) return 'year'

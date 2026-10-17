@@ -15,8 +15,11 @@ const SEASON_RE = /\b(?:(\d+)(?:st|nd|rd|th)\s*season|season\s*s?\s*(\d+)|s\s*(\
  * `Stagione` stayed glued to the title.
  */
 const FOREIGN_SEASON_RE = /\b(?:stagione|saison|temporada|staffel|sezon(?:as|u|ie)?|sezona|sezone|сезон|시즌|季)\s*(\d{1,2})?\b/gi
-/** Roman season markers: trailing, or before dashed episode / brackets (Overlord II - 01). */
-const ROMAN_SEASON_RE = /\s+\b(II|III|IV|V|VI|VII|VIII|IX|X)\b(?=\s*$|\s*[-–~[(])/i
+/**
+ * Roman season markers: trailing, or before dashed episode / brackets (Overlord II - 01). Not one a hyphen joins to the word
+ * after it (`Lord El-Melloi II-sei`, the second): a name.
+ */
+const ROMAN_SEASON_RE = /\s+\b(II|III|IV|V|VI|VII|VIII|IX|X)\b(?=\s*$|\s*[-–~[(])(?![-–]\p{L})/iu
 /**
  * The installment index a release states for an *extra* — `Hellsing Ultimate OVA III`,
  * `Shingeki no Kyojin OAD - 07`, `… OVA 2`.
