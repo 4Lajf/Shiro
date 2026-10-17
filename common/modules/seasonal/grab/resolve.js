@@ -1025,7 +1025,7 @@ function releaseHasUnanchoredSingleWordAlias (identityTitle, target) {
  * name could have aired the number then (`weeklyAiringDoubt`). Never a line named as a related work (`Concrete Revolutio -
  * Choujin Gensou - 05` beside its sequel), stating a part of a related work's title no title of the target holds, nor for a
  * target a work off its serial chain is titled on from (an alternative version, a side story, a film: the subtitle may be
- * theirs).
+ * theirs), nor a phrase after the number.
  * @param {string} line
  * @param {any} target
  * @param {number | null} episode
@@ -1036,6 +1036,10 @@ function qualifierPlacedByAiring (line, target, episode, published) {
   const name = foldAlnum(releaseTitlePrefix(line))
   const own = [...(target?.rawSearchTitles || []), ...(target?.titles || [])].map(foldAlnum).filter((key) => key.length >= 4)
   const chain = (relation) => ['PREQUEL', 'SEQUEL'].includes(relation?.relationType) && ['TV', 'TV_SHORT', 'ONA'].includes(String(relation?.format || '').toUpperCase())
+  // The subtitle stands in the name before the number, not in a phrase after it (an episode title, not the key's: `Show 005
+  // The Day Everything Changed`).
+  const base = String(line).split('/').at(-1).replace(/_/g, ' ')
+  if (new RegExp(String.raw`(?:^|[\s.-])0*${Number(episode)}(?:v\d)?\s+\p{L}`, 'u').test(base)) return false
   if (!name || (target?.relatedTitles || []).some((relation) => (relation?.titles || []).some((title) => {
     const key = foldAlnum(title)
     return key === name || (!chain(relation) && own.some((ownName) => key.startsWith(ownName))) ||
