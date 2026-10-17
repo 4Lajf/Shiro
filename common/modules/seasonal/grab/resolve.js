@@ -1284,11 +1284,12 @@ async function resolveReleaseToTargetUncached (parsed, target, opts = {}) {
   if (!titleOk && !seadex) titleOk = headWithOwnYear(fileName || rawTitle, rawTitle, target)
   if (!titleOk && !seadex) titleOk = prequelNamedSeason(rawTitle, target)
   if (!titleOk && !seadex) titleOk = ownTitleOpening(rawTitle, target) || prequelNameNumbersOn(rawTitle, target, parseEpisodeField(parsed.episodeNumber).single)
-  // A line the identity verifier proves is the target's (a head its airing week places, a name its ledger gives the target
-  // alone: `[HorribleSubs] Magi - 05`) passes the title gate as well; every gate below still runs, and delivery verifies again.
-  // A stated season must be the one TVDB files the key under, with TVDB's own number for it (`Shin no Nakama S2 - 11`).
+  // A line the identity verifier proves is the target's, out while the key aired (a head its airing week places: `[HorribleSubs]
+  // Magi - 05`), passes the title gate as well; every gate below still runs, and delivery verifies again. A stated season must
+  // be the one TVDB files the key under, with TVDB's own number for it (`Shin no Nakama S2 - 11`).
   const bridgeSeason = seasonTokenFromReleaseTitle(fileName || rawTitle)
-  if (!titleOk && !seadex && !titleVetoed && !namesPartSibling && (!Number.isFinite(bridgeSeason) ||
+  if (!titleOk && !seadex && !titleVetoed && !namesPartSibling && publishedWhileAiring(target, Date.parse(String(opts.pubDate || '')) || null, fileName || rawTitle) &&
+      (!Number.isFinite(bridgeSeason) ||
       (bridgeSeason === Number(target.mappedSeason) && parseEpisodeField(parsed.episodeNumber).single === Number(target.mappedEpisode)))) {
     titleOk = verifyBenchmarkCandidate({ title: fileName || rawTitle, pubDate: opts.pubDate }, target).verdict === 'verified'
   }
