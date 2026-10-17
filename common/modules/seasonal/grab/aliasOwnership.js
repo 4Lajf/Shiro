@@ -291,7 +291,7 @@ const OPENING_TAIL = /^(?:of|the|a|an|to|and|in|on|at|by|for|with|from|no|wo|wa|
 
 /**
  * The openings one Latin title of a series offers (`titleOpenings`): its first words, at least two and ten letters, cut
- * before at least two more; where the title is cut by its own comma, colon or dash (`Shinmai Ossan Bouken-sha, Saikyou Party
+ * before at least two more; where the title is cut by its own comma, colon, dash or closing quote (`Shinmai Ossan Bouken-sha, Saikyou Party
  * ni …`, `Moto Eiyuu wa, Jikka kara …`), only there, else never after a function word (`OPENING_TAIL`: `Priestesses of`).
  * None of a title in another script or stating a later season or part.
  * @param {string} title
@@ -302,7 +302,7 @@ export function titleOpeningCuts (title) {
   if (latinProjection(title) != null || c.season > 1 || c.part > 1) return []
   const all = String(title).match(/[\p{L}\p{N}]+/gu) || []
   const ok = (end) => end >= 2 && end <= all.length - 2 && openingFold(all.slice(0, end).join(' ')).length >= 10
-  const marked = [...String(title).matchAll(/[,:：]|\s[-–—~]\s/g)].map((m) => (String(title).slice(0, m.index).match(/[\p{L}\p{N}]+/gu) || []).length).filter(ok)
+  const marked = [...String(title).matchAll(/[,:："”」』]|\s[-–—~]\s/g)].map((m) => (String(title).slice(0, m.index).match(/[\p{L}\p{N}]+/gu) || []).length).filter(ok)
   const ends = marked.length ? [...new Set(marked)] : all.map((_, i) => i + 1).filter((end) => ok(end) && !OPENING_TAIL.test(all[end - 1]))
   return ends.map((end) => all.slice(0, end).join(' '))
 }
@@ -798,17 +798,6 @@ export function weeklyAiringDoubt (target, { lines, episode, season, stating = l
   if (late && episode === key) return 'key'
   if (target?.sceneNumbering?.sameNumberKey != null || !(weekly.numbers || []).includes(episode)) return 'number_shared'
   const related = target?.relatedTitles || []
-  // A line spelling a related work's own title, none of the target's nor the head its own titles run on from (`Show` of `Show:
-  // Subtitle`), with a number that work holds, states that work's episode, whatever week it went out (`Kaguya-sama - Love is
-  // War? - 05` aimed at the third season, its segments in any order).
-  const ownTitles = [target?.title, target?.english, target?.displayTitle, ...(target?.nativeTitles || []), ...(target?.rawSearchTitles || []),
-    ...(target?.titles || [])].filter(Boolean)
-  const own = new Set([...ownTitles.map(nameSegments), ...ownTitles.map((title) => String(title).split(/\s*[:：]\s+|\s+[-–—~]\s+/))
-    .filter((segments) => segments.length > 1).map((segments) => nameSegments(segments[0]))])
-  const lineName = (line) => releaseTitlePrefix(VIDEO_EXTENSION.test(String(line)) ? String(line).split('/').at(-1) : String(line).replace(/\//g, ' '))
-  const spelled = new Set(stating.map((line) => nameSegments(lineName(line))).filter(Boolean))
-  if (related.some((relation) => !(Number(relation?.episodes) > 0 && episode > Number(relation.episodes)) &&
-    (relation?.titles || []).some((title) => spelled.has(nameSegments(title)) && !own.has(nameSegments(title))))) return 'related_named'
   const prequels = related.filter((relation) => relation?.relationType === 'PREQUEL' && serial(relation))
   const prior = prequels.length ? prequels.reduce((sum, relation) => sum + (Number(relation.episodes) || 0), 0) : ownFirstSeasonCount(target)
   if (season != null && !statesOwnSeason(target, season, episode)) return 'season'
@@ -856,12 +845,6 @@ export function weeklyAiringDoubt (target, { lines, episode, season, stating = l
   }
   if (late) return [...owners.values()].some(mayNumber) ? 'reach' : null
   return [...owners.values()].some(mayAir) ? 'on_air' : null
-}
-
-/** A name's segments (`Show: Subtitle`, `Subtitle - Show`), each folded, in order of their spelling: one key for any order. */
-function nameSegments (name) {
-  return String(name || '').replace(/\//g, ' ').split(/\s*[:：]\s+|\s+[-–—~]\s+/).map((segment) => segment.normalize('NFKD').toLowerCase().replace(/[^\p{L}\p{N}]/gu, ''))
-    .filter(Boolean).sort().join('|')
 }
 
 /**
