@@ -52,9 +52,9 @@ function bindNativeIdentity (originalTarget, resolvedTarget = originalTarget) {
   return target
 }
 
-export const BENCHMARK_VERIFIER_VERSION = 'strict-title-v62'
+export const BENCHMARK_VERIFIER_VERSION = 'strict-title-v63'
 /** Proof derived from the immutable `info` dictionary and its actual file list. */
-export const BENCHMARK_FILE_VERIFIER_VERSION = 'strict-file-v69'
+export const BENCHMARK_FILE_VERIFIER_VERSION = 'strict-file-v70'
 /**
  * The benchmark target builder (`buildTarget` in the probe, its replay in the report) whose
  * snapshots this verifier reads. A snapshot from another builder carries other evidence
@@ -1230,9 +1230,10 @@ function bareNumberClaim (title, target) {
   // number of its own) after a dash. A number the target's count cannot hold is no episode of it (`Gundam 0083 - ...`).
   // Padded or three digits wide, the number needs no dash before the title (`Show_020_Episode_Title`, `Show_210_Title`): a
   // name's own numeral is neither (one that is, `Cyborg 009`, is a name the checks below know). The title opens as one does, a
-  // capital before small letters (`The_Battle`), not a tag (`984_VOSTFR`).
+  // capital before small letters (`The_Battle`), not a tag (`984_VOSTFR`); a dashed number is read by the dash rules
+  // (`- 01 Special Edition` titles no episode).
   const titled = /^(.*\S)\s+0*(\d{1,4})(?:\s?v\d+)?(?:\s+(?:SUB|DUB|RAW))?\s+[-–—]\s+(?=\p{L})(?!.*[-–—]\s*\d)(.*)$/iu.exec(line) ||
-    /^(.*?\S)\s+(0\d{1,3}|[1-9]\d{2})(?:\s?v\d+)?\s+(?=\p{Lu}\p{Ll}|[AI]\s)(?!.*[-–—]\s*\d)(.*)$/u.exec(line)
+    /^(.*?\S)(?<![-–—])\s+(0\d{1,3}|[1-9]\d{2})(?:\s?v\d+)?\s+(?=\p{Lu}\p{Ll}|[AI]\s)(?!.*[-–—]\s*\d)(.*)$/u.exec(line)
   const count = Number(target?.episodes)
   // The name runs up to the number: no dashed number and no listing (`Show - 20 & 21 - Batch`) before it.
   // Nor a related work's subtitle after it (`Show 2 - The Enchanted Parade` is the second film).
@@ -2843,6 +2844,11 @@ export function verifyBenchmarkCandidate (candidate, target, opts = {}) {
     Number.isFinite(releasePart) && releasePart > 0 && releasePart !== wantedPart
   ) {
     conflicts.push('wrong_part')
+  }
+  // A later part of a target that declares none (`Show 1st Season Part 2 - 03` for a two-cour entry): the number may restart in
+  // that part, so it names no key on its own.
+  if (!Number.isFinite(wantedPart) && releasePart > 1 && episode != null && !span && !targetIsExtra(target) && !allTargetTitles(target).some((alias) => partSplitNumber(alias) === releasePart)) {
+    uncertainties.push('unproven_part_restart_episode')
   }
   if (seasonZero && !hasPositiveSeasonEpisode && !targetIsExtra(target)) {
     conflicts.push('season_zero_for_non_extra')
