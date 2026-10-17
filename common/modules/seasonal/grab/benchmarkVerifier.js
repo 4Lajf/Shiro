@@ -21,7 +21,7 @@ import {
   stripSeasonWords
 } from './titleNormalize.js'
 import { AIRDATE_MARGIN_MS, allowedSearchEpisodes, chainReadsOtherKey, prequelContinuousPackMapping, prologueFirstKey } from './episodeMapping.js'
-import { canonicalTitle, claimKeys, closingSymbol, competingOwners, discSourced, sharedNameIndex, explicitTitleYears, latinProjection, mainTitle, titleOpenings, titleOpeningCuts, ownTitleSeasonOne, nativeKey, ownershipKey, ownershipReadings, premieredAfter, premiereWindow, publishedWhileAiring, releaseTitlePrefix, sameYearOpening, statesOwnSeason, weeklyAiringDoubt, workOwnershipKeys, yearNamesOwnLine } from './aliasOwnership.js'
+import { canonicalTitle, claimKeys, closingSymbol, competingOwners, discSourced, sharedNameIndex, explicitTitleYears, latinProjection, mainTitle, nameSeasonOneCountsOn, titleOpenings, titleOpeningCuts, ownTitleSeasonOne, nativeKey, ownershipKey, ownershipReadings, premieredAfter, premiereWindow, publishedWhileAiring, releaseTitlePrefix, sameYearOpening, statesOwnSeason, weeklyAiringDoubt, workOwnershipKeys, yearNamesOwnLine } from './aliasOwnership.js'
 import { isVideoFilePath as isPlayableFilePath } from '../../anime/videoFiles.js'
 import { broadcastOrderEpisode, episodesFromFileName } from '../../anime/episodeFromName.js'
 import { maskLiteralTargetTitles } from '../../anime/titleOwnedTokens.js'
@@ -53,9 +53,9 @@ function bindNativeIdentity (originalTarget, resolvedTarget = originalTarget) {
   return target
 }
 
-export const BENCHMARK_VERIFIER_VERSION = 'strict-title-v69'
+export const BENCHMARK_VERIFIER_VERSION = 'strict-title-v70'
 /** Proof derived from the immutable `info` dictionary and its actual file list. */
-export const BENCHMARK_FILE_VERIFIER_VERSION = 'strict-file-v76'
+export const BENCHMARK_FILE_VERIFIER_VERSION = 'strict-file-v77'
 /**
  * The benchmark target builder (`buildTarget` in the probe, its replay in the report) whose
  * snapshots this verifier reads. A snapshot from another builder carries other evidence
@@ -2769,7 +2769,7 @@ export function verifyBenchmarkCandidate (candidate, target, opts = {}) {
   const uncertainties = []
   const fileClaim = numberedFileClaim(title, target) || seasonNumberedFileClaim(title) || seasonEpisodeNamedFileClaim(title) || prefixNumberedFileClaim(title) || bareNumberClaim(title, target)
   const contextYears = Array.isArray(opts.contextTitleYears) ? opts.contextTitleYears : []
-  const evidence = titleEvidence(title, target) || (fileClaim ? titleEvidence(fileClaim.title, target) : null)
+  let evidence = titleEvidence(title, target) || (fileClaim ? titleEvidence(fileClaim.title, target) : null)
   const sibling = siblingEvidence(title, target)
   const allowed = new Set(allowedSearchEpisodes(target).filter((n) => Number.isFinite(n) && n > 0))
   const fileEpisodes = statedFileEpisodes(title)
@@ -2789,6 +2789,10 @@ export function verifyBenchmarkCandidate (candidate, target, opts = {}) {
     seasonTokenFromReleaseTitle(ownMasked)
   // Season words only inside an own name the line spells whole are the name's: the line states no season of its own.
   if (Number.isFinite(statedSeason) && statedSeason !== targetInstallment(target) && seasonWordsOnlyInOwnName(title, ownMasked)) statedSeason = null
+  // Season 1 of a name another installment holds, numbered on through its installments to the key (`BLEACH Thousand-Year
+  // Blood War S01E37` for the third part's key 11): a streamer filing the parts as one series names the target so.
+  const countedName = !evidence && statedSeason === 1 && nameSeasonOneCountsOn(target, title, episode)
+  if (countedName) evidence = { kind: 'counted_name' }
   const seasonSpan = releaseSeasonSpan(title)
   let releasePart = partSplitNumber(title)
   const wantedPart = targetPart(target, !Number.isFinite(releasePart) && evidence?.sourceBoundInstallment === true)
@@ -2883,7 +2887,7 @@ export function verifyBenchmarkCandidate (candidate, target, opts = {}) {
     Number.isFinite(statedSeason) && statedSeason > 0 && statedSeason !== installment &&
     !(releaseSeasonSpan(ownMasked) && installment >= releaseSeasonSpan(ownMasked).lo && installment <= releaseSeasonSpan(ownMasked).hi) &&
     !(catalogAliases(target).some((alias) => aliasDeclaresSeason(alias.title, statedSeason)) && (wantedSeason == null || ownNameSeason(target, statedSeason, episode))) &&
-    !(statedSeason === 1 && ownTitleSeasonOne(target, title)) &&
+    !(statedSeason === 1 && (ownTitleSeasonOne(target, title) || nameSeasonOneCountsOn(target, title, episode))) &&
     // `Show S01E13` for the second season's key 1 where TVDB numbers it S01E13: season 1 numbered on, TVDB's own reading
     // of the key (`Bungou Stray Dogs Season 1 - 13` is no key of a second season TVDB numbers from S02E01).
     // A slot TVDB shares between keys (`sceneNumbering`) names neither.
@@ -2963,7 +2967,8 @@ export function verifyBenchmarkCandidate (candidate, target, opts = {}) {
   // tags a fresh release by its name.
   const bound = sourceBoundTargets.has(target)
   let headDoubt = false
-  if (evidence && !sourceIdPinned && (!bound || (targetIsExtra(target) && !FORMAT_WORD.test(title.replace(/_/g, ' '))))) {
+  // A name counted on through its installments to the key (`countedName`) is settled by that count: no owner reading applies.
+  if (evidence && !countedName && !sourceIdPinned && (!bound || (targetIsExtra(target) && !FORMAT_WORD.test(title.replace(/_/g, ' '))))) {
     const named = canonicalTitle(evidence.alias)
     const stating = { season: Number.isFinite(statedSeason) && statedSeason > 0 ? statedSeason : null, part: Number.isFinite(releasePart) && releasePart > 0 ? releasePart : null }
     const claim = { ...named, ...(stating.season ? { season: stating.season } : {}), ...(stating.part ? { part: stating.part } : {}) }

@@ -349,15 +349,7 @@ export function openingKey (opening) {
  * @param {string} headline
  */
 export function ownTitleSeasonOne (target, headline) {
-  // The name before the season (`[Grp] Witchy.Precure!!.MIRAI.DAYS.S01E01.A.Miraculous…`), `&` read as `and`. A closing
-  // numeral that is not the target's season is the name's (`To Be Hero X`, AniList's third season).
-  const read = (title) => {
-    const c = canonicalTitle(String(title || '').replace(/&/g, ' and '))
-    return c.numeral && c.season !== Number(target?.seasonHint) ? { ...c, base: c.base + c.numeral, season: null, numeral: null } : c
-  }
-  const name = (title) => read(title).base
-  const line = String(headline || '').split('/').pop().replace(/^\s*(?:\[[^\]]*\]\s*)+/, '').replace(/[._]/g, ' ')
-  const base = name(line.split(/\s(?:S\d{1,2}(?:E\d|)|Season\s*\d)/i)[0])
+  const { read, name, line, base } = seasonOneLine(target, headline)
   if (!(Number(target?.seasonHint) > 1) || !base || base.length < 4) return false
   // A title of its own set apart from the franchise's name only by a year (`Spy x Family (2023)`) is that name, unless the
   // line states the year.
@@ -372,6 +364,35 @@ export function ownTitleSeasonOne (target, headline) {
     !(target.relatedTitles || []).some((relation) => (relation?.titles || []).some((title) => relation?.relationType === 'PREQUEL' ? name(title) === base : shared(title))) &&
     !(target.aliasOwners || []).some((owner) => Number(owner?.id) !== self && (String(owner?.key || '') === `${base}|1|1` ||
       (String(owner?.key || '').split('|')[0] === base && (owner?.chain || []).map(Number).includes(self))))
+}
+
+/** The name a line states season 1 of (`[Grp] Witchy.Precure!!.MIRAI.DAYS.S01E01.A.Miraculous…`), read canonically. */
+function seasonOneLine (target, headline) {
+  // `&` read as `and`. A closing numeral that is not the target's season is the name's (`To Be Hero X`, AniList's third season).
+  const read = (title) => {
+    const c = canonicalTitle(String(title || '').replace(/&/g, ' and '))
+    return c.numeral && c.season !== Number(target?.seasonHint) ? { ...c, base: c.base + c.numeral, season: null, numeral: null } : c
+  }
+  const name = (title) => read(title).base
+  const line = String(headline || '').split('/').pop().replace(/^\s*(?:\[[^\]]*\]\s*)+/, '').replace(/[._]/g, ' ')
+  return { read, name, line, base: name(line.split(/\s(?:S\d{1,2}(?:E\d|)|Season\s*\d)/i)[0]) }
+}
+
+/**
+ * Whether a line stating season 1 of a name numbers on through that name's installments to the target's key (`BLEACH
+ * Thousand-Year Blood War S01E37` for the third part's key 11, after two parts of 13): a streamer filing the parts as one
+ * series. The name is a direct serial prequel's, as a later part of it (`BLEACH: Thousand Year Blood War Part 2`), and the
+ * number is TVDB's own for the key in the season TVDB files that run under (S17E37).
+ * @param {any} target
+ * @param {string} headline
+ * @param {number | null} episode
+ */
+export function nameSeasonOneCountsOn (target, headline, episode) {
+  const { read, base } = seasonOneLine(target, headline)
+  if (!base || base.length < 4 || !(Number(target?.mappedSeason) > 1) || !(Number(episode) > Number(target?.nextEpisode)) ||
+      Number(episode) !== Number(target?.mappedEpisode)) return false
+  return (target?.relatedTitles || []).some((relation) => relation?.relationType === 'PREQUEL' && SERIAL.has(String(relation.format || '').toUpperCase()) &&
+    (relation.titles || []).some((title) => { const c = read(title); return c.base === base && (c.part > 1 || c.season > 1) }))
 }
 
 /**

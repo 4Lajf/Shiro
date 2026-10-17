@@ -486,9 +486,10 @@ function matchWantedEpisodes (list, wanted, opts = {}) {
   let anyParsed = false
   const wantedSeason = Number(opts?.seasonHint)
   const hasWantedSeason = Number.isFinite(wantedSeason) && wantedSeason > 0
-  // `Show S01E13` for a later season's key TVDB numbers S01E13 (season 1 numbered on): that key, when no file states the
-  // wanted season.
-  const absolute = Number(opts?.target?.mappedSeason) === 1 ? Number(opts?.target?.mappedEpisode) : NaN
+  // `Show S01E13` for a later season's key TVDB numbers S01E13 (season 1 numbered on), or a streamer's season 1 of a run TVDB
+  // files on in a later season (`BLEACH Thousand-Year Blood War S01E37`, TVDB S17E37): that key, when no file states the
+  // wanted season. The verifier still proves the file.
+  const absolute = Number(opts?.target?.mappedSeason) >= 1 ? Number(opts?.target?.mappedEpisode) : NaN
   const continuous = hasWantedSeason && wantedSeason > 1 && absolute > 1 && absolute !== Number(opts?.target?.nextEpisode)
   /** @type {number[]} */
   const seasonOneHits = []

@@ -9,7 +9,7 @@ import { mapEpisode, findSourceMappingTo } from './relations.js'
 import { allowedSearchEpisodes, installmentAbsoluteRange, isMultiEpisode, prologueFirstKey } from './episodeMapping.js'
 import { parseEpisodeField, episodeFieldCoversTarget, seadexAllowsMissingEpisode } from './episodeField.js'
 import { verifyBenchmarkCandidate } from './benchmarkVerifier.js'
-import { explicitTitleYears, titleOpenings, titleOpeningCuts, ownTitleSeasonOne, ownerNumberingRunsOn, ownerOffAirAt, premieredAfter, prequelNumberingContinues, publishedWhileAiring, weeklyAiringDoubt, yearNamesOwnLine } from './aliasOwnership.js'
+import { explicitTitleYears, nameSeasonOneCountsOn, titleOpenings, titleOpeningCuts, ownTitleSeasonOne, ownerNumberingRunsOn, ownerOffAirAt, premieredAfter, prequelNumberingContinues, publishedWhileAiring, weeklyAiringDoubt, yearNamesOwnLine } from './aliasOwnership.js'
 
 /**
  * Season the release states in a way an alias cannot withdraw, or null.
@@ -1286,7 +1286,12 @@ async function resolveReleaseToTargetUncached (parsed, target, opts = {}) {
   if (!titleOk && !seadex) titleOk = ownTitleOpening(rawTitle, target) || prequelNameNumbersOn(rawTitle, target, parseEpisodeField(parsed.episodeNumber).single)
   // A line the identity verifier proves is the target's (a head its airing week places, a name its ledger gives the target
   // alone: `[HorribleSubs] Magi - 05`) passes the title gate as well; every gate below still runs, and delivery verifies again.
-  if (!titleOk && !seadex && !titleVetoed && !namesPartSibling) titleOk = verifyBenchmarkCandidate({ title: fileName || rawTitle, pubDate: opts.pubDate }, target).verdict === 'verified'
+  // A stated season must be the one TVDB files the key under, with TVDB's own number for it (`Shin no Nakama S2 - 11`).
+  const bridgeSeason = seasonTokenFromReleaseTitle(fileName || rawTitle)
+  if (!titleOk && !seadex && !titleVetoed && !namesPartSibling && (!Number.isFinite(bridgeSeason) ||
+      (bridgeSeason === Number(target.mappedSeason) && parseEpisodeField(parsed.episodeNumber).single === Number(target.mappedEpisode)))) {
+    titleOk = verifyBenchmarkCandidate({ title: fileName || rawTitle, pubDate: opts.pubDate }, target).verdict === 'verified'
+  }
 
   // Classic short anthologies list every film in parentheses; bare title match refuses
   // short names inside that long line, so recover when the inventory names this entry.
@@ -1942,7 +1947,9 @@ async function resolveReleaseToTargetUncached (parsed, target, opts = {}) {
   // when asked, so production pays nothing; the coverage harnesses pass it to build the
   // waiver histogram that ranks which term to scope first.
   // `To Be Hero X S01E01`: season 1 of one of the target's own unshared titles (`ownTitleSeasonOne`).
-  const ownTitleSeasonOneWaived = releaseSeason === 1 && want > 1 && ownTitleSeasonOne(target, rawTitle)
+  // `BLEACH Thousand-Year Blood War S01E37`: season 1 of a name numbered on through its installments to the key (`nameSeasonOneCountsOn`).
+  const ownTitleSeasonOneWaived = releaseSeason === 1 && want > 1 && (ownTitleSeasonOne(target, rawTitle) ||
+    nameSeasonOneCountsOn(target, fileName || rawTitle, parseEpisodeField(parsed.episodeNumber).single))
   // `Monogatari Series Second Season - 01` (TVDB's season 3): the season words are the spelled own name's.
   const seasonWordsAreName = Number.isFinite(releaseSeason) && releaseSeason !== want &&
     seasonWordsOnlyInOwnName(fileName || rawTitle, maskLiteralTargetTitles(String(fileName || rawTitle).replace(/_/g, ' '), target))
