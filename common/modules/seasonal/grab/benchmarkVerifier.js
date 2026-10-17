@@ -18,7 +18,8 @@ import {
   seasonTokenFromReleaseTitle,
   seasonWordsOnlyInOwnName,
   stripReleaseNoise,
-  stripSeasonWords
+  stripSeasonWords,
+  unownedNamedArc
 } from './titleNormalize.js'
 import { AIRDATE_MARGIN_MS, allowedSearchEpisodes, chainReadsOtherKey, prequelContinuousPackMapping, prologueFirstKey } from './episodeMapping.js'
 import { canonicalTitle, claimKeys, closingSymbol, competingOwners, discSourced, sharedNameIndex, explicitTitleYears, latinProjection, mainTitle, nameSeasonOneCountsOn, titleOpenings, titleOpeningCuts, ownTitleSeasonOne, nativeKey, ownershipKey, ownershipReadings, premieredAfter, premiereWindow, publishedWhileAiring, releaseTitlePrefix, sameYearOpening, statesOwnSeason, weeklyAiringDoubt, workOwnershipKeys, yearNamesOwnLine } from './aliasOwnership.js'
@@ -54,9 +55,9 @@ function bindNativeIdentity (originalTarget, resolvedTarget = originalTarget) {
   return target
 }
 
-export const BENCHMARK_VERIFIER_VERSION = 'strict-title-v79'
+export const BENCHMARK_VERIFIER_VERSION = 'strict-title-v80'
 /** Proof derived from the immutable `info` dictionary and its actual file list. */
-export const BENCHMARK_FILE_VERIFIER_VERSION = 'strict-file-v86'
+export const BENCHMARK_FILE_VERIFIER_VERSION = 'strict-file-v87'
 /**
  * The benchmark target builder (`buildTarget` in the probe, its replay in the report) whose
  * snapshots this verifier reads. A snapshot from another builder carries other evidence
@@ -2527,7 +2528,10 @@ function chainCountDoubt (target, episode, published, line, anySequel = false) {
  * and not while the target's own key aired (`publishedWhileAiring`), stating no season but one the sequel's own titles state,
  * naming the target by a name of its own the sequel answers to too, and no episode title of the key's (no disc rip either).
  * Neither the target's name nor a year both share says otherwise (`[CameEsp] Mononogatari (2023) - 02`, posted the week the
- * second season, titled `Mononogatari (2023)` too, aired its key 2; `Komi-san wa Komyushou Desu 02 - 01`). Null when none.
+ * second season, titled `Mononogatari (2023)` too, aired its key 2; `Komi-san wa Komyushou Desu 02 - 01`). A number counted on
+ * to the key past its own count is the sequel's key counted on from the target's run, the target's own season stated with it
+ * too (`Golden Kamuy 2nd Season - 14` in the third season's key-2 week); a season past the one TVDB files the target under may
+ * be TVDB's for the sequel (`Bungou Stray Dogs S02E05` for AniList's second season, TVDB's first). Null when none.
  * @param {any} target
  * @param {number | null} episode
  * @param {number | null} published epoch ms
@@ -2535,8 +2539,15 @@ function chainCountDoubt (target, episode, published, line, anySequel = false) {
  * @param {number | null} season the season the line states
  */
 function sequelWeekOwner (target, episode, published, line, season) {
+  // The key's own number is the sequel's key of the number; one counted on to the key past the target's own count (ani.zip's
+  // absolute or AniList's chain count, `Golden Kamuy 2nd Season - 14` for key 2) is the sequel's key counted on from the
+  // target's run, the target's own season stated with it as well.
+  const own = Number(target?.episodes)
+  const countedOn = own > 0 && episode > own && Number(target?.nextEpisode) >= 1 &&
+    (episode === Number(target?.absoluteEpisode) || episode - Number(target?.chainEpisodes) === Number(target?.nextEpisode))
+  const key = countedOn ? episode - own : episode
   // A disc rip is no weekly line: the sequel's discs are not out the week its key airs.
-  if (!(published > 0) || !(Number(episode) >= 1) || Number(episode) !== Number(target?.nextEpisode) || !serialFormat(target) || discSourced(line) ||
+  if (!(published > 0) || !(Number(episode) >= 1) || (!countedOn && Number(episode) !== Number(target?.nextEpisode)) || !serialFormat(target) || discSourced(line) ||
     publishedWhileAiring(target, published, line)) return null
   // The line names the target by a name of its own (a base of its titles), and states no year the sequel is not of, and no
   // episode title of the key's own.
@@ -2553,17 +2564,21 @@ function sequelWeekOwner (target, episode, published, line, season) {
   const name = words(numeral ? releaseTitlePrefix(line).replace(/\s*0*\d\s*$/, '') : releaseTitlePrefix(line))
   const leads = (title) => !!name && words(title).startsWith(`${name} `)
   const start = instantMs(target?.startAirDate) ?? premiereWindow(target)?.[0]
+  // A season TVDB files the target before (`Bungou Stray Dogs S02E05` for AniList's second season, TVDB's season 1) may be
+  // TVDB's for the sequel.
+  const tvdbOtherSeason = season != null && Number(target?.mappedSeason) > 0 && season > Number(target.mappedSeason)
   return (target?.relatedTitles || []).find((relation) => {
     if (!(relation?.titles || []).some((title) => canonicalTitle(title).base === lineBase || leads(title)) ||
       years.some((year) => year !== Number(relation.year) && !(relation.titles || []).some((title) => explicitTitleYears(title).includes(year)))) return false
     const window = relation?.relationType === 'SEQUEL' && serialFormat(relation) ? premiereWindow(relation) : null
     // Dated to the day, and after the target premiered (an older work AniList relates so is no later part).
     if (!window || window[1] - window[0] > DAY_MS || (start != null && window[1] <= start)) return false
-    if ((Number(relation.episodes) > 0 && Number(relation.episodes) < episode) ||
-      (season != null && !(relation.titles || []).some((title) => canonicalTitle(title).season === season))) return false
+    if ((Number(relation.episodes) > 0 && Number(relation.episodes) < key) ||
+      (season != null && !(countedOn && season === targetInstallment(target)) && !tvdbOtherSeason &&
+        !(relation.titles || []).some((title) => canonicalTitle(title).season === season))) return false
     // A break week a cour or so (one per eight keys) only puts the key later.
-    const aired = window[0] + (episode - 1) * 7 * DAY_MS
-    return published >= aired - DAY_MS && published <= aired + (8 + 7 * Math.floor((episode - 1) / 8)) * DAY_MS
+    const aired = window[0] + (key - 1) * 7 * DAY_MS
+    return published >= aired - DAY_MS && published <= aired + (8 + 7 * Math.floor((key - 1) / 8)) * DAY_MS
   }) || null
 }
 
@@ -2905,11 +2920,7 @@ export function verifyBenchmarkCandidate (candidate, target, opts = {}) {
   }
   // A separately named arc is affirmative identity, even when it is not a direct
   // relation in the frozen graph (later arcs are often several hops away).
-  const arc = /(?:\s[-–—:]\s*|:\s*)([^:–—]+?\b(?:hen|arc))\s*$/i.exec(identityHeadline)
-  if (arc && !allTargetTitles(target).some((alias) => foldAlnum(alias).includes(foldAlnum(arc[1])) ||
-    (/\b(?:hen|arc)\b/i.test(alias) && foldAlnum(identityHeadline).includes(foldAlnum(alias))))) {
-    conflicts.push('wrong_named_arc')
-  }
+  if (unownedNamedArc(identityHeadline, allTargetTitles(target))) conflicts.push('wrong_named_arc')
   const wantedYear = Number(target?.year)
   const releaseYears = explicitTitleYears(title)
   const candidateIsSeadex = !!candidate?.seadex
