@@ -54,9 +54,9 @@ function bindNativeIdentity (originalTarget, resolvedTarget = originalTarget) {
   return target
 }
 
-export const BENCHMARK_VERIFIER_VERSION = 'strict-title-v78'
+export const BENCHMARK_VERIFIER_VERSION = 'strict-title-v79'
 /** Proof derived from the immutable `info` dictionary and its actual file list. */
-export const BENCHMARK_FILE_VERIFIER_VERSION = 'strict-file-v85'
+export const BENCHMARK_FILE_VERIFIER_VERSION = 'strict-file-v86'
 /**
  * The benchmark target builder (`buildTarget` in the probe, its replay in the report) whose
  * snapshots this verifier reads. A snapshot from another builder carries other evidence
@@ -2524,7 +2524,8 @@ function chainCountDoubt (target, episode, published, line, anySequel = false) {
  * The serial sequel a weekly line of the target's key belongs to by its week (`chainCountDoubt` for the key's own number): one
  * posted from a day before to eight days after the sequel's key of the number aired (its premiere day and a week per key on, a week
  * later per eight keys for breaks),
- * and not while the target's own key aired (`publishedWhileAiring`), stating no season but one the sequel's own titles state.
+ * and not while the target's own key aired (`publishedWhileAiring`), stating no season but one the sequel's own titles state,
+ * naming the target by a name of its own the sequel answers to too, and no episode title of the key's (no disc rip either).
  * Neither the target's name nor a year both share says otherwise (`[CameEsp] Mononogatari (2023) - 02`, posted the week the
  * second season, titled `Mononogatari (2023)` too, aired its key 2; `Komi-san wa Komyushou Desu 02 - 01`). Null when none.
  * @param {any} target
@@ -2534,10 +2535,27 @@ function chainCountDoubt (target, episode, published, line, anySequel = false) {
  * @param {number | null} season the season the line states
  */
 function sequelWeekOwner (target, episode, published, line, season) {
-  if (!(published > 0) || !(Number(episode) >= 1) || Number(episode) !== Number(target?.nextEpisode) || !serialFormat(target) ||
+  // A disc rip is no weekly line: the sequel's discs are not out the week its key airs.
+  if (!(published > 0) || !(Number(episode) >= 1) || Number(episode) !== Number(target?.nextEpisode) || !serialFormat(target) || discSourced(line) ||
     publishedWhileAiring(target, published, line)) return null
+  // The line names the target by a name of its own (a base of its titles), and states no year the sequel is not of, and no
+  // episode title of the key's own.
+  const ownBases = new Set(allTargetTitles(target).map((title) => canonicalTitle(title).base).filter(Boolean))
+  let lineBase = canonicalTitle(releaseTitlePrefix(line)).base
+  // A numeral closing an own name right before the number is a season (`Komi-san wa Komyushou Desu 02 - 01`).
+  const numeral = !ownBases.has(lineBase) && /^(.*\D)0*([2-9])$/.exec(lineBase)
+  if (numeral && ownBases.has(numeral[1]) && season == null) [lineBase, season] = [numeral[1], Number(numeral[2])]
+  const years = explicitTitleYears(line)
+  if (!ownBases.has(lineBase) || namesOwnEpisodeTitle(line, target)) return null
+  // The sequel answers to the name: one of its titles is it, or runs on from it word for word (`Active Raid: ... 2nd` from `Active
+  // Raid`; `Sailor Moon SuperS` does not run on from `Sailor Moon S`).
+  const words = (text) => latinWords(text).join(' ')
+  const name = words(numeral ? releaseTitlePrefix(line).replace(/\s*0*\d\s*$/, '') : releaseTitlePrefix(line))
+  const leads = (title) => !!name && words(title).startsWith(`${name} `)
   const start = instantMs(target?.startAirDate) ?? premiereWindow(target)?.[0]
   return (target?.relatedTitles || []).find((relation) => {
+    if (!(relation?.titles || []).some((title) => canonicalTitle(title).base === lineBase || leads(title)) ||
+      years.some((year) => year !== Number(relation.year) && !(relation.titles || []).some((title) => explicitTitleYears(title).includes(year)))) return false
     const window = relation?.relationType === 'SEQUEL' && serialFormat(relation) ? premiereWindow(relation) : null
     // Dated to the day, and after the target premiered (an older work AniList relates so is no later part).
     if (!window || window[1] - window[0] > DAY_MS || (start != null && window[1] <= start)) return false

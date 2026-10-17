@@ -54,7 +54,9 @@
 // strict-title-v75 / strict-file-v82 / audit-target-v43 (review round 23, fix pass 3: TVDB's later numbers in the week, own catalog seasons),
 // strict-title-v77 / strict-file-v84 / audit-target-v43 (review round 23, fix pass 3: only numbered own parentheses),
 // strict-title-v78 / strict-file-v85 / audit-target-v43 (review round 24, fix pass 1: an older homonym's line, the sequel's week,
-// the name's own season 1, a period before the first season);
+// the name's own season 1, a period before the first season),
+// strict-title-v79 / strict-file-v86 / audit-target-v43 (review round 24, fix pass 1: homonyms out by then, sequel weeks by a name the
+// sequel answers to, never a disc rip or the key's own episode title);
 // see aliasOwnership.selftest.mjs). Each accepting rule is paired with the negative
 // it must keep refusing.
 //   node --import ./scripts/shiru-node-hooks.mjs --experimental-default-type=module common/modules/seasonal/grab/identityAudit.selftest.mjs
@@ -66,8 +68,8 @@ import { explicitTitleYears, openingKey, ownTitleSeasonOne, nameSeasonOneCountsO
 import { extraSeriesEpisode, releaseEpisodeSpan, releaseMatchesTargetTitles, titlesLooselyMatch } from './titleNormalize.js'
 import { broadcastOrderEpisode } from '../../anime/episodeFromName.js'
 
-assert.equal(BENCHMARK_VERIFIER_VERSION, 'strict-title-v78')
-assert.equal(BENCHMARK_FILE_VERIFIER_VERSION, 'strict-file-v85')
+assert.equal(BENCHMARK_VERIFIER_VERSION, 'strict-title-v79')
+assert.equal(BENCHMARK_FILE_VERIFIER_VERSION, 'strict-file-v86')
 assert.equal(BENCHMARK_TARGET_BUILDER_VERSION, 'audit-target-v43')
 
 const hash = '0123456789abcdef0123456789abcdef01234567'
@@ -2018,6 +2020,8 @@ assert.equal(listing('[Grp] Example Saga - 03 Provisional Title [1080p]', tv).ve
   assert.equal(weeklyAiringDoubt(crystal, { lines: ['[Grp] Example Saga Crystal - 06 [720p].mkv'], episode: 6, season: null }, posted), null, 'the own name')
   assert.equal(weeklyAiringDoubt({ ...crystal, relatedTitles: [{ ...crystal.relatedTitles[0], episodes: 4 }] },
     { lines: ['[Grp] Example Saga - 006 [720p].mkv'], episode: 6, season: null }, posted), null, 'an older work short of the number')
+  assert.equal(weeklyAiringDoubt({ ...crystal, relatedTitles: [{ ...crystal.relatedTitles[0], year: 2015, premiered: 20150101 }] },
+    { lines: ['[Grp] Example Saga - 006 [720p].mkv'], episode: 6, season: null }, posted), null, 'a work not out yet')
 }
 // A weekly line of the key's number posted in a serial sequel's key week, not while the target's key aired, is the sequel's: name
 // and year shared (`[CameEsp] Mononogatari (2023) - 02`), or a season only the sequel's titles state.
@@ -2030,6 +2034,11 @@ assert.equal(listing('[Grp] Example Saga - 03 Provisional Title [1080p]', tv).ve
   assert.ok(!verifyBenchmarkCandidate({ title: line, pubDate: '2023-08-20T16:00:00.000Z' }, first).uncertainties.includes('unproven_sequel_week'), 'out of either week')
   assert.ok(!verifyBenchmarkCandidate({ title: '[Grp] Example Saga S1 - 02 [720p].mkv', pubDate: '2023-07-10T16:00:00.000Z' }, first).uncertainties.includes('unproven_sequel_week'),
     'a season the sequel is not')
+  assert.ok(!verifyBenchmarkCandidate({ title: '[Grp] Example Saga (2023) - 02 [BD 1080p].mkv', pubDate: '2023-07-10T16:00:00.000Z' }, first).uncertainties.includes('unproven_sequel_week'), 'a disc rip')
+  const named = { ...first, title: 'Example Saga S', rawSearchTitles: ['Example Saga S'], titles: ['Example Saga S'],
+    relatedTitles: [{ ...first.relatedTitles[0], titles: ['Example Saga SuperS'] }] }
+  assert.ok(!verifyBenchmarkCandidate({ title: '[Grp] Example Saga S - 02 [720p].mkv', pubDate: '2023-07-10T16:00:00.000Z' }, named).uncertainties.includes('unproven_sequel_week'),
+    'a name the sequel does not answer to')
 }
 // Season 1 of a name counts on through its parts only where the prequel is a later part or season of the season the line's name
 // states, or its own title as spelled: `Example Saga S01E13` beside a prequel `Example Saga 2nd Season` is the first season's.

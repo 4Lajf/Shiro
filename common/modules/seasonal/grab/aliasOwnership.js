@@ -899,14 +899,16 @@ export function weeklyAiringDoubt (target, { lines, episode, season, stating = l
     return !(count > 0 && count < episode) || (!chained && serial(owner) && ownerNumberingRunsOn(target, owner, episode))
   }
   if (late) return [...owners.values()].some(mayNumber) ? 'reach' : null
-  // A work off the target's chain whose own name the line's is, word for word, holding the number (`[CR] Sailor Moon - 006`, the
-  // 1992 series' line, posted in `Sailor Moon Crystal` key 6's week): its line, whatever week it went out; unless the target
-  // answers to that name too, or the line states a year not the work's.
-  // The name is all the line states before ` - N` (`Gintama - 3-nen Z-gumi Ginpachi-sensei - 03` names no `Gintama`).
+  // A series off the target's chain whose own name the line's is, word for word, out by then and holding the number (`[CR] Sailor
+  // Moon - 006`, the 1992 series' line, posted in `Sailor Moon Crystal` key 6's week): its line, whatever week it went out; unless
+  // the target answers to that name too, or the line states a year not the work's.
+  // The name is all the line states before ` - N` (`Gintama - 3-nen Z-gumi Ginpachi-sensei - 03` names no `Gintama`), its season
+  // and part too (`Prince of Tennis II` is not `The Prince of Tennis`).
   const whole = [...new Set(stating.map((line) => new RegExp(String.raw`^(.+)\s[-–—~]\s*0*${episode}(?:v\d+)?(?=\s|[[(.]|$)`)
-    .exec(String(line).split('/').at(-1).replace(/_/g, ' ').replace(/^(?:\s*\[[^\]]*\])+/, '').trim())?.[1]).filter(Boolean).map((name) => canonicalTitle(name).base).filter(Boolean))]
-  const ownName = [...(target?.rawSearchTitles || []), ...(target?.titles || [])].some((title) => whole.includes(canonicalTitle(title).base))
-  const homonym = (owner) => !ownName && (whole.includes(String(owner?.key || '').split('|')[0]) || (owner?.titles || []).some((title) => whole.includes(canonicalTitle(title).base))) &&
+    .exec(String(line).split('/').at(-1).replace(/_/g, ' ').replace(/^(?:\s*\[[^\]]*\])+/, '').trim())?.[1]).filter(Boolean).map((name) => canonicalTitle(name))
+    .filter((c) => c.base).map(ownershipKey))]
+  const ownName = [...(target?.rawSearchTitles || []), ...(target?.titles || [])].some((title) => whole.includes(ownershipKey(canonicalTitle(title))))
+  const homonym = (owner) => !ownName && serial(owner) && !!premiereWindow(owner) && !premieredAfter(owner, published) && (whole.includes(String(owner?.key || '')) || (owner?.titles || []).some((title) => whole.includes(ownershipKey(canonicalTitle(title))))) &&
     !(owner.chain || []).map(Number).includes(Number(target?.anilistId)) && !(['PREQUEL', 'SEQUEL'].includes(owner.relationType) && serial(owner)) &&
     !(Number(owner.episodes) > 0 && Number(owner.episodes) < episode) && !(statedYears.length && !statedYears.includes(Number(owner.year)))
   if ([...owners.values()].some(homonym)) return 'homonym'
