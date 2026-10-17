@@ -53,9 +53,9 @@ function bindNativeIdentity (originalTarget, resolvedTarget = originalTarget) {
   return target
 }
 
-export const BENCHMARK_VERIFIER_VERSION = 'strict-title-v71'
+export const BENCHMARK_VERIFIER_VERSION = 'strict-title-v72'
 /** Proof derived from the immutable `info` dictionary and its actual file list. */
-export const BENCHMARK_FILE_VERIFIER_VERSION = 'strict-file-v78'
+export const BENCHMARK_FILE_VERIFIER_VERSION = 'strict-file-v79'
 /**
  * The benchmark target builder (`buildTarget` in the probe, its replay in the report) whose
  * snapshots this verifier reads. A snapshot from another builder carries other evidence
@@ -1271,13 +1271,13 @@ function bareNumberClaim (title, target) {
   const titled = /^(.*\S)\s+0*(\d{1,4})(?:\s?v\d+)?(?:\s+(?:SUB|DUB|RAW))?\s+[-–—]\s+(?=\p{L})(?!.*[-–—]\s*\d)(.*)$/iu.exec(line) ||
     /^(.*?\S)\s+(0\d{1,3}|[1-9]\d{2})(?:\s?v\d+)?\s+(?=\p{Lu}\p{Ll}|[AI]\s)(?!.*[-–—]\s*\d)(.*)$/u.exec(line)
   const count = Number(target?.episodes)
-  // The name runs up to the number: no dashed number and no listing (`Show - 20 & 21 - Batch`) before it, no bracket left open
-  // and no season, part or volume word right before it (`Show S03 (BD) (Show Season 03 Blu ray)`: a season).
+  // The name runs up to the number: no dashed number and no listing (`Show - 20 & 21 - Batch`) before it, and no bracket left
+  // open (`Show S03 (BD) (Show Season 03 Blu ray)`: the number inside is the bracket's, a season).
   // Nor a related work's subtitle after it (`Show 2 - The Enchanted Parade` is the second film).
   const words = String(titled?.[3] || '').replace(/[[(].*$/, '')
   const rest = foldAlnum(words)
   const relatedSubtitle = rest.length >= 6 && (target?.relatedTitles || []).some((relation) => (relation.titles || []).some((title) => foldAlnum(title).includes(rest)))
-  if (titled && target && !relatedSubtitle && !/\s[-–—~]\s*\d|[&+,~]$|[([【][^)\]】]*$|\b(?:season|saison|part|cour|vol(?:ume)?)\.?$/i.test(titled[1]) && Number(titled[2]) > 0 && (!(count > 0) || Number(titled[2]) <= count) && titleEvidence(titled[1], target)) {
+  if (titled && target && !relatedSubtitle && !/\s[-–—~]\s*\d|[&+,~]$|[([【][^)\]】]*$/.test(titled[1]) && Number(titled[2]) > 0 && (!(count > 0) || Number(titled[2]) <= count) && titleEvidence(titled[1], target)) {
     // Nor when `<Name> N` reads as a name: a season numeral (`Infinite Stratos 2 - World Purge OVA`, `Psycho-Pass 3 - First
     // Inspector`; an episode is padded, `Natsume Yuujinchou 02 - Shigure and the Girl`), the target's or another
     // work's name as spelled (`Digimon Adventure 02 - ...`), a name of the target's ledger or of the shipped catalog index. Nor when the words after the dash are no episode's title:
