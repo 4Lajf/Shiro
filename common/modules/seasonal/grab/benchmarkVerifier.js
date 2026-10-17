@@ -53,9 +53,9 @@ function bindNativeIdentity (originalTarget, resolvedTarget = originalTarget) {
   return target
 }
 
-export const BENCHMARK_VERIFIER_VERSION = 'strict-title-v75'
+export const BENCHMARK_VERIFIER_VERSION = 'strict-title-v77'
 /** Proof derived from the immutable `info` dictionary and its actual file list. */
-export const BENCHMARK_FILE_VERIFIER_VERSION = 'strict-file-v82'
+export const BENCHMARK_FILE_VERIFIER_VERSION = 'strict-file-v84'
 /**
  * The benchmark target builder (`buildTarget` in the probe, its replay in the report) whose
  * snapshots this verifier reads. A snapshot from another builder carries other evidence
@@ -575,9 +575,14 @@ function sourceSceneIdentity (value, target) {
   return scene[1].replace(/\./g, ' ') + ' ' + scene[2]
 }
 
-/** A parenthesis one of the target's own titles carries (`Kaiko sareta Ankoku Heishi (30-dai) no Slow na Second Life`) is part of its name, no note to strip. */
+/**
+ * A numbered parenthesis one of the target's own titles carries (`Kaiko sareta Ankoku Heishi (30-dai) no Slow na Second Life`) is
+ * part of its name, not the number tag the noise stripper drops. A year is read as one already; a parenthesis of words (`(TV)`,
+ * `(Zen)`) stays a qualifier the line's other evidence must settle.
+ */
 function ownParenthesesOpened (title, target) {
-  const own = new Set(allTargetTitles(target).flatMap((name) => [...name.matchAll(/\(([^()]{1,40})\)/g)].map((m) => foldAlnum(m[1]))).filter(Boolean))
+  const own = new Set(allTargetTitles(target).flatMap((name) => [...name.matchAll(/\(([^()]{1,40})\)/g)].map((m) => foldAlnum(m[1])))
+    .filter((key) => /\d/.test(key) && !/^(?:19|20)\d{2}$/.test(key)))
   return own.size ? title.replace(/\(([^()]{1,40})\)/g, (all, inner) => own.has(foldAlnum(inner)) ? ` ${inner} ` : all) : title
 }
 
