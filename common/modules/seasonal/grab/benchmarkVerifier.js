@@ -52,9 +52,9 @@ function bindNativeIdentity (originalTarget, resolvedTarget = originalTarget) {
   return target
 }
 
-export const BENCHMARK_VERIFIER_VERSION = 'strict-title-v58'
+export const BENCHMARK_VERIFIER_VERSION = 'strict-title-v59'
 /** Proof derived from the immutable `info` dictionary and its actual file list. */
-export const BENCHMARK_FILE_VERIFIER_VERSION = 'strict-file-v65'
+export const BENCHMARK_FILE_VERIFIER_VERSION = 'strict-file-v66'
 /**
  * The benchmark target builder (`buildTarget` in the probe, its replay in the report) whose
  * snapshots this verifier reads. A snapshot from another builder carries other evidence
@@ -2164,8 +2164,6 @@ const serialFormat = (relation) => ['TV', 'TV_SHORT', 'ONA'].includes(String(rel
  * the start of (`Show 3rd Season` after `Show 2nd Season`, a season after `Show Part 2` or after a
  * four-episode prologue series).
  */
-const SEASON_ONE_SXE = /(?:^|[^A-Za-z0-9])S0?1E\d/i
-
 /** The key's number counted on from its one plain first season (`continuousPriorEpisodes`), or null: a file a delivery may try. */
 export const firstSeasonCountedOn = (target) => { const prior = continuousPriorEpisodes(target); return prior > 0 ? prior + Number(target?.nextEpisode) : null }
 
@@ -2709,10 +2707,11 @@ export function verifyBenchmarkCandidate (candidate, target, opts = {}) {
     !(releaseSeasonSpan(ownMasked) && installment >= releaseSeasonSpan(ownMasked).lo && installment <= releaseSeasonSpan(ownMasked).hi) &&
     (wantedSeason != null || !catalogAliases(target).some((alias) => aliasDeclaresSeason(alias.title, statedSeason))) &&
     !(statedSeason === 1 && ownTitleSeasonOne(target, title)) &&
-    // `Show S01E13` for the second season's key 1: season 1 numbered on in TVDB's syntax to the key's absolute number, past its
-    // own end (resolve's `seasonOneNumbersContinuously`); not a worded `Season 1 - 13`.
-    !(statedSeason === 1 && installment > 1 && episode > 1 && episode === Number(target?.absoluteEpisode) && episode !== Number(target?.nextEpisode) &&
-      SEASON_ONE_SXE.test(title.replace(/_/g, ' ')))
+    // `Show S01E13` for the second season's key 1 where TVDB numbers it S01E13: season 1 numbered on, TVDB's own reading
+    // of the key (`Bungou Stray Dogs Season 1 - 13` is no key of a second season TVDB numbers from S02E01).
+    // A slot TVDB shares between keys (`sceneNumbering`) names neither.
+    !(statedSeason === 1 && installment > 1 && Number(target?.mappedSeason) === 1 && episode === Number(target?.mappedEpisode) && episode !== Number(target?.nextEpisode) &&
+      !target?.sceneNumbering)
   ) {
     conflicts.push('wrong_season')
   }

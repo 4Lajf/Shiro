@@ -35,7 +35,7 @@
 // strict-title-v55 / strict-file-v62 / audit-target-v40 (review round 21, fix pass 2),
 // strict-title-v56 / strict-file-v63 / audit-target-v41 (review round 21, fix pass 3),
 // strict-title-v57 / strict-file-v64 / audit-target-v42 (review round 21, fix pass 3, counted-on numbers),
-// strict-title-v58 / strict-file-v65 / audit-target-v42 (review round 21, fix pass 3, gate fixes);
+// strict-title-v59 / strict-file-v66 / audit-target-v42 (review round 21, fix pass 3, gate fixes);
 // see aliasOwnership.selftest.mjs). Each accepting rule is paired with the negative
 // it must keep refusing.
 //   node --import ./scripts/shiru-node-hooks.mjs --experimental-default-type=module common/modules/seasonal/grab/identityAudit.selftest.mjs
@@ -47,8 +47,8 @@ import { explicitTitleYears, openingKey, ownTitleSeasonOne, ownerOffAirAt, publi
 import { extraSeriesEpisode, releaseEpisodeSpan, releaseMatchesTargetTitles, titlesLooselyMatch } from './titleNormalize.js'
 import { broadcastOrderEpisode } from '../../anime/episodeFromName.js'
 
-assert.equal(BENCHMARK_VERIFIER_VERSION, 'strict-title-v58')
-assert.equal(BENCHMARK_FILE_VERIFIER_VERSION, 'strict-file-v65')
+assert.equal(BENCHMARK_VERIFIER_VERSION, 'strict-title-v59')
+assert.equal(BENCHMARK_FILE_VERIFIER_VERSION, 'strict-file-v66')
 assert.equal(BENCHMARK_TARGET_BUILDER_VERSION, 'audit-target-v42')
 
 const hash = '0123456789abcdef0123456789abcdef01234567'
@@ -1686,12 +1686,12 @@ assert.ok(!titlesLooselyMatch('Lupin III Part IV', 'Lupin III: PART 5'))
 }
 // `Show S01E13` for the second season's key 1 (absolute 13): season 1 numbered on past its end, in the listing and the file.
 {
-  const second = { ...tv, anilistId: 72, seasonHint: 2, nextEpisode: 1, absoluteEpisode: 13, episodes: 12, title: 'Example Saga 2nd Season',
+  const second = { ...tv, anilistId: 72, seasonHint: 2, nextEpisode: 1, absoluteEpisode: 13, mappedSeason: 1, mappedEpisode: 13, episodes: 12, title: 'Example Saga 2nd Season',
     rawSearchTitles: ['Example Saga 2nd Season', 'Example Saga'], titles: ['Example Saga 2nd Season', 'Example Saga'],
     relatedTitles: [{ id: 73, relationType: 'PREQUEL', format: 'TV', episodes: 12, titles: ['Example Saga'] }] }
   assert.ok(!listing('[Grp] Example Saga S01E13 [1080p].mkv', second).conflicts.includes('wrong_season'), 'numbered on')
   assert.ok(listing('[Grp] Example Saga S01E01 [1080p].mkv', second).conflicts.includes('wrong_season'), 'season 1 itself')
-  assert.ok(listing('[Grp] Example Saga Season 1 - 13 [1080p].mkv', second).conflicts.includes('wrong_season'), 'a worded season 1')
+  assert.ok(listing('[Grp] Example Saga Season 1 - 13 [1080p].mkv', { ...second, mappedSeason: 2, mappedEpisode: 1 }).conflicts.includes('wrong_season'), 'TVDB numbers the key S02E01')
   const pack = ['Example Saga S01E13.mkv', 'Example Saga S02E01.mkv']
   assert.deepEqual(seasonalManifestDeliverySelection(second, 'Example Saga S01E13', { infoHash: hash, name: pack[0], files: [{ path: pack[0], length: 1e9 }] }).selectedFileIndexes, [0])
   assert.deepEqual(seasonalManifestDeliverySelection(second, 'Example Saga S01-S02', { infoHash: hash, name: 'Example Saga', files: pack.map((path) => ({ path: `Example Saga/${path}`, length: 1e9 })) }).selectedFileIndexes, [1],
