@@ -8,6 +8,7 @@ import { extrasParentTitles, extrasKindFromTitles, releaseMatchesExtrasKind, rel
 import { mapEpisode, findSourceMappingTo } from './relations.js'
 import { allowedSearchEpisodes, installmentAbsoluteRange, isMultiEpisode, prologueFirstKey } from './episodeMapping.js'
 import { parseEpisodeField, episodeFieldCoversTarget, seadexAllowsMissingEpisode } from './episodeField.js'
+import { verifyBenchmarkCandidate } from './benchmarkVerifier.js'
 import { explicitTitleYears, titleOpenings, titleOpeningCuts, ownTitleSeasonOne, ownerNumberingRunsOn, ownerOffAirAt, premieredAfter, prequelNumberingContinues, publishedWhileAiring, weeklyAiringDoubt, yearNamesOwnLine } from './aliasOwnership.js'
 
 /**
@@ -1109,8 +1110,11 @@ async function resolveReleaseToTargetUncached (parsed, target, opts = {}) {
   // container. Runs before the recovery paths below on purpose: the one that reads the
   // same tail (`releaseAliasNamesTarget`) is exact-equality, so a row this entry really
   // owns comes back through it and is never left refused by the veto.
+  // A veto below (a sibling's or a later part's name) is the gate's own reading: no other proof overrides it.
+  let titleVetoed = false
   if (titleOk && !seadex && releaseAliasNamesSibling(fileName || rawTitle, rawTitle, titles)) {
     titleOk = false
+    titleVetoed = true
   }
   // Same veto, for the sibling AniList files as this entry's title with a part number
   // glued on. That pair defeats every gate below — the titles contain one another, the
@@ -1128,6 +1132,7 @@ async function resolveReleaseToTargetUncached (parsed, target, opts = {}) {
     Number(target.absoluteEpisode) === releasePartEarly
   if (titleOk && !seadex && namesPartSibling && !partNamesTargetInstallment) {
     titleOk = false
+    titleVetoed = true
   }
   // A row named only in the original script is still this show. `titles` is latin because
   // the queries have to be; the rows do not, and the ones that arrive named 镇魂街 or
@@ -1279,6 +1284,9 @@ async function resolveReleaseToTargetUncached (parsed, target, opts = {}) {
   if (!titleOk && !seadex) titleOk = headWithOwnYear(fileName || rawTitle, rawTitle, target)
   if (!titleOk && !seadex) titleOk = prequelNamedSeason(rawTitle, target)
   if (!titleOk && !seadex) titleOk = ownTitleOpening(rawTitle, target) || prequelNameNumbersOn(rawTitle, target, parseEpisodeField(parsed.episodeNumber).single)
+  // A line the identity verifier proves is the target's (a head its airing week places, a name its ledger gives the target
+  // alone: `[HorribleSubs] Magi - 05`) passes the title gate as well; every gate below still runs, and delivery verifies again.
+  if (!titleOk && !seadex && !titleVetoed && !namesPartSibling) titleOk = verifyBenchmarkCandidate({ title: fileName || rawTitle, pubDate: opts.pubDate }, target).verdict === 'verified'
 
   // Classic short anthologies list every film in parentheses; bare title match refuses
   // short names inside that long line, so recover when the inventory names this entry.

@@ -14,6 +14,7 @@ import {
   punctuationSeasonMismatch,
   releaseEpisodeSpan,
   releaseSeasonSpan,
+  releaseStatedPartAnyForm,
   seasonTokenFromReleaseTitle,
   seasonWordsOnlyInOwnName,
   stripReleaseNoise,
@@ -52,9 +53,9 @@ function bindNativeIdentity (originalTarget, resolvedTarget = originalTarget) {
   return target
 }
 
-export const BENCHMARK_VERIFIER_VERSION = 'strict-title-v68'
+export const BENCHMARK_VERIFIER_VERSION = 'strict-title-v69'
 /** Proof derived from the immutable `info` dictionary and its actual file list. */
-export const BENCHMARK_FILE_VERIFIER_VERSION = 'strict-file-v75'
+export const BENCHMARK_FILE_VERIFIER_VERSION = 'strict-file-v76'
 /**
  * The benchmark target builder (`buildTarget` in the probe, its replay in the report) whose
  * snapshots this verifier reads. A snapshot from another builder carries other evidence
@@ -1270,12 +1271,13 @@ function bareNumberClaim (title, target) {
   const titled = /^(.*\S)\s+0*(\d{1,4})(?:\s?v\d+)?(?:\s+(?:SUB|DUB|RAW))?\s+[-–—]\s+(?=\p{L})(?!.*[-–—]\s*\d)(.*)$/iu.exec(line) ||
     /^(.*?\S)\s+(0\d{1,3}|[1-9]\d{2})(?:\s?v\d+)?\s+(?=\p{Lu}\p{Ll}|[AI]\s)(?!.*[-–—]\s*\d)(.*)$/u.exec(line)
   const count = Number(target?.episodes)
-  // The name runs up to the number: no dashed number and no listing (`Show - 20 & 21 - Batch`) before it.
+  // The name runs up to the number: no dashed number and no listing (`Show - 20 & 21 - Batch`) before it, no bracket left open
+  // and no season, part or volume word right before it (`Show S03 (BD) (Show Season 03 Blu ray)`: a season).
   // Nor a related work's subtitle after it (`Show 2 - The Enchanted Parade` is the second film).
   const words = String(titled?.[3] || '').replace(/[[(].*$/, '')
   const rest = foldAlnum(words)
   const relatedSubtitle = rest.length >= 6 && (target?.relatedTitles || []).some((relation) => (relation.titles || []).some((title) => foldAlnum(title).includes(rest)))
-  if (titled && target && !relatedSubtitle && !/\s[-–—~]\s*\d|[&+,~]$/.test(titled[1]) && Number(titled[2]) > 0 && (!(count > 0) || Number(titled[2]) <= count) && titleEvidence(titled[1], target)) {
+  if (titled && target && !relatedSubtitle && !/\s[-–—~]\s*\d|[&+,~]$|[([【][^)\]】]*$|(?:season|saison|part|cour|vol(?:ume)?)\.?$/i.test(titled[1]) && Number(titled[2]) > 0 && (!(count > 0) || Number(titled[2]) <= count) && titleEvidence(titled[1], target)) {
     // Nor when `<Name> N` reads as a name: a season numeral (`Infinite Stratos 2 - World Purge OVA`, `Psycho-Pass 3 - First
     // Inspector`; an episode is padded, `Natsume Yuujinchou 02 - Shigure and the Girl`), the target's or another
     // work's name as spelled (`Digimon Adventure 02 - ...`), a name of the target's ledger or of the shipped catalog index. Nor when the words after the dash are no episode's title:
@@ -2909,12 +2911,12 @@ export function verifyBenchmarkCandidate (candidate, target, opts = {}) {
   ) {
     conflicts.push('wrong_part')
   }
-  // A later part of a target that declares none, named right before the number (`Show 1st Season Part 2 - 03` for a two-cour
-  // entry): the number may restart in that part, so it names no key on its own. A story's part after it is the episode's
-  // (`- 237 - The Mystery Tour (Part 2)`).
-  if (!Number.isFinite(wantedPart) && releasePart > 1 && episode != null && !span && !targetIsExtra(target) &&
-      new RegExp(String.raw`\bpart[\s._-]*0*${releasePart}\s*[-–—]\s*0*${episode}(?!\d)`, 'i').test(title.replace(/_/g, ' ')) &&
-      !allTargetTitles(target).some((alias) => partSplitNumber(alias) === releasePart)) {
+  // A later part of a target that declares none, named right before the number in any spelling (`Show 1st Season Part 2 - 03`,
+  // `Show S2 2nd Cour - 01` for a two-cour entry): the number may restart in that part, so it names no key on its own. A story's
+  // part after it is the episode's (`- 237 - The Mystery Tour (Part 2)`).
+  const partBefore = episode != null ? releaseStatedPartAnyForm(new RegExp(String.raw`^(.*?)\s[-–—]\s*0*${episode}(?!\d)`).exec(title.replace(/_/g, ' ').split('/').at(-1))?.[1] || '') : null
+  if (!Number.isFinite(wantedPart) && partBefore > 1 && !span && !targetIsExtra(target) &&
+      !allTargetTitles(target).some((alias) => (partSplitNumber(alias) ?? releaseStatedPartAnyForm(alias)) === partBefore)) {
     uncertainties.push('unproven_part_restart_episode')
   }
   if (seasonZero && !hasPositiveSeasonEpisode && !targetIsExtra(target)) {
