@@ -299,14 +299,22 @@ const OPENINGS = new WeakMap()
 export function ownTitleSeasonOne (target, headline) {
   // The name before the season (`[Grp] Witchy.Precure!!.MIRAI.DAYS.S01E01.A.Miraculous…`), `&` read as `and`.
   const name = (title) => canonicalTitle(String(title || '').replace(/&/g, ' and ')).base
-  const base = name(String(headline || '').split('/').pop().replace(/^\s*(?:\[[^\]]*\]\s*)+/, '').replace(/[._]/g, ' ')
-    .split(/\s(?:S\d{1,2}(?:E\d|)|Season\s*\d)/i)[0])
+  const line = String(headline || '').split('/').pop().replace(/^\s*(?:\[[^\]]*\]\s*)+/, '').replace(/[._]/g, ' ')
+  const base = name(line.split(/\s(?:S\d{1,2}(?:E\d|)|Season\s*\d)/i)[0])
   if (!(Number(target?.seasonHint) > 1) || !base || base.length < 4) return false
-  // Another installment of the name stating its own later season or part (`… Part 2`) leaves season 1 to this one.
+  // A title of its own set apart from the franchise's name only by a year (`Spy x Family (2023)`) is that name, unless the
+  // line states the year.
+  const years = explicitTitleYears(line)
+  const own = (title) => { const c = canonicalTitle(title); return name(title) === base && c.season == null && c.part == null && explicitTitleYears(title).every((year) => years.includes(year)) }
+  // Another installment of the name stating its own later season or part (`… Part 2`) leaves season 1 to this one; not an
+  // installment the target numbers on from (a direct prequel, or an owner whose sequel chain runs into the target): there
+  // the name is the franchise's, its season 1 that installment's.
   const shared = (title) => { const c = canonicalTitle(title); return name(title) === base && !(c.season > 1) && !(c.part > 1) }
-  return (target.rawSearchTitles || []).some((title) => { const c = canonicalTitle(title); return name(title) === base && c.season == null && c.part == null }) &&
-    !(target.relatedTitles || []).some((relation) => (relation?.titles || []).some(shared)) &&
-    !(target.aliasOwners || []).some((owner) => Number(owner?.id) !== Number(target.anilistId) && String(owner?.key || '') === `${base}|1|1`)
+  const self = Number(target.anilistId)
+  return (target.rawSearchTitles || []).some(own) &&
+    !(target.relatedTitles || []).some((relation) => (relation?.titles || []).some((title) => relation?.relationType === 'PREQUEL' ? name(title) === base : shared(title))) &&
+    !(target.aliasOwners || []).some((owner) => Number(owner?.id) !== self && (String(owner?.key || '') === `${base}|1|1` ||
+      (String(owner?.key || '').split('|')[0] === base && (owner?.chain || []).map(Number).includes(self))))
 }
 
 /**

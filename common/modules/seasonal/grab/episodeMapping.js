@@ -36,7 +36,16 @@ import { isVideoFilePath } from '../../anime/videoFiles.js'
 export function absoluteFromMappings (mappings, seasonEpisode) {
   const ep = Number(seasonEpisode)
   if (!Number.isFinite(ep) || ep < 1 || driftedNumber(mappings, ep, absoluteNumberOf)) return null
-  return absoluteNumberOf(mappings?.episodes?.[ep] ?? mappings?.episodes?.[String(ep)])
+  const row = mappings?.episodes?.[ep] ?? mappings?.episodes?.[String(ep)]
+  const absolute = absoluteNumberOf(row)
+  // TVDB's first season numbers the run from its start, so an absolute running ahead of it there by less than the entry's
+  // run counts a special TVDB keeps out of the season (a prologue `00`, a recap between the parts: `Tales of Zestiria the X
+  // - 15` is S01E15, absolute 16), and reads one number as two of the entry's keys. No group's continuous number counts that
+  // special: the season's own number is the continuous one. (A whole earlier series counted on, `D.Gray-man Hallow` at 104,
+  // names no other key.)
+  const season = Number(row?.episodeNumber) > 0 && Number(row?.seasonNumber) === 1 ? Number(row.episodeNumber) : null
+  const run = Object.keys(mappings?.episodes || {}).filter((key) => /^\d+$/.test(key)).length
+  return absolute != null && season != null && absolute > season && absolute - season < run ? season : absolute
 }
 
 const absoluteNumberOf = (row) => Number(row?.absoluteEpisodeNumber) > 0 ? Number(row.absoluteEpisodeNumber) : null

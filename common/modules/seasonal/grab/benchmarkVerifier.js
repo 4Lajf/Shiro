@@ -51,9 +51,9 @@ function bindNativeIdentity (originalTarget, resolvedTarget = originalTarget) {
   return target
 }
 
-export const BENCHMARK_VERIFIER_VERSION = 'strict-title-v53'
+export const BENCHMARK_VERIFIER_VERSION = 'strict-title-v54'
 /** Proof derived from the immutable `info` dictionary and its actual file list. */
-export const BENCHMARK_FILE_VERIFIER_VERSION = 'strict-file-v60'
+export const BENCHMARK_FILE_VERIFIER_VERSION = 'strict-file-v61'
 /**
  * The benchmark target builder (`buildTarget` in the probe, its replay in the report) whose
  * snapshots this verifier reads. A snapshot from another builder carries other evidence
@@ -61,7 +61,7 @@ export const BENCHMARK_FILE_VERIFIER_VERSION = 'strict-file-v60'
  * `ownEpisodeRenumbering`, owner rows without their numbering `reach` / `chain`), so
  * measurement replays refuse it instead of verifying against it.
  */
-export const BENCHMARK_TARGET_BUILDER_VERSION = 'audit-target-v38'
+export const BENCHMARK_TARGET_BUILDER_VERSION = 'audit-target-v39'
 /** Raw `.torrent` evidence is retained so reports can re-derive the saved file manifest. */
 export const BENCHMARK_TORRENT_EVIDENCE_VERSION = 'torrent-evidence-v1'
 
@@ -2447,6 +2447,13 @@ function sceneNumberingReading (line, episode, target, published) {
     return { sceneSyntax: true, matches: true, unproven: false }
   }
   const later = Number(scene.sameNumberKey)
+  // Where TVDB's slots each hold several of AniList's keys (`merge`), a key's number no slot carries is past TVDB's season:
+  // to a group counting slots it is the special after them (`NEET Kunoichi - 13`, out after twelve slots), no key of the
+  // run. Only a release out in the key's own airing week is its own.
+  if (scene.shift === 'merge' && episode === Number(target?.nextEpisode) && !(later > 0) && episode > Number(scene.episode) &&
+      instantMs(target?.episodeAirDate) != null && !publishedBefore(published, instantMs(target.episodeAirDate) + OFFSET_WINDOW_MS + AIRDATE_MARGIN_MS)) {
+    return { sceneSyntax: false, matches: true, unproven: true }
+  }
   if (episode !== Number(target?.nextEpisode) || !(later > episode)) return null
   const laterAirDate = instantMs(scene.sameNumberAirDate)
   if (publishedBefore(published, laterAirDate)) return { sceneSyntax: false, matches: true, unproven: false }
@@ -2970,6 +2977,12 @@ export function verifyBenchmarkCandidate (candidate, target, opts = {}) {
     const absoluteOffset = Number(target?.absoluteEpisode) - wanted
     const readingsDiffer = !packKeys && !Number.isFinite(statedSeason) && own > 0 && episode > own && absoluteOffset > 0 && !seasonContinuous &&
       (prior == null ? episode !== Number(target?.absoluteEpisode) : prior !== absoluteOffset && [episode - prior, episode - absoluteOffset].includes(wanted))
+    // ani.zip's absolute and TVDB's season-continuous number, less than the run apart, read one number as two of the
+    // target's keys (`- 19` the absolute of key 1 and the season's number of key 7): the line proves neither.
+    const seasonNumber = Number(target?.mappedEpisode)
+    const continuationGap = Number(target?.absoluteEpisode) - seasonNumber
+    const continuationsDiffer = !packKeys && !Number.isFinite(statedSeason) && seasonNumber > wanted && absoluteOffset > 0 && continuationGap !== 0 && Math.abs(continuationGap) < own &&
+      [seasonNumber, Number(target?.absoluteEpisode)].includes(episode)
     const scene = sceneNumberingReading(title, episode, target, published)
     // A single release stating TVDB's number for a prologue-counting entry's key must say which count it numbers by
     // (`prologueNumberSettled`); a pack file is read by its folder's convention.
@@ -2989,7 +3002,7 @@ export function verifyBenchmarkCandidate (candidate, target, opts = {}) {
       if (scene.matches && !nextPart && prologueOpen) uncertainties.push('unproven_scene_numbering')
       else if (scene.matches && !nextPart && !(packKey != null && packKey !== wanted)) episodeEvidence = 'stated_scene_episode'
       else conflicts.push('wrong_episode')
-    } else if (readingsDiffer || scene?.dropped) {
+    } else if (readingsDiffer || continuationsDiffer || scene?.dropped) {
       uncertainties.push('unproven_scene_numbering')
     } else if ((packKey != null ? packKey !== wanted : allowed.size && !allowed.has(episode)) || (nextPart && packKey == null) || scene?.laterAired) {
       conflicts.push('wrong_episode')
