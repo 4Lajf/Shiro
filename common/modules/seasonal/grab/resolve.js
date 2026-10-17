@@ -9,7 +9,7 @@ import { mapEpisode, findSourceMappingTo } from './relations.js'
 import { allowedSearchEpisodes, installmentAbsoluteRange, isMultiEpisode, prologueFirstKey } from './episodeMapping.js'
 import { parseEpisodeField, episodeFieldCoversTarget, seadexAllowsMissingEpisode } from './episodeField.js'
 import { verifyBenchmarkCandidate } from './benchmarkVerifier.js'
-import { explicitTitleYears, nameSeasonOneCountsOn, titleOpenings, titleOpeningCuts, ownTitleSeasonOne, ownerNumberingRunsOn, ownerOffAirAt, premieredAfter, prequelNumberingContinues, publishedWhileAiring, weeklyAiringDoubt, yearNamesOwnLine } from './aliasOwnership.js'
+import { explicitTitleYears, nameSeasonOneCountsOn, sharedOpening, titleOpenings, titleOpeningCuts, ownTitleSeasonOne, ownerNumberingRunsOn, ownerOffAirAt, premieredAfter, prequelNumberingContinues, publishedWhileAiring, weeklyAiringDoubt, yearNamesOwnLine } from './aliasOwnership.js'
 
 /**
  * Season the release states in a way an alias cannot withdraw, or null.
@@ -1291,7 +1291,11 @@ async function resolveReleaseToTargetUncached (parsed, target, opts = {}) {
   if (!titleOk && !seadex && !titleVetoed && !namesPartSibling && publishedWhileAiring(target, Date.parse(String(opts.pubDate || '')) || null, fileName || rawTitle) &&
       (!Number.isFinite(bridgeSeason) ||
       (bridgeSeason === Number(target.mappedSeason) && parseEpisodeField(parsed.episodeNumber).single === Number(target.mappedEpisode)))) {
-    titleOk = verifyBenchmarkCandidate({ title: fileName || rawTitle, pubDate: opts.pubDate }, target).verdict === 'verified'
+    // Not on an alias other catalog works' titles open with too where the line's name runs on past it (`sharedOpening`: `Super
+    // Robot Wars OG: The Animation - 05`, another work's title).
+    const proof = verifyBenchmarkCandidate({ title: fileName || rawTitle, pubDate: opts.pubDate }, target)
+    const head = foldAlnum(stripReleaseNoise(String(fileName || rawTitle).replace(/_/g, ' ')).split(/\s[-–—]\s*\d|\bS\d{1,2}E\d/i)[0])
+    titleOk = proof.verdict === 'verified' && !(proof.matchedAlias && sharedOpening(proof.matchedAlias) && head.length > foldAlnum(proof.matchedAlias).length)
   }
 
   // Classic short anthologies list every film in parentheses; bare title match refuses

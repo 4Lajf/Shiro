@@ -58,8 +58,8 @@ import { explicitTitleYears, openingKey, ownTitleSeasonOne, nameSeasonOneCountsO
 import { extraSeriesEpisode, releaseEpisodeSpan, releaseMatchesTargetTitles, titlesLooselyMatch } from './titleNormalize.js'
 import { broadcastOrderEpisode } from '../../anime/episodeFromName.js'
 
-assert.equal(BENCHMARK_VERIFIER_VERSION, 'strict-title-v70')
-assert.equal(BENCHMARK_FILE_VERIFIER_VERSION, 'strict-file-v77')
+assert.equal(BENCHMARK_VERIFIER_VERSION, 'strict-title-v71')
+assert.equal(BENCHMARK_FILE_VERIFIER_VERSION, 'strict-file-v78')
 assert.equal(BENCHMARK_TARGET_BUILDER_VERSION, 'audit-target-v43')
 
 const hash = '0123456789abcdef0123456789abcdef01234567'
