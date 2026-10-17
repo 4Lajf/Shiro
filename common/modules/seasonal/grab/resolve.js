@@ -8,7 +8,7 @@ import { extrasParentTitles, extrasKindFromTitles, releaseMatchesExtrasKind, rel
 import { mapEpisode, findSourceMappingTo } from './relations.js'
 import { allowedSearchEpisodes, installmentAbsoluteRange, isMultiEpisode, prologueFirstKey } from './episodeMapping.js'
 import { parseEpisodeField, episodeFieldCoversTarget, seadexAllowsMissingEpisode } from './episodeField.js'
-import { verifyBenchmarkCandidate } from './benchmarkVerifier.js'
+import { catalogOwnSeason, verifyBenchmarkCandidate } from './benchmarkVerifier.js'
 import { explicitTitleYears, nameSeasonOneCountsOn, sharedOpening, titleOpenings, titleOpeningCuts, ownTitleSeasonOne, ownerNumberingRunsOn, ownerOffAirAt, premieredAfter, prequelNumberingContinues, publishedWhileAiring, weeklyAiringDoubt, yearNamesOwnLine } from './aliasOwnership.js'
 
 /**
@@ -1285,11 +1285,12 @@ async function resolveReleaseToTargetUncached (parsed, target, opts = {}) {
   if (!titleOk && !seadex) titleOk = prequelNamedSeason(rawTitle, target)
   if (!titleOk && !seadex) titleOk = ownTitleOpening(rawTitle, target) || prequelNameNumbersOn(rawTitle, target, parseEpisodeField(parsed.episodeNumber).single)
   // A line the identity verifier proves is the target's, out while the key aired (a head its airing week places: `[HorribleSubs]
-  // Magi - 05`), passes the title gate as well; every gate below still runs, and delivery verifies again. A stated season must
-  // be the one TVDB files the key under, with TVDB's own number for it (`Shin no Nakama S2 - 11`).
+  // Magi - 05`), passes the title gate as well; every gate below still runs, and delivery verifies again. A season stated in
+  // `SxxEyy` must be the one TVDB files the key under, with TVDB's own number for it; a season word or tag the verifier weighs
+  // (`Fairy Tail S2 - 05`, the catalog's own `Season 2`).
   const bridgeSeason = seasonTokenFromReleaseTitle(fileName || rawTitle)
   if (!titleOk && !seadex && !titleVetoed && !namesPartSibling && publishedWhileAiring(target, Date.parse(String(opts.pubDate || '')) || null, fileName || rawTitle) &&
-      (!Number.isFinite(bridgeSeason) ||
+      (!Number.isFinite(bridgeSeason) || !/(?:^|[^a-z0-9])S\d{1,2}[ ._-]?E\d/i.test(String(fileName || rawTitle).replace(/_/g, ' ')) ||
       (bridgeSeason === Number(target.mappedSeason) && parseEpisodeField(parsed.episodeNumber).single === Number(target.mappedEpisode)))) {
     // Not on an alias other catalog works' titles open with too where the line's name runs on past it (`sharedOpening`: `Super
     // Robot Wars OG: The Animation - 05`, another work's title).
@@ -1958,6 +1959,8 @@ async function resolveReleaseToTargetUncached (parsed, target, opts = {}) {
   // `Monogatari Series Second Season - 01` (TVDB's season 3): the season words are the spelled own name's.
   const seasonWordsAreName = Number.isFinite(releaseSeason) && releaseSeason !== want &&
     seasonWordsOnlyInOwnName(fileName || rawTitle, maskLiteralTargetTitles(String(fileName || rawTitle).replace(/_/g, ' '), target))
+  // `Fairy Tail S2 - 05` (TVDB's season 5): a season the target's own catalog names declare, with one of its keys (`catalogOwnSeason`).
+  const catalogSeason = Number.isFinite(releaseSeason) && releaseSeason !== want && catalogOwnSeason(target, releaseSeason, parseEpisodeField(parsed.episodeNumber).single)
   if (opts.trace && Number.isFinite(releaseSeason) && releaseSeason > 0 && releaseSeason !== want) {
     opts.trace.season = {
       releaseSeason,
@@ -1976,7 +1979,8 @@ async function resolveReleaseToTargetUncached (parsed, target, opts = {}) {
         seasonOneNumbersContinuously,
         aliasOwnsSeason,
         ownTitleSeasonOne: ownTitleSeasonOneWaived,
-        seasonWordsAreName
+        seasonWordsAreName,
+        catalogSeason
       }).filter(([, on]) => !!on).map(([name]) => name)
     }
   }
@@ -1997,7 +2001,8 @@ async function resolveReleaseToTargetUncached (parsed, target, opts = {}) {
     !seasonOneNumbersContinuously &&
     !aliasOwnsSeason &&
     !ownTitleSeasonOneWaived &&
-    !seasonWordsAreName
+    !seasonWordsAreName &&
+    !catalogSeason
   ) {
     // The season gate finally says so. Until now `SkipReason` had no season word at all, so
     // a season mismatch was reported as `wrong_episode` and the defect was invisible from

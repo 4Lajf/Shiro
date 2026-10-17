@@ -53,9 +53,9 @@ function bindNativeIdentity (originalTarget, resolvedTarget = originalTarget) {
   return target
 }
 
-export const BENCHMARK_VERIFIER_VERSION = 'strict-title-v74'
+export const BENCHMARK_VERIFIER_VERSION = 'strict-title-v75'
 /** Proof derived from the immutable `info` dictionary and its actual file list. */
-export const BENCHMARK_FILE_VERIFIER_VERSION = 'strict-file-v81'
+export const BENCHMARK_FILE_VERIFIER_VERSION = 'strict-file-v82'
 /**
  * The benchmark target builder (`buildTarget` in the probe, its replay in the report) whose
  * snapshots this verifier reads. A snapshot from another builder carries other evidence
@@ -1411,6 +1411,18 @@ function targetInstallment (target) {
  * @param {number} season
  * @param {number | null} episode
  */
+/**
+ * Whether a season a line states is one the target's own catalog names declare (`Fairy Tail Season 2` of `FAIRY TAIL (2014)`,
+ * TVDB's season 5) and, where the target's season is known, the target's own (`ownNameSeason`).
+ * @param {any} target
+ * @param {number} season
+ * @param {number | null} episode
+ */
+export function catalogOwnSeason (target, season, episode) {
+  return catalogAliases(target).some((alias) => aliasDeclaresSeason(alias.title, season)) &&
+    (benchmarkSeasonHint(target) == null || ownNameSeason(target, season, episode))
+}
+
 function ownNameSeason (target, season, episode) {
   const related = target?.relatedTitles || []
   return Number(episode) >= 1 && Number(episode) <= Number(target?.episodes) &&
@@ -2892,7 +2904,7 @@ export function verifyBenchmarkCandidate (candidate, target, opts = {}) {
     Number.isFinite(installment) && installment > 0 &&
     Number.isFinite(statedSeason) && statedSeason > 0 && statedSeason !== installment &&
     !(releaseSeasonSpan(ownMasked) && installment >= releaseSeasonSpan(ownMasked).lo && installment <= releaseSeasonSpan(ownMasked).hi) &&
-    !(catalogAliases(target).some((alias) => aliasDeclaresSeason(alias.title, statedSeason)) && (wantedSeason == null || ownNameSeason(target, statedSeason, episode))) &&
+    !catalogOwnSeason(target, statedSeason, episode) &&
     !(statedSeason === 1 && (ownTitleSeasonOne(target, title) || nameSeasonOneCountsOn(target, title, episode))) &&
     // `Show S01E13` for the second season's key 1 where TVDB numbers it S01E13: season 1 numbered on, TVDB's own reading
     // of the key (`Bungou Stray Dogs Season 1 - 13` is no key of a second season TVDB numbers from S02E01).
