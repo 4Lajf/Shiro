@@ -20,7 +20,7 @@ import {
   stripSeasonWords
 } from './titleNormalize.js'
 import { AIRDATE_MARGIN_MS, allowedSearchEpisodes, chainReadsOtherKey, prequelContinuousPackMapping, prologueFirstKey } from './episodeMapping.js'
-import { canonicalTitle, claimKeys, closingSymbol, competingOwners, discSourced, sharedNameIndex, explicitTitleYears, latinProjection, mainTitle, titleOpenings, titleOpeningCuts, ownTitleSeasonOne, nativeKey, ownershipKey, ownershipReadings, premieredAfter, premiereWindow, publishedWhileAiring, releaseTitlePrefix, statesOwnSeason, weeklyAiringDoubt, workOwnershipKeys, yearNamesOwnLine } from './aliasOwnership.js'
+import { canonicalTitle, claimKeys, closingSymbol, competingOwners, discSourced, sharedNameIndex, explicitTitleYears, latinProjection, mainTitle, titleOpenings, titleOpeningCuts, ownTitleSeasonOne, nativeKey, ownershipKey, ownershipReadings, premieredAfter, premiereWindow, publishedWhileAiring, releaseTitlePrefix, sameYearOpening, statesOwnSeason, weeklyAiringDoubt, workOwnershipKeys, yearNamesOwnLine } from './aliasOwnership.js'
 import { isVideoFilePath as isPlayableFilePath } from '../../anime/videoFiles.js'
 import { broadcastOrderEpisode, episodesFromFileName } from '../../anime/episodeFromName.js'
 import { maskLiteralTargetTitles } from '../../anime/titleOwnedTokens.js'
@@ -52,9 +52,9 @@ function bindNativeIdentity (originalTarget, resolvedTarget = originalTarget) {
   return target
 }
 
-export const BENCHMARK_VERIFIER_VERSION = 'strict-title-v67'
+export const BENCHMARK_VERIFIER_VERSION = 'strict-title-v68'
 /** Proof derived from the immutable `info` dictionary and its actual file list. */
-export const BENCHMARK_FILE_VERIFIER_VERSION = 'strict-file-v74'
+export const BENCHMARK_FILE_VERIFIER_VERSION = 'strict-file-v75'
 /**
  * The benchmark target builder (`buildTarget` in the probe, its replay in the report) whose
  * snapshots this verifier reads. A snapshot from another builder carries other evidence
@@ -249,7 +249,8 @@ const CUT_ALONE = new RegExp(String.raw`^[\s\-–—~:.]*\b(?:compilations?|prol
  * or a cut, performance or version word standing alone (`CUT_ALONE`: `- 05 Soundtrack`, `005 Theatrical Version`): the extra
  * sharing the number, no episode title, padded or dashed alike (`- 12 - Special Announcement`). Not the target's own kind (`- 05
  * - ONA` of an ONA); not where ani.zip's own title of the key holds the word and the phrase says more than it or is that title
- * (`- 07 - Special Training`; `- 05 Song` is no `Song of the Bugs`); nor, where ani.zip titles none, a story's part alone (`- 03 - Pilot`).
+ * (`- 07 - Special Training`; `- 05 Song` is no `Song of the Bugs`); where ani.zip titles none, only the word alone, never a story's
+ * part (`- 03 - Pilot`).
  */
 function extrasPhraseOpening (text, target) {
   const line = String(text || '').replace(/_/g, ' ')
@@ -262,7 +263,8 @@ function extrasPhraseOpening (text, target) {
   const own = (target?.episodeTitles?.own || []).filter((title) => title.length >= 4 && !/^(?:episode|ep)\d+$/.test(title))
   const words = line.split(/[\s.\-–—~:,!?]+/).filter((w) => /\p{L}/u.test(w))
   if (word && own.some((title) => title.includes(word) && (more || phraseNamesTitle({ keys: [foldAlnum(line)], words }, title)))) return false
-  return own.length > 0 || !STORY_PART.test(foldAlnum(line))
+  // Where ani.zip titles none, only the word standing alone tells the cut from a title it opens (`S01E07 Special Training`).
+  return own.length > 0 || (!more && !STORY_PART.test(foldAlnum(line)))
 }
 
 /** Whether words set off after an episode's name (a twin's tail: `Making`, `Uncut Scene`, `Clean ED`) name a kind of cut or work. */
@@ -1015,13 +1017,13 @@ function titleEvidence (releaseTitle, target) {
   }
   // An opening of the target's own title that another work's title opens with too (`Kino's Journey - The Beautiful World`, the 2017
   // series' and the 2003 one's), on a line stating the target's own start year: the year names this version, unless a work related
-  // to it or answering to its names that opens so premiered that year too.
+  // to it or answering to its names, or two catalog works opening so (`sameYearOpening`), premiered that year too.
   const year = Number(target?.year)
   if (lead.base && year > 0 && explicitTitleYears(releaseTitle).includes(year)) {
     const opening = [...(target?.rawSearchTitles || []), ...(target?.titles || [])].flatMap((title) => titleOpeningCuts(title))
       .find((cut) => canonicalTitle(cut).base === lead.base)
     const opens = (name) => String(canonicalTitle(name).base || '').startsWith(lead.base)
-    if (opening && !(target?.relatedTitles || []).some((relation) => Number(relation?.year) === year && (relation.titles || []).some(opens)) &&
+    if (opening && !sameYearOpening(opening, year) && !(target?.relatedTitles || []).some((relation) => Number(relation?.year) === year && (relation.titles || []).some(opens)) &&
         !(target?.aliasOwners || []).some((owner) => Number(owner?.year) === year && Number(owner?.id) !== Number(target?.anilistId) && opens(String(owner.key || '').split('|')[0]))) {
       return { kind: 'literal_alias', alias: opening, aliasKey: foldAlnum(opening) }
     }

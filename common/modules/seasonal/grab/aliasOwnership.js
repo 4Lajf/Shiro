@@ -314,8 +314,23 @@ export function titleOpeningCuts (title) {
  * @param {string} opening
  */
 export function sharedOpening (opening) {
-  if (!SHARED_OPENINGS) SHARED_OPENINGS = new Set(String(sharedNamesData?.openings || '').split(' ').filter(Boolean))
-  return SHARED_OPENINGS.has(openingKey(opening))
+  return sharedOpenings().has(openingKey(opening))
+}
+/**
+ * Whether two or more catalog works whose titles open with `opening` premiered in `year` (the shipped `openings` years): a line
+ * stating the year beside the opening names none of them (`Meitantei Conan (2022)`, `Cardfight!! Vanguard (2019)`).
+ * @param {string} opening
+ * @param {number} year
+ */
+export function sameYearOpening (opening, year) {
+  return !!sharedOpenings().get(openingKey(opening))?.includes(Number(year))
+}
+function sharedOpenings () {
+  if (!SHARED_OPENINGS) {
+    SHARED_OPENINGS = new Map(String(sharedNamesData?.openings || '').split(' ').filter(Boolean)
+      .map((cell) => { const [hash, years = ''] = cell.split('/'); return [hash, years.split('.').filter(Boolean).map(Number)] }))
+  }
+  return SHARED_OPENINGS
 }
 let SHARED_OPENINGS = null
 
