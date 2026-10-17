@@ -375,24 +375,31 @@ function seasonOneLine (target, headline) {
   }
   const name = (title) => read(title).base
   const line = String(headline || '').split('/').pop().replace(/^\s*(?:\[[^\]]*\]\s*)+/, '').replace(/[._]/g, ' ')
-  return { read, name, line, base: name(line.split(/\s(?:S\d{1,2}(?:E\d|)|Season\s*\d)/i)[0]) }
+  const own = read(line.split(/\s(?:S\d{1,2}(?:E\d|)|Season\s*\d)/i)[0])
+  return { read, name, line, base: own.base, season: own.season ?? 1, run: own.run }
 }
 
 /**
  * Whether a line stating season 1 of a name numbers on through that name's installments to the target's key (`BLEACH
  * Thousand-Year Blood War S01E37` for the third part's key 11, after two parts of 13): a streamer filing the parts as one
- * series. The name is a direct serial prequel's, as a later part of it (`BLEACH: Thousand Year Blood War Part 2`), and the
+ * series. The name is a direct serial prequel's, as a later part of it (`BLEACH: Thousand Year Blood War Part 2`) or of the
+ * season the name itself states, and the
  * number is TVDB's own for the key in the season TVDB files that run under (S17E37).
  * @param {any} target
  * @param {string} headline
  * @param {number | null} episode
  */
 export function nameSeasonOneCountsOn (target, headline, episode) {
-  const { read, base } = seasonOneLine(target, headline)
+  const { read, base, season, run } = seasonOneLine(target, headline)
   if (!base || base.length < 4 || !(Number(target?.mappedSeason) > 1) || !(Number(episode) > Number(target?.nextEpisode)) ||
       Number(episode) !== Number(target?.mappedEpisode)) return false
+  // The line names that prequel itself: a later part or season of the season its name states, or one of the prequel's own
+  // titles as spelled (`Hataraku Maou-sama!!`, not the first season's `Hataraku Maou-sama!`). A prequel titled only as a later
+  // season of a name the line states no season of (`Mushoku Tensei` beside `Mushoku Tensei 2nd Season`) leaves the line's season
+  // 1 the name's first, its own episode there.
   return (target?.relatedTitles || []).some((relation) => relation?.relationType === 'PREQUEL' && SERIAL.has(String(relation.format || '').toUpperCase()) &&
-    (relation.titles || []).some((title) => { const c = read(title); return c.base === base && (c.part > 1 || c.season > 1) }))
+    (relation.titles || []).some((title) => { const c = read(title); return c.base === base && (c.part > 1 || c.season > 1) }) &&
+    (relation.titles || []).some((title) => { const c = read(title); return c.base === base && (c.season ?? 1) === season && (c.part > 1 || c.season > 1 || c.run === run) }))
 }
 
 /**
@@ -892,6 +899,17 @@ export function weeklyAiringDoubt (target, { lines, episode, season, stating = l
     return !(count > 0 && count < episode) || (!chained && serial(owner) && ownerNumberingRunsOn(target, owner, episode))
   }
   if (late) return [...owners.values()].some(mayNumber) ? 'reach' : null
+  // A work off the target's chain whose own name the line's is, word for word, holding the number (`[CR] Sailor Moon - 006`, the
+  // 1992 series' line, posted in `Sailor Moon Crystal` key 6's week): its line, whatever week it went out; unless the target
+  // answers to that name too, or the line states a year not the work's.
+  // The name is all the line states before ` - N` (`Gintama - 3-nen Z-gumi Ginpachi-sensei - 03` names no `Gintama`).
+  const whole = [...new Set(stating.map((line) => new RegExp(String.raw`^(.+)\s[-–—~]\s*0*${episode}(?:v\d+)?(?=\s|[[(.]|$)`)
+    .exec(String(line).split('/').at(-1).replace(/_/g, ' ').replace(/^(?:\s*\[[^\]]*\])+/, '').trim())?.[1]).filter(Boolean).map((name) => canonicalTitle(name).base).filter(Boolean))]
+  const ownName = [...(target?.rawSearchTitles || []), ...(target?.titles || [])].some((title) => whole.includes(canonicalTitle(title).base))
+  const homonym = (owner) => !ownName && (whole.includes(String(owner?.key || '').split('|')[0]) || (owner?.titles || []).some((title) => whole.includes(canonicalTitle(title).base))) &&
+    !(owner.chain || []).map(Number).includes(Number(target?.anilistId)) && !(['PREQUEL', 'SEQUEL'].includes(owner.relationType) && serial(owner)) &&
+    !(Number(owner.episodes) > 0 && Number(owner.episodes) < episode) && !(statedYears.length && !statedYears.includes(Number(owner.year)))
+  if ([...owners.values()].some(homonym)) return 'homonym'
   return [...owners.values()].some(mayAir) ? 'on_air' : null
 }
 

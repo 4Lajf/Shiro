@@ -32,6 +32,7 @@ import { extrasParentTitles } from './baselineOrSearch.js'
 /** A video file, not an audio track the player also opens (`Commentary.m4a`): no episode is delivered as one. */
 export const isDeliveryVideoPath = (path) => isPlayableFilePath(path) && !/\.m4[abpr]$/i.test(String(path || ''))
 const isVideoFilePath = isDeliveryVideoPath
+const DAY_MS = 86400000
 
 // Only validated, exact-hash source evidence can grant these alias readings. A
 // serializable target flag cannot manufacture this privilege during report replay.
@@ -53,9 +54,9 @@ function bindNativeIdentity (originalTarget, resolvedTarget = originalTarget) {
   return target
 }
 
-export const BENCHMARK_VERIFIER_VERSION = 'strict-title-v77'
+export const BENCHMARK_VERIFIER_VERSION = 'strict-title-v78'
 /** Proof derived from the immutable `info` dictionary and its actual file list. */
-export const BENCHMARK_FILE_VERIFIER_VERSION = 'strict-file-v84'
+export const BENCHMARK_FILE_VERIFIER_VERSION = 'strict-file-v85'
 /**
  * The benchmark target builder (`buildTarget` in the probe, its replay in the report) whose
  * snapshots this verifier reads. A snapshot from another builder carries other evidence
@@ -1145,7 +1146,14 @@ function namesClosedBy (releaseTitle, base, run) {
 const unownedClosingPeriod = (line, target) => {
   // Latin-script names only: a translated title's own punctuation (`...可爱！`) is no mark of the romaji name.
   const latin = allTargetTitles(target).filter((title) => !/[^\p{Script=Latin}\P{L}]/u.test(title))
-  return !latin.some((title) => /[^\p{L}\p{N}\s)\]]\s*$/u.test(title)) && latin.some((title) => foldAlnum(title).length >= 8 && namesClosedBy(line, foldAlnum(title), '.'))
+  // A period before the first season the target is (`... Second Life. S01 (Group)`) stops the sentence, where no other work
+  // related to the target or answering to its names is titled so.
+  const self = Number(target?.anilistId)
+  const others = [...(target?.relatedTitles || []).flatMap((relation) => (relation?.titles || []).map((title) => canonicalTitle(title).base)),
+    ...(target?.aliasOwners || []).filter((owner) => Number(owner?.id) !== self).map((owner) => String(owner?.key || '').split('|')[0])]
+  const firstStop = (title) => (Number(target?.seasonHint) || 1) === 1 && !others.includes(canonicalTitle(title).base)
+  return !latin.some((title) => /[^\p{L}\p{N}\s)\]]\s*$/u.test(title)) && latin.some((title) => foldAlnum(title).length >= 8 &&
+    namesClosedBy(firstStop(title) ? String(line || '').replace(/\.(?=[\s_]+(?:S0*1(?:E\d|(?![\p{L}\p{N}]))|Season[\s_]*0*1(?!\d)))/giu, '') : line, foldAlnum(title), '.'))
 }
 
 /** Strictly literal episode syntax; parser guesses are not benchmark proof. */
@@ -2512,6 +2520,35 @@ function chainCountDoubt (target, episode, published, line, anySequel = false) {
   })
 }
 
+/**
+ * The serial sequel a weekly line of the target's key belongs to by its week (`chainCountDoubt` for the key's own number): one
+ * posted from a day before to eight days after the sequel's key of the number aired (its premiere day and a week per key on, a week
+ * later per eight keys for breaks),
+ * and not while the target's own key aired (`publishedWhileAiring`), stating no season but one the sequel's own titles state.
+ * Neither the target's name nor a year both share says otherwise (`[CameEsp] Mononogatari (2023) - 02`, posted the week the
+ * second season, titled `Mononogatari (2023)` too, aired its key 2; `Komi-san wa Komyushou Desu 02 - 01`). Null when none.
+ * @param {any} target
+ * @param {number | null} episode
+ * @param {number | null} published epoch ms
+ * @param {string} line
+ * @param {number | null} season the season the line states
+ */
+function sequelWeekOwner (target, episode, published, line, season) {
+  if (!(published > 0) || !(Number(episode) >= 1) || Number(episode) !== Number(target?.nextEpisode) || !serialFormat(target) ||
+    publishedWhileAiring(target, published, line)) return null
+  const start = instantMs(target?.startAirDate) ?? premiereWindow(target)?.[0]
+  return (target?.relatedTitles || []).find((relation) => {
+    const window = relation?.relationType === 'SEQUEL' && serialFormat(relation) ? premiereWindow(relation) : null
+    // Dated to the day, and after the target premiered (an older work AniList relates so is no later part).
+    if (!window || window[1] - window[0] > DAY_MS || (start != null && window[1] <= start)) return false
+    if ((Number(relation.episodes) > 0 && Number(relation.episodes) < episode) ||
+      (season != null && !(relation.titles || []).some((title) => canonicalTitle(title).season === season))) return false
+    // A break week a cour or so (one per eight keys) only puts the key later.
+    const aired = window[0] + (episode - 1) * 7 * DAY_MS
+    return published >= aired - DAY_MS && published <= aired + (8 + 7 * Math.floor((episode - 1) / 8)) * DAY_MS
+  }) || null
+}
+
 const packGroupCache = new WeakMap()
 const packGroup = (p) => {
   const base = p.split('/').at(-1).replace(/_/g, ' ')
@@ -2898,6 +2935,7 @@ export function verifyBenchmarkCandidate (candidate, target, opts = {}) {
   const published = releasePublishedAt(candidate, opts)
   const calendarConflict = releaseCalendarConflict(published, target)
   if (calendarConflict) conflicts.push(calendarConflict)
+  if (!pack && !opts.multiVideo && sequelWeekOwner(target, episode, published, title, Number.isFinite(statedSeason) ? statedSeason : null)) uncertainties.push('unproven_sequel_week')
   if (!seasonSpan && (punctuationSeasonMismatch(releaseIdentityHeadline(title), allTargetTitles(target)) ||
       relatedPunctuationInstallment(identityHeadline, target))) {
     conflicts.push('wrong_punctuation_season')
