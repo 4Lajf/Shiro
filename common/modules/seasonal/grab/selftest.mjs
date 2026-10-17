@@ -16593,6 +16593,10 @@ await okAsync('an own title as written beside a head, a particle and a plural, a
   assert.equal(await resolve(p4, '[Grp] Persaga 4 - 01 [720p].mkv', p4week), true)
   assert.equal(await resolve({ ...p4, relatedTitles: [{ ...p4.relatedTitles[0], year: 2011, premiered: 20111001 }] }, '[Grp] Persaga 4 - 01 [720p].mkv', p4week), false,
     'a related series opening its title so, out by then')
+  // Key 4, absolute 4: `- 07` is no count of it (one short of twice the absolute).
+  const p4k4 = { ...p4, nextEpisode: 4, absoluteEpisode: 4, episodeAirDate: '2011-10-27T15:00:00.000Z', followingAirDate: '2011-11-03T15:00:00.000Z' }
+  assert.equal(await resolve(p4k4, '[Grp] Persaga 4 - 04 [720p].mkv', '2011-10-28T18:00:00.000Z'), true)
+  assert.equal(await resolve(p4k4, '[Grp] Persaga 4 - 07 [720p].mkv', '2011-10-28T18:00:00.000Z'), false, 'twice the absolute less one')
 })
 
 console.log(`\n${passed} assertions passed`)

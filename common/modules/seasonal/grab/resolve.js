@@ -2610,8 +2610,10 @@ async function resolveReleaseToTargetUncached (parsed, target, opts = {}) {
         //
         // `allowed.includes(ep)` was dead besides: the branch above returns on exactly
         // that test, so nothing reaching here can satisfy it.
+        // Never where the key's absolute is its own number: no count of the entry stands apart from it then (`Persona 4 - 07`
+        // for key 4, absolute 4, once the title's 4 reads as no season).
         const mappedSeason = ep - abs + 1
-        if (mappedSeason === seasonEp) {
+        if (mappedSeason === seasonEp && abs !== seasonEp) {
           if (opts.trace) opts.trace.episodeVia = 'anizip_mapped_season'
           return { ok: true, episode: seasonEp }
         }
