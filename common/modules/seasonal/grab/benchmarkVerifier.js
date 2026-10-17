@@ -52,9 +52,9 @@ function bindNativeIdentity (originalTarget, resolvedTarget = originalTarget) {
   return target
 }
 
-export const BENCHMARK_VERIFIER_VERSION = 'strict-title-v60'
+export const BENCHMARK_VERIFIER_VERSION = 'strict-title-v61'
 /** Proof derived from the immutable `info` dictionary and its actual file list. */
-export const BENCHMARK_FILE_VERIFIER_VERSION = 'strict-file-v67'
+export const BENCHMARK_FILE_VERIFIER_VERSION = 'strict-file-v68'
 /**
  * The benchmark target builder (`buildTarget` in the probe, its replay in the report) whose
  * snapshots this verifier reads. A snapshot from another builder carries other evidence
@@ -1225,7 +1225,10 @@ function bareNumberClaim (title, target) {
   if (dated && target && titleEvidence(dated[1], target)) return { title: dated[1], episode: Number(dated[2]) }
   // `Show 28 SUB - Episode Title (480p)`: a number closing a complete target name, then the episode's own title (no
   // number of its own) after a dash. A number the target's count cannot hold is no episode of it (`Gundam 0083 - ...`).
-  const titled = /^(.*\S)\s+0*(\d{1,4})(?:\s?v\d+)?(?:\s+(?:SUB|DUB|RAW))?\s+[-–—]\s+(?=\p{L})(?!.*[-–—]\s*\d)(.*)$/iu.exec(line)
+  // Padded or three digits wide, the number needs no dash before the title (`Show_020_Episode_Title`, `Show_210_Title`): a
+  // name's own numeral is neither (one that is, `Cyborg 009`, is a name the checks below know).
+  const titled = /^(.*\S)\s+0*(\d{1,4})(?:\s?v\d+)?(?:\s+(?:SUB|DUB|RAW))?\s+[-–—]\s+(?=\p{L})(?!.*[-–—]\s*\d)(.*)$/iu.exec(line) ||
+    /^(.*?\S)\s+(0\d{1,3}|[1-9]\d{2})(?:\s?v\d+)?\s+(?=\p{L})(?!.*[-–—]\s*\d)(.*)$/iu.exec(line)
   const count = Number(target?.episodes)
   // The name runs up to the number: no dashed number and no listing (`Show - 20 & 21 - Batch`) before it.
   // Nor a related work's subtitle after it (`Show 2 - The Enchanted Parade` is the second film).
@@ -2329,13 +2332,48 @@ function prologueNumbered (target) {
  * target's airing week (once it aired, before the next key airs, or within the week where none airs later) it is the
  * target's; so is one naming the target's own episode title.
  */
-function prologueNumberSettled (line, target, published) {
+function prologueNumberSettled (line, target, published, episode, listing, groupLine) {
   const aired = instantMs(target?.episodeAirDate)
   // The next key aired the same day (a double episode, the last key): the week after.
   const next = instantMs(target?.followingAirDate)
   const following = next > aired + AIRDATE_MARGIN_MS ? next : aired + 7 * AIRDATE_MARGIN_MS
   return (published != null && aired != null && !publishedBefore(published, aired) && published < following) ||
-    namesOwnEpisodeTitle(line, target)
+    namesOwnEpisodeTitle(line, target) || groupNumbersFromZero(groupLine || line, episode, listing)
+}
+
+/** The release group a line names: its leading bracket (`[Grp] Show - 03`), else a scene name's trailing tag (`Show.S01E03-GRP`). */
+function lineGroup (line) {
+  const base = String(line || '').split('/').at(-1)
+  const tag = /^\s*[[(【]([^\])】]+)[\])】]/.exec(base)?.[1] ?? /-([A-Za-z0-9]+)(?:\s*\([^)]*\))*(?:\.[A-Za-z0-9]{2,4})?\s*$/.exec(base)?.[1]
+  return foldAlnum(tag || '')
+}
+/** The folded text before each place a line states the lone number `n` (`[Grp] Show - ` for `[Grp] Show - 03`); a range (`00-12`) states none. */
+function textsBeforeNumber (line, n) {
+  const base = String(line || '').split('/').at(-1).replace(/_/g, ' ')
+  // After a separator, or after an episode mark (`S02E04`, `E04`, `EP04`).
+  const re = new RegExp(String.raw`(?:(?<![0-9A-Za-z])|(?<=(?:^|[^A-Za-z0-9])(?:S\d{1,2})?(?:E|EP|Ep)))0*${n}(?:v\d+)?(?![0-9]|\s*[-~]\s*\d|\.\d)`, 'g')
+  return [...base.matchAll(re)].map((m) => foldAlnum(base.slice(0, m.index))).filter((text) => text.length >= 4)
+}
+/**
+ * The rows of a search listing (`titles`) a group-run reading of `title` rests on: the same group's own lone `00` under the same
+ * name (`[Grp] Show - 00` beside `[Grp] Show - 03`). At most four, for the inspection and runtime proof to carry.
+ */
+export function groupZeroListing (title, titles) {
+  const group = lineGroup(title)
+  if (!group || !Array.isArray(titles)) return []
+  const line = foldAlnum(String(title).split('/').at(-1).replace(/_/g, ' '))
+  const named = (row) => Math.max(0, ...textsBeforeNumber(row, 0).filter((text) => line.startsWith(text)).map((text) => text.length))
+  return [...new Set(titles.map(String))].filter((row) => row !== title && lineGroup(row) === group && named(row) > 0)
+    .sort((a, b) => named(b) - named(a)).slice(0, 4)
+}
+/**
+ * Whether the line's own group numbers the work from the prologue's `00`: a row of its listing (`groupZeroListing`) states `00`
+ * where the line states `episode`, under the same name, so the line's number is one behind AniList's.
+ */
+function groupNumbersFromZero (line, episode, listing) {
+  if (!(episode > 0) || !Array.isArray(listing) || !listing.length) return false
+  const before = new Set(textsBeforeNumber(line, episode))
+  return before.size > 0 && groupZeroListing(line, listing).some((row) => textsBeforeNumber(row, 0).some((text) => before.has(text)))
 }
 
 const packGroupCache = new WeakMap()
@@ -3042,7 +3080,7 @@ export function verifyBenchmarkCandidate (candidate, target, opts = {}) {
     // A single release stating TVDB's number for a prologue-counting entry's key must say which count it numbers by
     // (`prologueNumberSettled`); a pack file is read by its folder's convention.
     const prologueOpen = !packKeys && prologueNumbered(target) && episode === wanted - 1 && episode === Number(target?.mappedEpisode) &&
-      !prologueNumberSettled(title, target, published)
+      !prologueNumberSettled(title, target, published, episode, opts.groupListing ?? candidate?.groupListing, opts.groupLine)
     // An extra numbered on from its series (`Show - 13 - OVA` after a 12-episode series), its own
     // format word stated: the number counts the series' episodes first.
     const format = String(target?.format || '').toUpperCase()
@@ -3544,7 +3582,7 @@ function verifyManifestFilePath (path, target, infoHash, opts = {}) {
     ? `${parent.replace(/(?:\s*\[([^\]]*)\])+\s*$/, (all) => [...all.matchAll(/\[([^\]]*)\]/g)].every((m) => isTechnicalBracketContent(m[1], target)) ? '' : all)} S${benchmarkSeasonHint(target)}`
     : parent
   const contextualVerification = parentIdentity && (sameBase || sourceBoundSameTitle || episodeTitle || labelledEpisodeTitle || numberedFile) && Number.isInteger(fileEpisode)
-    ? verifyBenchmarkCandidate({ title: `${contextualParent} - ${fileEpisode}.mkv`, isPack: false, infoHash }, target, { ...opts, contextualReading: true })
+    ? verifyBenchmarkCandidate({ title: `${contextualParent} - ${fileEpisode}.mkv`, isPack: false, infoHash }, target, { ...opts, contextualReading: true, groupLine: basename })
     : null
   const readings = [pathVerification, basenameVerification, contextualVerification].filter(Boolean)
   // Which work owns the file's name is settled by a folder only when the folder states what the name lacks: a later
@@ -4099,7 +4137,7 @@ export function verifyBenchmarkTorrentManifest (candidate, target, manifest, opt
   // The listing or the torrent's name stating the first season (`Show S1 (BD)`) states it for every file inside.
   const firstSeasonPack = [candidate?.title, manifestName].some((name) => name && seasonTokenFromReleaseTitle(String(name).replace(/_/g, ' ')) === 1)
   const verificationOptions = { manifestName, ...(rootFolder ? { rootFolder } : {}), ...(publishedAt != null ? { publishedAt } : {}), ...(multiVideo ? { multiVideo } : {}),
-    ...(firstSeasonPack ? { firstSeasonPack } : {}) }
+    ...(firstSeasonPack ? { firstSeasonPack } : {}), ...(Array.isArray(candidate?.groupListing) ? { groupListing: candidate.groupListing } : {}) }
   const candidateVerification = verifyBenchmarkCandidate(candidate, target, verificationOptions)
   const manifestVerification = manifestName
     ? verifyBenchmarkCandidate({ title: manifestName, isPack: true, infoHash: manifestInfoHash || undefined }, target, verificationOptions)

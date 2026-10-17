@@ -17,7 +17,8 @@ export async function inspectCandidateManifest (item, target, manifest, {
     candidateGuid: item?.guid,
     resolvedEpisode: matchedEpisode,
     fileIndexHints: deliveryFileIndexHintsForCandidate(item),
-    pubDate: item?.pubDate ?? item?.date ?? null
+    pubDate: item?.pubDate ?? item?.date ?? null,
+    ...(Array.isArray(item?.groupListing) ? { groupListing: item.groupListing } : {})
   }
   const ordinary = seasonalManifestDeliverySelection(target, item?.title || '', manifest, options)
   const standalone = standaloneCatalogReferenceEligible(item, target, manifest)

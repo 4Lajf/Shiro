@@ -311,8 +311,8 @@ function twinTail (path, siblings) {
  * that a completed file is credited to.  This is evidence, not a user-visible metadata cache.
  *
  * @param {import('./types.js').GrabTarget | any} target
- * @param {{ title?: string, infoHash?: string, guid?: string } | any} candidate
- * @returns {{ candidate: { title: string, infoHash: string }, target: Record<string, any> } | null}
+ * @param {{ title?: string, infoHash?: string, guid?: string, groupListing?: string[] } | any} candidate
+ * @returns {{ candidate: { title: string, infoHash: string, groupListing?: string[] }, target: Record<string, any> } | null}
  */
 export function seasonalRuntimeProofForCandidate (target, candidate) {
   const reference = normalizeSeasonalTargetReference(target)
@@ -347,8 +347,9 @@ export function seasonalRuntimeProofForCandidate (target, candidate) {
   const guid = runtimeProofString(candidate?.guid)
   const published = runtimeProofString(candidate?.pubDate || candidate?.date, 100)
   const publishedAt = Number.isFinite(Date.parse(published)) ? new Date(published).toISOString() : null
+  const groupListing = runtimeProofStrings(candidate?.groupListing, 4)
   return { candidate: { title, infoHash, ...(guid ? { guid } : {}),
-    ...(publishedAt ? { date: publishedAt } : {}) }, target: snapshot }
+    ...(publishedAt ? { date: publishedAt } : {}), ...(groupListing.length ? { groupListing } : {}) }, target: snapshot }
 }
 
 /**
@@ -980,7 +981,9 @@ export function seasonalManifestDeliverySelection (target, releaseTitle, manifes
   const intentSelection = seasonalManifestIntentFileSelection(manifest, deliveryPlan, {
     target,
     // The listing row's publication date: the verifier reads calendar facts against it.
-    candidate: { title: releaseTitle, infoHash: manifest?.infoHash, guid: opts.candidateGuid, ...(opts.pubDate ? { pubDate: opts.pubDate } : {}) },
+    candidate: { title: releaseTitle, infoHash: manifest?.infoHash, guid: opts.candidateGuid, ...(opts.pubDate ? { pubDate: opts.pubDate } : {}),
+      // The group's own listing rows a reading rests on (`groupZeroListing`).
+      ...(Array.isArray(opts.groupListing) ? { groupListing: opts.groupListing } : {}) },
     catalogReference: opts.catalogReference
   })
   const matches = intentSelection.selectedFileIndexes
