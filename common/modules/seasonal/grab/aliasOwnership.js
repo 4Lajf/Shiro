@@ -838,8 +838,9 @@ export function weeklyAiringDoubt (target, { lines, episode, season, stating = l
   if (!weekly || !Number.isFinite(aired) || !(published > 0) || !serial(target)) return 'unplaced'
   if (published < aired - DAY_MS || (!late && !(published <= Date.parse(weekly.until)))) return 'window'
   if (late && episode === key) return 'key'
-  // A count only later keys carry too (`weekly.later`) is the key's within its week, never once late.
-  const laterShared = !late && (weekly.later || []).includes(episode)
+  // A count only later keys carry too (`weekly.later`), or the key's own number only keys aired a month before count to
+  // (`weekly.earlier`), is the key's within its week, never once late.
+  const laterShared = !late && [...(weekly.later || []), ...(weekly.earlier || [])].includes(episode)
   if (target?.sceneNumbering?.sameNumberKey != null || (!(weekly.numbers || []).includes(episode) && !laterShared)) return 'number_shared'
   const related = target?.relatedTitles || []
   const prequels = related.filter((relation) => relation?.relationType === 'PREQUEL' && serial(relation))

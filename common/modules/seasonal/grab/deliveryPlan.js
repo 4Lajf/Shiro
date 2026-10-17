@@ -235,7 +235,8 @@ function runtimeProofCalendar (target) {
   const until = runtimeProofInstant(target?.weeklyRelease?.until)
   const weeklyNumbers = (list) => (Array.isArray(list) ? list : []).filter((n) => Number.isInteger(n) && n > 0 && n <= 100000).slice(0, 3)
   const later = weeklyNumbers(target?.weeklyRelease?.later)
-  if (until) out.weeklyRelease = { numbers: weeklyNumbers(target.weeklyRelease.numbers), until, ...(later.length ? { later } : {}) }
+  const earlier = weeklyNumbers(target?.weeklyRelease?.earlier)
+  if (until) out.weeklyRelease = { numbers: weeklyNumbers(target.weeklyRelease.numbers), until, ...(later.length ? { later } : {}), ...(earlier.length ? { earlier } : {}) }
   return out
 }
 

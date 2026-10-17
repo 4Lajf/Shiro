@@ -952,7 +952,7 @@ export function targetCalendarFacts (media, mappings, episode) {
  *
  * @param {any} mappings
  * @param {number} k
- * @returns {{ numbers: number[], until: string, later?: number[] } | null}
+ * @returns {{ numbers: number[], until: string, later?: number[], earlier?: number[] } | null}
  */
 export function weeklyReleaseFacts (mappings, k) {
   const rows = mappings?.episodes || {}
@@ -971,8 +971,12 @@ export function weeklyReleaseFacts (mappings, k) {
   // A count of the key's that only later keys carry too (`Show - 23`, the second season's key 10 after 13, and its own key 23):
   // within the week, before any of them aired, it is still the key's.
   const later = counts(own.row, true).filter((n, i, all) => all.indexOf(n) === i && n !== own.key && holders(n).length && holders(n).every((r) => r.key > own.key))
+  // The key's own number that only earlier keys count to as well, each aired over a month before it (`Oshi no Ko 2nd Season - 12`:
+  // key 12, and key 1 counted on from the first season's 11): within its week it is the key's, the earlier one's window long closed.
+  const earlier = holders(own.key).length && holders(own.key).every((r) => r.key < own.key && Date.parse(episodeRowAirDate(r.row) || '') <= aired - 30 * DAY_MS)
   const following = Date.parse(episodeRowAirDate(next?.row) || '') - (next?.row?.airDateUtc ? 3600000 : DAY_MS)
-  return { numbers, until: new Date(Math.min(aired + 7 * DAY_MS, Number.isFinite(following) ? following : Infinity)).toISOString(), ...(later.length ? { later } : {}) }
+  return { numbers, until: new Date(Math.min(aired + 7 * DAY_MS, Number.isFinite(following) ? following : Infinity)).toISOString(), ...(later.length ? { later } : {}),
+    ...(earlier ? { earlier: [own.key] } : {}) }
 }
 
 /**

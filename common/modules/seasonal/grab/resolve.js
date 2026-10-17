@@ -2449,6 +2449,14 @@ async function resolveReleaseToTargetUncached (parsed, target, opts = {}) {
       }
     }
 
+    // The key's own number that only keys aired a month before count to as well (`weeklyRelease.earlier`: `Sengoku Youko -
+    // Senma Konton-hen - 14`, key 14, and key 1 counted on from the first cour's 13), out in the key's week while nothing else of
+    // the name aired (`weeklyAiringDoubt`): the week's release is the key's, ahead of anime-relations reading it as the earlier key.
+    if (ep === seasonEp && (target.weeklyRelease?.earlier || []).includes(ep) &&
+        !weeklyAiringDoubt(target, { lines: [fileName || rawTitle], episode: ep, season: seasonTokenFromReleaseTitle(fileName || rawTitle) ?? null }, published)) {
+      if (opts.trace) opts.trace.episodeVia = 'own_week'
+      return { ok: true, episode: seasonEp }
+    }
     // Forward map: continuous numbering on this id
     const mapped = await mapEpisode(target.anilistId, ep)
     if (mapped && mapped.anilistId === target.anilistId) {

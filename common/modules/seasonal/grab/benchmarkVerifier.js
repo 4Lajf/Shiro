@@ -53,9 +53,9 @@ function bindNativeIdentity (originalTarget, resolvedTarget = originalTarget) {
   return target
 }
 
-export const BENCHMARK_VERIFIER_VERSION = 'strict-title-v73'
+export const BENCHMARK_VERIFIER_VERSION = 'strict-title-v74'
 /** Proof derived from the immutable `info` dictionary and its actual file list. */
-export const BENCHMARK_FILE_VERIFIER_VERSION = 'strict-file-v80'
+export const BENCHMARK_FILE_VERIFIER_VERSION = 'strict-file-v81'
 /**
  * The benchmark target builder (`buildTarget` in the probe, its replay in the report) whose
  * snapshots this verifier reads. A snapshot from another builder carries other evidence
@@ -575,8 +575,14 @@ function sourceSceneIdentity (value, target) {
   return scene[1].replace(/\./g, ' ') + ' ' + scene[2]
 }
 
+/** A parenthesis one of the target's own titles carries (`Kaiko sareta Ankoku Heishi (30-dai) no Slow na Second Life`) is part of its name, no note to strip. */
+function ownParenthesesOpened (title, target) {
+  const own = new Set(allTargetTitles(target).flatMap((name) => [...name.matchAll(/\(([^()]{1,40})\)/g)].map((m) => foldAlnum(m[1]))).filter(Boolean))
+  return own.size ? title.replace(/\(([^()]{1,40})\)/g, (all, inner) => own.has(foldAlnum(inner)) ? ` ${inner} ` : all) : title
+}
+
 function releaseIdentityKeyForTarget (releaseTitle, target) {
-  const headline = releaseIdentityHeadline(sourceSceneIdentity(sourceReleaseTypography(releaseTitle, target), target))
+  const headline = releaseIdentityHeadline(sourceSceneIdentity(ownParenthesesOpened(sourceReleaseTypography(releaseTitle, target), target), target))
   const key = identityKeyForTarget(headline, target)
   if (sourceBoundTargets.has(target)) {
     const binding = sourceBoundOriginalTargets.get(target)
@@ -3203,8 +3209,10 @@ export function verifyBenchmarkCandidate (candidate, target, opts = {}) {
       chainReadsOtherKey(target, episode) && statedSecondNumber(title, episode) !== wanted
     const scene = sceneNumberingReading(title, episode, target, published)
     // The first season's count numbered on to the key (`Show - 23` for the second season's key 10 after 13), the entry's own
-    // key 23 as well, out from the key's air date before the next key aired: no later key had aired, so it is the key's.
-    const countedOnBeforeNext = !allowed.has(episode) && !packKeys && !Number.isFinite(statedSeason) && prior > 0 && episode - prior === wanted &&
+    // key 23 as well, out from the key's air date before the next key aired: no later key had aired, so it is the key's. AniList's
+    // chain count too where ani.zip counts the key so (`weeklyRelease.later`: `Sengoku Youko - 14`, the second cour's key 1).
+    const countedOnBeforeNext = !allowed.has(episode) && !packKeys && !Number.isFinite(statedSeason) &&
+      ((prior > 0 && episode - prior === wanted) || ((target?.weeklyRelease?.later || []).includes(episode) && episode - Number(target?.chainEpisodes) === wanted)) &&
       (target?.absoluteEpisode == null || Number(target.absoluteEpisode) === episode) && !target?.sceneNumbering &&
       published != null && !publishedBefore(published, instantMs(target?.episodeAirDate)) && publishedBefore(published, instantMs(target?.followingAirDate))
     // AniList's whole chain count numbered on to the key (`Kuroko's Basketball 2 - 27`, the second season's key 2 after 25), past
