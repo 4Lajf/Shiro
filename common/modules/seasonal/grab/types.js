@@ -58,9 +58,9 @@
  * @property {{ own: string[], other: string[] }} [episodeTitles] Folded ani.zip episode titles
  *   (`episodeTitleKeys`): this episode's, and the distinctive ones of the episodes around it and
  *   of the specials. A line spelling another one names that episode, whatever number it states.
- * @property {{ numbers: number[], until: string }} [weeklyRelease] The numbers a weekly release of this episode may
- *   state (no other key carries them by any count) and the instant its window closes (`weeklyReleaseFacts`): a release
- *   published by then proves itself by its airing (`weeklyAiringDoubt`).
+ * @property {{ numbers: number[], until: string, later?: number[] }} [weeklyRelease] The numbers a weekly release of this episode may
+ *   state (no other key carries them by any count; `later`: only keys airing after it do) and the instant its window closes
+ *   (`weeklyReleaseFacts`): a release published by then proves itself by its airing (`weeklyAiringDoubt`).
  * @property {boolean} [userInitiated] True for context-menu / Grab next / library download
  *   actions the user asked for by hand. Those may take untrusted releases (finished
  *   catalogues rarely have trusted badges), but still honour `autoGrabSize`. Automatic

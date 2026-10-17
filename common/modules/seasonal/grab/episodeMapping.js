@@ -952,7 +952,7 @@ export function targetCalendarFacts (media, mappings, episode) {
  *
  * @param {any} mappings
  * @param {number} k
- * @returns {{ numbers: number[], until: string } | null}
+ * @returns {{ numbers: number[], until: string, later?: number[] } | null}
  */
 export function weeklyReleaseFacts (mappings, k) {
   const rows = mappings?.episodes || {}
@@ -966,10 +966,13 @@ export function weeklyReleaseFacts (mappings, k) {
   // regular season (`Moriarty - 15`, S01E15 for Part 2's key 4; `Show S2 - 23` for the second cour's key 11).
   const counts = (row, regularOnly = false) => [continuousAbsolute(row, regular.length),
     !regularOnly || Number(row?.seasonNumber) >= 1 ? Number(row?.episodeNumber) : null].filter((n) => n > 0)
-  const numbers = [own.key, ...counts(own.row, true)].filter((n, i, all) => n > 0 && all.indexOf(n) === i &&
-    !regular.some((r) => r.key !== own.key && (r.key === n || counts(r.row).includes(n))))
+  const holders = (n) => regular.filter((r) => r.key !== own.key && (r.key === n || counts(r.row).includes(n)))
+  const numbers = [own.key, ...counts(own.row, true)].filter((n, i, all) => n > 0 && all.indexOf(n) === i && !holders(n).length)
+  // A count of the key's that only later keys carry too (`Show - 23`, the second season's key 10 after 13, and its own key 23):
+  // within the week, before any of them aired, it is still the key's.
+  const later = counts(own.row, true).filter((n, i, all) => all.indexOf(n) === i && n !== own.key && holders(n).length && holders(n).every((r) => r.key > own.key))
   const following = Date.parse(episodeRowAirDate(next?.row) || '') - (next?.row?.airDateUtc ? 3600000 : DAY_MS)
-  return { numbers, until: new Date(Math.min(aired + 7 * DAY_MS, Number.isFinite(following) ? following : Infinity)).toISOString() }
+  return { numbers, until: new Date(Math.min(aired + 7 * DAY_MS, Number.isFinite(following) ? following : Infinity)).toISOString(), ...(later.length ? { later } : {}) }
 }
 
 /**

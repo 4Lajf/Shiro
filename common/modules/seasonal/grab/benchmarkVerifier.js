@@ -15,6 +15,7 @@ import {
   releaseEpisodeSpan,
   releaseSeasonSpan,
   seasonTokenFromReleaseTitle,
+  seasonWordsOnlyInOwnName,
   stripReleaseNoise,
   stripSeasonWords
 } from './titleNormalize.js'
@@ -51,9 +52,9 @@ function bindNativeIdentity (originalTarget, resolvedTarget = originalTarget) {
   return target
 }
 
-export const BENCHMARK_VERIFIER_VERSION = 'strict-title-v56'
+export const BENCHMARK_VERIFIER_VERSION = 'strict-title-v57'
 /** Proof derived from the immutable `info` dictionary and its actual file list. */
-export const BENCHMARK_FILE_VERIFIER_VERSION = 'strict-file-v63'
+export const BENCHMARK_FILE_VERIFIER_VERSION = 'strict-file-v64'
 /**
  * The benchmark target builder (`buildTarget` in the probe, its replay in the report) whose
  * snapshots this verifier reads. A snapshot from another builder carries other evidence
@@ -61,7 +62,7 @@ export const BENCHMARK_FILE_VERIFIER_VERSION = 'strict-file-v63'
  * `ownEpisodeRenumbering`, owner rows without their numbering `reach` / `chain`), so
  * measurement replays refuse it instead of verifying against it.
  */
-export const BENCHMARK_TARGET_BUILDER_VERSION = 'audit-target-v41'
+export const BENCHMARK_TARGET_BUILDER_VERSION = 'audit-target-v42'
 /** Raw `.torrent` evidence is retained so reports can re-derive the saved file manifest. */
 export const BENCHMARK_TORRENT_EVIDENCE_VERSION = 'torrent-evidence-v1'
 
@@ -2163,6 +2164,9 @@ const serialFormat = (relation) => ['TV', 'TV_SHORT', 'ONA'].includes(String(rel
  * the start of (`Show 3rd Season` after `Show 2nd Season`, a season after `Show Part 2` or after a
  * four-episode prologue series).
  */
+/** The key's number counted on from its one plain first season (`continuousPriorEpisodes`), or null: a file a delivery may try. */
+export const firstSeasonCountedOn = (target) => { const prior = continuousPriorEpisodes(target); return prior > 0 ? prior + Number(target?.nextEpisode) : null }
+
 function continuousPriorEpisodes (target) {
   const prequels = (target?.relatedTitles || []).filter((relation) => relation?.relationType === 'PREQUEL' && serialFormat(relation))
   const count = Number(prequels[0]?.episodes)
@@ -2606,6 +2610,8 @@ export function verifyBenchmarkCandidate (candidate, target, opts = {}) {
   const ownMasked = maskLiteralTargetTitles(title.replace(/_/g, ' '), target)
   let statedSeason = seasonTokenFromReleaseTitle(title.replace(/_/g, ' ')) ?? (fileSeason ? Number(fileSeason) : null) ?? statedSeasonFromXNotation(title) ?? firstCount ??
     seasonTokenFromReleaseTitle(ownMasked)
+  // Season words only inside an own name the line spells whole are the name's: the line states no season of its own.
+  if (Number.isFinite(statedSeason) && statedSeason !== targetInstallment(target) && seasonWordsOnlyInOwnName(title, ownMasked)) statedSeason = null
   const seasonSpan = releaseSeasonSpan(title)
   let releasePart = partSplitNumber(title)
   const wantedPart = targetPart(target, !Number.isFinite(releasePart) && evidence?.sourceBoundInstallment === true)
@@ -2991,6 +2997,11 @@ export function verifyBenchmarkCandidate (candidate, target, opts = {}) {
     const continuationsDiffer = !packKeys && !Number.isFinite(statedSeason) && Number(target?.mappedSeason) >= 1 && seasonNumber > wanted && absoluteOffset > 0 && continuationGap !== 0 && Math.abs(continuationGap) < own &&
       [seasonNumber, Number(target?.absoluteEpisode)].includes(episode)
     const scene = sceneNumberingReading(title, episode, target, published)
+    // The first season's count numbered on to the key (`Show - 23` for the second season's key 10 after 13), the entry's own
+    // key 23 as well, out from the key's air date before the next key aired: no later key had aired, so it is the key's.
+    const countedOnBeforeNext = !allowed.has(episode) && !packKeys && !Number.isFinite(statedSeason) && prior > 0 && episode - prior === wanted &&
+      (target?.absoluteEpisode == null || Number(target.absoluteEpisode) === episode) && !target?.sceneNumbering &&
+      published != null && !publishedBefore(published, instantMs(target?.episodeAirDate)) && publishedBefore(published, instantMs(target?.followingAirDate))
     // A single release stating TVDB's number for a prologue-counting entry's key must say which count it numbers by
     // (`prologueNumberSettled`); a pack file is read by its folder's convention.
     const prologueOpen = !packKeys && prologueNumbered(target) && episode === wanted - 1 && episode === Number(target?.mappedEpisode) &&
@@ -3011,7 +3022,7 @@ export function verifyBenchmarkCandidate (candidate, target, opts = {}) {
       else conflicts.push('wrong_episode')
     } else if (readingsDiffer || continuationsDiffer || scene?.dropped) {
       uncertainties.push('unproven_scene_numbering')
-    } else if ((packKey != null ? packKey !== wanted : allowed.size && !allowed.has(episode)) || (nextPart && packKey == null) || scene?.laterAired) {
+    } else if ((packKey != null ? packKey !== wanted : allowed.size && !allowed.has(episode) && !countedOnBeforeNext) || (nextPart && packKey == null) || scene?.laterAired) {
       conflicts.push('wrong_episode')
     } else {
       episodeEvidence = 'stated_episode'

@@ -1,8 +1,9 @@
 /**
  * Resolve a parsed Nyaa release against a GrabTarget (title + episode + relations).
  */
-import { releaseMatchesTargetTitles, unaccountedDerivativeMarker, releaseSeasonFromTitle, releaseSeasonSpan, releaseEpisodeSpan, partSplitNumber, releaseStatedPartAnyForm, numberBelongsToTitle, punctuationSeasonMismatch, explicitSeasonFromTitle, seasonTokenFromReleaseTitle, releaseHeadlineNamesTarget, romanSeasonIsTitleIdentity, arabicSeasonIsTitleIdentity, compoundBrandDigitIsTitleIdentity, movieInstallmentFromRelease, isFranchiseCompleteMoviePack, stripFranchisePackMarkers, stripFilmInstallmentMarkers, franchiseHeadTitles, anthologyListsTargetTitle, releaseAliasNamesTarget, releaseAliasNamesSibling, releaseNamesPartSibling, releaseAliasSegments, releaseNamesInstallmentFilm, releaseCarriesNativeTitle, releaseCarriesNativeInstallmentTitle, releaseIsSharedSubtitleIdentity, releaseNamesCourNativePart, extraInstallmentNumber, extraSeriesEpisode, namedInstallments, foldAlnum, foldedTitleKeys, latinMatchForm, titlesLooselyMatch, stripSeasonWords, stripReleaseNoise, decodeHtmlEntities } from './titleNormalize.js'
+import { releaseMatchesTargetTitles, unaccountedDerivativeMarker, releaseSeasonFromTitle, releaseSeasonSpan, releaseEpisodeSpan, partSplitNumber, releaseStatedPartAnyForm, numberBelongsToTitle, punctuationSeasonMismatch, explicitSeasonFromTitle, seasonTokenFromReleaseTitle, releaseHeadlineNamesTarget, romanSeasonIsTitleIdentity, arabicSeasonIsTitleIdentity, compoundBrandDigitIsTitleIdentity, movieInstallmentFromRelease, isFranchiseCompleteMoviePack, stripFranchisePackMarkers, stripFilmInstallmentMarkers, franchiseHeadTitles, anthologyListsTargetTitle, releaseAliasNamesTarget, releaseAliasNamesSibling, releaseNamesPartSibling, releaseAliasSegments, releaseNamesInstallmentFilm, releaseCarriesNativeTitle, releaseCarriesNativeInstallmentTitle, releaseIsSharedSubtitleIdentity, seasonWordsOnlyInOwnName, releaseNamesCourNativePart, extraInstallmentNumber, extraSeriesEpisode, namedInstallments, foldAlnum, foldedTitleKeys, latinMatchForm, titlesLooselyMatch, stripSeasonWords, stripReleaseNoise, decodeHtmlEntities } from './titleNormalize.js'
 import { explicitEpisodeFromTitle, isDedicatedJunkExtraTitle } from '../../anime/episodeFromName.js'
+import { maskLiteralTargetTitles } from '../../anime/titleOwnedTokens.js'
 import { extrasParentTitles, extrasKindFromTitles, releaseMatchesExtrasKind, releaseMatchesExtrasParent, targetCanUseExtrasParent } from './baselineOrSearch.js'
 import { mapEpisode, findSourceMappingTo } from './relations.js'
 import { allowedSearchEpisodes, installmentAbsoluteRange, isMultiEpisode, prologueFirstKey } from './episodeMapping.js'
@@ -1932,6 +1933,9 @@ async function resolveReleaseToTargetUncached (parsed, target, opts = {}) {
   // waiver histogram that ranks which term to scope first.
   // `To Be Hero X S01E01`: season 1 of one of the target's own unshared titles (`ownTitleSeasonOne`).
   const ownTitleSeasonOneWaived = releaseSeason === 1 && want > 1 && ownTitleSeasonOne(target, rawTitle)
+  // `Monogatari Series Second Season - 01` (TVDB's season 3): the season words are the spelled own name's.
+  const seasonWordsAreName = Number.isFinite(releaseSeason) && releaseSeason !== want &&
+    seasonWordsOnlyInOwnName(fileName || rawTitle, maskLiteralTargetTitles(String(fileName || rawTitle).replace(/_/g, ' '), target))
   if (opts.trace && Number.isFinite(releaseSeason) && releaseSeason > 0 && releaseSeason !== want) {
     opts.trace.season = {
       releaseSeason,
@@ -1949,7 +1953,8 @@ async function resolveReleaseToTargetUncached (parsed, target, opts = {}) {
         seasonStandsInForPart,
         seasonOneNumbersContinuously,
         aliasOwnsSeason,
-        ownTitleSeasonOne: ownTitleSeasonOneWaived
+        ownTitleSeasonOne: ownTitleSeasonOneWaived,
+        seasonWordsAreName
       }).filter(([, on]) => !!on).map(([name]) => name)
     }
   }
@@ -1969,7 +1974,8 @@ async function resolveReleaseToTargetUncached (parsed, target, opts = {}) {
     !seasonStandsInForPart &&
     !seasonOneNumbersContinuously &&
     !aliasOwnsSeason &&
-    !ownTitleSeasonOneWaived
+    !ownTitleSeasonOneWaived &&
+    !seasonWordsAreName
   ) {
     // The season gate finally says so. Until now `SkipReason` had no season word at all, so
     // a season mismatch was reported as `wrong_episode` and the defect was invisible from

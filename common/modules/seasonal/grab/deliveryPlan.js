@@ -12,7 +12,7 @@ import { installmentAbsoluteRange, allowedSearchEpisodes, prequelContinuousPackM
 import { releaseEpisodeSpan, releaseSeasonSpan, seasonTokenFromReleaseTitle } from './titleNormalize.js'
 import { extrasKindFromTitles } from './baselineOrSearch.js'
 import { episodesFromFileName, wantedEpisodeFileIndexes, normalizeOrdinalSeasonLabels } from '../../anime/episodeFromName.js'
-import { extraMarkedPath, extraNotedPath, wordsNameExtraKind, isDeliveryVideoPath as isVideoFilePath, packNumberingOffsets, pathNamesOwnExtraKind, seasonalTargetIsExtra, torrentRootFolder, unsettledFolder, verifyBenchmarkTorrentManifest, verifySeasonalRuntimeFileMapping } from './benchmarkVerifier.js'
+import { extraMarkedPath, extraNotedPath, firstSeasonCountedOn, wordsNameExtraKind, isDeliveryVideoPath as isVideoFilePath, packNumberingOffsets, pathNamesOwnExtraKind, seasonalTargetIsExtra, torrentRootFolder, unsettledFolder, verifyBenchmarkTorrentManifest, verifySeasonalRuntimeFileMapping } from './benchmarkVerifier.js'
 import { readCatalogReference } from './catalogReference.js'
 
 export const SEASONAL_DELIVERY_PLAN_VERSION = 'seasonal-delivery-plan-v7'
@@ -233,7 +233,9 @@ function runtimeProofCalendar (target) {
       ...(['segments', 'parts'].includes(target.episodeTitles.split) ? { split: target.episodeTitles.split } : {}), ...(extras.length ? { extras } : {}) }
   }
   const until = runtimeProofInstant(target?.weeklyRelease?.until)
-  if (until) out.weeklyRelease = { numbers: (Array.isArray(target.weeklyRelease.numbers) ? target.weeklyRelease.numbers : []).filter((n) => Number.isInteger(n) && n > 0 && n <= 100000).slice(0, 3), until }
+  const weeklyNumbers = (list) => (Array.isArray(list) ? list : []).filter((n) => Number.isInteger(n) && n > 0 && n <= 100000).slice(0, 3)
+  const later = weeklyNumbers(target?.weeklyRelease?.later)
+  if (until) out.weeklyRelease = { numbers: weeklyNumbers(target.weeklyRelease.numbers), until, ...(later.length ? { later } : {}) }
   return out
 }
 
@@ -842,7 +844,7 @@ export function seasonalManifestIntentFileSelection (manifest, intent, opts = {}
       const packEpisodes = names.filter(isVideoFilePath).flatMap((name) => (packNumberingOffsets(opts.target, names, name) || [])
         .map((offset) => Number(opts.target.nextEpisode) + offset))
         .filter((value, index, all) => all.indexOf(value) === index)
-      const alternatives = [...new Set([opts.target.mappedEpisode, opts.target.absoluteEpisode, opts.target.tvSlotEpisode, ...packEpisodes])]
+      const alternatives = [...new Set([opts.target.mappedEpisode, opts.target.absoluteEpisode, opts.target.tvSlotEpisode, firstSeasonCountedOn(opts.target), ...packEpisodes])]
         .filter(value => Number.isInteger(value) && value > 0 && !wantedEpisodes.includes(value))
       // Each alternative is tried on its own: exactly one file, independently proven, is delivered.
       const proven = alternatives.map((value) => seasonalWantedFileSelection(names, [value], selectionOpts))

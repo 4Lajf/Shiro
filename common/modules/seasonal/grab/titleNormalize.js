@@ -5899,6 +5899,17 @@ export function declaredSeasonFromMediaTitle (title) {
   return found.length === 1 ? found[0] : null
 }
 
+/**
+ * Whether a line's season words all sit inside one of the target's own names it spells whole (`Monogatari Series Second
+ * Season - 01`, TVDB's season 3): with those names masked (`maskLiteralTargetTitles`), it states no season, part or `SxxEyy`.
+ * @param {string} line
+ * @param {string} masked the line with the target's literal names masked
+ */
+export function seasonWordsOnlyInOwnName (line, masked) {
+  return masked !== String(line || '').replace(/_/g, ' ') && seasonTokenFromReleaseTitle(masked) == null && releaseSeasonFromTitle(masked) == null &&
+    !/(?:^|[^A-Za-z0-9])S\d{1,2}(?:E\d|\b)/i.test(masked) && !Number.isFinite(partSplitNumber(masked))
+}
+
 export function releaseSeasonFromTitle (title) {
   const raw = normalizeSeasonScript(title)
   const sxe = raw.match(/(?:^|[^A-Za-z0-9])S(\d{1,2})E\d{1,3}(?![0-9])/i)

@@ -801,7 +801,9 @@ export function weeklyAiringDoubt (target, { lines, episode, season, stating = l
   if (!weekly || !Number.isFinite(aired) || !(published > 0) || !serial(target)) return 'unplaced'
   if (published < aired - DAY_MS || (!late && !(published <= Date.parse(weekly.until)))) return 'window'
   if (late && episode === key) return 'key'
-  if (target?.sceneNumbering?.sameNumberKey != null || !(weekly.numbers || []).includes(episode)) return 'number_shared'
+  // A count only later keys carry too (`weekly.later`) is the key's within its week, never once late.
+  const laterShared = !late && (weekly.later || []).includes(episode)
+  if (target?.sceneNumbering?.sameNumberKey != null || (!(weekly.numbers || []).includes(episode) && !laterShared)) return 'number_shared'
   const related = target?.relatedTitles || []
   const prequels = related.filter((relation) => relation?.relationType === 'PREQUEL' && serial(relation))
   const prior = prequels.length ? prequels.reduce((sum, relation) => sum + (Number(relation.episodes) || 0), 0) : ownFirstSeasonCount(target)
@@ -810,7 +812,7 @@ export function weeklyAiringDoubt (target, { lines, episode, season, stating = l
   // A number counted on: ani.zip's absolute, or TVDB's number for the key in its own season (`Moriarty - 15` for Part 2's
   // key 4, S01E15; `Show S02E15` for the second cour's key 2), `SxxEyy` stating only that season.
   const tvdb = episode === Number(target?.mappedEpisode) && Number(target?.mappedSeason) >= 1 && (!sxe || season === Number(target.mappedSeason))
-  if (episode !== key && (!((!sxe && episode === Number(target?.absoluteEpisode)) || tvdb) || !(prior > 0 && episode - key >= prior))) return 'count'
+  if (episode !== key && (!((!sxe && (episode === Number(target?.absoluteEpisode) || laterShared)) || tvdb) || !(prior > 0 && episode - key >= prior))) return 'count'
   if (lines.some((line) => (!late && discSourced(line)) || /(?:^|[^a-z])(?:batch|complete)(?![a-z])/i.test(line))) return 'not_weekly'
   const years = [target?.year, ...prequels.map((relation) => relation.year)].map(Number)
   if (lines.some((line) => explicitTitleYears(line).some((year) => !years.includes(year) && !yearNamesOwnLine(target, year, { season, episode })))) return 'year'
