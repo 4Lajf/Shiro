@@ -2494,6 +2494,17 @@ async function resolveReleaseToTargetUncached (parsed, target, opts = {}) {
         }
       }
     }
+    // AniList's whole chain count numbered on to the key past the entry's own count (`Durarara!! X2 - 29`, the second season's
+    // key 5 after 24), where TVDB maps the key and ani.zip's absolute reads it no other way: the verifier settles whether it is
+    // the key's (`chainCounted`).
+    {
+      const chain = Number(target.chainEpisodes)
+      const abs = Number(target.absoluteEpisode)
+      if (chain > 0 && Number.isFinite(seasonEp) && ep - chain === seasonEp && ep > Number(target.episodes) && Number(target.mappedEpisode) > 0 && !(abs > 0 && abs !== ep)) {
+        if (opts.trace) opts.trace.episodeVia = 'chain_counted'
+        return { ok: true, episode: seasonEp }
+      }
+    }
     // Same argument as the season gate: a single-entry work has one thing in it, so
     // `seasonEp` is a placeholder 1 and the number on the release belongs to the
     // franchise's numbering, not to this entry. `S13E00` is how a bonus film is filed

@@ -52,9 +52,9 @@ function bindNativeIdentity (originalTarget, resolvedTarget = originalTarget) {
   return target
 }
 
-export const BENCHMARK_VERIFIER_VERSION = 'strict-title-v61'
+export const BENCHMARK_VERIFIER_VERSION = 'strict-title-v62'
 /** Proof derived from the immutable `info` dictionary and its actual file list. */
-export const BENCHMARK_FILE_VERIFIER_VERSION = 'strict-file-v68'
+export const BENCHMARK_FILE_VERIFIER_VERSION = 'strict-file-v69'
 /**
  * The benchmark target builder (`buildTarget` in the probe, its replay in the report) whose
  * snapshots this verifier reads. A snapshot from another builder carries other evidence
@@ -1182,7 +1182,8 @@ function statedEpisode (title, target) {
   if (seasonFile && titleEvidence(seasonFile.title, target)) return seasonFile.episode
   const prefixFile = prefixNumberedFileClaim(line)
   if (prefixFile && titleEvidence(prefixFile.title, target)) return prefixFile.episode
-  const labelled = /(?:^|[^A-Za-z0-9])(?:EP?|Episode)\.?\s*[-–—]?\s*0*(\d{1,3})(?![0-9]|[.,]5(?![0-9]|\.(?!(?:mkv|mp4|m4v|avi|webm)\b)))/i.exec(line)
+  // An ordinal is no label's number (`Kyoushitsu e 2nd Season`: the particle, then a season).
+  const labelled = /(?:^|[^A-Za-z0-9])(?:EP?|Episode)\.?\s*[-–—]?\s*0*(\d{1,3})(?![0-9]|[.,]5(?![0-9]|\.(?!(?:mkv|mp4|m4v|avi|webm)\b))|(?:st|nd|rd|th)\b)/i.exec(line)
   if (labelled) return Number(labelled[1])
   // Require a real, positive season on the left. Release groups such as `[0x539]` are
   // common and look superficially like `01x02`; treating their suffix as an episode turns
@@ -1193,10 +1194,11 @@ function statedEpisode (title, target) {
   // delimiter. Accept that shape explicitly; a loose `- 1080` would otherwise turn a
   // resolution suffix into an episode, so the extension is part of the proof.
   // `Show - 3 - 06`: a small number set off by dashes before the episode is a season's, not the episode.
-  // Release notes may follow the number (`- 124 VOSTFR HD (720p)`, `- 201 RAW (TX)`, `- 08 ENG SUBS.mp4`).
+  // Release notes may follow the number (`- 124 VOSTFR HD (720p)`, `- 201 RAW (TX)`, `- 08 ENG SUBS.mp4`), and a
+  // bilingual name after a bar (`- 04 | Classroom of the Elite II [English Dub]`).
   const pair = seasonDashPair(line)
   if (pair) return pair.episode
-  const dash = /\s[-–—]\s*0*(\d{1,3}|(?!19\d\d|20[0-4]\d)\d{4}(?!\s+[-–—]\s*\d))(?:\s?v\d+)?(?:\s+(?:END|FINAL|FIN|RAW|VOSTFR|VOSTA|ENG(?:\s+SUBS?)?|HD)\b)*(?=\s*(?:[[(]|$|[-–—]\s|\.(?:mkv|mp4|m4v|avi|mov|webm|m2ts|mts|ts|wmv|ogv)\b))/i.exec(line)
+  const dash = /\s[-–—]\s*0*(\d{1,3}|(?!19\d\d|20[0-4]\d)\d{4}(?!\s+[-–—]\s*\d))(?:\s?v\d+)?(?:\s+(?:END|FINAL|FIN|RAW|VOSTFR|VOSTA|ENG(?:\s+SUBS?)?|HD)\b)*(?=\s*(?:[[(]|$|[-–—]\s|\|\s|\.(?:mkv|mp4|m4v|avi|mov|webm|m2ts|mts|ts|wmv|ogv)\b))/i.exec(line)
   if (dash) return Number(dash[1])
   // Real files commonly use "Death Note 01 .mkv". Accept the terminal number only when
   // removing it leaves a literal target alias; a title numeral or arbitrary tail cannot
@@ -1354,6 +1356,21 @@ function benchmarkSeasonHint (target) {
 function targetInstallment (target) {
   return benchmarkSeasonHint(target) ?? (targetIsExtra(target) || (target?.relatedTitles || []).some((relation) =>
     relation?.relationType === 'PREQUEL' && ['TV', 'TV_SHORT', 'ONA'].includes(String(relation.format).toUpperCase())) ? null : 1)
+}
+
+/**
+ * Whether a season the target's own catalog name declares (`Seraph of the End S2`, `The Asterisk War 2nd Season`) is the target
+ * on a line stating it with one of its own keys, where TVDB files the target under another season (season 1 numbered on): a
+ * sequel with a serial prequel, no related serial work answering to a name of that season.
+ * @param {any} target
+ * @param {number} season
+ * @param {number | null} episode
+ */
+function ownNameSeason (target, season, episode) {
+  const related = target?.relatedTitles || []
+  return Number(episode) >= 1 && Number(episode) <= Number(target?.episodes) &&
+    related.some((relation) => relation?.relationType === 'PREQUEL' && serialFormat(relation)) &&
+    !related.some((relation) => serialFormat(relation) && (relation.titles || []).some((title) => aliasDeclaresSeason(title, season)))
 }
 
 const anthologyMembers = new WeakMap()
@@ -2798,7 +2815,7 @@ export function verifyBenchmarkCandidate (candidate, target, opts = {}) {
     Number.isFinite(installment) && installment > 0 &&
     Number.isFinite(statedSeason) && statedSeason > 0 && statedSeason !== installment &&
     !(releaseSeasonSpan(ownMasked) && installment >= releaseSeasonSpan(ownMasked).lo && installment <= releaseSeasonSpan(ownMasked).hi) &&
-    (wantedSeason != null || !catalogAliases(target).some((alias) => aliasDeclaresSeason(alias.title, statedSeason))) &&
+    !(catalogAliases(target).some((alias) => aliasDeclaresSeason(alias.title, statedSeason)) && (wantedSeason == null || ownNameSeason(target, statedSeason, episode))) &&
     !(statedSeason === 1 && ownTitleSeasonOne(target, title)) &&
     // `Show S01E13` for the second season's key 1 where TVDB numbers it S01E13: season 1 numbered on, TVDB's own reading
     // of the key (`Bungou Stray Dogs Season 1 - 13` is no key of a second season TVDB numbers from S02E01).
@@ -3109,6 +3126,15 @@ export function verifyBenchmarkCandidate (candidate, target, opts = {}) {
     const countedOnBeforeNext = !allowed.has(episode) && !packKeys && !Number.isFinite(statedSeason) && prior > 0 && episode - prior === wanted &&
       (target?.absoluteEpisode == null || Number(target.absoluteEpisode) === episode) && !target?.sceneNumbering &&
       published != null && !publishedBefore(published, instantMs(target?.episodeAirDate)) && publishedBefore(published, instantMs(target?.followingAirDate))
+    // AniList's whole chain count numbered on to the key (`Durarara!! X2 - 29`, the second season's key 5 after 24), past the
+    // entry's own count, whenever it went out: TVDB maps the key and no other count of it (ani.zip's absolute) reads it apart,
+    // the line states no season and no second number, and no serial sequel's own run could reach it (one of unknown length
+    // could, once it premiered).
+    const chainCounted = !allowed.has(episode) && !packKeys && !Number.isFinite(statedSeason) && Number(target?.chainEpisodes) > 0 &&
+      episode - Number(target.chainEpisodes) === wanted && own > 0 && episode > own && !target?.sceneNumbering && Number(target?.mappedEpisode) > 0 &&
+      (target?.absoluteEpisode == null || Number(target.absoluteEpisode) === episode) && statedSecondNumber(title, episode) == null &&
+      !(target?.relatedTitles || []).some((relation) => relation?.relationType === 'SEQUEL' && serialFormat(relation) &&
+        (Number(relation.episodes) > 0 ? Number(relation.episodes) >= episode : !(published != null && new Date(published).getUTCFullYear() < Number(relation.year))))
     // A single release stating TVDB's number for a prologue-counting entry's key must say which count it numbers by
     // (`prologueNumberSettled`); a pack file is read by its folder's convention.
     const prologueOpen = !packKeys && prologueNumbered(target) && episode === wanted - 1 && episode === Number(target?.mappedEpisode) &&
@@ -3129,7 +3155,7 @@ export function verifyBenchmarkCandidate (candidate, target, opts = {}) {
       else conflicts.push('wrong_episode')
     } else if (readingsDiffer || continuationsDiffer || absoluteOnly || scene?.dropped) {
       uncertainties.push('unproven_scene_numbering')
-    } else if ((packKey != null ? packKey !== wanted : allowed.size && !allowed.has(episode) && !countedOnBeforeNext && !groupChain) || (nextPart && packKey == null) || scene?.laterAired) {
+    } else if ((packKey != null ? packKey !== wanted : allowed.size && !allowed.has(episode) && !countedOnBeforeNext && !groupChain && !chainCounted) || (nextPart && packKey == null) || scene?.laterAired) {
       conflicts.push('wrong_episode')
     } else {
       episodeEvidence = 'stated_episode'
