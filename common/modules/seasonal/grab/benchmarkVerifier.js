@@ -2977,11 +2977,11 @@ export function verifyBenchmarkCandidate (candidate, target, opts = {}) {
     const absoluteOffset = Number(target?.absoluteEpisode) - wanted
     const readingsDiffer = !packKeys && !Number.isFinite(statedSeason) && own > 0 && episode > own && absoluteOffset > 0 && !seasonContinuous &&
       (prior == null ? episode !== Number(target?.absoluteEpisode) : prior !== absoluteOffset && [episode - prior, episode - absoluteOffset].includes(wanted))
-    // ani.zip's absolute and TVDB's season-continuous number, less than the run apart, read one number as two of the
+    // ani.zip's absolute and TVDB's season-continuous number in a regular season, less than the run apart, read one number as two of the
     // target's keys (`- 19` the absolute of key 1 and the season's number of key 7): the line proves neither.
     const seasonNumber = Number(target?.mappedEpisode)
     const continuationGap = Number(target?.absoluteEpisode) - seasonNumber
-    const continuationsDiffer = !packKeys && !Number.isFinite(statedSeason) && seasonNumber > wanted && absoluteOffset > 0 && continuationGap !== 0 && Math.abs(continuationGap) < own &&
+    const continuationsDiffer = !packKeys && !Number.isFinite(statedSeason) && Number(target?.mappedSeason) >= 1 && seasonNumber > wanted && absoluteOffset > 0 && continuationGap !== 0 && Math.abs(continuationGap) < own &&
       [seasonNumber, Number(target?.absoluteEpisode)].includes(episode)
     const scene = sceneNumberingReading(title, episode, target, published)
     // A single release stating TVDB's number for a prologue-counting entry's key must say which count it numbers by
