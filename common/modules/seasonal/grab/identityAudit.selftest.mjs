@@ -1690,6 +1690,7 @@ assert.ok(!titlesLooselyMatch('Lupin III Part IV', 'Lupin III: PART 5'))
     relatedTitles: [{ id: 73, relationType: 'PREQUEL', format: 'TV', episodes: 12, titles: ['Example Saga'] }] }
   assert.ok(!listing('[Grp] Example Saga S01E13 [1080p].mkv', second).conflicts.includes('wrong_season'), 'numbered on')
   assert.ok(listing('[Grp] Example Saga S01E01 [1080p].mkv', second).conflicts.includes('wrong_season'), 'season 1 itself')
+  assert.ok(listing('[Grp] Example Saga Season 1 - 13 [1080p].mkv', second).conflicts.includes('wrong_season'), 'a worded season 1')
   const pack = ['Example Saga S01E13.mkv', 'Example Saga S02E01.mkv']
   assert.deepEqual(seasonalManifestDeliverySelection(second, 'Example Saga S01E13', { infoHash: hash, name: pack[0], files: [{ path: pack[0], length: 1e9 }] }).selectedFileIndexes, [0])
   assert.deepEqual(seasonalManifestDeliverySelection(second, 'Example Saga S01-S02', { infoHash: hash, name: 'Example Saga', files: pack.map((path) => ({ path: `Example Saga/${path}`, length: 1e9 })) }).selectedFileIndexes, [1],

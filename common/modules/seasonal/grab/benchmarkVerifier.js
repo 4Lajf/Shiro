@@ -2164,6 +2164,8 @@ const serialFormat = (relation) => ['TV', 'TV_SHORT', 'ONA'].includes(String(rel
  * the start of (`Show 3rd Season` after `Show 2nd Season`, a season after `Show Part 2` or after a
  * four-episode prologue series).
  */
+const SEASON_ONE_SXE = /(?:^|[^A-Za-z0-9])S0?1E\d/i
+
 /** The key's number counted on from its one plain first season (`continuousPriorEpisodes`), or null: a file a delivery may try. */
 export const firstSeasonCountedOn = (target) => { const prior = continuousPriorEpisodes(target); return prior > 0 ? prior + Number(target?.nextEpisode) : null }
 
@@ -2707,9 +2709,10 @@ export function verifyBenchmarkCandidate (candidate, target, opts = {}) {
     !(releaseSeasonSpan(ownMasked) && installment >= releaseSeasonSpan(ownMasked).lo && installment <= releaseSeasonSpan(ownMasked).hi) &&
     (wantedSeason != null || !catalogAliases(target).some((alias) => aliasDeclaresSeason(alias.title, statedSeason))) &&
     !(statedSeason === 1 && ownTitleSeasonOne(target, title)) &&
-    // `Show S01E13` for the second season's key 1: season 1 numbered on to the key's absolute number, past its own end
-    // (resolve's `seasonOneNumbersContinuously`).
-    !(statedSeason === 1 && installment > 1 && episode > 1 && episode === Number(target?.absoluteEpisode) && episode !== Number(target?.nextEpisode))
+    // `Show S01E13` for the second season's key 1: season 1 numbered on in TVDB's syntax to the key's absolute number, past its
+    // own end (resolve's `seasonOneNumbersContinuously`); not a worded `Season 1 - 13`.
+    !(statedSeason === 1 && installment > 1 && episode > 1 && episode === Number(target?.absoluteEpisode) && episode !== Number(target?.nextEpisode) &&
+      SEASON_ONE_SXE.test(title.replace(/_/g, ' ')))
   ) {
     conflicts.push('wrong_season')
   }
