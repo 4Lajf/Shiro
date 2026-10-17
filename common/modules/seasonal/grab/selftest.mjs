@@ -16585,9 +16585,14 @@ await okAsync('an own title as written beside a head, a particle and a plural, a
       { id: 22, relationType: 'SEQUEL', format: 'TV', episodes: 13, year: 2023, premiered: 20230703, titles: ['Example Tensei: Isekai Ittara Season 2'] }] })
   assert.equal(await resolve(part2, '[Grp] Example Tensei - 12 [1080p].mkv', `${day(1)}T18:00:00.000Z`), true)
   assert.equal(await resolve(part2, '[Grp] Example Tensei - 12 [1080p].mkv', `${day(12)}T18:00:00.000Z`), false, 'in its own episode 12\'s week')
-  // `Persona 4 - 01` of `Persona 4 the Animation`: the number is the title's.
-  assert.equal(arabicSeasonIsTitleIdentity('[Grp] Example 4 - 01 [720p].mkv', ['Example 4 the Animation'], 4), true)
-  assert.equal(arabicSeasonIsTitleIdentity('[Grp] Example 4 Golden - 01 [720p].mkv', ['Example 4 the Animation'], 4), false, 'a name running on')
+  // `Persona 4 - 01` of `Persona 4 the Animation`: the number is the title's, unless a related series opening its title so was out.
+  const p4 = tgt({ nextEpisode: 1, latestAired: 25, seasonHint: 1, format: 'TV', episodes: 25, year: 2011, titles: ['Persaga 4 the Animation'], rawSearchTitles: ['Persaga 4 the Animation'],
+    episodeAirDate: '2011-10-06T15:00:00.000Z', followingAirDate: '2011-10-13T15:00:00.000Z',
+    relatedTitles: [{ id: 23, relationType: 'ALTERNATIVE', format: 'TV', episodes: 12, year: 2014, premiered: 20140711, titles: ['Persaga 4 the Golden Animation'] }] })
+  const p4week = '2011-10-07T18:00:00.000Z'
+  assert.equal(await resolve(p4, '[Grp] Persaga 4 - 01 [720p].mkv', p4week), true)
+  assert.equal(await resolve({ ...p4, relatedTitles: [{ ...p4.relatedTitles[0], year: 2011, premiered: 20111001 }] }, '[Grp] Persaga 4 - 01 [720p].mkv', p4week), false,
+    'a related series opening its title so, out by then')
 })
 
 console.log(`\n${passed} assertions passed`)

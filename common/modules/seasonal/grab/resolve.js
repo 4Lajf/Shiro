@@ -772,6 +772,24 @@ function franchiseNameWithOwnSeason (line, headline, target, episode, published)
 }
 
 /**
+ * `Persona 4 - 01` of `Persona 4 the Animation`: the line's whole name is an own title up to its number, words running on after
+ * it, so the number is the name's, not a season. Not where a serial work related to the target opens a title so and had premiered
+ * when the line went out (`Danganronpa 3 - 01` beside the other half airing with it); an undated line proves nothing.
+ * @param {string} line
+ * @param {any} target
+ * @param {number | null} number the number the season reader lifted
+ * @param {number | null} published epoch ms
+ */
+function numberedNameOpensOwnTitle (line, target, number, published) {
+  const name = foldAlnum(stripReleaseNoise(String(line || '')))
+  if (!(number > 1) || !name || !(published > 0)) return false
+  const opens = (titles) => (titles || []).some((title) => { const m = new RegExp(String.raw`^(.*[A-Za-z])\s+${number}\s+[A-Za-z]`).exec(String(title || '')); return !!m && foldAlnum(`${m[1]} ${number}`) === name })
+  const serial = (relation) => ['TV', 'TV_SHORT', 'ONA'].includes(String(relation?.format || '').toUpperCase())
+  return opens([...(target?.rawSearchTitles || []), ...(target?.titles || [])]) &&
+    !(target?.relatedTitles || []).some((relation) => serial(relation) && opens(relation.titles) && !premieredAfter(relation, published))
+}
+
+/**
  * A direct serial prequel's own name with the target's absolute number past both counts (`Mushoku Tensei - 17` for the second
  * part's episode 6 after an 11-episode first part): a group numbering on from the prequel, and no local reading is left. Only
  * when the target's own title opens with that name, the line states no season, and no other related work that could hold the
@@ -988,16 +1006,17 @@ function releaseHasUnanchoredSingleWordAlias (identityTitle, target) {
   // start with the folded words and reach their end on one of its own word boundaries.
   // A word is read without a particle's or a plural's spelling (`Sekai o` / `Sekai wo`, `Twintails` / `Twintail`).
   const wordKey = (word) => { const key = identityKey(word); return key === 'wo' ? 'o' : key.length >= 5 ? key.replace(/s$/, '') : key }
-  const opensWith = (text, words) => {
-    const want = words.map(wordKey).join('')
+  const opensBy = (text, words, keyOf) => {
+    const want = words.map(keyOf).join('')
     let seen = ''
     for (const word of want ? String(text).match(/[\p{L}\p{N}]+/gu) || [] : []) {
-      seen += wordKey(word)
+      seen += keyOf(word)
       if (seen === want) return true
       if (!want.startsWith(seen)) return false
     }
     return false
   }
+  const opensWith = (text, words) => opensBy(text, words, identityKey) || opensBy(text, words, wordKey)
   return !segments.some(segment => {
     const stripped = stripReleaseNoise(segment).trim()
     const line = stripSeasonWords(stripped).body || stripped
@@ -1902,7 +1921,8 @@ async function resolveReleaseToTargetUncached (parsed, target, opts = {}) {
   // is invisible to them; this one decides from the evidence instead — some target title
   // owns the number as a word, and the release spells that whole title out, number
   // included. A release naming a *different* installment fails it and stays rejected.
-  const seasonDigitIsName = numberBelongsToTitle(fileName || rawTitle, titles, releaseSeason)
+  const seasonDigitIsName = numberBelongsToTitle(fileName || rawTitle, titles, releaseSeason) ||
+    numberedNameOpensOwnTitle(fileName || rawTitle, target, releaseSeason, Date.parse(String(opts.pubDate || '')) || null)
   // Numbered installment films / single-entry ONA parts: ani.zip stamps `absoluteEpisode`
   // with the installment index, and donghua groups name that same index as `第N部` /
   // `Season N` / `Ⅱ`. The season reader lifts it correctly; comparing it against the
