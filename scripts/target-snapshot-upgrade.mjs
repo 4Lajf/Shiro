@@ -57,6 +57,8 @@
 //   for a keyed entry also `anidbEid`, the ani.zip absolutes and the calendar facts.
 // - v46 dates a direct serial sequel's run end (`runEnd`: `ended` / `unended`) by its media, which a snapshot does not carry:
 //   an upgraded relation stays dated by its premiere and count, as before. Ledger rows of list entries carry it (recomputed above).
+// - v47 adds `weeklyRelease.counted` (a key's other counts, ani.zip's absolute and AniList's chain count, each with the air date of
+//   the first key numbered so), recomputed from the frozen mapping and the snapshot's `chainEpisodes` (`targetCalendarFacts`).
 // - `allowedEpisodes` follows from the episode facts above.
 //
 // Everything else the verifier and picker read (titles, relations, season and part hints, the
@@ -139,6 +141,10 @@ export function upgradeTargetSnapshot (snapshot, { builderVersion, aliasOwnershi
     target.absoluteEpisodePrior = episode > 1 ? ownEpisodeRenumbering(absoluteFromMappings(keyedMapping, episode - 1), episode - 1, media) : null
     const calendar = targetCalendarFacts(media, keyedMapping, episode)
     for (const field of ['episodeAirDate', 'followingAirDate', 'startAirDate', 'mappedSeason', 'sceneNumbering', 'episodeTitles', 'weeklyRelease']) target[field] = calendar[field] ?? null
+  }
+  if (to >= 47 && from < 47 && keyedMapping) {
+    if (typeof targetCalendarFacts !== 'function') throw new Error('target_snapshot_upgrade_calendar_missing')
+    target.weeklyRelease = targetCalendarFacts(media, keyedMapping, episode, target.chainEpisodes ?? null).weeklyRelease ?? null
   }
   if (to >= 36 && from < 36 && Array.isArray(target.relatedTitles)) {
     const nodes = new Map((media.relations?.edges || []).map((edge) => [Number(edge?.node?.id), edge?.node]))

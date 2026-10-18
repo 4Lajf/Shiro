@@ -916,7 +916,7 @@ export function sceneNumberingFromMappings (mappings, episode) {
  * @param {number} episode
  * @returns {{ episodeAirDate: string | null, followingAirDate: string | null, startAirDate: string | null, mappedSeason: number | null, sceneNumbering: ReturnType<typeof sceneNumberingFromMappings>, episodeTitles: ReturnType<typeof episodeTitleKeys>, weeklyRelease: ReturnType<typeof weeklyReleaseFacts> }}
  */
-export function targetCalendarFacts (media, mappings, episode) {
+export function targetCalendarFacts (media, mappings, episode, chain = null) {
   const at = (key) => mappings?.episodes?.[key]
   const row = at(episode)
   const next = Number.isInteger(Number(episode)) ? at(Number(episode) + 1) : null
@@ -939,7 +939,7 @@ export function targetCalendarFacts (media, mappings, episode) {
     mappedSeason: Number(row?.seasonNumber) > 0 ? Number(row.seasonNumber) : null,
     sceneNumbering: sceneNumberingFromMappings(mappings, episode),
     episodeTitles: episodeTitleKeys(mappings, episode),
-    weeklyRelease: weeklyReleaseFacts(mappings, episode)
+    weeklyRelease: weeklyReleaseFacts(mappings, episode, chain)
   }
 }
 
@@ -952,9 +952,10 @@ export function targetCalendarFacts (media, mappings, episode) {
  *
  * @param {any} mappings
  * @param {number} k
- * @returns {{ numbers: number[], until: string, later?: number[], earlier?: number[] } | null}
+ * @param {number | null} [chain] AniList's chain count before the entry (`chainEpisodesOf`)
+ * @returns {{ numbers: number[], until: string, later?: number[], earlier?: number[], counted?: Array<{ number: number, until: string }> } | null}
  */
-export function weeklyReleaseFacts (mappings, k) {
+export function weeklyReleaseFacts (mappings, k, chain = null) {
   const rows = mappings?.episodes || {}
   const regular = Object.keys(rows).filter((key) => /^\d+$/.test(key)).map((key) => ({ key: Number(key), row: rows[key] }))
   const own = regular.find((r) => r.key === Number(k))
@@ -975,8 +976,29 @@ export function weeklyReleaseFacts (mappings, k) {
   // key 12, and key 1 counted on from the first season's 11): within its week it is the key's, the earlier one's window long closed.
   const earlier = holders(own.key).length && holders(own.key).every((r) => r.key < own.key && Date.parse(episodeRowAirDate(r.row) || '') <= aired - 30 * DAY_MS)
   const following = Date.parse(episodeRowAirDate(next?.row) || '') - (next?.row?.airDateUtc ? 3600000 : DAY_MS)
+  // The key's other counts, each from the key's air date until a key numbered so aired (a week where none is): its counts above,
+  // ani.zip's absolute where it counts the specials TVDB keeps out of the season, which `continuousAbsolute` reads as the season's
+  // number (`Ai Tenchi Muyo! - 37` for key 30), and AniList's chain count numbered on to the key (`Swallowed Star - Tunshi Xingkong -
+  // 135`, the fourth season's key 50 after 85). No number an earlier key carries.
+  const counted = [...new Set([absoluteNumberOf(own.row), Number(chain) > 0 ? Number(chain) + own.key : null, ...counts(own.row, true)])]
+    .filter((n) => n > 0 && n !== own.key && holders(n).every((r) => r.key > own.key))
+    .map((n) => ({ number: n, until: Math.min(...holders(n).map((r) => Date.parse(episodeRowAirDate(r.row) || '')).filter(Number.isFinite), holders(n).length ? Infinity : aired + 7 * DAY_MS) }))
+    .filter(({ until }) => Number.isFinite(until) && until > aired).map(({ number, until }) => ({ number, until: new Date(until).toISOString() }))
   return { numbers, until: new Date(Math.min(aired + 7 * DAY_MS, Number.isFinite(following) ? following : Infinity)).toISOString(), ...(later.length ? { later } : {}),
-    ...(earlier ? { earlier: [own.key] } : {}) }
+    ...(earlier ? { earlier: [own.key] } : {}), ...(counted.length ? { counted } : {}) }
+}
+
+/**
+ * Whether a release's number is another count of the key (`weeklyRelease.counted`: ani.zip's absolute counting the specials,
+ * AniList's chain count), out from the key's air date before any key numbered so aired: no other key could be meant.
+ * @param {any} target
+ * @param {number} number
+ * @param {number | null} published
+ */
+export function countedKeyNumber (target, number, published) {
+  const aired = Date.parse(String(target?.episodeAirDate || ''))
+  return published != null && Number.isFinite(aired) && published >= aired - AIRDATE_MARGIN_MS &&
+    (target?.weeklyRelease?.counted || []).some((count) => Number(count.number) === Number(number) && published < Date.parse(count.until))
 }
 
 /**
@@ -1177,7 +1199,7 @@ export function targetEpisodeFacts (media, mappings, episode, opts = {}) {
   const absoluteEpisodePrior = episode > 1
     ? ownEpisodeRenumbering(absoluteFromMappings(mappings, episode - 1), episode - 1, media)
     : null
-  return { seasonHint, absoluteEpisode, mappedEpisode, absoluteEpisodePrior, chainEpisodes: chainEpisodesOf(opts), ...targetCalendarFacts(media, mappings, episode) }
+  return { seasonHint, absoluteEpisode, mappedEpisode, absoluteEpisodePrior, chainEpisodes: chainEpisodesOf(opts), ...targetCalendarFacts(media, mappings, episode, chainEpisodesOf(opts)) }
 }
 
 /**

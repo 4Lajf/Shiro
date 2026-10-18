@@ -6,9 +6,9 @@ import { explicitEpisodeFromTitle, isDedicatedJunkExtraTitle } from '../../anime
 import { maskLiteralTargetTitles } from '../../anime/titleOwnedTokens.js'
 import { extrasParentTitles, extrasKindFromTitles, releaseMatchesExtrasKind, releaseMatchesExtrasParent, targetCanUseExtrasParent } from './baselineOrSearch.js'
 import { mapEpisode, findSourceMappingTo } from './relations.js'
-import { allowedSearchEpisodes, installmentAbsoluteRange, isMultiEpisode, prologueFirstKey, serialFormat } from './episodeMapping.js'
+import { allowedSearchEpisodes, installmentAbsoluteRange, isMultiEpisode, prologueFirstKey, serialFormat, countedKeyNumber } from './episodeMapping.js'
 import { parseEpisodeField, episodeFieldCoversTarget, seadexAllowsMissingEpisode } from './episodeField.js'
-import { catalogOwnSeason, filmTypography, verifyBenchmarkCandidate } from './benchmarkVerifier.js'
+import { catalogOwnSeason, filmTypography, ownSpelling, verifyBenchmarkCandidate } from './benchmarkVerifier.js'
 import { discSourced, explicitTitleYears, ownTitleList, nameSeasonOneCountsOn, releaseTitlePrefix, sharedOpening, titleOpenings, titleOpeningCuts, ownTitleSeasonOne, ownerNumberingRunsOn, ownerOffAirAt, premieredAfter, prequelNumberingContinues, publishedWhileAiring, weeklyAiringDoubt, yearNamesOwnLine } from './aliasOwnership.js'
 
 /**
@@ -1080,6 +1080,13 @@ function qualifierPlacedByAiring (line, target, episode, published) {
  * @returns {Promise<{ ok: true, episode: number } | { ok: false, reason: import('./types.js').SkipReason }>}
  */
 export async function resolveReleaseToTarget (parsed, target, opts = {}) {
+  // A line naming an own title in another romanization (`Prisma Ilya`, `Fundo no Shinpan`) is read with that title in its place;
+  // not one naming a film by an own title its film word splits (`filmTypography`), which the verifier reads so first.
+  const asWritten = decodeHtmlEntities(opts.releaseTitle || '') || parsed?.raw?.file_name || ''
+  if (asWritten && ownSpelling(asWritten, target) !== asWritten && filmTypography(asWritten, target) === asWritten) {
+    opts = { ...opts, releaseTitle: ownSpelling(asWritten, target) }
+    parsed = { ...parsed, animeTitle: ownSpelling(parsed?.animeTitle || '', target) }
+  }
   // `host` and `seadex` change the outcome (they relax the episode/season gates), and the
   // parsed title is what everything else keys off, so all three belong in the key.
   // A trace asks *why* this row was decided, and a cache hit returns the verdict without
@@ -2553,6 +2560,12 @@ async function resolveReleaseToTargetUncached (parsed, target, opts = {}) {
       }
     }
 
+    // Another count of the key (ani.zip's absolute counting the specials, AniList's chain count), out before any key numbered so
+    // aired (`countedKeyNumber`: `Ai Tenchi Muyo! - 37` for key 30, `Swallowed Star - 135` for the fourth season's key 50): the key's.
+    if (Number.isFinite(seasonEp) && ep !== seasonEp && countedKeyNumber(target, ep, published)) {
+      if (opts.trace) opts.trace.episodeVia = 'counted_key'
+      return { ok: true, episode: seasonEp }
+    }
     // The key's own number that only keys aired a month before count to as well (`weeklyRelease.earlier`: `Sengoku Youko -
     // Senma Konton-hen - 14`, key 14, and key 1 counted on from the first cour's 13), out in the key's week while nothing else of
     // the name aired (`weeklyAiringDoubt`): the week's release is the key's, ahead of anime-relations reading it as the earlier key.
