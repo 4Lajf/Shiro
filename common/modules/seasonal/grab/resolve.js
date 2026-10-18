@@ -1597,13 +1597,13 @@ async function resolveReleaseToTargetUncached (parsed, target, opts = {}) {
   // either entry. The source title matcher is deliberately broad for discovery; AutoGrab must
   // wait for a target-specific spelling rather than silently assigning a parent/sibling file.
   // Unless, for a single episode, the week it went out places it: the target's episode aired then and no other work of the name could
-  // have (`weeklyAiringDoubt`); or, a broadcast release stating no season, part or cour (no disc rip, which a week cannot date), the
-  // identity verifier proves the name the target's, every other work answering to it set aside. A stated installment (`Show? Cour 1`)
-  // is one the shared name's other works may hold as well.
+  // have (`weeklyAiringDoubt`); or, a broadcast release stating no season, nor a part or cour in its name (no disc rip, which a week
+  // cannot date), the identity verifier proves the name the target's, every other work answering to it set aside. A stated installment
+  // (`Show? Cour 1 - 01`) is one the shared name's other works may hold as well; a part in the episode's title (`- 06 - Song, Part 2`) is none.
   const lineSeason = seasonTokenFromReleaseTitle(fileName || rawTitle) ?? null
   if (titleOk && !extrasMatched && !seadex && releaseOnlyNamesSharedRelatedAlias(fileName || rawTitle, target, single, published) &&
       (single == null || (weeklyAiringDoubt(target, { lines: [fileName || rawTitle], episode: single, season: lineSeason }, published) != null &&
-        (lineSeason != null || releaseStatedPartAnyForm(fileName || rawTitle) != null || discSourced(fileName || rawTitle) ||
+        (lineSeason != null || releaseStatedPartAnyForm(releaseTitlePrefix(fileName || rawTitle)) != null || discSourced(fileName || rawTitle) ||
           verifyBenchmarkCandidate({ title: fileName || rawTitle, pubDate: opts.pubDate }, target).verdict !== 'verified')))) {
     return { ok: false, reason: 'shared_relation_alias' }
   }
