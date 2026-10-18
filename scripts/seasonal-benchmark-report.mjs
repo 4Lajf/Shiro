@@ -185,7 +185,7 @@ const root = path.resolve(here, '..')
 // has useful diagnostic rows, but it did not execute the production AutoGrab cascade and it
 // cannot substantiate a claim about what the app would actually enqueue.
 const BENCHMARK_SCOPE = 'episode_one_catalog_stress_replay_v1'
-const TARGET_BUILDER_VERSION = 'audit-target-v44'
+const TARGET_BUILDER_VERSION = 'audit-target-v45'
 // v10: alias-ownership evidence (`aliasOwners`); a v9 block with `collidedAliasKeys` fails as
 // target_evidence_version_invalid, not as an owners mismatch. v11: owners of a mixed-script
 // title's Latin projection. v12: serial owner rows carry their numbering `reach` / `chain`.
@@ -3872,24 +3872,24 @@ function rawSearchTitlesFromEvidence (media, mappings) {
 }
 
 /**
- * The probe's relation snapshot, rebuilt from frozen row evidence only. This is the probe's own
- * builder (`benchmarkRelatedTitleSnapshot`), not a copy: a hand-kept copy here missed the
- * audit-target-v36 `premiered` stamp and failed every row with a dated anime relation. The serial
- * sequels' own serial sequels come from the frozen `sequelGraph`, which must account for every direct
- * serial sequel (resolved or unresolved) and nothing else.
+ * The probe's relation snapshot and sequel chain, rebuilt from frozen row evidence only. These are the
+ * probe's own builder (`benchmarkRelatedTitleSnapshot`), not a copy: a hand-kept
+ * copy here missed the audit-target-v36 `premiered` stamp and failed every row with a dated anime relation.
+ * The serial sequels' own serial sequels (the chain) come from the frozen `sequelGraph`, which must account
+ * for every direct serial sequel (resolved or unresolved) and nothing else.
  */
 function relatedTitleSnapshotFromEvidence (media, evidence) {
   const graph = evidence?.sequelGraph
   if (!graph || typeof graph.resolverAvailable !== 'boolean' || !Array.isArray(graph.media) || !Array.isArray(graph.unresolvedIds)) {
-    return { relatedTitles: null, issues: ['sequel_graph_missing_or_malformed'] }
+    return { relatedTitles: null, sequelChain: null, issues: ['sequel_graph_missing_or_malformed'] }
   }
   const byId = new Map(graph.media.map((node) => [Number(node?.id), node]))
   const listed = [...byId.keys(), ...graph.unresolvedIds.map(Number)]
   const want = graph.resolverAvailable ? serialSequelIds(media) : []
   if (byId.size !== graph.media.length || listed.length !== want.length || !want.every((id) => listed.includes(id))) {
-    return { relatedTitles: null, issues: ['sequel_graph_edge_unaccounted_for'] }
+    return { relatedTitles: null, sequelChain: null, issues: ['sequel_graph_edge_unaccounted_for'] }
   }
-  return { relatedTitles: benchmarkRelatedTitleSnapshot(media, graph.resolverAvailable ? (id) => byId.get(Number(id)) || null : null), issues: [] }
+  return { ...benchmarkRelatedTitleSnapshot(media, graph.resolverAvailable ? (id) => byId.get(Number(id)) || null : null), issues: [] }
 }
 
 function mappingEpisode (mappings, episode) {
@@ -4310,6 +4310,7 @@ function replayTargetEvidence (target, libraryEntry = null, {
       resolution: '1080',
       nativeTitles: nativeTitlesFor(media, mappings),
       relatedTitles: related.relatedTitles,
+      sequelChain: related.sequelChain,
       mappingSha256: rawMappings ? sha256(JSON.stringify(rawMappings)) : null,
       parentMappingSha256: parentMappings ? sha256(JSON.stringify(parentMappings)) : null
     }
@@ -4340,7 +4341,7 @@ function replayTargetEvidence (target, libraryEntry = null, {
     const sameArray = (field) => Array.isArray(target?.[field]) && sameJson(target[field], expected[field])
     const sameString = (field) => String(target?.[field] || '') === String(expected[field] || '')
     const sameBoolean = (field) => Boolean(target?.[field]) === Boolean(expected[field])
-    const identityFields = ['aliasOwners', 'rawSearchTitles', 'titles', 'mappingTitles', 'searchPriority', 'searchQueries', 'nativeTitles', 'relatedTitles']
+    const identityFields = ['aliasOwners', 'rawSearchTitles', 'titles', 'mappingTitles', 'searchPriority', 'searchQueries', 'nativeTitles', 'relatedTitles', 'sequelChain']
     for (const field of identityFields) if (!sameArray(field)) add('identity', `target_${field}_mismatch`)
     for (const field of ['anilistId', 'episodes', 'nextEpisode', 'latestAired', 'progress', 'year', 'duration', 'behind', 'airingEvaluatedAt', 'rankingNow', 'evaluationYear', 'airedAt']) {
       if (!sameNumber(field)) add('identity', `target_${field}_mismatch`)

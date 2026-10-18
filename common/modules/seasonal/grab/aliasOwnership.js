@@ -117,8 +117,13 @@ function canonicalReading (title) {
   // `Gekijouban Show` and `Show (TV)` all answer to `Show`. A title that answers only through
   // an extra's or a film's word is `formatted`; the `(TV)` / `The Animation` qualifiers are
   // not, because a series' releases drop them.
-  const unformatted = w.replace(/ (?:the )?movie(?= )/g, '').replace(/ (?:gekijou?ban|ova|oad|oav|ona|specials?)(?= )/g, '')
+  const unformat = (text) => text.replace(/ (?:the )?movie(?= )/g, '').replace(/ (?:gekijou?ban|ova|oad|oav|ona|specials?)(?= )/g, '')
+  const unformatted = unformat(w)
   const formatted = unformatted !== w || !!index
+  // A format word only in a trailing qualifier (`Black★Rock Shooter (OVA)`) is the catalog's note telling same-named works apart:
+  // releases of the work drop it, as they drop `(TV)`, so a line naming no number names it as much as its namesakes (`qualified`).
+  const bare = ` ${words(String(title || '').replace(TRAILING_QUALIFIERS, '').replace(/(\d)\s*%/g, '$1percent'))} `
+  const qualified = formatted && !index && TRAILING_QUALIFIERS.test(String(title || '')) && unformat(bare) === bare
   w = unformatted.replace(/ (?:the )?animation(?= )| tv(?= )| (?:hd )?remaster(?:ed)?(?= )/g, '')
   // `4th Season 2-nensei-hen`: the ordinal names the season, the number after it does not.
   take(/ (\d{1,2})(?:st|nd|rd|th) season /, (m) => { season = Number(m[1]) })
@@ -133,7 +138,7 @@ function canonicalReading (title) {
     const last = tokens.at(-1)
     if (ROMAN[last]) { season = ROMAN[last]; numeral = tokens.pop() } else if (/^[2-9]$/.test(last)) { season = Number(last); numeral = tokens.pop() }
   }
-  return { base: tokens.join('') + index, season, part, year, marks, run, formatted, numeral, symbol: closingSymbol(title) }
+  return { base: tokens.join('') + index, season, part, year, marks, run, formatted, qualified, numeral, symbol: closingSymbol(title) }
 }
 
 
@@ -431,9 +436,9 @@ export const ownershipKey = (c) => `${c.base}|${c.season ?? 1}|${c.part ?? 1}`
 
 /**
  * How a title spells its key: its closing punctuation run as spelled (`0` when it carries
- * none), and an `f` when it carried a format word.
+ * none), and an `f` when it carried a format word (a `q` when only in a trailing qualifier: `Show (OVA)`).
  */
-const spelling = (c) => `${c.run}${c.symbol ? `~${c.symbol}` : ''}${c.formatted ? 'f' : ''}`
+const spelling = (c) => `${c.run}${c.symbol ? `~${c.symbol}` : ''}${c.formatted ? (c.qualified ? 'q' : 'f') : ''}`
 
 /**
  * The symbol closing a title's name (`Gintama°`, `Yuru Camp△`, `Show *`), NFKC-folded; null for a letter,
@@ -1153,7 +1158,7 @@ export function competingOwners (target, key, { episode = null, lastEpisode = nu
         !(owner.chain || []).map(Number).includes(selfId) && !ownerNumberingRunsOn(target, owner, lastEpisode)) continue
     if (n && n > 1 && episode == null && numberless) continue
     if (statesOwnYear && owner.year && owner.year !== ownYear) continue
-    const named = owner.spellings.filter((s) => formatted || !s.endsWith('f'))
+    const named = owner.spellings.filter((s) => formatted || !(s.endsWith('f') || (s.endsWith('q') && !numberless)))
     const runs = named.map((s) => parseInt(s, 10)).filter((run) => run > 0)
     if (!named.length || (marks > 0 && runs.length && !runs.includes(marks))) continue
     if (symbol && !named.some((s) => s.includes(`~${symbol}`))) continue

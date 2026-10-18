@@ -366,7 +366,7 @@ const STRICT_CATALOG_STRESS_WORKLOAD = Object.freeze({
 })
 // Equal to benchmarkVerifier's BENCHMARK_TARGET_BUILDER_VERSION (asserted by the selftest);
 // replay tools refuse a targetSnapshot built under another version.
-const TARGET_BUILDER_VERSION = 'audit-target-v44'
+const TARGET_BUILDER_VERSION = 'audit-target-v45'
 // Relation node type is required to distinguish anime siblings from source material.
 // A benchmark must never quietly reuse an export that predates that fact.
 const LIBRARY_SCHEMA_VERSION = 'audit-library-v4-certified-mal-universe'
@@ -3126,10 +3126,10 @@ async function verifySelectedTorrentFiles (selected, target, {
 }
 
 /**
- * Freeze only relation identities that can disambiguate a sibling at report time. Older
- * exports do not contain titles here; that is intentionally represented as no evidence,
- * never guessed from a shared franchise stem. The builder is shared with the strict report's
- * replay (`benchmarkRelatedTitleSnapshot`), so the two cannot drift apart; the sequel media it
+ * Freeze only relation identities that can disambiguate a sibling at report time (`relatedTitles`), and apart from them
+ * the franchise's later parts the sequel-week reading weighs (`sequelChain`). Older exports do not contain titles here;
+ * that is intentionally represented as no evidence, never guessed from a shared franchise stem. The builder is shared
+ * with the strict report's replay (`benchmarkRelatedTitleSnapshot`), so the two cannot drift apart; the sequel media it
  * resolves are frozen as `sequelGraph` (`frozenSequelMedia`) for that replay.
  */
 function relatedTitleSnapshot (entry, resolveMedia) {
@@ -3533,7 +3533,8 @@ function buildTarget (entry, mappings, episode, {
     nativeTitles: nativeTitlesFor(entry, mappings),
     mediaIsAdult: !!entry.isAdult,
     mediaGenres: Array.isArray(entry.genres) ? entry.genres.slice() : undefined,
-    relatedTitles: relatedTitleSnapshot(entry, resolveMedia)
+    // `relatedTitles` and `sequelChain`.
+    ...relatedTitleSnapshot(entry, resolveMedia)
   }
 }
 
@@ -3611,6 +3612,7 @@ function benchmarkTargetSnapshot (target, mappings, parentMappings = null, {
     resolution: target.resolution || null,
     nativeTitles: target.nativeTitles || [],
     relatedTitles: target.relatedTitles || [],
+    sequelChain: target.sequelChain || [],
     mappingSha256: mappings ? sha256(JSON.stringify(mappings)) : null,
     parentMappingSha256: parentMappings ? sha256(JSON.stringify(parentMappings)) : null,
     relationSnapshotSha256: sha256(JSON.stringify(target.relatedTitles || [])),

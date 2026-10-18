@@ -205,7 +205,7 @@ function strictRunManifest (libraryPath, policy = strictPolicy(), runtimeClock =
     strictAutograbDeliveryScope: 'fresh_isolated_streamed_stage_v1',
     strictAutograbPolicy: policy,
     runtimeClock,
-    targetBuilderVersion: 'audit-target-v44',
+    targetBuilderVersion: 'audit-target-v45',
     targetEvidenceVersion: 'benchmark-target-evidence-v17',
     library: { sha256: librarySha256, entries: library.entries.length, schemaVersion: library.schemaVersion },
     // The ordinary report checks this source shape only with --require-current-source.
@@ -487,7 +487,7 @@ function fixtureTargetSnapshot () {
     }
   }
   const target = {
-    builderVersion: 'audit-target-v44',
+    builderVersion: 'audit-target-v45',
     anilistId: 1,
     aliasOwners: [],
     displayTitle: 'Example Saga Season 2',
@@ -534,6 +534,7 @@ function fixtureTargetSnapshot () {
     resolution: '1080',
     nativeTitles: nativeTitlesFor(media, mappings),
     relatedTitles: [],
+    sequelChain: [],
     mappingSha256: sha256(JSON.stringify(mappings)),
     parentMappingSha256: null,
     relationSnapshotSha256: sha256(JSON.stringify([])),
@@ -661,7 +662,7 @@ function fixtureRuntimeExtraTargetSnapshot () {
     }
   }
   const target = {
-    builderVersion: 'audit-target-v44',
+    builderVersion: 'audit-target-v45',
     anilistId: 1,
     aliasOwners: [],
     displayTitle: 'Example Saga OVA',
@@ -708,6 +709,7 @@ function fixtureRuntimeExtraTargetSnapshot () {
     resolution: '1080',
     nativeTitles: nativeTitlesFor(media, mappings),
     relatedTitles,
+    sequelChain: [],
     mappingSha256: sha256(JSON.stringify(mappings)),
     parentMappingSha256: sha256(JSON.stringify(parentMappings)),
     relationSnapshotSha256: sha256(JSON.stringify(relatedTitles)),
@@ -4603,7 +4605,7 @@ check('a changed frozen source title cannot retain the old verifier identity',
   }).integrity.targetIdentityEvidenceMismatchIds.includes(1))
 
 function checkDatedRelationSnapshot () {
-  const relationIssues = (report) => (report.integrity.targetEvidenceIssues['1'] || []).filter((issue) => /relatedTitles|relationSnapshot/.test(issue))
+  const relationIssues = (report) => (report.integrity.targetEvidenceIssues['1'] || []).filter((issue) => /relatedTitles|sequelChain|relationSnapshot/.test(issue))
   const dated = reportFileProof(null, { datedRelations: true })
   if (!dated.frozenEvidenceReady) console.log('Dated relation diagnostics:', JSON.stringify(dated.integrity))
   check('a relation snapshot stamped with premiere dates (audit-target-v36) replays clean',
@@ -4637,9 +4639,10 @@ function checkDatedRelationSnapshot () {
     untitled.integrity.targetIdentityEvidenceMismatchIds.includes(1) && relationIssues(untitled).includes('target_relatedTitles_mismatch'))
   const auditSource = fs.readFileSync(new URL('../.local/scripts/library-search-audit.mjs', import.meta.url), 'utf8')
   check('the probe freezes relations with the builder the report replays (benchmarkRelatedTitleSnapshot)',
-    /function relatedTitleSnapshot \(entry, resolveMedia\) \{\s*return benchmarkRelatedTitleSnapshot\(entry, resolveMedia\)\s*\}/.test(auditSource))
-  // A serial sequel's own serial sequel joins the snapshot from the frozen sequel graph (audit-target-v44); a graph that leaves the
-  // direct serial sequel unaccounted for cannot replay it.
+    /function relatedTitleSnapshot \(entry, resolveMedia\) \{\s*return benchmarkRelatedTitleSnapshot\(entry, resolveMedia\)\s*\}/.test(auditSource) &&
+    /\.\.\.relatedTitleSnapshot\(entry, resolveMedia\)/.test(auditSource))
+  // A serial sequel's own serial sequel is the sequel chain, replayed from the frozen sequel graph (audit-target-v45); a graph that
+  // leaves the direct serial sequel unaccounted for cannot replay it.
   const later = { id: 36, type: 'ANIME', format: 'TV', episodes: 12, startDate: { year: 2014, month: 4, day: 5 }, title: { romaji: 'Lantern Ledger' }, synonyms: [] }
   const sequel = { id: 35, type: 'ANIME', format: 'TV', episodes: 12, startDate: { year: 2012, month: 4, day: 6 }, title: { romaji: 'Lantern Ledger Two' }, synonyms: [],
     relations: { edges: [{ relationType: 'SEQUEL', node: later }] } }
@@ -4647,7 +4650,7 @@ function checkDatedRelationSnapshot () {
     const target = row.targetSnapshot
     target.targetEvidence.media.relations.edges.push({ relationType: 'SEQUEL', node: { ...sequel, relations: undefined } })
     target.targetEvidence.sequelGraph = graph
-    target.relatedTitles = benchmarkRelatedTitleSnapshot(target.targetEvidence.media, (id) => graph.media.find((node) => node.id === id) || null)
+    Object.assign(target, benchmarkRelatedTitleSnapshot(target.targetEvidence.media, (id) => graph.media.find((node) => node.id === id) || null))
     target.relationSnapshotSha256 = sha256(JSON.stringify(target.relatedTitles))
     rehashTargetEvidence(target)
   }, { datedRelations: true })

@@ -145,6 +145,13 @@ export function upgradeTargetSnapshot (snapshot, { builderVersion, aliasOwnershi
       if (Number(start?.year) > 1900 && Number(start?.month) >= 1) relation.premiered = Number(start.year) * 10000 + Number(start.month) * 100 + (Number(start.day) || 0)
     }
   }
+  if (to >= 45 && from < 45) {
+    // audit-target-v45: the serial sequels past the direct relations (v44 appended them to `relatedTitles`) are the sequel chain.
+    const direct = new Set((media.relations?.edges || []).map((edge) => Number(edge?.node?.id)))
+    const relations = Array.isArray(target.relatedTitles) ? target.relatedTitles : []
+    target.sequelChain = relations.filter((relation) => !direct.has(Number(relation?.id)))
+    if (Array.isArray(target.relatedTitles)) target.relatedTitles = relations.filter((relation) => direct.has(Number(relation?.id)))
+  }
   target.allowedEpisodes = allowedSearchEpisodes(target)
   target.builderVersion = builderVersion
   target.upgradedFrom = snapshot.builderVersion
