@@ -1,0 +1,266 @@
+// verified-selection-v10 liveness: the multi-tracker receipt (seeder-scrape-v4), private-only
+// torrents, refusals made before any fetch, and the picker's re-measurement of listing zeros.
+import assert from 'node:assert/strict'
+import { readFileSync } from 'node:fs'
+import { createHash } from 'node:crypto'
+import bencode from 'bencode'
+import parseTorrent from 'parse-torrent'
+import { ANNOUNCE_SCRAPE_VERSION, DEFAULT_CLIENT_SCRAPE_TRACKERS, PUBLIC_SCRAPE_TRACKERS, announceScrapeTrackers,
+  announceScrapeUrl, fetchSeederScrape, normalizeAnnounceUrl, privateTrackerOnly, seederAvailability, torrentAnnounceFacts,
+  validateAnnounceScrapeReceipt, validateSeederScrapeReceipt } from '../common/modules/seasonal/grab/seederScrape.js'
+import { fetchAnnounceScrape } from '../client/lib/announceScrape.js'
+import { hydrateSeeders } from '../common/modules/seasonal/grab/hydrateSeeders.js'
+import { pickAcceptableRelease } from '../common/modules/seasonal/grab/pick.js'
+import { attemptHoldsSizeBand, MAX_DELIVERY_ATTEMPTS, MAX_PREFLIGHT_REFUSALS, selectVerifiedRelease } from '../common/modules/seasonal/grab/verifiedSelection.js'
+import { noSeedersFreshlyMeasuredDead } from './benchmark-verdict.mjs'
+
+const NYAA = 'http://nyaa.tracker.wf:7777/announce'
+const OPENTRACKR = 'udp://tracker.opentrackr.org:1337/announce'
+const STEALTH = 'udp://open.stealth.si:80/announce'
+const EU = 'udp://tracker.torrent.eu.org:451/announce'
+const sha = bytes => createHash('sha256').update(bytes).digest('hex')
+const info = name => ({ name, length: 1024, 'piece length': 16384, pieces: Buffer.alloc(20) })
+const torrent = (announces, { private: isPrivate = false, name = 'Boundary Show - 01.mkv' } = {}) => new Uint8Array(bencode.encode({
+  announce: announces[0], 'announce-list': announces.map(url => [url]),
+  info: { ...info(name), ...(isPrivate ? { private: 1 } : {}) }
+}))
+const hashOf = async payload => (await parseTorrent(payload)).infoHash
+
+// --- The allowlist is the client's own default tracker list (minus what cannot answer a scrape).
+{
+  const util = readFileSync(new URL('../common/modules/util.js', import.meta.url), 'utf8')
+  const block = util.match(/ {2}trackers: \[([\s\S]*?)\n {2}\]/)?.[1]
+  assert.ok(block, 'util.js default trackers')
+  const defaults = [...block.matchAll(/atob\('([^']+)'\)/g)].map(match => normalizeAnnounceUrl(atob(match[1]))).filter(Boolean)
+  for (const url of DEFAULT_CLIENT_SCRAPE_TRACKERS) assert.ok(defaults.includes(url), `${url} is a client default`)
+  assert.ok(PUBLIC_SCRAPE_TRACKERS.every(url => normalizeAnnounceUrl(url) === url))
+  assert.equal(normalizeAnnounceUrl('UDP://Tracker.OpenTrackr.org:1337/announce'), OPENTRACKR)
+  assert.equal(normalizeAnnounceUrl('http://tracker.anirena.com/announce'), 'http://tracker.anirena.com:80/announce')
+  assert.equal(normalizeAnnounceUrl('http://tracker.bakabt.me:2710/0123/announce.php?passkey=x'), null)
+  assert.equal(normalizeAnnounceUrl('wss://tracker.openwebtorrent.com'), null)
+  assert.equal(announceScrapeUrl('https://tracker.nekobt.to:443/api/tracker/public/announce', ['11'.repeat(20)]),
+    `https://tracker.nekobt.to/api/tracker/public/scrape?info_hash=${'%11'.repeat(20)}`)
+  assert.equal(announceScrapeUrl(OPENTRACKR, ['11'.repeat(20)]), null)
+}
+
+// --- Private torrents: a passkey tracker alone means nobody outside it can download the release.
+{
+  const baka = 'http://tracker.bakabt.me:2710/0123456789abcdef0123456789abcdef/announce.php'
+  assert.equal(privateTrackerOnly(torrent([baka], { private: true })), true)
+  assert.equal(privateTrackerOnly(torrent([baka, OPENTRACKR], { private: true })), false, 'a public tracker can still serve it')
+  assert.equal(privateTrackerOnly(torrent([baka])), false, 'not private: DHT and peer exchange still work')
+  assert.equal(privateTrackerOnly(new Uint8Array([1, 2, 3])), false)
+  assert.deepEqual(torrentAnnounceFacts(torrent([baka, 'udp://evil.invalid:1/announce', OPENTRACKR])).publicAnnounces, [OPENTRACKR])
+}
+
+// --- seeder-scrape-v4: every allowlisted tracker the torrent or client announces to, bound to the raw torrent.
+const payload = torrent([NYAA, OPENTRACKR, 'http://tracker.minglong.org:8080/announce'])
+const hash = await hashOf(payload)
+const client = [STEALTH, EU]
+assert.deepEqual(announceScrapeTrackers(payload, client), [NYAA, STEALTH, OPENTRACKR, EU].sort())
+const httpBody = count => Buffer.concat([Buffer.from('d5:filesd'), ...(count == null ? [] : [Buffer.from('20:'), Buffer.from(hash, 'hex'),
+  Buffer.from(`d8:completei${count}e10:incompletei0ee`)]), Buffer.from('ee')])
+const udpExchange = seeders => async (host, port, requested) => {
+  assert.equal(requested, hash)
+  const now = new Date().toISOString()
+  const connection = Buffer.from('0102030405060708', 'hex')
+  const connectRequest = Buffer.alloc(16); connectRequest.writeBigUInt64BE(0x41727101980n); connectRequest.writeUInt32BE(123, 12)
+  const connectResponse = Buffer.alloc(16); connectResponse.writeUInt32BE(123, 4); connection.copy(connectResponse, 8)
+  const scrapeRequest = Buffer.alloc(36); connection.copy(scrapeRequest); scrapeRequest.writeUInt32BE(2, 8)
+  scrapeRequest.writeUInt32BE(456, 12); Buffer.from(hash, 'hex').copy(scrapeRequest, 16)
+  const scrapeResponse = Buffer.alloc(20); scrapeResponse.writeUInt32BE(2); scrapeResponse.writeUInt32BE(456, 4); scrapeResponse.writeUInt32BE(seeders, 8)
+  const packet = (action, tx, request, response) => ({ action, transactionId: tx, startedAt: now, finishedAt: now,
+    requestBase64: request.toString('base64'), requestSha256: sha(request), responseBase64: response.toString('base64'),
+    responseSha256: sha(response), responseAddress: '127.0.0.1', responsePort: port })
+  return { remoteAddress: '127.0.0.1', packets: [packet(0, 123, connectRequest, connectResponse), packet(2, 456, scrapeRequest, scrapeResponse)] }
+}
+const scrape = (counts, extra = {}) => fetchAnnounceScrape(payload, hash, {
+  clientTrackers: client,
+  httpImpl: async url => {
+    assert.equal(url, announceScrapeUrl(NYAA, [hash]))
+    const count = counts[NYAA]
+    if (count === 'fail') throw new Error('ECONNREFUSED')
+    return { status: 200, bytes: new Uint8Array(httpBody(count)) }
+  },
+  udpImpl: async (host, port, requested) => {
+    const url = normalizeAnnounceUrl(`udp://${host}:${port}/announce`)
+    const count = counts[url]
+    if (count === 'fail' || count == null) throw new Error('timeout')
+    return udpExchange(count)(host, port, requested)
+  },
+  ...extra
+})
+
+const dead = await scrape({ [NYAA]: null, [OPENTRACKR]: 0, [STEALTH]: 0, [EU]: 'fail' })
+assert.equal(dead.version, ANNOUNCE_SCRAPE_VERSION)
+assert.deepEqual(dead.trackers.map(row => row.announce), [NYAA, STEALTH, OPENTRACKR, EU].sort())
+assert.deepEqual(dead.trackers.map(row => row.status), ['fetched', 'fetched', 'fetched', 'unavailable'])
+let checked = await validateAnnounceScrapeReceipt(dead, [hash], payload)
+assert.equal(checked.ok, true, checked.reason)
+assert.deepEqual([...checked.counts], [[hash, 0]], 'two trackers answered 0 and none more: a dead swarm')
+assert.equal(checked.trackerCounts.has(NYAA), false, 'nyaa answered without the hash: it never counted it')
+assert.equal((await seederAvailability({ infoHash: hash }, dead, payload)).status, 'measured_zero')
+assert.equal((await seederAvailability({ infoHash: hash }, dead)).status, 'measurement_missing', 'the raw torrent is mandatory')
+assert.equal((await seederAvailability({ infoHash: hash }, dead, payload, { asOfMs: Date.now() + 11 * 60_000 })).status,
+  'measurement_missing', 'an old receipt says nothing about the swarm now')
+
+const oneZero = await scrape({ [NYAA]: null, [OPENTRACKR]: 0, [STEALTH]: 'fail', [EU]: 'fail' })
+assert.equal((await seederAvailability({ infoHash: hash }, oneZero, payload)).status, 'measurement_missing',
+  'one tracker\'s zero is not a dead swarm')
+const live = await scrape({ [NYAA]: 0, [OPENTRACKR]: 0, [STEALTH]: 3, [EU]: 'fail' })
+assert.deepEqual([...(await validateAnnounceScrapeReceipt(live, [hash], payload)).counts], [[hash, 3]], 'any seeder anywhere is live')
+assert.equal((await seederAvailability({ infoHash: hash }, live, payload)).seeders, 3)
+assert.equal((await validateSeederScrapeReceipt(live, [hash], { torrentPayload: payload })).ok, true, 'the shared validator dispatches v4')
+
+for (const [label, mutate] of [
+  ['tracker dropped', row => { row.trackers.pop() }],
+  ['foreign client tracker', row => { row.clientTrackers = [...row.clientTrackers, 'udp://evil.invalid:1/announce'].sort() }],
+  ['client tracker removed', row => { row.clientTrackers = [STEALTH] }],
+  ['body swapped', row => { row.trackers[0].bodyBase64 = Buffer.from(httpBody(9)).toString('base64') }],
+  ['http url', row => { row.trackers[0].url = row.trackers[0].url.replace('nyaa', 'evil') }],
+  ['udp count', row => { row.trackers.find(t => t.announce === STEALTH).packets[1].responseBase64 = Buffer.alloc(20).toString('base64') }],
+  ['udp port', row => { row.trackers.find(t => t.announce === STEALTH).remotePort = 1337 }],
+  ['failure hides an answer', row => { Object.assign(row.trackers.find(t => t.announce === STEALTH), { status: 'unavailable', reason: 'whatever' }) }],
+  ['torrent digest', row => { row.torrentSha256 = '0'.repeat(64) }],
+  ['budget', row => { row.finishedAt = new Date(Date.parse(row.startedAt) + 60_000).toISOString() }]
+]) {
+  const changed = structuredClone(live); mutate(changed)
+  assert.equal((await validateAnnounceScrapeReceipt(changed, [hash], payload)).ok, false, label)
+}
+assert.equal((await validateAnnounceScrapeReceipt(live, [hash], torrent([NYAA, OPENTRACKR], { name: 'Other.mkv' }))).ok, false,
+  'a receipt cannot be moved to another torrent')
+assert.equal(await fetchAnnounceScrape(torrent(['http://tracker.bakabt.me:2710/0123/announce.php'], { private: true }), await hashOf(torrent(['http://tracker.bakabt.me:2710/0123/announce.php'], { private: true })), {
+  httpImpl: () => { throw new Error('no request') }, udpImpl: () => { throw new Error('no request') }
+}), null, 'a private-tracker-only torrent is never scraped')
+assert.equal(await fetchAnnounceScrape(payload, '22'.repeat(20), { httpImpl: () => { throw new Error('no request') } }), null,
+  'the torrent must be the hash asked about')
+const badBody = await scrape({ [OPENTRACKR]: 0, [STEALTH]: 0, [EU]: 0 }, { httpImpl: async () => ({ status: 200, bytes: new Uint8Array(Buffer.from('<html>')) }) })
+assert.equal(badBody.trackers[0].status, 'unavailable')
+assert.equal(badBody.trackers[0].reason, 'invalid_response')
+assert.equal((await validateAnnounceScrapeReceipt(badBody, [hash], payload)).ok, true, 'a tracker\'s garbage is its own failure')
+
+// --- The walk: a private torrent and a v4 dead swarm are proven unusable; inconclusive stays unknown.
+const verifiedInspection = extra => ({ manifest: { files: [{ path: 'Boundary Show - 01.mkv' }] }, deliverySelectedFileIndexes: [0],
+  deliveryWholePackFallback: false, verification: { verdict: 'verified' }, ...extra })
+const rows = [{ title: 'Boundary Show - 01 [private]', infoHash: '1'.repeat(40), seeders: null },
+  { title: 'Boundary Show - 01 [public]', infoHash: hash, seeders: null }]
+const privatePayload = torrent(['http://tracker.bakabt.me:2710/0123/announce.php'], { private: true })
+{
+  const walk = await selectVerifiedRelease({ items: rows, picker: async pool => ({ ok: true, item: pool[0] }),
+    inspectCandidate: async item => item === rows[0]
+      ? verifiedInspection({ preparedPayload: privatePayload })
+      : verifiedInspection({ preparedPayload: payload, seederScrape: live }) })
+  assert.deepEqual(walk.attempts.map(a => [a.decision, a.reason]), [['rejected', 'private_tracker_only'], ['accepted', 'verified_delivery']],
+    'a private torrent is refused and the walk moves on to a live public one')
+  assert.equal(walk.result.item, rows[1])
+  assert.equal(attemptHoldsSizeBand(false, 'private_tracker_only'), false, 'a private torrent leaves the band with no survivor')
+}
+{
+  // A verified private torrent is refused even with files proven and availability unknown: it is never the fallback.
+  const walk = await selectVerifiedRelease({ items: rows.slice(0, 1), picker: async pool => ({ ok: true, item: pool[0] }),
+    inspectCandidate: async () => verifiedInspection({ preparedPayload: privatePayload }) })
+  assert.equal(walk.ok, false)
+  assert.equal(walk.attempts[0].reason, 'private_tracker_only')
+}
+{
+  // A receipt taken for another torrent proves nothing about this one.
+  const walk = await selectVerifiedRelease({ items: rows.slice(0, 1), picker: async pool => ({ ok: true, item: pool[0] }),
+    inspectCandidate: async () => verifiedInspection({ preparedPayload: payload, seederScrape: dead }) })
+  assert.deepEqual(walk.attempts.map(a => [a.availability.status, a.reason]), [['invalid_evidence', 'availability_invalid']])
+}
+{
+  const own = rows.map(row => ({ ...row, infoHash: hash }))
+  const walk = await selectVerifiedRelease({ items: [own[0]], picker: async pool => ({ ok: true, item: pool[0] }),
+    inspectCandidate: async () => verifiedInspection({ preparedPayload: payload, seederScrape: dead }) })
+  assert.equal(walk.ok, false)
+  assert.deepEqual(walk.attempts.map(a => a.reason), ['dead_swarm'], 'a v4 dead swarm is refused, not delivered unknown')
+  const unknown = await selectVerifiedRelease({ items: [own[0]], picker: async pool => ({ ok: true, item: pool[0] }),
+    inspectCandidate: async () => verifiedInspection({ preparedPayload: payload, seederScrape: oneZero }) })
+  assert.equal(unknown.ok, true)
+  assert.equal(unknown.reason, 'verified_delivery_availability_unknown', 'an inconclusive v4 receipt keeps the old fallback')
+  const alive = await selectVerifiedRelease({ items: [own[0]], picker: async pool => ({ ok: true, item: pool[0] }),
+    inspectCandidate: async () => verifiedInspection({ preparedPayload: payload, seederScrape: live }) })
+  assert.equal(alive.reason, 'verified_delivery')
+}
+
+// --- Refusals before any fetch (nyaa deleted the listing) no longer spend the 7 inspections.
+{
+  const pool = Array.from({ length: 30 }, (_, index) => ({ title: `Boundary Show - 01 [${index}]`, seeders: 9,
+    infoHash: (index + 1).toString(16).padStart(40, '0'), host: 'nyaa', guid: `https://nyaa.si/view/${index + 1}` }))
+  const deletedFirst = 6
+  let inspections = 0
+  const walk = await selectVerifiedRelease({ items: pool, picker: async remaining => ({ ok: true, item: remaining[0] }),
+    confirmExists: async item => ({ verdict: Number(item.guid.split('/').pop()) <= deletedFirst ? 'deleted' : 'exists', url: item.guid }),
+    inspectCandidate: async () => { inspections++; return verifiedInspection({ verification: { verdict: 'ambiguous' } }) } })
+  assert.equal(walk.reason, 'delivery_attempt_limit')
+  assert.equal(inspections, MAX_DELIVERY_ATTEMPTS, 'six deleted listings first still leave all seven inspections')
+  assert.equal(walk.attempts.filter(a => a.reason === 'deleted_on_nyaa').length, deletedFirst)
+  let none = 0
+  const allDeleted = await selectVerifiedRelease({ items: pool, picker: async remaining => ({ ok: true, item: remaining[0] }),
+    confirmExists: async item => ({ verdict: 'deleted', url: item.guid }),
+    inspectCandidate: async () => { none++; return verifiedInspection() } })
+  assert.equal(allDeleted.reason, 'delivery_attempt_limit')
+  assert.equal(allDeleted.attempts.length, MAX_PREFLIGHT_REFUSALS, 'deleted refusals have their own bound')
+  assert.equal(none, 0)
+}
+
+// --- A pool of listing zeros is re-measured once before the picker gives up.
+const h1 = '11'.repeat(20); const h2 = '22'.repeat(20)
+const body = rows => Buffer.concat([Buffer.from('d5:filesd'), ...rows.flatMap(([value, count]) => [
+  Buffer.from('20:'), Buffer.from(value, 'hex'), Buffer.from(count == null ? 'de' : `d8:completei${count}ee`)]), Buffer.from('ee')])
+const mock = rows => async url => { const response = new Response(body(rows)); Object.defineProperty(response, 'url', { value: url }); return response }
+const target = { anilistId: 42, titles: ['Boundary Show'], rawSearchTitles: ['Boundary Show'], nextEpisode: 1,
+  episodes: 12, latestAired: 12, seasonHint: 1, format: 'TV', resolution: '1080', duration: 24 }
+const settings = { enabled: true, resolution: '1080', groupAllow: [], groupDeny: [] }
+const zeros = [h1, h2].map((value, i) => ({ title: `[SubsPlease] Boundary Show - 01 (1080p) [${i}]`, infoHash: value,
+  seeders: 0, trusted: true, size: '1 GiB', kind: 'torrent', host: 'nyaa' }))
+{
+  let calls = 0
+  const plain = await pickAcceptableRelease(zeros, target, settings, { scrapeSeeders: async () => { calls++; throw new Error('no scrape') } })
+  assert.equal(plain.reason, 'no_seeders')
+  assert.equal(calls, 0, 'without the opt-in a listing zero is final (older benchmark profiles replay this way)')
+  const confirmed = await pickAcceptableRelease(zeros, target, settings, { confirmListingZeros: true,
+    scrapeSeeders: async hashes => { calls++; return fetchSeederScrape(hashes, { fetchImpl: mock([[h1, 0], [h2, 0]]) }) } })
+  assert.equal(confirmed.reason, 'no_seeders')
+  assert.equal(calls, 1, 'one batched scrape per host')
+  assert.equal(confirmed.pick.seederScrapes.length, 1, 'the zeros now carry a receipt')
+  assert.ok(noSeedersFreshlyMeasuredDead({ ok: false, reason: 'no_seeders', skips: confirmed.skips, pick: confirmed.pick },
+    new Date().toISOString(), { candidatePool: zeros }), 'a re-measured all-dead pool is proven unreachable')
+  assert.equal(noSeedersFreshlyMeasuredDead({ ok: false, reason: 'no_seeders', skips: plain.skips, pick: plain.pick },
+    new Date().toISOString(), { candidatePool: zeros }), false, 'a listing zero alone is not proof')
+  const missed = { title: 'Boundary Show Other Name 01-26 (DVD) - Central Anime', infoHash: '44'.repeat(20), seeders: 11 }
+  assert.equal(noSeedersFreshlyMeasuredDead({ ok: false, reason: 'no_seeders', pick: confirmed.pick,
+    skips: [...confirmed.skips, { reason: 'no_match', hash: missed.infoHash, title: missed.title }] },
+  new Date().toISOString(), { candidatePool: [...zeros, missed] }), false, 'a live release the matcher refused keeps the entry reachable')
+  const revived = await pickAcceptableRelease(zeros, target, settings, { confirmListingZeros: true,
+    scrapeSeeders: async hashes => fetchSeederScrape(hashes, { fetchImpl: mock([[h1, 0], [h2, 12]]) }) })
+  assert.equal(revived.ok, true)
+  assert.equal(revived.item.infoHash, h2, 'a tracker count above zero puts a lagging listing back')
+  assert.equal(revived.item.seeders, 0, 'the discovery row keeps its listing count')
+  assert.equal(revived.item.seederScrape.version, 'seeder-scrape-v1')
+  const hydrated = await hydrateSeeders(revived.item, { scrape: () => { throw new Error('must replay the picker receipt') } })
+  assert.equal(hydrated.seeders, 12)
+  assert.equal(hydrated.sourceSeeders, 0)
+  const silent = await pickAcceptableRelease(zeros, target, settings, { confirmListingZeros: true,
+    scrapeSeeders: async hashes => fetchSeederScrape(hashes, { fetchImpl: mock([]) }) })
+  assert.equal(silent.reason, 'no_seeders', 'a tracker that does not answer leaves the listing zero standing')
+  const mixed = await pickAcceptableRelease([zeros[0], { ...zeros[1], seeders: null }], target, settings, { confirmListingZeros: true,
+    scrapeSeeders: async hashes => { assert.deepEqual(hashes, [h2], 'a pool with an unmeasured row scrapes only that row'); return fetchSeederScrape(hashes, { fetchImpl: mock([[h2, 4]]) }) } })
+  assert.equal(mixed.item.infoHash, h2)
+}
+
+// --- The verdict counts a private refusal and a v4 dead receipt as proven unusable.
+{
+  const now = new Date().toISOString()
+  const selection = { ok: false, reason: 'no_seeders', skips: [], pick: null, deliverySelection: { attempts: [
+    { decision: 'rejected', reason: 'private_tracker_only', selected: { infoHash: '33'.repeat(20) } },
+    { decision: 'rejected', reason: 'dead_swarm', selected: { infoHash: hash }, selectedFileVerification: { seederScrape: dead } }
+  ] } }
+  const pool = [{ title: 'private', infoHash: '33'.repeat(20) }, { title: 'dead', infoHash: hash }]
+  assert.equal(noSeedersFreshlyMeasuredDead(selection, now, { candidatePool: pool }), true)
+  const unanswered = structuredClone(selection)
+  unanswered.deliverySelection.attempts[1].selectedFileVerification.seederScrape.trackers.forEach(row => { row.status = 'unavailable' })
+  assert.equal(noSeedersFreshlyMeasuredDead(unanswered, now, { candidatePool: pool }), false, 'a v4 receipt with no two answers covers nothing')
+}
+
+console.log('PASS seeder liveness: v4 announce-list receipts, private-only torrents, free deletion refusals, re-measured listing zeros')

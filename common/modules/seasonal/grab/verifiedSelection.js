@@ -1,5 +1,5 @@
 import { pickAcceptableRelease } from './pick.js'
-import { seederAvailability } from './seederScrape.js'
+import { seederAvailability, privateTrackerOnly } from './seederScrape.js'
 import { deliveryAttemptFamily } from './variety.js'
 import { NYAA_DELETED_REASON, NYAA_EXISTENCE_UNCONFIRMED_REASON, nyaaExistenceAttemptOutcome, nyaaExistenceIdentity } from './nyaaExistence.js'
 import { allowsUntrustedDownloads } from './filters.js'
@@ -38,8 +38,26 @@ import { animetoshoListed, listingTrusted } from './listedTrust.js'
 // on its Anime Tosho listing alone (listedTrust.js): it is delivered only with nyaa's `exists`
 // receipt and a file list torrentSafety passes, else the attempt ends `not_trusted`. Every
 // walk recorded under v8 ran with untrusted downloads allowed, so the version is unchanged.
-export const VERIFIED_SELECTION_VERSION = 'verified-selection-v9'
+// v10: liveness and walk budget.
+// - A torrent whose `private` flag is set and that announces no public tracker (an Anime Tosho
+//   mirror of a BakaBT upload, its announce URL a personal passkey) is refused as
+//   `private_tracker_only`, which proves it unusable: nobody outside that tracker can download
+//   it. Checked on the inspected raw torrent, before its availability.
+// - The inspector's tracker evidence may be a `seeder-scrape-v4` receipt (every public tracker
+//   the torrent or the client announces to). Its zero is a dead swarm (`measured_zero`) when two
+//   or more trackers answered 0 and none counted a seeder, so an Anime Tosho-only torrent nobody
+//   seeds is refused (`dead_swarm`) instead of delivered with availability unknown.
+// - A refusal decided before anything about the torrent is fetched (`deleted_on_nyaa`,
+//   `not_trusted`) no longer spends one of the MAX_DELIVERY_ATTEMPTS inspections; those
+//   refusals have their own budget, MAX_PREFLIGHT_REFUSALS.
+export const VERIFIED_SELECTION_VERSION = 'verified-selection-v10'
+/** Inspected attempts (metadata fetched, files checked) one walk may spend. */
 export const MAX_DELIVERY_ATTEMPTS = 7
+/**
+ * Refusals made before any fetch (nyaa deleted the listing, untrusted listing) one walk may spend.
+ * Each is one nyaa view request; the live arm's worst walks refused 4-6 deleted listings.
+ */
+export const MAX_PREFLIGHT_REFUSALS = 8
 
 /**
  * In-band attempt outcomes that prove the release cannot work: a freshly measured dead
@@ -50,7 +68,7 @@ export const MAX_DELIVERY_ATTEMPTS = 7
  * survivor: re-picks keep the strict ceiling and end at over_size_band, which the poll
  * loop retries, instead of committing the episode to a far larger download.
  */
-export const IN_BAND_UNUSABLE_REASONS = Object.freeze(['dead_swarm', 'contradicted_delivery', 'unsafe_torrent', NYAA_DELETED_REASON])
+export const IN_BAND_UNUSABLE_REASONS = Object.freeze(['dead_swarm', 'contradicted_delivery', 'unsafe_torrent', NYAA_DELETED_REASON, 'private_tracker_only'])
 
 /** True when this attempt keeps the band alive, i.e. later re-picks must stay strict. */
 export function attemptHoldsSizeBand (sizeFallback, reason) {
@@ -137,7 +155,9 @@ export async function selectVerifiedRelease ({ items, target, settings, initialR
   const reference = fullPoolResult !== undefined ? fullPoolResult : initialResult
   let fullPoolFallbackLanguage = reference ? !!(reference.ok && reference.item?.fallbackLanguage) : null
   const trustRequired = !!target && !!settings && !allowsUntrustedDownloads(target, settings)
-  while (attempts.length < MAX_DELIVERY_ATTEMPTS) {
+  let inspected = 0
+  let refusedBeforeFetch = 0
+  while (inspected < MAX_DELIVERY_ATTEMPTS && refusedBeforeFetch < MAX_PREFLIGHT_REFUSALS) {
     if (!result) {
       const remaining = pool.filter(item => {
         const hash = deliverableHash(item)
@@ -215,6 +235,7 @@ export async function selectVerifiedRelease ({ items, target, settings, initialR
         // never be delivered, so the walk ended held every poll. A hold that came only from the
         // undeliverable probe is re-derived from the pruned rows at the next re-pick; a hold an
         // attempt set stands.
+        refusedBeforeFetch++
         const deletedView = nyaaExistenceIdentity(result.item)?.viewUrl
         const refused = result.item
         pool = pool.filter(item => item !== refused && candidateHash(item) !== hash &&
@@ -238,9 +259,11 @@ export async function selectVerifiedRelease ({ items, target, settings, initialR
     const listedOnly = trustRequired && !result.item.trusted && animetoshoListed(result.item)
     if (listedOnly && existence?.verdict !== 'exists') {
       attempts.push({ result, inspection: null, decision: 'rejected', reason: 'not_trusted', availability: null, existence })
+      refusedBeforeFetch++
       result = null
       continue
     }
+    inspected++
     try {
       inspection = await inspectCandidate(result.item, result)
     } catch (error) {
@@ -253,16 +276,19 @@ export async function selectVerifiedRelease ({ items, target, settings, initialR
     if (inspection?.seederScrape && availability.status === 'invalid_evidence') {
       inspection = { ...inspection, verification: { verdict: 'unavailable' }, fetchReason: 'invalid_seeder_scrape' }
     }
-    const deadSwarm = availability.status === 'measured_zero'
+    // The raw torrent the inspector fetched: a private one with no public tracker cannot be
+    // downloaded by anyone outside its own tracker, whatever its files or swarm.
+    const privateOnly = inspection?.preparedPayload instanceof Uint8Array && privateTrackerOnly(inspection.preparedPayload)
+    const deadSwarm = !privateOnly && availability.status === 'measured_zero'
     const fileVerdict = classifyDeliveryInspection(inspection)
     const untrustedFiles = listedOnly && fileVerdict === 'accepted' &&
       !listingTrusted(result.item, existence, inspection.manifest.files.map((/** @type {any} */ file) => file?.path || file?.name || ''))
     const fileDecision = untrustedFiles ? 'unproven' : fileVerdict
     const availabilityUnknown = ['unmeasured', 'measurement_missing', 'scrape_failed'].includes(availability.status)
-    const pendingAvailability = fileDecision === 'accepted' && availabilityUnknown
-    const decision = deadSwarm ? 'rejected'
+    const pendingAvailability = !privateOnly && fileDecision === 'accepted' && availabilityUnknown
+    const decision = privateOnly || deadSwarm ? 'rejected'
       : pendingAvailability || availability.status === 'invalid_evidence' ? 'unproven' : fileDecision
-    const attemptReason = deadSwarm ? 'dead_swarm' : pendingAvailability ? 'availability_unproven'
+    const attemptReason = privateOnly ? 'private_tracker_only' : deadSwarm ? 'dead_swarm' : pendingAvailability ? 'availability_unproven'
       : availability.status === 'invalid_evidence' ? 'availability_invalid'
         : untrustedFiles ? 'not_trusted'
           : decision === 'accepted' ? 'verified_delivery'
@@ -280,14 +306,14 @@ export async function selectVerifiedRelease ({ items, target, settings, initialR
     // Only an inspected manifest teaches us about naming similarity. Missing
     // metadata and a measured dead swarm do not implicate a different torrent's
     // file identity, so those failures retain the ordinary ranking order.
-    if (!deadSwarm && inspection?.manifest && ['ambiguous', 'contradicted'].includes(inspection?.verification?.verdict)) {
+    if (!deadSwarm && !privateOnly && inspection?.manifest && ['ambiguous', 'contradicted'].includes(inspection?.verification?.verdict)) {
       const itemFamily = deliveryAttemptFamily({ ...result.item, parsed: result.parsed })
       if (itemFamily) attemptedFamilies[itemFamily] = (attemptedFamilies[itemFamily] || 0) + 1
     }
     result = null
     inspection = null
   }
-  if (attempts.length === MAX_DELIVERY_ATTEMPTS) reason = 'delivery_attempt_limit'
+  if (inspected === MAX_DELIVERY_ATTEMPTS || refusedBeforeFetch === MAX_PREFLIGHT_REFUSALS) reason = 'delivery_attempt_limit'
   if (unknownFallback) return { version: VERIFIED_SELECTION_VERSION, ok: true,
     reason: 'verified_delivery_availability_unknown', ...unknownFallback, attempts,
     initialResult: firstResult ?? null, terminalResult, continuationReason: reason, sizeBandHold }

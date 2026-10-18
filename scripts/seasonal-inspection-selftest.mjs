@@ -3,6 +3,8 @@ import { EventEmitter } from 'node:events'
 import { createServer } from 'node:http'
 import { readFile } from 'node:fs/promises'
 import vm from 'node:vm'
+import bencode from 'bencode'
+import parseTorrent from 'parse-torrent'
 import WebTorrent from '../client/node_modules/webtorrent/index.js'
 import { inspectSeasonalCandidate, inspectPeerMetadata, waitForSeasonalMetadataInspection, MetadataOnlyStore, fetchTorrentMetadataNative } from '../client/lib/seasonalInspection.js'
 import { validateTorrentPayloadInfoHash } from '../common/modules/seasonal/grab/torrentPayload.js'
@@ -37,19 +39,35 @@ try {
   assert.equal(peer.torrents.length, 0, 'Direct metadata must never add a torrent')
   let alternateCalls = 0
   const withAlternate = await inspectSeasonalCandidate(peer, { item, target, matchedEpisode: 1 }, {
-    opentrackrScrapeImpl: async (payload, hash) => {
+    announceScrapeImpl: async (payload, hash, options) => {
       alternateCalls++
       assert.equal(hash, seed.infoHash)
       assert.deepEqual(Buffer.from(payload), Buffer.from(seed.torrentFile))
+      assert.equal(options.clientTrackers, peer.settings?.trackers, 'The client\'s own tracker list decides which public trackers count')
       return { version: 'fixture-alternate' }
     }
   })
-  assert.equal(alternateCalls, 1, 'Unknown availability should reach the exact-payload fallback after file verification')
+  assert.equal(alternateCalls, 1, 'Unknown availability should reach the announce-list scrape after file verification')
   assert.equal(withAlternate.seederScrape.version, 'fixture-alternate')
   const alreadyMeasured = await inspectSeasonalCandidate(peer, { item: { ...item, seeders: 4 }, target, matchedEpisode: 1 }, {
-    opentrackrScrapeImpl: async () => { throw new Error('Known source count must not use alternate UDP') }
+    announceScrapeImpl: async () => { throw new Error('Known source count must not use the announce-list scrape') }
   })
   assert.equal(alreadyMeasured.seederScrape, undefined)
+  // A private torrent announcing only its own (passkey) tracker is never scraped: the walk refuses it.
+  const raw = bencode.decode(Buffer.from(seed.torrentFile))
+  delete raw['announce-list']
+  const privatePayload = Buffer.from(bencode.encode({ ...raw, announce: Buffer.from('http://tracker.bakabt.me:2710/0123456789abcdef0123456789abcdef/announce.php'),
+    info: { ...raw.info, private: 1 } }))
+  const privateHash = (await parseTorrent(privatePayload)).infoHash
+  let privateScrapes = 0
+  const privateInspected = await inspectSeasonalCandidate(peer, { item: { ...item, infoHash: privateHash, link: 'https://example.invalid/private.torrent' }, target, matchedEpisode: 1 }, {
+    fetchImpl: async () => new Response(privatePayload, { status: 200, headers: { 'Content-Type': 'application/x-bittorrent' } }),
+    announceScrapeImpl: async () => { privateScrapes++; return null }
+  })
+  assert.equal(privateInspected.verification.verdict, 'verified')
+  assert.equal(privateScrapes, 0, 'A private-tracker-only torrent must not be scraped')
+  assert.equal(privateInspected.seederScrape, undefined)
+  assert.deepEqual(Buffer.from(privateInspected.preparedPayload), privatePayload)
   const viaIndex = await inspectSeasonalCandidate(peer, { item: { ...item, link: '' }, target }, {
     fetchImpl: (url, options) => url.startsWith('https://feed.animetosho.net/')
       ? Promise.resolve(new Response(JSON.stringify({ info_hash: seed.infoHash, torrent_url: item.link })))

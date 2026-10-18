@@ -295,7 +295,7 @@ export async function hasAcceptableRelease (items, target, settings = getSeasona
  * @param {import('./types.js').NyaaItem[]} items
  * @param {import('./types.js').GrabTarget} target
  * @param {import('../types.js').SeasonalSettings} [settings]
- * @param {{ isSeenHash?: (h: string) => boolean, isClaimed?: (id: number, ep: number) => boolean, preferDelivery?: 'auto' | 'torrent' | 'usenet' }} [ledger]
+ * @param {{ isSeenHash?: (h: string) => boolean, isClaimed?: (id: number, ep: number) => boolean, preferDelivery?: 'auto' | 'torrent' | 'usenet', confirmListingZeros?: boolean, [key: string]: any }} [ledger]
  */
 export async function pickAcceptableRelease (items, target, settings = getSeasonalSettings(), ledger = {}) {
   const seederScrapes = []
@@ -581,6 +581,16 @@ async function pickRelease (items, target, settings, ledger, seederScrapes) {
   // Only an explicit zero counts. `null` means *unmeasured* (SeaDex ships no seeder
   // counts at all) and must stay eligible, and Usenet has no swarm; `aliveRank`
   // already draws both of those distinctions, so it is the single source of truth here.
+  //
+  // A listing's zero can lag a fresh upload, and unconfirmed it is no proof the release is
+  // dead. So when it would end the pick (`ledger.confirmListingZeros`: every accepted row is a
+  // listing zero), those rows are scraped once on their own tracker first, in one batch per
+  // host. A tracker count above 0 puts the row back; a 0 keeps it dead, now with a receipt in
+  // `pick.seederScrapes`; a tracker that does not answer leaves the listing's zero standing.
+  if (ledger.confirmListingZeros === true && accepted.length && accepted.every((c) => aliveRank(c) === 0)) {
+    seederScrapes.push(...await applyScrapedSeeders(accepted, preferredRes, sortEngine, ledger.scrapeSeeders,
+      (c) => c.seeders === 0))
+  }
   const dead = accepted.filter((c) => aliveRank(c) === 0)
   for (const c of dead) {
     skips.push({
@@ -1060,11 +1070,13 @@ export function poolNeedsSeederScrape (rows) {
  * @param {any[]} accepted
  * @param {string} preferredRes
  * @param {import('../types.js').SortEngineSettings} sortEngine
+ * @param {any} scrape
+ * @param {(c: any) => boolean} [measure] which rows to scrape: by default the unmeasured ones
  */
-async function applyScrapedSeeders (accepted, preferredRes, sortEngine, scrape) {
+async function applyScrapedSeeders (accepted, preferredRes, sortEngine, scrape, measure = (c) => c.seeders == null) {
   const receipts = []
   for (const source of ['nyaa', 'sukebei']) {
-    const rows = accepted.filter(c => c.kind !== 'nzb' && c.seeders == null &&
+    const rows = accepted.filter(c => c.kind !== 'nzb' && measure(c) &&
       (c.item?.host === 'sukebei' ? 'sukebei' : 'nyaa') === source)
     const hashes = rows.map(c => c.item?.infoHash).filter(Boolean)
     if (!hashes.length) continue

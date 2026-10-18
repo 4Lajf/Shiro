@@ -69,7 +69,7 @@ export const GROUP_LABEL = Object.freeze({
 /** A receipt this old no longer describes the swarm the probe saw. */
 export const FRESH_SEEDER_RECEIPT_MAX_AGE_MS = 24 * 60 * 60 * 1000
 
-const SEEDER_RECEIPT_VERSIONS = new Set(['seeder-scrape-v1', 'seeder-scrape-v2', 'seeder-scrape-v3'])
+const SEEDER_RECEIPT_VERSIONS = new Set(['seeder-scrape-v1', 'seeder-scrape-v2', 'seeder-scrape-v3', 'seeder-scrape-v4'])
 
 const WRONG_SERIES_EXACT = new Set([
   'wrong_sibling', 'wrong_named_arc', 'movie_for_tv_target', 'release_year_mismatch',
@@ -224,6 +224,10 @@ function receiptCoverage (receipts, probedAtMs, maxAgeMs) {
       }
     } else if (receipt.version === 'seeder-scrape-v3' && receipt.status === 'fetched') {
       for (const hash of asList(receipt.hashes)) covered.add(String(hash).toLowerCase())
+    } else if (receipt.version === 'seeder-scrape-v4' &&
+        asList(receipt.trackers).filter(tracker => tracker?.status === 'fetched').length >= 2) {
+      // A v4 zero needs two answering trackers; the report re-derives the counts from the raw bytes.
+      for (const hash of asList(receipt.hashes)) covered.add(String(hash).toLowerCase())
     }
   }
   return covered
@@ -293,12 +297,14 @@ function everyPoolRowAccounted (candidatePool, dead, skips) {
 }
 
 /**
- * A delivery attempt that proves its release unusable: a measured dead swarm, or a torrent
- * nyaa answered 404/410 for (`deleted_on_nyaa`, with its recorded `deleted` receipt).
+ * A delivery attempt that proves its release unusable: a measured dead swarm, a torrent
+ * nyaa answered 404/410 for (`deleted_on_nyaa`, with its recorded `deleted` receipt), or a
+ * private torrent announcing no public tracker (`private_tracker_only`, re-read by the report
+ * from the saved torrent).
  */
 function provenUnusableAttempt (attempt) {
   if (attempt?.decision !== 'rejected') return false
-  if (attempt.reason === 'dead_swarm') return true
+  if (attempt.reason === 'dead_swarm' || attempt.reason === 'private_tracker_only') return true
   return attempt.reason === 'deleted_on_nyaa' && attempt.nyaaExistence?.verdict === 'deleted'
 }
 
@@ -319,6 +325,8 @@ function provenUnusableAttempt (attempt) {
  * - A pool row the picker never evaluated (a RAW fallback-language row behind a dead
  *   English copy, a skipped Usenet row) is not known dead either; without the pool the
  *   claim is unproven.
+ * - A pool row whose listing counts a live swarm, whatever the matcher made of it, keeps
+ *   the entry reachable: the matcher may have missed this media under another name.
  *
  * This is the structural check the live gate already uses for tracker finality; the
  * independent report re-decodes the raw receipt bytes.
@@ -347,11 +355,16 @@ export function noSeedersFreshlyMeasuredDead (selection, probedAt, { maxAgeMs = 
   for (const attempt of attempts) {
     const hash = String(attempt?.selected?.infoHash || attempt?.result?.item?.infoHash || '').trim().toLowerCase()
     if (!hash) return false
-    if (attempt.reason === 'deleted_on_nyaa') deleted.add(hash)
+    // Deleted and private torrents are proven unusable by their own receipts, not by a tracker.
+    if (attempt.reason === 'deleted_on_nyaa' || attempt.reason === 'private_tracker_only') deleted.add(hash)
     else dead.add(hash)
   }
   if (!dead.size) return false
   if (!everyPoolRowAccounted(candidatePool, new Set([...dead, ...deleted]), skips)) return false
+  // A pool row whose own listing counts seeders is a live release the matcher refused. It may
+  // be another work, or this one under a name the matcher misses (`Gigantic Formula 01-26 -
+  // Central Anime`, 11 seeders): either way "nothing of this media is available" is unproven.
+  if (candidatePool.some(row => Number(row?.seeders) > 0)) return false
   const receipts = [
     ...asList(selection.pick?.seederScrapes),
     ...asList(delivery?.terminalPick?.seederScrapes),

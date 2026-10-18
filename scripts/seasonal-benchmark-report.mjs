@@ -173,7 +173,7 @@ const { default: parseTorrent } = await import('parse-torrent')
 // importing it rather than swapping in a lookalike ranker for certification.
 await import('./shiru-node-hooks.mjs')
 const { pickAcceptableRelease } = await import('../common/modules/seasonal/grab/pick.js')
-const { replaySeederScrapeReceipt, validateSeederScrapeReceipt, seederAvailability, OPENTRACKR_SCRAPE_VERSION } = await import('../common/modules/seasonal/grab/seederScrape.js')
+const { replaySeederScrapeReceipt, validateSeederScrapeReceipt, seederAvailability, privateTrackerOnly, OPENTRACKR_SCRAPE_VERSION, ANNOUNCE_SCRAPE_VERSION } = await import('../common/modules/seasonal/grab/seederScrape.js')
 const { validateBenchmarkSeederTrace } = await import('./benchmark-seeder-trace.mjs')
 const { parseReleaseTitle } = await import('../common/modules/anime/anitomyParse.js')
 const { DEFAULT_SEASONAL } = await import('../common/modules/seasonal/defaults.js')
@@ -242,10 +242,21 @@ const VERIFIED_DELIVERY_PROFILES = Object.freeze({
   // v11: v10's walk on transport v10, with trust read the app's way since verified-selection-v9: a row the tracker
   // does not mark trusted is admitted on its Anime Tosho NEW listing and trusted only once nyaa confirms the listing
   // exists and its files are safe; an Anime Tosho mirror (trust level 3) no longer counts as trust.
-  all_content_verified_selection_v11: { version: 'verified-selection-v9', maxAttempts: 7, seederScrapes: true, availabilityContinuation: true, oversizeFallback: true, nyaaExistence: true }
+  all_content_verified_selection_v11: { version: 'verified-selection-v9', maxAttempts: 7, seederScrapes: true, availabilityContinuation: true, oversizeFallback: true, nyaaExistence: true },
+  // v12 (verified-selection-v10): a verified torrent nobody counted carries a `seeder-scrape-v4` receipt (every
+  // public tracker it or the client announces to, bound to the raw torrent; >= 2 zeros and no seeder is a dead
+  // swarm); a private torrent with no public tracker is refused (`private_tracker_only`, re-read from the saved
+  // torrent); a `deleted_on_nyaa` refusal no longer spends one of the 7 inspections (at most 8 of them per walk);
+  // and a pool whose every accepted row is a listing zero is scraped once before the picker gives up
+  // (`confirmListingZeros`), so a revived row carries that picker receipt into delivery.
+  all_content_verified_selection_v12: { version: 'verified-selection-v10', maxAttempts: 7, seederScrapes: true, availabilityContinuation: true, oversizeFallback: true, nyaaExistence: true,
+    announceScrape: true, privateTracker: true, maxPreflightRefusals: 8, confirmListingZeros: true }
 })
 const profileNyaaExistence = profileVersion => VERIFIED_DELIVERY_PROFILES[profileVersion]?.nyaaExistence === true
 const profileOversizeFallback = profileVersion => VERIFIED_DELIVERY_PROFILES[profileVersion]?.oversizeFallback === true
+const profileConfirmsListingZeros = profileVersion => VERIFIED_DELIVERY_PROFILES[profileVersion]?.confirmListingZeros === true
+/** Tracker receipts bound to the raw torrent they were taken for (v3: one opentrackr exchange; v4: every announced public tracker). */
+const torrentBoundReceipt = receipt => receipt?.version === OPENTRACKR_SCRAPE_VERSION || receipt?.version === ANNOUNCE_SCRAPE_VERSION
 const supportedStrictProfile = value => value === STRICT_AUTOGRAB_PROFILE_VERSION || Object.hasOwn(VERIFIED_DELIVERY_PROFILES, value)
 const STRICT_AUTOGRAB_LEDGER = 'neutral'
 const STRICT_AUTOGRAB_REPLAY_VERSION = 'strict-autograb-replay-v8'
@@ -260,7 +271,8 @@ const SUPPORTED_STRICT_TRANSPORT_VERSIONS = new Set([
 const PROFILE_TRANSPORT_VERSIONS = Object.freeze({
   all_content_verified_selection_v9: V9_STRICT_AUTOGRAB_TRANSPORT_VERSION,
   all_content_verified_selection_v10: STRICT_AUTOGRAB_TRANSPORT_VERSION,
-  all_content_verified_selection_v11: STRICT_AUTOGRAB_TRANSPORT_VERSION
+  all_content_verified_selection_v11: STRICT_AUTOGRAB_TRANSPORT_VERSION,
+  all_content_verified_selection_v12: STRICT_AUTOGRAB_TRANSPORT_VERSION
 })
 const transportVersionForProfile = profileVersion =>
   PROFILE_TRANSPORT_VERSIONS[profileVersion] || LEGACY_STRICT_AUTOGRAB_TRANSPORT_VERSION
@@ -3334,7 +3346,7 @@ function stablePickerEvidence (value) {
  * to establish either isolation boundary is evidence we cannot certify, not permission to
  * fall back to stored picker output.
  */
-async function replayStrictPicker (candidatePool, target, selection, cacheEvidence, seederReceipts = null, deliveryAttemptedFamilies = null, validatedReplay = null, oversizeFallback = false, fallbackLanguageOversize = true) {
+async function replayStrictPicker (candidatePool, target, selection, cacheEvidence, seederReceipts = null, deliveryAttemptedFamilies = null, validatedReplay = null, oversizeFallback = false, fallbackLanguageOversize = true, confirmListingZeros = false) {
   if (!Array.isArray(candidatePool) || !isRecord(target) || (selection != null && !isRecord(selection)) ||
       !isRecord(cacheEvidence) || !isRecord(cacheEvidence.relationsArtifact) ||
       !isRecord(cacheEvidence.curatedSizeSnapshot)) {
@@ -3343,7 +3355,8 @@ async function replayStrictPicker (candidatePool, target, selection, cacheEviden
   const replayKey = jsonSha256([candidatePool, target, cacheEvidence, seederReceipts,
     deliveryAttemptedFamilies && Object.keys(deliveryAttemptedFamilies).length ? deliveryAttemptedFamilies : null,
     ...(oversizeFallback ? ['oversizeFallback'] : []),
-    ...(oversizeFallback && !fallbackLanguageOversize ? ['fallbackLanguageOversize:false'] : [])])
+    ...(oversizeFallback && !fallbackLanguageOversize ? ['fallbackLanguageOversize:false'] : []),
+    ...(confirmListingZeros ? ['confirmListingZeros'] : [])])
   // Only the already independently replayed first pick of this same row can be reused.
   // The full inputs, including tracker receipts and fallback-family state, must match.
   if (selection == null && replayKey && validatedReplay?.kind === 'ok' && validatedReplay.replayKey === replayKey && validatedReplay.result) {
@@ -3431,6 +3444,8 @@ async function replayStrictPicker (candidatePool, target, selection, cacheEviden
       // recorded under the strict size refusal and must replay under it.
       oversizeFallback: !!oversizeFallback,
       ...(fallbackLanguageOversize ? {} : { fallbackLanguageOversize: false }),
+      // Profiles from v12 re-measure an all-zero accepted pool before giving up; older ones never did.
+      ...(confirmListingZeros ? { confirmListingZeros: true } : {}),
       ...(deliveryAttemptedFamilies && Object.keys(deliveryAttemptedFamilies).length ? { deliveryAttemptedFamilies } : {}),
       ...(seederReceipts === null ? {} : { scrapeSeeders: async hashes => {
         try {
@@ -3524,7 +3539,7 @@ function replayInspectedCandidate (record, selected, pool) {
   return { item: listed, issues: sameJson(record.groupListing, listed.groupListing || []) ? [] : ['delivery_group_listing_mismatch'] }
 }
 
-async function replayDeliveryInspection (record, selected, target, replay, progressDir, seederScrapes = false, pickerItem = null) {
+async function replayDeliveryInspection (record, selected, target, replay, progressDir, seederScrapes = false, pickerItem = null, profile = null) {
   const issues = []
   if (!isRecord(record)) return { issues: ['delivery_inspection_missing'] }
   if (seederScrapes && selected.seeders == null && !record.seederScrape) return { issues: ['delivery_scrape_receipt_missing'] }
@@ -3532,10 +3547,15 @@ async function replayDeliveryInspection (record, selected, target, replay, progr
     const receipt = record.seederScrape
     const hash = String(selected.infoHash || '').toLowerCase()
     const reused = pickerItem?.seederScrape
-    const alternate = receipt.version === OPENTRACKR_SCRAPE_VERSION
+    const alternate = torrentBoundReceipt(receipt)
     const measured = await validateSeederScrapeReceipt(receipt, alternate ? [hash] : reused ? reused.hashes : [hash],
       { torrentPayload: alternate ? udpTorrentPayload(progressDir, record) : null })
-    if (!seederScrapes || selected.seeders != null || !measured.ok || !receipt.hashes.includes(hash) ||
+    // A listing zero the picker re-measured (v12 `confirmListingZeros`) is delivered on that
+    // exact picker receipt; any other listed count needs no tracker evidence at all.
+    const remeasuredZero = profile?.confirmListingZeros === true && Number(selected.seeders) === 0 && !!reused &&
+      !alternate && sameJson(receipt, reused)
+    if (!seederScrapes || (selected.seeders != null && !remeasuredZero) || !measured.ok || !receipt.hashes.includes(hash) ||
+        (receipt.version === ANNOUNCE_SCRAPE_VERSION && profile?.announceScrape !== true) ||
         (reused && !alternate && !sameJson(receipt, reused))) return { issues: ['delivery_scrape_receipt_invalid'] }
     if (alternate && reused && !['unmeasured', 'measurement_missing', 'scrape_failed'].includes(
       (await seederAvailability(pickerItem, reused)).status)) return { issues: ['delivery_alternate_without_unknown_primary'] }
@@ -3577,18 +3597,27 @@ async function replayDeliveryInspection (record, selected, target, replay, progr
   const reason = decision === 'accepted' ? 'verified_delivery' : decision === 'rejected'
     ? proof.torrentSafety?.verdict === 'rejected' ? 'unsafe_torrent' : 'contradicted_delivery'
     : proof.verdict === 'unavailable' ? 'delivery_unavailable' : 'delivery_unproven'
-  return { issues, decision, reason, delivery, proof, evidence, ordinaryDelivery, ordinaryProof }
+  return { issues, decision, reason, delivery, proof, evidence, ordinaryDelivery, ordinaryProof,
+    privateOnly: profile?.privateTracker === true && evidence.ok && evidence.privateTrackerOnly === true }
 }
 
 async function replayVerifiedDeliverySelection (selection, replay, target, cacheEvidence, progressDir, validatedInitialPicker = null, finalInspection = null) {
   const ledger = selection.deliverySelection
   const profile = VERIFIED_DELIVERY_PROFILES[selection.policy]
-  const attemptedFamilies = ['verified-selection-v4', 'verified-selection-v5', 'verified-selection-v6', 'verified-selection-v7', 'verified-selection-v8', 'verified-selection-v9'].includes(profile?.version) ? Object.create(null) : null
+  const attemptedFamilies = ['verified-selection-v4', 'verified-selection-v5', 'verified-selection-v6', 'verified-selection-v7', 'verified-selection-v8', 'verified-selection-v9', 'verified-selection-v10'].includes(profile?.version) ? Object.create(null) : null
   const existenceGate = profile?.nyaaExistence === true
   const oversizeFallback = profile?.oversizeFallback === true
   if (!exactObjectKeys(ledger, ['version', 'initialSelectedCandidateIndex', 'attempts', 'finalAttemptIndex', 'reason',
     ...(profile?.seederScrapes ? ['terminalPick'] : []), ...(profile?.availabilityContinuation ? ['continuationReason'] : [])]) ||
-      !profile || ledger.version !== profile.version || !Array.isArray(ledger.attempts) || ledger.attempts.length > profile.maxAttempts) return ['delivery_ledger_invalid']
+      !profile || ledger.version !== profile.version || !Array.isArray(ledger.attempts) ||
+      ledger.attempts.length > profile.maxAttempts + (profile.maxPreflightRefusals || 0)) return ['delivery_ledger_invalid']
+  // Mirrors the walk's budget: before v12 every attempt spent one of maxAttempts; from v12 a
+  // `deleted_on_nyaa` refusal (nothing fetched) spends one of maxPreflightRefusals instead.
+  let inspectedAttempts = 0
+  let preflightRefusals = 0
+  const attemptLimitReached = () => profile.maxPreflightRefusals
+    ? inspectedAttempts === profile.maxAttempts || preflightRefusals === profile.maxPreflightRefusals
+    : inspectedAttempts + preflightRefusals === profile.maxAttempts
   const pool = replay.cascade.candidatePool
   const deliveryHash = candidate => {
     if (candidate?.kind === 'nzb') return null
@@ -3606,7 +3635,7 @@ async function replayVerifiedDeliverySelection (selection, replay, target, cache
   // unmeasured or invalid), every later re-pick (in-loop and terminal) runs with the strict
   // size ceiling, so an oversized row can never displace a band that still has a survivor.
   // Derived from the replay's own re-pick and its own decision, not the ledger's claims.
-  const inBandUnusable = ['dead_swarm', 'contradicted_delivery', 'unsafe_torrent', 'deleted_on_nyaa']
+  const inBandUnusable = ['dead_swarm', 'contradicted_delivery', 'unsafe_torrent', 'deleted_on_nyaa', 'private_tracker_only']
   let holdSizeBand = false
   const repickOversize = () => oversizeFallback && !holdSizeBand
   // Mirrors fullPoolFallbackLanguage: attempt 0 is the full-pool pick. A later re-pick (in-loop
@@ -3624,14 +3653,14 @@ async function replayVerifiedDeliverySelection (selection, replay, target, cache
         !canonicalStrictAutograbPolicy().settings.autoGrabSize) return []
     undeliverableProbed = true
     const probe = await replayStrictPicker(undeliverable, target, null, cacheEvidence,
-      profile.seederScrapes ? [] : null, attemptedFamilies, null, false)
+      profile.seederScrapes ? [] : null, attemptedFamilies, null, false, true, !!profile.confirmListingZeros)
     if (probe.kind !== 'ok') return probe.issues
     if (probe.result?.ok && probe.result.item) holdSizeBand = true
     return []
   }
   if (ledger.attempts.length === 0 && selection.selected != null) {
     const initial = await replayStrictPicker(pool, target, null, cacheEvidence,
-      profile.seederScrapes ? replay.cascade.pick?.seederScrapes || [] : null, null, validatedInitialPicker, oversizeFallback)
+      profile.seederScrapes ? replay.cascade.pick?.seederScrapes || [] : null, null, validatedInitialPicker, oversizeFallback, true, !!profile.confirmListingZeros)
     if (initial.kind !== 'ok') return initial.issues
     return initial.result.ok && !deliveryHash(initial.result.item) && selection.ok === false && ledger.finalAttemptIndex === null &&
       ledger.reason === 'invalid_candidate_hash' && (!profile.availabilityContinuation || (ledger.continuationReason === null && ledger.terminalPick === null)) && selectedPoolCandidateMatches(initial.result.item, pool[ledger.initialSelectedCandidateIndex]) &&
@@ -3641,6 +3670,7 @@ async function replayVerifiedDeliverySelection (selection, replay, target, cache
   for (let index = 0; index < ledger.attempts.length; index++) {
     const attempt = ledger.attempts[index]
     if (!isRecord(attempt) || !Number.isInteger(attempt.selectedCandidateIndex)) return ['delivery_attempt_invalid']
+    if (attemptLimitReached()) return ['delivery_continued_after_attempt_limit']
     const original = pool[attempt.selectedCandidateIndex]
     const hash = deliveryHash(attempt.selected)
     if (!hash || excluded.has(hash) || !sameJson(attempt.selected?.strictCandidateInput, original) ||
@@ -3657,7 +3687,7 @@ async function replayVerifiedDeliverySelection (selection, replay, target, cache
     }
     const picker = await replayStrictPicker(remaining, target, null, cacheEvidence,
       profile.seederScrapes ? attempt.pick?.seederScrapes || [] : null, attemptedFamilies, index === 0 ? validatedInitialPicker : null, repickOversize(),
-      index === 0 || fullPoolFallbackLanguage)
+      index === 0 || fullPoolFallbackLanguage, !!profile.confirmListingZeros)
     if (picker.kind !== 'ok') return picker.issues
     const result = picker.result
     if (index === 0) fullPoolFallbackLanguage = !!(result.ok && result.item?.fallbackLanguage)
@@ -3682,7 +3712,11 @@ async function replayVerifiedDeliverySelection (selection, replay, target, cache
         if (attempt.decision !== gate.decision || attempt.reason !== gate.reason) return ['delivery_decision_mismatch']
         if (!sameJson(attempt.selectedFileVerification, {})) return ['delivery_existence_gate_inspected']
         excluded.add(hash)
-        if (gate.reason !== NYAA_EXISTENCE_UNCONFIRMED_REASON) continue
+        if (gate.reason !== NYAA_EXISTENCE_UNCONFIRMED_REASON) {
+          preflightRefusals++
+          continue
+        }
+        inspectedAttempts++
         if (index !== ledger.attempts.length - 1) return ['delivery_continued_after_unconfirmed_existence']
         if (fallback !== null) {
           // An earlier attempt verified its files with availability unknown: the walk stops
@@ -3708,13 +3742,18 @@ async function replayVerifiedDeliverySelection (selection, replay, target, cache
         return []
       }
     }
-    const inspection = await replayDeliveryInspection(attempt.selectedFileVerification, attempt.selected, target, replay, progressDir, !!profile.seederScrapes, result.item)
+    inspectedAttempts++
+    const inspection = await replayDeliveryInspection(attempt.selectedFileVerification, attempt.selected, target, replay, progressDir, !!profile.seederScrapes, result.item, profile)
     if (inspection.issues.length) return inspection.issues
-    if (profile.availabilityContinuation) {
+    if (inspection.privateOnly) {
+      // verified-selection-v10: refused on the raw torrent before its files or swarm count.
+      inspection.decision = 'rejected'
+      inspection.reason = 'private_tracker_only'
+    } else if (profile.availabilityContinuation) {
       const receipt = attempt.selectedFileVerification?.seederScrape || result.item?.seederScrape
       const availability = await seederAvailability(result.item, receipt,
         udpTorrentPayload(progressDir, attempt.selectedFileVerification),
-        { asOfMs: receipt?.version === OPENTRACKR_SCRAPE_VERSION ? Date.parse(receipt.finishedAt) : Date.now() })
+        { asOfMs: torrentBoundReceipt(receipt) ? Date.parse(receipt.finishedAt) : Date.now() })
       if (inspection.decision === 'accepted' && ['unmeasured', 'measurement_missing', 'scrape_failed'].includes(availability.status)) {
         if (fallback === null) { fallback = index; fallbackInspection = inspection }
         inspection.decision = 'unproven'
@@ -3729,7 +3768,7 @@ async function replayVerifiedDeliverySelection (selection, replay, target, cache
     }
     if (attempt.decision !== inspection.decision || attempt.reason !== inspection.reason) return ['delivery_decision_mismatch']
     if (!result.pick?.sizeFallback && !inBandUnusable.includes(inspection.reason)) holdSizeBand = true
-    if (attemptedFamilies && inspection.reason !== 'dead_swarm' && attempt.selectedFileVerification?.manifest &&
+    if (attemptedFamilies && inspection.reason !== 'dead_swarm' && inspection.reason !== 'private_tracker_only' && attempt.selectedFileVerification?.manifest &&
         ['ambiguous', 'contradicted'].includes(attempt.selectedFileVerification?.verification?.verdict)) {
       const family = deliveryAttemptFamily({ ...result.item, parsed: result.parsed })
       if (family) attemptedFamilies[family] = (attemptedFamilies[family] || 0) + 1
@@ -3747,7 +3786,7 @@ async function replayVerifiedDeliverySelection (selection, replay, target, cache
   const finalAttempt = finalIndex !== null ? ledger.attempts[finalIndex] : last
   if (finalAttempt && (!sameJson(selection.selected, finalAttempt.selected) || selection.selectedCandidateIndex !== finalAttempt.selectedCandidateIndex ||
       !sameJson(selection.pick, finalAttempt.pick) || !sameJson(selection.selectedFileVerification, finalAttempt.selectedFileVerification))) return ['delivery_final_receipt_mismatch']
-  if ((accepted !== null || ledger.attempts.length === profile.maxAttempts) && profile.seederScrapes && ledger.terminalPick !== null) return ['delivery_unexpected_terminal_pick']
+  if ((accepted !== null || attemptLimitReached()) && profile.seederScrapes && ledger.terminalPick !== null) return ['delivery_unexpected_terminal_pick']
   if (accepted !== null) {
     if (ledger.reason !== 'verified_delivery' || (profile.availabilityContinuation && ledger.continuationReason !== null)) return ['delivery_reason_mismatch']
     if (finalInspection) {
@@ -3766,7 +3805,7 @@ async function replayVerifiedDeliverySelection (selection, replay, target, cache
     }
     return []
   }
-  if (ledger.attempts.length === profile.maxAttempts) return finish('delivery_attempt_limit')
+  if (attemptLimitReached()) return finish('delivery_attempt_limit')
   const remaining = pool.filter(item => {
     const hash = deliveryHash(item)
     return hash && !excluded.has(hash)
@@ -3779,7 +3818,7 @@ async function replayVerifiedDeliverySelection (selection, replay, target, cache
   if (probeIssues.length) return probeIssues
   const next = await replayStrictPicker(remaining, target, null, cacheEvidence,
     profile.seederScrapes ? ledger.terminalPick?.seederScrapes || [] : null, attemptedFamilies, null, repickOversize(),
-    fullPoolFallbackLanguage)
+    fullPoolFallbackLanguage, !!profile.confirmListingZeros)
   if (next.kind !== 'ok') return next.issues
   if (profile.seederScrapes && !sameJson(next.result.pick ?? null, ledger.terminalPick)) return ['delivery_terminal_pick_mismatch']
   if (next.result.ok) return ['delivery_attempt_omitted']
@@ -4464,7 +4503,9 @@ async function pickerSelectionTraceMatches (selection) {
   if (!sameNullableNumber(head.seeders, selected.seeders)) {
     // The ranked candidate uses a tracker measurement while the selected input retains
     // the provider's original unknown count. Require the raw picker receipt to bind it.
-    if (selected.seeders != null || !Number.isFinite(head.seeders) || !Array.isArray(selection.pick.seederScrapes)) return false
+    // From v12 the same holds for a listing zero the picker re-measured (`confirmListingZeros`).
+    const remeasuredZero = Number(selected.seeders) === 0 && selected.seeders != null && profileConfirmsListingZeros(selection.policy)
+    if ((selected.seeders != null && !remeasuredZero) || !Number.isFinite(head.seeders) || !Array.isArray(selection.pick.seederScrapes)) return false
     let measured = null
     for (const receipt of selection.pick.seederScrapes) {
       const replay = await validateSeederScrapeReceipt(receipt, receipt?.hashes)
@@ -4563,7 +4604,7 @@ function normalizeTorrentManifest (parsed) {
 
 /** Read an exact saved torrent only for the alternate UDP receipt's announce binding. */
 function udpTorrentPayload (progressDir, record) {
-  if (record?.seederScrape?.version !== OPENTRACKR_SCRAPE_VERSION) return null
+  if (!torrentBoundReceipt(record?.seederScrape)) return null
   const stored = String(record.torrentEvidencePath || '').replace(/\\/g, '/')
   if (!stored || path.isAbsolute(stored) || stored.split('/').some(part => !part || part === '.' || part === '..')) return null
   const base = path.resolve(progressDir)
@@ -4599,7 +4640,8 @@ async function replayTorrentEvidence (progressDir, fileRecord) {
   } catch (_) {
     return { ok: false, issue: 'parse_failure' }
   }
-  return { ok: true }
+  // Re-read from the exact saved bytes: a private torrent announcing no public tracker (v12 walks refuse it).
+  return { ok: true, privateTrackerOnly: privateTrackerOnly(bytes) }
 }
 
 function metadataUrlKey (value) {
@@ -5414,12 +5456,12 @@ for (const entry of reportEntries) {
   const deliveryHealth = await sourceDeliveryHealth(sourceHealthReplay.sourceHealth, row.productionSelection,
     { torrentPayload: udpTorrentPayload(args.dir, row.productionSelection?.selectedFileVerification) })
   const degradedDelivery = !sourceHealthReplay.issues.length && !sourceFailureDeclared &&
-    ['all_content_verified_selection_v5', 'all_content_verified_selection_v6', 'all_content_verified_selection_v7', 'all_content_verified_selection_v8', 'all_content_verified_selection_v9', 'all_content_verified_selection_v10', 'all_content_verified_selection_v11'].includes(row.benchmarkPolicy?.profileVersion) &&
+    ['all_content_verified_selection_v5', 'all_content_verified_selection_v6', 'all_content_verified_selection_v7', 'all_content_verified_selection_v8', 'all_content_verified_selection_v9', 'all_content_verified_selection_v10', 'all_content_verified_selection_v11', 'all_content_verified_selection_v12'].includes(row.benchmarkPolicy?.profileVersion) &&
     deliveryHealth.verdict === 'optional_source_degraded' && sameJson(row.productionSelection?.sourceDeliveryHealth, deliveryHealth)
   // v5 inspects available candidates even when discovery is incomplete. Unsuccessful
   // attempts remain deferred, but must pass the same independent replay as a delivery.
   const deferredDelivery = !sourceHealthReplay.issues.length && sourceFailureDeclared &&
-    sourceHealthReplay.verdict === 'unproven' && ['all_content_verified_selection_v5', 'all_content_verified_selection_v6', 'all_content_verified_selection_v7', 'all_content_verified_selection_v8', 'all_content_verified_selection_v9', 'all_content_verified_selection_v10', 'all_content_verified_selection_v11'].includes(row.benchmarkPolicy?.profileVersion) &&
+    sourceHealthReplay.verdict === 'unproven' && ['all_content_verified_selection_v5', 'all_content_verified_selection_v6', 'all_content_verified_selection_v7', 'all_content_verified_selection_v8', 'all_content_verified_selection_v9', 'all_content_verified_selection_v10', 'all_content_verified_selection_v11', 'all_content_verified_selection_v12'].includes(row.benchmarkPolicy?.profileVersion) &&
     row.productionSelection?.ok === false && isRecord(row.productionSelection?.deliverySelection) &&
     deliveryHealth.verdict === 'unproven' && sameJson(row.productionSelection.sourceDeliveryHealth, deliveryHealth)
   // Deletion safety (v9): nyaa could not confirm the chosen torrent, so production delivered
@@ -5638,7 +5680,7 @@ for (const entry of reportEntries) {
   const pickerReplay = await replayStrictPicker(pool, effectiveTarget, initialSelection, {
     relationsArtifact: strictRelationsArtifact.artifact,
     curatedSizeSnapshot: row.strictReplay.runtimeCache.curatedSize.snapshot
-  }, initialSeederReceipts, null, null, profileOversizeFallback(selection.policy))
+  }, initialSeederReceipts, null, null, profileOversizeFallback(selection.policy), true, profileConfirmsListingZeros(selection.policy))
   if (pickerReplay.kind !== 'ok') {
     const ids = pickerReplay.kind === 'unproven'
       ? summary.integrity.strictPickerReplayUnprovenIds
@@ -5697,13 +5739,16 @@ for (const entry of reportEntries) {
   let selectedSeeders = selected.seeders == null ? null : Number(selected.seeders)
   const fileRecord = selection.selectedFileVerification
   let trackerMeasured = false
-  if (selectedSeeders == null && VERIFIED_DELIVERY_PROFILES[selection.policy]?.seederScrapes && fileRecord?.seederScrape) {
+  // From v12 a listing zero the picker re-measured live is delivered on that receipt: only a
+  // count above zero from it stands in for the listing's zero.
+  const remeasuredZero = selectedSeeders === 0 && profileConfirmsListingZeros(selection.policy)
+  if ((selectedSeeders == null || remeasuredZero) && VERIFIED_DELIVERY_PROFILES[selection.policy]?.seederScrapes && fileRecord?.seederScrape) {
     const receipt = fileRecord.seederScrape
     const measurement = await validateSeederScrapeReceipt(receipt, receipt.hashes,
       { torrentPayload: udpTorrentPayload(args.dir, fileRecord) })
     const hash = String(selected.infoHash || '').toLowerCase()
     if (measurement.ok && measurement.counts.has(hash) &&
-        (receipt.version !== OPENTRACKR_SCRAPE_VERSION || measurement.counts.get(hash) > 0)) {
+        ((!torrentBoundReceipt(receipt) && !remeasuredZero) || measurement.counts.get(hash) > 0)) {
       selectedSeeders = measurement.counts.get(hash)
       trackerMeasured = true
     }

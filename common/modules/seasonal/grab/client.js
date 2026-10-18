@@ -293,7 +293,10 @@ async function processTargetBody (target, settings, opts, stats) {
   const cascadeOpts = {
     ledger: {
       isSeenHash: (h) => (opts.manual ? false : seenSet.has(h)),
-      isClaimed: () => (opts.manual ? false : !!flags?.claimedEpisode)
+      isClaimed: () => (opts.manual ? false : !!flags?.claimedEpisode),
+      // A pool whose every accepted row shows 0 seeders on its listing is scraped once
+      // before the pick gives up (pick.js): a fresh upload's listing can lag its swarm.
+      confirmListingZeros: true
     },
     debug: !!opts.debug,
     // Automatic polls: one API request at a time. Manual grab keeps parallel fan-out.
@@ -395,7 +398,8 @@ async function processTargetBody (target, settings, opts, stats) {
         ...cascadeOpts,
         ledger: {
           isSeenHash: (h) => (opts.manual ? false : seenSet.has(h)),
-          isClaimed: () => false
+          isClaimed: () => false,
+          confirmListingZeros: true
         },
         debug: false
       })
@@ -505,7 +509,8 @@ async function processTargetBody (target, settings, opts, stats) {
   const confirmExists = opts.confirmNyaaExists || createNyaaExistenceChecker({ request: url => SEASONAL.nyaaExists(url) })
   const deliveryLedger = {
     isSeenHash: (/** @type {string} */ h) => opts.manual ? false : seenSet.has(h),
-    isClaimed: () => false
+    isClaimed: () => false,
+    confirmListingZeros: true
   }
   // The whole pool the pick ranked: NZB rows are never attempted by the verified walk, but an
   // in-band one keeps the oversized tier shut (bandSurvivesOutsideWalk).
@@ -570,7 +575,7 @@ async function processTargetBody (target, settings, opts, stats) {
       ledger: deliveryLedger,
       confirmExists,
       inspectCandidate: async (item, pick) => {
-        let hydrated = item.seeders == null ? await hydrateSeeders(item) : item
+        let hydrated = await hydrateSeeders(item)
         if (hydrated.seeders != null && aliveRank(hydrated) === 0) {
           return { fetchReason: 'no_seeders', verification: { verdict: 'unavailable' }, seederScrape: hydrated.seederScrape }
         }

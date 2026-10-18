@@ -103,7 +103,8 @@ export async function sourceDeliveryHealth (sourceHealth, selection, { torrentPa
     new Set(indexes).size === indexes.length && indexes.every(index => Number.isInteger(index) && index >= 0 && index < file.manifest.files.length)
   let measured = finality?.verdict === 'verified_measured_seeders' && finality.reason === 'source_measured_live_seeders' &&
     Number.isFinite(finality.seeders) && finality.seeders > 0 && selection?.selected?.seeders != null && Number(selection.selected.seeders) === finality.seeders
-  if (!measured && selection?.selected?.seeders == null && finality?.verdict === 'verified_tracker_seeders' &&
+  // A tracker count stands in for an unmeasured listing, or for a listing zero the picker re-measured live.
+  if (!measured && (selection?.selected?.seeders == null || Number(selection.selected.seeders) === 0) && finality?.verdict === 'verified_tracker_seeders' &&
       finality.reason === 'tracker_measured_live_seeders' && file?.seederScrape?.hashes?.includes(hash)) {
     const scrape = await validateSeederScrapeReceipt(file.seederScrape, file.seederScrape.hashes, { torrentPayload })
     measured = scrape.ok && scrape.counts.get(hash) > 0 && scrape.counts.get(hash) === finality.seeders
