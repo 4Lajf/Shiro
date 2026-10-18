@@ -496,7 +496,7 @@ function editDistanceUpTo2 (a, b) {
  * How a line's leading words spell a name's words: each run of one to three words the same letters (`Go Go` for `GoGo`), or
  * the same romanized (`romanizedFold`; numbers and Roman numerals as written), and at most one run of one or two words a
  * respelling of the name's (`Fundo`/`Funnu`, `Russia`/`Rossiya`, `Pretty Cure`/`Precure`): five letters or more each, opening
- * alike, two edits apart romanized, of words of three letters or more, none shared at its ends, none a number, an installment
+ * alike, two edits apart romanized (one where as long: `Revelation` is no `Revolution`), of words of three letters or more, none shared at its ends, none a number, an installment
  * or format word, in a tag or a word the target's titles spell as written, the name's other words no shorter. Returns how many
  * of the line's words the name covers and whether it was spelled other than as written, or null.
  * @param {Array<{word: string}>} line
@@ -519,7 +519,8 @@ function spellingAlignment (line, name, spelled = new Set()) {
         const folded = !same && x === y && digits(ours) === digits(theirs) && !ours.concat(theirs).some((word) => ROMAN_WORD.test(word))
         const edit = !same && !folded && !edited && a <= 2 && b <= 2 && !fixed(ours) && !fixed(theirs) && !line.slice(i, i + a).some((w) => w.tagged) &&
           !ours.some((word) => spelled.has(word)) &&
-          ours.join('').length >= 5 && theirs.join('').length >= 5 && ours.concat(theirs).every((word) => word.length >= 3) && ours[0] !== theirs[0] && ours.at(-1) !== theirs.at(-1) && x[0] === y[0] && editDistanceUpTo2(x, y) <= 2 &&
+          ours.join('').length >= 5 && theirs.join('').length >= 5 && ours.concat(theirs).every((word) => word.length >= 3) && ours[0] !== theirs[0] && ours.at(-1) !== theirs.at(-1) && x[0] === y[0] &&
+          editDistanceUpTo2(x, y) <= (x.length === y.length ? 1 : 2) &&
           name.filter((_, k) => k < j || k >= j + b).join('').length >= theirs.join('').length
         if (same || folded || edit) steps.push({ a, b, same, edit })
       }
@@ -590,6 +591,8 @@ function respelledOwnTitle (title, target) {
   if (!own?.as || (!own.at.respelled && !own.headed)) return title
   const rival = best(names.related)
   if (rival && rival.at.length >= own.at.length) return title
+  // Nor a name closing on a bare number (`Teekyuu 9`, of `Teekyu 9`): the number may be the line's episode.
+  if (/^\d+$/.test(line[own.at.length - 1].word)) return title
   const end = lead.length + line[own.at.length - 1].end
   // In the line's own word separator (`Yes.Pretty.Cure.5.Go.Go!.36`, `Prisma_Ilya_-_10`).
   const spelled = title.slice(lead.length + line[0].start, end)
