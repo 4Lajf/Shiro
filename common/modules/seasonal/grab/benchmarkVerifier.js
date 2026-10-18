@@ -3177,10 +3177,13 @@ export function verifyBenchmarkCandidate (candidate, target, opts = {}) {
     }
   }
   const published = releasePublishedAt(candidate, opts)
+  // The rows of the search listing the line's own group posted (`groupListing`), and the line they were read for.
+  const listing = opts.groupListing ?? candidate?.groupListing
+  const groupLine = opts.groupLine || title
   const calendarConflict = releaseCalendarConflict(published, target)
   if (calendarConflict) conflicts.push(calendarConflict)
   if (!pack && !opts.multiVideo && sequelWeekOwner(target, episode, published, title, Number.isFinite(statedSeason) ? statedSeason : null,
-    opts.groupListing ?? candidate?.groupListing, opts.groupLine)) uncertainties.push('unproven_sequel_week')
+    listing, groupLine)) uncertainties.push('unproven_sequel_week')
   if (!seasonSpan && (punctuationSeasonMismatch(releaseIdentityHeadline(title), allTargetTitles(target)) ||
       relatedPunctuationInstallment(identityHeadline, target))) {
     conflicts.push('wrong_punctuation_season')
@@ -3359,7 +3362,7 @@ export function verifyBenchmarkCandidate (candidate, target, opts = {}) {
       publishedAt: published,
       weekly: !pack && !opts.multiVideo ? title : null,
       // The numbers the line's own group states under the name it states the number with (`ownRunNumbers`).
-      run: !pack && !opts.multiVideo && statedNumber != null ? ownRunNumbers(opts.groupLine || title, statedNumber, opts.groupListing ?? candidate?.groupListing) : [],
+      run: !pack && !opts.multiVideo && statedNumber != null ? ownRunNumbers(groupLine, statedNumber, listing) : [],
       // The name is one of the target's own titles, not only a main name derived from one.
       literal: !targetAliases(target).some((alias) => alias.derived && (alias.title === evidence.alias || alias.body === evidence.alias)),
       native: !HAS_CJK.test(evidence.alias) ? ownNativeNamed(title, target) : null,
@@ -3505,7 +3508,7 @@ export function verifyBenchmarkCandidate (candidate, target, opts = {}) {
     const absoluteOffset = Number(target?.absoluteEpisode) - wanted
     // AniList's chain count numbered on to the key by a group whose own run counts so (`groupCountsOnChain`): the key's.
     const groupChain = !packKeys && !Number.isFinite(statedSeason) && Number(target?.chainEpisodes) > 0 &&
-      episode - Number(target.chainEpisodes) === wanted && groupCountsOnChain(opts.groupLine || title, episode, target, opts.groupListing ?? candidate?.groupListing) &&
+      episode - Number(target.chainEpisodes) === wanted && groupCountsOnChain(groupLine, episode, target, listing) &&
       !chainCountDoubt(target, episode, published, title, true)
     const readingsDiffer = !packKeys && !groupChain && !Number.isFinite(statedSeason) && own > 0 && episode > own && absoluteOffset > 0 && !seasonContinuous &&
       (prior == null ? episode !== Number(target?.absoluteEpisode) : prior !== absoluteOffset && [episode - prior, episode - absoluteOffset].includes(wanted))
@@ -3539,7 +3542,7 @@ export function verifyBenchmarkCandidate (candidate, target, opts = {}) {
     // A single release stating TVDB's number for a prologue-counting entry's key must say which count it numbers by
     // (`prologueNumberSettled`); a pack file is read by its folder's convention.
     const prologueOpen = !packKeys && prologueNumbered(target) && episode === wanted - 1 && episode === Number(target?.mappedEpisode) &&
-      !prologueNumberSettled(title, target, published, episode, opts.groupListing ?? candidate?.groupListing, opts.groupLine)
+      !prologueNumberSettled(title, target, published, episode, listing, groupLine)
     // An extra numbered on from its series (`Show - 13 - OVA` after a 12-episode series), its own
     // format word stated: the number counts the series' episodes first.
     const format = String(target?.format || '').toUpperCase()
@@ -3602,9 +3605,8 @@ export function verifyBenchmarkCandidate (candidate, target, opts = {}) {
       // what came after it (a film's halves posted as `- 13` and `- 14`). Settled as TVDB's number is (`prologueNumberSettled`),
       // save by a `00` of the group's.
       const lastByAniList = !packKeys && episode === wanted && episode === own && prologueNumbered(target) && (() => {
-        const listing = opts.groupListing ?? candidate?.groupListing
-        return ownRunNumbers(opts.groupLine || title, episode, listing).some((n) => n > own) &&
-          !(prologueNumberSettled(title, target, published, episode, listing, opts.groupLine) && !groupNumbersFromZero(opts.groupLine || title, episode, listing))
+        return ownRunNumbers(groupLine, episode, listing).some((n) => n > own) &&
+          !(prologueNumberSettled(title, target, published, episode, listing, groupLine) && !groupNumbersFromZero(groupLine, episode, listing))
       })()
       if (ownKey && episode === own && finalMarker(title, episode)) {
         conflicts.push('wrong_episode')
