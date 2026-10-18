@@ -21,7 +21,7 @@ import {
   stripSeasonWords,
   unownedNamedArc
 } from './titleNormalize.js'
-import { AIRDATE_MARGIN_MS, allowedSearchEpisodes, chainReadsOtherKey, prequelContinuousPackMapping, prologueFirstKey } from './episodeMapping.js'
+import { AIRDATE_MARGIN_MS, allowedSearchEpisodes, serialFormat, chainReadsOtherKey, prequelContinuousPackMapping, prologueFirstKey } from './episodeMapping.js'
 import { canonicalTitle, claimKeys, closingSymbol, competingOwners, discSourced, sharedNameIndex, explicitTitleYears, latinProjection, mainTitle, nameSeasonOneCountsOn, titleOpenings, titleOpeningCuts, ownTitleSeasonOne, nativeKey, ownershipKey, ownershipReadings, premieredAfter, premiereStamp, premiereWindow, publishedWhileAiring, releaseTitlePrefix, sameYearOpening, statesOwnSeason, weeklyAiringDoubt, workOwnershipKeys, yearNamesOwnLine } from './aliasOwnership.js'
 import { isVideoFilePath as isPlayableFilePath } from '../../anime/videoFiles.js'
 import { broadcastOrderEpisode, episodesFromFileName } from '../../anime/episodeFromName.js'
@@ -525,11 +525,11 @@ function targetAliases (target) {
  */
 function prequelSeasonNames (target, line) {
   const season = Number(target?.seasonHint)
-  if (!(season > 1) || targetIsExtra(target) || !['TV', 'TV_SHORT', 'ONA'].includes(String(target?.format || '').toUpperCase())) return []
+  if (!(season > 1) || targetIsExtra(target) || !serialFormat(target)) return []
   const claimed = new Set((target.relatedTitles || []).flatMap((relation) => relation?.titles || []).map(canonicalTitle)
     .filter((c) => c.season === season).map((c) => c.base))
   return (target.relatedTitles || []).filter((relation) => relation?.relationType === 'PREQUEL' &&
-    ['TV', 'TV_SHORT', 'ONA'].includes(String(relation.format || '').toUpperCase()))
+    serialFormat(relation))
     .flatMap((relation) => relation.titles || []).filter((title) => latinProjection(title) == null)
     .filter((title) => { const c = canonicalTitle(title); return c.season == null && c.part == null && !claimed.has(c.base) })
     // A name its year sets apart (`Show (2020)`) names that version only beside the year.
@@ -550,7 +550,7 @@ const catalogAliases = (target) => targetAliases(target).filter((alias) => !alia
 const ownMainTitleCache = new WeakMap()
 function ownMainTitles (target) {
   // A film's or a one-episode extra's subtitle is its name (`Project Itoh: Harmony`): the head is a franchise's.
-  if (!target || typeof target !== 'object' || !['TV', 'TV_SHORT', 'ONA'].includes(String(target.format || '').toUpperCase()) ||
+  if (!target || typeof target !== 'object' || !serialFormat(target) ||
       !(Number(target.episodes) > 1 || target.episodes == null)) return []
   let names = ownMainTitleCache.get(target)
   if (names) return names
@@ -1564,7 +1564,7 @@ function benchmarkSeasonHint (target) {
 /** The season this entry is: its frozen season, or 1 for a series with no serial prequel. */
 function targetInstallment (target) {
   return benchmarkSeasonHint(target) ?? (targetIsExtra(target) || (target?.relatedTitles || []).some((relation) =>
-    relation?.relationType === 'PREQUEL' && ['TV', 'TV_SHORT', 'ONA'].includes(String(relation.format).toUpperCase())) ? null : 1)
+    relation?.relationType === 'PREQUEL' && serialFormat(relation)) ? null : 1)
 }
 
 /**
@@ -1699,7 +1699,7 @@ function unqualifiedHeadClaim (target, claim, { years, statedNumber, marks, alia
     spellsWholeExtraName(headline, alias)) return false
   const mark = CLOSING_SYMBOL_MARK.exec(String(alias).trim())?.[1]
   if (mark && !String(headline).includes(mark) && (target?.relatedTitles || []).some((relation) =>
-    ['PARENT', 'PREQUEL'].includes(relation?.relationType) && ['TV', 'TV_SHORT', 'ONA'].includes(String(relation.format).toUpperCase()) &&
+    ['PARENT', 'PREQUEL'].includes(relation?.relationType) && serialFormat(relation) &&
     (relation.titles || []).some((title) => {
       const head = String(title).split(/\s*[:：]\s+|\s+[-–—]\s+/)[0]
       return head !== String(title) && canonicalAlias(head).base === claim.base
@@ -1740,7 +1740,7 @@ function unqualifiedHeadClaim (target, claim, { years, statedNumber, marks, alia
   if (targetIsExtra(target) || !(benchmarkSeasonHint(target) > 1 || targetPart(target) > 1)) return false
   const prequels = (target?.relatedTitles || []).filter((relation) => relation?.relationType === 'PREQUEL')
   // A one-episode ONA between two seasons is an extra, not the earlier season.
-  const serialPrequels = prequels.filter((relation) => ['TV', 'TV_SHORT', 'ONA'].includes(String(relation.format).toUpperCase()) &&
+  const serialPrequels = prequels.filter((relation) => serialFormat(relation) &&
     Number(relation.episodes) !== 1)
   // Only a head of the target's own name is in question: one the target's other names run on
   // from with a subtitle or a later installment (`Show` beside `Show 2nd Season`). A line spelling
@@ -1811,10 +1811,9 @@ function remakeSeasonOpen (target, claim, statedSeason, years) {
   const ownYear = Number(target?.year)
   if (ownYear > 0 && years.includes(ownYear)) return false
   const related = target?.relatedTitles || []
-  const serial = (relation) => ['TV', 'TV_SHORT', 'ONA'].includes(String(relation?.format || '').toUpperCase())
   // A serial prequel makes the stated season the franchise's own count, read by the season gates.
-  if (related.some((relation) => relation?.relationType === 'PREQUEL' && serial(relation))) return false
-  return related.some((relation) => !['PREQUEL', 'SEQUEL', 'PARENT'].includes(relation?.relationType) && serial(relation) &&
+  if (related.some((relation) => relation?.relationType === 'PREQUEL' && serialFormat(relation))) return false
+  return related.some((relation) => !['PREQUEL', 'SEQUEL', 'PARENT'].includes(relation?.relationType) && serialFormat(relation) &&
     Number(relation.episodes) !== 1 && (relation.titles || []).some((title) => canonicalAlias(title).base === claim.base))
 }
 
@@ -1889,7 +1888,7 @@ function extraNamedByFranchiseHead (target, { statedNumber, formatted, mark, ali
   if (!aliasFormatted && !dropsMark && !droppedForeignLetters(alias, headline)) return false
   const heads = bases.filter((base) => base && base.length >= 3)
   return heads.length > 0 && (target?.relatedTitles || []).some((relation) =>
-    ['TV', 'TV_SHORT', 'ONA'].includes(String(relation?.format).toUpperCase()) && Number(relation.episodes) !== 1 &&
+    serialFormat(relation) && Number(relation.episodes) !== 1 &&
     (relation.titles || []).some((title) => {
       const base = canonicalAlias(title).base
       return heads.some((head) => base.startsWith(head))
@@ -2113,7 +2112,7 @@ function numberedNameReadsAsEpisode (target, alias, line) {
   if (format === 'MOVIE' && [target?.title, target?.english].some((title) => foldAlnum(title).startsWith(named)) &&
     films.some((relation) => (relation.titles || []).some((title) => foldAlnum(title).startsWith(foldAlnum(m[1])) && !foldAlnum(title).startsWith(named)))) return false
   return (target?.relatedTitles || []).some((relation) =>
-    ['TV', 'TV_SHORT', 'ONA'].includes(String(relation?.format).toUpperCase()) && Number(relation.episodes) !== 1 &&
+    serialFormat(relation) && Number(relation.episodes) !== 1 &&
     !(Number(relation.episodes) > 0 && count > Number(relation.episodes)) &&
     (relation.titles || []).some((title) => canonicalTitle(title).base.startsWith(head)))
 }
@@ -2130,7 +2129,7 @@ function numberedNameReadsAsEpisode (target, alias, line) {
  */
 function formatWordNamesSibling (line, target, named) {
   const format = String(target?.format || '').toUpperCase()
-  if (!['TV', 'TV_SHORT', 'ONA'].includes(format) || targetIsExtra(target) || !named.base || !OWN_KIND_MARKER[format] || !namesOwnKind(line, target)) return false
+  if (!serialFormat(target) || targetIsExtra(target) || !named.base || !OWN_KIND_MARKER[format] || !namesOwnKind(line, target)) return false
   if (allTargetTitles(target).some((title) => OWN_KIND_MARKER[format].test(title))) return false
   return (target?.relatedTitles || []).some((relation) => String(relation?.format || '').toUpperCase() === format &&
     (relation.titles || []).some((title) => canonicalTitle(title).base.startsWith(named.base)))
@@ -2270,7 +2269,7 @@ function bonusEpisodeSlot (target, line, statedSeason, number) {
   if (!stated.base) return false
   if (Number(statedSeason) > 1 || Number(stated.season) > 1 || Number(stated.part) > 1) return true
   const prequels = (target?.relatedTitles || []).filter((relation) => relation?.relationType === 'PREQUEL' &&
-    ['TV', 'TV_SHORT', 'ONA'].includes(String(relation.format).toUpperCase()))
+    serialFormat(relation))
   return prequels.length > 0 && !prequels.some((relation) => (relation.titles || []).some((title) => canonicalAlias(title).base === stated.base))
 }
 
@@ -2422,8 +2421,6 @@ function ownNumberingEnd (target) {
  * twelve) are this entry's extras, not another version.
  */
 const packExcess = (end) => Math.max(3, Math.ceil(end / 2))
-
-const serialFormat = (relation) => ['TV', 'TV_SHORT', 'ONA'].includes(String(relation?.format || '').toUpperCase())
 
 /**
  * The prequels' episode total a later season numbers on from, where the target's evidence holds
@@ -2899,7 +2896,7 @@ function sceneNumberingReading (line, episode, target, published) {
     Number(scene.episode) < episode && episode === Number(target?.episodes))
   if (lastShort && episode === Number(target?.nextEpisode)) {
     const sequel = (target?.relatedTitles || []).find((relation) => relation?.relationType === 'SEQUEL' &&
-      ['TV', 'TV_SHORT', 'ONA'].includes(String(relation.format || '').toUpperCase()))
+      serialFormat(relation))
     const year = Number(sequel?.year)
     if (sequel && (!(year > 0) || published == null || new Date(published).getUTCFullYear() >= year)) return { sceneSyntax: false, matches: true, unproven: true }
   }
@@ -3345,7 +3342,7 @@ export function verifyBenchmarkCandidate (candidate, target, opts = {}) {
       // parent work.
       headPresumed: !bound && (targetIsExtra(target) || (![target?.title, target?.english, target?.displayTitle, target?.rawSearchTitles?.[0]]
         .includes(evidence.alias) && (target?.relatedTitles || []).some((relation) => relation?.relationType === 'PREQUEL' &&
-        ['TV', 'TV_SHORT', 'ONA'].includes(String(relation.format).toUpperCase())))),
+        serialFormat(relation)))),
       // A film's or one-episode entry's number other than 1 is an installment index; a
       // series answering to the same name numbers continuously past its own count.
       installmentIndex: Number.isFinite(statedNumber) && statedNumber !== Number(target?.nextEpisode) &&
@@ -3475,7 +3472,7 @@ export function verifyBenchmarkCandidate (candidate, target, opts = {}) {
   } else if (episode != null) {
     const own = Number(target?.episodes)
     const sequel = (target?.relatedTitles || []).find((relation) => relation?.relationType === 'SEQUEL' &&
-      ['TV', 'TV_SHORT', 'ONA'].includes(String(relation.format).toUpperCase()) && Number(relation.episodes) > 0)
+      serialFormat(relation) && Number(relation.episodes) > 0)
     // With a stated season, a number past this part's own count continues into its sequel
     // part (`S2 - 21` after a 13-episode part), whatever an absolute mapping says. Not when it
     // is this part's own season-continuous number: `S3 - 13` is Part 2's first episode after
@@ -3548,7 +3545,7 @@ export function verifyBenchmarkCandidate (candidate, target, opts = {}) {
     const format = String(target?.format || '').toUpperCase()
     const parentContinuous = targetIsExtra(target) && OWN_FORMAT_WORD[format]?.test(title.replace(/_/g, ' ')) &&
       (target?.relatedTitles || []).some((relation) => ['PREQUEL', 'PARENT'].includes(relation?.relationType) &&
-        ['TV', 'TV_SHORT', 'ONA'].includes(String(relation.format).toUpperCase()) && Number(relation.episodes) + Number(target?.nextEpisode) === episode)
+        serialFormat(relation) && Number(relation.episodes) + Number(target?.nextEpisode) === episode)
     if (parentContinuous && !allowed.has(episode)) {
       uncertainties.push('unproven_season_continuous_number')
     } else if (scene?.sceneSyntax) {
@@ -4675,7 +4672,7 @@ export function verifyBenchmarkTorrentManifest (candidate, target, manifest, opt
     // A pack numbering seasons counts the target's serial prequels before it: its `Season 1/` is never a sequel's.
     const ownSeasonFolder = packSeasons.size > 1 && String(folderSeason(file.path)) === String(benchmarkSeasonHint(target)) &&
       !(benchmarkSeasonHint(target) === 1 && (target?.relatedTitles || []).some((relation) => relation?.relationType === 'PREQUEL' &&
-        ['TV', 'TV_SHORT', 'ONA'].includes(String(relation.format).toUpperCase())))
+        serialFormat(relation)))
     let verification = video
       ? verifyManifestFilePath(file.path, target, manifestInfoHash, { ...verificationOptions, ...(packOffsets ? { packOffsets } : {}), packLast, packWhole, ownSeasonFolder })
       : null

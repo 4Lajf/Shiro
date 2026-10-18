@@ -136,13 +136,12 @@ export function resolveSeasonHint (media, mappings, episode) {
     return seasonHintFromTrailingDigit(media)
   }
   const edges = media?.relations?.edges || []
-  const serial = (node) => ['TV', 'TV_SHORT', 'ONA'].includes(String(node?.format || '').toUpperCase())
   const heads = new Set([romaji, english].map(foldAlnum).filter(Boolean))
   // ani.zip's season is TVDB's split of the franchise, not AniList's. A direct serial sequel
   // of the same name that AniList titles as a season at or below that number contradicts it:
   // a 175-episode first run that TVDB cuts into seasons 1-4 is not "Season 2" when its
   // sequel is the entry called `<Name> Season 2`.
-  const mapContradicted = fromMap > 1 && edges.some((edge) => edge?.relationType === 'SEQUEL' && serial(edge.node) &&
+  const mapContradicted = fromMap > 1 && edges.some((edge) => edge?.relationType === 'SEQUEL' && serialFormat(edge.node) &&
     [edge.node?.title?.romaji, edge.node?.title?.english, ...(edge.node?.synonyms || [])].some((title) => {
       const season = declaredSeasonFromMediaTitle(title || '') || stripSeasonWords(title || '').season
       return season > 0 && season <= fromMap && heads.has(foldAlnum(stripSeasonWords(title).body))
@@ -157,7 +156,7 @@ export function resolveSeasonHint (media, mappings, episode) {
       edges.some((edge) => ['PREQUEL', 'PARENT'].includes(edge?.relationType) &&
         !['OVA', 'SPECIAL', 'MUSIC'].includes(String(edge?.node?.format || '').toUpperCase())) ||
       partSplitFromTitles([romaji, english]) > 1) return null
-  const numberedSequel = edges.some((edge) => edge?.relationType === 'SEQUEL' && serial(edge.node) &&
+  const numberedSequel = edges.some((edge) => edge?.relationType === 'SEQUEL' && serialFormat(edge.node) &&
     [edge.node?.title?.romaji, edge.node?.title?.english].some((title) =>
       (declaredSeasonFromMediaTitle(title || '') || stripSeasonWords(title || '').season) === 2 &&
       heads.has(foldAlnum(stripSeasonWords(title).body))
@@ -172,7 +171,7 @@ export function resolveSeasonHint (media, mappings, episode) {
   const hasSource = edges.some((edge) => edge?.relationType === 'SOURCE' &&
     ['MANGA', 'NOVEL', 'ONE_SHOT'].includes(String(edge?.node?.format || '').toUpperCase()))
   const relatedAdaptation = edges.some((edge) => ['SEQUEL', 'ALTERNATIVE'].includes(edge?.relationType) &&
-    serial(edge?.node) && [edge.node?.title?.romaji, edge.node?.title?.english].some((title) => {
+    serialFormat(edge?.node) && [edge.node?.title?.romaji, edge.node?.title?.english].some((title) => {
       const key = foldAlnum(stripSeasonWords(title || '').body)
       return key.length >= 8 && [...heads].some((head) => head.length >= 8 &&
         (key.startsWith(head) || head.startsWith(key)))
@@ -483,6 +482,8 @@ export function installmentAbsoluteRange ({ installment, episodesPerInstallment,
 }
 
 const SERIAL_FORMATS = new Set(['TV', 'TV_SHORT', 'ONA'])
+/** A work AniList files as a series (TV, TV short, ONA), not an extra or a film. */
+export const serialFormat = (work) => SERIAL_FORMATS.has(String(work?.format || '').toUpperCase())
 const MIN_CONTINUOUS_PREQUEL_EPISODES = 4
 // The file oracle re-reads the same manifest once per candidate file; parse each path once.
 const continuousPackPathReadings = new Map()
@@ -609,8 +610,7 @@ export function prequelContinuousPackMapping (target, paths, opts = {}) {
   if (!Number.isInteger(episodes) || episodes < 1) return null
   if (!Number.isInteger(local) || local < 1 || local > episodes) return null
   const related = Array.isArray(target?.relatedTitles) ? target.relatedTitles : []
-  const serial = (relation) => SERIAL_FORMATS.has(String(relation?.format || '').toUpperCase())
-  const prequels = related.filter(relation => relation?.relationType === 'PREQUEL' && serial(relation))
+  const prequels = related.filter(relation => relation?.relationType === 'PREQUEL' && serialFormat(relation))
   if (prequels.length !== 1) return null
   const prequelEpisodes = Number(prequels[0].episodes)
   // A very short prequel is indistinguishable from a season's own bonus numbers: a
@@ -663,7 +663,7 @@ export function prequelContinuousPackMapping (target, paths, opts = {}) {
   if (!fileTitleKeys.length) return null
   if (!fileTitleKeys.every(key => prequelKeys.has(key) && !targetKeys.has(key))) return null
 
-  const sequels = related.filter(relation => relation?.relationType === 'SEQUEL' && serial(relation))
+  const sequels = related.filter(relation => relation?.relationType === 'SEQUEL' && serialFormat(relation))
   const ambiguous = sequels.some(relation => {
     const count = Number(relation.episodes)
     return !Number.isInteger(count) || count < 1 || count === prequelEpisodes
@@ -728,7 +728,7 @@ export function ownEpisodeRenumbering (number, episode, media) {
   if (n === Number(episode) || String(media?.format || '').toUpperCase() === 'MOVIE' || own === 1) return n
   if (!(n > (own > 0 ? own : Number(episode)))) return null
   const edges = media?.relations?.edges || []
-  const serial = (edge) => ['TV', 'TV_SHORT', 'ONA'].includes(String(edge?.node?.format || '').toUpperCase())
+  const serial = (edge) => serialFormat(edge?.node)
   // A first part has no earlier part to number on from: a number past its own count is TVDB
   // counting the franchise's specials into its absolute list (`Ai Tenchi Muyo! - 51-55` read
   // as episodes 41-45), or, beside a serial sequel, the sequel's numbering.
@@ -998,7 +998,7 @@ export function weeklyReleaseFacts (mappings, k) {
  */
 export function zeroPrologueKey (media, mappings) {
   const rows = mappings?.episodes
-  if (!rows || typeof rows !== 'object' || !SERIAL_FORMATS.has(String(media?.format || '').toUpperCase())) return null
+  if (!rows || typeof rows !== 'object' || !serialFormat(media)) return null
   const keys = Object.keys(rows).filter((key) => /^\d+$/.test(key)).map(Number).sort((a, b) => a - b)
   if (!keys.length || keys.at(-1) !== keys.length) return null
   const day = (row) => Date.parse(episodeRowAirDate(row) || '')
