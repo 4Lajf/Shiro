@@ -36,7 +36,7 @@ import { isVideoFilePath } from '../../anime/videoFiles.js'
 export function absoluteFromMappings (mappings, seasonEpisode) {
   const ep = Number(seasonEpisode)
   if (!Number.isFinite(ep) || ep < 1 || driftedNumber(mappings, ep, absoluteNumberOf)) return null
-  const row = mappings?.episodes?.[ep] ?? mappings?.episodes?.[String(ep)]
+  const row = mappings?.episodes?.[ep]
   return continuousAbsolute(row, Object.keys(mappings?.episodes || {}).filter((key) => /^\d+$/.test(key)).length)
 }
 
@@ -364,7 +364,7 @@ export function resolveAbsoluteEpisodeForTarget (opts = {}) {
     // are not season-relative and poison the installment / wrong_episode gates.
     // Nothing downstream may guess in their place either — the point is that this
     // entry's numbering is unknown, not that it is something else (a number TVDB merges included).
-    const stated = absoluteNumberOf(mappings?.episodes?.[episode] ?? mappings?.episodes?.[String(episode)])
+    const stated = absoluteNumberOf(mappings?.episodes?.[episode])
     if (
       stated != null &&
       Number.isFinite(epCount) &&
@@ -688,7 +688,7 @@ export function prequelContinuousPackMapping (target, paths, opts = {}) {
 export function mappedEpisodeFromMappings (mappings, seasonEpisode) {
   const ep = Number(seasonEpisode)
   if (!Number.isFinite(ep) || ep < 1) return null
-  const at = (key) => mappings?.episodes?.[key] ?? mappings?.episodes?.[String(key)]
+  const at = (key) => mappings?.episodes?.[key]
   const row = at(ep)
   const next = at(ep + 1)
   const mapped = Number(row?.episodeNumber)
@@ -812,7 +812,7 @@ export function sceneNumberingFromMappings (mappings, episode) {
   const rows = mappings?.episodes
   const k = Number(episode)
   if (!rows || typeof rows !== 'object' || !Number.isInteger(k) || k < 1) return null
-  const row = rows[k] ?? rows[String(k)]
+  const row = rows[k]
   const regular = Object.entries(rows).filter(([key]) => /^\d+$/.test(key))
     .map(([key, value]) => ({ key: Number(key), season: Number(value?.seasonNumber), episode: Number(value?.episodeNumber), row: value }))
   const numbered = regular.filter((r) => Number.isInteger(r.season) && r.season >= 1 && Number.isInteger(r.episode) && r.episode >= 1)
@@ -917,7 +917,7 @@ export function sceneNumberingFromMappings (mappings, episode) {
  * @returns {{ episodeAirDate: string | null, followingAirDate: string | null, startAirDate: string | null, mappedSeason: number | null, sceneNumbering: ReturnType<typeof sceneNumberingFromMappings>, episodeTitles: ReturnType<typeof episodeTitleKeys>, weeklyRelease: ReturnType<typeof weeklyReleaseFacts> }}
  */
 export function targetCalendarFacts (media, mappings, episode) {
-  const at = (key) => mappings?.episodes?.[key] ?? mappings?.episodes?.[String(key)]
+  const at = (key) => mappings?.episodes?.[key]
   const row = at(episode)
   const next = Number.isInteger(Number(episode)) ? at(Number(episode) + 1) : null
   const startAirDate = mediaStartAirDate(media)
@@ -1107,7 +1107,7 @@ export function episodeTitleKeys (mappings, episode) {
   if (!rows || typeof rows !== 'object' || !Number.isInteger(k)) return null
   const segments = (row) => [row?.title?.en, row?.title?.['x-jat']].flatMap((title) => String(title || '').split(/\s+\/\s+/))
     .map((title) => title.trim()).filter(Boolean)
-  const own = [...new Set(segments(rows[k] ?? rows[String(k)]).map(foldAlnum).filter(Boolean))]
+  const own = [...new Set(segments(rows[k]).map(foldAlnum).filter(Boolean))]
   const keys = new Map()
   for (const [key, row] of Object.entries(rows)) {
     for (const title of segments(row)) {
@@ -1238,11 +1238,11 @@ export function ownMappedEpisode (mappings, episode, media) {
 export function seasonHintFromMappings (mappings, episode) {
   const ep = Number(episode)
   if (Number.isFinite(ep) && ep > 0) {
-    const row = mappings?.episodes?.[ep] ?? mappings?.episodes?.[String(ep)]
+    const row = mappings?.episodes?.[ep]
     const n = Number(row?.seasonNumber)
     if (Number.isFinite(n) && n > 0) return n
   }
-  const row1 = mappings?.episodes?.[1] ?? mappings?.episodes?.['1']
+  const row1 = mappings?.episodes?.[1]
   const n1 = Number(row1?.seasonNumber)
   return Number.isFinite(n1) && n1 > 0 ? n1 : null
 }
