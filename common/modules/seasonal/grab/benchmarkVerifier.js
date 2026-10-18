@@ -3073,6 +3073,8 @@ const finalMarker = (line, episode) =>
 export function verifyBenchmarkCandidate (candidate, target, opts = {}) {
   const rawTitle = sourceReleaseTypography(candidate?.title, target)
   const title = sourceBoundTargets.has(target) ? rawTitle.replace(/_/g, ' ') : rawTitle
+  const spaced = title.replace(/_/g, ' ')
+  const format = String(target?.format || '').toUpperCase()
   const conflicts = []
   const uncertainties = []
   const fileClaim = numberedFileClaim(title, target) || seasonNumberedFileClaim(title) || seasonEpisodeNamedFileClaim(title) || prefixNumberedFileClaim(title) || bareNumberClaim(title, target)
@@ -3089,11 +3091,11 @@ export function verifyBenchmarkCandidate (candidate, target, opts = {}) {
   const fileSeason = fileEpisodes && /(?:^|[^A-Za-z0-9])S(\d{1,2})E\d{1,3}(?:E\d{1,3}|-E?\d{1,3})+(?=$|[^A-Za-z0-9])/i.exec(title.replace(/\\/g, '/').split('/').at(-1))?.[1]
   // `Show 1 - 01`: a count of one closing a name no own title ends in, right before the episode, is the first
   // installment, not a run `1 - 01`.
-  const firstCount = /[\p{L}!?.)\]]\s+0*1\s+[-–—]\s+0*\d/u.test(title.replace(/_/g, ' ').split('/').at(-1)) &&
+  const firstCount = /[\p{L}!?.)\]]\s+0*1\s+[-–—]\s+0*\d/u.test(spaced.split('/').at(-1)) &&
     !allTargetTitles(target).some((alias) => /(?:^|\D)1$/.test(alias.trim())) ? 1 : null
   // The season words of an own name the line spells (`(Show Seasons 1 & 2) Season 2 - 03`) are the name's, not the line's.
-  const ownMasked = maskLiteralTargetTitles(title.replace(/_/g, ' '), target)
-  let statedSeason = seasonTokenFromReleaseTitle(title.replace(/_/g, ' ')) ?? (fileSeason ? Number(fileSeason) : null) ?? statedSeasonFromXNotation(title) ?? firstCount ??
+  const ownMasked = maskLiteralTargetTitles(spaced, target)
+  let statedSeason = seasonTokenFromReleaseTitle(spaced) ?? (fileSeason ? Number(fileSeason) : null) ?? statedSeasonFromXNotation(title) ?? firstCount ??
     seasonTokenFromReleaseTitle(ownMasked)
   // Season words only inside an own name the line spells whole are the name's: the line states no season of its own.
   if (Number.isFinite(statedSeason) && statedSeason !== targetInstallment(target) && seasonWordsOnlyInOwnName(title, ownMasked)) statedSeason = null
@@ -3112,22 +3114,22 @@ export function verifyBenchmarkCandidate (candidate, target, opts = {}) {
     statedSeason = null
   }
   // TVDB's season 0 (`S00E04`, `Show_S00E04`) holds specials: never a regular key.
-  const seasonZero = /\bS0*0(?:E\d{1,3}|\b)/i.test(title.replace(/_/g, ' '))
-  const hasPositiveSeasonEpisode = /\bS(?:0?[1-9]|[1-9]\d)\s*(?:E|[-–—:]\s*(?:E(?:P(?:ISODE)?)?\.?\s*)?)\d{1,3}\b/i.test(title.replace(/_/g, ' '))
+  const seasonZero = /\bS0*0(?:E\d{1,3}|\b)/i.test(spaced)
+  const hasPositiveSeasonEpisode = /\bS(?:0?[1-9]|[1-9]\d)\s*(?:E|[-–—:]\s*(?:E(?:P(?:ISODE)?)?\.?\s*)?)\d{1,3}\b/i.test(spaced)
   const workKind = unownedWorkKind(title.split(/[\\/]/).at(-1), target)
   const identityHeadline = releaseIdentityHeadline(title.split('|')[0])
-  const ordinaryTv = ['TV', 'TV_SHORT'].includes(String(target?.format || '').toUpperCase())
+  const ordinaryTv = ['TV', 'TV_SHORT'].includes(format)
   if (ordinaryTv && /\b(?:movies?|films?)\b/i.test(identityHeadline) &&
       !allTargetTitles(target).some((alias) => /\b(?:movies?|films?)\b/i.test(alias)) &&
       !seasonSpan && !/\b(?:complete\s+series|TV\s*\+|episodes?\s*\d)/i.test(title)) {
     conflicts.push('movie_for_tv_target')
   }
-  if (['MOVIE', 'OVA', 'SPECIAL'].includes(String(target?.format || '').toUpperCase()) &&
+  if (['MOVIE', 'OVA', 'SPECIAL'].includes(format) &&
       /\(\s*TV\s*\)|\bTV\s+series\b/i.test(title) && !allTargetTitles(target).some((alias) => /\bTV\b/i.test(alias))) {
     // A `(TV)` qualifier names the series, never its film or extra.
     conflicts.push('tv_for_non_tv_target')
   }
-  if (String(target?.format || '').toUpperCase() === 'MOVIE' &&
+  if (format === 'MOVIE' &&
       /\b(?:oav|ova|oad)\b/i.test(identityHeadline) &&
       !/\b(?:movies?|films?)\b/i.test(identityHeadline) &&
       !allTargetTitles(target).some(alias => /\b(?:oav|ova|oad)\b/i.test(alias))) {
@@ -3156,7 +3158,7 @@ export function verifyBenchmarkCandidate (candidate, target, opts = {}) {
   const siblingRelation = sibling && (target?.relatedTitles || []).find((relation) => Number(relation.id) === Number(sibling.id))
   const siblingCount = Number(siblingRelation?.episodes)
   // A one-episode work (a film, a special) holds no episode 2, nor is it the series of the series' own year.
-  const singleSibling = siblingCount === 1 && !targetIsExtra(target) && String(target?.format || '').toUpperCase() !== 'MOVIE' &&
+  const singleSibling = siblingCount === 1 && !targetIsExtra(target) && format !== 'MOVIE' &&
     (episode >= 2 || explicitTitleYears(title).includes(Number(target?.year)))
   if (siblingCount > 0 && episode > siblingCount && episode === Number(target?.absoluteEpisode) && episode !== Number(target?.nextEpisode)) {
     uncertainties.push('unproven_season_continuous_number')
@@ -3166,7 +3168,7 @@ export function verifyBenchmarkCandidate (candidate, target, opts = {}) {
   // `Show OVA 3 Ep03`: the count names the extras series. A related extras series answering to that
   // installment holds it; a target naming another installment, or with an extras sequel the count
   // can name, does not own it.
-  const extraSeries = extraSeriesEpisode(title.replace(/_/g, ' '))
+  const extraSeries = extraSeriesEpisode(spaced)
   if (extraSeries && !namedInstallments(allTargetTitles(target), true).has(extraSeries.installment)) {
     const extrasRelations = (target?.relatedTitles || []).filter((relation) => ['SEQUEL', 'PREQUEL'].includes(relation?.relationType) &&
       ['OVA', 'ONA', 'SPECIAL'].includes(String(relation.format || '').toUpperCase()))
@@ -3235,7 +3237,7 @@ export function verifyBenchmarkCandidate (candidate, target, opts = {}) {
   // A later part of a target that declares none, named right before the number in any spelling (`Show 1st Season Part 2 - 03`,
   // `Show S2 2nd Cour - 01` for a two-cour entry): the number may restart in that part, so it names no key on its own. A story's
   // part after it is the episode's (`- 237 - The Mystery Tour (Part 2)`).
-  const partBefore = episode != null ? releaseStatedPartAnyForm(new RegExp(String.raw`^(.*?)\s[-–—]\s*0*${episode}(?!\d)`).exec(title.replace(/_/g, ' ').split('/').at(-1))?.[1] || '') : null
+  const partBefore = episode != null ? releaseStatedPartAnyForm(new RegExp(String.raw`^(.*?)\s[-–—]\s*0*${episode}(?!\d)`).exec(spaced.split('/').at(-1))?.[1] || '') : null
   if (!Number.isFinite(wantedPart) && partBefore > 1 && !span && !targetIsExtra(target) &&
       !allTargetTitles(target).some((alias) => (partSplitNumber(alias) ?? releaseStatedPartAnyForm(alias)) === partBefore)) {
     uncertainties.push('unproven_part_restart_episode')
@@ -3251,7 +3253,7 @@ export function verifyBenchmarkCandidate (candidate, target, opts = {}) {
   if (ordinaryTv && /\(\s*web\s*\)\s*(?:[-–—]\s*)?\d/i.test(title.split(/[\\/]/).at(-1)) && !allTargetTitles(target).some((alias) => /\bweb\b/i.test(alias))) {
     uncertainties.push('unproven_extra_identity')
   }
-  const filmWord = ['OVA', 'SPECIAL'].includes(String(target?.format || '').toUpperCase()) &&
+  const filmWord = ['OVA', 'SPECIAL'].includes(format) &&
     /\b(?:movies?|films?|gekijou?ban)\b/i.test(maskLiteralTargetTitles(identityHeadline, target)) &&
     /^(.*?)\b(?:movies?|films?|gekijou?ban)\b(.*)$/i.exec(identityHeadline)
   // `Show The Movie` names the film, not the OVA or special sharing its name, when a film answers to
@@ -3287,7 +3289,7 @@ export function verifyBenchmarkCandidate (candidate, target, opts = {}) {
   const bound = sourceBoundTargets.has(target)
   let headDoubt = false
   // A name counted on through its installments to the key (`countedName`) is settled by that count: no owner reading applies.
-  if (evidence && !countedName && !sourceIdPinned && (!bound || (targetIsExtra(target) && !FORMAT_WORD.test(title.replace(/_/g, ' '))))) {
+  if (evidence && !countedName && !sourceIdPinned && (!bound || (targetIsExtra(target) && !FORMAT_WORD.test(spaced)))) {
     const named = canonicalTitle(evidence.alias)
     const stating = { season: Number.isFinite(statedSeason) && statedSeason > 0 ? statedSeason : null, part: Number.isFinite(releasePart) && releasePart > 0 ? releasePart : null }
     const claim = { ...named, ...(stating.season ? { season: stating.season } : {}), ...(stating.part ? { part: stating.part } : {}) }
@@ -3307,7 +3309,7 @@ export function verifyBenchmarkCandidate (candidate, target, opts = {}) {
       : contextYears).map((year) => yearNamesOwnLine(target, year, { season: statedSeason, episode: statedNumber }) ? Number(target.year) : year)
     const marks = canonicalTitle(identityHeadline).marks
     // `Show (TV)` on a series target: the line states the target's own format qualifier.
-    const tvMarked = ['TV', 'TV_SHORT'].includes(String(target?.format || '').toUpperCase()) && /\(\s*TV\s*\)/i.test(title)
+    const tvMarked = ['TV', 'TV_SHORT'].includes(format) && /\(\s*TV\s*\)/i.test(title)
     // The line can match an alias without spelling it (a mixed-script alias such as
     // `<Cyrillic words>: Show. <Cyrillic words>` is matched by its Latin part): the name the line
     // does state is then a name other works can share too, and its owners compete as well.
@@ -3330,7 +3332,7 @@ export function verifyBenchmarkCandidate (candidate, target, opts = {}) {
     }
     const ownSymbol = closingSymbol(evidence.alias)
     // The line's name before its episode, its bracketed tags dropped (`[Movie]` is a tag, `Show Movie` a name).
-    const filmName = title.replace(/_/g, ' ').split(EPISODE_MARKER)[0].replace(/\[[^\]]*\]|\([^)]*\)/g, ' ')
+    const filmName = spaced.split(EPISODE_MARKER)[0].replace(/\[[^\]]*\]|\([^)]*\)/g, ' ')
     const ownerLine = {
       episode: statedNumber,
       // The last number a range or a multi-episode file states: an owner too short for it
@@ -3349,14 +3351,14 @@ export function verifyBenchmarkCandidate (candidate, target, opts = {}) {
       // A film's or one-episode entry's number other than 1 is an installment index; a
       // series answering to the same name numbers continuously past its own count.
       installmentIndex: Number.isFinite(statedNumber) && statedNumber !== Number(target?.nextEpisode) &&
-        (String(target?.format || '').toUpperCase() === 'MOVIE' || Number(target?.episodes) === 1 || targetIsExtra(target)),
+        (format === 'MOVIE' || Number(target?.episodes) === 1 || targetIsExtra(target)),
       years,
       marks,
-      formatted: FORMAT_WORD.test(title.replace(/_/g, ' ')),
-      formatMarked: targetIsExtra(target) && OWN_FORMAT_WORD[String(target?.format || '').toUpperCase()]?.test(title.replace(/_/g, ' ')),
+      formatted: FORMAT_WORD.test(spaced),
+      formatMarked: targetIsExtra(target) && OWN_FORMAT_WORD[format]?.test(spaced),
       tvMarked,
       // A film target's line naming a film (`Strike Witches Movie`): no series, OVA or special of the name is it.
-      movieMarked: String(target?.format || '').toUpperCase() === 'MOVIE' && /\b(?:movies?|gekijou?ban)\b/i.test(filmName) && !/\bTV\b/i.test(filmName),
+      movieMarked: format === 'MOVIE' && /\b(?:movies?|gekijou?ban)\b/i.test(filmName) && !/\bTV\b/i.test(filmName),
       // A work that premiered after the torrent was published cannot be what it holds; a single release published while
       // the target's episode aired holds no same-name work then off the air (its name: its source sets that window).
       publishedAt: published,
@@ -3545,8 +3547,7 @@ export function verifyBenchmarkCandidate (candidate, target, opts = {}) {
       !prologueNumberSettled(title, target, published, episode, listing, groupLine)
     // An extra numbered on from its series (`Show - 13 - OVA` after a 12-episode series), its own
     // format word stated: the number counts the series' episodes first.
-    const format = String(target?.format || '').toUpperCase()
-    const parentContinuous = targetIsExtra(target) && OWN_FORMAT_WORD[format]?.test(title.replace(/_/g, ' ')) &&
+    const parentContinuous = targetIsExtra(target) && OWN_FORMAT_WORD[format]?.test(spaced) &&
       (target?.relatedTitles || []).some((relation) => ['PREQUEL', 'PARENT'].includes(relation?.relationType) &&
         serialFormat(relation) && Number(relation.episodes) + Number(target?.nextEpisode) === episode)
     if (parentContinuous && !allowed.has(episode)) {
