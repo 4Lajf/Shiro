@@ -506,6 +506,7 @@ function editDistanceUpTo2 (a, b) {
 function spellingAlignment (line, name, spelled = new Set()) {
   const fixed = (words) => words.some((word) => ROMAN_WORD.test(word) || /\d/.test(word) || NUMBER_WORDS.includes(word) || SPELLING_FIXED_WORD.test(word) || GENERIC_TITLE_WORDS.has(word))
   const digits = (words) => romanizedFold(words).replace(/\D+/g, ' ').trim()
+  const numbered = (words) => words.map((word) => NUMBER_WORDS.includes(word) ? String(NUMBER_WORDS.indexOf(word)) : word).join('')
   const failed = new Set()
   const walk = (i, j, edited, respelled) => {
     if (j === name.length) return { length: i, respelled }
@@ -516,7 +517,9 @@ function spellingAlignment (line, name, spelled = new Set()) {
         const ours = line.slice(i, i + a).map((w) => w.word); const theirs = name.slice(j, j + b)
         const same = ours.join('') === theirs.join('')
         const x = romanizedFold(ours); const y = romanizedFold(theirs)
-        const folded = !same && x === y && digits(ours) === digits(theirs) && !ours.concat(theirs).some((word) => ROMAN_WORD.test(word))
+        // Run apart differently, only by a number word (`SK8` for `SK Eight`): `Shiyou ka` is no `Shiyokka`.
+        const folded = !same && x === y && digits(ours) === digits(theirs) && !ours.concat(theirs).some((word) => ROMAN_WORD.test(word)) &&
+          (a === b || numbered(ours) === numbered(theirs))
         const edit = !same && !folded && !edited && a <= 2 && b <= 2 && !fixed(ours) && !fixed(theirs) && !line.slice(i, i + a).some((w) => w.tagged) &&
           !ours.some((word) => spelled.has(word)) &&
           ours.join('').length >= 5 && theirs.join('').length >= 5 && ours.concat(theirs).every((word) => word.length >= 3) && ours[0] !== theirs[0] && ours.at(-1) !== theirs.at(-1) && x[0] === y[0] &&
@@ -594,6 +597,8 @@ function respelledOwnTitle (title, target) {
   // Nor a name closing on a bare number (`Teekyuu 9`, of `Teekyu 9`): the number may be the line's episode.
   if (/^\d+$/.test(line[own.at.length - 1].word)) return title
   const end = lead.length + line[own.at.length - 1].end
+  // Nor one the line's name runs on past in words (`Oshaberi Shiyou ka` is no `Oshaberi Shiyokka`).
+  if (/^[\s._]*\p{L}/u.test(title.slice(end))) return title
   // In the line's own word separator (`Yes.Pretty.Cure.5.Go.Go!.36`, `Prisma_Ilya_-_10`).
   const spelled = title.slice(lead.length + line[0].start, end)
   const separator = !/\s/.test(spelled) && /^[._]/.exec(spelled.replace(/^[\p{L}\p{N}]+/u, ''))?.[0]

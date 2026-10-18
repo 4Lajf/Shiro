@@ -2331,7 +2331,10 @@ assert.equal(listing('[Grp] Example Saga - 03 Provisional Title [1080p]', tv).ve
     ['(Grp)_Example_Days_S3_(720p)', ['Example Days 3'], [], 'a season tag is no count'],
     ['[Grp] Example Saga III - 01 [1080p].mkv', ['Example Saga II'], [], 'a Roman numeral'],
     ['[Grp] Example Love Comedy wa Machigatteiru - 08 [1080p].mkv', ['Example Love Come wa Machigatteiru'], [], 'a short word'],
-    ['[Grp] Lantern Ledger [BD][1080p].mkv', ['Lantern Ledger (Re+)'], [], 'a tag']
+    ['[Grp] Lantern Ledger [BD][1080p].mkv', ['Lantern Ledger (Re+)'], [], 'a tag'],
+    ['[Grp] Example Oshaberi Shiyou ka [BD 1080p].mkv', ['Example Oshaberi Shiyokka'], [], 'words run together otherwise, the name running on'],
+    ['[Grp] Comic Party Revelation - 01 [1080p].mkv', ['Comic Party Revolution'], [], 'two letters of a word as long'],
+    ['[Commie] Teekyuu 9', ['Teekyu 9'], [], 'a closing bare number']
   ]) assert.equal(ownSpelling(line, own(titles, related)), line, why)
   assert.equal(listing('[Grp] Lantern Ledger - Fundo no Shinpan - 05 [1080p].mkv', { ...own(['Lantern Ledger: Funnu no Shinpan']), nextEpisode: 5 }).verdict, 'verified')
   const rows = {}

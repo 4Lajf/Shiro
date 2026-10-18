@@ -977,14 +977,15 @@ export function weeklyReleaseFacts (mappings, k, chain = null) {
   const earlier = holders(own.key).length && holders(own.key).every((r) => r.key < own.key && Date.parse(episodeRowAirDate(r.row) || '') <= aired - 30 * DAY_MS)
   const following = Date.parse(episodeRowAirDate(next?.row) || '') - (next?.row?.airDateUtc ? 3600000 : DAY_MS)
   // The key's other counts, each from the key's air date for as long as it is nearer that date than the air date of a key numbered
-  // so by any count (a week where none is): its counts above, ani.zip's absolute where it counts the specials TVDB keeps out of the
-  // season, which `continuousAbsolute` reads as the season's number (`Ai Tenchi Muyo! - 37` for key 30), and AniList's chain count
+  // so by any count (a week where none is): ani.zip's absolute where it counts the specials TVDB keeps out of the season, which
+  // `continuousAbsolute` reads as the season's number (`Ai Tenchi Muyo! - 37` for key 30), and AniList's chain count
   // numbered on to the key (`Swallowed Star - Tunshi Xingkong - 135`, the fourth season's key 50 after 85; `Sakamoto Days S01E16`,
   // the second part's key 5 after 11, ani.zip's absolute of key 6). No number an earlier key counts to by any of them (`Bungou
   // Stray Dogs - 14`: the second season's key 3 by ani.zip's absolute, key 2 by the chain count).
   const anyCount = (r) => [r.key, ...counts(r.row), absoluteNumberOf(r.row), Number(chain) > 0 ? Number(chain) + r.key : null]
   const counters = (n) => regular.filter((r) => r.key !== own.key && anyCount(r).includes(n))
-  const counted = [...new Set(anyCount(own).slice(1))]
+  // TVDB's count is read within the week only (`later`): a stream ahead of TVDB's dates posts the next key under it.
+  const counted = [...new Set([absoluteNumberOf(own.row), Number(chain) > 0 ? Number(chain) + own.key : null])]
     .filter((n) => n > 0 && n !== own.key && counters(n).every((r) => r.key > own.key))
     .map((n) => ({ number: n, until: aired + Math.min(...counters(n).map((r) => (Date.parse(episodeRowAirDate(r.row) || '') - aired) / 2).filter(Number.isFinite), counters(n).length ? Infinity : 7 * DAY_MS) }))
     .filter(({ until }) => Number.isFinite(until) && until > aired).map(({ number, until }) => ({ number, until: new Date(until).toISOString() }))
