@@ -3884,9 +3884,10 @@ function seasonFolderIdentity (value, target = null) {
  * Read explicit season declarations from one file-path segment. This deliberately excludes
  * plain numbers and broad multi-season roots: only a nearest *single* directory label may
  * veto the selected file's season. That preserves valid `S01 + S02/Show S01E01` packs while
- * refusing the contradictory `S01 + S02/Season 02/Show S01E01` shape.
+ * refusing the contradictory `S01 + S02/Season 02/Show S01E01` shape. `Season 1 & 2`, `Season 01 to 09`
+ * (an archival pack root's spelling, which `releaseSeasonSpan` need not own) are one broad container.
  */
-function explicitSegmentSeasons (value) {
+export function explicitSegmentSeasons (value) {
   const text = String(value || '')
   const seasons = new Set()
   const addSeason = (value) => {

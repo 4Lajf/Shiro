@@ -12,7 +12,7 @@ import { installmentAbsoluteRange, allowedSearchEpisodes, prequelContinuousPackM
 import { releaseEpisodeSpan, releaseSeasonSpan, seasonTokenFromReleaseTitle } from './titleNormalize.js'
 import { extrasKindFromTitles } from './baselineOrSearch.js'
 import { episodesFromFileName, wantedEpisodeFileIndexes, normalizeOrdinalSeasonLabels } from '../../anime/episodeFromName.js'
-import { extraMarkedPath, extraNotedPath, firstSeasonCountedOn, wordsNameExtraKind, isDeliveryVideoPath as isVideoFilePath, packNumberingOffsets, pathNamesOwnExtraKind, seasonalTargetIsExtra, torrentRootFolder, unsettledFolder, verifyBenchmarkTorrentManifest, verifySeasonalRuntimeFileMapping } from './benchmarkVerifier.js'
+import { explicitSegmentSeasons, extraMarkedPath, extraNotedPath, firstSeasonCountedOn, wordsNameExtraKind, isDeliveryVideoPath as isVideoFilePath, packNumberingOffsets, pathNamesOwnExtraKind, seasonalTargetIsExtra, torrentRootFolder, unsettledFolder, verifyBenchmarkTorrentManifest, verifySeasonalRuntimeFileMapping } from './benchmarkVerifier.js'
 import { readCatalogReference } from './catalogReference.js'
 
 export const SEASONAL_DELIVERY_PLAN_VERSION = 'seasonal-delivery-plan-v7'
@@ -436,43 +436,12 @@ function filePathSegments (value) {
 }
 
 /**
- * Read explicit season declarations from one directory label.  Broad labels deliberately
- * yield more than one season, making them neutral rather than accidentally assigning all of
- * their files to the first season written in the root name.
- *
+ * The seasons one directory label declares (`explicitSegmentSeasons`), its ordinal labels read first (`Second Season`).
+ * Broad labels yield more than one season, neutral rather than assigning all of their files to the first season named.
  * @param {string} value
  * @returns {number[]}
  */
-function explicitDirectorySeasons (value) {
-  const text = normalizeOrdinalSeasonLabels(value)
-  const seasons = new Set()
-  const add = (raw) => {
-    const season = Number(raw)
-    if (Number.isInteger(season) && season > 0 && season <= 99) seasons.add(season)
-  }
-  const addRange = (loRaw, hiRaw) => {
-    const lo = Number(loRaw)
-    const hi = Number(hiRaw)
-    if (!Number.isInteger(lo) || !Number.isInteger(hi) || lo < 1 || hi < lo || hi > 99) return
-    for (let season = lo; season <= hi; season++) seasons.add(season)
-  }
-  for (const pattern of [
-    /\bS0*(\d{1,2})(?=\s*(?:E\d{1,3}|[-–—:]|\b))/gi,
-    /\b(?:seasons?|saison|stagione|temporada|staffel)\s*0*(\d{1,2})\b/gi,
-    /\b0*(\d{1,2})(?:st|nd|rd|th)\s+season\b/gi,
-    /\b0*(\d{1,2})x0*\d{1,3}\b/gi
-  ]) {
-    for (const match of text.matchAll(pattern)) add(match[1])
-  }
-  const span = releaseSeasonSpan(text)
-  if (span) addRange(span.lo, span.hi)
-  // `Season 01 to 09` is common in archival pack roots but not in release headlines, so
-  // `releaseSeasonSpan` intentionally does not need to own this spelling.
-  for (const match of text.matchAll(/\b(?:seasons?|saison|stagione|temporada|staffel)\s*0*(\d{1,2})\s*(?:[-–—+&]|to)\s*(?:(?:seasons?|saison|stagione|temporada|staffel)\s*)?0*(\d{1,2})\b/gi)) {
-    addRange(match[1], match[2])
-  }
-  return [...seasons]
-}
+const explicitDirectorySeasons = (value) => explicitSegmentSeasons(normalizeOrdinalSeasonLabels(value))
 
 /**
  * A root which enumerates S01 through S09 is intentionally neutral.  Any directory with a
