@@ -2126,6 +2126,7 @@ assert.equal(listing('[Grp] Example Saga - 03 Provisional Title [1080p]', tv).ve
   assert.ok(week(line, '2020-07-24T12:00:00.000Z', null, valk), 'in the sequel\'s key-2 week')
   assert.ok(!week(line, '2020-07-24T12:00:00.000Z', ['[Grp] Example Saga - 01 [1080p].mkv', '[Grp] Example Saga - 09 [1080p].mkv'], valk), 'a run past the sequel\'s eight')
   assert.ok(week(line, '2020-07-24T12:00:00.000Z', ['[Grp] Example Saga\'\' - 09 [1080p].mkv'], valk), 'a run under another name as written')
+  assert.ok(week('[Grp] Example Saga 02.mkv', '2020-07-24T12:00:00.000Z', ['[Grp] Example Saga 2020 01.mkv'], valk), 'a year is no run number')
   assert.ok(!week(line, '2020-07-17T12:00:00.000Z', null, valk), 'before the sequel\'s key 2 aired')
   // The group listing keeps where a run ends; a resolution is no run number.
   const rows = Array.from({ length: 24 }, (_, i) => `[Grp] Example Saga - ${String(i).padStart(2, '0')} [1080p].mkv`)

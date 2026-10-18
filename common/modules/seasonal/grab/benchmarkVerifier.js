@@ -2534,8 +2534,11 @@ function groupRunNumbers (line, episode, listing, written = false) {
   return listing.filter((row) => lineGroup(row) === group)
     .flatMap((row) => statedNumbersWithText(row).filter((reading) => names.has(written ? reading.written : reading.text)).map((reading) => reading.number))
 }
-/** The numbers the line's own group runs under the name the line states `episode` with, as written: whose count the run is. */
-const ownRunNumbers = (line, episode, listing) => groupRunNumbers(line, episode, listing, true)
+/**
+ * The numbers the line's own group runs under the name the line states `episode` with, as written: whose count the run is. A year
+ * is no number of the run (`Bakuten Shoot Beyblade 2002 01` beside `Bakuten Shoot Beyblade 12`).
+ */
+const ownRunNumbers = (line, episode, listing) => groupRunNumbers(line, episode, listing, true).filter((n) => n < 1900 || n > 2099)
 /**
  * The rows of a search listing (`titles`) a group-run reading of `title` rests on: the same group's other rows under a name the
  * line opens with, the longest such name first, one row per number, lowest first (a `00`, where a run starts), and the highest
