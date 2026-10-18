@@ -55,9 +55,9 @@ function bindNativeIdentity (originalTarget, resolvedTarget = originalTarget) {
   return target
 }
 
-export const BENCHMARK_VERIFIER_VERSION = 'strict-title-v83'
+export const BENCHMARK_VERIFIER_VERSION = 'strict-title-v84'
 /** Proof derived from the immutable `info` dictionary and its actual file list. */
-export const BENCHMARK_FILE_VERIFIER_VERSION = 'strict-file-v90'
+export const BENCHMARK_FILE_VERIFIER_VERSION = 'strict-file-v91'
 /**
  * The benchmark target builder (`buildTarget` in the probe, its replay in the report) whose
  * snapshots this verifier reads. A snapshot from another builder carries other evidence
@@ -402,8 +402,36 @@ function splitGluedInstallment (title, target) {
       ? `${lead}${name} ${number}` : whole)
 }
 
+// A film's line setting its film word apart from a title of its own (`Show Movie 20 - Subtitle` for `Show: Subtitle`, `Eiga
+// Show - Movie`): the word is the format's. A film number other than the one its own titles state, or a film word joined to
+// other contents (`Show Movie + OVA`), is left alone.
+const FILM_PIECE = String.raw`(?:(?:the\s+)?movie(?:\s+0*\d{1,2})?|\(\s*movie\s*\))`
+export function filmTypography (title, target) {
+  if (String(target?.format || '').toUpperCase() !== 'MOVIE' || !/\b(?:movie|eiga|gekijou?ban)\b/i.test(title)) return title
+  // Literal own titles only, none a head a related work's name runs on from (`Show` of the series `Show: Subtitle`).
+  const owns = Array.isArray(target?.rawSearchTitles) && target.rawSearchTitles.length ? target.rawSearchTitles : target?.titles || []
+  const related = (target?.relatedTitles || []).flatMap((relation) => (relation.titles || []).map(foldAlnum))
+  const numbers = owns.flatMap((own) => { const n = /\bmovie\s+0*(\d{1,2})\b/i.exec(own)?.[1]; return n ? [Number(n)] : [] })
+  const gap = String.raw`(?:[^\p{L}\p{N}]+|[^\p{L}\p{N}]+${FILM_PIECE}[^\p{L}\p{N}]+)`
+  for (const own of owns) {
+    const words = /\b(?:movie|eiga|gekijou?ban)\b/i.test(own) || !isStrongAlias(own) || related.some((title) => title.startsWith(foldAlnum(own)))
+      ? null : own.match(/[\p{L}\p{N}]+/gu)
+    if (!words || words.length < 2) continue
+    const re = new RegExp(String.raw`^((?:\s*\[[^\]]*\])*\s*)((?:eiga|gekijou?ban)\s+)?${words.map((word) => word.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join(gap)}` +
+      String.raw`(?:\s*[-–—:]?\s*${FILM_PIECE})?(?![\p{L}\p{N}])(?!\s*[+&])`, 'iu')
+    const match = re.exec(title)
+    // A film word only leading the line (`Gekijouban Show`) leaves the title as written: nothing to set apart.
+    const spelled = match?.[0].slice(match[1].length + (match[2] || '').length)
+    if (!spelled || !/\bmovie\b/i.test(spelled)) continue
+    const number = /\bmovie\s+0*(\d{1,2})\b/i.exec(spelled)?.[1]
+    if (number && numbers.length && !numbers.includes(Number(number))) continue
+    return match[1] + own + title.slice(match[0].length)
+  }
+  return title
+}
+
 function sourceReleaseTypography (value, target) {
-  const title = splitGluedInstallment(normalizeReleaseBrackets(value), target)
+  const title = filmTypography(splitGluedInstallment(normalizeReleaseBrackets(value), target), target)
   return sourceBoundTargets.has(target) ? normalizeSeasonOrdinals(title.replace(/_/g, ' ')) : title
 }
 
@@ -1463,6 +1491,21 @@ function isStandaloneTarget (target) {
   // no ani.zip episode after it: a series of unknown length (`Sazae-san`) is no single work.
   return format === 'MOVIE' || episodes === 1 || (latest === 1 && !(episodes > 1) && !target?.followingAirDate &&
     !target?.airing && !['TV', 'TV_SHORT'].includes(format))
+}
+
+// A one-episode work named by a literal title of its own, with no format word, that shares a word with a related work's name
+// and adds words of its own no related name holds (`Natsume Yuujinchou: Itsuka Yuki no Hi ni`, not `Show OVA`), while no
+// related work's name says as much: the name is the work, whatever number ani.zip files it under.
+function ownOneEpisodeWorkNamed (target, evidence) {
+  if (evidence?.kind !== 'literal_alias' || Number(target?.episodes) !== 1 || targetPart(target) > 1 || FORMAT_WORD.test(evidence.alias)) return false
+  const bare = (name) => foldAlnum(String(name).replace(/\b(?:the|ova|oad|oav|ona|specials?|movie|gekijou?ban)\b|\d+/gi, ' '))
+  const own = bare(evidence.alias)
+  const related = (target?.relatedTitles || []).flatMap((relation) => relation.titles || [])
+  const relatedWords = new Set(related.flatMap(titleWords))
+  const words = titleWords(evidence.alias).filter((word) => /\p{L}/u.test(word))
+  return words.some((word) => word.length >= 3 && relatedWords.has(word)) &&
+    words.filter((word) => !relatedWords.has(word)).join('').length >= 4 &&
+    !related.map(bare).some((other) => other && (own === other || other.startsWith(own) || (own.startsWith(other) && own.length - other.length < 4)))
 }
 
 export function seasonalTargetIsExtra (target) {
@@ -3511,7 +3554,7 @@ export function verifyBenchmarkCandidate (candidate, target, opts = {}) {
     // A segment or half of episode N states N: never the target's other keys, nor nothing.
     if (allowed.has(segmentEpisode(title))) uncertainties.push('unproven_stated_numbering')
     else conflicts.push('wrong_episode')
-  } else if ((!targetStandalone || Number(target?.nextEpisode) > 1) && !pack) {
+  } else if ((!(targetStandalone || ownOneEpisodeWorkNamed(target, evidence)) || Number(target?.nextEpisode) > 1) && !pack) {
     // An unnumbered release is a standalone work's only episode, never its second one.
     episodeEvidence = 'missing_explicit_episode'
   } else if (pack) {
