@@ -98,7 +98,7 @@ import {
   releaseAliasNamesTarget,
   releaseStatedPartAnyForm
 } from './titleNormalize.js'
-import { allowedSearchEpisodes, extrasParentMedia, mappedEpisodeFromMappings, preferredSearchEpisode, resolveAbsoluteEpisodeForTarget, resolveExtrasParentSeasonHint, resolveSeasonHint, resolveTvSlotEpisodeForTarget, installmentAbsoluteRange, sumPrequelEpisodes, priorPartOffset } from './episodeMapping.js'
+import { allowedSearchEpisodes, extrasParentMedia, mappedEpisodeFromMappings, preferredSearchEpisode, resolveAbsoluteEpisodeForTarget, resolveExtrasParentSeasonHint, resolveSeasonHint, resolveTvSlotEpisodeForTarget, installmentAbsoluteRange, sumPrequelEpisodes, priorPartOffset, weeklyReleaseFacts } from './episodeMapping.js'
 import { aliasOwnershipIndex, aliasOwnersFor, verifyBenchmarkAccepts, verifyBenchmarkCandidate, verifyBenchmarkTorrentManifest, verifySeasonalRuntimeFileMapping } from './benchmarkVerifier.js'
 import { manifestFileIndexHintSelection, normalizeSeasonalRuntimeProof, normalizeSeasonalTargetReference, seasonalDeliveryPlan, seasonalManifestDeliverySelection, seasonalManifestIntentFileSelection, seasonalManifestTargetFileMappings, seasonalRuntimeProofForCandidate, seasonalWantedFileSelection, seasonalWholePackFallbackIsSafe } from './deliveryPlan.js'
 import { isHttpTorrentMetadataUrl } from './torrentId.js'
@@ -16532,6 +16532,71 @@ await okAsync('the head of an own title beside the own start year names this ver
   assert.equal(await resolve(remake, '[Grp] Example Journey - 01 [1080p].mkv'), false, 'the bare head')
   const twin = { ...remake, relatedTitles: [...remake.relatedTitles, { id: 10, relationType: 'SIDE_STORY', format: 'SPECIAL', episodes: 2, year: 2017, titles: ['Example Journey: Extra'] }] }
   assert.equal(await resolve(twin, '[Grp] Example Journey (2017) - 01 [1080p].mkv'), false, 'another work of the head that year')
+})
+
+await okAsync('a later installment named by its franchise name and its own season, out in its airing week', async () => {
+  const day = (k) => new Date(Date.UTC(2024, 0, 6) + (k - 1) * 7 * 864e5).toISOString().slice(0, 10)
+  const rows = Object.fromEntries(Array.from({ length: 12 }, (_, i) => [i + 1, { airDate: day(i + 1), seasonNumber: 2, episodeNumber: i + 1, absoluteEpisodeNumber: 13 + i }]))
+  const s2 = tgt({ nextEpisode: 3, latestAired: 12, seasonHint: 2, format: 'TV', episodes: 12, year: 2024, mappedSeason: 2, mappedEpisode: 3, absoluteEpisode: 15,
+    titles: ['Example Nakama ja Nai to Party wo Oidasareta 2nd'], rawSearchTitles: ['Example Nakama ja Nai to Party wo Oidasareta 2nd'],
+    episodeAirDate: `${day(3)}T15:00:00.000Z`, followingAirDate: `${day(4)}T15:00:00.000Z`, weeklyRelease: weeklyReleaseFacts({ episodes: rows }, 3),
+    relatedTitles: [{ id: 11, relationType: 'PREQUEL', format: 'TV', episodes: 12, year: 2021, titles: ['Example Nakama ja Nai to Party wo Oidasareta'] }] })
+  const resolve = async (title, pubDate) => (await resolveReleaseToTarget(await parseReleaseTitle(title), s2, { host: 'nyaa', releaseTitle: title, pubDate })).ok
+  const week = `${day(3)}T18:00:00.000Z`
+  assert.equal(await resolve('[Grp] Example Nakama S2 - 03 [1080p].mkv', week), true)
+  assert.equal(await resolve('[Grp] Example Nakama S2 - 03 [1080p].mkv', '2024-06-01T18:00:00.000Z'), false, 'out of its week')
+  assert.equal(await resolve('[Grp] Example Nakama S3 - 03 [1080p].mkv', week), false, 'another season')
+  assert.equal(await resolve('[Grp] Example Nakama - 03 [1080p].mkv', week), false, 'no season stated')
+  assert.equal(await resolve('[Grp] Example Party S2 - 03 [1080p].mkv', week), false, 'words no title opens with')
+})
+
+await okAsync('a subtitle the catalog titles lack is placed by the key\'s airing week', async () => {
+  const day = (k) => new Date(Date.UTC(2020, 9, 3) + (k - 1) * 7 * 864e5).toISOString().slice(0, 10)
+  const rows = Object.fromEntries(Array.from({ length: 24 }, (_, i) => [i + 1, { airDate: day(i + 1), seasonNumber: 1, episodeNumber: i + 1, absoluteEpisodeNumber: i + 1 }]))
+  const princess = tgt({ nextEpisode: 3, latestAired: 24, seasonHint: 1, format: 'TV', episodes: 24, year: 2020, mappedSeason: 1, mappedEpisode: 3, absoluteEpisode: 3,
+    titles: ['Hanyou no Example'], rawSearchTitles: ['Hanyou no Example'],
+    episodeAirDate: `${day(3)}T15:00:00.000Z`, followingAirDate: `${day(4)}T15:00:00.000Z`, weeklyRelease: weeklyReleaseFacts({ episodes: rows }, 3),
+    relatedTitles: [{ id: 12, relationType: 'SEQUEL', format: 'TV', episodes: 24, year: 2021, titles: ['Hanyou no Example: Ni no Shou'] }] })
+  const resolve = async (title, pubDate) => (await resolveReleaseToTarget(await parseReleaseTitle(title), princess, { host: 'nyaa', releaseTitle: title, pubDate })).ok
+  const line = '[Grp] Hanyou no Example - Sengoku Otogizoushi - 03 [1080p].mkv'
+  assert.equal(await resolve(line, `${day(3)}T18:00:00.000Z`), true)
+  assert.equal(await resolve(line, '2022-06-01T18:00:00.000Z'), false, 'out of its week')
+  assert.equal(await resolve('[Grp] Hanyou no Example - Ni no Shou - 03 [1080p].mkv', `${day(3)}T18:00:00.000Z`), false, 'a related work\'s own title')
+})
+
+await okAsync('an own title as written beside a head, a particle and a plural, a prequel name numbered on in its week', async () => {
+  const resolve = async (target, title, pubDate) => (await resolveReleaseToTarget(await parseReleaseTitle(title), target, { host: 'nyaa', releaseTitle: title, pubDate })).ok
+  // `Gintama - 3-nen Z-gumi …`: the noise parser's ` - 3` is no episode of the owned title.
+  const zgumi = tgt({ nextEpisode: 1, latestAired: 12, seasonHint: 1, format: 'TV', episodes: 12, year: 2025,
+    titles: ['3-nen Z-gumi Example-sensei', 'Gintoki - 3-nen Z-gumi Example-sensei'], rawSearchTitles: ['3-nen Z-gumi Example-sensei', 'Gintoki - 3-nen Z-gumi Example-sensei'] })
+  assert.equal(await resolve(zgumi, '[Grp] Gintoki: 3-nen Z-gumi Example-sensei - 01 [1080p].mkv'), true)
+  assert.equal(await resolve(zgumi, '[Grp] Sin: 3-nen Z-gumi Example-sensei - 01 [1080p].mkv'), false, 'an unowned head')
+  // `Sekai o` / `Sekai wo`: an anchored own title beside a one-word alias.
+  const ice = tgt({ nextEpisode: 1, latestAired: 12, seasonHint: 1, format: 'TV', episodes: 12, year: 2025,
+    titles: ['Hyouken no Example ga Sekai wo Suberu', 'hyouken'], rawSearchTitles: ['Hyouken no Example ga Sekai wo Suberu', 'hyouken'] })
+  assert.equal(await resolve(ice, '[Grp] Hyouken no Example ga Sekai o Suberu - 01 [1080p].mkv'), true)
+  // `Mushoku Tensei - 12` for the 12-episode second part's key 1 after an 11-episode first: out in the key's week.
+  const day = (k) => new Date(Date.UTC(2021, 9, 4) + (k - 1) * 7 * 864e5).toISOString().slice(0, 10)
+  const rows = Object.fromEntries(Array.from({ length: 12 }, (_, i) => [i + 1, { airDate: day(i + 1), seasonNumber: 1, episodeNumber: 12 + i, absoluteEpisodeNumber: 12 + i }]))
+  const part2 = tgt({ nextEpisode: 1, latestAired: 12, seasonHint: 1, format: 'TV', episodes: 12, year: 2021, mappedSeason: 1, mappedEpisode: 12, absoluteEpisode: 12,
+    titles: ['Example Tensei: Isekai Ittara Part 2'], rawSearchTitles: ['Example Tensei: Isekai Ittara Part 2'],
+    episodeAirDate: `${day(1)}T15:00:00.000Z`, followingAirDate: `${day(2)}T15:00:00.000Z`, weeklyRelease: weeklyReleaseFacts({ episodes: rows }, 1),
+    relatedTitles: [{ id: 21, relationType: 'PREQUEL', format: 'TV', episodes: 11, year: 2021, premiered: 20210111, titles: ['Example Tensei: Isekai Ittara'] },
+      { id: 22, relationType: 'SEQUEL', format: 'TV', episodes: 13, year: 2023, premiered: 20230703, titles: ['Example Tensei: Isekai Ittara Season 2'] }] })
+  assert.equal(await resolve(part2, '[Grp] Example Tensei - 12 [1080p].mkv', `${day(1)}T18:00:00.000Z`), true)
+  assert.equal(await resolve(part2, '[Grp] Example Tensei - 12 [1080p].mkv', `${day(12)}T18:00:00.000Z`), false, 'in its own episode 12\'s week')
+  // `Persona 4 - 01` of `Persona 4 the Animation`: the number is the title's, unless a related series opening its title so was out.
+  const p4 = tgt({ nextEpisode: 1, latestAired: 25, seasonHint: 1, format: 'TV', episodes: 25, year: 2011, titles: ['Persaga 4 the Animation'], rawSearchTitles: ['Persaga 4 the Animation'],
+    episodeAirDate: '2011-10-06T15:00:00.000Z', followingAirDate: '2011-10-13T15:00:00.000Z',
+    relatedTitles: [{ id: 23, relationType: 'ALTERNATIVE', format: 'TV', episodes: 12, year: 2014, premiered: 20140711, titles: ['Persaga 4 the Golden Animation'] }] })
+  const p4week = '2011-10-07T18:00:00.000Z'
+  assert.equal(await resolve(p4, '[Grp] Persaga 4 - 01 [720p].mkv', p4week), true)
+  assert.equal(await resolve({ ...p4, relatedTitles: [{ ...p4.relatedTitles[0], year: 2011, premiered: 20111001 }] }, '[Grp] Persaga 4 - 01 [720p].mkv', p4week), false,
+    'a related series opening its title so, out by then')
+  // Key 4, absolute 4: `- 07` is no count of it (one short of twice the absolute).
+  const p4k4 = { ...p4, nextEpisode: 4, absoluteEpisode: 4, episodeAirDate: '2011-10-27T15:00:00.000Z', followingAirDate: '2011-11-03T15:00:00.000Z' }
+  assert.equal(await resolve(p4k4, '[Grp] Persaga 4 - 04 [720p].mkv', '2011-10-28T18:00:00.000Z'), true)
+  assert.equal(await resolve(p4k4, '[Grp] Persaga 4 - 07 [720p].mkv', '2011-10-28T18:00:00.000Z'), false, 'twice the absolute less one')
 })
 
 console.log(`\n${passed} assertions passed`)

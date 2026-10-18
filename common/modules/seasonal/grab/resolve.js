@@ -1,7 +1,7 @@
 /**
  * Resolve a parsed Nyaa release against a GrabTarget (title + episode + relations).
  */
-import { releaseMatchesTargetTitles, unaccountedDerivativeMarker, releaseSeasonFromTitle, releaseSeasonSpan, releaseEpisodeSpan, partSplitNumber, releaseStatedPartAnyForm, numberBelongsToTitle, punctuationSeasonMismatch, explicitSeasonFromTitle, seasonTokenFromReleaseTitle, releaseHeadlineNamesTarget, romanSeasonIsTitleIdentity, arabicSeasonIsTitleIdentity, compoundBrandDigitIsTitleIdentity, movieInstallmentFromRelease, isFranchiseCompleteMoviePack, stripFranchisePackMarkers, stripFilmInstallmentMarkers, franchiseHeadTitles, anthologyListsTargetTitle, releaseAliasNamesTarget, releaseAliasNamesSibling, releaseNamesPartSibling, releaseAliasSegments, releaseNamesInstallmentFilm, releaseCarriesNativeTitle, releaseCarriesNativeInstallmentTitle, releaseIsSharedSubtitleIdentity, seasonWordsOnlyInOwnName, releaseNamesCourNativePart, extraInstallmentNumber, extraSeriesEpisode, namedInstallments, foldAlnum, foldedTitleKeys, latinMatchForm, titlesLooselyMatch, stripSeasonWords, stripReleaseNoise, decodeHtmlEntities } from './titleNormalize.js'
+import { releaseMatchesTargetTitles, unaccountedDerivativeMarker, releaseSeasonFromTitle, releaseSeasonSpan, releaseEpisodeSpan, partSplitNumber, releaseStatedPartAnyForm, numberBelongsToTitle, punctuationSeasonMismatch, explicitSeasonFromTitle, seasonTokenFromReleaseTitle, releaseHeadlineNamesTarget, romanSeasonIsTitleIdentity, arabicSeasonIsTitleIdentity, compoundBrandDigitIsTitleIdentity, movieInstallmentFromRelease, isFranchiseCompleteMoviePack, stripFranchisePackMarkers, stripFilmInstallmentMarkers, franchiseHeadTitles, anthologyListsTargetTitle, releaseAliasNamesTarget, releaseAliasNamesSibling, releaseNamesPartSibling, releaseAliasSegments, releaseNamesInstallmentFilm, releaseCarriesNativeTitle, releaseCarriesNativeInstallmentTitle, releaseIsSharedSubtitleIdentity, seasonWordsOnlyInOwnName, releaseNamesCourNativePart, extraInstallmentNumber, extraSeriesEpisode, namedInstallments, foldAlnum, foldedTitleKeys, latinMatchForm, titlesLooselyMatch, stripSeasonWords, stripReleaseNoise, decodeHtmlEntities, unownedNamedArc } from './titleNormalize.js'
 import { explicitEpisodeFromTitle, isDedicatedJunkExtraTitle } from '../../anime/episodeFromName.js'
 import { maskLiteralTargetTitles } from '../../anime/titleOwnedTokens.js'
 import { extrasParentTitles, extrasKindFromTitles, releaseMatchesExtrasKind, releaseMatchesExtrasParent, targetCanUseExtrasParent } from './baselineOrSearch.js'
@@ -9,7 +9,7 @@ import { mapEpisode, findSourceMappingTo } from './relations.js'
 import { allowedSearchEpisodes, installmentAbsoluteRange, isMultiEpisode, prologueFirstKey } from './episodeMapping.js'
 import { parseEpisodeField, episodeFieldCoversTarget, seadexAllowsMissingEpisode } from './episodeField.js'
 import { catalogOwnSeason, verifyBenchmarkCandidate } from './benchmarkVerifier.js'
-import { explicitTitleYears, nameSeasonOneCountsOn, sharedOpening, titleOpenings, titleOpeningCuts, ownTitleSeasonOne, ownerNumberingRunsOn, ownerOffAirAt, premieredAfter, prequelNumberingContinues, publishedWhileAiring, weeklyAiringDoubt, yearNamesOwnLine } from './aliasOwnership.js'
+import { explicitTitleYears, nameSeasonOneCountsOn, releaseTitlePrefix, sharedOpening, titleOpenings, titleOpeningCuts, ownTitleSeasonOne, ownerNumberingRunsOn, ownerOffAirAt, premieredAfter, prequelNumberingContinues, publishedWhileAiring, weeklyAiringDoubt, yearNamesOwnLine } from './aliasOwnership.js'
 
 /**
  * Season the release states in a way an alias cannot withdraw, or null.
@@ -745,18 +745,69 @@ function ownTitleOpening (headline, target) {
 }
 
 /**
+ * A later installment named by its franchise's name and its own season (`Shin no Nakama S2` for `Shin no Nakama ja Nai to Yuusha
+ * no Party wo Oidasareta node, … 2nd`, `Gochuumon wa Usagi Desu ka S3`): the line's name, its season words off, is the first
+ * whole words of one of the target's own Latin titles and of a prequel's, its season the target's, and it went out in
+ * the key's airing week when no other work answering to the name could have aired the number (`weeklyAiringDoubt`). A first
+ * installment's openings are `ownTitleOpening`'s.
+ * @param {string} line the release line
+ * @param {string} headline the parsed title
+ * @param {any} target
+ * @param {number | null} episode the stated episode
+ * @param {number | null} published epoch ms
+ */
+function franchiseNameWithOwnSeason (line, headline, target, episode, published) {
+  const want = Number(target?.seasonHint)
+  if (!(want > 1) || !(Number(episode) >= 1) || !(published > 0) || partSplitNumber(headline) != null) return false
+  const { body, season } = stripSeasonWords(headline)
+  const wordsOf = (text) => (String(text || '').normalize('NFKD').toLowerCase().match(/[\p{L}\p{N}]+/gu) || []).join(' ')
+  const head = wordsOf(body)
+  const own = [...(target?.rawSearchTitles || []), ...(target?.titles || [])]
+  // Its own season, or one its catalog names declare (`catalogOwnSeason`: `… To the Top 2nd Season` of `Haikyuu!! TO THE TOP 2`).
+  if (season !== want && !catalogOwnSeason(target, season, episode)) return false
+  const leads = (titles) => (titles || []).some((title) => wordsOf(title) === head || wordsOf(title).startsWith(`${head} `))
+  if (head.replace(/ /g, '').length < 4 || !leads(own) ||
+    !(target?.relatedTitles || []).some((relation) => relation?.relationType === 'PREQUEL' && leads(relation.titles))) return false
+  return weeklyAiringDoubt(target, { lines: [line], episode: Number(episode), season }, published) == null
+}
+
+/**
+ * `Persona 4 - 01` of `Persona 4 the Animation`: the line's whole name is an own title up to its number, words running on after
+ * it, so the number is the name's, not a season. Not an opening other catalog works' titles open with too (`sharedOpening`:
+ * `Danganronpa 3 - 01`, either half of the third season), nor where a serial work related to the target opens a title so and had
+ * premiered when the line went out; an undated line proves nothing.
+ * @param {string} line
+ * @param {any} target
+ * @param {number | null} number the number the season reader lifted
+ * @param {number | null} published epoch ms
+ */
+function numberedNameOpensOwnTitle (line, target, number, published) {
+  const name = foldAlnum(stripReleaseNoise(String(line || '')))
+  if (!(number > 1) || !name || !(published > 0)) return false
+  const opening = (title) => { const m = new RegExp(String.raw`^(.*[A-Za-z])\s+${number}\s+[A-Za-z]`).exec(String(title || '')); return m && foldAlnum(`${m[1]} ${number}`) === name ? `${m[1]} ${number}` : null }
+  const opens = (titles) => (titles || []).some(opening)
+  const serial = (relation) => ['TV', 'TV_SHORT', 'ONA'].includes(String(relation?.format || '').toUpperCase())
+  const own = [...(target?.rawSearchTitles || []), ...(target?.titles || [])].map(opening).filter(Boolean)
+  return own.length > 0 && !own.some(sharedOpening) &&
+    !(target?.relatedTitles || []).some((relation) => serial(relation) && opens(relation.titles) && !premieredAfter(relation, published))
+}
+
+/**
  * A direct serial prequel's own name with the target's absolute number past both counts (`Mushoku Tensei - 17` for the second
  * part's episode 6 after an 11-episode first part): a group numbering on from the prequel, and no local reading is left. Only
  * when the target's own title opens with that name, the line states no season, and no other related work that could hold the
- * number answers to it (by its title, or the head before its subtitle).
+ * number answers to it (by its title, or the head before its subtitle) and had premiered when the line went out.
  * @param {string} headline the parsed title
  * @param {any} target
  * @param {number} episode the stated episode
  */
-function prequelNameNumbersOn (headline, target, episode) {
+function prequelNameNumbersOn (headline, target, episode, line, published) {
   const head = foldAlnum(headline)
   const count = Number(target?.episodes)
-  if (head.length < 4 || !(count > 0 && episode > count) || stripSeasonWords(headline).season != null) return false
+  // Past its own count, or posted in the key's week before its own episode of that number aired (`Mushoku Tensei - 12` for the
+  // 12-episode second part's key 1: `weeklyAiringDoubt`).
+  if (head.length < 4 || !(count > 0) || stripSeasonWords(headline).season != null ||
+    !(episode > count || weeklyAiringDoubt(target, { lines: [line], episode, season: null }, published) == null)) return false
   const serial = (relation) => ['TV', 'TV_SHORT', 'ONA'].includes(String(relation?.format || '').toUpperCase())
   // Named by its title or by the head before its subtitle; another work too short to hold the number names nothing here.
   const names = (relation) => (relation?.titles || []).filter((title) => foldAlnum(title) === head || foldAlnum(titleHead(title)) === head)
@@ -764,7 +815,7 @@ function prequelNameNumbersOn (headline, target, episode) {
   // The prequel numbers from 1 under that name: none of its titles there states a later season or part (`… Part 2`).
   const prequels = named.filter((relation) => relation.relationType === 'PREQUEL' && serial(relation) && Number(relation.episodes) > 0 &&
     names(relation).every((title) => !(stripSeasonWords(title).season > 1) && !(partSplitNumber(title) > 1)))
-  return prequels.length === 1 && named.every((relation) => relation === prequels[0] || Number(relation?.episodes) < episode) &&
+  return prequels.length === 1 && named.every((relation) => relation === prequels[0] || Number(relation?.episodes) < episode || premieredAfter(relation, published)) &&
     episode - Number(prequels[0].episodes) === Number(target?.nextEpisode) &&
     (target?.rawSearchTitles || []).some((title) => foldAlnum(title).length > head.length && foldAlnum(title).startsWith(head))
 }
@@ -956,16 +1007,19 @@ function releaseHasUnanchoredSingleWordAlias (identityTitle, target) {
   // Whether `text` opens with `words`, read by their letters: a hyphen or an apostrophe splits words differently on each
   // side (`Kaihatsu-bu` / `Kaihatsubu`, `Shoten'in` / `Shotenin`, `Ooyuki Umi` / `Ooyukiumi`), so the folded text has to
   // start with the folded words and reach their end on one of its own word boundaries.
-  const opensWith = (text, words) => {
-    const want = identityKey(words.join(' '))
+  // A word is read without a particle's or a plural's spelling (`Sekai o` / `Sekai wo`, `Twintails` / `Twintail`).
+  const wordKey = (word) => { const key = identityKey(word); return key === 'wo' ? 'o' : key.length >= 5 ? key.replace(/s$/, '') : key }
+  const opensBy = (text, words, keyOf) => {
+    const want = words.map(keyOf).join('')
     let seen = ''
     for (const word of want ? String(text).match(/[\p{L}\p{N}]+/gu) || [] : []) {
-      seen += identityKey(word)
+      seen += keyOf(word)
       if (seen === want) return true
       if (!want.startsWith(seen)) return false
     }
     return false
   }
+  const opensWith = (text, words) => opensBy(text, words, identityKey) || opensBy(text, words, wordKey)
   return !segments.some(segment => {
     const stripped = stripReleaseNoise(segment).trim()
     const line = stripSeasonWords(stripped).body || stripped
@@ -994,6 +1048,35 @@ function releaseHasUnanchoredSingleWordAlias (identityTitle, target) {
   })
 }
 
+/**
+ * Whether the week a line went out places it although it names a subtitle none of the target's titles holds (the catalog's
+ * titles lacking it: `Hanyou no Yashahime - Sengoku Otogizoushi - 02`): the key's airing week, no other work answering to the
+ * name could have aired the number then (`weeklyAiringDoubt`). Never a line named as a related work (`Concrete Revolutio -
+ * Choujin Gensou - 05` beside its sequel), stating a part of a related work's title no title of the target holds, nor for a
+ * target a work off its serial chain is titled on from (an alternative version, a side story, a film: the subtitle may be
+ * theirs), nor a phrase after the number.
+ * @param {string} line
+ * @param {any} target
+ * @param {number | null} episode
+ * @param {number | null} published epoch ms
+ */
+function qualifierPlacedByAiring (line, target, episode, published) {
+  if (!(Number(episode) >= 1) || !(published > 0)) return false
+  const name = foldAlnum(releaseTitlePrefix(line))
+  const own = [...(target?.rawSearchTitles || []), ...(target?.titles || [])].map(foldAlnum).filter((key) => key.length >= 4)
+  const chain = (relation) => ['PREQUEL', 'SEQUEL'].includes(relation?.relationType) && ['TV', 'TV_SHORT', 'ONA'].includes(String(relation?.format || '').toUpperCase())
+  // The subtitle stands in the name before the number, not in a phrase after it (an episode title, not the key's: `Show 005
+  // The Day Everything Changed`).
+  const base = String(line).split('/').at(-1).replace(/_/g, ' ')
+  if (new RegExp(String.raw`(?:^|[\s.-])0*${Number(episode)}(?:v\d)?\s+\p{L}`, 'u').test(base)) return false
+  if (!name || (target?.relatedTitles || []).some((relation) => (relation?.titles || []).some((title) => {
+    const key = foldAlnum(title)
+    return key === name || (!chain(relation) && own.some((ownName) => key.startsWith(ownName))) ||
+      String(title).split(/\s*(?:[:：]|\s[-–—]\s)\s*/).slice(1).map(foldAlnum).some((part) => part.length >= 6 && name.includes(part) && !own.some((ownName) => ownName.includes(part)))
+  }))) return false
+  return weeklyAiringDoubt(target, { lines: [line], episode: Number(episode), season: seasonTokenFromReleaseTitle(line) ?? null }, published) == null
+}
+
 export async function resolveReleaseToTarget (parsed, target, opts = {}) {
   // `host` and `seadex` change the outcome (they relax the episode/season gates), and the
   // parsed title is what everything else keys off, so all three belong in the key.
@@ -1018,8 +1101,11 @@ export async function resolveReleaseToTarget (parsed, target, opts = {}) {
     result = { ok: false, reason: 'no_match' }
   }
   // Keep more specific season, episode and catalog sibling refusals intact.
-  if (result.ok && !opts.seadex && opts.host !== 'seadex' &&
-      releaseHasUnownedTitleSuffix(decodeHtmlEntities(opts.releaseTitle || '') || parsed.raw?.file_name || parsed.fileName || parsed.animeTitle || '', target)) {
+  const line = decodeHtmlEntities(opts.releaseTitle || '') || parsed.raw?.file_name || parsed.fileName || parsed.animeTitle || ''
+  // A named arc a title of the target holds (`unownedNamedArc`: `Goddesses Arc` of `…: Goddesses`) is no qualifier.
+  const ownArc = unownedNamedArc(releaseTitlePrefix(line), []) != null && !unownedNamedArc(releaseTitlePrefix(line), [...(target?.rawSearchTitles || []), ...(target?.titles || [])])
+  if (result.ok && !opts.seadex && opts.host !== 'seadex' && !ownArc && releaseHasUnownedTitleSuffix(line, target) &&
+      !qualifierPlacedByAiring(line, target, parseEpisodeField(parsed?.episodeNumber).single, Date.parse(String(opts.pubDate || '')) || null)) {
     result = { ok: false, reason: 'wrong_title_qualifier' }
   }
   if (cacheKey) {
@@ -1283,7 +1369,10 @@ async function resolveReleaseToTargetUncached (parsed, target, opts = {}) {
   // of that head related to it or answering to its names premiered that year too.
   if (!titleOk && !seadex) titleOk = headWithOwnYear(fileName || rawTitle, rawTitle, target)
   if (!titleOk && !seadex) titleOk = prequelNamedSeason(rawTitle, target)
-  if (!titleOk && !seadex) titleOk = ownTitleOpening(rawTitle, target) || prequelNameNumbersOn(rawTitle, target, parseEpisodeField(parsed.episodeNumber).single)
+  if (!titleOk && !seadex) titleOk = ownTitleOpening(rawTitle, target) || prequelNameNumbersOn(rawTitle, target, parseEpisodeField(parsed.episodeNumber).single, fileName || rawTitle, Date.parse(String(opts.pubDate || '')) || null)
+  if (!titleOk && !seadex && !titleVetoed && !namesPartSibling) {
+    titleOk = franchiseNameWithOwnSeason(fileName || rawTitle, rawTitle, target, parseEpisodeField(parsed.episodeNumber).single, Date.parse(String(opts.pubDate || '')) || null)
+  }
   // A line the identity verifier proves is the target's, out while the key aired (a head its airing week places: `[HorribleSubs]
   // Magi - 05`), passes the title gate as well; every gate below still runs, and delivery verifies again. A season stated in
   // `SxxEyy` must be the one TVDB files the key under, with TVDB's own number for it; a season word or tag the verifier weighs
@@ -1519,9 +1608,12 @@ async function resolveReleaseToTargetUncached (parsed, target, opts = {}) {
   if (titleOk && !seadex) {
     const literalTitles = (target.rawSearchTitles?.length ? target.rawSearchTitles : titles).filter(Boolean)
     const identityKey = title => foldAlnum(stripReleaseNoise(title).replace(/^the\s+/i, ''))
-    const ownedNames = new Set(literalTitles.map(identityKey).filter(key => key.length >= 4))
-    for (const segment of [fileName || rawTitle, ...releaseAliasSegments(fileName || rawTitle)]) {
-      const line = stripReleaseNoise(segment).trim()
+    // A title is owned as written too: the noise parser reads `Gintama - 3-nen …`'s ` - 3` as an episode.
+    const ownedNames = new Set(literalTitles.flatMap(title => [identityKey(title), foldAlnum(String(title).replace(/^the\s+/i, ''))]).filter(key => key.length >= 4))
+    const whole = fileName || rawTitle
+    for (const segment of [whole, ...releaseAliasSegments(whole)]) {
+      // The whole line without its alias groups, each read on its own (`… S02E02 (Solo Leveling Season 2: Arise …)`).
+      const line = stripReleaseNoise(segment === whole ? segment.replace(/\([^()]{2,}\)/g, ' ') : segment).trim()
       const qualified = /^([^:：]+)[:：]\s*(.+)$/.exec(line)
       if (!qualified || /\|/.test(qualified[1]) || ownedNames.has(identityKey(line)) ||
           ['MOVIE', 'SPECIAL', 'OVA', 'ONA', 'MUSIC'].includes(String(target.format || '').toUpperCase())) continue
@@ -1568,12 +1660,7 @@ async function resolveReleaseToTargetUncached (parsed, target, opts = {}) {
   if (titleOk) {
     const headline = stripReleaseNoise(String(fileName || rawTitle).split('|')[0])
       .replace(/\s[-–—]\s*\d{1,3}(?:v\d+)?\s*$/i, '').trim()
-    const arc = /(?:\s[-–—:]\s*|:\s*)([^:–—]+?\b(?:hen|arc))\s*$/i.exec(headline)
-    if (arc && ![...(target.rawSearchTitles || []), ...titles]
-      .some((title) => foldAlnum(title).includes(foldAlnum(arc[1])) ||
-        (/\b(?:hen|arc)\b/i.test(title) && foldAlnum(headline).includes(foldAlnum(title))))) {
-      return { ok: false, reason: 'wrong_named_arc' }
-    }
+    if (unownedNamedArc(headline, [...(target.rawSearchTitles || []), ...titles])) return { ok: false, reason: 'wrong_named_arc' }
   }
 
   // SeaDex rows are keyed by AniList id directly — allow a missing/weak title parse.
@@ -1837,7 +1924,8 @@ async function resolveReleaseToTargetUncached (parsed, target, opts = {}) {
   // is invisible to them; this one decides from the evidence instead — some target title
   // owns the number as a word, and the release spells that whole title out, number
   // included. A release naming a *different* installment fails it and stays rejected.
-  const seasonDigitIsName = numberBelongsToTitle(fileName || rawTitle, titles, releaseSeason)
+  const seasonDigitIsName = numberBelongsToTitle(fileName || rawTitle, titles, releaseSeason) ||
+    numberedNameOpensOwnTitle(fileName || rawTitle, target, releaseSeason, Date.parse(String(opts.pubDate || '')) || null)
   // Numbered installment films / single-entry ONA parts: ani.zip stamps `absoluteEpisode`
   // with the installment index, and donghua groups name that same index as `第N部` /
   // `Season N` / `Ⅱ`. The season reader lifts it correctly; comparing it against the
@@ -2522,8 +2610,10 @@ async function resolveReleaseToTargetUncached (parsed, target, opts = {}) {
         //
         // `allowed.includes(ep)` was dead besides: the branch above returns on exactly
         // that test, so nothing reaching here can satisfy it.
+        // Never where the key's absolute is its own number: no count of the entry stands apart from it then (`Persona 4 - 07`
+        // for key 4, absolute 4, once the title's 4 reads as no season).
         const mappedSeason = ep - abs + 1
-        if (mappedSeason === seasonEp) {
+        if (mappedSeason === seasonEp && abs !== seasonEp) {
           if (opts.trace) opts.trace.episodeVia = 'anizip_mapped_season'
           return { ok: true, episode: seasonEp }
         }

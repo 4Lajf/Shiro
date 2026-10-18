@@ -1436,6 +1436,22 @@ export function stripEpisodeLabelInfix (title) {
 }
 
 /**
+ * The named arc a headline closes with (`Show - Foo-hen`, `Show: Foo Arc`) that none of `titles` holds, else null: a title holds
+ * it when it states the arc, or ends on its name without the arc word (`The World God Only Knows - Goddesses Arc` of `The World
+ * God Only Knows: Goddesses`), or names an arc the headline holds whole.
+ * @param {string} headline
+ * @param {string[]} titles
+ */
+export function unownedNamedArc (headline, titles) {
+  const arc = /(?:\s[-–—:]\s*|:\s*)([^:–—]+?\b(?:hen|arc))\s*$/i.exec(String(headline || ''))
+  if (!arc) return null
+  const bare = foldAlnum(arc[1].replace(/[\s-]*\b(?:hen|arc)$/i, ''))
+  return (titles || []).some((alias) => foldAlnum(alias).includes(foldAlnum(arc[1])) ||
+    (/\b(?:hen|arc)\b/i.test(alias) && foldAlnum(headline).includes(foldAlnum(alias))) ||
+    (bare.length >= 4 && foldAlnum(String(alias).split(/\s*(?:[:：]|\s[-–—]\s)\s*/).slice(1).at(-1) || '') === bare)) ? null : arc[1]
+}
+
+/**
  * @param {string} title
  * @returns {{ body: string, season: number | null }}
  */
