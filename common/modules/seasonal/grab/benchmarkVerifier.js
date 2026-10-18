@@ -369,7 +369,7 @@ export function extraMarkedPath (path, target) {
  */
 export function pathNamesOwnExtraKind (path, target, extrasKind = null) {
   // The extra's own titles carry its kind (`Show OVA - 01`); a related work's title using the word does not (`Special A - 01`).
-  const related = { rawSearchTitles: (target?.relatedTitles || []).flatMap((relation) => relation?.titles || []) }
+  const related = { rawSearchTitles: relatedTitleList(target) }
   const text = maskLiteralTargetTitles(String(path || '').replace(/_/g, ' '), related)
   const kind = extrasKind && new RegExp(String.raw`\b${String(extrasKind).replace(/_/g, '[\\s-]*')}s?\b`, 'i')
   return !!(OWN_FORMAT_WORD[String(target?.format || '').toUpperCase()]?.test(text) || kind?.test(text))
@@ -423,7 +423,7 @@ export function filmTypography (title, target) {
   if (String(target?.format || '').toUpperCase() !== 'MOVIE' || !/\b(?:movie|eiga|gekijou?ban)\b/i.test(title)) return title
   // Literal own titles only, none a head a related work's name runs on from (`Show` of the series `Show: Subtitle`).
   const owns = literalTitles(target)
-  const related = (target?.relatedTitles || []).flatMap((relation) => (relation.titles || []).map(foldAlnum))
+  const related = relatedTitleList(target).map(foldAlnum)
   const numbers = owns.flatMap((own) => { const n = /\bmovie\s+0*(\d{1,2})\b/i.exec(own)?.[1]; return n ? [Number(n)] : [] })
   const gap = String.raw`(?:[^\p{L}\p{N}]+|[^\p{L}\p{N}]+${FILM_PIECE}[^\p{L}\p{N}]+)`
   for (const own of owns) {
@@ -524,7 +524,7 @@ function targetAliases (target) {
 function prequelSeasonNames (target, line) {
   const season = Number(target?.seasonHint)
   if (!(season > 1) || targetIsExtra(target) || !serialFormat(target)) return []
-  const claimed = new Set((target.relatedTitles || []).flatMap((relation) => relation?.titles || []).map(canonicalTitle)
+  const claimed = new Set(relatedTitleList(target).map(canonicalTitle)
     .filter((c) => c.season === season).map((c) => c.base))
   return (target.relatedTitles || []).filter((relation) => relation?.relationType === 'PREQUEL' &&
     serialFormat(relation))
@@ -593,6 +593,10 @@ function sharedRelatedAliasKeys (target) {
     .filter((key) => related.has(key)))
 }
 
+/** Every title of the target's direct relations. */
+const relatedTitleList = (target) => (target?.relatedTitles || []).flatMap((relation) => relation?.titles || [])
+/** The target's catalog names: its primary titles, its first search title and its native titles. */
+const catalogNameList = (target) => [target?.title, target?.english, target?.displayTitle, target?.rawSearchTitles?.[0], ...(target?.nativeTitles || [])].filter(Boolean)
 /** The target's catalog titles as the catalog spells them (`rawSearchTitles`, else `titles`), no spelling derived from them. */
 const literalTitles = (target) => Array.isArray(target?.rawSearchTitles) && target.rawSearchTitles.length ? target.rawSearchTitles : target?.titles || []
 
@@ -1281,7 +1285,7 @@ const unownedClosingPeriod = (line, target) => {
   // A period before the first season the target is (`... Second Life. S01 (Group)`) stops the sentence, where no other work
   // related to the target or answering to its names is titled so.
   const self = Number(target?.anilistId)
-  const others = [...(target?.relatedTitles || []).flatMap((relation) => (relation?.titles || []).map((title) => canonicalTitle(title).base)),
+  const others = [...relatedTitleList(target).map((title) => canonicalTitle(title).base),
     ...(target?.aliasOwners || []).filter((owner) => Number(owner?.id) !== self).map((owner) => String(owner?.key || '').split('|')[0])]
   const firstStop = (title) => (Number(target?.seasonHint) || 1) === 1 && !others.includes(canonicalTitle(title).base)
   return !latin.some((title) => /[^\p{L}\p{N}\s)\]]\s*$/u.test(title)) && latin.some((title) => foldAlnum(title).length >= 8 &&
@@ -1528,7 +1532,7 @@ function ownOneEpisodeWorkNamed (target, evidence) {
   if (evidence?.kind !== 'literal_alias' || Number(target?.episodes) !== 1 || targetPart(target) > 1 || FORMAT_WORD.test(evidence.alias)) return false
   const bare = (name) => foldAlnum(String(name).replace(/\b(?:the|ova|oad|oav|ona|specials?|movie|gekijou?ban)\b|\d+/gi, ' '))
   const own = bare(evidence.alias)
-  const related = (target?.relatedTitles || []).flatMap((relation) => relation.titles || [])
+  const related = relatedTitleList(target)
   const relatedWords = new Set(related.flatMap(titleWords))
   const words = titleWords(evidence.alias).filter((word) => /\p{L}/u.test(word))
   return words.some((word) => word.length >= 3 && relatedWords.has(word)) &&
@@ -1918,7 +1922,7 @@ function unrelatedPackSeries (target, files, selected) {
   if (!targetIsExtra(target)) return false
   const base = (title) => canonicalAlias(title).base
   const own = new Set(allTargetTitles(target).map(base).filter(Boolean))
-  const related = new Set((target?.relatedTitles || []).flatMap((relation) => relation?.titles || []).map(base))
+  const related = new Set(relatedTitleList(target).map(base))
   // The pack's numbered videos naming no kind of work, the selected ones too.
   const plain = files.flatMap((file, index) => {
     const name = String(file?.path || '').split('/').at(-1)
@@ -2154,7 +2158,7 @@ function extraOwnName (named, target, alias) {
   }
   const own = new Set(prefixes(alias).filter((value) => value.length >= 4 && value.length < base.length && base.startsWith(value)))
   if (!own.size) return false
-  const titles = (target?.relatedTitles || []).flatMap((relation) => relation?.titles || []).map(String)
+  const titles = relatedTitleList(target).map(String)
   const names = titles.map(canonicalAlias).filter((c) => !c.formatted && c.base).map((c) => c.base)
   if (names.some((value) => value.startsWith(base))) return false
   // A serial extra's name no related work's title opens as (`Yamato yo Towa ni: REBEL3199`, 26 episodes, beside its prequel `Uchuu
@@ -3257,7 +3261,7 @@ export function verifyBenchmarkCandidate (candidate, target, opts = {}) {
   }
   // Nor is a first season read off an entry with no season fact of its own (`installment` 1 by default)
   // on a line naming it only by a synonym: that name may be another work's, whose first season it states.
-  const catalogNames = [target?.title, target?.english, target?.displayTitle, target?.rawSearchTitles?.[0], ...(target?.nativeTitles || [])].filter(Boolean)
+  const catalogNames = catalogNameList(target)
   const synonymOnly = !!evidence && catalogNames.length > 0 && !catalogNames.some((name) => name === evidence.alias || mainTitle(name) === evidence.alias)
   // TVDB's season of the key stated with AniList's chain count of it, out in its airing week (`chainWeekNumber`), is the key's.
   if (Number.isFinite(statedSeason) && statedSeason > 0 && (installment == null || (wantedSeason == null && synonymOnly)) &&
@@ -3743,7 +3747,7 @@ function folderStanding (segment, target, withBase = false) {
   const titles = allTargetTitles(target)
   // A related entry's name that none of the target's catalog titles spells (`Show Season 2/` beside `Show Part 2`,
   // a synonym of whose is `Show S2`) is that entry's.
-  const catalog = [target?.title, target?.english, target?.displayTitle, target?.rawSearchTitles?.[0], ...(target?.nativeTitles || [])].filter(Boolean)
+  const catalog = catalogNameList(target)
   const relatedName = !!c.base && !catalog.some((title) => ownershipKey(canonicalAlias(title)) === ownershipKey(c)) &&
     (target?.relatedTitles || []).some((relation) => (relation.titles || []).some((title) => ownershipKey(canonicalAlias(title)) === ownershipKey(c)))
   const head = c.base.length >= 3 && c.season == null && c.part == null && !c.numeral && titles.some((title) => canonicalAlias(title).base.startsWith(c.base))
@@ -3782,7 +3786,7 @@ function folderStanding (segment, target, withBase = false) {
   // A word beyond the target's own names makes the name another work's, unless it is copy or edition vocabulary (`DC`,
   // `Remastered`, `AVI`, `unofficial`) or a spelling of the target's own name (`Konnani` for `Konna ni`) no related
   // work's title carries.
-  const related = new Set((target?.relatedTitles || []).flatMap((relation) => (relation.titles || []).flatMap(titleWords)))
+  const related = new Set(relatedTitleList(target).flatMap(titleWords))
   const ownRun = titles.map(foldAlnum).join('|')
   cache.set(segment, { standing, base: n.base, counted: counted || listed === 'other', count: counted ? n.season ?? n.part : null,
     foreign: words.some((word) => !own.has(word) && !GENERIC_TITLE_WORDS.has(word) && !PACKAGE_COPY_WORD.test(word) && !DVD_REGION_TOKEN.test(word) &&
@@ -4448,7 +4452,7 @@ function fileNameNamesOtherWork (path, target, readings, listing = []) {
   if (!words.length) return false
   // The target's names, and its related works' (each a competitor the settles weigh: `weeklyAiringDoubt`, `countClosedPack`).
   const catalog = [...allTargetTitles(target), target?.title, target?.english, target?.displayTitle, ...(target?.nativeTitles || []),
-    ...(target?.relatedTitles || []).flatMap((relation) => relation?.titles || [])].filter(Boolean)
+    ...relatedTitleList(target)].filter(Boolean)
   const key = foldAlnum(name)
   if (key && catalog.some((title) => [title.replace(/\s*[([（【][^)\]）】]*[)\]）】]/g, ' '), mainTitle(title)].some((spelling) => foldAlnum(spelling) === key))) return false
   const own = new Set(catalog.flatMap(latinWords))
