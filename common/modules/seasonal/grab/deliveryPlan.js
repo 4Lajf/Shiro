@@ -746,6 +746,9 @@ export function seasonalManifestIntentFileSelection (manifest, intent, opts = {}
   const wantedEpisodes = continuousPack?.status === 'mapped' ? [continuousPack.packEpisode] : intentEpisodes
   const targetRequest = normalizeSeasonalTargetReference(opts?.target || intent)
   const hint = manifestFileIndexHintSelection(files, intent?.fileIndexHints)
+  // The full manifest oracle on a selection of this torrent's files.
+  const proveFiles = (selectedFileIndexes) => verifyBenchmarkTorrentManifest(opts.candidate, opts.target,
+    Array.isArray(manifest) ? { files } : manifest, { selectedFileIndexes, wholePackFallback: false, catalogReference: opts.catalogReference })
   if (!hint.usedFileIndexHint) {
     const filenameSelection = seasonalWantedFileSelection(names, wantedEpisodes, selectionOpts)
     let filenameVerified = false
@@ -757,10 +760,7 @@ export function seasonalManifestIntentFileSelection (manifest, intent, opts = {}
       // A numbered interview or alternate cut can resemble the requested episode.
       // Narrow only when exactly one file proves the entire target independently;
       // duplicate valid encodes and multi-episode requests retain their ambiguity.
-      const proofs = filenameSelection.selectedFileIndexes.map(index => ({ index,
-        proof: verifyBenchmarkTorrentManifest(opts.candidate, opts.target,
-          Array.isArray(manifest) ? { files } : manifest,
-          { selectedFileIndexes: [index], wholePackFallback: false, catalogReference: opts.catalogReference }) }))
+      const proofs = filenameSelection.selectedFileIndexes.map(index => ({ index, proof: proveFiles([index]) }))
         .filter(({ proof }) => proof.verdict === 'verified')
       // Of the files proving it, one stating the episode alone beats one stating a range holding it (`- 01-12`: a clip or a
       // compilation), and one whose own name proves the target beats one proven only by its folder or a settle (`Hamatora -
@@ -787,9 +787,7 @@ export function seasonalManifestIntentFileSelection (manifest, intent, opts = {}
       }
     }
     if (filenameSelection.selectedFileIndexes.length && opts.target && opts.candidate) {
-      const verification = verifyBenchmarkTorrentManifest(opts.candidate, opts.target,
-        Array.isArray(manifest) ? { files } : manifest,
-        { selectedFileIndexes: filenameSelection.selectedFileIndexes, wholePackFallback: false, catalogReference: opts.catalogReference })
+      const verification = proveFiles(filenameSelection.selectedFileIndexes)
       filenameVerified = verification.verdict === 'verified'
       const contradicts = verification.conflicts.some(conflict => {
         // Path-only callers do not have torrent metadata yet. Missing metadata
@@ -821,9 +819,7 @@ export function seasonalManifestIntentFileSelection (manifest, intent, opts = {}
         .filter(value => Number.isInteger(value) && value > 0 && !wantedEpisodes.includes(value))
       // Each alternative is tried on its own: exactly one file, independently proven, is delivered.
       const proven = alternatives.map((value) => seasonalWantedFileSelection(names, [value], selectionOpts))
-        .filter((mapped) => mapped.selectedFileIndexes.length === 1 && verifyBenchmarkTorrentManifest(opts.candidate, opts.target,
-          Array.isArray(manifest) ? { files } : manifest,
-          { selectedFileIndexes: mapped.selectedFileIndexes, wholePackFallback: false, catalogReference: opts.catalogReference }).verdict === 'verified')
+        .filter((mapped) => mapped.selectedFileIndexes.length === 1 && proveFiles(mapped.selectedFileIndexes).verdict === 'verified')
       if (new Set(proven.map((mapped) => mapped.selectedFileIndexes[0])).size === 1) {
         return { ...proven[0], rejectedFileIndexes: [...new Set([...filenameSelection.rejectedFileIndexes, ...proven[0].rejectedFileIndexes])],
           selectionVetoed: false, usedFileIndexHint: false, fileIndexHintStatus: hint.fileIndexHintStatus }
@@ -845,9 +841,7 @@ export function seasonalManifestIntentFileSelection (manifest, intent, opts = {}
     if (!filenameSelection.selectedFileIndexes.length && videoIndexes.length === 1 && wantedEpisodes.length <= 1 && opts.candidate &&
         (onlyWork || (read.length ? read.some((episode) => holds(episode, episode)) : !filenameSelection.rejectedFileIndexes.length) ||
           (fileSpan && holds(fileSpan.lo, fileSpan.hi)) || (prologueFirstKey(opts.target) && holds(1, 1)))) {
-      const verification = verifyBenchmarkTorrentManifest(opts.candidate, opts.target,
-        Array.isArray(manifest) ? { files } : manifest,
-        { selectedFileIndexes: videoIndexes, wholePackFallback: false, catalogReference: opts.catalogReference })
+      const verification = proveFiles(videoIndexes)
       if (verification.verdict === 'verified') {
         return { selectedFileIndexes: videoIndexes, rejectedFileIndexes: [], selectionVetoed: false,
           usedFileIndexHint: false, fileIndexHintStatus: hint.fileIndexHintStatus }
@@ -860,9 +854,7 @@ export function seasonalManifestIntentFileSelection (manifest, intent, opts = {}
       const mainVideos = videoIndexes.filter(index => !pathIsDedicatedMovieSupplement(names[index]) && !extraMarkedPath(names[index], opts.target) &&
         !plainTwinTail(names[index], videoIndexes.map((other) => names[other])))
       if (mainVideos.length === 1) {
-        const verification = verifyBenchmarkTorrentManifest(opts.candidate, opts.target,
-          Array.isArray(manifest) ? { files } : manifest,
-          { selectedFileIndexes: mainVideos, wholePackFallback: false, catalogReference: opts.catalogReference })
+        const verification = proveFiles(mainVideos)
         if (verification.verdict === 'verified') {
           return { selectedFileIndexes: mainVideos, rejectedFileIndexes: videoIndexes.filter(index => index !== mainVideos[0]),
             selectionVetoed: false, usedFileIndexHint: false, fileIndexHintStatus: hint.fileIndexHintStatus }
