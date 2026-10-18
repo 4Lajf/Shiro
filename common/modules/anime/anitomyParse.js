@@ -82,6 +82,7 @@ export async function anitomyscript (...args) {
   for (let i = 0; i < parseObjs.length; i++) {
     const obj = parseObjs[i]
     obj.anime_title ??= ''
+    batchDashRange(obj, inputs[i] || obj.file_name || '')
     preferClosingEpisodeMarker(obj, inputs[i] || obj.file_name || '')
     const seasonMatch = obj.anime_title.match(/S(\d{2})E(\d{2})|S(\d{2})|season-(\d+)/i)
     if (seasonMatch) {
@@ -140,6 +141,22 @@ export {
   episodeFromFileName,
   wantedEpisodeFileIndexes
 } from './episodeFromName.js'
+
+/**
+ * A batch named by its spaced range (`Show - 05 - 08 - Batch`, `Show - 142 & 143v2 - Batch`):
+ * Anitomy keeps one end, or glues the first number into the name. The range is the episode.
+ * @param {import('anitomyscript').AnitomyResult} obj
+ * @param {string} sourceTitle
+ */
+function batchDashRange (obj, sourceTitle) {
+  const file = String(sourceTitle || '').replace(/\\/g, '/').split('/').at(-1)
+  const m = /^(.*?\S)\s[-–—]\s+(\d{1,4})(?:v\d+)?\s*[-–—~&]\s*(\d{1,4})(?:v\d+)?\s+[-–—]\s+Batch\b/i.exec(file)
+  const name = m?.[1].replace(/^(?:\s*\[[^\]]*\])+/, '').trim()
+  if (!m || Number(m[3]) <= Number(m[2]) || !/\p{L}/u.test(name)) return
+  obj.episode_number = [m[2], m[3]]
+  obj.anime_title = name
+  delete obj.episode_title
+}
 
 /**
  * Anitomy can take a number inside the name for the episode when an explicit episode marker

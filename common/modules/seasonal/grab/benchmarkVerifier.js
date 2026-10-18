@@ -55,9 +55,9 @@ function bindNativeIdentity (originalTarget, resolvedTarget = originalTarget) {
   return target
 }
 
-export const BENCHMARK_VERIFIER_VERSION = 'strict-title-v82'
+export const BENCHMARK_VERIFIER_VERSION = 'strict-title-v83'
 /** Proof derived from the immutable `info` dictionary and its actual file list. */
-export const BENCHMARK_FILE_VERIFIER_VERSION = 'strict-file-v89'
+export const BENCHMARK_FILE_VERIFIER_VERSION = 'strict-file-v90'
 /**
  * The benchmark target builder (`buildTarget` in the probe, its replay in the report) whose
  * snapshots this verifier reads. A snapshot from another builder carries other evidence
@@ -390,8 +390,20 @@ function normalizeSeasonOrdinals (value) {
   return String(value || '').replace(/\b(first|second|third|fourth|fifth|sixth|seventh|eighth|ninth|tenth)(?=\s+season\b)/gi,
     word => SEASON_ORDINALS[word.toLowerCase()])
 }
+/**
+ * A name glued to the installment it closes (`danmachi5 - 07`) spells the name and the number apart (`danmachi 5`): only when
+ * the letters are an own title's whole name without its season words and the number is the target's own installment.
+ */
+function splitGluedInstallment (title, target) {
+  const installment = benchmarkSeasonHint(target)
+  if (!(installment >= 2)) return title
+  return title.replace(/(^|[\s\])])([A-Za-z]{4,})0*(\d{1,2})(?=\s+[-–—]\s+\d)/g, (whole, lead, name, number) =>
+    Number(number) === installment && allTargetTitles(target).some((alias) => foldAlnum(stripSeasonWords(alias).body) === foldAlnum(name))
+      ? `${lead}${name} ${number}` : whole)
+}
+
 function sourceReleaseTypography (value, target) {
-  const title = normalizeReleaseBrackets(value)
+  const title = splitGluedInstallment(normalizeReleaseBrackets(value), target)
   return sourceBoundTargets.has(target) ? normalizeSeasonOrdinals(title.replace(/_/g, ' ')) : title
 }
 

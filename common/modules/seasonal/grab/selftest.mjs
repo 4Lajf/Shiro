@@ -16522,6 +16522,23 @@ await okAsync('a number inside the name is not the episode when an episode marke
   assert.equal((await resolveReleaseToTarget(await parseReleaseTitle(zero), tgt({ nextEpisode: 1, latestAired: 12, titles: ['Example Saga'] }), { releaseTitle: zero })).ok, false)
 })
 
+await okAsync('a batch named by its spaced range states the range', async () => {
+  for (const [title, range, name] of [
+    ['[Grp] Example Saga - 05 - 08 - Batch [720p][MP4][AAC]', ['05', '08'], 'Example Saga'],
+    ['[Grp] Example Saga - 01 - 03v2 - Batch [720p][MP4][AAC]', ['01', '03'], 'Example Saga'],
+    ['[Grp] Example Saga: Arc - 142 & 143v2 - Batch [720p][MP4][AAC]', ['142', '143'], 'Example Saga: Arc']
+  ]) {
+    const parsed = await parseReleaseTitle(title)
+    assert.deepEqual(parsed.episodeNumber, range, title)
+    assert.equal(parsed.animeTitle, name, title)
+  }
+  // No batch word: an episode before an episode title keeps its own number.
+  assert.equal(String((await parseReleaseTitle('[Grp] Example Saga - 05 - 08 Title [1080p].mkv')).episodeNumber), '05')
+  const target = tgt({ nextEpisode: 6, latestAired: 12, titles: ['Example Saga'] })
+  const batch = '[Grp] Example Saga - 05 - 08 - Batch [720p][MP4][AAC]'
+  assert.equal((await resolveReleaseToTarget(await parseReleaseTitle(batch), target, { releaseTitle: batch })).ok, true)
+})
+
 await okAsync('the head of an own title beside the own start year names this version of the head', async () => {
   const remake = tgt({ nextEpisode: 1, latestAired: 12, year: 2017, format: 'TV', titles: ['Example Journey -the Beautiful World- the Animated Series'],
     rawSearchTitles: ['Example Journey -the Beautiful World- the Animated Series'],
