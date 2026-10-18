@@ -431,6 +431,8 @@ export function prequelNumberingContinues (target, relation, episode, statedSeas
 }
 
 /** @param {{ base: string, season?: number | null, part?: number | null }} c */
+/** The target's own titles: its search titles, then its catalog titles. */
+export const ownTitleList = (target) => [...(target?.rawSearchTitles || []), ...(target?.titles || [])]
 export const ownershipKey = (c) => `${c.base}|${c.season ?? 1}|${c.part ?? 1}`
 
 /**
@@ -814,7 +816,7 @@ export function publishedWhileAiring (target, publishedAt, line = '') {
  * @param {number} episode
  */
 export function statesOwnSeason (target, season, episode) {
-  const titled = [...new Set([...(target?.rawSearchTitles || []), ...(target?.titles || [])].map((title) => canonicalTitle(title).season).filter((n) => n > 0))]
+  const titled = [...new Set(ownTitleList(target).map((title) => canonicalTitle(title).season).filter((n) => n > 0))]
   return (titled.length ? titled : [Number(target?.seasonHint) || 1]).includes(season) ||
     (season === Number(target?.mappedSeason) && episode === Number(target?.mappedEpisode ?? target?.nextEpisode))
 }
@@ -897,7 +899,7 @@ export function weeklyAiringDoubt (target, { lines, episode, season, stating = l
   const named = (base) => heads.some((head) => String(base || '').startsWith(head))
   const answers = (owner) => named(String(owner?.key || '').split('|')[0]) || (owner?.titles || []).some((title) => named(canonicalTitle(title).base))
   const statedYears = lines.flatMap((line) => explicitTitleYears(line))
-  if (late && ![...(target?.rawSearchTitles || []), ...(target?.titles || [])].some((title) => heads.includes(canonicalTitle(title).base)) &&
+  if (late && !ownTitleList(target).some((title) => heads.includes(canonicalTitle(title).base)) &&
     ![...owners.values()].some(answers)) return 'name'
   const mayNumber = (owner) => {
     if (!answers(owner) || !premiereWindow(owner) || premieredAfter(owner, published) || (statedYears.length && !statedYears.includes(Number(owner.year)))) return false
@@ -914,7 +916,7 @@ export function weeklyAiringDoubt (target, { lines, episode, season, stating = l
   const whole = [...new Set(stating.map((line) => new RegExp(String.raw`^(.+)\s[-–—~]\s*0*${episode}(?:v\d+)?(?=\s|[[(.]|$)`)
     .exec(String(line).split('/').at(-1).replace(/_/g, ' ').replace(/^(?:\s*\[[^\]]*\])+/, '').trim())?.[1]).filter(Boolean).map((name) => canonicalTitle(name))
     .filter((c) => c.base).map(ownershipKey))]
-  const ownName = [...(target?.rawSearchTitles || []), ...(target?.titles || [])].some((title) => whole.includes(ownershipKey(canonicalTitle(title))))
+  const ownName = ownTitleList(target).some((title) => whole.includes(ownershipKey(canonicalTitle(title))))
   const homonym = (owner) => !ownName && serialFormat(owner) && !!premiereWindow(owner) && !premieredAfter(owner, published) && (whole.includes(String(owner?.key || '')) || (owner?.titles || []).some((title) => whole.includes(ownershipKey(canonicalTitle(title))))) &&
     !(owner.chain || []).map(Number).includes(Number(target?.anilistId)) && !(['PREQUEL', 'SEQUEL'].includes(owner.relationType) && serialFormat(owner)) &&
     !(Number(owner.episodes) > 0 && Number(owner.episodes) < episode) && !(statedYears.length && !statedYears.includes(Number(owner.year)))

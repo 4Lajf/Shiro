@@ -9,7 +9,7 @@ import { mapEpisode, findSourceMappingTo } from './relations.js'
 import { allowedSearchEpisodes, installmentAbsoluteRange, isMultiEpisode, prologueFirstKey, serialFormat } from './episodeMapping.js'
 import { parseEpisodeField, episodeFieldCoversTarget, seadexAllowsMissingEpisode } from './episodeField.js'
 import { catalogOwnSeason, filmTypography, verifyBenchmarkCandidate } from './benchmarkVerifier.js'
-import { discSourced, explicitTitleYears, nameSeasonOneCountsOn, releaseTitlePrefix, sharedOpening, titleOpenings, titleOpeningCuts, ownTitleSeasonOne, ownerNumberingRunsOn, ownerOffAirAt, premieredAfter, prequelNumberingContinues, publishedWhileAiring, weeklyAiringDoubt, yearNamesOwnLine } from './aliasOwnership.js'
+import { discSourced, explicitTitleYears, ownTitleList, nameSeasonOneCountsOn, releaseTitlePrefix, sharedOpening, titleOpenings, titleOpeningCuts, ownTitleSeasonOne, ownerNumberingRunsOn, ownerOffAirAt, premieredAfter, prequelNumberingContinues, publishedWhileAiring, weeklyAiringDoubt, yearNamesOwnLine } from './aliasOwnership.js'
 
 /**
  * Season the release states in a way an alias cannot withdraw, or null.
@@ -719,7 +719,7 @@ function headWithOwnYear (line, headline, target) {
   const year = Number(target?.year)
   const head = foldAlnum(headline)
   if (!(year > 0) || head.length < 6 || !explicitTitleYears(line).includes(year)) return false
-  if (![...(target?.rawSearchTitles || []), ...(target?.titles || [])].some((title) => foldAlnum(titleHead(title)) === head ||
+  if (!ownTitleList(target).some((title) => foldAlnum(titleHead(title)) === head ||
     titleOpeningCuts(title).some((opening) => foldAlnum(opening) === head))) return false
   return !(target?.relatedTitles || []).some((relation) => Number(relation?.year) === year && (relation.titles || []).some((title) => foldAlnum(title).startsWith(head))) &&
     !(target?.aliasOwners || []).some((owner) => Number(owner?.year) === year && Number(owner?.id) !== Number(target?.anilistId) && foldAlnum(String(owner.key || '').split('|')[0]).startsWith(head))
@@ -756,7 +756,7 @@ function franchiseNameWithOwnSeason (line, headline, target, episode, published)
   const { body, season } = stripSeasonWords(headline)
   const wordsOf = (text) => (String(text || '').normalize('NFKD').toLowerCase().match(/[\p{L}\p{N}]+/gu) || []).join(' ')
   const head = wordsOf(body)
-  const own = [...(target?.rawSearchTitles || []), ...(target?.titles || [])]
+  const own = ownTitleList(target)
   // Its own season, or one its catalog names declare (`catalogOwnSeason`: `… To the Top 2nd Season` of `Haikyuu!! TO THE TOP 2`).
   if (season !== want && !catalogOwnSeason(target, season, episode)) return false
   const leads = (titles) => (titles || []).some((title) => wordsOf(title) === head || wordsOf(title).startsWith(`${head} `))
@@ -784,7 +784,7 @@ function numberedNameOpensOwnTitle (line, target, number, published) {
   if (!(number > 1) || !name || !(published > 0)) return false
   const opening = (title) => { const m = new RegExp(String.raw`^(.*[A-Za-z])\s+${number}\s+[A-Za-z]`).exec(String(title || '')); return m && foldAlnum(`${m[1]} ${number}`) === name ? `${m[1]} ${number}` : null }
   const opens = (titles) => (titles || []).some(opening)
-  const own = [...(target?.rawSearchTitles || []), ...(target?.titles || [])].map(opening).filter(Boolean)
+  const own = ownTitleList(target).map(opening).filter(Boolean)
   return own.length > 0 && !own.some(sharedOpening) &&
     !(target?.relatedTitles || []).some((relation) => serialFormat(relation) && opens(relation.titles) && !premieredAfter(relation, published))
 }
@@ -1059,7 +1059,7 @@ function releaseHasUnanchoredSingleWordAlias (identityTitle, target) {
 function qualifierPlacedByAiring (line, target, episode, published) {
   if (!(Number(episode) >= 1) || !(published > 0)) return false
   const name = foldAlnum(releaseTitlePrefix(line))
-  const own = [...(target?.rawSearchTitles || []), ...(target?.titles || [])].map(foldAlnum).filter((key) => key.length >= 4)
+  const own = ownTitleList(target).map(foldAlnum).filter((key) => key.length >= 4)
   const chain = (relation) => ['PREQUEL', 'SEQUEL'].includes(relation?.relationType) && serialFormat(relation)
   // The subtitle stands in the name before the number, not in a phrase after it (an episode title, not the key's: `Show 005
   // The Day Everything Changed`).
@@ -1105,7 +1105,7 @@ export async function resolveReleaseToTarget (parsed, target, opts = {}) {
   // Keep more specific season, episode and catalog sibling refusals intact.
   const line = decodeHtmlEntities(opts.releaseTitle || '') || parsed.raw?.file_name || parsed.fileName || parsed.animeTitle || ''
   // A named arc a title of the target holds (`unownedNamedArc`: `Goddesses Arc` of `…: Goddesses`) is no qualifier.
-  const ownArc = unownedNamedArc(releaseTitlePrefix(line), []) != null && !unownedNamedArc(releaseTitlePrefix(line), [...(target?.rawSearchTitles || []), ...(target?.titles || [])])
+  const ownArc = unownedNamedArc(releaseTitlePrefix(line), []) != null && !unownedNamedArc(releaseTitlePrefix(line), ownTitleList(target))
   if (result.ok && !opts.seadex && opts.host !== 'seadex' && !ownArc && releaseHasUnownedTitleSuffix(line, target) &&
       !qualifierPlacedByAiring(line, target, parseEpisodeField(parsed?.episodeNumber).single, Date.parse(String(opts.pubDate || '')) || null)) {
     result = { ok: false, reason: 'wrong_title_qualifier' }
