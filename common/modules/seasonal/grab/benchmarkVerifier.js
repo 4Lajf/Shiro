@@ -55,9 +55,9 @@ function bindNativeIdentity (originalTarget, resolvedTarget = originalTarget) {
   return target
 }
 
-export const BENCHMARK_VERIFIER_VERSION = 'strict-title-v81'
+export const BENCHMARK_VERIFIER_VERSION = 'strict-title-v84'
 /** Proof derived from the immutable `info` dictionary and its actual file list. */
-export const BENCHMARK_FILE_VERIFIER_VERSION = 'strict-file-v88'
+export const BENCHMARK_FILE_VERIFIER_VERSION = 'strict-file-v91'
 /**
  * The benchmark target builder (`buildTarget` in the probe, its replay in the report) whose
  * snapshots this verifier reads. A snapshot from another builder carries other evidence
@@ -65,7 +65,7 @@ export const BENCHMARK_FILE_VERIFIER_VERSION = 'strict-file-v88'
  * `ownEpisodeRenumbering`, owner rows without their numbering `reach` / `chain`), so
  * measurement replays refuse it instead of verifying against it.
  */
-export const BENCHMARK_TARGET_BUILDER_VERSION = 'audit-target-v43'
+export const BENCHMARK_TARGET_BUILDER_VERSION = 'audit-target-v44'
 /**
  * The target's direct relation snapshot (`relatedTitles`, hashed as `relationSnapshotSha256`):
  * the one builder both the probe (`library-search-audit.mjs`) and the strict report's replay
@@ -78,29 +78,34 @@ export const BENCHMARK_TARGET_BUILDER_VERSION = 'audit-target-v43'
  * an old export contributes nothing), never the target itself or a repeated id, never a node
  * with no literal title, and `premiered` (`premiereStamp`) only when the start month is known.
  * The benchmark record also names `nodeType`.
+ *
+ * A serial SEQUEL of a direct serial SEQUEL (its media from `resolveMedia`, when that resolves it)
+ * is the franchise's next part too, and joins as a SEQUEL after the direct relations: a weekly line
+ * of the target's name posted in its weeks is that part's (`Future Card Buddyfight - 27` in
+ * Buddyfight DDD's weeks, two parts on).
  * @param {any} media frozen AniList media with `relations.edges`
+ * @param {((id: number) => any) | null} [resolveMedia] the library's resolver (probe, app) or the frozen sequel graph's (report)
  */
-export function benchmarkRelatedTitleSnapshot (media) {
-  const seen = new Set()
+export function benchmarkRelatedTitleSnapshot (media, resolveMedia = null) {
+  const seen = new Set([Number(media?.id)])
   const related = []
-  for (const edge of media?.relations?.edges || []) {
+  const add = (edge, relationType) => {
     const node = edge?.node || {}
     const id = Number(node.id)
-    if (String(node.type || '').toUpperCase() !== 'ANIME') continue
-    if (!Number.isFinite(id) || id === Number(media?.id) || seen.has(id)) continue
+    if (String(node.type || '').toUpperCase() !== 'ANIME' || !Number.isFinite(id) || seen.has(id)) return
     const titles = [...new Set([
       node.title?.romaji,
       node.title?.english,
       node.title?.userPreferred,
       ...(node.synonyms || [])
     ].map((value) => String(value || '').trim()).filter((value) => value.length > 1))]
-    if (!titles.length) continue
+    if (!titles.length) return
     seen.add(id)
     const premiered = premiereStamp(node.startDate)
     related.push({
       id,
       nodeType: 'ANIME',
-      relationType: edge?.relationType || null,
+      relationType,
       format: node.format || null,
       episodes: Number(node.episodes) || null,
       year: Number(node.startDate?.year) || Number(node.seasonYear) || null,
@@ -108,8 +113,16 @@ export function benchmarkRelatedTitleSnapshot (media) {
       titles
     })
   }
+  for (const edge of media?.relations?.edges || []) add(edge, edge?.relationType || null)
+  if (typeof resolveMedia === 'function') {
+    for (const id of serialSequelIds(media)) for (const edge of serialSequelEdges(resolveMedia(id))) add(edge, 'SEQUEL')
+  }
   return related
 }
+const serialSequelEdges = (media) => (media?.relations?.edges || []).filter((edge) => edge?.relationType === 'SEQUEL' &&
+  String(edge?.node?.type || '').toUpperCase() === 'ANIME' && serialFormat(edge.node))
+/** The ids of a media's direct serial SEQUELs, whose own serial sequels the relation snapshot adds. */
+export const serialSequelIds = (media) => [...new Set(serialSequelEdges(media).map((edge) => Number(edge.node.id)).filter(Number.isFinite))]
 /** Raw `.torrent` evidence is retained so reports can re-derive the saved file manifest. */
 export const BENCHMARK_TORRENT_EVIDENCE_VERSION = 'torrent-evidence-v1'
 
@@ -181,8 +194,9 @@ function unownedWorkKind (line, target, extraNotes = false) {
   const ownWord = (word) => named.includes(word.toLowerCase()) ||
     (!/\p{Script=Latin}/u.test(word) && [...titles, ...(target?.nativeTitles || [])].some((title) => String(title).includes(word)))
   // A spin-off word or a note inside the leading group tag (`[Chibi-Subs]`) is the group's name. An own name's word
-  // is its own only in the name, not after the episode (`Show: Special Unit - 01 [Special Episode]`).
-  const lead = /^(?:\s*\[[^\]]*\])*/.exec(masked)[0].length
+  // is its own only in the name, not after the episode (`Show: Special Unit - 01 [Special Episode]`). A bracket the masked
+  // name opened (`[Oshi no Ko]`) is no tag.
+  const lead = /^(?:\s*\[[^\][]*\])*/.exec(masked)[0].length
   const marker = EPISODE_MARKER.exec(masked)
   // Right before an episode label (`Show 2 - Special Episode 1`, `Show - OVA Ep01`) the word names the work the
   // episode is of, an own name's word too.
@@ -201,6 +215,11 @@ function unownedWorkKind (line, target, extraNotes = false) {
     !(ownWord(m[0]) && !(marker && m.index >= marker.index) && !labels(m)) && !(m.index < lead && NOTE_WORD.test(m[0])) && !titled(m))
   if (kinds.some((m) => !bonus.includes(m) && (!marker || m.index < marker.index || labels(m)))) return 'named'
   const words = (text) => text.split(/[\s\-–—~:,.]+/).filter(Boolean)
+  // A phrase set off right before the number opening with an extra's or a cut's word (`Show - Prologue - 02`, `[Oshi no Ko] 2nd
+  // Season - Bonus - 02`) names the work the number is of, no episode title, unless the target's own names hold its words.
+  const setOff = !extraNotes && marker ? /\s[-–—~]\s+([^-–—~[\]()]+?)\s*$/.exec(masked.slice(lead, marker.index))?.[1] : null
+  const opening = setOff && (EXTRAS_OPENING.exec(setOff) || CUT_ALONE.exec(setOff))
+  if (opening && !own?.test(opening[0]) && !words(setOff).every(ownWord)) return 'named'
   // A lone phrase after the key's own number (a few words before the first tag) ending in such a word or a cut's noun, and
   // not the key's own title, is the extra sharing the number however it is set off (`- 05 - Commentary`, `- 05 - Uncut
   // Scene`, `Episode 5 Live Event`, `- 05 - Mini Episode`). Where ani.zip titles the key a short title (`- 12 - Epilogue`) is
@@ -371,8 +390,48 @@ function normalizeSeasonOrdinals (value) {
   return String(value || '').replace(/\b(first|second|third|fourth|fifth|sixth|seventh|eighth|ninth|tenth)(?=\s+season\b)/gi,
     word => SEASON_ORDINALS[word.toLowerCase()])
 }
+/**
+ * A name glued to the installment it closes (`danmachi5 - 07`) spells the name and the number apart (`danmachi 5`): only when
+ * the letters are an own title's whole name without its season words and the number is the target's own installment.
+ */
+function splitGluedInstallment (title, target) {
+  const installment = benchmarkSeasonHint(target)
+  if (!(installment >= 2)) return title
+  return title.replace(/(^|[\s\])])([A-Za-z]{4,})0*(\d{1,2})(?=\s+[-–—]\s+\d)/g, (whole, lead, name, number) =>
+    Number(number) === installment && allTargetTitles(target).some((alias) => foldAlnum(stripSeasonWords(alias).body) === foldAlnum(name))
+      ? `${lead}${name} ${number}` : whole)
+}
+
+// A film's line setting its film word apart from a title of its own (`Show Movie 20 - Subtitle` for `Show: Subtitle`, `Eiga
+// Show - Movie`): the word is the format's. A film number other than the one its own titles state, or a film word joined to
+// other contents (`Show Movie + OVA`), is left alone.
+const FILM_PIECE = String.raw`(?:(?:the\s+)?movie(?:\s+0*\d{1,2})?|\(\s*movie\s*\))`
+export function filmTypography (title, target) {
+  if (String(target?.format || '').toUpperCase() !== 'MOVIE' || !/\b(?:movie|eiga|gekijou?ban)\b/i.test(title)) return title
+  // Literal own titles only, none a head a related work's name runs on from (`Show` of the series `Show: Subtitle`).
+  const owns = Array.isArray(target?.rawSearchTitles) && target.rawSearchTitles.length ? target.rawSearchTitles : target?.titles || []
+  const related = (target?.relatedTitles || []).flatMap((relation) => (relation.titles || []).map(foldAlnum))
+  const numbers = owns.flatMap((own) => { const n = /\bmovie\s+0*(\d{1,2})\b/i.exec(own)?.[1]; return n ? [Number(n)] : [] })
+  const gap = String.raw`(?:[^\p{L}\p{N}]+|[^\p{L}\p{N}]+${FILM_PIECE}[^\p{L}\p{N}]+)`
+  for (const own of owns) {
+    const words = /\b(?:movie|eiga|gekijou?ban)\b/i.test(own) || !isStrongAlias(own) || related.some((title) => title.startsWith(foldAlnum(own)))
+      ? null : own.match(/[\p{L}\p{N}]+/gu)
+    if (!words || words.length < 2) continue
+    const re = new RegExp(String.raw`^((?:\s*\[[^\]]*\])*\s*)((?:eiga|gekijou?ban)\s+)?${words.map((word) => word.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join(gap)}` +
+      String.raw`(?:\s*[-–—:]?\s*${FILM_PIECE})?(?![\p{L}\p{N}])(?!\s*[+&])`, 'iu')
+    const match = re.exec(title)
+    // A film word only leading the line (`Gekijouban Show`) leaves the title as written: nothing to set apart.
+    const spelled = match?.[0].slice(match[1].length + (match[2] || '').length)
+    if (!spelled || !/\bmovie\b/i.test(spelled)) continue
+    const number = /\bmovie\s+0*(\d{1,2})\b/i.exec(spelled)?.[1]
+    if (number && numbers.length && !numbers.includes(Number(number))) continue
+    return match[1] + own + title.slice(match[0].length)
+  }
+  return title
+}
+
 function sourceReleaseTypography (value, target) {
-  const title = normalizeReleaseBrackets(value)
+  const title = filmTypography(splitGluedInstallment(normalizeReleaseBrackets(value), target), target)
   return sourceBoundTargets.has(target) ? normalizeSeasonOrdinals(title.replace(/_/g, ' ')) : title
 }
 
@@ -1298,8 +1357,13 @@ function statedEpisode (title, target) {
   // The name after the bar is the work's other name, or the franchise head its own names open with (`Overlord II - 04 | Overlord`);
   // one naming another related work instead (`Overlord - 04 | Overlord II`) leaves the number to neither.
   const barName = dash && /^\s*\|\s*([^[(|]*[^[(|\s.])/.exec(line.slice(dash.index + dash[0].length).replace(/\.(?:mkv|mp4|m4v|avi|mov|webm)$/i, ''))?.[1]
-  const barOther = !!barName && !titleEvidence(barName, target) && !allTargetTitles(target).some((title) => foldAlnum(title).startsWith(foldAlnum(barName))) &&
-    bracketPhraseMatchesRelatedTitle(barName, target)
+  // A related work other than a prequel titled with the name itself (`Grappler Baki: Saidai Tournament-hen - 04 | BAKI`, the 2018
+  // `Baki`) is that work's name, though the target's own names open with it (`BAKI the Grappler II`).
+  const barKey = barName ? foldAlnum(barName) : ''
+  const barOther = !!barName && bracketPhraseMatchesRelatedTitle(barName, target) &&
+    ((!titleEvidence(barName, target) && !allTargetTitles(target).some((title) => foldAlnum(title).startsWith(barKey))) ||
+      ((target?.relatedTitles || []).some((relation) => !['PREQUEL', 'PARENT'].includes(relation?.relationType) && (relation.titles || []).some((title) => foldAlnum(title) === barKey)) &&
+        !(target?.rawSearchTitles || allTargetTitles(target)).some((title) => foldAlnum(title) === barKey)))
   if (dash) return barOther ? null : Number(dash[1])
   // Real files commonly use "Death Note 01 .mkv". Accept the terminal number only when
   // removing it leaves a literal target alias; a title numeral or arbitrary tail cannot
@@ -1427,6 +1491,21 @@ function isStandaloneTarget (target) {
   // no ani.zip episode after it: a series of unknown length (`Sazae-san`) is no single work.
   return format === 'MOVIE' || episodes === 1 || (latest === 1 && !(episodes > 1) && !target?.followingAirDate &&
     !target?.airing && !['TV', 'TV_SHORT'].includes(format))
+}
+
+// A one-episode work named by a literal title of its own, with no format word, that shares a word with a related work's name
+// and adds words of its own no related name holds (`Natsume Yuujinchou: Itsuka Yuki no Hi ni`, not `Show OVA`), while no
+// related work's name says as much: the name is the work, whatever number ani.zip files it under.
+function ownOneEpisodeWorkNamed (target, evidence) {
+  if (evidence?.kind !== 'literal_alias' || Number(target?.episodes) !== 1 || targetPart(target) > 1 || FORMAT_WORD.test(evidence.alias)) return false
+  const bare = (name) => foldAlnum(String(name).replace(/\b(?:the|ova|oad|oav|ona|specials?|movie|gekijou?ban)\b|\d+/gi, ' '))
+  const own = bare(evidence.alias)
+  const related = (target?.relatedTitles || []).flatMap((relation) => relation.titles || [])
+  const relatedWords = new Set(related.flatMap(titleWords))
+  const words = titleWords(evidence.alias).filter((word) => /\p{L}/u.test(word))
+  return words.some((word) => word.length >= 3 && relatedWords.has(word)) &&
+    words.filter((word) => !relatedWords.has(word)).join('').length >= 4 &&
+    !related.map(bare).some((other) => other && (own === other || other.startsWith(own) || (own.startsWith(other) && own.length - other.length < 4)))
 }
 
 export function seasonalTargetIsExtra (target) {
@@ -2487,25 +2566,38 @@ function lineGroup (line) {
   const tag = /^\s*[[(【]([^\])】]+)[\])】]/.exec(base)?.[1] ?? /-([A-Za-z0-9]+)(?:\s*\([^)]*\))*(?:\.[A-Za-z0-9]{2,4})?\s*$/.exec(base)?.[1]
   return foldAlnum(tag || '')
 }
-/** The lone numbers a line states, each with the folded text before it (`[Grp] Show - ` for `[Grp] Show - 03`); a range (`00-12`) states none. */
+/**
+ * The lone numbers a line states, each with the folded text before it (`[Grp] Show - ` for `[Grp] Show - 03`); a range (`00-12`)
+ * states none, nor a number a letter closes (`[1080p]`, `01A`).
+ */
 function statedNumbersWithText (line) {
   const base = String(line || '').split('/').at(-1).replace(/_/g, ' ')
   // After a separator, or after an episode mark (`S02E04`, `E04`, `EP04`).
-  const re = /(?:(?<![0-9A-Za-z])|(?<=(?:^|[^A-Za-z0-9])(?:S\d{1,2})?(?:E|EP|Ep)))(\d{1,4})(?:v\d+)?(?![0-9]|\s*[-~]\s*\d|\.\d)/g
-  return [...base.matchAll(re)].map((m) => ({ number: Number(m[1]), text: foldAlnum(base.slice(0, m.index)) })).filter((reading) => reading.text.length >= 4)
-}
-const textsBeforeNumber = (line, n) => statedNumbersWithText(line).filter((reading) => reading.number === n).map((reading) => reading.text)
-/** The numbers the rows of the line's own group (`groupListing`) state under the name the line states `episode` with. */
-function groupRunNumbers (line, episode, listing) {
-  const name = new Set(textsBeforeNumber(line, episode))
-  const group = lineGroup(line)
-  if (!name.size || !group || !Array.isArray(listing)) return []
-  return listing.filter((row) => lineGroup(row) === group).flatMap((row) => statedNumbersWithText(row).filter((reading) => name.has(reading.text)).map((reading) => reading.number))
+  const re = /(?:(?<![0-9A-Za-z])|(?<=(?:^|[^A-Za-z0-9])(?:S\d{1,2})?(?:E|EP|Ep)))(\d{1,4})(?:v\d+)?(?![0-9A-Za-z]|\s*[-~]\s*\d|\.\d)/g
+  return [...base.matchAll(re)].map((m) => ({ number: Number(m[1]), text: foldAlnum(base.slice(0, m.index)),
+    written: base.slice(0, m.index).toLowerCase().replace(/\s+/g, ' ').trim() })).filter((reading) => reading.text.length >= 4)
 }
 /**
+ * The numbers the rows of the line's own group (`groupListing`) state under the name the line states `episode` with; `written`,
+ * under that name as written, its marks too (`Dog Days'' - 13` is not the third season's `Dog Days'' - 02`'s run).
+ */
+function groupRunNumbers (line, episode, listing, written = false) {
+  const own = statedNumbersWithText(line).filter((reading) => reading.number === episode)
+  const group = lineGroup(line)
+  if (!own.length || !group || !Array.isArray(listing)) return []
+  const names = new Set(own.map((reading) => written ? reading.written : reading.text))
+  return listing.filter((row) => lineGroup(row) === group)
+    .flatMap((row) => statedNumbersWithText(row).filter((reading) => names.has(written ? reading.written : reading.text)).map((reading) => reading.number))
+}
+/**
+ * The numbers the line's own group runs under the name the line states `episode` with, as written: whose count the run is. A year
+ * is no number of the run (`Bakuten Shoot Beyblade 2002 01` beside `Bakuten Shoot Beyblade 12`).
+ */
+const ownRunNumbers = (line, episode, listing) => groupRunNumbers(line, episode, listing, true).filter((n) => n < 1900 || n > 2099)
+/**
  * The rows of a search listing (`titles`) a group-run reading of `title` rests on: the same group's other rows under a name the
- * line opens with, the longest such name first, one row per number, lowest first (a `00`, where a run starts). At most twelve,
- * for the inspection and runtime proof to carry.
+ * line opens with, the longest such name first, one row per number, lowest first (a `00`, where a run starts), and the highest
+ * number under the longest name (where the run ends). At most twelve, for the inspection and runtime proof to carry.
  */
 export function groupListing (title, titles) {
   const group = lineGroup(title)
@@ -2518,8 +2610,15 @@ export function groupListing (title, titles) {
     if (named) rows.push({ row, ...named })
   }
   const seen = new Set()
-  return rows.sort((a, b) => b.text.length - a.text.length || a.number - b.number)
-    .filter(({ text, number }) => !seen.has(`${text}|${number}`) && !!seen.add(`${text}|${number}`)).slice(0, 12).map(({ row }) => row)
+  const unique = rows.sort((a, b) => b.text.length - a.text.length || a.number - b.number)
+    .filter(({ text, number }) => !seen.has(`${text}|${number}`) && !!seen.add(`${text}|${number}`))
+  // Where the run ends too (the name most rows state a number under): a count past another work's says whose run it is.
+  const size = new Map(); for (const { text } of unique) size.set(text, (size.get(text) || 0) + 1)
+  const runText = [...size].sort((a, b) => b[1] - a[1] || b[0].length - a[0].length)[0]?.[0]
+  const last = unique.filter(({ text }) => text === runText).at(-1)
+  const kept = unique.slice(0, 12)
+  if (last && !kept.includes(last)) kept[11] = last
+  return kept.map(({ row }) => row)
 }
 /**
  * Whether the line's own group numbers the work from the prologue's `00`: a row of its listing (`groupListing`) states `00`
@@ -2581,14 +2680,21 @@ function chainCountDoubt (target, episode, published, line, anySequel = false) {
  * second season, titled `Mononogatari (2023)` too, aired its key 2; `Komi-san wa Komyushou Desu 02 - 01`). A number counted on
  * to the key past its own count is the sequel's key counted on from the target's run, the target's own season stated with it
  * too (`Golden Kamuy 2nd Season - 14` in the third season's key-2 week); a season past the one TVDB files the target under may
- * be TVDB's for the sequel (`Bungou Stray Dogs S02E05` for AniList's second season, TVDB's first). Null when none.
+ * be TVDB's for the sequel (`Bungou Stray Dogs S02E05` for AniList's second season, TVDB's first). The sequel answers to
+ * the name when one of its titles is it, runs on from it, or runs on from its franchise stem where the target's own title
+ * closes the stem with a word of its own (`Anime de Training! XX` for `Anime De Training Ex - 3`). The line's own group
+ * numbering its run under the name past the sequel's count (`Cooking with Valkyries (JP dub) - 09` beside `- 02`, eight keys
+ * in the sequel; `WIND BREAKER - 13` beside `- 03`, twelve) runs another count than the sequel's: a re-run or a batch of the
+ * target's. Null when none.
  * @param {any} target
  * @param {number | null} episode
  * @param {number | null} published epoch ms
  * @param {string} line
  * @param {number | null} season the season the line states
+ * @param {string[] | null} [listing] the line's group listing (`groupListing`)
+ * @param {string | null} [groupLine] the line the listing was read for, when `line` is a file of it
  */
-function sequelWeekOwner (target, episode, published, line, season) {
+function sequelWeekOwner (target, episode, published, line, season, listing = null, groupLine = null) {
   // The key's own number is the sequel's key of the number; one counted on to the key past the target's own count (ani.zip's
   // absolute or AniList's chain count, `Golden Kamuy 2nd Season - 14` for key 2) is the sequel's key counted on from the
   // target's run, the target's own season stated with it as well.
@@ -2613,17 +2719,23 @@ function sequelWeekOwner (target, episode, published, line, season) {
   const words = (text) => latinWords(text).join(' ')
   const name = words(numeral ? releaseTitlePrefix(line).replace(/\s*0*\d\s*$/, '') : releaseTitlePrefix(line))
   const leads = (title) => !!name && words(title).startsWith(`${name} `)
+  // The franchise stem the target's own title closes with a word of its own (`Anime De Training` of `Anime De Training! EX`); a
+  // lone closing letter is the name's own spelling (`Sailor Moon S`, which `Sailor Moon SuperS` does not run on from).
+  const stem = name.split(' ').slice(0, -1).join(' ')
+  const ownStem = stem.split(' ').length >= 2 && name.length - stem.length > 2 && allTargetTitles(target).some((title) => words(title) === name)
+  const stemLeads = (title) => ownStem && words(title).startsWith(`${stem} `)
+  const run = ownRunNumbers(groupLine || line, episode, listing)
   const start = instantMs(target?.startAirDate) ?? premiereWindow(target)?.[0]
   // A season TVDB files the target before (`Bungou Stray Dogs S02E05` for AniList's second season, TVDB's season 1) may be
   // TVDB's for the sequel.
   const tvdbOtherSeason = season != null && Number(target?.mappedSeason) > 0 && season > Number(target.mappedSeason)
   return (target?.relatedTitles || []).find((relation) => {
-    if (!(relation?.titles || []).some((title) => canonicalTitle(title).base === lineBase || leads(title)) ||
+    if (!(relation?.titles || []).some((title) => canonicalTitle(title).base === lineBase || leads(title) || stemLeads(title)) ||
       years.some((year) => year !== Number(relation.year) && !(relation.titles || []).some((title) => explicitTitleYears(title).includes(year)))) return false
     const window = relation?.relationType === 'SEQUEL' && serialFormat(relation) ? premiereWindow(relation) : null
     // Dated to the day, and after the target premiered (an older work AniList relates so is no later part).
     if (!window || window[1] - window[0] > DAY_MS || (start != null && window[1] <= start)) return false
-    if ((Number(relation.episodes) > 0 && Number(relation.episodes) < key) ||
+    if ((Number(relation.episodes) > 0 && (Number(relation.episodes) < key || run.some((n) => n - (countedOn ? own : 0) > Number(relation.episodes)))) ||
       (season != null && !(countedOn && season === targetInstallment(target)) && !tvdbOtherSeason &&
         !(relation.titles || []).some((title) => canonicalTitle(title).season === season))) return false
     // A break week a cour or so (one per eight keys) only puts the key later.
@@ -3014,7 +3126,8 @@ export function verifyBenchmarkCandidate (candidate, target, opts = {}) {
   const published = releasePublishedAt(candidate, opts)
   const calendarConflict = releaseCalendarConflict(published, target)
   if (calendarConflict) conflicts.push(calendarConflict)
-  if (!pack && !opts.multiVideo && sequelWeekOwner(target, episode, published, title, Number.isFinite(statedSeason) ? statedSeason : null)) uncertainties.push('unproven_sequel_week')
+  if (!pack && !opts.multiVideo && sequelWeekOwner(target, episode, published, title, Number.isFinite(statedSeason) ? statedSeason : null,
+    opts.groupListing ?? candidate?.groupListing, opts.groupLine)) uncertainties.push('unproven_sequel_week')
   if (!seasonSpan && (punctuationSeasonMismatch(releaseIdentityHeadline(title), allTargetTitles(target)) ||
       relatedPunctuationInstallment(identityHeadline, target))) {
     conflicts.push('wrong_punctuation_season')
@@ -3035,6 +3148,14 @@ export function verifyBenchmarkCandidate (candidate, target, opts = {}) {
       !target?.sceneNumbering)
   ) {
     conflicts.push('wrong_season')
+  }
+  // The season the target's own catalog name states only by its closing numeral (`D.C.II: Da Capo II`, TVDB's season 1) is the one
+  // a direct serial sequel's titles state as a season (`D.C.II S.S.: Da Capo II Second Season`): `D.C.II S02E05` names neither.
+  if (Number.isFinite(statedSeason) && statedSeason === installment && Number(target?.mappedSeason) > 0 && Number(target.mappedSeason) < statedSeason &&
+      !(target?.rawSearchTitles || target?.titles || []).some((title) => { const c = canonicalTitle(title); return c.season === statedSeason && !c.numeral }) &&
+      (target?.relatedTitles || []).some((relation) => relation?.relationType === 'SEQUEL' && serialFormat(relation) &&
+        (relation.titles || []).some((title) => canonicalTitle(title).season === statedSeason))) {
+    uncertainties.push('unproven_numeral_season')
   }
   // A single line stating two seasons (`Show 1st Season - S2 - 03`) besides its own names', no span of them, states
   // none the season reader can settle: one of them not the target's leaves the line open.
@@ -3183,6 +3304,8 @@ export function verifyBenchmarkCandidate (candidate, target, opts = {}) {
       // the target's episode aired holds no same-name work then off the air (its name: its source sets that window).
       publishedAt: published,
       weekly: !pack && !opts.multiVideo ? title : null,
+      // The numbers the line's own group states under the name it states the number with (`ownRunNumbers`).
+      run: !pack && !opts.multiVideo && statedNumber != null ? ownRunNumbers(opts.groupLine || title, statedNumber, opts.groupListing ?? candidate?.groupListing) : [],
       // The name is one of the target's own titles, not only a main name derived from one.
       literal: !targetAliases(target).some((alias) => alias.derived && (alias.title === evidence.alias || alias.body === evidence.alias)),
       native: !HAS_CJK.test(evidence.alias) ? ownNativeNamed(title, target) : null,
@@ -3211,7 +3334,7 @@ export function verifyBenchmarkCandidate (candidate, target, opts = {}) {
     // (a one-episode OVA beside a `1-12` pack): the qualifier the target's catalog title
     // carries against them is accounted for.
     const setAsideByNumber = !owners.length && keys.some((key) =>
-      competingOwners(target, key, { ...ownerLine, episode: null, lastEpisode: null, numberless: false }).length)
+      competingOwners(target, key, { ...ownerLine, episode: null, lastEpisode: null, numberless: false, run: [] }).length)
     // A name the target answers to only through the romanized fold (`Saiyuuki` for `Saiyuki`) while a related work is
     // titled with it as written (the `Saiyuuki` OVA) is that work's: the fold reads a spelling, never past a literal owner.
     const written = foldAlnum(writtenName)
@@ -3431,7 +3554,7 @@ export function verifyBenchmarkCandidate (candidate, target, opts = {}) {
     // A segment or half of episode N states N: never the target's other keys, nor nothing.
     if (allowed.has(segmentEpisode(title))) uncertainties.push('unproven_stated_numbering')
     else conflicts.push('wrong_episode')
-  } else if ((!targetStandalone || Number(target?.nextEpisode) > 1) && !pack) {
+  } else if ((!(targetStandalone || ownOneEpisodeWorkNamed(target, evidence)) || Number(target?.nextEpisode) > 1) && !pack) {
     // An unnumbered release is a standalone work's only episode, never its second one.
     episodeEvidence = 'missing_explicit_episode'
   } else if (pack) {
@@ -4658,7 +4781,8 @@ export function verifyBenchmarkTorrentManifest (candidate, target, manifest, opt
     const readingLines = [[candidate?.title, candidateVerification], [manifestName, manifestVerification], [file.path, file.verification?.pathVerification],
       [basename, file.verification?.basenameVerification]]
     const stating = (n) => { const own = readingLines.filter(([line, reading]) => line && reading?.statedEpisode === n).map(([line]) => line); return own.length ? own : lines }
-    const airing = named.map((n) => weeklyAiringDoubt(target, { lines, episode: n, season: seasons[0] ?? null, stating: stating(n) }, publishedAt))
+    const airing = named.map((n) => weeklyAiringDoubt(target, { lines, episode: n, season: seasons[0] ?? null, stating: stating(n),
+      run: ownRunNumbers(candidate?.title, n, candidate?.groupListing) }, publishedAt))
     // A smaller second number beside one stated, none of the key's numbers (`469_AG193` for key 190, `- 13 (02)` for key 1), is the
     // season's own count of another episode: no date places it.
     const keyNumbers = [target?.nextEpisode, target?.absoluteEpisode, target?.mappedEpisode, ...(target?.weeklyRelease?.numbers || [])].map(Number)

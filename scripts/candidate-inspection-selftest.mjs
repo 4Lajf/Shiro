@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
-import { inspectCandidateManifest } from '../common/modules/seasonal/grab/candidateInspection.js'
+import { inspectCandidateManifest, inspectedCandidate, manifestInspection } from '../common/modules/seasonal/grab/candidateInspection.js'
 import { seasonalWantedFileSelection } from '../common/modules/seasonal/grab/deliveryPlan.js'
-import { ANIMETOSHO_CATALOG_REFERENCE_VERSION } from '../common/modules/seasonal/grab/catalogReference.js'
+import { ANIMETOSHO_CATALOG_REFERENCE_VERSION, BASE_SERIES_MAPPING_VERSION, readPrequelBaseMapping } from '../common/modules/seasonal/grab/catalogReference.js'
 
 const hash = 'a'.repeat(40)
 const target = { anilistId: 1, titles: ['Example Show'], rawSearchTitles: ['Example Show'],
@@ -57,3 +57,31 @@ assert.deepEqual(seasonalWantedFileSelection(['Second Wind/Second Wind - 01.mkv'
 assert.deepEqual(seasonalWantedFileSelection(['Example Second Season/Season 1/Example S01E01.mkv'], [1], { seasonHint: 2 }).selectedFileIndexes, [])
 assert.deepEqual(seasonalWantedFileSelection(['Example First Season/Example - 01.mkv', 'Example Second Season/Example - 01.mkv'], [1]).selectedFileIndexes, [])
 console.log('PASS ordinal season delivery: full inspection, episode delimiter, wrong season, nested ownership, literal title, ambiguous seasons')
+
+// The strict report replays the inspection over the recorded selection: the probe inspected the
+// selection over its exact picker input, so the replay reads the same publication date and hints.
+const recorded = { title: item.title, infoHash: hash, guid: '7',
+  strictCandidateInput: { title: item.title, infoHash: hash, guid: 'pool', pubDate: '2020-04-01T00:00:00Z', fileIdx: 2 } }
+const inspected = inspectedCandidate(recorded)
+assert.equal(inspected.pubDate, '2020-04-01T00:00:00Z')
+assert.equal(inspected.fileIdx, 2)
+assert.equal(inspected.guid, '7')
+const packManifest = { infoHash: hash, name: item.title, files: ['Example Show S01/Example Show S01E01.mkv',
+  'Example Show S02/Example Show S02E01.mkv', 'Example Show S01/Example Show S01E02.mkv'].map(file) }
+const live = await inspectCandidateManifest(inspected, target, packManifest, { fetchImpl: () => { throw new Error('no catalog request') } })
+const replayed = manifestInspection(inspected, target, packManifest)
+assert.deepEqual(replayed.verification, live.verification)
+assert.deepEqual(replayed.delivery.deliveryPlan, live.deliveryPlan)
+assert.deepEqual(replayed.delivery.selectedFileIndexes, live.deliverySelectedFileIndexes)
+console.log('PASS strict replay: the recorded selection over its picker input inspects exactly as the live inspection did')
+
+// ani.zip filing the prequel under no AniDB work is a genuine receipt that names no base work.
+const prequelTarget = { ...ordinalTarget, relatedTitles: [{ relationType: 'PREQUEL', format: 'TV', id: 77, titles: ['Example Show'] }] }
+const prequelManifest = { infoHash: hash, name: ordinalItem.title, files: ordinalFiles.map(file) }
+const baseMapping = (mappings) => ({ ...ordinalReference, json: JSON.stringify({ info_hash: hash, anidb_aid: 238, deleted: false }),
+  baseSeriesMapping: { version: BASE_SERIES_MAPPING_VERSION, url: 'https://api.ani.zip/mappings?anilist_id=77', status: 'fetched',
+    json: JSON.stringify({ mappings }) } })
+assert.equal(readPrequelBaseMapping(baseMapping({ anilist_id: 77, anidb_id: 238 }), ordinalItem, prequelTarget, prequelManifest)?.status, 'matched')
+assert.equal(readPrequelBaseMapping(baseMapping({ anilist_id: 77, anidb_id: null }), ordinalItem, prequelTarget, prequelManifest)?.status, 'unavailable')
+assert.equal(readPrequelBaseMapping(baseMapping({ anilist_id: 78, anidb_id: 238 }), ordinalItem, prequelTarget, prequelManifest)?.status, 'invalid')
+console.log('PASS prequel base mapping: matched, no AniDB filing (unavailable), another work (invalid)')

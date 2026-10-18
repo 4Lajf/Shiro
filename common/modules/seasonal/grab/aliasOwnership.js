@@ -831,13 +831,17 @@ export function statesOwnSeason (target, season, episode) {
  * With `late`, a release out any time once the key aired (a disc rip too) is placed by its number counted on alone (never the
  * key's own number): no work related to the target or answering to its names holds that number, its own count (known)
  * stopping short of it, and one off the target's chain numbering on no further (`ownerNumberingRunsOn`).
+ *
+ * `run`: the numbers the line's own group states under its name (`groupRunNumbers`); one past the target's own count and within a
+ * serial prequel's beside the key's own number (`WIND BREAKER - 13` beside `- 03`: twelve keys in the second season, thirteen in
+ * the first) runs the prequel's count, a re-run of it, whatever week it went out.
  * @param {any} target
- * @param {{ lines: string[], episode: number, season: number | null, stating?: string[] }} line
+ * @param {{ lines: string[], episode: number, season: number | null, stating?: string[], run?: number[] }} line
  * @param {number | null} published epoch ms
  * @param {{ late?: boolean }} [opts]
  * @returns {string | null}
  */
-export function weeklyAiringDoubt (target, { lines, episode, season, stating = lines }, published, { late = false } = {}) {
+export function weeklyAiringDoubt (target, { lines, episode, season, stating = lines, run = [] }, published, { late = false } = {}) {
   const weekly = target?.weeklyRelease
   const aired = Date.parse(String(target?.episodeAirDate || ''))
   const key = Number(target?.nextEpisode)
@@ -861,6 +865,7 @@ export function weeklyAiringDoubt (target, { lines, episode, season, stating = l
   // Late, no airing week stands behind the number: one AniList's chain count reads as another key (`chainReadsOtherKey`:
   // `[PM] AG - 283`, key 4's absolute and key 7 after AniList's 276) names neither.
   if (late && chainReadsOtherKey(target, episode)) return 'count'
+  if (episode === key && run.some((number) => number > Number(target?.episodes) && prequels.some((relation) => number <= Number(relation.episodes)))) return 'run'
   if (lines.some((line) => (!late && discSourced(line)) || /(?:^|[^a-z])(?:batch|complete)(?![a-z])/i.test(line))) return 'not_weekly'
   const years = [target?.year, ...prequels.map((relation) => relation.year)].map(Number)
   if (lines.some((line) => explicitTitleYears(line).some((year) => !years.includes(year) && !yearNamesOwnLine(target, year, { season, episode })))) return 'year'
@@ -1042,11 +1047,12 @@ export function ownerOffAirAt (owner, published) {
  * - `headNamed` (the line states an episode, and no season, part, year, format word or other native title) under a title
  *   of the target's own as written (`ownSpelled`): when the target is a series and the first work of the name, a later serial
  *   installment of it (`later`, or a direct sequel) whose run was over when the line was published is not named by it.
+ * - `run` (the numbers the line's own group states under the name): an owner shorter than one of them is not named by it.
  *
- * @param {{ episode?: number | null, lastEpisode?: number | null, numberless?: boolean, years?: number[], marks?: number, formatted?: boolean, formatMarked?: boolean, tvMarked?: boolean, movieMarked?: boolean, installmentIndex?: boolean, headPresumed?: boolean, publishedAt?: number | null, weekly?: string | null, literal?: boolean, native?: string | null, symbol?: string | null, firstStated?: boolean, headNamed?: boolean, ownSpelled?: boolean }} line
+ * @param {{ episode?: number | null, lastEpisode?: number | null, numberless?: boolean, years?: number[], marks?: number, formatted?: boolean, formatMarked?: boolean, tvMarked?: boolean, movieMarked?: boolean, installmentIndex?: boolean, headPresumed?: boolean, publishedAt?: number | null, weekly?: string | null, literal?: boolean, native?: string | null, symbol?: string | null, firstStated?: boolean, headNamed?: boolean, ownSpelled?: boolean, run?: number[] }} line
  * @returns {number[]} owner ids
  */
-export function competingOwners (target, key, { episode = null, lastEpisode = null, numberless = false, years = [], marks = 0, formatted = false, formatMarked = false, tvMarked = false, movieMarked = false, installmentIndex = false, headPresumed = false, publishedAt = null, weekly = null, literal = false, native = null, symbol = null, firstStated = false, headNamed = false, ownSpelled = false } = {}) {
+export function competingOwners (target, key, { episode = null, lastEpisode = null, numberless = false, years = [], marks = 0, formatted = false, formatMarked = false, tvMarked = false, movieMarked = false, installmentIndex = false, headPresumed = false, publishedAt = null, weekly = null, literal = false, native = null, symbol = null, firstStated = false, headNamed = false, ownSpelled = false, run = [] } = {}) {
   const [base, ...installment] = key.split('|')
   const owners = new Map()
   const selfId = Number(target?.anilistId)
@@ -1130,6 +1136,9 @@ export function competingOwners (target, key, { episode = null, lastEpisode = nu
     // A line spelling the target's own native title names a work of that native name only.
     if (native && owner.native && owner.native !== native) continue
     const n = Number(owner.episodes) || null
+    // The line's own group numbering its run under the name past the owner's count (a re-run or a dump of the target's:
+    // `Re Zero kara Hajimeru Isekai Seikatsu - 12` beside `- 25`) runs another count than the owner's.
+    if (n && !owner.continues && run.some((number) => number > n)) continue
     const seriesIndex = installmentIndex && SERIAL.has(String(owner.format || '').toUpperCase())
     // A prequel's numbering carried on reads the number as an earlier key of the target, long aired by the week
     // the target's own episode of that number went out: a release published then is that episode.

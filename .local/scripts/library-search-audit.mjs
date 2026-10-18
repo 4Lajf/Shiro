@@ -96,6 +96,7 @@ const {
   aliasOwnersFor,
   benchmarkRelatedTitleSnapshot,
   listAliasOwnershipIndex,
+  serialSequelIds,
   verifyBenchmarkCandidate,
   verifyBenchmarkTorrentManifest
 } = await import('../../common/modules/seasonal/grab/benchmarkVerifier.js')
@@ -119,7 +120,7 @@ const { cascadeSearch, resetHostBreakers } = await import('../../common/modules/
 const { selectVerifiedRelease } = await import('../../common/modules/seasonal/grab/verifiedSelection.js')
 const { createNyaaExistenceChecker, NYAA_EXISTENCE_TIMEOUT_MS, NYAA_EXISTENCE_UNCONFIRMED_REASON } =
   await import('../../common/modules/seasonal/grab/nyaaExistence.js')
-const { inspectCandidateManifest } = await import('../../common/modules/seasonal/grab/candidateInspection.js')
+const { inspectCandidateManifest, inspectedCandidate } = await import('../../common/modules/seasonal/grab/candidateInspection.js')
 const { needsRuntimeOwnershipCatalogReference, fetchRuntimeOwnershipCatalogReference, enrichBaseSeriesMapping } =
   await import('../../common/modules/seasonal/grab/catalogReference.js')
 const { settings: strictNodeAppSettings } = await import('@/modules/settings.js')
@@ -365,7 +366,7 @@ const STRICT_CATALOG_STRESS_WORKLOAD = Object.freeze({
 })
 // Equal to benchmarkVerifier's BENCHMARK_TARGET_BUILDER_VERSION (asserted by the selftest);
 // replay tools refuse a targetSnapshot built under another version.
-const TARGET_BUILDER_VERSION = 'audit-target-v43'
+const TARGET_BUILDER_VERSION = 'audit-target-v44'
 // Relation node type is required to distinguish anime siblings from source material.
 // A benchmark must never quietly reuse an export that predates that fact.
 const LIBRARY_SCHEMA_VERSION = 'audit-library-v4-certified-mal-universe'
@@ -393,7 +394,7 @@ const CERTIFIED_LIST_STATUSES = new Set(['CURRENT', 'REPEATING', 'PAUSED', 'COMP
 // numeral answering as part of the name too (`ownershipReadings`).
 // v14: a format word's own count (`Specials 2`, `Movie 2`) keys as part of the name, not a season.
 // v15: a Greek letter in a Latin title keys by its name (`Psi-nan`, `Macross Delta`).
-const TARGET_EVIDENCE_VERSION = 'benchmark-target-evidence-v16'
+const TARGET_EVIDENCE_VERSION = 'benchmark-target-evidence-v17'
 const STRICT_RUNTIME_CLOCK_VERSION = 'strict-runtime-clock-v1'
 
 /** ISO calendar date in the same local zone that production's airing helper reads. */
@@ -3128,10 +3129,11 @@ async function verifySelectedTorrentFiles (selected, target, {
  * Freeze only relation identities that can disambiguate a sibling at report time. Older
  * exports do not contain titles here; that is intentionally represented as no evidence,
  * never guessed from a shared franchise stem. The builder is shared with the strict report's
- * replay (`benchmarkRelatedTitleSnapshot`), so the two cannot drift apart.
+ * replay (`benchmarkRelatedTitleSnapshot`), so the two cannot drift apart; the sequel media it
+ * resolves are frozen as `sequelGraph` (`frozenSequelMedia`) for that replay.
  */
-function relatedTitleSnapshot (entry) {
-  return benchmarkRelatedTitleSnapshot(entry)
+function relatedTitleSnapshot (entry, resolveMedia) {
+  return benchmarkRelatedTitleSnapshot(entry, resolveMedia)
 }
 
 /**
@@ -3190,6 +3192,24 @@ function frozenPrequelMedia (entry, resolveMedia) {
     }
   }
   return { resolverAvailable: true, truncated, media, unresolvedIds }
+}
+
+/**
+ * The direct serial sequels' media the relation snapshot resolved (`serialSequelIds`) for their own serial sequels, and the
+ * ids the resolver could not return: the report replays the snapshot over exactly these.
+ * @param {any} entry
+ * @param {(id: number) => any} [resolveMedia]
+ */
+function frozenSequelMedia (entry, resolveMedia) {
+  if (typeof resolveMedia !== 'function') return { resolverAvailable: false, media: [], unresolvedIds: [] }
+  const media = []
+  const unresolvedIds = []
+  for (const id of serialSequelIds(entry)) {
+    const next = resolveMedia(id)
+    if (next) media.push(frozenJson(next))
+    else unresolvedIds.push(id)
+  }
+  return { resolverAvailable: true, media, unresolvedIds }
 }
 
 /**
@@ -3269,6 +3289,7 @@ function benchmarkTargetEvidence (
     parentAniZipMapping: frozenJson(parentMappings),
     parentAniZipMappingFetch: frozenJson(parentMappingFetchEvidence),
     prequelGraph: frozenPrequelMedia(entry, resolveMedia),
+    sequelGraph: frozenSequelMedia(entry, resolveMedia),
     year: frozenYearEvidence(entry, target),
     // These are source-derived picker inputs rather than personal settings.  Storing them
     // with the frozen source row lets the report prove that size and unattended policy did
@@ -3512,7 +3533,7 @@ function buildTarget (entry, mappings, episode, {
     nativeTitles: nativeTitlesFor(entry, mappings),
     mediaIsAdult: !!entry.isAdult,
     mediaGenres: Array.isArray(entry.genres) ? entry.genres.slice() : undefined,
-    relatedTitles: relatedTitleSnapshot(entry)
+    relatedTitles: relatedTitleSnapshot(entry, resolveMedia)
   }
 }
 
@@ -4308,7 +4329,7 @@ function selectedMetadataResolverCandidate (selected) {
   if (!strictInput || typeof strictInput !== 'object' || Array.isArray(strictInput)) {
     throw new Error('selected_metadata_strict_candidate_input_missing')
   }
-  return frozenJson({ ...strictInput, ...selected })
+  return frozenJson(inspectedCandidate(selected))
 }
 
 /** Keep transient search and selected-metadata failures distinct while sharing resume rules. */

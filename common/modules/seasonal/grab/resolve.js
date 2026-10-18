@@ -8,7 +8,7 @@ import { extrasParentTitles, extrasKindFromTitles, releaseMatchesExtrasKind, rel
 import { mapEpisode, findSourceMappingTo } from './relations.js'
 import { allowedSearchEpisodes, installmentAbsoluteRange, isMultiEpisode, prologueFirstKey } from './episodeMapping.js'
 import { parseEpisodeField, episodeFieldCoversTarget, seadexAllowsMissingEpisode } from './episodeField.js'
-import { catalogOwnSeason, verifyBenchmarkCandidate } from './benchmarkVerifier.js'
+import { catalogOwnSeason, filmTypography, verifyBenchmarkCandidate } from './benchmarkVerifier.js'
 import { explicitTitleYears, nameSeasonOneCountsOn, releaseTitlePrefix, sharedOpening, titleOpenings, titleOpeningCuts, ownTitleSeasonOne, ownerNumberingRunsOn, ownerOffAirAt, premieredAfter, prequelNumberingContinues, publishedWhileAiring, weeklyAiringDoubt, yearNamesOwnLine } from './aliasOwnership.js'
 
 /**
@@ -766,8 +766,12 @@ function franchiseNameWithOwnSeason (line, headline, target, episode, published)
   // Its own season, or one its catalog names declare (`catalogOwnSeason`: `… To the Top 2nd Season` of `Haikyuu!! TO THE TOP 2`).
   if (season !== want && !catalogOwnSeason(target, season, episode)) return false
   const leads = (titles) => (titles || []).some((title) => wordsOf(title) === head || wordsOf(title).startsWith(`${head} `))
-  if (head.replace(/ /g, '').length < 4 || !leads(own) ||
-    !(target?.relatedTitles || []).some((relation) => relation?.relationType === 'PREQUEL' && leads(relation.titles))) return false
+  const prequels = (target?.relatedTitles || []).filter((relation) => relation?.relationType === 'PREQUEL' && leads(relation.titles))
+  if (head.replace(/ /g, '').length < 4 || !leads(own) || !prequels.length) return false
+  // AniList's chain running on past the prequels (`Tokyo Ghoul:re 2`: 36 keys before it, 12 of them `Tokyo Ghoul:re`'s) puts
+  // earlier installments under a head shorter than every prequel's name: its season is theirs (`Tokyo Ghoul S2`, `√A`).
+  const before = prequels.reduce((sum, relation) => sum + (Number(relation.episodes) || 0), 0)
+  if (Number(target?.chainEpisodes) > before && !prequels.some((relation) => (relation.titles || []).some((title) => wordsOf(stripSeasonWords(title).body) === head))) return false
   return weeklyAiringDoubt(target, { lines: [line], episode: Number(episode), season }, published) == null
 }
 
@@ -1374,11 +1378,12 @@ async function resolveReleaseToTargetUncached (parsed, target, opts = {}) {
     titleOk = franchiseNameWithOwnSeason(fileName || rawTitle, rawTitle, target, parseEpisodeField(parsed.episodeNumber).single, Date.parse(String(opts.pubDate || '')) || null)
   }
   // A line the identity verifier proves is the target's, out while the key aired (a head its airing week places: `[HorribleSubs]
-  // Magi - 05`), passes the title gate as well; every gate below still runs, and delivery verifies again. A season stated in
-  // `SxxEyy` must be the one TVDB files the key under, with TVDB's own number for it; a season word or tag the verifier weighs
-  // (`Fairy Tail S2 - 05`, the catalog's own `Season 2`).
+  // Magi - 05`) or a film's own title its film word splits (`Show Movie 20 - Subtitle`), passes the title gate as well; every
+  // gate below still runs, and delivery verifies again. A season stated in `SxxEyy` must be the one TVDB files the key under,
+  // with TVDB's own number for it; a season word or tag the verifier weighs (`Fairy Tail S2 - 05`, the catalog's own `Season 2`).
   const bridgeSeason = seasonTokenFromReleaseTitle(fileName || rawTitle)
-  if (!titleOk && !seadex && !titleVetoed && !namesPartSibling && publishedWhileAiring(target, Date.parse(String(opts.pubDate || '')) || null, fileName || rawTitle) &&
+  if (!titleOk && !seadex && !titleVetoed && !namesPartSibling && (publishedWhileAiring(target, Date.parse(String(opts.pubDate || '')) || null, fileName || rawTitle) ||
+      filmTypography(fileName || rawTitle, target) !== (fileName || rawTitle)) &&
       (!Number.isFinite(bridgeSeason) || !/(?:^|[^a-z0-9])S\d{1,2}[ ._-]?E\d/i.test(String(fileName || rawTitle).replace(/_/g, ' ')) ||
       (bridgeSeason === Number(target.mappedSeason) && parseEpisodeField(parsed.episodeNumber).single === Number(target.mappedEpisode)))) {
     // Not on an alias other catalog works' titles open with too where the line's name runs on past it (`sharedOpening`: `Super
