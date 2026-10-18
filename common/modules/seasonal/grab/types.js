@@ -73,6 +73,9 @@
  *   Direct AniList anime relations with literal titles. They are optional evidence used to
  *   refuse a release that names only a separately catalogued sibling; absent relation titles
  *   never become a guessed franchise veto.
+ * @property {Array<{ id?: number, relationType?: string, format?: string, episodes?: number, year?: number, titles: string[] }>} [sequelChain]
+ *   The serial sequels of a direct serial sequel (not direct relations themselves): only a weekly line posted in their
+ *   weeks is read as theirs (`sequelWeekOwner`).
  * @property {{ rawSearchTitles: string[], title?: string, english?: string }} [oversizeIdentity]
  *   The catalog's literal titles (`oversizeIdentityFromMedia`). Read only by the oversized
  *   tier's identity gate, which needs a literal alias to prove a larger-than-asked download;

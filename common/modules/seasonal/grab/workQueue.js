@@ -26,16 +26,16 @@ const debug = Debug('ui:seasonal:workQueue')
 const DAY_MS = 24 * 60 * 60 * 1000
 
 /**
- * Preserve only literal anime-relation identities on a grab target: the direct relations, and the
- * serial sequels of a direct serial sequel the list resolves. The benchmark's own builder
- * (`benchmarkRelatedTitleSnapshot`), less its `nodeType` record: a relation id or format alone
- * cannot tell a franchise head from a separately catalogued work, so a node without titles
- * contributes nothing.
+ * Preserve only literal anime-relation identities on a grab target: the direct relations, and apart from them
+ * (`sequelChain`) the serial sequels of a direct serial sequel the list resolves. The benchmark's own builder
+ * (`benchmarkRelatedTitleSnapshot`), less its `nodeType` record: a relation id or format alone cannot tell a franchise
+ * head from a separately catalogued work, so a node without titles contributes nothing.
  *
  * @param {import('@/modules/providers/anilist/al.d.ts').Media} media
  * @param {(id: number) => any} resolveMedia
  */
-const relatedTitleEvidence = (media, resolveMedia) => benchmarkRelatedTitleSnapshot(media, resolveMedia).map(({ nodeType, ...relation }) => relation)
+const relationEvidence = (media, resolveMedia) => Object.fromEntries(Object.entries(benchmarkRelatedTitleSnapshot(media, resolveMedia))
+  .map(([field, relations]) => [field, relations.map(({ nodeType, ...relation }) => relation)]))
 
 /**
  * @param {import('@/modules/providers/anilist/al.d.ts').Media} media
@@ -288,7 +288,7 @@ export async function buildGrabWorkQueue (opts = {}) {
         // The numbers a weekly release of it may state and until when it goes out (the airing fingerprint).
         weeklyRelease: weeklyRelease ?? undefined,
         nativeTitles: nativeTitlesFor(media, mappings),
-        relatedTitles: relatedTitleEvidence(media, resolveMedia),
+        ...relationEvidence(media, resolveMedia),
         oversizeIdentity,
         mediaIsAdult: !!media.isAdult,
         mediaGenres: Array.isArray(media.genres) ? media.genres.slice() : undefined,

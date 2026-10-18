@@ -1,5 +1,5 @@
 import { deliveryFileIndexHintsForCandidate, seasonalManifestDeliverySelection } from './deliveryPlan.js'
-import { verifyBenchmarkTorrentManifest } from './benchmarkVerifier.js'
+import { groupListing, verifyBenchmarkTorrentManifest } from './benchmarkVerifier.js'
 import { standaloneCatalogReferenceEligible, needsCatalogReference, fetchCatalogReference, enrichBaseSeriesMapping } from './catalogReference.js'
 import { isVideoFilePath } from '../../anime/videoFiles.js'
 
@@ -11,6 +11,16 @@ import { isVideoFilePath } from '../../anime/videoFiles.js'
  */
 export function inspectedCandidate (selected) {
   return { ...(selected?.strictCandidateInput || {}), ...selected }
+}
+
+/**
+ * The candidate with its own group's rows of the search listing the pick ranked (`titles`, the pool's titles): how that group
+ * numbers the work (`groupListing`). AutoGrab, the benchmark probe and the strict report's replay all attach it here, so the
+ * inspection each of them runs reads the same rows.
+ */
+export function listedCandidate (item, titles) {
+  const listing = groupListing(item?.title, titles)
+  return listing.length ? { ...item, groupListing: listing } : item
 }
 
 /**

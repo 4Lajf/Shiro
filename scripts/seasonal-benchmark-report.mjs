@@ -30,7 +30,7 @@ import {
   verifyBenchmarkCandidate,
   verifySeasonalRuntimeFileMapping
 } from '../common/modules/seasonal/grab/benchmarkVerifier.js'
-import { inspectedCandidate, manifestInspection } from '../common/modules/seasonal/grab/candidateInspection.js'
+import { inspectedCandidate, listedCandidate, manifestInspection } from '../common/modules/seasonal/grab/candidateInspection.js'
 import {
   normalizeSeasonalRuntimeProof,
   seasonalManifestIntentFileSelection,
@@ -185,7 +185,7 @@ const root = path.resolve(here, '..')
 // has useful diagnostic rows, but it did not execute the production AutoGrab cascade and it
 // cannot substantiate a claim about what the app would actually enqueue.
 const BENCHMARK_SCOPE = 'episode_one_catalog_stress_replay_v1'
-const TARGET_BUILDER_VERSION = 'audit-target-v44'
+const TARGET_BUILDER_VERSION = 'audit-target-v45'
 // v10: alias-ownership evidence (`aliasOwners`); a v9 block with `collidedAliasKeys` fails as
 // target_evidence_version_invalid, not as an owners mismatch. v11: owners of a mixed-script
 // title's Latin projection. v12: serial owner rows carry their numbering `reach` / `chain`.
@@ -3510,6 +3510,20 @@ function initialDeliverySelection (selection, replay) {
   return { ...selection, ...first, ok: true, reason: null, skips: replay?.cascade?.skips }
 }
 
+/**
+ * The candidate the probe inspected: the selection over its exact picker input, with its group's rows of the replayed candidate
+ * pool (`listedCandidate`, as AutoGrab attaches them). From strict-file-v93 on the probe records those rows (`groupListing`) and
+ * they must be the pool's; an earlier record was inspected without them and replays without them.
+ */
+function replayInspectedCandidate (record, selected, pool) {
+  const item = inspectedCandidate(selected)
+  if (!Object.hasOwn(record, 'groupListing')) {
+    return { item, issues: Number(/^strict-file-v(\d+)$/.exec(record.version)?.[1]) <= 92 ? [] : ['delivery_group_listing_unrecorded'] }
+  }
+  const listed = listedCandidate(item, Array.isArray(pool) ? pool.map((row) => row?.title) : [])
+  return { item: listed, issues: sameJson(record.groupListing, listed.groupListing || []) ? [] : ['delivery_group_listing_mismatch'] }
+}
+
 async function replayDeliveryInspection (record, selected, target, replay, progressDir, seederScrapes = false, pickerItem = null) {
   const issues = []
   if (!isRecord(record)) return { issues: ['delivery_inspection_missing'] }
@@ -3546,7 +3560,8 @@ async function replayDeliveryInspection (record, selected, target, replay, progr
   const reference = record.catalogReference ?? null
   // The probe inspected the selection over its exact picker input; replay that same object
   // through the same inspection, never a second copy of its options.
-  const item = inspectedCandidate(selected)
+  const { item, issues: listingIssues } = replayInspectedCandidate(record, selected, replay?.cascade?.candidatePool)
+  issues.push(...listingIssues)
   const replayed = manifestInspection(item, target, record.manifest, { catalogReference: reference })
   const { ordinary: ordinaryDelivery, ordinaryProof, delivery, verification: proof } = replayed
   if (reference && !catalogReceiptValid(reference, item, target, record.manifest, ordinaryProof)) issues.push('delivery_catalog_receipt_invalid')
@@ -3872,24 +3887,24 @@ function rawSearchTitlesFromEvidence (media, mappings) {
 }
 
 /**
- * The probe's relation snapshot, rebuilt from frozen row evidence only. This is the probe's own
- * builder (`benchmarkRelatedTitleSnapshot`), not a copy: a hand-kept copy here missed the
- * audit-target-v36 `premiered` stamp and failed every row with a dated anime relation. The serial
- * sequels' own serial sequels come from the frozen `sequelGraph`, which must account for every direct
- * serial sequel (resolved or unresolved) and nothing else.
+ * The probe's relation snapshot and sequel chain, rebuilt from frozen row evidence only. These are the
+ * probe's own builder (`benchmarkRelatedTitleSnapshot`), not a copy: a hand-kept
+ * copy here missed the audit-target-v36 `premiered` stamp and failed every row with a dated anime relation.
+ * The serial sequels' own serial sequels (the chain) come from the frozen `sequelGraph`, which must account
+ * for every direct serial sequel (resolved or unresolved) and nothing else.
  */
 function relatedTitleSnapshotFromEvidence (media, evidence) {
   const graph = evidence?.sequelGraph
   if (!graph || typeof graph.resolverAvailable !== 'boolean' || !Array.isArray(graph.media) || !Array.isArray(graph.unresolvedIds)) {
-    return { relatedTitles: null, issues: ['sequel_graph_missing_or_malformed'] }
+    return { relatedTitles: null, sequelChain: null, issues: ['sequel_graph_missing_or_malformed'] }
   }
   const byId = new Map(graph.media.map((node) => [Number(node?.id), node]))
   const listed = [...byId.keys(), ...graph.unresolvedIds.map(Number)]
   const want = graph.resolverAvailable ? serialSequelIds(media) : []
   if (byId.size !== graph.media.length || listed.length !== want.length || !want.every((id) => listed.includes(id))) {
-    return { relatedTitles: null, issues: ['sequel_graph_edge_unaccounted_for'] }
+    return { relatedTitles: null, sequelChain: null, issues: ['sequel_graph_edge_unaccounted_for'] }
   }
-  return { relatedTitles: benchmarkRelatedTitleSnapshot(media, graph.resolverAvailable ? (id) => byId.get(Number(id)) || null : null), issues: [] }
+  return { ...benchmarkRelatedTitleSnapshot(media, graph.resolverAvailable ? (id) => byId.get(Number(id)) || null : null), issues: [] }
 }
 
 function mappingEpisode (mappings, episode) {
@@ -4310,6 +4325,7 @@ function replayTargetEvidence (target, libraryEntry = null, {
       resolution: '1080',
       nativeTitles: nativeTitlesFor(media, mappings),
       relatedTitles: related.relatedTitles,
+      sequelChain: related.sequelChain,
       mappingSha256: rawMappings ? sha256(JSON.stringify(rawMappings)) : null,
       parentMappingSha256: parentMappings ? sha256(JSON.stringify(parentMappings)) : null
     }
@@ -4340,7 +4356,7 @@ function replayTargetEvidence (target, libraryEntry = null, {
     const sameArray = (field) => Array.isArray(target?.[field]) && sameJson(target[field], expected[field])
     const sameString = (field) => String(target?.[field] || '') === String(expected[field] || '')
     const sameBoolean = (field) => Boolean(target?.[field]) === Boolean(expected[field])
-    const identityFields = ['aliasOwners', 'rawSearchTitles', 'titles', 'mappingTitles', 'searchPriority', 'searchQueries', 'nativeTitles', 'relatedTitles']
+    const identityFields = ['aliasOwners', 'rawSearchTitles', 'titles', 'mappingTitles', 'searchPriority', 'searchQueries', 'nativeTitles', 'relatedTitles', 'sequelChain']
     for (const field of identityFields) if (!sameArray(field)) add('identity', `target_${field}_mismatch`)
     for (const field of ['anilistId', 'episodes', 'nextEpisode', 'latestAired', 'progress', 'year', 'duration', 'behind', 'airingEvaluatedAt', 'rankingNow', 'evaluationYear', 'airedAt']) {
       if (!sameNumber(field)) add('identity', `target_${field}_mismatch`)
@@ -5781,7 +5797,11 @@ for (const entry of reportEntries) {
     continue
   }
   const catalogReference = fileRecord.catalogReference ?? null
-  const inspectedItem = inspectedCandidate(selected)
+  const { item: inspectedItem, issues: listingIssues } = replayInspectedCandidate(fileRecord, selected, row.strictReplay.cascade.candidatePool)
+  if (listingIssues.length) {
+    summary.integrity.selectedFileVerificationReplayMismatchIds.push(id)
+    continue
+  }
   const replayedInspection = validatedInspection ? null
     : manifestInspection(inspectedItem, effectiveTarget, fileRecord.manifest, { catalogReference })
   if (catalogReference && !catalogReceiptValid(catalogReference, inspectedItem, effectiveTarget, fileRecord.manifest,

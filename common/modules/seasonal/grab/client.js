@@ -22,7 +22,7 @@ import { createNyaaExistenceChecker } from './nyaaExistence.js'
 import { deliveryWalkFailureReason } from './reasons.js'
 import { hydrateSeeders } from './hydrateSeeders.js'
 import { aliveRank } from './rankCandidates.js'
-import { groupListing } from './benchmarkVerifier.js'
+import { listedCandidate } from './candidateInspection.js'
 import { settings as appSettings } from '@/modules/settings.js'
 import Debug from 'debug'
 
@@ -574,8 +574,7 @@ async function processTargetBody (target, settings, opts, stats) {
         if (hydrated.seeders != null && aliveRank(hydrated) === 0) {
           return { fetchReason: 'no_seeders', verification: { verdict: 'unavailable' }, seederScrape: hydrated.seederScrape }
         }
-        const listing = groupListing(hydrated.title, listingTitles)
-        if (listing.length) hydrated = { ...hydrated, groupListing: listing }
+        hydrated = listedCandidate(hydrated, listingTitles)
         const inspection = await TORRENT.inspectSeasonalCandidate({
           item: hydrated,
           target: activeTarget,

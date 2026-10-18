@@ -120,7 +120,7 @@ const { cascadeSearch, resetHostBreakers } = await import('../../common/modules/
 const { selectVerifiedRelease } = await import('../../common/modules/seasonal/grab/verifiedSelection.js')
 const { createNyaaExistenceChecker, NYAA_EXISTENCE_TIMEOUT_MS, NYAA_EXISTENCE_UNCONFIRMED_REASON } =
   await import('../../common/modules/seasonal/grab/nyaaExistence.js')
-const { inspectCandidateManifest, inspectedCandidate } = await import('../../common/modules/seasonal/grab/candidateInspection.js')
+const { inspectCandidateManifest, inspectedCandidate, listedCandidate } = await import('../../common/modules/seasonal/grab/candidateInspection.js')
 const { needsRuntimeOwnershipCatalogReference, fetchRuntimeOwnershipCatalogReference, enrichBaseSeriesMapping } =
   await import('../../common/modules/seasonal/grab/catalogReference.js')
 const { settings: strictNodeAppSettings } = await import('@/modules/settings.js')
@@ -366,7 +366,7 @@ const STRICT_CATALOG_STRESS_WORKLOAD = Object.freeze({
 })
 // Equal to benchmarkVerifier's BENCHMARK_TARGET_BUILDER_VERSION (asserted by the selftest);
 // replay tools refuse a targetSnapshot built under another version.
-const TARGET_BUILDER_VERSION = 'audit-target-v44'
+const TARGET_BUILDER_VERSION = 'audit-target-v45'
 // Relation node type is required to distinguish anime siblings from source material.
 // A benchmark must never quietly reuse an export that predates that fact.
 const LIBRARY_SCHEMA_VERSION = 'audit-library-v4-certified-mal-universe'
@@ -2928,6 +2928,11 @@ async function metadataResolverSelftest () {
     })
     metadataResolverAssert(mergedSelection.link === 'https://metadata.fixture/wrong.torrent', 'compact selected identity did not win the metadata retry merge')
     metadataResolverAssert(mergedSelection.toshoUrl === 'https://metadata.fixture/good.torrent' && mergedSelection.mirrors.length === 1, 'strict picker metadata routes were dropped before verification')
+    // The group's own rows of the pool the pick ranked travel with the inspected candidate, as AutoGrab attaches them.
+    const listedSelection = selectedMetadataResolverCandidate({ title: '[Fixture] Test - 01', infoHash: expected,
+      strictCandidateInput: { title: '[Fixture] Test - 01', infoHash: expected } },
+    [{ title: '[Fixture] Test - 01' }, { title: '[Fixture] Test - 00' }, { title: '[Other] Test - 02' }])
+    metadataResolverAssert(JSON.stringify(listedSelection.groupListing) === JSON.stringify(['[Fixture] Test - 00']), 'the selection lost its group listing rows')
     // The preceding EID-overflow case performs one deliberate hash lookup; this direct
     // success must not add another one.
     metadataResolverAssert(indexRequests === 5, 'metadata index ran despite a later selected HTTP URL proving the hash')
@@ -3120,16 +3125,18 @@ async function verifySelectedTorrentFiles (selected, target, {
     torrentEvidencePath: fetched.torrentEvidencePath || null,
     torrentSha256: fetched.torrentSha256 || null,
     torrentBytes: Number.isFinite(fetched.torrentBytes) ? fetched.torrentBytes : null,
+    // The group's listing rows the inspection read (strict-file-v93); the report replays them from the candidate pool.
+    groupListing: Array.isArray(selected?.groupListing) ? selected.groupListing : [],
     ...inspection,
     ...(runtimeOwnershipCatalogReference ? { runtimeOwnershipCatalogReference } : {})
   }
 }
 
 /**
- * Freeze only relation identities that can disambiguate a sibling at report time. Older
- * exports do not contain titles here; that is intentionally represented as no evidence,
- * never guessed from a shared franchise stem. The builder is shared with the strict report's
- * replay (`benchmarkRelatedTitleSnapshot`), so the two cannot drift apart; the sequel media it
+ * Freeze only relation identities that can disambiguate a sibling at report time (`relatedTitles`), and apart from them
+ * the franchise's later parts the sequel-week reading weighs (`sequelChain`). Older exports do not contain titles here;
+ * that is intentionally represented as no evidence, never guessed from a shared franchise stem. The builder is shared
+ * with the strict report's replay (`benchmarkRelatedTitleSnapshot`), so the two cannot drift apart; the sequel media it
  * resolves are frozen as `sequelGraph` (`frozenSequelMedia`) for that replay.
  */
 function relatedTitleSnapshot (entry, resolveMedia) {
@@ -3533,7 +3540,8 @@ function buildTarget (entry, mappings, episode, {
     nativeTitles: nativeTitlesFor(entry, mappings),
     mediaIsAdult: !!entry.isAdult,
     mediaGenres: Array.isArray(entry.genres) ? entry.genres.slice() : undefined,
-    relatedTitles: relatedTitleSnapshot(entry, resolveMedia)
+    // `relatedTitles` and `sequelChain`.
+    ...relatedTitleSnapshot(entry, resolveMedia)
   }
 }
 
@@ -3611,6 +3619,7 @@ function benchmarkTargetSnapshot (target, mappings, parentMappings = null, {
     resolution: target.resolution || null,
     nativeTitles: target.nativeTitles || [],
     relatedTitles: target.relatedTitles || [],
+    sequelChain: target.sequelChain || [],
     mappingSha256: mappings ? sha256(JSON.stringify(mappings)) : null,
     parentMappingSha256: parentMappings ? sha256(JSON.stringify(parentMappings)) : null,
     relationSnapshotSha256: sha256(JSON.stringify(target.relatedTitles || [])),
@@ -4323,13 +4332,16 @@ function selectedMetadataProofNeedsRetry (selection) {
   return selectedMetadataFailureIsTransient(selection.selectedFileVerification)
 }
 
-/** Restore every metadata route carried by the frozen picker input. */
-function selectedMetadataResolverCandidate (selected) {
+/**
+ * Restore every metadata route carried by the frozen picker input, with the selection's group rows of the candidate pool the
+ * pick ranked (`listedCandidate`, `pool`): the listing AutoGrab inspects a candidate with.
+ */
+function selectedMetadataResolverCandidate (selected, pool) {
   const strictInput = selected?.strictCandidateInput
   if (!strictInput || typeof strictInput !== 'object' || Array.isArray(strictInput)) {
     throw new Error('selected_metadata_strict_candidate_input_missing')
   }
-  return frozenJson(inspectedCandidate(selected))
+  return frozenJson(listedCandidate(inspectedCandidate(selected), (pool || []).map((row) => row?.title)))
 }
 
 /** Keep transient search and selected-metadata failures distinct while sharing resume rules. */
@@ -4475,7 +4487,7 @@ async function prepareStrictDeliverySelection (cascade, transport, target, {
       if (hydrated.seeders === 0 && hydrated.seederScrape) return {
         fetchReason: 'no_seeders', verification: { verdict: 'unavailable' }, seederScrape: hydrated.seederScrape
       }
-      const inspection = await verifyFiles(selectedMetadataResolverCandidate(selectedCandidateRecord(result, target)), target, {
+      const inspection = await verifyFiles(selectedMetadataResolverCandidate(selectedCandidateRecord(result, target), cascade.items), target, {
         dry, progressDir, fetchImpl: strictAutoGrabTransport.fetchPostCascadeVerification,
         postCascadeTransport: { cascadeRunId: transport.runId, cascadeTargetId: target.anilistId }
       })
@@ -4845,7 +4857,7 @@ async function retrySelectedMetadataCheckpoint (checkpoint, entry, {
   console.log(`RETRYING ${id} ${checkpoint.title || target.displayTitle || id} · resume exact selected metadata only`)
   const next = frozenJson(checkpoint)
   const fileVerification = await verifyFiles(
-    selectedMetadataResolverCandidate(selected),
+    selectedMetadataResolverCandidate(selected, pool),
     target,
     {
       dry,

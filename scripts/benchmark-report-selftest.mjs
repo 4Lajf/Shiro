@@ -205,7 +205,7 @@ function strictRunManifest (libraryPath, policy = strictPolicy(), runtimeClock =
     strictAutograbDeliveryScope: 'fresh_isolated_streamed_stage_v1',
     strictAutograbPolicy: policy,
     runtimeClock,
-    targetBuilderVersion: 'audit-target-v44',
+    targetBuilderVersion: 'audit-target-v45',
     targetEvidenceVersion: 'benchmark-target-evidence-v17',
     library: { sha256: librarySha256, entries: library.entries.length, schemaVersion: library.schemaVersion },
     // The ordinary report checks this source shape only with --require-current-source.
@@ -487,7 +487,7 @@ function fixtureTargetSnapshot () {
     }
   }
   const target = {
-    builderVersion: 'audit-target-v44',
+    builderVersion: 'audit-target-v45',
     anilistId: 1,
     aliasOwners: [],
     displayTitle: 'Example Saga Season 2',
@@ -534,6 +534,7 @@ function fixtureTargetSnapshot () {
     resolution: '1080',
     nativeTitles: nativeTitlesFor(media, mappings),
     relatedTitles: [],
+    sequelChain: [],
     mappingSha256: sha256(JSON.stringify(mappings)),
     parentMappingSha256: null,
     relationSnapshotSha256: sha256(JSON.stringify([])),
@@ -661,7 +662,7 @@ function fixtureRuntimeExtraTargetSnapshot () {
     }
   }
   const target = {
-    builderVersion: 'audit-target-v44',
+    builderVersion: 'audit-target-v45',
     anilistId: 1,
     aliasOwners: [],
     displayTitle: 'Example Saga OVA',
@@ -708,6 +709,7 @@ function fixtureRuntimeExtraTargetSnapshot () {
     resolution: '1080',
     nativeTitles: nativeTitlesFor(media, mappings),
     relatedTitles,
+    sequelChain: [],
     mappingSha256: sha256(JSON.stringify(mappings)),
     parentMappingSha256: sha256(JSON.stringify(parentMappings)),
     relationSnapshotSha256: sha256(JSON.stringify(relatedTitles)),
@@ -1977,6 +1979,7 @@ function reportFileProof (tamper, opts = {}) {
     fs.writeFileSync(evidencePath, rawTorrent)
     const fileRecord = {
       version: BENCHMARK_FILE_VERIFIER_VERSION,
+      groupListing: [],
       catalogReference,
       source: 'http_torrent',
       url: selected.link,
@@ -3131,6 +3134,17 @@ check('a supplemental receipt cannot be attached to a non-extra target', reportF
     url: animetoshoCatalogReferenceUrl(row.productionSelection.selected), status: 'fetched', json, sha256: sha256(json)
   }
 }).integrity.selectedFileVerificationReplayMismatchIds.includes(1))
+// The group listing the probe inspected with is replayed from the candidate pool, never taken from the record.
+check('a recorded group listing the candidate pool does not hold is rejected', reportFileProof(({ row }) => {
+  row.productionSelection.selectedFileVerification.groupListing = ['[Forged] Listing Row - 00']
+}).integrity.selectedFileVerificationReplayMismatchIds.includes(1))
+check('a current file record without its group listing is rejected', reportFileProof(({ row }) => {
+  delete row.productionSelection.selectedFileVerification.groupListing
+}).integrity.selectedFileVerificationReplayMismatchIds.includes(1))
+check('a strict-file-v92 record, inspected before listings were recorded, replays without one', reportFileProof(({ row }) => {
+  row.productionSelection.selectedFileVerification.version = 'strict-file-v92'
+  delete row.productionSelection.selectedFileVerification.groupListing
+}).integrity.selectedFileVerificationReplayMismatchIds.length === 0)
 
 if (process.argv.includes('--catalog-only')) {
   if (failures.length) console.error(failures.join('\n'))
@@ -4603,7 +4617,7 @@ check('a changed frozen source title cannot retain the old verifier identity',
   }).integrity.targetIdentityEvidenceMismatchIds.includes(1))
 
 function checkDatedRelationSnapshot () {
-  const relationIssues = (report) => (report.integrity.targetEvidenceIssues['1'] || []).filter((issue) => /relatedTitles|relationSnapshot/.test(issue))
+  const relationIssues = (report) => (report.integrity.targetEvidenceIssues['1'] || []).filter((issue) => /relatedTitles|sequelChain|relationSnapshot/.test(issue))
   const dated = reportFileProof(null, { datedRelations: true })
   if (!dated.frozenEvidenceReady) console.log('Dated relation diagnostics:', JSON.stringify(dated.integrity))
   check('a relation snapshot stamped with premiere dates (audit-target-v36) replays clean',
@@ -4637,9 +4651,10 @@ function checkDatedRelationSnapshot () {
     untitled.integrity.targetIdentityEvidenceMismatchIds.includes(1) && relationIssues(untitled).includes('target_relatedTitles_mismatch'))
   const auditSource = fs.readFileSync(new URL('../.local/scripts/library-search-audit.mjs', import.meta.url), 'utf8')
   check('the probe freezes relations with the builder the report replays (benchmarkRelatedTitleSnapshot)',
-    /function relatedTitleSnapshot \(entry, resolveMedia\) \{\s*return benchmarkRelatedTitleSnapshot\(entry, resolveMedia\)\s*\}/.test(auditSource))
-  // A serial sequel's own serial sequel joins the snapshot from the frozen sequel graph (audit-target-v44); a graph that leaves the
-  // direct serial sequel unaccounted for cannot replay it.
+    /function relatedTitleSnapshot \(entry, resolveMedia\) \{\s*return benchmarkRelatedTitleSnapshot\(entry, resolveMedia\)\s*\}/.test(auditSource) &&
+    /\.\.\.relatedTitleSnapshot\(entry, resolveMedia\)/.test(auditSource))
+  // A serial sequel's own serial sequel is the sequel chain, replayed from the frozen sequel graph (audit-target-v45); a graph that
+  // leaves the direct serial sequel unaccounted for cannot replay it.
   const later = { id: 36, type: 'ANIME', format: 'TV', episodes: 12, startDate: { year: 2014, month: 4, day: 5 }, title: { romaji: 'Lantern Ledger' }, synonyms: [] }
   const sequel = { id: 35, type: 'ANIME', format: 'TV', episodes: 12, startDate: { year: 2012, month: 4, day: 6 }, title: { romaji: 'Lantern Ledger Two' }, synonyms: [],
     relations: { edges: [{ relationType: 'SEQUEL', node: later }] } }
@@ -4647,7 +4662,7 @@ function checkDatedRelationSnapshot () {
     const target = row.targetSnapshot
     target.targetEvidence.media.relations.edges.push({ relationType: 'SEQUEL', node: { ...sequel, relations: undefined } })
     target.targetEvidence.sequelGraph = graph
-    target.relatedTitles = benchmarkRelatedTitleSnapshot(target.targetEvidence.media, (id) => graph.media.find((node) => node.id === id) || null)
+    Object.assign(target, benchmarkRelatedTitleSnapshot(target.targetEvidence.media, (id) => graph.media.find((node) => node.id === id) || null))
     target.relationSnapshotSha256 = sha256(JSON.stringify(target.relatedTitles))
     rehashTargetEvidence(target)
   }, { datedRelations: true })
@@ -5301,8 +5316,9 @@ checkMetadataLedgerEvidence()
   check('the report replays a delivery inspection only through the shared manifestInspection over inspectedCandidate',
     !/seasonalManifestDeliverySelection\(|verifyBenchmarkTorrentManifest\(/.test(reportSource) &&
       /manifestInspection\(item, target, record\.manifest/.test(reportSource) && /const item = inspectedCandidate\(selected\)/.test(reportSource))
-  check('the probe inspects a selection through the same inspectedCandidate',
-    /return frozenJson\(inspectedCandidate\(selected\)\)/.test(auditSource))
+  check('the probe inspects a selection through the same inspectedCandidate, listed from its pool as the report replays it',
+    /return frozenJson\(listedCandidate\(inspectedCandidate\(selected\), /.test(auditSource) &&
+      /const listed = listedCandidate\(item, /.test(reportSource))
   check('a pool row from an Anime Tosho parser replays as a listed release',
     /clone\.kind !== 'nzb' && \(clone\.host === 'animetosho' \|\| clone\.toshoUrl\)\) clone\.animetoshoListed = true/.test(reportSource))
 }
