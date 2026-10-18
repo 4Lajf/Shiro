@@ -28,13 +28,11 @@ import {
   listAliasOwnershipIndex,
   verifyBenchmarkAccepts,
   verifyBenchmarkCandidate,
-  verifyBenchmarkTorrentManifest,
   verifySeasonalRuntimeFileMapping
 } from '../common/modules/seasonal/grab/benchmarkVerifier.js'
+import { inspectedCandidate, manifestInspection } from '../common/modules/seasonal/grab/candidateInspection.js'
 import {
-  deliveryFileIndexHintsForCandidate,
   normalizeSeasonalRuntimeProof,
-  seasonalManifestDeliverySelection,
   seasonalManifestIntentFileSelection,
   seasonalManifestTargetFileMappings,
   seasonalRuntimeProofForCandidate,
@@ -93,7 +91,7 @@ import {
   selectedTorrentV1InfoHash
 } from '../common/modules/seasonal/grab/torrentId.js'
 import { isVideoFilePath } from '../common/modules/anime/videoFiles.js'
-import { CATALOG_REFERENCE_VERSION, ANIMETOSHO_CATALOG_REFERENCE_VERSION, CATALOG_REFERENCE_MAX_BYTES, ANIMETOSHO_CATALOG_REFERENCE_MAX_BYTES, standaloneCatalogReferenceEligible, needsCatalogReference, needsRuntimeOwnershipCatalogReference, readCatalogReference, readBaseSeriesMapping, readPrequelBaseMapping } from '../common/modules/seasonal/grab/catalogReference.js'
+import { CATALOG_REFERENCE_VERSION, ANIMETOSHO_CATALOG_REFERENCE_VERSION, CATALOG_REFERENCE_MAX_BYTES, ANIMETOSHO_CATALOG_REFERENCE_MAX_BYTES, needsCatalogReference, needsRuntimeOwnershipCatalogReference, readCatalogReference, readBaseSeriesMapping, readPrequelBaseMapping } from '../common/modules/seasonal/grab/catalogReference.js'
 
 function validBaseSeriesMappingReceipt (reference, candidate, target, manifest) {
   if (!Object.hasOwn(reference, 'baseSeriesMapping')) return true
@@ -128,6 +126,24 @@ function validRuntimeOwnershipCatalogReceipt (record, candidate, target) {
       sha256(reference[bodyKey]) === reference.sha256
     : reference.status === 'unavailable' && /^(?:http_\d{3}|body_unavailable|too_large|timeout_or_aborted|fetch_failed)$/.test(reference.reason)
   return exactObjectKeys(reference, shape) && validBody &&
+    validBaseSeriesMappingReceipt(reference, candidate, target, manifest) &&
+    [CATALOG_REFERENCE_VERSION, ANIMETOSHO_CATALOG_REFERENCE_VERSION].includes(reference.version) &&
+    readCatalogReference(reference, candidate, target, manifest)?.status !== 'invalid'
+}
+/**
+ * A catalog receipt the probe recorded is admissible only when production would have asked for
+ * it (`needsCatalogReference` over the ordinary proof), its body is the one it hashed, and every
+ * reader can bind it to this selection.
+ */
+function catalogReceiptValid (reference, candidate, target, manifest, ordinaryProof) {
+  const bodyKey = reference.version === ANIMETOSHO_CATALOG_REFERENCE_VERSION ? 'json' : 'html'
+  const cap = bodyKey === 'json' ? ANIMETOSHO_CATALOG_REFERENCE_MAX_BYTES : CATALOG_REFERENCE_MAX_BYTES
+  const fetched = reference.status === 'fetched'
+  const validBody = fetched ? typeof reference[bodyKey] === 'string' && Buffer.byteLength(reference[bodyKey]) <= cap && sha256(reference[bodyKey]) === reference.sha256
+    : reference.status === 'unavailable' && /^(?:http_\d{3}|body_unavailable|too_large|timeout_or_aborted|fetch_failed)$/.test(reference.reason)
+  return needsCatalogReference(candidate, target, manifest, ordinaryProof) && validBody &&
+    exactObjectKeys(reference, [...(fetched ? ['version', 'url', 'status', bodyKey, 'sha256'] : ['version', 'url', 'status', 'reason']),
+      ...(Object.hasOwn(reference, 'baseSeriesMapping') ? ['baseSeriesMapping'] : [])]) &&
     validBaseSeriesMappingReceipt(reference, candidate, target, manifest) &&
     [CATALOG_REFERENCE_VERSION, ANIMETOSHO_CATALOG_REFERENCE_VERSION].includes(reference.version) &&
     readCatalogReference(reference, candidate, target, manifest)?.status !== 'invalid'
@@ -3268,6 +3284,11 @@ function pickerCandidateFromPool (row) {
   // accepts either spelling but preserving `date` makes every freshness path explicit.
   if (clone.date == null && clone.pubDate != null) clone.date = clone.pubDate
   if (Array.isArray(clone.queryRoles)) clone._queryRoles = new Set(clone.queryRoles)
+  // The trust gate admits an Anime Tosho listing (`animetoshoListed`, listedTrust.js), a flag
+  // the pool projection predates. Only the two Anime Tosho parsers set it, and they also stamp
+  // `host: 'animetosho'` and the listing's `toshoUrl`, so it is read back from those. A listed
+  // row this misses replays as `not_trusted` and fails the skip comparison; it never passes.
+  if (clone.kind !== 'nzb' && (clone.host === 'animetosho' || clone.toshoUrl)) clone.animetoshoListed = true
   return clone
 }
 
@@ -3523,37 +3544,18 @@ async function replayDeliveryInspection (record, selected, target, replay, progr
   const evidence = await replayTorrentEvidence(progressDir, record)
   if (!evidence.ok) issues.push(`delivery_torrent_evidence_${evidence.issue}`)
   const reference = record.catalogReference ?? null
-  let ordinaryDelivery = null
-  let ordinaryProof = null
-  if (reference) {
-    ordinaryDelivery = seasonalManifestDeliverySelection(target, selected.title || '', record.manifest, {
-      candidateGuid: selected.guid, resolvedEpisode: selected.matchedEpisode, fileIndexHints: deliveryFileIndexHintsForCandidate(selected)
-    })
-    const videos = record.manifest.files.flatMap((file, index) => isVideoFilePath(file.path || file.name || '') ? [index] : [])
-    ordinaryProof = verifyBenchmarkTorrentManifest(selected, target, record.manifest,
-      standaloneCatalogReferenceEligible(selected, target, record.manifest) ? { selectedFileIndexes: videos } : ordinaryDelivery)
-    const bodyKey = reference.version === ANIMETOSHO_CATALOG_REFERENCE_VERSION ? 'json' : 'html'
-    const cap = bodyKey === 'json' ? ANIMETOSHO_CATALOG_REFERENCE_MAX_BYTES : CATALOG_REFERENCE_MAX_BYTES
-    const fetched = reference.status === 'fetched'
-    const validBody = fetched ? typeof reference[bodyKey] === 'string' && Buffer.byteLength(reference[bodyKey]) <= cap && sha256(reference[bodyKey]) === reference.sha256
-      : reference.status === 'unavailable' && /^(?:http_\d{3}|body_unavailable|too_large|timeout_or_aborted|fetch_failed)$/.test(reference.reason)
-    if (!needsCatalogReference(selected, target, record.manifest, ordinaryProof) || !validBody ||
-        !exactObjectKeys(reference, [...(fetched ? ['version', 'url', 'status', bodyKey, 'sha256'] : ['version', 'url', 'status', 'reason']),
-          ...(Object.hasOwn(reference, 'baseSeriesMapping') ? ['baseSeriesMapping'] : [])]) ||
-        !validBaseSeriesMappingReceipt(reference, selected, target, record.manifest) ||
-        ![CATALOG_REFERENCE_VERSION, ANIMETOSHO_CATALOG_REFERENCE_VERSION].includes(reference.version) ||
-        readCatalogReference(reference, selected, target, record.manifest)?.status === 'invalid') issues.push('delivery_catalog_receipt_invalid')
-  }
-  if (!validRuntimeOwnershipCatalogReceipt(record, selected, target)) {
+  // The probe inspected the selection over its exact picker input; replay that same object
+  // through the same inspection, never a second copy of its options.
+  const item = inspectedCandidate(selected)
+  const replayed = manifestInspection(item, target, record.manifest, { catalogReference: reference })
+  const { ordinary: ordinaryDelivery, ordinaryProof, delivery, verification: proof } = replayed
+  if (reference && !catalogReceiptValid(reference, item, target, record.manifest, ordinaryProof)) issues.push('delivery_catalog_receipt_invalid')
+  if (!validRuntimeOwnershipCatalogReceipt(record, item, target)) {
     issues.push('delivery_runtime_ownership_catalog_receipt_invalid')
   }
-  const delivery = seasonalManifestDeliverySelection(target, selected.title || '', record.manifest, {
-    candidateGuid: selected.guid, resolvedEpisode: selected.matchedEpisode, fileIndexHints: deliveryFileIndexHintsForCandidate(selected), catalogReference: reference
-  })
   if (!sameJson(record.deliveryPlan, delivery.deliveryPlan) || !sameJson(record.deliverySelectedFileIndexes, delivery.selectedFileIndexes) ||
       record.deliveryWholePackFallback !== delivery.wholePackFallback || record.deliveryUsedFileIndexHint !== !!delivery.usedFileIndexHint ||
       (record.deliveryFileIndexHintStatus ?? null) !== (delivery.fileIndexHintStatus ?? null)) issues.push('delivery_selection_receipt_mismatch')
-  const proof = verifyBenchmarkTorrentManifest(selected, target, record.manifest, { ...delivery, catalogReference: reference })
   if (!sameVerificationEvidence(record.verification, proof) || torrentSafetyEvidenceIssues(proof.torrentSafety).length) issues.push('delivery_verification_receipt_mismatch')
   const decision = proof.verdict === 'contradicted' || proof.torrentSafety?.verdict === 'rejected' ? 'rejected'
     : proof.verdict === 'verified' && delivery.selectedFileIndexes?.length > 0 && delivery.wholePackFallback !== true ? 'accepted' : 'unproven'
@@ -5779,44 +5781,19 @@ for (const entry of reportEntries) {
     continue
   }
   const catalogReference = fileRecord.catalogReference ?? null
-  if (catalogReference) {
-    const videoIndexes = fileRecord.manifest.files.flatMap((file, index) => isVideoFilePath(file.path || file.name || '') ? [index] : [])
-    const ordinaryDelivery = validatedInspection?.ordinaryDelivery || seasonalManifestDeliverySelection(effectiveTarget, selected.title || '', fileRecord.manifest, {
-      candidateGuid: selected.guid,
-      resolvedEpisode: selected.matchedEpisode,
-      fileIndexHints: deliveryFileIndexHintsForCandidate(selected)
-    })
-    const ordinaryProof = validatedInspection?.ordinaryProof || verifyBenchmarkTorrentManifest(selected, effectiveTarget, fileRecord.manifest,
-      standaloneCatalogReferenceEligible(selected, effectiveTarget, fileRecord.manifest)
-        ? { selectedFileIndexes: videoIndexes } : ordinaryDelivery)
-    const eligible = needsCatalogReference(selected, effectiveTarget, fileRecord.manifest, ordinaryProof)
-    const fetched = catalogReference.status === 'fetched'
-    const bodyKey = catalogReference.version === ANIMETOSHO_CATALOG_REFERENCE_VERSION ? 'json' : 'html'
-    const bodyLimit = bodyKey === 'json' ? ANIMETOSHO_CATALOG_REFERENCE_MAX_BYTES : CATALOG_REFERENCE_MAX_BYTES
-    const shape = fetched ? ['version', 'url', 'status', bodyKey, 'sha256'] : ['version', 'url', 'status', 'reason']
-    if (Object.hasOwn(catalogReference, 'baseSeriesMapping')) shape.push('baseSeriesMapping')
-    const validBody = fetched
-      ? typeof catalogReference[bodyKey] === 'string' && Buffer.byteLength(catalogReference[bodyKey]) <= bodyLimit &&
-        sha256(catalogReference[bodyKey]) === catalogReference.sha256
-      : catalogReference.status === 'unavailable' && /^(?:http_\d{3}|body_unavailable|too_large|timeout_or_aborted|fetch_failed)$/.test(catalogReference.reason)
-    if (!eligible || !exactObjectKeys(catalogReference, shape) || !validBody ||
-        !validBaseSeriesMappingReceipt(catalogReference, selected, effectiveTarget, fileRecord.manifest) ||
-        ![CATALOG_REFERENCE_VERSION, ANIMETOSHO_CATALOG_REFERENCE_VERSION].includes(catalogReference.version) ||
-        readCatalogReference(catalogReference, selected, effectiveTarget, fileRecord.manifest)?.status === 'invalid') {
-      summary.integrity.selectedFileVerificationReplayMismatchIds.push(id)
-      continue
-    }
-  }
-  if (!validRuntimeOwnershipCatalogReceipt(fileRecord, selected, effectiveTarget)) {
+  const inspectedItem = inspectedCandidate(selected)
+  const replayedInspection = validatedInspection ? null
+    : manifestInspection(inspectedItem, effectiveTarget, fileRecord.manifest, { catalogReference })
+  if (catalogReference && !catalogReceiptValid(catalogReference, inspectedItem, effectiveTarget, fileRecord.manifest,
+    validatedInspection?.ordinaryProof || replayedInspection.ordinaryProof)) {
     summary.integrity.selectedFileVerificationReplayMismatchIds.push(id)
     continue
   }
-  const delivery = validatedInspection?.delivery || seasonalManifestDeliverySelection(effectiveTarget, selected.title || '', fileRecord.manifest, {
-    candidateGuid: selected.guid,
-    catalogReference,
-    resolvedEpisode: selected.matchedEpisode,
-    fileIndexHints: deliveryFileIndexHintsForCandidate(selected)
-  })
+  if (!validRuntimeOwnershipCatalogReceipt(fileRecord, inspectedItem, effectiveTarget)) {
+    summary.integrity.selectedFileVerificationReplayMismatchIds.push(id)
+    continue
+  }
+  const delivery = validatedInspection?.delivery || replayedInspection.delivery
   if (
     !sameJson(fileRecord.deliveryPlan, delivery.deliveryPlan) ||
     !sameJson(fileRecord.deliverySelectedFileIndexes, delivery.selectedFileIndexes) ||
@@ -5832,7 +5809,7 @@ for (const entry of reportEntries) {
     summary.integrity.selectedFileDeliveryHintMismatchIds.push(id)
     continue
   }
-  const fileReplay = validatedInspection?.proof || verifyBenchmarkTorrentManifest(selected, effectiveTarget, fileRecord.manifest, { ...delivery, catalogReference })
+  const fileReplay = validatedInspection?.proof || replayedInspection.verification
   if (!sameVerificationEvidence(fileRecord.verification, fileReplay)) {
     summary.integrity.selectedFileVerificationReplayMismatchIds.push(id)
     continue

@@ -5293,6 +5293,20 @@ check('a transport v9 run cannot present a v7 metadata resolver',
 checkSeederProfileEvidence()
 checkMetadataLedgerEvidence()
 
+{
+  // The delivery replay is the probe's own inspection over the probe's own candidate object, and
+  // the picker replay gives back the Anime Tosho listing flag the pool projection predates.
+  const reportSource = fs.readFileSync(reportPath, 'utf8')
+  const auditSource = fs.readFileSync(new URL('../.local/scripts/library-search-audit.mjs', import.meta.url), 'utf8')
+  check('the report replays a delivery inspection only through the shared manifestInspection over inspectedCandidate',
+    !/seasonalManifestDeliverySelection\(|verifyBenchmarkTorrentManifest\(/.test(reportSource) &&
+      /manifestInspection\(item, target, record\.manifest/.test(reportSource) && /const item = inspectedCandidate\(selected\)/.test(reportSource))
+  check('the probe inspects a selection through the same inspectedCandidate',
+    /return frozenJson\(inspectedCandidate\(selected\)\)/.test(auditSource))
+  check('a pool row from an Anime Tosho parser replays as a listed release',
+    /clone\.kind !== 'nzb' && \(clone\.host === 'animetosho' \|\| clone\.toshoUrl\)\) clone\.animetoshoListed = true/.test(reportSource))
+}
+
 console.log(`\n${passed} assertions passed`)
 if (failures.length) {
   console.error(`${failures.length} failed:\n  ${failures.join('\n  ')}`)

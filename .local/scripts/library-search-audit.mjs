@@ -120,7 +120,7 @@ const { cascadeSearch, resetHostBreakers } = await import('../../common/modules/
 const { selectVerifiedRelease } = await import('../../common/modules/seasonal/grab/verifiedSelection.js')
 const { createNyaaExistenceChecker, NYAA_EXISTENCE_TIMEOUT_MS, NYAA_EXISTENCE_UNCONFIRMED_REASON } =
   await import('../../common/modules/seasonal/grab/nyaaExistence.js')
-const { inspectCandidateManifest } = await import('../../common/modules/seasonal/grab/candidateInspection.js')
+const { inspectCandidateManifest, inspectedCandidate } = await import('../../common/modules/seasonal/grab/candidateInspection.js')
 const { needsRuntimeOwnershipCatalogReference, fetchRuntimeOwnershipCatalogReference, enrichBaseSeriesMapping } =
   await import('../../common/modules/seasonal/grab/catalogReference.js')
 const { settings: strictNodeAppSettings } = await import('@/modules/settings.js')
@@ -4329,7 +4329,7 @@ function selectedMetadataResolverCandidate (selected) {
   if (!strictInput || typeof strictInput !== 'object' || Array.isArray(strictInput)) {
     throw new Error('selected_metadata_strict_candidate_input_missing')
   }
-  return frozenJson({ ...strictInput, ...selected })
+  return frozenJson(inspectedCandidate(selected))
 }
 
 /** Keep transient search and selected-metadata failures distinct while sharing resume rules. */
