@@ -67,7 +67,8 @@
 // strict-title-v85 / strict-file-v92 / audit-target-v45 (review round 26, fix pass 1: the sequel chain apart, qualified namesakes, film
 // numbers and parts, title notes, year gates, prologue last keys),
 // strict-title-v86 / strict-file-v93 / audit-target-v45 (review round 26, fix pass 2: marked side works, drifted chain counts, extras
-// named apart, recorded group listings);
+// named apart, recorded group listings),
+// strict-title-v87 (review round 26, fix pass 3: simplification; the head doubt's closing-marks exemption dropped);
 // see aliasOwnership.selftest.mjs). Each accepting rule is paired with the negative
 // it must keep refusing.
 //   node --import ./scripts/shiru-node-hooks.mjs --experimental-default-type=module common/modules/seasonal/grab/identityAudit.selftest.mjs
@@ -79,7 +80,7 @@ import { explicitTitleYears, openingKey, ownTitleSeasonOne, nameSeasonOneCountsO
 import { extraSeriesEpisode, releaseEpisodeSpan, releaseMatchesTargetTitles, titlesLooselyMatch, unownedNamedArc } from './titleNormalize.js'
 import { broadcastOrderEpisode } from '../../anime/episodeFromName.js'
 
-assert.equal(BENCHMARK_VERIFIER_VERSION, 'strict-title-v86')
+assert.equal(BENCHMARK_VERIFIER_VERSION, 'strict-title-v87')
 assert.equal(BENCHMARK_FILE_VERIFIER_VERSION, 'strict-file-v93')
 assert.equal(BENCHMARK_TARGET_BUILDER_VERSION, 'audit-target-v45')
 

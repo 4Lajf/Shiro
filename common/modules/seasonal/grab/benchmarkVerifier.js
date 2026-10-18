@@ -55,7 +55,7 @@ function bindNativeIdentity (originalTarget, resolvedTarget = originalTarget) {
   return target
 }
 
-export const BENCHMARK_VERIFIER_VERSION = 'strict-title-v86'
+export const BENCHMARK_VERIFIER_VERSION = 'strict-title-v87'
 /** Proof derived from the immutable `info` dictionary and its actual file list. */
 export const BENCHMARK_FILE_VERIFIER_VERSION = 'strict-file-v93'
 /**
