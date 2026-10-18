@@ -1153,6 +1153,9 @@ async function resolveReleaseToTargetUncached (parsed, target, opts = {}) {
   // only release for the parenthetical tails this reordering was written to reach.
   const fileName =
     decodeHtmlEntities(opts.releaseTitle || '') || parsed.raw?.file_name || parsed.fileName || ''
+  // The single episode the parsed field states, and when the release was published.
+  const single = parseEpisodeField(parsed.episodeNumber).single
+  const published = Date.parse(String(opts.pubDate || '')) || null
   const wantPart = targetPartHint(target)
   const releasePartEarly = partSplitNumber(fileName || rawTitle)
 
@@ -1360,8 +1363,7 @@ async function resolveReleaseToTargetUncached (parsed, target, opts = {}) {
   // identical test. Erai-raws, FreakCrSuBuS and KiyoshiStar all carry this OVA and every
   // one of them was rejected as `no_match`.
   if (!titleOk && !seadex) {
-    const parsedEp = parseEpisodeField(parsed.episodeNumber).single
-    if (parsedEp != null && numberBelongsToTitle(fileName || rawTitle, titles, parsedEp)) {
+    if (single != null && numberBelongsToTitle(fileName || rawTitle, titles, single)) {
       titleOk = true
     }
   }
@@ -1371,19 +1373,19 @@ async function resolveReleaseToTargetUncached (parsed, target, opts = {}) {
   // of that head related to it or answering to its names premiered that year too.
   if (!titleOk && !seadex) titleOk = headWithOwnYear(fileName || rawTitle, rawTitle, target)
   if (!titleOk && !seadex) titleOk = prequelNamedSeason(rawTitle, target)
-  if (!titleOk && !seadex) titleOk = ownTitleOpening(rawTitle, target) || prequelNameNumbersOn(rawTitle, target, parseEpisodeField(parsed.episodeNumber).single, fileName || rawTitle, Date.parse(String(opts.pubDate || '')) || null)
+  if (!titleOk && !seadex) titleOk = ownTitleOpening(rawTitle, target) || prequelNameNumbersOn(rawTitle, target, single, fileName || rawTitle, published)
   if (!titleOk && !seadex && !titleVetoed && !namesPartSibling) {
-    titleOk = franchiseNameWithOwnSeason(fileName || rawTitle, rawTitle, target, parseEpisodeField(parsed.episodeNumber).single, Date.parse(String(opts.pubDate || '')) || null)
+    titleOk = franchiseNameWithOwnSeason(fileName || rawTitle, rawTitle, target, single, published)
   }
   // A line the identity verifier proves is the target's, out while the key aired (a head its airing week places: `[HorribleSubs]
   // Magi - 05`) or a film's own title its film word splits (`Show Movie 20 - Subtitle`), passes the title gate as well; every
   // gate below still runs, and delivery verifies again. A season stated in `SxxEyy` must be the one TVDB files the key under,
   // with TVDB's own number for it; a season word or tag the verifier weighs (`Fairy Tail S2 - 05`, the catalog's own `Season 2`).
   const bridgeSeason = seasonTokenFromReleaseTitle(fileName || rawTitle)
-  if (!titleOk && !seadex && !titleVetoed && !namesPartSibling && (publishedWhileAiring(target, Date.parse(String(opts.pubDate || '')) || null, fileName || rawTitle) ||
+  if (!titleOk && !seadex && !titleVetoed && !namesPartSibling && (publishedWhileAiring(target, published, fileName || rawTitle) ||
       filmTypography(fileName || rawTitle, target) !== (fileName || rawTitle)) &&
       (!Number.isFinite(bridgeSeason) || !/(?:^|[^a-z0-9])S\d{1,2}[ ._-]?E\d/i.test(String(fileName || rawTitle).replace(/_/g, ' ')) ||
-      (bridgeSeason === Number(target.mappedSeason) && parseEpisodeField(parsed.episodeNumber).single === Number(target.mappedEpisode)))) {
+      (bridgeSeason === Number(target.mappedSeason) && single === Number(target.mappedEpisode)))) {
     // Not on an alias other catalog works' titles open with too where the line's name runs on past it (`sharedOpening`: `Super
     // Robot Wars OG: The Animation - 05`, another work's title).
     const proof = verifyBenchmarkCandidate({ title: fileName || rawTitle, pubDate: opts.pubDate }, target)
@@ -1597,8 +1599,6 @@ async function resolveReleaseToTargetUncached (parsed, target, opts = {}) {
   // Unless, for a single episode, the week it went out places it: the target's episode aired then and no other work of the name could
   // have (`weeklyAiringDoubt`); or, a broadcast release stating no season (no disc rip, which a week cannot date), the identity verifier
   // proves the name the target's, every other work answering to it set aside.
-  const single = parseEpisodeField(parsed.episodeNumber).single
-  const published = Date.parse(String(opts.pubDate || '')) || null
   const lineSeason = seasonTokenFromReleaseTitle(fileName || rawTitle) ?? null
   if (titleOk && !extrasMatched && !seadex && releaseOnlyNamesSharedRelatedAlias(fileName || rawTitle, target, single, published) &&
       (single == null || (weeklyAiringDoubt(target, { lines: [fileName || rawTitle], episode: single, season: lineSeason }, published) != null &&
@@ -1633,7 +1633,7 @@ async function resolveReleaseToTargetUncached (parsed, target, opts = {}) {
       }
     }
     const sibling = namedRelatedSibling(fileName || rawTitle, target,
-      { season: seasonTokenFromReleaseTitle(fileName || rawTitle), episode: parseEpisodeField(parsed.episodeNumber).single })
+      { season: seasonTokenFromReleaseTitle(fileName || rawTitle), episode: single })
     // A sibling's own episode range is not coverage of the parent. Remove its
     // literal name before looking for a separately named target in a collection.
     const line = fileName || rawTitle
@@ -1933,7 +1933,7 @@ async function resolveReleaseToTargetUncached (parsed, target, opts = {}) {
   // owns the number as a word, and the release spells that whole title out, number
   // included. A release naming a *different* installment fails it and stays rejected.
   const seasonDigitIsName = numberBelongsToTitle(fileName || rawTitle, titles, releaseSeason) ||
-    numberedNameOpensOwnTitle(fileName || rawTitle, target, releaseSeason, Date.parse(String(opts.pubDate || '')) || null)
+    numberedNameOpensOwnTitle(fileName || rawTitle, target, releaseSeason, published)
   // Numbered installment films / single-entry ONA parts: ani.zip stamps `absoluteEpisode`
   // with the installment index, and donghua groups name that same index as `第N部` /
   // `Season N` / `Ⅱ`. The season reader lifts it correctly; comparing it against the
@@ -2009,7 +2009,7 @@ async function resolveReleaseToTargetUncached (parsed, target, opts = {}) {
   // this is a bonus filed *beside* the thirteenth season rather than an episode of it — which
   // is exactly how a standalone film gets numbered next to its parent. A season pack naming
   // no episode at all (`Kimetsu no Yaiba (Season 4)`) makes the opposite claim.
-  const releaseStatesEpisodeZero = parseEpisodeField(parsed.episodeNumber).single === 0
+  const releaseStatesEpisodeZero = single === 0
   // Unless the rest of the headline is this entry's name and nothing else, in which case the
   // season is saying where the entry sits rather than which entry it is. `[Erai-raws] High
   // Card 2nd Season - The Flowers Bloom` is the release of `HIGH CARD: THE FLOWERS BLOOM`, an
@@ -2051,14 +2051,14 @@ async function resolveReleaseToTargetUncached (parsed, target, opts = {}) {
   // `To Be Hero X S01E01`: season 1 of one of the target's own unshared titles (`ownTitleSeasonOne`).
   // `BLEACH Thousand-Year Blood War S01E37`: season 1 of a name numbered on through its installments to the key (`nameSeasonOneCountsOn`).
   const ownTitleSeasonOneWaived = releaseSeason === 1 && want > 1 && (ownTitleSeasonOne(target, rawTitle) ||
-    nameSeasonOneCountsOn(target, fileName || rawTitle, parseEpisodeField(parsed.episodeNumber).single))
+    nameSeasonOneCountsOn(target, fileName || rawTitle, single))
   // `Monogatari Series Second Season - 01` (TVDB's season 3): the season words are the spelled own name's.
   const seasonWordsAreName = Number.isFinite(releaseSeason) && releaseSeason !== want &&
     seasonWordsOnlyInOwnName(fileName || rawTitle, maskLiteralTargetTitles(String(fileName || rawTitle).replace(/_/g, ' '), target))
   // `Fairy Tail S2 - 05` (TVDB's season 5): a season the target's own catalog names declare, with one of its keys (`catalogOwnSeason`),
   // where the target's own season is known (a name's `S3` beside a target of no known season names no key of it).
   const catalogSeason = Number.isFinite(releaseSeason) && releaseSeason !== want && Number(target.seasonHint) > 0 &&
-    catalogOwnSeason(target, releaseSeason, parseEpisodeField(parsed.episodeNumber).single)
+    catalogOwnSeason(target, releaseSeason, single)
   if (opts.trace && Number.isFinite(releaseSeason) && releaseSeason > 0 && releaseSeason !== want) {
     opts.trace.season = {
       releaseSeason,
