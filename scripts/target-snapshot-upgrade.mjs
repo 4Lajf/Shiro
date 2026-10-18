@@ -55,6 +55,8 @@
 //   counts is its episode 1, every regular key one up), for every fact above, and re-reads `mappedEpisode`
 //   (`ownMappedEpisode`: TVDB's number one behind AniList's where AniList counts a prologue TVDB files as a special);
 //   for a keyed entry also `anidbEid`, the ani.zip absolutes and the calendar facts.
+// - v46 dates a direct serial sequel's run end (`runEnd`: `ended` / `unended`) by its media, which a snapshot does not carry:
+//   an upgraded relation stays dated by its premiere and count, as before. Ledger rows of list entries carry it (recomputed above).
 // - `allowedEpisodes` follows from the episode facts above.
 //
 // Everything else the verifier and picker read (titles, relations, season and part hints, the

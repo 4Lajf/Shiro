@@ -587,7 +587,7 @@ export function aliasOwnershipIndex (mediaList) {
       let owner = owners.find((o) => o.id === id)
       if (!owner) {
         owner = { id, episodes: Number(media?.episodes) || null, year: Number(media?.startDate?.year) || Number(media?.seasonYear) || null,
-          ...(premiereStamp(media?.startDate) ? { premiered: premiereStamp(media?.startDate) } : {}), format: media?.format || null, native: nativeKey(media?.title?.native), spellings: [] }
+          ...(premiereStamp(media?.startDate) ? { premiered: premiereStamp(media?.startDate) } : {}), ...runEnd(media), format: media?.format || null, native: nativeKey(media?.title?.native), spellings: [] }
         const numbering = reachById.get(id)
         if (numbering && serialFormat(owner)) Object.assign(owner, { reach: numbering.reach, chain: numbering.chain.slice() })
         owners.push(owner)
@@ -960,6 +960,20 @@ export function premieredAfter (owner, published) {
  * @param {{ year?: number | null, month?: number | null, day?: number | null } | null | undefined} startDate
  * @returns {number | null}
  */
+/**
+ * How far a work's run is known to reach (`runEndedBefore`): `unended` while AniList has it releasing or on hiatus, else the
+ * day a finished run ended (`ended`, a `premiereStamp`); nothing when unknown. A record that carries them already keeps them.
+ * @param {any} media AniList media (`status` or the library's `mediaStatus`, `endDate`), or a relation or ledger record
+ * @returns {{ unended?: true, ended?: number }}
+ */
+export function runEnd (media) {
+  if (media?.unended) return { unended: true }
+  if (Number(media?.ended) > 0) return { ended: Number(media.ended) }
+  const status = String(media?.mediaStatus || media?.status || '').toUpperCase()
+  const ended = status === 'FINISHED' ? premiereStamp(media?.endDate) : null
+  return ['RELEASING', 'HIATUS'].includes(status) ? { unended: true } : ended ? { ended } : {}
+}
+
 export function premiereStamp (startDate) {
   const year = Number(startDate?.year)
   const month = Number(startDate?.month)
@@ -988,11 +1002,14 @@ export function premiereWindow (owner) {
 /**
  * Whether a work dated by its premiere and episode count had ended its run a season before `published`: premiering by
  * the end of its known premiere window and running weekly (a series) or monthly (a film, OVA or special). A work of
- * unknown count or premiere may still be running.
+ * unknown count or premiere may still be running. AniList's own end (`runEnd`) dates the run instead when known: a work
+ * releasing or on hiatus has not ended, and a finished one ended on its end day (a sequel back from a break airs on).
  * @param {{ year?: number | null, premiered?: number | null, episodes?: number | null, format?: string | null }} owner
  * @param {number} published epoch ms
  */
 function runEndedBefore (owner, published) {
+  if (owner?.unended) return false
+  if (Number(owner?.ended) > 19000100) return published > premiereWindow({ premiered: owner.ended })[1] + 90 * DAY_MS
   const window = premiereWindow(owner)
   const count = Number(owner?.episodes)
   if (!window || !(count > 0)) return false
@@ -1075,7 +1092,7 @@ export function competingOwners (target, key, { episode = null, lastEpisode = nu
   for (const [index, relation] of (target?.relatedTitles || []).entries()) {
     const id = Number(relation.id) || `related:${index}`
     const facts = { id: Number(relation.id) || null, episodes: Number(relation.episodes) || null, year: Number(relation.year) || null,
-      ...(Number(relation.premiered) > 0 ? { premiered: Number(relation.premiered) } : {}), format: relation.format || null, relationType: relation.relationType || null }
+      ...(Number(relation.premiered) > 0 ? { premiered: Number(relation.premiered) } : {}), ...runEnd(relation), format: relation.format || null, relationType: relation.relationType || null }
     const continues = prequelNumberingContinues(target, relation, episode, Number(installment[0]))
     // The relation answers to the key through any of its spellings (`workOwnershipKeys`).
     const spellings = workOwnershipKeys(relation.titles || []).get(key)
@@ -1094,7 +1111,7 @@ export function competingOwners (target, key, { episode = null, lastEpisode = nu
   }
   for (const row of target?.aliasOwners || []) {
     if (row?.key === key) {
-      add(Number(row.id), { id: Number(row.id), episodes: row.episodes ?? null, year: row.year ?? null, ...(Number(row.premiered) > 0 ? { premiered: Number(row.premiered) } : {}), format: row.format ?? null, native: row.native || null,
+      add(Number(row.id), { id: Number(row.id), episodes: row.episodes ?? null, year: row.year ?? null, ...(Number(row.premiered) > 0 ? { premiered: Number(row.premiered) } : {}), ...runEnd(row), format: row.format ?? null, native: row.native || null,
         ...(row.reach !== undefined ? { reach: row.reach } : {}), ...(Array.isArray(row.chain) ? { chain: row.chain } : {}) }, row.spellings || ['0'], false, row.main === true, row.later === true)
     }
   }
