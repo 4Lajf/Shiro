@@ -1057,7 +1057,7 @@ export function ownerOffAirAt (owner, published) {
  * @param {{ episode?: number | null, lastEpisode?: number | null, numberless?: boolean, years?: number[], marks?: number, formatted?: boolean, formatMarked?: boolean, tvMarked?: boolean, movieMarked?: boolean, installmentIndex?: boolean, headPresumed?: boolean, publishedAt?: number | null, weekly?: string | null, literal?: boolean, native?: string | null, symbol?: string | null, firstStated?: boolean, headNamed?: boolean, ownSpelled?: boolean, run?: number[] }} line
  * @returns {number[]} owner ids
  */
-export function competingOwners (target, key, { episode = null, lastEpisode = null, numberless = false, years = [], marks = 0, formatted = false, formatMarked = false, tvMarked = false, movieMarked = false, installmentIndex = false, headPresumed = false, publishedAt = null, weekly = null, literal = false, native = null, symbol = null, firstStated = false, headNamed = false, ownSpelled = false, run = [] } = {}) {
+export function competingOwners (target, key, { episode = null, lastEpisode = null, numberless = false, years = [], marks = 0, formatted = false, formatMarked = false, tvMarked = false, movieMarked = false, installmentIndex = false, headPresumed = false, publishedAt = null, weekly = null, literal = false, native = null, symbol = null, firstStated = false, headNamed = false, ownSpelled = false, unmarked = false, run = [] } = {}) {
   const [base, ...installment] = key.split('|')
   const owners = new Map()
   const selfId = Number(target?.anilistId)
@@ -1162,9 +1162,9 @@ export function competingOwners (target, key, { episode = null, lastEpisode = nu
     const runs = named.map((s) => parseInt(s, 10)).filter((run) => run > 0)
     if (!named.length || (marks > 0 && runs.length && !runs.includes(marks))) continue
     // A line spelling the target's own title as written, closing in no marks (`Blue Reflection Ray - 13` for `BLUE REFLECTION RAY`),
-    // names no side work or namesake whose every spelling of the name closes in marks (`Blue Reflection Ray!`, spin-off shorts); a
+    // names no related side work whose every spelling of the name closes in marks (`Blue Reflection Ray!`, spin-off shorts); a
     // prequel, sequel or parent keeps its claim (a group drops an installment's marks).
-    if (!marks && ownSpelled && runs.length === named.length && !['PREQUEL', 'SEQUEL', 'PARENT'].includes(String(owner.relationType || ''))) continue
+    if (unmarked && ownSpelled && runs.length === named.length && owner.relationType && !['PREQUEL', 'SEQUEL', 'PARENT'].includes(owner.relationType)) continue
     if (symbol && !named.some((s) => s.includes(`~${symbol}`))) continue
     if (formatMarked && owner.format && owner.format !== target?.format) continue
     if (tvMarked && owner.format && !['TV', 'TV_SHORT'].includes(String(owner.format).toUpperCase())) continue

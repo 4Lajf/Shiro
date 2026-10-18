@@ -2160,10 +2160,10 @@ function extraOwnName (named, target, alias) {
   const titles = (target?.relatedTitles || []).flatMap((relation) => relation?.titles || []).map(String)
   const names = titles.map(canonicalAlias).filter((c) => !c.formatted && c.base).map((c) => c.base)
   if (names.some((value) => value.startsWith(base))) return false
-  // A name no related work's title opens as (`Yamato yo Towa ni: REBEL3199` beside its prequel `Uchuu Senkan Yamato 2205`) is the
-  // extra's alone: no work it is filed with answers to it.
+  // A serial extra's name no related work's title opens as (`Yamato yo Towa ni: REBEL3199`, 26 episodes, beside its prequel `Uchuu
+  // Senkan Yamato 2205`) is the extra's alone: no work it is filed with answers to it.
   const lead = canonicalAlias(String(alias).trim().split(/\s+/)[0]).base
-  if (lead && titles.length && !titles.some((title) => canonicalAlias(title).base.startsWith(lead))) return true
+  if (lead && Number(target?.episodes) > 1 && titles.length && !titles.some((title) => canonicalAlias(title).base.startsWith(lead))) return true
   // The related title showing the head must not itself run on into this name (`Show Movie` is
   // the film of the head `Show`, not of `Show *`).
   return titles.some((title) => !canonicalAlias(title).base.startsWith(base) &&
@@ -3373,6 +3373,8 @@ export function verifyBenchmarkCandidate (candidate, target, opts = {}) {
       // The line spells a title of the target's own: its canonical name and its closing marks (`Show?` is not `Show`).
       ownSpelled: allTargetTitles(target).some((own) => canonicalAlias(own).base === canonicalAlias(writtenName).base &&
         /[!?♪]*$/u.exec(String(own).trim())[0] === /[!?♪]*$/u.exec(String(writtenName).trim())[0]),
+      // The line's name closes in no punctuation run (`Show - 03`, not `Show! - 03`).
+      unmarked: statedName.run === 0,
       // The line names an episode and no installment of the name: no season, part or year, nor a native title other than
       // the target's; in a pack, one whose own name states its episodes (`Show (01-12)`, not `Show [BD]` of numbered files).
       headNamed: statedNumber != null && !stating.season && !stating.part && !years.length &&
