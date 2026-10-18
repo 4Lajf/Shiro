@@ -1692,7 +1692,7 @@ function filmOwnCount (target, alias) {
  * @returns {boolean | 'name'} 'name' when the doubt is the name's own (a synonym of another work, a
  *   catalog year or `The Animation` the line leaves out): no pack or folder context settles that one.
  */
-function unqualifiedHeadClaim (target, claim, { years, statedNumber, marks, alias = '', headline = '', tvMarked = false, setAsideByNumber = false, formatted = false, statedBase = '', published = null, wholeRun = false, weekly = null, line = '' }) {
+function unqualifiedHeadClaim (target, claim, { years, statedNumber, alias = '', headline = '', tvMarked = false, setAsideByNumber = false, formatted = false, statedBase = '', published = null, wholeRun = false, weekly = null, line = '' }) {
   // A stated later season or part names an installment; a stated `S01` does not: a homonym's
   // or a remake's first season is spelled `S01` too (`Show S01E05`).
   if ((claim.season != null && claim.season !== 1) || claim.part != null || filmOwnCount(target, alias)) return false
@@ -1716,8 +1716,6 @@ function unqualifiedHeadClaim (target, claim, { years, statedNumber, marks, alia
   const absolute = Number(target?.absoluteEpisode)
   if (Number.isFinite(statedNumber) && absolute === statedNumber && absolute !== Number(target?.nextEpisode)) return false
   if (synonymHeadClaim(target, claim, alias)) return 'name'
-  const primary = [target?.title, target?.english, target?.displayTitle, target?.rawSearchTitles?.[0]].filter(Boolean)
-  if (marks >= 2 && primary.some((title) => canonicalAlias(title).marks === marks)) return false
   const key = ownershipKey(claim)
   const yearSpellings = allTargetTitles(target).map(canonicalAlias)
     .filter((c) => c.year != null && ownershipKey(c) === key).map((c) => c.year)
@@ -3415,7 +3413,7 @@ export function verifyBenchmarkCandidate (candidate, target, opts = {}) {
     if (/\p{Script=Latin}[^\p{L}]*\p{Script=Greek}[^\p{L}]*$/u.test(writtenName.normalize('NFKC')) && lettered !== named.base &&
         !allTargetTitles(target).some((own) => canonicalTitle(own).base === lettered)) uncertainties.push('unproven_closing_letter')
     if (!opts.ownSeasonFolder && ((bound ? owners.some(series) : owners.length) || foldedOnly)) uncertainties.push('unproven_alias_ownership')
-    else if (!bound && (headDoubt = unqualifiedHeadClaim(target, claim, { years, statedNumber, marks, alias: evidence.alias, headline: identityHeadline, tvMarked, setAsideByNumber, formatted: ownerLine.formatted, statedBase: statedName.base, published, wholeRun: !!opts.packWhole, weekly: ownerLine.weekly, line: title }))) {
+    else if (!bound && (headDoubt = unqualifiedHeadClaim(target, claim, { years, statedNumber, alias: evidence.alias, headline: identityHeadline, tvMarked, setAsideByNumber, formatted: ownerLine.formatted, statedBase: statedName.base, published, wholeRun: !!opts.packWhole, weekly: ownerLine.weekly, line: title }))) {
       uncertainties.push('unproven_unqualified_head')
     } else if (!bound && numeralName) {
       uncertainties.push('unproven_numeral_name')
