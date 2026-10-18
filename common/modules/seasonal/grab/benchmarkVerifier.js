@@ -874,7 +874,7 @@ function ownParenthesesOpened (title, target) {
 }
 
 function releaseIdentityKeyForTarget (releaseTitle, target) {
-  const headline = releaseIdentityHeadline(sourceSceneIdentity(ownParenthesesOpened(sourceReleaseTypography(releaseTitle, target), target), target))
+  const headline = releaseIdentityHeadline(sourceSceneIdentity(ownParenthesesOpened(sourceReleaseTypography(releaseTitle, target, false), target), target))
   const key = identityKeyForTarget(headline, target)
   if (sourceBoundTargets.has(target)) {
     const binding = sourceBoundOriginalTargets.get(target)
@@ -1149,7 +1149,7 @@ function sourceBoundOwnInstallment (alias, target) {
 }
 
 function titleEvidence (releaseTitle, target) {
-  releaseTitle = sourceReleaseTypography(releaseTitle, target)
+  releaseTitle = sourceReleaseTypography(releaseTitle, target, false)
   const aliases = targetAliases(target)
   const identityKey = releaseIdentityKeyForTarget(releaseTitle, target)
   // Scene film headings sometimes put an installment label between the series
@@ -3241,7 +3241,16 @@ const finalMarker = (line, episode) =>
  * @param {import('./types.js').GrabTarget & { rawSearchTitles?: string[], episodes?: number, partHint?: number }} target
  */
 export function verifyBenchmarkCandidate (candidate, target, opts = {}) {
-  const rawTitle = sourceReleaseTypography(candidate?.title, target)
+  // A line respelled (`ownSpelling`) is read as written first: the own title stands in only for a reading that does not verify.
+  if (!opts.spellingRead) {
+    const typed = sourceReleaseTypography(candidate?.title, target, false)
+    if (ownSpelling(typed, target) !== typed) {
+      const written = verifyBenchmarkCandidate(candidate, target, { ...opts, spellingRead: 'written' })
+      if (written.verdict === 'verified') return written
+      opts = { ...opts, spellingRead: 'respelled' }
+    }
+  }
+  const rawTitle = sourceReleaseTypography(candidate?.title, target, opts.spellingRead !== 'written')
   const title = sourceBoundTargets.has(target) ? rawTitle.replace(/_/g, ' ') : rawTitle
   const spaced = title.replace(/_/g, ' ')
   const format = String(target?.format || '').toUpperCase()

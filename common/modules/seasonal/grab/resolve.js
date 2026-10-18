@@ -1080,12 +1080,14 @@ function qualifierPlacedByAiring (line, target, episode, published) {
  * @returns {Promise<{ ok: true, episode: number } | { ok: false, reason: import('./types.js').SkipReason }>}
  */
 export async function resolveReleaseToTarget (parsed, target, opts = {}) {
-  // A line naming an own title in another romanization (`Prisma Ilya`, `Fundo no Shinpan`) is read with that title in its place;
-  // not one naming a film by an own title its film word splits (`filmTypography`), which the verifier reads so first.
+  // A line naming an own title in another romanization (`Prisma Ilya`, `Fundo no Shinpan`) that fails as written is read with that
+  // title in its place; not one naming a film by an own title its film word splits (`filmTypography`), which the verifier reads so first.
   const asWritten = decodeHtmlEntities(opts.releaseTitle || '') || parsed?.raw?.file_name || ''
-  if (asWritten && ownSpelling(asWritten, target) !== asWritten && filmTypography(asWritten, target) === asWritten) {
-    opts = { ...opts, releaseTitle: ownSpelling(asWritten, target) }
-    parsed = { ...parsed, animeTitle: ownSpelling(parsed?.animeTitle || '', target) }
+  if (!opts.spellingRead && asWritten && ownSpelling(asWritten, target) !== asWritten && filmTypography(asWritten, target) === asWritten) {
+    const written = await resolveReleaseToTarget(parsed, target, { ...opts, spellingRead: true })
+    if (written.ok) return written
+    return resolveReleaseToTarget({ ...parsed, animeTitle: ownSpelling(parsed?.animeTitle || '', target) }, target,
+      { ...opts, spellingRead: true, releaseTitle: ownSpelling(asWritten, target) })
   }
   // `host` and `seadex` change the outcome (they relax the episode/season gates), and the
   // parsed title is what everything else keys off, so all three belong in the key.
