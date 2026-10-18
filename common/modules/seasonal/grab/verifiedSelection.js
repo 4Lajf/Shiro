@@ -45,7 +45,8 @@ import { animetoshoListed, listingTrusted } from './listedTrust.js'
 //   it. Checked on the inspected raw torrent, before its availability.
 // - The inspector's tracker evidence may be a `seeder-scrape-v4` receipt (every public tracker
 //   the torrent or the client announces to). Its zero is a dead swarm (`measured_zero`) when two
-//   or more trackers answered 0 and none counted a seeder, so an Anime Tosho-only torrent nobody
+//   or more of the torrent's OWN trackers answered 0 and no tracker counted a seeder (client-only
+//   trackers answer 0 for hashes they never saw, so their zeros are not evidence), so an Anime Tosho-only torrent nobody
 //   seeds is refused (`dead_swarm`) instead of delivered with availability unknown.
 // - A refusal decided before anything about the torrent is fetched (`deleted_on_nyaa`,
 //   `not_trusted`) no longer spends one of the MAX_DELIVERY_ATTEMPTS inspections; those

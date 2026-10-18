@@ -173,7 +173,8 @@ const { default: parseTorrent } = await import('parse-torrent')
 // importing it rather than swapping in a lookalike ranker for certification.
 await import('./shiru-node-hooks.mjs')
 const { pickAcceptableRelease } = await import('../common/modules/seasonal/grab/pick.js')
-const { replaySeederScrapeReceipt, validateSeederScrapeReceipt, seederAvailability, privateTrackerOnly, OPENTRACKR_SCRAPE_VERSION, ANNOUNCE_SCRAPE_VERSION } = await import('../common/modules/seasonal/grab/seederScrape.js')
+const { replaySeederScrapeReceipt, validateSeederScrapeReceipt, seederAvailability, privateTrackerOnly, OPENTRACKR_SCRAPE_VERSION, ANNOUNCE_SCRAPE_VERSION,
+  DEFAULT_CLIENT_SCRAPE_TRACKERS } = await import('../common/modules/seasonal/grab/seederScrape.js')
 const { validateBenchmarkSeederTrace } = await import('./benchmark-seeder-trace.mjs')
 const { parseReleaseTitle } = await import('../common/modules/anime/anitomyParse.js')
 const { DEFAULT_SEASONAL } = await import('../common/modules/seasonal/defaults.js')
@@ -244,7 +245,8 @@ const VERIFIED_DELIVERY_PROFILES = Object.freeze({
   // exists and its files are safe; an Anime Tosho mirror (trust level 3) no longer counts as trust.
   all_content_verified_selection_v11: { version: 'verified-selection-v9', maxAttempts: 7, seederScrapes: true, availabilityContinuation: true, oversizeFallback: true, nyaaExistence: true },
   // v12 (verified-selection-v10): a verified torrent nobody counted carries a `seeder-scrape-v4` receipt (every
-  // public tracker it or the client announces to, bound to the raw torrent; >= 2 zeros and no seeder is a dead
+  // public tracker it or the client announces to, bound to the raw torrent; >= 2 zeros from the torrent's own
+  // trackers and no seeder anywhere is a dead
   // swarm); a private torrent with no public tracker is refused (`private_tracker_only`, re-read from the saved
   // torrent); a `deleted_on_nyaa` refusal no longer spends one of the 7 inspections (at most 8 of them per walk);
   // and a pool whose every accepted row is a listing zero is scraped once before the picker gives up
@@ -3555,7 +3557,11 @@ async function replayDeliveryInspection (record, selected, target, replay, progr
     const remeasuredZero = profile?.confirmListingZeros === true && Number(selected.seeders) === 0 && !!reused &&
       !alternate && sameJson(receipt, reused)
     if (!seederScrapes || (selected.seeders != null && !remeasuredZero) || !measured.ok || !receipt.hashes.includes(hash) ||
-        (receipt.version === ANNOUNCE_SCRAPE_VERSION && profile?.announceScrape !== true) ||
+        (receipt.version === ANNOUNCE_SCRAPE_VERSION && (profile?.announceScrape !== true ||
+          // The harness scrapes the client's default trackers (a receipt naming fewer would drop
+          // live answers), and only after this run's search ended: never an older receipt.
+          !sameJson(receipt.clientTrackers, [...DEFAULT_CLIENT_SCRAPE_TRACKERS]) ||
+          !(Date.parse(receipt.startedAt) >= Date.parse(replay?.transport?.endedAt) && Date.parse(receipt.finishedAt) <= Date.now()))) ||
         (reused && !alternate && !sameJson(receipt, reused))) return { issues: ['delivery_scrape_receipt_invalid'] }
     if (alternate && reused && !['unmeasured', 'measurement_missing', 'scrape_failed'].includes(
       (await seederAvailability(pickerItem, reused)).status)) return { issues: ['delivery_alternate_without_unknown_primary'] }
@@ -5454,7 +5460,8 @@ for (const entry of reportEntries) {
   if (legacyRemovedRoutes.selected) summary.diagnostics.legacyRemovedRouteSelectionIds.push(id)
   const sourceFailureDeclared = row.status === 'unproven_source_failure'
   const deliveryHealth = await sourceDeliveryHealth(sourceHealthReplay.sourceHealth, row.productionSelection,
-    { torrentPayload: udpTorrentPayload(args.dir, row.productionSelection?.selectedFileVerification) })
+    { torrentPayload: udpTorrentPayload(args.dir, row.productionSelection?.selectedFileVerification),
+      listingZerosRemeasured: profileConfirmsListingZeros(row.productionSelection?.policy) })
   const degradedDelivery = !sourceHealthReplay.issues.length && !sourceFailureDeclared &&
     ['all_content_verified_selection_v5', 'all_content_verified_selection_v6', 'all_content_verified_selection_v7', 'all_content_verified_selection_v8', 'all_content_verified_selection_v9', 'all_content_verified_selection_v10', 'all_content_verified_selection_v11', 'all_content_verified_selection_v12'].includes(row.benchmarkPolicy?.profileVersion) &&
     deliveryHealth.verdict === 'optional_source_degraded' && sameJson(row.productionSelection?.sourceDeliveryHealth, deliveryHealth)

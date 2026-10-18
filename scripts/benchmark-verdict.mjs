@@ -224,10 +224,14 @@ function receiptCoverage (receipts, probedAtMs, maxAgeMs) {
       }
     } else if (receipt.version === 'seeder-scrape-v3' && receipt.status === 'fetched') {
       for (const hash of asList(receipt.hashes)) covered.add(String(hash).toLowerCase())
-    } else if (receipt.version === 'seeder-scrape-v4' &&
-        asList(receipt.trackers).filter(tracker => tracker?.status === 'fetched').length >= 2) {
-      // A v4 zero needs two answering trackers; the report re-derives the counts from the raw bytes.
-      for (const hash of asList(receipt.hashes)) covered.add(String(hash).toLowerCase())
+    } else if (receipt.version === 'seeder-scrape-v4') {
+      // A v4 zero needs two of the torrent's OWN trackers answering: a client-default tracker
+      // answers 0 for any hash it never saw. `torrentTrackers` is the torrent's own allowlisted
+      // announce list (the report checks it against the raw torrent and re-derives the counts);
+      // a receipt without it cannot show which answers were the torrent's, so it covers nothing.
+      const own = new Set(asList(receipt.torrentTrackers))
+      const ownAnswers = asList(receipt.trackers).filter(tracker => tracker?.status === 'fetched' && own.has(tracker?.announce))
+      if (ownAnswers.length >= 2) for (const hash of asList(receipt.hashes)) covered.add(String(hash).toLowerCase())
     }
   }
   return covered

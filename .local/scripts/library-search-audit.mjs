@@ -312,8 +312,8 @@ const STRICT_AUTOGRAB_SCOPE = 'episode_one_catalog_stress_replay_v1'
 // v11: v10 with trust read the app's way (verified-selection-v9): an Anime Tosho NEW listing nyaa still has, with safe
 // files, is trusted; an Anime Tosho mirror is not trust.
 // v12: verified-selection-v10. A verified torrent nobody counted is scraped on every public tracker it,
-// or the client, announces to (seeder-scrape-v4, bound to the raw torrent; >= 2 zeros and no seeder is
-// a dead swarm); a private torrent with no public tracker is refused (`private_tracker_only`); refusals
+// or the client, announces to (seeder-scrape-v4, bound to the raw torrent; >= 2 zeros from the torrent's own
+// trackers and no seeder anywhere is a dead swarm); a private torrent with no public tracker is refused (`private_tracker_only`); refusals
 // made before any fetch no longer spend inspections; and a pool whose every accepted row is a listing
 // zero is scraped once before the picker gives up (`confirmListingZeros`).
 const STRICT_AUTOGRAB_PROFILE_VERSION = 'all_content_verified_selection_v12'
@@ -4305,7 +4305,7 @@ async function strictOperationalFinality (selected, inspection, progressDir = nu
     if (inspection?.seederScrape?.version === OPENTRACKR_SCRAPE_VERSION) {
       return { verdict: 'unproven', reason: 'alternate_tracker_zero', seeders: null }
     }
-    // A v4 zero is a dead swarm (>= 2 trackers answered 0), which the walk never delivers.
+    // A v4 zero is a dead swarm (>= 2 of the torrent's own trackers answered 0), which the walk never delivers.
     return { verdict: 'contradicted', reason: 'cascade_selected_non_live_swarm', seeders }
   }
   return { verdict: trackerMeasured ? 'verified_tracker_seeders' : 'verified_measured_seeders',

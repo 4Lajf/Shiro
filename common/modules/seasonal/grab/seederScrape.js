@@ -12,7 +12,7 @@ export const SEEDER_SCRAPE_BUDGET_MS = 8000
 /** v4: the torrent's own announce list plus the client's trackers, limited to a public allowlist. */
 export const ANNOUNCE_SCRAPE_VERSION = 'seeder-scrape-v4'
 export const ANNOUNCE_SCRAPE_BUDGET_MS = 6000
-/** A v4 zero is a dead swarm only when at least this many distinct trackers answered 0 and none more. */
+/** A v4 zero is a dead swarm only when at least this many of the torrent's own trackers answered 0 and none more. */
 export const ANNOUNCE_SCRAPE_MIN_ZERO_TRACKERS = 2
 /**
  * Public trackers a v4 receipt may contact, in normalized form (see normalizeAnnounceUrl).
@@ -330,6 +330,7 @@ async function udpScrapeSeeders (packetsIn, hash, remoteAddress, remotePort, win
 
 const HTTP_TRACKER_KEYS = ['announce', 'protocol', 'url', 'startedAt', 'finishedAt', 'status', 'reason', 'httpStatus', 'bodyBase64', 'bodySha256']
 const UDP_TRACKER_KEYS = ['announce', 'protocol', 'startedAt', 'finishedAt', 'status', 'reason', 'remoteAddress', 'remotePort', 'packets']
+const ANNOUNCE_RECEIPT_KEYS = ['version', 'hashes', 'budgetMs', 'startedAt', 'finishedAt', 'torrentSha256', 'clientTrackers', 'trackers']
 export const ANNOUNCE_SCRAPE_FAILURES = /^(?:deadline|fetch_failed|body_unavailable|too_large|invalid_response|http_\d{3}|dns_failed|udp_failed)$/
 
 /**
@@ -337,17 +338,23 @@ export const ANNOUNCE_SCRAPE_FAILURES = /^(?:deadline|fetch_failed|body_unavaila
  * torrent or the client announces to is listed, answered or not, so none can be dropped to
  * shape the result. Counts are re-derived from the raw HTTP bodies and UDP packets:
  *
- *   any tracker counts a seeder              -> live, the largest count
- *   >= 2 trackers answer 0, none more         -> measured zero (a dead swarm)
- *   otherwise (one zero, no answers, unknown) -> no measurement
+ *   any tracker counts a seeder                        -> live, the largest count
+ *   >= 2 of the torrent's OWN trackers answer 0, none more -> measured zero (a dead swarm)
+ *   otherwise (one zero, client-only zeros, no answers) -> no measurement
  *
- * A tracker that answers without the hash (nyaa's tracker for a torrent it never saw) has not
- * counted it. `trackerCounts` reports each answering tracker's figure for diagnostics.
+ * A client tracker is a swarm the client reaches, so its seeder makes the torrent live; its
+ * zero proves nothing, because a public tracker answers 0 for any hash it has never seen
+ * (opentrackr, stealth and anirena all do for a random hash). A dead swarm must rest on the
+ * trackers the torrent itself announces. A tracker that answers without the hash (nyaa's
+ * tracker for a torrent it never saw) has not counted it. `trackerCounts` reports each
+ * answering tracker's figure for diagnostics. `torrentTrackers` (the torrent's own allowlisted
+ * announces, written since the own-tracker quorum) must equal what the raw torrent says; the
+ * benchmark verdict reads it to tell own answers from client ones without the torrent bytes.
  */
 export async function validateAnnounceScrapeReceipt (receipt, expectedHashes, torrentPayload) {
   const fail = reason => ({ ok: false, counts: new Map(), trackerCounts: new Map(), reason })
   const hashes = hashesFor(expectedHashes)
-  if (hashes.length !== 1 || !exact(receipt, ['version', 'hashes', 'budgetMs', 'startedAt', 'finishedAt', 'torrentSha256', 'clientTrackers', 'trackers']) ||
+  if (hashes.length !== 1 || !(exact(receipt, ANNOUNCE_RECEIPT_KEYS) || exact(receipt, [...ANNOUNCE_RECEIPT_KEYS, 'torrentTrackers'])) ||
     receipt.version !== ANNOUNCE_SCRAPE_VERSION || receipt.budgetMs !== ANNOUNCE_SCRAPE_BUDGET_MS || !same(receipt.hashes, hashes) ||
     !/^[a-f0-9]{64}$/.test(receipt.torrentSha256 || '') || !Array.isArray(receipt.trackers) || !Array.isArray(receipt.clientTrackers)) return fail('announce_receipt_invalid')
   const start = Date.parse(receipt.startedAt); const end = Date.parse(receipt.finishedAt)
@@ -361,6 +368,8 @@ export async function validateAnnounceScrapeReceipt (receipt, expectedHashes, to
   if (!client.every(url => typeof url === 'string' && PUBLIC_SCRAPE_TRACKERS.includes(url)) || !same(client, [...new Set(client)].sort())) return fail('announce_client_trackers_invalid')
   const expected = announceScrapeTrackers(torrentPayload, client)
   if (!same(receipt.trackers.map(row => row?.announce), expected)) return fail('announce_tracker_set_invalid')
+  const own = new Set(torrentAnnounceFacts(torrentPayload)?.publicAnnounces || [])
+  if (Object.hasOwn(receipt, 'torrentTrackers') && !same(receipt.torrentTrackers, [...own].sort())) return fail('announce_torrent_trackers_invalid')
   const trackerCounts = new Map()
   for (const row of receipt.trackers) {
     const udp = row.announce.startsWith('udp:')
@@ -389,11 +398,11 @@ export async function validateAnnounceScrapeReceipt (receipt, expectedHashes, to
     try { counts = decodedCounts(bytes, hashes) } catch { return fail('announce_http_response_invalid') }
     if (counts.has(hashes[0])) trackerCounts.set(row.announce, counts.get(hashes[0]))
   }
-  const values = [...trackerCounts.values()]
-  const live = Math.max(0, ...values)
+  const live = Math.max(0, ...trackerCounts.values())
   const counts = new Map()
   if (live > 0) counts.set(hashes[0], live)
-  else if (values.filter(value => value === 0).length >= ANNOUNCE_SCRAPE_MIN_ZERO_TRACKERS) counts.set(hashes[0], 0)
+  // Zeros count toward the quorum only from the torrent's own trackers (see above).
+  else if ([...trackerCounts].filter(([url, value]) => value === 0 && own.has(url)).length >= ANNOUNCE_SCRAPE_MIN_ZERO_TRACKERS) counts.set(hashes[0], 0)
   return { ok: true, counts, trackerCounts, reason: null }
 }
 
@@ -432,7 +441,8 @@ export async function seederAvailability (item, receipt = item?.seederScrape, to
     if (result.counts.has(hash)) {
       const seeders = result.counts.get(hash)
       // One alternate tracker's zero is not a dead swarm. A v4 zero is: the validator only
-      // reports one when at least two trackers answered 0 and none counted a seeder.
+      // reports one when at least two of the torrent's own trackers answered 0 and no
+      // tracker counted a seeder.
       if (alternate && !announce && seeders === 0) return { status: 'measurement_missing', seeders: null,
         source: 'tracker', observedAt: receipt.finishedAt, reason: 'alternate_tracker_zero' }
       return { status: seeders > 0 ? 'measured_live' : 'measured_zero', seeders,

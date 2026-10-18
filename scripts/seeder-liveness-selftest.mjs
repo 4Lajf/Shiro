@@ -54,7 +54,9 @@ const hashOf = async payload => (await parseTorrent(payload)).infoHash
 }
 
 // --- seeder-scrape-v4: every allowlisted tracker the torrent or client announces to, bound to the raw torrent.
-const payload = torrent([NYAA, OPENTRACKR, 'http://tracker.minglong.org:8080/announce'])
+// The torrent announces nyaa, opentrackr and stealth itself (plus a tracker off the allowlist);
+// the client adds stealth (again) and torrent.eu.org.
+const payload = torrent([NYAA, OPENTRACKR, STEALTH, 'http://tracker.minglong.org:8080/announce'])
 const hash = await hashOf(payload)
 const client = [STEALTH, EU]
 assert.deepEqual(announceScrapeTrackers(payload, client), [NYAA, STEALTH, OPENTRACKR, EU].sort())
@@ -93,11 +95,12 @@ const scrape = (counts, extra = {}) => fetchAnnounceScrape(payload, hash, {
 
 const dead = await scrape({ [NYAA]: null, [OPENTRACKR]: 0, [STEALTH]: 0, [EU]: 'fail' })
 assert.equal(dead.version, ANNOUNCE_SCRAPE_VERSION)
+assert.deepEqual(dead.torrentTrackers, [NYAA, STEALTH, OPENTRACKR].sort(), "the receipt names the torrent's own allowlisted trackers")
 assert.deepEqual(dead.trackers.map(row => row.announce), [NYAA, STEALTH, OPENTRACKR, EU].sort())
 assert.deepEqual(dead.trackers.map(row => row.status), ['fetched', 'fetched', 'fetched', 'unavailable'])
 let checked = await validateAnnounceScrapeReceipt(dead, [hash], payload)
 assert.equal(checked.ok, true, checked.reason)
-assert.deepEqual([...checked.counts], [[hash, 0]], 'two trackers answered 0 and none more: a dead swarm')
+assert.deepEqual([...checked.counts], [[hash, 0]], "two of the torrent's own trackers answered 0 and none more: a dead swarm")
 assert.equal(checked.trackerCounts.has(NYAA), false, 'nyaa answered without the hash: it never counted it')
 assert.equal((await seederAvailability({ infoHash: hash }, dead, payload)).status, 'measured_zero')
 assert.equal((await seederAvailability({ infoHash: hash }, dead)).status, 'measurement_missing', 'the raw torrent is mandatory')
@@ -122,10 +125,66 @@ for (const [label, mutate] of [
   ['udp port', row => { row.trackers.find(t => t.announce === STEALTH).remotePort = 1337 }],
   ['failure hides an answer', row => { Object.assign(row.trackers.find(t => t.announce === STEALTH), { status: 'unavailable', reason: 'whatever' }) }],
   ['torrent digest', row => { row.torrentSha256 = '0'.repeat(64) }],
+  ['own trackers widened', row => { row.torrentTrackers = [...row.torrentTrackers, EU].sort() }],
+  ['own trackers narrowed', row => { row.torrentTrackers = [OPENTRACKR] }],
   ['budget', row => { row.finishedAt = new Date(Date.parse(row.startedAt) + 60_000).toISOString() }]
 ]) {
   const changed = structuredClone(live); mutate(changed)
   assert.equal((await validateAnnounceScrapeReceipt(changed, [hash], payload)).ok, false, label)
+}
+{
+  // A receipt written before `torrentTrackers` existed still validates: the validator reads the
+  // torrent's own trackers from the raw torrent either way.
+  const legacy = structuredClone(dead); delete legacy.torrentTrackers
+  assert.deepEqual([...(await validateAnnounceScrapeReceipt(legacy, [hash], payload)).counts], [[hash, 0]])
+}
+
+// --- A dead swarm rests on the torrent's OWN trackers. A client-default tracker answers 0 for any
+// hash it never saw, so client zeros are no evidence; a client seeder still is (the client reaches it).
+{
+  const ANIDEX = 'http://anidex.moe:6969/announce'
+  const ANIRENA = 'http://tracker.anirena.com:80/announce'
+  const own = torrent([ANIDEX, 'http://tracker.acgnx.se/announce'], { name: 'Mirror Only - 01.mkv' })
+  const ownHash = await hashOf(own)
+  const clientFour = [OPENTRACKR, STEALTH, EU, ANIRENA].sort()
+  const body = count => new Uint8Array(Buffer.concat([Buffer.from('d5:filesd20:'), Buffer.from(ownHash, 'hex'),
+    Buffer.from(`d8:completei${count}e10:incompletei0ee`), Buffer.from('ee')]))
+  const run = (counts, ownAnswer = 'fail') => fetchAnnounceScrape(own, ownHash, {
+    clientTrackers: clientFour,
+    httpImpl: async url => {
+      const count = url === announceScrapeUrl(ANIDEX, [ownHash]) ? ownAnswer : counts[ANIRENA]
+      if (count === 'fail') throw new Error('ECONNREFUSED')
+      return { status: 200, bytes: body(count) }
+    },
+    udpImpl: async (host, port) => {
+      const count = counts[normalizeAnnounceUrl(`udp://${host}:${port}/announce`)]
+      const exchange = await udpExchange(count)(host, port, hash)
+      // Re-target the canned exchange at this torrent's hash.
+      const scrape = exchange.packets[1]
+      const request = Buffer.from(scrape.requestBase64, 'base64'); Buffer.from(ownHash, 'hex').copy(request, 16)
+      Object.assign(scrape, { requestBase64: request.toString('base64'), requestSha256: sha(request) })
+      return exchange
+    }
+  })
+  const zeros = Object.fromEntries(clientFour.map(url => [url, 0]))
+  const clientOnly = await run(zeros)
+  assert.deepEqual(clientOnly.torrentTrackers, [ANIDEX])
+  assert.deepEqual(clientOnly.trackers.map(row => [row.announce, row.status]),
+    [ANIDEX, ...clientFour].sort().map(url => [url, url === ANIDEX ? 'unavailable' : 'fetched']))
+  const result = await validateAnnounceScrapeReceipt(clientOnly, [ownHash], own)
+  assert.equal(result.ok, true, result.reason)
+  assert.equal(result.trackerCounts.size, 4, 'four client trackers answered 0')
+  assert.equal((await seederAvailability({ infoHash: ownHash }, clientOnly, own)).status, 'measurement_missing',
+    'own tracker unavailable plus four client zeros is not a dead swarm')
+  const oneOwn = await run(zeros, 0)
+  assert.equal((await seederAvailability({ infoHash: ownHash }, oneOwn, own)).status, 'measurement_missing',
+    'one own zero plus client zeros is not a dead swarm')
+  const clientLive = await run({ ...zeros, [STEALTH]: 2 })
+  assert.equal((await seederAvailability({ infoHash: ownHash }, clientLive, own)).seeders, 2, 'a seeder on a client tracker is live')
+  const selection = { ok: false, reason: 'no_seeders', skips: [], pick: null, deliverySelection: { attempts: [
+    { decision: 'rejected', reason: 'dead_swarm', selected: { infoHash: ownHash }, selectedFileVerification: { seederScrape: clientOnly } }] } }
+  assert.equal(noSeedersFreshlyMeasuredDead(selection, new Date().toISOString(), { candidatePool: [{ title: 'mirror', infoHash: ownHash }] }),
+    false, 'the verdict does not cover a hash on client-tracker answers alone')
 }
 assert.equal((await validateAnnounceScrapeReceipt(live, [hash], torrent([NYAA, OPENTRACKR], { name: 'Other.mkv' }))).ok, false,
   'a receipt cannot be moved to another torrent')
@@ -261,6 +320,10 @@ const zeros = [h1, h2].map((value, i) => ({ title: `[SubsPlease] Boundary Show -
   const unanswered = structuredClone(selection)
   unanswered.deliverySelection.attempts[1].selectedFileVerification.seederScrape.trackers.forEach(row => { row.status = 'unavailable' })
   assert.equal(noSeedersFreshlyMeasuredDead(unanswered, now, { candidatePool: pool }), false, 'a v4 receipt with no two answers covers nothing')
+  const unnamed = structuredClone(selection)
+  delete unnamed.deliverySelection.attempts[1].selectedFileVerification.seederScrape.torrentTrackers
+  assert.equal(noSeedersFreshlyMeasuredDead(unnamed, now, { candidatePool: pool }), false,
+    "a v4 receipt that does not name the torrent's own trackers cannot show its zeros were theirs")
 }
 
 console.log('PASS seeder liveness: v4 announce-list receipts, private-only torrents, free deletion refusals, re-measured listing zeros')

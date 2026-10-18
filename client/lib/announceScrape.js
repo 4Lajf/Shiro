@@ -6,7 +6,7 @@ import { get as httpsGet } from 'node:https'
 import parseTorrent from 'parse-torrent'
 import { ANNOUNCE_SCRAPE_BUDGET_MS, ANNOUNCE_SCRAPE_VERSION, DEFAULT_CLIENT_SCRAPE_TRACKERS, PUBLIC_SCRAPE_TRACKERS,
   announceScrapeTrackers, announceScrapeUrl, decodeScrapeCounts, normalizeAnnounceUrl, privateTrackerOnly,
-  validateAnnounceScrapeReceipt } from '../../common/modules/seasonal/grab/seederScrape.js'
+  torrentAnnounceFacts, validateAnnounceScrapeReceipt } from '../../common/modules/seasonal/grab/seederScrape.js'
 
 const MAX_BYTES = 1024 * 1024
 const DNS_TIMEOUT_MS = 2000
@@ -29,8 +29,11 @@ export function nativeScrapeGet (url, { signal } = {}) {
       })
       response.on('end', () => resolve({ status: response.statusCode, bytes: new Uint8Array(Buffer.concat(chunks)) }))
       response.on('error', reject)
+      // A body cut off without 'error' (an abort a runtime fails to report) must still settle.
+      response.on('close', () => { if (!response.complete) reject(new Error('fetch_failed')) })
     })
     request.on('error', reject)
+    request.on('close', () => { if (!request.res) reject(new Error('fetch_failed')) })
   })
 }
 
@@ -173,7 +176,8 @@ export async function fetchAnnounceScrape (payload, expectedHash, {
   } finally { clearTimeout(timer); signal?.removeEventListener('abort', abort); controller.abort() }
   signal?.throwIfAborted()
   const receipt = { version: ANNOUNCE_SCRAPE_VERSION, hashes: [hash], budgetMs: ANNOUNCE_SCRAPE_BUDGET_MS,
-    startedAt, finishedAt: iso(), torrentSha256: hashOf(payload), clientTrackers: client, trackers: rows }
+    startedAt, finishedAt: iso(), torrentSha256: hashOf(payload), clientTrackers: client,
+    torrentTrackers: torrentAnnounceFacts(payload).publicAnnounces, trackers: rows }
   const replayed = await validateAnnounceScrapeReceipt(receipt, [hash], payload)
   if (!replayed.ok) throw new Error(replayed.reason)
   return receipt
