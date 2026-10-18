@@ -461,12 +461,6 @@ function partSiblingComparisonLine (releaseTitle) {
 }
 
 /**
- * @param {import('./types.js').ParsedRelease} parsed
- * @param {import('./types.js').GrabTarget} target
- * @param {{ seadex?: boolean, host?: string, releaseTitle?: string }} [opts]
- * @returns {Promise<{ ok: true, episode: number } | { ok: false, reason: import('./types.js').SkipReason }>}
- */
-/**
  * Per-target resolution memo.
  *
  * A single search resolves the same pool three times — the acceptability gate, the pick,
@@ -1079,6 +1073,12 @@ function qualifierPlacedByAiring (line, target, episode, published) {
   return weeklyAiringDoubt(target, { lines: [line], episode: Number(episode), season: seasonTokenFromReleaseTitle(line) ?? null }, published) == null
 }
 
+/**
+ * @param {import('./types.js').ParsedRelease} parsed
+ * @param {import('./types.js').GrabTarget} target
+ * @param {{ seadex?: boolean, host?: string, releaseTitle?: string }} [opts]
+ * @returns {Promise<{ ok: true, episode: number } | { ok: false, reason: import('./types.js').SkipReason }>}
+ */
 export async function resolveReleaseToTarget (parsed, target, opts = {}) {
   // `host` and `seadex` change the outcome (they relax the episode/season gates), and the
   // parsed title is what everything else keys off, so all three belong in the key.

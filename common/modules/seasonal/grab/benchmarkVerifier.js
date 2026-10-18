@@ -1568,14 +1568,6 @@ function targetInstallment (target) {
 }
 
 /**
- * Whether a season the target's own catalog name declares (`Seraph of the End S2`, `The Asterisk War 2nd Season`) is the target
- * on a line stating it with one of its own keys, where TVDB files the target under another season (season 1 numbered on): a
- * sequel with a serial prequel, no related serial work answering to a name of that season.
- * @param {any} target
- * @param {number} season
- * @param {number | null} episode
- */
-/**
  * Whether a season a line states is one the target's own catalog names declare (`Fairy Tail Season 2` of `FAIRY TAIL (2014)`,
  * TVDB's season 5) and, where the target's season is known, the target's own (`ownNameSeason`). A name closing a serial
  * prequel's whole title with the number declares it too (`Haikyuu!! TO THE TOP 2` after `Haikyuu!! TO THE TOP`), and is the
@@ -1593,6 +1585,14 @@ export function catalogOwnSeason (target, season, episode) {
     (aliases.some((alias) => closesPrequel(alias.title)) && ownNameSeason(target, season, episode))
 }
 
+/**
+ * Whether a season the target's own catalog name declares (`Seraph of the End S2`, `The Asterisk War 2nd Season`) is the target
+ * on a line stating it with one of its own keys, where TVDB files the target under another season (season 1 numbered on): a
+ * sequel with a serial prequel, no related serial work answering to a name of that season.
+ * @param {any} target
+ * @param {number} season
+ * @param {number | null} episode
+ */
 function ownNameSeason (target, season, episode) {
   const related = target?.relatedTitles || []
   return Number(episode) >= 1 && Number(episode) <= Number(target?.episodes) &&
@@ -1644,6 +1644,16 @@ function targetPart (target, exactOwnEntry = false) {
 }
 
 /**
+ * A film's own counted name (`Show Movie 2`, `Show Part 1` for the film that installment is), no related work
+ * answering to it: a name of the film's own, not its franchise's head.
+ */
+function filmOwnCount (target, alias) {
+  const count = /\b(?:movie|film|part|chapter)\s*0*(\d{1,2})$/i.exec(String(alias).trim())
+  return String(target?.format || '').toUpperCase() === 'MOVIE' && !!count && Number(count[1]) === Number(target?.absoluteEpisode) &&
+    !(target?.relatedTitles || []).some((relation) => (relation.titles || []).some((title) => foldAlnum(title) === foldAlnum(alias)))
+}
+
+/**
  * The line names the target only by a head it shares with an earlier or homonymous work that
  * the ownership ledger may not hold. The ledger is the user's list (plus its relation nodes),
  * so an empty owner set is not evidence that nobody else answers to the name. Two shapes say
@@ -1677,16 +1687,6 @@ function targetPart (target, exactOwnEntry = false) {
  * @returns {boolean | 'name'} 'name' when the doubt is the name's own (a synonym of another work, a
  *   catalog year or `The Animation` the line leaves out): no pack or folder context settles that one.
  */
-/**
- * A film's own counted name (`Show Movie 2`, `Show Part 1` for the film that installment is), no related work
- * answering to it: a name of the film's own, not its franchise's head.
- */
-function filmOwnCount (target, alias) {
-  const count = /\b(?:movie|film|part|chapter)\s*0*(\d{1,2})$/i.exec(String(alias).trim())
-  return String(target?.format || '').toUpperCase() === 'MOVIE' && !!count && Number(count[1]) === Number(target?.absoluteEpisode) &&
-    !(target?.relatedTitles || []).some((relation) => (relation.titles || []).some((title) => foldAlnum(title) === foldAlnum(alias)))
-}
-
 function unqualifiedHeadClaim (target, claim, { years, statedNumber, marks, alias = '', headline = '', tvMarked = false, setAsideByNumber = false, formatted = false, statedBase = '', published = null, wholeRun = false, weekly = null, line = '' }) {
   // A stated later season or part names an installment; a stated `S01` does not: a homonym's
   // or a remake's first season is spelled `S01` too (`Show S01E05`).
@@ -1846,15 +1846,6 @@ function ownClosingMarkStated (alias, headline) {
 }
 
 /**
- * An extra (an OVA, a special, a film, a parent-bound ONA) answering to its franchise's bare
- * head, on a numbered line that states neither the extra's format word nor its own closing
- * mark: `Show - 02` beside the special `Show *` (or a film whose title only adds a script the
- * line drops) is the series' second episode. The series need not be on the list or a direct
- * relation of the extra (the ledger then holds no owner of the head; the competing-owner
- * check's `headPresumed` reads only direct prequels and parents): a direct serial relation
- * whose name begins with the head the line states shows that the head is a series' name.
- */
-/**
  * A mixed-script name matched through its Latin letters alone (`Show Ω`, `Show: <Thai words>`)
  * on a line that spells none of its other letters: the line states the bare Latin head. Unless
  * an all-Latin title of the target answers to that head at the installment claimed, the head is
@@ -1877,6 +1868,15 @@ function droppedForeignLetters (alias, headline) {
   return foreign.length > 0 && !foreign.some((ch) => String(headline).includes(ch))
 }
 
+/**
+ * An extra (an OVA, a special, a film, a parent-bound ONA) answering to its franchise's bare
+ * head, on a numbered line that states neither the extra's format word nor its own closing
+ * mark: `Show - 02` beside the special `Show *` (or a film whose title only adds a script the
+ * line drops) is the series' second episode. The series need not be on the list or a direct
+ * relation of the extra (the ledger then holds no owner of the head; the competing-owner
+ * check's `headPresumed` reads only direct prequels and parents): a direct serial relation
+ * whose name begins with the head the line states shows that the head is a series' name.
+ */
 function extraNamedByFranchiseHead (target, { statedNumber, formatted, mark, alias, aliasFormatted, headline, bases }) {
   const format = String(target?.format || '').toUpperCase()
   if (!(targetIsExtra(target) || format === 'MOVIE') || formatted || !Number.isFinite(statedNumber)) return false
@@ -2422,6 +2422,9 @@ function ownNumberingEnd (target) {
  */
 const packExcess = (end) => Math.max(3, Math.ceil(end / 2))
 
+/** The key's number counted on from its one plain first season (`continuousPriorEpisodes`), or null: a file a delivery may try. */
+export const firstSeasonCountedOn = (target) => { const prior = continuousPriorEpisodes(target); return prior > 0 ? prior + Number(target?.nextEpisode) : null }
+
 /**
  * The prequels' episode total a later season numbers on from, where the target's evidence holds
  * it: the second season's first cour (its frozen season hint; no part of its own, TVDB not numbering
@@ -2430,9 +2433,6 @@ const packExcess = (end) => Math.max(3, Math.ceil(end / 2))
  * the start of (`Show 3rd Season` after `Show 2nd Season`, a season after `Show Part 2` or after a
  * four-episode prologue series).
  */
-/** The key's number counted on from its one plain first season (`continuousPriorEpisodes`), or null: a file a delivery may try. */
-export const firstSeasonCountedOn = (target) => { const prior = continuousPriorEpisodes(target); return prior > 0 ? prior + Number(target?.nextEpisode) : null }
-
 function continuousPriorEpisodes (target) {
   const prequels = (target?.relatedTitles || []).filter((relation) => relation?.relationType === 'PREQUEL' && serialFormat(relation))
   const count = Number(prequels[0]?.episodes)
