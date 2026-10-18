@@ -70,7 +70,8 @@ function parseBaseSeriesMapping (reference, candidate, target, manifest) {
   if (positiveId(row?.mappings?.anilist_id) !== prequel.id) return invalid
   // ani.zip knows the prequel but files it under no AniDB work: the receipt is genuine and
   // names no base work, so it settles nothing either way.
-  if (!positiveId(row.mappings.anidb_id)) return { status: 'unavailable' }
+  if (row.mappings.anidb_id == null) return { status: 'unavailable' }
+  if (!positiveId(row.mappings.anidb_id)) return invalid
   return { status: row.mappings.anidb_id === proof.anidbAid ? 'matched' : 'mismatch',
     baseAnilistId: prequel.id, baseAnidbAid: row.mappings.anidb_id }
 }
