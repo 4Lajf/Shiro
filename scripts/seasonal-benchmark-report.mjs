@@ -30,7 +30,7 @@ import {
   verifyBenchmarkCandidate,
   verifySeasonalRuntimeFileMapping
 } from '../common/modules/seasonal/grab/benchmarkVerifier.js'
-import { inspectedCandidate, manifestInspection } from '../common/modules/seasonal/grab/candidateInspection.js'
+import { inspectedCandidate, listedCandidate, manifestInspection } from '../common/modules/seasonal/grab/candidateInspection.js'
 import {
   normalizeSeasonalRuntimeProof,
   seasonalManifestIntentFileSelection,
@@ -3510,6 +3510,20 @@ function initialDeliverySelection (selection, replay) {
   return { ...selection, ...first, ok: true, reason: null, skips: replay?.cascade?.skips }
 }
 
+/**
+ * The candidate the probe inspected: the selection over its exact picker input, with its group's rows of the replayed candidate
+ * pool (`listedCandidate`, as AutoGrab attaches them). From strict-file-v93 on the probe records those rows (`groupListing`) and
+ * they must be the pool's; an earlier record was inspected without them and replays without them.
+ */
+function replayInspectedCandidate (record, selected, pool) {
+  const item = inspectedCandidate(selected)
+  if (!Object.hasOwn(record, 'groupListing')) {
+    return { item, issues: Number(/^strict-file-v(\d+)$/.exec(record.version)?.[1]) <= 92 ? [] : ['delivery_group_listing_unrecorded'] }
+  }
+  const listed = listedCandidate(item, Array.isArray(pool) ? pool.map((row) => row?.title) : [])
+  return { item: listed, issues: sameJson(record.groupListing, listed.groupListing || []) ? [] : ['delivery_group_listing_mismatch'] }
+}
+
 async function replayDeliveryInspection (record, selected, target, replay, progressDir, seederScrapes = false, pickerItem = null) {
   const issues = []
   if (!isRecord(record)) return { issues: ['delivery_inspection_missing'] }
@@ -3546,7 +3560,8 @@ async function replayDeliveryInspection (record, selected, target, replay, progr
   const reference = record.catalogReference ?? null
   // The probe inspected the selection over its exact picker input; replay that same object
   // through the same inspection, never a second copy of its options.
-  const item = inspectedCandidate(selected)
+  const { item, issues: listingIssues } = replayInspectedCandidate(record, selected, replay?.cascade?.candidatePool)
+  issues.push(...listingIssues)
   const replayed = manifestInspection(item, target, record.manifest, { catalogReference: reference })
   const { ordinary: ordinaryDelivery, ordinaryProof, delivery, verification: proof } = replayed
   if (reference && !catalogReceiptValid(reference, item, target, record.manifest, ordinaryProof)) issues.push('delivery_catalog_receipt_invalid')
@@ -5782,7 +5797,11 @@ for (const entry of reportEntries) {
     continue
   }
   const catalogReference = fileRecord.catalogReference ?? null
-  const inspectedItem = inspectedCandidate(selected)
+  const { item: inspectedItem, issues: listingIssues } = replayInspectedCandidate(fileRecord, selected, row.strictReplay.cascade.candidatePool)
+  if (listingIssues.length) {
+    summary.integrity.selectedFileVerificationReplayMismatchIds.push(id)
+    continue
+  }
   const replayedInspection = validatedInspection ? null
     : manifestInspection(inspectedItem, effectiveTarget, fileRecord.manifest, { catalogReference })
   if (catalogReference && !catalogReceiptValid(catalogReference, inspectedItem, effectiveTarget, fileRecord.manifest,

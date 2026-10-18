@@ -1979,6 +1979,7 @@ function reportFileProof (tamper, opts = {}) {
     fs.writeFileSync(evidencePath, rawTorrent)
     const fileRecord = {
       version: BENCHMARK_FILE_VERIFIER_VERSION,
+      groupListing: [],
       catalogReference,
       source: 'http_torrent',
       url: selected.link,
@@ -3133,6 +3134,17 @@ check('a supplemental receipt cannot be attached to a non-extra target', reportF
     url: animetoshoCatalogReferenceUrl(row.productionSelection.selected), status: 'fetched', json, sha256: sha256(json)
   }
 }).integrity.selectedFileVerificationReplayMismatchIds.includes(1))
+// The group listing the probe inspected with is replayed from the candidate pool, never taken from the record.
+check('a recorded group listing the candidate pool does not hold is rejected', reportFileProof(({ row }) => {
+  row.productionSelection.selectedFileVerification.groupListing = ['[Forged] Listing Row - 00']
+}).integrity.selectedFileVerificationReplayMismatchIds.includes(1))
+check('a current file record without its group listing is rejected', reportFileProof(({ row }) => {
+  delete row.productionSelection.selectedFileVerification.groupListing
+}).integrity.selectedFileVerificationReplayMismatchIds.includes(1))
+check('a strict-file-v92 record, inspected before listings were recorded, replays without one', reportFileProof(({ row }) => {
+  row.productionSelection.selectedFileVerification.version = 'strict-file-v92'
+  delete row.productionSelection.selectedFileVerification.groupListing
+}).integrity.selectedFileVerificationReplayMismatchIds.length === 0)
 
 if (process.argv.includes('--catalog-only')) {
   if (failures.length) console.error(failures.join('\n'))
@@ -5304,8 +5316,9 @@ checkMetadataLedgerEvidence()
   check('the report replays a delivery inspection only through the shared manifestInspection over inspectedCandidate',
     !/seasonalManifestDeliverySelection\(|verifyBenchmarkTorrentManifest\(/.test(reportSource) &&
       /manifestInspection\(item, target, record\.manifest/.test(reportSource) && /const item = inspectedCandidate\(selected\)/.test(reportSource))
-  check('the probe inspects a selection through the same inspectedCandidate',
-    /return frozenJson\(inspectedCandidate\(selected\)\)/.test(auditSource))
+  check('the probe inspects a selection through the same inspectedCandidate, listed from its pool as the report replays it',
+    /return frozenJson\(listedCandidate\(inspectedCandidate\(selected\), /.test(auditSource) &&
+      /const listed = listedCandidate\(item, /.test(reportSource))
   check('a pool row from an Anime Tosho parser replays as a listed release',
     /clone\.kind !== 'nzb' && \(clone\.host === 'animetosho' \|\| clone\.toshoUrl\)\) clone\.animetoshoListed = true/.test(reportSource))
 }

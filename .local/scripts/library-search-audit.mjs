@@ -120,7 +120,7 @@ const { cascadeSearch, resetHostBreakers } = await import('../../common/modules/
 const { selectVerifiedRelease } = await import('../../common/modules/seasonal/grab/verifiedSelection.js')
 const { createNyaaExistenceChecker, NYAA_EXISTENCE_TIMEOUT_MS, NYAA_EXISTENCE_UNCONFIRMED_REASON } =
   await import('../../common/modules/seasonal/grab/nyaaExistence.js')
-const { inspectCandidateManifest, inspectedCandidate } = await import('../../common/modules/seasonal/grab/candidateInspection.js')
+const { inspectCandidateManifest, inspectedCandidate, listedCandidate } = await import('../../common/modules/seasonal/grab/candidateInspection.js')
 const { needsRuntimeOwnershipCatalogReference, fetchRuntimeOwnershipCatalogReference, enrichBaseSeriesMapping } =
   await import('../../common/modules/seasonal/grab/catalogReference.js')
 const { settings: strictNodeAppSettings } = await import('@/modules/settings.js')
@@ -2928,6 +2928,11 @@ async function metadataResolverSelftest () {
     })
     metadataResolverAssert(mergedSelection.link === 'https://metadata.fixture/wrong.torrent', 'compact selected identity did not win the metadata retry merge')
     metadataResolverAssert(mergedSelection.toshoUrl === 'https://metadata.fixture/good.torrent' && mergedSelection.mirrors.length === 1, 'strict picker metadata routes were dropped before verification')
+    // The group's own rows of the pool the pick ranked travel with the inspected candidate, as AutoGrab attaches them.
+    const listedSelection = selectedMetadataResolverCandidate({ title: '[Fixture] Test - 01', infoHash: expected,
+      strictCandidateInput: { title: '[Fixture] Test - 01', infoHash: expected } },
+    [{ title: '[Fixture] Test - 01' }, { title: '[Fixture] Test - 00' }, { title: '[Other] Test - 02' }])
+    metadataResolverAssert(JSON.stringify(listedSelection.groupListing) === JSON.stringify(['[Fixture] Test - 00']), 'the selection lost its group listing rows')
     // The preceding EID-overflow case performs one deliberate hash lookup; this direct
     // success must not add another one.
     metadataResolverAssert(indexRequests === 5, 'metadata index ran despite a later selected HTTP URL proving the hash')
@@ -3120,6 +3125,8 @@ async function verifySelectedTorrentFiles (selected, target, {
     torrentEvidencePath: fetched.torrentEvidencePath || null,
     torrentSha256: fetched.torrentSha256 || null,
     torrentBytes: Number.isFinite(fetched.torrentBytes) ? fetched.torrentBytes : null,
+    // The group's listing rows the inspection read (strict-file-v93); the report replays them from the candidate pool.
+    groupListing: Array.isArray(selected?.groupListing) ? selected.groupListing : [],
     ...inspection,
     ...(runtimeOwnershipCatalogReference ? { runtimeOwnershipCatalogReference } : {})
   }
@@ -4325,13 +4332,16 @@ function selectedMetadataProofNeedsRetry (selection) {
   return selectedMetadataFailureIsTransient(selection.selectedFileVerification)
 }
 
-/** Restore every metadata route carried by the frozen picker input. */
-function selectedMetadataResolverCandidate (selected) {
+/**
+ * Restore every metadata route carried by the frozen picker input, with the selection's group rows of the candidate pool the
+ * pick ranked (`listedCandidate`, `pool`): the listing AutoGrab inspects a candidate with.
+ */
+function selectedMetadataResolverCandidate (selected, pool) {
   const strictInput = selected?.strictCandidateInput
   if (!strictInput || typeof strictInput !== 'object' || Array.isArray(strictInput)) {
     throw new Error('selected_metadata_strict_candidate_input_missing')
   }
-  return frozenJson(inspectedCandidate(selected))
+  return frozenJson(listedCandidate(inspectedCandidate(selected), (pool || []).map((row) => row?.title)))
 }
 
 /** Keep transient search and selected-metadata failures distinct while sharing resume rules. */
@@ -4477,7 +4487,7 @@ async function prepareStrictDeliverySelection (cascade, transport, target, {
       if (hydrated.seeders === 0 && hydrated.seederScrape) return {
         fetchReason: 'no_seeders', verification: { verdict: 'unavailable' }, seederScrape: hydrated.seederScrape
       }
-      const inspection = await verifyFiles(selectedMetadataResolverCandidate(selectedCandidateRecord(result, target)), target, {
+      const inspection = await verifyFiles(selectedMetadataResolverCandidate(selectedCandidateRecord(result, target), cascade.items), target, {
         dry, progressDir, fetchImpl: strictAutoGrabTransport.fetchPostCascadeVerification,
         postCascadeTransport: { cascadeRunId: transport.runId, cascadeTargetId: target.anilistId }
       })
@@ -4847,7 +4857,7 @@ async function retrySelectedMetadataCheckpoint (checkpoint, entry, {
   console.log(`RETRYING ${id} ${checkpoint.title || target.displayTitle || id} · resume exact selected metadata only`)
   const next = frozenJson(checkpoint)
   const fileVerification = await verifyFiles(
-    selectedMetadataResolverCandidate(selected),
+    selectedMetadataResolverCandidate(selected, pool),
     target,
     {
       dry,

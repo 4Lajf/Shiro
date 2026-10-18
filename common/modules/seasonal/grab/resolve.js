@@ -1596,11 +1596,15 @@ async function resolveReleaseToTargetUncached (parsed, target, opts = {}) {
   // A release that carries only a literal alias shared with a relation cannot be credited to
   // either entry. The source title matcher is deliberately broad for discovery; AutoGrab must
   // wait for a target-specific spelling rather than silently assigning a parent/sibling file.
-  // Unless the week it went out places it: the target's episode aired then and no other work of the name could have (`weeklyAiringDoubt`).
+  // Unless, for a single episode, the week it went out places it: the target's episode aired then and no other work of the name could
+  // have (`weeklyAiringDoubt`); or, the line stating no season, the identity verifier proves the name the target's, every other work
+  // answering to it set aside.
   const single = parseEpisodeField(parsed.episodeNumber).single
   const published = Date.parse(String(opts.pubDate || '')) || null
+  const lineSeason = seasonTokenFromReleaseTitle(fileName || rawTitle) ?? null
   if (titleOk && !extrasMatched && !seadex && releaseOnlyNamesSharedRelatedAlias(fileName || rawTitle, target, single, published) &&
-      (single == null || weeklyAiringDoubt(target, { lines: [fileName || rawTitle], episode: single, season: seasonTokenFromReleaseTitle(fileName || rawTitle) ?? null }, published) != null)) {
+      (single == null || (weeklyAiringDoubt(target, { lines: [fileName || rawTitle], episode: single, season: lineSeason }, published) != null &&
+        (lineSeason != null || verifyBenchmarkCandidate({ title: fileName || rawTitle, pubDate: opts.pubDate }, target).verdict !== 'verified')))) {
     return { ok: false, reason: 'shared_relation_alias' }
   }
 

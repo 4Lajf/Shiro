@@ -13063,6 +13063,11 @@ await okAsync('a shared relation alias cannot certify a sibling as this target',
     }),
     { ok: true, episode: 1 }
   )
+  // A line stating no season that the verifier proves the target's: the shared name's side work closes in marks the line does not write.
+  const markedTitle = '[Group] Target Show - 05 [1080p]'
+  const markedSibling = { ...target, anilistId: 9202, nextEpisode: 5, seasonHint: 1, titles: ['Target Show'], rawSearchTitles: ['Target Show'],
+    relatedTitles: [{ id: 9203, relationType: 'SPIN_OFF', format: 'ONA', episodes: 12, titles: ['Target Show!'] }] }
+  assert.deepEqual(await resolveReleaseToTarget(await parseReleaseTitle(markedTitle), markedSibling, { host: 'nyaa', releaseTitle: markedTitle }), { ok: true, episode: 5 })
   // A related entry too short to hold the stated episode does not share the name for it.
   const laterTitle = '[Group] Target Show - 05 [1080p]'
   const shortSibling = { ...target, nextEpisode: 5, relatedTitles: [{ ...target.relatedTitles[0], episodes: 2 }] }
