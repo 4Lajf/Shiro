@@ -1997,7 +1997,7 @@ assert.equal(listing('[Grp] Example Saga - 03 Provisional Title [1080p]', tv).ve
   assert.equal(weeklyAiringDoubt({ ...cour, ...at(14), absoluteEpisode: 27 }, { lines: [line], episode: 14, season: null }, Date.parse(week(14))), null, 'key 14 in its week')
   assert.equal(weeklyAiringDoubt({ ...cour, ...at(14), absoluteEpisode: 27 }, { lines: [line], episode: 14, season: null }, Date.parse(week(14, 40))), 'window', 'a month on')
   assert.equal(verifyBenchmarkCandidate({ title: line, pubDate: week(1) }, { ...cour, ...at(1), absoluteEpisode: null }).verdict, 'verified', 'counted on in key 1 week')
-  // Round 27: the count on is the key's until key 14 aired (`countedKeyNumber`), not only until key 2 did.
+  // Round 27: the count on is the key's while nearer key 1 than key 14 (`countedKeyNumber`), not only until key 2 aired.
   assert.equal(verifyBenchmarkCandidate({ title: line, pubDate: week(1, 10) }, { ...cour, ...at(1), absoluteEpisode: null }).verdict, 'verified', 'counted on, before key 14 aired')
   assert.ok(verifyBenchmarkCandidate({ title: line, pubDate: week(14) }, { ...cour, ...at(1), absoluteEpisode: null }).conflicts.includes('wrong_episode'), 'counted on, after key 14 aired')
   assert.notEqual(verifyBenchmarkCandidate({ title: line, pubDate: week(1) }, { ...cour, ...at(14), absoluteEpisode: 27 }).verdict, 'verified', 'key 14 before it aired')
@@ -2339,14 +2339,20 @@ assert.equal(listing('[Grp] Example Saga - 03 Provisional Title [1080p]', tv).ve
     rows[k] = { airDate: new Date(Date.UTC(2014, 9, 6) + (k - 1) * 7 * 864e5).toISOString().slice(0, 10), absoluteEpisodeNumber: k < 3 ? k : k + 2, seasonNumber: 1, episodeNumber: k }
   }
   const facts = weeklyReleaseFacts({ episodes: rows }, 5)
-  assert.deepEqual(facts.counted, [{ number: 7, until: episodeRowAirDate(rows[7]) }], 'the absolute counting two specials, until key 7 aired')
+  assert.deepEqual(facts.counted, [{ number: 7, until: new Date((Date.parse(episodeRowAirDate(rows[5])) + Date.parse(episodeRowAirDate(rows[7]))) / 2).toISOString() }],
+    'the absolute counting two specials, while nearer key 5 than key 7')
   const counted = { ...tv, nextEpisode: 5, episodeAirDate: episodeRowAirDate(rows[5]), weeklyRelease: facts }
   const at = (days) => Date.parse(episodeRowAirDate(rows[5])) + days * 864e5
-  assert.deepEqual([countedKeyNumber(counted, 7, at(1)), countedKeyNumber(counted, 7, at(10)), countedKeyNumber(counted, 7, at(15)), countedKeyNumber(counted, 6, at(1))],
-    [true, true, false, false], 'out before key 7 aired')
+  assert.deepEqual([countedKeyNumber(counted, 7, at(1)), countedKeyNumber(counted, 7, at(6)), countedKeyNumber(counted, 7, at(8)), countedKeyNumber(counted, 6, at(1))],
+    [true, true, false, false], 'out nearer key 5 than key 7')
   assert.equal(verifyBenchmarkCandidate({ title: '[Grp] Example Saga - 07 [1080p].mkv', pubDate: new Date(at(1)).toISOString() }, counted).verdict, 'verified')
-  assert.notEqual(verifyBenchmarkCandidate({ title: '[Grp] Example Saga - 07 [1080p].mkv', pubDate: new Date(at(15)).toISOString() }, counted).verdict, 'verified',
-    'key 7 out by then')
+  assert.notEqual(verifyBenchmarkCandidate({ title: '[Grp] Example Saga - 07 [1080p].mkv', pubDate: new Date(at(10)).toISOString() }, counted).verdict, 'verified',
+    'nearer key 7, out three days after')
+  const chained = {}
+  for (let k = 1; k <= 12; k++) chained[k] = { ...rows[k], absoluteEpisodeNumber: 13 + k }
+  assert.deepEqual(weeklyReleaseFacts({ episodes: chained }, 3, 12).counted,
+    [{ number: 16, until: new Date((Date.parse(episodeRowAirDate(chained[3])) + Date.parse(episodeRowAirDate(chained[4]))) / 2).toISOString() }],
+    'the chain count 15 is key 2\'s absolute; the absolute 16 key 4\'s chain count, which airs later')
   assert.deepEqual(weeklyReleaseFacts({ episodes: rows }, 2, 24).counted, [{ number: 26, until: new Date(Date.parse(episodeRowAirDate(rows[2])) + 7 * 864e5).toISOString() }],
     'the chain count, a week where no key is numbered so')
 }

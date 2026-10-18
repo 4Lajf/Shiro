@@ -976,13 +976,17 @@ export function weeklyReleaseFacts (mappings, k, chain = null) {
   // key 12, and key 1 counted on from the first season's 11): within its week it is the key's, the earlier one's window long closed.
   const earlier = holders(own.key).length && holders(own.key).every((r) => r.key < own.key && Date.parse(episodeRowAirDate(r.row) || '') <= aired - 30 * DAY_MS)
   const following = Date.parse(episodeRowAirDate(next?.row) || '') - (next?.row?.airDateUtc ? 3600000 : DAY_MS)
-  // The key's other counts, each from the key's air date until a key numbered so aired (a week where none is): its counts above,
-  // ani.zip's absolute where it counts the specials TVDB keeps out of the season, which `continuousAbsolute` reads as the season's
-  // number (`Ai Tenchi Muyo! - 37` for key 30), and AniList's chain count numbered on to the key (`Swallowed Star - Tunshi Xingkong -
-  // 135`, the fourth season's key 50 after 85). No number an earlier key carries.
-  const counted = [...new Set([absoluteNumberOf(own.row), Number(chain) > 0 ? Number(chain) + own.key : null, ...counts(own.row, true)])]
-    .filter((n) => n > 0 && n !== own.key && holders(n).every((r) => r.key > own.key))
-    .map((n) => ({ number: n, until: Math.min(...holders(n).map((r) => Date.parse(episodeRowAirDate(r.row) || '')).filter(Number.isFinite), holders(n).length ? Infinity : aired + 7 * DAY_MS) }))
+  // The key's other counts, each from the key's air date for as long as it is nearer that date than the air date of a key numbered
+  // so by any count (a week where none is): its counts above, ani.zip's absolute where it counts the specials TVDB keeps out of the
+  // season, which `continuousAbsolute` reads as the season's number (`Ai Tenchi Muyo! - 37` for key 30), and AniList's chain count
+  // numbered on to the key (`Swallowed Star - Tunshi Xingkong - 135`, the fourth season's key 50 after 85; `Sakamoto Days S01E16`,
+  // the second part's key 5 after 11, ani.zip's absolute of key 6). No number an earlier key counts to by any of them (`Bungou
+  // Stray Dogs - 14`: the second season's key 3 by ani.zip's absolute, key 2 by the chain count).
+  const anyCount = (r) => [r.key, ...counts(r.row), absoluteNumberOf(r.row), Number(chain) > 0 ? Number(chain) + r.key : null]
+  const counters = (n) => regular.filter((r) => r.key !== own.key && anyCount(r).includes(n))
+  const counted = [...new Set(anyCount(own).slice(1))]
+    .filter((n) => n > 0 && n !== own.key && counters(n).every((r) => r.key > own.key))
+    .map((n) => ({ number: n, until: aired + Math.min(...counters(n).map((r) => (Date.parse(episodeRowAirDate(r.row) || '') - aired) / 2).filter(Number.isFinite), counters(n).length ? Infinity : 7 * DAY_MS) }))
     .filter(({ until }) => Number.isFinite(until) && until > aired).map(({ number, until }) => ({ number, until: new Date(until).toISOString() }))
   return { numbers, until: new Date(Math.min(aired + 7 * DAY_MS, Number.isFinite(following) ? following : Infinity)).toISOString(), ...(later.length ? { later } : {}),
     ...(earlier ? { earlier: [own.key] } : {}), ...(counted.length ? { counted } : {}) }
@@ -990,7 +994,7 @@ export function weeklyReleaseFacts (mappings, k, chain = null) {
 
 /**
  * Whether a release's number is another count of the key (`weeklyRelease.counted`: ani.zip's absolute counting the specials,
- * AniList's chain count), out from the key's air date before any key numbered so aired: no other key could be meant.
+ * AniList's chain count), out from the key's air date while nearer it than a key numbered so: no other key is meant.
  * @param {any} target
  * @param {number} number
  * @param {number | null} published
