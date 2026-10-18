@@ -94,6 +94,7 @@ const {
   BENCHMARK_TORRENT_EVIDENCE_VERSION,
   aliasOwnershipIndex,
   aliasOwnersFor,
+  benchmarkRelatedTitleSnapshot,
   listAliasOwnershipIndex,
   verifyBenchmarkCandidate,
   verifyBenchmarkTorrentManifest
@@ -3126,42 +3127,11 @@ async function verifySelectedTorrentFiles (selected, target, {
 /**
  * Freeze only relation identities that can disambiguate a sibling at report time. Older
  * exports do not contain titles here; that is intentionally represented as no evidence,
- * never guessed from a shared franchise stem.
+ * never guessed from a shared franchise stem. The builder is shared with the strict report's
+ * replay (`benchmarkRelatedTitleSnapshot`), so the two cannot drift apart.
  */
 function relatedTitleSnapshot (entry) {
-  const seen = new Set()
-  const related = []
-  for (const edge of entry?.relations?.edges || []) {
-    const node = edge?.node || {}
-    const id = Number(node.id)
-    // Match the real AutoGrab target builder: source material, manga, novels and
-    // characters can share a title with an anime but cannot identify a torrent sibling.
-    // Old exports without `node.type` deliberately contribute no sibling evidence.
-    if (String(node.type || '').toUpperCase() !== 'ANIME') continue
-    if (!Number.isFinite(id) || id === Number(entry?.id) || seen.has(id)) continue
-    const titles = [...new Set([
-      node.title?.romaji,
-      node.title?.english,
-      node.title?.userPreferred,
-      ...(node.synonyms || [])
-    ].map((value) => String(value || '').trim()).filter((value) => value.length > 1))]
-    if (!titles.length) continue
-    seen.add(id)
-    related.push({
-      id,
-      nodeType: 'ANIME',
-      relationType: edge?.relationType || null,
-      format: node.format || null,
-      episodes: Number(node.episodes) || null,
-      year: Number(node.startDate?.year) || Number(node.seasonYear) || null,
-      // As the app's builder: the start date YYYYMMDD (day 00 when unknown) when the month is known.
-      ...(Number(node.startDate?.year) > 1900 && Number(node.startDate?.month) >= 1
-        ? { premiered: Number(node.startDate.year) * 10000 + Number(node.startDate.month) * 100 + (Number(node.startDate?.day) || 0) }
-        : {}),
-      titles
-    })
-  }
-  return related
+  return benchmarkRelatedTitleSnapshot(entry)
 }
 
 /**

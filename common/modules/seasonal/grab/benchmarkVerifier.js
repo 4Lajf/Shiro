@@ -22,7 +22,7 @@ import {
   unownedNamedArc
 } from './titleNormalize.js'
 import { AIRDATE_MARGIN_MS, allowedSearchEpisodes, chainReadsOtherKey, prequelContinuousPackMapping, prologueFirstKey } from './episodeMapping.js'
-import { canonicalTitle, claimKeys, closingSymbol, competingOwners, discSourced, sharedNameIndex, explicitTitleYears, latinProjection, mainTitle, nameSeasonOneCountsOn, titleOpenings, titleOpeningCuts, ownTitleSeasonOne, nativeKey, ownershipKey, ownershipReadings, premieredAfter, premiereWindow, publishedWhileAiring, releaseTitlePrefix, sameYearOpening, statesOwnSeason, weeklyAiringDoubt, workOwnershipKeys, yearNamesOwnLine } from './aliasOwnership.js'
+import { canonicalTitle, claimKeys, closingSymbol, competingOwners, discSourced, sharedNameIndex, explicitTitleYears, latinProjection, mainTitle, nameSeasonOneCountsOn, titleOpenings, titleOpeningCuts, ownTitleSeasonOne, nativeKey, ownershipKey, ownershipReadings, premieredAfter, premiereStamp, premiereWindow, publishedWhileAiring, releaseTitlePrefix, sameYearOpening, statesOwnSeason, weeklyAiringDoubt, workOwnershipKeys, yearNamesOwnLine } from './aliasOwnership.js'
 import { isVideoFilePath as isPlayableFilePath } from '../../anime/videoFiles.js'
 import { broadcastOrderEpisode, episodesFromFileName } from '../../anime/episodeFromName.js'
 import { maskLiteralTargetTitles } from '../../anime/titleOwnedTokens.js'
@@ -66,6 +66,50 @@ export const BENCHMARK_FILE_VERIFIER_VERSION = 'strict-file-v88'
  * measurement replays refuse it instead of verifying against it.
  */
 export const BENCHMARK_TARGET_BUILDER_VERSION = 'audit-target-v43'
+/**
+ * The target's direct relation snapshot (`relatedTitles`, hashed as `relationSnapshotSha256`):
+ * the one builder both the probe (`library-search-audit.mjs`) and the strict report's replay
+ * call, so the report recomputes exactly what the probe froze and a field added to one side
+ * cannot silently fail every dated row on the other (audit-target-v36 added `premiered` to the
+ * probe only, and 267 of 360 rows read as target-identity mismatches).
+ *
+ * As the app's builder (`workQueue.js` `relatedTitleEvidence`): only an ANIME relation node
+ * (source manga/novels share titles but cannot identify a torrent sibling; an untyped node from
+ * an old export contributes nothing), never the target itself or a repeated id, never a node
+ * with no literal title, and `premiered` (`premiereStamp`) only when the start month is known.
+ * The benchmark record also names `nodeType`.
+ * @param {any} media frozen AniList media with `relations.edges`
+ */
+export function benchmarkRelatedTitleSnapshot (media) {
+  const seen = new Set()
+  const related = []
+  for (const edge of media?.relations?.edges || []) {
+    const node = edge?.node || {}
+    const id = Number(node.id)
+    if (String(node.type || '').toUpperCase() !== 'ANIME') continue
+    if (!Number.isFinite(id) || id === Number(media?.id) || seen.has(id)) continue
+    const titles = [...new Set([
+      node.title?.romaji,
+      node.title?.english,
+      node.title?.userPreferred,
+      ...(node.synonyms || [])
+    ].map((value) => String(value || '').trim()).filter((value) => value.length > 1))]
+    if (!titles.length) continue
+    seen.add(id)
+    const premiered = premiereStamp(node.startDate)
+    related.push({
+      id,
+      nodeType: 'ANIME',
+      relationType: edge?.relationType || null,
+      format: node.format || null,
+      episodes: Number(node.episodes) || null,
+      year: Number(node.startDate?.year) || Number(node.seasonYear) || null,
+      ...(premiered ? { premiered } : {}),
+      titles
+    })
+  }
+  return related
+}
 /** Raw `.torrent` evidence is retained so reports can re-derive the saved file manifest. */
 export const BENCHMARK_TORRENT_EVIDENCE_VERSION = 'torrent-evidence-v1'
 

@@ -23,6 +23,7 @@ import { streamedFileSeal } from './benchmark-streaming-io.mjs'
 import {
   BENCHMARK_TARGET_BUILDER_VERSION,
   aliasOwnersFor,
+  benchmarkRelatedTitleSnapshot,
   listAliasOwnershipIndex,
   verifyBenchmarkAccepts,
   verifyBenchmarkCandidate,
@@ -3867,36 +3868,13 @@ function rawSearchTitlesFromEvidence (media, mappings) {
   ].map((title) => String(title || '').trim()).filter((title) => title.length > 1))]
 }
 
-/** Kept in sync with the harness's relation snapshot, but reads only frozen row evidence. */
+/**
+ * The probe's relation snapshot, rebuilt from frozen row evidence only. This is the probe's own
+ * builder (`benchmarkRelatedTitleSnapshot`), not a copy: a hand-kept copy here missed the
+ * audit-target-v36 `premiered` stamp and failed every row with a dated anime relation.
+ */
 function relatedTitleSnapshotFromEvidence (media) {
-  const seen = new Set()
-  const related = []
-  for (const edge of media?.relations?.edges || []) {
-    const node = edge?.node || {}
-    const id = Number(node.id)
-    if (!Number.isFinite(id) || id === Number(media?.id) || seen.has(id)) continue
-    // AniList relations include source manga/novels as well as anime.  Only an anime
-    // relation is a possible sibling release; accepting an untyped relation here would
-    // recreate the false sibling verdict this schema revision was introduced to prevent.
-    if (String(node.type || '').toUpperCase() !== 'ANIME') continue
-    seen.add(id)
-    const titles = [...new Set([
-      node.title?.romaji,
-      node.title?.english,
-      node.title?.userPreferred,
-      ...(node.synonyms || [])
-    ].map((value) => String(value || '').trim()).filter((value) => value.length > 1))]
-    related.push({
-      id,
-      nodeType: 'ANIME',
-      relationType: edge?.relationType || null,
-      format: node.format || null,
-      episodes: Number(node.episodes) || null,
-      year: Number(node.startDate?.year) || Number(node.seasonYear) || null,
-      titles
-    })
-  }
-  return related
+  return benchmarkRelatedTitleSnapshot(media)
 }
 
 function mappingEpisode (mappings, episode) {

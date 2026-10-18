@@ -1556,6 +1556,41 @@ function fixtureCatalogMovieTargetSnapshot () {
   return target
 }
 
+/**
+ * A target whose frozen relation nodes carry AniList start dates (audit-target-v36). The probe
+ * stamps `premiered` (YYYYMMDD, day 00 when unknown) on a relation whose start month is known,
+ * drops a node with no literal title and any non-ANIME node. The expected snapshot is written out
+ * by hand here, not taken from the shared builder, so the report is held to the probe's format: a
+ * report replaying an older builder (no `premiered`) failed 267 of 360 live rows on
+ * `target_relatedTitles_mismatch` + `target_relationSnapshotSha256_mismatch`.
+ */
+function fixtureDatedRelationsTargetSnapshot () {
+  const target = fixtureTargetSnapshot()
+  const media = target.targetEvidence.media
+  media.relations = { edges: [
+    { relationType: 'SOURCE', node: { id: 30, type: 'MANGA', format: 'MANGA', episodes: null, startDate: { year: 1995, month: 4, day: 22 },
+      title: { romaji: 'Lantern Chronicle', english: null, userPreferred: 'Lantern Chronicle' }, synonyms: [] } },
+    { relationType: 'SIDE_STORY', node: { id: 31, type: 'ANIME', format: 'SPECIAL', episodes: 1, seasonYear: 2010, startDate: { year: 2010, month: 4, day: 2 },
+      title: { romaji: 'Lantern Picture Drama', english: null, userPreferred: 'Lantern Picture Drama' }, synonyms: ['Lantern PD'] } },
+    { relationType: 'ALTERNATIVE', node: { id: 32, type: 'ANIME', format: 'TV', episodes: 12, seasonYear: null, startDate: { year: 2023, month: 1, day: null },
+      title: { romaji: 'Lantern Stampede', english: null, userPreferred: 'Lantern Stampede' }, synonyms: [] } },
+    { relationType: 'SPIN_OFF', node: { id: 33, type: 'ANIME', format: 'ONA', episodes: 3, seasonYear: 2019, startDate: { year: 2019, month: null, day: null },
+      title: { romaji: 'Lantern Shorts', english: null, userPreferred: 'Lantern Shorts' }, synonyms: [] } },
+    { relationType: 'OTHER', node: { id: 34, type: 'ANIME', format: 'SPECIAL', episodes: 1, startDate: { year: 2011, month: 2, day: 3 },
+      title: { romaji: null, english: null, userPreferred: null }, synonyms: [] } }
+  ] }
+  const relatedTitles = [
+    { id: 31, nodeType: 'ANIME', relationType: 'SIDE_STORY', format: 'SPECIAL', episodes: 1, year: 2010, premiered: 20100402, titles: ['Lantern Picture Drama', 'Lantern PD'] },
+    { id: 32, nodeType: 'ANIME', relationType: 'ALTERNATIVE', format: 'TV', episodes: 12, year: 2023, premiered: 20230100, titles: ['Lantern Stampede'] },
+    { id: 33, nodeType: 'ANIME', relationType: 'SPIN_OFF', format: 'ONA', episodes: 3, year: 2019, titles: ['Lantern Shorts'] }
+  ]
+  target.relatedTitles = relatedTitles
+  target.relationSnapshotSha256 = sha256(JSON.stringify(relatedTitles))
+  attachFixtureAliasOwners(target)
+  rehashTargetEvidence(target)
+  return target
+}
+
 function fixtureSourceCatalogTargetSnapshot () {
   const target = JSON.parse(JSON.stringify(fixtureTargetSnapshot()).replaceAll('Example Saga', 'Arbor'))
   const evidence = target.targetEvidence
@@ -1736,7 +1771,8 @@ function reportFileProof (tamper, opts = {}) {
       : opts.runtimeProofRelationTruncation
         ? fixtureRuntimeProofRelationTruncationTargetSnapshot()
         : opts.catalogMovie ? fixtureCatalogMovieTargetSnapshot()
-          : opts.sourceCatalog ? fixtureSourceCatalogTargetSnapshot() : fixtureTargetSnapshot()
+          : opts.sourceCatalog ? fixtureSourceCatalogTargetSnapshot()
+            : opts.datedRelations ? fixtureDatedRelationsTargetSnapshot() : fixtureTargetSnapshot()
     if (opts.runtimeOwnershipExtraTarget) {
       const mappings = target.targetEvidence.aniZipMapping
       mappings.mappings.anidb_id = 42
@@ -4562,6 +4598,46 @@ check('a changed frozen source title cannot retain the old verifier identity',
     row.targetSnapshot.targetEvidence.media.title.romaji = 'Different Franchise Season 2'
     rehashTargetEvidence(row.targetSnapshot)
   }).integrity.targetIdentityEvidenceMismatchIds.includes(1))
+
+function checkDatedRelationSnapshot () {
+  const relationIssues = (report) => (report.integrity.targetEvidenceIssues['1'] || []).filter((issue) => /relatedTitles|relationSnapshot/.test(issue))
+  const dated = reportFileProof(null, { datedRelations: true })
+  if (!dated.frozenEvidenceReady) console.log('Dated relation diagnostics:', JSON.stringify(dated.integrity))
+  check('a relation snapshot stamped with premiere dates (audit-target-v36) replays clean',
+    dated.frozenEvidenceReady === true && !dated.integrity.targetIdentityEvidenceMismatchIds.includes(1) && relationIssues(dated).length === 0)
+  const undated = reportFileProof(({ row }) => {
+    // The pre-v36 snapshot of the same frozen media: what a stale replay builder would expect.
+    for (const relation of row.targetSnapshot.relatedTitles) delete relation.premiered
+    row.targetSnapshot.relationSnapshotSha256 = sha256(JSON.stringify(row.targetSnapshot.relatedTitles))
+  }, { datedRelations: true })
+  check('a relation snapshot missing the premiere dates its frozen nodes carry is a target identity mismatch',
+    undated.integrity.targetIdentityEvidenceMismatchIds.includes(1) &&
+      relationIssues(undated).includes('target_relatedTitles_mismatch') && relationIssues(undated).includes('target_relationSnapshotSha256_mismatch'))
+  const forgedDate = reportFileProof(({ row }) => {
+    row.targetSnapshot.relatedTitles[0].premiered = 20100403
+    row.targetSnapshot.relationSnapshotSha256 = sha256(JSON.stringify(row.targetSnapshot.relatedTitles))
+  }, { datedRelations: true })
+  check('a premiere date the frozen relation node does not carry is a target identity mismatch',
+    forgedDate.integrity.targetIdentityEvidenceMismatchIds.includes(1) && relationIssues(forgedDate).includes('target_relatedTitles_mismatch'))
+  const movedNode = reportFileProof(({ row }) => {
+    // The decision's target kept the old date while the frozen media moved under it.
+    row.targetSnapshot.targetEvidence.media.relations.edges[1].node.startDate = { year: 2010, month: 5, day: 2 }
+    rehashTargetEvidence(row.targetSnapshot)
+  }, { datedRelations: true })
+  check('a frozen relation start date that moved under the recorded snapshot is a target identity mismatch',
+    movedNode.integrity.targetIdentityEvidenceMismatchIds.includes(1) && relationIssues(movedNode).includes('target_relatedTitles_mismatch'))
+  const untitled = reportFileProof(({ row }) => {
+    row.targetSnapshot.relatedTitles.push({ id: 34, nodeType: 'ANIME', relationType: 'OTHER', format: 'SPECIAL', episodes: 1, year: 2011, premiered: 20110203, titles: [] })
+    row.targetSnapshot.relationSnapshotSha256 = sha256(JSON.stringify(row.targetSnapshot.relatedTitles))
+  }, { datedRelations: true })
+  check('a relation with no literal title is not part of the replayed snapshot',
+    untitled.integrity.targetIdentityEvidenceMismatchIds.includes(1) && relationIssues(untitled).includes('target_relatedTitles_mismatch'))
+  const auditSource = fs.readFileSync(new URL('../.local/scripts/library-search-audit.mjs', import.meta.url), 'utf8')
+  check('the probe freezes relations with the builder the report replays (benchmarkRelatedTitleSnapshot)',
+    /function relatedTitleSnapshot \(entry\) \{\s*return benchmarkRelatedTitleSnapshot\(entry\)\s*\}/.test(auditSource))
+}
+
+checkDatedRelationSnapshot()
 
 check('the selected parent relation is replayed rather than accepted as a bare hash',
   reportFileProof(({ row }) => {
