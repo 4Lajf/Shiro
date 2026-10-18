@@ -936,7 +936,8 @@ function releaseHasUnownedTitleSuffix (releaseTitle, target) {
     /\s[-–—]\s+\d{1,3}\s*[-–—~〜～]\s*\d{1,3}(?=$|[\s[(])/g, ' '
   ))).body.replace(/^the\s+/i, ''))
   const ownedSuffixTitles = new Set([...literalTitles, ...titles].map(suffixKey).filter(Boolean))
-  // The qualifier up to the episode is the target's own subtitle (`Hanyou no Yashahime - Sengoku Otogizoushi - 02`), or cut short inside its last word (`Kusogee
+  // The qualifier up to the episode is the target's own subtitle (`Hanyou no Yashahime - Sengoku Otogizoushi - 02`), the two
+  // halves in either order (`Tensura Nikki - Tensei Shitara Slime Datta Ken`), or cut short inside its last word (`Kusogee
   // Hunter, Kamige ni Idoman to Su`) or at one of its commas or dashes (a line's list of names split there, a subtitle left off),
   // never a related work's whole name: a cut at another word's end could be a shorter sibling's whole name.
   const words = (text) => (stripReleaseNoise(text).normalize('NFKD').toLowerCase().match(/[a-z0-9]+/g) || [])
@@ -960,6 +961,7 @@ function releaseHasUnownedTitleSuffix (releaseTitle, target) {
   const ownQualifier = (head, tail) => {
     const name = tail.split(/\s[-–—]\s*\d|\s*\bS\d{1,2}E\d|\s+(?:Episode|Ep\.?)\s*\d|\s*[[({]/i)[0].trim()
     if (!name) return false
+    if ([`${head}: ${name}`, `${name}: ${head}`].some((title) => ownedSuffixTitles.has(suffixKey(title)))) return true
     // Both halves the target's own: a name it answers to (checked by the caller) and one of its titles' subtitles
     // (`DanMachi Gaiden - Sword Oratoria` for `Danmachi Gaiden` and `… Gaiden: Sword Oratoria`).
     if (ownSubtitles.has(suffixKey(name))) return true
