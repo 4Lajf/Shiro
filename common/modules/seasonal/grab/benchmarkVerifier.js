@@ -422,7 +422,7 @@ const FILM_PIECE = String.raw`(?:(?:the\s+)?movie(?:\s+0*\d{1,2})?|\(\s*movie\s*
 export function filmTypography (title, target) {
   if (String(target?.format || '').toUpperCase() !== 'MOVIE' || !/\b(?:movie|eiga|gekijou?ban)\b/i.test(title)) return title
   // Literal own titles only, none a head a related work's name runs on from (`Show` of the series `Show: Subtitle`).
-  const owns = Array.isArray(target?.rawSearchTitles) && target.rawSearchTitles.length ? target.rawSearchTitles : target?.titles || []
+  const owns = literalTitles(target)
   const related = (target?.relatedTitles || []).flatMap((relation) => (relation.titles || []).map(foldAlnum))
   const numbers = owns.flatMap((own) => { const n = /\bmovie\s+0*(\d{1,2})\b/i.exec(own)?.[1]; return n ? [Number(n)] : [] })
   const gap = String.raw`(?:[^\p{L}\p{N}]+|[^\p{L}\p{N}]+${FILM_PIECE}[^\p{L}\p{N}]+)`
@@ -477,9 +477,7 @@ function isStrongAlias (title) {
 export { aliasOwnershipIndex, aliasOwnersFor, listAliasOwnershipIndex } from './aliasOwnership.js'
 
 function targetAliases (target) {
-  const raw = Array.isArray(target?.rawSearchTitles) && target.rawSearchTitles.length
-    ? target.rawSearchTitles
-    : target?.titles || []
+  const raw = literalTitles(target)
   const seen = new Set()
   const out = []
   // A title mixing scripts matches a line through its Latin letters alone (`Macross Δ` as
@@ -594,6 +592,9 @@ function sharedRelatedAliasKeys (target) {
     .map((alias) => alias.key)
     .filter((key) => related.has(key)))
 }
+
+/** The target's catalog titles as the catalog spells them (`rawSearchTitles`, else `titles`), no spelling derived from them. */
+const literalTitles = (target) => Array.isArray(target?.rawSearchTitles) && target.rawSearchTitles.length ? target.rawSearchTitles : target?.titles || []
 
 function allTargetTitles (target) {
   return [...new Set([
@@ -1830,8 +1831,7 @@ function headOfOwnName (target, claim) {
   const installment = `${claim.season ?? 1}|${claim.part ?? 1}`
   // The catalog's own names: the expanded search titles also carry season spellings generated
   // from the season hint (`Show 3rd Season` for a long series TVDB splits), no name of its own.
-  const literal = Array.isArray(target?.rawSearchTitles) && target.rawSearchTitles.length ? target.rawSearchTitles : target?.titles || []
-  return [...literal, target?.title, target?.english].filter(Boolean).some((title) => ownershipReadings(title).some((c) => c.base.startsWith(claim.base) &&
+  return [...literalTitles(target), target?.title, target?.english].filter(Boolean).some((title) => ownershipReadings(title).some((c) => c.base.startsWith(claim.base) &&
     // An arc word alone (`Show: Subtitle-hen` beside `Show: Subtitle`) runs on into no other name.
     ((c.base.length > claim.base.length && !ARC_WORD_ONLY.test(c.base.slice(claim.base.length))) ||
       (c.base === claim.base && `${c.season ?? 1}|${c.part ?? 1}` !== installment))))
@@ -1964,8 +1964,7 @@ function extraIdentityUnproven (target, named, { line, episode, alias = '', head
   const extra = targetIsExtra(target)
   if ((!extra && String(target?.format || '').toUpperCase() !== 'MOVIE') || filmOwnCount(target, alias)) return false
   const root = manifestName ? String(manifestName).replace(/[+&]\s*\S+/g, ' ') : ''
-  const literal = Array.isArray(target?.rawSearchTitles) && target.rawSearchTitles.length ? target.rawSearchTitles : target?.titles || []
-  const spellings = workOwnershipKeys(literal).get(ownershipKey(named)) || []
+  const spellings = workOwnershipKeys(literalTitles(target)).get(ownershipKey(named)) || []
   const formattedOnly = named.formatted && !spellings.some((s) => !s.endsWith('f'))
   if (!extra && !Number.isFinite(episode) && filmNamedByFranchiseHead(target, named, alias)) return true
   // An extra called by another kind's word (`Show OVA` for the ONA `Show`, `Show Movie Special` for `Show Specials`) that
@@ -2059,12 +2058,11 @@ function franchiseFormatName (target, named, alias = '', line = '', published = 
   const heads = new Set([named.base, !explicitTitleYears(line).includes(Number(target?.year)) && canonicalTitle(String(alias).replace(/\b(?:the\s+)?(?:final|last)\b/gi, ' ')).base])
   const bare = (title) => { const c = canonicalTitle(title); return !c.formatted && heads.has(c.base) && c.season == null && c.part == null && !c.numeral }
   if ((target?.relatedTitles || []).some((relation) => (relation?.titles || []).some(bare))) return true
-  const literal = Array.isArray(target?.rawSearchTitles) && target.rawSearchTitles.length ? target.rawSearchTitles : target?.titles || []
   const longer = [target?.title, target?.english].filter(Boolean).some((title) => {
     const base = canonicalTitle(title).base
     return base.length > named.base.length && base.startsWith(named.base)
   })
-  return longer && literal.some(bare)
+  return longer && literalTitles(target).some(bare)
 }
 
 /**
@@ -2188,8 +2186,7 @@ function extraOwnName (named, target, alias) {
 function numeralNameOpen (target, named, stated) {
   const count = statedNameCount(named, stated)
   if (!count) return false
-  const literal = Array.isArray(target?.rawSearchTitles) && target.rawSearchTitles.length ? target.rawSearchTitles : target?.titles || []
-  return !workOwnershipKeys(literal).has(`${named.base}${count}|1|1`)
+  return !workOwnershipKeys(literalTitles(target)).has(`${named.base}${count}|1|1`)
 }
 
 /**
@@ -3024,7 +3021,7 @@ function namesOwnEpisodeTitle (line, target) {
   const names = allTargetTitles(target).map(foldAlnum).filter((name) => name.length >= 4)
   // The words after the number up to the first tag (`[1080p]`, `(CR 720p)`, `.1080p.WEB-DL`).
   const tail = text.slice(marker.index + marker[0].length).replace(/^\d*(?:v\d+)?[\s.]*(?:[-–—~:]\s*)?/, '')
-    .replace(/[\s.]*(?:[[(【（]|(?<![A-Za-z0-9])(?:\d{3,4}p|WEB(?:-?DL|-?Rip)?|BD(?:Rip)?|Blu-?ray|HEVC|x26[45]|H\.?26[45]|AAC|CR|NF|AMZN|DSNP|REPACK|PROPER)(?![A-Za-z0-9]))[^]*$/i, '')
+    .replace(EPISODE_TAIL_TAGS, '')
   const key = names.reduce((rest, name) => rest.split(name).join(''), foldAlnum(tail))
   // The title is most of those words: a longer episode title holding it (`The Other Demon in the Misfit Class`) is another.
   return titles.own.some((title) => title.length >= 8 && key.includes(title) && title.length * 4 >= key.length * 3 && !names.some((name) => name.includes(title))) &&
@@ -3314,8 +3311,7 @@ export function verifyBenchmarkCandidate (candidate, target, opts = {}) {
     // The name the line leads with as written, its stated episode cut off.
     const writtenName = releaseTitlePrefix(title, { episode: nameEpisode })
     const spelled = foldAlnum(writtenName)
-    const ownNumeral = named.numeral && !stating.season && (Array.isArray(target?.rawSearchTitles) && target.rawSearchTitles.length
-      ? target.rawSearchTitles : target?.titles || []).some((own) => canonicalTitle(own).numeral && foldAlnum(own) === spelled)
+    const ownNumeral = named.numeral && !stating.season && literalTitles(target).some((own) => canonicalTitle(own).numeral && foldAlnum(own) === spelled)
     const keys = claimKeys(ownNumeral ? { ...named, base: named.base + named.numeral, season: null, numeral: null } : named, stating)
     // A bare closing numeral the target spells only as an explicit season may be the name's
     // own (`White Album 2` beside `WHITE ALBUM 2nd Season`): the works answering to the name
