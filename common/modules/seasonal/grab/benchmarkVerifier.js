@@ -3373,8 +3373,10 @@ export function verifyBenchmarkCandidate (candidate, target, opts = {}) {
       // The line spells a title of the target's own: its canonical name and its closing marks (`Show?` is not `Show`).
       ownSpelled: allTargetTitles(target).some((own) => canonicalAlias(own).base === canonicalAlias(writtenName).base &&
         /[!?♪]*$/u.exec(String(own).trim())[0] === /[!?♪]*$/u.exec(String(writtenName).trim())[0]),
-      // The line's name closes in no punctuation run (`Show - 03`, not `Show! - 03`).
-      unmarked: statedName.run === 0,
+      // The line's name closes in no punctuation run (`Show - 03`, not `Show! - 03`), and it is one of the target's primary catalog
+      // names as written (`catalogNameList`): a synonym (`Negima`) may as well be a related work's own, whose relation node carries none.
+      unmarked: statedName.run === 0 && catalogNames.some((own) => canonicalAlias(own).base === canonicalAlias(writtenName).base &&
+        canonicalAlias(own).run === 0),
       // The line names an episode and no installment of the name: no season, part or year, nor a native title other than
       // the target's; in a pack, one whose own name states its episodes (`Show (01-12)`, not `Show [BD]` of numbered files).
       headNamed: statedNumber != null && !stating.season && !stating.part && !years.length &&

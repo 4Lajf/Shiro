@@ -13072,6 +13072,10 @@ await okAsync('a shared relation alias cannot certify a sibling as this target',
   const markedDisc = '[Group] Target Show - 05 [BD 1080p]'
   assert.deepEqual(await resolveReleaseToTarget(await parseReleaseTitle(markedDisc), markedSibling, { host: 'nyaa', releaseTitle: markedDisc }),
     { ok: false, reason: 'shared_relation_alias' })
+  // Nor does the verifier settle a line stating a part or cour of the shared name: the name's other works may hold that installment.
+  const markedCour = '[Group] Target Show Cour 1 - 05 [1080p]'
+  assert.deepEqual(await resolveReleaseToTarget(await parseReleaseTitle(markedCour), markedSibling, { host: 'nyaa', releaseTitle: markedCour }),
+    { ok: false, reason: 'shared_relation_alias' })
   // A related entry too short to hold the stated episode does not share the name for it.
   const laterTitle = '[Group] Target Show - 05 [1080p]'
   const shortSibling = { ...target, nextEpisode: 5, relatedTitles: [{ ...target.relatedTitles[0], episodes: 2 }] }

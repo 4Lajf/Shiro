@@ -1160,7 +1160,7 @@ export function competingOwners (target, key, { episode = null, lastEpisode = nu
     const named = owner.spellings.filter((s) => formatted || !(s.endsWith('f') || (s.endsWith('q') && !numberless)))
     const runs = named.map((s) => parseInt(s, 10)).filter((run) => run > 0)
     if (!named.length || (marks > 0 && runs.length && !runs.includes(marks))) continue
-    // A line spelling the target's own title as written, closing in no marks (`Blue Reflection Ray - 13` for `BLUE REFLECTION RAY`),
+    // A line spelling the target's own primary title as written, closing in no marks (`Blue Reflection Ray - 13` for `BLUE REFLECTION RAY`),
     // names no related side work whose every spelling of the name closes in marks (`Blue Reflection Ray!`, spin-off shorts); a
     // prequel, sequel or parent keeps its claim (a group drops an installment's marks).
     if (unmarked && ownSpelled && runs.length === named.length && owner.relationType && !['PREQUEL', 'SEQUEL', 'PARENT'].includes(owner.relationType)) continue
