@@ -20,6 +20,7 @@ import {
   BENCHMARK_TORRENT_EVIDENCE_VERSION,
   BENCHMARK_VERIFIER_VERSION,
   aliasOwnersFor,
+  benchmarkRelatedTitleSnapshot,
   listAliasOwnershipIndex,
   verifyBenchmarkCandidate,
   verifyBenchmarkTorrentManifest
@@ -4637,6 +4638,25 @@ function checkDatedRelationSnapshot () {
   const auditSource = fs.readFileSync(new URL('../.local/scripts/library-search-audit.mjs', import.meta.url), 'utf8')
   check('the probe freezes relations with the builder the report replays (benchmarkRelatedTitleSnapshot)',
     /function relatedTitleSnapshot \(entry, resolveMedia\) \{\s*return benchmarkRelatedTitleSnapshot\(entry, resolveMedia\)\s*\}/.test(auditSource))
+  // A serial sequel's own serial sequel joins the snapshot from the frozen sequel graph (audit-target-v44); a graph that leaves the
+  // direct serial sequel unaccounted for cannot replay it.
+  const later = { id: 36, type: 'ANIME', format: 'TV', episodes: 12, startDate: { year: 2014, month: 4, day: 5 }, title: { romaji: 'Lantern Ledger' }, synonyms: [] }
+  const sequel = { id: 35, type: 'ANIME', format: 'TV', episodes: 12, startDate: { year: 2012, month: 4, day: 6 }, title: { romaji: 'Lantern Ledger Two' }, synonyms: [],
+    relations: { edges: [{ relationType: 'SEQUEL', node: later }] } }
+  const withSequel = (graph) => reportFileProof(({ row }) => {
+    const target = row.targetSnapshot
+    target.targetEvidence.media.relations.edges.push({ relationType: 'SEQUEL', node: { ...sequel, relations: undefined } })
+    target.targetEvidence.sequelGraph = graph
+    target.relatedTitles = benchmarkRelatedTitleSnapshot(target.targetEvidence.media, (id) => graph.media.find((node) => node.id === id) || null)
+    target.relationSnapshotSha256 = sha256(JSON.stringify(target.relatedTitles))
+    rehashTargetEvidence(target)
+  }, { datedRelations: true })
+  const resolved = withSequel({ resolverAvailable: true, media: [sequel], unresolvedIds: [] })
+  check('a sequel graph holding the serial sequel replays its own serial sequel', relationIssues(resolved).length === 0 &&
+    !(resolved.integrity.targetEvidenceIssues['1'] || []).some((issue) => /sequel_graph/.test(issue)))
+  const unaccounted = withSequel({ resolverAvailable: true, media: [], unresolvedIds: [] })
+  check('a sequel graph leaving the serial sequel unaccounted for is malformed evidence',
+    (unaccounted.integrity.targetEvidenceIssues['1'] || []).some((issue) => /sequel_graph_edge_unaccounted_for/.test(issue)))
 }
 
 checkDatedRelationSnapshot()
