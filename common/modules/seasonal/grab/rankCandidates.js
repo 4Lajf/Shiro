@@ -65,6 +65,17 @@ function episodeSpanForSize (parsed, item, target) {
       // guarantees, rather than treating a valid 00-25 pack as one giant file.
       return hi > lo ? hi - Math.max(1, lo) + 1 : 1
     }
+    // A range the title itself labels as episodes: `Season 1 Ep1 – Ep40`, `Episodes 01-12`,
+    // `EP01~EP26`. Anitomy keeps only the opener when the dash is an en dash, and the pack was
+    // banded as one 5 GiB episode. The label rules out years and pixel sizes, so no trailing
+    // boundary is required; a resolution (`Ep 05 - 720p`) is still not an episode.
+    const labelled = String(item?.title || '')
+      .match(/(?:^|[^\p{L}])(?:ep|eps|episodes?)\.?\s*(0*\d{1,3})\s*[-–—~〜～]\s*(?:ep|eps|episodes?)?\.?\s*(0*\d{1,3})(?!\d|\.\d|\s*[pi]\b|[pPxX×])/iu)
+    if (labelled) {
+      const lo = Number(labelled[1])
+      const hi = Number(labelled[2])
+      if (hi > lo) return hi - Math.max(1, lo) + 1
+    }
   }
   // Anitomy reads series/season ordinals in real batch titles as episode numbers:
   // "Samurai 7 (Complete)" becomes episode 7 and "2nd Season" becomes episode 2.

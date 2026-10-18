@@ -15,6 +15,15 @@ assert.equal(bytesPerEpisode(candidate),100931731456/123)
 assert.equal(sizeBand(bytesPerEpisode(candidate),25),'standard')
 assert.equal(bytesPerEpisode(rank('Show - 0001 ~ 0123',{item:{sizeIsPerFile:true}})),100931731456)
 assert.equal(rank('Film - 0001 ~ 0123',{target:{format:'MOVIE',duration:100}}).episodesCovered,1)
+// A range the title labels as episodes is measured even with an en dash and no trailing
+// bracket (`Ep1 – Ep40` was banded as one 5 GiB episode); a resolution never counts.
+const labelledTarget={format:'ONA',latestAired:40,episodes:40,duration:7}
+const labelled=title=>toRankCandidate({title,size:'5 GiB'},{episode_number:'1'},{target:labelledTarget}).episodesCovered
+assert.equal(labelled('Tales of Demons and Gods Season 1 Ep1 – Ep40 Eng Sub 1080p'),40)
+assert.equal(labelled('Show Episodes 01-12 [BD]'),12)
+assert.equal(labelled('Show EP01~EP26'),26)
+assert.equal(labelled('Show Ep.01-02.mkv'),2)
+for(const title of ['Show - Ep 05 - 720p','Show Ep 05-1080p','Show Ep 1-480p','Show Ep 01 - 12.5','Show Ep1-Ep1','Step 1-3 (Keep)'])assert.equal(labelled(title),1,title)
 const files = [
   '[Group] Detective Conan - 0001 [720p].mkv',
   '[Group] Detective Conan - 0002 [720p].mkv',
