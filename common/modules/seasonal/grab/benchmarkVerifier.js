@@ -1206,13 +1206,15 @@ const markedKey = (value) => String(value || '').toLowerCase().replace(/[^\p{L}\
 /** A separately named sibling in a release is affirmative evidence against this target. */
 function siblingEvidence (releaseTitle, target) {
   const related = Array.isArray(target?.relatedTitles) ? target.relatedTitles : []
-  if (!related.length) return null
+  // A later part's own title spelled whole names that part as much (`Shiguang Dailiren: Yingdu Pian`, two parts on).
+  const named = [...related, ...(Array.isArray(target?.sequelChain) ? target.sequelChain : [])]
+  if (!named.length) return null
   const forms = [foldAlnum(releaseTitle), foldAlnum(stripReleaseNoise(releaseTitle))].filter(Boolean)
   const targetKeys = targetAliases(target).flatMap((alias) => [alias.key, alias.bodyKey]).filter(Boolean)
   // A prequel's name beside the target's own season stated names the target (`prequelSeasonNames`).
   const stated = seasonTokenFromReleaseTitle(releaseTitle)
   const prequelNamesTarget = new Set(stated > 1 && stated === benchmarkSeasonHint(target) ? prequelSeasonNames(target, releaseTitle).map(foldAlnum) : [])
-  for (const relatedTarget of related) {
+  for (const relatedTarget of named) {
     for (const value of relatedTarget?.titles || []) {
       const alias = String(value || '').trim()
       const key = foldAlnum(alias)
@@ -1227,7 +1229,9 @@ function siblingEvidence (releaseTitle, target) {
       const pattern = new RegExp(`${/^\d/.test(key) ? '(?<![0-9])' : ''}${key}${/\d$/.test(key) ? '(?![0-9])' : ''}`)
       // Nor is a title closing in a count spelled by a name and the episode set off after it (`Show - 2`,
       // a folder's `Show` joined to a file's `Episode 02`): the count must be the name's own.
-      if ((/\d$/.test(key) ? [foldAlnum(releaseIdentityHeadline(releaseTitle))] : forms).some((form) => pattern.test(form))) {
+      // A later part's title only word for word (`Sailor Moon S` is not spelled by `Sailor Moon Season 01`).
+      if ((/\d$/.test(key) ? [foldAlnum(releaseIdentityHeadline(releaseTitle))] : forms).some((form) => pattern.test(form)) &&
+        (related.includes(relatedTarget) || ` ${latinWords(releaseTitle).join(' ')} `.includes(` ${latinWords(alias).join(' ')} `))) {
         return { id: Number(relatedTarget.id) || null, alias }
       }
     }
@@ -3567,14 +3571,13 @@ export function verifyBenchmarkCandidate (candidate, target, opts = {}) {
       // A disc rip's number past a disc episode AniDB places between the regular ones (`episodeTitles.inserted.disc`: `Wind -
       // 12 (DVD)` is `Episode 10.4`): the discs may number their episodes in sequence. Not a file its folder reads.
       const discSequence = !packKeys && DISC_MARK.test(title) && (target?.episodeTitles?.inserted?.disc || []).some((at) => at < episode)
-      // A prologue-counting entry's last key by AniList's own number (`ChaoS;Child - 13` for AniList 13, TVDB's 12): a group
-      // numbering the prologue `00` counts no 13, so the number may be what came after the series (a film's first half posted
-      // as `- 13` beside `- 14`). Settled as TVDB's number is (`prologueNumberSettled`), save a `00` of the group's, or by a
-      // group run under the name that ends at the count.
+      // A prologue-counting entry's last key by AniList's own number (`ChaoS;Child - 13` for AniList 13, TVDB's 12), where the
+      // line's own group runs the name past the count (`- 14` beside it): the group counts past the series, so its number may be
+      // what came after it (a film's halves posted as `- 13` and `- 14`). Settled as TVDB's number is (`prologueNumberSettled`),
+      // save by a `00` of the group's.
       const lastByAniList = !packKeys && episode === wanted && episode === own && prologueNumbered(target) && (() => {
         const listing = opts.groupListing ?? candidate?.groupListing
-        const run = ownRunNumbers(opts.groupLine || title, episode, listing)
-        return !(run.length && !run.includes(0) && Math.max(...run) <= own) &&
+        return ownRunNumbers(opts.groupLine || title, episode, listing).some((n) => n > own) &&
           !(prologueNumberSettled(title, target, published, episode, listing, opts.groupLine) && !groupNumbersFromZero(opts.groupLine || title, episode, listing))
       })()
       if (ownKey && episode === own && finalMarker(title, episode)) {
