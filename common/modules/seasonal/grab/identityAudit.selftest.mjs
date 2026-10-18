@@ -2353,9 +2353,10 @@ assert.equal(listing('[Grp] Example Saga - 03 Provisional Title [1080p]', tv).ve
     'nearer key 7, out three days after')
   const chained = {}
   for (let k = 1; k <= 12; k++) chained[k] = { ...rows[k], absoluteEpisodeNumber: 13 + k }
-  assert.deepEqual(weeklyReleaseFacts({ episodes: chained }, 3, 12).counted,
-    [{ number: 16, until: new Date((Date.parse(episodeRowAirDate(chained[3])) + Date.parse(episodeRowAirDate(chained[4]))) / 2).toISOString() }],
-    'the chain count 15 is key 2\'s absolute; the absolute 16 key 4\'s chain count, which airs later')
+  assert.equal(weeklyReleaseFacts({ episodes: chained }, 3, 12).counted, undefined,
+    'the chain count 15 is key 2\'s absolute, and the absolute 16 key 4\'s chain count: the chain count is the groups\'')
+  for (let k = 1; k <= 12; k++) chained[k] = { ...rows[k], episodeNumber: 11 + k, absoluteEpisodeNumber: k === 1 ? 13 : 13 + k }
+  assert.deepEqual(weeklyReleaseFacts({ episodes: chained }, 2, 11).counted.map((count) => count.number), [13], 'key 2 by the chain count over key 1 by the absolute')
   assert.deepEqual(weeklyReleaseFacts({ episodes: rows }, 2, 24).counted, [{ number: 26, until: new Date(Date.parse(episodeRowAirDate(rows[2])) + 7 * 864e5).toISOString() }],
     'the chain count, a week where no key is numbered so')
 }

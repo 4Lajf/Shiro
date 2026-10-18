@@ -980,14 +980,18 @@ export function weeklyReleaseFacts (mappings, k, chain = null) {
   // so by any count (a week where none is): ani.zip's absolute where it counts the specials TVDB keeps out of the season, which
   // `continuousAbsolute` reads as the season's number (`Ai Tenchi Muyo! - 37` for key 30), and AniList's chain count
   // numbered on to the key (`Swallowed Star - Tunshi Xingkong - 135`, the fourth season's key 50 after 85; `Sakamoto Days S01E16`,
-  // the second part's key 5 after 11, ani.zip's absolute of key 6). No number an earlier key counts to by any of them (`Bungou
-  // Stray Dogs - 14`: the second season's key 3 by ani.zip's absolute, key 2 by the chain count).
-  const anyCount = (r) => [r.key, ...counts(r.row), absoluteNumberOf(r.row), Number(chain) > 0 ? Number(chain) + r.key : null]
-  const counters = (n) => regular.filter((r) => r.key !== own.key && anyCount(r).includes(n))
+  // the second part's key 5 after 11, ani.zip's absolute of key 6). Where the two counts name two keys, the chain count is the
+  // groups' (`Bungou Stray Dogs - 14`: the second season's key 2 by the chain count, key 3 by ani.zip's absolute; `Yuukoku no
+  // Moriarty - 13`: key 2, ani.zip's absolute of key 1). No number an earlier key counts to.
+  const chained = (r) => Number(chain) > 0 ? Number(chain) + r.key : null
+  const counters = (n, raw = true) => regular.filter((r) => r.key !== own.key && [r.key, ...counts(r.row), raw ? absoluteNumberOf(r.row) : null, chained(r)].includes(n))
+  const byChain = chained(own)
+  const absolute = absoluteNumberOf(own.row)
   // TVDB's count is read within the week only (`later`): a stream ahead of TVDB's dates posts the next key under it.
-  const counted = [...new Set([absoluteNumberOf(own.row), Number(chain) > 0 ? Number(chain) + own.key : null])]
-    .filter((n) => n > 0 && n !== own.key && counters(n).every((r) => r.key > own.key))
-    .map((n) => ({ number: n, until: aired + Math.min(...counters(n).map((r) => (Date.parse(episodeRowAirDate(r.row) || '') - aired) / 2).filter(Number.isFinite), counters(n).length ? Infinity : 7 * DAY_MS) }))
+  const counted = [...new Set([absolute !== byChain && !regular.some((r) => chained(r) === absolute) ? absolute : null, byChain])]
+    .filter((n) => n > 0 && n !== own.key && counters(n, n !== byChain).every((r) => r.key > own.key))
+    .map((n) => ({ number: n, until: aired + Math.min(...counters(n, n !== byChain).map((r) => (Date.parse(episodeRowAirDate(r.row) || '') - aired) / 2).filter(Number.isFinite),
+      counters(n, n !== byChain).length ? Infinity : 7 * DAY_MS) }))
     .filter(({ until }) => Number.isFinite(until) && until > aired).map(({ number, until }) => ({ number, until: new Date(until).toISOString() }))
   return { numbers, until: new Date(Math.min(aired + 7 * DAY_MS, Number.isFinite(following) ? following : Infinity)).toISOString(), ...(later.length ? { later } : {}),
     ...(earlier ? { earlier: [own.key] } : {}), ...(counted.length ? { counted } : {}) }
