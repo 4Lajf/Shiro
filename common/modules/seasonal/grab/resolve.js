@@ -766,8 +766,12 @@ function franchiseNameWithOwnSeason (line, headline, target, episode, published)
   // Its own season, or one its catalog names declare (`catalogOwnSeason`: `… To the Top 2nd Season` of `Haikyuu!! TO THE TOP 2`).
   if (season !== want && !catalogOwnSeason(target, season, episode)) return false
   const leads = (titles) => (titles || []).some((title) => wordsOf(title) === head || wordsOf(title).startsWith(`${head} `))
-  if (head.replace(/ /g, '').length < 4 || !leads(own) ||
-    !(target?.relatedTitles || []).some((relation) => relation?.relationType === 'PREQUEL' && leads(relation.titles))) return false
+  const prequels = (target?.relatedTitles || []).filter((relation) => relation?.relationType === 'PREQUEL' && leads(relation.titles))
+  if (head.replace(/ /g, '').length < 4 || !leads(own) || !prequels.length) return false
+  // AniList's chain running on past the prequels (`Tokyo Ghoul:re 2`: 36 keys before it, 12 of them `Tokyo Ghoul:re`'s) puts
+  // earlier installments under a head shorter than every prequel's name: its season is theirs (`Tokyo Ghoul S2`, `√A`).
+  const before = prequels.reduce((sum, relation) => sum + (Number(relation.episodes) || 0), 0)
+  if (Number(target?.chainEpisodes) > before && !prequels.some((relation) => (relation.titles || []).some((title) => wordsOf(stripSeasonWords(title).body) === head))) return false
   return weeklyAiringDoubt(target, { lines: [line], episode: Number(episode), season }, published) == null
 }
 

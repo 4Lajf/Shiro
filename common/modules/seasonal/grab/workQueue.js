@@ -18,52 +18,24 @@ import {
   aniListKeyedMappings
 } from './episodeMapping.js'
 import { oversizeIdentityFromMedia } from './pick.js'
-import { aliasOwnersFor, listAliasOwnershipIndex, premiereStamp } from './aliasOwnership.js'
+import { aliasOwnersFor, listAliasOwnershipIndex } from './aliasOwnership.js'
+import { benchmarkRelatedTitleSnapshot } from './benchmarkVerifier.js'
 import Debug from 'debug'
 
 const debug = Debug('ui:seasonal:workQueue')
 const DAY_MS = 24 * 60 * 60 * 1000
 
 /**
- * Preserve only direct, literal anime-relation identities on a grab target.
- *
- * The resolver must be able to distinguish a TV show's shared franchise head from a
- * separately catalogued movie/OVA/season when a release explicitly names the latter. A
- * relation id or format alone is not enough to make that claim, so old cached list rows
- * without node titles intentionally contribute no evidence.
+ * Preserve only literal anime-relation identities on a grab target: the direct relations, and the
+ * serial sequels of a direct serial sequel the list resolves. The benchmark's own builder
+ * (`benchmarkRelatedTitleSnapshot`), less its `nodeType` record: a relation id or format alone
+ * cannot tell a franchise head from a separately catalogued work, so a node without titles
+ * contributes nothing.
  *
  * @param {import('@/modules/providers/anilist/al.d.ts').Media} media
+ * @param {(id: number) => any} resolveMedia
  */
-function relatedTitleEvidence (media) {
-  const seen = new Set()
-  const related = []
-  for (const edge of media?.relations?.edges || []) {
-    const node = edge?.node || {}
-    const id = Number(node.id)
-    if (!Number.isFinite(id) || id === Number(media?.id) || seen.has(id)) continue
-    if (String(node.type || '') !== 'ANIME') continue
-    const titles = [...new Set([
-      node.title?.romaji,
-      node.title?.english,
-      node.title?.userPreferred,
-      ...(node.synonyms || [])
-    ].map((value) => String(value || '').trim()).filter((value) => value.length > 1))]
-    // A relation with no literal title cannot distinguish itself from the franchise head.
-    if (!titles.length) continue
-    seen.add(id)
-    related.push({
-      id,
-      relationType: edge?.relationType || null,
-      format: node.format || null,
-      episodes: Number(node.episodes) || null,
-      year: Number(node.startDate?.year) || Number(node.seasonYear) || null,
-      // Its start date when the month is known (`premiereStamp`): a work dated by its year alone may have aired all year.
-      ...(premiereStamp(node.startDate) ? { premiered: premiereStamp(node.startDate) } : {}),
-      titles
-    })
-  }
-  return related
-}
+const relatedTitleEvidence = (media, resolveMedia) => benchmarkRelatedTitleSnapshot(media, resolveMedia).map(({ nodeType, ...relation }) => relation)
 
 /**
  * @param {import('@/modules/providers/anilist/al.d.ts').Media} media
@@ -316,7 +288,7 @@ export async function buildGrabWorkQueue (opts = {}) {
         // The numbers a weekly release of it may state and until when it goes out (the airing fingerprint).
         weeklyRelease: weeklyRelease ?? undefined,
         nativeTitles: nativeTitlesFor(media, mappings),
-        relatedTitles: relatedTitleEvidence(media),
+        relatedTitles: relatedTitleEvidence(media, resolveMedia),
         oversizeIdentity,
         mediaIsAdult: !!media.isAdult,
         mediaGenres: Array.isArray(media.genres) ? media.genres.slice() : undefined,

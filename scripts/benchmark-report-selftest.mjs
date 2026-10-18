@@ -204,8 +204,8 @@ function strictRunManifest (libraryPath, policy = strictPolicy(), runtimeClock =
     strictAutograbDeliveryScope: 'fresh_isolated_streamed_stage_v1',
     strictAutograbPolicy: policy,
     runtimeClock,
-    targetBuilderVersion: 'audit-target-v43',
-    targetEvidenceVersion: 'benchmark-target-evidence-v16',
+    targetBuilderVersion: 'audit-target-v44',
+    targetEvidenceVersion: 'benchmark-target-evidence-v17',
     library: { sha256: librarySha256, entries: library.entries.length, schemaVersion: library.schemaVersion },
     // The ordinary report checks this source shape only with --require-current-source.
     sources: { cleanGitTree: true, gitHead: 'selftest', sourceTreeSha256: sha256('[]'), files: [], shortTitleYears: { present: false, path: '.local/downloads/cyndninja-coverage/short-title-years.json', sha256: null } },
@@ -453,7 +453,7 @@ function fixtureTargetSnapshot () {
     seasonHint
   })
   const evidence = {
-    version: 'benchmark-target-evidence-v16',
+    version: 'benchmark-target-evidence-v17',
     requestedEpisode: episode,
     aliasOwners: [],
     media,
@@ -463,6 +463,7 @@ function fixtureTargetSnapshot () {
     parentAniZipMapping: null,
     parentAniZipMappingFetch: null,
     prequelGraph: { resolverAvailable: true, truncated: false, media: [], unresolvedIds: [] },
+    sequelGraph: { resolverAvailable: true, media: [], unresolvedIds: [] },
     year: { source: 'none', value: null },
     runtimeTarget: {
       displayTitle: 'Example Saga Season 2',
@@ -485,7 +486,7 @@ function fixtureTargetSnapshot () {
     }
   }
   const target = {
-    builderVersion: 'audit-target-v43',
+    builderVersion: 'audit-target-v44',
     anilistId: 1,
     aliasOwners: [],
     displayTitle: 'Example Saga Season 2',
@@ -626,7 +627,7 @@ function fixtureRuntimeExtraTargetSnapshot () {
     titles: [parent.title.romaji]
   }]
   const evidence = {
-    version: 'benchmark-target-evidence-v16',
+    version: 'benchmark-target-evidence-v17',
     requestedEpisode: episode,
     aliasOwners: [],
     media,
@@ -636,6 +637,7 @@ function fixtureRuntimeExtraTargetSnapshot () {
     parentAniZipMapping: parentMappings,
     parentAniZipMappingFetch: targetMappingFetchReceipt(parent.id, parentMappings),
     prequelGraph: { resolverAvailable: true, truncated: false, media: [], unresolvedIds: [] },
+    sequelGraph: { resolverAvailable: true, media: [], unresolvedIds: [] },
     year: { source: 'none', value: null },
     runtimeTarget: {
       displayTitle: 'Example Saga OVA',
@@ -658,7 +660,7 @@ function fixtureRuntimeExtraTargetSnapshot () {
     }
   }
   const target = {
-    builderVersion: 'audit-target-v43',
+    builderVersion: 'audit-target-v44',
     anilistId: 1,
     aliasOwners: [],
     displayTitle: 'Example Saga OVA',
@@ -4634,7 +4636,7 @@ function checkDatedRelationSnapshot () {
     untitled.integrity.targetIdentityEvidenceMismatchIds.includes(1) && relationIssues(untitled).includes('target_relatedTitles_mismatch'))
   const auditSource = fs.readFileSync(new URL('../.local/scripts/library-search-audit.mjs', import.meta.url), 'utf8')
   check('the probe freezes relations with the builder the report replays (benchmarkRelatedTitleSnapshot)',
-    /function relatedTitleSnapshot \(entry\) \{\s*return benchmarkRelatedTitleSnapshot\(entry\)\s*\}/.test(auditSource))
+    /function relatedTitleSnapshot \(entry, resolveMedia\) \{\s*return benchmarkRelatedTitleSnapshot\(entry, resolveMedia\)\s*\}/.test(auditSource))
 }
 
 checkDatedRelationSnapshot()
