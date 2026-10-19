@@ -5019,17 +5019,16 @@ export function verifyBenchmarkTorrentManifest (candidate, target, manifest, opt
   const lone = files.filter((file) => isDeliveryVideoPath(file.path)).length === 1
   const runsOn = (base, episode) => pkg.base.startsWith(base) && ((pkg.counted && !(lone && pkg.count != null && pkg.count === episode)) ||
     (pkg.base.length > base.length && (pkg.foreign || /^(?!tv$|dc$|hd$|sd$|br$|bd$|r[1-6]$)[a-z]{1,2}$/.test(pkg.base.slice(base.length)))))
-  // A package named as a related work, its title as written and none of the target's (`Show/` holding `Show ZERO - 08`, `Show
-  // Season 2/` holding `Show Part 2 - 09`), holds that work, whatever its files are named, unless it lists a span of seasons
-  // the target's is in (`Show S1-S2/`); so does one its count closes for another work answering to the name (`Show S01/` of
-  // 26 episodes beside a 25-episode target and a 26-episode homonym).
+  // A package named as a sequel of the target, its title as written and none of the target's (`Show/` holding `Show ZERO - 08`,
+  // `Show Season 2/` holding `Show Part 2 - 09`), holds that sequel, whatever its files are named, unless it lists a span of
+  // seasons the target's is in (`Show S1-S2/`); so does one whose count closes for a sequel (`Show S01/` of 26 episodes
+  // beside a 25-episode target and its 26-episode sequel `Show+`).
   const span = packageName && releaseSeasonSpan(packageName)
   const run = multiVideo ? countedRun(target, paths) : 0
-  const relatedPackage = pkg?.relatedName && (target?.relatedTitles || []).some((relation) => (relation.titles || [])
-    .some((title) => foldAlnum(title) === foldAlnum(dropGroupTags(pkgName, target))))
+  const sequels = (target?.relatedTitles || []).filter((relation) => relation?.relationType === 'SEQUEL')
+  const relatedPackage = pkg?.relatedName && sequels.some((relation) => (relation.titles || []).some((title) => foldAlnum(title) === foldAlnum(dropGroupTags(pkgName, target))))
   if ((relatedPackage && !(span && span.lo <= targetInstallment(target) && targetInstallment(target) <= span.hi)) ||
-    (run > Number(target?.episodes) && [...(target?.relatedTitles || []), ...(target?.aliasOwners || [])].some((owner) =>
-      Number(owner?.id) !== Number(target?.anilistId) && Number(owner?.episodes) === run && !premieredAfter(owner, publishedAt))) ||
+    (run > Number(target?.episodes) && sequels.some((owner) => Number(owner?.episodes) === run && !premieredAfter(owner, publishedAt))) ||
     (pkg?.standing === 'other' && pkg.base && selectedVideo.some((file) => [file.verification?.pathVerification,
       file.verification?.basenameVerification].some((reading) => reading?.matchedAlias && reading.statedSeason == null &&
       runsOn(canonicalAlias(reading.matchedAlias).base, reading.statedEpisode))))) {
