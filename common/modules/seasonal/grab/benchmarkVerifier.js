@@ -55,9 +55,9 @@ function bindNativeIdentity (originalTarget, resolvedTarget = originalTarget) {
   return target
 }
 
-export const BENCHMARK_VERIFIER_VERSION = 'strict-title-v95'
+export const BENCHMARK_VERIFIER_VERSION = 'strict-title-v96'
 /** Proof derived from the immutable `info` dictionary and its actual file list. */
-export const BENCHMARK_FILE_VERIFIER_VERSION = 'strict-file-v102'
+export const BENCHMARK_FILE_VERIFIER_VERSION = 'strict-file-v103'
 /**
  * The benchmark target builder (`buildTarget` in the probe, its replay in the report) whose
  * snapshots this verifier reads. A snapshot from another builder carries other evidence
@@ -65,7 +65,7 @@ export const BENCHMARK_FILE_VERIFIER_VERSION = 'strict-file-v102'
  * `ownEpisodeRenumbering`, owner rows without their numbering `reach` / `chain`), so
  * measurement replays refuse it instead of verifying against it.
  */
-export const BENCHMARK_TARGET_BUILDER_VERSION = 'audit-target-v50'
+export const BENCHMARK_TARGET_BUILDER_VERSION = 'audit-target-v51'
 /**
  * The target's relation snapshot: its direct relations (`relatedTitles`, hashed as `relationSnapshotSha256`) and apart from
  * them the franchise's next parts past them (`sequelChain`). The one builder both the probe (`library-search-audit.mjs`) and
@@ -492,10 +492,11 @@ const NUMBERED_PART = /(?:^|[\s\]])(?:[IVX]{1,4}|\d{1,2})\.(?=\s|$)|\b(?:part|ch
 
 /**
  * Romanized spellings of one word (`Illya`/`Ilya`, `Kyoujin`/`Kyojin`, `shi`/`si`, `SK Eight`/`SK8`): marks off, a number word as
- * its digit, Hepburn as Kunrei, `m` before a labial as `n`, `ou` as `o` and every doubled letter single.
+ * its digit, a letter's name as the letter, Hepburn as Kunrei, `m` before a labial as `n`, `ou` as `o` and every doubled letter single.
  */
 const NUMBER_WORDS = ['zero', 'one', 'two', 'three', 'four', 'five', 'six', 'seven', 'eight', 'nine', 'ten', 'eleven', 'twelve']
-const romanizedWordUncached = (word) => NUMBER_WORDS.includes(word) ? String(NUMBER_WORDS.indexOf(word)) : word === 'wo' ? 'o' : word
+// A letter's Japanese name is the letter (`Pii-chan` for `P-chan`).
+const romanizedWordUncached = (word) => NUMBER_WORDS.includes(word) ? String(NUMBER_WORDS.indexOf(word)) : word === 'wo' ? 'o' : /^[bdpt]ii$/.test(word) ? word[0] : word
   .replace(/tsu/g, 'tu').replace(/shi/g, 'si').replace(/chi/g, 'ti').replace(/sh/g, 'sy').replace(/ch/g, 'ty').replace(/fu/g, 'hu')
   .replace(/ji/g, 'zi').replace(/j/g, 'zy').replace(/m(?=[bpm])/g, 'n').replace(/ou/g, 'o').replace(/([a-z])\1+/g, '$1')
 // A pure function of the word, asked for the same words of a line and a name over and over (`spellingAlignment`).
@@ -1360,6 +1361,18 @@ function titleEvidence (releaseTitle, target) {
       (leadBase && canonicalTitle(title).base === leadBase))
     if (prequelName) return { kind: 'literal_base_plus_season', alias: prequelName, aliasKey: foldAlnum(prequelName) }
   }
+  // A serial prequel's own name, no season stated, numbered past AniList's whole chain on to the key (`Kanojo, Okarishimasu - 37`,
+  // the fourth season's key 1 after 36): no prequel runs that far under it. The number reading (`chainCounted`) weighs the count.
+  const counted = /\s[-–—]\s*0*(\d{1,4})(?:v\d+)?(?=[\s.[(]|$)/.exec(releaseTitle)
+  if (counted && statedSeason == null && countsOn(target) && Number(counted[1]) - Number(target.chainEpisodes) === Number(target.nextEpisode) &&
+      Number(counted[1]) > Number(target.episodes)) {
+    // The name the target's own titles and a serial prequel's share, less their seasons (`Kanojo, Okarishimasu` of `… 3rd Season`).
+    const leadBase = canonicalTitle(releaseTitlePrefix(releaseTitle)).base
+    const based = (titles) => (titles || []).some((title) => latinProjection(title) == null && canonicalTitle(title).base === leadBase)
+    const prequel = leadBase && based(target.rawSearchTitles) && (target.relatedTitles || [])
+      .find((relation) => relation?.relationType === 'PREQUEL' && serialFormat(relation) && based(relation.titles))
+    if (prequel) return { kind: 'literal_base_plus_season', alias: leadBase, aliasKey: leadBase }
+  }
   // The line's leading work name, read the way a release parser reads it (cut at the first
   // episode, season, bracket or source tag), against each name's canonical form: `Show 2nd
   // Season`, `Show S2` and `Show Season 2` are one name; so are `Show!` and `SHOW`.
@@ -1946,6 +1959,8 @@ function unqualifiedHeadClaim (target, claim, { years, statedNumber, alias = '',
   if (projectedHeadClaim(target, claim, { alias, headline, statedBase })) return true
   const absolute = Number(target?.absoluteEpisode)
   if (Number.isFinite(statedNumber) && absolute === statedNumber && absolute !== Number(target?.nextEpisode)) return false
+  // Nor AniList's whole chain counted on to the key past the target's own count: no earlier season of the head runs that far.
+  if (countsOn(target) && statedNumber - Number(target.chainEpisodes) === Number(target?.nextEpisode) && statedNumber > count) return false
   if (synonymHeadClaim(target, claim, alias, published, line)) return 'name'
   const key = ownershipKey(claim)
   const yearSpellings = allTargetTitles(target).map(canonicalAlias)
