@@ -654,6 +654,8 @@ function respelledOwnTitle (title, target) {
   if (/^[\s._]*\p{L}/u.test(title.slice(end))) return title
   // In the line's own word separator (`Yes.Pretty.Cure.5.Go.Go!.36`, `Prisma_Ilya_-_10`).
   const spelled = title.slice(lead.length + line[0].start, end)
+  // Nor one joining two works (`Show X + OVA`, the series and its OVA) where the name spells no such joiner.
+  if (/[+&]/.test(spelled.replace(/[+&]+$/, '')) && !/[+&]/.test(own.as)) return title
   // Nor a name another work answers to as written (`Demon Slayer`): the line names that work.
   // (The parent a kind word is put on, `MGX OVA`, answers to its name without that word.)
   if (ownershipReadings(spelled).some((c) => (sharedNameIndex().get(ownershipKey(c)) || []).some((row) => row.id !== Number(target.anilistId) &&
