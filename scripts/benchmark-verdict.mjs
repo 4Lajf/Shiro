@@ -14,10 +14,15 @@
  * retries are spent it becomes NOT PASS and the denominator does not move. CHECKING is not
  * classified yet (it may still turn out unaired or music) and is reported beside the
  * headline only. UNREACHABLE is deliberately
- * narrow: unmapped, unaired (NOT_YET_RELEASED), cancelled, MUSIC, and no seeders — the
- * last only when a fresh, receipt-backed measurement shows every matcher-accepted
- * candidate dead. An unmeasured or historical seeder answer is NOT PASS (insufficient
- * evidence), never unreachable: excluding a row must cost evidence, not save it.
+ * narrow: unmapped, unaired (NOT_YET_RELEASED), cancelled, MUSIC, private tracker only, and
+ * no seeders — the last only when a fresh, receipt-backed measurement shows every
+ * matcher-accepted candidate dead. An unmeasured or historical seeder answer is NOT PASS
+ * (insufficient evidence), never unreachable: excluding a row must cost evidence, not save it.
+ *
+ * A walk whose only acceptable releases are private-tracker torrents (`private_tracker_only`,
+ * decided by the production `privateTrackerOnlyOutcome`) is UNREACHABLE (owner decision,
+ * 2026-10-19): the media exists, but not where AutoGrab may download it. Nothing was picked,
+ * so the refused releases' conflicts do not turn it into wrong series.
  *
  * NOT PASS reasons fall into five groups. When reasons conflict, wrong series wins, so a
  * wrong pick is never hidden behind a later size or availability stop.
@@ -51,7 +56,7 @@ export const STATE_LABEL = Object.freeze({
  * corpus is accounted for instead of silently disappearing; a strict run never emits them.
  */
 export const UNREACHABLE_REASONS = Object.freeze([
-  'unmapped', 'unaired', 'cancelled', 'music', 'no_seeders', 'legacy_official', 'legacy_skipped'
+  'unmapped', 'unaired', 'cancelled', 'music', 'no_seeders', 'private_tracker_only', 'legacy_official', 'legacy_skipped'
 ])
 
 export const NOT_PASS_GROUPS = Object.freeze([
@@ -69,7 +74,7 @@ export const GROUP_LABEL = Object.freeze({
 /** A receipt this old no longer describes the swarm the probe saw. */
 export const FRESH_SEEDER_RECEIPT_MAX_AGE_MS = 24 * 60 * 60 * 1000
 
-const SEEDER_RECEIPT_VERSIONS = new Set(['seeder-scrape-v1', 'seeder-scrape-v2', 'seeder-scrape-v3'])
+const SEEDER_RECEIPT_VERSIONS = new Set(['seeder-scrape-v1', 'seeder-scrape-v2', 'seeder-scrape-v3', 'seeder-scrape-v4'])
 
 const WRONG_SERIES_EXACT = new Set([
   'wrong_sibling', 'wrong_named_arc', 'movie_for_tv_target', 'release_year_mismatch',
@@ -224,6 +229,14 @@ function receiptCoverage (receipts, probedAtMs, maxAgeMs) {
       }
     } else if (receipt.version === 'seeder-scrape-v3' && receipt.status === 'fetched') {
       for (const hash of asList(receipt.hashes)) covered.add(String(hash).toLowerCase())
+    } else if (receipt.version === 'seeder-scrape-v4') {
+      // A v4 zero needs two of the torrent's OWN trackers answering: a client-default tracker
+      // answers 0 for any hash it never saw. `torrentTrackers` is the torrent's own allowlisted
+      // announce list (the report checks it against the raw torrent and re-derives the counts);
+      // a receipt without it cannot show which answers were the torrent's, so it covers nothing.
+      const own = new Set(asList(receipt.torrentTrackers))
+      const ownAnswers = asList(receipt.trackers).filter(tracker => tracker?.status === 'fetched' && own.has(tracker?.announce))
+      if (ownAnswers.length >= 2) for (const hash of asList(receipt.hashes)) covered.add(String(hash).toLowerCase())
     }
   }
   return covered
@@ -293,12 +306,14 @@ function everyPoolRowAccounted (candidatePool, dead, skips) {
 }
 
 /**
- * A delivery attempt that proves its release unusable: a measured dead swarm, or a torrent
- * nyaa answered 404/410 for (`deleted_on_nyaa`, with its recorded `deleted` receipt).
+ * A delivery attempt that proves its release unusable: a measured dead swarm, a torrent
+ * nyaa answered 404/410 for (`deleted_on_nyaa`, with its recorded `deleted` receipt), or a
+ * private torrent announcing no public tracker (`private_tracker_only`, re-read by the report
+ * from the saved torrent).
  */
 function provenUnusableAttempt (attempt) {
   if (attempt?.decision !== 'rejected') return false
-  if (attempt.reason === 'dead_swarm') return true
+  if (attempt.reason === 'dead_swarm' || attempt.reason === 'private_tracker_only') return true
   return attempt.reason === 'deleted_on_nyaa' && attempt.nyaaExistence?.verdict === 'deleted'
 }
 
@@ -319,6 +334,8 @@ function provenUnusableAttempt (attempt) {
  * - A pool row the picker never evaluated (a RAW fallback-language row behind a dead
  *   English copy, a skipped Usenet row) is not known dead either; without the pool the
  *   claim is unproven.
+ * - A pool row whose listing counts a live swarm, whatever the matcher made of it, keeps
+ *   the entry reachable: the matcher may have missed this media under another name.
  *
  * This is the structural check the live gate already uses for tracker finality; the
  * independent report re-decodes the raw receipt bytes.
@@ -347,11 +364,16 @@ export function noSeedersFreshlyMeasuredDead (selection, probedAt, { maxAgeMs = 
   for (const attempt of attempts) {
     const hash = String(attempt?.selected?.infoHash || attempt?.result?.item?.infoHash || '').trim().toLowerCase()
     if (!hash) return false
-    if (attempt.reason === 'deleted_on_nyaa') deleted.add(hash)
+    // Deleted and private torrents are proven unusable by their own receipts, not by a tracker.
+    if (attempt.reason === 'deleted_on_nyaa' || attempt.reason === 'private_tracker_only') deleted.add(hash)
     else dead.add(hash)
   }
   if (!dead.size) return false
   if (!everyPoolRowAccounted(candidatePool, new Set([...dead, ...deleted]), skips)) return false
+  // A pool row whose own listing counts seeders is a live release the matcher refused. It may
+  // be another work, or this one under a name the matcher misses (`Gigantic Formula 01-26 -
+  // Central Anime`, 11 seeders): either way "nothing of this media is available" is unproven.
+  if (candidatePool.some(row => Number(row?.seeders) > 0)) return false
   const receipts = [
     ...asList(selection.pick?.seederScrapes),
     ...asList(delivery?.terminalPick?.seederScrapes),
@@ -464,7 +486,7 @@ export function ledgerRowVerdict (row, libraryEntry = null) {
 export const FULL_RUN_LEDGER_VERSION = 'full-mal-full-run-v1'
 
 /** Unreachable reasons a fresh strict report may hand a full_run ledger row. */
-export const FRESH_UNREACHABLE_REASONS = Object.freeze(['unaired', 'cancelled', 'music', 'no_seeders'])
+export const FRESH_UNREACHABLE_REASONS = Object.freeze(['unaired', 'cancelled', 'music', 'no_seeders', 'private_tracker_only'])
 
 /**
  * Verdict for a row of a full_run ledger (`full-mal-full-run-v1`). PASS only for a row the
@@ -505,6 +527,10 @@ export function reportRowVerdict ({ delta = {}, issues = [], probe = null, libra
   if (delta.nyaaExistenceUnconfirmed) return notPassVerdict('nyaa_existence_unconfirmed', conflicts)
   if (delta.unprovenSourceFailures) return notPassVerdict('source_timeout', conflicts)
   if (delta.unprovenMetadataFailures) return notPassVerdict('metadata_unavailable', conflicts)
+  // The report's replay found the walk's only acceptable releases private-tracker-only
+  // (privateTrackerOnlyOutcome). Nothing was picked: the refused releases' conflicts are not a
+  // wrong pick, so they do not move it into wrong series.
+  if (delta.privateTrackerOnly) return unreachableVerdict('private_tracker_only')
   if (delta.noSelection) {
     const terminal = selection?.reason || probe?.missClass || 'no_pick'
     if (normalizeReasonCode(terminal) === 'no_seeders') {

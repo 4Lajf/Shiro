@@ -17,7 +17,7 @@ import { cascadeSearch } from './cascadeSearch.js'
 import { classifyNsfwMode } from './nsfwHosts.js'
 import { rememberGroup } from './groupAffinity.js'
 import { listForeignMatches } from './pick.js'
-import { selectVerifiedRelease, screenNzbDelivery } from './verifiedSelection.js'
+import { selectVerifiedRelease, screenNzbDelivery, privateTrackerOnlyOutcome } from './verifiedSelection.js'
 import { createNyaaExistenceChecker } from './nyaaExistence.js'
 import { deliveryWalkFailureReason } from './reasons.js'
 import { hydrateSeeders } from './hydrateSeeders.js'
@@ -90,6 +90,17 @@ let sweepPromise = null
 let started = false
 /** @type {null | any[]} */
 let activeDebugTargets = null
+
+/**
+ * Whether streamed (selective) download is on: the torrent client then fetches only the files
+ * a seasonal delivery selects, so a pack's size is judged by those (`packSizeBySelectedFiles`).
+ * On by default. Read exactly as the torrent client reads it (`if (settings.torrentStreamedDownload)`
+ * in webtorrent.js): a value the client treats as off, `null` or missing included, downloads the
+ * whole torrent, so the pack must then be judged whole.
+ */
+function streamedDownloadOn () {
+  return appSettings.value?.torrentStreamedDownload === true
+}
 
 function sleep (ms) {
   return new Promise((resolve) => setTimeout(resolve, ms))
@@ -293,7 +304,14 @@ async function processTargetBody (target, settings, opts, stats) {
   const cascadeOpts = {
     ledger: {
       isSeenHash: (h) => (opts.manual ? false : seenSet.has(h)),
-      isClaimed: () => (opts.manual ? false : !!flags?.claimedEpisode)
+      isClaimed: () => (opts.manual ? false : !!flags?.claimedEpisode),
+      // A pool whose every accepted row shows 0 seeders on its listing is scraped once
+      // before the pick gives up (pick.js): a fresh upload's listing can lag its swarm.
+      confirmListingZeros: true,
+      // Streamed download fetches only a pack's selected files, so the verified walk below
+      // judges a pack by those bytes (pick.js size tiers). Off, the whole torrent downloads
+      // and its whole size per episode stays the measure.
+      packSizeBySelectedFiles: streamedDownloadOn()
     },
     debug: !!opts.debug,
     // Automatic polls: one API request at a time. Manual grab keeps parallel fan-out.
@@ -395,7 +413,9 @@ async function processTargetBody (target, settings, opts, stats) {
         ...cascadeOpts,
         ledger: {
           isSeenHash: (h) => (opts.manual ? false : seenSet.has(h)),
-          isClaimed: () => false
+          isClaimed: () => false,
+          confirmListingZeros: true,
+          packSizeBySelectedFiles: streamedDownloadOn()
         },
         debug: false
       })
@@ -499,13 +519,18 @@ async function processTargetBody (target, settings, opts, stats) {
   let activeResult = result
   let activeItem = result.item
   let preparedPayload
+  // Releases the walk refused as private-tracker-only: never downloaded, kept on the grab (hosts only).
+  /** @type {any[]} */
+  let privatelyAvailable = []
   // A nyaa torrent is delivered only once nyaa confirms it was not deleted (mirrors keep
   // listing deleted uploads, which can be malware). The gate is never skipped: a caller
   // without the sweep's shared checker gets one for this target.
   const confirmExists = opts.confirmNyaaExists || createNyaaExistenceChecker({ request: url => SEASONAL.nyaaExists(url) })
   const deliveryLedger = {
     isSeenHash: (/** @type {string} */ h) => opts.manual ? false : seenSet.has(h),
-    isClaimed: () => false
+    isClaimed: () => false,
+    confirmListingZeros: true,
+    packSizeBySelectedFiles: streamedDownloadOn()
   }
   // The whole pool the pick ranked: NZB rows are never attempted by the verified walk, but an
   // in-band one keeps the oversized tier shut (bandSurvivesOutsideWalk).
@@ -570,7 +595,7 @@ async function processTargetBody (target, settings, opts, stats) {
       ledger: deliveryLedger,
       confirmExists,
       inspectCandidate: async (item, pick) => {
-        let hydrated = item.seeders == null ? await hydrateSeeders(item) : item
+        let hydrated = await hydrateSeeders(item)
         if (hydrated.seeders != null && aliveRank(hydrated) === 0) {
           return { fetchReason: 'no_seeders', verification: { verdict: 'unavailable' }, seederScrape: hydrated.seederScrape }
         }
@@ -602,13 +627,17 @@ async function processTargetBody (target, settings, opts, stats) {
       dbg.deliveryContinuationReason = verified.continuationReason
       dbg.deliveryAvailability = verified.finalAttemptIndex == null ? null
         : verified.attempts[verified.finalAttemptIndex]?.availability?.status ?? null
+      if (verified.privatelyAvailable?.length) dbg.privatelyAvailable = verified.privatelyAvailable
     }
+    privatelyAvailable = verified.privatelyAvailable || []
     if (!verified.ok) {
       stats.skipped++
       // A walk that ends at over_size_band downloaded nothing; it gets its own reason so the
       // user is not told a torrent completed, and the walk's sizeBandHold says whether a
       // release that fits is still pending (held) or every one was ruled out (exhausted).
-      const failureReason = deliveryWalkFailureReason(verified.reason, verified.sizeBandHold)
+      // When its only acceptable releases are private-tracker torrents, the grab says so (and names the host).
+      const failureReason = privateTrackerOnlyOutcome(verified) ? 'private_tracker_only'
+        : deliveryWalkFailureReason(verified.reason, verified.sizeBandHold)
       await SEASONAL.upsertGrab({
         anilistId: activeTarget.anilistId,
         episode: activeTarget.nextEpisode,
@@ -619,6 +648,7 @@ async function processTargetBody (target, settings, opts, stats) {
         hash: activeItem.infoHash,
         displayTitle: activeTarget.displayTitle,
         cover: activeTarget.cover,
+        ...(privatelyAvailable.length ? { privatelyAvailable } : {}),
         updatedAt: Date.now()
       })
       if (dbg) {
@@ -642,7 +672,9 @@ async function processTargetBody (target, settings, opts, stats) {
     ...(activeResult.event || result.event),
     title: activeItem.title,
     hash: activeItem.infoHash,
-    group: (activeResult.event || result.event)?.group
+    group: (activeResult.event || result.event)?.group,
+    // A public release was taken, but the private-tracker copies the walk refused stay on record.
+    ...(privatelyAvailable.length ? { privatelyAvailable } : {})
   }
   await SEASONAL.upsertGrab(event)
   if (dbg) {

@@ -790,11 +790,14 @@ export async function cascadeSearch (target, seasonalSettings, opts = {}) {
   // oversized tier (the smallest healthy release, or a far healthier or curated one at most
   // 1.25x its size) if none arrived.
   if (waveE.length) {
+    // Nor does it re-measure an all-zero pool (`confirmListingZeros`): a dead primary pool asks
+    // the extended hosts as before, and the final pick below scrapes those zeros once.
     const preflight = await pickAcceptableRelease(
       cloneItemsForPickPreflight(primaryEnglish),
       target,
       seasonalSettings,
-      { ...ledgerOpts, oversizeFallback: false }
+      // Nor does a pack above the ceiling count as deliverable before its files are measured.
+      { ...ledgerOpts, oversizeFallback: false, confirmListingZeros: false, packSizeBySelectedFiles: false }
     )
     waveEGate = {
       ...waveEGate,

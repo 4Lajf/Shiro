@@ -1,6 +1,8 @@
 import { pickAcceptableRelease } from './pick.js'
-import { seederAvailability } from './seederScrape.js'
-import { deliveryAttemptFamily } from './variety.js'
+import { seederAvailability, privateTrackerOnly, privateTrackerHosts, torrentAnnounceFacts } from './seederScrape.js'
+import { sanitizePrivatelyAvailable } from './privateAvailability.js'
+import { deliveryAttemptFamily, sizeBand, SIZE_BAND_NAMES } from './variety.js'
+import { isVideoFilePath } from '../../anime/videoFiles.js'
 import { NYAA_DELETED_REASON, NYAA_EXISTENCE_UNCONFIRMED_REASON, nyaaExistenceAttemptOutcome, nyaaExistenceIdentity } from './nyaaExistence.js'
 import { allowsUntrustedDownloads } from './filters.js'
 import { animetoshoListed, listingTrusted } from './listedTrust.js'
@@ -38,8 +40,48 @@ import { animetoshoListed, listingTrusted } from './listedTrust.js'
 // on its Anime Tosho listing alone (listedTrust.js): it is delivered only with nyaa's `exists`
 // receipt and a file list torrentSafety passes, else the attempt ends `not_trusted`. Every
 // walk recorded under v8 ran with untrusted downloads allowed, so the version is unchanged.
-export const VERIFIED_SELECTION_VERSION = 'verified-selection-v9'
+// v10: liveness and walk budget.
+// - A torrent whose `private` flag is set and that announces no public tracker (an Anime Tosho
+//   mirror of a BakaBT upload, its announce URL a personal passkey) is refused as
+//   `private_tracker_only`, which proves it unusable: nobody outside that tracker can download
+//   it. Checked on the inspected raw torrent, before its availability.
+// - The inspector's tracker evidence may be a `seeder-scrape-v4` receipt (every public tracker
+//   the torrent or the client announces to). Its zero is a dead swarm (`measured_zero`) when two
+//   or more of the torrent's OWN trackers answered 0 and no tracker counted a seeder (client-only
+//   trackers answer 0 for hashes they never saw, so their zeros are not evidence), so an Anime Tosho-only torrent nobody
+//   seeds is refused (`dead_swarm`) instead of delivered with availability unknown.
+// - A refusal decided before anything about the torrent is fetched (`deleted_on_nyaa`,
+//   `not_trusted`) no longer spends one of the MAX_DELIVERY_ATTEMPTS inspections; those
+//   refusals have their own budget, MAX_PREFLIGHT_REFUSALS.
+// v11: packs judged by the bytes the walk downloads. A pick carrying `pick.selectedFilesSize`
+//   (the picker sets it only under `packSizeBySelectedFiles`, which callers pass when streamed
+//   download is on: a pack from the band, or from the pack tier between the band and the
+//   oversized fallback) is measured once its file list is known: the bytes its one episode's
+//   download fetches, the selected files plus every non-video file the client always fetches
+//   (`selectedFilesSizeVerdict`), against the same ceiling. Above it, or a
+//   pack-tier pick whose selection cannot be measured (the whole-torrent rule then stands), the
+//   attempt is refused `over_size_band`, which proves it unusable for the band. That release is
+//   not excluded: re-picks name it in `selectedFilesOverBand`, so the picker files it as
+//   oversized and only the oversized fallback (smallest-first, the health override) can take
+//   it, re-using this walk's inspection without spending another one, and there it is ordered
+//   and reported by its measured bytes (`selectedFilesBytesPerEpisode`), never by the listing
+//   average that read it in band. When its manifest
+//   verified (`selectedFilesVerified`), that proof stands in for the fallback's listing-identity
+//   gate: an unspanned season pack the listing verifier calls ambiguous was delivered in band
+//   before, and must not become undeliverable for being measured more exactly. A pack-tier
+//   attempt never holds the band: by the listing it was above the ceiling all along.
+// Every result also carries `privatelyAvailable`: one record per release refused as
+// `private_tracker_only` (see privatelyAvailableRecord), so the app keeps the fact that the
+// episode exists on a private tracker without downloading it. No decision changes, so the
+// version is unchanged.
+export const VERIFIED_SELECTION_VERSION = 'verified-selection-v11'
+/** Inspected attempts (metadata fetched, files checked) one walk may spend. */
 export const MAX_DELIVERY_ATTEMPTS = 7
+/**
+ * Refusals made before any fetch (nyaa deleted the listing, untrusted listing) one walk may spend.
+ * Each is one nyaa view request; the live arm's worst walks refused 4-6 deleted listings.
+ */
+export const MAX_PREFLIGHT_REFUSALS = 8
 
 /**
  * In-band attempt outcomes that prove the release cannot work: a freshly measured dead
@@ -50,11 +92,100 @@ export const MAX_DELIVERY_ATTEMPTS = 7
  * survivor: re-picks keep the strict ceiling and end at over_size_band, which the poll
  * loop retries, instead of committing the episode to a far larger download.
  */
-export const IN_BAND_UNUSABLE_REASONS = Object.freeze(['dead_swarm', 'contradicted_delivery', 'unsafe_torrent', NYAA_DELETED_REASON])
+export const IN_BAND_UNUSABLE_REASONS = Object.freeze(['dead_swarm', 'contradicted_delivery', 'unsafe_torrent', NYAA_DELETED_REASON, 'private_tracker_only', 'over_size_band'])
 
-/** True when this attempt keeps the band alive, i.e. later re-picks must stay strict. */
-export function attemptHoldsSizeBand (sizeFallback, reason) {
-  return !sizeFallback && !IN_BAND_UNUSABLE_REASONS.includes(reason)
+/**
+ * True when this attempt keeps the band alive, i.e. later re-picks must stay strict. A pick
+ * from the pack tier (`pick.selectedFilesSize.pending`) never does: by its listing it was
+ * above the ceiling, exactly like an oversized-fallback pick.
+ */
+export function attemptHoldsSizeBand (sizeFallback, reason, pendingPack = false) {
+  return !sizeFallback && !pendingPack && !IN_BAND_UNUSABLE_REASONS.includes(reason)
+}
+
+/** Attempt outcomes the selected-files size refusal never overrides: each is already a stronger refusal. */
+const SIZE_REFUSAL_PRECEDENCE = Object.freeze(['private_tracker_only', 'dead_swarm', 'unsafe_torrent', 'contradicted_delivery'])
+
+/**
+ * Bytes a streamed delivery downloads for the target's one episode, banded against the pick's
+ * `selectedFilesSize` policy. The one definition the walk and the strict report's replay both
+ * call.
+ *
+ * The selection is the inspection's (`deliverySelectedFileIndexes` over `manifest.files`),
+ * and only a real subset counts: an empty, invalid or whole-pack-fallback selection, one
+ * holding no video file (the torrent client then falls back to every video in the pack), or
+ * a counted file without a byte length, is `unmeasured`.
+ *
+ * Counted are the selected files **and every non-video file in the torrent**: the client's
+ * `selectWantedFiles` deselects only video files, so fonts, subtitles, external audio
+ * (`.mka`), music (`.flac`), scans and archives always download with the episode. A BD box
+ * whose episode file fits but whose commentary tracks and OST do not is not in band.
+ *
+ * Everything counted is one episode's download. An AutoGrab target is one episode;
+ * `wantedEpisodes` lists alternative numbers for it (seasonal, mapped, absolute, TV slot),
+ * not several episodes, so dividing by them (or by the selected video files: a two-part
+ * episode, a v1/v2 pair) would read the download smaller than it is.
+ *
+ * @param {any} policy `pick.selectedFilesSize`, or null when the pick carries none
+ * @param {{ files?: any[], selectedFileIndexes?: any[], wholePackFallback?: boolean, wantedEpisodes?: any[] } | null | undefined} selection
+ * @returns {null | { status: 'in_band' | 'over_band' | 'unmeasured', pending: boolean, bytes?: number, alwaysDownloadedBytes?: number, episodesDelivered?: number, bytesPerEpisode?: number, band?: string }}
+ */
+export function selectedFilesSizeVerdict (policy, selection) {
+  if (!policy || typeof policy !== 'object') return null
+  const pending = policy.pending === true
+  const want = SIZE_BAND_NAMES.indexOf(policy.ceiling)
+  const files = selection?.files
+  const indexes = selection?.selectedFileIndexes
+  if (want < 0 || !Array.isArray(files) || !Array.isArray(indexes) || !indexes.length || selection?.wholePackFallback === true ||
+      new Set(indexes).size !== indexes.length ||
+      !indexes.every(index => Number.isSafeInteger(index) && index >= 0 && index < files.length)) {
+    return { status: 'unmeasured', pending }
+  }
+  const selected = new Set(indexes)
+  let bytes = 0
+  let alwaysDownloadedBytes = 0
+  let videos = 0
+  for (let index = 0; index < files.length; index++) {
+    const video = isVideoFilePath(String(files[index]?.path || files[index]?.name || ''))
+    if (!selected.has(index) && video) continue
+    const length = Number(files[index]?.length)
+    if (!Number.isSafeInteger(length) || length < 0) return { status: 'unmeasured', pending }
+    bytes += length
+    if (!selected.has(index)) alwaysDownloadedBytes += length
+    if (selected.has(index) && video) videos++
+  }
+  if (bytes <= 0 || videos === 0) return { status: 'unmeasured', pending }
+  const episodesDelivered = 1
+  const bytesPerEpisode = bytes
+  const band = sizeBand(bytesPerEpisode, policy.episodeMinutes, policy.units)
+  const index = SIZE_BAND_NAMES.indexOf(/** @type {any} */ (band))
+  return { status: index >= 0 && index <= want ? 'in_band' : 'over_band', pending, bytes, alwaysDownloadedBytes, episodesDelivered, bytesPerEpisode, band }
+}
+
+/** The inspection fields `selectedFilesSizeVerdict` reads. */
+export function inspectionFileSelection (inspection) {
+  return {
+    files: inspection?.manifest?.files,
+    selectedFileIndexes: inspection?.deliverySelectedFileIndexes,
+    wholePackFallback: inspection?.deliveryWholePackFallback,
+    wantedEpisodes: inspection?.deliveryPlan?.wantedEpisodes
+  }
+}
+
+/**
+ * The attempt outcome once the selected-files size verdict is applied: above the ceiling, or
+ * a pack-tier pick nobody could measure, is refused `over_size_band` unless a stronger
+ * refusal already stands. Shared by the walk and the strict report.
+ *
+ * @param {string} decision
+ * @param {string} reason
+ * @param {ReturnType<typeof selectedFilesSizeVerdict>} verdict
+ * @returns {{ decision: string, reason: string, sizeRefused: boolean }}
+ */
+export function applySelectedFilesSize (decision, reason, verdict) {
+  const refuses = !!verdict && (verdict.status === 'over_band' || (verdict.status === 'unmeasured' && verdict.pending))
+  if (!refuses || SIZE_REFUSAL_PRECEDENCE.includes(reason)) return { decision, reason, sizeRefused: false }
+  return { decision: 'rejected', reason: 'over_size_band', sizeRefused: true }
 }
 
 const candidateHash = item => {
@@ -75,7 +206,8 @@ export const deliverableHash = item => item?.kind === 'nzb' ? null : candidateHa
  */
 export async function bandSurvivesOutsideWalk (undeliverable, target, settings, pickLedger, picker = pickAcceptableRelease) {
   if (!undeliverable.length) return false
-  const probe = await picker(undeliverable, target, settings, { ...pickLedger, oversizeFallback: false })
+  // The band's own question: the pack tier is above the ceiling by its listing, so it is no survivor.
+  const probe = await picker(undeliverable, target, settings, { ...pickLedger, oversizeFallback: false, packSizeBySelectedFiles: false })
   return !!(probe?.ok && probe.item)
 }
 
@@ -89,6 +221,75 @@ export function classifyDeliveryInspection (inspection) {
     new Set(indexes).size === indexes.length && indexes.every(index => Number.isSafeInteger(index) && index >= 0 && index < files.length)
   return proof?.verdict === 'verified' && hasSubset && inspection.deliveryWholePackFallback !== true
     ? 'accepted' : 'unproven'
+}
+
+/**
+ * What the app keeps about a release refused as `private_tracker_only`, or null when the
+ * inspected raw torrent is not private-tracker-only. The one definition the walk and the
+ * strict report's replay both call.
+ *
+ * Episodes come from the verified file selection when the manifest proved this target's
+ * episode (`episodeEvidence: 'verified_files'`, with the selected file paths), else from the
+ * listing's matched episode (`'listing'`). The size is the torrent's total, from its manifest
+ * (or its raw info dictionary). The trackers are HOSTS only (`privateTrackerHosts`): the
+ * announce URL carries the uploader's passkey and is never read into the record. The record
+ * goes through `sanitizePrivatelyAvailable`, so nothing outside its fixed fields survives.
+ *
+ * @param {{ item: any, pick?: any, inspection: any, target?: any, seenAt?: string }} input
+ */
+export function privatelyAvailableRecord ({ item, pick = null, inspection, target = null, seenAt = new Date().toISOString() }) {
+  const payload = inspection?.preparedPayload
+  if (!(payload instanceof Uint8Array) || !privateTrackerOnly(payload)) return null
+  const files = Array.isArray(inspection?.manifest?.files) ? inspection.manifest.files : null
+  const manifestBytes = files?.length && files.every((/** @type {any} */ file) => Number.isSafeInteger(Number(file?.length)) && Number(file.length) >= 0)
+    ? files.reduce((/** @type {number} */ sum, /** @type {any} */ file) => sum + Number(file.length), 0) : null
+  // Number(null) is 0: a missing episode must stay missing, never read as episode 0.
+  const episodeOf = (/** @type {unknown} */ value) => value == null || value === '' ? NaN : Number(value)
+  const verified = classifyDeliveryInspection(inspection) === 'accepted' && Number.isFinite(episodeOf(target?.nextEpisode))
+  const matched = episodeOf(pick?.winner?.matchedEpisode)
+  const record = {
+    name: item?.title || inspection?.manifest?.name || null,
+    infoHash: candidateHash(item) || inspection?.manifest?.infoHash,
+    totalBytes: manifestBytes ?? torrentAnnounceFacts(payload)?.totalBytes ?? null,
+    episodes: verified ? [Number(target.nextEpisode)] : Number.isFinite(matched) ? [matched] : [],
+    episodeEvidence: verified ? 'verified_files' : Number.isFinite(matched) ? 'listing' : 'unknown',
+    selectedFiles: verified ? inspection.deliverySelectedFileIndexes.map((/** @type {number} */ index) => files?.[index]?.path || files?.[index]?.name) : [],
+    trackerHosts: privateTrackerHosts(payload),
+    source: item?.host || item?.source || null,
+    seenAt
+  }
+  // The listing page: an Anime Tosho row's guid is its numeric id and its link a magnet or a
+  // .torrent, so its page is `toshoUrl`. The first candidate the sanitizer accepts is kept.
+  for (const listing of [item?.guid, item?.toshoUrl, item?.nyaaUrl, item?.link]) {
+    const clean = sanitizePrivatelyAvailable({ ...record, listing })
+    if (!clean || clean.listing) return clean
+  }
+  return sanitizePrivatelyAvailable({ ...record, listing: null })
+}
+
+/** Attempt outcomes that leave no acceptable public release behind them (see privateTrackerOnlyOutcome). */
+const PRIVATE_ONLY_COMPANION_REASONS = Object.freeze(['private_tracker_only', 'dead_swarm', 'contradicted_delivery', 'unsafe_torrent', NYAA_DELETED_REASON, 'not_trusted'])
+/** Walk endings that do not show the pool was used up: a retry, a budget or a size stop may still find a public release. */
+const PRIVATE_ONLY_OPEN_ENDINGS = Object.freeze([NYAA_EXISTENCE_UNCONFIRMED_REASON, 'delivery_attempt_limit', 'picker_unavailable',
+  'invalid_candidate_hash', 'repeated_candidate_hash', 'over_size_band'])
+
+/**
+ * True when a failed walk's only acceptable releases are private-tracker-only: at least one
+ * release was refused `private_tracker_only` (and recorded in `privatelyAvailable`), every
+ * other attempt was proven unusable or wrong (dead swarm, contradicted or unsafe files,
+ * deleted on nyaa, untrusted), the size band is not held, and the walk ran out of
+ * candidates rather than stopping on a retry, a budget or the size ceiling. The app's
+ * failure reason and the strict report's verdict category both come from this.
+ *
+ * @param {{ ok?: boolean, reason?: string | null, attempts?: Array<{ reason?: string }>, privatelyAvailable?: any[], sizeBandHold?: string | null } | null | undefined} walk
+ */
+export function privateTrackerOnlyOutcome (walk) {
+  if (!walk || walk.ok !== false) return false
+  if (!Array.isArray(walk.privatelyAvailable) || !walk.privatelyAvailable.length) return false
+  if (walk.sizeBandHold || PRIVATE_ONLY_OPEN_ENDINGS.includes(String(walk.reason))) return false
+  const attempts = Array.isArray(walk.attempts) ? walk.attempts : []
+  return attempts.some(attempt => attempt?.reason === 'private_tracker_only') &&
+    attempts.every(attempt => PRIVATE_ONLY_COMPANION_REASONS.includes(String(attempt?.reason)))
 }
 
 /**
@@ -137,7 +338,20 @@ export async function selectVerifiedRelease ({ items, target, settings, initialR
   const reference = fullPoolResult !== undefined ? fullPoolResult : initialResult
   let fullPoolFallbackLanguage = reference ? !!(reference.ok && reference.item?.fallbackLanguage) : null
   const trustRequired = !!target && !!settings && !allowsUntrustedDownloads(target, settings)
-  while (attempts.length < MAX_DELIVERY_ATTEMPTS) {
+  let inspected = 0
+  let refusedBeforeFetch = 0
+  // v11: releases refused for their selected files' size, with the inspection that measured
+  // them. They stay in the pool for the oversized fallback (see VERIFIED_SELECTION_VERSION).
+  /** @type {Map<string, any>} */
+  const sizeRefused = new Map()
+  /** @type {Set<string>} the size-refused releases whose manifest verified */
+  const sizeRefusedVerified = new Set()
+  /** @type {Map<string, number>} the measured bytes per episode of a size-refused release */
+  const sizeRefusedBytes = new Map()
+  /** Releases refused as private_tracker_only: never delivered, but kept (hosts only, never the announce URL). */
+  /** @type {any[]} */
+  const privatelyAvailable = []
+  while (inspected < MAX_DELIVERY_ATTEMPTS && refusedBeforeFetch < MAX_PREFLIGHT_REFUSALS) {
     if (!result) {
       const remaining = pool.filter(item => {
         const hash = deliverableHash(item)
@@ -147,6 +361,11 @@ export async function selectVerifiedRelease ({ items, target, settings, initialR
       let pickLedger = ledger
       if (Object.keys(attemptedFamilies).length) {
         pickLedger = { ...ledger, deliveryAttemptedFamilies: { ...attemptedFamilies } }
+      }
+      if (sizeRefused.size) {
+        pickLedger = { ...pickLedger, selectedFilesOverBand: [...sizeRefused.keys()],
+          ...(sizeRefusedVerified.size ? { selectedFilesVerified: [...sizeRefusedVerified] } : {}),
+          ...(sizeRefusedBytes.size ? { selectedFilesBytesPerEpisode: Object.fromEntries(sizeRefusedBytes) } : {}) }
       }
       // An in-band attempt failed without proving the release unusable (transient
       // metadata failure, unproven manifest, unmeasured swarm). Unmeasured is not dead,
@@ -205,9 +424,9 @@ export async function selectVerifiedRelease ({ items, target, settings, initialR
           sizeBandHold = sizeBandHold || 'attempt'
           if (unknownFallback) {
             return { version: VERIFIED_SELECTION_VERSION, ok: true, reason: 'verified_delivery_availability_unknown', ...unknownFallback, attempts,
-              initialResult: firstResult ?? null, terminalResult: null, continuationReason: NYAA_EXISTENCE_UNCONFIRMED_REASON, sizeBandHold }
+              initialResult: firstResult ?? null, terminalResult: null, continuationReason: NYAA_EXISTENCE_UNCONFIRMED_REASON, sizeBandHold, privatelyAvailable }
           }
-          return { version: VERIFIED_SELECTION_VERSION, ok: false, reason: NYAA_EXISTENCE_UNCONFIRMED_REASON, result: null, inspection: null, attempts, initialResult: firstResult ?? null, terminalResult: null, finalAttemptIndex: null, continuationReason: null, sizeBandHold }
+          return { version: VERIFIED_SELECTION_VERSION, ok: false, reason: NYAA_EXISTENCE_UNCONFIRMED_REASON, result: null, inspection: null, attempts, initialResult: firstResult ?? null, terminalResult: null, finalAttemptIndex: null, continuationReason: null, sizeBandHold, privatelyAvailable }
         }
         // Deleted: the listing is gone in every form. Drop each pool row naming it, or sharing
         // the refused hash, NZBs included (as screenNzbDelivery does). Otherwise the listing's
@@ -215,6 +434,7 @@ export async function selectVerifiedRelease ({ items, target, settings, initialR
         // never be delivered, so the walk ended held every poll. A hold that came only from the
         // undeliverable probe is re-derived from the pruned rows at the next re-pick; a hold an
         // attempt set stands.
+        refusedBeforeFetch++
         const deletedView = nyaaExistenceIdentity(result.item)?.viewUrl
         const refused = result.item
         pool = pool.filter(item => item !== refused && candidateHash(item) !== hash &&
@@ -238,14 +458,24 @@ export async function selectVerifiedRelease ({ items, target, settings, initialR
     const listedOnly = trustRequired && !result.item.trusted && animetoshoListed(result.item)
     if (listedOnly && existence?.verdict !== 'exists') {
       attempts.push({ result, inspection: null, decision: 'rejected', reason: 'not_trusted', availability: null, existence })
+      refusedBeforeFetch++
       result = null
       continue
     }
-    try {
-      inspection = await inspectCandidate(result.item, result)
-    } catch (error) {
-      inspection = { verification: { verdict: 'unavailable' }, reason: 'inspection_failed', error: String(error?.message || error) }
+    // A release refused for its selected files' size and re-picked by the oversized fallback
+    // was inspected already: that inspection stands, and no second one is spent.
+    const remeasured = sizeRefused.has(hash)
+    if (remeasured) {
+      inspection = sizeRefused.get(hash)
+    } else {
+      inspected++
+      try {
+        inspection = await inspectCandidate(result.item, result)
+      } catch (error) {
+        inspection = { verification: { verdict: 'unavailable' }, reason: 'inspection_failed', error: String(error?.message || error) }
+      }
     }
+    const rawInspection = inspection
     const availability = await seederAvailability(result.item, inspection?.seederScrape || result.item?.seederScrape,
       inspection?.preparedPayload)
     // seederAvailability validates and decodes the exact receipt. Repeating that
@@ -253,45 +483,64 @@ export async function selectVerifiedRelease ({ items, target, settings, initialR
     if (inspection?.seederScrape && availability.status === 'invalid_evidence') {
       inspection = { ...inspection, verification: { verdict: 'unavailable' }, fetchReason: 'invalid_seeder_scrape' }
     }
-    const deadSwarm = availability.status === 'measured_zero'
+    // The raw torrent the inspector fetched: a private one with no public tracker cannot be
+    // downloaded by anyone outside its own tracker, whatever its files or swarm.
+    const privateOnly = inspection?.preparedPayload instanceof Uint8Array && privateTrackerOnly(inspection.preparedPayload)
+    const deadSwarm = !privateOnly && availability.status === 'measured_zero'
     const fileVerdict = classifyDeliveryInspection(inspection)
     const untrustedFiles = listedOnly && fileVerdict === 'accepted' &&
       !listingTrusted(result.item, existence, inspection.manifest.files.map((/** @type {any} */ file) => file?.path || file?.name || ''))
     const fileDecision = untrustedFiles ? 'unproven' : fileVerdict
     const availabilityUnknown = ['unmeasured', 'measurement_missing', 'scrape_failed'].includes(availability.status)
-    const pendingAvailability = fileDecision === 'accepted' && availabilityUnknown
-    const decision = deadSwarm ? 'rejected'
+    const pendingAvailability = !privateOnly && fileDecision === 'accepted' && availabilityUnknown
+    const baseDecision = privateOnly || deadSwarm ? 'rejected'
       : pendingAvailability || availability.status === 'invalid_evidence' ? 'unproven' : fileDecision
-    const attemptReason = deadSwarm ? 'dead_swarm' : pendingAvailability ? 'availability_unproven'
+    const baseReason = privateOnly ? 'private_tracker_only' : deadSwarm ? 'dead_swarm' : pendingAvailability ? 'availability_unproven'
       : availability.status === 'invalid_evidence' ? 'availability_invalid'
         : untrustedFiles ? 'not_trusted'
-          : decision === 'accepted' ? 'verified_delivery'
-            : decision === 'rejected' ? (inspection?.verification?.torrentSafety?.verdict === 'rejected' ? 'unsafe_torrent' : 'contradicted_delivery')
+          : baseDecision === 'accepted' ? 'verified_delivery'
+            : baseDecision === 'rejected' ? (inspection?.verification?.torrentSafety?.verdict === 'rejected' ? 'unsafe_torrent' : 'contradicted_delivery')
               : inspection?.verification?.verdict === 'unavailable' ? 'delivery_unavailable' : 'delivery_unproven'
-    attempts.push({ result, inspection, decision, reason: attemptReason, availability, ...(confirmExists ? { existence } : {}) })
-    if (attemptHoldsSizeBand(result.pick?.sizeFallback, attemptReason)) {
+    // v11: a pack is judged by the files this delivery selects, once they are known.
+    const sizeVerdict = selectedFilesSizeVerdict(result.pick?.selectedFilesSize, inspectionFileSelection(inspection))
+    const { decision, reason: attemptReason, sizeRefused: refusedForSize } = applySelectedFilesSize(baseDecision, baseReason, sizeVerdict)
+    attempts.push({ result, inspection, decision, reason: attemptReason, availability, ...(confirmExists ? { existence } : {}),
+      ...(sizeVerdict ? { selectedFilesSize: sizeVerdict } : {}) })
+    if (attemptReason === 'private_tracker_only') {
+      const record = privatelyAvailableRecord({ item: result.item, pick: result.pick, inspection, target })
+      if (record && !privatelyAvailable.some(prior => prior.infoHash === record.infoHash)) privatelyAvailable.push(record)
+    }
+    if (attemptHoldsSizeBand(result.pick?.sizeFallback, attemptReason, result.pick?.selectedFilesSize?.pending === true)) {
       holdSizeBand = true
       sizeBandHold = 'attempt'
     }
-    if (pendingAvailability && !unknownFallback) {
+    if (refusedForSize && !remeasured) {
+      // Not excluded: only the oversized fallback may still take it (see v11 above).
+      attempted.delete(hash)
+      sizeRefused.set(hash, rawInspection)
+      if (fileVerdict === 'accepted') sizeRefusedVerified.add(hash)
+      // The oversized fallback orders and reports it by what it downloads, not by its listing.
+      if (sizeVerdict?.status === 'over_band' && Number.isFinite(sizeVerdict.bytesPerEpisode)) sizeRefusedBytes.set(hash, sizeVerdict.bytesPerEpisode)
+    }
+    if (pendingAvailability && !refusedForSize && !unknownFallback) {
       unknownFallback = { result, inspection, finalAttemptIndex: attempts.length - 1 }
     }
-    if (decision === 'accepted') return { version: VERIFIED_SELECTION_VERSION, ok: true, reason: 'verified_delivery', result, inspection, attempts, initialResult: firstResult, terminalResult: null, finalAttemptIndex: attempts.length - 1, continuationReason: null, sizeBandHold }
+    if (decision === 'accepted') return { version: VERIFIED_SELECTION_VERSION, ok: true, reason: 'verified_delivery', result, inspection, attempts, initialResult: firstResult, terminalResult: null, finalAttemptIndex: attempts.length - 1, continuationReason: null, sizeBandHold, privatelyAvailable }
     // Only an inspected manifest teaches us about naming similarity. Missing
     // metadata and a measured dead swarm do not implicate a different torrent's
     // file identity, so those failures retain the ordinary ranking order.
-    if (!deadSwarm && inspection?.manifest && ['ambiguous', 'contradicted'].includes(inspection?.verification?.verdict)) {
+    if (!deadSwarm && !privateOnly && inspection?.manifest && ['ambiguous', 'contradicted'].includes(inspection?.verification?.verdict)) {
       const itemFamily = deliveryAttemptFamily({ ...result.item, parsed: result.parsed })
       if (itemFamily) attemptedFamilies[itemFamily] = (attemptedFamilies[itemFamily] || 0) + 1
     }
     result = null
     inspection = null
   }
-  if (attempts.length === MAX_DELIVERY_ATTEMPTS) reason = 'delivery_attempt_limit'
+  if (inspected === MAX_DELIVERY_ATTEMPTS || refusedBeforeFetch === MAX_PREFLIGHT_REFUSALS) reason = 'delivery_attempt_limit'
   if (unknownFallback) return { version: VERIFIED_SELECTION_VERSION, ok: true,
     reason: 'verified_delivery_availability_unknown', ...unknownFallback, attempts,
-    initialResult: firstResult ?? null, terminalResult, continuationReason: reason, sizeBandHold }
-  return { version: VERIFIED_SELECTION_VERSION, ok: false, reason, result: null, inspection: null, attempts, initialResult: firstResult ?? null, terminalResult, finalAttemptIndex: null, continuationReason: null, sizeBandHold }
+    initialResult: firstResult ?? null, terminalResult, continuationReason: reason, sizeBandHold, privatelyAvailable }
+  return { version: VERIFIED_SELECTION_VERSION, ok: false, reason, result: null, inspection: null, attempts, initialResult: firstResult ?? null, terminalResult, finalAttemptIndex: null, continuationReason: null, sizeBandHold, privatelyAvailable }
 }
 
 /**

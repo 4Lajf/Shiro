@@ -2,6 +2,7 @@ import { app } from 'electron'
 import { join } from 'node:path'
 import { readFileSync, writeFileSync, mkdirSync, existsSync } from 'node:fs'
 import Debug from 'debug'
+import { mergePrivatelyAvailable } from '../../../../common/modules/seasonal/grab/privateAvailability.js'
 const debug = Debug('ui:seasonal:ledger')
 
 const HASH_MAX_AGE_MS = 45 * 24 * 60 * 60 * 1000
@@ -110,6 +111,13 @@ export function upsertGrab (event) {
   if (event.anilistId == null || event.episode == null) return
   const key = `${event.anilistId}:${event.episode}`
   const next = { ...cache.grabs[key], ...event, updatedAt: Date.now() }
+  // Private-tracker-only releases accumulate per episode (one per hash, newest first) and are
+  // re-sanitized here, so a malformed renderer event can never store more than a tracker host.
+  if (event.privatelyAvailable !== undefined || next.privatelyAvailable !== undefined) {
+    const merged = mergePrivatelyAvailable(cache.grabs[key]?.privatelyAvailable, event.privatelyAvailable)
+    if (merged.length) next.privatelyAvailable = merged
+    else delete next.privatelyAvailable
+  }
   // Allow callers to clear reason (e.g. resume after pause)
   if (event.reason == null || event.reason === '') delete next.reason
   cache.grabs[key] = next

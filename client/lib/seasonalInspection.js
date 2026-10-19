@@ -6,8 +6,8 @@ import { resolveVerifiedTorrentStagePayload, validateTorrentPayloadInfoHash, TOR
 import { normalizeTorrentId, selectedTorrentV1InfoHash, directTorrentMetadataUrls } from '../../common/modules/seasonal/grab/torrentId.js'
 import { inspectCandidateManifest } from '../../common/modules/seasonal/grab/candidateInspection.js'
 import { fetchCatalogReferencePage } from './catalogReferenceFetch.js'
-import { seederAvailability } from '../../common/modules/seasonal/grab/seederScrape.js'
-import { fetchAnnouncedOpentrackrScrape } from './opentrackrScrape.js'
+import { seederAvailability, privateTrackerOnly } from '../../common/modules/seasonal/grab/seederScrape.js'
+import { fetchAnnounceScrape } from './announceScrape.js'
 import { ANIMETOSHO_FEED } from '../../common/modules/seasonal/grab/animetoshoHosts.js'
 
 export const INSPECTION_DIRECT_TIMEOUT_MS = 30_000
@@ -134,7 +134,7 @@ export function inspectPeerMetadata (client, hash, magnet, { signal, timeoutMs =
 export async function inspectSeasonalCandidate (client, { item, target, matchedEpisode }, {
   signal, fetchImpl = fetchTorrentMetadataNative, catalogFetchImpl = fetchCatalogReferencePage,
   directTimeoutMs = INSPECTION_DIRECT_TIMEOUT_MS, peerTimeoutMs = INSPECTION_PEER_TIMEOUT_MS,
-  opentrackrScrapeImpl = fetchAnnouncedOpentrackrScrape
+  announceScrapeImpl = fetchAnnounceScrape
 } = {}) {
   const hash = selectedTorrentV1InfoHash(item)
   if (!hash) return { verification: { verdict: 'unavailable' }, reason: 'invalid_candidate_hash' }
@@ -177,10 +177,15 @@ export async function inspectSeasonalCandidate (client, { item, target, matchedE
     files: parsed.files.map(file => ({ path: file.path, length: file.length })) }
   const inspection = await inspectCandidateManifest(item, target, manifest, { matchedEpisode, fetchImpl: catalogFetchImpl, signal })
   let alternateReceipt = null
-  if (inspection.verification?.verdict === 'verified' && item.seeders == null) {
+  // A verified torrent nobody has counted yet is scraped on every public tracker it, or this
+  // client, announces to. A private torrent with no public tracker is never scraped: the walk
+  // refuses it (private_tracker_only).
+  if (inspection.verification?.verdict === 'verified' && item.seeders == null && !privateTrackerOnly(bytes)) {
     const prior = await seederAvailability(item, item.seederScrape)
     if (['unmeasured', 'measurement_missing', 'scrape_failed'].includes(prior.status)) {
-      try { alternateReceipt = await opentrackrScrapeImpl(bytes, hash, { signal }) } catch { /* Optional tracker failure retains the original unknown observation. */ }
+      try {
+        alternateReceipt = await announceScrapeImpl(bytes, hash, { signal, clientTrackers: client.settings?.trackers })
+      } catch { /* Optional tracker failure retains the original unknown observation. */ }
     }
   }
   return { ...inspection, preparedPayload: new Uint8Array(bytes), metadataResolver: { ...resolved, payload: undefined },
