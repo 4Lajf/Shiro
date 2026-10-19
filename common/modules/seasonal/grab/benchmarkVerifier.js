@@ -3553,12 +3553,7 @@ export function verifyBenchmarkCandidate (candidate, target, opts = {}) {
         (!opts.multiVideo || !!releaseEpisodeSpan(String(opts.manifestName || ''), allTargetTitles(target))) &&
         (!HAS_CJK.test(title) || (!HAS_CJK.test(evidence.alias) && ownNativeNamed(title, target) != null))
     }
-    // A release published in the target episode's broadcast week names the work airing then: not a sequel
-    // answering to the same name, which airs only after the target's run.
-    const aired = instantMs(target?.followingAirDate) ?? ((instantMs(target?.episodeAirDate) ?? NaN) + 7 * AIRDATE_MARGIN_MS)
-    const airingWeek = published != null && Number.isFinite(aired) && published < aired + AIRDATE_MARGIN_MS
-    const sequels = new Set((target?.relatedTitles || []).filter((relation) => relation?.relationType === 'SEQUEL').map((relation) => Number(relation.id)))
-    const owners = [...new Set(keys.flatMap((key) => competingOwners(target, key, ownerLine)))].filter((id) => !(airingWeek && sequels.has(Number(id))))
+    const owners = [...new Set(keys.flatMap((key) => competingOwners(target, key, ownerLine)))]
     const series = (id) => (target?.relatedTitles || []).some((relation, index) => (Number(relation.id) || `related:${index}`) === id &&
       ['TV', 'TV_SHORT'].includes(String(relation.format).toUpperCase()))
     // Works that answer to the name but were set aside only by the numbers the line states
