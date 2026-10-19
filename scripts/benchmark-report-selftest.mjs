@@ -487,7 +487,7 @@ function fixtureTargetSnapshot () {
     }
   }
   const target = {
-    builderVersion: 'audit-target-v48',
+    builderVersion: 'audit-target-v49',
     anilistId: 1,
     aliasOwners: [],
     displayTitle: 'Example Saga Season 2',
@@ -662,7 +662,7 @@ function fixtureRuntimeExtraTargetSnapshot () {
     }
   }
   const target = {
-    builderVersion: 'audit-target-v48',
+    builderVersion: 'audit-target-v49',
     anilistId: 1,
     aliasOwners: [],
     displayTitle: 'Example Saga OVA',

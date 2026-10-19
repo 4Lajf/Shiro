@@ -60,6 +60,8 @@
 // - v47 adds `weeklyRelease.counted` (a key's other counts, ani.zip's absolute and AniList's chain count, each with the air date of
 //   the first key numbered so), recomputed from the frozen mapping and the snapshot's `chainEpisodes` (`targetCalendarFacts`).
 // - v48 leaves the last key's count no other key carries open (`until` null, `countedKeyNumber`), recomputed as v47.
+// - v49 counts nothing on for a one-episode work and leaves no count within the entry's own episode count past ani.zip's last
+//   key (that is the entry's own unmapped episode), recomputed as v47.
 // - `allowedEpisodes` follows from the episode facts above.
 //
 // Everything else the verifier and picker read (titles, relations, season and part hints, the
@@ -143,7 +145,7 @@ export function upgradeTargetSnapshot (snapshot, { builderVersion, aliasOwnershi
     const calendar = targetCalendarFacts(media, keyedMapping, episode)
     for (const field of ['episodeAirDate', 'followingAirDate', 'startAirDate', 'mappedSeason', 'sceneNumbering', 'episodeTitles', 'weeklyRelease']) target[field] = calendar[field] ?? null
   }
-  if (to >= 47 && from < 48 && keyedMapping) {
+  if (to >= 47 && from < 49 && keyedMapping) {
     if (typeof targetCalendarFacts !== 'function') throw new Error('target_snapshot_upgrade_calendar_missing')
     target.weeklyRelease = targetCalendarFacts(media, keyedMapping, episode, target.chainEpisodes ?? null).weeklyRelease ?? null
   }
