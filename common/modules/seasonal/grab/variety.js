@@ -111,26 +111,53 @@ const RIPPER_ALTERNATES = [['subsplease', 'horriblesubs'], ['asw', 'ember']]
 const DISC_SOURCES = new Set(['bd', 'remux'])
 
 /**
- * Size-per-episode boundaries for a *24-minute* TV episode, in bytes.
+ * Size-per-episode boundaries for a *24-minute* TV episode, in bytes, by unit system.
  *
- * The names are user-facing — they label the download-size preference — so the boundaries
- * are round decimal megabytes rather than the binary thresholds that were here before, and
- * they match how releases actually cluster: sub-300 MB micro-encodes, ~500 MB mini-encodes,
- * the ~1.4 GB standard WEB release, and everything Blu-ray-sized above that.
+ * The names are user-facing — they label the download-size preference — and the boundaries
+ * match how releases actually cluster: sub-300 MiB micro-encodes, ~500 MiB mini-encodes,
+ * the ~1.4 GiB standard WEB release, and everything Blu-ray-sized above that.
  *
- * The standard ceiling is 1500 MB, not 2000: the ~1.4 GB simulcast WEB-DL is what the band
- * is named after, and a 2 GB ceiling swept in the low end of the Blu-ray encodes it exists
- * to exclude. The settings screen states the same number.
+ * Binary units are the default (`DEFAULT_SIZE_BAND_UNITS`): tiny 300 MiB, mini 500 MiB,
+ * standard 1.5 GiB. The decimal set (300 / 500 / 1500 MB) was the default until
+ * 2026-10-19 and stays only so benchmark profiles recorded under it replay exactly. It sat
+ * just under the release it is named after: a SubsPlease / Erai-raws 1080p episode is
+ * 1.4 GiB = 1503 MB, 0.2% over a 1500 MB ceiling, and 17% of the size refusals measured on
+ * the 360-show live arm (140 of 802, in 69 shows) fit under 1.5 GiB per 24 minutes.
+ *
+ * The standard ceiling is 1.5 GiB, not 2 GB: a 2 GB ceiling swept in the low end of the
+ * Blu-ray encodes the band exists to exclude. The settings screen states the same numbers.
  *
  * Movies and shorts are not 24 minutes. Callers pass the media's AniList `duration` so
  * `sizeBand` scales these ceilings linearly — otherwise every feature film (4–8 GB encodes)
  * lands in `huge` and AutoGrab's "standard" preference never finds a match.
  */
-const SIZE_BANDS_AT_24MIN = [
-  ['tiny', 300 * 1000 * 1000],
-  ['mini', 500 * 1000 * 1000],
-  ['standard', 1500 * 1000 * 1000]
-]
+const MB = 1000 * 1000
+const MIB = 1024 * 1024
+const SIZE_BANDS_AT_24MIN = Object.freeze({
+  binary: Object.freeze([
+    ['tiny', 300 * MIB],
+    ['mini', 500 * MIB],
+    ['standard', 1536 * MIB]
+  ]),
+  decimal: Object.freeze([
+    ['tiny', 300 * MB],
+    ['mini', 500 * MB],
+    ['standard', 1500 * MB]
+  ])
+})
+
+/** The unit systems a caller may band in. Production uses the default; `decimal` is for historical replays. */
+export const SIZE_BAND_UNITS = /** @type {const} */ (['binary', 'decimal'])
+/** Binary units (MiB / GiB) since 2026-10-19. */
+export const DEFAULT_SIZE_BAND_UNITS = 'binary'
+
+/**
+ * @param {string | null | undefined} units
+ * @returns {ReadonlyArray<[string, number]>}
+ */
+function sizeBandRows (units) {
+  return /** @type {any} */ (SIZE_BANDS_AT_24MIN[/** @type {'binary' | 'decimal'} */ (SIZE_BAND_UNITS.includes(/** @type {any} */ (units)) ? units : DEFAULT_SIZE_BAND_UNITS)])
+}
 
 /** Runtime the hardcoded band ceilings were measured against. */
 export const REFERENCE_EPISODE_MINUTES = 24
@@ -162,10 +189,11 @@ export function sizeBandScale (episodeMinutes) {
  *
  * @param {string} band
  * @param {number | null | undefined} [episodeMinutes]
+ * @param {string} [units] `SIZE_BAND_UNITS`; defaults to `DEFAULT_SIZE_BAND_UNITS`
  * @returns {number | null}
  */
-export function sizeBandCeilingBytes (band, episodeMinutes) {
-  const row = SIZE_BANDS_AT_24MIN.find(([name]) => name === band)
+export function sizeBandCeilingBytes (band, episodeMinutes, units = DEFAULT_SIZE_BAND_UNITS) {
+  const row = sizeBandRows(units).find(([name]) => name === band)
   return row ? Math.round(Number(row[1]) * sizeBandScale(episodeMinutes)) : null
 }
 
@@ -287,13 +315,14 @@ export function filmsCoveredFromTitle (title) {
  *
  * @param {number} bytesPerEpisode
  * @param {number | null | undefined} [episodeMinutes] AniList duration; scales the 24-min ceilings
+ * @param {string} [units] `SIZE_BAND_UNITS`; defaults to `DEFAULT_SIZE_BAND_UNITS`
  * @returns {'tiny' | 'mini' | 'standard' | 'huge' | 'unknown'}
  */
-export function sizeBand (bytesPerEpisode, episodeMinutes) {
+export function sizeBand (bytesPerEpisode, episodeMinutes, units = DEFAULT_SIZE_BAND_UNITS) {
   const n = Number(bytesPerEpisode)
   if (!Number.isFinite(n) || n <= 0) return 'unknown'
   const scale = sizeBandScale(episodeMinutes)
-  for (const [name, ceiling] of SIZE_BANDS_AT_24MIN) {
+  for (const [name, ceiling] of sizeBandRows(units)) {
     if (n < ceiling * scale) return /** @type {any} */ (name)
   }
   return 'huge'

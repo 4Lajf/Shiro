@@ -433,7 +433,7 @@ await ok('delivery walk: 200 delivers, recording the receipt on the attempt', as
   const walk = await selectVerifiedRelease({ items: walkItems, picker: async pool => ({ ok: true, item: pool[0] }),
     confirmExists: existenceFrom({ 1: 200 }), inspectCandidate: async item => { inspected.push(item.guid); return inspectedVerified() } })
   assert.equal(walk.ok, true)
-  assert.equal(walk.version, 'verified-selection-v9')
+  assert.equal(walk.version, 'verified-selection-v11')
   assert.deepEqual(inspected, ['https://nyaa.si/view/1'])
   assert.equal(walk.attempts[0].existence.verdict, 'exists')
 })
@@ -533,6 +533,8 @@ await ok('offline replay: the deletion gate follows the run\'s profile, not whet
   assert.equal(existenceGateProfile('all_content_verified_selection_v9'), true)
   assert.equal(existenceGateProfile('all_content_verified_selection_v10'), true)
   assert.equal(existenceGateProfile('all_content_verified_selection_v11'), true)
+  assert.equal(existenceGateProfile('all_content_verified_selection_v12'), true)
+  assert.equal(existenceGateProfile('all_content_verified_selection_v13'), true)
   assert.equal(existenceGateProfile('all_content_verified_selection_v8'), false)
   assert.equal(existenceGateProfile(undefined), false)
 })

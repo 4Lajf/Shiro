@@ -1,9 +1,14 @@
 import { replaySeederScrapeReceipt } from './seederScrape.js'
 let requestSequence = 0
 
-/** Preserve listing measurements; tracker evidence is separately attached to a clone. */
+/**
+ * Preserve listing measurements; tracker evidence is separately attached to a clone. A listing
+ * zero the picker re-measured (`confirmListingZeros`) carries that tracker receipt, which then
+ * decides, exactly as for an unmeasured row.
+ */
 export async function hydrateSeeders (item, options = {}) {
-  if (!item || item.kind === 'nzb' || item.seeders != null) return item
+  if (!item || item.kind === 'nzb') return item
+  if (item.seeders != null && !(item.seeders === 0 && item.seederScrape)) return item
   const hash = String(item.infoHash || '').toLowerCase().trim()
   if (!/^[a-f0-9]{40}$/.test(hash)) return item
   const counts = item.seederScrape

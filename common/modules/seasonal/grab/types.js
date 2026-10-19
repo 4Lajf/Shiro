@@ -92,7 +92,7 @@
  */
 
 /**
- * @typedef {'wrong_group'|'blacklisted_group'|'not_trusted'|'remake'|'wrong_resolution'|'wrong_episode'|'wrong_season'|'wrong_sibling'|'duplicate'|'disabled'|'quiet_hours'|'no_result'|'no_match'|'no_seeders'|'over_size_band'|'raw_disc'|'dead_swarm'|'parse_failed'|'already_local'|'enqueue_failed'|'delivery_unverified'|'size_band_held'|'size_band_held_unchecked'|'size_band_exhausted'|'adult_blocked'|'missing_anidb_eid'|'foreign_only'} SkipReason
+ * @typedef {'wrong_group'|'blacklisted_group'|'not_trusted'|'remake'|'wrong_resolution'|'wrong_episode'|'wrong_season'|'wrong_sibling'|'duplicate'|'disabled'|'quiet_hours'|'no_result'|'no_match'|'no_seeders'|'over_size_band'|'raw_disc'|'dead_swarm'|'parse_failed'|'already_local'|'enqueue_failed'|'delivery_unverified'|'size_band_held'|'size_band_held_unchecked'|'size_band_exhausted'|'adult_blocked'|'missing_anidb_eid'|'foreign_only'|'private_tracker_only'} SkipReason
  */
 
 /**
@@ -109,6 +109,8 @@
  * @property {string} [cover]
  * @property {number} updatedAt
  * @property {number} [deadRetries] picks abandoned for this episode after the swarm moved no bytes
+ * @property {Array<import('./privateAvailability.js').PrivatelyAvailable>} [privatelyAvailable] releases refused as
+ *   private-tracker-only (never downloaded): name, hash, size, episodes, tracker HOSTS only (never an announce URL).
  * @property {{ message?: string, cause?: string, hash?: string, magnetPreview?: string, waitedMs?: number, error?: string, waitingFor?: string, heldUntil?: number }} [detail]
  *   `waitingFor` / `heldUntil` accompany a `wrong_group` hold: which ladder rungs are open
  *   now, and when the next one joins them.

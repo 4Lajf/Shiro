@@ -32,9 +32,10 @@ import { sourceDeliveryHealth } from '../../electron/src/main/seasonal/providerH
 import { benchmarkSubsetPath, loadBenchmarkSubset, scopedBenchmarkLibrary, compactCatalogRecord } from '../../scripts/benchmark-scope.mjs'
 import { readTargetedScope, assertTargetedProbeIds } from '../../scripts/benchmark-targeted-scope.mjs'
 import '../../scripts/windows-fs-retry.mjs'
-import { fetchSeederScrape, validateSeederScrapeReceipt, OPENTRACKR_SCRAPE_VERSION, seederAvailability } from '../../common/modules/seasonal/grab/seederScrape.js'
+import { fetchSeederScrape, validateSeederScrapeReceipt, OPENTRACKR_SCRAPE_VERSION, ANNOUNCE_SCRAPE_VERSION,
+  DEFAULT_CLIENT_SCRAPE_TRACKERS, privateTrackerOnly, seederAvailability } from '../../common/modules/seasonal/grab/seederScrape.js'
 import { hydrateSeeders } from '../../common/modules/seasonal/grab/hydrateSeeders.js'
-import { fetchAnnouncedOpentrackrScrape } from '../../client/lib/opentrackrScrape.js'
+import { fetchAnnounceScrape } from '../../client/lib/announceScrape.js'
 
 const __filename = fileURLToPath(import.meta.url)
 const __dirname = path.dirname(__filename)
@@ -310,7 +311,17 @@ const STRICT_AUTOGRAB_SCOPE = 'episode_one_catalog_stress_replay_v1'
 // source, so its requests and rows belong to v9-and-older runs only.
 // v11: v10 with trust read the app's way (verified-selection-v9): an Anime Tosho NEW listing nyaa still has, with safe
 // files, is trusted; an Anime Tosho mirror is not trust.
-const STRICT_AUTOGRAB_PROFILE_VERSION = 'all_content_verified_selection_v11'
+// v12: verified-selection-v10. A verified torrent nobody counted is scraped on every public tracker it,
+// or the client, announces to (seeder-scrape-v4, bound to the raw torrent; >= 2 zeros from the torrent's own
+// trackers and no seeder anywhere is a dead swarm); a private torrent with no public tracker is refused (`private_tracker_only`); refusals
+// made before any fetch no longer spend inspections; and a pool whose every accepted row is a listing
+// zero is scraped once before the picker gives up (`confirmListingZeros`).
+// v13: verified-selection-v11. Size bands in binary units (standard 1.5 GiB per 24 minutes, mini 500 MiB,
+// tiny 300 MiB; v12 and older banded in decimal MB), and a pack is judged by the bytes the streamed delivery
+// downloads (`packSizeBySelectedFiles`): the episode's selected files plus every non-video file, once the file list is known.
+const STRICT_AUTOGRAB_PROFILE_VERSION = 'all_content_verified_selection_v13'
+/** A v3 / v4 receipt is bound to the raw torrent it was taken for. */
+const torrentBoundReceipt = receipt => receipt?.version === OPENTRACKR_SCRAPE_VERSION || receipt?.version === ANNOUNCE_SCRAPE_VERSION
 const STRICT_AUTOGRAB_REPLAY_VERSION = 'strict-autograb-replay-v8'
 const STRICT_AUTOGRAB_DELIVERY_SCOPE = 'fresh_isolated_streamed_stage_v1'
 // This is deliberately a projection rather than a handy display row. The independent
@@ -4125,6 +4136,9 @@ async function strictAutograbCascade (target, { dry = false, progressDir = null,
           ledger: {
             isSeenHash: () => false,
             isClaimed: () => false,
+            confirmListingZeros: true,
+            // The canonical policy downloads streamed (globalSettings.torrentStreamedDownload).
+            packSizeBySelectedFiles: STRICT_AUTOGRAB_GLOBAL_SETTINGS.torrentStreamedDownload === true,
             scrapeSeeders: (hashes, { source } = {}) => fetchSeederScrape(hashes, { source })
           },
           debug: true
@@ -4269,13 +4283,16 @@ async function strictOperationalFinality (selected, inspection, progressDir = nu
   // measured dead swarm.
   let seeders = selected.seeders == null ? null : Number(selected.seeders)
   let trackerMeasured = false
-  if (seeders == null && inspection?.seederScrape) {
+  // A listing zero the picker re-measured live (`confirmListingZeros`) carries the tracker
+  // receipt that put it back; only a count above zero from it replaces the listing's zero.
+  if ((seeders == null || seeders === 0) && inspection?.seederScrape) {
     const receipt = inspection.seederScrape
-    const torrentPayload = receipt.version === OPENTRACKR_SCRAPE_VERSION && progressDir && inspection.torrentEvidencePath
+    const torrentPayload = torrentBoundReceipt(receipt) && progressDir && inspection.torrentEvidencePath
       ? fs.readFileSync(path.join(progressDir, inspection.torrentEvidencePath)) : null
     const measurement = await validateSeederScrapeReceipt(receipt, receipt.hashes, { torrentPayload })
-    if (measurement.ok && measurement.counts.has(String(selected.infoHash).toLowerCase())) {
-      seeders = measurement.counts.get(String(selected.infoHash).toLowerCase())
+    const hash = String(selected.infoHash).toLowerCase()
+    if (measurement.ok && measurement.counts.has(hash) && (seeders == null || measurement.counts.get(hash) > 0)) {
+      seeders = measurement.counts.get(hash)
       trackerMeasured = true
     }
   }
@@ -4293,6 +4310,7 @@ async function strictOperationalFinality (selected, inspection, progressDir = nu
     if (inspection?.seederScrape?.version === OPENTRACKR_SCRAPE_VERSION) {
       return { verdict: 'unproven', reason: 'alternate_tracker_zero', seeders: null }
     }
+    // A v4 zero is a dead swarm (>= 2 of the torrent's own trackers answered 0), which the walk never delivers.
     return { verdict: 'contradicted', reason: 'cascade_selected_non_live_swarm', seeders }
   }
   return { verdict: trackerMeasured ? 'verified_tracker_seeders' : 'verified_measured_seeders',
@@ -4476,7 +4494,8 @@ async function prepareStrictDeliverySelection (cascade, transport, target, {
     // report requires.
     confirmExists: dry ? null : createNyaaExistenceChecker({ request: existenceRequest,
       binding: { strictTransportVersion: transport?.version, cascadeRunId: transport?.runId } }),
-    ledger: { isSeenHash: () => false, isClaimed: () => false,
+    ledger: { isSeenHash: () => false, isClaimed: () => false, confirmListingZeros: true,
+      packSizeBySelectedFiles: STRICT_AUTOGRAB_GLOBAL_SETTINGS.torrentStreamedDownload === true,
       scrapeSeeders: (hashes, { source } = {}) => fetchSeederScrape(hashes, {
         source, fetchImpl: strictAutoGrabTransport.fetchPostCascadeVerification }) },
     inspectCandidate: async (item, result) => {
@@ -4492,15 +4511,21 @@ async function prepareStrictDeliverySelection (cascade, transport, target, {
         postCascadeTransport: { cascadeRunId: transport.runId, cascadeTargetId: target.anilistId }
       })
       let alternateReceipt = null
+      // The walk reads the raw torrent itself (a private torrent with no public tracker is
+      // refused), so it rides along with every inspection that saved one.
       let preparedPayload = null
-      if (!dry && progressDir && inspection.verification?.verdict === 'verified' && hydrated.seeders == null &&
-          inspection.torrentEvidencePath) {
+      if (!dry && progressDir && inspection.manifest && inspection.torrentEvidencePath) {
+        try {
+          preparedPayload = new Uint8Array(fs.readFileSync(path.join(progressDir, inspection.torrentEvidencePath)))
+        } catch { preparedPayload = null }
+      }
+      if (preparedPayload && inspection.verification?.verdict === 'verified' && hydrated.seeders == null &&
+          !privateTrackerOnly(preparedPayload)) {
         const prior = await seederAvailability(hydrated, hydrated.seederScrape)
         if (['unmeasured', 'measurement_missing', 'scrape_failed'].includes(prior.status)) {
           try {
-            preparedPayload = fs.readFileSync(path.join(progressDir, inspection.torrentEvidencePath))
-            alternateReceipt = await fetchAnnouncedOpentrackrScrape(preparedPayload, item.infoHash)
-          } catch { preparedPayload = null }
+            alternateReceipt = await fetchAnnounceScrape(preparedPayload, item.infoHash, { clientTrackers: DEFAULT_CLIENT_SCRAPE_TRACKERS })
+          } catch { alternateReceipt = null }
         }
       }
       return { ...inspection, ...(preparedPayload ? { preparedPayload } : {}),
@@ -4596,8 +4621,8 @@ async function verifiedSelectionHarnessSelftest () {
   assert.equal(exhausted.ok, false)
   assert.equal(exhausted.deliverySelection.finalAttemptIndex, null)
   assert.equal(exhausted.selected.infoHash, items[1].infoHash)
-  assert.equal(STRICT_AUTOGRAB_PROFILE_VERSION, 'all_content_verified_selection_v11')
-  assert.equal(prepared.deliverySelection.version, 'verified-selection-v9')
+  assert.equal(STRICT_AUTOGRAB_PROFILE_VERSION, 'all_content_verified_selection_v13')
+  assert.equal(prepared.deliverySelection.version, 'verified-selection-v11')
   // Deletion safety in the harness: a 404 refuses that candidate and the walk moves on; a
   // failed request ends the walk unconfirmed, which the probe files as a retryable hole.
   const deleted = await prepareStrictDeliverySelection(cascade, transport, target, {
@@ -4735,7 +4760,7 @@ async function probeEntryStrictAutograb (entry, {
     selectedFileVerification,
     ...(deliverySelection ? { deliverySelection } : {})
   }
-  const discoveryPayload = selectedFileVerification?.seederScrape?.version === OPENTRACKR_SCRAPE_VERSION &&
+  const discoveryPayload = torrentBoundReceipt(selectedFileVerification?.seederScrape) &&
     progressDir && selectedFileVerification.torrentEvidencePath
     ? fs.readFileSync(path.join(progressDir, selectedFileVerification.torrentEvidencePath)) : null
   const discovery = await sourceDeliveryHealth(sourceHealth, productionSelection, { torrentPayload: discoveryPayload })
@@ -6710,7 +6735,7 @@ const BENCHMARK_COMMON_SOURCE_FILES = [
   'client/core/webtorrent.js',
   'client/lib/catalogReferenceFetch.js',
   'client/lib/seasonalInspection.js',
-  'client/lib/opentrackrScrape.js',
+  'client/lib/announceScrape.js',
   'client/lib/seasonalInspectionCache.js'
 ]
 

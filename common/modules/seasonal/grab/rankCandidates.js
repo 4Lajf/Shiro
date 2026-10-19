@@ -12,6 +12,13 @@ import { parseEpisodeField } from './episodeField.js'
 import { isFilmTarget, filmsCoveredFromTitle } from './variety.js'
 import { explicitEpisodeFromTitle } from '../../anime/episodeFromName.js'
 
+const EPISODE_LABEL = String.raw`(?:ep|eps|episodes?)\.?\s*`
+/** Where a bare closing range number may end: the title's end, a bracket or separator, a file extension, a release tag. */
+const RANGE_END = String.raw`(?=\s*(?:$|[\[\](){}&+,_|]|\.(?:mkv|mp4|avi|webm|m4v)\b|(?:bd|dvd|web|dual|uncut|complete|batch|end|fin)\b))`
+/** `Ep1 – Ep40`, `Episodes 01-12 [BD]`, `EP01~EP26`: see episodeSpanForSize. */
+const LABELLED_EPISODE_RANGE = new RegExp(String.raw`(?:^|[^\p{L}])${EPISODE_LABEL}(0*\d{1,3})\s*[-–—~〜～]\s*` +
+  String.raw`(?:${EPISODE_LABEL}(0*\d{1,3})(?!\d|\.\d|\s*[pi]\b|[pPxX×])|(0*\d{1,3})(?!\d|\.\d)${RANGE_END})`, 'iu')
+
 /**
  * Episodes a release covers, for judging size per episode.
  *
@@ -64,6 +71,20 @@ function episodeSpanForSize (parsed, item, target) {
       // Zero may be a prologue/bonus. Count only the positive episodes the range
       // guarantees, rather than treating a valid 00-25 pack as one giant file.
       return hi > lo ? hi - Math.max(1, lo) + 1 : 1
+    }
+    // A range the title itself labels as episodes: `Season 1 Ep1 – Ep40`, `Episodes 01-12`,
+    // `EP01~EP26`. Anitomy keeps only the opener when the dash is an en dash, and the pack was
+    // banded as one 5 GiB episode. The label rules out years and pixel sizes. A closing number
+    // with its own label (`– Ep40`) is an episode; a bare one must end at a metadata or title
+    // boundary, as in the unlabelled range above, because a single episode's numeric subtitle
+    // reads the same (`Episode 7 - 100 Years Later`, `Ep 06 - 12 Angry Men`, `EP 03 - 4K
+    // Remaster`, `Ep 1 - 2nd Season`) and would band one 1.4 GB file as dozens of episodes.
+    // A resolution (`Ep 05 - 720p`) is never an episode.
+    const labelled = String(item?.title || '').match(LABELLED_EPISODE_RANGE)
+    if (labelled) {
+      const lo = Number(labelled[1])
+      const hi = Number(labelled[2] ?? labelled[3])
+      if (hi > lo) return hi - Math.max(1, lo) + 1
     }
   }
   // Anitomy reads series/season ordinals in real batch titles as episode numbers:
@@ -329,7 +350,7 @@ export function seederTier (seeders) {
  * Full list / AutoGrab / "Best Release" comparison (seed health included in totalScore).
  * @param {CandidateLike} a
  * @param {CandidateLike} b
- * @param {{ trustedFirst?: boolean, sortEngine?: import('../types.js').SortEngineSettings | null, settings?: import('../types.js').SeasonalSettings | null, target?: any, lastPlayedGroup?: string, preferredGroup?: string, preferredSizeBand?: string, oversizeSmallestFirst?: boolean }} [opts]
+ * @param {{ trustedFirst?: boolean, sortEngine?: import('../types.js').SortEngineSettings | null, settings?: import('../types.js').SeasonalSettings | null, target?: any, lastPlayedGroup?: string, preferredGroup?: string, preferredSizeBand?: string, sizeBandUnits?: string, oversizeSmallestFirst?: boolean }} [opts]
  */
 export function compareReleaseCandidates (a, b, opts = {}) {
   const engine = opts.sortEngine || sortEngineFromSettings(opts.settings)
@@ -345,6 +366,7 @@ export function compareReleaseCandidates (a, b, opts = {}) {
     lastPlayedGroup: opts.lastPlayedGroup,
     preferredGroup: opts.preferredGroup,
     preferredSizeBand: opts.preferredSizeBand,
+    sizeBandUnits: opts.sizeBandUnits,
     oversizeSmallestFirst: opts.oversizeSmallestFirst
   })
 }

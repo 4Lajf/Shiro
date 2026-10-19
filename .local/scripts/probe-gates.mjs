@@ -26,6 +26,8 @@ export const GATE_METRIC = 'binary_pass_reachable_v1'
 const RETRYABLE_METADATA_FAILURE_STATUS = 'unproven_metadata_failure'
 
 const SKIP = new Set(['skipped', 'not_yet_released', 'cancelled', 'unsupported_format_music'])
+/** Profiles whose picker re-measures an all-zero pool (`confirmListingZeros`) and whose walk takes seeder-scrape-v4 receipts. */
+const LISTING_ZERO_PROFILES = new Set(['all_content_verified_selection_v12', 'all_content_verified_selection_v13'])
 
 function fileVerdict (probe) {
   const block = probe?.productionSelection?.selectedFileVerification
@@ -239,11 +241,14 @@ function classifyProbeGatesRaw (probe) {
     // Live counts are provisional. The independent report re-decodes and binds the raw
     // receipt; this gate requires the harness's validated measurement and its evidence.
     const receipt = pickBlock?.selectedFileVerification?.seederScrape
-    const trackerFinality = ['all_content_verified_selection_v4', 'all_content_verified_selection_v5', 'all_content_verified_selection_v6', 'all_content_verified_selection_v7', 'all_content_verified_selection_v8', 'all_content_verified_selection_v9', 'all_content_verified_selection_v10', 'all_content_verified_selection_v11'].includes(pickBlock?.policy) && seeders == null &&
+    const trackerFinality = ['all_content_verified_selection_v4', 'all_content_verified_selection_v5', 'all_content_verified_selection_v6', 'all_content_verified_selection_v7', 'all_content_verified_selection_v8', 'all_content_verified_selection_v9', 'all_content_verified_selection_v10', 'all_content_verified_selection_v11', 'all_content_verified_selection_v12', 'all_content_verified_selection_v13'].includes(pickBlock?.policy) &&
+      // v12 and later: a listing zero the picker re-measured live, or a seeder-scrape-v4 receipt over the torrent's trackers.
+      (seeders == null || (seeders === 0 && LISTING_ZERO_PROFILES.has(pickBlock?.policy))) &&
       finality?.verdict === 'verified_tracker_seeders' && finality?.reason === 'tracker_measured_live_seeders' &&
       Number.isSafeInteger(finality.seeders) && finality.seeders > 0 &&
       (receipt?.version === 'seeder-scrape-v1' ||
-        (pickBlock?.selected?.host === 'sukebei' && receipt?.version === 'seeder-scrape-v2')) &&
+        (pickBlock?.selected?.host === 'sukebei' && receipt?.version === 'seeder-scrape-v2') ||
+        (seeders == null && LISTING_ZERO_PROFILES.has(pickBlock?.policy) && receipt?.version === 'seeder-scrape-v4')) &&
       Array.isArray(receipt.hashes) && receipt.hashes.includes(String(pickBlock.selected.infoHash || '').toLowerCase())
     const measuredFinality = sourceFinality || trackerFinality
     outcome = measuredFinality ? 'certified' : 'unproven'

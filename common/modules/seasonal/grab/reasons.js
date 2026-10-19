@@ -2,6 +2,7 @@
  * Human-readable AutoGrab skip / failure reasons + fix steps.
  * Codes stay machine-stable; UI should always go through these helpers.
  */
+import { privatelyAvailableText } from './privateAvailability.js'
 
 /**
  * @typedef {Object} ReasonInfo
@@ -186,6 +187,17 @@ const REASONS = {
       'A release that fits fails only when its swarm is measured dead, its files are not this exact episode, or it is unsafe; a larger one also fails when its details could not be fetched. A larger release stands in only when it is the same kind of match: an oversized raw or non-English release is not taken while English releases exist, and a Usenet download cannot skip unwanted files.',
       'Open the search modal — every release is listed with its size and seeders, and you can start one yourself.',
       'Raise Settings → Seasonal → Download size if this show simply has no smaller encode that works.'
+    ]
+  },
+  // The walk's only acceptable releases are private-tracker torrents (privateTrackerOnlyOutcome
+  // in verifiedSelection.js). Never downloaded; the grab keeps `privatelyAvailable` (hosts only)
+  // and the hover names the tracker.
+  private_tracker_only: {
+    label: 'Only on a private tracker',
+    summary: 'The only release of this episode is a private-tracker torrent, which needs an account on that tracker, so AutoGrab does not download it.',
+    steps: [
+      'AutoGrab keeps checking; a public release is taken as soon as one appears.',
+      'If you are a member of that tracker, you can download it there yourself.'
     ]
   },
   // Verified delivery stopped because nyaa could not confirm the chosen torrent still exists
@@ -449,7 +461,8 @@ export function eventReasonInfo (ev) {
   const code = ev.reason || (ev.status === 'failed' ? 'enqueue_failed' : 'unknown')
   const base = reasonInfo(code)
   const cause = ev.detail?.cause ? enqueueCauseInfo(ev.detail.cause) : null
-  const detailMessage = ev.detail?.message || ''
+  // A private-tracker-only refusal names the tracker host(s) it kept: "Only available on a private tracker (bakabt.me)."
+  const detailMessage = ev.detail?.message || (code === 'private_tracker_only' ? privatelyAvailableText(ev.privatelyAvailable) : '')
   return {
     ...base,
     label: cause && code === 'enqueue_failed' ? cause.label : base.label,

@@ -5,7 +5,7 @@ import bencode from 'bencode'
 import parseTorrent from 'parse-torrent'
 import { fetchSeederScrape, replaySeederScrapeReceipt, seederAvailability, validateSeederScrapeReceipt,
   OPENTRACKR_UDP_ENDPOINT, OPENTRACKR_SCRAPE_BUDGET_MS, OPENTRACKR_SCRAPE_VERSION } from '../common/modules/seasonal/grab/seederScrape.js'
-import { fetchAnnouncedOpentrackrScrape } from '../client/lib/opentrackrScrape.js'
+import { fetchAnnounceScrape } from '../client/lib/announceScrape.js'
 import { hydrateSeeders } from '../common/modules/seasonal/grab/hydrateSeeders.js'
 import { pickAcceptableRelease } from '../common/modules/seasonal/grab/pick.js'
 import { selectVerifiedRelease } from '../common/modules/seasonal/grab/verifiedSelection.js'
@@ -62,8 +62,9 @@ const unrelatedTorrent = bencode.encode({ announce: OPENTRACKR_UDP_ENDPOINT,
   info: { ...torrentInfo, name: 'Wrong Work' } })
 assert.equal((await validateSeederScrapeReceipt(udpLive, [torrentHash], { torrentPayload: unrelatedTorrent })).ok, false)
 const unannouncedTorrent = bencode.encode({ announce: 'udp://evil.invalid:1337/announce', info: torrentInfo })
-assert.equal(await fetchAnnouncedOpentrackrScrape(unannouncedTorrent, torrentHash), null,
-  'Unannounced torrent cannot trigger outbound UDP')
+assert.equal(await fetchAnnounceScrape(unannouncedTorrent, torrentHash, { clientTrackers: [],
+  httpImpl: () => { throw new Error('no request expected') }, udpImpl: () => { throw new Error('no request expected') } }), null,
+  'A torrent announcing no allowlisted tracker, on a client with none, triggers no outbound scrape')
 const body = rows => Buffer.concat([Buffer.from('d5:filesd'), ...rows.flatMap(([hash, count]) => [
   Buffer.from('20:'), Buffer.from(hash, 'hex'), Buffer.from(count == null ? 'de' : `d8:completei${count}ee`)
 ]), Buffer.from('ee')])
