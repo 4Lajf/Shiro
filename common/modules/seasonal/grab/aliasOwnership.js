@@ -1086,7 +1086,7 @@ export function ownerOffAirAt (owner, published) {
  *   installment of it (`later`, or a direct sequel) whose run was over when the line was published is not named by it.
  * - `run` (the numbers the line's own group states under the name): an owner shorter than one of them is not named by it.
  *
- * @param {{ episode?: number | null, lastEpisode?: number | null, numberless?: boolean, years?: number[], marks?: number, formatted?: boolean, formatMarked?: boolean, tvMarked?: boolean, movieMarked?: boolean, installmentIndex?: boolean, headPresumed?: boolean, publishedAt?: number | null, weekly?: string | null, literal?: boolean, native?: string | null, symbol?: string | null, firstStated?: boolean, headNamed?: boolean, ownSpelled?: boolean, run?: number[] }} line
+ * @param {{ episode?: number | null, lastEpisode?: number | null, numberless?: boolean, years?: number[], marks?: number, formatted?: boolean, formatMarked?: boolean, tvMarked?: boolean, movieMarked?: boolean, installmentIndex?: boolean, headPresumed?: boolean, publishedAt?: number | null, weekly?: string | null, literal?: boolean, native?: string | null, symbol?: string | null, firstStated?: boolean, headNamed?: boolean, ownSpelled?: boolean, unmarked?: boolean, run?: number[] }} line
  * @returns {number[]} owner ids
  */
 export function competingOwners (target, key, { episode = null, lastEpisode = null, numberless = false, years = [], marks = 0, formatted = false, formatMarked = false, tvMarked = false, movieMarked = false, installmentIndex = false, headPresumed = false, publishedAt = null, weekly = null, literal = false, native = null, symbol = null, firstStated = false, headNamed = false, ownSpelled = false, unmarked = false, run = [] } = {}) {
@@ -1191,12 +1191,13 @@ export function competingOwners (target, key, { episode = null, lastEpisode = nu
     if (n && n > 1 && episode == null && numberless) continue
     if (statesOwnYear && owner.year && owner.year !== ownYear) continue
     const named = owner.spellings.filter((s) => formatted || !(s.endsWith('f') || (s.endsWith('q') && !numberless)))
-    const runs = named.map((s) => parseInt(s, 10)).filter((run) => run > 0)
-    if (!named.length || (marks > 0 && runs.length && !runs.includes(marks))) continue
-    // A line spelling the target's own primary title as written, closing in no marks (`Blue Reflection Ray - 13` for `BLUE REFLECTION RAY`),
-    // names no related side work whose every spelling of the name closes in marks (`Blue Reflection Ray!`, spin-off shorts); a
-    // prequel, sequel or parent keeps its claim (a group drops an installment's marks).
-    if (unmarked && ownSpelled && runs.length === named.length && owner.relationType && !['PREQUEL', 'SEQUEL', 'PARENT'].includes(owner.relationType)) continue
+    // The line's installment marks (`marks`, 0 for none) are a run the owner is spelled with. One never spelled with marks still
+    // competes for a marked line (its run is unknown, not different); a line spelling the target's own primary title as written,
+    // closing in no marks (`unmarked`: `Blue Reflection Ray - 13`), names no related side work whose every spelling closes in marks
+    // (`Blue Reflection Ray!`, spin-off shorts), while a prequel, sequel or parent keeps its claim (a group drops an installment's marks).
+    const runs = named.map((s) => parseInt(s, 10) || 0)
+    if (!named.length || (!runs.includes(marks) && (marks > 0 ? runs.some((run) => run > 0)
+      : unmarked && ownSpelled && owner.relationType && !['PREQUEL', 'SEQUEL', 'PARENT'].includes(owner.relationType)))) continue
     if (symbol && !named.some((s) => s.includes(`~${symbol}`))) continue
     if (formatMarked && owner.format && owner.format !== target?.format) continue
     if (tvMarked && owner.format && !['TV', 'TV_SHORT'].includes(String(owner.format).toUpperCase())) continue
