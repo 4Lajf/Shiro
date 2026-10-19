@@ -243,9 +243,11 @@ export function privatelyAvailableRecord ({ item, pick = null, inspection, targe
   const files = Array.isArray(inspection?.manifest?.files) ? inspection.manifest.files : null
   const manifestBytes = files?.length && files.every((/** @type {any} */ file) => Number.isSafeInteger(Number(file?.length)) && Number(file.length) >= 0)
     ? files.reduce((/** @type {number} */ sum, /** @type {any} */ file) => sum + Number(file.length), 0) : null
-  const verified = classifyDeliveryInspection(inspection) === 'accepted' && Number.isFinite(Number(target?.nextEpisode))
-  const matched = Number(pick?.winner?.matchedEpisode)
-  return sanitizePrivatelyAvailable({
+  // Number(null) is 0: a missing episode must stay missing, never read as episode 0.
+  const episodeOf = (/** @type {unknown} */ value) => value == null || value === '' ? NaN : Number(value)
+  const verified = classifyDeliveryInspection(inspection) === 'accepted' && Number.isFinite(episodeOf(target?.nextEpisode))
+  const matched = episodeOf(pick?.winner?.matchedEpisode)
+  const record = {
     name: item?.title || inspection?.manifest?.name || null,
     infoHash: candidateHash(item) || inspection?.manifest?.infoHash,
     totalBytes: manifestBytes ?? torrentAnnounceFacts(payload)?.totalBytes ?? null,
@@ -254,9 +256,15 @@ export function privatelyAvailableRecord ({ item, pick = null, inspection, targe
     selectedFiles: verified ? inspection.deliverySelectedFileIndexes.map((/** @type {number} */ index) => files?.[index]?.path || files?.[index]?.name) : [],
     trackerHosts: privateTrackerHosts(payload),
     source: item?.host || item?.source || null,
-    listing: item?.guid || item?.link || null,
     seenAt
-  })
+  }
+  // The listing page: an Anime Tosho row's guid is its numeric id and its link a magnet or a
+  // .torrent, so its page is `toshoUrl`. The first candidate the sanitizer accepts is kept.
+  for (const listing of [item?.guid, item?.toshoUrl, item?.nyaaUrl, item?.link]) {
+    const clean = sanitizePrivatelyAvailable({ ...record, listing })
+    if (!clean || clean.listing) return clean
+  }
+  return sanitizePrivatelyAvailable({ ...record, listing: null })
 }
 
 /** Attempt outcomes that leave no acceptable public release behind them (see privateTrackerOnlyOutcome). */

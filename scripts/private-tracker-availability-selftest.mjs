@@ -105,6 +105,16 @@ let walkRecord
     [[1], 'listing', []])
 }
 {
+  // An Anime Tosho row as animetoshoParse.js builds it: guid is the numeric id, link the magnet naming the
+  // passkey tracker, the page is toshoUrl. The record keeps that page, never the magnet.
+  const toshoRow = { title: privateRow.title, infoHash: privateHash, seeders: null, host: 'animetosho', guid: '612345',
+    toshoUrl: 'https://animetosho.org/view/baka-boundary-show-01.n612345', link: privateRow.link }
+  const record = privatelyAvailableRecord({ item: toshoRow, pick: { winner: { matchedEpisode: null } }, inspection: verified(privatePayload, 'x.mkv'), target: { nextEpisode: null } })
+  assert.equal(record.listing, 'https://animetosho.org/view/baka-boundary-show-01.n612345')
+  assert.deepEqual([record.episodes, record.episodeEvidence], [[], 'unknown'], 'a missing episode is not episode 0')
+  assert.equal(leaks(record), false)
+}
+{
   // A private torrent that also announces a public tracker can be downloaded: it is NOT private-only.
   assert.equal(privateTrackerOnly(mixedPayload), false)
   const walk = await selectVerifiedRelease({ items: [mixedRow], target, picker: async pool => pick(pool[0]),
