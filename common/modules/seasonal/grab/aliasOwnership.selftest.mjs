@@ -987,10 +987,13 @@ const line = (title, target = tv) => verifyBenchmarkCandidate({ title, infoHash:
     { infoHash: hash, name, files: [{ path: `${name}/${file}`, length: 400e6 }] }, { selectedFileIndexes: [0] })
   assert.equal(pack('[Grp] Example Saga OVA [BD 1080p]', '[Grp] Example Saga - 01 [BD 1080p].mkv').verdict, 'verified')
   assert.notEqual(pack('[Grp] Example Saga + OVA [BD 1080p]', '[Grp] Example Saga - 01 [BD 1080p].mkv').verdict, 'verified')
-  // An unrelated homonym: the 2000 OVA `Example Saga` beside a series of the same name nobody listed.
+  // An unrelated homonym: the 2000 OVA `Example Saga` beside a series of the same name nobody listed, which the shipped
+  // shared-name index still gives (round 28: with no work answering to the name, the OVA's bare name is its own).
   const homonym = { ...tv, anilistId: 152, format: 'OVA', seasonHint: null, nextEpisode: 3, episodes: 7, latestAired: 7, year: 2000,
-    rawSearchTitles: ['Example Saga'], titles: ['Example Saga'], relatedTitles: [] }
-  assert.ok(line('[Grp] Example Saga - 03 [720p].mkv', homonym).uncertainties.includes('unproven_extra_identity'))
+    rawSearchTitles: ['Example Saga'], titles: ['Example Saga'], relatedTitles: [],
+    aliasOwners: [{ key: 'examplesaga|1|1', id: 153, episodes: 26, year: 2004, format: 'TV', spellings: ['0'] }] }
+  assert.notEqual(line('[Grp] Example Saga - 03 [720p].mkv', homonym).verdict, 'verified')
+  assert.equal(line('[Grp] Example Saga - 03 [720p].mkv', { ...homonym, aliasOwners: [] }).verdict, 'verified', 'no work answers to the name')
   assert.equal(line('[Grp] Example Saga OVA - 03 [720p].mkv', homonym).verdict, 'verified')
   // `Show Specials 2` is the second set of specials, not the series' second season.
   const specials2 = { ...tv, anilistId: 153, format: 'SPECIAL', seasonHint: 2, nextEpisode: 1, episodes: 2, latestAired: 2, year: 2024,

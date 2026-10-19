@@ -939,7 +939,7 @@ export function targetCalendarFacts (media, mappings, episode, chain = null) {
     mappedSeason: Number(row?.seasonNumber) > 0 ? Number(row.seasonNumber) : null,
     sceneNumbering: sceneNumberingFromMappings(mappings, episode),
     episodeTitles: episodeTitleKeys(mappings, episode),
-    weeklyRelease: weeklyReleaseFacts(mappings, episode, chain)
+    weeklyRelease: weeklyReleaseFacts(mappings, episode, chain, media?.episodes)
   }
 }
 
@@ -953,9 +953,10 @@ export function targetCalendarFacts (media, mappings, episode, chain = null) {
  * @param {any} mappings
  * @param {number} k
  * @param {number | null} [chain] AniList's chain count before the entry (`chainEpisodesOf`)
- * @returns {{ numbers: number[], until: string, later?: number[], earlier?: number[], counted?: Array<{ number: number, until: string }> } | null}
+ * @param {number | null} [episodes] AniList's episode count of the entry
+ * @returns {{ numbers: number[], until: string, later?: number[], earlier?: number[], counted?: Array<{ number: number, until: string, overAbsolute?: boolean }> } | null}
  */
-export function weeklyReleaseFacts (mappings, k, chain = null) {
+export function weeklyReleaseFacts (mappings, k, chain = null, episodes = null) {
   const rows = mappings?.episodes || {}
   const regular = Object.keys(rows).filter((key) => /^\d+$/.test(key)).map((key) => ({ key: Number(key), row: rows[key] }))
   const own = regular.find((r) => r.key === Number(k))
@@ -983,17 +984,25 @@ export function weeklyReleaseFacts (mappings, k, chain = null) {
   // the second part's key 5 after 11, ani.zip's absolute of key 6). Where the two counts name two keys, the chain count is the
   // groups' (`Bungou Stray Dogs - 14`: the second season's key 2 by the chain count, key 3 by ani.zip's absolute; `Yuukoku no
   // Moriarty - 13`: key 2, ani.zip's absolute of key 1). No number an earlier key counts to. The last key's count no other key
-  // carries is open (`until` null): no later key can be meant, only a later part (`countedKeyNumber`).
-  const chained = (r) => Number(chain) > 0 ? Number(chain) + r.key : null
+  // carries is open (`until` null): no later key can be meant, only a later part (`countedKeyNumber`). Nor a number within the
+  // entry's own count past ani.zip's last key (`Ookami to Koushinryou - 13`, ani.zip mapping 12 of AniList's 13): that is the
+  // entry's own unmapped episode. The chain count an earlier key holds by ani.zip's absolute alone (`Boku no Kokoro no Yabai Yatsu -
+  // 17`, the second season's key 5 after 12, ani.zip's absolute of key 4 counting a special) is the key's within a day of its airing
+  // (`overAbsolute`: where the line's group counts by the chain, `countedKeyNumber`), a week from the earlier key's.
+  const count = Number(episodes) > 0 ? Number(episodes) : null
+  const chained = (r) => countsOn({ chainEpisodes: chain, episodes }) ? Number(chain) + r.key : null
   const counters = (n, raw = true) => regular.filter((r) => r.key !== own.key && [r.key, ...counts(r.row), raw ? absoluteNumberOf(r.row) : null, chained(r)].includes(n))
   const byChain = chained(own)
   const absolute = absoluteNumberOf(own.row)
+  const absoluteOnly = (r, n) => n === byChain && r.key !== n && Number(r.row?.episodeNumber) !== n && chained(r) !== n
   // TVDB's count is read within the week only (`later`): a stream ahead of TVDB's dates posts the next key under it.
   const counted = [...new Set([absolute !== byChain && !regular.some((r) => chained(r) === absolute) ? absolute : null, byChain])]
-    .filter((n) => n > 0 && n !== own.key && counters(n, n !== byChain).every((r) => r.key > own.key))
-    .map((n) => ({ number: n, until: aired + Math.min(...counters(n, n !== byChain).map((r) => (Date.parse(episodeRowAirDate(r.row) || '') - aired) / 2).filter(Number.isFinite),
-      counters(n, n !== byChain).length || !next ? Infinity : 7 * DAY_MS) }))
-    .filter(({ until }) => until > aired).map(({ number, until }) => ({ number, until: Number.isFinite(until) ? new Date(until).toISOString() : null }))
+    .filter((n) => n > 0 && n !== own.key && !(n <= count && n > Math.max(...regular.map((r) => r.key))) &&
+      counters(n, n !== byChain).every((r) => r.key > own.key || absoluteOnly(r, n)))
+    .map((n) => ({ number: n, overAbsolute: counters(n, false).some((r) => r.key < own.key), until: aired + Math.min(...counters(n, n !== byChain)
+      .map((r) => r.key < own.key ? DAY_MS : (Date.parse(episodeRowAirDate(r.row) || '') - aired) / 2).filter(Number.isFinite), counters(n, n !== byChain).length || !next ? Infinity : 7 * DAY_MS) }))
+    .filter(({ until }) => until > aired).map(({ number, until, overAbsolute }) => ({ number, until: Number.isFinite(until) ? new Date(until).toISOString() : null,
+      ...(overAbsolute ? { overAbsolute } : {}) }))
   return { numbers, until: new Date(Math.min(aired + 7 * DAY_MS, Number.isFinite(following) ? following : Infinity)).toISOString(), ...(later.length ? { later } : {}),
     ...(earlier ? { earlier: [own.key] } : {}), ...(counted.length ? { counted } : {}) }
 }
@@ -1196,17 +1205,26 @@ export function targetEpisodeFacts (media, mappings, episode, opts = {}) {
   const absoluteEpisodePrior = episode > 1
     ? ownEpisodeRenumbering(absoluteFromMappings(mappings, episode - 1), episode - 1, media)
     : null
-  return { seasonHint, absoluteEpisode, mappedEpisode, absoluteEpisodePrior, chainEpisodes: chainEpisodesOf(opts), ...targetCalendarFacts(media, mappings, episode, chainEpisodesOf(opts)) }
+  const chainEpisodes = chainEpisodesOf(opts)
+  return { seasonHint, absoluteEpisode, mappedEpisode, absoluteEpisodePrior, chainEpisodes, ...targetCalendarFacts(media, mappings, episode, chainEpisodes) }
 }
 
 /**
  * AniList's serial chain count before an entry (`priorPartOffset`), where the walk reached the chain's start: the count a
- * number running on through the franchise names a key by (`Show - 26`, the second season's key 2 after 24). Null otherwise.
+ * number running on through the franchise names a key by (`Show - 26`, the second season's key 2 after 24); for a film, the
+ * films before it (`ownFilmCounts`). Null otherwise. A one-episode work counts on to nothing (`countsOn`).
  * @param {{ priorPartEpisodes?: number | null, priorChainComplete?: boolean }} offset
  * @returns {number | null}
  */
 export const chainEpisodesOf = ({ priorPartEpisodes = null, priorChainComplete = false } = {}) =>
   priorChainComplete && Number(priorPartEpisodes) > 0 ? Number(priorPartEpisodes) : null
+
+/**
+ * AniList's chain count numbered on to the target's keys (`chainEpisodes`), or null: a one-episode work counts on to nothing, its
+ * line states no counted number (`<film> - 02` after a one-episode prequel names another part).
+ * @param {{ chainEpisodes?: number | null, episodes?: number | null }} target
+ */
+export const countsOn = (target) => Number(target?.chainEpisodes) > 0 && Number(target?.episodes) !== 1 ? Number(target.chainEpisodes) : null
 
 /**
  * Whether a number the target's key carries by another count (ani.zip's absolute) reads, counted on through AniList's

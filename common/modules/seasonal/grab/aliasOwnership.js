@@ -878,7 +878,9 @@ export function weeklyAiringDoubt (target, { lines, episode, season, stating = l
   if (late && episode === key) return 'key'
   // A count only later keys carry too (`weekly.later`), or the key's own number only keys aired a month before count to
   // (`weekly.earlier`), is the key's within its week, never once late.
-  const laterShared = !late && [...(weekly.later || []), ...(weekly.earlier || [])].includes(episode)
+  // AniList's chain count of the key out while nearer it than a key so numbered (`countedKeyNumber`) is the key's within its week too.
+  const laterShared = !late && ([...(weekly.later || []), ...(weekly.earlier || [])].includes(episode) ||
+    (episode === Number(target?.chainEpisodes) + key && countedKeyNumber(target, episode, published, run)))
   if (target?.sceneNumbering?.sameNumberKey != null || (!(weekly.numbers || []).includes(episode) && !laterShared)) return 'number_shared'
   const related = target?.relatedTitles || []
   const prequels = related.filter((relation) => relation?.relationType === 'PREQUEL' && serialFormat(relation))
@@ -969,15 +971,20 @@ const DISC_SOURCE = /(?:^|[^a-z0-9])(?:BD|BDs|Blu-?ray|BD-?Rip|BRRip|BDMV|BD-?Re
 /**
  * Whether a release's number is another count of the key (`weeklyRelease.counted`: ani.zip's absolute counting the specials,
  * AniList's chain count), out from the key's air date while nearer it than a key numbered so (the last key's open count: until a
- * serial sequel premiered): no other key is meant.
+ * serial sequel premiered): no other key is meant. A chain count an earlier key holds by ani.zip's absolute (`overAbsolute`) only
+ * where the line's group runs its numbers to the chain's last count and no further (`run`: `Show - 25` closing a 13-key second
+ * season after 12; a run to 26 counts by the absolute).
  * @param {any} target
  * @param {number} number
  * @param {number | null} published
+ * @param {number[]} [run] the numbers the line's group states under the line's name
  */
-export function countedKeyNumber (target, number, published) {
+export function countedKeyNumber (target, number, published, run = []) {
   const aired = Date.parse(String(target?.episodeAirDate || ''))
+  const last = Number(target?.chainEpisodes) + Number(target?.episodes)
+  const chainRun = last > 0 && run.includes(last) && !run.some((n) => n > last)
   return published != null && Number.isFinite(aired) && published >= aired - DAY_MS &&
-    (target?.weeklyRelease?.counted || []).some((count) => Number(count.number) === Number(number) && (count.until == null
+    (target?.weeklyRelease?.counted || []).some((count) => Number(count.number) === Number(number) && (!count.overAbsolute || chainRun) && (count.until == null
       ? !(target?.relatedTitles || []).some((relation) => relation?.relationType === 'SEQUEL' && serialFormat(relation) && !premieredAfter(relation, published))
       : published < Date.parse(count.until)))
 }

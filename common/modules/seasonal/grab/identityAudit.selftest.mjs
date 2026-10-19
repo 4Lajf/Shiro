@@ -75,21 +75,27 @@
 // strict-title-v89 / strict-file-v95 / audit-target-v47 (review round 27, fix pass 2: own titles in another romanization or under a
 // related work's other name, a key's other counts dated until a key numbered so aired),
 // strict-title-v90 / strict-file-v96 / audit-target-v48 (review round 27, fix pass 3: consolidation; one count reading for the key,
-// the last key's count open until a later part premiered; the target's later installments read from its sequel chain);
-// see aliasOwnership.selftest.mjs). Each accepting rule is paired with the negative
+// the last key's count open until a later part premiered; the target's later installments read from its sequel chain),
+// strict-title-v91 / strict-file-v97 / audit-target-v49 (review round 28, fix pass 1: respellings romanize and never spell another
+// work's name; one-episode works count on to nothing; own unmapped episodes; a film's specials-list number),
+// strict-title-v92 / strict-file-v98 (review round 28, fix pass 2: extras' own names, ONA series under parents of another name,
+// unrelated heads, film bundles, packs left to the manifest, native pack files, prequel season heads, synonyms in their era),
+// strict-title-v93 / strict-file-v100 / audit-target-v50 (review round 28, fix pass 3: short file names of a proven one-video
+// torrent; the chain count beside an absolute one ahead within a day of airing; packages named as a related work or closed by
+// its count); see aliasOwnership.selftest.mjs). Each accepting rule is paired with the negative
 // it must keep refusing.
 //   node --import ./scripts/shiru-node-hooks.mjs --experimental-default-type=module common/modules/seasonal/grab/identityAudit.selftest.mjs
 import assert from 'node:assert/strict'
-import { benchmarkRelatedTitleSnapshot, catalogOwnSeason, groupListing, ownSpelling, verifyBenchmarkCandidate, verifyBenchmarkTorrentManifest, BENCHMARK_VERIFIER_VERSION, BENCHMARK_FILE_VERIFIER_VERSION, BENCHMARK_TARGET_BUILDER_VERSION } from './benchmarkVerifier.js'
+import { benchmarkRelatedTitleSnapshot, catalogOwnSeason, groupListing, ownSpelling, seasonalTargetIsExtra, verifyBenchmarkCandidate, verifyBenchmarkTorrentManifest, BENCHMARK_VERIFIER_VERSION, BENCHMARK_FILE_VERIFIER_VERSION, BENCHMARK_TARGET_BUILDER_VERSION } from './benchmarkVerifier.js'
 import { seasonalManifestDeliverySelection } from './deliveryPlan.js'
-import { absoluteFromMappings, allowedSearchEpisodes, aniListKeyedMappings, chainReadsOtherKey, episodeRowAirDate, mappedEpisodeFromMappings, ownEpisodeRenumbering, ownMappedEpisode, resolveAbsoluteEpisodeForTarget, resolveSeasonHint, sceneNumberingFromMappings, targetCalendarFacts, weeklyReleaseFacts, zeroPrologueKey } from './episodeMapping.js'
+import { absoluteFromMappings, allowedSearchEpisodes, aniListKeyedMappings, chainReadsOtherKey, countsOn, episodeRowAirDate, mappedEpisodeFromMappings, ownEpisodeRenumbering, ownMappedEpisode, resolveAbsoluteEpisodeForTarget, resolveSeasonHint, sceneNumberingFromMappings, targetCalendarFacts, weeklyReleaseFacts, zeroPrologueKey } from './episodeMapping.js'
 import { competingOwners, countedKeyNumber, explicitTitleYears, openingKey, ownTitleSeasonOne, nameSeasonOneCountsOn, ownerOffAirAt, publishedWhileAiring, runEnd, sameYearOpening, sharedOpening, titleOpeningCuts, weeklyAiringDoubt, yearNamesOwnLine } from './aliasOwnership.js'
 import { extraSeriesEpisode, releaseEpisodeSpan, releaseMatchesTargetTitles, titlesLooselyMatch, unownedNamedArc } from './titleNormalize.js'
 import { broadcastOrderEpisode } from '../../anime/episodeFromName.js'
 
-assert.equal(BENCHMARK_VERIFIER_VERSION, 'strict-title-v90')
-assert.equal(BENCHMARK_FILE_VERIFIER_VERSION, 'strict-file-v96')
-assert.equal(BENCHMARK_TARGET_BUILDER_VERSION, 'audit-target-v48')
+assert.equal(BENCHMARK_VERIFIER_VERSION, 'strict-title-v93')
+assert.equal(BENCHMARK_FILE_VERIFIER_VERSION, 'strict-file-v100')
+assert.equal(BENCHMARK_TARGET_BUILDER_VERSION, 'audit-target-v50')
 
 const hash = '0123456789abcdef0123456789abcdef01234567'
 const tv = { anilistId: 1, rawSearchTitles: ['Example Saga'], titles: ['Example Saga'], format: 'TV',
@@ -1849,7 +1855,7 @@ assert.equal(resolveSeasonHint({ format: 'TV', episodes: 13, title: { romaji: 'E
 {
   const rows = Object.fromEntries(Array.from({ length: 12 }, (_, i) => [i + 1, { airDate: `2015-04-${String(4 + i).padStart(2, '0')}`, seasonNumber: 3, episodeNumber: i + 1, absoluteEpisodeNumber: 28 + i }]))
   const key = (k) => ({ ...tv, anilistId: 94, nextEpisode: k, episodes: 12, seasonHint: 3, mappedSeason: 3, mappedEpisode: k, absoluteEpisode: 27 + k, chainEpisodes: 24, year: 2015,
-    title: 'Example Saga BorN', rawSearchTitles: ['Example Saga BorN'], titles: ['Example Saga BorN'], weeklyRelease: weeklyReleaseFacts({ episodes: rows }, k),
+    title: 'Example Saga BorN', rawSearchTitles: ['Example Saga BorN'], titles: ['Example Saga BorN'], weeklyRelease: weeklyReleaseFacts({ episodes: rows }, k, 24, 12),
     relatedTitles: [{ id: 95, relationType: 'PREQUEL', format: 'TV', episodes: 12, year: 2013, titles: ['Example Saga New'] }] })
   const line = '[Grp] Example Saga BorN - 28 [720p].mkv'
   const run = (pool, k = 4) => verifyBenchmarkCandidate({ title: line, groupListing: groupListing(line, pool) }, key(k))
@@ -2266,7 +2272,10 @@ assert.equal(listing('[Grp] Example Saga - 03 Provisional Title [1080p]', tv).ve
     titles: ['Lantern Requiem: REBEL3199', 'Lantern Requiem: Rebel 3199'], episodes: 26, nextEpisode: 6, latestAired: 26, seasonHint: null, year: 2024,
     relatedTitles: [{ id: 315, relationType: 'PREQUEL', format: 'OVA', episodes: 8, year: 2021, premiered: 20211008, titles: ['Space Lantern 2205'] }] }
   assert.equal(listing('[Grp] Lantern Requiem - Rebel 3199 - 06 [1080p].mkv', ova).verdict, 'verified', 'no related title opens as the name of the extra')
-  assert.notEqual(listing('[Grp] Lantern Requiem - Rebel 3199 - 06 [1080p].mkv', { ...ova, relatedTitles: [] }).verdict, 'verified', 'no relation known')
+  // Round 28 fix pass 2: an extra filed with no series is named by its own name too, unless another work answers to it.
+  assert.equal(listing('[Grp] Lantern Requiem - Rebel 3199 - 06 [1080p].mkv', { ...ova, relatedTitles: [] }).verdict, 'verified', 'no relation known')
+  assert.notEqual(listing('[Grp] Lantern Requiem - Rebel 3199 - 06 [1080p].mkv', { ...ova, relatedTitles: [], aliasOwners: [{ key: 'lanternrequiemrebel3199|1|1',
+    id: 316, episodes: 26, year: 2023, format: 'TV', spellings: ['0'] }] }).verdict, 'verified', 'another work answers to the name')
 }
 // ---- review round 26, fix pass 3 (strict-title-v87) -------------------------------------------------------------------------
 // The unmarked-title reading needs the target's own catalog name: a bare synonym (`Negima` of `Mahou Sensei Negima!`) may as well be
@@ -2357,8 +2366,8 @@ assert.equal(listing('[Grp] Example Saga - 03 Provisional Title [1080p]', tv).ve
     'nearer key 7, out three days after')
   const chained = {}
   for (let k = 1; k <= 12; k++) chained[k] = { ...rows[k], absoluteEpisodeNumber: 13 + k }
-  assert.equal(weeklyReleaseFacts({ episodes: chained }, 3, 12).counted, undefined,
-    'the chain count 15 is key 2\'s absolute, and the absolute 16 key 4\'s chain count: the chain count is the groups\'')
+  assert.deepEqual(weeklyReleaseFacts({ episodes: chained }, 3, 12).counted, [{ number: 15, until: new Date(Date.parse(episodeRowAirDate(rows[3])) + 864e5).toISOString(), overAbsolute: true }],
+    'the chain count 15 is key 2\'s absolute, and the absolute 16 key 4\'s chain count: the chain count is the groups\', within a day of the airing')
   for (let k = 1; k <= 12; k++) chained[k] = { ...rows[k], episodeNumber: 11 + k, absoluteEpisodeNumber: k === 1 ? 13 : 13 + k }
   assert.deepEqual(weeklyReleaseFacts({ episodes: chained }, 2, 11).counted.map((count) => count.number), [13], 'key 2 by the chain count over key 1 by the absolute')
   assert.deepEqual(weeklyReleaseFacts({ episodes: rows }, 2, 24).counted, [{ number: 26, until: new Date(Date.parse(episodeRowAirDate(rows[2])) + 7 * 864e5).toISOString() }],
@@ -2385,4 +2394,118 @@ assert.equal(listing('[Grp] Example Saga - 03 Provisional Title [1080p]', tv).ve
   assert.deepEqual(competingOwners(owners, 'examplesaga|1|1', { publishedAt: Date.parse('2025-07-29T10:00:00.000Z') }), [], 'a part past the sequel, in the week of the key')
   assert.deepEqual(competingOwners(owners, 'examplesaga|1|1', { publishedAt: Date.parse('2027-03-01T10:00:00.000Z') }), [331], 'long after')
 }
-console.log('identity audit selftests passed: CRC32, own-count renumbering, single-file context, alias ownership, one-video extras, TVDB season contradiction, calendar, TVDB numbering offset, END mark, closing mark, format sibling, Greek letters, film and numbered heads, earliest air date, franchise format names, same-number readings for every key, advance streams, release window, installment counts, remake seasons, own-name heads, own qualifiers in brackets, continuous season numbers, stream lead, head-named packs, second stated numbers, sequel season numbers, release notes and tags, airing-week qualifiers, film catalog names, dated bonus slots, other episode titles, counted specials, half episodes, seasons after an extra, continuous numbers past a sibling, own-name numerals, extras series counts, lettered episodes, own-key numbers, episode 0 entries, pack folder residue, pack numbering conventions, grouping folders, bracket-closed counts, split keys, synonym heads, extra markers, folder and season residue, film counts, TVDB season-mapped packs, second file numbers, sibling folders, synonym years in packs, closing periods, counts after brackets, season-0 specials, own-year extras, one work-kind vocabulary, unsettled folders, constant tags, season counts, chain heads, split keys, OVA catalog titles, merged ani.zip numbers, prequel seasons in packs, counted and named folders, whole catalog titles, dropped-script seasons, extras vocabulary, extras in franchise packs, own counted aliases, tag numbers, bracket years, film counts, folder-repeated names, extra notes, run-on second numbers, segment numbering, package counts and listings, native qualifiers, own and own-line years, airing windows, numbers after a year bracket, shared ani.zip numbers, romanized spellings, main names, bilingual names, titled bare numbers, prologue zero, own-named parts, titled names and labels, disc bonus notes, disc-rip dates, first-installment run-on counts, literal owners past the fold, film supplements, airing fingerprint, own episode titles, count-closed packs, checksum years, files named for another work, two counts, part names, delivered file preference, credit phrases, plain twins, counted franchise names, closing Greek letters, counted prologues, bonus cuts after the number, homonym pack folders, names of no other work, broadcast marks, film lines, written numberings, story parts, prologue counts the release settles, related works\' own lines, disc episodes in sequence, lone phrases after the number, cut-named twins, bare-numbered series runs, prologue-counting absolutes, slot specials, year-set own titles, TVDB numbers counted on, own first seasons, late counted-on numbers, title opening cuts, names led by own words, roman title names, season one numbered on, first seasons counted on before the next key, season words of own names, web editions, chain counts, versioned extra numbers, hyphen-joined numerals, year-set openings, group listing zero files, group chain runs, titled padded numbers, late chain counts, own-name seasons, particle ordinals, names after a bar, dashed words, undeclared parts, chain count doubts, group chain starts, extras words opening the phrase, cut words alone, other names after a bar, same-year openings, season words before a padded number, names counted on through their parts, own numbers in their week, own parentheses, own catalog seasons, older homonyms by the week, sequel weeks, season 1 of the line name, a period before the first season, counted-on sequel weeks, earlier TVDB seasons, arcs named without the arc word, names closing a prequel\'s title, sequels two parts on, runs past a count, numeral seasons, phrases before the number, related names after a bar, names glued to their installment, one-episode own titles, split film titles, qualified namesakes, closing film numbers, title notes, year gates, prologue last keys, marked side works, drifted chain counts, extras named apart, synonym-only unmarked names, episode-title parts, qualified-only names, bracketed film counts, groupless prologue last keys, sequels on a break, dashed title notes, own titles respelled, related heads under other names, dated other counts, open last-key counts')
+// ---- review round 28, fix pass 1 (strict-title-v91 / strict-file-v97 / audit-target-v49) ----------------------------
+// A respelling is a romanization (a letter dropped or added, a vowel for a vowel, a consonant voiced or not) and never a name another
+// work answers to as written; a one-episode work counts on to nothing; a number within the entry's count past ani.zip's last key is
+// the entry's own unmapped episode; a film's number among a series' specials counts it only where the films before it agree.
+{
+  const own = (titles) => ({ ...tv, anilistId: 340, rawSearchTitles: titles, titles, relatedTitles: [] })
+  assert.equal(ownSpelling('[Grp] Lantern Slayer - 05 [1080p].mkv', own(['Lantern Slave'])), '[Grp] Lantern Slayer - 05 [1080p].mkv', 'a consonant for another')
+  assert.equal(ownSpelling('[Grp] Lantern Ledger Kamigakushi - 05 [1080p].mkv', own(['Lantern Ledger Kamikakushi'])),
+    '[Grp] Lantern Ledger Kamikakushi - 05 [1080p].mkv', 'a consonant voiced')
+  assert.equal(ownSpelling('[Grp] Lantern Slayer - 05 [1080p].mkv', own(['Lantern Sloyer'])), '[Grp] Lantern Sloyer - 05 [1080p].mkv', 'a vowel for a vowel')
+  assert.equal(ownSpelling('[Grp] Demon Slayer - 05 [1080p].mkv', own(['Demon Sloyer'])), '[Grp] Demon Slayer - 05 [1080p].mkv',
+    'a name the shipped index gives another work')
+  const rows = {}
+  for (let k = 1; k <= 12; k++) rows[k] = { airDate: new Date(Date.UTC(2008, 0, 9) + (k - 1) * 7 * 864e5).toISOString().slice(0, 10), absoluteEpisodeNumber: k < 7 ? k : k + 1 }
+  assert.deepEqual(weeklyReleaseFacts({ episodes: rows }, 12, null, null).counted, [{ number: 13, until: null }], 'a count past an unknown length')
+  assert.equal(weeklyReleaseFacts({ episodes: rows }, 12, null, 13).counted, undefined, 'the own unmapped episode 13')
+  const one = { 1: { airDate: '2020-05-01', absoluteEpisodeNumber: 1 } }
+  assert.deepEqual(weeklyReleaseFacts({ episodes: one }, 1, 1, null).counted, [{ number: 2, until: null }])
+  assert.equal(weeklyReleaseFacts({ episodes: one }, 1, 1, 1).counted, undefined, 'a one-episode work counts on to nothing')
+  assert.equal(countsOn({ chainEpisodes: 1, episodes: 1 }), null)
+  assert.equal(countsOn({ chainEpisodes: 24, episodes: 12 }), 24)
+  const film = { ...tv, anilistId: 341, format: 'MOVIE', episodes: 1, latestAired: 1, nextEpisode: 1, allowedEpisodes: [1], seasonHint: null, year: 2016,
+    title: 'Lantern Ledger: Winter Gate', rawSearchTitles: ['Lantern Ledger: Winter Gate'], titles: ['Lantern Ledger: Winter Gate'], relatedTitles: [], mappedEpisode: 2 }
+  assert.notEqual(listing('[Grp] Lantern Ledger - Winter Gate - Movie 2 [BD 1080p].mkv', film).verdict, 'verified', 'a specials-list number alone')
+  assert.equal(listing('[Grp] Lantern Ledger - Winter Gate - Movie 2 [BD 1080p].mkv', { ...film, chainEpisodes: 1 }).verdict, 'verified', 'one film before it')
+  assert.equal(listing('[Grp] Lantern Ledger - Winter Gate - Movie 2 [BD 1080p].mkv', { ...film, mappedSeason: 1 }).verdict, 'verified', 'a numbered film season')
+  assert.ok(listing('[Grp] Lantern Ledger Winter Gate 2 [1080p].mkv', film).conflicts.includes('wrong_episode'), 'closing bare on a specials-list number')
+  assert.ok(!listing('[Grp] Lantern Ledger Winter Gate 2 [1080p].mkv', { ...film, mappedSeason: 1 }).conflicts.includes('wrong_episode'))
+}
+// ---- review round 28, fix pass 2 (strict-title-v92 / strict-file-v98) -------------------------------------------------
+// An extra's name no related work opens with (or its primary title whole beside one-off extensions no longer than it) is its
+// own; an ONA under a parent of another name is a series; a head no related title opens with is the target's main name; a film
+// added to the series' run is a bundle; a native file name no own title spells settles no count; a prequel's season head
+// with the target's season names it; a synonym of the parent's name and the kind, spelled whole in the extra's era, names it.
+{
+  const ova = { ...tv, anilistId: 350, format: 'OVA', episodes: 4, nextEpisode: 1, latestAired: 4, seasonHint: null, year: 2020,
+    title: 'Lantern Bud no Oku', rawSearchTitles: ['Lantern Bud no Oku'], titles: ['Lantern Bud no Oku'], relatedTitles: [] }
+  assert.equal(listing('[Grp] Lantern Bud no Oku - 01 [720p].mkv', ova).verdict, 'verified', 'an OVA filed with no series')
+  assert.notEqual(listing('[Grp] Lantern Bud no Oku - 01 - Music Video [720p].mkv', ova).verdict, 'verified', 'another kind of work')
+  assert.notEqual(listing('[Grp] Lantern Bud no Oku - 01 [720p].mkv', { ...ova, aliasOwners: [{ key: 'lanternbudnooku|1|1', id: 351, episodes: 12, year: 2021,
+    format: 'TV', spellings: ['0'] }] }).verdict, 'verified', 'a homonym answers to the name')
+  const carnival = { ...ova, anilistId: 352, episodes: 12, title: 'Lantern Carnival', rawSearchTitles: ['Lantern Carnival'], titles: ['Lantern Carnival'],
+    relatedTitles: [{ id: 353, relationType: 'SIDE_STORY', format: 'OVA', episodes: 1, year: 2021, titles: ['Lantern Carnival EX Season'] }] }
+  assert.equal(listing('[Grp] Lantern Carnival - 07 [720p].mkv', { ...carnival, nextEpisode: 7 }).verdict, 'verified', 'one-off extensions')
+  assert.notEqual(listing('[Grp] Lantern Carnival - 07 [720p].mkv', { ...carnival, nextEpisode: 7, relatedTitles: [{ id: 354, relationType: 'PARENT',
+    format: 'TV', episodes: 24, year: 2019, titles: ['Lantern Carnival Days'] }] }).verdict, 'verified', 'a series runs on from the name')
+  const ona = { ...tv, anilistId: 355, format: 'ONA', episodes: 10, title: 'Lantern Liner', rawSearchTitles: ['Lantern Liner'], titles: ['Lantern Liner'] }
+  assert.equal(seasonalTargetIsExtra({ ...ona, relatedTitles: [{ id: 356, relationType: 'PARENT', format: 'TV', episodes: 24, titles: ['Example Saga'] }] }), false,
+    'a parent of another name')
+  assert.equal(seasonalTargetIsExtra({ ...ona, titles: ['Example Saga Mini'], relatedTitles: [{ id: 356, relationType: 'PARENT', format: 'TV', episodes: 24,
+    titles: ['Example Saga'] }] }), true, 'a parent it shares its name with')
+  const saga = { ...tv, anilistId: 357, format: 'OVA', episodes: 6, nextEpisode: 1, seasonHint: null, title: 'Lantern Saga: Nibelung', rawSearchTitles: ['Lantern Saga: Nibelung'],
+    titles: ['Lantern Saga: Nibelung'], relatedTitles: [{ id: 358, relationType: 'PREQUEL', format: 'TV', episodes: 42, year: 1978, titles: ['Captain Lantern'] }] }
+  assert.equal(listing('[Grp] Lantern Saga - 01 [480p].mkv', saga).verdict, 'verified', 'a head no related title opens with')
+  assert.notEqual(listing('[Grp] Lantern Saga - 01 [480p].mkv', { ...saga, relatedTitles: [{ id: 358, relationType: 'PREQUEL', format: 'TV', episodes: 42, year: 1978,
+    titles: ['Lantern Saga'] }] }).verdict, 'verified', 'the head is a related title')
+  const long = { ...tv, episodes: 50, nextEpisode: 1 }
+  assert.ok(!listing('[Grp] Example Saga 01-50 & Movie [h264]', long).conflicts.includes('movie_for_tv_target'), 'the film added to the run')
+  assert.ok(listing('[Grp] Example Saga Movie [BD 1080p]', long).conflicts.includes('movie_for_tv_target'))
+  const mile = { ...tv, anilistId: 359, seasonHint: 2, nextEpisode: 1, title: 'Lantern Mile 2nd Season -Touch down-', rawSearchTitles: ['Lantern Mile 2nd Season -Touch down-'],
+    titles: ['Lantern Mile 2nd Season -Touch down-'], relatedTitles: [{ id: 360, relationType: 'PREQUEL', format: 'TV', episodes: 12, year: 2007, titles: ['Lantern Mile 1st Season -Lift off-'] }] }
+  assert.equal(listing('[Grp] Lantern Mile S2 - 01 [720p].mkv', mile).verdict, 'verified', 'a prequel\'s season head with the target\'s season')
+  assert.notEqual(listing('[Grp] Lantern Mile S3 - 01 [720p].mkv', mile).verdict, 'verified')
+  const toys = { ...tv, anilistId: 361, format: 'OVA', episodes: 1, nextEpisode: 1, seasonHint: null, year: 2011, startAirDate: '2011-07-27T15:00:00.000Z',
+    title: 'Lantern Toys: Shoumetsu', rawSearchTitles: ['Lantern Toys: Shoumetsu', 'Lantern Toys OVA'], titles: ['Lantern Toys: Shoumetsu', 'Lantern Toys OVA'],
+    relatedTitles: [{ id: 362, relationType: 'PARENT', format: 'TV', episodes: 12, year: 2011, titles: ['Lantern Toys'] }] }
+  assert.equal(verifyBenchmarkCandidate({ title: '[Grp] Lantern Toys - OVA [BD 720p].mkv', pubDate: '2011-10-04T00:00:00.000Z' }, toys).verdict, 'verified', 'in its era')
+  assert.notEqual(verifyBenchmarkCandidate({ title: '[Grp] Lantern Toys - OVA [BD 720p].mkv', pubDate: '2016-10-04T00:00:00.000Z' }, toys).verdict, 'verified', 'years on')
+  const files = Array.from({ length: 12 }, (_, i) => ({ path: `Example Saga [1080p]/[Grp] 別の作品の名前 - ${String(i + 1).padStart(2, '0')} [1080p].mkv`, length: 4e8 }))
+  const shared = { ...tv, nextEpisode: 5, aliasOwners: [{ key: 'examplesaga|1|1', id: 363, episodes: 4, year: 2009, format: 'ONA', spellings: ['0'] }] }
+  assert.notEqual(manifestProof('[Grp] Example Saga [1080p]', shared, { infoHash: hash, name: 'Example Saga [1080p]', files }).verdict, 'verified',
+    'files named by another native title')
+}
+// ---- review round 28, fix pass 3 (strict-title-v93 / strict-file-v99, strict-file-v100 / audit-target-v50) ----------------------------
+// A one-video torrent whose name proves the key, its file named short by the target's own words, is that key; AniList's chain count
+// an earlier key holds by ani.zip's absolute alone is the key's within a day of its airing.
+{
+  const long = { ...tv, anilistId: 370, nextEpisode: 8, title: 'Lantern Party wo Tsuihou sareta Shiro Madoushi', rawSearchTitles: ['Lantern Party wo Tsuihou sareta Shiro Madoushi',
+    'Tsuiho Shiromadoshi'], titles: ['Lantern Party wo Tsuihou sareta Shiro Madoushi', 'Tsuiho Shiromadoshi'] }
+  const name = '[Grp] Lantern Party wo Tsuihou sareta Shiro Madoushi - 08 [1080p][85603243]'
+  const one = (file) => ({ infoHash: hash, name: file, files: [{ path: file, length: 4e8 }] })
+  assert.equal(manifestProof(name, long, one('[Grp] tsuiho - 08 [1080p][85603243].mkv')).verdict, 'verified', "a short name of the target's own words")
+  assert.notEqual(manifestProof(name, long, one('[Grp] tsuiho - 07 [1080p][85603243].mkv')).verdict, 'verified', 'another episode')
+  assert.notEqual(manifestProof(name, long, one('[Grp] kanojo - 08 [1080p][85603243].mkv')).verdict, 'verified', 'words of no own name')
+  assert.notEqual(manifestProof(name, long, one('[Grp] 08 [1080p][85603243].mkv')).verdict, 'verified', 'a file naming nothing')
+  assert.notEqual(manifestProof(name, long, one('[Grp] tsuiho S2 - 08 [1080p][85603243].mkv')).verdict, 'verified', 'a season of its own')
+  const rows = {}
+  for (let k = 1; k <= 13; k++) rows[k] = { airDate: new Date(Date.UTC(2024, 0, 6) + (k - 1) * 7 * 864e5).toISOString().slice(0, 10), seasonNumber: 2, episodeNumber: k, absoluteEpisodeNumber: 13 + k }
+  const counted = weeklyReleaseFacts({ episodes: rows }, 5, 12, 13).counted
+  assert.deepEqual(counted.map((c) => [c.number, !!c.overAbsolute]), [[17, true]], 'the chain count beside an absolute one ahead')
+  const s2 = { ...tv, nextEpisode: 5, chainEpisodes: 12, episodes: 13, episodeAirDate: episodeRowAirDate(rows[5]), weeklyRelease: weeklyReleaseFacts({ episodes: rows }, 5, 12, 13) }
+  const at = (k, hours) => Date.parse(episodeRowAirDate(rows[k])) + hours * 3600e3
+  assert.equal(countedKeyNumber(s2, 17, at(5, 3), [1, 2, 25]), true, "within a day of the key's airing, the group's run closing at 25")
+  assert.equal(countedKeyNumber(s2, 17, at(5, 30), [1, 2, 25]), false, "past it: the earlier key's absolute")
+  assert.equal(countedKeyNumber(s2, 17, at(5, 3), [14, 15, 26]), false, 'a run to 26 counts by the absolute')
+  assert.equal(countedKeyNumber(s2, 17, at(5, 3)), false, 'no run of the group')
+}
+// A package named as a related work, as written (`Lantern Day/` holding `Lantern Day ZERO - 08`), holds that work unless it lists
+// a span of seasons the target's is in; a pack its count closes for another work answering to the name holds that work.
+{
+  const zero = { ...tv, anilistId: 380, nextEpisode: 8, episodes: 19, title: 'Lantern Day ZERO', rawSearchTitles: ['Lantern Day ZERO'], titles: ['Lantern Day ZERO'],
+    relatedTitles: [{ id: 381, relationType: 'SEQUEL', format: 'ONA', episodes: 10, year: 2019, titles: ['Lantern Day'] }] }
+  const files = (root, n) => Array.from({ length: n }, (_, i) => ({ path: `${root}/[Grp] Lantern Day ZERO - ${String(i + 1).padStart(2, '0')} [BD 1080p].mkv`, length: 4e8 }))
+  assert.notEqual(manifestProof('[Grp] Lantern Day [BD 1080p]', zero, { infoHash: hash, name: '[Grp] Lantern Day [BD 1080p]', files: files('[Grp] Lantern Day [BD 1080p]', 10) }).verdict,
+    'verified', 'a package named as the related work')
+  assert.equal(manifestProof('[Grp] Lantern Day ZERO [BD 1080p]', zero, { infoHash: hash, name: '[Grp] Lantern Day ZERO [BD 1080p]', files: files('[Grp] Lantern Day ZERO [BD 1080p]', 19) }).verdict,
+    'verified', 'its own name')
+  const beast = { ...tv, anilistId: 382, nextEpisode: 1, episodes: 25, title: 'Lantern Beast', rawSearchTitles: ['Lantern Beast'], titles: ['Lantern Beast'],
+    relatedTitles: [{ id: 383, relationType: 'SEQUEL', format: 'TV', episodes: 26, year: 2012, titles: ['Lantern Beast+'] }] }
+  const run = (n) => Array.from({ length: n }, (_, i) => ({ path: `[Grp] Lantern Beast [BD]/[Grp] Lantern Beast - ${String(i + 1).padStart(2, '0')} [BD].mkv`, length: 4e8 }))
+  const doubt = (n) => manifestProof('[Grp] Lantern Beast [BD]', beast, { infoHash: hash, name: '[Grp] Lantern Beast [BD]', files: run(n) }).uncertainties
+    .includes('manifest_unproven_work_context_identity')
+  assert.deepEqual([doubt(26), doubt(25)], [true, false], 'a run of 26, the related work\'s count; its own count')
+}
+console.log('identity audit selftests passed: CRC32, own-count renumbering, single-file context, alias ownership, one-video extras, TVDB season contradiction, calendar, TVDB numbering offset, END mark, closing mark, format sibling, Greek letters, film and numbered heads, earliest air date, franchise format names, same-number readings for every key, advance streams, release window, installment counts, remake seasons, own-name heads, own qualifiers in brackets, continuous season numbers, stream lead, head-named packs, second stated numbers, sequel season numbers, release notes and tags, airing-week qualifiers, film catalog names, dated bonus slots, other episode titles, counted specials, half episodes, seasons after an extra, continuous numbers past a sibling, own-name numerals, extras series counts, lettered episodes, own-key numbers, episode 0 entries, pack folder residue, pack numbering conventions, grouping folders, bracket-closed counts, split keys, synonym heads, extra markers, folder and season residue, film counts, TVDB season-mapped packs, second file numbers, sibling folders, synonym years in packs, closing periods, counts after brackets, season-0 specials, own-year extras, one work-kind vocabulary, unsettled folders, constant tags, season counts, chain heads, split keys, OVA catalog titles, merged ani.zip numbers, prequel seasons in packs, counted and named folders, whole catalog titles, dropped-script seasons, extras vocabulary, extras in franchise packs, own counted aliases, tag numbers, bracket years, film counts, folder-repeated names, extra notes, run-on second numbers, segment numbering, package counts and listings, native qualifiers, own and own-line years, airing windows, numbers after a year bracket, shared ani.zip numbers, romanized spellings, main names, bilingual names, titled bare numbers, prologue zero, own-named parts, titled names and labels, disc bonus notes, disc-rip dates, first-installment run-on counts, literal owners past the fold, film supplements, airing fingerprint, own episode titles, count-closed packs, checksum years, files named for another work, two counts, part names, delivered file preference, credit phrases, plain twins, counted franchise names, closing Greek letters, counted prologues, bonus cuts after the number, homonym pack folders, names of no other work, broadcast marks, film lines, written numberings, story parts, prologue counts the release settles, related works\' own lines, disc episodes in sequence, lone phrases after the number, cut-named twins, bare-numbered series runs, prologue-counting absolutes, slot specials, year-set own titles, TVDB numbers counted on, own first seasons, late counted-on numbers, title opening cuts, names led by own words, roman title names, season one numbered on, first seasons counted on before the next key, season words of own names, web editions, chain counts, versioned extra numbers, hyphen-joined numerals, year-set openings, group listing zero files, group chain runs, titled padded numbers, late chain counts, own-name seasons, particle ordinals, names after a bar, dashed words, undeclared parts, chain count doubts, group chain starts, extras words opening the phrase, cut words alone, other names after a bar, same-year openings, season words before a padded number, names counted on through their parts, own numbers in their week, own parentheses, own catalog seasons, older homonyms by the week, sequel weeks, season 1 of the line name, a period before the first season, counted-on sequel weeks, earlier TVDB seasons, arcs named without the arc word, names closing a prequel\'s title, sequels two parts on, runs past a count, numeral seasons, phrases before the number, related names after a bar, names glued to their installment, one-episode own titles, split film titles, qualified namesakes, closing film numbers, title notes, year gates, prologue last keys, marked side works, drifted chain counts, extras named apart, synonym-only unmarked names, episode-title parts, qualified-only names, bracketed film counts, groupless prologue last keys, sequels on a break, dashed title notes, own titles respelled, related heads under other names, dated other counts, open last-key counts, romanized respellings, one-episode counts, own unmapped episodes, specials-list film numbers, extras\' own names, ONA series, unrelated heads, film bundles, native pack files, prequel season heads, synonyms in their era, short file names, chain counts beside an absolute ahead, packages named as a related work, packs closed by another count')
