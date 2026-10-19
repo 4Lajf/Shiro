@@ -33,6 +33,12 @@
   metadata and retry waits overlapping it. Rows, evidence and verdicts do not depend on N; it only pays
   when the machine has spare CPU (the cascade holder keeps normal priority, the others run below it).
 
+  -ReuseFrom <dir> (pinned mode) answers every probe request from an earlier run's response store
+  (<that run's Progress>, or its responses\ directory) before asking the network, so a rerun on any
+  commit sees identical answers; -MaxResponseAge (e.g. 7d, 12h, 90m) reuses only answers younger than
+  that, fixed when this run's store is created. Every run keeps its own store in <Progress>\responses\
+  (each answer it was served, content-addressed), so a resumed pass refetches only what is missing.
+
   Outputs sit beside the progress directory: <Progress>-probe.log, -probe.exit,
   -report.json, -report.log, -report.exit. Monitor a running window read-only with
     node scripts/benchmark-certified-targets.mjs status --progress <Progress> --ids <ids.json>
@@ -69,6 +75,10 @@ param(
     # non-search work (target build, delivery walk, metadata, scrapes, retry waits) while
     # search cascades still run one at a time; rows and verdicts do not depend on it.
     [ValidateRange(1, 4)][int]$Lanes = 1,
+    # Pinned mode: an earlier run's progress directory (or its responses\ store) answers first.
+    [string]$ReuseFrom = '',
+    # With -ReuseFrom: reuse only answers younger than this (an integer with ms, s, m, h or d).
+    [string]$MaxResponseAge = '',
     # The frozen 10,000-row MAL library every ledger is pinned to. Change only for a new freeze.
     [string]$LibrarySha256 = '6bf041733d45bb7b349ff3f81e6255e1ef436a9d77aeeae1756f394b1984f9a4',
     [switch]$WorkerWindow
@@ -98,6 +108,15 @@ if (-not $Ids) {
 }
 $Ids = [IO.Path]::GetFullPath($Ids)
 if ($ParentLedger) { $ParentLedger = [IO.Path]::GetFullPath($ParentLedger) }
+if ($MaxResponseAge -and -not $ReuseFrom) { throw '-MaxResponseAge needs -ReuseFrom' }
+if ($MaxResponseAge -and $MaxResponseAge -notmatch '^\d+(ms|s|m|h|d)?$') { throw "-MaxResponseAge must be an integer with ms, s, m, h or d: $MaxResponseAge" }
+$reuseStore = ''
+if ($ReuseFrom) {
+    $ReuseFrom = [IO.Path]::GetFullPath($ReuseFrom).TrimEnd('\', '/')
+    $reuseStore = $ReuseFrom
+    if (-not (Test-Path -LiteralPath (Join-Path $reuseStore 'store.json'))) { $reuseStore = Join-Path $ReuseFrom 'responses' }
+    if (-not (Test-Path -LiteralPath (Join-Path $reuseStore 'store.json'))) { throw "-ReuseFrom has no response store: $ReuseFrom" }
+}
 $helper = Join-Path $PSScriptRoot 'benchmark-certified-targets.mjs'
 $runLibrary = Join-Path $Progress 'library-all.json'
 $probeLog = "$Progress-probe.log"
@@ -214,6 +233,8 @@ try {
         Write-Output "  ids        $Ids ($idCount IDs$(if ($idsBuilt) { '; built on launch' }))"
         Write-Output "  progress   $Progress$(if ($Resume) { ' (resume)' })"
         Write-Output "  probe      up to $MaxProbeAttempts passes, heap $ProbeHeapMb MB, $Lanes lane(s)"
+        if ($ReuseFrom) { Write-Output "  answers    pinned: reuse $reuseStore$(if ($MaxResponseAge) { " (younger than $MaxResponseAge)" })" }
+        else { Write-Output '  answers    live (stored in <Progress>\responses)' }
         Write-Output "  report     $reportPath"
         Write-Output "  node       $node"
         if ($ParentLedger) { Write-Output "  reconcile  $reconcilePath ($reconcileMode)$(if (-not $writeTemplate) { ' (exists)' })" }
@@ -232,6 +253,8 @@ if (-not $WorkerWindow) {
         '-Scope', $Scope, '-MaxProbeAttempts', $MaxProbeAttempts, '-ProbeHeapMb', $ProbeHeapMb, '-LibrarySha256', $LibrarySha256,
         '-Lanes', $Lanes)
     if ($ParentLedger) { $launchArgs += @('-ParentLedger', (& $quote $ParentLedger)) }
+    if ($ReuseFrom) { $launchArgs += @('-ReuseFrom', (& $quote $ReuseFrom)) }
+    if ($MaxResponseAge) { $launchArgs += @('-MaxResponseAge', $MaxResponseAge) }
     if ($Resume) { $launchArgs += '-Resume' }
     Start-Process -FilePath $shellPath -ArgumentList $launchArgs -WorkingDirectory $Workspace -WindowStyle Normal | Out-Null
     Write-Output "Opened the certified $Scope run window: $idCount IDs -> $Progress"
@@ -265,6 +288,8 @@ for ($attempt = 1; $attempt -le $MaxProbeAttempts; $attempt++) {
         '.local/scripts/library-search-audit.mjs', '--library', $runLibrary, '--progress', $Progress,
         '--require-mal-universe', '--certified-probe-ids', $Ids)
     if ($Lanes -gt 1) { $probeArgs += @('--lanes', $Lanes) }
+    if ($ReuseFrom) { $probeArgs += @('--reuse-from', $ReuseFrom) }
+    if ($MaxResponseAge) { $probeArgs += @('--max-response-age', $MaxResponseAge) }
     $probeCode = Invoke-Logged $probeLog $probeArgs -Watch $heapExhausted
     $passHeapExhausted = $script:LoggedPassMatched
     if ($probeCode -eq 0 -or $probeCode -eq 2) { break }   # traversed: 0 all PASS-able, 2 misses remain

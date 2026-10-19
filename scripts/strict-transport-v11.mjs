@@ -21,6 +21,7 @@ import { validTsukihimeRouteProof } from '../electron/src/main/seasonal/tsukihim
 import { animetoshoTorznabUrl } from '../electron/src/main/seasonal/torznabParse.js'
 import { classifyNyaaSearchUrl, isAnimetoshoSearchUrl } from '../common/modules/seasonal/grab/nyaaCache.js'
 import { createHash } from 'node:crypto'
+import { RESPONSE_STORE_ORIGINS, RESPONSE_STORE_VERSION, responseStoreKey, storableAnswerStatus } from './strict-response-store.mjs'
 
 export const STRICT_AUTOGRAB_TRANSPORT_V11 = 'strict-autograb-transport-v11'
 /** v3 (transport v11): no NyaaCacheV2 recoveries and no breaker skips exist; a deferred request is a hole. */
@@ -283,6 +284,63 @@ export function answerDrivenSearchRouteIssue (request) {
   return null
 }
 
+/** Shape of the `responseStore` a v11 trace or out-of-run log declares (R5): never its path. */
+export function responseStoreDeclarationIssue (declared) {
+  if (declared == null) return null
+  if (!exactKeys(declared, ['version', 'mode', 'maxResponseAgeMs']) || declared.version !== RESPONSE_STORE_VERSION ||
+      !['live', 'pinned'].includes(declared.mode) ||
+      !(declared.maxResponseAgeMs === null || (Number.isSafeInteger(declared.maxResponseAgeMs) && declared.maxResponseAgeMs > 0)) ||
+      (declared.mode === 'live' && declared.maxResponseAgeMs !== null)) return 'transport_response_store_invalid'
+  return null
+}
+
+const STORE_RECORD_KEYS = ['version', 'key', 'bodySha256', 'from', 'fetchedAt']
+
+/**
+ * Whether a recorded request ended in an answer the transport keeps: a served 2xx, or (for the
+ * global-fetch callers that judge statuses themselves: cascade runtime inputs and out-of-run
+ * fetches) a definitive redirect / 404 / 410.
+ * @param {any} request
+ */
+function storedAnswerExpected (request) {
+  if (request?.skipped || request?.deferred != null) return false
+  if (request?.ok === true) return true
+  const final = Array.isArray(request?.attempts) ? request.attempts.at(-1) : null
+  return ['out_of_run', 'cascade_runtime_input'].includes(request?.source) && storableAnswerStatus(request?.status) &&
+    final != null && final.terminal == null && final.retryable === false && final.status === request.status
+}
+
+/**
+ * The first defect of one request's stored-answer binding (R5), or null. With a declared store,
+ * every answered request carries `store`: its body digest is the request's, its key is the
+ * request's own (method + URL; a redacted URL cannot be re-keyed), and an answer taken from the
+ * store is one attempt that took no network time. `reuse` exists only in pinned mode.
+ * @param {any} request
+ * @param {any} declared the trace's (or log's) `responseStore`, or null
+ */
+export function storedAnswerIssue (request, declared) {
+  const store = request?.store
+  if (store == null) {
+    if (declared != null && storedAnswerExpected(request)) return 'transport_stored_answer_missing'
+    return null
+  }
+  if (declared == null) return 'transport_stored_answer_undeclared'
+  if (!exactKeys(store, STORE_RECORD_KEYS) || store.version !== RESPONSE_STORE_VERSION ||
+      !isSha256(store.key) || !isSha256(store.bodySha256) || !isIso(store.fetchedAt) ||
+      !RESPONSE_STORE_ORIGINS.includes(store.from)) return 'transport_stored_answer_malformed'
+  if (store.from === 'reuse' && declared.mode !== 'pinned') return 'transport_stored_answer_reuse_unpinned'
+  if (request.skipped || request.deferred != null || store.bodySha256 !== request.sha256) return 'transport_stored_answer_mismatch'
+  const method = String(request.method || 'GET').toUpperCase()
+  if (!String(request.url || '').includes('[REDACTED]') && store.key !== responseStoreKey({ method, url: request.url })) {
+    return 'transport_stored_answer_key_mismatch'
+  }
+  if (store.from !== 'network') {
+    const attempts = Array.isArray(request.attempts) ? request.attempts : []
+    if (attempts.length !== 1 || attempts[0]?.durationMs !== 0 || attempts[0]?.retryable !== false) return 'transport_stored_answer_mismatch'
+  }
+  return null
+}
+
 /** Whether a v11 search request counts toward source health (a URL-length skip asked nothing). */
 export function answerDrivenSearchCounted (request) {
   return !request?.skipped || request.skipped === RUN_DEFERRED_SKIP_REASON
@@ -293,13 +351,22 @@ export function answerDrivenSearchCounted (request) {
  * any request (answer-driven runs have none), no cache route, no breaker skip, and a deferred
  * run names the request that ran out of patience. Returns issue codes.
  * @param {any} trace
- * @param {{ policy?: ReturnType<typeof servedRetryPolicy> }} [opts]  tests only; a certified trace carries the default
+ * @param {{ policy?: ReturnType<typeof servedRetryPolicy>, requireStore?: boolean }} [opts]  `policy`: tests only; a
+ *   certified trace carries the default. `requireStore`: the report's rule that a certified row's answers are stored (R5).
  */
-export function answerDrivenTraceIssues (trace, { policy = SERVED_RETRY_POLICY } = {}) {
+export function answerDrivenTraceIssues (trace, { policy = SERVED_RETRY_POLICY, requireStore = false } = {}) {
   const issues = []
   const requests = Array.isArray(trace?.requests) ? trace.requests : []
   if (!samePolicy(trace?.retryPolicy, policy)) issues.push('transport_retry_policy_invalid')
   if (trace?.requestDeadlineMs !== policy.attemptTimeoutMs) issues.push('transport_deadline_invalid')
+  const declared = trace?.responseStore ?? null
+  const declarationIssue = responseStoreDeclarationIssue(declared)
+  if (declarationIssue) issues.push(declarationIssue)
+  if (requireStore && declared == null) issues.push('transport_response_store_missing')
+  for (const request of requests) {
+    const storeIssue = declarationIssue ? null : storedAnswerIssue(request, declared)
+    if (storeIssue) { issues.push(storeIssue); break }
+  }
   for (const request of requests) {
     if (request?.request?.options?.deadlineAt != null) { issues.push('transport_host_deadline_invalid'); break }
     if (request?.recoveredBy != null || request?.request?.payload?.route === 'nyaa_cache_fallback' ||
@@ -331,10 +398,14 @@ export function answerDrivenTraceIssues (trace, { policy = SERVED_RETRY_POLICY }
  * @param {any} log
  * @param {{ cascadeRunId?: string | null, policy?: ReturnType<typeof servedRetryPolicy> }} [opts]
  */
-export function outOfRunTransportIssues (log, { cascadeRunId = null, policy = SERVED_RETRY_POLICY } = {}) {
+export function outOfRunTransportIssues (log, { cascadeRunId = null, policy = SERVED_RETRY_POLICY, requireStore = false } = {}) {
   if (!isRecord(log)) return ['out_of_run_transport_missing']
-  if (!exactKeys(log, ['version', 'retryPolicy', 'requests', 'deferred'])) return ['out_of_run_transport_malformed']
+  const logKeys = ['version', 'retryPolicy', 'requests', 'deferred']
+  if (!exactKeys(log, logKeys) && !exactKeys(log, [...logKeys, 'responseStore'])) return ['out_of_run_transport_malformed']
   const issues = []
+  const declared = log.responseStore ?? null
+  if (responseStoreDeclarationIssue(declared)) issues.push('out_of_run_transport_response_store_invalid')
+  if (requireStore && declared == null) issues.push('out_of_run_transport_response_store_missing')
   if (log.version !== STRICT_OUT_OF_RUN_TRANSPORT_VERSION) issues.push('out_of_run_transport_version_invalid')
   if (!samePolicy(log.retryPolicy, policy)) issues.push('out_of_run_transport_policy_invalid')
   if (!Array.isArray(log.requests)) return [...issues, 'out_of_run_transport_malformed']
@@ -345,7 +416,8 @@ export function outOfRunTransportIssues (log, { cascadeRunId = null, policy = SE
         (request.cascadeRunId != null && cascadeRunId != null && request.cascadeRunId !== cascadeRunId)) {
       issues.push('out_of_run_transport_request_identity_invalid'); break
     }
-    const issue = servedRequestIssue(request, { policy })
+    const issue = servedRequestIssue(request, { policy }) ||
+      (issues.includes('out_of_run_transport_response_store_invalid') ? null : storedAnswerIssue(request, declared))
     if (issue) { issues.push(`out_of_run_${issue}`); break }
   }
   const deferred = log.requests.filter(request => request?.deferred != null)

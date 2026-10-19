@@ -2865,7 +2865,9 @@ function strictTransportTraceIssues (trace, targetId, profileVersion = null) {
     }
   }
   if (transportIsAnswerDriven(trace.version)) {
-    issues.push(...answerDrivenTraceIssues(trace), ...outOfRunTransportIssues(trace.outOfRun, { cascadeRunId: trace.runId }))
+    // R5: a certified v11 row's answers come from the run's response store, each bound by digest.
+    issues.push(...answerDrivenTraceIssues(trace, { requireStore: true }),
+      ...outOfRunTransportIssues(trace.outOfRun, { cascadeRunId: trace.runId, requireStore: true }))
   }
   issues.push(...strictSearchSourceHealthReplay(trace).issues)
   return [...new Set(issues)]

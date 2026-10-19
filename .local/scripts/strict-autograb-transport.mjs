@@ -68,6 +68,13 @@ import {
   servedRetryDelay,
   servedRetryPolicy
 } from '../../scripts/strict-transport-v11.mjs'
+import {
+  RESPONSE_STORE_VERSION,
+  responseStoreKey,
+  storableAnswerStatus,
+  storedResponse
+} from '../../scripts/strict-response-store.mjs'
+import { pacingHostOf } from '../../scripts/strict-host-pacing.mjs'
 
 /** Matches the Electron Nyaa client backstop. */
 export const STRICT_NYAA_MAX_URL = 1100
@@ -499,10 +506,14 @@ export function strictSearchSourceHealth (trace) {
  *   deterministic?: boolean,
  *   servedRetryPolicy?: Record<string, number>,
  *   sleepImpl?: (ms: number) => Promise<void>,
- *   random?: () => number
+ *   random?: () => number,
+ *   responseStore?: any,
+ *   hostPacer?: { acquire: (host: string, signal?: AbortSignal | null) => Promise<() => void> } | null
  * }} [opts]  `deterministic: true` records transport v11 (answer-driven, see the version
  *   notes above); without it the transport is exactly v10. `servedRetryPolicy`, `sleepImpl`
  *   and `random` are test seams for v11 (a certified trace must carry the default policy).
+ *   `responseStore` (scripts/strict-response-store.mjs) and `hostPacer`
+ *   (scripts/strict-host-pacing.mjs) are v11 only; `useAnswerStore` sets them later.
  */
 export function createStrictAutoGrabTransport (opts = {}) {
   // Capture both before `install()` wraps global fetch. Adapter calls deliberately keep this
@@ -529,13 +540,21 @@ export function createStrictAutoGrabTransport (opts = {}) {
   // failures skip that host for ten minutes. Process state, shared across target runs. Never
   // consulted by v11: a breaker carries one row's failures into the next.
   const hostBreaker = createHostCircuitBreaker({ ...ANIMETOSHO_HOST_BREAKER, now })
+  // v11 (R5): the run's durable response store, consulted before the network and fed every
+  // answer the network serves, and the run's per-host pacer for network attempts.
+  if (!deterministic && (opts.responseStore || opts.hostPacer)) throw new Error('strict_transport_answer_store_requires_v11')
+  let responseStore = opts.responseStore || null
+  let hostPacer = opts.hostPacer || null
+  /** Network requests of this process in flight per store key (identical requests wait for the first). */
+  const storeInflight = new Map()
   // v11: requests made outside a cascade run (ani.zip before it, verification after it), until
   // the probe takes them with `takeOutOfRunTrace()`.
   let outOfRun = null
   let lastClosedRunId = null
   const resetOutOfRun = () => {
     outOfRun = deterministic
-      ? { version: STRICT_OUT_OF_RUN_TRANSPORT_VERSION, retryPolicy: { ...servedPolicy }, requests: [], deferred: null }
+      ? { version: STRICT_OUT_OF_RUN_TRANSPORT_VERSION, retryPolicy: { ...servedPolicy }, requests: [], deferred: null,
+          ...(responseStore ? { responseStore: responseStore.describe() } : {}) }
       : null
     lastClosedRunId = null
   }
@@ -568,6 +587,7 @@ export function createStrictAutoGrabTransport (opts = {}) {
       requestDeadlineMs: deterministic ? servedPolicy.attemptTimeoutMs : timeoutMs,
       maxResponseBytes,
       ...(deterministic ? { retryPolicy: { ...servedPolicy }, deferred: null } : {}),
+      ...(responseStore ? { responseStore: responseStore.describe() } : {}),
       requests: [],
       runtimeInputs: {
         version: STRICT_RUNTIME_INPUTS_VERSION,
@@ -1047,11 +1067,16 @@ export function createStrictAutoGrabTransport (opts = {}) {
    *   evidenceFromClone: boolean,
    *   classify: (response: any, bytes: Uint8Array) => { outcome: 'served'|'answer'|'fail'|'retry', error?: string|null, value?: any },
    *   onDeferred: (record: any) => void,
-   *   callerSignal?: AbortSignal | null
-   * }} spec
+   *   callerSignal?: AbortSignal | null,
+   *   storeRequest?: { key: string, method: string, rawUrl: string, url: string } | null,
+   *   pacingHost?: string
+   * }} spec  `storeRequest` makes the request a stored answer (R5): the run's store, then the
+   *   reuse store, answer it before the network does, and a network answer worth keeping is
+   *   stored. `pacingHost` names the host whose politeness budget each network attempt takes.
    * @returns {Promise<{ value: any, response: any, attempt: any }>}
    */
-  async function servedExchange ({ state, doFetch, maxBytes, evidenceFromClone, classify, onDeferred, callerSignal = null }) {
+  async function servedExchange ({ state, doFetch, maxBytes, evidenceFromClone, classify, onDeferred, callerSignal = null,
+    storeRequest = null, pacingHost = '' }) {
     const { record } = state
     const caller = callerSignal && typeof callerSignal.addEventListener === 'function' ? callerSignal : null
     // A caller's own abort reaches it with its own reason, exactly as a v10 forwarded fetch
@@ -1077,10 +1102,88 @@ export function createStrictAutoGrabTransport (opts = {}) {
       record.finishedAt = new Date(now()).toISOString()
       record.durationMs = Math.max(0, Math.round(now() - state.started))
     }
+    const wakeSignal = () => caller ? AbortSignal.any([state.shutdown.signal, caller]) : state.shutdown.signal
+    const rethrowWake = (error) => {
+      if (!state.shutdown.signal.aborted && caller?.aborted) throw callerError()
+      throw error
+    }
+    // R5: a stored answer is served exactly as the network served it: one attempt, its status
+    // and body digest, parsed by the same `classify`. A stored body this commit's parser refuses
+    // is not an answer for it; the network is asked instead.
+    // Identical requests of this process in flight at once: the first claims the key and asks
+    // the network; the others wait for it, then take its stored answer (or ask themselves when
+    // it was not served). The claim is taken synchronously, before anything awaits.
+    let claim = null
+    const claimKey = () => {
+      if (!storeRequest || !responseStore || storeInflight.has(storeRequest.key)) return
+      let done = () => {}
+      const settled = new Promise(resolve => { done = resolve })
+      claim = { settled, done }
+      storeInflight.set(storeRequest.key, settled)
+    }
+    const releaseClaim = () => {
+      if (!claim) return
+      if (storeInflight.get(storeRequest.key) === claim.settled) storeInflight.delete(storeRequest.key)
+      claim.done()
+      claim = null
+    }
+    const pending = storeRequest && responseStore ? storeInflight.get(storeRequest.key) || null : null
+    if (!pending) claimKey()
+    const fromStore = async () => {
+      if (!storeRequest || !responseStore) return null
+      if (pending) {
+        try { await abortable(pending, wakeSignal()) } catch (error) { rethrowWake(error) }
+      }
+      if (state.shutdown.signal.aborted) throw state.shutdown.signal.reason || cascadeDeadlineAbort()
+      if (caller?.aborted) throw callerError()
+      const hit = responseStore.lookup(storeRequest.key)
+      if (!hit) {
+        if (pending) claimKey()
+        return null
+      }
+      const response = storedResponse(hit.entry, hit.bytes, storeRequest.rawUrl)
+      let verdict = null
+      try { verdict = classify(response, hit.bytes) } catch (_) { verdict = null }
+      if (!verdict || (verdict.outcome !== 'served' && verdict.outcome !== 'answer')) return null
+      const attempt = servedAttempt(1)
+      Object.assign(attempt, {
+        finishedAt: attempt.startedAt,
+        durationMs: 0,
+        status: hit.entry.status,
+        byteLength: hit.bytes.byteLength,
+        sha256: hit.entry.bodySha256,
+        ok: verdict.outcome === 'served',
+        error: verdict.outcome === 'served' ? null : String(verdict.error || `HTTP ${hit.entry.status}`)
+      })
+      record.attempts.push(attempt)
+      record.store = { version: RESPONSE_STORE_VERSION, key: storeRequest.key, bodySha256: hit.entry.bodySha256,
+        from: hit.from, fetchedAt: hit.entry.fetchedAt }
+      finish(attempt)
+      return { value: verdict.value, response, attempt }
+    }
+    const storeAnswer = (attempt, response, bytes, number) => {
+      if (!storeRequest || !responseStore || !bytes || !storableAnswerStatus(attempt.status)) return
+      let finalUrl = null
+      try { if (response?.url && response.url !== storeRequest.rawUrl) finalUrl = redactUrl(response.url) } catch (_) {}
+      const entry = responseStore.put({ key: storeRequest.key, method: storeRequest.method, url: storeRequest.url,
+        status: attempt.status, headers: response?.headers, finalUrl, bytes, attempts: number, fetchedAt: attempt.finishedAt })
+      record.store = { version: RESPONSE_STORE_VERSION, key: storeRequest.key, bodySha256: entry.bodySha256,
+        from: 'network', fetchedAt: entry.fetchedAt }
+    }
     const loop = async () => {
       for (let number = 1; ; number++) {
         if (state.shutdown.signal.aborted) throw state.shutdown.signal.reason || cascadeDeadlineAbort()
         if (caller?.aborted) throw callerError()
+        // R5: the run's per-host politeness (shared by every lane) gates each network attempt.
+        let releaseSlot = null
+        if (hostPacer && pacingHost) {
+          try { releaseSlot = await hostPacer.acquire(pacingHost, wakeSignal()) } catch (error) { rethrowWake(error) }
+          if (state.shutdown.signal.aborted || caller?.aborted) {
+            releaseSlot?.()
+            if (state.shutdown.signal.aborted) throw state.shutdown.signal.reason || cascadeDeadlineAbort()
+            throw callerError()
+          }
+        }
         const attempt = servedAttempt(number)
         record.attempts.push(attempt)
         record.attemptCount = record.attempts.length
@@ -1098,6 +1201,7 @@ export function createStrictAutoGrabTransport (opts = {}) {
         let response = null
         let retryAfterMs = null
         let thrown = null
+        let bytes = null
         try {
           response = await abortable(Promise.resolve().then(() => doFetch(controller.signal)), controller.signal)
           if (state.sealed) throw cascadeDeadlineAbort()
@@ -1105,7 +1209,7 @@ export function createStrictAutoGrabTransport (opts = {}) {
           retryAfterMs = parseRetryAfterMs(response?.headers?.get?.('retry-after'), now())
           const source = evidenceFromClone ? response?.clone?.() : response
           if (!source) throw Object.assign(new Error('response_clone_unavailable'), { servedRetryable: false })
-          const bytes = await readBoundedResponseBytes(source, maxBytes, controller)
+          bytes = await readBoundedResponseBytes(source, maxBytes, controller)
           if (state.sealed) throw cascadeDeadlineAbort()
           attempt.byteLength = bytes.byteLength
           attempt.sha256 = sha256Bytes(bytes)
@@ -1114,6 +1218,7 @@ export function createStrictAutoGrabTransport (opts = {}) {
           thrown = error
         } finally {
           clearTimeout(timer)
+          releaseSlot?.()
           state.shutdown.signal.removeEventListener('abort', abortForShutdown)
           caller?.removeEventListener('abort', abortForCaller)
           if (state.attemptController === controller) state.attemptController = null
@@ -1147,6 +1252,15 @@ export function createStrictAutoGrabTransport (opts = {}) {
           attempt.ok = verdict.outcome === 'served'
           attempt.error = attempt.ok ? null : String(verdict.error || `HTTP ${attempt.status ?? 0}`)
           attempt.retryable = false
+          try {
+            storeAnswer(attempt, response, bytes, number)
+          } catch (error) {
+            // An answer that cannot be made durable is not served: the row must not depend on it.
+            Object.assign(attempt, { ok: false, error: `response_store_write_failed:${errorMessage(error)}` })
+            finish(attempt)
+            try { await response?.body?.cancel?.() } catch (_) {}
+            throw Object.assign(new Error(attempt.error), { servedRetryable: false })
+          }
           finish(attempt)
           return { value: verdict.value, response, attempt }
         }
@@ -1176,17 +1290,15 @@ export function createStrictAutoGrabTransport (opts = {}) {
         }
         attempt.retryDelayMs = delay.delayMs
         mirror(attempt)
-        const wake = caller ? AbortSignal.any([state.shutdown.signal, caller]) : state.shutdown.signal
         try {
-          await abortable(Promise.resolve().then(() => sleepImpl(delay.delayMs)), wake)
+          await abortable(Promise.resolve().then(() => sleepImpl(delay.delayMs)), wakeSignal())
         } catch (error) {
-          if (!state.shutdown.signal.aborted && caller?.aborted) throw callerError()
-          throw error
+          rethrowWake(error)
         }
       }
     }
     try {
-      return await loop()
+      return (await fromStore()) || await loop()
     } catch (error) {
       if (!record.finishedAt && !state.sealed) {
         if (state.shutdown.signal.aborted || error?.code === 'CASCADE_DEADLINE_ABORTED') {
@@ -1199,7 +1311,35 @@ export function createStrictAutoGrabTransport (opts = {}) {
         }
       }
       throw error
+    } finally {
+      releaseClaim()
     }
+  }
+
+  /**
+   * R5: the store identity of a request, or null when it is not a stored answer (no store, a
+   * method other than GET/HEAD, or a request body).
+   * @param {string} method @param {string} rawUrl @param {unknown} [input] @param {any} [init]
+   */
+  function storeRequestFor (method, rawUrl, input = null, init = null) {
+    if (!responseStore) return null
+    const verb = String(method || 'GET').toUpperCase()
+    if (verb !== 'GET' && verb !== 'HEAD') return null
+    if (init?.body != null || (input && typeof input === 'object' && input.body != null)) return null
+    return { key: responseStoreKey({ method: verb, url: rawUrl }), method: verb, rawUrl: String(rawUrl), url: redactUrl(rawUrl) }
+  }
+
+  /**
+   * R5: give the transport the run's response store and host pacer (v11 only, between runs).
+   * The probe opens the store once it knows its progress directory.
+   * @param {{ store?: any, hostPacer?: any }} [config]
+   */
+  function useAnswerStore ({ store = null, hostPacer: pacer = null } = {}) {
+    if (!deterministic) throw new Error('strict_transport_answer_store_requires_v11')
+    if (activeRunId) throw new Error('strict_transport_answer_store_during_run')
+    responseStore = store
+    hostPacer = pacer
+    resetOutOfRun()
   }
 
   /** @param {any} options v11 requests carry no host deadline, whatever the caller passed. */
@@ -1250,6 +1390,8 @@ export function createStrictAutoGrabTransport (opts = {}) {
       state,
       maxBytes: maxResponseBytes,
       evidenceFromClone: false,
+      storeRequest: storeRequestFor('GET', url),
+      pacingHost: pacingHostOf(url),
       doFetch: (signal) => fetchImpl(url, {
         method: 'GET',
         headers: {
@@ -1346,6 +1488,8 @@ export function createStrictAutoGrabTransport (opts = {}) {
       state,
       maxBytes: STRICT_RUNTIME_INPUT_MAX_RESPONSE_BYTES,
       evidenceFromClone: true,
+      storeRequest: storeRequestFor(record.method, rawUrl, input, init),
+      pacingHost: pacingHostOf(rawUrl),
       callerSignal: init?.signal || (input && typeof input === 'object' ? input.signal : null),
       doFetch: (signal) => rawFetchImpl.call(globalThis, input, { ...(init && typeof init === 'object' ? init : {}), signal }),
       classify: (response, bytes) => {
@@ -1438,6 +1582,8 @@ export function createStrictAutoGrabTransport (opts = {}) {
       state,
       maxBytes: STRICT_RUNTIME_INPUT_MAX_RESPONSE_BYTES,
       evidenceFromClone: true,
+      storeRequest: storeRequestFor(method, rawUrl, input, init),
+      pacingHost: pacingHostOf(rawUrl),
       callerSignal: init?.signal || (input && typeof input === 'object' ? input.signal : null),
       doFetch: (signal) => rawFetchImpl.call(globalThis, input, { ...(init && typeof init === 'object' ? init : {}), signal }),
       classify: (response, bytes) => {
@@ -2201,6 +2347,8 @@ export function createStrictAutoGrabTransport (opts = {}) {
     releaseRun,
     fetchPostCascadeVerification,
     takeOutOfRunTrace,
+    useAnswerStore,
+    get responseStore () { return responseStore },
     install
   }
 }

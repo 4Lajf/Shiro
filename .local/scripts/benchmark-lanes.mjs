@@ -21,9 +21,12 @@
 import { fork } from 'node:child_process'
 import os from 'node:os'
 import readline from 'node:readline'
+import { STRICT_HOST_PACING, createHostPacer, hostPacingGroup } from '../../scripts/strict-host-pacing.mjs'
 
 export const LANE_WORKER_ENV = 'SHIRU_PROBE_LANE_WORKER'
 export const LANE_LOCK_TOKEN_ENV = 'SHIRU_PROBE_LANE_LOCK_TOKEN'
+/** The worker's lane number (0-based); it names the worker's response-store index file. */
+export const LANE_INDEX_ENV = 'SHIRU_PROBE_LANE_INDEX'
 export const MAX_PROBE_LANES = 4
 
 /** @returns {number} */
@@ -38,6 +41,14 @@ export function parseLaneCount (value) {
 /** True in a worker forked by `runProbeLanes` (it has the IPC channel and the env marker). */
 export function isLaneWorker () {
   return process.env[LANE_WORKER_ENV] === '1' && typeof process.send === 'function'
+}
+
+/** This process's writer name in the run's response store: `lane-<n>` in a worker, else `main`. */
+export function laneWriterName () {
+  if (!isLaneWorker()) return 'main'
+  const index = Number(process.env[LANE_INDEX_ENV])
+  if (!Number.isSafeInteger(index) || index < 0 || index >= MAX_PROBE_LANES) throw new Error('lane worker without a lane index')
+  return `lane-${index}`
 }
 
 // ---------------------------------------------------------------- worker side
@@ -80,6 +91,35 @@ export async function withCascadeToken (operation) {
   }
 }
 
+/**
+ * The run's host pacer as seen from this process: in a lane worker every paced host's attempt
+ * asks the coordinator's one pacer, so lanes share one per-host budget; elsewhere a local
+ * pacer with the same policy. Unpaced hosts never wait and never send a message.
+ * @returns {{ acquire: (host: string, signal?: AbortSignal | null) => Promise<() => void> }}
+ */
+export function createRunHostPacer (pacing = STRICT_HOST_PACING) {
+  if (!isLaneWorker()) return createHostPacer(pacing)
+  return {
+    acquire (host, signal = null) {
+      if (!hostPacingGroup(host, pacing)) return Promise.resolve(() => {})
+      if (signal?.aborted) return Promise.reject(signal.reason instanceof Error ? signal.reason : new Error('host_slot_aborted'))
+      let abandoned = false
+      const granted = workerRequest('host-acquire', { host: String(host) }).then((reply) => {
+        const release = () => { if (process.connected) process.send({ type: 'host-release', slot: reply.slot }) }
+        if (abandoned) { release(); return null }
+        let released = false
+        return () => { if (!released) { released = true; release() } }
+      })
+      if (!signal) return granted
+      return new Promise((resolve, reject) => {
+        const onAbort = () => { abandoned = true; reject(signal.reason instanceof Error ? signal.reason : new Error('host_slot_aborted')) }
+        signal.addEventListener('abort', onAbort, { once: true })
+        granted.then((release) => { signal.removeEventListener('abort', onAbort); if (release) resolve(release) }, reject)
+      })
+    }
+  }
+}
+
 /** Next row id for this worker, or null when the coordinator has none left. */
 export async function nextLaneEntryId () {
   const reply = await workerRequest('next')
@@ -118,10 +158,13 @@ export function finishLaneWorker () {
  *   onResult: (id: number) => boolean | void,
  *   holdUntil?: (id: number) => boolean,
  *   script?: string,
- *   argv?: string[]
+ *   argv?: string[],
+ *   hostPacing?: typeof STRICT_HOST_PACING,
+ *   onHostGrant?: (group: string, at: number, inFlight: number) => void
  * }} opts `onResult` returning true stops dispatching (a stop condition such as a
  * retryable row in a non-complete scan). `holdUntil(id)` returning true releases the
- * other workers; until then only one row is in flight.
+ * other workers; until then only one row is in flight. `hostPacing` is the run's per-host
+ * politeness, shared by every worker (`createRunHostPacer`); tests may shrink it.
  * @returns {Promise<{ failed: { lane: number, code: number|null, signal: string|null } | null }>}
  */
 export async function runProbeLanes ({
@@ -132,9 +175,19 @@ export async function runProbeLanes ({
   onResult,
   holdUntil = () => true,
   script = process.argv[1],
-  argv = process.argv.slice(2)
+  argv = process.argv.slice(2),
+  hostPacing = STRICT_HOST_PACING,
+  onHostGrant = () => {}
 }) {
   const queue = ids.slice()
+  // One pacer for the whole run: a paced host's attempts from every lane share its budget.
+  const pacer = createHostPacer(hostPacing, { onGrant: onHostGrant })
+  /** @type {Map<number, { worker: any, release: () => void }>} */
+  const slots = new Map()
+  let nextSlot = 0
+  const releaseWorkerSlots = (worker) => {
+    for (const [slot, held] of slots) if (held.worker === worker) { slots.delete(slot); held.release() }
+  }
   let released = false
   let inFlight = 0
   let stopped = false
@@ -181,7 +234,7 @@ export async function runProbeLanes ({
   for (let lane = 0; lane < lanes; lane++) {
     const worker = fork(script, argv, {
       execArgv: process.execArgv,
-      env: { ...process.env, [LANE_WORKER_ENV]: '1', [LANE_LOCK_TOKEN_ENV]: lockToken },
+      env: { ...process.env, [LANE_WORKER_ENV]: '1', [LANE_LOCK_TOKEN_ENV]: lockToken, [LANE_INDEX_ENV]: String(lane) },
       stdio: ['ignore', 'pipe', 'pipe', 'ipc']
     })
     workers.push(worker)
@@ -199,6 +252,16 @@ export async function runProbeLanes ({
       } else if (message?.type === 'release') {
         if (tokenHolder === worker) tokenHolder = null
         grantToken()
+      } else if (message?.type === 'host-acquire') {
+        pacer.acquire(String(message.host || '')).then((release) => {
+          if (!worker.connected) return release()
+          const slot = ++nextSlot
+          slots.set(slot, { worker, release })
+          worker.send({ seq: message.seq, slot })
+        })
+      } else if (message?.type === 'host-release') {
+        const held = slots.get(message.slot)
+        if (held?.worker === worker) { slots.delete(message.slot); held.release() }
       } else if (message?.type === 'row') {
         onRow(message.result)
       } else if (message?.type === 'result') {
@@ -211,6 +274,7 @@ export async function runProbeLanes ({
     })
     finished.push(new Promise((resolve) => {
       worker.on('exit', (code, signal) => {
+        releaseWorkerSlots(worker)
         if (tokenHolder === worker) {
           tokenHolder = null
           grantToken()

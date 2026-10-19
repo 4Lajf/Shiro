@@ -166,8 +166,17 @@ const {
   sendLaneRow,
   reportLaneResult,
   finishLaneWorker,
-  runProbeLanes
+  runProbeLanes,
+  createRunHostPacer,
+  laneWriterName
 } = await import('./benchmark-lanes.mjs')
+// R5: the run's durable response store (`<progress>/responses/`, scripts/strict-response-store.mjs).
+const {
+  RESPONSE_STORE_DIRECTORY,
+  openResponseStore,
+  prepareResponseStore,
+  parseMaxResponseAge
+} = await import('../../scripts/strict-response-store.mjs')
 
 const ROOT = path.resolve(__dirname, '..')
 const REPOSITORY_ROOT = path.resolve(ROOT, '..')
@@ -538,7 +547,11 @@ function parseArgs (argv) {
     targetFormat: null,
     // Worker processes for a complete scan (benchmark-lanes.mjs). Scheduling only: rows,
     // evidence and the manifest fingerprint are the same for any lane count.
-    lanes: 1
+    lanes: 1,
+    // R5 pinned mode: answer requests from an earlier run's response store before the network
+    // (identical answers across runs and commits), optionally only answers younger than the bound.
+    reuseFrom: null,
+    maxResponseAgeMs: null
   }
   const seen = new Set()
   const mark = (flag) => {
@@ -593,6 +606,8 @@ function parseArgs (argv) {
     else if (a === '--library') out.library = path.resolve(readValue(a, i++))
     else if (a === '--progress') out.progress = path.resolve(readValue(a, i++))
     else if (a === '--lanes') out.lanes = parseLaneCount(readValue(a, i++))
+    else if (a === '--reuse-from') out.reuseFrom = path.resolve(readValue(a, i++))
+    else if (a === '--max-response-age') out.maxResponseAgeMs = parseMaxResponseAge(readValue(a, i++))
     else throw new Error(`Unknown argument ${a}`)
   }
   if (out.probeIds && !fs.existsSync(out.probeIds)) {
@@ -609,6 +624,10 @@ function parseArgs (argv) {
   }
   if (out.lanes > 1 && (!(out.probeAll || out.certifiedProbeIds) || out.export || out.exportYears || out.dry)) {
     throw new Error('--lanes needs a complete scan (--probe-all or --certified-probe-ids) without export or dry')
+  }
+  if (out.maxResponseAgeMs != null && !out.reuseFrom) throw new Error('--max-response-age needs --reuse-from')
+  if (out.reuseFrom && (!probeSelectors || out.dry || out.export || out.exportYears)) {
+    throw new Error('--reuse-from needs a probe command without export or dry')
   }
   if (out.export && out.exportYears) throw new Error('Conflicting exports; choose --export or --export-years')
   if (out.allFormats && out.nonTv) throw new Error('Conflicting format scopes; choose --all-formats or --non-tv')
@@ -645,6 +664,14 @@ function cliParserSelftest () {
   assert.equal(parseArgs(['--certified-probe-ids', 'ids.json', '--require-mal-universe', '--lanes', '2']).lanes, 2)
   assert.throws(() => parseArgs(['--probe-batch', '3', '--lanes', '2']), /--lanes needs a complete scan/)
   assert.throws(() => parseArgs(['--probe-all', '--lanes', '9']), /--lanes must be an integer/)
+  const pinned = parseArgs(['--certified-probe-ids', 'ids.json', '--require-mal-universe', '--reuse-from', './arm-1', '--max-response-age', '7d'])
+  assert.equal(pinned.reuseFrom, path.resolve('./arm-1'))
+  assert.equal(pinned.maxResponseAgeMs, 7 * 86_400_000)
+  assert.equal(parseArgs(['--probe-all']).reuseFrom, null)
+  assert.throws(() => parseArgs(['--probe-all', '--max-response-age', '7d']), /needs --reuse-from/)
+  assert.throws(() => parseArgs(['--probe-all', '--reuse-from', './arm-1', '--max-response-age', 'week']), /max-response-age/)
+  assert.throws(() => parseArgs(['--status', '--reuse-from', './arm-1']), /needs a probe command/)
+  assert.throws(() => parseArgs(['--probe-all', '--dry', '--reuse-from', './arm-1']), /needs a probe command/)
   const targetScope = { ids: [1, 3] }
   const targetedWorkload = { entries: targetScope.ids.map(id => ({ id })) }
   const resumed = { entries: { 1: { status: 'ok' }, 2: { status: 'ok' } } }
@@ -6680,6 +6707,11 @@ const BENCHMARK_COMMON_SOURCE_FILES = [
   '.local/scripts/strict-relations-artifact.mjs',
   '.local/scripts/strict-benchmark-lock.mjs',
   '.local/scripts/benchmark-lanes.mjs',
+  // Transport v11: the served retry policy and its checks, the response store and the per-host
+  // pacer. Each decides which answers a row is built from.
+  'scripts/strict-transport-v11.mjs',
+  'scripts/strict-response-store.mjs',
+  'scripts/strict-host-pacing.mjs',
   '.local/scripts/anilist-auth.mjs',
   '.local/scripts/ui-stub.mjs',
   // Keep the gate classifier and harness self-check in the same before-and-after source
@@ -7111,7 +7143,9 @@ async function main () {
         'selected-torrent-metadata',
         'selected-torrent-metadata-index',
         TORRENT_MANIFEST_CACHE_DIRECTORY,
-        'evidence'
+        'evidence',
+        // The response store holds this run's answers; a reset run starts with none.
+        RESPONSE_STORE_DIRECTORY
       ]
         .filter((name) => fs.existsSync(path.join(args.progress, name)))
       if (stale.length || evidenceDirs.length) {
@@ -7201,6 +7235,25 @@ async function main () {
     assertTargetedProbeIds(runManifest.targetedScope, fs.readdirSync(args.progress).map(file => numericProbeFilename(file)?.id).filter(id => id != null))
   }
   reconcileProbeCheckpoints(args.progress, lib, catalog, runManifest || readRunManifest(args.progress))
+  // R5: every answer a probe is served is kept in `<progress>/responses/` and asked for again
+  // only when it is missing there (and, in pinned mode, from the --reuse-from store), so a
+  // resumed or deferred row refetches nothing it was answered. The store's mode is fixed when it
+  // is created (a lane coordinator creates it before forking); each probing process appends to
+  // its own index and takes per-host politeness slots from the run's one pacer.
+  if (!args.dry) {
+    const storeOptions = { dir: path.join(args.progress, RESPONSE_STORE_DIRECTORY), reuseFrom: args.reuseFrom, maxResponseAgeMs: args.maxResponseAgeMs }
+    const storeMeta = prepareResponseStore(storeOptions)
+    if (args.lanes <= 1 || laneWorker) {
+      strictAutoGrabTransport.useAnswerStore({
+        store: openResponseStore({ ...storeOptions, lane: laneWriterName() }),
+        hostPacer: createRunHostPacer()
+      })
+    }
+    if (!laneWorker) {
+      console.log(`[responses] ${storeMeta.mode} store ${storeOptions.dir}` +
+        (storeMeta.reuseFrom ? ` reusing ${storeMeta.reuseFrom}${storeMeta.reuseNotBefore ? ` (answers since ${storeMeta.reuseNotBefore})` : ''}` : ''))
+    }
+  }
   const runSourceStatSeal = createBenchmarkSourceStatSeal(runManifest, args.library, args.certifiedProbeIds)
   const scopedLibrary = scopedBenchmarkLibrary(args.library, lib, args.targetFormat)
   // A targeted scope runs in library order (MAL rank on a top-N library), not in its sorted-ID

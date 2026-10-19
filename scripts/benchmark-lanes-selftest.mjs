@@ -4,12 +4,31 @@
 // dies fails the run and stops the others.
 import assert from 'node:assert/strict'
 import {
-  isLaneWorker, withCascadeToken, nextLaneEntryId, sendLaneRow, reportLaneResult, finishLaneWorker, runProbeLanes
+  isLaneWorker, withCascadeToken, nextLaneEntryId, sendLaneRow, reportLaneResult, finishLaneWorker, runProbeLanes,
+  createRunHostPacer, laneWriterName
 } from '../.local/scripts/benchmark-lanes.mjs'
 
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms))
 
-if (isLaneWorker()) {
+if (isLaneWorker() && process.env.LANES_SELFTEST_PACING) {
+  // Every row makes paced (nyaa.si) and unpaced attempts at once, through the run's shared pacer.
+  const pacer = createRunHostPacer()
+  for (let id = await nextLaneEntryId(); id != null; id = await nextLaneEntryId()) {
+    const attempt = async (host) => {
+      const release = await pacer.acquire(host)
+      await sleep(8)
+      release()
+    }
+    const unpacedStarted = Date.now()
+    const releaseUnpaced = await pacer.acquire('feed.animetosho.net')
+    const unpacedWait = Date.now() - unpacedStarted
+    releaseUnpaced()
+    await Promise.all([attempt('nyaa.si'), attempt('nyaa.si'), attempt('nyaa.si')])
+    sendLaneRow({ id, lane: laneWriterName(), unpacedWait })
+    await reportLaneResult(id)
+  }
+  finishLaneWorker()
+} else if (isLaneWorker()) {
   const crashOn = Number(process.env.LANES_SELFTEST_CRASH_ON || 0)
   for (let id = await nextLaneEntryId(); id != null; id = await nextLaneEntryId()) {
     if (id === crashOn) process.exit(9)
@@ -59,5 +78,25 @@ if (isLaneWorker()) {
     lanes: 2, ids, lockToken: 'selftest', onRow () {}, onResult () {}, holdUntil: () => true
   })
   assert.equal(crashed.failed?.code, 9, 'a worker that dies fails the run')
-  console.log('Probe lanes selftest passed: ids once, one cascade at a time, first row alone, rows before results, a dead worker fails the run.')
+
+  // Per-host politeness across lanes: every worker's nyaa attempts share the coordinator's one
+  // pacer (at most 2 in flight, a start gap between grants); unpaced hosts never wait for it.
+  delete process.env.LANES_SELFTEST_CRASH_ON
+  process.env.LANES_SELFTEST_PACING = '1'
+  const grants = []
+  const paced = new Map()
+  const pacing = await runProbeLanes({
+    lanes: 3, ids: ids.slice(0, 9), lockToken: 'selftest', onRow: (row) => paced.set(row.id, row), onResult () {},
+    hostPacing: { groups: { nyaa: { hosts: ['nyaa.si'], maxInFlight: 2, startGapMs: 20 } } },
+    onHostGrant: (group, at, inFlight) => grants.push({ group, at, inFlight })
+  })
+  delete process.env.LANES_SELFTEST_PACING
+  assert.equal(pacing.failed, null)
+  assert.equal(grants.length, 9 * 3, 'every nyaa attempt of every lane went through the one pacer, nothing else did')
+  assert.ok(grants.every(grant => grant.group === 'nyaa' && grant.inFlight <= 2), 'never more than 2 nyaa attempts in flight across lanes')
+  for (let i = 1; i < grants.length; i++) assert.ok(grants[i].at - grants[i - 1].at >= 20, `grant gap ${grants[i].at - grants[i - 1].at} ms`)
+  assert.ok(new Set([...paced.values()].map(row => row.lane)).size > 1, 'more than one lane asked')
+  assert.ok([...paced.values()].every(row => /^lane-[0-2]$/.test(row.lane)), 'each worker knows its lane (its store index file)')
+  assert.ok([...paced.values()].every(row => row.unpacedWait < 5), 'an unpaced host never waits for the pacer')
+  console.log('Probe lanes selftest passed: ids once, one cascade at a time, first row alone, rows before results, a dead worker fails the run, lanes share one host pacer.')
 }
