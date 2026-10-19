@@ -19,6 +19,7 @@
  * artifact is captured by exactly one row (as in a serial run).
  */
 import { fork } from 'node:child_process'
+import os from 'node:os'
 import readline from 'node:readline'
 
 export const LANE_WORKER_ENV = 'SHIRU_PROBE_LANE_WORKER'
@@ -143,11 +144,22 @@ export async function runProbeLanes ({
   let tokenHolder = null
   const workers = []
 
+  // The cascade is the run's critical path: on a busy machine the token holder keeps the CPU a serial run would have,
+  // and the other workers take what is left (their work is not on the critical path).
+  const setPriorities = () => {
+    for (const worker of workers) {
+      if (!worker.pid || worker.exitCode != null) continue
+      try {
+        os.setPriority(worker.pid, !tokenHolder || worker === tokenHolder ? os.constants.priority.PRIORITY_NORMAL : os.constants.priority.PRIORITY_BELOW_NORMAL)
+      } catch {}
+    }
+  }
   const grantToken = () => {
-    if (tokenHolder || !tokenWaiters.length) return
+    if (tokenHolder || !tokenWaiters.length) return setPriorities()
     const [worker, seq] = tokenWaiters.shift()
     if (!worker.connected) return grantToken()
     tokenHolder = worker
+    setPriorities()
     worker.send({ seq, granted: true })
   }
   const dispatch = () => {
@@ -174,8 +186,7 @@ export async function runProbeLanes ({
     })
     workers.push(worker)
     // A send racing a worker's exit is reported here; the exit handler below decides.
-    worker.on('error', (error) => process.stderr.write(`[lanes] worker ${lane}: ${error?.message || error}
-`))
+    worker.on('error', (error) => process.stderr.write(`[lanes] worker ${lane}: ${error?.message || error}\n`))
     readline.createInterface({ input: worker.stdout }).on('line', (line) => process.stdout.write(line + '\n'))
     readline.createInterface({ input: worker.stderr }).on('line', (line) => process.stderr.write(line + '\n'))
     worker.on('message', (message) => {
