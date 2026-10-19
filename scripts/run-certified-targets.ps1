@@ -60,6 +60,10 @@ param(
     [switch]$Check,
     [ValidateRange(1, 50)][int]$MaxProbeAttempts = 8,
     [ValidateRange(512, 8192)][int]$ProbeHeapMb = 1536,
+    # Probe worker processes (.local/scripts/benchmark-lanes.mjs). Lanes overlap each row's
+    # non-search work (target build, delivery walk, metadata, scrapes, retry waits) while
+    # search cascades still run one at a time; rows and verdicts do not depend on it.
+    [ValidateRange(1, 4)][int]$Lanes = 1,
     # The frozen 10,000-row MAL library every ledger is pinned to. Change only for a new freeze.
     [string]$LibrarySha256 = '6bf041733d45bb7b349ff3f81e6255e1ef436a9d77aeeae1756f394b1984f9a4',
     [switch]$WorkerWindow
@@ -204,7 +208,7 @@ try {
         Write-Output "  scope      $Scope"
         Write-Output "  ids        $Ids ($idCount IDs$(if ($idsBuilt) { '; built on launch' }))"
         Write-Output "  progress   $Progress$(if ($Resume) { ' (resume)' })"
-        Write-Output "  probe      up to $MaxProbeAttempts passes, heap $ProbeHeapMb MB"
+        Write-Output "  probe      up to $MaxProbeAttempts passes, heap $ProbeHeapMb MB, $Lanes lane(s)"
         Write-Output "  report     $reportPath"
         Write-Output "  node       $node"
         if ($ParentLedger) { Write-Output "  reconcile  $reconcilePath ($reconcileMode)$(if (-not $writeTemplate) { ' (exists)' })" }
@@ -220,7 +224,8 @@ if (-not $WorkerWindow) {
     $quote = { param($value) '"' + $value + '"' }
     $launchArgs = @('-NoLogo', '-NoProfile', '-NoExit', '-ExecutionPolicy', 'Bypass', '-File', (& $quote $PSCommandPath), '-WorkerWindow',
         '-Workspace', (& $quote $Workspace), '-Library', (& $quote $Library), '-Ids', (& $quote $Ids), '-Progress', (& $quote $Progress),
-        '-Scope', $Scope, '-MaxProbeAttempts', $MaxProbeAttempts, '-ProbeHeapMb', $ProbeHeapMb, '-LibrarySha256', $LibrarySha256)
+        '-Scope', $Scope, '-MaxProbeAttempts', $MaxProbeAttempts, '-ProbeHeapMb', $ProbeHeapMb, '-LibrarySha256', $LibrarySha256,
+        '-Lanes', $Lanes)
     if ($ParentLedger) { $launchArgs += @('-ParentLedger', (& $quote $ParentLedger)) }
     if ($Resume) { $launchArgs += '-Resume' }
     Start-Process -FilePath $shellPath -ArgumentList $launchArgs -WorkingDirectory $Workspace -WindowStyle Normal | Out-Null
@@ -251,9 +256,11 @@ Write-Host "Monitor from another shell (read-only): node scripts/benchmark-certi
 $probeCode = 1
 for ($attempt = 1; $attempt -le $MaxProbeAttempts; $attempt++) {
     Write-Host "=== probe pass $attempt/$MaxProbeAttempts $(Get-Date -Format 'yyyy-MM-dd HH:mm:ss') ==="
-    $probeCode = Invoke-Logged $probeLog @("--max-old-space-size=$ProbeHeapMb", '--import', $hook, '--experimental-default-type=module',
+    $probeArgs = @("--max-old-space-size=$ProbeHeapMb", '--import', $hook, '--experimental-default-type=module',
         '.local/scripts/library-search-audit.mjs', '--library', $runLibrary, '--progress', $Progress,
-        '--require-mal-universe', '--certified-probe-ids', $Ids) -Watch $heapExhausted
+        '--require-mal-universe', '--certified-probe-ids', $Ids)
+    if ($Lanes -gt 1) { $probeArgs += @('--lanes', $Lanes) }
+    $probeCode = Invoke-Logged $probeLog $probeArgs -Watch $heapExhausted
     $passHeapExhausted = $script:LoggedPassMatched
     if ($probeCode -eq 0 -or $probeCode -eq 2) { break }   # traversed: 0 all PASS-able, 2 misses remain
     if ($passHeapExhausted) { Write-Host "probe pass $attempt ran out of heap (V8 FATAL ERROR in this pass)" }

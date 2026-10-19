@@ -150,7 +150,18 @@ const {
   writeRelationsArtifact,
   resetRelationsArtifactLoadCacheForTest
 } = await import('./strict-relations-artifact.mjs')
-const { acquireStrictBenchmarkLock, strictBenchmarkLockSelftest } = await import('./strict-benchmark-lock.mjs')
+const { acquireStrictBenchmarkLock, assertLaneWorkerLease, strictBenchmarkLockSelftest } = await import('./strict-benchmark-lock.mjs')
+const {
+  LANE_LOCK_TOKEN_ENV,
+  isLaneWorker,
+  parseLaneCount,
+  withCascadeToken,
+  nextLaneEntryId,
+  sendLaneRow,
+  reportLaneResult,
+  finishLaneWorker,
+  runProbeLanes
+} = await import('./benchmark-lanes.mjs')
 
 const ROOT = path.resolve(__dirname, '..')
 const REPOSITORY_ROOT = path.resolve(ROOT, '..')
@@ -504,7 +515,10 @@ function parseArgs (argv) {
     // launcher asks for this additional contract so it cannot mistake such a library for a
     // complete, source-pinned popularity universe.
     requireMalUniverse: false,
-    targetFormat: null
+    targetFormat: null,
+    // Worker processes for a complete scan (benchmark-lanes.mjs). Scheduling only: rows,
+    // evidence and the manifest fingerprint are the same for any lane count.
+    lanes: 1
   }
   const seen = new Set()
   const mark = (flag) => {
@@ -558,6 +572,7 @@ function parseArgs (argv) {
     else if (a === '--probe-batch') out.probeBatch = positiveInteger(a, readValue(a, i++))
     else if (a === '--library') out.library = path.resolve(readValue(a, i++))
     else if (a === '--progress') out.progress = path.resolve(readValue(a, i++))
+    else if (a === '--lanes') out.lanes = parseLaneCount(readValue(a, i++))
     else throw new Error(`Unknown argument ${a}`)
   }
   if (out.probeIds && !fs.existsSync(out.probeIds)) {
@@ -571,6 +586,9 @@ function parseArgs (argv) {
   if (probeSelectors > 1) throw new Error('Conflicting probe selectors; choose exactly one probe command')
   if (out.certifiedProbeIds && (!out.requireMalUniverse || out.targetFormat || out.export || out.exportYears || out.dry || out.status)) {
     throw new Error('--certified-probe-ids requires --require-mal-universe and an unchanged full library, without export, format, dry or status selectors')
+  }
+  if (out.lanes > 1 && (!(out.probeAll || out.certifiedProbeIds) || out.export || out.exportYears || out.dry)) {
+    throw new Error('--lanes needs a complete scan (--probe-all or --certified-probe-ids) without export or dry')
   }
   if (out.export && out.exportYears) throw new Error('Conflicting exports; choose --export or --export-years')
   if (out.allFormats && out.nonTv) throw new Error('Conflicting format scopes; choose --all-formats or --non-tv')
@@ -603,6 +621,10 @@ function cliParserSelftest () {
   assert.throws(() => parseArgs(['--certified-probe-ids', 'ids.json', '--require-mal-universe', '--dry']), /without export, format, dry or status/)
   assert.throws(() => parseArgs(['--certified-probe-ids', 'ids.json', '--require-mal-universe', '--target-format', 'TV']), /without export, format, dry or status/)
   assert.equal(parseArgs(['--certified-probe-ids', 'ids.json', '--require-mal-universe']).certifiedProbeIds, path.resolve('ids.json'))
+  assert.equal(parseArgs(['--certified-probe-ids', 'ids.json', '--require-mal-universe']).lanes, 1)
+  assert.equal(parseArgs(['--certified-probe-ids', 'ids.json', '--require-mal-universe', '--lanes', '2']).lanes, 2)
+  assert.throws(() => parseArgs(['--probe-batch', '3', '--lanes', '2']), /--lanes needs a complete scan/)
+  assert.throws(() => parseArgs(['--probe-all', '--lanes', '9']), /--lanes must be an integer/)
   const targetScope = { ids: [1, 3] }
   const targetedWorkload = { entries: targetScope.ids.map(id => ({ id })) }
   const resumed = { entries: { 1: { status: 'ok' }, 2: { status: 'ok' } } }
@@ -4117,7 +4139,7 @@ async function strictAutograbCascade (target, { dry = false, progressDir = null,
           skips: [],
           debug: { dry: true, modal: false, serial: true, waves: [], queryHits: [] }
         }
-      : await cascadeSearch(target, STRICT_AUTOGRAB_SETTINGS, {
+      : await withCascadeToken(() => cascadeSearch(target, STRICT_AUTOGRAB_SETTINGS, {
           modal: false,
           serial: true,
           // Neutral ledger is deliberate: a historical local queue must never make the
@@ -4128,7 +4150,7 @@ async function strictAutograbCascade (target, { dry = false, progressDir = null,
             scrapeSeeders: (hashes, { source } = {}) => fetchSeederScrape(hashes, { source })
           },
           debug: true
-        })
+        }))
   } catch (caught) {
     error = String(caught?.message || caught)
     cascade = {
@@ -6604,6 +6626,7 @@ const BENCHMARK_COMMON_SOURCE_FILES = [
   '.local/scripts/strict-autograb-transport.mjs',
   '.local/scripts/strict-relations-artifact.mjs',
   '.local/scripts/strict-benchmark-lock.mjs',
+  '.local/scripts/benchmark-lanes.mjs',
   '.local/scripts/anilist-auth.mjs',
   '.local/scripts/ui-stub.mjs',
   // Keep the gate classifier and harness self-check in the same before-and-after source
@@ -6975,9 +6998,17 @@ async function main () {
     }
   }
   assertBenchmarkLaunchLease(args.progress)
-  const benchmarkLock = acquireStrictBenchmarkLock(args.progress, {
-    command: process.argv.slice(2).join(' ')
-  })
+  const laneWorker = isLaneWorker()
+  if (laneWorker) {
+    if (args.lanes < 2 || args.reset || args.status) throw new Error('lane worker started outside a lanes scan')
+    assertLaneWorkerLease(args.progress, process.env[LANE_LOCK_TOKEN_ENV])
+  }
+  // A lane worker runs under its coordinator's lock (benchmark-lanes.mjs).
+  const benchmarkLock = laneWorker
+    ? { token: null, release () {} }
+    : acquireStrictBenchmarkLock(args.progress, {
+        command: process.argv.slice(2).join(' ')
+      })
   const releaseBenchmarkLockOnSignal = () => {
     benchmarkLock.release()
     process.exit(130)
@@ -7131,6 +7162,14 @@ async function main () {
     }
   }
 
+  function recordSavedRow (result) {
+    if (entryTerminal(result)) catalog.entries[String(result.id)] = compactCatalogRecord(result)
+    else delete catalog.entries[String(result.id)]
+    appendJsonl(args.progress, result)
+    pendingDerivedViewUpdates++
+    if (pendingDerivedViewUpdates >= DERIVED_VIEW_CHECKPOINT_EVERY) flushDerivedViews()
+  }
+
   /**
    * @param {any} entry
    */
@@ -7163,11 +7202,9 @@ async function main () {
     // atomically before touching either derived catalog view, so a crash can never advance
     // the resume cursor past a missing probe file.
     writeProbeCheckpoint(args.progress, entry.id, result)
-    if (entryTerminal(result)) catalog.entries[String(entry.id)] = compactCatalogRecord(result)
-    else delete catalog.entries[String(entry.id)]
-    appendJsonl(args.progress, result)
-    pendingDerivedViewUpdates++
-    if (pendingDerivedViewUpdates >= DERIVED_VIEW_CHECKPOINT_EVERY) flushDerivedViews()
+    // A lane worker hands the row to its coordinator, the only writer of the derived views.
+    if (laneWorker) sendLaneRow(result)
+    else recordSavedRow(result)
     const gate = classifyProbeGates(result)
     console.log(`\nSaved probe-${entry.id}.json · status=${result.status} miss=${result.missClass}`)
     printedVerdicts.set(Number(result.id), gate.verdict)
@@ -7190,12 +7227,7 @@ async function main () {
     let misses = 0
     let oks = 0
     const deferred = new Set()
-    while (done < limit) {
-      const entry = nextPending(workload, catalog, deferred)
-      if (!entry) {
-        console.log(deferred.size ? `Scan finished; ${deferred.size} entries deferred with unresolved evidence.` : 'All entries terminal.')
-        break
-      }
+    const probeWithRetries = async (entry) => {
       let result
       for (let attempt = 1; attempt <= (completeScan ? 3 : 1); attempt++) {
         try {
@@ -7209,6 +7241,24 @@ async function main () {
           await sleep(attempt * 15000)
         }
       }
+      return result
+    }
+    if (laneWorker) {
+      // Probe whatever the coordinator hands out; it keeps the tallies and derived views.
+      const byId = new Map(workload.entries.map((e) => [Number(e.id), e]))
+      for (let id = await nextLaneEntryId(); id != null; id = await nextLaneEntryId()) {
+        const entry = byId.get(id)
+        if (!entry) throw new Error(`lane worker got an id outside the workload: ${id}`)
+        await probeWithRetries(entry)
+        await reportLaneResult(id)
+      }
+      assertRunManifestStillCurrent(runManifest, args, lib)
+      finishLaneWorker()
+      return
+    }
+    // One finished entry (after its retries): the same accounting for a serial scan and for
+    // a lanes coordinator. Returns an exit code when the scan must stop here.
+    const accountEntry = (entry, result) => {
       done++
       if (completeScan && (!result || retryableProbeStatus(result))) {
         deferred.add(Number(entry.id))
@@ -7219,19 +7269,18 @@ async function main () {
         if (!result) printedVerdicts.set(Number(entry.id), retryingVerdict('source_timeout'))
         flushDerivedViews()
         console.log(`RETRYING #${entry.id} | deferred after 3 attempts; checkpoint remains pending; continuing catalog`)
-        continue
+        return null
       }
       if (retryableProbeStatus(result)) {
         console.log(`RETRYABLE_PROBE id=${result.id} status=${result.status}`)
         console.log(`  (retry later) ${result.missClass} for id=${result.id}; checkpoint remains pending`)
         flushDerivedViews()
         assertRunManifestStillCurrent(runManifest, args, lib)
-        process.exitCode = 75
-        return
+        return 75
       }
       if (result.status === 'ok' || result.status === 'not_yet_released' || result.status === 'cancelled' || result.status === 'unsupported_format_music') {
         oks++
-        continue
+        return null
       }
       misses++
       // --probe-all continues through misses (full library test). Batch stops.
@@ -7239,10 +7288,63 @@ async function main () {
         flushDerivedViews()
         console.log(`\nBatch stopped on miss id=${result.id} class=${result.missClass}`)
         assertRunManifestStillCurrent(runManifest, args, lib)
-        process.exitCode = 2
-        return
+        return 2
       }
       console.log(`  (continue) miss tally=${misses} ok=${oks} done=${done}`)
+      return null
+    }
+    if (args.lanes > 1) {
+      // benchmark-lanes.mjs: workers probe, this process keeps every tally and derived view.
+      // nextPending's order, all at once: every non-terminal entry in workload order.
+      const order = workload.entries.filter((e) => !entryTerminal(catalog.entries[String(e.id)])).map((e) => Number(e.id))
+      const byId = new Map(workload.entries.map((e) => [Number(e.id), e]))
+      const lastRow = new Map()
+      let stopCode = null
+      console.log(`[lanes] ${args.lanes} workers over ${order.length} pending entries; one search cascade at a time`)
+      const { failed } = await runProbeLanes({
+        lanes: args.lanes,
+        ids: order,
+        lockToken: benchmarkLock.token,
+        onRow: (row) => {
+          lastRow.set(Number(row.id), row)
+          recordSavedRow(row)
+          printedVerdicts.set(Number(row.id), classifyProbeGates(row).verdict)
+        },
+        onResult: (id) => {
+          // The row its last attempt saved (null when every attempt threw first), as the
+          // serial loop's `result`.
+          const code = accountEntry(byId.get(id), lastRow.get(id) ?? null)
+          if (code != null && stopCode == null) stopCode = code
+          return code != null
+        },
+        // The corpus's relations artifact is captured by its first terminal row; until then
+        // only one row is in flight, exactly as in a serial scan.
+        holdUntil: (id) => entryTerminal(lastRow.get(id))
+      })
+      if (failed) {
+        flushDerivedViews()
+        throw new Error(`probe lane ${failed.lane} exited with ${failed.signal || `code ${failed.code}`}`)
+      }
+      if (stopCode != null) {
+        process.exitCode = stopCode
+        return
+      }
+      if (deferred.size) console.log(`Scan finished; ${deferred.size} entries deferred with unresolved evidence.`)
+      else if (nextPending(workload, catalog)) throw new Error('lanes finished with pending entries left')
+      else console.log('All entries terminal.')
+    } else {
+      while (done < limit) {
+        const entry = nextPending(workload, catalog, deferred)
+        if (!entry) {
+          console.log(deferred.size ? `Scan finished; ${deferred.size} entries deferred with unresolved evidence.` : 'All entries terminal.')
+          break
+        }
+        const code = accountEntry(entry, await probeWithRetries(entry))
+        if (code != null) {
+          process.exitCode = code
+          return
+        }
+      }
     }
     flushDerivedViews()
     const verdictSummary = printedVerdictSummary()

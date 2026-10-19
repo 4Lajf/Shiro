@@ -268,6 +268,7 @@ export function acquireStrictBenchmarkLock (progressDir, details = {}) {
   let released = false
   return {
     lockPath,
+    token,
     release () {
       if (released) return
       released = true
@@ -282,6 +283,21 @@ export function acquireStrictBenchmarkLock (progressDir, details = {}) {
         // effort cleanup. The next launcher will fail closed and show the path.
       }
     }
+  }
+}
+
+/**
+ * A lane worker (benchmark-lanes.mjs) runs under its coordinator's lock instead of taking
+ * one: the directory's lock must be valid, held by the parent process, and carry the exact
+ * token the parent handed down. Anything else fails closed.
+ */
+export function assertLaneWorkerLease (progressDir, token, parentPid = process.ppid) {
+  const root = path.resolve(String(progressDir || ''))
+  const lockPath = path.join(root, STRICT_BENCHMARK_LOCK_FILE)
+  const lock = readLock(lockPath)
+  if (!validLockForDirectory(lock, root) || !token || lock.token !== token ||
+      Number(lock.pid) !== Number(parentPid) || ownerAlive(lock.pid) !== true) {
+    throw new Error(`Lane worker refused: ${lockPath} is not its live coordinator's lock.`)
   }
 }
 
