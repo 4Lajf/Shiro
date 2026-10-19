@@ -21,8 +21,8 @@ import {
   stripSeasonWords,
   unownedNamedArc
 } from './titleNormalize.js'
-import { AIRDATE_MARGIN_MS, allowedSearchEpisodes, serialFormat, chainReadsOtherKey, prequelContinuousPackMapping, prologueFirstKey, countedKeyNumber } from './episodeMapping.js'
-import { canonicalTitle, claimKeys, ownTitleList, closingSymbol, competingOwners, discSourced, sharedNameIndex, explicitTitleYears, latinProjection, mainTitle, nameSeasonOneCountsOn, titleOpenings, titleOpeningCuts, ownTitleSeasonOne, nativeKey, ownershipKey, ownershipReadings, premieredAfter, premiereStamp, premiereWindow, runEnd, publishedWhileAiring, releaseTitlePrefix, sameYearOpening, statesOwnSeason, weeklyAiringDoubt, workOwnershipKeys, yearNamesOwnLine } from './aliasOwnership.js'
+import { AIRDATE_MARGIN_MS, allowedSearchEpisodes, serialFormat, chainReadsOtherKey, prequelContinuousPackMapping, prologueFirstKey } from './episodeMapping.js'
+import { canonicalTitle, claimKeys, ownTitleList, closingSymbol, competingOwners, countedKeyNumber, discSourced, sharedNameIndex, explicitTitleYears, latinProjection, mainTitle, nameSeasonOneCountsOn, titleOpenings, titleOpeningCuts, ownTitleSeasonOne, nativeKey, ownershipKey, ownershipReadings, premieredAfter, premiereStamp, premiereWindow, runEnd, publishedWhileAiring, releaseTitlePrefix, sameYearOpening, statesOwnSeason, weeklyAiringDoubt, workOwnershipKeys, yearNamesOwnLine } from './aliasOwnership.js'
 import { isVideoFilePath as isPlayableFilePath } from '../../anime/videoFiles.js'
 import { broadcastOrderEpisode, episodesFromFileName } from '../../anime/episodeFromName.js'
 import { maskLiteralTargetTitles } from '../../anime/titleOwnedTokens.js'
@@ -55,9 +55,9 @@ function bindNativeIdentity (originalTarget, resolvedTarget = originalTarget) {
   return target
 }
 
-export const BENCHMARK_VERIFIER_VERSION = 'strict-title-v89'
+export const BENCHMARK_VERIFIER_VERSION = 'strict-title-v90'
 /** Proof derived from the immutable `info` dictionary and its actual file list. */
-export const BENCHMARK_FILE_VERIFIER_VERSION = 'strict-file-v95'
+export const BENCHMARK_FILE_VERIFIER_VERSION = 'strict-file-v96'
 /**
  * The benchmark target builder (`buildTarget` in the probe, its replay in the report) whose
  * snapshots this verifier reads. A snapshot from another builder carries other evidence
@@ -65,7 +65,7 @@ export const BENCHMARK_FILE_VERIFIER_VERSION = 'strict-file-v95'
  * `ownEpisodeRenumbering`, owner rows without their numbering `reach` / `chain`), so
  * measurement replays refuse it instead of verifying against it.
  */
-export const BENCHMARK_TARGET_BUILDER_VERSION = 'audit-target-v47'
+export const BENCHMARK_TARGET_BUILDER_VERSION = 'audit-target-v48'
 /**
  * The target's relation snapshot: its direct relations (`relatedTitles`, hashed as `relationSnapshotSha256`) and apart from
  * them the franchise's next parts past them (`sequelChain`). The one builder both the probe (`library-search-audit.mjs`) and
@@ -3069,10 +3069,10 @@ function sceneNumberingReading (line, episode, target, published) {
   }
   const sxe = /(?:^|[^A-Za-z0-9])S0*(\d{1,2})E0*(\d{1,3})(?![0-9]|[.,]5(?![0-9]|\.(?!(?:mkv|mp4|m4v|avi|webm)\b)))/i.exec(String(line || '').replace(/_/g, ' '))
   // TVDB's season syntax in the season of a key whose slot left the season's step (`drift`) names no key: not this one
-  // by its number, nor another; save AniList's chain count of the key out in its airing week (`chainWeekNumber`), which names it.
+  // by its number, nor another; save another count of the key out while nearer it than a key so numbered (`countedKeyNumber`), which names it.
   if (scene.shift === 'drift') {
     if (!sxe || Number(sxe[1]) !== Number(scene.season)) return null
-    return chainWeekNumber(target, Number(sxe[2]), published) ? { sceneSyntax: true, matches: true, unproven: false }
+    return countedKeyNumber(target, Number(sxe[2]), published) ? { sceneSyntax: true, matches: true, unproven: false }
       : { sceneSyntax: false, matches: true, unproven: true, dropped: true }
   }
   // Where TVDB merges two of AniList's episodes, a stream may split them as AniList does: its
@@ -3097,23 +3097,6 @@ function sceneNumberingReading (line, episode, target, published) {
   const laterAired = scene.shift === 'special' && !!sxe && Number(sxe[1]) === laterSeason && Number(sxe[2]) === episode &&
     published != null && laterAirDate != null && published >= laterAirDate
   return { sceneSyntax: false, matches: !laterAired, unproven: true, laterAired }
-}
-
-/**
- * AniList's chain count of the key (`chainEpisodes + key`: `SAKAMOTO DAYS S01E16` for the second part's key 5 after 11) where
- * TVDB numbers the key lower (`sceneNumbering`), so that TVDB's reading of the number is a later key: out in the key's airing
- * week, before the next key aired (or, the entry's last key, before any serial sequel premiered), no later key had aired, so
- * the number is the key's.
- */
-function chainWeekNumber (target, number, published) {
-  const key = Number(target?.nextEpisode)
-  const aired = instantMs(target?.episodeAirDate)
-  const following = instantMs(target?.followingAirDate)
-  if (!(Number(target?.chainEpisodes) > 0) || number !== Number(target.chainEpisodes) + key || !(Number(target?.sceneNumbering?.episode) < number) ||
-      published == null || aired == null || publishedBefore(published, aired)) return false
-  if (following != null) return publishedBefore(published, following)
-  return key === Number(target?.episodes) && !(target?.relatedTitles || []).some((relation) => relation?.relationType === 'SEQUEL' &&
-    serialFormat(relation) && !premieredAfter(relation, published))
 }
 
 /**
@@ -3453,10 +3436,10 @@ export function verifyBenchmarkCandidate (candidate, target, opts = {}) {
   // on a line naming it only by a synonym: that name may be another work's, whose first season it states.
   const catalogNames = catalogNameList(target)
   const synonymOnly = !!evidence && catalogNames.length > 0 && !catalogNames.some((name) => name === evidence.alias || mainTitle(name) === evidence.alias)
-  // TVDB's season of the key stated with AniList's chain count of it, out in its airing week (`chainWeekNumber`), is the key's.
+  // TVDB's season of the key stated with another count of it, out while nearer it than a key so numbered (`countedKeyNumber`), is the key's.
   if (Number.isFinite(statedSeason) && statedSeason > 0 && (installment == null || (wantedSeason == null && synonymOnly)) &&
       !catalogAliases(target).some((alias) => aliasDeclaresSeason(alias.title, statedSeason)) &&
-      !(statedSeason === Number(target?.mappedSeason) && chainWeekNumber(target, episode, published))) {
+      !(statedSeason === Number(target?.mappedSeason) && countedKeyNumber(target, episode, published))) {
     // A stated season on an entry whose own season is unknown (a sequel without a frozen
     // season) is not evidence for any season, S01 included.
     uncertainties.push('unproven_season_for_unsuffixed_target')

@@ -944,6 +944,22 @@ export const discSourced = (line) => DISC_SOURCE.test(String(line || '').replace
 const DISC_SOURCE = /(?:^|[^a-z0-9])(?:BD|BDs|Blu-?ray|BD-?Rip|BRRip|BDMV|BD-?Remux|Remux|DVD|DVD-?Rip|DVD[59]|LaserDisc|VHS)(?=$|[^a-z0-9])/i
 
 /**
+ * Whether a release's number is another count of the key (`weeklyRelease.counted`: ani.zip's absolute counting the specials,
+ * AniList's chain count), out from the key's air date while nearer it than a key numbered so (the last key's open count: until a
+ * serial sequel premiered): no other key is meant.
+ * @param {any} target
+ * @param {number} number
+ * @param {number | null} published
+ */
+export function countedKeyNumber (target, number, published) {
+  const aired = Date.parse(String(target?.episodeAirDate || ''))
+  return published != null && Number.isFinite(aired) && published >= aired - DAY_MS &&
+    (target?.weeklyRelease?.counted || []).some((count) => Number(count.number) === Number(number) && (count.until == null
+      ? !(target?.relatedTitles || []).some((relation) => relation?.relationType === 'SEQUEL' && serialFormat(relation) && !premieredAfter(relation, published))
+      : published < Date.parse(count.until)))
+}
+
+/**
  * Whether a work premiered after a torrent was published (a month's grace for an advance
  * screening of a January premiere): it is not what the torrent holds.
  * @param {{ year?: number | null }} owner
