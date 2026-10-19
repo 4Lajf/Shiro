@@ -375,10 +375,19 @@ export function extraMarkedPath (path, target) {
  * Whether a path holds an extra's file by its own kind beside its titles: its format word or the kind its titles end in
  * (`OVA/`, `Show Specials - 01`, `Show Recap`). Another kind's word (`Movie`, a `(Making)` note) does not.
  */
+// One stand-in per target, so the mask's per-target pattern cache holds across calls.
+const relatedMaskTargets = new WeakMap()
+function relatedMaskTarget (target) {
+  const titles = relatedTitleList(target)
+  const prior = target && typeof target === 'object' ? relatedMaskTargets.get(target) : null
+  if (prior && prior.rawSearchTitles.length === titles.length && prior.rawSearchTitles.every((title, i) => title === titles[i])) return prior
+  const related = { rawSearchTitles: titles }
+  if (target && typeof target === 'object') relatedMaskTargets.set(target, related)
+  return related
+}
 export function pathNamesOwnExtraKind (path, target, extrasKind = null) {
   // The extra's own titles carry its kind (`Show OVA - 01`); a related work's title using the word does not (`Special A - 01`).
-  const related = { rawSearchTitles: relatedTitleList(target) }
-  const text = maskLiteralTargetTitles(String(path || '').replace(/_/g, ' '), related)
+  const text = maskLiteralTargetTitles(String(path || '').replace(/_/g, ' '), relatedMaskTarget(target))
   const kind = extrasKind && new RegExp(String.raw`\b${String(extrasKind).replace(/_/g, '[\\s-]*')}s?\b`, 'i')
   return !!(OWN_FORMAT_WORD[String(target?.format || '').toUpperCase()]?.test(text) || kind?.test(text))
 }
@@ -427,8 +436,19 @@ function splitGluedInstallment (title, target) {
 // Show - Movie`): the word is the format's. A film number other than the one its own titles state, or a film word joined to
 // other contents (`Show Movie + OVA`), is left alone.
 const FILM_PIECE = String.raw`(?:(?:the\s+)?movie(?:\s+0*\d{1,2})?|\(\s*movie\s*\))`
+// Per target, as `ownSpelling`: every reader of a release's names typesets the same lines again.
+const filmTypographyCache = new WeakMap()
 export function filmTypography (title, target) {
   if (String(target?.format || '').toUpperCase() !== 'MOVIE' || !/\b(?:movie|eiga|gekijou?ban)\b/i.test(title)) return title
+  let cache = filmTypographyCache.get(target)
+  if (!cache) filmTypographyCache.set(target, cache = new Map())
+  if (!cache.has(title)) {
+    if (cache.size >= 4000) cache.clear()
+    cache.set(title, filmTypographyUncached(title, target))
+  }
+  return cache.get(title)
+}
+function filmTypographyUncached (title, target) {
   // Literal own titles only, none a head a related work's name runs on from (`Show` of the series `Show: Subtitle`).
   const owns = literalTitles(target)
   const related = relatedTitleList(target).map(foldAlnum)
@@ -469,9 +489,19 @@ const NUMBERED_PART = /(?:^|[\s\]])(?:[IVX]{1,4}|\d{1,2})\.(?=\s|$)|\b(?:part|ch
  * its digit, Hepburn as Kunrei, `m` before a labial as `n`, `ou` as `o` and every doubled letter single.
  */
 const NUMBER_WORDS = ['zero', 'one', 'two', 'three', 'four', 'five', 'six', 'seven', 'eight', 'nine', 'ten', 'eleven', 'twelve']
-const romanizedWord = (word) => NUMBER_WORDS.includes(word) ? String(NUMBER_WORDS.indexOf(word)) : word === 'wo' ? 'o' : word
+const romanizedWordUncached = (word) => NUMBER_WORDS.includes(word) ? String(NUMBER_WORDS.indexOf(word)) : word === 'wo' ? 'o' : word
   .replace(/tsu/g, 'tu').replace(/shi/g, 'si').replace(/chi/g, 'ti').replace(/sh/g, 'sy').replace(/ch/g, 'ty').replace(/fu/g, 'hu')
   .replace(/ji/g, 'zi').replace(/j/g, 'zy').replace(/m(?=[bpm])/g, 'n').replace(/ou/g, 'o').replace(/([a-z])\1+/g, '$1')
+// A pure function of the word, asked for the same words of a line and a name over and over (`spellingAlignment`).
+const romanizedWordCache = new Map()
+const romanizedWord = (word) => {
+  let folded = romanizedWordCache.get(word)
+  if (folded === undefined) {
+    if (romanizedWordCache.size >= 50000) romanizedWordCache.clear()
+    romanizedWordCache.set(word, folded = romanizedWordUncached(word))
+  }
+  return folded
+}
 /** Each word romanized on its own (`Days S3` is no `Days 3`), run together. */
 const romanizedFold = (words) => words.map(romanizedWord).join('')
 const spellingWords = (text) => [...String(text || '').matchAll(/[\p{L}\p{N}]+/gu)]
