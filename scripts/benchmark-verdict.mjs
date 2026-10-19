@@ -19,8 +19,12 @@
  * candidate dead. An unmeasured or historical seeder answer is NOT PASS (insufficient
  * evidence), never unreachable: excluding a row must cost evidence, not save it.
  *
- * NOT PASS reasons fall into five groups. When reasons conflict, wrong series wins, so a
- * wrong pick is never hidden behind a later size or availability stop.
+ * NOT PASS reasons fall into six groups. When reasons conflict, wrong series wins, so a
+ * wrong pick is never hidden behind a later size or availability stop. A walk whose only
+ * acceptable releases are private-tracker torrents (`private_tracker_only`, decided by the
+ * production `privateTrackerOnlyOutcome`) is its own group, "available on a private tracker
+ * only": the media exists, but not where AutoGrab may download it. Nothing was picked, so the
+ * refused releases' conflicts do not override it.
  *
  * Shared by the live runner, the dashboards, the independent report and the ledger
  * headline. Labels for app-level codes come from the shipped `reasons.js`.
@@ -55,13 +59,14 @@ export const UNREACHABLE_REASONS = Object.freeze([
 ])
 
 export const NOT_PASS_GROUPS = Object.freeze([
-  'wrong_series', 'source_timeout', 'blocked_by_size', 'no_acceptable_release', 'insufficient_evidence'
+  'wrong_series', 'source_timeout', 'blocked_by_size', 'private_tracker_only', 'no_acceptable_release', 'insufficient_evidence'
 ])
 
 export const GROUP_LABEL = Object.freeze({
   wrong_series: 'wrong series',
   source_timeout: 'source timeout',
   blocked_by_size: 'blocked by size',
+  private_tracker_only: 'available on a private tracker only',
   no_acceptable_release: 'no acceptable release',
   insufficient_evidence: 'insufficient evidence'
 })
@@ -86,6 +91,7 @@ const SOURCE_TIMEOUT = new Set([
   'nyaa_existence_unconfirmed', 'nyaaExistenceUnconfirmedIds'
 ])
 const BLOCKED_BY_SIZE = new Set(['over_size_band'])
+const PRIVATE_TRACKER_ONLY = new Set(['private_tracker_only'])
 const NO_ACCEPTABLE_RELEASE = new Set([
   'no_result', 'no_match', 'candidate_pool_exhausted', 'not_trusted', 'raw_disc', 'junk_extra',
   'invalid_candidate_hash', 'torrent_safety_dangerous_files'
@@ -151,12 +157,13 @@ export function isWrongSeriesCode (code) {
   return WRONG_SERIES_PREFIX.some(prefix => stem.startsWith(prefix))
 }
 
-/** @returns {'wrong_series'|'source_timeout'|'blocked_by_size'|'no_acceptable_release'|'insufficient_evidence'} */
+/** @returns {'wrong_series'|'source_timeout'|'blocked_by_size'|'private_tracker_only'|'no_acceptable_release'|'insufficient_evidence'} */
 export function notPassGroup (code) {
   const stem = normalizeReasonCode(code)
   if (isWrongSeriesCode(stem)) return 'wrong_series'
   if (SOURCE_TIMEOUT.has(stem)) return 'source_timeout'
   if (BLOCKED_BY_SIZE.has(stem)) return 'blocked_by_size'
+  if (PRIVATE_TRACKER_ONLY.has(stem)) return 'private_tracker_only'
   if (NO_ACCEPTABLE_RELEASE.has(stem)) return 'no_acceptable_release'
   return 'insufficient_evidence'
 }
@@ -522,6 +529,10 @@ export function reportRowVerdict ({ delta = {}, issues = [], probe = null, libra
   if (delta.nyaaExistenceUnconfirmed) return notPassVerdict('nyaa_existence_unconfirmed', conflicts)
   if (delta.unprovenSourceFailures) return notPassVerdict('source_timeout', conflicts)
   if (delta.unprovenMetadataFailures) return notPassVerdict('metadata_unavailable', conflicts)
+  // The report's replay found the walk's only acceptable releases private-tracker-only
+  // (privateTrackerOnlyOutcome). Nothing was picked: the refused releases' conflicts are not a
+  // wrong pick, so they do not move it into wrong series.
+  if (delta.privateTrackerOnly) return build(STATE.NOT_PASS, 'private_tracker_only', 'private_tracker_only')
   if (delta.noSelection) {
     const terminal = selection?.reason || probe?.missClass || 'no_pick'
     if (normalizeReasonCode(terminal) === 'no_seeders') {

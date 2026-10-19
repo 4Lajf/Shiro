@@ -1,5 +1,6 @@
 import { pickAcceptableRelease } from './pick.js'
-import { seederAvailability, privateTrackerOnly } from './seederScrape.js'
+import { seederAvailability, privateTrackerOnly, privateTrackerHosts, torrentAnnounceFacts } from './seederScrape.js'
+import { sanitizePrivatelyAvailable } from './privateAvailability.js'
 import { deliveryAttemptFamily, sizeBand, SIZE_BAND_NAMES } from './variety.js'
 import { isVideoFilePath } from '../../anime/videoFiles.js'
 import { NYAA_DELETED_REASON, NYAA_EXISTENCE_UNCONFIRMED_REASON, nyaaExistenceAttemptOutcome, nyaaExistenceIdentity } from './nyaaExistence.js'
@@ -69,6 +70,10 @@ import { animetoshoListed, listingTrusted } from './listedTrust.js'
 //   gate: an unspanned season pack the listing verifier calls ambiguous was delivered in band
 //   before, and must not become undeliverable for being measured more exactly. A pack-tier
 //   attempt never holds the band: by the listing it was above the ceiling all along.
+// Every result also carries `privatelyAvailable`: one record per release refused as
+// `private_tracker_only` (see privatelyAvailableRecord), so the app keeps the fact that the
+// episode exists on a private tracker without downloading it. No decision changes, so the
+// version is unchanged.
 export const VERIFIED_SELECTION_VERSION = 'verified-selection-v11'
 /** Inspected attempts (metadata fetched, files checked) one walk may spend. */
 export const MAX_DELIVERY_ATTEMPTS = 7
@@ -219,6 +224,67 @@ export function classifyDeliveryInspection (inspection) {
 }
 
 /**
+ * What the app keeps about a release refused as `private_tracker_only`, or null when the
+ * inspected raw torrent is not private-tracker-only. The one definition the walk and the
+ * strict report's replay both call.
+ *
+ * Episodes come from the verified file selection when the manifest proved this target's
+ * episode (`episodeEvidence: 'verified_files'`, with the selected file paths), else from the
+ * listing's matched episode (`'listing'`). The size is the torrent's total, from its manifest
+ * (or its raw info dictionary). The trackers are HOSTS only (`privateTrackerHosts`): the
+ * announce URL carries the uploader's passkey and is never read into the record. The record
+ * goes through `sanitizePrivatelyAvailable`, so nothing outside its fixed fields survives.
+ *
+ * @param {{ item: any, pick?: any, inspection: any, target?: any, seenAt?: string }} input
+ */
+export function privatelyAvailableRecord ({ item, pick = null, inspection, target = null, seenAt = new Date().toISOString() }) {
+  const payload = inspection?.preparedPayload
+  if (!(payload instanceof Uint8Array) || !privateTrackerOnly(payload)) return null
+  const files = Array.isArray(inspection?.manifest?.files) ? inspection.manifest.files : null
+  const manifestBytes = files?.length && files.every((/** @type {any} */ file) => Number.isSafeInteger(Number(file?.length)) && Number(file.length) >= 0)
+    ? files.reduce((/** @type {number} */ sum, /** @type {any} */ file) => sum + Number(file.length), 0) : null
+  const verified = classifyDeliveryInspection(inspection) === 'accepted' && Number.isFinite(Number(target?.nextEpisode))
+  const matched = Number(pick?.winner?.matchedEpisode)
+  return sanitizePrivatelyAvailable({
+    name: item?.title || inspection?.manifest?.name || null,
+    infoHash: candidateHash(item) || inspection?.manifest?.infoHash,
+    totalBytes: manifestBytes ?? torrentAnnounceFacts(payload)?.totalBytes ?? null,
+    episodes: verified ? [Number(target.nextEpisode)] : Number.isFinite(matched) ? [matched] : [],
+    episodeEvidence: verified ? 'verified_files' : Number.isFinite(matched) ? 'listing' : 'unknown',
+    selectedFiles: verified ? inspection.deliverySelectedFileIndexes.map((/** @type {number} */ index) => files?.[index]?.path || files?.[index]?.name) : [],
+    trackerHosts: privateTrackerHosts(payload),
+    source: item?.host || item?.source || null,
+    listing: item?.guid || item?.link || null,
+    seenAt
+  })
+}
+
+/** Attempt outcomes that leave no acceptable public release behind them (see privateTrackerOnlyOutcome). */
+const PRIVATE_ONLY_COMPANION_REASONS = Object.freeze(['private_tracker_only', 'dead_swarm', 'contradicted_delivery', 'unsafe_torrent', NYAA_DELETED_REASON, 'not_trusted'])
+/** Walk endings that do not show the pool was used up: a retry, a budget or a size stop may still find a public release. */
+const PRIVATE_ONLY_OPEN_ENDINGS = Object.freeze([NYAA_EXISTENCE_UNCONFIRMED_REASON, 'delivery_attempt_limit', 'picker_unavailable',
+  'invalid_candidate_hash', 'repeated_candidate_hash', 'over_size_band'])
+
+/**
+ * True when a failed walk's only acceptable releases are private-tracker-only: at least one
+ * release was refused `private_tracker_only` (and recorded in `privatelyAvailable`), every
+ * other attempt was proven unusable or wrong (dead swarm, contradicted or unsafe files,
+ * deleted on nyaa, untrusted), the size band is not held, and the walk ran out of
+ * candidates rather than stopping on a retry, a budget or the size ceiling. The app's
+ * failure reason and the strict report's verdict category both come from this.
+ *
+ * @param {{ ok?: boolean, reason?: string | null, attempts?: Array<{ reason?: string }>, privatelyAvailable?: any[], sizeBandHold?: string | null } | null | undefined} walk
+ */
+export function privateTrackerOnlyOutcome (walk) {
+  if (!walk || walk.ok !== false) return false
+  if (!Array.isArray(walk.privatelyAvailable) || !walk.privatelyAvailable.length) return false
+  if (walk.sizeBandHold || PRIVATE_ONLY_OPEN_ENDINGS.includes(String(walk.reason))) return false
+  const attempts = Array.isArray(walk.attempts) ? walk.attempts : []
+  return attempts.some(attempt => attempt?.reason === 'private_tracker_only') &&
+    attempts.every(attempt => PRIVATE_ONLY_COMPANION_REASONS.includes(String(attempt?.reason)))
+}
+
+/**
  * Rank the original discovery pool again after a bounded delivery-proof failure.
  * Exclusions live only in this invocation: a source outage never marks a swarm seen.
  * The inspector owns metadata retrieval and full manifest verification; every result
@@ -274,6 +340,9 @@ export async function selectVerifiedRelease ({ items, target, settings, initialR
   const sizeRefusedVerified = new Set()
   /** @type {Map<string, number>} the measured bytes per episode of a size-refused release */
   const sizeRefusedBytes = new Map()
+  /** Releases refused as private_tracker_only: never delivered, but kept (hosts only, never the announce URL). */
+  /** @type {any[]} */
+  const privatelyAvailable = []
   while (inspected < MAX_DELIVERY_ATTEMPTS && refusedBeforeFetch < MAX_PREFLIGHT_REFUSALS) {
     if (!result) {
       const remaining = pool.filter(item => {
@@ -347,9 +416,9 @@ export async function selectVerifiedRelease ({ items, target, settings, initialR
           sizeBandHold = sizeBandHold || 'attempt'
           if (unknownFallback) {
             return { version: VERIFIED_SELECTION_VERSION, ok: true, reason: 'verified_delivery_availability_unknown', ...unknownFallback, attempts,
-              initialResult: firstResult ?? null, terminalResult: null, continuationReason: NYAA_EXISTENCE_UNCONFIRMED_REASON, sizeBandHold }
+              initialResult: firstResult ?? null, terminalResult: null, continuationReason: NYAA_EXISTENCE_UNCONFIRMED_REASON, sizeBandHold, privatelyAvailable }
           }
-          return { version: VERIFIED_SELECTION_VERSION, ok: false, reason: NYAA_EXISTENCE_UNCONFIRMED_REASON, result: null, inspection: null, attempts, initialResult: firstResult ?? null, terminalResult: null, finalAttemptIndex: null, continuationReason: null, sizeBandHold }
+          return { version: VERIFIED_SELECTION_VERSION, ok: false, reason: NYAA_EXISTENCE_UNCONFIRMED_REASON, result: null, inspection: null, attempts, initialResult: firstResult ?? null, terminalResult: null, finalAttemptIndex: null, continuationReason: null, sizeBandHold, privatelyAvailable }
         }
         // Deleted: the listing is gone in every form. Drop each pool row naming it, or sharing
         // the refused hash, NZBs included (as screenNzbDelivery does). Otherwise the listing's
@@ -429,6 +498,10 @@ export async function selectVerifiedRelease ({ items, target, settings, initialR
     const { decision, reason: attemptReason, sizeRefused: refusedForSize } = applySelectedFilesSize(baseDecision, baseReason, sizeVerdict)
     attempts.push({ result, inspection, decision, reason: attemptReason, availability, ...(confirmExists ? { existence } : {}),
       ...(sizeVerdict ? { selectedFilesSize: sizeVerdict } : {}) })
+    if (attemptReason === 'private_tracker_only') {
+      const record = privatelyAvailableRecord({ item: result.item, pick: result.pick, inspection, target })
+      if (record && !privatelyAvailable.some(prior => prior.infoHash === record.infoHash)) privatelyAvailable.push(record)
+    }
     if (attemptHoldsSizeBand(result.pick?.sizeFallback, attemptReason, result.pick?.selectedFilesSize?.pending === true)) {
       holdSizeBand = true
       sizeBandHold = 'attempt'
@@ -444,7 +517,7 @@ export async function selectVerifiedRelease ({ items, target, settings, initialR
     if (pendingAvailability && !refusedForSize && !unknownFallback) {
       unknownFallback = { result, inspection, finalAttemptIndex: attempts.length - 1 }
     }
-    if (decision === 'accepted') return { version: VERIFIED_SELECTION_VERSION, ok: true, reason: 'verified_delivery', result, inspection, attempts, initialResult: firstResult, terminalResult: null, finalAttemptIndex: attempts.length - 1, continuationReason: null, sizeBandHold }
+    if (decision === 'accepted') return { version: VERIFIED_SELECTION_VERSION, ok: true, reason: 'verified_delivery', result, inspection, attempts, initialResult: firstResult, terminalResult: null, finalAttemptIndex: attempts.length - 1, continuationReason: null, sizeBandHold, privatelyAvailable }
     // Only an inspected manifest teaches us about naming similarity. Missing
     // metadata and a measured dead swarm do not implicate a different torrent's
     // file identity, so those failures retain the ordinary ranking order.
@@ -458,8 +531,8 @@ export async function selectVerifiedRelease ({ items, target, settings, initialR
   if (inspected === MAX_DELIVERY_ATTEMPTS || refusedBeforeFetch === MAX_PREFLIGHT_REFUSALS) reason = 'delivery_attempt_limit'
   if (unknownFallback) return { version: VERIFIED_SELECTION_VERSION, ok: true,
     reason: 'verified_delivery_availability_unknown', ...unknownFallback, attempts,
-    initialResult: firstResult ?? null, terminalResult, continuationReason: reason, sizeBandHold }
-  return { version: VERIFIED_SELECTION_VERSION, ok: false, reason, result: null, inspection: null, attempts, initialResult: firstResult ?? null, terminalResult, finalAttemptIndex: null, continuationReason: null, sizeBandHold }
+    initialResult: firstResult ?? null, terminalResult, continuationReason: reason, sizeBandHold, privatelyAvailable }
+  return { version: VERIFIED_SELECTION_VERSION, ok: false, reason, result: null, inspection: null, attempts, initialResult: firstResult ?? null, terminalResult, finalAttemptIndex: null, continuationReason: null, sizeBandHold, privatelyAvailable }
 }
 
 /**

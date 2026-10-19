@@ -1,6 +1,7 @@
 import bencode from 'bencode'
 import { arr2hex, text2arr } from 'uint8-util'
 import parseTorrent from 'parse-torrent'
+import { trackerHostLabel } from './privateAvailability.js'
 
 export const SEEDER_SCRAPE_VERSION = 'seeder-scrape-v1'
 export const SEEDER_SCRAPE_ENDPOINT = 'http://nyaa.tracker.wf:7777/scrape'
@@ -251,12 +252,16 @@ const decodeText = value => {
 }
 
 /**
- * What the raw torrent says about where its swarm lives: the `private` flag and its announce
- * URLs (raw, and the normalized subset on the public allowlist). Null when the bytes are not a
+ * What the raw torrent says about where its swarm lives: the `private` flag, the normalized
+ * announce URLs on the public allowlist, and the HOSTS (registrable domain only, see
+ * privateAvailability.js) of every other tracker it announces. Null when the bytes are not a
  * torrent. A private torrent disables DHT and peer exchange, so one that announces no public
  * tracker can only be downloaded through its private tracker (BakaBT passkeys mirrored by Anime
  * Tosho): nobody outside that tracker can fetch it, and announcing someone else's passkey is
  * not ours to do.
+ *
+ * The raw announce URLs never leave this function: a private tracker's carries the uploader's
+ * passkey in its path or query, so only allowlisted public URLs and bare hosts are returned.
  */
 export function torrentAnnounceFacts (payload) {
   if (!(payload instanceof Uint8Array) || !payload.byteLength || payload.byteLength > 12 * 1024 * 1024) return null
@@ -266,8 +271,26 @@ export function torrentAnnounceFacts (payload) {
   const raw = [decoded.announce, ...(Array.isArray(decoded['announce-list']) ? decoded['announce-list'].flat() : [])]
     .filter(value => value instanceof Uint8Array).map(decodeText).filter(Boolean)
   const announces = [...new Set(raw)]
-  const publicAnnounces = [...new Set(announces.map(normalizeAnnounceUrl).filter(url => url && PUBLIC_SCRAPE_TRACKERS.includes(url)))].sort()
-  return { private: decoded.info.private === 1, announces, publicAnnounces }
+  const publicOf = (/** @type {string} */ url) => {
+    const normalized = normalizeAnnounceUrl(url)
+    return normalized && PUBLIC_SCRAPE_TRACKERS.includes(normalized) ? normalized : null
+  }
+  const publicAnnounces = [...new Set(announces.map(publicOf).filter(Boolean))].sort()
+  const otherTrackerHosts = [...new Set(announces.filter(url => !publicOf(url)).map(trackerHostLabel).filter(Boolean))].sort()
+  const info = decoded.info
+  const lengths = Array.isArray(info.files) ? info.files.map((/** @type {any} */ file) => file?.length) : [info.length]
+  const totalBytes = lengths.length && lengths.every(length => Number.isSafeInteger(length) && length >= 0)
+    ? lengths.reduce((sum, length) => sum + length, 0) : null
+  return { private: info.private === 1, publicAnnounces, otherTrackerHosts, totalBytes }
+}
+
+/**
+ * The hosts of the trackers a private-tracker-only torrent announces (registrable domain only,
+ * never the announce URL: it carries the uploader's passkey). Empty for any other torrent.
+ */
+export function privateTrackerHosts (payload) {
+  const facts = torrentAnnounceFacts(payload)
+  return facts?.private && facts.publicAnnounces.length === 0 ? facts.otherTrackerHosts : []
 }
 
 /** True when the torrent is private and announces no public tracker: it cannot be downloaded here. */

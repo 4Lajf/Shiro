@@ -179,7 +179,7 @@ const { validateBenchmarkSeederTrace } = await import('./benchmark-seeder-trace.
 const { parseReleaseTitle } = await import('../common/modules/anime/anitomyParse.js')
 const { DEFAULT_SEASONAL } = await import('../common/modules/seasonal/defaults.js')
 const { deliveryAttemptFamily } = await import('../common/modules/seasonal/grab/variety.js')
-const { selectedFilesSizeVerdict, applySelectedFilesSize, attemptHoldsSizeBand } = await import('../common/modules/seasonal/grab/verifiedSelection.js')
+const { selectedFilesSizeVerdict, applySelectedFilesSize, attemptHoldsSizeBand, privatelyAvailableRecord, privateTrackerOnlyOutcome } = await import('../common/modules/seasonal/grab/verifiedSelection.js')
 
 const here = path.dirname(fileURLToPath(import.meta.url))
 const root = path.resolve(here, '..')
@@ -1887,6 +1887,7 @@ const summary = {
     eligible: 0,
     selected: 0,
     noSelection: 0,
+    privateTrackerOnly: 0,
     selectedTitleVerified: 0,
     selectedTitleAmbiguous: 0,
     selectedTitleContradicted: 0,
@@ -3644,7 +3645,15 @@ async function replayDeliveryInspection (record, selected, target, replay, progr
     privateOnly: profile?.privateTracker === true && evidence.ok && evidence.privateTrackerOnly === true }
 }
 
-async function replayVerifiedDeliverySelection (selection, replay, target, cacheEvidence, progressDir, validatedInitialPicker = null, finalInspection = null) {
+/**
+ * `privateOut` (optional) receives what the replayed walk refused as private-tracker-only:
+ * `records`, built by the production `privatelyAvailableRecord` from the saved torrent (tracker
+ * hosts only), and `held()`, whether the replayed size band ended held. The caller hands both
+ * to the production `privateTrackerOnlyOutcome` for the "available on a private tracker only"
+ * verdict; nothing here re-states either rule.
+ */
+async function replayVerifiedDeliverySelection (selection, replay, target, cacheEvidence, progressDir, validatedInitialPicker = null, finalInspection = null,
+  privateOut = null) {
   const ledger = selection.deliverySelection
   const profile = VERIFIED_DELIVERY_PROFILES[selection.policy]
   const attemptedFamilies = ['verified-selection-v4', 'verified-selection-v5', 'verified-selection-v6', 'verified-selection-v7', 'verified-selection-v8', 'verified-selection-v9', 'verified-selection-v10', 'verified-selection-v11'].includes(profile?.version) ? Object.create(null) : null
@@ -3691,6 +3700,7 @@ async function replayVerifiedDeliverySelection (selection, replay, target, cache
   // size ceiling, so an oversized row can never displace a band that still has a survivor.
   // Derived from the replay's own re-pick and its own decision, not the ledger's claims.
   let holdSizeBand = false
+  if (privateOut) privateOut.held = () => holdSizeBand
   const repickOversize = () => oversizeFallback && !holdSizeBand
   // Mirrors fullPoolFallbackLanguage: attempt 0 is the full-pool pick. A later re-pick (in-loop
   // and terminal) that lands on the RAW / non-English pass may open the oversized tier only
@@ -3851,6 +3861,14 @@ async function replayVerifiedDeliverySelection (selection, replay, target, cache
       }
     }
     if (attempt.decision !== inspection.decision || attempt.reason !== inspection.reason) return ['delivery_decision_mismatch']
+    if (privateOut && inspection.reason === 'private_tracker_only') {
+      // The walk's own record, rebuilt from the saved torrent and the replayed file selection.
+      const record = privatelyAvailableRecord({ item: result.item, pick: result.pick, target, seenAt: privateOut.seenAt,
+        inspection: { preparedPayload: inspection.evidence?.privatePayload, manifest: attempt.selectedFileVerification?.manifest,
+          deliverySelectedFileIndexes: inspection.delivery?.selectedFileIndexes, deliveryWholePackFallback: inspection.delivery?.wholePackFallback,
+          verification: inspection.proof } })
+      if (record && !privateOut.records.some(prior => prior.infoHash === record.infoHash)) privateOut.records.push(record)
+    }
     if (attemptHoldsSizeBand(result.pick?.sizeFallback, inspection.reason, result.pick?.selectedFilesSize?.pending === true)) holdSizeBand = true
     if (attemptedFamilies && inspection.reason !== 'dead_swarm' && inspection.reason !== 'private_tracker_only' && attempt.selectedFileVerification?.manifest &&
         ['ambiguous', 'contradicted'].includes(attempt.selectedFileVerification?.verification?.verdict)) {
@@ -4729,7 +4747,10 @@ async function replayTorrentEvidence (progressDir, fileRecord) {
     return { ok: false, issue: 'parse_failure' }
   }
   // Re-read from the exact saved bytes: a private torrent announcing no public tracker (v12 walks refuse it).
-  return { ok: true, privateTrackerOnly: privateTrackerOnly(bytes) }
+  // A private-only torrent's bytes ride along (in memory only, never written to the report) so the
+  // replay can rebuild the walk's privatelyAvailable record with the production function.
+  const privateOnly = privateTrackerOnly(bytes)
+  return { ok: true, privateTrackerOnly: privateOnly, ...(privateOnly ? { privatePayload: new Uint8Array(bytes) } : {}) }
 }
 
 function metadataUrlKey (value) {
@@ -5473,6 +5494,9 @@ for (const entry of reportEntries) {
     }
   }
   const beforeCounts = { ...summary.counts }
+  // Releases this row's replayed walk refused as private-tracker-only (hosts only), for its report row.
+  /** @type {any[] | null} */
+  let rowPrivatelyAvailable = null
   try {
   const rank = Number(entry.malRank)
   const band = rankBand(rank)
@@ -5781,15 +5805,18 @@ for (const entry of reportEntries) {
   }
   const finalInspection = {}
   if (verifiedDeliveryProfile && selection.deliverySelection) {
+    /** @type {{ records: any[], held: () => boolean, seenAt: string | null }} */
+    const privateOut = { records: [], held: () => false, seenAt: typeof row.probedAt === 'string' ? row.probedAt : null }
     const deliveryIssues = await replayVerifiedDeliverySelection(selection, row.strictReplay, effectiveTarget, {
       relationsArtifact: strictRelationsArtifact.artifact,
       curatedSizeSnapshot: row.strictReplay.runtimeCache.curatedSize.snapshot
-    }, args.dir, pickerReplay, finalInspection)
+    }, args.dir, pickerReplay, finalInspection, privateOut)
     if (deliveryIssues.length) {
       summary.integrity.strictPickerReplayMismatchIds.push(id)
       summary.integrity.strictPickerReplayIssues[String(id)] = deliveryIssues
       continue
     }
+    if (privateOut.records.length) rowPrivatelyAvailable = privateOut.records
     if (!selection.ok) {
       if (deferredDelivery || existenceDeferred) continue
       // An unconfirmed existence check is never a miss: filed as one, the row is mislabelled.
@@ -5797,6 +5824,11 @@ for (const entry of reportEntries) {
         summary.integrity.selectionReplayMismatchIds.push(id)
         continue
       }
+      // Its own verdict category when the only acceptable releases were private-tracker-only:
+      // the production rule over the replayed walk (its ledger's reason and attempts, the records
+      // rebuilt above, and the replay's own size-band hold).
+      if (privateTrackerOnlyOutcome({ ok: false, reason: selection.deliverySelection.reason, attempts: selection.deliverySelection.attempts,
+        privatelyAvailable: privateOut.records, sizeBandHold: privateOut.held() ? 'held' : null })) summary.counts.privateTrackerOnly++
       summary.counts.noSelection++
       summary.byRank[band].noSelection++
       continue
@@ -6042,7 +6074,8 @@ for (const entry of reportEntries) {
       verdict: binary.state,
       verdictReason: binary.reason,
       verdictGroup: binary.group,
-      notPassReason: binary.state === 'NOT_PASS' ? binary.reason : null })
+      notPassReason: binary.state === 'NOT_PASS' ? binary.reason : null,
+      ...(rowPrivatelyAvailable ? { privatelyAvailable: rowPrivatelyAvailable } : {}) })
     reportProgress('replaying', { completed: summary.rows.length, total: reportEntries.length, id }, summary.rows.length % 25 === 0)
   }
 }
