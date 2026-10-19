@@ -258,6 +258,16 @@ function looksLikeWholeSeriesRelease (title, targetTitles = []) {
       head
     )
   }
+  // A digit inside a target title (`Devil Survivor 2: The Animation`) spelled whole on the line is the name's too.
+  for (const name of targetTitles || []) {
+    const words = String(name || '').match(/[\p{L}\p{N}]+/gu) || []
+    const at = words.findIndex((word, index) => /^\d{1,2}$/.test(word) && index > 0 && index < words.length - 1 &&
+      /\p{L}/u.test(words[index - 1]) && /\p{L}/u.test(words[index + 1]))
+    if (at < 0) continue
+    // The words are letters and digits only: nothing to escape.
+    withoutTitleDigits = withoutTitleDigits.replace(new RegExp(`(?<![\\p{L}\\p{N}])${words.join('[^\\p{L}\\p{N}]+')}(?![\\p{L}\\p{N}])`, 'igu'),
+      ` ${words.filter((_, index) => index !== at).join(' ')} `)
+  }
   // Leading title-identity digits ("6 Angels") are the same trap in reverse: the scan
   // below reads the brand `6` as episode 6 and refuses the only whole-ONA rip on the
   // index. Strip the digit only when it is glued to the rest of a target title.
@@ -867,6 +877,10 @@ function releaseOnlyNamesSharedRelatedAlias (releaseTitle, target, episode = nul
     // A line stating the target's own later season (`Solo Leveling S02E05`), which no sequel's title states, names no
     // prequel series.
     if (ownLaterSeason && relation?.relationType === 'PREQUEL' && serialFormat(relation)) continue
+    // Nor, stating TVDB's own season and number of the target's key (`Show s03e01`), an extra or film of the name, which TVDB
+    // files among its specials.
+    if (ownLaterSeason && !serialFormat(relation) && Number(target?.mappedSeason) === statedSeason && Number.isFinite(episode) &&
+        episode === Number(target?.mappedEpisode)) continue
     for (const title of Array.isArray(relation?.titles) ? relation.titles : []) {
       const key = foldAlnum(title)
       if (key.length >= 6) relationKeys.add(key)

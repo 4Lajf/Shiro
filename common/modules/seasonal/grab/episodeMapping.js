@@ -223,6 +223,7 @@ export function resolveExtrasParentSeasonHint (media, parentMappings) {
   return Number.isFinite(season) && season > 0 ? season : null
 }
 
+const STREAMED_SERIAL = new Set(['TV', 'ONA'])
 /**
  * Sum same-format PREQUEL episode counts by walking the relation chain.
  *
@@ -255,9 +256,14 @@ export function sumPrequelEpisodes (media, opts = {}) {
       seen.add(id)
     }
 
-    const edges = (current.relations?.edges || []).filter(
-      (e) => e?.relationType === 'PREQUEL' && String(e?.node?.format || '') === format
-    )
+    // A TV series and a streamed one count on as one serial chain (`Kanojo, Okarishimasu 4th Season`, an ONA after three TV
+    // seasons): the other of the two is followed where no prequel of the walk's own format is, a season at least half the
+    // entry's own count (no one-episode prologue).
+    const prequels = (current.relations?.edges || []).filter((e) => e?.relationType === 'PREQUEL')
+    const own = prequels.filter((e) => String(e?.node?.format || '') === format)
+    const edges = own.length || !STREAMED_SERIAL.has(format) ? own
+      : prequels.filter((e) => STREAMED_SERIAL.has(String(e?.node?.format || '')) && Number(media?.episodes) > 0 &&
+        Number(e?.node?.episodes) * 2 >= Number(media.episodes))
     if (edges.length === 0) {
       return depth > 0
         ? { episodes: sum, complete: true, depth }
