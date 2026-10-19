@@ -5026,7 +5026,9 @@ export function verifyBenchmarkTorrentManifest (candidate, target, manifest, opt
   const span = packageName && releaseSeasonSpan(packageName)
   const run = multiVideo ? countedRun(target, paths) : 0
   const sequels = (target?.relatedTitles || []).filter((relation) => relation?.relationType === 'SEQUEL')
-  const relatedPackage = pkg?.relatedName && sequels.some((relation) => (relation.titles || []).some((title) => foldAlnum(title) === foldAlnum(dropGroupTags(pkgName, target))))
+  // Spelled alike to the symbol (`Show ∬` is no `Show∽`, `Show + XX` no `Show××`).
+  const written = (name) => String(name).normalize('NFKC').toLocaleLowerCase('en-US').replace(/[\s\p{P}]+/gu, '')
+  const relatedPackage = pkg?.relatedName && sequels.some((relation) => (relation.titles || []).some((title) => written(title) === written(dropGroupTags(pkgName, target))))
   if ((relatedPackage && !(span && span.lo <= targetInstallment(target) && targetInstallment(target) <= span.hi)) ||
     (run > Number(target?.episodes) && sequels.some((owner) => Number(owner?.episodes) === run && !premieredAfter(owner, publishedAt))) ||
     (pkg?.standing === 'other' && pkg.base && selectedVideo.some((file) => [file.verification?.pathVerification,
