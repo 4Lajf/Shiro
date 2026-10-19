@@ -21,7 +21,7 @@ import {
   stripSeasonWords,
   unownedNamedArc
 } from './titleNormalize.js'
-import { AIRDATE_MARGIN_MS, allowedSearchEpisodes, serialFormat, chainReadsOtherKey, prequelContinuousPackMapping, prologueFirstKey } from './episodeMapping.js'
+import { AIRDATE_MARGIN_MS, allowedSearchEpisodes, countsOn, isMultiEpisode, serialFormat, chainReadsOtherKey, prequelContinuousPackMapping, prologueFirstKey } from './episodeMapping.js'
 import { canonicalTitle, claimKeys, ownTitleList, closingSymbol, competingOwners, countedKeyNumber, discSourced, sharedNameIndex, explicitTitleYears, latinProjection, mainTitle, nameSeasonOneCountsOn, titleOpenings, titleOpeningCuts, ownTitleSeasonOne, nativeKey, ownershipKey, ownershipReadings, premieredAfter, premiereStamp, premiereWindow, runEnd, publishedWhileAiring, releaseTitlePrefix, sameYearOpening, statesOwnSeason, weeklyAiringDoubt, workOwnershipKeys, yearNamesOwnLine } from './aliasOwnership.js'
 import { isVideoFilePath as isPlayableFilePath } from '../../anime/videoFiles.js'
 import { broadcastOrderEpisode, episodesFromFileName } from '../../anime/episodeFromName.js'
@@ -55,9 +55,9 @@ function bindNativeIdentity (originalTarget, resolvedTarget = originalTarget) {
   return target
 }
 
-export const BENCHMARK_VERIFIER_VERSION = 'strict-title-v90'
+export const BENCHMARK_VERIFIER_VERSION = 'strict-title-v91'
 /** Proof derived from the immutable `info` dictionary and its actual file list. */
-export const BENCHMARK_FILE_VERIFIER_VERSION = 'strict-file-v96'
+export const BENCHMARK_FILE_VERIFIER_VERSION = 'strict-file-v97'
 /**
  * The benchmark target builder (`buildTarget` in the probe, its replay in the report) whose
  * snapshots this verifier reads. A snapshot from another builder carries other evidence
@@ -65,7 +65,7 @@ export const BENCHMARK_FILE_VERIFIER_VERSION = 'strict-file-v96'
  * `ownEpisodeRenumbering`, owner rows without their numbering `reach` / `chain`), so
  * measurement replays refuse it instead of verifying against it.
  */
-export const BENCHMARK_TARGET_BUILDER_VERSION = 'audit-target-v48'
+export const BENCHMARK_TARGET_BUILDER_VERSION = 'audit-target-v49'
 /**
  * The target's relation snapshot: its direct relations (`relatedTitles`, hashed as `relationSnapshotSha256`) and apart from
  * them the franchise's next parts past them (`sequelChain`). The one builder both the probe (`library-search-audit.mjs`) and
@@ -460,8 +460,14 @@ export function filmTypography (title, target) {
 }
 const FILM_COUNT = /\bmovie\s*0*(\d{1,2})\b(?!\s*[-~&+,]\s*\d)/gi
 const filmCounts = (text) => [...String(text || '').matchAll(FILM_COUNT)].map((m) => Number(m[1]))
-/** The film counts a film answers to: those its own titles state, ani.zip's absolute and TVDB's number of it (`Movie 2`, S00E02). */
-const ownFilmCounts = (target) => [...literalTitles(target).flatMap(filmCounts), Number(target?.absoluteEpisode), Number(target?.mappedEpisode)].filter((n) => n > 0)
+/**
+ * The film counts a film answers to: those its own titles state, ani.zip's absolute and TVDB's number of it (`Movie 2`, S01E02).
+ * A number among a series' specials (season 0) is its place in that list (Takagi-san's film is `S00E02`), a count only where the
+ * films before it (`chainEpisodes`) agree (`Movie 3` after two films, S00E03).
+ */
+const ownFilmCounts = (target) => [...literalTitles(target).flatMap(filmCounts), Number(target?.absoluteEpisode),
+  Number(target?.mappedSeason) >= 1 || Number(target?.mappedEpisode) === Number(target?.chainEpisodes) + 1 ? Number(target?.mappedEpisode) : null]
+  .filter((n) => n > 0)
 const NUMBERED_PART = /(?:^|[\s\]])(?:[IVX]{1,4}|\d{1,2})\.(?=\s|$)|\b(?:part|chapter|vol(?:ume)?)\s*(?:\d{1,2}|[ivx]{1,4})\b/i
 
 /**
@@ -479,13 +485,22 @@ const spellingWords = (text) => [...String(text || '').matchAll(/[\p{L}\p{N}]+/g
     tagged: /\[[^\]]*$/.test(String(text).slice(0, m.index)) }))
 const ROMAN_WORD = /^[ivx]+$/
 const SPELLING_FIXED_WORD = /^(?:season|part|cour|movie|film|special|specials|ova|oad|ona|final|recap|tv|shin|zoku|kan|hen)$/
-/** The edit distance of two words, 3 standing for anything more than 2. */
+/**
+ * The romanization distance of two words, 3 standing for anything more than 2: a letter dropped, added or set for a vowel counts
+ * one (`Russia`/`Rossiya`, `Fundo`/`Funnu`), and so does a consonant voiced or unvoiced (`Kamigakushi`/`Kamikakushi`); a consonant
+ * for another is no romanization (`Slayer` is no `Slave`).
+ */
+const VOWEL = /[aeiou]/
+const VOICED = new Set(['kg', 'gk', 'sz', 'zs', 'td', 'dt', 'hb', 'bh', 'hp', 'ph', 'bp', 'pb'])
 function editDistanceUpTo2 (a, b) {
   if (Math.abs(a.length - b.length) > 2) return 3
   let row = Array.from({ length: b.length + 1 }, (_, j) => j)
   for (let i = 1; i <= a.length; i++) {
     const next = [i]
-    for (let j = 1; j <= b.length; j++) next[j] = Math.min(row[j] + 1, next[j - 1] + 1, row[j - 1] + (a[i - 1] === b[j - 1] ? 0 : 1))
+    for (let j = 1; j <= b.length; j++) {
+      next[j] = Math.min(row[j] + 1, next[j - 1] + 1,
+        row[j - 1] + (a[i - 1] === b[j - 1] ? 0 : VOWEL.test(a[i - 1] + b[j - 1]) || VOICED.has(a[i - 1] + b[j - 1]) ? 1 : 2))
+    }
     if (Math.min(...next) > 2) return 3
     row = next
   }
@@ -601,6 +616,8 @@ function respelledOwnTitle (title, target) {
   if (/^[\s._]*\p{L}/u.test(title.slice(end))) return title
   // In the line's own word separator (`Yes.Pretty.Cure.5.Go.Go!.36`, `Prisma_Ilya_-_10`).
   const spelled = title.slice(lead.length + line[0].start, end)
+  // Nor a name another work answers to as written (`Demon Slayer`): the line names that work.
+  if (ownershipReadings(spelled).some((c) => (sharedNameIndex().get(ownershipKey(c)) || []).some((row) => row.id !== Number(target.anilistId)))) return title
   const separator = !/\s/.test(spelled) && /^[._]/.exec(spelled.replace(/^[\p{L}\p{N}]+/u, ''))?.[0]
   const name = own.as.replace(/[^\p{L}\p{N}]+$/u, '')
   return title.slice(0, lead.length) + (separator ? name.replace(/\s+/g, separator) : name) + title.slice(end)
@@ -1504,7 +1521,7 @@ function statedFileEpisodes (title) {
   return episodes
 }
 
-function statedEpisode (title, target) {
+function statedEpisode (title, target, bare = true) {
   // A bracketed CRC32 (`[E6EB9AA8]`) is a checksum, never an `E6` episode label.
   const line = String(title || '').replace(/_/g, ' ').replace(/[[(][0-9A-Fa-f]{8}[\])]/g, ' ')
   // A file numbered in two orders is its broadcast order's episode (`- 03 (TV 07)`: 7).
@@ -1551,6 +1568,7 @@ function statedEpisode (title, target) {
       ((target?.relatedTitles || []).some((relation) => !['PREQUEL', 'PARENT'].includes(relation?.relationType) && (relation.titles || []).some((title) => foldAlnum(title) === barKey)) &&
         !(target?.rawSearchTitles || allTargetTitles(target)).some((title) => foldAlnum(title) === barKey)))
   if (dash) return barOther ? null : Number(dash[1])
+  if (!bare) return null
   // Real files commonly use "Death Note 01 .mkv". Accept the terminal number only when
   // removing it leaves a literal target alias; a title numeral or arbitrary tail cannot
   // become episode evidence. This rule is deliberately unavailable for tracker headlines.
@@ -2821,7 +2839,7 @@ function groupNumbersFromZero (line, episode, listing) {
  * after 25, where key 1's absolute is 27), and none states a number the chain cannot place (`Show 2 - 14`: a count of its own).
  */
 function groupCountsOnChain (line, episode, target, listing) {
-  const chain = Number(target?.chainEpisodes)
+  const chain = Number(countsOn(target))
   const own = Number(target?.episodes)
   const absoluteOffset = Number(target?.absoluteEpisode) - Number(target?.nextEpisode)
   // ani.zip's absolute must read the key apart for the group's run to be the evidence; without one the chain count stands alone.
@@ -3674,7 +3692,7 @@ export function verifyBenchmarkCandidate (candidate, target, opts = {}) {
     const prior = continuousPriorEpisodes(target)
     const absoluteOffset = Number(target?.absoluteEpisode) - wanted
     // AniList's chain count numbered on to the key by a group whose own run counts so (`groupCountsOnChain`): the key's.
-    const groupChain = !packKeys && !Number.isFinite(statedSeason) && Number(target?.chainEpisodes) > 0 &&
+    const groupChain = !packKeys && !Number.isFinite(statedSeason) && countsOn(target) &&
       episode - Number(target.chainEpisodes) === wanted && groupCountsOnChain(groupLine, episode, target, listing) &&
       !chainCountDoubt(target, episode, published, title, true)
     const readingsDiffer = !packKeys && !groupChain && !Number.isFinite(statedSeason) && own > 0 && episode > own && absoluteOffset > 0 && !seasonContinuous &&
@@ -3703,10 +3721,14 @@ export function verifyBenchmarkCandidate (candidate, target, opts = {}) {
     // the entry's own count: TVDB maps the key and no other count of it (ani.zip's absolute) reads it apart, the line states no
     // season and no second number, and nothing else could count so (`chainCountDoubt`: a later serial part out by then, ani.zip
     // counting the chain another way), unless it went out while the key aired.
-    const chainCounted = !allowed.has(episode) && !packKeys && !Number.isFinite(statedSeason) && Number(target?.chainEpisodes) > 0 &&
+    const chainCounted = !allowed.has(episode) && !packKeys && !Number.isFinite(statedSeason) && countsOn(target) &&
       episode - Number(target.chainEpisodes) === wanted && own > 0 && episode > own && !target?.sceneNumbering && Number(target?.mappedEpisode) > 0 &&
       (target?.absoluteEpisode == null || Number(target.absoluteEpisode) === episode) && statedSecondNumber(title, episode) == null &&
       !chainCountDoubt(target, episode, published, title)
+    // A one-episode work's TVDB number among a series' specials (season 0) is its place in that list, no count of the work
+    // (`ownFilmCounts`): a line closing on it bare (`<film> 3`) names another part; TVDB's syntax or a dash reads it (`- 03`).
+    const specialsSlot = !packKeys && !isMultiEpisode(target) && episode === Number(target?.mappedEpisode) && !ownFilmCounts(target).includes(episode) &&
+      ![wanted, Number(target?.tvSlotEpisode)].includes(episode) && statedEpisode(title, target, false) == null
     // A single release stating TVDB's number for a prologue-counting entry's key must say which count it numbers by
     // (`prologueNumberSettled`); a pack file is read by its folder's convention.
     const prologueOpen = !packKeys && prologueNumbered(target) && episode === wanted - 1 && episode === Number(target?.mappedEpisode) &&
@@ -3726,7 +3748,7 @@ export function verifyBenchmarkCandidate (candidate, target, opts = {}) {
       else conflicts.push('wrong_episode')
     } else if (readingsDiffer || continuationsDiffer || absoluteOnly || scene?.dropped) {
       uncertainties.push('unproven_scene_numbering')
-    } else if ((packKey != null ? packKey !== wanted : allowed.size && !allowed.has(episode) && !countedOnBeforeNext && !groupChain && !chainCounted) || (nextPart && packKey == null) || scene?.laterAired) {
+    } else if ((packKey != null ? packKey !== wanted : allowed.size && !allowed.has(episode) && !countedOnBeforeNext && !groupChain && !chainCounted) || (nextPart && packKey == null) || scene?.laterAired || specialsSlot) {
       conflicts.push('wrong_episode')
     } else {
       episodeEvidence = 'stated_episode'

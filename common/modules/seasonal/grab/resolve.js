@@ -6,7 +6,7 @@ import { explicitEpisodeFromTitle, isDedicatedJunkExtraTitle } from '../../anime
 import { maskLiteralTargetTitles } from '../../anime/titleOwnedTokens.js'
 import { extrasParentTitles, extrasKindFromTitles, releaseMatchesExtrasKind, releaseMatchesExtrasParent, targetCanUseExtrasParent } from './baselineOrSearch.js'
 import { mapEpisode, findSourceMappingTo } from './relations.js'
-import { allowedSearchEpisodes, installmentAbsoluteRange, isMultiEpisode, prologueFirstKey, serialFormat } from './episodeMapping.js'
+import { allowedSearchEpisodes, countsOn, installmentAbsoluteRange, isMultiEpisode, prologueFirstKey, serialFormat } from './episodeMapping.js'
 import { parseEpisodeField, episodeFieldCoversTarget, seadexAllowsMissingEpisode } from './episodeField.js'
 import { catalogOwnSeason, filmTypography, ownSpelling, verifyBenchmarkCandidate } from './benchmarkVerifier.js'
 import { countedKeyNumber, discSourced, explicitTitleYears, ownTitleList, nameSeasonOneCountsOn, releaseTitlePrefix, sharedOpening, titleOpenings, titleOpeningCuts, ownTitleSeasonOne, ownerNumberingRunsOn, ownerOffAirAt, premieredAfter, prequelNumberingContinues, publishedWhileAiring, weeklyAiringDoubt, yearNamesOwnLine } from './aliasOwnership.js'
@@ -2647,7 +2647,7 @@ async function resolveReleaseToTargetUncached (parsed, target, opts = {}) {
     // key 5 after 24), where TVDB maps the key and ani.zip's absolute reads it no other way: the verifier settles whether it is
     // the key's (`chainCounted`).
     {
-      const chain = Number(target.chainEpisodes)
+      const chain = Number(countsOn(target))
       const abs = Number(target.absoluteEpisode)
       if (chain > 0 && Number.isFinite(seasonEp) && ep - chain === seasonEp && ep > Number(target.episodes) && Number(target.mappedEpisode) > 0 && !(abs > 0 && abs !== ep)) {
         if (opts.trace) opts.trace.episodeVia = 'chain_counted'
