@@ -8,7 +8,7 @@
  * concrete in-torrent file. That is delivery guidance, not episode proof: the benchmark
  * records it separately and never lets it certify a textually different file.
  */
-import { countsOn, installmentAbsoluteRange, allowedSearchEpisodes, prequelContinuousPackMapping, prologueFirstKey } from './episodeMapping.js'
+import { installmentAbsoluteRange, allowedSearchEpisodes, prequelContinuousPackMapping, prologueFirstKey } from './episodeMapping.js'
 import { releaseEpisodeSpan, releaseSeasonSpan, seasonTokenFromReleaseTitle } from './titleNormalize.js'
 import { extrasKindFromTitles } from './baselineOrSearch.js'
 import { episodesFromFileName, wantedEpisodeFileIndexes, normalizeOrdinalSeasonLabels } from '../../anime/episodeFromName.js'
@@ -813,10 +813,9 @@ export function seasonalManifestIntentFileSelection (manifest, intent, opts = {}
       const packEpisodes = names.filter(isVideoFilePath).flatMap((name) => (packNumberingOffsets(opts.target, names, name) || [])
         .map((offset) => Number(opts.target.nextEpisode) + offset))
         .filter((value, index, all) => all.indexOf(value) === index)
-      // AniList's chain count numbered on to the key (`chainEpisodes`), as a group's own run may count.
-      const chainCounted = countsOn(opts.target) ? countsOn(opts.target) + Number(opts.target.nextEpisode) : null
-      // The key's other counts (`weeklyRelease.counted`), which the oracle places by the release date.
-      const alternatives = [...new Set([opts.target.mappedEpisode, opts.target.absoluteEpisode, opts.target.tvSlotEpisode, firstSeasonCountedOn(opts.target), chainCounted,
+      // The key's other counts (`weeklyRelease.counted`: AniList's chain count numbered on to it, ani.zip's absolute), which the
+      // oracle places by the release date.
+      const alternatives = [...new Set([opts.target.mappedEpisode, opts.target.absoluteEpisode, opts.target.tvSlotEpisode, firstSeasonCountedOn(opts.target),
         ...(opts.target.weeklyRelease?.counted || []).map((count) => count.number), ...packEpisodes])]
         .filter(value => Number.isInteger(value) && value > 0 && !wantedEpisodes.includes(value))
       // Each alternative is tried on its own: exactly one file, independently proven, is delivered.

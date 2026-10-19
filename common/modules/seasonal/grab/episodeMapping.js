@@ -954,7 +954,7 @@ export function targetCalendarFacts (media, mappings, episode, chain = null) {
  * @param {number} k
  * @param {number | null} [chain] AniList's chain count before the entry (`chainEpisodesOf`)
  * @param {number | null} [episodes] AniList's episode count of the entry
- * @returns {{ numbers: number[], until: string, later?: number[], earlier?: number[], counted?: Array<{ number: number, until: string }> } | null}
+ * @returns {{ numbers: number[], until: string, later?: number[], earlier?: number[], counted?: Array<{ number: number, until: string, overAbsolute?: boolean }> } | null}
  */
 export function weeklyReleaseFacts (mappings, k, chain = null, episodes = null) {
   const rows = mappings?.episodes || {}
@@ -986,19 +986,23 @@ export function weeklyReleaseFacts (mappings, k, chain = null, episodes = null) 
   // Moriarty - 13`: key 2, ani.zip's absolute of key 1). No number an earlier key counts to. The last key's count no other key
   // carries is open (`until` null): no later key can be meant, only a later part (`countedKeyNumber`). Nor a number within the
   // entry's own count past ani.zip's last key (`Ookami to Koushinryou - 13`, ani.zip mapping 12 of AniList's 13): that is the
-  // entry's own unmapped episode.
+  // entry's own unmapped episode. The chain count an earlier key holds by ani.zip's absolute alone (`Boku no Kokoro no Yabai Yatsu -
+  // 17`, the second season's key 5 after 12, ani.zip's absolute of key 4 counting a special) is the key's within a day of its airing
+  // (`overAbsolute`: where the line's group counts by the chain, `countedKeyNumber`), a week from the earlier key's.
   const count = Number(episodes) > 0 ? Number(episodes) : null
   const chained = (r) => countsOn({ chainEpisodes: chain, episodes }) ? Number(chain) + r.key : null
   const counters = (n, raw = true) => regular.filter((r) => r.key !== own.key && [r.key, ...counts(r.row), raw ? absoluteNumberOf(r.row) : null, chained(r)].includes(n))
   const byChain = chained(own)
   const absolute = absoluteNumberOf(own.row)
+  const absoluteOnly = (r, n) => n === byChain && r.key !== n && Number(r.row?.episodeNumber) !== n && chained(r) !== n
   // TVDB's count is read within the week only (`later`): a stream ahead of TVDB's dates posts the next key under it.
   const counted = [...new Set([absolute !== byChain && !regular.some((r) => chained(r) === absolute) ? absolute : null, byChain])]
     .filter((n) => n > 0 && n !== own.key && !(n <= count && n > Math.max(...regular.map((r) => r.key))) &&
-      counters(n, n !== byChain).every((r) => r.key > own.key))
-    .map((n) => ({ number: n, until: aired + Math.min(...counters(n, n !== byChain).map((r) => (Date.parse(episodeRowAirDate(r.row) || '') - aired) / 2).filter(Number.isFinite),
-      counters(n, n !== byChain).length || !next ? Infinity : 7 * DAY_MS) }))
-    .filter(({ until }) => until > aired).map(({ number, until }) => ({ number, until: Number.isFinite(until) ? new Date(until).toISOString() : null }))
+      counters(n, n !== byChain).every((r) => r.key > own.key || absoluteOnly(r, n)))
+    .map((n) => ({ number: n, overAbsolute: counters(n, false).some((r) => r.key < own.key), until: aired + Math.min(...counters(n, n !== byChain)
+      .map((r) => r.key < own.key ? DAY_MS : (Date.parse(episodeRowAirDate(r.row) || '') - aired) / 2).filter(Number.isFinite), counters(n, n !== byChain).length || !next ? Infinity : 7 * DAY_MS) }))
+    .filter(({ until }) => until > aired).map(({ number, until, overAbsolute }) => ({ number, until: Number.isFinite(until) ? new Date(until).toISOString() : null,
+      ...(overAbsolute ? { overAbsolute } : {}) }))
   return { numbers, until: new Date(Math.min(aired + 7 * DAY_MS, Number.isFinite(following) ? following : Infinity)).toISOString(), ...(later.length ? { later } : {}),
     ...(earlier ? { earlier: [own.key] } : {}), ...(counted.length ? { counted } : {}) }
 }

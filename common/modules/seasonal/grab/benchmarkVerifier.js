@@ -55,9 +55,9 @@ function bindNativeIdentity (originalTarget, resolvedTarget = originalTarget) {
   return target
 }
 
-export const BENCHMARK_VERIFIER_VERSION = 'strict-title-v92'
+export const BENCHMARK_VERIFIER_VERSION = 'strict-title-v93'
 /** Proof derived from the immutable `info` dictionary and its actual file list. */
-export const BENCHMARK_FILE_VERIFIER_VERSION = 'strict-file-v98'
+export const BENCHMARK_FILE_VERIFIER_VERSION = 'strict-file-v99'
 /**
  * The benchmark target builder (`buildTarget` in the probe, its replay in the report) whose
  * snapshots this verifier reads. A snapshot from another builder carries other evidence
@@ -65,7 +65,7 @@ export const BENCHMARK_FILE_VERIFIER_VERSION = 'strict-file-v98'
  * `ownEpisodeRenumbering`, owner rows without their numbering `reach` / `chain`), so
  * measurement replays refuse it instead of verifying against it.
  */
-export const BENCHMARK_TARGET_BUILDER_VERSION = 'audit-target-v49'
+export const BENCHMARK_TARGET_BUILDER_VERSION = 'audit-target-v50'
 /**
  * The target's relation snapshot: its direct relations (`relatedTitles`, hashed as `relationSnapshotSha256`) and apart from
  * them the franchise's next parts past them (`sequelChain`). The one builder both the probe (`library-search-audit.mjs`) and
@@ -3737,7 +3737,10 @@ export function verifyBenchmarkCandidate (candidate, target, opts = {}) {
     const groupChain = !packKeys && !Number.isFinite(statedSeason) && countsOn(target) &&
       episode - Number(target.chainEpisodes) === wanted && groupCountsOnChain(groupLine, episode, target, listing) &&
       !chainCountDoubt(target, episode, published, title, true)
-    const readingsDiffer = !packKeys && !groupChain && !Number.isFinite(statedSeason) && own > 0 && episode > own && absoluteOffset > 0 && !seasonContinuous &&
+    // Another count of the key out while nearer it than a key so numbered (`countedKeyNumber`) names the key.
+    const countedNow = !allowed.has(episode) && !packKeys && !Number.isFinite(statedSeason) && countedKeyNumber(target, episode, published, groupRunNumbers(groupLine, episode, listing)) &&
+      statedSecondNumber(title, episode) == null
+    const readingsDiffer = !packKeys && !groupChain && !countedNow && !Number.isFinite(statedSeason) && own > 0 && episode > own && absoluteOffset > 0 && !seasonContinuous &&
       (prior == null ? episode !== Number(target?.absoluteEpisode) : prior !== absoluteOffset && [episode - prior, episode - absoluteOffset].includes(wanted))
     // ani.zip's absolute and TVDB's season-continuous number in a regular season, less than the run apart, read one number as two of the
     // target's keys (`- 19` the absolute of key 1 and the season's number of key 7): the line proves neither.
@@ -3755,8 +3758,7 @@ export function verifyBenchmarkCandidate (candidate, target, opts = {}) {
     // key 23 as well, out from the key's air date before the next key aired: no later key had aired, so it is the key's. Another
     // count of the key (AniList's chain count: `Sengoku Youko - 14`, the second cour's key 1; ani.zip's absolute counting the
     // specials: `Ai Tenchi Muyo! - 37` for key 30) out before a key numbered so aired (`countedKeyNumber`) is the key's too.
-    const countedOnBeforeNext = !allowed.has(episode) && !packKeys && !Number.isFinite(statedSeason) &&
-      ((countedKeyNumber(target, episode, published) && statedSecondNumber(title, episode) == null) ||
+    const countedOnBeforeNext = countedNow || (!allowed.has(episode) && !packKeys && !Number.isFinite(statedSeason) &&
       (prior > 0 && episode - prior === wanted && (target?.absoluteEpisode == null || Number(target.absoluteEpisode) === episode) && !target?.sceneNumbering &&
       published != null && !publishedBefore(published, instantMs(target?.episodeAirDate)) && publishedBefore(published, instantMs(target?.followingAirDate))))
     // AniList's whole chain count numbered on to the key (`Kuroko's Basketball 2 - 27`, the second season's key 2 after 25), past
@@ -4660,12 +4662,16 @@ function wordSpelledBy (word, words, initials) {
  * a run-together or initialled form, `Kino no Tabi (2017)`), and names nothing beyond the listing when it repeats a listing
  * line no reading matched to a name (`[Erai-raws] Bai Yao Pu Jing Shi Pia - 08` in a torrent of that name). Numbering words
  * (`Chronological Order`, `Story`, `Aired`) name no work.
+ *
+ * `ownOnly`: whether the name is anything but the target's own, each of its words spelled by the target's own names alone (no
+ * related work's, no listing line's), a name of none naming nothing of the target's either.
  * @param {string} path
  * @param {any} target
  * @param {any[]} [readings] the file's own readings already made (its path's and its basename's)
  * @param {Array<[string | null | undefined, any]>} [listing] the torrent's lines and their readings
+ * @param {{ ownOnly?: boolean }} [opts]
  */
-function fileNameNamesOtherWork (path, target, readings, listing = []) {
+function fileNameNamesOtherWork (path, target, readings, listing = [], { ownOnly = false } = {}) {
   const basename = String(path || '').split('/').pop() || ''
   if (readings?.some((reading) => reading?.matchedAlias)) return false
   const episode = episodesFromFileName(basename, { target })[0] ?? null
@@ -4683,10 +4689,11 @@ function fileNameNamesOtherWork (path, target, readings, listing = []) {
     !GENERIC_TITLE_WORDS.has(word) && !NUMBERING_WORDS.has(word) && !/^e(?:p(?:i|s)?)?$/.test(word)) ? foldAlnum(name) : null
   // A name of numbers alone is a title too (`22 7`, `86`).
   const words = initialsOnly ? [initialsOnly] : lettered.length || tokens.some((word) => /[a-z]/.test(word)) ? lettered : tokens
-  if (!words.length) return false
+  if (!words.length) return ownOnly
   // The target's names, and its related works' (each a competitor the settles weigh: `weeklyAiringDoubt`, `countClosedPack`).
   const catalog = [...allTargetTitles(target), target?.title, target?.english, target?.displayTitle, ...(target?.nativeTitles || []),
-    ...relatedTitleList(target)].filter(Boolean)
+    ...(ownOnly ? [] : relatedTitleList(target))].filter(Boolean)
+  if (ownOnly) listing = []
   const key = foldAlnum(name)
   if (key && catalog.some((title) => [title.replace(/\s*[([（【][^)\]）】]*[)\]）】]/g, ' '), mainTitle(title)].some((spelling) => foldAlnum(spelling) === key))) return false
   const own = new Set(catalog.flatMap(latinWords))
@@ -4697,6 +4704,7 @@ function fileNameNamesOtherWork (path, target, readings, listing = []) {
   // Most of its words, or its first two and half of them (`Hanyou no Yashahime - Sengoku Otogizoushi`, a subtitle the catalog
   // does not spell); not two words only leading a longer name of another work (`Chikyuu Bouei Kigyou Dai-Guard`).
   const count = spelled.filter(Boolean).length
+  if (ownOnly) return count < words.length
   if (count * 2 > words.length || (words.length >= 2 && spelled[0] && spelled[1] && count * 2 >= words.length)) return false
   // A listing line naming nothing else of the target's (`Other Show S01E05 ... (Target, Multi-Subs)` names it beside).
   if (listing.some(([line, reading]) => line && line !== path && line !== basename && !reading?.matchedAlias && foldAlnum(line).includes(key) &&
@@ -5102,6 +5110,13 @@ export function verifyBenchmarkTorrentManifest (candidate, target, manifest, opt
     else if (named.length === 1 && ownSeason && uncertainties.every((uncertainty) => TITLE_SETTLES.test(uncertainty)) &&
       [target?.nextEpisode, target?.absoluteEpisode, target?.mappedEpisode].map(Number).includes(named[0]) &&
       !(scene && (scene.sameNumberKey != null || scene.shift === 'merge')) && lines.some((line) => namesOwnEpisodeTitle(line, target))) settled = 'title'
+    // A torrent whose name proves the target and its episode, its one video at its root named short by its group (`[Grp] <Long
+    // Title> - 08` holding `[Grp] tsuiho - 08.mkv`): a file stating that episode alone (a one-episode work's none) under words the target's
+    // own names spell, no related work's, stating no season, kind or other year, is that episode.
+    else if (uncertainties.length === 1 && candidateVerification.verdict === 'verified' && !candidateVerification.isPack && !file.path.includes('/') && ownReadings.every((reading) => reading.statedSeason == null) &&
+      String(episodesFromFileName(basename, { target })) === String(isMultiEpisode(target) ? [candidateVerification.statedEpisode] : []) &&
+      ![...maskLiteralTargetTitles(basename.replace(/[_.]/g, ' '), target).matchAll(STATED_SEASON)].length && !unownedWorkKind(basename, target) &&
+      explicitTitleYears(basename).every((year) => year === Number(target?.year)) && !fileNameNamesOtherWork(file.path, target, ownReadings, [], { ownOnly: true })) settled = 'named'
   }
   if (settled) verdict = 'verified'
 
