@@ -1135,18 +1135,12 @@ export function competingOwners (target, key, { episode = null, lastEpisode = nu
   const statesOwnYear = ownYear > 0 && years.includes(ownYear)
   const published = Number(publishedAt)
   const dated = Number.isFinite(published) && published > 0
-  // The target's own later installments (its serial sequels and the chains they run on into)
+  // The target's own later installments (its serial sequels and the parts past them, `sequelChain`)
   // premiere after it ends: a torrent published before its next episode aired holds none of them.
   const following = Date.parse(String(target?.followingAirDate || ''))
   const airing = dated && Number.isFinite(following) && published < following - DAY_MS
-  const later = new Set()
-  if (airing) {
-    for (const relation of target?.relatedTitles || []) {
-      if (relation?.relationType !== 'SEQUEL' || !serialFormat(relation)) continue
-      later.add(Number(relation.id))
-      for (const id of owners.get(Number(relation.id))?.chain || []) later.add(Number(id))
-    }
-  }
+  const later = new Set(!airing ? [] : [...(target?.relatedTitles || []), ...(target?.sequelChain || [])]
+    .filter((relation) => relation?.relationType === 'SEQUEL' && serialFormat(relation)).map((relation) => Number(relation.id)))
   const onAir = weekly != null && publishedWhileAiring(target, published, weekly)
   // A series no earlier work of the name precedes (no prequel, parent or older owner answers to it) is the first work
   // of the name: its direct sequels answering to the name are later installments of it. An extra or a film first of its
