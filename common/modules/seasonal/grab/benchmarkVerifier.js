@@ -57,7 +57,7 @@ function bindNativeIdentity (originalTarget, resolvedTarget = originalTarget) {
 
 export const BENCHMARK_VERIFIER_VERSION = 'strict-title-v93'
 /** Proof derived from the immutable `info` dictionary and its actual file list. */
-export const BENCHMARK_FILE_VERIFIER_VERSION = 'strict-file-v99'
+export const BENCHMARK_FILE_VERIFIER_VERSION = 'strict-file-v100'
 /**
  * The benchmark target builder (`buildTarget` in the probe, its replay in the report) whose
  * snapshots this verifier reads. A snapshot from another builder carries other evidence
@@ -4023,7 +4023,7 @@ function folderStanding (segment, target, withBase = false) {
   // work's title carries.
   const related = new Set(relatedTitleList(target).flatMap(titleWords))
   const ownRun = titles.map(foldAlnum).join('|')
-  cache.set(segment, { standing, base: n.base, counted: counted || listed === 'other', count: counted ? n.season ?? n.part : null,
+  cache.set(segment, { standing, base: n.base, relatedName, counted: counted || listed === 'other', count: counted ? n.season ?? n.part : null,
     foreign: words.some((word) => !own.has(word) && !GENERIC_TITLE_WORDS.has(word) && !PACKAGE_COPY_WORD.test(word) && !DVD_REGION_TOKEN.test(word) &&
       (related.has(word) || !ownRun.includes(word))) })
   return withBase ? cache.get(segment) : standing
@@ -4736,6 +4736,20 @@ function statedCounts (basename, target) {
   return [...counts]
 }
 
+/** A pack's episode videos (not notes, nor files under a kind, extras or credits folder) and each one's numbers. */
+function packEpisodeVideos (target, paths) {
+  const root = torrentRootFolder(paths)
+  const main = paths.filter((p) => isDeliveryVideoPath(p) && !extraMarkedPath(p, target) && !(root ? p.slice(root.length + 1) : p).split('/').slice(0, -1)
+    .some((segment) => unownedWorkKind(segment, target) || /^\s*(?:SPs?|OP|ED|NC(?:OP|ED)?|Creditless)(?:[\s._-]*\d+)?\s*$/i.test(segment)))
+  return { main, numbers: main.map((p) => episodesFromFileName(p.split('/').pop(), { target })) }
+}
+/** The count N a pack's episode videos run to, each stating one of 1..N once, or 0. */
+function countedRun (target, paths) {
+  const { main, numbers } = packEpisodeVideos(target, paths)
+  return main.length >= 2 && numbers.every((n) => n.length === 1 && n[0] >= 1 && n[0] <= main.length) &&
+    new Set(numbers.map((n) => n[0])).size === main.length ? main.length : 0
+}
+
 /**
  * A pack closed by its count: its episode videos (not notes, nor files under a kind, extras or credits folder) state 1..N
  * once each, each by one count alone and by a name naming no other work (`fileNameNamesOtherWork`), N the
@@ -4752,12 +4766,8 @@ function statedCounts (basename, target) {
 function countClosedPack (target, paths, path, published, readings, listing) {
   const count = Number(target?.episodes)
   if (!(count >= 2) || target?.airing || Number(target?.latestAired) < count || targetIsExtra(target) || !serialFormat(target)) return false
-  const root = torrentRootFolder(paths)
-  const main = paths.filter((p) => isDeliveryVideoPath(p) && !extraMarkedPath(p, target) && !(root ? p.slice(root.length + 1) : p).split('/').slice(0, -1)
-    .some((segment) => unownedWorkKind(segment, target) || /^\s*(?:SPs?|OP|ED|NC(?:OP|ED)?|Creditless)(?:[\s._-]*\d+)?\s*$/i.test(segment)))
-  const numbers = main.map((p) => episodesFromFileName(p.split('/').pop(), { target }))
-  if (main.length !== count || !main.includes(path) || numbers.some((n) => n.length !== 1 || !(n[0] >= 1 && n[0] <= count)) ||
-    new Set(numbers.map((n) => n[0])).size !== count || numbers[main.indexOf(path)][0] !== Number(target?.nextEpisode)) return false
+  const { main, numbers } = packEpisodeVideos(target, paths)
+  if (countedRun(target, paths) !== count || !main.includes(path) || numbers[main.indexOf(path)][0] !== Number(target?.nextEpisode)) return false
   // The file itself names no kind of work, even in its episode title (`- 24 - Extra: Black and a Mask`).
   if ([...maskLiteralTargetTitles(path.split('/').pop().replace(/_/g, ' '), target).matchAll(WORK_KIND)].length) return false
   // A second count in the pack's range on most files numbers a second order: one offset from the first (`- 01 (14)`) numbers
@@ -5002,15 +5012,27 @@ export function verifyBenchmarkTorrentManifest (candidate, target, manifest, opt
   // package named by the bare head (a franchise wrapper) leaves it to the files. The package's work name is read as a
   // release name (`Show - 01-12 [BD]` names `Show`), its first spelling where it lists several (`Show | Alias`).
   const packageName = rootFolder || (files.length > 1 ? manifestName : null)
-  const pkg = packageName && folderStanding(packageWorkName(packageName, target) || packageName, target, true)
+  const pkgName = packageName && (packageWorkName(packageName, target) || packageName)
+  const pkg = packageName && folderStanding(pkgName, target, true)
   // A one-video torrent's name closing in the number its file states as its episode (`Show 16/Show 16 [720p].mkv`) names
   // that episode; an edition or region tag after the name (`Show DC`, `Show R2`, `Show HD`) is no installment.
   const lone = files.filter((file) => isDeliveryVideoPath(file.path)).length === 1
   const runsOn = (base, episode) => pkg.base.startsWith(base) && ((pkg.counted && !(lone && pkg.count != null && pkg.count === episode)) ||
     (pkg.base.length > base.length && (pkg.foreign || /^(?!tv$|dc$|hd$|sd$|br$|bd$|r[1-6]$)[a-z]{1,2}$/.test(pkg.base.slice(base.length)))))
-  if (pkg?.standing === 'other' && pkg.base && selectedVideo.some((file) => [file.verification?.pathVerification,
-    file.verification?.basenameVerification].some((reading) => reading?.matchedAlias && reading.statedSeason == null &&
-    runsOn(canonicalAlias(reading.matchedAlias).base, reading.statedEpisode)))) {
+  // A package named as a related work, its title as written and none of the target's (`Show/` holding `Show ZERO - 08`, `Show
+  // Season 2/` holding `Show Part 2 - 09`), holds that work, whatever its files are named, unless it lists a span of seasons
+  // the target's is in (`Show S1-S2/`); so does one its count closes for another work answering to the name (`Show S01/` of
+  // 26 episodes beside a 25-episode target and a 26-episode homonym).
+  const span = packageName && releaseSeasonSpan(packageName)
+  const run = multiVideo ? countedRun(target, paths) : 0
+  const relatedPackage = pkg?.relatedName && (target?.relatedTitles || []).some((relation) => (relation.titles || [])
+    .some((title) => foldAlnum(title) === foldAlnum(dropGroupTags(pkgName, target))))
+  if ((relatedPackage && !(span && span.lo <= targetInstallment(target) && targetInstallment(target) <= span.hi)) ||
+    (run > Number(target?.episodes) && [...(target?.relatedTitles || []), ...(target?.aliasOwners || [])].some((owner) =>
+      Number(owner?.id) !== Number(target?.anilistId) && Number(owner?.episodes) === run && !premieredAfter(owner, publishedAt))) ||
+    (pkg?.standing === 'other' && pkg.base && selectedVideo.some((file) => [file.verification?.pathVerification,
+      file.verification?.basenameVerification].some((reading) => reading?.matchedAlias && reading.statedSeason == null &&
+      runsOn(canonicalAlias(reading.matchedAlias).base, reading.statedEpisode))))) {
     uncertainties.push('manifest_unproven_work_context_identity')
   }
   const filesProven = selectedVideo.length > 0 && selectedVideo.every((file) => file.verification?.verdict === 'verified')
