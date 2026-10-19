@@ -587,7 +587,7 @@ export function aliasOwnershipIndex (mediaList) {
       let owner = owners.find((o) => o.id === id)
       if (!owner) {
         owner = { id, episodes: Number(media?.episodes) || null, year: Number(media?.startDate?.year) || Number(media?.seasonYear) || null,
-          ...(premiereStamp(media?.startDate) ? { premiered: premiereStamp(media?.startDate) } : {}), format: media?.format || null, native: nativeKey(media?.title?.native), spellings: [] }
+          ...(premiereStamp(media?.startDate) ? { premiered: premiereStamp(media?.startDate) } : {}), ...runEnd(media), format: media?.format || null, native: nativeKey(media?.title?.native), spellings: [] }
         const numbering = reachById.get(id)
         if (numbering && serialFormat(owner)) Object.assign(owner, { reach: numbering.reach, chain: numbering.chain.slice() })
         owners.push(owner)
@@ -944,6 +944,22 @@ export const discSourced = (line) => DISC_SOURCE.test(String(line || '').replace
 const DISC_SOURCE = /(?:^|[^a-z0-9])(?:BD|BDs|Blu-?ray|BD-?Rip|BRRip|BDMV|BD-?Remux|Remux|DVD|DVD-?Rip|DVD[59]|LaserDisc|VHS)(?=$|[^a-z0-9])/i
 
 /**
+ * Whether a release's number is another count of the key (`weeklyRelease.counted`: ani.zip's absolute counting the specials,
+ * AniList's chain count), out from the key's air date while nearer it than a key numbered so (the last key's open count: until a
+ * serial sequel premiered): no other key is meant.
+ * @param {any} target
+ * @param {number} number
+ * @param {number | null} published
+ */
+export function countedKeyNumber (target, number, published) {
+  const aired = Date.parse(String(target?.episodeAirDate || ''))
+  return published != null && Number.isFinite(aired) && published >= aired - DAY_MS &&
+    (target?.weeklyRelease?.counted || []).some((count) => Number(count.number) === Number(number) && (count.until == null
+      ? !(target?.relatedTitles || []).some((relation) => relation?.relationType === 'SEQUEL' && serialFormat(relation) && !premieredAfter(relation, published))
+      : published < Date.parse(count.until)))
+}
+
+/**
  * Whether a work premiered after a torrent was published (a month's grace for an advance
  * screening of a January premiere): it is not what the torrent holds.
  * @param {{ year?: number | null }} owner
@@ -960,6 +976,20 @@ export function premieredAfter (owner, published) {
  * @param {{ year?: number | null, month?: number | null, day?: number | null } | null | undefined} startDate
  * @returns {number | null}
  */
+/**
+ * How far a work's run is known to reach (`runEndedBefore`): `unended` while AniList has it releasing or on hiatus, else the
+ * day a finished run ended (`ended`, a `premiereStamp`); nothing when unknown. A record that carries them already keeps them.
+ * @param {any} media AniList media (`status` or the library's `mediaStatus`, `endDate`), or a relation or ledger record
+ * @returns {{ unended?: true, ended?: number }}
+ */
+export function runEnd (media) {
+  if (media?.unended) return { unended: true }
+  if (Number(media?.ended) > 0) return { ended: Number(media.ended) }
+  const status = String(media?.mediaStatus || media?.status || '').toUpperCase()
+  const ended = status === 'FINISHED' ? premiereStamp(media?.endDate) : null
+  return ['RELEASING', 'HIATUS'].includes(status) ? { unended: true } : ended ? { ended } : {}
+}
+
 export function premiereStamp (startDate) {
   const year = Number(startDate?.year)
   const month = Number(startDate?.month)
@@ -988,11 +1018,14 @@ export function premiereWindow (owner) {
 /**
  * Whether a work dated by its premiere and episode count had ended its run a season before `published`: premiering by
  * the end of its known premiere window and running weekly (a series) or monthly (a film, OVA or special). A work of
- * unknown count or premiere may still be running.
+ * unknown count or premiere may still be running. AniList's own end (`runEnd`) dates the run instead when known: a work
+ * releasing or on hiatus has not ended, and a finished one ended on its end day (a sequel back from a break airs on).
  * @param {{ year?: number | null, premiered?: number | null, episodes?: number | null, format?: string | null }} owner
  * @param {number} published epoch ms
  */
 function runEndedBefore (owner, published) {
+  if (owner?.unended) return false
+  if (Number(owner?.ended) > 19000100) return published > premiereWindow({ premiered: owner.ended })[1] + 90 * DAY_MS
   const window = premiereWindow(owner)
   const count = Number(owner?.episodes)
   if (!window || !(count > 0)) return false
@@ -1053,7 +1086,7 @@ export function ownerOffAirAt (owner, published) {
  *   installment of it (`later`, or a direct sequel) whose run was over when the line was published is not named by it.
  * - `run` (the numbers the line's own group states under the name): an owner shorter than one of them is not named by it.
  *
- * @param {{ episode?: number | null, lastEpisode?: number | null, numberless?: boolean, years?: number[], marks?: number, formatted?: boolean, formatMarked?: boolean, tvMarked?: boolean, movieMarked?: boolean, installmentIndex?: boolean, headPresumed?: boolean, publishedAt?: number | null, weekly?: string | null, literal?: boolean, native?: string | null, symbol?: string | null, firstStated?: boolean, headNamed?: boolean, ownSpelled?: boolean, run?: number[] }} line
+ * @param {{ episode?: number | null, lastEpisode?: number | null, numberless?: boolean, years?: number[], marks?: number, formatted?: boolean, formatMarked?: boolean, tvMarked?: boolean, movieMarked?: boolean, installmentIndex?: boolean, headPresumed?: boolean, publishedAt?: number | null, weekly?: string | null, literal?: boolean, native?: string | null, symbol?: string | null, firstStated?: boolean, headNamed?: boolean, ownSpelled?: boolean, unmarked?: boolean, run?: number[] }} line
  * @returns {number[]} owner ids
  */
 export function competingOwners (target, key, { episode = null, lastEpisode = null, numberless = false, years = [], marks = 0, formatted = false, formatMarked = false, tvMarked = false, movieMarked = false, installmentIndex = false, headPresumed = false, publishedAt = null, weekly = null, literal = false, native = null, symbol = null, firstStated = false, headNamed = false, ownSpelled = false, unmarked = false, run = [] } = {}) {
@@ -1075,7 +1108,7 @@ export function competingOwners (target, key, { episode = null, lastEpisode = nu
   for (const [index, relation] of (target?.relatedTitles || []).entries()) {
     const id = Number(relation.id) || `related:${index}`
     const facts = { id: Number(relation.id) || null, episodes: Number(relation.episodes) || null, year: Number(relation.year) || null,
-      ...(Number(relation.premiered) > 0 ? { premiered: Number(relation.premiered) } : {}), format: relation.format || null, relationType: relation.relationType || null }
+      ...(Number(relation.premiered) > 0 ? { premiered: Number(relation.premiered) } : {}), ...runEnd(relation), format: relation.format || null, relationType: relation.relationType || null }
     const continues = prequelNumberingContinues(target, relation, episode, Number(installment[0]))
     // The relation answers to the key through any of its spellings (`workOwnershipKeys`).
     const spellings = workOwnershipKeys(relation.titles || []).get(key)
@@ -1094,7 +1127,7 @@ export function competingOwners (target, key, { episode = null, lastEpisode = nu
   }
   for (const row of target?.aliasOwners || []) {
     if (row?.key === key) {
-      add(Number(row.id), { id: Number(row.id), episodes: row.episodes ?? null, year: row.year ?? null, ...(Number(row.premiered) > 0 ? { premiered: Number(row.premiered) } : {}), format: row.format ?? null, native: row.native || null,
+      add(Number(row.id), { id: Number(row.id), episodes: row.episodes ?? null, year: row.year ?? null, ...(Number(row.premiered) > 0 ? { premiered: Number(row.premiered) } : {}), ...runEnd(row), format: row.format ?? null, native: row.native || null,
         ...(row.reach !== undefined ? { reach: row.reach } : {}), ...(Array.isArray(row.chain) ? { chain: row.chain } : {}) }, row.spellings || ['0'], false, row.main === true, row.later === true)
     }
   }
@@ -1102,18 +1135,12 @@ export function competingOwners (target, key, { episode = null, lastEpisode = nu
   const statesOwnYear = ownYear > 0 && years.includes(ownYear)
   const published = Number(publishedAt)
   const dated = Number.isFinite(published) && published > 0
-  // The target's own later installments (its serial sequels and the chains they run on into)
-  // premiere after it ends: a torrent published before its next episode aired holds none of them.
+  // The target's own later installments (its sequels and the parts past them, `sequelChain`) premiere after it ends: a torrent
+  // published in the target episode's broadcast week (before the next episode aired, or a week on) holds none of them.
   const following = Date.parse(String(target?.followingAirDate || ''))
-  const airing = dated && Number.isFinite(following) && published < following - DAY_MS
-  const later = new Set()
-  if (airing) {
-    for (const relation of target?.relatedTitles || []) {
-      if (relation?.relationType !== 'SEQUEL' || !serialFormat(relation)) continue
-      later.add(Number(relation.id))
-      for (const id of owners.get(Number(relation.id))?.chain || []) later.add(Number(id))
-    }
-  }
+  const weekEnd = Number.isFinite(following) ? following : Date.parse(String(target?.episodeAirDate || '')) + 7 * DAY_MS
+  const later = new Set(!(dated && published < weekEnd + DAY_MS) ? [] : [...(target?.relatedTitles || []), ...(target?.sequelChain || [])]
+    .filter((relation) => relation?.relationType === 'SEQUEL').map((relation) => Number(relation.id)))
   const onAir = weekly != null && publishedWhileAiring(target, published, weekly)
   // A series no earlier work of the name precedes (no prequel, parent or older owner answers to it) is the first work
   // of the name: its direct sequels answering to the name are later installments of it. An extra or a film first of its
@@ -1158,12 +1185,13 @@ export function competingOwners (target, key, { episode = null, lastEpisode = nu
     if (n && n > 1 && episode == null && numberless) continue
     if (statesOwnYear && owner.year && owner.year !== ownYear) continue
     const named = owner.spellings.filter((s) => formatted || !(s.endsWith('f') || (s.endsWith('q') && !numberless)))
-    const runs = named.map((s) => parseInt(s, 10)).filter((run) => run > 0)
-    if (!named.length || (marks > 0 && runs.length && !runs.includes(marks))) continue
-    // A line spelling the target's own primary title as written, closing in no marks (`Blue Reflection Ray - 13` for `BLUE REFLECTION RAY`),
-    // names no related side work whose every spelling of the name closes in marks (`Blue Reflection Ray!`, spin-off shorts); a
-    // prequel, sequel or parent keeps its claim (a group drops an installment's marks).
-    if (unmarked && ownSpelled && runs.length === named.length && owner.relationType && !['PREQUEL', 'SEQUEL', 'PARENT'].includes(owner.relationType)) continue
+    // The line's installment marks (`marks`, 0 for none) are a run the owner is spelled with. One never spelled with marks still
+    // competes for a marked line (its run is unknown, not different); a line spelling the target's own primary title as written,
+    // closing in no marks (`unmarked`: `Blue Reflection Ray - 13`), names no related side work whose every spelling closes in marks
+    // (`Blue Reflection Ray!`, spin-off shorts), while a prequel, sequel or parent keeps its claim (a group drops an installment's marks).
+    const runs = named.map((s) => parseInt(s, 10) || 0)
+    if (!named.length || (!runs.includes(marks) && (marks > 0 ? runs.some((run) => run > 0)
+      : unmarked && ownSpelled && owner.relationType && !['PREQUEL', 'SEQUEL', 'PARENT'].includes(owner.relationType)))) continue
     if (symbol && !named.some((s) => s.includes(`~${symbol}`))) continue
     if (formatMarked && owner.format && owner.format !== target?.format) continue
     if (tvMarked && owner.format && !['TV', 'TV_SHORT'].includes(String(owner.format).toUpperCase())) continue
