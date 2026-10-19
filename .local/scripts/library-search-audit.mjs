@@ -6953,7 +6953,28 @@ function nextPending (library, catalog, deferred = new Set()) {
   return null
 }
 
+/**
+ * bittorrent-tracker 11.2.3 reads an HTTP tracker's response body outside its try (`await res.arrayBuffer()`), so a
+ * client destroyed while a body is still arriving rejects that read with an AbortError nothing awaits. The request was
+ * cancelled by the destroy and its answer is discarded either way, but Anitomy's Emscripten runtime rethrows every
+ * unhandled rejection, which ended a whole run (exit 7) on a busy machine. Exactly that rejection is ignored; any other
+ * still ends the process as before.
+ */
+function installTrackerAbortGuard () {
+  for (const listener of process.listeners('unhandledRejection')) {
+    if (String(listener).replace(/\s+/g, '') === 'function(a){throwa;}') process.removeListener('unhandledRejection', listener)
+  }
+  process.on('unhandledRejection', (reason) => {
+    if (reason?.name === 'AbortError' && /[\\/]bittorrent-tracker[\\/]lib[\\/]client[\\/]http-tracker\.js/.test(String(reason?.stack || ''))) {
+      console.warn('[harness] ignored a tracker request cancelled by its own client destroy (bittorrent-tracker body-read race)')
+      return
+    }
+    throw reason
+  })
+}
+
 async function main () {
+  installTrackerAbortGuard()
   const args = parseArgs(process.argv.slice(2))
   if (args.metadataResolverSelftest) {
     await metadataResolverSelftest()
@@ -7414,7 +7435,7 @@ Re-probe complete - now ok=${nowOk} still-missing=${stillMissing} · ${reprobeVe
   }
 }
 
-export { verifySelectedTorrentFiles, normalizeTorrentManifest }
+export { verifySelectedTorrentFiles, normalizeTorrentManifest, installTrackerAbortGuard }
 
 if (process.argv[1] && path.resolve(process.argv[1]) === __filename) {
   main().catch((e) => {
