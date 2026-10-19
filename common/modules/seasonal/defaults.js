@@ -50,9 +50,15 @@ export const DEFAULT_SEASONAL = {
    * Download size to prefer when committing without the search modal, by per-episode band.
    *
    * Default `standard` steers away from huge remuxes / BD boxes while still taking a
-   * full-quality encode. Band ceilings are calibrated for ~24-minute TV episodes and
-   * scale with AniList `duration` (a 110-minute movie's "standard" is ~6.9 GB, not 1.5 GB) —
-   * otherwise every movie encode lands in `huge` and the preference finds nothing.
+   * full-quality encode. Band ceilings are binary units calibrated for ~24-minute TV
+   * episodes (tiny 300 MiB, mini 500 MiB, standard 1.5 GiB; decimal 300 / 500 / 1500 MB until
+   * 2026-10-19) and scale with AniList `duration` (a 110-minute movie's "standard" is
+   * ~6.9 GiB, not 1.5 GiB) — otherwise every movie encode lands in `huge` and the preference
+   * finds nothing. The setting stores only the band's name, so the new ceilings reach every
+   * install with no migration: whoever kept the default (or chose `standard`) gets 1.5 GiB,
+   * and whoever chose another band, or no preference, keeps that choice, measured in the
+   * same binary units. A pack is judged by the bytes the streamed delivery downloads (its
+   * selected files per episode) when streamed download is on; otherwise by its whole size.
    * Applies to automatic AutoGrab *and* context-menu / library download actions
    * (user-initiated picks may be untrusted, but still should not land a huge file by
    * default). Empty `''` means no preference. In the modal a person can see the sizes

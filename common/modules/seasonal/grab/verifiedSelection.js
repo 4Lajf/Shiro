@@ -1,6 +1,7 @@
 import { pickAcceptableRelease } from './pick.js'
 import { seederAvailability, privateTrackerOnly } from './seederScrape.js'
-import { deliveryAttemptFamily } from './variety.js'
+import { deliveryAttemptFamily, sizeBand, SIZE_BAND_NAMES } from './variety.js'
+import { isVideoFilePath } from '../../anime/videoFiles.js'
 import { NYAA_DELETED_REASON, NYAA_EXISTENCE_UNCONFIRMED_REASON, nyaaExistenceAttemptOutcome, nyaaExistenceIdentity } from './nyaaExistence.js'
 import { allowsUntrustedDownloads } from './filters.js'
 import { animetoshoListed, listingTrusted } from './listedTrust.js'
@@ -51,7 +52,21 @@ import { animetoshoListed, listingTrusted } from './listedTrust.js'
 // - A refusal decided before anything about the torrent is fetched (`deleted_on_nyaa`,
 //   `not_trusted`) no longer spends one of the MAX_DELIVERY_ATTEMPTS inspections; those
 //   refusals have their own budget, MAX_PREFLIGHT_REFUSALS.
-export const VERIFIED_SELECTION_VERSION = 'verified-selection-v10'
+// v11: packs judged by the bytes the walk downloads. A pick carrying `pick.selectedFilesSize`
+//   (the picker sets it only under `packSizeBySelectedFiles`, which callers pass when streamed
+//   download is on: a pack from the band, or from the pack tier between the band and the
+//   oversized fallback) is measured once its file list is known: the selected files' bytes per
+//   delivered episode (`selectedFilesSizeVerdict`) against the same ceiling. Above it, or a
+//   pack-tier pick whose selection cannot be measured (the whole-torrent rule then stands), the
+//   attempt is refused `over_size_band`, which proves it unusable for the band. That release is
+//   not excluded: re-picks name it in `selectedFilesOverBand`, so the picker files it as
+//   oversized and only the oversized fallback (smallest-first, the health override) can take
+//   it, re-using this walk's inspection without spending another one. When its manifest
+//   verified (`selectedFilesVerified`), that proof stands in for the fallback's listing-identity
+//   gate: an unspanned season pack the listing verifier calls ambiguous was delivered in band
+//   before, and must not become undeliverable for being measured more exactly. A pack-tier
+//   attempt never holds the band: by the listing it was above the ceiling all along.
+export const VERIFIED_SELECTION_VERSION = 'verified-selection-v11'
 /** Inspected attempts (metadata fetched, files checked) one walk may spend. */
 export const MAX_DELIVERY_ATTEMPTS = 7
 /**
@@ -69,11 +84,88 @@ export const MAX_PREFLIGHT_REFUSALS = 8
  * survivor: re-picks keep the strict ceiling and end at over_size_band, which the poll
  * loop retries, instead of committing the episode to a far larger download.
  */
-export const IN_BAND_UNUSABLE_REASONS = Object.freeze(['dead_swarm', 'contradicted_delivery', 'unsafe_torrent', NYAA_DELETED_REASON, 'private_tracker_only'])
+export const IN_BAND_UNUSABLE_REASONS = Object.freeze(['dead_swarm', 'contradicted_delivery', 'unsafe_torrent', NYAA_DELETED_REASON, 'private_tracker_only', 'over_size_band'])
 
-/** True when this attempt keeps the band alive, i.e. later re-picks must stay strict. */
-export function attemptHoldsSizeBand (sizeFallback, reason) {
-  return !sizeFallback && !IN_BAND_UNUSABLE_REASONS.includes(reason)
+/**
+ * True when this attempt keeps the band alive, i.e. later re-picks must stay strict. A pick
+ * from the pack tier (`pick.selectedFilesSize.pending`) never does: by its listing it was
+ * above the ceiling, exactly like an oversized-fallback pick.
+ */
+export function attemptHoldsSizeBand (sizeFallback, reason, pendingPack = false) {
+  return !sizeFallback && !pendingPack && !IN_BAND_UNUSABLE_REASONS.includes(reason)
+}
+
+/** Attempt outcomes the selected-files size refusal never overrides: each is already a stronger refusal. */
+const SIZE_REFUSAL_PRECEDENCE = Object.freeze(['private_tracker_only', 'dead_swarm', 'unsafe_torrent', 'contradicted_delivery'])
+
+/**
+ * Bytes per delivered episode of the files a streamed delivery selects, banded against the
+ * pick's `selectedFilesSize` policy. The one definition the walk and the strict report's
+ * replay both call.
+ *
+ * The selection is the inspection's (`deliverySelectedFileIndexes` over `manifest.files`),
+ * and only a real subset counts: an empty, invalid or whole-pack-fallback selection, or a
+ * selected file without a byte length, is `unmeasured`. Episodes delivered are the plan's
+ * wanted episodes the selection can hold, at most one per selected video file and at least
+ * one, so a two-part episode is never divided in two and a selection never reads smaller
+ * than its files.
+ *
+ * @param {any} policy `pick.selectedFilesSize`, or null when the pick carries none
+ * @param {{ files?: any[], selectedFileIndexes?: any[], wholePackFallback?: boolean, wantedEpisodes?: any[] } | null | undefined} selection
+ * @returns {null | { status: 'in_band' | 'over_band' | 'unmeasured', pending: boolean, bytes?: number, episodesDelivered?: number, bytesPerEpisode?: number, band?: string }}
+ */
+export function selectedFilesSizeVerdict (policy, selection) {
+  if (!policy || typeof policy !== 'object') return null
+  const pending = policy.pending === true
+  const want = SIZE_BAND_NAMES.indexOf(policy.ceiling)
+  const files = selection?.files
+  const indexes = selection?.selectedFileIndexes
+  if (want < 0 || !Array.isArray(files) || !Array.isArray(indexes) || !indexes.length || selection?.wholePackFallback === true ||
+      new Set(indexes).size !== indexes.length ||
+      !indexes.every(index => Number.isSafeInteger(index) && index >= 0 && index < files.length)) {
+    return { status: 'unmeasured', pending }
+  }
+  let bytes = 0
+  let videos = 0
+  for (const index of indexes) {
+    const length = Number(files[index]?.length)
+    if (!Number.isSafeInteger(length) || length < 0) return { status: 'unmeasured', pending }
+    bytes += length
+    if (isVideoFilePath(String(files[index]?.path || files[index]?.name || ''))) videos++
+  }
+  if (bytes <= 0) return { status: 'unmeasured', pending }
+  const wanted = Array.isArray(selection?.wantedEpisodes) ? selection.wantedEpisodes.length : 0
+  const episodesDelivered = Math.max(1, Math.min(wanted || 1, videos || 1))
+  const bytesPerEpisode = bytes / episodesDelivered
+  const band = sizeBand(bytesPerEpisode, policy.episodeMinutes, policy.units)
+  const index = SIZE_BAND_NAMES.indexOf(/** @type {any} */ (band))
+  return { status: index >= 0 && index <= want ? 'in_band' : 'over_band', pending, bytes, episodesDelivered, bytesPerEpisode, band }
+}
+
+/** The inspection fields `selectedFilesSizeVerdict` reads. */
+export function inspectionFileSelection (inspection) {
+  return {
+    files: inspection?.manifest?.files,
+    selectedFileIndexes: inspection?.deliverySelectedFileIndexes,
+    wholePackFallback: inspection?.deliveryWholePackFallback,
+    wantedEpisodes: inspection?.deliveryPlan?.wantedEpisodes
+  }
+}
+
+/**
+ * The attempt outcome once the selected-files size verdict is applied: above the ceiling, or
+ * a pack-tier pick nobody could measure, is refused `over_size_band` unless a stronger
+ * refusal already stands. Shared by the walk and the strict report.
+ *
+ * @param {string} decision
+ * @param {string} reason
+ * @param {ReturnType<typeof selectedFilesSizeVerdict>} verdict
+ * @returns {{ decision: string, reason: string, sizeRefused: boolean }}
+ */
+export function applySelectedFilesSize (decision, reason, verdict) {
+  const refuses = !!verdict && (verdict.status === 'over_band' || (verdict.status === 'unmeasured' && verdict.pending))
+  if (!refuses || SIZE_REFUSAL_PRECEDENCE.includes(reason)) return { decision, reason, sizeRefused: false }
+  return { decision: 'rejected', reason: 'over_size_band', sizeRefused: true }
 }
 
 const candidateHash = item => {
@@ -94,7 +186,8 @@ export const deliverableHash = item => item?.kind === 'nzb' ? null : candidateHa
  */
 export async function bandSurvivesOutsideWalk (undeliverable, target, settings, pickLedger, picker = pickAcceptableRelease) {
   if (!undeliverable.length) return false
-  const probe = await picker(undeliverable, target, settings, { ...pickLedger, oversizeFallback: false })
+  // The band's own question: the pack tier is above the ceiling by its listing, so it is no survivor.
+  const probe = await picker(undeliverable, target, settings, { ...pickLedger, oversizeFallback: false, packSizeBySelectedFiles: false })
   return !!(probe?.ok && probe.item)
 }
 
@@ -158,6 +251,12 @@ export async function selectVerifiedRelease ({ items, target, settings, initialR
   const trustRequired = !!target && !!settings && !allowsUntrustedDownloads(target, settings)
   let inspected = 0
   let refusedBeforeFetch = 0
+  // v11: releases refused for their selected files' size, with the inspection that measured
+  // them. They stay in the pool for the oversized fallback (see VERIFIED_SELECTION_VERSION).
+  /** @type {Map<string, any>} */
+  const sizeRefused = new Map()
+  /** @type {Set<string>} the size-refused releases whose manifest verified */
+  const sizeRefusedVerified = new Set()
   while (inspected < MAX_DELIVERY_ATTEMPTS && refusedBeforeFetch < MAX_PREFLIGHT_REFUSALS) {
     if (!result) {
       const remaining = pool.filter(item => {
@@ -168,6 +267,10 @@ export async function selectVerifiedRelease ({ items, target, settings, initialR
       let pickLedger = ledger
       if (Object.keys(attemptedFamilies).length) {
         pickLedger = { ...ledger, deliveryAttemptedFamilies: { ...attemptedFamilies } }
+      }
+      if (sizeRefused.size) {
+        pickLedger = { ...pickLedger, selectedFilesOverBand: [...sizeRefused.keys()],
+          ...(sizeRefusedVerified.size ? { selectedFilesVerified: [...sizeRefusedVerified] } : {}) }
       }
       // An in-band attempt failed without proving the release unusable (transient
       // metadata failure, unproven manifest, unmeasured swarm). Unmeasured is not dead,
@@ -264,12 +367,20 @@ export async function selectVerifiedRelease ({ items, target, settings, initialR
       result = null
       continue
     }
-    inspected++
-    try {
-      inspection = await inspectCandidate(result.item, result)
-    } catch (error) {
-      inspection = { verification: { verdict: 'unavailable' }, reason: 'inspection_failed', error: String(error?.message || error) }
+    // A release refused for its selected files' size and re-picked by the oversized fallback
+    // was inspected already: that inspection stands, and no second one is spent.
+    const remeasured = sizeRefused.has(hash)
+    if (remeasured) {
+      inspection = sizeRefused.get(hash)
+    } else {
+      inspected++
+      try {
+        inspection = await inspectCandidate(result.item, result)
+      } catch (error) {
+        inspection = { verification: { verdict: 'unavailable' }, reason: 'inspection_failed', error: String(error?.message || error) }
+      }
     }
+    const rawInspection = inspection
     const availability = await seederAvailability(result.item, inspection?.seederScrape || result.item?.seederScrape,
       inspection?.preparedPayload)
     // seederAvailability validates and decodes the exact receipt. Repeating that
@@ -287,20 +398,30 @@ export async function selectVerifiedRelease ({ items, target, settings, initialR
     const fileDecision = untrustedFiles ? 'unproven' : fileVerdict
     const availabilityUnknown = ['unmeasured', 'measurement_missing', 'scrape_failed'].includes(availability.status)
     const pendingAvailability = !privateOnly && fileDecision === 'accepted' && availabilityUnknown
-    const decision = privateOnly || deadSwarm ? 'rejected'
+    const baseDecision = privateOnly || deadSwarm ? 'rejected'
       : pendingAvailability || availability.status === 'invalid_evidence' ? 'unproven' : fileDecision
-    const attemptReason = privateOnly ? 'private_tracker_only' : deadSwarm ? 'dead_swarm' : pendingAvailability ? 'availability_unproven'
+    const baseReason = privateOnly ? 'private_tracker_only' : deadSwarm ? 'dead_swarm' : pendingAvailability ? 'availability_unproven'
       : availability.status === 'invalid_evidence' ? 'availability_invalid'
         : untrustedFiles ? 'not_trusted'
-          : decision === 'accepted' ? 'verified_delivery'
-            : decision === 'rejected' ? (inspection?.verification?.torrentSafety?.verdict === 'rejected' ? 'unsafe_torrent' : 'contradicted_delivery')
+          : baseDecision === 'accepted' ? 'verified_delivery'
+            : baseDecision === 'rejected' ? (inspection?.verification?.torrentSafety?.verdict === 'rejected' ? 'unsafe_torrent' : 'contradicted_delivery')
               : inspection?.verification?.verdict === 'unavailable' ? 'delivery_unavailable' : 'delivery_unproven'
-    attempts.push({ result, inspection, decision, reason: attemptReason, availability, ...(confirmExists ? { existence } : {}) })
-    if (attemptHoldsSizeBand(result.pick?.sizeFallback, attemptReason)) {
+    // v11: a pack is judged by the files this delivery selects, once they are known.
+    const sizeVerdict = selectedFilesSizeVerdict(result.pick?.selectedFilesSize, inspectionFileSelection(inspection))
+    const { decision, reason: attemptReason, sizeRefused: refusedForSize } = applySelectedFilesSize(baseDecision, baseReason, sizeVerdict)
+    attempts.push({ result, inspection, decision, reason: attemptReason, availability, ...(confirmExists ? { existence } : {}),
+      ...(sizeVerdict ? { selectedFilesSize: sizeVerdict } : {}) })
+    if (attemptHoldsSizeBand(result.pick?.sizeFallback, attemptReason, result.pick?.selectedFilesSize?.pending === true)) {
       holdSizeBand = true
       sizeBandHold = 'attempt'
     }
-    if (pendingAvailability && !unknownFallback) {
+    if (refusedForSize && !remeasured) {
+      // Not excluded: only the oversized fallback may still take it (see v11 above).
+      attempted.delete(hash)
+      sizeRefused.set(hash, rawInspection)
+      if (fileVerdict === 'accepted') sizeRefusedVerified.add(hash)
+    }
+    if (pendingAvailability && !refusedForSize && !unknownFallback) {
       unknownFallback = { result, inspection, finalAttemptIndex: attempts.length - 1 }
     }
     if (decision === 'accepted') return { version: VERIFIED_SELECTION_VERSION, ok: true, reason: 'verified_delivery', result, inspection, attempts, initialResult: firstResult, terminalResult: null, finalAttemptIndex: attempts.length - 1, continuationReason: null, sizeBandHold }

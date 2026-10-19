@@ -11,7 +11,7 @@ import { resolveReleaseToTarget } from './resolve.js'
 import { parseEpisodeField } from './episodeField.js'
 import { preferenceRank, compareReleaseCandidates, aliveRank, toRankCandidate, markSupersededVersions } from './rankCandidates.js'
 import { matchesPreferredResolution, resolutionLadder } from './releaseQuality.js'
-import { sizeBand, sizeBandCeilingBytes, bytesPerEpisode, episodeMinutesForSize, SIZE_BAND_NAMES, isIdentifiable, deliveryAttemptFamily } from './variety.js'
+import { sizeBand, sizeBandCeilingBytes, bytesPerEpisode, episodeMinutesForSize, SIZE_BAND_NAMES, SIZE_BAND_UNITS, DEFAULT_SIZE_BAND_UNITS, sizeMeasuresOneFile, isFilmTarget, isIdentifiable, deliveryAttemptFamily } from './variety.js'
 import { sortEngineFromSettings, enrichResultScores, detectReleaseVersion, compareIdentityPrelude } from './sortEngine.js'
 import { usenetDownloadReady } from './usenetReady.js'
 import { hydrateCuratedUnknownSizes } from './curatedSize.js'
@@ -22,6 +22,7 @@ import { scrapeSeederCounts } from './hydrateSeeders.js'
 import { allowedSearchEpisodes } from './episodeMapping.js'
 import { detectReleaseLanguage } from '@/modules/anime/releaseLanguage.js'
 import { verifyBenchmarkCandidate } from './benchmarkVerifier.js'
+import { explicitEpisodeFromTitle } from '../../anime/episodeFromName.js'
 
 /**
  * @typedef {Object} PickAttempt
@@ -120,6 +121,63 @@ export const AUTOGRAB_MIN_SEEDERS = 6
  * @param {any} c a ranked candidate (its `item` is the listing row)
  * @param {import('./types.js').GrabTarget} target
  */
+/**
+ * The size-band unit system a pick bands in: the ledger's `sizeBandUnits` when it names one
+ * (`decimal` replays benchmark profiles recorded before binary units), else the default.
+ *
+ * @param {{ sizeBandUnits?: string } | null | undefined} ledger
+ * @returns {'binary' | 'decimal'}
+ */
+export function pickSizeBandUnits (ledger) {
+  const units = ledger?.sizeBandUnits
+  return /** @type {any} */ (SIZE_BAND_UNITS.includes(/** @type {any} */ (units)) ? units : DEFAULT_SIZE_BAND_UNITS)
+}
+
+/** Version of the `pick.selectedFilesSize` policy the verified walk measures a pack against. */
+export const SELECTED_FILES_SIZE_VERSION = 'selected-files-size-v1'
+
+/**
+ * Whether a ranked row is a pack whose download is a selection of its files, so the bytes a
+ * walk actually fetches can differ from the listing's size divided by `episodesCovered`.
+ *
+ * A row covering more than one episode by its own measure is a pack. So, for a series
+ * target, is a row that does not address one episode of its own: no episode number at all
+ * (a batch, an untagged season), or only a number the title never addresses as an episode
+ * (no `- 07` / `E07` / `Episode 7`, and not zero-padded like `01v2` or `#05`). Anitomy reads
+ * `Gantz (2004) - Season 1 + 2 Complete` as episode 2, so the season pack measured as one
+ * 34 GB episode; and `episodesCovered` divides an unnumbered pack by the target's aired
+ * count, which for a one-episode OVA or special is 1, so an OVA inside a season pack was
+ * judged at the whole pack's size. A film target counts as a pack only when the title
+ * states more than one film. A torrent whose listing size is already one file's
+ * (`sizeMeasuresOneFile`) and an NZB (no file selection: it downloads every file it names)
+ * never are. A single episode misread as a pack costs one inspection, never a delivery: its
+ * one selected file is its whole size.
+ *
+ * @param {any} c a ranked candidate
+ * @param {any} target
+ * @returns {boolean}
+ */
+export function selectedFilesPackCandidate (c, target) {
+  if (!c || c.kind === 'nzb' || sizeMeasuresOneFile(c)) return false
+  if (Number(c.episodesCovered) > 1) return true
+  if (isFilmTarget(target)) return false
+  if (c.releaseEpisode == null) return true
+  if (explicitEpisodeFromTitle(String(c.item?.title || c.title || ''))) return false
+  return !/^0\d/.test(String(c.releaseEpisodeLabel ?? ''))
+}
+
+/**
+ * The hashes a verified walk measured above the size ceiling by their selected files
+ * (`ledger.selectedFilesOverBand`): they are oversized whatever the listing says.
+ *
+ * @param {any} ledger
+ * @returns {Set<string>}
+ */
+function selectedFilesOverBandHashes (ledger, key = 'selectedFilesOverBand') {
+  const list = Array.isArray(ledger?.[key]) ? ledger[key] : []
+  return new Set(list.map((hash) => String(hash || '').trim().toLowerCase()).filter(Boolean))
+}
+
 export function oversizeListingVerified (c, target) {
   const proofTarget = oversizeProofTarget(target)
   if (!proofTarget) return false
@@ -278,7 +336,7 @@ export async function hasAcceptableRelease (items, target, settings = getSeasona
     // skip the later waves that might still carry an in-band copy.
     if (settings.autoGrabSize && SIZE_BAND_NAMES.includes(settings.autoGrabSize)) {
       const candidate = toRankCandidate(item, parsedForFilter, { target, originalParsed: parsed })
-      const band = sizeBand(bytesPerEpisode(candidate), episodeMinutesForSize(target))
+      const band = sizeBand(bytesPerEpisode(candidate), episodeMinutesForSize(target), pickSizeBandUnits(ledger))
       if (band !== 'unknown' && SIZE_BAND_NAMES.indexOf(band) > SIZE_BAND_NAMES.indexOf(settings.autoGrabSize)) continue
     }
     // A row the picker is going to hold must not stop the search. This gate exists to end
@@ -295,7 +353,7 @@ export async function hasAcceptableRelease (items, target, settings = getSeasona
  * @param {import('./types.js').NyaaItem[]} items
  * @param {import('./types.js').GrabTarget} target
  * @param {import('../types.js').SeasonalSettings} [settings]
- * @param {{ isSeenHash?: (h: string) => boolean, isClaimed?: (id: number, ep: number) => boolean, preferDelivery?: 'auto' | 'torrent' | 'usenet', confirmListingZeros?: boolean, [key: string]: any }} [ledger]
+ * @param {{ isSeenHash?: (h: string) => boolean, isClaimed?: (id: number, ep: number) => boolean, preferDelivery?: 'auto' | 'torrent' | 'usenet', confirmListingZeros?: boolean, sizeBandUnits?: 'binary' | 'decimal', packSizeBySelectedFiles?: boolean, selectedFilesOverBand?: string[], selectedFilesVerified?: string[], [key: string]: any }} [ledger]
  */
 export async function pickAcceptableRelease (items, target, settings = getSeasonalSettings(), ledger = {}) {
   const seederScrapes = []
@@ -508,6 +566,9 @@ async function pickRelease (items, target, settings, ledger, seederScrapes) {
           // The release's own episode, before the resolved one overwrote it — the key
           // `markOwnRevisions` uses to tell a real v1/v2 pair from two unrelated releases.
           releaseEpisode: parseEpisodeField(parsed?.episodeNumber).single,
+          // The parser's own spelling of it (`01`, `2`): a zero-padded number is an episode
+          // address, a bare one may be a season ordinal (selectedFilesPackCandidate).
+          releaseEpisodeLabel: String(parsed?.episodeNumber ?? ''),
           fallbackLanguage: !!item.fallbackLanguage,
           languageLabel: item.languageLabel
         }
@@ -687,44 +748,83 @@ async function pickRelease (items, target, settings, ledger, seederScrapes) {
    *
    * Runs before the seeder scrape: the in-band AnimeTosho row still needs a count before a
    * 202-seed remux above the ceiling is even considered.
+   *
+   * **Packs judged by the files a walk downloads** (`ledger.packSizeBySelectedFiles`, set only
+   * by callers whose verified walk measures the selection: AutoGrab with streamed download on,
+   * and the benchmark from profile v13). A pack's listing size divided by `episodesCovered` is
+   * not what streamed delivery fetches; it fetches the selected files. So an oversized pack
+   * (`selectedFilesPackCandidate`) forms a tier of its own between the band and the oversized
+   * fallback, and its pick carries `pick.selectedFilesSize` with `pending: true`: the walk
+   * measures the selected files' bytes per delivered episode against the same ceiling once the
+   * file list is known, and refuses the attempt (`over_size_band`) when they are above it or
+   * cannot be measured. Every pack picked from the band carries the policy too (`pending:
+   * false`), so a pack whose selection is above the ceiling is refused although its listing
+   * average was not. A row the walk already measured above the ceiling
+   * (`ledger.selectedFilesOverBand`) is oversized here whatever its listing says, so only the
+   * oversized fallback, under its own identity gate, can still take it. The tier relaxes no
+   * identity check: its rows passed every gate the band's did, and nothing from it is
+   * delivered without the walk's verified manifest.
    */
   const sizeCeiling = settings.autoGrabSize || ''
+  const sizeUnits = pickSizeBandUnits(ledger)
   const oversizeFallback = ledger.oversizeFallback !== false &&
     !(fallbackLanguagePass && ledger.fallbackLanguageOversize === false)
+  // The fallback-language opt-out closes this tier as it closes the oversized one: a narrowed
+  // re-pick that lands on the RAW pass must not turn a pack the full pool never reached into a pick.
+  const selectedFilesMeasured = ledger.packSizeBySelectedFiles === true
+  const packTierEnabled = selectedFilesMeasured && !(fallbackLanguagePass && ledger.fallbackLanguageOversize === false)
+  const measuredOverBand = selectedFilesMeasured ? selectedFilesOverBandHashes(ledger) : new Set()
+  // Of those, the ones whose manifest the walk verified: that proof stands in for the oversized
+  // tier's listing-identity gate (see `selectedFilesVerified` in verifiedSelection.js).
+  const manifestVerifiedOver = selectedFilesMeasured ? selectedFilesOverBandHashes(ledger, 'selectedFilesVerified') : new Set()
   let overCeiling = 0
   let sizeMinutes = null
   /** @type {any[][]} */
   const tiers = [accepted.slice()]
   /** @type {any[] | null} */
   let oversizeTier = null
+  /** @type {any[] | null} */
+  let packTier = null
   if (accepted.length && sizeCeiling && SIZE_BAND_NAMES.includes(/** @type {any} */ (sizeCeiling))) {
     const minutes = episodeMinutesForSize(target)
     sizeMinutes = minutes
     const want = SIZE_BAND_NAMES.indexOf(/** @type {any} */ (sizeCeiling))
     const inBand = []
     const oversized = []
+    const packRows = []
     for (const c of accepted) {
-      const band = sizeBand(bytesPerEpisode(c), minutes)
+      const band = sizeBand(bytesPerEpisode(c), minutes, sizeUnits)
       const i = SIZE_BAND_NAMES.indexOf(/** @type {any} */ (band))
-      if (band === 'unknown' || (i >= 0 && i <= want)) {
+      const measuredOver = measuredOverBand.has(String(c.item?.infoHash || '').trim().toLowerCase())
+      if (!measuredOver && (band === 'unknown' || (i >= 0 && i <= want))) {
         inBand.push(c)
         continue
       }
       oversized.push(c)
+      const pendingPack = packTierEnabled && !measuredOver && selectedFilesPackCandidate(c, target)
+      if (pendingPack) packRows.push(c)
       skips.push({
         anilistId: target.anilistId, episode: target.nextEpisode, status: 'skipped',
         reason: 'over_size_band', title: c.item.title, group: c.parsed?.releaseGroup,
         hash: c.item.infoHash, updatedAt: Date.now(),
         sizePolicy: { ceiling: sizeCeiling, band, bytes: c.size,
           bytesPerEpisode: bytesPerEpisode(c), episodesCovered: c.episodesCovered,
-          sizeIsPerFile: !!c.sizeIsPerFile, episodeMinutes: minutes }
+          sizeIsPerFile: !!c.sizeIsPerFile, episodeMinutes: minutes,
+          // Only under the walk-measured policy, so a strict pick's skips are unchanged.
+          ...(selectedFilesMeasured ? { units: sizeUnits } : {}),
+          ...(pendingPack ? { selectedFilesPending: true } : {}),
+          ...(measuredOver ? { selectedFilesOverBand: true } : {}) }
       })
     }
     overCeiling = oversized.length
     const fallbackRows = oversizeFallback
-      ? oversized.filter((c) => c.kind !== 'nzb' && oversizeListingVerified(c, target))
+      ? oversized.filter((c) => {
+        if (c.kind === 'nzb') return false
+        const hash = String(c.item?.infoHash || '').trim().toLowerCase()
+        return (measuredOverBand.has(hash) && manifestVerifiedOver.has(hash)) || oversizeListingVerified(c, target)
+      })
       : []
-    if (!inBand.length && !fallbackRows.length) {
+    if (!inBand.length && !fallbackRows.length && !packRows.length) {
       return {
         ok: false,
         reason: /** @type {const} */ ('over_size_band'),
@@ -738,6 +838,10 @@ async function pickRelease (items, target, settings, ledger, seederScrapes) {
     }
     tiers.length = 0
     if (inBand.length) tiers.push(inBand)
+    if (packRows.length) {
+      packTier = packRows
+      tiers.push(packRows)
+    }
     if (fallbackRows.length) {
       oversizeTier = fallbackRows
       tiers.push(fallbackRows)
@@ -751,6 +855,7 @@ async function pickRelease (items, target, settings, ledger, seederScrapes) {
   let resolutionUsed = preferredRes
   let scrapedDead = 0
   let sizeFallbackUsed = false
+  let packTierUsed = false
   for (const tier of tiers) {
     const eligible = tier.slice()
     const rungs = preferredRes
@@ -796,6 +901,7 @@ async function pickRelease (items, target, settings, ledger, seederScrapes) {
     }
     if (accepted.length) {
       sizeFallbackUsed = tier === oversizeTier
+      packTierUsed = tier === packTier
       break
     }
   }
@@ -809,7 +915,7 @@ async function pickRelease (items, target, settings, ledger, seederScrapes) {
         attempts,
         deadOnly: dead.length + scrapedDead,
         // Only when the oversized tier was actually tried, so the strict shape is unchanged.
-        ...(oversizeTier ? { overCeiling } : {})
+        ...(oversizeTier || packTier ? { overCeiling } : {})
       })
     }
   }
@@ -890,6 +996,9 @@ async function pickRelease (items, target, settings, ledger, seederScrapes) {
        * In the modal this is left unset — SeaDex stays first and the person can see sizes.
        */
       preferredSizeBand: settings.autoGrabSize || '',
+      // Set only for a non-default unit system (historical replays), so the comparator's
+      // input is unchanged for every production pick.
+      ...(sizeUnits !== DEFAULT_SIZE_BAND_UNITS ? { sizeBandUnits: sizeUnits } : {}),
       /**
        * Oversized tier only: the release that overshoots the stated size least comes first.
        * Every row here bands `huge` and ties on band, so without this the raw score would
@@ -941,15 +1050,36 @@ async function pickRelease (items, target, settings, ledger, seederScrapes) {
     ? {
         ceiling: sizeCeiling,
         overCeiling,
-        band: sizeBand(bytesPerEpisode(best), sizeMinutes),
+        band: sizeBand(bytesPerEpisode(best), sizeMinutes, sizeUnits),
         bytesPerEpisode: bytesPerEpisode(best),
         episodesCovered: best.episodesCovered,
-        ceilingBytesPerEpisode: sizeBandCeilingBytes(sizeCeiling, sizeMinutes),
+        ceilingBytesPerEpisode: sizeBandCeilingBytes(sizeCeiling, sizeMinutes, sizeUnits),
         // Why this one: the release that overshoots least, the one taken, and the one named
         // reason when they differ (null when the smallest itself was taken).
         healthOverride: override.reason,
         smallest: sizeFallbackRow(smallestRow),
         chosen: sizeFallbackRow(best)
+      }
+    : null
+  // What the verified walk measures this pick's selected files against (see the size tiers
+  // above): a pack from the band (`pending: false`) or the pack tier (`pending: true`), only
+  // under `packSizeBySelectedFiles`. Never on an oversized-fallback pick, which is already
+  // taken above the ceiling, nor on a single-episode release, whose listing size is its file.
+  const selectedFilesSize = selectedFilesMeasured && !sizeFallbackUsed && sizeMinutes != null &&
+    (packTierUsed || selectedFilesPackCandidate(best, target))
+    ? {
+        version: SELECTED_FILES_SIZE_VERSION,
+        ceiling: sizeCeiling,
+        units: sizeUnits,
+        episodeMinutes: sizeMinutes,
+        ceilingBytesPerEpisode: sizeBandCeilingBytes(sizeCeiling, sizeMinutes, sizeUnits),
+        pending: packTierUsed,
+        listing: {
+          bytes: best.size,
+          episodesCovered: best.episodesCovered,
+          bytesPerEpisode: bytesPerEpisode(best),
+          band: sizeBand(bytesPerEpisode(best), sizeMinutes, sizeUnits)
+        }
       }
     : null
   // The runners-up, not just the winner. "Why did it take that one?" is unanswerable from
@@ -1001,7 +1131,8 @@ async function pickRelease (items, target, settings, ledger, seederScrapes) {
       ...(sizeFallback ? { sizeFallback: { ...sizeFallback } } : {})
     },
     attempts,
-    ...(sizeFallback ? { sizeFallback: { ...sizeFallback } } : {})
+    ...(sizeFallback ? { sizeFallback: { ...sizeFallback } } : {}),
+    ...(selectedFilesSize ? { selectedFilesSize } : {})
   }
 
   return {

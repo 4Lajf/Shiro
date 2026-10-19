@@ -469,7 +469,7 @@
 
   <SettingCard
     title="Preferred Download Size"
-    description="Applies whenever a download commits without the search modal — automatic AutoGrab (airing shows) and context-menu / library download actions. Default is Standard so those picks skip huge remuxes; context-menu downloads may still take untrusted releases. In the search modal you can see the sizes and choose for yourself, so this leaves it alone. Measured per episode (a season pack uses per-episode size). The MB/GB labels below are for a typical 24-minute TV episode — thresholds scale with each title's runtime, so a movie encode is not forced into Huge. Each option is a ceiling rather than a target: a smaller release is accepted, and when nothing at or under it can be downloaded, the smallest healthy release above your size (per episode) is taken — or one at most 1.25x its size when that one has a far healthier swarm or is a SeaDex-best or trusted release that outranks the smallest one's own curation — instead of the best-scoring one. Usenet downloads are never taken above your size."
+    description="Applies whenever a download commits without the search modal — automatic AutoGrab (airing shows) and context-menu / library download actions. Default is Standard so those picks skip huge remuxes; context-menu downloads may still take untrusted releases. In the search modal you can see the sizes and choose for yourself, so this leaves it alone. Measured per episode in binary units (1 GiB = 1024 MiB). A season pack is judged by the files actually downloaded: with streamed download on (the default), the selected files per episode they deliver once the file list is known, otherwise the whole pack per episode. The MiB/GiB labels below are for a typical 24-minute TV episode — thresholds scale with each title's runtime, so a movie encode is not forced into Huge. Each option is a ceiling rather than a target: a smaller release is accepted, and when nothing at or under it can be downloaded, the smallest healthy release above your size (per episode) is taken — or one at most 1.25x its size when that one has a far healthier swarm or is a SeaDex-best or trusted release that outranks the smallest one's own curation — instead of the best-scoring one. Usenet downloads are never taken above your size."
   >
     <select
       class="form-control bg-dark w-200 mw-full text-truncate"
@@ -479,10 +479,10 @@
         persist()
       }}
     >
-      <option value="standard">Standard — under ~1.5 GB / 24-min episode</option>
-      <option value="mini">Mini encode — under ~500 MB / 24-min episode</option>
-      <option value="tiny">Tiny encode — under ~300 MB / 24-min episode</option>
-      <option value="huge">Highest quality — over ~1.5 GB / 24-min episode</option>
+      <option value="standard">Standard — under 1.5 GiB / 24-min episode</option>
+      <option value="mini">Mini encode — under 500 MiB / 24-min episode</option>
+      <option value="tiny">Tiny encode — under 300 MiB / 24-min episode</option>
+      <option value="huge">Highest quality — over 1.5 GiB / 24-min episode</option>
       <option value="">No preference</option>
     </select>
   </SettingCard>

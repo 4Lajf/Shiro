@@ -13,7 +13,7 @@ import assert from 'node:assert/strict'
 import { acceptCandidate, inQuietHours, groupLadder, configuredGroup, groupLadderRungs, groupLadderAt, groupAdmissibleNow, heldForGroupDetail } from './filters.js'
 import { isAiringOrJustFinished, airingWindowState, finishedCouldAirIn } from './airing.js'
 import { missingEpisodeList, runMissingSequence } from './runMissing.js'
-import { arrangeLadder, varietyProfile, sizeBand, isIdentifiable, crownBestRelease, dedupeByIdentity, episodeMinutesForSize, bytesPerEpisode, sizeMeasuresOneFile, filmsCoveredFromTitle, VARIETY_TOP_N } from './variety.js'
+import { arrangeLadder, varietyProfile, sizeBand, sizeBandCeilingBytes, DEFAULT_SIZE_BAND_UNITS, isIdentifiable, crownBestRelease, dedupeByIdentity, episodeMinutesForSize, bytesPerEpisode, sizeMeasuresOneFile, filmsCoveredFromTitle, VARIETY_TOP_N } from './variety.js'
 import { isFansubGroup, fansubGroupsForShow, ensureFansubGroups, isValidFansubPayload, resetFansubGroupsForTest } from './fansubTier.js'
 import { detectSourceClass, detectCodec, detectAudio } from './releaseQuality.js'
 import { buildSearchQueries } from './searchQueries.js'
@@ -1867,24 +1867,47 @@ ok('source class is a label built from the same patterns that score it', () => {
 })
 
 ok('size bands measure per episode, not per file', () => {
-  // Boundaries are decimal MB, because these names are user-facing — they label the
-  // download-size preference, so "500 MB" has to mean what the settings screen says.
-  // Figures below are for the 24-minute reference runtime (default when duration is unset).
+  // Boundaries are binary units (since 2026-10-19), and the settings screen says the same:
+  // tiny 300 MiB, mini 500 MiB, standard 1.5 GiB. Figures below are for the 24-minute
+  // reference runtime (default when duration is unset).
   const GB = 1024 ** 3
+  const MiB = 1024 * 1024
   const MB = 1000 * 1000
+  assert.equal(DEFAULT_SIZE_BAND_UNITS, 'binary')
   assert.equal(sizeBand(120 * MB), 'tiny')
-  assert.equal(sizeBand(299 * MB), 'tiny')
-  assert.equal(sizeBand(301 * MB), 'mini')
-  assert.equal(sizeBand(499 * MB), 'mini')
+  assert.equal(sizeBand(299 * MiB), 'tiny')
+  assert.equal(sizeBand(301 * MiB), 'mini')
+  assert.equal(sizeBand(499 * MiB), 'mini')
   assert.equal(sizeBand(700 * MB), 'standard')
-  // The standard ceiling is 1500 MB — the ~1.4 GB simulcast WEB-DL the band is named after
-  // fits, and the low end of the Blu-ray encodes it exists to exclude no longer does.
+  // The standard ceiling is 1.5 GiB — the ~1.4 GiB simulcast WEB-DL the band is named after
+  // fits, and the low end of the Blu-ray encodes it exists to exclude does not.
   assert.equal(sizeBand(1400 * MB), 'standard')
-  assert.equal(sizeBand(1499 * MB), 'standard')
-  assert.equal(sizeBand(1600 * MB), 'huge')
+  assert.equal(sizeBand(1535 * MiB), 'standard')
+  assert.equal(sizeBand(1537 * MiB), 'huge')
   assert.equal(sizeBand(20 * GB), 'huge')
   assert.equal(sizeBand(0), 'unknown')
   assert.equal(sizeBand(NaN), 'unknown')
+  // The exact ceilings, each the old decimal number in binary units.
+  assert.equal(sizeBandCeilingBytes('tiny', 24), 300 * MiB)
+  assert.equal(sizeBandCeilingBytes('mini', 24), 500 * MiB)
+  assert.equal(sizeBandCeilingBytes('standard', 24), 1.5 * GB)
+  assert.equal(sizeBandCeilingBytes('huge', 24), null)
+  // A SubsPlease / Erai-raws 1080p episode is 1.4 GiB = 1503 MB: 0.2% over the old 1500 MB
+  // ceiling, inside the new one. Sailor Stars BD at 1513 MB too.
+  assert.equal(sizeBand(1503 * MB, 24), 'standard')
+  assert.equal(sizeBand(1513 * MB, 24), 'standard')
+  assert.equal(sizeBand(1503 * MB, 24, 'decimal'), 'huge')
+  // Historical replays band in the decimal units their runs were recorded under.
+  assert.equal(sizeBand(1499 * MB, 24, 'decimal'), 'standard')
+  assert.equal(sizeBand(301 * MB, 24, 'decimal'), 'mini')
+  assert.equal(sizeBand(299 * MB, 24, 'decimal'), 'tiny')
+  assert.equal(sizeBandCeilingBytes('standard', 24, 'decimal'), 1500 * MB)
+  assert.equal(sizeBandCeilingBytes('mini', 24, 'decimal'), 500 * MB)
+  // An unknown unit system is the default, never a looser one.
+  assert.equal(sizeBand(1600 * MiB, 24, 'bogus'), 'huge')
+  // A film scales the same way: the Broly film (4508 MB, 72 minutes against 4500 MB) now fits.
+  assert.equal(sizeBand(4508 * MB, 72, 'decimal'), 'huge')
+  assert.equal(sizeBand(4508 * MB, 72), 'standard')
 
   // A season pack and a single episode of the same total size are different things; banding
   // on total size would call them the same. Sizes chosen to straddle a boundary — with
@@ -1944,7 +1967,7 @@ ok('preferred size soft-prefer uses scaled bands for movies', () => {
     { releaseGroup: 'Kaya' },
     { preferenceRank: 0 }
   )
-  // 1.2 GiB ≈ 1.29 GB, comfortably inside the 1500 MB standard ceiling at 24 minutes.
+  // 1.2 GiB, comfortably inside the 1.5 GiB standard ceiling at 24 minutes.
   const web = toRankCandidate(
     { title: '[Other] Film [1080p][HEVC]', seeders: 80, size: 1.2 * GiB },
     { releaseGroup: 'Other' },
@@ -10480,6 +10503,9 @@ await okAsync('movie picker keeps the film ahead of high-seeder base-series epis
     row.title !== baseMappedEpisode.title))
 })
 
+/** 1/1500 of the binary standard ceiling at 24 minutes (1.5 GiB): the unit of the oversized-tier pools below. */
+const OVERSIZE_POOL_MB = 1.5 * 1024 ** 3 / 1500
+
 await okAsync('AutoGrab takes the smallest release above the ceiling when nothing fits, and refuses on request', async () => {
   // The modal shows these rows and a person picks. Unattended, a stated size is a
   // preference: when nothing at or under it exists, the release that overshoots it least is
@@ -10495,7 +10521,7 @@ await okAsync('AutoGrab takes the smallest release above the ceiling when nothin
   assert.equal(fallback.ok, true, `expected the smallest oversized release, got ${fallback.reason}`)
   assert.ok(fallback.item.title.startsWith('[BigB]'), `smallest per episode must win, got ${fallback.item.title}`)
   const bigB = { title: '[BigB] Some Show - 04 [BD 1080p]', hash: 'b2', group: 'BigB', bytesPerEpisode: 6000 * MB, seeders: 50, trusted: true, seadexBest: false }
-  const evidence = { ceiling: 'mini', overCeiling: 2, band: 'huge', bytesPerEpisode: 6000 * MB, episodesCovered: 1, ceilingBytesPerEpisode: 500 * MB,
+  const evidence = { ceiling: 'mini', overCeiling: 2, band: 'huge', bytesPerEpisode: 6000 * MB, episodesCovered: 1, ceilingBytesPerEpisode: 500 * 1024 * 1024,
     healthOverride: null, smallest: bigB, chosen: bigB }
   assert.deepEqual(fallback.pick.sizeFallback, evidence)
   assert.deepEqual(fallback.pick.winner.sizeFallback, evidence)
@@ -10533,7 +10559,9 @@ await okAsync('AutoGrab takes the smallest release above the ceiling when nothin
 })
 
 await okAsync('the oversize fallback takes the smallest over score, SeaDex-best and trust', async () => {
-  const MB = 1000 * 1000
+  // These pools were sized against the decimal 1500 MB ceiling; one unit here is 1/1500 of the binary
+  // standard ceiling (1.5 GiB), so every row keeps its place against the band and every ratio holds.
+  const MB = OVERSIZE_POOL_MB
   const target = tgt({ nextEpisode: 4, latestAired: 12, titles: ['Some Show'], oversizeIdentity: { rawSearchTitles: ['Some Show'] } })
   const curated = nyaa({ title: '[Curated] Some Show - 04 [BD 1080p FLAC]', infoHash: 'c1', seeders: 120, size: 9000 * MB,
     seadex: true, sourceAnilistId: 1, seadexBest: true, trusted: true })
@@ -10954,8 +10982,8 @@ await okAsync('a film uses its runtime-scaled ceiling and takes the smaller over
   const res = await pickAcceptableRelease([remux, encode], film, settings({ autoGrabSize: 'standard', allowUntrustedDownloads: true }), {})
   assert.equal(res.ok, true)
   assert.equal(res.item.infoHash, 'm2')
-  // 1500 MB × 110/24 — the 8 GB encode is above it, so this is the fallback, not the band.
-  assert.equal(res.pick.sizeFallback.ceilingBytesPerEpisode, 6875 * MB)
+  // 1.5 GiB × 110/24 — the 8 GB encode is above it, so this is the fallback, not the band.
+  assert.equal(res.pick.sizeFallback.ceilingBytesPerEpisode, Math.round(1.5 * 1024 ** 3 * 110 / 24))
   assert.equal(res.pick.sizeFallback.band, 'huge')
 })
 
@@ -10991,7 +11019,9 @@ await okAsync('the oversize size key sits below the season run lock: a smaller o
   // The run lock (target.preferredGroup -> lastPlayedGroup) outranks the size preference in
   // band and with no ceiling. The oversized tier must keep that order: its smallest-first
   // key belongs at the size preference's height, not above the last-played group.
-  const MB = 1000 * 1000
+  // These pools were sized against the decimal 1500 MB ceiling; one unit here is 1/1500 of the binary
+  // standard ceiling (1.5 GiB), so every row keeps its place against the band and every ratio holds.
+  const MB = OVERSIZE_POOL_MB
   const target = tgt({ nextEpisode: 4, latestAired: 12, titles: ['Some Show'], oversizeIdentity: { rawSearchTitles: ['Some Show'] }, preferredGroup: 'Keep' })
   const s = (autoGrabSize) => settings({ autoGrabSize, groups: [], allowUntrustedDownloads: true })
   for (const [keepMB, otherMB] of [[3000, 2000], [1600, 1550]]) {
@@ -11088,7 +11118,9 @@ await okAsync('the oversize health override: a clearly healthier or curated rele
   const { OVERSIZE_NEAR_SMALLEST_RATIO, OVERSIZE_HEALTHY_SEEDERS } = await import('./pick.js')
   assert.equal(OVERSIZE_NEAR_SMALLEST_RATIO, 1.25)
   assert.equal(OVERSIZE_HEALTHY_SEEDERS, 20)
-  const MB = 1000 * 1000
+  // These pools were sized against the decimal 1500 MB ceiling; one unit here is 1/1500 of the binary
+  // standard ceiling (1.5 GiB), so every row keeps its place against the band and every ratio holds.
+  const MB = OVERSIZE_POOL_MB
   const target = tgt({ nextEpisode: 4, latestAired: 12, titles: ['Some Show'], oversizeIdentity: { rawSearchTitles: ['Some Show'] } })
   const cfg = settings({ autoGrabSize: 'standard', groups: [], allowUntrustedDownloads: true })
   const smallest = nyaa({ title: '[Small] Some Show - 04 [1080p]', infoHash: 'a'.repeat(40), seeders: 7, size: 1600 * MB, trusted: false })
@@ -11124,7 +11156,9 @@ await okAsync('the oversize health override: a clearly healthier or curated rele
 })
 
 await okAsync('the oversize health override: nothing short of its two named rules moves the pick off the smallest', async () => {
-  const MB = 1000 * 1000
+  // These pools were sized against the decimal 1500 MB ceiling; one unit here is 1/1500 of the binary
+  // standard ceiling (1.5 GiB), so every row keeps its place against the band and every ratio holds.
+  const MB = OVERSIZE_POOL_MB
   const target = tgt({ nextEpisode: 4, latestAired: 12, titles: ['Some Show'], oversizeIdentity: { rawSearchTitles: ['Some Show'] } })
   const cfg = settings({ autoGrabSize: 'standard', groups: [], allowUntrustedDownloads: true })
   const row = (tag, hash, seeders, size, extra = {}) =>
@@ -11154,7 +11188,9 @@ await okAsync('the oversize health override: nothing short of its two named rule
 })
 
 await okAsync('the oversize health override never touches identity: wrong season, run lock, a replaced copy', async () => {
-  const MB = 1000 * 1000
+  // These pools were sized against the decimal 1500 MB ceiling; one unit here is 1/1500 of the binary
+  // standard ceiling (1.5 GiB), so every row keeps its place against the band and every ratio holds.
+  const MB = OVERSIZE_POOL_MB
   // Season 2 numbered absolutely: `S01E16` resolves but names season 1. Identity ranks it
   // last, so it is never the smallest and never a replacement, however healthy or curated.
   const s2 = tgt({ anilistId: 910003, format: 'TV', nextEpisode: 4, latestAired: 12, episodes: 12, duration: 24, seasonHint: 2,
@@ -11230,7 +11266,9 @@ await okAsync('the oversize health override: reviewers\' repro pools take the pl
   // Each pool below once made a score-ranked near-smallest band pick something the plain
   // smallest-first order would not. None of them meets a named override rule, so each must
   // take exactly what that order takes.
-  const MB = 1000 * 1000
+  // These pools were sized against the decimal 1500 MB ceiling; one unit here is 1/1500 of the binary
+  // standard ceiling (1.5 GiB), so every row keeps its place against the band and every ratio holds.
+  const MB = OVERSIZE_POOL_MB
   const target = tgt({ nextEpisode: 4, latestAired: 12, episodes: 12, titles: ['Some Show'], oversizeIdentity: { rawSearchTitles: ['Some Show'] } })
   const cfg = settings({ autoGrabSize: 'standard', groups: [], allowUntrustedDownloads: true })
   const expectPick = async (name, rows, want, opts = {}) => {
@@ -11331,7 +11369,9 @@ await okAsync('the oversize health override: reviewers\' repro pools take the pl
 })
 
 await okAsync('the oversize health override: round-2 review pools keep the plain smallest-first pick', async () => {
-  const MB = 1000 * 1000
+  // These pools were sized against the decimal 1500 MB ceiling; one unit here is 1/1500 of the binary
+  // standard ceiling (1.5 GiB), so every row keeps its place against the band and every ratio holds.
+  const MB = OVERSIZE_POOL_MB
   // Untrusted unless stated: `nyaa` defaults to trusted, which is itself a curated reason.
   const row = (o) => nyaa({ trusted: false, ...o })
   const target = tgt({ nextEpisode: 4, latestAired: 12, episodes: 12, titles: ['Some Show'], oversizeIdentity: { rawSearchTitles: ['Some Show'] } })
@@ -11414,7 +11454,9 @@ await okAsync('the oversize health override: round-2 review pools keep the plain
 })
 
 await okAsync('the oversize health override: a dead or below-floor smallest neither wins nor anchors the 1.25x reach', async () => {
-  const MB = 1000 * 1000
+  // These pools were sized against the decimal 1500 MB ceiling; one unit here is 1/1500 of the binary
+  // standard ceiling (1.5 GiB), so every row keeps its place against the band and every ratio holds.
+  const MB = OVERSIZE_POOL_MB
   const target = tgt({ nextEpisode: 4, latestAired: 12, titles: ['Some Show'], oversizeIdentity: { rawSearchTitles: ['Some Show'] } })
   const cfg = settings({ autoGrabSize: 'standard', groups: [], allowUntrustedDownloads: true })
   const live = nyaa({ title: '[Live] Some Show - 04 [1080p]', infoHash: 'b'.repeat(40), seeders: 9, size: 3000 * MB, trusted: false })
@@ -11465,7 +11507,9 @@ await okAsync('the oversize health override: a dead or below-floor smallest neit
 await okAsync('the oversize tier keeps the seeder floor a preference: a thin release is taken only when nothing clears it', async () => {
   // Exactly as master and as in band: a 1-5 seeder release is never chosen while a counted
   // floor-passing one survives, but when it is all there is, something beats nothing.
-  const MB = 1000 * 1000
+  // These pools were sized against the decimal 1500 MB ceiling; one unit here is 1/1500 of the binary
+  // standard ceiling (1.5 GiB), so every row keeps its place against the band and every ratio holds.
+  const MB = OVERSIZE_POOL_MB
   const target = tgt({ nextEpisode: 4, latestAired: 12, episodes: 12, titles: ['Some Show'], oversizeIdentity: { rawSearchTitles: ['Some Show'] } })
   const cfg = settings({ autoGrabSize: 'standard', groups: [], allowUntrustedDownloads: true })
   const noNet = async () => { throw new Error('no network in selftest') }
@@ -11538,7 +11582,9 @@ await okAsync('the oversize tier keeps a thin preferred-resolution rung, never a
   // The rung is chosen by liveness, as in band: a thin live 1080p row keeps it, and the
   // override never crosses resolution. 2160p (5x), an unlabelled remux (19x), 480p and 720p
   // are not "a bit larger" at the user's resolution.
-  const MB = 1000 * 1000
+  // These pools were sized against the decimal 1500 MB ceiling; one unit here is 1/1500 of the binary
+  // standard ceiling (1.5 GiB), so every row keeps its place against the band and every ratio holds.
+  const MB = OVERSIZE_POOL_MB
   const H = c => c.repeat(40)
   const target = tgt({ nextEpisode: 4, latestAired: 12, episodes: 12, titles: ['Some Show'], oversizeIdentity: { rawSearchTitles: ['Some Show'] } })
   const cfg = settings({ autoGrabSize: 'standard', groups: [], allowUntrustedDownloads: true })
@@ -11588,7 +11634,9 @@ await okAsync('the oversize health override follows the curation order every ran
   // release 1.19x its size. Every ranker orders SeaDex above the trusted flag, so the trusted
   // release never replaces it on curation — not with more seeders (P2), and not with far
   // fewer (P2b).
-  const MB = 1000 * 1000
+  // These pools were sized against the decimal 1500 MB ceiling; one unit here is 1/1500 of the binary
+  // standard ceiling (1.5 GiB), so every row keeps its place against the band and every ratio holds.
+  const MB = OVERSIZE_POOL_MB
   const target = tgt({ nextEpisode: 4, latestAired: 12, episodes: 12, titles: ['Some Show'], oversizeIdentity: { rawSearchTitles: ['Some Show'] } })
   const std = settings({ resolution: '1080', autoGrabSize: 'standard', groups: [], allowUntrustedDownloads: true })
   const huge = settings({ resolution: '1080', autoGrabSize: 'huge', groups: [], allowUntrustedDownloads: true })

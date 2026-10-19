@@ -5,7 +5,10 @@ import { pickAcceptableRelease } from '../common/modules/seasonal/grab/pick.js'
 
 const items = Array.from({ length: MAX_DELIVERY_ATTEMPTS + 2 }, (_, i) => ({ title: `Example ${i}`, seeders: 10, infoHash: (i + 1).toString(16).padStart(40, '0') }))
 assert.equal(MAX_DELIVERY_ATTEMPTS, 7)
-assert.equal(VERIFIED_SELECTION_VERSION, 'verified-selection-v10')
+assert.equal(VERIFIED_SELECTION_VERSION, 'verified-selection-v11')
+// The oversized-tier pools below were sized against the decimal 1500 MB ceiling; one unit of them is 1/1500e6 of the
+// binary standard ceiling (1.5 GiB), so every row keeps its place against the band and every ratio holds.
+const OVER_UNIT = 1.5 * 1024 ** 3 / 1500e6
 const picked = item => ({ ok: true, item })
 const inspected = (verdict, extra = {}) => ({ manifest: { files: [{ path: 'Example S01E01.mkv' }] }, deliverySelectedFileIndexes: [0], deliveryWholePackFallback: false, verification: { verdict }, ...extra })
 const picker = async pool => picked(pool[0])
@@ -238,7 +241,7 @@ try {
   assert.deepEqual(order, [inBand.infoHash, smallOver.infoHash], 'In band first; after it fails, the smallest oversized release, never the wrong work')
   assert.equal(result.ok, true)
   assert.equal(result.reason, 'verified_delivery')
-  assert.equal(result.version, 'verified-selection-v10')
+  assert.equal(result.version, 'verified-selection-v11')
   assert.equal(result.finalAttemptIndex, 1)
   assert.equal(result.attempts[0].result.pick.sizeFallback, undefined)
   assert.equal(result.attempts[1].result.pick.sizeFallback.bytesPerEpisode, 2500e6)
@@ -547,11 +550,11 @@ try {
   const sizeTarget = { anilistId: 1, nextEpisode: 1, enabled: true, titles: ['Example Saga'], rawSearchTitles: ['Example Saga'], searchQueries: [], progress: 0, latestAired: 1, behind: 0, seasonHint: 1, format: 'TV', duration: 24 }
   const sizeSettings = { enabled: true, groups: [], trustedFirst: true, allowRemake: false, resolution: '1080', autoGrab: true, perShow: {}, allowUntrustedDownloads: true, autoGrabSize: 'standard' }
   const row = (group, hashByte, seeders, size) => ({ title: `[${group}] Example Saga - 01 (1080p)`, seeders, trusted: true, size, infoHash: hashByte.repeat(20) })
-  const small = row('Small', 'a1', 7, 1600e6)
-  const near = row('Near', 'b1', 300, 1900e6)
-  const far = row('Far', 'c1', 900, 2600e6)
-  const dead = row('Dead', 'd1', 0, 1550e6)
-  const thin = row('Thin', 'e1', 2, 1560e6)
+  const small = row('Small', 'a1', 7, 1600e6 * OVER_UNIT)
+  const near = row('Near', 'b1', 300, 1900e6 * OVER_UNIT)
+  const far = row('Far', 'c1', 900, 2600e6 * OVER_UNIT)
+  const dead = row('Dead', 'd1', 0, 1550e6 * OVER_UNIT)
+  const thin = row('Thin', 'e1', 2, 1560e6 * OVER_UNIT)
   const pool = () => [far, dead, small, thin, near].map(item => ({ ...item }))
   const zeroFor = async hash => fetchSeederScrape([hash], { fetchImpl: mockTracker(hash, 0) })
   const walk = async verdicts => {
@@ -571,8 +574,8 @@ try {
   assert.equal(first.result.reason, 'verified_delivery')
   const evidenceRow = (item, group) => ({ title: item.title, hash: item.infoHash, group, bytesPerEpisode: item.size,
     seeders: item.seeders, trusted: true, seadexBest: false })
-  assert.deepEqual(first.result.result.pick.sizeFallback, { ceiling: 'standard', overCeiling: 4, band: 'huge', bytesPerEpisode: 1900e6,
-    episodesCovered: 1, ceilingBytesPerEpisode: 1500e6, healthOverride: 'seeders', smallest: evidenceRow(small, 'Small'), chosen: evidenceRow(near, 'Near') })
+  assert.deepEqual(first.result.result.pick.sizeFallback, { ceiling: 'standard', overCeiling: 4, band: 'huge', bytesPerEpisode: 1900e6 * OVER_UNIT,
+    episodesCovered: 1, ceilingBytesPerEpisode: 1500e6 * OVER_UNIT, healthOverride: 'seeders', smallest: evidenceRow(small, 'Small'), chosen: evidenceRow(near, 'Near') })
   // Its swarm measures dead at inspection: the re-pick takes the smallest live release; the
   // 900-seed release at 1.625x is out of the override's reach.
   const deadNear = await walk({ [near.infoHash]: 'dead' })
@@ -612,8 +615,8 @@ try {
   const sizeTarget = { anilistId: 1, nextEpisode: 1, enabled: true, titles: ['Example Saga'], rawSearchTitles: ['Example Saga'], searchQueries: [], progress: 0, latestAired: 1, behind: 0, seasonHint: 1, format: 'TV', duration: 24 }
   const sizeSettings = { enabled: true, groups: [], trustedFirst: true, allowRemake: false, resolution: '1080', autoGrab: true, perShow: {}, allowUntrustedDownloads: true, autoGrabSize: 'standard' }
   const row = (group, hashByte, size) => ({ title: `[${group}] Example Saga - 01 (1080p)`, seeders: null, trusted: true, size, infoHash: hashByte.repeat(20) })
-  const small = row('Small', 'a1', 1600e6)
-  const big = row('Big', 'c1', 2600e6)
+  const small = row('Small', 'a1', 1600e6 * OVER_UNIT)
+  const big = row('Big', 'c1', 2600e6 * OVER_UNIT)
   const walk = async (items, counts) => {
     const order = []
     const result = await selectVerifiedRelease({ items: items.map(item => ({ ...item })), target: sizeTarget, settings: sizeSettings,

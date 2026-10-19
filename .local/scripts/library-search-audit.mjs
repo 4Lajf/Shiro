@@ -316,7 +316,10 @@ const STRICT_AUTOGRAB_SCOPE = 'episode_one_catalog_stress_replay_v1'
 // trackers and no seeder anywhere is a dead swarm); a private torrent with no public tracker is refused (`private_tracker_only`); refusals
 // made before any fetch no longer spend inspections; and a pool whose every accepted row is a listing
 // zero is scraped once before the picker gives up (`confirmListingZeros`).
-const STRICT_AUTOGRAB_PROFILE_VERSION = 'all_content_verified_selection_v12'
+// v13: verified-selection-v11. Size bands in binary units (standard 1.5 GiB per 24 minutes, mini 500 MiB,
+// tiny 300 MiB; v12 and older banded in decimal MB), and a pack is judged by the bytes the streamed delivery
+// downloads (`packSizeBySelectedFiles`): its selected files per delivered episode, once the file list is known.
+const STRICT_AUTOGRAB_PROFILE_VERSION = 'all_content_verified_selection_v13'
 /** A v3 / v4 receipt is bound to the raw torrent it was taken for. */
 const torrentBoundReceipt = receipt => receipt?.version === OPENTRACKR_SCRAPE_VERSION || receipt?.version === ANNOUNCE_SCRAPE_VERSION
 const STRICT_AUTOGRAB_REPLAY_VERSION = 'strict-autograb-replay-v8'
@@ -4134,6 +4137,8 @@ async function strictAutograbCascade (target, { dry = false, progressDir = null,
             isSeenHash: () => false,
             isClaimed: () => false,
             confirmListingZeros: true,
+            // The canonical policy downloads streamed (globalSettings.torrentStreamedDownload).
+            packSizeBySelectedFiles: STRICT_AUTOGRAB_GLOBAL_SETTINGS.torrentStreamedDownload === true,
             scrapeSeeders: (hashes, { source } = {}) => fetchSeederScrape(hashes, { source })
           },
           debug: true
@@ -4490,6 +4495,7 @@ async function prepareStrictDeliverySelection (cascade, transport, target, {
     confirmExists: dry ? null : createNyaaExistenceChecker({ request: existenceRequest,
       binding: { strictTransportVersion: transport?.version, cascadeRunId: transport?.runId } }),
     ledger: { isSeenHash: () => false, isClaimed: () => false, confirmListingZeros: true,
+      packSizeBySelectedFiles: STRICT_AUTOGRAB_GLOBAL_SETTINGS.torrentStreamedDownload === true,
       scrapeSeeders: (hashes, { source } = {}) => fetchSeederScrape(hashes, {
         source, fetchImpl: strictAutoGrabTransport.fetchPostCascadeVerification }) },
     inspectCandidate: async (item, result) => {
@@ -4615,8 +4621,8 @@ async function verifiedSelectionHarnessSelftest () {
   assert.equal(exhausted.ok, false)
   assert.equal(exhausted.deliverySelection.finalAttemptIndex, null)
   assert.equal(exhausted.selected.infoHash, items[1].infoHash)
-  assert.equal(STRICT_AUTOGRAB_PROFILE_VERSION, 'all_content_verified_selection_v12')
-  assert.equal(prepared.deliverySelection.version, 'verified-selection-v10')
+  assert.equal(STRICT_AUTOGRAB_PROFILE_VERSION, 'all_content_verified_selection_v13')
+  assert.equal(prepared.deliverySelection.version, 'verified-selection-v11')
   // Deletion safety in the harness: a 404 refuses that candidate and the walk moves on; a
   // failed request ends the walk unconfirmed, which the probe files as a retryable hole.
   const deleted = await prepareStrictDeliverySelection(cascade, transport, target, {

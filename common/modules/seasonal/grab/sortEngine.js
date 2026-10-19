@@ -346,6 +346,7 @@ export function sortEngineFromSettings (settings) {
  *   lastPlayedGroup?: string,
  *   preferredGroup?: string,
  *   preferredSizeBand?: string,
+ *   sizeBandUnits?: string,
  *   oversizeSmallestFirst?: boolean
  * }} [opts]
  * @returns {number}
@@ -589,8 +590,10 @@ export function compareSortPrelude (a, b, opts = {}) {
    */
   if (opts.preferredSizeBand) {
     const minutes = episodeMinutesForSize(opts.target)
-    const bandA = sizeBand(bytesPerEpisode(a), minutes)
-    const bandB = sizeBand(bytesPerEpisode(b), minutes)
+    // `sizeBandUnits` is set only by historical benchmark replays (decimal bands); every
+    // production caller leaves it unset and bands in the default binary units.
+    const bandA = sizeBand(bytesPerEpisode(a), minutes, opts.sizeBandUnits)
+    const bandB = sizeBand(bytesPerEpisode(b), minutes, opts.sizeBandUnits)
     /**
      * The band is a **ceiling, not an exact match**. "Standard" is a statement about what is
      * too big, and a user who picks it plainly accepts a smaller encode — matching the band
@@ -708,6 +711,7 @@ export function compareSortPrelude (a, b, opts = {}) {
  *   lastPlayedGroup?: string,
  *   preferredGroup?: string,
  *   preferredSizeBand?: string,
+ *   sizeBandUnits?: string,
  *   oversizeSmallestFirst?: boolean
  * }} [opts]
  */

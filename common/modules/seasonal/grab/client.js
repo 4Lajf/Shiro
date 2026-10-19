@@ -91,6 +91,15 @@ let started = false
 /** @type {null | any[]} */
 let activeDebugTargets = null
 
+/**
+ * Whether streamed (selective) download is on: the torrent client then fetches only the files
+ * a seasonal delivery selects, so a pack's size is judged by those (`packSizeBySelectedFiles`).
+ * On by default; only an explicit `false` turns it off.
+ */
+function streamedDownloadOn () {
+  return appSettings.value?.torrentStreamedDownload !== false
+}
+
 function sleep (ms) {
   return new Promise((resolve) => setTimeout(resolve, ms))
 }
@@ -296,7 +305,11 @@ async function processTargetBody (target, settings, opts, stats) {
       isClaimed: () => (opts.manual ? false : !!flags?.claimedEpisode),
       // A pool whose every accepted row shows 0 seeders on its listing is scraped once
       // before the pick gives up (pick.js): a fresh upload's listing can lag its swarm.
-      confirmListingZeros: true
+      confirmListingZeros: true,
+      // Streamed download fetches only a pack's selected files, so the verified walk below
+      // judges a pack by those bytes (pick.js size tiers). Off, the whole torrent downloads
+      // and its whole size per episode stays the measure.
+      packSizeBySelectedFiles: streamedDownloadOn()
     },
     debug: !!opts.debug,
     // Automatic polls: one API request at a time. Manual grab keeps parallel fan-out.
@@ -399,7 +412,8 @@ async function processTargetBody (target, settings, opts, stats) {
         ledger: {
           isSeenHash: (h) => (opts.manual ? false : seenSet.has(h)),
           isClaimed: () => false,
-          confirmListingZeros: true
+          confirmListingZeros: true,
+          packSizeBySelectedFiles: streamedDownloadOn()
         },
         debug: false
       })
@@ -510,7 +524,8 @@ async function processTargetBody (target, settings, opts, stats) {
   const deliveryLedger = {
     isSeenHash: (/** @type {string} */ h) => opts.manual ? false : seenSet.has(h),
     isClaimed: () => false,
-    confirmListingZeros: true
+    confirmListingZeros: true,
+    packSizeBySelectedFiles: streamedDownloadOn()
   }
   // The whole pool the pick ranked: NZB rows are never attempted by the verified walk, but an
   // in-band one keeps the oversized tier shut (bandSurvivesOutsideWalk).
