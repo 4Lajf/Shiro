@@ -28,6 +28,11 @@
   included (a retained proof that fails is a regression, not an abort). A full scope probes
   with a larger heap (-ProbeHeapMb 3072) and up to 24 passes unless told otherwise.
 
+  -Lanes N (1-4, default 1) probes with N worker processes (.local/scripts/benchmark-lanes.mjs): one
+  row's search cascade at a time, as in a serial run, with the other rows' target build, delivery walk,
+  metadata and retry waits overlapping it. Rows, evidence and verdicts do not depend on N; it only pays
+  when the machine has spare CPU (the cascade holder keeps normal priority, the others run below it).
+
   Outputs sit beside the progress directory: <Progress>-probe.log, -probe.exit,
   -report.json, -report.log, -report.exit. Monitor a running window read-only with
     node scripts/benchmark-certified-targets.mjs status --progress <Progress> --ids <ids.json>
