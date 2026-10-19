@@ -26,10 +26,41 @@ const LANGUAGE_TAGS = [
   ['de', /(?:^|[\s[(_./-])(?:GER|GERMAN|Deutsch|DUB\s*GER)(?:$|[\s\])_./-])/i],
   ['pl', /(?:^|[\s[(_./-])(?:PL|POL|Napisy|Lektor|Dubbing\s*PL)(?:$|[\s\])_./-])/i],
   ['ru', /(?:^|[\s[(_./-])(?:RUS|RU|Russian)(?:$|[\s\])_./-])|[Ѐ-ӿ]/],
-  ['zh', /(?:^|[\s[(_./-])(?:CHS|CHT|GB|BIG5|简|繁|中文|简繁)(?:$|[\s\])_./-])|[一-鿿]/],
+  // Chinese tags and the Chinese fansub scene's own subtitle vocabulary (字幕组, 简体, 简日,
+  // 内嵌, 内挂, 外挂, 中日英字幕, 双语, 中字, 新番). A bare ideograph is not a tag: it is read
+  // as script, in this slot, by `hanScriptLanguage`.
+  ['zh', /(?:^|[\s[(_./-])(?:CHS|CHT|GB|BIG5|简|繁|中文|简繁)(?:$|[\s\])_./-])|字幕[组組社]|[简繁][体體中日]|[内內外][嵌封挂掛]|[中简繁][日英]+(?:双语|雙語|字幕)|双语|雙語|中字|新番(?!組)/],
   ['ko', /(?:^|[\s[(_./-])(?:KOR|Korean)(?:$|[\s\])_./-])|[가-힯]/],
   ['ar', /(?:^|[\s[(_./-])(?:ARA|Arabic|مترجم)(?:$|[\s\])_./-])/i]
 ]
+
+/** CJK ideographs (Han): shared by Chinese and Japanese writing, so script alone is ambiguous. */
+const HAN_RX = /[一-鿿]/
+/**
+ * Kana letters: Japanese only. The katakana middle dot `・` (U+30FB) and the prolonged sound
+ * mark `ー` (U+30FC), with their half-width forms, are left out: Chinese titles use the dot as
+ * well (`真・進化果實`), so neither says which language the Han beside it is.
+ */
+const KANA_RX = /[ぁ-ゖゝ-ゟァ-ヺヽ-ヿㇰ-ㇿｦ-ｯｱ-ﾝ]/
+
+/**
+ * The language a title's Han script is written in, or `null` when it carries none.
+ *
+ * Ideographs are shared by Chinese and Japanese, so reading every one as Chinese labelled
+ * `[izu] Gin\`yuu Mokushiroku Meine Liebe Wieder … | 吟遊黙示録 マイネリーベ wieder(ウィーダ)` a
+ * Chinese release. Kana beside the Han is Japanese: Chinese never writes it. The leading
+ * bracket is left out because it names the group, and a Chinese group may carry a Japanese
+ * name (`[神楽坂 まひろ] 真・進化果實～不知不覺踏上勝利的人生～`). A Chinese release that also
+ * carries the show's Japanese title is still read Chinese, by its subtitle vocabulary in the
+ * `zh` tag, which is checked first.
+ *
+ * @param {string} t
+ * @returns {'ja' | 'zh' | null}
+ */
+function hanScriptLanguage (t) {
+  if (!HAN_RX.test(t)) return null
+  return KANA_RX.test(t.replace(LEADING_GROUP_RX, ' ')) ? 'ja' : 'zh'
+}
 
 /**
  * Language codes that may be read from a **group name**, and nothing else.
@@ -135,6 +166,11 @@ export function detectReleaseLanguage (title) {
   }
   for (const [code, re] of LANGUAGE_TAGS) {
     if (re.test(t)) return code
+    // Script sits where the bare-ideograph rule did: after every Chinese tag, before Korean.
+    if (code === 'zh') {
+      const script = hanScriptLanguage(t)
+      if (script) return script
+    }
   }
   // Last, because a tag in the title is more specific than the group's usual language: a
   // Portuguese group's English-tagged release has already returned above.

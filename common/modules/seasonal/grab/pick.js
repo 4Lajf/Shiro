@@ -17,12 +17,13 @@ import { usenetDownloadReady } from './usenetReady.js'
 import { hydrateCuratedUnknownSizes } from './curatedSize.js'
 import { mergeByHash } from './mergeByHash.js'
 import { foldGroupFamily } from './groupFold.js'
-import { declaredSeasonFromMediaTitle, foldAlnum, partSplitFromTitles, releaseEpisodeSpan, releaseSeasonFromTitle, stripSeasonWords } from './titleNormalize.js'
+import { declaredSeasonFromMediaTitle, foldAlnum, partSplitFromTitles, releaseEpisodeSpan, releaseSeasonFromTitle, releaseSeasonSpan, stripSeasonWords } from './titleNormalize.js'
 import { scrapeSeederCounts } from './hydrateSeeders.js'
-import { allowedSearchEpisodes } from './episodeMapping.js'
+import { allowedSearchEpisodes, isMultiEpisode } from './episodeMapping.js'
 import { detectReleaseLanguage } from '@/modules/anime/releaseLanguage.js'
 import { verifyBenchmarkCandidate } from './benchmarkVerifier.js'
 import { explicitEpisodeFromTitle } from '../../anime/episodeFromName.js'
+import { isVideoFilePath } from '../../anime/videoFiles.js'
 
 /**
  * @typedef {Object} PickAttempt
@@ -164,6 +165,71 @@ export function selectedFilesPackCandidate (c, target) {
   if (c.releaseEpisode == null) return true
   if (explicitEpisodeFromTitle(String(c.item?.title || c.title || ''))) return false
   return !/^0\d/.test(String(c.releaseEpisodeLabel ?? ''))
+}
+
+/**
+ * Whether an accepted row is a pack that only *might* hold a one-episode target, with no file
+ * proof yet that it does. Read by the cascade's early-stop gate (`hasAcceptableRelease`) alone:
+ * the row stays a candidate, and the verified walk inspects its files before any delivery.
+ *
+ * For a multi-episode target the ladder already holds out for a single (`requireSingle`). A
+ * one-episode target (an OVA, a special, a film) has no single episode to hold out for, so a
+ * pack the matcher accepts for it used to end discovery outright — and a season pack is the
+ * likeliest row to be accepted for a special it does not contain. Measured on Kuroko no Basket:
+ * Oshaberi Demo Shimasen ka: `[Erai-raws] Kuroko no Basket - 01 ~ 25` fit the band, the ladder
+ * stopped, and the all-categories query that finds `[Saizen] … Would You Like To Chat OVA` never
+ * ran; the walk then had only season packs to open.
+ *
+ * A pack here is a row the picker treats as one (`selectedFilesPackCandidate`) whose release
+ * also *states* that it holds more than one thing (`releaseStatesPack`): an episode or season
+ * range, a batch / complete marker, `+ OVAs`. The picker's test alone also counts every row
+ * without an episode number, which for an OVA or a film is most of the real releases
+ * (`[WOWmd] Soukihei M.D. Geist (LD)`, `[ToonsHub] Cocoon … 1080p AMZN WEB-DL`): holding the
+ * ladder open on those would buy queries and find nothing new. Anime Tosho's `is_batch`
+ * (`isBatch`) is not read either: it marks a multi-file torrent, and a film in a folder with its
+ * subtitles is one (`Gyo.Tokyo.Fish.Attack.2012.1080p.BD.x264-PFa`).
+ *
+ * File proof is any of:
+ *  - a provider file hint naming a video file (`fileIdxPath`);
+ *  - a walk that already verified its manifest (`ledger.selectedFilesVerified`);
+ *  - a release named as a video file (`… OVA [720p][93902733].mkv`): a single-file torrent is
+ *    named after its one file, so there is nothing else in it to select.
+ *
+ * @param {any} c a ranked candidate
+ * @param {any} target
+ * @param {any} [ledger]
+ * @returns {boolean}
+ */
+export function unprovenPackForSingleTarget (c, target, ledger = {}) {
+  if (isMultiEpisode(target)) return false
+  if (!selectedFilesPackCandidate(c, target)) return false
+  const item = c?.item || {}
+  if (!releaseStatesPack(c, target)) return false
+  if (isVideoFilePath(String(item.fileIdxPath || '').trim())) return false
+  if (isVideoFilePath(String(item.title || c?.title || '').trim())) return false
+  const hash = String(item.infoHash || '').trim().toLowerCase()
+  return !(hash && selectedFilesOverBandHashes(ledger, 'selectedFilesVerified').has(hash))
+}
+
+/** Batch / complete markers, as the listing verifier reads them (`verifyBenchmarkCandidate`). */
+const PACK_MARKER_RX = /\b(?:batch|complete(?:\s+(?:series|collection))?|all\s+episodes?)\b/i
+const PACK_EXTRAS_RX = /\+\s*(?:OVAs?|OADs?|specials?)\b/i
+
+/**
+ * Whether a release says it holds more than one episode or work: more than one episode by its
+ * own span (`episodesCovered`), an episode range (`01 ~ 25`, `1-50`), a season range, a batch /
+ * complete marker, or a `+ OVAs` bundle: the reading the listing verifier gives a pack's title.
+ *
+ * @param {any} c a ranked candidate
+ * @param {any} target
+ * @returns {boolean}
+ */
+function releaseStatesPack (c, target) {
+  const item = c?.item || {}
+  if (Number(c?.episodesCovered) > 1) return true
+  const title = String(item.title || c?.title || '').replace(/_/g, ' ')
+  return !!releaseEpisodeSpan(title, Array.isArray(target?.titles) ? target.titles : []) ||
+    !!releaseSeasonSpan(title) || PACK_MARKER_RX.test(title) || PACK_EXTRAS_RX.test(title)
 }
 
 /**
@@ -353,11 +419,22 @@ export async function hasAcceptableRelease (items, target, settings = getSeasona
       claimedEpisode: !!ledger.isClaimed?.(target.anilistId, target.nextEpisode)
     })
     if (!verdict.ok) continue
+    // Built as the picker builds it (`collectAccepted`), so the pack test reads the same fields.
+    const candidate = toRankCandidate(item, parsedForFilter, {
+      target,
+      originalParsed: parsed,
+      extra: {
+        releaseEpisode: parseEpisodeField(parsed?.episodeNumber).single,
+        releaseEpisodeLabel: String(parsed?.episodeNumber ?? '')
+      }
+    })
+    // A pack that only might hold a one-episode target is a lead, not a find: the walk still
+    // inspects it, but it must not end discovery before the query that names the target.
+    if (unprovenPackForSingleTarget(candidate, target, ledger)) continue
     // Deliberately strict: a measured-oversize row never ends discovery, even though the
     // final picker may later fall back to the oversized tier. Stopping here would
     // skip the later waves that might still carry an in-band copy.
     if (settings.autoGrabSize && SIZE_BAND_NAMES.includes(settings.autoGrabSize)) {
-      const candidate = toRankCandidate(item, parsedForFilter, { target, originalParsed: parsed })
       const band = sizeBand(bytesPerEpisode(candidate), episodeMinutesForSize(target), pickSizeBandUnits(ledger))
       if (band !== 'unknown' && SIZE_BAND_NAMES.indexOf(band) > SIZE_BAND_NAMES.indexOf(settings.autoGrabSize)) continue
     }
@@ -628,23 +705,65 @@ async function pickRelease (items, target, settings, ledger, seederScrapes) {
     }
   }
 
-  // A release its own group has already replaced is the copy with the bug in it. Decided
-  // over the whole pool, so the comparator itself stays a total order.
-  markSupersededVersions(accepted)
-  markOwnRevisions(accepted)
+  /**
+   * The checks the accepted set passes before any size or rank: superseded and contradicted
+   * rows, then liveness. Run on the English pass, and again on the fallback-language pass when
+   * every English row was measured dead (below).
+   */
+  async function screenAccepted () {
+    // A release its own group has already replaced is the copy with the bug in it. Decided
+    // over the whole pool, so the comparator itself stays a total order.
+    markSupersededVersions(accepted)
+    markOwnRevisions(accepted)
 
-  // A continued-numbering reading its own group's line has already contradicted: that
-  // group restarted this season at 01, so its `S2 - 14` is not this entry's episode 1.
-  const contradicted = numberingContradictedRows(accepted, target)
-  if (contradicted.size) {
-    for (const c of contradicted) {
-      rejected++
-      reasons.wrong_episode = (reasons.wrong_episode || 0) + 1
+    // A continued-numbering reading its own group's line has already contradicted: that
+    // group restarted this season at 01, so its `S2 - 14` is not this entry's episode 1.
+    const contradicted = numberingContradictedRows(accepted, target)
+    if (contradicted.size) {
+      for (const c of contradicted) {
+        rejected++
+        reasons.wrong_episode = (reasons.wrong_episode || 0) + 1
+        skips.push({
+          anilistId: target.anilistId,
+          episode: target.nextEpisode,
+          status: 'skipped',
+          reason: 'wrong_episode',
+          title: c.item.title,
+          group: c.parsed?.releaseGroup,
+          hash: c.item.infoHash,
+          displayTitle: target.displayTitle,
+          cover: target.cover,
+          updatedAt: Date.now()
+        })
+      }
+      for (let i = accepted.length - 1; i >= 0; i--) if (contradicted.has(accepted[i])) accepted.splice(i, 1)
+      attempts[attempts.length - 1].rejected = rejected
+    }
+
+    // A torrent with zero seeders cannot be downloaded, so it is never a pick. It would sit
+    // in the queue at 0% indefinitely and, worse, count as "handled" — the episode would
+    // look claimed while nothing was happening.
+    //
+    // Only an explicit zero counts. `null` means *unmeasured* (SeaDex ships no seeder
+    // counts at all) and must stay eligible, and Usenet has no swarm; `aliveRank`
+    // already draws both of those distinctions, so it is the single source of truth here.
+    //
+    // A listing's zero can lag a fresh upload, and unconfirmed it is no proof the release is
+    // dead. So when it would end the pick (`ledger.confirmListingZeros`: every accepted row is a
+    // listing zero), those rows are scraped once on their own tracker first, in one batch per
+    // host. A tracker count above 0 puts the row back; a 0 keeps it dead, now with a receipt in
+    // `pick.seederScrapes`; a tracker that does not answer leaves the listing's zero standing.
+    if (ledger.confirmListingZeros === true && accepted.length && accepted.every((c) => aliveRank(c) === 0)) {
+      seederScrapes.push(...await applyScrapedSeeders(accepted, preferredRes, sortEngine, ledger.scrapeSeeders,
+        (c) => c.seeders === 0))
+    }
+    const dead = accepted.filter((c) => aliveRank(c) === 0)
+    for (const c of dead) {
       skips.push({
         anilistId: target.anilistId,
         episode: target.nextEpisode,
         status: 'skipped',
-        reason: 'wrong_episode',
+        reason: 'no_seeders',
         title: c.item.title,
         group: c.parsed?.releaseGroup,
         hash: c.item.infoHash,
@@ -653,43 +772,28 @@ async function pickRelease (items, target, settings, ledger, seederScrapes) {
         updatedAt: Date.now()
       })
     }
-    for (let i = accepted.length - 1; i >= 0; i--) if (contradicted.has(accepted[i])) accepted.splice(i, 1)
-    attempts[attempts.length - 1].rejected = rejected
+    return { dead, live: accepted.filter((c) => aliveRank(c) > 0) }
   }
 
-  // A torrent with zero seeders cannot be downloaded, so it is never a pick. It would sit
-  // in the queue at 0% indefinitely and, worse, count as "handled" — the episode would
-  // look claimed while nothing was happening.
-  //
-  // Only an explicit zero counts. `null` means *unmeasured* (SeaDex ships no seeder
-  // counts at all) and must stay eligible, and Usenet has no swarm; `aliveRank`
-  // already draws both of those distinctions, so it is the single source of truth here.
-  //
-  // A listing's zero can lag a fresh upload, and unconfirmed it is no proof the release is
-  // dead. So when it would end the pick (`ledger.confirmListingZeros`: every accepted row is a
-  // listing zero), those rows are scraped once on their own tracker first, in one batch per
-  // host. A tracker count above 0 puts the row back; a 0 keeps it dead, now with a receipt in
-  // `pick.seederScrapes`; a tracker that does not answer leaves the listing's zero standing.
-  if (ledger.confirmListingZeros === true && accepted.length && accepted.every((c) => aliveRank(c) === 0)) {
-    seederScrapes.push(...await applyScrapedSeeders(accepted, preferredRes, sortEngine, ledger.scrapeSeeders,
-      (c) => c.seeders === 0))
+  let { dead, live } = await screenAccepted()
+  // An English pass whose every accepted row a tracker measured dead has nothing to deliver,
+  // and that is proof, not an empty category: the fallback-language rows get their pass, as
+  // they would have with no English row at all. Only a receipt counts (`seederScrape`, set by
+  // the confirmation scrape above): a listing zero the tracker did not answer still stands, and
+  // ends the pick as before. Measured on Meine Liebe Wieder: the only English row, a dead
+  // complete pack, returned no_seeders over a seeded Japanese-titled DVD pack.
+  if (!live.length && !fallbackLanguagePass && dead.length && dead.every(deadByReceipt) &&
+      pool.some((item) => item?.fallbackLanguage)) {
+    const englishDead = dead
+    fallbackLanguagePass = true
+    accepted.length = 0
+    await collectAccepted(pool, { allowFallbackLanguage: true })
+    attempts[attempts.length - 1].rejected = rejected
+    if (accepted.length) {
+      ;({ dead, live } = await screenAccepted())
+      dead = [...englishDead, ...dead]
+    }
   }
-  const dead = accepted.filter((c) => aliveRank(c) === 0)
-  for (const c of dead) {
-    skips.push({
-      anilistId: target.anilistId,
-      episode: target.nextEpisode,
-      status: 'skipped',
-      reason: 'no_seeders',
-      title: c.item.title,
-      group: c.parsed?.releaseGroup,
-      hash: c.item.infoHash,
-      displayTitle: target.displayTitle,
-      cover: target.cover,
-      updatedAt: Date.now()
-    })
-  }
-  const live = accepted.filter((c) => aliveRank(c) > 0)
   if (!live.length) {
     return {
       ok: false,
@@ -760,9 +864,10 @@ async function pickRelease (items, target, settings, ledger, seederScrapes) {
    *   still accepts (bandSurvivesOutsideWalk).
    * - **Opt-out for the fallback-language pass.** `ledger.fallbackLanguageOversize === false`
    *   keeps the second tier shut when the accepted set came from the RAW / non-English pass.
-   *   Verified delivery passes it on a narrowed re-pick whenever the full pool had English
-   *   rows: there the full-pool pick never reaches the RAW pass at all, so a dead English
-   *   release excluded from the re-pick must not turn an oversized RAW row into a pick.
+   *   Verified delivery passes it on a narrowed re-pick whenever the full-pool pick came from
+   *   the English pass: that pick never reached the RAW pass (it does only when English has no
+   *   accepted row, or every one was measured dead by a tracker), so a dead English release
+   *   excluded from the re-pick must not turn an oversized RAW row into a pick.
    *
    * Every oversized row is still reported as an `over_size_band` skip with its measurement,
    * whether or not the fallback then takes one of them. A pick from the second tier carries
@@ -1225,6 +1330,15 @@ function compareDelivery (a, b, prefer, candA, candB) {
  */
 export function poolNeedsSeederScrape (rows) {
   return !(rows || []).some((c) => c?.kind !== 'nzb' && c?.seeders != null && Number(c.seeders) > 0)
+}
+
+/**
+ * A row a tracker measured dead: zero seeders, with the scrape receipt that measured it
+ * (`applyScrapedSeeders` stamps it on the row). A listing zero no tracker confirmed is not.
+ * @param {any} c a ranked candidate
+ */
+function deadByReceipt (c) {
+  return aliveRank(c) === 0 && c?.seeders === 0 && !!c?.item?.seederScrape
 }
 
 /**
