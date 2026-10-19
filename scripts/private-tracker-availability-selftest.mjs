@@ -10,7 +10,7 @@ import { privateTrackerHosts, privateTrackerOnly, torrentAnnounceFacts } from '.
 import { privatelyAvailableRecord, privateTrackerOnlyOutcome, selectVerifiedRelease, VERIFIED_SELECTION_VERSION } from '../common/modules/seasonal/grab/verifiedSelection.js'
 import { mergePrivatelyAvailable, privatelyAvailableText, sanitizePrivatelyAvailable, trackerHostLabel } from '../common/modules/seasonal/grab/privateAvailability.js'
 import { deliveryWalkFailureReason, eventReasonInfo } from '../common/modules/seasonal/grab/reasons.js'
-import { GROUP_LABEL, NOT_PASS_GROUPS, STATE, addVerdict, emptyVerdictTally, notPassGroup, reportRowVerdict, verdictLabel } from './benchmark-verdict.mjs'
+import { FRESH_UNREACHABLE_REASONS, GROUP_LABEL, NOT_PASS_GROUPS, STATE, UNREACHABLE_REASONS, addVerdict, emptyVerdictTally, reportRowVerdict, verdictLabel } from './benchmark-verdict.mjs'
 
 const PASSKEY = '0f1e2d3c4b5a69788796a5b4c3d2e1f0'
 const BAKA = `http://tracker.bakabt.me:2710/${PASSKEY}/announce.php`
@@ -179,22 +179,24 @@ let walkRecord
 
 // --- The strict report: its own verdict category, replayed through the production functions.
 {
-  assert.ok(NOT_PASS_GROUPS.includes('private_tracker_only'))
-  assert.equal(GROUP_LABEL.private_tracker_only, 'available on a private tracker only')
-  assert.equal(notPassGroup('private_tracker_only'), 'private_tracker_only')
-  assert.notEqual(notPassGroup('private_tracker_only'), 'no_acceptable_release')
+  // Owner decision (2026-10-19): private-tracker-only is UNREACHABLE, outside the denominator.
+  assert.ok(!NOT_PASS_GROUPS.includes('private_tracker_only'))
+  assert.equal(GROUP_LABEL.private_tracker_only, undefined)
+  assert.ok(UNREACHABLE_REASONS.includes('private_tracker_only'))
+  assert.ok(FRESH_UNREACHABLE_REASONS.includes('private_tracker_only'))
   const probe = { id: 1, status: 'miss', probedAt: '2026-10-19T00:00:00.000Z', productionSelection: { ok: false, reason: 'candidate_pool_exhausted',
     deliverySelection: { reason: 'candidate_pool_exhausted', attempts: [
       { decision: 'rejected', reason: 'private_tracker_only', selectedFileVerification: { verification: { conflicts: [] } } },
       { decision: 'rejected', reason: 'contradicted_delivery', selectedFileVerification: { verification: { conflicts: ['wrong_season'] } } }] } } }
   const verdict = reportRowVerdict({ delta: { noSelection: 1, privateTrackerOnly: 1 }, probe })
-  assert.deepEqual([verdict.state, verdict.reason, verdict.group], [STATE.NOT_PASS, 'private_tracker_only', 'private_tracker_only'],
-    'not PASS, not no acceptable release, and a refused wrong-season release does not turn it into wrong series')
+  assert.deepEqual([verdict.state, verdict.reason], [STATE.UNREACHABLE, 'private_tracker_only'],
+    'unreachable, and a refused wrong-season release does not turn it into wrong series')
   assert.equal(verdictLabel('private_tracker_only'), 'Only on a private tracker')
   const plain = reportRowVerdict({ delta: { noSelection: 1 }, probe })
   assert.notEqual(plain.group, 'private_tracker_only', 'without the replayed outcome the row keeps its old verdict')
   const tally = addVerdict(emptyVerdictTally(), verdict)
-  assert.equal(tally.notPass.private_tracker_only.total, 1)
+  assert.equal(tally.unreachable.private_tracker_only, 1)
+  assert.equal(tally.notPass.private_tracker_only, undefined)
   // The report row carries the replay's records: host only.
   const reportRow = { id: 1, verdict: verdict.state, verdictReason: verdict.reason, verdictGroup: verdict.group, privatelyAvailable: [walkRecord] }
   assert.equal(leaks(reportRow), false, 'no passkey in the report row')
